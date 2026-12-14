@@ -418,11 +418,17 @@ rxTest({
     ## a corner reads the edge value at the boundary coordinate
     .m <- rxPde(paste0(.g, "d/dt(C[x, y]) = 0\nvalue(C, x = 0) = y\nvalue(C, y = 0) = x\ncp = C[x = 0, y = 0]"))
     expect_true(grepl("cp = (0)", .m, fixed = TRUE))
+    ## a point on an edge keeps that edge's value next to a conflicting corner
+    .m <- rxPde(paste0(.g, "d/dt(C[x, y]) = 0\nvalue(C, x = 0) = 1\nvalue(C, y = 0) = 0\ncp = C[x = 0.125, y = 0]"))
+    expect_true(grepl("cp = (0.5 * (0) + 0.5 * (0))", .m, fixed = TRUE))
+    expect_error(rxPde(paste0(.g, "d/dt(C[x, y]) = 0\na = C[x = NULL, x = 0.25, y = 0.25]")), "indexed as")
     ## each integrand term keeps its precedence
     .m <- rxPde(paste0(.g, "d/dt(C[x, y]) = 0\na = integrate(C > 0, x, y)"))
     expect_true(grepl("a = 0.25 * ((C_1_1 > 0) + (C_2_1 > 0) + (C_1_2 > 0) + (C_2_2 > 0))", .m, fixed = TRUE))
     ## a named integrand
     .m <- rxPde("grid(x, 0, 1, 2)\nd/dt(C[x]) = 0\ntot <- integrate(expr = C, x)")
+    expect_true(grepl("tot <- 0.5 * (C_1 + C_2)", .m, fixed = TRUE))
+    .m <- rxPde("grid(x, 0, 1, 2)\nd/dt(C[x]) = 0\ntot <- integrate(C, grid = x)")
     expect_true(grepl("tot <- 0.5 * (C_1 + C_2)", .m, fixed = TRUE))
     ## C[x](0) sets the cells of states written out by hand
     .m <- rxPde("grid(x, 0, 1, 2)\nd/dt(C_1) = 0\nd/dt(C_2) = 0\nC[x](0) = x")

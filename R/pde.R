@@ -433,14 +433,15 @@ rxPde <- function(model) {
 
 ## Value of `v` at position idx (named by its grids, 0..n + 1 per grid): a
 ## cell, or a fixed boundary value at an edge; a boundary without one takes
-## the nearest cell (zero gradient).
-.rxPdeGenVal <- function(v, env, idx) {
+## the nearest cell (zero gradient).  At a corner the first grid of `order`
+## with a fixed value wins.
+.rxPdeGenVal <- function(v, env, idx, order = env$vars[[v]]) {
   .gn <- env$vars[[v]]
   .clamp <- idx
   for (.a in .gn) {
     .clamp[[.a]] <- min(max(idx[[.a]], 1L), env$grids[[.a]]$n)
   }
-  for (.a in .gn) {
+  for (.a in order) {
     .k <- idx[[.a]]
     if (.k == 0L || .k == env$grids[[.a]]$n + 1L) {
       ## a corner reads the edge value at the boundary coordinate
@@ -528,7 +529,7 @@ rxPde <- function(model) {
       if (.nm[.k] %in% names(.point)) {
         .rxPdeStop(.usage)
       }
-      .point[[.nm[.k]]] <- .a[[.k]]
+      .point[.nm[.k]] <- list(.a[[.k]])
     } else if (is.name(.a[[.k]]) && as.character(.a[[.k]]) %in% .gn) {
       .cur <- c(.cur, as.character(.a[[.k]]))
     } else {
@@ -551,13 +552,15 @@ rxPde <- function(model) {
     if (g %in% .cur) list(k = ctx[[g]], w = 1) else .rxPdeInterpW(env$grids[[g]], .point[[g]], .what)
   })
   names(.ax) <- .gn
+  ## a point on an edge keeps that edge's value at the corners
+  .order <- .gn[order(vapply(.ax, function(x) length(x$k) != 1L, logical(1)))]
   .ki <- as.matrix(expand.grid(lapply(.ax, function(x) seq_along(x$k)), KEEP.OUT.ATTRS = FALSE))
   .terms <- vapply(
     seq_len(nrow(.ki)),
     function(r) {
       .idx <- vapply(.gn, function(g) as.integer(.ax[[g]]$k[.ki[r, g]]), integer(1))
       .w <- prod(vapply(.gn, function(g) .ax[[g]]$w[.ki[r, g]], numeric(1)))
-      .val <- .rxPdeGenVal(.v, env, .idx)
+      .val <- .rxPdeGenVal(.v, env, .idx, .order)
       if (nrow(.ki) == 1L) .val else paste0(.rxPdeNum(.w), "*", .val)
     },
     character(1)
@@ -572,7 +575,6 @@ rxPde <- function(model) {
 .rxPdeExprIntegrate <- function(e, env, ctx) {
   .a <- as.list(e)[-(1:2)]
   .ok <- length(e) >= 3L &&
-    all(names(.a) == "") &&
     all(vapply(.a, function(x) is.name(x) && as.character(x) %in% names(env$grids), logical(1)))
   if (!.ok) {
     .rxPdeStop("use integrate(expr, <grid>) or integrate(expr, <grid>, <grid>): ", .rxPdeDeparse(e))
