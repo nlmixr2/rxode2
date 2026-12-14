@@ -1213,6 +1213,10 @@
   side of it, so the delay sensitivity is right when the right-hand side is
   nonlinear in the delayed state.  A replace or multiply record now jumps the
   delayed state there too, as it does in `cvodesadj` (#2344).
+- The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, ...) and `abs`
+  now move a delayed dose arrival with a modeled `alag()` as well as with the
+  delay, as `cvodesadj` does, so the gradient of a parameter in `alag()` is
+  right when the lagged state is read through `delay()` (#2369).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus
