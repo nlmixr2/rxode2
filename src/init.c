@@ -77,6 +77,7 @@ SEXP _rxode2_rxSubjConstLayout_(void);
 SEXP _rxode2_rxIndLinExpStats(SEXP);
 SEXP _rxode2_rxIndLinDriveTeam(SEXP, SEXP);
 SEXP _rxode2_rxPeerSolveTest(SEXP, SEXP);
+SEXP _rxode2_rxPeerSolvable_(SEXP, SEXP);
 SEXP _rxode2_eventSensDeactivate(void);
 SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP sym);
 SEXP _rxode2_dop853PairsMin(SEXP nSEXP);
@@ -324,6 +325,8 @@ void rxode2AdjJacSet(t_dydt fn, int nComp, int nz, const int *row, const int *co
 SEXP _rxode2_rxAdjJac2SetModel(SEXP, SEXP, SEXP);
 void rxode2AdjJac2Set(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
 void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
+void rxode2LinCmtSolveErr(const char *msg);
+int rxPeerSolvable(SEXP mv, int neq);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -536,6 +539,7 @@ SEXP _rxode2_rxSetModelBand(SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxBandModelDropLib(SEXP);
 SEXP _rxode2_rxApiErrTest_(SEXP);
 SEXP _rxTestParFail(SEXP);
+SEXP _rxTestSolveErrHook(SEXP);
 
 double _rxode2_evalUdf(const char *fun, int n, const double *args);
 
@@ -788,8 +792,12 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjCheckStatPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjCheckStat, R_NilValue, R_NilValue));
   SEXP rxode2AdjXCombPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjXComb, R_NilValue, R_NilValue));
   SEXP rxode2IndSolvePeerPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&ind_solve_peer, R_NilValue, R_NilValue));
+  SEXP rxode2LinCmtSolveErrPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtSolveErr, R_NilValue, R_NilValue));
+  SEXP rxPeerSolvablePtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxPeerSolvable, R_NilValue, R_NilValue));
 
-#define nVec (RXODE2_PEER_SOLVE_SLOT + 1)
+// slot 145 (RXODE2_PEER_SOLVE_SLOT + 1) is rxode2LinCmtSolveErr
+// slot 146 (RXODE2_PEER_SOLVE_SLOT + 2) is rxPeerSolvable
+#define nVec (RXODE2_PEER_SOLVE_SLOT + 3)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -938,6 +946,8 @@ SEXP _rxode2_rxode2Ptr(void) {
   }
   SET_VECTOR_ELT(ret, RXODE2_SLOT_ADJXCOMB, rxode2AdjXCombPtr);
   SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT, rxode2IndSolvePeerPtr);
+  SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT + 1, rxode2LinCmtSolveErrPtr);
+  SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT + 2, rxPeerSolvablePtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1096,6 +1106,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   }
   SET_STRING_ELT(retN, RXODE2_SLOT_ADJXCOMB, Rf_mkChar("rxode2AdjXComb"));
   SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT, Rf_mkChar("rxode2IndSolvePeer"));
+  // rxode2lincmt finds this one by name
+  SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT + 1, Rf_mkChar("rxode2LinCmtSolveErr"));
+  SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT + 2, Rf_mkChar("rxPeerSolvable"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1256,6 +1269,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxIndLinExpStats", (DL_FUNC) &_rxode2_rxIndLinExpStats, 1},
     {"_rxode2_rxIndLinDriveTeam", (DL_FUNC) &_rxode2_rxIndLinDriveTeam, 2},
     {"_rxode2_rxPeerSolveTest", (DL_FUNC) &_rxode2_rxPeerSolveTest, 2},
+    {"_rxode2_rxPeerSolvable_", (DL_FUNC) &_rxode2_rxPeerSolvable_, 2},
     {"_rxode2_eventSensDeactivate", (DL_FUNC) &_rxode2_eventSensDeactivate, 0},
     {"_rxode2_eventSensSetPruned", (DL_FUNC) &_rxode2_eventSensSetPruned, 4},
     {"_rxode2_dop853PairsMin", (DL_FUNC) &_rxode2_dop853PairsMin, 1},
@@ -1469,6 +1483,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxBandModelDropLib", (DL_FUNC) &_rxode2_rxBandModelDropLib, 1},
     {"_rxode2_rxApiErrTest_", (DL_FUNC) &_rxode2_rxApiErrTest_, 1},
     {"_rxTestParFail", (DL_FUNC) &_rxTestParFail, 1},
+    {"_rxTestSolveErrHook", (DL_FUNC) &_rxTestSolveErrHook, 1},
     {"_rxode2_sortIdsWanted_", (DL_FUNC) &_rxode2_sortIdsWanted_, 3},
     {"_rxode2_rxGpuClAvailable", (DL_FUNC) &_rxode2_rxGpuClAvailable, 0},
     {"_rxode2_rxGpuClDeviceMem", (DL_FUNC) &_rxode2_rxGpuClDeviceMem, 1},

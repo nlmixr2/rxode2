@@ -1139,6 +1139,8 @@ List rxModelVars_character(const RObject &obj){
 List rxModelVars_list(const RObject &obj) {
   bool params=false, lhs=false, state=false, trans=false, ini=false, model=false, md5=false, dfdy=false;
   List lobj  = asList(obj, "rxModelVars_list");
+  // An unnamed list (eg list()) has no names to convert; Rcpp aborts on it
+  if (!lobj.hasAttribute("names")) return rxModelVars_lastChance(obj);
   CharacterVector nobj = lobj.names();
   // create a blank and then copy everthing over.  to return a valid
   // object need at least params, lhs, state, trans, ini, model, md5,
@@ -6656,6 +6658,72 @@ LogicalVector rxSolveSetup() {
 // to tell a live solve from a freed one.
 extern "C" int rxSolveIsSetup(void) { return _globals.alloc ? 1 : 0; }
 
+// rxLinCmtPropMask() from plain R API (no Rcpp conversion may throw from C)
+static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
+  if (numLin <= 0 || Rf_length(mv) <= RxMv_stateProp) return 0;
+  SEXP sp = VECTOR_ELT(mv, RxMv_stateProp);
+  if (TYPEOF(sp) != INTSXP) return 0;
+  int n = Rf_length(sp), mask = 0, nLin = numLin < 31 ? numLin : 31;
+  for (int c = 0; c < nLin; ++c) {
+    int i = linOffset + c;
+    if (i >= 0 && i < n && (INTEGER(sp)[i] & bits) != 0) mask |= (1 << c);
+  }
+  return mask;
+}
+
+// A peer's state count and linCmt() layout from its rxModelVars(); 0 if malformed
+typedef struct {
+  int neq, lin, sens, depot, carry;
+} rxPeerLayout;
+
+static inline int rxPeerReadLayout(SEXP mv, rxPeerLayout *pl) {
+  if (TYPEOF(mv) != VECSXP || Rf_length(mv) <= RxMv_flags) return 0;
+  SEXP state = VECTOR_ELT(mv, RxMv_state), flags = VECTOR_ELT(mv, RxMv_flags);
+  if (TYPEOF(state) != STRSXP || TYPEOF(flags) != INTSXP ||
+      Rf_length(flags) <= RxMvFlag_linCmtFlg) return 0;
+  pl->neq = Rf_length(state);
+  int lf = INTEGER(flags)[RxMvFlag_linCmtFlg];  // numSens*100 + numLin*10 + depot
+  pl->sens = lf / 100;
+  pl->lin = (lf - pl->sens * 100) / 10;
+  pl->depot = lf % 10;
+  pl->carry = (Rf_length(flags) > RxMvFlag_linCmtCarry) ? INTEGER(flags)[RxMvFlag_linCmtCarry] : 0;
+  return 1;
+}
+
+// Does a peer with linCmt() compartments have the installed model's exact layout?
+static inline int rxPeerLinCmtMatches(SEXP mv, const rxPeerLayout *pl, int neq,
+                                      rx_solving_options *op) {
+  if (pl->lin != op->numLin || pl->sens != op->numLinSens ||
+      pl->carry != op->numLinCarry || pl->depot != op->depotLin ||
+      pl->neq != op->neq || neq != op->neq) return 0;
+  int pOff = pl->neq - pl->lin - pl->sens - pl->carry;
+  if (pOff != op->linOffset) return 0;
+  return (rxPeerPropMask(mv, pOff, pl->lin, 4) == op->linCmtLagMask &&
+          rxPeerPropMask(mv, pOff, pl->lin, 1 | 2 | 4) == op->linCmtOriginMask) ? 1 : 0;
+}
+
+// Can a peer model (its rxModelVars() `mv`) be integrated through ind_solve()
+// at `neq` states on the current solve?  The per-subject linCmt() storage and
+// the drivers' ODE/linCmt split follow the installed model, so a peer with
+// linCmt() compartments must have its exact layout, and when the installed
+// model has them a pure-ODE peer is refused too (rxode2#2300).  For a solve
+// pool to ask when it registers a model; ind_solve() itself checks nothing.
+extern "C" int rxPeerSolvable(SEXP mv, int neq) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->op == NULL || rxSolveIsSetup() == 0) return 0;
+  rx_solving_options *op = rx->op;
+  rxPeerLayout pl;
+  if (!rxPeerReadLayout(mv, &pl)) return 0;
+  if (op->numLin <= 0 && pl.lin <= 0 && pl.sens <= 0 && pl.carry <= 0) {
+    return (pl.neq <= neq && neq <= op->neq) ? 1 : 0;
+  }
+  return rxPeerLinCmtMatches(mv, &pl, neq, op);
+}
+
+extern "C" SEXP _rxode2_rxPeerSolvable_(SEXP mv, SEXP neq) {
+  return Rf_ScalarLogical(rxPeerSolvable(mv, Rf_asInteger(neq)));
+}
+
 // This creates the final dataset from the currently solved object.
 // Most of this is a direct C call, but some items are done in C++
 List rxSolve_df(const RObject &obj,
@@ -7384,6 +7452,7 @@ static inline void iniRx(rx_solve* rx) {
   op->adjDrateOff = -1;
   op->adjDx0Off = -1;
   op->lsodaSensBlock = 0;
+  op->ssReset = 0;
   op->adjSensOff = 0;
   op->hasDelay = 0;
   op->ncov = 0;
@@ -8487,6 +8556,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->MXORDN = maxordn;
     op->MXORDS = maxords;
     op->lsodaSensBlock = (Rf_length(rxControl) > Rxc_lsodaSensBlock) ? (int)asBool(rxControl[Rxc_lsodaSensBlock], "lsodaSensBlock") : 0;
+    op->ssReset = (Rf_length(rxControl) > Rxc_ssReset) ? (int)asBool(rxControl[Rxc_ssReset], "ssReset") : 0;
     // The initial conditions cannot be changed for each individual; If
     // they do they need to be a parameter.
     op->nlhs = lhs.size();

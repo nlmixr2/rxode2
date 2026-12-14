@@ -174,6 +174,12 @@ extern "C" void rxParErrSet(int flags, const char *fmt, ...) {
   op_global.badSolve = bad;
 }
 
+// rxode2lincmt's solve-error recorder (.rxode2ptrs() element
+// "rxode2LinCmtSolveErr", found by name): any thread, raised after the loop.
+extern "C" void rxode2LinCmtSolveErr(const char *msg) {
+  rxParErrSet(RXPE_FREE, "%s", msg);
+}
+
 // Called from a catch (...) in a loop: records what was thrown.
 extern "C" void rxParCatch(void) {
   try {
@@ -1084,9 +1090,10 @@ static void rxDydtSwapReset(void) {
 // stages) and, when the model uses such an amount, a wrong or non-reproducible
 // result.  A vector that is not one of the subject's full-length buffers is
 // completed here with the interval-start tail, the values liblsoda reads.
-static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A,
+                                    int nAll) {
   if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
-  if (A == rxDydtFullHint && rxDydtFullHintN >= op_global.neq) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= nAll) return true;
   if (ind->solve != NULL && ind->n_all_times > 0) {
     const double *lo = ind->solve;
     const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
@@ -1097,16 +1104,21 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
 
 // The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
 // (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
-// full-length copy.
+// full-length copy.  The layout is the solved model's: its rxEffNeq() states,
+// the last op->neq - op->linOffset of them the linCmt tail, the same split the
+// drivers step (neqOde) and preSolve() fills, so an ind_solve() peer model
+// (nlmixr2est's pool) is completed too, and under a neqOverride the ODE part
+// copied is never longer than the work vector.  A peer must share the
+// installed model's linCmt layout (its storage is the installed model's):
+// rxPeerSolvable() tells a pool which peers do.
 static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
-  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
-  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
+  if (op->numLin <= 0 || op->linOffset <= 0) return A;
   rx_solve *rx = &rx_global;
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
-  if (rxDydtFullVector(rx, ind, A)) return A;
+  const int nAll = rxEffNeq(ind, op), nOde = nAll - (op->neq - op->linOffset);
+  if (nOde <= 0 || rxDydtFullVector(rx, ind, A, nAll)) return A;
   static thread_local std::vector<double> full;
-  const int nAll = op->neq, nOde = op->linOffset;
   if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
   std::copy(A, A + nOde, full.begin());
   if (ind->linCmtAlast != NULL) {
@@ -1119,10 +1131,17 @@ static double *rxDydtState(int *neq, double *A) {
 
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
-    rxDydtSwap(neq, t, A, DADT);
+    rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
     return;
   }
   dydt_global(neq, t, rxDydtState(neq, A), DADT);
+}
+
+// The peer model's dydt() as ind_solve() hands it to the per-subject drivers,
+// which call it directly rather than through dydt(): completed by rxDydtState()
+// like the installed model's.
+static void rxDydtSwapState(int *neq, double t, double *A, double *DADT) {
+  rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -2053,8 +2072,8 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
-  if (c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
-      rxDydtSwap != NULL) {
+  if ((c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
+       rxDydtSwap != NULL) || c_dydt == rxDydtSwapState) {
     c_dydt = rxDydtSwap;
   }
   if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
@@ -2662,6 +2681,16 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
                   _alagCmt <= _globals.galagCmtN)
     ? _globals.galagCmt[_alagCmt - 1] : 0;
   int _flg0 = _rxDeriveFlg(_ss, _ii, _amt);
+  if (_flg0 == EVID0_REGULAR && _ss != 0 && _ss != NA_INTEGER && _cmt > 0 &&
+      (_evid == 1 || _evid == 4 || _evid == 7)) {
+    // a steady state that would be a plain dose; deferred abort (rxode2#1728)
+    int bad = 2;
+#pragma omp atomic write
+    rx->ssInfDurAbort = bad;
+#pragma omp atomic write
+    op->badSolve = bad;
+    return -1;
+  }
   int nDosesToPush = _rxAddlApplies(_evid) ? _rxAddlCount(_ii, _addl) : 1;
   int anyPushed = 0;
   for (int _rep = 0; _rep < nDosesToPush; _rep++) {
@@ -2672,6 +2701,9 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
     // ss that reproduces the occurrence's flg
     int _doseSs = (_occFlg == EVID0_SS2) ? 2 :
       ((_occFlg == EVID0_SS || _occFlg == EVID0_SSINF) ? 1 : 0);
+    // ss = 3 keeps its seed; a linCmt() model solves it as ss = 1, which is the
+    // same steady state for a linear system (rxode2#1728)
+    if (_doseSs == 1 && _ss == 3 && op->numLin == 0) _doseSs = 3;
 
     if (isSameTimeOp(_doseTime, _curTime)) {
       if (_doseTime < _curTime) {
@@ -5600,6 +5632,9 @@ void handleSS(int *neq,
   int maxSS = op->maxSS;
   int minSS = op->minSS;
   int isSsLag = ind->wh0 == EVID0_SS20 || ind->wh0 == EVID0_SS0;
+  // ss = 3 (NONMEM): ss = 1 whose search starts from the current state rather
+  // than the initial conditions (rxode2#1728)
+  bool ss3 = _rxIsSs3Evid(getEvid(ind, ind->ix[*i]));
   bool skipDosingEvent = false, isRateDose = false;
   bool isModeled = ind->whI == EVIDF_MODEL_DUR_ON ||
     ind->whI == EVIDF_MODEL_RATE_ON;
@@ -5678,9 +5713,9 @@ void handleSS(int *neq,
         //    0 10201  10  0
         // ...
         //   10 10201 -10  0
-        int evid8 = bEvid - ind->wh0 + EVID0_INFRM;
+        int evid8 = bEvid - _rxRawFlg(bEvid) + EVID0_INFRM;
         bool foundEvid8 = false;
-        int evid1 = bEvid - ind->wh0 + EVID0_REGULAR;
+        int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
         while (!foundEvid1 && infBixds2 < ind->ndoses) {
           infBixds2++;
@@ -5793,9 +5828,9 @@ void handleSS(int *neq,
         double cIi = 0.0;
         double bDose = getDoseNumber(ind,ind->ixds);
         double cDose = bDose;
-        int evid1 = bEvid - ind->wh0 + EVID0_REGULAR;
+        int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
-        int evidOff = bEvid - ind->wh0 + EVID0_REGULAR - 2*10000;
+        int evidOff = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR - 2*10000;
         bool foundEvidOff = false;
         int curRec = infBixds;
         while (!foundEvidOff && curRec < ind->ndoses) {
@@ -5975,9 +6010,17 @@ void handleSS(int *neq,
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
-    rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-    u_inis(neq[1], yp); // Update initial conditions @ current time
-    rxDrawKeyClear(ind);
+    if (!ss3) {
+      if (op->ssReset && !doSS2) {
+        // NONMEM ss = 1 starts from the initial conditions; the linCmt()
+        // compartments solve their own steady state (rxControl(ssReset=))
+        int nOde = (op->numLin > 0 && op->linOffset < neq[0]) ? op->linOffset : neq[0];
+        std::copy(op->inits, op->inits + nOde, yp);
+      }
+      rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
+      u_inis(neq[1], yp); // Update initial conditions @ current time
+      rxDrawKeyClear(ind);
+    }
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;
@@ -6096,7 +6139,7 @@ void handleSS(int *neq,
           // one, as regular boluses (rateOn/regEvid are only set for infusions)
           int bolusEvid = getEvid(ind, ind->ix[bi]) - adjustEvidBolusLag;
           getWh(bolusEvid, &wh, &cmt, &wh100, &whI, &wh0);
-          bolusEvid = bolusEvid - wh0 + EVID0_REGULAR;
+          bolusEvid = bolusEvid - _rxRawFlg(bolusEvid) + EVID0_REGULAR;
           double bolusAmt = getDoseIndex(ind, bi);
           for (int cur = 0; cur < overIi; ++cur) {
             pushDosingEvent(startTimeD+curLagExtra+cur*curIi,
@@ -7228,11 +7271,30 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
 }
 
 // lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail):
-// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it.
+// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it, 3 = the
+// recorder _rxTestSolveErrHook() bound is called and the solve goes on.
 static int rxTestParFailMode = 0;
 extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
   return R_NilValue;
+}
+// Binds the .rxode2ptrs() element "rxode2LinCmtSolveErr" by name, as
+// rxode2lincmt does; TRUE when found.
+typedef void (*rxTestSolveErr_t)(const char *msg);
+static rxTestSolveErr_t rxTestSolveErrFn = NULL;
+extern "C" SEXP _rxTestSolveErrHook(SEXP p) {
+  rxTestSolveErrFn = NULL;
+  SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
+  if (TYPEOF(p) == VECSXP && TYPEOF(nm) == STRSXP) {
+    for (int i = (int)Rf_length(p) - 1; i >= 0; --i) {
+      if (!strcmp(CHAR(STRING_ELT(nm, i)), "rxode2LinCmtSolveErr")) {
+        SEXP e = VECTOR_ELT(p, i);
+        if (TYPEOF(e) == EXTPTRSXP) rxTestSolveErrFn = (rxTestSolveErr_t)R_ExternalPtrAddrFn(e);
+        break;
+      }
+    }
+  }
+  return Rf_ScalarLogical(rxTestSolveErrFn != NULL);
 }
 // A subject whose lsoda work memory could not be set up.
 static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
@@ -7241,6 +7303,9 @@ static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_
 }
 static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
   if (rxTestParFailMode == 2) throw std::bad_alloc();
+  if (rxTestParFailMode == 3 && rxTestSolveErrFn != NULL) {
+    rxTestSolveErrFn("linCmt test: not enough memory for the rate history");
+  }
   if (rxTestParFailMode == 1) {
     opt->mxordn = -1; // check_opt() refuses it, as it would an invalid option
   }
@@ -11070,6 +11135,17 @@ static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dy
   RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
 }
 
+// True when a caller's callback differs from the installed model's.
+static inline bool rxIsPeerDydt(t_dydt f) {
+  return f != NULL && f != dydt && f != dydt_global;
+}
+static inline bool rxIsPeerLsoda(t_dydt_lsoda_dum f) {
+  return f != NULL && f != dydt_lsoda_dum && f != dydt_lsoda_dum_global;
+}
+static inline t_dydt_liblsoda rxPeerLls(t_dydt_liblsoda f) {
+  return (f != NULL && f != dydt_liblsoda) ? f : NULL;
+}
+
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
@@ -11094,10 +11170,9 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   _rxEsForeign = rxEsIsForeign(c_dydt);
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
-  rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
-  bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
-  bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
-                dydt_lsoda != dydt_lsoda_dum_global);
+  rxDydtLlsSwap = rxPeerLls(dydt_lls);
+  bool swapD = rxIsPeerDydt(c_dydt);
+  bool swapL = rxIsPeerLsoda(dydt_lsoda);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
   // a peer uses its own registered band (rxSetModelBand())
   rxBandSwapSet(swapD ? c_dydt : NULL);
@@ -11107,7 +11182,9 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
     rxDydtSwapDepth++;
     rxDydtSwapN.fetch_add(1, std::memory_order_relaxed);
   }
-  ind_solve0_caught(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  // a mixed linCmt() + ODE peer reads its linCmt tail: complete the drivers' vector
+  t_dydt c_dydt0 = (swapD && op_global.numLin > 0) ? rxDydtSwapState : c_dydt;
+  ind_solve0_caught(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt0, u_inis, jt);
   if (swap) {
     rxDydtSwapDepth--;
     rxDydtSwapN.fetch_sub(1, std::memory_order_relaxed);
@@ -11369,11 +11446,12 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 }
 
 // Test hook: solve every subject of the current solve with a PEER model's
-// functions (state count `neqS`, parameters in the same order), the way
-// nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
-// every row, with the peer's right-hand-side calls as attribute "dadt".
+// functions (its rxModelVars() `mv`, state count `neqS`, parameters in the
+// same order), the way nlmixr2est's odeSwapSolveInd() does, refusing a peer
+// rxPeerSolvable() refuses.  Returns time, evid and the states of every row,
+// with the peer's right-hand-side calls as attribute "dadt".
 // Nothing but the tests drives this.
-extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
+extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
   int pn = Rf_asInteger(neqS);
@@ -11381,6 +11459,10 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
       rxSolveIsSetup() == 0 || pn < 0 || pn > rx->op->neq) {
     return R_NilValue;
   }
+  if (!rxPeerSolvable(mv, pn)) {
+    (Rf_error)("the peer's linCmt() layout differs from the installed model's");
+  }
+  SEXP trans = VECTOR_ELT(mv, RxMv_trans);
   const char *lib = CHAR(STRING_ELT(trans, 0));
   t_dydt p_dydt = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
   t_update_inis p_inis = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));

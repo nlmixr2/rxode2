@@ -162,6 +162,7 @@
 #define Rxc_compileCores 158
 #define Rxc_lsodaSensBlock 159
 #define Rxc_band 160
+#define Rxc_ssReset 161
 #define RxMv_params 0
 #define RxMv_lhs 1
 #define RxMv_state 2
@@ -222,6 +223,7 @@
 #define RxMvFlag_timeDep 21
 #define RxMvFlag_subjConst 22
 #define RxMvFlag_nCross 23
+#define RxMvFlag_doseHist 24
 
 #define RxMvTrans_lib_name 0
 #define RxMvTrans_jac 1
