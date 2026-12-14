@@ -2174,6 +2174,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           return;
         }
         tOff = tc; cutOff = true;
+      } else if (_wh0 != EVID0_REGULAR && R_FINITE(tOff)) {   // a reset or later ss dose cancels an ss dose's window too
+        const double tc = resetAfter(tOn, tOff, _cmt);
+        if (tc >= 0.0) { tOff = tc; cutOff = true; }
       }
       // a compartment switched off inside the window ends it there: the end does not move with the parameters
 
