@@ -294,6 +294,39 @@ static lsAdjLimCache &lsAdjLimTls() { static thread_local lsAdjLimCache lc; retu
 static double lsAdjStabLimit(int q, const double *el) { return lsAdjStabLimit(q, el, lsAdjLimTls()); }
 static const double lsAdjGrowMax = 1e4;
 
+// ---- self-check report (RX_LSADJ_SELFCHECK) -------------------------------------
+// R's API is not thread safe, so a subject solved on a worker thread keeps its report
+// lines here (under a critical section) and the main thread prints them after the solve.
+#include <cstdarg>
+#include <string>
+static std::string lsAdjSelfCheckBuf;
+static void lsAdjSelfCheckAdd(const char *fmt, ...) R_PRINTF_FORMAT(1, 2);
+static void lsAdjSelfCheckAdd(const char *fmt, ...) {
+  char line[512];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof(line), fmt, args);
+  va_end(args);
+#ifdef _OPENMP
+#pragma omp critical(lsAdjSelfCheck)
+#endif
+  {
+    try { lsAdjSelfCheckBuf += line; } catch (...) {}   // out of memory drops the line; never throw out of the region
+  }
+}
+// print and clear the kept report; a no-op inside a parallel region (a later serial call prints it)
+static void lsAdjSelfCheckFlush(void) {
+  if (omp_in_parallel()) return;
+  std::string out;
+#ifdef _OPENMP
+#pragma omp critical(lsAdjSelfCheck)
+#endif
+  {
+    out.swap(lsAdjSelfCheckBuf);
+  }
+  if (!out.empty()) REprintf("%s", out.c_str());
+}
+
 // ---- the Jacobian companion --------------------------------------------------------
 // With a Jacobian companion registered (rxode2AdjJacSet) a step's linearization is one companion call: every
 // nonzero dF/dy, dF/dp entry, the dose / initial-condition rows and (on request) the outputs' gradients.  The
@@ -1613,7 +1646,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   {
     const rx_solving_options *o = ind->op != NULL ? ind->op : op;
     lsEnv.nc = o->neq + o->extraCmt;
-    if (ind->on != NULL) for (int c = 0; c < nBase; ++c) lsEnv.on0.push_back(ind->on[c]);
+    if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
+      lsEnv.on0.push_back(ind->on[c]);
+      if (!ind->on[c]) T.anyOff = true;   // (an off record at the last time opens no segment: the segments keep their own flags)
+    }
     if (ind->tlastS != NULL) {
       rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
       lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
@@ -2495,16 +2531,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   struct lsSsP { int st = 0, bCmt = -1; double bAmt = 0.0; rk4s_rec rec; rksTableau tab; std::vector<double> pc, Mi; };   // st: 0 not built, 1 ready, 2 cannot be formed; pc: the companion's states at every stage
   std::vector<lsSsP> ssPs(_lsSsAll.size());
   size_t ssPper = 0;
-  // An observation record's place in the sweep: its segment, and the events at its time that no
-  // segment start carries (evAt).
+  // An observation record's place in the sweep: its segment (-1: before the first, it reads the
+  // initial conditions), and the events at its time that no segment start carries (evAt).
   struct lsObs { int seg; double t; std::vector<lsAdjEv> evAt; };
   auto obsAt = [&](int i, double ti, const double *out) {
     lsObs O{0, ti, {}};
     for (int sgi = (int)LSg.size() - 1; sgi >= 0; --sgi) { if (LSg[sgi].t0 <= ti + 1e-9) { O.seg = sgi; break; } }
-    // No segment opens after the events at the last record time, so an observation there
-    // transposes the events recorded before it itself.
-    if (LSg[O.seg].t0 < ti - 1e-9) {
-      O.evAt = lsEventsAt(ti, i, out, preAt(ti, LSs.size()));
+    // A segment opens after all the events at its time; an observation recorded before one of
+    // them (tieOrder = "data") reads the state before that segment, as the previous one ends.
+    if (fabs(LSg[O.seg].t0 - ti) <= 1e-9) {
+      for (int j = i + 1; j < ind->n_all_times; ++j) {
+        if (fabs(ind->timeThread[ind->ix[j]] - ti) > 1e-8) break;
+        const int ej = getEvid(ind, ind->ix[j]);
+        if (ej == 3 || isDose(ej)) { --O.seg; break; }
+      }
+    }
+    // No segment opens after the events at the last record time, so an observation there (or
+    // before the segment opened at its time) transposes the events recorded before it itself.
+    if (O.seg < 0 || LSg[O.seg].t0 < ti - 1e-9) {
+      // the state before the events at ti: the end of the step before the next segment opens
+      const size_t nBefore = (O.seg + 1 < (int)LSg.size()) ? LSg[O.seg + 1].stepBegin : LSs.size();
+      O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore));
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
       if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
@@ -2513,7 +2560,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // A reset recorded before this observation but after its segment opened means liblsoda took no
   // step since the reset (e.g. an all-zero state): the observation reads the initial condition.
-  auto atReset = [&](const lsObs &O, double tReset) { return tReset > LSg[O.seg].t0 + 1e-9 && tReset < O.t - 1e-9; };
+  auto atReset = [&](const lsObs &O, double tReset) { return O.seg >= 0 && tReset > LSg[O.seg].t0 + 1e-9 && tReset < O.t - 1e-9; };
   const bool seeded = rk4sSeedActive();
   {
     // One backward sweep for all cover sets: each observation's covector, through its coincident events, is added
@@ -3084,9 +3131,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             mapX(P, V, E.cmt, E.type == 5 ? 0.0 : E.factor);
           } else if (E.type == 21) {            // a phantom dose: no state map
             if (head && op->adjDlagOff >= 0) bolusL(P, V, evs, e, tBack, yBack, sgi);
-          } else if (E.type == 20) {            // a compartment switched off: x_c := its initial value
+          } else if (E.type == 20) {            // a compartment switched off: x_c := the solve's fixed initial value (a constant, not x_c(0)(p))
             if (seg >= 0 && op->adjDlagOff >= 0) onOffLag(P, V, seg, E, false);
-            if (dx0P != NULL) addC(P, V, E.cmt, dx0P, 1.0, muK);
             mapX(P, V, E.cmt, 0.0);
             preState(E, yEv);
           }
@@ -3170,7 +3216,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         bool keepS = true;
         if (rst) { iniX(P0, Sx); keepS = false; }
-        else if (!O.evAt.empty()) { evalD(O.t, getSolve(i), dosB); keepS = eventsX(P0, Sx, O.evAt, NULL, O.seg, false, true, O.t, getSolve(i)); }
+        else if (!O.evAt.empty()) { evalD(O.t, getSolve(i), dosB); keepS = eventsX(P0, Sx, O.evAt, NULL, std::max(O.seg, 0), false, true, O.t, getSolve(i)); }
+        if (keepS && O.seg < 0) { iniX(P0, Sx); keepS = false; }   // before the first segment: the initial conditions
         if (keepS) ob.push_back({O.seg, bracketStep(O.seg, O.t), O.t}); else rxMemResize(adjointSweep, sz, base);
         ++o;
       }
@@ -3531,7 +3578,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // infusion models (the replay dydt lacks the runtime infusion rate; validate
   // those vs dop853s).
   if (getenv("RX_LSADJ_SELFCHECK") && hasInfusion) {
-    REprintf("[lsadj] self-check skipped (infusion forcing not modeled in the replay); validate vs dop853s\n");
+    lsAdjSelfCheckAdd("[lsadj] self-check skipped (infusion forcing not modeled in the replay); validate vs dop853s\n");
   } else if (getenv("RX_LSADJ_SELFCHECK")) {
     int R = maxRows;
     std::vector<double> yhP((size_t)(R + 2) * nBase, 0.0);
@@ -3587,7 +3634,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (E.type == 3 && sg > 0) {
           for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] = dx0P ? dx0P[c * np + p] : 0.0;
         } else if (E.type == 20) {
-          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = dx0P ? dx0P[(size_t)E.cmt * np + p] : 0.0;
+          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = 0.0;   // (the solve's fixed initial value: no dx0/dp)
         } else if (E.type == 5 || E.type == 6) {
           const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL;
           for (int p = 0; p < np; ++p) {
@@ -3725,7 +3772,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     int nSwitch = 0, maxNq = 1;
     for (size_t n = 0; n < nStep; ++n) { if (n > 0 && LSs[n].meth != LSs[n-1].meth) ++nSwitch; maxNq = std::max(maxNq, LSs[n].nq); }
-    REprintf("[lsadj] max|adjoint - discrete_forward_sens| = %.3e | primal_replay_err = %.3e | nStep=%zu nSeg=%zu maxOrder=%d methodSwitches=%d\n",
+    lsAdjSelfCheckAdd("[lsadj] max|adjoint - discrete_forward_sens| = %.3e | primal_replay_err = %.3e | nStep=%zu nSeg=%zu maxOrder=%d methodSwitches=%d\n",
              worstSens, worstPrimal, nStep, LSg.size(), maxNq, nSwitch);
     {   // what liblsoda executed: steps by method and corrector kind, passes, the largest |h el1 J_ii| per kind
       int nA = 0, nBd = 0, nAc = 0, nBf = 0, it1 = 0, it2 = 0, it3 = 0; double xA = 0.0, xB = 0.0;
@@ -3736,7 +3783,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (st.meth == 1) { ++nA; if (st.chord) ++nAc; xA = std::max(xA, xm); } else { ++nBd; if (!st.chord) ++nBf; xB = std::max(xB, xm); }
         if (st.nIt <= 1) ++it1; else if (st.nIt == 2) ++it2; else ++it3;
       }
-      REprintf("[lsadj] Adams steps %d (chord-flagged %d, max |h el1 J_ii| %.3g) BDF steps %d (functional-flagged %d, max %.3g) passes 1/2/3+: %d/%d/%d | max|sens| %.3e max|d acor| %.3e | P rebuilds %zu\n",
+      lsAdjSelfCheckAdd("[lsadj] Adams steps %d (chord-flagged %d, max |h el1 J_ii| %.3g) BDF steps %d (functional-flagged %d, max %.3g) passes 1/2/3+: %d/%d/%d | max|sens| %.3e max|d acor| %.3e | P rebuilds %zu\n",
                nA, nAc, xA, nBd, nBf, xB, it1, it2, it3, sensMax, worstGrow, LSp.size());
     }
   }
@@ -3753,6 +3800,7 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_
   opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
   // the right-hand side of the model being solved (the pool's slot), not the global of the model loaded last
   ind_liblsodaadj_0(rx, op, opt, solveid, dydt_lls, c_dydt, u_inis);
+  lsAdjSelfCheckFlush();
 }
 
 extern "C" void par_liblsodaadj(rx_solve *rx) {
@@ -3790,7 +3838,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
       // rx->ordId walks positions (sortIds); the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      ind_liblsodaadj_0(rx, op, opt, _id, dydt_liblsoda, dydt, update_inis);   // par_*: the installed model
+      RX_PAR_SUBJECT(rx, op, _id, ind_liblsodaadj_0(rx, op, opt, _id, dydt_liblsoda, dydt, update_inis);)   // par_*: the installed model
       if (displayProgress) {
 #pragma omp critical
         cur++;
@@ -3810,6 +3858,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
     }
   }
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
+  lsAdjSelfCheckFlush();
   if (abort == 1) { op->abort = 1; par_progress(cur, nsolve, curTick, cores, t0, 1); }
   else if (displayProgress && curTick < 50) par_progress(nsolve, nsolve, curTick, cores, t0, 0);
 }

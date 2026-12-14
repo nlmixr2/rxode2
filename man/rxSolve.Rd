@@ -397,7 +397,7 @@ parallel thread-based solving and honors \code{cores}.
 \item \code{"ab"} -- Adams-Bashforth multi-step solver with a direct implementation
 (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-method (step size controlled by \code{hmin}).
+method (step size controlled by \code{hmin}).  Supports \code{delay()}.
 \item \code{"abm"} -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 \item \code{"dop5"} -- DOPRI5 solver using Boost's odeint library (supports dense output).
 \item \code{"bs"} -- Bulirsch-Stoer solver using Boost's odeint library (supports dense output).
@@ -1437,7 +1437,11 @@ than its record's (an additional dosing item or a dose moved by
 \code{alag()}) takes the time-varying covariates imputed at its actual
 dosing time (\code{FALSE}) or keeps the covariates at the record of the
 dose (\code{TRUE}, as NONMEM does).  By default \code{FALSE}, or \code{TRUE} with
-\code{nonmem = TRUE}.}
+\code{nonmem = TRUE}.  With \code{FALSE} under \code{nocb}, an \code{addl} repeat's
+\code{alag()} reads the dose record it repeats, which schedules the repeat
+(NONMEM's \code{ALAG1}), while its \code{f()}, \code{dur()} and \code{rate()} read the
+record where it is given, as \code{F1}, \code{D1} and \code{R1} do, so they can read
+different records.}
 
 \item{addlDropSs}{When there are steady state doses with an \code{addl}
 specification the steady state flag is dropped with repeated
