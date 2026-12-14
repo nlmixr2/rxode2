@@ -27,8 +27,10 @@ schedule in the event table).}
 (\code{addl} repetitions always use \code{ss = 0}).
 \describe{
 \item{\code{0}}{No steady-state (default).}
-\item{\code{1}}{Steady-state additive: add SS solution to current state.}
-\item{\code{2}}{Steady-state replace: replace current state with SS solution.}
+\item{\code{1}}{Steady-state replace: replace current state with SS solution.}
+\item{\code{2}}{Steady-state additive: add SS solution to current state.}
+\item{\code{3}}{As \code{1}, but the steady-state search starts from the current
+state (NONMEM \code{SS=3}).}
 }}
 }
 \value{
