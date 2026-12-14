@@ -187,6 +187,30 @@ rxTest({
     )
   })
 
+  test_that("a lagged ss = 2 infusion (#2331)", {
+    .e2 <- function(...) {
+      et(amt = 50, cmt = "depot") |>
+        et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 2, ...) |>
+        et(.ot2)
+    }
+    # lag < ii, the infusion wrapping past the period end, and lag > ii
+    for (.lg in c(1.3, 3.2, 5.3)) {
+      .expectFo(.lgT, .e2(rate = 50), c(.p, lg = .lg))
+    }
+    .lgF <- paste0(.lgT, "\nf(depot) <- fd")
+    .expectFo(.lgF, .e2(rate = 50), c(.p, lg = 1.3, fd = 0.7))
+    .expectFo(.lgF, .e2(rate = 50), c(.p, lg = 3.2, fd = 0.7))
+    .expectFo(.lgF, .e2(dur = 2), c(.p, lg = 1.3, fd = 0.7))
+    .expectFo(
+      .lgT,
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |>
+        et(time = 8, amt = 100, cmt = "depot", ii = 4, ss = 2, rate = 50) |>
+        et(c(1, 3, 5, 9, 10, 11, 13)),
+      c(.p, lg = 1.3)
+    )
+    .expectFo(.lgT, et(amt = 100, cmt = "depot", ii = 4, ss = 2, rate = 50) |> et(.ot), c(.p, lg = 1.3))
+  })
+
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
     .refused <- function(txt, ev, p) {
       .out <- utils::capture.output(
@@ -199,9 +223,7 @@ rxTest({
     }
     .refused(
       .lgT,
-      et(amt = 50, cmt = "depot") |>
-        et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 2, rate = 50) |>
-        et(c(1, 5, 9)),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 20) |> et(.ot),
       c(.p, lg = 1.3)
     )
   })
