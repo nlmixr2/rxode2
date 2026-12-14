@@ -500,7 +500,19 @@ rxPde <- function(model) {
   if (is.null(.nm)) {
     .nm <- rep("", length(.a))
   }
-  .usage <- paste0("'", .v, "' is indexed as ", .v, "[", paste(.gn, collapse = ", "), "] or with values like ", .v, "[", .gn[1], " = value]")
+  .usage <- paste0(
+    "'",
+    .v,
+    "' is indexed as ",
+    .v,
+    "[",
+    paste(.gn, collapse = ", "),
+    "] or with values like ",
+    .v,
+    "[",
+    .gn[1],
+    " = value]"
+  )
   .point <- list()
   .cur <- character(0)
   for (.k in seq_along(.a)) {
