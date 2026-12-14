@@ -224,6 +224,7 @@ rxSolve(
   compileCores = NULL,
   lsodaSensBlock = FALSE,
   band = "auto",
+  ssReset = FALSE,
   envir = parent.frame()
 )
 
@@ -1555,8 +1556,10 @@ delivered: the rate read at a record holds until the next one, or with
 \code{nonmem = TRUE} the rate read with a record applies to the interval it
 ends.  A re-read rate changes the rate and moves the end of the infusion
 so the dose amount is kept.  Steady-state doses, doses added while
-solving and event sensitivities always keep the rate of the dose.  The
-adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+solving and event sensitivities always keep the rate of the dose (a solve
+of a model with forward sensitivities then differs from the same model
+without them when the rate can change during an infusion).  The adjoint
+reads a modeled rate at the dose, so an adjoint solve stops when the
 rate can change (it reads time, a state, \code{newind}, a covariate or a statement
 that does) and the data request a modeled rate, unless \code{rateAtDoseTime = TRUE}.}
 
@@ -2060,6 +2063,13 @@ band is at most a quarter of them wide, such as method-of-lines PDEs
 (see \code{rxPde()}); \code{TRUE} uses it whenever it is narrower than the system;
 \code{FALSE} keeps the dense Jacobian; \code{c(ml, mu)} gives the lower and upper
 bandwidth directly (too narrow a band gives a wrong Jacobian).}
+
+\item{ssReset}{When \code{TRUE}, an \code{ss = 1} dose starts its steady-state search
+from the initial conditions, as NONMEM does; \code{ss = 3} always starts from
+the current state.  When \code{FALSE} (default) \code{ss = 1} also starts from the
+current state.  The two differ only for a nonlinear model whose steady
+state depends on where the search starts.  The ODE states of a \code{linCmt()}
+model are reset; its linear compartments are not.}
 
 \item{envir}{is the environment to look for R user functions
 (defaults to parent environment)}
