@@ -2060,7 +2060,7 @@
 #' emitted into the expansion automatically, inferred from `method`.  For a
 #' model with `delay()`, the adjoint is the exact transpose of the steps'
 #' history lookups and the steps land on the delay breakpoints;
-#' `"liblsodaadj"` and `"abs"` do not support `delay()`.  Where
+#' `"liblsodaadj"` does not support `delay()`.  Where
 #' the state sits at an equilibrium while its sensitivity does not (eg an
 #' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
 #' error control does not see the sensitivity either: `"liblsodaadj"` then
@@ -3147,45 +3147,4 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     reads = .flag("doseHist"),
     moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
   )
-}
-
-#' Can the dose history of a subject of these events change during its solve?
-#'
-#' It does with more than one dose, or with one dose after the subject's first time.
-#' @param events the events; `TRUE` when they cannot be read
-#' @return logical
-#' @noRd
-.rxEvDoseHistChanges <- function(events) {
-  .ev <- tryCatch(as.data.frame(events), error = function(e) NULL)
-  if (is.null(.ev)) {
-    return(TRUE)
-  }
-  .addl <- .rxEvCol(.ev, "addl")
-  if (!is.null(.addl) && any(.addl > 0, na.rm = TRUE)) {
-    return(TRUE)
-  }
-  .evid <- .rxEvCol(.ev, "evid")
-  .amt <- .rxEvCol(.ev, "amt")
-  .time <- .rxEvCol(.ev, "time")
-  if (is.null(.time)) {
-    return(TRUE)
-  }
-  .time <- as.numeric(.time)
-  .dose <- if (!is.null(.evid)) {
-    !is.na(.evid) & !(.evid %in% c(0, 2))
-  } else if (!is.null(.amt)) {
-    !is.na(.amt) & .amt != 0
-  } else {
-    rep(FALSE, nrow(.ev))
-  }
-  .id <- .rxEvCol(.ev, "id")
-  .id <- if (is.null(.id)) rep("1", nrow(.ev)) else as.character(.id)
-  any(vapply(
-    split(seq_len(nrow(.ev)), .id),
-    function(.i) {
-      .d <- .i[.dose[.i]]
-      length(.d) > 1L || (length(.d) == 1L && .time[.d] > min(.time[.i], na.rm = TRUE))
-    },
-    logical(1)
-  ))
 }

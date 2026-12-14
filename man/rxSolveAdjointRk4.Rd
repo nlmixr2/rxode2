@@ -37,7 +37,7 @@ method, and drops the internal \verb{rx__adj*} lhs, returning the full-trajector
 emitted into the expansion automatically, inferred from \code{method}.  For a
 model with \code{delay()}, the adjoint is the exact transpose of the steps'
 history lookups and the steps land on the delay breakpoints;
-\code{"liblsodaadj"} and \code{"abs"} do not support \code{delay()}.  Where
+\code{"liblsodaadj"} does not support \code{delay()}.  Where
 the state sits at an equilibrium while its sensitivity does not (eg an
 \code{ss = 1} infusion whose duration is a multiple of \code{ii}, with \code{f()}), the
 error control does not see the sensitivity either: \code{"liblsodaadj"} then

@@ -2,8 +2,9 @@ rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
   # The one-step `s` methods' discrete adjoint of a delay() model: each stage's
   # delayed Jacobian sends its costate back through the cubic-Hermite history of
-  # the step it read, and the steps land on the delay breakpoints.
-  .meths <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")
+  # the step it read, and the steps land on the delay breakpoints.  abs does the
+  # same for its RK4 stages and each Adams-Bashforth history point.
+  .meths <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "abs")
   .dd <- "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, 1) - kb*b"
   .ot <- c(0.3, 0.7, 1.3, 2.2, 3.1, 4.4, 5.5, 6.6, 8.3, 10.1, 12.3)
 
@@ -42,7 +43,7 @@ rxTest({
       method = m,
       atol = 1e-10,
       rtol = 1e-10,
-      hmin = if (m == "rk4s") 0.002 else 0
+      hmin = if (m %in% c("rk4s", "abs")) 0.002 else 0
     )
   }
   .expectFd <- function(txt, ev, p, tol = 1e-7) {
@@ -108,15 +109,12 @@ rxTest({
     )
   })
 
-  test_that("liblsodaadj and abs refuse a delay model; two delays of one state in one equation are refused", {
+  test_that("liblsodaadj refuses a delay model; two delays of one state in one equation are refused", {
     .ev <- et(amt = 100, cmt = "a") |> et(.ot)
-    for (.m in c("liblsodaadj", "abs")) {
-      expect_error(
-        .adj(.dd, .ev, c(k = 0.5, kb = 0.3), .m),
-        "do not support delay",
-        label = .m
-      )
-    }
+    expect_error(
+      .adj(.dd, .ev, c(k = 0.5, kb = 0.3), "liblsodaadj"),
+      "does not support delay"
+    )
     expect_error(
       .adj(
         "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, 1) + 0.3*k*delay(a, 2.5) - kb*b",

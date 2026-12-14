@@ -1024,7 +1024,11 @@
 #'   `alag()`) takes the time-varying covariates imputed at its actual
 #'   dosing time (`FALSE`) or keeps the covariates at the record of the
 #'   dose (`TRUE`, as NONMEM does).  By default `FALSE`, or `TRUE` with
-#'   `nonmem = TRUE`.
+#'   `nonmem = TRUE`.  With `FALSE` under `nocb`, an `addl` repeat's
+#'   `alag()` reads the dose record it repeats, which schedules the repeat
+#'   (NONMEM's `ALAG1`), while its `f()`, `dur()` and `rate()` read the
+#'   record where it is given, as `F1`, `D1` and `R1` do, so they can read
+#'   different records.
 #'
 #' @param addlCovAtTime Boolean that sets what an `addl` repeat that does
 #'   not keep its covariates (`addlKeepsCov = FALSE`) reads for `alag()` and
@@ -4394,19 +4398,17 @@ rxSolve.default <- function(
       )
     }
   }
-  # cvodesadj and abs reverse the solve with the dose history of its last record:
-  # right when that history holds over the whole solve (one dose, at the first
-  # time), wrong (silently) for a model that reads it when it changes.
+  # cvodesadj and abs reverse the dose history of the event records, not one the
+  # model changes itself (a dose it pushes, or an alag()).
   if (.ctl$method %in% c(208L, 221L)) {
     .mvDh <- rxModelVars(object)
     .dh <- .rxAdjointDoseHist(.mvDh)
-    if (any(.mvDh$lhs == "rx__adjFX_0_0__") && .dh$reads && (.dh$moves || .rxEvDoseHistChanges(events))) {
+    if (any(.mvDh$lhs == "rx__adjFX_0_0__") && .dh$reads && .dh$moves) {
       stop(
         "method='",
         if (.ctl$method == 208L) "abs" else "cvodesadj",
         "' cannot calculate sensitivities of a model that reads the dose history (tad(), tlast(), dosenum(), ...) ",
-        "when it changes during the solve (several doses, a dose after the first time, alag() or a dose from ",
-        "the model); use method='dop853s' or forward sensitivities",
+        "when the model changes it (alag() or a dose from the model); use method='dop853s' or forward sensitivities",
         call. = FALSE
       )
     }
@@ -4708,20 +4710,22 @@ rxSolve.default <- function(
     .stiff2 <- if (is.null(.ctl$stiff2)) 0L else as.integer(.ctl$stiff2)
     if (.ctl$method %in% 110:114) {
       # the device integrators keep each subject's delay() history themselves
-    } else if (.ctl$method %in% c(202L, 208L)) {
-      # liblsodaadj and abs record no delay() history and their backward pass
-      # has no delayed-Jacobian term
+    } else if (.ctl$method == 8L) {
+      # ab records a cubic-Hermite history of each step itself
+    } else if (.ctl$method == 202L) {
+      # liblsodaadj records no delay() history and its backward pass has no
+      # delayed-Jacobian term
       stop(
-        "'liblsodaadj' and 'abs' do not support delay(); use 'cvodesadj' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
+        "'liblsodaadj' does not support delay(); use 'cvodesadj', 'abs' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
         call. = FALSE
       )
     } else if (.ctl$method >= 200L) {
       # discrete-adjoint rk4s methods record their own cubic-Hermite dense
       # history per accepted step and carry the backward anticipating term
       # (delayed Jacobian) in every backward fill -- explicit, stiff (ros4s,
-      # radauiia5s) and the dop853s+ros4s composite -- and cvodesadj records
-      # the history from CVODE's interpolant with the same backward term, so
-      # all support delay().
+      # radauiia5s) and the dop853s+ros4s composite -- cvodesadj records
+      # the history from CVODE's interpolant and abs (208) the history of its
+      # own steps, each with the same backward term, so all support delay().
     } else if (.ctl$method == 2L && !isTRUE(.ctl$dense)) {
       # liblsoda is the overall default; switch DDE models to dop853 + ros4
       # (an explicit dense = TRUE keeps liblsoda)
@@ -4741,7 +4745,7 @@ rxSolve.default <- function(
       }
     } else {
       stop(
-        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
+        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'ab', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
         call. = FALSE
       )
     }
@@ -6640,7 +6644,7 @@ rxEtDispatchSolve.rxode2et <- function(x, ...) {
 #' * `"ab"` -- Adams-Bashforth multi-step solver with a direct implementation
 #'   (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 #'   then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-#'   method (step size controlled by `hmin`).
+#'   method (step size controlled by `hmin`).  Supports `delay()`.
 #'
 #' * `"abm"` -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 #'
