@@ -113,4 +113,31 @@ rxTest({
     ))
     expect_true(all(is.na(.a$rx__sens_center_BY_ld__)))
   })
+
+  test_that("liblsodaadj ends a modeled ss infusion's window at a later reset", {
+    .cs <- .cases$dur15
+    for (.ld in c(15, 8)) {
+      .cs$p["ld"] <- log(.ld)
+      .e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12, rate = -2) |>
+        et(time = 6, evid = 3) |>
+        et(amt = 50, time = 6, cmt = "center") |>
+        et(.obs)
+      .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
+      .a <- rxSolveAdjointRk4(
+        .cs$txt,
+        .e,
+        params = .cs$p,
+        calcSens = names(.cs$p),
+        method = "liblsodaadj",
+        atol = 1e-10,
+        rtol = 1e-10,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 50000
+      )
+      for (.n in names(.ref)) {
+        expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.ld, .n))
+      }
+    }
+  })
 })
