@@ -3583,10 +3583,11 @@ rxTest({
     }
     expect_error(etTrans(.ev(addl = -3L), .mod), "'addl' cannot be negative \\(id: 1, row: 1\\)")
     expect_error(etTrans(.ev(ss = -1L), .mod), "'ss' cannot be negative \\(id: 1, row: 1\\)")
-    # 99 is the missing-ss placeholder in nlmixr2data and stays a plain dose
-    for (.ss in c(0L, 1L, 2L, 99L, NA_integer_)) {
+    for (.ss in c(0L, 1L, 2L, NA_integer_)) {
       expect_error(etTrans(.ev(ss = .ss), .mod), NA)
     }
+    # 99 (the nlmixr2data placeholder) stays a plain dose, with a warning (#1867)
+    expect_warning(etTrans(.ev(ss = 99L), .mod), "solved as an ordinary dose")
     expect_error(etTrans(.ev(addl = NA_integer_), .mod), NA)
     # a fraction in (-1, 0) is not truncated to 0 before the check
     expect_error(etTrans(.ev(addl = -0.5), .mod), "'addl' cannot be negative")
