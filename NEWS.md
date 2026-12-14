@@ -12,6 +12,11 @@
   nonlinear model whose steady state depends on the start.  A `linCmt()` model
   solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
   ODEs and `ssReset = TRUE` (#1728).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) and `liblsodaadj` support an `ss = 2`
+  (steady-state superposition) infusion whose rate or duration is modeled
+  (`rate()`/`dur()`, a periodic infusion shorter than `ii`), which used to stop
+  with an unsupported steady-state error (#2330).
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -1417,6 +1422,11 @@
   observation listed before a co-timed dose, replace, multiply or reset record
   had that record's jump in its sensitivities, also in the seeded sweep
   (#2311).
+- The adjoint sensitivity to a modeled `f()` of a fixed-rate or fixed-duration
+  `ss = 2` infusion (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite
+  and `liblsodaadj`) left out the infusion the `ss = 2` record starts, whose
+  stop (fixed rate) or rate (fixed duration) moves with F, and was wrong after
+  that infusion ended (#2330).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
