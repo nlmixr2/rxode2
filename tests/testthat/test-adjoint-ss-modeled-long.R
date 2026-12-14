@@ -72,4 +72,30 @@ rxTest({
       }
     })
   }
+
+  test_that("a regular modeled infusion at the time of a long ss one keeps its own window", {
+    .cs <- .cases$dur15
+    .e <- et(amt = 100, cmt = "depot", time = 6, ss = 1, ii = 12, rate = -2) |>
+      et(amt = 30, cmt = "depot", time = 6, rate = -2) |>
+      et(.obs)
+    .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
+    for (.m in c("rk4s", "dop853s")) {
+      .a <- rxSolveAdjointRk4(
+        .cs$txt,
+        .e,
+        params = .cs$p,
+        calcSens = names(.cs$p),
+        method = .m,
+        atol = 1e-10,
+        rtol = 1e-10,
+        hmin = if (.m == "rk4s") 0.001 else 0,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 50000
+      )
+      for (.n in names(.ref)) {
+        expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.m, .n))
+      }
+    }
+  })
 })
