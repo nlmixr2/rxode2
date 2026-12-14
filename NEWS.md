@@ -599,9 +599,8 @@
 - `rxModelVars(list())` (or any unnamed list) now gives the usual "need an rxode2-type object" error instead
   of aborting R in a debug build (#2312).
 - `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
-  `tlast()`, `podo()`, `dosenum()`) when that history changes during the solve (several doses, one dose after the
-  subject's first time, a modeled `alag()`, or doses the model pushes with `bolus()`, `evid_()`, ...): they returned a
-  gradient up to 100 % wrong without a message.  The parser records such a read as the new `doseHist` entry of
+  `tlast()`, `podo()`, `dosenum()`) when the model changes that history itself (a modeled `alag()`, or doses the model
+  pushes with `bolus()`, `evid_()`, ...): they returned a gradient up to 100 % wrong without a message.  The parser records such a read as the new `doseHist` entry of
   `rxModelVars()$flags`.
 - `cmt()` of a variable assigned a constant (`cp <- 5; cmt(cp)`, in either
   order) left it `NA` in every row, and so was anything computed from it.  The
@@ -1351,6 +1350,18 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- `method = "cvodesadj"` and `method = "abs"` now give the right adjoint
+  sensitivities across a record that switches a compartment off (a negative
+  compartment, `evid = 2` with `cmt < 0`) and across records that change the
+  dose history the model reads (`tad()`, `podo()`, `dosenum()`, `transit()`
+  with a later `evid = 7` record, several doses).  The backward pass used the
+  on flags and dose history of the last record for every step, so the
+  sensitivities were wrong without a message.  An off record that moves with its
+  compartment's `alag()` (one depending on a sensitivity parameter), or that
+  ends a running infusion whose rate, duration or `f()` depends on one, is a
+  solve error.  In
+  every adjoint method, a subject whose records all fall at its first time
+  now gives 0 for a compartment switched off there, not `dX0/dp` (#2252).
 - The one-step adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`,
   `dop853s+ros4s`, `rxSolveAdjointRk4()`) read a modeled `f()`'s parameter
   derivative at each bolus, replace or multiply at the event's own time.  They
@@ -2306,7 +2317,7 @@
 
 ### Adjoint sensitivities
 
-- The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them); `cvodesadj` and `abs` refuse an off record the same way. A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.
+- The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them). A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.
 
 - `rxSolveAdjointRk4()` now carries the whole model into the adjoint
   expansion, each statement read at its own position: initial conditions,
