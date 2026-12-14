@@ -1059,7 +1059,7 @@ static int etTransClassifyBlock(etTransPairBuf& b, const std::vector<int>& idxOu
 // (infusion flag 6 -> 8, 7 -> 9), so the stable sort keeps each translated
 // stop right after its own start (#2325).
 static inline int etTransModeledStopKey(int e) {
-  if (e < 10000) return e;
+  if (e < 10000 || e > INT_MAX - 20000) return e;
   int f = (e % 100000) / 10000;
   if (f == EVIDF_MODEL_DUR_OFF || f == EVIDF_MODEL_RATE_OFF) return e + 20000;
   return e;
@@ -1218,10 +1218,25 @@ static void etTransPairModeledBlock(etTransPairBuf& b, std::vector<int>& idxOutp
   }
 }
 
+// Put the block at [start, end) back in the order the plain -evid key gave
+// (before #2325), so the re-pairing below matches it exactly.  `key` is the
+// sort key used; a modeled stop's was raised to its start's.
+static void etTransRestoreEvidOrder(std::vector<int>& idxOutput, int start, int end,
+                                    const std::vector<int>& evid,
+                                    const IntegerVector& key) {
+  auto oldKey = [&](int r) {
+    int m = etTransModeledStopKey(evid[r]);
+    return (m != evid[r] && key[r] == -m) ? -evid[r] : key[r];
+  };
+  std::stable_sort(idxOutput.begin() + start, idxOutput.begin() + end,
+                   [&](int a, int b) { return oldKey(a) < oldKey(b); });
+}
+
 static void etTransPairModeledRateDur(std::vector<int>& idxOutput,
                                       const std::vector<int>& id,
                                       const std::vector<double>& time,
                                       const std::vector<int>& evid,
+                                      const IntegerVector& key,
                                       const CharacterVector& idLvl) {
   int n = (int)idxOutput.size();
   etTransPairBuf b;
@@ -1231,12 +1246,16 @@ static void etTransPairModeledRateDur(std::vector<int>& idxOutput,
     double curTime = time[idxOutput[i]];
     int j = i + 1;
     while (j < n && id[idxOutput[j]] == curId && time[idxOutput[j]] == curTime) j++;
-    // a single modeled record in the block is already next to its own pair
-    // the sort key already pairs translated records, so only hand-encoded or
-    // tieOrder="data" blocks still need re-pairing
-    if (j - i > 1 && etTransClassifyBlock(b, idxOutput, i, j - i, evid) > 1 &&
-        !etTransBlockPaired(b, j - i)) {
-      etTransPairModeledBlock(b, idxOutput, i, j - i, curId, curTime, idLvl);
+    // the sort key already pairs translated records, so only a block with a
+    // hand-encoded or tieOrder="data" split pair is reordered
+    int nModeled = j - i > 1 ? etTransClassifyBlock(b, idxOutput, i, j - i, evid) : 0;
+    if (nModeled > 0 && !etTransBlockPaired(b, j - i)) {
+      etTransRestoreEvidOrder(idxOutput, i, j, evid, key);
+      // a single modeled record in the block is already next to its own pair
+      if (nModeled > 1) {
+        etTransClassifyBlock(b, idxOutput, i, j - i, evid);
+        etTransPairModeledBlock(b, idxOutput, i, j - i, curId, curTime, idLvl);
+      }
     }
     i = j;
   }
@@ -4026,7 +4045,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   if (hasModeledRateDur) {
     // only needed when RATE=-1/-2 is present; see issue #1218
-    etTransPairModeledRateDur(idxOutput, id, time, evid, idLvl);
+    etTransPairModeledRateDur(idxOutput, id, time, evid, ivEvid, idLvl);
   }
   if (hasIcov) {
     ordI = order1(inIdCov);
