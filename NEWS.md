@@ -1459,6 +1459,11 @@
 
 ### Solving
 
+- A model mixing `linCmt()` compartments with ODE states that a solve pool
+  (e.g. nlmixr2est) integrates through `ind_solve()` while another model is
+  installed now gets its full state vector on every method, not only
+  liblsoda/lsoda; before, its `dydt()` and Jacobian read past the end of the
+  solver's ODE-length work vector (#2295).
 - `alag()` now reads `newind` as the dose's own record has it (1 only for
   the subject's first record), when the events are sorted, while solving and
   in the output, so a later dose or `addl` repeat uses its own lag and the
