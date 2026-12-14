@@ -988,6 +988,13 @@
 #'   `FALSE` keeps the dense Jacobian; `c(ml, mu)` gives the lower and upper
 #'   bandwidth directly (too narrow a band gives a wrong Jacobian).
 #'
+#' @param ssReset When `TRUE`, an `ss = 1` dose starts its steady-state search
+#'   from the initial conditions, as NONMEM does; `ss = 3` always starts from
+#'   the current state.  When `FALSE` (default) `ss = 1` also starts from the
+#'   current state.  The two differ only for a nonlinear model whose steady
+#'   state depends on where the search starts.  The ODE states of a `linCmt()`
+#'   model are reset; its linear compartments are not.
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1973,6 +1980,7 @@ rxSolve <- function(
   compileCores = NULL,
   lsodaSensBlock = FALSE,
   band = "auto",
+  ssReset = FALSE,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2167,6 +2175,7 @@ rxSolve <- function(
     }
     checkmate::assertLogical(lsodaSensBlock, any.missing = FALSE, len = 1)
     band <- .rxBandControl(band)
+    checkmate::assertLogical(ssReset, any.missing = FALSE, len = 1)
     if (!is.null(compileCores)) {
       checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
       compileCores <- as.integer(compileCores)
@@ -2808,7 +2817,8 @@ rxSolve <- function(
       addlDropPastObs = addlDropPastObs,
       compileCores = compileCores,
       lsodaSensBlock = lsodaSensBlock,
-      band = band
+      band = band,
+      ssReset = ssReset
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -4014,6 +4024,34 @@ rxSolveCacheEnv$.order <- character()
   isTRUE(tryCatch(rxIsLoaded(cached$obj), error = function(e) FALSE))
 }
 
+# Does a model have linCmt() compartments and ODE states beside them?  Its
+# linCmt() part reads ss = 3 as ss = 1 (getCmtNum() in src/etTran.cpp).
+.rxLinCmtWithOde <- function(object) {
+  .mv <- rxModelVars(object)
+  .f <- .mv$flags
+  .flg <- .f[["linCmtFlg"]]
+  if (is.null(.flg) || .flg == 0L) {
+    return(FALSE)
+  }
+  .carry <- if ("linCmtCarry" %in% names(.f)) .f[["linCmtCarry"]] else 0L
+  .numLin <- (.flg %/% 10L) %% 10L
+  length(.mv$state) - .numLin - length(.mv$sens) - .carry > 0L
+}
+
+# Does an event table have an ss = 3 dose (an ss column of 3, or a classic
+# rxode2 EVID ending in 11, 12 or 13)?
+.rxEventsHaveSs3 <- function(events) {
+  .d <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.d) || nrow(.d) == 0L) {
+    return(FALSE)
+  }
+  .n <- tolower(names(.d))
+  .ss <- if ("ss" %in% .n) suppressWarnings(as.numeric(.d[[match("ss", .n)]]))
+  .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
+  any(.ss == 3, na.rm = TRUE) ||
+    any(.ev >= 100 & (.ev %% 100) %in% c(11, 12, 13), na.rm = TRUE)
+}
+
 # Does an event table have a steady-state dose (an ss column, or a classic
 # rxode2 EVID whose last two digits code one)?
 .rxEventsHaveSs <- function(events) {
@@ -4027,7 +4065,7 @@ rxSolveCacheEnv$.order <- character()
     return(TRUE)
   }
   .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
-  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
+  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40), na.rm = TRUE)
 }
 
 # Stops a solve whose event table has no rows, with the error the event
@@ -4580,6 +4618,12 @@ rxSolve.default <- function(
     stop(
       "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
       "do not support steady-state doses",
+      call. = FALSE
+    )
+  }
+  if (isTRUE(.ctl$ssReset) && !is.null(.tlEv) && .rxLinCmtWithOde(object) && .rxEventsHaveSs3(.tlEv)) {
+    warning(
+      "'ss' 3 in a linCmt() model with ODEs is solved as 'ss' 1, which 'ssReset' starts from the initial conditions",
       call. = FALSE
     )
   }
