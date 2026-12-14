@@ -241,46 +241,34 @@ static inline void assertNoLinCmtDepotCentral(void) {
  }
 }
 
+// An ini entry: a parameter's default value (a constant assigned once) or an
+// x(0); a constant assigned to an lhs is a model statement instead.
+static inline int iniIsEntry(int i) {
+  return tb.ini[i] == 1 && tb.lh[i] != isLHS;
+}
+
 static inline SEXP calcIniVals(void) {
   rxProtectGuard;
-  SEXP inin  = rxP(Rf_allocVector(STRSXP, tb.isPi + tb.ini_i));
-  SEXP ini   = rxP(Rf_allocVector(REALSXP, tb.isPi + tb.ini_i));
-  char *buf;
-  for (int i=tb.isPi + tb.ini_i;i--;) REAL(ini)[i] = NA_REAL;
+  // Sized by the entries written: the parser's running count (tb.ini_i) is
+  // not lowered when cmt() makes a constant an assigned variable.
+  int n = 0;
+  for (int i = 0; i < NV; i++) {
+    if (!iniIsEntry(i)) continue;
+    n++;
+    // a model that gives pi a value does not get the built-in one
+    if (tb.isPi && !strcmp("pi", tb.ss.line[i])) tb.isPi = 0;
+  }
+  SEXP inin  = rxP(Rf_allocVector(STRSXP, tb.isPi + n));
+  SEXP ini   = rxP(Rf_allocVector(REALSXP, tb.isPi + n));
   int ini_i=0;
-  int redo = 0;
   for (int i = 0; i < NV; i++){
-    buf=tb.ss.line[i];
-    if (tb.ini[i] == 1 && tb.lh[i] != isLHS){
-      if (tb.isPi && !strcmp("pi", buf)) {
-        redo=1;
-        tb.isPi=0;
-        break;
-      }
-      SET_STRING_ELT(inin,ini_i,Rf_mkChar(buf));
-      REAL(ini)[ini_i++] = tb.iniv[i];
-    }
+    if (!iniIsEntry(i)) continue;
+    SET_STRING_ELT(inin,ini_i,Rf_mkChar(tb.ss.line[i]));
+    REAL(ini)[ini_i++] = tb.iniv[i];
   }
   if (tb.isPi){
     SET_STRING_ELT(inin,ini_i,Rf_mkChar("pi"));
     REAL(ini)[ini_i++] = M_PI;
-  } else if (redo){
-    inin  = rxP(Rf_allocVector(STRSXP, tb.ini_i));
-    ini   = rxP(Rf_allocVector(REALSXP, tb.ini_i));
-    for (int i = tb.ini_i; i--;) REAL(ini)[i] = NA_REAL;
-    ini_i=0;
-    for (int i = 0; i < NV; i++){
-      buf=tb.ss.line[i];
-      if (tb.ini[i] == 1 && tb.lh[i] != isLHS){
-        if (tb.isPi && !strcmp("pi", buf)) {
-          redo=1;
-          tb.isPi=0;
-          break;
-        }
-        SET_STRING_ELT(inin,ini_i,Rf_mkChar(buf));
-        REAL(ini)[ini_i++] = tb.iniv[i];
-      }
-    }
   }
   tb.ini_i = ini_i;
 
@@ -512,9 +500,8 @@ static inline int indLinStmtTarget(int s, int *dep) {
 // sees the last record's value, which depends on a state when any of its
 // assignments does; such an extra is replayed again starting as 1, until no
 // more change.
-// One replay of the statements from `seed`: fills dep/fdep/fany, and anyDep
-// with the symbols any assignment made state dependent
-static inline void indLinReplayPass(int *seed, int *dep, int *fdep, int *fany, int *anyDep) {
+// Start one replay pass: dep from the seed, everything else cleared.
+static inline void indLinReplayReset(int *seed, int *dep, int *anyDep, int *fdep, int *fany) {
   for (int i = 0; i < NV; ++i) {
     dep[i] = seed[i];
     anyDep[i] = 0;
@@ -523,6 +510,10 @@ static inline void indLinReplayPass(int *seed, int *dep, int *fdep, int *fany, i
     fdep[d] = 0;
     if (fany != NULL) fany[d] = 0;
   }
+}
+
+// One pass over the statements, in order.
+static inline void indLinReplayPass(int *dep, int *anyDep, int *fdep, int *fany) {
   for (int s = 0; s < tb.stmtN; ++s) {
     int t = indLinStmtTarget(s, dep);
     if (t < 0) continue;
@@ -534,7 +525,7 @@ static inline void indLinReplayPass(int *seed, int *dep, int *fdep, int *fany, i
   }
 }
 
-// Seed the extras some assignment made state dependent; 1 when one was added
+// Seed each extra that some assignment made state dependent; 1 if any was new.
 static inline int indLinReplaySeedExtras(int *seed, int *anyDep) {
   int changed = 0;
   for (int d = 0; d < tb.de.n; ++d) {
@@ -552,7 +543,8 @@ static inline void indLinReplay(int *dep, int *fdep, int *fany) {
   int *anyDep = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
   indLinSeedStateDep(seed);
   do {
-    indLinReplayPass(seed, dep, fdep, fany, anyDep);
+    indLinReplayReset(seed, dep, anyDep, fdep, fany);
+    indLinReplayPass(dep, anyDep, fdep, fany);
   } while (indLinReplaySeedExtras(seed, anyDep));
 }
 
