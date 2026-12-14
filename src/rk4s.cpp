@@ -10,6 +10,7 @@
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
+#include "ddeArrivalJump.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
 
@@ -8547,9 +8548,14 @@ static inline void rksFtT(const double *ftx, const double *ftp, const double *r,
 // has delay().
 struct rk4s_dde {
   bool active = false, hasDtau = false, exact = false;
-  int nBase = 0, nfx = 0, np = 0;
+  int nBase = 0, nfx = 0, np = 0, cSub = 0, eff = 0, fxdOff = -1;
   const rk4s_rec *rec = nullptr;
+  rx_solving_options_ind *ind = nullptr;
   std::vector<double> FXd, TAU, DTAU, lamStore;   // DTAU: per step (i*nBase+j)*np+p
+  rxAdjVec Y;                                     // the base states at each step start
+  // the dose arrivals (rxDdeArrivalShares), built on the first applyDoseJumps
+  struct arrival { size_t after; double share; };
+  std::vector<rxDdeArrival> arr; std::vector<arrival> arrS; bool arrOn = false;
   double tObs = 0.0; size_t fromStep = 0;
   // exact form: per stage (stOff[n] + i) its F_Xd, tau and c; per step its start (stage 0) and end f's
   // Jacobians J / F_p and the end's F_Xd / tau; the pending costates of each boundary's end (pR) and start (pL)
@@ -8577,22 +8583,26 @@ struct rk4s_dde {
   }
   // stageStart(n) -> pointer to the nBase base states recorded at step n's start.
   template<class F>
-  void init(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
-            const rk4s_rec &r, int nb, int np_, int eff, std::vector<double> &Ascratch, F stageStart) {
-    int fxdOff = op->adjFxdOff, tauOff = op->adjTauOff, dtauOff = op->adjDtauOff;
+  void init(rx_solving_options *op, rx_solving_options_ind *ind, int cSub_,
+            const rk4s_rec &r, int nb, int np_, int eff_, std::vector<double> &Ascratch, F stageStart) {
+    fxdOff = op->adjFxdOff;
+    int tauOff = op->adjTauOff, dtauOff = op->adjDtauOff;
     active = (fxdOff >= 0 && tauOff >= 0);
     if (!active) return;
     rec = &r; nBase = nb; nfx = nb*nb; np = np_; hasDtau = (dtauOff >= 0);
+    cSub = cSub_; eff = eff_; this->ind = ind; arrOn = false;
     size_t nStep = r.nStep(); int ndt = nfx*np;
     FXd.resize(nStep*nfx); TAU.resize(nStep*nfx); if (hasDtau) DTAU.resize(nStep*ndt);
+    if (hasDtau) rxAdjAssign(Y, nStep * (size_t)nb, 0.0);
     for (size_t n = 0; n < nStep; ++n) {
       const double *a0 = stageStart(n);
-      for (int q = 0; q < eff; ++q) Ascratch[q] = 0.0;
+      if (hasDtau) std::copy(a0, a0 + nb, Y.begin() + n * nb);
+      for (int q = 0; q < eff_; ++q) Ascratch[q] = 0.0;
       for (int q = 0; q < nb; ++q) Ascratch[q] = a0[q];
       rxAdjCovStepScope _cs(r.t0[n], r.h[n]);
       rk4sCtxScope _cx(&r, n, ind);   // the on flags and dose history step n was integrated with
       rk4sDelayStep _ds(ind, r.t0[n], r.h[n]);
-      calc_lhs(cSub, r.t0[n], Ascratch.data(), ind->lhs);
+      calc_lhs(cSub_, r.t0[n], Ascratch.data(), ind->lhs);
       for (int q = 0; q < nfx; ++q) { FXd[n*nfx+q] = ind->lhs[fxdOff+q]; TAU[n*nfx+q] = ind->lhs[tauOff+q]; }
       rk4sZeroOffRows(_cx.off, &FXd[n*nfx], nb, (size_t)nb);   // a switched-off compartment's d/dt is 0
       if (hasDtau) for (int q = 0; q < ndt; ++q) DTAU[n*ndt+q] = ind->lhs[dtauOff+q];
@@ -8775,14 +8785,28 @@ struct rk4s_dde {
     }
     for (int j = 0; j < nBase; ++j) lamStore[n*nBase+j] = lam[j];
   }
-  // Dose-induced breaking-point jump (call after the sweep, lamStore complete for
-  // this obs,k).  A dose into state j jumps delay(y_j,tau) at t_dose+tau; the
-  // 1st-order tau-sensitivity jump  [S_i] = -F_Xd_ij*[y_j]*dtau/dp  contributes
-  // mu[p] += lam_i(t_dose+tau) * [S_i]  (the anticipating term already propagates
-  // this to 2tau, 3tau, ...).
-  void applyDoseJumps(std::vector<double> &mu, const std::vector<rk4s_dose> &doses) {
-    if (!active || !hasDtau || doses.empty()) return;
-    int ndt = nfx*np;
+  // The step whose interval holds t (the last one past the end).
+  size_t stepAt(double t) const {
+    size_t nStep = rec->nStep(), lo = 0, hi = nStep;
+    while (hi - lo > 1) { size_t mid = (lo + hi) / 2; if (rec->t0[mid] <= t) lo = mid; else hi = mid; }
+    return lo;
+  }
+  // The base states at t (linear between step starts) into A (eff wide, the rest 0)
+  // under step m's record state, then f (with every delay lookup moved by off) or
+  // the delayed Jacobian.
+  void stateAt(double t, size_t m, double *A) const {
+    size_t nStep = rec->nStep();
+    for (int q = 0; q < eff; ++q) A[q] = 0.0;
+    const double *y0 = &Y[m * nBase];
+    double w = 0.0;
+    if (m + 1 < nStep && rec->t0[m + 1] > rec->t0[m]) w = fmin(1.0, fmax(0.0, (t - rec->t0[m]) / (rec->t0[m + 1] - rec->t0[m])));
+    for (int q = 0; q < nBase; ++q) A[q] = (w > 0.0) ? (1.0 - w) * y0[q] + w * Y[(m + 1) * nBase + q] : y0[q];
+  }
+  // The dose arrivals into the delayed right-hand sides and their share of each
+  // arrival's jump of f_i (rxDdeArrivalShares); a bolus into j jumps delay(y_j, tau_ij)
+  // at t_dose + tau_ij.
+  void buildArrivals(const std::vector<rk4s_dose> &doses) {
+    arrOn = true; arr.clear(); arrS.clear();
     for (size_t di = 0; di < doses.size(); ++di) {
       if (doses[di].type != 0) continue;   // DDE dose-jump is additive-bolus only
       int jstate = doses[di].cmt; double a = doses[di].amtF;   // [y_j] = F*amt
@@ -8792,12 +8816,66 @@ struct rk4s_dde {
         double tau = TAU[sd*nfx + istate*nBase + jstate];
         if (tau <= 0.0) continue;                       // no delay(y_j) in f_istate
         double xi = tDose + tau;
-        if (xi > tObs + 1e-12 || xi <= tDose) continue; // beyond obs, or nothing to propagate
-        size_t m; double lami = interpLamI(xi, istate, doses[di].step + 1, &m);
-        double fxd = FXd[m*nfx + istate*nBase + jstate];
-        const double *dt = &DTAU[m*ndt + (istate*nBase+jstate)*np];
-        for (int p = 0; p < np; ++p) mu[p] += -lami * fxd * a * dt[p];
+        if (xi <= tDose) continue;                      // nothing to propagate
+        bool merged = false;   // doses into j at one time arrive as one jump
+        for (size_t q = 0; q < arr.size(); ++q)
+          if (arr[q].i == istate && arr[q].j == jstate && arr[q].xi == xi) {
+            arr[q].amt += a;
+            if (doses[di].step + 1 < arrS[q].after) arrS[q].after = doses[di].step + 1;
+            merged = true;
+          }
+        if (!merged) { arr.push_back({istate, jstate, xi, a}); arrS.push_back({doses[di].step + 1, 0.0}); }
       }
+    }
+    if (arr.empty()) return;
+    std::vector<double> Ab(eff), fb(nBase);
+    rxAdjVec yv, dyv;
+    double tOff0 = ind->delayTOff;
+    auto rhsI = [&](double x, double off, int ii) {
+      size_t m = stepAt(x);
+      rxAdjCovStepScope _cs(rec->t0[m], rec->h[m]);
+      rk4sCtxScope _cx(rec, m, ind);
+      stateAt(x, m, Ab.data());
+      ind->delayTOff = tOff0 + off;
+      rk4sModelF(ind, cSub, eff, nBase, x, Ab.data(), fb.data(), yv, dyv);
+      ind->delayTOff = tOff0;
+      return fb[ii];
+    };
+    auto fxdRow = [&](double x, double off, int ii, double *row) {
+      size_t m = stepAt(x);
+      rxAdjCovStepScope _cs(rec->t0[m], rec->h[m]);
+      rk4sCtxScope _cx(rec, m, ind);
+      stateAt(x, m, Ab.data());
+      ind->delayTOff = tOff0 + off;
+      calc_lhs(cSub, x, Ab.data(), ind->lhs);
+      ind->delayTOff = tOff0;
+      for (int q = 0; q < nBase; ++q) row[q] = ind->lhs[fxdOff + ii * nBase + q];
+    };
+    if (_rxAdjLagDydt != NULL) {
+      std::vector<double> sh = rxDdeArrivalShares(arr, nBase, rhsI, fxdRow);
+      for (size_t q = 0; q < arr.size(); ++q) arrS[q].share = sh[q];
+    } else {
+      for (size_t q = 0; q < arr.size(); ++q) arrS[q].share = NA_REAL;
+    }
+  }
+  // Dose-induced breaking-point jump (call after the sweep, lamStore complete for
+  // this obs,k).  A dose into state j jumps delay(y_j,tau) and so f_i at
+  // xi = t_dose+tau; the 1st-order tau-sensitivity jump  [S_i] = -[f_i](xi)*dtau/dp
+  // contributes mu[p] += lam_i(xi) * [S_i]  (the anticipating term already
+  // propagates this to 2tau, 3tau, ...).  [f_i] is the measured jump, F_Xd_ij*[y_j]
+  // (one-sided) only without the model's dydt.
+  void applyDoseJumps(std::vector<double> &mu, const std::vector<rk4s_dose> &doses) {
+    if (!active || !hasDtau || doses.empty()) return;
+    if (!arrOn) buildArrivals(doses);
+    int ndt = nfx*np;
+    for (size_t q = 0; q < arr.size(); ++q) {
+      int istate = arr[q].i, jstate = arr[q].j; double xi = arr[q].xi;
+      if (xi > tObs + 1e-12) continue;                 // beyond obs
+      size_t m; double lami = interpLamI(xi, istate, arrS[q].after, &m);
+      double jump = arrS[q].share;
+      if (ISNA(jump)) jump = FXd[m*nfx + istate*nBase + jstate] * arr[q].amt;
+      const double *dt = &DTAU[m*ndt + (istate*nBase+jstate)*np];
+      for (int p = 0; p < np; ++p) mu[p] += -lami * jump * dt[p];
     }
   }
 };

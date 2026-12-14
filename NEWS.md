@@ -1202,6 +1202,11 @@
   history of every step, caps the step at the smallest delay and restarts the
   Adams-Bashforth history at the delay breakpoints; before, `rxSolve()` refused
   it (#2334).
+- The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, ...) now take
+  the dose jump of a parameter-dependent `delay()` from the actual jump of the
+  right-hand side, as `cvodesadj` does, instead of the delayed Jacobian on one
+  side of it, so the delay sensitivity is right when the right-hand side is
+  nonlinear in the delayed state (#2344).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus

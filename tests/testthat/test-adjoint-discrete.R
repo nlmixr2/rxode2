@@ -1670,6 +1670,69 @@ rxTest({
     expect_equal(sc[["rx__sens_central_BY_k__"]], 0)
   })
 
+  test_that("rk4s delay() dose jump uses the actual jump of a nonlinear RHS (#2344)", {
+    skip_on_cran()
+    .one <- function(txt, par, ev, params, method) {
+      ex <- rxode2::.rxAdjointExpand(txt, par)
+      as.data.frame(rxode2::rxSolve(
+        rxode2::rxode2(ex$text),
+        ev,
+        params = params,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        hmax = 0.01,
+        hmin = 0.01,
+        cores = 1
+      ))
+    }
+    for (.meth in c("rk4s", "ros4s", "radauiia5s")) {
+      # z' = delay(y, tau)^2, bolus of 10 into y at t = 1: dz/dtau = -100, not
+      # the one-sided -2 * 10 * 10 (or 0)
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(z) = delay(y, tau)^2",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y") %>% et(c(0.5, 2.5, 3, 4)),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], c(0, -100, -100, -100), tolerance = 1e-4)
+      # two delayed states arriving together keep their own delay sensitivities
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(z) = 0\nd/dt(w) = delay(y, a) + delay(z, b)",
+        c("a", "b"),
+        et(amt = 10, time = 1, cmt = "y") %>% et(amt = 20, time = 1, cmt = "z") %>% et(c(2.5, 4)),
+        c(a = 1, b = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_w_BY_a__"]], c(-10, -10), tolerance = 1e-4)
+      expect_equal(sc[["rx__sens_w_BY_b__"]], c(-20, -20), tolerance = 1e-4)
+    }
+    # a dosed nonlinear model with dynamics matches finite differences
+    .txt <- "d/dt(y) = -ka * y\nd/dt(z) = delay(y, tau)^2 / (1 + delay(y, tau)) - k * z"
+    .p <- c(ka = 0.8, k = 0.3, tau = 1.3)
+    .ev <- et(amt = 10, time = 1, cmt = "y") %>% et(amt = 5, time = 4, cmt = "y") %>% et(seq(0.7, 9, by = 1.1))
+    .m <- rxode2::rxode2(.txt)
+    .fd <- vapply(
+      names(.p),
+      function(.par) {
+        .hh <- .p[[.par]] * 1e-5
+        .pu <- .p
+        .pd <- .p
+        .pu[.par] <- .pu[.par] + .hh
+        .pd[.par] <- .pd[.par] - .hh
+        (rxode2::rxSolve(.m, .ev, params = .pu, method = "dop853", atol = 1e-12, rtol = 1e-12)$z -
+          rxode2::rxSolve(.m, .ev, params = .pd, method = "dop853", atol = 1e-12, rtol = 1e-12)$z) /
+          (2 * .hh)
+      },
+      numeric(length(seq(0.7, 9, by = 1.1)))
+    )
+    sc <- .one(.txt, names(.p), .ev, .p, "rk4s")
+    for (.par in names(.p)) {
+      expect_equal(sc[[paste0("rx__sens_z_BY_", .par, "__")]], .fd[, .par], tolerance = 2e-2)
+    }
+  })
+
   test_that("cvodesadj delay() adjoint couples states through the delayed Jacobian (#1599)", {
     skip_on_cran()
     exD <- rxode2::.rxAdjointExpand(
