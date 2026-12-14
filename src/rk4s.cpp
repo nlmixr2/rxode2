@@ -149,13 +149,13 @@ struct rk4s_doseBlocks {
 };
 
 // Compartment of an infusion start/stop event whose time a modeled alag() moves
-// (or, with ss, also an ss = 1 infusion start, which opens the window after its
-// steady state), or -1.
+// (or, with ss, also an ss = 1 or ss = 2 infusion start, which opens the window
+// after its steady state), or -1.
 static inline int rk4sInfusionEventCmt(int evid, int nBase, bool ss = false) {
   if (!isCmtDose(evid)) return -1;
   int _wh, _cmt, _wh100, _whI, _wh0;
   getWh(evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-  if (!(_wh0 == EVID0_REGULAR || (ss && _wh0 == EVID0_SS)) || _cmt < 0 || _cmt >= nBase) return -1;
+  if (!(_wh0 == EVID0_REGULAR || (ss && (_wh0 == EVID0_SS || _wh0 == EVID0_SS2))) || _cmt < 0 || _cmt >= nBase) return -1;
   if (_whI == EVIDF_NORMAL || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) return -1;
   return _cmt;
 }
@@ -10494,6 +10494,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             _e.rate = _adjSSinfRate; _e.rate2 = _adjSSinfRate2; _e.kind = 1;
             // a modeled rate()/dur(): the period's dR/dp forcing and moving ON->OFF boundary, as for an ss = 1 one
             _e.mdl = _adjSSinfModeled; _e.mdlAmt = _adjSSinfAmt; _e.mdlAmtRaw = _adjSSinfAmtRaw;
+            _e.fixed = _adjSSinfFixed; _e.fixW = _adjSSinfFixW; _e.fixW2 = _adjSSinfFixW2;
           } else {
             _e.kind = 2;                    // continuous: -J^{-1} df/dp at Y_ss_new
           }
@@ -10583,12 +10584,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           doseRec.push_back(_d);
         }
         if (_dR != 0.0 && op->adjDfOff >= 0 && (_lagRateWhI == EVIDF_INF_RATE || _lagRateWhI == EVIDF_INF_DUR)) {
-          bool _isDur = (_lagRateWhI == EVIDF_INF_DUR), _isSs = (_lagRateWh0 == EVID0_SS);
-          const rk4s_ss1Ev *_se = (_isSs && !ss1Evs.empty() && ss1Evs.back().step == _lagRateStep &&
-                                   ss1Evs.back().inf && ss1Evs.back().fixed != 0) ? &ss1Evs.back() : NULL;
+          bool _isDur = (_lagRateWhI == EVIDF_INF_DUR), _isSs = (_lagRateWh0 == EVID0_SS || _lagRateWh0 == EVID0_SS2);
+          // the steady-state event this infusion starts after: ss = 1 or ss = 2 (#2330)
+          const std::vector<rk4s_ss1Ev> &_sev = (_lagRateWh0 == EVID0_SS2) ? ss2Evs : ss1Evs;
+          const rk4s_ss1Ev *_se = (_isSs && !_sev.empty() && _sev.back().step == _lagRateStep &&
+                                   _sev.back().inf && _sev.back().fixed != 0) ? &_sev.back() : NULL;
           double _r1 = _se ? _se->rate - _se->rate2 : 0.0;   // one infusion's rate
           if (_se && _se->rate2 > 0.0 && _r1 > 0.0) {
-            // an ss = 1 infusion longer than ii: the infusions of the n earlier
+            // an ss infusion longer than ii: the infusions of the n earlier
             // periods are still running (ended by pushed stops, oldest first), so
             // each gets its own ss window, started k*ii before this one
             int _n = (int)floor(_se->rate2 / _r1 + 0.5);

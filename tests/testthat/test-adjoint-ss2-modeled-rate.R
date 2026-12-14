@@ -59,6 +59,23 @@ rxTest({
     .check(.cases$rate, c("rk4s", "dop853s", "liblsodaadj"), .first)
   })
 
+  # A fixed-rate or fixed-duration ss = 2 infusion with a modeled f(): F moves
+  # the stop (fixed rate) or scales the rate (fixed dur) of the added regimen's
+  # period and of the infusion the record starts.
+  test_that("an ss = 2 fixed-rate or fixed-duration infusion with a modeled f() matches central differences", {
+    .cs <- list(txt = paste0(.base, "f(depot) <- expit(tf)"), p = c(ka = 1.2, k = 0.2, tf = 0.4))
+    .ms <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "liblsodaadj")
+    .mk <- function(...) {
+      et(amt = 50, cmt = "depot") |>
+        et(amt = 100, cmt = "depot", time = 6, ss = 2, ...) |>
+        et(c(2.2, 6.5, 9.2, 15, 20.1, 30))
+    }
+    .check(.cs, .ms, .mk(ii = 24, rate = 40))
+    .check(.cs, .ms, .mk(ii = 24, dur = 2.5))
+    .check(.cs, .ms, .mk(ii = 8, rate = 5))
+    .check(.cs, .ms, .mk(ii = 8, dur = 20))
+  })
+
   test_that("an ss = 2 modeled infusion longer than ii is still refused", {
     .cs <- .cases$dur
     .cs$p["ld"] <- log(30)
