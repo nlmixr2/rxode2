@@ -59,7 +59,9 @@
   earlier periods' infusions still running at the dose each carry their
   `dR/dp` forcing and moving stop.  It used to stop with an unsupported
   steady-state error.  `liblsodaadj` supports it too, except for an infusion
-  lasting exactly a multiple of `ii`, which it still declines (#2371).
+  lasting exactly a multiple of `ii`, which it still declines (#2371).  It also
+  ends a modeled `rate()`/`dur()` ss infusion's window at a later reset (`evid =
+  3`) that cancels it, which it used to keep forcing until the infusion's end.
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
