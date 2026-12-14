@@ -4,6 +4,14 @@
 
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
+- NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
+  dose like `ss = 1` whose steady-state search starts from the current
+  compartment amounts.  The new `rxControl(ssReset = TRUE)` starts `ss = 1`
+  from the initial conditions instead, as NONMEM does; by default `ss = 1`
+  keeps starting from the current state, as before.  The two differ only for a
+  nonlinear model whose steady state depends on the start.  A `linCmt()` model
+  solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
+  ODEs and `ssReset = TRUE` (#1728).
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -575,6 +583,10 @@
   record being integrated toward.  Models that read a time-varying
   covariate in the ODE and fits whose subjects carry constant covariates
   spend less per right-hand-side call.
+- The function-pointer table (`.rxode2ptrs()`) has a new element named
+  `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
+  name.  A `linCmt()` allocation failure on any solve thread is now raised as
+  an R error after the solve loop instead of crashing R (#2286).
 
 ## Bug fixes
 
@@ -1154,6 +1166,11 @@
   A hand-encoded classic modeled stop that sorts before its start (an `amt=0` stop, or
   `tieOrder="data"` with the stop listed first) is now paired with it as well, instead
   of warning that the start has no end record.
+- A dose with an `ss` other than 0, 1, 2 or 3 (such as the `SS = 99`
+  placeholder in nlmixr2data), or with `ss = 1/2/3` and `ii = 0` that
+  is not a constant infusion, now warns with its rows; it was silently solved
+  as an ordinary dose.  The same steady state pushed by `evid_()` is now an
+  error (#1867, #1728).
 - A negative `addl` or `ss` in event data or in `et()` is now an error (naming
   the id and row for data); before it was silently treated as no additional
   doses or as a non-steady-state dose (#1792).
