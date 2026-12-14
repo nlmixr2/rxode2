@@ -2226,10 +2226,10 @@ static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, doub
                               double xout, double *yp, double *IR, double sgn) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (_esSSDDurOffCmt == cmt) {
-    // F and dF/dp where handleSS read F for the rate, so each stop removes exactly
-    // what its start added
-    if (_esSSF != 0.0 && _esSSdF != NULL) {
-      for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * (R / _esSSF) * _esSSdF[p];
+    // (amt/dur)*dF/dp, dF/dp where handleSS read F for the rate, so each stop
+    // removes exactly what its start added; not R/F, which f() = 0 loses (rxode2#2355)
+    if (_esSSdF != NULL) {
+      for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * _esSSAmt * _esSSdF[p];
     }
     return;
   }
@@ -3442,10 +3442,11 @@ static inline int handle_evid(int evid, int neq,
             free(_eA);
           }
         }
-        // second order at the switch (alag, and f() scaling the rate)
-        _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
+        // second order at the switch (alag, and f() scaling the rate); the raw rate
+        // tells a stop, as F*amt/dur is 0 when f() is (rxode2#2355)
+        _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, _esRawD < 0.0,
                    fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB,
-                   (tmp < 0.0) ? _esInfDurStart(ind, xout) : _esInfDurStartF(ind, xout), ind);
+                   (_esRawD < 0.0) ? _esInfDurStart(ind, xout) : _esInfDurStartF(ind, xout), ind);
         ind->esFIdx = 0;
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
@@ -3566,15 +3567,15 @@ static inline int handle_evid(int evid, int neq,
       if (_esMine && _esOn() && _rxEsNParam > 0 && cmt < _rxEsNState &&
           _esDense(neq) &&
           (_esSSDDurOffCmt == cmt || _esSSDurOffCmt == cmt || _esSSRateOffCmt == cmt)) {
-        if (tmp > 0.0) {
+        // a pushed fixed-duration window with f() = 0 starts at +0 and stops at -0
+        if (tmp > 0.0 || (tmp == 0.0 && copysign(1.0, tmp) > 0.0)) {
           _esSSForce(ind, id, cmt, tmp, xout, yp, InfusionRate, 1.0);
           // second order opens the window as the kind it is
-          double _esFs = _esSSF;
-          if (_esSSDDurOffCmt == cmt && _esFs != 0.0) {
+          if (_esSSDDurOffCmt == cmt) {
             _esWinK = _ES_WIN_DDUR;
-            _esWinA = tmp / _esFs;
+            _esWinA = _esSSAmt;
             _esTF = _esSSFT0;
-          } else if (_esSSDDurOffCmt != cmt) {
+          } else {
             _esWinK = _esSSDurOffCmt == cmt ? _ES_WIN_MDUR : _ES_WIN_MRATE;
             _esWinA = _esSSAmt;
             _esWinAf = _esSSAmt * _esSSF;
@@ -3582,12 +3583,9 @@ static inline int handle_evid(int evid, int neq,
           }
         } else if (_esSSDDurOffCmt == cmt) {
           _esSSForce(ind, id, cmt, -tmp, xout, yp, InfusionRate, -1.0);
-          double _esFd = _esSSF;
-          if (_esFd != 0.0) {
-            _esWinK = _ES_WIN_DDUR;
-            _esWinA = -tmp / _esFd;
-            _esTF = _esSSFT0;
-          }
+          _esWinK = _ES_WIN_DDUR;
+          _esWinA = _esSSAmt;
+          _esTF = _esSSFT0;
           _esSSOffDone(&_esSSDDurOffCmt);
         }
       }
@@ -3671,7 +3669,8 @@ static inline int handle_evid(int evid, int neq,
       }
       if (_esMine) _esSSStore();
       // second order at the switch (alag, and f() moving the stop)
-      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,
+      // a -0 stop (f() = 0 fixed duration) closes its window too
+      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
       ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
@@ -4502,32 +4501,50 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   return he;
 }
 
-// The flag of a steady-state record (ss = 1, 2 or 3), or 0 when (ii, amt) make it
-// no steady state; negative for a steady state into a compartment turned off
-static inline int getEvidFlagSs(int cmt, double amt, double ii, double ss) {
-  if (ss == 2.0) {
-    if (ii <= 0.0) return 0;
-    return cmt > 0 ? EVID0_SS2 : -4;
-  }
-  if (ss != 1.0 && ss != 3.0) return 0;
-  if (ii > 0.0) {
-    if (cmt <= 0) return -2; // bad steady state 1
-    return ss == 3.0 ? EVID0_SS3 : EVID0_SS;
-  }
-  if (ii == 0.0 && amt == 0.0) {
-    if (cmt <= 0) return -3; // bad infinite steady state infusion
-    return ss == 3.0 ? EVID0_SSINF3 : EVID0_SSINF;
-  }
-  return 0;
+// steady-state flag of getEvidFlag(); 0 when the record is not steady state
+static inline int getEvidFlagSS(int cmt, double amt, double ii, double ss) {
+	if (ss == 1.0 || ss == 3.0) {
+		if (ii > 0.0) {
+			if (cmt > 0) {
+				return ss == 3.0 ? EVID0_SS3 : EVID0_SS;
+			} else {
+				return -2; // bad steady state 1
+			}
+		}
+		if (ii == 0.0 && amt == 0.0) {
+			if (cmt > 0) {
+				return ss == 3.0 ? EVID0_SSINF3 : EVID0_SSINF;
+			} else {
+				return -3; // bad infinite steady state infusion
+			}
+		}
+	} else if (ss == 2.0 && ii > 0.0) {
+		if (cmt > 0) {
+			return EVID0_SS2;
+		} else {
+			return -4;
+		}
+	}
+	return 0;
 }
 
 // time   amt rate          ii  addl evid            ss
 static inline int getEvidFlag(int cmt, double amt, double rate, double ii, int evid, double ss) {
-  if (evid == 7) return cmt > 0 ? EVID0_PHANTOM : -1; // -1: bad phantom
-  int flg = getEvidFlagSs(cmt, amt, ii, ss);
-  if (flg != 0) return flg;
-  // a negative compartment turns it off
-  return cmt < 0 ? EVID0_OFF : EVID0_REGULAR;
+	// #define  30
+	if (evid == 7) {
+		if (cmt > 0) {
+			return EVID0_PHANTOM;
+		} else {
+			return -1; // bad phantom
+		}
+	}
+	int ssFlag = getEvidFlagSS(cmt, amt, ii, ss);
+	if (ssFlag != 0) return ssFlag;
+	if (cmt < 0) {
+		// turn off the compartment
+		return EVID0_OFF;
+	}
+	return EVID0_REGULAR;
 }
 
 

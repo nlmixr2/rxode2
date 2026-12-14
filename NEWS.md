@@ -1372,6 +1372,13 @@
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
   duration from the data and their steady-state forms; it was dropped (#2356).
+- Forward sensitivities of a steady-state infusion with a duration from the data
+  (`dur < ii` or `dur > ii`) now keep the columns of the parameters in the dosed
+  compartment's `f()` when `f()` is 0: the forcing is carried as
+  `(amt/dur)*dF/dp` instead of being recovered from the rate as `R/F` (#2355).
+- Second-order sensitivities of an infusion with a duration from the data (also
+  in steady state) no longer treat its stop as a start when `f()` is 0, which
+  gave wrong columns for an `f()` with a nonzero second derivative (#2355).
 - The `liblsodaadj` debug self-check (`RX_LSADJ_SELFCHECK`) no longer calls
   R's console from worker threads with `cores > 1`; each subject's report is
   kept and printed on the main thread after the solve (#2270).
