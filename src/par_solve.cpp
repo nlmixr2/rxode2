@@ -1331,7 +1331,8 @@ static inline int esSSCountOffs(rx_solving_options_ind *ind, int cmt, int extraN
   for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
     int w, c, w100, wI, w0;
     getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
-    if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
+    // a -0 stop is a window of an f() = 0 fixed duration (ssInfDurRates())
+    if (c == cmt && std::signbit(ind->extraDoseDose[j])) n++;
   }
   return n;
 }
@@ -1399,7 +1400,8 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
-  r->amt = ind->curDoseS[cmt];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
+  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
   // a lagged fixed duration's windows read f() at its lagged start, as above
@@ -5616,6 +5618,10 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   ssFAtLag atLag(ind);
   *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
   *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
+  // f() = 0: keep the start a +0 and the stop a -0, so the pushed windows still
+  // tell start from stop for their f() sensitivity forcing (rxode2#2355)
+  if (*rateOn == 0.0) *rateOn = 0.0;
+  if (*rateOff == 0.0) *rateOff = -0.0;
 }
 
 // Names the stop record the start of a lagged steady-state infusion files its rate
@@ -6051,7 +6057,9 @@ void handleSS(int *neq,
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
-      regEvid = getEvidClassic(ind->cmt+1, rateOn, rateOn, 0.0, 0.0, 1, 0);
+      // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
+      double evRate = (rateOn == 0.0 && ind->whI == EVIDF_INF_DUR) ? 1.0 : rateOn;
+      regEvid = getEvidClassic(ind->cmt+1, evRate, evRate, 0.0, 0.0, 1, 0);
       extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
     } else {
       startTimeD = getTime_(ind->idose[ind->ixds], ind);
