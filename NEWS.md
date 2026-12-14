@@ -15,10 +15,6 @@
   share of the dose infuses over `tk0` into `depot2`, which empties through the
   `transitB1..n` chain into `central` at the rate `ktrB`.  This combination
   used to be refused (#2374).
-- `addZeroOrderAbs()` on a model whose `depot` feeds a second absorption path
-  (`addSecondAbsorption()`) stops with a message naming the order to pipe them
-  in, instead of leaving a split directive on a removed `depot` that failed as
-  a model syntax error (#2374).
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
@@ -1204,6 +1200,13 @@
   `eta.c` was correlated with them) no longer leaves broken covariance rows
   that made `$omega` fail; the covariances with the rest are dropped with a
   message.
+
+### Model piping
+
+- `addZeroOrderAbs()` on a model whose `depot` feeds a second absorption path
+  (`addSecondAbsorption()`) stops with a message naming the order to pipe them
+  in, instead of leaving a split directive on a removed `depot` that failed as
+  a model syntax error (#2374).
 
 ### Delay differential equations
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
