@@ -3,7 +3,7 @@ rxTest({
   ## (odeSwapSolveInd()); an implicit method must use the peer's own Jacobian,
   ## not the pool model's calc_jac (#1757)
   .peerSolve <- function(peer, neq) {
-    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer)$trans, as.integer(neq), PACKAGE = "rxode2")
+    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
   }
   .implicit <- c(
     "ros4",
