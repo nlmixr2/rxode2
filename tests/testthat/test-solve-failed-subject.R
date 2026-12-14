@@ -269,6 +269,10 @@ rxTest({
         "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time ",
         "(an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; ",
         "or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"
+      ),
+      paste0(
+        "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data ",
+        "equal to its interval (ii) are not supported; use first-order sensitivities"
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -300,7 +304,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 128L)), "[solve error: extended code 128]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 256L)), "[solve error: extended code 256]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),

@@ -58,6 +58,9 @@
 #define rxExtErrEsRecF        32
 // a lagged steady-state dose the one-step adjoint methods do not reverse (some infusions, or a period that does not close)
 #define rxExtErrAdjSsLag      64
+// second- and third-order sensitivities of a steady-state data-duration infusion whose duration
+// equals its interval, run as a constant rate (esSSFullIiForceOn())
+#define rxExtErrEsSsFullIi    128
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
