@@ -8545,11 +8545,15 @@ static inline void rksFtT(const double *ftx, const double *ftp, const double *r,
 // read.  Otherwise the anticipating term lam_j(t_n) += h F_Xd_ij(t_n+tau)
 // lam_i(t_n+tau) after each step (first order in h).  No-op unless the model
 // has delay().
+//
+// A pair (i, j) may read y_j at several delays: the F_Xd / tau / dtau blocks hold
+// nL layers of nBase*nBase (nfd = nL*nfx entries), layer L the L-th delay of every
+// pair (tau 0 where a pair has fewer).
 struct rk4s_dde {
   bool active = false, hasDtau = false, exact = false;
-  int nBase = 0, nfx = 0, np = 0;
+  int nBase = 0, nfx = 0, np = 0, nL = 1, nfd = 0;
   const rk4s_rec *rec = nullptr;
-  std::vector<double> FXd, TAU, DTAU, lamStore;   // DTAU: per step (i*nBase+j)*np+p
+  std::vector<double> FXd, TAU, DTAU, lamStore;   // DTAU: per step ((L*nBase+i)*nBase+j)*np+p
   double tObs = 0.0; size_t fromStep = 0;
   // exact form: per stage (stOff[n] + i) its F_Xd, tau and c; per step its start (stage 0) and end f's
   // Jacobians J / F_p and the end's F_Xd / tau; the pending costates of each boundary's end (pR) and start (pL)
@@ -8575,6 +8579,11 @@ struct rk4s_dde {
     double w = (tq-bm)/(bm1-bm);
     return (1.0-w)*lamStore[m*nBase+istate] + w*lamStore[(m+1)*nBase+istate];
   }
+  // the nL layers of F_Xd / tau from the lhs, an off compartment's rows zeroed in each
+  void readDly(const rx_solving_options_ind *ind, int fxdOff, int tauOff, const double *on, double *fxd, double *tau) const {
+    for (int q = 0; q < nfd; ++q) { fxd[q] = ind->lhs[fxdOff+q]; tau[q] = ind->lhs[tauOff+q]; }
+    for (int L = 0; L < nL; ++L) rk4sZeroOffRows(on, fxd + (size_t)L*nfx, nBase, (size_t)nBase);
+  }
   // stageStart(n) -> pointer to the nBase base states recorded at step n's start.
   template<class F>
   void init(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
@@ -8583,8 +8592,10 @@ struct rk4s_dde {
     active = (fxdOff >= 0 && tauOff >= 0);
     if (!active) return;
     rec = &r; nBase = nb; nfx = nb*nb; np = np_; hasDtau = (dtauOff >= 0);
-    size_t nStep = r.nStep(); int ndt = nfx*np;
-    FXd.resize(nStep*nfx); TAU.resize(nStep*nfx); if (hasDtau) DTAU.resize(nStep*ndt);
+    nL = (nfx > 0 && tauOff > fxdOff) ? (tauOff - fxdOff) / nfx : 1;   // the layers lie contiguous
+    nfd = nL*nfx;
+    size_t nStep = r.nStep(); int ndt = nfd*np;
+    FXd.resize(nStep*nfd); TAU.resize(nStep*nfd); if (hasDtau) DTAU.resize(nStep*ndt);
     for (size_t n = 0; n < nStep; ++n) {
       const double *a0 = stageStart(n);
       for (int q = 0; q < eff; ++q) Ascratch[q] = 0.0;
@@ -8593,8 +8604,7 @@ struct rk4s_dde {
       rk4sCtxScope _cx(&r, n, ind);   // the on flags and dose history step n was integrated with
       rk4sDelayStep _ds(ind, r.t0[n], r.h[n]);
       calc_lhs(cSub, r.t0[n], Ascratch.data(), ind->lhs);
-      for (int q = 0; q < nfx; ++q) { FXd[n*nfx+q] = ind->lhs[fxdOff+q]; TAU[n*nfx+q] = ind->lhs[tauOff+q]; }
-      rk4sZeroOffRows(_cx.off, &FXd[n*nfx], nb, (size_t)nb);   // a switched-off compartment's d/dt is 0
+      readDly(ind, fxdOff, tauOff, _cx.off, &FXd[n*nfd], &TAU[n*nfd]);   // a switched-off compartment's d/dt is 0
       if (hasDtau) for (int q = 0; q < ndt; ++q) DTAU[n*ndt+q] = ind->lhs[dtauOff+q];
     }
   }
@@ -8614,27 +8624,26 @@ struct rk4s_dde {
     stOff.clear(); size_t tot = 0;
     for (size_t n = 0; n < nStep; ++n) { stOff.push_back(tot); tot += (size_t)nS(n); }
     stOff.push_back(tot);
-    rxAdjAssign(sFXd, tot * nfx, 0.0); rxAdjAssign(sTAU, tot * nfx, 0.0); rxAdjAssign(sC, tot, 0.0);
+    rxAdjAssign(sFXd, tot * nfd, 0.0); rxAdjAssign(sTAU, tot * nfd, 0.0); rxAdjAssign(sC, tot, 0.0);
     rxAdjAssign(J0, nStep * nfx, 0.0); rxAdjAssign(FP0, nStep * nfp, 0.0);
-    rxAdjAssign(FXd0, nStep * nfx, 0.0); rxAdjAssign(TAU0, nStep * nfx, 0.0);
+    rxAdjAssign(FXd0, nStep * nfd, 0.0); rxAdjAssign(TAU0, nStep * nfd, 0.0);
     rxAdjAssign(Je, nStep * nfx, 0.0); rxAdjAssign(FPe, nStep * nfp, 0.0);
-    rxAdjAssign(FXde, nStep * nfx, 0.0); rxAdjAssign(TAUe, nStep * nfx, 0.0);
+    rxAdjAssign(FXde, nStep * nfd, 0.0); rxAdjAssign(TAUe, nStep * nfd, 0.0);
     rxAdjVec fx(nfx), fp(nfp);
     // F_X / F_p into fx/fp, F_Xd / tau into fxd/tau, at (t, y) of step n
     auto at = [&](size_t n, double t, const double *y, double *fxo, double *fpo, double *fxd, double *tau) {
       rxAdjCovStepScope _cs(r.t0[n], r.h[n]);
       rk4s_eval_jac(cSub, t, y, nb, np, fxOff, fpOff, Ascratch.data(), eff, ind, fxo, fpo, &r, n);
-      for (int q = 0; q < nfx; ++q) { fxd[q] = ind->lhs[fxdOff+q]; tau[q] = ind->lhs[tauOff+q]; }
-      rk4sZeroOffRows(rk4sCtxOn(r, n), fxd, nb, (size_t)nb);
+      readDly(ind, fxdOff, tauOff, rk4sCtxOn(r, n), fxd, tau);
     };
     for (size_t n = 0; n < nStep; ++n) {
       double h = r.h[n];
       for (int i = 0; i < nS(n); ++i) {
         size_t k = stOff[n] + i; double c = cOf(n, i); sC[k] = c;
-        at(n, r.t0[n] + c * h, stageY(n, i), fx.data(), fp.data(), &sFXd[k*nfx], &sTAU[k*nfx]);
+        at(n, r.t0[n] + c * h, stageY(n, i), fx.data(), fp.data(), &sFXd[k*nfd], &sTAU[k*nfd]);
       }
-      at(n, r.t0[n], &r.yStart[n*nb], &J0[n*nfx], &FP0[n*nfp], &FXd0[n*nfx], &TAU0[n*nfx]);
-      at(n, r.t0[n] + h, &r.yEnd[n*nb], &Je[n*nfx], &FPe[n*nfp], &FXde[n*nfx], &TAUe[n*nfx]);
+      at(n, r.t0[n], &r.yStart[n*nb], &J0[n*nfx], &FP0[n*nfp], &FXd0[n*nfd], &TAU0[n*nfd]);
+      at(n, r.t0[n] + h, &r.yEnd[n*nb], &Je[n*nfx], &FPe[n*nfp], &FXde[n*nfd], &TAUe[n*nfd]);
     }
     rxAdjAssign(pL, (nStep + 1) * (size_t)nb, 0.0); rxAdjAssign(pR, (nStep + 1) * (size_t)nb, 0.0);
     rxAdjAssign(qL, nStep * (size_t)nb, 0.0); rxAdjAssign(qR, nStep * (size_t)nb, 0.0);
@@ -8675,28 +8684,30 @@ struct rk4s_dde {
     if (g0 != 0.0) {   // f_j at the record's start (t0, y+)
       for (int b = 0; b < nb; ++b) pL[m*nb + b] += J0[m*nfx + j*nb + b] * g0;
       for (int p = 0; p < np; ++p) mu[p] += FP0[m*nfp + j*np + p] * g0;
-      pushRow(T0[m], 1, &FXd0[m*nfx], &TAU0[m*nfx], j, g0, mu, depth + 1);
+      pushRow(T0[m], 1, &FXd0[m*nfd], &TAU0[m*nfd], j, g0, mu, depth + 1);
     }
     if (g1 != 0.0) {   // f_j at its end (t0 + h, y-)
       for (int b = 0; b < nb; ++b) pR[(m+1)*nb + b] += Je[m*nfx + j*nb + b] * g1;
       for (int p = 0; p < np; ++p) mu[p] += FPe[m*nfp + j*np + p] * g1;
-      pushRow(T0[m] + h, -1, &FXde[m*nfx], &TAUe[m*nfx], j, g1, mu, depth + 1);
+      pushRow(T0[m] + h, -1, &FXde[m*nfd], &TAUe[m*nfd], j, g1, mu, depth + 1);
     }
   }
-  // the delayed states read by row a of f evaluated at ts (side), with cotangent w
+  // the delayed states read by row a of f evaluated at ts (side), with cotangent w, at each layer's delay
   void pushRow(double ts, int side, const double *fxd, const double *tau, int a, double w,
                std::vector<double> &mu, int depth) {
-    for (int j = 0; j < nBase; ++j) {
-      double c = fxd[a*nBase + j] * w, tj = tau[a*nBase + j];
-      if (c != 0.0 && tj > 0.0) addZ(fwdTd(ts, side, tj), j, c, mu, depth);
-    }
+    for (int L = 0; L < nL; ++L)
+      for (int j = 0; j < nBase; ++j) {
+        size_t q = (size_t)L*nfx + a*nBase + j;
+        double c = fxd[q] * w, tj = tau[q];
+        if (c != 0.0 && tj > 0.0) addZ(fwdTd(ts, side, tj), j, c, mu, depth);
+      }
   }
   // stage i of step n: w the cotangent of its f (the vector its F_p^T gives mu from)
   void stage(size_t n, int i, const double *w, std::vector<double> &mu) {
     if (!exact) return;
     size_t k = stOff[n] + i; double h = rec->h[n], c = sC[k], ts = rec->t0[n] + c * h;
     int side = (c == 0.0) ? 1 : ((ts == rec->t0[n] + h) ? -1 : 0);
-    for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfx], &sTAU[k*nfx], a, w[a], mu, 0);
+    for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfd], &sTAU[k*nfd], a, w[a], mu, 0);
   }
   // A Rosenbrock step's df/dt difference (f(t2) - f(t1)) / (t2 - t1) at its start state also reads the history at
   // t1 - tau and t2 - tau: F_Xd / tau there for step n (stage0(n) its start state), before the sweeps
@@ -8705,16 +8716,14 @@ struct rk4s_dde {
               std::vector<double> &Ascratch, size_t n, SY stage0) {
     if (!exact) return;
     size_t nStep = rec->nStep();
-    if (ftFXd.size() != nStep * 2 * (size_t)nfx) { rxAdjAssign(ftFXd, nStep * 2 * (size_t)nfx, 0.0); rxAdjAssign(ftTAU, nStep * 2 * (size_t)nfx, 0.0); }
+    if (ftFXd.size() != nStep * 2 * (size_t)nfd) { rxAdjAssign(ftFXd, nStep * 2 * (size_t)nfd, 0.0); rxAdjAssign(ftTAU, nStep * 2 * (size_t)nfd, 0.0); }
     rxAdjVec fx(nfx), fp((size_t)nfx * 0 + (size_t)nBase * np);
     double t1, t2; rksFtTimes(rec->t0[n], &t1, &t2);
     const double tt[2] = {t1, t2};
     for (int q = 0; q < 2; ++q) {
       rxAdjCovStepScope _cs(rec->t0[n], rec->h[n]);
       rk4s_eval_jac(cSub, tt[q], stage0, nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, fx.data(), fp.data(), rec, n);
-      double *fxd = &ftFXd[(n * 2 + q) * nfx], *tau = &ftTAU[(n * 2 + q) * nfx];
-      for (int k = 0; k < nfx; ++k) { fxd[k] = ind->lhs[op->adjFxdOff + k]; tau[k] = ind->lhs[op->adjTauOff + k]; }
-      rk4sZeroOffRows(rk4sCtxOn(*rec, n), fxd, nBase, (size_t)nBase);
+      readDly(ind, op->adjFxdOff, op->adjTauOff, rk4sCtxOn(*rec, n), &ftFXd[(n * 2 + q) * nfd], &ftTAU[(n * 2 + q) * nfd]);
     }
   }
   // the transpose of that difference: r the cotangent of df/dt (ftr)
@@ -8724,8 +8733,8 @@ struct rk4s_dde {
     double inv = 1.0 / (t2 - t1);
     for (int a = 0; a < nBase; ++a) {
       if (r[a] == 0.0) continue;
-      pushRow(t2, 0, &ftFXd[(n * 2 + 1) * nfx], &ftTAU[(n * 2 + 1) * nfx], a, r[a] * inv, mu, 0);
-      pushRow(t1, 0, &ftFXd[(n * 2) * nfx], &ftTAU[(n * 2) * nfx], a, -r[a] * inv, mu, 0);
+      pushRow(t2, 0, &ftFXd[(n * 2 + 1) * nfd], &ftTAU[(n * 2 + 1) * nfd], a, r[a] * inv, mu, 0);
+      pushRow(t1, 0, &ftFXd[(n * 2) * nfd], &ftTAU[(n * 2) * nfd], a, -r[a] * inv, mu, 0);
     }
   }
   // before step n's transpose: lam (the costate of its end) takes the history's cotangent of that end
@@ -8739,12 +8748,12 @@ struct rk4s_dde {
       if (g0 != 0.0) {
         for (int b = 0; b < nb; ++b) pL[m*nb + b] += J0[m*nfx + j*nb + b] * g0;
         for (int p = 0; p < np; ++p) mu[p] += FP0[m*nfp + j*np + p] * g0;
-        pushRow(t0m, 1, &FXd0[m*nfx], &TAU0[m*nfx], j, g0, mu, 0);
+        pushRow(t0m, 1, &FXd0[m*nfd], &TAU0[m*nfd], j, g0, mu, 0);
       }
       if (g1 != 0.0) {
         for (int b = 0; b < nb; ++b) pR[(m+1)*nb + b] += Je[m*nfx + j*nb + b] * g1;
         for (int p = 0; p < np; ++p) mu[p] += FPe[m*nfp + j*np + p] * g1;
-        pushRow(t0m + h, -1, &FXde[m*nfx], &TAUe[m*nfx], j, g1, mu, 0);
+        pushRow(t0m + h, -1, &FXde[m*nfd], &TAUe[m*nfd], j, g1, mu, 0);
       }
     }
   }
@@ -8763,15 +8772,17 @@ struct rk4s_dde {
     if (!active) return;
     if (!exact) {
       double h = rec->h[n], t0n = rec->t0[n];
-      for (int istate = 0; istate < nBase; ++istate)
-        for (int jstate = 0; jstate < nBase; ++jstate) {
-          double tau = TAU[n*nfx + istate*nBase + jstate];
-          if (tau <= 0.0) continue;
-          double tq = t0n + tau;
-          if (tq > tObs + 1e-12) continue;         // lam_i beyond the obs time is 0
-          size_t m; double lami = interpLamI(tq, istate, n+1, &m);
-          lam[jstate] += h * FXd[m*nfx + istate*nBase + jstate] * lami;
-        }
+      for (int L = 0; L < nL; ++L)
+        for (int istate = 0; istate < nBase; ++istate)
+          for (int jstate = 0; jstate < nBase; ++jstate) {
+            size_t q = (size_t)L*nfx + istate*nBase + jstate;
+            double tau = TAU[n*nfd + q];
+            if (tau <= 0.0) continue;
+            double tq = t0n + tau;
+            if (tq > tObs + 1e-12) continue;         // lam_i beyond the obs time is 0
+            size_t m; double lami = interpLamI(tq, istate, n+1, &m);
+            lam[jstate] += h * FXd[m*nfd + q] * lami;
+          }
     }
     for (int j = 0; j < nBase; ++j) lamStore[n*nBase+j] = lam[j];
   }
@@ -8782,22 +8793,24 @@ struct rk4s_dde {
   // this to 2tau, 3tau, ...).
   void applyDoseJumps(std::vector<double> &mu, const std::vector<rk4s_dose> &doses) {
     if (!active || !hasDtau || doses.empty()) return;
-    int ndt = nfx*np;
+    int ndt = nfd*np;
     for (size_t di = 0; di < doses.size(); ++di) {
       if (doses[di].type != 0) continue;   // DDE dose-jump is additive-bolus only
       int jstate = doses[di].cmt; double a = doses[di].amtF;   // [y_j] = F*amt
       double tDose = btime(doses[di].step);
       size_t sd = (doses[di].step < rec->nStep()) ? doses[di].step : (rec->nStep()-1);
-      for (int istate = 0; istate < nBase; ++istate) {
-        double tau = TAU[sd*nfx + istate*nBase + jstate];
-        if (tau <= 0.0) continue;                       // no delay(y_j) in f_istate
-        double xi = tDose + tau;
-        if (xi > tObs + 1e-12 || xi <= tDose) continue; // beyond obs, or nothing to propagate
-        size_t m; double lami = interpLamI(xi, istate, doses[di].step + 1, &m);
-        double fxd = FXd[m*nfx + istate*nBase + jstate];
-        const double *dt = &DTAU[m*ndt + (istate*nBase+jstate)*np];
-        for (int p = 0; p < np; ++p) mu[p] += -lami * fxd * a * dt[p];
-      }
+      for (int L = 0; L < nL; ++L)
+        for (int istate = 0; istate < nBase; ++istate) {
+          size_t q = (size_t)L*nfx + istate*nBase + jstate;
+          double tau = TAU[sd*nfd + q];
+          if (tau <= 0.0) continue;                       // no delay(y_j) in f_istate at this layer
+          double xi = tDose + tau;
+          if (xi > tObs + 1e-12 || xi <= tDose) continue; // beyond obs, or nothing to propagate
+          size_t m; double lami = interpLamI(xi, istate, doses[di].step + 1, &m);
+          double fxd = FXd[m*nfd + q];
+          const double *dt = &DTAU[m*ndt + q*np];
+          for (int p = 0; p < np; ++p) mu[p] += -lami * fxd * a * dt[p];
+        }
     }
   }
 };

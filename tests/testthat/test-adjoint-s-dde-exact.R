@@ -45,10 +45,10 @@ rxTest({
       hmin = if (m == "rk4s") 0.002 else 0
     )
   }
-  .expectFd <- function(txt, ev, p, tol = 1e-7) {
+  .expectFd <- function(txt, ev, p, tol = 1e-7, meths = .meths) {
     .ref <- .fdSens(txt, ev, p)
     .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    for (.m in .meths) {
+    for (.m in meths) {
       .a <- .adj(txt, ev, p, .m)
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(.m, .n))
@@ -108,7 +108,30 @@ rxTest({
     )
   })
 
-  test_that("liblsodaadj and abs refuse a delay model; two delays of one state in one equation are refused", {
+  test_that("one equation reading a state at two delays (#2332)", {
+    .ev <- et(amt = 100, cmt = "a") |> et(time = 2.5, amt = 50, cmt = "a") |> et(.ot)
+    .expectFd(
+      "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, 1) + 0.3*k*delay(a, 2.5) - kb*b",
+      .ev,
+      c(k = 0.5, kb = 0.3)
+    )
+    # parameter delays: each layer's dose jump and breakpoint correction
+    .expectFd(
+      "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau1) - 0.2*k*delay(a, tau2) - kb*b",
+      .ev,
+      c(k = 0.5, kb = 0.3, tau1 = 0.8, tau2 = 1.7),
+      meths = c(.meths, "cvodesadj")
+    )
+    # a pair with two delays next to one with one, and a self-delay at two lags
+    .expectFd(
+      "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, 1) + 0.5*k*delay(a, 2) - kb*b + 0.1*delay(b, 1)\nd/dt(c) <- kb*delay(b, 1.5) - 0.1*delay(c, 0.5) - 0.05*delay(c, 1.2)",
+      .ev,
+      c(k = 0.5, kb = 0.3),
+      tol = 1e-6
+    )
+  })
+
+  test_that("liblsodaadj and abs refuse a delay model", {
     .ev <- et(amt = 100, cmt = "a") |> et(.ot)
     for (.m in c("liblsodaadj", "abs")) {
       expect_error(
@@ -117,14 +140,5 @@ rxTest({
         label = .m
       )
     }
-    expect_error(
-      .adj(
-        "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, 1) + 0.3*k*delay(a, 2.5) - kb*b",
-        .ev,
-        c(k = 0.5, kb = 0.3),
-        "rk4s"
-      ),
-      "two delay"
-    )
   })
 })

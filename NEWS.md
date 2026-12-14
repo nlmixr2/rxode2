@@ -2367,8 +2367,10 @@
   history from the side of the step, and the adaptive methods also control
   the history's error.  The delayed-state term was first order in the step
   size, so the sensitivities could be off by as much as the derivatives
-  themselves with the default steps.  Two `delay()` of one state with
-  different delays in one equation now stop with an error.
+  themselves with the default steps.  One equation may read a state at
+  several delays (`k*delay(a, tau1) - k2*delay(a, tau2)`): each delay keeps
+  its own history transpose and breakpoints, on the `s` methods and
+  `cvodesadj` (#2332).
 
 - `liblsodaadj` and `abs` now refuse a model with `delay()` instead of
   returning wrong values (they keep no delay history, and their backward

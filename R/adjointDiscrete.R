@@ -632,9 +632,11 @@
   .tauLines <- character(0)
   .dtauLines <- character(0)
   .hasDelayAdj <- FALSE
-  .fxdMat <- matrix("0", .ns, .ns)
-  .tauMat <- matrix("0", .ns, .ns)
-  .dtauMat <- vector("list", .ns) # [[i]][[j]] = named dtau/dp over calcSens (dose-jump)
+  # one layer per distinct delay of an (equation, state) pair: layer L holds the
+  # L-th delay of every pair (tau "0" where a pair has fewer)
+  .fxdL <- list(matrix("0", .ns, .ns))
+  .tauL <- list(matrix("0", .ns, .ns))
+  .dtauL <- list(vector("list", .ns)) # [[L]][[i]][[j]] = named dtau/dp over calcSens (dose-jump)
   # Collect every delay() subexpression by walking the R expression tree
   # (symengine's VecBasic accessors are masked after .rxJacobian).
   .findDelays <- function(e, acc = list()) {
@@ -691,23 +693,24 @@
       .modTxt <- deparse1(.rxSEresLang(.substDelay(.fullExpr, .dc, as.name(.gName))))
       .dj <- symengine::D(symengine::S(.modTxt), symengine::S(.gName))
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
-      # one delay per (equation, state): the layout keeps one tau for each pair
-      if (!identical(.tauMat[i, .j], "0") && !identical(.tauMat[i, .j], .tau)) {
-        stop(
-          "the adjoint methods do not support two delay() of '",
-          .stateJ,
-          "' with different delays in d/dt(",
-          .st[i],
-          "); use forward sensitivities",
-          call. = FALSE
-        )
+      # the layer already holding this delay of the pair, else the first free one
+      .pairTau <- vapply(.tauL, function(.m) .m[i, .j], character(1))
+      .L <- match(.tau, .pairTau)
+      if (is.na(.L)) {
+        .L <- match("0", .pairTau)
       }
-      .fxdMat[i, .j] <- if (identical(.fxdMat[i, .j], "0")) {
+      if (is.na(.L)) {
+        .L <- length(.tauL) + 1L
+        .fxdL[[.L]] <- matrix("0", .ns, .ns)
+        .tauL[[.L]] <- matrix("0", .ns, .ns)
+        .dtauL[[.L]] <- vector("list", .ns)
+      }
+      .fxdL[[.L]][i, .j] <- if (identical(.fxdL[[.L]][i, .j], "0")) {
         .djTxt
       } else {
-        paste0(.fxdMat[i, .j], "+(", .djTxt, ")")
+        paste0(.fxdL[[.L]][i, .j], "+(", .djTxt, ")")
       }
-      .tauMat[i, .j] <- .tau
+      .tauL[[.L]][i, .j] <- .tau
       .hasDelayAdj <- TRUE
       # Param-dependent delay tau(p): d tau / d p per calcSens param (resolved in
       # the symengine env), feeding the breaking-point correction to F_p below.
@@ -721,10 +724,10 @@
       }
       if (any(.dtauByP != "0")) {
         .dtauList[[i]] <- c(.dtauList[[i]], list(list(stateJ = .stateJ, tau = .tau, djac = .djTxt, dtauByP = .dtauByP)))
-        if (is.null(.dtauMat[[i]])) {
-          .dtauMat[[i]] <- vector("list", .ns)
+        if (is.null(.dtauL[[.L]][[i]])) {
+          .dtauL[[.L]][[i]] <- vector("list", .ns)
         }
-        .dtauMat[[i]][[.j]] <- .dtauByP # for the dose-jump block
+        .dtauL[[.L]][[i]][[.j]] <- .dtauByP # for the dose-jump block
       }
     }
   }
@@ -746,23 +749,33 @@
       .fpLines <- c(.fpLines, sprintf("rx__adjFP_%d_%d__=%s", i - 1L, p - 1L, .fpExpr))
     }
   }
+  .nDlyL <- length(.tauL)
   if (.hasDelayAdj) {
-    for (i in seq_len(.ns)) {
-      for (j in seq_len(.ns)) {
-        .fxdLines <- c(.fxdLines, sprintf("rx__adjFXd_%d_%d__=%s", i - 1L, j - 1L, .fxdMat[i, j]))
-        .tauLines <- c(.tauLines, sprintf("rx__adjTau_%d_%d__=%s", i - 1L, j - 1L, .tauMat[i, j]))
+    # layer 1 keeps the plain names (the offsets are found from them); layer L > 1
+    # is rx__adjFXd<L-1>_i_j__ etc., each block's layers contiguous, so the C++
+    # sweeps read the layer count off the offsets: (tauOff - fxdOff) / ns^2
+    .lay <- function(.L) if (.L == 1L) "_" else paste0(.L - 1L, "_")
+    for (.L in seq_len(.nDlyL)) {
+      for (i in seq_len(.ns)) {
+        for (j in seq_len(.ns)) {
+          .fxdLines <- c(.fxdLines, sprintf("rx__adjFXd%s%d_%d__=%s", .lay(.L), i - 1L, j - 1L, .fxdL[[.L]][i, j]))
+          .tauLines <- c(.tauLines, sprintf("rx__adjTau%s%d_%d__=%s", .lay(.L), i - 1L, j - 1L, .tauL[[.L]][i, j]))
+        }
       }
     }
-    # d tau_ij / d p block (i,j,p) for the dose-induced breaking-point jump the
+    # d tau_ij / d p block (L,i,j,p) for the dose-induced breaking-point jump the
     # smooth rxDelayD term misses; applied per dose in the C++ backward sweep.
-    for (i in seq_len(.ns)) {
-      for (j in seq_len(.ns)) {
-        for (p in seq_len(.np)) {
-          .v <- if (!is.null(.dtauMat[[i]]) && !is.null(.dtauMat[[i]][[j]])) .dtauMat[[i]][[j]][[calcSens[p]]] else "0"
-          if (is.null(.v)) {
-            .v <- "0"
+    for (.L in seq_len(.nDlyL)) {
+      for (i in seq_len(.ns)) {
+        for (j in seq_len(.ns)) {
+          for (p in seq_len(.np)) {
+            .di <- .dtauL[[.L]][[i]]
+            .v <- if (!is.null(.di) && !is.null(.di[[j]])) .di[[j]][[calcSens[p]]] else "0"
+            if (is.null(.v)) {
+              .v <- "0"
+            }
+            .dtauLines <- c(.dtauLines, sprintf("rx__adjDtau%s%d_%d_%d__=%s", .lay(.L), i - 1L, j - 1L, p - 1L, .v))
           }
-          .dtauLines <- c(.dtauLines, sprintf("rx__adjDtau_%d_%d_%d__=%s", i - 1L, j - 1L, p - 1L, .v))
         }
       }
     }
@@ -985,7 +998,7 @@
     .denseN + length(.dfLines)
   }
   # dlag block is appended last (after the DDE blocks) so it shifts no offset
-  .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
+  .afterDelay <- .afterStiff + (if (.hasDelayAdj) .nDlyL * (2L * .ns * .ns + .ns * .ns * .np) else 0L)
   .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
   .drateLen <- if (.hasRateAdj) .ns * .np else 0L
   .vjpOn <- isTRUE(vjp) && !.hasDelayAdj
@@ -1081,8 +1094,8 @@
     jpOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np else -1L,
     jyOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
-    tauOff = if (.hasDelayAdj) .afterStiff + .ns * .ns else -1L,
-    dtauOff = if (.hasDelayAdj) .afterStiff + 2L * .ns * .ns else -1L,
+    tauOff = if (.hasDelayAdj) .afterStiff + .nDlyL * .ns * .ns else -1L,
+    dtauOff = if (.hasDelayAdj) .afterStiff + 2L * .nDlyL * .ns * .ns else -1L,
     dlagOff = if (.hasLagAdj && !.sp) .afterDelay else -1L,
     drateOff = if (.hasRateAdj && !.sp) .afterDelay + .dlagLen else -1L,
     dx0Off = if (.hasDx0Adj && !.sp) .afterDelay + .dlagLen + .drateLen else -1L,
