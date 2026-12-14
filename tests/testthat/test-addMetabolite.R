@@ -152,6 +152,34 @@ rxTest({
     expect_false(any(c("lkpm", "lkmp", "lclm") %in% .restored$iniDf$name))
   })
 
+  test_that("removeMetabolite works when the parent is not named central", {
+    m <- function() {
+      ini({
+        lka <- 0.45
+        lcl <- 1
+        lvc <- 3.45
+        propSd <- 0.5
+      })
+      model({
+        ka <- exp(lka)
+        cl <- exp(lcl)
+        vc <- exp(lvc)
+        kel <- cl / vc
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - kel * center
+        cp <- center / vc
+        cp ~ prop(propSd)
+      })
+    }
+    .plain <- vapply(rxode2::rxode2(m)$lstExpr, deparse1, character(1), USE.NAMES = FALSE)
+    .rm <- removeMetabolite(addMetabolite(m, central = "center"))
+    expect_equal(vapply(.rm$lstExpr, deparse1, character(1), USE.NAMES = FALSE), .plain)
+    .rm <- m |>
+      addMetabolite(central = "center", transform = "rate") |>
+      removeMetabolite(central = "center")
+    expect_equal(vapply(.rm$lstExpr, deparse1, character(1), USE.NAMES = FALSE), .plain)
+  })
+
   test_that("addMetabolite apportions the elimination of a two-compartment parent", {
     res2 <- addMetabolite(readModelDb("PK_2cmt_des")())
     .lines <- vapply(res2$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)

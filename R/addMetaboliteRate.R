@@ -3,9 +3,6 @@
 # transfer(from = parent, to = metabolite, kt = Kpm).  Removal drops those
 # terms again, so both directions stay symmetric.
 
-# Rate form: a free parent-to-metabolite transfer kpm (and optional kmp back
-# transfer) that adds to the parent's total loss, as in the library's
-# transfer(from = parent, to = metabolite, kt = Kpm)
 .addMetaboliteRate <- function(ui, central, metab, clm, vm, concentration, kpm, kmp, reversible) {
   assertVariableNew(ui, clm)
   assertVariableNew(ui, paste0("l", clm))
@@ -56,7 +53,8 @@
 # drop the additive terms equal to `terms` from the ODE of `cmt`, keeping
 # the signs and order of the remaining terms
 .dropParentTransfers <- function(modelLines, cmt, terms) {
-  .wc <- .whichDdt(modelLines, cmt)
+  # a fraction-form metabolite's parent need not be named `cmt`: no ODE, no-op
+  .wc <- tryCatch(.whichDdt(modelLines, cmt), error = function(e) integer(0))
   if (length(.wc) != 1L) {
     return(modelLines)
   }
