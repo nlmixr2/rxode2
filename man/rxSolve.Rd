@@ -1437,7 +1437,11 @@ than its record's (an additional dosing item or a dose moved by
 \code{alag()}) takes the time-varying covariates imputed at its actual
 dosing time (\code{FALSE}) or keeps the covariates at the record of the
 dose (\code{TRUE}, as NONMEM does).  By default \code{FALSE}, or \code{TRUE} with
-\code{nonmem = TRUE}.}
+\code{nonmem = TRUE}.  With \code{FALSE} under \code{nocb}, an \code{addl} repeat's
+\code{alag()} reads the dose record it repeats, which schedules the repeat
+(NONMEM's \code{ALAG1}), while its \code{f()}, \code{dur()} and \code{rate()} read the
+record where it is given, as \code{F1}, \code{D1} and \code{R1} do, so they can read
+different records.}
 
 \item{addlDropSs}{When there are steady state doses with an \code{addl}
 specification the steady state flag is dropped with repeated
