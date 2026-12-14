@@ -53,7 +53,9 @@ static const char *csAssignOp(csCtx *c, D_ParseNode *s) {
   return op;
 }
 
-static void csCountStmt(csCtx *c, const char *line, int idx) {
+/* `keep` receives the parse of a statement that parsed, for csOptStmt() to
+   reuse; it is closed there (or by csRunFree()) */
+static void csCountStmt(csCtx *c, const char *line, int idx, csParse *keep) {
   csParse o = {NULL, NULL};
   D_ParseNode *s;
   c->stmt = idx; c->pos = 0; c->arena.failed = 0;
@@ -73,7 +75,8 @@ static void csCountStmt(csCtx *c, const char *line, int idx) {
     }
   }
   if (c->arena.failed) { c->anyFail = 1; c->failLine = line; }
-  csParseClose(&o);
+  if (o.pn != NULL && !c->arena.failed) *keep = o;
+  else csParseClose(&o);
 }
 
 /* ------------------------------------------------------------------ pass 2 */
@@ -97,14 +100,17 @@ static const char *csOptRhs(csCtx *c, D_ParseNode *rhs) {
   return c->arena.failed ? "" : out;
 }
 
-static const char *csOptStmt(csCtx *c, const char *line, int idx) {
+static const char *csOptStmt(csCtx *c, const char *line, int idx, csParse *kept) {
   /* Initialized here, not by csParseOpen: the failing path below can short
      circuit past the open and still reach csParseClose. */
   csParse o = {NULL, NULL};
   D_ParseNode *s;
   const char *out = NULL;
   c->stmt = idx; c->pos = 0; c->nused = 0; c->arena.failed = 0;
-  if (!csParseOpen(&o, line)) { c->arena.failed = 1; c->anyFail = 1;
+  if (kept->pn != NULL) {                 /* the parse csCountStmt() kept */
+    o = *kept;
+    kept->p = NULL; kept->pn = NULL;
+  } else if (!csParseOpen(&o, line)) { c->arena.failed = 1; c->anyFail = 1;
     csParseClose(&o); return NULL; }
   s = csStmtNode(o.pn);
   if (csStmtIsAssign(s)) {

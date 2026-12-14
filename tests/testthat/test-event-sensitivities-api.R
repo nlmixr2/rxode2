@@ -139,8 +139,8 @@ rxTest({
     )
   })
 
-  test_that("rxPeerSolvable() occupies slot 145", {
-    expect_identical(names(.rxode2ptrs())[146], "rxPeerSolvable")
+  test_that("rxPeerSolvable() occupies slot 146", {
+    expect_identical(names(.rxode2ptrs())[147], "rxPeerSolvable")
   })
 
   test_that("linCmt entry points never occupy a slot in this table", {
