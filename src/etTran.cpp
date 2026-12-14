@@ -1057,9 +1057,11 @@ static int etTransClassifyBlock(etTransPairBuf& b, const std::vector<int>& idxOu
 
 // Sort evid of a record: a modeled rate/duration stop takes its start's evid
 // (infusion flag 6 -> 8, 7 -> 9), so the stable sort keeps each translated
-// stop right after its own start (#2325).
+// stop right after its own start (#2325).  The bound is per block of 100
+// compartments, so every evid of a compartment is raised or none is, and a
+// raised key stays below INT_MAX and clear of the NA_INTEGER+1/+2 keys.
 static inline int etTransModeledStopKey(int e) {
-  if (e < 10000 || e > INT_MAX - 20000) return e;
+  if (e < 10000 || e / 100000 > (INT_MAX - 20000 - 99999) / 100000) return e;
   int f = (e % 100000) / 10000;
   if (f == EVIDF_MODEL_DUR_OFF || f == EVIDF_MODEL_RATE_OFF) return e + 20000;
   return e;
