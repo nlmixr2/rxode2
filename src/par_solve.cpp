@@ -11127,14 +11127,15 @@ static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dy
   RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
 }
 
-// Is this callback a peer model's rather than the installed model's?
-static inline bool rxIsPeerDydt(t_dydt c_dydt) {
-  return c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global;
+// True when a caller's callback differs from the installed model's.
+static inline bool rxIsPeerDydt(t_dydt f) {
+  return f != NULL && f != dydt && f != dydt_global;
 }
-
-static inline bool rxIsPeerDydtLsoda(t_dydt_lsoda_dum dydt_lsoda) {
-  return dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
-    dydt_lsoda != dydt_lsoda_dum_global;
+static inline bool rxIsPeerLsoda(t_dydt_lsoda_dum f) {
+  return f != NULL && f != dydt_lsoda_dum && f != dydt_lsoda_dum_global;
+}
+static inline t_dydt_liblsoda rxPeerLls(t_dydt_liblsoda f) {
+  return (f != NULL && f != dydt_liblsoda) ? f : NULL;
 }
 
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
@@ -11161,9 +11162,9 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   _rxEsForeign = rxEsIsForeign(c_dydt);
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
-  rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
+  rxDydtLlsSwap = rxPeerLls(dydt_lls);
   bool swapD = rxIsPeerDydt(c_dydt);
-  bool swapL = rxIsPeerDydtLsoda(dydt_lsoda);
+  bool swapL = rxIsPeerLsoda(dydt_lsoda);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
   // a peer uses its own registered band (rxSetModelBand())
   rxBandSwapSet(swapD ? c_dydt : NULL);

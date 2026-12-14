@@ -590,6 +590,11 @@
 
 ## Bug fixes
 
+- `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
+  `tlast()`, `podo()`, `dosenum()`) when that history changes during the solve (several doses, one dose after the
+  subject's first time, a modeled `alag()`, or doses the model pushes with `bolus()`, `evid_()`, ...): they returned a
+  gradient up to 100 % wrong without a message.  The parser records such a read as the new `doseHist` entry of
+  `rxModelVars()$flags`.
 - `cmt()` of a variable assigned a constant (`cp <- 5; cmt(cp)`, in either
   order) left it `NA` in every row, and so was anything computed from it.  The
   constant is now assigned in the model, like any other assignment to a
@@ -1454,6 +1459,17 @@
 
 ### Solving
 
+- A model mixing `linCmt()` compartments with ODE states that a solve pool
+  (e.g. nlmixr2est) integrates through `ind_solve()` while another model is
+  installed now gets its full state vector on every method, not only
+  liblsoda/lsoda; before, its `dydt()` and Jacobian read past the end of the
+  solver's ODE-length work vector (#2295).
+- A solve pool can now ask `rxPeerSolvable()` (slot 146 of the pointer table)
+  whether a peer model can be integrated through `ind_solve()` on the current
+  solve.  A peer with `linCmt()` compartments must have the installed model's
+  exact `linCmt()` layout and width, and a pure-ODE peer is refused while the
+  installed model has `linCmt()` compartments; those peers were solved wrong
+  (#2300).
 - `alag()` now reads `newind` as the dose's own record has it (1 only for
   the subject's first record), when the events are sorted, while solving and
   in the output, so a later dose or `addl` repeat uses its own lag and the
@@ -1476,20 +1492,6 @@
   under `cores > 1` it could remove that subject's dose at `t = 0` (the
   concentration was then 0 throughout), and on one core it changed that
   record's state in the output.
-
-- A model mixing `linCmt()` compartments with ODE states that a solve pool
-  (e.g. nlmixr2est) integrates through `ind_solve()` while another model is
-  installed now gets its full state vector on every method, not only
-  liblsoda/lsoda; before, its `dydt()` and Jacobian read past the end of the
-  solver's ODE-length work vector (#2295).
-
-- A solve pool can now ask `rxPeerSolvable()` (slot 146 of the pointer table)
-  whether a peer model can be integrated through `ind_solve()` on the current
-  solve.  A peer with `linCmt()` compartments must have the installed model's
-  exact `linCmt()` layout and width, and a pure-ODE peer is refused while the
-  installed model has `linCmt()` compartments; those peers were solved wrong
-  (#2300).
-
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,
