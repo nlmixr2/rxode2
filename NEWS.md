@@ -590,6 +590,8 @@
 
 ## Bug fixes
 
+- `rxModelVars(list())` (or any unnamed list) now gives the usual "need an rxode2-type object" error instead
+  of aborting R in a debug build (#2312).
 - `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
   `tlast()`, `podo()`, `dosenum()`) when that history changes during the solve (several doses, one dose after the
   subject's first time, a modeled `alag()`, or doses the model pushes with `bolus()`, `evid_()`, ...): they returned a
