@@ -2,7 +2,10 @@
 #'
 #' Removes the metabolite compartment and the parameters added by
 #' [addMetabolite()].  Only the terminal metabolite this function
-#' builds is removed; the parent model is left as it was.
+#' builds is removed.  A fraction-form metabolite leaves the parent as it
+#' was; a rate-form one (`transform = "rate"`) also has its `kpm` (and
+#' `kmp`) transfer terms removed from the parent ODE, so `central`, `kpm`
+#' and `kmp` must match the `addMetabolite()` call.
 #'
 #' @inheritParams addMetabolite
 #' @return a model without the metabolite compartment
@@ -33,15 +36,40 @@ removeMetabolite <- function(
   if (!testCompartmentExists(.ui, metab)) {
     stop("no metabolite compartment '", metab, "' is present", call. = FALSE)
   }
+  # the metabolite's own ODE tells the two forms apart: the rate form reads
+  # kpm (and kmp when reversible), the fraction form reads fm
+  .metabVars <- all.vars(.ui$lstExpr[[.whichDdt(.ui$lstExpr, metab)]][[3L]])
+  .rate <- kpm %in% .metabVars
+  if (!.rate && !(fm %in% .metabVars)) {
+    stop(
+      "d/dt(",
+      metab,
+      ") reads neither '",
+      fm,
+      "' nor '",
+      kpm,
+      "': pass the fm or kpm used by addMetabolite()",
+      call. = FALSE
+    )
+  }
+  .rev <- .rate && kmp %in% .metabVars
   .modelLines <- .rmDdt(.ui$lstExpr, metab)
   .modelLines <- .rmCmtPropLines(.modelLines, metab)
-  # a rate-form metabolite also added transfer terms to the parent (and to
-  # the metabolite's own ODE, already removed above); drop exactly those
-  .transfer <- list(
-    str2lang(paste0(kpm, " * ", central)),
-    str2lang(paste0(kmp, " * ", metab))
-  )
-  .modelLines <- .dropParentTransfers(.modelLines, central, .transfer)
+  .rmPar <- c(clm, vm)
+  if (.rate) {
+    # the rate form also put transfer terms on the parent; drop exactly those
+    if (!(central %in% .metabVars)) {
+      stop("d/dt(", metab, ") does not read '", central, "': pass the parent as central =", call. = FALSE)
+    }
+    .transfer <- list(str2lang(paste0(kpm, " * ", central)))
+    if (.rev) {
+      .transfer <- c(.transfer, list(str2lang(paste0(kmp, " * ", metab))))
+    }
+    .modelLines <- .dropParentTransfers(.modelLines, central, .transfer)
+    .rmPar <- c(.rmPar, kpm, if (.rev) kmp)
+  } else {
+    .rmPar <- c(.rmPar, fm, paste0("logit", fm))
+  }
   # the fm line is dropped by removeLinesAndInis() below
   .conc <- list(
     str2lang(sprintf("%s <- %s / %s", concentration, metab, vm)),
@@ -53,9 +81,16 @@ removeMetabolite <- function(
     },
     .modelLines
   )
+  .left <- Filter(function(l) metab %in% all.vars(l), .modelLines)
+  if (length(.left) > 0L) {
+    stop(
+      "'",
+      metab,
+      "' is still used after its removal: ",
+      paste(vapply(.left, deparse1, character(1)), collapse = "; "),
+      call. = FALSE
+    )
+  }
   .ui <- .setModelLines(.ui, .modelLines)
-  rxUiCompress(removeLinesAndInis(
-    .ui,
-    c(clm, vm, fm, paste0("logit", fm), kpm, kmp)
-  ))
+  rxUiCompress(removeLinesAndInis(.ui, .rmPar))
 }

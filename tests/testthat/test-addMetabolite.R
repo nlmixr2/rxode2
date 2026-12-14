@@ -152,6 +152,27 @@ rxTest({
     expect_false(any(c("lkpm", "lkmp", "lclm") %in% .restored$iniDf$name))
   })
 
+  test_that("removeMetabolite only removes what the named metabolite owns", {
+    .two <- res0 |>
+      addMetabolite(transform = "rate") |>
+      addMetabolite(metab = "m2", clm = "clm2", vm = "vm2", fm = "fm2", concentration = "Cm2")
+    .rm <- removeMetabolite(.two, metab = "m2", clm = "clm2", vm = "vm2", fm = "fm2", concentration = "Cm2")
+    .lines <- vapply(.rm$lstExpr, deparse1, character(1), USE.NAMES = FALSE)
+    expect_true(any(grepl("- kpm * central", .lines, fixed = TRUE)))
+    expect_true("lkpm" %in% .rm$iniDf$name)
+    expect_false(any(grepl("m2|fm2", .lines)))
+    # the rate form's kpm is not the default name: removal refuses rather
+    # than leaving the parent transfer behind
+    expect_error(
+      res0 |> addMetabolite(transform = "rate", kpm = "kt") |> removeMetabolite(),
+      "pass the fm or kpm"
+    )
+    expect_error(
+      res0 |> addMetabolite(transform = "rate", reversible = TRUE, kmp = "kpm"),
+      "must differ"
+    )
+  })
+
   test_that("removeMetabolite works when the parent is not named central", {
     m <- function() {
       ini({

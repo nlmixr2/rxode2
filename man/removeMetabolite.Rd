@@ -47,7 +47,10 @@ a model without the metabolite compartment
 \description{
 Removes the metabolite compartment and the parameters added by
 \code{\link[=addMetabolite]{addMetabolite()}}.  Only the terminal metabolite this function
-builds is removed; the parent model is left as it was.
+builds is removed.  A fraction-form metabolite leaves the parent as it
+was; a rate-form one (\code{transform = "rate"}) also has its \code{kpm} (and
+\code{kmp}) transfer terms removed from the parent ODE, so \code{central}, \code{kpm}
+and \code{kmp} must match the \code{addMetabolite()} call.
 }
 \seealso{
 Other Metabolite building blocks:

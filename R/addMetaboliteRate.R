@@ -4,6 +4,14 @@
 # terms again, so both directions stay symmetric.
 
 .addMetaboliteRate <- function(ui, central, metab, clm, vm, concentration, kpm, kmp, reversible) {
+  .names <- c(metab, clm, vm, concentration, kpm, if (reversible) kmp)
+  if (anyDuplicated(.names)) {
+    stop(
+      "metabolite names must differ: ",
+      paste(unique(.names[duplicated(.names)]), collapse = ", "),
+      call. = FALSE
+    )
+  }
   assertVariableNew(ui, clm)
   assertVariableNew(ui, paste0("l", clm))
   assertVariableNew(ui, vm)
