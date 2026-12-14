@@ -596,6 +596,12 @@
 
 ## Bug fixes
 
+- `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
+  `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
+  an Omega that is a single full block of 3 or more etas flagged the wrong
+  thetas, so callers that use it for bounds of the omega parameters bounded the
+  wrong ones; with a `diag.xform` of `"log"` or `"identity"` (or more than 12
+  etas) it stopped with an error.
 - `rxModelVars(list())` (or any unnamed list) now gives the usual "need an rxode2-type object" error instead
   of aborting R in a debug build (#2312).
 - `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
