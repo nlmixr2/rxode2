@@ -1459,6 +1459,9 @@
 
 ### Solving
 
+- The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
+  to an implicit method), `ros54p` and the GPU solver no longer count the carry
+  states of `linCmt()` sensitivities as ODE states (#1858).
 - A model mixing `linCmt()` compartments with ODE states that a solve pool
   (e.g. nlmixr2est) integrates through `ind_solve()` while another model is
   installed now gets its full state vector on every method, not only
