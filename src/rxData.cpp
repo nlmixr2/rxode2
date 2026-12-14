@@ -7385,6 +7385,7 @@ static inline void iniRx(rx_solve* rx) {
   op->adjDrateOff = -1;
   op->adjDx0Off = -1;
   op->lsodaSensBlock = 0;
+  op->ssReset = 0;
   op->adjSensOff = 0;
   op->hasDelay = 0;
   op->ncov = 0;
@@ -8488,6 +8489,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->MXORDN = maxordn;
     op->MXORDS = maxords;
     op->lsodaSensBlock = (Rf_length(rxControl) > Rxc_lsodaSensBlock) ? (int)asBool(rxControl[Rxc_lsodaSensBlock], "lsodaSensBlock") : 0;
+    op->ssReset = (Rf_length(rxControl) > Rxc_ssReset) ? (int)asBool(rxControl[Rxc_ssReset], "ssReset") : 0;
     // The initial conditions cannot be changed for each individual; If
     // they do they need to be a parameter.
     op->nlhs = lhs.size();

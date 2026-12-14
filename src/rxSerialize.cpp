@@ -27,7 +27,10 @@ extern "C" int rxSolveIsSetup(void);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
-static const uint32_t rxSerializeFormatVer = 15u;
+static const uint32_t rxSerializeFormatVer = 16u;
+// Format 16 appended op->ssReset (rxControl(ssReset=)) after adjNp; it grows
+// sizeof(rx_solving_options), so it is read for every stream that passes the
+// size check.
 // Format 15 writes all RX_LINCMT_SCALE_N entries of rx->linCmtScale; earlier
 // formats wrote only the first linCmtNcmt of them (see rxLinCmtScaleUpgrade()).
 // Format 14 appended each subject's ind->errExt (the extended solve-error
@@ -211,6 +214,7 @@ SEXP rxSaveState_() {
   W_I32(indOwnAlloc);
   W_I32(numLinCarry);
   W_I32(adjNbase); W_I32(adjNp);
+  W_I32(ssReset);
 
 #undef W_I32
 #undef W_U32
@@ -1011,6 +1015,9 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
   } else {
     op->adjNbase = 0; op->adjNp = 0;
   }
+  // read whatever the format: it grew sizeof(rx_solving_options), so the size
+  // check above already refused any stream written without it
+  R_I32(ssReset);
 
 #undef R_I32
 #undef R_DBL
