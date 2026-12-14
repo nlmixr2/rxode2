@@ -1,11 +1,22 @@
 #' Add a metabolite compartment
 #'
-#' Adds a terminal metabolite: a logit-normal fraction `fm` (initial 0.5)
-#' of the parent elimination flux, `(cl / v) * central` (`"clv"`) or
-#' `kel * central` (`"kel"`; `"auto"` uses `clv` when both variables
-#' exist), forms `d/dt(<metab>) <- fm * <flux> - (clm / vm) * <metab>`
-#' with concentration `<concentration> <- <metab> / vm`.  The parent
-#' elimination is unchanged, so `fm < 1` is parent cleared by other routes.
+#' Adds a terminal metabolite compartment.  With `transform = "fraction"`
+#' (the default) a logit-normal fraction `fm` (initial 0.5) of the parent
+#' elimination flux, `(cl / v) * central` (`"clv"`) or `kel * central`
+#' (`"kel"`; `"auto"` uses `clv` when both variables exist), forms the
+#' metabolite: `d/dt(<metab>) <- fm * <flux> - (clm / vm) * <metab>`.  The
+#' parent elimination is unchanged, so `fm < 1` is parent cleared by other
+#' routes.
+#'
+#' With `transform = "rate"` the transformation is a free first-order rate
+#' `kpm` (parent to metabolite) that adds to the parent's total loss:
+#' `d/dt(<central>) <- ... - kpm * <central>` and
+#' `d/dt(<metab>) <- kpm * <central> - (clm / vm) * <metab>`.  With
+#' `reversible = TRUE` a back-transformation `kmp` returns metabolite to
+#' parent: `+ kmp * <metab>` on the parent and `- kmp * <metab>` on the
+#' metabolite.  The parent elimination is not read in this form.
+#'
+#' In both forms the concentration is `<concentration> <- <metab> / vm`.
 #'
 #' @inheritParams addDepot
 #' @param metab name of the metabolite compartment
@@ -17,8 +28,16 @@
 #' @param fm fraction of the parent elimination that forms the
 #'   metabolite
 #' @param concentration metabolite concentration variable name
-#' @param parameterization how to read the parent elimination:
-#'   `"auto"`, `"clv"` or `"kel"`
+#' @param parameterization how to read the parent elimination for
+#'   `transform = "fraction"`: `"auto"`, `"clv"` or `"kel"`
+#' @param transform `"fraction"` (formation as a fraction of the parent
+#'   elimination) or `"rate"` (formation as a free transfer rate)
+#' @param kpm parent-to-metabolite transfer rate variable (`transform =
+#'   "rate"`)
+#' @param kmp metabolite-to-parent back-transfer rate variable (`transform =
+#'   "rate"` with `reversible = TRUE`)
+#' @param reversible whether metabolite back-transforms to parent
+#'   (`transform = "rate"` only)
 #' @return a model with the metabolite compartment
 #' @family Metabolite building blocks
 #' @export
@@ -57,10 +76,15 @@ addMetabolite <- function(
   fm = "fm",
   concentration = "Cm",
   parameterization = c("auto", "clv", "kel"),
+  transform = c("fraction", "rate"),
+  kpm = "kpm",
+  kmp = "kmp",
+  reversible = FALSE,
   model
 ) {
   .useModelAsUi()
   parameterization <- match.arg(parameterization)
+  transform <- match.arg(transform)
   .ui <- assertRxUi(ui)
   central <- assertCompartmentExists(.ui, central)
   assertCompartmentName(metab)
@@ -74,6 +98,25 @@ addMetabolite <- function(
   assertVariableName(vm)
   assertVariableName(fm)
   assertVariableName(concentration)
+  assertVariableName(kpm)
+  assertVariableName(kmp)
+  checkmate::assertFlag(reversible)
+  if (transform == "rate") {
+    return(.addMetaboliteRate(
+      .ui,
+      central = central,
+      metab = metab,
+      clm = clm,
+      vm = vm,
+      concentration = concentration,
+      kpm = kpm,
+      kmp = kmp,
+      reversible = reversible
+    ))
+  }
+  if (reversible) {
+    stop("a reversible metabolite needs transform = \"rate\"", call. = FALSE)
+  }
   if (parameterization == "auto") {
     if (testVariableExists(.ui, cl) && testVariableExists(.ui, v)) {
       parameterization <- "clv"
@@ -144,51 +187,4 @@ addMetabolite <- function(
     est = 0,
     label = paste0("Fraction of the parent elimination forming ", metab, " (", fm, ")")
   )
-}
-
-#' Remove a metabolite compartment
-#'
-#' Removes the metabolite compartment and the parameters added by
-#' [addMetabolite()].  Only the terminal metabolite this function
-#' builds is removed; the parent model is left as it was.
-#'
-#' @inheritParams addMetabolite
-#' @return a model without the metabolite compartment
-#' @family Metabolite building blocks
-#' @export
-#' @author Matthew L. Fidler
-removeMetabolite <- function(
-  ui,
-  metab = "metab",
-  clm = "clm",
-  vm = "vmc",
-  fm = "fm",
-  concentration = "Cm",
-  model
-) {
-  .useModelAsUi()
-  .ui <- assertRxUi(ui)
-  assertCompartmentName(metab)
-  assertVariableName(clm)
-  assertVariableName(vm)
-  assertVariableName(fm)
-  assertVariableName(concentration)
-  if (!testCompartmentExists(.ui, metab)) {
-    stop("no metabolite compartment '", metab, "' is present", call. = FALSE)
-  }
-  .modelLines <- .rmDdt(.ui$lstExpr, metab)
-  .modelLines <- .rmCmtPropLines(.modelLines, metab)
-  # the fm line is dropped by removeLinesAndInis() below
-  .conc <- list(
-    str2lang(sprintf("%s <- %s / %s", concentration, metab, vm)),
-    str2lang(sprintf("%s = %s / %s", concentration, metab, vm))
-  )
-  .modelLines <- Filter(
-    function(l) {
-      !any(vapply(.conc, function(e) identical(l, e), logical(1), USE.NAMES = FALSE))
-    },
-    .modelLines
-  )
-  .ui <- .setModelLines(.ui, .modelLines)
-  rxUiCompress(removeLinesAndInis(.ui, c(clm, vm, fm, paste0("logit", fm))))
 }

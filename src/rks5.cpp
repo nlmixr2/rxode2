@@ -154,7 +154,7 @@ extern "C" void par_rks5(rx_solve *rx) {
     // rx->ordId walks positions (sortIds); the drivers take subject ids.
     int _id = rx->ordId[solveid] - 1;
     setSeedEng1(seed0 + _id);
-    ind_rks5_0(rx, op, _id, neq, dydt, update_inis);
+    RX_PAR_SUBJECT(rx, op, _id, ind_rks5_0(rx, op, _id, neq, dydt, update_inis);)
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them
