@@ -227,9 +227,23 @@ static inline void rxParSubjectFailed(rx_solving_options_ind *ind, rx_solving_op
 #pragma omp atomic write
   op->badSolve = bad;
 }
+// Test hook (rxTestParFail): 1 = every lsoda_prepare() fails, 2 = it throws a
+// std::bad_alloc, 3 = it calls the recorder _rxTestSolveErrHook() bound and the
+// solve goes on, 4 = every subject in RX_PAR_SUBJECT() throws a std::bad_alloc.
+static int rxTestParFailMode = 0;
+extern "C" SEXP _rxTestParFail(SEXP modeS) {
+  rxTestParFailMode = Rf_asInteger(modeS);
+  return R_NilValue;
+}
+static inline void rxParTestThrow(void) {
+  if (rxTestParFailMode == 4) throw std::bad_alloc();
+}
 // Subject `id` of a loop: nothing it throws may leave the OpenMP region.
 #define RX_PAR_SUBJECT(rx_, op_, id_, ...)                       \
-  try { __VA_ARGS__ } catch (...) {                              \
+  try {                                                          \
+    rxParTestThrow();                                            \
+    __VA_ARGS__                                                  \
+  } catch (...) {                                                \
     rxParCatch();                                                \
     rxParSubjectFailed(&((rx_)->subjects[(id_)]), (op_));        \
   }
@@ -7263,14 +7277,7 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
   };
 }
 
-// lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail):
-// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it, 3 = the
-// recorder _rxTestSolveErrHook() bound is called and the solve goes on.
-static int rxTestParFailMode = 0;
-extern "C" SEXP _rxTestParFail(SEXP modeS) {
-  rxTestParFailMode = Rf_asInteger(modeS);
-  return R_NilValue;
-}
+// lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail).
 // Binds the .rxode2ptrs() element "rxode2LinCmtSolveErr" by name, as
 // rxode2lincmt does; TRUE when found.
 typedef void (*rxTestSolveErr_t)(const char *msg);
