@@ -3122,3 +3122,19 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   invisible(NULL)
 }
+
+#' How a model uses the dose history, from the flags the parser saved
+#'
+#' `reads`: the `doseHist` flag, a read that moves with every dose (`tad()`, `tlast()`, `podo()`, `dosenum()`,
+#' `transit()`, ...; not `tafd()` or `tfirst()`).  `moves`: the model changes the history itself, pushing doses
+#' (the `evid_` flag) or delaying them with `alag()` (the `propAlag` bit, 4, of `stateProp`).
+#' @param mv the model variables, `rxModelVars()`
+#' @return a list of two logicals, `reads` and `moves`
+#' @noRd
+.rxAdjointDoseHist <- function(mv) {
+  .flag <- function(n) isTRUE(unname(mv$flags[n]) > 0L)
+  list(
+    reads = .flag("doseHist"),
+    moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
+  )
+}

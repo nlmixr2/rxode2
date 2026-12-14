@@ -4394,6 +4394,21 @@ rxSolve.default <- function(
       )
     }
   }
+  # cvodesadj and abs reverse the dose history of the event records, not one the
+  # model changes itself (a dose it pushes, or an alag()).
+  if (.ctl$method %in% c(208L, 221L)) {
+    .mvDh <- rxModelVars(object)
+    .dh <- .rxAdjointDoseHist(.mvDh)
+    if (any(.mvDh$lhs == "rx__adjFX_0_0__") && .dh$reads && .dh$moves) {
+      stop(
+        "method='",
+        if (.ctl$method == 208L) "abs" else "cvodesadj",
+        "' cannot calculate sensitivities of a model that reads the dose history (tad(), tlast(), dosenum(), ...) ",
+        "when the model changes it (alag() or a dose from the model); use method='dop853s' or forward sensitivities",
+        call. = FALSE
+      )
+    }
+  }
   # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
   # a model that reads that history (tad(), tlast(), podo(), ...) with an alag() that depends on a sensitivity
   # parameter gets wrong sensitivities.
