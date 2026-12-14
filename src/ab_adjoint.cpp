@@ -201,12 +201,12 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   if (op->hasDelay && drec.nStep() == abAdjSteps.size()) {
     size_t nStep = abAdjSteps.size();
     dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)abAdjSteps[n].y.data(); });
-    rkOff.assign(nStep, SIZE_MAX);
+    rxMemAssign(adjointSweep, rkOff, nStep, SIZE_MAX);
     for (size_t n = 0; n < nStep; ++n) {
       const abRecStep &st = abAdjSteps[n];
       if (!st.isRK4) continue;
       rkOff[n] = rkY.size();
-      rkY.resize(rkY.size() + 4 * (size_t)nBase);
+      rxMemResize(adjointSweep, rkY, rkY.size() + 4 * (size_t)nBase);
       double *y4 = &rkY[rkOff[n]], h = st.dt;
       rk4sCtxScope _cx(&drec, n, ind);
       rk4sDelayStep _ds(ind, st.t, h);
