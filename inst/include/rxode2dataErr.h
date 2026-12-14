@@ -52,12 +52,12 @@
 #define rxExtErrMtimeSame     4
 // a record the adjoint method cannot reverse (a compartment-off record, a later phantom record, ...)
 #define rxExtErrAdjRecord     8
-// second- and third-order sensitivities of a steady-state data-duration infusion whose f() is read at
-// its lagged start and moves with time (esSsLagFTime())
+// retired (no longer set): its bit stays reserved
 #define rxExtErrEsSsLagF      16
-// second- and third-order sensitivities of an ordinary data-duration infusion with doseAtRecord, a
-// modeled alag() and an f() that reads t or a covariate interpolated in time (esRecFTime())
+// retired (no longer set): its bit stays reserved
 #define rxExtErrEsRecF        32
+// a lagged steady-state dose the one-step adjoint methods do not reverse (some infusions, or a period that does not close)
+#define rxExtErrAdjSsLag      64
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
