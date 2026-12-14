@@ -452,6 +452,10 @@ extern "C" {
   // records a solve error from any thread; raised on the main thread after the loop (slot 145)
   typedef void (*rxode2LinCmtSolveErr_t)(const char *msg);
   extern rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr;
+  // can a peer model (its rxModelVars()) be solved through ind_solve() at neq
+  // states on the current solve: 1 yes, 0 no (a different linCmt() layout).  Slot 146
+  typedef int (*rxPeerSolvable_t)(SEXP mv, int neq);
+  extern rxPeerSolvable_t rxPeerSolvable;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -551,6 +555,7 @@ extern "C" {
     if (Rf_length(p) > 144 && VECTOR_ELT(p, 144) != R_NilValue)
       ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 144));
     if (Rf_length(p) > 145) rxode2LinCmtSolveErr = (rxode2LinCmtSolveErr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 145));
+    if (Rf_length(p) > 146) rxPeerSolvable = (rxPeerSolvable_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 146));
   }
 
   static inline SEXP iniRxodePtrs0(SEXP p) {
@@ -834,6 +839,7 @@ extern "C" {
   rxode2AdjXComb_t rxode2AdjXComb = NULL;       \
   ind_solve_peer_t ind_solve_peer = NULL;               \
   rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr = NULL;   \
+  rxPeerSolvable_t rxPeerSolvable = NULL;               \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

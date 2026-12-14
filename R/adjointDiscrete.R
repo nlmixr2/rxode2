@@ -3252,3 +3252,60 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     stringsAsFactors = FALSE
   )
 }
+
+#' How a model uses the dose history, from the flags the parser saved
+#'
+#' `reads`: the `doseHist` flag, a read that moves with every dose (`tad()`, `tlast()`, `podo()`, `dosenum()`,
+#' `transit()`, ...; not `tafd()` or `tfirst()`).  `moves`: the model changes the history itself, pushing doses
+#' (the `evid_` flag) or delaying them with `alag()` (the `propAlag` bit, 4, of `stateProp`).
+#' @param mv the model variables, `rxModelVars()`
+#' @return a list of two logicals, `reads` and `moves`
+#' @noRd
+.rxAdjointDoseHist <- function(mv) {
+  .flag <- function(n) isTRUE(unname(mv$flags[n]) > 0L)
+  list(
+    reads = .flag("doseHist"),
+    moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
+  )
+}
+
+#' Can the dose history of a subject of these events change during its solve?
+#'
+#' It does with more than one dose, or with one dose after the subject's first time.
+#' @param events the events; `TRUE` when they cannot be read
+#' @return logical
+#' @noRd
+.rxEvDoseHistChanges <- function(events) {
+  .ev <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.ev)) {
+    return(TRUE)
+  }
+  .addl <- .rxEvCol(.ev, "addl")
+  if (!is.null(.addl) && any(.addl > 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .evid <- .rxEvCol(.ev, "evid")
+  .amt <- .rxEvCol(.ev, "amt")
+  .time <- .rxEvCol(.ev, "time")
+  if (is.null(.time)) {
+    return(TRUE)
+  }
+  .time <- as.numeric(.time)
+  .dose <- if (!is.null(.evid)) {
+    !is.na(.evid) & !(.evid %in% c(0, 2))
+  } else if (!is.null(.amt)) {
+    !is.na(.amt) & .amt != 0
+  } else {
+    rep(FALSE, nrow(.ev))
+  }
+  .id <- .rxEvCol(.ev, "id")
+  .id <- if (is.null(.id)) rep("1", nrow(.ev)) else as.character(.id)
+  any(vapply(
+    split(seq_len(nrow(.ev)), .id),
+    function(.i) {
+      .d <- .i[.dose[.i]]
+      length(.d) > 1L || (length(.d) == 1L && .time[.d] > min(.time[.i], na.rm = TRUE))
+    },
+    logical(1)
+  ))
+}

@@ -7,7 +7,7 @@ rxTest({
   # (indLin cannot: it reads the installed model's matrix-exponential functions and linearization descriptor, so a peer
   # solve is declined with an error.)
   .peerSolve <- function(peer, neq) {
-    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer)$trans, as.integer(neq), PACKAGE = "rxode2")
+    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
   }
   pool <- rxode2({
     param(ka, kel, k12, k21)

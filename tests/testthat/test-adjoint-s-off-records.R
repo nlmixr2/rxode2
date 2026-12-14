@@ -294,7 +294,8 @@ d/dt(cen) <- ka*depot - k*cen"
       for (.n in names(.ref)) {
         expect_equal(.a[[.n]], .ref[[.n]], tolerance = 1e-5, label = paste(.m, .n))
       }
-      .expectRefused(
+      # tad() with a second phantom dose: refused before the solve, as a dose history that changes
+      expect_error(
         rxSolveAdjointRk4(
           .tp,
           .later,
@@ -304,6 +305,7 @@ d/dt(cen) <- ka*depot - k*cen"
           atol = 1e-10,
           rtol = 1e-10
         ),
+        "dose history",
         label = .m
       )
     }
