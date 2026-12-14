@@ -433,6 +433,10 @@ rxTest({
     ## C[x](0) sets the cells of states written out by hand
     .m <- rxPde("grid(x, 0, 1, 2)\nd/dt(C_1) = 0\nd/dt(C_2) = 0\nC[x](0) = x")
     expect_true(grepl("C_2(0) = 0.75", .m, fixed = TRUE))
+    expect_error(
+      rxPde(paste0(.g, "grid(z, 0, 2, 2)\nd/dt(C[x, y]) = 0\nC_1[z](0) = z")),
+      "another gridded variable"
+    )
   })
 
   ## u_t = D (u_xx + u_yy) on [0, 1]^2, u = 0 on the edges,

@@ -804,6 +804,7 @@ rxPde <- function(model) {
     intersect(.new, names(env$vars)),
     .new[duplicated(.new)]
   )
+  env$cells <- .new
   if (length(.clash) > 0L) {
     .rxPdeStop(
       "the expanded grid variable(s) ",
@@ -919,6 +920,20 @@ rxPde <- function(model) {
     )
   }
   .cells <- .rxPdeCells(.ix$grid, env)
+  if (is.null(env$vars[[.v]])) {
+    ## cells written out by hand must not be another gridded variable's cells
+    .new <- apply(.cells, 1, function(idx) .rxPdeCell(.v, idx))
+    .clash <- intersect(.new, env$cells)
+    if (length(.clash) > 0L) {
+      .rxPdeStop(
+        "the initial condition ",
+        .rxPdeDeparse(.st$lhs),
+        " sets ",
+        paste(.clash, collapse = ", "),
+        ", cells of another gridded variable"
+      )
+    }
+  }
   vapply(
     seq_len(nrow(.cells)),
     function(r) {
