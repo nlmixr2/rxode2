@@ -10,8 +10,10 @@
     rxode2(.txt)
   } else if (o == 1) {
     rxode2(.txt, calcSens = .esSsLagFCs)
-  } else {
+  } else if (o == 2) {
     rxode2(.txt, calcSens = .esSsLagFCs, calcSens2 = .esSsLagFCs)
+  } else {
+    rxode2(.txt, calcSens = .esSsLagFCs, calcSens2 = .esSsLagFCs, calcSens3 = .esSsLagFCs)
   }
 }
 .esSsLagFFs <- c(t = "exp(tf + 0.02*t)", cov = "exp(tf + 0.02*WT)")

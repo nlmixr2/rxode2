@@ -1,5 +1,5 @@
 rxTest({
-  # Forward sensitivities of a steady-state infusion (ss = 1 and 2) with a duration
+  # Forward sensitivities (first to third order) of a steady-state infusion (ss = 1 and 2) with a duration
   # from the data, into a compartment with a modeled alag() and an f() that reads t
   # or a linearly interpolated covariate: f() is read at the lagged start, so the
   # rate moves with the lag and dF/dp is read there (rxode2#2299).  Reference:
@@ -10,6 +10,7 @@ rxTest({
   .p <- .esSsLagFP
   .ev <- .esSsLagFEv
   .sv <- .esSsLagFSv
+  .cs <- .esSsLagFCs
   # the largest relative error of the first-order columns of central
   .err <- function(f, ss, cc, ...) {
     .e <- .ev(ss, cc[1], cc[2])
@@ -52,28 +53,57 @@ rxTest({
     expect_lt(.err(.fs[["t"]], 1, .cases[[1]], doseAtRecord = TRUE), 1e-7)
     expect_lt(.err(.fs[["t"]], 1, .cases[[4]], doseAtRecord = TRUE), 1e-7)
   })
-  test_that("second order: refused with a solve error, never a wrong number", {
-    for (.f in .fs) {
-      .o <- character()
-      .w <- capture_warnings(
-        .o <- capture.output(
-          expect_error(.sv(.mod(.f, 2), .ev(1, 6, 2), .p), "could not solve")
-        )
-      )
-      expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+  # the largest relative error of the order-`o` columns of central (all pairs at
+  # second order, the diagonal at third) against differences of the order below
+  .errHo <- function(f, e, q, o = 2, ...) {
+    .s <- .sv(.mod(f, o), e, q, ...)
+    .m <- .mod(f, o - 1)
+    .pr <- if (o == 2) expand.grid(a = .cs, b = .cs, stringsAsFactors = FALSE) else data.frame(a = .cs, b = .cs)
+    max(vapply(
+      seq_len(nrow(.pr)),
+      function(.i) {
+        .a <- .pr$a[.i]
+        .b <- .pr$b[.i]
+        .lo <- paste0("rx__sens_central_BY_", paste(c(.a, if (o == 3) .a), collapse = "_BY_"), "__")
+        .d <- function(h) {
+          .u <- .v <- q
+          .u[.b] <- .u[.b] + h
+          .v[.b] <- .v[.b] - h
+          (.sv(.m, e, .u, ...)[[.lo]] - .sv(.m, e, .v, ...)[[.lo]]) / (2 * h)
+        }
+        .r <- (4 * .d(5e-4) - .d(1e-3)) / 3
+        .hi <- paste0("rx__sens_central_BY_", paste(c(.a, if (o == 3) .a, .b), collapse = "_BY_"), "__")
+        max(abs(.s[[.hi]] - .r)) / max(abs(.r))
+      },
+      numeric(1)
+    ))
+  }
+  .pAt <- function(n, v) {
+    .q <- .p
+    .q[n] <- v
+    .q
+  }
+  test_that("second order: f() reading t or a covariate, the lag moving where f() is read (#2315)", {
+    for (.fn in names(.fs)) {
+      for (.c in .cases) {
+        .q <- .p
+        .q["lg"] <- .c[3]
+        .lab <- paste(.fn, paste(.c, collapse = " "))
+        expect_lt(.errHo(.fs[[.fn]], .ev(1, .c[1], .c[2]), .q), 1e-7, label = .lab)
+      }
+      expect_lt(.errHo(.fs[[.fn]], .ev(2, 12, 8), .pAt("lg", 7)), 1e-7, label = .fn)
+      expect_lt(.errHo(.fs[[.fn]], .ev(1, 6, 2), .p, doseAtRecord = TRUE), 1e-7, label = .fn)
     }
   })
-  test_that("second order: refused when f() is flat in t only at these parameters", {
+  test_that("second order: f() flat in t only at these parameters", {
     # exp(tf*t) at tf = 0 is 1, but its dF/dtf = t still moves with the lag
-    .q <- .p
-    .q["tf"] <- 0
-    .o <- character()
-    .w <- capture_warnings(
-      .o <- capture.output(
-        expect_error(.sv(.mod("exp(tf*t)", 2), .ev(1, 6, 2), .q), "could not solve")
-      )
-    )
-    expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+    expect_lt(.errHo("exp(tf*t)", .ev(1, 6, 2), .pAt("tf", 0)), 1e-7)
+  })
+  test_that("third order: f() reading t or a covariate", {
+    for (.fn in names(.fs)) {
+      expect_lt(.errHo(.fs[[.fn]], .ev(1, 6, 2), .p, 3), 1e-6, label = .fn)
+      expect_lt(.errHo(.fs[[.fn]], .ev(1, 12, 8), .pAt("lg", 7), 3), 1e-6, label = .fn)
+    }
   })
   test_that("the states of a lagged ss data-duration infusion read f()'s covariate at the lagged start", {
     # 80 explicit doses, every one reading the covariate where the lagged start of the last one does
