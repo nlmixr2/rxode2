@@ -97,6 +97,53 @@ rxTest({
     expect_lt(.err(.fs[["t"]], 1, .cases[[1]], doseAtRecord = TRUE), 1e-7)
     expect_lt(.err(.fs[["t"]], 1, .cases[[4]], doseAtRecord = TRUE), 1e-7)
   })
+  test_that("first order: a data duration equal to the interval, run as a constant rate", {
+    # lag shorter and longer than the interval; ka moves the observations before the lagged start
+    for (.f in c(.fs, const = "exp(tf)")) {
+      for (.ss in 1:2) {
+        for (.c in list(c(6, 6, 0.7), c(6, 6, 7))) {
+          expect_lt(.err(.f, .ss, .c), 1e-7, label = paste(.f, "ss", .ss, paste(.c, collapse = " ")))
+        }
+      }
+    }
+  })
+  test_that("second order of a data duration equal to the interval: refused with a solve error", {
+    .o <- character()
+    .w <- capture_warnings(
+      .o <- capture.output(
+        expect_error(.sv(.mod("exp(tf)", 2), .ev(1, 6, 6), .p), "could not solve")
+      )
+    )
+    expect_true(any(grepl("equal to its interval (ii)", c(.w, .o), fixed = TRUE)))
+    # third order, f() whose first and second derivatives vanish at these parameters
+    .q <- .p
+    .q["tf"] <- 0
+    .m3 <- rxode2(paste0("f(depot) <- 1 + tf^3", .body), calcSens = .cs, calcSens2 = .cs, calcSens3 = .cs)
+    .w <- capture_warnings(
+      .o <- capture.output(
+        expect_error(.sv(.m3, .ev(1, 6, 6), .q), "could not solve")
+      )
+    )
+    expect_true(any(grepl("equal to its interval (ii)", c(.w, .o), fixed = TRUE)))
+  })
+  test_that("second order of a data duration equal to the interval: solved when the dosed f() reads no parameter", {
+    # only another compartment's f() reads tf
+    .txt <- paste0("f(depot) <- 1.2\nf(central) <- exp(tf)", .body)
+    .e <- .ev(1, 6, 6)
+    .s <- .sv(rxode2(.txt, calcSens = .cs, calcSens2 = .cs), .e, .p)
+    .m <- rxode2(.txt, calcSens = .cs)
+    .a <- .b <- .p
+    .a["ka"] <- .a["ka"] + 1e-4
+    .b["ka"] <- .b["ka"] - 1e-4
+    .sa <- .sv(.m, .e, .a)
+    .sb <- .sv(.m, .e, .b)
+    for (.n in c("lg", "ka")) {
+      .col <- paste0("rx__sens_central_BY_", .n, "__")
+      .r <- (.sa[[.col]] - .sb[[.col]]) / 2e-4
+      .c2 <- grep(paste0("^rx__sens_central_BY_(", .n, "_BY_ka|ka_BY_", .n, ")__$"), names(.s), value = TRUE)[1]
+      expect_lt(max(abs(.s[[.c2]] - .r)) / max(abs(.r)), 1e-6, label = .n)
+    }
+  })
   # the largest relative error of the order-`o` columns of central (all pairs at
   # second order, the diagonal at third) against differences of the order below
   .errHo <- function(f, e, q, o = 2, ...) {
