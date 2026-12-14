@@ -237,8 +237,9 @@ max(abs(s$center - exp(-2 * 0.1 * pi^2 * s$time)))
 
 The `d2x()`/`d2y()`/`dx()`/`dy()` stencils on a grid of `n_x * n_y` cells give
 a block-banded Jacobian with a band of `n_x` on each side (a nonlocal term such
-as `integrate()` inside `d/dt()` widens it), so `rxControl(band = "auto")` uses a banded Jacobian when
-that band is narrow next to the number of cells, as it is here.
+as `integrate()` inside `d/dt()` widens it), so `rxControl(band = "auto")` uses
+a banded Jacobian when that band is narrow next to the number of cells, as it
+is here.
 
 ## Inspecting the expanded model
 
