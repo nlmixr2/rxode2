@@ -99,7 +99,7 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
     f_at(ytmp.data(), k4.data(), tc + h);
     for (int i = 0; i < neq; i++) y[i] += h/6.0*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]);
   };
-  std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(neq);
+  std::vector<double> y0h(ind->delayHistOn ? neq : 0);
 
   // Copy current state into working vector
   std::vector<double> y(state.data_, state.data_ + neq);
@@ -135,7 +135,7 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
       abAdjSteps.push_back(std::move(_s));
       if (abAdjDde != NULL) { abAdjDde->t0.push_back(t); abAdjDde->h.push_back(current_dt); }
     }
-    if (ind->delayHistOn) y0h.assign(y.begin(), y.end());
+    if (ind->delayHistOn) for (int m = 0; m < neq; ++m) y0h[m] = y[m];
     rk4sDelayStep _ds(ind, t, current_dt);
 
     // Evaluate f at current state
