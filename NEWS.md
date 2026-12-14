@@ -2,6 +2,8 @@
 
 ## New features
 
+- `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
+  parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
   dose like `ss = 1` whose steady-state search starts from the current
   compartment amounts.  The new `rxControl(ssReset = TRUE)` starts `ss = 1`

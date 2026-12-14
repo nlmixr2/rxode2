@@ -72,12 +72,37 @@ static const char *const *csReadImpure(SEXP impure) {
   return ret;
 }
 
+/* NA: the model is left to R; tagged "none" when it declined only because no
+   subexpression is worth a temporary */
+static SEXP csDeclined(int none) {
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_ScalarString(NA_STRING));
+  if (none) Rf_setAttrib(ret, Rf_install("none"), Rf_ScalarLogical(1));
+  return ret;
+}
+
+/* outText is the last hand-managed allocation; R_UnwindProtect is what frees
+   it if Rf_mkChar longjmps */
+static SEXP csFinishText(char *outText) {
+  csFinish fin; fin.text = outText;
+  rxProtect rx_protect;
+  SEXP cont = rx_protect.protect(R_MakeUnwindCont());
+  SEXP ret = R_UnwindProtect(csFinishFun, &fin, csFinishClean, &fin, cont);
+  /* csFinishClean() NULLs the pointer, so this frees it if the cleanup did
+     not already run and is a no-op if it did.  Correct either way: whether
+     R_UnwindProtect runs the cleanup on a NORMAL return is not something to
+     take on faith. */
+  free(fin.text);
+  fin.text = NULL;
+  return ret;
+}
+
 extern "C" SEXP _rxode2_rxCse(SEXP linesVec, SEXP impure, SEXP expensiveS) {
   R_xlen_t n;
   const char **in;
   csRun r;
   char *outText;
-  SEXP ret;
+  int none;
 
   if (TYPEOF(linesVec) != STRSXP) Rf_error("%s", "'linesVec' must be character");
   n = Rf_xlength(linesVec);
@@ -89,22 +114,7 @@ extern "C" SEXP _rxode2_rxCse(SEXP linesVec, SEXP impure, SEXP expensiveS) {
   r.impure = csReadImpure(impure);
   r.expensive = Rf_asLogical(expensiveS) == 1;
   outText = csRunAll(&r);
+  none = outText == NULL && r.cand != NULL && r.ncand == 0;
   csRunFree(&r);
-
-  /* every other hand-managed allocation is released by here; outText is the
-     last one, and R_UnwindProtect is what frees it if Rf_mkChar longjmps */
-  if (outText == NULL) return Rf_ScalarString(NA_STRING);
-  {
-    csFinish fin; fin.text = outText;
-    rxProtect rx_protect;
-    SEXP cont = rx_protect.protect(R_MakeUnwindCont());
-    ret = R_UnwindProtect(csFinishFun, &fin, csFinishClean, &fin, cont);
-    /* csFinishClean() NULLs the pointer, so this frees it if the cleanup did
-       not already run and is a no-op if it did.  Correct either way: whether
-       R_UnwindProtect runs the cleanup on a NORMAL return is not something to
-       take on faith. */
-    free(fin.text);
-    fin.text = NULL;
-  }
-  return ret;
+  return outText == NULL ? csDeclined(none) : csFinishText(outText);
 }
