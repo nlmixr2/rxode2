@@ -590,6 +590,11 @@
 
 ## Bug fixes
 
+- `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
+  `tlast()`, `podo()`, `dosenum()`) when that history changes during the solve (several doses, one dose after the
+  subject's first time, a modeled `alag()`, or doses the model pushes with `bolus()`, `evid_()`, ...): they returned a
+  gradient up to 100 % wrong without a message.  The parser records such a read as the new `doseHist` entry of
+  `rxModelVars()$flags`.
 - `cmt()` of a variable assigned a constant (`cp <- 5; cmt(cp)`, in either
   order) left it `NA` in every row, and so was anything computed from it.  The
   constant is now assigned in the model, like any other assignment to a
