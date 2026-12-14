@@ -268,7 +268,7 @@ d/dt(cen) <- ka*depot - k*cen"
     .expectFo(.two, .ev, .p2, meth = c("cvodesadj", "abs"))
   })
 
-  test_that("cvodesadj and abs serve phantom records at and after the first time", {
+  test_that("cvodesadj and abs serve a phantom record at the first time and refuse a later one", {
     .tp <- "d/dt(cen) <- -k*(1 + 0.05*tad(cen))*cen\ncen(0) <- c0"
     .pp <- c(k = 0.3, c0 = 2)
     .pr <- function(...) data.frame(id = 1L, evid = 7L, amt = 5, cmt = "cen", ...)
@@ -276,6 +276,21 @@ d/dt(cen) <- ka*depot - k*cen"
     .first <- rbind(.pr(time = 0), .ob(c(0.5, 1, 2, 4)))
     .later <- rbind(.pr(time = 0), .pr(time = 2), .ob(c(0.5, 1, 2, 4)))
     .expectFo(.tp, .first, .pp, meth = c("cvodesadj", "abs"))
-    .expectFo(.tp, .later, .pp, meth = c("cvodesadj", "abs"))
+    for (.m in c("cvodesadj", "abs")) {
+      # tad() with a second phantom dose: refused before the solve, as a dose history that changes
+      expect_error(
+        rxSolveAdjointRk4(
+          .tp,
+          .later,
+          params = .pp,
+          calcSens = names(.pp),
+          method = .m,
+          atol = 1e-10,
+          rtol = 1e-10
+        ),
+        "dose history",
+        label = .m
+      )
+    }
   })
 })
