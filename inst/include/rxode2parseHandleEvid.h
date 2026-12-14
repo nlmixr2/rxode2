@@ -4519,17 +4519,17 @@ static inline int getEvidFlag(int cmt, double amt, double rate, double ii, int e
 			return -1; // bad phantom
 		}
 	}
-	if (ss == 1.0) {
+	if (ss == 1.0 || ss == 3.0) {
 		if (ii > 0.0) {
 			if (cmt > 0) {
-				return EVID0_SS;
+				return ss == 3.0 ? EVID0_SS3 : EVID0_SS;
 			} else {
 				return -2; // bad steady state 1
 			}
 		}
 		if (ii == 0.0 && amt == 0.0) {
 			if (cmt > 0) {
-				return EVID0_SSINF;
+				return ss == 3.0 ? EVID0_SSINF3 : EVID0_SSINF;
 			} else {
 				return -3; // bad infinite steady state infusion
 			}

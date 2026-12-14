@@ -221,6 +221,12 @@ static inline int handleRemainingAssignmentsIniProp(nodeInfo ni, char *name, int
         sPrint(&_gbuf,"Cannot assign state variable %s; For initial condition assigment use '%s(0) ='",v,v);
         trans_syntax_error_report_fn(_gbuf.s);
       }
+    } else if (nodeHas(ini0) && !new_de(v, fromCMTprop) &&
+               (tb.dprop[tb.id] & prop0) == 0) {
+      // x(0) of a compartment cmt() declared: record it, so that without a
+      // d/dt(x) it is refused as in any other order ("'x(0)' present...")
+      // rather than emitted as an assignment of the constant
+      tb.dprop[tb.id] += prop0;
     }
     return 1;
   }
@@ -381,7 +387,12 @@ static inline int handleRemainingAssignmentsCalcPropIni(nodeInfo ni, char *name,
           tb.ini_i++;
         } else {
           tb.ini0[tb.ix] = 0;
-          if (strncmp(v,"rx_",3)==0){
+          if (tb.lh[tb.ix] == isLhsStateExtra) {
+            // cmt() declared it before this constant (cmt(cp); cp <- 5): an
+            // assigned variable, not a parameter with a default value, as
+            // isCmtLhsStatement() makes a constant assigned before its cmt()
+            tb.ini[tb.ix] = 2;
+          } else if (strncmp(v,"rx_",3)==0){
             tb.lh[tb.ix] = isLHS;
             if (tb.lho[tb.ix] == 0) {
               tb.lho[tb.ix] = tb.lhi++;
