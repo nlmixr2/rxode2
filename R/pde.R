@@ -168,8 +168,12 @@ rxPde <- function(model) {
   list(name = .name, n = as.integer(.n), from = .from, to = .to, num = .num, h = .h, h2 = .h2)
 }
 
-## Text of the center of cell i.
+## Text of the center of cell i (i = 0 and n + 1 are the boundaries).
 .rxPdeCenter <- function(g, i) {
+  if (i == 0L || i == g$n + 1L) {
+    .b <- if (i == 0L) g$from else g$to
+    return(if (is.numeric(.b)) .rxPdeNum(.b) else paste0("(", .rxPdeDeparse(.b), ")"))
+  }
   if (g$num) {
     return(.rxPdeNum(g$from + (i - 0.5) * (g$to - g$from) / g$n))
   }
@@ -439,7 +443,8 @@ rxPde <- function(model) {
   for (.a in .gn) {
     .k <- idx[[.a]]
     if (.k == 0L || .k == env$grids[[.a]]$n + 1L) {
-      .b <- .rxPdeBcAt(env, v, .a, if (.k == 0L) "left" else "right", .clamp, "value")
+      ## a corner reads the edge value at the boundary coordinate
+      .b <- .rxPdeBcAt(env, v, .a, if (.k == 0L) "left" else "right", idx, "value")
       if (!is.null(.b)) {
         return(paste0("(", .b$expr, ")"))
       }
@@ -520,6 +525,9 @@ rxPde <- function(model) {
       if (!(.nm[.k] %in% .gn)) {
         .rxPdeStop("'", .v, "' is on grid ", .rxPdeGridList(.gn), ", not '", .nm[.k], "'")
       }
+      if (.nm[.k] %in% names(.point)) {
+        .rxPdeStop(.usage)
+      }
       .point[[.nm[.k]]] <- .a[[.k]]
     } else if (is.name(.a[[.k]]) && as.character(.a[[.k]]) %in% .gn) {
       .cur <- c(.cur, as.character(.a[[.k]]))
@@ -564,7 +572,7 @@ rxPde <- function(model) {
 .rxPdeExprIntegrate <- function(e, env, ctx) {
   .a <- as.list(e)[-(1:2)]
   .ok <- length(e) >= 3L &&
-    is.null(names(.a)) &&
+    all(names(.a) == "") &&
     all(vapply(.a, function(x) is.name(x) && as.character(x) %in% names(env$grids), logical(1)))
   if (!.ok) {
     .rxPdeStop("use integrate(expr, <grid>) or integrate(expr, <grid>, <grid>): ", .rxPdeDeparse(e))
@@ -574,14 +582,13 @@ rxPde <- function(model) {
     .rxPdeStop("integrate() over a grid more than once: ", .rxPdeDeparse(e))
   }
   .cells <- .rxPdeCells(.gn, env)
-  .terms <- vapply(
+  .terms <- lapply(
     seq_len(nrow(.cells)),
     function(r) {
       .c <- ctx
       .c[.gn] <- .cells[r, .gn]
-      .rxPdeDeparse(.rxPdeExpr(e[[2]], env, .c))
-    },
-    character(1)
+      .rxPdeExpr(e[[2]], env, .c)
+    }
   )
   .gs <- env$grids[.gn]
   .h <- if (all(vapply(.gs, function(g) g$num, logical(1)))) {
@@ -589,7 +596,9 @@ rxPde <- function(model) {
   } else {
     paste(vapply(.gs, function(g) g$h, character(1)), collapse = "*")
   }
-  str2lang(paste0(.h, "*(", paste(.terms, collapse = " + "), ")"))
+  ## a call, not pasted text, so deparse() keeps each term's precedence
+  .sum <- Reduce(function(a, b) call("+", a, b), .terms)
+  call("*", str2lang(.h), call("(", .sum))
 }
 
 ## Method of a first-derivative operator call.
@@ -660,7 +669,8 @@ rxPde <- function(model) {
 ## the grid coordinates in `allow`.
 .rxPdeUses <- function(e, env, allow = character(0)) {
   .n <- all.names(e)
-  any(.n %in% setdiff(c(names(env$vars), names(env$grids), names(env$ops), "integrate"), allow))
+  .allow <- setdiff(allow, names(env$vars))
+  any(.n %in% setdiff(c(names(env$vars), names(env$grids), names(env$ops), "integrate"), .allow))
 }
 
 ## Grids and their difference operators.
@@ -894,7 +904,19 @@ rxPde <- function(model) {
     ini = .rxPdeIniLhs(.st$lhs, env$grids, env$vars)
   )
   .v <- .ix$var
-  .cells <- .rxPdeCells(env$vars[[.v]], env)
+  if (!is.null(env$vars[[.v]]) && !identical(env$vars[[.v]], .ix$grid)) {
+    .rxPdeStop(
+      "'",
+      .v,
+      "' is on grid ",
+      .rxPdeGridList(env$vars[[.v]]),
+      ", not ",
+      .rxPdeGridList(.ix$grid),
+      ": ",
+      .rxPdeDeparse(.st$lhs)
+    )
+  }
+  .cells <- .rxPdeCells(.ix$grid, env)
   vapply(
     seq_len(nrow(.cells)),
     function(r) {
