@@ -1448,6 +1448,12 @@
   `rx__sens_*` state.
 - Symbolic derivatives of `ifelse(cond, yes, no)` are now exact (those of
   `cond*yes + (1-cond)*no`) instead of a finite difference (#2002).
+- Forward sensitivities of a steady-state infusion whose duration from the data
+  equals its interval (`dur = ii`, solved as a constant rate) now carry `f()`:
+  the columns of the parameters in `f()` were zero, and with an `f()` that
+  reads `t` or a covariate those of the `alag()` parameters were off (#2299).
+  Second and third order of such a dose stop with a solve error that names the
+  reason.
 
 ### Expression optimization
 - `rxPrune()`/`.rxPrune()` now parenthesize an operand when operator
