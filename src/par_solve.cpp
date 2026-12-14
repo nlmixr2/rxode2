@@ -6775,9 +6775,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     opt.atol = ind->atol2;
   }
   opt.hmax = rxIndHmax(ind);
-  // rxControl(band=): miter 5 in the stiff method, for the installed model;
-  // the discrete adjoint records the dense matrix, so it keeps miter 2
-  opt.band = dydt_liblsoda == ::dydt_liblsoda && !lsAdjIsActive() &&
+  // rxControl(band=): miter 5 in the stiff method, for the installed model
+  // (the discrete adjoint reverses the same band, lsoda_adjoint.cpp)
+  opt.band = dydt_liblsoda == ::dydt_liblsoda &&
     rxBandFor(neqOde, &opt.bandMl, &opt.bandMu);
   if (_usingPool) {
     _pool->opt = opt; // copy opt into pool so ctx->opt stays valid across subjects

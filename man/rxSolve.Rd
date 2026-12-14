@@ -2052,7 +2052,7 @@ stiff systems).  Models that are not in the sensitivity layout, and the
 other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}
 
 \item{band}{Jacobian band of the stiff solver, for \code{method = "liblsoda"},
-\code{"lsoda"}, \code{"bdf"} and \code{"cvode"} (with \code{cvodeLinSolver = "dense"} or
+\code{"liblsodaadj"}, \code{"lsoda"}, \code{"bdf"} and \code{"cvode"} (with \code{cvodeLinSolver = "dense"} or
 \code{"band"}).  \code{"auto"} (default) takes the band from which states each
 \code{d/dt()} depends on and uses it for models of at least 20 states whose
 band is at most a quarter of them wide, such as method-of-lines PDEs

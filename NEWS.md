@@ -8,6 +8,12 @@
   PDEs: `method = "liblsoda"` (the default), `"lsoda"`, `"bdf"` and `"cvode"`
   then difference the Jacobian in `ml + mu + 1` right-hand side calls and
   factor it as a band matrix (#1860).
+- The discrete adjoint `method = "liblsodaadj"` also uses `rxControl(band=)`:
+  its forward pass factors the banded Jacobian, and the backward sweep solves
+  the transposed steps in the same band storage, falling back to the dense
+  factorization at a step whose Jacobian has entries outside the band.  With a
+  Jacobian companion (the seeded sweep nlmixr2est uses) each diagonal block
+  whose pattern is banded is factored in band storage too (#2239).
 - `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
   solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
   block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the

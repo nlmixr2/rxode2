@@ -15,6 +15,9 @@
 // buffers).
 #ifdef IN_PAR_SOLVE
 
+extern "C" void dgbfa0(double *abd, int lda, int n, int ml, int mu, int *ipvt, int *info);
+extern "C" void dgbslT0(double *abd, int lda, int n, int ml, int mu, int *ipvt, double *b);
+
 // recording hooks reuse liblsoda's common block (common.h, already #included by
 // par_solve.cpp; no include guard, so do not re-include).
 
@@ -47,8 +50,9 @@ struct lsAdjStep {
   int nIt = 0, pIdx = -1; bool chord = false;
   std::vector<double> it;
 };
-// P = I - hl0 J(t, y) as liblsoda built it (prja): the chord iteration's matrix until the next rebuild
-struct lsAdjP { double t, hl0; std::vector<double> y; };
+// P = I - hl0 J(t, y) as liblsoda built it (prja): the chord iteration's matrix until the next rebuild; with a
+// banded P (miter 5) also its dgbfa0 factors, since its grouped differences are not the band of the analytic J
+struct lsAdjP { double t, hl0; std::vector<double> y, abd; std::vector<int> ipvt; };
 // A segment is a maximal run of accepted steps between liblsoda re-initialisations.
 // liblsoda resets ctx->state=1 after every interior dose/reset, so the
 // Nordsieck history restarts at order 1 with a fresh (t0,y0,h0) at each event -- the
@@ -100,6 +104,7 @@ struct lsAdjTlsT {
   std::vector<double> curIt;            // the running corrector's iterates
   int curN = 0, curMiter = 0;
   bool passes = false;                  // record the corrector passes (a seeded solve, or the debugging switch)
+  bool band = false; int bandMl = 0, bandMu = 0;   // the forward pass's banded P (rxControl(band=), miter 5)
   // known rows of a set of the next pass (rxode2AdjKnownRows): w[knDst[b * knM + i]] = sum_k knCoef[b * knPrev + k]
   // (the previous pass's set k's w)[knSrc[b * knM + i]]
   int knSet = -1, knBlk = 0, knM = 0, knPrev = 0;
@@ -149,6 +154,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
+  T.band = ctx->opt->band != 0; T.bandMl = ctx->opt->bandMl; T.bandMu = ctx->opt->bandMu;
   lsAdjSeg s;
   s.t0 = _rxC(tn);
   s.h0 = _rxC(h);
@@ -185,6 +191,13 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.meth   = _rxC(mused);     // method used in this (just-accepted) step
   s.seg    = T.segs.empty() ? 0 : (int)(T.segs.size() - 1);
   s.nIt = T.curN; s.chord = T.curMiter != 0; s.pIdx = (int)T.ps.size() - 1;
+  // the banded P this step's chord used is still the factored wm (every rebuild records a T.ps entry first)
+  if (T.passes && s.chord && T.curMiter == 5 && s.pIdx >= 0 && T.ps[s.pIdx].abd.empty() && ctx->neq == T.nbase) {
+    lsAdjP &P = T.ps[s.pIdx];
+    const double *wm = _rxC(wm)[1];
+    rxMemAssign(adjointSweep, P.abd, wm, wm + (size_t)(2 * T.bandMl + T.bandMu + 1) * ctx->neq);
+    rxMemAssign(adjointSweep, P.ipvt, _rxC(ipvt) + 1, _rxC(ipvt) + 1 + ctx->neq);
+  }
   rxMemAssign(adjointSweep, s.it, T.curIt.begin(), T.curIt.begin() + (size_t)T.curN * T.nbase);
   T.steps.push_back(std::move(s));
 }
@@ -255,9 +268,10 @@ static const double lsAdjGrowMax = 1e4;
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
-  struct Blk { int off, m, d0, d1, o0, o1, ref, fO; };
-  bool on = false;
-  int nB = 0, np = 0, nz = 0, nComp = 0, cSub = 0, mMax = 0, nJ = 0;   // nB: the companion's base states (the leading states of the solve); nJ: its Jacobian states
+  // ml >= 0: the block's (I - hl J) in LINPACK band storage (bandwidths ml, mu of its pattern) at fO, pivots at pO
+  struct Blk { int off, m, d0, d1, o0, o1, ref, fO, ml = -1, mu = -1, pO = 0; };
+  bool on = false, band = false;   // band: rxControl(band=) is on, so a block with a narrow pattern is factored banded
+  int nB = 0, np = 0, nz = 0, nComp = 0, cSub = 0, mMax = 0, mMaxD = 0, nJ = 0, pAll = 0;   // nB: the companion's base states (the leading states of the solve); nJ: its Jacobian states
   // rows of the second block at RXADJ_DROW + b (b: dF, dlag, drate, dx0): entry (state, parameter) of that dose /
   // initial-condition block, scattered into the lhs-style dense blocks (fill); gate: the buffer slot that
   // switches the rows no step reads (outputs, initial values) on, -1: the companion has none
@@ -272,6 +286,7 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
+  std::vector<int> Pv; std::vector<int *> pv;   // the band blocks' pivots
   // the dose / initial-condition rows into ds; the number of states every call evaluates (-1: a row out of range)
   int jacDoseRows(const rk4sAdjSt &As) {
     int nUng = 0;   // the states every call evaluates come first
@@ -357,7 +372,16 @@ struct lsAdjSp {
       B.o1 = (int)of.size();
       mMax = std::max(mMax, B.m);
       B.ref = blkRef(b);
-      B.fO = fO; fO += B.m * B.m;
+      B.fO = fO;
+      int lMl = 0, lMu = 0;
+      for (int e = B.d0; e < B.d1; ++e) { lMl = std::max(lMl, dg[e].b - dg[e].a); lMu = std::max(lMu, dg[e].a - dg[e].b); }
+      if (band && lMl + lMu + 1 < B.m && 2 * lMl + lMu + 1 <= B.m) {
+        B.ml = lMl; B.mu = lMu; B.pO = pAll; pAll += B.m;
+        fO += (2 * lMl + lMu + 1) * B.m;
+      } else {
+        mMaxD = std::max(mMaxD, B.m);
+        fO += B.m * B.m;
+      }
     }
     return fO;
   }
@@ -371,8 +395,9 @@ struct lsAdjSp {
       rowPtr[i + 1] = (int)rw.size();
     }
   }
-  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
+  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq, bool band_) {
     const int *row = NULL, *col = NULL;
+    band = band_;
     nz = rxAdjJacGet(&fn, &nComp, &row, &col);
     np = np_; ind = ind_; cSub = cSub_;
     if (nz <= 0 || fn == NULL) return false;
@@ -382,7 +407,8 @@ struct lsAdjSp {
     sccBlocks(row, col, comp, loc);
     const int fO = blkEntries(row, col, val, comp, loc);
     rowEntries(row, col, val);
-    rxMemAssign(adjointSweep, Fm, fO, 0.0); rxMemAssign(adjointSweep, M0, (size_t)mMax * mMax, 0.0); rxMemAssign(adjointSweep, x, mMax, 0.0); rxMemAssign(adjointSweep, fac, blk.size(), NULL);
+    rxMemAssign(adjointSweep, Fm, fO, 0.0); rxMemAssign(adjointSweep, M0, (size_t)mMaxD * mMaxD, 0.0); rxMemAssign(adjointSweep, x, mMax, 0.0); rxMemAssign(adjointSweep, fac, blk.size(), NULL);
+    rxMemAssign(adjointSweep, Pv, pAll, 0); rxMemAssign(adjointSweep, pv, blk.size(), NULL);
     rxMemAssign(adjointSweep, buf, nComp, 0.0); rxMemAssign(adjointSweep, out, nComp, 0.0); rxMemAssign(adjointSweep, ir, nComp, 0.0); rxMemAssign(adjointSweep, onv, nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
     return on = true;
@@ -391,19 +417,30 @@ struct lsAdjSp {
   const double *J() const { return out.data() + nB; }
   const double *H2() const { return out.data() + nB + nJ; }
   // a later pass over the same steps reads a step's Jacobian states and block inverses back
-  std::vector<double> snJ, snF; std::vector<int> snFac; std::vector<char> snOk; int fAll = 0;
-  void snapInit(size_t nStep) { fAll = (int)Fm.size(); rxMemResize(adjointSweep, snJ, nStep * nJ); rxMemResize(adjointSweep, snF, nStep * fAll); rxMemResize(adjointSweep, snFac, nStep * blk.size()); rxMemAssign(adjointSweep, snOk, nStep, 0); }
+  std::vector<double> snJ, snF; std::vector<int> snFac, snPv, snPvOff; std::vector<char> snOk; int fAll = 0;
+  void snapInit(size_t nStep) {
+    fAll = (int)Fm.size(); rxMemResize(adjointSweep, snJ, nStep * nJ); rxMemResize(adjointSweep, snF, nStep * fAll); rxMemResize(adjointSweep, snFac, nStep * blk.size()); rxMemAssign(adjointSweep, snOk, nStep, 0);
+    rxMemResize(adjointSweep, snPv, nStep * pAll); rxMemResize(adjointSweep, snPvOff, nStep * blk.size());
+  }
   void snapSave(size_t n) {
     std::copy(out.begin() + nB, out.begin() + nB + nJ, snJ.begin() + n * nJ);
     std::copy(Fm.begin(), Fm.end(), snF.begin() + n * fAll);
-    for (size_t b = 0; b < blk.size(); ++b) snFac[n * blk.size() + b] = (int)(fac[b] - Fm.data());
+    std::copy(Pv.begin(), Pv.end(), snPv.begin() + n * pAll);
+    for (size_t b = 0; b < blk.size(); ++b) {
+      snFac[n * blk.size() + b] = (int)(fac[b] - Fm.data());
+      snPvOff[n * blk.size() + b] = blk[b].ml >= 0 ? (int)(pv[b] - Pv.data()) : 0;
+    }
     snOk[n] = 1;
   }
   void snapLoad(size_t n, double hl_) {
     hl = hl_;
     std::copy(snJ.begin() + n * nJ, snJ.begin() + (n + 1) * nJ, out.begin() + nB);
     std::copy(snF.begin() + n * fAll, snF.begin() + (n + 1) * fAll, Fm.begin());
-    for (size_t b = 0; b < blk.size(); ++b) fac[b] = Fm.data() + snFac[n * blk.size() + b];
+    std::copy(snPv.begin() + n * pAll, snPv.begin() + (n + 1) * pAll, Pv.begin());
+    for (size_t b = 0; b < blk.size(); ++b) {
+      fac[b] = Fm.data() + snFac[n * blk.size() + b];
+      if (blk[b].ml >= 0) pv[b] = Pv.data() + snPvOff[n * blk.size() + b];
+    }
   }
   // the dense J (nBase x nBase) and F_p (nBase x np) of the last eval
   void dense(std::vector<double> &fx, std::vector<double> &fp, int nBase) const {
@@ -489,8 +526,20 @@ struct lsAdjSp {
         }
       }
       fac[bi] = Fm.data() + Rb->fO;
+      if (B.ml >= 0) pv[bi] = Pv.data() + Rb->pO;
       if (Rb != &B) continue;
       const int m = B.m;
+      if (B.ml >= 0) {   // P = I - hl J of the block, P(b, a) at abd[(b - a + ml + mu) + a lda]
+        const int ml = B.ml, mu = B.mu, lda = 2 * ml + mu + 1;
+        double *abd = fac[bi];
+        std::fill(abd, abd + (size_t)lda * m, 0.0);
+        for (int j = 0; j < m; ++j) abd[(ml + mu) + (size_t)j * lda] = 1.0;
+        for (int e = B.d0; e < B.d1; ++e) abd[(dg[e].b - dg[e].a + ml + mu) + (size_t)dg[e].a * lda] -= hl * Jv[dg[e].k];
+        int info = 0;
+        dgbfa0(abd, lda, m, ml, mu, pv[bi], &info);
+        if (info != 0) ok = false;
+        continue;
+      }
       double *M = M0.data();
       for (int i = 0; i < m * m; ++i) M[i] = 0.0;
       for (int i = 0; i < m; ++i) M[i * m + i] = 1.0;
@@ -511,6 +560,11 @@ struct lsAdjSp {
       for (int al = 0; al < m; ++al) if (x[al] != 0.0) { nzr = true; break; }
       if (!nzr) { for (int al = 0; al < m; ++al) w[nd[al]] = 0.0; continue; }
       const double *Mi = fac[bi];
+      if (B.ml >= 0) {   // w = P^-T x
+        dgbslT0((double *)Mi, 2 * B.ml + B.mu + 1, m, B.ml, B.mu, pv[bi], x.data());
+        for (int al = 0; al < m; ++al) w[nd[al]] = x[al];
+        continue;
+      }
       if (m == 1) { w[nd[0]] = Mi[0] * x[0]; continue; }
       for (int al = 0; al < m; ++al) {
         double v = 0.0;
@@ -778,7 +832,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   lsAdjTlsT &T = lsAdjTls;
   T.steps.clear();
   T.segs.clear();
-  T.ps.clear(); T.curN = 0;
+  T.ps.clear(); T.curN = 0; T.band = false;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
   _lsSsKey.clear(); _lsSsPeak.clear(); _lsSsKeyIs2 = _lsSsMixed = 0;
@@ -1064,6 +1118,31 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   w.assign(nBase, 0.0);
   Pmat.assign((size_t)nBase * nBase, 0.0);
   piv.assign(nBase, 0);
+  // rxControl(band=): the forward pass's band.  A step whose J has no entry outside it factors (I - hl J) in LINPACK
+  // band storage (dgbfa0) and solves the transpose with dgbslT0; liblsoda's own chord matrix is that band of J.
+  const bool lsBand = T.band && T.bandMl >= 0 && T.bandMu >= 0 && T.bandMl + T.bandMu + 1 < nBase;
+  const int bMl = T.bandMl, bMu = T.bandMu, bLda = 2 * bMl + bMu + 1;
+  std::vector<double> Pband; std::vector<int> pivB;
+  if (lsBand) { rxMemAssign(adjointSweep, Pband, (size_t)bLda * nBase, 0.0); rxMemAssign(adjointSweep, pivB, nBase, 0); }
+  bool bandStep = false;   // the prepared step's P is the banded one
+  auto lsInBand = [&](const double *J) -> bool {
+    for (int i = 0; i < nBase; ++i) {
+      const double *Ji = J + (size_t)i * nBase;
+      for (int j = 0; j < i - bMl; ++j) if (Ji[j] != 0.0) return false;
+      for (int j = i + bMu + 1; j < nBase; ++j) if (Ji[j] != 0.0) return false;
+    }
+    return true;
+  };
+  auto lsBandFactor = [&](const double *J, double hl) {
+    double *abd = Pband.data();
+    std::fill(Pband.begin(), Pband.end(), 0.0);
+    for (int j = 0; j < nBase; ++j) {
+      const int i1 = std::max(0, j - bMu), i2 = std::min(nBase - 1, j + bMl);
+      for (int i = i1; i <= i2; ++i) abd[(i - j + bMl + bMu) + (size_t)j * bLda] = (i == j ? 1.0 : 0.0) - hl * J[(size_t)i * nBase + j];
+    }
+    int info = 0;
+    dgbfa0(abd, bLda, nBase, bMl, bMu, pivB.data(), &info);
+  };
   std::vector<double> mu(np, 0.0);
   double *lhs = ind->lhs;
 
@@ -1083,7 +1162,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const bool lsConv = lsMode != 2;
   const double lsP0 = 5.0, lsP1 = 0.5;
   lsAdjSp sp;   // the small-block transpose when a Jacobian companion is registered, otherwise the dense one
-  sp.init(ind, cSub, nBase, np, eff);
+  sp.init(ind, cSub, nBase, np, eff, lsBand);
   if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt))) {   // no dense J lhs: the companion gives J; the steady-state terms need the lhs
     rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
@@ -1217,8 +1296,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evalJ(st.tn, st.y.data(), &fx, &fp);
     } else {
       evalJ(st.tn, st.y.data(), &fx, &fp);
-      for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
-      if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
+      bandStep = lsBand && lsInBand(fx);
+      if (bandStep) lsBandFactor(fx, st.h * st.el[1]);
+      else {
+        for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
+        if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
+      }
     }
     // the same rule on both paths (the maintainer's): past the formula's stability limit, or (an Adams step; BDF damps what it does
     // not resolve) a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of
@@ -1270,8 +1353,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (knRows != NULL) for (int c : *knRows) wv[c] = 0.0;
     } else {
       for (int c = 0; c < nBase; ++c) wv[c] = aA[c];
-      if (nBase > 0) luSolveT(Pmat.data(), nBase, piv.data(), wv);
-      for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx[a * nBase + b] * wv[a]; p1[b] += h * s; }
+      if (bandStep) {
+        dgbslT0(Pband.data(), bLda, nBase, bMl, bMu, pivB.data(), wv);
+        for (int b = 0; b < nBase; ++b) {
+          double s = 0; const int a2 = std::min(nBase - 1, b + bMl);
+          for (int a = std::max(0, b - bMu); a <= a2; ++a) s += fx[a * nBase + b] * wv[a];
+          p1[b] += h * s;
+        }
+      } else {
+        if (nBase > 0) luSolveT(Pmat.data(), nBase, piv.data(), wv);
+        for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx[a * nBase + b] * wv[a]; p1[b] += h * s; }
+      }
       for (int p = 0; p < np; ++p) { double s = 0; for (int a = 0; a < nBase; ++a) s += fp[a * np + p] * wv[a]; mu[p] += h * s; }
     }
     for (int ci = 0; ci < na; ++ci) { const int c = ac[ci]; p2[ci] -= wv[c]; aA[c] = 0.0; }
@@ -1320,9 +1412,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (st.chord && st.pIdx != curP) {   // liblsoda's P of this step (the same for a run of steps)
       const lsAdjP &Ps = LSp[st.pIdx];
-      evalJ(Ps.t, Ps.y.data(), &fx, &fp);
-      for (int i = 0; i < nBase; ++i) for (int b = 0; b < nBase; ++b) Pmat[(size_t)i * nBase + b] = (i == b ? 1.0 : 0.0) - Ps.hl0 * fx[i * nBase + b];
-      luFactor(Pmat.data(), nBase, piv.data());
+      if (lsBand && Ps.abd.size() == Pband.size()) {   // liblsoda's own factors
+        std::copy(Ps.abd.begin(), Ps.abd.end(), Pband.begin());
+        std::copy(Ps.ipvt.begin(), Ps.ipvt.end(), pivB.begin());
+      } else if (lsBand) {
+        evalJ(Ps.t, Ps.y.data(), &fx, &fp);
+        lsBandFactor(fx, Ps.hl0);
+      } else {
+        evalJ(Ps.t, Ps.y.data(), &fx, &fp);
+        for (int i = 0; i < nBase; ++i) for (int b = 0; b < nBase; ++b) Pmat[(size_t)i * nBase + b] = (i == b ? 1.0 : 0.0) - Ps.hl0 * fx[i * nBase + b];
+        luFactor(Pmat.data(), nBase, piv.data());
+      }
       curP = st.pIdx;
     }
     for (int k = st.nIt - 1; k >= 0; --k) {
@@ -1335,7 +1435,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int ks = 0; ks < nSet; ++ks) {
         double *a = exA[ks].data(), *pred = exPred[ks].data(), *m = muP[ks]->data(), *ws = exW[ks].data();
         const double *r = a;
-        if (st.chord) { for (int c = 0; c < nBase; ++c) exR[c] = a[c]; luSolveT(Pmat.data(), nBase, piv.data(), exR.data()); r = exR.data(); }
+        if (st.chord) {
+          for (int c = 0; c < nBase; ++c) exR[c] = a[c];
+          if (lsBand) dgbslT0(Pband.data(), bLda, nBase, bMl, bMu, pivB.data(), exR.data());
+          else luSolveT(Pmat.data(), nBase, piv.data(), exR.data());
+          r = exR.data();
+        }
         double *p1 = &pred[(size_t)1 * nBase], *p2 = &pred[(size_t)2 * nBase];
         for (int b = 0; b < nBase; ++b) { double sm = 0.0; for (int i = 0; i < nBase; ++i) sm += fx[i * nBase + b] * r[i]; exG[b] = h * sm; }
         for (int p = 0; p < np; ++p) { double sm = 0.0; for (int i = 0; i < nBase; ++i) sm += fp[i * np + p] * r[i]; m[p] += h * sm; }
