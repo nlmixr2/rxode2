@@ -3449,10 +3449,11 @@ static inline int handle_evid(int evid, int neq,
             free(_eA);
           }
         }
-        // second order at the switch (alag, and f() scaling the rate)
-        _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
+        // second order at the switch (alag, and f() scaling the rate); the raw rate
+        // tells a stop, as F*amt/dur is 0 when f() is (rxode2#2355)
+        _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, _esRawD < 0.0,
                    fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB,
-                   (tmp < 0.0) ? _esInfDurStart(ind, xout) : xout, ind);
+                   (_esRawD < 0.0) ? _esInfDurStart(ind, xout) : xout, ind);
         ind->esFIdx = 0;
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
@@ -3675,7 +3676,8 @@ static inline int handle_evid(int evid, int neq,
       }
       if (_esMine) _esSSStore();
       // second order at the switch (alag, and f() moving the stop)
-      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,
+      // a -0 stop (f() = 0 fixed duration) closes its window too
+      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
       ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);

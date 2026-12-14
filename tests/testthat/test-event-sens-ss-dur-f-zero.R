@@ -102,4 +102,19 @@ rxTest({
       }
     }
   })
+
+  test_that("second order: an f() = 0 with a nonzero second derivative", {
+    # central is linear in F: with F = fp^2 at fp = 0 its fp-by-fp column is twice
+    # the first-order column of F = fp at fp = 0; ss = 0 is an ordinary infusion
+    .m2 <- .mod("fp^2", TRUE, "fp", 2)
+    .m1 <- .mod("fp", TRUE, "fp")
+    for (.ss in 0:2) {
+      for (.cc in .cases) {
+        .e <- .ev(.ss, .cc[1], .cc[2])
+        .a <- .sv(.m2, .e, .p)$rx__sens_central_BY_fp_BY_fp__
+        .b <- 2 * .sv(.m1, .e, .p)$rx__sens_central_BY_fp__
+        expect_lt(max(abs(.a - .b)) / max(abs(.b)), 1e-8)
+      }
+    }
+  })
 })
