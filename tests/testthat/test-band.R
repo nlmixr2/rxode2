@@ -91,7 +91,7 @@ rxTest({
     .pool <- rxode2(.diffModel(40))
     .peer <- rxode2(.diffModel(30))
     .peerSolve <- function() {
-      .Call("_rxode2_rxPeerSolveTest", rxModelVars(.peer)$trans, 30L, PACKAGE = "rxode2")
+      .Call("_rxode2_rxPeerSolveTest", rxModelVars(.peer), 30L, PACKAGE = "rxode2")
     }
     for (.method in c("liblsoda", "lsoda", "cvode")) {
       expect_null(rxSetModelBand(.peer, FALSE))
@@ -109,7 +109,7 @@ rxTest({
   test_that("a registered band applies to its model, and rxSolve(band=) overrides it", {
     .m <- rxode2(.diffModel(25))
     .self <- function() {
-      .Call("_rxode2_rxPeerSolveTest", rxModelVars(.m)$trans, 25L, PACKAGE = "rxode2")
+      .Call("_rxode2_rxPeerSolveTest", rxModelVars(.m), 25L, PACKAGE = "rxode2")
     }
     for (.method in c("liblsoda", "lsoda", "cvode")) {
       expect_null(rxSetModelBand(.m, FALSE))
