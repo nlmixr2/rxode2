@@ -8553,8 +8553,8 @@ struct rk4s_dde {
   const rk4s_rec *rec = nullptr;
   rx_solving_options_ind *ind = nullptr;
   std::vector<double> FXd, TAU, DTAU, lamStore;   // DTAU: per step (i*nBase+j)*np+p
-  // each step's recorded stage states (rec->a from stAOff[n], nBase apart) and their times
-  std::vector<size_t> stAOff, stTOff; std::vector<double> stT;
+  // each step's recorded stage states (from stA[n], nBase apart) and their times
+  std::vector<const double *> stA; std::vector<size_t> stTOff; std::vector<double> stT;
   // the dose arrivals in time order (rxDdeArrivalShares), built on the first
   // applyDoseJumps; shares[K] holds their shares when the first K reach the obs
   std::vector<rxDdeArrival> arr; std::vector<size_t> arrAfter; bool arrOn = false;
@@ -8584,7 +8584,8 @@ struct rk4s_dde {
     double w = (tq-bm)/(bm1-bm);
     return (1.0-w)*lamStore[m*nBase+istate] + w*lamStore[(m+1)*nBase+istate];
   }
-  // stageStart(n) -> pointer to the nBase base states recorded at step n's start;
+  // stageStart(n) -> pointer to the nBase base states recorded at step n's start, its other stages
+  // following nBase apart (kept valid for the sweep);
   // stageC(n, &c) -> the step's stage count, c its stage nodes (stage i at t0 + c_i h).
   template<class F, class G>
   void init(rx_solving_options *op, rx_solving_options_ind *ind, int cSub_,
@@ -8598,12 +8599,12 @@ struct rk4s_dde {
     cSub = cSub_; eff = eff_; this->ind = ind; arrOn = false;
     size_t nStep = r.nStep(); int ndt = nfx*np;
     FXd.resize(nStep*nfx); TAU.resize(nStep*nfx); if (hasDtau) DTAU.resize(nStep*ndt);
-    stAOff.clear(); stTOff.clear(); stT.clear();
+    stA.clear(); stTOff.clear(); stT.clear();
     for (size_t n = 0; n < nStep; ++n) {
       const double *a0 = stageStart(n);
       if (hasDtau) {
         const double *c = NULL; int ns = stageC(n, &c);
-        stAOff.push_back((size_t)(a0 - r.a.data())); stTOff.push_back(stT.size());
+        stA.push_back(a0); stTOff.push_back(stT.size());
         for (int i = 0; i < ns; ++i) stT.push_back(r.t0[n] + c[i] * r.h[n]);
       }
       for (int q = 0; q < eff_; ++q) Ascratch[q] = 0.0;
@@ -8813,8 +8814,8 @@ struct rk4s_dde {
     }
     if (lo < 0) lo = hi;
     if (hi < 0) hi = lo;
-    const double *ya = &rec->a[stAOff[m] + (size_t)(lo - (long)i0) * nBase];
-    const double *yb = &rec->a[stAOff[m] + (size_t)(hi - (long)i0) * nBase];
+    const double *ya = stA[m] + (size_t)(lo - (long)i0) * nBase;
+    const double *yb = stA[m] + (size_t)(hi - (long)i0) * nBase;
     double w = (stT[hi] > stT[lo]) ? (t - stT[lo]) / (stT[hi] - stT[lo]) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }

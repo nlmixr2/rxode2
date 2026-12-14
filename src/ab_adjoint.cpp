@@ -208,7 +208,6 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   std::vector<size_t> rkOff;         // step -> its stages in rkY (SIZE_MAX: an AB step)
   if (op->hasDelay && drec.nStep() == abAdjSteps.size()) {
     size_t nStep = abAdjSteps.size();
-    dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)abAdjSteps[n].y.data(); });
     rxMemAssign(adjointSweep, rkOff, nStep, SIZE_MAX);
     size_t callN = 0;
     for (size_t n = 0; n < nStep; ++n) {
@@ -231,6 +230,16 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     }
     infSet(-1);
     static const double rkC[4] = {0.0, 0.5, 0.5, 1.0};
+    // after rkY is complete, so the stage pointers stay valid
+    dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA,
+             [&](size_t n) {
+               return rkOff[n] == SIZE_MAX ? (const double *)abAdjSteps[n].y.data() : (const double *)&rkY[rkOff[n]];
+             },
+             [&](size_t n, const double **c) {
+               static const double c0[1] = {0.0};
+               *c = rkOff[n] == SIZE_MAX ? c0 : rkC;
+               return rkOff[n] == SIZE_MAX ? 1 : 4;
+             });
     dde.initExact(op, ind, cSub, fxOff, fpOff, eff, ddeA,
                   [&](size_t n) { return rkOff[n] == SIZE_MAX ? 1 : 4; },
                   [&](size_t n, int i) { return rkOff[n] == SIZE_MAX ? 0.0 : rkC[i]; },
