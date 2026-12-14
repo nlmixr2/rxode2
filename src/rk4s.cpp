@@ -8599,6 +8599,8 @@ struct rk4s_dde {
     size_t nStep = r.nStep(); int ndt = nfx*np;
     FXd.resize(nStep*nfx); TAU.resize(nStep*nfx); if (hasDtau) DTAU.resize(nStep*ndt);
     stAOff.clear(); stTOff.clear(); stT.clear();
+    // F_Xd / tau are read at (t_n, y_n): the recorded start state, not stage 0 (Radau's is at c_0 h)
+    bool haveY0 = r.yStart.size() == nStep * (size_t)nb;
     for (size_t n = 0; n < nStep; ++n) {
       const double *a0 = stageStart(n);
       if (hasDtau) {
@@ -8606,8 +8608,9 @@ struct rk4s_dde {
         stAOff.push_back((size_t)(a0 - r.a.data())); stTOff.push_back(stT.size());
         for (int i = 0; i < ns; ++i) stT.push_back(r.t0[n] + c[i] * r.h[n]);
       }
+      const double *y0 = haveY0 ? &r.yStart[n * nb] : a0;
       for (int q = 0; q < eff_; ++q) Ascratch[q] = 0.0;
-      for (int q = 0; q < nb; ++q) Ascratch[q] = a0[q];
+      for (int q = 0; q < nb; ++q) Ascratch[q] = y0[q];
       rxAdjCovStepScope _cs(r.t0[n], r.h[n]);
       rk4sCtxScope _cx(&r, n, ind);   // the on flags and dose history step n was integrated with
       rk4sDelayStep _ds(ind, r.t0[n], r.h[n]);
@@ -8801,21 +8804,32 @@ struct rk4s_dde {
     return lo;
   }
   // The base states at t into A (eff wide, the rest 0): linear between the two of
-  // step m's own stages nearest t on either side (the nearest one past them), so
-  // never across an event at a step boundary.
+  // step m's own points nearest t on either side (the nearest one past them), so
+  // never across an event at a step boundary.  The points are the step's start and
+  // end states y_n, y_n+1 when recorded (they win a tie), then its stages: a Radau
+  // step has no stage at t_n, where a delayed dose arrives.
   void stateAt(double t, size_t m, double *A) const {
     for (int q = 0; q < eff; ++q) A[q] = 0.0;
     size_t i0 = stTOff[m], i1 = (m + 1 < stTOff.size()) ? stTOff[m + 1] : stT.size();
-    long lo = -1, hi = -1;
-    for (size_t i = i0; i < i1; ++i) {
-      if (stT[i] <= t && (lo < 0 || stT[i] > stT[lo])) lo = (long)i;
-      if (stT[i] >= t && (hi < 0 || stT[i] < stT[hi])) hi = (long)i;
+    bool ends = rec->yStart.size() == rec->nStep() * (size_t)nBase &&
+      rec->yEnd.size() == rec->yStart.size();
+    // point k: -2 the start, -1 the end, k >= 0 stage i0 + k
+    auto tk = [&](long k) { return k == -2 ? rec->t0[m] : (k == -1 ? rec->t0[m] + rec->h[m] : stT[i0 + (size_t)k]); };
+    auto yk = [&](long k) {
+      return k == -2 ? &rec->yStart[m * nBase] :
+        (k == -1 ? &rec->yEnd[m * nBase] : &rec->a[stAOff[m] + (size_t)k * nBase]);
+    };
+    long lo = -3, hi = -3;   // -3: none
+    for (long k = ends ? -2 : 0; k < (long)(i1 - i0); ++k) {
+      double tt = tk(k);
+      if (tt <= t && (lo == -3 || tt > tk(lo))) lo = k;
+      if (tt >= t && (hi == -3 || tt < tk(hi))) hi = k;
     }
-    if (lo < 0) lo = hi;
-    if (hi < 0) hi = lo;
-    const double *ya = &rec->a[stAOff[m] + (size_t)(lo - (long)i0) * nBase];
-    const double *yb = &rec->a[stAOff[m] + (size_t)(hi - (long)i0) * nBase];
-    double w = (stT[hi] > stT[lo]) ? (t - stT[lo]) / (stT[hi] - stT[lo]) : 0.0;
+    if (lo == -3) lo = hi;
+    if (hi == -3) hi = lo;
+    const double *ya = yk(lo), *yb = yk(hi);
+    double tl = tk(lo), th = tk(hi);
+    double w = (th > tl) ? (t - tl) / (th - tl) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }
   // The dose arrivals into the delayed right-hand sides, in time order: a bolus,

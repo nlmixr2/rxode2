@@ -1213,6 +1213,11 @@
   side of it, so the delay sensitivity is right when the right-hand side is
   nonlinear in the delayed state.  A replace or multiply record now jumps the
   delayed state there too, as it does in `cvodesadj` (#2344).
+- The Radau adjoint fills (`radauiia5s` and the Radau steps of the composite
+  methods) now read the state at a delayed dose arrival, and the delayed
+  Jacobian of the anticipating term, at the step's start state `y_n`
+  instead of at its first stage, so the delay sensitivity matches finite
+  differences when the right-hand side depends on the current state (#2370).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus
