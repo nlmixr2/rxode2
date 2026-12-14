@@ -3099,4 +3099,23 @@ rxTest({
       }
     }
   })
+
+  test_that("abs RK4 startup stages see the running infusion rate (#2337)", {
+    .ev <- et(amt = 100, rate = 50, cmt = "a") |> et(c(0.3, 0.7, 1.3, 2.2, 3.1))
+    .txt <- "d/dt(a) <- -k*a\nd/dt(b) <- k*a - kb*b"
+    .sens <- function(meth) {
+      .r <- rxSolveAdjointRk4(
+        .txt,
+        .ev,
+        params = c(k = 0.5, kb = 0.3),
+        calcSens = c("k", "kb"),
+        method = meth,
+        hmin = 0.002
+      )
+      as.matrix(as.data.frame(.r)[, grep("^rx__sens_", names(.r))])
+    }
+    .ref <- .sens("rk4s")
+    .abs <- .sens("abs")
+    expect_lt(max(abs(.abs - .ref) / pmax(abs(.ref), 1e-8)), 1e-6)
+  })
 })
