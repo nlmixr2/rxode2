@@ -876,12 +876,13 @@ static inline int pushUniqueDosingEvent(double time, double amt, int evid,
 }
 
 // A lagged steady-state infusion reads f() at its lagged start (ind->ssFOff): while it does, the
-// covariates are read at that time too, not at the cycle's fixed ssTime (the dose record's).
+// covariates are read at that time too, not at the cycle's fixed ssTime (the dose record's),
+// also for a lag of 0 (ind->ssFLag), whose time slope the lag column still carries.
 struct ssFAtLag {
   rx_solving_options_ind *ind;
   double ssTime;
   explicit ssFAtLag(rx_solving_options_ind *i) : ind(i), ssTime(i->ssTime) {
-    if (ind->ssFOff != 0.0) ind->ssTime = NA_REAL;
+    if (ind->ssFLag) ind->ssTime = NA_REAL;
   }
   ~ssFAtLag() { ind->ssTime = ssTime; }
 };
