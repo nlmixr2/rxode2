@@ -1646,7 +1646,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   {
     const rx_solving_options *o = ind->op != NULL ? ind->op : op;
     lsEnv.nc = o->neq + o->extraCmt;
-    if (ind->on != NULL) for (int c = 0; c < nBase; ++c) lsEnv.on0.push_back(ind->on[c]);
+    if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
+      lsEnv.on0.push_back(ind->on[c]);
+      if (!ind->on[c]) T.anyOff = true;   // (an off record at the last time opens no segment: the segments keep their own flags)
+    }
     if (ind->tlastS != NULL) {
       rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
       lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
@@ -3128,9 +3131,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             mapX(P, V, E.cmt, E.type == 5 ? 0.0 : E.factor);
           } else if (E.type == 21) {            // a phantom dose: no state map
             if (head && op->adjDlagOff >= 0) bolusL(P, V, evs, e, tBack, yBack, sgi);
-          } else if (E.type == 20) {            // a compartment switched off: x_c := its initial value
+          } else if (E.type == 20) {            // a compartment switched off: x_c := the solve's fixed initial value (a constant, not x_c(0)(p))
             if (seg >= 0 && op->adjDlagOff >= 0) onOffLag(P, V, seg, E, false);
-            if (dx0P != NULL) addC(P, V, E.cmt, dx0P, 1.0, muK);
             mapX(P, V, E.cmt, 0.0);
             preState(E, yEv);
           }
@@ -3632,7 +3634,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (E.type == 3 && sg > 0) {
           for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] = dx0P ? dx0P[c * np + p] : 0.0;
         } else if (E.type == 20) {
-          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = dx0P ? dx0P[(size_t)E.cmt * np + p] : 0.0;
+          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = 0.0;   // (the solve's fixed initial value: no dx0/dp)
         } else if (E.type == 5 || E.type == 6) {
           const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL;
           for (int p = 0; p < np; ++p) {

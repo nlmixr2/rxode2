@@ -260,6 +260,14 @@ d/dt(cen) <- ka*depot - k*cen"
     ))
   })
 
+  test_that("cvodesadj, abs and liblsodaadj serve a compartment-off record", {
+    .ev <- et(amt = 100, cmt = "central") |>
+      .rec(3, "-periph") |>
+      .rec(6, "periph") |>
+      et(.obs)
+    .expectFo(.two, .ev, .p2, meth = c("cvodesadj", "abs", "liblsodaadj"))
+  })
+
   test_that("cvodesadj and abs: a phantom record before or after the first step is served", {
     .tp <- "d/dt(cen) <- -k*(1 + 0.05*tad(cen))*cen\ncen(0) <- c0"
     .pp <- c(k = 0.3, c0 = 2)
