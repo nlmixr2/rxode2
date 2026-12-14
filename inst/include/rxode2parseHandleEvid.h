@@ -4500,16 +4500,8 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   return he;
 }
 
-// time   amt rate          ii  addl evid            ss
-static inline int getEvidFlag(int cmt, double amt, double rate, double ii, int evid, double ss) {
-	// #define  30
-	if (evid == 7) {
-		if (cmt > 0) {
-			return EVID0_PHANTOM;
-		} else {
-			return -1; // bad phantom
-		}
-	}
+// steady-state flag of getEvidFlag(); 0 when the record is not steady state
+static inline int getEvidFlagSS(int cmt, double amt, double ii, double ss) {
 	if (ss == 1.0 || ss == 3.0) {
 		if (ii > 0.0) {
 			if (cmt > 0) {
@@ -4532,11 +4524,25 @@ static inline int getEvidFlag(int cmt, double amt, double rate, double ii, int e
 			return -4;
 		}
 	}
+	return 0;
+}
+
+// time   amt rate          ii  addl evid            ss
+static inline int getEvidFlag(int cmt, double amt, double rate, double ii, int evid, double ss) {
+	// #define  30
+	if (evid == 7) {
+		if (cmt > 0) {
+			return EVID0_PHANTOM;
+		} else {
+			return -1; // bad phantom
+		}
+	}
+	int ssFlag = getEvidFlagSS(cmt, amt, ii, ss);
+	if (ssFlag != 0) return ssFlag;
 	if (cmt < 0) {
 		// turn off the compartment
 		return EVID0_OFF;
 	}
-	if (ss == 0.0 || ISNA(ss)) return EVID0_REGULAR;
 	return EVID0_REGULAR;
 }
 
