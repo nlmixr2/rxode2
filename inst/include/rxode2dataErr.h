@@ -58,6 +58,8 @@
 // second- and third-order sensitivities of an ordinary data-duration infusion with doseAtRecord, a
 // modeled alag() and an f() that reads t or a covariate interpolated in time (esRecFTime())
 #define rxExtErrEsRecF        32
+// a lagged steady-state dose the one-step adjoint methods do not reverse (some infusions, or a period that does not close)
+#define rxExtErrAdjSsLag      64
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

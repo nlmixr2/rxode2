@@ -4489,10 +4489,10 @@ rxSolve.default <- function(
         # primary explicit tableau).  Both cover bolus, any fixed-rate infusion
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
-        # state with a moving period boundary; the non-composite explicit fill
-        # carries the extra dR/dp forcing + transversality B terms (composite/
-        # liblsodaadj modeled ss stay guarded).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite))) |
+        # state with a moving period boundary; the explicit and composite fills
+        # carry the extra dR/dp forcing + transversality B terms for ss=1, the
+        # non-composite explicit fill for ss=2 (composite modeled ss=2 stays guarded).
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
@@ -4514,9 +4514,8 @@ rxSolve.default <- function(
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
         # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # MODELED rate()/dur() ss (moving boundary, dR/dp) is NOT in rk4sSsIc -> the
-        # r<0 term is omitted, so modeled ss stays guarded on the stiff family.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0))) |
+        # A modeled rate()/dur() ss = 1 (moving boundary, dR/dp) is carried the same way.
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none
@@ -4707,13 +4706,22 @@ rxSolve.default <- function(
     .stiff2 <- if (is.null(.ctl$stiff2)) 0L else as.integer(.ctl$stiff2)
     if (.ctl$method %in% 110:114) {
       # the device integrators keep each subject's delay() history themselves
+    } else if (.ctl$method == 8L) {
+      # ab records a cubic-Hermite history of each step itself
+    } else if (.ctl$method == 202L) {
+      # liblsodaadj records no delay() history and its backward pass has no
+      # delayed-Jacobian term
+      stop(
+        "'liblsodaadj' does not support delay(); use 'cvodesadj', 'abs' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
+        call. = FALSE
+      )
     } else if (.ctl$method >= 200L) {
       # discrete-adjoint rk4s methods record their own cubic-Hermite dense
       # history per accepted step and carry the backward anticipating term
       # (delayed Jacobian) in every backward fill -- explicit, stiff (ros4s,
-      # radauiia5s) and the dop853s+ros4s composite -- and cvodesadj records
-      # the history from CVODE's interpolant with the same backward term, so
-      # all support delay().
+      # radauiia5s) and the dop853s+ros4s composite -- cvodesadj records
+      # the history from CVODE's interpolant and abs (208) the history of its
+      # own steps, each with the same backward term, so all support delay().
     } else if (.ctl$method == 2L && !isTRUE(.ctl$dense)) {
       # liblsoda is the overall default; switch DDE models to dop853 + ros4
       # (an explicit dense = TRUE keeps liblsoda)
@@ -4733,7 +4741,7 @@ rxSolve.default <- function(
       }
     } else {
       stop(
-        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
+        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'ab', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
         call. = FALSE
       )
     }
@@ -6632,7 +6640,7 @@ rxEtDispatchSolve.rxode2et <- function(x, ...) {
 #' * `"ab"` -- Adams-Bashforth multi-step solver with a direct implementation
 #'   (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 #'   then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-#'   method (step size controlled by `hmin`).
+#'   method (step size controlled by `hmin`).  Supports `delay()`.
 #'
 #' * `"abm"` -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 #'

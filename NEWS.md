@@ -1195,6 +1195,10 @@
 - `delay()` models now solve with `method = "liblsoda", dense = TRUE`, which
   records the `delay()` history from LSODA's interpolant on every step;
   `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
+- `delay()` models now solve with `method = "ab"`, which records the `delay()`
+  history of every step, caps the step at the smallest delay and restarts the
+  Adams-Bashforth history at the delay breakpoints; before, `rxSolve()` refused
+  it (#2334).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus
@@ -2335,6 +2339,7 @@
 ### Adjoint sensitivities
 
 - The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them). A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.
+- The one-step `s` adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverse a steady-state dose into a compartment with a lag time, constant or modeled, shorter or longer than `ii` (#2218): an `ss = 1` or `ss = 2` bolus, and an `ss = 1` fixed-rate infusion shorter than `ii`.  Such a subject failed with a generic solver error and an `amt()` NA message; the doses a lag longer than `ii` brings after the record now also carry their bioavailability and lag terms.  The lagged infusions these methods do not reverse (`ss = 2`, a modeled rate, duration or bioavailability, or one as long as `ii`) stop the solve with an error that names the reason.  A modeled `rate()`/`dur()` `ss = 1` infusion is now reversed by `ros4s`, `radauiia5s` and the composite too, which refused it.
 
 - `rxSolveAdjointRk4()` now carries the whole model into the adjoint
   expansion, each statement read at its own position: initial conditions,
@@ -2359,10 +2364,30 @@
   `evid_()` and friends inside `if()`) no longer corrupt memory and crash
   R in the `rk4s` family of methods.
 
-- `rxSolveAdjointRk4()` now documents that, for a model with `delay()`,
-  the adjoint's delayed-state term is first order in the step size for
-  every method: an adaptive method such as `dop853s` needs `hmax` for
-  accurate sensitivities.
+- The discrete adjoint of the one-step `s` methods is now exact for a
+  model with `delay()`: each stage's delayed Jacobian sends its costate back
+  through the cubic-Hermite history it read, the steps land on the delay
+  breakpoints (a dose or the start, plus multiples of the delay) and read the
+  history from the side of the step, and the adaptive methods also control
+  the history's error.  The delayed-state term was first order in the step
+  size, so the sensitivities could be off by as much as the derivatives
+  themselves with the default steps.  Two `delay()` of one state with
+  different delays in one equation now stop with an error.
+
+- `liblsodaadj` now refuses a model with `delay()` instead of returning
+  wrong values (it keeps no delay history, and its backward pass has no
+  delayed-Jacobian term).
+
+- `abs` now gives the adjoint of a model with `delay()`: the forward records
+  the history of its steps, and the backward sends the cotangent of each RK4
+  stage and Adams-Bashforth history point back through the history it read,
+  as for the `s` methods.  Before, its solution ignored the delay history, so
+  its values and sensitivities were wrong (#2334).
+
+- `abs` sensitivities over a fixed-rate infusion are now correct: the
+  backward recomputed its RK4 startup stages with the infusion rates at the
+  end of the solve instead of those running over each step, so they were off
+  by about 3e-4 relative whatever the step size (#2337).
 
 - The continuous adjoint (`rxSolveAdjoint()` and the adjoint objective
   gradient) now includes the initial-condition term, so a parameter that
