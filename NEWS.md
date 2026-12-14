@@ -1206,7 +1206,8 @@
   the dose jump of a parameter-dependent `delay()` from the actual jump of the
   right-hand side, as `cvodesadj` does, instead of the delayed Jacobian on one
   side of it, so the delay sensitivity is right when the right-hand side is
-  nonlinear in the delayed state (#2344).
+  nonlinear in the delayed state.  A replace or multiply record now jumps the
+  delayed state there too, as it does in `cvodesadj` (#2344).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus

@@ -1707,7 +1707,44 @@ rxTest({
       )
       expect_equal(sc[["rx__sens_w_BY_a__"]], c(-10, -10), tolerance = 1e-4)
       expect_equal(sc[["rx__sens_w_BY_b__"]], c(-20, -20), tolerance = 1e-4)
+      # a replace record jumps the delayed state too, and a coincident one into
+      # a state read at a fixed delay does not move with tau
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(z) = delay(y, tau)",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y", evid = 5) %>% et(3),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], -10, tolerance = 1e-4)
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(u) = 0\nd/dt(z) = delay(y, tau) + delay(u, 1)",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y") %>% et(amt = 20, time = 1, cmt = "u", evid = 5) %>% et(3),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], -10, tolerance = 1e-4)
+      # the state at the arrival is the one between the records, x = 2 at t = 2,
+      # not a later bolus's
+      sc <- .one(
+        "d/dt(x) = 1\nd/dt(y) = 0\nd/dt(z) = x * delay(y, tau)",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y") %>% et(amt = 10, time = 2.005, cmt = "x") %>% et(3),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], -20, tolerance = 1e-3)
     }
+    # an arrival after the observation does not change the shares of the earlier one
+    sc <- .one(
+      "d/dt(y) = 0\nd/dt(z) = 0\nd/dt(w) = delay(y, a) + delay(z, b)^3",
+      c("a", "b"),
+      et(amt = 1, time = 1, cmt = "y") %>% et(amt = 1, time = 1, cmt = "z") %>% et(2 + 1.5e-8),
+      c(a = 1, b = 1 + 3e-8),
+      "rk4s"
+    )
+    expect_equal(sc[["rx__sens_w_BY_a__"]], -1, tolerance = 1e-4)
     # a dosed nonlinear model with dynamics matches finite differences
     .txt <- "d/dt(y) = -ka * y\nd/dt(z) = delay(y, tau)^2 / (1 + delay(y, tau)) - k * z"
     .p <- c(ka = 0.8, k = 0.3, tau = 1.3)
