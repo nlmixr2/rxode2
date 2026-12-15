@@ -1857,9 +1857,8 @@
     .hz$lines <- .rxAdjointGate(.hz$lines, .gate, .gst)
   }
   .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .hz$defs, .hz$lines), collapse = "\n")
-  # long straight-line code: -O1 compiles faster and runs as fast as the default -O3; without debug information
-  # (-g0 after R's own -g: its variable tracking is a third of the compile time of a large companion)
-  .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1 -g0"))
+  # long straight-line code: -O1 compiles faster and runs as fast as the default -O3 (debug info stays: never -g0)
+  .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
   .m <- rxode2(.txt)
   .p2 <- rxModelVars(.m)$params

@@ -1770,6 +1770,53 @@ rxTest({
     }
   })
 
+  test_that("delay() adjoint: a modeled alag() moves the delayed dose arrival on the s fills (#2369)", {
+    skip_on_cran()
+    # alag(y) = p and delay(y, p): the arrival at 1 + 2p moves by 2 per unit p
+    .ex <- rxode2::.rxAdjointExpand("d/dt(y) = 0\nalag(y) = p\nd/dt(z) = delay(y, p)", "p", stiff = TRUE)
+    .m <- rxode2::rxode2(.ex$text)
+    # a constant delay with a lag sharing k with the dynamics
+    .txt <- "d/dt(y) = -k * y\nalag(y) = lg * k\nd/dt(z) = -0.3 * z + delay(y, 1.2)"
+    .p <- c(k = 0.4, lg = 1.5)
+    .ev <- et(amt = 10, time = 0.5, cmt = "y") %>% et(c(1, 2, 3, 4))
+    .m2 <- rxode2::rxode2(.txt)
+    .fd <- vapply(
+      names(.p),
+      function(.par) {
+        .hh <- .p[[.par]] * 1e-5
+        .pu <- .p
+        .pd <- .p
+        .pu[.par] <- .pu[.par] + .hh
+        .pd[.par] <- .pd[.par] - .hh
+        (rxode2::rxSolve(.m2, .ev, params = .pu, method = "dop853", atol = 1e-12, rtol = 1e-12)$z -
+          rxode2::rxSolve(.m2, .ev, params = .pd, method = "dop853", atol = 1e-12, rtol = 1e-12)$z) /
+          (2 * .hh)
+      },
+      numeric(4)
+    )
+    .m2a <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, names(.p), stiff = TRUE)$text)
+    for (.meth in c("rk4s", "radauiia5s", "abs")) {
+      sc <- as.data.frame(rxode2::rxSolve(
+        .m,
+        et(amt = 10, time = 1, cmt = "y") %>% et(c(0, 3)),
+        params = c(p = 0.5),
+        method = .meth,
+        atol = 1e-10,
+        rtol = 1e-10
+      ))
+      expect_equal(sc[["rx__sens_z_BY_p__"]], c(0, -20), tolerance = 1e-6, label = .meth)
+      sc <- as.data.frame(rxode2::rxSolve(.m2a, .ev, params = .p, method = .meth, atol = 1e-11, rtol = 1e-11))
+      for (.par in names(.p)) {
+        expect_equal(
+          sc[[paste0("rx__sens_z_BY_", .par, "__")]],
+          .fd[, .par],
+          tolerance = 1e-4,
+          label = paste(.meth, .par)
+        )
+      }
+    }
+  })
+
   test_that("cvodesadj delay() adjoint couples states through the delayed Jacobian (#1599)", {
     skip_on_cran()
     exD <- rxode2::.rxAdjointExpand(

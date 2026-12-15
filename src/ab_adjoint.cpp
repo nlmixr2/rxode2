@@ -246,7 +246,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
                   [&](size_t n) { return rkOff[n] == SIZE_MAX ? 1 : 4; },
                   [&](size_t n, int i) { return rkOff[n] == SIZE_MAX ? 0.0 : rkC[i]; },
                   [&](size_t n, int i) { return (const double *)&drec.a[drec.aOff[n] + (size_t)i * nBase]; });
-    if (dde.hasDtau) {   // each bolus that opens a call, its F*amt read after the call's events
+    if (dde.hasDtau || dde.dlagOff >= 0) {   // each bolus that opens a call, its F*amt read after the call's events
       std::vector<double> _y(eff, 0.0);
       for (size_t c = 0; c < nCalls; ++c) {
         cx.apply(abAdjCalls[c].cx);
