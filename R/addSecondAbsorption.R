@@ -374,40 +374,33 @@ addSecondAbsorption <- function(
   rxUiCompress(as.rxUi(.ui))
 }
 
-# the zero-order input port of central: depot2 holds nothing, its doses
-# take dur(depot2) and go to central
-.addSecondAbsorptionPort <- function(ui, central, depot2, durVar) {
-  .modelLines <- ui$lstExpr
-  .w <- .whichDdt(.modelLines, central)
-  .tmp <- .extractModelLinesAtW(.modelLines, .w)
-  .ui <- rxUiDecompress(ui)
-  .absorptionDropDescription(.ui)
-  model(.ui) <- c(
-    .tmp$pre,
-    str2lang(paste0("d/dt(", depot2, ") <- 0")),
-    str2lang(paste0("dur(", depot2, ") <- ", durVar)),
-    str2lang(paste0("infusionInto(", depot2, ", ", central, ")")),
-    .tmp$w,
-    .tmp$post
-  )
-  rxUiCompress(.ui)
-}
-
-.addSecondAbsorptionDur <- function(ui, cmt, durVar) {
+# insert model lines around d/dt(cmt): `before` ahead of it, `after` behind it
+.addSecondAbsorptionLines <- function(ui, cmt, before = list(), after = list()) {
   .modelLines <- ui$lstExpr
   .w <- .whichDdt(.modelLines, cmt)
   .tmp <- .extractModelLinesAtW(.modelLines, .w)
   .ui <- rxUiDecompress(ui)
-  if (exists("description", envir = .ui$meta)) {
-    rm("description", envir = .ui$meta)
-  }
-  model(.ui) <- c(
-    .tmp$pre,
-    .tmp$w,
-    str2lang(paste0("dur(", cmt, ") <- ", durVar)),
-    .tmp$post
-  )
+  .absorptionDropDescription(.ui)
+  model(.ui) <- c(.tmp$pre, before, .tmp$w, after, .tmp$post)
   rxUiCompress(.ui)
+}
+
+# the zero-order input port of central: depot2 holds nothing, its doses
+# take dur(depot2) and go to central
+.addSecondAbsorptionPort <- function(ui, central, depot2, durVar) {
+  .addSecondAbsorptionLines(
+    ui,
+    central,
+    before = list(
+      str2lang(paste0("d/dt(", depot2, ") <- 0")),
+      str2lang(paste0("dur(", depot2, ") <- ", durVar)),
+      str2lang(paste0("infusionInto(", depot2, ", ", central, ")"))
+    )
+  )
+}
+
+.addSecondAbsorptionDur <- function(ui, cmt, durVar) {
+  .addSecondAbsorptionLines(ui, cmt, after = list(str2lang(paste0("dur(", cmt, ") <- ", durVar))))
 }
 
 # move f(cmt)'s fraction into the transit() input of a phantom path,
