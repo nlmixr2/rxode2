@@ -4124,8 +4124,6 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   NULL
 }
 
-#' @export
-#' @rdname rxToSE
 ## ifelse(c, a, 0) * other (and ifelse(c, 0, b), either side): `other` moves
 ## into the branch that is not 0, so a NaN/Inf factor that belongs to the
 ## untaken branch never meets the 0, since d(ifelse(c, y, n))/dx has to be
@@ -4193,6 +4191,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .g
 }
 
+#' @export
+#' @rdname rxToSE
 .rxFromSE <- function(x) {
   rxReq("symengine")
   if (is.name(x) || is.atomic(x)) {
