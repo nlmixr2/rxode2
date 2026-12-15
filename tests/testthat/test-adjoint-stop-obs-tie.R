@@ -38,8 +38,16 @@ rxTest({
       p = .pF,
       e = et(amt = 144, cmt = "depot", ss = 1, ii = 12, rate = 12) |> et(c(1, 3, 6, 11, 13, 18, 23))
     ),
-    ssLong = list(txt = .txtF, p = .pF, e = et(amt = 192, cmt = "depot", ss = 1, ii = 12, rate = 12) |> et(c(1, 3, 8, 11))),
-    ssShort = list(txt = .txtF, p = .pF, e = et(amt = 96, cmt = "depot", ss = 1, ii = 12, rate = 12) |> et(c(1, 3, 4, 11))),
+    ssLong = list(
+      txt = .txtF,
+      p = .pF,
+      e = et(amt = 192, cmt = "depot", ss = 1, ii = 12, rate = 12) |> et(c(1, 3, 8, 11))
+    ),
+    ssShort = list(
+      txt = .txtF,
+      p = .pF,
+      e = et(amt = 96, cmt = "depot", ss = 1, ii = 12, rate = 12) |> et(c(1, 3, 4, 11))
+    ),
     modeledRate = list(txt = .txtR, p = .pR, e = et(amt = 96, cmt = "depot", rate = -1) |> et(c(1, 3, 4, 11)))
   )
   for (.cn in names(.cases)) {
