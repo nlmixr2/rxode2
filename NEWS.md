@@ -1408,6 +1408,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward event sensitivities of a dose with a modeled `alag()` are no longer
+  wrong after a reset (`evid = 3`) that is the next record after the dose
+  lands: the jump of the compartments it does not dose, held until the next
+  step, was added after the reset to the following lagged dose's jump (#2417).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
