@@ -166,7 +166,7 @@ unordered pair of <code>vars2</code> once (<code>p</code> before <code>q</code> 
 <code>vars2</code> is kept).  The second-order
 sensitivity is symmetric (<code>S_pq == S_qp</code>), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
-delay models.
+delay models.  Default <code>getOption("rxode2.sensSymmetric", FALSE)</code>.
 With <code>vars3</code>, <code>vars2</code> and <code>vars3</code> the same parameters (a subset of <code>vars</code>):
 each unordered triple is built once, for <code>pa</code> before <code>pb</code> before <code>pc</code> among
 <code>vars2</code> (a <code>pa</code> outside <code>vars2</code> is kept with <code>pb</code> before <code>pc</code>); it reads
