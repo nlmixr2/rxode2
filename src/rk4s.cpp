@@ -10460,8 +10460,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             if (_wh0 == EVID0_OFF) {                        // compartment off -> lambda[c] := 0
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 12;
               doseRec.push_back(_d);
-              // The record moves with a modeled lag time (its transversality needs the right-hand side on both sides of the
-              // record, which these methods do not keep), and ends an infusion whose modeled rate, duration or
+              // A lagged dose that lands while the compartment is off switches it on at a time that moves with a modeled lag
+              // time (its transversality needs the right-hand side on both sides of the record, which these methods do not
+              // keep), and the record ends an infusion whose modeled rate, duration or
               // bioavailability windows these methods do not reconstruct (the infusion's own stop record is still applied
               // afterwards, as a negative rate, and moves with the parameters): an error, not wrong sensitivities.
               if (op->adjDlagOff >= 0 || ((op->adjDfOff >= 0 || op->adjDrateOff >= 0) && infSeen[_cmtD])) {

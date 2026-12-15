@@ -49,8 +49,9 @@ rxTest({
     # the 40 dose at 1.5 lands at 2.8, inside the off window [2.5, 5)
     expect_equal(s1$depot, s2$depot, tolerance = 1e-8)
     expect_equal(s1$central, s2$central, tolerance = 1e-8)
-    .off <- s1$time > 2.5 & s1$time < 5
-    expect_true(all(s1$depot[.off] == 0))
+    # off at 2.5 (not 3.8), back on with the lagged dose at 2.8
     expect_true(s1$depot[s1$time == 2.25][1] > 0)
+    expect_equal(s1$depot[s1$time == 2.75], 0)
+    expect_true(s1$depot[s1$time == 3][1] > 0)
   })
 })

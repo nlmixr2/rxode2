@@ -1108,7 +1108,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
-  // (the state before each record: kept for a lag time that reads a direction, and for a lagged compartment-off record)
+  // (the state before each record: kept for a lag time that reads a direction, and for a lagged dose that switches a compartment on)
   T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear();
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
@@ -1191,6 +1191,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // a compartment switched off: x_c := its initial value (the record's whole state map; its right-hand side is held
       // at 0 until a dose or an evid = 2 record switches it on, which changes no state: the on flags are per segment)
       if (_wh0 == EVID0_OFF) { evs.push_back({20, _cmt, 0.0, 0.0, 0.0}); evs.back().rec = i; continue; }
+      // an evid = 2 record's zero dose switches its compartment on at its data time (no lag): no jump
+      if (_wh0 == EVID0_ONDOSE) continue;
       if (_whI == 0 && _wh0 == EVID0_PHANTOM) {   // a phantom dose is not applied: no state map (its time moves with a lag time)
         if (op->adjDlagOff >= 0) { evs.push_back({21, _cmt, 1.0, 0.0, 0.0}); evs.back().rec = i; }
         continue;
@@ -3023,9 +3025,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         return true;
       };
       // the state before the (only) record at segment seg's start, and the right-hand side jump there weighted by dlag/dp:
-      // a record that switches a compartment off or on moves with its compartment's lag time, and the state after it by
-      // (phi_y f(y-) - f(y+)) dlag/dp, phi_y the record's map (off: row c of the identity cut): mu += nu' (..) dlag/dp
-      auto onOffLag = [&](const XPlan &P, const double *V, int seg, const lsAdjEv &E, bool full) {
+      // a lagged dose that switches its compartment on moves with the lag time, and the state after it by
+      // (phi_y f(y-) - f(y+)) dlag/dp, phi_y the record's map: mu += nu' (..) dlag/dp
+      auto onLag = [&](const XPlan &P, const double *V, int seg, const lsAdjEv &E) {
         const lsAdjSeg &Sg = LSg[seg];
         const double *yM = NULL; int cnt = 0;
         for (size_t i = 0; i < Tx.preT.size(); ++i) if (fabs(Tx.preT[i] - Sg.t0) < 1e-8) { yM = Tx.preY[i].data(); ++cnt; }
@@ -3034,7 +3036,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         lsRhs(seg - 1, Sg.t0, yM, fM.data());
         lsRhs(seg, Sg.t0, Sg.y0.data(), fP.data());
         aJ.clear();
-        for (int c = 0; c < nBx; ++c) if ((full || c != E.cmt) && fM[c] != fP[c]) aJ.push_back({c, fM[c] - fP[c]});
+        for (int c = 0; c < nBx; ++c) if (fM[c] != fP[c]) aJ.push_back({c, fM[c] - fP[c]});
         addQ(P, V, aJ, lagDualX(E, Sg.t0, Sg.y0.data()) + (size_t)E.cmt * np, 1.0, muK);   // (the lag as read at the record)
       };
       // A dose at a segment's start (a bolus, a phantom dose, an infusion's start) also sets the dose history (tlast, podo,
@@ -3113,7 +3115,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (op->adjDlagOff < 0) continue;
             bool onChg = false;   // a dose that switches its compartment on: the right-hand side before and after differ by more than the added amount
             if (seg > 0 && LSg[seg - 1].onS.size() == LSg[seg].onS.size()) for (size_t i = 0; i < LSg[seg].onS.size(); ++i) onChg = onChg || LSg[seg - 1].onS[i] != LSg[seg].onS[i];
-            if (onChg) onOffLag(P, V, seg, E, true);   // (its two right-hand sides have the history before and after)
+            if (onChg) onLag(P, V, seg, E);   // (its two right-hand sides have the history before and after)
             else bolusL(P, V, evs, e, tBack, yBack, sgi);
           } else if (E.type == 3) {             // a reset restores the initial conditions
             if (inner) { iniX(P, V); for (int c = 0; c < P.T; ++c) V[c] = 0.0; return false; }
@@ -3132,8 +3134,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (E.type == 21) {            // a phantom dose: no state map
             if (head && op->adjDlagOff >= 0) bolusL(P, V, evs, e, tBack, yBack, sgi);
           } else if (E.type == 20) {            // a compartment switched off: x_c := the solve's fixed initial value (a constant, not x_c(0)(p))
-            if (seg >= 0 && op->adjDlagOff >= 0) onOffLag(P, V, seg, E, false);
-            mapX(P, V, E.cmt, 0.0);
+            mapX(P, V, E.cmt, 0.0);             // (at its data time: a lag time does not move it)
             preState(E, yEv);
           }
         }
