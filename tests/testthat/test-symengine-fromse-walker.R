@@ -72,7 +72,7 @@ test_that(".rxSubsTupleExpand expands tuple Subs and scales linearly", {
   }
   .txt <- paste(vapply(seq_len(400), .one, character(1)), collapse = " + ")
   .t <- system.time(.r <- .ex(.txt))[["elapsed"]]
-  expect_false(grepl("rx_xi_1, rx_xi_2),(", .r, fixed = TRUE))
+  expect_false(grepl("(rx_xi_1, rx_xi_2)", .r, fixed = TRUE))
   expect_equal(lengths(regmatches(.r, gregexpr("Subs(", .r, fixed = TRUE))), 800L)
   expect_lt(.t, 20)
 })
