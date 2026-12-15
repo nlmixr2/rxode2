@@ -71,6 +71,31 @@ rxTest({
     expect_gt(max(abs(fd)), 1)
   })
 
+  test_that("infusionInto() moves the lag sensitivity of a bolus into a port", {
+    .mod <- "
+      cl <- exp(tcl); v <- exp(tv)
+      alag(zo2) <- exp(tl + eta_l)
+      infusionInto(zo2, central)
+      d/dt(zo2) <- 0
+      d/dt(central) <- -cl / v * central
+    "
+    pars <- c(tcl = 1, tv = 2, tl = log(1.5), eta_l = 0)
+    e <- et(amt = 40, cmt = "zo2") |>
+      et(seq(0.1, 14, 0.37))
+    .solve <- function(p) {
+      rxSolve(rxode2(.mod, calcSens = "eta_l", eventSens = "jump"), e, p)
+    }
+    sj <- .solve(pars)
+    h <- 1e-4
+    pp <- pars
+    pp["eta_l"] <- h
+    pm <- pars
+    pm["eta_l"] <- -h
+    fd <- (.solve(pp)$central - .solve(pm)$central) / (2 * h)
+    expect_equal(sj$rx__sens_central_BY_eta_l__, fd, tolerance = 1e-3)
+    expect_gt(max(abs(fd)), 1)
+  })
+
   test_that("rxS() carries infusionInto() with the d/dt() lines", {
     m <- rxode2({
       dur(zo2) <- 7
