@@ -208,8 +208,10 @@ rxTest({
     .t <- c(0.25, 0.5, 1, 2, 4, 8, 12)
     .ev <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 4, cmt = "cent") |> et(.t)
     .check(.base, "eta.F", .ev, .p, c("tvm", "tkm", "tF", "tlag", "eta.F"), .t)
-    # the one-step adjoint: the primary and the tangent state's doses land in one step
-    .check(.base, "eta.F", .ev, .p, c("tvm", "tkm", "tF", "tlag", "eta.F"), .t, fwdTan = FALSE, method = "dop853s")
+    # the one-step adjoints: the primary and the tangent state's doses land in one step
+    for (.m in c("dop853s", "ros4s", "rk4s", "radauiia5s", "dop853s+ros4s")) {
+      .check(.base, "eta.F", .ev, .p, c("tvm", "tkm", "tF", "tlag", "eta.F"), .t, fwdTan = FALSE, method = .m)
+    }
   })
 
   .inf <- "
