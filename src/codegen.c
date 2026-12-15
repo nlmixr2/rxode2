@@ -1101,10 +1101,18 @@ static int linCmtCallLine(int i, int show_ode) {
   return _cslKeep == NULL || _cslKeep[i];
 }
 
-// whether the call on line T may be skipped on a row: inside if/else or a ?: (ifelse())
+// whether `op` occurs in `line` before `end`
+static int linCmtOpBefore(const char *line, const char *op, const char *end) {
+  const char *c = strstr(line, op);
+  return c != NULL && c < end;
+}
+
+// whether the call on line T may be skipped on a row: inside if/else, after a
+// ?: (ifelse()) or a short-circuit && / ||
 static int linCmtCondCall(int T) {
-  const char *c = strchr(sbPm.line[T], '?');
-  return !linCmtTopLevel(T) || (c != NULL && c < linCmtSolveCall(sbPm.line[T]));
+  const char *a = linCmtSolveCall(sbPm.line[T]);
+  return !linCmtTopLevel(T) || linCmtOpBefore(sbPm.line[T], "?", a) ||
+    linCmtOpBefore(sbPm.line[T], "&&", a) || linCmtOpBefore(sbPm.line[T], "||", a);
 }
 
 static int linCmtFirstCallLine(int show_ode) {
@@ -1114,8 +1122,26 @@ static int linCmtFirstCallLine(int show_ode) {
   return -1;
 }
 
-static void linCmtRefuseArg(const char *bad) {
-  if (bad[0]) Rf_errorcall(R_NilValue,
+// the first linCmt() argument assigned in the conditional that calls it; raised
+// by linCmtRefuseRaise() once _rxode2_codegen() has closed its file and state
+static char _lcRefuse[256] = "";
+
+// records an argument assigned in the statement of any call at or below line T
+static void linCmtRefuseArgs(int T, int show_ode) {
+  char bad[256];
+  for (int i = T; i < sbPm.n && !_lcRefuse[0]; i++) {
+    if (!linCmtCallLine(i, show_ode)) continue;
+    linCmtArgsDefinedAt(i, sbPm.line[i], bad);
+    if (bad[0]) snprintf(_lcRefuse, sizeof(_lcRefuse), "%s", bad);
+  }
+}
+
+static void linCmtRefuseRaise(void) {
+  if (!_lcRefuse[0]) return;
+  char bad[256];
+  snprintf(bad, sizeof(bad), "%s", _lcRefuse);
+  _lcRefuse[0] = 0;
+  Rf_errorcall(R_NilValue,
     _("linCmt() is called inside a conditional where its argument '%s' is assigned, so there is no "
       "point where it is defined on every row for the row solve; assign '%s' above the conditional"), bad, bad);
 }
@@ -1132,7 +1158,9 @@ static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
   if (fr < 0) return -1;
   char bad[256];
   int at0 = linCmtArgsDefinedAt(T, sbPm.line[T], bad);
-  linCmtRefuseArg(bad);
+  // an unconditional first call already solves every row
+  if (linCmtCondCall(T)) linCmtRefuseArgs(T, show_ode);
+  if (_lcRefuse[0]) return -1;
   while (at0 < T && !linCmtTopLevel(at0)) at0++;
   if (at0 > linCmtTopStart(fr)) {
     // keep the amounts at the start of the interval there, as before (calc_jac
@@ -1141,7 +1169,9 @@ static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
       _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
         "(its arguments are assigned below it), so it is the "
         "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
-    return -1;
+    // a call that may be skipped still needs the row solve on every row
+    if (!linCmtCondCall(T) || at0 > linCmtTopStart(T)) return -1;
+    fr = T;
   }
   *at = at0;
   *firstRead = fr;
@@ -2019,6 +2049,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode) {
   _rxgDev = 0; // host code, even after an error left the device mode set
   rxgPreReset();
+  _lcRefuse[0] = 0;
   // Event ("jump") sensitivities: the dLag/dF/dRate/dDur body lines are passed as
   // arguments (not a module global) so the setter and the codegen always run in
   // the same package instance -- the global channel was unreliable under
@@ -2276,5 +2307,6 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   reset();
   _es_freeCode(); // event-sensitivity code is single-use per model
   cslReset();
+  linCmtRefuseRaise();
   return R_NilValue;
 }

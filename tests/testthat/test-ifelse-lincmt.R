@@ -121,3 +121,42 @@ test_that("linCmt() in a branch that assigns its own argument is refused", {
   # assigned above the conditional: fine
   expect_s3_class(rxode2(paste0(.pre, "cl <- exp(tcl); y <- 0; if (CMT==4) { y <- 5*linCmt() }")), "rxode2")
 })
+
+test_that("linCmt() behind a short-circuit && runs the row solve on every row", {
+  skip_on_cran()
+  .d <- .lcData()
+  .p <- c(tka = 0.4, tcl = 1, tv = 3.4)
+  .pre <- "ka=exp(tka);cl=exp(tcl);v=exp(tv);\n"
+  .run <- function(.m) rxSolve(rxode2(paste0(.pre, .m)), .d, .p, returnType = "data.frame")$y
+  .ref <- .run("lc <- linCmt(); y <- 0; if (CMT==4 && lc > 0) { y <- 5*lc }")
+  .on4 <- .d$cmt[-1] == 4
+  expect_true(all(.ref[.on4] > 0))
+  .lc <- "linCmtA(rx__PTR__,t,2,1,1,-1,1,cl,v,0,0,0,0,ka)"
+  expect_equal(.run(paste0("y=0;\nif(CMT==4 && ", .lc, " > 0){y=5*", .lc, "}"))[.on4], .ref[.on4])
+})
+
+test_that("linCmt() in a later branch that assigns its own argument is refused", {
+  skip_on_cran()
+  .pre <- "ka=exp(tka);v=exp(tv);cl=exp(tcl);\n"
+  .lc <- "linCmtA(rx__PTR__,t,2,1,1,-1,1,cl,v,0,0,0,0,ka)"
+  expect_error(
+    rxode2(paste0(.pre, "y=0;\nif(CMT==3){y=7*", .lc, "}else if(CMT==4){cl=2*cl;\ny=5*", .lc, "}")),
+    "'cl'"
+  )
+  # the refusal leaves the parser ready for the next model
+  expect_s3_class(rxode2(paste0(.pre, "y <- 0; if (CMT==4) { y <- 5*linCmt() }")), "rxode2")
+})
+
+test_that("linCmt() in a branch below an ODE that reads its amount above an argument", {
+  skip_on_cran()
+  .d <- .lcData()
+  .p <- c(tka = 0.4, tcl = 1, tv = 3.4)
+  .pre <- "ka=exp(tka);v=exp(tv);\nd/dt(eff) <- -0.3*eff + 0.1*central;\ncl=exp(tcl);\n"
+  .run <- function(.m) {
+    suppressWarnings(rxSolve(rxode2(paste0(.pre, .m)), .d, .p, returnType = "data.frame"))
+  }
+  .a <- .run("lc <- linCmt(); y <- 0; if (CMT==4) { y <- 5*lc }")
+  .b <- .run("y <- 0; if (CMT==4) { y <- 5*linCmt() }")
+  expect_equal(.b$y, .a$y)
+  expect_equal(.b$eff, .a$eff)
+})
