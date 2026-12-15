@@ -4457,6 +4457,18 @@ rxSolve.default <- function(
           call. = FALSE
         )
       }
+      # The ss solve of a delay() model records the steady-state history that
+      # delay() reads after the dose; no adjoint driver carries its sensitivity
+      # (#2386).
+      if (isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)) {
+        stop(
+          "adjoint sensitivities do not yet support a steady-state (ss) dose ",
+          "into a delay() model; for forward sensitivities build the model with ",
+          "rxode2(model, calcSens = <parameters>) and solve it with a ",
+          "non-adjoint method",
+          call. = FALSE
+        )
+      }
       # Which ss cases carry the steady-state initial-condition sensitivity
       # (dY_ss/dp) depends on the adjoint driver.  The rk4s framework (explicit
       # AND the composite/AutoSwitch fill) covers, for both ss==1 and ss==2:

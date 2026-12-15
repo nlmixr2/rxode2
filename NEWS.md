@@ -1379,6 +1379,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`
+  and their composites) returned wrong sensitivities for a steady-state
+  (`ss`) dose into a `delay()` model; every adjoint method now refuses that
+  case with an error, as `abs` already did (#2386).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

@@ -125,4 +125,18 @@ rxTest({
       "two delay"
     )
   })
+
+  test_that("a steady-state dose into a delay() model is refused on every adjoint method (#2386)", {
+    .p <- c(k = 0.5, kb = 0.3, tau = 1.2)
+    for (.ss in 1:2) {
+      .ev <- et(amt = 10, cmt = "a", ss = .ss, ii = 4) |> et(.ot)
+      for (.m in .meths) {
+        expect_error(
+          .adj("d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b", .ev, .p, .m),
+          "steady-state \\(ss\\) dose into a delay\\(\\) model",
+          label = paste0(.m, ", ss = ", .ss)
+        )
+      }
+    }
+  })
 })
