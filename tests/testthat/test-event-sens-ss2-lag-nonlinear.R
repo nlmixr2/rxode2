@@ -104,4 +104,40 @@ rxTest({
     .check2(TRUE, .inf, "central")
     .check2(FALSE, .bolus(120))
   })
+
+  # third order: central differences of the second-order sensitivities (#2444)
+  .check3 <- function(nl, rec, lagCmt = "depot") {
+    .cs <- c("eka", "ecl")
+    .m3 <- rxode2(.txt(nl, lagCmt), calcSens = .cs, calcSens2 = .cs, calcSens3 = .cs)
+    .m2 <- rxode2(.txt(nl, lagCmt), calcSens = .cs, calcSens2 = .cs)
+    .d <- .ev(rec)
+    .tl3 <- c(.tl, list(atolSens = 1e-12, rtolSens = 1e-12, ssAtolSens = 1e-12, ssRtolSens = 1e-12))
+    .s3 <- as.data.frame(do.call(rxSolve, c(list(.m3, .p, .d), .tl3)))
+    .s2 <- function(q) as.data.frame(do.call(rxSolve, c(list(.m2, q, .d), .tl3)))
+    .nm3 <- grep("^rx__sens_.*_BY_.*_BY_.*_BY_", names(.s3), value = TRUE)
+    .fd <- vapply(
+      .nm3,
+      function(.n) {
+        .v <- strsplit(sub("__$", "", sub("^rx__sens_", "", .n)), "_BY_")[[1]]
+        .n2 <- paste0("rx__sens_", .v[1], "_BY_", .v[3], "_BY_", .v[4], "__")
+        if (!.n2 %in% names(.s3)) {
+          .n2 <- paste0("rx__sens_", .v[1], "_BY_", .v[4], "_BY_", .v[3], "__")
+        }
+        .a <- .p
+        .b <- .p
+        .a[.v[2]] <- .a[.v[2]] + 1e-4
+        .b[.v[2]] <- .b[.v[2]] - 1e-4
+        (.s2(.a)[[.n2]] - .s2(.b)[[.n2]]) / 2e-4
+      },
+      numeric(nrow(.s3))
+    )
+    expect_lt(max(abs(as.matrix(.s3[, .nm3]) - .fd)) / max(abs(.fd)), 1e-5)
+  }
+
+  test_that("third-order forward event sensitivities after a lagged classic ss = 2 record (#2444)", {
+    .check3(TRUE, .bolus(120))
+    .check3(TRUE, .inf, "central")
+    .check3(TRUE, data.frame(time = c(0, 10, 6), amt = c(10, -10, 50), ii = c(0, 0, 12), evid = c(10201, 10201, 120)))
+    .check3(FALSE, .bolus(120))
+  })
 })

@@ -5846,6 +5846,58 @@ static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
   free(G);
 }
 
+// The record's lag derivatives of every third-order slot (8 per slot, mask 0 zero); 1 when any is nonzero
+static inline int esSS2LagTau3(esSS2Lag &s, const _esEv3Tr &tr, std::vector<double> &tauS) {
+  int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3, mv = 0;
+  std::vector<double> L2;
+  rxMemAssign(fixed, L2, (size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, tauS, 8 * (size_t)n3, 0.0);
+  if (d2LagEs != NULL) rxEsLag(d2LagEs, s.id, s.t, s.y[2], L2.data());
+  for (int j = 0; j < n3; ++j) {
+    double *tau = tauS.data() + 8 * j;
+    _esEv3Q(&tr, _esEv3Sl(&tr, j), j, s.cmt, s.dLag.data(), L2.data(), tr.bufL, 1, tau);
+    tau[0] = 0.0;
+    for (int m = 1; m < 8; ++m) mv = mv || tau[m] != 0.0;
+  }
+  return mv;
+}
+
+// The third-order rows: the totals u_A = x_A + T_A (_esEv3T) at the moving record time of the state before the record
+// (with its rates) and of the added regimen, less those of the state after it (orders 1 and 2 already corrected)
+static inline void esSS2LagFix3(esSS2Lag &s) {
+  _esEv3Tr tr;
+  if (!_esEv3Load(&tr, s.id, s.t, s.y[2], s.neq)) return;
+  int ns = tr.ns, np = tr.np, n3 = tr.n3, neq = s.neq;
+  std::vector<double> tauS, ir0, sb;
+  if ((tr.flag & 2) && tr.bufL != NULL && esSS2LagTau3(s, tr, tauS)) {
+    size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)np * ns;
+    rxMemAssign(fixed, sb, 3 * n1 + 5 * (size_t)neq, 0.0);
+    rxMemAssign(fixed, ir0, s.rate0, s.rate0 + neq);
+    for (int k = 0; k < neq; ++k) ir0[k] -= s.ind->InfusionRate[k];
+    _esEv3Side sd[3];
+    for (int j = 0; j < 3; ++j) {
+      sd[j].E0 = sb.data() + j * n1;
+      sd[j].X2 = sd[j].E0 + neq;
+      sd[j].X3 = sd[j].X2 + ns;
+      sd[j].Xa = sd[j].X3 + ns;
+    }
+    double *w = sb.data() + 3 * n1, *e = w + neq;
+    int ok = 1;
+    for (int j = 0; j < 3 && ok; ++j) {
+      ok = _esEv3SideEval(&tr, sd + j, s.id, s.t, s.y[j], s.ind->InfusionRate, j ? NULL : ir0.data(), neq, 1, w, e,
+                          s.ind);
+    }
+    for (int j = 0; j < n3 && ok; ++j) {
+      const double *sl = _esEv3Sl(&tr, j), *tau = tauS.data() + 8 * j;
+      for (int k = 0; k < ns; ++k) {
+        s.y[2][_esEv3C(&tr, sl, 7, k)] += _esEv3T(&tr, sd, sl, 7, k, tau) + _esEv3T(&tr, sd + 1, sl, 7, k, tau) -
+                                          _esEv3T(&tr, sd + 2, sl, 7, k, tau);
+      }
+    }
+  }
+  _esEv3Free(&tr);
+}
+
 // yPre: the state before the record, ySs: the added regimen's steady state, yp: their sum (updated); rate0: the
 // infusion rates at the record, with its own infusion
 static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t, double *yPre,
@@ -5864,6 +5916,7 @@ static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int
   for (int p = 0; p < np; ++p) {
     for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += s.dLag[cmt * np + p] * D[k];
   }
+  esSS2LagFix3(s);  // reads the corrected first- and second-order rows
 }
 
 // The ss = 2 superposition yp += add, with esSS2LagFix() when the record moves with its lag as a whole (fix); rate0:
