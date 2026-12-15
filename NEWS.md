@@ -15,6 +15,11 @@
   share of the dose infuses over `tk0` into `depot2`, which empties through the
   `transitB1..n` chain into `central` at the rate `ktrB`.  This combination
   used to be refused (#2374).
+- `.rxAdjointDoseTangents()` also writes the second-order dose jump of the
+  contracted states `sigma = sum_kl W_kl d2x/deta_k deta_l` of the seeded
+  adjoint sweep for a bolus with an eta in a modeled `f()` or `alag()`
+  (`contracted =`, `weight =`), so the Laplace adjoint gradient of nlmixr2est
+  can cover these models (#2219).
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
