@@ -607,6 +607,7 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- Sensitivity rows that the model structure makes zero are no longer built: a structural pattern from the expression graph (`.rxSensPattern()`) is applied before the tangent states are derived.
 
 ## Bug fixes
 
