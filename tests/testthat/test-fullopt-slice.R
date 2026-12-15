@@ -186,7 +186,7 @@ rxTest({
       rxSolve(.r[[.l]]$m, .ev, params = c(tk = 0.1), returnType = "data.frame.TBS")
     })
     expect_identical(.tbs[[2]], .tbs[[1]])
-    expect_true(all(.tbs[[2]]$rxYj == 3 & .tbs[[2]]$rxLambda == 0.5))
+    expect_true(all(.tbs[[2]]$rxYj == 3 & .tbs[[2]]$rxLambda == 0.5 & .tbs[[2]]$rxHi == 2 & .tbs[[2]]$rxLow == -1))
   })
 
   test_that("a recompile generates at the level its md5 was made at", {
