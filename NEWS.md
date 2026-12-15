@@ -1190,6 +1190,10 @@
   after a steady-state bolus (`ss = 1` or `ss = 2`).  The jump that a dose makes
   in it one delay later was missing from the steady-state cycles and was
   dropped at the dose, giving errors of 25% or more (#2403).
+- `delay()` models solved with `method = "ros4"`, `"dop5"` or `"bs"` no longer
+  overwrite the outputs before a dose that the solve pushes (a steady-state dose
+  whose lag is longer than `ii`, or the jump above) with values extrapolated
+  back from after it.
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
