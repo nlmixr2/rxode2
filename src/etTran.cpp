@@ -1824,8 +1824,6 @@ static inline std::string etTransModeledCheckList(const std::map<int, int>& m,
   return ret;
 }
 
-// R's warning() rather than Rf_warningcall(): with options(warn=2) the error
-// then unwinds as a C++ exception, so etTrans()'s allocations are freed
 // infusionInto(cmt, target): cmt holds nothing, so a replace (evid 5) or multiply
 // (evid 6) record on it would not act on the target; refuse it
 static inline void etTransInfusionIntoCheck(List &mv, std::vector<int> &evid, std::vector<int> &cmtF) {
@@ -1843,6 +1841,8 @@ static inline void etTransInfusionIntoCheck(List &mv, std::vector<int> &evid, st
   }
 }
 
+// R's warning() rather than Rf_warningcall(): with options(warn=2) the error
+// then unwinds as a C++ exception, so etTrans()'s allocations are freed
 static inline void etTransModeledCheckWarn1(const std::string& w) {
   Function warningR = Environment::base_namespace()["warning"];
   warningR(w, Named("call.") = false);
