@@ -5784,8 +5784,34 @@ static inline int esSS2LagD(esSS2Lag &s, bool full, std::vector<double> *f, std:
   return 1;
 }
 
-// The moving-time part of the second-order rows, both parameters moving the record:
-// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)), zero when J is constant
+// Adds sg * f_t(y_j), the explicit time partial (t and the covariates' slopes), to T: from the dLagJac table, or by a
+// central difference without a complete one (matExp())
+static inline int esSS2LagFt(esSS2Lag &s, int j, double sg, std::vector<double> &T) {
+  int ns = _rxEsNState, np2 = _rxEsNParam2;
+  double *G = _esRhsQ(s.id, s.t, s.y[j], ns, np2);
+  if (G == NULL) return 0;
+  std::vector<double> ft, w;
+  rxMemAssign(fixed, ft, (size_t)ns, 0.0);
+  int ok = 1;
+  if (!_esRhsQOk(G, ns, np2)) {
+    rxMemAssign(fixed, w, 2 * (size_t)ns, 0.0);
+    ok = _esFtFd(s.id, s.t, s.y[j], ns, s.neq, w.data(), ft.data(), s.ind);
+  } else {
+    size_t to = (size_t)ns * ns * np2 + np2 + 1;
+    if (G[to] == 1.0) {
+      rxMemAssign(fixed, w, (size_t)ns, 0.0);
+      for (int k = 0; k < ns; ++k) ft[k] = G[to + 1 + k];
+      _esFtCov(s.id, s.t, ns, G, G, ft.data(), w.data(), s.ind);
+    }
+  }
+  free(G);
+  for (int k = 0; ok && k < ns; ++k) T[k] += sg * ft[k];
+  return ok;
+}
+
+// The moving-time part of the second-order rows, both parameters moving the record: dD/dtau along the moving states
+// less J(x+) D, T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)) + f_t(x-) + f_t(x_ss)
+// - f_t(x+), zero for a linear, autonomous right-hand side (#2445)
 static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<double> &T) {
   int ns = _rxEsNState;
   std::vector<double> w, ab;
@@ -5799,7 +5825,7 @@ static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<dou
     if (!_esJv(s.id, s.t, s.y[j < 3 ? j : 2], ns, s.neq, vs[j], w.data(), NULL, s.ind)) return 0;
     for (int k = 0; k < ns; ++k) T[k] += sg[j] * w[k];
   }
-  return 1;
+  return esSS2LagFt(s, 0, 1.0, T) && esSS2LagFt(s, 1, 1.0, T) && esSS2LagFt(s, 2, -1.0, T);
 }
 
 // The lag tables of the second-order rows: d2lag (ns x np x np2) and dlag of the calcSens2 parameters (ns x np2);
