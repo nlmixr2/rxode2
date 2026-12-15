@@ -487,9 +487,11 @@ static inline int cslRootLine(int show_ode, int i) {
     (show_ode == ode_jac && _csl.out[i] == 2);
 }
 
-// An individual-field write stays in every function but dydt and the Jacobian
+// An individual-field write stays in every function but dydt and the
+// Jacobian; with no lhs, calc_lhs is empty and never called, so it stays there too
 static inline int cslIndPinned(int show_ode, int i) {
-  return _csl.indField[i] && show_ode != ode_dydt && show_ode != ode_jac;
+  return _csl.indField[i] &&
+    ((show_ode != ode_dydt && show_ode != ode_jac) || tb.li == 0);
 }
 
 typedef struct cslWork {
