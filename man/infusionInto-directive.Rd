@@ -16,6 +16,10 @@ absorption path with its own duration next to the one already on
 \code{central} (see \code{\link[=addSecondAbsorption]{addSecondAbsorption()}}).  Write \code{d/dt(cmt) <- 0} for
 the input port.
 
+Replace (\code{evid = 5}) and multiply (\code{evid = 6}) records act on a
+state, so they address \code{target}, never the input port (\code{etTrans()}
+refuses them on the port).
+
 Event ("jump") sensitivities of the dose move to \code{target} too.  A
 compartment is the source of at most one directive and is never also a
 target.  The directive is not available in \code{matExp()} models, on the

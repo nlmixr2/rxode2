@@ -11,6 +11,10 @@
 #' `central` (see [addSecondAbsorption()]).  Write `d/dt(cmt) <- 0` for
 #' the input port.
 #'
+#' Replace (`evid = 5`) and multiply (`evid = 6`) records act on a
+#' state, so they address `target`, never the input port (`etTrans()`
+#' refuses them on the port).
+#'
 #' Event ("jump") sensitivities of the dose move to `target` too.  A
 #' compartment is the source of at most one directive and is never also a
 #' target.  The directive is not available in `matExp()` models, on the
