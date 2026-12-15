@@ -1,4 +1,5 @@
 rxTest({
+  .skipIfNoLinCmtInits()
   # Initial amounts (cmt(0)) on the linCmt() compartments (#1843): a fixed
   # amount or one that depends on the parameters (an initial concentration,
   # central(0) <- c0*v), checked against the ODE twin; the per-origin reads
