@@ -10768,7 +10768,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       }
       if (_lagRateCmt >= 0) {
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
-        if (_dR != 0.0 && op->adjDlagOff >= 0 && _lagRateWh0 == EVID0_REGULAR) {
+        // (a classic ss = 2 infusion's start and stop, flag 20, land at their lagged time as a plain one's do)
+        if (_dR != 0.0 && op->adjDlagOff >= 0 && (_lagRateWh0 == EVID0_REGULAR || _lagRateWh0 == EVID0_SS2)) {
           rk4s_dose _d; _d.step = _lagRateStep; _d.cmt = _lagRateCmt; _d.amt = _dR; _d.type = 9;
           doseRec.push_back(_d);
         }

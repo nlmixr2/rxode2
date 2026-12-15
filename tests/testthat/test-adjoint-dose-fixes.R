@@ -234,6 +234,13 @@ rxTest({
       .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(120, 320, time = 6)), .t), active = "tlag", method = .m)
       .check(.SL(30.5), .cl(.rec(110, 320), c(.obs, 31, 40)), active = "tlag", method = .m)
       .check(.Si, .cl(rbind(.rec(10210, 40), .rec(10210, -40, time = 8, ii = 0)), .oD), active = "tlag", method = .m)
+      .i2 <- rbind(
+        .rec(10201, 40, ii = 0),
+        .rec(10201, -40, time = 2, ii = 0),
+        .rec(10220, 40, time = 5),
+        .rec(10220, -40, time = 13, ii = 0)
+      )
+      .check(.Si, .cl(.i2, .oD), active = "tlag", method = .m)
     }
     expect_true(.rxAdjointDoseFixes()[["lagSsClassic"]])
   })
