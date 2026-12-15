@@ -3716,7 +3716,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #'
 #' which the existing single-variable `Subs` branch already handles.
 #'
-#' Paren-aware, and a no-op when there is no tuple.
+#' Paren-aware, a no-op when there is no tuple, and one pass over the text: a model with many
+#' if/else branches gives a 300 KB expression with hundreds of tuple Subs, which the earlier
+#' restart-from-the-top loop needed hours to expand.
 #' @param txt one symengine expression string
 #' @return the same string with every tuple `Subs` expanded
 #' @noRd
@@ -3724,83 +3726,78 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (length(txt) != 1L || is.na(txt) || !grepl("Subs(", txt, fixed = TRUE)) {
     return(txt)
   }
-  ## top-level comma split of the text INSIDE one balanced paren group
-  .split <- function(.s) {
-    .d <- 0L
-    .out <- character(0)
-    .cur <- ""
-    for (.ch in strsplit(.s, "", fixed = TRUE)[[1]]) {
-      if (.ch == "(") {
-        .d <- .d + 1L
-      } else if (.ch == ")") {
-        .d <- .d - 1L
-      }
-      if (.ch == "," && .d == 0L) {
-        .out <- c(.out, .cur)
-        .cur <- ""
-      } else {
-        .cur <- paste0(.cur, .ch)
-      }
+  .chs <- strsplit(txt, "", fixed = TRUE)[[1]]
+  .n <- length(.chs)
+  ## matching ")" of every "(" in one pass (0 = unmatched)
+  .mt <- integer(.n)
+  .stk <- integer(.n)
+  .sp <- 0L
+  for (.i in which(.chs == "(" | .chs == ")")) {
+    if (.chs[.i] == "(") {
+      .sp <- .sp + 1L
+      .stk[.sp] <- .i
+    } else if (.sp > 0L) {
+      .mt[.stk[.sp]] <- .i
+      .sp <- .sp - 1L
     }
-    c(.out, .cur)
   }
-  ## index of the ")" matching the "(" at position .open
-  .close <- function(.s, .open) {
-    .chs <- strsplit(.s, "", fixed = TRUE)[[1]]
-    .d <- 0L
-    for (.i in seq(.open, length(.chs))) {
+  .sub <- function(.a, .b) if (.b < .a) "" else paste(.chs[.a:.b], collapse = "")
+  ## top-level comma split of [.a, .b]: a list of c(start, end) ranges
+  .split <- function(.a, .b) {
+    .out <- list()
+    .st <- .a
+    .i <- .a
+    while (.i <= .b) {
       if (.chs[.i] == "(") {
-        .d <- .d + 1L
-      } else if (.chs[.i] == ")") {
-        .d <- .d - 1L
-        if (.d == 0L) return(.i)
+        .i <- if (.mt[.i] > 0L && .mt[.i] <= .b) .mt[.i] else .b
+      } else if (.chs[.i] == ",") {
+        .out[[length(.out) + 1L]] <- c(.st, .i - 1L)
+        .st <- .i + 1L
       }
+      .i <- .i + 1L
     }
-    NA_integer_
+    c(.out, list(c(.st, .b)))
   }
-  .strip <- function(.s) {
-    .s <- trimws(.s)
-    if (nchar(.s) > 1L && substr(.s, 1, 1) == "(" && identical(.close(.s, 1L), nchar(.s))) {
-      return(trimws(substr(.s, 2, nchar(.s) - 1L)))
+  ## the pieces of a tuple "(a, b)" (or of a bare "a, b"), each expanded and trimmed
+  .pieces <- function(.r) {
+    .t <- .sub(.r[1], .r[2])
+    .s <- .r[1] + nchar(.t) - nchar(sub("^\\s+", "", .t))
+    .a <- .r[1]
+    .b <- .r[2]
+    if (.s <= .b && .chs[.s] == "(" && .mt[.s] > 0L && trimws(.sub(.mt[.s] + 1L, .b)) == "") {
+      .a <- .s + 1L
+      .b <- .mt[.s] - 1L
     }
-    .s
+    vapply(.split(.a, .b), function(.p) trimws(.rw(.p[1], .p[2])), character(1))
   }
-  repeat {
-    .at <- NA_integer_
-    ## innermost-first: the LAST occurrence whose own args carry no further Subs tuple
-    .locs <- gregexpr("Subs(", txt, fixed = TRUE)[[1]]
-    if (length(.locs) == 1L && .locs[1] == -1L) {
-      break
+  ## text of [.a, .b] with every tuple Subs expanded
+  .rw <- function(.a, .b) {
+    .out <- character(0)
+    .from <- .a
+    .i <- .a
+    while (.i <= .b - 4L) {
+      if (.chs[.i] == "S" && .chs[.i + 4L] == "(" && .sub(.i, .i + 4L) == "Subs(") {
+        .c <- .mt[.i + 4L]
+        .args <- if (.c > 0L && .c <= .b) .split(.i + 5L, .c - 1L) else list()
+        if (length(.args) == 3L) {
+          .vs <- .pieces(.args[[2]])
+          .rs <- .pieces(.args[[3]])
+          if (length(.vs) >= 2L && length(.vs) == length(.rs)) {
+            .inner <- trimws(.rw(.args[[1]][1], .args[[1]][2]))
+            for (.k in seq_along(.vs)) {
+              .inner <- paste0("Subs(", .inner, ",(", .vs[.k], "),(", .rs[.k], "))")
+            }
+            .out <- c(.out, .sub(.from, .i - 1L), .inner)
+            .from <- .c + 1L
+            .i <- .c
+          }
+        }
+      }
+      .i <- .i + 1L
     }
-    .done <- TRUE
-    for (.p in rev(.locs)) {
-      .o <- .p + 4L # the "(" of Subs(
-      .c <- .close(txt, .o)
-      if (is.na(.c)) {
-        next
-      }
-      .args <- .split(substr(txt, .o + 1L, .c - 1L))
-      if (length(.args) != 3L) {
-        next
-      }
-      .v <- .strip(.args[2])
-      .r <- .strip(.args[3])
-      .vs <- .split(.v)
-      .rs <- .split(.r)
-      if (length(.vs) < 2L || length(.vs) != length(.rs)) {
-        next
-      }
-      .inner <- trimws(.args[1])
-      for (.k in seq_along(.vs)) {
-        .inner <- paste0("Subs(", .inner, ",(", trimws(.vs[.k]), "),(", trimws(.rs[.k]), "))")
-      }
-      txt <- paste0(substr(txt, 1L, .p - 1L), .inner, substr(txt, .c + 1L, nchar(txt)))
-      .done <- FALSE
-      break
-    }
-    if (.done) break
+    paste(c(.out, .sub(.from, .b)), collapse = "")
   }
-  txt
+  .rw(1L, .n)
 }
 
 .rxFromSEvec <- function(x) {
