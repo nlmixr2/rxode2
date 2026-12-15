@@ -356,7 +356,7 @@
         if (.rxSEisZero(.ekl)) {
           next
         }
-        .w <- symengine::S(weight(dirs[.a], dirs[.b]))
+        .w <- symengine::Symbol(.rxSEres(weight(dirs[.a], dirs[.b])))
         .e <- .e + (if (.a == .b) 1L else 2L) * .w * .ekl
       }
     }

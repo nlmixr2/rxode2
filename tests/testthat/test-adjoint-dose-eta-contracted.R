@@ -247,6 +247,15 @@ rxTest({
     .cv <- paste0(.cv, "\nalag(depot) <- exp(tlag + eta.lag)\nf(depot) <- expit(tF + eta.F)")
     expect_match(.why(.cv, covs = "WT"), "covariate")
     expect_null(.why(.cv, "eta.F", covs = "WT"))
+    # a weight named like a symengine constant stays a parameter
+    .ew <- .rxAdjointDoseTangents(
+      paste0(.oral, "\nf(depot) <- expit(tF + eta.F)"),
+      "eta.F",
+      .tan,
+      contracted = .sg,
+      weight = function(k, l) "e"
+    )$lines
+    expect_match(grep("^f\\(rx_sg_", .ew, value = TRUE), "\\*e$|\\be\\*")
     # a contracted state the caller does not have
     expect_match(
       .rxAdjointDoseTangents(
