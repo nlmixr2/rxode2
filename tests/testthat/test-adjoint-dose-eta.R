@@ -356,6 +356,17 @@ rxTest({
       character(0)
     )
     expect_null(.rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$why)
+    # an eta in the lag of an infusion with a modeled F that has no eta: the F scales the rate (a data duration)
+    # or the window (a data rate), which the copies' boluses of the record's rate miss
+    expect_match(
+      .rxAdjointDoseTangents(
+        paste0(sub("exp(tF + eta.F)", "exp(tF)", .inf, fixed = TRUE), "\nalag(cent) <- exp(tlag + eta.lag)"),
+        "eta.lag",
+        .tan,
+        "infusion"
+      )$why,
+      "lag of an infusion"
+    )
     # a lag with an infusion together with a modeled F is still declined
     expect_match(
       .rxAdjointDoseTangents(

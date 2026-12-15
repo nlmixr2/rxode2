@@ -108,8 +108,10 @@
       # tangent state gets the start and the stop record as boluses (of the rate,
       # minus the rate) with f(T) = -L_k and the same lag (etTran turns the copies of
       # a rx_as_* state that declares alag() and f() into boluses)
+      # (a modeled F, even without an eta, scales the rate of a data duration and the window of a data rate:
+      # the copies' boluses of the record's rate would miss both)
       if (
-        length(.x$dF) ||
+        inherits(.x$f, "Basic") ||
           length(.x$rd) ||
           any(vapply(
             .st,
