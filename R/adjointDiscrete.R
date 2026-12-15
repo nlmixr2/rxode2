@@ -1484,39 +1484,28 @@
 #' States: the base states (derivative 0), then `rx__vjpL_<j>__` with
 #' `d/dt = sum_i df_i/dy_j * rx__vjpL_<i>__` and `rx__vjpQ_<p>__` with
 #' `d/dt = sum_i df_i/dp * rx__vjpL_<i>__`, so one `dydt` call is a transposed
-#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.  With `nCol > 1`
-#' the costate lines are repeated for `nCol` costate columns (`rx__vjpL<c>_<j>__`,
-#' `rx__vjpQ<c>_<p>__`, c = 1 ..), laid out as all the L blocks, then all the Q blocks:
-#' one call transposes the stage for every column, the factors of `fxE` / `fpE` shared.
+#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.
 #' @param st base states
 #' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
-#' @param nCol costate columns
 #' @return character vector of model lines
 #' @noRd
-.rxAdjointVjpText <- function(st, fxE, fpE, nCol = 1L) {
-  .ns <- length(st)
-  .nm <- function(.c, .k) if (.c == 0L) sprintf("rx__vjp%s_", .k) else sprintf("rx__vjp%s%d_", .k, .c)
-  .sum <- function(.e, .c) {
+.rxAdjointVjpText <- function(st, fxE, fpE) {
+  .sum <- function(.e) {
     .nz <- which(!(.e %in% c("0", "0.0", "")))
-    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*", .nm(.c, "L"), .nz - 1L, "__", collapse = "+")
+    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*rx__vjpL_", .nz - 1L, "__", collapse = "+")
   }
-  .cols <- seq_len(nCol) - 1L
   c(
     sprintf("d/dt(%s)=0", st),
-    unlist(lapply(.cols, function(.c) {
-      vapply(
-        seq_len(.ns),
-        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)),
-        character(1)
-      )
-    })),
-    unlist(lapply(.cols, function(.c) {
-      vapply(
-        seq_len(ncol(fpE)),
-        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)),
-        character(1)
-      )
-    }))
+    vapply(
+      seq_along(st),
+      function(j) sprintf("d/dt(rx__vjpL_%d__)=%s", j - 1L, .sum(fxE[, j])),
+      character(1)
+    ),
+    vapply(
+      seq_len(ncol(fpE)),
+      function(p) sprintf("d/dt(rx__vjpQ_%d__)=%s", p - 1L, .sum(fpE[, p])),
+      character(1)
+    )
   )
 }
 
@@ -2519,7 +2508,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' Register the lean adjoint pieces for the solves that follow
 #'
 #' @param vjpPairX x-only pair companion (`.rxAdjointVjpModel()` of `pairXText`), or NULL
-#' @param kernels `list(lean = , pairX = , leanK = )` from `.rxAdjointKernels()`; NULL
+#' @param kernels `list(lean = , pairX = )` from `.rxAdjointKernels()`; NULL
 #'   entries are left unset
 #' @return a function that unregisters them
 #' @noRd
@@ -2551,9 +2540,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (is.null(.kk)) {
       next
     }
-    # kernel roles (0-based, adjSeed.h rk4sAdjSt::kern): 0 lean, 1 pairX, 3 leanK (a lean
-    # text with several costate columns); 2 is unused
-    .wi <- match(names(kernels)[.w], c("lean", "pairX", NA_character_, "leanK")) - 1L
+    # kernel roles (0-based, adjSeed.h rk4sAdjSt::kern): 0 lean, 1 pairX
+    .wi <- match(names(kernels)[.w], c("lean", "pairX")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
     }
