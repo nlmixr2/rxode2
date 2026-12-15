@@ -1408,6 +1408,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The seeded `liblsodaadj` reverse sweep now gives the lag term of a steady-state dose written in classic EVID
+  form (`110`, `120`, an `ss` infusion such as `10210`), which lands at its lagged time as a whole: the gradient
+  of a parameter that `alag()` reads was wrong with no warning.  Its pair rows are checked against the forward
+  third-order sensitivities and are `NA` when the lag reads a direction (#2220).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
