@@ -222,4 +222,19 @@ rxTest({
     )
     .check(.Si, .cl(.i2, .oD), active = "tlag")
   })
+
+  test_that("a steady-state dose in classic EVID form moves with the lag as a whole (one-step methods)", {
+    .S <- .SL(0.9)
+    .t <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 29.4)
+    .Si <- .mk("\nalag(central) = exp(tlag)", c(names(.p0), "tlag"), c(.p0, tlag = log(0.7)))
+    .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
+    for (.m in c("dop853s", "rk4s", "radauiia5s")) {
+      .check(.S, .cl(.rec(110, 320), .obs), active = "tlag", method = .m)
+      .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(110, 320, time = 5)), .t), active = "tlag", method = .m)
+      .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(120, 320, time = 6)), .t), active = "tlag", method = .m)
+      .check(.SL(30.5), .cl(.rec(110, 320), c(.obs, 31, 40)), active = "tlag", method = .m)
+      .check(.Si, .cl(rbind(.rec(10210, 40), .rec(10210, -40, time = 8, ii = 0)), .oD), active = "tlag", method = .m)
+    }
+    expect_true(.rxAdjointDoseFixes()[["lagSsClassic"]])
+  })
 })
