@@ -664,6 +664,16 @@ rxTest({
     .Mfq <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl + 0.01*eka*WT)"))
     .expectPairs(suppressWarnings(.run(.Mfq, .p3, .evq, covsInterpolation = "linear")))
     .expectPairs(suppressWarnings(.run(.Mfq, .p3, .evq, covsInterpolation = "spline")), tolerance = 1e-7)
+    # a landing a breakpoint of the interpolation (here a record 1e-6 later) is too close to for the time differences:
+    # NA rows for that subject, not numbers
+    .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
+    .evb <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .evb <- rbind(.evb, data.frame(id = 1, time = 4 + .l1 + 1e-6, evid = 2, amt = 0, cmt = "central"))
+    .evb <- .evb[order(.evb$id, .evb$time, -.evb$evid), ]
+    .evb$WT <- 60 + 3 * .evb$time
+    .rb <- suppressWarnings(.run(.Mfl, .p3, .evb, covsInterpolation = "linear"))
+    expect_true(all(is.na(.rb$pair[[1]][1, ])))
+    expect_lt(max(abs(.rb$pair[[1]][-1, ] - .rb$ref[[1]][-1, ]) / abs(.rb$ref[[1]][-1, ])), 1e-7)
   })
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()

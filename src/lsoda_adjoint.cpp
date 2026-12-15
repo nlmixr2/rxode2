@@ -2600,8 +2600,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (jetFlat(D)) return true;
     double h; bool onBreak;
     lsAdjFtStep(ind, t, 0.2, &h, &onBreak);
-    // (a landing close to a breakpoint shortens the step, and the third difference's roundoff grows as h^-3: not formed)
-    if (h < 0.5e-3 * (1.0 + fabs(t))) return false;
     // stencil: t - 2h .. t + 2h, or t .. t + 4h at a breakpoint
     static const double wC[3][5] = {{1.0 / 12, -8.0 / 12, 0.0, 8.0 / 12, -1.0 / 12}, {-1.0 / 12, 16.0 / 12, -30.0 / 12, 16.0 / 12, -1.0 / 12},
                                     {-0.5, 1.0, 0.0, -1.0, 0.5}};
@@ -2617,6 +2615,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double sc = 1.0 / (o == 0 ? h : o == 1 ? h * h : h * h * h);
       for (int k = 0; k < 5; ++k) jetAxpy((onBreak ? wF : wC)[o][k] * sc, Fk[k], *dk[o]);
     }
+    // a landing close to a breakpoint shortens the step, and the k-th difference's roundoff grows as h^-k: bound what it
+    // adds to the composite (eps |F| sum |w| / h^k along D^k / k!), and do not form a composite it would spoil
+    auto jMax = [](const lsJet &A) { double m = fabs(A.v); for (double x : A.g) m = std::max(m, fabs(x)); for (double x : A.H) m = std::max(m, fabs(x));
+                                      for (double x : A.T) m = std::max(m, fabs(x)); return m; };
+    double fMax = 0.0, dMax = jMax(D), err = 0.0;
+    for (int k = 0; k < 5; ++k) fMax = std::max(fMax, jMax(Fk[k]));
+    for (int o = 0; o < 3; ++o) {
+      double w = 0.0;
+      for (int k = 0; k < 5; ++k) w += fabs((onBreak ? wF : wC)[o][k]);
+      err += DBL_EPSILON * fMax * w * pow(dMax / h, o + 1) / (o == 0 ? 1.0 : o == 1 ? 2.0 : 6.0);
+    }
     jetMul(D, D, D2); jetMul(D2, D, D3);
     jetRead(0, c, H, Fh);   // (the rows at the landing time: the stencil's center is that evaluation)
     jetMul(Fs, D, tmp); jetAxpy(1.0, tmp, Fh);
@@ -2630,6 +2639,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const int m = j % st, u = q[1] - pr.nB, r = q[2] - pr.nB;
       H[q[3]] = m == n + 2 ? Fh.v : m == n + 1 ? Fh.g[u] : m == 0 ? Fh.H[(size_t)u * n + r] : Fh.T[((size_t)(m - 1) * n + u) * n + r];
     }
+    if (err > 1e-7 * jMax(Fh)) return false;
     jetRead(0, c, H, tmp);
     double big = fabs(Fh.v), bad = fabs(tmp.v - Fh.v);
     const std::vector<double> *a[3] = {&Fh.g, &Fh.H, &Fh.T}, *b[3] = {&tmp.g, &tmp.H, &tmp.T};
