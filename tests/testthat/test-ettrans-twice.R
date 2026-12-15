@@ -156,6 +156,26 @@ rxTest({
     )
   })
 
+  test_that("#2325: hand-encoded stops listed before their starts pair in evid order", {
+    .m <- .mod("dur")
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 0, 0, 0, 1),
+      evid = c(60101, 80101, 60101, 80101, 0),
+      amt = c(1, 100, 2, 200, 0)
+    )
+    .t <- as.data.frame(rxode2::etTrans(.d, .m))
+    expect_equal(.t$EVID[1:4], c(80101L, 60101L, 80101L, 60101L))
+    expect_equal(.t$AMT[1:4], c(100, 1, 200, 2))
+  })
+
+  test_that("#2325: an unmatched stop keeps its evid order next to a steady-state start", {
+    .m <- .mod("dur")
+    .d <- data.frame(id = 1, time = c(0, 0, 1), evid = c(70101, 80109, 0), amt = c(1, 10, 0), ii = c(0, 12, 0))
+    .t <- as.data.frame(rxode2::etTrans(.d, .m, keepDosingOnly = TRUE))
+    expect_equal(.t$EVID[1:2], c(80109L, 70101L))
+  })
+
   test_that("#2188: bolus and reset records are the identity", {
     .m <- .mod("dur")
     .d <- .ord(rbind(
