@@ -1415,6 +1415,9 @@
 - The one-step `s` adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now also give the lag
   term of a steady-state dose in classic EVID form (`110`, `120`, `10210`); the gradient of a parameter that `alag()`
   reads was wrong with no warning.  `.rxAdjointDoseFixes()` reports it as `lagSsClassic` (#2220).
+- `liblsodaadj` and the one-step `s` adjoint methods now give the lag term of a steady-state constant infusion
+  (`amt = 0, rate = R, ss = 1`, classic `10240`) that `alag()` moves; the gradient of a parameter that `alag()` reads
+  was wrong with no warning.  `.rxAdjointDoseFixes()` reports it as `lagSsInf` (#2429).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
