@@ -2,6 +2,13 @@
 
 ## New features
 
+- `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
+  states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
+  structure: one LU of the Jacobian of the original states, block forward substitution, and the Jacobian
+  columns perturbed in groups.  The structure is recognised from the state names; any other model is solved
+  dense as before.  Results agree to the solver tolerance (the matrix is the same).  A peer model solved
+  with `ind_solve_peer()` now uses its own state layout; with `lsodaSensBlock = TRUE` a peer of the same
+  width as the pool model used to be solved with the pool model's blocks and did not converge.
 - Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
