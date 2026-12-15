@@ -1260,6 +1260,33 @@ static void ckApplyFn(int show_ode) {
   if (show_ode == ode_lhs) ckApply("lhs", 1);
 }
 
+// " = <state i>;" from __zzStateVar__.  infusionInto(): a target reads what its input
+// ports hold too (only a hypothetical state, such as an event sensitivity's post-dose
+// one, has a port non-zero)
+static void cgStateLoad(int i) {
+  int nPort = 0;
+  for (int k = 0; k < tb.infIntoAllN; k++) nPort += tb.infIntoAll[2 * k + 1] == i;
+  if (nPort == 0) {
+    sAppend(&sbOut, " = __zzStateVar__[__DDT%d__]*((double)(_ON[__DDT%d__]));\n", i, i);
+    return;
+  }
+  sAppend(&sbOut, " = (__zzStateVar__[__DDT%d__]", i);
+  for (int k = 0; k < tb.infIntoAllN; k++) {
+    if (tb.infIntoAll[2 * k + 1] == i) sAppend(&sbOut, " + __zzStateVar__[__DDT%d__]", tb.infIntoAll[2 * k]);
+  }
+  sAppend(&sbOut, ")*((double)(_ON[__DDT%d__]));\n", i);
+}
+
+// the dydt tail of infusionInto(): the source's derivative (its infusion rate) goes to the
+// target, and the source stays put
+static void cgInfusionIntoDydt(void) {
+  for (int k = 0; k < tb.infIntoAllN; k++) {
+    int s = tb.infIntoAll[2 * k], d = tb.infIntoAll[2 * k + 1];
+    sAppend(&sbOut, "  __DDtStateVar__[__DDT%d__] += ((double)(_ON[__DDT%d__]))*__DDtStateVar__[__DDT%d__];\n", d, d, s);
+    sAppend(&sbOut, "  __DDtStateVar__[__DDT%d__] = 0.0;\n", s);
+  }
+}
+
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
@@ -1617,7 +1644,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             // Rate/Dur/F/Lag functions: populate state vars from __zzStateVar__
             sAppendN(&sbOut, "  ", 2);
             doDot(&sbOut, buf);
-            sAppend(&sbOut, " = __zzStateVar__[__DDT%d__]*((double)(_ON[__DDT%d__]));\n", i, i);
+            cgStateLoad(i);
           }
         }
         sAppendN(&sbOut, "\n", 1);
@@ -1826,13 +1853,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     if (rxgDevClose(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() are closed
     } else if (show_ode == ode_dydt){
-      // infusionInto(): the source compartment's derivative (its infusion
-      // rate) goes to the target, and the source stays put
-      for (int _k = 0; _k < tb.infIntoAllN; _k++) {
-        int _s = tb.infIntoAll[2 * _k], _d = tb.infIntoAll[2 * _k + 1];
-        sAppend(&sbOut, "  __DDtStateVar__[__DDT%d__] += ((double)(_ON[__DDT%d__]))*__DDtStateVar__[__DDT%d__];\n", _d, _d, _s);
-        sAppend(&sbOut, "  __DDtStateVar__[__DDT%d__] = 0.0;\n", _s);
-      }
+      cgInfusionIntoDydt();
       sAppendN(&sbOut,  "  if (*_rxDydtForceNp != 0) "
                "_rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 88);
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
