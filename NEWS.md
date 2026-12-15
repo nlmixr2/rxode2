@@ -1679,6 +1679,10 @@
   `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
   that depends on time, `newind` or a time-varying covariate
   (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
+- The one-step adjoints now give an observation at the time of an infusion stop
+  that moves with the parameters (a fixed rate stretched by `f()`, a modeled
+  `rate()`/`dur()`) the sensitivity after the stop, as the forward event
+  sensitivities and `liblsodaadj` do; it read the one before the stop (#2388).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

@@ -191,7 +191,8 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool ssPush = false;   // a modeled ss infusion's window whose stop is one the ss solve pushed (#2371)
                     bool cut = false;   // ended by a reset or steady-state dose that cancelled it: its end does not move
-                    bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
+                    bool own = false;   // own: started by a steady-state record (its stop is ignored by design)
+                    size_t offOrd = (size_t)-1; };   // ordinal of the record its stop came in (rk4sStampOffOrd)
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
@@ -208,6 +209,17 @@ static inline int rk4sSsPushCloseIdx(const std::vector<rk4s_infus> &infus, int c
   return -1;
 }
 
+// Stamp the windows ended since the last record with this record's ordinal `ord`; `from` skips the stamped ones at the front.
+// An observation at the step of a stop reads the state after it when the stop's ordinal is not above its own.
+static inline void rk4sStampOffOrd(std::vector<rk4s_infus> &infus, size_t &from, size_t ord) {
+  bool front = true;
+  for (size_t w = from; w < infus.size(); ++w) {
+    rk4s_infus &F = infus[w];
+    if (F.offStep != (size_t)-1 && F.offOrd == (size_t)-1) F.offOrd = ord;
+    if (front && F.offOrd != (size_t)-1) from = w + 1;
+    else front = false;
+  }
+}
 
 // window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
 static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
@@ -9583,6 +9595,15 @@ struct rk4sInfusMaps {
     if (oPtr.empty()) return;
     for (size_t q = oPtr[n]; q < oPtr[n + 1]; ++q) { const rk4sInfusTerm &T = terms[oIdx[q]]; add(T, T.of, T.od, lam, mu); }
   }
+  // an observation's seed at step n: the off-boundary terms of the stops that came before its record (ordinal ord)
+  void offBoundarySeed(size_t n, const double *lam, std::vector<double> &mu, const std::vector<rk4s_infus> &infus,
+                       size_t ord) const {
+    if (n + 1 >= oPtr.size()) return;
+    for (size_t q = oPtr[n]; q < oPtr[n + 1]; ++q) {
+      const rk4sInfusTerm &T = terms[oIdx[q]];
+      if (infus[T.k].offOrd <= ord) add(T, T.of, T.od, lam, mu);
+    }
+  }
 };
 
 // Read each window's dR/dF lhs blocks at its tF and newind into M (block w).
@@ -10397,6 +10418,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
                               const std::vector<rk4s_dose> &doses,
                               const std::vector<rk4s_infus> &infus,
                               const std::vector<size_t> &boundaryDose,
+                              const std::vector<size_t> &boundaryOff,
                               rk4sSsIc *ssic = NULL, void *spH = NULL) {
   size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op); int s = T.s; int nfx = nBase*nBase, nfp = nBase*np;
@@ -10753,6 +10775,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     stepBlk(n, (int)L.size(), lp.data(), mp.data());
   };
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
+    infM.offBoundarySeed(from, lam.data(), mu, infus, boundaryOff[i]);   // a stop recorded before the observation
     if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np,
       useBlk ? NULL : &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P,
       boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
@@ -10778,6 +10801,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
                                 const std::vector<rk4s_dose> &doses,
                                 const std::vector<rk4s_infus> &infus,
                                 const std::vector<size_t> &boundaryDose,
+                                const std::vector<size_t> &boundaryOff,
                                 rk4sSsIc *ssic = NULL, void *spH = NULL) {
   size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op); int s = T.s, n = nBase, sn = s*n; int nfx = n*n, nfp = n*np;
@@ -10984,6 +11008,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
     stepBlk(nn, (int)L.size(), lp.data(), mp.data());
   };
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
+    infM.offBoundarySeed(from, lam.data(), mu, infus, boundaryOff[i]);   // a stop recorded before the observation
     if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, fxStart(from), dx0P,
       boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
@@ -11009,6 +11034,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
                                     const std::vector<rk4s_dose> &doses,
                                     const std::vector<rk4s_infus> &infus,
                                     const std::vector<size_t> &boundaryDose,
+                                    const std::vector<size_t> &boundaryOff,
                                     rk4sSsIc *ssic = NULL) {
   size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op), n = nBase, nfx = n*n, nfp = n*np;
@@ -11102,6 +11128,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
   };
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
+    infM.offBoundarySeed(from, lam.data(), mu, infus, boundaryOff[i]);   // a stop recorded before the observation
     if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, pre[from < nStep ? from : nStep - 1].FX.data(), dx0P,
       boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
@@ -11121,6 +11148,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
                                const std::vector<rk4s_dose> &doses,
                                const std::vector<rk4s_infus> &infus,
                                const std::vector<size_t> &boundaryDose,
+                               const std::vector<size_t> &boundaryOff,
                                const rk4s_rec *ssRec = NULL,
                                const double *ssContY = NULL,
                                std::vector<rk4s_ss1Ev> *ss2Evs = NULL,
@@ -11142,7 +11170,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       ssic.build(cSub, ind, op, rec, fxOff, fpOff, rxEffNeq(ind, op), Asc,
                  ssRec, ssContY, ss2Evs, ss1Steps, boundarySs1,
                  T, nBase, np, nStep, ss1Evs);
-    composite_backward_fill(rx, op, ind, cSub, rec, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary, doses, infus, boundaryDose,
+    composite_backward_fill(rx, op, ind, cSub, rec, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary, doses, infus, boundaryDose, boundaryOff,
                             ssic.active() ? &ssic : NULL);
     return;
   }
@@ -11160,9 +11188,9 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
                  T, nBase, np, nStep, ss1Evs);
     rk4sSsIc *sp = ssic.active() ? &ssic : NULL;
     if (T.implicitRK) radau_backward_fill(rx, op, ind, cSub, rec, T, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary,
-      doses, infus, boundaryDose, sp, spH);
+      doses, infus, boundaryDose, boundaryOff, sp, spH);
     else              ros_backward_fill(rx, op, ind, cSub, rec, T, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary,
-      doses, infus, boundaryDose, sp, spH);
+      doses, infus, boundaryDose, boundaryOff, sp, spH);
     return;
   }
   int eff = rxEffNeq(ind, op);
@@ -11440,6 +11468,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // boundaryDose[i] tells which jumps were recorded BEFORE the observation), and an observation
   // coincident with an interior ss=1 event reads its steady state (seedBoundary).
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
+    infM.offBoundarySeed(from, lam.data(), mu, infus, boundaryOff[i]);   // a stop recorded before the observation
     if (!doses.empty())
       rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np,
                           useBlk ? NULL : &FXs[0][(from < nStep ? from : nStep - 1) * nfx],
@@ -11563,6 +11592,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   std::vector<size_t> boundary(ind->n_all_times, 0);  // cumulative steps at each stored time
   std::vector<size_t> boundaryDose(ind->n_all_times, 0); // # doses recorded when each time was stored
   std::vector<size_t> boundarySs1(ind->n_all_times, 0);  // # ss1 events recorded when each time was stored
+  std::vector<size_t> boundaryOff(ind->n_all_times, 0);  // ordinal of each time's record, for the stops before it (rk4sStampOffOrd)
+  size_t nBoundary = 0, offFrom = 0;
   std::vector<rk4s_dose> doseRec;                     // additive boluses for the F-jump transpose
   std::vector<rk4s_infus> infusRec;                   // modeled-rate infusion windows (rate/dur dual)
   std::vector<char> infSeen(op->adjNbase > 0 ? op->adjNbase : 1, 0);   // a compartment an infusion record went into
@@ -12071,8 +12102,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         boundary.resize(ind->n_all_times, 0);
         boundaryDose.resize(ind->n_all_times, 0);
         boundarySs1.resize(ind->n_all_times, 0);
+        boundaryOff.resize(ind->n_all_times, 0);
       }
       boundary[i] = rec.nStep(); boundaryDose[i] = doseRec.size(); boundarySs1[i] = ss1Steps.size();
+      rk4sStampOffOrd(infusRec, offFrom, ++nBoundary); boundaryOff[i] = nBoundary;
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
@@ -12219,7 +12252,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     _rxAdjLagDydt = c_dydt;
     rk4s_backward_fill(rx, op, ind, neq[1], rec, T, op->adjNbase, op->adjNp,
                        op->adjFxOff, op->adjFpOff, op->adjDfOff, op->adjSensOff,
-                       boundary, doseRec, infusRec, boundaryDose, ssActive ? &ssRec : NULL,
+                       boundary, doseRec, infusRec, boundaryDose, boundaryOff, ssActive ? &ssRec : NULL,
                        ssCont ? ssContY.data() : NULL,
                        &ss2Evs, &ss1Steps, &boundarySs1, &ss1Evs, spGuard.h);
     _rxAdjLagDydt = NULL;
