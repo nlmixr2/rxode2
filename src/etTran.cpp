@@ -1027,13 +1027,12 @@ static inline int etTransModeledPairType(int evid, int *cmt) {
 
 // Modeled rate/duration doses are emitted as a start record immediately
 // followed by its stop record sharing one time; the solver pairs the two
-// positionally (handleTurnOn/OffModeled*() in rxode2parseGetTime.h).  The
-// final sort keys on (id, time, evid) and the compartment is encoded in the
-// evid, so several such doses tied at a single time interleave (start2 start1
-// stop2 stop1) and the positional pairing breaks -- see issue #1218.  Walk
-// each tied (id, time) block and put every stop back after its start, matching
-// on compartment and infusion type.  Blocks that are already correct keep
-// their order, so this only moves records the solver could not have used.
+// positionally (handleTurnOn/OffModeled*() in rxode2parseGetTime.h).  The sort
+// gives a stop its start's key (etTransModeledStopKey()), which keeps
+// translated pairs together; hand-encoded records or tieOrder="data" can still
+// split a pair (#1218, #2325).  Walk each tied (id, time) block that is not
+// already paired and put every stop back after its start, matching on
+// compartment and infusion type.
 // scratch buffers reused across blocks
 typedef struct {
   std::vector<int> block;   // record indexes of the current block
@@ -1057,6 +1056,32 @@ static int etTransClassifyBlock(etTransPairBuf& b, const std::vector<int>& idxOu
     if (b.type[k] != 0) nModeled++;
   }
   return nModeled;
+}
+
+// Sort evid of a record: a modeled rate/duration stop takes its start's evid
+// (infusion flag 6 -> 8, 7 -> 9), so the stable sort keeps each translated
+// stop right after its own start (#2325).  The bound is per block of 100
+// compartments, so every evid of a compartment is raised or none is, and a
+// raised key stays below INT_MAX and clear of the NA_INTEGER+1/+2 keys.
+static inline int etTransModeledStopKey(int e) {
+  if (e < 10000 || e / 100000 > (INT_MAX - 20000 - 99999) / 100000) return e;
+  int f = (e % 100000) / 10000;
+  if (f == EVIDF_MODEL_DUR_OFF || f == EVIDF_MODEL_RATE_OFF) return e + 20000;
+  return e;
+}
+
+// TRUE when every modeled start in the classified block is directly followed by
+// a stop of its own compartment and type, and every stop directly follows one.
+static bool etTransBlockPaired(const etTransPairBuf& b, int len) {
+  for (int k = 0; k < len; ++k) {
+    if (b.type[k] < 0) return false;
+    if (b.type[k] == 0) continue;
+    if (k + 1 >= len || b.type[k + 1] != -b.type[k] || b.bCmt[k + 1] != b.bCmt[k]) {
+      return false;
+    }
+    ++k;
+  }
+  return true;
 }
 
 // Weighted Welford mean/variance of the observations per subject; a weight w
@@ -1167,9 +1192,8 @@ static inline void etTransClaimMate(etTransPairBuf& b, int k, int from, int to,
 }
 
 // Rewrite one classified block in place so each start is followed by its own
-// stop.  A translated start precedes its own stop (the pair shares the
-// compartment and differs only in the infusion flag, which sorts the start
-// first), so the mate is searched forward first.  A classic-evid stop can sort
+// stop.  A start usually precedes its own stop, so the mate is searched
+// forward first.  A classic-evid stop can sort
 // before its start (an amt=0 stop, or tieOrder="data"), so a start left without
 // one then takes the nearest unclaimed earlier stop.  Records that are not part
 // of a pair keep their relative position, and a start with no matching stop is
@@ -1199,10 +1223,25 @@ static void etTransPairModeledBlock(etTransPairBuf& b, std::vector<int>& idxOutp
   }
 }
 
+// Put the block at [start, end) back in the order the plain -evid key gave
+// (before #2325), so the re-pairing below matches it exactly.  `key` is the
+// sort key used; a modeled stop's was raised to its start's.
+static void etTransRestoreEvidOrder(std::vector<int>& idxOutput, int start, int end,
+                                    const std::vector<int>& evid,
+                                    const IntegerVector& key) {
+  auto oldKey = [&](int r) {
+    int m = etTransModeledStopKey(evid[r]);
+    return (m != evid[r] && key[r] == -m) ? -evid[r] : key[r];
+  };
+  std::stable_sort(idxOutput.begin() + start, idxOutput.begin() + end,
+                   [&](int a, int b) { return oldKey(a) < oldKey(b); });
+}
+
 static void etTransPairModeledRateDur(std::vector<int>& idxOutput,
                                       const std::vector<int>& id,
                                       const std::vector<double>& time,
                                       const std::vector<int>& evid,
+                                      const IntegerVector& key,
                                       const CharacterVector& idLvl) {
   int n = (int)idxOutput.size();
   etTransPairBuf b;
@@ -1211,10 +1250,21 @@ static void etTransPairModeledRateDur(std::vector<int>& idxOutput,
     int curId = id[idxOutput[i]];
     double curTime = time[idxOutput[i]];
     int j = i + 1;
-    while (j < n && id[idxOutput[j]] == curId && time[idxOutput[j]] == curTime) j++;
-    // a single modeled record in the block is already next to its own pair
-    if (j - i > 1 && etTransClassifyBlock(b, idxOutput, i, j - i, evid) > 1) {
-      etTransPairModeledBlock(b, idxOutput, i, j - i, curId, curTime, idLvl);
+    // NaN times tie in the sort; they get the old order back but, as
+    // before, no re-pairing
+    bool nanTime = ISNAN(curTime);
+    while (j < n && id[idxOutput[j]] == curId &&
+           (time[idxOutput[j]] == curTime || (nanTime && ISNAN(time[idxOutput[j]])))) j++;
+    // the sort key already pairs translated records, so only a block with a
+    // hand-encoded or tieOrder="data" split pair is reordered
+    int nModeled = j - i > 1 ? etTransClassifyBlock(b, idxOutput, i, j - i, evid) : 0;
+    if (nModeled > 0 && (nanTime || !etTransBlockPaired(b, j - i))) {
+      etTransRestoreEvidOrder(idxOutput, i, j, evid, key);
+      // a single modeled record in the block is already next to its own pair
+      if (nModeled > 1 && !nanTime) {
+        etTransClassifyBlock(b, idxOutput, i, j - i, evid);
+        etTransPairModeledBlock(b, idxOutput, i, j - i, curId, curTime, idLvl);
+      }
     }
     i = j;
   }
@@ -4129,7 +4179,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     } else if (amt[j] == 0){                    \
       ivEvid[j] = NA_INTEGER+2;                 \
     } else {                                    \
-      ivEvid[j] = -ivEvid[j];                   \
+      ivEvid[j] = -etTransModeledStopKey(ivEvid[j]); \
     }
     for (int j = ivId.size(); j--; ){
       if (!(doseIdSet.find(ivId[j]) == doseIdSet.end())){
@@ -4156,7 +4206,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   if (hasModeledRateDur) {
     // only needed when RATE=-1/-2 is present; see issue #1218
-    etTransPairModeledRateDur(idxOutput, id, time, evid, idLvl);
+    etTransPairModeledRateDur(idxOutput, id, time, evid, ivEvid, idLvl);
   }
   if (hasIcov) {
     ordI = order1(inIdCov);
