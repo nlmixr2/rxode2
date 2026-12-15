@@ -4557,6 +4557,11 @@ static inline void ssDelayJumpsFind(rx_solving_options_ind *ind, int id,
   _ssDjAmt = 0.0;
   _ssDjSrc = ind->cmt;
   if (ii <= 0.0) return;
+  bool any = false;
+  for (size_t k = 0; k < _rxDjFrom.size(); ++k) any = any || _rxDjFrom[k] == ind->cmt;
+  if (!any) return;
+  // [y_j] until a cycle measures it (none does when minSS = maxSS = 1)
+  _ssDjAmt = getAmt(ind, id, ind->cmt, getDose(ind, ind->idose[ind->ixds]), t0, yp);
   for (size_t k = 0; k < _rxDjFrom.size(); ++k) {
     if (_rxDjFrom[k] != ind->cmt) continue;
     int wh0 = ind->wh0;
@@ -4722,9 +4727,9 @@ static inline void handleSSbolusIterate(int *neq,
   }
   // restart: the cycle clock is not the solver's last time
   *istate=1;
-  // yp is last solve or y0
-  solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
-                *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx);
+  // yp is last solve or y0, holding the first dose
+  solveSSCycleDj(neq, BadDose, InfusionRate, dose, yp,
+                 *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx);
   *xp2 = *xout2;
   int evid=0;
   // rxControl(ssMethod="anderson") accelerates the trough map (#1762)
