@@ -4126,6 +4126,73 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 
 #' @export
 #' @rdname rxToSE
+## ifelse(c, a, 0) * other (and ifelse(c, 0, b), either side): `other` moves
+## into the branch that is not 0, so a NaN/Inf factor that belongs to the
+## untaken branch never meets the 0, since d(ifelse(c, y, n))/dx has to be
+## ifelse(c, dy/dx, dn/dx).  Same rule as seIfelseMul() in the C translator.
+## NULL when neither operand is an ifelse() with a 0 branch.
+.rxIfelseParts <- function(txt) {
+  if (nchar(txt) < 10L || !startsWith(txt, "ifelse(") || !endsWith(txt, ")")) {
+    return(NULL)
+  }
+  .ch <- strsplit(txt, "")[[1]]
+  .n <- length(.ch)
+  .depth <- 1L
+  .pos <- integer(0)
+  for (.i in seq(8L, .n - 1L)) {
+    if (.ch[.i] == "(") {
+      .depth <- .depth + 1L
+    }
+    if (.ch[.i] == ")") {
+      .depth <- .depth - 1L
+    }
+    if (.depth == 0L) {
+      return(NULL)
+    }
+    if (.ch[.i] == "," && .depth == 1L) .pos <- c(.pos, .i)
+  }
+  if (length(.pos) != 2L) {
+    return(NULL)
+  }
+  trimws(c(
+    substr(txt, 8L, .pos[1] - 1L),
+    substr(txt, .pos[1] + 1L, .pos[2] - 1L),
+    substr(txt, .pos[2] + 1L, .n - 1L)
+  ))
+}
+
+.rxIfelseMulBranch <- function(a, other, onLeft) {
+  if (a == "1") {
+    return(other)
+  }
+  if (!grepl("^[A-Za-z0-9_.]*$", a)) {
+    a <- paste0("(", a, ")")
+  }
+  if (onLeft) paste0(a, "*", other) else paste0(other, "*", a)
+}
+
+.rxIfelseGuard <- function(ind, other, onLeft) {
+  .p <- .rxIfelseParts(ind)
+  if (is.null(.p)) {
+    return(NULL)
+  }
+  if (.p[3] == "0") {
+    return(paste0("ifelse(", .p[1], ", ", .rxIfelseMulBranch(.p[2], other, onLeft), ", 0)"))
+  }
+  if (.p[2] == "0") {
+    return(paste0("ifelse(", .p[1], ", 0, ", .rxIfelseMulBranch(.p[3], other, onLeft), ")"))
+  }
+  NULL
+}
+
+.rxIfelseMul <- function(x2, x3) {
+  .g <- .rxIfelseGuard(x3, x2, FALSE)
+  if (is.null(.g)) {
+    .g <- .rxIfelseGuard(x2, x3, TRUE)
+  }
+  .g
+}
+
 .rxFromSE <- function(x) {
   rxReq("symengine")
   if (is.name(x) || is.atomic(x)) {
@@ -4211,6 +4278,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         }
         if (.x1 == "*" && .x2 == "1") {
           return(.x3)
+        }
+        if (.x1 == "*") {
+          .g <- .rxIfelseMul(.x2, .x3)
+          if (!is.null(.g)) {
+            return(.g)
+          }
         }
         if (.x1 == "+" && .x3 == "0") {
           return(.x2)
