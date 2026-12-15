@@ -372,22 +372,34 @@ rxTest({
     for (.k in c("bolus", "infusion")) {
       expect_match(
         .rxAdjointDoseTangents(paste0(.tadM, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan, .k)$why,
-        "dose history"
+        "time since a dose"
       )
     }
     # dosenum() in a right-hand side and tfirst0() in a bioavailability
     .dn <- sub("q / 3 * peri\n", "q / 3 * peri + 0.1 * dosenum()\n", .oral, fixed = TRUE)
     expect_match(
       .rxAdjointDoseTangents(paste0(.dn, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan)$why,
-      "dose history"
+      "dosenum"
     )
+    # dosenum() counts the split copies: also without a lag
+    expect_match(.rxAdjointDoseTangents(paste0(.dn, "\nf(depot) <- expit(tF + eta.F)"), "eta.F", .tan)$why, "dosenum")
     expect_match(
       .rxAdjointDoseTangents(
         paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)\nf(depot) <- 1 + 0.01 * tfirst0()"),
         "eta.lag",
         .tan
       )$why,
-      "dose history"
+      "time since a dose"
+    )
+    # an infusion in a model that pushes doses with evid_()
+    expect_match(
+      .rxAdjointDoseTangents(
+        paste0(.inf, "\nif (t > 100) evid_(t + 1, 1, 10, 1, 0, 0, 0, 0)"),
+        "eta.F",
+        .tan,
+        "infusion"
+      )$why,
+      "pushes doses"
     )
     # a parameter whose name contains tad is no dose history
     .kt <- sub("ka * depot", "ktad * depot", .oral, fixed = TRUE)

@@ -628,11 +628,12 @@
 - `rxPeerSolvable()` accepts a pure `linCmt()` peer that drops only the carry states of a pure `linCmt()` installed model again; #2304 refused it, though `ind_solve()` solves it in closed form (#2257).
 - `.rxAdjointDoseTangents()` declines an eta in the lag of a fixed infusion
   into a compartment with a modeled `f()` without an eta, whose tangent
-  copies used the record's rate and missed the bioavailability, and an eta in
-  a lag when a right-hand side or dosing modifier reads the dose history
-  (`tad()`, `tlast()`, `tafd()`, `tfirst()`, `dosenum()`, `dose()`,
-  `podo()`), whose dependence on the moving arrival the copies left out
-  (#2219).
+  copies used the record's rate and missed the bioavailability.  It also
+  declines an eta in a dosing modifier when the model reads `dosenum()`,
+  `dose()`, `podo()` or `transit()` (the split copies count as doses), an eta
+  in a lag when the model reads the time since a dose (`tad()`, `tlast()`,
+  `tafd()`, `tfirst()`), and an infusion in a model that pushes doses with
+  `evid_()`, which `splitInfusion()` does not reach (#2219).
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
   an Omega that is a single full block of 3 or more etas flagged the wrong

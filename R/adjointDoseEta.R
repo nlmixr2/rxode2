@@ -93,19 +93,29 @@
   }
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
-  if (.hasL) {
-    # a right-hand side or dosing modifier that reads the dose history depends on the arrival the lag moves: a term
-    # the copies do not have
-    .hist <- "(^|[^A-Za-z0-9_.])(dosenum|tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)\\("
+  # the dose history: the split copies count as doses (dosenum(), dose(), podo()), and a lag that moves with an
+  # eta moves every time since a dose; neither is a term of the copies
+  .hist <- function(fns) {
+    .re <- paste0("(^|[^A-Za-z0-9_.])(", fns, ")\\(")
     .nms <- c(outer(c("rx__d_dt_%s__", "rx_f_%s_", "rx_lag_%s_", "rx_rate_%s_", "rx_dur_%s_"), .st, sprintf))
-    for (.nm in .nms) {
-      .e <- .get(.nm)
-      if (inherits(.e, "Basic") && grepl(.hist, as.character(.e))) {
-        return(.no(
-          "an eta in the lag of a dose into a model that reads the dose history (tad(), tlast(), dosenum(), ...)"
-        ))
-      }
-    }
+    any(vapply(
+      .nms,
+      function(.nm) {
+        .e <- .get(.nm)
+        inherits(.e, "Basic") && grepl(.re, as.character(.e))
+      },
+      logical(1)
+    ))
+  }
+  if (.hist("dosenum|dose0?|podo0?|transit")) {
+    return(.no("an eta in a dosing modifier of a model that reads dosenum(), dose(), podo() or transit()"))
+  }
+  if (.hasL && .hist("tad0?|tafd0?|tlast0?|tfirst0?")) {
+    return(.no("an eta in the lag of a dose into a model that reads the time since a dose (tad(), tlast(), ...)"))
+  }
+  if (kind == "infusion" && isTRUE(unname(.mv$flags["evid_"]) > 0L)) {
+    # (splitInfusion() does not reach the doses evid_() pushes)
+    return(.no("an eta in a dosing modifier of an infusion in a model that pushes doses"))
   }
   # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
   .rd <- character(0)
