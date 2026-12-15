@@ -1146,32 +1146,46 @@ static void linCmtRefuseRaise(void) {
       "point where it is defined on every row for the row solve; assign '%s' above the conditional"), bad, bad);
 }
 
+// the line whose read needs the solve first (-1: none) for a first call on line T
+static int linCmtHoistFirstRead(int T, int mixed, int cond, int show_ode) {
+  int fr = mixed ? linCmtFirstAmountRead(T, show_ode) : -1;
+  // no ODE reads an amount: the solve is only needed first when the call may be skipped
+  if (fr < 0 && cond) fr = T;
+  return fr;
+}
+
+// arguments assigned below the read on line fr: T when a call that may be
+// skipped can still be solved there, else -1 (start-of-interval amounts)
+static int linCmtHoistLate(int T, int fr, int at0, int mixed, int cond, int show_ode) {
+  // keep the amounts at the start of the interval there, as before (calc_jac
+  // repeats dydt's warning)
+  if (mixed && show_ode == ode_dydt) Rf_warningcall(R_NilValue,
+    _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
+      "(its arguments are assigned below it), so it is the "
+      "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
+  // a call that may be skipped still needs the row solve on every row
+  if (!cond || at0 > linCmtTopStart(T)) return -1;
+  return T;
+}
+
 static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
   *at = *firstRead = -1;
   if ((show_ode != ode_dydt && show_ode != ode_jac) || !tb.linCmt) return -1;
   int T = linCmtFirstCallLine(show_ode);
   if (T < 0) return -1;
   int mixed = linCmtMixedModel();
-  int fr = mixed ? linCmtFirstAmountRead(T, show_ode) : -1;
-  // no ODE reads an amount: the solve is only needed first when the call may be skipped
-  if (fr < 0 && linCmtCondCall(T)) fr = T;
+  int cond = linCmtCondCall(T);
+  int fr = linCmtHoistFirstRead(T, mixed, cond, show_ode);
   if (fr < 0) return -1;
   char bad[256];
   int at0 = linCmtArgsDefinedAt(T, sbPm.line[T], bad);
   // an unconditional first call already solves every row
-  if (linCmtCondCall(T)) linCmtRefuseArgs(T, show_ode);
+  if (cond) linCmtRefuseArgs(T, show_ode);
   if (_lcRefuse[0]) return -1;
   while (at0 < T && !linCmtTopLevel(at0)) at0++;
   if (at0 > linCmtTopStart(fr)) {
-    // keep the amounts at the start of the interval there, as before (calc_jac
-    // repeats dydt's warning)
-    if (mixed && show_ode == ode_dydt) Rf_warningcall(R_NilValue,
-      _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
-        "(its arguments are assigned below it), so it is the "
-        "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
-    // a call that may be skipped still needs the row solve on every row
-    if (!linCmtCondCall(T) || at0 > linCmtTopStart(T)) return -1;
-    fr = T;
+    fr = linCmtHoistLate(T, fr, at0, mixed, cond, show_ode);
+    if (fr < 0) return -1;
   }
   *at = at0;
   *firstRead = fr;
