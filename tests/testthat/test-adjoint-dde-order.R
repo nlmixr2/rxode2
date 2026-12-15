@@ -3,19 +3,23 @@ rxTest({
 
   # The adjoint's delayed-state term is the exact transpose of the steps'
   # history lookups, so the error does not depend on the step size: the
-  # default adaptive steps and a small step cap agree with the difference.
+  # default adaptive steps and a small step cap agree with the exact
+  # derivative.  With no history before the dose, the method of steps gives
+  # central(t) = 10 * sum_{n tau <= t} (-k (t - n tau))^n / n!; a finite
+  # difference of solves is not exact enough to check against (its error
+  # changes with the compiler).
   .txt <- "d/dt(central) <- -k * delay(central, tau)"
   .p <- c(k = 0.3, tau = 2)
-  .ev <- et(amt = 10, cmt = "central") |> et(seq(0.7, 15, by = 1.7))
-  .m <- rxode2(.txt)
-  .h <- 1e-6
-  .pu <- .p
-  .pd <- .p
-  .pu["k"] <- .pu["k"] + .h
-  .pd["k"] <- .pd["k"] - .h
-  .truth <- (rxSolve(.m, .ev, params = .pu, method = "dop853", atol = 1e-13, rtol = 1e-13)$central -
-    rxSolve(.m, .ev, params = .pd, method = "dop853", atol = 1e-13, rtol = 1e-13)$central) /
-    (2 * .h)
+  .obs <- seq(0.7, 15, by = 1.7)
+  .ev <- et(amt = 10, cmt = "central") |> et(.obs)
+  .truth <- vapply(
+    .obs,
+    function(.t) {
+      .n <- seq_len(floor(.t / .p[["tau"]]))
+      sum(10 * .n * (-1)^.n * .p[["k"]]^(.n - 1) * (.t - .n * .p[["tau"]])^.n / factorial(.n))
+    },
+    numeric(1)
+  )
   .adj <- rxode2(.rxAdjointExpand(.txt, "k")$text)
   .errAt <- function(meth, hmax) {
     .s <- as.data.frame(rxSolve(
@@ -35,7 +39,7 @@ rxTest({
   test_that("the one-step delay() adjoint is exact at every step size", {
     for (.meth in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
       for (.hmax in c(0, 0.1, 0.0125)) {
-        expect_lt(.errAt(.meth, .hmax), 1e-4, label = paste(.meth, .hmax))
+        expect_lt(.errAt(.meth, .hmax), 1e-6, label = paste(.meth, .hmax))
       }
     }
   })
