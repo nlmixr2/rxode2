@@ -1,6 +1,7 @@
 rxTest({
-  # the model, the solves and the reference: helper-adjoint-pairs.R
-  list2env(as.list(.adjPairsHarness(), all.names = TRUE), environment())
+  # the model, the solves and the reference: helper-adjoint-pairs.R (its functions read the model from .h)
+  .h <- .adjPairsHarness()
+  list2env(as.list(.h, all.names = TRUE), environment())
 
   test_that("a lag time that reads the directions (bolus): the landing time moves", {
     .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
@@ -181,14 +182,15 @@ rxTest({
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()
     .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
-    .fOld <- .f
+    .fOld <- .h$.f
     on.exit({
-      .f <<- .fOld
-      .ex <<- lapply(.f, function(.r) parse(text = .r)[[1]])
+      .h$.f <- .fOld
+      .h$.ex <- lapply(.fOld, function(.r) parse(text = .r)[[1]])
     })
     # clearance scaled by the covariate: the right-hand side depends on time at a fixed state
-    .f[["central"]] <<- "exp(tka+eka)*depot - exp(tcl+ecl-tv)*(1+0.01*WT)*central*(1 + central/(50 + central))"
-    .ex <<- lapply(.f, function(.r) parse(text = .r)[[1]])
+    .h$.f[["central"]] <- "exp(tka+eka)*depot - exp(tcl+ecl-tv)*(1+0.01*WT)*central*(1 + central/(50 + central))"
+    .h$.ex <- lapply(.h$.f, function(.r) parse(text = .r)[[1]])
+    expect_match(.base(), "(1+0.01*WT)", fixed = TRUE) # (the harness reads the model from .h)
     .ex1 <- sprintf("alag(depot) = %s*(1+0.05*WT)", .lag)
     .M <- .mk(.ex1)
     .fw1 <- rxode2(.base(.ex1), calcSens = .eta)
