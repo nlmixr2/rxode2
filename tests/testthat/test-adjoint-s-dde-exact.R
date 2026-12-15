@@ -127,16 +127,23 @@ rxTest({
   })
 
   test_that("a steady-state dose into a delay() model is refused on every adjoint method (#2386)", {
+    .txt <- "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b"
     .p <- c(k = 0.5, kb = 0.3, tau = 1.2)
+    .msg <- "steady-state \\(ss\\) dose into a delay\\(\\) model"
     for (.ss in 1:2) {
       .ev <- et(amt = 10, cmt = "a", ss = .ss, ii = 4) |> et(.ot)
-      for (.m in .meths) {
-        expect_error(
-          .adj("d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b", .ev, .p, .m),
-          "steady-state \\(ss\\) dose into a delay\\(\\) model",
-          label = paste0(.m, ", ss = ", .ss)
-        )
+      for (.m in c(.meths, "cvodesadj", "liblsodaadj")) {
+        expect_error(.adj(.txt, .ev, .p, .m), .msg, label = paste0(.m, ", ss = ", .ss))
       }
     }
+    # an event data frame holding the parameters, given as params, with an
+    # upper-case SS column
+    .b <- .rxAdjointModel(.txt, names(.p), stiff = FALSE)
+    .df <- as.data.frame(et(amt = 10, cmt = "a", ss = 1, ii = 4) |> et(.ot))
+    names(.df)[names(.df) == "ss"] <- "SS"
+    for (.pn in names(.p)) {
+      .df[[.pn]] <- .p[[.pn]]
+    }
+    expect_error(rxSolve(.b$model, .df, method = "rk4s"), .msg)
   })
 })
