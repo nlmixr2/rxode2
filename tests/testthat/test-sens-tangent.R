@@ -196,6 +196,14 @@ rxTest({
     expect_lt(.r$fd, 1e-5)
   })
 
+  test_that(".rxSensTangent refuses a linCmt() model", {
+    skip_if_not_installed("symengine")
+    .m <- rxode2("cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+    cp <- linCmt()
+    d/dt(eff) = kin - kout * eff")
+    expect_error(.rxSensTangent(.m, c("eta.cl", "eta.v"), "tcl"), "linCmt")
+  })
+
   test_that("options(rxode2.sensSymmetric) leaves a calcSens3 subset of calcSens2 on the dense grid", {
     skip_if_not_installed("symengine")
     .txt <- "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)

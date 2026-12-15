@@ -40,7 +40,6 @@
   every coupling, so solutions agree within the solver tolerance; only the
   corrector work changes (fewer right-hand side calls and a much smaller
   factorization, more steps on small stiff systems).
-
 - `etTrans()` records the mean and standard deviation of the observations per
   subject, overall and per endpoint (computed by Welford's method while the
   dataset is built), and the new developer function `rxSparseRich()` uses them
