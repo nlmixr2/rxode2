@@ -5745,9 +5745,10 @@ struct ssAdvanceScope {
   }
 };
 
-// Forward eventSens, an ss = 2 bolus record that its lag moves as a whole (classic EVID 120): the added regimen's
-// periodic sensitivity carries -f(x_ss)*dlag, where the exact jump has f(x-) - f(x- + x_ss); add the difference
-// dlag*D, D = f(x-) + f(x_ss) - f(x+), which is zero on a linear model (#2428).
+// Forward eventSens, an ss = 2 record that its lag moves as a whole (classic EVID 120, 10220): the added regimen's
+// periodic sensitivity (after its own infusion start) carries -f(x_ss)*dlag, where the exact jump has
+// f0(x-) - f(x- + x_ss), f0 with the rates before the record (handleSS zeroed them); add the difference
+// dlag*D, D = f0(x-) + f(x_ss) - f(x+), which is zero on a linear model (#2428).
 struct esSS2Lag {
   rx_solving_options_ind *ind;
   int id, cmt, neq;
@@ -5756,10 +5757,18 @@ struct esSS2Lag {
   std::vector<double> dLag;
 };
 
-// The right-hand side at state j (all neq rows when full, else the physical ones)
+// The right-hand side at state j (all neq rows when full, else the physical ones); the state before the record takes
+// the rates before it, which handleSS zeroed
 static inline int esSS2LagRhs(esSS2Lag &s, int j, bool full, double *out) {
   int ns = _rxEsNState;
-  return full ? _esRhsFull(s.id, s.t, s.y[j], s.neq, out, s.ind) : _esRhs(s.id, s.t, s.y[j], ns, s.neq, out, s.ind);
+  std::vector<double> rate;
+  if (j == 0) {
+    rxMemAssign(fixed, rate, s.ind->InfusionRate, s.ind->InfusionRate + ns);
+    std::fill(s.ind->InfusionRate, s.ind->InfusionRate + ns, 0.0);
+  }
+  int ok = full ? _esRhsFull(s.id, s.t, s.y[j], s.neq, out, s.ind) : _esRhs(s.id, s.t, s.y[j], ns, s.neq, out, s.ind);
+  if (j == 0) std::copy(rate.begin(), rate.end(), s.ind->InfusionRate);
+  return ok;
 }
 
 // D (n rows: the physical ones, or all neq for the sensitivity rows); the right-hand sides at the three states in f
@@ -6769,7 +6778,7 @@ void handleSS(int *neq,
       std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
       if (op->adjoint) _adjSS2add = ssAdd;
       std::vector<double> ySs;
-      bool esLagFix = !isRateDose && !isSsLag && _esOn() && dLagEs != NULL;
+      bool esLagFix = !isSsLag && !skipDosingEvent && _esOn() && dLagEs != NULL;
       if (esLagFix) rxMemAssign(fixed, ySs, yp, yp + neq[0]);
       for (j = neq[0];j--;) yp[j]+=ssAdd[j];
       if (esLagFix) esSS2LagFix(ind, id, ind->cmt, neq[0], xout, ind->solveSave, ySs.data(), yp);

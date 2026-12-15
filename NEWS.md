@@ -1408,8 +1408,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
-- On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record whose
-  `alag()` reads a parameter now use the exact jump; they were off after the record (#2428).
+- On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record or a
+  classic ss = 2 infusion (`10220`) whose `alag()` reads a parameter now use the exact jump; they were off after the
+  record (#2428).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
