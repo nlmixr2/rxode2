@@ -8625,6 +8625,21 @@ struct rk4s_dde {
       if (hasDtau) for (int q = 0; q < ndt; ++q) DTAU[n*ndt+q] = ind->lhs[dtauOff+q];
     }
   }
+  // true when the subject's delay history is exactly the recorded steps
+  bool histIsRecord(const rx_solving_options_ind *ind) const {
+    const rk4s_rec &r = *rec; size_t nStep = r.nStep(), nb = (size_t)nBase;
+    if (nStep == 0 || r.yEnd.size() != nStep * nb || r.yStart.size() != nStep * nb) return false;
+    if (ind->delayHistN != (int)nStep || ind->delayHist == NULL) return false;
+    int stride = ind->delayHistStride;
+    for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return false;
+    return true;
+  }
+  // step n's dJ/d(delay(y)) from the lhs just evaluated at its start
+  void copyJd0(size_t n, const rx_solving_options_ind *ind, int jdOff, int njd) {
+    double *jd = &Jd0[n * (size_t)njd];
+    for (int q = 0; q < njd; ++q) jd[q] = ind->lhs[jdOff + q];
+    rk4sZeroOffRows(rk4sCtxOn(*rec, n), jd, nBase, (size_t)nfx);
+  }
   // The exact form, when the subject's history is the recorded steps: nS(n) stages of step n, cOf(n, i) their c,
   // stageY(n, i) their states.
   template<class NS, class CO, class SY>
@@ -8633,9 +8648,7 @@ struct rk4s_dde {
     exact = false;
     if (!active || rec == NULL) return;
     const rk4s_rec &r = *rec; size_t nStep = r.nStep(); int nb = nBase, nfp = nb * np;
-    if (nStep == 0 || r.yEnd.size() != nStep * (size_t)nb || r.yStart.size() != nStep * (size_t)nb || ind->delayHistN != (int)nStep || ind->delayHist == NULL) return;
-    int stride = ind->delayHistStride;
-    for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return;
+    if (!histIsRecord(ind)) return;
     t0Hist = ind->delayT0;
     int fxdOff = op->adjFxdOff, tauOff = op->adjTauOff;
     stOff.clear(); size_t tot = 0;
@@ -8663,11 +8676,7 @@ struct rk4s_dde {
         at(n, r.t0[n] + c * h, stageY(n, i), fx.data(), fp.data(), &sFXd[k*nfx], &sTAU[k*nfx]);
       }
       at(n, r.t0[n], &r.yStart[n*nb], &J0[n*nfx], &FP0[n*nfp], &FXd0[n*nfx], &TAU0[n*nfx]);
-      if (jdOff >= 0) {
-        double *jd = &Jd0[n * (size_t)njd];
-        for (int q = 0; q < njd; ++q) jd[q] = ind->lhs[jdOff + q];
-        rk4sZeroOffRows(rk4sCtxOn(r, n), jd, nb, (size_t)nfx);
-      }
+      if (jdOff >= 0) copyJd0(n, ind, jdOff, njd);
       at(n, r.t0[n] + h, &r.yEnd[n*nb], &Je[n*nfx], &FPe[n*nfp], &FXde[n*nfx], &TAUe[n*nfx]);
     }
     rxAdjAssign(pL, (nStep + 1) * (size_t)nb, 0.0); rxAdjAssign(pR, (nStep + 1) * (size_t)nb, 0.0);
