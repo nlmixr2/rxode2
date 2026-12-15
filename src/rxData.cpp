@@ -6691,12 +6691,22 @@ static inline int rxPeerReadLayout(SEXP mv, rxPeerLayout *pl) {
   return 1;
 }
 
+// A pure linCmt() installed model with carry states and a pure linCmt() peer that has none: the peer drops
+// exactly the carry states, which ind_solve() takes through the closed-form solve (indIsPureLinCmt(), #2257).
+static inline int rxPeerDropsCarryOnly(const rxPeerLayout *pl, int neq, rx_solving_options *op) {
+  return (op->linOffset == 0 && op->numLinCarry > 0 && pl->carry == 0 &&
+          op->neq == op->numLin + op->numLinSens + op->numLinCarry &&
+          pl->neq == pl->lin + pl->sens && neq == pl->neq) ? 1 : 0;
+}
+
 // Does a peer with linCmt() compartments have the installed model's exact layout?
+// (or, for a pure linCmt() model, its layout without the carry states)
 static inline int rxPeerLinCmtMatches(SEXP mv, const rxPeerLayout *pl, int neq,
                                       rx_solving_options *op) {
+  const int dropC = rxPeerDropsCarryOnly(pl, neq, op);
   if (pl->lin != op->numLin || pl->sens != op->numLinSens ||
-      pl->carry != op->numLinCarry || pl->depot != op->depotLin ||
-      pl->neq != op->neq || neq != op->neq) return 0;
+      pl->depot != op->depotLin) return 0;
+  if (!dropC && (pl->carry != op->numLinCarry || pl->neq != op->neq || neq != op->neq)) return 0;
   int pOff = pl->neq - pl->lin - pl->sens - pl->carry;
   if (pOff != op->linOffset) return 0;
   return (rxPeerPropMask(mv, pOff, pl->lin, 4) == op->linCmtLagMask &&
