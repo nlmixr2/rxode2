@@ -13,7 +13,7 @@
 #' event jumps address the pair grid).  The Laplace information adds its sigma rows on top of this
 #' model.
 #'
-#' @param model rxode2 model (anything `rxModelVars()` accepts; not `linCmt()`)
+#' @param model rxode2 model (anything `rxModelVars()` accepts; not `linCmt()`, `matExp()` or `indLin()`)
 #' @param eta random-effect parameter names
 #' @param theta swept theta names (those without an eta that need a direction)
 #' @param prune,symmetric build the pruned symmetric layout (default); pruning is
@@ -26,15 +26,15 @@
 .rxSensTangent <- function(model, eta, theta = character(0), prune = TRUE, symmetric = prune) {
   force(symmetric)
   .mv0 <- rxModelVars(model)
-  if (.rxLinNcmt(.mv0)["numLin"] > 0L) {
-    stop("'.rxSensTangent()' does not support linCmt() models", call. = FALSE)
+  if (.rxLinNcmt(.mv0)["numLin"] > 0L || length(.mv0$indLin) > 0L) {
+    stop("'.rxSensTangent()' does not support linCmt(), matExp() or indLin() models", call. = FALSE)
   }
   if (length(unlist(.rxEventSensProp(.mv0))) || isTRUE(as.integer(.mv0$nMtime) > 0L)) {
     prune <- FALSE
   }
   .old <- options(rxode2.sensPrune = prune, rxode2.sensSymmetric = symmetric)
   on.exit(options(.old))
-  .mv <- rxGetModel(model, calcSens = c(eta, theta), calcSens2 = eta, collapseModel = FALSE)
+  .mv <- rxGetModel(.mv0, calcSens = c(eta, theta), calcSens2 = eta, collapseModel = FALSE)
   .st <- .mv$state
   .base <- rxStateOde(.mv0)
   .by <- rep(.rxSensNameSE(eta), each = length(.base))

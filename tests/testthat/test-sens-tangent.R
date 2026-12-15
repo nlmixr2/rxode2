@@ -196,23 +196,63 @@ rxTest({
     expect_lt(.r$fd, 1e-5)
   })
 
-  test_that(".rxSensTangent refuses a linCmt() model", {
+  test_that(".rxSensTangent: a mirror rewrite matches whole state names only", {
+    skip_on_cran()
     skip_if_not_installed("symengine")
+    .txt <- "ka <- exp(tka); cl <- exp(tcl + a); v <- exp(tv + a_)
+    f(depot) <- 1/(1 + center/100)
+    d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center"
+    .g <- .rxSensTangent(.txt, c("a", "a_"), "tka")
+    expect_identical(rxode2(.g$model)$eventSens, "jump")
+  })
+
+  test_that(".rxSensTangent takes a model function and refuses linCmt()/matExp() models", {
+    skip_if_not_installed("symengine")
+    .f <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+      })
+    }
+    expect_true("rx__sens_center_BY_eta.cl_BY_eta.v__" %in% .rxSensTangent(.f, c("eta.cl", "eta.v"), "tka")$tangent)
     .m <- rxode2("cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
     cp <- linCmt()
     d/dt(eff) = kin - kout * eff")
     expect_error(.rxSensTangent(.m, c("eta.cl", "eta.v"), "tcl"), "linCmt")
+    .m <- rxode2("matExp()
+    cmt(depot); cmt(center)
+    k_depot_center = exp(tka)
+    k_center_output = exp(tcl + eta.cl) / exp(tv + eta.v)")
+    expect_error(.rxSensTangent(.m, c("eta.cl", "eta.v"), "tka"), "matExp")
   })
 
-  test_that("options(rxode2.sensSymmetric) leaves a calcSens3 subset of calcSens2 on the dense grid", {
+  test_that("options(rxode2.sensSymmetric) leaves a third-order build on the dense grid", {
     skip_if_not_installed("symengine")
     .txt <- "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
     d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center"
-    .st <- function() {
-      rxGetModel(.txt, calcSens = c("eta.cl", "eta.v", "tka"), calcSens2 = c("eta.cl", "eta.v"), calcSens3 = "eta.cl", collapseModel = FALSE)$state
+    .st <- function(s3) {
+      rxGetModel(
+        .txt,
+        calcSens = c("eta.cl", "eta.v", "tka"),
+        calcSens2 = c("eta.cl", "eta.v"),
+        calcSens3 = s3,
+        collapseModel = FALSE
+      )$state
     }
-    .dense <- .st()
-    withr::with_options(list(rxode2.sensSymmetric = TRUE), expect_identical(.st(), .dense))
+    for (.s3 in list("eta.cl", c("eta.cl", "eta.v"))) {
+      .dense <- .st(.s3)
+      withr::with_options(list(rxode2.sensSymmetric = TRUE), expect_identical(.st(.s3), .dense))
+    }
   })
 
   test_that(".rxSens symmetric over a vars2 subset also drops mirrors with modeled dose parameters", {

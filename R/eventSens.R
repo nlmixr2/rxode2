@@ -1661,8 +1661,13 @@
         for (.q in .q2) {
           .e <- .rxEventSensD2Expr(.sym, .p, .q, .states)
           if (.e != "0" && .e != "0.0") {
-            for (.i in seq_along(.mir)) {
-              .e <- gsub(names(.mir)[.i], .mir[.i], .e, fixed = TRUE)
+            if (length(.mir)) {
+              .m <- gregexpr("rx__sens_[A-Za-z0-9_.]+", .e)
+              regmatches(.e, .m) <- lapply(regmatches(.e, .m), function(x) {
+                .w <- x %in% names(.mir)
+                x[.w] <- .mir[x[.w]]
+                x
+              })
             }
             .rows[[length(.rows) + 1L]] <-
               data.frame(cmt = .c, cmtName = .nm, p = .p, q = .q, expr = .e, stringsAsFactors = FALSE)
