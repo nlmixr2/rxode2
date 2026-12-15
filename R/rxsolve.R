@@ -4432,12 +4432,12 @@ rxSolve.default <- function(
   }
   # The ss solve of a delay() model records the steady-state history that
   # delay() reads after the dose; no adjoint driver carries its sensitivity
-  # (#2386).  An event data frame given as params is swapped into events later.
+  # (#2386).  An event table given as params is swapped into events later.
   if (
     .ctl$method >= 200L &&
       isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) &&
       any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
-      .rxEventsHaveSs(if (is.null(events) && rxIs(params, "event.data.frame")) params else events)
+      .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
   ) {
     stop(
       "adjoint sensitivities do not yet support a steady-state (ss) dose ",

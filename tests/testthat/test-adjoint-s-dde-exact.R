@@ -145,5 +145,10 @@ rxTest({
       .df[[.pn]] <- .p[[.pn]]
     }
     expect_error(rxSolve(.b$model, .df, method = "rk4s"), .msg)
+    # the event table first and the parameters second, or as an event matrix
+    .df <- .df[, setdiff(names(.df), names(.p))]
+    expect_error(rxSolve(.b$model, .df, .p, method = "rk4s"), .msg)
+    .df$cmt <- 1L
+    expect_error(rxSolve(.b$model, as.matrix(.df), .p, method = "rk4s"), .msg)
   })
 })
