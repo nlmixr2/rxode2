@@ -46,10 +46,10 @@ rxTest({
       hmin = if (m %in% c("rk4s", "abs")) 0.002 else 0
     )
   }
-  .expectFd <- function(txt, ev, p, tol = 1e-7) {
+  .expectFd <- function(txt, ev, p, tol = 1e-7, meths = .meths) {
     .ref <- .fdSens(txt, ev, p)
     .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    for (.m in .meths) {
+    for (.m in meths) {
       .a <- .adj(txt, ev, p, .m)
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(.m, .n))
@@ -97,6 +97,18 @@ rxTest({
         et(time = 6, amt = 0, evid = 2, cmt = "b") |>
         et(.ot),
       .p
+    )
+  })
+
+  test_that("a Jacobian that reads the history: the frozen-W step of ros4s (#2385)", {
+    .ev <- et(amt = 10, cmt = "y") |> et(c(0.7, 1.8, 2.9, 4, 5.1, 6.2, 7.3, 8.4))
+    .expectFd("d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, 1.3) - k*z", .ev, c(ka = 0.8, k = 0.3))
+    # radauiia5s reads the delayed dose arrival at its first stage (#2370)
+    .expectFd(
+      "d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, tau) - k*z",
+      .ev,
+      c(ka = 0.8, k = 0.3, tau = 1.3),
+      meths = setdiff(.meths, "radauiia5s")
     )
   })
 
