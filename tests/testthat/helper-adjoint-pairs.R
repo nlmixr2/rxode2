@@ -1,4 +1,4 @@
-# The harness of the liblsodaadj pair-row tests (test-adjoint-pairs-events.R, test-adjoint-pairs-lag.R), as an
+# The harness of the liblsodaadj pair-row tests (test-adjoint-pairs-events.R, -ss.R, -lag.R), as an
 # environment each file imports.
 # Pair rows of the liblsodaadj reversal across event records, against the forward sensitivities of the same
 # model and data.  The solve is the plain second-order sensitivity model (every state a recorded base state,
@@ -81,10 +81,6 @@
     .i <- (c - 1L) %/% length(.st)
     .xs <- .st[(c - 1L) %% length(.st) + 1L]
     if (.i == 0L) .sn(.xs, a, b) else .sn(.xs, .eta[.i], a, b)
-  }
-  .obsRows <- function(ev) {
-    .e <- as.data.frame(ev)
-    .e$evid == 0
   }
   # pair rows of every subject for K random cover sets; `ref`: the same contraction of the third-order forward solve
   .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L, np = 0L, ...) {
