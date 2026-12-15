@@ -318,9 +318,10 @@
     for (.e in c(.J, .JJ, list(bio, .L))) {
       for (.v in c("t", covs)) {
         if (!.rxSEisZero(.d(.e, .v))) {
-          return(.no(
-            "an eta in the lag of a bolus whose bioavailability, lag or Jacobian reads the time or a covariate (second order)"
-          ))
+          return(.no(paste(
+            "an eta in the lag of a bolus whose bioavailability, lag or Jacobian",
+            "reads the time or a covariate (second order)"
+          )))
         }
       }
       for (.s in st) {
