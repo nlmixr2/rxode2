@@ -83,7 +83,7 @@ jobs:
               "library(data.table)",
               "options(rxode2.useLinCmt = FALSE)",
               "testthat::test_dir(%s, filter = %s, package = 'rxode2',",
-              "  load_package = 'installed', stop_on_failure = FALSE,",
+              "  load_package = 'installed', stop_on_failure = TRUE,",
               "  reporter = testthat::ProgressReporter$new(show_praise = FALSE))",
               sep = "\n"
             ),
