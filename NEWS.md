@@ -632,8 +632,8 @@
   declines an eta in a dosing modifier when the model reads `dosenum()`,
   `dose()`, `podo()` or `transit()` (the split copies count as doses), an eta
   in a lag when the model reads the time since a dose (`tad()`, `tlast()`,
-  `tafd()`, `tfirst()`), and any dose of a model that pushes doses with
-  `evid_()` (#2219).
+  `tafd()`, `tfirst()`), and an eta in a dosing modifier of a model that
+  pushes doses with `evid_()` (#2219).
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
   an Omega that is a single full block of 3 or more etas flagged the wrong
