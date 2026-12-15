@@ -315,20 +315,45 @@ rxTest({
     .rF <- suppressWarnings(.run(.Mc, .p3, .evF))
     .expectPairs(.rF)
     expect_identical(suppressWarnings(.run(.Mc, .p3, .evF, cores = 4L))$pair, .rF$pair)
-    .expectPairs(suppressWarnings(.run(.Mc, .p3, .mkEv(function(.i) et(amt = 115, rate = 10, cmt = "central", ii = 12, ss = 1)))))
-    .expectPairs(suppressWarnings(.run(.Mc, .p3, .mkEv(function(.i) {
-      et(amt = 50, cmt = "depot") |> et(time = c(3, 4.5, 7)[.i], amt = 100, rate = 40, cmt = "central", ii = 12, ss = 1)
-    }))))
-    .expectPairs(suppressWarnings(.run(.Mc, .p3, .mkEv(function(.i) et(amt = 0, rate = c(10, 5, 20)[.i], cmt = "central", ss = 1)))))
+    .expectPairs(suppressWarnings(.run(
+      .Mc,
+      .p3,
+      .mkEv(function(.i) et(amt = 115, rate = 10, cmt = "central", ii = 12, ss = 1))
+    )))
+    .expectPairs(suppressWarnings(.run(
+      .Mc,
+      .p3,
+      .mkEv(function(.i) {
+        et(amt = 50, cmt = "depot") |>
+          et(time = c(3, 4.5, 7)[.i], amt = 100, rate = 40, cmt = "central", ii = 12, ss = 1)
+      })
+    )))
+    .expectPairs(suppressWarnings(.run(
+      .Mc,
+      .p3,
+      .mkEv(function(.i) et(amt = 0, rate = c(10, 5, 20)[.i], cmt = "central", ss = 1))
+    )))
     # a bolus into the lagged compartment: flow lag, the dose, flow ii - lag
     .Md <- .mk("alag(depot) = 0.5")
-    .expectPairs(suppressWarnings(.run(.Md, .p3, .mkEv(function(.i) {
-      et(amt = 100, cmt = "depot", ii = c(12, 8, 24)[.i], ss = 1, addl = c(1, 2, 0)[.i])
-    }))))
-    .expectPairs(suppressWarnings(.run(.Md, .p3, .mkEv(function(.i) {
-      et(amt = 50, cmt = "depot") |> et(time = c(3, 4.5, 7)[.i], amt = 100, cmt = "depot", ii = 12, ss = 1)
-    }))))
-    .expectPairs(suppressWarnings(.run(.Md, .p3, .mkEv(function(.i) et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1)))))
+    .expectPairs(suppressWarnings(.run(
+      .Md,
+      .p3,
+      .mkEv(function(.i) {
+        et(amt = 100, cmt = "depot", ii = c(12, 8, 24)[.i], ss = 1, addl = c(1, 2, 0)[.i])
+      })
+    )))
+    .expectPairs(suppressWarnings(.run(
+      .Md,
+      .p3,
+      .mkEv(function(.i) {
+        et(amt = 50, cmt = "depot") |> et(time = c(3, 4.5, 7)[.i], amt = 100, cmt = "depot", ii = 12, ss = 1)
+      })
+    )))
+    .expectPairs(suppressWarnings(.run(
+      .Md,
+      .p3,
+      .mkEv(function(.i) et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1))
+    )))
   })
 
   test_that("a bioavailability that reads the directions: the bolus's second-order jump term", {
