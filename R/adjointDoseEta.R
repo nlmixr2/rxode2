@@ -316,11 +316,11 @@
     })
     names(.JJ) <- st
     for (.e in c(.J, .JJ, list(bio, .L))) {
-      for (.v in c("t", covs)) {
+      for (.v in c("t", "newind", covs)) {
         if (!.rxSEisZero(.d(.e, .v))) {
           return(.no(paste(
             "an eta in the lag of a bolus whose bioavailability, lag or Jacobian",
-            "reads the time or a covariate (second order)"
+            "reads the time, newind or a covariate (second order)"
           )))
         }
       }

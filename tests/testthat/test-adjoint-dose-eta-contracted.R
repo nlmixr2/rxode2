@@ -242,6 +242,8 @@ rxTest({
     expect_match(.why(.tm, "eta.lag"), "reads the time")
     # a lag that reads the time (read at the dose record, the copy at arrival)
     expect_match(.why(paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag + 0.01 * t)"), "eta.lag"), "reads the time")
+    # a lag that reads newind (the dose record's, the copy reads the arrival's)
+    expect_match(.why(paste0(.oral, "\nalag(depot) <- newind * exp(tlag + eta.lag)"), "eta.lag"), "reads the time")
     # a covariate in the Jacobian column under an eta in the lag; without the lag eta it is taken
     .cv <- sub("ka * depot", "ka * WT * depot", .oral, fixed = TRUE)
     .cv <- paste0(.cv, "\nalag(depot) <- exp(tlag + eta.lag)\nf(depot) <- expit(tF + eta.F)")
