@@ -96,6 +96,12 @@ rxTest({
     .ddeSsCompare("dop853", tau = 30, t0 = 48)
   })
 
+  test_that("a dose pushed by an ss lag past ii leaves the outputs before it alone (#2403)", {
+    for (.meth in c("dop853", "ros4", "dop5", "bs")) {
+      .ddeSsCompare(.meth, tau = 4, lagD = 30, mod = .ddeSsModNoIni)
+    }
+  })
+
   test_that("a constant steady-state infusion (ii = 0) with delay() (#1447)", {
     .ss <- data.frame(
       id = 1,

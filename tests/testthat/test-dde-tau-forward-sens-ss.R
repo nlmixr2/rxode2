@@ -67,6 +67,12 @@ rxTest({
     .ref <- .fd2(.ev, .p2, .txt3)
     .s <- as.data.frame(rxSolve(.m3, .ev, params = .p2, atol = 1e-10, rtol = 1e-10))
     expect_lt(max(abs(.s$rx__sens_b_BY_tau__ - .ref[, "tau"])) / max(abs(.ref[, "tau"])), 1e-5, label = "alag")
+    # the dense odeint solvers, whose pushed jump must not refill earlier outputs
+    .ref <- .fd2(.ev, .p2)
+    for (.meth in c("ros4", "dop5", "bs")) {
+      .s <- as.data.frame(rxSolve(.m2, .ev, params = .p2, atol = 1e-10, rtol = 1e-10, method = .meth))
+      expect_lt(max(abs(.s$rx__sens_b_BY_tau__ - .ref[, "tau"])) / max(abs(.ref[, "tau"])), 1e-4, label = .meth)
+    }
   })
 
   test_that("steady-state delay() jumps: rounding, delay() in the jump, evid = 4, addlDropSs, nested solves (#2403)", {
