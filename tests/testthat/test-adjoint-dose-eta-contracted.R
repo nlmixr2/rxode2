@@ -205,8 +205,8 @@ rxTest({
 
   test_that("the uncovered second-order cases say why", {
     .w <- .wn(c("eta.F", "eta.lag"))
-    .why <- function(base, dirs = c("eta.F", "eta.lag"), kind = "bolus") {
-      .rxAdjointDoseTangents(base, dirs, .tan, kind, contracted = .sg, weight = .w)$why
+    .why <- function(base, dirs = c("eta.F", "eta.lag"), kind = "bolus", covs = character(0)) {
+      .rxAdjointDoseTangents(base, dirs, .tan, kind, contracted = .sg, weight = .w, covs = covs)$why
     }
     # no eta in f() or alag(): nothing to add
     expect_null(.why(paste0(.oral, "\nf(depot) <- expit(tF)")))
@@ -240,6 +240,13 @@ rxTest({
     # a bioavailability that reads the time under an eta in the lag
     .tm <- paste0(.oral, "\nf(depot) <- expit(tF + 0.01 * t)\nalag(depot) <- exp(tlag + eta.lag)")
     expect_match(.why(.tm, "eta.lag"), "reads the time")
+    # a lag that reads the time (read at the dose record, the copy at arrival)
+    expect_match(.why(paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag + 0.01 * t)"), "eta.lag"), "reads the time")
+    # a covariate in the Jacobian column under an eta in the lag; without the lag eta it is taken
+    .cv <- sub("ka * depot", "ka * WT * depot", .oral, fixed = TRUE)
+    .cv <- paste0(.cv, "\nalag(depot) <- exp(tlag + eta.lag)\nf(depot) <- expit(tF + eta.F)")
+    expect_match(.why(.cv, covs = "WT"), "covariate")
+    expect_null(.why(.cv, "eta.F", covs = "WT"))
     # a contracted state the caller does not have
     expect_match(
       .rxAdjointDoseTangents(

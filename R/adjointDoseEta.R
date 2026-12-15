@@ -15,7 +15,8 @@
 ## With `contracted` and `weight`, the contracted second-order states
 ## sigma_j = sum_kl W_kl d2x_j/deta_k deta_l (W symmetric) get the dose of the
 ## second derivative of the jump map along the tangents in the same way (a
-## bolus only, see .rxAdjointDoseContracted()).
+## bolus only, see .rxAdjointDoseContracted()); `covs` names the model's
+## covariates, which an eta-lag jump may not read.
 ##
 ## Returns list(lines, why): `lines` are the model lines to append (empty when
 ## no eta is in f()/alag()), `why` the reason this case is not covered.
@@ -25,7 +26,8 @@
   tangent,
   kind = c("bolus", "infusion"),
   contracted = NULL,
-  weight = NULL
+  weight = NULL,
+  covs = character(0)
 ) {
   kind <- match.arg(kind)
   .no <- function(why) list(lines = character(0), why = why)
@@ -259,7 +261,7 @@
     }
   }
   if (!is.null(contracted)) {
-    .s2 <- .rxAdjointDoseContracted(.model, .st, .c, .x, .F, dirs, contracted, weight)
+    .s2 <- .rxAdjointDoseContracted(.model, .st, .c, .x, .F, dirs, contracted, weight, covs)
     if (!is.null(.s2$why)) {
       return(.no(.s2$why))
     }
@@ -281,8 +283,10 @@
 ## sigma_j = sum_kl W_kl S_jkl gets the copy f(sigma_j) = sum_kl W_kl E_jkl
 ## with the dose's own lag; the sweep reverses it like the tangents' copies.
 ## `weight(k, l)` names W_kl for k before l in `dirs` (off-diagonal entries
-## count twice).  Covariates are read at the dose.  Returns list(lines, tg, why).
-.rxAdjointDoseContracted <- function(model, st, cmt, dose, bio, dirs, contracted, weight) {
+## count twice).  Under an eta in L, F, L, J_c and J J_c may not read the time
+## or a covariate (`covs`): L is read at the dose record, the copy at arrival,
+## and the jump has no time-derivative term.  Returns list(lines, tg, why).
+.rxAdjointDoseContracted <- function(model, st, cmt, dose, bio, dirs, contracted, weight, covs = character(0)) {
   .no <- function(why) list(lines = character(0), tg = character(0), why = why)
   .get <- function(nm) get0(nm, envir = model, inherits = FALSE)
   .d <- function(e, p) symengine::D(e, .rxSEres(p))
@@ -311,9 +315,13 @@
       .e
     })
     names(.JJ) <- st
-    for (.e in c(.J, .JJ, list(bio))) {
-      if (!.rxSEisZero(.d(.e, "t"))) {
-        return(.no("an eta in the lag of a bolus whose bioavailability or Jacobian reads the time (second order)"))
+    for (.e in c(.J, .JJ, list(bio, .L))) {
+      for (.v in c("t", covs)) {
+        if (!.rxSEisZero(.d(.e, .v))) {
+          return(.no(
+            "an eta in the lag of a bolus whose bioavailability, lag or Jacobian reads the time or a covariate (second order)"
+          ))
+        }
       }
       for (.s in st) {
         if (!.rxSEisZero(.d(.e, .s))) {
