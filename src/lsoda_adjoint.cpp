@@ -3209,7 +3209,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (S.dur2 > 0.0) { ind->InfusionRate[S.cmt] = S.rate2; rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), t, t + S.dur2, &Q.rec, scr); }
           }
           std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
-          // a lagged period closes on the snapshot (the solve's periodic state): else the record is not the solve's map
+          // a lagged period closes on the snapshot (the solve's periodic state): else the record is not the solve's map (as
+          // for a bioavailability that reads a direction, whose regimen also doses the tangents' copies: not replayed here,
+          // nlmixr2/rxode2#2193)
           if (lagged) {
             double dmax = 0.0, sc = 1e-300;
             for (int j = 0; j < nBase; ++j) { dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j])); }
