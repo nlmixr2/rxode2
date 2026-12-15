@@ -1,6 +1,10 @@
 ## Expansion of model expressions on grids (gridded names, indexing,
 ## integrate() and difference operators), for R/pde.R.
 
+.rxPdeStop <- function(...) {
+  stop(..., call. = FALSE)
+}
+
 ## A gridded variable or grid coordinate written as a bare name.
 .rxPdeExprName <- function(e, env, ctx) {
   .s <- as.character(e)
@@ -223,3 +227,4 @@
   .allow <- setdiff(allow, names(env$vars))
   any(.n %in% setdiff(c(names(env$vars), names(env$grids), names(env$ops), "integrate"), .allow))
 }
+
