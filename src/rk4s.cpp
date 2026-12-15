@@ -8549,15 +8549,17 @@ static inline void rksFtT(const double *ftx, const double *ftp, const double *r,
 // has delay().
 struct rk4s_dde {
   bool active = false, hasDtau = false, exact = false;
-  int nBase = 0, nfx = 0, np = 0, cSub = 0, eff = 0, fxdOff = -1;
+  int nBase = 0, nfx = 0, np = 0, cSub = 0, eff = 0, fxdOff = -1, dlagOff = -1;
   const rk4s_rec *rec = nullptr;
   rx_solving_options_ind *ind = nullptr;
   std::vector<double> FXd, TAU, DTAU, lamStore;   // DTAU: per step (i*nBase+j)*np+p
   // each step's recorded stage states (rec->a from stAOff[n], nBase apart) and their times
   std::vector<size_t> stAOff, stTOff; std::vector<double> stT;
   // the dose arrivals in time order (rxDdeArrivalShares), built on the first
-  // applyDoseJumps; shares[K] holds their shares when the first K reach the obs
+  // applyDoseJumps; shares[K] holds their shares when the first K reach the obs.
+  // arrDlag: a bolus arrival's dlag_j/dp (np, empty when no modeled alag() moves it)
   std::vector<rxDdeArrival> arr; std::vector<size_t> arrAfter; bool arrOn = false;
+  std::vector<std::vector<double> > arrDlag;
   std::vector<std::vector<double> > shares;
   double tObs = 0.0; size_t fromStep = 0;
   // exact form: per stage (stOff[n] + i) its F_Xd, tau and c; per step its start (stage 0) and end f's
@@ -8594,14 +8596,14 @@ struct rk4s_dde {
     int tauOff = op->adjTauOff, dtauOff = op->adjDtauOff;
     active = (fxdOff >= 0 && tauOff >= 0);
     if (!active) return;
-    rec = &r; nBase = nb; nfx = nb*nb; np = np_; hasDtau = (dtauOff >= 0);
+    rec = &r; nBase = nb; nfx = nb*nb; np = np_; hasDtau = (dtauOff >= 0); dlagOff = op->adjDlagOff;
     cSub = cSub_; eff = eff_; this->ind = ind; arrOn = false;
     size_t nStep = r.nStep(); int ndt = nfx*np;
     FXd.resize(nStep*nfx); TAU.resize(nStep*nfx); if (hasDtau) DTAU.resize(nStep*ndt);
     stAOff.clear(); stTOff.clear(); stT.clear();
     for (size_t n = 0; n < nStep; ++n) {
       const double *a0 = stageStart(n);
-      if (hasDtau) {
+      if (hasDtau || dlagOff >= 0) {   // the arrivals' state (stateAt)
         const double *c = NULL; int ns = stageC(n, &c);
         stAOff.push_back((size_t)(a0 - r.a.data())); stTOff.push_back(stT.size());
         for (int i = 0; i < ns; ++i) stT.push_back(r.t0[n] + c[i] * r.h[n]);
@@ -8818,10 +8820,33 @@ struct rk4s_dde {
     double w = (stT[hi] > stT[lo]) ? (t - stT[lo]) / (stT[hi] - stT[lo]) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }
+  // dlag_j/dp of a bolus d into j, read at its landing time with the state at the start of step sd (as cvodesadj
+  // reads it); empty when there is no modeled alag() or it does not move with the parameters
+  std::vector<double> doseDlag(const rk4s_dose &d, size_t sd) {
+    std::vector<double> r;
+    if (dlagOff < 0 || d.type != 0 || stAOff.size() <= sd) return r;
+    std::vector<double> Ab(eff, 0.0);
+    const double *a0 = &rec->a[stAOff[sd]];
+    for (int q = 0; q < nBase; ++q) Ab[q] = a0[q];
+    int ni0 = ind->_newind;
+    ind->_newind = d.ni;
+    {
+      rxAdjCovStepScope _cs(rec->t0[sd], rec->h[sd]);
+      rk4sCtxScope _cx(rec, sd, ind);
+      rk4sDelayStep _ds(ind, rec->t0[sd], rec->h[sd]);
+      calc_lhs(cSub, btime(d.step), Ab.data(), ind->lhs);
+    }
+    ind->_newind = ni0;
+    const double *dl = ind->lhs + dlagOff + (size_t)d.cmt * np;
+    bool mv = false;
+    for (int p = 0; p < np; ++p) mv = mv || dl[p] != 0.0;
+    if (mv) rxMemAssign(adjointSweep, r, dl, dl + np);
+    return r;
+  }
   // The dose arrivals into the delayed right-hand sides, in time order: a bolus,
   // replace or multiply record into j jumps delay(y_j, tau_ij) at t_dose + tau_ij.
   void buildArrivals(const std::vector<rk4s_dose> &doses) {
-    arrOn = true; arr.clear(); arrAfter.clear(); shares.clear();
+    arrOn = true; arr.clear(); arrAfter.clear(); arrDlag.clear(); shares.clear();
     for (size_t di = 0; di < doses.size(); ++di) {
       const rk4s_dose &d = doses[di];
       if (d.type != 0 && d.type != 5 && d.type != 6) continue;
@@ -8831,27 +8856,30 @@ struct rk4s_dde {
       if (a == 0.0) continue;
       double tDose = btime(d.step);
       size_t sd = (d.step < rec->nStep()) ? d.step : (rec->nStep()-1);
+      std::vector<double> dl;
+      bool dlRead = false;
       for (int istate = 0; istate < nBase; ++istate) {
         double tau = TAU[sd*nfx + istate*nBase + jstate];
         if (tau <= 0.0) continue;                       // no delay(y_j) in f_istate
         double xi = tDose + tau;
         if (xi <= tDose) continue;                      // nothing to propagate
-        bool merged = false;   // records into j at one time arrive as one jump
+        if (!dlRead) { dl = doseDlag(d, sd); dlRead = true; }
+        bool merged = false;   // records into j at one time (and one lag) arrive as one jump
         for (size_t q = 0; q < arr.size(); ++q)
-          if (arr[q].i == istate && arr[q].j == jstate && arr[q].xi == xi) {
+          if (arr[q].i == istate && arr[q].j == jstate && arr[q].xi == xi && arrDlag[q] == dl) {
             arr[q].amt += a;
             if (d.step + 1 < arrAfter[q]) arrAfter[q] = d.step + 1;
             merged = true;
           }
-        if (!merged) { arr.push_back({istate, jstate, xi, a}); arrAfter.push_back(d.step + 1); }
+        if (!merged) { arr.push_back({istate, jstate, xi, a}); arrAfter.push_back(d.step + 1); arrDlag.push_back(dl); }
       }
     }
     std::vector<size_t> ord(arr.size());
     for (size_t q = 0; q < ord.size(); ++q) ord[q] = q;
     std::stable_sort(ord.begin(), ord.end(), [&](size_t x, size_t y) { return arr[x].xi < arr[y].xi; });
-    std::vector<rxDdeArrival> a2; std::vector<size_t> f2;
-    for (size_t q = 0; q < ord.size(); ++q) { a2.push_back(arr[ord[q]]); f2.push_back(arrAfter[ord[q]]); }
-    arr.swap(a2); arrAfter.swap(f2);
+    std::vector<rxDdeArrival> a2; std::vector<size_t> f2; std::vector<std::vector<double> > l2;
+    for (size_t q = 0; q < ord.size(); ++q) { a2.push_back(arr[ord[q]]); f2.push_back(arrAfter[ord[q]]); l2.push_back(arrDlag[ord[q]]); }
+    arr.swap(a2); arrAfter.swap(f2); arrDlag.swap(l2);
     shares = std::vector<std::vector<double> >(arr.size() + 1);
   }
   // The shares of the first K arrivals (those that reach the observation), measured
@@ -8891,9 +8919,10 @@ struct rk4s_dde {
   // xi = t_dose+tau; the 1st-order tau-sensitivity jump  [S_i] = -[f_i](xi)*dtau/dp
   // contributes mu[p] += lam_i(xi) * [S_i]  (the anticipating term already
   // propagates this to 2tau, 3tau, ...).  [f_i] is the measured jump, F_Xd_ij*[y_j]
-  // (one-sided) only without the model's dydt.
+  // (one-sided) only without the model's dydt.  A bolus whose modeled alag() moves
+  // it moves its arrival too: dxi/dp = dtau/dp + dlag_j/dp, as in cvodesadj.
   void applyDoseJumps(std::vector<double> &mu, const std::vector<rk4s_dose> &doses) {
-    if (!active || !hasDtau || doses.empty()) return;
+    if (!active || (!hasDtau && dlagOff < 0) || doses.empty()) return;
     if (!arrOn) buildArrivals(doses);
     size_t K = 0;
     while (K < arr.size() && arr[K].xi <= tObs + 1e-12) ++K;   // the rest are beyond the obs
@@ -8903,8 +8932,12 @@ struct rk4s_dde {
       int istate = arr[q].i, jstate = arr[q].j;
       size_t m; double lami = interpLamI(arr[q].xi, istate, arrAfter[q], &m);
       double jump = sh.empty() ? FXd[m*nfx + istate*nBase + jstate] * arr[q].amt : sh[q];
-      const double *dt = &DTAU[m*ndt + (istate*nBase+jstate)*np];
-      for (int p = 0; p < np; ++p) mu[p] += -lami * jump * dt[p];
+      if (hasDtau) {
+        const double *dt = &DTAU[m*ndt + (istate*nBase+jstate)*np];
+        for (int p = 0; p < np; ++p) mu[p] += -lami * jump * dt[p];
+      }
+      const std::vector<double> &dl = arrDlag[q];
+      for (size_t p = 0; p < dl.size(); ++p) mu[p] += -lami * jump * dl[p];
     }
   }
 
