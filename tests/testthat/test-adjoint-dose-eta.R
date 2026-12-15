@@ -372,9 +372,26 @@ rxTest({
     for (.k in c("bolus", "infusion")) {
       expect_match(
         .rxAdjointDoseTangents(paste0(.tadM, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan, .k)$why,
-        "tad\\(\\)"
+        "dose history"
       )
     }
+    # dosenum() in a right-hand side and tfirst0() in a bioavailability
+    .dn <- sub("q / 3 * peri\n", "q / 3 * peri + 0.1 * dosenum()\n", .oral, fixed = TRUE)
+    expect_match(
+      .rxAdjointDoseTangents(paste0(.dn, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan)$why,
+      "dose history"
+    )
+    expect_match(
+      .rxAdjointDoseTangents(
+        paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)\nf(depot) <- 1 + 0.01 * tfirst0()"),
+        "eta.lag",
+        .tan
+      )$why,
+      "dose history"
+    )
+    # a parameter whose name contains tad is no dose history
+    .kt <- sub("ka * depot", "ktad * depot", .oral, fixed = TRUE)
+    expect_null(.rxAdjointDoseTangents(paste0(.kt, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan)$why)
     expect_null(.rxAdjointDoseTangents(paste0(.tadM, "\nf(depot) <- expit(tF + eta.F)"), "eta.F", .tan)$why)
     # a lag with an infusion together with a modeled F is still declined
     expect_match(

@@ -629,8 +629,9 @@
 - `.rxAdjointDoseTangents()` declines an eta in the lag of a fixed infusion
   into a compartment with a modeled `f()` without an eta, whose tangent
   copies used the record's rate and missed the bioavailability, and an eta in
-  a lag when a right-hand side reads `tad()`, `tlast()`, `tafd()` or
-  `tfirst()`, whose dependence on the moving arrival the copies left out
+  a lag when a right-hand side or dosing modifier reads the dose history
+  (`tad()`, `tlast()`, `tafd()`, `tfirst()`, `dosenum()`, `dose()`,
+  `podo()`), whose dependence on the moving arrival the copies left out
   (#2219).
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,

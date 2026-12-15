@@ -93,21 +93,19 @@
   }
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
-  if (
-    .hasL &&
-      any(vapply(
-        .st,
-        function(.s) {
-          .e <- .get(paste0("rx__d_dt_", .s, "__"))
-          inherits(.e, "Basic") && grepl("tlast|tfirst|tad|tafd", as.character(.e))
-        },
-        logical(1)
-      ))
-  ) {
-    # the right-hand side reads the time since the arrival the lag moves: a term the copies do not have
-    return(.no(
-      "an eta in the lag of a dose into a model whose right-hand side reads tad(), tlast(), tafd() or tfirst()"
-    ))
+  if (.hasL) {
+    # a right-hand side or dosing modifier that reads the dose history depends on the arrival the lag moves: a term
+    # the copies do not have
+    .hist <- "(^|[^A-Za-z0-9_.])(dosenum|tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)\\("
+    .nms <- c(outer(c("rx__d_dt_%s__", "rx_f_%s_", "rx_lag_%s_", "rx_rate_%s_", "rx_dur_%s_"), .st, sprintf))
+    for (.nm in .nms) {
+      .e <- .get(.nm)
+      if (inherits(.e, "Basic") && grepl(.hist, as.character(.e))) {
+        return(.no(
+          "an eta in the lag of a dose into a model that reads the dose history (tad(), tlast(), dosenum(), ...)"
+        ))
+      }
+    }
   }
   # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
   .rd <- character(0)
