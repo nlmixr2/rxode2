@@ -78,7 +78,7 @@ invisible(lapply(list.files("src", "\\.s?o$", full.names = TRUE), unlink));devto
   does in a developer's `-O0` build and a plain `-O2` build never notices.
 - **full** (nightly when main changed, a `/cifull` PR comment, manual run):
   fast plus R-devel/oldrel checks, every test file on all three OSes,
-  coverage and a pkgdown build.
+  coverage (in 8 shards, one Codecov upload each) and a pkgdown build.
 
 Comments count only from owners/members/collaborators. Stacked PRs,
 documentation-only PRs and draft PRs (until marked ready, or commented `/ci`)
