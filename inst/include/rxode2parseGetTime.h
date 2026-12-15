@@ -86,7 +86,10 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
-  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20) {
+  // a compartment turn-off or turn-on (evid=2) stays at its data time, as in
+  // NONMEM, where ALAG moves doses only
+  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20 ||
+      ind->wh0 == EVID0_OFF || ind->wh0 == EVID0_ONDOSE) {
     return time;
   }
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
