@@ -4124,12 +4124,17 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   NULL
 }
 
-## ifelse(c, a, 0) * other (and ifelse(c, 0, b), either side): `other` moves
-## into the branch that is not 0, so a NaN/Inf factor that belongs to the
+## ifelse(c, a, 0) * other, other * ifelse(c, a, 0) and ifelse(c, a, 0) / other
+## (and ifelse(c, 0, b), optionally negated): `other` moves into the branch
+## that is not 0, so a NaN/Inf factor or a 0 denominator that belongs to the
 ## untaken branch never meets the 0, since d(ifelse(c, y, n))/dx has to be
-## ifelse(c, dy/dx, dn/dx).  Same rule as seIfelseMul() in the C translator.
-## NULL when neither operand is an ifelse() with a 0 branch.
+## ifelse(c, dy/dx, dn/dx).  Same rule as seIfelseOp() in the C translator.
+## NULL when no operand is an ifelse() with a 0 branch.
 .rxIfelseParts <- function(txt) {
+  .neg <- startsWith(txt, "-")
+  if (.neg) {
+    txt <- substring(txt, 2L)
+  }
   if (nchar(txt) < 10L || !startsWith(txt, "ifelse(") || !endsWith(txt, ")")) {
     return(NULL)
   }
@@ -4152,41 +4157,61 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   if (length(.pos) != 2L) {
     return(NULL)
   }
-  trimws(c(
-    substr(txt, 8L, .pos[1] - 1L),
-    substr(txt, .pos[1] + 1L, .pos[2] - 1L),
-    substr(txt, .pos[2] + 1L, .n - 1L)
-  ))
+  list(
+    parts = trimws(c(
+      substr(txt, 8L, .pos[1] - 1L),
+      substr(txt, .pos[1] + 1L, .pos[2] - 1L),
+      substr(txt, .pos[2] + 1L, .n - 1L)
+    )),
+    neg = .neg
+  )
 }
 
-.rxIfelseMulBranch <- function(a, other, onLeft) {
-  if (a == "1") {
-    return(other)
-  }
-  if (!grepl("^[A-Za-z0-9_.]*$", a)) {
-    a <- paste0("(", a, ")")
-  }
-  if (onLeft) paste0(a, "*", other) else paste0(other, "*", a)
+.rxIfelsePlain <- function(a) {
+  grepl("^[A-Za-z0-9_.]*$", a)
 }
 
-.rxIfelseGuard <- function(ind, other, onLeft) {
+## the branch a combined with other: mode "r" is a*other, "l" other*a, "/"
+## a/other; neg negates the result
+.rxIfelseMulBranch <- function(a, other, mode, neg) {
+  if (a == "1" && mode != "/") {
+    .r <- other
+  } else {
+    if (!.rxIfelsePlain(a)) {
+      a <- paste0("(", a, ")")
+    }
+    .r <- switch(mode, l = paste0(other, "*", a), r = paste0(a, "*", other), paste0(a, "/", other))
+  }
+  if (!neg) {
+    return(.r)
+  }
+  if (.rxIfelsePlain(.r)) paste0("-", .r) else paste0("-(", .r, ")")
+}
+
+.rxIfelseGuard <- function(ind, other, mode) {
   .p <- .rxIfelseParts(ind)
   if (is.null(.p)) {
     return(NULL)
   }
+  .n <- .p$neg
+  .p <- .p$parts
   if (.p[3] == "0") {
-    return(paste0("ifelse(", .p[1], ", ", .rxIfelseMulBranch(.p[2], other, onLeft), ", 0)"))
+    return(paste0("ifelse(", .p[1], ", ", .rxIfelseMulBranch(.p[2], other, mode, .n), ", 0)"))
   }
   if (.p[2] == "0") {
-    return(paste0("ifelse(", .p[1], ", 0, ", .rxIfelseMulBranch(.p[3], other, onLeft), ")"))
+    return(paste0("ifelse(", .p[1], ", 0, ", .rxIfelseMulBranch(.p[3], other, mode, .n), ")"))
   }
   NULL
 }
 
-.rxIfelseMul <- function(x2, x3) {
-  .g <- .rxIfelseGuard(x3, x2, FALSE)
+## x2 op x3 for op * or /; only the numerator of a division is rewritten
+.rxIfelseOp <- function(x2, op, x3) {
+  if (op == "/") {
+    return(.rxIfelseGuard(x2, x3, "/"))
+  }
+  .g <- .rxIfelseGuard(x3, x2, "l")
   if (is.null(.g)) {
-    .g <- .rxIfelseGuard(x2, x3, TRUE)
+    .g <- .rxIfelseGuard(x2, x3, "r")
   }
   .g
 }
@@ -4279,8 +4304,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (.x1 == "*" && .x2 == "1") {
           return(.x3)
         }
-        if (.x1 == "*") {
-          .g <- .rxIfelseMul(.x2, .x3)
+        if (.x1 == "*" || .x1 == "/") {
+          .g <- .rxIfelseOp(.x2, .x1, .x3)
           if (!is.null(.g)) {
             return(.g)
           }
