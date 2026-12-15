@@ -401,6 +401,12 @@ rxTest({
       )$why,
       "pushes doses"
     )
+    expect_match(
+      .rxAdjointDoseTangents(paste0(.inf, "\nif (t > 100) evid_(t + 1, 1, 10, 1, 0, 0, 0, 0)"), "eta.F", .tan)$why,
+      "pushes doses"
+    )
+    # a dose count read only by an output
+    expect_match(.rxAdjointDoseTangents(paste0(.inf, "\npred <- cent * dosenum()"), "eta.F", .tan)$why, "dosenum")
     # a parameter whose name contains tad is no dose history
     .kt <- sub("ka * depot", "ktad * depot", .oral, fixed = TRUE)
     expect_null(.rxAdjointDoseTangents(paste0(.kt, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan)$why)
