@@ -1826,6 +1826,13 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     if (rxgDevClose(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() are closed
     } else if (show_ode == ode_dydt){
+      // infusionInto(): the source compartment's derivative (its infusion
+      // rate) goes to the target, and the source stays put
+      for (int _k = 0; _k < tb.infIntoAllN; _k++) {
+        int _s = tb.infIntoAll[2 * _k], _d = tb.infIntoAll[2 * _k + 1];
+        sAppend(&sbOut, "  __DDtStateVar__[__DDT%d__] += ((double)(_ON[__DDT%d__]))*__DDtStateVar__[__DDT%d__];\n", _d, _d, _s);
+        sAppend(&sbOut, "  __DDtStateVar__[__DDT%d__] = 0.0;\n", _s);
+      }
       sAppendN(&sbOut,  "  if (*_rxDydtForceNp != 0) "
                "_rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 88);
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);

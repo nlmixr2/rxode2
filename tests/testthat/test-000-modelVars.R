@@ -84,7 +84,7 @@ if (covB == \"same\" ||
     expect_length(blank$strCmpParams, 0)
     expect_equal(names(blank$strCmpParams), character(0))
     expect_equal(
-      tail(names(full), 7),
+      tail(names(full), 8),
       c(
         "splitBolus",
         "strCmpParams",
@@ -92,7 +92,8 @@ if (covB == \"same\" ||
         "splitInfusion",
         "splitInfusionBolus",
         "splitBolusInfusion",
-        "transitDose"
+        "transitDose",
+        "infusionInto"
       )
     )
   })

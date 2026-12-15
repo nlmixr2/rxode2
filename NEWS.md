@@ -56,6 +56,11 @@
   `options(rxode2.chunk.bytes = 0)` turns it off; the option is part of the model cache key.  With gcc on a build
   that fuses multiply-add (`__FP_FAST_FMA`, e.g. aarch64) a cut could change the last bit, so there it is only
   done when `rxode2.chunk.bytes` is set.
+- The new model directive `infusionInto(cmt, target)` makes `cmt` an input
+  port of `target`: a dose into `cmt` uses the `f()`, `alag()`, `rate()` and
+  `dur()` of `cmt`, but its amount or infusion rate goes to `target`.  One
+  compartment can then receive two modeled infusions with different modeled
+  durations (#2393).
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state

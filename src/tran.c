@@ -266,6 +266,7 @@ static inline int parseNodePossiblySkipRecursion(nodeInfo ni, char *name, D_Pars
       handleSplitInfusionBolusStatement(ni, name, i, nch, pn) ||
       handleSplitBolusInfusionStatement(ni, name, i, nch, pn) ||
       handleTransitDoseStatement(ni, name, i, nch, pn) ||
+      handleInfusionIntoStatement(ni, name, i, nch, pn) ||
       // evid_() dose-push
       handleEvidStatement(ni, name, i, nch, pn) ||
       handleBolusStatement(ni, name, i, nch, pn) ||
@@ -471,6 +472,8 @@ void parseFree(int last) {
   R_Free(tb.splitInfusionBolus);
   R_Free(tb.splitBolusInfusion);
   R_Free(tb.transitDose);
+  R_Free(tb.infusionInto);
+  R_Free(tb.infIntoAll);
   R_Free(tb.ini);
   R_Free(tb.mtime);
   R_Free(tb.iniv);
@@ -618,6 +621,10 @@ void reset(void) {
   tb.splitBolusInfusionN = 0;
   tb.transitDose = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.transitDoseN = 0;
+  tb.infusionInto = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.infusionIntoN = 0;
+  tb.infIntoAll = NULL;
+  tb.infIntoAllN = 0;
   tb.dvid	= R_Calloc(MXDER, int);
   tb.thread     = 1; // Thread safe flag
   tb.gpu        = 1; // GPU safe flag
@@ -893,6 +900,86 @@ static inline void mexpMarkStates(void) {
   }
 }
 
+// infusionInto(cmt, target) pair k: both compartments need a d/dt(); a compartment is the
+// source of at most one directive and never also a target.  Returns 0 after reporting.
+static inline int infusionIntoPairOk(int k, int nPair) {
+  int s = tb.infusionInto[2 * k] - 1, d = tb.infusionInto[2 * k + 1] - 1;
+  if (tb.idu[s] != 1 || tb.idu[d] != 1) {
+    sPrint(&_gbuf, _("'infusionInto(%s, %s)' needs a d/dt() for both compartments"),
+           tb.de.line[s], tb.de.line[d]);
+    trans_syntax_error_report_fn0(_gbuf.s);
+    return 0;
+  }
+  for (int m = 0; m < nPair; ++m) {
+    int s2 = tb.infusionInto[2 * m] - 1, d2 = tb.infusionInto[2 * m + 1] - 1;
+    if (m != k && (s2 == s || s2 == d || d2 == s)) {
+      sPrint(&_gbuf, _("'%s' is in more than one 'infusionInto()' as a source, or is both a source and a target"),
+             s2 == d ? tb.de.line[d] : tb.de.line[s]);
+      trans_syntax_error_report_fn0(_gbuf.s);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// the de index of rx__sens_<dest><rest>, or -1
+static inline int infusionIntoSensDe(const char *dest, const char *rest) {
+  size_t nd = strlen(dest);
+  for (int q = 0; q < tb.de.n; ++q) {
+    const char *nm = tb.de.line[q];
+    if (strncmp(nm, "rx__sens_", 9) == 0 && strncmp(nm + 9, dest, nd) == 0 &&
+        strcmp(nm + 9 + nd, rest) == 0) return q;
+  }
+  return -1;
+}
+
+// the pair of sensitivity state j (rx__sens_<cmt>_BY_... -> rx__sens_<target>_BY_...) when
+// <cmt> is a source; returns 0 after reporting a missing counterpart
+static inline int infusionIntoAddSens(int j, int nPair, int *n) {
+  int b = sensBaseDe(tb.de.line[j]);
+  if (b < 0) return 1;
+  for (int k = 0; k < nPair; ++k) {
+    if (tb.infIntoAll[2 * k] != b) continue;
+    const char *dest = tb.de.line[tb.infIntoAll[2 * k + 1]];
+    int found = infusionIntoSensDe(dest, tb.de.line[j] + 9 + strlen(tb.de.line[b]));
+    if (found < 0 || tb.idu[j] != 1 || tb.idu[found] != 1) {
+      sPrint(&_gbuf, _("'infusionInto()': the sensitivity '%s' has no counterpart for '%s'"),
+             tb.de.line[j], dest);
+      trans_syntax_error_report_fn0(_gbuf.s);
+      return 0;
+    }
+    tb.infIntoAll[2 * *n] = j;
+    tb.infIntoAll[2 * *n + 1] = found;
+    (*n)++;
+  }
+  return 1;
+}
+
+// Checks the infusionInto() directives and fills tb.infIntoAll with their de pairs, then the
+// pairs of their sensitivity states, which the dydt and the event sweep move the same way.
+static inline void assertInfusionInto(void) {
+  int nPair = tb.infusionIntoN / 2;
+  R_Free(tb.infIntoAll);
+  tb.infIntoAllN = 0;
+  if (nPair == 0) return;
+  if (tb.isMexp) {
+    trans_syntax_error_report_fn0(_("'infusionInto()' cannot be used in a matExp() model"));
+    return;
+  }
+  // the GPU kernel has no input-port forwarding
+  tb.gpu = 0;
+  for (int k = 0; k < nPair; ++k) {
+    if (!infusionIntoPairOk(k, nPair)) return;
+  }
+  tb.infIntoAll = rxMemTag(fixed, R_Calloc(2 * (nPair + tb.de.n), int));
+  for (int k = 0; k < 2 * nPair; ++k) tb.infIntoAll[k] = tb.infusionInto[k] - 1;
+  int n = nPair;
+  for (int j = 0; j < tb.de.n; ++j) {
+    if (!infusionIntoAddSens(j, nPair, &n)) return;
+  }
+  tb.infIntoAllN = n;
+}
+
 void trans_internal(const char* parse_file, int isStr){
   freeP();
   curP = new_D_Parser(&parser_tables_rxode2parse, sizeof(D_ParseNode_User));
@@ -944,6 +1031,7 @@ void trans_internal(const char* parse_file, int isStr){
       trans_syntax_error_report_fn0("indLin() cannot be used without matExp() defined in the model");
     }
     assertAdaptiveDosingArgsDeclared();
+    assertInfusionInto();
     nodeInfo dummyNi;
     niReset(&dummyNi);
     for (int j = 0; j < NV; j++) {

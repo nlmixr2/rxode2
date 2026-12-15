@@ -920,6 +920,8 @@ static inline double dabs2(double x) {
   extern thread_local int _rxEsForeign;
   static inline int _esOn(void) { return _rxEsActive && !_rxEsForeign; }
   extern "C" int _rxEsNState;
+  extern "C" int _rxInfIntoN;
+  extern "C" const int *_rxInfInto;
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;
   extern "C" int _rxEsNParam3;
@@ -973,6 +975,8 @@ static inline double dabs2(double x) {
   extern int _rxEsI2Ns;
   extern int _rxEsActive;
   extern int _rxEsNState;
+  extern int _rxInfIntoN;
+  extern const int *_rxInfInto;
   extern int _rxEsNParam;
   extern int _rxEsNParam2;
   extern int _rxEsNParam3;

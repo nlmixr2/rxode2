@@ -1103,6 +1103,18 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'     (dvid). This is used in generating the final rxode2 model.
 #' @author Matthew Fidler
 #' @noRd
+# infusionInto() lines of a model's own directives (its sensitivity-state pairs are
+# derived again when the generated model is parsed)
+.rxInfusionIntoLines <- function(mv) {
+  .p <- mv$infusionInto
+  if (length(.p) < 2L) {
+    return("")
+  }
+  .p <- matrix(mv$state[.p], ncol = 2L, byrow = TRUE)
+  .p <- .p[!startsWith(.p[, 1L], "rx__sens_"), , drop = FALSE]
+  paste(paste0("infusionInto(", .p[, 1L], ", ", .p[, 2L], ");\n"), collapse = "")
+}
+
 .rxGenFunState <- function(obj) {
   .mv0 <- rxModelVars(obj)
   .curDvid <- .mv0$dvid
@@ -1111,7 +1123,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .state0 <- rxStateOde(.mv0)
   }
   if (length(.state0) > 0) {
-    .state0 <- paste(paste0("cmt(", .state0, ");\n"), collapse = "")
+    .state0 <- paste0(
+      paste(paste0("cmt(", .state0, ");\n"), collapse = ""),
+      .rxInfusionIntoLines(.mv0)
+    )
   } else {
     .state0 <- ""
   }

@@ -3564,6 +3564,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
               "splitInfusion",
               "splitInfusionBolus",
               "splitBolusInfusion",
+              "infusionInto",
               "matExp",
               "indLin"
             )

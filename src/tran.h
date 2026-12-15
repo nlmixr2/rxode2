@@ -155,6 +155,10 @@ lhs symbols?
   int splitBolusInfusionN;
   int *transitDose; // de indexes (+1) of phantom-dose compartments
   int transitDoseN;
+  int *infusionInto; // source then target de indexes (+1), one pair per infusionInto()
+  int infusionIntoN;
+  int *infIntoAll; // 0-based de index pairs: the directives' pairs then their sensitivity-state pairs
+  int infIntoAllN; // number of pairs in infIntoAll
   int isMexp;
   int hasDdt;
   int curDdt; // currently parsing the RHS of a d/dt() statement
@@ -380,6 +384,7 @@ typedef struct nodeInfo {
   int splitInfusionBolus_statement;
   int splitBolusInfusion_statement;
   int transitDose_statement;
+  int infusionInto_statement;
   int param_statement;
   int interp_statement;
   int dvid_statementI;
@@ -461,6 +466,7 @@ static inline void niReset(nodeInfo *ni){
   ni->splitInfusionBolus_statement = -1;
   ni->splitBolusInfusion_statement = -1;
   ni->transitDose_statement = -1;
+  ni->infusionInto_statement = -1;
   ni->param_statement = -1;
   ni->interp_statement = -1;
   ni->dvid_statementI = -1;

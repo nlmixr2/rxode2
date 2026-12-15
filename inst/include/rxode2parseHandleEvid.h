@@ -3242,13 +3242,13 @@ static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
   return ind->whI;
 }
 
-static inline int handle_evid(int evid, int neq,
-                              int *BadDose,
-                              double *InfusionRate,
-                              double *dose,
-                              double *yp,
-                              double xout, int id,
-                              rx_solving_options_ind *ind) {
+static inline int handle_evid0(int evid, int neq,
+                               int *BadDose,
+                               double *InfusionRate,
+                               double *dose,
+                               double *yp,
+                               double xout, int id,
+                               rx_solving_options_ind *ind) {
   if (isObs(evid)) return 0;
   // A pushed (extra) dose, e.g. the earlier-interval doses of a steady state
   // with a modeled lag longer than ii, is applied from the solver loop with the
@@ -4451,6 +4451,29 @@ static inline int handle_evid(int evid, int neq,
     return 1;
 	}
   return 0;
+}
+
+// infusionInto(cmt, target): what an event gives cmt (a bolus, or the jumps of an infusion's event sensitivities) goes to target
+static inline void _rxInfIntoSweep(double *yp, int neq) {
+  for (int k = 0; k < _rxInfIntoN; ++k) {
+    int s = _rxInfInto[2 * k], d = _rxInfInto[2 * k + 1];
+    if (s < neq && d < neq) {
+      yp[d] += yp[s];
+      yp[s] = 0.0;
+    }
+  }
+}
+
+static inline int handle_evid(int evid, int neq,
+                              int *BadDose,
+                              double *InfusionRate,
+                              double *dose,
+                              double *yp,
+                              double xout, int id,
+                              rx_solving_options_ind *ind) {
+  int ret = handle_evid0(evid, neq, BadDose, InfusionRate, dose, yp, xout, id, ind);
+  if (_rxInfIntoN > 0) _rxInfIntoSweep(yp, neq);
+  return ret;
 }
 
 // Refuse the jump.  The solver acts on ind->err at the next record; at the
