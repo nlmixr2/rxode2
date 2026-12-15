@@ -1077,8 +1077,13 @@ static thread_local int rxPeerSplitN = 0;
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
+// the solve layout of a peer (ind_solve_impl()): {blkN, blkMax} for ros4, an rxLsodaLay for liblsoda (prja.c)
+thread_local const int *rxRos4LayTls = NULL;
+extern "C" __thread const rxLsodaLay *rxLsodaLayTls;
 static void rxDydtSwapReset(void) {
   rxDydtLlsSwap = NULL;
+  rxLsodaLayTls = NULL;
+  rxRos4LayTls = NULL;
   rxCalcLhsSwap = NULL;
   rxPeerFnsTls = NULL;
   rxPeerLhsTls = NULL;
@@ -1169,6 +1174,14 @@ t_calc_jac calc_jac = NULL;
 // read by ros4's block solve (ros4block.h)
 int rxRos4BlkN = 0;
 int rxRos4BlkMax = 0;
+// a peer's layout (rx_peer_fns state), built and cached in rxData.cpp; the dense layout of any other model
+extern "C" {
+  const void *rxSensLayPeer(const char *const *state, int nState);
+  const rxLsodaLay *rxSensLayLsoda(const void *lay);
+  const int *rxSensLayRos4(const void *lay);
+}
+static const rxLsodaLay rxLsodaNoLay = {0, 0, NULL, NULL, NULL};
+static const int rxRos4NoLay[2] = {0, 0};
 
 t_calc_lhs calc_lhs_global = NULL;   // the installed model's per-record output function
 
@@ -11364,6 +11377,28 @@ static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *
   if (peer->fns.mtime != NULL) tab->mtime = peer->fns.mtime;
 }
 
+// The forward-sensitivity layout of the model solved: the peer's own, the globals for the installed model,
+// else dense.  Both point into the cached layout (never freed), so a longjmp leaves no dangling pointer.
+static void rxSetSolveLayout(const rx_peer_fns *peer, bool other) {
+  if (peer != NULL && peer->state != NULL && peer->nState > 0) {
+    const void *pl = rxSensLayPeer(peer->state, peer->nState);
+    rxLsodaLayTls = rxSensLayLsoda(pl);
+    rxRos4LayTls = rxSensLayRos4(pl);
+  } else if (other) {
+    rxLsodaLayTls = &rxLsodaNoLay;
+    rxRos4LayTls = rxRos4NoLay;
+  } else {
+    // the installed model, also inside a peer's solve: never the outer peer's layout
+    rxLsodaLayTls = NULL;
+    rxRos4LayTls = NULL;
+  }
+}
+
+// another model than the installed one, by any of its right-hand sides (as ind_solve_swap() swaps them)
+static inline bool rxIsPeerRhs(t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_lsoda, t_dydt c_dydt) {
+  return rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL;
+}
+
 // ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
 // Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
 // function are the peer's own for this subject's solve and put back after it; a nested call always
@@ -11384,6 +11419,9 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   const int prevSplitN = rxPeerSplitN;
   static thread_local rx_fn_pointers tab;
   bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
+  const rxLsodaLay *prevLay = rxLsodaLayTls;
+  const int *prevRosLay = rxRos4LayTls;
+  rxSetSolveLayout(peer, rxIsPeerRhs(dydt_lls, dydt_lsoda, c_dydt));
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);
@@ -11421,6 +11459,8 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rxPeerSplitOn = prevSplitOn;
   rxPeerSplit = prevSplit;
   rxPeerSplitN = prevSplitN;
+  rxLsodaLayTls = prevLay;
+  rxRos4LayTls = prevRosLay;
   ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
 }
 
@@ -11589,8 +11629,9 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 // same order), the way nlmixr2est's odeSwapSolveInd() does, refusing a peer
 // rxPeerSolvable() refuses.  Returns time, evid and the states of every row,
 // with the peer's right-hand-side calls as attribute "dadt".
-// Nothing but the tests drives this.
-extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
+// Nothing but the tests drives this.  withState: through ind_solve_peer() with the peer's state names (its own
+// sensitivity layout) and nothing else of the peer's.
+static SEXP rxPeerSolveTest0(SEXP mv, SEXP neqS, bool withState) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
   int pn = Rf_asInteger(neqS);
@@ -11615,13 +11656,26 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   SEXP ret = rx_protect.protect(Rf_allocVector(REALSXP, (R_xlen_t)nrow * (pn + 2)));
   double *out = REAL(ret);
   assignFuns();
+  SEXP st = VECTOR_ELT(mv, RxMv_state);
+  std::vector<const char*> stN((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) stN[(size_t)i] = CHAR(STRING_ELT(st, i));
+  rx_peer_fns peer;
+  memset(&peer, 0, sizeof(peer));
+  peer.state = stN.data();
+  peer.nState = (int)stN.size();
+  peer.splitBolus = rx->splitBolus;
+  peer.splitBolusN = rx->splitBolusN;
   int r = 0;
   double dadt = 0.0;
   for (int j = 0; j < nsolve; j++) {
     rx_solving_options_ind *ind = &(rx->subjects[j]);
     ind->neqOverride = pn;
     int dadt0 = ind->dadt_counter[0];
-    ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    if (withState) {
+      ind_solve_peer(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt, &peer);
+    } else {
+      ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    }
     dadt += ind->dadt_counter[0] - dadt0;
     rx_solving_options *op = rx->op;
     for (int i = 0; i < ind->n_all_times; i++, r++) {
@@ -11640,6 +11694,8 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   Rf_setAttrib(ret, Rf_install("dadt"), rx_protect.protect(Rf_ScalarReal(dadt)));
   return ret;
 }
+extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) { return rxPeerSolveTest0(mv, neqS, false); }
+extern "C" SEXP _rxode2_rxPeerSolveStateTest(SEXP mv, SEXP neqS) { return rxPeerSolveTest0(mv, neqS, true); }
 
 extern "C" void par_solve(rx_solve *rx) {
   rxParErrClear();
