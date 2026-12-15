@@ -81,8 +81,8 @@
 ## The start of the window moves S_jkl by R E_jkl and the stop by -R E_jkl
 ## (R the rate), E_jkl = -[j == c] L_kl + L_k L_l J_jc with J_c constant in the
 ## states, J_c and L free of the time and the covariates `covs`.  The copies
-## declare f() = sum_kl W_kl E_jkl and the lag, which etTrans turns into a bolus at the start and the opposite one at the
-## stop for a state named rx_sg_*.  Returns list(lines, tg, why).
+## declare f() = sum_kl W_kl E_jkl and the lag, which etTrans turns into a bolus at the start
+## and the opposite one at the stop for a state named rx_sg_*.  Returns list(lines, tg, why).
 .rxAdjointDoseContractedLagInf <- function(model, st, cmt, dose, dirs, contracted, weight, covs = character(0)) {
   .no <- function(why) list(lines = character(0), tg = character(0), why = why)
   .d <- function(e, p) symengine::D(e, .rxSEres(p))
