@@ -11376,10 +11376,9 @@ static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *
   if (peer->fns.mtime != NULL) tab->mtime = peer->fns.mtime;
 }
 
-// The forward-sensitivity layout of the model solved: the peer's own, else dense for any model that is not the
-// installed one (the globals are the installed model's)
-static void rxSetSolveLayout(const rx_peer_fns *peer, t_dydt c_dydt) {
-  static thread_local int ros4Lay[2];
+// The forward-sensitivity layout of the model solved: the peer's own, the globals for the installed model,
+// else dense.  ros4Lay is the caller's (it outlives the solve, and a nested call has its own).
+static void rxSetSolveLayout(const rx_peer_fns *peer, t_dydt c_dydt, int *ros4Lay) {
   if (peer != NULL && peer->state != NULL && peer->nState > 0) {
     const void *pl = rxSensLayPeer(peer->state, peer->nState);
     rxLsodaLayTls = rxSensLayLsoda(pl);
@@ -11389,6 +11388,10 @@ static void rxSetSolveLayout(const rx_peer_fns *peer, t_dydt c_dydt) {
   } else if (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global) {
     rxLsodaLayTls = &rxLsodaNoLay;
     rxRos4LayTls = rxRos4NoLay;
+  } else {
+    // the installed model, also inside a peer's solve: never the outer peer's layout
+    rxLsodaLayTls = NULL;
+    rxRos4LayTls = NULL;
   }
 }
 
@@ -11414,7 +11417,8 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
   const rxLsodaLay *prevLay = rxLsodaLayTls;
   const int *prevRosLay = rxRos4LayTls;
-  rxSetSolveLayout(peer, c_dydt);
+  int ros4Lay[2] = {0, 0};
+  rxSetSolveLayout(peer, c_dydt, ros4Lay);
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);
