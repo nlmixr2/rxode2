@@ -233,17 +233,24 @@ rxTest({
     for (.rt in c(4.7, 4.6)) {
       .ev0 <- et(amt = 100, cmt = "central") |> et(time = .rt, evid = 3)
       .ev <- et(.ev0, amt = 30, time = 4, cmt = "central", evid = 5) |> et(.o)
-      .leCheck(.ic, .ev, .icP, paste("replace reset", .rt), methods = "liblsodaadj")
+      .leCheck(.ic, .ev, .icP, paste("replace reset", .rt))
       .ev <- et(.ev0, amt = 0.4, time = 4, cmt = "central", evid = 6) |> et(.o)
-      .leCheck(.ic, .ev, .icP, paste("multiply reset", .rt), methods = "liblsodaadj")
+      .leCheck(.ic, .ev, .icP, paste("multiply reset", .rt))
       .ev <- et(.ev0, amt = 30, time = 4, cmt = "central") |> et(.o)
-      .leCheck(.ic, .ev, .icP, paste("bolus reset", .rt), methods = "liblsodaadj")
+      .leCheck(.ic, .ev, .icP, paste("bolus reset", .rt))
     }
-    .two <- paste(.leTwo, "central(0) <- 20", sep = "\n")
-    .ev <- et(amt = 100, cmt = "central") |>
-      et(amt = 50, time = 4.7, ii = 12, ss = 1, cmt = "periph") |>
-      et(amt = 30, time = 4, cmt = "central", evid = 5) |>
-      et(c(1.5, 3, 6, 7, 10))
-    .leCheck(.two, .ev, .leTwoP, "replace with a steady-state dose")
+    .two <- paste(.leTwo, "f(central) <- fb", "central(0) <- 20", sep = "\n")
+    .twoP <- c(.leTwoP, fb = 0.9)
+    for (.st in c(4.7, 4.6)) {
+      .ev0 <- et(amt = 100, cmt = "central") |>
+        et(amt = 50, time = .st, ii = 12, ss = 1, cmt = "periph")
+      .o <- c(1.5, 3, 4.9, 6, 10)
+      .ev <- et(.ev0, amt = 30, time = 4, cmt = "central", evid = 5) |> et(.o)
+      .leCheck(.two, .ev, .twoP, paste("replace ss dose", .st))
+      .ev <- et(.ev0, amt = 0.4, time = 4, cmt = "central", evid = 6) |> et(.o)
+      .leCheck(.two, .ev, .twoP, paste("multiply ss dose", .st))
+      .ev <- et(.ev0, amt = 30, time = 4, cmt = "central") |> et(.o)
+      .leCheck(.two, .ev, .twoP, paste("bolus ss dose", .st))
+    }
   })
 })
