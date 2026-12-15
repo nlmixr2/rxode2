@@ -2615,6 +2615,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double sc = 1.0 / (o == 0 ? h : o == 1 ? h * h : h * h * h);
       for (int k = 0; k < 5; ++k) jetAxpy((onBreak ? wF : wC)[o][k] * sc, Fk[k], *dk[o]);
     }
+    // (rows that do not move in time: the amount reads no covariate that does, and the rows stay as they are)
+    bool same = true;
+    for (int k = 1; k < 5 && same; ++k) same = Fk[k].v == Fk[0].v && Fk[k].g == Fk[0].g && Fk[k].H == Fk[0].H && Fk[k].T == Fk[0].T;
+    if (same) return true;
     // a landing close to a breakpoint shortens the step, and the k-th difference's roundoff grows as h^-k: bound what it
     // adds to the composite (eps |F| sum |w| / h^k along D^k / k!), and do not form a composite it would spoil
     auto jMax = [](const lsJet &A) { double m = fabs(A.v); for (double x : A.g) m = std::max(m, fabs(x)); for (double x : A.H) m = std::max(m, fabs(x));

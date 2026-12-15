@@ -674,6 +674,9 @@ rxTest({
     .rb <- suppressWarnings(.run(.Mfl, .p3, .evb, covsInterpolation = "linear"))
     expect_true(all(is.na(.rb$pair[[1]][1, ])))
     expect_lt(max(abs(.rb$pair[[1]][-1, ] - .rb$ref[[1]][-1, ]) / abs(.rb$ref[[1]][-1, ])), 1e-7)
+    # ... unless f() does not read the covariate
+    .Mfn <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)", "wt2 = WT"))
+    .expectPairs(suppressWarnings(.run(.Mfn, .p3, .evb, covsInterpolation = "linear")))
   })
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()
