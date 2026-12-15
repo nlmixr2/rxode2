@@ -248,7 +248,6 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   std::vector<size_t> rkOff;         // step -> its stages in rkY (SIZE_MAX: an AB step)
   if (op->hasDelay && drec.nStep() == abAdjSteps.size()) {
     size_t nStep = abAdjSteps.size();
-    dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)abAdjSteps[n].y.data(); });
     rxMemAssign(adjointSweep, rkOff, nStep, SIZE_MAX);
     size_t callN = 0;
     for (size_t n = 0; n < nStep; ++n) {
@@ -270,14 +269,23 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       for (int b = 0; b < nBase; ++b) y4[3 * nBase + b] = st.y[b] + h * k3[b];
     }
     infSet(-1);
-    static const double rkC[4] = {0.0, 0.5, 0.5, 1.0};
+    static const double rkC[4] = {0.0, 0.5, 0.5, 1.0}, abC[1] = {0.0};
+    // every step's stages into drec.a (an AB step: its start state, an RK4 step: its 4 stages), which the
+    // arrival state reads
+    rxMemAssign(adjointSweep, drec.aOff, nStep, (size_t)0);
+    size_t nA = 0;
+    for (size_t n = 0; n < nStep; ++n) { drec.aOff[n] = nA; nA += (rkOff[n] == SIZE_MAX ? 1 : 4) * (size_t)nBase; }
+    rxMemAssign(adjointSweep, drec.a, nA, 0.0);
+    for (size_t n = 0; n < nStep; ++n) {
+      if (rkOff[n] == SIZE_MAX) std::copy(abAdjSteps[n].y.begin(), abAdjSteps[n].y.begin() + nBase, drec.a.begin() + drec.aOff[n]);
+      else std::copy(rkY.begin() + rkOff[n], rkY.begin() + rkOff[n] + 4 * (size_t)nBase, drec.a.begin() + drec.aOff[n]);
+    }
+    dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)&drec.a[drec.aOff[n]]; },
+             [&](size_t n, const double **c) { *c = rkOff[n] == SIZE_MAX ? abC : rkC; return rkOff[n] == SIZE_MAX ? 1 : 4; });
     dde.initExact(op, ind, cSub, fxOff, fpOff, eff, ddeA,
                   [&](size_t n) { return rkOff[n] == SIZE_MAX ? 1 : 4; },
                   [&](size_t n, int i) { return rkOff[n] == SIZE_MAX ? 0.0 : rkC[i]; },
-                  [&](size_t n, int i) {
-                    return rkOff[n] == SIZE_MAX ? (const double *)abAdjSteps[n].y.data()
-                                                : (const double *)&rkY[rkOff[n] + (size_t)i * nBase];
-                  });
+                  [&](size_t n, int i) { return (const double *)&drec.a[drec.aOff[n] + (size_t)i * nBase]; });
     if (dde.hasDtau) {   // each bolus that opens a call, its F*amt read after the call's events
       std::vector<double> _y(eff, 0.0);
       for (size_t c = 0; c < nCalls; ++c) {
