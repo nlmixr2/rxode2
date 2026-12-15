@@ -83,9 +83,6 @@
   if (length(.act) > 1L) {
     return(.no("an eta in the bioavailability or lag of more than one compartment"))
   }
-  if (!is.null(contracted) && kind == "infusion") {
-    return(.no("an eta in the bioavailability, lag, rate or duration of an infusion (second order)"))
-  }
   .c <- .act
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
@@ -132,8 +129,19 @@
         .tg <- c(.tg, .t)
         .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.lk)), sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
       }
+      if (!is.null(contracted)) {
+        .s2 <- .rxAdjointDoseContractedLagInf(.model, .st, .c, .x, dirs, contracted, weight)
+        if (!is.null(.s2$why)) {
+          return(.no(.s2$why))
+        }
+        .tg <- c(.tg, .s2$tg)
+        .lines <- c(.lines, .s2$lines)
+      }
       return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
     }
+  }
+  if (!is.null(contracted) && kind == "infusion") {
+    return(.no("an eta in the bioavailability, rate or duration of an infusion (second order)"))
   }
   if (
     kind == "infusion" &&

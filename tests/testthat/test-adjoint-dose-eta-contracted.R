@@ -15,7 +15,7 @@ rxTest({
     as.data.frame(rxSolve(m, p, ev, atol = 1e-13, rtol = 1e-13, ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 100000L))
   }
 
-  .check <- function(base, dirs, ev, p, cs, tobs, method = "liblsodaadj") {
+  .check <- function(base, dirs, ev, p, cs, tobs, method = "liblsodaadj", kind = "bolus") {
     .q <- length(dirs)
     .w <- .wn(dirs)
     set.seed(7)
@@ -25,7 +25,7 @@ rxTest({
       }
     }
     .W <- function(k, l) p[[.w(dirs[min(match(c(k, l), dirs))], dirs[max(match(c(k, l), dirs))])]]
-    .z <- .zText(base, dirs)
+    .z <- .zText(base, dirs, kind)
     expect_true(any(grepl("^f\\(rx_sg_", .z$h$lines)))
     .m <- rxode2(.z$txt)
     .sz <- .solve(.m, p, ev)
@@ -145,5 +145,14 @@ rxTest({
     .pm <- c(tvm = 1.5, tkm = 2, tF = 0.3, tlag = -0.5, eta.F = 0.2)
     .ev <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 4, cmt = "cent") |> et(.tobs)
     .check(.base, "eta.F", .ev, .pm, c("tvm", "tkm", "tF", "tlag", "eta.F"), .tobs)
+  })
+
+  test_that("an eta in the lag of a fixed infusion: sigma gets a bolus at the start and the opposite one at the stop", {
+    .base <- paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)")
+    .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
+    .ev <- et(amt = 100, cmt = "depot", dur = 2) |> et(amt = 50, time = 6, cmt = "depot", dur = 3) |> et(.t)
+    .check(.base, c("eta.lag", "eta.ka"), .ev, .p, c("tka", "tcl", "tlag", "eta.lag", "eta.ka"), .t, kind = "infusion")
+    .ev2 <- et(amt = 100, cmt = "depot", rate = 40, ii = 8, addl = 1) |> et(.t)
+    .check(.base, "eta.lag", .ev2, .p, c("tka", "tlag", "eta.lag"), .t, kind = "infusion")
   })
 })

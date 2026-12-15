@@ -44,6 +44,23 @@ rxTest({
       alag(depot) <- exp(tlag + eta.lag)
     "
     expect_match(.why(.mm, "eta.lag"), "moves with the states \\(second order\\)")
+    # the same as a lagged infusion into the Michaelis-Menten compartment
+    .mmInf <- "
+      d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)
+      alag(cent) <- exp(tlag + eta.lag)
+    "
+    expect_match(.why(.mmInf, "eta.lag", "infusion"), "moves with the states \\(second order\\)")
+    expect_match(
+      .rxAdjointDoseTangents(
+        paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)"),
+        "eta.lag",
+        .tan,
+        "infusion",
+        contracted = function(j) paste0("rx_s2_", j),
+        weight = .w
+      )$why,
+      "rx_sg_"
+    )
     # without a contracted state the first-order jump is formed
     expect_null(.rxAdjointDoseTangents(.mm, "eta.lag", .tan)$why)
     # a bioavailability that reads the time under an eta in the lag
