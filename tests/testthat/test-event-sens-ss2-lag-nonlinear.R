@@ -56,4 +56,14 @@ rxTest({
     .check(TRUE, .inf, "central")
     .check(FALSE, .inf, "central")
   })
+
+  test_that("a lagged classic ss = 2 record that ends a running infusion (#2428)", {
+    # the record cancels the infusion at its lagged time: that rate change takes the lag term too
+    .run <- data.frame(time = c(0, 10, 6), amt = c(10, -10, 50), ii = c(0, 0, 12), evid = c(10201, 10201, 120))
+    .check(TRUE, .run)
+    .check(FALSE, .run)
+    # and a lagged ss = 2 infusion that ends one in the same compartment
+    .run2 <- rbind(.run[1:2, ], .inf)
+    .check(TRUE, .run2, "central")
+  })
 })
