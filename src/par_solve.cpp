@@ -5755,17 +5755,20 @@ struct esSS2Lag {
   double t;
   double *y[3];  // the state before the record, the added regimen's steady state, their sum
   const double *rate0;  // the infusion rates (all neq) at the record, with its own infusion
+  double own;  // the record's own infusion rate in cmt
   std::vector<double> dLag;
 };
 
 // The right-hand side at state j (all neq rows when full, else the physical ones); the state before the record takes
-// the rates before it: those at the record less the record's own, which are the current ones
+// the rates before it: those at the record less the current ones, and in cmt less only the record's own (a duration
+// over ii has several of its regimen's infusions running at the record)
 static inline int esSS2LagRhs(esSS2Lag &s, int j, bool full, double *out) {
   int ns = _rxEsNState;
   std::vector<double> rate;
   if (j == 0) {
     rxMemAssign(fixed, rate, s.ind->InfusionRate, s.ind->InfusionRate + s.neq);
     for (int k = 0; k < s.neq; ++k) s.ind->InfusionRate[k] = s.rate0[k] - rate[k];
+    s.ind->InfusionRate[s.cmt] = s.rate0[s.cmt] - s.own;
   }
   int ok = full ? _esRhsFull(s.id, s.t, s.y[j], s.neq, out, s.ind) : _esRhs(s.id, s.t, s.y[j], ns, s.neq, out, s.ind);
   if (j == 0) std::copy(rate.begin(), rate.end(), s.ind->InfusionRate);
@@ -5847,12 +5850,12 @@ static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
 }
 
 // yPre: the state before the record, ySs: the added regimen's steady state, yp: their sum (updated); rate0: the
-// infusion rates at the record, with its own infusion
+// infusion rates at the record, with its own infusion, whose rate in cmt is own
 static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t, double *yPre,
-                               double *ySs, double *yp, const double *rate0) {
+                               double *ySs, double *yp, const double *rate0, double own) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return;
-  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, {}};
+  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, {}};
   rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
   rxEsLag(dLagEs, id, t, yp, s.dLag.data());
   if (std::all_of(s.dLag.begin() + cmt * np, s.dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; })) {
@@ -5867,14 +5870,15 @@ static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int
 }
 
 // The ss = 2 superposition yp += add, with esSS2LagFix() when the record moves with its lag as a whole (fix); rate0:
-// the infusion rates at the record (NULL without forward event sensitivities)
+// the infusion rates at the record (NULL without forward event sensitivities), own: the record's own rate in its
+// compartment
 static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, double t, double *yp,
-                              const std::vector<double> &add, const double *rate0, bool fix) {
+                              const std::vector<double> &add, const double *rate0, double own, bool fix) {
   std::vector<double> ySs;
   fix = fix && rate0 != NULL && _esOn() && dLagEs != NULL;
   if (fix) rxMemAssign(fixed, ySs, yp, yp + neq[0]);
   for (int j = neq[0]; j--;) yp[j] += add[j];
-  if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0);
+  if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own);
 }
 
 void handleSS(int *neq,
@@ -6373,8 +6377,8 @@ void handleSS(int *neq,
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
         if (op->adjoint) _adjSS2add = ssAdd;
-        // (its lag terms on a nonlinear model are not corrected yet: esSS2LagFix() does not hold here)
-        ssAddSaved(ind, id, neq, xout, yp, ssAdd, NULL, false);
+        // the added regimen is a constant steady state, f(x_ss) = 0: its lag terms are esSS2LagFix()'s too (#2440)
+        ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOn, !isSsLag && !doSSinf);
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
@@ -6858,8 +6862,10 @@ void handleSS(int *neq,
       // Add at the end
       std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
       if (op->adjoint) _adjSS2add = ssAdd;
-      // (a duration longer than ii is not corrected yet: its regimen's infusions overlap at the record)
-      ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), !isSsLag && !skipDosingEvent);
+      // a duration longer than ii has several of its regimen's infusions running at the record, the record's own
+      // being one of them (#2440)
+      double esOwn = skipDosingEvent ? rateOn : ind->InfusionRate[ind->cmt];
+      ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), esOwn, !isSsLag);
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){
       // REprintf("handleEvid %d %d %d\n", doSSinf, isSsLag, skipDosingEvent);

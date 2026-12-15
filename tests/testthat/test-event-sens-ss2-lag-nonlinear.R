@@ -67,6 +67,21 @@ rxTest({
     .check(TRUE, .run2, "central")
   })
 
+  # a classic ss = 2 infusion lasting ii (a constant added steady state) or longer (its regimen's infusions overlap at
+  # the record): start at 5, ii = 12, stop at 5 + dur
+  .infDur <- function(dur) data.frame(time = c(5, 5 + dur), amt = c(3, -3), ii = c(12, 0), evid = 10220)
+
+  test_that("forward event sensitivities after a lagged classic ss = 2 infusion lasting ii or longer (#2440)", {
+    for (.dur in c(12, 15, 27)) {
+      .check(TRUE, .infDur(.dur), "central")
+      .check(FALSE, .infDur(.dur), "central")
+    }
+    # and one that ends a running infusion in the same compartment
+    .run <- data.frame(time = c(0, 10), amt = c(10, -10), ii = c(0, 0), evid = c(10201, 10201))
+    .check(TRUE, rbind(.run, .infDur(12)), "central")
+    .check(TRUE, rbind(.run, .infDur(15)), "central")
+  })
+
   # second order: the record's lag term differentiated again, including its moving-time part
   .check2 <- function(nl, rec, lagCmt = "depot") {
     .fw <- rxode2(.txt(nl, lagCmt), calcSens = c("eka", "ecl"), calcSens2 = c("eka", "ecl"))
@@ -103,5 +118,11 @@ rxTest({
     .check2(TRUE, .bolus(120))
     .check2(TRUE, .inf, "central")
     .check2(FALSE, .bolus(120))
+  })
+
+  test_that("second-order forward event sensitivities after a lagged ss = 2 infusion lasting ii or longer (#2440)", {
+    .check2(TRUE, .infDur(12), "central")
+    .check2(TRUE, .infDur(15), "central")
+    .check2(FALSE, .infDur(15), "central")
   })
 })
