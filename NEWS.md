@@ -1839,6 +1839,10 @@
   modeled lag moves that dose time in its first- and second-order lag
   sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
   now stop with an error instead of leaving that term out (#2537).
+- The one-step adjoints now give an observation at the time of an infusion stop
+  that moves with the parameters (a fixed rate stretched by `f()`, a modeled
+  `rate()`/`dur()`) the sensitivity after the stop, as the forward event
+  sensitivities and `liblsodaadj` do; it read the one before the stop (#2388).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
