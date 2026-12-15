@@ -977,7 +977,10 @@
 #'   right-hand side calls and a smaller factorization for models with many
 #'   sensitivities, at the price of more corrector work (more steps on small
 #'   stiff systems).  Models that are not in the sensitivity layout, and the
-#'   other methods, ignore it.  Default `FALSE` (the dense iteration matrix).
+#'   other methods, ignore it.  Default `FALSE`: the full iteration matrix,
+#'   factored by its block lower-triangular structure when the sensitivity
+#'   names give it (one LU of the original states' Jacobian, block forward
+#'   substitution), else dense.
 #'
 #' @param band Jacobian band of the stiff solver, for `method = "liblsoda"`,
 #'   `"lsoda"`, `"bdf"` and `"cvode"` (with `cvodeLinSolver = "dense"` or
