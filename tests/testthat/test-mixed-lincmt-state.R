@@ -149,3 +149,29 @@ test_that("a peer whose linCmt() layout differs from the installed model's is re
   expect_false(.ok(ode, 2))
   expect_false(.Call("_rxode2_rxPeerSolvable_", list(), 1L, PACKAGE = "rxode2"))
 })
+
+test_that("a pure linCmt() peer dropping only the carry states of a pure linCmt() model is solvable (#2257)", {
+  # the solve itself: test-lincmt-carry-solve.R, "a narrower peer solve that drops the carry states"
+  .ok <- function(peer, neq) {
+    .Call("_rxode2_rxPeerSolvable_", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
+  }
+  base <- "rx__PTR__, t, 1, 1, 0, %d, %d, 1, 1, 10, 0.5, 0, 0, 0, 0"
+  carry <- suppressWarnings(rxode2(paste0(
+    "cp=linCmtB(", sprintf(base, -1L, -1L), ")\n",
+    "r0=linCmtB(", sprintf(base, -6L, 0L), ")"
+  )))
+  noCarry <- suppressWarnings(rxode2(paste0("cp=linCmtB(", sprintf(base, -1L, -1L), ")")))
+  mixed <- suppressWarnings(rxode2(paste0(
+    "cp=linCmtB(", sprintf(base, -1L, -1L), ")\n",
+    "d/dt(eff) <- 0.3 * (cp - eff)"
+  )))
+  nC <- length(rxModelVars(carry)$state)
+  n0 <- length(rxModelVars(noCarry)$state)
+  expect_equal(nC, n0 + 1L)
+  rxSolve(carry, et(amt = 100) |> et(c(1, 2, 3.5)))
+  expect_true(.ok(carry, nC))
+  expect_true(.ok(noCarry, n0))
+  # the carry-free peer only at its own state count; a mixed peer is still refused
+  expect_false(.ok(noCarry, nC))
+  expect_false(.ok(mixed, length(rxModelVars(mixed)$state)))
+})

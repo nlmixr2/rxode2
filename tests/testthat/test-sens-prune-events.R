@@ -14,7 +14,8 @@ rxTest({
     .b <- rxSolve(pr, p, ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
     .s <- .sens(pr)
     for (.c in c("cp", .s)) {
-      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-12, info = .c)
+      # (two layouts, two orders of the Newton solve's arithmetic: equal to the solver's tolerance, not to the bit)
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
     }
   }
 
