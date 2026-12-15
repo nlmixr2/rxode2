@@ -19,12 +19,15 @@
 #' @param prune,symmetric build the pruned symmetric layout (default); pruning is
 #'   dropped for modeled alag/F/rate/dur and mtime(); `FALSE` forces the dense grid
 #' @return list: `model` (model text), `z` (state names of `z`), `tangent`
-#'   (state names of the tangent blocks)
+#'   (state names of the tangent blocks); a pruned (structurally zero) state is
+#'   in neither
 #' @author Hidde van de Beek
 #' @keywords internal
 #' @noRd
 .rxSensTangent <- function(model, eta, theta = character(0), prune = TRUE, symmetric = prune) {
   force(symmetric)
+  eta <- unique(eta)
+  theta <- setdiff(unique(theta), eta)
   .mv0 <- rxModelVars(model)
   if (.rxLinNcmt(.mv0)["numLin"] > 0L || length(.mv0$indLin) > 0L) {
     stop("'.rxSensTangent()' does not support linCmt(), matExp() or indLin() models", call. = FALSE)

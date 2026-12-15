@@ -225,6 +225,11 @@ rxTest({
       })
     }
     expect_true("rx__sens_center_BY_eta.cl_BY_eta.v__" %in% .rxSensTangent(.f, c("eta.cl", "eta.v"), "tka")$tangent)
+    ## a direction named twice is built once
+    expect_identical(
+      .rxSensTangent(.f, c("eta.cl", "eta.v", "eta.cl"), c("eta.v", "tka")),
+      .rxSensTangent(.f, c("eta.cl", "eta.v"), "tka")
+    )
     .m <- rxode2("cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
     cp <- linCmt()
     d/dt(eff) = kin - kout * eff")
