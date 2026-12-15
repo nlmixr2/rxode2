@@ -5759,7 +5759,8 @@ struct esSS2Lag {
 };
 
 // The right-hand side at state j (all neq rows when full, else the physical ones); the state before the record takes
-// the rates before it: those at the record less the record's own, which are the current ones
+// the rates before it: those at the record less the record's own, which are the current ones (matExp()/indLin()
+// models read them too, through IndF(); #2447)
 static inline int esSS2LagRhs(esSS2Lag &s, int j, bool full, double *out) {
   int ns = _rxEsNState;
   std::vector<double> rate;
