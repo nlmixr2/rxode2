@@ -108,13 +108,14 @@ rxTest({
   })
 
   test_that("under locf an addl repeat's alag() and dur()/rate() read the record before it", {
-    # the repeats at 12 and 24 follow the records at 6 (X = 2) and 14 (X = 4);
-    # dur()/rate() read at the repeat's own time, as the infusion's f() does,
-    # not where the lagged dose lands (25.6, after X = 5)
+    # the repeats at 12 and 24 follow the records at 6 (X = 2) and 14 (X = 4).
+    # dur()/rate() read the repeat's own record, filled from the records
+    # before it, with or without nonmem, not where the dose lands (25.6, after
+    # X = 5): only a stale record slot read that one, before #1916 was fixed
     x <- c(1, 2, 4)
     for (kind in names(.prdMods)) {
+      e <- .prdDepot(.prdRecT, c(0, 12, 24) + 0.4 * x, if (kind == "dur") 2 * x else 2 / x)
       for (nonmem in c(FALSE, TRUE)) {
-        e <- .prdDepot(.prdRecT, c(0, 12, 24) + 0.4 * x, if (kind == "dur") 2 * x else 2 / x)
         expect_equal(
           .prdSolve(kind, "locf", FALSE, nonmem),
           e,
