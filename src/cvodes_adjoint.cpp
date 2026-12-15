@@ -27,6 +27,7 @@
 #include <sunmatrix/sunmatrix_dense.h>
 #include <sunlinsol/sunlinsol_dense.h>
 #include "adjRecCtx.h"
+#include "ddeArrivalJump.h"
 
 // ---- dense per-segment primal history (cubic-Hermite interpolation) ----
 struct cvHist {
@@ -951,12 +952,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       }
       // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,
       // multiply) jumps delay(y_j, tau_ij), and so f_i, at xi = t_e + tau_ij:
-      //   mu += -lambda_i(xi) [f_i(xi+) - f_i(xi-)] dtau_ij/dp.
-      // The jump of f_i is measured at t = xi by moving only the delay lookups
-      // (delayTOff), with a stencil that cancels their smooth part, so it is
-      // exact for a nonlinear f.  When several delayed states arrive at xi
-      // together each keeps its linearized share F_Xd_ij [y_j] and the rest of
-      // the jump is split by size (exact for a linear f).
+      //   mu += -lambda_i(xi) [f_i(xi+) - f_i(xi-)] dtau_ij/dp,
+      // the jump of f_i measured by rxDdeArrivalShares() (ddeArrivalJump.h).
       if (bu.dde && op->adjDtauOff >= 0) {
         double *A = bu.A.data(), *yq = bu.yq.data(), *ls = bu.lamS.data();
         struct cvArrival { int i, j; double xi, amt, tEv; bool lag; };
@@ -977,83 +974,49 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             if (!merged) arr.push_back({ii, bd.cmt, xi, bd.dy, bd.t, bd.lag});
           }
         }
-        std::vector<char> used(arr.size(), 0);
-        std::vector<double> fs(4 * (size_t)eff);
-        for (size_t a = 0; a < arr.size(); ++a) {
-          if (used[a]) continue;
-          int ii = arr[a].i;
-          // one-sided extrapolations err by O(dlt^2 f''): keep dlt only clear
-          // of the roundoff in t
-          double dlt = fmax(1e-8, 1e4 * DBL_EPSILON * fabs(arr[a].xi));
-          // arrivals into f_i closer than the stencil are measured together
-          std::vector<size_t> grp(1, a);
-          used[a] = 1;
-          for (size_t g = 0; g < grp.size(); ++g)
-            for (size_t q = a + 1; q < arr.size(); ++q)
-              if (!used[q] && arr[q].i == ii && fabs(arr[q].xi - arr[grp[g]].xi) <= 4.0 * dlt) {
-                grp.push_back(q);
-                used[q] = 1;
-              }
-          double xi = arr[a].xi, xhi = arr[a].xi;
-          for (size_t g = 0; g < grp.size(); ++g) {
-            xi = fmin(xi, arr[grp[g]].xi);
-            xhi = fmax(xhi, arr[grp[g]].xi);
-          }
-          hist.interp(xi, yq);
-          cx.apply(hist.cxAt(xi));
-          // f_i extrapolated from the left to the first arrival and from the
-          // right to the last one, at t = xi with only the lookups moved
-          const double off[4] = {-2.0 * dlt, -dlt, xhi - xi + dlt, xhi - xi + 2.0 * dlt};
-          for (int m = 0; m < 4; ++m) {
-            ind->delayTOff = off[m];
-            cvB_rhs(&fu, xi, yq, &fs[(size_t)m * eff]);
-          }
-          ind->delayTOff = 0.0;
-          double jump = 2.0 * fs[2 * (size_t)eff + ii] - fs[3 * (size_t)eff + ii] -
-            2.0 * fs[(size_t)eff + ii] + fs[ii];
+        std::vector<rxDdeArrival> arrJ;
+        for (size_t a = 0; a < arr.size(); ++a) arrJ.push_back({arr[a].i, arr[a].j, arr[a].xi, arr[a].amt});
+        // the state at x, into A (the base states, the rest 0), with the on
+        // flags and dose history in force at x
+        auto stateAt = [&](double x) {
+          hist.interp(x, yq);
+          cx.apply(hist.cxAt(x));
           for (int q = 0; q < eff; ++q) A[q] = 0.0;
           for (int q = 0; q < nBase; ++q) A[q] = yq[q];
-          // linearized arrival F_Xd_ij [y_j], F_Xd averaged over both sides
-          std::vector<double> lin(grp.size(), 0.0);
-          for (int side = 0; side < 2; ++side) {
-            ind->delayTOff = (side == 0) ? -dlt : xhi - xi + dlt;
-            calc_lhs(cSub, xi, A, ind->lhs);
-            for (size_t g = 0; g < grp.size(); ++g)
-              lin[g] += 0.5 * ind->lhs[op->adjFxdOff + ii * nBase + arr[grp[g]].j] * arr[grp[g]].amt;
-          }
+        };
+        std::vector<double> fs(eff);
+        auto rhsI = [&](double x, double off, int ii) {
+          hist.interp(x, yq);
+          cx.apply(hist.cxAt(x));
+          ind->delayTOff = off;
+          cvB_rhs(&fu, x, yq, fs.data());
           ind->delayTOff = 0.0;
+          return fs[ii];
+        };
+        auto fxdRow = [&](double x, double off, int ii, double *row) {
+          stateAt(x);
+          ind->delayTOff = off;
+          calc_lhs(cSub, x, A, ind->lhs);
+          ind->delayTOff = 0.0;
+          for (int q = 0; q < nBase; ++q) row[q] = ind->lhs[op->adjFxdOff + ii * nBase + q];
+        };
+        std::vector<double> share = rxDdeArrivalShares(arrJ, nBase, rhsI, fxdRow);
+        std::vector<double> dlagv(np);
+        for (size_t a = 0; a < arr.size(); ++a) {
+          const cvArrival &ar = arr[a];
           // a modeled dose lag moves the arrival too: d(xi)/dp = dtau/dp + dlag_j/dp
-          std::vector<double> dlagv(grp.size() * (size_t)np, 0.0);
-          for (size_t g = 0; g < grp.size(); ++g) {
-            const cvArrival &ar = arr[grp[g]];
-            if (!ar.lag) continue;
-            hist.interp(ar.tEv, yq);
-            for (int q = 0; q < nBase; ++q) A[q] = yq[q];
-            cx.apply(hist.cxAt(ar.tEv));
+          for (int p = 0; p < np; ++p) dlagv[p] = 0.0;
+          if (ar.lag) {
+            stateAt(ar.tEv);
             calc_lhs(cSub, ar.tEv, A, ind->lhs);
-            for (int p = 0; p < np; ++p) dlagv[g * np + p] = ind->lhs[op->adjDlagOff + ar.j * np + p];
+            for (int p = 0; p < np; ++p) dlagv[p] = ind->lhs[op->adjDlagOff + ar.j * np + p];
           }
-          hist.interp(xi, yq);
-          for (int q = 0; q < nBase; ++q) A[q] = yq[q];
-          cx.apply(hist.cxAt(xi));
-          calc_lhs(cSub, xi, A, ind->lhs);
-          // each arrival keeps its linearized share; the nonlinear rest of the
-          // measured jump is split by size (all of it for a single arrival)
-          double lsum = 0.0, labs = 0.0;
-          for (size_t g = 0; g < grp.size(); ++g) {
-            lsum += lin[g];
-            labs += fabs(lin[g]);
-          }
-          for (size_t g = 0; g < grp.size(); ++g) {
-            const cvArrival &ar = arr[grp[g]];
-            double w = (labs > 0.0) ? fabs(lin[g]) / labs : 1.0 / (double)grp.size();
-            double share = lin[g] + (jump - lsum) * w;
-            cvB_lamAt(&bu, ar.xi, ls);
-            double li = ls[ii];
-            const double *dt = &ind->lhs[op->adjDtauOff + (ii * nBase + ar.j) * np];
-            for (int p = 0; p < np; ++p)
-              out[sensOff + k * np + p] += -li * share * (dt[p] + dlagv[g * np + p]);
-          }
+          stateAt(ar.xi);
+          calc_lhs(cSub, ar.xi, A, ind->lhs);
+          cvB_lamAt(&bu, ar.xi, ls);
+          double li = ls[ar.i];
+          const double *dt = &ind->lhs[op->adjDtauOff + (ar.i * nBase + ar.j) * np];
+          for (int p = 0; p < np; ++p) out[sensOff + k * np + p] += -li * share[a] * (dt[p] + dlagv[p]);
         }
       }
     }
