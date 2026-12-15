@@ -11,7 +11,9 @@
   if (.reads("dosenum|dose0?|podo0?|transit")) {
     return("an eta in a dosing modifier of a model that reads dosenum(), dose(), podo() or transit()")
   }
-  if (lag && .reads("tad0?|tafd0?|tlast0?|tfirst0?")) {
+  # (and the reserved variable tlast, written without parentheses)
+  .tlast <- grepl("(^|[^A-Za-z0-9_.])tlast($|[^A-Za-z0-9_.(])", mv$model[["normModel"]])
+  if (lag && (.tlast || .reads("tad0?|tafd0?|tlast0?|tfirst0?"))) {
     return("an eta in the lag of a dose into a model that reads the time since a dose (tad(), tlast(), ...)")
   }
   if (isTRUE(unname(mv$flags["evid_"]) > 0L)) {

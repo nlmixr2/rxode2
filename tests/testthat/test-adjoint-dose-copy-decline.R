@@ -64,6 +64,15 @@ rxTest({
     )
     # a dose count read only by an output
     expect_match(.rxAdjointDoseTangents(paste0(.inf, "\npred <- cent * dosenum()"), "eta.F", .tan)$why, "dosenum")
+    # the reserved variable tlast, without parentheses
+    expect_match(
+      .rxAdjointDoseTangents(
+        paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)\nf(depot) <- 1 + 0.01 * tlast"),
+        "eta.lag",
+        .tan
+      )$why,
+      "time since a dose"
+    )
     # a parameter whose name contains tad is no dose history
     .kt <- sub("ka * depot", "ktad * depot", .oral, fixed = TRUE)
     expect_null(.rxAdjointDoseTangents(paste0(.kt, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan)$why)
