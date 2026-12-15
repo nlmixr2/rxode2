@@ -91,10 +91,10 @@
   .J <- lapply(st, function(.j) .jac(.j, cmt))
   names(.J) <- st
   for (.e in c(.J, list(dose$lag))) {
-    for (.v in c("t", covs)) {
+    for (.v in c("t", "newind", covs)) {
       if (!.rxSEisZero(.d(.e, .v))) {
         return(.no(
-          "an eta in the lag of an infusion whose lag or Jacobian reads the time or a covariate (second order)"
+          "an eta in the lag of an infusion whose lag or Jacobian reads the time, newind or a covariate (second order)"
         ))
       }
     }
