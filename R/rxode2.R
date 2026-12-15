@@ -486,9 +486,21 @@ rxode2 <- # nolint
     ## `calcSens=` expands a second time (nlmixr2/rxode2#1119).
     .modelBase <- model
     .eventSensKeyAtParse <- .rxState$eventSensCacheKey
-    .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
-                           collapseModel = collapseModel, indLin = indLin,
-                           calcSens2 = calcSens2, calcSens3 = calcSens3)
+    ## A plain model (no linCmt() rewrite, no sensitivities, no Jacobian, no
+    ## indLin) asks the same question as the detection parse above: its model
+    ## variables and the parser state are already those of this text, so
+    ## parse it once.
+    .plainParse <- !.isLinCmt &&
+      is.null(calcSens) &&
+      is.null(calcSens2) &&
+      is.null(calcSens3) &&
+      is.null(calcJac) &&
+      identical(indLin, FALSE)
+    if (!.plainParse) {
+      .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
+                             collapseModel = collapseModel, indLin = indLin,
+                             calcSens2 = calcSens2, calcSens3 = calcSens3)
+    }
     .eventSensEffectiveMode <- .rxEventSensEffectiveMode(.eventSensMode, .env$.mv)
     ## Warn when sensitivities are requested on a linCmt() model whose ODE
     ## compartment name collides with a linCmt reserved name: the ODE state loses

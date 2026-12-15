@@ -607,6 +607,7 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- A model text is parsed fewer times: the `rxOptExpr()` passes after the first read the previous pass's text, and `rxode2()` of a plain model skips its second parse.
 
 ## Bug fixes
 
