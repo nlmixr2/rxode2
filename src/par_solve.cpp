@@ -5784,6 +5784,68 @@ static inline int esSS2LagD(esSS2Lag &s, bool full, std::vector<double> *f, std:
   return 1;
 }
 
+// The moving-time part of the second-order rows, both parameters moving the record:
+// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)), zero when J is constant
+static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<double> &T) {
+  int ns = _rxEsNState;
+  std::vector<double> w, ab;
+  rxMemAssign(fixed, T, ns, 0.0);
+  rxMemAssign(fixed, w, ns, 0.0);
+  rxMemAssign(fixed, ab, ns, 0.0);
+  for (int k = 0; k < ns; ++k) ab[k] = f[0][k] + f[1][k];
+  const double sg[4] = {1.0, 1.0, 1.0, -2.0};
+  const double *vs[4] = {f[0].data(), f[1].data(), f[2].data(), ab.data()};
+  for (int j = 0; j < 4; ++j) {
+    if (!_esJv(s.id, s.t, s.y[j < 3 ? j : 2], ns, s.neq, vs[j], w.data(), NULL, s.ind)) return 0;
+    for (int k = 0; k < ns; ++k) T[k] += sg[j] * w[k];
+  }
+  return 1;
+}
+
+// The lag tables of the second-order rows: d2lag (ns x np x np2) and dlag of the calcSens2 parameters (ns x np2);
+// 1 when a calcSens2 parameter moves the record
+static inline int esSS2LagTables2(esSS2Lag &s, std::vector<double> &d2Lag, std::vector<double> &dLagQ) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  rxMemAssign(fixed, d2Lag, (size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, dLagQ, (size_t)ns * np2, 0.0);
+  rxEsLag(d2LagEs, s.id, s.t, s.y[2], d2Lag.data());
+  if (dLagQEs != NULL) rxEsLag(dLagQEs, s.id, s.t, s.y[2], dLagQ.data());
+  for (int q = 0; q < np2; ++q) {
+    if (dLagQ[s.cmt * np2 + q] != 0.0) return 1;
+  }
+  return 0;
+}
+
+// The second-order rows: d/dq of dlag_p*D, with D's sensitivity rows (R, all neq rows) for dD/dq and dD/dp, d2lag_pq*D
+// and the moving-time part dlag_p*dlag_q*T
+static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  if (np2 <= 0 || d2LagEs == NULL || _esNeed2(ns, np, np2) > s.neq) return;
+  std::vector<double> d2Lag, dLagQ, R, T, f[3];
+  bool anyQ = esSS2LagTables2(s, d2Lag, dLagQ);
+  if (!esSS2LagD(s, true, f, R)) return;
+  if (!anyQ) {
+    rxMemAssign(fixed, T, ns, 0.0);
+  } else if (!esSS2LagT(s, f, T)) {
+    return;
+  }
+  double *G = _esRhsQ(s.id, s.t, s.y[2], ns, np2);
+  if (G == NULL) return;
+  for (int p = 0; p < np; ++p) {
+    double dlp = s.dLag[s.cmt * np + p];
+    for (int q = 0; q < np2; ++q) {
+      double d2 = d2Lag[s.cmt * (np * np2) + p * np2 + q], dlq = dLagQ[s.cmt * np2 + q];
+      int qp = _esQToP(G, ns, np, np2, q);
+      for (int k = 0; k < ns; ++k) {
+        double v = d2 * D[k] + dlq * R[ns + p * ns + k] + dlp * dlq * T[k];
+        if (qp >= 0) v += dlp * R[ns + qp * ns + k];
+        if (v != 0.0) _esAdd2(s.y[2], ns, np, np2, p, q, k, v);
+      }
+    }
+  }
+  free(G);
+}
+
 // yPre: the state before the record, ySs: the added regimen's steady state, yp: their sum (updated); rate0: the
 // infusion rates at the record, with its own infusion
 static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t, double *yPre,
@@ -5798,6 +5860,7 @@ static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int
   }
   std::vector<double> D, f[3];
   if (!esSS2LagD(s, false, f, D)) return;
+  esSS2LagFix2(s, D);  // reads the first-order rows before they change
   for (int p = 0; p < np; ++p) {
     for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += s.dLag[cmt * np + p] * D[k];
   }

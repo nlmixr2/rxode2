@@ -1410,8 +1410,8 @@
 ### Sensitivities
 - On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record or a
   classic ss = 2 infusion (`10220`, duration shorter than `ii`) whose `alag()` reads a parameter now use the exact
-  jump; they were off after the record. The lag term now also counts an infusion that such a record ends, which was
-  missing on linear models too (#2428).
+  jump at first and second order; they were off after the record. The lag term now also counts an infusion that
+  such a record ends, which was missing on linear models too (#2428).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

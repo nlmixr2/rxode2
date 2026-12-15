@@ -66,4 +66,42 @@ rxTest({
     .run2 <- rbind(.run[1:2, ], .inf)
     .check(TRUE, .run2, "central")
   })
+
+  # second order: the record's lag term differentiated again, including its moving-time part
+  .check2 <- function(nl, rec, lagCmt = "depot") {
+    .fw <- rxode2(.txt(nl, lagCmt), calcSens = c("eka", "ecl"), calcSens2 = c("eka", "ecl"))
+    .pl <- rxode2(.txt(nl, lagCmt))
+    .d <- .ev(rec)
+    .s <- as.data.frame(do.call(
+      rxSolve,
+      c(list(.fw, .p, .d, atolSens = 1e-12, rtolSens = 1e-12, ssAtolSens = 1e-12, ssRtolSens = 1e-12), .tl)
+    ))
+    .f <- function(q) as.matrix(as.data.frame(do.call(rxSolve, c(list(.pl, q, .d), .tl)))[, c("depot", "central")])
+    .sh <- function(a, da, b, db) {
+      .q <- .p
+      .q[a] <- .q[a] + da
+      .q[b] <- .q[b] + db
+      .q
+    }
+    for (.ab in list(c("eka", "eka"), c("eka", "ecl"), c("ecl", "ecl"))) {
+      .a <- .ab[1]
+      .b <- .ab[2]
+      .d2 <- function(h) {
+        (.f(.sh(.a, h, .b, h)) - .f(.sh(.a, h, .b, -h)) - .f(.sh(.a, -h, .b, h)) + .f(.sh(.a, -h, .b, -h))) / (4 * h^2)
+      }
+      .fd <- (4 * .d2(5e-4) - .d2(1e-3)) / 3
+      .nm <- paste0("rx__sens_", c("depot", "central"), "_BY_", .a, "_BY_", .b, "__")
+      if (!all(.nm %in% names(.s))) {
+        .nm <- paste0("rx__sens_", c("depot", "central"), "_BY_", .b, "_BY_", .a, "__")
+      }
+      .fs <- as.matrix(.s[, .nm])
+      expect_lt(max(abs(.fs - .fd)) / max(abs(.fd)), 1e-5)
+    }
+  }
+
+  test_that("second-order forward event sensitivities after a lagged classic ss = 2 record (#2428)", {
+    .check2(TRUE, .bolus(120))
+    .check2(TRUE, .inf, "central")
+    .check2(FALSE, .bolus(120))
+  })
 })
