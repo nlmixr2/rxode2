@@ -655,9 +655,15 @@ rxTest({
     .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "midpoint"))
     # an interpolated covariate (linear): the lag's second time derivative gains the right-hand side's time derivative
     .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "linear"))
-    # ... but not an amount that lands (f() reads it where the lag moves the landing): NA rows, not numbers
+    # ... and an amount that lands (f() reads it where the lag moves the landing): the amount's rows composed along the lag
     .Mfl <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)*(1+0.05*WT)"))
-    expect_true(all(is.na(suppressWarnings(.run(.Mfl, .p3, .ev, covsInterpolation = "linear")$pair[[1]]))))
+    .expectPairs(suppressWarnings(.run(.Mfl, .p3, .ev, covsInterpolation = "linear")))
+    # (a covariate that is not linear in time, read nonlinearly by f())
+    .evq <- .ev
+    .evq$WT <- 60 + 3 * .evq$time + 0.2 * .evq$time^2
+    .Mfq <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl + 0.01*eka*WT)"))
+    .expectPairs(suppressWarnings(.run(.Mfq, .p3, .evq, covsInterpolation = "linear")))
+    .expectPairs(suppressWarnings(.run(.Mfq, .p3, .evq, covsInterpolation = "spline")), tolerance = 1e-7)
   })
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()
