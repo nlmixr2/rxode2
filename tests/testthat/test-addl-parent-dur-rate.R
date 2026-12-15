@@ -107,16 +107,14 @@ rxTest({
     }
   })
 
-  test_that("under locf an addl repeat's alag() reads the record before it, and so do dur()/rate() with nonmem", {
-    # the repeats at 12 and 24 follow the records at 6 (X = 2) and 14 (X = 4)
-    xLag <- c(1, 2, 4)
-    # nonmem = TRUE: dur()/rate() read where alag() does; otherwise where the
-    # dose lands, as f() does (the repeat at 24 lands at 25.6, after X = 5)
-    xIn <- list(`TRUE` = xLag, `FALSE` = c(1, 2, 5))
+  test_that("under locf an addl repeat's alag() and dur()/rate() read the record before it", {
+    # the repeats at 12 and 24 follow the records at 6 (X = 2) and 14 (X = 4);
+    # dur()/rate() read at the repeat's own time, as the infusion's f() does,
+    # not where the lagged dose lands (25.6, after X = 5)
+    x <- c(1, 2, 4)
     for (kind in names(.prdMods)) {
       for (nonmem in c(FALSE, TRUE)) {
-        x <- xIn[[as.character(nonmem)]]
-        e <- .prdDepot(.prdRecT, c(0, 12, 24) + 0.4 * xLag, if (kind == "dur") 2 * x else 2 / x)
+        e <- .prdDepot(.prdRecT, c(0, 12, 24) + 0.4 * x, if (kind == "dur") 2 * x else 2 / x)
         expect_equal(
           .prdSolve(kind, "locf", FALSE, nonmem),
           e,
