@@ -38,6 +38,11 @@ rxTest({
       expect_equal(rxFromSE("-ifelse(c, 0, 1)/eta"), "ifelse(c, 0, -(1/eta))")
       expect_equal(rxFromSE("-ifelse(c, 1, 0)*d"), "ifelse(c, -d, 0)")
       expect_equal(rxFromSE("ifelse(c, 0, x)/(1 + x*eta)"), "ifelse(c, 0, x/(1+x*eta))")
+      # commas and parentheses inside the pieces
+      expect_equal(
+        rxFromSE("ifelse(max(a, b) > 0, beta(x, y), 0)*d"),
+        "ifelse((max(a,b)>0), (beta(x,y))*d, 0)"
+      )
       # a denominator ifelse() is left alone: 1/0 there is the model's own
       expect_equal(rxFromSE("d/ifelse(c, 1, 0)"), "d/ifelse(c, 1, 0)")
     }

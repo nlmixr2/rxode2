@@ -4154,7 +4154,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
     }
     if (.ch[.i] == "," && .depth == 1L) .pos <- c(.pos, .i)
   }
-  if (length(.pos) != 2L) {
+  if (.depth != 1L || length(.pos) != 2L) {
     return(NULL)
   }
   list(
