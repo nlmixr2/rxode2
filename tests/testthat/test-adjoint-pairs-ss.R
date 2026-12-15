@@ -1,6 +1,7 @@
 rxTest({
-  # the model, the solves and the reference: helper-adjoint-pairs.R
-  list2env(as.list(.adjPairsHarness(), all.names = TRUE), environment())
+  # the model, the solves and the reference: helper-adjoint-pairs.R (its functions read the model from .h)
+  .h <- .adjPairsHarness()
+  list2env(as.list(.h, all.names = TRUE), environment())
 
   test_that("steady-state doses (ss = 1 bolus, infusion, continuous infusion): the period's pair quadrature", {
     .M <- .mk()
