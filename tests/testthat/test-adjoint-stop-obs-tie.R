@@ -48,7 +48,34 @@ rxTest({
       p = .pF,
       e = et(amt = 96, cmt = "depot", ss = 1, ii = 12, rate = 12) |> et(c(1, 3, 4, 11))
     ),
-    modeledRate = list(txt = .txtR, p = .pR, e = et(amt = 96, cmt = "depot", rate = -1) |> et(c(1, 3, 4, 11)))
+    modeledRate = list(txt = .txtR, p = .pR, e = et(amt = 96, cmt = "depot", rate = -1) |> et(c(1, 3, 4, 11))),
+    # a multiply, replace or reset at the time of the stop
+    multiply = list(
+      txt = .txtF,
+      p = .pF,
+      e = et(amt = 144, cmt = "depot", rate = 12) |> et(time = 6, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 6, 11))
+    ),
+    replace = list(
+      txt = .txtF,
+      p = .pF,
+      e = et(amt = 144, cmt = "depot", rate = 12) |> et(time = 6, evid = 5, amt = 3, cmt = "depot") |> et(c(1, 6, 11))
+    ),
+    reset = list(
+      txt = .txtF,
+      p = .pF,
+      e = et(amt = 144, cmt = "depot", rate = 12) |>
+        et(time = 6, evid = 3) |>
+        et(amt = 20, time = 6, cmt = "depot") |>
+        et(c(1, 6, 11))
+    ),
+    resetModeled = list(
+      txt = .txtR,
+      p = .pR,
+      e = et(amt = 96, cmt = "depot", rate = -1) |>
+        et(time = 4, evid = 3) |>
+        et(amt = 20, time = 4, cmt = "depot") |>
+        et(c(1, 4, 11))
+    )
   )
   for (.cn in names(.cases)) {
     test_that(paste("an observation at a moving infusion stop reads the state after it:", .cn), {
