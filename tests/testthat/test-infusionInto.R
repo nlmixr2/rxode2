@@ -43,6 +43,17 @@ rxTest({
     expect_true(all(s$zo2 == 0))
   })
 
+  test_that("replace and multiply records cannot address an infusionInto() port", {
+    m <- rxode2({
+      infusionInto(zo2, central)
+      d / dt(zo2) <- 0
+      d / dt(central) <- -0.2 * central
+    })
+    expect_error(rxSolve(m, et(amt = 5, cmt = "zo2", evid = 5, time = 1) |> et(0:4)), "infusionInto")
+    expect_error(rxSolve(m, et(amt = 2, cmt = "zo2", evid = 6, time = 1) |> et(0:4)), "infusionInto")
+    expect_no_error(rxSolve(m, et(amt = 5, cmt = "central", evid = 5, time = 1) |> et(0:4)))
+  })
+
   test_that("infusionInto() moves the event sensitivities of a modeled duration", {
     .mod <- "
       cl <- exp(tcl); v <- exp(tv)
