@@ -362,16 +362,18 @@
 #'
 #' @param map2 2nd-order map rows, or `NULL`.
 #' @param ns number of states.
-#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set.
+#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set (and the
+#'   pairs of every further first parameter with each second one).
 #' @noRd
 .rxEventSensSymmetric2 <- function(map2, ns) {
   if (is.null(map2) || nrow(map2) == 0L) {
     return(FALSE)
   }
   .q <- unique(map2$q)
-  setequal(unique(map2$p), .q) && nrow(map2) == ns * length(.q) * (length(.q) + 1L) %/% 2L
+  .np <- length(unique(map2$p))
+  .K <- length(.q)
+  all(.q %in% map2$p) && nrow(map2) == ns * (.K * (.K + 1L) %/% 2L + (.np - .K) * .K)
 }
-
 #' Jump map for a pruned sensitivity layout
 #'
 #' `.rxSens(prune = TRUE)` drops structurally zero sensitivity states, so the
@@ -1095,6 +1097,25 @@
   .tot
 }
 
+#' Second-order states a symmetric grid dropped, named by their kept mirror
+#'
+#' `S_pq == S_qp`, so a jump expression that reads a dropped `S_pq` reads the
+#' kept `S_qp` instead.
+#'
+#' @param map2 2nd-order map rows, or `NULL`.
+#' @return character vector of kept state names, named by the dropped ones.
+#' @noRd
+.rxEventSensMirror2 <- function(map2) {
+  if (is.null(map2) || nrow(map2) == 0L) {
+    return(character(0))
+  }
+  .nm <- function(s, a, b) paste0("rx__sens_", s, "_BY_", a, "_BY_", b, "__")
+  .kept <- .nm(map2$state, map2$p, map2$q)
+  .mir <- .nm(map2$state, map2$q, map2$p)
+  .w <- map2$p != map2$q & map2$p %in% map2$q & !(.mir %in% .kept)
+  stats::setNames(.kept[.w], .mir[.w])
+}
+
 #' Second-order total derivative of a dosing-parameter expression
 #'
 #' Computes `d^2(g)/dp/dq` as a total derivative: the direct partial plus the
@@ -1627,6 +1648,7 @@
     }
     .p2 <- unique(map$map2$p)
     .q2 <- unique(map$map2$q)
+    .mir <- .rxEventSensMirror2(map$map2)
     .rows <- list()
     for (.c in cmts) {
       .nm <- .cmtName(.c)
@@ -1639,6 +1661,14 @@
         for (.q in .q2) {
           .e <- .rxEventSensD2Expr(.sym, .p, .q, .states)
           if (.e != "0" && .e != "0.0") {
+            if (length(.mir)) {
+              .m <- gregexpr("rx__sens_[A-Za-z0-9_.]+", .e)
+              regmatches(.e, .m) <- lapply(regmatches(.e, .m), function(x) {
+                .w <- x %in% names(.mir)
+                x[.w] <- .mir[x[.w]]
+                x
+              })
+            }
             .rows[[length(.rows) + 1L]] <-
               data.frame(cmt = .c, cmtName = .nm, p = .p, q = .q, expr = .e, stringsAsFactors = FALSE)
           }

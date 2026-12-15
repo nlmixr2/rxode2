@@ -27,7 +27,7 @@ unordered pair of \code{vars2} once (\code{p} before \code{q} in \code{vars2}; a
 \code{vars2} is kept).  The second-order
 sensitivity is symmetric (\code{S_pq == S_qp}), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
-delay models.
+delay models.  Default \code{getOption("rxode2.sensSymmetric", FALSE)}.
 With \code{vars3}, \code{vars2} and \code{vars3} the same parameters (a subset of \code{vars}):
 each unordered triple is built once, for \code{pa} before \code{pb} before \code{pc} among
 \code{vars2} (a \code{pa} outside \code{vars2} is kept with \code{pb} before \code{pc}); it reads
