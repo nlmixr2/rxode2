@@ -136,6 +136,7 @@ struct lsAdjTlsT {
   // the state right before each record's events (kept when a lag time reads a direction: lagPair)
   std::vector<char> tanCmt;   // the pair sweep's tangent states (see lsTanSet): no state kept before a record into one
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
+  std::vector<std::vector<double> > preR;   // (and the infusion rates then)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 // (retired: the two-pass form with known costate rows is gone; the call is kept for the pointer table and does nothing)
@@ -198,6 +199,8 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   if (T.ind != NULL && rec >= 0 && rec < T.ind->n_all_times &&
       lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) return;
   T.preT.push_back(t); T.preI.push_back(rec); T.preY.emplace_back(y, y + n);
+  if (T.ind != NULL) T.preR.emplace_back(T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
+  else T.preR.emplace_back();
 }
 extern "C" void *lsAdjUserPtr(void) { return &lsAdjTls; }   // the hooks' state (ctx->common->adjUser)
 
@@ -1315,7 +1318,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
   // (the state before each record: kept for a lag time that reads a direction, and for a lagged dose that switches a compartment on)
-  T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear();
+  T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear();
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
@@ -2361,16 +2364,44 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // The bioavailability's own terms (b_ab, b_lab) are doseX's.  On the sweep's vectors omega is a combination of the
   // set's tangent vectors (lgT: state v, its tangent m along l) and only the vector of the model states moves.  All
   // that does not read the costate is formed here: the forcing that nu+ (lgG) and nu- - nu+ (lgGM) contract.
-  // lagPrep: 0 this compartment's lag reads no direction, 1 ready, -1 cannot be formed.  yP: the state after the event
+  // lagPrep: 0 this compartment's lag reads no direction, 1 ready, -1 cannot be formed.  yP: the state after every event
+  // at this time; nEv > 1: a bundle of that many boluses (every event at the time), else a bolus among events of other kinds
   struct lsTan { int l, v, m; };
   std::vector<lsTan> lgT;
   std::vector<double> lgRec, lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgTd, lgG, lgGM, lgKeep;
   bool lgRecOn = false;
+  // compartment c's lag time has rows (it may read a direction)
+  auto lagRows = [&](int c) {
+    const int nrw = pr.nVar - pr.nB + 3;
+    for (int e = pr.eF1; e < pr.eL1; ++e) if ((pr.h2[4 * e] - RXADJ_MROW - RXADJ_MSTEP) / nrw == c) return true;
+    return false;
+  };
   auto lagPrep = [&](const lsAdjEv &E, double t, const double *yP, const double *irate, int nEv) -> int {
     if (!pr.on || pr.eL1 == pr.eF1 || E.cmt < 0 || E.cmt >= pr.nB) return 0;
     const int c = E.cmt, nb = pr.nB, nh = pr.nVar - pr.nB, nd = pr.nDir, nrw = nh + 3;
     const std::vector<int> &par = rk4sAdj().pairPar;
     lsAdjTlsT &Tp = lsAdjTls;
+    // the states on both sides of the event and the rates then (a bolus changes none).  A bundle: before the first record
+    // at this time and after them all.  A bolus among other events: its own record's, and the next record's at this time
+    // (after the last, the state after them all); the events after it went back through the costate already
+    const double *yM = NULL; bool stBad = false;
+    if (nEv > 1) {
+      int cnt = 0;
+      for (size_t i = 0; i < Tp.preT.size(); ++i) if (fabs(Tp.preT[i] - t) < 1e-8) { if (yM == NULL) yM = Tp.preY[i].data(); ++cnt; }
+      stBad = cnt != nEv || (int)Tp.preY[0].size() < nBase;
+    } else {
+      size_t at = Tp.preI.size();
+      for (size_t i = 0; i < Tp.preI.size() && E.rec >= 0; ++i) if (Tp.preI[i] == E.rec && fabs(Tp.preT[i] - t) < 1e-8) { at = i; break; }
+      stBad = at == Tp.preI.size() || (int)Tp.preY[at].size() < nBase;
+      if (!stBad) {
+        yM = Tp.preY[at].data();
+        if (at < Tp.preR.size() && (int)Tp.preR[at].size() == nBase) irate = Tp.preR[at].data();
+        if (at + 1 < Tp.preI.size() && fabs(Tp.preT[at + 1] - t) < 1e-8) {
+          yP = Tp.preY[at + 1].data();
+          stBad = (int)Tp.preY[at + 1].size() < nBase;
+        }
+      }
+    }
     lgKeep = sp.out;
     struct Back { lsAdjSp &s; std::vector<double> &k; ~Back() { s.out = k; } } back{sp, lgKeep};
     rk4sNewindScope _ni(ind, E.ni);
@@ -2405,12 +2436,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::copy(yP, yP + nBase, ye.begin());
       if (lsAdjDoseAmtFt(rx, ind, E.ni, E.cmt, E.amt, t, ye.data()) != 0.0) return -1;
     }
-    if (nEv <= 0) return -1;   // (an event of another kind at this time: the states between the events are not recorded)
-    // the state before the bundle of events at this time (nEv boluses into this compartment: they land together and
-    // add up, so they move as one): the first record at this time
-    const double *yM = NULL; int cnt = 0;
-    for (size_t i = 0; i < Tp.preT.size(); ++i) if (fabs(Tp.preT[i] - t) < 1e-8) { if (yM == NULL) yM = Tp.preY[i].data(); ++cnt; }
-    if (cnt != nEv || (int)Tp.preY[0].size() < nBase) return -1;
+    if (stBad) return -1;
     rxMemAssign(adjointSweep, lgTd, nd, 0.0);
     std::vector<double> &td = lgTd;
     for (int d = 0; d < nd; ++d) {
@@ -3191,6 +3217,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       auto lagX = [&](const XPlan &P, double *V, const lsAdjEv &E, double t, const double *y, const double *irate, int nEv) -> bool {
         const int rc = lagPrep(E, t, y, irate, nEv);
         if (rc <= 0) return rc == 0;
+        if (nEv <= 1) {   // (an infusion start or stop that moves at the same time: two moving times at once, not formed)
+          const int sg = segAt(t);
+          for (const lsInfEv &W : infEv) if (W.seg == sg && !jetFlat(W.tau)) return false;
+        }
         // (the parameters' own terms of the jump need the mixed derivatives of the lag and the amount, which the companion
         // does not return: no first-order rows on a layout with parameters, not wrong ones)
         if (np > 0) spBad = true;
@@ -3343,8 +3373,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             }
             if (E.ss2 && prOn) ssPairX(P, V, tBack, true, E.cmt, E.amtF);   // ss = 2: nu' d2Y/da db of the added regimen's steady state
             if (prOn) doseX(P, V, E, tBack, yBack);
-            // (a reset at the landing time: not formed)
-            if (lagMap && !lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0)) prBad = spBad = true;
+            if (lagMap) {
+              // a reset (or an ss record) at the landing time: not formed.  Other events there are taken where they sit among
+              // the records; one that moves too (into this compartment, or under a lag time of its own with rows) is not formed
+              bool other = rsHere;
+              for (size_t m = 0; m < evs.size() && !other; ++m) other = m != e && (evs[m].type == 8 || evs[m].type == 9);
+              for (size_t m = 0; m < evs.size() && !other && lagRows(E.cmt); ++m) {
+                const lsAdjEv &Em = evs[m];
+                if (m == e || !(Em.type == 0 || Em.type == 5 || Em.type == 6 || Em.type == 21)) continue;
+                other = other || Em.cmt == E.cmt || lagRows(Em.cmt);
+              }
+              if (other || !lagX(P, V, E, tBack, yBack, irate, 1)) prBad = spBad = true;
+            }
             bolusF(P, V, E, dFb);
             if (op->adjDlagOff < 0) continue;
             bool onChg = false;   // a dose that switches its compartment on: the right-hand side before and after differ by more than the added amount
