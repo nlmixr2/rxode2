@@ -71,6 +71,16 @@ rxTest({
     expect_gt(max(abs(fd)), 1)
   })
 
+  test_that("rxS() carries infusionInto() with the d/dt() lines", {
+    m <- rxode2({
+      dur(zo2) <- 7
+      infusionInto(zo2, central)
+      d / dt(zo2) <- 0
+      d / dt(central) <- -0.2 * central
+    })
+    expect_true("infusionInto(zo2, central);" %in% rxS(m)$..ddt)
+  })
+
   test_that("infusionInto() is refused where it cannot work", {
     .refused <- function(txt, msg) {
       .err <- NULL
