@@ -345,13 +345,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
-# models, mtime() (its parameter acts only through the runtime switch jump) and
-# modeled alag/F/rate/dur (dose jumps, fixed sens layout).
+# models, mtime() and time switches `t >= g` (their parameter acts only through
+# the runtime switch jump) and modeled alag/F/rate/dur (dose jumps, fixed sens
+# layout).
 .rxSensCanPrune <- function(model, state) {
   if (
     length(model$..delayedStates) > 0L ||
       length(model$..mtimeOrd) > 0L ||
       length(model$..mtimeVars) > 0L ||
+      length(model$..tswOrd) > 0L ||
       length(model$..eventVars) > 0L
   ) {
     return(FALSE)

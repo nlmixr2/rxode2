@@ -1049,8 +1049,12 @@ rxGetModel <- function(
       ## generated *after* the 1st-order ones and both are emitted into the model.
       ## `..sens2` stays NULL (dropped from the paste) when calcSens2 is absent.
       .sens2 <- NULL
+      ## options(rxode2.sensSymmetric) drops the mirrored 2nd-order pairs; the
+      ## 3rd order can only follow that grid over the same parameters
+      .sym <- isTRUE(getOption("rxode2.sensSymmetric", FALSE)) &&
+        (is.null(calcSens3) || identical(as.character(calcSens2), as.character(calcSens3)))
       if (!is.null(calcSens2)) {
-        .rxSens(.s, calcSens, calcSens2)
+        .rxSens(.s, calcSens, calcSens2, symmetric = .sym)
         .sens2 <- .s$..sens2
       }
       ## Third-order sensitivities (Phase H0): the 3rd-order ODEs reference
@@ -1063,7 +1067,7 @@ rxGetModel <- function(
         if (is.null(calcSens2)) {
           stop("'calcSens3' requires 'calcSens2' to be supplied", call. = FALSE)
         }
-        .rxSens(.s, calcSens, calcSens2, calcSens3)
+        .rxSens(.s, calcSens, calcSens2, calcSens3, symmetric = .sym)
         .sens3 <- .s$..sens3
       }
       .tmp2 <- .s$..lhs

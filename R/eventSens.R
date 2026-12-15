@@ -1097,6 +1097,25 @@
   .tot
 }
 
+#' Second-order states a symmetric grid dropped, named by their kept mirror
+#'
+#' `S_pq == S_qp`, so a jump expression that reads a dropped `S_pq` reads the
+#' kept `S_qp` instead.
+#'
+#' @param map2 2nd-order map rows, or `NULL`.
+#' @return character vector of kept state names, named by the dropped ones.
+#' @noRd
+.rxEventSensMirror2 <- function(map2) {
+  if (is.null(map2) || nrow(map2) == 0L) {
+    return(character(0))
+  }
+  .nm <- function(s, a, b) paste0("rx__sens_", s, "_BY_", a, "_BY_", b, "__")
+  .kept <- .nm(map2$state, map2$p, map2$q)
+  .mir <- .nm(map2$state, map2$q, map2$p)
+  .w <- map2$p != map2$q & map2$p %in% map2$q & !(.mir %in% .kept)
+  stats::setNames(.kept[.w], .mir[.w])
+}
+
 #' Second-order total derivative of a dosing-parameter expression
 #'
 #' Computes `d^2(g)/dp/dq` as a total derivative: the direct partial plus the
@@ -1629,6 +1648,7 @@
     }
     .p2 <- unique(map$map2$p)
     .q2 <- unique(map$map2$q)
+    .mir <- .rxEventSensMirror2(map$map2)
     .rows <- list()
     for (.c in cmts) {
       .nm <- .cmtName(.c)
@@ -1641,6 +1661,9 @@
         for (.q in .q2) {
           .e <- .rxEventSensD2Expr(.sym, .p, .q, .states)
           if (.e != "0" && .e != "0.0") {
+            for (.i in seq_along(.mir)) {
+              .e <- gsub(names(.mir)[.i], .mir[.i], .e, fixed = TRUE)
+            }
             .rows[[length(.rows) + 1L]] <-
               data.frame(cmt = .c, cmtName = .nm, p = .p, q = .q, expr = .e, stringsAsFactors = FALSE)
           }
