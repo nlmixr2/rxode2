@@ -4494,10 +4494,10 @@ rxSolve.default <- function(
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
         # state with a moving period boundary; the explicit and composite fills
-        # carry the extra dR/dp forcing + transversality B terms for ss=1, the
-        # non-composite explicit fill for ss=2 (composite modeled ss=2 stays guarded).
+        # carry the extra dR/dp forcing + transversality B terms.
+        # A modeled ss=2 infusion records its own period with the same terms (#2330).
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
         # start or later.  Bolus and any fixed-rate infusion with an interval reach
@@ -4505,8 +4505,8 @@ rxSolve.default <- function(
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
         # (superposition: the costate goes on through the state and picks up the added
-        # regimen's steady-state term) is carried for a bolus and a fixed-rate infusion;
-        # several ss==1 events in one subject stay guarded (below).
+        # regimen's steady-state term) is carried for a bolus, a fixed-rate infusion and a
+        # periodic modeled rate()/dur() infusion; several ss==1 events in one subject stay guarded (below).
         # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
         # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
         # refused by the engine)
@@ -4517,11 +4517,10 @@ rxSolve.default <- function(
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
-        # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets,
-        # and a MODELED rate()/dur() infusion (its dR/dp forcing and moving ON->OFF
-        # boundary run through the same period transpose).
+        # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
+        # A modeled rate()/dur() ss = 1 or ss = 2 (moving boundary, dR/dp) is carried the same way.
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none
         .supported <- rep(FALSE, nrow(.evDf))

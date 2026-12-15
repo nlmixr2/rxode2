@@ -208,7 +208,13 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   std::vector<size_t> rkOff;         // step -> its stages in rkY (SIZE_MAX: an AB step)
   if (op->hasDelay && drec.nStep() == abAdjSteps.size()) {
     size_t nStep = abAdjSteps.size();
-    dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)abAdjSteps[n].y.data(); });
+    // each step's start state in drec.a (one stage at c = 0), the history rk4s_dde reads between steps
+    rxMemResize(adjointSweep, drec.a, nStep * (size_t)nBase);
+    for (size_t n = 0; n < nStep; ++n)
+      for (int b = 0; b < nBase; ++b) drec.a[n * nBase + b] = abAdjSteps[n].y[b];
+    static const double abC0[1] = {0.0};
+    dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)&drec.a[n * nBase]; },
+             [&](size_t, const double **c) { *c = abC0; return 1; });
     rxMemAssign(adjointSweep, rkOff, nStep, SIZE_MAX);
     size_t callN = 0;
     for (size_t n = 0; n < nStep; ++n) {

@@ -12,6 +12,11 @@
   nonlinear model whose steady state depends on the start.  A `linCmt()` model
   solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
   ODEs and `ssReset = TRUE` (#1728).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) and `liblsodaadj` support an `ss = 2`
+  (steady-state superposition) infusion whose rate or duration is modeled
+  (`rate()`/`dur()`, a periodic infusion shorter than `ii`), which used to stop
+  with an unsupported steady-state error (#2330).
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -1207,6 +1212,12 @@
   history of every step, caps the step at the smallest delay and restarts the
   Adams-Bashforth history at the delay breakpoints; before, `rxSolve()` refused
   it (#2334).
+- The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, ...) now take
+  the dose jump of a parameter-dependent `delay()` from the actual jump of the
+  right-hand side, as `cvodesadj` does, instead of the delayed Jacobian on one
+  side of it, so the delay sensitivity is right when the right-hand side is
+  nonlinear in the delayed state.  A replace or multiply record now jumps the
+  delayed state there too, as it does in `cvodesadj` (#2344).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus
@@ -1373,6 +1384,17 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
+  a linearly interpolated covariate now carries the covariate's time slope, as
+  the one-sided (right) derivative at that kink, for a bolus, an infusion with a
+  duration from the data and their steady-state forms; it was dropped (#2356).
+- Forward sensitivities of a steady-state infusion with a duration from the data
+  (`dur < ii` or `dur > ii`) now keep the columns of the parameters in the dosed
+  compartment's `f()` when `f()` is 0: the forcing is carried as
+  `(amt/dur)*dF/dp` instead of being recovered from the rate as `R/F` (#2355).
+- Second-order sensitivities of an infusion with a duration from the data (also
+  in steady state) no longer treat its stop as a start when `f()` is 0, which
+  gave wrong columns for an `f()` with a nonzero second derivative (#2355).
 - The `liblsodaadj` debug self-check (`RX_LSADJ_SELFCHECK`) no longer calls
   R's console from worker threads with `cores > 1`; each subject's report is
   kept and printed on the main thread after the solve (#2270).
@@ -1411,6 +1433,11 @@
   observation listed before a co-timed dose, replace, multiply or reset record
   had that record's jump in its sensitivities, also in the seeded sweep
   (#2311).
+- The adjoint sensitivity to a modeled `f()` of a fixed-rate or fixed-duration
+  `ss = 2` infusion (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite
+  and `liblsodaadj`) left out the infusion the `ss = 2` record starts, whose
+  stop (fixed rate) or rate (fixed duration) moves with F, and was wrong after
+  that infusion ended (#2330).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
