@@ -213,5 +213,13 @@ rxTest({
     .Si <- .mk("\nalag(central) = exp(tlag)", c(names(.p0), "tlag"), c(.p0, tlag = log(0.7)))
     .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
     .check(.Si, .cl(rbind(.rec(10210, 40), .rec(10210, -40, time = 8, ii = 0)), .oD), active = "tlag")
+    # an ss = 2 infusion: its start and stop move with the lag too
+    .i2 <- rbind(
+      .rec(10201, 40, ii = 0),
+      .rec(10201, -40, time = 2, ii = 0),
+      .rec(10220, 40, time = 5),
+      .rec(10220, -40, time = 13, ii = 0)
+    )
+    .check(.Si, .cl(.i2, .oD), active = "tlag")
   })
 })

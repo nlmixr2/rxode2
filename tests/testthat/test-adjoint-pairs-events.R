@@ -697,11 +697,14 @@ rxTest({
     .d110 <- .cl(.rec(110, 100))
     .d120 <- .cl(rbind(.rec(101, 100, ii = 0), .rec(120, 50, time = 5)))
     .dInf <- .cl(rbind(.rec(10210, 30), .rec(10210, -30, time = 2, ii = 0)))
+    .dInf2 <- .cl(rbind(.rec(101, 100, ii = 0), .rec(10220, 30, time = 5), .rec(10220, -30, time = 7, ii = 0)))
     for (.l in c("1.5", "exp(tka)")) {
       .M <- .mk(sprintf("alag(depot) = %s", .l))
       .expectPairs(.run(.M, .p3[1, ], .d110))
       .expectPairs(.run(.M, .p3[1, ], .d120))
-      .expectPairs(.run(.mk(sprintf("alag(central) = %s", .l)), .p3[1, ], .dInf))
+      .Mc <- .mk(sprintf("alag(central) = %s", .l))
+      .expectPairs(.run(.Mc, .p3[1, ], .dInf))
+      .expectPairs(.run(.Mc, .p3[1, ], .dInf2))
     }
     # a lag time that reads a direction moves the record: no second-order moving-time term, NA rows
     .Md <- .mk("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
