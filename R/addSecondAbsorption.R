@@ -14,8 +14,10 @@
 #' second path only).  A zero-order second path with a transit delay
 #' infuses over `tk0` into `depot2`, which empties through the
 #' `transitB1..n` chain into `central` at the rate `ktrB`.  When the
-#' first path is zero-order (`addZeroOrderAbs()`), only a first-order
-#' second path is available.
+#' first path is zero-order (`addZeroOrderAbs()`), a zero-order second
+#' path (without a transit delay) gets its own input port `depot2` with
+#' `dur(depot2)` (Monolix's `Tk02`), delivered into the central
+#' compartment through [infusionInto()][infusionInto-directive].
 #'
 #' Only one second absorption path is supported per model; applying
 #' this twice raises an error.
@@ -23,17 +25,18 @@
 #' @inheritParams addDepot
 #' @param type second-path input type: `"zero"` for a zero-order
 #'   input (Monolix's `Tk02`: a modeled duration `dur(central)` on the
-#'   central compartment) or `"first"` for a first-order (`ka2`)
-#'   input.  A zero-order second path is only available when the first
-#'   path is first-order (two modeled durations cannot share the
-#'   central compartment).
+#'   central compartment, or `dur(depot2)` on an input port of the
+#'   central compartment when the first path is zero-order too) or
+#'   `"first"` for a first-order (`ka2`) input.
 #' @param delay second-path delay: `"none"`, `"lag"` (an `alag` on the
 #'   second path), or `"transit"` (a transit delay before the second
 #'   path).
 #' @param n number of transit compartments when `delay = "transit"`
 #' @param depot2 name of the second depot compartment
 #' @param ka2 name of the second first-order absorption rate
-#' @param tk0 name of the zero-order duration on the second path
+#' @param tk0 name of the zero-order duration on the second path; when
+#'   the first path is zero-order and `tk0` is not given, `"tk02"` is
+#'   used
 #' @param mtt2 mean transit time variable of the analytic second-path
 #'   transit delay
 #' @param ktr2 transit rate variable of the analytic second-path transit
@@ -47,7 +50,8 @@
 #'   (0,1); the library's default is 0.5
 #' @param libraryNames use the library's parameter names for the
 #'   parameters this function adds: the fraction is `F1` and the
-#'   zero-order duration is `Tk01`
+#'   zero-order duration is `Tk01` (`Tk02` after a zero-order first
+#'   path)
 #' @return a model with two parallel absorption paths
 #' @family Absorption building blocks
 #' @export
@@ -86,6 +90,12 @@
 #' pk1cmtDes |>
 #'   addSecondAbsorption(type = "zero", delay = "transit", n = 3)
 #'
+#' # simultaneous zero-order + zero-order (Monolix oral0_oral0: Tk02 as
+#' # dur(depot2), an input port of central)
+#' pk1cmtDes |>
+#'   addZeroOrderAbs() |>
+#'   addSecondAbsorption(type = "zero", f1 = 0.5)
+#'
 addSecondAbsorption <- function(
   ui,
   type = c("first", "zero"),
@@ -110,12 +120,16 @@ addSecondAbsorption <- function(
   checkmate::assertFlag(libraryNames)
   .ui <- assertRxUi(ui)
   if (libraryNames && identical(tk0, "tk0")) {
-    # the library names the added zero-order duration Tk01 (and the
-    # fraction F1, below); the parent model's ka is left alone
-    tk0 <- "Tk01"
-    # a library-derived model may already define Tk01
+    # the library names the added zero-order duration Tk01, or Tk02
+    # after a zero-order first path already uses tk0 (and the fraction
+    # F1, below); the parent model's ka is left alone
+    tk0 <- if (type == "zero" && !testCompartmentExists(.ui, depot)) "Tk02" else "Tk01"
+    # a library-derived model may already define the duration
     assertVariableNew(.ui, tk0)
     assertVariableNew(.ui, paste0("l", tk0))
+  } else if (type == "zero" && missing(tk0) && !testCompartmentExists(.ui, depot)) {
+    # the first path's duration is already tk0
+    tk0 <- "tk02"
   }
   .cmt <- as.character(substitute(depot2))
   depot2 <- try(force(depot2), silent = TRUE)
@@ -213,17 +227,9 @@ addSecondAbsorption <- function(
   }
   .cp <- ui$props$cmtProp
   .hasDur <- !is.null(.cp) && any(.cp$Compartment == central & .cp$Property == "dur")
-  if (zoFirst && .hasDur) {
+  if (zoFirst && !.hasDur) {
     stop(
-      "two zero-order absorption routes are not supported: each modeled ",
-      "duration is a property of one compartment, so the second route ",
-      "would need its own compartment and rate",
-      call. = FALSE
-    )
-  }
-  if (zoFirst) {
-    stop(
-      "a zero-order second path needs a first-order first path; ",
+      "a zero-order second path needs a first-order or zero-order first path; ",
       "use addZeroOrderAbs() for a zero-order route",
       call. = FALSE
     )
@@ -237,10 +243,17 @@ addSecondAbsorption <- function(
   }
   assertCompartmentExists(ui, central)
   if (delay == "transit") {
+    if (zoFirst) {
+      stop(
+        "two zero-order absorption routes are not supported with a transit delay; ",
+        "use delay = \"none\" or \"lag\" after a zero-order first path",
+        call. = FALSE
+      )
+    }
     # the infusion goes into the second path's own chain, not central
     return(invisible(NULL))
   }
-  if (.hasDur) {
+  if (!zoFirst && .hasDur) {
     stop("modeled duration already present for compartment '", central, "'", call. = FALSE)
   }
   invisible(NULL)
@@ -259,7 +272,10 @@ addSecondAbsorption <- function(
   # the second route then has to be first-order (the depot2 path).
   .secondAbsorptionCheckZero(ui, type, delay, .zoFirst, central, transitType)
   .zeroTransit <- type == "zero" && delay == "transit"
-  .zeroDirect <- type == "zero" && !.zeroTransit
+  # after a zero-order first path, the second duration is on its own
+  # input port depot2, which infusionInto() delivers into central
+  .zeroPort <- type == "zero" && .zoFirst && !.zeroTransit
+  .zeroDirect <- type == "zero" && !.zoFirst && !.zeroTransit
   if (type == "zero") {
     ui <- addLogEstimates(
       ui,
@@ -269,7 +285,9 @@ addSecondAbsorption <- function(
       )
     )
   }
-  if (.zeroDirect) {
+  if (.zeroPort) {
+    ui <- .addSecondAbsorptionPort(ui, central, depot2, tk0)
+  } else if (.zeroDirect) {
     ui <- .addSecondAbsorptionDur(ui, central, tk0)
   } else if (.zeroTransit) {
     ui <- .addSecondAbsorptionZeroTransit(ui, n, central, depot2, "transitB", "ktrB", tk0)
@@ -354,6 +372,25 @@ addSecondAbsorption <- function(
   model(.ui) <- c(.before, .newLines, list(.modLine), .after)
   .ui <- .iniAddTheta(.ui, paste0("l", ktr), label = paste0("First order transition rate (", ktr, ")"))
   rxUiCompress(as.rxUi(.ui))
+}
+
+# the zero-order input port of central: depot2 holds nothing, its doses
+# take dur(depot2) and go to central
+.addSecondAbsorptionPort <- function(ui, central, depot2, durVar) {
+  .modelLines <- ui$lstExpr
+  .w <- .whichDdt(.modelLines, central)
+  .tmp <- .extractModelLinesAtW(.modelLines, .w)
+  .ui <- rxUiDecompress(ui)
+  .absorptionDropDescription(.ui)
+  model(.ui) <- c(
+    .tmp$pre,
+    str2lang(paste0("d/dt(", depot2, ") <- 0")),
+    str2lang(paste0("dur(", depot2, ") <- ", durVar)),
+    str2lang(paste0("infusionInto(", depot2, ", ", central, ")")),
+    .tmp$w,
+    .tmp$post
+  )
+  rxUiCompress(.ui)
 }
 
 .addSecondAbsorptionDur <- function(ui, cmt, durVar) {
