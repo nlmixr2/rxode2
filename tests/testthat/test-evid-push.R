@@ -1071,14 +1071,14 @@ rxTest({
     expect_equal(
       tail(names(rxModelVars(f)), 8),
       c(
-        "lhsOrd",
         "splitBolus",
         "strCmpParams",
         "md5",
         "splitInfusion",
         "splitInfusionBolus",
         "splitBolusInfusion",
-        "transitDose"
+        "transitDose",
+        "infusionInto"
       )
     )
     expect_equal(unname(rxModelVars(f)$splitBolus), c(1L, 1L, 2L, 3L))
