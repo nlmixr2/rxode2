@@ -1843,6 +1843,15 @@ static inline void etTransInfusionIntoCheck(List &mv, std::vector<int> &evid, st
 
 // R's warning() rather than Rf_warningcall(): with options(warn=2) the error
 // then unwinds as a C++ exception, so etTrans()'s allocations are freed
+// the modeled infusion a split bolus copy into cmt (1-based) becomes: modeled dur, modeled rate or none
+static inline int etTransModeledPromotion(const IntegerVector& stateProp, int cmt) {
+  if (cmt < 1 || stateProp.size() < cmt) return 0;
+  int prop = stateProp[cmt - 1];
+  if (prop & 16) return EVIDF_MODEL_DUR_ON;
+  if (prop & 8) return EVIDF_MODEL_RATE_ON;
+  return 0;
+}
+
 static inline void etTransModeledCheckWarn1(const std::string& w) {
   Function warningR = Environment::base_namespace()["warning"];
   warningR(w, Named("call.") = false);
@@ -3866,14 +3875,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::vector<int> promote(splitN, 0);
     if (splitKind == 2 || splitKind == 3) {
       int pick = (splitKind == 2) ? 1 : splitN - 1;
-      int curCmt = splitCmts[pick];
-      if (statePropSplit.size() >= curCmt) {
-        int prop = statePropSplit[curCmt - 1];
-        if (prop & 16) {
-          promote[pick] = EVIDF_MODEL_DUR_ON;
-        } else if (prop & 8) {
-          promote[pick] = EVIDF_MODEL_RATE_ON;
-        }
+      // an infusionInto() source is an input port with its own modeled
+      // infusion, so it is promoted too
+      IntegerVector infInto = mvIntByName(mv, "infusionInto");
+      for (int k = 1; k < splitN; ++k) {
+        bool port = false;
+        for (int q = 0; q + 1 < infInto.size() && !port; q += 2) port = infInto[q] == splitCmts[k];
+        if (k != pick && !port) continue;
+        promote[k] = etTransModeledPromotion(statePropSplit, splitCmts[k]);
       }
     }
     std::vector<int> id2;

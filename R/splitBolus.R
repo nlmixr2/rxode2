@@ -82,6 +82,10 @@ splitInfusion <- function(cmt, ...) {
 #' boluses, with a warning) while every other target receives a bolus
 #' copy (with a warning when it declares `dur()`/`rate()`). Use
 #' [splitBolusInfusion()] to give the LAST target the infusion instead.
+#' A target that is the source of an [infusionInto()][infusionInto-directive]
+#' directive and declares `dur()`/`rate()` also receives a modeled
+#' infusion, so one bolus record can feed two zero-order paths with
+#' their own modeled durations.
 #' This feeds one bolus dose record into both an infusion path and a
 #' bolus path (Monolix-style double absorption with mixed zero- and
 #' first-order routes). Steady-state bolus records are not promoted;
@@ -142,7 +146,8 @@ NULL
 #' boluses, with a warning) while every other target receives a bolus
 #' copy (with a warning when it declares `dur()`/`rate()`). Use
 #' [splitInfusionBolus()] to give the FIRST target the infusion
-#' instead. This feeds one bolus dose record into both a bolus path
+#' instead.  An [infusionInto()][infusionInto-directive] source with
+#' `dur()`/`rate()` also receives a modeled infusion. This feeds one bolus dose record into both a bolus path
 #' and an infusion path (Monolix-style double absorption with mixed
 #' first- and zero-order routes). Steady-state bolus records are not
 #' promoted; they are copied as boluses with a warning when the
