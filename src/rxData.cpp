@@ -9650,7 +9650,8 @@ static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows
 }
 // The names of the blocks' parts: a first-order suffix is p, a second-order one p_BY_q, a third-order one
 // p_BY_q_BY_r.  idx maps a block of one or two parts (the parts sorted and joined) to its number; a pair can be
-// named both ways round.  False when a name does not fit, has more than three parts, or a first-order name repeats.
+// named both ways round.  False when a name does not fit, has more than three parts, or a suffix repeats (a block
+// split in two by a state out of order).
 static std::string rxSensKey(std::vector<std::string> v) {
   std::sort(v.begin(), v.end());
   std::string k;
@@ -9660,7 +9661,9 @@ static std::string rxSensKey(std::vector<std::string> v) {
 static bool rxSensParts(const std::vector<std::string> &suf, std::vector<std::vector<std::string>> &part,
                         std::multimap<std::string, int> &idx) {
   const int nb = (int)suf.size();  // suf[0] unused (the plain states)
+  std::unordered_set<std::string> seen;
   for (int b = 1; b < nb; b++) {
+    if (!seen.insert(suf[b]).second) return false;
     std::string s = suf[b];
     if (s.size() >= 2 && s.compare(s.size() - 2, 2, "__") == 0) s.erase(s.size() - 2);
     size_t at = 0, k;
@@ -9671,7 +9674,6 @@ static bool rxSensParts(const std::vector<std::string> &suf, std::vector<std::ve
     part[b].push_back(s.substr(at));
     for (size_t i = 0; i < part[b].size(); i++) if (part[b][i].empty()) return false;
     if (part[b].size() > 3) return false;
-    if (part[b].size() == 1 && idx.count(rxSensKey(part[b])) > 0) return false;
     if (part[b].size() < 3) idx.insert(std::make_pair(rxSensKey(part[b]), b));
   }
   return true;
@@ -9785,11 +9787,14 @@ static bool rxSensBlocks(const std::vector<std::string> &state, const std::vecto
   sufs = std::vector<std::string>(1);
   int prev = -1;
   for (int s = n; s < ns; s++) {
-    int hit = -1;  // the state whose (longest) sensitivity prefix starts this one
+    int hit = -1, nhit = 0;  // the state whose (longest) sensitivity prefix starts this one
     for (int i = 0; i < n; i++) {
-      if (rxSensStart(state[s], base[i].c_str()) && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
+      if (!rxSensStart(state[s], base[i].c_str())) continue;
+      nhit++;
+      if (hit < 0 || base[i].size() > base[hit].size()) hit = i;
     }
-    if (hit < 0) return false;
+    // rx_as_<state>_<suffix> has no separator of its own: a name two states' prefixes start is ambiguous
+    if (hit < 0 || (nhit > 1 && rxSensStart(state[s], "rx_as_"))) return false;
     const std::string sf = state[s].substr(base[hit].size());
     if (prev < 0 || sf != suf || hit <= prev) {
       if (prev >= 0) off.push_back(s);

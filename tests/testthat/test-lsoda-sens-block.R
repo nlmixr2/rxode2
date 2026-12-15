@@ -139,6 +139,8 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
     # states that are not in the layout: dense
     expect_identical(.lay(c("a", "b", "rx_as_a_ETA_1", "other"))[1:2], c(0L, 0L))
     expect_identical(.lay(c("a", "b"))[1:2], c(0L, 0L))
+    # an rx_as_ name two states' prefixes start (a and a_eta, direction eta_1 or 1): dense
+    expect_identical(.lay(c("a", "a_eta", "rx_as_a_eta_1", "rx_as_a_eta_eta_1"))[1:2], c(0L, 0L))
   })
 
   test_that("the chord matrix of the sensitivity states, solved by blocks, gives the solution of another method", {
@@ -209,6 +211,20 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
     .t2 <- c(.t[1:5], "rx__sens_a_BY_q_BY_p__", .t[6:7])
     .m <- matrix(.dep(.t2)[-seq_len(2 + 8)], 8, byrow = TRUE)
     expect_identical(which(.m[8, ] == 1L), 1:7)
+    # a second-order block split in two by a state out of order (its suffix repeats): dense
+    expect_identical(
+      length(.dep(c(
+        "a",
+        "b",
+        "rx__sens_a_BY_p__",
+        "rx__sens_b_BY_p__",
+        "rx__sens_a_BY_q__",
+        "rx__sens_b_BY_q__",
+        "rx__sens_b_BY_p_BY_q__",
+        "rx__sens_a_BY_p_BY_q__"
+      ))),
+      0L
+    )
     # a missing single block, or a pair block that comes later: dense
     expect_identical(length(.dep(.t[-4])), 0L)
     expect_identical(length(.dep(.t[c(1:4, 7, 5, 6)])), 0L)
