@@ -168,6 +168,33 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
     }
   })
 
+  test_that("the block solve pivots: off-diagonal couplings larger than the diagonal", {
+    # I - h el1 f_x has its largest entries off the diagonal once the steps are long, so the LU of f_x
+    # and the block solves through it swap rows
+    .mp <- "k1 <- exp(lk1); k2 <- exp(lk2); k3 <- exp(lk3)
+d/dt(a) <- -k1*a + 1e5*c
+d/dt(b) <- 1e5*a - k2*b
+d/dt(c) <- -k3*c
+cp <- b"
+    .pp <- c(lk1 = log(100), lk2 = log(100), lk3 = log(1000))
+    .fp <- rxode2(.mp, calcSens = names(.pp))
+    .ep <- et(amt = 1e-3, cmt = 3) |> et(c(0.001, 0.01, 0.1, 0.5, 1, 2))
+    .s <- function(method) {
+      as.matrix(as.data.frame(rxSolve(
+        .fp,
+        .ep,
+        params = .pp,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        atolSens = 1e-10,
+        rtolSens = 1e-10,
+        cores = 1L
+      ))[, -1])
+    }
+    expect_equal(.s("liblsoda"), .s("dop853"), tolerance = 1e-5)
+  })
+
   test_that("the block lower triangle of the Jacobian follows from the names", {
     .dep <- function(x) .Call("_rxode2_rxSensDepTest", x, PACKAGE = "rxode2")
     # nb, number of colours, colour of each block, dep row by row
