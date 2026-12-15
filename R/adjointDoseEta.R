@@ -93,20 +93,9 @@
   }
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
-  # the dose history: the split copies count as doses (dosenum(), dose(), podo()), and a lag that moves with an
-  # eta moves every time since a dose; neither is a term of the copies
-  .hist <- function(fns) {
-    grepl(paste0("(^|[^A-Za-z0-9_.])(", fns, ")\\("), .mv$model[["normModel"]])
-  }
-  if (.hist("dosenum|dose0?|podo0?|transit")) {
-    return(.no("an eta in a dosing modifier of a model that reads dosenum(), dose(), podo() or transit()"))
-  }
-  if (.hasL && .hist("tad0?|tafd0?|tlast0?|tfirst0?")) {
-    return(.no("an eta in the lag of a dose into a model that reads the time since a dose (tad(), tlast(), ...)"))
-  }
-  if (isTRUE(unname(.mv$flags["evid_"]) > 0L)) {
-    # (splitInfusion() does not reach the doses evid_() pushes, and a pushed amount may move with an eta)
-    return(.no("an eta in a dosing modifier of a model that pushes doses with evid_()"))
+  .why <- .rxAdjointDoseCopyDecline(.mv, .hasL)
+  if (!is.null(.why)) {
+    return(.no(.why))
   }
   # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
   .rd <- character(0)
