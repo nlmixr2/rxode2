@@ -48,7 +48,16 @@ rxTest({
       .ref <- .fwd(.cs$txt, .cs$e, .cs$p)
       .sn <- grep("^rx__sens_", names(.ref), value = TRUE)
       for (.m in c("dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj")) {
-        .a <- rxSolveAdjointRk4(.cs$txt, .cs$e, params = .cs$p, calcSens = names(.cs$p), method = .m, hmax = 0.1)
+        .a <- rxSolveAdjointRk4(
+          .cs$txt,
+          .cs$e,
+          params = .cs$p,
+          calcSens = names(.cs$p),
+          method = .m,
+          atol = 1e-10,
+          rtol = 1e-10,
+          hmax = 0.1
+        )
         for (.n in .sn) {
           expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-5, label = paste(.cn, .m, .n))
         }
