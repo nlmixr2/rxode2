@@ -41,4 +41,20 @@ rxTest({
       expect_lt(max(abs(.s - .r)) / max(abs(.r)), 1e-6, label = paste("ss", .ss))
     }
   })
+  test_that("a lagged steady-state data-duration infusion keeps f()'s lag term at third order (rxode2#2358)", {
+    # its cycles read f() at the lagged start (ssFLag), also at a lag of 0 or of the duration
+    .m2 <- .mod(.f, 2)
+    .m3 <- .mod(.f, 3)
+    .e <- .ev(1, 6, 2)
+    for (.lg in c(0, 2)) {
+      .q <- .p
+      .q["lg"] <- .lg
+      .s <- .sv(.m3, .e, .q)
+      for (.pr in c("lg", "tf")) {
+        .r <- .rich(.m2, .e, .q, paste0("rx__sens_central_BY_", .pr, "_BY_lg__"))
+        .c <- .s[[paste0("rx__sens_central_BY_", .pr, "_BY_lg_BY_lg__")]]
+        expect_lt(max(abs(.c - .r)) / max(abs(.r)), 1e-6, label = paste("lg", .lg, .pr))
+      }
+    }
+  })
 })

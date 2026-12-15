@@ -2192,8 +2192,8 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
   if ((ind->infDurOnKey <= 0 && !ordinary) || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
   // the generated dF row already leaves the lag out where rxEsFArrive is 0 (.rxEventSensCExpr()),
-  // also while ssTime is set
-  if ((ind->whI == 2 && ind->idx >= 0) || !ISNA(ind->ssTime)) return;
+  // also while a steady-state cycle reads f() at its fixed ssTime
+  if ((ind->whI == 2 && ind->idx >= 0) || (!ISNA(ind->ssTime) && !ind->ssFLag)) return;
   int ns = _rxEsNState, np = _rxEsNParam;
   double *lb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (lb == NULL) return;

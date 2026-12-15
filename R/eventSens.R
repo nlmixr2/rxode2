@@ -2403,11 +2403,12 @@
   # infusion (f() at the raw dose time), a data-duration infusion of a record
   # with doseAtRecord (f() at the record, getInfusionDurAmt()) and modeled
   # rate()/dur() (.rxEventSensDerivs()); also 0 while a steady-state cycle reads f()
-  # at its fixed record time (ssTime set, as covariates are: _rxCovSlopeP())
+  # at its fixed record time (ssTime set, as covariates are: _rxCovSlopeP()) rather
+  # than at a lagged start (ssFLag)
   expr <- gsub(
     "\\brxEsFArrive\\b",
     paste0(
-      "((ISNA(_ind->ssTime) && (_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5 || ",
+      "(((ISNA(_ind->ssTime) || _ind->ssFLag) && (_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5 || ",
       "(_ind->whI == 2 && !(_solveData->doseAtRecord && _ind->idx >= 0)))) ? 1.0 : 0.0)"
     ),
     expr,
