@@ -227,9 +227,23 @@ static inline void rxParSubjectFailed(rx_solving_options_ind *ind, rx_solving_op
 #pragma omp atomic write
   op->badSolve = bad;
 }
+// Test hook (rxTestParFail): 1 = every lsoda_prepare() fails, 2 = it throws a
+// std::bad_alloc, 3 = it calls the recorder _rxTestSolveErrHook() bound and the
+// solve goes on, 4 = every subject in RX_PAR_SUBJECT() throws a std::bad_alloc.
+static int rxTestParFailMode = 0;
+extern "C" SEXP _rxTestParFail(SEXP modeS) {
+  rxTestParFailMode = Rf_asInteger(modeS);
+  return R_NilValue;
+}
+static inline void rxParTestThrow(void) {
+  if (rxTestParFailMode == 4) throw std::bad_alloc();
+}
 // Subject `id` of a loop: nothing it throws may leave the OpenMP region.
 #define RX_PAR_SUBJECT(rx_, op_, id_, ...)                       \
-  try { __VA_ARGS__ } catch (...) {                              \
+  try {                                                          \
+    rxParTestThrow();                                            \
+    __VA_ARGS__                                                  \
+  } catch (...) {                                                \
     rxParCatch();                                                \
     rxParSubjectFailed(&((rx_)->subjects[(id_)]), (op_));        \
   }
@@ -566,16 +580,12 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
-  {rxExtErrEsSsLagF,
-   "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, "
-   "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag "
-   "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"},
-  {rxExtErrEsRecF,
-   "second- and third-order forward sensitivities of an infusion with a duration from the data, "
-   "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate "
-   "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"},
+  {rxExtErrEsSsFullIi,
+   "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
+   "equal to its interval (ii) are not supported; use first-order sensitivities"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
+  {rxExtErrAdjSsLag, "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time (an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no
@@ -1321,7 +1331,8 @@ static inline int esSSCountOffs(rx_solving_options_ind *ind, int cmt, int extraN
   for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
     int w, c, w100, wI, w0;
     getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
-    if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
+    // a -0 stop is a window of an f() = 0 fixed duration (ssInfDurRates())
+    if (c == cmt && std::signbit(ind->extraDoseDose[j])) n++;
   }
   return n;
 }
@@ -1365,21 +1376,22 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
-static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
-                             int extraN0, double dur, double t0, double xout,
-                             double *yp) {
-  if (!_esOn()) return;
+// Returns the index it registered the dose at, -1 when it registered none.
+static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
+                            int extraN0, double dur, double t0, double xout,
+                            double *yp) {
+  if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
   int n = esSSCountOffs(ind, cmt, extraN0);
-  if (n == 0) return;
+  if (n == 0) return -1;
   int np = _rxEsNParam;
-  if (!esSSRegReserve(np)) return;
+  if (!esSSRegReserve(np)) return -1;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
-  double tF = ind->ssFOff != 0.0 ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return;
+  double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return -1;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
@@ -1388,11 +1400,86 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
-  r->amt = ind->curDoseS[cmt];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
+  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
-  r->ft0 = t0;
+  // a lagged fixed duration's windows read f() at its lagged start, as above
+  r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
   _esSSRegN++;
+  return k;
+}
+
+// Whether the cmt row (n values from off) of the derivative table fn, read at tF, is nonzero.
+static inline int esSSFullIiRowMoves(rx_solving_options_ind *ind, t_dF fn, size_t size,
+                                     size_t off, int n, int id, double tF, double *yp) {
+  if (fn == NULL || n <= 0) return 0;
+  double *b = (double*) rxMemCalloc(fixed, size, sizeof(double));
+  if (b == NULL) return 1;
+  {
+    ssFAtLag atLag(ind);
+    fn(id, tF, yp, b);
+  }
+  int ret = 0;
+  for (int k = 0; k < n && !ret; k++) ret = b[off + k] != 0.0;
+  free(b);
+  return ret;
+}
+
+// Whether f() of cmt has a nonzero first (dFr, np values), second or third derivative at tF.
+static inline int esSSFullIiFMoves(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                                   double *yp, const double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, n3 = _rxEsNParam3;
+  for (int p = 0; p < np; p++) if (dFr[p] != 0.0) return 1;
+  size_t n12 = (size_t)np * np2;
+  return esSSFullIiRowMoves(ind, d2FEs, (size_t)ns * n12, cmt * n12, (int)n12, id, tF, yp) ||
+    esSSFullIiRowMoves(ind, d3FEs, _esEv3Size(ns, np, n3), (size_t)cmt * n3, n3, id, tF, yp);
+}
+
+// A steady-state data-duration infusion whose duration equals its interval runs as a
+// constant rate R (handleSSinf8): turn on its forcing (R/F)*dF/dp, with f() read at tF
+// as armSSOffs() reads it, before it reaches steady state (rxode2#2299); higher orders
+// are refused.  Fills f and dFr (np values); 0 when there is no forcing to add.
+static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt, int neq0,
+                                    double tF, double R, double *yp, double *IR, double *f,
+                                    double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) {
+    rxSolverFail(ind);  // out of memory: fail rather than drop the forcing
+    return 0;
+  }
+  // the constant rate opens no second-order window: refuse, before adding anything,
+  // when this compartment's f() moves with a parameter
+  if (_rxEsNParam2 > 0 && esSSFullIiFMoves(ind, id, cmt, tF, yp, dFr)) {
+    rxErrSetExt(ind, rxExtErrEsSsFullIi);
+    return 0;
+  }
+  *f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  if (*f == 0.0) return 0;
+  for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += (R / *f) * dFr[p];
+  return 1;
+}
+
+// Owns the dF/dp row of a dur = ii infusion for the rest of handleSS()
+struct esSSFullIiBuf {
+  double *p = NULL;
+  ~esSSFullIiBuf() { free(p); }
+};
+
+// Arm the pushed stop of that infusion so it removes the same forcing: the
+// registered row and F are the ones esSSFullIiForceOn() added.  A stop that cannot
+// be armed would leave the forcing on, so the subject fails instead.
+static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
+                                 double dur, double t0, double xout, double *yp, double f,
+                                 const double *dFr) {
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  if (k < 0) {
+    rxSolverFail(ind);
+    return;
+  }
+  _esSSReg[k].f = f;
+  memcpy(_esSSdFAll + k * _rxEsNParam, dFr, _rxEsNParam * sizeof(double));
 }
 
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
@@ -2649,6 +2736,223 @@ static thread_local int _rxEvidRequeueIdx = -1;
 // the model has a push statement (rxData.cpp; flags["evid_"])
 extern "C" int rxModelEvidPush;
 
+// A deferred abort of the solve from _rxPushDose(): badSolve = bad, and the
+// flag that names the message (NULL: none) once the parallel loop has finished
+// (rxode2_df.cpp).  Returns -1.
+static inline int _rxPushAbort(rx_solving_options *op, int *flag, int bad) {
+  if (flag != NULL) {
+#pragma omp atomic write
+    *flag = bad;
+  }
+#pragma omp atomic write
+  op->badSolve = bad;
+  return -1;
+}
+
+// Grow the individual's event arrays to hold nRec more records; 0 on success, -1
+// on allocation failure.
+// NOTE: ind->solve is intentionally NOT reallocated here.  _rxPushDose can
+// be called from within the dydt callback while an ODE integrator (lsoda/dop)
+// is actively using yp = getSolve(i) = ind->solve + neq*i.  Reallocating
+// ind->solve here would free that buffer under the integrator's feet, causing
+// a use-after-free / heap corruption.  The pushed events all have future
+// times; the current solver loop uses a cached nx = n_all_times and never
+// accesses getSolve(j) for j >= nx.  The solve array is grown to the correct
+// size by rxAllocInd() at the start of the next rxSolve() call.
+static inline int _rxPushGrowEvents(rx_solving_options_ind *_ind, int nRec) {
+  if (_ind->n_all_times + nRec <= _ind->indOwnAllocN) return 0;
+  int newCap = _ind->n_all_times + nRec + EVID_EXTRA_SIZE;
+  // Every event array holds newCap+1 elements, the same invariant
+  // rxAllocInd() sets up: dose, all_times, ii and evid need the guard so the
+  // [idx+1] "plus-one" macros (setDoseP1, getDoseP1, setAllTimesP1,
+  // getAllTimesP1, getEvidP1) stay in bounds when idx == n_all_times-1, and
+  // ix and timeThread carry it so an accidental [n_all_times] read does not
+  // reach adjacent heap metadata.
+  // Each successful realloc is published on _ind straight away.  realloc()
+  // frees the old block when it moves one, so holding the new pointer in a
+  // local until every call has succeeded would leave _ind pointing at freed
+  // memory on a later failure -- and the driver loop keeps reading these
+  // arrays after the abort flag is set.
+  double *a   = (double*)realloc(_ind->all_times,  (newCap+1) * sizeof(double));
+  if (a   != NULL) _ind->all_times  = a;
+  double *d   = (double*)realloc(_ind->dose,       (newCap+1) * sizeof(double));
+  if (d   != NULL) _ind->dose       = d;
+  double *i2  = (double*)realloc(_ind->ii,         (newCap+1) * sizeof(double));
+  if (i2  != NULL) _ind->ii         = i2;
+  int    *ev2 = (int*)   realloc(_ind->evid,       (newCap+1) * sizeof(int));
+  if (ev2 != NULL) _ind->evid       = ev2;
+  int    *ix  = (int*)   realloc(_ind->ix,         (newCap+1) * sizeof(int));
+  if (ix  != NULL) _ind->ix         = ix;
+  double *tt  = (double*)realloc(_ind->timeThread, (newCap+1) * sizeof(double));
+  if (tt  != NULL) _ind->timeThread = tt;
+  if (!a || !d || !i2 || !ev2 || !ix || !tt) return -1;
+  _ind->indOwnAllocN = newCap;
+  // Zero guard elements (solve slots are grown on next rxAllocInd call)
+  memset(a + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  memset(d + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  memset(i2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  memset(ev2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
+  // ix and timeThread carry the same guard slot, so zero it here too --
+  // realloc leaves it holding whatever was in the old block
+  memset(ix + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
+  memset(tt + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  return 0;
+}
+
+// Grow idose to hold nDose more doses; 0 on success, -1 on allocation failure
+static inline int _rxPushGrowIdose(rx_solving_options_ind *_ind, int nDose) {
+  if (nDose <= 0 || _ind->ndoses + nDose <= _ind->idoseOwnAllocN) return 0;
+  int newCap = _ind->ndoses + nDose + EVID_EXTRA_SIZE;
+  int *id = (int*)realloc(_ind->idose, (newCap + 1) * sizeof(int));
+  if (!id) return -1;
+  memset(id + _ind->ndoses, 0, (newCap - _ind->ndoses) * sizeof(int));
+  _ind->idose          = id;
+  _ind->idoseOwnAllocN = newCap;
+  return 0;
+}
+
+// Which translated events split as a bolus (splitK), and the records (*nRec) and
+// doses (*nDose) they add.  Every eligible record splits, not just the first: a
+// lagged steady-state bolus translates to TWO splittable records (the flg 9/19
+// steady-state record and its plain flg 1 companion), and etTran.cpp splits each
+// one independently in its own post-pass.  A split bolus expands its one
+// translated event into splitBolusN-1 records, so the RECORD count is not ev.n.
+static inline void _rxPushSplitCounts(rx_solve *rx, const rx_translated_event &ev, int _cmt,
+                                      double _amt, int *splitK, int *nRec, int *nDose) {
+  if (RX_SPLIT_BOLUS(rx) != NULL && RX_SPLIT_BOLUS_N(rx) >= 2 && _cmt == RX_SPLIT_BOLUS(rx)[0]) {
+    for (int _k = 0; _k < ev.n; _k++) {
+      splitK[_k] = _rxShouldSplitTranslatedBolus(ev.evid[_k], _cmt, _amt,
+                                                 RX_SPLIT_BOLUS(rx)[0]);
+    }
+  }
+  *nDose = 0;
+  *nRec = 0;
+  for (int _k = 0; _k < ev.n; _k++) {
+    int nHere = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) - 1 : 1;
+    *nRec += nHere;
+    if (ev.isDose[_k]) *nDose += nHere;
+  }
+}
+
+// Append the translated events (split as splitK says) to the event arrays
+static inline void _rxPushAppend(rx_solving_options_ind *_ind, rx_solve *rx,
+                                 const rx_translated_event &ev, const int *splitK) {
+  for (int _k = 0; _k < ev.n; _k++) {
+    int splitStart = splitK[_k] ? 1 : 0;
+    int splitEnd = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) : 1;
+    for (int _s = splitStart; _s < splitEnd; _s++) {
+      int rawIdx = _ind->n_all_times;
+      int curEvid = ev.evid[_k];
+      if (splitK[_k]) {
+        curEvid = _rxEncodeEventCmt(ev.evid[_k], RX_SPLIT_BOLUS(rx)[_s]);
+      }
+      _ind->all_times[rawIdx]  = ev.time[_k];
+      _ind->dose[rawIdx]       = ev.amt[_k];
+      _ind->ii[rawIdx]         = ev.ii[_k];
+      _ind->evid[rawIdx]       = curEvid;
+      _ind->timeThread[rawIdx] = ev.time[_k];
+      _ind->ix[rawIdx]         = rawIdx;
+      _ind->n_all_times++;
+      if (ev.isDose[_k]) {
+        _ind->idose[_ind->ndoses++] = rawIdx;
+      }
+    }
+  }
+}
+
+// The solve times of records rawStart.. (getTime__() at each), keeping the
+// individual's record state
+static inline void _rxPushRetime(rx_solving_options_ind *_ind, int rawStart) {
+  int savedIdx = _ind->idx;
+  int savedWh = _ind->wh, savedCmt = _ind->cmt, savedWh100 = _ind->wh100,
+    savedWhI = _ind->whI, savedWh0 = _ind->wh0;
+  for (int rawIdx = rawStart; rawIdx < _ind->n_all_times; rawIdx++) {
+    _ind->idx = rawIdx;
+    _ind->timeThread[rawIdx] = getTime__(rawIdx, _ind, 1);
+  }
+  _ind->idx = savedIdx;
+  _ind->wh = savedWh; _ind->cmt = savedCmt; _ind->wh100 = savedWh100;
+  _ind->whI = savedWhI; _ind->wh0 = savedWh0;
+}
+
+// The ix position a push re-sorts from: after the record being evaluated, or
+// the current record outside an evid_() fire
+static inline int _rxPushSortStart(rx_solving_options_ind *_ind) {
+  if (_rxEvidSortStart >= 0) return min2(_rxEvidSortStart, _ind->n_all_times);
+  return (_ind->idx >= 0 && _ind->idx < _ind->n_all_times) ? _ind->idx : 0;
+}
+
+// The ss _rxTranslateOneEvent() needs to re-derive an addl occurrence's flg: it
+// re-derives flg from (ss, ii, amt).  ss = 3 keeps its seed; a linCmt() model
+// solves it as ss = 1, which is the same steady state for a linear system
+// (rxode2#1728)
+static inline int _rxPushOccSs(int _occFlg, int _ss, rx_solving_options *op) {
+  int _doseSs = (_occFlg == EVID0_SS2) ? 2 :
+    ((_occFlg == EVID0_SS || _occFlg == EVID0_SSINF) ? 1 : 0);
+  if (_doseSs == 1 && _ss == 3 && op->numLin == 0) _doseSs = 3;
+  return _doseSs;
+}
+
+// The time an addl occurrence is pushed at: the current time when it is the same
+// time (also marginally before it); NA when it is in the past (counted, skipped)
+static inline double _rxPushDoseTime(double _doseTime, double _curTime,
+                                     rx_solving_options *op) {
+  if (isSameTimeOp(_doseTime, _curTime)) {
+    // Dose at same time as current time, BUT marginally before curTime;
+    // assign to be the same.
+    return _doseTime < _curTime ? _curTime : _doseTime;
+  }
+  if (_doseTime < _curTime) {
+#pragma omp atomic
+    nPastEvid_global++;
+    return NA_REAL;
+  }
+  return _doseTime;
+}
+
+// Whether the dosed compartment carries a modeled alag().  Loaded once per solve
+// by rxLoadAlagCmt() (src/rxData.cpp) from the same mv[RxMv_alag] the event
+// table reads, so a pushed steady-state dose expands identically
+// (rxode2#1349).  A compartment outside the table reads as "no alag".
+static inline int _rxPushHasAlag(int _cmt) {
+  int _alagCmt = (_cmt < 0) ? -_cmt : _cmt;
+  return (_globals.galagCmt != NULL && _alagCmt >= 1 && _alagCmt <= _globals.galagCmtN)
+    ? _globals.galagCmt[_alagCmt - 1] : 0;
+}
+
+// Whether a steady-state dose (ss given) would be a plain dose (flg0 regular)
+static inline bool _rxPushSsIsPlain(int _flg0, int _ss, int _cmt, int _evid) {
+  if (_flg0 != EVID0_REGULAR || _ss == 0 || _ss == NA_INTEGER || _cmt <= 0) return false;
+  return _evid == 1 || _evid == 4 || _evid == 7;
+}
+
+// Push one translated occurrence: check the push limit, grow, append, re-time and
+// re-sort.  Returns 1 when pushed, -1 on abort.
+static inline int _rxPushTranslated(rx_solving_options_ind *_ind, rx_solve *rx,
+                                    rx_solving_options *op, const rx_translated_event &ev,
+                                    int _cmt, double _amt) {
+  int splitK[RX_TRANSLATED_EVENT_MAX] = {0};
+  int nDose = 0, nRec = 0;
+  _rxPushSplitCounts(rx, ev, _cmt, _amt, splitK, &nRec, &nDose);
+  // Check per-individual push limit (maxExtra > 0 enables the guard).
+  _ind->nPushedExtra++;
+  if (rx->maxExtra > 0 && _ind->nPushedExtra > rx->maxExtra) {
+    return _rxPushAbort(op, &rx->extraPushAbort, 1);
+  }
+  if (_rxPushGrowEvents(_ind, nRec) < 0 || _rxPushGrowIdose(_ind, nDose) < 0) {
+    return _rxPushAbort(op, NULL, 1);
+  }
+  int doseSuffix = _ind->ndoses; // idose sort start
+  int rawStart = _ind->n_all_times;
+  _rxPushAppend(_ind, rx, ev, splitK);
+  _rxPushRetime(_ind, rawStart);
+  // Re-sort ix from current event forward so new events land in the right slots
+  reSortMainTimeline(_ind, _rxPushSortStart(_ind));
+  // Re-sort unprocessed idose suffix
+  _rxSortIdoseSuffix(_ind, doseSuffix < _ind->ixds ? _ind->ixds : doseSuffix);
+  return 1;
+}
+
 // Push a current/future event into the individual's own event arrays during ODE solving.
 // _curTime: current ODE model time (for past-time guard with solver tolerance).
 // Returns 1 on success, 0 if ignored (past time or unknown evid), -1 on alloc failure.
@@ -2670,50 +2974,20 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
   // repeats drop steady state, drop ii, drop the lagged expansion, and never
   // reset (rxode2#1351).  An observation/other/reset record is not repeated at
   // all, which is what etTran.cpp does when it warns "'addl' is ignored".
-  // Does the dosed compartment carry a modeled alag()?  Loaded once per solve
-  // by rxLoadAlagCmt() (src/rxData.cpp) from the same mv[RxMv_alag] the event
-  // table reads, so a pushed steady-state dose expands identically
-  // (rxode2#1349).  A compartment outside the table reads as "no alag".
-  int _alagCmt = (_cmt < 0) ? -_cmt : _cmt;
-  int _hasAlag = (_globals.galagCmt != NULL && _alagCmt >= 1 &&
-                  _alagCmt <= _globals.galagCmtN)
-    ? _globals.galagCmt[_alagCmt - 1] : 0;
+  int _hasAlag = _rxPushHasAlag(_cmt);
   int _flg0 = _rxDeriveFlg(_ss, _ii, _amt);
-  if (_flg0 == EVID0_REGULAR && _ss != 0 && _ss != NA_INTEGER && _cmt > 0 &&
-      (_evid == 1 || _evid == 4 || _evid == 7)) {
+  if (_rxPushSsIsPlain(_flg0, _ss, _cmt, _evid)) {
     // a steady state that would be a plain dose; deferred abort (rxode2#1728)
-    int bad = 2;
-#pragma omp atomic write
-    rx->ssInfDurAbort = bad;
-#pragma omp atomic write
-    op->badSolve = bad;
-    return -1;
+    return _rxPushAbort(op, &rx->ssInfDurAbort, 2);
   }
   int nDosesToPush = _rxAddlApplies(_evid) ? _rxAddlCount(_ii, _addl) : 1;
   int anyPushed = 0;
   for (int _rep = 0; _rep < nDosesToPush; _rep++) {
-    double _doseTime = _time + _rep * _ii;
     double _doseIi = 0.0;
     int _occFlg = _rxAddlOccurrence(_rep, _flg0, _ii, _addl, 1, &_doseIi);
-    // _rxTranslateOneEvent() re-derives flg from (ss, ii, amt), so hand it the
-    // ss that reproduces the occurrence's flg
-    int _doseSs = (_occFlg == EVID0_SS2) ? 2 :
-      ((_occFlg == EVID0_SS || _occFlg == EVID0_SSINF) ? 1 : 0);
-    // ss = 3 keeps its seed; a linCmt() model solves it as ss = 1, which is the
-    // same steady state for a linear system (rxode2#1728)
-    if (_doseSs == 1 && _ss == 3 && op->numLin == 0) _doseSs = 3;
-
-    if (isSameTimeOp(_doseTime, _curTime)) {
-      if (_doseTime < _curTime) {
-        // Dose at same time as current time, BUT marginally before curTime;
-        // assign to be the same.
-        _doseTime = _curTime;
-      }
-    } else if (_doseTime < _curTime) {
-#pragma omp atomic
-      nPastEvid_global++;
-      continue;
-    }
+    int _doseSs = _rxPushOccSs(_occFlg, _ss, op);
+    double _doseTime = _rxPushDoseTime(_time + _rep * _ii, _curTime, op);
+    if (ISNA(_doseTime)) continue;
 
     // NONMEM (and etTran.cpp's data-table addl expansion, see the case 4:
     // comment there) resets only on the FIRST occurrence of an evid=4
@@ -2729,163 +3003,10 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
       // meaningless since flg 40 never turns off (rxode2#1350).  Abort the
       // same deferred way maxExtra does: the message fires once the parallel
       // solve loop has finished (rxode2_df.cpp), not from inside it.
-      int bad = 1;
-#pragma omp atomic write
-      rx->ssInfDurAbort = bad;
-#pragma omp atomic write
-      op->badSolve = bad;
-      return -1;
+      return _rxPushAbort(op, &rx->ssInfDurAbort, 1);
     }
     if (ev.n == 0) continue;
-
-    // Every eligible record splits, not just the first: a lagged steady-state
-    // bolus translates to TWO splittable records (the flg 9/19 steady-state
-    // record and its plain flg 1 companion), and etTran.cpp splits each one
-    // independently in its own post-pass.
-    int splitK[RX_TRANSLATED_EVENT_MAX] = {0};
-    if (RX_SPLIT_BOLUS(rx) != NULL && RX_SPLIT_BOLUS_N(rx) >= 2 && _cmt == RX_SPLIT_BOLUS(rx)[0]) {
-      for (int _k = 0; _k < ev.n; _k++) {
-        splitK[_k] = _rxShouldSplitTranslatedBolus(ev.evid[_k], _cmt, _amt,
-                                                   RX_SPLIT_BOLUS(rx)[0]);
-      }
-    }
-
-    // A split bolus expands its one translated event into splitBolusN-1 records,
-    // so the RECORD count is not ev.n; reserve by the same split-aware count the
-    // idose growth below already uses, or the append loop overruns the arrays.
-    int nDose = 0, nRec = 0;
-    for (int _k = 0; _k < ev.n; _k++) {
-      int nHere = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) - 1 : 1;
-      nRec += nHere;
-      if (ev.isDose[_k]) nDose += nHere;
-    }
-
-    // Check per-individual push limit (maxExtra > 0 enables the guard).
-    _ind->nPushedExtra++;
-    if (rx->maxExtra > 0 && _ind->nPushedExtra > rx->maxExtra) {
-      int bad = 1;
-#pragma omp atomic write
-      rx->extraPushAbort = bad;
-#pragma omp atomic write
-      op->badSolve = bad;
-      return -1;
-    }
-
-    // Grow main event arrays if needed.
-    // NOTE: ind->solve is intentionally NOT reallocated here.  _rxPushDose can
-    // be called from within the dydt callback while an ODE integrator (lsoda/dop)
-    // is actively using yp = getSolve(i) = ind->solve + neq*i.  Reallocating
-    // ind->solve here would free that buffer under the integrator's feet, causing
-    // a use-after-free / heap corruption.  The pushed events all have future
-    // times; the current solver loop uses a cached nx = n_all_times and never
-    // accesses getSolve(j) for j >= nx.  The solve array is grown to the correct
-    // size by rxAllocInd() at the start of the next rxSolve() call.
-    if (_ind->n_all_times + nRec > _ind->indOwnAllocN) {
-      int newCap = _ind->n_all_times + nRec + EVID_EXTRA_SIZE;
-      // Every event array holds newCap+1 elements, the same invariant
-      // rxAllocInd() sets up: dose, all_times, ii and evid need the guard so the
-      // [idx+1] "plus-one" macros (setDoseP1, getDoseP1, setAllTimesP1,
-      // getAllTimesP1, getEvidP1) stay in bounds when idx == n_all_times-1, and
-      // ix and timeThread carry it so an accidental [n_all_times] read does not
-      // reach adjacent heap metadata.
-      // Each successful realloc is published on _ind straight away.  realloc()
-      // frees the old block when it moves one, so holding the new pointer in a
-      // local until every call has succeeded would leave _ind pointing at freed
-      // memory on a later failure -- and the driver loop keeps reading these
-      // arrays after the abort flag is set.
-      double *a   = (double*)realloc(_ind->all_times,  (newCap+1) * sizeof(double));
-      if (a   != NULL) _ind->all_times  = a;
-      double *d   = (double*)realloc(_ind->dose,       (newCap+1) * sizeof(double));
-      if (d   != NULL) _ind->dose       = d;
-      double *i2  = (double*)realloc(_ind->ii,         (newCap+1) * sizeof(double));
-      if (i2  != NULL) _ind->ii         = i2;
-      int    *ev2 = (int*)   realloc(_ind->evid,       (newCap+1) * sizeof(int));
-      if (ev2 != NULL) _ind->evid       = ev2;
-      int    *ix  = (int*)   realloc(_ind->ix,         (newCap+1) * sizeof(int));
-      if (ix  != NULL) _ind->ix         = ix;
-      double *tt  = (double*)realloc(_ind->timeThread, (newCap+1) * sizeof(double));
-      if (tt  != NULL) _ind->timeThread = tt;
-      if (!a || !d || !i2 || !ev2 || !ix || !tt) {
-        int bad = 1;
-#pragma omp atomic write
-        op->badSolve = bad;
-        return -1;
-      }
-      _ind->indOwnAllocN = newCap;
-      // Zero guard elements (solve slots are grown on next rxAllocInd call)
-      memset(a + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-      memset(d + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-      memset(i2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-      memset(ev2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
-      // ix and timeThread carry the same guard slot, so zero it here too --
-      // realloc leaves it holding whatever was in the old block
-      memset(ix + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
-      memset(tt + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-    }
-
-    // Grow idose if needed
-    if (nDose > 0 && _ind->ndoses + nDose > _ind->idoseOwnAllocN) {
-      int newCap = _ind->ndoses + nDose + EVID_EXTRA_SIZE;
-      int *id = (int*)realloc(_ind->idose, (newCap + 1) * sizeof(int));
-      if (!id) {
-        int bad = 1;
-#pragma omp atomic write
-        op->badSolve = bad;
-        return -1;
-      }
-      memset(id + _ind->ndoses, 0, (newCap - _ind->ndoses) * sizeof(int));
-      _ind->idose          = id;
-      _ind->idoseOwnAllocN = newCap;
-    }
-
-    // Append the translated events
-    int doseSuffix = _ind->ndoses; // idose sort start
-    int rawStart = _ind->n_all_times;
-    for (int _k = 0; _k < ev.n; _k++) {
-      int splitStart = splitK[_k] ? 1 : 0;
-      int splitEnd = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) : 1;
-      for (int _s = splitStart; _s < splitEnd; _s++) {
-        int rawIdx = _ind->n_all_times;
-        int curEvid = ev.evid[_k];
-        if (splitK[_k]) {
-          curEvid = _rxEncodeEventCmt(ev.evid[_k], RX_SPLIT_BOLUS(rx)[_s]);
-        }
-        _ind->all_times[rawIdx]  = ev.time[_k];
-        _ind->dose[rawIdx]       = ev.amt[_k];
-        _ind->ii[rawIdx]         = ev.ii[_k];
-        _ind->evid[rawIdx]       = curEvid;
-        _ind->timeThread[rawIdx] = ev.time[_k];
-        _ind->ix[rawIdx]         = rawIdx;
-        _ind->n_all_times++;
-        if (ev.isDose[_k]) {
-          _ind->idose[_ind->ndoses++] = rawIdx;
-        }
-      }
-    }
-
-    int savedIdx = _ind->idx;
-    int savedWh = _ind->wh, savedCmt = _ind->cmt, savedWh100 = _ind->wh100,
-      savedWhI = _ind->whI, savedWh0 = _ind->wh0;
-    for (int rawIdx = rawStart; rawIdx < _ind->n_all_times; rawIdx++) {
-      _ind->idx = rawIdx;
-      _ind->timeThread[rawIdx] = getTime__(rawIdx, _ind, 1);
-    }
-    _ind->idx = savedIdx;
-    _ind->wh = savedWh; _ind->cmt = savedCmt; _ind->wh100 = savedWh100;
-    _ind->whI = savedWhI; _ind->wh0 = savedWh0;
-
-    // Re-sort ix from current event forward so new events land in the right slots
-    int sortStart;
-    if (_rxEvidSortStart >= 0) {
-      sortStart = min2(_rxEvidSortStart, _ind->n_all_times);
-    } else {
-      sortStart = (_ind->idx >= 0 && _ind->idx < _ind->n_all_times)
-        ? _ind->idx : 0;
-    }
-    reSortMainTimeline(_ind, sortStart);
-
-    // Re-sort unprocessed idose suffix
-    _rxSortIdoseSuffix(_ind, doseSuffix < _ind->ixds ? _ind->ixds : doseSuffix);
+    if (_rxPushTranslated(_ind, rx, op, ev, _cmt, _amt) < 0) return -1;
     anyPushed = 1;
   } // end addl loop
 
@@ -5531,6 +5652,10 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   ssFAtLag atLag(ind);
   *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
   *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
+  // f() = 0: keep the start a +0 and the stop a -0, so the pushed windows still
+  // tell start from stop for their f() sensitivity forcing (rxode2#2355)
+  if (*rateOn == 0.0) *rateOn = 0.0;
+  if (*rateOff == 0.0) *rateOff = -0.0;
 }
 
 // Names the stop record the start of a lagged steady-state infusion files its rate
@@ -5543,12 +5668,14 @@ struct infDurOnKeyScope {
     ind->infDurOnKey = (lagged && ind->whI == EVIDF_INF_DUR && stopIdx < ind->n_all_times) ?
       ind->ix[stopIdx] + 1 : 0;
     ind->ssFOff = 0.0;
+    ind->ssFLag = 0;
   }
   // the lag is known: read f() at the lagged start, also for the rates of the extra doses
   void lag(double lagTime, int infB, int infE, double *yp, double *rateOn, double *rateOff);
   ~infDurOnKeyScope() {
     ind->infDurOnKey = 0;
     ind->ssFOff = 0.0;
+    ind->ssFLag = 0;
   }
 };
 
@@ -5557,6 +5684,7 @@ void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
   // doseAtRecord reads f() at the dose record itself: no lag is added to its time
   if (ind->infDurOnKey <= 0 || doseAtRecord(ind)) return;
   ind->ssFOff = lagTime;
+  ind->ssFLag = 1;
   ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
 
@@ -5966,7 +6094,9 @@ void handleSS(int *neq,
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
-      regEvid = getEvidClassic(ind->cmt+1, rateOn, rateOn, 0.0, 0.0, 1, 0);
+      // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
+      double evRate = (rateOn == 0.0 && ind->whI == EVIDF_INF_DUR) ? 1.0 : rateOn;
+      regEvid = getEvidClassic(ind->cmt+1, evRate, evRate, 0.0, 0.0, 1, 0);
       extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
     } else {
       startTimeD = getTime_(ind->idose[ind->ixds], ind);
@@ -6020,6 +6150,29 @@ void handleSS(int *neq,
     int canBreak=0;
     xp2 = xp;
     if (doSSinf || isSameTimeOp(curIi, dur)) {
+      // a data duration equal to the interval is a constant rate: its sensitivity
+      // forcing is on while it reaches steady state and its pushed stop removes it
+      double esFullF = 0.0;
+      esSSFullIiBuf esFullBuf;  // frees the row on every exit
+      double *&esFulldF = esFullBuf.p;
+      bool esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
+        _esOn() && _rxEsNParam > 0;
+      if (esFull) {
+        esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
+        double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
+        if (esFulldF == NULL) rxSolverFail(ind);
+        esFull = esFulldF != NULL &&
+          esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
+        if (ind->err) {
+          // higher orders refused or out of memory: stop the subject here, as handleSSinf8's solves do not
+          badSolveExit(*i);
+          ind->doSS = 0;
+          updateExtraDoseGlobals(ind);
+          ind->ixds = oldIxds;
+          ind->idx = oldIdx;
+          return;
+        }
+      }
       handleSSinf8(neq,
                    BadDose,
                    InfusionRate,
@@ -6047,6 +6200,7 @@ void handleSS(int *neq,
         double lagStart = isModeled ? getTime_(ind->idose[infBixds], ind) :
           startTimeD + overIi*curIi + curLagExtra;
         pushDosingEvent(lagStart + curIi, rateOff, extraEvid, ind);
+        if (esFull) esSSFullIiArm(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp, esFullF, esFulldF);
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
@@ -7262,14 +7416,7 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
   };
 }
 
-// lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail):
-// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it, 3 = the
-// recorder _rxTestSolveErrHook() bound is called and the solve goes on.
-static int rxTestParFailMode = 0;
-extern "C" SEXP _rxTestParFail(SEXP modeS) {
-  rxTestParFailMode = Rf_asInteger(modeS);
-  return R_NilValue;
-}
+// lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail).
 // Binds the .rxode2ptrs() element "rxode2LinCmtSolveErr" by name, as
 // rxode2lincmt does; TRUE when found.
 typedef void (*rxTestSolveErr_t)(const char *msg);

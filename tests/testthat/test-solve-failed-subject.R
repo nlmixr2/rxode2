@@ -261,15 +261,18 @@ rxTest({
         "(evid = 7) record, or one together with a modeled lag time, an infusion with modeled ",
         "rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"
       ),
+      # rxExtErrEsSsLagF: retired, its bit is reserved with no text
+      "extended code 16",
+      # rxExtErrEsRecF: retired, its bit is reserved with no text
+      "extended code 32",
       paste0(
-        "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, ",
-        "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag ",
-        "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"
+        "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time ",
+        "(an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; ",
+        "or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"
       ),
       paste0(
-        "second- and third-order forward sensitivities of an infusion with a duration from the data, ",
-        "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate ",
-        "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"
+        "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data ",
+        "equal to its interval (ii) are not supported; use first-order sensitivities"
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -301,7 +304,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 64L)), "[solve error: extended code 64]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 256L)), "[solve error: extended code 256]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),
