@@ -56,7 +56,13 @@ rxTest({
         .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
         for (.m in .methods) {
           .ls <- .m == "liblsodaadj"
-          .hmax <- if (!.mult || .m == "rk4s") NULL else if (.ls) 0.001 else 0.1
+          .hmax <- if (!.mult || .m == "rk4s") {
+            NULL
+          } else if (.ls) {
+            0.001
+          } else {
+            0.1
+          }
           .a <- rxSolveAdjointRk4(
             .cs$txt,
             .e,
@@ -72,7 +78,11 @@ rxTest({
             maxSS = 50000
           )
           for (.n in names(.ref)) {
-            expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), if (.ls && .mult) 1e-5 else 1e-6, label = paste(.cn, .en, .m, .n))
+            expect_lt(
+              max(abs(.a[[.n]] - .ref[[.n]])),
+              if (.ls && .mult) 1e-5 else 1e-6,
+              label = paste(.cn, .en, .m, .n)
+            )
           }
         }
       }
