@@ -1379,14 +1379,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int i = 0; i < nBase; ++i) if (fabs(x[i] - y[i]) > 1e-6 * (1.0 + fabs(y[i]))) return;
     for (size_t k = 0; k < evs.size(); ++k) if (evs[k].type != 0) evs[k].pre = pre[k];
   };
-  auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState) {
+  // tPrev / tNext: the neighboring segments' starts; a record within the tolerance of two segments (a stop the steady-state
+  // solve pushed a rounding error after its dose opens one) belongs to the nearer, the earlier on a tie (#2388)
+  auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState, double tPrev = R_NegInf,
+                        double tNext = R_PosInf) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y(eff, 0.0);
     for (int c = 0; c < nBase; ++c) _y[c] = y[c];
     for (int i = 0; i < upTo; ++i) {
       int ev = getEvid(ind, ind->ix[i]);
       if (isObs(ev)) continue;
-      if (fabs(ind->timeThread[ind->ix[i]] - t) > 1e-8) continue;
+      const double te = ind->timeThread[ind->ix[i]], dt = fabs(te - t);
+      if (dt > 1e-8 || fabs(te - tPrev) <= dt || fabs(te - tNext) < dt) continue;
       if (ev == 3) { evs.push_back({3, -1, 1.0, 0.0, 0.0}); continue; }
       {
         // the stop of the F-only copy of a modeled-rate infusion (an eta in f()): a bolus f(T) amt at the stop (the start does nothing)
@@ -1468,7 +1472,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       int cur = -1 - j;
       if (isIgnoredExtraDose(ind, j)) continue;
       int ev = getEvid(ind, cur);
-      if (!isDose(ev) || fabs(getAllTimes(ind, cur) - t) > 1e-8) continue;
+      const double te = getAllTimes(ind, cur), dt = fabs(te - t);
+      if (!isDose(ev) || dt > 1e-8 || fabs(te - tPrev) <= dt || fabs(te - tNext) < dt) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase || _whI != 0 || _wh0 != EVID0_REGULAR) continue;
       double amt = getDose(ind, cur);
@@ -1482,7 +1487,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
   for (size_t sg = 0; sg < LSg.size(); ++sg)
-    LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin));
+    LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin),
+                            sg > 0 ? LSg[sg - 1].t0 : R_NegInf, sg + 1 < LSg.size() ? LSg[sg + 1].t0 : R_PosInf);
 
   // a reset or an ss = 1 dose at segment sg's start wipes the state there: a regular window's stop at that time moves nothing
   // after it, whichever record comes first (#2388)
@@ -1813,8 +1819,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
     return;
   }
-  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // continuous modeled infusions, lagged long ones or ones lasting a multiple of ii: no term yet
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a continuous steady state, or lagged or as long as a multiple of ii, is not supported");
+  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // continuous modeled infusions or lagged long ones: no term yet
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a continuous steady state, or lagged and as long as ii or longer, is not supported");
     return;
   }
   std::vector<double> lhsV;
