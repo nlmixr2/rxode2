@@ -279,6 +279,19 @@ static inline bool rk4sInfusionCutBy(const rk4s_infus &F, int cmt, bool fixed, i
   return key >= 0 && F.key == key && F.cut && F.fixed == fixed && F.cmt == cmt;
 }
 
+// Whether F is an open window into cmt that a stop of this kind may close.
+static inline bool rk4sInfusionOpenFor(const rk4s_infus &F, int cmt, bool fixed, int key, bool isDur) {
+  return F.fixed == fixed && F.cmt == cmt && F.offStep == (size_t)-1 &&
+    (!fixed || key < 0 || F.isDur == isDur);
+}
+
+// Index of the oldest open ss window into cmt for a stop without a start key, or -1.
+static inline int rk4sInfusionOldestSs(const std::vector<rk4s_infus> &infus, int cmt, bool fixed, bool isDur) {
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (infus[w].ss && rk4sInfusionOpenFor(infus[w], cmt, fixed, -1, isDur)) return (int)w;
+  return -1;
+}
+
 // Index of the open window into cmt that a stop with start key `key` closes: the
 // window with that key; for a stop without one, pushed by an ss = 1 infusion, the
 // oldest open ss window (the earlier periods' infusions of a long ss = 1 infusion
@@ -287,18 +300,15 @@ static inline bool rk4sInfusionCutBy(const rk4s_infus &F, int cmt, bool fixed, i
 // stop is flagged as a fixed-rate stop whatever the kind, so it is not filtered.
 static inline int rk4sInfusionCloseIdx(const std::vector<rk4s_infus> &infus, int cmt, bool fixed, int key,
                                        bool isDur = false) {
-  auto open = [&](const rk4s_infus &F) {
-    return F.fixed == fixed && F.cmt == cmt && F.offStep == (size_t)-1 &&
-      (!fixed || key < 0 || F.isDur == isDur);
-  };
-  if (key < 0)
-    for (size_t w = 0; w < infus.size(); ++w)
-      if (open(infus[w]) && infus[w].ss) return (int)w;
+  if (key < 0) {
+    int ss = rk4sInfusionOldestSs(infus, cmt, fixed, isDur);
+    if (ss >= 0) return ss;
+  }
   int last = -1;
   for (size_t w = infus.size(); w-- > 0;) {
     const rk4s_infus &F = infus[w];
     if (rk4sInfusionCutBy(F, cmt, fixed, key)) return -1;   // the stop of a cancelled infusion
-    if (!open(F)) continue;
+    if (!rk4sInfusionOpenFor(F, cmt, fixed, key, isDur)) continue;
     if (key >= 0 && F.key == key) return (int)w;
     if (last < 0) last = (int)w;
   }
