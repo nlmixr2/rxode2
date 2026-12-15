@@ -25,8 +25,8 @@ SEXP generateModelVars(void) {
   calcNextra();
 
   rxProtectGuard;
-  SEXP lst   = rxP(Rf_allocVector(VECSXP, 37));
-  SEXP names = rxP(Rf_allocVector(STRSXP, 37));
+  SEXP lst   = rxP(Rf_allocVector(VECSXP, 38));
+  SEXP names = rxP(Rf_allocVector(STRSXP, 38));
 
   SEXP sNeedSort = rxP(Rf_allocVector(INTSXP,1));
   int *iNeedSort  = INTEGER(sNeedSort);
@@ -190,6 +190,7 @@ SEXP generateModelVars(void) {
   SEXP splitInfusionBolusSexp = rxP(Rf_allocVector(INTSXP, tb.splitInfusionBolusN));
   SEXP splitBolusInfusionSexp = rxP(Rf_allocVector(INTSXP, tb.splitBolusInfusionN));
   SEXP transitDoseSexp = rxP(Rf_allocVector(INTSXP, tb.transitDoseN));
+  SEXP infusionIntoSexp = rxP(Rf_allocVector(INTSXP, 2 * tb.infIntoAllN));
   SEXP strCmpParams = rxP(Rf_allocVector(VECSXP, tb.strCmp.n));
   SEXP strCmpParamsN = rxP(Rf_allocVector(STRSXP, tb.strCmp.n));
   SEXP factorCls = rxP(Rf_allocVector(STRSXP, 1));
@@ -230,6 +231,12 @@ SEXP generateModelVars(void) {
   }
   for (int i = 0; i < tb.transitDoseN; ++i) {
     transitDose[i] = ordFI[tb.transitDose[i]-1];
+  }
+  // infusionInto(): source then target compartment of each directive, then of
+  // each sensitivity state pair (see assertInfusionInto())
+  int *infusionInto = INTEGER(infusionIntoSexp);
+  for (int i = 0; i < 2 * tb.infIntoAllN; ++i) {
+    infusionInto[i] = ordFI[tb.infIntoAll[i]];
   }
 
   for (int i = 0; i < tb.strCmp.n; ++i) {
@@ -446,6 +453,9 @@ SEXP generateModelVars(void) {
 
   SET_STRING_ELT(names, 36, Rf_mkChar("readFirst"));
   SET_VECTOR_ELT(lst,   36, calcReadFirst());
+
+  SET_STRING_ELT(names, 37, Rf_mkChar("infusionInto"));
+  SET_VECTOR_ELT(lst,   37, infusionIntoSexp);
 
 
   Rf_setAttrib(tran,  R_NamesSymbol, trann);

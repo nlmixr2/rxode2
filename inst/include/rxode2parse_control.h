@@ -200,6 +200,7 @@
 #define RxMv_splitBolusInfusion 34
 #define RxMv_transitDose 35
 #define RxMv_readFirst 36
+#define RxMv_infusionInto 37
 #define RxMvFlag_ncmt 0
 #define RxMvFlag_ka 1
 #define RxMvFlag_linB 2

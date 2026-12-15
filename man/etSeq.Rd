@@ -167,6 +167,7 @@ Other Event tables:
 \code{\link[=etRbind]{etRbind()}},
 \code{\link[=etRep]{etRep()}},
 \code{\link[=eventTable]{eventTable()}},
+\code{\link{infusionInto-directive}},
 \code{\link[=is.rxEt]{is.rxEt()}},
 \code{\link[=rxEventTableFile]{rxEventTableFile()}},
 \code{\link[=splitBolus]{splitBolus()}},
