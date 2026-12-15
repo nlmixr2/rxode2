@@ -8808,27 +8808,37 @@ struct rk4s_dde {
   // never across an event at a step boundary.  The points are the step's start and
   // end states y_n, y_n+1 when recorded (they win a tie), then its stages: a Radau
   // step has no stage at t_n, where a delayed dose arrives.
-  void stateAt(double t, size_t m, double *A) const {
-    for (int q = 0; q < eff; ++q) A[q] = 0.0;
+  // step m's point k: -2 the start, -1 the end, k >= 0 its stage k
+  double pointT(size_t m, long k) const {
+    if (k == -2) return rec->t0[m];
+    if (k == -1) return rec->t0[m] + rec->h[m];
+    return stT[stTOff[m] + (size_t)k];
+  }
+  const double *pointY(size_t m, long k) const {
+    if (k == -2) return &rec->yStart[m * nBase];
+    if (k == -1) return &rec->yEnd[m * nBase];
+    return &rec->a[stAOff[m] + (size_t)k * nBase];
+  }
+  // step m's points nearest t at or below (lo) and at or above (hi); -3 when none
+  void pointBracket(double t, size_t m, long &lo, long &hi) const {
     size_t i0 = stTOff[m], i1 = (m + 1 < stTOff.size()) ? stTOff[m + 1] : stT.size();
     bool ends = rec->yStart.size() == rec->nStep() * (size_t)nBase &&
       rec->yEnd.size() == rec->yStart.size();
-    // point k: -2 the start, -1 the end, k >= 0 stage i0 + k
-    auto tk = [&](long k) { return k == -2 ? rec->t0[m] : (k == -1 ? rec->t0[m] + rec->h[m] : stT[i0 + (size_t)k]); };
-    auto yk = [&](long k) {
-      return k == -2 ? &rec->yStart[m * nBase] :
-        (k == -1 ? &rec->yEnd[m * nBase] : &rec->a[stAOff[m] + (size_t)k * nBase]);
-    };
-    long lo = -3, hi = -3;   // -3: none
+    lo = -3; hi = -3;
     for (long k = ends ? -2 : 0; k < (long)(i1 - i0); ++k) {
-      double tt = tk(k);
-      if (tt <= t && (lo == -3 || tt > tk(lo))) lo = k;
-      if (tt >= t && (hi == -3 || tt < tk(hi))) hi = k;
+      double tt = pointT(m, k);
+      if (tt <= t && (lo == -3 || tt > pointT(m, lo))) lo = k;
+      if (tt >= t && (hi == -3 || tt < pointT(m, hi))) hi = k;
     }
+  }
+  void stateAt(double t, size_t m, double *A) const {
+    for (int q = 0; q < eff; ++q) A[q] = 0.0;
+    long lo, hi;
+    pointBracket(t, m, lo, hi);
     if (lo == -3) lo = hi;
     if (hi == -3) hi = lo;
-    const double *ya = yk(lo), *yb = yk(hi);
-    double tl = tk(lo), th = tk(hi);
+    const double *ya = pointY(m, lo), *yb = pointY(m, hi);
+    double tl = pointT(m, lo), th = pointT(m, hi);
     double w = (th > tl) ? (t - tl) / (th - tl) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }
