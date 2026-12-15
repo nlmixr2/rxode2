@@ -84,6 +84,13 @@
     return(.no("an eta in the bioavailability or lag of more than one compartment"))
   }
   .c <- .act
+  # the split directive of the dose with the tangents' copies and the contracted states' (s2, NULL without them)
+  .split <- function(dir, tg, lines, s2 = NULL) {
+    if (!is.null(s2$why)) {
+      return(.no(s2$why))
+    }
+    list(lines = c(sprintf("%s(%s)", dir, paste(c(.c, .c, tg, s2$tg), collapse = ", ")), lines, s2$lines), why = NULL)
+  }
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
   # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
@@ -129,15 +136,10 @@
         .tg <- c(.tg, .t)
         .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.lk)), sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
       }
-      if (!is.null(contracted)) {
-        .s2 <- .rxAdjointDoseContractedLagInf(.model, .st, .c, .x, dirs, contracted, weight, covs)
-        if (!is.null(.s2$why)) {
-          return(.no(.s2$why))
-        }
-        .tg <- c(.tg, .s2$tg)
-        .lines <- c(.lines, .s2$lines)
+      .s2 <- if (!is.null(contracted)) {
+        .rxAdjointDoseContractedLagInf(.model, .st, .c, .x, dirs, contracted, weight, covs)
       }
-      return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
+      return(.split("splitInfusion", .tg, .lines, .s2))
     }
   }
   if (!is.null(contracted) && kind == "infusion") {
@@ -217,7 +219,7 @@
         )
       }
     }
-    return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
+    return(.split("splitInfusion", .tg, .lines))
   }
   .J <- NULL
   if (.hasL) {
@@ -268,14 +270,6 @@
       }
     }
   }
-  if (!is.null(contracted)) {
-    .s2 <- .rxAdjointDoseContracted(.model, .st, .c, .x, .F, dirs, contracted, weight, covs)
-    if (!is.null(.s2$why)) {
-      return(.no(.s2$why))
-    }
-    .tg <- c(.tg, .s2$tg)
-    .lines <- c(.lines, .s2$lines)
-  }
-  .dir <- if (kind == "bolus") "splitBolus" else "splitInfusion"
-  list(lines = c(sprintf("%s(%s)", .dir, paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL)
+  .s2 <- if (!is.null(contracted)) .rxAdjointDoseContracted(.model, .st, .c, .x, .F, dirs, contracted, weight, covs)
+  .split(if (kind == "bolus") "splitBolus" else "splitInfusion", .tg, .lines, .s2)
 }
