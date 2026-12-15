@@ -11625,8 +11625,9 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 // same order), the way nlmixr2est's odeSwapSolveInd() does, refusing a peer
 // rxPeerSolvable() refuses.  Returns time, evid and the states of every row,
 // with the peer's right-hand-side calls as attribute "dadt".
-// Nothing but the tests drives this.
-extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
+// Nothing but the tests drives this.  withState: through ind_solve_peer() with the peer's state names (its own
+// sensitivity layout) and nothing else of the peer's.
+static SEXP rxPeerSolveTest0(SEXP mv, SEXP neqS, bool withState) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
   int pn = Rf_asInteger(neqS);
@@ -11651,13 +11652,26 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   SEXP ret = rx_protect.protect(Rf_allocVector(REALSXP, (R_xlen_t)nrow * (pn + 2)));
   double *out = REAL(ret);
   assignFuns();
+  SEXP st = VECTOR_ELT(mv, RxMv_state);
+  std::vector<const char*> stN((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) stN[(size_t)i] = CHAR(STRING_ELT(st, i));
+  rx_peer_fns peer;
+  memset(&peer, 0, sizeof(peer));
+  peer.state = stN.data();
+  peer.nState = (int)stN.size();
+  peer.splitBolus = rx->splitBolus;
+  peer.splitBolusN = rx->splitBolusN;
   int r = 0;
   double dadt = 0.0;
   for (int j = 0; j < nsolve; j++) {
     rx_solving_options_ind *ind = &(rx->subjects[j]);
     ind->neqOverride = pn;
     int dadt0 = ind->dadt_counter[0];
-    ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    if (withState) {
+      ind_solve_peer(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt, &peer);
+    } else {
+      ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    }
     dadt += ind->dadt_counter[0] - dadt0;
     rx_solving_options *op = rx->op;
     for (int i = 0; i < ind->n_all_times; i++, r++) {
@@ -11676,6 +11690,8 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   Rf_setAttrib(ret, Rf_install("dadt"), rx_protect.protect(Rf_ScalarReal(dadt)));
   return ret;
 }
+extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) { return rxPeerSolveTest0(mv, neqS, false); }
+extern "C" SEXP _rxode2_rxPeerSolveStateTest(SEXP mv, SEXP neqS) { return rxPeerSolveTest0(mv, neqS, true); }
 
 extern "C" void par_solve(rx_solve *rx) {
   rxParErrClear();

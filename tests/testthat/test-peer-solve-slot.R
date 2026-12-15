@@ -96,4 +96,42 @@ rxTest({
     expect_false(anyNA(.b))
     expect_equal(.b, .d)
   })
+
+  test_that("a peer solved with its state names uses its own sensitivity layout", {
+    # pool: 2 states, 2 sensitivity blocks; peer: 3 stiff states, 1 block (the same width, another layout)
+    .pl <- rxode2({
+      param(p, q)
+      d/dt(x1) <- -2 * x1 + 0.5 * x2
+      d/dt(x2) <- x1 - 3 * x2
+      d/dt(rx__sens_x1_BY_p__) <- -2 * rx__sens_x1_BY_p__ + 0.5 * rx__sens_x2_BY_p__ + x1
+      d/dt(rx__sens_x2_BY_p__) <- rx__sens_x1_BY_p__ - 3 * rx__sens_x2_BY_p__
+      d/dt(rx__sens_x1_BY_q__) <- -2 * rx__sens_x1_BY_q__ + 0.5 * rx__sens_x2_BY_q__
+      d/dt(rx__sens_x2_BY_q__) <- rx__sens_x1_BY_q__ - 3 * rx__sens_x2_BY_q__ + x2
+    })
+    .pe <- rxode2({
+      param(p, q)
+      d/dt(y1) <- -p * y1 + 100 * y2
+      d/dt(y2) <- -1000 * y2 + 10 * y3
+      d/dt(y3) <- -q * y3
+      d/dt(rx__sens_y1_BY_p__) <- -p * rx__sens_y1_BY_p__ + 100 * rx__sens_y2_BY_p__ - y1
+      d/dt(rx__sens_y2_BY_p__) <- -1000 * rx__sens_y2_BY_p__ + 10 * rx__sens_y3_BY_p__
+      d/dt(rx__sens_y3_BY_p__) <- -q * rx__sens_y3_BY_p__
+    })
+    .ev <- et(amt = 1, cmt = 1) |>
+      et(amt = 0.5, cmt = 2) |>
+      et(seq(0.5, 20, length.out = 10)) |>
+      et(id = 1:4)
+    .pp <- c(p = 1, q = 2)
+    .ref <- as.matrix(as.data.frame(rxSolve(.pe, .pp, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10))[, -1])
+    .r <- function(f) {
+      invisible(rxSolve(.pl, .pp, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10))
+      .g <- .Call(f, rxModelVars(.pe), 6L, PACKAGE = "rxode2")
+      .g[.g[, 2] == 0 & .g[, 1] > 0, -(1:2), drop = FALSE]
+    }
+    .own <- .r("_rxode2_rxPeerSolveStateTest")
+    .dense <- .r("_rxode2_rxPeerSolveTest")
+    expect_false(anyNA(.own))
+    expect_equal(.own, .dense, tolerance = 1e-7)
+    expect_equal(unname(.own), unname(.ref[, -1]), tolerance = 1e-6)
+  })
 })
