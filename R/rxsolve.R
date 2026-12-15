@@ -4685,6 +4685,9 @@ rxSolve.default <- function(
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
             events <- tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events)
+            # an ss bolus's jumps are applied in its steady-state cycles (#2403)
+            .djPrev <- .rxSetDelaySensJumpSS(.map$jumpMap, rxModelVars(object)$state)
+            on.exit(.rxRestoreDelaySensJumpSS(.djPrev), add = TRUE)
           }
         }
         # Second-order breaking-point jump (parameter-dependent delay): inject the

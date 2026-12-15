@@ -781,6 +781,18 @@
   .ev <- as.data.frame(events)
   .isDose <- if (!is.null(.ev$evid)) .ev$evid != 0 else rep(FALSE, nrow(.ev))
   .cmtName <- function(c) if (is.numeric(c)) st[c] else as.character(c)
+  .col <- function(nm) {
+    .i <- match(nm, tolower(names(.ev)))
+    if (is.na(.i)) NULL else names(.ev)[.i]
+  }
+  .num <- function(nm) {
+    .n <- .col(nm)
+    if (is.null(.n)) rep(0, nrow(.ev)) else ifelse(is.na(.ev[[.n]]), 0, as.numeric(.ev[[.n]]))
+  }
+  # an ss bolus's jumps are applied by its steady-state cycles (C, #2403); only
+  # its addl repeats are mirrored, from the first repeat on
+  .ssBolus <- .num("ss") > 0 & .num("rate") == 0 & .num("dur") == 0
+  .addl <- .num("addl")
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
     for (.r in which(.isDose)) {
@@ -789,10 +801,42 @@
       }
       .row <- .ev[.r, , drop = FALSE]
       .row$cmt <- .jm$sensCmt
+      if (.ssBolus[.r]) {
+        if (.addl[.r] < 1) {
+          next
+        }
+        .row[[.col("time")]] <- .row[[.col("time")]] + .num("ii")[.r]
+        .row[[.col("ss")]] <- 0
+        .row[[.col("addl")]] <- .addl[.r] - 1
+      }
       .add <- rbind(.add, .row)
     }
   }
   if (nrow(.add)) rbind(.ev, .add) else .ev
+}
+
+#' Hand the steady-state delay() jumps of a solve to C
+#'
+#' @param jumpMap,st as for `.rxDelaySensJumpEvents()`; `NULL` clears them.
+#' @param state the compiled model's states (`rxModelVars()$state`).
+#' @param pairs 0-based `list(from, to)` compartments, as returned.
+#' @return `.rxSetDelaySensJumpSS()`: the pairs it replaced, to restore with
+#'   `.rxRestoreDelaySensJumpSS()` (a nested solve keeps the outer's).
+#' @author Matthew L. Fidler
+#' @noRd
+.rxDelaySensJumpSSEnv <- new.env(parent = emptyenv())
+.rxDelaySensJumpSSEnv$pairs <- list(integer(0), integer(0))
+.rxSetDelaySensJumpSS <- function(jumpMap = NULL, state = character(0)) {
+  .from <- match(vapply(jumpMap, function(x) x$stateJ, character(1)), state) - 1L
+  .to <- match(vapply(jumpMap, function(x) x$sensCmt, character(1)), state) - 1L
+  .ok <- !is.na(.from) & !is.na(.to)
+  .prev <- .rxDelaySensJumpSSEnv$pairs
+  .rxRestoreDelaySensJumpSS(list(as.integer(.from[.ok]), as.integer(.to[.ok])))
+  .prev
+}
+.rxRestoreDelaySensJumpSS <- function(pairs) {
+  .rxDelaySensJumpSSEnv$pairs <- pairs
+  invisible(.Call(`_rxode2_rxSetDelaySensJumpSS`, pairs[[1L]], pairs[[2L]]))
 }
 
 #' @rdname dot-rxDelaySensJumpMap
