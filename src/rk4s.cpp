@@ -274,6 +274,11 @@ static inline int rk4sInfusionStartKey(rx_solving_options_ind *ind, int idx) {
   return getDoseNumberFromIndexScan(ind, idx);
 }
 
+// Whether F is the window of a cancelled infusion whose stop has start key `key`.
+static inline bool rk4sInfusionCutBy(const rk4s_infus &F, int cmt, bool fixed, int key) {
+  return key >= 0 && F.key == key && F.cut && F.fixed == fixed && F.cmt == cmt;
+}
+
 // Index of the open window into cmt that a stop with start key `key` closes: the
 // window with that key; for a stop without one, pushed by an ss = 1 infusion, the
 // oldest open ss window (the earlier periods' infusions of a long ss = 1 infusion
@@ -292,7 +297,7 @@ static inline int rk4sInfusionCloseIdx(const std::vector<rk4s_infus> &infus, int
   int last = -1;
   for (size_t w = infus.size(); w-- > 0;) {
     const rk4s_infus &F = infus[w];
-    if (key >= 0 && F.key == key && F.cut && F.fixed == fixed && F.cmt == cmt) return -1;   // the stop of a cancelled infusion
+    if (rk4sInfusionCutBy(F, cmt, fixed, key)) return -1;   // the stop of a cancelled infusion
     if (!open(F)) continue;
     if (key >= 0 && F.key == key) return (int)w;
     if (last < 0) last = (int)w;
