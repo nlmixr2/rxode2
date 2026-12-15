@@ -2057,7 +2057,10 @@ solution is the same within the solver tolerance.  It needs far fewer
 right-hand side calls and a smaller factorization for models with many
 sensitivities, at the price of more corrector work (more steps on small
 stiff systems).  Models that are not in the sensitivity layout, and the
-other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}
+other methods, ignore it.  Default \code{FALSE}: the full iteration matrix,
+factored by its block lower-triangular structure when the sensitivity
+names give it (one LU of the original states' Jacobian, block forward
+substitution), else dense.}
 
 \item{band}{Jacobian band of the stiff solver, for \code{method = "liblsoda"},
 \code{"lsoda"}, \code{"bdf"} and \code{"cvode"} (with \code{cvodeLinSolver = "dense"} or
