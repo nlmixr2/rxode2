@@ -14,6 +14,7 @@
 #include <time.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include <new>
 #include <exception>
 #include <stdarg.h>
@@ -5746,29 +5747,48 @@ struct ssAdvanceScope {
 
 // Forward eventSens, an ss = 2 bolus record that its lag moves as a whole (classic EVID 120): the added regimen's
 // periodic sensitivity carries -f(x_ss)*dlag, where the exact jump has f(x-) - f(x- + x_ss); add the difference
-// dlag*(f(x-) + f(x_ss) - f(x+)), which is zero on a linear model (#2428).  yPre: the state before the record, ySs: the
-// added regimen's steady state, yp: their sum.
-static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t,
-                               double *yPre, double *ySs, double *yp) {
+// dlag*D, D = f(x-) + f(x_ss) - f(x+), which is zero on a linear model (#2428).
+struct esSS2Lag {
+  rx_solving_options_ind *ind;
+  int id, cmt, neq;
+  double t;
+  double *y[3];  // the state before the record, the added regimen's steady state, their sum
+  std::vector<double> dLag;
+};
+
+// The right-hand side at state j (all neq rows when full, else the physical ones)
+static inline int esSS2LagRhs(esSS2Lag &s, int j, bool full, double *out) {
+  int ns = _rxEsNState;
+  return full ? _esRhsFull(s.id, s.t, s.y[j], s.neq, out, s.ind) : _esRhs(s.id, s.t, s.y[j], ns, s.neq, out, s.ind);
+}
+
+// D (n rows: the physical ones, or all neq for the sensitivity rows); the right-hand sides at the three states in f
+static inline int esSS2LagD(esSS2Lag &s, bool full, std::vector<double> *f, std::vector<double> &D) {
+  int n = full ? s.neq : _rxEsNState;
+  rxMemAssign(fixed, D, n, 0.0);
+  for (int j = 0; j < 3; ++j) {
+    rxMemAssign(fixed, f[j], n, 0.0);
+    if (!esSS2LagRhs(s, j, full, f[j].data())) return 0;
+  }
+  for (int k = 0; k < n; ++k) D[k] = f[0][k] + f[1][k] - f[2][k];
+  return 1;
+}
+
+// yPre: the state before the record, ySs: the added regimen's steady state, yp: their sum (updated)
+static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t, double *yPre,
+                               double *ySs, double *yp) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return;
-  std::vector<double> dLag, fPre, fSs, fPost;
-  rxMemAssign(fixed, dLag, (size_t)ns * np, 0.0);
-  rxEsLag(dLagEs, id, t, yp, dLag.data());
-  bool any = false;
-  for (int p = 0; p < np; ++p) any = any || dLag[cmt * np + p] != 0.0;
-  if (!any) return;
-  rxMemAssign(fixed, fPre, ns, 0.0);
-  rxMemAssign(fixed, fSs, ns, 0.0);
-  rxMemAssign(fixed, fPost, ns, 0.0);
-  if (!_esRhs(id, t, yPre, ns, neq0, fPre.data(), ind) || !_esRhs(id, t, ySs, ns, neq0, fSs.data(), ind) ||
-      !_esRhs(id, t, yp, ns, neq0, fPost.data(), ind)) {
+  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, {}};
+  rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
+  rxEsLag(dLagEs, id, t, yp, s.dLag.data());
+  if (std::all_of(s.dLag.begin() + cmt * np, s.dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; })) {
     return;
   }
+  std::vector<double> D, f[3];
+  if (!esSS2LagD(s, false, f, D)) return;
   for (int p = 0; p < np; ++p) {
-    double dl = dLag[cmt * np + p];
-    if (dl == 0.0) continue;
-    for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += dl * (fPre[k] + fSs[k] - fPost[k]);
+    for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += s.dLag[cmt * np + p] * D[k];
   }
 }
 
