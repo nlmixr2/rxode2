@@ -99,6 +99,18 @@ rxTest({
         )
       }
     }
+    # one steady-state dose (minSS = maxSS = 1): no cycle doses, only the record's jump
+    .ev <- et(amt = 10, cmt = "a", ss = 1, ii = 4) |> et(.tt)
+    .m0 <- rxode2(.txt2)
+    .h <- 1e-4
+    .pu <- .pd <- .p2
+    .pu["tau"] <- .pu["tau"] + .h
+    .pd["tau"] <- .pd["tau"] - .h
+    .ref <- (rxSolve(.m0, .ev, params = .pu, minSS = 1, maxSS = 1, atol = 1e-13, rtol = 1e-13)$b -
+      rxSolve(.m0, .ev, params = .pd, minSS = 1, maxSS = 1, atol = 1e-13, rtol = 1e-13)$b) /
+      (2 * .h)
+    .s <- as.data.frame(rxSolve(.m2, .ev, params = .p2, minSS = 1, maxSS = 1, atol = 1e-10, rtol = 1e-10))
+    expect_lt(max(abs(.s$rx__sens_b_BY_tau__ - .ref)) / max(abs(.ref)), 1e-5, label = "minSS = maxSS = 1")
     # a lagged steady-state dose
     .txt3 <- paste0(.txt2, "\nalag(a) <- 0.7")
     .m3 <- rxode2(.txt3, calcSens = names(.p2))
