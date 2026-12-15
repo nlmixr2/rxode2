@@ -2190,6 +2190,10 @@
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
   because the frozen Jacobian's dependence on the history was dropped (#2385).
+- The forward sensitivity to a parameter in a `delay()` duration is now right
+  after a steady-state bolus (`ss = 1` or `ss = 2`).  The jump that a dose makes
+  in it one delay later was missing from the steady-state cycles and was
+  dropped at the dose, giving errors of 25% or more (#2403).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
