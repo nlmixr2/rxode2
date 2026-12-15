@@ -138,8 +138,18 @@
     paste(vapply(.gs, function(g) g$h, character(1)), collapse = "*")
   }
   ## a call, not pasted text, so deparse() keeps each term's precedence
-  .sum <- Reduce(function(a, b) call("+", a, b), .terms)
-  call("*", str2lang(.h), call("(", .sum))
+  call("*", str2lang(.h), call("(", .rxPdeSum(.terms)))
+}
+
+## Sum of term calls as a call tree grouped in parenthesized chunks of at
+## most `chunk` terms (recursively), so deparse() stays shallow on large grids.
+.rxPdeSum <- function(terms, chunk = 256L) {
+  .add <- function(x) Reduce(function(a, b) call("+", a, b), x)
+  while (length(terms) > chunk) {
+    .grp <- split(terms, ceiling(seq_along(terms) / chunk))
+    terms <- lapply(.grp, function(t) call("(", .add(t)))
+  }
+  .add(terms)
 }
 
 ## Method of a first-derivative operator call.
