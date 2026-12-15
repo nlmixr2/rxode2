@@ -11394,6 +11394,11 @@ static void rxSetSolveLayout(const rx_peer_fns *peer, bool other) {
   }
 }
 
+// another model than the installed one, by any of its right-hand sides (as ind_solve_swap() swaps them)
+static inline bool rxIsPeerRhs(t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_lsoda, t_dydt c_dydt) {
+  return rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL;
+}
+
 // ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
 // Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
 // function are the peer's own for this subject's solve and put back after it; a nested call always
@@ -11416,8 +11421,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
   const rxLsodaLay *prevLay = rxLsodaLayTls;
   const int *prevRosLay = rxRos4LayTls;
-  // another model than the installed one, by any of its right-hand sides (as ind_solve_swap() swaps them)
-  rxSetSolveLayout(peer, rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL);
+  rxSetSolveLayout(peer, rxIsPeerRhs(dydt_lls, dydt_lsoda, c_dydt));
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);
