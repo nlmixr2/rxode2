@@ -367,6 +367,15 @@ rxTest({
       )$why,
       "lag of an infusion"
     )
+    # an eta in the lag of a model whose right-hand side reads the time since a dose
+    .tadM <- sub("q / 3 * peri\n", "q / 3 * peri + 0.5 * tad0()\n", .oral, fixed = TRUE)
+    for (.k in c("bolus", "infusion")) {
+      expect_match(
+        .rxAdjointDoseTangents(paste0(.tadM, "\nalag(depot) <- exp(tlag + eta.lag)"), "eta.lag", .tan, .k)$why,
+        "tad\\(\\)"
+      )
+    }
+    expect_null(.rxAdjointDoseTangents(paste0(.tadM, "\nf(depot) <- expit(tF + eta.F)"), "eta.F", .tan)$why)
     # a lag with an infusion together with a modeled F is still declined
     expect_match(
       .rxAdjointDoseTangents(
