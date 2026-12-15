@@ -140,9 +140,9 @@ rxTest({
     expect_identical(.rxFullOptOf(.r$none$mv$md5[["parsed_md5"]]), list(level = 0L, impure = character(0)))
   })
 
-  test_that("assignments to fields of the individual are kept", {
+  test_that("assignments to fields of the individual stay in calc_lhs only", {
     # rx_yj_/rx_lambda_/rx_hi_/rx_low_ write the individual's transform
-    # settings, read by estimation after calc_lhs/dydt
+    # settings, read by estimation after calc_lhs; dydt does not need them
     .r <- .fullOptBoth(
       "
       rx_yj_ ~ 2
@@ -156,11 +156,10 @@ rxTest({
       params = c(tk = 0.1)
     )
     .fullOptSame(.r)
-    for (.f in c("dydt", "calc_lhs")) {
-      .b <- .fullOptBody(.r$slice$m, .f)
-      for (.v in c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_")) {
-        expect_true(any(grepl(paste0("^\\s*", .v, "\\s*="), .b)))
-      }
+    for (.v in c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_")) {
+      .re <- paste0("^\\s*", .v, "\\s*=")
+      expect_true(any(grepl(.re, .fullOptBody(.r$slice$m, "calc_lhs"))))
+      expect_false(any(grepl(.re, .fullOptBody(.r$slice$m, "dydt"))))
     }
   })
 
