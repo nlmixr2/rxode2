@@ -130,7 +130,7 @@
         .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.lk)), sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
       }
       if (!is.null(contracted)) {
-        .s2 <- .rxAdjointDoseContractedLagInf(.model, .st, .c, .x, dirs, contracted, weight)
+        .s2 <- .rxAdjointDoseContractedLagInf(.model, .st, .c, .x, dirs, contracted, weight, covs)
         if (!is.null(.s2$why)) {
           return(.no(.s2$why))
         }

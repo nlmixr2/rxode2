@@ -51,6 +51,23 @@ rxTest({
     "
     expect_match(.why(.mmInf, "eta.lag", "infusion"), "moves with the states \\(second order\\)")
     expect_match(
+      .why(paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag + 0.01 * t)"), "eta.lag", "infusion"),
+      "reads the time"
+    )
+    expect_match(
+      .why(sub("ka * depot", "ka * WT * depot", .mmInf, fixed = TRUE), "eta.lag", "infusion", "WT"),
+      "states|covariate"
+    )
+    expect_match(
+      .why(
+        paste0(sub("ka * depot", "ka * WT * depot", .oral, fixed = TRUE), "\nalag(depot) <- exp(tlag + eta.lag)"),
+        "eta.lag",
+        "infusion",
+        "WT"
+      ),
+      "covariate"
+    )
+    expect_match(
       .rxAdjointDoseTangents(
         paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)"),
         "eta.lag",
