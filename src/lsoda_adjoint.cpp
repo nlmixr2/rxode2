@@ -2008,10 +2008,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // every dosing modifier may read a direction: boluses (dosePair, lagPair; at steady state only when the lag
       // time reads none, ssPairBuild), infusions (infBuild) and replace records (dosePair), no multiply
       // (a compartment-off record is a constant map and a phantom record has no state map: neither reads a direction, if
-      // no lag time does: it moves the dose-history time; an on record is a zero bolus)
+      // no lag time does: it moves the dose-history time; an on record is a zero bolus; a reset (evid 3) ends the
+      // costate, iniX)
       const bool noMap = _wh0 == EVID0_OFF || _wh0 == EVID0_ONDOSE || (_wh0 == EVID0_PHANTOM && _whI == EVIDF_NORMAL);
       if (rk4sAdj().h2Dep == 3 && (_whI == EVIDF_MULT ||
-                                   !(_wh0 == EVID0_REGULAR || (_wh0 == EVID0_SS && _whI == EVIDF_NORMAL) || (noMap && pr.eL1 == pr.eF1)))) prEvBad = true;
+                                   !(ev == 3 || _wh0 == EVID0_REGULAR || (_wh0 == EVID0_SS && _whI == EVIDF_NORMAL) || (noMap && pr.eL1 == pr.eF1)))) prEvBad = true;
     }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
@@ -3296,6 +3297,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const int seg = head ? sgi : -1;
         const double *irate = head && !LSg[seg].infRate.empty() ? LSg[seg].infRate.data() : NULL;
         rxMemAssign(adjointSweep, yEv, yBack, yBack + nBase);
+        bool rsHere = false;   // a reset among the events
+        for (const lsAdjEv &Em : evs) rsHere = rsHere || Em.type == 3;
         hEv.clear();
         if (seg > 0 && !lsSegTl.empty() && !lsSegTl[seg].empty() && LSg[seg - 1].doseS.size() == LSg[seg].doseS.size()) rxMemAssign(adjointSweep, hEv, LSg[seg].doseS.begin(), LSg[seg].doseS.end());
         for (size_t e = evs.size(); e-- > 0;) {
@@ -3312,7 +3315,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             }
             if (E.ss2 && prOn) ssPairX(P, V, tBack, true, E.cmt, E.amtF);   // ss = 2: nu' d2Y/da db of the added regimen's steady state
             if (prOn) doseX(P, V, E, tBack, yBack);
-            if (lagMap && !lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 ? 1 : 0)) prBad = spBad = true;
+            // (a reset at the landing time: not formed)
+            if (lagMap && !lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0)) prBad = spBad = true;
             bolusF(P, V, E, dFb);
             if (op->adjDlagOff < 0) continue;
             bool onChg = false;   // a dose that switches its compartment on: the right-hand side before and after differ by more than the added amount
