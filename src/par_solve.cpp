@@ -1178,8 +1178,7 @@ int rxRos4BlkMax = 0;
 extern "C" {
   const void *rxSensLayPeer(const char *const *state, int nState);
   const rxLsodaLay *rxSensLayLsoda(const void *lay);
-  int rxSensLayRos4N(const void *lay);
-  int rxSensLayRos4Max(const void *lay);
+  const int *rxSensLayRos4(const void *lay);
 }
 static const rxLsodaLay rxLsodaNoLay = {0, 0, NULL, NULL, NULL};
 static const int rxRos4NoLay[2] = {0, 0};
@@ -11379,14 +11378,12 @@ static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *
 }
 
 // The forward-sensitivity layout of the model solved: the peer's own, the globals for the installed model,
-// else dense.  ros4Lay is the caller's (it outlives the solve, and a nested call has its own).
-static void rxSetSolveLayout(const rx_peer_fns *peer, bool other, int *ros4Lay) {
+// else dense.  Both point into the cached layout (never freed), so a longjmp leaves no dangling pointer.
+static void rxSetSolveLayout(const rx_peer_fns *peer, bool other) {
   if (peer != NULL && peer->state != NULL && peer->nState > 0) {
     const void *pl = rxSensLayPeer(peer->state, peer->nState);
     rxLsodaLayTls = rxSensLayLsoda(pl);
-    ros4Lay[0] = rxSensLayRos4N(pl);
-    ros4Lay[1] = rxSensLayRos4Max(pl);
-    rxRos4LayTls = ros4Lay;
+    rxRos4LayTls = rxSensLayRos4(pl);
   } else if (other) {
     rxLsodaLayTls = &rxLsodaNoLay;
     rxRos4LayTls = rxRos4NoLay;
@@ -11419,9 +11416,8 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
   const rxLsodaLay *prevLay = rxLsodaLayTls;
   const int *prevRosLay = rxRos4LayTls;
-  int ros4Lay[2] = {0, 0};
   // another model than the installed one, by any of its right-hand sides (as ind_solve_swap() swaps them)
-  rxSetSolveLayout(peer, rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL, ros4Lay);
+  rxSetSolveLayout(peer, rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL);
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);

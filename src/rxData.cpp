@@ -9622,6 +9622,7 @@ extern "C" {
 // this way.
 struct rxSensLay {
   int ros4N = 0, ros4Max = 0;
+  int ros4[2] = {0, 0};  // {ros4N, ros4Max} for rxRos4LayTls (the cached layouts live for the process)
   std::vector<int> off, row, pat, dep, col;
   rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
 };
@@ -9870,6 +9871,8 @@ extern "C" const void *rxSensLayPeer(const char *const *state, int nState) {
   if (it == cache.end()) {
     rxSensLay *L = new rxSensLay();
     rxSensLayBuild(std::vector<std::string>(state, state + nState), *L);
+    L->ros4[0] = L->ros4N;
+    L->ros4[1] = L->ros4Max;
     it = cache.insert(std::make_pair(key, L)).first;
   }
   return it->second;
@@ -9908,8 +9911,7 @@ extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
   return ret;
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
-extern "C" int rxSensLayRos4N(const void *lay) { return ((const rxSensLay*)lay)->ros4N; }
-extern "C" int rxSensLayRos4Max(const void *lay) { return ((const rxSensLay*)lay)->ros4Max; }
+extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }
 
 // background model compiles still pending (R/compileAsync.R): loading or binding a
 // model first joins its build, so its library is in place
