@@ -1682,7 +1682,10 @@
 - The one-step adjoints now give an observation at the time of an infusion stop
   that moves with the parameters (a fixed rate stretched by `f()`, a modeled
   `rate()`/`dur()`) the sensitivity after the stop, as the forward event
-  sensitivities and `liblsodaadj` do; it read the one before the stop (#2388).
+  sensitivities and `liblsodaadj` do; it read the one before the stop.  A
+  reset, replace or multiply at the time of such a stop is now transposed in
+  record order with it, and `liblsodaadj` no longer carries a stop's
+  sensitivity through a reset or `ss = 1` dose at its time (#2388).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

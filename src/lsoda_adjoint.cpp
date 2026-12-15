@@ -1966,6 +1966,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   for (size_t sg = 0; sg < LSg.size(); ++sg)
     LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin));
 
+  // a reset or an ss = 1 dose at segment sg's start wipes the state there: a regular window's stop at that time moves nothing
+  // after it, whichever record comes first (#2388)
+  auto lsSegWipes = [&](size_t sg) {
+    for (const lsAdjEv &E : LSg[sg].ev) if (E.type == 3 || E.type == 8) return true;
+    return false;
+  };
   // An infusion start/stop opening a segment changes the rate into its cmt by the
   // jump in InfusionRate across the segment boundary.  A modeled alag() moves that
   // time; a modeled F scales a fixed-dur rate (forcing rawRate*dF over the window) or
@@ -2036,7 +2042,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         fxOpen.erase(fxOpen.begin() + wi);
         if (_whI == EVIDF_INF_DUR) {
           for (size_t s2 = W.seg; s2 < sg; ++s2) lsAdjAddW(LSg[s2].infDfMult, nBase, c, W.raw);
-        } else {
+        } else if (!lsSegWipes(sg)) {
           lsAdjAddW(Sg.offDfFac, nBase, c, W.raw * (Sg.t0 - LSg[W.seg].t0) / f);
         }
       }
@@ -2198,7 +2204,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (t0s >= tOn - 1e-8 && t0s < tOff - 1e-8) {
           lsAdjAddW(LSg[sg].infDurMult, nBase, _cmt, durMult);
           if (isDur) lsAdjAddW(LSg[sg].infDfMult, nBase, _cmt, amtRaw / dur0);
-        } else if (!cutOff && fabs(t0s - tOff) < 1e-8) {
+        } else if (!cutOff && fabs(t0s - tOff) < 1e-8 && !lsSegWipes(sg)) {
           lsAdjAddW(LSg[sg].offFac, nBase, _cmt, -(amt / R) * durMult);
           if (!isDur) lsAdjAddW(LSg[sg].offDfFac, nBase, _cmt, amtRaw);
           if (offRow >= 0 && rxIiNetZero(getIi(ind, offRow))) {   // the stop of a net-zero tangent infusion: it takes -F*amt back
