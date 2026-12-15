@@ -2600,6 +2600,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (jetFlat(D)) return true;
     double h; bool onBreak;
     lsAdjFtStep(ind, t, 0.2, &h, &onBreak);
+    // (a landing close to a breakpoint shortens the step, and the third difference's roundoff grows as h^-3: not formed)
+    if (h < 0.5e-3 * (1.0 + fabs(t))) return false;
     // stencil: t - 2h .. t + 2h, or t .. t + 4h at a breakpoint
     static const double wC[3][5] = {{1.0 / 12, -8.0 / 12, 0.0, 8.0 / 12, -1.0 / 12}, {-1.0 / 12, 16.0 / 12, -30.0 / 12, 16.0 / 12, -1.0 / 12},
                                     {-0.5, 1.0, 0.0, -1.0, 0.5}};
