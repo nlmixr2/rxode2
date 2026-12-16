@@ -78,4 +78,20 @@ rxTest({
     .sym <- .rxSensTangent(.m, c("etaKa", "etaCl"), "tcl", prune = FALSE, symmetric = TRUE)
     expect_identical(length(.s2(.g$tangent)), length(.s2(.sym$tangent)))
   })
+
+  test_that("a pruned second order refuses a model edited to move other dose quantities (#2479)", {
+    skip_if_not_installed("symengine")
+    .m <- "f(y) <- exp(a)\n d/dt(x) <- -c*x\n d/dt(y) <- -b*y"
+    .txt <- .rxSensTangent(.m, c("a", "b", "c"))$model
+    .fp <- regmatches(.txt, gregexpr("rx__sensEvFp__~[0-9]+", .txt))[[1]]
+    expect_length(.fp, 1L)
+    expect_error(rxode2(.txt), NA)
+    .msg <- "built for other modeled"
+    ## a new modeled dose quantity, and a new parameter moving the existing one
+    expect_error(rxode2(paste0("alag(x) <- b\n", .txt)), .msg)
+    expect_error(rxode2(sub("f(y)=exp(a)", "f(y)=exp(a+b)", .txt, fixed = TRUE)), .msg)
+    ## a dense build carries no fingerprint
+    .dense <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
+    expect_false(grepl("rx__sensEvFp__", .dense, fixed = TRUE))
+  })
 })

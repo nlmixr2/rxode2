@@ -3255,6 +3255,39 @@ rxEventSensDeactivate <- function() {
   invisible(.Call(`_rxode2_eventSensDeactivate`))
 }
 
+#' Refuse a pruned second order built for other modeled dose quantities
+#'
+#' A second order pruned around a modeled alag/F/rate/dur or mtime()
+#' (`.rxSensEventPrune()`) carries the fingerprint `rx__sensEvFp__~<hash>` of
+#' those quantities and the parameters moving them (`.rxSensEventFp()`).  When
+#' the model text no longer gives the same fingerprint (edited after pruning),
+#' the pruned rows and first-order structural zeros would be read as 0.
+#'
+#' @param obj A built model.
+#' @param map `.rxEventSensMap(obj)` result.
+#' @return invisibly `NULL`; an error on a mismatch.
+#' @noRd
+.rxSensEventFpCheck <- function(obj, map) {
+  .mv <- rxModelVars(obj)
+  .fp <- regmatches(.mv$model["normModel"], gregexpr("rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"]))[[1]]
+  if (length(.fp) == 0L) {
+    return(invisible(NULL))
+  }
+  .s <- .rxLoadPrune(obj, doConst = FALSE)
+  .vars <- unique(c(map$sensParams, map$map2$q))
+  .ex <- .rxSensEventExprs(.s, map$states)
+  .now <- .rxSensEventFp(names(.ex), .rxSensEventParams(.ex, map$states, .vars))
+  if (any(sub("^rx__sensEvFp__[~=]", "", .fp) != .now)) {
+    stop(
+      "the model's pruned second-order sensitivities were built for other modeled ",
+      "alag()/f()/rate()/dur()/mtime() (or parameters moving them) than the model has now; ",
+      "rebuild the sensitivities from the edited model, or build them with prune = FALSE",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
 #' Assemble the event-sensitivity information for a built model
 #'
 #' Combines the resolved mode, the index map, and the symbolic total-derivative
@@ -3272,6 +3305,7 @@ rxEventSensDeactivate <- function() {
   if (is.null(.map)) {
     return(NULL)
   }
+  .rxSensEventFpCheck(obj, .map)
   .map <- .rxEventSensFilterMap(obj, .map)
   if (is.null(.map)) {
     return(NULL)
