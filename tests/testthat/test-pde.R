@@ -353,3 +353,14 @@ rxTest({
     expect_error(rxode2(f2), "must be fixed")
   })
 })
+
+rxTest({
+  test_that("integrate() over a very large grid expands (#2392)", {
+    expect_equal(.rxPdeSum(paste0("C_", 1:4)), "C_1 + C_2 + C_3 + C_4")
+    expect_equal(.rxPdeSum(paste0("C_", 1:5), chunk = 2L), "((C_1 + C_2) + (C_3 + C_4)) + ((C_5))")
+    .n <- 70000L
+    .txt <- rxPde(paste0("grid(x, 0, 1, ", .n, ")\nd/dt(C[x]) = -C[x]\ntot = integrate(C, x)"))
+    .tot <- str2lang(sub(".*\ntot = ", "", .txt))
+    expect_equal(eval(.tot, as.list(setNames(rep(2, .n), paste0("C_", seq_len(.n))))), 2)
+  })
+})

@@ -442,7 +442,17 @@ rxPde <- function(model) {
     },
     character(1)
   )
-  str2lang(paste0(.g$h, "*(", paste(.terms, collapse = " + "), ")"))
+  str2lang(paste0(.g$h, "*(", .rxPdeSum(.terms), ")"))
+}
+
+## Sum of term texts, grouped in parenthesized chunks of at most `chunk` terms
+## (recursively) so the parsed expression stays shallow for deparse().
+.rxPdeSum <- function(terms, chunk = 256L) {
+  while (length(terms) > chunk) {
+    .grp <- split(terms, ceiling(seq_along(terms) / chunk))
+    terms <- vapply(.grp, function(t) paste0("(", paste(t, collapse = " + "), ")"), character(1), USE.NAMES = FALSE)
+  }
+  paste(terms, collapse = " + ")
 }
 
 ## Method of a first-derivative operator call.
