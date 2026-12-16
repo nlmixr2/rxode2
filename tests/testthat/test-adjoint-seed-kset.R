@@ -157,7 +157,10 @@ rxTest({
     .noTid <- function(r) lapply(r, function(e) e[names(e) != "tid"])
     expect_identical(.noTid(.a), .noTid(.b))
     expect_true(all(vapply(.a, function(e) e$tid, 1L) == 0L))
-    expect_gt(length(unique(vapply(.b, function(e) e$tid, 1L))), 1L)
+    # (without OpenMP, as in a macOS build, every subject runs on thread 0)
+    if (getRxThreads() > 1L) {
+      expect_gt(length(unique(vapply(.b, function(e) e$tid, 1L))), 1L)
+    }
     # a thread's pair configuration does not leak into the others or the global state
     expect_identical(lapply(.c, function(e) e$grad), lapply(.a, function(e) e$grad))
     expect_identical(.Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2")$ok, integer(0))
