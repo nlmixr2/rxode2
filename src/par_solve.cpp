@@ -6176,13 +6176,18 @@ void handleSS(int *neq,
       startTimeD = getTime_(ind->idose[ind->ixds], ind);
     }
     if (isSsLag) {
-      int wh0 = ind->wh0; ind->wh0=1;
-      curLagExtra = getLag(ind, neq[1], ind->cmt, startTimeD, yp) -
+      // alag() is read at the dose record; a modeled start's own time already
+      // carries the lag, so a modeled dose reads it at its unlagged trigger
+      // record (infFixds), as a data rate or duration does (rxode2#2476)
+      double lagT = isModeled ?
+        (ind->fns ? ind->fns->gettime(ind->idose[infFixds], ind) : getTime(ind->idose[infFixds], ind)) :
         startTimeD;
+      int wh0 = ind->wh0; ind->wh0=1;
+      curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
-      esLagT.arm(startTimeD);
+      esLagT.arm(lagT);
       durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
     // First Reset

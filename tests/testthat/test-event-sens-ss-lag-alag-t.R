@@ -79,4 +79,29 @@ rxTest({
       }
     }
   })
+  test_that("a lagged ss infusion with a modeled rate or duration whose alag() reads t", {
+    for (.ss in 1:2) {
+      for (.lg in c(-0.3, 2)) {
+        expect_lt(.err(.ev(.ss, 6, 0, -1), .lg, "\nrate(depot) <- 50"), 1e-7, label = paste("rate ss", .ss, .lg))
+        expect_lt(.err(.ev(.ss, 6, 0, -2), .lg, "\ndur(depot) <- 2"), 1e-7, label = paste("dur ss", .ss, .lg))
+      }
+    }
+  })
+  test_that("a modeled rate or duration reads alag() at the ss record, as a data rate or duration does", {
+    .q <- .p
+    for (.lg in c(-0.3, 2)) {
+      .q["lg"] <- .lg
+      for (.ss in 1:2) {
+        # a window shorter and longer than ii
+        for (.rt in c(50, 10)) {
+          .d <- .sv(.mod("", 0), .ev(.ss, 6, 0, .rt), .q)$central
+          .r <- .sv(.mod(paste0("\nrate(depot) <- ", .rt), 0), .ev(.ss, 6, 0, -1), .q)$central
+          .u <- .sv(.mod(paste0("\ndur(depot) <- ", 100 / .rt), 0), .ev(.ss, 6, 0, -2), .q)$central
+          .l <- paste("ss", .ss, "lg", .lg, "rate", .rt)
+          expect_equal(.r, .d, tolerance = 1e-9, label = .l)
+          expect_equal(.u, .d, tolerance = 1e-9, label = .l)
+        }
+      }
+    }
+  })
 })

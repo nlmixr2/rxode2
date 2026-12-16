@@ -1877,6 +1877,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
+  an `alag()` that reads `t` at the dose record, as a rate or duration from
+  the data does; it read it at the already lagged start, so the lag was
+  `alag()` at `t + alag(t)` (#2476).
 - An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
   now cancels the lagged doses of earlier records that have not yet arrived,
   as an `evid = 3`/`4` reset does and as NONMEM does (#1588).
