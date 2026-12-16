@@ -131,8 +131,8 @@ rxTest({
   test_that("a pruned layout without a fingerprint refuses a model given dose quantities after pruning (#2479)", {
     skip_if_not_installed("symengine")
     .msg <- "built without the modeled"
-    ## the per-state jump list of a pruned first order
-    .txt <- rxNorm(.build(.warf, .warfE, TRUE))
+    ## the per-state jump list of a pruned first order, built without a fingerprint
+    .txt <- sub("rx__sensEvFp__~[0-9]+;?", "", rxNorm(.build(.warf, .warfE, TRUE)))
     expect_error(rxode2(.txt), NA)
     expect_error(rxode2(paste0(.txt, "\nf(depot) <- exp(eta.cl)")), .msg)
     expect_error(rxode2(paste0(.txt, "\nalag(center) <- 0.5")), .msg)
