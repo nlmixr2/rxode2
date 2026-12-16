@@ -1687,6 +1687,9 @@
 - The lag sensitivity column of a lagged steady-state bolus whose `f()` reads `t`
   no longer adds `f()`'s time slope for the steady-state cycles, which read `f()`
   at the dose record's time; it was 1-7% off at any lag (#2358).
+- The forward lag sensitivity after a classic steady-state bolus record (EVID `110`/`120`) that a modeled
+  `alag()` moves now follows the steady state when the right-hand side reads `t` or a time-varying covariate;
+  it was off after the record (#2461).
 - Forward sensitivities of a steady-state infusion with a duration from the data
   (`dur < ii` or `dur > ii`) now keep the columns of the parameters in the dosed
   compartment's `f()` when `f()` is 0: the forcing is carried as
