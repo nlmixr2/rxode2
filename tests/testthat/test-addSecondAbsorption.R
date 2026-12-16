@@ -224,6 +224,19 @@ rxTest({
     expect_false("lktrB" %in% res2$iniDf$name)
   })
 
+  test_that("addZeroOrderAbs refuses to remove a depot that feeds a second path (#2374)", {
+    for (.type in c("first", "zero")) {
+      for (.delay in c("none", "transit")) {
+        expect_error(
+          res0 |>
+            addSecondAbsorption(type = .type, delay = .delay, n = 2, tk0 = "tk02") |>
+            addZeroOrderAbs(),
+          regexp = "before addSecondAbsorption"
+        )
+      }
+    }
+  })
+
   test_that("addSecondAbsorption guards", {
     expect_error(
       res0 |> addSecondAbsorption() |> addSecondAbsorption(),

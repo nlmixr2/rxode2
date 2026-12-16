@@ -1203,6 +1203,13 @@
   that made `$omega` fail; the covariances with the rest are dropped with a
   message.
 
+### Model piping
+
+- `addZeroOrderAbs()` on a model whose `depot` feeds a second absorption path
+  (`addSecondAbsorption()`) stops with a message naming the order to pipe them
+  in, instead of leaving a split directive on a removed `depot` that failed as
+  a model syntax error (#2374).
+
 ### Delay differential equations
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so

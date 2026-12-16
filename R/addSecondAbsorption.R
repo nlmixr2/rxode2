@@ -122,19 +122,7 @@ addSecondAbsorption <- function(
   }
   # a split directive means a second path is already present even when
   # it addresses differently-named compartments
-  .hasSplit <- any(vapply(
-    .ui$lstExpr,
-    function(l) {
-      .d <- deparse1(l)
-      grepl("splitInfusionBolus(", .d, fixed = TRUE) ||
-        grepl("splitBolusInfusion(", .d, fixed = TRUE) ||
-        grepl("splitBolus(", .d, fixed = TRUE) ||
-        grepl("splitInfusion(", .d, fixed = TRUE)
-    },
-    logical(1),
-    USE.NAMES = FALSE
-  ))
-  if (.hasSplit) {
+  if (!is.null(.absorptionSplitLine(.ui))) {
     stop("a second absorption path is already present (model has a split directive)", call. = FALSE)
   }
   .path <- .secondAbsorptionPath(.ui, type, delay, n, central, depot, depot2, ka2, tk0, transitType)
@@ -170,6 +158,18 @@ addSecondAbsorption <- function(
     .tmp$post
   )
   rxUiCompress(.ui)
+}
+
+# the model's split directive call (splitBolus(), splitInfusion(),
+# splitInfusionBolus() or splitBolusInfusion()), or NULL without one
+.absorptionSplitLine <- function(ui) {
+  .split <- c("splitInfusionBolus", "splitBolusInfusion", "splitBolus", "splitInfusion")
+  for (.l in ui$lstExpr) {
+    if (is.call(.l) && is.name(.l[[1L]]) && as.character(.l[[1L]]) %in% .split) {
+      return(.l)
+    }
+  }
+  NULL
 }
 
 .secondAbsorptionCheckZero <- function(ui, type, delay, zoFirst, central, transitType = "ode") {
