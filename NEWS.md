@@ -1408,6 +1408,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, ...) read an infusion's
+  `dR/dtheta` and `dF/dtheta` with the record and dose history its start was
+  read with.  A modeled `rate()`, `dur()` or `f()` reading `dosenum()` (or
+  another dose-history function), or a covariate that changes at a record tied
+  with the dose, gave a wrong gradient with `rateAtDoseTime = TRUE` /
+  `durAtDoseTime = TRUE` (#2502).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
