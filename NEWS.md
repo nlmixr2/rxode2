@@ -570,7 +570,11 @@
   `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
   compartments included); they used to point at a peripheral or at a compartment
   past the last state, so `est = "saem"` stopped with "'dvid'->'cmt' or 'cmt' on
-  observation record or on a undefined compartment".
+  observation record or on a undefined compartment".  An observation on an ODE
+  state that `dvid()` lists (an endpoint such as `R ~ add()`), in data that were
+  translated before, now stays on that state in a model with `linCmt()`; the
+  second translation read its compartment number in `linCmt()` order and moved it
+  to the depot.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
