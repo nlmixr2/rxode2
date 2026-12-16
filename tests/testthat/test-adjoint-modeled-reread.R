@@ -5,7 +5,7 @@ rxTest({
   # a dur()/rate() that can change instead of returning the gradient of another
   # model
   .b <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\n"
-  .p <- c(ka = 1.2, cl = 3.5, v = 25, D1 = 1.5, D2 = 2.5, R1 = 60, b = 0.2, fd = 0.8)
+  .p <- c(ka = 1.2, cl = 3.5, v = 25, D1 = 1.5, D2 = 2.5, R1 = 60, b = 0.2, fd = 0.8, lg = 0.3)
   .evDur <- et(et(amt = 100, cmt = "depot", rate = -2), c(1, 2.2, 5, 7))
   .evRate <- et(et(amt = 100, cmt = "depot", rate = -1), c(1, 2.2, 5, 7))
 
@@ -70,6 +70,23 @@ rxTest({
       et(time = 1, amt = 50, cmt = "depot", rate = -2) |>
       et(c(0.5, 1.5, 2, 4.5, 7))
     .expectRich(.mt, c("ka", "D1", "b"), .ev2, "dop853s")
+  })
+
+  test_that("a re-read that keeps the value but not its derivative is differentiated", {
+    skip_on_cran()
+    .ev <- et(et(amt = 100, cmt = "depot", rate = -2), c(0.5, 1, 1.5, 2, 5, 7))
+    # b = 0.2: the duration is D1 at every record, its b derivative is not 0 after the dose
+    .expectRich(paste0(.b, "dur(depot)=(D1-0.1)*exp(-(b-0.2)*t)"), c("ka", "D1", "b"), .ev)
+    # D2 = 2.5: the duration read later equals the dose's but moves with D2
+    .expectRich(paste0(.b, "dur(depot)=D1*(newind <= 1) + (D1 + D2 - 2.5)*(newind > 1)"), c("ka", "D1", "D2"), .evDur)
+    .ev <- et(et(amt = 100, cmt = "depot", rate = -1), c(0.5, 1, 1.5, 2, 5, 7))
+    .expectRich(paste0(.b, "rate(depot)=R1*exp(-(b-0.2)*t)"), c("ka", "R1", "b"), .ev)
+    # a lagged window is not differentiated through its re-reads: refused, as the derivative read there differs
+    .ml <- paste0(.b, "alag(depot)=lg\ndur(depot)=(D1-0.1)*exp(-(b-0.2)*t)")
+    expect_error(suppressWarnings(.adj(.ml, c("ka", "b", "lg"), .evDur, "dop853s")))
+    # a parameter-only one reads the same derivative and still solves
+    .ml <- paste0(.b, "alag(depot)=lg\ndur(depot)=D1")
+    expect_error(.adj(.ml, c("ka", "D1", "lg"), .evDur, "dop853s"), NA)
   })
 
   test_that("the rk4s-family adjoint differentiates a re-read modeled rate()", {
