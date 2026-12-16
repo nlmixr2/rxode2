@@ -2835,6 +2835,9 @@ rxSolve <- function(
     .rxSeedRestore <- .rxSeedSuspend()
     on.exit(.rxSeedRestore(), add = TRUE)
   }
+  # the C silent flag follows this call's message suppression, not the
+  # state an earlier rxode2() inside suppressMessages() left behind
+  rxSuppressMsg()
   UseMethod("rxSolve")
 }
 
