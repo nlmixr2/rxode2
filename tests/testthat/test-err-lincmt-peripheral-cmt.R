@@ -35,6 +35,19 @@ test_that("endpoint compartments follow every linCmt() compartment, peripherals 
   # R, depot, central, [peripheral1], then the endpoints
   expect_equal(.f(FALSE) |> rxode2::rxode2() |> (\(u) u$predDf$cmt)(), c(4L, 5L))
   expect_equal(.f(TRUE) |> rxode2::rxode2() |> (\(u) u$predDf$cmt)(), c(5L, 6L))
+  # a pure linCmt() model has no ODE states and keeps its numbering
+  .p <- function() {
+    ini({
+      tcl <- 1; tv <- 3; tq <- 0.5; tvp <- 3; tka <- 0
+      add.sd <- 0.1
+    })
+    model({
+      cl <- exp(tcl); v <- exp(tv); q <- exp(tq); vp <- exp(tvp); ka <- exp(tka)
+      cp <- linCmt()
+      cp ~ add(add.sd)
+    })
+  }
+  expect_equal(.p |> rxode2::rxode2() |> (\(u) u$predDf$cmt)(), 3L)
 })
 
 test_that("translated data with an observation on an ODE state that a linCmt() model lists in dvid()", {
