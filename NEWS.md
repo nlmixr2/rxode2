@@ -1560,6 +1560,11 @@
 
 ### Solving
 
+- On Windows, an OpenMP worker that exited (a solve asking for fewer threads
+  than the one before it, as the threaded adjoint solves do) could crash R in
+  the destructor of a thread-local buffer, because MinGW frees thread-local
+  storage before running those destructors.  Such buffers now live on the heap
+  there and are freed through a pthread key (#2483).
 - The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
   to an implicit method), `ros54p` and the GPU solver no longer count the carry
   states of `linCmt()` sensitivities as ODE states (#1858).
