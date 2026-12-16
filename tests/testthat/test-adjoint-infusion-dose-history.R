@@ -3,8 +3,8 @@ rxTest({
 
   # The rk4s-family adjoints read an infusion's dR/dtheta and dF/dtheta blocks
   # with the record and dose history its start was read with (#2502): a
-  # modeled rate()/dur()/f() reading dosenum() or a covariate that changes at a
-  # record tied with the dose.
+  # modeled rate()/dur()/f() reading dosenum() (also at steady state) or a
+  # covariate that changes at a record tied with the dose.
   .base <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s")
   .tt <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40)
@@ -28,6 +28,26 @@ rxTest({
       txt = paste0(.base, "\nf(depot) <- fd*(1 + 0.2*dosenum())"),
       p = c(ka = 1.2, k = 0.2, fd = 0.7),
       ev = .twoDoses(20)
+    ),
+    rateFDosenum = list(
+      txt = paste0(.base, "\nrate(depot) <- r\nf(depot) <- fd*(1 + 0.2*dosenum())"),
+      p = c(ka = 1.2, k = 0.2, r = 20, fd = 0.7),
+      ev = .twoDoses(-1)
+    ),
+    durFDosenum = list(
+      txt = paste0(.base, "\ndur(depot) <- 50/r\nf(depot) <- fd*(1 + 0.2*dosenum())"),
+      p = c(ka = 1.2, k = 0.2, r = 20, fd = 0.7),
+      ev = .twoDoses(-2)
+    ),
+    ssFixedRateFDosenum = list(
+      txt = paste0(.base, "\nf(depot) <- fd*(1 + 0.2*dosenum())"),
+      p = c(ka = 1.2, k = 0.2, fd = 0.7),
+      ev = et(amt = 100, cmt = "depot", rate = 20, ii = 12, ss = 1, time = 1) |> et(.tt)
+    ),
+    ssRateDosenum = list(
+      txt = paste0(.base, "\nrate(depot) <- r*(1 + 0.2*dosenum())"),
+      p = c(ka = 1.2, k = 0.2, r = 20),
+      ev = et(amt = 100, cmt = "depot", rate = -1, ii = 12, ss = 1, time = 1) |> et(.tt)
     ),
     covTied = list(
       txt = paste0(.base, "\ndur(depot) <- 50/(r*x)"),

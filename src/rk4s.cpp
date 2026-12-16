@@ -10571,6 +10571,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // R = F*amt/dur and the moving-boundary tau2 = tau1 + F*amt/rate, so
               // durMult/offFac must use F*amt to stay consistent with the captured
               // R_eff (else F != 1 mis-scales the dR/dp forcing + off transversality).
+              // amt/durMult are read again after handleEvid1, with the dose counted.
               double _amtRaw = getDose(ind, ind->ix[i]);
               double _amt = getAmt(ind, ind->id, _cmtD, _amtRaw, xout, yp);
               rk4s_infus _f; _f.onStep = rec.nStep(); _f.offStep = (size_t)-1;
@@ -10761,6 +10762,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // into the same cmt already contributes to InfusionRate
         infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
         rk4sInfusSnap(infusRec.back(), rec, ind, nRec, op->neq + op->extraCmt);
+        {   // F*amt as the forward's rate()/dur() read used it: with the dose counted in the dose history
+          rk4s_infus &_w = infusRec.back();
+          int _idx0 = ind->idx; ind->idx = _w.idx;
+          _w.amt = getAmt(ind, ind->id, _w.cmt, _w.amtRaw, _w.tOn, yp);
+          if (_w.isDur) _w.durMult = _w.amt;
+          ind->idx = _idx0;
+        }
         // a start the steady-state solve ignored (the other members of a grouped ss regimen) changes no rate here: its stop record holds it
         if (infusRec.back().R == 0.0 && _infusOnRaw >= 0 && _infusOnRaw + 1 < ind->n_all_times_orig && !infusRec.back().win)
           infusRec.back().R = -getDose(ind, _infusOnRaw + 1);
