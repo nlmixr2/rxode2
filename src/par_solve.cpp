@@ -6363,11 +6363,16 @@ static inline bool esSSLagTNeeded(esSSLagT &s, double *ytr) {
       if (_rxCovSlope(s.xout, (unsigned int)s.id, rx, s.ind->idx, c) != 0.0) return true;
     }
   }
-  std::vector<double> f0, f1;
+  // (also a third time, for a right-hand side periodic in ii)
+  std::vector<double> f0, f1, f2;
   rxMemAssign(fixed, f0, s.ns, 0.0);
   rxMemAssign(fixed, f1, s.ns, 0.0);
-  if (!esSSLagTRhs(s, s.xout, ytr, f0.data()) || !esSSLagTRhs(s, s.xout + s.ii, ytr, f1.data())) return false;
-  return f0 != f1;
+  rxMemAssign(fixed, f2, s.ns, 0.0);
+  if (!esSSLagTRhs(s, s.xout, ytr, f0.data()) || !esSSLagTRhs(s, s.xout + s.ii, ytr, f1.data()) ||
+      !esSSLagTRhs(s, s.xout + 0.3819660113 * s.ii, ytr, f2.data())) {
+    return false;
+  }
+  return f0 != f1 || f0 != f2;
 }
 
 // max |a_k - b_k| / (1 + |b_k|) over the physical states
@@ -6451,7 +6456,8 @@ static inline void esSSLagTFix(esSSLagT &s, bool ok0, double *yp) {
   rx_solving_options_ind *ind = s.ind;
   int ns = _rxEsNState, np = _rxEsNParam, cmt = ind->cmt;
   s.ns = ns;
-  if (!ok0 || !_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
+  // (a delay() model's cycles would record history)
+  if (!ok0 || ind->delaySS || !_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
     return;
   }
   std::vector<double> dLag;
