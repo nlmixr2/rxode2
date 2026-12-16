@@ -345,28 +345,60 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
-# models, mtime() and time switches `t >= g` (their parameter acts only through
-# the runtime switch jump) and modeled alag/F/rate/dur (dose jumps, fixed sens
-# layout).
+# models, time switches `t >= g` (their parameter acts only through the runtime
+# switch jump) and an mtime() whose value was not loaded.  A modeled
+# alag/F/rate/dur or mtime() is allowed: see .rxSensEventParams().
 .rxSensCanPrune <- function(model, state) {
-  if (
-    length(model$..delayedStates) > 0L ||
-      length(model$..mtimeOrd) > 0L ||
-      length(model$..mtimeVars) > 0L ||
-      length(model$..tswOrd) > 0L ||
-      length(model$..eventVars) > 0L
-  ) {
-    return(FALSE)
+  !(length(model$..delayedStates) > 0L ||
+    length(setdiff(model$..mtimeVars, model$..mtimeOrd)) > 0L ||
+    length(model$..tswOrd) > 0L)
+}
+
+# The modeled alag/F/rate/dur (..eventVars, also those of linCmt()) and mtime()
+# expressions of a symengine model.
+.rxSensEventExprs <- function(model, state) {
+  .nm <- unique(c(
+    model$..eventVars,
+    paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_"),
+    paste0("rx__mtimeRhs_", model$..mtimeOrd, "__")
+  ))
+  .ex <- lapply(.nm, get0, envir = model, inherits = FALSE)
+  .ex[!vapply(.ex, is.null, logical(1))]
+}
+
+# The parameters of `vars` that move one of the event expressions `ex` (all of
+# them when one reads a state), so that a dose or switch can make their
+# sensitivities jump.
+.rxSensEventParams <- function(ex, state, vars) {
+  .fs <- unique(unlist(lapply(ex, .rxEventSensFreeSyms)))
+  if (any(.rxSEres(state) %in% .fs)) {
+    return(vars)
   }
-  .dose <- paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_")
-  !any(vapply(.dose, exists, logical(1), envir = model, inherits = FALSE))
+  vars[.rxSEres(vars) %in% .fs]
+}
+
+# Second-order rows an event can make nonzero: S^{pq} of every state for p or q
+# in `ev` (.rxSensEventParams()); grid order is q-outer, p, then state.
+.rxSensEventSeed2 <- function(grd, state, vars, vars2, ev) {
+  .nm <- paste0(
+    "rx__sens_",
+    rep(state, times = length(vars) * length(vars2)),
+    "_BY_",
+    rep(rep(vars, each = length(state)), times = length(vars2)),
+    "_BY_",
+    rep(vars2, each = length(state) * length(vars)),
+    "__"
+  )
+  .ev <- rep(rep(vars %in% ev, each = length(state)), times = length(vars2)) |
+    rep(vars2 %in% ev, each = length(state) * length(vars))
+  grd$ddS2 %in% .nm[.ev]
 }
 
 # Structurally zero rows of a sensitivity grid: zero IC, no term left once this
 # order's sens symbols are 0, and depending only on zero rows (fixed point).
 # Binds each zero state and its d/dt symbol to 0 in model, substitutes them in
 # the kept RHS, records them in model$..sensZero and returns their names.
-.rxSensPrune <- function(model, grd, s0se) {
+.rxSensPrune <- function(model, grd, s0se, seed = FALSE) {
   .n <- grd$ddS2
   .s0 <- symengine::S("0")
   .rhs <- lapply(grd$ddtS, get, envir = model, inherits = FALSE)
@@ -377,8 +409,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     e
   }
-  .nz <- !is.na(s0se) |
-    vapply(seq_along(.rhs), function(i) paste(.sub(.rhs[[i]], .dep[[i]])) != "0", logical(1))
+  .nz <- seed | !is.na(s0se) | vapply(seq_along(.rhs), function(i) paste(.sub(.rhs[[i]], .dep[[i]])) != "0", logical(1))
   repeat {
     .new <- !.nz & vapply(.dep, function(d) any(.nz[match(d, .n)]), logical(1))
     if (!any(.new)) {
@@ -401,12 +432,29 @@ rxExpandGrid <- function(x, y, type = 0L) {
 
 # Prune the structurally zero rows of a sensitivity grid when `prune` is TRUE
 # (see .rxSensPrune()); returns the grid, rhs and initial conditions to keep.
-.rxSensDrop <- function(model, grd, se, s0se, prune) {
+# With a modeled alag/F/rate/dur or mtime() only the second order is pruned
+# (the first order stays dense for the event jumps), keeping every row an event
+# can make nonzero and at least one row per second parameter (the jump code
+# reads the calcSens2 order off the kept states).
+.rxSensDrop <- function(model, grd, se, s0se, prune, vars, vars2, vars3) {
   .zero <- character(0)
   ## the grid symbols were just rebound, so none of them is zero yet
   assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
-  if (isTRUE(prune) && .rxSensCanPrune(model, rxStateOde(model))) {
-    .zero <- .rxSensPrune(model, grd, s0se)
+  .state <- rxStateOde(model)
+  if (isTRUE(prune) && .rxSensCanPrune(model, .state)) {
+    .seed <- FALSE
+    .ex <- .rxSensEventExprs(model, .state)
+    if (length(.ex) > 0L || length(model$..eventVars) > 0L) {
+      if (is.null(vars2) || !is.null(vars3)) {
+        return(list(grd = grd, se = se, s0se = s0se, zero = .zero))
+      }
+      .ev <- .rxSensEventParams(.ex, .state, unique(c(vars, vars2)))
+      .seed <- .rxSensEventSeed2(grd, .state, vars, vars2, .ev)
+    }
+    .zero <- .rxSensPrune(model, grd, s0se, .seed)
+    if (length(.zero) > 0L && !isFALSE(.seed)) {
+      .zero <- .rxSensKeepEachQ(model, grd, .zero, vars2)
+    }
     if (length(.zero) > 0L) {
       .k <- !(grd$ddS2 %in% .zero)
       se <- vapply(grd$ddtS[.k], function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
@@ -415,6 +463,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
   }
   list(grd = grd, se = se, s0se = s0se, zero = .zero)
+}
+
+# Keep the first row of a second parameter whose rows were all pruned (it is
+# zero; its symbols stay bound to 0); returns the zero names left.
+.rxSensKeepEachQ <- function(model, grd, zero, vars2) {
+  .q <- sub("^.*_BY_(.*)__$", "\\1", grd$ddS2)
+  for (.v in vars2) {
+    .w <- which(.q == .v)
+    if (length(.w) > 0L && all(grd$ddS2[.w] %in% zero)) {
+      zero <- setdiff(zero, grd$ddS2[.w[1L]])
+      assign("..sensZero", setdiff(model$..sensZero, grd$ddS2[.w[1L]]), envir = model)
+    }
+  }
+  zero
 }
 
 # tlast()/tfirst() calls (tad() and tafd() load as t - tlast() and t -
@@ -572,7 +634,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   their symbols are bound to 0 in `model` and their names are added to
 #'   `model$..sensZero` (also the `"sensZero"` attribute of the result).
 #'   Default `getOption("rxode2.sensPrune", FALSE)`.  Skipped for delay models
-#'   and models with mtime() or modeled alag/F/rate/dur.
+#'   and time switches; with mtime() or modeled alag/F/rate/dur only the second
+#'   order is pruned, keeping every row an event moves.
 #' @return Sensitivity
 #' @author Matthew L. Fidler
 #' @export
@@ -659,7 +722,16 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
     }
-    .dr <- .rxSensDrop(model, .grd, .se, .s0se, prune)
+    .dr <- .rxSensDrop(
+      model,
+      .grd,
+      .se,
+      .s0se,
+      prune,
+      vars,
+      if (missing(vars2)) NULL else vars2,
+      if (missing(vars3)) NULL else vars3
+    )
     .grd <- .dr$grd
     .se <- .dr$se
     .s0se <- .dr$s0se

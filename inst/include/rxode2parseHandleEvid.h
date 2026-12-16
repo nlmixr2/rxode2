@@ -1514,15 +1514,19 @@ static inline double *_esRm2Init(_esRm2 *s, double *buf, int ns, int np, int np2
 // symmetric grid (_rxEsSym kept pairs per state) addresses the layout .rxSens
 // built through _rxEsSymTab[p * np2 + q] (the kept pair's ordinal, -1 for a
 // dropped pair): the mirror pair holds the same increment, so callers skip it.
+// A pruned second-order block (_rxEsI2) maps (pair, state) to its compartment,
+// -1 for a pruned state, which is zero and stays zero (callers skip it too).
 static inline int _esIdx2(int ns, int np, int np2, int p, int q, int k) {
   if (_rxEsSym > 0) {
     int o = _rxEsSymTab[p * np2 + q];
-    return o < 0 ? -1 : ns * (1 + np) + ns * o + k;
+    if (o < 0) return -1;
+    return _rxEsI2 != NULL ? _rxEsI2[o * ns + k] : ns * (1 + np) + ns * o + k;
   }
   return _rxEsUseCalcJac ? ns * (1 + np) + k + ns * (p * np2 + q) : ns * (1 + np) + k + ns * (p + q * np);
 }
 // Compartments needed through the second-order block.
 static inline int _esNeed2(int ns, int np, int np2) {
+  if (_rxEsSym > 0 && _rxEsI2 != NULL) return _rxEsI2Need;
   return ns * (1 + np) + ns * (_rxEsSym > 0 ? _rxEsSym : np * np2);
 }
 // yp[second-order slot] += v (a dropped mirror swallows it).
@@ -2479,8 +2483,8 @@ static inline void _esWin2Second(int kind, int stop, double a, double af, double
   }
 }
 
-// -(g+_k - g-_k)*tq for every state k, added at base
-static inline void _esWin2Leibniz(double *yp, int base, int ns, int p, int cmt,
+// -(g+_k - g-_k)*tq for every state k, added to S^{pq}_k
+static inline void _esWin2Leibniz(double *yp, int np, int np2, int q, int ns, int p, int cmt,
                                   double tq, double drp, const double *jac,
                                   const double *post, const double *pre) {
   if (tq == 0.0) return;
@@ -2494,7 +2498,7 @@ static inline void _esWin2Leibniz(double *yp, int base, int ns, int p, int cmt,
     } else {
       gd = post[ns + p * ns + k] - pre[ns + p * ns + k];
     }
-    yp[base + k] += -gd * tq;
+    _esAdd2(yp, ns, np, np2, p, q, k, -gd * tq);
   }
 }
 
@@ -2588,11 +2592,12 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
       _esWin2Second(kind, stop, a, af, Q, Fpq[i2], Lpq[i2], Qpq[i2],
                     Fp[cmt * np + p], Fp[cmt * np + qp], Qp[cmt * np + p],
                     Qp[cmt * np + qp], &tpq, &rpq);
-      int base = _esIdx2(ns, np, np2, p, q, 0);
-      if (base < 0) continue;
-      _esWin2Leibniz(yp, base, ns, p, cmt, tau[qp], dr[p], jac, post, pre);
-      yp[base + cmt] += -(dr[qp] * tau[p] + sgn * R * tpq);
-      InfusionRate[base + cmt] += sgn * rpq;
+      // a dropped pair or pruned state (-1) is skipped
+      _esWin2Leibniz(yp, np, np2, q, ns, p, cmt, tau[qp], dr[p], jac, post, pre);
+      int c2 = _esIdx2(ns, np, np2, p, q, cmt);
+      if (c2 < 0) continue;
+      yp[c2] += -(dr[qp] * tau[p] + sgn * R * tpq);
+      InfusionRate[c2] += sgn * rpq;
     }
   }
   free(buf);
@@ -3118,7 +3123,15 @@ static inline int handle_evid(int evid, int neq,
       // removes
       if (_esOn() && cmt < _rxEsNState &&
           _esDense(neq)) {
-        for (int _k = cmt + _rxEsNState; _k < op->neq; _k += _rxEsNState) {
+        // a pruned second-order block (_rxEsI2) is not strided: its own map
+        int _lim = (_rxEsI2 != NULL) ? _rxEsNState * (1 + _rxEsNParam) : op->neq;
+        for (int _k = cmt + _rxEsNState; _k < _lim; _k += _rxEsNState) {
+          yp[_k] = op->inits[_k];
+          InfusionRate[_k] = 0;
+        }
+        for (int _o = 0; _rxEsI2 != NULL && _o < _rxEsSym; _o++) {
+          int _k = _rxEsI2[_o * _rxEsNState + cmt];
+          if (_k < 0 || _k >= op->neq) continue;
           yp[_k] = op->inits[_k];
           InfusionRate[_k] = 0;
         }
