@@ -7198,6 +7198,112 @@ static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *o
   *rxSsRestarted() = giveFirst && !ss3 && op->ssReset && !doSS2;
 }
 
+// The same for an infusion steady state (dur < ii) whose start its lag delays: the record's state is the cycle's at
+// clock c = ii - lag, and the in-cycle lag rows sit at the starts and the stops (#2461)
+struct esSSLagInf {
+  esSSLagT s;
+  int bi, ei, infB, infE;
+  double dur, offAt;  // the stop on the cycle clock, and after the record (the full duration)
+  ssInfDurRunning *running;  // a duration longer than ii: the infusions running at once (or NULL)
+};
+
+// The start (on) or the stop of the cycle into y, kicked by e times its lag row
+static inline void esSSLagInfEv(esSSLagInf &q, bool on, double *y, double e) {
+  esSSLagT &s = q.s;
+  rx_solving_options_ind *ind = s.ind;
+  double t = on ? s.xout : s.xout + q.offAt;
+  std::vector<double> fm, fp;
+  rxMemAssign(fixed, fm, s.ns, 0.0);
+  rxMemAssign(fixed, fp, s.ns, 0.0);
+  bool row = e != 0.0 && esSSLagTRhs(s, t, y, fm.data());
+  ind->idx = on ? q.bi : q.ei;
+  ind->ixds = on ? q.infB : q.infE;
+  if (on && q.running != NULL) q.running->startPre(s.InfusionRate);
+  handle_evid(getEvid(ind, ind->idose[ind->ixds]), s.neq[0], s.BadDose, s.InfusionRate, s.dose, y, t, s.neq[1], ind);
+  if (q.running != NULL) {
+    if (on) q.running->startPost(s.InfusionRate);
+    else q.running->stopPost(s.InfusionRate);
+  }
+  ssInfCompApply(on, s.neq, s.BadDose, s.InfusionRate, s.dose, y, t, ind);
+  if (row && esSSLagTRhs(s, t, y, fp.data())) {
+    for (int k = 0; k < s.ns; ++k) y[k] += e * (fm[k] - fp[k]);
+  }
+}
+
+// Solve y over the cycle clock a..b
+static inline void esSSLagInfSolve(esSSLagInf &q, double *y, double a, double b) {
+  esSSLagT &s = q.s;
+  *s.istate = 1;
+  s.ind->ssTime = s.xout;
+  solveSSCycle(s.neq, s.BadDose, s.InfusionRate, s.dose, y, b, a, s.id, s.i, s.nx, s.istate, s.op, s.ind, s.u_inis,
+               s.ctx);
+}
+
+// From the trough y through the cycle to clock c
+static inline void esSSLagInfTo(esSSLagInf &q, double *y, double e, double c) {
+  esSSLagInfEv(q, true, y, e);
+  esSSLagInfSolve(q, y, 0.0, c < q.dur ? c : q.dur);
+  if (c > q.dur) {
+    esSSLagInfEv(q, false, y, e);
+    esSSLagInfSolve(q, y, q.dur, c);
+  }
+}
+
+// X(c) when every lag row is kicked by e, from the converged trough y0
+static inline void esSSLagInfAt(esSSLagInf &q, double e, const std::vector<double> &y0, double c,
+                                std::vector<double> &y) {
+  esSSLagT &s = q.s;
+  std::vector<double> prev;
+  double last = R_PosInf;
+  rxMemAssign(fixed, y, y0.begin(), y0.end());
+  for (int n = 0; n < s.op->maxSS; ++n) {
+    rxMemAssign(fixed, prev, y.begin(), y.begin() + s.ns);
+    esSSLagInfTo(q, y.data(), e, s.ii);
+    double d = esSSLagTDiff(y.data(), prev.data(), s.ns);
+    if (d < 1e-14 || (n > 4 && d >= last)) break;
+    last = d;
+  }
+  esSSLagInfTo(q, y.data(), e, c);
+}
+
+// P(c) (ns) from the converged trough ytr, and dlag; false when the lag column needs nothing
+static inline bool esSSLagInfP(esSSLagInf &q, double *ytr, double c, std::vector<double> &P,
+                               std::vector<double> &dLag) {
+  esSSLagT &s = q.s;
+  rx_solving_options_ind *ind = s.ind;
+  if (!esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
+  int ns = s.ns, neq0 = s.neq[0], idx = ind->idx, ixds = ind->ixds;
+  double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0), ssTime = ind->ssTime;
+  std::vector<double> y0, yP, yM, ir, run;
+  rxMemAssign(fixed, ir, s.InfusionRate, s.InfusionRate + neq0);
+  if (q.running != NULL) run = q.running->rates;
+  rxMemAssign(fixed, y0, ytr, ytr + neq0);
+  esSSLagInfAt(q, e, y0, c, yP);
+  std::copy(ir.begin(), ir.end(), s.InfusionRate);
+  if (q.running != NULL) q.running->rates = run;
+  esSSLagInfAt(q, -e, y0, c, yM);
+  std::copy(ir.begin(), ir.end(), s.InfusionRate);
+  if (q.running != NULL) q.running->rates = run;
+  ind->idx = idx;
+  ind->ixds = ixds;
+  ind->ssTime = ssTime;
+  *s.istate = 1;
+  rxMemAssign(fixed, P, ns, 0.0);
+  for (int k = 0; k < ns; ++k) P[k] = (yP[k] - yM[k]) / (2.0 * e);
+  return true;
+}
+
+// After the advance to clock c (yp, the rates as there): yp += dlag * (-f(X(c), c) - P(c))
+static inline void esSSLagInfAdd(esSSLagInf &q, double c, const std::vector<double> &P,
+                                 const std::vector<double> &dLag, double *yp) {
+  esSSLagT &s = q.s;
+  std::vector<double> C;
+  rxMemAssign(fixed, C, s.ns, 0.0);
+  if (!esSSLagTRhs(s, c, yp, C.data())) return;
+  for (int k = 0; k < s.ns; ++k) C[k] = -C[k] - P[k];
+  esSSLagTAdd(s, dLag, C.data(), yp);
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
