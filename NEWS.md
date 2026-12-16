@@ -1408,9 +1408,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
-- The `cvodesadj` adjoint now reads an infusion window's `dR/dtheta` and
+- The `cvodesadj` and `liblsodaadj` adjoints now read an infusion window's `dR/dtheta` and
   `dF/dtheta` at its dose, where the forward solve reads `rate()`, `dur()` and
-  `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
+  `f()`, instead of at the backward time or step; a modeled `rate()`/`dur()` or `f()`
   that depends on time, `newind` or a time-varying covariate
   (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
