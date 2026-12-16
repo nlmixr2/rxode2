@@ -6873,7 +6873,7 @@ extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
       rx->op->nlhs <= 0) return 0;
   int n = rx->nsub * rx->nsim;
   if (n <= 0) return 0;
-  _rxLhsStore.resize((size_t)n);
+  rxMemResize(lhsStore, _rxLhsStore, (size_t)n);
   for (int k = 0; k < n; ++k) {
     _rxLhsStore[k].n = -1;
     _rxLhsStore[k].gen = 0;
@@ -6883,6 +6883,9 @@ extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
   _rxLhsStoreRx = rx;
   return _rxLhsStoreNlhs;
 }
+
+// The row width while the store is on, 0 when off (its memory estimate)
+extern "C" int rxLhsStoreNlhs(void) { return _rxLhsStoreFn == NULL ? 0 : _rxLhsStoreNlhs; }
 
 // The stored rows of subject solveid (row j at j*nlhs), or NULL unless the
 // last par_solve() or ind_solve() of it stored all its records
@@ -6922,7 +6925,7 @@ static inline void rxLhsStoreRow(rx_solving_options_ind *ind, int solveid, int i
   size_t need = (size_t)(i + 1) * w;
   if (s.v.size() < need) {
     size_t want = (size_t)ind->n_all_times * w;
-    s.v.resize(want > need ? want : need);
+    rxMemResize(lhsStore, s.v, want > need ? want : need);
   }
   std::copy(ind->lhs, ind->lhs + w, s.v.begin() + (size_t)i * w);
   if (i == s.n) s.n++;
