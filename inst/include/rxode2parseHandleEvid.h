@@ -3132,7 +3132,7 @@ static inline int handle_evid(int evid, int neq,
         }
         for (int _o = 0; _rxEsI2 != NULL && _rxEsI2Ns == _rxEsNState && _o < _rxEsSym; _o++) {
           int _k = _rxEsI2[_o * _rxEsNState + cmt];
-          if (_k < 0 || _k >= op->neq) continue;
+          if (_k < 0 || _k >= ((neq < op->neq) ? neq : op->neq)) continue;
           yp[_k] = op->inits[_k];
           InfusionRate[_k] = 0;
         }

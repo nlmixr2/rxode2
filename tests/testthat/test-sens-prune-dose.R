@@ -179,7 +179,21 @@ rxTest({
     .rxSens(.s, c("b", "a"), prune = TRUE)
     .rxSens(.s, c("b", "a"), "a", prune = TRUE)
     expect_true(.s$..sens2Pruned)
-    expect_error(.rxSens(.s, c("b", "a"), "a", "a", prune = TRUE), "second order unpruned")
+    expect_error(.rxSens(.s, c("b", "a"), "a", "a", prune = FALSE), "second order unpruned")
+    ## a dense rebuild of the second order clears it
+    .rxSens(.s, c("b", "a"), "a", prune = FALSE)
+    expect_false(.s$..sens2Pruned)
+    expect_error(.rxSens(.s, c("b", "a"), "a", "a", prune = TRUE), NA)
+  })
+
+  test_that("a second-order grid of one zero row keeps it", {
+    skip_if_not_installed("symengine")
+    .m <- "f(x) <- exp(a)\n d/dt(x) <- b"
+    .pr <- withr::with_options(
+      list(rxode2.sensPrune = TRUE),
+      rxode2(.m, calcSens = "b", calcSens2 = "b")
+    )
+    expect_true("rx__sens_x_BY_b_BY_b__" %in% rxModelVars(.pr)$state)
   })
 
   test_that("a state-dependent dose parameter keeps the whole second order", {

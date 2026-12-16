@@ -458,60 +458,86 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # one row per second parameter (the jump code reads the calcSens2 order off the
 # kept states).
 .rxSensDrop <- function(model, grd, se, s0se, prune, vars, vars2, vars3) {
-  .zero <- character(0)
   ## the grid symbols were just rebound, so none of them is zero yet
   assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
-  if (is.null(vars2)) {
-    assign("..sensZero1", NULL, envir = model)
+  .order <- if (is.null(vars2)) {
+    1L
+  } else if (is.null(vars3)) {
+    2L
+  } else {
+    3L
+  }
+  if (.order == 3L && isTRUE(model$..sens2Pruned)) {
+    stop(
+      "third-order sensitivities of a model with a modeled alag/F/rate/dur or mtime() ",
+      "need its second order unpruned (build it with prune = FALSE)",
+      call. = FALSE
+    )
+  }
+  if (.order < 3L) {
     assign("..sens2Pruned", FALSE, envir = model)
   }
-  .state <- rxStateOde(model)
-  if (isTRUE(prune) && .rxSensCanPrune(model, .state)) {
-    .seed <- FALSE
-    .force <- FALSE
-    .ex <- .rxSensEventExprs(model, .state)
-    if (length(.ex) > 0L || length(model$..eventVars) > 0L) {
-      .ev <- .rxSensEventParams(.ex, .state, unique(c(vars, vars2)))
-      if (is.null(vars2)) {
-        .seed <- grd$ddS2 %in%
-          paste0("rx__sens_", rep(.state, length(.ev)), "_BY_", rep(.ev, each = length(.state)), "__")
-        .nz <- .rxSensNonZero(model, grd, s0se, .seed)$nz
-        assign("..sensZero1", grd$ddS2[!.nz], envir = model)
-      }
-      if (!is.null(vars3) && isTRUE(model$..sens2Pruned)) {
-        stop(
-          "third-order sensitivities of a model with a modeled alag/F/rate/dur or mtime() ",
-          "need its second order unpruned (build it with prune = FALSE)",
-          call. = FALSE
-        )
-      }
-      if (is.null(vars2) || !is.null(vars3) || isTRUE(model$..sens3Next)) {
-        return(list(grd = grd, se = se, s0se = s0se, zero = .zero))
-      }
-      .z1 <- model$..sensZero1
-      if (length(.z1) > 0L) {
-        for (.v in grd$ddtS) {
-          assign(.v, .rxSensSubZero(get(.v, envir = model), .z1), envir = model)
-        }
-        se <- vapply(grd$ddtS, function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
-      }
-      .r2 <- .rxSensEventRows2(grd, .state, vars, vars2, .ev, .z1)
-      .seed <- .r2$seed
-      .force <- .r2$force
-    }
-    .zero <- .rxSensPrune(model, grd, s0se, .seed, .force)
-    if (length(.zero) > 0L && !isFALSE(.seed)) {
-      .zero <- .rxSensKeepEachPair(model, grd, .zero)
-      assign("..sens2Pruned", length(.zero) > 0L, envir = model)
-    }
-    if (length(.zero) > 0L) {
-      .k <- !(grd$ddS2 %in% .zero)
-      se <- vapply(grd$ddtS[.k], function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
-      grd <- grd[.k, , drop = FALSE]
-      s0se <- s0se[.k]
-    }
+  if (.order == 1L) {
+    assign("..sensZero1", NULL, envir = model)
   }
-  list(grd = grd, se = se, s0se = s0se, zero = .zero)
+  .ret <- list(grd = grd, se = se, s0se = s0se, zero = character(0))
+  .state <- rxStateOde(model)
+  if (!isTRUE(prune) || !.rxSensCanPrune(model, .state)) {
+    return(.ret)
+  }
+  .ex <- .rxSensEventExprs(model, .state)
+  .event <- length(.ex) > 0L || length(model$..eventVars) > 0L
+  if (!.event) {
+    .ret$zero <- .rxSensPrune(model, grd, s0se)
+  } else {
+    .r <- .rxSensEventPrune(model, grd, s0se, .ex, .state, vars, vars2, .order)
+    if (is.null(.r)) {
+      return(.ret)
+    }
+    .ret$zero <- .r
+  }
+  ## an event model's second order also read the first-order zeros as 0
+  if (length(.ret$zero) > 0L || .event) {
+    .k <- !(grd$ddS2 %in% .ret$zero)
+    .ret$se <- vapply(grd$ddtS[.k], function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
+    .ret$grd <- grd[.k, , drop = FALSE]
+    .ret$s0se <- s0se[.k]
+  }
+  .ret
+}
+
+# Pruning of a model with modeled alag/F/rate/dur or mtime() (see .rxSensDrop()):
+# the first order records its structural zeros (..sensZero1) and is kept; the
+# second order reads them as 0 and is pruned; a third order is not.  Returns the
+# pruned names, NULL when nothing is pruned.  The third-order event jumps
+# evaluate the second-order equations with nonzero first-order states, so a
+# second order changed here is flagged (..sens2Pruned) for the third order to
+# refuse.
+.rxSensEventPrune <- function(model, grd, s0se, ex, state, vars, vars2, order) {
+  .ev <- .rxSensEventParams(ex, state, unique(c(vars, vars2)))
+  if (order == 1L) {
+    .seed <- grd$ddS2 %in%
+      paste0("rx__sens_", rep(state, length(.ev)), "_BY_", rep(.ev, each = length(state)), "__")
+    .nz <- .rxSensNonZero(model, grd, s0se, .seed)$nz
+    assign("..sensZero1", grd$ddS2[!.nz], envir = model)
+    return(NULL)
+  }
+  if (order == 3L || isTRUE(model$..sens3Next)) {
+    return(NULL)
+  }
+  .z1 <- model$..sensZero1
+  for (.v in grd$ddtS) {
+    assign(.v, .rxSensSubZero(get(.v, envir = model), .z1), envir = model)
+  }
+  .r2 <- .rxSensEventRows2(grd, state, vars, vars2, .ev, .z1)
+  .zero <- .rxSensKeepEachPair(model, grd, .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force))
+  assign("..sens2Pruned", TRUE, envir = model)
+  .zero
+}
+
+# A (possibly missing) argument passed on, NULL when missing.
+.rxSensArgOrNull <- function(x) {
+  if (missing(x)) NULL else x
 }
 
 # Keep the first row of every pair whose rows were all pruned (it is zero; its
@@ -778,8 +804,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .s0se,
       prune,
       vars,
-      if (missing(vars2)) NULL else vars2,
-      if (missing(vars3)) NULL else vars3
+      .rxSensArgOrNull(vars2),
+      .rxSensArgOrNull(vars3)
     )
     .grd <- .dr$grd
     .se <- .dr$se
