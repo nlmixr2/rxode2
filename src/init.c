@@ -1709,7 +1709,9 @@ void gFree(void);
 void rxFreeLast(void);
 void rxode2AdjTlsFreeAll(void);
 void rxGpuSolveFreeAll(void);
+void rxTlsUnloadC(void);
 void R_unload_rxode2(DllInfo *info){
+  rxTlsUnloadC();
   rxode2AdjTlsFreeAll();
   gFree();
   rxGpuSolveFreeAll();

@@ -2,6 +2,7 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cstring>
+#include "../inst/include/rxTls.h"
 #include <string>
 #include <vector>
 #include "../inst/include/rxode2.h"
@@ -101,7 +102,7 @@ int rxCrossBind(DL_FUNC f, int neq) {
   // thread binds its own copy
   if (f == NULL || (f != (DL_FUNC)dydt && f != (DL_FUNC)dydt_liblsoda) ||
       neq != _rxCrossSetup.nState || calc_lhs_global == NULL) return 0;
-  static thread_local rxCrossModel local;
+  RX_TLS_OBJ(static, rxCrossModel, local);
   local = _rxCrossSetup;
   local.lhs = calc_lhs_global;
   local.dydt = (DL_FUNC)dydt;
