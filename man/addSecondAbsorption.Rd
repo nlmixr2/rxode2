@@ -27,10 +27,9 @@ object)}
 
 \item{type}{second-path input type: \code{"zero"} for a zero-order
 input (Monolix's \code{Tk02}: a modeled duration \code{dur(central)} on the
-central compartment) or \code{"first"} for a first-order (\code{ka2})
-input.  A zero-order second path is only available when the first
-path is first-order (two modeled durations cannot share the
-central compartment).}
+central compartment, or \code{dur(depot2)} on an input port of the
+central compartment when the first path is zero-order too) or
+\code{"first"} for a first-order (\code{ka2}) input.}
 
 \item{delay}{second-path delay: \code{"none"}, \code{"lag"} (an \code{alag} on the
 second path), or \code{"transit"} (a transit delay before the second
@@ -48,7 +47,9 @@ path).}
 
 \item{ka2}{name of the second first-order absorption rate}
 
-\item{tk0}{name of the zero-order duration on the second path}
+\item{tk0}{name of the zero-order duration on the second path; when
+the first path is zero-order and \code{tk0} is not given, \code{"tk02"} is
+used}
 
 \item{mtt2}{mean transit time variable of the analytic second-path
 transit delay}
@@ -83,8 +84,10 @@ analytic \code{transit()} input (\code{transitType = "analytic"}, first-order
 second path only).  A zero-order second path with a transit delay
 infuses over \code{tk0} into \code{depot2}, which empties through the
 \code{transitB1..n} chain into \code{central} at the rate \code{ktrB}.  When the
-first path is zero-order (\code{addZeroOrderAbs()}), only a first-order
-second path is available.
+first path is zero-order (\code{addZeroOrderAbs()}), a zero-order second
+path (without a transit delay) gets its own input port \code{depot2} with
+\code{dur(depot2)} (Monolix's \code{Tk02}), delivered into the central
+compartment through \link[=infusionInto-directive]{infusionInto()}.
 }
 \details{
 Only one second absorption path is supported per model; applying
@@ -123,6 +126,12 @@ pk1cmtDes |>
 # zero-order second path behind a transit delay
 pk1cmtDes |>
   addSecondAbsorption(type = "zero", delay = "transit", n = 3)
+
+# simultaneous zero-order + zero-order (Monolix oral0_oral0: Tk02 as
+# dur(depot2), an input port of central)
+pk1cmtDes |>
+  addZeroOrderAbs() |>
+  addSecondAbsorption(type = "zero", f1 = 0.5)
 
 }
 \seealso{
