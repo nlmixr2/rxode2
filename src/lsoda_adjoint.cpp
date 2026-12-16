@@ -136,7 +136,7 @@ struct lsAdjTlsT {
   // the state right before each record's events (kept when a lag time reads a direction: lagPair)
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
 };
-static thread_local lsAdjTlsT lsAdjTls;
+RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 // (retired: the two-pass form with known costate rows is gone; the call is kept for the pointer table and does nothing)
 extern "C" void rxode2AdjKnownRows(int, int, int, const int *, const int *, const double *, int) {}
 
