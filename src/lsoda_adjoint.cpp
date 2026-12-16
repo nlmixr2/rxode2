@@ -570,7 +570,8 @@ struct lsAdjPr {
   // the table of the equation entries by cell (u, r): the cell and the companion slot of each entry, the next row's
   // first entry; setW's (W slot, y index) pairs and the gather of W into WT; the terms of PT's rows (by cell) and the
   // variables the cells touch, with each direction's list of them
-  std::vector<int> eCell, eH, eNx, sDst, sSrc, gDst, gSrc, tRow, tOff, tC, tS, vLU, vOU;
+  std::vector<int> eCell, eH, eNx, sDst, sSrc, gDst, gSrc, tRow, tOff, tC, tS, vLU, vOU, rOff, rEnd;
+  std::vector<char> spS, rSp;   // sources with few directions (terms add per direction); the runs of a row's terms
   int nC = 0, ndp = 0;
   void (lsAdjPr::*fRows)() = NULL;   // rowsP and pairs for the width ndp
   void (lsAdjPr::*fPairs)(double *, double) = NULL;
@@ -673,6 +674,22 @@ struct lsAdjPr {
       tC.insert(tC.end(), tm[v].begin(), tm[v].end()); tS.insert(tS.end(), ts[v].begin(), ts[v].end());
       tOff.push_back((int)tC.size());
     }
+    termRuns();
+  }
+  // a source with a tangent in at most a quarter of the directions (the parameter variables: one) adds m WT[s][d] for
+  // those only; the terms of a row in order, in runs of the same kind (the dense runs keep PT's row in registers)
+  void termRuns() {
+    rxMemAssign(adjointSweep, spS, (size_t)nVar, 0);
+    for (int v = 0; v < nVar; ++v) spS[v] = 4 * (dOff[v + 1] - dOff[v]) <= ndp;
+    rOff.assign(1, 0); rEnd.clear(); rSp.clear();
+    for (size_t i = 0; i < tRow.size(); ++i) {
+      for (int q = tOff[i]; q < tOff[i + 1]; ++q) {
+        if (q > tOff[i] && spS[tS[q]] == spS[tS[q - 1]]) continue;
+        if (q > tOff[i]) rEnd.push_back(q);
+        rSp.push_back(spS[tS[q]]);
+      }
+      rEnd.push_back(tOff[i + 1]); rOff.push_back((int)rEnd.size());
+    }
   }
   // setW's and the gather's index pairs; the directions' tangent variables that a cell touches
   void dirTables() {
@@ -699,15 +716,32 @@ struct lsAdjPr {
   static void st2(double *p, V2 v) { memcpy(p, &v, sizeof(V2)); }
   template <int N> void rowsPN() {
     for (size_t x = 0; x < gDst.size(); ++x) WT[gDst[x]] = W[gSrc[x]];
+    double buf[N];
     for (size_t i = 0; i < tRow.size(); ++i) {
       V2 a[N / 2];
       for (int j = 0; j < N / 2; ++j) a[j] = V2{0.0, 0.0};
-      for (int q = tOff[i]; q < tOff[i + 1]; ++q) {
-        const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * N];
-        for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
+      int q = tOff[i];
+      for (int ru = rOff[i]; ru < rOff[i + 1]; ++ru) {
+        const int qe = rEnd[ru];
+        if (!rSp[ru]) {
+          for (; q < qe; ++q) {
+            const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * N];
+            if (m == 0.0) continue;
+            for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
+          }
+          continue;
+        }
+        for (int j = 0; j < N / 2; ++j) st2(buf + 2 * j, a[j]);
+        for (; q < qe; ++q) if (M[tC[q]] != 0.0) addSparse(buf, M[tC[q]], tS[q], N);
+        for (int j = 0; j < N / 2; ++j) a[j] = ld2(buf + 2 * j);
       }
       for (int j = 0; j < N / 2; ++j) st2(&PT[(size_t)tRow[i] * N + 2 * j], a[j]);
     }
+  }
+  // buf[d] += m WT[s][d] over the directions with a tangent in s
+  void addSparse(double *buf, double m, int s, int nd) {
+    const double *w1 = &WT[(size_t)s * nd];
+    for (int x = dOff[s]; x < dOff[s + 1]; ++x) buf[dList[x]] += m * w1[dList[x]];
   }
   template <int N> void pairsN(double *row, double sc) {
     double ac[N];
@@ -729,8 +763,11 @@ struct lsAdjPr {
     for (size_t i = 0; i < tRow.size(); ++i) {
       for (int d = 0; d < nd; ++d) a[d] = 0.0;
       for (int q = tOff[i]; q < tOff[i + 1]; ++q) {
-        const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * nd];
-        for (int d = 0; d < nd; ++d) a[d] += m * w1[d];
+        const double m = M[tC[q]];
+        if (m == 0.0) continue;
+        if (spS[tS[q]]) { addSparse(a, m, tS[q], nd); continue; }
+        const double *w1 = &WT[(size_t)tS[q] * nd];
+        for (int d = 0; d < nd; d += 2) st2(a + d, ld2(a + d) + m * ld2(w1 + d));
       }
       for (int d = 0; d < nd; ++d) PT[(size_t)tRow[i] * nd + d] = a[d];
     }
@@ -738,10 +775,11 @@ struct lsAdjPr {
   void pairsG(double *row, double sc) {
     const int nd = ndp; double *ac = acc.data();
     for (int a = 0, k = 0; a < nDir; ++a) {
-      for (int b2 = 0; b2 < nd; ++b2) ac[b2] = 0.0;
+      const int b0 = a & ~1;
+      for (int b2 = b0; b2 < nd; ++b2) ac[b2] = 0.0;
       for (int x = vOU[a]; x < vOU[a + 1]; ++x) {
         const double wa = WT[(size_t)vLU[x] * nd + a]; const double *pv = &PT[(size_t)vLU[x] * nd];
-        for (int b2 = 0; b2 < nd; ++b2) ac[b2] += wa * pv[b2];
+        for (int b2 = b0; b2 < nd; b2 += 2) st2(ac + b2, ld2(ac + b2) + wa * ld2(pv + b2));
       }
       for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * ac[b2];
     }
@@ -788,11 +826,11 @@ struct lsAdjPr {
   // M[cell] = sum over the entries [ea, eb) of w(row) * H(entry)
   template <class Wf> void cells(Wf &&w, int ea, int eb, int row0, const double *H) {
     std::fill(M.begin(), M.end(), 0.0);
-    int at = -1; double wi = 0.0;
-    for (int e = ea; e < eb; ++e) {
-      if (h2[4 * e] != at) { at = h2[4 * e]; wi = w(at - row0); }
-      if (wi == 0.0) { e = std::min(eNx[e], eb) - 1; continue; }
-      M[eCell[e]] += wi * H[eH[e]];
+    for (int e = ea, en; e < eb; e = en) {
+      en = std::min(eNx[e], eb);
+      const double wi = w(h2[4 * e] - row0);
+      if (wi == 0.0) continue;
+      for (; e < en; ++e) M[eCell[e]] += wi * H[eH[e]];
     }
   }
   // row[pair (a, b)] += sc * W_a' M W_b, M = sum_i w(i - row0) D2(row i) over the entries [ea, eb) (H: the companion's
