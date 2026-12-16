@@ -10,6 +10,11 @@
   with `ind_solve_peer()` now uses its own state layout; with `lsodaSensBlock = TRUE` a peer of the same
   width as the pool model used to be solved with the pool model's blocks and did not converge.
 - Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
+- `addSecondAbsorption(type = "zero", delay = "transit", n = )` builds a
+  zero-order second absorption path behind a transit delay: the second path's
+  share of the dose infuses over `tk0` into `depot2`, which empties through the
+  `transitB1..n` chain into `central` at the rate `ktrB`.  This combination
+  used to be refused (#2374).
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
