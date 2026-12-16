@@ -1574,6 +1574,14 @@
 
 ### Solving
 
+- A subject whose observations all fell close together right after a late or
+  steady-state dose (for example a lagged `ss = 1` dose with no record after
+  the lagged dose time) failed with `could not solve the system`: the default
+  `hmax`, taken from the observation spacing, was too small to cover the
+  earlier gap or the steady-state interval within `maxsteps`.  A computed
+  `hmax` is now never so small that the longest gap or dosing interval takes
+  more than half of `maxsteps` (#2494).
+
 - On Windows, an OpenMP worker that exited (a solve asking for fewer threads
   than the one before it, as the threaded adjoint solves do) could crash R in
   the destructor of a thread-local buffer, because MinGW frees thread-local
