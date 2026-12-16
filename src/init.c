@@ -433,6 +433,7 @@ double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn);
    is resolved via R_GetCCallable; rxRegisterDydtForce / rxRemoveDydtForce are
    exported to plugins via the function-pointer table (like the par loaders). */
 void rxCallDydtForce(int *neq, double t, double *y, double *dydt);
+const int *rxDydtForceNPtr(void);
 
 int par_progress(int c, int n, int d, int cores, clock_t t0, int stop);
 void ind_solve(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
@@ -1570,6 +1571,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "_rxDoseTime", (DL_FUNC) &_rxDoseTime);
   R_RegisterCCallable("rxode2", "_rxLagTime", (DL_FUNC) &_rxLagTime);
   R_RegisterCCallable("rxode2", "rxCallDydtForce", (DL_FUNC) &rxCallDydtForce);
+  R_RegisterCCallable("rxode2", "rxDydtForceNPtr", (DL_FUNC) &rxDydtForceNPtr);
   R_RegisterCCallable("rxode2", "_getParCov", (DL_FUNC) &_getParCov);
   R_RegisterCCallable("rxode2", "_rxCovSlopeP", (DL_FUNC) &_rxCovSlopeP);
   R_RegisterCCallable("rxode2", "_rxUpdateAtLag", (DL_FUNC) &_rxUpdateAtLag);

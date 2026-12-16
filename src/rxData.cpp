@@ -5909,7 +5909,8 @@ extern "C" SEXP _rxode2_rxClearActiveParLoader(void) {
 typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 #define RX_MAX_DYDT_FORCE 32
 static t_rxDydtForce _rxDydtForce[RX_MAX_DYDT_FORCE] = {NULL};
-static int _rxNDydtForce = 0;
+extern "C" int rxNDydtForceG = 0; // read directly by approx.cpp; generated models read it through rxDydtForceNPtr()
+#define _rxNDydtForce rxNDydtForceG
 
 extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
   if (cb == NULL) return;
@@ -5921,6 +5922,10 @@ extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
 // methods' device code does not call them)
 extern "C" int rxDydtForceN(void) {
   return _rxNDydtForce;
+}
+
+extern "C" const int *rxDydtForceNPtr(void) {
+  return &_rxNDydtForce;
 }
 
 extern "C" SEXP _rxode2_rxDydtForceN(void) {
