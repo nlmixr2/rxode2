@@ -671,6 +671,37 @@ IntegerVector toCmt(RObject inCmt, CharacterVector& state,
   return IntegerVector::create(0);
 }
 
+// True when `cmt` (or its negative) is a compartment that dvid() lists; a negative dvid()
+// entry counts from the last compartment
+static inline bool etTransDvidHas(const IntegerVector &curDvid, int cmt, int nState) {
+  for (int j = curDvid.size(); j--;) {
+    int cmpCmt = curDvid[j] > 0 ? curDvid[j] : nState + curDvid[j] + 1;
+    if (cmpCmt == cmt || cmpCmt == -cmt) return true;
+  }
+  return false;
+}
+
+// The numeric 'cmt' as given, kept only for a model with linCmt(): there
+// getCmtNum() renumbers the ODE states (NONMEM order: depot, central, ODEs,
+// peripherals) while dvid() lists the endpoint compartments in model order
+static inline IntegerVector etTransRawCmt(RObject inCmt, int numLin) {
+  if (numLin <= 0 || !rxIsNumIntLgl(inCmt) || rxIsFactor(inCmt)) {
+    return IntegerVector(0);
+  }
+  return asIv(inCmt, "inCmt");
+}
+
+// True when the as-given 'cmt' of row i is a state that dvid() lists as an endpoint
+static inline bool etTransRawEndpoint(const IntegerVector &raw, int i, const IntegerVector &curDvid, int baseSize) {
+  if (raw.size() == 0 || IntegerVector::is_na(raw[i])) return false;
+  int r = raw[i];
+  if (r < 1 || r > baseSize) return false;
+  for (int j = curDvid.size(); j--;) {
+    if (curDvid[j] == r) return true;
+  }
+  return false;
+}
+
 bool _ini0=true;
 //' Set Initial conditions to time zero instead of the first observed/dosed time
 //'
@@ -2457,6 +2488,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
   }
   IntegerVector inCmt;
+  IntegerVector inCmtRaw;
   RObject cmtInfo = R_NilValue;
   if (cmtCol != -1) {
     inCmt = as<IntegerVector>(toCmt(inData[cmtCol], state, false,
@@ -2466,6 +2498,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                                     numSens, cmt1));//as<IntegerVector>();
     cmtInfo = inCmt.attr("cmtNames");
     inCmt.attr("cmtNames") = R_NilValue;
+    inCmtRaw = etTransRawCmt(inData[cmtCol], numLin);
   }
   IntegerVector inDvid;
   if (dvidCol != -1) {
@@ -3132,22 +3165,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
       {
         bool goodCmt = false;
-        int cmpCmt;
         if ((curDvid.size()) > 1) {
-          for (j=curDvid.size();j--;) {
-            if (curDvid[j] > 0) {
-              if (curDvid[j] == cmt || curDvid[j] == -cmt) {
-                goodCmt=true;
-                break;
-              }
-            } else {
-              cmpCmt = state.size()+curDvid[j]+1;
-              if (cmpCmt == cmt || cmpCmt == -cmt){
-                goodCmt=true;
-                break;
-              }
-            }
-          }
+          goodCmt = etTransDvidHas(curDvid, cmt, state.size());
           if (combineDvidB && dvidCol != -1 &&
               !IntegerVector::is_na(inDvid[i]) &&
               inDvid[i]>0){
@@ -3163,6 +3182,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
               inDvid[i]>0){
             cmt = inDvid[i];
           }
+        }
+        if (!goodCmt && etTransRawEndpoint(inCmtRaw, i, curDvid, baseSize)) {
+          // translated data number an observation on an ODE state of a linCmt()
+          // model like the all-ODE model, which dvid() does as well
+          cmt = inCmtRaw[i];
+          goodCmt = true;
         }
         if (!goodCmt) {
           IntegerVector dvidDF(curDvid.size());
