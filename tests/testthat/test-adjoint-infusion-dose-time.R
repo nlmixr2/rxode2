@@ -4,7 +4,7 @@ rxTest({
   # An infusion window's dR/dtheta and dF/dtheta are read at its dose, where the
   # forward solve reads rate()/dur()/f() (durAtDoseTime/rateAtDoseTime = TRUE), not
   # at the integrator step or backward time (#2475).
-  .adjDoseTimeMethods <- "cvodesadj"
+  .adjDoseTimeMethods <- c("cvodesadj", "liblsodaadj")
 
   test_that("a time-dependent modeled rate()/dur() or f() at an infusion matches Richardson differences", {
     skip_on_cran()
