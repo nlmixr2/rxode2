@@ -6992,9 +6992,10 @@ static inline void esSSLagAdvAt(esSSLagT &s, double e, const std::vector<double>
 
 // From the converged trough ytr, before the record's own dose: C = -f(X(c), c) - P(c) (ns) and dlag; false when the
 // lag column needs nothing (#2461)
-static inline bool esSSLagAdvC(esSSLagT &s, double *ytr, double c, std::vector<double> &C, std::vector<double> &dLag) {
+static inline bool esSSLagAdvC(esSSLagT &s, bool ok, double *ytr, double c, std::vector<double> &C,
+                               std::vector<double> &dLag) {
   rx_solving_options_ind *ind = s.ind;
-  if (!esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
+  if (!ok || !esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
   int ns = s.ns, idx = ind->idx, ixds = ind->ixds;
   double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0);
   std::vector<double> y0, j, yP, yM;
@@ -7291,6 +7292,13 @@ static inline bool esSSLagInfP(esSSLagInf &q, double *ytr, double c, std::vector
   rxMemAssign(fixed, P, ns, 0.0);
   for (int k = 0; k < ns; ++k) P[k] = (yP[k] - yM[k]) / (2.0 * e);
   return true;
+}
+
+// P(c) when the record (converged, ok) is delayed into the cycle away from the phase switch at clock kink
+static inline bool esSSLagInfBegin(esSSLagInf &q, bool ok, double lagExtra, double kink, double *ytr, double c,
+                                   std::vector<double> &P, std::vector<double> &dLag) {
+  rx_solving_options *op = q.s.op;  // isSameTimeOp() reads op
+  return ok && _esOn() && lagExtra > 0 && !isSameTimeOp(c, kink) && esSSLagInfP(q, ytr, c, P, dLag);
 }
 
 // After the advance to clock c (yp, the rates as there): yp += dlag * (-f(X(c), c) - P(c))
