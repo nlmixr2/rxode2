@@ -6513,9 +6513,10 @@ static inline void esSSLagAdvAt(esSSLagT &s, double e, const std::vector<double>
 
 // From the converged trough ytr, before the record's own dose: C = -f(X(c), c) - P(c) (ns) and dlag; false when the
 // lag column needs nothing (#2461)
-static inline bool esSSLagAdvC(esSSLagT &s, double *ytr, double c, std::vector<double> &C, std::vector<double> &dLag) {
+static inline bool esSSLagAdvC(esSSLagT &s, bool ok, double *ytr, double c, std::vector<double> &C,
+                               std::vector<double> &dLag) {
   rx_solving_options_ind *ind = s.ind;
-  if (!esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
+  if (!ok || !esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
   int ns = s.ns, idx = ind->idx, ixds = ind->ixds;
   double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0);
   std::vector<double> y0, j, yP, yM;
@@ -6618,6 +6619,13 @@ static inline bool esSSLagInfP(esSSLagInf &q, double *ytr, double c, std::vector
   rxMemAssign(fixed, P, ns, 0.0);
   for (int k = 0; k < ns; ++k) P[k] = (yP[k] - yM[k]) / (2.0 * e);
   return true;
+}
+
+// P(c) when the record (converged, ok) is delayed into the cycle away from the phase switch at clock kink
+static inline bool esSSLagInfBegin(esSSLagInf &q, bool ok, double lagExtra, double kink, double *ytr, double c,
+                                   std::vector<double> &P, std::vector<double> &dLag) {
+  rx_solving_options *op = q.s.op;  // isSameTimeOp() reads op
+  return ok && _esOn() && lagExtra > 0 && !isSameTimeOp(c, kink) && esSSLagInfP(q, ytr, c, P, dLag);
 }
 
 // After the advance to clock c (yp, the rates as there): yp += dlag * (-f(X(c), c) - P(c))
@@ -7248,7 +7256,7 @@ void handleSS(int *neq,
         esSSLagT esT = {neq, BadDose, i, istate, nx, id, getEvid(ind, ind->ix[bi]) - adjustEvidBolusLag,
                         adjustEvidBolusLag, 0, InfusionRate, dose, xout, curIi, op, ind, u_inis, ctx};
         std::vector<double> esC, esDLag;
-        bool esAdv = _esOn() && canBreak && esSSLagAdvC(esT, yp, xout2, esC, esDLag);
+        bool esAdv = esSSLagAdvC(esT, canBreak, yp, xout2, esC, esDLag);
         handle_evid(getEvid(ind, ind->ix[bi])-adjustEvidBolusLag, neq[0],
                     BadDose, InfusionRate, dose, yp,
                     xout, neq[1], ind);
@@ -7367,8 +7375,7 @@ void handleSS(int *neq,
         esSSLagInf esInf = {{neq, BadDose, i, istate, nx, id, 0, 0, 0, InfusionRate, dose, startTimeD, curIi, op, ind,
                              u_inis, ctx}, bi, ei, infBixds, infEixds, offTime, dur};
         std::vector<double> esP, esDLag;
-        bool esAdv = canBreak && _esOn() && curLagExtra > 0 && !isSameTimeOp(curIi - curLagExtra, offTime) &&
-          esSSLagInfP(esInf, yp, curIi - curLagExtra, esP, esDLag);
+        bool esAdv = esSSLagInfBegin(esInf, canBreak, curLagExtra, offTime, yp, curIi - curLagExtra, esP, esDLag);
         // the segments placing the lag after steady state use the ss dose record's covariates
         ind->ssTime = xp;
         if (curLagExtra > 0) {
@@ -7548,9 +7555,8 @@ void handleSS(int *neq,
         esSSLagInf esInf = {{neq, BadDose, i, istate, nx, id, 0, 0, 0, InfusionRate, dose, startTimeD, curIi, op, ind,
                              u_inis, ctx}, bi, ei, infBixds, infEixds, dur, dur};
         std::vector<double> esP, esDLag;
-        bool esAdv = isSsLag && canBreak && _esOn() && curLagExtra > 0 &&
-          !isSameTimeOp(curLagExtra + dur, curIi) &&
-          esSSLagInfP(esInf, yp, dur + dur2 - curLagExtra, esP, esDLag);
+        bool esAdv = esSSLagInfBegin(esInf, isSsLag && canBreak, curLagExtra, dur, yp, dur + dur2 - curLagExtra, esP,
+                                     esDLag);
         if (isSsLag) {
           // the lag tail starts the next 0..ii cycle (#1585) with the
           // covariates at the dose time, as in the cycles
