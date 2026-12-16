@@ -416,12 +416,37 @@ rxSuppressMsg <- function() {
     if (!is.null(knitr::opts_knit$get("rmarkdown.pandoc.to"))) {
       return(invisible(NULL))
     } else {
-      rxSetSilentErr(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
+      .rxSetSilent(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
     }
   } else {
-    rxSetSilentErr(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
+    .rxSetSilent(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
   }
   invisible(NULL)
+}
+
+# 1L when a suppressMessages() is active in the calling frames. Unlike the
+# probe message of rxSuppressMsg() this signals nothing, so an enclosing
+# capture.output(type = "message"), expect_silent() or expect_message() is
+# not disturbed by a solve.
+.rxMsgSilent <- function() {
+  for (.i in seq_len(sys.nframe())) {
+    if (identical(sys.function(.i), suppressMessages)) {
+      return(1L)
+    }
+  }
+  0L
+}
+
+# set the C silent flag and remember it, so that a caller can put the
+# previous value back when it is done (the flag is a global in C)
+.rxSetSilent <- function(silent) {
+  .rxState$silentErr <- silent
+  rxSetSilentErr(silent)
+}
+
+# value to put back with .rxSetSilent() (C has no getter)
+.rxGetSilent <- function() {
+  if (is.null(.rxState$silentErr)) 0L else .rxState$silentErr
 }
 
 #' Sync options with rxode2 variables

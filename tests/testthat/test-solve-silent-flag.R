@@ -22,4 +22,22 @@ rxTest({
     )
     expect_true(any(grepl("warning", .out)))
   })
+
+  test_that("a solve restores the silent flag and signals no message", {
+    rxSetSilentErr(0L)
+    .mod <- rxode2({
+      d/dt(a) <- -ka * a
+      ka <- 5
+    })
+    .ev <- et(amt = 100, time = 0) |> et(seq(0.5, 10, by = 0.5))
+    suppressMessages(rxSolve(.mod, .ev))
+    expect_identical(rxode2:::.rxGetSilent(), 0L)
+    suppressMessages(rxode2({
+      d/dt(b) <- -kb * b
+      kb <- 2
+    }))
+    expect_identical(rxode2:::.rxGetSilent(), 0L)
+    # a solve signals no message of its own (expect_silent() sees none)
+    expect_silent(rxSolve(.mod, .ev))
+  })
 })
