@@ -3,8 +3,8 @@ rxTest({
 
   # The rk4s-family adjoints read an infusion's dR/dtheta and dF/dtheta blocks
   # with the record and dose history its start was read with (#2502): a
-  # modeled rate()/dur()/f() reading dosenum() (also at steady state) or a
-  # covariate that changes at a record tied with the dose.
+  # modeled rate()/dur()/f() reading dosenum() or tlast() (also at steady
+  # state) or a covariate that changes at a record tied with the dose.
   .base <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s")
   .tt <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40)
@@ -12,6 +12,18 @@ rxTest({
     et(amt = 100, cmt = "depot", time = 1, rate = rate) |>
       et(amt = 60, cmt = "depot", time = 12, rate = rate) |>
       et(.tt)
+  }
+  # a covariate x that changes at an observation tied with the dose at t = 6
+  .covTied <- function(rate) {
+    data.frame(
+      id = 1,
+      time = c(0, 6, 6, 9, 14, 20, 30),
+      amt = c(0, 100, 0, 0, 0, 0, 0),
+      evid = c(0, 1, 0, 0, 0, 0, 0),
+      rate = c(0, rate, 0, 0, 0, 0, 0),
+      cmt = c(2, 1, 2, 2, 2, 2, 2),
+      x = c(1, 1, 5, 5, 5, 5, 5)
+    )
   }
   .scen <- list(
     rateDosenum = list(
@@ -49,18 +61,33 @@ rxTest({
       p = c(ka = 1.2, k = 0.2, r = 20),
       ev = et(amt = 100, cmt = "depot", rate = -1, ii = 12, ss = 1, time = 1) |> et(.tt)
     ),
+    ssLongFixedRateFDosenum = list(
+      txt = paste0(.base, "\nf(depot) <- fd*(1 + 0.2*dosenum())"),
+      p = c(ka = 1.2, k = 0.2, fd = 0.7),
+      ev = et(amt = 300, cmt = "depot", rate = 20, ii = 12, ss = 1, time = 1) |> et(.tt)
+    ),
+    rateTlast = list(
+      txt = paste0(
+        .base,
+        "\ntl <- tlast()\nif (is.na(tl)) tl <- 0\nrate(depot) <- r*(1 + 0.02*tl)"
+      ),
+      p = c(ka = 1.2, k = 0.2, r = 20),
+      ev = .twoDoses(-1)
+    ),
     covTied = list(
       txt = paste0(.base, "\ndur(depot) <- 50/(r*x)"),
       p = c(ka = 1.2, k = 0.2, r = 20),
-      ev = data.frame(
-        id = 1,
-        time = c(0, 6, 6, 9, 14, 20, 30),
-        amt = c(0, 100, 0, 0, 0, 0, 0),
-        evid = c(0, 1, 0, 0, 0, 0, 0),
-        rate = c(0, -2, 0, 0, 0, 0, 0),
-        cmt = c(2, 1, 2, 2, 2, 2, 2),
-        x = c(1, 1, 5, 5, 5, 5, 5)
-      )
+      ev = .covTied(-2)
+    ),
+    covTiedRate = list(
+      txt = paste0(.base, "\nrate(depot) <- r*x"),
+      p = c(ka = 1.2, k = 0.2, r = 20),
+      ev = .covTied(-1)
+    ),
+    covTiedFixedRateF = list(
+      txt = paste0(.base, "\nf(depot) <- fd*x"),
+      p = c(ka = 1.2, k = 0.2, fd = 0.7),
+      ev = .covTied(20)
     )
   )
 
