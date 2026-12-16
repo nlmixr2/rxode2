@@ -82,6 +82,10 @@ rxTest({
       ## the jumps address the pruned block through its own map
       .i <- .pr$eventSensInfo
       expect_true(is.list(.rxEventSensSymLayout(.i$map, .i$map$states, .i$map$sensParams)), info = .c[[1]])
+      ## S^cl_depot is zero, so is S^{cl,dose eta}_depot; S^{ka,dose eta}_depot is not
+      .st <- rxModelVars(.pr)$state
+      expect_false(paste0("rx__sens_depot_BY_etaCl_BY_", .c[[2]], "__") %in% .st, info = .c[[1]])
+      expect_true(paste0("rx__sens_depot_BY_etaKa_BY_", .c[[2]], "__") %in% .st, info = .c[[1]])
     }
   })
 

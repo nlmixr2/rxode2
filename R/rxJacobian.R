@@ -377,54 +377,73 @@ rxExpandGrid <- function(x, y, type = 0L) {
   vars[.rxSEres(vars) %in% .fs]
 }
 
-# Second-order rows an event can make nonzero: S^{pq} of every state for p or q
-# in `ev` (.rxSensEventParams()); grid order is q-outer, p, then state.
-.rxSensEventSeed2 <- function(grd, state, vars, vars2, ev) {
-  .nm <- paste0(
-    "rx__sens_",
-    rep(state, times = length(vars) * length(vars2)),
-    "_BY_",
-    rep(rep(vars, each = length(state)), times = length(vars2)),
-    "_BY_",
-    rep(vars2, each = length(state) * length(vars)),
-    "__"
-  )
-  .ev <- rep(rep(vars %in% ev, each = length(state)), times = length(vars2)) |
-    rep(vars2 %in% ev, each = length(state) * length(vars))
-  grd$ddS2 %in% .nm[.ev]
+# Second-order rows for modeled-dose / mtime() models (grid order is q-outer, p,
+# then state): `force`, the rows identically zero because S^p_k or S^q_k is a
+# structural first-order zero `z1` (S^{pq}_k is their derivative), and `seed`,
+# the other rows with p or q in `ev` (.rxSensEventParams()), which a dose or
+# switch can make nonzero.
+.rxSensEventRows2 <- function(grd, state, vars, vars2, ev, z1) {
+  .ns <- length(state)
+  .k <- rep(state, times = length(vars) * length(vars2))
+  .p <- rep(rep(vars, each = .ns), times = length(vars2))
+  .q <- rep(vars2, each = .ns * length(vars))
+  .w <- match(grd$ddS2, paste0("rx__sens_", .k, "_BY_", .p, "_BY_", .q, "__"))
+  .k <- .k[.w]
+  .p <- .p[.w]
+  .q <- .q[.w]
+  .force <- paste0("rx__sens_", .k, "_BY_", .p, "__") %in%
+    z1 |
+    (.q %in% vars & paste0("rx__sens_", .k, "_BY_", .q, "__") %in% z1)
+  list(force = .force, seed = !.force & (.p %in% ev | .q %in% ev))
 }
 
-# Structurally zero rows of a sensitivity grid: zero IC, no term left once this
-# order's sens symbols are 0, and depending only on zero rows (fixed point).
-# Binds each zero state and its d/dt symbol to 0 in model, substitutes them in
-# the kept RHS, records them in model$..sensZero and returns their names.
-.rxSensPrune <- function(model, grd, s0se, seed = FALSE) {
-  .n <- grd$ddS2
+# Substitute 0 for the symbols `syms` in e.
+.rxSensSubZero <- function(e, syms) {
   .s0 <- symengine::S("0")
+  for (.d in syms) {
+    e <- symengine::subs(e, symengine::Symbol(.d), .s0)
+  }
+  e
+}
+
+# Structurally zero rows of a sensitivity grid: forced, or zero IC, not seeded,
+# no term left once this order's sens symbols are 0, and depending only on zero
+# rows (fixed point).  Returns list(nz, rhs, dep): the nonzero flags, each row's
+# right-hand side and the grid symbols it reads.
+.rxSensNonZero <- function(model, grd, s0se, seed = FALSE, force = FALSE) {
+  .n <- grd$ddS2
   .rhs <- lapply(grd$ddtS, get, envir = model, inherits = FALSE)
   .dep <- lapply(.rhs, function(e) intersect(.rxEventSensFreeSyms(e), .n))
-  .sub <- function(e, syms) {
-    for (.d in syms) {
-      e <- symengine::subs(e, symengine::Symbol(.d), .s0)
-    }
-    e
-  }
-  .nz <- seed | !is.na(s0se) | vapply(seq_along(.rhs), function(i) paste(.sub(.rhs[[i]], .dep[[i]])) != "0", logical(1))
+  .nz <- !force &
+    (seed |
+      !is.na(s0se) |
+      vapply(seq_along(.rhs), function(i) paste(.rxSensSubZero(.rhs[[i]], .dep[[i]])) != "0", logical(1)))
   repeat {
-    .new <- !.nz & vapply(.dep, function(d) any(.nz[match(d, .n)]), logical(1))
+    .new <- !.nz & !force & vapply(.dep, function(d) any(.nz[match(d, .n)]), logical(1))
     if (!any(.new)) {
       break
     }
     .nz <- .nz | .new
   }
+  list(nz = .nz, rhs = .rhs, dep = .dep)
+}
+
+# The structurally zero rows (.rxSensNonZero()): binds each zero state and its
+# d/dt symbol to 0 in model, substitutes them in the kept RHS, records them in
+# model$..sensZero and returns their names.
+.rxSensPrune <- function(model, grd, s0se, seed = FALSE, force = FALSE) {
+  .n <- grd$ddS2
+  .s0 <- symengine::S("0")
+  .r <- .rxSensNonZero(model, grd, s0se, seed, force)
+  .nz <- .r$nz
   .zero <- .n[!.nz]
   for (.i in which(!.nz)) {
     assign(.n[.i], .s0, envir = model)
     assign(grd$ddtS[.i], .s0, envir = model)
   }
   for (.i in which(.nz)) {
-    .z <- intersect(.dep[[.i]], .zero)
-    if (length(.z) > 0L) assign(grd$ddtS[.i], .sub(.rhs[[.i]], .z), envir = model)
+    .z <- intersect(.r$dep[[.i]], .zero)
+    if (length(.z) > 0L) assign(grd$ddtS[.i], .rxSensSubZero(.r$rhs[[.i]], .z), envir = model)
   }
   assign("..sensZero", unique(c(model$..sensZero, .zero)), envir = model)
   .zero
@@ -432,26 +451,47 @@ rxExpandGrid <- function(x, y, type = 0L) {
 
 # Prune the structurally zero rows of a sensitivity grid when `prune` is TRUE
 # (see .rxSensPrune()); returns the grid, rhs and initial conditions to keep.
-# With a modeled alag/F/rate/dur or mtime() only the second order is pruned
-# (the first order stays dense for the event jumps), keeping every row an event
-# can make nonzero and at least one row per second parameter (the jump code
-# reads the calcSens2 order off the kept states).
+# With a modeled alag/F/rate/dur or mtime() only the second order is pruned:
+# the first order stays as it is (the event jumps read its right-hand side as
+# J S + f_p), its structurally zero states (..sensZero1) only read as 0 in the
+# second order, and every row an event can make nonzero is kept, with at least
+# one row per second parameter (the jump code reads the calcSens2 order off the
+# kept states).
 .rxSensDrop <- function(model, grd, se, s0se, prune, vars, vars2, vars3) {
   .zero <- character(0)
   ## the grid symbols were just rebound, so none of them is zero yet
   assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
+  if (is.null(vars2)) {
+    assign("..sensZero1", NULL, envir = model)
+  }
   .state <- rxStateOde(model)
   if (isTRUE(prune) && .rxSensCanPrune(model, .state)) {
     .seed <- FALSE
+    .force <- FALSE
     .ex <- .rxSensEventExprs(model, .state)
     if (length(.ex) > 0L || length(model$..eventVars) > 0L) {
+      .ev <- .rxSensEventParams(.ex, .state, unique(c(vars, vars2)))
+      if (is.null(vars2)) {
+        .seed <- grd$ddS2 %in%
+          paste0("rx__sens_", rep(.state, length(.ev)), "_BY_", rep(.ev, each = length(.state)), "__")
+        .nz <- .rxSensNonZero(model, grd, s0se, .seed)$nz
+        assign("..sensZero1", grd$ddS2[!.nz], envir = model)
+      }
       if (is.null(vars2) || !is.null(vars3)) {
         return(list(grd = grd, se = se, s0se = s0se, zero = .zero))
       }
-      .ev <- .rxSensEventParams(.ex, .state, unique(c(vars, vars2)))
-      .seed <- .rxSensEventSeed2(grd, .state, vars, vars2, .ev)
+      .z1 <- model$..sensZero1
+      if (length(.z1) > 0L) {
+        for (.v in grd$ddtS) {
+          assign(.v, .rxSensSubZero(get(.v, envir = model), .z1), envir = model)
+        }
+        se <- vapply(grd$ddtS, function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
+      }
+      .r2 <- .rxSensEventRows2(grd, .state, vars, vars2, .ev, .z1)
+      .seed <- .r2$seed
+      .force <- .r2$force
     }
-    .zero <- .rxSensPrune(model, grd, s0se, .seed)
+    .zero <- .rxSensPrune(model, grd, s0se, .seed, .force)
     if (length(.zero) > 0L && !isFALSE(.seed)) {
       .zero <- .rxSensKeepEachQ(model, grd, .zero, vars2)
     }

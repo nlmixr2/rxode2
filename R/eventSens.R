@@ -536,18 +536,21 @@
     all(.tab[(.p - 1L) * .np2 + .q] == .o) &&
     !anyDuplicated(paste(.k, .o)) &&
     !anyNA(.mir)
-  if (.ok) {
-    for (.i in seq_len(.np)) {
-      for (.j in seq_len(.np2)) {
-        .mi <- .mir[.j]
-        .jj <- match(sensParams[.i], .qn)
-        if (.tab[(.i - 1L) * .np2 + .j] < 0L && (is.na(.jj) || .tab[(.mi - 1L) * .np2 + .jj] < 0L)) {
-          .ok <- FALSE
-        }
+  if (.ok && .rxEventSensMirrorsKept(.tab, sensParams, .qn, .mir)) c(as.integer(.n), .tab) else NULL
+}
+
+# Is every dropped pair's mirror kept in the symmetric-pair table `tab`?
+.rxEventSensMirrorsKept <- function(tab, sensParams, qn, mir) {
+  .np2 <- length(qn)
+  for (.i in seq_along(sensParams)) {
+    .jj <- match(sensParams[.i], qn)
+    for (.j in seq_len(.np2)) {
+      if (tab[(.i - 1L) * .np2 + .j] < 0L && (is.na(.jj) || tab[(mir[.j] - 1L) * .np2 + .jj] < 0L)) {
+        return(FALSE)
       }
     }
   }
-  if (.ok) c(as.integer(.n), .tab) else NULL
+  TRUE
 }
 
 #' Restrict jump sensitivities to ODE states for mixed ODE+linCmt models
