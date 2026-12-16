@@ -184,6 +184,13 @@ rxTest({
     .rxSens(.s, c("b", "a"), "a", prune = FALSE)
     expect_false(.s$..sens2Pruned)
     expect_error(.rxSens(.s, c("b", "a"), "a", "a", prune = TRUE), NA)
+    ## a second order pruning left unchanged allows a third order
+    .s <- .rxLoadPrune(rxModelVars(rxode2("f(x) <- exp(a)\n d/dt(x) <- -x")), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, "a")
+    .rxSens(.s, "a", prune = TRUE)
+    .rxSens(.s, "a", "a", prune = TRUE)
+    expect_false(.s$..sens2Pruned)
+    expect_error(.rxSens(.s, "a", "a", "a", prune = TRUE), NA)
   })
 
   test_that("a second-order grid of one zero row keeps it", {

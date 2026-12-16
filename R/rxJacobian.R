@@ -474,7 +474,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       call. = FALSE
     )
   }
-  if (.order < 3L) {
+  if (.order == 2L) {
     assign("..sens2Pruned", FALSE, envir = model)
   }
   if (.order == 1L) {
@@ -526,13 +526,17 @@ rxExpandGrid <- function(x, y, type = 0L) {
     return(NULL)
   }
   .z1 <- model$..sensZero1
+  .changed <- FALSE
   for (.v in grd$ddtS) {
-    assign(.v, .rxSensSubZero(get(.v, envir = model), .z1), envir = model)
+    .e <- get(.v, envir = model)
+    .n <- .rxSensSubZero(.e, .z1)
+    .changed <- .changed || paste(.n) != paste(.e)
+    assign(.v, .n, envir = model)
   }
   .r2 <- .rxSensEventRows2(grd, state, vars, vars2, .ev, .z1)
-  .zero <- .rxSensKeepEachPair(model, grd, .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force))
-  assign("..sens2Pruned", TRUE, envir = model)
-  .zero
+  .zero <- .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force)
+  assign("..sens2Pruned", .changed || length(.zero) > 0L, envir = model)
+  .rxSensKeepEachPair(model, grd, .zero)
 }
 
 # A (possibly missing) argument passed on, NULL when missing.
