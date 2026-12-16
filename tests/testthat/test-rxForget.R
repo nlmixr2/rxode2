@@ -7,6 +7,6 @@ test_that("rxForget() knows every memoised function of the namespace", {
     },
     ls(envir = .ns, all.names = TRUE)
   )
-  expect_equal(sort(rxode2:::.rxMemoisedFns), sort(.memo))
+  expect_equal(sort(.rxMemoisedFns), sort(.memo))
   expect_silent(rxForget())
 })
