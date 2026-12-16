@@ -241,7 +241,8 @@ static bool cvRecordRereads(rx_solving_options *op, rx_solving_options_ind *ind,
     int w = -1;
     for (size_t q = infus.size(); q-- > 0;)
       if (!infus[q].fixed && infus[q].raw == e.on && infus[q].tOff == R_PosInf) { w = (int)q; break; }
-    if (w < 0 || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt) {
+    if (w < 0 || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
+        (e.on + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, e.on + 1)))) {
       if (matters(e)) { ok = false; break; }
       continue;
     }
