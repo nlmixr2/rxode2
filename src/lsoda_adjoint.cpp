@@ -681,7 +681,7 @@ struct lsAdjPr {
   void termRuns() {
     rxMemAssign(adjointSweep, spS, (size_t)nVar, 0);
     for (int v = 0; v < nVar; ++v) spS[v] = 4 * (dOff[v + 1] - dOff[v]) <= ndp;
-    rOff.assign(1, 0); rEnd.clear(); rSp.clear();
+    rxMemAssign(adjointSweep, rOff, 1, 0); rEnd.clear(); rSp.clear();
     for (size_t i = 0; i < tRow.size(); ++i) {
       for (int q = tOff[i]; q < tOff[i + 1]; ++q) {
         if (q > tOff[i] && spS[tS[q]] == spS[tS[q - 1]]) continue;
