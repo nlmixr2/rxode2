@@ -6853,12 +6853,14 @@ typedef struct {
 } rxLhsStoreInd;
 static std::vector<rxLhsStoreInd> _rxLhsStore;
 static t_calc_lhs _rxLhsStoreFn = NULL;
+static rx_solve *_rxLhsStoreRx = NULL; // the solve the store belongs to
 static int _rxLhsStoreNlhs = 0;
 static unsigned int _rxLhsStoreGen = 1;
 
 // Turns the store off; every new rxSolve() setup calls this
 extern "C" void rxLhsStoreReset(void) {
   _rxLhsStoreFn = NULL;
+  _rxLhsStoreRx = NULL;
   _rxLhsStoreNlhs = 0;
   std::vector<rxLhsStoreInd>().swap(_rxLhsStore);
 }
@@ -6878,6 +6880,7 @@ extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
   }
   _rxLhsStoreNlhs = rx->op->nlhs;
   _rxLhsStoreFn = calc_lhs_global;
+  _rxLhsStoreRx = rx;
   return _rxLhsStoreNlhs;
 }
 
@@ -6885,7 +6888,7 @@ extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
 // last par_solve() or ind_solve() of it stored all its records
 extern "C" const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs) {
   if (nlhs != NULL) *nlhs = _rxLhsStoreNlhs;
-  if (_rxLhsStoreFn == NULL || rx == NULL || solveid < 0 ||
+  if (_rxLhsStoreFn == NULL || rx != _rxLhsStoreRx || solveid < 0 ||
       (size_t)solveid >= _rxLhsStore.size()) return NULL;
   rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
   rx_solving_options_ind *ind = &(rx->subjects[solveid]);
@@ -6893,10 +6896,19 @@ extern "C" const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs) {
   return s.v.data();
 }
 
+// A subject solved again on its own: its rows count only once it re-stores
+// them, even when the solve stops before the first record
+static inline void rxLhsStoreDrop(unsigned int cid) {
+  if (_rxLhsStoreFn != NULL && (size_t)cid < _rxLhsStore.size()) _rxLhsStore[cid].n = -1;
+}
+
 static inline void rxLhsStoreRow(rx_solving_options_ind *ind, int solveid, int i) {
-  if (rxCalcLhsSwap != NULL || calc_lhs_global != _rxLhsStoreFn ||
-      solveid < 0 || (size_t)solveid >= _rxLhsStore.size()) return;
+  if (solveid < 0 || (size_t)solveid >= _rxLhsStore.size()) return;
   rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
+  if (rxCalcLhsSwap != NULL || calc_lhs_global != _rxLhsStoreFn) {
+    s.n = -1; // another model's solve: the stored rows are no longer its last
+    return;
+  }
   if (i == 0) {
     s.n = 0;
     s.gen = _rxLhsStoreGen;
@@ -11483,6 +11495,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
                            t_dydt c_dydt, t_update_inis u_inis,
                            int jt, const rx_peer_fns *peer) {
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
+  rxLhsStoreDrop(cid);
   rx_fn_pointers *prevTab = rxPeerFnsTls;
   t_calc_lhs prevLhs = rxCalcLhsSwap;
   double *prevLhsRow = ind->lhs;
