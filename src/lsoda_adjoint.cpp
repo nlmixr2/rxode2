@@ -726,7 +726,7 @@ struct lsAdjPr {
         if (!rSp[ru]) {
           for (; q < qe; ++q) {
             const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * N];
-            if (m == 0.0) continue;
+            if (N >= 8 && m == 0.0) continue;   // (a narrow row costs less than the branch)
             for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
           }
           continue;
