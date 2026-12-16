@@ -156,6 +156,26 @@ rxTest({
     )
   })
 
+  test_that("#2325: hand-encoded stops listed before their starts pair in evid order", {
+    .m <- .mod("dur")
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 0, 0, 0, 1),
+      evid = c(60101, 80101, 60101, 80101, 0),
+      amt = c(1, 100, 2, 200, 0)
+    )
+    .t <- as.data.frame(rxode2::etTrans(.d, .m))
+    expect_equal(.t$EVID[1:4], c(80101L, 60101L, 80101L, 60101L))
+    expect_equal(.t$AMT[1:4], c(100, 1, 200, 2))
+  })
+
+  test_that("#2325: an unmatched stop keeps its evid order next to a steady-state start", {
+    .m <- .mod("dur")
+    .d <- data.frame(id = 1, time = c(0, 0, 1), evid = c(70101, 80109, 0), amt = c(1, 10, 0), ii = c(0, 12, 0))
+    .t <- as.data.frame(rxode2::etTrans(.d, .m, keepDosingOnly = TRUE))
+    expect_equal(.t$EVID[1:2], c(80109L, 70101L))
+  })
+
   test_that("#2188: bolus and reset records are the identity", {
     .m <- .mod("dur")
     .d <- .ord(rbind(
@@ -167,5 +187,38 @@ rxTest({
       .obs(1, 6)
     ))
     .same(.m, .d)
+  })
+})
+
+rxTest({
+  test_that("a raw dose to a split target at the source's dose time is the user's own, not a copy", {
+    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 0, 1, 2),
+      evid = c(1, 1, 0, 0),
+      amt = c(100, 30, 0, 0),
+      cmt = c("a", "b", "b", "b")
+    )
+    .s <- rxode2::rxSolve(.m, events = .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    # a gets 100; b gets the copy of 100 plus its own 30
+    expect_equal(.s$a, 100 * exp(-0.3 * c(1, 2)), tolerance = 1e-6)
+    expect_equal(.s$b, 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+  })
+
+  test_that("a translated split table translated again keeps one copy, also without a CMT column and next to raw rows", {
+    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+    .d <- data.frame(id = 1, time = c(0, 1), evid = c(1, 0), amt = c(100, 0), cmt = c("a", "b"))
+    .t1 <- as.data.frame(rxode2::etTrans(.d, .m))
+    .t2 <- as.data.frame(rxode2::etTrans(.t1, .m))
+    .dose <- function(x) x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
+    expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE)
+    # translated rows (with a CMT column) and raw rows dosing the source and the target at one time
+    .c1 <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
+    .c1 <- .c1[, c("ID", "TIME", "EVID", "AMT", "CMT")]
+    .raw <- data.frame(ID = 1, TIME = c(4, 4, 5, 6), EVID = c(1, 1, 0, 0), AMT = c(100, 30, 0, 0), CMT = c(1, 2, 2, 2))
+    .s <- rxode2::rxSolve(.m, events = rbind(.c1, .raw), atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    # b: the copy of the first dose, then the copy of the second plus its own 30
+    expect_equal(.s$b, c(100 * exp(-0.2), 100 * exp(-0.2 * c(5, 6)) + 130 * exp(-0.2 * c(1, 2))), tolerance = 1e-6)
   })
 })

@@ -28,13 +28,12 @@ rxTest({
     expect_equal(length(.ssSens(.ssTxt, .ssVars, symmetric = TRUE)$s2), .full$n * 6L)
   })
 
-  test_that(".rxSens(symmetric = TRUE) over a vars2 subset also drops pairs for modeled F", {
+  test_that(".rxSens(symmetric = TRUE) over a vars2 subset drops mirrors for modeled F", {
     skip_if_not_installed("symengine")
     .m <- paste0(.ssTxt, "\nf(depot) <- 1/(1+exp(-tf))")
-    expect_lt(
-      length(.ssSens(.m, .ssVars[1:2], symmetric = TRUE)$s2),
-      length(.ssSens(.m, .ssVars[1:2])$s2)
-    )
+    .sym <- .ssSens(.m, .ssVars[1:2], symmetric = TRUE)
+    expect_equal(length(.sym$s2), .sym$n * (3L + 1L * 2L))
+    expect_lt(length(.sym$s2), length(.ssSens(.m, .ssVars[1:2])$s2))
   })
   .ssSens3 <- function(sym, txt = .ssTxt, vars = .ssVars, vars2 = .ssVars[1:2]) {
     .s <- .rxLoadPrune(rxModelVars(rxode2(txt)), FALSE, pkTime = TRUE)
@@ -72,11 +71,10 @@ rxTest({
     .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sym$s2)
     .rd <- unique(unlist(regmatches(.sym$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sym$s3))))
     expect_true(all(.rd %in% .k2))
-    ## a proper subset filters both grids too
+    ## a proper subset filters both grids together
     .sub <- .ssSens3(TRUE, .m)
-    .full <- .ssSens3(FALSE, .m)
-    expect_lt(length(.sub$s2), length(.full$s2))
-    expect_lt(length(.sub$s3), length(.full$s3))
+    expect_equal(length(.sub$s2), .sub$n * (3L + 1L * 2L))
+    expect_equal(length(.sub$s3), .sub$n * (3L + 4L))
     .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sub$s2)
     .rd <- unique(unlist(regmatches(.sub$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sub$s3))))
     expect_true(all(.rd %in% .k2))

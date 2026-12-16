@@ -78,7 +78,7 @@ invisible(lapply(list.files("src", "\\.s?o$", full.names = TRUE), unlink));devto
   does in a developer's `-O0` build and a plain `-O2` build never notices.
 - **full** (nightly when main changed, a `/cifull` PR comment, manual run):
   fast plus R-devel/oldrel checks, every test file on all three OSes,
-  coverage and a pkgdown build.
+  coverage (in 8 shards, one Codecov upload each) and a pkgdown build.
 
 Comments count only from owners/members/collaborators. Stacked PRs,
 documentation-only PRs and draft PRs (until marked ready, or commented `/ci`)
@@ -308,6 +308,10 @@ arguments`. When manipulating symengine objects programmatically:
 - C files use `#define STRICT_R_HEADERS` and `#define USE_FC_LEN_T`
 - C++ files use `#define R_NO_REMAP` to avoid R API name pollution
 - OpenMP support is conditional via `rxomp.h`
+- **No `thread_local` object with a destructor** (a `std::vector`, a struct
+  holding one): declare it `RX_TLS_OBJ(static, T, name)` (`inst/include/rxTls.h`).
+  MinGW frees a thread's TLS before running such destructors, so an exiting
+  OpenMP worker crashed on Windows (#2483).  `test-thread-local-dtor.R` checks.
 - **Every header or `#include`d file in `src/` or `inst/include/` ends in `.h`**
   (Writing R Extensions; CRAN): never `.inc`, `.hpp`, `.hh`, `.ipp` or `.tcc`,
   even for a C++-only file, a body `#include`d into one translation unit, or a

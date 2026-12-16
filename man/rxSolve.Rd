@@ -224,6 +224,7 @@ rxSolve(
   compileCores = NULL,
   lsodaSensBlock = FALSE,
   band = "auto",
+  ssReset = FALSE,
   envir = parent.frame()
 )
 
@@ -396,7 +397,7 @@ parallel thread-based solving and honors \code{cores}.
 \item \code{"ab"} -- Adams-Bashforth multi-step solver with a direct implementation
 (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-method (step size controlled by \code{hmin}).
+method (step size controlled by \code{hmin}).  Supports \code{delay()}.
 \item \code{"abm"} -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 \item \code{"dop5"} -- DOPRI5 solver using Boost's odeint library (supports dense output).
 \item \code{"bs"} -- Bulirsch-Stoer solver using Boost's odeint library (supports dense output).
@@ -1436,7 +1437,11 @@ than its record's (an additional dosing item or a dose moved by
 \code{alag()}) takes the time-varying covariates imputed at its actual
 dosing time (\code{FALSE}) or keeps the covariates at the record of the
 dose (\code{TRUE}, as NONMEM does).  By default \code{FALSE}, or \code{TRUE} with
-\code{nonmem = TRUE}.}
+\code{nonmem = TRUE}.  With \code{FALSE} under \code{nocb}, an \code{addl} repeat's
+\code{alag()} reads the dose record it repeats, which schedules the repeat
+(NONMEM's \code{ALAG1}), while its \code{f()}, \code{dur()} and \code{rate()} read the
+record where it is given, as \code{F1}, \code{D1} and \code{R1} do, so they can read
+different records.}
 
 \item{addlDropSs}{When there are steady state doses with an \code{addl}
 specification the steady state flag is dropped with repeated
@@ -1555,8 +1560,10 @@ delivered: the rate read at a record holds until the next one, or with
 \code{nonmem = TRUE} the rate read with a record applies to the interval it
 ends.  A re-read rate changes the rate and moves the end of the infusion
 so the dose amount is kept.  Steady-state doses, doses added while
-solving and event sensitivities always keep the rate of the dose.  The
-adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+solving and event sensitivities always keep the rate of the dose (a solve
+of a model with forward sensitivities then differs from the same model
+without them when the rate can change during an infusion).  The adjoint
+reads a modeled rate at the dose, so an adjoint solve stops when the
 rate can change (it reads time, a state, \code{newind}, a covariate or a statement
 that does) and the data request a modeled rate, unless \code{rateAtDoseTime = TRUE}.}
 
@@ -1602,7 +1609,8 @@ default (\code{NULL}) every compartment is advanced.}
 \item{resetCancelsPending}{When \code{TRUE} (default), a reset (\code{evid} 3 or
 4) cancels the doses of the records processed before it that have not
 yet entered: the remaining \code{addl} repeats and lagged (\code{alag()}) doses,
-as NONMEM does.  When \code{FALSE} they are given after the reset.  A dose
+as NONMEM does; an \code{ss = 1} dose cancels the lagged doses too.  When
+\code{FALSE} they are given after the reset.  A dose
 added while solving is cancelled only when it is lagged past the reset,
 a reset added while solving cancels lagged doses but not \code{addl}
 repeats, and an event table already translated by \code{\link[=etTrans]{etTrans()}} keeps the
@@ -2049,7 +2057,10 @@ solution is the same within the solver tolerance.  It needs far fewer
 right-hand side calls and a smaller factorization for models with many
 sensitivities, at the price of more corrector work (more steps on small
 stiff systems).  Models that are not in the sensitivity layout, and the
-other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}
+other methods, ignore it.  Default \code{FALSE}: the full iteration matrix,
+factored by its block lower-triangular structure when the sensitivity
+names give it (one LU of the original states' Jacobian, block forward
+substitution), else dense.}
 
 \item{band}{Jacobian band of the stiff solver, for \code{method = "liblsoda"},
 \code{"lsoda"}, \code{"bdf"} and \code{"cvode"} (with \code{cvodeLinSolver = "dense"} or
@@ -2059,6 +2070,13 @@ band is at most a quarter of them wide, such as method-of-lines PDEs
 (see \code{rxPde()}); \code{TRUE} uses it whenever it is narrower than the system;
 \code{FALSE} keeps the dense Jacobian; \code{c(ml, mu)} gives the lower and upper
 bandwidth directly (too narrow a band gives a wrong Jacobian).}
+
+\item{ssReset}{When \code{TRUE}, an \code{ss = 1} dose starts its steady-state search
+from the initial conditions, as NONMEM does; \code{ss = 3} always starts from
+the current state.  When \code{FALSE} (default) \code{ss = 1} also starts from the
+current state.  The two differ only for a nonlinear model whose steady
+state depends on where the search starts.  The ODE states of a \code{linCmt()}
+model are reset; its linear compartments are not.}
 
 \item{envir}{is the environment to look for R user functions
 (defaults to parent environment)}
