@@ -10,6 +10,11 @@
   with `ind_solve_peer()` now uses its own state layout; with `lsodaSensBlock = TRUE` a peer of the same
   width as the pool model used to be solved with the pool model's blocks and did not converge.
 - Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
+- `addSecondAbsorption(type = "zero", delay = "transit", n = )` builds a
+  zero-order second absorption path behind a transit delay: the second path's
+  share of the dose infuses over `tk0` into `depot2`, which empties through the
+  `transitB1..n` chain into `central` at the rate `ktrB`.  This combination
+  used to be refused (#2374).
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
@@ -610,8 +615,10 @@
 
 ## Bug fixes
 
+- The adjoint methods `abs` and `cvodesadj` gave a wrong sensitivity to the parameters of a modeled `alag()`: `abs` for a
+  bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
+  (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
 - `rxPeerSolvable()` accepts a pure `linCmt()` peer that drops only the carry states of a pure `linCmt()` installed model again; #2304 refused it, though `ind_solve()` solves it in closed form (#2257).
-
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
   an Omega that is a single full block of 3 or more etas flagged the wrong
@@ -1196,6 +1203,13 @@
   that made `$omega` fail; the covariances with the rest are dropped with a
   message.
 
+### Model piping
+
+- `addZeroOrderAbs()` on a model whose `depot` feeds a second absorption path
+  (`addSecondAbsorption()`) stops with a message naming the order to pipe them
+  in, instead of leaving a split directive on a removed `depot` that failed as
+  a model syntax error (#2374).
+
 ### Delay differential equations
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
@@ -1564,6 +1578,11 @@
 
 ### Solving
 
+- On Windows, an OpenMP worker that exited (a solve asking for fewer threads
+  than the one before it, as the threaded adjoint solves do) could crash R in
+  the destructor of a thread-local buffer, because MinGW frees thread-local
+  storage before running those destructors.  Such buffers now live on the heap
+  there and are freed through a pthread key (#2483).
 - The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
   to an implicit method), `ros54p` and the GPU solver no longer count the carry
   states of `linCmt()` sensitivities as ODE states (#1858).
