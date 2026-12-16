@@ -2448,7 +2448,10 @@ solution is the same within the solver tolerance.  It needs far fewer
 right-hand side calls and a smaller factorization for models with many
 sensitivities, at the price of more corrector work (more steps on small
 stiff systems).  Models that are not in the sensitivity layout, and the
-other methods, ignore it.  Default <code>FALSE</code> (the dense iteration matrix).</p></dd>
+other methods, ignore it.  Default <code>FALSE</code>: the full iteration matrix,
+factored by its block lower-triangular structure when the sensitivity
+names give it (one LU of the original states' Jacobian, block forward
+substitution), else dense.</p></dd>
 
 
 <dt id="arg-band">band<a class="anchor" aria-label="anchor" href="#arg-band"></a></dt>
