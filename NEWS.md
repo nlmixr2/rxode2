@@ -444,12 +444,12 @@
 - `rxLhsStoreGet()` gives no rows for a subject whose `tteTime()`/`tteCount()` was read at one of its event
   times while solving: there the solve counts the event and the output does not.
 
-- The one-step adjoints (`rk4s`, `dop853s`, `ros4s` and the rest of the rk4s
-  family) and `liblsodaadj` differentiate a modeled `dur()`/`rate()` that the
-  solve re-reads at each data record (`durAtDoseTime = FALSE`,
-  `rateAtDoseTime = FALSE`, the defaults) and that changes with time, `newind`
-  or a covariate.  These solves used to stop with an error asking for
-  `durAtDoseTime = TRUE`; `cvodesadj` and `abs` still stop (#2085).
+- The adjoint methods (`rk4s`, `dop853s`, `ros4s` and the rest of the rk4s
+  family, `liblsodaadj`, `cvodesadj` and `abs`) differentiate a modeled
+  `dur()`/`rate()` that the solve re-reads at each data record
+  (`durAtDoseTime = FALSE`, `rateAtDoseTime = FALSE`, the defaults) and that
+  changes with time, `newind` or a covariate.  These solves used to stop with
+  an error asking for `durAtDoseTime = TRUE` (#2085).
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
   structure: one LU of the Jacobian of the original states, block forward substitution, and the Jacobian
