@@ -90,6 +90,8 @@ rxTest({
     ## a new modeled dose quantity, and a new parameter moving the existing one
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt)), .msg)
     expect_error(rxode2(sub("f(y)=exp(a)", "f(y)=exp(a+b)", .txt, fixed = TRUE)), .msg)
+    ## also with finite-difference event sensitivities
+    expect_error(rxode2(paste0("alag(x) <- b\n", .txt), eventSens = "fd"), .msg)
     ## a dense build carries no fingerprint
     .dense <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
     expect_false(grepl("rx__sensEvFp__", .dense, fixed = TRUE))

@@ -533,6 +533,9 @@ rxode2 <- # nolint
     if (.indLinSens) {
       .eventSensEffectiveMode <- "jump"
     }
+    if (length(.env$.mv$sens) > 0L) {
+      .rxSensEventFpCheck(.env$.mv)
+    }
     .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
