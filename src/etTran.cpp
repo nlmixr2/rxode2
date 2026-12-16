@@ -3191,8 +3191,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         if (!goodCmt) {
           IntegerVector dvidDF(curDvid.size());
-          for (i = dvidDF.size(); i--;){
-            dvidDF[i] = i+1;
+          for (int j = dvidDF.size(); j--;){
+            dvidDF[j] = j+1;
           }
           List dvidTrans = List::create(_["dvid"]=dvidDF, _["modeledCmt"]=curDvid);
           Rf_setAttrib(dvidTrans, R_ClassSymbol, wrap("data.frame"));
