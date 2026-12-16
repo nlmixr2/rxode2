@@ -27,6 +27,21 @@ rxTest({
         p = c(ka = 1.2, k = 0.2, r = 20),
         ev = et(amt = 100, cmt = "depot", time = 6, rate = -2) |> et(.obs)
       ),
+      # the dose history (with this dose counted) as the forward solve read it
+      modeledDurDosenum = list(
+        m = "dur(depot) <- 50/r*(1 + 0.2*dosenum())",
+        p = c(ka = 1.2, k = 0.2, r = 20),
+        ev = et(amt = 100, cmt = "depot", time = 1, rate = -2) |>
+          et(amt = 60, cmt = "depot", time = 12, rate = -2) |>
+          et(.obs)
+      ),
+      modeledRateDosenum = list(
+        m = "rate(depot) <- r*(1 + 0.2*dosenum())",
+        p = c(ka = 1.2, k = 0.2, r = 20),
+        ev = et(amt = 100, cmt = "depot", time = 1, rate = -1) |>
+          et(amt = 60, cmt = "depot", time = 12, rate = -1) |>
+          et(.obs)
+      ),
       modeledRateF = list(
         m = paste0(.fT, "rate(depot) <- r*(1 + 0.02*t)"),
         p = c(ka = 1.2, k = 0.2, tf = 0.4, r = 20),
