@@ -238,6 +238,10 @@ rxRmFunParse <- function(name) {
 #' @noRd
 .udfSearchListMax <- function() {
   .n <- getOption("rxode2.udfSearchLimit", 20L)
+  # (the common case without the cost of a checkmate call, which is made for every user-function query)
+  if (is.integer(.n) && length(.n) == 1L && !is.na(.n) && .n >= 1L) {
+    return(.n)
+  }
   if (!checkmate::testIntegerish(.n, lower = 1, len = 1, any.missing = FALSE)) {
     return(20L)
   }
@@ -249,9 +253,9 @@ rxRmFunParse <- function(name) {
     return(invisible())
   }
   if (is.list(envir)) {
-    lapply(seq_along(envir), function(i) {
-      .udfAddToSearch(envir[[i]])
-    })
+    for (.e in envir) {
+      .udfAddToSearch(.e)
+    }
     return(invisible())
   }
   .lst <- .udfEnv$searchList
@@ -260,8 +264,8 @@ rxRmFunParse <- function(name) {
   ## `data.table::address()`, which had to mint a new name per environment --
   ## and R interns every name it is given for the life of the session, so the
   ## index leaked too, just more slowly than the list it indexed.
-  for (.i in seq_along(.lst)) {
-    if (identical(.lst[[.i]], envir)) {
+  for (.e in .lst) {
+    if (identical(.e, envir)) {
       return(invisible())
     }
   }
