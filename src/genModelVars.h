@@ -37,7 +37,7 @@ static inline int calcGpuSafe(void) {
 
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,24));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,25));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -75,8 +75,10 @@ static inline SEXP calcSLinCmt(void) {
   scInfoFree();
   // crossTime()/crossValue() call sites, located by the solver's record loop
   INTEGER(sLinCmt)[23] = tb.nCross;
+  // reads a dose history that changes with every dose (not tafd()/tfirst())
+  INTEGER(sLinCmt)[24] = tb.doseHist;
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 24));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 25));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -101,6 +103,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 21, Rf_mkChar("timeDep"));
   SET_STRING_ELT(sLinCmtN, 22, Rf_mkChar("subjConst"));
   SET_STRING_ELT(sLinCmtN, 23, Rf_mkChar("nCross"));
+  SET_STRING_ELT(sLinCmtN, 24, Rf_mkChar("doseHist"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);
@@ -163,6 +166,10 @@ static inline void calcNextra(void) {
       offCmt = 1;
       nExtra++;
     } else if (offCmt == 1 && tb.idu[i] == 1) {
+      // A matExp() model registers the compartments of its rate constants after
+      // the whole model is read, so they follow any cmt() of an assigned
+      // variable; sortStateVectors() numbers that one after the states anyway.
+      if (tb.isMexp) continue;
       // There is an compartment that doesn't have a derivative
       if (tb.linCmt == 0){
         char *v = rc_dup_str(buf, 0);
@@ -234,46 +241,34 @@ static inline void assertNoLinCmtDepotCentral(void) {
  }
 }
 
+// An ini entry: a parameter's default value (a constant assigned once) or an
+// x(0); a constant assigned to an lhs is a model statement instead.
+static inline int iniIsEntry(int i) {
+  return tb.ini[i] == 1 && tb.lh[i] != isLHS;
+}
+
 static inline SEXP calcIniVals(void) {
   rxProtectGuard;
-  SEXP inin  = rxP(Rf_allocVector(STRSXP, tb.isPi + tb.ini_i));
-  SEXP ini   = rxP(Rf_allocVector(REALSXP, tb.isPi + tb.ini_i));
-  char *buf;
-  for (int i=tb.isPi + tb.ini_i;i--;) REAL(ini)[i] = NA_REAL;
+  // Sized by the entries written: the parser's running count (tb.ini_i) is
+  // not lowered when cmt() makes a constant an assigned variable.
+  int n = 0;
+  for (int i = 0; i < NV; i++) {
+    if (!iniIsEntry(i)) continue;
+    n++;
+    // a model that gives pi a value does not get the built-in one
+    if (tb.isPi && !strcmp("pi", tb.ss.line[i])) tb.isPi = 0;
+  }
+  SEXP inin  = rxP(Rf_allocVector(STRSXP, tb.isPi + n));
+  SEXP ini   = rxP(Rf_allocVector(REALSXP, tb.isPi + n));
   int ini_i=0;
-  int redo = 0;
   for (int i = 0; i < NV; i++){
-    buf=tb.ss.line[i];
-    if (tb.ini[i] == 1 && tb.lh[i] != isLHS){
-      if (tb.isPi && !strcmp("pi", buf)) {
-        redo=1;
-        tb.isPi=0;
-        break;
-      }
-      SET_STRING_ELT(inin,ini_i,Rf_mkChar(buf));
-      REAL(ini)[ini_i++] = tb.iniv[i];
-    }
+    if (!iniIsEntry(i)) continue;
+    SET_STRING_ELT(inin,ini_i,Rf_mkChar(tb.ss.line[i]));
+    REAL(ini)[ini_i++] = tb.iniv[i];
   }
   if (tb.isPi){
     SET_STRING_ELT(inin,ini_i,Rf_mkChar("pi"));
     REAL(ini)[ini_i++] = M_PI;
-  } else if (redo){
-    inin  = rxP(Rf_allocVector(STRSXP, tb.ini_i));
-    ini   = rxP(Rf_allocVector(REALSXP, tb.ini_i));
-    for (int i = tb.ini_i; i--;) REAL(ini)[i] = NA_REAL;
-    ini_i=0;
-    for (int i = 0; i < NV; i++){
-      buf=tb.ss.line[i];
-      if (tb.ini[i] == 1 && tb.lh[i] != isLHS){
-        if (tb.isPi && !strcmp("pi", buf)) {
-          redo=1;
-          tb.isPi=0;
-          break;
-        }
-        SET_STRING_ELT(inin,ini_i,Rf_mkChar(buf));
-        REAL(ini)[ini_i++] = tb.iniv[i];
-      }
-    }
   }
   tb.ini_i = ini_i;
 
@@ -461,12 +456,14 @@ static inline void populateStateVectors(SEXP state, SEXP sens, SEXP normState, i
 // solved without the inductive iteration it needs.  fdep[] is the same for each
 // compartment's forcing.
 // A compartment is state dependent by definition; 2 marks the state itself so
-// indLinStmtTarget() can refuse to overwrite it.
+// indLinStmtTarget() can refuse to overwrite it.  A cmt() of an assigned
+// variable (idu 0, see mexpMarkStates()) is not a state: its assignments
+// decide (indLinReplay()).
 static inline void indLinSeedStateDep(int *dep) {
   for (int i = 0; i < NV; ++i) {
     dep[i] = 0;
     for (int d = 0; d < tb.de.n; ++d) {
-      if (!strcmp(tb.ss.line[i], tb.de.line[d])) {
+      if (tb.idu[d] == 1 && !strcmp(tb.ss.line[i], tb.de.line[d])) {
         dep[i] = 2;
         break;
       }
@@ -498,20 +495,57 @@ static inline int indLinStmtTarget(int s, int *dep) {
 
 // `fany` (optional) records which compartments have an indLin() forcing at all,
 // state dependent or not.
-static inline void indLinReplay(int *dep, int *fdep, int *fany) {
-  indLinSeedStateDep(dep);
+//
+// A read of an extra (a cmt() of an assigned variable) before its assignment
+// sees the last record's value, which depends on a state when any of its
+// assignments does; such an extra is replayed again starting as 1, until no
+// more change.
+// Start one replay pass: dep from the seed, everything else cleared.
+static inline void indLinReplayReset(int *seed, int *dep, int *anyDep, int *fdep, int *fany) {
+  for (int i = 0; i < NV; ++i) {
+    dep[i] = seed[i];
+    anyDep[i] = 0;
+  }
   for (int d = 0; d < tb.de.n; ++d) {
     fdep[d] = 0;
     if (fany != NULL) fany[d] = 0;
   }
+}
+
+// One pass over the statements, in order.
+static inline void indLinReplayPass(int *dep, int *anyDep, int *fdep, int *fany) {
   for (int s = 0; s < tb.stmtN; ++s) {
     int t = indLinStmtTarget(s, dep);
     if (t < 0) continue;
     int v = indLinStmtReadsDep(s, dep);
     int *cur = (tb.stmtK[s] == 0) ? dep : fdep;
     cur[t] = tb.stmtC[s] ? (cur[t] || v) : v;
+    if (tb.stmtK[s] == 0 && v) anyDep[t] = 1;
     if (tb.stmtK[s] == 1 && fany != NULL) fany[t] = 1;
   }
+}
+
+// Seed each extra that some assignment made state dependent; 1 if any was new.
+static inline int indLinReplaySeedExtras(int *seed, int *anyDep) {
+  int changed = 0;
+  for (int d = 0; d < tb.de.n; ++d) {
+    int i = tb.di[d];
+    if (tb.idu[d] == 0 && i >= 0 && i < NV && anyDep[i] && seed[i] == 0) {
+      seed[i] = 1;
+      changed = 1;
+    }
+  }
+  return changed;
+}
+
+static inline void indLinReplay(int *dep, int *fdep, int *fany) {
+  int *seed = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
+  int *anyDep = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
+  indLinSeedStateDep(seed);
+  do {
+    indLinReplayReset(seed, dep, anyDep, fdep, fany);
+    indLinReplayPass(dep, anyDep, fdep, fany);
+  } while (indLinReplaySeedExtras(seed, anyDep));
 }
 
 // Walk back from symbol `j` through whatever gave it its state dependence

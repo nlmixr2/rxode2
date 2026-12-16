@@ -23,8 +23,9 @@ rxTest({
         for (.p in .ps) {
           .f <- .rich(function(x) .slvM(.m0, x, .meth)$center, .p)
           .col <- paste0("rx__sens_center_BY_", .p, "__")
-          expect_lt(.rel(.s1[[.col]], .f), 1e-6)
-          expect_lt(.rel(.s2[[.col]], .f), 1e-6)
+          # (the limit is the finite-difference reference's own error: 1.1e-6 for dop853 on one platform)
+          expect_lt(.rel(.s1[[.col]], .f), 3e-6)
+          expect_lt(.rel(.s2[[.col]], .f), 3e-6)
           # second order: Richardson differences of the first-order sensitivities
           for (.q in .ps) {
             .col2 <- paste0("rx__sens_center_BY_", .p, "_BY_", .q, "__")

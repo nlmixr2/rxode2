@@ -32,6 +32,14 @@
 #define getIi(ind, idx) (idx >= 0 ? ind->ii[idx] : 0.0)
 #define getIiP1(ind, idx) (idx >= 0 ? ind->ii[idx+1] : 0.0)
 #define getIiM1(ind, idx) (ind >= 0 ? ind->ii[idx-1] : 0.0)
+// ii marks on the stop of a modeled infusion copied into an adjoint tangent state: -1 a net-zero copy (moving window), <= -2 an F-only copy of a
+// modeled infusion (rate or dur), -(source compartment + 1) with the source's 1-based number: its input is the bolus f(T) A at the source's stop,
+// less what its own rate() (if declared) infused over the source's window
+#define rxIiNetZero(ii) ((ii) < 0.0 && (ii) > -1.5)
+#define rxIiFOnly(ii) ((ii) <= -1.5)
+// ... the mark is -(source + 1), minus another 1000 when the copy also declares rate() (an infusion of its own over the source's window)
+#define rxIiSrc(ii) (((int)(-(ii) + 0.5) % 1000) - 2)
+#define rxIiHasRate(ii) (-(ii) >= 999.5)
 
 #define getDoseM1(ind, idx) (idx >= 0 ? ind->dose[idx-1] : ind->extraDoseDose[-2-idx])
 

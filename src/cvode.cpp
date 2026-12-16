@@ -243,18 +243,7 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
         istate = 1;
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted  = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued || ind->mainSorted == 0 || !cvodeCarriesAcross(op, ind, i) ||
           ind->nPushedExtra != cvPushed || ind->extraDoseN[0] != cvExtraN) {
@@ -305,7 +294,7 @@ extern "C" void par_cvode(rx_solve *rx) {
     // rx->ordId walks positions (sortIds); the drivers take subject ids.
     int _id = rx->ordId[solveid] - 1;
     setSeedEng1(seed0 + _id);
-    ind_cvode_0(rx, op, _id, neq, update_inis);
+    RX_PAR_SUBJECT(rx, op, _id, ind_cvode_0(rx, op, _id, neq, update_inis);)
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them

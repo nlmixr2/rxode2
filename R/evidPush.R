@@ -53,8 +53,10 @@
 #'   (`addl` repetitions always use `ss = 0`).
 #'   \describe{
 #'     \item{`0`}{No steady-state (default).}
-#'     \item{`1`}{Steady-state additive: add SS solution to current state.}
-#'     \item{`2`}{Steady-state replace: replace current state with SS solution.}
+#'     \item{`1`}{Steady-state replace: replace current state with SS solution.}
+#'     \item{`2`}{Steady-state additive: add SS solution to current state.}
+#'     \item{`3`}{As `1`, but the steady-state search starts from the current
+#'       state (NONMEM `SS=3`).}
 #'   }
 #'
 #' @return This function is only meaningful inside an rxode2 model; it

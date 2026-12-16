@@ -20,8 +20,9 @@ rxRos4System(rx_solving_options_ind *ind, t_dydt c_dydt, int *neq, int neqOde) {
   t_calc_jac jac = rxJacFor(c_dydt);
   auto sys = make_rxode2_system_ros4(ind, c_dydt, jac, neq, neqOde);
   if (jac != NULL) {
-    sys.second.blkN = rxRos4BlkN;
-    sys.second.blkMax = rxRos4BlkMax;
+    const int *pl = rxRos4LayTls;  // a peer's own layout (ind_solve_peer())
+    sys.second.blkN = pl != NULL ? pl[0] : rxRos4BlkN;
+    sys.second.blkMax = pl != NULL ? pl[1] : rxRos4BlkMax;
   }
   return sys;
 }
@@ -206,18 +207,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         stepper_initialized = false;
       }
       keep.record(getEvid(ind, ind->ix[i]));
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
@@ -261,7 +251,7 @@ extern "C" void par_ros4(rx_solve *rx){
     // rx->ordId walks positions (sortIds); the drivers take subject ids.
     int _id = rx->ordId[solveid] - 1;
     setSeedEng1(seed0 + _id);
-    ind_ros4_0(rx, op, _id, neq, dydt, update_inis);
+    RX_PAR_SUBJECT(rx, op, _id, ind_ros4_0(rx, op, _id, neq, dydt, update_inis);)
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them

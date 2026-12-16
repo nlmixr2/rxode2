@@ -7,7 +7,7 @@ rxTest({
   # (indLin cannot: it reads the installed model's matrix-exponential functions and linearization descriptor, so a peer
   # solve is declined with an error.)
   .peerSolve <- function(peer, neq) {
-    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer)$trans, as.integer(neq), PACKAGE = "rxode2")
+    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
   }
   pool <- rxode2({
     param(ka, kel, k12, k21)
@@ -52,5 +52,86 @@ rxTest({
     .got <- .peerSolve(peer, 2L)
     .got <- .got[.got[, 2] == 0, , drop = FALSE]
     expect_equal(.got[, 4], .ref$center, tolerance = 1e-6)
+  })
+
+  test_that("a peer is never solved with the block layout of the model that sized the pool", {
+    # pool: 2 states and 2 sensitivity blocks (6 states, block layout);
+    # peer: 6 stiff plain states (the same width, no layout).
+    # The pool's layout as the peer's Newton matrix would keep its first 2 x 2 block
+    # only and the corrector never converges.
+    .pl <- rxode2({
+      param(p, q)
+      d/dt(x1) <- -2 * x1 + 0.5 * x2
+      d/dt(x2) <- x1 - 3 * x2
+      d/dt(rx__sens_x1_BY_p__) <- -2 * rx__sens_x1_BY_p__ + 0.5 * rx__sens_x2_BY_p__ + x1
+      d/dt(rx__sens_x2_BY_p__) <- rx__sens_x1_BY_p__ - 3 * rx__sens_x2_BY_p__
+      d/dt(rx__sens_x1_BY_q__) <- -2 * rx__sens_x1_BY_q__ + 0.5 * rx__sens_x2_BY_q__
+      d/dt(rx__sens_x2_BY_q__) <- rx__sens_x1_BY_q__ - 3 * rx__sens_x2_BY_q__ + x2
+    })
+    .pe <- rxode2({
+      param(p, q)
+      d/dt(y1) <- -1 * y1 + 0.5 * y2
+      d/dt(y2) <- 0.3 * y1 - 2 * y2
+      d/dt(y3) <- -10000 * y3 + 100 * y4 + 0.1 * y1
+      d/dt(y4) <- 50 * y3 - 20000 * y4 + 0.1 * y2
+      d/dt(y5) <- -30000 * y5 + 100 * y6 + 0.2 * y3
+      d/dt(y6) <- 50 * y5 - 15000 * y6 + 0.2 * y4
+    })
+    .ev <- et(amt = 1, cmt = 1) |>
+      et(amt = 0.5, cmt = 2) |>
+      et(amt = 0.2, cmt = 3) |>
+      et(amt = 0.1, cmt = 4) |>
+      et(amt = 0.3, cmt = 5) |>
+      et(amt = 0.7, cmt = 6) |>
+      et(seq(0.5, 50, length.out = 20)) |>
+      et(id = 1:20)
+    .pp <- c(p = 1, q = 2)
+    .r <- function(blk) {
+      invisible(rxSolve(.pl, .pp, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10, lsodaSensBlock = blk))
+      .g <- .peerSolve(.pe, 6L)
+      .g[.g[, 2] == 0 & .g[, 1] > 0, , drop = FALSE]
+    }
+    .d <- .r(FALSE)
+    .b <- .r(TRUE)
+    expect_false(anyNA(.b))
+    expect_equal(.b, .d)
+  })
+
+  test_that("a peer solved with its state names uses its own sensitivity layout", {
+    # pool: 2 states, 2 sensitivity blocks; peer: 3 stiff states, 1 block (the same width, another layout)
+    .pl <- rxode2({
+      param(p, q)
+      d/dt(x1) <- -2 * x1 + 0.5 * x2
+      d/dt(x2) <- x1 - 3 * x2
+      d/dt(rx__sens_x1_BY_p__) <- -2 * rx__sens_x1_BY_p__ + 0.5 * rx__sens_x2_BY_p__ + x1
+      d/dt(rx__sens_x2_BY_p__) <- rx__sens_x1_BY_p__ - 3 * rx__sens_x2_BY_p__
+      d/dt(rx__sens_x1_BY_q__) <- -2 * rx__sens_x1_BY_q__ + 0.5 * rx__sens_x2_BY_q__
+      d/dt(rx__sens_x2_BY_q__) <- rx__sens_x1_BY_q__ - 3 * rx__sens_x2_BY_q__ + x2
+    })
+    .pe <- rxode2({
+      param(p, q)
+      d/dt(y1) <- -p * y1 + 100 * y2
+      d/dt(y2) <- -1000 * y2 + 10 * y3
+      d/dt(y3) <- -q * y3
+      d/dt(rx__sens_y1_BY_p__) <- -p * rx__sens_y1_BY_p__ + 100 * rx__sens_y2_BY_p__ - y1
+      d/dt(rx__sens_y2_BY_p__) <- -1000 * rx__sens_y2_BY_p__ + 10 * rx__sens_y3_BY_p__
+      d/dt(rx__sens_y3_BY_p__) <- -q * rx__sens_y3_BY_p__
+    })
+    .ev <- et(amt = 1, cmt = 1) |>
+      et(amt = 0.5, cmt = 2) |>
+      et(seq(0.5, 20, length.out = 10)) |>
+      et(id = 1:4)
+    .pp <- c(p = 1, q = 2)
+    .ref <- as.matrix(as.data.frame(rxSolve(.pe, .pp, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10))[, -1])
+    .r <- function(f) {
+      invisible(rxSolve(.pl, .pp, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10))
+      .g <- .Call(f, rxModelVars(.pe), 6L, PACKAGE = "rxode2")
+      .g[.g[, 2] == 0 & .g[, 1] > 0, -(1:2), drop = FALSE]
+    }
+    .own <- .r("_rxode2_rxPeerSolveStateTest")
+    .dense <- .r("_rxode2_rxPeerSolveTest")
+    expect_false(anyNA(.own))
+    expect_equal(.own, .dense, tolerance = 1e-7)
+    expect_equal(unname(.own), unname(.ref[, -1]), tolerance = 1e-6)
   })
 })

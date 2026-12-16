@@ -54,7 +54,8 @@
 // where the surrounding loop runs to rxEffNeq() (rxode2#1200; see the shims in
 // src/expm.cpp).
 // NOTE: getAdvan() + neqOverride is unsupported when op->numLin > 0
-// (op->linOffset is computed from the full neq layout).  A linCmt() model
+// (op->linOffset is computed from the full neq layout); rxPeerSolvable()
+// refuses such a peer (rxode2#2300).  A linCmt() model
 // mixed with ODEs does reach nlmixr2est's FOCEi flow with numLin > 0 on the
 // predNoLhs model, so this is NOT covered by the model itself; nlmixr2est
 // translates those models with linToOde() before estimating (its issue #286),
@@ -101,6 +102,29 @@ typedef void (*t_dydt)(int *neq, double t, double *A, double *DADT);
 typedef void (*t_calc_jac)(int *neq, double t, double *A, double *JAC, unsigned int __NROWPD__);
 typedef void (*t_calc_lhs)(int cSub, double t, double *A, double *lhs);
 typedef void (*t_update_inis)(int cSub, double *);
+
+// The per-model functions of a pooled model that is solved on a pool another model sized
+// (ind_solve_peer(), pointer-table slot RXODE2_PEER_SOLVE_SLOT): the dosing modifiers f() / alag() /
+// rate() / dur(), the modeled-time function and the per-record output function of THAT model.  A NULL
+// entry keeps the solve's own.  `nlhs` is the width of this model's lhs row (0: not wider than the
+// pool's).  cmtOwn: the compartments 0 .. cmtOwn - 1 are the model's own; a modeled-rate record into another one
+// (a sensitivity state of the model that built the event table, which the model integrates itself) gets no infusion
+// (0: every compartment is the model's own).
+#define RXODE2_PEER_SOLVE_SLOT 144
+typedef struct {
+  rx_fn_pointers fns;     // f, lag, rate, dur and mtime are used; the rest is the solve's
+  t_calc_lhs calc_lhs;
+  int nlhs;
+  int cmtOwn;
+  // the model's splitBolus() targets (1-based compartments, the first the source; NULL or fewer than 2: none): the companions of
+  // a steady-state dose and the split of a translated dose are the model's own, not those of the model that sized the pool
+  const int *splitBolus;
+  int splitBolusN;
+  // the model's states (names, in solve order): its forward-sensitivity layout for liblsoda's and ros4's block
+  // solves (NULL: the solve's own layout, as long as the model is the installed one; another model's is dense)
+  const char *const *state;
+  int nState;
+} rx_peer_fns;
 typedef void (*t_dydt_lsoda_dum)(int *neq, double *t, double *A, double *DADT);
 typedef void (*t_jdum_lsoda)(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd);
 typedef int (*t_dydt_liblsoda)(double t, double *y, double *ydot, void *data);
@@ -171,6 +195,7 @@ typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 #define RXDF_REFUSE_SS_INF_DUR 4 // duration with a steady-state infusion
 #define RXDF_REFUSE_INDLIN 5     // one subject; indLin did not converge
 #define RXDF_REFUSE_UNSOLVED 6   // one subject; it could not be solved
+#define RXDF_REFUSE_SS_UNSUPPORTED 7 // evid_() steady state read as a plain dose
 
 #ifndef __RXODE2PTR_H__
 int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
@@ -192,6 +217,7 @@ int rxode2IndSolveThread(rx_solving_options_ind *ind);
 int rxode2IndNAllTimes(rx_solving_options_ind *ind);
 int rxode2OpNumLinCarry(rx_solving_options *op);
 int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
+int rxPeerSolvable(SEXP mv, int neq);
 // slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
 double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
@@ -843,18 +869,18 @@ static inline double dabs2(double x) {
   extern "C" int _rxEsPrN;
   extern "C" const int *_rxEsPrOff;
   extern "C" const int *_rxEsPrCmt;
-  extern "C" int _esSSDurOffCmt;
-  extern "C" int _esSSRateOffCmt;
-  extern "C" int _esSSFOffCmt;
-  extern "C" int _esSSDDurOffCmt;
-  extern "C" double _esSSAmt;
-  extern "C" double _esSSFDur;
-  extern "C" double _esSSFT0;
-  extern "C" int _esSSOffN;
-  extern "C" int _esSSIdx0;
-  extern "C" int _esSSIdx1;
-  extern "C" double _esSSF;
-  extern "C" double *_esSSdF;
+  extern "C" thread_local int _esSSDurOffCmt;
+  extern "C" thread_local int _esSSRateOffCmt;
+  extern "C" thread_local int _esSSFOffCmt;
+  extern "C" thread_local int _esSSDDurOffCmt;
+  extern "C" thread_local double _esSSAmt;
+  extern "C" thread_local double _esSSFDur;
+  extern "C" thread_local double _esSSFT0;
+  extern "C" thread_local int _esSSOffN;
+  extern "C" thread_local int _esSSIdx0;
+  extern "C" thread_local int _esSSIdx1;
+  extern "C" thread_local double _esSSF;
+  extern "C" thread_local double *_esSSdF;
   extern "C" void _esSSClear(int keep);
   extern "C" void _esSSClearCmt(int cmt);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
@@ -892,18 +918,18 @@ static inline double dabs2(double x) {
   extern int _rxEsPrN;
   extern const int *_rxEsPrOff;
   extern const int *_rxEsPrCmt;
-  extern int _esSSDurOffCmt;
-  extern int _esSSRateOffCmt;
-  extern int _esSSFOffCmt;
-  extern int _esSSDDurOffCmt;
-  extern double _esSSAmt;
-  extern double _esSSFDur;
-  extern double _esSSFT0;
-  extern int _esSSOffN;
-  extern int _esSSIdx0;
-  extern int _esSSIdx1;
-  extern double _esSSF;
-  extern double *_esSSdF;
+  extern __thread int _esSSDurOffCmt;
+  extern __thread int _esSSRateOffCmt;
+  extern __thread int _esSSFOffCmt;
+  extern __thread int _esSSDDurOffCmt;
+  extern __thread double _esSSAmt;
+  extern __thread double _esSSFDur;
+  extern __thread double _esSSFT0;
+  extern __thread int _esSSOffN;
+  extern __thread int _esSSIdx0;
+  extern __thread int _esSSIdx1;
+  extern __thread double _esSSF;
+  extern __thread double *_esSSdF;
   void _esSSClear(int keep);
   void _esSSClearCmt(int cmt);
   int _esSSSelect(rx_solving_options_ind *ind);

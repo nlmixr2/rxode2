@@ -345,13 +345,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
-# models, mtime() (its parameter acts only through the runtime switch jump) and
-# modeled alag/F/rate/dur (dose jumps, fixed sens layout).
+# models, mtime() and time switches `t >= g` (their parameter acts only through
+# the runtime switch jump) and modeled alag/F/rate/dur (dose jumps, fixed sens
+# layout).
 .rxSensCanPrune <- function(model, state) {
   if (
     length(model$..delayedStates) > 0L ||
       length(model$..mtimeOrd) > 0L ||
       length(model$..mtimeVars) > 0L ||
+      length(model$..tswOrd) > 0L ||
       length(model$..eventVars) > 0L
   ) {
     return(FALSE)
@@ -560,7 +562,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   `vars2` is kept).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
-#'   delay models.
+#'   delay models.  Default `getOption("rxode2.sensSymmetric", FALSE)`.
 #'   With `vars3`, `vars2` and `vars3` the same parameters (a subset of `vars`):
 #'   each unordered triple is built once, for `pa` before `pb` before `pc` among
 #'   `vars2` (a `pa` outside `vars2` is kept with `pb` before `pc`); it reads
@@ -575,7 +577,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE, prune = getOption("rxode2.sensPrune", FALSE)) {
+.rxSens <- function(
+  model,
+  vars,
+  vars2,
+  vars3,
+  symmetric = getOption("rxode2.sensSymmetric", FALSE),
+  prune = getOption("rxode2.sensPrune", FALSE)
+) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -629,7 +638,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     for (.i in seq_len(nrow(.grd))) {
       .x <- .grd[.i, ]
       .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
-      if (exists(.x[["s0"]], envir = model)) {
+      if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {
         .l <- eval(parse(text = .x[["s0D"]]))
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
@@ -844,8 +853,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 .rxFixR <- function(.newmod, addProp) {
-  if (!exists("..fixR", envir = .newmod)) {
-    if (exists("rx_r_", envir = .newmod)) {
+  if (!exists("..fixR", envir = .newmod, inherits = FALSE)) {
+    if (exists("rx_r_", envir = .newmod, inherits = FALSE)) {
       ## Breaks focei for non-trivial examples
       ## if (!.rxErrEnv$hasAdd) {
       ##   ## Convert abs() to abs1()

@@ -96,4 +96,11 @@ if (covB == \"same\" ||
       )
     )
   })
+
+  test_that("rxModelVars() of an unnamed list is an R error, not a crash (#2312)", {
+    .msg <- "need an rxode2-type object to extract model variables"
+    expect_error(rxModelVars(list()), .msg)
+    expect_error(rxModelVars_(list()), .msg)
+    expect_error(rxModelVars(list(1, "a")), .msg)
+  })
 })

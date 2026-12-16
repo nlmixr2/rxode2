@@ -111,10 +111,12 @@ rxTest({
     info <- m$eventSensInfo
     expect_equal(info$mode, "jump")
     expect_equal(nrow(info$map$map), 4L)
-    # constant F (expit(tf)) -> no eta-dependent F derivative; alag depends on
-    # eta_lag -> exactly one lag derivative row.
+    # alag depends on eta_lag -> exactly one lag derivative row.  F (expit(tf))
+    # has one row through the lag: tf may be a covariate, which moves with the
+    # arrival by its slope there (0 at run time when it is not one)
     expect_equal(nrow(info$derivs$lag), 1L)
-    expect_equal(nrow(info$derivs$f), 0L)
+    expect_equal(nrow(info$derivs$f), 1L)
+    expect_equal(info$derivs$f$param, "eta_lag")
   })
 
   test_that("eventSens='jump' on a model without sensitivities is a no-op", {
@@ -2825,6 +2827,51 @@ rxTest({
         ss(rate = -1) |> et(ts),
         c("tf", "tr")
       )
+    }
+  })
+
+  test_that("steady-state infusion longer than ii: second-order jump-sensitivities match FD (#2102)", {
+    # the pushed stops of solveSSinfLargeDur close each window's second-order
+    # terms too: fixed rate, fixed duration and lag-free modeled dur()/rate()
+    p0 <- c(cl = 3.5, v = 25, tf = 0.2, tr = 0)
+    Fv <- 1 / (1 + exp(-0.2))
+    body <- "d/dt(center) <- -cl / v * center"
+    Fth <- "f(center) <- 1 / (1 + exp(-tf))"
+    ts <- c(0.5, 1.7, 3.3, 5, 7.7, 9, 11.5, 13.1, 15.2, 19, 23, 27.3, 31, 37, 45) + 0.037
+    .sol <- function(m, ev, pp) as.data.frame(suppressWarnings(rxSolve(m, ev, params = pp, atol = 1e-12, rtol = 1e-12)))
+    chk2 <- function(mt, cs, p, ev) {
+      m1 <- rxode2(mt, calcSens = cs, eventSens = "jump")
+      f2 <- .sol(rxode2(mt, calcSens = cs, calcSens2 = cs, eventSens = "jump"), ev, p)
+      for (a in cs) {
+        nm <- sprintf("rx__sens_center_BY_%s__", a)
+        for (b in cs) {
+          .d <- function(h) {
+            pp <- pm <- p
+            pp[b] <- pp[b] + h
+            pm[b] <- pm[b] - h
+            (.sol(m1, ev, pp)[[nm]] - .sol(m1, ev, pm)[[nm]]) / (2 * h)
+          }
+          expect_equal(
+            f2[[sprintf("rx__sens_center_BY_%s_BY_%s__", a, b)]],
+            (4 * .d(5e-4) - .d(1e-3)) / 3,
+            tolerance = 1e-5,
+            label = paste(a, b)
+          )
+        }
+      }
+    }
+    for (mult in c(1.5, 3.2)) {
+      dur <- mult * 12
+      r <- Fv * 100 / dur
+      pd <- pr <- p0
+      pd[["tr"]] <- log(dur)
+      pr[["tr"]] <- log(r)
+      ss <- function(...) et(amt = 100, cmt = "center", ss = 1, ii = 12, ...)
+      mt <- paste(Fth, body, sep = "\n")
+      chk2(mt, c("tf", "cl"), p0, ss(rate = r) |> et(ts))
+      chk2(mt, c("tf", "cl"), p0, ss(dur = dur) |> et(ts))
+      chk2(paste(Fth, "dur(center) <- exp(tr)", body, sep = "\n"), c("tf", "tr"), pd, ss(rate = -2) |> et(ts))
+      chk2(paste(Fth, "rate(center) <- exp(tr)", body, sep = "\n"), c("tf", "tr"), pr, ss(rate = -1) |> et(ts))
     }
   })
 
