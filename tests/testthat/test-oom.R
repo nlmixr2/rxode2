@@ -178,6 +178,65 @@ test_that("rxSolve with file refuses a read-only directory the chunks cannot be 
   })
 })
 
+test_that("a failed chunked solve leaves the earlier solve at its prefix intact (#1968)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    .dir <- tempfile("oomrerun")
+    withr::defer(unlink(.dir, recursive = TRUE))
+    .prefix <- file.path(.dir, "pk")
+    .first <- as.data.frame(rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L))
+    .files <- sort(list.files(.dir))
+    .n <- 0L
+    local_mocked_bindings(.rxOomChunkDf = function(result, ids) {
+      .n <<- .n + 1L
+      if (.n == 2L) {
+        stop("chunk two failed")
+      }
+      as.data.frame(result)
+    })
+    expect_error(
+      rxSolve(mod, c(k = 0.5), et_pop, file = .prefix, chunkSize = 5L),
+      "chunk two failed"
+    )
+    # no staged file left, and the first solve's chunks are not overwritten
+    expect_identical(sort(list.files(.dir, all.files = TRUE, no.. = TRUE)), .files)
+    .m <- readRDS(paste0(.prefix, "_manifest.rds"))
+    expect_equal(as.data.frame(.rxSolveOomFromManifest(.m)), .first)
+  })
+})
+
+test_that("chunk files replace a symlink and refuse a directory in their place (#1968)", {
+  .dir <- tempfile("oomdest")
+  dir.create(.dir)
+  withr::defer(unlink(.dir, recursive = TRUE))
+  .base <- file.path(.dir, "pk")
+  dir.create(paste0(.base, "_params_00002.rds"))
+  expect_error(.rxOomChunkDestCheck(.base, 2L, "rds"), "pk_params_00002.rds' is a directory")
+  expect_null(.rxOomChunkDestCheck(.base, 1L, "rds"))
+  skip_on_os("windows")
+  .target <- file.path(.dir, "other.rds")
+  writeLines("keep", .target)
+  file.symlink(.target, paste0(.base, "_chunk_00001.rds"))
+  .staged <- .rxOomWriteChunk(data.frame(a = 1), FALSE, paste0(.base, "_chunk_00001.rxStage"))
+  expect_identical(
+    .rxOomChunkPublish(c(.staged, NA), .base, "chunk"),
+    c(paste0(.base, "_chunk_00001.rds"), NA)
+  )
+  expect_identical(readLines(.target), "keep")
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+})
+
+test_that("DuckDB is not used for chunk paths it would read as a glob (#1968)", {
+  withr::local_options(rxode2.oom.backend = "auto")
+  expect_false(.rxOomDuckOk(character(0)))
+  expect_false(.rxOomDuckOk("/a/study[1]/pk_chunk_00001.parquet"))
+  expect_false(.rxOomDuckOk("/a/b*/pk_chunk_00001.parquet"))
+  expect_identical(.rxOomDuckOk("/a/study1/pk_chunk_00001.parquet"), .rxOomHasDuckdb())
+})
+
 test_that("rxSolve with file writes the chunks beside the prefix, not in tempdir() (#1968)", {
   rxTest({
     mod <- rxode2({
@@ -589,8 +648,7 @@ test_that("the mirai path solves a model that calls an R user function", {
           ".inits",
           ".fwdCtlArgs",
           ".simetaOmega",
-          ".chunkBase",
-          ".chunkNo",
+          ".chunkFiles",
           ".backendOpt",
           ".useArrowWrite",
           ".h",

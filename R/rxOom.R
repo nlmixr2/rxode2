@@ -461,6 +461,17 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   }
   .nChunks <- ceiling(.nSub / .chunkSize)
   .chunkList <- split(.allIds, ceiling(seq_len(.nSub) / .chunkSize))
+  .rxOomChunkDestCheck(.chunkBase, .nChunks, if (.rxOomHasArrow()) "parquet" else "rds")
+  # chunks are written under names unique to this solve and renamed into place
+  # once all are solved, so a failed solve leaves an earlier one's files intact
+  .stage <- basename(tempfile("rx"))
+  on.exit(.rxOomChunkUnstage(.chunkBase, .stage), add = TRUE)
+  .stagedFiles <- function(.i) {
+    c(
+      chunk = paste0(.rxOomChunkFile(.chunkBase, "chunk", .i), ".", .stage),
+      params = paste0(.rxOomChunkFile(.chunkBase, "params", .i), ".", .stage)
+    )
+  }
 
   # `nSub` replicates a single subject event table into that many subjects.
   # The chunking cannot express it: chunks are cut by the ids the event table
@@ -852,7 +863,6 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
       .simetaOmega = .simetaOmega,
-      .chunkBase = .chunkBase,
       .backendOpt = .rxOomBackendOpt(),
       .useArrowWrite = .rxOomHasArrow(),
       .h = .rxOomDaemonHelpers()
@@ -869,7 +879,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
             .chunkIds = .in$ids,
             .chunkParams = .in$params,
             .chunkSigma = .in$sigma,
-            .chunkNo = .i
+            .chunkFiles = .stagedFiles(.i)
           )
         )
       },
@@ -904,15 +914,12 @@ rxMemSummary.rxEtFile <- function(x, ...) {
           .fwdCtlArgs
         )
       )
-      .outFiles[.i] <- .rxOomWriteChunk(
-        .rxOomChunkDf(.result, .in$ids),
-        .useArrow,
-        .rxOomChunkFile(.chunkBase, "chunk", .i)
-      )
+      .staged <- .stagedFiles(.i)
+      .outFiles[.i] <- .rxOomWriteChunk(.rxOomChunkDf(.result, .in$ids), .useArrow, .staged[["chunk"]])
       .paramFiles[.i] <- .rxOomWriteChunk(
         .rxOomChunkParams(.result, .in$ids, .rxOomParamsIds),
         .useArrow,
-        .rxOomChunkFile(.chunkBase, "params", .i)
+        .staged[["params"]]
       )
       .manifest$nrows[.i] <- nrow(.result)
       if (is.null(.manifest$inits)) {
@@ -921,6 +928,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     }
   }
 
+  .outFiles <- .rxOomChunkPublish(.outFiles, .chunkBase, "chunk")
+  .paramFiles <- .rxOomChunkPublish(.paramFiles, .chunkBase, "params")
   for (.i in seq_len(.nChunks)) {
     .manifest$chunks[.i] <- .outFiles[.i]
   }
@@ -968,6 +977,11 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 
 .rxOomBackendOpt <- function() {
   match.arg(getOption("rxode2.oom.backend", "auto"), c("auto", "duckdb", "arrow", "rds"))
+}
+
+# DuckDB only for paths without glob characters, which read_parquet() expands.
+.rxOomDuckOk <- function(files) {
+  length(files) > 0L && !any(grepl("[*?[]", files)) && .rxOomHasDuckdb()
 }
 
 .rxOomHasDuckdb <- function() {
@@ -1027,8 +1041,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .chunkSigma,
   .inits,
   .fwdCtlArgs,
-  .chunkBase,
-  .chunkNo,
+  .chunkFiles,
   .backendOpt,
   .useArrowWrite,
   .h,
@@ -1061,12 +1074,12 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   )
   .df <- .h$chunkDf(.result, .chunkIds)
   list(
-    file = .h$write(.df, .useArrowWrite, .h$chunkFile(.chunkBase, "chunk", .chunkNo)),
+    file = .h$write(.df, .useArrowWrite, .chunkFiles[["chunk"]]),
     nrows = nrow(.df),
     paramFile = .h$write(
       .h$chunkParams(.result, .chunkIds, .h$paramsIds),
       .useArrowWrite,
-      .h$chunkFile(.chunkBase, "params", .chunkNo)
+      .chunkFiles[["params"]]
     ),
     dropped = .ctl$dropped,
     rxVersion = as.character(utils::packageVersion("rxode2")),
@@ -1085,7 +1098,6 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
     write = .rxOomWriteChunk,
-    chunkFile = .rxOomChunkFile,
     udfEnvir = .rxOomDaemonUdfEnvir
   )
 }
@@ -1286,6 +1298,45 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   sprintf("%s_%s_%05d", base, kind, as.integer(i))
 }
 
+# Refuse, before any chunk is solved, a chunk file name taken by a directory.
+.rxOomChunkDestCheck <- function(base, nChunks, ext) {
+  .f <- paste0(
+    .rxOomChunkFile(base, rep(c("chunk", "params"), each = nChunks), rep(seq_len(nChunks), 2L)),
+    ".",
+    ext
+  )
+  .d <- .f[dir.exists(.f)]
+  if (length(.d) > 0L) {
+    stop("the chunk file '", .d[1L], "' is a directory", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+# Rename the staged chunk files to `<base>_<kind>_NNNNN.<ext>` (a rename
+# replaces a symlink there rather than writing through it); NA stays NA.
+.rxOomChunkPublish <- function(staged, base, kind) {
+  .ok <- !is.na(staged)
+  .final <- rep(NA_character_, length(staged))
+  .final[.ok] <- paste0(
+    .rxOomChunkFile(base, kind, which(.ok)),
+    ".",
+    tools::file_ext(staged[.ok])
+  )
+  for (.i in which(.ok)) {
+    if (!isTRUE(file.rename(staged[.i], .final[.i]))) {
+      stop("cannot write the chunk file '", .final[.i], "'", call. = FALSE)
+    }
+  }
+  .final
+}
+
+# Remove the staged chunk files a solve left behind.
+.rxOomChunkUnstage <- function(base, stage) {
+  .dir <- dirname(base)
+  .f <- list.files(.dir, pattern = paste0("\\.", stage, "\\.(parquet|rds)$"), all.files = TRUE)
+  unlink(file.path(.dir, .f), expand = FALSE)
+}
+
 # Write one chunk table to `file` plus ".parquet" (or ".rds") and return that
 # path; NA for no table.
 .rxOomWriteChunk <- function(x, useArrow, file) {
@@ -1404,7 +1455,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 .rxOomParams <- function(manifest) {
   .pc <- manifest$paramChunks
   .pq <- .rxOomParquetFiles(.pc)
-  .ret <- if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  .ret <- if (.rxOomDuckOk(.pq)) {
     .rxOomDuckQuery(.pq, "SELECT * FROM {tbl}")
   } else if (length(.pq) > 0L && .rxOomHasArrow()) {
     do.call(rbind, lapply(.pq, function(.f) as.data.frame(arrow::read_parquet(.f))))
@@ -1439,7 +1490,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Backend label for the print footer.
 .rxOomBackend <- function(manifest) {
   if (.rxOomHasParquet(manifest)) {
-    if (.rxOomHasDuckdb()) {
+    if (.rxOomDuckOk(.rxOomParquetFiles(manifest$chunks))) {
       return(" [DuckDB/Arrow-backed]")
     }
     if (.rxOomHasArrow()) return(" [Arrow-backed]")
@@ -1616,7 +1667,7 @@ as.data.table.rxSolveOom <- function(x, keep.rownames = FALSE, ...) {
 head.rxSolveOom <- function(x, n = 6L, ...) {
   .m <- attr(x, "manifest")
   .pq <- .rxOomParquetFiles(.m$chunks)
-  if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  if (.rxOomDuckOk(.pq)) {
     return(.rxOomDuckQuery(.pq, sprintf("SELECT * FROM {tbl} LIMIT %d", as.integer(n))))
   }
   if (length(.pq) > 0L && .rxOomHasArrow()) {
@@ -1663,7 +1714,7 @@ head.rxSolveOom <- function(x, n = 6L, ...) {
     return(.m$thetaMat)
   }
   .pq <- .rxOomParquetFiles(.m$chunks)
-  if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  if (.rxOomDuckOk(.pq)) {
     .r <- .rxOomDuckQuery(.pq, sprintf('SELECT "%s" FROM {tbl}', gsub('"', '""', name)))
     return(.r[[1L]])
   }
@@ -1679,7 +1730,7 @@ head.rxSolveOom <- function(x, n = 6L, ...) {
 # Column count from the first chunk's schema (cheap: header-only for parquet).
 .rxOomNcol <- function(manifest) {
   .pq <- .rxOomParquetFiles(manifest$chunks)
-  if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  if (.rxOomDuckOk(.pq)) {
     return(nrow(.rxOomDuckQuery(.pq[1L], "DESCRIBE SELECT * FROM {tbl}")))
   }
   if (length(.pq) > 0L && .rxOomHasArrow()) {
