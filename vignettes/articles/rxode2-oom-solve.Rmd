@@ -200,7 +200,9 @@ res_persist <- rxSolve(pkModel, ev,
 
 Files written will be `output/my_sim_chunk_00001.parquet`, ...,
 `output/my_sim_params_00001.parquet`, ... and
-`output/my_sim_manifest.rds`.  Reload the manifest later:
+`output/my_sim_manifest.rds`.  Solving again with the same `file` replaces
+them, so an earlier result at that prefix then reads the new files.  Reload the
+manifest later:
 
 ```r
 manifest <- readRDS("output/my_sim_manifest.rds")

@@ -461,7 +461,12 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   }
   .nChunks <- ceiling(.nSub / .chunkSize)
   .chunkList <- split(.allIds, ceiling(seq_len(.nSub) / .chunkSize))
-  .rxOomChunkDestCheck(.chunkBase, .nChunks, if (.rxOomHasArrow()) "parquet" else "rds")
+  .rxOomChunkDestCheck(
+    .chunkBase,
+    .nChunks,
+    if (.rxOomHasArrow()) "parquet" else "rds",
+    path.expand(paste0(.prefix, "_manifest.rds"))
+  )
   # chunks are written under names unique to this solve and renamed into place
   # once all are solved, so a failed solve leaves an earlier one's files intact
   .stage <- basename(tempfile("rx"))
@@ -928,8 +933,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     }
   }
 
-  .outFiles <- .rxOomChunkPublish(.outFiles, .chunkBase, "chunk")
-  .paramFiles <- .rxOomChunkPublish(.paramFiles, .chunkBase, "params")
+  .published <- .rxOomChunkPublish(list(chunk = .outFiles, params = .paramFiles), .chunkBase, .stage)
+  .outFiles <- .published$chunk
+  .paramFiles <- .published$params
   for (.i in seq_len(.nChunks)) {
     .manifest$chunks[.i] <- .outFiles[.i]
   }
@@ -1299,7 +1305,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 }
 
 # Refuse, before any chunk is solved, a chunk file name taken by a directory.
-.rxOomChunkDestCheck <- function(base, nChunks, ext) {
+.rxOomChunkDestCheck <- function(base, nChunks, ext, manifest) {
   .f <- paste0(
     .rxOomChunkFile(base, rep(c("chunk", "params"), each = nChunks), rep(seq_len(nChunks), 2L)),
     ".",
@@ -1309,30 +1315,74 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (length(.d) > 0L) {
     stop("the chunk file '", .d[1L], "' is a directory", call. = FALSE)
   }
+  # nor may the manifest, written last, be (a link to) one of them
+  .e <- .f[file.exists(.f)]
+  if (length(.e) > 0L && file.exists(manifest)) {
+    .same <- .e[normalizePath(.e) == normalizePath(manifest)]
+    if (length(.same) > 0L) {
+      stop("the manifest '", manifest, "' is the chunk file '", .same[1L], "'", call. = FALSE)
+    }
+  }
   invisible(NULL)
 }
 
-# Rename the staged chunk files to `<base>_<kind>_NNNNN.<ext>` (a rename
-# replaces a symlink there rather than writing through it); NA stays NA.
-.rxOomChunkPublish <- function(staged, base, kind) {
-  .ok <- !is.na(staged)
-  .final <- rep(NA_character_, length(staged))
-  .final[.ok] <- paste0(
-    .rxOomChunkFile(base, kind, which(.ok)),
-    ".",
-    tools::file_ext(staged[.ok])
-  )
-  for (.i in which(.ok)) {
-    if (!isTRUE(file.rename(staged[.i], .final[.i]))) {
-      stop("cannot write the chunk file '", .final[.i], "'", call. = FALSE)
+# The directory the chunk files are in (`base` ends in "/" for a "dir/" prefix).
+.rxOomChunkDir <- function(base) dirname(paste0(base, "_"))
+
+# Whether `f` is there, a symlink with no target included.
+.rxOomPathThere <- function(f) {
+  .l <- Sys.readlink(f)
+  file.exists(f) | (!is.na(.l) & nzchar(.l))
+}
+
+# Rename the staged chunk files (a named list of vectors, one per kind, NA for
+# no file) to `<base>_<kind>_NNNNN.<ext>`, all or none: the files they replace
+# are moved aside first and moved back if any rename fails.  A rename replaces
+# a symlink rather than writing through it.
+.rxOomChunkPublish <- function(staged, base, stage) {
+  .final <- lapply(names(staged), function(.kind) {
+    .s <- staged[[.kind]]
+    .ok <- !is.na(.s)
+    .r <- rep(NA_character_, length(.s))
+    .r[.ok] <- paste0(.rxOomChunkFile(base, .kind, which(.ok)), ".", tools::file_ext(.s[.ok]))
+    .r
+  })
+  names(.final) <- names(staged)
+  .from <- unlist(staged, use.names = FALSE)
+  .to <- unlist(.final, use.names = FALSE)
+  .keep <- !is.na(.from)
+  .from <- .from[.keep]
+  .to <- .to[.keep]
+  .old <- .to[.rxOomPathThere(.to)]
+  .bak <- paste0(.old, ".", stage, ".old")
+  .moved <- 0L
+  .placed <- 0L
+  .undo <- function(what) {
+    unlink(.to[seq_len(.placed)], expand = FALSE)
+    for (.j in rev(seq_len(.moved))) {
+      file.rename(.bak[.j], .old[.j])
     }
+    stop("cannot write the chunk file '", what, "'", call. = FALSE)
   }
+  for (.j in seq_along(.old)) {
+    if (!isTRUE(suppressWarnings(file.rename(.old[.j], .bak[.j])))) {
+      .undo(.old[.j])
+    }
+    .moved <- .j
+  }
+  for (.j in seq_along(.to)) {
+    if (!isTRUE(suppressWarnings(file.rename(.from[.j], .to[.j])))) {
+      .undo(.to[.j])
+    }
+    .placed <- .j
+  }
+  unlink(.bak, expand = FALSE)
   .final
 }
 
 # Remove the staged chunk files a solve left behind.
 .rxOomChunkUnstage <- function(base, stage) {
-  .dir <- dirname(base)
+  .dir <- .rxOomChunkDir(base)
   .f <- list.files(.dir, pattern = paste0("\\.", stage, "\\.(parquet|rds)$"), all.files = TRUE)
   unlink(file.path(.dir, .f), expand = FALSE)
 }

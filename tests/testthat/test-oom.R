@@ -214,19 +214,43 @@ test_that("chunk files replace a symlink and refuse a directory in their place (
   withr::defer(unlink(.dir, recursive = TRUE))
   .base <- file.path(.dir, "pk")
   dir.create(paste0(.base, "_params_00002.rds"))
-  expect_error(.rxOomChunkDestCheck(.base, 2L, "rds"), "pk_params_00002.rds' is a directory")
-  expect_null(.rxOomChunkDestCheck(.base, 1L, "rds"))
+  .man <- paste0(.base, "_manifest.rds")
+  expect_error(.rxOomChunkDestCheck(.base, 2L, "rds", .man), "pk_params_00002.rds' is a directory")
+  expect_null(.rxOomChunkDestCheck(.base, 1L, "rds", .man))
   skip_on_os("windows")
   .target <- file.path(.dir, "other.rds")
   writeLines("keep", .target)
   file.symlink(.target, paste0(.base, "_chunk_00001.rds"))
   .staged <- .rxOomWriteChunk(data.frame(a = 1), FALSE, paste0(.base, "_chunk_00001.rxStage"))
   expect_identical(
-    .rxOomChunkPublish(c(.staged, NA), .base, "chunk"),
-    c(paste0(.base, "_chunk_00001.rds"), NA)
+    .rxOomChunkPublish(list(chunk = c(.staged, NA)), .base, "rxStage"),
+    list(chunk = c(paste0(.base, "_chunk_00001.rds"), NA))
   )
   expect_identical(readLines(.target), "keep")
   expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+  expect_identical(sort(list.files(.dir)), c("other.rds", "pk_chunk_00001.rds", "pk_params_00002.rds"))
+
+  # a manifest linked to a chunk file would overwrite it when saved last
+  file.symlink(paste0(.base, "_chunk_00001.rds"), .man)
+  expect_error(.rxOomChunkDestCheck(.base, 1L, "rds", .man), "is the chunk file")
+
+  # all or none: a rename that fails puts back the files already replaced
+  .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS2"))
+  .s2 <- .rxOomWriteChunk(data.frame(a = 3), FALSE, paste0(.base, "_chunk_00002.rxS2"))
+  unlink(.s2)
+  expect_error(
+    .rxOomChunkPublish(list(chunk = c(.s1, .s2)), .base, "rxS2"),
+    "cannot write the chunk file"
+  )
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+  expect_false(any(grepl("\\.old$", list.files(.dir))))
+
+  # a "dir/" prefix stages and cleans up inside dir
+  .slash <- paste0(file.path(.dir, "slash"), "/")
+  dir.create(.slash)
+  .rxOomWriteChunk(data.frame(a = 1), FALSE, paste0(.slash, "_chunk_00001.rxS3"))
+  .rxOomChunkUnstage(.slash, "rxS3")
+  expect_identical(list.files(.slash), character(0))
 })
 
 test_that("DuckDB is not used for chunk paths it would read as a glob (#1968)", {
