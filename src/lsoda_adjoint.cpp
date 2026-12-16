@@ -1979,7 +1979,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // (lsWinRows), as the forward solve read rate()/dur()/f(), not at the step (#2475).
   // rec: its record's sorted position (-1: none), whose covariates a tied time reads
   struct lsAdjWin { double t; int seg, ni, cmt, rec; };
-  std::vector<lsAdjWin> lsWin;
+  std::vector<lsAdjWin, rxAdjAlloc<lsAdjWin, true> > lsWin;   // the heap kind
   auto lsWinAdd = [&](double t, int seg, int ni, int cmt, int rec) -> int {   // seg < 0: the last segment starting by t
     int s0 = seg;
     if (s0 < 0) { s0 = 0; for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= t + 1e-8; ++sg) s0 = (int)sg; }
