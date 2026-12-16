@@ -3286,7 +3286,9 @@ rxEventSensDeactivate <- function() {
 #' (`.rxSensEventPrune()`) carries the fingerprint `rx__sensEvFp__~<hash>` of
 #' those quantities and the parameters each reads (`.rxSensEventFp()`).  When
 #' the model text no longer gives the same fingerprint (edited after pruning),
-#' the pruned rows and first-order structural zeros would be read as 0.
+#' the pruned rows and first-order structural zeros would be read as 0.  A
+#' pruned layout without a fingerprint (pruned with no modeled dose quantity or
+#' mtime()) is refused once the model has one.
 #'
 #' Run by `rxode2()` for every sensitivity model, whatever its event-sensitivity
 #' mode (the finite-difference fallback reads the pruned layout too).
@@ -3301,6 +3303,20 @@ rxEventSensDeactivate <- function() {
     gregexpr("(?m)^rx__sensEvFp__[~=][0-9]+(\\.[0-9]*)?([eE][+]?[0-9]+)?(?=;|$)", .mv$model["normModel"], perl = TRUE)
   )[[1]]
   if (length(.fp) == 0L) {
+    ## .rxSens() prunes a model with modeled dose quantities or mtime() only
+    ## through the fingerprinted second order, so a pruned layout without one
+    ## (a per-state jump list) had them added afterwards
+    if (
+      (length(unlist(.rxEventSensProp(.mv))) > 0L || isTRUE(as.integer(.mv$nMtime) > 0L)) &&
+        .rxSensLooksPruned(.mv)
+    ) {
+      stop(
+        "the model's pruned sensitivities were built without the modeled ",
+        "alag()/f()/rate()/dur()/mtime() it has now; rebuild the sensitivities from the ",
+        "edited model, or build them with prune = FALSE",
+        call. = FALSE
+      )
+    }
     return(invisible(NULL))
   }
   map <- .rxEventSensMap(obj)
