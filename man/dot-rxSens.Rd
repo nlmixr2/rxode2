@@ -9,7 +9,7 @@
   vars,
   vars2,
   vars3,
-  symmetric = FALSE,
+  symmetric = getOption("rxode2.sensSymmetric", FALSE),
   prune = getOption("rxode2.sensPrune", FALSE)
 )
 }
