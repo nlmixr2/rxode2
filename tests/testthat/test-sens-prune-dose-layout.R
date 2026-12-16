@@ -95,9 +95,9 @@ rxTest({
     .t2 <- .rxSensTangent(.m2, c("a", "b", "c"), "k")$model
     expect_error(rxode2(.t2), NA)
     expect_error(rxode2(sub("alag(x)=exp(k)", "alag(x)=exp(k+a)", .t2, fixed = TRUE)), .msg)
-    ## an assignment merely ending in the fingerprint name is not one
+    ## an assignment merely ending in the fingerprint name, or a string holding it, is not one
     .d <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
-    expect_error(rxode2(paste0(.d, "\nmyrx__sensEvFp__~1")), NA)
+    expect_error(rxode2(paste0(.d, "\nmyrx__sensEvFp__~1\nlab <- \"rx__sensEvFp__~1\"")), NA)
     ## also with finite-difference event sensitivities
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt), eventSens = "fd"), .msg)
     ## a dense build carries no fingerprint

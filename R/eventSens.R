@@ -3273,7 +3273,7 @@ rxEventSensDeactivate <- function() {
   .mv <- rxModelVars(obj)
   .fp <- regmatches(
     .mv$model["normModel"],
-    gregexpr("(?<![A-Za-z0-9_.])rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"], perl = TRUE)
+    gregexpr("(?m)^rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"], perl = TRUE)
   )[[1]]
   if (length(.fp) == 0L) {
     return(invisible(NULL))
