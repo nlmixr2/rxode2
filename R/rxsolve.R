@@ -2835,11 +2835,6 @@ rxSolve <- function(
     .rxSeedRestore <- .rxSeedSuspend()
     on.exit(.rxSeedRestore(), add = TRUE)
   }
-  # the C silent flag follows this call's message suppression, and the
-  # caller's value is put back when the solve is done
-  .rxSilentPrev <- .rxGetSilent()
-  on.exit(.rxSetSilent(.rxSilentPrev), add = TRUE)
-  .rxSetSilent(.rxMsgSilent())
   UseMethod("rxSolve")
 }
 
