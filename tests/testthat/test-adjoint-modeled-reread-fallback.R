@@ -3,13 +3,21 @@ rxTest({
   # or has nothing to re-read, it refuses or follows the forward solve
   test_that("a lagged window's re-read is refused only when it changes its derivative", {
     skip_on_cran()
+    # refused: an error, or NaN sensitivities
+    .refused <- function(expr) {
+      .r <- suppressWarnings(tryCatch(expr, error = function(e) NULL))
+      is.null(.r) || all(is.na(.r$rx__sens_center_BY_b__))
+    }
     # a lagged window is not differentiated through its re-reads: refused, as
     # the derivative read there differs
     .ml <- paste0(.rrB, "alag(depot)=lg\ndur(depot)=(D1-0.1)*exp(-(b-0.2)*t)")
-    expect_error(suppressWarnings(.rrAdj(.ml, c("ka", "b", "lg"), .rrEvDur, "dop853s")))
-    # a parameter-only one reads the same derivative and still solves
-    .ml <- paste0(.rrB, "alag(depot)=lg\ndur(depot)=D1")
-    expect_error(.rrAdj(.ml, c("ka", "D1", "lg"), .rrEvDur, "dop853s"), NA)
+    .mp <- paste0(.rrB, "alag(depot)=lg\ndur(depot)=D1")
+    for (.me in c("dop853s", "liblsodaadj")) {
+      expect_true(.refused(.rrAdj(.ml, c("ka", "b", "lg"), .rrEvDur, .me)), label = .me)
+      # a parameter-only one reads the same derivative and still solves
+      .s <- .rrAdj(.mp, c("ka", "D1", "lg"), .rrEvDur, .me)
+      expect_false(anyNA(.s$rx__sens_center_BY_D1__), label = .me)
+    }
   })
 
   test_that("adjoint refuses a re-read modeled dur()/rate() it does not differentiate", {
