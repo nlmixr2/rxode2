@@ -1501,9 +1501,10 @@
 #'
 #' @param file Character string giving a file path prefix for out-of-memory
 #'   chunk solving. When set, `rxSolve()` splits subjects into chunks, writes
-#'   each chunk's result to `<file>_chunk_NNNNN.parquet` (or `.rds` if
-#'   `arrow` is unavailable), and returns an `rxSolveOom` object. The manifest
-#'   is saved to `<file>_manifest.rds`. Set to `NULL` (default) to use the
+#'   each chunk's result to `<file>_chunk_NNNNN.parquet` and its parameters
+#'   to `<file>_params_NNNNN.parquet` (or `.rds` if `arrow` is unavailable),
+#'   and returns an `rxSolveOom` object. The manifest is saved to
+#'   `<file>_manifest.rds`; together they persist after the session ends. Set to `NULL` (default) to use the
 #'   normal in-memory path.
 #'
 #'   A chunked solve draws the parameters once in the parent so that every

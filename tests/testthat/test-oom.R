@@ -94,7 +94,7 @@ test_that("rxSolve with file refuses an unwritable manifest before solving any c
       d/dt(A) <- -k * A
     })
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
-    # chunks are written to tempdir(); none may appear when the solve is refused
+    # nothing may appear in tempdir() when the solve is refused
     .refused <- function(prefix, msg) {
       .before <- list.files(tempdir())
       expect_error(
@@ -148,7 +148,7 @@ test_that("rxSolve with file refuses an unwritable manifest before solving any c
   })
 })
 
-test_that("rxSolve with file overwrites a writable manifest in a read-only directory (#1969)", {
+test_that("rxSolve with file refuses a read-only directory the chunks cannot be written to (#1968)", {
   skip_on_os("windows")
   rxTest({
     mod <- rxode2({
@@ -169,10 +169,49 @@ test_that("rxSolve with file overwrites a writable manifest in a read-only direc
     saveRDS(list(), paste0(.prefix, "_manifest.rds"))
     Sys.chmod(.ro, "0555")
     skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
-    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
-    expect_s3_class(out, "rxSolveOom")
+    expect_error(
+      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L),
+      "cannot write the chunk files"
+    )
     expect_identical(list.files(.ro), "pk_manifest.rds")
-    expect_equal(readRDS(paste0(.prefix, "_manifest.rds"))$prefix, .prefix)
+    expect_identical(readRDS(paste0(.prefix, "_manifest.rds")), list())
+  })
+})
+
+test_that("rxSolve with file writes the chunks beside the prefix, not in tempdir() (#1968)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    .dir <- tempfile("oompersist")
+    withr::defer(unlink(.dir, recursive = TRUE))
+    # a relative prefix, as in the article
+    .solve <- function(...) {
+      withr::with_dir(
+        tempdir(),
+        rxSolve(mod, c(k = 0.1), et_pop, file = file.path(basename(.dir), "pk"), chunkSize = 5L, ...)
+      )
+    }
+    .check <- function(out) {
+      force(out)
+      .ext <- if (.rxOomHasArrow()) "parquet" else "rds"
+      .want <- c(
+        sprintf("pk_chunk_%05d.%s", 1:2, .ext),
+        "pk_manifest.rds",
+        sprintf("pk_params_%05d.%s", 1:2, .ext)
+      )
+      expect_identical(sort(list.files(.dir)), sort(.want))
+      .m <- readRDS(file.path(.dir, "pk_manifest.rds"))
+      .abs <- normalizePath(.dir)
+      expect_identical(.m$chunks, file.path(.abs, sprintf("pk_chunk_%05d.%s", 1:2, .ext)))
+      expect_identical(.m$paramChunks, file.path(.abs, sprintf("pk_params_%05d.%s", 1:2, .ext)))
+      expect_equal(nrow(as.data.frame(out)), 10L * 25L)
+    }
+    .check(.solve())
+    skip_if_not_installed("mirai")
+    unlink(.dir, recursive = TRUE)
+    .check(.solve(parallel = 2))
   })
 })
 
@@ -550,7 +589,8 @@ test_that("the mirai path solves a model that calls an R user function", {
           ".inits",
           ".fwdCtlArgs",
           ".simetaOmega",
-          ".mainTmp",
+          ".chunkBase",
+          ".chunkNo",
           ".backendOpt",
           ".useArrowWrite",
           ".h",

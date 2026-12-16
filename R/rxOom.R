@@ -316,8 +316,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   )
 }
 
-# Create the directory the 'file=' manifest is written to, and fail before
-# solving any chunk if the manifest cannot be written there.
+# Create the directory the 'file=' manifest and chunks are written to, fail
+# before solving any chunk if they cannot be written there, and return the
+# absolute path the chunk file names start with.
 .rxOomPrefixDir <- function(prefix) {
   # expanded, so unlink(expand = FALSE) below sees the file file.create() made
   .manifest <- path.expand(paste0(prefix, "_manifest.rds"))
@@ -376,14 +377,24 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (!isTRUE(.ok)) {
     .fail(paste0("cannot write the manifest '", .manifest, "'"))
   }
-  invisible(.dir)
+  # the chunks are new files beside the manifest
+  .probe <- tempfile("rxChunkProbe", tmpdir = .dir)
+  if (!isTRUE(suppressWarnings(file.create(.probe, showWarnings = FALSE)))) {
+    .fail(paste0("cannot write the chunk files in '", .dir, "'"))
+  }
+  unlink(.probe, expand = FALSE)
+  # absolute, so a mirai daemon writes to the same place
+  file.path(
+    normalizePath(.dir, mustWork = TRUE),
+    sub("_manifest\\.rds$", "", basename(.manifest))
+  )
 }
 
 # -- Main OOM solve loop -------------------------------------------------------
 
 .rxSolveOom <- function(object, params, events, inits, .ctl, .envir = parent.frame()) {
   .prefix <- .ctl$file
-  .rxOomPrefixDir(.prefix)
+  .chunkBase <- .rxOomPrefixDir(.prefix)
   .nDaemons <- if (is.null(.ctl$parallel)) 0L else as.integer(.ctl$parallel)
   .useMirai <- .nDaemons > 0L && requireNamespace("mirai", quietly = TRUE)
 
@@ -841,7 +852,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
       .simetaOmega = .simetaOmega,
-      .mainTmp = tempdir(),
+      .chunkBase = .chunkBase,
       .backendOpt = .rxOomBackendOpt(),
       .useArrowWrite = .rxOomHasArrow(),
       .h = .rxOomDaemonHelpers()
@@ -853,7 +864,13 @@ rxMemSummary.rxEtFile <- function(x, ...) {
         .in <- .chunkInputs(.i)
         c(
           .common,
-          list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
+          list(
+            .chunkEv = .in$events,
+            .chunkIds = .in$ids,
+            .chunkParams = .in$params,
+            .chunkSigma = .in$sigma,
+            .chunkNo = .i
+          )
         )
       },
       udf = .udf
@@ -887,11 +904,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
           .fwdCtlArgs
         )
       )
-      .outFiles[.i] <- .rxOomWriteChunk(.rxOomChunkDf(.result, .in$ids), .useArrow, tempdir())
+      .outFiles[.i] <- .rxOomWriteChunk(
+        .rxOomChunkDf(.result, .in$ids),
+        .useArrow,
+        .rxOomChunkFile(.chunkBase, "chunk", .i)
+      )
       .paramFiles[.i] <- .rxOomWriteChunk(
         .rxOomChunkParams(.result, .in$ids, .rxOomParamsIds),
         .useArrow,
-        tempdir()
+        .rxOomChunkFile(.chunkBase, "params", .i)
       )
       .manifest$nrows[.i] <- nrow(.result)
       if (is.null(.manifest$inits)) {
@@ -1006,7 +1027,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .chunkSigma,
   .inits,
   .fwdCtlArgs,
-  .mainTmp,
+  .chunkBase,
+  .chunkNo,
   .backendOpt,
   .useArrowWrite,
   .h,
@@ -1038,11 +1060,14 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     )
   )
   .df <- .h$chunkDf(.result, .chunkIds)
-  # written to the parent's tempdir: a daemon's own is removed when it shuts down
   list(
-    file = .h$write(.df, .useArrowWrite, .mainTmp),
+    file = .h$write(.df, .useArrowWrite, .h$chunkFile(.chunkBase, "chunk", .chunkNo)),
     nrows = nrow(.df),
-    paramFile = .h$write(.h$chunkParams(.result, .chunkIds, .h$paramsIds), .useArrowWrite, .mainTmp),
+    paramFile = .h$write(
+      .h$chunkParams(.result, .chunkIds, .h$paramsIds),
+      .useArrowWrite,
+      .h$chunkFile(.chunkBase, "params", .chunkNo)
+    ),
     dropped = .ctl$dropped,
     rxVersion = as.character(utils::packageVersion("rxode2")),
     inits = tryCatch(.result$inits, error = function(e) NULL)
@@ -1060,6 +1085,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
     write = .rxOomWriteChunk,
+    chunkFile = .rxOomChunkFile,
     udfEnvir = .rxOomDaemonUdfEnvir
   )
 }
@@ -1255,17 +1281,22 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   paramsIds(.pars, ids)
 }
 
-# Write one chunk table to a temporary parquet (or rds) file under `tmpdir`;
-# NA for no table.
-.rxOomWriteChunk <- function(x, useArrow, tmpdir) {
+# `<base>_<kind>_NNNNN`, chunk i's file name without its extension.
+.rxOomChunkFile <- function(base, kind, i) {
+  sprintf("%s_%s_%05d", base, kind, as.integer(i))
+}
+
+# Write one chunk table to `file` plus ".parquet" (or ".rds") and return that
+# path; NA for no table.
+.rxOomWriteChunk <- function(x, useArrow, file) {
   if (is.null(x)) {
     return(NA_character_)
   }
   if (useArrow) {
-    .f <- tempfile(fileext = ".parquet", tmpdir = tmpdir)
+    .f <- paste0(file, ".parquet")
     arrow::write_parquet(x, .f)
   } else {
-    .f <- tempfile(fileext = ".rds", tmpdir = tmpdir)
+    .f <- paste0(file, ".rds")
     saveRDS(x, .f)
   }
   .f
