@@ -16,11 +16,11 @@ rxTest({
     skip_on_cran()
     .md <- paste0(.rrB, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)")
     expect_error(
-      .rrAdj(.md, c("ka", "cl", "D1", "D2"), .rrEvDur, "liblsodaadj"),
+      .rrAdj(.md, c("ka", "cl", "D1", "D2"), .rrEvDur, "cvodesadj"),
       "modeled dur\\(\\) that can change during an infusion"
     )
     expect_error(
-      .rrAdj(paste0(.rrB, "rate(depot)=R1+t"), c("ka", "R1"), .rrEvRate, "liblsodaadj"),
+      .rrAdj(paste0(.rrB, "rate(depot)=R1+t"), c("ka", "R1"), .rrEvRate, "cvodesadj"),
       "modeled rate\\(\\) that can change"
     )
     # the forward solve is not touched
@@ -57,14 +57,14 @@ rxTest({
       )
     }
     .mr <- paste0(.rrB, "rate(depot)=R1")
-    expect_error(.rrAdj(.mr, c("ka", "R1"), .rrEvRate, "liblsodaadj"), NA)
+    expect_error(.rrAdj(.mr, c("ka", "R1"), .rrEvRate, "cvodesadj"), NA)
     # data with no modeled infusion: nothing to re-read
     expect_error(
       .rrAdj(
         paste0(.rrB, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)"),
         c("ka", "D1"),
         et(et(amt = 100, cmt = "depot", rate = 50), c(1, 3, 5)),
-        "liblsodaadj"
+        "cvodesadj"
       ),
       NA
     )
@@ -75,9 +75,9 @@ rxTest({
     .md <- paste0(.rrB, "dur(depot)=D1*WT")
     .d <- as.data.frame(.rrEvDur)
     .d$WT <- 1
-    expect_error(.rrAdj(.md, c("ka", "D1"), .d, "liblsodaadj"), NA)
+    expect_error(.rrAdj(.md, c("ka", "D1"), .d, "cvodesadj"), NA)
     .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
-    expect_error(.rrAdj(.md, c("ka", "D1"), .d, "liblsodaadj"), "modeled dur\\(\\) that can change")
+    expect_error(.rrAdj(.md, c("ka", "D1"), .d, "cvodesadj"), "modeled dur\\(\\) that can change")
   })
 
   test_that("the reread check sees time functions, overridden defaults, case and addl repeats", {

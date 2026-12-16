@@ -3226,8 +3226,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
 #'
 #' Called for an expanded adjoint model solved with an adjoint method.  The
-#' rk4s family differentiates the re-read (rxode2#2085); the other adjoint
-#' drivers read the value at the dose only.
+#' rk4s family and liblsodaadj differentiate the re-read (rxode2#2085); the
+#' other adjoint drivers read the value at the dose only.
 #'
 #' @param object the model
 #' @param events the event data
@@ -3239,7 +3239,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @noRd
 #' @author Matthew L. Fidler
 .rxAdjointAssertReread <- function(object, events, ctl) {
-  if (!(ctl$method %in% c(202L, 208L, 221L))) {
+  if (!(ctl$method %in% c(208L, 221L))) {
     return(invisible(NULL))
   }
   .bad <- .rxRereadBadKinds(object, events, ctl)
@@ -3250,10 +3250,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
           "adjoint sensitivities of method '%s' do not support a modeled %s() that can change during ",
           "an infusion (it reads time, a state, newind, a covariate or a statement ",
           "that does) while %s re-reads it at each data record, as the ",
-          "adjoint reads it at the dose; set %s, or use an rk4s-family method such as ",
+          "adjoint reads it at the dose; set %s, or use method='liblsodaadj' or an rk4s-family method such as ",
           "method='dop853s' (forward sensitivities also keep it at the dose, see rxControl())"
         ),
-        switch(as.character(ctl$method), "202" = "liblsodaadj", "208" = "abs", "cvodesadj"),
+        if (ctl$method == 208L) "abs" else "cvodesadj",
         paste(.bad, collapse = "() and "),
         paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),
         paste0(.bad, "AtDoseTime = TRUE", collapse = " and ")
