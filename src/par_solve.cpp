@@ -4,6 +4,7 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include "rxomp.h"
+#include "../inst/include/rxTls.h"
 #include "rxode2lincmtLink.h"
 #include <atomic>
 #include <mutex>
@@ -1133,7 +1134,7 @@ static double *rxDydtState(int *neq, double *A) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   const int nAll = rxEffNeq(ind, op), nOde = nAll - (op->neq - op->linOffset);
   if (nOde <= 0 || rxDydtFullVector(rx, ind, A, nAll)) return A;
-  static thread_local std::vector<double> full;
+  RX_TLS_OBJ(static, std::vector<double>, full);
   if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
   std::copy(A, A + nOde, full.begin());
   if (ind->linCmtAlast != NULL) {
@@ -1258,14 +1259,16 @@ typedef struct {
 static thread_local esSSReg _esSSReg[ES_SS_NREG];
 static thread_local int _esSSRegN = 0;
 static thread_local int _esSSActive = -1;
-static thread_local double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
-static thread_local int _esSSdFAllN = 0;
-// Frees this thread's _esSSdFAll when the thread exits (an OpenMP worker retired
-// by a new thread count would otherwise leak it).
-struct esSSdFAllOwner {
-  ~esSSdFAllOwner() { free(_esSSdFAll); _esSSdFAll = NULL; _esSSdFAllN = 0; }
+// ES_SS_NREG rows of _rxEsNParam (p, n of them per row), freed when the thread exits
+// (an OpenMP worker retired by a new thread count would otherwise leak it)
+struct esSSdFAllT {
+  double *p = NULL;
+  int n = 0;
+  ~esSSdFAllT() { free(p); }
 };
-static thread_local esSSdFAllOwner _esSSdFAllOwner;
+RX_TLS_OBJ(static, esSSdFAllT, _esSSdFAllS);
+// R_unload_rxode2: no thread exiting after the unload runs this library's deleters (rxTls.h)
+extern "C" void rxTlsUnloadC(void) { rxTlsUnload(); }
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
@@ -1280,8 +1283,8 @@ extern "C" void _esSSClear(int keep) {
       if (_esSSReg[j].offN <= 0) continue;
       if (k != j) {
         _esSSReg[k] = _esSSReg[j];
-        if (_esSSdFAll != NULL && np > 0) {
-          memcpy(_esSSdFAll + k * np, _esSSdFAll + j * np, np * sizeof(double));
+        if (_esSSdFAllS.p != NULL && np > 0) {
+          memcpy(_esSSdFAllS.p + k * np, _esSSdFAllS.p + j * np, np * sizeof(double));
         }
       }
       k++;
@@ -1316,7 +1319,7 @@ extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
     _esSSFOffCmt = r->fCmt; _esSSDDurOffCmt = r->ddurCmt;
     _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1;
     _esSSAmt = r->amt; _esSSFDur = r->fdur; _esSSFT0 = r->ft0; _esSSF = r->f;
-    _esSSdF = _esSSdFAll + j * _rxEsNParam;
+    _esSSdF = _esSSdFAllS.p + j * _rxEsNParam;
     _esSSActive = j;
     return 1;
   }
@@ -1352,20 +1355,19 @@ static inline int esSSCountOffs(rx_solving_options_ind *ind, int cmt, int extraN
 
 // Make room for one more armed ss dose with np-wide dF rows; 0 on failure.
 static inline int esSSRegReserve(int np) {
-  if (_esSSdFAllN != np) {
+  if (_esSSdFAllS.n != np) {
     // the rows are np wide: a new width starts an empty table
-    double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
+    double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAllS.p,
                                          (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
     if (tmp == NULL) return 0;
-    (void)&_esSSdFAllOwner; // registers the thread-exit free
-    _esSSdFAll = tmp;
-    _esSSdFAllN = np;
+    _esSSdFAllS.p = tmp;
+    _esSSdFAllS.n = np;
     _esSSRegN = 0;
   }
   // a full table drops the oldest armed dose
   if (_esSSRegN == ES_SS_NREG) {
     memmove(_esSSReg, _esSSReg + 1, (ES_SS_NREG - 1) * sizeof(esSSReg));
-    memmove(_esSSdFAll, _esSSdFAll + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
+    memmove(_esSSdFAllS.p, _esSSdFAllS.p + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
     _esSSRegN--;
   }
   return 1;
@@ -1404,7 +1406,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return -1;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
@@ -1492,7 +1494,7 @@ static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBix
     return;
   }
   _esSSReg[k].f = f;
-  memcpy(_esSSdFAll + k * _rxEsNParam, dFr, _rxEsNParam * sizeof(double));
+  memcpy(_esSSdFAllS.p + k * _rxEsNParam, dFr, _rxEsNParam * sizeof(double));
 }
 
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
@@ -4492,7 +4494,7 @@ private:
 // states) sit next to it (the table sorts them before or after), one dose each, with the same flag and interval.  They are part of the same steady-state cycle, so
 // every dosing of the record in the cycles applies them too (and, once the steady state is found, the main loop skips them).
 struct ssCompRec { int pos, dose; };
-static thread_local std::vector<ssCompRec> _ssComp;
+RX_TLS_OBJ(static, std::vector<ssCompRec>, _ssComp);
 // is the 0-based compartment c one of the splitBolus() targets
 static inline bool ssCompanionIsSplit(rx_solve *rx, int c) {
   for (int k = 0; k < RX_SPLIT_BOLUS_N(rx); ++k) {
@@ -4545,7 +4547,7 @@ static inline void ssCompanionsIgnore(rx_solving_options_ind *ind) {
 // first record of the group leads), and after the steady state the members' stops are pushed like the lead's, a net-zero stop also
 // taking the infused amount back.  The group exists only when a member's stop is marked net-zero.
 struct ssInfCompRec { int pos, ixds, offPos, offIxds, cmt; double rateOff; bool netZero; };
-static thread_local std::vector<ssInfCompRec> _ssInfComp;
+RX_TLS_OBJ(static, std::vector<ssInfCompRec>, _ssInfComp);
 static thread_local bool _ssInfLeadNetZero = false;
 static inline int ssRawPos(rx_solving_options_ind *ind, int raw) {
   for (int p = 0; p < ind->n_all_times; ++p) if (ind->ix[p] == raw) return p;
@@ -4766,9 +4768,9 @@ static thread_local int _adjSSdo2 = 0;
 // a LAGGED ss infusion: the lag modulo ii (the record's state is the periodic one before the lagged start); -1 without a lag
 static thread_local double _adjSSinfLag = -1.0;
 static thread_local int _adjSSOverIi = 0;   // a lagged ss dose: how many whole intervals the lag exceeds (those doses arrive as pushed events)
-static thread_local std::vector<double> _adjSS2peak;   // (declared here for the snapshot below; documented at its uses)
+RX_TLS_OBJ(static, std::vector<double>, _adjSS2peak);   // (declared here for the snapshot below; documented at its uses)
 // what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
-static thread_local std::vector<double> _adjSS2add;
+RX_TLS_OBJ(static, std::vector<double>, _adjSS2add);
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -4791,7 +4793,7 @@ static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in
 // The infusions of a grouped modeled ss infusion (the source's and its net-zero tangent copies', ssInfComp*): compartment, effective rate,
 // F*amt, raw amt, modeled kind (1 rate, 2 dur) and the net-zero stop mark.  Empty: the one infusion above.
 struct ssInfMember { int cmt; double rate, amt, amtRaw; int mdl; bool netZero; };
-static thread_local std::vector<ssInfMember> _adjSSinfMembers;
+RX_TLS_OBJ(static, std::vector<ssInfMember>, _adjSSinfMembers);
 // STICKY snapshot of the ss handoff for the liblsodaadj backward fill: the
 // forward loop calls handleSS again for every addl-expanded dose (even under
 // addlDropSs), and each entry RESETS the live handoff -- so the driver snapshots
@@ -4812,10 +4814,10 @@ static thread_local double _lsSsFixW = 0.0;
 static thread_local double _lsSsFixW2 = 0.0;
 static thread_local int    _lsSsMdl = 0;       // modeled rate (1) / dur (2) ss infusion: _adjSSinfModeled, amounts
 static thread_local double _lsSsMdlAmt = 0.0, _lsSsMdlAmtRaw = 0.0;
-static thread_local std::vector<ssInfMember> _lsSsMembers;   // _adjSSinfMembers of the snapshot
+RX_TLS_OBJ(static, std::vector<ssInfMember>, _lsSsMembers);   // _adjSSinfMembers of the snapshot
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
-static thread_local std::vector<double> _lsSsY;
+RX_TLS_OBJ(static, std::vector<double>, _lsSsY);
 // ss==2 (superposition): Y_after = Y_before + Y_ss_new(p).  handleSS publishes
 // the new-regimen steady state Y_ss_new (yp just BEFORE the += solveSave) so the
 // rk4s driver can record that regimen's monodromy and apply lambda^T dY_ss_new/dp
@@ -4846,7 +4848,7 @@ struct lsSsSnap {
   std::vector<double> y, y0;
   lsSsReg reg;
 };
-static thread_local std::vector<lsSsSnap> _lsSsAll;
+RX_TLS_OBJ(static, std::vector<lsSsSnap>, _lsSsAll);
 // the current infusion steady state's compartment, durations and rates into a snapshot
 static inline void lsSsSnapInf(lsSsSnap &S) {
   S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2;
