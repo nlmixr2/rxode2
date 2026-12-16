@@ -218,6 +218,8 @@ int rxode2IndNAllTimes(rx_solving_options_ind *ind);
 int rxode2OpNumLinCarry(rx_solving_options *op);
 int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
 int rxPeerSolvable(SEXP mv, int neq);
+int rxLhsStoreSet(rx_solve *rx, int on);
+const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs);
 // slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
 double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each

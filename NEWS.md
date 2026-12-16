@@ -2,6 +2,10 @@
 
 ## New features
 
+- Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
+  `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
+  evaluate the model again (#1713).
+
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
   structure: one LU of the Jacobian of the original states, block forward substitution, and the Jacobian

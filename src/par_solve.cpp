@@ -6843,6 +6843,79 @@ static inline bool _rxFireEvid(rx_solving_options_ind *ind,
                      ind->timeThread[ind->ix[i-1]]);
 }
 
+// Per-record lhs store (rxLhsStoreSet()/rxLhsStoreGet(), slots 147-148): a
+// copy of ind->lhs after updateSolve()'s calc_lhs(), so a caller reading the
+// outputs after the solve need not run the model body again (#1713).
+typedef struct {
+  std::vector<double> v;
+  int n;              // leading records stored in order; -1 after a gap
+  unsigned int gen;   // the par_solve() that stored them
+} rxLhsStoreInd;
+static std::vector<rxLhsStoreInd> _rxLhsStore;
+static t_calc_lhs _rxLhsStoreFn = NULL;
+static int _rxLhsStoreNlhs = 0;
+static unsigned int _rxLhsStoreGen = 1;
+
+// Turns the store off; every new rxSolve() setup calls this
+extern "C" void rxLhsStoreReset(void) {
+  _rxLhsStoreFn = NULL;
+  _rxLhsStoreNlhs = 0;
+  std::vector<rxLhsStoreInd>().swap(_rxLhsStore);
+}
+
+// on != 0 stores every record's lhs row of the current solve's subjects from
+// the next solve on; returns the row width (op->nlhs), 0 when off
+extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
+  rxLhsStoreReset();
+  if (!on || rx == NULL || rx->op == NULL || calc_lhs_global == NULL ||
+      rx->op->nlhs <= 0) return 0;
+  int n = rx->nsub * rx->nsim;
+  if (n <= 0) return 0;
+  _rxLhsStore.resize((size_t)n);
+  for (int k = 0; k < n; ++k) {
+    _rxLhsStore[k].n = -1;
+    _rxLhsStore[k].gen = 0;
+  }
+  _rxLhsStoreNlhs = rx->op->nlhs;
+  _rxLhsStoreFn = calc_lhs_global;
+  return _rxLhsStoreNlhs;
+}
+
+// The stored rows of subject solveid (row j at j*nlhs), or NULL unless the
+// last par_solve() or ind_solve() of it stored all its records
+extern "C" const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs) {
+  if (nlhs != NULL) *nlhs = _rxLhsStoreNlhs;
+  if (_rxLhsStoreFn == NULL || rx == NULL || solveid < 0 ||
+      (size_t)solveid >= _rxLhsStore.size()) return NULL;
+  rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
+  rx_solving_options_ind *ind = &(rx->subjects[solveid]);
+  if (s.gen != _rxLhsStoreGen || s.n <= 0 || s.n != ind->n_all_times) return NULL;
+  return s.v.data();
+}
+
+static inline void rxLhsStoreRow(rx_solving_options_ind *ind, int solveid, int i) {
+  if (rxCalcLhsSwap != NULL || calc_lhs_global != _rxLhsStoreFn ||
+      solveid < 0 || (size_t)solveid >= _rxLhsStore.size()) return;
+  rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
+  if (i == 0) {
+    s.n = 0;
+    s.gen = _rxLhsStoreGen;
+  }
+  // a record skipped (or stored by another solve) leaves the subject unread
+  if (s.gen != _rxLhsStoreGen || s.n < 0 || i > s.n) {
+    s.n = -1;
+    return;
+  }
+  size_t w = (size_t)_rxLhsStoreNlhs;
+  size_t need = (size_t)(i + 1) * w;
+  if (s.v.size() < need) {
+    size_t want = (size_t)ind->n_all_times * w;
+    s.v.resize(want > need ? want : need);
+  }
+  std::copy(ind->lhs, ind->lhs + w, s.v.begin() + (size_t)i * w);
+  if (i == s.n) s.n++;
+}
+
 // updateSolve()'s calc_lhs() for a solve that can fire evid_() pushes
 static inline void
 updateSolveFire(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
@@ -6892,6 +6965,7 @@ updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
   } else {
     updateSolveFire(ind, op, neq, xout, i);
   }
+  if (_rxLhsStoreFn != NULL) rxLhsStoreRow(ind, neq[1], i);
   // Carry this record's state forward into the next slot.  Done AFTER calc_lhs
   // (which only reads getSolve(i) and writes ind->lhs) so that a slot the push
   // above just created is seeded too, rather than left with whatever the
@@ -11699,6 +11773,7 @@ extern "C" SEXP _rxode2_rxPeerSolveStateTest(SEXP mv, SEXP neqS) { return rxPeer
 
 extern "C" void par_solve(rx_solve *rx) {
   rxParErrClear();
+  _rxLhsStoreGen++; // rows from an earlier solve are not this one's
   _isRstudio = isRstudio();
   setRstudioPrint(_isRstudio);
   par_progress_1=0;
@@ -12260,4 +12335,46 @@ extern "C" SEXP _rxTestParSolveAfterPush(void) {
   rxSolveWarnPush(-1, "rxTest -- pushed before par_solve()");
   par_solve(rx);
   return R_NilValue;
+}
+
+// Test hook for the lhs store (slots 147-148), called through the pointer table
+// as a downstream package calls it: on the current (setup-only) solve, set the
+// store to `on` (unless NA), solve `nsolve` times and return list(nlhs, rows, evid) with
+// each subject's stored rows (NULL when not stored) and record evids.
+extern "C" SEXP _rxTestLhsStore(SEXP ptrs, SEXP onS, SEXP nsolveS) {
+  int (*set)(rx_solve *, int) = (int (*)(rx_solve *, int)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 147));
+  const double *(*get)(rx_solve *, int, int *) =
+    (const double *(*)(rx_solve *, int, int *)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 148));
+  rx_solve *rx = getRxSolve_();
+  int on = Rf_asInteger(onS), nlhs = -1;
+  if (on != NA_INTEGER) nlhs = set(rx, on); // NA leaves the store as the setup left it
+  for (int k = Rf_asInteger(nsolveS); k-- > 0; ) par_solve(rx);
+  int n = rx->nsub * rx->nsim;
+  rxProtect rx_protect;
+  SEXP rows = rx_protect.protect(Rf_allocVector(VECSXP, n));
+  SEXP evid = rx_protect.protect(Rf_allocVector(VECSXP, n));
+  for (int id = 0; id < n; ++id) {
+    rx_solving_options_ind *ind = &(rx->subjects[id]);
+    int nr = ind->n_all_times, w = 0;
+    SEXP ev = rx_protect.protect(Rf_allocVector(INTSXP, nr));
+    for (int j = 0; j < nr; ++j) INTEGER(ev)[j] = getEvid(ind, ind->ix[j]);
+    SET_VECTOR_ELT(evid, id, ev);
+    const double *s = get(rx, id, &w);
+    if (s == NULL) continue;
+    SEXP m = rx_protect.protect(Rf_allocMatrix(REALSXP, nr, w));
+    for (int j = 0; j < nr; ++j) {
+      for (int c = 0; c < w; ++c) REAL(m)[j + (size_t)c * nr] = s[(size_t)j * w + c];
+    }
+    SET_VECTOR_ELT(rows, id, m);
+  }
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 3));
+  SET_VECTOR_ELT(ret, 0, Rf_ScalarInteger(nlhs));
+  SET_VECTOR_ELT(ret, 1, rows);
+  SET_VECTOR_ELT(ret, 2, evid);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 3));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("nlhs"));
+  SET_STRING_ELT(nm, 1, Rf_mkChar("rows"));
+  SET_STRING_ELT(nm, 2, Rf_mkChar("evid"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
 }

@@ -330,6 +330,8 @@ void rxode2AdjJac2Set(const int *val, int nH, const int *h2, int nb, int nh, int
 void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
 void rxode2LinCmtSolveErr(const char *msg);
 int rxPeerSolvable(SEXP mv, int neq);
+int rxLhsStoreSet(rx_solve *rx, int on);
+const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -633,6 +635,7 @@ void setIndSolveLast2(rx_solving_options_ind* ind, double* solveLast2);
 SEXP _rxTestThreadIdSlots(SEXP ptrs);
 SEXP _rxTestAdjCheckSet(SEXP ptrs, SEXP tan, SEXP par);
 SEXP _rxTestAdjCheckStat(SEXP ptrs, SEXP nsub);
+SEXP _rxTestLhsStore(SEXP ptrs, SEXP on, SEXP nsolve);
 SEXP _rxTestDfWalkSlots(SEXP ptrs, SEXP doDose);
 SEXP _rxTestDfKeepSlots(SEXP ptrs, SEXP doDose, SEXP lvlName);
 SEXP _rxTestDfRefusedSlot(SEXP ptrs);
@@ -797,10 +800,13 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2IndSolvePeerPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&ind_solve_peer, R_NilValue, R_NilValue));
   SEXP rxode2LinCmtSolveErrPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtSolveErr, R_NilValue, R_NilValue));
   SEXP rxPeerSolvablePtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxPeerSolvable, R_NilValue, R_NilValue));
+  SEXP rxLhsStoreSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxLhsStoreSet, R_NilValue, R_NilValue));
+  SEXP rxLhsStoreGetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxLhsStoreGet, R_NilValue, R_NilValue));
 
 // slot 145 (RXODE2_PEER_SOLVE_SLOT + 1) is rxode2LinCmtSolveErr
 // slot 146 (RXODE2_PEER_SOLVE_SLOT + 2) is rxPeerSolvable
-#define nVec (RXODE2_PEER_SOLVE_SLOT + 3)
+// slots 147-148 are rxLhsStoreSet / rxLhsStoreGet
+#define nVec (RXODE2_PEER_SOLVE_SLOT + 5)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -951,6 +957,8 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT, rxode2IndSolvePeerPtr);
   SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT + 1, rxode2LinCmtSolveErrPtr);
   SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT + 2, rxPeerSolvablePtr);
+  SET_VECTOR_ELT(ret, 147, rxLhsStoreSetPtr);
+  SET_VECTOR_ELT(ret, 148, rxLhsStoreGetPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1112,6 +1120,8 @@ SEXP _rxode2_rxode2Ptr(void) {
   // rxode2lincmt finds this one by name
   SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT + 1, Rf_mkChar("rxode2LinCmtSolveErr"));
   SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT + 2, Rf_mkChar("rxPeerSolvable"));
+  SET_STRING_ELT(retN, 147, Rf_mkChar("rxLhsStoreSet"));
+  SET_STRING_ELT(retN, 148, Rf_mkChar("rxLhsStoreGet"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1214,6 +1224,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxTestThreadIdSlots", (DL_FUNC) &_rxTestThreadIdSlots, 1},
     {"_rxTestAdjCheckSet", (DL_FUNC) &_rxTestAdjCheckSet, 3},
     {"_rxTestAdjCheckStat", (DL_FUNC) &_rxTestAdjCheckStat, 2},
+    {"_rxTestLhsStore", (DL_FUNC) &_rxTestLhsStore, 3},
     {"_rxTestDfWalkSlots", (DL_FUNC) &_rxTestDfWalkSlots, 2},
     {"_rxTestDfKeepSlots", (DL_FUNC) &_rxTestDfKeepSlots, 3},
     {"_rxTestDfRefusedSlot", (DL_FUNC) &_rxTestDfRefusedSlot, 1},
