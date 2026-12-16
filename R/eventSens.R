@@ -3279,10 +3279,15 @@ rxEventSensDeactivate <- function() {
     return(invisible(NULL))
   }
   map <- .rxEventSensMap(obj)
+  .st <- map$states
+  if (is.null(map)) {
+    ## every sensitivity pruned: the physical ODE states, no parameter
+    .st <- grep("^rx__", .mv$normal.state, value = TRUE, invert = TRUE)
+  }
   .s <- .rxLoadPrune(obj, doConst = FALSE)
   .vars <- unique(c(map$sensParams, map$map2$q))
-  .ex <- .rxSensEventExprs(.s, map$states)
-  .now <- .rxSensEventFp(.ex, map$states, .vars)
+  .ex <- .rxSensEventExprs(.s, .st)
+  .now <- .rxSensEventFp(.ex, .st, .vars)
   if (any(sub("^rx__sensEvFp__[~=]", "", .fp) != .now)) {
     stop(
       "the model's pruned second-order sensitivities were built for other modeled ",
