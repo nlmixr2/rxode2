@@ -90,6 +90,14 @@ rxTest({
     ## a new modeled dose quantity, and a new parameter moving the existing one
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt)), .msg)
     expect_error(rxode2(sub("f(y)=exp(a)", "f(y)=exp(a+b)", .txt, fixed = TRUE)), .msg)
+    ## a parameter moving another quantity than before
+    .m2 <- "f(y) <- exp(a)\n alag(x) <- exp(k)\n d/dt(x) <- -c*x\n d/dt(y) <- -b*y"
+    .t2 <- .rxSensTangent(.m2, c("a", "b", "c"), "k")$model
+    expect_error(rxode2(.t2), NA)
+    expect_error(rxode2(sub("alag(x)=exp(k)", "alag(x)=exp(k+a)", .t2, fixed = TRUE)), .msg)
+    ## an assignment merely ending in the fingerprint name is not one
+    .d <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
+    expect_error(rxode2(paste0(.d, "\nmyrx__sensEvFp__~1")), NA)
     ## also with finite-difference event sensitivities
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt), eventSens = "fd"), .msg)
     ## a dense build carries no fingerprint

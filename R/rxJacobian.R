@@ -579,20 +579,32 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero <- .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force)
   assign("..sens2Pruned", .changed || length(.zero) > 0L, envir = model)
   if (model$..sens2Pruned) {
-    assign("..sensEvFp", .rxSensEventFp(names(ex), .ev), envir = model)
+    assign("..sensEvFp", .rxSensEventFp(ex, state, unique(c(vars, vars2))), envir = model)
   }
   .rxSensKeepEachPair(model, grd, .zero)
 }
 
-# Fingerprint of the modeled dose quantities / mtime() values `quant` (symbol
-# names) and the parameters `ev` moving them that a pruned second order was
-# built for: a 31-bit hash, emitted as `rx__sensEvFp__~<hash>` and checked
-# against the compiled model (.rxSensEventFpCheck()).
-.rxSensEventFp <- function(quant, ev) {
-  .x <- utf8ToInt(paste(c(sort(unique(quant)), "|", sort(unique(ev))), collapse = " "))
+# Fingerprint of the modeled dose quantities / mtime() values `ex` (named
+# symengine expressions) a pruned second order was built for, each with the
+# parameters of `vars` it reads ("*" when it reads a state of `state`): a hash
+# below 2^44, emitted as `rx__sensEvFp__~<hash>` and checked against the compiled
+# model (.rxSensEventFpCheck()).  Sorted by radix, so it does not depend on the
+# locale.
+.rxSensEventFp <- function(ex, state, vars) {
+  .q <- vapply(
+    names(ex),
+    function(.n) {
+      .fs <- .rxEventSensFreeSyms(ex[[.n]])
+      .p <- if (any(.rxSEres(state) %in% .fs)) "*" else vars[.rxSEres(vars) %in% .fs]
+      paste0(.n, ":", paste(sort(unique(.p), method = "radix"), collapse = ","))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  .x <- utf8ToInt(paste(sort(unique(.q), method = "radix"), collapse = " "))
   .h <- 0
   for (.c in .x) {
-    .h <- (.h * 131 + .c) %% 2147483647
+    .h <- (.h * 257 + .c) %% 17592186044399
   }
   sprintf("%.0f", .h)
 }
