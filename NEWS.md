@@ -1449,6 +1449,10 @@
   duration with the `f()` of its start rather than of its end (#2265).
 - The same methods read the `f()` and modeled `rate()`/`dur()` parameter
   derivatives of an `ss = 1` dose at the dose's time rather than at time 0 (#2265).
+- With `alag()`, the same methods read a modeled `rate()`/`dur()` infusion's
+  parameter derivatives and its `f()` at the dose record, as the solve does,
+  rather than at the lagged start; a `rate()`, `dur()` or `f()` that reads `t`
+  or a time-varying covariate gave a wrong gradient (#2504).
 - With `method = "abs"` and `tieOrder = "data"`, an observation listed before
   a dose, replace or multiply record at the same time no longer has the jump of
   that record in its adjoint sensitivities; it now reads only the records before
