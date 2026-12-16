@@ -1547,20 +1547,33 @@ static rxEsPrEntry *_rxEsPrFind(const char *prefix) {
   return NULL;
 }
 
-static void _rxEsPrInstall(const rxEsPrEntry *e) {
-  _rxEsPrN = (e == NULL) ? 0 : e->n;
-  _rxEsPrOff = (e == NULL || e->n == 0) ? NULL : e->off.data();
-  _rxEsPrCmt = (e == NULL || e->n == 0) ? NULL : e->cmt.data();
-  _rxEsSym = (e == NULL || e->sym.empty()) ? 0 : e->sym[0];
-  _rxEsSymTab = (e == NULL || e->sym.empty()) ? NULL : e->sym.data() + 1;
-  _rxEsI2 = (e == NULL || e->i2.empty()) ? NULL : e->i2.data();
+static void _rxEsI2Install(const rxEsPrEntry *e) {
+  _rxEsI2 = NULL;
   _rxEsI2Need = 0;
-  _rxEsI2Ns = (_rxEsI2 == NULL) ? 0 : (int)(e->i2.size() / e->sym[0]);
-  if (_rxEsI2 != NULL) {
-    for (size_t i = 0; i < e->i2.size(); i++) {
-      if (e->i2[i] >= _rxEsI2Need) _rxEsI2Need = e->i2[i] + 1;
-    }
+  _rxEsI2Ns = 0;
+  if (e == NULL || e->i2.empty()) return;
+  _rxEsI2 = e->i2.data();
+  _rxEsI2Ns = (int)(e->i2.size() / e->sym[0]);
+  for (size_t i = 0; i < e->i2.size(); i++) {
+    if (e->i2[i] >= _rxEsI2Need) _rxEsI2Need = e->i2[i] + 1;
   }
+}
+
+static void _rxEsPrInstall(const rxEsPrEntry *e) {
+  _rxEsI2Install(e);
+  if (e == NULL) {
+    _rxEsPrN = 0;
+    _rxEsPrOff = NULL;
+    _rxEsPrCmt = NULL;
+    _rxEsSym = 0;
+    _rxEsSymTab = NULL;
+    return;
+  }
+  _rxEsPrN = e->n;
+  _rxEsPrOff = (e->n == 0) ? NULL : e->off.data();
+  _rxEsPrCmt = (e->n == 0) ? NULL : e->cmt.data();
+  _rxEsSym = e->sym.empty() ? 0 : e->sym[0];
+  _rxEsSymTab = e->sym.empty() ? NULL : e->sym.data() + 1;
 }
 
 // off/cmt form a valid layout: off[0] == 0, nondecreasing, off[n] == nc.
