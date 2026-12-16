@@ -2,6 +2,7 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cmath>
+#include "../inst/include/rxTls.h"
 #include <algorithm>
 #include <vector>
 #include "../inst/include/rxode2.h"
@@ -15,7 +16,7 @@
 
 // The state at the end of the last interval of a subject: a candidate the
 // solver saw past it is dropped when an event changes the state there
-static thread_local std::vector<double> _rxCrossEnd;
+RX_TLS_OBJ(static, std::vector<double>, _rxCrossEnd);
 static thread_local int _rxCrossEndSubj = -1;
 
 // The call sites not crossed take g at t as their start (the solver's
@@ -88,7 +89,7 @@ static void rxCrossAt(rx_solving_options_ind *ind, int subj, int neq, double t,
 void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, double *ys) {
   bool changed = _rxCrossEndSubj != subj || (int)_rxCrossEnd.size() != neq ||
     !std::equal(ys, ys + neq, _rxCrossEnd.begin());
-  static thread_local rxCrossProbeVal p;
+  RX_TLS_OBJ(static, rxCrossProbeVal, p);
   rxCrossAt(ind, subj, neq, xs, ys, NULL, changed, p);
   rxCrossRefreeze(subj, p.n, neq, ys);
 }
