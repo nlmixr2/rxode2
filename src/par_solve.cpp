@@ -1522,9 +1522,11 @@ int _rxEsSym = 0;
 const int *_rxEsSymTab = NULL;
 // A pruned second-order block (first order dense): _rxEsI2[o * nState + k] is the
 // compartment of (kept pair o, state k), -1 for a pruned state; _rxEsI2Need is
-// the compartment count through it.  NULL: the stride-nState pair layout.
+// the compartment count through it and _rxEsI2Ns its state count.  NULL: the
+// stride-nState pair layout.
 const int *_rxEsI2 = NULL;
 int _rxEsI2Need = 0;
+int _rxEsI2Ns = 0;
 int _rxEsPrN = 0;
 const int *_rxEsPrOff = NULL;
 const int *_rxEsPrCmt = NULL;
@@ -1553,6 +1555,7 @@ static void _rxEsPrInstall(const rxEsPrEntry *e) {
   _rxEsSymTab = (e == NULL || e->sym.empty()) ? NULL : e->sym.data() + 1;
   _rxEsI2 = (e == NULL || e->i2.empty()) ? NULL : e->i2.data();
   _rxEsI2Need = 0;
+  _rxEsI2Ns = (_rxEsI2 == NULL) ? 0 : (int)(e->i2.size() / e->sym[0]);
   if (_rxEsI2 != NULL) {
     for (size_t i = 0; i < e->i2.size(); i++) {
       if (e->i2[i] >= _rxEsI2Need) _rxEsI2Need = e->i2[i] + 1;
@@ -1609,7 +1612,8 @@ static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym, std::vector<int> 
   if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
     try {
       rxMemAssign(fixed, sym, INTEGER(symS), INTEGER(symS) + Rf_length(symS));
-      if (TYPEOF(mapS) == INTSXP && Rf_length(mapS) > 0) {
+      // one entry per (kept pair, state)
+      if (TYPEOF(mapS) == INTSXP && Rf_length(mapS) > 0 && Rf_length(mapS) % sym[0] == 0) {
         rxMemAssign(fixed, i2, INTEGER(mapS), INTEGER(mapS) + Rf_length(mapS));
       }
     } catch (...) {
@@ -1816,6 +1820,7 @@ typedef struct rxEsShape {
   const int *symTab;
   const int *i2;
   int i2Need;
+  int i2Ns;
   t_dydt dydtEs;
   t_DUR durEsFn;
   t_dLag dLagEs;
@@ -1862,6 +1867,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.symTab = _rxEsSymTab;
   s.i2 = _rxEsI2;
   s.i2Need = _rxEsI2Need;
+  s.i2Ns = _rxEsI2Ns;
   s.dydtEs = dydtEs;
   s.durEsFn = durEsFn;
   s.dLagEs = dLagEs;
@@ -1909,6 +1915,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   _rxEsSymTab = s.symTab;
   _rxEsI2 = s.i2;
   _rxEsI2Need = s.i2Need;
+  _rxEsI2Ns = s.i2Ns;
   dydtEs = s.dydtEs;
   durEsFn = s.durEsFn;
   dLagEs = s.dLagEs;
@@ -1981,6 +1988,7 @@ extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsSymTab = NULL;
   _rxEsI2 = NULL;
   _rxEsI2Need = 0;
+  _rxEsI2Ns = 0;
 }
 
 // R .Call wrappers around the entry points above, so the R side

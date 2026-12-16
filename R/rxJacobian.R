@@ -463,6 +463,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
   if (is.null(vars2)) {
     assign("..sensZero1", NULL, envir = model)
+    assign("..sens2Pruned", FALSE, envir = model)
   }
   .state <- rxStateOde(model)
   if (isTRUE(prune) && .rxSensCanPrune(model, .state)) {
@@ -477,7 +478,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
         .nz <- .rxSensNonZero(model, grd, s0se, .seed)$nz
         assign("..sensZero1", grd$ddS2[!.nz], envir = model)
       }
-      if (is.null(vars2) || !is.null(vars3)) {
+      if (!is.null(vars3) && isTRUE(model$..sens2Pruned)) {
+        stop(
+          "third-order sensitivities of a model with a modeled alag/F/rate/dur or mtime() ",
+          "need its second order unpruned (build it with prune = FALSE)",
+          call. = FALSE
+        )
+      }
+      if (is.null(vars2) || !is.null(vars3) || isTRUE(model$..sens3Next)) {
         return(list(grd = grd, se = se, s0se = s0se, zero = .zero))
       }
       .z1 <- model$..sensZero1
@@ -493,7 +501,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     .zero <- .rxSensPrune(model, grd, s0se, .seed, .force)
     if (length(.zero) > 0L && !isFALSE(.seed)) {
-      .zero <- .rxSensKeepEachQ(model, grd, .zero, vars2)
+      .zero <- .rxSensKeepEachPair(model, grd, .zero)
+      assign("..sens2Pruned", length(.zero) > 0L, envir = model)
     }
     if (length(.zero) > 0L) {
       .k <- !(grd$ddS2 %in% .zero)
@@ -505,18 +514,18 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(grd = grd, se = se, s0se = s0se, zero = .zero)
 }
 
-# Keep the first row of a second parameter whose rows were all pruned (it is
-# zero; its symbols stay bound to 0); returns the zero names left.
-.rxSensKeepEachQ <- function(model, grd, zero, vars2) {
-  .q <- sub("^.*_BY_(.*)__$", "\\1", grd$ddS2)
-  for (.v in vars2) {
-    .w <- which(.q == .v)
-    if (length(.w) > 0L && all(grd$ddS2[.w] %in% zero)) {
-      zero <- setdiff(zero, grd$ddS2[.w[1L]])
-      assign("..sensZero", setdiff(model$..sensZero, grd$ddS2[.w[1L]]), envir = model)
-    }
-  }
-  zero
+# Keep the first row of every pair whose rows were all pruned (it is zero; its
+# symbols stay bound to 0), so every calcSens2 parameter keeps a state (the jump
+# code reads their order off the kept states) and a pruned layout always keeps
+# different pairs for different states (.rxSensMap2Pruned()).  Returns the zero
+# names left.
+.rxSensKeepEachPair <- function(model, grd, zero) {
+  .pair <- sub("^rx__sens_.*?_BY_", "", grd$ddS2, perl = TRUE)
+  .z <- grd$ddS2 %in% zero
+  .all <- tapply(.z, .pair, all)
+  .keep <- grd$ddS2[!duplicated(.pair) & .pair %in% names(.all)[.all]]
+  assign("..sensZero", setdiff(model$..sensZero, .keep), envir = model)
+  setdiff(zero, .keep)
 }
 
 # tlast()/tfirst() calls (tad() and tafd() load as t - tlast() and t -

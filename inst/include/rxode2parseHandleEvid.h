@@ -1520,7 +1520,8 @@ static inline int _esIdx2(int ns, int np, int np2, int p, int q, int k) {
   if (_rxEsSym > 0) {
     int o = _rxEsSymTab[p * np2 + q];
     if (o < 0) return -1;
-    return _rxEsI2 != NULL ? _rxEsI2[o * ns + k] : ns * (1 + np) + ns * o + k;
+    if (_rxEsI2 == NULL) return ns * (1 + np) + ns * o + k;
+    return (ns == _rxEsI2Ns && o < _rxEsSym) ? _rxEsI2[o * ns + k] : -1;
   }
   return _rxEsUseCalcJac ? ns * (1 + np) + k + ns * (p * np2 + q) : ns * (1 + np) + k + ns * (p + q * np);
 }
@@ -3129,7 +3130,7 @@ static inline int handle_evid(int evid, int neq,
           yp[_k] = op->inits[_k];
           InfusionRate[_k] = 0;
         }
-        for (int _o = 0; _rxEsI2 != NULL && _o < _rxEsSym; _o++) {
+        for (int _o = 0; _rxEsI2 != NULL && _rxEsI2Ns == _rxEsNState && _o < _rxEsSym; _o++) {
           int _k = _rxEsI2[_o * _rxEsNState + cmt];
           if (_k < 0 || _k >= op->neq) continue;
           yp[_k] = op->inits[_k];

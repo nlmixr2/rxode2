@@ -859,6 +859,7 @@ static inline double dabs2(double x) {
   extern "C" const int *_rxEsSymTab;
   extern "C" const int *_rxEsI2;
   extern "C" int _rxEsI2Need;
+  extern "C" int _rxEsI2Ns;
   extern "C" int _rxEsActive;
   // set (per thread) while ind_solve() integrates a model that is not the one the installed event-sensitivity shape
   // belongs to; _esOn() is the shape's activity for the solve running on this thread
@@ -914,6 +915,7 @@ static inline double dabs2(double x) {
   extern const int *_rxEsSymTab;
   extern const int *_rxEsI2;
   extern int _rxEsI2Need;
+  extern int _rxEsI2Ns;
   extern int _rxEsActive;
   extern int _rxEsNState;
   extern int _rxEsNParam;
