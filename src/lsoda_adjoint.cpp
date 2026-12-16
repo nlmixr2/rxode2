@@ -2687,10 +2687,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rxAdjHeapVec lsWinRows;
   if (!lsWin.empty() && np > 0 && (op->adjDrateOff >= 0 || op->adjDfOff >= 0)) {
     rxAdjAssign(lsWinRows, lsWin.size() * 2 * (size_t)np, 0.0);
-    const int ni0 = ind->_newind;
+    const int ni0 = ind->_newind, cur0 = lsEnv.cur;
     for (size_t w = 0; w < lsWin.size(); ++w) {
       const lsAdjWin &W = lsWin[w];
       const double *y0 = LSg[W.seg].y0.data();
+      lsEnv.cur = -1; lsEnter(W.seg);   // its segment's on flags and dose history
       ind->_newind = W.ni;
       if (virt) { sp.eval(W.t, y0); sp.fill(lhs); }
       else {
@@ -2703,6 +2704,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (op->adjDfOff >= 0) std::copy(lhs + op->adjDfOff + (size_t)W.cmt * np, lhs + op->adjDfOff + (size_t)(W.cmt + 1) * np, r + np);
     }
     ind->_newind = ni0;
+    lsEnv.cur = -1; lsEnter(cur0);
   }
   // window w's dR/dp (k = 0) or dF/dp (k = 1) row
   auto winRow = [&](int w, int k) -> const double * { return &lsWinRows[((size_t)w * 2 + k) * np]; };
