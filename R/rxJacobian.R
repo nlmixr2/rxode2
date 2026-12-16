@@ -602,7 +602,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     function(.n) {
       .fs <- .rxEventSensFreeSyms(ex[[.n]])
       .p <- if (any(.rxSEres(state) %in% .fs)) "*" else vars[.rxSEres(vars) %in% .fs]
-      paste0(.n, ":", paste(sort(unique(.p), method = "radix"), collapse = ","))
+      paste0(.n, ":", paste(sort(as.character(unique(.p)), method = "radix"), collapse = ","))
     },
     character(1),
     USE.NAMES = FALSE

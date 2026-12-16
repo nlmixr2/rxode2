@@ -106,6 +106,11 @@ rxTest({
     expect_false(grepl("rx__sens_x_BY_b_BY_b__", .np, fixed = TRUE))
     expect_error(rxode2(.np), NA)
     expect_error(rxode2(paste0("f(x) <- exp(b)\n", .np)), .msg)
+    ## a fully pruned layout keeps its fingerprint
+    .fz <- rxNorm(.build("d/dt(depot) <- -ka*depot\n cp <- depot*exp(eta.e)", "eta.e", TRUE))
+    expect_true(grepl("rx__sensEvFp__", .fz, fixed = TRUE))
+    expect_error(rxode2(.fz), NA)
+    expect_error(rxode2(paste0("f(depot) <- exp(eta.e)\n", .fz)), .msg)
     ## also with finite-difference event sensitivities
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt), eventSens = "fd"), .msg)
     ## a dense build carries no fingerprint
