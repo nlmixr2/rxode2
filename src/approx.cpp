@@ -1121,14 +1121,23 @@ static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, int idx, const u
 // they are kept for the interval instead of searched and filtered per call.
 // Opens the interval of this call; true when t is strictly inside it and the
 // cache applies (the solve's own sorted times, no sampled covariates).
+static inline bool rxCovCacheUsable(rx_solving_options_ind *ind, int idx) {
+  return ind->timeThread != NULL && ind->inLhs == 0 && ind->isIni == 0 && !_rxNaCovNoValue &&
+    idx >= 1 && idx < ind->n_all_times;
+}
+
+static inline bool rxCovCacheSame(rx_solving_options_ind *ind, int idx, int state, double tp,
+                                  double ti) {
+  return ind->covCKey == 1 && ind->covCIdx == idx && ind->covCN == ind->n_all_times &&
+    ind->covCIx0 == ind->ix[idx - 1] && ind->covCIx1 == ind->ix[idx] &&
+    ind->covCState == state && ind->covCT0 == tp && ind->covCT1 == ti;
+}
+
 static bool rxCovCacheOpen(rx_solving_options_ind *ind, rx_solving_options *op, int idx, double t) {
-  if (ind->timeThread == NULL || ind->inLhs != 0 || ind->isIni != 0 || _rxNaCovNoValue ||
-      idx < 1 || idx >= ind->n_all_times) return false;
+  if (!rxCovCacheUsable(ind, idx)) return false;
   double tp = rxRecMatchTime(ind, idx - 1), ti = rxRecMatchTime(ind, idx);
   int state = rxCovInStep(ind, op) ? 1 : 0;
-  if (!(ind->covCKey == 1 && ind->covCIdx == idx && ind->covCN == ind->n_all_times &&
-        ind->covCIx0 == ind->ix[idx - 1] && ind->covCIx1 == ind->ix[idx] &&
-        ind->covCState == state && ind->covCT0 == tp && ind->covCT1 == ti)) {
+  if (!rxCovCacheSame(ind, idx, state, tp, ti)) {
     ind->covCKey = 1; ind->covCIdx = idx; ind->covCN = ind->n_all_times;
     ind->covCIx0 = ind->ix[idx - 1]; ind->covCIx1 = ind->ix[idx];
     ind->covCState = state; ind->covCT0 = tp; ind->covCT1 = ti;
@@ -1145,10 +1154,20 @@ static inline double rxCovCacheGet(rx_solving_options_ind *ind, int k, double t)
   return c[0] + (c[1] - c[0]) * ((t - c[2])/(c[3] - c[2]));
 }
 
+// Covariate k of this call from the interval cache (cacheOn: the call is
+// strictly inside it) when it is there
+static inline bool rxCovCacheHit(rx_solving_options_ind *ind, rx_solving_options *op, bool cacheOn,
+                                 int k, double t, double *v) {
+  if (!cacheOn || k >= 32 || k == op->cmtCov || !(ind->covCMask & (1u << k))) return false;
+  *v = rxCovCacheGet(ind, k, t);
+  return true;
+}
+
 // Keep covariate k, read at t inside the open interval as v.  A linear
 // covariate keeps the two records it interpolates between (rxApproxLinear()).
 static void rxCovCachePut(rx_solving_options_ind *ind, rx_solving_options *op, double *y,
                           int k, int is_locf, double v) {
+  if (k >= 32 || k == op->cmtCov) return;
   double *c = ind->covCV[k];
   unsigned int b = 1u << k;
   ind->covCMask |= b;
@@ -1315,9 +1334,9 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             ind->cacheME=0;
             continue;
           }
-          bool cached = cacheOn && k < 32 && k != op->cmtCov;
-          if (cached && (ind->covCMask & (1u << k))) {
-            par_ptr[op->par_cov[k]-1] = rxCovCacheGet(ind, k, t);
+          double vc;
+          if (rxCovCacheHit(ind, op, cacheOn, k, t, &vc)) {
+            par_ptr[op->par_cov[k]-1] = vc;
             continue;
           }
           // integrating toward the record, a step covariate at an end of the
@@ -1379,7 +1398,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // Use the same methodology as approxfun.
             par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample, addlI,
                                                     idxSample - 1, naNo);
-            if (cached) rxCovCachePut(ind, op, y, k, is_locf, par_ptr[op->par_cov[k]-1]);
+            if (cacheOn) rxCovCachePut(ind, op, y, k, is_locf, par_ptr[op->par_cov[k]-1]);
             // Don't need to reset ME because solver doesn't use the
             // times in-between.
           }
