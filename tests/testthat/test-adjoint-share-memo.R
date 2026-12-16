@@ -16,6 +16,7 @@ rxTest({
     .k1 <- .rxSeShareKey(.e, "rx_memo_t_")
     .u <- list(symengine::S("exp(a*b) + exp(a*b)^2"))
     .u1 <- .rxSeShare(.u, "rx_memo_t_")
+    rxRmFun("rxMemoUdf")
     suppressMessages(rxFun("rxMemoUdf", c("x"), "double rxMemoUdf(double x) { return 3*x; }"))
     expect_false(identical(.rxSeShareKey(.e, "rx_memo_t_"), .k1))
     expect_identical(.rxSeShare(.u, "rx_memo_t_"), .rxSeShareWrite(.u, "rx_memo_t_"))
