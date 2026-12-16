@@ -6357,9 +6357,10 @@ static inline int esSSLagTRhs(esSSLagT &s, double t, double *y, double *out) {
 // a right-hand side that reads t
 static inline bool esSSLagTNeeded(esSSLagT &s, double *ytr) {
   rx_solving_options *op = s.op;
+  rx_solve *rx = s.ind->rx != NULL ? s.ind->rx : &rx_global;
   if (op->do_par_cov) {
     for (int c = 0; c < op->ncov; ++c) {
-      if (_rxCovSlope(s.xout, (unsigned int)s.id, &rx_global, s.ind->idx, c) != 0.0) return true;
+      if (_rxCovSlope(s.xout, (unsigned int)s.id, rx, s.ind->idx, c) != 0.0) return true;
     }
   }
   std::vector<double> f0, f1;
