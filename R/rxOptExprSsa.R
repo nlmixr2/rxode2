@@ -21,8 +21,13 @@
 #' @return character vector, `NA` where the line does not assign a plain variable
 #' @noRd
 .rxOptSsaLhs <- function(lines) {
-  .m <- regmatches(lines, regexec(.rxOptSsaLhsRe, lines, perl = TRUE))
-  vapply(.m, function(.x) if (length(.x) == 0L) NA_character_ else .x[2L], character(1))
+  .m <- regexpr(.rxOptSsaLhsRe, lines, perl = TRUE)
+  .st <- attr(.m, "capture.start")[, 1L]
+  .ln <- attr(.m, "capture.length")[, 1L]
+  .out <- rep(NA_character_, length(lines))
+  .w <- which(.m != -1L)
+  .out[.w] <- substring(lines[.w], .st[.w], .st[.w] + .ln[.w] - 1L)
+  .out
 }
 
 #' Split each normalized line into its left-hand side and the part that is read
@@ -99,7 +104,9 @@
     return(NULL)
   }
   .lines <- strsplit(norm, "\n", fixed = TRUE)[[1]]
-  .code <- vapply(.lines, .rxCodeOnly, character(1), USE.NAMES = FALSE)
+  .code <- .lines
+  .quoted <- which(grepl("[#\"']", .lines, perl = TRUE)) # only a line with a comment or string needs the scan
+  .code[.quoted] <- vapply(.lines[.quoted], .rxCodeOnly, character(1), USE.NAMES = FALSE)
   .lhs <- .rxOptSsaLhs(.code)
   .sp <- .rxOptSsaSplit(.lines, .code, .lhs)
   .opens <- lengths(regmatches(.sp$code, gregexpr("{", .sp$code, fixed = TRUE)))

@@ -1328,7 +1328,56 @@
 #' @return list(defs, text): the temporaries' lines and the expressions' text
 #' @noRd
 .rxSeShare <- function(exprs, prefix = "rx_expr_s") {
-  .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, n)
+  # the same expressions written again (the text only depends on them and on the translator's mode): the earlier text
+  .key <- .rxSeShareKey(exprs, prefix)
+  .hit <- .rxSeShareMemo[[.key]]
+  if (!is.null(.hit) && length(.hit$exprs) == length(exprs)) {
+    .same <- TRUE
+    for (.i in seq_along(exprs)) {
+      if (!isTRUE(.hit$exprs[[.i]] == exprs[[.i]])) {
+        .same <- FALSE
+        break
+      }
+    }
+    if (.same) {
+      return(.hit$res)
+    }
+  }
+  .res <- .rxSeShareWrite(exprs, prefix)
+  .rxSeShareMemoPut(.key, exprs, .res)
+  .res
+}
+
+# memo of .rxSeShare(): key -> list(exprs, res); a few entries, the oldest dropped first
+.rxSeShareMemo <- new.env(parent = emptyenv())
+.rxSeShareMemoKeys <- new.env(parent = emptyenv())
+
+.rxSeShareKey <- function(exprs, prefix) {
+  paste(
+    c(
+      prefix,
+      isTRUE(getOption("rxode2.symengineC", TRUE)),
+      isTRUE(.rxSEstate$stepZeroD),
+      vapply(exprs, function(.e) paste0(symengine::get_type(.e), ":", symengine::get_hash(.e)), "", USE.NAMES = FALSE)
+    ),
+    collapse = "|"
+  )
+}
+
+.rxSeShareMemoPut <- function(key, exprs, res) {
+  .old <- .rxSeShareMemoKeys$keys
+  .old <- c(setdiff(.old, key), key)
+  while (length(.old) > 4L) {
+    rm(list = .old[1L], envir = .rxSeShareMemo)
+    .old <- .old[-1L]
+  }
+  .rxSeShareMemoKeys$keys <- .old
+  assign(key, list(exprs = exprs, res = res), envir = .rxSeShareMemo)
+}
+
+.rxSeShareWrite <- function(exprs, prefix) {
+  .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, ...)
+  .cn <- new.env(hash = TRUE, parent = emptyenv()) # node id -> how often the node is used
   .bk <- new.env(hash = TRUE, parent = emptyenv()) # hash -> node ids (symengine's hash is not unique: equality decides)
   .open <- c("Add", "Mul", "Pow", "Log", "Abs", "Sin", "Cos", "Tan", "Sinh", "Cosh", "Tanh", "ATan", "Erf", "Erfc")
   # pass 1: the graph and how often each node is used
@@ -1339,8 +1388,7 @@
     for (.k in .ids) {
       .n <- .nd[[.k]]
       if (isTRUE(.n$e == .e)) {
-        .n$n <- .n$n + 1L
-        .nd[[.k]] <- .n
+        .cn[[.k]] <- .cn[[.k]] + 1L
         return(.k)
       }
     }
@@ -1351,16 +1399,26 @@
     # written whole, as rxFromSE() writes it
     if (.ty %in% .open) {
       .a <- symengine::get_args(.e)
-      .kids <- vapply(seq_along(.a), function(.i) .visit(.a[[.i]]), "")
+      .kids <- vapply(.a, .visit, "", USE.NAMES = FALSE)
     }
-    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids, n = 1L)
+    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids)
+    .cn[[.k]] <- 1L
     .k
   }
   .top <- vapply(exprs, .visit, "")
   # pass 2: text; a node used more than once becomes a temporary, defined after what it reads
   .defs <- character(0)
   .txt <- new.env(hash = TRUE, parent = emptyenv())
-  .par <- function(.t) if (grepl("^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$", .t)) .t else paste0("(", .t, ")")
+  .parRe <- "^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$"
+  .parMemo <- new.env(hash = TRUE, parent = emptyenv()) # text -> its parenthesized form
+  .par <- function(.t) {
+    .p <- .parMemo[[.t]]
+    if (is.null(.p)) {
+      .p <- if (grepl(.parRe, .t)) .t else paste0("(", .t, ")")
+      .parMemo[[.t]] <- .p
+    }
+    .p
+  }
   .write <- function(.k) {
     .t <- .txt[[.k]]
     if (!is.null(.t)) {
@@ -1370,9 +1428,16 @@
     if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) {
+        "M_PI"
+      } else if (.n$type %in% c("Symbol", "Integer", "RealDouble")) {
+        # (what rxFromSE() makes of a symbol or a number, without its search of the call stack for the argument)
+        .rxFromSEtxt(as.character(.e0))
+      } else {
+        rxode2::rxFromSE(.e0)
+      }
     } else {
-      .kt <- vapply(.n$kids, .write, "")
+      .kt <- vapply(.n$kids, .write, "", USE.NAMES = FALSE)
       .t <- NULL
       if (.n$type == "Add") {
         .t <- paste(vapply(.kt, .par, ""), collapse = "+")
@@ -1403,7 +1468,7 @@
           .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
         }
       }
-      if (.n$n > 1L) {
+      if (.cn[[.k]] > 1L && !grepl(.parRe, .t)) {
         .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
         .defs <<- c(.defs, paste0(.nm, "~", .t))
         .t <- .nm
