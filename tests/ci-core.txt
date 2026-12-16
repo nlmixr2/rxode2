@@ -65,6 +65,8 @@ symengine-translate-fixture
 dde
 # partial differential equations (method of lines)
 pde
+pde-solve
+pde-ui
 # simulation and random numbers
 random
 ui-simulation
