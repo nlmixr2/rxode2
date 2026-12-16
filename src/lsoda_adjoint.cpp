@@ -1979,9 +1979,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // (lsWinRows), as the forward solve read rate()/dur()/f(), not at the step (#2475).
   struct lsAdjWin { double t; int seg, ni, cmt; };
   std::vector<lsAdjWin> lsWin;
-  auto lsWinAdd = [&](double t, int ni, int cmt) -> int {
-    int s0 = 0;
-    for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= t + 1e-8; ++sg) s0 = (int)sg;
+  auto lsWinAdd = [&](double t, int seg, int ni, int cmt) -> int {   // seg < 0: the last segment starting by t
+    int s0 = seg;
+    if (s0 < 0) { s0 = 0; for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= t + 1e-8; ++sg) s0 = (int)sg; }
     lsWin.push_back({t, s0, ni, cmt});
     return (int)lsWin.size() - 1;
   };
@@ -2044,7 +2044,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (f == 0.0) continue;
         double raw = getDose(ind, ind->ix[i]);   // the record's raw rate (negative at a stop)
         int key = rk4sInfusionStartKey(ind, ind->ix[i]);
-        if (raw > 0.0) { fxOpen.push_back({c, key, sg, raw, _whI == EVIDF_INF_DUR, lsWinAdd(Sg.t0, 2 - (i == _first), c), f}); continue; }
+        if (raw > 0.0) { fxOpen.push_back({c, key, sg, raw, _whI == EVIDF_INF_DUR, lsWinAdd(Sg.t0, (int)sg, 2 - (i == _first), c), f}); continue; }
         // the window this stop closes: its own start, else the most recent one
         int wi = -1;
         for (size_t w = fxOpen.size(); w-- > 0;) {
@@ -2129,7 +2129,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (rxIiHasRate(getIi(ind, ind->ix[i])) && ind->ix[i] + 1 < ind->n_all_times) {
         double tOn = ind->timeThread[ind->ix[i]], tOff = ind->timeThread[ind->ix[i] + 1];
         double durMult = (_whI == EVIDF_MODEL_DUR_ON) ? getDose(ind, ind->ix[i]) : 1.0;
-        const int win = lsWinAdd(tOn, 2 - (i == _first), _cmt);
+        const int win = lsWinAdd(tOn, -1, 2 - (i == _first), _cmt);
         for (size_t sg = 0; sg < LSg.size(); ++sg)
           if (LSg[sg].t0 >= tOn - 1e-8 && LSg[sg].t0 < tOff - 1e-8) lsAdjAddB(LSg[sg].winR, win, durMult);
       }
@@ -2181,7 +2181,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       double amt = getAmt(ind, ind->id, _cmt, amtRaw, tOn, _y.data());
       double R = amt / dur0;
       double durMult = isDur ? amt : 1.0;
-      const int win = lsWinAdd(tOn, 2 - (i == _first), _cmt);
+      const int win = lsWinAdd(tOn, -1, 2 - (i == _first), _cmt);
       for (size_t sg = 0; sg < LSg.size(); ++sg) {
         double t0s = LSg[sg].t0;
         if (t0s >= tOn - 1e-8 && t0s < tOff - 1e-8) {
@@ -2296,29 +2296,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     ind->lhs = lhs = lhsV.data();
     rxAdjLhsFn = lsAdjSp::lhsFill; rxAdjLhsCtx = &sp;
   }
-  // each infusion window's dR/dp and dF/dp rows of its cmt (np each), read at its dose
-  rxAdjHeapVec lsWinRows;
-  if (!lsWin.empty() && np > 0 && (op->adjDrateOff >= 0 || op->adjDfOff >= 0)) {
-    rxAdjAssign(lsWinRows, lsWin.size() * 2 * (size_t)np, 0.0);
-    const int ni0 = ind->_newind;
-    for (size_t w = 0; w < lsWin.size(); ++w) {
-      const lsAdjWin &W = lsWin[w];
-      const double *y0 = LSg[W.seg].y0.data();
-      ind->_newind = W.ni;
-      if (virt) { sp.eval(W.t, y0); sp.fill(lhs); }
-      else {
-        for (int q = 0; q < eff; ++q) A[q] = 0.0;
-        for (int q = 0; q < nBase; ++q) A[q] = y0[q];
-        calc_lhs(cSub, W.t, A.data(), lhs);
-      }
-      double *r = &lsWinRows[w * 2 * (size_t)np];
-      if (op->adjDrateOff >= 0) std::copy(lhs + op->adjDrateOff + (size_t)W.cmt * np, lhs + op->adjDrateOff + (size_t)(W.cmt + 1) * np, r);
-      if (op->adjDfOff >= 0) std::copy(lhs + op->adjDfOff + (size_t)W.cmt * np, lhs + op->adjDfOff + (size_t)(W.cmt + 1) * np, r + np);
-    }
-    ind->_newind = ni0;
-  }
-  // window w's dR/dp (k = 0) or dF/dp (k = 1) row
-  auto winRow = [&](int w, int k) -> const double * { return &lsWinRows[((size_t)w * 2 + k) * np]; };
   // J and F_p at (t, y), dense: from the lhs, or (an expansion without them) from the companion; the other lhs
   // blocks (dose duals) are evaluated when the model has any
   std::vector<double> fxD, fpD;
@@ -2691,7 +2668,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<double> _y(eff, 0.0);
     for (int b = 0; b < nBase; ++b) _y[b] = LSg[lsSsSeg].y0[b];
     double f = getAmt(ind, ind->id, c, 1.0, _lsSsT, _y.data());
-    const int win = f != 0.0 ? lsWinAdd(_lsSsT, _lsSsNi, c) : -1;
+    const int win = f != 0.0 ? lsWinAdd(_lsSsT, lsSsSeg, _lsSsNi, c) : -1;
     if (f != 0.0)
       for (int k = 1; k <= n; ++k) {
         double tEnd = _lsSsT + _lsSsDur + (k - 1) * ii;
@@ -2705,6 +2682,30 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
       }
   }
+  // each infusion window's dR/dp and dF/dp rows of its cmt (np each), read at its dose (after
+  // the last window is registered)
+  rxAdjHeapVec lsWinRows;
+  if (!lsWin.empty() && np > 0 && (op->adjDrateOff >= 0 || op->adjDfOff >= 0)) {
+    rxAdjAssign(lsWinRows, lsWin.size() * 2 * (size_t)np, 0.0);
+    const int ni0 = ind->_newind;
+    for (size_t w = 0; w < lsWin.size(); ++w) {
+      const lsAdjWin &W = lsWin[w];
+      const double *y0 = LSg[W.seg].y0.data();
+      ind->_newind = W.ni;
+      if (virt) { sp.eval(W.t, y0); sp.fill(lhs); }
+      else {
+        for (int q = 0; q < eff; ++q) A[q] = 0.0;
+        for (int q = 0; q < nBase; ++q) A[q] = y0[q];
+        calc_lhs(cSub, W.t, A.data(), lhs);
+      }
+      double *r = &lsWinRows[w * 2 * (size_t)np];
+      if (op->adjDrateOff >= 0) std::copy(lhs + op->adjDrateOff + (size_t)W.cmt * np, lhs + op->adjDrateOff + (size_t)(W.cmt + 1) * np, r);
+      if (op->adjDfOff >= 0) std::copy(lhs + op->adjDfOff + (size_t)W.cmt * np, lhs + op->adjDfOff + (size_t)(W.cmt + 1) * np, r + np);
+    }
+    ind->_newind = ni0;
+  }
+  // window w's dR/dp (k = 0) or dF/dp (k = 1) row
+  auto winRow = [&](int w, int k) -> const double * { return &lsWinRows[((size_t)w * 2 + k) * np]; };
   std::deque<lsSsRecord> lsSsRecs;
   // builds the record R of the regimen now in the _lsSs* handoff (and ss time), the period starting at ssY0;
   // false: refused
