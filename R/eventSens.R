@@ -3263,16 +3263,19 @@ rxEventSensDeactivate <- function() {
 #' the model text no longer gives the same fingerprint (edited after pruning),
 #' the pruned rows and first-order structural zeros would be read as 0.
 #'
-#' @param obj A built model.
-#' @param map `.rxEventSensMap(obj)` result.
+#' Run by `rxode2()` for every sensitivity model, whatever its event-sensitivity
+#' mode (the finite-difference fallback reads the pruned layout too).
+#'
+#' @param obj A parsed model.
 #' @return invisibly `NULL`; an error on a mismatch.
 #' @noRd
-.rxSensEventFpCheck <- function(obj, map) {
+.rxSensEventFpCheck <- function(obj) {
   .mv <- rxModelVars(obj)
   .fp <- regmatches(.mv$model["normModel"], gregexpr("rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"]))[[1]]
   if (length(.fp) == 0L) {
     return(invisible(NULL))
   }
+  map <- .rxEventSensMap(obj)
   .s <- .rxLoadPrune(obj, doConst = FALSE)
   .vars <- unique(c(map$sensParams, map$map2$q))
   .ex <- .rxSensEventExprs(.s, map$states)
@@ -3305,7 +3308,6 @@ rxEventSensDeactivate <- function() {
   if (is.null(.map)) {
     return(NULL)
   }
-  .rxSensEventFpCheck(obj, .map)
   .map <- .rxEventSensFilterMap(obj, .map)
   if (is.null(.map)) {
     return(NULL)
