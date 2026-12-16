@@ -1,10 +1,11 @@
 rxTest({
   # the solve re-reads a modeled dur()/rate() at each later data record
-  # (durAtDoseTime = FALSE, rateAtDoseTime = FALSE); the adjoint reads it at the
-  # dose, so it refuses a dur()/rate() that can change instead of returning the
-  # gradient of another model
+  # (durAtDoseTime = FALSE, rateAtDoseTime = FALSE); the rk4s-family adjoint
+  # differentiates each re-read (rxode2#2085), the other adjoint drivers refuse
+  # a dur()/rate() that can change instead of returning the gradient of another
+  # model
   .b <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\n"
-  .p <- c(ka = 1.2, cl = 3.5, v = 25, D1 = 1.5, D2 = 2.5, R1 = 60)
+  .p <- c(ka = 1.2, cl = 3.5, v = 25, D1 = 1.5, D2 = 2.5, R1 = 60, b = 0.2, fd = 0.8)
   .evDur <- et(et(amt = 100, cmt = "depot", rate = -2), c(1, 2.2, 5, 7))
   .evRate <- et(et(amt = 100, cmt = "depot", rate = -1), c(1, 2.2, 5, 7))
 
@@ -35,19 +36,76 @@ rxTest({
     (4 * .f(5e-4) - .f(1e-3)) / 3
   }
 
-  test_that("adjoint refuses a modeled dur()/rate() that changes while the solve re-reads it", {
+  # the adjoint gradient of center matches the forward solve's differences
+  .expectRich <- function(.m, .cs, .ev, .meth = c("rk4s", "dop853s"), ...) {
+    for (.me in .meth) {
+      .s <- .adj(.m, .cs, .ev, .me, ...)
+      for (.pn in .cs) {
+        expect_equal(
+          .s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
+          .rich(.m, .ev, .pn, ...),
+          tolerance = 1e-6,
+          label = paste(.me, .pn)
+        )
+      }
+    }
+  }
+
+  test_that("the rk4s-family adjoint differentiates a re-read modeled dur()", {
     skip_on_cran()
     .md <- paste0(.b, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)")
-    for (.meth in c("rk4s", "dop853s", "liblsodaadj")) {
-      expect_error(
-        .adj(.md, c("ka", "cl", "D1", "D2"), .evDur, .meth),
-        "modeled dur\\(\\) that can change during an infusion"
-      )
-    }
-    # time, a covariate column, or a statement reading them
-    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .evDur), "durAtDoseTime")
-    expect_error(.adj(paste0(.b, "x=D1+t\ndur(depot)=x"), c("ka", "D1"), .evDur), "durAtDoseTime")
-    expect_error(.adj(paste0(.b, "rate(depot)=R1+t"), c("ka", "R1"), .evRate), "modeled rate\\(\\) that can change")
+    .expectRich(.md, c("ka", "cl", "D1", "D2"), .evDur)
+    # a duration that moves with time, read at an observation inside the infusion
+    .ev <- et(et(amt = 100, cmt = "depot", rate = -2), c(0.5, 1, 1.5, 2, 5, 7))
+    .mt <- paste0(.b, "dur(depot)=D1*exp(-b*t)")
+    .expectRich(.mt, c("ka", "cl", "D1", "b"), .ev)
+    # with a modeled bioavailability
+    .expectRich(paste0(.mt, "\nf(depot)=fd"), c("ka", "D1", "b", "fd"), .ev)
+    # a new duration that ends the infusion before the record stops it there
+    .expectRich(paste0(.b, "dur(depot)=D1*exp(-3*b*t)"), c("ka", "D1", "b"), .ev, "dop853s")
+    # read from the next data record (nonmem = TRUE)
+    .expectRich(.mt, c("ka", "D1", "b"), .ev, "dop853s", nonmem = TRUE, durAtDoseTime = FALSE)
+    # two infusions
+    .ev2 <- et(amt = 100, cmt = "depot", rate = -2) |>
+      et(time = 1, amt = 50, cmt = "depot", rate = -2) |>
+      et(c(0.5, 1.5, 2, 4.5, 7))
+    .expectRich(.mt, c("ka", "D1", "b"), .ev2, "dop853s")
+  })
+
+  test_that("the rk4s-family adjoint differentiates a re-read modeled rate()", {
+    skip_on_cran()
+    .ev <- et(et(amt = 100, cmt = "depot", rate = -1), c(0.5, 1, 1.5, 2, 5, 7))
+    .mr <- paste0(.b, "rate(depot)=R1*exp(-b*t)")
+    .expectRich(.mr, c("ka", "cl", "R1", "b"), .ev)
+    .expectRich(paste0(.mr, "\nf(depot)=fd"), c("ka", "R1", "b", "fd"), .ev, "dop853s")
+  })
+
+  test_that("the rk4s-family adjoint differentiates a dur() read from a time-varying covariate", {
+    skip_on_cran()
+    .m <- "d/dt(center)=-(cl/v)*center\ndur(center)=D1*(1+0.2*WT)"
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 0.5, 1, 1.5, 2, 5),
+      amt = c(100, 0, 0, 0, 0, 0),
+      rate = c(-2, 0, 0, 0, 0, 0),
+      evid = c(1, 0, 0, 0, 0, 0),
+      cmt = 1,
+      WT = c(1, 2, 3, 1, 1, 1)
+    )
+    .expectRich(.m, c("cl", "D1"), .d, "dop853s")
+  })
+
+  test_that("adjoint refuses a re-read modeled dur()/rate() it does not differentiate", {
+    skip_on_cran()
+    .md <- paste0(.b, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)")
+    expect_error(
+      .adj(.md, c("ka", "cl", "D1", "D2"), .evDur, "liblsodaadj"),
+      "modeled dur\\(\\) that can change during an infusion"
+    )
+    expect_error(
+      .adj(paste0(.b, "rate(depot)=R1+t"), c("ka", "R1"), .evRate, "liblsodaadj"),
+      "modeled rate\\(\\) that can change"
+    )
     # the forward solve is not touched
     expect_error(rxSolve(rxode2(.md), .evDur, params = .p), NA)
   })
@@ -72,7 +130,7 @@ rxTest({
     skip_on_cran()
     .md <- paste0(.b, "x=D1*2\ndur(depot)=x")
     .s <- .adj(.md, c("ka", "cl", "D1"), .evDur)
-    expect_identical(.s, .adj(.md, c("ka", "cl", "D1"), .evDur, durAtDoseTime = TRUE))
+    expect_equal(.s, .adj(.md, c("ka", "cl", "D1"), .evDur, durAtDoseTime = TRUE), tolerance = 1e-10)
     for (.pn in c("ka", "cl", "D1")) {
       expect_equal(
         .s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
@@ -82,13 +140,14 @@ rxTest({
       )
     }
     .mr <- paste0(.b, "rate(depot)=R1")
-    expect_error(.adj(.mr, c("ka", "R1"), .evRate), NA)
+    expect_error(.adj(.mr, c("ka", "R1"), .evRate, "liblsodaadj"), NA)
     # data with no modeled infusion: nothing to re-read
     expect_error(
       .adj(
         paste0(.b, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)"),
         c("ka", "D1"),
-        et(et(amt = 100, cmt = "depot", rate = 50), c(1, 3, 5))
+        et(et(amt = 100, cmt = "depot", rate = 50), c(1, 3, 5)),
+        "liblsodaadj"
       ),
       NA
     )
@@ -99,38 +158,36 @@ rxTest({
     .md <- paste0(.b, "dur(depot)=D1*WT")
     .d <- as.data.frame(.evDur)
     .d$WT <- 1
-    expect_error(.adj(.md, c("ka", "D1"), .d), NA)
+    expect_error(.adj(.md, c("ka", "D1"), .d, "liblsodaadj"), NA)
     .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
-    expect_error(.adj(.md, c("ka", "D1"), .d), "modeled dur\\(\\) that can change")
+    expect_error(.adj(.md, c("ka", "D1"), .d, "liblsodaadj"), "modeled dur\\(\\) that can change")
   })
 
   test_that("the reread check sees time functions, overridden defaults, case and addl repeats", {
     skip_on_cran()
-    .msg <- "modeled dur\\(\\) that can change"
+    .ctl <- list(durAtDoseTime = FALSE, rateAtDoseTime = FALSE)
+    .bad <- function(.m, .ev) .rxRereadBadKinds(rxode2(.m), .ev, .ctl)
     # a zero-argument time function reads the clock
-    expect_error(
-      .adj(paste0(.b, "rate(depot)=R1*(1+tad0())"), c("ka", "R1"), .evRate),
-      "modeled rate\\(\\) that can change"
-    )
+    expect_identical(.bad(paste0(.b, "rate(depot)=R1*(1+tad0())"), .evRate), "rate")
     # a time-varying data column overrides a numeric model default
     .d <- as.data.frame(.evDur)
     .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
-    expect_error(.adj(paste0(.b, "WT=1\ndur(depot)=D1*WT"), c("ka", "D1"), .d), .msg)
+    expect_identical(.bad(paste0(.b, "WT=1\ndur(depot)=D1*WT"), .d), "dur")
     # a missing value is filled from its neighbors, so it is not a change
     .d$WT <- 1
     .d$WT[nrow(.d)] <- NA
-    expect_error(.adj(paste0(.b, "dur(depot)=D1*WT"), c("ka", "D1"), .d), NA)
+    expect_identical(.bad(paste0(.b, "dur(depot)=D1*WT"), .d), character(0))
     # upper-case event columns
     .d <- as.data.frame(.evDur)
     names(.d) <- toupper(names(.d))
-    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .d), .msg)
+    expect_identical(.bad(paste0(.b, "dur(depot)=D1+0.1*t"), .d), "dur")
     # the addl repeats of a steady-state dose are plain doses that are re-read
     .ss <- et(amt = 100, cmt = "depot", rate = -2, ss = 1, ii = 12, addl = 1) |>
       et(c(13, 14, 16))
-    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .ss), .msg)
+    expect_identical(.bad(paste0(.b, "dur(depot)=D1+0.1*t"), .ss), "dur")
     # a covariate an imported event table hides is still read
     .d <- as.data.frame(.evDur)
     .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
-    expect_error(.adj(paste0(.b, "dur(depot)=D1*WT"), c("ka", "D1"), et(.d)), .msg)
+    expect_identical(.bad(paste0(.b, "dur(depot)=D1*WT"), et(.d)), "dur")
   })
 })
