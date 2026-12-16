@@ -33,6 +33,20 @@ rxTest({
         p = c(ka = 1.2, k = 0.2, r = 20),
         ev = et(amt = 100, cmt = "depot", time = 0, rate = -2) |> et(.obs)
       ),
+      # a covariate whose value changes at a record tied with the dose: the dose's
+      covTied = list(
+        m = "dur(depot) <- 50/(r*x)",
+        p = c(ka = 1.2, k = 0.2, r = 20),
+        ev = data.frame(
+          id = 1,
+          time = c(0, 6, 6, 10, 20),
+          evid = c(0, 1, 0, 0, 0),
+          amt = c(0, 100, 0, 0, 0),
+          rate = c(0, -2, 0, 0, 0),
+          cmt = "depot",
+          x = c(1, 1, 5, 5, 5)
+        )
+      ),
       # the dose history (with this dose counted) as the forward solve read it
       modeledDurDosenum = list(
         m = "dur(depot) <- 50/r*(1 + 0.2*dosenum())",
