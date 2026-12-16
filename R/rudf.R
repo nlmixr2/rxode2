@@ -7,6 +7,8 @@
 .udfEnv$depth <- 0L
 .udfEnv$envirOuter <- NULL
 .udfEnv$scopeFrame <- NULL
+## the frame number of the scope frame (NA: not known, search the frames)
+.udfEnv$scopePos <- NA_integer_
 ## the R function each user function name resolved to, used at solve time
 .udfEnv$funObj <- list()
 .udfEnv$envList <- list()
@@ -406,6 +408,8 @@ rxRmFunParse <- function(name) {
     .env <- .udfFirstEnv(env)
     .udfEnv$envirOuter <- .udfEnv$envir
     .udfEnv$scopeFrame <- frame
+    .pos <- sys.parent()
+    .udfEnv$scopePos <- if (.pos > 0L && identical(sys.frame(.pos), frame)) .pos else NA_integer_
     if (is.environment(.env)) {
       .udfEnv$envir <- .env
     }
@@ -413,6 +417,20 @@ rxRmFunParse <- function(name) {
   .udfEnv$depth <- .udfEnv$depth + 1L
   do.call(base::on.exit, list(quote(.udfEnvUnlocal()), add = TRUE), envir = frame)
   invisible(.udfEnv$envir)
+}
+
+#' Is the frame of the outermost `.udfEnvLocal()` scope still on the stack?
+#'
+#' A live frame keeps its number, so one look at that number answers it; the frames are searched only when the number
+#' was not recorded (a search over the whole stack took 0.7 s of a fit's set-up).
+#' @return logical
+#' @noRd
+.udfScopeAlive <- function() {
+  .pos <- .udfEnv$scopePos
+  if (is.na(.pos)) {
+    return(any(vapply(sys.frames(), identical, logical(1), .udfEnv$scopeFrame)))
+  }
+  .pos <= sys.nframe() && identical(sys.frame(.pos), .udfEnv$scopeFrame)
 }
 
 #' End a `.udfEnvLocal()` scope whose frame is gone
@@ -424,10 +442,7 @@ rxRmFunParse <- function(name) {
 #' @noRd
 .udfEnvEndDeadScope <- function() {
   .udfModelPrune()
-  if (
-    .udfEnv$depth > 0L &&
-      !any(vapply(sys.frames(), identical, logical(1), .udfEnv$scopeFrame))
-  ) {
+  if (.udfEnv$depth > 0L && !.udfScopeAlive()) {
     .udfEnv$depth <- 1L
     .udfEnvUnlocal()
   }
@@ -444,6 +459,7 @@ rxRmFunParse <- function(name) {
     .udfEnv$envir <- .udfEnv$envirOuter
     .udfEnv$envirOuter <- NULL
     .udfEnv$scopeFrame <- NULL
+    .udfEnv$scopePos <- NA_integer_
   }
   invisible()
 }
