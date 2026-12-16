@@ -662,7 +662,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                                   (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, _raw,
                                   _whI == EVIDF_MODEL_DUR_ON, 0, -1});
               infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
-              infusBlk(infusRec.back(), xout, yp);
               _infusOnCmt = _cmt;   // R captured after handleEvid1
               _infusOnPre = ind->InfusionRate[_cmt];
             } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
@@ -712,6 +711,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         // this window's own rate: the increment, since an overlapping window
         // into the same cmt already contributes to InfusionRate
         infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
+        infusBlk(infusRec.back(), xout, yp);   // with the dose in the dose history, as rate()/dur() read it
         _infusOnCmt = -1;
       }
       if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
