@@ -1358,6 +1358,8 @@
       prefix,
       isTRUE(getOption("rxode2.symengineC", TRUE)),
       isTRUE(.rxSEstate$stepZeroD),
+      # (the C user functions registered: rxFun() / rxRmFun() change what a function call is written as)
+      digest::digest(.udfRegPortable()),
       vapply(exprs, function(.e) paste0(symengine::get_type(.e), ":", symengine::get_hash(.e)), "", USE.NAMES = FALSE)
     ),
     collapse = "|"
