@@ -222,10 +222,10 @@ test_that("chunk files replace a symlink and refuse a directory in their place (
   writeLines("keep", .target)
   file.symlink(.target, paste0(.base, "_chunk_00001.rds"))
   .staged <- .rxOomWriteChunk(data.frame(a = 1), FALSE, paste0(.base, "_chunk_00001.rxStage"))
-  expect_identical(
-    .rxOomChunkPublish(list(chunk = c(.staged, NA)), .base, "rxStage"),
-    list(chunk = c(paste0(.base, "_chunk_00001.rds"), NA))
-  )
+  .st <- list(chunk = c(.staged, NA))
+  .fin <- .rxOomChunkFinal(.st, .base)
+  expect_identical(.fin, list(chunk = c(paste0(.base, "_chunk_00001.rds"), NA)))
+  .rxOomChunkPublish(.st, .fin, .base, "rxStage", function() NULL)
   expect_identical(readLines(.target), "keep")
   expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
   expect_identical(sort(list.files(.dir)), c("other.rds", "pk_chunk_00001.rds", "pk_params_00002.rds"))
@@ -238,12 +238,30 @@ test_that("chunk files replace a symlink and refuse a directory in their place (
   .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS2"))
   .s2 <- .rxOomWriteChunk(data.frame(a = 3), FALSE, paste0(.base, "_chunk_00002.rxS2"))
   unlink(.s2)
+  unlink(.man)
+  .st <- list(chunk = c(.s1, .s2))
   expect_error(
-    .rxOomChunkPublish(list(chunk = c(.s1, .s2)), .base, "rxS2"),
+    .rxOomChunkPublish(.st, .rxOomChunkFinal(.st, .base), .base, "rxS2", function() NULL),
     "cannot write the chunk file"
   )
   expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
   expect_false(any(grepl("\\.old$", list.files(.dir))))
+  # and so does a manifest that cannot be saved; an earlier solve's extra
+  # chunk files are moved aside with the rest, and removed on success
+  .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS4"))
+  saveRDS(data.frame(a = 9), paste0(.base, "_chunk_00002.rds"))
+  .st <- list(chunk = .s1)
+  expect_error(
+    .rxOomChunkPublish(.st, .rxOomChunkFinal(.st, .base), .base, "rxS4", function() stop("no manifest")),
+    "no manifest"
+  )
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+  expect_identical(readRDS(paste0(.base, "_chunk_00002.rds")), data.frame(a = 9))
+  .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS4"))
+  .rxOomChunkPublish(.st, .rxOomChunkFinal(.st, .base), .base, "rxS4", function() NULL)
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 2))
+  expect_false(file.exists(paste0(.base, "_chunk_00002.rds")))
+  expect_identical(sort(list.files(.dir)), c("other.rds", "pk_chunk_00001.rds", "pk_params_00002.rds"))
 
   # a "dir/" prefix stages and cleans up inside dir
   .slash <- paste0(file.path(.dir, "slash"), "/")

@@ -933,9 +933,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     }
   }
 
-  .published <- .rxOomChunkPublish(list(chunk = .outFiles, params = .paramFiles), .chunkBase, .stage)
-  .outFiles <- .published$chunk
-  .paramFiles <- .published$params
+  .staged <- list(chunk = .outFiles, params = .paramFiles)
+  .final <- .rxOomChunkFinal(.staged, .chunkBase)
+  .outFiles <- .final$chunk
+  .paramFiles <- .final$params
   for (.i in seq_len(.nChunks)) {
     .manifest$chunks[.i] <- .outFiles[.i]
   }
@@ -951,7 +952,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   # plain solve reports
   .manifest$thetaMat <- .preDrawnTheta
 
-  saveRDS(.manifest, paste0(.prefix, "_manifest.rds"))
+  .rxOomChunkPublish(.staged, .final, .chunkBase, .stage, function() {
+    saveRDS(.manifest, paste0(.prefix, "_manifest.rds"))
+  })
   .rxSolveOomFromManifest(.manifest)
 }
 
@@ -1024,7 +1027,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 .rxOomDuckQuery <- function(files, sql) {
   con <- DBI::dbConnect(duckdb::duckdb())
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-  .tbl <- paste0("read_parquet(", .rxOomDuckFileList(files), ")")
+  # no hive partition columns from a "key=value" directory in the path
+  .tbl <- paste0("read_parquet(", .rxOomDuckFileList(files), ", hive_partitioning = false)")
   DBI::dbGetQuery(con, gsub("{tbl}", .tbl, sql, fixed = TRUE))
 }
 
@@ -1335,11 +1339,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   file.exists(f) | (!is.na(.l) & nzchar(.l))
 }
 
-# Rename the staged chunk files (a named list of vectors, one per kind, NA for
-# no file) to `<base>_<kind>_NNNNN.<ext>`, all or none: the files they replace
-# are moved aside first and moved back if any rename fails.  A rename replaces
-# a symlink rather than writing through it.
-.rxOomChunkPublish <- function(staged, base, stage) {
+# The names the staged chunk files (a named list of vectors, one per kind, NA
+# for no file) are published under, `<base>_<kind>_NNNNN.<ext>`.
+.rxOomChunkFinal <- function(staged, base) {
   .final <- lapply(names(staged), function(.kind) {
     .s <- staged[[.kind]]
     .ok <- !is.na(.s)
@@ -1348,12 +1350,31 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     .r
   })
   names(.final) <- names(staged)
+  .final
+}
+
+# The chunk files of an earlier solve at `base`.
+.rxOomChunkOld <- function(base) {
+  .dir <- .rxOomChunkDir(base)
+  .bn <- sub(".*/", "", base)
+  .f <- list.files(.dir, all.files = TRUE)
+  .f <- .f[startsWith(.f, paste0(.bn, "_"))]
+  .f <- .f[grepl("^(chunk|params)_[0-9]{5}\\.(parquet|rds)$", substring(.f, nchar(.bn) + 2L))]
+  .f <- file.path(.dir, .f)
+  .f[!dir.exists(.f)]
+}
+
+# Rename the staged chunk files to their `final` names and run `commit()`
+# (saving the manifest), all or none: the earlier solve's chunk files are moved
+# aside first, and moved back if a rename or `commit()` fails.  A rename
+# replaces a symlink rather than writing through it.
+.rxOomChunkPublish <- function(staged, final, base, stage, commit) {
   .from <- unlist(staged, use.names = FALSE)
-  .to <- unlist(.final, use.names = FALSE)
+  .to <- unlist(final, use.names = FALSE)
   .keep <- !is.na(.from)
   .from <- .from[.keep]
   .to <- .to[.keep]
-  .old <- .to[.rxOomPathThere(.to)]
+  .old <- unique(c(.to[.rxOomPathThere(.to)], .rxOomChunkOld(base)))
   .bak <- paste0(.old, ".", stage, ".old")
   .moved <- 0L
   .placed <- 0L
@@ -1362,22 +1383,23 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     for (.j in rev(seq_len(.moved))) {
       file.rename(.bak[.j], .old[.j])
     }
-    stop("cannot write the chunk file '", what, "'", call. = FALSE)
+    stop(what, call. = FALSE)
   }
   for (.j in seq_along(.old)) {
     if (!isTRUE(suppressWarnings(file.rename(.old[.j], .bak[.j])))) {
-      .undo(.old[.j])
+      .undo(paste0("cannot replace the chunk file '", .old[.j], "'"))
     }
     .moved <- .j
   }
   for (.j in seq_along(.to)) {
     if (!isTRUE(suppressWarnings(file.rename(.from[.j], .to[.j])))) {
-      .undo(.to[.j])
+      .undo(paste0("cannot write the chunk file '", .to[.j], "'"))
     }
     .placed <- .j
   }
+  tryCatch(commit(), error = function(e) .undo(conditionMessage(e)))
   unlink(.bak, expand = FALSE)
-  .final
+  invisible(NULL)
 }
 
 # Remove the staged chunk files a solve left behind.
