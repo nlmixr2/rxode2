@@ -27,6 +27,12 @@ rxTest({
         p = c(ka = 1.2, k = 0.2, r = 20),
         ev = et(amt = 100, cmt = "depot", time = 6, rate = -2) |> et(.obs)
       ),
+      # the first record: newind == 1 at the dose, 2 at every later step
+      modeledDurNewindFirst = list(
+        m = "dur(depot) <- 50/r*(1 + 0.3*(newind > 1))",
+        p = c(ka = 1.2, k = 0.2, r = 20),
+        ev = et(amt = 100, cmt = "depot", time = 0, rate = -2) |> et(.obs)
+      ),
       # the dose history (with this dose counted) as the forward solve read it
       modeledDurDosenum = list(
         m = "dur(depot) <- 50/r*(1 + 0.2*dosenum())",
