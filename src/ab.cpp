@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "odeinter.h"
+#include "../inst/include/rxTls.h"
 #include "adjRecCtx.h"
 
 #include <array>
@@ -40,11 +41,11 @@ struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vec
                    std::vector<double> inf; };
 static thread_local bool                  abAdjActive = false;
 static thread_local rxAdjRecCtx          *abAdjCx     = NULL;
-static thread_local std::vector<int>       abAdjRecCx;   // the snapshot after each record, by sorted position
+RX_TLS_OBJ(static, std::vector<int>, abAdjRecCx);   // the snapshot after each record, by sorted position
 static thread_local bool                  abAdjRefuse = false;   // expanded model: refuse unreversible records
 static thread_local int                   abAdjNbase  = 0;
-static thread_local std::vector<abRecStep> abAdjSteps;
-static thread_local std::vector<abRecCall> abAdjCalls;
+RX_TLS_OBJ(static, std::vector<abRecStep>, abAdjSteps);
+RX_TLS_OBJ(static, std::vector<abRecCall>, abAdjCalls);
 // delay() models: the record of the steps rk4s_dde reverses through the history (t0/h per step, the start and end
 // states, the record-state snapshots); NULL when not recording
 static thread_local rk4s_rec              *abAdjDde    = NULL;

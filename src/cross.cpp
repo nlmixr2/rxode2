@@ -2,6 +2,7 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cmath>
+#include "../inst/include/rxTls.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -128,7 +129,7 @@ extern "C" double _rxCross(int cSub, double t, int what, int k, double g, double
 void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t,
                          double *y, rxCrossProbeVal &p) {
   const rxCrossModel &mod = *rxCrossCurrent();
-  static thread_local std::vector<double> lhs;
+  RX_TLS_OBJ(static, std::vector<double>, lhs);
   rxMemResize(fixed, lhs, mod.nlhs > 0 ? (size_t)mod.nlhs : 1);
   p.n = 0;
   p.v.clear();
