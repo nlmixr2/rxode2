@@ -34,7 +34,7 @@
 }
 
 # the adjoint gradient of center matches the forward solve's differences
-.rrExpectRich <- function(.m, .cs, .ev, .meth = c("rk4s", "dop853s", "liblsodaadj"), ...) {
+.rrExpectRich <- function(.m, .cs, .ev, .meth = c("rk4s", "dop853s", "liblsodaadj", "cvodesadj"), ...) {
   for (.me in .meth) {
     .s <- .rrAdj(.m, .cs, .ev, .me, ...)
     for (.pn in .cs) {
