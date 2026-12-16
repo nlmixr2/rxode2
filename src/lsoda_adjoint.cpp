@@ -714,26 +714,29 @@ struct lsAdjPr {
   typedef double V2 __attribute__((vector_size(16)));
   static V2 ld2(const double *p) { V2 v; memcpy(&v, p, sizeof(V2)); return v; }
   static void st2(double *p, V2 v) { memcpy(p, &v, sizeof(V2)); }
+  // the terms [q, qe) of one row run, added to the registers a
+  template <int N> void denseRun(V2 *a, int &q, int qe) {
+    for (; q < qe; ++q) {
+      const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * N];
+      if (N >= 8 && m == 0.0) continue;   // (a narrow row costs less than the branch)
+      for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
+    }
+  }
+  template <int N> void sparseRun(V2 *a, int &q, int qe) {
+    double buf[N];
+    for (int j = 0; j < N / 2; ++j) st2(buf + 2 * j, a[j]);
+    for (; q < qe; ++q) if (M[tC[q]] != 0.0) addSparse(buf, M[tC[q]], tS[q], N);
+    for (int j = 0; j < N / 2; ++j) a[j] = ld2(buf + 2 * j);
+  }
   template <int N> void rowsPN() {
     for (size_t x = 0; x < gDst.size(); ++x) WT[gDst[x]] = W[gSrc[x]];
-    double buf[N];
     for (size_t i = 0; i < tRow.size(); ++i) {
       V2 a[N / 2];
       for (int j = 0; j < N / 2; ++j) a[j] = V2{0.0, 0.0};
       int q = tOff[i];
       for (int ru = rOff[i]; ru < rOff[i + 1]; ++ru) {
-        const int qe = rEnd[ru];
-        if (!rSp[ru]) {
-          for (; q < qe; ++q) {
-            const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * N];
-            if (N >= 8 && m == 0.0) continue;   // (a narrow row costs less than the branch)
-            for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
-          }
-          continue;
-        }
-        for (int j = 0; j < N / 2; ++j) st2(buf + 2 * j, a[j]);
-        for (; q < qe; ++q) if (M[tC[q]] != 0.0) addSparse(buf, M[tC[q]], tS[q], N);
-        for (int j = 0; j < N / 2; ++j) a[j] = ld2(buf + 2 * j);
+        if (rSp[ru]) sparseRun<N>(a, q, rEnd[ru]);
+        else denseRun<N>(a, q, rEnd[ru]);
       }
       for (int j = 0; j < N / 2; ++j) st2(&PT[(size_t)tRow[i] * N + 2 * j], a[j]);
     }
