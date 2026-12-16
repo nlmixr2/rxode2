@@ -4572,14 +4572,6 @@ rxSolve.default <- function(
       }
     }
   }
-  # the adjoint reads a modeled dur()/rate() at the dose only; refuse one the
-  # solve re-reads at later records and that can change
-  if (
-    .ctl$method >= 200L &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
-  ) {
-    .rxAdjointAssertReread(object, events, .ctl)
-  }
   # liblsodaadj (202) is the exact discrete adjoint of liblsoda's Nordsieck
   # multistep map (variable order/step, Adams<->BDF switch, and interior events --
   # multi-dose / reset / replace / multiply / modeled F / alag / const + modeled

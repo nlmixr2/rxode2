@@ -120,9 +120,12 @@ struct cvFwdUser {   // forward RHS user data
 // raw rate over a fixed-dur window, the raw amount at a fixed-rate off boundary.
 // offSeq/offY: the off record's seq and evY slot.  blk: offset of the window's
 // dR/dtheta and dF/dtheta rows of cmt (np each), read where its dose read them.
+// raw: the start record; rr / co / rows: the solve's re-reads that changed it (rxode2#2085), the coefficients of each
+// piece (rk4sRereadStep) and the rows of each read (dR/dtheta, then dF/dtheta when modeled; the dose's first).
 struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                  int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
-                 double fOn = 1.0; };   // fOn: a fixed window's F at its dose
+                 double fOn = 1.0;   // fOn: a fixed window's F at its dose
+                 int raw = -1; std::vector<rk4s_reread> rr; std::vector<rk4sRereadCoef> co; rxAdjVec rows; int per = 1; };
 
 // Index of the open window into cmt that a stop with start key `key` closes (see
 // rk4sInfusionStartKey()): the window with that key, else the most recent open
@@ -209,6 +212,74 @@ static int cvB_fwd(sunrealtype t, N_Vector y, N_Vector yd, void *ud) {
   return 0;
 }
 
+// Record the re-reads handleEvid1() logged at this record that changed a running modeled window (rxode2#2085), with the
+// rows read where the solve read each value (the dose's rows at its first one).  false: a re-read of a window these
+// sensitivities cannot follow (a fixed or lagged one, or none open).
+static bool cvRecordRereads(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, std::vector<cvInfus> &infus,
+                            const std::vector<rxModeledRereadEntry> &log, rxAdjVec &lhs) {
+  const int np = op->adjNp, idx0 = ind->idx, ni0 = ind->_newind;
+  auto read = [&](cvInfus &F, double t, int pos, int ni) {
+    rxAdjVec A; rxAdjAssign(A, (size_t)std::max(rxEffNeq(ind, op), 1), 0.0);
+    ind->idx = pos; ind->_newind = ni;
+    calc_lhs(cSub, t, A.data(), lhs.data());
+    const double *d = lhs.data() + op->adjDrateOff + (size_t)F.cmt * np;
+    F.rows.insert(F.rows.end(), d, d + np);
+    if (F.per == 2) { const double *f = lhs.data() + op->adjDfOff + (size_t)F.cmt * np; F.rows.insert(F.rows.end(), f, f + np); }
+  };
+  bool ok = true;
+  for (const rxModeledRereadEntry &e : log) {
+    if (e.rNew == e.rOld && e.tOffNew == e.tOffOld) continue;
+    int w = -1;
+    for (size_t q = infus.size(); q-- > 0;)
+      if (!infus[q].fixed && infus[q].raw == e.on && infus[q].tOff == R_PosInf) { w = (int)q; break; }
+    if (w < 0 || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt) { ok = false; break; }
+    cvInfus &F = infus[w];
+    if (F.rr.empty()) {
+      F.per = op->adjDfOff >= 0 ? 2 : 1;
+      int pos = getSortedPosition(ind, F.raw);
+      read(F, F.tOn, pos, pos == (rxNewindFirst(ind) == 2 ? 1 : 0) ? 1 : 2);
+    }
+    rk4s_reread r; r.step = 0; r.s = e.tNow; r.rOld = e.rOld; r.tOffOld = e.tOffOld; r.rNew = e.rNew; r.tOffNew = e.tOffNew;
+    F.rr.push_back(r);
+    read(F, ind->timeThread[e.rawJ], e.j, e.ni);
+  }
+  ind->idx = idx0; ind->_newind = ni0;
+  return ok;
+}
+
+// The coefficients of each piece of re-read window F (rxode2#2085)
+static void cvRereadCoef(cvInfus &F) {
+  rk4s_infus G; G.cmt = F.cmt; G.amt = F.amt; G.amtRaw = F.amtRaw; G.isDur = F.isDur; G.tOn = F.tOn;
+  G.R = 0.0; G.durMult = 1.0; G.onStep = G.offStep = 0; G.rr = F.rr;
+  F.co.clear();
+  F.co.push_back(rk4sRereadStart(G));
+  for (size_t k = 1; k <= F.rr.size(); ++k) { F.co.push_back(F.co.back()); rk4sRereadStep(F.co.back(), G, F.rr[k - 1], k); }
+}
+
+// The off boundary of re-read window F (rxode2#2085): mu += R (dtOff/dtheta) lambda_c, from its last piece
+static void cvRereadOff(const cvInfus &F, int np, double lc, int nBase, N_Vector B) {
+  const rk4sRereadCoef &c = F.co.back();
+  for (size_t b = 0; b < c.eR.size(); ++b) {
+    const double *row = F.rows.data() + b * F.per * np;
+    for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += c.R * c.eR[b] * row[p] * lc;
+  }
+  if (F.per == 2)
+    for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += c.R * c.eF * F.rows[(size_t)np + p] * lc;
+}
+
+// The forcing of a re-read window (rxode2#2085) at time t: the piece t is in, on the rows of the reads before it.
+static void cvB_rereadForcing(const cvInfus &F, int n, int np, double t, double lc, N_Vector Bd) {
+  size_t k = 0;
+  while (k < F.rr.size() && F.rr[k].s <= t) ++k;
+  const rk4sRereadCoef &c = F.co[k];
+  for (size_t b = 0; b <= k; ++b) {
+    const double *row = F.rows.data() + b * F.per * np;
+    for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -c.cR[b] * row[p] * lc;
+  }
+  if (F.per == 2)
+    for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -c.cF * F.rows[(size_t)np + p] * lc;
+}
+
 // Infusion forcing: inside a window the RHS gains +R, so F_p[c] += dR/dtheta ->
 // d(mu_p)/dt += -dR/dtheta * lambda_c.
 static void cvB_infusForcing(cvBwdUser *u, double t, N_Vector B, N_Vector Bd) {
@@ -217,6 +288,7 @@ static void cvB_infusForcing(cvBwdUser *u, double t, N_Vector B, N_Vector Bd) {
     const cvInfus &F = (*u->infus)[w];
     if (t < F.tOn - 1e-12 || t > F.tOff + 1e-12) continue;
     double lc = NV_Ith_S(B, F.cmt);
+    if (!F.co.empty()) { cvB_rereadForcing(F, n, np, t, lc, Bd); continue; }
     const double *blk = &u->infBlk[F.blk];   // read at the dose, not at t
     if (u->drateOff >= 0 && !F.fixed) {   // dR/dtheta = durMult * drate
       for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -F.durMult * blk[p] * lc;
@@ -516,6 +588,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       running = infusRec[w].cmt == c && infusRec[w].tOff == R_PosInf;
     return rxAdjOffRefused(op, ind, cSub, t, yNow, c, nBase, np, eff, running);
   };
+  std::vector<rxModeledRereadEntry> rrLog; int rrHe = 0;   // the re-reads of running modeled infusions at a record (rxode2#2085)
+  rxAdjVec rrLhs; rxAdjAssign(rrLhs, (size_t)(op->nlhs > 0 ? op->nlhs : 1), 0.0);
   auto adjRecRefuse = [&]() {
     rxErrSetExt(ind, rxExtErrAdjRecord);
     if (ind->rc[0] == 0) ind->rc[0] = -2021;
@@ -666,6 +740,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                                   (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, _raw,
                                   _whI == EVIDF_MODEL_DUR_ON, 0, -1});
               infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
+              infusRec.back().raw = ind->ix[i];
               _infusOnCmt = _cmt; _infusOnRaw = ind->ix[i];   // R captured after handleEvid1
               _infusOnPre = ind->InfusionRate[_cmt];
             } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
@@ -694,7 +769,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         resetT.push_back(xout); resetSeq.push_back(seq);
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
         didEvent = 1;
-      } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
+      } else if ((_rxRereadLog = (op->adjDrateOff >= 0 ? &rrLog : NULL), rrLog.clear(),
+                  rrHe = handleEvid1(&i, rx, neq, yp, &xout), _rxRereadLog = NULL, rrHe)) {
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         istate = 1;
@@ -724,6 +800,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         infusBlk(W, xout, yp);   // dR/dF rows read with the dose in the dose history, as rate()/dur() read them
         _infusOnCmt = -1;
       }
+      if (!rrLog.empty() && !cvRecordRereads(op, ind, cSub, infusRec, rrLog, rrLhs)) adjRecRefuse();
+      rrLog.clear();
       if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
         if (_dR != 0.0 && op->adjDlagOff >= 0) {
@@ -803,10 +881,15 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     for (int ii = 0; ii < nBase; ++ii) sc += NV_Ith_S(Bv, ii) * g[ii];
     for (int p = 0; p < np; ++p) NV_Ith_S(Bv, nBase + p) += -dlag[c * np + p] * sc;
   };
+  for (cvInfus &F : infusRec) if (!F.rr.empty()) cvRereadCoef(F);
   // Off-boundary transversality events (type 7): stop at each infusion off-time.
   for (size_t w = 0; w < infusRec.size(); ++w) {
     const cvInfus &F = infusRec[w];
     if (F.tOff == R_PosInf || F.R == 0.0 || (F.fixed && F.isDur)) continue;
+    if (!F.rr.empty()) {   // a re-read window: its off boundary from its last piece (rxode2#2085)
+      if (F.co.back().R != 0.0) evJumps.push_back({F.tOff, F.cmt, 7, 0.0, F.offSeq, F.offY, 0.0, 0.0, (int)w});
+      continue;
+    }
     evJumps.push_back({F.tOff, F.cmt, 7, F.fixed ? 0.0 : -(F.amt / F.R) * F.durMult,
                        F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw), 0.0, (int)w});
   }
@@ -982,6 +1065,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           if (op->adjDfOff >= 0 && ev.raw != 0.0) {
             for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += ev.raw * blk[np + p] * lc;
           }
+          if (!infusRec[ev.w].co.empty()) cvRereadOff(infusRec[ev.w], np, lc, nBase, B);
         }
         if (CVodeReInit(bmem, (sunrealtype)te, B) < 0) { bok = 0; break; }
       }
