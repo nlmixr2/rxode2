@@ -1412,6 +1412,8 @@
   classic ss = 2 infusion (`10220`, duration shorter than `ii`) whose `alag()` reads a parameter now use the exact
   jump at first and second order; they were off after the record. The lag term now also counts an infusion that
   such a record ends, which was missing on linear models too (#2428).
+- The third-order (`calcSens3`) forward event sensitivities after such a record now take the same exact jump;
+  they were off by up to 25% on a nonlinear model (#2444).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
