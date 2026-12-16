@@ -6444,12 +6444,13 @@ static inline int esSSLagTC(esSSLagT &s, double *ytr, double *C) {
   return 1;
 }
 
-// yp: the trough the bolus steady state left before the record's own dose (updated)
-static inline void esSSLagTFix(esSSLagT &s, double *yp) {
+// yp: the trough the bolus steady state left before the record's own dose (updated); ok0: the record moves as a
+// whole and its steady state converged
+static inline void esSSLagTFix(esSSLagT &s, bool ok0, double *yp) {
   rx_solving_options_ind *ind = s.ind;
   int ns = _rxEsNState, np = _rxEsNParam, cmt = ind->cmt;
   s.ns = ns;
-  if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
+  if (!ok0 || !_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
     return;
   }
   std::vector<double> dLag;
@@ -7074,11 +7075,9 @@ void handleSS(int *neq,
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
       if (op->adjoint) { _adjSSbolusIi = curIi; _adjSSbolusLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi; }
-      if (!isSsLag && canBreak && _esOn()) {
-        esSSLagT esT = {neq, BadDose, i, istate, nx, id, getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag,
-                        adjustEvidBolusLag, 0, InfusionRate, dose, xout, curIi, op, ind, u_inis, ctx};
-        esSSLagTFix(esT, yp);
-      }
+      esSSLagT esT = {neq, BadDose, i, istate, nx, id, getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag,
+                      adjustEvidBolusLag, 0, InfusionRate, dose, xout, curIi, op, ind, u_inis, ctx};
+      esSSLagTFix(esT, !isSsLag && canBreak, yp);
       // the segments placing the lag after steady state use the ss dose record's covariates
       ind->ssTime = xp;
       if (isSsLag) {
