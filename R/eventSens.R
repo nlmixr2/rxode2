@@ -3259,7 +3259,7 @@ rxEventSensDeactivate <- function() {
 #'
 #' A second order pruned around a modeled alag/F/rate/dur or mtime()
 #' (`.rxSensEventPrune()`) carries the fingerprint `rx__sensEvFp__~<hash>` of
-#' those quantities and the parameters moving them (`.rxSensEventFp()`).  When
+#' those quantities and the parameters each reads (`.rxSensEventFp()`).  When
 #' the model text no longer gives the same fingerprint (edited after pruning),
 #' the pruned rows and first-order structural zeros would be read as 0.
 #'
@@ -3271,7 +3271,10 @@ rxEventSensDeactivate <- function() {
 #' @noRd
 .rxSensEventFpCheck <- function(obj) {
   .mv <- rxModelVars(obj)
-  .fp <- regmatches(.mv$model["normModel"], gregexpr("rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"]))[[1]]
+  .fp <- regmatches(
+    .mv$model["normModel"],
+    gregexpr("(?<![A-Za-z0-9_.])rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"], perl = TRUE)
+  )[[1]]
   if (length(.fp) == 0L) {
     return(invisible(NULL))
   }
@@ -3279,7 +3282,7 @@ rxEventSensDeactivate <- function() {
   .s <- .rxLoadPrune(obj, doConst = FALSE)
   .vars <- unique(c(map$sensParams, map$map2$q))
   .ex <- .rxSensEventExprs(.s, map$states)
-  .now <- .rxSensEventFp(names(.ex), .rxSensEventParams(.ex, map$states, .vars))
+  .now <- .rxSensEventFp(.ex, map$states, .vars)
   if (any(sub("^rx__sensEvFp__[~=]", "", .fp) != .now)) {
     stop(
       "the model's pruned second-order sensitivities were built for other modeled ",
