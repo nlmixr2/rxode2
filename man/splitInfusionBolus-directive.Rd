@@ -18,6 +18,10 @@ modeled \code{dur()} or \code{rate()} property, otherwise its copies stay
 boluses, with a warning) while every other target receives a bolus
 copy (with a warning when it declares \code{dur()}/\code{rate()}). Use
 \code{\link[=splitBolusInfusion]{splitBolusInfusion()}} to give the LAST target the infusion instead.
+A target that is the source of an \link[=infusionInto-directive]{infusionInto()}
+directive and declares \code{dur()}/\code{rate()} also receives a modeled
+infusion, so one bolus record can feed two zero-order paths with
+their own modeled durations.
 This feeds one bolus dose record into both an infusion path and a
 bolus path (Monolix-style double absorption with mixed zero- and
 first-order routes). Steady-state bolus records are not promoted;
