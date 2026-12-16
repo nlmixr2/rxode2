@@ -2052,7 +2052,15 @@ rxErrTypeCombine <- function(oldErrType, newErrType) {
       } else {
         .env$mvL <- NULL
       }
+      # linCmt() compartments mv0 does not list (peripherals) come before the
+      # endpoint compartments, or an endpoint collides with a peripheral
       .env$curCmt <- length(.env$mv0$state)
+      if (!is.null(.env$mvL)) {
+        .env$curCmt <- length(union(
+          .env$mv0$state,
+          grep("^rx__sens_", .env$mvL$state, value = TRUE, invert = TRUE)
+        ))
+      }
       .env$extraCmt <- NULL
       if (!is.null(.env$predDf)) {
         .env$predDf$cmt <- vapply(
