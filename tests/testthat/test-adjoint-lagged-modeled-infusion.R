@@ -17,12 +17,16 @@ rxTest({
       cmt = "depot",
       WT = c(70, 70, 70, 70, 80, 90, rep(90, 5))
     )
+    .evWtDur <- .evWt
+    .evWtDur$rate[.evWtDur$evid == 1] <- -2
     .cases <- list(
       rate = list(m = "rate(depot) <- r*(1 + 0.02*t)", ev = .evRate),
       dur = list(m = "dur(depot) <- 50/r*(1 + 0.02*t)", ev = .evDur),
       rateF = list(m = "rate(depot) <- r*(1 + 0.02*t)\nf(depot) <- fb*(1 + 0.05*t)", ev = .evRate),
       durF = list(m = "dur(depot) <- 50/r*(1 + 0.02*t)\nf(depot) <- fb*(1 + 0.05*t)", ev = .evDur),
       rateCov = list(m = "rate(depot) <- r*WT/70", ev = .evWt),
+      rateCovRec = list(m = "rate(depot) <- r*WT/70\nf(depot) <- fb*WT/70", ev = .evWt, rec = TRUE),
+      durCovRec = list(m = "dur(depot) <- 50/r*WT/70\nf(depot) <- fb*WT/70", ev = .evWtDur, rec = TRUE),
       addl = list(
         m = "rate(depot) <- r*(1 + 0.02*t)",
         ev = et(amt = 100, cmt = "depot", time = 6, rate = -1, addl = 2, ii = 12) |> et(.obs)
@@ -35,7 +39,8 @@ rxTest({
         .p <- c(.p, fb = 0.8)
       }
       .ev <- .cases[[.nm]]$ev
-      .fd <- .adjFd(.txt, .ev, .p, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
+      .rec <- isTRUE(.cases[[.nm]]$rec)
+      .fd <- .adjFd(.txt, .ev, .p, rateAtDoseTime = TRUE, durAtDoseTime = TRUE, doseAtRecord = .rec)
       # cvodesadj and liblsodaadj read dR/dtheta at the dose only with #2475
       for (.m in c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")) {
         .a <- as.data.frame(rxSolveAdjointRk4(
@@ -47,7 +52,8 @@ rxTest({
           atol = 1e-10,
           rtol = 1e-10,
           rateAtDoseTime = TRUE,
-          durAtDoseTime = TRUE
+          durAtDoseTime = TRUE,
+          doseAtRecord = .rec
         ))
         for (.n in names(.fd)) {
           expect_equal(.a[[.n]], .fd[[.n]], tolerance = 1e-6, label = paste(.nm, .m, .n))
