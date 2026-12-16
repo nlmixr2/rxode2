@@ -7,6 +7,7 @@
 #if defined(__cplusplus)
 
 #include "rxode2parse.h"
+#include <vector>
 
 #ifndef __DOINIT__
 
@@ -704,6 +705,21 @@ static inline int modeledRereadKind(rx_solve *rx, int kind) {
   return 0;
 }
 
+// whether the adjoint driver of method `method` differentiates a re-read
+// modeled rate or duration (the rk4s family; rxode2#2085)
+static inline int modeledRereadAdjoint(int method) {
+  return method >= 200 && method != 202 && method != 208 && method != 221;
+}
+
+// One re-read of a running modeled infusion: its start record `on`, the sorted
+// position j it was read from, and its rate and end before and after.
+struct rxModeledRereadEntry {
+  int on, kind, j, cmt;
+  double tNow, rOld, tOffOld, rNew, tOffNew;
+};
+// set by an adjoint driver around handleEvid1() to collect the re-reads
+static thread_local std::vector<rxModeledRereadEntry> *_rxRereadLog = NULL;
+
 // the solving options when modeled rates are re-read after the record at
 // sorted position i; NULL when neither modeled rates nor durations are
 // (rxControl(rateAtDoseTime =, durAtDoseTime =), or a model without them)
@@ -713,7 +729,9 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   if (!modeledRereadKind(rx, MODELED_RATE) && !modeledRereadKind(rx, MODELED_DUR)) return NULL;
   if (ind->idose == NULL || ind->timeThread == NULL) return NULL;
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
-  if (op->adjoint && !adj) return NULL;
+  // an adjoint solve re-reads in its primal only when its driver differentiates the re-read (rxode2#2085); the check
+  // (adj) runs for the others only
+  if (op->adjoint && (adj ? modeledRereadAdjoint(op->stiff) : !modeledRereadAdjoint(op->stiff))) return NULL;
   // sensitivities: a rate()/dur() of the parameters alone, with no time-varying
   // covariate, reads the same at every record
   if ((_rxEsActive == 1 || adj) && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
@@ -857,7 +875,8 @@ static inline void adjRereadCheck(rx_solve *rx, rx_solving_options_ind *ind, int
 // record (an addl repeat, a lagged dose) re-reads the infusion it starts from
 // the next data record.  Returns 1 when an infusion changed
 // (the timeline needs a re-sort).  The event sensitivities follow (_esReread());
-// the adjoint keeps the rate of the dose.
+// the adjoint drivers that do not differentiate a re-read (modeledRereadAdjoint())
+// keep the rate of the dose, which their d(rate)/dp forcing assumes.
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
   int dataRec = 0;
@@ -878,9 +897,16 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
       esSsReread(rx, ind, i, j, on, yp, InfusionRate);
       continue;
     }
+    double tOffOld = ind->all_times[on + 1];
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
-    if (moved && ind->applied != NULL) ind->applied->missed = 1;
+    if (_rxRereadLog != NULL) {
+      rxModeledRereadEntry e = {on, kind, j, cmt, tNow, rOld, tOffOld,
+                                -ind->dose[on + 1], ind->all_times[on + 1]};
+      _rxRereadLog->push_back(e);
+    } else if (moved && ind->applied != NULL) {
+      ind->applied->missed = 1;   // a driver that does not differentiate the re-read keeps the dose's rate
+    }
     ret |= moved;
     if (j >= 0) {
       esRereadT r = {i, j, on, cmt, kind == MODELED_RATE, ncmt, rOld, tNow};
