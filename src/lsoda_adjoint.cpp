@@ -1508,6 +1508,31 @@ static inline const double *lsAdjDoseDf(int cSub, rx_solving_options_ind *ind,
   return out.data();
 }
 
+// a (cmt, weight, row) triple of a re-read window's term, when the weight is not 0
+static inline void lsAdjRrPush(rxAdjHeapVec &v, int cmt, double w, double row) {
+  if (w == 0.0) return;
+  v.push_back(cmt); v.push_back(w); v.push_back(row);
+}
+
+// The terms segment Sg gets from re-read window F (start tOn, compartment cmt): the forcing of the piece it starts in,
+// or the off boundary when it starts at the window's end.  co: the pieces' coefficients; rowAt: each read's dR/dtheta
+// row (its dF/dtheta row next to the dose's when df).
+static void lsAdjRereadSeg(lsAdjSeg &Sg, double tOn, int cmt, const rk4s_infus &F, const std::vector<rk4sRereadCoef> &co,
+                           const std::vector<double> &rowAt, bool df) {
+  const rk4sRereadCoef &cK = co.back();
+  const double t0 = Sg.t0;
+  if (t0 >= tOn - 1e-8 && t0 < cK.tOff - 1e-8) {
+    size_t k = 0;
+    while (k < F.rr.size() && F.rr[k].s <= t0 + 1e-8) ++k;
+    const rk4sRereadCoef &c = co[k];
+    for (size_t b = 0; b <= k; ++b) lsAdjRrPush(Sg.rrF, cmt, c.cR[b], rowAt[b]);
+    if (df) lsAdjRrPush(Sg.rrF, cmt, c.cF, rowAt[0] + 1);
+  } else if (cK.R != 0.0 && fabs(t0 - cK.tOff) < 1e-8) {
+    for (size_t b = 0; b < co.size(); ++b) lsAdjRrPush(Sg.rrO, cmt, cK.R * cK.eR[b], rowAt[b]);
+    if (df) lsAdjRrPush(Sg.rrO, cmt, cK.R * cK.eF, rowAt[0] + 1);
+  }
+}
+
 // The terms of the re-read modeled windows (rxode2#2085).  Each window's rate and end are chained through its re-reads
 // (rk4sRereadStep) to the dR/dtheta rows read where the solve read each value (and the dose's dF/dtheta row); a segment
 // starting inside the window gets the forcing of the piece it starts in, the one starting at its end the off boundary.
@@ -1544,24 +1569,7 @@ static void lsAdjRereadTerms(rx_solving_options *op, rx_solving_options_ind *ind
     std::vector<rk4sRereadCoef> co;
     co.push_back(rk4sRereadStart(F));
     for (size_t k = 1; k <= F.rr.size(); ++k) { co.push_back(co.back()); rk4sRereadStep(co.back(), F, F.rr[k - 1], k); }
-    const rk4sRereadCoef &cK = co.back();
-    for (lsAdjSeg &Sg : LSg) {
-      const double t0 = Sg.t0;
-      if (t0 >= W.tOn - 1e-8 && t0 < cK.tOff - 1e-8) {
-        size_t k = 0;
-        while (k < F.rr.size() && F.rr[k].s <= t0 + 1e-8) ++k;
-        const rk4sRereadCoef &c = co[k];
-        for (size_t b = 0; b <= k; ++b) {
-          if (c.cR[b] != 0.0) { Sg.rrF.push_back(W.cmt); Sg.rrF.push_back(c.cR[b]); Sg.rrF.push_back(rowAt[b]); }
-        }
-        if (per == 2 && c.cF != 0.0) { Sg.rrF.push_back(W.cmt); Sg.rrF.push_back(c.cF); Sg.rrF.push_back(rowAt[0] + 1); }
-      } else if (cK.R != 0.0 && fabs(t0 - cK.tOff) < 1e-8) {
-        for (size_t b = 0; b < co.size(); ++b) {
-          if (cK.eR[b] != 0.0) { Sg.rrO.push_back(W.cmt); Sg.rrO.push_back(cK.R * cK.eR[b]); Sg.rrO.push_back(rowAt[b]); }
-        }
-        if (per == 2 && cK.eF != 0.0) { Sg.rrO.push_back(W.cmt); Sg.rrO.push_back(cK.R * cK.eF); Sg.rrO.push_back(rowAt[0] + 1); }
-      }
-    }
+    for (lsAdjSeg &Sg : LSg) lsAdjRereadSeg(Sg, W.tOn, W.cmt, F, co, rowAt, per == 2);
   }
   ind->idx = idx0; ind->_newind = ni0;
 }
