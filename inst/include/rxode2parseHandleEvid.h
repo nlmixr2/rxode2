@@ -5,6 +5,7 @@
 #include <limits.h>
 #include "rxode2parse.h"
 #include "rxode2EventTranslate.h"
+#include "rxTls.h"
 //#include "rxThreadData.h"
 #include "rxode2dataErr.h"
 #include "rxMemAlloc.h"
@@ -919,7 +920,7 @@ static inline double _esModeledStopAmt(rx_solving_options_ind *ind, int cmt) {
 // the extra-dose pool, its time and its compartment).
 struct rxSsNzStopAmt { int idx, cmt; double time, amt; };
 static inline std::vector<rxSsNzStopAmt>& rxSsNzStopAmts() {
-  static thread_local std::vector<rxSsNzStopAmt> v;
+  RX_TLS_OBJ(static, std::vector<rxSsNzStopAmt>, v);
   return v;
 }
 static inline void rxSsNzStopRemember(rx_solving_options_ind *ind, double time, int cmt, double amt) {
