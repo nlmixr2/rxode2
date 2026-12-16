@@ -610,8 +610,10 @@
 
 ## Bug fixes
 
+- The adjoint methods `abs` and `cvodesadj` gave a wrong sensitivity to the parameters of a modeled `alag()`: `abs` for a
+  bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
+  (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
 - `rxPeerSolvable()` accepts a pure `linCmt()` peer that drops only the carry states of a pure `linCmt()` installed model again; #2304 refused it, though `ind_solve()` solves it in closed form (#2257).
-
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
   an Omega that is a single full block of 3 or more etas flagged the wrong
