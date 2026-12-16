@@ -2180,11 +2180,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .rxSEassign(.var, .expr, envir)
       .rxSElaggedTildeSnap(.var, .expr, envir)
       .rxSEreassignSnap(envir, x[[2]], .expr)
-      .rx <- paste0(
-        rxFromSE(.var),
-        "=",
-        rxFromSE(.expr)
-      )
     }
   }
   # every line's result is pasted by .rxToSECurlyBrace() but never used; an
