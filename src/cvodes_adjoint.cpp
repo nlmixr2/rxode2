@@ -212,9 +212,9 @@ static int cvB_fwd(sunrealtype t, N_Vector y, N_Vector yd, void *ud) {
   return 0;
 }
 
-// Record the re-reads handleEvid1() logged at this record that changed a running modeled window (rxode2#2085), with the
-// rows read where the solve read each value (the dose's rows at its first one).  false: a re-read of a window these
-// sensitivities cannot follow (a fixed or lagged one, or none open).
+// Record the re-reads handleEvid1() logged at this record of a running modeled window (rxode2#2085), with the rows read
+// where the solve read each value (the dose's rows at its first one).  false: a re-read that changed the value or the
+// dR/dtheta row of a window these sensitivities cannot follow (a fixed or lagged one, or none open).
 static bool cvRecordRereads(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, std::vector<cvInfus> &infus,
                             const std::vector<rxModeledRereadEntry> &log, rxAdjVec &lhs) {
   const int np = op->adjNp, idx0 = ind->idx, ni0 = ind->_newind;
@@ -226,13 +226,25 @@ static bool cvRecordRereads(rx_solving_options *op, rx_solving_options_ind *ind,
     F.rows.insert(F.rows.end(), d, d + np);
     if (F.per == 2) { const double *f = lhs.data() + op->adjDfOff + (size_t)F.cmt * np; F.rows.insert(F.rows.end(), f, f + np); }
   };
+  // whether unfollowed re-read e matters: it changed the value, or reads another dR/dtheta row than the dose's
+  auto matters = [&](const rxModeledRereadEntry &e) {
+    if (e.rNew != e.rOld || e.tOffNew != e.tOffOld) return true;
+    const int pos = getSortedPosition(ind, e.on);
+    if (pos < 0) return true;
+    cvInfus G; G.cmt = e.cmt;
+    read(G, ind->timeThread[e.on], pos, pos == (rxNewindFirst(ind) == 2 ? 1 : 0) ? 1 : 2);
+    read(G, ind->timeThread[e.rawJ], e.j, e.ni);
+    return !std::equal(G.rows.begin(), G.rows.begin() + np, G.rows.begin() + np);
+  };
   bool ok = true;
   for (const rxModeledRereadEntry &e : log) {
-    if (e.rNew == e.rOld && e.tOffNew == e.tOffOld) continue;
     int w = -1;
     for (size_t q = infus.size(); q-- > 0;)
       if (!infus[q].fixed && infus[q].raw == e.on && infus[q].tOff == R_PosInf) { w = (int)q; break; }
-    if (w < 0 || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt) { ok = false; break; }
+    if (w < 0 || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt) {
+      if (matters(e)) { ok = false; break; }
+      continue;
+    }
     cvInfus &F = infus[w];
     if (F.rr.empty()) {
       F.per = op->adjDfOff >= 0 ? 2 : 1;
