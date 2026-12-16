@@ -17,6 +17,14 @@ rxTest({
         p = c(ka = 1.2, k = 0.2, r = 20),
         ev = et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 60, cmt = "depot", time = 12, rate = -1) |> et(.obs)
       ),
+      # two windows into one compartment that overlap, each with its own dose's row
+      modeledRateOverlap = list(
+        m = "rate(depot) <- r*(1 + 0.05*t)",
+        p = c(ka = 1.2, k = 0.2, r = 20),
+        ev = et(amt = 100, cmt = "depot", time = 0, rate = -1) |>
+          et(amt = 80, cmt = "depot", time = 2, rate = -1) |>
+          et(c(1, 2.2, 3.5, 5.3, 7.4, 9.2, 12.3, 20.1))
+      ),
       modeledDur = list(
         m = "dur(depot) <- 50/r*(1 + 0.02*t)",
         p = c(ka = 1.2, k = 0.2, r = 20),
