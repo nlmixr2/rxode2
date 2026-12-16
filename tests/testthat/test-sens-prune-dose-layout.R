@@ -111,6 +111,16 @@ rxTest({
     expect_true(grepl("rx__sensEvFp__", .fz, fixed = TRUE))
     expect_error(rxode2(.fz), NA)
     expect_error(rxode2(paste0("f(depot) <- exp(eta.e)\n", .fz)), .msg)
+    ## a pruned third order
+    .t3 <- rxNorm(withr::with_options(
+      list(rxode2.sensPrune = TRUE),
+      rxode2("d/dt(x) <- a^2", calcSens = "a", calcSens2 = "a", calcSens3 = "a")
+    ))
+    expect_true(grepl("rx__sensEvFp__", .t3, fixed = TRUE))
+    expect_error(rxode2(.t3), NA)
+    expect_error(rxode2(paste0("f(x) <- exp(a)\n", .t3)), .msg)
+    ## a user variable of that name is not a fingerprint
+    expect_error(rxode2(paste0(.d, "\nrx__sensEvFp__~exp(c)")), NA)
     ## also with finite-difference event sensitivities
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt), eventSens = "fd"), .msg)
     ## a dense build carries no fingerprint
