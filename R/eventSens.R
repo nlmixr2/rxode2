@@ -3273,7 +3273,7 @@ rxEventSensDeactivate <- function() {
   .mv <- rxModelVars(obj)
   .fp <- regmatches(
     .mv$model["normModel"],
-    gregexpr("(?m)^rx__sensEvFp__[~=][0-9]+", .mv$model["normModel"], perl = TRUE)
+    gregexpr("(?m)^rx__sensEvFp__[~=][0-9.eE+]+", .mv$model["normModel"], perl = TRUE)
   )[[1]]
   if (length(.fp) == 0L) {
     return(invisible(NULL))
@@ -3288,9 +3288,12 @@ rxEventSensDeactivate <- function() {
   .vars <- unique(c(map$sensParams, map$map2$q))
   .ex <- .rxSensEventExprs(.s, .st)
   .now <- .rxSensEventFp(.ex, .st, .vars)
-  if (any(sub("^rx__sensEvFp__[~=]", "", .fp) != .now)) {
+  ## read as a number (a rewrite may use scientific notation); an mtime() whose
+  ## value did not load cannot be fingerprinted
+  .old <- suppressWarnings(as.numeric(sub("^rx__sensEvFp__[~=]", "", .fp)))
+  if (anyNA(.old) || any(.old != as.numeric(.now)) || length(setdiff(.s$..mtimeVars, .s$..mtimeOrd)) > 0L) {
     stop(
-      "the model's pruned second-order sensitivities were built for other modeled ",
+      "the model's pruned sensitivities were built for other modeled ",
       "alag()/f()/rate()/dur()/mtime() (or parameters moving them) than the model has now; ",
       "rebuild the sensitivities from the edited model, or build them with prune = FALSE",
       call. = FALSE
