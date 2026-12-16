@@ -1413,6 +1413,11 @@
   (`evid = 3`) at its landing time cancels; the sensitivities after the reset
   moved with the lag before.  Tests now cover a lagged replace at the
   first and last record times (#2222).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the
+  composites and the other one-step methods) likewise drop a lagged bolus,
+  replace or multiply record that a reset or `ss = 1` dose cancels before (or
+  at) its landing time; its lag and `f()` terms moved the sensitivities after
+  the reset (#2222).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
