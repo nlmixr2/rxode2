@@ -107,7 +107,9 @@ struct lsAdjSeg {
 };
 // a modeled rate()/dur() window the solve re-read (rxode2#2085): its start (sorted position pos, newind ni) and the
 // re-reads that changed it
-struct lsRrWin { int cmt, pos, ni; bool isDur; double amt, amtRaw, tOn; std::vector<rxModeledRereadEntry> e; };
+// stdOff / stdDur0 / stdR: the end, duration and rate its standard (dose-only) terms were added with
+struct lsRrWin { int cmt, pos, ni; bool isDur; double amt, amtRaw, tOn, stdOff = 0.0, stdDur0 = 0.0, stdR = 0.0;
+                 std::vector<rxModeledRereadEntry> e; };
 // v[c] += x on a per-cmt infusion weight, allocated on first use
 static inline void lsAdjAddW(rxAdjHeapVec &v, int nBase, int c, double x) {
   if (v.empty()) rxAdjAssign(v, nBase, 0.0);
@@ -1508,6 +1510,24 @@ static inline const double *lsAdjDoseDf(int cSub, rx_solving_options_ind *ind,
   return out.data();
 }
 
+// Whether re-read e could change the sensitivities (rxode2#2085): it changed the rate or end, or the dR/dtheta row read
+// where the solve read it is not the one read at the dose
+static bool lsAdjRereadMatters(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const rxModeledRereadEntry &e,
+                               std::vector<double> &A, double *lhs, int np) {
+  if (e.rNew != e.rOld || e.tOffNew != e.tOffOld) return true;
+  const int idx0 = ind->idx, ni0 = ind->_newind, pos = getSortedPosition(ind, e.on);
+  if (pos < 0) return true;
+  std::fill(A.begin(), A.end(), 0.0);
+  const size_t o = (size_t)op->adjDrateOff + (size_t)e.cmt * np;
+  ind->idx = pos; ind->_newind = pos == (rxNewindFirst(ind) == 2 ? 1 : 0) ? 1 : 2;
+  calc_lhs(cSub, ind->timeThread[e.on], A.data(), lhs);
+  rxAdjVec d0; rxAdjAssign(d0, lhs + o, lhs + o + np);
+  ind->idx = getSortedPosition(ind, e.rawJ); ind->_newind = e.ni;
+  calc_lhs(cSub, ind->timeThread[e.rawJ], A.data(), lhs);
+  ind->idx = idx0; ind->_newind = ni0;
+  return !std::equal(d0.begin(), d0.end(), lhs + o);
+}
+
 // a (cmt, weight, row) triple of a re-read window's term, when the weight is not 0
 static inline void lsAdjRrPush(rxAdjHeapVec &v, int cmt, double w, double row) {
   if (w == 0.0) return;
@@ -1556,6 +1576,17 @@ static void lsAdjRereadTerms(rx_solving_options *op, rx_solving_options_ind *ind
   };
   const size_t per = op->adjDfOff >= 0 ? 2 : 1;   // rows per read
   for (const lsRrWin &W : wins) {
+    // take back the window's standard terms, added with the dose's rate and the moved end
+    const double durMult = W.isDur ? W.amt : 1.0;
+    for (lsAdjSeg &Sg : LSg) {
+      if (Sg.t0 >= W.tOn - 1e-8 && Sg.t0 < W.stdOff - 1e-8) {
+        lsAdjAddW(Sg.infDurMult, nBase, W.cmt, -durMult);
+        if (W.isDur) lsAdjAddW(Sg.infDfMult, nBase, W.cmt, -W.amtRaw / W.stdDur0);
+      } else if (fabs(Sg.t0 - W.stdOff) < 1e-8) {
+        lsAdjAddW(Sg.offFac, nBase, W.cmt, (W.amt / W.stdR) * durMult);
+        if (!W.isDur) lsAdjAddW(Sg.offDfFac, nBase, W.cmt, -W.amtRaw);
+      }
+    }
     rk4s_infus F; F.cmt = W.cmt; F.amt = W.amt; F.amtRaw = W.amtRaw; F.isDur = W.isDur; F.tOn = W.tOn;
     F.R = 0.0; F.durMult = 1.0; F.onStep = F.offStep = 0;
     std::vector<double> rowAt;   // the row index of each read (0: the dose)
@@ -2171,17 +2202,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     return tc;
   };
   bool hasInfusion = false;
-  // the re-reads that changed the window started by raw record `raw` (one that changed nothing keeps the dose's value)
-  std::vector<lsRrWin> rrWins; size_t rrUsed = 0;
+  // the re-reads of the window started by raw record `raw`; rrChk: the re-reads of a window that is not differentiated
+  // through them (refused when one matters, lsAdjRereadMatters())
+  std::vector<lsRrWin> rrWins; std::vector<rxModeledRereadEntry> rrChk; std::vector<char> rrSeen(T.rr.size(), 0);
   auto rrOf = [&](int raw) {
     std::vector<rxModeledRereadEntry> r;
-    for (const rxModeledRereadEntry &e : T.rr)
-      if (e.on == raw && (e.rNew != e.rOld || e.tOffNew != e.tOffOld)) r.push_back(e);
-    rrUsed += r.size();
+    for (size_t q = 0; q < T.rr.size(); ++q)
+      if (T.rr[q].on == raw) { r.push_back(T.rr[q]); rrSeen[q] = 1; }
     return r;
   };
-  size_t rrChanged = 0;
-  for (const rxModeledRereadEntry &e : T.rr) if (e.rNew != e.rOld || e.tOffNew != e.tOffOld) ++rrChanged;
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
     if (isObs(ev) || !lsDoseRec(lsTanCmt, ev)) continue;
@@ -2249,16 +2278,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       double durMult = isDur ? amt : 1.0;
       std::vector<rxModeledRereadEntry> rrE = rrOf(ind->ix[i]);
       if (!rrE.empty()) {
-        // a re-read window: its terms are added once the rows are read (below); a cut, steady-state, lagged or
-        // net-zero tangent window is not differentiated (rrUsed is then short of rrChanged)
+        // a re-read window: its standard terms below are swapped for the pieces' once the rows are read, when a re-read
+        // matters; a cut, steady-state, lagged or net-zero tangent window is not differentiated through them
         if (cutOff || _wh0 != EVID0_REGULAR || op->adjDlagOff >= 0 || (offRow >= 0 && rxIiNetZero(getIi(ind, offRow)))) {
-          rrUsed -= rrE.size();
-          continue;
+          rrChk.insert(rrChk.end(), rrE.begin(), rrE.end());
+        } else {
+          lsRrWin W; W.cmt = _cmt; W.pos = i; W.ni = (i == (_first ? 1 : 0)) ? 1 : 2; W.isDur = isDur;
+          W.amt = amt; W.amtRaw = amtRaw; W.tOn = tOn; W.e = rrE; W.stdOff = tOff; W.stdDur0 = dur0; W.stdR = R;
+          rrWins.push_back(W);
         }
-        lsRrWin W; W.cmt = _cmt; W.pos = i; W.ni = (i == (_first ? 1 : 0)) ? 1 : 2; W.isDur = isDur;
-        W.amt = amt; W.amtRaw = amtRaw; W.tOn = tOn; W.e = rrE;
-        rrWins.push_back(W);
-        continue;
       }
       for (size_t sg = 0; sg < LSg.size(); ++sg) {
         double t0s = LSg[sg].t0;
@@ -2427,11 +2455,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   lsAdjPr pr; pr.init(sp, nBase);
   // the re-read windows' rows and terms (rxode2#2085)
   rxAdjHeapVec lsRrRows;
-  if (rrUsed != rrChanged || (!rrWins.empty() && pr.on)) {
+  for (size_t q = 0; q < T.rr.size(); ++q) if (!rrSeen[q]) rrChk.push_back(T.rr[q]);   // a re-read of no window found
+  bool rrBad = false;
+  for (const rxModeledRereadEntry &e : rrChk) rrBad = rrBad || lsAdjRereadMatters(op, ind, cSub, e, A, lhs, np);
+  // the windows whose re-reads matter (the others keep their standard terms)
+  std::vector<lsRrWin> rrUse;
+  for (const lsRrWin &W : rrWins) {
+    bool m = false;
+    for (const rxModeledRereadEntry &e : W.e) m = m || lsAdjRereadMatters(op, ind, cSub, e, A, lhs, np);
+    if (m) rrUse.push_back(W);
+  }
+  if (rrBad || (!rrUse.empty() && pr.on)) {
     rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() the solve re-reads is not differentiated for this infusion");
     return;
   }
-  if (!rrWins.empty()) lsAdjRereadTerms(op, ind, cSub, rrWins, LSg, nBase, np, eff, A, lhs, lsRrRows);
+  if (!rrUse.empty()) lsAdjRereadTerms(op, ind, cSub, rrUse, LSg, nBase, np, eff, A, lhs, lsRrRows);
   lsAdjX xk;   // the sweep on adjoints of the model states alone: every solve (seeded sets, or the per-observation unit seeds)
   if (!sp.on)   // an expansion with a dense Jacobian lhs: the sweep reads it through the companion's tables
     sp.initDense(ind, cSub, nBase, np, [&](double t, const double *y, double *o) {
