@@ -115,3 +115,51 @@ rxTest({
     }
   })
 })
+
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  # the seeded liblsodaadj sweep (dense lhs or the Jacobian companion) reads the
+  # window rows at the dose as dop853s does (#2475)
+  test_that("seeded liblsodaadj: a time-dependent modeled rate()/dur() or f() at an infusion matches dop853s", {
+    skip_on_cran()
+    .base <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center\nf(depot) <- expit(tf + 0.05*t)\n"
+    .obs <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40)
+    .p <- c(ka = 1.2, k = 0.2, tf = 0.4, r = 20)
+    .cases <- list(
+      modeledRate = list(
+        m = "rate(depot) <- r*(1 + 0.02*t)",
+        ev = et(amt = 100, cmt = "depot", time = 6, rate = -1) |> et(.obs)
+      ),
+      modeledDur = list(
+        m = "dur(depot) <- 50/r*(1 + 0.02*t)",
+        ev = et(amt = 100, cmt = "depot", time = 6, rate = -2) |> et(.obs)
+      ),
+      fixedRate = list(m = "", ev = et(amt = 100, cmt = "depot", time = 6, rate = 20) |> et(.obs))
+    )
+    .cov <- withr::with_seed(3, list(list(matrix(rnorm(length(.obs) * 2), length(.obs), 2))))
+    for (.nm in names(.cases)) {
+      .txt <- paste0(.base, .cases[[.nm]]$m)
+      .pp <- if (.cases[[.nm]]$m == "") .p[1:3] else .p
+      for (.jac in c(TRUE, FALSE)) {
+        .g <- lapply(c("dop853s", "liblsodaadj"), function(.meth) {
+          .x <- .rxAdjointExpand(.txt, names(.pp), stiff = .rxAdjointMethodStiff(.meth), jac = .jac)
+          .rxAdjointSeeded(
+            rxode2(.x$text),
+            .pp,
+            .cases[[.nm]]$ev,
+            NULL,
+            .x$np,
+            passes = list(.cov),
+            method = .meth,
+            atol = 1e-10,
+            rtol = 1e-10,
+            rateAtDoseTime = TRUE,
+            durAtDoseTime = TRUE
+          )$grad[[1]][[1]]
+        })
+        expect_equal(.g[[2]], .g[[1]], tolerance = 1e-7, label = paste(.nm, .jac))
+      }
+    }
+  })
+})
