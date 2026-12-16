@@ -1126,31 +1126,55 @@ static inline bool rxCovCacheUsable(rx_solving_options_ind *ind, int idx) {
     idx >= 1 && idx < ind->n_all_times;
 }
 
-static inline bool rxCovCacheSame(rx_solving_options_ind *ind, int idx, int state, double tp,
-                                  double ti) {
-  return ind->covCKey == 1 && ind->covCIdx == idx && ind->covCN == ind->n_all_times &&
-    ind->covCIx0 == ind->ix[idx - 1] && ind->covCIx1 == ind->ix[idx] &&
-    ind->covCState == state && ind->covCT0 == tp && ind->covCT1 == ti;
-}
-
-static bool rxCovCacheOpen(rx_solving_options_ind *ind, rx_solving_options *op, int idx, double t) {
-  if (!rxCovCacheUsable(ind, idx)) return false;
-  double tp = rxRecMatchTime(ind, idx - 1), ti = rxRecMatchTime(ind, idx);
-  int state = rxCovInStep(ind, op) ? 1 : 0;
-  if (!rxCovCacheSame(ind, idx, state, tp, ti)) {
-    ind->covCKey = 1; ind->covCIdx = idx; ind->covCN = ind->n_all_times;
-    ind->covCIx0 = ind->ix[idx - 1]; ind->covCIx1 = ind->ix[idx];
-    ind->covCState = state; ind->covCT0 = tp; ind->covCT1 = ti;
-    ind->covCMask = ind->covCLin = 0;
-  }
+// t is strictly inside (tp, ti), by every measure of the same time
+static inline bool rxCovCacheIn(rx_solving_options *op, double t, double tp, double ti) {
   return t > tp && t < ti && !isSameTimeOp(t, tp) && !isSameTimeOp(t, ti) &&
     !isSameTime(t, tp) && !isSameTime(t, ti);
 }
 
+// The sorted record whose interval to the next one holds t strictly inside, or -1
+static int rxCovCacheFind(rx_solving_options_ind *ind, rx_solving_options *op, double t) {
+  int lo = 0, hi = ind->n_all_times - 1;
+  if (t < rxRecMatchTime(ind, lo) || t > rxRecMatchTime(ind, hi)) return -1;
+  while (hi - lo > 1) {
+    int mid = (lo + hi) / 2;
+    if (t < rxRecMatchTime(ind, mid)) hi = mid; else lo = mid;
+  }
+  return rxCovCacheIn(op, t, rxRecMatchTime(ind, lo), rxRecMatchTime(ind, hi)) ? lo : -1;
+}
+
+static inline bool rxCovCacheSame(rx_solving_options_ind *ind, int idx, int i, double tp, double ti) {
+  return ind->covCKey == 1 && ind->covCIdx == idx && ind->covCI == i && ind->covCN == ind->n_all_times &&
+    ind->covCIx0 == ind->ix[i] && ind->covCIx1 == ind->ix[i + 1] &&
+    ind->covCT0 == tp && ind->covCT1 == ti;
+}
+
+// The interval holding t (the last one when t is still inside it), for the
+// record idx the covariates are read at
+static bool rxCovCacheOpen(rx_solving_options_ind *ind, rx_solving_options *op, int idx, double t) {
+  if (!rxCovCacheUsable(ind, idx)) return false;
+  int i = ind->covCKey == 1 ? ind->covCI : -1;
+  if (i < 0 || i >= ind->n_all_times - 1 ||
+      !rxCovCacheIn(op, t, rxRecMatchTime(ind, i), rxRecMatchTime(ind, i + 1))) {
+    i = rxCovCacheFind(ind, op, t);
+    if (i < 0) return false;
+  }
+  double tp = rxRecMatchTime(ind, i), ti = rxRecMatchTime(ind, i + 1);
+  if (!rxCovCacheSame(ind, idx, i, tp, ti)) {
+    ind->covCKey = 1; ind->covCIdx = idx; ind->covCI = i; ind->covCN = ind->n_all_times;
+    ind->covCIx0 = ind->ix[i]; ind->covCIx1 = ind->ix[i + 1];
+    ind->covCT0 = tp; ind->covCT1 = ti;
+    ind->covCMask[0] = ind->covCMask[1] = ind->covCLin[0] = ind->covCLin[1] = 0;
+  }
+  // addl repeats and NA records are read differently inside a solver step
+  ind->covCState = rxCovInStep(ind, op) ? 1 : 0;
+  return true;
+}
+
 // The cached value of covariate k at t, inside the open interval
 static inline double rxCovCacheGet(rx_solving_options_ind *ind, int k, double t) {
-  const double *c = ind->covCV[k];
-  if (!(ind->covCLin & (1u << k))) return c[0];
+  const double *c = ind->covCV[ind->covCState][k];
+  if (!(ind->covCLin[ind->covCState] & (1u << k))) return c[0];
   return c[0] + (c[1] - c[0]) * ((t - c[2])/(c[3] - c[2]));
 }
 
@@ -1158,7 +1182,9 @@ static inline double rxCovCacheGet(rx_solving_options_ind *ind, int k, double t)
 // strictly inside it) when it is there
 static inline bool rxCovCacheHit(rx_solving_options_ind *ind, rx_solving_options *op, bool cacheOn,
                                  int k, double t, double *v) {
-  if (!cacheOn || k >= 32 || k == op->cmtCov || !(ind->covCMask & (1u << k))) return false;
+  if (!cacheOn || k >= 32 || k == op->cmtCov || !(ind->covCMask[ind->covCState] & (1u << k))) {
+    return false;
+  }
   *v = rxCovCacheGet(ind, k, t);
   return true;
 }
@@ -1168,14 +1194,15 @@ static inline bool rxCovCacheHit(rx_solving_options_ind *ind, rx_solving_options
 static void rxCovCachePut(rx_solving_options_ind *ind, rx_solving_options *op, double *y,
                           int k, int is_locf, double v) {
   if (k >= 32 || k == op->cmtCov) return;
-  double *c = ind->covCV[k];
+  int s = ind->covCState;
+  double *c = ind->covCV[s][k];
   unsigned int b = 1u << k;
-  ind->covCMask |= b;
+  ind->covCMask[s] |= b;
   c[0] = v;
   if (is_locf != 0) return;
   const int *ix = ind->ix;
   int n = ind->n_all_times, nOrig = ind->n_all_times_orig;
-  int idxLow = ind->covCIdx - 1, idxHi = ind->covCIdx;
+  int idxLow = ind->covCI, idxHi = ind->covCI + 1;
   double vi = getValue(idxLow, y, 0, ix, n, nOrig, op, -2, &idxLow);
   double vj = getValue(idxHi, y, 0, ix, n, nOrig, op, 2, &idxHi);
   double ti = rxRecMatchTime(ind, idxLow), tj = rxRecMatchTime(ind, idxHi);
@@ -1184,7 +1211,7 @@ static void rxCovCachePut(rx_solving_options_ind *ind, rx_solving_options *op, d
     return;
   }
   c[0] = vi; c[1] = vj; c[2] = ti; c[3] = tj;
-  ind->covCLin |= b;
+  ind->covCLin[s] |= b;
 }
 
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
