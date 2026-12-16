@@ -355,14 +355,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # The modeled alag/F/rate/dur (..eventVars, also those of linCmt()) and mtime()
-# expressions of a symengine model.
+# expressions of a symengine model, named by their symbols.
 .rxSensEventExprs <- function(model, state) {
   .nm <- unique(c(
     model$..eventVars,
     paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_"),
     paste0("rx__mtimeRhs_", model$..mtimeOrd, "__")
   ))
-  .ex <- lapply(.nm, get0, envir = model, inherits = FALSE)
+  .ex <- stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm)
   .ex[!vapply(.ex, is.null, logical(1))]
 }
 
@@ -517,6 +517,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   if (.order == 2L) {
     assign("..sens2Pruned", FALSE, envir = model)
+    assign("..sensEvFp", NULL, envir = model)
   }
   if (.order == 1L) {
     assign("..sensZero1", NULL, envir = model)
@@ -577,7 +578,29 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .r2 <- .rxSensEventRows2(grd, state, vars, vars2, .ev, .z1)
   .zero <- .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force)
   assign("..sens2Pruned", .changed || length(.zero) > 0L, envir = model)
+  if (model$..sens2Pruned) {
+    assign("..sensEvFp", .rxSensEventFp(names(ex), .ev), envir = model)
+  }
   .rxSensKeepEachPair(model, grd, .zero)
+}
+
+# Fingerprint of the modeled dose quantities / mtime() values `quant` (symbol
+# names) and the parameters `ev` moving them that a pruned second order was
+# built for: a 31-bit hash, emitted as `rx__sensEvFp__~<hash>` and checked
+# against the compiled model (.rxSensEventFpCheck()).
+.rxSensEventFp <- function(quant, ev) {
+  .x <- utf8ToInt(paste(c(sort(unique(quant)), "|", sort(unique(ev))), collapse = " "))
+  .h <- 0
+  for (.c in .x) {
+    .h <- (.h * 131 + .c) %% 2147483647
+  }
+  sprintf("%.0f", .h)
+}
+
+# The fingerprint line of a pruned second order (character(0) when none).
+.rxSensEventFpLine <- function(model) {
+  .fp <- get0("..sensEvFp", envir = model, inherits = FALSE)
+  if (is.null(.fp)) character(0) else paste0("rx__sensEvFp__~", .fp)
 }
 
 # A (possibly missing) argument passed on, NULL when missing.
@@ -896,6 +919,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       ## terms (constant-delay) to each second-order sensitivity ODE.  No-op
       ## without delay() terms.
       .ret <- .rxDelaySensAugment2(model, .ret, union(vars, vars2))
+      .ret <- c(.ret, .rxSensEventFpLine(model))
       assign("..sens2", .ret, envir = model)
     }
     if (isTRUE(prune)) {
