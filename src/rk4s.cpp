@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "odeinter.h"
+#include "../inst/include/rxTls.h"
 #include "ode_nonautonomous.h"
 #include <cfloat>
 #include <vector>
@@ -7736,7 +7737,7 @@ static double rksStabRayRadius(const rksTableau &T, double cr, double ci) {
 // out[k] = 0.85 * min of r over a in [k-3, k+4] deg (margin for the estimated
 // argument).  Cached per method code.
 static void rksStabArg(int method, const rksTableau &T, double *out) {
-  static thread_local std::vector<std::vector<double> > cache;
+  RX_TLS_OBJ(static, std::vector<std::vector<double> >, cache);
   if (method >= 0 && method < 512) {
     if (cache.empty()) rxMemResize(fixed, cache, 512);
     if (!cache[method].empty()) { std::memcpy(out, cache[method].data(), 91 * sizeof(double)); return; }
@@ -7888,7 +7889,8 @@ struct rk4sNewindScope {
 // par_solve.cpp; the 2 extra dydt() evaluations are only paid for delay models.
 // The delay breakpoints of the subject: the times where the recorded history (a delayed state or its derivative)
 // jumps, the first record's start included.  A step lands on each such time plus a multiple of a delay.
-static thread_local rxAdjHeapVec rk4sDdeDisc, rk4sDdePrev;   // rk4sDdePrev: the last record's end y, f, time
+RX_TLS_OBJ(static, rxAdjHeapVec, rk4sDdeDisc);
+RX_TLS_OBJ(static, rxAdjHeapVec, rk4sDdePrev);   // rk4sDdePrev: the last record's end y, f, time
 static inline void rk4sDdeReset() { rk4sDdeDisc.clear(); rk4sDdePrev.clear(); }
 // whether the history jumps at t0: the last record ended elsewhere, or a delayed state or its derivative changed
 static inline bool rk4sDdeJump(rx_solving_options *op, int nAll, double t0, const double *y0, const double *f0) {
@@ -7952,7 +7954,7 @@ static inline void rk4s_hist_push(rx_solving_options_ind *ind, rx_solving_option
                                   t_dydt dydt, int *neq, int nAll, double t0, double dt,
                                   const double *y0, const double *y1) {
   if (!ind->delayHistOn) return;
-  static thread_local std::vector<double> hbuf;
+  RX_TLS_OBJ(static, std::vector<double>, hbuf);
   if ((int)hbuf.size() < 6 * nAll) hbuf.resize(6 * nAll);
   double *f0 = hbuf.data(), *f1 = f0 + nAll;
   double *S[4] = { f1 + nAll, f1 + 2*nAll, f1 + 3*nAll, f1 + 4*nAll };
@@ -8238,7 +8240,7 @@ static inline double rks_rho_est(t_dydt dydt, int *neq, int nAll, int nE, double
 static inline double rksHermiteErr(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
                                    int nAll, double t, double h, const double *y0, const double *f0, const double *y1,
                                    double atol, double rtol) {
-  static thread_local rxAdjHeapVec w;
+  RX_TLS_OBJ(static, rxAdjHeapVec, w);
   if (w.size() < (size_t)3 * nAll) rxAdjResize(w, (size_t)3 * nAll);
   double *f1 = w.data(), *hq = f1 + nAll, *fq = hq + nAll;
   rk4sDelayStep _ds(ind, t, h);
