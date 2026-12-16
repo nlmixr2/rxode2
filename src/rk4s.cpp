@@ -9622,35 +9622,51 @@ static inline bool rk4sHasOff(const rk4s_infus &F, size_t nStep) {
   return F.offStep != (size_t)-1 && F.offStep < nStep && !F.cut;
 }
 
+// The dR/dtheta row of compartment cmt read at time t, sorted position pos, newind ni (state yp) into out (rxode2#2085)
+static void rk4sRereadRow(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t, int pos, int ni,
+                          double *yp, rxAdjVec &lhs, int cmt, rxAdjVec &out) {
+  int idx0 = ind->idx, ni0 = ind->_newind;
+  ind->idx = pos; ind->_newind = ni;
+  calc_lhs(cSub, t, yp, lhs.data());
+  ind->idx = idx0; ind->_newind = ni0;
+  size_t o = (size_t)op->adjDrateOff + (size_t)cmt * op->adjNp;
+  rxAdjAssign(out, lhs.data() + o, lhs.data() + o + op->adjNp);
+}
+
+// Whether re-read e of an infusion these methods do not differentiate the re-read of could change its sensitivities:
+// it changed the rate or end, or its dR/dtheta row (blk) is not the one read at the dose (rxode2#2085)
+static bool rk4sRereadMatters(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const rxModeledRereadEntry &e,
+                              const rxAdjVec &blk, double *yp, rxAdjVec &lhs) {
+  if (e.rNew != e.rOld || e.tOffNew != e.tOffOld) return true;
+  int pos = getSortedPosition(ind, e.on);
+  if (pos < 0) return true;
+  rxAdjVec d;
+  rk4sRereadRow(op, ind, cSub, ind->timeThread[e.on], pos, pos == (rxNewindFirst(ind) == 2 ? 1 : 0) ? 1 : 2, yp, lhs,
+                e.cmt, d);
+  return !std::equal(d.begin(), d.end(), blk.begin());
+}
+
 // Record the re-reads of running modeled windows that handleEvid1() logged at this record (step `step`, state yp,
 // rxode2#2085): each starts a segment of its window, with the dR/dtheta block row of its compartment read where the solve
-// read the new value.  Returns false for a re-read that changes an infusion these methods do not differentiate it for: a
-// tangent copy's or steady-state window, or one whose start a modeled alag() moves (one that changes nothing is skipped).
+// read the new value.  Returns false for a re-read that could change the sensitivities of an infusion these methods do
+// not differentiate it for: a tangent copy's or steady-state window, or one whose start a modeled alag() moves.
 static bool rk4sRecordRereads(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
                               std::vector<rk4s_infus> &infus, const std::vector<rxModeledRereadEntry> &log,
                               size_t step, double *yp) {
-  int np = op->adjNp;
   rxAdjVec lhs; rxAdjAssign(lhs, (size_t)(op->nlhs > 0 ? op->nlhs : 1), 0.0);
   for (const rxModeledRereadEntry &e : log) {
     int w = -1;
     for (size_t q = infus.size(); q-- > 0;)
       if (!infus[q].fixed && infus[q].raw == e.on && infus[q].offStep == (size_t)-1) { w = (int)q; break; }
-    bool changed = e.rNew != e.rOld || e.tOffNew != e.tOffOld;
-    if (w < 0 || infus[w].win || infus[w].ss || infus[w].own || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
-        rxIiNetZero(getIi(ind, e.on))) {
-      if (changed) return false;
-      continue;
-    }
-    rk4s_infus &F = infus[w];
     rk4s_reread r; r.step = step; r.s = e.tNow; r.rOld = e.rOld; r.tOffOld = e.tOffOld;
     r.rNew = e.rNew; r.tOffNew = e.tOffNew;
-    int idx0 = ind->idx;
-    ind->idx = e.j;
-    calc_lhs(cSub, ind->timeThread[ind->ix[e.j]], yp, lhs.data());
-    ind->idx = idx0;
-    size_t o = (size_t)op->adjDrateOff + (size_t)F.cmt * np;
-    rxAdjAssign(r.blk, lhs.data() + o, lhs.data() + o + np);
-    F.rr.push_back(std::move(r));
+    rk4sRereadRow(op, ind, cSub, ind->timeThread[e.rawJ], e.j, e.ni, yp, lhs, e.cmt, r.blk);
+    if (w < 0 || infus[w].win || infus[w].ss || infus[w].own || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
+        rxIiNetZero(getIi(ind, e.on))) {
+      if (rk4sRereadMatters(op, ind, cSub, e, r.blk, yp, lhs)) return false;
+      continue;
+    }
+    infus[w].rr.push_back(std::move(r));
   }
   return true;
 }

@@ -590,9 +590,10 @@ static inline int modeledRereadAdjoint(int method) {
 }
 
 // One re-read of a running modeled infusion: its start record `on`, the sorted
-// position j it was read from, and its rate and end before and after.
+// position j (raw record rawJ) it was read from with newind ni, and its rate
+// and end before and after.
 struct rxModeledRereadEntry {
-  int on, kind, j, cmt;
+  int on, kind, j, cmt, rawJ, ni;
   double tNow, rOld, tOffOld, rNew, tOffNew;
 };
 // set by an adjoint driver around handleEvid1() to collect the re-reads
@@ -682,9 +683,11 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
     if (_rxRereadLog != NULL) {
-      rxModeledRereadEntry e = {on, kind, j, cmt, tNow, rOld, tOffOld,
+      rxModeledRereadEntry e = {on, kind, j, cmt, ind->ix[j], ind->_newind, tNow, rOld, tOffOld,
                                 -ind->dose[on + 1], ind->all_times[on + 1]};
       _rxRereadLog->push_back(e);
+      // the adjoint restarts here even when nothing moved: the derivative read here can differ from the one before
+      moved = 1;
     }
     ret |= moved;
   }
