@@ -449,6 +449,7 @@ void parseFree(int last) {
   lineFree(&sbDoseArgCtx);
   lineFree(&(tb.ss));
   symHashReset();
+  dfdyHashReset();
   lineFree(&(tb.de));
   lineFree(&(tb.str));
   lineFree(&(tb.strVal));
@@ -561,6 +562,7 @@ void reset(void) {
 
   lineIni(&(tb.ss));
   symHashReset();
+  dfdyHashReset();
   lineIni(&(tb.de));
   lineIni(&(tb.str));
 
@@ -1273,6 +1275,7 @@ void transIniNull(void) {
   sNull(&(s_inits));
   lineNull(&(tb.ss));
   symHashReset();
+  dfdyHashReset();
   lineNull(&(tb.de));
   lineNull(&(tb.str));
   lineNull(&(tb.strVal));
