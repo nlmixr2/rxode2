@@ -641,9 +641,9 @@ void reset(void) {
   tb.linCmtCmt  = 0;
   tb.linCmtN    = -100;
   tb.linCmtFlg  = 0;
-  tb.df		= R_Calloc(MXSYM, int);
-  tb.dy		= R_Calloc(MXSYM, int);
-  tb.sdfdy	= R_Calloc(MXSYM, int);
+  tb.df		= R_Calloc(MXDER, int);
+  tb.dy		= R_Calloc(MXDER, int);
+  tb.sdfdy	= R_Calloc(MXDER, int);
   tb.cdf	= 0;
   tb.ndfdy	= 0;
   tb.maxtheta   = 0;
@@ -653,6 +653,7 @@ void reset(void) {
   tb.hasCentralCmt = 0;
   tb.hasKa      = 0;
   tb.allocNV	= MXSYM;
+  tb.allocDfdy	= MXDER;
   tb.allocD	= MXDER;
   tb.allocS = MXDER;
   tb.allocSV = MXDER;

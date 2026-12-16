@@ -138,6 +138,18 @@ static inline int handleDy(nodeInfo ni, char *name, int i, D_ParseNode *xpn, int
         }
       }
       if (*found < 0){
+        // df/dy/sdfdy are indexed by the number of df()/dy() pairs, which is
+        // independent of the number of symbols: grow them on their own.
+        if (tb.ndfdy + 1 > tb.allocDfdy) {
+          int oldDfdy = tb.allocDfdy;
+          tb.allocDfdy += MXDER;
+          tb.df = R_Realloc(tb.df, tb.allocDfdy, int);
+          tb.dy = R_Realloc(tb.dy, tb.allocDfdy, int);
+          tb.sdfdy = R_Realloc(tb.sdfdy, tb.allocDfdy, int);
+          memset(tb.df + oldDfdy, 0, MXDER*sizeof(int));
+          memset(tb.dy + oldDfdy, 0, MXDER*sizeof(int));
+          memset(tb.sdfdy + oldDfdy, 0, MXDER*sizeof(int));
+        }
         tb.df[tb.ndfdy] = tb.cdf;
         tb.dy[tb.ndfdy] = tb.ix;
         tb.ndfdy = tb.ndfdy+1;
