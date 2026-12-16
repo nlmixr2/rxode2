@@ -22,6 +22,23 @@ rxTest({
       d/dt(b) <- -kb * b
       kb <- 2
     }))
-    expect_identical(rxode2:::.rxGetSilent(), 0L)
+    expect_identical(.rxGetSilent(), 0L)
+  })
+
+  test_that("rxode2() restores a flag set by any setter, not a cached copy", {
+    suppressMessages(rxSuppressMsg())
+    rxSetSilentErr(0L)
+    rxode2({
+      d/dt(c) <- -kc * c
+      kc <- 3
+    })
+    expect_identical(.rxGetSilent(), 0L)
+    rxParseSetSilentErr(1L)
+    rxode2({
+      d/dt(c) <- -kc * c
+      kc <- 4
+    })
+    expect_identical(.rxGetSilent(), 1L)
+    rxSetSilentErr(0L)
   })
 })

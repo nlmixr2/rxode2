@@ -416,24 +416,17 @@ rxSuppressMsg <- function() {
     if (!is.null(knitr::opts_knit$get("rmarkdown.pandoc.to"))) {
       return(invisible(NULL))
     } else {
-      .rxSetSilent(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
+      rxSetSilentErr(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
     }
   } else {
-    .rxSetSilent(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
+    rxSetSilentErr(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
   }
   invisible(NULL)
 }
 
-# set the C silent flag and remember it, so that a caller can put the
-# previous value back when it is done (the flag is a global in C)
-.rxSetSilent <- function(silent) {
-  .rxState$silentErr <- silent
-  rxSetSilentErr(silent)
-}
-
-# value to put back with .rxSetSilent() (C has no getter)
+# current value of the C silent flag (every setter writes the same C global)
 .rxGetSilent <- function() {
-  if (is.null(.rxState$silentErr)) 0L else .rxState$silentErr
+  .Call(`_rxode2_rxGetSilentErr`)
 }
 
 #' Sync options with rxode2 variables

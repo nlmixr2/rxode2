@@ -477,6 +477,11 @@ SEXP setRxthreads(SEXP threads, SEXP percent, SEXP throttle);
 int getSilentErr(void);
 void setSilentErr(int silent);
 
+// current value of the C silent flag, so rxode2() can put it back
+SEXP _rxode2_rxGetSilentErr(void) {
+  return Rf_ScalarInteger(getSilentErr());
+}
+
 #include "rxPrintfFormat.h"
 void rxSolveWarnPush(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
 void rxSolveWarnFlush(int maxIds);
@@ -1375,6 +1380,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxRepR0_", (DL_FUNC) &_rxode2_rxRepR0_, 1},
     {"_rxode2_rxOptRep_", (DL_FUNC) &_rxode2_rxOptRep_, 2},
     {"_rxode2_rxSetSilentErr", (DL_FUNC) &_rxode2_rxSetSilentErr, 1},
+    {"_rxode2_rxGetSilentErr", (DL_FUNC) &_rxode2_rxGetSilentErr, 0},
     {"_rxode2_rxIndLin_",(DL_FUNC) &_rxode2_rxIndLin_, 1},
     {"_rxode2_rxUnloadAll_", (DL_FUNC) &_rxode2_rxUnloadAll_, 0},
     {"_rxode2_rxLock", (DL_FUNC) &_rxode2_rxLock, 1},
