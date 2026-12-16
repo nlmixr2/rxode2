@@ -98,6 +98,14 @@ rxTest({
     ## an assignment merely ending in the fingerprint name, or a string holding it, is not one
     .d <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
     expect_error(rxode2(paste0(.d, "\nmyrx__sensEvFp__~1\nlab <- \"rx__sensEvFp__~1\"")), NA)
+    ## a pruned build without dose quantities that dropped a whole pair looks dense
+    .np <- withr::with_options(
+      list(rxode2.sensPrune = TRUE, rxode2.sensSymmetric = TRUE),
+      rxNorm(rxode2("d/dt(x) <- a^2 + a*b", calcSens = c("b", "a"), calcSens2 = c("b", "a")))
+    )
+    expect_false(grepl("rx__sens_x_BY_b_BY_b__", .np, fixed = TRUE))
+    expect_error(rxode2(.np), NA)
+    expect_error(rxode2(paste0("f(x) <- exp(b)\n", .np)), .msg)
     ## also with finite-difference event sensitivities
     expect_error(rxode2(paste0("alag(x) <- b\n", .txt), eventSens = "fd"), .msg)
     ## a dense build carries no fingerprint
