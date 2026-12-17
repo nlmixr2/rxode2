@@ -20,6 +20,12 @@ addMetabolite(
   kpm = "kpm",
   kmp = "kmp",
   reversible = FALSE,
+  nperipheral = 0L,
+  k12m = "k12m",
+  k21m = "k21m",
+  elimination = c("linear", "mm"),
+  vmm = "vmm",
+  kmm = "kmm",
   model
 )
 }
@@ -58,6 +64,20 @@ elimination) or \code{"rate"} (formation as a free transfer rate)}
 
 \item{reversible}{whether metabolite back-transforms to parent
 (\code{transform = "rate"} only)}
+
+\item{nperipheral}{number of peripheral metabolite compartments (0, 1
+or 2), exchanging with the metabolite's central compartment}
+
+\item{k12m}{metabolite central-to-peripheral exchange rate}
+
+\item{k21m}{metabolite peripheral-to-central exchange rate}
+
+\item{elimination}{the metabolite's elimination: \code{"linear"} (\code{clm}
+over \code{vm}) or \code{"mm"} (Michaelis-Menten with \code{vmm} and \code{kmm})}
+
+\item{vmm}{metabolite maximum elimination rate (\code{elimination = "mm"})}
+
+\item{kmm}{metabolite Michaelis-Menten constant (\code{elimination = "mm"})}
 
 \item{model}{Deprecated alias for \code{ui}. Supplying \code{model}
 instead of \code{ui} still works but emits a deprecation warning.}

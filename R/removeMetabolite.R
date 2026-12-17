@@ -22,6 +22,10 @@ removeMetabolite <- function(
   central = "central",
   kpm = "kpm",
   kmp = "kmp",
+  k12m = "k12m",
+  k21m = "k21m",
+  vmm = "vmm",
+  kmm = "kmm",
   model
 ) {
   .useModelAsUi()
@@ -33,6 +37,10 @@ removeMetabolite <- function(
   assertVariableName(concentration)
   assertVariableName(kpm)
   assertVariableName(kmp)
+  assertVariableName(k12m)
+  assertVariableName(k21m)
+  assertVariableName(vmm)
+  assertVariableName(kmm)
   if (!testCompartmentExists(.ui, metab)) {
     stop("no metabolite compartment '", metab, "' is present", call. = FALSE)
   }
@@ -56,6 +64,18 @@ removeMetabolite <- function(
   .modelLines <- .rmDdt(.ui$lstExpr, metab)
   .modelLines <- .rmCmtPropLines(.modelLines, metab)
   .rmPar <- c(clm, vm)
+  # the metabolite's peripheral compartments and its Michaelis-Menten
+  # parameters, when the model has them
+  .peripheral <- grep("^metabPeripheral[0-9]+$", .ui$state, value = TRUE)
+  if (length(.peripheral) > 0L) {
+    for (.p in .peripheral) {
+      .modelLines <- .rmDdt(.modelLines, .p)
+    }
+    .rmPar <- c(.rmPar, k12m, k21m)
+  }
+  if (vmm %in% .metabVars || kmm %in% .metabVars) {
+    .rmPar <- c(.rmPar, vmm, kmm)
+  }
   if (.rate) {
     # the rate form also put transfer terms on the parent; drop exactly those
     if (!(central %in% .metabVars)) {

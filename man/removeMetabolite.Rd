@@ -14,6 +14,10 @@ removeMetabolite(
   central = "central",
   kpm = "kpm",
   kmp = "kmp",
+  k12m = "k12m",
+  k21m = "k21m",
+  vmm = "vmm",
+  kmm = "kmm",
   model
 )
 }
@@ -37,6 +41,14 @@ metabolite}
 \item{kpm}{parent-to-metabolite transfer rate variable (\code{transform = "rate"})}
 
 \item{kmp}{metabolite-to-parent back-transfer rate variable (\code{transform = "rate"} with \code{reversible = TRUE})}
+
+\item{k12m}{metabolite central-to-peripheral exchange rate}
+
+\item{k21m}{metabolite peripheral-to-central exchange rate}
+
+\item{vmm}{metabolite maximum elimination rate (\code{elimination = "mm"})}
+
+\item{kmm}{metabolite Michaelis-Menten constant (\code{elimination = "mm"})}
 
 \item{model}{Deprecated alias for \code{ui}. Supplying \code{model}
 instead of \code{ui} still works but emits a deprecation warning.}

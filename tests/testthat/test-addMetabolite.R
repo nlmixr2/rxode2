@@ -257,6 +257,123 @@ rxTest({
     expect_equal(.restored$iniDf$name, .plain$iniDf$name)
   })
 
+  test_that("addMetabolite adds a peripheral metabolite compartment", {
+    res <- addMetabolite(res0, nperipheral = 1)
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    # the library's system: ddt_A1m = ... - (km + k12m)*A1m + k21m*A2m
+    expect_true(any(grepl(
+      "d/dt(metab) <- fm * (cl/vc) * central - (clm/vmc) * metab - k12m * metab + k21m * metabPeripheral1",
+      .lines,
+      fixed = TRUE
+    )))
+    expect_true(any(grepl(
+      "d/dt(metabPeripheral1) <- k12m * metab - k21m * metabPeripheral1",
+      .lines,
+      fixed = TRUE
+    )))
+    expect_true("metabPeripheral1" %in% res$state)
+    expect_true(all(c("lk12m", "lk21m") %in% res$iniDf$name))
+  })
+
+  test_that("the metabolite with a peripheral compartment matches the library system", {
+    fm <- 0.6
+    kel <- 0.1
+    v <- 10
+    vm <- 5
+    k12m <- 0.3
+    k21m <- 0.15
+    clm <- 0.05
+    res <- addMetabolite(res0, nperipheral = 1)
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |> rxode2::et(seq(0, 48, by = 0.5))
+    .params <- c(
+      lka = log(1.2),
+      lcl = log(kel * v),
+      lvc = log(v),
+      lclm = log(clm),
+      lvmc = log(vm),
+      lk12m = log(k12m),
+      lk21m = log(k21m),
+      logitfm = logit(fm)
+    )
+    s <- as.data.frame(rxode2::rxSolve(res, e, params = .params))
+    .lib <- rxode2::rxode2(function() {
+      ini({
+        lka <- log(1.2); lcl <- log(1); lvc <- log(10); lclm <- log(0.05); lvmc <- log(5)
+        lk12m <- log(0.3); lk21m <- log(0.15); logitfm <- logit(0.6)
+      })
+      model({
+        ka <- exp(lka); cl <- exp(lcl); vc <- exp(lvc); kel <- cl / vc
+        clm <- exp(lclm); vm <- exp(lvmc); k12m <- exp(lk12m); k21m <- exp(lk21m)
+        f <- expit(logitfm, 0, 1)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - kel * central
+        d/dt(metab) <- f * kel * central - (clm/vm) * metab - k12m * metab + k21m * metabP
+        d/dt(metabP) <- k12m * metab - k21m * metabP
+      })
+    })
+    .sLib <- as.data.frame(rxode2::rxSolve(.lib, e, params = .params))
+    expect_equal(s$metab, .sLib$metab, tolerance = 1e-8)
+    expect_equal(s$metabPeripheral1, .sLib$metabP, tolerance = 1e-8)
+  })
+
+  test_that("addMetabolite can use Michaelis-Menten elimination", {
+    res <- addMetabolite(res0, elimination = "mm")
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true(any(grepl("vmm * (metab/vmc)", .lines, fixed = TRUE)))
+    expect_true(all(c("lvmm", "lkmm") %in% res$iniDf$name))
+
+    vmm <- 0.1
+    kmm <- 2
+    vm <- 5
+    fm <- 0.6
+    kel <- 0.1
+    v <- 10
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |> rxode2::et(seq(0, 48, by = 0.5))
+    .params <- c(
+      lka = log(1.2),
+      lcl = log(kel * v),
+      lvc = log(v),
+      lvmm = log(vmm),
+      lkmm = log(kmm),
+      lvmc = log(vm),
+      logitfm = logit(fm)
+    )
+    s <- as.data.frame(rxode2::rxSolve(res, e, params = .params))
+    .lib <- rxode2::rxode2(function() {
+      ini({
+        lka <- log(1.2); lcl <- log(1); lvc <- log(10); lvmm <- log(0.1); lkmm <- log(2)
+        lvmc <- log(5); logitfm <- logit(0.6)
+      })
+      model({
+        ka <- exp(lka); cl <- exp(lcl); vc <- exp(lvc); kel <- cl / vc
+        vmm <- exp(lvmm); kmm <- exp(lkmm); vm <- exp(lvmc)
+        f <- expit(logitfm, 0, 1)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - kel * central
+        d/dt(metab) <- f * kel * central - (vmm * (metab/vm))/(kmm + (metab/vm)) * vm
+      })
+    })
+    .sLib <- as.data.frame(rxode2::rxSolve(.lib, e, params = .params))
+    expect_equal(s$metab, .sLib$metab, tolerance = 1e-8)
+  })
+
+  test_that("removeMetabolite removes a peripheral metabolite and its parameters", {
+    .plain <- rxode2::rxode2(res0)
+    .restored <- res0 |> addMetabolite(nperipheral = 1) |> removeMetabolite()
+    expect_equal(
+      vapply(.restored$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE),
+      vapply(.plain$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    )
+    expect_false("metabPeripheral1" %in% .restored$state)
+    expect_false(any(c("lk12m", "lk21m") %in% .restored$iniDf$name))
+  })
+
+  test_that("removeMetabolite removes the Michaelis-Menten parameters", {
+    .restored <- res0 |> addMetabolite(elimination = "mm") |> removeMetabolite()
+    expect_false(any(c("lvmm", "lkmm") %in% .restored$iniDf$name))
+    expect_false(any(grepl("vmm|kmm", vapply(.restored$lstExpr, deparse1, character(1)))))
+  })
+
   test_that("addMetabolite guards", {
     expect_error(res0 |> addMetabolite(metab = "central"), regexp = "already exists")
     expect_error(res0 |> addMetabolite(parameterization = "kel", kel = "nokel"), regexp = "needs")
