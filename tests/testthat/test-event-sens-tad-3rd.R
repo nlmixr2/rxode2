@@ -55,6 +55,58 @@ rxTest({
     }
   })
 
+  test_that("tad0() and tlast0() of the same dose share their slot: second and third order match FD", {
+    # the slot is differentiated once, not once per call; the slot terms of
+    # tad0() + tlast0() cancel, so the third-order jump runs without slot reads
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0.1, eta_lag = 0.1, tcl = log(2), tv = log(10))
+    e <- et(amt = 50, cmt = "central") |>
+      et(amt = 100, cmt = "depot") |>
+      et(amt = 100, time = 6, cmt = "depot") |>
+      et(seq(0.9, 12, by = 0.7))
+    .ode <- "
+      ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot) <- -ka * depot * (1 + 0.1 * tad0(depot) * tlast0(depot))
+      d/dt(central) <- ka * depot - cl / v * central - 0.02 * (tad0(depot) + tlast0(depot)) * central"
+    .p <- c("eta_ka", "eta_lag")
+    m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+    m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+    .sol <- function(m, p) {
+      as.data.frame(rxSolve(m, e, p, atol = 1e-12, rtol = 1e-12, method = "dop853"))
+    }
+    s2 <- .sol(m2, pars)
+    for (.r in .p) {
+      .d <- function(h, .c) {
+        pp <- pm <- pars
+        pp[.r] <- pp[.r] + h
+        pm[.r] <- pm[.r] - h
+        (.sol(m1, pp)[[.c]] - .sol(m1, pm)[[.c]]) / (2 * h)
+      }
+      for (.a in .p) {
+        for (.st in c("depot", "central")) {
+          .c1 <- sprintf("rx__sens_%s_BY_%s__", .st, .a)
+          fd <- (4 * .d(1e-3, .c1) - .d(2e-3, .c1)) / 3
+          expect_equal(s2[[sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .a, .r)]], fd, tolerance = 1e-6)
+        }
+      }
+    }
+    .tad3("(tad0(depot) + tlast0(depot))", e, pars)
+  })
+
+  test_that("a time variation too fast for the moving third-order rows gives non-finite sensitivities", {
+    .ode <- "
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot) <- -exp(tka) * depot * (1 + 0.1 * sin(3000 * t))
+      d/dt(central) <- exp(tka) * depot - 0.2 * central"
+    .p <- "eta_lag"
+    m3 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, calcSens3 = .p, eventSens = "jump")
+    e <- et(amt = 100, cmt = "depot") |> et(c(0.2, 1, 2))
+    expect_error(
+      suppressWarnings(rxSolve(m3, e, c(tka = 0, tlag = log(0.4), eta_lag = 0), method = "dop853")),
+      "could not solve"
+    )
+  })
+
   test_that("third order with a modeled alag() and a right-hand side reading t matches FD (#1921)", {
     pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0.1, eta_lag = 0.1, tcl = log(2), tv = log(10))
     e <- et(amt = 100, cmt = "depot") |>
