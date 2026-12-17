@@ -126,7 +126,7 @@ rxTest({
       ...
     )
     # a missing state or sensitivity column, or an empty solve, would compare nothing
-    stopifnot(nrow(.s) > 0L, is.numeric(.s$y), is.numeric(.s$rx__sens_y_BY_k__))
+    stopifnot(nrow(.s) > 0L, all(c("y", "rx__sens_y_BY_k__") %in% names(.s)))
     .s
   }
   rosAdjLin <- "d/dt(y) = t - k*y"
@@ -147,9 +147,11 @@ rxTest({
   for (.m in c("ros4s", "ros43s", "ros6s")) {
     test_that(paste(.m, "matches the closed forms and sensitivities when the right-hand side depends on time"), {
       .cos <- rosAdj("d/dt(y) = (k + 1)*cos(t)", et(rosTimes), .m, atol = 1e-10, rtol = 1e-10)
+      expect_identical(.cos$time, rosTimes)
       expect_lt(max(abs(.cos$y - 2 * sin(rosTimes))), 1e-9)
       expect_lt(max(abs(.cos$rx__sens_y_BY_k__ - sin(rosTimes))), 1e-9)
       .lin <- rosAdj(rosAdjLin, et(rosTimes), .m, atol = 1e-10, rtol = 1e-10)
+      expect_identical(.lin$time, rosTimes)
       expect_lt(max(abs(.lin$y - rosLinExact(rosTimes))), 1e-9)
       expect_lt(max(abs(.lin$rx__sens_y_BY_k__ - rosSensExact(rosTimes))), 1e-9)
       .cov <- rosAdj(
