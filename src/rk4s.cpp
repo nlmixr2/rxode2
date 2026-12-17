@@ -191,7 +191,8 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool ssPush = false;   // a modeled ss infusion's window whose stop is one the ss solve pushed (#2371)
                     bool cut = false;   // ended by a reset or steady-state dose that cancelled it: its end does not move
-                    bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
+                    bool own = false;   // own: started by a steady-state record (its stop is ignored by design)
+                    bool lagSs = false; }; // lagSs: a window of a lagged ss infusion's regimen (a later ss record while it runs is refused)
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
@@ -9741,14 +9742,17 @@ static void rk4sLagSsWindow(std::vector<rk4s_infus> &infus, rx_solving_options_i
         if (!infus[w].fixed && infus[w].ss && infus[w].cmt == c && infus[w].offStep == (size_t)-1) { infus[w].offStep = step; break; }
       return;
     }
-    if (!wrap) for (size_t w = 0; w < infus.size(); ++w)   // the start record of the dose itself has opened it
-      if (!infus[w].fixed && !infus[w].ss && infus[w].cmt == c && infus[w].onStep == step && infus[w].offStep == (size_t)-1) return;
-    rk4s_infus f; f.onStep = step; f.offStep = (size_t)-1; f.cmt = c; f.R = dR; f.amt = E.mdlAmt; f.amtRaw = E.mdlAmtRaw;
+    if (!wrap) for (size_t w = 0; w < infus.size(); ++w)   // the start record of the dose itself has opened it: rate()/dur() as at the ss record
+      if (!infus[w].fixed && !infus[w].ss && infus[w].cmt == c && infus[w].onStep == step && infus[w].offStep == (size_t)-1) {
+        infus[w].tF = E.tRec; infus[w].lagSs = true; return;
+      }
+    rk4s_infus f; f.lagSs = true; f.onStep = step; f.offStep = (size_t)-1; f.cmt = c; f.R = dR; f.amt = E.mdlAmt; f.amtRaw = E.mdlAmtRaw;
     f.isDur = (E.mdl == 2); f.durMult = f.isDur ? E.mdlAmt : 1.0; f.ni = ind->_newind; f.key = -1; f.ss = true;
     f.tOn = t; f.tF = E.tRec;
     infus.push_back(f);
   } else if (E.fixed != 0 && op->adjDfOff >= 0) {
     rk4sFixedInfusionRecord(infus, ind, c, E.fixed == 2, dR, step, t, yp, -1, true, E.tRec);
+    if (dR > 0.0) infus.back().lagSs = true;
   }
 }
 
@@ -11812,6 +11816,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
             doseRec.push_back(_d);
+            for (size_t _w = 0; _w < infusRec.size(); ++_w)
+              if (infusRec[_w].lagSs && infusRec[_w].offStep == (size_t)-1) {
+                // the state replaced while a lagged ss infusion's modeled or F-scaled window runs: its terms are not cut there
+                rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1;
+                break;
+              }
           }
           // a bolus / replace / multiply a reset or ss dose cancelled (a lagged dose still to land) is not applied
           const bool _cancelled = (_whI == 0 || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) && isIgnoredDoseRecord(ind, ind->ix[i]);
@@ -11890,9 +11902,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
               _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
-              for (size_t _w = infusRec.size(); _w-- > 0;)   // a lagged ss dose's pushed start at this record: this window is its own
+              for (size_t _w = infusRec.size(); _w-- > 0;)   // a lagged ss dose's pushed start at this record: this window is its own,
                 if (!infusRec[_w].fixed && infusRec[_w].ss && infusRec[_w].cmt == _cmtD && infusRec[_w].onStep == _f.onStep &&
-                    infusRec[_w].offStep == (size_t)-1) { infusRec.erase(infusRec.begin() + _w); break; }
+                    infusRec[_w].offStep == (size_t)-1) {   // with rate()/dur() as at the ss record
+                  _f.tF = infusRec[_w].tF; _f.ni = infusRec[_w].ni; _f.lagSs = true;
+                  infusRec.erase(infusRec.begin() + _w); break;
+                }
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it

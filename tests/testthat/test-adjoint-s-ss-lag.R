@@ -191,6 +191,20 @@ rxTest({
       .expectFo(paste0(.lgT, "\nf(depot) <- fd"), .ev(50), c(.p, lg = .lg, fd = 0.7))
     }
     .expectFo(paste0(.lgT, "\ndur(depot) <- dd"), .ev(-2), c(.p, lg = 3.3, dd = 1.5))
+    # a second ss record after the lagged window has closed
+    .expectFo(
+      paste0(.lgT, "\nf(depot) <- fd"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 60) |>
+        et(time = 8, amt = 80, cmt = "depot", ii = 4, ss = 1, rate = 60) |>
+        et(c(1, 2, 3, 5, 6.5, 7, 9, 11, 13)),
+      c(.p, lg = 1.3, fd = 0.7)
+    )
+  })
+
+  test_that("a lagged steady-state infusion's modeled rate() reads a covariate at the ss record (#2218)", {
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |> et(.ot))
+    .ev$wt <- 1 + 0.1 * .ev$time
+    .expectFo(paste0(.lgT, "\nrate(depot) <- rr*wt"), .ev, c(.p, lg = 1.3, rr = 60), meth = c("dop853s", "ros4s"))
   })
 
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
@@ -220,6 +234,14 @@ rxTest({
       paste0(.lgT, "\ndur(depot) <- dd"),
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |> et(.ot),
       c(.p, lg = 2.5, dd = 1.5)
+    )
+    # a later ss record while the lagged window runs
+    .refused(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
+        et(time = 3.5, amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
+        et(c(1, 2, 3, 5, 7, 9)),
+      c(.p, lg = 3.3, rr = 60)
     )
     .refused(
       .lgT,
