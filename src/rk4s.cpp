@@ -116,7 +116,8 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; int src = -1; double wT = 0.0; double t = 0.0;
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
-                   int out = -1;   // type 10: the entry of the state it leaves (rxAdjPer::out; src: its other side)
+                   int on = -1;    // type 11: the raw record of its window's dose (t: its data time)
+                  int out = -1;   // type 10: the entry of the state it leaves (rxAdjPer::out; src: its other side)
                    bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
                    int idx = -1;   // sorted position of the record whose alag() moves it
                    int rec = -1;   // the entry of its record or pushed dose in the record list
@@ -163,9 +164,10 @@ struct rk4sTan {
 };
 // type 12: a compartment switched off (x_c := its initial value, a constant): lambda[c] := 0.
 // type 11: the stop of a tangent copy of a moving infusion window (an adjoint tangent for an eta in a dosing modifier).  The state jumps by amtF
-// (a net-zero copy: -F amt; a copy over the source's window: f(T) A less what it infused; a stop-only bolus: f(T) A) at the stop, whose time moves
+// (a net-zero copy: -F amt; a copy over the source's window: f A less what it infused; a stop-only bolus: f A) at the stop, whose time moves
 // with the parameters by dt_p = raw dF[src] + pre dRate[src]: mu += amt dF[cmt] lam[cmt]  (amt: the raw amount of the jump),
-// mu -= (lam^T J[:,cmt]) amtF dt_p, and mu -= wT dRate[cmt] lam[cmt] (a copy's own infusion over the window, W per unit).
+// mu -= (lam^T J[:,cmt]) amtF dt_p, and mu -= wT dRate[cmt] lam[cmt] (a copy's own infusion over the window, W per unit).  f() and dF are
+// read at t, the window's dose, as the forward solve reads them.
 // d(F amt)/dt of a dose landing at t (lsoda_adjoint.cpp), the same term liblsodaadj adds to the lag
 double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int cmt, double amt, double t,
     double *y,
@@ -231,8 +233,10 @@ struct rk4s_doseBlocks {
       const rk4s_dose &d = doses[di];
       const double *f = NULL;
       if (d.type == 11) {
+        // read as the forward solve reads its f(): at its window's dose, with the stop's newind (#2523)
+        const rxDoseReadAt rd(ind, getSortedPosition(ind, d.on));
         ind->_newind = d.ni;
-        calc_lhs(cSub, t, A, ind->lhs);
+        calc_lhs(cSub, d.t, A, ind->lhs);
         f = ind->lhs + dfOff;
       } else if ((d.type == 0 || d.type == 5 || d.type == 6) && tan != NULL && d.rec >= 0) {
         f = tan->F(d.rec);
@@ -331,15 +335,28 @@ static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
   return getAllTimes(ind, off) - getAllTimes(ind, on);
 }
 
+// F*amt of compartment cmt as the dose at raw record `on` reads f(): at that record (#2523)
+static inline double rk4sFAmtAtRecord(rx_solving_options_ind *ind, int cmt, int on, double amt, double *yp) {
+  int oIdx = ind->idx, oCmt = ind->cmt;
+  ind->idx = getSortedPosition(ind, on);
+  ind->cmt = cmt;
+  double ret = getAmtAtRecord(ind, on, amt, yp);
+  ind->idx = oIdx;
+  ind->cmt = oCmt;
+  return ret;
+}
+
 // Pushes the type 11 jump of the stop at raw record `raw` of a tangent copy: a net-zero copy of a moving window (ii = -1), a copy over its
 // source's window (modeled rate or duration, ii <= -2) or a stop-only copy of a fixed-rate window (INF_RATE, ii < 0).  `w` is the copy's window in
 // `infus` (modeled kinds), xout the stop time, yp the state before the stop.
 // the stop-only copy of a fixed-rate window; false when there is no jump
 static bool rk4sStopJumpFixedRate(rk4s_dose &d, rx_solving_options_ind *ind, int cmt, int raw, double ii,
                                   double xout, double *yp) {
-  if (!(ii < 0.0) || getDose(ind, raw) >= 0.0) return false;
-  double D0 = rk4sFOnlyD0(ind, raw), A = -getDose(ind, raw) * D0;
-  d.amt = A; d.amtF = getAmt(ind, ind->id, cmt, A, xout, yp); d.src = (int)(-ii + 0.5) - 1; d.raw = D0; d.pre = 0.0;
+  int on, off;
+  if (!(ii < 0.0) || getDose(ind, raw) >= 0.0 || !rk4sFOnlyPair(ind, raw, &on, &off)) return false;
+  double D0 = getAllTimes(ind, off) - getAllTimes(ind, on), A = -getDose(ind, raw) * D0;
+  d.amt = A; d.amtF = rk4sFAmtAtRecord(ind, cmt, on, A, yp); d.src = (int)(-ii + 0.5) - 1; d.raw = D0; d.pre = 0.0;
+  d.on = on; d.t = getAllTimes(ind, on);
   return true;
 }
 
@@ -351,16 +368,16 @@ static bool rk4sStopJumpSourceWindow(rk4s_dose &d, const rk4s_infus &F, rx_solvi
   if (src < 0 || src >= (ind->op ? ind->op : &op_global)->adjNbase || !(W > 0.0)) return false;
   double Rs = getAmt(ind, ind->id, src, A, F.tOn, yp) / W;
   if (Rs == 0.0) return false;
-  d.amt = A; d.amtF = getAmt(ind, ind->id, cmt, A, xout, yp) - RT * W; d.src = src;
+  d.amt = A; d.amtF = rk4sFAmtAtRecord(ind, cmt, raw - 1, A, yp) - RT * W; d.src = src; d.on = raw - 1; d.t = getAllTimes(ind, raw - 1);
   if (F.isDur) { d.raw = 0.0; d.pre = -W * W; } else { d.raw = A / Rs; d.pre = -W / Rs; }
   d.wT = (RT != 0.0) ? (F.isDur ? A : 1.0) * W : 0.0;
   return true;
 }
 
 // a net-zero copy of the moving window F; false when there is no jump
-static bool rk4sStopJumpNetZero(rk4s_dose &d, const rk4s_infus &F, int cmt) {
+static bool rk4sStopJumpNetZero(rk4s_dose &d, const rk4s_infus &F, rx_solving_options_ind *ind, int cmt, int raw) {
   if (F.R == 0.0) return false;
-  d.amt = -F.amtRaw; d.amtF = -F.amt; d.src = cmt;
+  d.amt = -F.amtRaw; d.amtF = -F.amt; d.src = cmt; d.on = raw - 1; d.t = getAllTimes(ind, raw - 1);
   d.raw = F.isDur ? 0.0 : F.amtRaw / F.R; d.pre = (-(F.amt / F.R) * F.durMult) / F.R;
   return true;
 }
@@ -376,7 +393,7 @@ static void rk4sPushStopJump(std::vector<rk4s_dose> &doseRec, const std::vector<
   } else if (w < 0 || w >= (int)infus.size()) {
     ok = false;
   } else if (rxIiNetZero(ii)) {
-    ok = rk4sStopJumpNetZero(d, infus[w], cmt);
+    ok = rk4sStopJumpNetZero(d, infus[w], ind, cmt, raw);
   } else if (rxIiFOnly(ii)) {
     ok = rk4sStopJumpSourceWindow(d, infus[w], ind, cmt, raw, ii, xout, yp);
   } else {
