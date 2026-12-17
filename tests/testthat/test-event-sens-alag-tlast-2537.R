@@ -54,6 +54,14 @@ rxTest({
     .check("exp(eta_f + 0.01*tafd0())")
   })
 
+  # tlast(depot) names a state without reading it: not a state-dependent lag
+  test_that("alag() reading tlast(state)/tad(state) has lag sensitivities matching finite differences", {
+    .check("exp(eta_f + 0.01*tlast0(depot))")
+    .check("exp(eta_f + 0.01*tad0(depot))")
+    .check("exp(eta_f + 0.01*tfirst0(depot))")
+    .check("exp(eta_f + 0.01*tafd0(depot))")
+  })
+
   test_that("alag() linear in tlast() has lag sensitivities matching finite differences", {
     .check("exp(eta_f) + 0.05*tlast0()")
   })

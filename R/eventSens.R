@@ -743,11 +743,55 @@
   mode
 }
 
+#' Replace the dose-history calls of a symengine expression by symbols
+#'
+#' `tlast(depot)` names a state but does not read its amount.
+#'
+#' @param e symengine expression.
+#' @return `e` with every dose-history call a plain symbol.
+#' @noRd
+.rxEventSensHistToSym <- function(e) {
+  .fns <- c(
+    "tad",
+    "tad0",
+    "tafd",
+    "tafd0",
+    "tlast",
+    "tlast0",
+    "tfirst",
+    "tfirst0",
+    "dose",
+    "dose0",
+    "podo",
+    "podo0"
+  )
+  .calls <- list()
+  .walk <- function(x) {
+    if (is.numeric(x)) {
+      return(invisible())
+    }
+    if (symengine::get_type(x) == "FunctionSymbol" && sub("\\(.*$", "", as.character(x)) %in% .fns) {
+      .calls[[as.character(x)]] <<- x
+      return(invisible())
+    }
+    .a <- symengine::get_args(x)
+    for (.i in seq_along(.a)) {
+      .walk(.a[[.i]])
+    }
+  }
+  .walk(e)
+  for (.j in seq_along(.calls)) {
+    e <- symengine::subs(e, .calls[[.j]], symengine::Symbol(paste0("rxEsHist", .j)))
+  }
+  e
+}
+
 #' Does a modeled alag() depend on the states?
 #'
 #' A state-dependent lag is evaluated at the dose's own time (or the initial
 #' state), so its d(tau)/dp needs the sensitivities at that time; the jump
-#' runtime only has them at the arrival time, so such models use "fd".
+#' runtime only has them at the arrival time, so such models use "fd".  A
+#' dose-history call naming a state (`tlast(depot)`) is not a state read.
 #'
 #' @param obj rxode2 model (or model variables)
 #' @param map result of `.rxEventSensMap(obj)`
@@ -772,7 +816,7 @@
     if (!exists(.symName, envir = .model, inherits = FALSE)) {
       next
     }
-    .sym <- get(.symName, envir = .model)
+    .sym <- .rxEventSensHistToSym(get(.symName, envir = .model))
     for (.s in map$states) {
       .d <- tryCatch(symengine::D(.sym, .rxSEres(.s)), error = function(e) NULL)
       if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
