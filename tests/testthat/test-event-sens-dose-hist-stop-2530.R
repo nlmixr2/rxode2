@@ -52,7 +52,10 @@ rxTest({
     list("dur(depot) <- exp(eta_f + 0.004*podo0())", -2),
     list("rate(depot) <- 50*exp(eta_f + 0.004*podo0())", -1),
     list("dur(depot) <- exp(eta_f + 0.1*tlast0())", -2),
-    list("rate(depot) <- 50*exp(eta_f + 0.1*tlast0())", -1)
+    list("rate(depot) <- 50*exp(eta_f + 0.1*tlast0())", -1),
+    # f() of the infusion read at its stop
+    list("f(depot) <- exp(eta_f + 0.004*podo0())\nrate(depot) <- 50*exp(tka)", -1),
+    list("f(depot) <- exp(eta_f + 0.004*podo0())\ndur(depot) <- exp(tka) + 1", -2)
   )
 
   test_that("a modeled rate()/dur() reading the dose history keeps it to the stop (rxode2#2530)", {

@@ -10,6 +10,7 @@
 #include "rxode2dataErr.h"
 #include "rxMemAlloc.h"
 #include <float.h>
+#include <algorithm>
 #include <vector>
 #include "needSortDefines.h"
 
@@ -2768,14 +2769,17 @@ static inline double _esModeledFAmt(rx_solving_options_ind *ind, int id, int cmt
   }
   int raw = ind->ix[ind->idx] - (stop ? 1 : 0);
   if (raw < 0) return _esModeledFAmtPushed(ind, id, cmt, amt, stop, tRec, yp);
-  int o = ind->idx;
+  int o = ind->idx, pos = _ES_NO_POS;
   for (int j = 0; j < ind->n_all_times; ++j) {
     if (ind->ix[j] == raw) {
-      ind->idx = j;
+      ind->idx = pos = j;
       break;
     }
   }
+  // a stop reads f() with the dose history its start left (ES_AT_POS())
+  int hist = stop ? _esOnHistIn(ind, pos) : 0;
   double ret = getAmtAtRecord(ind, raw, amt, yp);
+  _esOnHistOut(ind, hist);
   ind->idx = o;
   return ret;
 }
