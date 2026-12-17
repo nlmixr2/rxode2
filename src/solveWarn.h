@@ -40,11 +40,13 @@ void rxSolveWarnPush(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
 /* As Push, and each "%%v" in `msg` marks a value of `stat` (in order) that is
    summarized rather than keyed on: the flushed line gives it as
    mean +/- sd (min/max) over the message's occurrences. */
-/* As Push, but kept when messages are silenced (getSilentErr()), where Push
-   is dropped: a failed subject's reasons. */
-void rxSolveWarnPushReason(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
 void rxSolveWarnPushStat(int id, int nStat, const double *stat,
                          const char *msg, ...) R_PRINTF_FORMAT(4, 5);
+/* As Push/PushStat, but kept when messages are silenced (getSilentErr()),
+   where those are dropped: why a subject failed. */
+void rxSolveWarnPushReason(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
+void rxSolveWarnPushStatReason(int id, int nStat, const double *stat,
+                               const char *msg, ...) R_PRINTF_FORMAT(4, 5);
 void rxSolveWarnFlush(int maxIds);
 void rxSolveWarnReset(void);
 

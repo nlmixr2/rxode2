@@ -168,7 +168,7 @@ static void diagPushDydt(int id, const DiagRec &r) {
   std::vector<double> stat(1 + nShow);
   stat[0] = r.tDydt;
   for (int k = 0; k < nShow; k++) stat[1 + k] = r.dydtY[k];
-  rxSolveWarnPushStat(id, (int)stat.size(), stat.data(), "%s", msg.c_str());
+  rxSolveWarnPushStatReason(id, (int)stat.size(), stat.data(), "%s", msg.c_str());
 }
 
 // the atol hint when the finite non-zero accepted states span many orders
@@ -190,7 +190,7 @@ static void diagPushSpan(int id, const DiagRec &r) {
     " orders of magnitude (" + diagName(r, iMax) + " = %v, " +
     diagName(r, iMin) + " = %v); consider rescaling the states or setting atol per state";
   double stat[2] = {r.yAcc[iMax], r.yAcc[iMin]};
-  rxSolveWarnPushStat(id, 2, stat, "%s", msg.c_str());
+  rxSolveWarnPushStatReason(id, 2, stat, "%s", msg.c_str());
 }
 
 static void diagPushRec(int id, const DiagRec &r) {
@@ -203,12 +203,12 @@ static void diagPushRec(int id, const DiagRec &r) {
   if (!accBad.empty()) {
     std::string msg = "solve error: non-finite values in the last accepted state (t = %v): " +
       diagNames(r, accBad, false);
-    rxSolveWarnPushStat(id, 1, &r.tAcc, "%s", msg.c_str());
+    rxSolveWarnPushStatReason(id, 1, &r.tAcc, "%s", msg.c_str());
   }
   if (!r.failBad.empty()) {
     std::string msg = "solve error: non-finite state values after the failed step: " +
       diagNames(r, r.failBad, false);
-    rxSolveWarnPush(id, "%s", msg.c_str());
+    rxSolveWarnPushReason(id, "%s", msg.c_str());
   }
   diagPushSpan(id, r);
 }
