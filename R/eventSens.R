@@ -719,7 +719,11 @@
       next
     }
     .sym <- get(.symName, envir = .model)
+    .vals <- .rxEventSensValueSyms(.sym)
     for (.s in map$states) {
+      if (!(.rxSEres(.s) %in% .vals)) {
+        next
+      }
       .d <- tryCatch(symengine::D(.sym, .rxSEres(.s)), error = function(e) NULL)
       if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
         return(TRUE)
@@ -1030,6 +1034,31 @@
   )
 }
 
+#' Free symbols of a dosing expression read as values
+#'
+#' Like `.rxEventSensFreeSyms()`, but a symbol that appears only as the
+#' compartment argument of a dose-history call (`podo0(depot)`,
+#' `tlast(depot)`, ...) is left out: it names the compartment, it is not the
+#' compartment's amount, so it has no state sensitivity.
+#'
+#' @inheritParams .rxEventSensFreeSyms
+#' @return character vector of free-symbol names (empty for constants).
+#' @noRd
+.rxEventSensValueSyms <- function(sym) {
+  .vars <- .rxEventSensFreeSyms(sym)
+  if (length(.vars) == 0L) {
+    return(.vars)
+  }
+  .txt <- tryCatch(paste(as.character(sym), collapse = " "), error = function(e) NA_character_)
+  if (is.na(.txt)) {
+    return(.vars)
+  }
+  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tadOn|tafdOn|tlast0?|tfirst0?|dose0?|podo0?)"
+  .txt <- gsub(paste0(.fns, "\\(\\s*[A-Za-z_.][A-Za-z0-9_.]*\\s*\\)"), "0", .txt, perl = TRUE)
+  .tok <- regmatches(.txt, gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_.][A-Za-z0-9_.]*", .txt, perl = TRUE))[[1]]
+  intersect(.vars, .tok)
+}
+
 #' Total derivative of one dosing-parameter expression wrt a parameter
 #'
 #' `d(g)/dp = partial g/partial p + sum_l (partial g/partial x_l) * S^p_l`,
@@ -1045,13 +1074,14 @@
 .rxEventSensDExpr <- function(model, sym, param, states) {
   ## guard on free symbols: skips zero terms and avoids D() on constants (errors)
   .vars <- .rxEventSensFreeSyms(sym)
+  .vals <- .rxEventSensValueSyms(sym)
   ## assign symengine results before rxFromSE (NSE capture; see R/dde.R)
   .tot <- NULL
   if (.rxSEres(param) %in% .vars) {
     .tot <- symengine::D(sym, .rxSEres(param))
   }
   for (.l in states) {
-    if (!(.rxSEres(.l) %in% .vars)) {
+    if (!(.rxSEres(.l) %in% .vals)) {
       next
     }
     .dl <- symengine::D(sym, .rxSEres(.l))
@@ -1078,12 +1108,13 @@
 #' @noRd
 .rxEventSensDSym <- function(sym, param, states) {
   .vars <- .rxEventSensFreeSyms(sym)
+  .vals <- .rxEventSensValueSyms(sym)
   .tot <- NULL
   if (.rxSEres(param) %in% .vars) {
     .tot <- symengine::D(sym, .rxSEres(param))
   }
   for (.l in states) {
-    if (!(.rxSEres(.l) %in% .vars)) {
+    if (!(.rxSEres(.l) %in% .vals)) {
       next
     }
     .dl <- symengine::D(sym, .rxSEres(.l))
@@ -1151,6 +1182,7 @@
   }
   ## SE-mangled free symbols (see .rxEventSensFreeSyms)
   .vars <- .rxEventSensFreeSyms(.dgp)
+  .vals <- .rxEventSensValueSyms(.dgp)
   .tot <- NULL
   ## direct partial wrt q
   if (.rxSEres(q) %in% .vars) {
@@ -1158,7 +1190,7 @@
   }
   ## state-coupling: d/dx_l * S^q_l
   for (.l in states) {
-    if (!(.rxSEres(.l) %in% .vars)) {
+    if (!(.rxSEres(.l) %in% .vals)) {
       next
     }
     .dxl <- symengine::D(.dgp, .rxSEres(.l))
@@ -1205,6 +1237,7 @@
     return("0")
   }
   .vars <- .rxEventSensFreeSyms(.dgpq)
+  .vals <- .rxEventSensValueSyms(.dgpq)
   .tot <- NULL
   ## direct partial wrt r
   if (.rxSEres(r) %in% .vars) {
@@ -1212,7 +1245,7 @@
   }
   ## state-coupling: d/dx_l * S^r_l
   for (.l in states) {
-    if (!(.rxSEres(.l) %in% .vars)) {
+    if (!(.rxSEres(.l) %in% .vals)) {
       next
     }
     .dxl <- symengine::D(.dgpq, .rxSEres(.l))
