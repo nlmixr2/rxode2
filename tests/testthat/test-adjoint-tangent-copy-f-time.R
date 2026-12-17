@@ -98,7 +98,7 @@ rxTest({
     .fwd(paste0(.base, "f(cent) <- exp(tF + eta.F + 0.1*wt)"), "eta.F", .eF, .p)
   })
 
-  test_that("the rk4s-family adjoint reads the copy's stop f() and dF/dtheta at the window's dose", {
+  test_that("the rk4s-family and liblsodaadj adjoints read the copy's stop f() and dF/dtheta at the window's dose", {
     .cs <- c("tcl", "tv", "tF", "trate", "eta.F")
     .zR <- .fwd(paste0(.base, "f(cent) <- exp(tF + eta.F + 0.05*t)\nrate(cent) <- exp(trate)"), "eta.F", .evR, .p)
     .zD <- .fwd(paste0(.base, "f(cent) <- exp(tF + eta.F + 0.05*t)\ndur(cent) <- exp(tdur)"), "eta.F", .evD, .p)
@@ -107,7 +107,7 @@ rxTest({
     .ev <- as.data.frame(.evR)
     .ev$wt <- 0.2 * .ev$time
     .zC <- .fwd(paste0(.base, "f(cent) <- exp(tF + eta.F + 0.1*wt)\nrate(cent) <- exp(trate)"), "eta.F", .ev, .p)
-    for (.m in c("dop853s", "rk4s")) {
+    for (.m in c("dop853s", "rk4s", "liblsodaadj")) {
       .grad(.zR, .evR, .p, .cs, .m)
       .grad(.zD, .evD, .p, c("tcl", "tv", "tF", "tdur", "eta.F"), .m)
       .grad(.zF, .evF, .p, c("tcl", "tv", "tF", "eta.F"), .m)
