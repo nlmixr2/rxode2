@@ -533,7 +533,13 @@
           if (!is.null(.dD)) .dtauByP[.pp] <- rxFromSE(.dD)
         }
       }
-      .out[[length(.out) + 1L]] <- list(stateJ = .stateJ, tau = .tau, djac = .djTxt, dtauByP = .dtauByP)
+      .out[[length(.out) + 1L]] <- list(
+        stateJ = .stateJ,
+        tau = .tau,
+        djac = .djTxt,
+        dtauByP = .dtauByP,
+        lagF = .rxDelayDoseLagF(model, .stateJ, params)
+      )
     }
     .out
   })
@@ -581,10 +587,11 @@
     assign("..sensDelayAlagF", NULL, envir = model)
     return(sensVec)
   }
-  ## Dose-induced breaking-point jump (param-dependent delay only): reproduce
-  ## [S_i]=-(djac)*[y_j]*dtau/dp with a modeled bolus on the sensitivity
-  ## compartment (alag=tau, f=-(djac)*dtau/dp); a no-op unless rxSolve() adds
-  ## the mirroring doses.
+  ## Dose-induced breaking-point jump (a delay or a dose alag() of y_j that
+  ## depends on p): reproduce [S_i]=-(djac)*[y_j]*d(alag_j+tau)/dp with a
+  ## modeled bolus on the sensitivity compartment (alag=alag_j+tau,
+  ## f=-(djac)*d(alag_j+tau)/dp*F_j); a no-op unless rxSolve() adds the
+  ## mirroring doses.
   .alagf <- character(0)
   .seenCmt <- character(0)
   for (.si in .states) {
@@ -594,8 +601,8 @@
     }
     for (.p in params) {
       for (z in .dj) {
-        .dtau <- z$dtauByP[[.p]]
-        if (is.null(.dtau) || identical(.dtau, "0")) {
+        .dt <- .rxDelayJumpDt(z$dtauByP[[.p]], z$lagF$dlagByP[[.p]])
+        if (identical(.dt, "0")) {
           next
         }
         .sensCmt <- paste0("rx__sens_", .si, "_BY_", .p, "__")
@@ -603,11 +610,7 @@
           next
         } # one delay term per state/param (per-cmt alag/f)
         .seenCmt <- c(.seenCmt, .sensCmt)
-        .alagf <- c(
-          .alagf,
-          sprintf("alag(%s)=%s", .sensCmt, z$tau),
-          sprintf("f(%s)=-(%s)*(%s)", .sensCmt, z$djac, .dtau)
-        )
+        .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, z$tau, z$djac, .dt, z$lagF))
       }
     }
   }
@@ -654,12 +657,62 @@
   )
 }
 
+## Modeled alag()/f() of the delayed state j and d(alag_j)/dp, from the
+## symengine env `m`: a bolus into y_j reaches delay(y_j, T) at
+## t_dose + alag_j + T.
+.rxDelayDoseLagF <- function(m, stateJ, params) {
+  .dlag <- stats::setNames(rep("0", length(params)), params)
+  .lag <- get0(paste0("rx_lag_", stateJ, "_"), envir = m, inherits = FALSE)
+  .f <- get0(paste0("rx_f_", stateJ, "_"), envir = m, inherits = FALSE)
+  # a constant alag()/f() is stored as a number, an expression as a Basic
+  .txt <- function(x, def) {
+    if (inherits(x, "Basic")) {
+      return(rxFromSE(x))
+    }
+    if (is.numeric(x) && length(x) == 1L) {
+      return(if (x == as.numeric(def)) def else sprintf("%.17g", x))
+    }
+    def
+  }
+  if (inherits(.lag, "Basic")) {
+    for (.p in params) {
+      .d <- tryCatch(symengine::D(.lag, .rxSEres(.p)), error = function(e) NULL)
+      if (!is.null(.d)) .dlag[.p] <- rxFromSE(.d)
+    }
+  }
+  list(lag = .txt(.lag, "0"), f = .txt(.f, "1"), dlagByP = .dlag)
+}
+
+## d(breaking point)/dp = dtau/dp + d(alag_j)/dp, as text ("0" when neither moves)
+.rxDelayJumpDt <- function(dtau, dlag) {
+  .z <- function(x) is.null(x) || identical(x, "0")
+  if (.z(dlag)) {
+    return(if (.z(dtau)) "0" else dtau)
+  }
+  if (.z(dtau)) {
+    return(dlag)
+  }
+  paste0("(", dtau, ")+(", dlag, ")")
+}
+
+## alag()/f() lines of the jump bolus on a 1st-order sensitivity compartment
+.rxDelayJumpAlagF <- function(sensCmt, tau, djac, dt, lagF) {
+  .lag <- if (identical(lagF$lag, "0")) tau else paste0("(", tau, ")+(", lagF$lag, ")")
+  .f <- sprintf("-(%s)*(%s)", djac, dt)
+  if (!identical(lagF$f, "1")) {
+    .f <- paste0(.f, "*(", lagF$f, ")")
+  }
+  c(sprintf("alag(%s)=%s", sensCmt, .lag), sprintf("f(%s)=%s", sensCmt, .f))
+}
+
 #' Dose-induced breaking-point jump for forward delay sensitivities
 #'
-#' A dose propagated through `delay(y_j, T(p))` makes the 1st-order sensitivity
-#' jump at `t = t_dose + T` by `[S_i] = -(d f_i/d delay(y_j,T)) * [y_j] * dT/dp`,
-#' reproduced here as a modeled bolus of `[y_j]` on the sensitivity compartment
-#' with modeled lag `T` and bioavailability `-(d f_i/d delay)*dT/dp`.
+#' A bolus `[y_j]` into a state read by `delay(y_j, T)` reaches the delayed
+#' lookup at `t = t_dose + alag_j + T`; when that time moves with `p` (through
+#' `T(p)` or a modeled `alag_j(p)`), the 1st-order sensitivity jumps there by
+#' `[S_i] = -(d f_i/d delay(y_j,T)) * [y_j] * d(alag_j + T)/dp`, reproduced as a
+#' modeled bolus of `[y_j]` on the sensitivity compartment with modeled lag
+#' `alag_j + T` and bioavailability `-(d f_i/d delay)*d(alag_j + T)/dp*F_j`.
 #' `.rxDelaySensJumpMap()` does the model-only symengine analysis (cached via
 #' `.rxDelaySensJumpMapCached()`); `.rxDelaySensJumpEvents()` rbinds the
 #' mirroring doses per solve; `.rxDelaySensJump()` does both.
@@ -738,12 +791,14 @@
       )
       .djTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
       .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = .m), error = function(e) NULL)
+      .lagF <- .rxDelayDoseLagF(.m, .stateJ, calcSens)
       for (.p in calcSens) {
         .dt <- "0"
         if (!is.null(.tauRes) && inherits(.tauRes, "Basic")) {
           .dD <- tryCatch(symengine::D(.tauRes, .rxSEres(.p)), error = function(e) NULL)
           if (!is.null(.dD)) .dt <- rxode2::rxFromSE(.dD)
         }
+        .dt <- .rxDelayJumpDt(.dt, .lagF$dlagByP[[.p]])
         if (identical(.dt, "0")) {
           next
         }
@@ -757,9 +812,10 @@
           )
         }
         .seenCmt <- c(.seenCmt, .sensCmt)
-        # jump [S_i] = -(F_Xd_ij) * [y_j] * dtau/dp  ==  bolus [y_j] with lag tau,
-        # bioavailability -(F_Xd_ij)*dtau/dp, on the sensitivity compartment.
-        .alagf <- c(.alagf, sprintf("alag(%s)=%s", .sensCmt, .tau), sprintf("f(%s)=-(%s)*(%s)", .sensCmt, .djTxt, .dt))
+        # jump [S_i] = -(F_Xd_ij) * [y_j] * d(alag_j + tau)/dp  ==  bolus [y_j]
+        # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
+        # on the sensitivity compartment.
+        .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .tau, .djTxt, .dt, .lagF))
         .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .stateJ)
       }
     }
@@ -777,9 +833,13 @@
   if (is.null(jumpMap) || length(jumpMap) == 0L) {
     return(events)
   }
-  # mirror each state-j dose onto its sensitivity compartment(s); no symengine
+  # mirror each state-j bolus onto its sensitivity compartment(s); no symengine.
+  # An infusion leaves y_j continuous, so it moves no jump.
   .ev <- as.data.frame(events)
-  .isDose <- if (!is.null(.ev$evid)) .ev$evid != 0 else rep(FALSE, nrow(.ev))
+  .isDose <- if (!is.null(.ev$evid)) .ev$evid %in% c(1L, 4L) else rep(FALSE, nrow(.ev))
+  for (.col in c("rate", "dur")) {
+    if (!is.null(.ev[[.col]])) .isDose <- .isDose & (is.na(.ev[[.col]]) | .ev[[.col]] == 0)
+  }
   .cmtName <- function(c) if (is.numeric(c)) st[c] else as.character(c)
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
@@ -789,6 +849,7 @@
       }
       .row <- .ev[.r, , drop = FALSE]
       .row$cmt <- .jm$sensCmt
+      .row$evid <- 1L # a mirrored reset+dose (evid 4) must not reset again
       .add <- rbind(.add, .row)
     }
   }

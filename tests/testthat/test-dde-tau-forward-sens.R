@@ -50,3 +50,71 @@ rxTest({
     }
   })
 })
+
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  # A bolus with a modeled alag() reaches delay(central, T) at
+  # t = dose + alag + T; that breaking point moves with the lag, so the
+  # sensitivity jumps there by -(d f/d delay) * [central] * d(alag + T)/dp (#2551)
+  .base <- "
+    d/dt(depot)   = -ka * depot
+    d/dt(central) =  ka * depot - cl / v * central - kd * delay(central, tau)
+  "
+  .pars <- c(ka = 0.5, cl = 0.2, v = 10, kd = 0.05, tlag = log(0.5), ltau = log(1.5))
+  # second dose at 5 + 0.5 lands on the lookup at 7, 8.5, 10, ...
+  .ev <- et(amt = 100, time = 0, cmt = "depot") |>
+    et(amt = 100, time = 5, cmt = "central") |>
+    et(c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3))
+  .richardson <- function(ode, ev, p, v = "central") {
+    .m <- rxode2(ode)
+    .c <- function(pp) rxSolve(.m, ev, pp, atol = 1e-12, rtol = 1e-12)[[v]]
+    .d <- function(h) {
+      .pu <- .pars
+      .pd <- .pars
+      .pu[p] <- .pu[p] + h
+      .pd[p] <- .pd[p] - h
+      (.c(.pu) - .c(.pd)) / (2 * h)
+    }
+    (4 * .d(5e-4) - .d(1e-3)) / 3
+  }
+  .check <- function(ode, ev, p, label) {
+    .ref <- .richardson(ode, ev, p)
+    expect_gt(max(abs(.ref)), 1)
+    for (.es in c("jump", "fd")) {
+      .m <- rxode2(ode, calcSens = p, eventSens = .es)
+      .s <- rxSolve(.m, ev, .pars, atol = 1e-12, rtol = 1e-12)[[paste0("rx__sens_central_BY_", p, "__")]]
+      expect_lt(max(abs(.s - .ref)) / max(abs(.ref)), 1e-4, label = paste(label, .es))
+    }
+  }
+
+  test_that("a moving dose lag moves the delay() breaking point (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n", .base)
+    .m <- rxode2(.ode, calcSens = "tlag")
+    .n <- strsplit(rxNorm(.m), "\n", fixed = TRUE)[[1]]
+    expect_true(any(grepl("alag(rx__sens_central_BY_tlag__)=", .n, fixed = TRUE)))
+    .check(.ode, .ev, "tlag", "moving lag")
+  })
+
+  test_that("a moving dose lag and a moving delay jump at dose + alag + tau (#2551)", {
+    .ode <- paste0("tau <- exp(ltau)\n alag(central) <- exp(tlag)\n", .base)
+    .check(.ode, .ev, "tlag", "lag with moving delay")
+    .check(.ode, .ev, "ltau", "moving delay with lag")
+    # a constant lag still delays the jump of a moving delay
+    .ode <- paste0("tau <- exp(ltau)\n alag(central) <- 0.5\n", .base)
+    .check(.ode, .ev, "ltau", "moving delay with constant lag")
+  })
+
+  test_that("the moving-lag delay jump is scaled by the bioavailability (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n f(central) <- 0.6\n", .base)
+    .check(.ode, .ev, "tlag", "moving lag with f")
+  })
+
+  test_that("a lagged infusion makes no delay() jump (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n", .base)
+    .evi <- et(amt = 100, time = 0, cmt = "depot") |>
+      et(amt = 100, time = 5, cmt = "central", dur = 1) |>
+      et(c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3))
+    .check(.ode, .evi, "tlag", "lagged infusion")
+  })
+})
