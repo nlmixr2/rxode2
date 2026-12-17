@@ -1590,6 +1590,8 @@
   the destructor of a thread-local buffer, because MinGW frees thread-local
   storage before running those destructors.  Such buffers now live on the heap
   there and are freed through a pthread key (#2483).
+- The `abs` adjoint's per-dose pre-dose state buffer is now one of those heap
+  thread-local buffers too, so it no longer risks the same Windows crash (#2498).
 - The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
   to an implicit method), `ros54p` and the GPU solver no longer count the carry
   states of `linCmt()` sensitivities as ODE states (#1858).
