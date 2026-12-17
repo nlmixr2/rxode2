@@ -93,7 +93,9 @@ rxTest({
       testthat::local_mocked_bindings(
         .rxCompileJoinAll = function(keep = character(0)) {
           .n <<- .n + 1L
-          if (.n == 1L) stop("simulated interrupt")
+          if (.n == 1L) {
+            stop("simulated interrupt")
+          }
           .real(keep)
         },
         .package = "rxode2"
