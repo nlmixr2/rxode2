@@ -34,6 +34,14 @@
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
 
+- With `addlKeepsCov = TRUE`, dense output (`dop853`, and the `dop5`, `bs`
+  and `ros4` `delay()` solves) restarts the integrator at an observation on a
+  lagged dose's data time only when the dose's `alag()` changes there: always
+  for a lag that may (it reads a state, the dose history, another record,
+  `amt` or an `if`/`else`), and otherwise when evaluating the lag at that time
+  gives a new dose time, so an observation there is interpolated for a lag of
+  parameters or `t` (a dose with a modeled rate still restarts it) (#1965).
+
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
   structure: one LU of the Jacobian of the original states, block forward substitution, and the Jacobian
