@@ -8,6 +8,8 @@
 #include "solveWarn.h"
 
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <string>
@@ -17,12 +19,12 @@
 
 #include <R.h>
 #include <Rinternals.h>
+#include "rxProtect.h"
 
 #include "rxPrintfFormat.h"
 extern "C" void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 extern "C" const char *rxGetId(int id);
 extern "C" const char *rxGetIdSim(int id, int *sim);
-extern "C" int getSilentErr(void);
 
 /* Aggregator state. Keyed by exact message string so any caller can plug
    in their own template and have its repeats coalesced. Mutation is gated
@@ -119,7 +121,6 @@ static void rxSolveWarnPushV(int id, int nStat, const double *stat,
 
 extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
   if (msg0 == NULL) return;
-  if (getSilentErr() != 0) return;
 #ifdef _OPENMP
 #pragma omp critical(rxSolveWarn)
 #endif
@@ -139,7 +140,6 @@ extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
 extern "C" void rxSolveWarnPushStat(int id, int nStat, const double *stat,
                                     const char *msg0, ...) {
   if (msg0 == NULL) return;
-  if (getSilentErr() != 0) return;
 #ifdef _OPENMP
 #pragma omp critical(rxSolveWarn)
 #endif
@@ -184,6 +184,21 @@ static std::string rxSolveWarnMsg(const std::string &key, const WarnEntry &e) {
   return out;
 }
 
+// append printf-formatted text to `out`
+static void rxSolveWarnAppend(std::string &out, const char *fmt, ...) R_PRINTF_FORMAT(2, 3);
+static void rxSolveWarnAppend(std::string &out, const char *fmt, ...) {
+  char buf[1200];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  out.append(buf);
+}
+
+// The lines the last flush gave, printed or not (silenced); read by
+// _rxSolveWarnLast() so a test can check a failed subject's reasons.
+static std::vector<std::string> g_lastLines;
+
 extern "C" void rxSolveWarnFlush(int maxIds) {
   if (maxIds < 1) maxIds = 1;
   /* Snapshot under the lock so the print loop runs without holding it.
@@ -200,19 +215,21 @@ extern "C" void rxSolveWarnFlush(int maxIds) {
     dropped = g_dropped;
     g_dropped = 0;
   }
+  std::vector<std::string> lines;
   for (std::map<std::string, WarnEntry>::const_iterator it = snap.begin();
        it != snap.end(); ++it) {
     const WarnEntry &e = it->second;
     const std::string msg = rxSolveWarnMsg(it->first, e);
     int nIds = (int)e.ids.size();
     int nShow = (nIds < maxIds) ? nIds : maxIds;
-    RSprintf("[%s]: %d warning(s)", msg.c_str(), e.count);
+    std::string line = "[" + msg + "]: ";
+    rxSolveWarnAppend(line, "%d warning(s)", e.count);
     if (nIds > 0) {
-      RSprintf(_(" for subject(s): "));
+      line.append(_(" for subject(s): "));
       int k = 0;
       for (std::set<int>::const_iterator iit = e.ids.begin();
            iit != e.ids.end() && k < nShow; ++iit, ++k) {
-        if (k > 0) RSprintf(", ");
+        if (k > 0) line.append(", ");
         /* rxGetIdSim resolves the internal solve index to the user's subject
            id via the global factor table, and to the simulation that solve
            belongs to when there is more than one.  When the table isn't
@@ -226,24 +243,40 @@ extern "C" void rxSolveWarnFlush(int maxIds) {
         int sim = 1;
         const char *idStr = rxGetIdSim(*iit, &sim);
         if (idStr == NULL) {
-          RSprintf(_("internal #%d"), *iit + 1);
+          rxSolveWarnAppend(line, _("internal #%d"), *iit + 1);
         } else if (sim > 1) {
-          RSprintf(_("%s (sim %d)"), idStr, sim);
+          line.append(idStr);
+          rxSolveWarnAppend(line, _(" (sim %d)"), sim);
         } else {
-          RSprintf("%s", idStr);
+          line.append(idStr);
         }
       }
       if (e.idsFull) {
         /* at least one id beyond the MAX_IDS stored was seen */
-        RSprintf(_(", ... (at least %d more)"), nIds + 1 - nShow);
+        rxSolveWarnAppend(line, _(", ... (at least %d more)"), nIds + 1 - nShow);
       } else if (nIds > nShow) {
-        RSprintf(_(", ... (%d more)"), nIds - nShow);
+        rxSolveWarnAppend(line, _(", ... (%d more)"), nIds - nShow);
       }
     }
-    RSprintf("\n");
+    lines.push_back(line);
   }
   if (dropped > 0) {
-    RSprintf(_("[more than %d distinct messages]: %d warning(s) not shown\n"),
-             (int)MAX_MESSAGES, dropped);
+    std::string line;
+    rxSolveWarnAppend(line, _("[more than %d distinct messages]: %d warning(s) not shown"),
+                      (int)MAX_MESSAGES, dropped);
+    lines.push_back(line);
   }
+  // RSprintf prints nothing when silenced (getSilentErr())
+  for (std::size_t i = 0; i < lines.size(); i++) RSprintf("%s\n", lines[i].c_str());
+  g_lastLines.swap(lines);
+}
+
+// The lines of the last flush, as a character vector
+extern "C" SEXP _rxode2_rxSolveWarnLast(void) {
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(STRSXP, (R_xlen_t)g_lastLines.size()));
+  for (std::size_t i = 0; i < g_lastLines.size(); i++) {
+    SET_STRING_ELT(ret, (R_xlen_t)i, Rf_mkChar(g_lastLines[i].c_str()));
+  }
+  return ret;
 }
