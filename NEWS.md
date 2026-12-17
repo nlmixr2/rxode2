@@ -1411,9 +1411,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
-- A model whose `f()`, `alag()`, `rate()` or `dur()` reads `dosenum()` now
-  compiles with the default (jump) event sensitivities; the event-sensitivity
-  code called `dosenum()` as an undeclared C function (#2522).
+- A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
+  the default (jump) event sensitivities; the event-sensitivity code called
+  `dosenum()` as an undeclared C function (#2522).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
