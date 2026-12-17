@@ -368,10 +368,12 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
 // history, as the solve's handle_evid() does (#2587)
 static inline void rxDfWalkSsLagApply(rxDfWalkState *w, double time) {
   rx_solving_options_ind *ind = w->ind;
+  rx_solving_options *op = &op_global;
   for (;;) {
     int k = -1;
     for (int j = 0; j < w->nSsLag; ++j) {
-      if (w->ssLag[j].t <= time && (k == -1 || w->ssLag[j].t < w->ssLag[k].t)) k = j;
+      double tj = w->ssLag[j].t;
+      if ((tj <= time || isSameTimeOp(tj, time)) && (k == -1 || tj < w->ssLag[k].t)) k = j;
     }
     if (k == -1) return;
     rxDfSsLagArrivals *a = &(w->ssLag[k]);
@@ -404,14 +406,27 @@ static inline void rxDfWalkSsLagRecord(rxDfWalkState *w, double curT) {
   double lag, ii;
   if (!rxSsLagSplit(ind, curT, &lag, &ii)) return;
   int overIi = (int)floor(lag / ii);
+  double rem = lag - overIi * ii;
   if (overIi <= 0 || w->nSsLag >= RXDF_SS_LAG_MAX) return;
   double amt = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
   if (!handleTlastInlineUpateDosingInformation(ind, &amt, &tinf) || !(amt > 0)) return;
+  int inf = ind->whI == EVIDF_INF_RATE || ind->whI == EVIDF_INF_DUR ||
+    ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
+  // an infusion lasting ii is a constant rate: the solve pushes no starts
+  if (inf && !ISNA(tinf) && isSameTimeOp(tinf, ii)) return;
+  int n = overIi;
+  // an infusion lagged a whole number of intervals starts its earliest dose
+  // at the record (the record itself), the next one ii later
+  if (inf && isSameTimeOp(rem, 0.0)) {
+    rem = ii;
+    n--;
+  }
+  if (n <= 0) return;
   rxDfSsLagArrivals *a = &(w->ssLag[w->nSsLag++]);
-  a->t = curT + lag - overIi * ii;
+  a->t = curT + rem;
   a->ii = ii;
   a->amt = amt;
-  a->n = overIi;
+  a->n = n;
   a->cmt = ind->cmt;
 }
 
