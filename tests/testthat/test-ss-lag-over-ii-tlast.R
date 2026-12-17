@@ -144,6 +144,24 @@ rxTest({
     }
   })
 
+  test_that("a modeled duration of 0 with alag() a multiple of ii replays as a bolus", {
+    h <- 0.05
+    m <- rxode2({
+      alag(depot) <- 24
+      dur(depot) <- 0
+      d/dt(depot) <- -0.5 * depot
+      d/dt(cdn) <- dosenum()
+      d/dt(ctl) <- tlast0(depot)
+      dn <- dosenum()
+      tl <- tlast0(depot)
+    })
+    e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12, rate = -2, time = 0) |> et(seq(0, 23.9, by = h))
+    s <- suppressWarnings(rxSolve(m, e, atol = 1e-12, rtol = 1e-12, maxSS = 200, minSS = 100))
+    n <- nrow(s)
+    expect_equal(diff(s$cdn) / h, s$dn[-n], tolerance = 1e-6)
+    expect_equal(diff(s$ctl) / h, s$tl[-n], tolerance = 1e-6)
+  })
+
   test_that("a reset counts the pushed doses that arrived before it and cancels the rest", {
     m <- rxode2({
       alag(depot) <- 30.4
