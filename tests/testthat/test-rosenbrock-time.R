@@ -115,7 +115,7 @@ rxTest({
   # -A*(t - td)*exp(-(t - td)).
   rosSensExact <- function(t) 2 - t - (2 + t) * exp(-t)
   rosAdj <- function(txt, ev, method, ..., inits = c(y = 0)) {
-    rxSolveAdjointRk4(
+    .s <- rxSolveAdjointRk4(
       txt,
       ev,
       params = c(k = 1),
@@ -125,6 +125,9 @@ rxTest({
       returnType = "data.frame",
       ...
     )
+    # a missing sensitivity column or an empty solve would compare nothing
+    stopifnot(nrow(.s) > 0L, is.numeric(.s$rx__sens_y_BY_k__))
+    .s
   }
   rosAdjLin <- "d/dt(y) = t - k*y"
   # observed order of y and of dy/dk, as rosOrder()
@@ -179,6 +182,7 @@ rxTest({
     test_that(paste(.m, "gives an autonomous model the same results with the df/dt path on"), {
       .a <- rosAdj("d/dt(y) = -k*y", et(rosTimes), .m, inits = c(y = 10))
       .b <- rosAdj("d/dt(y) = -k*y + 0*sin(t)", et(rosTimes), .m, inits = c(y = 10))
+      expect_identical(.a$time, rosTimes)
       expect_gt(min(abs(.a$rx__sens_y_BY_k__)), 0)
       expect_identical(.b$y, .a$y)
       expect_identical(.b$rx__sens_y_BY_k__, .a$rx__sens_y_BY_k__)
