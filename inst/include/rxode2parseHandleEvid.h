@@ -3260,10 +3260,11 @@ static inline int handle_evid(int evid, int neq,
       tmp = getDoseIndex(ind, ind->idx);
       if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {
         // the copy of a modeled infusion that stops with the source's window (an adjoint tangent for an eta in f(); etTran marks it ii <= -2): its
-        // own infusion (tmp, if it declares rate()) ends, and the stop gives the bolus f(T) amt less what that infusion gave over the window
+        // own infusion (tmp, if it declares rate()) ends, and the stop gives the bolus f amt less what that infusion gave over the window;
+        // f() is read at the copy's start record, as the source's is at its dose (#2523)
         double _win = xout - ind->timeThread[ind->ix[ind->idx] - 1];
         InfusionRate[cmt] += tmp;
-        yp[cmt] += getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp) + tmp * _win;
+        yp[cmt] += _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), 1, _esOnTime(ind, xout), yp) + tmp * _win;
         ind->cacheME = 0;
         break;
       }
@@ -3274,9 +3275,9 @@ static inline int handle_evid(int evid, int neq,
       double _esTOn = _esOnTime(ind, xout);
       InfusionRate[cmt] += tmp;
       // The stop of the infusion copy of an adjoint tangent (translated with ii = -1, see etTran's split directives): the tangent
-      // of a moving window gets a net-zero input, so the stop takes the infused amount back.
+      // of a moving window gets a net-zero input, so the stop takes the infused amount back (f() read at the start record, #2523).
       if (ind->idx >= 0 && rxIiNetZero(getIi(ind, ind->ix[ind->idx]))) {
-        yp[cmt] -= getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
+        yp[cmt] -= _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), 1, _esTOn, yp);
       } else if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) {
         // the same stop pushed by a steady-state solve (the copy's stop after its steady state)
         yp[cmt] -= getAmt(ind, id, cmt, rxSsNzStopRaw(ind, cmt, xout), xout, yp);
@@ -3459,8 +3460,8 @@ static inline int handle_evid(int evid, int neq,
       ind->on[cmt] = 1;
       tmp = getDoseIndex(ind, ind->idx);
       if (ind->idx >= 0 && getIi(ind, ind->ix[ind->idx]) < 0.0) {
-        // an adjoint tangent copy of a fixed-rate window for an eta in f() (etTran marks it ii < 0): the input is the bolus f(T) amt at the
-        // stop, amt = rate * the table's duration, and nothing else
+        // an adjoint tangent copy of a fixed-rate window for an eta in f() (etTran marks it ii < 0): the input is the bolus f amt at the
+        // stop, amt = rate * the table's duration, and nothing else; f() is read at the window's start record, as the source's is (#2523)
         if (tmp < 0.0) {
           int _fS = -1, _fE = -1, _fRec = ind->ix[ind->idx];
           double _fAmt = tmp;
@@ -3469,7 +3470,10 @@ static inline int handle_evid(int evid, int neq,
           handleInfusionGetStartOfInfusionIndex(&_fS, &_fE, &_fAmt, &_fRec, _fRx, _fOp, ind);
           if (_fS >= 0 && _fS < ind->ndoses && _fE >= 0 && _fE < ind->ndoses) {
             double _fDur = getAllTimes(ind, ind->idose[_fE]) - getAllTimes(ind, ind->idose[_fS]);
-            yp[cmt] += getAmt(ind, id, cmt, -tmp * _fDur, xout, yp);
+            int _fOn = ind->idose[_fS], _fIdx = ind->idx;
+            ind->idx = getSortedPosition(ind, _fOn);
+            yp[cmt] += getAmtAtRecord(ind, _fOn, -tmp * _fDur, yp);
+            ind->idx = _fIdx;
           }
         }
         ind->cacheME = 0;

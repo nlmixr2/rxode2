@@ -612,6 +612,9 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- The optional helpers of the generated model C (`_max()`, `_min()`, the
+  transit and `delay()` helpers, ...) are now `static`, so the compiler drops
+  the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
 
@@ -1416,6 +1419,14 @@
 - `liblsodaadj` now also reads the stop terms of a tangent copy (an eta in `f()`
   of an infusion) at the window's dose, so a modeled `rate()` that depends on time
   no longer gives a wrong gradient there (#2510).
+- The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
+  stop for the bolus it gets there, while the infusion reads `f()` at its dose.  With an `f()` that reads `t` or a
+  time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
+  window's start record (#2523).  The `rk4s`-family adjoint (`rk4s`, `dop853s`, ...) reads the copy's `f()` and
+  `dF/dtheta` there as well, so its seeded gradient agrees with differences of the tangent model.
+- `liblsodaadj` now reads a tangent copy's stop bolus `f()` and `dF/dtheta` at the window's dose as well,
+  so with an `f()` that reads `t` or a time-varying covariate its seeded gradient agrees with differences of the
+  tangent model (#2532).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
@@ -1581,6 +1592,14 @@
   `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
+
+- A subject whose observations all fell close together right after a late or
+  steady-state dose (for example a lagged `ss = 1` dose with no record after
+  the lagged dose time) failed with `could not solve the system`: the default
+  `hmax`, taken from the observation spacing, was too small to cover the
+  earlier gap or the steady-state interval within `maxsteps`.  A computed
+  `hmax` is now never so small that the longest gap or dosing interval takes
+  more than half of `maxsteps` (#2494).
 
 - On Windows, an OpenMP worker that exited (a solve asking for fewer threads
   than the one before it, as the threaded adjoint solves do) could crash R in
