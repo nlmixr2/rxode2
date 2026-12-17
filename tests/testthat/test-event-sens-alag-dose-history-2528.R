@@ -14,7 +14,8 @@ rxTest({
 
   .model <- function(lag) {
     paste0(
-      "ka <- exp(tka)\nalag(depot) <- ", lag,
+      "ka <- exp(tka)\nalag(depot) <- ",
+      lag,
       "\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
     )
   }
@@ -34,8 +35,11 @@ rxTest({
       .a[.n] <- .a[.n] + .h
       .b[.n] <- .b[.n] - .h
       .fd <- (.sl(.plain, .a)$central - .sl(.plain, .b)$central) / (2 * .h)
-      expect_equal(.s[[paste0("rx__sens_central_BY_", .n, "__")]], .fd,
-        tolerance = 1e-5, label = paste0(lag, ": d(central)/d(", .n, ")")
+      expect_equal(
+        .s[[paste0("rx__sens_central_BY_", .n, "__")]],
+        .fd,
+        tolerance = 1e-5,
+        label = paste0(lag, ": d(central)/d(", .n, ")")
       )
     }
   }
