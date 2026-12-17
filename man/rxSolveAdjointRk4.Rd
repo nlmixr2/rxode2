@@ -47,7 +47,8 @@ one-step methods (\code{"rk4s"}, \code{"dop853s"}, \code{"ros4s"}, \code{"radaui
 composite) do not reverse a steady-state infusion into a compartment with a
 lag time that is an \code{ss = 2} dose, lasts \code{ii} or longer, or has a modeled
 \code{rate()}, \code{dur()} or \code{f()} and starts or ends at the record (a lag that is a
-multiple of \code{ii}, or lag plus duration equal to \code{ii}): the solve stops with an
+multiple of \code{ii}, or lag plus duration equal to \code{ii}) or still runs at a
+later steady-state dose: the solve stops with an
 error naming it.
 }
 \examples{
