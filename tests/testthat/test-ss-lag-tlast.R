@@ -102,6 +102,31 @@ rxTest({
     }
   })
 
+  test_that("a lagged steady-state infusion reads its own start when the lag passes ii", {
+    # the earlier record's start arrives after the later record
+    m <- rxode2({
+      alag(depot) <- 30
+      dd <- dose(depot)
+      if (is.na(dd)) dd <- 0
+      d/dt(depot) <- -depot
+      d/dt(central) <- depot - 0.2 * central - 0.001 * dd * central
+    })
+    obs <- seq(1464.5, 1530, by = 1.5)
+    for (.ss in 1:2) {
+      e <- et(amt = 100, rate = 10, cmt = "depot", ss = 1, ii = 24, time = 1440) |>
+        et(amt = 200, rate = 10, cmt = "depot", ss = .ss, ii = 24, time = 1464) |>
+        et(obs)
+      s <- rxSolve(m, e, atol = 1e-11, rtol = 1e-11, minSS = 1000, maxSS = 2000)
+      expect_equal(s$dd[1], 200, label = paste("ss", .ss))
+      if (.ss == 1) {
+        eref <- et(amt = 200, rate = 10, cmt = "depot", ii = 24, addl = 60, time = 24) |> et(obs)
+        r <- rxSolve(m, eref, atol = 1e-11, rtol = 1e-11)
+        r <- r[r$time >= 1464, ]
+        expect_equal(s$central, r$central, tolerance = 1e-7)
+      }
+    }
+  })
+
   test_that("a lagged steady state's cycles dose the regimen's amount", {
     # whatever dose the record keeps before its own arrives (ss = 2 keeping a
     # later dose, or ss = 1 whose previous arrival falls on an earlier dose's
