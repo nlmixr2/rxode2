@@ -2015,6 +2015,37 @@ rxTest({
     expect_lt(max(abs(s2 - fd)) / max(abs(fd)), 1e-8)
   })
 
+  test_that("second-order moving-lag row with delay() in the right-hand side (#1922)", {
+    # f_t takes the delayed-state term d(f)/dx(t - T) * dx(t - T)/dt by a
+    # central difference in time; compare before the lagged dose reaches the
+    # delay() lookup (t = 5.5 + 1.5)
+    ode <- "
+      alag(central) <- exp(tlag)
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - cl / v * central - kd * delay(central, 1.5)
+    "
+    pars <- c(ka = 0.5, cl = 0.2, v = 10, kd = 0.05, tlag = log(0.5))
+    e <- et(amt = 100, time = 0, cmt = "depot") |>
+      et(amt = 100, time = 5, cmt = "central") |>
+      et(seq(5.55, 6.95, by = 0.1))
+    m1 <- rxode2(ode, calcSens = "tlag", eventSens = "jump")
+    m2 <- rxode2(ode, calcSens = "tlag", calcSens2 = "tlag", eventSens = "jump")
+    .s <- function(m, p, v) {
+      rxSolve(m, e, p, atol = 1e-12, rtol = 1e-12)[[v]]
+    }
+    s2 <- .s(m2, pars, "rx__sens_central_BY_tlag_BY_tlag__")
+    .fd <- function(h) {
+      p1 <- pars
+      p1["tlag"] <- pars["tlag"] + h
+      p2 <- pars
+      p2["tlag"] <- pars["tlag"] - h
+      (.s(m1, p1, "rx__sens_central_BY_tlag__") - .s(m1, p2, "rx__sens_central_BY_tlag__")) / (2 * h)
+    }
+    fd <- (4 * .fd(5e-4) - .fd(1e-3)) / 3
+    expect_gt(max(abs(fd)), 0.5)
+    expect_lt(max(abs(s2 - fd)) / max(abs(fd)), 1e-7)
+  })
+
   # second-order moving-lag jumps vs a Richardson difference of the first order
   .lagFd2 <- function(ode, pars, d, s, ci = "locf") {
     m1 <- rxode2(ode, calcSens = s, eventSens = "jump")
