@@ -502,6 +502,7 @@ SEXP _rxTestSolveWarnMany(SEXP ks, SEXP nFlush);
 SEXP _rxTestSolveWarnStat(SEXP x);
 SEXP _rxTestSolveErrPush(SEXP err);
 SEXP _rxTestSolveWarnFlush(void);
+SEXP _rxode2_rxSolveWarnLast(void);
 SEXP _rxTestParSolveAfterPush(void);
 SEXP _rxTestGetIdLabels(SEXP ids);
 SEXP _rxTestRestoreOwnedN(void);
@@ -1229,6 +1230,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxTestSolveWarnStat", (DL_FUNC) &_rxTestSolveWarnStat, 1},
     {"_rxTestSolveErrPush", (DL_FUNC) &_rxTestSolveErrPush, 1},
     {"_rxTestSolveWarnFlush", (DL_FUNC) &_rxTestSolveWarnFlush, 0},
+    {"_rxode2_rxSolveWarnLast", (DL_FUNC) &_rxode2_rxSolveWarnLast, 0},
     {"_rxTestParSolveAfterPush", (DL_FUNC) &_rxTestParSolveAfterPush, 0},
     {"_rxTestGetIdLabels", (DL_FUNC) &_rxTestGetIdLabels, 1},
     {"_rxTestRestoreOwnedN", (DL_FUNC) &_rxTestRestoreOwnedN, 0},

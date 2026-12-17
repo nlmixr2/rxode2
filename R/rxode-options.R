@@ -419,6 +419,18 @@ rxSuppressMsg <- function() {
   .Call(`_rxode2_rxGetSilentErr`)
 }
 
+#' Lines of the last solve-warning summary
+#'
+#' The `[<reason>]: <n> warning(s) for subject(s): ...` lines the last
+#' solve printed (or would have printed when its messages were silenced),
+#' including a failed subject's `solve error:` reasons.
+#'
+#' @return Character vector, empty when the last solve had none.
+#' @noRd
+.rxSolveWarnLast <- function() {
+  .Call(`_rxode2_rxSolveWarnLast`)
+}
+
 #' Sync options with rxode2 variables
 #'
 #'
