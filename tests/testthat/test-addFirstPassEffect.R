@@ -104,6 +104,56 @@ rxTest({
     .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
     expect_false(any(grepl("^f\\(depot", .lines)))
     expect_false("logitfd" %in% res$iniDf$name)
-    expect_true("splitInfusionBolus(depot, depot, depotm)" %in% .lines)
+    expect_false(any(grepl("^split", .lines)))
+    expect_false("depotm" %in% res$state)
+
+    ka <- 1.2
+    kam <- 0.5
+    kel <- 0.1
+    kelm <- 0.05
+    v <- 10
+    vm <- 5
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |> rxode2::et(seq(0, 48, by = 0.5))
+    s <- as.data.frame(rxode2::rxSolve(
+      res,
+      e,
+      params = c(
+        lka = log(ka),
+        lkam = log(kam),
+        lcl = log(kel * v),
+        lvc = log(v),
+        lclm = log(kelm * vm),
+        lvmc = log(vm),
+        propSd = 0.5
+      )
+    ))
+    t <- s$time
+    .k <- ka + kam
+    # the dose is conserved: the depot drains into both compartments
+    expect_equal(s$depot, 100 * exp(-.k * t), tolerance = 1e-4)
+    expect_equal(s$central, 100 * ka / (.k - kel) * (exp(-kel * t) - exp(-.k * t)), tolerance = 1e-4)
+    expect_equal(
+      s$metabCentral,
+      100 * kam / (.k - kelm) * (exp(-kelm * t) - exp(-.k * t)),
+      tolerance = 1e-4
+    )
+  })
+
+  test_that("addFirstPassEffect extends an existing metabolite compartment", {
+    res1 <- addMetabolite(res0, metab = "metabCentral")
+    res <- addFirstPassEffect(res1)
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    .ddt <- .lines[startsWith(.lines, "d/dt(metabCentral)")]
+    expect_length(.ddt, 1L)
+    expect_true(grepl("kam * depotm", .ddt, fixed = TRUE))
+    # the formation from the parent is kept
+    expect_true(grepl("central", sub("^d/dt\\(metabCentral\\)", "", .ddt)))
+    expect_equal(sum(res$iniDf$name == "lclm"), 1L)
+    expect_no_error(rxode2::rxode2(res))
+  })
+
+  test_that("addFirstPassEffect refuses unsupported combinations", {
+    expect_error(addFirstPassEffect(res0, absorption = "zero", apportionment = FALSE), "apportionment")
+    expect_error(addFirstPassEffect(addFirstPassEffect(res0)), "split directive")
   })
 })

@@ -2,22 +2,16 @@
 #'
 #' Splits an oral dose between the parent's and the metabolite's central
 #' compartments, so part of the dose is transformed before it reaches the
-#' systemic circulation.  This is the library's first-pass effect: the
-#' dose is split with a fraction `fd` going to the parent and `1 - fd`
-#' to the metabolite, and each part is absorbed with its own process
-#' (`ka`/`kam` for first-order, `tk0`/`tk0m` for zero-order).
-#'
-#' The dose is recorded on `depot` and split by the
-#' `splitInfusionBolus()` directive, so no dose line is duplicated.  The
-#' parent route uses the existing depot and `ka`; the metabolite route
-#' gets its own depot with `kam` draining into the metabolite's central
-#' compartment, or takes the dose directly over `tk0m` for the
-#' zero-order route.
-#'
-#' `fd` is a logit fraction in (0, 1) with an initial value of 0.5, as
-#' the library uses.  With `apportionment = FALSE` the split is left to
-#' the two absorption rates (`ka` and `kam`); the `fd` fraction is then
-#' not used and the two routes are not scaled.
+#' systemic circulation: a logit fraction `fd` (initial 0.5) goes to the
+#' parent through `depot` and `ka`, and `1 - fd` to the metabolite, either
+#' through its own depot drained at `kam` (`absorption = "first"`) or
+#' directly into its central compartment over `tk0m`
+#' (`absorption = "zero"`).  One dose record on `depot` feeds both routes
+#' through `splitInfusionBolus()`.  An existing metabolite compartment
+#' keeps its equation, with the absorbed input added.  With
+#' `apportionment = FALSE` (first-order only) there is no `fd`: the parent's
+#' depot drains into both compartments at `ka` and `kam`, so the parent's
+#' share is `ka / (ka + kam)`.
 #'
 #' @inheritParams addDepot
 #' @param metabCentral name of the metabolite's central compartment; it
@@ -29,8 +23,9 @@
 #'   central compartment is created here)
 #' @param vm metabolite volume variable (used when the metabolite's
 #'   central compartment is created here)
-#' @param absorption `"first"` (first-order `ka`/`kam`) or `"zero"`
-#'   (zero-order `tk0`/`tk0m`) absorption for both routes
+#' @param absorption `"first"` (first-order `kam`) or `"zero"`
+#'   (zero-order `tk0m`) absorption of the metabolite route; the parent
+#'   route keeps the first-order `ka`
 #' @param apportionment whether the dose is apportioned with `fd`
 #' @return a model with a first-pass effect
 #' @family Metabolite building blocks
@@ -86,7 +81,19 @@ addFirstPassEffect <- function(
   assertVariableName(clm)
   assertVariableName(vm)
   assertVariableName(fd)
+  if (!apportionment && absorption == "zero") {
+    stop(
+      "apportionment = FALSE needs absorption = \"first\": a zero-order route cannot split the dose by rate",
+      call. = FALSE
+    )
+  }
+  if (!is.null(.absorptionSplitLine(.ui))) {
+    stop("the model already has a split directive", call. = FALSE)
+  }
   .metabDepot <- paste0(depot, "m")
+  if (absorption == "first" && apportionment) {
+    assertCompartmentNew(.ui, .metabDepot)
+  }
   .newMetab <- !testCompartmentExists(.ui, metabCentral)
   if (.newMetab) {
     assertVariableNew(.ui, clm)
@@ -94,7 +101,13 @@ addFirstPassEffect <- function(
     assertVariableNew(.ui, vm)
     assertVariableNew(.ui, paste0("l", vm))
   }
-  .ui <- addLogEstimates(.ui, stats::setNames("Metabolite absorption rate (kam)", kam))
+  if (apportionment) {
+    assertVariableNew(.ui, fd)
+    assertVariableNew(.ui, paste0("logit", fd))
+  }
+  if (absorption == "first") {
+    .ui <- addLogEstimates(.ui, stats::setNames("Metabolite absorption rate (kam)", kam))
+  }
   if (.newMetab) {
     .ui <- addLogEstimates(.ui, stats::setNames("Metabolite clearance (Clm)", clm))
     .ui <- addLogEstimates(.ui, stats::setNames("Metabolite volume (Vm)", vm))
@@ -105,40 +118,31 @@ addFirstPassEffect <- function(
       stats::setNames("Metabolite zero-order absorption duration (Tk0m)", tk0m)
     )
   }
-  if (apportionment) {
-    assertVariableNew(.ui, fd)
-    assertVariableNew(.ui, paste0("logit", fd))
-  }
   .ui <- .firstPassEffectCompartments(
-    .ui,
-    central,
-    depot,
-    metabCentral,
-    .metabDepot,
-    kam,
-    clm,
-    vm,
-    tk0m,
-    absorption
-  )
-  .ui <- .firstPassEffectSplit(
     .ui,
     central = central,
     depot = depot,
     metabCentral = metabCentral,
     metabDepot = .metabDepot,
-    ka = ka,
     kam = kam,
     clm = clm,
     vm = vm,
     tk0m = tk0m,
-    fd = fd,
     absorption = absorption,
-    apportionment = apportionment
+    apportionment = apportionment,
+    newMetab = .newMetab
   )
-  # ini() can only set an estimate for a model variable, so the expit()
-  # line must be in place first
   if (apportionment) {
+    .ui <- .firstPassEffectSplit(
+      .ui,
+      depot = depot,
+      metabCentral = metabCentral,
+      metabDepot = .metabDepot,
+      fd = fd,
+      absorption = absorption
+    )
+    # ini() can only set an estimate for a model variable, so the expit()
+    # line must be in place first
     .ui <- .iniAddTheta(
       .ui,
       paste0("logit", fd),
@@ -149,56 +153,83 @@ addFirstPassEffect <- function(
   .ui
 }
 
-# the metabolite's central compartment and, for the first-order route, its
-# own depot
-.firstPassEffectCompartments <- function(ui, central, depot, metabCentral, metabDepot, kam, clm, vm, tk0m, absorption) {
-  .modelLines <- ui$lstExpr
-  .w <- .whichDdt(.modelLines, central)
-  .new <- list()
-  if (absorption == "first") {
-    .new <- c(.new, list(str2lang(sprintf("d/dt(%s) <- -%s * %s", metabDepot, kam, metabDepot))))
-  }
-  .modelLines <- c(.modelLines[seq_len(.w)], .new, .modelLines[-seq_len(.w)])
-  ui <- .setModelLines(ui, .modelLines)
-  .modelLines <- ui$lstExpr
-  .w <- .whichDdt(.modelLines, central)
-  .metabLine <- if (absorption == "first") {
-    sprintf(
-      "d/dt(%s) <- %s * %s - (%s / %s) * %s",
-      metabCentral,
-      kam,
-      metabDepot,
-      clm,
-      vm,
-      metabCentral
-    )
-  } else {
-    sprintf("d/dt(%s) <- -(%s / %s) * %s", metabCentral, clm, vm, metabCentral)
-  }
-  .new <- list(str2lang(.metabLine))
-  if (absorption == "zero") {
-    .new <- c(.new, list(str2lang(sprintf("dur(%s) <- %s", metabCentral, tk0m))))
-  }
-  .modelLines <- c(.modelLines[seq_len(.w)], .new, .modelLines[-seq_len(.w)])
-  .setModelLines(ui, .modelLines)
+# adds `term` to the right-hand side of d/dt(cmt)
+.firstPassEffectAddInput <- function(modelLines, cmt, term) {
+  .w <- .whichDdt(modelLines, cmt)
+  .l <- modelLines[[.w]]
+  .l[[3]] <- call("+", .l[[3]], str2lang(term))
+  modelLines[[.w]] <- .l
+  modelLines
 }
 
-# the dose split and the bioavailability of the two routes
-.firstPassEffectSplit <- function(
+# inserts `new` after d/dt(cmt)
+.firstPassEffectInsertAfter <- function(modelLines, cmt, new) {
+  .w <- .whichDdt(modelLines, cmt)
+  c(modelLines[seq_len(.w)], new, modelLines[-seq_len(.w)])
+}
+
+# the metabolite's central compartment (created, or its existing equation
+# extended with the absorbed input) and, for the first-order route, its
+# depot; without apportionment the parent's depot also drains into the
+# metabolite at kam
+.firstPassEffectCompartments <- function(
   ui,
   central,
   depot,
   metabCentral,
   metabDepot,
-  ka,
   kam,
   clm,
   vm,
   tk0m,
-  fd,
   absorption,
-  apportionment
+  apportionment,
+  newMetab
 ) {
+  .modelLines <- ui$lstExpr
+  .src <- NULL
+  if (absorption == "first") {
+    if (apportionment) {
+      .src <- metabDepot
+      .modelLines <- .firstPassEffectInsertAfter(
+        .modelLines,
+        central,
+        list(str2lang(sprintf("d/dt(%s) <- -%s * %s", metabDepot, kam, metabDepot)))
+      )
+    } else {
+      .src <- depot
+      .w <- .whichDdt(.modelLines, depot)
+      .l <- .modelLines[[.w]]
+      .l[[3]] <- call("-", .l[[3]], str2lang(sprintf("%s * %s", kam, depot)))
+      .modelLines[[.w]] <- .l
+    }
+  }
+  if (newMetab) {
+    .rhs <- sprintf("-(%s / %s) * %s", clm, vm, metabCentral)
+    if (!is.null(.src)) {
+      .rhs <- sprintf("%s * %s %s", kam, .src, .rhs)
+    }
+    .after <- if (absorption == "first" && apportionment) metabDepot else central
+    .modelLines <- .firstPassEffectInsertAfter(
+      .modelLines,
+      .after,
+      list(str2lang(sprintf("d/dt(%s) <- %s", metabCentral, .rhs)))
+    )
+  } else if (!is.null(.src)) {
+    .modelLines <- .firstPassEffectAddInput(.modelLines, metabCentral, sprintf("%s * %s", kam, .src))
+  }
+  if (absorption == "zero") {
+    .modelLines <- .firstPassEffectInsertAfter(
+      .modelLines,
+      metabCentral,
+      list(str2lang(sprintf("dur(%s) <- %s", metabCentral, tk0m)))
+    )
+  }
+  .setModelLines(ui, .modelLines)
+}
+
+# the dose split and the bioavailability of the two routes
+.firstPassEffectSplit <- function(ui, depot, metabCentral, metabDepot, fd, absorption) {
   # the dose is recorded on the parent's depot: it is the source of the
   # split.  For the first-order route the parent's depot is also its own
   # first target and the metabolite's depot the second.  For the
@@ -216,17 +247,12 @@ addFirstPassEffect <- function(
   }
   .modelLines <- ui$lstExpr
   .w <- .whichDdt(.modelLines, depot)
-  .new <- list(str2lang(.splitLine))
-  if (apportionment) {
-    .new <- c(
-      .new,
-      list(
-        str2lang(sprintf("%s <- expit(logit%s)", fd, fd)),
-        str2lang(sprintf("f(%s) <- %s", .parentTarget, fd)),
-        str2lang(sprintf("f(%s) <- 1 - %s", .metabTarget, fd))
-      )
-    )
-  }
+  .new <- list(
+    str2lang(.splitLine),
+    str2lang(sprintf("%s <- expit(logit%s)", fd, fd)),
+    str2lang(sprintf("f(%s) <- %s", .parentTarget, fd)),
+    str2lang(sprintf("f(%s) <- 1 - %s", .metabTarget, fd))
+  )
   .modelLines <- c(.modelLines[seq_len(.w)], .new, .modelLines[-seq_len(.w)])
   .setModelLines(ui, .modelLines)
 }

@@ -45,8 +45,9 @@ central compartment is created here)}
 
 \item{fd}{fraction of the dose that reaches the parent}
 
-\item{absorption}{\code{"first"} (first-order \code{ka}/\code{kam}) or \code{"zero"}
-(zero-order \code{tk0}/\code{tk0m}) absorption for both routes}
+\item{absorption}{\code{"first"} (first-order \code{kam}) or \code{"zero"}
+(zero-order \code{tk0m}) absorption of the metabolite route; the parent
+route keeps the first-order \code{ka}}
 
 \item{apportionment}{whether the dose is apportioned with \code{fd}}
 
@@ -59,23 +60,16 @@ a model with a first-pass effect
 \description{
 Splits an oral dose between the parent's and the metabolite's central
 compartments, so part of the dose is transformed before it reaches the
-systemic circulation.  This is the library's first-pass effect: the
-dose is split with a fraction \code{fd} going to the parent and \code{1 - fd}
-to the metabolite, and each part is absorbed with its own process
-(\code{ka}/\code{kam} for first-order, \code{tk0}/\code{tk0m} for zero-order).
-}
-\details{
-The dose is recorded on \code{depot} and split by the
-\code{splitInfusionBolus()} directive, so no dose line is duplicated.  The
-parent route uses the existing depot and \code{ka}; the metabolite route
-gets its own depot with \code{kam} draining into the metabolite's central
-compartment, or takes the dose directly over \code{tk0m} for the
-zero-order route.
-
-\code{fd} is a logit fraction in (0, 1) with an initial value of 0.5, as
-the library uses.  With \code{apportionment = FALSE} the split is left to
-the two absorption rates (\code{ka} and \code{kam}); the \code{fd} fraction is then
-not used and the two routes are not scaled.
+systemic circulation: a logit fraction \code{fd} (initial 0.5) goes to the
+parent through \code{depot} and \code{ka}, and \code{1 - fd} to the metabolite, either
+through its own depot drained at \code{kam} (\code{absorption = "first"}) or
+directly into its central compartment over \code{tk0m}
+(\code{absorption = "zero"}).  One dose record on \code{depot} feeds both routes
+through \code{splitInfusionBolus()}.  An existing metabolite compartment
+keeps its equation, with the absorbed input added.  With
+\code{apportionment = FALSE} (first-order only) there is no \code{fd}: the parent's
+depot drains into both compartments at \code{ka} and \code{kam}, so the parent's
+share is \code{ka / (ka + kam)}.
 }
 \examples{
 pk1cmtDes <- function() {
