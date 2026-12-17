@@ -113,6 +113,31 @@ rxTest({
     .infRn <- sub("trate + eta.r", "trate - eta.r", .adjDoseInfR, fixed = TRUE)
     .adjDoseCheck(.infRn, "eta.r", .ev, .adjDosePR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion")
   })
+  # the stop of a copy over its source's window moves with the source's rate(), read at the dose (#2510)
+  test_that("an eta in f() of a modeled-rate infusion whose rate() reads time", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
+    .ev <- et(amt = 100, cmt = "cent", time = 1, rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
+    .b <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      f(cent) <- exp(tF + eta.F)
+      rate(cent) <- exp(trate + eta.r) * (1 + 0.02 * t)
+    "
+    .p <- c(tcl = -1, tv = 1, tF = -0.3, trate = log(40), eta.F = 0.2, eta.r = 0.1)
+    for (.d in list("eta.F", c("eta.F", "eta.r"))) {
+      suppressWarnings(.adjDoseCheck(
+        .b,
+        .d,
+        .ev,
+        .p,
+        c("tcl", "tF", "trate", .d),
+        .t,
+        kind = "infusion",
+        rateAtDoseTime = TRUE,
+        durAtDoseTime = TRUE
+      ))
+    }
+  })
   test_that("an eta in the duration of a modeled-duration infusion", {
     .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
     .ev <- et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 50, time = 6, cmt = "cent", rate = -2) |> et(.t)
