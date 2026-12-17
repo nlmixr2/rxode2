@@ -114,14 +114,14 @@ rxTest({
   # dy/dk = 2 - t - (2 + t)*exp(-t), and a bolus A at td adds
   # -A*(t - td)*exp(-(t - td)).
   rosSensExact <- function(t) 2 - t - (2 + t) * exp(-t)
-  rosAdj <- function(txt, ev, method, ...) {
+  rosAdj <- function(txt, ev, method, ..., inits = c(y = 0)) {
     rxSolveAdjointRk4(
       txt,
       ev,
       params = c(k = 1),
       calcSens = "k",
       method = method,
-      inits = c(y = 0),
+      inits = inits,
       returnType = "data.frame",
       ...
     )
@@ -177,8 +177,9 @@ rxTest({
     })
 
     test_that(paste(.m, "gives an autonomous model the same results with the df/dt path on"), {
-      .a <- rosAdj("d/dt(y) = -k*y", et(rosTimes), .m)
-      .b <- rosAdj("d/dt(y) = -k*y + 0*sin(t)", et(rosTimes), .m)
+      .a <- rosAdj("d/dt(y) = -k*y", et(rosTimes), .m, inits = c(y = 10))
+      .b <- rosAdj("d/dt(y) = -k*y + 0*sin(t)", et(rosTimes), .m, inits = c(y = 10))
+      expect_gt(min(abs(.a$rx__sens_y_BY_k__)), 0)
       expect_identical(.b$y, .a$y)
       expect_identical(.b$rx__sens_y_BY_k__, .a$rx__sens_y_BY_k__)
     })
