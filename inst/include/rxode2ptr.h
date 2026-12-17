@@ -315,8 +315,9 @@ extern "C" {
   extern setIndNewind_t setIndNewind;
 
   // The record walk rxSolve()'s data frame is built with (RXDF_* in rxode2.h).
-  // rxDfWalkInit(NULL, 0, ...) gives the state size; a caller-owned buffer that
-  // large is then set up for one subject (returns 1, or 0 if too small), and
+  // rxDfWalkInit(NULL, 0, rx, NULL, ...) gives the state size for any subject
+  // of `rx` (it depends on the data); a caller-owned buffer that large is then
+  // set up for one subject (returns 1, or 0 if too small), and
   // rxDfWalkStep() walks its records in time order from position 0.  The state
   // layout is opaque and may change between rxode2 versions.
   typedef int (*rxDfWalkInit_t)(void *state, int stateSize, rx_solve *rx, rx_solving_options_ind *ind, int doDose, int countOnly);
