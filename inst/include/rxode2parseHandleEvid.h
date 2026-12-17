@@ -3243,7 +3243,7 @@ static inline int _esTlLag(_esTl *s) {
     for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
   }
   s->ind->esTlUsed = 0;
-  return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
+  return moves && !s->ind->doSS &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
 

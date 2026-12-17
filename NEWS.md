@@ -1131,6 +1131,12 @@
   side reading two dose-history calls of the same dose (`tad0(depot)` and
   `tlast0(depot)`) no longer count the derivative of their shared dose time
   twice.
+- Matrix-exponential sensitivities (`rxSensMatExp()`, `indLin = TRUE`) of such a
+  right-hand side are now supported at first and second order: the forcing
+  carries the dose-time sensitivities and the switch of the dose history jumps
+  the sensitivities, as on the ODE path (#1921).  `indLin()` routes a term that
+  reads `tad()`/`tlast()`/`tafd()`/`tfirst()` to the forcing.  Third order is
+  still refused there.
 - Third-order event sensitivities (`calcSens3`) now jump exactly at every
   modeled `f()`, `alag()`, `rate()` and `dur()` event, for boluses and
   infusions, including a moving dose time or infusion end, with no finite
