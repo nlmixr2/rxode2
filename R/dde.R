@@ -867,24 +867,60 @@
   # mirror each state-j bolus onto its sensitivity compartment(s); no symengine.
   # An infusion leaves y_j continuous, so it moves no jump.
   .ev <- as.data.frame(events)
-  .isDose <- if (!is.null(.ev$evid)) .ev$evid %in% c(1L, 4L) else rep(FALSE, nrow(.ev))
-  for (.col in c("rate", "dur")) {
-    if (!is.null(.ev[[.col]])) .isDose <- .isDose & (is.na(.ev[[.col]]) | .ev[[.col]] == 0)
+  .nm <- function(x) {
+    .i <- match(x, tolower(names(.ev)))
+    if (is.na(.i)) NULL else names(.ev)[.i]
   }
-  .cmtName <- function(c) if (is.numeric(c)) st[c] else as.character(c)
+  .num <- function(x, def) {
+    .c <- .nm(x)
+    if (is.null(.c)) rep(def, nrow(.ev)) else suppressWarnings(as.numeric(.ev[[.c]]))
+  }
+  .amt <- .num("amt", NA_real_)
+  .hasAmt <- !is.na(.amt) & .amt != 0
+  .evid <- .num("evid", NA_real_)
+  # no evid column: a nonzero amt is a dose; evid 0 with a missing dv and a
+  # nonzero amt is read as a dose too
+  .isDose <- if (is.null(.nm("evid"))) {
+    .hasAmt
+  } else {
+    .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & is.na(.num("dv", NA_real_)))
+  }
+  for (.col in c("rate", "dur")) {
+    .v <- .num(.col, 0)
+    .isDose <- .isDose & (is.na(.v) | .v == 0)
+  }
+  .ev0 <- .ev
+  .cmtCol <- .nm("cmt")
+  if (is.null(.cmtCol)) {
+    # a dose without a cmt goes to the first state
+    .cmtCol <- "cmt"
+    .ev$cmt <- st[1L]
+  }
+  .cmtName <- function(c) {
+    .i <- suppressWarnings(as.integer(c))
+    if (!is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
+  }
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
     for (.r in which(.isDose)) {
-      if (!identical(.cmtName(.ev$cmt[.r]), .jm$stateJ)) {
+      if (!identical(.cmtName(.ev[[.cmtCol]][.r]), .jm$stateJ)) {
         next
       }
       .row <- .ev[.r, , drop = FALSE]
-      .row$cmt <- .jm$sensCmt
-      .row$evid <- 1L # a mirrored reset+dose (evid 4) must not reset again
+      .row[[.cmtCol]] <- .jm$sensCmt
+      # a plain bolus: a mirrored reset (evid 4) or steady state (ss) record
+      # would reset or re-solve the real compartments again
+      # (with no evid column the nonzero amt makes it a dose)
+      if (!is.null(.nm("evid"))) {
+        .row[[.nm("evid")]] <- 1L
+      }
+      if (!is.null(.nm("ss"))) {
+        .row[[.nm("ss")]] <- 0L
+      }
       .add <- rbind(.add, .row)
     }
   }
-  if (nrow(.add)) rbind(.ev, .add) else .ev
+  if (nrow(.add)) rbind(.ev, .add) else .ev0
 }
 
 #' @rdname dot-rxDelaySensJumpMap

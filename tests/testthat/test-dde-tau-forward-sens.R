@@ -68,7 +68,7 @@ rxTest({
     et(c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3))
   .richardson <- function(ode, ev, p, v, pars) {
     .m <- rxode2(ode)
-    .c <- function(pp) rxSolve(.m, ev, pp, atol = 1e-12, rtol = 1e-12)[[v]]
+    .c <- function(pp) rxSolve(.m, events = ev, params = pp, atol = 1e-12, rtol = 1e-12)[[v]]
     .d <- function(h) {
       .pu <- pars
       .pd <- pars
@@ -83,7 +83,13 @@ rxTest({
     expect_gt(max(abs(.ref)), 1)
     for (.es in c("jump", "fd")) {
       .m <- rxode2(ode, calcSens = p, eventSens = .es)
-      .s <- rxSolve(.m, ev, pars, atol = 1e-12, rtol = 1e-12)[[paste0("rx__sens_", v, "_BY_", p, "__")]]
+      .s <- rxSolve(.m, events = ev, params = pars, atol = 1e-12, rtol = 1e-12)[[paste0(
+        "rx__sens_",
+        v,
+        "_BY_",
+        p,
+        "__"
+      )]]
       expect_lt(max(abs(.s - .ref)) / max(abs(.ref)), 1e-4, label = paste(label, .es))
     }
   }
@@ -132,5 +138,30 @@ rxTest({
     "
     .evb <- et(amt = 100, time = 0, cmt = "b") |> et(c(0.5, 1.2, 2.1, 2.9, 3.7, 4.6, 5.5))
     .check(.ode, .evb, "lt", "lag-only and moving delay", v = "z", pars = c(lt = log(1.5)))
+  })
+
+  test_that("the moving-lag delay jump reads upper-case and cmt-less data (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n", .base)
+    .m <- rxode2(.ode, calcSens = "tlag")
+    .s <- function(ev) rxSolve(.m, events = ev, params = .pars, atol = 1e-12, rtol = 1e-12)$rx__sens_central_BY_tlag__
+    .d <- as.data.frame(.ev)
+    names(.d) <- toupper(names(.d))
+    expect_equal(.s(.d), .s(.ev), tolerance = 1e-10)
+    # a dose without a cmt goes to the first state
+    .ode1 <- "
+      tau <- 1.5
+      alag(central) <- exp(tlag)
+      d/dt(central) = -cl / v * central - kd * delay(central, tau)
+    "
+    .ev1 <- data.frame(time = c(0, 0.6, 1.4, 2.3, 3.1, 4.2, 5.6), amt = c(100, rep(NA, 6)), evid = c(1, rep(0, 6)))
+    .check(.ode1, .ev1, "tlag", "no cmt column")
+  })
+
+  test_that("a mirrored steady-state dose does not re-solve the steady state (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n", .base)
+    .evs <- et(amt = 100, time = 0, cmt = "central", ss = 1, ii = 12) |> et(c(0.3, 1.1, 2.4, 3.9, 6.2))
+    .a <- rxSolve(rxode2(.ode), .evs, .pars, atol = 1e-12, rtol = 1e-12)$central
+    .b <- rxSolve(rxode2(.ode, calcSens = "tlag"), .evs, .pars, atol = 1e-12, rtol = 1e-12)$central
+    expect_equal(.b, .a, tolerance = 1e-8)
   })
 })

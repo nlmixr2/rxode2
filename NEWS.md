@@ -1249,8 +1249,10 @@
   `delay()` lookup (`t = dose + alag + T`), so the sensitivity to a parameter
   in `alag()` is right past that point; before, it was off by about 70% in
   both `eventSens` modes.  The jump of a parameter-dependent delay now also
-  lands after the dose lag, is scaled by the bioavailability, and is not added
-  for an infusion (#2551).
+  lands after the dose lag, is scaled by the bioavailability, is not added for
+  an infusion, and is found in data with upper-case columns or no `cmt`; a
+  steady-state or reset dose no longer re-solves or resets the solution a
+  second time (#2551).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus
