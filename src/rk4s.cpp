@@ -9710,6 +9710,21 @@ static void rk4sSsModeledLongWindows(std::vector<rk4s_infus> &infus, const rk4s_
   std::rotate(infus.end() - E.over - 1, infus.end() - E.over, infus.end());
 }
 
+// Whether a lagged ss infusion with a modeled rate(), dur() or F sits on a boundary these methods do not reverse: a lag that is a
+// multiple of ii (the infusion starts at the record) or a window ending exactly at the period end (the stop is at the record).
+static inline bool rk4sLagSsInfEdge(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, double t, const double *y, int eff,
+                                    int cmt, int mdl, double lag, double dur, double ii) {
+  bool moves = mdl > 0;   // a modeled rate() / dur(), or an F of the dosed compartment that depends on the parameters
+  if (!moves && op->adjDfOff >= 0 && cmt >= 0 && cmt < op->adjNbase) {
+    std::vector<double> yv(y, y + eff);
+    calc_lhs(neq[1], t, yv.data(), ind->lhs);
+    for (int p = 0; p < op->adjNp; ++p) moves = moves || ind->lhs[op->adjDfOff + cmt * op->adjNp + p] != 0.0;
+  }
+  if (!moves) return false;
+  double eps = 1e-8 * std::max(1.0, ii);
+  return lag <= eps || fabs(lag + dur - ii) <= eps;
+}
+
 // A window of a lagged ss infusion E in the observation window: a start (dR > 0) the steady-state solve pushed, or the earlier
 // period's infusion still running at the record, opens one; a pushed stop (dR < 0) closes the oldest.  A modeled rate()/dur()
 // window carries its dR forcing and moving stop, a fixed one its dF dual.
@@ -12022,7 +12037,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             // rate(), dur() or F is forced over its ON phase, between the start and stop of the recorded period)
             const double _ii = _adjSSinfDur + _adjSSinfDur2;
             bool _ok = _adjSSinfLag >= 0.0 && _adjSSinfRate2 == 0.0 && _adjSSinfDur > 0.0 && _adjSSinfDur < _ii * (1.0 - 1e-12) &&
-              _adjSSinfModeled >= 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase;
+              _adjSSinfModeled >= 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase &&
+              !rk4sLagSsInfEdge(op, ind, neq, xout, yp, eff, _adjSSinfCmt, _adjSSinfModeled, _adjSSinfLag, _adjSSinfDur, _ii);
             if (!_ok) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
               op->badSolve = 1; }
@@ -12177,8 +12193,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         const int nB = op->adjNbase;
         const double ii = ssInfDur + ssInfDur2, lag = ssInfLag, R = ssInfRate, eps = 1e-12 * std::max(1.0, ii);
         // a modeled rate()/dur() or F is forced over the ON phase between the recorded start and stop (makeLagForce)
-        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled < 0) {
-          // overlapping with itself: no term yet
+        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled < 0 ||
+            rk4sLagSsInfEdge(op, ind, neq, ssRec.ssT, ssTrough.data(), eff, ssInfCmt, _adjSSinfModeled, lag, ssInfDur, ii)) {
+          // overlapping with itself, or a modeled window starting or ending at the record: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
           op->badSolve = 1;
