@@ -149,12 +149,13 @@ static int rxGpuHostOne(rxGpuReq &q, rxGpuHostState &st, double *yp,
 }
 
 // _rxSolveOneInterval() of a GPU method: steady state and other synchronous
-// integrations, with a fresh integrator state
+// integrations, with a fresh integrator state.  A composite's probe (probe
+// nonzero) reports no reason: its stiff solver takes over a failed interval.
 extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
                                  int *istate, rx_solving_options *op,
-                                 rx_solving_options_ind *ind) {
+                                 rx_solving_options_ind *ind, int probe) {
   if (!rxGpuSolveCfg.on || rxGpuSolveCfg.round == NULL) {
-    rxSolveWarnPushReason(ind->id, "IDID=-3, %s", rxGpuErr[2]);
+    if (!probe) rxSolveWarnPushReason(ind->id, "IDID=-3, %s", rxGpuErr[2]);
     *istate = -3;
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
     return;
@@ -162,7 +163,7 @@ extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
   rx_solve *rx = getRxSolve_();
   if (rxGpuSolveCfg.dims[RXG_D_DELAY]) {
     // the delay() history would restart every interval
-    rxSolveWarnPushReason(ind->id, "steady state is not supported with delay() by the GPU methods");
+    if (!probe) rxSolveWarnPushReason(ind->id, "steady state is not supported with delay() by the GPU methods");
     *istate = -3;
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
     return;
@@ -175,9 +176,10 @@ extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
     rxGpuFillReq(q, 0, 0, RXGS_INIT_ALL, 0.0, rx, op, ind, yp, *xp, xout);
     int r = rxGpuHostOne(q, st, yp, rxEffNeq(ind, op), NULL);
     if (r != 2) {
-      if (r < 0 && -r <= (int)(sizeof(rxGpuErr)/sizeof(rxGpuErr[0]))) {
+      const int nErr = (int)(sizeof(rxGpuErr)/sizeof(rxGpuErr[0]));
+      if (!probe && r < 0 && -r <= nErr) {
         rxSolveWarnPushReason(ind->id, "IDID=%d, %s", r, rxGpuErr[-r-1]);
-      } else {
+      } else if (!probe) {
         rxSolveWarnPushReason(ind->id, "IDID=%d, unhandled exception", r);
       }
       *istate = r;
