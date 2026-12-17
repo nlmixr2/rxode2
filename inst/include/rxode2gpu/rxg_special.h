@@ -470,6 +470,42 @@ RXG_FN double _rxg_yjDD(double x, double lambda) {
   if (lambda == 2.0) return 1/((1.0 - x)*(1.0 - x));
   return -(1.0 - lambda)*pow(1.0 - x, -lambda);
 }
+// Box-Cox (transform 0); x is clamped at _rxgTbsEps
+RXG_FN double _rxg_bc(double x, double lambda) {
+  if (!R_FINITE(x)) return NA_REAL;
+  double x0 = x;
+  if (lambda == 1.0) return x - 1.0;
+  if (x <= _rxgTbsEps) x0 = _rxgTbsEps;
+  if (lambda == 0.0) return log(x0);
+  return (pow(x0, lambda) - 1.0)/lambda;
+}
+RXG_FN double _rxg_bci(double x, double lambda) {
+  if (!R_FINITE(x)) return NA_REAL;
+  double x0, ret;
+  if (lambda == 1.0) return (x + 1.0);
+  if (lambda == 0) return exp(x);
+  x0 = x*lambda + 1.0;
+  if (x0 <= _rxgTbsEps) return _rxgTbsEps;
+  ret = pow(x0, 1.0/lambda);
+  if (ISNA(ret)) return _rxgTbsEps;
+  return ret;
+}
+RXG_FN double _rxg_bcD(double x, double lambda) {
+  if (!R_FINITE(x)) return NA_REAL;
+  double x0 = x;
+  if (lambda == 1.0) return 1.0;
+  if (x <= _rxgTbsEps) x0 = _rxgTbsEps;
+  if (lambda == 0.0) return 1/x0;
+  return pow(x0, lambda - 1);
+}
+RXG_FN double _rxg_bcDD(double x, double lambda) {
+  if (!R_FINITE(x)) return NA_REAL;
+  double x0 = x;
+  if (lambda == 1.0) return 0;
+  if (x <= _rxgTbsEps) x0 = _rxgTbsEps;
+  if (lambda == 0.0) return -1/(x0*x0);
+  return (lambda - 1)*pow(x0, lambda - 2);
+}
 // probit (transform 6) and logit (transform 4) and their derivatives
 RXG_FN double _rxg_probitT(double x, double low, double high) {
   if (!R_FINITE(x)) return NA_REAL;
@@ -511,8 +547,11 @@ RXG_FN double _rxg_logitTDD(double x, double low, double high) {
 
 RXG_FN double _powerDi(double x, double lambda, int yj0, double low, double high) {
   if (!R_FINITE(x)) return NA_REAL;
-  double x0, ret;
   switch (_rxgTbsSplit(yj0)) {
+  case 9:
+    return (high - low)*phi(_rxg_bci(x, lambda)) + low;
+  case 8:
+    return (high - low)/(1 + exp(-_rxg_bci(x, lambda))) + low;
   case 7:
     return (high - low)*phi(_rxg_yji(x, lambda)) + low;
   case 6:
@@ -526,13 +565,7 @@ RXG_FN double _powerDi(double x, double lambda, int yj0, double low, double high
   case 2:
     return x;
   case 0:
-    if (lambda == 1.0) return (x + 1.0);
-    if (lambda == 0) return exp(x);
-    x0 = x*lambda + 1.0;
-    if (x0 <= _rxgTbsEps) return _rxgTbsEps;
-    ret = pow(x0, 1.0/lambda);
-    if (ISNA(ret)) return _rxgTbsEps;
-    return ret;
+    return _rxg_bci(x, lambda);
   case 1:
     return _rxg_yji(x, lambda);
   }
@@ -543,6 +576,10 @@ RXG_FN double _powerD(double x, double lambda, int yj0, double low, double high)
   if (!R_FINITE(x)) return NA_REAL;
   double x0 = x;
   switch (_rxgTbsSplit(yj0)) {
+  case 9:
+    return _rxg_bc(_rxg_probitT(x, low, high), lambda);
+  case 8:
+    return _rxg_bc(_rxg_logitT(x, low, high), lambda);
   case 7:
     return _rxg_yj(_rxg_probitT(x, low, high), lambda);
   case 6:
@@ -557,10 +594,7 @@ RXG_FN double _powerD(double x, double lambda, int yj0, double low, double high)
   case 2:
     return x;
   case 0:
-    if (lambda == 1.0) return x - 1.0;
-    if (x <= _rxgTbsEps) x0 = _rxgTbsEps;
-    if (lambda == 0.0) return log(x0);
-    return (pow(x0, lambda) - 1.0)/lambda;
+    return _rxg_bc(x, lambda);
   case 1:
     return _rxg_yj(x, lambda);
   }
@@ -571,6 +605,10 @@ RXG_FN double _powerDD(double x, double lambda, int yj0, double low, double high
   if (!R_FINITE(x)) return NA_REAL;
   double x0 = x;
   switch (_rxgTbsSplit(yj0)) {
+  case 9:
+    return _rxg_bcD(_rxg_probitT(x, low, high), lambda)*_rxg_probitTD(x, low, high);
+  case 8:
+    return _rxg_bcD(_rxg_logitT(x, low, high), lambda)*_rxg_logitTD(x, low, high);
   case 7:
     return _rxg_yjD(_rxg_probitT(x, low, high), lambda)*_rxg_probitTD(x, low, high);
   case 6:
@@ -585,10 +623,7 @@ RXG_FN double _powerDD(double x, double lambda, int yj0, double low, double high
   case 2:
     return 1.0;
   case 0:
-    if (lambda == 1.0) return 1.0;
-    if (x <= _rxgTbsEps) x0 = _rxgTbsEps;
-    if (lambda == 0.0) return 1/x0;
-    return pow(x0, lambda - 1);
+    return _rxg_bcD(x, lambda);
   case 1:
     return _rxg_yjD(x, lambda);
   }
@@ -599,6 +634,14 @@ RXG_FN double _powerDDD(double x, double lambda, int yj0, double low, double hig
   if (!R_FINITE(x)) return NA_REAL;
   double x0 = x, t1, dL;
   switch (_rxgTbsSplit(yj0)) {
+  case 9:
+    dL = _rxg_probitTD(x, low, high);
+    t1 = _rxg_probitT(x, low, high);
+    return dL*dL*_rxg_bcDD(t1, lambda) + _rxg_bcD(t1, lambda)*_rxg_probitTDD(x, low, high);
+  case 8:
+    dL = _rxg_logitTD(x, low, high);
+    t1 = _rxg_logitT(x, low, high);
+    return dL*dL*_rxg_bcDD(t1, lambda) + _rxg_bcD(t1, lambda)*_rxg_logitTDD(x, low, high);
   case 7:
     dL = _rxg_probitTD(x, low, high);
     t1 = _rxg_probitT(x, low, high);
@@ -617,10 +660,7 @@ RXG_FN double _powerDDD(double x, double lambda, int yj0, double low, double hig
   case 2:
     return 0;
   case 0:
-    if (lambda == 1.0) return 0;
-    if (x <= _rxgTbsEps) x0 = _rxgTbsEps;
-    if (lambda == 0.0) return -1/(x0*x0);
-    return (lambda - 1)*pow(x0, lambda - 2);
+    return _rxg_bcDD(x, lambda);
   case 1:
     return _rxg_yjDD(x, lambda);
   }
@@ -658,10 +698,10 @@ RXG_FN double _yjDL2(double x, double lam) {
   if (x >= 0) return _bcDL2(x + 1.0, lam);
   return -_bcDL2(1.0 - x, 2.0 - lam);
 }
-// inner transform of the composed cases 5 and 7 (NaN outside the range)
+// inner transform of the composed cases 5/8 (logit) and 7/9 (probit); NaN outside the range
 RXG_FN double _rxg_tbsInner(double x, int yj, double low, double high) {
   double p;
-  if (yj == 5) {
+  if (yj == 5 || yj == 8) {
     if (!(x > low && x < high)) return R_NaN;
     return log(x - low) - log(high - x);
   }
@@ -681,6 +721,10 @@ RXG_FN double _powerDLambda(double x, double lambda, int yj0, double low, double
     p = _rxg_tbsInner(x, yj, low, high);
     if (ISNAN(p)) return p;
     return _yjDL(p, lambda);
+  case 8: case 9:
+    p = _rxg_tbsInner(x, yj, low, high);
+    if (ISNAN(p)) return p;
+    return _bcDL(p, lambda);
   }
   return NA_REAL;
 }
@@ -696,6 +740,10 @@ RXG_FN double _powerDLambda2(double x, double lambda, int yj0, double low, doubl
     p = _rxg_tbsInner(x, yj, low, high);
     if (ISNAN(p)) return p;
     return _yjDL2(p, lambda);
+  case 8: case 9:
+    p = _rxg_tbsInner(x, yj, low, high);
+    if (ISNAN(p)) return p;
+    return _bcDL2(p, lambda);
   }
   return NA_REAL;
 }
@@ -711,6 +759,10 @@ RXG_FN double _powerDLambdaX(double x, double lambda, int yj0, double low, doubl
     p = _rxg_tbsInner(x, yj, low, high);
     if (ISNAN(p)) return p;
     return _yjDLx(p, lambda)*((yj == 5) ? _rxg_logitTD(x, low, high) : _rxg_probitTD(x, low, high));
+  case 8: case 9:
+    p = _rxg_tbsInner(x, yj, low, high);
+    if (ISNAN(p)) return p;
+    return _bcDLx(p, lambda)*((yj == 8) ? _rxg_logitTD(x, low, high) : _rxg_probitTD(x, low, high));
   }
   return NA_REAL;
 }
