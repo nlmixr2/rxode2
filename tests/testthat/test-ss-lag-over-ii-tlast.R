@@ -121,4 +121,42 @@ rxTest({
       expect_equal(diff(s$ctl) / h, s$tl[-n], tolerance = 1e-6, label = .c$lbl)
     }
   })
+
+  test_that("a modeled infusion lasting ii pushes no starts with alag() > ii", {
+    h <- 0.05
+    for (.k in c("dur", "rate")) {
+      m <- rxode2(sprintf(
+        "
+        alag(depot) <- 30.4
+        %s
+        d/dt(depot) <- -0.5 * depot
+        d/dt(cdn) <- dosenum()
+        dn <- dosenum()
+        ",
+        if (.k == "dur") "dur(depot) <- 12" else "rate(depot) <- 10"
+      ))
+      e <- et(amt = 120, cmt = "depot", ss = 1, ii = 12, rate = if (.k == "dur") -2 else -1, time = 0) |>
+        et(seq(0, 30.3, by = h))
+      s <- suppressWarnings(rxSolve(m, e, atol = 1e-12, rtol = 1e-12, maxSS = 200, minSS = 100))
+      n <- nrow(s)
+      expect_equal(diff(s$cdn) / h, s$dn[-n], tolerance = 1e-6, label = .k)
+      expect_equal(max(s$dn), 1, label = .k)
+    }
+  })
+
+  test_that("a reset counts the pushed doses that arrived before it and cancels the rest", {
+    m <- rxode2({
+      alag(depot) <- 30.4
+      d/dt(depot) <- -depot
+      d/dt(cdn) <- dosenum()
+      dn <- dosenum()
+    })
+    e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12, time = 0) |>
+      et(time = 10, evid = 3) |>
+      et(c(1, 9, 11, 13, 25))
+    s <- suppressWarnings(rxSolve(m, e, maxSS = 200))
+    # 6.4 arrived before the reset at 10; 18.4 is cancelled
+    expect_equal(s$dn, c(1, 2, 2, 2, 2))
+    expect_equal(diff(s$cdn[3:5]), c(2 * 2, 2 * 12), tolerance = 1e-6)
+  })
 })
