@@ -203,6 +203,24 @@ rxTest({
       )
       expect_true(any(grepl("steady-state dose into a compartment with a lag time", .out)))
     }
+    # a modeled window starting at the record (a lag that is a multiple of ii) or ending there (lag + dur == ii)
+    .refused(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |> et(.ot),
+      c(.p, lg = 4, rr = 60)
+    )
+    .refused(
+      paste0(.lgT, "\nf(depot) <- fd"),
+      et(amt = 50, cmt = "cen") |>
+        et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |>
+        et(c(1, 5, 9)),
+      c(.p, lg = 8, fd = 0.7)
+    )
+    .refused(
+      paste0(.lgT, "\ndur(depot) <- dd"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |> et(.ot),
+      c(.p, lg = 2.5, dd = 1.5)
+    )
     .refused(
       .lgT,
       et(amt = 50, cmt = "depot") |>
