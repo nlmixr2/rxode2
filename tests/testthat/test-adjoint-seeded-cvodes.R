@@ -22,10 +22,16 @@ rxTest({
       txt = paste0(.base, "\nf(depot) <- fd"),
       p = c(ka = 1.2, k = 0.14, fd = 0.7),
       ev = et(amt = 100, cmt = "depot") |>
-        et(c(1, 2, 4)) |>
+        et(c(1, 2, 4, 5)) |>
         et(time = 5, evid = 3) |>
         et(amt = 80, time = 6, cmt = "depot") |>
         et(c(7, 8, 12, 20))
+    ),
+    # a delay() whose length is a sensitivity parameter: each sweep keeps its own costate history
+    delay = list(
+      txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*delay(depot, tau) - k*center",
+      p = c(ka = 1.2, k = 0.14, tau = 0.5),
+      ev = et(amt = 100, cmt = "depot") |> et(.obs)
     )
   )
   .nsub <- 3L
@@ -127,5 +133,17 @@ rxTest({
     .r <- rxSolveAdjointSeeded(.s$txt, .ev, .s$p, .cs, list(.cov), method = "cvodesadj", atol = 1e-10, rtol = 1e-10)
     expect_equal(.r$ok, rep(1L, .nsub))
     expect_equal(unname(.r$grad[[1]]), unname(.contract(.fwd, .cov, .cs)), tolerance = 1e-5)
+  })
+
+  test_that("a subject the seed callback refuses is declined alone", {
+    .s <- .scen$plain
+    .cs <- names(.s$p)
+    .ev <- .evOf(.s)
+    .x <- .rxAdjointExpand(.s$txt, .cs, slots = FALSE)
+    .cov <- withr::with_seed(9, lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.obs) * 2), length(.obs), 2)))
+    # a cover with one row too few: the callback refuses that subject
+    .cov[[2]] <- .cov[[2]][-1, , drop = FALSE]
+    .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = "cvodesadj")
+    expect_equal(.r$ok, c(1L, 0L, 1L))
   })
 })
