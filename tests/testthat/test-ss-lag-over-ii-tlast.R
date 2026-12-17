@@ -83,4 +83,42 @@ rxTest({
     expect_equal(s2$dn, c(1, 2, 3, 4, 4))
     expect_equal(s2$cum[5] - s2$cum[1], 5.4 + 2 * 12 + 3 * 12 + 4 * 12.6, tolerance = 1e-6)
   })
+
+  test_that("lhs tlast() and dosenum() follow the right-hand side for every steady-state kind with alag() > ii", {
+    # the right-hand side integrates them, so its increments over a grid give
+    # the values it saw; the lhs reports them at the grid points
+    m <- rxode2({
+      alag(depot) <- lag
+      d/dt(depot) <- -0.5 * depot
+      d/dt(cdn) <- dosenum()
+      d/dt(ctl) <- tlast0(depot)
+      dn <- dosenum()
+      tl <- tlast0(depot)
+    })
+    h <- 0.05
+    .cases <- list(
+      list(lbl = "bolus", lag = 30.4, ii = 12, args = list()),
+      list(lbl = "bolus, lag a multiple of ii", lag = 24, ii = 12, args = list()),
+      # the arrival lands a rounding error after 0.7, which the solve takes as 0.7
+      list(lbl = "bolus, arrival at an observation", lag = 6.7, ii = 6, args = list()),
+      list(lbl = "infusion", lag = 30.4, ii = 12, args = list(dur = 2)),
+      list(lbl = "infusion, lag a multiple of ii", lag = 24, ii = 12, args = list(dur = 2)),
+      list(lbl = "infusion, arriving during the previous one", lag = 30.4, ii = 12, args = list(dur = 8)),
+      list(lbl = "infusion longer than ii", lag = 30.4, ii = 12, args = list(dur = 20)),
+      list(lbl = "infusion longer than ii, lag a multiple of ii", lag = 24, ii = 12, args = list(dur = 20)),
+      list(lbl = "fixed rate", lag = 30.4, ii = 12, args = list(rate = 50)),
+      # a constant rate: the solve pushes no starts
+      list(lbl = "infusion lasting ii", lag = 30.4, ii = 12, args = list(amt = 120, dur = 12))
+    )
+    for (.c in .cases) {
+      .args <- utils::modifyList(list(amt = 100, cmt = "depot", ss = 1, ii = .c$ii, time = 0), .c$args)
+      # up to the record's own lagged dose
+      obs <- seq(0, .c$lag - h, by = h)
+      e <- do.call(et, .args) |> et(obs)
+      s <- suppressWarnings(rxSolve(m, e, c(lag = .c$lag), atol = 1e-12, rtol = 1e-12, maxSS = 200, minSS = 100))
+      n <- nrow(s)
+      expect_equal(diff(s$cdn) / h, s$dn[-n], tolerance = 1e-6, label = .c$lbl)
+      expect_equal(diff(s$ctl) / h, s$tl[-n], tolerance = 1e-6, label = .c$lbl)
+    }
+  })
 })
