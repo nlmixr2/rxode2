@@ -155,5 +155,18 @@ rxTest({
   test_that("addFirstPassEffect refuses unsupported combinations", {
     expect_error(addFirstPassEffect(res0, absorption = "zero", apportionment = FALSE), "apportionment")
     expect_error(addFirstPassEffect(addFirstPassEffect(res0)), "split directive")
+    expect_error(
+      addFirstPassEffect(addBioavailability(res0, "depot")),
+      "bioavailability already present"
+    )
+  })
+
+  test_that("addFirstPassEffect moves the parent fraction into an analytic transit input", {
+    res <- addFirstPassEffect(addTransitAnalytic(res0))
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_false("f(depot) <- fd" %in% .lines)
+    expect_true("f(depotm) <- 1 - fd" %in% .lines)
+    expect_true(any(grepl("transit(", .lines, fixed = TRUE) & grepl("fd", .lines, fixed = TRUE)))
+    expect_no_error(rxode2::rxode2(res))
   })
 })

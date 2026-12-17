@@ -104,6 +104,7 @@ addFirstPassEffect <- function(
   if (apportionment) {
     assertVariableNew(.ui, fd)
     assertVariableNew(.ui, paste0("logit", fd))
+    .assertNoBioavailability(.ui, c(depot, if (absorption == "zero") metabCentral))
   }
   if (absorption == "first") {
     .ui <- addLogEstimates(.ui, stats::setNames("Metabolite absorption rate (kam)", kam))
@@ -141,6 +142,9 @@ addFirstPassEffect <- function(
       fd = fd,
       absorption = absorption
     )
+    # an analytic transit input (transitDose()) ignores f(), so the
+    # parent's fraction moves into transit()'s bioavailability
+    .ui <- .secondAbsorptionFirstTransitBio(.ui, depot)
     # ini() can only set an estimate for a model variable, so the expit()
     # line must be in place first
     .ui <- .iniAddTheta(
