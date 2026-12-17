@@ -1577,6 +1577,13 @@
 
 ### Solving
 
+- With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
+  has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
+  filled at the dose's data time when the lag is re-evaluated during the solve,
+  as it is when the records are sorted.  It was filled from the records around
+  the dose's arrival, so an observation at the dose's data time could change
+  when the dose fired (#2553).
+
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
