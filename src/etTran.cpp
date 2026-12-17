@@ -1977,8 +1977,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   IntegerVector curDvid = clone(as<IntegerVector>(mv[RxMv_dvid]));
   IntegerVector curAlag = clone(as<IntegerVector>(mv[RxMv_alag]));
-  // the model's alag() reads a state: stop at the data time of every lagged
-  // dose, where the solve reads that lag again (a model saved without the bit
+  // the model's alag() reads a state or something else that changes between
+  // records (needSortAlagState): stop at the data time of every lagged dose,
+  // where the solve reads that lag again (a model saved without the bit
   // stops only where a covariate knot does)
   bool stateLag = Rf_length(mv[RxMv_needSort]) > 0 &&
     (as<int>(mv[RxMv_needSort]) & needSortAlagState) != 0;
@@ -3301,7 +3302,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (cevid == 8) {
       // a knot from an earlier translation; addlKeepsCov needs none unless
-      // the lag reads a state, and then only as a stop without covariates
+      // the lag is marked (needSortAlagState), and then only as a stop
+      // without covariates
       if (!addlKeepsCov) {
         addKnot(cid, ctime, (int)i);
       } else if (stateLag) {

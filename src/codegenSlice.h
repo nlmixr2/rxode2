@@ -732,10 +732,91 @@ static inline void cslSetup(void) {
   if (_csl.ok && level >= 1) _cslLevel = level;
 }
 
+// Is c an identifier character?
+static inline int cslIdChar(char c) {
+  return isalnum((unsigned char)c) || c == '_' || c == '.';
+}
+
+// Does p start an identifier in s (not inside a longer name or after a dot)?
+static inline int cslIdStartAt(const char *s, const char *p) {
+  return p == s || !cslIdChar(p[-1]);
+}
+
+// Does s call transit() (_transit3P(/_transit4P()?
+static inline int cslLineReadsTransit(const char *s) {
+  for (const char *p = strstr(s, "_transit"); p != NULL; p = strstr(p + 1, "_transit")) {
+    if (cslIdStartAt(s, p) && isdigit((unsigned char)p[8])) return 1;
+  }
+  return 0;
+}
+
+// Does s call a dose-history macro: dosenum(), transit(), or _tad, _tafd,
+// _tlast, _tfirst, _dose or _podo, optionally with On, then one or two of 0/1,
+// then '('?
+static inline int cslLineReadsDoseHist(const char *s) {
+  static const char *fn[] = {"_tad", "_tafd", "_tlast", "_tfirst", "_dose", "_podo", NULL};
+  if (strstr(s, ".dosenum)") != NULL || cslLineReadsTransit(s)) return 1;
+  for (int k = 0; fn[k] != NULL; ++k) {
+    size_t n = strlen(fn[k]);
+    for (const char *p = strstr(s, fn[k]); p != NULL; p = strstr(p + 1, fn[k])) {
+      const char *q = p + n;
+      if (!strncmp(q, "On", 2)) q += 2;
+      if (!cslIdStartAt(s, p) || (*q != '0' && *q != '1')) continue;
+      ++q;
+      if (*q == '0' || *q == '1') ++q;
+      if (*q == '(') return 1;
+    }
+  }
+  return 0;
+}
+
+// Does s call lag(), lead(), diff(), first() or last() (or a 0 form) of a
+// variable, emitted as <fn>_<variable>(?
+static inline int cslLineReadsRecord(const char *s) {
+  static const char *fn[] = {"lag_", "lag0_", "lead_", "lead0_", "diff_", "diff0_",
+                             "first_", "last_", NULL};
+  for (int k = 0; fn[k] != NULL; ++k) {
+    size_t n = strlen(fn[k]);
+    for (const char *p = strstr(s, fn[k]); p != NULL; p = strstr(p + 1, fn[k])) {
+      const char *q = p + n;
+      while (cslIdChar(*q)) ++q;
+      if (cslIdStartAt(s, p) && q > p + n && *q == '(') return 1;
+    }
+  }
+  return 0;
+}
+
+// Does s read amt?
+static inline int cslLineReadsAmt(const char *s) {
+  for (const char *p = strstr(s, "amt"); p != NULL; p = strstr(p + 1, "amt")) {
+    if (cslIdStartAt(s, p) && !cslIdChar(p[3])) return 1;
+  }
+  return 0;
+}
+
+// Does generated line s read what changes as the solve passes the records, so
+// that a function of it differs between the sort and the record's data time:
+// the dose history (tad(), tafd(), tlast(), tfirst(), dose(), podo() and their
+// 0 forms, dosenum()), another record (lag(), lead(), diff(), first(), last()
+// and their 0 forms, of any variable) or amt (read through the dose counter)?
+static inline int cslLineReadsHistory(const char *s) {
+  return cslLineReadsDoseHist(s) || cslLineReadsRecord(s) || cslLineReadsAmt(s);
+}
+
+// Can model line i give a different value at a record's data time than at the
+// sort: impure, linCmt() (reads states), an if/else, or cslLineReadsHistory()?
+static inline int cslLineMayMove(int i) {
+  if (_csl.impure[i] || sbPm.lType[i] == TLOGIC) return 1;
+  if (strstr(sbPmDt.line[i], "linCmt(") != NULL || cslLineReadsHistory(sbPmDt.line[i])) return 1;
+  return sbPm.line[i] != NULL && cslLineReadsHistory(sbPm.line[i]);
+}
+
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
 // state, or on a line that calls linCmt() or something impure, which may read
-// one?  States reach the generated functions through their preludes, so a
-// model line reads a state by name and no model line assigns it.
+// one, or on what changes from record to record (cslLineReadsHistory(), or an
+// if/else, whose unassigned branch keeps the previous record's value)?  States
+// reach the generated functions through their preludes, so a model line reads
+// a state by name and no model line assigns it.
 static inline int cslTypeReadsState(int t) {
   int own = cslOwner(t);
   if (own < 0) return 1;
@@ -747,7 +828,7 @@ static inline int cslTypeReadsState(int t) {
   cslClosure(&w);
   for (int i = 0; i < _csl.n; ++i) {
     // linCmt() reads the states of the linear compartments
-    if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
+    if (w.keep[i] && cslLineMayMove(i)) return 1;
   }
   sbuf buf;
   sNull(&buf);
@@ -763,7 +844,8 @@ static inline int cslTypeReadsState(int t) {
   return ret;
 }
 
-// Does the parsed model's alag() read an ODE state (or call something impure)?
+// Does the parsed model's alag() read an ODE state or the dose history (or call
+// something impure)?
 // 1 when the model or the impure names cannot be read.
 static inline int cslAlagReadsState(void) {
   cslReset();
