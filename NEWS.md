@@ -1425,6 +1425,9 @@
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
   duration from the data and their steady-state forms; it was dropped (#2356).
+- The forward lag sensitivity after a classic steady-state bolus record (EVID `110`/`120`) that a modeled
+  `alag()` moves now follows the steady state when the right-hand side reads `t` or a time-varying covariate;
+  it was off after the record (#2461).
 - Forward sensitivities of a steady-state infusion with a duration from the data
   (`dur < ii` or `dur > ii`) now keep the columns of the parameters in the dosed
   compartment's `f()` when `f()` is 0: the forcing is carried as
