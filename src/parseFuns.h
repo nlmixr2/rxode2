@@ -274,6 +274,39 @@ static inline int handleTransitDoseStatement(nodeInfo ni, char *name, int *i, in
   return 0;
 }
 
+/* infusionInto(cmt, target): cmt is an input port of target.  Doses and
+ * infusions into cmt use cmt's own f(), alag(), rate() and dur(), but every
+ * amount and rate that reaches cmt goes to target, so two modeled durations
+ * can feed one compartment. */
+static inline int handleInfusionIntoStatement(nodeInfo ni, char *name, int *i, int nch,
+                                              D_ParseNode *pn) {
+  if (nodeHas(infusionInto_statement) && *i == 0) {
+    *i = nch;
+    sb.o = 0; sbDt.o = 0; sbt.o = 0;
+    char *vals[2];
+    vals[0] = (char*)rc_dup_str(d_get_child(pn, 2)->start_loc.s, d_get_child(pn, 2)->end);
+    vals[1] = (char*)rc_dup_str(d_get_child(pn, 4)->start_loc.s, d_get_child(pn, 4)->end);
+    if (!strcmp(vals[0], vals[1])) {
+      updateSyntaxCol();
+      trans_syntax_error_report_fn(_("'infusionInto()' needs two different compartments"));
+    }
+    for (int j = 0; j < 2; ++j) {
+      int hasLhs = isCmtLhsStatement(ni, name, vals[j]);
+      if (new_de(vals[j], fromCMTprop)) {
+        add_de(ni, name, vals[j], hasLhs, fromCMTprop);
+      } else {
+        new_or_ith(vals[j]);
+      }
+      tb.infusionInto[tb.infusionIntoN++] = tb.id + 1;
+    }
+    sAppend(&sbt, "infusionInto(%s,%s);", vals[0], vals[1]);
+    sAppend(&sbNrm, "%s\n", sbt.s);
+    addLine(&sbNrmL, "%s\n", sbt.s);
+    return 1;
+  }
+  return 0;
+}
+
 static inline int handleSplitBolusStatement(nodeInfo ni, char *name, int *i, int nch,
                                             D_ParseNode *pn) {
   if (nodeHas(splitBolus_statement) && *i == 0) {
