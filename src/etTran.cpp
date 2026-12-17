@@ -1930,7 +1930,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     statePropSplit = clone(as<IntegerVector>(mv[RxMv_stateProp]));
   }
   // a state is an adjoint tangent copy only when it is named rx_as_<state>_<suffix> for another state of this model (nlmixr2est's
-  // adjoint and Hessian-sweep models): a user's own state that merely starts with rx_as_ is not one (rxode2#2588)
+  // adjoint and Hessian-sweep models; that form stays reserved): a user's own state that merely starts with rx_as_ is not one (rxode2#2588)
   LogicalVector tangentNm(statePropSplit.size(), false);
   if (statePropSplit.size() > 0 && statePropSplit.hasAttribute("names")) {
     CharacterVector nmS = statePropSplit.attr("names");

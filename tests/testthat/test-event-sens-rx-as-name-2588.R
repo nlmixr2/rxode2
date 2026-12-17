@@ -47,8 +47,15 @@ rxTest({
   }
   test_that("a rx_as_ state with rate() and dur() is not a tangent copy (rxode2#2588)", {
     .lines <- "rate(DEP) <- 50*exp(eta_f)\ndur(DEP) <- exp(eta_f + 1)"
-    for (.nm in c("depot", "rx_as_depot")) {
-      .m <- rxode2(.modText(.nm, .lines), calcSens = .p)
+    for (.nm in c("depot", "rx_as_depot", "rx_as_depot+")) {
+      # rx_as_depot+: a state named depot too (rx_as_depot is still not rx_as_depot_<suffix>)
+      .both <- .nm == "rx_as_depot+"
+      .nm <- sub("+", "", .nm, fixed = TRUE)
+      .txt <- .modText(.nm, .lines)
+      if (.both) {
+        .txt <- paste0(.txt, "d/dt(depot) <- -depot/3\n")
+      }
+      .m <- rxode2(.txt, calcSens = .p)
       for (.r in c(-1, -2)) {
         .expectFd(.m, et(time = 1, amt = 100, rate = .r, cmt = .nm) |> et(.obs), c(.nm, "central"), paste(.nm, .r))
       }
@@ -59,6 +66,30 @@ rxTest({
     for (.nm in c("depot", "rx_as_depot")) {
       .m <- rxode2(.modText(.nm, .lines), calcSens = .p)
       .expectFd(.m, et(time = 1, amt = 100, rate = 40, cmt = .nm) |> et(.obs), c(.nm, "central"), .nm)
+    }
+  })
+  test_that("a rx_as_ target of splitInfusion() keeps its infusion copy (rxode2#2588)", {
+    .solve <- function(nm, extra, rate) {
+      .m <- rxode2(gsub(
+        "PER",
+        nm,
+        paste0(
+          "splitInfusion(depot, depot, PER)\nf(PER) <- exp(eta_f)\n",
+          extra,
+          "d/dt(depot) <- -ka*depot\nd/dt(PER) <- -PER/5\n"
+        )
+      ))
+      .s <- rxSolve(
+        .m,
+        et(time = 1, amt = 100, rate = rate, cmt = "depot") |> et(seq(0, 10, 0.5)),
+        c(ka = 1, eta_f = 0.2),
+        checkModeledRateDur = FALSE
+      )
+      .s[[nm]]
+    }
+    # f() only (fixed-rate copy) and f() with rate() (modeled-rate copy)
+    for (.c in list(list("", 40), list("rate(PER) <- 30\nrate(depot) <- 20\n", -1))) {
+      expect_equal(.solve("rx_as_peri", .c[[1]], .c[[2]]), .solve("peri", .c[[1]], .c[[2]]), info = .c[[1]])
     }
   })
 })
