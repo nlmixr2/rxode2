@@ -20,12 +20,20 @@ rxTest({
       et(seq(0.13, 12, 0.21))
   }
 
+  # two subjects; the second gets a bolus into central while its infusion runs
+  .ev2 <- function(rate) {
+    .a <- as.data.frame(.ev(rate))
+    .b <- as.data.frame(.ev(rate) |> et(time = 1.7, amt = 20, cmt = "central"))
+    .a$id <- 1L
+    .b$id <- 2L
+    rbind(.a, .b)
+  }
   # the jump sensitivities of `line` against central differences of `fdModel`
   # (the jump model itself when NULL)
-  .expectFd <- function(line, rate, ctl, fdModel = NULL) {
+  .expectFd <- function(line, rate, ctl, fdModel = NULL, ev = .ev) {
     .mj <- rxode2(.modText(line), calcSens = .p)
     .mfd <- if (is.null(fdModel)) .mj else rxode2(.modText(line), calcSens = .p, eventSens = fdModel)
-    .e <- .ev(rate)
+    .e <- ev(rate)
     .sv <- function(m, pr) do.call(rxSolve, c(list(m, .e, pr), ctl))
     sj <- .sv(.mj, .th)
     h <- 1e-5
@@ -69,6 +77,13 @@ rxTest({
     for (.c in .cases) {
       .expectFd(.c[[1]], .c[[2]], list())
     }
+  })
+
+  test_that("two subjects, a per-compartment dose history and a bolus into another compartment (rxode2#2530)", {
+    .ctl <- list(durAtDoseTime = TRUE, rateAtDoseTime = TRUE)
+    .expectFd("dur(depot) <- exp(eta_f + 0.1*tlast0(depot))", -2, .ctl, "fd", .ev2)
+    .expectFd("rate(depot) <- 50*exp(eta_f + 0.004*podo0(depot))", -1, .ctl, "fd", .ev2)
+    .expectFd("dur(depot) <- exp(eta_f + 0.004*podo0())", -2, .ctl, "fd", .ev2)
   })
 
   test_that("second order: the stop's terms read the start's dose history (rxode2#2530)", {
