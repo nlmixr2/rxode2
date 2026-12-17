@@ -102,6 +102,24 @@ rxTest({
     })
   }
 
+  # a steady-state infusion of exactly ii under equations that read the time is declined: its reason is kept
+  test_that("the adjoint decline reason is kept when messages are silenced (#2604)", {
+    .txtT <- paste(
+      "d/dt(cent) <- -exp(lk)*cent*(1 + 0.3*sin(t)) - 0.6*cent + 0.3*per",
+      "d/dt(per) <- 0.6*cent - 0.3*per",
+      "f(cent) <- 0.7*exp(tf)",
+      sep = "\n"
+    )
+    .pT <- c(lk = -2, tf = 0)
+    .e <- et(time = 7, amt = 90, rate = 30, ii = 3, ss = 1, cmt = "per") |> et(c(9, 12))
+    .am <- .rxAdjointModel(.txtT, names(.pT), stiff = .rxAdjointMethodStiff("liblsodaadj"))
+    rxSetSilentErr(1L)
+    withr::defer(rxSetSilentErr(0L))
+    expect_silent(.a <- rxSolve(.am$model, .e, params = .pT, method = "liblsodaadj"))
+    expect_true(all(is.na(unlist(as.data.frame(.a)[grep("^rx__sens_", names(.a))]))))
+    expect_true(any(grepl("^\\[adjoint sensitivities declined: ", .rxSolveWarnLast())))
+  })
+
   test_that("ss = 2 regimens: one and four threads give identical gradients", {
     .ev <- do.call(
       rbind,
