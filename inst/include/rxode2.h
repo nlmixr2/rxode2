@@ -941,6 +941,9 @@ static inline double dabs2(double x) {
   // the lagged steady-state record handleTlastInline() last recorded (#1920)
   extern "C" thread_local void *_rxSsLagInd;
   extern "C" thread_local int _rxSsLagIx, _rxSsLagN;
+  extern "C" thread_local double _esTlSsIi;
+  extern "C" int _esTlSsPushed(int k);
+  extern "C" void _esTlSsPushClear(void);
   extern "C" void _esSSClear(int keep);
   extern "C" void _esSSClearCmt(int cmt);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
@@ -996,6 +999,9 @@ static inline double dabs2(double x) {
   extern __thread double *_esSSdF;
   extern __thread void *_rxSsLagInd;
   extern __thread int _rxSsLagIx, _rxSsLagN;
+  extern __thread double _esTlSsIi;
+  extern int _esTlSsPushed(int k);
+  extern void _esTlSsPushClear(void);
   void _esSSClear(int keep);
   void _esSSClearCmt(int cmt);
   int _esSSSelect(rx_solving_options_ind *ind);

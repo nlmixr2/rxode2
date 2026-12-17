@@ -363,6 +363,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->idxHi=0;
     // Event ("jump") sensitivities: no deferred non-dosed dtau jump leaks across subjects
     esPendingClear(ind, op);
+    _esTlSsPushClear();
     if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);

@@ -34,6 +34,13 @@
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
 
+- Forward sensitivities (`calcSens`, `calcSens2`, `eventSens = "jump"`) of a
+  model whose right-hand side reads `tad()`/`tlast()` of a compartment with a
+  modeled `alag()` now support steady-state doses (`ss = 1` and `ss = 2`,
+  boluses and infusions, lags shorter or longer than `ii`): every dose of the
+  steady state, in its cycles and the lagged ones it pushes, moves with the lag.
+  Such a solve used to stop with an error.  `tafd()`/`tfirst()` are still
+  refused with a steady-state dose, which has no first dose (#1920).
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
   structure: one LU of the Jacobian of the original states, block forward substitution, and the Jacobian

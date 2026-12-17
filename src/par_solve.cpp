@@ -582,7 +582,7 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 // err), as {rxExtErr*, text}
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
-  {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
+  {rxExtErrEsTlSs, "forward sensitivities of tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
   {rxExtErrEsSsFullIi,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
@@ -1234,6 +1234,37 @@ int _rxEsNParam2 = 0;
 // _rxEsActive) so handle_evid runs the MODEL_DUR_OFF sens logic at that off; -1
 // = inactive.  Primal-only solves never set it, so they are byte-identical.
 thread_local int _esSSDurOffCmt = -1;
+// The interval of the steady state handleSS() is solving, 0 outside it: its
+// cycles' doses move with a modeled alag() (_esTlDose)
+thread_local double _esTlSsIi = 0.0;
+// The extra doses lagged steady states pushed (index ranges [a, b), the oldest
+// dropped past ES_TL_NPUSH): they arrive at lagged times, so they move with the
+// lag too.  Cleared for each subject.
+#define ES_TL_NPUSH 16
+static thread_local int _esTlSsPushR[2 * ES_TL_NPUSH];
+static thread_local int _esTlSsPushN = 0;
+extern "C" int _esTlSsPushed(int k) {
+  for (int j = 0; j < _esTlSsPushN; j++) {
+    if (k >= _esTlSsPushR[2 * j] && k < _esTlSsPushR[2 * j + 1]) return 1;
+  }
+  return 0;
+}
+thread_local int _esTlSsKeptC = -1;
+thread_local _esTlHist _esTlSsKeptH;
+extern "C" void _esTlSsPushClear(void) {
+  _esTlSsPushN = 0;
+  _esTlSsKeptC = -1;
+}
+static inline void esTlSsPushAdd(int a, int b) {
+  if (b <= a) return;
+  if (_esTlSsPushN == ES_TL_NPUSH) {
+    memmove(_esTlSsPushR, _esTlSsPushR + 2, (ES_TL_NPUSH - 1) * 2 * sizeof(int));
+    _esTlSsPushN--;
+  }
+  _esTlSsPushR[2 * _esTlSsPushN] = a;
+  _esTlSsPushR[2 * _esTlSsPushN + 1] = b;
+  _esTlSsPushN++;
+}
 // Same marker for a modeled RATE() ss infusion (moving boundary tau2=tau1+F*amt/
 // rate(p)); handle_evid runs the MODEL_RATE_OFF sens logic at the re-expressed off.
 thread_local int _esSSRateOffCmt = -1;
@@ -6365,6 +6396,24 @@ struct ssLagHistScope {
   }
 };
 
+// The steady state's interval, for the doses of its cycles, and the extra
+// doses a lagged one pushes (_esTlDose)
+struct esTlSsIiScope {
+  rx_solving_options_ind *ind;
+  int n0, lag;
+  esTlSsIiScope(double ii, rx_solving_options_ind *ind_, int lag_) :
+    ind(ind_), n0(ind_->extraDoseN[0]), lag(lag_) {
+    _esTlSsIi = ii;
+    _esTlSsKeptC = -1;
+  }
+  ~esTlSsIiScope() {
+    _esTlSsIi = 0.0;
+    if (_esTlSsKeptC >= 0) _esTlSwap(ind, _esTlSsKeptC, &_esTlSsKeptH);
+    _esTlSsKeptC = -1;
+    if (lag) esTlSsPushAdd(n0, ind->extraDoseN[0]);
+  }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6426,6 +6475,7 @@ void handleSS(int *neq,
     }
     ind->doSS=1;
     ssLagHistScope ssLagHist(ind, isSsLag);
+    esTlSsIiScope esTlIi(curIi, ind, isSsLag);
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
     if (_esOn()) {
