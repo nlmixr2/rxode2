@@ -886,12 +886,13 @@
   .amt <- .num("amt", NA_real_)
   .hasAmt <- !is.na(.amt) & .amt != 0
   .evid <- .num("evid", NA_real_)
-  # no evid column: a nonzero amt is a dose; evid 0 with a missing dv and a
-  # nonzero amt is read as a dose too
+  # no evid column: a nonzero amt is a dose; evid 0 with a nonzero amt, a dv
+  # column holding NA and mdv not 1 is read as a dose too
   .isDose <- if (is.null(.nm("evid"))) {
     .hasAmt
   } else {
-    .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & is.na(.num("dv", NA_real_)))
+    .obsDose <- if (is.null(.nm("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
+    .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
   }
   for (.col in c("rate", "dur")) {
     .v <- .num(.col, 0)
@@ -906,15 +907,23 @@
     .cmtCol <- "cmt"
     .ev$cmt <- st[1L]
   }
-  .cmtName <- function(c) {
-    c <- if (is.factor(c)) as.character(c) else c
-    .i <- suppressWarnings(as.integer(c))
-    if (!is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
+  # a number is a state index, "(default)" (an et() dose without a cmt) the
+  # first state, anything else a name
+  .cmtV <- .ev[[.cmtCol]]
+  .cmtN <- if (is.numeric(.cmtV)) {
+    ifelse(
+      !is.na(.cmtV) & .cmtV >= 1 & .cmtV <= length(st),
+      st[pmax(1L, pmin(length(st), as.integer(.cmtV)))],
+      NA_character_
+    )
+  } else {
+    as.character(.cmtV)
   }
+  .cmtN[.cmtN %in% "(default)"] <- st[1L]
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
     for (.r in which(.isDose)) {
-      if (!identical(.cmtName(.ev[[.cmtCol]][.r]), .jm$stateJ)) {
+      if (!identical(.cmtN[.r], .jm$stateJ)) {
         next
       }
       .row <- .ev[.r, , drop = FALSE]
@@ -931,7 +940,18 @@
       .add <- rbind(.add, .row)
     }
   }
-  if (nrow(.add)) rbind(.ev, .add) else events
+  if (nrow(.add) == 0L) {
+    return(events)
+  }
+  if (is.numeric(.cmtV)) {
+    # the mirrored rows name their compartment, so name every row's compartment
+    # (a numeric cmt the model's states cannot name is left to the translator)
+    if (any(!is.na(.cmtV) & is.na(.cmtN))) {
+      return(events)
+    }
+    .ev[[.cmtCol]] <- .cmtN
+  }
+  rbind(.ev, .add)
 }
 
 #' @rdname dot-rxDelaySensJumpMap

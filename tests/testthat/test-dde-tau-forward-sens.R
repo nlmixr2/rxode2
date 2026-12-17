@@ -147,6 +147,33 @@ rxTest({
     .d <- as.data.frame(.ev)
     names(.d) <- toupper(names(.d))
     expect_equal(.s(.d), .s(.ev), tolerance = 1e-10)
+    # numeric NONMEM-style data keeps its real doses in their compartments
+    .n <- data.frame(
+      ID = 1,
+      TIME = c(0, 5, 5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3),
+      AMT = c(100, 100, rep(0, 8)),
+      EVID = c(1, 1, rep(0, 8)),
+      CMT = c(1, 2, rep(2, 8)),
+      DV = c(NA, NA, rep(1, 8))
+    )
+    .a <- rxSolve(rxode2(.ode), events = .n, params = .pars, atol = 1e-12, rtol = 1e-12)$central
+    .b <- rxSolve(.m, events = .n, params = .pars, atol = 1e-12, rtol = 1e-12)
+    expect_equal(.b$central, .a, tolerance = 1e-8)
+    expect_equal(.b$rx__sens_central_BY_tlag__, .s(.ev), tolerance = 1e-10)
+    # an observation carrying an amount with no dv column is not a dose
+    .o <- data.frame(
+      time = c(0, 5, 5.6, 6.3, 7.2),
+      amt = 100,
+      evid = c(1, 1, 0, 0, 0),
+      cmt = c("depot", "central", rep("central", 3))
+    )
+    .o2 <- .o
+    .o2$amt[3:5] <- NA
+    expect_equal(
+      rxSolve(.m, events = .o, params = .pars, atol = 1e-12, rtol = 1e-12)$rx__sens_central_BY_tlag__,
+      rxSolve(.m, events = .o2, params = .pars, atol = 1e-12, rtol = 1e-12)$rx__sens_central_BY_tlag__,
+      tolerance = 1e-10
+    )
     # a factor cmt is read by its label, not its code
     .f <- as.data.frame(.ev)
     .f$cmt <- factor(.f$cmt, levels = c("central", "depot"))
@@ -159,6 +186,7 @@ rxTest({
     "
     .ev1 <- data.frame(time = c(0, 0.6, 1.4, 2.3, 3.1, 4.2, 5.6), amt = c(100, rep(NA, 6)), evid = c(1, rep(0, 6)))
     .check(.ode1, .ev1, "tlag", "no cmt column")
+    .check(.ode1, et(amt = 100) |> et(c(0.6, 1.4, 2.3, 3.1, 4.2, 5.6)), "tlag", "et() dose without a cmt")
   })
 
   test_that("a mirrored steady-state dose does not re-solve the steady state (#2551)", {
