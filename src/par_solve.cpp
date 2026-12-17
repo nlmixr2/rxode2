@@ -1253,6 +1253,10 @@ thread_local int _esSSIdx1 = 0;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
 thread_local double _esSSF = 0.0;
 thread_local double *_esSSdF = NULL;
+// The lagged steady-state record handleTlastInline() last recorded (subject,
+// record and dosenum after it), so a second call for it changes nothing
+thread_local void *_rxSsLagInd = NULL;
+thread_local int _rxSsLagIx = -1, _rxSsLagN = -1;
 
 // The markers above are the live copy of one armed ss dose.  An ss = 2 dose keeps
 // the previous regimen's pending stops, so each armed dose is kept in this table
