@@ -612,6 +612,9 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- The optional helpers of the generated model C (`_max()`, `_min()`, the
+  transit and `delay()` helpers, ...) are now `static`, so the compiler drops
+  the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
 
@@ -1583,6 +1586,14 @@
   `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
+
+- A subject whose observations all fell close together right after a late or
+  steady-state dose (for example a lagged `ss = 1` dose with no record after
+  the lagged dose time) failed with `could not solve the system`: the default
+  `hmax`, taken from the observation spacing, was too small to cover the
+  earlier gap or the steady-state interval within `maxsteps`.  A computed
+  `hmax` is now never so small that the longest gap or dosing interval takes
+  more than half of `maxsteps` (#2494).
 
 - On Windows, an OpenMP worker that exited (a solve asking for fewer threads
   than the one before it, as the threaded adjoint solves do) could crash R in
