@@ -1412,10 +1412,10 @@
 
 ### Sensitivities
 - An `alag()` that reads a compartment's dose history (`podo0(depot)`,
-  `dose0(depot)`, `tlast0(depot)`, `tad0(depot)`, ...) keeps its jump event
-  sensitivities.  The compartment argument was taken as the compartment's
-  amount, so the model silently fell back to `eventSens = "fd"` and the lag
-  sensitivities were 0 (#2543).
+  `dose0(depot)`, `tlast0(depot)`, `tad0(depot)`, ...) gets the same jump
+  event sensitivities as the form without an argument.  The compartment
+  argument was taken as the compartment's amount, so the model silently fell
+  back to `eventSens = "fd"` and the lag sensitivities were 0 (#2543).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
