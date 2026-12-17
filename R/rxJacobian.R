@@ -527,7 +527,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .ret$zero <- .rxSensPrune(model, grd, s0se)
     ## a dropped state, even a whole pair, is fingerprinted: no modeled dose quantity
     if (length(.ret$zero) > 0L) {
-      assign("..sensEvFp", .rxSensEventFp(list(), .state, vars), envir = model)
+      assign("..sensEvFp", .rxSensEventFp(list(), .state, vars, model), envir = model)
     }
   } else {
     .r <- .rxSensEventPrune(model, grd, s0se, .ex, .state, vars, vars2, .order)
@@ -577,7 +577,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero <- .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force)
   assign("..sens2Pruned", .changed || length(.zero) > 0L, envir = model)
   if (model$..sens2Pruned) {
-    assign("..sensEvFp", .rxSensEventFp(ex, state, unique(c(model$..sensVars1, vars, vars2))), envir = model)
+    assign("..sensEvFp", .rxSensEventFp(ex, state, unique(c(model$..sensVars1, vars, vars2)), model), envir = model)
   }
   .rxSensKeepEachPair(model, grd, .zero)
 }
@@ -585,11 +585,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # Fingerprint of the modeled dose quantities / mtime() values `ex` (named
 # symengine expressions, none for a model without them) a pruned layout was
 # built for, each with the
-# parameters of `vars` it reads ("*" when it reads a state of `state`): a hash
-# below 2^44, emitted as `rx__sensEvFp__~<hash>` and checked against the compiled
+# parameters of `vars` it reads ("*" when it reads a state of `state`), and of
+# the expressions the sensitivities were built from (.rxSensSrcExprs(), #2512):
+# a hash below 2^44, emitted as `rx__sensEvFp__~<hash>` and checked against the compiled
 # model (.rxSensEventFpCheck()).  Sorted by radix, so it does not depend on the
 # locale.
-.rxSensEventFp <- function(ex, state, vars) {
+.rxSensEventFp <- function(ex, state, vars, model) {
   .q <- vapply(
     names(ex),
     function(.n) {
@@ -600,12 +601,28 @@ rxExpandGrid <- function(x, y, type = 0L) {
     character(1),
     USE.NAMES = FALSE
   )
+  .q <- c(.q, .rxSensSrcExprs(ex, model))
   .x <- utf8ToInt(paste(sort(unique(.q), method = "radix"), collapse = " "))
   .h <- 0
   for (.c in .x) {
     .h <- (.h * 257 + .c) %% 17592186044399
   }
   sprintf("%.0f", .h)
+}
+
+# The source expressions a layout's sensitivities were built from, as
+# "name=expression" model text: the modeled dose quantities / mtime() values `ex`
+# and the d/dt() and initial condition of each ODE state of `model` that is not
+# a sensitivity (a fully pruned state keeps no sensitivity, so its source is
+# not one of the states the layout's map lists).
+.rxSensSrcExprs <- function(ex, model) {
+  .state <- grep("^rx__sens_", rxStateOde(model), value = TRUE, invert = TRUE)
+  .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
+  .src <- c(ex, stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm))
+  .src <- .src[!vapply(.src, is.null, logical(1))]
+  ## compared as model text: the symengine form the build holds (rx_time_pk, a
+  ## 1.0 factor) is not the one reloading the emitted text gives
+  paste0(names(.src), "=", vapply(.src, function(.e) rxFromSE(.e), character(1), USE.NAMES = FALSE))
 }
 
 # The fingerprint line of a pruned second order (character(0) when none).
