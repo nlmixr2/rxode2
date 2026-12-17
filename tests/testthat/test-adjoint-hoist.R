@@ -85,3 +85,34 @@ test_that("seeded adjoint cache key over 10000 bytes works", {
   expect_error(.s(.txt, NULL, NULL, "k", NULL), "reached", fixed = TRUE)
   expect_identical(.n, 1L) # the second call hits the cache
 })
+
+test_that("adjoint model cache is keyed by the model's parsed md5: no sharing between models, no rxNorm", {
+  .m1 <- rxode2::rxode2("d/dt(x) = -k*x; y = x")
+  .m2 <- rxode2::rxode2("d/dt(x) = -k*x*x; y = x")
+  expect_identical(rxode2::rxModelVars(.m1)$params, rxode2::rxModelVars(.m2)$params)
+  .n <- 0L
+  .nNorm <- 0L
+  testthat::local_mocked_bindings(
+    .rxAdjointExpand = function(...) list(text = "x", np = 1L),
+    .rxAdjointCompile = function(text) {
+      .n <<- .n + 1L
+      list(compiled = .n)
+    },
+    rxNorm = function(...) {
+      .nNorm <<- .nNorm + 1L
+      "x"
+    },
+    .package = "rxode2"
+  )
+  .m <- utils::getFromNamespace(".rxAdjointModel", "rxode2")
+  .a <- .m(.m1, "k")
+  .b <- .m(.m2, "k")
+  expect_identical(.n, 2L) # same parameters, different models: two entries
+  expect_false(identical(.a, .b))
+  expect_identical(.m(.m1, "k"), .a)
+  expect_identical(.m(.m2, "k"), .b)
+  expect_identical(.n, 2L) # hits
+  .m(.m1, "k", stiff = TRUE) # the stiff flag is part of the key
+  expect_identical(.n, 3L)
+  expect_identical(.nNorm, 0L) # the key never builds the model text
+})

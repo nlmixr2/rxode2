@@ -1893,6 +1893,18 @@
 
 .rxAdjointModelCache <- new.env(parent = emptyenv())
 
+# Key of a cache entry: rxode2's own model key (the parsed md5 every model carries, which also folds in
+# the options that change the parse), or rxMd5() of a model text; plus the inputs of the expansion.
+# Fixed length (an environment name is limited to 10000 bytes) and no rxNorm() on a cache hit.
+.rxAdjointModelKey <- function(object, tag, calcSens) {
+  .md5 <- if (is.character(object) && length(object) == 1L) {
+    rxode2::rxMd5(object)$digest
+  } else {
+    rxode2::rxModelVars(object)$md5[["parsed_md5"]]
+  }
+  paste0(.md5, "##", tag, "##", paste(calcSens, collapse = ","))
+}
+
 # The expanded model is one long straight-line C function (megabytes for a model with several random
 # effects); gcc -O3 needs many minutes and GBs on it, -O1 a fraction, and it runs as fast.
 .rxAdjointCompile <- function(text) {
@@ -1915,8 +1927,7 @@
 #' @keywords internal
 .rxAdjointModel <- function(object, calcSens, stiff = FALSE) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
-  .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
-  .key <- digest::digest(paste0(.txt, "\n##adj", if (isTRUE(stiff)) "S" else "", "##", paste(calcSens, collapse = ",")))
+  .key <- .rxAdjointModelKey(object, paste0("adj", if (isTRUE(stiff)) "S" else ""), calcSens)
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (!is.null(.hit)) {
     return(.hit)
@@ -2120,8 +2131,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
-  .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
-  .key <- digest::digest(paste0(.txt, "\n##adjSeed", if (.stiff) "S" else "", "##", paste(calcSens, collapse = ",")))
+  .key <- .rxAdjointModelKey(object, paste0("adjSeed", if (.stiff) "S" else ""), calcSens)
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
