@@ -1889,6 +1889,8 @@ typedef struct {
   double *buf, *bufL;     // d3FEs output (bufL: read as alag is read)
   const double *hc, *sl;  // helper compartments (a, c0), (c0, a); slots
   int ns, np, np2, n3, flag, c0, c1;
+  void (*preSwap)(void *); // called around the pre-event side (NULL: none)
+  void *preCtx;
 } _esEv3Tr;
 
 typedef struct {
@@ -1955,6 +1957,8 @@ static inline int _esEv3Hc(const double *h, int ns, int k) {
 // 1 when the model carries ev3 tables (bounds checked against neq)
 static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
   tr->buf = tr->bufL = NULL;
+  tr->preSwap = NULL;
+  tr->preCtx = NULL;
   if (!_esEv3On() || _rxEsNState * (1 + _rxEsNParam) > neq) return 0;
   int ns = _rxEsNState, np = _rxEsNParam, n3 = _rxEsNParam3;
   size_t n = _esEv3Size(ns, np, n3);
@@ -1967,8 +1971,10 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
   tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
   int ok = _esEv3Valid(tr, neq);
-  if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
-  if ((tr->flag & 2) && tr->c1 < 0) {
+  // bit 8: the right-hand side reads the time, so the moving rows are taken by
+  // differences (_esEv3SideNum) and need no helper directions
+  if ((tr->flag & 2) && !(tr->flag & 8) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
+  if ((tr->flag & 2) && !(tr->flag & 8) && tr->c1 < 0) {
     // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
     const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
     for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
@@ -2164,6 +2170,43 @@ static inline int _esEv3SideXttt(const _esEv3Tr *tr, _esEv3Side *sd, const doubl
   return 1;
 }
 
+// x_tt, x_tta and x_ttt of a right-hand side that reads the time: central
+// differences of the full right-hand side at t +- h with the states moved
+// along the flow (x_ttt a second difference, Richardson-extrapolated)
+static inline int _esEv3SideNum(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                                double *y, int neq, double *w, double *e,
+                                rx_solving_options_ind *ind) {
+  int ns = tr->ns, np = tr->np, n1 = ns * (1 + np);
+  double at = xout < 0 ? -xout : xout;
+  if (at < 1.0) at = 1.0;
+  double h = 6e-6 * at, x3[2];
+  for (int z = 0; z < 2; z++) {
+    double tz = xout + (z ? -h : h), dt = tz - xout;
+    memcpy(w, y, (size_t)neq * sizeof(double));
+    for (int i = 0; i < n1; i++) w[i] += dt * sd->E0[i];
+    if (!_esRhsFull(id, tz, w, neq, e + z * neq, ind)) return 0;
+  }
+  double d = 2.0 * h;
+  for (int k = 0; k < ns; k++) sd->X2[k] = (e[k] - e[neq + k]) / d;
+  for (int i = 0; i < np * ns; i++) sd->Xa[i] = (e[ns + i] - e[neq + ns + i]) / d;
+  double hr[2] = {4e-4 * at, 8e-4 * at};
+  for (int r = 0; r < 2; r++) {
+    for (int z = 0; z < 2; z++) {
+      double tz = xout + (z ? -hr[r] : hr[r]), dt = tz - xout;
+      memcpy(w, y, (size_t)neq * sizeof(double));
+      for (int j = 0; j < ns; j++) w[j] += dt * sd->E0[j] + 0.5 * dt * dt * sd->X2[j];
+      if (!_esRhsFull(id, tz, w, neq, e + (2 * r + z) * neq, ind)) return 0;
+    }
+  }
+  for (int k = 0; k < ns; k++) {
+    for (int r = 0; r < 2; r++) {
+      x3[r] = (e[2 * r * neq + k] - 2.0 * sd->E0[k] + e[(2 * r + 1) * neq + k]) / (hr[r] * hr[r]);
+    }
+    sd->X3[k] = (4.0 * x3[0] - x3[1]) / 3.0;
+  }
+  return 1;
+}
+
 // time derivatives of one side: y the hierarchy, ir its infusion rates (NULL:
 // IR as is); mv = 0 stops at the right-hand side.  w (neq) and e (4*neq)
 // scratch.
@@ -2179,7 +2222,9 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
     memcpy(IR, ir, (size_t)neq * sizeof(double));
   }
   ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
-  if (ok && mv && c1 < 0) {
+  if (ok && mv && (tr->flag & 8)) {
+    ok = _esEv3SideNum(tr, sd, id, xout, y, neq, w, e, ind);
+  } else if (ok && mv && c1 < 0) {
     const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
     ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
       _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
@@ -2261,7 +2306,9 @@ static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int
   // is off after it, so its row of the right-hand side is zero on that side
   int onSave = ind->on[c];
   if (onPre >= 0) ind->on[c] = onPre;
+  if (tr->preSwap != NULL) tr->preSwap(tr->preCtx);
   int ok = _esEv3SideEval(tr, sd, id, xout, y0, IR, ir0, neq, 1, w, e, ind);
+  if (tr->preSwap != NULL) tr->preSwap(tr->preCtx);
   ind->on[c] = onPost >= 0 ? onPost : onSave;
   ok = ok && _esEv3SideEval(tr, sd + 1, id, xout, y1, IR, NULL, neq, 1, w, e, ind);
   ind->on[c] = onSave;
@@ -2971,27 +3018,53 @@ static inline double _esModeledFAmt(rx_solving_options_ind *ind, int id, int cmt
 // (lag-shifted) time of the last dose into each state and into any state,
 // then of the first dose likewise.  Slot k = cmt0, ns for any state, plus
 // ns + 1 for tfirst; i = k*np + p (first order), then
-// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q).
+// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q),
+// then 2*(ns + 1)*np*(1 + np2) + k*np^3 + (a*np + b)*np + c (third order,
+// calcSens indices a, b, c).
 static inline int _esTlNp2(int ns, int np, int neq) {
   int np2 = _rxEsNParam2;
   return (np2 > 0 && _esNeed2(ns, np, np2) <= neq) ? np2 : 0;
 }
 
+// third-order slots per k (np^3), 0 without third-order sensitivities
+static inline int _esTlN3(int np, int np2) {
+  return (np2 > 0 && _rxEsNParam3 > 0 && d3FEs != NULL) ? np * np * np : 0;
+}
+
+// doubles of the dose-time slots
+static inline int _esTlSize(int ns, int np, int np2) {
+  return 2 * (ns + 1) * (np * (1 + np2) + _esTlN3(np, np2));
+}
+
+// zero the slots of k at every order
+static inline void _esTlZero(double *b, int k, int ns, int np, int np2) {
+  int n3 = _esTlN3(np, np2);
+  memset(b + k * np, 0, (size_t)np * sizeof(double));
+  memset(b + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+  memset(b + 2 * (ns + 1) * np * (1 + np2) + k * n3, 0, (size_t)n3 * sizeof(double));
+}
+
 // EVID 3 clears tlast (not tfirst): zero its slots.
 static inline void _esTlReset(rx_solving_options_ind *ind, int neq) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
-  memset(ind->esTlS, 0, (size_t)(ns + 1) * np * sizeof(double));
-  memset(ind->esTlS + 2 * (ns + 1) * np, 0, (size_t)(ns + 1) * np * np2 * sizeof(double));
+  if (ind->esTlS == NULL || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
+  for (int k = 0; k <= ns; k++) _esTlZero(ind->esTlS, k, ns, np, np2);
 }
 
-// The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c) into slot k.
+// The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c, tau_abc the
+// cube d3 of cmt c) into slot k.
 static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
-                            const double *dLag, const double *d2Lag) {
+                            const double *dLag, const double *d2Lag, const double *d3) {
   memcpy(b + k * np, dLag + c * np, (size_t)np * sizeof(double));
   if (np2 > 0) {
     memcpy(b + 2 * (ns + 1) * np + k * (np * np2), d2Lag + c * (np * np2),
            (size_t)np * np2 * sizeof(double));
+  }
+  int n3 = _esTlN3(np, np2);
+  if (n3 > 0) {
+    double *o = b + 2 * (ns + 1) * np * (1 + np2) + k * n3;
+    if (d3 != NULL) memcpy(o, d3, (size_t)n3 * sizeof(double));
+    else memset(o, 0, (size_t)n3 * sizeof(double));
   }
 }
 
@@ -3001,11 +3074,9 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
 static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
   int ns = _rxEsNState, np = _rxEsNParam;
   int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
   for (int j = 0; j < 1 + firstAny; j++) {
-    int k = j == 0 ? ns : 2 * ns + 1;
-    memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
-    memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+    _esTlZero(ind->esTlS, j == 0 ? ns : 2 * ns + 1, ns, np, np2);
   }
 }
 
@@ -3018,6 +3089,7 @@ typedef struct {
   double *yp, *L, *LQ, *L2, *rPre;
   _esTlHist h;
   rx_solving_options_ind *ind;
+  double *L3; // third-order alag() derivatives of cmt c (np^3 cube), or NULL
 } _esTl;
 
 // d(dF)/dt along x' (= rPre) at a fixed dose history, central difference;
@@ -3140,10 +3212,72 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
-  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
-  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
+  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2, s->L3);
+  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2, s->L3);
+  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2, s->L3);
+  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2, s->L3);
+}
+
+// The third-order alag() derivatives of the dose's compartment from the ev3
+// tables into the cube s->L3 (every order of each slot's indices).
+static inline void _esTlCube(_esTl *s, const _esEv3Tr *tr) {
+  int np = s->np, ns = s->ns, n3 = tr->n3;
+  for (int j = 0; j < n3; j++) {
+    const double *sl = _esEv3Sl(tr, j);
+    int a = (int) sl[0], b = (int) sl[1], d = (int) sl[2];
+    double v = tr->bufL[(size_t)ns * n3 + (size_t)s->c * n3 + j];
+    s->L3[(a * np + b) * np + d] = s->L3[(a * np + d) * np + b] = v;
+    s->L3[(b * np + a) * np + d] = s->L3[(b * np + d) * np + a] = v;
+    s->L3[(d * np + a) * np + b] = s->L3[(d * np + b) * np + a] = v;
+  }
+}
+
+// The dose history and dose-time slots of before the dose, swapped in and out
+// around the pre-event side of _esTlJump3()
+typedef struct {
+  rx_solving_options_ind *ind;
+  int c;
+  _esTlHist *h;
+  double *slots;
+} _esTlPreCtx;
+
+static void _esTlPreSwap(void *p) {
+  _esTlPreCtx *x = (_esTlPreCtx *) p;
+  _esTlSwap(x->ind, x->c, x->h);
+  double *b = x->ind->esTlS;
+  x->ind->esTlS = x->slots;
+  x->slots = b;
+}
+
+// Third-order part of the switch f(x; history-) -> f(x; history+) at the
+// moving dose time: the ev3 jump of the map z = u, its pre-event side read with
+// the history and slots of before the dose (`slots0`); y0 the pre-event
+// hierarchy, yp jumped at orders 1 and 2.
+static inline void _esTlJump3(_esTl *s, _esEv3Tr *tr, double *y0, double *slots0) {
+  int n3 = tr->n3;
+  rx_solving_options_ind *ind = s->ind;
+  double *b = (double*) rxMemCalloc(fixed, 16 * (size_t)n3, sizeof(double));
+  if (b == NULL) return;
+  double *tauS = b, *gS = b + 8 * (size_t)n3;
+  int mv = 0;
+  for (int j = 0; j < n3; j++) {
+    double *tau = tauS + 8 * j;
+    _esEv3Q(tr, _esEv3Sl(tr, j), j, s->c, s->L, s->L2, tr->bufL, 1, tau);
+    tau[0] = 0.0;
+    for (int m = 1; m < 8; m++) mv |= tau[m] != 0.0;
+  }
+  double *y1 = mv ? _esEv3Copy(ind, s->yp, s->neq) : NULL;
+  if (y1 != NULL) {
+    _esTlPreCtx x = {ind, s->c, &(s->h), slots0};
+    tr->preSwap = _esTlPreSwap;
+    tr->preCtx = &x;
+    _esEv3Jump(tr, s->id, s->xout, s->yp, y0, NULL, y1, ind->InfusionRate, s->neq,
+               s->c, _ES_EV3_NONE, tauS, gS, -1, -1, ind);
+    tr->preSwap = NULL;
+    tr->preCtx = NULL;
+    free(y1);
+  }
+  free(b);
 }
 
 // handleTlastInline() for a forward-sensitivity model: a dose moved by a
@@ -3153,12 +3287,14 @@ static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
 static inline void _esTlEvent(int id, double xout, double *yp, int neq,
                               rx_solving_options_ind *ind, double **defer) {
   _esTl s = {id, neq, ind->cmt, _rxEsNState, _rxEsNParam, 0, xout, yp,
-             NULL, NULL, NULL, NULL, {0}, ind};
-  int ns = s.ns, np = s.np, c = s.c;
+             NULL, NULL, NULL, NULL, {0}, ind, NULL};
+  int ns = s.ns, np = s.np, c = s.c, n3 = 0;
   if (_esTlOn(ind, neq)) {
     s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-    if (_esTlBuf(ind, 2 * (ns + 1) * np * (1 + s.np2))) {
-      s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
+    n3 = _esTlN3(np, s.np2);
+    if (_esTlBuf(ind, _esTlSize(ns, np, s.np2))) {
+      s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq + n3,
+                                  sizeof(double));
     }
   }
   if (s.L == NULL) {
@@ -3175,6 +3311,21 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   }
   s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
   int moves = _esTlLag(&s);
+  // third order, when the right-hand side reads the slots: the alag() cube
+  // from the ev3 tables (read before the dose)
+  _esEv3Tr tr;
+  int on3 = 0;
+  if (n3 > 0 && !ind->doSS) {
+    if (!moves) {
+      ind->esTlUsed = 0;
+      _esRhsFull(id, xout, yp, neq, s.rPre, ind);
+    }
+    on3 = ind->esTlUsed && _esEv3Load(&tr, id, xout, yp, neq);
+  }
+  if (on3 && tr.bufL != NULL) {
+    s.L3 = s.rPre + neq;
+    _esTlCube(&s, &tr);
+  }
   int firstC = ISNA(ind->tfirstS[c]), firstAny = ISNA(ind->tfirst);
   _esTlHist h = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
                  ind->curDose, ind->curDoseS[c], ind->dosenum};
@@ -3182,12 +3333,22 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   handleTlastInline(&xout, ind);
   _esLagHistArm(ind, id, &h);
   if (ind->dosenum != h.dosenum) {
+    double *slots0 = NULL, *y0 = NULL;
+    if (s.L3 != NULL && (tr.flag & 2)) {
+      slots0 = (double*) rxMemMalloc(fixed, (size_t)ind->esTlSCap * sizeof(double));
+      if (slots0 != NULL) memcpy(slots0, ind->esTlS, (size_t)ind->esTlSCap * sizeof(double));
+      y0 = _esEv3Copy(ind, yp, neq);
+    }
     _esTlRecord(&s, firstC, firstAny);
     if (moves && ind->esPendingJump != NULL) {
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
     }
     if (moves) _esTlJump(&s, *defer);
+    if (slots0 != NULL && y0 != NULL) _esTlJump3(&s, &tr, y0, slots0);
+    if (slots0 != NULL) free(slots0);
+    if (y0 != NULL) free(y0);
   }
+  if (on3) _esEv3Free(&tr);
   free(s.L);
 }
 

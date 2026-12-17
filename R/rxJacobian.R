@@ -724,20 +724,66 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # First-order slot symbol of call `.c` for parameter index p (0-based); with
 # q (calcSens2 index, `np2` of them) the second-order one.
 .rxTlSym <- function(tl, c, p, q = NULL, np2 = 0L) {
+  .rxTlSlot(tl, c$k, p, q, np2)
+}
+
+.rxTlSlot <- function(tl, k, p, q = NULL, np2 = 0L) {
   .np <- length(tl$params)
   .i <- if (is.null(q)) {
-    c$k * .np + p
+    k * .np + p
   } else {
-    2L * (tl$ns + 1L) * .np + c$k * .np * np2 + p * np2 + q
+    2L * (tl$ns + 1L) * .np + k * .np * np2 + p * np2 + q
   }
   symengine::Symbol(sprintf("rx__tls_%d__", as.integer(.i)))
 }
 
+# Third-order slot of dose-time slot k for calcSens indices a, b, c (0-based,
+# any order): a cube of np^3 per k after the second-order slots.
+.rxTlSlot3 <- function(tl, k, a, b, c, np2) {
+  .np <- length(tl$params)
+  .i <- 2L * (tl$ns + 1L) * .np * (1L + np2) + k * .np^3 + (a * .np + b) * .np + c
+  symengine::Symbol(sprintf("rx__tls_%d__", as.integer(.i)))
+}
+
+# d(slot)/d(vars[pa + 1]) for a first- or second-order slot symbol name `nm`
+.rxTlSlotD <- function(tl, nm, pa, vars, vars2) {
+  .np <- length(vars)
+  .np2 <- length(vars2)
+  .i <- as.integer(sub("^rx__tls_([0-9]+)__$", "\\1", nm))
+  .n1 <- 2L * (tl$ns + 1L) * .np
+  .bad <- function() {
+    stop(
+      "third-order sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "need 'calcSens2' and 'calcSens3' to be among the 'calcSens' parameters",
+      call. = FALSE
+    )
+  }
+  if (.i < .n1) {
+    .k <- .i %/% .np
+    .p <- .i %% .np
+    .q <- match(vars[.p + 1L], vars2)
+    if (!is.na(.q)) {
+      return(.rxTlSlot(tl, .k, pa, .q - 1L, .np2))
+    }
+    .q <- match(vars[pa + 1L], vars2)
+    if (is.na(.q)) .bad()
+    return(.rxTlSlot(tl, .k, .p, .q - 1L, .np2))
+  }
+  .j <- .i - .n1
+  .k <- .j %/% (.np * .np2)
+  .p <- (.j %% (.np * .np2)) %/% .np2
+  .q <- match(vars2[.j %% .np2 + 1L], vars)
+  if (is.na(.q)) .bad()
+  .rxTlSlot3(tl, .k, pa, .p, .q - 1L, .np2)
+}
+
 # Add the moving dose time to the sensitivity right-hand sides `.se` (rows of
-# `.grd`, rxExpandSens_() / rxExpandSens2_() order): first order
-# d(f)/d(tlast)*tau_p, second order, for g_q the first-order right-hand side,
-# d(g_q)/d(tlast)*tau_p + d(g_q)/d(tau_q)*tau_pq.
-.rxTlSensAugment <- function(model, grd, se, tl, state, vars, vars2 = NULL) {
+# `.grd`, rxExpandSens_() / rxExpandSens2_() / rxExpandSens3_() order): first
+# order d(f)/d(tlast)*tau_p, second order, for g_q the first-order right-hand
+# side, d(g_q)/d(tlast)*tau_p + d(g_q)/d(tau_q)*tau_pq; third order, for h_bc
+# the second-order right-hand side, d(h_bc)/d(tlast)*tau_a plus d(h_bc)/d(T)
+# times d(T)/d(a) for each slot T it reads.
+.rxTlSensAugment <- function(model, grd, se, tl, state, vars, vars2 = NULL, vars3 = NULL) {
   .ns <- length(state)
   .np <- length(vars)
   ## row names hold the full-grid index (a symmetric grid keeps a subset)
@@ -748,23 +794,34 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (is.null(vars2)) {
       .e <- get(paste0("rx__d_dt_", .s, "__"), envir = model)
       .p <- .i0 %/% .ns
-    } else {
+    } else if (is.null(vars3)) {
       .p <- (.i0 %/% .ns) %% .np
       .q <- vars2[.i0 %/% (.ns * .np) + 1L]
       .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .q, "____"), envir = model)
+    } else {
+      .p <- (.i0 %/% .ns) %% .np
+      .b <- vars2[(.i0 %/% (.ns * .np)) %% length(vars2) + 1L]
+      .c3 <- vars3[.i0 %/% (.ns * .np * length(vars2)) + 1L]
+      .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .b, "_BY_", .c3, "____"), envir = model)
     }
     .add <- NULL
     .seenK <- integer(0)
     for (.c in tl$calls) {
       .t <- .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .p)
       ## calls sharing a slot (tad0(x) and tlast0(x)) share tau_q: one term per slot
-      if (!is.null(vars2) && !(.c$k %in% .seenK)) {
+      if (!is.null(vars2) && is.null(vars3) && !(.c$k %in% .seenK)) {
         .seenK <- c(.seenK, .c$k)
         .t <- .t +
           symengine::D(.e, .rxTlSym(tl, .c, match(.q, vars) - 1L)) *
             .rxTlSym(tl, .c, .p, match(.q, vars2) - 1L, length(vars2))
       }
       if (paste(.t) != "0") .add <- if (is.null(.add)) .t else .add + .t
+    }
+    if (!is.null(vars3)) {
+      for (.nm in unique(regmatches(paste(.e), gregexpr("rx__tls_[0-9]+__", paste(.e)))[[1]])) {
+        .t <- symengine::D(.e, symengine::Symbol(.nm)) * .rxTlSlotD(tl, .nm, .p, vars, vars2)
+        if (paste(.t) != "0") .add <- if (is.null(.add)) .t else .add + .t
+      }
     }
     if (!is.null(.add)) {
       .v <- grd$ddtS[.i]
@@ -890,15 +947,18 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
     if (!is.null(.tl)) {
+      ## the shared text reads the right-hand sides back from the model, without the augmentation
       .share <- FALSE
-      if (!missing(vars3)) {
-        stop(
-          "third-order sensitivities are not supported for a right-hand side using ",
-          "tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
-          call. = FALSE
-        )
-      }
-      .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
+      .se <- .rxTlSensAugment(
+        model,
+        .grd,
+        .se,
+        .tl,
+        .state,
+        vars,
+        if (missing(vars2)) NULL else vars2,
+        if (missing(vars3)) NULL else vars3
+      )
     }
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
