@@ -12814,9 +12814,6 @@ extern "C" void par_solve(rx_solve *rx) {
   if (inds_threadCur != NULL) {
     for (int _t = inds_threadCurN; _t--;) inds_threadCur[_t] = NULL;
   }
-  // an error a subject recorded inside the loop (rxParErrSet()): raised here,
-  // on the main thread, once every thread is out of the loop
-  rxParErrRaise();
   // Each failed subject's reasons, pushed here on the main thread, so every
   // subject is named whichever thread solved it.
   uint32_t nsubErr = (uint32_t)rx->nsub * rx->nsim;
@@ -12831,6 +12828,10 @@ extern "C" void par_solve(rx_solve *rx) {
      printout -- so this flush will not interfere with that aggregation. */
   rxSolveWarnFlush(5);
   par_progress_0=0;
+  // an error a subject recorded inside the loop (rxParErrSet()): raised here,
+  // on the main thread, once every thread is out of the loop and the other
+  // subjects' reasons are flushed
+  rxParErrRaise();
 }
 
 rx_solve *_globalRx = NULL;
