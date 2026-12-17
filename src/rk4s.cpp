@@ -10760,6 +10760,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             _e.lag = _adjSSinfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; _e.tRec = xout;
             if (_ok && _e.lag + _e.dur > _ii * (1.0 + 1e-12))   // the earlier period's infusion runs at the record
               rk4sLagSsWindow(infusRec, ind, op, _e, _e.rate, rec.nStep(), xout + _e.lag - _ii, yp, true);
+          } else if (_ssInfLagPend && _adjSSinfLag < 0.0) {
+            // a lagged ss infusion at the window start that the steady-state solve handed off without its lag (one as long as ii or
+            // longer): not reversed
+            rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+            op->badSolve = 1;
           }
           _ssInfLagPend = false;
           if (_e.step == 0 && !ssActive) {   // window start
