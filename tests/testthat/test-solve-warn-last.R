@@ -79,6 +79,14 @@ rxTest({
     expect_identical(.rxSolveWarnLast(), .line)
   })
 
+  test_that("a GPU composite probe leaves no line when its stiff solver takes over", {
+    .m <- rxode2(.fsText)
+    .e <- et(amt = 1, ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
+    .r <- rxSolve(.m, .e, params = c(k = 1000), maxsteps = 100L, method = "gpuT54", stiff2 = 13L, gpuBackend = "cpu")
+    expect_true(all(is.finite(.r$y)))
+    expect_identical(.rxSolveWarnLast(), character(0))
+  })
+
   test_that("an error recorded inside the loop comes after the other subjects' reasons", {
     # hook 3 records an rxode2lincmt-style error from lsoda_prepare() and lets
     # the solve go on (test-parallel-solver-errors.R)
