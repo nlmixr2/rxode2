@@ -191,7 +191,14 @@ rxTest({
       .expectFo(paste0(.lgT, "\nf(depot) <- fd"), .ev(50), c(.p, lg = .lg, fd = 0.7))
     }
     .expectFo(paste0(.lgT, "\ndur(depot) <- dd"), .ev(-2), c(.p, lg = 3.3, dd = 1.5))
-    # a second ss record after the lagged window has closed
+    # another ss record after the lagged doses have run
+    .expectFo(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
+        et(time = 5.5, amt = 30, cmt = "cen", ii = 4, ss = 1) |>
+        et(c(0.5, 1.5, 2, 3, 3.5, 4, 5, 6, 8)),
+      c(.p, lg = 3.3, rr = 60)
+    )
     .expectFo(
       paste0(.lgT, "\nf(depot) <- fd"),
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 60) |>
@@ -235,7 +242,21 @@ rxTest({
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |> et(.ot),
       c(.p, lg = 2.5, dd = 1.5)
     )
-    # a later ss record while the lagged window runs
+    # another ss record (ss = 1 or 2, any compartment) before the lagged doses after the record have run
+    .refused(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
+        et(time = 1, amt = 30, cmt = "cen", ii = 4, ss = 1) |>
+        et(c(0.5, 2, 4, 6)),
+      c(.p, lg = 3.3, rr = 60)
+    )
+    .refused(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
+        et(time = 2, amt = 30, cmt = "cen", ii = 4, ss = 2) |>
+        et(c(0.5, 3, 4, 6)),
+      c(.p, lg = 1.3, rr = 60)
+    )
     .refused(
       paste0(.lgT, "\nrate(depot) <- rr"),
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
