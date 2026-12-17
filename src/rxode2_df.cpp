@@ -390,6 +390,30 @@ static inline void rxDfWalkSsLagApply(rxDfWalkState *w, double time) {
   }
 }
 
+// The modeled duration of a lagged steady-state record's infusion, from its
+// companion start and stop, as handleSS() finds them; NA when not found
+static inline double rxDfWalkSsLagModeledDur(rx_solving_options_ind *ind) {
+  int b = handleTlastInlineDoseIndex(ind);
+  if (b < 0 || b >= ind->ndoses) return NA_REAL;
+  int bEvid = getEvid(ind, ind->idose[b]);
+  double bDose = getDoseNumber(ind, b);
+  int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
+  int evidOff = evid1 - 2*10000;
+  int start = -1;
+  for (int j = b + 1; j < ind->ndoses; ++j) {
+    if (getIiNumber(ind, j) != 0.0) continue;
+    int ev = getEvid(ind, ind->idose[j]);
+    double d = getDoseNumber(ind, j);
+    if (start == -1 && ev == evid1 && d == bDose) {
+      start = j;
+    } else if (ev == evidOff && d < 0.0) {
+      if (start == -1) return NA_REAL;
+      return getTime_(ind->idose[j], ind) - getTime_(ind->idose[start], ind);
+    }
+  }
+  return NA_REAL;
+}
+
 // A steady-state dose record: a new steady state cancels the doses still to
 // arrive (ss = 2 keeps them), and a lagged one with alag() > ii pushes the
 // doses of its earlier intervals, which arrive after it (#2587)
@@ -410,8 +434,9 @@ static inline void rxDfWalkSsLagRecord(rxDfWalkState *w, double curT) {
   if (overIi <= 0 || w->nSsLag >= RXDF_SS_LAG_MAX) return;
   double amt = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
   if (!handleTlastInlineUpateDosingInformation(ind, &amt, &tinf) || !(amt > 0)) return;
-  int inf = ind->whI == EVIDF_INF_RATE || ind->whI == EVIDF_INF_DUR ||
-    ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
+  int modeled = ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
+  int inf = modeled || ind->whI == EVIDF_INF_RATE || ind->whI == EVIDF_INF_DUR;
+  if (modeled) tinf = rxDfWalkSsLagModeledDur(ind);
   // an infusion lasting ii is a constant rate: the solve pushes no starts
   if (inf && !ISNA(tinf) && isSameTimeOp(tinf, ii)) return;
   int n = overIi;
@@ -528,8 +553,9 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   w->evidPrev = evid;
   if (evid == 9) return RXDF_SKIP;
   double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
-  if (evid == 3) w->nSsLag = 0;
+  // the doses that arrived before a reset count, then it cancels the rest
   if (w->nSsLag > 0 && !w->countOnly) rxDfWalkSsLagApply(w, curT);
+  if (evid == 3) w->nSsLag = 0;
   if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
