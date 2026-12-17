@@ -1418,6 +1418,11 @@
   differences.  For an infusion, or when another dose arrives between a lagged
   dose's record time and its arrival, such a subject now stops with an error
   that names the reason instead of returning wrong sensitivities (#2528).
+- With the default (jump) event sensitivities, an `alag()` that reads
+  `tlast()`, `tad()`, `tfirst()` or `tafd()` now carries how the earlier doses'
+  modeled lag moves that dose time in its first- and second-order lag
+  sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
+  now stop with an error instead of leaving that term out (#2537).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
