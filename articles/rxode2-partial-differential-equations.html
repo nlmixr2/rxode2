@@ -175,11 +175,11 @@
 dimension as well as over time: diffusion through skin or tissue,
 age-structured cell populations, or drug release from particles of
 different sizes. These are partial differential equations (PDEs).</p>
-<p>rxode2 solves one-dimensional PDEs by the <strong>method of
-lines</strong>: the dimension is split into <code>n</code> cells, and
-the PDE becomes one ODE per cell. You write the PDE once on a grid and
-rxode2 writes the ODEs, so solving, sensitivities and nlmixr2 estimation
-see an ordinary ODE model.</p>
+<p>rxode2 solves one- and two-dimensional PDEs by the <strong>method of
+lines</strong>: each dimension is split into cells, and the PDE becomes
+one ODE per cell. You write the PDE once on a grid and rxode2 writes the
+ODEs, so solving, sensitivities and nlmixr2 estimation see an ordinary
+ODE model.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://nlmixr2.github.io/rxode2/">rxode2</a></span><span class="op">)</span></span></code></pre></div>
 </div>
@@ -365,11 +365,56 @@ changes the resolution without touching the equations:</p>
 <p><img src="rxode2-partial-differential-equations_files/figure-html/unnamed-chunk-7-1.png" class="r-plt" alt="" width="100%"></p>
 </div>
 <div class="section level2">
+<h2 id="two-dimensional-grids">Two-dimensional grids<a class="anchor" aria-label="anchor" href="#two-dimensional-grids"></a>
+</h2>
+<p>A state on two grids, <code>d/dt(C[x, y])</code>, becomes the states
+<code>C_i_j</code> (cell <code>i</code> of <code>x</code> and cell
+<code>j</code> of <code>y</code>, with <code>i</code> varying fastest).
+<code>d2x()</code> and <code>d2y()</code> (and <code>dx()</code>,
+<code>dy()</code>) act along one grid, each edge takes its own
+<code>value()</code> or <code>flux()</code>, and a <code>value()</code>
+may use the other grid’s coordinate. <code>integrate(C, x, y)</code> is
+the total over both grids, while <code>integrate(C, x)</code> is a value
+on <code>y</code> that a gridded variable such as <code>m[y]</code> can
+hold. Diffusion on the unit square with zero edges has the exact
+solution <code>exp(-2*D*pi^2*t)*sin(pi*x)*sin(pi*y)</code>:</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">square</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="fu"><a href="../reference/ini.html">ini</a></span><span class="op">(</span><span class="op">{</span></span>
+<span>    <span class="va">tD</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="fl">0.1</span><span class="op">)</span></span>
+<span>  <span class="op">}</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="../reference/model.html">model</a></span><span class="op">(</span><span class="op">{</span></span>
+<span>    <span class="va">D</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">tD</span><span class="op">)</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/graphics/grid.html" class="external-link">grid</a></span><span class="op">(</span><span class="va">x</span>, from <span class="op">=</span> <span class="fl">0</span>, to <span class="op">=</span> <span class="fl">1</span>, n <span class="op">=</span> <span class="fl">15</span><span class="op">)</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/graphics/grid.html" class="external-link">grid</a></span><span class="op">(</span><span class="va">y</span>, from <span class="op">=</span> <span class="fl">0</span>, to <span class="op">=</span> <span class="fl">1</span>, n <span class="op">=</span> <span class="fl">15</span><span class="op">)</span></span>
+<span>    <span class="va">d</span><span class="op">/</span><span class="fu"><a href="https://rdrr.io/r/stats/TDist.html" class="external-link">dt</a></span><span class="op">(</span><span class="va">C</span><span class="op">[</span><span class="va">x</span>, <span class="va">y</span><span class="op">]</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="va">D</span> <span class="op">*</span> <span class="op">(</span><span class="fu">d2x</span><span class="op">(</span><span class="va">C</span><span class="op">)</span> <span class="op">+</span> <span class="fu">d2y</span><span class="op">(</span><span class="va">C</span><span class="op">)</span><span class="op">)</span></span>
+<span>    <span class="va">C</span><span class="op">[</span><span class="va">x</span>, <span class="va">y</span><span class="op">]</span><span class="op">(</span><span class="fl">0</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Trig.html" class="external-link">sin</a></span><span class="op">(</span><span class="va">pi</span> <span class="op">*</span> <span class="va">x</span><span class="op">)</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/Trig.html" class="external-link">sin</a></span><span class="op">(</span><span class="va">pi</span> <span class="op">*</span> <span class="va">y</span><span class="op">)</span></span>
+<span>    <span class="fu">value</span><span class="op">(</span><span class="va">C</span>, x <span class="op">=</span> <span class="fl">0</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fl">0</span></span>
+<span>    <span class="fu">value</span><span class="op">(</span><span class="va">C</span>, x <span class="op">=</span> <span class="fl">1</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fl">0</span></span>
+<span>    <span class="fu">value</span><span class="op">(</span><span class="va">C</span>, y <span class="op">=</span> <span class="fl">0</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fl">0</span></span>
+<span>    <span class="fu">value</span><span class="op">(</span><span class="va">C</span>, y <span class="op">=</span> <span class="fl">1</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fl">0</span></span>
+<span>    <span class="va">center</span> <span class="op">&lt;-</span> <span class="va">C</span><span class="op">[</span>x <span class="op">=</span> <span class="fl">0.5</span>, y <span class="op">=</span> <span class="fl">0.5</span><span class="op">]</span></span>
+<span>    <span class="va">profile</span><span class="op">[</span><span class="va">x</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/integrate.html" class="external-link">integrate</a></span><span class="op">(</span><span class="va">C</span>, <span class="va">y</span><span class="op">)</span></span>
+<span>    <span class="va">total</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/integrate.html" class="external-link">integrate</a></span><span class="op">(</span><span class="va">C</span>, <span class="va">x</span>, <span class="va">y</span><span class="op">)</span></span>
+<span>  <span class="op">}</span><span class="op">)</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">s</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">square</span>, <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">2</span>, by <span class="op">=</span> <span class="fl">0.1</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">s</span><span class="op">$</span><span class="va">center</span> <span class="op">-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="op">-</span><span class="fl">2</span> <span class="op">*</span> <span class="fl">0.1</span> <span class="op">*</span> <span class="va">pi</span><span class="op">^</span><span class="fl">2</span> <span class="op">*</span> <span class="va">s</span><span class="op">$</span><span class="va">time</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 0.001346609</span></span></code></pre></div>
+<p>The
+<code>d2x()</code>/<code>d2y()</code>/<code>dx()</code>/<code>dy()</code>
+stencils on a grid of <code>n_x * n_y</code> cells give a block-banded
+Jacobian with a band of <code>n_x</code> on each side (a nonlocal term
+such as <code><a href="https://rdrr.io/r/stats/integrate.html" class="external-link">integrate()</a></code> inside <code>d/dt()</code> widens it),
+so <code>rxControl(band = "auto")</code> uses a banded Jacobian when
+that band is narrow next to the number of cells, as it is here.</p>
+</div>
+<div class="section level2">
 <h2 id="inspecting-the-expanded-model">Inspecting the expanded model<a class="anchor" aria-label="anchor" href="#inspecting-the-expanded-model"></a>
 </h2>
 <p><code><a href="../reference/rxPde.html">rxPde()</a></code> shows the ODEs that rxode2 writes for model
 text:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/cat.html" class="external-link">cat</a></span><span class="op">(</span><span class="fu"><a href="../reference/rxPde.html">rxPde</a></span><span class="op">(</span><span class="st">"</span></span>
 <span><span class="st">  grid(x, from = 0, to = 1, n = 3)</span></span>
 <span><span class="st">  d/dt(C[x]) = D * d2x(C) - k * C[x]</span></span>
@@ -394,8 +439,8 @@ estimation and refine it afterwards.</p>
 <h2 id="notes">Notes<a class="anchor" aria-label="anchor" href="#notes"></a>
 </h2>
 <ul>
-<li>Only one-dimensional grids are supported; a model may have several
-grids and several states per grid.</li>
+<li>A state is on one grid or two; a model may have several grids and
+several states per grid.</li>
 <li>
 <code>n</code> must be a number or a fixed <code><a href="../reference/ini.html">ini()</a></code> value,
 set when the model is built (change it with <code><a href="../reference/ini.html">ini()</a></code>, not in
