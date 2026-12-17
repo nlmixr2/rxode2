@@ -257,6 +257,7 @@ addFirstPassEffect <- function(
     str2lang(sprintf("f(%s) <- %s", .parentTarget, fd)),
     str2lang(sprintf("f(%s) <- 1 - %s", .metabTarget, fd))
   )
-  .modelLines <- c(.modelLines[seq_len(.w)], .new, .modelLines[-seq_len(.w)])
+  # before d/dt(depot): an analytic transit input there reads fd
+  .modelLines <- c(.modelLines[seq_len(.w - 1L)], .new, .modelLines[-seq_len(.w - 1L)])
   .setModelLines(ui, .modelLines)
 }

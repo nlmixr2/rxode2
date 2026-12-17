@@ -166,7 +166,21 @@ rxTest({
     .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
     expect_false("f(depot) <- fd" %in% .lines)
     expect_true("f(depotm) <- 1 - fd" %in% .lines)
-    expect_true(any(grepl("transit(", .lines, fixed = TRUE) & grepl("fd", .lines, fixed = TRUE)))
-    expect_no_error(rxode2::rxode2(res))
+    .wTransit <- which(grepl("transit(", .lines, fixed = TRUE) & grepl("fd", .lines, fixed = TRUE))
+    expect_length(.wTransit, 1L)
+    # fd is defined before the depot equation reads it
+    expect_lt(which(.lines == "fd <- expit(logitfd, 0, 1)"), .wTransit)
+
+    # the parent gets fd of the dose: a linear model, so its central
+    # amount is fd times that of the transit model alone
+    fd <- 0.6
+    .ref <- addTransitAnalytic(res0)
+    .fpe <- res |> ini(logitfd = logit(0.6))
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |> rxode2::et(seq(0.5, 48, by = 0.5))
+    s0 <- as.data.frame(rxode2::rxSolve(.ref, e))
+    s1 <- as.data.frame(rxode2::rxSolve(.fpe, e))
+    expect_equal(s1$central, fd * s0$central, tolerance = 1e-4)
+    expect_true(all(s1$metabCentral > -1e-8))
+    expect_gt(max(s1$metabCentral), 0)
   })
 })
