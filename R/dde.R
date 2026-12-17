@@ -865,8 +865,9 @@
     return(events)
   }
   # mirror each state-j bolus onto its sensitivity compartment(s); no symengine.
-  # An infusion leaves y_j continuous, so it moves no jump.
-  .ev <- as.data.frame(events)
+  # An infusion leaves y_j continuous, so it moves no jump.  all = TRUE keeps
+  # the covariates an event table imported.
+  .ev <- if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events)
   .nm <- function(x) {
     if (x %in% names(.ev)) {
       return(x)
@@ -876,7 +877,11 @@
   }
   .num <- function(x, def) {
     .c <- .nm(x)
-    if (is.null(.c)) rep(def, nrow(.ev)) else suppressWarnings(as.numeric(.ev[[.c]]))
+    if (is.null(.c)) {
+      return(rep(def, nrow(.ev)))
+    }
+    .v <- .ev[[.c]]
+    suppressWarnings(as.numeric(if (is.factor(.v)) as.character(.v) else .v))
   }
   .amt <- .num("amt", NA_real_)
   .hasAmt <- !is.na(.amt) & .amt != 0
@@ -892,11 +897,10 @@
     .v <- .num(.col, 0)
     .isDose <- .isDose & (is.na(.v) | .v == 0)
   }
-  .ev0 <- .ev
   .cmtCol <- .nm("cmt")
   if (is.null(.cmtCol)) {
     if (any(c("state", "var", "ytype") %in% tolower(names(.ev)))) {
-      return(.ev0) # compartment aliases are left to the event translator
+      return(events) # compartment aliases are left to the event translator
     }
     # a dose without a cmt goes to the first state
     .cmtCol <- "cmt"
@@ -927,7 +931,7 @@
       .add <- rbind(.add, .row)
     }
   }
-  if (nrow(.add)) rbind(.ev, .add) else .ev0
+  if (nrow(.add)) rbind(.ev, .add) else events
 }
 
 #' @rdname dot-rxDelaySensJumpMap

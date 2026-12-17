@@ -168,4 +168,23 @@ rxTest({
     .b <- rxSolve(rxode2(.ode, calcSens = "tlag"), .evs, .pars, atol = 1e-12, rtol = 1e-12)$central
     expect_equal(.b, .a, tolerance = 1e-8)
   })
+
+  test_that("the moving-lag delay jump keeps imported covariates and a reset dose (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n", .base)
+    .m <- rxode2(.ode, calcSens = "tlag")
+    .p <- .pars[names(.pars) != "kd"]
+    # kd comes from an event-table covariate
+    .d <- as.data.frame(.ev)
+    .d$kd <- 0.05
+    .s <- rxSolve(.m, events = et(.d), params = .p, atol = 1e-12, rtol = 1e-12)
+    .r <- rxSolve(.m, events = .ev, params = .pars, atol = 1e-12, rtol = 1e-12)
+    expect_equal(.s$rx__sens_central_BY_tlag__, .r$rx__sens_central_BY_tlag__, tolerance = 1e-10)
+    # a mirrored reset+dose does not reset the real compartments again
+    .ev4 <- et(amt = 100, time = 0, cmt = "depot") |>
+      et(amt = 100, time = 5, cmt = "central", evid = 4) |>
+      et(c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3))
+    .a <- rxSolve(rxode2(.ode), events = .ev4, params = .pars, atol = 1e-12, rtol = 1e-12)$central
+    .b <- rxSolve(.m, events = .ev4, params = .pars, atol = 1e-12, rtol = 1e-12)$central
+    expect_equal(.b, .a, tolerance = 1e-8)
+  })
 })
