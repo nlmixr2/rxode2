@@ -1879,7 +1879,8 @@
   before reaching tout`) was printed straight to the console, apart from the
   subject's other reasons, and was not printed at all for a pooled context.
   It is now recorded as one of the subject's reasons, so it is grouped, kept
-  when silenced and returned by `.rxSolveWarnLast()` (#2603).
+  when silenced and returned by `.rxSolveWarnLast()`; the times it names
+  are summarized across subjects, so they share one line (#2603).
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default

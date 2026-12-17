@@ -8245,7 +8245,9 @@ extern "C" SEXP _rxTestSolveErrHook(SEXP p) {
 }
 // liblsoda's own diagnostic (ctx->error, "EE:<text> @(file:line)"), pushed as
 // the subject's failure reason without the prefix, location and line breaks,
-// then freed
+// then freed.  A number after "= " (t, h, tout, ...) becomes a summarized value
+// so subjects failing at different times share one line; the integer settings
+// itask and neq stay in the text.
 static inline void rxLsodaPushError(struct lsoda_context_t *ctx, int id) {
   if (ctx->error == NULL) return;
   std::string s(ctx->error);
@@ -8254,18 +8256,39 @@ static inline void rxLsodaPushError(struct lsoda_context_t *ctx, int id) {
   if (s.compare(0, 3, "EE:") == 0) s.erase(0, 3);
   size_t at = s.rfind(" @(");
   if (at != std::string::npos) s.erase(at);
+  // lsoda.c's messages name the step size by its accessor macro
+  for (size_t m = s.find("_rxC(h)"); m != std::string::npos; m = s.find("_rxC(h)", m)) {
+    s.replace(m, 7, "h");
+  }
   std::string out;
+  double v[4];
+  int nv = 0;
   for (size_t k = 0; k < s.size(); k++) {
     if (s[k] == '\n') {
       while (k + 1 < s.size() && s[k + 1] == ' ') k++;
       if (!out.empty() && out.back() != ' ') out += ' ';
-    } else {
-      out += s[k];
+      continue;
+    }
+    out += s[k];
+    if (nv < 4 && s[k] == ' ' && k >= 2 && s[k - 1] == '=' && s[k - 2] == ' ') {
+      size_t w = out.size() - 3;
+      size_t w0 = out.find_last_of(' ', w - 1);
+      std::string key = out.substr(w0 == std::string::npos ? 0 : w0 + 1,
+                                   w - (w0 == std::string::npos ? 0 : w0 + 1));
+      if (key == "itask" || key == "neq") continue;
+      const char *b = s.c_str() + k + 1;
+      char *e = NULL;
+      double d = strtod(b, &e);
+      if (e == b) continue;
+      v[nv++] = d;
+      out += "%v";
+      k += (size_t)(e - b);
     }
   }
   while (!out.empty() && out.back() == ' ') out.pop_back();
-  rxSolveWarnPushReason(id, "%s", out.c_str());
+  rxSolveWarnPushStatReason(id, nv, v, "%s", out.c_str());
 }
+
 // A subject whose lsoda work memory could not be set up.
 static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
   rxParSubjectFailed(ind, op);
