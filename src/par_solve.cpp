@@ -8220,6 +8220,11 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
     double tt = t0;
     preSolve(op, ind, tt, t1, y);
     lsoda(ctx, y, &tt, t1);
+    // the solve goes on past a failure here, so its text is no subject's reason
+    if (ctx->error != NULL) {
+      free(ctx->error);
+      ctx->error = NULL;
+    }
     copyLinCmt(neq, ind, op, y);
   };
 }
@@ -8280,6 +8285,8 @@ static inline void rxLsodaPushError(struct lsoda_context_t *ctx, int id) {
       char *e = NULL;
       double d = strtod(b, &e);
       if (e == b) continue;
+      // a sentence's period ("t = 0. integration") stays in the text
+      if (e[-1] == '.' && e - 1 > b && (*e == ' ' || *e == '\0')) e--;
       v[nv++] = d;
       out += "%v";
       k += (size_t)(e - b);
