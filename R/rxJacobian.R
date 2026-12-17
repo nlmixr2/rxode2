@@ -531,9 +531,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .q, "____"), envir = model)
     }
     .add <- NULL
+    .seenK <- integer(0)
     for (.c in tl$calls) {
       .t <- .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .p)
-      if (!is.null(vars2)) {
+      ## calls sharing a slot (tad0(x) and tlast0(x)) share tau_q: one term per slot
+      if (!is.null(vars2) && !(.c$k %in% .seenK)) {
+        .seenK <- c(.seenK, .c$k)
         .t <- .t +
           symengine::D(.e, .rxTlSym(tl, .c, match(.q, vars) - 1L)) *
             .rxTlSym(tl, .c, .p, match(.q, vars2) - 1L, length(vars2))
