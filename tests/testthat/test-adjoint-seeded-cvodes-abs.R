@@ -19,8 +19,9 @@ rxTest({
       ev = et(amt = 100, rate = -1, cmt = "center") |> et(.obs)
     ),
     reset = list(
-      txt = paste0(.base, "\nf(depot) <- fd"),
-      p = c(ka = 1.2, k = 0.14, fd = 0.7),
+      # depot(0) depends on d0, so the observation just after the reset at 5 has a nonzero row
+      txt = paste0(.base, "\nf(depot) <- fd\ndepot(0) <- d0"),
+      p = c(ka = 1.2, k = 0.14, fd = 0.7, d0 = 5),
       ev = et(amt = 100, cmt = "depot") |>
         et(c(1, 2, 4, 5)) |>
         et(time = 5, evid = 3) |>
@@ -160,5 +161,17 @@ rxTest({
       .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = .meth)
       expect_equal(.r$ok, c(1L, 0L, 1L), label = .meth)
     }
+  })
+
+  test_that("a small cover gives the scaled gradient at the default tolerances", {
+    .s <- .scen$fLag
+    .cs <- names(.s$p)
+    .ev <- .evOf(.s)
+    .x <- .rxAdjointExpand(.s$txt, .cs, slots = FALSE)
+    .m <- rxode2(.x$text)
+    .cov <- withr::with_seed(4, lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.obs) * 2), length(.obs), 2)))
+    .g1 <- .rxAdjointSeeded(.m, .s$p, .ev, .cov, .x$np, method = "cvodesadj")$grad
+    .g9 <- .rxAdjointSeeded(.m, .s$p, .ev, lapply(.cov, function(c) c * 1e-9), .x$np, method = "cvodesadj")$grad
+    expect_equal(.g9 * 1e9, .g1, tolerance = 1e-10)
   })
 })
