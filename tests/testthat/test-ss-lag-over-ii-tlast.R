@@ -202,5 +202,22 @@ rxTest({
     expect_equal((diff(s$ctl) / h)[ok], s$tl[-n][ok], tolerance = 1e-6)
     # the records, their first pushed doses and the second ones by t = 30
     expect_equal(s$dn[n], 20 + 20 + 17)
+    # each thread walks with its own state
+    e4 <- et(amt = 100, cmt = "depot", ss = 2, ii = 12, time = .recT, id = 1:4) |>
+      et(seq(0, 30, by = h), id = 1:4)
+    s4 <- suppressWarnings(rxSolve(
+      m,
+      e4,
+      c(lag = 30.4),
+      atol = 1e-12,
+      rtol = 1e-12,
+      maxSS = 200,
+      minSS = 100,
+      cores = 2
+    ))
+    for (.id in 1:4) {
+      expect_equal(s4$dn[s4$id == .id], s$dn)
+      expect_equal(s4$tl[s4$id == .id], s$tl)
+    }
   })
 })
