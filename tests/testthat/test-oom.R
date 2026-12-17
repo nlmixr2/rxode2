@@ -523,9 +523,9 @@ test_that("the mirai path solves a model that calls an R user function", {
     .udfReal <- .rxOomMiraiUdf
     .submitReal <- .rxOomMiraiSubmit
     local_mocked_bindings(
-      .rxOomMiraiUdf = function(udf, nDaemons) {
+      .rxOomMiraiUdf = function(udf, nDaemons, cfun = NULL) {
         .st$udf[[length(.st$udf) + 1L]] <- udf
-        .udfReal(udf, nDaemons)
+        .udfReal(udf, nDaemons, cfun)
       },
       .rxOomMiraiSubmit = function(.args) {
         .st$sent[[length(.st$sent) + 1L]] <- .args
@@ -753,6 +753,22 @@ test_that("the mirai path calls the R user function the serial solve calls", {
     expect_equal(ser$y, 10 * ser$x)
     par <- suppressMessages(.solve(mod, file = tempfile("rxPar"), parallel = 2))
     expect_equal(par$y, ser$y)
+  })
+})
+
+test_that("a daemon that compiles the model again knows its C user functions (#2511)", {
+  rxTest({
+    rxFun("fcfun2511", "x", "double fcfun2511(double x) { return 7 * x; }")
+    withr::defer(suppressWarnings(rxRmFun("fcfun2511")))
+    .cfun <- .udfRegPortable()
+    expect_true("fcfun2511" %in% names(.cfun))
+    # a daemon starts without the parent's rxFun() registrations
+    rxRmFun("fcfun2511")
+    expect_error(rxode2("d/dt(x) <- -k * x\ny <- fcfun2511(x)"))
+    .rxOomDaemonUdfSet(NULL, .cfun)
+    mod <- rxode2("d/dt(x) <- -k * x\ny <- fcfun2511(x)")
+    .s <- rxSolve(mod, c(k = 0.1), et(amt = 100) |> et(1:3))
+    expect_equal(.s$y, 7 * .s$x)
   })
 })
 
