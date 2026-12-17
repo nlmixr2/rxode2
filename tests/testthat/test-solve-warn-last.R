@@ -34,7 +34,7 @@ rxTest({
     # rxode2() under suppressMessages() silences rxode2's printing until the
     # next rxode2() call; the reasons are still recorded
     .m <- suppressMessages(rxode2(.fsText))
-    withr::defer(rxSetSilentErr(0L))
+    withr::defer(rxSuppressMsg())
     expect_silent(.solve(.m))
     expect_identical(.rxSolveWarnLast(), .reason)
   })
@@ -48,12 +48,21 @@ rxTest({
         "do not support steady-state doses]: 1 warning(s)"
       )
     )
+    # other solve warnings are dropped when silenced, as before
     rxSetSilentErr(1L)
-    withr::defer(rxSetSilentErr(0L))
+    withr::defer(rxSuppressMsg())
     expect_silent(.Call("_rxTestSolveWarnLabels", c("101", "202"), c(0L, 1L), TRUE, 64L, PACKAGE = "rxode2"))
-    expect_identical(
-      .rxSolveWarnLast(),
-      "[rxTest -- solve warning]: 2 warning(s) for subject(s): 101, 202"
-    )
+    expect_identical(.rxSolveWarnLast(), character(0))
+    expect_silent(.Call("_rxTestSolveErrPush", c(1073741824L, 2L), PACKAGE = "rxode2"))
+    expect_match(.rxSolveWarnLast(), "do not support steady-state doses]: 1 warning(s)", fixed = TRUE)
+  })
+
+  test_that("a solve that stops early shows no earlier solve's lines", {
+    .m <- rxode2(.fsText)
+    capture.output(invisible(.solve(.m)))
+    expect_identical(.rxSolveWarnLast(), .reason)
+    # no time column
+    expect_error(rxSolve(.m, .d[, c("ID", "EVID", "AMT")], params = c(k = 1)), "without event information")
+    expect_identical(.rxSolveWarnLast(), character(0))
   })
 })
