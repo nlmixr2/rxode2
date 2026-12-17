@@ -1047,8 +1047,7 @@ int dop853Next
       if (nrdens < n)
         ctx.indir = R_Calloc(n,int);
 
-      if (!ctx.rcont1 || !ctx.rcont2 || !ctx.rcont3 || !ctx.rcont4 || !ctx.rcont5 ||
-          !ctx.rcont6 || !ctx.rcont7 || !ctx.rcont8 || (!ctx.indir && (nrdens < n)))
+      if (!ctx.rcont1 || (!ctx.indir && (nrdens < n)))
         {
           /* if (fileout) */
 	  RSprintf( _("not enough free memory for rcont12345678&indir\n"));
@@ -1138,8 +1137,7 @@ int dop853Next
     ctx.k10 = ctx.k9 + n;
   }
 
-  if (!ctx.yy1 || !ctx.k1 || !ctx.k2 || !ctx.k3 || !ctx.k4 || !ctx.k5 ||
-      !ctx.k6 || !ctx.k7 || !ctx.k8 || !ctx.k9 || !ctx.k10)
+  if (!ctx.yy1)
     {
       if (fileout)
         fprintf (fileout, "Not enough free memory for the method\n");
