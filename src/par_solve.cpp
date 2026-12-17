@@ -8515,7 +8515,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
-      if (getEvid(ind, _lsRaw) != 3) lsAdjPostEvent(_lsRaw, yp);
+      if (getEvid(ind, _lsRaw) != 3 && !isObs(getEvid(ind, _lsRaw))) lsAdjPostEvent(_lsRaw, yp);
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
