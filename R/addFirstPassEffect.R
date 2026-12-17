@@ -94,6 +94,9 @@ addFirstPassEffect <- function(
   if (absorption == "first" && apportionment) {
     assertCompartmentNew(.ui, .metabDepot)
   }
+  .abs <- if (absorption == "first") kam else tk0m
+  assertVariableNew(.ui, .abs)
+  assertVariableNew(.ui, paste0("l", .abs))
   .newMetab <- !testCompartmentExists(.ui, metabCentral)
   if (.newMetab) {
     assertVariableNew(.ui, clm)

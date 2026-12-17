@@ -155,6 +155,8 @@ rxTest({
   test_that("addFirstPassEffect refuses unsupported combinations", {
     expect_error(addFirstPassEffect(res0, absorption = "zero", apportionment = FALSE), "apportionment")
     expect_error(addFirstPassEffect(addFirstPassEffect(res0)), "split directive")
+    expect_error(addFirstPassEffect(res0, kam = "ka"))
+    expect_error(addFirstPassEffect(res0, absorption = "zero", tk0m = "ka"))
     expect_error(
       addFirstPassEffect(addBioavailability(res0, "depot")),
       "bioavailability already present"
