@@ -244,6 +244,31 @@
   paste0("(", .ret, ")!=0")
 }
 
+## A dose modifier (alag(), f(), rate(), dur()) is assigned, never read, so
+## the value an untaken branch keeps is the text of its previous assignment, or
+## its default (f() 1, the others 0) when there is none.
+.rxPruneModRe <- "^(alag|lag|f|F|rate|dur)[(]"
+
+.rxPruneKeep <- function(lhs, envir) {
+  if (grepl(.rxPruneModRe, lhs)) {
+    .prev <- envir$.modPrev[[lhs]]
+    if (!is.null(.prev)) {
+      return(paste0("(", .prev, ")"))
+    }
+    return(if (grepl("^(f|F)[(]", lhs)) "1" else "0")
+  }
+  if (any(envir$.def1 == lhs) || any(envir$.else == lhs)) lhs else "0"
+}
+
+.rxPruneModSave <- function(lhs, rhs, envir) {
+  if (grepl(.rxPruneModRe, lhs)) {
+    .m <- envir$.modPrev
+    .m[[lhs]] <- rhs
+    assign(".modPrev", .m, envir)
+  }
+  invisible(NULL)
+}
+
 #'  Internal Pruning function
 #'
 #' @param x List of quoted lines
@@ -332,8 +357,7 @@
         ## result, which an indicator blend c*a+(1-c)*b would not (#2002);
         ## nesting one ifelse() per condition (an else branch in the `no`
         ## slot) lets symengine fold an if/else if/else chain
-        .keep <- any(envir$.def1 == .f2) || any(envir$.else == .f2)
-        .fb <- if (.keep) .f2 else "0"
+        .fb <- .rxPruneKeep(.f2, envir)
         .v <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
         for (.i in rev(seq_along(envir$.ifCond))) {
           .v <- if (envir$.ifElse[.i]) {
@@ -344,15 +368,14 @@
         }
         .ret <- paste0(.f2, as.character(x[[1]]), .v)
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
+        .rxPruneModSave(.f2, .v, envir)
         return(.ret)
       } else {
         .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
-        return(paste0(
-          .f2,
-          as.character(x[[1]]),
-          .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
-        ))
+        .v <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+        .rxPruneModSave(.f2, .v, envir)
+        return(paste0(.f2, as.character(x[[1]]), .v))
       }
     } else if (identical(x[[1]], quote(`%%`))) {
       return(paste0(
