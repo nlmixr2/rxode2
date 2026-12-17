@@ -1,0 +1,45 @@
+rxTest({
+  # Before a lagged steady-state dose arrives, the regimen's previous dose
+  # arrived one interval earlier: tlast()/tad() read it, so a model reading them
+  # matches the regimen given as repeated doses (#1920)
+  test_that("tlast()/tad() between a lagged steady-state record and its dose", {
+    m <- rxode2({
+      ka <- exp(tka)
+      alag(depot) <- lag
+      d/dt(depot) <- -ka * depot * (1 + 0.1 * (t - tlast0(depot)))
+      d/dt(central) <- ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central
+      tl <- tlast0(depot)
+      ta <- tad()
+    })
+    pars <- c(tka = log(1.1), lag = 0.4)
+    t0 <- 744
+    obs <- seq(t0 + 0.3, t0 + 24, by = 0.7)
+    for (.dur in c(0, 2)) {
+      .d <- function(...) if (.dur > 0) et(..., dur = .dur) else et(...)
+      e <- .d(amt = 100, cmt = "depot", ss = 1, ii = 12, time = t0) |> et(obs)
+      eref <- .d(amt = 100, cmt = "depot", ii = 12, addl = 60, time = t0 - 720) |> et(obs)
+      s <- rxSolve(m, e, pars, atol = 1e-11, rtol = 1e-11, minSS = 1000, maxSS = 2000)
+      r <- rxSolve(m, eref, pars, atol = 1e-11, rtol = 1e-11)
+      r <- r[r$time >= t0, ]
+      expect_equal(s$tl[1], t0 + 0.4 - 12, label = paste("dur", .dur))
+      expect_equal(s$ta[1], 12 - 0.4 + 0.3, label = paste("dur", .dur))
+      expect_equal(s$tl, r$tl, label = paste("dur", .dur))
+      expect_equal(s$central, r$central, tolerance = 1e-7, label = paste("dur", .dur))
+    }
+  })
+
+  test_that("an ss = 2 lagged record keeps a later dose of the earlier regimen in tlast()", {
+    m <- rxode2({
+      alag(depot) <- lag
+      d/dt(depot) <- -depot
+      d/dt(central) <- depot - 0.2 * central
+      tl <- tlast0()
+    })
+    e <- et(amt = 100, cmt = "depot", time = 20) |>
+      et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24) |>
+      et(c(24.1, 25))
+    s <- rxSolve(m, e, c(lag = 0.4))
+    # the earlier dose arrived at 20.4, after the ss = 2 regimen's 12.4
+    expect_equal(s$tl, c(20.4, 24.4))
+  })
+})
