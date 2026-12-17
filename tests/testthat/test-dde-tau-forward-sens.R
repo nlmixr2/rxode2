@@ -147,6 +147,10 @@ rxTest({
     .d <- as.data.frame(.ev)
     names(.d) <- toupper(names(.d))
     expect_equal(.s(.d), .s(.ev), tolerance = 1e-10)
+    # a factor cmt is read by its label, not its code
+    .f <- as.data.frame(.ev)
+    .f$cmt <- factor(.f$cmt, levels = c("central", "depot"))
+    expect_equal(.s(.f), .s(.ev), tolerance = 1e-10)
     # a dose without a cmt goes to the first state
     .ode1 <- "
       tau <- 1.5

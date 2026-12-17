@@ -868,6 +868,9 @@
   # An infusion leaves y_j continuous, so it moves no jump.
   .ev <- as.data.frame(events)
   .nm <- function(x) {
+    if (x %in% names(.ev)) {
+      return(x)
+    }
     .i <- match(x, tolower(names(.ev)))
     if (is.na(.i)) NULL else names(.ev)[.i]
   }
@@ -892,11 +895,15 @@
   .ev0 <- .ev
   .cmtCol <- .nm("cmt")
   if (is.null(.cmtCol)) {
+    if (any(c("state", "var", "ytype") %in% tolower(names(.ev)))) {
+      return(.ev0) # compartment aliases are left to the event translator
+    }
     # a dose without a cmt goes to the first state
     .cmtCol <- "cmt"
     .ev$cmt <- st[1L]
   }
   .cmtName <- function(c) {
+    c <- if (is.factor(c)) as.character(c) else c
     .i <- suppressWarnings(as.integer(c))
     if (!is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
   }
@@ -1125,6 +1132,7 @@
   .idCol <- if (length(.idCol)) .idCol[1L] else NULL
   .st <- map$st
   .cmtName <- function(c) {
+    c <- if (is.factor(c)) as.character(c) else c
     .i <- suppressWarnings(as.integer(c))
     if (!is.na(.i) && .i >= 1L && .i <= length(.st)) .st[.i] else as.character(c)
   }
