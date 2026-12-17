@@ -1184,4 +1184,12 @@ rxTest({
       .rxMemSummarizeDat(.d(c(1L, 1L, 2L), c(1L, 0L, 0L)))
     )
   })
+  test_that("the output walk's per-thread states are counted (#2595)", {
+    .est <- rxMemoryEstimate(rxMemSummary(nobs = c(10L, 20L), ndoses = c(5L, 40L)), cores = 4L)
+    expect_equal(as.numeric(.est$dfWalk), as.numeric(rxMemoryDfWalkComponents_(4L, 40)))
+    expect_gt(
+      as.numeric(rxMemoryDfWalkComponents_(4L, 40)),
+      as.numeric(rxMemoryDfWalkComponents_(4L, 0))
+    )
+  })
 })

@@ -119,6 +119,7 @@
       names(rxMemoryTteComponents_(1L, 1L, 1)),
       names(rxMemoryLhsStoreComponents_(1L, 1L, 1)),
       names(rxMemoryLagStateComponents_(1, 1, 1L)),
+      names(rxMemoryDfWalkComponents_(1L, 1)),
       "fixed"
     ),
     c("sizeofInd", "rxLlikSaveSize")
