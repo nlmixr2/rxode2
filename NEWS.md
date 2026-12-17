@@ -238,6 +238,11 @@
 - A `grid()` size may be a fixed `ini()` value (`nx <- fix(50)`,
   `grid(x, 0, 1, n = nx)`), and `ini(nx = 100)` then refines the grid
   (#1759).
+- A PDE state may be on two grids: `d/dt(C[x, y])` expands into states
+  `C_i_j`, with `d2x()`/`d2y()`/`dx()`/`dy()` along each grid, `value()` and
+  `flux()` on each edge (a `value()` may use the other grid's coordinate),
+  `integrate(C, x, y)` over both grids or `integrate(C, x)` over one, and
+  bilinear point values `C[x = a, y = b]` (#1861).
 - `rxSolve(method = "cvode", cvodeLinSolver = "band")` now uses a banded
   linear solver, with the bandwidth taken from which states each `d/dt()`
   depends on; it was an alias of `"dense"` before.  This speeds up large
