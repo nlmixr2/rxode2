@@ -26,4 +26,47 @@ rxTest({
       }
     }
   })
+
+  test_that("a modifier set in if/else keeps the value of its earlier assignment", {
+    .chain <- paste0(
+      "if (cnd > 7) {\n alag(depot) <- 0.8\n }",
+      paste0(" else if (cnd > ", 6:1, ") {\n alag(depot) <- 0.", 7:2, "\n }", collapse = ""),
+      " else {\n alag(depot) <- 0.1\n }"
+    )
+    .mods <- list(
+      stale = "tl <- 0.3\nalag(depot) <- tl\ntl <- 2\nif (cnd > 0) {\n alag(depot) <- 1.5\n }",
+      condStale = paste0(
+        "tl <- 0.3\nalag(depot) <- tl\nif (cnd > 0) {\n tl <- 2\n }\n",
+        "if (cnd < 5) {\n alag(depot) <- 1.5\n }"
+      ),
+      inBranch = "tl <- 0.3\nalag(depot) <- tl\nif (cnd > 0) {\n tl <- 2\n alag(depot) <- 1.5\n }",
+      chain = .chain,
+      twoCmt = paste0(
+        "alag(cen) <- 0.2\nif (cnd > 0) {\n alag(depot) <- 1.5\n alag(cen) <- 0.7\n } else {\n",
+        " alag(depot) <- 0.5\n }"
+      )
+    )
+    for (.n in names(.mods)) {
+      .m <- paste0(.base, .mods[[.n]], .tail)
+      .p <- rxPrune(.m)
+      expect_lt(nchar(.p), 2000)
+      for (.c in c(8, 3, 1, -1)) {
+        expect_equal(.cen(.p, .c), .cen(.m, .c), tolerance = 1e-8, info = paste(.n, .c))
+      }
+    }
+  })
+
+  test_that("a modeled dur() set only in an if keeps its default otherwise", {
+    .m <- paste0(.base, "dur(depot) <- 0.5\nif (cnd > 0) {\n dur(depot) <- 2\n }", .tail)
+    .p <- rxPrune(.m)
+    .evd <- et(amt = 10, cmt = "depot", rate = -2) |> et(c(0.25, 1, 2, 4))
+    for (.c in c(1, -1)) {
+      expect_equal(
+        rxSolve(rxode2(.p), .evd, c(cnd = .c))$cen,
+        rxSolve(rxode2(.m), .evd, c(cnd = .c))$cen,
+        tolerance = 1e-8,
+        info = .c
+      )
+    }
+  })
 })

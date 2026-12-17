@@ -256,8 +256,8 @@ std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
   return ret;
 }
 
-// alag(), f(), rate(), dur() are assigned, never read: the R walker keeps the
-// previous assignment (or the default) for the branch not taken
+// alag(), f(), rate(), dur() are assigned, never read: inside if/else the R
+// walker carries them through a hidden helper variable
 bool rxPruneIsDoseModifier(SEXP lhs) {
   if (TYPEOF(lhs) != LANGSXP || TYPEOF(CAR(lhs)) != SYMSXP) return false;
   const char *name = CHAR(PRINTNAME(CAR(lhs)));
