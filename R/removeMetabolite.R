@@ -71,22 +71,12 @@ removeMetabolite <- function(
   # vmm and kmm, otherwise the linear clm / vm
   .mm <- vmm %in% .metabVars && kmm %in% .metabVars
   .rmPar <- c(if (.mm) c(vmm, kmm) else clm, vm)
-  # this metabolite's own peripheral compartments: named for it, exchanging
-  # with it, and read in its ODE
-  .rates <- list(c(k12m, k21m), c(k13m, k31m))
-  for (.i in seq_along(.rates)) {
-    .p <- paste0(metab, "Peripheral", .i)
-    if (!(.p %in% .ui$state) || !(.p %in% .metabVars)) {
-      next
-    }
-    .pVars <- all.vars(.ui$lstExpr[[.whichDdt(.ui$lstExpr, .p)]][[3L]])
-    if (!(metab %in% .pVars)) {
-      next
-    }
+  .periph <- .metabPeripheralsOf(.ui, metab, .metabVars, list(c(k12m, k21m), c(k13m, k31m)))
+  for (.p in .periph$peripheral) {
     .modelLines <- .rmDdt(.modelLines, .p)
     .modelLines <- .rmCmtPropLines(.modelLines, .p)
-    .rmPar <- c(.rmPar, .rates[[.i]])
   }
+  .rmPar <- c(.rmPar, .periph$rates)
   if (.rate) {
     # the rate form also put transfer terms on the parent; drop exactly those
     if (!(central %in% .metabVars)) {
@@ -124,4 +114,24 @@ removeMetabolite <- function(
   }
   .ui <- .setModelLines(.ui, .modelLines)
   rxUiCompress(removeLinesAndInis(.ui, .rmPar))
+}
+
+# this metabolite's own peripheral compartments: named for it, read in its
+# ODE and exchanging with it; anything else named like a peripheral belongs
+# to another metabolite and is left alone
+.metabPeripheralsOf <- function(ui, metab, metabVars, rates) {
+  .peripheral <- character(0)
+  .rates <- character(0)
+  for (.i in seq_along(rates)) {
+    .p <- paste0(metab, "Peripheral", .i)
+    if (!(.p %in% ui$state) || !(.p %in% metabVars)) {
+      next
+    }
+    if (!(metab %in% all.vars(ui$lstExpr[[.whichDdt(ui$lstExpr, .p)]][[3L]]))) {
+      next
+    }
+    .peripheral <- c(.peripheral, .p)
+    .rates <- c(.rates, rates[[.i]])
+  }
+  list(peripheral = .peripheral, rates = .rates)
 }
