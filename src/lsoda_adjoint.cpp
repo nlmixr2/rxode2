@@ -143,6 +143,8 @@ struct lsAdjTlsT {
   std::vector<char> tanCmt;   // the pair sweep's tangent states (see lsTanSet): no state kept before a record into one
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
   std::vector<std::vector<double> > preR;   // (and the infusion rates then)
+  // each modeled rate()/dur() start's F*amt as the forward solve read it (raw record, value)
+  std::vector<int> amtI; std::vector<double> amtV;
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 // (retired: the two-pass form with known costate rows is gone; the call is kept for the pointer table and does nothing)
@@ -207,6 +209,15 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   T.preT.push_back(t); T.preI.push_back(rec); T.preY.emplace_back(y, y + n);
   if (T.ind != NULL) T.preR.emplace_back(T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
   else T.preR.emplace_back();
+}
+// after a record's events: a modeled rate()/dur() start's F*amt, read as updateRate()/updateDur() read it (with this
+// dose in the dose history, at its record and newind), for the window's weights
+extern "C" void lsAdjPostEvent(int raw, double *y) {
+  lsAdjTlsT &T = lsAdjTls;
+  if (!T.active || T.ind == NULL || raw < 0) return;
+  int _wh, _cmt, _wh100, _whI, _wh0; getWh(getEvid(T.ind, raw), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  if ((_whI != EVIDF_MODEL_RATE_ON && _whI != EVIDF_MODEL_DUR_ON) || _cmt < 0 || _cmt >= T.nbase) return;
+  T.amtI.push_back(raw); T.amtV.push_back(getModeledInfusionAmt(T.ind, raw, _cmt, y));
 }
 extern "C" void *lsAdjUserPtr(void) { return &lsAdjTls; }   // the hooks' state (ctx->common->adjUser)
 
@@ -1323,6 +1334,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.passes = lsSeeded || lsForce;
   // (the state before each record: kept for a lag time that reads a direction, and for a lagged dose that switches a compartment on)
   T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear();
+  T.amtI.clear(); T.amtV.clear();
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
@@ -1542,6 +1554,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double raw = getDose(ind, ind->ix[i]);   // the record's raw rate (negative at a stop)
         int key = rk4sInfusionStartKey(ind, ind->ix[i]);
         if (raw > 0.0) { fxOpen.push_back({c, key, sg, raw, _whI == EVIDF_INF_DUR}); continue; }
+        // F stretches a fixed-rate window's data-time length (handleInfusionItem()): t_off moves by it times dF
+        const double d0 = rk4sFOnlyD0(ind, ind->ix[i]);
         // the window this stop closes: its own start, else the most recent one
         int wi = -1;
         for (size_t w = fxOpen.size(); w-- > 0;) {
@@ -1555,7 +1569,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (_whI == EVIDF_INF_DUR) {
           for (size_t s2 = W.seg; s2 < sg; ++s2) lsAdjAddW(LSg[s2].infDfMult, nBase, c, W.raw);
         } else {
-          lsAdjAddW(Sg.offDfFac, nBase, c, W.raw * (Sg.t0 - LSg[W.seg].t0) / f);
+          lsAdjAddW(Sg.offDfFac, nBase, c, W.raw * (d0 > 0.0 ? d0 : (Sg.t0 - LSg[W.seg].t0) / f));
         }
       }
     }
@@ -1674,7 +1688,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::vector<double> _y(eff, 0.0);             // F evaluated at the window's start state
       for (size_t sg = 0; sg < LSg.size(); ++sg)
         if (fabs(LSg[sg].t0 - tOn) < 1e-8) { for (int c = 0; c < nBase; ++c) _y[c] = LSg[sg].y0[c]; break; }
-      double amt = getAmt(ind, ind->id, _cmt, amtRaw, tOn, _y.data());
+      // F*amt as the forward solve read it (lsAdjPostEvent()), else read at the window's start
+      double amt = NA_REAL;
+      for (size_t k = 0; k < T.amtI.size(); ++k) if (T.amtI[k] == ind->ix[i]) { amt = T.amtV[k]; break; }
+      if (ISNA(amt)) amt = getAmt(ind, ind->id, _cmt, amtRaw, tOn, _y.data());
       double R = amt / dur0;
       double durMult = isDur ? amt : 1.0;
       for (size_t sg = 0; sg < LSg.size(); ++sg) {
