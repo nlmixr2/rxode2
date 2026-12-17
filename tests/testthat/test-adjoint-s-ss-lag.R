@@ -98,6 +98,15 @@ rxTest({
   })
 
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
+    # an infusion lasting longer than ii (#2218): at the start of dosing and after earlier doses
+    .adjSRefused(.lgT, et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 20) |> et(.ot), c(.p, lg = 1.3))
+    .adjSRefused(
+      .lgT,
+      et(amt = 50, cmt = "cen") |>
+        et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 20) |>
+        et(c(1, 5, 9)),
+      c(.p, lg = 1.3)
+    )
     .adjSRefused(
       .lgT,
       et(amt = 50, cmt = "depot") |>
