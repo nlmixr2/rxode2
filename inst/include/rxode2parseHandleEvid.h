@@ -1474,24 +1474,37 @@ static inline int _esLagHistOwn(rx_solving_options_ind *ind, int id) {
     _esLagHist.dosenum == ind->dosenum;
 }
 
-// Call after handleTlastInline() with the history `h` from before it.  A
-// dose handleTlastInline() did not count (one landing with an earlier dose
-// into the same compartment) shares that dose's history.
-static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esTlHist *h) {
-  if (ind->dosenum == h->dosenum) {
-    if (_esLagHistOwn(ind, id) && _esLagHist.cmt == ind->cmt) {
-      _esLagHist.idx = ind->idx;
-      _esLagHist.inf |= _rxIsInfusionFlg(ind->whI);
-    }
-    return;
-  }
+// A dose arriving after record time td, by the history h from before it
+static inline int _esLagHistLate(rx_solving_options_ind *ind, const _esTlHist *h) {
   // tlast is stored without the reset shift (handleTlastInline())
   double td = (ind->idx >= 0 ? getAllTimes(ind, ind->ix[ind->idx]) : getAllTimes(ind, ind->idx)) +
     ind->curShift;
+  return !ISNA(h->tlast) && h->tlast > td && !isSameTime(h->tlast, td);
+}
+
+// Call after handleTlastInline() with the history `h` from before it.  A
+// dose handleTlastInline() did not count (one landing with an earlier dose
+// into the same compartment) shares that dose's history; when a dose into
+// another compartment came between them it is unknown, so it is refused if
+// read (late).
+static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esTlHist *h) {
+  if (ind->dosenum == h->dosenum) {
+    if (!_esLagHistOwn(ind, id)) return;
+    if (_esLagHist.cmt != ind->cmt) {
+      _esLagHist.cmt = ind->cmt;
+      _esLagHist.h = *h;
+      _esLagHist.late = 1;
+    } else {
+      _esLagHist.late |= _esLagHistLate(ind, &_esLagHist.h);
+    }
+    _esLagHist.idx = ind->idx;
+    _esLagHist.inf |= _rxIsInfusionFlg(ind->whI);
+    return;
+  }
   _esLagHist.on = 1; _esLagHist.gen = rx_global.subjConstGen;
   _esLagHist.epoch = ind->subjConstEpoch; _esLagHist.id = id; _esLagHist.idx = ind->idx;
   _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
-  _esLagHist.late = !ISNA(h->tlast) && h->tlast > td && !isSameTime(h->tlast, td);
+  _esLagHist.late = _esLagHistLate(ind, h);
   _esLagHist.inf = _rxIsInfusionFlg(ind->whI);
   _esLagHist.h = *h;
 }

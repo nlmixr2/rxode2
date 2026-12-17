@@ -49,6 +49,31 @@ rxTest({
     .check("exp(eta_f + 0.002*podo0())", .evAddl)
   })
 
+  test_that("second-order sensitivities of an alag() reading podo0() match finite differences", {
+    .txt <- .model("exp(eta_f + 0.002*podo0())")
+    .m1 <- rxode2(.txt, calcSens = .cs)
+    .m2 <- rxode2(.txt, calcSens = .cs, calcSens2 = .cs)
+    .sl <- function(m, pp) {
+      rxSolve(m, pp, .evDoses, atol = .tol, rtol = .tol, atolSens = .tol, rtolSens = .tol)
+    }
+    .s <- .sl(.m2, .p)
+    .h <- 1e-5
+    .a <- .p
+    .b <- .p
+    .a["eta_f"] <- .a["eta_f"] + .h
+    .b["eta_f"] <- .b["eta_f"] - .h
+    for (.n in .cs) {
+      .col <- paste0("rx__sens_central_BY_", .n, "__")
+      .fd <- (.sl(.m1, .a)[[.col]] - .sl(.m1, .b)[[.col]]) / (2 * .h)
+      .nm2 <- c(
+        paste0("rx__sens_central_BY_", .n, "_BY_eta_f__"),
+        paste0("rx__sens_central_BY_eta_f_BY_", .n, "__")
+      )
+      .nm2 <- intersect(.nm2, names(.s))[1]
+      expect_equal(.s[[.nm2]], .fd, tolerance = 1e-5, label = .nm2)
+    }
+  })
+
   test_that("alag() reading dose0() has lag sensitivities matching finite differences", {
     .check("exp(eta_f + 0.002*dose0())", .evDoses)
     .check("exp(eta_f + 0.002*dose0())", .evAddl)
