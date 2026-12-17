@@ -1411,6 +1411,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- With jump event sensitivities, a dose into the same compartment while a
+  modeled `rate()`/`dur()` infusion runs is now tested against central
+  differences for data, `evid_()` and steady-state starts; the stop reads its
+  own infusion's amount.  The net-zero stop a steady-state solve pushes for an
+  adjoint tangent copy now reads its kept amount wherever the stop reads one
+  (#2549).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
