@@ -18,6 +18,10 @@ cvode
 par-dop853
 rk4
 solve-failed-subject
+solve-failure-text
+solve-failed-adjoint
+solve-nonfinite-subject
+solve-reason-flush
 solve-error-reasons
 # events
 event
