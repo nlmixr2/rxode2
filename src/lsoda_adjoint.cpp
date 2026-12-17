@@ -2022,10 +2022,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsWin.push_back({t, s0, ni, cmt, rec});
     return (int)lsWin.size() - 1;
   };
-  // the window of a tangent copy's stop bolus (its dose's sorted position on, cmt), registered once for every such stop
-  // before the rows are read: the stop's dF/dp row is read at that dose (#2532); -1: none
+  // the window of each tangent copy's stop bolus, registered before the rows are read: its dF/dp row is read as the
+  // forward solve reads the stop's f(), at the dose's record and data time with the stop's state and newind (#2532).
+  // copyWin: the sorted position of the dose, its cmt and that window
+  struct lsCopyW { int on, cmt, w; };
+  std::vector<lsCopyW> copyWin;
   auto lsCopyWin = [&](int on, int cmt) -> int {
-    for (size_t w = 0; w < lsWin.size(); ++w) if (lsWin[w].rec == on && lsWin[w].cmt == cmt) return (int)w;
+    for (const lsCopyW &c : copyWin) if (c.on == on && c.cmt == cmt) return c.w;
     return -1;
   };
   if (op->adjDfOff >= 0)
@@ -2034,7 +2037,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (on < 0) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(getEvid(ind, ind->ix[i]), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       const int onPos = getSortedPosition(ind, on);
-      if (onPos >= 0 && lsCopyWin(onPos, _cmt) < 0) lsWinAdd(ind->timeThread[on], -1, 2 - (onPos == _first), _cmt, onPos);
+      if (onPos < 0 || lsCopyWin(onPos, _cmt) >= 0) continue;
+      int seg = 0;   // the segment whose start state the stop's bolus reads: the last starting by the stop
+      const double tStop = ind->timeThread[ind->ix[i]];
+      for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= tStop + 1e-8; ++sg) seg = (int)sg;
+      lsWin.push_back({getAllTimes(ind, on), seg, 2 - (i == _first), _cmt, onPos});
+      copyWin.push_back({onPos, _cmt, (int)lsWin.size() - 1});
     }
   auto lsEvWin = [&](std::vector<lsAdjEv> &evs) { for (lsAdjEv &E : evs) if (E.on >= 0) E.win = lsCopyWin(E.on, E.cmt); };
   for (size_t sg = 0; sg < LSg.size(); ++sg) lsEvWin(LSg[sg].ev);
@@ -2245,7 +2253,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (!isDur) lsAdjAddB(LSg[sg].offWF, win, amtRaw);
           if (offRow >= 0 && rxIiNetZero(getIi(ind, offRow))) {   // the stop of a net-zero tangent infusion: it takes -F*amt back
             lsAdjAddW(LSg[sg].stopAmt, nBase, _cmt, -amt);
-            lsAdjAddB(LSg[sg].stopWF, win, -amtRaw);   // its dF/dp at the window's dose (#2532)
+            // its dF/dp read as the forward solve reads the stop's f(): at the dose's record and data time, with the stop's
+            // state and newind (#2532)
+            const int offPos = getSortedPosition(ind, offRow);
+            lsWin.push_back({getAllTimes(ind, ind->ix[i]), (int)sg, 2 - (offPos == _first), _cmt, i});
+            lsAdjAddB(LSg[sg].stopWF, (int)lsWin.size() - 1, -amtRaw);
             lsAdjAddW(LSg[sg].offR, nBase, _cmt, R);
           }
         }
@@ -4536,13 +4548,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (!infPrep(seg)) prBad = true;
           else if (!infG.empty()) for (int k = 0; k < nSet; ++k) pairG(P1, cr, infG, k);
         }
-        const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL;
         addWin(P1, cr, Sg.offWR, 0, 1.0, muK);
         addWin(P1, cr, Sg.offWF, 1, 1.0, muK);
         addWin(P1, cr, Sg.stopWF, 1, 1.0, muK);
         for (int c = 0; c < nBase; ++c) {
           // a net-zero tangent infusion stops here (a state jump -F amt, a bolus at the window's stop): its amount moves with
-          // F (mu += -amt dF/dp nu_c), its time with the stop, dt_stop/dp = (offFac dR/dp + offDfFac dF/dp) / R:
+          // F (mu += -amt dF/dp nu_c, stopWF above), its time with the stop, dt_stop/dp = (offFac dR/dp + offDfFac dF/dp) / R:
           // mu -= (nu' J[:,c]) jump dt_stop/dp
           if (!Sg.stopAmt.empty() && Sg.stopAmt[c] != 0.0) {
             const std::vector<XA> &jc = colJ(c); const double sc = -Sg.stopAmt[c] / Sg.offR[c];
