@@ -684,11 +684,20 @@ static inline bool etTransDvidHas(const IntegerVector &curDvid, int cmt, int nSt
   return false;
 }
 
-// The numeric 'cmt' as given, kept only for a model with linCmt(): there
-// getCmtNum() renumbers the ODE states (NONMEM order: depot, central, ODEs,
-// peripherals) while dvid() lists the endpoint compartments in model order
-static inline IntegerVector etTransRawCmt(RObject inCmt, int numLin) {
-  if (numLin <= 0 || !rxIsNumIntLgl(inCmt) || rxIsFactor(inCmt)) {
+// True when a user evid column holds a classic internal evid (>= 100): data
+// translated before, whose compartments are numbered in model order
+static inline bool etTransHasClassicEvid(const IntegerVector &inEvid) {
+  for (int j = inEvid.size(); j--;) {
+    if (!IntegerVector::is_na(inEvid[j]) && inEvid[j] > 99) return true;
+  }
+  return false;
+}
+
+// The numeric 'cmt' as given, kept only for translated data of a model with
+// linCmt(): there getCmtNum() reads it in NONMEM order (depot, central, ODEs,
+// peripherals) while the data and dvid() number the states in model order
+static inline IntegerVector etTransRawCmt(RObject inCmt, int numLin, bool translated) {
+  if (numLin <= 0 || !translated || !rxIsNumIntLgl(inCmt) || rxIsFactor(inCmt)) {
     return IntegerVector(0);
   }
   return asIv(inCmt, "inCmt");
@@ -2626,7 +2635,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                                     numSens, cmt1));//as<IntegerVector>();
     cmtInfo = inCmt.attr("cmtNames");
     inCmt.attr("cmtNames") = R_NilValue;
-    inCmtRaw = etTransRawCmt(inData[cmtCol], numLin);
   }
   IntegerVector inDvid;
   if (dvidCol != -1) {
@@ -2672,6 +2680,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     evidCol= methodCol;
     //hasEvid=true; The EVID is not present in the right form.
     // This allows mixing of deSolve with rate info
+  }
+  if (cmtCol != -1) {
+    inCmtRaw = etTransRawCmt(inData[cmtCol], numLin,
+                             hasEvid && !evidIsMDV && etTransHasClassicEvid(inEvid));
   }
   IntegerVector inMdv;
   if (mdvCol != -1) {
@@ -3308,7 +3320,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
       {
         bool goodCmt = false;
-        if ((curDvid.size()) > 1) {
+        if (etTransRawEndpoint(inCmtRaw, i, curDvid, baseSize) &&
+            (dvidCol == -1 || IntegerVector::is_na(inDvid[i]) || inDvid[i] <= 0)) {
+          // translated data number an observation on an ODE state of a linCmt()
+          // model in model order, as dvid() does
+          cmt = inCmtRaw[i];
+          goodCmt = true;
+        } else if ((curDvid.size()) > 1) {
           goodCmt = etTransDvidHas(curDvid, cmt, state.size());
           if (combineDvidB && dvidCol != -1 &&
               !IntegerVector::is_na(inDvid[i]) &&
@@ -3325,12 +3343,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
               inDvid[i]>0){
             cmt = inDvid[i];
           }
-        }
-        if (!goodCmt && etTransRawEndpoint(inCmtRaw, i, curDvid, baseSize)) {
-          // translated data number an observation on an ODE state of a linCmt()
-          // model like the all-ODE model, which dvid() does as well
-          cmt = inCmtRaw[i];
-          goodCmt = true;
         }
         if (!goodCmt) {
           IntegerVector dvidDF(curDvid.size());
