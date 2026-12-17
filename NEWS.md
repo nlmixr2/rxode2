@@ -1416,6 +1416,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Jump event sensitivities of a state whose name starts with `rx_as_` and that
+  declares both `rate()` and `dur()` (or `alag()` and `f()`) now match central
+  differences.  Such a state was taken for an adjoint tangent copy; now only a
+  state named `rx_as_<state>_<suffix>` for another state of the model is
+  (#2588).
 - The lag sensitivity column of a lagged steady-state dose (`ss = 1` or `2`)
   whose `alag()` reads `t` now reads `d(alag)/dp` at the dose record, where the
   lag itself is read, for each infusion stop of the cycle and for the starts,
