@@ -425,7 +425,8 @@ rxSuppressMsg <- function() {
 #' solve printed (or would have printed when its messages were silenced),
 #' including a failed subject's `solve error:` reasons (kept even when
 #' silenced, where other warnings are dropped).  `rxSolve()` clears them
-#' first, so a solve that stops before its summary returns none.
+#' first, so a solve that stops before its summary returns none; a chunked
+#' solve (`file=`/`chunkSize=`) returns its last chunk's lines only.
 #'
 #' @return Character vector, empty when the last solve had none.
 #' @noRd
