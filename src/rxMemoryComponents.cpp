@@ -410,7 +410,7 @@ extern "C" int rxLhsStoreNlhs(void);
 //' Report the bytes of the per-record lhs store
 //'
 //' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
-//' one row of \code{nlhs} doubles per record plus its header
+//' one row of \code{nlhs} doubles and 4 transform values per record plus its header
 //' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
 //'
 //' @param nsub Subjects of one simulation.
@@ -424,7 +424,7 @@ NumericVector rxMemoryLhsStoreComponents_(int nsub, int nsim, double nallTotal) 
   int nlhs = rxLhsStoreNlhs();
   double b = 0.0;
   if (nlhs > 0) {
-    b = ns * (nallTotal * nlhs * sizeof(double) +
+    b = ns * (nallTotal * (nlhs + 4) * sizeof(double) +
               (double)nsub * (sizeof(std::vector<double>) + 2.0 * sizeof(int)));
   }
   return NumericVector::create(Named("lhsStore") = b);
