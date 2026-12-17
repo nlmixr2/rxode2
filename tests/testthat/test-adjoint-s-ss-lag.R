@@ -242,6 +242,14 @@ rxTest({
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |> et(.ot),
       c(.p, lg = 2.5, dd = 1.5)
     )
+    # another modeled dose starting with the lagged ss one in its compartment
+    .refused(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |>
+        et(time = 0, amt = 40, cmt = "depot", rate = -1) |>
+        et(c(1, 2, 3, 6)),
+      c(.p, lg = 1.3, rr = 60)
+    )
     # another ss record (ss = 1 or 2, any compartment) before the lagged doses after the record have run
     .refused(
       paste0(.lgT, "\nrate(depot) <- rr"),

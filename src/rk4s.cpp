@@ -9733,34 +9733,48 @@ static inline bool rk4sLagSsInfEdge(rx_solving_options *op, rx_solving_options_i
   return lag <= eps || lag >= ii - eps || fabs(lag + dur - ii) <= eps;
 }
 
+// Whether more than one modeled window into cmt opens at step and one of them is a lagged ss dose's: which is that dose's own window
+// cannot be told
+static inline bool rk4sLagSsAmbiguous(const std::vector<rk4s_infus> &infus, int cmt, size_t step, bool lagSs) {
+  int n = 0;
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (!infus[w].fixed && infus[w].cmt == cmt && infus[w].onStep == step && infus[w].offStep == (size_t)-1) {
+      ++n; lagSs = lagSs || infus[w].lagSs;
+    }
+  return n > 1 && lagSs;
+}
+
 // A window of a lagged ss infusion E in the observation window: a start (dR > 0) the steady-state solve pushed, or the earlier
 // period's infusion still running at the record, opens one; a pushed stop (dR < 0) closes the oldest.  A modeled rate()/dur()
-// window carries its dR forcing and moving stop, a fixed one its dF dual.
-static void rk4sLagSsWindow(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind, rx_solving_options *op,
+// window carries its dR forcing and moving stop, a fixed one its dF dual.  Returns false when it cannot tell its window (refused).
+static bool rk4sLagSsWindow(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind, rx_solving_options *op,
                             const rk4s_ss1Ev &E, double dR, size_t step, double t, double *yp, bool wrap = false) {
   int c = E.lagCmt;
-  if (dR == 0.0 || c < 0 || c >= op->adjNbase) return;
+  if (dR == 0.0 || c < 0 || c >= op->adjNbase) return true;
   if (E.mdl > 0) {
     // the lagged start and stop records open and close the window; only the one running at the record is added, which the
     // first pushed stop closes
-    if (op->adjDrateOff < 0) return;
+    if (op->adjDrateOff < 0) return true;
     if (dR < 0.0) {
       for (size_t w = 0; w < infus.size(); ++w)
         if (!infus[w].fixed && infus[w].ss && infus[w].cmt == c && infus[w].offStep == (size_t)-1) { infus[w].offStep = step; break; }
-      return;
+      return true;
     }
     if (!wrap) for (size_t w = 0; w < infus.size(); ++w)   // the start record of the dose itself has opened it: rate()/dur() as at the ss record
       if (!infus[w].fixed && !infus[w].ss && infus[w].cmt == c && infus[w].onStep == step && infus[w].offStep == (size_t)-1) {
-        infus[w].tF = E.tRec; infus[w].lagSs = true; return;
+        if (rk4sLagSsAmbiguous(infus, c, step, true)) return false;
+        infus[w].tF = E.tRec; infus[w].lagSs = true; return true;
       }
     rk4s_infus f; f.lagSs = true; f.onStep = step; f.offStep = (size_t)-1; f.cmt = c; f.R = dR; f.amt = E.mdlAmt; f.amtRaw = E.mdlAmtRaw;
     f.isDur = (E.mdl == 2); f.durMult = f.isDur ? E.mdlAmt : 1.0; f.ni = ind->_newind; f.key = -1; f.ss = true;
     f.tOn = t; f.tF = E.tRec;
     infus.push_back(f);
+    return true;
   } else if (E.fixed != 0 && op->adjDfOff >= 0) {
     rk4sFixedInfusionRecord(infus, ind, c, E.fixed == 2, dR, step, t, yp, -1, true, E.tRec);
     if (dR > 0.0) infus.back().lagSs = true;
   }
+  return true;
 }
 
 // The ON / OFF phases of a grouped ss infusion period: every member runs its rate over the ON phase, a net-zero copy's stop takes its infused amount
@@ -11747,8 +11761,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (adj && _xCmt >= 0 && _xCmt < op->adjNbase && (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR))
                 for (size_t _z = ss1Evs.size(); _z-- > 0;)
                   if (ss1Evs[_z].inf && ss1Evs[_z].infCmt == _xCmt) { if (ss1Evs[_z].lag >= 0.0 && ss1Evs[_z].lagCmt == _xCmt) _xLs = &ss1Evs[_z]; break; }
-              if (_xLs) rk4sLagSsWindow(infusRec, ind, op, *_xLs, ind->InfusionRate[_xCmt] - _xPreR, rec.nStep(), ind->extraDoseNewXout, yp);
-              else if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
+              if (_xLs) {
+                if (!rk4sLagSsWindow(infusRec, ind, op, *_xLs, ind->InfusionRate[_xCmt] - _xPreR, rec.nStep(), ind->extraDoseNewXout, yp)) {
+                  rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                  op->badSolve = 1;
+                }
+              } else if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _xWhI == EVIDF_INF_DUR, ind->InfusionRate[_xCmt] - _xPre,
                                         rec.nStep(), ind->extraDoseNewXout, yp);
               if (adj && _xCmt >= 0 && _xCmt < op->adjNbase && ind->InfusionRate[_xCmt] < _xPreR && (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR)) {
@@ -11923,6 +11942,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                   infusRec.erase(infusRec.begin() + _w); break;
                 }
               infusRec.push_back(_f);
+              if (rk4sLagSsAmbiguous(infusRec, _cmtD, _f.onStep, false)) {   // another modeled dose starts with a lagged ss one
+                rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1;
+              }
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it
               bool _ssOn = _wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF;
