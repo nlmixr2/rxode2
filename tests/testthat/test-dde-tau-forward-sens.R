@@ -215,4 +215,17 @@ rxTest({
     .b <- rxSolve(.m, events = .ev4, params = .pars, atol = 1e-12, rtol = 1e-12)$central
     expect_equal(.b, .a, tolerance = 1e-8)
   })
+
+  test_that("cmt-less data of a linCmt() delay model keeps its dose in the depot (#2551)", {
+    .ode <- "
+      cp <- linCmt(cl, v, ka)
+      tau <- exp(ltau)
+      d/dt(resp) = 1 - 0.1 * resp - kd * delay(resp, tau)
+    "
+    .e <- data.frame(time = c(0, 0.5, 1.3, 2.2, 3.1, 4.4), amt = c(100, rep(NA, 5)), evid = c(1, rep(0, 5)))
+    .p <- c(cl = 1, v = 10, ka = 1, ltau = log(1.5), kd = 0.05)
+    .a <- rxSolve(rxode2(.ode), events = .e, params = .p)$cp
+    .b <- rxSolve(rxode2(.ode, calcSens = "ltau"), events = .e, params = .p)$cp
+    expect_equal(.b, .a, tolerance = 1e-6)
+  })
 })

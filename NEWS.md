@@ -1245,7 +1245,7 @@
   now move a delayed dose arrival with a modeled `alag()` as well as with the
   delay, as `cvodesadj` does, so the gradient of a parameter in `alag()` is
   right when the lagged state is read through `delay()` (#2369).
-- Forward sensitivities now jump when a bolus with a modeled `alag()` reaches a
+- First-order forward sensitivities now jump when a bolus with a modeled `alag()` reaches a
   `delay()` lookup (`t = dose + alag + T`), so the sensitivity to a parameter
   in `alag()` is right past that point; before, it was off by about 70% in
   both `eventSens` modes.  The jump of a parameter-dependent delay now also

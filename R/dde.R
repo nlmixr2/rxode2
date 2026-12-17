@@ -854,6 +854,10 @@
   if (length(.jumpMap) == 0L) {
     return(NULL)
   }
+  # linCmt() compartments are numbered apart from the ODE states, so a numeric
+  # or missing cmt cannot be named from .st
+  .lin <- tryCatch(rxModelVars(model)$flags[["linCmtFlg"]] != 0L, error = function(e) FALSE)
+  attr(.st, "linCmt") <- isTRUE(.lin)
   list(alagf = .alagf, jumpMap = .jumpMap, st = .st)
 }
 
@@ -899,8 +903,9 @@
     .isDose <- .isDose & (is.na(.v) | .v == 0)
   }
   .cmtCol <- .nm("cmt")
+  .lin <- isTRUE(attr(st, "linCmt"))
   if (is.null(.cmtCol)) {
-    if (any(c("state", "var", "ytype") %in% tolower(names(.ev)))) {
+    if (.lin || any(c("state", "var", "ytype") %in% tolower(names(.ev)))) {
       return(events) # compartment aliases are left to the event translator
     }
     # a dose without a cmt goes to the first state
@@ -910,6 +915,9 @@
   # a number is a state index, "(default)" (an et() dose without a cmt) the
   # first state, anything else a name
   .cmtV <- .ev[[.cmtCol]]
+  if (.lin && is.numeric(.cmtV)) {
+    return(events)
+  }
   .cmtN <- if (is.numeric(.cmtV)) {
     ifelse(
       !is.na(.cmtV) & .cmtV >= 1 & .cmtV <= length(st),
@@ -919,7 +927,7 @@
   } else {
     as.character(.cmtV)
   }
-  .cmtN[.cmtN %in% "(default)"] <- st[1L]
+  .cmtN[.cmtN %in% "(default)"] <- if (.lin) NA_character_ else st[1L]
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
     for (.r in which(.isDose)) {
