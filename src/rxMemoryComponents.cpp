@@ -13,6 +13,7 @@
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
 extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
+#include "rxDfWalk.h"                   /* rxDfWalkStateBytes()                        */
 
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay);
@@ -415,6 +416,23 @@ NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) 
 NumericVector rxMemoryCrossComponents_(int nsub, int nsim, int nCross) {
   return NumericVector::create(Named("crossState") =
                                (double)nsub * (nsim > 0 ? nsim : 1) * nCross * sizeof(rxCrossState));
+}
+
+//' Report the bytes of the output walk's per-thread states
+//'
+//' \code{rxode2_df()} walks each subject's records with one state per thread,
+//' whose queue holds a slot per lagged steady-state record
+//' (\code{rxDfWalkInit()} in \code{src/rxode2_df.cpp}).
+//'
+//' @param cores Threads.
+//' @param maxDoses Most dose records of one subject, which bounds its lagged
+//'   steady-state records.
+//' @return Named numeric vector with \code{dfWalk} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryDfWalkComponents_(int cores, double maxDoses) {
+  return NumericVector::create(Named("dfWalk") =
+                               (double)(cores > 0 ? cores : 1) * rxDfWalkStateBytes(maxDoses));
 }
 
 extern "C" int rxTteN(void);
