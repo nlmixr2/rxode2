@@ -66,24 +66,24 @@ rxTest({
   .ev <- et(amt = 100, time = 0, cmt = "depot") |>
     et(amt = 100, time = 5, cmt = "central") |>
     et(c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3))
-  .richardson <- function(ode, ev, p, v = "central") {
+  .richardson <- function(ode, ev, p, v, pars) {
     .m <- rxode2(ode)
     .c <- function(pp) rxSolve(.m, ev, pp, atol = 1e-12, rtol = 1e-12)[[v]]
     .d <- function(h) {
-      .pu <- .pars
-      .pd <- .pars
+      .pu <- pars
+      .pd <- pars
       .pu[p] <- .pu[p] + h
       .pd[p] <- .pd[p] - h
       (.c(.pu) - .c(.pd)) / (2 * h)
     }
     (4 * .d(5e-4) - .d(1e-3)) / 3
   }
-  .check <- function(ode, ev, p, label) {
-    .ref <- .richardson(ode, ev, p)
+  .check <- function(ode, ev, p, label, v = "central", pars = .pars) {
+    .ref <- .richardson(ode, ev, p, v, pars)
     expect_gt(max(abs(.ref)), 1)
     for (.es in c("jump", "fd")) {
       .m <- rxode2(ode, calcSens = p, eventSens = .es)
-      .s <- rxSolve(.m, ev, .pars, atol = 1e-12, rtol = 1e-12)[[paste0("rx__sens_central_BY_", p, "__")]]
+      .s <- rxSolve(.m, ev, pars, atol = 1e-12, rtol = 1e-12)[[paste0("rx__sens_", v, "_BY_", p, "__")]]
       expect_lt(max(abs(.s - .ref)) / max(abs(.ref)), 1e-4, label = paste(label, .es))
     }
   }
@@ -100,6 +100,9 @@ rxTest({
     .ode <- paste0("tau <- exp(ltau)\n alag(central) <- exp(tlag)\n", .base)
     .check(.ode, .ev, "tlag", "lag with moving delay")
     .check(.ode, .ev, "ltau", "moving delay with lag")
+    # one parameter moving both the lag and the delay
+    .ode <- paste0("tau <- 2 * exp(tlag)\n alag(central) <- exp(tlag)\n", .base)
+    .check(.ode, .ev, "tlag", "lag and delay from one parameter")
     # a constant lag still delays the jump of a moving delay
     .ode <- paste0("tau <- exp(ltau)\n alag(central) <- 0.5\n", .base)
     .check(.ode, .ev, "ltau", "moving delay with constant lag")
@@ -116,5 +119,18 @@ rxTest({
       et(amt = 100, time = 5, cmt = "central", dur = 1) |>
       et(c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3))
     .check(.ode, .evi, "tlag", "lagged infusion")
+  })
+
+  test_that("a lag-only delay term does not displace a moving delay's jump (#2551)", {
+    # both terms land on rx__sens_z_BY_lt__; the moving delay of b keeps its jump
+    .ode <- "
+      tau <- exp(lt)
+      alag(a) <- exp(lt)
+      d/dt(a) = -0.3 * a
+      d/dt(b) = -0.2 * b
+      d/dt(z) = -0.1 * delay(a, 1) - 0.4 * delay(b, tau)
+    "
+    .evb <- et(amt = 100, time = 0, cmt = "b") |> et(c(0.5, 1.2, 2.1, 2.9, 3.7, 4.6, 5.5))
+    .check(.ode, .evb, "lt", "lag-only and moving delay", v = "z", pars = c(lt = log(1.5)))
   })
 })

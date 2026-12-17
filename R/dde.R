@@ -593,25 +593,28 @@
   ## f=-(djac)*d(alag_j+tau)/dp*F_j); a no-op unless rxSolve() adds the
   ## mirroring doses.
   .alagf <- character(0)
-  .seenCmt <- character(0)
   for (.si in .states) {
     .dj <- .delayJac[[.si]]
     if (is.null(.dj) || length(.dj) == 0L) {
       next
     }
     for (.p in params) {
+      .cand <- list()
       for (z in .dj) {
-        .dt <- .rxDelayJumpDt(z$dtauByP[[.p]], z$lagF$dlagByP[[.p]])
-        if (identical(.dt, "0")) {
-          next
+        .dtau <- z$dtauByP[[.p]]
+        .dt <- .rxDelayJumpDt(.dtau, z$lagF$dlagByP[[.p]])
+        if (!identical(.dt, "0")) {
+          .cand[[length(.cand) + 1L]] <- list(z = z, dt = .dt, tauMoves = !identical(.dtau, "0"))
         }
-        .sensCmt <- paste0("rx__sens_", .si, "_BY_", .p, "__")
-        if (.sensCmt %in% .seenCmt) {
-          next
-        } # one delay term per state/param (per-cmt alag/f)
-        .seenCmt <- c(.seenCmt, .sensCmt)
-        .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, z$tau, z$djac, .dt, z$lagF))
       }
+      .cand <- .rxDelayJumpPick(.cand)
+      if (length(.cand) == 0L) {
+        next
+      }
+      # one delay term per state/param (per-cmt alag/f)
+      .sensCmt <- paste0("rx__sens_", .si, "_BY_", .p, "__")
+      .z <- .cand[[1L]]$z
+      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .z$tau, .z$djac, .cand[[1L]]$dt, .z$lagF))
     }
   }
   assign("..sensDelayAlagF", if (length(.alagf)) .alagf else NULL, envir = model)
@@ -695,6 +698,17 @@
   paste0("(", dtau, ")+(", dlag, ")")
 }
 
+## One alag()/f() per sensitivity compartment: the terms whose delay moves
+## win (as before #2551); a lone lag-only term is used; several lag-only terms
+## (doses of different states) get no jump.
+.rxDelayJumpPick <- function(cands) {
+  .tm <- vapply(cands, function(x) x$tauMoves, logical(1))
+  if (any(.tm)) {
+    return(cands[.tm])
+  }
+  if (length(cands) == 1L) cands else list()
+}
+
 ## alag()/f() lines of the jump bolus on a 1st-order sensitivity compartment
 .rxDelayJumpAlagF <- function(sensCmt, tau, djac, dt, lagF) {
   .lag <- if (identical(lagF$lag, "0")) tau else paste0("(", tau, ")+(", lagF$lag, ")")
@@ -759,7 +773,6 @@
   }
   .alagf <- character(0)
   .jumpMap <- list()
-  .seenCmt <- character(0)
   for (i in seq_len(.ns)) {
     # skip sensitivity compartments when applied to an already-augmented model
     # (their d/dt carries delay(rx__sens_*, tau) which must not spawn its own jump)
@@ -773,6 +786,7 @@
     .fiTxt <- rxode2::rxFromSE(.fi)
     .full <- parse(text = .fiTxt)[[1L]]
     .seen <- character(0)
+    .cand <- list()
     for (.dc in .findDelays(.full)) {
       .dcTxt <- deparse1(.dc)
       if (.dcTxt %in% .seen) {
@@ -793,31 +807,48 @@
       .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = .m), error = function(e) NULL)
       .lagF <- .rxDelayDoseLagF(.m, .stateJ, calcSens)
       for (.p in calcSens) {
-        .dt <- "0"
+        .dtau <- "0"
         if (!is.null(.tauRes) && inherits(.tauRes, "Basic")) {
           .dD <- tryCatch(symengine::D(.tauRes, .rxSEres(.p)), error = function(e) NULL)
-          if (!is.null(.dD)) .dt <- rxode2::rxFromSE(.dD)
+          if (!is.null(.dD)) .dtau <- rxode2::rxFromSE(.dD)
         }
-        .dt <- .rxDelayJumpDt(.dt, .lagF$dlagByP[[.p]])
+        .dt <- .rxDelayJumpDt(.dtau, .lagF$dlagByP[[.p]])
         if (identical(.dt, "0")) {
           next
         }
         .sensCmt <- paste0("rx__sens_", .st[i], "_BY_", .p, "__")
-        if (.sensCmt %in% .seenCmt) {
-          stop(
-            "forward-sens dose-jump supports one delay term per state/param; '",
-            .sensCmt,
-            "' has more than one",
-            call. = FALSE
-          )
-        }
-        .seenCmt <- c(.seenCmt, .sensCmt)
-        # jump [S_i] = -(F_Xd_ij) * [y_j] * d(alag_j + tau)/dp  ==  bolus [y_j]
-        # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
-        # on the sensitivity compartment.
-        .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .tau, .djTxt, .dt, .lagF))
-        .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .stateJ)
+        .cand[[.sensCmt]] <- c(
+          .cand[[.sensCmt]],
+          list(list(
+            stateJ = .stateJ,
+            tau = .tau,
+            djac = .djTxt,
+            dt = .dt,
+            lagF = .lagF,
+            tauMoves = !identical(.dtau, "0")
+          ))
+        )
       }
+    }
+    for (.sensCmt in names(.cand)) {
+      .c <- .rxDelayJumpPick(.cand[[.sensCmt]])
+      if (length(.c) == 0L) {
+        next
+      }
+      if (length(.c) > 1L) {
+        stop(
+          "forward-sens dose-jump supports one delay term per state/param; '",
+          .sensCmt,
+          "' has more than one",
+          call. = FALSE
+        )
+      }
+      .c <- .c[[1L]]
+      # jump [S_i] = -(F_Xd_ij) * [y_j] * d(alag_j + tau)/dp  ==  bolus [y_j]
+      # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
+      # on the sensitivity compartment.
+      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF))
+      .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ)
     }
   }
   if (length(.jumpMap) == 0L) {
