@@ -766,14 +766,18 @@ rxExpandGrid <- function(x, y, type = 0L) {
       return(.rxTlSlot(tl, .k, pa, .q - 1L, .np2))
     }
     .q <- match(vars[pa + 1L], vars2)
-    if (is.na(.q)) .bad()
+    if (is.na(.q)) {
+      .bad()
+    }
     return(.rxTlSlot(tl, .k, .p, .q - 1L, .np2))
   }
   .j <- .i - .n1
   .k <- .j %/% (.np * .np2)
   .p <- (.j %% (.np * .np2)) %/% .np2
   .q <- match(vars2[.j %% .np2 + 1L], vars)
-  if (is.na(.q)) .bad()
+  if (is.na(.q)) {
+    .bad()
+  }
   .rxTlSlot3(tl, .k, pa, .p, .q - 1L, .np2)
 }
 

@@ -1575,18 +1575,21 @@ rxTest({
   })
 
   test_that("third-order sensitivities of a moving event are refused where the exact jump is unavailable", {
-    # a right-hand side reading the time: the moving-time rows need x_t from it
+    # a right-hand side reading the time: a moving alag() takes the moving-time
+    # rows by differences (#1921), a modeled rate() is still refused
     .m <- "
-      alag(depot) <- exp(tp)
       d/dt(depot)   = -0.7 * depot * exp(-0.01 * t)
       d/dt(central) =  0.7 * depot - 0.2 * central
     "
+    expect_no_error(
+      rxode2(paste("alag(depot) <- exp(tp)", .m), calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump")
+    )
     expect_error(
-      rxode2(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump"),
-      "calcSens3.*alag\\(\\)"
+      rxode2(paste("rate(depot) <- exp(tp)", .m), calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump"),
+      "calcSens3.*rate\\(\\)"
     )
     # the same model without calcSens3 builds
-    expect_no_error(rxode2(.m, calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+    expect_no_error(rxode2(paste("rate(depot) <- exp(tp)", .m), calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
   })
 
   test_that("third-order jumps at moving alag / rate / dur events match differences of the second order (ev3)", {

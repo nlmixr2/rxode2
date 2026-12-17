@@ -3360,7 +3360,9 @@ rxEventSensDeactivate <- function() {
   .num <- !is.null(.ev3) && bitwAnd(.ev3$flag, 8L) != 0L
   if (!is.null(.map$map3) && (is.null(.ev3) || bitwAnd(.ev3$flag, 2L) == 0L || .num)) {
     .kinds <- c(lag = "alag()", rate = "rate()", dur = "dur()")
-    if (.num) .kinds <- .kinds[-1L]
+    if (.num) {
+      .kinds <- .kinds[-1L]
+    }
     .bad <- .kinds[vapply(names(.kinds), function(.k) nrow(.d[[.k]]) > 0L, logical(1))]
     if (length(.bad) > 0L) {
       stop(

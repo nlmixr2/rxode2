@@ -1119,6 +1119,13 @@
   sensitivities of such a model are refused, and so is a steady-state dose in
   such a solve (the subject fails with a solve error).  `tafd0()`/`tfirst0()`
   in a sensitivity model also translate back from symengine.
+- Third-order sensitivities (`calcSens3`) of a right-hand side reading
+  `tad()`/`tlast()`/`tafd()`/`tfirst()` of a dose moved by a modeled `alag()`
+  are now supported: the solver records the third `alag()` derivatives with
+  the dose time and the third order jumps when the dose history switches
+  (#1921).  A modeled `alag()` with third-order sensitivities is also no longer
+  refused when the right-hand side reads the time (`t`, `tad0()`, ...); the
+  time derivatives of its moving-event jump are taken by differences.
 - Third-order event sensitivities (`calcSens3`) now jump exactly at every
   modeled `f()`, `alag()`, `rate()` and `dur()` event, for boluses and
   infusions, including a moving dose time or infusion end, with no finite
