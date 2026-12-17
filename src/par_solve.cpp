@@ -5819,8 +5819,8 @@ struct ssLagHistScope {
   }
 };
 
-// The steady state's interval, for the doses of its cycles (_esTlDose), and the
-// extra doses a lagged one pushes.  It gives back the dose history of every
+// The steady state's interval, for the doses of its cycles (_esTlDose), and,
+// in a forward-sensitivity solve, the extra doses a lagged one pushes.  It gives back the dose history of every
 // compartment its cycles dosed and, when the record's tlast() is not the
 // regimen's previous lagged dose (an ss = 2 record keeps a later one), the
 // dose-time slots that dose left.
@@ -5828,12 +5828,15 @@ struct esTlSsIiScope {
   rx_solving_options_ind *ind;
   int n0, lag, c, keep, nSv;
   double xout, *sv;
-  esTlSsIiScope(double ii, rx_solving_options_ind *ind_, int lag_, double xout_) :
-    ind(ind_), n0(ind_->extraDoseN[0]), lag(lag_), c(ind_->cmt), keep(0), nSv(0),
-    xout(xout_), sv(NULL) {
+  esTlSsIiScope(double ii, rx_solving_options_ind *ind_, int lag_, double xout_,
+                int keepPending) :
+    ind(ind_), n0(ind_->extraDoseN[0]), lag(lag_ && _esOn() && _rxEsNParam > 0),
+    c(ind_->cmt), keep(0), nSv(0), xout(xout_), sv(NULL) {
     _esTlSsIi = ii;
     _esTlSsKeptN = 0;
-    if (!lag || !_esOn() || _rxEsNParam <= 0 || c < 0 || c >= _rxEsNState) return;
+    // the doses earlier steady states pushed are canceled unless ss = 2 keeps them
+    if (!keepPending) _esTlSsPushN = 0;
+    if (!lag || c < 0 || c >= _rxEsNState) return;
     double pa = rxSsLagPrevDoseTime(ind, xout) + ind->curShift;
     if (!isSameTime(ind->tlast, pa)) keep |= 1;
     if (!isSameTime(ind->tlastS[c], pa)) keep |= 2;
@@ -5929,7 +5932,9 @@ void handleSS(int *neq,
     }
     ind->doSS=1;
     ssLagHistScope ssLagHist(ind, isSsLag);
-    esTlSsIiScope esTlIi(curIi, ind, isSsLag, xout);
+    esTlSsIiScope esTlIi(curIi, ind, isSsLag, xout,
+                         (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) &&
+                         !rx->ss2cancelAllPending);
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
     if (_esOn()) {
