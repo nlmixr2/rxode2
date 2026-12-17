@@ -3051,11 +3051,39 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
   }
 }
 
-// The dose history a lagged steady state's cycles replace (with the cycle
-// dose's, so its infusion stop reads it) and handleSS() restores; compartment -1
-// when none (#1920)
-extern thread_local int _esTlSsKeptC;
-extern thread_local _esTlHist _esTlSsKeptH;
+// The dose histories a steady state's cycles replace (with the cycle dose's,
+// so its infusion stop reads it) and handleSS() gives back: per compartment
+// (at most ES_TL_NKEEP) its number and dosenum, then the six times and amounts
+// of _esTlHist (#1920)
+#define ES_TL_NKEEP 8
+extern thread_local int _esTlSsKeptN;
+extern thread_local int _esTlSsKeptI[2 * ES_TL_NKEEP];
+extern thread_local double _esTlSsKeptD[6 * ES_TL_NKEEP];
+
+// Keep compartment c's history h before the steady state replaced it (the
+// first time only); fails the subject past ES_TL_NKEEP compartments
+static inline void _esTlSsKeep(rx_solving_options_ind *ind, int c, const _esTlHist *h) {
+  for (int j = 0; j < _esTlSsKeptN; j++) {
+    if (_esTlSsKeptI[2 * j] == c) return;
+  }
+  if (_esTlSsKeptN == ES_TL_NKEEP) {
+    rxErrSetExt(ind, rxExtErrEsTlSsMany);
+    return;
+  }
+  int j = _esTlSsKeptN++;
+  double *d = _esTlSsKeptD + 6 * j;
+  _esTlSsKeptI[2 * j] = c;
+  _esTlSsKeptI[2 * j + 1] = h->dosenum;
+  d[0] = h->tlast; d[1] = h->tlastS; d[2] = h->tfirst; d[3] = h->tfirstS;
+  d[4] = h->curDose; d[5] = h->curDoseS;
+}
+
+// Give back the j-th kept history
+static inline void _esTlSsKeptBack(rx_solving_options_ind *ind, int j) {
+  double *d = _esTlSsKeptD + 6 * j;
+  _esTlHist h = {d[0], d[1], d[2], d[3], d[4], d[5], _esTlSsKeptI[2 * j + 1]};
+  _esTlSwap(ind, _esTlSsKeptI[2 * j], &h);
+}
 
 // A dose whose time is not tracked (eg into a compartment past the
 // sensitivity states) becomes the last dose into any state: zero the
@@ -3211,12 +3239,15 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 }
 
 // Record the dose-time sensitivities of the dose just handled (slots of its
-// compartment and of any compartment; tfirst too when it was the first).
+// compartment and of any compartment; tfirst too when it was the first).  An
+// ss = 2 record that keeps a later dose of the earlier regimen in tlast() (or
+// its compartment's) leaves that slot to it (handleTlastInline()).
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
+  int ss2 = s->ind->wh0 == EVID0_SS20 && !s->ind->doSS;
+  if (!(ss2 && s->ind->tlastS[c] == s->h.tlastS)) _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
+  if (!(ss2 && s->ind->tlast == s->h.tlast)) _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
   if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
   if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
 }
@@ -3307,10 +3338,7 @@ struct _esTlDose {
                       ind->curDoseS[c], ind->dosenum};
     _esTlHist h = post;
     _esTlSwap(ind, c, &h);  // the history after the dose
-    if (_esTlSsKeptC < 0) {
-      _esTlSsKeptC = c;
-      _esTlSsKeptH = h;
-    }
+    _esTlSsKeep(ind, c, &h);
     _esTlRecord(&s, 0, 0);
     s.h = post;
     s.h.tlast = s.h.tlastS = T - _esTlSsIi;

@@ -3090,6 +3090,61 @@ rxTest({
     }
   })
 
+  test_that("steady-state dose times: a modeled rate, and an ss = 2 record keeping another dose (#1920)", {
+    # a modeled rate's cycles dose through its companion record; an ss = 2
+    # record whose tlast() stays at a later dose into another compartment leaves
+    # that dose's (unmoving) time to it
+    .p <- c("eta_ka", "eta_lag")
+    .cases <- list(
+      list(
+        rate = "rate(depot) <- 50\n",
+        h = "tad0(depot)",
+        e = et(amt = 100, cmt = "depot", ss = 1, ii = 12, time = 24, rate = -1)
+      ),
+      list(
+        rate = "",
+        h = "(t - tlast0())",
+        e = et(amt = 100, cmt = "central", time = 20) |>
+          et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24)
+      )
+    )
+    for (.c in .cases) {
+      .ode <- sprintf(
+        "
+        ka <- exp(tka + eta_ka)
+        alag(depot) <- exp(tlag + eta_lag)
+        %s
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
+        d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * %s * central",
+        .c$rate,
+        .c$h,
+        .c$h
+      )
+      m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+      m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+      pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+      e <- et(.c$e, seq(24.1, 40, by = 0.9))
+      .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-11, rtol = 1e-11, minSS = 50, maxSS = 200)
+      s2 <- .sol(m2, pars)
+      .fd <- function(nm, a, h = 1e-4) {
+        pp <- pm <- pars
+        pp[a] <- pp[a] + h
+        pm[a] <- pm[a] - h
+        (.sol(m1, pp)[[nm]] - .sol(m1, pm)[[nm]]) / (2 * h)
+      }
+      for (.a in .p) {
+        .nm <- paste0("rx__sens_central_BY_", .a, "__")
+        expect_equal(s2[[.nm]], .fd("central", .a), tolerance = 1e-6, label = paste(.c$h, .a))
+        expect_equal(
+          s2[[paste0("rx__sens_central_BY_", .a, "_BY_eta_lag__")]],
+          .fd(.nm, "eta_lag"),
+          tolerance = 1e-5,
+          label = paste(.c$h, .a, "eta_lag")
+        )
+      }
+    }
+  })
+
   test_that("tafd()/tfirst() of a moving dose time are refused with a steady-state dose (#1920)", {
     # a steady state has no first dose
     .ode <- "
