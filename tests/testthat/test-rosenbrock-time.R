@@ -125,8 +125,8 @@ rxTest({
       returnType = "data.frame",
       ...
     )
-    # a missing sensitivity column or an empty solve would compare nothing
-    stopifnot(nrow(.s) > 0L, is.numeric(.s$rx__sens_y_BY_k__))
+    # a missing state or sensitivity column, or an empty solve, would compare nothing
+    stopifnot(nrow(.s) > 0L, is.numeric(.s$y), is.numeric(.s$rx__sens_y_BY_k__))
     .s
   }
   rosAdjLin <- "d/dt(y) = t - k*y"
