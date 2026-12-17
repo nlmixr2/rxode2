@@ -2544,6 +2544,26 @@
   }
 }
 
+#' Mark C body lines of an alag() derivative that read the dose history
+#'
+#' The body then sets `esTlUsed`, which `rxEsLag()` reads to tell whether the
+#' derivative depends on the dose history (#2528).
+#'
+#' @param lines C assignment lines (`.rxEventSensCExpr()` output).
+#' @return `lines`, preceded by `_ind->esTlUsed = 1;` when one reads the dose
+#'   history.
+#' @noRd
+.rxEventSensMarkHist <- function(lines) {
+  .re <- paste0(
+    "(?<![A-Za-z0-9_])_(tad|tafd|tadOn|tafdOn|tlast|tfirst|dose|podo)[01]+\\(|",
+    "_ind->dosenum|(?<![A-Za-z0-9_.])(dosenum|transit)\\("
+  )
+  if (any(grepl(.re, lines, perl = TRUE))) {
+    return(c("  _ind->esTlUsed = 1;", lines))
+  }
+  lines
+}
+
 #' Generate the C assignment lines for the dLag / dF functions
 #'
 #' Produces the body assignment lines writing each dosing-parameter total
@@ -2703,12 +2723,12 @@
     nSensParam2 = .np2,
     paramIdx2 = .qIdx,
     nSensParam3 = .n3,
-    lag = .lines(info$derivs$lag, "_dLagSave"),
+    lag = .rxEventSensMarkHist(.lines(info$derivs$lag, "_dLagSave")),
     f = .lines(info$derivs$f, "_dFSave"),
     rate = .lines(info$derivs$rate, "_dRateSave"),
     dur = .lines(info$derivs$dur, "_dDurSave"),
     f2 = .lines2(info$derivs$f2, "_d2FSave"),
-    lag2 = .lines2(info$derivs$lag2, "_d2LagSave"),
+    lag2 = .rxEventSensMarkHist(.lines2(info$derivs$lag2, "_d2LagSave")),
     rate2 = .lines2(info$derivs$rate2, "_d2RateSave"),
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
     f3 = c(
@@ -2750,7 +2770,7 @@
         )
       }
     ),
-    lagQ = .linesQ(info$derivs$lagQ, "_dLagQSave"),
+    lagQ = .rxEventSensMarkHist(.linesQ(info$derivs$lagQ, "_dLagQSave")),
     durQ = .linesQ(info$derivs$durQ, "_dDurQSave"),
     mt = .linesMt
   )

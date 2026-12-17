@@ -1458,17 +1458,21 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
 // dose with it, but handle_evid() records the dose before its event
 // sensitivities read alag(), so rxEsLag() swaps it back while the history is
 // still the one the dose left (same subject, record and dosenum).
+// `late`: another dose arrived after this dose's record time, so the history
+// before it is not the one getLag() read at that time.
 typedef struct {
-  int on, id, idx, cmt, dosenum;
+  int on, id, idx, cmt, dosenum, late;
   _esTlHist h;
 } _esLagHistT;
-static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
+static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
 
 // Call after handleTlastInline() with the history `h` from before it.
 static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esTlHist *h) {
   if (ind->dosenum == h->dosenum) return;
+  double td = ind->idx >= 0 ? getAllTimes(ind, ind->ix[ind->idx]) : getAllTimes(ind, ind->idx);
   _esLagHist.on = 1; _esLagHist.id = id; _esLagHist.idx = ind->idx;
   _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
+  _esLagHist.late = !ISNA(h->tlast) && h->tlast > td && !isSameTime(h->tlast, td);
   _esLagHist.h = *h;
 }
 
@@ -1488,12 +1492,13 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
 // its nocb covariates at the dose record it repeats (rxode2parseGetTime.h)
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
-  int hist = _esLagHistDue(ind, id), c = _esLagHist.cmt;
+  int hist = _esLagHistDue(ind, id), c = _esLagHist.cmt, used = ind->esTlUsed;
   _esTlHist h;
   if (hist) {
     h = _esLagHist.h;
     _esTlSwap(ind, c, &h);
   }
+  ind->esTlUsed = 0;
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
@@ -1503,7 +1508,12 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   fn(id, getDoseRecordTime(ind, t), y, out);
   ind->_newind = ni0;
   ind->lagParent = 0;
-  if (hist) _esTlSwap(ind, c, &h);
+  if (hist) {
+    _esTlSwap(ind, c, &h);
+    // the body sets esTlUsed when it reads the dose history (.rxEventSensMarkHist())
+    if (_esLagHist.late && ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsLagHist);
+  }
+  ind->esTlUsed = used || ind->esTlUsed;
 }
 
 // d3F read at the dose record as rate()/dur() are read (no lagParent)

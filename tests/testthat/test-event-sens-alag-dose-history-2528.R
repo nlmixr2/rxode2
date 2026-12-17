@@ -8,14 +8,19 @@ rxTest({
     et(time = 7, amt = 200, cmt = "depot") |>
     et(time = 13, amt = 50, cmt = "depot") |>
     et(seq(0.13, 24, 0.41))
+  # observations at the repeats' record times, where the solve re-times them
   .evAddl <- et(time = 1, amt = 100, ii = 6, addl = 2, cmt = "depot") |>
-    et(seq(0.13, 24, 0.41))
+    et(sort(c(7, 13, seq(0.13, 24, 0.41))))
 
-  .check <- function(lag, ev) {
-    .txt <- paste0(
+  .model <- function(lag) {
+    paste0(
       "ka <- exp(tka)\nalag(depot) <- ", lag,
       "\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
     )
+  }
+
+  .check <- function(lag, ev) {
+    .txt <- .model(lag)
     .plain <- rxode2(.txt)
     .jump <- rxode2(.txt, calcSens = .cs)
     .sl <- function(m, pp, ...) {
@@ -40,12 +45,25 @@ rxTest({
     .check("exp(eta_f + 0.002*podo0())", .evAddl)
   })
 
-  test_that("alag() reading tlast() has lag sensitivities matching finite differences", {
-    .check("exp(eta_f + 0.01*tlast())", .evDoses)
-    .check("exp(eta_f + 0.01*tlast0())", .evAddl)
+  test_that("alag() reading dose0() has lag sensitivities matching finite differences", {
+    .check("exp(eta_f + 0.002*dose0())", .evDoses)
+    .check("exp(eta_f + 0.002*dose0())", .evAddl)
   })
 
-  test_that("alag() reading tad() has lag sensitivities matching finite differences", {
-    .check("exp(eta_f + 0.01*tad0())", .evDoses)
+  # dose 1 arrives at about 2.2, after dose 2's record time (2)
+  .evOverlap <- et(time = 1, amt = 100, cmt = "depot") |>
+    et(time = 2, amt = 200, cmt = "depot") |>
+    et(seq(0.13, 12, 0.41))
+
+  test_that("a dose arriving between a lagged dose's record time and its arrival is refused", {
+    .m <- rxode2(.model("exp(eta_f + 0.002*podo0())"), calcSens = .cs)
+    expect_output(
+      expect_error(rxSolve(.m, .p, .evOverlap), "could not solve"),
+      "between a lagged dose's record time and its arrival"
+    )
+  })
+
+  test_that("overlapping lagged doses whose alag() does not read the dose history are solved", {
+    .check("exp(eta_f)", .evOverlap)
   })
 })
