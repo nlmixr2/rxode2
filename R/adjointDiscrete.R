@@ -2156,7 +2156,10 @@
 #' a finite `hmax`; `"ros4s"` and `"radauiia5s"` are not affected.  The
 #' one-step methods (`"rk4s"`, `"dop853s"`, `"ros4s"`, `"radauiia5s"`, the
 #' composite) do not reverse a steady-state infusion into a compartment with a
-#' lag time that is an `ss = 2` dose or lasts `ii` or longer: the solve stops
+#' lag time that is an `ss = 2` dose, lasts `ii` or longer, or has a modeled
+#' `rate()`, `dur()` or `f()` and starts or ends at the record (a lag that is a
+#' multiple of `ii`, or lag plus duration equal to `ii`) or is followed by
+#' another steady-state dose before its lagged doses have run: the solve stops
 #' with an error naming it.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
