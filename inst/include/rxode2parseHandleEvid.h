@@ -2172,27 +2172,29 @@ static inline int _esEv3SideXttt(const _esEv3Tr *tr, _esEv3Side *sd, const doubl
 
 // x_tt, x_tta and x_ttt of a right-hand side that reads the time: central
 // differences of the full right-hand side at t +- h with the states moved
-// along the flow (x_ttt a second difference, Richardson-extrapolated)
+// along the flow (x_ttt a second difference, Richardson-extrapolated).  The
+// steps are absolute powers of two (exact next to t until |t| ~ 2^35), not
+// scaled by |t|, so a late event is resolved like an early one.
 static inline int _esEv3SideNum(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
                                 double *y, int neq, double *w, double *e,
                                 rx_solving_options_ind *ind) {
   int ns = tr->ns, np = tr->np, n1 = ns * (1 + np);
-  double at = xout < 0 ? -xout : xout;
-  if (at < 1.0) at = 1.0;
-  double h = 6e-6 * at, x3[2];
+  double h = 7.62939453125e-06, x3[2], dz[4]; // 2^-17
   for (int z = 0; z < 2; z++) {
-    double tz = xout + (z ? -h : h), dt = tz - xout;
+    double tz = xout + (z ? -h : h);
+    dz[z] = tz - xout;
     memcpy(w, y, (size_t)neq * sizeof(double));
-    for (int i = 0; i < n1; i++) w[i] += dt * sd->E0[i];
+    for (int i = 0; i < n1; i++) w[i] += dz[z] * sd->E0[i];
     if (!_esRhsFull(id, tz, w, neq, e + z * neq, ind)) return 0;
   }
-  double d = 2.0 * h;
+  double d = dz[0] - dz[1];
   for (int k = 0; k < ns; k++) sd->X2[k] = (e[k] - e[neq + k]) / d;
   for (int i = 0; i < np * ns; i++) sd->Xa[i] = (e[ns + i] - e[neq + ns + i]) / d;
-  double hr[2] = {4e-4 * at, 8e-4 * at};
   for (int r = 0; r < 2; r++) {
+    double hr = r ? 9.765625e-4 : 4.8828125e-4; // 2^-10, 2^-11
     for (int z = 0; z < 2; z++) {
-      double tz = xout + (z ? -hr[r] : hr[r]), dt = tz - xout;
+      double tz = xout + (z ? -hr : hr), dt = tz - xout;
+      dz[2 * r + z] = dt;
       memcpy(w, y, (size_t)neq * sizeof(double));
       for (int j = 0; j < ns; j++) w[j] += dt * sd->E0[j] + 0.5 * dt * dt * sd->X2[j];
       if (!_esRhsFull(id, tz, w, neq, e + (2 * r + z) * neq, ind)) return 0;
@@ -2200,7 +2202,10 @@ static inline int _esEv3SideNum(const _esEv3Tr *tr, _esEv3Side *sd, int id, doub
   }
   for (int k = 0; k < ns; k++) {
     for (int r = 0; r < 2; r++) {
-      x3[r] = (e[2 * r * neq + k] - 2.0 * sd->E0[k] + e[(2 * r + 1) * neq + k]) / (hr[r] * hr[r]);
+      // three-point second difference on the steps actually taken
+      double hp = dz[2 * r], hm = -dz[2 * r + 1];
+      double fp = e[2 * r * neq + k], fm = e[(2 * r + 1) * neq + k], f0 = sd->E0[k];
+      x3[r] = 2.0 * ((fp - f0) / hp - (f0 - fm) / hm) / (hp + hm);
     }
     sd->X3[k] = (4.0 * x3[0] - x3[1]) / 3.0;
   }
