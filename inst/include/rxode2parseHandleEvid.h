@@ -355,9 +355,13 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
   int ssLag = ind->idx >= 0 && isDose(evid) &&
     (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20);
   if (ssLag && ind->doSS) return;
+  // tfirst()/tafd() still count from the record: a steady state has no first dose
+  double _first = _time;
   if (ssLag) _time = rxSsLagPrevDoseTime(ind, *time) + ind->curShift;
-  // (a lagged record's previous dose may fall at an earlier dose's time; its
-  // regimen still replaces that dose)
+  // a lagged record replaces an earlier dose even at its time, once: a
+  // forward-sensitivity solve handles it twice (_esTlPre(), handle_evid())
+  if (ssLag && _rxSsLagInd == (void*)ind && _rxSsLagIx == ind->ix[ind->idx] &&
+      _rxSsLagN == ind->dosenum) return;
   if (op->neq + op->extraCmt != 0 &&
       isDose(evid) &&
       ind->cmt >= 0 &&
@@ -373,12 +377,17 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
       ind->tlast = _time;
       ind->curDose = curDose;
     }
-    if (ISNA(ind->tfirst)) ind->tfirst = _time;
+    if (ISNA(ind->tfirst)) ind->tfirst = _first;
     if (!(keep && !ISNA(ind->tlastS[ind->cmt]) && ind->tlastS[ind->cmt] > _time)) {
       ind->tlastS[ind->cmt] = _time;
       ind->curDoseS[ind->cmt] = curDose;
     }
-    if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _time;
+    if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _first;
+    if (ssLag) {
+      _rxSsLagInd = (void*)ind;
+      _rxSsLagIx = ind->ix[ind->idx];
+      _rxSsLagN = ind->dosenum;
+    }
   }
 }
 
@@ -2967,9 +2976,13 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  int ss2 = s->ind->wh0 == EVID0_SS20 && !s->ind->doSS;
-  if (!(ss2 && s->ind->tlastS[c] == s->h.tlastS)) _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  if (!(ss2 && s->ind->tlast == s->h.tlast)) _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
+  rx_solving_options_ind *ind = s->ind;
+  double pa = (ind->wh0 == EVID0_SS20 && !ind->doSS) ?
+    rxSsLagPrevDoseTime(ind, s->xout) + ind->curShift : NA_REAL;
+  int keptC = !ISNA(pa) && !ISNA(ind->tlastS[c]) && ind->tlastS[c] > pa;
+  int keptAny = !ISNA(pa) && !ISNA(ind->tlast) && ind->tlast > pa;
+  if (!keptC) _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
+  if (!keptAny) _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
   if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
   if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
 }
