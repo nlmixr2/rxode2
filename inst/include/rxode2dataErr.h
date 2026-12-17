@@ -61,6 +61,10 @@
 // second- and third-order sensitivities of a steady-state data-duration infusion whose duration
 // equals its interval, run as a constant rate (esSSFullIiForceOn())
 #define rxExtErrEsSsFullIi    128
+// too many lagged steady-state doses at once for the dose-time sensitivities
+// of a modeled alag() (more than 16 records whose doses are still to arrive, or
+// more than 8 compartments dosed by one steady state; _esTlDose)
+#define rxExtErrEsTlSsMany    256
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

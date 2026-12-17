@@ -347,6 +347,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // in preSolve re-zeros it after each use).
     ind->esHasPending = 0;
     ind->esPendingTau = NA_REAL;
+    _esTlSsPushClear();
     if (ind->esPendingJump != NULL) {
       memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
     }
