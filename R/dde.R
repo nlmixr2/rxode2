@@ -858,6 +858,14 @@
   # or missing cmt cannot be named from .st
   .lin <- tryCatch(rxModelVars(model)$flags[["linCmtFlg"]] != 0L, error = function(e) FALSE)
   attr(.st, "linCmt") <- isTRUE(.lin)
+  # mirrored doses would count in the subject-wide dose history (tad(),
+  # dosenum(), ...), changing the solution itself; such a model gets no jump
+  .norm <- tryCatch(rxNorm(model), error = function(e) "")
+  attr(.st, "doseHistory") <- grepl(
+    "\\b(tad|tafd|tlast|tfirst|dosenum|podo|dose)0?\\(\\s*\\)",
+    paste(.norm, collapse = "\n"),
+    perl = TRUE
+  )
   list(alagf = .alagf, jumpMap = .jumpMap, st = .st)
 }
 
@@ -865,7 +873,7 @@
 #' @export
 #' @keywords internal
 .rxDelaySensJumpEvents <- function(jumpMap, st, events) {
-  if (is.null(jumpMap) || length(jumpMap) == 0L) {
+  if (is.null(jumpMap) || length(jumpMap) == 0L || isTRUE(attr(st, "doseHistory"))) {
     return(events)
   }
   # mirror each state-j bolus onto its sensitivity compartment(s); no symengine.

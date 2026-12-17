@@ -228,4 +228,11 @@ rxTest({
     .b <- rxSolve(rxode2(.ode, calcSens = "ltau"), events = .e, params = .p)$cp
     expect_equal(.b, .a, tolerance = 1e-6)
   })
+
+  test_that("a model reading the dose history gets no mirrored dose (#2551)", {
+    .ode <- paste0("tau <- 1.5\n alag(central) <- exp(tlag)\n", .base, "\n d/dt(eff) = -0.1 * tad() * eff\n eff(0) = 1")
+    .a <- rxSolve(rxode2(.ode), events = .ev, params = .pars, atol = 1e-12, rtol = 1e-12)$eff
+    .b <- rxSolve(rxode2(.ode, calcSens = "tlag"), events = .ev, params = .pars, atol = 1e-12, rtol = 1e-12)$eff
+    expect_equal(.b, .a, tolerance = 1e-8)
+  })
 })
