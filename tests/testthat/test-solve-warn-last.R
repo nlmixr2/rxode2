@@ -45,6 +45,27 @@ rxTest({
     .e <- et(amt = 1) |> et(seq(0, 100, by = 10))
     expect_silent(expect_error(rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L), "could not solve"))
     expect_true(any(grepl("^\\[IDID=-1, ", .rxSolveWarnLast())))
+    # dop853 reports its own step failures
+    expect_silent(expect_error(
+      rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L, method = "dop853"),
+      "could not solve"
+    ))
+    expect_true(any(grepl("^\\[exit of dop853 at x = ", .rxSolveWarnLast())))
+  })
+
+  test_that("an error recorded inside the loop comes after the other subjects' reasons", {
+    # hook 3 records an rxode2lincmt-style error from lsoda_prepare() and lets
+    # the solve go on (test-parallel-solver-errors.R)
+    expect_true(.Call("_rxTestSolveErrHook", .rxode2ptrs(), PACKAGE = "rxode2"))
+    .Call("_rxTestParFail", 3L, PACKAGE = "rxode2")
+    withr::defer(.Call("_rxTestParFail", 0L, PACKAGE = "rxode2"))
+    .m <- rxode2(.fsText)
+    expect_output(
+      expect_error(.solve(.m), "linCmt test: not enough memory for the rate history"),
+      "Modeled rate requested",
+      fixed = TRUE
+    )
+    expect_identical(.rxSolveWarnLast(), .reason)
   })
 
   test_that("the test flush hooks are read the same way", {
