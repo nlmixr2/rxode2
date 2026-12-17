@@ -4210,13 +4210,13 @@ static void _esTlPreSwap(void *p) {
 // Third-order part of the switch f(x; history-) -> f(x; history+) at the
 // moving dose time: the ev3 jump of the map z = u, its pre-event side read with
 // the history and slots of before the dose; y0 the pre-event
-// hierarchy, yp jumped at orders 1 and 2.
+// hierarchy, yp jumped at orders 1 and 2.  Added as T- - T+, which is exactly 0
+// when the right-hand side does not read the dose history.
 static inline void _esTlJump3(_esTl *s, _esEv3Tr *tr, double *y0) {
   int n3 = tr->n3;
   rx_solving_options_ind *ind = s->ind;
-  double *b = (double*) rxMemCalloc(fixed, 16 * (size_t)n3, sizeof(double));
-  if (b == NULL) return;
-  double *tauS = b, *gS = b + 8 * (size_t)n3;
+  double *tauS = (double*) rxMemCalloc(fixed, 8 * (size_t)n3, sizeof(double));
+  if (tauS == NULL) return;
   int mv = 0;
   for (int j = 0; j < n3; j++) {
     double *tau = tauS + 8 * j;
@@ -4227,15 +4227,26 @@ static inline void _esTlJump3(_esTl *s, _esEv3Tr *tr, double *y0) {
   double *y1 = mv ? _esEv3Copy(ind, s->yp, s->neq) : NULL;
   if (y1 != NULL) {
     _esTlPreCtx x = {ind, s->c, _esTlSize(s->ns, s->np, s->np2), &(s->h)};
+    _esEv3Side sd[2];
+    double *sb = NULL;
     tr->preSwap = _esTlPreSwap;
     tr->preCtx = &x;
-    _esEv3Jump(tr, s->id, s->xout, s->yp, y0, NULL, y1, ind->InfusionRate, s->neq,
-               s->c, _ES_EV3_NONE, tauS, gS, -1, -1, ind);
+    if (_esEv3JumpSides(tr, sd, &sb, s->id, s->xout, y0, NULL, y1, ind->InfusionRate,
+                        s->neq, tauS, s->c, -1, -1, ind)) {
+      for (int j = 0; j < n3; j++) {
+        const double *sl = _esEv3Sl(tr, j), *tau = tauS + 8 * j;
+        for (int k = 0; k < s->ns; k++) {
+          s->yp[_esEv3C(tr, sl, 7, k)] += _esEv3T(tr, sd, sl, 7, k, tau) -
+            _esEv3T(tr, sd + 1, sl, 7, k, tau);
+        }
+      }
+    }
+    if (sb != NULL) free(sb);
     tr->preSwap = NULL;
     tr->preCtx = NULL;
     free(y1);
   }
-  free(b);
+  free(tauS);
 }
 
 // handleTlastInline() for a forward-sensitivity model: a dose moved by a
