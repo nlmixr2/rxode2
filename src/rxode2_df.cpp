@@ -437,6 +437,12 @@ static inline void rxDfWalkSsLagRecord(rxDfWalkState *w, double curT) {
   int modeled = ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
   int inf = modeled || ind->whI == EVIDF_INF_RATE || ind->whI == EVIDF_INF_DUR;
   if (modeled) tinf = rxDfWalkSsLagModeledDur(ind);
+  // a modeled duration of 0 (its stop, after the companion start, doses 0) is
+  // a bolus there
+  if (ind->whI == EVIDF_MODEL_DUR_ON) {
+    int b = handleTlastInlineDoseIndex(ind) + 2;
+    if (b < ind->ndoses && getDoseNumber(ind, b) == 0.0) inf = 0;
+  }
   // an infusion lasting ii is a constant rate: the solve pushes no starts
   if (inf && !ISNA(tinf) && isSameTimeOp(tinf, ii)) return;
   int n = overIi;
