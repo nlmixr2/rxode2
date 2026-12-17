@@ -366,10 +366,11 @@ static void rk4sModeledStop(std::vector<rk4s_dose> &doseRec, std::vector<rk4s_in
 // Record a fixed-rate/duration infusion start (dR > 0) or close its window (dR < 0)
 // for the dF dual.  The table holds the raw rate; F scales it for a fixed dur and
 // stretches the duration of a fixed rate (t_off = t_on + F*amt/rate).  A start
-// reads F at tF (NA: at t).
+// reads F at tF (NA: at t).  d0: a fixed-rate stop's data-time window length
+// (rk4sFOnlyD0()), which F stretches; 0: the window over the start's F.
 static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind,
                                            int cmt, bool isDur, double dR, size_t step, double t, double *yp,
-                                           int key = -1, bool ss = false, double tF = NA_REAL) {
+                                           int key = -1, bool ss = false, double tF = NA_REAL, double d0 = 0.0) {
   if (ISNA(tF)) tF = t;
   double f = getAmt(ind, ind->id, cmt, 1.0, tF, yp);
   if (dR > 0.0) {
@@ -384,7 +385,8 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
   if (w < 0) return;
   rk4s_infus &F = infus[w];
   F.offStep = step;
-  if (!F.isDur && F.fOn != 0.0) F.dfW = -dR * (t - F.tOn) / F.fOn;
+  if (!F.isDur && d0 > 0.0) F.dfW = -dR * d0;
+  else if (!F.isDur && F.fOn != 0.0) F.dfW = -dR * (t - F.tOn) / F.fOn;
 }
 
 // Model initial conditions y(0) = g(theta): the d g/dtheta block
@@ -11568,7 +11570,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   std::vector<char> infSeen(op->adjNbase > 0 ? op->adjNbase : 1, 0);   // a compartment an infusion record went into
   int _infusOnCmt = -1, _infusOnRaw = -1; double _infusOnPre = 0.0;     // set when the current event opens an infusion
   bool _infusOnSs = false;                                               // ... and whether that event is a steady-state dose
-  int _lagRateCmt = -1, _lagRateWhI = 0, _lagRateWh0 = 0, _lagRateKey = -1; double _lagRatePre = 0.0; size_t _lagRateStep = 0;  // infusion start/stop
+  int _lagRateCmt = -1, _lagRateWhI = 0, _lagRateWh0 = 0, _lagRateKey = -1, _lagRateRaw = -1; double _lagRatePre = 0.0; size_t _lagRateStep = 0;  // infusion start/stop
   // Steady-state (ss=1 bolus) initial-condition sensitivity: after handleSS the
   // window starts from the converged TROUGH yp* = flow_tau(dose(yp*)).  Its
   // dY*/dp feeds the backward sweep's IC term via a one-period monodromy
@@ -11713,7 +11715,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (_lagRateCmt >= 0) {
             int _wh, _c, _wh100; getWh(_evCur, &_wh, &_c, &_wh100, &_lagRateWhI, &_lagRateWh0);
             _lagRatePre = ind->InfusionRate[_lagRateCmt]; _lagRateStep = rec.nStep();
-            _lagRateKey = rk4sInfusionStartKey(ind, ind->ix[i]);
+            _lagRateKey = rk4sInfusionStartKey(ind, ind->ix[i]); _lagRateRaw = ind->ix[i];
           }
         }
         if (_evCur == 3) {                                  // reset -> lambda := 0
@@ -11803,6 +11805,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // R = F*amt/dur and the moving-boundary tau2 = tau1 + F*amt/rate, so
               // durMult/offFac must use F*amt to stay consistent with the captured
               // R_eff (else F != 1 mis-scales the dR/dp forcing + off transversality).
+              // Re-read with R after handleEvid1, as the forward solve reads it.
               double _amtRaw = getDose(ind, ind->ix[i]);
               // read at the dose record, as updateRate()/updateDur() read it (not at the lagged start)
               int _cmt0 = ind->cmt; ind->cmt = _cmtD;
@@ -12017,6 +12020,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // this window's own rate: the increment, since an overlapping window
         // into the same cmt already contributes to InfusionRate
         infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
+        // F*amt as updateRate()/updateDur() read it, with this dose in the dose history (a copy over its source's window keeps its own)
+        if (!infusRec.back().win && _infusOnRaw >= 0) {
+          rk4s_infus &W = infusRec.back();
+          W.amt = getModeledInfusionAmt(ind, _infusOnRaw, _infusOnCmt, yp);
+          if (W.isDur) W.durMult = W.amt;
+        }
         // a start the steady-state solve ignored (the other members of a grouped ss regimen) changes no rate here: its stop record holds it
         if (infusRec.back().R == 0.0 && _infusOnRaw >= 0 && _infusOnRaw + 1 < ind->n_all_times_orig && !infusRec.back().win)
           infusRec.back().R = -getDose(ind, _infusOnRaw + 1);
@@ -12054,7 +12063,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                                       true, xout);
             rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _r1, _lagRateStep, xout, yp, _lagRateKey, true);
           } else {
-            rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _dR, _lagRateStep, xout, yp, _lagRateKey, _isSs);
+            // a fixed-rate stop: F stretched its window's data-time length (handleInfusionItem())
+            double _d0 = (!_isDur && !_isSs && _dR < 0.0) ? rk4sFOnlyD0(ind, _lagRateRaw) : 0.0;
+            rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _dR, _lagRateStep, xout, yp, _lagRateKey, _isSs,
+                                    NA_REAL, _d0);
           }
         }
         _lagRateCmt = -1;
