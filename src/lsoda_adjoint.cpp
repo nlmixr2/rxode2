@@ -120,6 +120,12 @@ static inline void lsAdjDoseSet(rx_solving_options_ind *ind, int nc, const doubl
   for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[3 + i]; ind->tfirstS[i] = o[3 + nc + i]; ind->curDoseS[i] = o[3 + 2 * nc + i]; }
 }
 
+// the number of compartments ind keeps a dose history for (op: the options when ind has none)
+static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_options *op) {
+  const rx_solving_options *o = ind->op != NULL ? ind->op : op;
+  return o->neq + o->extraCmt;
+}
+
 // Thread-local recording state (serial per subject; par is P6).
 // (one thread_local object: each access to a thread_local from a shared library is a call, so a hook takes one reference)
 struct lsAdjTlsT {
@@ -190,18 +196,15 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjSeg s;
   s.t0 = _rxC(tn);
   s.h0 = _rxC(h);
-  rxMemResize(adjointSweep, s.y0, T.nbase);
-  for (int i = 1; i <= T.nbase; ++i) s.y0[i - 1] = _rxC(yh)[1][i];
-  s.stepBegin = T.steps.size();
-  s.stepEnd = T.steps.size();
+  rxMemAssign(adjointSweep, s.y0, _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
+  s.stepBegin = s.stepEnd = T.steps.size();
   if (T.ind != NULL) rxAdjAssign(s.infRate, T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
   if (T.ind != NULL && T.ind->on != NULL) {
     rxAdjAssign(s.onS, (size_t)T.nbase, 1.0);
     for (int i = 0; i < T.nbase; ++i) if (!T.ind->on[i]) { T.anyOff = true; s.onS[i] = 0.0; }
   }
   if (T.ind != NULL && T.ind->tlastS != NULL) {
-    const rx_solving_options *o = T.ind->op != NULL ? T.ind->op : &op_global;
-    const int nc = o->neq + o->extraCmt;
+    const int nc = lsAdjNc(T.ind, &op_global);
     rxAdjAssign(s.doseS, (size_t)(4 + 3 * nc), 0.0);
     lsAdjDoseGet(T.ind, nc, s.doseS.data());
   }
@@ -1800,18 +1803,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
   } lsEnv;
   lsEnv.i = ind; lsEnv.nb = nBase;
-  {
-    const rx_solving_options *o = ind->op != NULL ? ind->op : op;
-    lsEnv.nc = o->neq + o->extraCmt;
-    if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
-      lsEnv.on0.push_back(ind->on[c]);
-      if (!ind->on[c]) T.anyOff = true;   // (an off record at the last time opens no segment: the segments keep their own flags)
-    }
-    if (ind->tlastS != NULL) {
-      rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
-      lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
-    }
+  lsEnv.nc = lsAdjNc(ind, op);
+  if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
+    lsEnv.on0.push_back(ind->on[c]);
+    if (!ind->on[c]) T.anyOff = true;   // (an off record at the last time opens no segment)
   }
+  if (ind->tlastS != NULL) {
+    rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
+    lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
   auto lsEnter = [&](int seg) {
     if (seg == lsEnv.cur || seg < 0 || seg >= (int)LSg.size()) return;
     lsEnv.cur = seg;
