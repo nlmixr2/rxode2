@@ -28,12 +28,42 @@ rxTest({
     }
   })
 
+  test_that("a lagged steady state with a modeled rate or duration keeps the record's tlast()", {
+    # its cycles dose through the companion record
+    for (.kind in c("rate", "dur")) {
+      m <- rxode2(sprintf(
+        "
+        ka <- exp(tka)
+        alag(depot) <- lag
+        %s(depot) <- %s
+        d/dt(depot) <- -ka * depot * (1 + 0.1 * (t - tlast0(depot)))
+        d/dt(central) <- ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central
+        tl <- tlast0(depot)
+        ",
+        .kind,
+        if (.kind == "rate") "50" else "2"
+      ))
+      pars <- c(tka = log(1.1), lag = 0.4)
+      t0 <- 744
+      obs <- seq(t0 + 0.3, t0 + 24, by = 0.7)
+      .r <- if (.kind == "rate") -1 else -2
+      e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12, time = t0, rate = .r) |> et(obs)
+      eref <- et(amt = 100, cmt = "depot", ii = 12, addl = 60, time = t0 - 720, rate = .r) |> et(obs)
+      s <- rxSolve(m, e, pars, atol = 1e-11, rtol = 1e-11, minSS = 1000, maxSS = 2000)
+      r <- rxSolve(m, eref, pars, atol = 1e-11, rtol = 1e-11)
+      r <- r[r$time >= t0, ]
+      expect_equal(s$tl, r$tl, label = .kind)
+      expect_equal(s$central, r$central, tolerance = 1e-7, label = .kind)
+    }
+  })
+
   test_that("an ss = 2 lagged record keeps a later dose of the earlier regimen in tlast()", {
     m <- rxode2({
       alag(depot) <- lag
       d/dt(depot) <- -depot
       d/dt(central) <- depot - 0.2 * central
       tl <- tlast0()
+      dd <- dose()
     })
     e <- et(amt = 100, cmt = "depot", time = 20) |>
       et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24) |>
@@ -41,5 +71,6 @@ rxTest({
     s <- rxSolve(m, e, c(lag = 0.4))
     # the earlier dose arrived at 20.4, after the ss = 2 regimen's 12.4
     expect_equal(s$tl, c(20.4, 24.4))
+    expect_equal(s$dd, c(100, 50))
   })
 })
