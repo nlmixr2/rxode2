@@ -136,4 +136,21 @@ rxTest({
     expect_false(any(grepl("unhandled error message", .o, fixed = TRUE)))
     expect_identical(.o, .rxSolveWarnLast())
   })
+
+  test_that("liblsoda failures at different times share one summarized line", {
+    # dy/dt = 1e308 overflows y after its first step, so intdy() cannot reach
+    # each subject's first output time
+    .m <- suppressMessages(rxode2("d/dt(y) <- r"))
+    withr::defer(rxSuppressMsg())
+    .d <- data.frame(ID = rep(1:2, each = 2), TIME = c(0.5, 1, 0.7, 1), EVID = 0)
+    .p <- data.frame(ID = 1:2, r = 1e308)
+    suppressWarnings(rxSolve(.m, .d, params = .p, method = "liblsoda"))
+    expect_true(
+      paste0(
+        "[[lsoda] trouble from intdy, itask = 4, tout = 0.6 +/- 0.141421 (0.5/0.7)]: ",
+        "2 warning(s) for subject(s): 1, 2"
+      ) %in%
+        .rxSolveWarnLast()
+    )
+  })
 })
