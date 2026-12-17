@@ -1411,6 +1411,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward event sensitivities of a modeled `rate()` or `dur()` that reads the
+  dose history (`podo0()`, `tlast0()`, ...) now read it at the infusion's stop as
+  the infusion's start left it; a dose given while the infusion ran made the
+  stop's terms wrong (#2530).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
