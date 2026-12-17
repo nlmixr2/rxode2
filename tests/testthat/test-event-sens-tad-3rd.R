@@ -63,6 +63,15 @@ rxTest({
     .tad3("(0.2 * t)", e, pars)
   })
 
+  test_that("third order with a modeled alag() and a right-hand side reading sin(t) at a late dose", {
+    # the moving rows' time differences do not scale with |t|
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0.1, eta_lag = 0.1, tcl = log(2), tv = log(10))
+    e <- et(amt = 100, time = 1e5, cmt = "depot") |>
+      et(amt = 100, time = 1e5 + 6, cmt = "depot") |>
+      et(1e5 + seq(0.9, 12, by = 0.7))
+    .tad3("sin(2 * t)", e, pars)
+  })
+
   test_that("third order of the #1921 model: tad0() read only by central", {
     .ode <- "
       ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
