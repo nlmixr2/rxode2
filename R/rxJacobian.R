@@ -753,7 +753,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .n1 <- 2L * (tl$ns + 1L) * .np
   .bad <- function() {
     stop(
-      "third-order sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "higher-order sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
       "need 'calcSens2' and 'calcSens3' to be among the 'calcSens' parameters",
       call. = FALSE
     )
@@ -781,6 +781,26 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .rxTlSlot3(tl, .k, pa, .p, .q - 1L, .np2)
 }
 
+# The dose-time terms of the total derivative by vars[p + 1] of `e`: per
+# tlast()/tfirst() call d(e)/d(call) * tau_p, and (orders above the first) per
+# slot T that `e` reads -- once, though several calls share it -- d(e)/d(T) *
+# d(T)/dp.  NULL when there is none.
+.rxTlSensTerms <- function(e, tl, p, vars, vars2 = NULL) {
+  .add <- NULL
+  .push <- function(.t) {
+    if (paste(.t) != "0") .add <<- if (is.null(.add)) .t else .add + .t
+  }
+  for (.c in tl$calls) {
+    .push(.rxTlD(e, .c$call) * .c$sgn * .rxTlSym(tl, .c, p))
+  }
+  if (!is.null(vars2)) {
+    for (.nm in unique(regmatches(paste(e), gregexpr("rx__tls_[0-9]+__", paste(e)))[[1]])) {
+      .push(symengine::D(e, symengine::Symbol(.nm)) * .rxTlSlotD(tl, .nm, p, vars, vars2))
+    }
+  }
+  .add
+}
+
 # Add the moving dose time to the sensitivity right-hand sides `.se` (rows of
 # `.grd`, rxExpandSens_() / rxExpandSens2_() / rxExpandSens3_() order): first
 # order d(f)/d(tlast)*tau_p, second order, for g_q the first-order right-hand
@@ -800,33 +820,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .p <- .i0 %/% .ns
     } else if (is.null(vars3)) {
       .p <- (.i0 %/% .ns) %% .np
-      .q <- vars2[.i0 %/% (.ns * .np) + 1L]
-      .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .q, "____"), envir = model)
+      .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", vars2[.i0 %/% (.ns * .np) + 1L], "____"), envir = model)
     } else {
       .p <- (.i0 %/% .ns) %% .np
       .b <- vars2[(.i0 %/% (.ns * .np)) %% length(vars2) + 1L]
       .c3 <- vars3[.i0 %/% (.ns * .np * length(vars2)) + 1L]
       .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .b, "_BY_", .c3, "____"), envir = model)
     }
-    .add <- NULL
-    .seenK <- integer(0)
-    for (.c in tl$calls) {
-      .t <- .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .p)
-      ## calls sharing a slot (tad0(x) and tlast0(x)) share tau_q: one term per slot
-      if (!is.null(vars2) && is.null(vars3) && !(.c$k %in% .seenK)) {
-        .seenK <- c(.seenK, .c$k)
-        .t <- .t +
-          symengine::D(.e, .rxTlSym(tl, .c, match(.q, vars) - 1L)) *
-            .rxTlSym(tl, .c, .p, match(.q, vars2) - 1L, length(vars2))
-      }
-      if (paste(.t) != "0") .add <- if (is.null(.add)) .t else .add + .t
-    }
-    if (!is.null(vars3)) {
-      for (.nm in unique(regmatches(paste(.e), gregexpr("rx__tls_[0-9]+__", paste(.e)))[[1]])) {
-        .t <- symengine::D(.e, symengine::Symbol(.nm)) * .rxTlSlotD(tl, .nm, .p, vars, vars2)
-        if (paste(.t) != "0") .add <- if (is.null(.add)) .t else .add + .t
-      }
-    }
+    .add <- .rxTlSensTerms(.e, tl, .p, vars, vars2)
     if (!is.null(.add)) {
       .v <- grd$ddtS[.i]
       .new <- get(.v, envir = model) + .add

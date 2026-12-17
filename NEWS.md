@@ -1125,7 +1125,12 @@
   the dose time and the third order jumps when the dose history switches
   (#1921).  A modeled `alag()` with third-order sensitivities is also no longer
   refused when the right-hand side reads the time (`t`, `tad0()`, ...); the
-  time derivatives of its moving-event jump are taken by differences.
+  time derivatives of its moving-event jump are taken by differences, and a
+  time variation too fast for them gives non-finite sensitivities (a solve
+  error) instead of wrong ones.  Second-order sensitivities of a right-hand
+  side reading two dose-history calls of the same dose (`tad0(depot)` and
+  `tlast0(depot)`) no longer count the derivative of their shared dose time
+  twice.
 - Third-order event sensitivities (`calcSens3`) now jump exactly at every
   modeled `f()`, `alag()`, `rate()` and `dur()` event, for boluses and
   infusions, including a moving dose time or infusion end, with no finite
