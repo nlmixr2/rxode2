@@ -24,7 +24,8 @@
   multi = FALSE,
   ftol = 1e-9,
   fwdTan = TRUE,
-  method = "liblsodaadj"
+  method = "liblsodaadj",
+  ...
 ) {
   .z <- .adjDoseZText(base, dirs, kind)
   .st <- rxModelVars(rxode2(.z$txt))$state
@@ -36,7 +37,8 @@
     rtol = 1e-13,
     ssAtol = 1e-13,
     ssRtol = 1e-13,
-    maxSS = 100000L
+    maxSS = 100000L,
+    ...
   ))
   .sj <- as.data.frame(rxSolve(
     .z$mj,
@@ -46,7 +48,8 @@
     rtol = 1e-13,
     ssAtol = 1e-13,
     ssRtol = 1e-13,
-    maxSS = 100000L
+    maxSS = 100000L,
+    ...
   ))
   for (.k in if (fwdTan) dirs else character(0)) {
     for (.j in rxModelVars(.z$mj)$state[!startsWith(rxModelVars(.z$mj)$state, "rx__sens_")]) {
@@ -74,7 +77,8 @@
     rtol = 1e-11,
     ssAtol = 1e-11,
     ssRtol = 1e-11,
-    maxSS = 100000L
+    maxSS = 100000L,
+    ...
   )
   expect_equal(.r$ok, 1L)
   .x <- .rxAdjointExpand(.z$txt, cs, slots = FALSE)
@@ -89,7 +93,8 @@
       rtol = 1e-13,
       ssAtol = 1e-13,
       ssRtol = 1e-13,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     ))
     as.matrix(.s[.s$time %in% tobs, .st])
   }

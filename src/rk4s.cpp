@@ -208,14 +208,21 @@ static inline int rk4sSsPushCloseIdx(const std::vector<rk4s_infus> &infus, int c
   return -1;
 }
 
-
-// window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
-static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
+// raw records of the start (*on) and stop (*off) of the fixed-rate infusion whose stop is raw record r; false: not found
+static inline bool rk4sFOnlyPair(rx_solving_options_ind *ind, int r, int *on, int *off) {
   int s = -1, e = -1, rec = r;
   double amt = getDose(ind, r);
   handleInfusionGetStartOfInfusionIndex(&s, &e, &amt, &rec, &rx_global, &op_global, ind);
-  if (s < 0 || s >= ind->ndoses || e < 0 || e >= ind->ndoses) return 0.0;
-  return getAllTimes(ind, ind->idose[e]) - getAllTimes(ind, ind->idose[s]);
+  if (s < 0 || s >= ind->ndoses || e < 0 || e >= ind->ndoses) return false;
+  *on = ind->idose[s]; *off = ind->idose[e];
+  return true;
+}
+
+// window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
+static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
+  int on, off;
+  if (!rk4sFOnlyPair(ind, r, &on, &off)) return 0.0;
+  return getAllTimes(ind, off) - getAllTimes(ind, on);
 }
 
 // Pushes the type 11 jump of the stop at raw record `raw` of a tangent copy: a net-zero copy of a moving window (ii = -1), a copy over its
