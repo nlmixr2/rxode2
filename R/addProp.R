@@ -136,6 +136,8 @@ addCmtProp <- function(ui, prop = c("f", "lag", "dur", "rate", "ini"), cmt) {
 #'   form (only with `scale = "logit"`)
 #' @param f initial bioavailability fraction, in (0,1), for the logit
 #'   form, or NULL to leave the initial estimate unset
+#' @param f1 name of the fraction variable for the logit form; by default
+#'   it is derived from the compartment (`f` plus the compartment name)
 #' @export
 addBioavailability <- function(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, f = 0.8, f1 = NULL) {
   scale <- match.arg(scale)
@@ -261,6 +263,8 @@ addBioavailabilityLog <- function(ui, cmt, f = 0.8) {
 #'   \code{f<Depot>} while \code{cmt2} receives the remainder
 #' @param cmt2 optional second compartment; when supplied it receives
 #'   the remainder \code{1 - f<Depot>} (dose split)
+#' @param f1 name of the fraction variable; by default it is derived from
+#'   the compartment (`f` plus the compartment name)
 #' @param f initial bioavailability fraction, in (0,1), or NULL to
 #'   leave the initial estimate unset
 #' @return rxode2 ui object with the logit bioavailability applied

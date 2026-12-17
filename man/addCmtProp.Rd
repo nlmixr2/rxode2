@@ -52,6 +52,9 @@ form (only with \code{scale = "logit"})}
 
 \item{f}{initial bioavailability fraction, in (0,1), for the logit
 form, or NULL to leave the initial estimate unset}
+
+\item{f1}{name of the fraction variable for the logit form; by default
+it is derived from the compartment (\code{f} plus the compartment name)}
 }
 \value{
 rxode2 ui object with property applied
