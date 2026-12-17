@@ -881,6 +881,9 @@ static inline double dabs2(double x) {
   extern "C" thread_local int _esSSIdx1;
   extern "C" thread_local double _esSSF;
   extern "C" thread_local double *_esSSdF;
+  extern "C" thread_local double _esTlSsIi;
+  extern "C" int _esTlSsPushed(int k);
+  extern "C" void _esTlSsPushClear(void);
   extern "C" void _esSSClear(int keep);
   extern "C" void _esSSClearCmt(int cmt);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
@@ -930,6 +933,9 @@ static inline double dabs2(double x) {
   extern __thread int _esSSIdx1;
   extern __thread double _esSSF;
   extern __thread double *_esSSdF;
+  extern __thread double _esTlSsIi;
+  extern int _esTlSsPushed(int k);
+  extern void _esTlSsPushClear(void);
   void _esSSClear(int keep);
   void _esSSClearCmt(int cmt);
   int _esSSSelect(rx_solving_options_ind *ind);

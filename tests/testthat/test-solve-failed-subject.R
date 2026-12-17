@@ -249,7 +249,7 @@ rxTest({
         "modeled time that does not match"
       ),
       paste0(
-        "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+        "forward sensitivities of tafd()/tfirst() of a dose with a modeled alag() ",
         "do not support steady-state doses"
       ),
       paste0(
