@@ -8588,8 +8588,14 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   }
   _tte.finish(ind, xp, yp);
   // Reset LHS to NA
-  // lsoda's own text of a failure, kept with the subject's other reasons
-  rxLsodaPushError(ctx, ind->id);
+  // lsoda's own text of the failure that failed the subject, kept with its
+  // other reasons; one the solve went on past (a tte() re-integration) is dropped
+  if (localBadSolve || *rc < 0) {
+    rxLsodaPushError(ctx, ind->id);
+  } else if (ctx->error != NULL) {
+    free(ctx->error);
+    ctx->error = NULL;
+  }
   if (!_usingPool) {
     lsoda_free(ctx);
     free(ctx);
