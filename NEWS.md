@@ -304,6 +304,11 @@
   after `addSecondAbsorption()`: in a split model it moves the first
   path's fraction into `transit()`'s bioavailability, and it accepts
   the deprecated `model =` alias like the rest of the family.
+- `addSecondAbsorption()` now defaults its fraction to 0.5, the
+  library's default, and `libraryNames = TRUE` names the parameters it
+  adds the way the library does (`F1` for the fraction, `Tk01` for the
+  zero-order duration).  `addBioavailability()`/`addBioavailabilityLogit()`
+  accept an `f1` argument to name the fraction.
 - `addMetabolite(transform = "rate")` adds the library's transfer form:
   a free parent-to-metabolite rate `kpm` added to the parent's total loss
   (`- kpm * central`, `+ kpm * central` into the metabolite), with an

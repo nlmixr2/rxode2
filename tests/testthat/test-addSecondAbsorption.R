@@ -14,11 +14,24 @@ rxTest({
     expect_equal(modelExtract(res, "f(depot2)"), "f(depot2) <- 1 - fDepot")
     expect_equal(modelExtract(res, "fDepot"), "fDepot <- expit(logitfDepot, 0, 1)")
 
-    # one fraction drives both paths
+    # one fraction drives both paths; the default is the library's 0.5
     expect_equal(sum(res$iniDf$name == "logitfDepot"), 1L)
-    expect_equal(res$iniDf$est[res$iniDf$name == "logitfDepot"], logit(0.7))
+    expect_equal(res$iniDf$est[res$iniDf$name == "logitfDepot"], logit(0.5))
 
     expect_null(res$meta$description)
+  })
+
+  test_that("addSecondAbsorption can use the library's parameter names", {
+    res <- addSecondAbsorption(res0, type = "zero", libraryNames = TRUE)
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    # the library names the fraction F1 and the zero-order duration Tk01
+    expect_true("F1 <- expit(logitF1, 0, 1)" %in% .lines)
+    expect_true("f(depot) <- F1" %in% .lines)
+    expect_true("f(central) <- 1 - F1" %in% .lines)
+    expect_true("dur(central) <- Tk01" %in% .lines)
+    expect_true("Tk01 <- exp(lTk01)" %in% .lines)
+    expect_true("logitF1" %in% res$iniDf$name)
+    expect_false("logitfDepot" %in% res$iniDf$name)
   })
 
   test_that("addSecondAbsorption lag and transit delays", {

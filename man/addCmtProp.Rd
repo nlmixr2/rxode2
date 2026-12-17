@@ -11,7 +11,14 @@
 \usage{
 addCmtProp(ui, prop = c("f", "lag", "dur", "rate", "ini"), cmt)
 
-addBioavailability(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, f = 0.8)
+addBioavailability(
+  ui,
+  cmt,
+  scale = c("log", "logit"),
+  cmt2 = NULL,
+  f = 0.8,
+  f1 = NULL
+)
 
 addLag(ui, cmt)
 
