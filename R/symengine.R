@@ -2283,7 +2283,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("tad0(", as.character(x[[2]]), ")"))
+    return(paste0("tad0(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2296,7 +2296,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tlast(", as.character(x[[2]]), "))"))
+    return(paste0("(t-tlast(", .rxSEres(as.character(x[[2]])), "))"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2378,7 +2378,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tfirst(", as.character(x[[2]]), "))"))
+    return(paste0("(t-tfirst(", .rxSEres(as.character(x[[2]])), "))"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2391,7 +2391,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("tafd0(", as.character(x[[2]]), ")"))
+    return(paste0("tafd0(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2411,7 +2411,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0(as.character(x[[1]]), "(", as.character(x[[2]]), ")"))
+    return(paste0(as.character(x[[1]]), "(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }

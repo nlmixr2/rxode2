@@ -618,6 +618,7 @@
 
 ## Bug fixes
 
+- A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - The adjoint methods `abs` and `cvodesadj` gave a wrong sensitivity to the parameters of a modeled `alag()`: `abs` for a
   bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
   (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
