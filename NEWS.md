@@ -612,6 +612,9 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- The optional helpers of the generated model C (`_max()`, `_min()`, the
+  transit and `delay()` helpers, ...) are now `static`, so the compiler drops
+  the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
 
