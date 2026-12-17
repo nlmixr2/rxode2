@@ -1778,7 +1778,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   lsEnv.nc = lsAdjNc(ind, op);
   if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
     lsEnv.on0.push_back(ind->on[c]);
-    if (!ind->on[c]) T.anyOff = true;   // (an off record at the last time opens no segment: the segments keep their own flags)
+    // (an off record at the last time opens no segment: the segments keep their own flags)
+    if (!ind->on[c]) T.anyOff = true;
   }
   if (ind->tlastS != NULL) {
     rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
