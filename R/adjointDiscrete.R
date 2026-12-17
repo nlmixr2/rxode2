@@ -285,13 +285,14 @@
 ## a symbolic value the expansion model environment holds under the pasted name (NULL when absent)
 .rxAdjointGet <- function(model, ...) get0(paste0(...), envir = model, inherits = FALSE)
 
-## d(se)/d(wrt) as rxode2 text; "0" when the expression is absent (NB: rxFromSE is NSE, so assign the derivative first)
-.rxAdjointDStr <- function(se, wrt) {
+## d(se)/d(wrt) as rxode2 text; "0" when the expression is absent (NB: rxFromSE is NSE, so assign the derivative first;
+## `parent` is the caller's frame so each call does not add a new frame to the bounded UDF search list)
+.rxAdjointDStr <- function(se, wrt, parent = parent.frame()) {
   if (is.null(se)) {
     return("0")
   }
   .d <- symengine::D(se, .rxSEres(wrt))
-  rxode2::rxFromSE(.d)
+  rxode2::rxFromSE(.d, parent = parent)
 }
 
 ## `levels(name) <- c(...)` for one string-valued output of the original model
