@@ -1875,6 +1875,10 @@
   tests can check the reason a subject failed.  A subject error raised from
   inside a parallel solve no longer drops the other subjects' reasons: they
   print before the error (#2586).
+- The `adjoint sensitivities declined:` line was dropped when rxode2's
+  messages were silenced, leaving the subject's NaN sensitivity columns
+  unexplained.  It is now always recorded, like a failed subject's reasons
+  (#2604).
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default

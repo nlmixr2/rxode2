@@ -114,6 +114,16 @@ rxTest({
     })
   }
 
+  test_that("the adjoint decline reason is kept when messages are silenced (#2604)", {
+    .am <- .rxAdjointModel(.txt, names(.p), stiff = .rxAdjointMethodStiff("liblsodaadj"))
+    rxSetSilentErr(1L)
+    withr::defer(rxSetSilentErr(0L))
+    .ev <- .s2(.b(), 100, 24, 6) |> .s1(70, 12, 18) |> et(.obs)
+    expect_silent(.a <- rxSolve(.am$model, .ev, params = .p, method = "liblsodaadj"))
+    expect_true(all(is.na(unlist(as.data.frame(.a)[grep("^rx__sens_", names(.a))]))))
+    expect_true(any(grepl("^\\[adjoint sensitivities declined: ", .rxSolveWarnLast())))
+  })
+
   test_that("ss = 2 regimens: one and four threads give identical gradients", {
     .ev <- do.call(
       rbind,
