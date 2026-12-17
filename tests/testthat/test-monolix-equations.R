@@ -119,11 +119,11 @@ rxTest({
     .lib <- rxode2::rxode2(function() {
       ini({
         lka <- log(1.2); lka2 <- log(0.5); lcl <- log(0.1); lvc <- log(10)
-        lktr <- log(0.8); logitf <- logit(0.6); propSd <- 0.5
+        lktrB <- log(0.8); logitfDepot <- logit(0.6); propSd <- 0.5
       })
       model({
         ka <- exp(lka); ka2 <- exp(lka2); cl <- exp(lcl); vc <- exp(lvc)
-        kel <- cl / vc; ktr <- exp(lktr); f <- expit(logitf, 0, 1)
+        kel <- cl / vc; ktr <- exp(lktrB); f <- expit(logitfDepot, 0, 1)
         splitInfusionBolus(depot, depot, depot2)
         d/dt(depot) <- -ka * depot
         f(depot) <- f
@@ -177,6 +177,7 @@ rxTest({
     kel <- 0.1
     v <- 10
     lag1 <- 1
+    diff2 <- 2
     res <- .b() |>
       addLag(depot) |>
       addSecondAbsorption(type = "first", delay = "lag", f1 = f1) |>
@@ -185,6 +186,24 @@ rxTest({
     expect_equal(modelExtract(res, "lag(depot2)"), "lag(depot2) <- lagDepot + diffTlag2")
     expect_true("diffTlag2" %in% res$iniDf$name)
     expect_false("llagDepot2" %in% res$iniDf$name)
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |> rxode2::et(seq(0, 24, by = 0.5))
+    s <- as.data.frame(rxode2::rxSolve(
+      res,
+      e,
+      params = c(
+        lka = log(ka1),
+        lka2 = log(ka2),
+        lcl = log(kel * v),
+        lvc = log(v),
+        llagDepot = log(lag1),
+        diffTlag2 = diff2,
+        logitfDepot = logit(f1),
+        propSd = 0.5
+      )
+    ))
+    # the second route starts lag1 + diffTlag2 after the dose
+    .ref <- .oneLag(s$time, ka1, f1, kel, lag1) + .oneLag(s$time, ka2, 1 - f1, kel, lag1 + diff2)
+    expect_equal(s$central, .ref, tolerance = 1e-4)
   })
 
   test_that("oral0_oral1: the first route is zero-order, the second first-order", {
