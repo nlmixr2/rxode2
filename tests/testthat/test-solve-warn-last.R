@@ -60,7 +60,10 @@ rxTest({
     expect_silent(expect_error(rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L), "could not solve"))
     expect_identical(
       .rxSolveWarnLast(),
-      "[IDID=-1, excess work done on this call (perhaps wrong jt).]: 1 warning(s) for subject(s): 1"
+      c(
+        "[IDID=-1, excess work done on this call (perhaps wrong jt).]: 1 warning(s) for subject(s): 1",
+        "[[lsoda] 2 steps taken before reaching tout]: 1 warning(s) for subject(s): 1"
+      )
     )
   })
 
@@ -106,5 +109,31 @@ rxTest({
     # no time column
     expect_error(rxSolve(.m, .d[, c("ID", "EVID", "AMT")], params = c(k = 1)), "without event information")
     expect_identical(.rxSolveWarnLast(), character(0))
+  })
+
+  test_that("liblsoda's own failure text is a recorded reason (#2603)", {
+    .m <- suppressMessages(rxode2(.fsText))
+    withr::defer(rxSuppressMsg())
+    .e <- et(amt = 1) |> et(seq(0, 100, by = 10))
+    expect_silent(expect_error(
+      rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L, method = "liblsoda"),
+      "could not solve"
+    ))
+    .l <- .rxSolveWarnLast()
+    expect_true(any(grepl("^\\[IDID=-1, ", .l)))
+    expect_true(
+      "[[lsoda] 2 steps taken before reaching tout]: 1 warning(s) for subject(s): 1" %in% .l
+    )
+  })
+
+  test_that("liblsoda's failure text prints with the other reasons", {
+    .m <- rxode2(.fsText)
+    .e <- et(amt = 1) |> et(seq(0, 100, by = 10))
+    .o <- capture.output(expect_error(
+      rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L, method = "liblsoda"),
+      "could not solve"
+    ))
+    expect_false(any(grepl("unhandled error message", .o, fixed = TRUE)))
+    expect_identical(.o, .rxSolveWarnLast())
   })
 })
