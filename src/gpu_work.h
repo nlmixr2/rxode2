@@ -154,6 +154,7 @@ extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
                                  int *istate, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   if (!rxGpuSolveCfg.on || rxGpuSolveCfg.round == NULL) {
+    rxSolveWarnPushReason(ind->id, "IDID=-3, %s", rxGpuErr[2]);
     *istate = -3;
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
     return;
@@ -174,6 +175,11 @@ extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
     rxGpuFillReq(q, 0, 0, RXGS_INIT_ALL, 0.0, rx, op, ind, yp, *xp, xout);
     int r = rxGpuHostOne(q, st, yp, rxEffNeq(ind, op), NULL);
     if (r != 2) {
+      if (r < 0 && -r <= (int)(sizeof(rxGpuErr)/sizeof(rxGpuErr[0]))) {
+        rxSolveWarnPushReason(ind->id, "IDID=%d, %s", r, rxGpuErr[-r-1]);
+      } else {
+        rxSolveWarnPushReason(ind->id, "IDID=%d, unhandled exception", r);
+      }
       *istate = r;
       if (ind->rc[0] == 0) ind->rc[0] = -2019;
       return;

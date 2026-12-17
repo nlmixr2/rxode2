@@ -1875,6 +1875,10 @@
   tests can check the reason a subject failed.  A subject error raised from
   inside a parallel solve no longer drops the other subjects' reasons: they
   print before the error (#2586).
+- A failed steady-state solve with a GPU method (`gpuT54`, `gpuVern76`,
+  `gpuRos54p` and their composites) failed the subject with no reason line;
+  it now reports `IDID=` with the device integrator's reason, kept when
+  messages are silenced (#2602).
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
