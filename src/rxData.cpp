@@ -4903,6 +4903,26 @@ static inline double rxHmaxMean(double mean, double ss, double n, double hmaxSd)
   return mean + hmaxSd*sqrt(ss/(n-1));
 }
 
+// A computed hmax (hmax=NA or NULL) comes from the observation spacing, which
+// can be far smaller than the longest stretch a solve covers in one call (a
+// record gap or a steady-state interval); keep the cap from spending more than
+// half of maxsteps there (#2494)
+static inline double rxHmaxFloor(double hmax, double maxSeg, int mxstep) {
+  if (hmax > 0.0 && mxstep > 0 && maxSeg > 0.0) {
+    double lo = 2.0*maxSeg/mxstep;
+    if (hmax < lo) return lo;
+  }
+  return hmax;
+}
+
+// The longest stretch one solve call covers: the gap from the record before,
+// or a dose's interval (its steady-state cycles)
+static inline void rxHmaxSeg(double *seg, bool hasPrev, double tPrev, double t,
+                             bool dose, double ii) {
+  if (hasPrev && t - tPrev > *seg) *seg = t - tPrev;
+  if (dose && R_FINITE(ii) && ii > *seg) *seg = ii;
+}
+
 // Loads *dst from the event table's `attr` attribute, 1-based (record,
 // linked) row pairs, stored as the offset from the record to its linked row
 static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
@@ -4941,7 +4961,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   rx_solving_options_ind* ind;
   double tmp, hmax1 = 0.0, hmax1m = 0.0, hmax1mo, hmax1s=0.0,
     hmax1n=0.0, hmax2 = 0.0, hmax2m = 0.0, hmax2mo, hmax2s=0.0,
-    hmax2n=0.0, tlast;
+    hmax2n=0.0, tlast, seg1 = 0.0, seg2 = 0.0;
   int i, j;
   unsigned int nsub = 0;
   unsigned int nobs = 0, ndoses = 0;
@@ -5394,6 +5414,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         } else if (hmax0 == 0.0) {
           curHmax = groupHmax1;
         }
+        if (doMean || hmax0 == 0.0) curHmax = rxHmaxFloor(curHmax, seg1, op->mxstep);
         if (groupNAll > rx->maxAllTimes) rx->maxAllTimes = groupNAll;
         for (int gid = 0; gid < curIds.size(); ++gid) {
           ind = &(rx->subjects[nsub]);
@@ -5453,10 +5474,14 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           groupHmax1s = 0.0;
           groupHmax1n = 0.0;
           groupHmax1 = 0.0;
+          seg1 = 0.0;
           tlast = NA_REAL;
         }
         _globals.gii[i] = datIi[i];
         _globals.gamt[i] = amt[i];
+        rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
+                  isDose(_globals.gevid[i]), datIi[i]);
+        if (seg1 > seg2) seg2 = seg1;
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
           ndoses++;
@@ -5510,7 +5535,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       rx->nevid9 = nevid9;
       rx->nknot = nknot;
       if (doMean || hmax0 == 0.0){
-        op->hmax2 = hmax2;
+        op->hmax2 = rxHmaxFloor(hmax2, seg2, op->mxstep);
       } else {
         op->hmax2 = hmax0;
       }
@@ -5547,6 +5572,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
             } else {
               ind->HMAX = hmax0;
             }
+            if (doMean || hmax0 == 0.0) ind->HMAX = rxHmaxFloor(ind->HMAX, seg1, op->mxstep);
             ind = &(rx->subjects[nsub]);
             setupRxInd(ind, 1);
           }
@@ -5571,6 +5597,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           hmax1s=0.0;
           hmax1n=0.0;
           hmax1 = 0.0;
+          seg1 = 0.0;
           lastId=id[i];
           j=i;
           ind->ndoses=0;
@@ -5582,6 +5609,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         // Create index
         _globals.gii[i] = datIi[i];
         _globals.gamt[i] = amt[i];
+        rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
+                  isDose(_globals.gevid[i]), datIi[i]);
+        if (seg1 > seg2) seg2 = seg1;
 
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
@@ -5647,7 +5677,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         curcovi += ind->n_all_times;
       }
       if (doMean || hmax0 == 0.0){
-        op->hmax2 = hmax2;
+        op->hmax2 = rxHmaxFloor(hmax2, seg2, op->mxstep);
       } else {
         op->hmax2 = hmax0;
       }
@@ -5661,6 +5691,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       } else {
         ind->HMAX = hmax0;
       }
+      if (doMean || hmax0 == 0.0) ind->HMAX = rxHmaxFloor(ind->HMAX, seg1, op->mxstep);
     }
   }
   if (!rxSplineCovSetup(rx, rx->nsub)) {
