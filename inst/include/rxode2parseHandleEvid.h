@@ -1621,12 +1621,13 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
 // still the one the dose left (same solve, subject, record and dosenum).
 // `late`: another dose arrived after this dose's record time, so the history
 // before it is not the one getLag() read at that time.  `inf`: an infusion or
-// a steady-state dose (_esLagHistInf()).
+// a steady-state dose (_esLagHistInf()).  `tlN`: when > 0, the dose-time slots
+// from before the dose are esTlS[tlN, 2 tlN) (_esTlEvent()).
 typedef struct {
-  int on, gen, epoch, id, idx, cmt, dosenum, late, inf;
+  int on, gen, epoch, id, idx, cmt, dosenum, late, inf, tlN;
   _esTlHist h;
 } _esLagHistT;
-static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
+static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
 
 // The saved history belongs to this solve, subject and dose count
 static inline int _esLagHistOwn(rx_solving_options_ind *ind, int id) {
@@ -1676,7 +1677,19 @@ static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esT
   _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
   _esLagHist.late = _esLagHistLate(ind, h);
   _esLagHist.inf = _esLagHistInf(ind);
+  _esLagHist.tlN = 0;
   _esLagHist.h = *h;
+}
+
+// Swap the dose-time slots with their copy from before the dose (#2537)
+static inline void _esTlSlotSwap(rx_solving_options_ind *ind, int n) {
+  if (n <= 0 || ind->esTlS == NULL || ind->esTlSCap < 2 * n) return;
+  double *a = ind->esTlS, *b = a + n;
+  for (int i = 0; i < n; i++) {
+    double v = a[i];
+    a[i] = b[i];
+    b[i] = v;
+  }
 }
 
 static inline int _esLagHistDue(rx_solving_options_ind *ind, int id) {
@@ -1695,10 +1708,12 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   int hist = _esLagHistDue(ind, id), c = _esLagHist.cmt, used = ind->esTlUsed;
+  int tlN = hist ? _esLagHist.tlN : 0;
   _esTlHist h;
   if (hist) {
     h = _esLagHist.h;
     _esTlSwap(ind, c, &h);
+    _esTlSlotSwap(ind, tlN);
   }
   // the body sets 1 when this compartment's lag reads the dose history
   // (.rxEventSensMarkHist())
@@ -1715,6 +1730,7 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   ind->lagParent = 0;
   if (hist) {
     _esTlSwap(ind, c, &h);
+    _esTlSlotSwap(ind, tlN);
     if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed == 1) rxErrSetExt(ind, rxExtErrEsLagHist);
   }
   ind->esTlUsed = used || ind->esTlUsed == 1;
@@ -3157,7 +3173,8 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   int ns = s.ns, np = s.np, c = s.c;
   if (_esTlOn(ind, neq)) {
     s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-    if (_esTlBuf(ind, 2 * (ns + 1) * np * (1 + s.np2))) {
+    // the second half keeps the slots from before the dose (rxEsLag())
+    if (_esTlBuf(ind, 4 * (ns + 1) * np * (1 + s.np2))) {
       s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
     }
   }
@@ -3182,6 +3199,9 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   handleTlastInline(&xout, ind);
   _esLagHistArm(ind, id, &h);
   if (ind->dosenum != h.dosenum) {
+    int n = 2 * (ns + 1) * np * (1 + s.np2);
+    memcpy(ind->esTlS + n, ind->esTlS, (size_t)n * sizeof(double));
+    if (_esLagHistOwn(ind, id)) _esLagHist.tlN = n;
     _esTlRecord(&s, firstC, firstAny);
     if (moves && ind->esPendingJump != NULL) {
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
