@@ -1091,6 +1091,9 @@ rxInv <- function(matrix) {
 
 #' Get Omega^-1 and derivatives
 #'
+#' Deprecated: removed after the next nlmixr2est release; the
+#' C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate` stay for ABI until then.
+#'
 #' @param invObjOrMatrix Object for inverse-type calculations.  If
 #'   this is a matrix, setup the object for inversion
 #'   [rxSymInvCholCreate()] with the default arguments and return a

@@ -1,5 +1,12 @@
 # rxode2 (development version)
 
+## Deprecations
+
+- `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
+  its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
+  are deprecated and warn once per session.  nlmixr2est builds its own omega parameter map; the released
+  nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
+
 ## New features
 
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent

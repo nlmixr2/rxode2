@@ -1,5 +1,27 @@
 .rxSymInvEnv <- new.env(parent = emptyenv())
 .rxSymInvEnv$blockZeroFree <- NULL
+.rxSymInvEnv$warned <- character()
+
+# Warn once per session that a function of the Omega^-1 handle is deprecated.
+# The omega parameter map now lives in nlmixr2est; the functions are removed
+# after the next nlmixr2est release (the released nlmixr2est still calls them).
+.rxSymInvDeprecated <- function(fn) {
+  if (fn %in% .rxSymInvEnv$warned) {
+    return(invisible(NULL))
+  }
+  .rxSymInvEnv$warned <- c(.rxSymInvEnv$warned, fn)
+  warning(
+    sprintf(
+      paste0(
+        "'%s()' is deprecated and will be removed after the next nlmixr2est release; ",
+        "nlmixr2est now builds its own omega parameter map (rxInv() stays)"
+      ),
+      fn
+    ),
+    call. = FALSE
+  )
+  invisible(NULL)
+}
 
 #' Register how a non-block Omega zero is parameterized
 #'
@@ -35,6 +57,8 @@
 
 #' Creates a logical matrix for block matrixes.
 #'
+#' Deprecated: removed after the next nlmixr2est release.
+#'
 #' @param mat Matrix
 #' @param i Row/column where block matrix should be setup.
 #'
@@ -44,6 +68,7 @@
 #' @keywords internal
 #' @export
 rxBlockZeros <- function(mat, i) {
+  .rxSymInvDeprecated("rxBlockZeros")
   !((row(mat) > i & col(mat) > i) | (row(mat) <= i & col(mat) <= i))
 }
 rxIsBlock <- function(mat, i) {
@@ -308,12 +333,15 @@ rxSymInvC2 <- function(mat1, diag.xform = c("sqrt", "log", "identity"), allow.ca
 
 #' Return the dimension of the built-in derivatives/inverses
 #'
+#' Deprecated: removed after the next nlmixr2est release.
+#'
 #' @keywords internal
 #'
 #' @return dimension of built-in derivatives/inverses
 #'
 #' @export
 rxSymInvCholN <- function() {
+  .rxSymInvDeprecated("rxSymInvCholN")
   .Call(`_rxCholInv`, 0L, NULL, NULL)
 }
 
@@ -601,6 +629,8 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
 
 #' Creates an object for calculating Omega/Omega^-1 and derivatives
 #'
+#' Deprecated: removed after the next nlmixr2est release.
+#'
 #' @param mat Initial Omega matrix
 #' @param diag.xform transformation to diagonal elements of OMEGA. or `chol(Omega^-1)`
 #' @param create.env -- Create an environment to calculate the inverses. (By default TRUE)
@@ -621,6 +651,7 @@ rxSymInvCholCreate <- function(
   envir = parent.frame(),
   same = NULL
 ) {
+  .rxSymInvDeprecated("rxSymInvCholCreate")
   args <- as.list(match.call(expand.dots = TRUE))[-1]
   args <- args[names(args) != "create.env"]
   if (create.env) {

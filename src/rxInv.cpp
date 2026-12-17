@@ -66,6 +66,9 @@ arma::mat rxToCholOmega(arma::mat cholMat){
 
 //' Get Omega^-1 and derivatives
 //'
+//' Deprecated: removed after the next nlmixr2est release; the
+//' C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate` stay for ABI until then.
+//'
 //' @param invObjOrMatrix Object for inverse-type calculations.  If
 //'   this is a matrix, setup the object for inversion
 //'   [rxSymInvCholCreate()] with the default arguments and return a
@@ -110,6 +113,9 @@ arma::mat rxToCholOmega(arma::mat cholMat){
 //' rxSymInvChol(x, x$ini, "d(omegaInv)", 1L)
 // [[Rcpp::export]]
 RObject rxSymInvChol(RObject invObjOrMatrix, Nullable<NumericVector> theta = R_NilValue, std::string type = "cholOmegaInv", int thetaNumber = 0){
+  // Deprecated (removed after the next nlmixr2est release); warns once per session.
+  Function deprecated = as<Function>(Environment::namespace_env("rxode2")[".rxSymInvDeprecated"]);
+  deprecated("rxSymInvChol");
   if (invObjOrMatrix.isObject()){
     List invObj  = as<List>(invObjOrMatrix);
     if (theta.isNull()){
@@ -156,6 +162,8 @@ RObject rxSymInvChol(RObject invObjOrMatrix, Nullable<NumericVector> theta = R_N
   return R_NilValue;
 }
 
+// Deprecated C entry `_rxode2_rxSymInvCholEnvCalculate`: kept for ABI until the removal
+// after the next nlmixr2est release.
 // [[Rcpp::export]]
 RObject rxSymInvCholEnvCalculate(List obj, std::string what, Nullable<NumericVector> theta = R_NilValue){
   Environment e = as<Environment>(obj["env"]);
