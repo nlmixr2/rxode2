@@ -362,15 +362,18 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
       ind->tlastS[ind->cmt] != _time) {
     double curDose = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
     if (handleTlastInlineUpateDosingInformation(ind, &curDose, &tinf) == 0) return;
-    // ss = 2 keeps the earlier regimen, whose last dose may be later
+    // ss = 2 keeps the earlier regimen, whose last dose (time and amount) may
+    // be later
     int keep = ssLag && ind->wh0 == EVID0_SS20;
     ind->dosenum++;
-    if (!(keep && !ISNA(ind->tlast) && ind->tlast > _time)) ind->tlast = _time;
-    ind->curDose = curDose;
-    ind->curDoseS[ind->cmt] = ind->curDose;
+    if (!(keep && !ISNA(ind->tlast) && ind->tlast > _time)) {
+      ind->tlast = _time;
+      ind->curDose = curDose;
+    }
     if (ISNA(ind->tfirst)) ind->tfirst = _time;
     if (!(keep && !ISNA(ind->tlastS[ind->cmt]) && ind->tlastS[ind->cmt] > _time)) {
       ind->tlastS[ind->cmt] = _time;
+      ind->curDoseS[ind->cmt] = curDose;
     }
     if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _time;
   }

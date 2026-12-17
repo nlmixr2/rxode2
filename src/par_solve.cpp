@@ -6330,6 +6330,32 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// The dose history a lagged steady-state record leaves until its dose arrives
+// (handleTlastInline()); its cycles, which can dose through a companion record
+// (a modeled rate or duration), give it back when they end (#1920)
+struct ssLagHistScope {
+  rx_solving_options_ind *ind;
+  int c, dosenum;
+  double tlast, tlastS, tfirst, tfirstS, curDose, curDoseS;
+  ssLagHistScope(rx_solving_options_ind *ind_, int on) : ind(ind_), c(-1) {
+    rx_solving_options *op = &op_global;
+    int k = ind->cmt;
+    if (!on || k < 0 || k >= op->neq + op->extraCmt) return;
+    c = k;
+    dosenum = ind->dosenum;
+    tlast = ind->tlast; tlastS = ind->tlastS[c];
+    tfirst = ind->tfirst; tfirstS = ind->tfirstS[c];
+    curDose = ind->curDose; curDoseS = ind->curDoseS[c];
+  }
+  ~ssLagHistScope() {
+    if (c < 0) return;
+    ind->dosenum = dosenum;
+    ind->tlast = tlast; ind->tlastS[c] = tlastS;
+    ind->tfirst = tfirst; ind->tfirstS[c] = tfirstS;
+    ind->curDose = curDose; ind->curDoseS[c] = curDoseS;
+  }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6390,6 +6416,7 @@ void handleSS(int *neq,
       maxSS--; minSS--;
     }
     ind->doSS=1;
+    ssLagHistScope ssLagHist(ind, isSsLag);
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
     if (_esOn()) {
