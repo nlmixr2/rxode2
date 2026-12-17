@@ -64,6 +64,34 @@ rxTest({
     )
   })
 
+  test_that("a failed GPU steady state gives a reason line, silenced or not", {
+    .e <- et(amt = 1, ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
+    .line <- "[IDID=-1, the device integrator reached mxstep]: 1 warning(s) for subject(s): 1"
+    .gpu <- function(m) {
+      rxSolve(m, .e, params = c(k = 1), maxsteps = 2L, method = "gpuT54", gpuBackend = "cpu")
+    }
+    .m <- rxode2(.fsText)
+    expect_output(expect_error(.gpu(.m), "could not solve"), .line, fixed = TRUE)
+    expect_identical(.rxSolveWarnLast(), .line)
+    .m <- suppressMessages(rxode2(.fsText))
+    withr::defer(rxSuppressMsg())
+    expect_silent(expect_error(.gpu(.m), "could not solve"))
+    expect_identical(.rxSolveWarnLast(), .line)
+  })
+
+  test_that("a GPU composite probe leaves no line when its stiff solver takes over", {
+    .m <- rxode2(.fsText)
+    .e <- et(amt = 1, ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
+    .gpu <- function(...) {
+      rxSolve(.m, .e, params = c(k = 1000), maxsteps = 100L, method = "gpuT54", gpuBackend = "cpu", ...)
+    }
+    # alone, the GPU method fails this interval
+    expect_output(expect_error(.gpu(), "could not solve"), "IDID=-1", fixed = TRUE)
+    .r <- .gpu(stiff2 = 13L)
+    expect_true(all(is.finite(.r$y)))
+    expect_identical(.rxSolveWarnLast(), character(0))
+  })
+
   test_that("an error recorded inside the loop comes after the other subjects' reasons", {
     # hook 3 records an rxode2lincmt-style error from lsoda_prepare() and lets
     # the solve go on (test-parallel-solver-errors.R)
