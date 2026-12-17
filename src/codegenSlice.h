@@ -742,65 +742,63 @@ static inline int cslIdStartAt(const char *s, const char *p) {
   return p == s || !cslIdChar(p[-1]);
 }
 
-// Does s call transit() (_transit3P(/_transit4P()?
-static inline int cslLineReadsTransit(const char *s) {
-  for (const char *p = strstr(s, "_transit"); p != NULL; p = strstr(p + 1, "_transit")) {
-    if (cslIdStartAt(s, p) && isdigit((unsigned char)p[8])) return 1;
-  }
-  return 0;
-}
+// The part of a name after its family's prefix, at q, completes the name
+typedef int (*cslNameRest)(const char *q);
 
-// Does s call a dose-history macro: dosenum(), transit(), or _tad, _tafd,
-// _tlast, _tfirst, _dose or _podo, optionally with On, then one or two of 0/1,
-// then '('?
-static inline int cslLineReadsDoseHist(const char *s) {
-  static const char *fn[] = {"_tad", "_tafd", "_tlast", "_tfirst", "_dose", "_podo", NULL};
-  if (strstr(s, ".dosenum)") != NULL || cslLineReadsTransit(s)) return 1;
-  for (int k = 0; fn[k] != NULL; ++k) {
-    size_t n = strlen(fn[k]);
-    for (const char *p = strstr(s, fn[k]); p != NULL; p = strstr(p + 1, fn[k])) {
-      const char *q = p + n;
-      if (!strncmp(q, "On", 2)) q += 2;
-      if (!cslIdStartAt(s, p) || (*q != '0' && *q != '1')) continue;
-      ++q;
-      if (*q == '0' || *q == '1') ++q;
-      if (*q == '(') return 1;
+// Does s use a name of a family: one of prefixes (NULL-terminated) at the start
+// of an identifier, followed by what rest accepts?
+static inline int cslUsesName(const char *s, const char **prefixes, cslNameRest rest) {
+  for (int k = 0; prefixes[k] != NULL; ++k) {
+    size_t n = strlen(prefixes[k]);
+    for (const char *p = strstr(s, prefixes[k]); p != NULL; p = strstr(p + 1, prefixes[k])) {
+      if (cslIdStartAt(s, p) && rest(p + n)) return 1;
     }
   }
   return 0;
 }
 
-// Does s call lag(), lead(), diff(), first() or last() (or a 0 form) of a
-// variable, emitted as <fn>_<variable>(?
-static inline int cslLineReadsRecord(const char *s) {
-  static const char *fn[] = {"lag_", "lag0_", "lead_", "lead0_", "diff_", "diff0_",
-                             "first_", "last_", NULL};
-  for (int k = 0; fn[k] != NULL; ++k) {
-    size_t n = strlen(fn[k]);
-    for (const char *p = strstr(s, fn[k]); p != NULL; p = strstr(p + 1, fn[k])) {
-      const char *q = p + n;
-      while (cslIdChar(*q)) ++q;
-      if (cslIdStartAt(s, p) && q > p + n && *q == '(') return 1;
-    }
-  }
-  return 0;
+// dose-history macros (_tad0(, _tadOn1(, _tad01(): optionally On, one or two
+// of 0/1, then the call
+static inline int cslRestDoseHist(const char *q) {
+  if (!strncmp(q, "On", 2)) q += 2;
+  if (*q != '0' && *q != '1') return 0;
+  ++q;
+  if (*q == '0' || *q == '1') ++q;
+  return *q == '(';
 }
 
-// Does s read amt?
-static inline int cslLineReadsAmt(const char *s) {
-  for (const char *p = strstr(s, "amt"); p != NULL; p = strstr(p + 1, "amt")) {
-    if (cslIdStartAt(s, p) && !cslIdChar(p[3])) return 1;
-  }
-  return 0;
+// lag()-family macros (lag_<variable>(): a variable name, then the call
+static inline int cslRestRecord(const char *q) {
+  const char *e = q;
+  while (cslIdChar(*e)) ++e;
+  return e > q && *e == '(';
+}
+
+// transit() (_transit3P(, _transit4P()
+static inline int cslRestTransit(const char *q) {
+  return isdigit((unsigned char)*q);
+}
+
+// a whole name (amt)
+static inline int cslRestEnd(const char *q) {
+  return !cslIdChar(*q);
 }
 
 // Does generated line s read what changes as the solve passes the records, so
 // that a function of it differs between the sort and the record's data time:
 // the dose history (tad(), tafd(), tlast(), tfirst(), dose(), podo() and their
-// 0 forms, dosenum()), another record (lag(), lead(), diff(), first(), last()
-// and their 0 forms, of any variable) or amt (read through the dose counter)?
+// 0 forms, dosenum(), transit()), another record (lag(), lead(), diff(),
+// first(), last() and their 0 forms, of any variable) or amt (read through the
+// dose counter)?
 static inline int cslLineReadsHistory(const char *s) {
-  return cslLineReadsDoseHist(s) || cslLineReadsRecord(s) || cslLineReadsAmt(s);
+  static const char *hist[] = {"_tad", "_tafd", "_tlast", "_tfirst", "_dose", "_podo", NULL};
+  static const char *rec[] = {"lag_", "lag0_", "lead_", "lead0_", "diff_", "diff0_",
+                              "first_", "last_", NULL};
+  static const char *transit[] = {"_transit", NULL};
+  static const char *amt[] = {"amt", NULL};
+  return strstr(s, ".dosenum)") != NULL || cslUsesName(s, hist, cslRestDoseHist) ||
+    cslUsesName(s, transit, cslRestTransit) || cslUsesName(s, rec, cslRestRecord) ||
+    cslUsesName(s, amt, cslRestEnd);
 }
 
 // Can model line i give a different value at a record's data time than at the
