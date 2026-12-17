@@ -1894,15 +1894,18 @@
 .rxAdjointModelCache <- new.env(parent = emptyenv())
 
 # Key of a cache entry: rxode2's own model key (the parsed md5 every model carries, which also folds in
-# the options that change the parse), or rxMd5() of a model text; plus the inputs of the expansion.
-# Fixed length (an environment name is limited to 10000 bytes) and no rxNorm() on a cache hit.
+# the options that change the parse), or rxMd5() of a model text; plus the inputs of the expansion and the
+# rxCondition() in force.
+# Fixed length (an environment name is limited to 10000 bytes) and, with no condition set, no rxNorm().
 .rxAdjointModelKey <- function(object, tag, calcSens) {
   .md5 <- if (is.character(object) && length(object) == 1L) {
     rxode2::rxMd5(object)$digest
   } else {
     rxode2::rxModelVars(object)$md5[["parsed_md5"]]
   }
-  paste0(.md5, "##", tag, "##", paste(calcSens, collapse = ","))
+  # rxCondition() changes the text rxPrune() expands; look it up only when one is set (it parses the model)
+  .cnd <- if (length(.rxState$conditionLst) > 0L) digest::digest(rxCondition(object)) else ""
+  paste0(.md5, "##", tag, "##", paste(calcSens, collapse = ","), "##", .cnd)
 }
 
 # The expanded model is one long straight-line C function (megabytes for a model with several random

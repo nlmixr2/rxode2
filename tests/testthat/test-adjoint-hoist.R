@@ -46,7 +46,25 @@ test_that("hoist table and adjoint model cache keys over 10000 bytes work (envir
   expect_length(.r$defs, 1L) # equal trees share one statement
 })
 
+# Run the cache tests against an empty adjoint model cache and no rxCondition(), restoring both on exit, so
+# their mocked entries never reach a later test and a rerun in the same session starts clean.
+.localAdjointCacheState <- function(env = parent.frame()) {
+  .saved <- as.list(.rxAdjointModelCache, all.names = TRUE)
+  .cnd <- .rxState$conditionLst
+  rm(list = ls(.rxAdjointModelCache, all.names = TRUE), envir = .rxAdjointModelCache)
+  .rxState$conditionLst <- list()
+  withr::defer(
+    {
+      rm(list = ls(.rxAdjointModelCache, all.names = TRUE), envir = .rxAdjointModelCache)
+      list2env(.saved, envir = .rxAdjointModelCache)
+      .rxState$conditionLst <- .cnd
+    },
+    envir = env
+  )
+}
+
 test_that("adjoint model cache keys over 10000 bytes work", {
+  .localAdjointCacheState()
   .txt <- paste0(paste0("a", seq_len(1500), "=", seq_len(1500), collapse = "\n"), "\nd/dt(x)=-k*x")
   expect_gt(nchar(.txt, "bytes"), 10000L)
   .n <- 0L
@@ -67,6 +85,7 @@ test_that("adjoint model cache keys over 10000 bytes work", {
 })
 
 test_that("seeded adjoint cache key over 10000 bytes works", {
+  .localAdjointCacheState()
   .txt <- paste0(paste0("a", seq_len(1500), "=", seq_len(1500), collapse = "\n"), "\nd/dt(x)=-k*x")
   .n <- 0L
   testthat::local_mocked_bindings(
@@ -87,6 +106,7 @@ test_that("seeded adjoint cache key over 10000 bytes works", {
 })
 
 test_that("adjoint model cache is keyed by the model's parsed md5: no sharing between models, no rxNorm", {
+  .localAdjointCacheState()
   .m1 <- rxode2::rxode2("d/dt(x) = -k*x; y = x")
   .m2 <- rxode2::rxode2("d/dt(x) = -k*x*x; y = x")
   expect_identical(rxode2::rxModelVars(.m1)$params, rxode2::rxModelVars(.m2)$params)
@@ -115,4 +135,25 @@ test_that("adjoint model cache is keyed by the model's parsed md5: no sharing be
   .m(.m1, "k", stiff = TRUE) # the stiff flag is part of the key
   expect_identical(.n, 3L)
   expect_identical(.nNorm, 0L) # the key never builds the model text
+})
+
+test_that("adjoint model cache key follows rxCondition()", {
+  .localAdjointCacheState()
+  .m1 <- rxode2::rxode2("if (a == 1) { d/dt(x) = -k*x } else { d/dt(x) = -2*k*x }; y = x")
+  testthat::local_mocked_bindings(
+    .rxAdjointExpand = function(object, ...) list(text = rxode2::rxNorm(object), np = 1L),
+    .rxAdjointCompile = function(text) list(compiled = text),
+    .package = "rxode2"
+  )
+  .m <- utils::getFromNamespace(".rxAdjointModel", "rxode2")
+  .all <- .m(.m1, "k")
+  .cnd <- rxode2::rxNorm(.m1, TRUE)
+  for (.c in .cnd) {
+    rxode2::rxCondition(.m1, .c)
+    .r <- .m(.m1, "k")
+    expect_identical(.r$info$text, rxode2::rxNorm(.m1)) # the expansion of the condition in force
+    expect_false(identical(.r, .all))
+  }
+  rxode2::rxCondition(.m1, FALSE)
+  expect_identical(.m(.m1, "k"), .all)
 })
