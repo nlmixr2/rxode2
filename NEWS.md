@@ -1411,6 +1411,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The lag sensitivity column of a lagged steady-state dose (`ss = 1` or `2`)
+  whose `alag()` reads `t` now reads `d(alag)/dp` at the dose record, where the
+  lag itself is read, for each infusion stop of the cycle and for the starts,
+  stops and boluses pushed after the record; it was read at the stop record or
+  the pushed time and was off by several percent (#2476).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

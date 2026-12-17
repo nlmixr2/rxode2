@@ -1270,6 +1270,63 @@ RX_TLS_OBJ(static, esSSdFAllT, _esSSdFAllS);
 // R_unload_rxode2: no thread exiting after the unload runs this library's deleters (rxTls.h)
 extern "C" void rxTlsUnloadC(void) { rxTlsUnload(); }
 
+// A lagged ss dose reads alag() once, at its record (handleSS()): the lag jumps
+// of its cycle and of the records it pushes read d(alag)/dp there too, not at
+// the cycle clock, a stop record or a pushed time (rxode2#2476).  Live while
+// handleSS() runs; then kept per dose for its pushed records [idx0, idx1),
+// keyed by the subject and the first pushed record's time.
+typedef struct {
+  int id, idx0, idx1;
+  double t0, t;
+} esSSLagRegT;
+static thread_local esSSLagRegT _esSSLagReg[ES_SS_NREG];
+static thread_local int _esSSLagRegN = 0;
+static thread_local int _esSSLagOn = 0;
+static thread_local double _esSSLagT = 0.0;
+
+extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
+  if (_esSSLagOn) return _esSSLagT;
+  if (ind->idx >= 0) return t;
+  int i = -1 - ind->idx;
+  if (i >= ind->extraDoseN[0]) return t;
+  for (int j = _esSSLagRegN; j--;) {
+    esSSLagRegT *r = &_esSSLagReg[j];
+    if (r->id == ind->id && i >= r->idx0 && i < r->idx1 &&
+        ind->extraDoseTime[r->idx0] == r->t0) return r->t;
+  }
+  return t;
+}
+
+// Arms the live time for the rest of handleSS(); registers the pushed records on exit
+struct esSSLagScope {
+  rx_solving_options_ind *ind;
+  int extraN0;
+  bool on = false;
+  esSSLagScope(rx_solving_options_ind *i, int n0) : ind(i), extraN0(n0) {}
+  void arm(double t) {
+    on = true;
+    _esSSLagOn = 1;
+    _esSSLagT = t;
+  }
+  ~esSSLagScope() {
+    if (!on) return;
+    _esSSLagOn = 0;
+    int n1 = ind->extraDoseN[0];
+    if (n1 <= extraN0) return;
+    // a full table drops the oldest dose
+    if (_esSSLagRegN == ES_SS_NREG) {
+      memmove(_esSSLagReg, _esSSLagReg + 1, (ES_SS_NREG - 1) * sizeof(esSSLagRegT));
+      _esSSLagRegN--;
+    }
+    esSSLagRegT *r = &_esSSLagReg[_esSSLagRegN++];
+    r->id = ind->id;
+    r->idx0 = extraN0;
+    r->idx1 = n1;
+    r->t0 = ind->extraDoseTime[extraN0];
+    r->t = _esSSLagT;
+  }
+};
+
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
   _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
@@ -1291,6 +1348,7 @@ extern "C" void _esSSClear(int keep) {
     }
   }
   _esSSRegN = k;
+  if (!keep) _esSSLagRegN = 0;
   esSSLiveClear();
 }
 
@@ -6107,6 +6165,7 @@ void handleSS(int *neq,
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
+    esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
       // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
@@ -6123,6 +6182,7 @@ void handleSS(int *neq,
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      esLagT.arm(startTimeD);
       durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
     // First Reset
