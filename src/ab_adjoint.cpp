@@ -360,9 +360,10 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       }
     }
   };
-  std::vector<double> endCostate(nBase), lam;
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    if (!isObs(getEvid(ind, ind->ix[i]))) continue;
+  std::vector<double> endCostate(nBase), lam, seedV(nBase);
+  // The backward from observation record i for nk starting costates: seedOf(k, lam) fills the costate of the
+  // observed state (e_k, or a seed callback's covector), put(k, mu) takes its gradient (np)
+  auto obsSweep = [&](int i, int nk, auto &&seedOf, auto &&put) {
     double ti = ind->timeThread[ind->ix[i]];
     int cObs = -1;
     for (int c = (int)abAdjCalls.size() - 1; c >= 0; --c) { if (fabs(abAdjCalls[c].t1 - ti) < 1e-9) { cObs = c; break; } }
@@ -371,10 +372,11 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     // order tieOrder set, not every record at ti; out is the state after them
     cxRec(i);
     std::vector<abJump> obsEv = abEventsAt(ti, i, true, out);
-    for (int k = 0; k < nBase; ++k) {
+    for (int k = 0; k < nk; ++k) {
       std::fill(mu.begin(), mu.end(), 0.0);
+      seedOf(k, seedV.data());
       if (cObs >= 0) {
-        std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
+        std::copy(seedV.begin(), seedV.end(), endCostate.begin());
         // an observation at an event time reads the state after the jumps recorded
         // before it
         cxRec(i);
@@ -429,12 +431,44 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         // no call ends at ti: the observation is at t0, or at a reset (abs does not
         // integrate up to a reset).  It reads the initial conditions after the
         // jumps recorded before it.
-        std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
+        std::copy(seedV.begin(), seedV.end(), endCostate.begin());
         cxRec(i);
         abJumpT(obsEv, ti, out, endCostate.data(), mu.data());
         rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
       }
-      for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
+      put(k, mu.data());
+    }
+  };
+  if (rk4sSeedActive()) {
+    // Seeded (.rxAdjointSeeded()): every term is linear in the costate, so the backward from each
+    // observation starts at its covector and the gradients add up.  ok[cSub] is set by rk4sSeedRun().
+    auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
+      std::fill(g.begin(), g.end(), 0.0);
+      for (int o = (int)obsI.size() - 1; o >= 0; --o) {
+        const double *c = &cv[(size_t)o * nBase];
+        bool any = false;
+        for (int j = 0; j < nBase; ++j) any = any || c[j] != 0.0;
+        if (!any) continue;
+        obsSweep(obsI[o], 1, [&](int, double *l) { std::copy(c, c + nBase, l); },
+                 [&](int, const double *r) { for (int p = 0; p < np; ++p) g[p] += r[p]; });
+      }
+    };
+    auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cvs, double *g) {
+      rxAdjVec cv((size_t)obsI.size() * nBase);
+      std::vector<double> gk(np);
+      for (size_t k = 0; k < cvs.size(); ++k) {
+        std::copy(cvs[k], cvs[k] + cv.size(), cv.begin());
+        runSet(obsI, cv, gk);
+        std::copy(gk.begin(), gk.end(), g + k * np);
+      }
+    };
+    rk4sSeedRun(op, ind, cSub, nBase, np, NULL, runSet, runSets, false);
+  } else {
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      if (!isObs(getEvid(ind, ind->ix[i]))) continue;
+      double *out = getSolve(i);
+      obsSweep(i, nBase, [&](int k, double *l) { for (int j = 0; j < nBase; ++j) l[j] = (j == k) ? 1.0 : 0.0; },
+               [&](int k, const double *r) { for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = r[p]; });
     }
   }
   cxSet(-1);
