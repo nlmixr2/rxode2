@@ -1,7 +1,7 @@
 rxTest({
   # A dose into the same compartment while a modeled rate()/dur() infusion runs: the stop's jump sensitivities read
-  # the infusion's own amount (the record before the stop), not curDoseS[cmt], which the later dose changed
-  # (rxode2#2549).  Data, evid_() pushed and steady-state modeled starts, against central differences.
+  # the infusion's own amount, not curDoseS[cmt], which the later dose changed (rxode2#2549).  Data and evid_()
+  # starts sit right before their stop; a steady-state window stops as a fixed-rate record.  Central differences.
   .p <- c("eta_f", "tka")
   .th <- c(tka = log(0.5), eta_f = 0.2)
   .obs <- c(0, seq(0.13, 30, 0.21))
