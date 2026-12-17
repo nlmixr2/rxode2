@@ -2247,6 +2247,10 @@
   right-hand side reads them now matches the same regimen given as many
   repeated doses.  With `ss = 2`, a later dose of the earlier regimen keeps both
   its time and its amount (#1920).
+- With a lag longer than `ii`, an lhs `tlast()`, `tad()`, `dose()` or
+  `dosenum()` now sees the doses of the steady state's earlier intervals that
+  arrive after the record, as the right-hand side does; it kept the record's
+  values until its own lagged dose arrived (#2587).
 - An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
   now cancels the lagged doses of earlier records that have not yet arrived,
   as an `evid = 3`/`4` reset does and as NONMEM does (#1588).
