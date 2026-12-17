@@ -1029,6 +1029,9 @@ typedef struct rxEsShape {
   extern "C" thread_local int _esSSRec;
   extern "C" thread_local double _esSSF;
   extern "C" thread_local double *_esSSdF;
+  // the lagged steady-state record handleTlastInline() last recorded (#1920)
+  extern "C" thread_local void *_rxSsLagInd;
+  extern "C" thread_local int _rxSsLagIx, _rxSsLagN;
   extern "C" void _esSSClear(int keep);
   extern "C" void _esSSCancelled(rx_solving_options_ind *ind, int n0);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
@@ -1054,6 +1057,8 @@ typedef struct rxEsShape {
   extern __thread int _esSSRec;
   extern __thread double _esSSF;
   extern __thread double *_esSSdF;
+  extern __thread void *_rxSsLagInd;
+  extern __thread int _rxSsLagIx, _rxSsLagN;
   void _esSSClear(int keep);
   void _esSSCancelled(rx_solving_options_ind *ind, int n0);
   int _esSSSelect(rx_solving_options_ind *ind);

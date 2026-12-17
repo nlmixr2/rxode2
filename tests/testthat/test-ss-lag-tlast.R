@@ -74,9 +74,38 @@ rxTest({
     expect_equal(s$dd, c(100, 50))
   })
 
+  test_that("tafd() and dosenum() of a lagged steady-state record are unchanged", {
+    m <- rxode2({
+      alag(depot) <- lag
+      d/dt(depot) <- -depot
+      d/dt(central) <- depot - 0.2 * central
+      ta <- tafd()
+      dn <- dosenum()
+    })
+    ms <- rxode2(
+      "
+      alag(depot) <- exp(tlag + eta)
+      d/dt(depot) <- -depot
+      d/dt(central) <- depot - 0.2 * central
+      dn <- dosenum()
+      ",
+      calcSens = "eta"
+    )
+    for (.ss in 1:2) {
+      e <- et(amt = 100, cmt = "depot", ss = .ss, ii = 12, time = 0) |> et(c(0.3, 5))
+      s <- rxSolve(m, e, c(lag = 0.4))
+      # a steady state has no first dose: tafd() counts from the record
+      expect_equal(s$ta, c(0.3, 5))
+      expect_equal(s$dn, c(1, 2))
+      # counted once in a forward-sensitivity solve too
+      expect_equal(rxSolve(ms, e, c(tlag = log(0.4), eta = 0))$dn, c(1, 2))
+    }
+  })
+
   test_that("a lagged steady state's cycles dose the regimen's amount", {
     # whatever dose the record keeps before its own arrives (ss = 2 keeping a
-    # later dose, or ss = 1 whose previous arrival falls on an earlier dose)
+    # later dose, or ss = 1 whose previous arrival falls on an earlier dose's
+    # time, which the record replaces)
     m <- rxode2({
       alag(depot) <- lag
       dd <- dose(depot)
