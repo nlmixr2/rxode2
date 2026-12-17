@@ -10,7 +10,8 @@ rxTest({
       .s <- rxSolve(.m, et(amt = 1, cmt = "E") |> et(0:3), c(tka = -1, eta_ka = 0))
       .ref <- rxSolve(
         rxode2(paste0("ka <- exp(tka + eta_ka)\nd/dt(E) <- -ka*E\nx <- ", .f, "(E)")),
-        et(amt = 1, cmt = "E") |> et(0:3), c(tka = -1, eta_ka = 0)
+        et(amt = 1, cmt = "E") |> et(0:3),
+        c(tka = -1, eta_ka = 0)
       )
       expect_equal(.s$x, .ref$x, info = .f)
       # S = d E / d eta_ka = -t * ka * exp(-ka t) at ka = exp(-1)
