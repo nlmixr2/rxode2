@@ -71,6 +71,12 @@
   solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
   ODEs and `ssReset = TRUE` (#1728).
 - The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) reverse an `ss = 1` infusion shorter than `ii` into a compartment
+  with a lag time when its rate, duration or bioavailability is modeled
+  (`rate()`, `dur()`, `f()`), at the start of dosing or after earlier doses,
+  for a lag shorter or longer than `ii`.  It used to stop with an error naming
+  the lagged steady-state dose (#2218).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
   composite) and `liblsodaadj` support an `ss = 2`
   (steady-state superposition) infusion whose rate or duration is modeled
   (`rate()`/`dur()`, a periodic infusion shorter than `ii`), which used to stop

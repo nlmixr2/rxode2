@@ -158,6 +158,41 @@ rxTest({
     )
   })
 
+  test_that("a lagged steady-state infusion with a modeled rate(), dur() or f() (#2218)", {
+    .evR <- et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |> et(.ot)
+    .evD <- et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |> et(.ot)
+    # lag < ii, the window wrapping past the period end, and lag > ii (the earlier period's dose is pushed)
+    for (.lg in c(1.3, 3.3, 5.3)) {
+      .expectFo(paste0(.lgT, "\nrate(depot) <- rr"), .evR, c(.p, lg = .lg, rr = 60))
+      .expectFo(paste0(.lgT, "\ndur(depot) <- dd"), .evD, c(.p, lg = .lg, dd = 1.5))
+      .expectFo(
+        paste0(.lgT, "\nf(depot) <- fd"),
+        et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |> et(.ot),
+        c(.p, lg = .lg, fd = 0.7)
+      )
+    }
+    .expectFo(
+      paste0(.lgT, "\nf(depot) <- fd"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, dur = 1.5) |> et(.ot),
+      c(.p, lg = 3.3, fd = 0.7)
+    )
+    .expectFo(paste0(.lgT, "\nrate(depot) <- rr\nf(depot) <- fd"), .evR, c(.p, lg = 3.3, rr = 60, fd = 0.7))
+    .expectFo(paste0(.lgT, "\ndur(depot) <- dd\nf(depot) <- fd"), .evD, c(.p, lg = 5.3, dd = 1.5, fd = 0.7))
+  })
+
+  test_that("an interior lagged steady-state infusion with a modeled rate(), dur() or f() (#2218)", {
+    .ev <- function(rate) {
+      et(amt = 50, cmt = "cen") |>
+        et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 1, rate = rate) |>
+        et(.ot2)
+    }
+    for (.lg in c(1.3, 3.3, 5.3)) {
+      .expectFo(paste0(.lgT, "\nrate(depot) <- rr"), .ev(-1), c(.p, lg = .lg, rr = 60))
+      .expectFo(paste0(.lgT, "\nf(depot) <- fd"), .ev(50), c(.p, lg = .lg, fd = 0.7))
+    }
+    .expectFo(paste0(.lgT, "\ndur(depot) <- dd"), .ev(-2), c(.p, lg = 3.3, dd = 1.5))
+  })
+
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
     .refused <- function(txt, ev, p) {
       .out <- utils::capture.output(
@@ -168,11 +203,6 @@ rxTest({
       )
       expect_true(any(grepl("steady-state dose into a compartment with a lag time", .out)))
     }
-    .refused(
-      paste0(.lgT, "\nf(depot) <- fd"),
-      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |> et(.ot),
-      c(.p, lg = 1.3, fd = 0.7)
-    )
     .refused(
       .lgT,
       et(amt = 50, cmt = "depot") |>
