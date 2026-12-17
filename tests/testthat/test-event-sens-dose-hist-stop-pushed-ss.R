@@ -27,9 +27,9 @@ rxTest({
   }
   # a steady-state infusion into depot, then a dose while it runs; ss = 2 adds
   # its steady state to a bolus given before it
-  .evSs <- function(ss) {
+  .evSs <- function(ss, ii = 12) {
     function(rate) {
-      .e <- et(time = 1, amt = 100, rate = rate, cmt = "depot", ss = ss, ii = 12) |>
+      .e <- et(time = 1, amt = 100, rate = rate, cmt = "depot", ss = ss, ii = ii) |>
         et(time = 1.5, amt = 50, rate = rate, cmt = "depot") |>
         et(seq(0.13, 12, 0.21))
       if (ss == 2) {
@@ -114,26 +114,30 @@ rxTest({
   .scenarios <- list(
     "pushed with evid_()" = NULL,
     "ss = 1" = .evSs(1),
-    "ss = 2" = .evSs(2)
+    "ss = 2" = .evSs(2),
+    # the infusions last longer than ii: several pushed stops of one ss dose
+    "ss = 1 longer than ii" = .evSs(1, 1)
   )
 
   for (.nm in names(.scenarios)) {
     .ev <- .scenarios[[.nm]]
+    # f() with a dur() longer than ii and a dose during it is rxode2#2577
+    .cs <- if (.nm == "ss = 1 longer than ii") .cases[-6] else .cases
 
     test_that(paste0("a modeled infusion ", .nm, " keeps its start's dose history to the stop (rxode2#2550)"), {
-      for (.c in .cases) {
+      for (.c in .cs) {
         .expectFd(.c[[1]], .c[[2]], .atDose, "fd", .ev)
       }
     })
 
     test_that(paste0("the same, ", .nm, ", with the default re-read controls (rxode2#2550)"), {
-      for (.c in .cases) {
+      for (.c in .cs) {
         .expectFd(.c[[1]], .c[[2]], list(), NULL, .ev)
       }
     })
 
     test_that(paste0("second order, ", .nm, ", under both sets of controls (rxode2#2550)"), {
-      for (.c in .cases) {
+      for (.c in .cs) {
         .expectFd2(.c[[1]], .c[[2]], .atDose, .ev)
         .expectFd2(.c[[1]], .c[[2]], list(), .ev)
       }
