@@ -26,8 +26,10 @@ extern "C" {
    lower bound, "(at least <N> more)".  The table holds MAX_MESSAGES distinct
    messages; when new ones arrived after it filled, the summary ends with
        [more than <MAX_MESSAGES> distinct messages]: <count> warning(s) not shown
-   No-op if no warnings accumulated.  Safe to call from serial code; uses an
-   OpenMP critical region internally.
+   Prints nothing if no warnings accumulated.  Safe to call from serial code; uses an
+   OpenMP critical region internally.  Pushes are kept and the lines built
+   even when messages are silenced (getSilentErr()); the last flush's lines
+   are returned by _rxode2_rxSolveWarnLast() (R: .rxSolveWarnLast()).
 
    Reset: drop all state without printing.
 
