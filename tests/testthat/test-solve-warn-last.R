@@ -53,6 +53,17 @@ rxTest({
     expect_true(any(grepl("^\\[exit of dop853 at x = ", .rxSolveWarnLast())))
   })
 
+  test_that("a failed steady state's line is kept when messages are silenced", {
+    .m <- suppressMessages(rxode2(.fsText))
+    withr::defer(rxSuppressMsg())
+    .e <- et(amt = 1, ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
+    expect_silent(expect_error(rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L), "could not solve"))
+    expect_identical(
+      .rxSolveWarnLast(),
+      "[IDID=-1, excess work done on this call (perhaps wrong jt).]: 1 warning(s) for subject(s): 1"
+    )
+  })
+
   test_that("an error recorded inside the loop comes after the other subjects' reasons", {
     # hook 3 records an rxode2lincmt-style error from lsoda_prepare() and lets
     # the solve go on (test-parallel-solver-errors.R)
@@ -81,6 +92,8 @@ rxTest({
     rxSetSilentErr(1L)
     withr::defer(rxSuppressMsg())
     expect_silent(.Call("_rxTestSolveWarnLabels", c("101", "202"), c(0L, 1L), TRUE, 64L, PACKAGE = "rxode2"))
+    expect_identical(.rxSolveWarnLast(), character(0))
+    expect_silent(.Call("_rxTestSolveWarnStat", c(1, 2), PACKAGE = "rxode2"))
     expect_identical(.rxSolveWarnLast(), character(0))
     expect_silent(.Call("_rxTestSolveErrPush", c(1073741824L, 2L), PACKAGE = "rxode2"))
     expect_match(.rxSolveWarnLast(), "do not support steady-state doses]: 1 warning(s)", fixed = TRUE)
