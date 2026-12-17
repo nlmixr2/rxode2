@@ -543,24 +543,17 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
     )
   }
   # slot terms of forcing `.e` differentiated by p (first order); with `.q`, of
-  # the first-order forcing `.e` of p differentiated by q
+  # the first-order forcing `.e` of p differentiated by q (.rxTlSensTerms())
   .tlTerms <- function(.e, .p, .q = NULL) {
-    .add <- .zero
     if (is.null(.tl)) {
-      return(.add)
+      return(.zero)
     }
-    .ip <- match(.p, calcSens) - 1L
-    for (.c in .tl$calls) {
-      if (is.null(.q)) {
-        .add <- .add + .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(.tl, .c, .ip)
-      } else {
-        .add <- .add +
-          .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(.tl, .c, match(.q, calcSens) - 1L) +
-          symengine::D(.e, .rxTlSym(.tl, .c, .ip)) *
-            .rxTlSym(.tl, .c, .ip, match(.q, calcSens2) - 1L, length(calcSens2))
-      }
+    .t <- if (is.null(.q)) {
+      .rxTlSensTerms(.e, .tl, match(.p, calcSens) - 1L, calcSens)
+    } else {
+      .rxTlSensTerms(.e, .tl, match(.q, calcSens) - 1L, calcSens, calcSens2)
     }
-    .add
+    if (is.null(.t)) .zero else .t
   }
 
   # 2. Split the system the way indLin() does: dX/dt = A.X + F(X), with A

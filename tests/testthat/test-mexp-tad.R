@@ -21,7 +21,14 @@ rxTest({
     et(seq(0.9, 12, by = 0.7))
 
   test_that("matExp sensitivities of tad()/tlast()/tafd()/tfirst() with a modeled alag() match the ODE path (#1921)", {
-    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "tlast0(depot)", "tad()", "tafd0(depot)")) {
+    for (.h in c(
+      "tad0(depot)",
+      "(t-tlast0(depot))",
+      "tlast0(depot)",
+      "tad()",
+      "tafd0(depot)",
+      "(tad0(depot)+tlast0(depot))"
+    )) {
       .m <- .mexpTad(.h)
       mm <- rxode2(rxSensMatExp(.m, calcSens = .p, calcSens2 = .p))
       mo <- rxode2(.m, calcSens = .p, calcSens2 = .p, eventSens = "jump")
