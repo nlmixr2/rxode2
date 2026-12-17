@@ -18,6 +18,7 @@ cvode
 par-dop853
 rk4
 solve-failed-subject
+solve-error-reasons
 # events
 event
 et
