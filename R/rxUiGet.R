@@ -371,6 +371,55 @@ rxUiGet.muRefTable <- function(x, ...) {
 attr(rxUiGet.muRefTable, "desc") <- "table of mu-referenced items in a model"
 attr(rxUiGet.muRefTable, "rstudio") <- NA # passthrough
 
+# Literal uses of each name in the model lines (an assignment counts its
+# right-hand side only); 2L (">1", conservative) when the lines are unknown.
+.muRefNameUses <- function(lst, names) {
+  .names <- as.character(names)
+  if (is.null(lst)) {
+    return(stats::setNames(rep(2L, length(.names)), .names))
+  }
+  .cnt <- function(e, nm) {
+    if (is.name(e)) {
+      return(as.integer(identical(as.character(e), nm)))
+    }
+    if (is.call(e)) {
+      return(sum(vapply(as.list(e)[-1L], .cnt, integer(1), nm = nm)))
+    }
+    0L
+  }
+  .asg <- function(e) {
+    is.call(e) && length(e) == 3L && (identical(e[[1]], quote(`<-`)) || identical(e[[1]], quote(`=`)))
+  }
+  stats::setNames(
+    vapply(
+      .names,
+      function(nm) {
+        sum(vapply(lst, function(e) .cnt(if (.asg(e)) e[[3]] else e, nm), integer(1)))
+      },
+      integer(1)
+    ),
+    .names
+  )
+}
+
+#' @export
+#' @rdname rxUiGet
+rxUiGet.muRefUse <- function(x, ...) {
+  .x <- x[[1]]
+  .lst <- tryCatch(get("lstExpr", .x), error = function(e) NULL)
+  .ini <- get("iniDf", .x)
+  .pairs <- get("muRefDataFrame", .x)
+  .pairs$nEtaOnTheta <- vapply(.pairs$theta, function(th) sum(.pairs$theta == th), integer(1), USE.NAMES = FALSE)
+  .pairs$thetaUses <- unname(.muRefNameUses(.lst, .pairs$theta))
+  .pairs$etaUses <- unname(.muRefNameUses(.lst, .pairs$eta))
+  .cov <- get("muRefCovariateDataFrame", .x)
+  .cov$coefFixed <- as.logical(.ini$fix[match(.cov$covariateParameter, .ini$name)])
+  .cov$coefUses <- unname(.muRefNameUses(.lst, .cov$covariateParameter))
+  list(pairs = .pairs, cov = .cov)
+}
+attr(rxUiGet.muRefUse, "desc") <- "mu-reference pairs and covariates with sharing information"
+attr(rxUiGet.muRefUse, "rstudio") <- NA # passthrough
+
 #' @rdname rxUiGet
 #' @export
 rxUiGet.multipleEndpoint <- function(x, ...) {
