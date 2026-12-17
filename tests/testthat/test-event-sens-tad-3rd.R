@@ -103,15 +103,43 @@ rxTest({
   test_that("a time variation too fast for the moving third-order rows gives non-finite sensitivities", {
     .ode <- "
       alag(depot) <- exp(tlag + eta_lag)
-      d/dt(depot) <- -exp(tka) * depot * (1 + 0.1 * sin(3000 * t))
+      d/dt(depot) <- -exp(tka) * depot * (1 + 0.1 * sin(30000 * t))
       d/dt(central) <- exp(tka) * depot - 0.2 * central"
     .p <- "eta_lag"
-    m3 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, calcSens3 = .p, eventSens = "jump")
+    .pars <- c(tka = 0, tlag = log(0.4), eta_lag = 0)
     e <- et(amt = 100, cmt = "depot") |> et(c(0.2, 1, 2))
+    m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+    s2 <- as.data.frame(rxSolve(m2, e, .pars, method = "dop853"))
+    expect_true(all(is.finite(s2$rx__sens_central_BY_eta_lag_BY_eta_lag__)))
+    m3 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, calcSens3 = .p, eventSens = "jump")
     expect_error(
-      suppressWarnings(rxSolve(m3, e, c(tka = 0, tlag = log(0.4), eta_lag = 0), method = "dop853")),
+      suppressWarnings(rxSolve(m3, e, .pars, method = "dop853")),
       "could not solve"
     )
+  })
+
+  test_that("third-order tad() sensitivities with fewer calcSens2/calcSens3 parameters match the full sets", {
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0.1, eta_lag = 0.1, tcl = log(2), tv = log(10))
+    e <- et(amt = 100, cmt = "depot") |>
+      et(amt = 100, time = 6, cmt = "depot") |>
+      et(seq(0.9, 12, by = 0.7))
+    .ode <- "
+      ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
+      alag(depot) <- exp(tlag + eta_lag) * (1 + eta_ka)
+      d/dt(depot) <- -ka * depot * (1 + 0.1 * tad0(depot))
+      d/dt(central) <- ka * depot - cl / v * central - 0.02 * tad0(depot) * central"
+    .p2 <- c("eta_ka", "eta_lag")
+    .p1 <- c(.p2, "tcl")
+    .sol <- function(m) {
+      as.data.frame(rxSolve(m, e, pars, atol = 1e-12, rtol = 1e-12, method = "dop853"))
+    }
+    a <- .sol(rxode2(.ode, calcSens = .p1, calcSens2 = .p2, calcSens3 = .p2, eventSens = "jump"))
+    b <- .sol(rxode2(.ode, calcSens = .p1, calcSens2 = .p1, calcSens3 = .p1, eventSens = "jump"))
+    .c <- grep("^rx__sens_", names(a), value = TRUE)
+    expect_true(any(grepl("_BY_.*_BY_.*_BY_", .c)))
+    for (.n in .c) {
+      expect_equal(a[[.n]], b[[.n]], tolerance = 1e-8, label = .n)
+    }
   })
 
   test_that("third order with a modeled alag() and a right-hand side reading t matches FD (#1921)", {
