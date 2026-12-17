@@ -1052,10 +1052,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         // the backward starts at the covector scaled to unit size (CVODE's absolute tolerance applies to the
         // costate as it does to a unit seed); the gradient is scaled back, exact by linearity
         double sc = 0.0;
-        for (int j = 0; j < nBase; ++j) sc = std::max(sc, fabs(c[j]));
+        bool fin = true;   // a non-finite covector declines the subject before any backward starts
+        for (int j = 0; j < nBase; ++j) { fin = fin && std::isfinite(c[j]); sc = std::max(sc, fabs(c[j])); }
         const int oi = obsI[o] < (int)obsOf.size() ? obsOf[obsI[o]] : -1;
-        if (sc == 0.0) continue;
-        bool done = std::isfinite(sc) && oi >= 0 &&
+        if (fin && sc == 0.0) continue;
+        bool done = fin && oi >= 0 &&
           obsSweep(oi, 1, [&](int, double *l) { for (int j = 0; j < nBase; ++j) l[j] = c[j] / sc; },
                    [&](int, const double *r) { for (int p = 0; p < np; ++p) g[p] += sc * r[p]; });
         if (!done) { std::fill(g.begin(), g.end(), R_NaN); return; }

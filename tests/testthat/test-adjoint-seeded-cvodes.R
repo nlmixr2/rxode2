@@ -146,6 +146,10 @@ rxTest({
     .cov[[2]] <- .cov[[2]][-1, , drop = FALSE]
     .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = "cvodesadj")
     expect_equal(.r$ok, c(1L, 0L, 1L))
+    # a covector with a missing entry (and no other nonzero one) declines its subject too
+    .cov[[2]] <- rbind(c(0, NA_real_), .cov[[2]])
+    .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = "cvodesadj")
+    expect_equal(.r$ok, c(1L, 0L, 1L))
   })
 
   test_that("a small cover gives the scaled gradient at the default tolerances", {
