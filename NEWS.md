@@ -1411,6 +1411,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
+  stop for the bolus it gets there, while the infusion reads `f()` at its dose.  With an `f()` that reads `t` or a
+  time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
+  window's start record (#2523).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
