@@ -1585,6 +1585,16 @@ rxTest({
     )
   })
 
+  test_that("third-order jumps of a moving alag() with a right-hand side that reads the time build (#1921)", {
+    .m <- "
+      d/dt(depot)   = -0.7 * depot * exp(-0.01 * t)
+      d/dt(central) =  0.7 * depot - 0.2 * central
+    "
+    expect_no_error(
+      rxode2(paste("alag(depot) <- exp(tp)", .m), calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump")
+    )
+  })
+
   test_that("third-order jumps of a moved stop or lag with a right-hand side that reads the time (#3137)", {
     # x_tt / x_tta / x_ttt carry the explicit time derivatives of the right-hand
     # side; reference: Richardson differences of the second order
