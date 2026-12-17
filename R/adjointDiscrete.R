@@ -2159,7 +2159,8 @@
 #' lag time that is an `ss = 2` dose, lasts `ii` or longer, or has a modeled
 #' `rate()`, `dur()` or `f()` and starts or ends at the record (a lag that is a
 #' multiple of `ii`, or lag plus duration equal to `ii`) or is followed by
-#' another steady-state dose before its lagged doses have run: the solve stops
+#' another steady-state dose before its lagged doses have run, or starts on
+#' the same step as another modeled dose into its compartment: the solve stops
 #' with an error naming it.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
