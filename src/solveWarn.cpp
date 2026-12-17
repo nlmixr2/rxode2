@@ -22,6 +22,7 @@
 #include "rxProtect.h"
 
 #include "rxPrintfFormat.h"
+extern "C" int getSilentErr(void);
 extern "C" void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 extern "C" const char *rxGetId(int id);
 extern "C" const char *rxGetIdSim(int id, int *sim);
@@ -75,6 +76,9 @@ struct WarnEntry {
 };
 
 static std::map<std::string, WarnEntry> g_warn;
+// The lines the last flush gave, printed or not (silenced); read by
+// _rxode2_rxSolveWarnLast() so a test can check a failed subject's reasons.
+static std::vector<std::string> g_lastLines;
 /* pushes of a new message while the table was full, since the last flush */
 static int g_dropped = 0;
 
@@ -90,6 +94,8 @@ extern "C" void rxSolveWarnReset(void) {
     g_warn.clear();
     g_dropped = 0;
   }
+  // a solve that stops before its flush must not show the last one's lines
+  g_lastLines.clear();
 }
 
 static void rxSolveWarnPushV(int id, int nStat, const double *stat,
@@ -119,8 +125,27 @@ static void rxSolveWarnPushV(int id, int nStat, const double *stat,
   for (int k = 0; k < nUse; k++) e.stats[k].add(stat[k]);
 }
 
+// As rxSolveWarnPush(), kept even when messages are silenced: a failed
+// subject's reasons, which .rxSolveWarnLast() returns
+extern "C" void rxSolveWarnPushReason(int id, const char *msg0, ...) {
+  if (msg0 == NULL) return;
+#ifdef _OPENMP
+#pragma omp critical(rxSolveWarn)
+#endif
+  {
+    va_list args;
+    va_start(args, msg0);
+    try {
+      rxSolveWarnPushV(id, 0, NULL, msg0, args);
+    } catch (...) {
+    }
+    va_end(args);
+  }
+}
+
 extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
   if (msg0 == NULL) return;
+  if (getSilentErr() != 0) return;
 #ifdef _OPENMP
 #pragma omp critical(rxSolveWarn)
 #endif
@@ -140,6 +165,7 @@ extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
 extern "C" void rxSolveWarnPushStat(int id, int nStat, const double *stat,
                                     const char *msg0, ...) {
   if (msg0 == NULL) return;
+  if (getSilentErr() != 0) return;
 #ifdef _OPENMP
 #pragma omp critical(rxSolveWarn)
 #endif
@@ -194,10 +220,6 @@ static void rxSolveWarnAppend(std::string &out, const char *fmt, ...) {
   va_end(args);
   out.append(buf);
 }
-
-// The lines the last flush gave, printed or not (silenced); read by
-// _rxSolveWarnLast() so a test can check a failed subject's reasons.
-static std::vector<std::string> g_lastLines;
 
 extern "C" void rxSolveWarnFlush(int maxIds) {
   if (maxIds < 1) maxIds = 1;
@@ -279,4 +301,11 @@ extern "C" SEXP _rxode2_rxSolveWarnLast(void) {
     SET_STRING_ELT(ret, (R_xlen_t)i, Rf_mkChar(g_lastLines[i].c_str()));
   }
   return ret;
+}
+
+// Drop the last flush's lines; rxSolve() does so before it dispatches, so a
+// solve that stops before its flush shows none
+extern "C" SEXP _rxode2_rxSolveWarnLastClear(void) {
+  g_lastLines.clear();
+  return R_NilValue;
 }
