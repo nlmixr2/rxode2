@@ -28,7 +28,7 @@ rxTest({
 
   # the solve (or its error message), its warnings and the reason lines it
   # printed; tolerances tight enough to compare with the closed form at 1e-7
-  .lsSolve <- function(method, t0, maxsteps) {
+  .lsSolve <- function(method, t0, maxsteps, hmax = NA_real_) {
     .ev <- data.frame(
       id = 1L,
       time = t0 + c(0, 1, 3, 4, 6),
@@ -47,6 +47,7 @@ rxTest({
             atol = 1e-10,
             rtol = 1e-10,
             maxsteps = maxsteps,
+            hmax = hmax,
             returnType = "data.frame"
           ),
           error = conditionMessage
@@ -71,9 +72,9 @@ rxTest({
     expect_identical(.r$reason, character(0), label = .lab)
   }
 
-  .lsFail <- function(method, t0, reasons, maxsteps = 70000L) {
+  .lsFail <- function(method, t0, reasons, maxsteps = 70000L, hmax = 1) {
     .lab <- paste(method, "t0 =", t0, "maxsteps =", maxsteps)
-    .r <- .lsSolve(method, t0, maxsteps)
+    .r <- .lsSolve(method, t0, maxsteps, hmax)
     expect_identical(.r$s, "could not solve the system", label = .lab)
     expect_identical(.r$w, character(0), label = .lab)
     expect_identical(
@@ -86,7 +87,8 @@ rxTest({
   test_that("liblsoda solves a span whose states decay through the subnormal range", {
     .lsMatch("liblsoda", 3000)
     .lsMatch("liblsoda", 1e4)
-    # the default hmax caps the steps, so 1e5 needs more than maxsteps
+    # a computed hmax is floored to fit maxsteps (#2494), so an explicit hmax = 1
+    # caps the steps: 1e5 needs more than maxsteps
     .lsFail("liblsoda", 1e5, "IDID=-1, excess work done on this call (perhaps wrong jt).")
     .lsMatch("liblsoda", 1e5, maxsteps = 200000L)
   })
@@ -101,7 +103,8 @@ rxTest({
   test_that("dop853 solves a span whose states decay through the subnormal range", {
     .lsMatch("dop853", 3000)
     .lsMatch("dop853", 1e4)
-    .r <- .lsSolve("dop853", 1e5, 70000L)
+    # the floored hmax fits 1e5 into 70000 steps, 1e6 needs more
+    .r <- .lsSolve("dop853", 1e6, 70000L)
     expect_identical(.r$s, "could not solve the system")
     expect_identical(.r$w, character(0))
     expect_identical(length(.r$reason), 1L)
