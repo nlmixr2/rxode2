@@ -75,3 +75,37 @@ rxTest({
     }
   })
 })
+
+rxTest({
+  .rxi <- function(.n) utils::getFromNamespace(.n, "rxode2")
+
+  test_that("an interrupt in the join leaves the scope open so a later end joins the pending builds", {
+    .txt <- sprintf("a = 0.4129; d/dt(x) = -a*x + 0*%.0f", as.numeric(Sys.time()) * 1000)
+    withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L), {
+      .env <- .rxi(".rxCompileAsyncEnv")
+      .on0 <- .env$on
+      .tok <- .rxi(".rxCompileAsyncBegin")()
+      on.exit(suppressMessages(try(.rxi(".rxCompileAsyncEnd")(.tok), silent = TRUE)), add = TRUE)
+      .m <- suppressMessages(rxode2(.txt))
+      expect_false(is.null(.env$pend[[rxDll(.m)]]))
+      .real <- .rxi(".rxCompileJoinAll")
+      .n <- 0L
+      testthat::local_mocked_bindings(
+        .rxCompileJoinAll = function(keep = character(0)) {
+          .n <<- .n + 1L
+          if (.n == 1L) stop("simulated interrupt")
+          .real(keep)
+        },
+        .package = "rxode2"
+      )
+      expect_error(.rxi(".rxCompileAsyncEnd")(.tok), "simulated interrupt")
+      expect_true(.tok$open)
+      expect_equal(.env$on, .on0 + 1L)
+      expect_false(is.null(.env$pend[[rxDll(.m)]]))
+      suppressMessages(.rxi(".rxCompileAsyncEnd")(.tok))
+      expect_false(.tok$open)
+      expect_equal(.env$on, .on0)
+      expect_length(.env$pend, 0L)
+    })
+  })
+})

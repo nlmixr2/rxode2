@@ -79,9 +79,16 @@
     # already ended (an on.exit() after an explicit end): leave `keep` pending
     return(invisible())
   }
-  tok$open <- FALSE
-  .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
-  .rxCompileAsyncEnv$cores <- utils::head(.rxCompileAsyncEnv$cores, -1L)
+  # The scope closes only once the join has run through (a failed build still
+  # counts: all are joined, then the error is raised).  An interrupt in the join
+  # leaves the scope open, so calling this again joins what is still pending.
+  on.exit({
+    if (!length(setdiff(names(.rxCompileAsyncEnv$pend), keep))) {
+      tok$open <- FALSE
+      .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
+      .rxCompileAsyncEnv$cores <- utils::head(.rxCompileAsyncEnv$cores, -1L)
+    }
+  })
   .rxCompileJoinAll(keep)
 }
 
