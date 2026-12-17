@@ -1896,9 +1896,10 @@
 
 ### Steady state
 - A pushed dose (such as the stop of a steady-state infusion longer than `ii`)
-  given at the time of a later modeled `rate()`/`dur()` dose was applied a
-  second time after that dose, so the infusion stopped twice and the states
-  and sensitivities were wrong from then on.  It is now applied once (#2577).
+  was applied a second time when, at its own time, a later dose pushed another
+  one or a modeled `rate()`/`dur()` dose moved its stop, so the infusion
+  stopped twice and the states and sensitivities were wrong from then on.  It
+  is now applied once (#2577).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
