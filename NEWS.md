@@ -304,6 +304,12 @@
   after `addSecondAbsorption()`: in a split model it moves the first
   path's fraction into `transit()`'s bioavailability, and it accepts
   the deprecated `model =` alias like the rest of the family.
+- `addFirstPassEffect()` adds a first-pass effect to a
+  parent-metabolite model: the dose is split between the parent's and the
+  metabolite's central compartments with a logit `fd` (initial 0.5), each
+  absorbed with its own process (`ka`/`kam` or `tk0`/`tk0m`), and the
+  dose line is not duplicated.  With `apportionment = FALSE` the split is
+  left to the two absorption rates.
 - `addMetabolite(transform = "rate")` adds the library's transfer form:
   a free parent-to-metabolite rate `kpm` added to the parent's total loss
   (`- kpm * central`, `+ kpm * central` into the metabolite), with an
