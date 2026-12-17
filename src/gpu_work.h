@@ -161,7 +161,7 @@ extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
   rx_solve *rx = getRxSolve_();
   if (rxGpuSolveCfg.dims[RXG_D_DELAY]) {
     // the delay() history would restart every interval
-    rxSolveWarnPush(ind->id, "steady state is not supported with delay() by the GPU methods");
+    rxSolveWarnPushReason(ind->id, "steady state is not supported with delay() by the GPU methods");
     *istate = -3;
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
     return;
