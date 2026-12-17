@@ -1587,7 +1587,8 @@
 
 ### Solving
 
-- A failed subject's `solve error:` reasons were dropped, not just left
+- A failed subject's reasons (`solve error:` and solver `IDID=` lines) were
+  dropped, not just left
   unprinted, once rxode2's messages were silenced (`rxode2()` under
   `suppressMessages()`, which rxode2 itself does internally, silences them
   until the next `rxode2()` call).  They are now always recorded, and the

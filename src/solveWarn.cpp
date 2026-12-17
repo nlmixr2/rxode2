@@ -125,59 +125,56 @@ static void rxSolveWarnPushV(int id, int nStat, const double *stat,
   for (int k = 0; k < nUse; k++) e.stats[k].add(stat[k]);
 }
 
-// As rxSolveWarnPush(), kept even when messages are silenced: a failed
-// subject's reasons, which .rxSolveWarnLast() returns
-extern "C" void rxSolveWarnPushReason(int id, const char *msg0, ...) {
-  if (msg0 == NULL) return;
+// Keep one push under the lock.  Out of memory while keeping the text: drop
+// the line, never throw out of the critical section (and so out of the OpenMP
+// region).
+static void rxSolveWarnPushLocked(int id, int nStat, const double *stat,
+                                  const char *msg0, va_list args) {
 #ifdef _OPENMP
 #pragma omp critical(rxSolveWarn)
 #endif
   {
-    va_list args;
-    va_start(args, msg0);
-    try {
-      rxSolveWarnPushV(id, 0, NULL, msg0, args);
-    } catch (...) {
-    }
-    va_end(args);
-  }
-}
-
-extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
-  if (msg0 == NULL) return;
-  if (getSilentErr() != 0) return;
-#ifdef _OPENMP
-#pragma omp critical(rxSolveWarn)
-#endif
-  {
-    va_list args;
-    va_start(args, msg0);
-    // out of memory while keeping the text: drop the line, never throw out of
-    // the critical section (and so out of the OpenMP region)
-    try {
-      rxSolveWarnPushV(id, 0, NULL, msg0, args);
-    } catch (...) {
-    }
-    va_end(args);
-  }
-}
-
-extern "C" void rxSolveWarnPushStat(int id, int nStat, const double *stat,
-                                    const char *msg0, ...) {
-  if (msg0 == NULL) return;
-  if (getSilentErr() != 0) return;
-#ifdef _OPENMP
-#pragma omp critical(rxSolveWarn)
-#endif
-  {
-    va_list args;
-    va_start(args, msg0);
     try {
       rxSolveWarnPushV(id, nStat, stat, msg0, args);
     } catch (...) {
     }
-    va_end(args);
   }
+}
+
+extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
+  if (msg0 == NULL || getSilentErr() != 0) return;
+  va_list args;
+  va_start(args, msg0);
+  rxSolveWarnPushLocked(id, 0, NULL, msg0, args);
+  va_end(args);
+}
+
+extern "C" void rxSolveWarnPushStat(int id, int nStat, const double *stat,
+                                    const char *msg0, ...) {
+  if (msg0 == NULL || getSilentErr() != 0) return;
+  va_list args;
+  va_start(args, msg0);
+  rxSolveWarnPushLocked(id, nStat, stat, msg0, args);
+  va_end(args);
+}
+
+// As rxSolveWarnPush()/rxSolveWarnPushStat(), kept even when messages are
+// silenced: why a subject failed, which .rxSolveWarnLast() returns
+extern "C" void rxSolveWarnPushReason(int id, const char *msg0, ...) {
+  if (msg0 == NULL) return;
+  va_list args;
+  va_start(args, msg0);
+  rxSolveWarnPushLocked(id, 0, NULL, msg0, args);
+  va_end(args);
+}
+
+extern "C" void rxSolveWarnPushStatReason(int id, int nStat, const double *stat,
+                                          const char *msg0, ...) {
+  if (msg0 == NULL) return;
+  va_list args;
+  va_start(args, msg0);
+  rxSolveWarnPushLocked(id, nStat, stat, msg0, args);
+  va_end(args);
 }
 
 // one summarized value: itself when seen once, else mean +/- sd (min/max)

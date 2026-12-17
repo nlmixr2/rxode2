@@ -39,6 +39,14 @@ rxTest({
     expect_identical(.rxSolveWarnLast(), .reason)
   })
 
+  test_that("a solver failure's lines are kept when messages are silenced", {
+    .m <- suppressMessages(rxode2(.fsText))
+    withr::defer(rxSuppressMsg())
+    .e <- et(amt = 1) |> et(seq(0, 100, by = 10))
+    expect_silent(expect_error(rxSolve(.m, .e, params = c(k = 1), maxsteps = 2L), "could not solve"))
+    expect_true(any(grepl("^\\[IDID=-1, ", .rxSolveWarnLast())))
+  })
+
   test_that("the test flush hooks are read the same way", {
     capture.output(.Call("_rxTestSolveErrPush", c(1073741824L, 2L), PACKAGE = "rxode2"))
     expect_identical(
