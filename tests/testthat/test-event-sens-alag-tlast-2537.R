@@ -26,7 +26,8 @@ rxTest({
     .a[n] <- .a[n] + .h
     .b[n] <- .b[n] - .h
     (.sl(m, .a, atolSens = .tol, rtolSens = .tol)[[col]] -
-      .sl(m, .b, atolSens = .tol, rtolSens = .tol)[[col]]) / (2 * .h)
+      .sl(m, .b, atolSens = .tol, rtolSens = .tol)[[col]]) /
+      (2 * .h)
   }
 
   .check <- function(lag) {
