@@ -193,9 +193,9 @@ static inline int handleDy(nodeInfo ni, char *name, int i, D_ParseNode *xpn, int
         if (tb.ndfdy + 1 > tb.allocDfdy) {
           int oldDfdy = tb.allocDfdy;
           tb.allocDfdy += MXDER;
-          tb.df = R_Realloc(tb.df, tb.allocDfdy, int);
-          tb.dy = R_Realloc(tb.dy, tb.allocDfdy, int);
-          tb.sdfdy = R_Realloc(tb.sdfdy, tb.allocDfdy, int);
+          tb.df = rxMemTag(fixed, R_Realloc(tb.df, tb.allocDfdy, int));
+          tb.dy = rxMemTag(fixed, R_Realloc(tb.dy, tb.allocDfdy, int));
+          tb.sdfdy = rxMemTag(fixed, R_Realloc(tb.sdfdy, tb.allocDfdy, int));
           memset(tb.df + oldDfdy, 0, MXDER*sizeof(int));
           memset(tb.dy + oldDfdy, 0, MXDER*sizeof(int));
           memset(tb.sdfdy + oldDfdy, 0, MXDER*sizeof(int));
