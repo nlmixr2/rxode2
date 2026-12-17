@@ -337,6 +337,7 @@ static void lsAdjSelfCheckFlush(void) {
 // code of the base layout reads are filled from them (fill, dense).
 #include <deque>
 #include <functional>
+#include <type_traits>
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
@@ -901,47 +902,18 @@ static inline void lsAdjRowsOutT(const lsAdjStep &st, double hPrevEnd, double *c
     }
   }
 }
+// Run f(std::integral_constant<int, NT>) for the compile-time column count NT = nT (1..16), else NT = 0 (run time).
+template <int NT = 1, class F>
+static inline void lsAdjDispatchNT(int nT, F &&f) {
+  if (nT == NT) f(std::integral_constant<int, NT>());
+  else if constexpr (NT < 16) lsAdjDispatchNT<NT + 1>(nT, f);
+  else f(std::integral_constant<int, 0>());
+}
 static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nT, double *__restrict__ aC) {
-  switch (nT) {
-  case 1: lsAdjRowsInT<1>(st, cA, nT, aC); break;
-  case 2: lsAdjRowsInT<2>(st, cA, nT, aC); break;
-  case 3: lsAdjRowsInT<3>(st, cA, nT, aC); break;
-  case 4: lsAdjRowsInT<4>(st, cA, nT, aC); break;
-  case 5: lsAdjRowsInT<5>(st, cA, nT, aC); break;
-  case 6: lsAdjRowsInT<6>(st, cA, nT, aC); break;
-  case 7: lsAdjRowsInT<7>(st, cA, nT, aC); break;
-  case 8: lsAdjRowsInT<8>(st, cA, nT, aC); break;
-  case 9: lsAdjRowsInT<9>(st, cA, nT, aC); break;
-  case 10: lsAdjRowsInT<10>(st, cA, nT, aC); break;
-  case 11: lsAdjRowsInT<11>(st, cA, nT, aC); break;
-  case 12: lsAdjRowsInT<12>(st, cA, nT, aC); break;
-  case 13: lsAdjRowsInT<13>(st, cA, nT, aC); break;
-  case 14: lsAdjRowsInT<14>(st, cA, nT, aC); break;
-  case 15: lsAdjRowsInT<15>(st, cA, nT, aC); break;
-  case 16: lsAdjRowsInT<16>(st, cA, nT, aC); break;
-  default: lsAdjRowsInT<0>(st, cA, nT, aC);
-  }
+  lsAdjDispatchNT(nT, [&](auto nt) { lsAdjRowsInT<decltype(nt)::value>(st, cA, nT, aC); });
 }
 static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nT) {
-  switch (nT) {
-  case 1: lsAdjRowsOutT<1>(st, hPrevEnd, cA, nT); break;
-  case 2: lsAdjRowsOutT<2>(st, hPrevEnd, cA, nT); break;
-  case 3: lsAdjRowsOutT<3>(st, hPrevEnd, cA, nT); break;
-  case 4: lsAdjRowsOutT<4>(st, hPrevEnd, cA, nT); break;
-  case 5: lsAdjRowsOutT<5>(st, hPrevEnd, cA, nT); break;
-  case 6: lsAdjRowsOutT<6>(st, hPrevEnd, cA, nT); break;
-  case 7: lsAdjRowsOutT<7>(st, hPrevEnd, cA, nT); break;
-  case 8: lsAdjRowsOutT<8>(st, hPrevEnd, cA, nT); break;
-  case 9: lsAdjRowsOutT<9>(st, hPrevEnd, cA, nT); break;
-  case 10: lsAdjRowsOutT<10>(st, hPrevEnd, cA, nT); break;
-  case 11: lsAdjRowsOutT<11>(st, hPrevEnd, cA, nT); break;
-  case 12: lsAdjRowsOutT<12>(st, hPrevEnd, cA, nT); break;
-  case 13: lsAdjRowsOutT<13>(st, hPrevEnd, cA, nT); break;
-  case 14: lsAdjRowsOutT<14>(st, hPrevEnd, cA, nT); break;
-  case 15: lsAdjRowsOutT<15>(st, hPrevEnd, cA, nT); break;
-  case 16: lsAdjRowsOutT<16>(st, hPrevEnd, cA, nT); break;
-  default: lsAdjRowsOutT<0>(st, hPrevEnd, cA, nT);
-  }
+  lsAdjDispatchNT(nT, [&](auto nt) { lsAdjRowsOutT<decltype(nt)::value>(st, hPrevEnd, cA, nT); });
 }
 
 // ---- adjoints of the model states alone -----------------------------------------
