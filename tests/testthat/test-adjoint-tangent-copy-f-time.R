@@ -115,4 +115,15 @@ rxTest({
       .grad(.zC, .ev, .p, .cs, .m)
     }
   })
+
+  test_that("liblsodaadj: a covariate f() on the stop-only copy of a fixed-rate infusion and on the net-zero copy", {
+    .eF <- as.data.frame(.evF)
+    .eF$wt <- 0.2 * .eF$time
+    .ev <- as.data.frame(.evR)
+    .ev$wt <- 0.2 * .ev$time
+    .zF <- .fwd(paste0(.base, "f(cent) <- exp(tF + eta.F + 0.1*wt)"), "eta.F", .eF, .p)
+    .zN <- .fwd(paste0(.base, "f(cent) <- exp(tF + 0.1*wt)\nrate(cent) <- exp(trate + eta.r)"), "eta.r", .ev, .p)
+    .grad(.zF, .eF, .p, c("tcl", "tv", "tF", "eta.F"), "liblsodaadj")
+    .grad(.zN, .ev, .p, c("tcl", "tv", "tF", "trate", "eta.r"), "liblsodaadj")
+  })
 })
