@@ -1228,10 +1228,11 @@
       return(e)
     }
     .key <- .txt(e)
-    .nm <- get0(.key, envir = .tab, inherits = FALSE)
+    .tk <- digest::digest(.key) # (an environment's names are limited to 10000 bytes)
+    .nm <- get0(.tk, envir = .tab, inherits = FALSE)
     if (is.null(.nm)) {
       .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
-      assign(.key, .nm, envir = .tab)
+      assign(.tk, .nm, envir = .tab)
       .defs <<- c(.defs, sprintf("%s~%s", .nm, .key))
     }
     as.name(.nm)
@@ -1915,7 +1916,7 @@
 .rxAdjointModel <- function(object, calcSens, stiff = FALSE) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
-  .key <- paste0(.txt, "\n##adj", if (isTRUE(stiff)) "S" else "", "##", paste(calcSens, collapse = ","))
+  .key <- digest::digest(paste0(.txt, "\n##adj", if (isTRUE(stiff)) "S" else "", "##", paste(calcSens, collapse = ",")))
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (!is.null(.hit)) {
     return(.hit)
@@ -2120,7 +2121,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
   .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
-  .key <- paste0(.txt, "\n##adjSeed", if (.stiff) "S" else "", "##", paste(calcSens, collapse = ","))
+  .key <- digest::digest(paste0(.txt, "\n##adjSeed", if (.stiff) "S" else "", "##", paste(calcSens, collapse = ",")))
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)

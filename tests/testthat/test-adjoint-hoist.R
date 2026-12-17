@@ -35,3 +35,53 @@ test_that("kernel lines: parameter-only subexpressions left inline are hoisted, 
   }
   expect_identical(eval(str2lang(rhs[2]), e), eval(str2lang(sub("^[^=]*=", "", r$repl[1])), e))
 })
+
+test_that("hoist table and adjoint model cache keys over 10000 bytes work (environment names are limited)", {
+  .hoist <- utils::getFromNamespace(".rxAdjointHoist", "rxode2")
+  .v <- paste0("parameter_with_a_long_name_number_", seq_len(300))
+  .e <- paste0("exp(", paste(.v, collapse = "+"), ")")
+  .big <- c(paste0("y=", .e, "*x"), paste0("z=", .e, "*w"))
+  expect_gt(nchar(.e, "bytes"), 10000L)
+  .r <- expect_no_error(.hoist(.big, .v))
+  expect_length(.r$defs, 1L) # equal trees share one statement
+})
+
+test_that("adjoint model cache keys over 10000 bytes work", {
+  .txt <- paste0(paste0("a", seq_len(1500), "=", seq_len(1500), collapse = "\n"), "\nd/dt(x)=-k*x")
+  expect_gt(nchar(.txt, "bytes"), 10000L)
+  .n <- 0L
+  testthat::local_mocked_bindings(
+    .rxAdjointExpand = function(...) list(text = "x", np = 1L),
+    .rxAdjointCompile = function(text) {
+      .n <<- .n + 1L
+      list(compiled = .n)
+    },
+    .rxSensVarNames = function(calcSens, ...) calcSens,
+    .rxParams = function(...) "k",
+    .package = "rxode2"
+  )
+  .m <- utils::getFromNamespace(".rxAdjointModel", "rxode2")
+  .a <- expect_no_error(.m(.txt, "k"))
+  .m(.txt, "k")
+  expect_identical(.n, 1L) # the second call hits the cache
+})
+
+test_that("seeded adjoint cache key over 10000 bytes works", {
+  .txt <- paste0(paste0("a", seq_len(1500), "=", seq_len(1500), collapse = "\n"), "\nd/dt(x)=-k*x")
+  .n <- 0L
+  testthat::local_mocked_bindings(
+    .rxAdjointExpand = function(...) list(text = "x", np = 1L),
+    .rxAdjointCompile = function(text) {
+      .n <<- .n + 1L
+      list(compiled = .n)
+    },
+    .rxSensVarNames = function(calcSens, ...) calcSens,
+    .rxParams = function(...) "k",
+    .rxAdjointSeeded = function(...) stop("reached"),
+    .package = "rxode2"
+  )
+  .s <- utils::getFromNamespace("rxSolveAdjointSeeded", "rxode2")
+  expect_error(.s(.txt, NULL, NULL, "k", NULL), "reached", fixed = TRUE)
+  expect_error(.s(.txt, NULL, NULL, "k", NULL), "reached", fixed = TRUE)
+  expect_identical(.n, 1L) # the second call hits the cache
+})
