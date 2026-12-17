@@ -82,7 +82,12 @@ rxTest({
   test_that("a GPU composite probe leaves no line when its stiff solver takes over", {
     .m <- rxode2(.fsText)
     .e <- et(amt = 1, ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
-    .r <- rxSolve(.m, .e, params = c(k = 1000), maxsteps = 100L, method = "gpuT54", stiff2 = 13L, gpuBackend = "cpu")
+    .gpu <- function(...) {
+      rxSolve(.m, .e, params = c(k = 1000), maxsteps = 100L, method = "gpuT54", gpuBackend = "cpu", ...)
+    }
+    # alone, the GPU method fails this interval
+    expect_output(expect_error(.gpu(), "could not solve"), "IDID=-1", fixed = TRUE)
+    .r <- .gpu(stiff2 = 13L)
     expect_true(all(is.finite(.r$y)))
     expect_identical(.rxSolveWarnLast(), character(0))
   })
