@@ -1517,7 +1517,9 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
     h = _esLagHist.h;
     _esTlSwap(ind, c, &h);
   }
-  ind->esTlUsed = 0;
+  // the body sets 1 when this compartment's lag reads the dose history
+  // (.rxEventSensMarkHist())
+  ind->esTlUsed = -1 - ind->cmt;
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
@@ -1529,10 +1531,9 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   ind->lagParent = 0;
   if (hist) {
     _esTlSwap(ind, c, &h);
-    // the body sets esTlUsed when it reads the dose history (.rxEventSensMarkHist())
-    if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsLagHist);
+    if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed == 1) rxErrSetExt(ind, rxExtErrEsLagHist);
   }
-  ind->esTlUsed = used || ind->esTlUsed;
+  ind->esTlUsed = used || ind->esTlUsed == 1;
 }
 
 // d3F read at the dose record as rate()/dur() are read (no lagParent)

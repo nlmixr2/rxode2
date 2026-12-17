@@ -20,8 +20,8 @@ rxTest({
     )
   }
 
-  .check <- function(lag, ev) {
-    .txt <- .model(lag)
+  .check <- function(lag, ev, txt = .model(lag)) {
+    .txt <- txt
     .plain <- rxode2(.txt)
     .jump <- rxode2(.txt, calcSens = .cs)
     .sl <- function(m, pp, ...) {
@@ -93,6 +93,22 @@ rxTest({
       et(time = 7, amt = 200, cmt = "depot") |>
       et(seq(0.13, 24, 0.41))
     .check("exp(eta_f + 0.002*podo0())", .ev)
+  })
+
+  test_that("a dose into a compartment whose own alag() does not read the history is not refused", {
+    # an infusion into central, which has no alag()
+    .ev <- et(time = 1, amt = 100, cmt = "depot") |>
+      et(time = 7, amt = 200, rate = 100, cmt = "central") |>
+      et(time = 13, amt = 50, cmt = "depot") |>
+      et(seq(0.13, 24, 0.41))
+    .check("exp(eta_f + 0.002*podo0())", .ev)
+    # overlapping depot doses with a constant depot lag; central's lag reads the history
+    .txt <- paste0(
+      "ka <- exp(tka)\nalag(depot) <- exp(eta_f)\n",
+      "alag(central) <- exp(eta_f + 0.001*podo0())\n",
+      "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    )
+    .check("two lags", .evOverlap, .txt)
   })
 
   test_that("overlapping lagged doses whose alag() does not read the dose history are solved", {
