@@ -1,8 +1,8 @@
 rxTest({
   # A modeled rate()/dur()/f() reading the dose history on an infusion pushed
-  # with evid_(), with another dose arriving before its stop: the stop's jump
-  # sensitivities read the history as the start left it (rxode2#2530,
-  # rxode2#2550).
+  # with evid_() or given at steady state, with another dose arriving before
+  # its stop: the stop's jump sensitivities read the history as the start left
+  # it (rxode2#2530, rxode2#2550).
   .p <- c("eta_f", "tka")
   .th <- c(tka = log(0.5), eta_f = 0.2)
   .modText <- function(line, push = "") {
@@ -24,6 +24,19 @@ rxTest({
       rate,
       rate
     )
+  }
+  # a steady-state infusion into depot, then a dose while it runs; ss = 2 adds
+  # its steady state to a bolus given before it
+  .evSs <- function(ss) {
+    function(rate) {
+      .e <- et(time = 1, amt = 100, rate = rate, cmt = "depot", ss = ss, ii = 12) |>
+        et(time = 1.5, amt = 50, rate = rate, cmt = "depot") |>
+        et(seq(0.13, 12, 0.21))
+      if (ss == 2) {
+        .e <- .e |> et(time = 0.3, amt = 30, cmt = "central")
+      }
+      .e
+    }
   }
   .solver <- function(ev, rate, ctl, pushed) {
     .e <- if (pushed) .obs() else ev(rate)
@@ -99,7 +112,9 @@ rxTest({
   )
   .atDose <- list(durAtDoseTime = TRUE, rateAtDoseTime = TRUE)
   .scenarios <- list(
-    "pushed with evid_()" = NULL
+    "pushed with evid_()" = NULL,
+    "ss = 1" = .evSs(1),
+    "ss = 2" = .evSs(2)
   )
 
   for (.nm in names(.scenarios)) {
