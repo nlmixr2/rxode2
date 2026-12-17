@@ -45,7 +45,10 @@ runs at order 2, so its error falls only as \code{hmax^2}, and \code{"dop853s"} 
 a finite \code{hmax}; \code{"ros4s"} and \code{"radauiia5s"} are not affected.  The
 one-step methods (\code{"rk4s"}, \code{"dop853s"}, \code{"ros4s"}, \code{"radauiia5s"}, the
 composite) do not reverse a steady-state infusion into a compartment with a
-lag time that is an \code{ss = 2} dose or lasts \code{ii} or longer: the solve stops
+lag time that is an \code{ss = 2} dose, lasts \code{ii} or longer, or has a modeled
+\code{rate()}, \code{dur()} or \code{f()} and starts or ends at the record (a lag that is a
+multiple of \code{ii}, or lag plus duration equal to \code{ii}) or is followed by
+another steady-state dose before its lagged doses have run: the solve stops
 with an error naming it.
 }
 \examples{
