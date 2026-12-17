@@ -157,9 +157,14 @@ rxTest({
     .cov <- withr::with_seed(9, lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.obs) * 2), length(.obs), 2)))
     # a cover with one row too few: the callback refuses that subject
     .cov[[2]] <- .cov[[2]][-1, , drop = FALSE]
+    .bad <- .cov
+    # a covector with a missing entry (and no other nonzero one) declines its subject too
+    .bad[[2]] <- rbind(c(0, NA_real_), .cov[[2]])
     for (.meth in names(.meths)) {
-      .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = .meth)
-      expect_equal(.r$ok, c(1L, 0L, 1L), label = .meth)
+      for (.c in list(.cov, .bad)) {
+        .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .c, .x$np, method = .meth)
+        expect_equal(.r$ok, c(1L, 0L, 1L), label = .meth)
+      }
     }
   })
 
