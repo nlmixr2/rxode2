@@ -6332,7 +6332,8 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
 
 // The dose history a lagged steady-state record leaves until its dose arrives
 // (handleTlastInline()); its cycles, which can dose through a companion record
-// (a modeled rate or duration), give it back when they end (#1920)
+// (a modeled rate or duration), give it back when they end (#1920).  The
+// cycles dose the regimen's amount (dose(), podo()), whatever the record kept.
 struct ssLagHistScope {
   rx_solving_options_ind *ind;
   int c, dosenum;
@@ -6346,6 +6347,10 @@ struct ssLagHistScope {
     tlast = ind->tlast; tlastS = ind->tlastS[c];
     tfirst = ind->tfirst; tfirstS = ind->tfirstS[c];
     curDose = ind->curDose; curDoseS = ind->curDoseS[c];
+    double d = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
+    if (handleTlastInlineUpateDosingInformation(ind, &d, &tinf)) {
+      ind->curDose = ind->curDoseS[c] = d;
+    }
   }
   ~ssLagHistScope() {
     if (c < 0) return;

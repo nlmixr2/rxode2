@@ -73,4 +73,35 @@ rxTest({
     expect_equal(s$tl, c(20.4, 24.4))
     expect_equal(s$dd, c(100, 50))
   })
+
+  test_that("a lagged steady state's cycles dose the regimen's amount", {
+    # whatever dose the record keeps before its own arrives (ss = 2 keeping a
+    # later dose, or ss = 1 whose previous arrival falls on an earlier dose)
+    m <- rxode2({
+      alag(depot) <- lag
+      dd <- dose(depot)
+      if (is.na(dd)) dd <- 0
+      d/dt(depot) <- -depot
+      d/dt(central) <- depot - 0.2 * central - 0.001 * dd * central
+    })
+    obs <- seq(744.1, 767, by = 0.9)
+    for (.ss in 1:2) {
+      .t1 <- if (.ss == 2) 740 else 732
+      e <- et(amt = 100, cmt = "depot", time = .t1) |>
+        et(amt = 50, cmt = "depot", ss = .ss, ii = 12, time = 744) |>
+        et(obs)
+      s <- rxSolve(m, e, c(lag = 0.4), atol = 1e-11, rtol = 1e-11, minSS = 1000, maxSS = 2000)
+      # ss = 2 adds the steady state of 50 every 12 to the earlier dose's
+      # course; ss = 1 replaces it
+      eref <- et(amt = 50, cmt = "depot", ii = 12, addl = 60, time = 24) |> et(obs)
+      r <- rxSolve(m, eref, c(lag = 0.4), atol = 1e-11, rtol = 1e-11)
+      r <- r[r$time >= 744, ]
+      if (.ss == 1) {
+        expect_equal(s$central, r$central, tolerance = 1e-7)
+        expect_equal(s$dd[1], 50)
+      } else {
+        expect_true(all(s$central[s$time > 744.4] > r$central[s$time > 744.4]))
+      }
+    }
+  })
 })
