@@ -4,15 +4,16 @@ rxTest({
   # the dose-time slots carry the third alag() derivatives and the switch of the
   # dose history jumps the third order.  Reference: Richardson differences of
   # the second-order sensitivities.
-  .tad3 <- function(h, e, pars, .p = c("eta_ka", "eta_lag"), tol = 1e-6) {
+  .tad3 <- function(h, e, pars, .p = c("eta_ka", "eta_lag"), tol = 1e-6, lag = "exp(tlag + eta_lag)") {
     .ode <- sprintf(
       "
       ka <- exp(tka + eta_ka)
       cl <- exp(tcl)
       v  <- exp(tv)
-      alag(depot) <- exp(tlag + eta_lag)
+      alag(depot) <- %s
       d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
       d/dt(central) <-  ka * depot - cl / v * central - 0.02 * %s * central",
+      lag,
       h,
       h
     )
@@ -53,6 +54,12 @@ rxTest({
     for (.h in c("tad0(depot)", "(t-tlast0(depot))", "tlast0(depot)", "tad()", "tafd0(depot)", "tfirst0(depot)")) {
       .tad3(.h, e, pars)
     }
+  })
+
+  test_that("third order with mixed alag() derivatives matches FD", {
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0.1, eta_lag = 0.1, tcl = log(2), tv = log(10))
+    e <- et(amt = 100, cmt = "depot") |> et(seq(0.9, 12, by = 0.7))
+    .tad3("tad0(depot)", e, pars, lag = "exp(tlag + eta_lag) * (1 + eta_ka + eta_ka * eta_lag)")
   })
 
   test_that("tad0() and tlast0() of the same dose share their slot: second and third order match FD", {
