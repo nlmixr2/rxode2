@@ -57,9 +57,9 @@ rxTest({
     list(s = .s, w = .w, reason = grep("^\\[", .o, value = TRUE))
   }
 
-  .lsMatch <- function(method, t0, maxsteps = 70000L) {
-    .lab <- paste(method, "t0 =", t0, "maxsteps =", maxsteps)
-    .r <- .lsSolve(method, t0, maxsteps)
+  .lsMatch <- function(method, t0, maxsteps = 70000L, hmax = NA_real_) {
+    .lab <- paste(method, "t0 =", t0, "maxsteps =", maxsteps, "hmax =", deparse(hmax))
+    .r <- .lsSolve(method, t0, maxsteps, hmax)
     expect_true(is.data.frame(.r$s), label = .lab)
     if (!is.data.frame(.r$s)) {
       return(invisible())
@@ -72,7 +72,7 @@ rxTest({
     expect_identical(.r$reason, character(0), label = .lab)
   }
 
-  .lsFail <- function(method, t0, reasons, maxsteps = 70000L, hmax = 1) {
+  .lsFail <- function(method, t0, reasons, maxsteps = 70000L, hmax = NA_real_) {
     .lab <- paste(method, "t0 =", t0, "maxsteps =", maxsteps)
     .r <- .lsSolve(method, t0, maxsteps, hmax)
     expect_identical(.r$s, "could not solve the system", label = .lab)
@@ -87,24 +87,30 @@ rxTest({
   test_that("liblsoda solves a span whose states decay through the subnormal range", {
     .lsMatch("liblsoda", 3000)
     .lsMatch("liblsoda", 1e4)
-    # a computed hmax is floored to fit maxsteps (#2494), so an explicit hmax = 1
-    # caps the steps: 1e5 needs more than maxsteps
-    .lsFail("liblsoda", 1e5, "IDID=-1, excess work done on this call (perhaps wrong jt).")
+    # a computed hmax (NA or NULL) is floored so the 1e5 gap fits maxsteps
+    # (#2494); an explicit hmax = 1 is not, so 1e5 needs more than maxsteps
+    .lsMatch("liblsoda", 1e5)
+    .lsMatch("liblsoda", 1e5, hmax = NULL)
+    .lsFail("liblsoda", 1e5, "IDID=-1, excess work done on this call (perhaps wrong jt).", hmax = 1)
     .lsMatch("liblsoda", 1e5, maxsteps = 200000L)
   })
 
   test_that("lsoda solves a span whose states decay through the subnormal range", {
     .lsMatch("lsoda", 3000)
     .lsMatch("lsoda", 1e4)
-    .lsFail("lsoda", 1e5, "IDID=-1, excess work done on this call (perhaps wrong jt).")
+    .lsMatch("lsoda", 1e5)
+    .lsMatch("lsoda", 1e5, hmax = NULL)
+    .lsFail("lsoda", 1e5, "IDID=-1, excess work done on this call (perhaps wrong jt).", hmax = 1)
     .lsMatch("lsoda", 1e5, maxsteps = 200000L)
   })
 
   test_that("dop853 solves a span whose states decay through the subnormal range", {
     .lsMatch("dop853", 3000)
     .lsMatch("dop853", 1e4)
-    # the floored hmax fits 1e5 into 70000 steps, 1e6 needs more
-    .r <- .lsSolve("dop853", 1e6, 70000L)
+    # the floored hmax fits 1e5 into 70000 steps; an explicit hmax = 1 does not
+    .lsMatch("dop853", 1e5)
+    .lsMatch("dop853", 1e5, hmax = NULL)
+    .r <- .lsSolve("dop853", 1e5, 70000L, hmax = 1)
     expect_identical(.r$s, "could not solve the system")
     expect_identical(.r$w, character(0))
     expect_identical(length(.r$reason), 1L)
