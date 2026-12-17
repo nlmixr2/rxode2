@@ -306,10 +306,11 @@
   the deprecated `model =` alias like the rest of the family.
 - `addMetabolite()` now covers the library's metabolite variants:
   `nperipheral = 1` or `2` adds metabolite peripheral compartments
-  exchanging with the metabolite's central compartment (`k12m`/`k21m`),
-  and `elimination = "mm"` gives the metabolite Michaelis-Menten
-  elimination (`vmm`/`kmm`) instead of `clm`/`vm`.
-  `removeMetabolite()` removes them.
+  (`<metab>Peripheral1`, `<metab>Peripheral2`) exchanging with the
+  metabolite's central compartment (`k12m`/`k21m` and `k13m`/`k31m`), and
+  `elimination = "mm"` gives the metabolite Michaelis-Menten elimination
+  (`vmm`/`kmm`) in place of `clm`/`vm`.  Both apply to either
+  `transform =` form.  `removeMetabolite()` removes them.
 - `addMetabolite(transform = "rate")` adds the library's transfer form:
   a free parent-to-metabolite rate `kpm` added to the parent's total loss
   (`- kpm * central`, `+ kpm * central` into the metabolite), with an

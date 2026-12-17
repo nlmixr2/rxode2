@@ -24,6 +24,8 @@ removeMetabolite <- function(
   kmp = "kmp",
   k12m = "k12m",
   k21m = "k21m",
+  k13m = "k13m",
+  k31m = "k31m",
   vmm = "vmm",
   kmm = "kmm",
   model
@@ -39,6 +41,8 @@ removeMetabolite <- function(
   assertVariableName(kmp)
   assertVariableName(k12m)
   assertVariableName(k21m)
+  assertVariableName(k13m)
+  assertVariableName(k31m)
   assertVariableName(vmm)
   assertVariableName(kmm)
   if (!testCompartmentExists(.ui, metab)) {
@@ -63,18 +67,25 @@ removeMetabolite <- function(
   .rev <- .rate && kmp %in% .metabVars
   .modelLines <- .rmDdt(.ui$lstExpr, metab)
   .modelLines <- .rmCmtPropLines(.modelLines, metab)
-  .rmPar <- c(clm, vm)
-  # the metabolite's peripheral compartments and its Michaelis-Menten
-  # parameters, when the model has them
-  .peripheral <- grep("^metabPeripheral[0-9]+$", .ui$state, value = TRUE)
-  if (length(.peripheral) > 0L) {
-    for (.p in .peripheral) {
-      .modelLines <- .rmDdt(.modelLines, .p)
+  # the metabolite's elimination: Michaelis-Menten when its ODE reads both
+  # vmm and kmm, otherwise the linear clm / vm
+  .mm <- vmm %in% .metabVars && kmm %in% .metabVars
+  .rmPar <- c(if (.mm) c(vmm, kmm) else clm, vm)
+  # this metabolite's own peripheral compartments: named for it, exchanging
+  # with it, and read in its ODE
+  .rates <- list(c(k12m, k21m), c(k13m, k31m))
+  for (.i in seq_along(.rates)) {
+    .p <- paste0(metab, "Peripheral", .i)
+    if (!(.p %in% .ui$state) || !(.p %in% .metabVars)) {
+      next
     }
-    .rmPar <- c(.rmPar, k12m, k21m)
-  }
-  if (vmm %in% .metabVars || kmm %in% .metabVars) {
-    .rmPar <- c(.rmPar, vmm, kmm)
+    .pVars <- all.vars(.ui$lstExpr[[.whichDdt(.ui$lstExpr, .p)]][[3L]])
+    if (!(metab %in% .pVars)) {
+      next
+    }
+    .modelLines <- .rmDdt(.modelLines, .p)
+    .modelLines <- .rmCmtPropLines(.modelLines, .p)
+    .rmPar <- c(.rmPar, .rates[[.i]])
   }
   if (.rate) {
     # the rate form also put transfer terms on the parent; drop exactly those

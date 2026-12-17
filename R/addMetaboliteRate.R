@@ -3,8 +3,35 @@
 # transfer(from = parent, to = metabolite, kt = Kpm).  Removal drops those
 # terms again, so both directions stay symmetric.
 
-.addMetaboliteRate <- function(ui, central, metab, clm, vm, concentration, kpm, kmp, reversible) {
-  .names <- c(metab, clm, vm, concentration, kpm, if (reversible) kmp)
+.addMetaboliteRate <- function(
+  ui,
+  central,
+  metab,
+  clm,
+  vm,
+  concentration,
+  kpm,
+  kmp,
+  reversible,
+  nperipheral = 0L,
+  k12m = "k12m",
+  k21m = "k21m",
+  k13m = "k13m",
+  k31m = "k31m",
+  elimination = "linear",
+  vmm = "vmm",
+  kmm = "kmm"
+) {
+  .names <- c(
+    metab,
+    if (elimination == "mm") c(vmm, kmm) else clm,
+    vm,
+    concentration,
+    kpm,
+    if (reversible) kmp,
+    if (nperipheral >= 1L) c(k12m, k21m),
+    if (nperipheral >= 2L) c(k13m, k31m)
+  )
   if (anyDuplicated(.names)) {
     stop(
       "metabolite names must differ: ",
@@ -12,8 +39,6 @@
       call. = FALSE
     )
   }
-  assertVariableNew(ui, clm)
-  assertVariableNew(ui, paste0("l", clm))
   assertVariableNew(ui, vm)
   assertVariableNew(ui, paste0("l", vm))
   assertVariableNew(ui, kpm)
@@ -23,7 +48,21 @@
     assertVariableNew(ui, kmp)
     assertVariableNew(ui, paste0("l", kmp))
   }
-  .ui <- addLogEstimates(ui, stats::setNames("Metabolite clearance (Clm)", clm))
+  .kin <- .metabKinetics(
+    ui,
+    metab = metab,
+    clm = clm,
+    vm = vm,
+    elimination = elimination,
+    vmm = vmm,
+    kmm = kmm,
+    nperipheral = nperipheral,
+    k12m = k12m,
+    k21m = k21m,
+    k13m = k13m,
+    k31m = k31m
+  )
+  .ui <- .kin$ui
   .ui <- addLogEstimates(.ui, stats::setNames("Metabolite volume (Vm)", vm))
   .ui <- addLogEstimates(.ui, stats::setNames("Parent to metabolite rate (Kpm)", kpm))
   if (reversible) {
@@ -37,13 +76,17 @@
     .rhs <- .absorptionAdd(.rhs, str2lang(paste0(kmp, " * ", metab)))
   }
   .modelLines[[.wc]][[3L]] <- .rhs
-  .metabRhs <- paste0(kpm, " * ", central, " - (", clm, " / ", vm, ") * ", metab)
+  .metabRhs <- paste0(kpm, " * ", central, " - ", .kin$elim)
   if (reversible) {
     .metabRhs <- paste0(.metabRhs, " - ", kmp, " * ", metab)
   }
-  .new <- list(
-    str2lang(sprintf("d/dt(%s) <- %s", metab, .metabRhs)),
-    str2lang(sprintf("%s <- %s / %s", concentration, metab, vm))
+  .metabRhs <- paste0(.metabRhs, .kin$centralExchange)
+  .new <- c(
+    list(
+      str2lang(sprintf("d/dt(%s) <- %s", metab, .metabRhs)),
+      str2lang(sprintf("%s <- %s / %s", concentration, metab, vm))
+    ),
+    .kin$peripheralLines
   )
   .modelLines <- c(.modelLines[seq_len(.wc)], .new, .modelLines[-seq_len(.wc)])
   .setModelLines(.ui, .modelLines)
