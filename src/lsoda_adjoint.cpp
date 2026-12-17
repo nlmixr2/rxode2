@@ -3919,8 +3919,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   }
 }
 
-extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt, t_update_inis u_inis) {
-  rx_solving_options *op = rx->op;
+static struct lsoda_opt_t lsAdjOpt(const rx_solving_options *op) {
   struct lsoda_opt_t opt = {0};
   opt.ixpr = 0;
   opt.rtol = op->rtol2; opt.atol = op->atol2;
@@ -3931,6 +3930,13 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_
   // no block-diagonal iteration matrix (lsodaSensBlock): the sweep transposes the full one; the default
   // block-triangular factoring of it (prja.c) still applies
   opt.blockSens = 0;
+  return opt;
+}
+
+extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
+                                  t_update_inis u_inis) {
+  rx_solving_options *op = rx->op;
+  struct lsoda_opt_t opt = lsAdjOpt(op);
   // the right-hand side of the model being solved (the pool's slot), not the global of the model loaded last
   ind_liblsodaadj_0(rx, op, opt, solveid, dydt_lls, c_dydt, u_inis);
   lsAdjSelfCheckFlush();
@@ -3951,16 +3957,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
   int nsolve = (int)(nsim * nsub);
   int displayProgress = (op->nDisplayProgress <= nsolve);
   clock_t t0 = clock();
-  struct lsoda_opt_t opt = {0};
-  opt.ixpr = 0;
-  opt.rtol = op->rtol2; opt.atol = op->atol2;
-  opt.itask = 1;
-  opt.mxstep = op->mxstep; opt.mxhnil = op->mxhnil;
-  opt.mxordn = op->MXORDN; opt.mxords = op->MXORDS;
-  opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
-  // no block-diagonal iteration matrix (lsodaSensBlock): the sweep transposes the full one; the default
-  // block-triangular factoring of it (prja.c) still applies
-  opt.blockSens = 0;
+  struct lsoda_opt_t opt = lsAdjOpt(op);
   int curTick = 0, cur = 0, abort = 0;
   uint32_t seed0 = getRxSeed1(cores);
 #ifdef _OPENMP
