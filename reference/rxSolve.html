@@ -979,7 +979,9 @@ subject's solution does not depend on the other subjects in the data.
 The <code>hmaxSd</code> is a user specified parameter and which defaults to zero.  When
 <code>hmax=NULL</code> rxode2 uses the maximum difference in times in
 your sampling and events.  The value 0 is equivalent to infinite
-maximum absolute step size.</p>
+maximum absolute step size.  Either computed value is raised, when
+needed, so the longest gap between records or dosing interval takes at
+most half of <code>maxsteps</code>.</p>
 <p>Note that for dense output methods (<code>"dop853"</code>, <code>"dop5"</code>, <code>"bs"</code>,
 <code>"ros4"</code>, <code>"cvode"</code>, <code>"liblsoda"</code>), <code>hmax</code> defaults to <code>NULL</code> to allow the solvers to
 determine the step size when <code>dense=TRUE</code></p>
