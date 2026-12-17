@@ -1457,28 +1457,47 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
 // The dose history from before the dose being applied.  getLag() times a
 // dose with it, but handle_evid() records the dose before its event
 // sensitivities read alag(), so rxEsLag() swaps it back while the history is
-// still the one the dose left (same subject, record and dosenum).
+// still the one the dose left (same solve, subject, record and dosenum).
 // `late`: another dose arrived after this dose's record time, so the history
-// before it is not the one getLag() read at that time.
+// before it is not the one getLag() read at that time.  `inf`: an infusion,
+// whose stop would read alag() with a later history.
 typedef struct {
-  int on, id, idx, cmt, dosenum, late;
+  int on, gen, epoch, id, idx, cmt, dosenum, late, inf;
   _esTlHist h;
 } _esLagHistT;
-static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
+static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
 
-// Call after handleTlastInline() with the history `h` from before it.
+// The saved history belongs to this solve, subject and dose count
+static inline int _esLagHistOwn(rx_solving_options_ind *ind, int id) {
+  return _esLagHist.on && _esLagHist.gen == rx_global.subjConstGen &&
+    _esLagHist.epoch == ind->subjConstEpoch && _esLagHist.id == id &&
+    _esLagHist.dosenum == ind->dosenum;
+}
+
+// Call after handleTlastInline() with the history `h` from before it.  A
+// dose handleTlastInline() did not count (one landing with an earlier dose
+// into the same compartment) shares that dose's history.
 static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esTlHist *h) {
-  if (ind->dosenum == h->dosenum) return;
-  double td = ind->idx >= 0 ? getAllTimes(ind, ind->ix[ind->idx]) : getAllTimes(ind, ind->idx);
-  _esLagHist.on = 1; _esLagHist.id = id; _esLagHist.idx = ind->idx;
+  if (ind->dosenum == h->dosenum) {
+    if (_esLagHistOwn(ind, id) && _esLagHist.cmt == ind->cmt) {
+      _esLagHist.idx = ind->idx;
+      _esLagHist.inf |= _rxIsInfusionFlg(ind->whI);
+    }
+    return;
+  }
+  // tlast is stored without the reset shift (handleTlastInline())
+  double td = (ind->idx >= 0 ? getAllTimes(ind, ind->ix[ind->idx]) : getAllTimes(ind, ind->idx)) +
+    ind->curShift;
+  _esLagHist.on = 1; _esLagHist.gen = rx_global.subjConstGen;
+  _esLagHist.epoch = ind->subjConstEpoch; _esLagHist.id = id; _esLagHist.idx = ind->idx;
   _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
   _esLagHist.late = !ISNA(h->tlast) && h->tlast > td && !isSameTime(h->tlast, td);
+  _esLagHist.inf = _rxIsInfusionFlg(ind->whI);
   _esLagHist.h = *h;
 }
 
 static inline int _esLagHistDue(rx_solving_options_ind *ind, int id) {
-  return _esLagHist.on && _esLagHist.id == id && _esLagHist.idx == ind->idx &&
-    _esLagHist.dosenum == ind->dosenum;
+  return _esLagHistOwn(ind, id) && _esLagHist.idx == ind->idx;
 }
 
 static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
@@ -1511,7 +1530,7 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   if (hist) {
     _esTlSwap(ind, c, &h);
     // the body sets esTlUsed when it reads the dose history (.rxEventSensMarkHist())
-    if (_esLagHist.late && ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsLagHist);
+    if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsLagHist);
   }
   ind->esTlUsed = used || ind->esTlUsed;
 }

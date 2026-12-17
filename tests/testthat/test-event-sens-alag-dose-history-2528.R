@@ -67,6 +67,34 @@ rxTest({
     )
   })
 
+  test_that("the refusal also sees overlapping doses in a subject with a reset", {
+    .m <- rxode2(.model("exp(eta_f + 0.002*podo0())"), calcSens = .cs)
+    .ev <- .evOverlap |> et(time = 15, evid = 3) |> et(seq(15.2, 20, 0.41))
+    expect_output(
+      expect_error(rxSolve(.m, .p, .ev), "could not solve"),
+      "between a lagged dose's record time and its arrival"
+    )
+  })
+
+  test_that("an infusion whose alag() reads the dose history is refused", {
+    .m <- rxode2(.model("exp(eta_f + 0.002*podo0())"), calcSens = .cs)
+    .ev <- et(time = 1, amt = 100, rate = 50, cmt = "depot") |>
+      et(time = 10, amt = 200, rate = 50, cmt = "depot") |>
+      et(seq(0.13, 24, 0.41))
+    expect_output(
+      expect_error(rxSolve(.m, .p, .ev), "could not solve"),
+      "for an infusion"
+    )
+  })
+
+  test_that("doses landing together share the history from before the first", {
+    .ev <- et(time = 1, amt = 100, cmt = "depot") |>
+      et(time = 1, amt = 50, cmt = "depot") |>
+      et(time = 7, amt = 200, cmt = "depot") |>
+      et(seq(0.13, 24, 0.41))
+    .check("exp(eta_f + 0.002*podo0())", .ev)
+  })
+
   test_that("overlapping lagged doses whose alag() does not read the dose history are solved", {
     .check("exp(eta_f)", .evOverlap)
   })
