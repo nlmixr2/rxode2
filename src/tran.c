@@ -771,7 +771,9 @@ static inline int dfDyIsParameter(int i, const char *var) {
   int j, islhs;
   for (j=0; j<NV; j++) {
     islhs = tb.lh[j];
-    if (islhs>1 && tb.lh[i] != isLhsStateExtra) continue; /* is a state var */
+    // islhs, not tb.lh[i]: i is a df()/dy() pair index, and tb.lh is sized by
+    // the symbols, so it read past the end once the pairs outnumbered them.
+    if (islhs>1 && islhs != isLhsStateExtra) continue; /* is a state var */
     if ((islhs != 1 || tb.ini[j] == 1) && !strcmp(var, tb.ss.line[j])){
       tb.sdfdy[i] = 1;
       return 1;
