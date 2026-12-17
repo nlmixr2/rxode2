@@ -1424,6 +1424,9 @@
   time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
   window's start record (#2523).  The `rk4s`-family adjoint (`rk4s`, `dop853s`, ...) reads the copy's `f()` and
   `dF/dtheta` there as well, so its seeded gradient agrees with differences of the tangent model.
+- `liblsodaadj` now reads a tangent copy's stop bolus `f()` and `dF/dtheta` at the window's dose as well,
+  so with an `f()` that reads `t` or a time-varying covariate its seeded gradient agrees with differences of the
+  tangent model (#2532).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
