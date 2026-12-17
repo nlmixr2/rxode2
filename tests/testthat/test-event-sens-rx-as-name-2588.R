@@ -32,6 +32,12 @@ rxTest({
         )
       }
     }
+    sj
+  }
+  # the rx_as_ state's solve is the plain one's (FD alone cannot see a wrong dose)
+  .expectSame <- function(sj, ref, nm, info) {
+    expect_equal(sj[[nm]], ref[["depot"]], tolerance = 1e-8, info = paste(info, nm))
+    expect_equal(sj[["central"]], ref[["central"]], tolerance = 1e-8, info = paste(info, "central"))
   }
   .modText <- function(nm, lines) {
     gsub(
@@ -47,6 +53,7 @@ rxTest({
   }
   test_that("a rx_as_ state with rate() and dur() is not a tangent copy (rxode2#2588)", {
     .lines <- "rate(DEP) <- 50*exp(eta_f)\ndur(DEP) <- exp(eta_f + 1)"
+    .ref <- list()
     for (.nm in c("depot", "rx_as_depot", "rx_as_depot+")) {
       # rx_as_depot+: a state named depot too (rx_as_depot is still not rx_as_depot_<suffix>)
       .both <- .nm == "rx_as_depot+"
@@ -57,7 +64,17 @@ rxTest({
       }
       .m <- rxode2(.txt, calcSens = .p)
       for (.r in c(-1, -2)) {
-        .expectFd(.m, et(time = 1, amt = 100, rate = .r, cmt = .nm) |> et(.obs), c(.nm, "central"), paste(.nm, .r))
+        .sj <- .expectFd(
+          .m,
+          et(time = 1, amt = 100, rate = .r, cmt = .nm) |> et(.obs),
+          c(.nm, "central"),
+          paste(.nm, .r)
+        )
+        if (.nm == "depot" && !.both) {
+          .ref[[as.character(.r)]] <- .sj
+        } else {
+          .expectSame(.sj, .ref[[as.character(.r)]], .nm, .r)
+        }
       }
     }
   })
@@ -65,7 +82,12 @@ rxTest({
     .lines <- "alag(DEP) <- exp(eta_f)\nf(DEP) <- exp(tka)"
     for (.nm in c("depot", "rx_as_depot")) {
       .m <- rxode2(.modText(.nm, .lines), calcSens = .p)
-      .expectFd(.m, et(time = 1, amt = 100, rate = 40, cmt = .nm) |> et(.obs), c(.nm, "central"), .nm)
+      .sj <- .expectFd(.m, et(time = 1, amt = 100, rate = 40, cmt = .nm) |> et(.obs), c(.nm, "central"), .nm)
+      if (.nm == "depot") {
+        .ref <- .sj
+      } else {
+        .expectSame(.sj, .ref, .nm, "alag")
+      }
     }
   })
   test_that("a rx_as_ target of splitInfusion() keeps its infusion copy (rxode2#2588)", {
