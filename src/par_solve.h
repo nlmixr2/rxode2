@@ -704,9 +704,10 @@ static inline int handleExtraDose(int *neq,
                                   void *ctx) {
   if (ind->extraDoseN[0] > ind->idxExtra) {
     if (ind->extraSorted == 0) {
+      // only the pending doses are sorted; restarting from the first would apply
+      // again a dose already given at xp (rxode2#2577)
       sortExtraDoses(ind);
       ind->extraSorted=1;
-      ind->idxExtra=0;
     }
     // Use "real" xout for handle_evid functions.
     int idx = ind->idx;
