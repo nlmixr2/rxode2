@@ -640,9 +640,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
               evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff});
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
-              // F*amt (amt, and durMult for dur()) is read with R after handleEvid1
+              // F*amt (amt, and durMult for dur()) is re-read with R after handleEvid1;
+              // a copy over its source's window keeps this read of its own f()
               double _raw = getDose(ind, ind->ix[i]);
-              infusRec.push_back({xout, R_PosInf, _cmt, 0.0, 0.0, 1.0, _raw,
+              double _amt = getAmt(ind, ind->id, _cmt, _raw, xout, yp);
+              infusRec.push_back({xout, R_PosInf, _cmt, 0.0, _amt,
+                                  (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, _raw,
                                   _whI == EVIDF_MODEL_DUR_ON, 0, -1});
               infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
               _infusOnCmt = _cmt; _infusOnRaw = ind->ix[i];   // R captured after handleEvid1
@@ -696,8 +699,10 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         cvInfus &W = infusRec.back();
         W.R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
         // F*amt as updateRate()/updateDur() read it, with this dose in the dose history
-        W.amt = getModeledInfusionAmt(ind, _infusOnRaw, _infusOnCmt, yp);
-        if (W.isDur) W.durMult = W.amt;
+        if (_infusOnRaw >= 0 && !rxIiFOnly(getIi(ind, _infusOnRaw))) {
+          W.amt = getModeledInfusionAmt(ind, _infusOnRaw, _infusOnCmt, yp);
+          if (W.isDur) W.durMult = W.amt;
+        }
         _infusOnCmt = -1;
       }
       if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
