@@ -27,7 +27,8 @@ rxTest({
       "tlast0(depot)",
       "tad()",
       "tafd0(depot)",
-      "(tad0(depot)+tlast0(depot))"
+      "(tad0(depot)+tlast0(depot))",
+      "(tad0(depot)*tlast0(depot))"
     )) {
       .m <- .mexpTad(.h)
       mm <- rxode2(rxSensMatExp(.m, calcSens = .p, calcSens2 = .p))
@@ -52,6 +53,26 @@ rxTest({
     for (.c in grep("^rx__sens_", names(b), value = TRUE)) {
       expect_equal(a[[.c]], b[[.c]], tolerance = 1e-7, label = .c)
     }
+  })
+
+  test_that("matExp tad() sensitivities with calcSens2 a subset of calcSens match the ODE path", {
+    .m <- .mexpTad("tad0(depot)")
+    .p1 <- c("eta_ka", "eta_lag", "tcl")
+    mm <- rxode2(rxSensMatExp(.m, calcSens = .p1, calcSens2 = "eta_lag"))
+    mo <- rxode2(.m, calcSens = .p1, calcSens2 = "eta_lag", eventSens = "jump")
+    a <- as.data.frame(rxSolve(mm, .e, .pars, method = "indLin", atol = 1e-10, rtol = 1e-10))
+    b <- as.data.frame(rxSolve(mo, .e, .pars, atol = 1e-10, rtol = 1e-10))
+    for (.c in grep("^rx__sens_", names(b), value = TRUE)) {
+      expect_equal(a[[.c]], b[[.c]], tolerance = 1e-7, label = .c)
+    }
+  })
+
+  test_that("a steady-state dose fails a matExp subject whose sensitivities read a moving dose time", {
+    mm <- rxode2(rxSensMatExp(.mexpTad("tad0(depot)"), calcSens = .p))
+    expect_error(
+      rxSolve(mm, et(amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(1:3), .pars, method = "indLin"),
+      "steady-state"
+    )
   })
 
   test_that("third-order matExp sensitivities of tad() with a modeled alag() are refused", {
