@@ -1866,8 +1866,8 @@
   read while the events were sorted, before any dose, so for example
   `f(depot) <- 1 + 0.5*dosenum()` gave every fixed-rate dose `F = 1`
   (#2508).
-- A failed subject's `solve error:` reasons were dropped, not just left
-  unprinted, once rxode2's messages were silenced (`rxode2()` under
+- A failed subject's reasons (`solve error:` and solver `IDID=` lines) were
+  dropped, not just left unprinted, once rxode2's messages were silenced (`rxode2()` under
   `suppressMessages()`, which rxode2 itself does internally, silences them
   until the next `rxode2()` call).  They are now always recorded, and the
   internal `.rxSolveWarnLast()` returns the last solve's summary lines so
