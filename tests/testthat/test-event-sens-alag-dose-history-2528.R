@@ -1,0 +1,51 @@
+rxTest({
+  # A modeled alag() that reads the dose history times each dose with the
+  # history from before it; the jump event sensitivities read it there too (#2528)
+  .tol <- 1e-10
+  .p <- c(tka = log(0.5), eta_f = 0.2)
+  .cs <- c("eta_f", "tka")
+  .evDoses <- et(time = 1, amt = 100, cmt = "depot") |>
+    et(time = 7, amt = 200, cmt = "depot") |>
+    et(time = 13, amt = 50, cmt = "depot") |>
+    et(seq(0.13, 24, 0.41))
+  .evAddl <- et(time = 1, amt = 100, ii = 6, addl = 2, cmt = "depot") |>
+    et(seq(0.13, 24, 0.41))
+
+  .check <- function(lag, ev) {
+    .txt <- paste0(
+      "ka <- exp(tka)\nalag(depot) <- ", lag,
+      "\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    )
+    .plain <- rxode2(.txt)
+    .jump <- rxode2(.txt, calcSens = .cs)
+    .sl <- function(m, pp, ...) {
+      rxSolve(m, pp, ev, atol = .tol, rtol = .tol, ...)
+    }
+    .s <- .sl(.jump, .p, atolSens = .tol, rtolSens = .tol)
+    for (.n in .cs) {
+      .h <- 1e-5
+      .a <- .p
+      .b <- .p
+      .a[.n] <- .a[.n] + .h
+      .b[.n] <- .b[.n] - .h
+      .fd <- (.sl(.plain, .a)$central - .sl(.plain, .b)$central) / (2 * .h)
+      expect_equal(.s[[paste0("rx__sens_central_BY_", .n, "__")]], .fd,
+        tolerance = 1e-5, label = paste0(lag, ": d(central)/d(", .n, ")")
+      )
+    }
+  }
+
+  test_that("alag() reading podo0() has lag sensitivities matching finite differences", {
+    .check("exp(eta_f + 0.002*podo0())", .evDoses)
+    .check("exp(eta_f + 0.002*podo0())", .evAddl)
+  })
+
+  test_that("alag() reading tlast() has lag sensitivities matching finite differences", {
+    .check("exp(eta_f + 0.01*tlast())", .evDoses)
+    .check("exp(eta_f + 0.01*tlast0())", .evAddl)
+  })
+
+  test_that("alag() reading tad() has lag sensitivities matching finite differences", {
+    .check("exp(eta_f + 0.01*tad0())", .evDoses)
+  })
+})

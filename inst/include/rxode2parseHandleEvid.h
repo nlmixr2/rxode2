@@ -1437,11 +1437,63 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
 static inline int getLagNewind(rx_solving_options_ind *ind);
 
+// Dose-history values a dose updates (handleTlastInline()), swapped to
+// evaluate the right-hand side before or after it.
+typedef struct {
+  double tlast, tlastS, tfirst, tfirstS, curDose, curDoseS;
+  int dosenum;
+} _esTlHist;
+
+static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
+  _esTlHist o = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
+                 ind->curDose, ind->curDoseS[c], ind->dosenum};
+  ind->tlast = h->tlast; ind->tlastS[c] = h->tlastS;
+  ind->tfirst = h->tfirst; ind->tfirstS[c] = h->tfirstS;
+  ind->curDose = h->curDose; ind->curDoseS[c] = h->curDoseS;
+  ind->dosenum = h->dosenum;
+  *h = o;
+}
+
+// The dose history from before the dose being applied.  getLag() times a
+// dose with it, but handle_evid() records the dose before its event
+// sensitivities read alag(), so rxEsLag() swaps it back while the history is
+// still the one the dose left (same subject, record and dosenum).
+typedef struct {
+  int on, id, idx, cmt, dosenum;
+  _esTlHist h;
+} _esLagHistT;
+static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
+
+// Call after handleTlastInline() with the history `h` from before it.
+static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esTlHist *h) {
+  if (ind->dosenum == h->dosenum) return;
+  _esLagHist.on = 1; _esLagHist.id = id; _esLagHist.idx = ind->idx;
+  _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
+  _esLagHist.h = *h;
+}
+
+static inline int _esLagHistDue(rx_solving_options_ind *ind, int id) {
+  return _esLagHist.on && _esLagHist.id == id && _esLagHist.idx == ind->idx &&
+    _esLagHist.dosenum == ind->dosenum;
+}
+
+static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
+  _esTlHist h = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
+                 ind->curDose, ind->curDoseS[c], ind->dosenum};
+  return h;
+}
+
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
 // its nocb covariates at the dose record it repeats (rxode2parseGetTime.h)
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  int hist = _esLagHistDue(ind, id), c = _esLagHist.cmt;
+  _esTlHist h;
+  if (hist) {
+    h = _esLagHist.h;
+    _esTlSwap(ind, c, &h);
+  }
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
@@ -1451,6 +1503,7 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   fn(id, getDoseRecordTime(ind, t), y, out);
   ind->_newind = ni0;
   ind->lagParent = 0;
+  if (hist) _esTlSwap(ind, c, &h);
 }
 
 // d3F read at the dose record as rate()/dur() are read (no lagParent)
@@ -2720,23 +2773,6 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
   }
 }
 
-// Dose-history values a dose updates (handleTlastInline()), swapped to
-// evaluate the right-hand side before or after it.
-typedef struct {
-  double tlast, tlastS, tfirst, tfirstS, curDose, curDoseS;
-  int dosenum;
-} _esTlHist;
-
-static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
-  _esTlHist o = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
-                 ind->curDose, ind->curDoseS[c], ind->dosenum};
-  ind->tlast = h->tlast; ind->tlastS[c] = h->tlastS;
-  ind->tfirst = h->tfirst; ind->tfirstS[c] = h->tfirstS;
-  ind->curDose = h->curDose; ind->curDoseS[c] = h->curDoseS;
-  ind->dosenum = h->dosenum;
-  *h = o;
-}
-
 // A dose whose time is not tracked (eg into a compartment past the
 // sensitivity states) becomes the last dose into any state: zero the
 // any-state slots it now owns (and tfirst()'s, when it was the first).
@@ -2905,7 +2941,13 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   }
   if (s.L == NULL) {
     int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
-    handleTlastInline(&xout, ind);
+    if (c >= 0 && c < neq && dLagEs != NULL) {
+      _esTlHist h0 = _esTlHistGet(ind, c);
+      handleTlastInline(&xout, ind);
+      _esLagHistArm(ind, id, &h0);
+    } else {
+      handleTlastInline(&xout, ind);
+    }
     if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
     return;
   }
@@ -2916,6 +2958,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
                  ind->curDose, ind->curDoseS[c], ind->dosenum};
   s.h = h;
   handleTlastInline(&xout, ind);
+  _esLagHistArm(ind, id, &h);
   if (ind->dosenum != h.dosenum) {
     _esTlRecord(&s, firstC, firstAny);
     if (moves && ind->esPendingJump != NULL) {
@@ -3065,7 +3108,13 @@ static inline int handle_evid(int evid, int neq,
   int cmt, foundBad, j;
   double tmp;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
-  handleTlastInline(&xout, ind);
+  if (_esOn() && dLagEs != NULL && ind->cmt >= 0 && ind->cmt < neq) {
+    _esTlHist h0 = _esTlHistGet(ind, ind->cmt);
+    handleTlastInline(&xout, ind);
+    _esLagHistArm(ind, id, &h0);
+  } else {
+    handleTlastInline(&xout, ind);
+  }
   // An out-of-range cmt falls through to the bad-dose handling below so
   // handleSS() never indexes InfusionRate[] past its end.
   if (ind->wh0 == EVID0_SSINF && ind->cmt >= 0 && ind->cmt < neq) {

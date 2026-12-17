@@ -1411,6 +1411,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- With the default (jump) event sensitivities, an `alag()` that reads the dose
+  history (`podo0()`, `tlast()`, `dosenum()`, ...) now reads the history from
+  before its dose, as the solve does when it times the dose; it read the history
+  that already counted the dose, so the lag sensitivities disagreed with finite
+  differences (#2528).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
