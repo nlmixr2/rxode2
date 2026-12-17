@@ -586,7 +586,7 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
   {rxExtErrEsLagHist,
    "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) "
-   "are not supported for an infusion, or when another dose arrives between a lagged dose's record time and its arrival; "
+   "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged dose's record time and its arrival; "
    "use eventSens = \"fd\""},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},

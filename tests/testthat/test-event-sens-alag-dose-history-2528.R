@@ -112,6 +112,17 @@ rxTest({
     )
   })
 
+  test_that("a steady-state dose whose alag() reads the dose history is refused", {
+    .m <- rxode2(.model("exp(eta_f + 0.002*podo0())"), calcSens = .cs)
+    .ev <- et(time = 1, amt = 100, cmt = "depot") |>
+      et(time = 10, amt = 200, cmt = "depot", ss = 1, ii = 12) |>
+      et(seq(0.13, 48, 0.41))
+    expect_output(
+      expect_error(rxSolve(.m, .p, .ev)),
+      "a steady-state dose"
+    )
+  })
+
   test_that("doses landing together share the history from before the first", {
     .ev <- et(time = 1, amt = 100, cmt = "depot") |>
       et(time = 1, amt = 50, cmt = "depot") |>

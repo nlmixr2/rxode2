@@ -1459,8 +1459,8 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
 // sensitivities read alag(), so rxEsLag() swaps it back while the history is
 // still the one the dose left (same solve, subject, record and dosenum).
 // `late`: another dose arrived after this dose's record time, so the history
-// before it is not the one getLag() read at that time.  `inf`: an infusion,
-// whose stop would read alag() with a later history.
+// before it is not the one getLag() read at that time.  `inf`: an infusion or
+// a steady-state dose (_esLagHistInf()).
 typedef struct {
   int on, gen, epoch, id, idx, cmt, dosenum, late, inf;
   _esTlHist h;
@@ -1472,6 +1472,15 @@ static inline int _esLagHistOwn(rx_solving_options_ind *ind, int id) {
   return _esLagHist.on && _esLagHist.gen == rx_global.subjConstGen &&
     _esLagHist.epoch == ind->subjConstEpoch && _esLagHist.id == id &&
     _esLagHist.dosenum == ind->dosenum;
+}
+
+// An infusion or a steady-state dose: its stop or its cycles read alag()
+// with another history than the one before the dose
+static inline int _esLagHistInf(rx_solving_options_ind *ind) {
+  int w = ind->wh0;
+  return _rxIsInfusionFlg(ind->whI) || ind->doSS ||
+    (w >= EVID0_SS0 && w <= EVID0_SSINF3) || w == EVID0_SS20 || w == EVID0_SS2 ||
+    w == EVID0_SSINF;
 }
 
 // A dose arriving after record time td, by the history h from before it
@@ -1498,14 +1507,14 @@ static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esT
       _esLagHist.late |= _esLagHistLate(ind, &_esLagHist.h);
     }
     _esLagHist.idx = ind->idx;
-    _esLagHist.inf |= _rxIsInfusionFlg(ind->whI);
+    _esLagHist.inf |= _esLagHistInf(ind);
     return;
   }
   _esLagHist.on = 1; _esLagHist.gen = rx_global.subjConstGen;
   _esLagHist.epoch = ind->subjConstEpoch; _esLagHist.id = id; _esLagHist.idx = ind->idx;
   _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
   _esLagHist.late = _esLagHistLate(ind, h);
-  _esLagHist.inf = _rxIsInfusionFlg(ind->whI);
+  _esLagHist.inf = _esLagHistInf(ind);
   _esLagHist.h = *h;
 }
 
