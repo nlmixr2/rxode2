@@ -146,8 +146,8 @@ rxTest({
 
   for (.m in c("ros4s", "ros43s", "ros6s")) {
     test_that(paste(.m, "matches the closed forms and sensitivities when the right-hand side depends on time"), {
-      .cos <- rosAdj("d/dt(y) = k*cos(t)", et(rosTimes), .m, atol = 1e-10, rtol = 1e-10)
-      expect_lt(max(abs(.cos$y - sin(rosTimes))), 1e-9)
+      .cos <- rosAdj("d/dt(y) = (k + 1)*cos(t)", et(rosTimes), .m, atol = 1e-10, rtol = 1e-10)
+      expect_lt(max(abs(.cos$y - 2 * sin(rosTimes))), 1e-9)
       expect_lt(max(abs(.cos$rx__sens_y_BY_k__ - sin(rosTimes))), 1e-9)
       .lin <- rosAdj(rosAdjLin, et(rosTimes), .m, atol = 1e-10, rtol = 1e-10)
       expect_lt(max(abs(.lin$y - rosLinExact(rosTimes))), 1e-9)
