@@ -8243,6 +8243,29 @@ extern "C" SEXP _rxTestSolveErrHook(SEXP p) {
   }
   return Rf_ScalarLogical(rxTestSolveErrFn != NULL);
 }
+// liblsoda's own diagnostic (ctx->error, "EE:<text> @(file:line)"), pushed as
+// the subject's failure reason without the prefix, location and line breaks,
+// then freed
+static inline void rxLsodaPushError(struct lsoda_context_t *ctx, int id) {
+  if (ctx->error == NULL) return;
+  std::string s(ctx->error);
+  free(ctx->error);
+  ctx->error = NULL;
+  if (s.compare(0, 3, "EE:") == 0) s.erase(0, 3);
+  size_t at = s.rfind(" @(");
+  if (at != std::string::npos) s.erase(at);
+  std::string out;
+  for (size_t k = 0; k < s.size(); k++) {
+    if (s[k] == '\n') {
+      while (k + 1 < s.size() && s[k + 1] == ' ') k++;
+      if (!out.empty() && out.back() != ' ') out += ' ';
+    } else {
+      out += s[k];
+    }
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  rxSolveWarnPushReason(id, "%s", out.c_str());
+}
 // A subject whose lsoda work memory could not be set up.
 static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
   rxParSubjectFailed(ind, op);
@@ -8333,6 +8356,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         ctx->common = NULL;
       }
       if (!rxLsodaPrepare(ctx, &_pool->opt)) {
+        rxLsodaPushError(ctx, ind->id);
         // the pool is freed after the loop (rxParErrRaise), not under the
         // other threads' feet; a non-zero allocated_neq has it freed then
         _pool->allocated_neq = neqOde;
@@ -8348,6 +8372,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       if (ctx->common != NULL) lsoda_free(ctx);
       ctx->common = NULL;
       if (!rxLsodaPrepare(ctx, &_pool->opt)) {
+        rxLsodaPushError(ctx, ind->id);
         _pool->allocated_neq = neqOde;
         rxLsodaPrepareFailed(ind, op);
         return;
@@ -8362,6 +8387,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
   } else {
     if (!rxLsodaPrepare(ctx, &opt)) {
+      rxLsodaPushError(ctx, ind->id);
       if (ctx->common != NULL) lsoda_free(ctx);
       free(ctx);
       rxLsodaPrepareFailed(ind, op);
@@ -8539,13 +8565,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   }
   _tte.finish(ind, xp, yp);
   // Reset LHS to NA
-  if (_usingPool) {
-    // Pool: keep the context alive for the next subject; just clean up any error.
-    if (ctx->error) {
-      free(ctx->error);
-      ctx->error = NULL;
-    }
-  } else {
+  // lsoda's own text of a failure, kept with the subject's other reasons
+  rxLsodaPushError(ctx, ind->id);
+  if (!_usingPool) {
     lsoda_free(ctx);
     free(ctx);
   }

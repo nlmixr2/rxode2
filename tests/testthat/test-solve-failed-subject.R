@@ -385,9 +385,13 @@ rxTest({
     # liblsoda gives its istate text, as lsoda does
     .p <- data.frame(ID = 101:104, k = c(1e5, 1, 1, 1))
     .o <- .cap(suppressWarnings(rxSolve(.m, .d, params = .p, method = "liblsoda", maxsteps = 40L)))
+    # followed by its own text of the failure (#2603)
     expect_identical(
       .o,
-      "[IDID=-1, excess work done on this call (perhaps wrong jt).]: 1 warning(s) for subject(s): 101"
+      c(
+        "[IDID=-1, excess work done on this call (perhaps wrong jt).]: 1 warning(s) for subject(s): 101",
+        "[[lsoda] 40 steps taken before reaching tout]: 1 warning(s) for subject(s): 101"
+      )
     )
     # dop853 reports its step limit itself, with the x it stopped at: one line,
     # and no IDID line besides
@@ -622,7 +626,11 @@ rxTest({
     rownames(.ok) <- NULL
     expect_identical(.ok, .ref[, c("time", "y")])
     expect_identical(.o[1], "[IDID=-3, illegal input detected (see printed message).]: 1 warning(s) for subject(s): 2")
-    expect_match(.o[2], "^\\[intdy -- t = [-0-9.e+]+ illegal\\]: 1 warning\\(s\\) for subject\\(s\\): 2$")
+    expect_match(
+      .o[2],
+      "^\\[\\[lsoda\\] trouble from intdy, itask = 4, tout = 0.5\\]: 1 warning\\(s\\) for subject\\(s\\): 2$"
+    )
+    expect_match(.o[3], "^\\[intdy -- t = [-0-9.e+]+ illegal\\]: 1 warning\\(s\\) for subject\\(s\\): 2$")
   })
 
   test_that("liblsoda interpolates to output times a few ulps apart at negative times", {

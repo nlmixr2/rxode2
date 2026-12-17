@@ -1875,6 +1875,11 @@
   tests can check the reason a subject failed.  A subject error raised from
   inside a parallel solve no longer drops the other subjects' reasons: they
   print before the error (#2586).
+- liblsoda's own text of a failure (for example `[lsoda] 40 steps taken
+  before reaching tout`) was printed straight to the console, apart from the
+  subject's other reasons, and was not printed at all for a pooled context.
+  It is now recorded as one of the subject's reasons, so it is grouped, kept
+  when silenced and returned by `.rxSolveWarnLast()` (#2603).
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
