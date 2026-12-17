@@ -423,7 +423,9 @@ rxSuppressMsg <- function() {
 #'
 #' The `[<reason>]: <n> warning(s) for subject(s): ...` lines the last
 #' solve printed (or would have printed when its messages were silenced),
-#' including a failed subject's `solve error:` reasons.
+#' including a failed subject's `solve error:` reasons (kept even when
+#' silenced, where other warnings are dropped).  `rxSolve()` clears them
+#' first, so a solve that stops before its summary returns none.
 #'
 #' @return Character vector, empty when the last solve had none.
 #' @noRd

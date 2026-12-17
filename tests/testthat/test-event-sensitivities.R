@@ -3064,7 +3064,7 @@ rxTest({
     expect_output(expect_error(rxSolve(m1, e, pars)), "do not support steady-state doses")
     # the reason is kept when the solve prints nothing (#2586)
     rxSetSilentErr(1L)
-    withr::defer(rxSetSilentErr(0L))
+    withr::defer(rxSuppressMsg())
     expect_silent(expect_error(rxSolve(m1, e, pars)))
     expect_identical(
       .rxSolveWarnLast(),

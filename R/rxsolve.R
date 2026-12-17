@@ -2840,6 +2840,8 @@ rxSolve <- function(
     .rxSeedRestore <- .rxSeedSuspend()
     on.exit(.rxSeedRestore(), add = TRUE)
   }
+  # .rxSolveWarnLast() shows no earlier solve's lines if this one stops early
+  .Call(`_rxode2_rxSolveWarnLastClear`)
   UseMethod("rxSolve")
 }
 

@@ -607,10 +607,10 @@ static void rxSolveErrPushTab(int id, int bits, const rxSolveErrReason *tab, siz
     for (size_t j = 0; j < i && !pushed; j++) {
       pushed = (bits & tab[j].flag) && strcmp(tab[j].text, tab[i].text) == 0;
     }
-    if (!pushed) rxSolveWarnPush(id, "solve error: %s", tab[i].text);
+    if (!pushed) rxSolveWarnPushReason(id, "solve error: %s", tab[i].text);
   }
   if (bits & ~known) {
-    rxSolveWarnPush(id, fmt, bits & ~known);
+    rxSolveWarnPushReason(id, fmt, bits & ~known);
   }
 }
 

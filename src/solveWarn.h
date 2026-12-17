@@ -27,9 +27,9 @@ extern "C" {
    messages; when new ones arrived after it filled, the summary ends with
        [more than <MAX_MESSAGES> distinct messages]: <count> warning(s) not shown
    Prints nothing if no warnings accumulated.  Safe to call from serial code; uses an
-   OpenMP critical region internally.  Pushes are kept and the lines built
-   even when messages are silenced (getSilentErr()); the last flush's lines
-   are returned by _rxode2_rxSolveWarnLast() (R: .rxSolveWarnLast()).
+   OpenMP critical region internally.  The last flush's lines, printed or
+   silenced, are returned by _rxode2_rxSolveWarnLast() (R:
+   .rxSolveWarnLast()); Reset clears them.
 
    Reset: drop all state without printing.
 
@@ -40,6 +40,9 @@ void rxSolveWarnPush(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
 /* As Push, and each "%%v" in `msg` marks a value of `stat` (in order) that is
    summarized rather than keyed on: the flushed line gives it as
    mean +/- sd (min/max) over the message's occurrences. */
+/* As Push, but kept when messages are silenced (getSilentErr()), where Push
+   is dropped: a failed subject's reasons. */
+void rxSolveWarnPushReason(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
 void rxSolveWarnPushStat(int id, int nStat, const double *stat,
                          const char *msg, ...) R_PRINTF_FORMAT(4, 5);
 void rxSolveWarnFlush(int maxIds);
