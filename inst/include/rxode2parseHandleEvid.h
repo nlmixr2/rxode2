@@ -4121,7 +4121,7 @@ static inline int _esTlLag(_esTl *s) {
   }
   s->ind->esTlUsed = 0;
   return _esLagMoves(s->L + c * np, np, s->LQ + c * np2, s->L2 + c * np * np2, np2) &&
-    !_rxEsUseCalcJac && !s->ind->doSS &&
+    !s->ind->doSS &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
 
