@@ -1180,15 +1180,22 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Register what .rxOomUdfForward() sent under the keys the compiled model names,
 # where the daemon's solve looks them up, and the C user functions `cfun`, which
 # a daemon that compiles the model again needs to parse it.  This body runs in
-# the daemon's rxode2, which may be older, so it calls only rxFun()/rxRmFun().
-# The pool is the solve's own and is shut down after it, so nothing outlives
-# the solve.
+# the daemon's rxode2, which may be older, so it calls only rxFun(), rxRmFun()
+# and rxD().  Every name is removed before any is added, since removing one
+# also removes its derivative functions.  The pool is the solve's own and is
+# shut down after it, so nothing outlives the solve.
 .rxOomDaemonUdfSet <- function(udf, cfun = NULL) {
+  .ok <- vapply(cfun, function(.c) is.character(.c$code) && length(.c$eq) == 1L, logical(1))
+  cfun <- cfun[.ok]
   for (.n in names(cfun)) {
-    .c <- cfun[[.n]]
-    if (is.character(.c$code) && length(.c$eq) == 1L) {
-      suppressWarnings(rxRmFun(.n))
-      rxFun(.n, paste0("x", seq_len(.c$eq)), .c$code)
+    suppressWarnings(rxRmFun(.n))
+  }
+  for (.n in names(cfun)) {
+    rxFun(.n, paste0("x", seq_len(cfun[[.n]]$eq)), cfun[[.n]]$code)
+  }
+  for (.n in names(cfun)) {
+    if (is.list(cfun[[.n]]$d) && length(cfun[[.n]]$d) > 0L) {
+      suppressWarnings(rxD(.n, cfun[[.n]]$d))
     }
   }
   for (.a in names(udf$env)) {

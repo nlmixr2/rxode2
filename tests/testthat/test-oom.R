@@ -760,15 +760,32 @@ test_that("a daemon that compiles the model again knows its C user functions (#2
   rxTest({
     rxFun("fcfun2511", "x", "double fcfun2511(double x) { return 7 * x; }")
     withr::defer(suppressWarnings(rxRmFun("fcfun2511")))
+    rxD("fcfun2511", list(function(x) "7"))
     .cfun <- .udfRegPortable()
     expect_true("fcfun2511" %in% names(.cfun))
+    .reg <- .udfRegGet("fcfun2511")
     # a daemon starts without the parent's rxFun() registrations
     rxRmFun("fcfun2511")
     expect_error(rxode2("d/dt(x) <- -k * x\ny <- fcfun2511(x)"))
     .rxOomDaemonUdfSet(NULL, .cfun)
+    # the same registration, derivatives included
+    .now <- .udfRegGet("fcfun2511")
+    expect_identical(.now$code, .reg$code)
+    expect_identical(.now$eq, .reg$eq)
+    expect_equal(.now$d, .reg$d, ignore_function_env = TRUE)
     mod <- rxode2("d/dt(x) <- -k * x\ny <- fcfun2511(x)")
     .s <- rxSolve(mod, c(k = 0.1), et(amt = 100) |> et(1:3))
     expect_equal(.s$y, 7 * .s$x)
+    # and it reaches the daemons of a real pool
+    skip_if_not_installed("mirai")
+    mirai::daemons(1)
+    withr::defer(mirai::daemons(0))
+    .rxOomMiraiUdf(NULL, 1L, .cfun)
+    .in <- mirai::everywhere(
+      list(code = rxode2::.rxC("fcfun2511"), d = exists("fcfun2511", envir = rxode2::rxode2parseD()))
+    )[]
+    expect_identical(.in[[1]]$code, .reg$code)
+    expect_true(.in[[1]]$d)
   })
 })
 
