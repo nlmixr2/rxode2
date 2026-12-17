@@ -70,4 +70,33 @@ rxTest({
       .expectFd(.c[[1]], .c[[2]], list())
     }
   })
+
+  test_that("second order: the stop's terms read the start's dose history (rxode2#2530)", {
+    .ctl <- list(durAtDoseTime = TRUE, rateAtDoseTime = TRUE)
+    for (.c in .cases) {
+      .m1 <- rxode2(.modText(.c[[1]]), calcSens = .p)
+      .m2 <- rxode2(.modText(.c[[1]]), calcSens = .p, calcSens2 = .p)
+      .e <- .ev(.c[[2]])
+      .sv <- function(m, pr) do.call(rxSolve, c(list(m, .e, pr), .ctl))
+      .s2 <- .sv(.m2, .th)
+      h <- 1e-5
+      for (.q in .p) {
+        pp <- .th
+        pp[.q] <- pp[.q] + h
+        pm <- .th
+        pm[.q] <- pm[.q] - h
+        sp <- .sv(.m1, pp)
+        sm <- .sv(.m1, pm)
+        for (.sp in .p) {
+          .col <- paste0("rx__sens_central_BY_", .sp, "_BY_", .q, "__")
+          if (!.col %in% names(.s2)) {
+            next
+          }
+          .c1 <- paste0("rx__sens_central_BY_", .sp, "__")
+          fd <- (sp[[.c1]] - sm[[.c1]]) / (2 * h)
+          expect_equal(.s2[[.col]], fd, tolerance = 1e-4, info = paste(.c[[1]], .col))
+        }
+      }
+    }
+  })
 })

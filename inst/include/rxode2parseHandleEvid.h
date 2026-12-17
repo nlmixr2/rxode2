@@ -1468,7 +1468,9 @@ static inline long _esOnHistFind(rx_solving_options_ind *ind, int nc, int rec) {
 // keep the history the modeled start being handled leaves (after its handleTlastInline())
 static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   int nc = _esOnHistNc(ind);
-  if (nc == 0) return;
+  if (nc == 0 || ind->idx >= ind->n_all_times) return;
+  // no swap is running at a start: a save an R error skipped is dropped
+  _esOnHistSaved().clear();
   std::vector<double> &v = _esOnHists();
   size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
   // another subject (or the same one set up again): the kept entries are stale
@@ -3235,6 +3237,8 @@ static inline int handle_evid(int evid, int neq,
     switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
     case EVIDF_MODEL_DUR_ON: // modeled duration.
+      // its stop's event sensitivities read the dose history as it is now (ES_AT_ON)
+      if (_esOn() && _rxEsNParam > 0 && cmt < _rxEsNState) _esOnHistRemember(ind);
       // Rate already calculated and saved in the next dose record
       if (ind->wh0 != EVID0_SS0 &&
           ind->wh0 != EVID0_SS20) {
@@ -3257,8 +3261,6 @@ static inline int handle_evid(int evid, int neq,
         }
         ind->on[cmt] = 1;
         ind->cacheME = 0;
-        // its stop's event sensitivities read the dose history as it is now (ES_AT_ON)
-        if (_esOn() && _rxEsNParam > 0 && cmt < _rxEsNState) _esOnHistRemember(ind);
         if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {   // the copy over the source's window: its own infusion (if any) starts
           InfusionRate[cmt] -= getDoseIndexPlus1(ind, ind->idx);
           break;
