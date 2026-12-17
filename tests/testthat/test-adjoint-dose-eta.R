@@ -38,7 +38,8 @@ rxTest({
     multi = FALSE,
     ftol = 1e-9,
     fwdTan = TRUE,
-    method = "liblsodaadj"
+    method = "liblsodaadj",
+    ...
   ) {
     .z <- .zText(base, dirs, kind)
     .st <- rxModelVars(rxode2(.z$txt))$state
@@ -50,7 +51,8 @@ rxTest({
       rtol = 1e-13,
       ssAtol = 1e-13,
       ssRtol = 1e-13,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     ))
     .sj <- as.data.frame(rxSolve(
       .z$mj,
@@ -60,7 +62,8 @@ rxTest({
       rtol = 1e-13,
       ssAtol = 1e-13,
       ssRtol = 1e-13,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     ))
     for (.k in if (fwdTan) dirs else character(0)) {
       for (.j in rxModelVars(.z$mj)$state[!startsWith(rxModelVars(.z$mj)$state, "rx__sens_")]) {
@@ -88,7 +91,8 @@ rxTest({
       rtol = 1e-11,
       ssAtol = 1e-11,
       ssRtol = 1e-11,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     )
     expect_equal(.r$ok, 1L)
     .x <- .rxAdjointExpand(.z$txt, cs, slots = FALSE)
@@ -103,7 +107,8 @@ rxTest({
         rtol = 1e-13,
         ssAtol = 1e-13,
         ssRtol = 1e-13,
-        maxSS = 100000L
+        maxSS = 100000L,
+        ...
       ))
       as.matrix(.s[.s$time %in% tobs, .st])
     }
@@ -262,6 +267,31 @@ rxTest({
     # the rate falling with the eta: the copy infuses R_k < 0
     .infRn <- sub("trate + eta.r", "trate - eta.r", .infR, fixed = TRUE)
     .check(.infRn, "eta.r", .ev, .pR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion")
+  })
+  # the stop of a copy over its source's window moves with the source's rate(), read at the dose (#2510)
+  test_that("an eta in f() of a modeled-rate infusion whose rate() reads time", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
+    .ev <- et(amt = 100, cmt = "cent", time = 1, rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
+    .b <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      f(cent) <- exp(tF + eta.F)
+      rate(cent) <- exp(trate + eta.r) * (1 + 0.02 * t)
+    "
+    .p <- c(tcl = -1, tv = 1, tF = -0.3, trate = log(40), eta.F = 0.2, eta.r = 0.1)
+    for (.d in list("eta.F", c("eta.F", "eta.r"))) {
+      suppressWarnings(.check(
+        .b,
+        .d,
+        .ev,
+        .p,
+        c("tcl", "tF", "trate", .d),
+        .t,
+        kind = "infusion",
+        rateAtDoseTime = TRUE,
+        durAtDoseTime = TRUE
+      ))
+    }
   })
   test_that("an eta in the duration of a modeled-duration infusion", {
     .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
