@@ -14,10 +14,22 @@ rxTest({
   .m <- .f()
   # the right-hand side's dosenum() after the reset, from the slope of cdn
   .rhsDosenum <- function(reset, between, method, ...) {
+    .dense <- method == "dense"
+    if (.dense) {
+      method <- "dop853"
+    }
     .e <- et(ss = 1, ii = 12, time = 0, cmt = "depot", amt = 100, ...) |>
       et(time = reset, evid = 3) |>
-      et(c(0.5, between, reset + 1, reset + 2))
-    .s <- suppressWarnings(rxSolve(.m, .e, params = c(lg = 14), method = method, addDosing = FALSE, maxSS = 200))
+      et(c(between, reset + 1, reset + 2))
+    .s <- suppressWarnings(rxSolve(
+      .m,
+      .e,
+      params = c(lg = 14),
+      method = method,
+      dense = .dense,
+      addDosing = FALSE,
+      maxSS = 200
+    ))
     .s$cdn[.s$time == reset + 2] - .s$cdn[.s$time == reset + 1]
   }
   .doses <- list(
@@ -27,7 +39,8 @@ rxTest({
     modeledRate = list(rate = -1),
     modeledDur = list(rate = -2)
   )
-  for (.method in c("liblsoda", "lsoda", "dop853")) {
+  # "dense" is dop853 with dense output, whose reset closes the observation segment first
+  for (.method in c("liblsoda", "lsoda", "dop853", "dense")) {
     for (.d in names(.doses)) {
       test_that(paste0("a pushed ", .d, " dose before a reset counts (", .method, ")"), {
         # the pushed dose arrives at 2; the reset is at 5

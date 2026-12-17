@@ -10196,6 +10196,9 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     }
     if (this_evid == 3) {
       // evid3 (reset): no extraDose, but close any pending obs segment first.
+      // Closing it moves xp to the reset, so the pushed doses since the last
+      // key event are counted now (#2594).
+      countExtraDosesBeforeReset(ind, op, xp, xout);
       if (!isSameTimeDop(xout, xp)) {
         dc.obs_next    = last_key_i + 1;
         dc.segment_end = i - 1;
