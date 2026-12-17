@@ -187,6 +187,13 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
 // and downstream packages get it through the function-pointer table, so the rows
 // a package lays out from its own solve are rxSolve()'s rows.
 #define RXDF_WALK_MAGIC 0x52584446
+// The doses a lagged steady-state record with alag() > ii pushes in the solve,
+// which arrive after it: `n` more, the next at `t` (unshifted), every `ii`
+#define RXDF_SS_LAG_MAX 16
+typedef struct {
+  double t, ii, amt;
+  int n, cmt;
+} rxDfSsLagArrivals;
 typedef struct {
   int magic;
   int doDose, nmevid, subsetEvid, evid0, countOnly;
@@ -194,6 +201,8 @@ typedef struct {
   int dullRate, dullDur, dullSS, dullIi;
   rx_solve *rx;
   rx_solving_options_ind *ind;
+  int nSsLag;
+  rxDfSsLagArrivals ssLag[RXDF_SS_LAG_MAX];
 } rxDfWalkState;
 
 // With `state` NULL, the size the state needs.  Otherwise 1 when the state is
@@ -226,6 +235,7 @@ extern "C" int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
   w->dullRate = w->dullDur = w->dullSS = w->dullIi = 1;
   w->rx = rx;
   w->ind = ind;
+  w->nSsLag = 0;
   return 1;
 }
 
@@ -354,6 +364,57 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
   w->resetno++;
 }
 
+// Enter the pushed doses that arrived by `time` (unshifted) in the dose
+// history, as the solve's handle_evid() does (#2587)
+static inline void rxDfWalkSsLagApply(rxDfWalkState *w, double time) {
+  rx_solving_options_ind *ind = w->ind;
+  for (;;) {
+    int k = -1;
+    for (int j = 0; j < w->nSsLag; ++j) {
+      if (w->ssLag[j].t <= time && (k == -1 || w->ssLag[j].t < w->ssLag[k].t)) k = j;
+    }
+    if (k == -1) return;
+    rxDfSsLagArrivals *a = &(w->ssLag[k]);
+    double t = a->t + ind->curShift;
+    if (ind->tlastS[a->cmt] != t) {
+      ind->dosenum++;
+      ind->tlast = t;
+      ind->curDose = a->amt;
+      ind->tlastS[a->cmt] = t;
+      ind->curDoseS[a->cmt] = a->amt;
+    }
+    a->t += a->ii;
+    if (--(a->n) == 0) w->ssLag[k] = w->ssLag[--(w->nSsLag)];
+  }
+}
+
+// A steady-state dose record: a new steady state cancels the doses still to
+// arrive (ss = 2 keeps them), and a lagged one with alag() > ii pushes the
+// doses of its earlier intervals, which arrive after it (#2587)
+static inline void rxDfWalkSsLagRecord(rxDfWalkState *w, double curT) {
+  rx_solving_options_ind *ind = w->ind;
+  int ss2 = ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20;
+  if (ind->wh0 == EVID0_SS || ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SSINF ||
+      (ss2 && w->rx->ss2cancelAllPending)) {
+    w->nSsLag = 0;
+  }
+  rx_solving_options *op = &op_global;
+  if (!(ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20) ||
+      ind->cmt < 0 || ind->cmt >= op->neq + op->extraCmt) return;
+  double lag, ii;
+  if (!rxSsLagSplit(ind, curT, &lag, &ii)) return;
+  int overIi = (int)floor(lag / ii);
+  if (overIi <= 0 || w->nSsLag >= RXDF_SS_LAG_MAX) return;
+  double amt = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
+  if (!handleTlastInlineUpateDosingInformation(ind, &amt, &tinf) || !(amt > 0)) return;
+  rxDfSsLagArrivals *a = &(w->ssLag[w->nSsLag++]);
+  a->t = curT + lag - overIi * ii;
+  a->ii = ii;
+  a->amt = amt;
+  a->n = overIi;
+  a->cmt = ind->cmt;
+}
+
 // A dose record: its infusion type, the dull flags it clears and tlast
 static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
   rx_solving_options_ind *ind = w->ind;
@@ -371,6 +432,7 @@ static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
     break;
   }
   handleTlastInline(curT, ind);
+  rxDfWalkSsLagRecord(w, *curT);
 }
 
 // addDosing = TRUE with subsetNonmem: whether the record is left out (an
@@ -451,6 +513,8 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   w->evidPrev = evid;
   if (evid == 9) return RXDF_SKIP;
   double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
+  if (evid == 3) w->nSsLag = 0;
+  if (w->nSsLag > 0 && !w->countOnly) rxDfWalkSsLagApply(w, curT);
   if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
