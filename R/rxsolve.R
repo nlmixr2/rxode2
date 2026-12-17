@@ -224,7 +224,9 @@
 #'   The `hmaxSd` is a user specified parameter and which defaults to zero.  When
 #'   `hmax=NULL` rxode2 uses the maximum difference in times in
 #'   your sampling and events.  The value 0 is equivalent to infinite
-#'   maximum absolute step size.
+#'   maximum absolute step size.  Either computed value is raised, when
+#'   needed, so the longest gap between records or dosing interval takes at
+#'   most half of `maxsteps`.
 #'
 #'   Note that for dense output methods (`"dop853"`, `"dop5"`, `"bs"`,
 #'   `"ros4"`, `"cvode"`, `"liblsoda"`), `hmax` defaults to `NULL` to allow the solvers to
