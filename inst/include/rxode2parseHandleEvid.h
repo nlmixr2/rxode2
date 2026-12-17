@@ -356,11 +356,13 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
     (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20);
   if (ssLag && ind->doSS) return;
   if (ssLag) _time = rxSsLagPrevDoseTime(ind, *time) + ind->curShift;
+  // (a lagged record's previous dose may fall at an earlier dose's time; its
+  // regimen still replaces that dose)
   if (op->neq + op->extraCmt != 0 &&
       isDose(evid) &&
       ind->cmt >= 0 &&
       ind->cmt < op->neq + op->extraCmt &&
-      ind->tlastS[ind->cmt] != _time) {
+      (ssLag || ind->tlastS[ind->cmt] != _time)) {
     double curDose = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
     if (handleTlastInlineUpateDosingInformation(ind, &curDose, &tinf) == 0) return;
     // ss = 2 keeps the earlier regimen, whose last dose (time and amount) may
