@@ -3181,10 +3181,11 @@ static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
 //           + tau_p*tau_q*d(dF)/dt + dF*tau_pq,
 // R_p the first-order sensitivity rows of the full right-hand side.  The
 // non-dosed first-order jump is also recorded in `defer`.
-static inline void _esTlJump(_esTl *s, double *defer) {
+// returns whether the switch can jump: dF != 0 or the right-hand side reads a slot
+static inline int _esTlJump(_esTl *s, double *defer) {
   int ns = s->ns, np = s->np, neq = s->neq;
   double *buf = (double*) rxMemCalloc(fixed, 3 * (size_t)neq + 2 * (size_t)ns, sizeof(double));
-  if (buf == NULL) return;
+  if (buf == NULL) return 1;
   double *rPost = buf, *rS = rPost + neq, *ys = rS + neq, *dF = ys + neq, *dFt = dF + ns;
   int any = 0;
   if (_esRhsFull(s->id, s->xout, s->yp, neq, rPost, s->ind)) {
@@ -3210,6 +3211,7 @@ static inline void _esTlJump(_esTl *s, double *defer) {
     }
   }
   free(buf);
+  return any || s->ind->esTlUsed;
 }
 
 // Grow ind->esTlS to n doubles (new slots 0); 0 on failure.
@@ -3385,8 +3387,9 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
     if (moves && ind->esPendingJump != NULL) {
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
     }
-    if (moves) _esTlJump(&s, *defer);
-    if (slots0 != NULL && y0 != NULL) _esTlJump3(&s, &tr, y0, slots0);
+    // the third-order switch is skipped where the second-order one is
+    int jumps = moves ? _esTlJump(&s, *defer) : 1;
+    if (jumps && slots0 != NULL && y0 != NULL) _esTlJump3(&s, &tr, y0, slots0);
     if (slots0 != NULL) free(slots0);
     if (y0 != NULL) free(y0);
   }
