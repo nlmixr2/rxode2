@@ -87,7 +87,14 @@ rxTest({
     .lsMatch("liblsoda", 3000)
     .lsMatch("liblsoda", 1e4)
     # the default hmax caps the steps, so 1e5 needs more than maxsteps
-    .lsFail("liblsoda", 1e5, "IDID=-1, excess work done on this call (perhaps wrong jt).")
+    .lsFail(
+      "liblsoda",
+      1e5,
+      c(
+        "IDID=-1, excess work done on this call (perhaps wrong jt).",
+        "[lsoda] 70000 steps taken before reaching tout"
+      )
+    )
     .lsMatch("liblsoda", 1e5, maxsteps = 200000L)
   })
 
