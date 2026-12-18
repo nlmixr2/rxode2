@@ -150,4 +150,13 @@ rxTest({
       expect_lt(max(abs(.fw - .ref)) / max(1, abs(.ref)), 1e-5, label = .n)
     }
   })
+  test_that("a lagged start whose lag rounds still reads tad0() as exactly 0", {
+    .b <- "ka <- 0.8\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    .ev <- et(time = 0.3, amt = 100, rate = -2, cmt = "depot") |> et(seq(1.25, 12, 0.05))
+    .bolus <- et(time = 0.3, amt = 100, cmt = "depot") |> et(seq(1.25, 12, 0.05))
+    .lag <- "alag(depot) <- 0.9\n"
+    .a <- .solve(rxode2(paste0(.lag, "dur(depot) <- 2*tad0()/12\n", .b)), .ev, c())
+    .r <- .solve(rxode2(paste0(.lag, .b)), .bolus, c())
+    expect_equal(.a$central, .r$central, tolerance = 1e-8)
+  })
 })
