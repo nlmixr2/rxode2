@@ -802,6 +802,9 @@ rxD <- function(name, derivatives) {
 .rxSEstate$dGen <- 0L
 .rxSEstate$linBCache <- NULL
 .rxSEstate$linBStamp <- NULL
+.rxSEstate$linNCache <- NULL
+.rxSEstate$linNStamp <- NULL
+.rxSEstate$linNBusy <- NULL
 
 .rxSEinvalidate <- function() {
   .rxSEstate$dTemplates <- NULL
@@ -4395,9 +4398,58 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .h
 }
 
+.rxFromSEnodeCacheable <- function(x) {
+  .d <- x[[1]]
+  if (identical(.d, quote(`Subs`))) {
+    if (length(x) != 4L || !is.call(x[[2]])) {
+      return(FALSE)
+    }
+    x <- x[[2]]
+    .d <- x[[1]]
+  }
+  identical(.d, quote(`Derivative`)) && length(x) >= 3L && is.call(x[[2]]) && identical(x[[2]][[1]], quote(`linCmtB`))
+}
+
+## The walker's answer for Subs(Derivative(linCmtB(...), v...), ...) or Derivative(linCmtB(...), v...): it depends
+## on the call and the translation state alone, and a model repeats the same few of them hundreds of times.
+.rxFromSEnode <- function(x) {
+  .st <- .rxSEstamp()
+  if (!identical(.rxSEstate$linNStamp, .st) || !is.environment(.rxSEstate$linNCache)) {
+    .rxSEstate$linNCache <- new.env(parent = emptyenv())
+    .rxSEstate$linNStamp <- .st
+  }
+  .k <- paste(deparse(x, width.cutoff = 500L), collapse = "")
+  .hit <- .rxSEstate$linNCache[[.k]]
+  if (!is.null(.hit)) {
+    return(.hit)
+  }
+  .old <- .rxSEstate$linNBusy
+  .rxSEstate$linNBusy <- x
+  .ret <- tryCatch(.rxFromSE(x), finally = {
+    .rxSEstate$linNBusy <- .old
+  })
+  if (is.character(.ret) && length(.ret) == 1L && nchar(.k) < 20000L) {
+    if (length(.rxSEstate$linNCache) >= 16384L) {
+      .rxSEstate$linNCache <- new.env(parent = emptyenv())
+    }
+    .rxSEstate$linNCache[[.k]] <- .ret
+  }
+  .ret
+}
+
 #' @rdname rxToSE
 .rxFromSE <- function(x) {
   rxReq("symengine")
+  if (
+    is.call(x) &&
+      isTRUE(getOption("rxode2.symengineCache", TRUE)) &&
+      .rxFromSEnodeCacheable(x)
+  ) {
+    ## the walk below calls .rxFromSE(x) again for the same x: let that one through
+    if (!identical(.rxSEstate$linNBusy, x)) {
+      return(.rxFromSEnode(x))
+    }
+  }
   if (is.name(x) || is.atomic(x)) {
     if (is.name(x)) {
       return(.rxFromSEname(x))
