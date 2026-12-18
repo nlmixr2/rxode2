@@ -15,7 +15,7 @@
 }
 
 # x, its tangents and sigma, from rxode2's own first- and second-order sensitivity equations
-.ctModel <- function(base, dirs) {
+.ctModel <- function(base, dirs, kind = "bolus") {
   .m2 <- rxode2(base, calcSens = dirs, calcSens2 = dirs)
   .st <- rxModelVars(rxode2(base))$state
   .l <- strsplit(rxNorm(.m2), "\n", fixed = TRUE)[[1]]
@@ -58,7 +58,7 @@
     ""
   )
   .one <- .ren1(.l[startsWith(.l, "d/dt(rx__sens_") & !grepl("^[^=]*_BY_[^=]*_BY_", .l)])
-  .h <- .rxAdjointDoseTangents(base, dirs, .ctTan, "bolus", contracted = .ctSg, weight = .w)
+  .h <- .rxAdjointDoseTangents(base, dirs, .ctTan, kind, contracted = .ctSg, weight = .w)
   expect_null(.h$why)
   list(txt = paste(c(.h$lines, base, .one, .ren1(.sig)), collapse = "\n"), st = .st, h = .h)
 }
