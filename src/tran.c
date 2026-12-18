@@ -449,6 +449,7 @@ void parseFree(int last) {
   lineFree(&sbDoseArgCtx);
   lineFree(&(tb.ss));
   symHashReset();
+  dfdyHashReset();
   lineFree(&(tb.de));
   lineFree(&(tb.str));
   lineFree(&(tb.strVal));
@@ -561,6 +562,7 @@ void reset(void) {
 
   lineIni(&(tb.ss));
   symHashReset();
+  dfdyHashReset();
   lineIni(&(tb.de));
   lineIni(&(tb.str));
 
@@ -641,9 +643,9 @@ void reset(void) {
   tb.linCmtCmt  = 0;
   tb.linCmtN    = -100;
   tb.linCmtFlg  = 0;
-  tb.df		= R_Calloc(MXSYM, int);
-  tb.dy		= R_Calloc(MXSYM, int);
-  tb.sdfdy	= R_Calloc(MXSYM, int);
+  tb.df		= R_Calloc(MXDER, int);
+  tb.dy		= R_Calloc(MXDER, int);
+  tb.sdfdy	= R_Calloc(MXDER, int);
   tb.cdf	= 0;
   tb.ndfdy	= 0;
   tb.maxtheta   = 0;
@@ -653,6 +655,7 @@ void reset(void) {
   tb.hasCentralCmt = 0;
   tb.hasKa      = 0;
   tb.allocNV	= MXSYM;
+  tb.allocDfdy	= MXDER;
   tb.allocD	= MXDER;
   tb.allocS = MXDER;
   tb.allocSV = MXDER;
@@ -768,7 +771,9 @@ static inline int dfDyIsParameter(int i, const char *var) {
   int j, islhs;
   for (j=0; j<NV; j++) {
     islhs = tb.lh[j];
-    if (islhs>1 && tb.lh[i] != isLhsStateExtra) continue; /* is a state var */
+    // islhs, not tb.lh[i]: i is a df()/dy() pair index, and tb.lh is sized by
+    // the symbols, so it read past the end once the pairs outnumbered them.
+    if (islhs>1 && islhs != isLhsStateExtra) continue; /* is a state var */
     if ((islhs != 1 || tb.ini[j] == 1) && !strcmp(var, tb.ss.line[j])){
       tb.sdfdy[i] = 1;
       return 1;
@@ -1272,6 +1277,7 @@ void transIniNull(void) {
   sNull(&(s_inits));
   lineNull(&(tb.ss));
   symHashReset();
+  dfdyHashReset();
   lineNull(&(tb.de));
   lineNull(&(tb.str));
   lineNull(&(tb.strVal));
