@@ -3054,6 +3054,8 @@ rxTest({
     )
     expect_true(grepl("rx__tls_", rxNorm(m1), fixed = TRUE))
     expect_error(rxode2(rxNorm(m1)), NA)
+    # indLin() of the built sensitivity model says why, not a parse error
+    expect_error(indLin(rxode2(rxNorm(m1))), "matrix-exponential sensitivities do not support")
     # a temporary reading a slot is dropped with the sensitivity lines when
     # the state-dependent lag check loads the model: no full-model fallback
     .txt <- sub(

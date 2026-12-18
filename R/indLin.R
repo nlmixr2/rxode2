@@ -25,6 +25,14 @@ indLin <- function(model, doConst = FALSE, calcSens = NULL) {
 
   # 1. Parse model to get model variables and load symengine environment
   .mv <- rxModelVars(model)
+  # a built sensitivity model's dose-time slots (rx__tls_*), which matExp()
+  # never reads (the parser refuses them there)
+  if (any(grepl("rx__tls_", .mv$model[["normModel"]], fixed = TRUE))) {
+    stop(
+      "matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
+      call. = FALSE
+    )
+  }
   # promoteLinSens=FALSE: a linCmt() the conversion inlines into a rate constant
   # must stay `linCmtA()`.  Promoting it to `linCmtB()` would make the CONVERTED
   # model request Stan sensitivities the source model never had, adding

@@ -1426,7 +1426,8 @@
 - The parser now refuses the internal dose-time sensitivity name
   `rx__tls_<n>__` outside an ODE sensitivity model (one with a
   `d/dt(rx__sens_*)` state) and in any `matExp()` model, where it read slots
-  that were never set up (#2623).
+  that were never set up; `indLin()` (and `method = "indLin"`) of a built
+  sensitivity model that reads them now stops with a clear message (#2623).
 - The lag sensitivity column of a lagged steady-state dose (`ss = 1` or `2`)
   whose `alag()` reads `t` now reads `d(alag)/dp` at the dose record, where the
   lag itself is read, for each infusion stop of the cycle and for the starts,
