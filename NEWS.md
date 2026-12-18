@@ -661,6 +661,17 @@
 
 ## Bug fixes
 
+- The endpoint compartment numbers of a model that combines a multi-compartment
+  `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
+  compartments included); they used to point at a peripheral or at a compartment
+  past the last state, so `est = "saem"` stopped with "'dvid'->'cmt' or 'cmt' on
+  observation record or on a undefined compartment".  This holds for an ODE
+  named `depot` too.  An observation on an ODE state that `dvid()` lists (an
+  endpoint such as `R ~ add()`), in data that were translated before (with
+  classic `EVID`s), now stays on that state in a model with `linCmt()`; the
+  second translation read its compartment number in NONMEM order and moved it to
+  the depot or to another endpoint.
+
 - The adjoint methods `abs` and `cvodesadj` gave a wrong sensitivity to the parameters of a modeled `alag()`: `abs` for a
   bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
   (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
