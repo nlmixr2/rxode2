@@ -35,7 +35,27 @@ rxTest({
     as.data.frame(rxSolve(mod, p, ev, cores = 1L, addDosing = FALSE, linCmtSensType = "AD", linCmtSensPhi = phi))
   }
 
+  # The one kernel takes every row the same way: no transition matrix is built, whether an
+  # interval repeats or not, and linCmtSensPhi leaves the answer unchanged.
+  test_that("regular and irregular sampling take the same kernel route", {
+    skip_if_not(.linCmtOneKernel(), "needs the one-kernel rxode2lincmt")
+    mod <- .linCmtTestModel(3L, 1L, 0:6)
+    p <- .pars(3L)
+    uni <- et(.bolus(), seq(0.25, 24, by = 0.25))
+    irr <- et(.bolus(), cumsum(seq(0.05, 0.55, length.out = 96)))
+    for (ev in list(uni, irr)) {
+      linCmtSeqStats(TRUE)
+      a <- .solve(mod, p, ev, 1L)
+      st <- linCmtSeqStats(TRUE)
+      expect_true(st[["dualRows"]] > 0L)
+      # every sampling row of the design was solved by the kernel
+      expect_true(st[["valueCompute"]] >= nrow(a) - 1L)
+      expect_identical(a, .solve(mod, p, ev, TRUE))
+    }
+  })
+
   test_that("the transition matrix is built only where an interval repeats", {
+    skip_if(.linCmtOneKernel(), "the one-kernel rxode2lincmt builds no transition matrix")
     mod <- .linCmtTestModel(3L, 1L, 0:6)
     p <- .pars(3L)
     # Regular sampling: one interval, so one matrix serves every later row.
@@ -67,7 +87,19 @@ rxTest({
     expect_true(st3[["phiAnalyticRows"]] > 0L)
   })
 
+  test_that("linCmtSensPhi='off' gives the same answer as the default", {
+    skip_if_not(.linCmtOneKernel(), "needs the one-kernel rxode2lincmt")
+    mod <- .linCmtTestModel(2L, 1L, 0:4)
+    ev <- et(.bolus(), seq(0.25, 24, by = 0.25))
+    linCmtSeqStats(TRUE)
+    off <- .solve(mod, .pars(2L), ev, FALSE)
+    st <- linCmtSeqStats(TRUE)
+    expect_true(st[["dualRows"]] > 0L)
+    expect_identical(off, .solve(mod, .pars(2L), ev, TRUE))
+  })
+
   test_that("linCmtSensPhi='off' never builds a transition matrix", {
+    skip_if(.linCmtOneKernel(), "the one-kernel rxode2lincmt builds no transition matrix")
     mod <- .linCmtTestModel(2L, 1L, 0:4)
     linCmtSeqStats(TRUE)
     invisible(.solve(mod, .pars(2L), et(.bolus(), seq(0.25, 24, by = 0.25)), FALSE))

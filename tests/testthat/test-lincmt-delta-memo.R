@@ -1,4 +1,5 @@
 rxTest({
+  skip_if(.linCmtOneKernel(), "the one-kernel rxode2lincmt has no delta memo; see test-lincmt-row-grid.R")
   # The delta-keyed exponential memo (linCmtWinDeltaSlot) caches the tail's
   # dt-dependent exponentials per distinct row gap under the theta window.
   # It is exact caching, not approximation: results must be BITWISE equal

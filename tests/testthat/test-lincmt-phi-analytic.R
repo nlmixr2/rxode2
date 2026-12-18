@@ -77,10 +77,17 @@ rxTest({
       st <- .linCmtTestStats()
       expect_true(.cmp(an, tl) < 1e-10)
       expect_true(.cmp(an, rev) < 1e-6)
-      # every ordinary row went through the matrix, including the
-      # rate-bearing ones the probe path excludes
-      expect_true(st[["phiAnalyticRows"]] > 0L)
-      expect_equal(st[["phiRows"]], 0L)
+      if (.linCmtOneKernel()) {
+        # the one kernel takes every row (rate-bearing ones included) and linCmtSensPhi
+        # does not change the answer
+        expect_true(st[["dualRows"]] > 0L)
+        expect_identical(an, tl)
+      } else {
+        # every ordinary row went through the matrix, including the
+        # rate-bearing ones the probe path excludes
+        expect_true(st[["phiAnalyticRows"]] > 0L)
+        expect_equal(st[["phiRows"]], 0L)
+      }
     }
   })
 
@@ -98,8 +105,15 @@ rxTest({
       s1 <- .linCmtTestStats()
       p2 <- .solve(m, ncmt, 1L, ev, linCmtSensType = "AD", linCmtSensPhi = 2L)
       s2 <- .linCmtTestStats()
-      expect_true(s1[["phiRows"]] > 0L)
-      expect_true(s2[["phiAnalyticRows"]] >= s1[["phiRows"]])
+      if (.linCmtOneKernel()) {
+        # no transition matrix: the one kernel serves a uniform design like any other
+        expect_true(s1[["dualRows"]] > 0L)
+        expect_true(s2[["dualRows"]] > 0L)
+        expect_true(.cmp(p2, .solve(m, ncmt, 1L, ev, linCmtSensType = "ADr")) < 1e-6)
+      } else {
+        expect_true(s1[["phiRows"]] > 0L)
+        expect_true(s2[["phiAnalyticRows"]] >= s1[["phiRows"]])
+      }
       expect_true(.cmp(p2, p1) < 1e-10)
     }
   })
@@ -112,7 +126,12 @@ rxTest({
     # the matrix is built in doubles from the window, so the scalar type of
     # the fallback tail is irrelevant to a row it serves
     expect_true(identical(a$cp, b$cp))
-    expect_true(identical(a$d0, b$d0))
+    if (.linCmtOneKernel()) {
+      # one shared primal; the derivatives of the two scalar types agree to round-off
+      expect_true(.cmp(b, a) < 1e-10)
+    } else {
+      expect_true(identical(a$d0, b$d0))
+    }
   })
 
   test_that("the closed-form matrix gives the same answer on any thread count", {

@@ -44,6 +44,8 @@ rxTest({
     d <- abs(x - y)
     max(ifelse(sc > 0, d / sc, d))
   }
+  # largest absolute distance relative to the largest entry of y
+  .relScaled <- function(x, y) max(abs(as.numeric(x) - as.numeric(y))) / max(abs(as.numeric(y)))
   # ... over the value and every sensitivity column
   .relCols <- function(a, b) {
     if (!.sameShape(a, b)) {
@@ -109,10 +111,15 @@ rxTest({
     st <- .linCmtTestStats()
     expect_lt(.relCols(adm, ad), 1e-10)
     expect_true(.relDiff(adm, ref) < 1e-6)
-    # the ss=1/ss=2 rows use the unfactored SS kernels: those go through the
-    # full dual evaluator, the ordinary rows through the dual tail
-    expect_true(st[["seqFullRows"]] > 0L)
-    expect_true(st[["dualRows"]] > 0L)
+    if (.linCmtOneKernel()) {
+      # the one kernel takes every row, steady-state rows included, with all directions in one pass
+      expect_true(st[["dualRows"]] > 0L)
+    } else {
+      # the ss=1/ss=2 rows use the unfactored SS kernels: those go through the
+      # full dual evaluator, the ordinary rows through the dual tail
+      expect_true(st[["seqFullRows"]] > 0L)
+      expect_true(st[["dualRows"]] > 0L)
+    }
   })
 
   test_that("ADm agrees with AD under every transition-matrix route", {
@@ -185,10 +192,18 @@ rxTest({
       }
       a <- call1(3L)
       b <- call1(32L)
-      # the value is one shared primal and does hold to the bit
-      expect_identical(as.numeric(a$val), as.numeric(b$val))
-      expect_lt(.relMax(a$J, b$J), 1e-10)
-      expect_lt(.relMax(a$Jg, b$Jg), 1e-10)
+      if (.linCmtOneKernel()) {
+        # the value is one shared primal and holds to rounding (FMA on macOS arm64 gives a 1-ulp
+        # difference); scaled by the largest entry, as entries that are exactly zero carry 1e-16 noise
+        expect_equal(as.numeric(a$val), as.numeric(b$val), tolerance = 1e-14)
+        expect_lt(.relScaled(a$J, b$J), 1e-10)
+        expect_lt(.relScaled(a$Jg, b$Jg), 1e-10)
+      } else {
+        # the value is one shared primal and does hold to the bit
+        expect_identical(as.numeric(a$val), as.numeric(b$val))
+        expect_lt(.relMax(a$J, b$J), 1e-10)
+        expect_lt(.relMax(a$Jg, b$Jg), 1e-10)
+      }
     }
   })
 
@@ -206,8 +221,13 @@ rxTest({
         invisible(.linCmtTestStats())
         on <- .solve(m, ncmt, oral0, ev, linCmtSensType = st, phi = 1L)
         s <- .linCmtTestStats()
-        expect_true(s[["phiBuild"]] >= 1L)
-        expect_true(s[["phiRows"]] > 0.9 * s[["seqTailRows"]])
+        if (.linCmtOneKernel()) {
+          # no transition matrix: the one kernel takes each row in one pass
+          expect_true(s[["dualRows"]] > 0L)
+        } else {
+          expect_true(s[["phiBuild"]] >= 1L)
+          expect_true(s[["phiRows"]] > 0.9 * s[["seqTailRows"]])
+        }
         expect_true(.relDiff(on, off) < 1e-9)
         expect_true(.relDiff(on, ref) < 1e-6)
       }
