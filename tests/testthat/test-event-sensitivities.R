@@ -3041,7 +3041,7 @@ rxTest({
     .err(rxode2, paste0(.mexp, "b <- rx__tls_0__"))
     .err(rxode2, paste0(.mexp, "d/dt(rx__sens_central_BY_ka__) <- rx__tls_0__"))
     # names that only look like a slot stay ordinary symbols
-    expect_error(rxode2("b <- rx__tls_a__ + rx__tls_1_ + rx__tls___"), NA)
+    expect_error(rxode2("b <- rx__tls_a__ + rx__tls_1_ + rx__tls___ + rx__tls_01__"), NA)
     # the generated sensitivity model keeps them
     m1 <- rxode2(
       "
@@ -3062,6 +3062,7 @@ rxTest({
       rxNorm(m1),
       fixed = TRUE
     )
+    expect_true(grepl("rx_tmp_=", .txt, fixed = TRUE))
     m2 <- rxode2(.txt)
     .args <- character(0)
     .prune <- .rxLoadPrune

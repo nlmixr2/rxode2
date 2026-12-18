@@ -13,11 +13,13 @@ void parseFree(int last);
 void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 
 // rx__tls_<n>__: internal dose-time sensitivity slot n (C: _rxTlS(n)); returns
-// the number of digits, 0 when `s` is not such a name
+// the number of digits, 0 when `s` is not such a name (a leading zero would be
+// an octal C literal, and .rxTlSym() never writes one)
 static inline int rxIsTlSlot(const char *s) {
   if (strncmp(s, "rx__tls_", 8) != 0) return 0;
   int n = 0;
   while (s[8 + n] >= '0' && s[8 + n] <= '9') n++;
+  if (n > 1 && s[8] == '0') return 0;
   return (n > 0 && !strcmp(s + 8 + n, "__")) ? n : 0;
 }
 
