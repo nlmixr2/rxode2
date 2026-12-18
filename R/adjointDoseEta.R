@@ -12,9 +12,23 @@
 ## give the transposed jumps (amt dE/dp times the costate of T) with no engine
 ## change.
 ##
+## With `contracted` and `weight`, the contracted second-order states
+## sigma_j = sum_kl W_kl d2x_j/deta_k deta_l (W symmetric) get the dose of the
+## second derivative of the jump map along the tangents in the same way (a
+## bolus only, see .rxAdjointDoseContracted()); `covs` names the model's
+## covariates, which an eta-lag jump may not read.
+##
 ## Returns list(lines, why): `lines` are the model lines to append (empty when
 ## no eta is in f()/alag()), `why` the reason this case is not covered.
-.rxAdjointDoseTangents <- function(object, dirs, tangent, kind = c("bolus", "infusion")) {
+.rxAdjointDoseTangents <- function(
+  object,
+  dirs,
+  tangent,
+  kind = c("bolus", "infusion"),
+  contracted = NULL,
+  weight = NULL,
+  covs = character(0)
+) {
   kind <- match.arg(kind)
   .no <- function(why) list(lines = character(0), why = why)
   .mv <- rxode2::rxModelVars(object)
@@ -68,6 +82,9 @@
   }
   if (length(.act) > 1L) {
     return(.no("an eta in the bioavailability or lag of more than one compartment"))
+  }
+  if (!is.null(contracted) && kind == "infusion") {
+    return(.no("an eta in the bioavailability, lag, rate or duration of an infusion (second order)"))
   }
   .c <- .act
   .x <- .dose[[.c]]
@@ -242,6 +259,14 @@
         if (inherits(.e, "Basic")) .lines <- c(.lines, sprintf("%s(%s)=%s", .w, .t, .fromSE(.e)))
       }
     }
+  }
+  if (!is.null(contracted)) {
+    .s2 <- .rxAdjointDoseContracted(.model, .st, .c, .x, .F, dirs, contracted, weight, covs)
+    if (!is.null(.s2$why)) {
+      return(.no(.s2$why))
+    }
+    .tg <- c(.tg, .s2$tg)
+    .lines <- c(.lines, .s2$lines)
   }
   .dir <- if (kind == "bolus") "splitBolus" else "splitInfusion"
   list(lines = c(sprintf("%s(%s)", .dir, paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL)
