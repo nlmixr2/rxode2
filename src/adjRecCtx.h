@@ -85,7 +85,8 @@ struct rxAdjRecCtx {
 };
 
 // Whether a compartment-off record into c at (t, y) carries terms cvodesadj and
-// abs do not reverse: its time moves with c's modeled lag time, or it ends a
+// abs do not reverse: c has a modeled lag time (a lagged dose that lands while
+// c is off switches it on at a time that moves with it), or it ends a
 // running infusion (running) into c whose rate, duration or f() depends on a
 // sensitivity parameter.  The blocks are read at the record's own state.
 static inline bool rxAdjOffRefused(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t,
