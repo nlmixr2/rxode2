@@ -1902,6 +1902,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A lagged steady-state infusion with a fixed rate or duration no longer
+  takes a co-timed plain lagged infusion at the same rate into the same
+  compartment as its own start when the plain row comes first; it took that
+  infusion's duration, so the profile was wrong without a warning (#2634).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

@@ -5576,6 +5576,18 @@ extern "C" void handleSSinf8(int *neq,
 }
 
 
+// Whether raw record cand is a companion of the lagged steady-state dose
+// record trig, by etTrans()'s rxDoseRow link (rxode2#2634): 1 when it links to
+// trig (or no links were recorded), -1 when it links to another dose row, 0
+// when it has none (a plain dose's own record, or an addl repeat's companion)
+static inline int ssCompanionLink(rx_solving_options_ind *ind, int trig, int cand) {
+  if (ind->doseRow == NULL) return 1;
+  if (cand < 0 || cand >= ind->n_all_times_orig) return 0;
+  int off = ind->doseRow[cand];
+  if (off == 0) return 0;
+  return cand + off == trig ? 1 : -1;
+}
+
 static bool rxDelayHistSuperpose(rx_solving_options_ind *ind,
                                  rx_solving_options *op,
                                  double *oldH, int oldN, double oldT0,
@@ -5912,8 +5924,20 @@ void handleSS(int *neq,
         bool foundEvid8 = false;
         int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
+        // a co-timed plain infusion at the same rate also matches: take the
+        // start linked to this record, else the first unlinked one (rxode2#2634)
+        int ssTrig = ind->idose[infBixds];
+        double ssTrigT = getAllTimes(ind, ssTrig);
+        int unlinked = -1;
         while (!foundEvid1 && infBixds2 < ind->ndoses) {
           infBixds2++;
+          if (unlinked >= 0 && (infBixds2 == ind->ndoses ||
+                                getAllTimes(ind, ind->idose[infBixds2]) > ssTrigT)) {
+            infBixds2 = unlinked;
+            foundEvid1 = true;
+            ignoreDoses[nIgnoredDoses++] = infBixds2;
+            break;
+          }
           if (infBixds2 == ind->ndoses) {
             infBixds = infBixds2 = infEixds = -1;
             break;
@@ -5925,6 +5949,9 @@ void handleSS(int *neq,
               foundEvid8 = true;
               ignoreDoses[nIgnoredDoses++] = infBixds2;
             } else if (!foundEvid1 && bEvid == evid1 && cDose == bDose && cIi == 0.0) {
+              int link = ssCompanionLink(ind, ssTrig, ind->idose[infBixds2]);
+              if (link == 0 && unlinked < 0) unlinked = infBixds2;
+              if (link != 1) continue;
               foundEvid1 = true;
               ignoreDoses[nIgnoredDoses++] = infBixds2;
               break;
