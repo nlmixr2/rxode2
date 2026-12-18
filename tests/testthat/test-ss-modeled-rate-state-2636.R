@@ -72,12 +72,14 @@ rxTest({
   })
 
   test_that("event sensitivities: the steady-state modeled rate() stops at its own rate", {
-    # the rate reads ka too, so it has a sensitivity forcing
+    # the second rate reads ka too, so it has a sensitivity forcing
     for (.lag in list(NULL, 23)) {
-      .s <- .solve(.mod(.lag, sens = TRUE, rate = "10 + 0.1*ka*central"))
-      .cols <- grep("^(depot|central|rx__sens_)", names(.s), value = TRUE)
-      expect_true(any(grepl("^rx__sens_", .cols)))
-      .expectPeriodic(.s, .cols, paste("sens lag", format(.lag)))
+      for (.rate in c("10 + 0.1*central", "10 + 0.1*ka*central")) {
+        .s <- .solve(.mod(.lag, sens = TRUE, rate = .rate))
+        .cols <- grep("^(depot|central|rx__sens_)", names(.s), value = TRUE)
+        expect_true(any(grepl("^rx__sens_", .cols)))
+        .expectPeriodic(.s, .cols, paste("sens lag", format(.lag), .rate))
+      }
     }
   })
 })
