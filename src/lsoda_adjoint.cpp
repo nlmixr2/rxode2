@@ -2961,8 +2961,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
       };
       // a multiply record x+ = m x on c: exact with the first-order scaling lambda- = m lambda+ (mapX, on every set's
-      // vectors and so on the pair rows) only when neither F nor the lag time of c reads a direction (m = F amt, and a moving
-      // record's time).  false: one does, and the second-order terms are not formed
+      // vectors and so on the pair rows) only when neither F nor the lag time of c reads a direction
+      // (m = F amt, and a moving record's time).  false: one does, and the second-order terms are not formed
       auto multPlain = [&](int c) {
         const int nh1 = pr.nVar - pr.nB + 3;
         for (int e = pr.eF0; e < pr.eF1; ++e) if ((pr.h2[4 * e] - RXADJ_MROW) / nh1 == c) return false;
