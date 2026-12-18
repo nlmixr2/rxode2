@@ -86,6 +86,31 @@ rxTest({
     }
   })
 
+  test_that("lagged steady-state infusions into two compartments read their own amounts (#2620)", {
+    h <- 0.05
+    m <- rxode2("
+      f(depot) <- 0.5
+      alag(depot) <- 1
+      f(central) <- 0.25
+      alag(central) <- 2
+      d/dt(depot) <- -0.5 * depot
+      d/dt(central) <- 0.5 * depot - 0.1 * central
+      d/dt(cdd) <- podo0(depot)
+      d/dt(cdc) <- podo0(central)
+      dd <- podo0(depot)
+      dc <- podo0(central)
+    ")
+    e <- et(amt = 60, dur = 2, ss = 1, ii = 12, cmt = "depot", time = 0) |>
+      et(amt = 90, rate = 30, ss = 2, ii = 12, cmt = "central", time = 0) |>
+      et(seq(2.5, 10, by = h))
+    s <- suppressWarnings(rxSolve(m, e, atol = 1e-12, rtol = 1e-12))
+    n <- nrow(s)
+    expect_equal(diff(s$cdd) / h, s$dd[-n], tolerance = 1e-6)
+    expect_equal(diff(s$cdc) / h, s$dc[-n], tolerance = 1e-6)
+    expect_equal(s$dd[n], 60)
+    expect_equal(s$dc[n], 90)
+  })
+
   test_that("pushed steady-state starts read each subject's own amount (#2620)", {
     h <- 0.05
     m <- .modF()
@@ -95,7 +120,7 @@ rxTest({
       data.frame(id = 2, time = 0, amt = 90, dur = 2, ss = 1, ii = 12, evid = 1, cmt = "depot"),
       data.frame(id = 2, time = seq(1, 10, by = h), amt = 0, dur = 0, ss = 0, ii = 0, evid = 0, cmt = "depot")
     )
-    s <- suppressWarnings(rxSolve(m, e, c(fd = 0.5, lag = 1), atol = 1e-12, rtol = 1e-12))
+    s <- suppressWarnings(rxSolve(m, e, c(fd = 0.5, lag = 1), atol = 1e-12, rtol = 1e-12, cores = 2))
     for (.id in 1:2) {
       .s <- s[s$id == .id, ]
       n <- nrow(.s)
