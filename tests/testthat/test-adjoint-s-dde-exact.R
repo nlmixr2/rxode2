@@ -46,10 +46,10 @@ rxTest({
       hmin = if (m %in% c("rk4s", "abs")) 0.002 else 0
     )
   }
-  .expectFd <- function(txt, ev, p, tol = 1e-7) {
+  .expectFd <- function(txt, ev, p, tol = 1e-7, meths = .meths) {
     .ref <- .fdSens(txt, ev, p)
     .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    for (.m in .meths) {
+    for (.m in meths) {
       .a <- .adj(txt, ev, p, .m)
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(.m, .n))
@@ -97,6 +97,21 @@ rxTest({
         et(time = 6, amt = 0, evid = 2, cmt = "b") |>
         et(.ot),
       .p
+    )
+  })
+
+  test_that("a dose arriving through a parameter delay into a state-dependent F_Xd (#2370)", {
+    # the arrival lands on a step start: Radau has no stage there, so the jump is read at y_n
+    .txt <- "d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, tau) - k*z"
+    .p <- c(ka = 0.8, k = 0.3, tau = 1.3)
+    .t <- c(0.7, 1.8, 2.9, 4, 5.1, 6.2, 7.3, 8.4)
+    .m <- setdiff(.meths, "ros4s") # ros4s drifts on any f nonlinear in the current state (#2385)
+    .expectFd(.txt, et(amt = 10, cmt = "y") |> et(.t), .p, meths = .m)
+    .expectFd(
+      .txt,
+      et(amt = 10, time = 1, cmt = "y") |> et(amt = 5, time = 4, cmt = "y") |> et(.t),
+      .p,
+      meths = .m
     )
   })
 
