@@ -1425,6 +1425,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         continue;
       }
+      // a dose a reset cancelled (evid 3 or an ss dose, before or at its landing time) is not applied: no state map
+      if ((_whI == 0 || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) && isIgnoredDoseRecord(ind, ind->ix[i])) continue;
       if (_whI == 0) {
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
@@ -1579,9 +1581,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // A modeled infusion's stop that the forward solve ignored (a reset record cancelled the running infusion: an
   // evid = 3 or a steady-state dose zeroes every rate): the window ends at that record, which does not move.
   auto stopIgnored = [&](int offRaw) -> bool {
-    const int dn = getDoseNumberFromIndexAny(ind, offRaw);
-    for (int q = 0; dn >= 0 && q < ind->ignoredDosesN[0]; ++q) if (ind->ignoredDoses[q] == dn) return true;
-    return false;
+    return isIgnoredDoseRecord(ind, offRaw) != 0;
   };
   // the first record inside (tOn, tOff) that cancels the infusion of cmt, else -1
   auto resetAfter = [&](double tOn, double tOff, int cmt) -> double {
