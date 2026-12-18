@@ -1050,8 +1050,8 @@ extern "C" int compareFactorVal(int val,
 // steady-state / single-interval solvers (solveWith1Pt -> _rxSolveOneInterval
 // and every *_solveWith1Pt) call `dydt` by name, so they integrated the
 // INSTALLED model: wrong states, and when that model has more states than the
-// stride, its dydt wrote past dop853's k-buffers (sized to the stride) and
-// aborted in dop853Next's R_Free(ctx.k10).  So `dydt` is a dispatcher: to the
+// stride, its dydt wrote past dop853's stage block (sized to the stride):
+// into the next stage vector, or past the block's end.  So `dydt` is a dispatcher: to the
 // subject's model while an ind_solve() with a different model runs on this
 // thread, to the installed one otherwise (one relaxed load when none does).
 static t_dydt dydt_global = NULL;
@@ -1271,6 +1271,63 @@ RX_TLS_OBJ(static, esSSdFAllT, _esSSdFAllS);
 // R_unload_rxode2: no thread exiting after the unload runs this library's deleters (rxTls.h)
 extern "C" void rxTlsUnloadC(void) { rxTlsUnload(); }
 
+// A lagged ss dose reads alag() once, at its record (handleSS()): the lag jumps
+// of its cycle and of the records it pushes read d(alag)/dp there too, not at
+// the cycle clock, a stop record or a pushed time (rxode2#2476).  Live while
+// handleSS() runs; then kept per dose for its pushed records [idx0, idx1),
+// keyed by the subject and the first pushed record's time.
+typedef struct {
+  int id, idx0, idx1;
+  double t0, t;
+} esSSLagRegT;
+static thread_local esSSLagRegT _esSSLagReg[ES_SS_NREG];
+static thread_local int _esSSLagRegN = 0;
+static thread_local int _esSSLagOn = 0;
+static thread_local double _esSSLagT = 0.0;
+
+extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
+  if (_esSSLagOn) return _esSSLagT;
+  if (ind->idx >= 0) return t;
+  int i = -1 - ind->idx;
+  if (i >= ind->extraDoseN[0]) return t;
+  for (int j = _esSSLagRegN; j--;) {
+    esSSLagRegT *r = &_esSSLagReg[j];
+    if (r->id == ind->id && i >= r->idx0 && i < r->idx1 &&
+        ind->extraDoseTime[r->idx0] == r->t0) return r->t;
+  }
+  return t;
+}
+
+// Arms the live time for the rest of handleSS(); registers the pushed records on exit
+struct esSSLagScope {
+  rx_solving_options_ind *ind;
+  int extraN0;
+  bool on = false;
+  esSSLagScope(rx_solving_options_ind *i, int n0) : ind(i), extraN0(n0) {}
+  void arm(double t) {
+    on = true;
+    _esSSLagOn = 1;
+    _esSSLagT = t;
+  }
+  ~esSSLagScope() {
+    if (!on) return;
+    _esSSLagOn = 0;
+    int n1 = ind->extraDoseN[0];
+    if (n1 <= extraN0) return;
+    // a full table drops the oldest dose
+    if (_esSSLagRegN == ES_SS_NREG) {
+      memmove(_esSSLagReg, _esSSLagReg + 1, (ES_SS_NREG - 1) * sizeof(esSSLagRegT));
+      _esSSLagRegN--;
+    }
+    esSSLagRegT *r = &_esSSLagReg[_esSSLagRegN++];
+    r->id = ind->id;
+    r->idx0 = extraN0;
+    r->idx1 = n1;
+    r->t0 = ind->extraDoseTime[extraN0];
+    r->t = _esSSLagT;
+  }
+};
+
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
   _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
@@ -1292,6 +1349,7 @@ extern "C" void _esSSClear(int keep) {
     }
   }
   _esSSRegN = k;
+  if (!keep) _esSSLagRegN = 0;
   esSSLiveClear();
 }
 
@@ -6155,6 +6213,7 @@ void handleSS(int *neq,
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
+    esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
       // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
@@ -6165,12 +6224,18 @@ void handleSS(int *neq,
       startTimeD = getTime_(ind->idose[ind->ixds], ind);
     }
     if (isSsLag) {
-      int wh0 = ind->wh0; ind->wh0=1;
-      curLagExtra = getLag(ind, neq[1], ind->cmt, startTimeD, yp) -
+      // alag() is read at the dose record; a modeled start's own time already
+      // carries the lag, so a modeled dose reads it at its unlagged trigger
+      // record (infFixds), as a data rate or duration does (rxode2#2476)
+      double lagT = isModeled ?
+        (ind->fns ? ind->fns->gettime(ind->idose[infFixds], ind) : getTime(ind->idose[infFixds], ind)) :
         startTimeD;
+      int wh0 = ind->wh0; ind->wh0=1;
+      curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      esLagT.arm(lagT);
       durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
     // First Reset
