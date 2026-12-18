@@ -69,4 +69,39 @@ rxTest({
     .f <- rxSolve(.mod, .e, params = c(ka = 1), covsInterpolation = "linear", returnType = "data.frame")
     expect_equal(.a$cp[.a$time == 24], .f$cp[.f$time == 24], tolerance = 1e-6)
   })
+  # A read set (_rxRd) is passed only when dydt skips a parameter; V is read
+  # outside the ODE, so the repeated call takes the early return.
+  .modRd <- rxode2({
+    d/dt(depot) <- -ka * depot
+    d/dt(center) <- ka * depot - 0.1 * (WT / 70)^0.75 * (1 + 0.01 * AGE) * center
+    alag(depot) <- lagD
+    cp <- center / V
+  })
+
+  test_that("the generated dydt passes a covariate read set", {
+    expect_true(any(grepl("_rxRd", readLines(rxC(.modRd)), fixed = TRUE)))
+  })
+
+  for (.meth in c("liblsoda", "lsoda", "dop853")) {
+    for (.int in c("locf", "nocb")) {
+      test_that(paste("constant covariates with a read set,", .meth, .int), {
+        .d <- .ev(c(60, 75, 90), c(30, 40, 50))
+        .d <- .d[.d$evid == 0 | .d$time == 0, ]
+        .d$ii <- ifelse(.d$evid == 1, 6, 0)
+        .d$addl <- ifelse(.d$evid == 1, 2L, 0L)
+        .p <- c(ka = 1, V = 10, lagD = 0.25)
+        .a <- rxSolve(.modRd, .d, params = .p, method = .meth, covsInterpolation = .int, returnType = "data.frame")
+        .b <- rxSolve(
+          .modRd,
+          .d[, c("id", "time", "evid", "amt", "cmt", "ii", "addl")],
+          params = .p,
+          iCov = data.frame(id = 1:3, WT = c(60, 75, 90), AGE = c(30, 40, 50)),
+          method = .meth,
+          covsInterpolation = .int,
+          returnType = "data.frame"
+        )
+        expect_identical(.a$cp, .b$cp)
+      })
+    }
+  }
 })

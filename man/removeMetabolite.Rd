@@ -54,6 +54,7 @@ and \code{kmp} must match the \code{addMetabolite()} call.
 }
 \seealso{
 Other Metabolite building blocks:
+\code{\link[=addFirstPassEffect]{addFirstPassEffect()}},
 \code{\link[=addMetabolite]{addMetabolite()}}
 }
 \author{
