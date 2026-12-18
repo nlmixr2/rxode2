@@ -872,96 +872,120 @@ struct lsAdjPr {
 // On nT costate columns side by side (row j at cA + j * nT), the same for every column: TRANSITION^T and
 // UPDATE^T (aC, nT: the adjoint of the corrector), then, after the solve, PREDICT^T (the Pascal matrix) and
 // BRIDGE^T (hPrevEnd: the step size the previous step, or the segment's start, left).
-// With NT > 0 the column count is a compile-time constant (the same operations in the same order, the column loops unrolled:
-// few columns are the common case of a states-only model); NT = 0 takes it at run time.
-template <int NT>
-static inline void lsAdjRowsInT(const lsAdjStep &st, double *__restrict__ cA, int nTrun, double *__restrict__ aC) {
-  const int nT = NT > 0 ? NT : nTrun;
+// The Pascal sums and the aC sum run on a tile of columns whose rows (at most 13: the order is at most 12) stay in
+// registers (two doubles per register; the order is a compile-time constant, so the row loops unroll): each
+// column sees the same operations in the same order as the row-by-row loops, so the results are bit-identical.
+typedef double lsAdjV2 __attribute__((vector_size(16)));
+template <class V> static inline V lsAdjLd(const double *p) { V v; memcpy(&v, p, sizeof(V)); return v; }
+template <class V> static inline void lsAdjSt(double *p, const V &v) { memcpy(p, &v, sizeof(V)); }
+// PREDICT^T on the tile at p (row j at p + j * nT), then the rows j = 2 .. nq + 1 times sc[j] (sc: NULL = 1)
+template <int NQ, class V>
+static inline void lsAdjPascalTile(double *p, size_t nT, const double *sc) {
+  V r[NQ + 2];
+  _Pragma("GCC unroll 16") for (int j = 1; j <= NQ + 1; ++j) r[j] = lsAdjLd<V>(p + j * nT);
+  _Pragma("GCC unroll 16") for (int j = 1; j <= NQ; ++j)
+    _Pragma("GCC unroll 16") for (int i1 = NQ; i1 >= j; --i1) r[i1 + 1] += r[i1];
+  if (sc != NULL) { _Pragma("GCC unroll 16") for (int j = 2; j <= NQ + 1; ++j) r[j] *= (V{} + sc[j]); }
+  _Pragma("GCC unroll 16") for (int j = 1; j <= NQ + 1; ++j) lsAdjSt<V>(p + j * nT, r[j]);
+}
+template <int NQ>
+static inline void lsAdjPascal(double *cA, size_t nT, const double *sc) {
+  size_t c = 0;
+  for (; c + 2 <= nT; c += 2) lsAdjPascalTile<NQ, lsAdjV2>(cA + c, nT, sc);
+  for (; c < nT; ++c) lsAdjPascalTile<NQ, double>(cA + c, nT, sc);
+}
+// aC += sum_j el[j] row j (j = 1 .. nq + 1, in that order)
+template <int NQ>
+static inline void lsAdjSumRows(const double *cA, size_t nT, const double *el, double *aC) {
+  size_t c = 0;
+  for (; c + 4 <= nT; c += 4) {
+    lsAdjV2 x = lsAdjLd<lsAdjV2>(aC + c), y = lsAdjLd<lsAdjV2>(aC + c + 2);
+    _Pragma("GCC unroll 16") for (int j = 1; j <= NQ + 1; ++j) {
+      const lsAdjV2 e = lsAdjV2{} + el[j];
+      x += e * lsAdjLd<lsAdjV2>(cA + j * nT + c); y += e * lsAdjLd<lsAdjV2>(cA + j * nT + c + 2);
+    }
+    lsAdjSt<lsAdjV2>(aC + c, x); lsAdjSt<lsAdjV2>(aC + c + 2, y);
+  }
+  for (; c < nT; ++c) {
+    double x = aC[c];
+    _Pragma("GCC unroll 16") for (int j = 1; j <= NQ + 1; ++j) x += el[j] * cA[j * nT + c];
+    aC[c] = x;
+  }
+}
+typedef void (*lsAdjSumF)(const double *, size_t, const double *, double *);
+typedef void (*lsAdjPascalF)(double *, size_t, const double *);
+static const lsAdjSumF lsAdjSumTab[12] = {
+  lsAdjSumRows<1>, lsAdjSumRows<2>, lsAdjSumRows<3>, lsAdjSumRows<4>, lsAdjSumRows<5>, lsAdjSumRows<6>,
+  lsAdjSumRows<7>, lsAdjSumRows<8>, lsAdjSumRows<9>, lsAdjSumRows<10>, lsAdjSumRows<11>, lsAdjSumRows<12>};
+static const lsAdjPascalF lsAdjPascalTab[12] = {
+  lsAdjPascal<1>, lsAdjPascal<2>, lsAdjPascal<3>, lsAdjPascal<4>, lsAdjPascal<5>, lsAdjPascal<6>,
+  lsAdjPascal<7>, lsAdjPascal<8>, lsAdjPascal<9>, lsAdjPascal<10>, lsAdjPascal<11>, lsAdjPascal<12>};
+static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nTrun, double *__restrict__ aC) {
+  const size_t nT = nTrun;
   const int nq = st.nq;
   if (st.rh != 1.0) {
     double rp = st.rh;
     for (int j = 2; j <= st.nqNext + 1; ++j) {
       double *lamj = cA + (size_t)j * nT;
       #pragma omp simd
-      for (int c = 0; c < nT; ++c) lamj[c] *= rp;
+      for (size_t c = 0; c < nT; ++c) lamj[c] *= rp;
       rp *= st.rh;
     }
   }
   if (st.dOrder == 1) {
     double *top = cA + (size_t)(nq + 2) * nT; const double ri = st.rInc;
     #pragma omp simd
-    for (int c = 0; c < nT; ++c) { aC[c] = ri * top[c]; top[c] = 0.0; }
+    for (size_t c = 0; c < nT; ++c) { aC[c] = ri * top[c]; top[c] = 0.0; }
   } else {
-    for (int c = 0; c < nT; ++c) aC[c] = 0.0;
-    if (st.dOrder == -1) { double *drop = cA + (size_t)(nq + 1) * nT; for (int c = 0; c < nT; ++c) drop[c] = 0.0; }
+    for (size_t c = 0; c < nT; ++c) aC[c] = 0.0;
+    if (st.dOrder == -1) { double *drop = cA + (size_t)(nq + 1) * nT; for (size_t c = 0; c < nT; ++c) drop[c] = 0.0; }
   }
-  for (int j = 1; j <= nq + 1; ++j) {
-    const double *lamj = cA + (size_t)j * nT; const double ej = st.el[j];
-    #pragma omp simd
-    for (int c = 0; c < nT; ++c) aC[c] += ej * lamj[c];
-  }
+  lsAdjSumTab[std::min(nq, 12) - 1](cA, nT, st.el, aC);
 }
-template <int NT>
-static inline void lsAdjRowsOutT(const lsAdjStep &st, double hPrevEnd, double *cA, int nTrun) {
-  const int nT = NT > 0 ? NT : nTrun;
+static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nTrun) {
+  const size_t nT = nTrun;
   const int nq = st.nq;
-  for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) {
-    double *__restrict__ dst = cA + (size_t)(i1 + 1) * nT; const double *__restrict__ src = cA + (size_t)i1 * nT;
-    #pragma omp simd
-    for (int c = 0; c < nT; ++c) dst[c] += src[c];
-  }
   const double rhB = st.h / hPrevEnd;
-  if (rhB != 1.0) {
-    double rp = rhB;
-    for (int j = 2; j <= nq + 1; ++j) {
-      double *lamj = cA + (size_t)j * nT;
-      #pragma omp simd
-      for (int c = 0; c < nT; ++c) lamj[c] *= rp;
-      rp *= rhB;
+  double scl[14] = {0.0}, rp = rhB;
+  for (int j = 2; j <= nq + 1; ++j) { scl[j] = rp; rp *= rhB; }
+  const double *sc = rhB != 1.0 ? scl : NULL;
+  lsAdjPascalTab[std::min(nq, 12) - 1](cA, nT, sc);
+}
+
+// w = Mi a for the n x n matrix Mi (row major): the loops of the small n unroll
+template <int N>
+static inline void lsAdjMulVecT(int nRun, const double *__restrict__ Mi, const double *__restrict__ a,
+                                double *__restrict__ w) {
+  const int n = N > 0 ? N : nRun;
+  for (int i = 0; i < n; ++i) {
+    const double *mi = Mi + (size_t)i * n; double x = 0.0;
+    if constexpr (N > 0) { for (int kk = 0; kk < n; ++kk) x += mi[kk] * a[kk]; }
+    else {
+      #pragma omp simd reduction(+:x)
+      for (int kk = 0; kk < n; ++kk) x += mi[kk] * a[kk];
     }
+    w[i] = x;
   }
 }
-static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nT, double *__restrict__ aC) {
-  switch (nT) {
-  case 1: lsAdjRowsInT<1>(st, cA, nT, aC); break;
-  case 2: lsAdjRowsInT<2>(st, cA, nT, aC); break;
-  case 3: lsAdjRowsInT<3>(st, cA, nT, aC); break;
-  case 4: lsAdjRowsInT<4>(st, cA, nT, aC); break;
-  case 5: lsAdjRowsInT<5>(st, cA, nT, aC); break;
-  case 6: lsAdjRowsInT<6>(st, cA, nT, aC); break;
-  case 7: lsAdjRowsInT<7>(st, cA, nT, aC); break;
-  case 8: lsAdjRowsInT<8>(st, cA, nT, aC); break;
-  case 9: lsAdjRowsInT<9>(st, cA, nT, aC); break;
-  case 10: lsAdjRowsInT<10>(st, cA, nT, aC); break;
-  case 11: lsAdjRowsInT<11>(st, cA, nT, aC); break;
-  case 12: lsAdjRowsInT<12>(st, cA, nT, aC); break;
-  case 13: lsAdjRowsInT<13>(st, cA, nT, aC); break;
-  case 14: lsAdjRowsInT<14>(st, cA, nT, aC); break;
-  case 15: lsAdjRowsInT<15>(st, cA, nT, aC); break;
-  case 16: lsAdjRowsInT<16>(st, cA, nT, aC); break;
-  default: lsAdjRowsInT<0>(st, cA, nT, aC);
+static inline void lsAdjMulVec(int n, const double *Mi, const double *a, double *w) {
+  switch (n) {
+  case 1: lsAdjMulVecT<1>(n, Mi, a, w); break;
+  case 2: lsAdjMulVecT<2>(n, Mi, a, w); break;
+  case 3: lsAdjMulVecT<3>(n, Mi, a, w); break;
+  case 4: lsAdjMulVecT<4>(n, Mi, a, w); break;
+  default: lsAdjMulVecT<0>(n, Mi, a, w);
   }
 }
-static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nT) {
-  switch (nT) {
-  case 1: lsAdjRowsOutT<1>(st, hPrevEnd, cA, nT); break;
-  case 2: lsAdjRowsOutT<2>(st, hPrevEnd, cA, nT); break;
-  case 3: lsAdjRowsOutT<3>(st, hPrevEnd, cA, nT); break;
-  case 4: lsAdjRowsOutT<4>(st, hPrevEnd, cA, nT); break;
-  case 5: lsAdjRowsOutT<5>(st, hPrevEnd, cA, nT); break;
-  case 6: lsAdjRowsOutT<6>(st, hPrevEnd, cA, nT); break;
-  case 7: lsAdjRowsOutT<7>(st, hPrevEnd, cA, nT); break;
-  case 8: lsAdjRowsOutT<8>(st, hPrevEnd, cA, nT); break;
-  case 9: lsAdjRowsOutT<9>(st, hPrevEnd, cA, nT); break;
-  case 10: lsAdjRowsOutT<10>(st, hPrevEnd, cA, nT); break;
-  case 11: lsAdjRowsOutT<11>(st, hPrevEnd, cA, nT); break;
-  case 12: lsAdjRowsOutT<12>(st, hPrevEnd, cA, nT); break;
-  case 13: lsAdjRowsOutT<13>(st, hPrevEnd, cA, nT); break;
-  case 14: lsAdjRowsOutT<14>(st, hPrevEnd, cA, nT); break;
-  case 15: lsAdjRowsOutT<15>(st, hPrevEnd, cA, nT); break;
-  case 16: lsAdjRowsOutT<16>(st, hPrevEnd, cA, nT); break;
-  default: lsAdjRowsOutT<0>(st, hPrevEnd, cA, nT);
+
+// the positions with mask == 0, level by level (levels: vector ranges lvOff, n entries per vector): list, offsets
+static void lsAdjMaskList(const std::vector<double> &mask, const std::vector<int> &lvOff, int n, std::vector<int> &mz,
+                          std::vector<int> &mzOff) {
+  mz.clear();
+  for (size_t L = 0; L + 1 < lvOff.size(); ++L) {
+    mzOff[L] = (int)mz.size();
+    for (int c = lvOff[L] * n; c < lvOff[L + 1] * n; ++c) if (mask[c] == 0.0) mz.push_back(c);
   }
+  mzOff[lvOff.size() - 1] = (int)mz.size();
 }
 
 // ---- adjoints of the model states alone -----------------------------------------
@@ -2769,6 +2793,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       struct XL { int t, s; const En *e0, *e1; };
       struct XQ { int a, k; const En *e0, *e1; };
       struct XPlan { int m = 0, nLev = 0, T = 0; std::vector<int> aOf, lvOff, lkOff; std::vector<XL> lk; std::vector<XQ> qd; std::vector<double> mask; bool maskOn = false;
+        std::vector<int> mz, mzOff;   // the masked positions (mask == 0), by level
         int vN = 0; std::vector<int> vA; };   // the model-state vectors of sets 0 .. vN - 1 are combinations of the vectors vA (rxode2AdjXComb)
       lsAdjTlsT &Tx = lsAdjTls;
       const int xcN = (Tx.xcN > 0 && Tx.xcN <= nSet && Tx.xcSrc < nSet && Tx.xcBlk < nBk) ? Tx.xcN : 0, xcB = xcN > 0 ? Tx.xcBlk : 0, xcSrc = Tx.xcSrc;
@@ -2784,6 +2809,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         P.aOf.swap(aOf);
         rxMemAssign(adjointSweep, P.mask, P.T, 1.0); P.maskOn = false;
         for (int a = 0; a < P.m; ++a) for (int i = 0; i < n; ++i) if (!def[a][i]) { P.mask[(size_t)perm[a] * n + i] = 0.0; P.maskOn = true; }
+        rxMemAssign(adjointSweep, P.mzOff, P.nLev + 1, 0);
+        lsAdjMaskList(P.mask, P.lvOff, n, P.mz, P.mzOff);
         P.lk.clear(); P.qd.clear();
         for (int L = 0; L < P.nLev; ++L) {
           P.lkOff[L] = (int)P.lk.size();
@@ -2864,14 +2891,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int v = P.lvOff[L]; v < P.lvOff[L + 1]; ++v) {
             const double *av = Av + (size_t)v * n; double *wv = w + (size_t)v * n;
             if (L > 0) { double *gv = gf + (size_t)v * n; for (int i = 0; i < n; ++i) { rhsX[i] = av[i] + cf * gv[i]; gv[i] = 0.0; } av = rhsX.data(); }
-            for (int i = 0; i < n; ++i) {
-              const double *mi = Mi + (size_t)i * n; double x = 0.0;
-              #pragma omp simd reduction(+:x)
-              for (int kk = 0; kk < n; ++kk) x += mi[kk] * av[kk];
-              wv[i] = x;
-            }
+            lsAdjMulVec(n, Mi, av, wv);
           }
-          if (P.maskOn) for (int c = P.lvOff[L] * n; c < P.lvOff[L + 1] * n; ++c) w[c] *= P.mask[c];
+          for (int x = P.mzOff[L]; x < P.mzOff[L + 1]; ++x) w[P.mz[x]] = 0.0;
           for (int q = P.lkOff[L]; q < P.lkOff[L + 1]; ++q) {
             const XL &l = P.lk[q]; double *gt = gf + (size_t)l.t * n; const double *ws = w + (size_t)l.s * n;
             for (const En *e = l.e0; e < l.e1; ++e) gt[e->j] += Jv[e->k] * ws[e->i];
