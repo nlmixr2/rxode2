@@ -826,6 +826,10 @@
   a model that calls an R user function.  The parent now registers the
   functions the serial solve calls once in each daemon, with the global
   objects a globally defined one names (#1887).
+- Out-of-memory `rxSolve(file=, parallel=)` could stop with `syntax errors` in
+  the `mirai` daemons for a model calling an `rxFun()` C function: a daemon
+  that compiles the model again did not know the function.  The daemons now
+  register the caller's `rxFun()` functions before the chunks run (#2511).
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).

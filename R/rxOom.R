@@ -888,7 +888,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
           )
         )
       },
-      udf = .udf
+      udf = .udf,
+      cfun = .udfRegPortable()
     )
     .outFiles <- vapply(.res, function(.r) .r$file, character(1))
     .paramFiles <- vapply(
@@ -1199,17 +1200,22 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .ret
 }
 
-# Register .rxOomUdfForward()'s functions in every daemon of the pool, once,
-# before any chunk runs: everywhere() is a synchronization point, and waits for
-# all `nDaemons` to connect.
-.rxOomMiraiUdf <- function(udf, nDaemons) {
-  .expr <- quote(.f(.u))
-  .res <- mirai::everywhere(.expr, .args = list(.f = .rxOomDaemonUdfSet, .u = udf), .min = nDaemons)[]
+# Register .rxOomUdfForward()'s R functions and the session's C user functions
+# (`cfun`, from .udfRegPortable()) in every daemon of the pool, once, before any
+# chunk runs: everywhere() is a synchronization point, and waits for all
+# `nDaemons` to connect.
+.rxOomMiraiUdf <- function(udf, nDaemons, cfun = NULL) {
+  .expr <- quote(.f(.u, .c))
+  .res <- mirai::everywhere(
+    .expr,
+    .args = list(.f = .rxOomDaemonUdfSet, .u = udf, .c = cfun),
+    .min = nDaemons
+  )[]
   for (.r in .res) {
     if (inherits(.r, "miraiError") || inherits(.r, "errorValue")) {
       stop(
         sprintf(
-          "registering the model's R user functions in a mirai daemon failed: %s",
+          "registering the model's user functions in a mirai daemon failed: %s",
           .miraiFailWhy(.r)
         ),
         call. = FALSE
@@ -1220,9 +1226,26 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 }
 
 # Register what .rxOomUdfForward() sent under the keys the compiled model names,
-# where the daemon's solve looks them up.  The pool is the solve's own and is
+# where the daemon's solve looks them up, and the C user functions `cfun`, which
+# a daemon that compiles the model again needs to parse it.  This body runs in
+# the daemon's rxode2, which may be older, so it calls only rxFun(), rxRmFun()
+# and rxD().  Every name is removed before any is added, since removing one
+# also removes its derivative functions.  The pool is the solve's own and is
 # shut down after it, so nothing outlives the solve.
-.rxOomDaemonUdfSet <- function(udf) {
+.rxOomDaemonUdfSet <- function(udf, cfun = NULL) {
+  .ok <- vapply(cfun, function(.c) is.character(.c$code) && length(.c$eq) == 1L, logical(1))
+  cfun <- cfun[.ok]
+  for (.n in names(cfun)) {
+    suppressWarnings(rxRmFun(.n))
+  }
+  for (.n in names(cfun)) {
+    rxFun(.n, paste0("x", seq_len(cfun[[.n]]$eq)), cfun[[.n]]$code)
+  }
+  for (.n in names(cfun)) {
+    if (is.list(cfun[[.n]]$d) && length(cfun[[.n]]$d) > 0L) {
+      suppressWarnings(rxD(.n, cfun[[.n]]$d))
+    }
+  }
   for (.a in names(udf$env)) {
     if (is.environment(udf$env[[.a]])) .udfEnv$envList[[.a]] <- udf$env[[.a]]
   }
@@ -1454,12 +1477,13 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # chunk order.  `chunkArgs(i)` builds chunk i's task arguments when it is
 # submitted, and at most two tasks per daemon are in flight, so neither a daemon
 # nor the parent holds every chunk's inputs.  `udf`, from .rxOomUdfForward(), is
-# registered in each daemon once rather than sent with every chunk.
-.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs, udf = NULL) {
+# registered in each daemon once rather than sent with every chunk, as are the
+# C user functions `cfun` (from .udfRegPortable()).
+.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs, udf = NULL, cfun = NULL) {
   mirai::daemons(nDaemons)
   on.exit(mirai::daemons(0), add = TRUE)
-  if (!is.null(udf)) {
-    .rxOomMiraiUdf(udf, nDaemons)
+  if (!is.null(udf) || length(cfun) > 0L) {
+    .rxOomMiraiUdf(udf, nDaemons, cfun)
   }
   .window <- 2L * nDaemons
   .tasks <- vector("list", nChunks)
