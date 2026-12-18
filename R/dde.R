@@ -873,11 +873,12 @@
       .idx <- rep(seq_len(nrow(.add)), .n)
       .k <- sequence(.n) - 1L
       .new <- .add[.idx, , drop = FALSE]
-      .rep <- .exp[.idx] & .k > 0L
-      # ii * k keeps time units (ifelse() would drop them)
-      .new$time <- .new$time + .new$ii * (.k * .exp[.idx])
-      .new$addl[.exp[.idx]] <- 0L
-      .new$ii[.exp[.idx]] <- .new$ii[.exp[.idx]] * 0
+      .e <- .exp[.idx]
+      .rep <- .e & .k > 0L
+      # index by position to keep time units
+      .new$time[.e] <- .new$time[.e] + .new$ii[.e] * .k[.e]
+      .new$addl[.e] <- 0L
+      .new$ii[.e] <- .new$ii[.e] * 0
       # an evid=4 series resets only on its first dose (#1351)
       if (!is.null(.new$evid)) {
         .new$evid[.rep & .new$evid == 4] <- 1L
@@ -886,10 +887,11 @@
     }
   }
   if (nrow(.add) > 1L && !is.null(.add$amt)) {
-    # same-time doses differing only in amt are one jump of the summed amount
+    # same-time doses (same dose columns) are one jump of the summed amount
     # (the secant of a nonlinear f is not additive, and podo0() keeps the first
     # amount of a time)
-    .key <- do.call(paste, c(.add[, setdiff(names(.add), "amt"), drop = FALSE], sep = "\r"))
+    .kc <- intersect(c("id", "time", "cmt", "evid", "rate", "dur", "ss", "ii", "addl"), names(.add))
+    .key <- do.call(paste, c(.add[, .kc, drop = FALSE], sep = "\r"))
     .tot <- tapply(.add$amt, factor(.key, levels = unique(.key)), sum)
     .add <- .add[!duplicated(.key), , drop = FALSE]
     .add$amt <- as.vector(.tot)
