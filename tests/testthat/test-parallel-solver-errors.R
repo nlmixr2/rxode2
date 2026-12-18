@@ -8,7 +8,8 @@ rxTest({
   # (.Call("_rxTestParFail")): 1 makes lsoda_prepare() refuse its options, as
   # it does when its work memory cannot be allocated; 2 throws std::bad_alloc;
   # 3 calls the rxode2LinCmtSolveErr recorder rxode2lincmt binds by name; 4
-  # throws std::bad_alloc from every subject of every method's loop.
+  # throws std::bad_alloc from every subject of every method's loop; 5 does as
+  # 4 and fails the GPU timeline launch too.
   .pseErrScript <- function(hook, method = "liblsoda", cores = 4L, pre = character(0), extra = character(0)) {
     .script <- tempfile(fileext = ".R")
     writeLines(
@@ -125,6 +126,26 @@ rxTest({
     )
     .info <- paste(utils::tail(.out, 15), collapse = "\n")
     expect_false(any(grepl("METHOD-NOT-RAISED", .out, fixed = TRUE)), info = .info)
+    expect_true(any(grepl("NEXT-SOLVE-OK-2: TRUE", .out, fixed = TRUE)), info = .info)
+    expect_true(any(grepl("ALIVE", .out, fixed = TRUE)), info = .info)
+  })
+
+  test_that("GPU methods: a subject's error is raised, not the failed launch after it", {
+    skip_on_cran()
+    .out <- .pseErrScript(
+      0L,
+      extra = c(
+        # the launch that fails is a timeline launch
+        "options(rxode2.gpuTimeline = TRUE)",
+        ".Call('_rxTestParFail', 5L, PACKAGE = 'rxode2')",
+        "r <- tryCatch(as.data.frame(rxSolve(m, c(k = 0.3), ev, method = 'gpuT54', cores = 4L, gpuBackend = 'cpu')), error = function(e) conditionMessage(e))",
+        ".Call('_rxTestParFail', 0L, PACKAGE = 'rxode2')",
+        "cat('GPU-ERROR:', if (is.character(r)) r else 'none', '\\n')",
+        "cat('NEXT-SOLVE-OK-2:', isTRUE(all.equal(sol()$cen, s$cen)), '\\n')"
+      )
+    )
+    .info <- paste(utils::tail(.out, 15), collapse = "\n")
+    expect_true(any(grepl("GPU-ERROR: .*not enough memory while solving", .out)), info = .info)
     expect_true(any(grepl("NEXT-SOLVE-OK-2: TRUE", .out, fixed = TRUE)), info = .info)
     expect_true(any(grepl("ALIVE", .out, fixed = TRUE)), info = .info)
   })

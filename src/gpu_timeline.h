@@ -96,6 +96,7 @@ static void rxGpuTlRecord(rx_solve *rx, rx_solving_options *op, rxGpuWork &w,
 // OpenCL launch failed
 static int rxGpuTlLaunch(rxGpuWork &w, int m, int rows, int threads) {
   rxGpuReq &tl = w.qt;
+  if (rxTestParFailMode == 5) return 1;
   if (rxGpuSolveCfg.cl != NULL) {
     return rxGpuClTimeline(rxGpuSolveCfg.cl, m, rows, w.off.data(), tl.y.data(),
                            tl.rd.data(), tl.ri.data(), tl.p0.data(), tl.p1.data(),
