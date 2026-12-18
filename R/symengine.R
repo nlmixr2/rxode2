@@ -800,6 +800,8 @@ rxD <- function(name, derivatives) {
 ## dGen, the generation the translation cache is keyed on.
 .rxSEstate$dTemplates <- NULL
 .rxSEstate$dGen <- 0L
+.rxSEstate$linBCache <- NULL
+.rxSEstate$linBStamp <- NULL
 
 .rxSEinvalidate <- function() {
   .rxSEstate$dTemplates <- NULL
@@ -3930,7 +3932,27 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .why <- attr(.c, "why")
   }
+  .lin <- !.useC && .rxFromSEuseC() && isTRUE(getOption("rxode2.symengineCache", TRUE))
+  if (.lin) {
+    ## linCmtB() text only reaches the R walker, whose second derivatives round-trip
+    ## through symengine: remember the answer (same state stamp as the C cache)
+    .st <- .rxSEstamp()
+    if (!identical(.rxSEstate$linBStamp, .st)) {
+      .rxSEstate$linBCache <- new.env(parent = emptyenv())
+      .rxSEstate$linBStamp <- .st
+    }
+    .hit <- .rxSEstate$linBCache[[txt]]
+    if (!is.null(.hit)) {
+      return(.hit)
+    }
+  }
   .ret <- .rxFromSE(eval(parse(text = paste0("quote({", .x2, "})"))))
+  if (.lin && is.character(.ret) && length(.ret) == 1L && .rxSEcallerFree(txt)) {
+    if (length(.rxSEstate$linBCache) >= 4096L) {
+      .rxSEstate$linBCache <- new.env(parent = emptyenv())
+    }
+    .rxSEstate$linBCache[[txt]] <- .ret
+  }
   if (
     .useC && is.character(.ret) && length(.ret) == 1L && !identical(.why, .rxSEwhyUnknownFn) && .rxSEcallerFree(txt)
   ) {
@@ -4191,7 +4213,25 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## workspace variables into the conversion (#1109).  And only when every name
 ## in it is pi: baseenv() also binds T, F, LETTERS, ..., and a model variable
 ## of that name is a variable, not R's TRUE/FALSE (#1692).
+.rxSEfoldValueCache <- new.env(parent = emptyenv())
+
+## the fold depends on the text alone, and a model text repeats the same operands
 .rxSEfoldValue <- function(txt) {
+  if (!is.character(txt) || length(txt) != 1L || is.na(txt) || !nzchar(txt)) {
+    return(.rxSEfoldValue0(txt))
+  }
+  .h <- .rxSEfoldValueCache[[txt]]
+  if (is.null(.h)) {
+    if (length(.rxSEfoldValueCache) >= 4096L) {
+      rm(list = ls(.rxSEfoldValueCache, all.names = TRUE), envir = .rxSEfoldValueCache)
+    }
+    .h <- list(.rxSEfoldValue0(txt))
+    assign(txt, .h, envir = .rxSEfoldValueCache)
+  }
+  .h[[1L]]
+}
+
+.rxSEfoldValue0 <- function(txt) {
   .e <- try(parse(text = txt), silent = TRUE)
   if (inherits(.e, "try-error") || !all(all.vars(.e) == "pi")) {
     return(NULL)
@@ -4296,43 +4336,70 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 }
 
 #' @export
+## the translation of one name or constant
+.rxFromSEatom <- function(x) {
+  .ret <- .rxFromSEnum(x)
+  .ret <- .rxRepRxQ(.ret)
+  .ret0 <- .rxSEreservedUnmask[.ret]
+  if (!is.na(.ret0)) {
+    return(.ret0)
+  }
+  .ret0 <- .rxSEreserved[[.ret]]
+  if (!is.null(.ret0)) {
+    if (is.character(.ret0)) {
+      return(.ret0)
+    } else if (is.numeric(.ret0)) {
+      return(sprintf("%.16f", .ret0))
+    }
+  }
+  if (.ret == "E") {
+    return("M_E")
+  }
+  ## the mangled names all start with rx; THETA_n_/ETA_n_ cannot
+  if (startsWith(.ret, "rx")) {
+    .ret <- sub(regDDt, "d/dt(\\1)", .ret)
+    .ret <- sub(regDfDyTh, "df(\\1)/dy(\\2[\\3])", .ret)
+    .ret <- sub(regDfDy, "df(\\1)/dy(\\2)", .ret)
+    .ret <- sub(regIni0, "\\1(0)", .ret)
+    .ret <- sub(.regF, "f(\\1)", .ret)
+    .ret <- sub(.regLag, "alag(\\1)", .ret)
+    .ret <- sub(.regDur, "dur(\\1)", .ret)
+    .ret <- sub(.regRate, "rate(\\1)", .ret)
+  } else if (grepl("ETA_", .ret, fixed = TRUE)) {
+    .ret <- sub(.regThEtAll, "\\1[\\2]", .ret)
+  }
+  .ret <- sub("(rx_SymPy_Res_", "(", .ret, fixed = TRUE)
+
+  return(.ret)
+}
+
+.rxFromSEatomCache <- new.env(parent = emptyenv())
+
+## a name always translates the same way: remember it (a model text repeats a few names many times)
+.rxFromSEname <- function(x) {
+  .k <- as.character(x)
+  if (length(.k) != 1L || is.na(.k) || !nzchar(.k)) {
+    return(.rxFromSEatom(x))
+  }
+  .h <- .rxFromSEatomCache[[.k]]
+  if (is.null(.h)) {
+    if (length(.rxFromSEatomCache) >= 4096L) {
+      rm(list = ls(.rxFromSEatomCache, all.names = TRUE), envir = .rxFromSEatomCache)
+    }
+    .h <- .rxFromSEatom(x)
+    assign(.k, .h, envir = .rxFromSEatomCache)
+  }
+  .h
+}
+
 #' @rdname rxToSE
 .rxFromSE <- function(x) {
   rxReq("symengine")
   if (is.name(x) || is.atomic(x)) {
-    .ret <- .rxFromSEnum(x)
-    .ret <- .rxRepRxQ(.ret)
-    .ret0 <- .rxSEreservedUnmask[.ret]
-    if (!is.na(.ret0)) {
-      return(.ret0)
+    if (is.name(x)) {
+      return(.rxFromSEname(x))
     }
-    .ret0 <- .rxSEreserved[[.ret]]
-    if (!is.null(.ret0)) {
-      if (is.character(.ret0)) {
-        return(.ret0)
-      } else if (is.numeric(.ret0)) {
-        return(sprintf("%.16f", .ret0))
-      }
-    }
-    if (.ret == "E") {
-      return("M_E")
-    }
-    ## the mangled names all start with rx; THETA_n_/ETA_n_ cannot
-    if (startsWith(.ret, "rx")) {
-      .ret <- sub(regDDt, "d/dt(\\1)", .ret)
-      .ret <- sub(regDfDyTh, "df(\\1)/dy(\\2[\\3])", .ret)
-      .ret <- sub(regDfDy, "df(\\1)/dy(\\2)", .ret)
-      .ret <- sub(regIni0, "\\1(0)", .ret)
-      .ret <- sub(.regF, "f(\\1)", .ret)
-      .ret <- sub(.regLag, "alag(\\1)", .ret)
-      .ret <- sub(.regDur, "dur(\\1)", .ret)
-      .ret <- sub(.regRate, "rate(\\1)", .ret)
-    } else if (grepl("ETA_", .ret, fixed = TRUE)) {
-      .ret <- sub(.regThEtAll, "\\1[\\2]", .ret)
-    }
-    .ret <- sub("(rx_SymPy_Res_", "(", .ret, fixed = TRUE)
-
-    return(.ret)
+    return(.rxFromSEatom(x))
   } else if (is.call(x)) {
     if (identical(x[[1]], quote(`(`))) {
       return(paste0("(", .rxFromSE(x[[2]]), ")"))
