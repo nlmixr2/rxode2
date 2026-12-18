@@ -837,7 +837,7 @@ static int seSubNeedGroup(const char *txt, const char *v, char cls) {
     }
     int need = 0;
     switch (cls) {
-    case 'a': need = (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc)); break;
+    case 'a': need = sign || (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc)); break;
     case 'm': need = sign || pc == '/' || pc == '^' || nc == '^'; break;
     case 'p': need = nc == '^'; break;
     case 'u': need = pc != 0 || nc == '^'; break;
