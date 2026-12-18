@@ -523,6 +523,66 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     return wh0 == wh0R && getDose(ind, r) == getDose(ind, reset) &&
       getIi(ind, r) == getIi(ind, reset);
   }
+  // Is record `c` one at which the solve cancels the lagged doses still to
+  // arrive: a reset (evid 3, handleEvid3()) or a steady-state dose that resets
+  // (handleSS(): ss = 1, or ss = 2 with ss2cancelAllPending)?
+  static inline int isPendingCancelRecord(rx_solving_options_ind *ind,
+                                          rx_solve *rx, int c) {
+    if (c < 0) return 0;
+    int evid = getEvid(ind, c);
+    if (evid == 3) return 1;
+    if (!isDose(evid)) return 0;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_SSINF) return 1;
+    if (wh0 == EVID0_SS2 || wh0 == EVID0_SS20) {
+      if (!rx->ss2cancelAllPending) return 0;
+    } else if (wh0 != EVID0_SS && wh0 != EVID0_SS0) {
+      return 0;
+    }
+    return getIi(ind, c) > 0;
+  }
+  // The lagged ss record (SS0/SS20) whose infusion record `r` starts, the
+  // regular record etTrans() puts after it, or -1.  handleSS() ignores `r` and
+  // pushes its arrival instead, which every later reset drops
+  // (cancelPendingDoses()).
+  static inline int ssLagInfusionRecord(rx_solving_options_ind *ind, int r) {
+    if (r < 1) return -1;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 != EVID0_REGULAR ||
+        (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR &&
+         whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON)) return -1;
+    double t = getAllTimes(ind, r), amt = getDose(ind, r);
+    // the ss record of the same amount, before the regular and stop records
+    // (co-timed regimens into one compartment interleave)
+    for (int k = r - 1; k >= 0; --k) {
+      int ev = getEvid(ind, k), kWh, kCmt, kWh100, kWhI, kWh0;
+      if (ev < 100 || getAllTimes(ind, k) != t) return -1;
+      getWh(ev, &kWh, &kCmt, &kWh100, &kWhI, &kWh0);
+      if (kCmt != cmt) return -1;
+      if (kWh0 == EVID0_SS0 || kWh0 == EVID0_SS20) {
+        if (getDose(ind, k) == amt) return k;
+      } else if (kWh0 != EVID0_INFRM && kWh0 != EVID0_REGULAR) {
+        return -1;
+      }
+    }
+    return -1;
+  }
+  // Does record `a` come after record `b` in record order (time, then row)?
+  static inline int isLaterRecord(rx_solving_options_ind *ind, int a, int b) {
+    double tA = getAllTimes(ind, a), tB = getAllTimes(ind, b);
+    return tA > tB || (tA == tB && a > b);
+  }
+  // With resetCancelsPending, did cancel record `c` (isPendingCancelRecord()),
+  // processed before dose record `r`, cancel it (cancelPendingPriorDoses())?
+  static inline int isCancelledPriorDose(rx_solving_options_ind *ind, int r, int c) {
+    if (!resetCancelsPending_global || c < 0 || r < 0) return 0;
+    int evid = getEvid(ind, r);
+    if (!isDose(evid) || evid == 3) return 0;
+    return isPriorDoseRecord(ind, r, c, getAllTimes(ind, c)) &&
+      !isSsResetSibling(ind, r, c);
+  }
   static inline void cancelPendingPriorDoses(rx_solving_options_ind *ind,
                                              rx_solve *rx, rx_solving_options *op,
                                              int pos, int neq) {
