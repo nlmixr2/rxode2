@@ -488,7 +488,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     cvB_record(&hist, &fu, tNow, ypNow);
   };
   // a compartment-off record is refused (a solve error, not a wrong adjoint)
-  // when it moves with a modeled lag time, or ends a running infusion whose
+  // when its compartment has a modeled lag time (a lagged dose that lands
+  // while it is off switches it on at a moving time), or ends a running infusion whose
   // modeled rate, duration or bioavailability windows are not reconstructed
   // past it; offRefused: before the record is applied
   std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)

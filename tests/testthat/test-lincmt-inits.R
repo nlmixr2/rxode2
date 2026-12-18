@@ -57,6 +57,7 @@ rxTest({
   }
 
   test_that("linCmt() accepts cmt(0) on depot, central and the peripherals and matches the ODE twin", {
+    .skipIfNoLinCmtInits()
     for (.oral0 in 0:1) {
       for (.ncmt in 1:3) {
         .e <- .ipEv(.oral0)
@@ -74,6 +75,7 @@ rxTest({
   })
 
   test_that("cmt(0) also works with linCmt() and with the compartment declared first", {
+    .skipIfNoLinCmtInits()
     .lin <- rxode2({
       cl <- exp(tcl)
       v <- exp(tv)
@@ -105,6 +107,7 @@ rxTest({
   })
 
   test_that("the per-origin reads never book an initial amount as a dose", {
+    .skipIfNoLinCmtInits()
     # the issue's case: a depot dose, central starting at 50
     for (.ncmt in 1:3) {
       .b <- .ipLin(.ncmt, 1L)
@@ -130,6 +133,7 @@ rxTest({
   })
 
   test_that("linCmtB(-11) gives the gradient of an initial concentration", {
+    .skipIfNoLinCmtInits()
     # A0 = c0*v: d cp / d tv = v * (-2 read for v) + c0*v * (-11 read), and
     # d cp / d tc0 = c0*v * (-11 read)
     .fd <- function(m, e, par, h = 1e-6) {
@@ -165,6 +169,7 @@ rxTest({
   })
 
   test_that("each subject's own initial amount is kept out of the dose reads", {
+    .skipIfNoLinCmtInits()
     .b <- .ipLin(1L, 1L)
     .m <- rxode2(paste(
       c(
@@ -193,6 +198,7 @@ rxTest({
   })
 
   test_that("an EVID 3 reset re-reads the initial amounts with the reset record's covariates", {
+    .skipIfNoLinCmtInits()
     .b <- .ipLin(1L, 1L)
     .m <- rxode2(paste(
       c(

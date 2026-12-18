@@ -1932,13 +1932,16 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // an adjoint tangent copy of a moving infusion window: the state is named rx_as_<state>_<eta> and declares BOTH rate() and dur()
   // (a user's own model may declare both for one compartment; only a tangent state is marked)
   // an adjoint tangent copy of a LAGGED fixed infusion: the state is named rx_as_*, declares alag() and f() (and no rate() / dur()): its
-  // copies of the start and stop records are boluses (the input derivative of a moving window is a bolus at each end)
+  // copies of the start and stop records are boluses (the input derivative of a moving window is a bolus at each end); so are those of
+  // a contracted second-order state rx_sg_* of the seeded adjoint (#2219)
   auto tangentLagBolus = [&](int cmt0) {
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
     if (!((statePropSplit[cmt0] & 4) && (statePropSplit[cmt0] & 2)) || (statePropSplit[cmt0] & (8 | 16))) return false;
     if (!statePropSplit.hasAttribute("names")) return false;
     CharacterVector nmS = statePropSplit.attr("names");
-    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+    if (cmt0 >= nmS.size()) return false;
+    std::string nm = std::string(CHAR(STRING_ELT(nmS, cmt0)));
+    return nm.compare(0, 6, "rx_as_") == 0 || nm.compare(0, 6, "rx_sg_") == 0;
   };
   auto tangentNetZero = [&](int cmt0) {   // cmt0: 0-based compartment
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
