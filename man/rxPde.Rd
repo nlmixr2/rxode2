@@ -14,8 +14,8 @@ the model text with every grid expanded into ODE states; text
 without a \code{grid()} declaration is returned unchanged
 }
 \description{
-A model that declares a one-dimensional grid with \code{grid()} may write
-partial differential equations on it; before parsing, they are expanded into
+A model that declares one or more grids with \code{grid()} may write partial
+differential equations on one grid or on two of them; before parsing, they are expanded into
 ordinary ODE states by the method of lines, so solving, sensitivities and
 estimation see a normal ODE model.
 }
@@ -40,23 +40,32 @@ first derivative as an upwind finite-volume difference for flow towards
 increasing \code{x}; \code{dx(C, "forward")} is upwind for flow towards decreasing
 \code{x} and \code{dx(C, "central")} is a central difference.  For a grid named \code{a}
 these are \code{d2a()} and \code{da()}.
+\item \code{d/dt(C[x, y]) = rhs} declares a state on two grids, expanded into states
+\code{C_i_j} (cell \code{i} of \code{x}, cell \code{j} of \code{y}, with \code{i} varying fastest).
+\code{d2x(C)}, \code{d2y(C)}, \code{dx(C)} and \code{dy(C)} act along one grid; \code{C[x, y](0)}
+and \code{r[x, y] <- expr} work as in one dimension, and a variable on one of
+the grids (\code{r[y]}) may be used in its equations.
 \item \code{value(C, x = 0) = g} is a fixed-value (Dirichlet) boundary condition at
 the boundary \code{x = 0} (which must be \code{from} or \code{to}), used by \code{d2x()},
 central \code{dx()} and point values at that edge; an upwind \code{dx()} uses it
-only at its inflow edge.  \code{g} cannot use gridded values.
+only at its inflow edge.  \code{g} cannot use gridded values; for a state on
+two grids it may use the other grid's coordinate (\code{value(C, x = 0) = sin(y)}).
 \item \code{flux(C, x = 0) = q} adds an inward flux \code{q} (amount per unit length per
-time) through the boundary; the difference operators then use a zero
+time, or per unit edge length on two grids) through the boundary; the difference operators then use a zero
 gradient there.  A boundary without a condition has zero gradient
 (no flux).
 \item \code{integrate(C, x)} is the total over the grid (\code{h} times the cell sum); its
-first argument may be an expression of gridded values.
+first argument may be an expression of gridded values.  For a state on
+two grids, \code{integrate(C, x, y)} is the total over both, while
+\code{integrate(C, x)} is a value on \code{y} (for example \code{m[y] <- integrate(C, x)}).
 \item \code{C[x = 0.5]} is the value at a point, interpolated linearly between cell
-centers and the boundary values.
+centers and the boundary values; on two grids, \code{C[x = 0.5, y = 1]} is
+bilinear and \code{C[x = 0.5, y]} is the value on the current \code{y} cell.
 }
 
 Doses go to individual cells by their state names (for example
 \code{cmt = "C_1"}); a cell holds a concentration, so a dose \code{amt} adds
-\code{amt * h} to \code{integrate()}.
+\code{amt * h} to \code{integrate()} (\code{amt * h_x * h_y} on two grids).
 }
 \examples{
 cat(rxPde("

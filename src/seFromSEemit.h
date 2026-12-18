@@ -52,7 +52,7 @@ static const char *seBinIdentity(const char *x2, char op, const char *x3) {
 static int seIfelseParts(const char *t, size_t pos[2]) {
   size_t n = strlen(t), i;
   int depth = 1, nc = 0;
-  if (n < 9 || strncmp(t, "ifelse(", 7) != 0 || t[n - 1] != ')') return 0;
+  if (n < 10 || strncmp(t, "ifelse(", 7) != 0 || t[n - 1] != ')') return 0;
   for (i = 7; i < n - 1 && depth > 0; i++) {
     if (t[i] == '(') depth++;
     if (t[i] == ')') depth--;
@@ -71,45 +71,68 @@ static const char *seTrimPart(seCtx *ctx, const char *t, size_t b, size_t e) {
   return seDup(ctx, t + b, e - b);
 }
 
-/* a * other (the factor on the left) or other * a, a parenthesised unless it
-   is a plain name or number; ifelse(c, 1, 0) leaves just `other` */
-static const char *seMulBranch(seCtx *ctx, const char *a, const char *other,
-                               int onLeft) {
+/* a plain name or number (.rxIfelsePlain()) */
+static int seIfelsePlain(const char *a) {
   size_t i;
-  if (!strcmp(a, "1")) return other;
-  int plain = 1;
   for (i = 0; a[i] != '\0'; i++) {
-    if (!isalnum((unsigned char) a[i]) && a[i] != '_' && a[i] != '.') plain = 0;
+    if (!isalnum((unsigned char) a[i]) && a[i] != '_' && a[i] != '.') return 0;
   }
-  if (!plain) a = seCat(ctx, "(", a, ")", NULL, NULL, NULL);
-  return onLeft ? seCat(ctx, a, "*", other, NULL, NULL, NULL)
-                : seCat(ctx, other, "*", a, NULL, NULL, NULL);
+  return 1;
 }
 
-/* ifelse(c, a, 0) * other and the like: other moves INTO the branch that is
-   not 0, so a NaN/Inf `other` that belongs to the untaken branch never meets
-   the 0 (d(ifelse)/dx is ifelse(c, d(yes), d(no))).  NULL when ind is not an
-   ifelse() with a 0 branch. */
+/* the branch a combined with other (.rxIfelseMulBranch()): mode 'r' is
+   a*other, 'l' other*a, '/' a/other, a parenthesised unless plain; neg
+   negates the result */
+static const char *seMulBranch(seCtx *ctx, const char *a, const char *other,
+                               char mode, int neg) {
+  const char *r;
+  if (!strcmp(a, "1") && mode != '/') {
+    r = other;
+  } else {
+    if (!seIfelsePlain(a)) a = seCat(ctx, "(", a, ")", NULL, NULL, NULL);
+    if (mode == 'l') {
+      r = seCat(ctx, other, "*", a, NULL, NULL, NULL);
+    } else {
+      r = seCat(ctx, a, mode == '/' ? "/" : "*", other, NULL, NULL, NULL);
+    }
+  }
+  if (!neg) return r;
+  return seIfelsePlain(r) ? seCat(ctx, "-", r, NULL, NULL, NULL, NULL)
+                          : seCat(ctx, "-(", r, ")", NULL, NULL, NULL);
+}
+
+/* [-]ifelse(c, a, 0) combined with other: other moves INTO the branch that is
+   not 0, so a NaN/Inf `other` (or a 0 denominator) that belongs to the
+   untaken branch never meets the 0 (d(ifelse)/dx is ifelse(c, d(yes),
+   d(no))).  NULL when ind is not an ifelse() with a 0 branch. */
 static const char *seGuardFactor(seCtx *ctx, const char *ind, const char *other,
-                                 int onLeft) {
-  size_t pos[2], n = strlen(ind);
+                                 char mode) {
+  size_t pos[2], n;
+  int neg = ind[0] == '-';
+  if (neg) ind++;
+  n = strlen(ind);
   if (!seIfelseParts(ind, pos)) return NULL;
   const char *c = seTrimPart(ctx, ind, 7, pos[0]);
   const char *a = seTrimPart(ctx, ind, pos[0] + 1, pos[1]);
   const char *b = seTrimPart(ctx, ind, pos[1] + 1, n - 1);
   if (!strcmp(b, "0")) {
-    return seCat(ctx, "ifelse(", c, ", ", seMulBranch(ctx, a, other, onLeft), ", 0)", NULL);
+    return seCat(ctx, "ifelse(", c, ", ", seMulBranch(ctx, a, other, mode, neg),
+                 ", 0)", NULL);
   }
   if (!strcmp(a, "0")) {
-    return seCat(ctx, "ifelse(", c, ", 0, ", seMulBranch(ctx, b, other, onLeft), ")", NULL);
+    return seCat(ctx, "ifelse(", c, ", 0, ", seMulBranch(ctx, b, other, mode, neg),
+                 ")", NULL);
   }
   return NULL;
 }
 
-/* x2*x3 with an ifelse(c, a, 0) / ifelse(c, 0, b) operand; NULL when neither */
-static const char *seIfelseMul(seCtx *ctx, const char *x2, const char *x3) {
-  const char *g = seGuardFactor(ctx, x3, x2, 0);
-  return g != NULL ? g : seGuardFactor(ctx, x2, x3, 1);
+/* x2 op x3 for op * or / with an ifelse(c, a, 0) / ifelse(c, 0, b) operand
+   (.rxIfelseOp()); only a division's numerator is rewritten.  NULL when none */
+static const char *seIfelseOp(seCtx *ctx, const char *x2, char op,
+                              const char *x3) {
+  if (op == '/') return seGuardFactor(ctx, x2, x3, '/');
+  const char *g = seGuardFactor(ctx, x3, x2, 'l');
+  return g != NULL ? g : seGuardFactor(ctx, x2, x3, 'r');
 }
 
 /* `x2 op rhs` once the left operand is text: the right operand is emitted,
@@ -133,7 +156,8 @@ static const char *seBinaryText(seCtx *ctx, const char *x2, char op,
   } else {
     const char *id = seBinIdentity(x2, op, x3);
     if (id != NULL) return id;
-    const char *g = (op == '*') ? seIfelseMul(ctx, x2, x3) : NULL;
+    const char *g = (op == '*' || op == '/') ? seIfelseOp(ctx, x2, op, x3)
+                                             : NULL;
     if (g != NULL) return g;
   }
   char ops[2] = {op, '\0'};
