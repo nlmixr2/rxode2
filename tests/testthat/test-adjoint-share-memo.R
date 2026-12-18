@@ -25,7 +25,10 @@ rxTest({
 
   test_that(".rxSeShare memo key of a long table is hashed (environment names are limited to 10000 bytes)", {
     .e <- lapply(seq_len(600), function(i) symengine::S(paste0("exp(a", i, "*b) + exp(a", i, "*b)^2 + c", i)))
-    .raw <- paste(vapply(.e, function(.x) paste0(symengine::get_type(.x), ":", symengine::get_hash(.x)), ""), collapse = "|")
+    .raw <- paste(
+      vapply(.e, function(.x) paste0(symengine::get_type(.x), ":", symengine::get_hash(.x)), ""),
+      collapse = "|"
+    )
     expect_gt(nchar(.raw, "bytes"), 10000L)
     .k <- .rxSeShareKey(.e, "rx_memo_long_")
     expect_lt(nchar(.k, "bytes"), 100L)
