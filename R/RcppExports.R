@@ -1304,6 +1304,21 @@ rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
     .Call(`_rxode2_rxMemoryTteComponents_`, nsub, nsim, nallTotal)
 }
 
+#' Report the bytes of the per-record lhs store
+#'
+#' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
+#' one row of \code{nlhs} doubles per record plus its header
+#' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nallTotal Records of one simulation, all subjects.
+#' @return Named numeric vector with \code{lhsStore} bytes.
+#' @noRd
+rxMemoryLhsStoreComponents_ <- function(nsub, nsim, nallTotal) {
+    .Call(`_rxode2_rxMemoryLhsStoreComponents_`, nsub, nsim, nallTotal)
+}
+
 #' Report the bytes of the subject-level values region of gsolve
 #'
 #' The values of the model lines computed once per subject (#1726) take

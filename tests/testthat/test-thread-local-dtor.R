@@ -22,6 +22,7 @@ rxTest({
       "size_t",
       "void",
       "esSSReg",
+      "esSSLagRegT",
       "rxAdjArenaState",
       "lsAdjLimCache",
       "rx_fn_pointers",
