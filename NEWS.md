@@ -1,5 +1,13 @@
 # rxode2 (development version)
 
+## Deprecations
+
+- `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
+  its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
+  are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
+  so a released nlmixr2est fit does not warn).  nlmixr2est builds its own omega parameter map; the released
+  nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
+
 ## New features
 
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
