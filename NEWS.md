@@ -2157,6 +2157,11 @@
   arrives before an `evid = 3` reset now counts in the solve's `dosenum()`
   whether or not an observation lies between them; without one it was
   dropped (#2594).
+- Two or more lagged steady-state infusions given at the same time into one
+  compartment now each pair with their own start and stop records.  A modeled
+  `rate()`/`dur()` took the other regimen's stop, and equal-rate data
+  infusions shared one start, so the profile was wrong; it now equals the sum
+  of each regimen solved on its own (#2619).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

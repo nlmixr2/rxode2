@@ -5902,6 +5902,39 @@ void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
   ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
 
+// Co-timed lagged steady-state records whose companions match the same records
+// (same compartment and rate type, same amount) cannot be told apart by their
+// companions, which follow in the records' own order: the k-th such record takes
+// the k-th matching companion (#2619).  Returns the first such record's dose
+// index, the search start; *rank counts those before ssIxds, and *rankIi (when
+// not NULL) those that also have its ii.
+static inline int ssLagTwinRank(rx_solving_options_ind *ind, int ssIxds,
+                                int *rank, int *rankIi) {
+  int evid = getEvid(ind, ind->idose[ssIxds]);
+  int base = evid - _rxRawFlg(evid);
+  double t = getAllTimes(ind, ind->idose[ssIxds]);
+  double amt = getDoseNumber(ind, ssIxds), ii = getIiNumber(ind, ssIxds);
+  int first = ssIxds;
+  *rank = 0;
+  if (rankIi != NULL) *rankIi = 0;
+  for (int j = 0; j < ind->ndoses; ++j) {
+    if (j == ssIxds) continue;
+    int e = getEvid(ind, ind->idose[j]);
+    int wh, cmt, wh100, whI, wh0;
+    getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
+    if ((wh0 != EVID0_SS0 && wh0 != EVID0_SS20) || e - _rxRawFlg(e) != base ||
+        getDoseNumber(ind, j) != amt || getAllTimes(ind, ind->idose[j]) != t) {
+      continue;
+    }
+    if (j < first) first = j;
+    if (j < ssIxds) {
+      (*rank)++;
+      if (rankIi != NULL && getIiNumber(ind, j) == ii) (*rankIi)++;
+    }
+  }
+  return first;
+}
+
 // The rates of a steady-state infusion from dose infB to infE; returns the F
 // that scales its duration (1 for a fixed duration)
 static inline double ssInfRates(rx_solving_options_ind *ind, int infB, int infE,
@@ -6235,6 +6268,9 @@ void handleSS(int *neq,
         bool foundEvid8 = false;
         int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
+        // skip the companions of the co-timed twins before this record (#2619)
+        int skip1, skip8;
+        infBixds2 = ssLagTwinRank(ind, infBixds2, &skip1, &skip8);
         while (!foundEvid1 && infBixds2 < ind->ndoses) {
           infBixds2++;
           if (infBixds2 == ind->ndoses) {
@@ -6245,9 +6281,17 @@ void handleSS(int *neq,
             cDose = getDoseNumber(ind, infBixds2);
             cIi = getIiNumber(ind, infBixds2);
             if (!foundEvid8 && bEvid == evid8 && cDose == -bDose && cIi == bIi) {
-              foundEvid8 = true;
-              ignoreDoses[nIgnoredDoses++] = infBixds2;
+              if (skip8 > 0) {
+                skip8--;
+              } else {
+                foundEvid8 = true;
+                ignoreDoses[nIgnoredDoses++] = infBixds2;
+              }
             } else if (!foundEvid1 && bEvid == evid1 && cDose == bDose && cIi == 0.0) {
+              if (skip1 > 0) {
+                skip1--;
+                continue;
+              }
               foundEvid1 = true;
               ignoreDoses[nIgnoredDoses++] = infBixds2;
               break;
@@ -6349,27 +6393,35 @@ void handleSS(int *neq,
         int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
         int evidOff = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR - 2*10000;
-        bool foundEvidOff = false;
-        int curRec = infBixds;
-        while (!foundEvidOff && curRec < ind->ndoses) {
+        // the k-th co-timed twin takes the k-th matching start (#2619)
+        int skip1;
+        int curRec = ssLagTwinRank(ind, infBixds, &skip1, NULL);
+        infEixds = -1;
+        while (!foundEvid1 && curRec < ind->ndoses) {
           curRec++;
           if (curRec == ind->ndoses) {
             infBixds = infBixds2 = infEixds = -1;
             break;
-          } else {
-            bEvid = getEvid(ind, ind->idose[curRec]);
-            cDose = getDoseNumber(ind, curRec);
-            cIi = getIiNumber(ind, curRec);
-            if (!foundEvid1 && bEvid == evid1 && cDose == bDose && cIi == 0.0) {
-              foundEvid1 = true;
-              infBixds = infBixds2 = curRec;
-              ignoreDoses[nIgnoredDoses++] = infBixds;
-            } else if (!foundEvidOff && bEvid == evidOff  && cDose < 0.0 &&cIi == 0.0) {
-              // note that this record stores the calculated infusion rate (in amt) and duration (in time)
-              foundEvidOff = true;
-              infEixds = curRec;
+          }
+          bEvid = getEvid(ind, ind->idose[curRec]);
+          cDose = getDoseNumber(ind, curRec);
+          cIi = getIiNumber(ind, curRec);
+          if (bEvid == evid1 && cDose == bDose && cIi == 0.0) {
+            if (skip1 > 0) {
+              skip1--;
+              continue;
+            }
+            foundEvid1 = true;
+            infBixds = infBixds2 = curRec;
+            ignoreDoses[nIgnoredDoses++] = infBixds;
+            // its stop is the record right after it (getModeledInfusionStop()),
+            // which stores the calculated infusion rate (in amt) and duration (in time)
+            if (curRec + 1 < ind->ndoses &&
+                getEvid(ind, ind->idose[curRec + 1]) == evidOff &&
+                getDoseNumber(ind, curRec + 1) < 0.0 &&
+                getIiNumber(ind, curRec + 1) == 0.0) {
+              infEixds = curRec + 1;
               ignoreDoses[nIgnoredDoses++] = infEixds;
-              break;
             }
           }
         }
