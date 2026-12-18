@@ -79,7 +79,9 @@ rxTest({
         # shortened, so the earlier ones stop at the record that reads it
         c("dur(depot) <- 30 - 0.2*tad0()", -2),
         # twice ii at the dose
-        c("dur(depot) <- 24 + 0.1*tad0()", -2)
+        c("dur(depot) <- 24 + 0.1*tad0()", -2),
+        # shortened so the earlier ones stop, then lengthened again
+        c("dur(depot) <- 30 - 20*(tad0() >= 4)*(tad0() < 8)", -2)
       )) {
         .m <- .mod(.c[1])
         .r <- as.numeric(.c[2])
