@@ -6458,6 +6458,8 @@ void handleSS(int *neq,
       cancelPendingDoses(ind, neq[1]);
       // and the lagged doses of earlier records still to arrive (#1588)
       cancelPendingPriorDoses(ind, rx, op, *i, neq[0]);
+      // and the lagged starts of earlier infusions lasting ii (#2593)
+      dropHistoryDoses(ind);
     }
     ind->cacheME=0;
     // Reset LHS to NA
@@ -6535,6 +6537,10 @@ void handleSS(int *neq,
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
+        // the lagged start runs on the rate set above, yet still arrives (#2593);
+        // with alag() > ii the earlier intervals' starts are not doses here, as
+        // the constant rate pushes none
+        if (isSsLag && infBixds2 >= 0) pushHistoryDose(infBixds2, ind);
       } else {
         ind->InfusionRate[ind->cmt] = 0.0;
       }

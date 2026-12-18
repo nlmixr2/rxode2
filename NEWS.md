@@ -2074,6 +2074,12 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A lagged steady-state infusion lasting exactly `ii` now enters the
+  right-hand side's dose history at its lagged start, so `tlast()`, `tad()`,
+  `dose()` and `dosenum()` in the ODEs agree with the lhs after
+  `record + alag()`; the solve had skipped the arrival.  A later `ss = 1`
+  dose or a reset before the arrival cancels it, as it cancels the starts of
+  a shorter infusion (#2593).
 - A pushed dose (such as the stop of a steady-state infusion longer than `ii`)
   was applied a second time when, at its own time, a later dose pushed another
   one or a modeled `rate()`/`dur()` dose moved its stop, so the infusion
