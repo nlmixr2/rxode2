@@ -452,6 +452,8 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   if (evid == 9) return RXDF_SKIP;
   double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
   if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
+  // a reset clears the dose history as handleEvid3() does (#2618)
+  if (evid == 3 && !w->countOnly) resetDoseTracking(ind, w->rx->op);
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
     out[RXDF_OUT_NEWIND] = 1;

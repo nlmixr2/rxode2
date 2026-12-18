@@ -1594,6 +1594,9 @@
 
 ### Solving
 
+- At an `evid = 3` reset the output lhs kept the last dose time in `tlast()`
+  (and so `tad()`), where the right-hand side reset it to `NA`; the lhs now
+  clears its dose history at a reset too (#2618).
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
