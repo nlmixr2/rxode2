@@ -5318,7 +5318,14 @@ rxSolve.default <- function(
     set.seed(.ctl$seed)
   }
   if (!is.null(.ctl$file)) {
-    return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
+    if (is.null(.delayJumpMap)) {
+      return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
+    }
+    # the delay() jump warning was already given above, not once per chunk
+    return(withCallingHandlers(
+      .rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir),
+      rxDelaySensJumpWarning = function(w) invokeRestart("muffleWarning")
+    ))
   }
   # after the chunked solve, which gives an empty result for an empty table
   .rxSolveStopEmptyEvents(params, .eventsForSolve)

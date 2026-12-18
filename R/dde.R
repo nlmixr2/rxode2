@@ -873,18 +873,28 @@
 # Symbols the jump inputs (the delay duration and the delayed state's f() and
 # alag()) depend on; the jump assumes they are constant between dose and jump.
 .rxDelaySensJumpDeps <- function(m, tauRes, stateJ) {
-  .exprs <- c(
-    list(tauRes),
-    lapply(paste0(c("rx_f_", "rx_lag_"), stateJ, "_"), get0, envir = m, inherits = FALSE)
+  tryCatch(
+    {
+      .exprs <- c(
+        list(tauRes),
+        lapply(paste0(c("rx_f_", "rx_lag_"), stateJ, "_"), get0, envir = m, inherits = FALSE)
+      )
+      .deps <- unlist(lapply(.exprs, function(.e) {
+        if (!inherits(.e, "Basic")) {
+          return(character(0))
+        }
+        .ret <- vapply(symengine::free_symbols(.e), as.character, character(1))
+        # tad0(), tlast(), podo(), dosenum() ... read the dose history (time)
+        .txt <- rxode2::rxFromSE(.e)
+        if (grepl(paste0("\\b(", paste(.rxToSEDualVarFunction, collapse = "|"), ")\\("), .txt)) {
+          .ret <- c(.ret, "t")
+        }
+        .ret
+      }))
+      unique(.deps)
+    },
+    error = function(e) character(0)
   )
-  .deps <- unlist(lapply(.exprs, function(.e) {
-    if (inherits(.e, "Basic")) {
-      vapply(symengine::free_symbols(.e), as.character, character(1))
-    } else {
-      character(0)
-    }
-  }))
-  unique(.deps)
 }
 
 # Names each time, state or time-varying covariate a jump input depends on
@@ -934,14 +944,16 @@
   if (length(.why) == 0L) {
     return(invisible(FALSE))
   }
-  warning(
-    "the forward-sensitivity jump at a parameter-dependent delay() breaking point ",
-    "assumes the delay duration, f() and alag() of the delayed state depend only on ",
-    "parameters; here they depend on ",
-    paste(.why, collapse = ", "),
-    ", so sensitivities past the breaking point are approximate",
-    call. = FALSE
-  )
+  warning(warningCondition(
+    paste0(
+      "the forward-sensitivity jump at a parameter-dependent delay() breaking point ",
+      "assumes the delay duration, f() and alag() of the delayed state depend only on ",
+      "parameters; here they depend on ",
+      paste(.why, collapse = ", "),
+      ", so sensitivities past the breaking point are approximate"
+    ),
+    class = "rxDelaySensJumpWarning"
+  ))
   invisible(TRUE)
 }
 

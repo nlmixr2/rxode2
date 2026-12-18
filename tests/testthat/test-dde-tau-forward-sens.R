@@ -72,6 +72,14 @@ rxTest({
       .solve("f(central) <- 1 / (1 + central)\nd/dt(central) <- -k * delay(central, tau)", .ev),
       paste0(.w, ".*state 'central'")
     )
+    expect_warning(
+      .solve("d/dt(central) <- -k * delay(central, tau * (1 + 0.01 * tad0()))", .ev),
+      paste0(.w, ".*depend on time")
+    )
+    expect_warning(
+      .solve("f(central) <- 1 + 0.01 * time\nd/dt(central) <- -k * delay(central, tau)", .ev),
+      paste0(.w, ".*depend on time")
+    )
     .tauWt <- "d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))"
     expect_warning(.solve(.tauWt, .evCov), paste0(.w, ".*time-varying covariate 'WT'"))
     expect_warning(.solve(.tauWt, .evConst), NA)
@@ -79,6 +87,26 @@ rxTest({
       .solve("alag(central) <- 0.5 * exp(0.01 * WT)\nd/dt(central) <- -k * delay(central, tau)", .evCov),
       paste0(.w, ".*time-varying covariate 'WT'")
     )
+  })
+
+  test_that("the jump warning is given once per solve, also when chunked", {
+    .m <- rxode2("d/dt(central) <- -k * delay(central, tau * (1 + 0.1 * t))", calcSens = c("k", "tau"))
+    .ev <- et(amt = 10, cmt = "central") |>
+      et(c(0.7, 2.4, 4.1)) |>
+      et(id = 1:3)
+    .n <- 0L
+    .count <- function(expr) {
+      .n <<- 0L
+      withCallingHandlers(expr, rxDelaySensJumpWarning = function(w) {
+        .n <<- .n + 1L
+        invokeRestart("muffleWarning")
+      })
+      .n
+    }
+    expect_equal(.count(rxSolve(.m, .ev, params = .p)), 1L)
+    .f <- tempfile("rxDelayJump")
+    on.exit(unlink(paste0(.f, "*")), add = TRUE)
+    expect_equal(.count(rxSolve(.m, .ev, params = .p, file = .f, chunkSize = 1)), 1L)
   })
 })
 
