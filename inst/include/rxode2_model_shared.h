@@ -464,6 +464,9 @@ typedef double (*_rxLagTime_p)(double t, unsigned int id, rx_solve *rx);
    plugin can add forcing to state derivatives (e.g. b_j for NN-weight variational
    states).  neq[0]=nstate, neq[1]=cSub; y=states, dydt=DADT array to add into. */
 typedef void (*_rxDydtForce_t)(int *neq, double t, double *y, double *dydt);
+/* the number of registered hooks, read by a model at the end of every dydt (rxDydtForceNPtr) */
+typedef const int *_rxConstIntP;
+typedef _rxConstIntP (*_rxDydtForceNPtr_t)(void);
 
 typedef double (*_getParCov_p)(unsigned int id, rx_solve *rx, int parNo, int idx);
 typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
