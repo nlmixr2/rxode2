@@ -674,9 +674,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
-    ## the right-hand sides as expressions, for the shared text (not with a delay())
+    ## the shared text (not with a delay())
     .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
-    .ex <- if (.share) vector("list", nrow(.grd))
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
     if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state)) {
@@ -688,11 +687,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     for (.i in which(!.skip)) {
       .x <- .grd[.i, ]
-      .v <- eval(parse(text = .x[["line"]]))
-      if (.share) {
-        .ex[[.i]] <- symengine::S(.v)
-      }
-      .se[.i] <- as.character(.v)
+      .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
       if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {
         .l <- eval(parse(text = .x[["s0D"]]))
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
@@ -715,7 +710,6 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
     }
-    .grd0 <- .grd
     .dr <- .rxSensDrop(model, .grd, .se, .s0se, prune)
     .grd <- .dr$grd
     .se <- .dr$se
@@ -725,8 +719,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .defs <- character(0)
     if (nrow(.grd) > 0L) {
       if (.share) {
+        ## read the right-hand sides back from the model: pruning substitutes 0 for the dropped states there
         .sh <- .rxSeShare(
-          .ex[match(rownames(.grd), rownames(.grd0))],
+          lapply(.grd$ddtS, function(.d) symengine::S(get(.d, envir = model, inherits = FALSE))),
           prefix = paste0(
             "rx_expr_s",
             if (!missing(vars3)) {

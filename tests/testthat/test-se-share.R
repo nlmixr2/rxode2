@@ -81,4 +81,39 @@ rxTest({
       expect_lt(max(abs(.a[[.c]] - .b[[.c]]) / (abs(.a[[.c]]) + 1e-8)), 1e-8)
     }
   })
+
+  test_that(".rxSens(share = TRUE, prune = TRUE) reads no pruned sensitivity state", {
+    # d(depot)/d(cl) and d(depot)/d(v) are pruned: the shared text must not read them
+    .m <- paste(
+      "d/dt(depot) = -ka * depot",
+      "d/dt(center) = ka * depot - cl / v * center",
+      "d/dt(eff) = kin - kout * eff",
+      sep = "\n"
+    )
+    .vars <- c("ka", "cl", "v", "kin")
+    .mk <- function(share) {
+      .model <- rxode2::rxS(rxode2::rxGetModel(.m), TRUE, promoteLinSens = FALSE)
+      .st <- rxode2::rxStateOde(.model)
+      invisible(rxode2::.rxJacobian(.model, c(.st, .vars)))
+      .s <- rxode2::.rxSens(.model, .vars, prune = TRUE, share = share)
+      list(s = .s, txt = paste(c(.m, .s), collapse = "\n"))
+    }
+    .old <- .mk(FALSE)
+    .new <- .mk(TRUE)
+    expect_equal(names(.new$s), names(.old$s))
+    for (.z in attr(.old$s, "sensZero")) {
+      expect_false(grepl(.z, .new$txt, fixed = TRUE))
+    }
+    .ev <- rxode2::et(amt = 100, cmt = "depot") |> rxode2::et(seq(0.5, 12, by = 0.5))
+    .p <- c(ka = 1.1, cl = 3, v = 20, kin = 2, kout = 0.4)
+    .sol <- function(.t) {
+      as.data.frame(rxode2::rxSolve(rxode2::rxode2(.t), params = .p, .ev, atol = 1e-12, rtol = 1e-12))
+    }
+    .a <- .sol(.old$txt)
+    .b <- .sol(.new$txt)
+    expect_equal(names(.a), names(.b))
+    for (.c in grep("^rx__sens_", names(.a), value = TRUE)) {
+      expect_lt(max(abs(.a[[.c]] - .b[[.c]]) / (abs(.a[[.c]]) + 1e-8)), 1e-8)
+    }
+  })
 })
