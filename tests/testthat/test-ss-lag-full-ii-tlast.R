@@ -96,12 +96,32 @@ rxTest({
         expect_equal(.rdn, rep(0, length(.rdn)), tolerance = 1e-6, label = paste(rcp, dur))
       }
     }
+    # as does ss = 2 with ss2cancelAllPending = TRUE
+    e <- et(amt = 120, dur = 12, cmt = "depot", ss = 1, ii = 12, time = 0) |>
+      et(amt = 60, dur = 12, cmt = "depot", ss = 2, ii = 12, time = 3) |>
+      et(seq(0, 20, by = h))
+    s <- suppressWarnings(rxSolve(
+      m3,
+      e,
+      c(lag = 5),
+      atol = 1e-12,
+      rtol = 1e-12,
+      maxSS = 200,
+      minSS = 100,
+      ss2cancelAllPending = TRUE
+    ))
+    .rdn <- diff(s$cdn) / h
+    .t <- s$time[-nrow(s)]
+    expect_equal(.rdn[.t < 8 - h / 2], rep(0, sum(.t < 8 - h / 2)), tolerance = 1e-6)
+    expect_equal(.rdn[.t > 8 + h / 2], rep(1, sum(.t > 8 + h / 2)), tolerance = 1e-6)
     # ss = 2 keeps it
     e <- et(amt = 120, dur = 12, cmt = "depot", ss = 1, ii = 12, time = 0) |>
       et(amt = 60, dur = 12, cmt = "depot", ss = 2, ii = 12, time = 3) |>
       et(seq(0, 20, by = h))
     r <- .rhsLhs(m, e, c(lag = 5), h)
     n <- r$n
+    .t <- r$s$time[-n]
+    expect_equal(r$dn[.t > 8 + h / 2], rep(2, sum(.t > 8 + h / 2)), tolerance = 1e-6)
     expect_equal(r$dn, r$s$dn[-n], tolerance = 1e-6)
     expect_equal(r$tl, r$s$tl[-n], tolerance = 1e-6)
   })

@@ -602,19 +602,8 @@ static inline int isHistoryDose(rx_solving_options_ind *ind, int ixds) {
   return 0;
 }
 
-// A cancelled arrival does not enter the dose history.
-static inline void dropHistoryDose(int doseIdx, rx_solving_options_ind *ind) {
-  for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
-    if (ind->ignoredDoses[i] == RX_HIST_DOSE - doseIdx) {
-      ind->ignoredDosesN[0]--;
-      ind->ignoredDoses[i] = ind->ignoredDoses[ind->ignoredDosesN[0]];
-      return;
-    }
-  }
-}
-
-// A steady state cancelling the pending doses cancels these arrivals too; a
-// marker whose record has passed no longer matters.
+// A steady state or reset cancelling the pending doses cancels these arrivals
+// too; a marker whose record has passed no longer matters.
 static inline void dropHistoryDoses(rx_solving_options_ind *ind) {
   int n = 0;
   for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
