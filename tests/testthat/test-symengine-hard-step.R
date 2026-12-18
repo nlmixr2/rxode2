@@ -1,6 +1,8 @@
 test_that("a 1e30-scaled switch is constant for symengine and restored in the text", {
   skip_if_not_installed("symengine")
-  .s <- rxS("f <- a*exp(eta)\nr <- pe*sqrt(f^2)\ng <- ifelse(r*1e30 <= 0, 1, ifelse(r*1e30 < 1e-8*1e30, 1e-4, r))\ny <- g*f")
+  .s <- rxS(
+    "f <- a*exp(eta)\nr <- pe*sqrt(f^2)\ng <- ifelse(r*1e30 <= 0, 1, ifelse(r*1e30 < 1e-8*1e30, 1e-4, r))\ny <- g*f"
+  )
   .d1 <- symengine::D(.s$y, "eta")
   .d3 <- symengine::D(symengine::D(.d1, "eta"), "eta")
   expect_false(grepl("Derivative(rx", as.character(.d3), fixed = TRUE))
