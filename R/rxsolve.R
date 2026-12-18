@@ -4631,7 +4631,7 @@ rxSolve.default <- function(
   if (
     !is.null(.tlEv) &&
       any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
-      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      grepl(.rxTlSlotRe, rxNorm(object), perl = TRUE) &&
       .rxEventsHaveSs(.tlEv)
   ) {
     stop(

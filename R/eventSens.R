@@ -711,7 +711,7 @@
   .model <- tryCatch(
     {
       .lines <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
-      .lines <- .lines[!grepl("rx__sens_|rx__tls_", .lines)]
+      .lines <- .lines[!grepl("rx__sens_", .lines, fixed = TRUE) & !grepl(.rxTlSlotRe, .lines, perl = TRUE)]
       .rxLoadPrune(paste(.lines, collapse = "\n"))
     },
     error = function(e) .rxLoadPrune(obj)

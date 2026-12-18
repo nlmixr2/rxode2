@@ -3087,6 +3087,24 @@ rxTest({
     )
     expect_false(.rxEventSensStateLag(m2, .rxEventSensMap(m2)))
     expect_identical(.args, "character")
+    # a name that only looks like a slot is a model line like any other
+    .m3 <- rxode2(
+      "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag) + 0.001 * central
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central",
+      calcSens = c("eta_ka", "eta_lag")
+    )
+    .txt <- sub(
+      "alag(depot)=0.001*central+exp(eta_lag+tlag);",
+      "rx__tls_lag=0.001*central+exp(eta_lag+tlag);\nalag(depot)=rx__tls_lag;",
+      rxNorm(.m3),
+      fixed = TRUE
+    )
+    expect_true(grepl("rx__tls_lag=", .txt, fixed = TRUE))
+    .m3 <- rxode2(.txt)
+    expect_true(.rxEventSensStateLag(.m3, .rxEventSensMap(.m3)))
   })
 
   test_that("an alag() parameter named like a symengine constant still moves the dose time", {
