@@ -176,6 +176,14 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool fixed = false; double dfW = 0.0, tOn = 0.0, tF = 0.0, fOn = 1.0; int key = -1; bool ss = false; int ni = 2;
                     bool win = false; };   // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
 
+// Was data record r skipped by the forward solve (a reset, evid 3 or ss = 1, cancelled the pending lagged dose, #2574)?
+static inline bool rk4sDoseIgnored(rx_solving_options_ind *ind, int r) {
+  if (r < 0) return false;
+  const int dn = getDoseNumberFromIndexAny(ind, r);
+  for (int q = 0; dn >= 0 && q < ind->ignoredDosesN[0]; ++q) if (ind->ignoredDoses[q] == dn) return true;
+  return false;
+}
+
 // window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
 static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
   int s = -1, e = -1, rec = r;
@@ -10471,7 +10479,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (_evCur == 3) {                                  // reset -> lambda := 0
           rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = 0; _d.amt = 0.0; _d.type = 3;
           doseRec.push_back(_d);
-        } else if (isDose(_evCur)) {
+        } else if (isDose(_evCur) && !rk4sDoseIgnored(ind, ind->ix[i])) {   // a dose the forward solve skipped has no jump
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)

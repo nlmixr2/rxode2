@@ -175,4 +175,28 @@ rxTest({
       c(ka = 0.9, vm = 30, km = 20, lg = 2.1)
     )
   })
+
+  test_that("an earlier lagged dose cancelled by a later reset has no jump (#2574)", {
+    # the forward solve drops the earlier dose still pending at the ss = 1 or evid = 3 record
+    .f <- paste0(.lgT, "\nf(depot) <- fd")
+    .p2 <- c(.p, lg = 3, fd = 0.7)
+    .ot3 <- c(1, 2.5, 3.5, 4.5, 5.5, 7.5, 11, 16)
+    for (.cmt in c("depot", "cen")) {
+      .expectFo(
+        .f,
+        et(amt = 50, cmt = "depot") |>
+          et(time = 2, amt = 100, cmt = .cmt, ii = 4, ss = 1) |>
+          et(.ot3),
+        .p2
+      )
+    }
+    .expectFo(
+      .f,
+      et(amt = 50, cmt = "depot") |>
+        et(time = 2, evid = 3) |>
+        et(time = 2.2, amt = 100, cmt = "depot") |>
+        et(.ot3),
+      .p2
+    )
+  })
 })

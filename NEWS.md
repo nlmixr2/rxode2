@@ -1423,6 +1423,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) no longer apply the `f()` and lag jumps of an earlier lagged dose
+  that a later `ss = 1` or `evid = 3` reset cancels; the forward solve skips that
+  dose, and its `f()` gradient was about 11% off (#2574).
 - The lag sensitivity column of a lagged steady-state dose (`ss = 1` or `2`)
   whose `alag()` reads `t` now reads `d(alag)/dp` at the dose record, where the
   lag itself is read, for each infusion stop of the cycle and for the starts,
