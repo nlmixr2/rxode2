@@ -1593,6 +1593,13 @@
   `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
+- The right-hand side's `dose()`/`podo()` of an infusion with a rate or
+  duration from the data is now its amount, as the lhs and the documentation
+  have it; it was the infusion rate.  The right-hand side also no longer takes
+  the rate of an infusion it does not enter into the dose history (a lagged
+  steady state's cycles, or a second infusion starting at the same time), so
+  before a lagged steady-state infusion arrives `dose()` agrees with the lhs
+  too (#2592).
 
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
