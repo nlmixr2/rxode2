@@ -3615,8 +3615,12 @@ test_that("the undefined-compartment error names the row of the observation", {
     dvid(2, 3)
   })
   d <- data.frame(
-    id = 1L, time = c(0, 1, 2, 3), evid = c(1L, 0L, 0L, 0L),
-    amt = c(100, 0, 0, 0), cmt = c(1L, 2L, 3L, 5L), dv = c(NA, 1, 1, 1)
+    id = 1L,
+    time = c(0, 1, 2, 3),
+    evid = c(1L, 0L, 0L, 0L),
+    amt = c(100, 0, 0, 0),
+    cmt = c(1L, 2L, 3L, 5L),
+    dv = c(NA, 1, 1, 1)
   )
   .msg <- tryCatch(suppressMessages(etTrans(d, mod)), error = conditionMessage)
   expect_match(.msg, "undefined compartment", fixed = TRUE)
