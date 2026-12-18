@@ -1,4 +1,5 @@
 # The deprecation warning of the Omega^-1 handle is checked in test-syminv-deprecate.R
+.oldSymInvWarned <- .rxSymInvEnv$warned
 assign(
   "warned",
   c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros"),
@@ -151,3 +152,5 @@ test_that("theta.diag flags the diagonal thetas of chol(Omega^-1)", {
   .chk(.spd(4), "identity")
   .chk(lotri::lotriMat(list(.spd(2), .spd(1))), "log")
 })
+
+assign("warned", .oldSymInvWarned, envir = .rxSymInvEnv)

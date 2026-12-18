@@ -12,30 +12,28 @@
   if (fn %in% .rxSymInvEnv$warned) {
     return(invisible(NULL))
   }
-  .ns <- environment(.rxSymInvDeprecated)
-  .funs <- lapply(.rxSymInvDeprecatedFns, get, envir = .ns)
   .n <- sys.nframe() - 1L
-  .hit <- vapply(
-    seq_len(.n),
-    function(i) {
-      .f <- sys.function(i)
-      any(vapply(.funs, identical, logical(1), .f))
-    },
-    logical(1)
-  )
-  .k <- which(.hit)
-  if (length(.k) > 1L) {
-    return(invisible(NULL))
-  }
   # Any nlmixr2est frame on the stack: its C++ calls through an Rcpp Function
   # run in the global env, so the immediate caller does not show it.
-  .fromNlmixr2est <- vapply(
-    seq_len(.n),
-    function(i) identical(environmentName(topenv(sys.frame(i))), "nlmixr2est"),
-    logical(1)
-  )
-  if (any(.fromNlmixr2est)) {
-    return(invisible(NULL))
+  for (.i in seq_len(.n)) {
+    if (identical(environmentName(topenv(sys.frame(.i))), "nlmixr2est")) {
+      return(invisible(NULL))
+    }
+  }
+  .ns <- environment(.rxSymInvDeprecated)
+  .funs <- lapply(.rxSymInvDeprecatedFns, get, envir = .ns)
+  .hit <- 0L
+  for (.i in seq_len(.n)) {
+    .f <- sys.function(.i)
+    for (.g in .funs) {
+      if (identical(.g, .f)) {
+        .hit <- .hit + 1L
+        if (.hit > 1L) {
+          return(invisible(NULL))
+        }
+        break
+      }
+    }
   }
   .rxSymInvEnv$warned <- c(.rxSymInvEnv$warned, fn)
   warning(

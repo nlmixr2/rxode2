@@ -1,4 +1,5 @@
 # The deprecation warning of the Omega^-1 handle is checked in test-syminv-deprecate.R
+.oldSymInvWarned <- .rxSymInvEnv$warned
 assign(
   "warned",
   c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros"),
@@ -421,3 +422,5 @@ d/dt(blood)     = a*intestine - b*blood
     }
   )
 })
+
+assign("warned", .oldSymInvWarned, envir = .rxSymInvEnv)

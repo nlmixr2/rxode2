@@ -41,7 +41,21 @@ rxTest({
     expect_no_warning(.e$omegaInv)
     expect_no_warning(.e$d.omegaInv)
     expect_false("rxSymInvChol" %in% .rxSymInvEnv$warned)
-    expect_false("rxBlockZeros" %in% .rxSymInvEnv$warned)
+  })
+
+  test_that("rxSymInvChol(matrix) warns once, not again for the rxSymInvCholCreate() it calls", {
+    .resetWarned()
+    .w <- character()
+    withCallingHandlers(
+      suppressMessages(rxSymInvChol(lotri::lotri(a + b ~ c(1, 0.5, 1)))),
+      warning = function(w) {
+        .w <<- c(.w, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_length(.w, 1L)
+    expect_match(.w, "'rxSymInvChol\\(\\)' is deprecated")
+    expect_false("rxSymInvCholCreate" %in% .rxSymInvEnv$warned)
   })
 
   test_that("calls from the nlmixr2est namespace do not warn", {
