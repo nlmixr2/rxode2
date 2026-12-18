@@ -1424,7 +1424,7 @@
 
 ### Sensitivities
 - The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
-  composite) now give the right lag column for a fixed-rate `ss = 1` infusion
+  composite) and `liblsodaadj` now give the right lag column for a fixed-rate `ss = 1` infusion
   into a compartment with `alag()` when lag + dur equals `ii`: the infusion stops
   at the end of the steady-state period, as in the forward solve, instead of
   wrapping into the next one (#2575).
