@@ -69,10 +69,13 @@ rxTest({
         .expectSame(.rhsLhs(ms[[.c$lm]], e, c(lag = lag), h), .lbl, 120)
       }
     }
-    # f() scales the rate of a fixed-duration infusion; dose() keeps the dose's amount
-    e <- et(amt = 120, dur = 2, cmt = "depot", ii = 12, addl = 3, time = 0) |>
-      et(seq(0, 40, by = h))
-    .expectSame(.rhsLhs(ms$f, e, NULL, h), "f() duration", 120)
+    # f() scales the rate of a fixed-duration infusion and the duration of a
+    # fixed-rate one; dose() keeps the dose's amount
+    for (.a in list(list(dur = 2), list(rate = 60))) {
+      e <- do.call(et, c(list(amt = 120, cmt = "depot", ii = 12, addl = 3, time = 0), .a)) |>
+        et(seq(0, 40, by = h))
+      .expectSame(.rhsLhs(ms$f, e, NULL, h), paste("f()", names(.a)), 120)
+    }
   })
 
   test_that("a steady-state infusion: the right-hand side's dose() is the amount the lhs reports", {
@@ -116,7 +119,9 @@ rxTest({
       ))
       s <- rxSolve(m, et(seq(0, 6, by = h)), atol = 1e-12, rtol = 1e-12)
       .rdd <- diff(s$cdd) / h
-      expect_equal(.rdd[s$time[-nrow(s)] >= h], rep(100, sum(s$time[-nrow(s)] >= h)), tolerance = 1e-6, label = .push)
+      .after <- s$time[-nrow(s)] >= h
+      expect_equal(.rdd[.after], rep(100, sum(.after)), tolerance = 1e-6, label = .push)
+      expect_equal(.rdd[.after], s$ddx[-nrow(s)][.after], tolerance = 1e-6, label = .push)
     }
   })
 
