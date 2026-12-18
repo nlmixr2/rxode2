@@ -565,6 +565,18 @@ static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vec
   if (dR && d.wT != 0.0) rk4sMuAdd(muR, dR + d.cmt * np, np, -d.wT, lamR[d.cmt]);
 }
 
+extern int _rxAdjTanNB, _rxAdjTanND;   // the tangent states of an adjoint's forward model (par_solve.cpp)
+extern const int *_rxAdjTan;
+// a replace / multiply / compartment-off record jumps the eta tangents of its compartment like the state (the forward's
+// jump, rxode2parseHandleEvid.h): the transpose scales their costates by f (0 for a replace or compartment off)
+static inline void rk4sTanCost(std::vector<double> &lamR, int c, double f, int nBase) {
+  if (_rxAdjTan == NULL || _rxAdjTanNB != nBase || c < 0 || c >= nBase) return;
+  for (int k = 0; k < _rxAdjTanND; ++k) {
+    const int t = _rxAdjTan[(size_t)k * nBase + c];
+    if (t >= 0 && t < nBase && t != c) lamR[t] *= f;
+  }
+}
+
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
@@ -589,14 +601,17 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);   // lamR: costate of x+
       if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.raw, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
+      rk4sTanCost(lamR, d.cmt, 0.0, nBase);
       break;
     case 12:                               // (12: a compartment switched off: x_c := its initial value, a constant)
       lamR[d.cmt] = 0.0;
+      rk4sTanCost(lamR, d.cmt, 0.0, nBase);
       break;
     case 6:
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);
       if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
+      rk4sTanCost(lamR, d.cmt, d.amt, nBase);
       break;
     case 9:
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);

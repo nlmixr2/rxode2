@@ -72,7 +72,18 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   rec: a bolus's own data record (its sorted position): the forward solve read the modeled alag() with that record's
 //   covariates, whatever time the dose lands at.  amtFt: d(F*amt)/dt at the landing time through the covariates F reads
 //   (not zero for an interpolated one): the landing time moves with a modeled lag, and F is read there.
+extern int _rxAdjTanNB, _rxAdjTanND;   // par_solve.cpp: the eta tangent states of an adjoint's forward model
+extern const int *_rxAdjTan;
 struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; double amtFt = 0.0; bool ssLag = false; };   // ss2: an ss = 2 bolus (read as the bolus it is here); ssLag: an ss record (type 8 / 9) the lag moves as a whole
+// v is c itself or one of its recorded tangents: the pair rows' family, or (an adjoint model's eta tangents are plain
+// states without pair rows) the forward's tangent map of par_solve.cpp
+static bool lsInMap(const std::vector<std::vector<int> > &fam, int nBase, int c, int v) {
+  if (v == c) return true;
+  if (!fam.empty() && std::find(fam[c].begin(), fam[c].end(), v) != fam[c].end()) return true;
+  if (_rxAdjTan == NULL || _rxAdjTanNB != nBase || c >= nBase) return false;
+  for (int d = 0; d < _rxAdjTanND; ++d) if (_rxAdjTan[(size_t)d * nBase + c] == v) return true;
+  return false;
+}
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -3203,7 +3214,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         return dlE.data();
       };
       // c and the recorded tangents of it: the states a replace, multiply or compartment-off record on c acts on
-      auto inMap = [&](int c, int v) { return v == c || (!lsFam.empty() && std::find(lsFam[c].begin(), lsFam[c].end(), v) != lsFam[c].end()); };
+      auto inMap = [&](int c, int v) { return lsInMap(lsFam, nBase, c, v); };
       auto mapX = [&](const XPlan &P, double *V, int c, double f) {
         if (c >= nBx) return;
         rxMemAssign(adjointSweep, evMk, P.m, 0);

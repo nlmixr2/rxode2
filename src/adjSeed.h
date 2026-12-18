@@ -350,8 +350,8 @@ extern "C" void rxAdjTanSet(const int *tan, int nDir, int nB);   // (par_solve.c
 extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess) {
   rk4sAdjSt &A = rk4sAdj();
-  rxAdjTanSet(tan, nDir, nBase);
-  if (hess == 4) return;   // the tangent map of the event records alone (the inner solves of an adjoint fit)
+  // (only hess = 4 sets or clears the map: the gradient's own registrations leave it for the next inner solves)
+  if (hess == 4) { rxAdjTanSet(tan, nDir, nBase); return; }
   if (hess == 3) {
     rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
     return;
