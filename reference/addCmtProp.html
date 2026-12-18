@@ -132,7 +132,14 @@
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">addCmtProp</span><span class="op">(</span><span class="va">ui</span>, prop <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"f"</span>, <span class="st">"lag"</span>, <span class="st">"dur"</span>, <span class="st">"rate"</span>, <span class="st">"ini"</span><span class="op">)</span>, <span class="va">cmt</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">addBioavailability</span><span class="op">(</span><span class="va">ui</span>, <span class="va">cmt</span>, scale <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"log"</span>, <span class="st">"logit"</span><span class="op">)</span>, cmt2 <span class="op">=</span> <span class="cn">NULL</span>, f <span class="op">=</span> <span class="fl">0.8</span><span class="op">)</span></span>
+<span><span class="fu">addBioavailability</span><span class="op">(</span></span>
+<span>  <span class="va">ui</span>,</span>
+<span>  <span class="va">cmt</span>,</span>
+<span>  scale <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"log"</span>, <span class="st">"logit"</span><span class="op">)</span>,</span>
+<span>  cmt2 <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  f <span class="op">=</span> <span class="fl">0.8</span>,</span>
+<span>  f1 <span class="op">=</span> <span class="cn">NULL</span></span>
+<span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">addLag</span><span class="op">(</span><span class="va">ui</span>, <span class="va">cmt</span><span class="op">)</span></span>
 <span></span>
@@ -179,6 +186,12 @@ form (only with <code>scale = "logit"</code>)</p></dd>
 <dt id="arg-f">f<a class="anchor" aria-label="anchor" href="#arg-f"></a></dt>
 <dd><p>initial bioavailability fraction, in (0,1), for the logit
 form, or NULL to leave the initial estimate unset</p></dd>
+
+
+<dt id="arg-f-">f1<a class="anchor" aria-label="anchor" href="#arg-f-"></a></dt>
+<dd><p>name of the fraction variable (only with <code>scale = "logit"</code>);
+by default it is derived from the compartment (<code>f</code> plus the
+compartment name).  A supplied name must not already be in the model</p></dd>
 
 </dl></div>
     <div class="section level2">

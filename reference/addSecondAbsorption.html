@@ -189,7 +189,8 @@ second path is available.</p>
 <span>  mtt2 <span class="op">=</span> <span class="st">"Mtt2"</span>,</span>
 <span>  ktr2 <span class="op">=</span> <span class="st">"Ktr2"</span>,</span>
 <span>  transitType <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"ode"</span>, <span class="st">"analytic"</span><span class="op">)</span>,</span>
-<span>  f1 <span class="op">=</span> <span class="fl">0.7</span></span>
+<span>  f1 <span class="op">=</span> <span class="fl">0.5</span>,</span>
+<span>  libraryNames <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -265,7 +266,13 @@ from <code>mtt2</code>/<code>ktr2</code> and marks <code>depot2</code> with <cod
 
 <dt id="arg-f-">f1<a class="anchor" aria-label="anchor" href="#arg-f-"></a></dt>
 <dd><p>initial fraction of the dose entering the first path, in
-(0,1)</p></dd>
+(0,1); the library's default is 0.5</p></dd>
+
+
+<dt id="arg-librarynames">libraryNames<a class="anchor" aria-label="anchor" href="#arg-librarynames"></a></dt>
+<dd><p>use the library's parameter names for the
+parameters this function adds: the fraction is <code>F1</code> and the
+zero-order duration is <code>Tk01</code></p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -440,9 +447,9 @@ this twice raises an error.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  ── <span style="font-weight: bold;">Initalization:</span> ──  </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Fixed Effects</span> (<span style="color: #0000BB; font-weight: bold;">$theta</span>): </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         lka         lcl         lvc      propSd        ltk0       lktrB </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   0.4500000   1.0000000   3.4500000   0.5000000   0.1000000   0.1000000 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>        0.45        1.00        3.45        0.50        0.10        0.10 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> logitfDepot </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   0.8472979 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>        0.00 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">States</span> (<span style="color: #0000BB; font-weight: bold;">$state</span> or <span style="color: #0000BB; font-weight: bold;">$stateDf</span>): </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   Compartment Number Compartment Name</span>
@@ -467,7 +474,7 @@ this twice raises an error.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         label("Zero-order absorption duration on the second path (Tk0)")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         lktrB &lt;- 0.1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         label("First order transition rate (ktrB)")</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         logitfDepot &lt;- 0.847297860387203</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         logitfDepot &lt;- 0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         label("Fraction of dose absorbed from depot (fDepot)")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     })</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     model({</span>
