@@ -415,7 +415,9 @@ rxTest({
     .check(.nD, "eta.F", .evD, .pS, c("tcl", "tv", "tF", "tdur", "eta.F"), .t, kind = "infusion")
   })
 
-  # (4) the one-step methods: a lagged steady-state infusion, ss = 2 with a lag
+  # (4) the one-step methods: a lagged steady-state infusion, ss = 2 with a lag.  Every one-step engine shares the dose code: the
+  # explicit (rk4s, dop853s), the stiff (ros4s, radauiia5s, given the analytic Jacobian) and the composite.
+  .oneStep <- c("dop853s", "ros4s", "rk4s", "radauiia5s", "dop853s+ros4s")
   .base4 <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
   .p04 <- c(lka = log(1.2), lcl = log(3), lv = log(30))
   .mk4 <- function(extra, cs, p, stiff = FALSE) {
@@ -496,10 +498,10 @@ rxTest({
     expect_equal(.g, unname(.ref), tolerance = tol, info = paste(method, S$p[["tlag"]]))
     invisible(.g)
   }
-  test_that("one-step methods: a lagged steady-state infusion", {
+  test_that("one-step methods: a lagged steady-state infusion and bolus", {
     .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
-    for (.m in c("dop853s", "ros4s")) {
-      # (the Rosenbrock method gets the analytic Jacobian, as rxSolveAdjoint() emits it: with a numerical one its own solution has an error
+    for (.m in .oneStep) {
+      # (the stiff methods get the analytic Jacobian, as rxSolveAdjoint() emits it: with a numerical one ros4s's own solution has an error
       # of 4e-6 whatever the tolerance)
       .tl <- if (.m == "ros4s") 1e-7 else 1e-6
       for (.lag in c(0.7, 11, 20)) {
@@ -507,11 +509,24 @@ rxTest({
           "\nalag(central) = exp(tlag)",
           c(names(.p04), "tlag"),
           c(.p04, tlag = log(.lag)),
-          stiff = .m == "ros4s"
+          stiff = .rxAdjointMethodStiff(.m)
         )
         .check4(
           .S,
           et(amt = 320, rate = 40, cmt = "central", ii = 24, ss = 1) |> et(.oD),
+          active = "tlag",
+          method = .m,
+          tol = .tl
+        )
+        .S <- .mk4(
+          "\nalag(depot) = exp(tlag)",
+          c(names(.p04), "tlag"),
+          c(.p04, tlag = log(.lag)),
+          stiff = .rxAdjointMethodStiff(.m)
+        )
+        .check4(
+          .S,
+          et(amt = 320, cmt = "depot", ii = 24, ss = 1) |> et(.oD),
           active = "tlag",
           method = .m,
           tol = .tl
@@ -523,9 +538,9 @@ rxTest({
   test_that("one-step methods: ss = 2 with a lag, and with a modeled bioavailability", {
     .o <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1)
     .ev <- et(amt = 50, cmt = "depot") |> et(time = 6, amt = 100, cmt = "depot", ii = 24, ss = 2) |> et(.o)
-    for (.m in c("dop853s", "ros4s")) {
+    for (.m in .oneStep) {
       .tl <- if (.m == "ros4s") 1e-7 else 1e-6
-      .st <- .m == "ros4s"
+      .st <- .rxAdjointMethodStiff(.m)
       for (.lag in c(0.9, 30.5)) {
         .S <- .mk4("\nalag(depot) = exp(tlag)", c(names(.p04), "tlag"), c(.p04, tlag = log(.lag)), stiff = .st)
         .check4(.S, .ev, active = "tlag", method = .m, tol = .tl)
@@ -543,11 +558,11 @@ rxTest({
     }
   })
 
-  # the one-step methods (dop853s, ros4s) for the tangent cases: net-zero copies (an eta in a modeled rate or duration), the stop-only bolus
-  # of a fixed-rate window, the copies over the source's window; the grouped ss infusion
+  # the one-step methods for the tangent cases: net-zero copies (an eta in a modeled rate or duration), the stop-only bolus of a fixed-rate
+  # window, the copies over the source's window; the grouped ss infusion
   test_that("one-step methods: the tangent copies of a moving infusion window", {
     .t <- c(0.5, 1, 2, 2.9, 4, 6.5, 7, 8.3, 12, 14.5, 17, 24)
-    for (.m in c("dop853s", "ros4s")) {
+    for (.m in .oneStep) {
       .evR <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
       .check(
         .infR,
@@ -565,31 +580,26 @@ rxTest({
         et(.t)
       .check(.infF, "eta.F", .ev, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion", method = .m)
       .tS <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
-      # (a modeled rate / duration at a steady state is not covered by the stiff drivers: they refuse it, with or without the copies)
-      if (.m == "dop853s") {
-        .check(
-          .infR,
-          "eta.r",
-          et(amt = 100, cmt = "cent", rate = -1, ii = 24, ss = 1) |> et(.tS),
-          .pR,
-          c("tcl", "tv", "trate", "eta.r"),
-          .tS,
-          kind = "infusion",
-          method = .m
-        )
-      }
-      if (.m == "dop853s") {
-        .check(
-          .infD,
-          "eta.d",
-          et(amt = 100, cmt = "cent", rate = -2, ii = 12, ss = 1) |> et(.tS[.tS < 12]),
-          .pR,
-          c("tcl", "tv", "tdur", "eta.d"),
-          .tS[.tS < 12],
-          kind = "infusion",
-          method = .m
-        )
-      }
+      .check(
+        .infR,
+        "eta.r",
+        et(amt = 100, cmt = "cent", rate = -1, ii = 24, ss = 1) |> et(.tS),
+        .pR,
+        c("tcl", "tv", "trate", "eta.r"),
+        .tS,
+        kind = "infusion",
+        method = .m
+      )
+      .check(
+        .infD,
+        "eta.d",
+        et(amt = 100, cmt = "cent", rate = -2, ii = 12, ss = 1) |> et(.tS[.tS < 12]),
+        .pR,
+        c("tcl", "tv", "tdur", "eta.d"),
+        .tS[.tS < 12],
+        kind = "infusion",
+        method = .m
+      )
       .check(.infFR, "eta.F", .evR, .pFR, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion", method = .m)
       .check(
         .infFR,
