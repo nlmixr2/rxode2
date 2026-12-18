@@ -86,7 +86,10 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
-  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20) {
+  // a compartment turn-off or turn-on (evid=2) stays at its data time, as in
+  // NONMEM, where ALAG moves doses only
+  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20 ||
+      ind->wh0 == EVID0_OFF || ind->wh0 == EVID0_ONDOSE) {
     return time;
   }
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
@@ -338,6 +341,22 @@ static inline double updateRateWinRate(rx_solving_options_ind *ind, int cmt, dou
                                        double amt, double t, double *yp) {
   double r = rxIiHasRate(iiS) ? getRate(ind, ind->id, cmt, amt, t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
+}
+
+// F*amt of the modeled rate()/dur() infusion start at record idx into cmt, as
+// updateRate()/updateDur() read it when the start runs: f() at the start's
+// record (the source's for an F-only copy).  The adjoint drivers read their
+// window weights with it, after the dose is applied, so the dose history and
+// newind are the forward solve's.
+static inline double getModeledInfusionAmt(rx_solving_options_ind *ind, int idx, int cmt, double *yp) {
+  int oldIdx = ind->idx, oCmt = ind->cmt;
+  ind->idx = getDoseRecordIdx(ind, idx);
+  double iiS = getIi(ind, idx);
+  ind->cmt = rxIiFOnly(iiS) ? rxIiSrc(iiS) : cmt;
+  double amt = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
+  ind->idx = oldIdx;
+  ind->cmt = oCmt;
+  return amt;
 }
 
 static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started) {

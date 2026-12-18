@@ -75,14 +75,29 @@
 #' @return invisible NULL; an error of a failed build
 #' @noRd
 .rxCompileAsyncEnd <- function(tok, keep = character(0)) {
-  if (!(is.environment(tok) && isTRUE(tok$open))) {
-    # already ended (an on.exit() after an explicit end): leave `keep` pending
+  if (!is.environment(tok)) {
     return(invisible())
   }
-  tok$open <- FALSE
-  .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
-  .rxCompileAsyncEnv$cores <- utils::head(.rxCompileAsyncEnv$cores, -1L)
-  .rxCompileJoinAll(keep)
+  if (isTRUE(tok$open)) {
+    # the scope closes at once, so a caller that drops the token after an
+    # interrupt does not leave later compiles in the background
+    tok$open <- FALSE
+    tok$join <- TRUE
+    .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
+    .rxCompileAsyncEnv$cores <- utils::head(.rxCompileAsyncEnv$cores, -1L)
+  }
+  if (!isTRUE(tok$join)) {
+    # already joined (an on.exit() after an explicit end): leave `keep` pending
+    return(invisible())
+  }
+  # An interrupt in the join leaves `tok$join` set (and any build error on the
+  # token), so calling this again joins what is still pending.
+  on.exit({
+    if (!length(setdiff(names(.rxCompileAsyncEnv$pend), keep))) {
+      tok$join <- FALSE
+    }
+  })
+  .rxCompileJoinAll(keep, tok)
 }
 
 .rxCompileAsyncSync <- function() {
