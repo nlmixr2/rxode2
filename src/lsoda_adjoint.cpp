@@ -134,6 +134,7 @@ struct lsAdjTlsT {
   // rxode2AdjXComb: the model-state vectors of sets 0 .. xcN - 1 of the next pass are combinations of set xcSrc's block vectors
   int xcN = 0, xcSrc = -1, xcBlk = 0; std::vector<double> xcCoef;
   // the state right before each record's events (kept when a lag time reads a direction: lagPair)
+  std::vector<char> tanCmt;   // the pair sweep's tangent states (see lsTanSet): no state kept before a record into one
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
@@ -170,10 +171,32 @@ extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
 }
 
 extern "C" int lsAdjIsActive(void) { return lsAdjTls.active ? 1 : 0; }
+// the pair sweep's tangent states (a flag per base state): the sweep forms their dose jumps itself, so a record
+// into one (the adjoint's copy of a tangent's dose in the same event table) is no event of the sweep
+static std::vector<char> lsTanSet(int nBase) {
+  std::vector<char> tan((size_t)(nBase > 0 ? nBase : 1), 0);
+  if (rk4sSeedActive() && rk4sAdj().pairNDir > 0)
+    for (int t : rk4sAdj().pairTan) if (t >= 0 && t < nBase) tan[(size_t)t] = 1;
+  return tan;
+}
+static bool lsTanCmtIs(const std::vector<char> &tan, int c) {
+  return c >= 0 && c < (int)tan.size() && tan[(size_t)c] != 0;
+}
+// the dose record of evid ev goes into a tangent state
+static bool lsTanRec(const std::vector<char> &tan, int ev) {
+  int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  return lsTanCmtIs(tan, _cmt);
+}
+static bool lsDoseRec(const std::vector<char> &tan, int ev) { return isDose(ev) && !lsTanRec(tan, ev); }
+// a dose record of the steady-state / modifier kind (evid >= 100, not a reset) into a state that is no tangent
+static bool lsSsRec(const std::vector<char> &tan, int ev) { return ev != 3 && ev >= 100 && !lsTanRec(tan, ev); }
+static bool lsInfCmtBad(const std::vector<char> &tan, int c) { return c < 0 || lsTanCmtIs(tan, c); }
 // the state the solve reached at a record, before the record's events are applied
 extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active || !T.keepPre) return;
+  if (T.ind != NULL && rec >= 0 && rec < T.ind->n_all_times &&
+      lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) return;
   T.preT.push_back(t); T.preI.push_back(rec); T.preY.emplace_back(y, y + n);
 }
 extern "C" void *lsAdjUserPtr(void) { return &lsAdjTls; }   // the hooks' state (ctx->common->adjUser)
@@ -1259,6 +1282,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
+  const std::vector<char> lsTanCmt = lsTanSet(nBase);
+  T.tanCmt = lsTanCmt;
   // this subject's outcome of the check (rxode2AdjCheckStat) is of this solve: a subject that returns early below, or needs
   // no check, must not keep the status an earlier solve left (the K-set driver is cleared only when it is set)
   if (lsSeeded) rxAdjChkStatPut(cSub, 0);
@@ -1342,7 +1367,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           continue;
         }
       }
-      if (!isDose(ev)) continue;
+      if (!lsDoseRec(lsTanCmt, ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
       // a compartment switched off: x_c := its initial value (the record's whole state map; its right-hand side is held
@@ -1448,7 +1473,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
         }
         int c = rk4sInfusionEventCmt(ev, nBase, true);
-        if (c < 0) continue;
+        if (lsInfCmtBad(lsTanCmt, c)) continue;
         double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
         double dR = Sg.infRate[c] - prev;
         int _wh, _c, _wh100, _whI, _wh0; getWh(ev, &_wh, &_c, &_wh100, &_whI, &_wh0);
@@ -1552,7 +1577,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   bool hasInfusion = false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
-    if (isObs(ev) || !isDose(ev)) continue;
+    if (isObs(ev) || !lsDoseRec(lsTanCmt, ev)) continue;
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     if (_whI == EVIDF_INF_RATE || _whI == EVIDF_INF_DUR ||
         _whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON ||
@@ -1636,7 +1661,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // the stop-only copies of fixed-rate windows (an eta in f()): the bolus at each stop moves with the stop, t_stop = t_on + F_src D0
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
-    if (isObs(ev) || ev == 3 || ev < 100) continue;
+    if (isObs(ev) || !lsSsRec(lsTanCmt, ev)) continue;
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     double ii = getIi(ind, ind->ix[i]);
     if (_cmt < 0 || _cmt >= nBase) continue;
@@ -1881,7 +1906,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int i = 0; i < ind->n_all_times; ++i) {
         if (fabs(ind->timeThread[ind->ix[i]] - S.t0) > 1e-8) continue;
         const int ev = getEvid(ind, ind->ix[i]), c = rk4sInfusionEventCmt(ev, nBase, true);
-        if (c < 0) continue;
+        if (lsInfCmtBad(lsTanCmt, c)) continue;
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF || !(getDose(ind, ind->ix[i]) > 0.0)) continue;   // (a stop)
         recOf[c] = i;
@@ -1944,7 +1969,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // (an infusion's moving start / stop reads the same z'' without the covariates' time derivative: not formed)
     for (int i = 0; i < ind->n_all_times; ++i) {
       const int ev = getEvid(ind, ind->ix[i]);
-      if (isObs(ev) || !isDose(ev)) continue;
+      if (isObs(ev) || !lsDoseRec(lsTanCmt, ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_ONDOSE) continue;   // (switches a compartment on: no jump)
       if (_wh0 == EVID0_SS20) prEvBad = true;
@@ -2504,7 +2529,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<Win> wins, open;
     for (int i = 0; i < ind->n_all_times; ++i) {
       const int ix = ind->ix[i], ev = getEvid(ind, ix);
-      if (isObs(ev) || !isDose(ev)) continue;
+      if (isObs(ev) || !lsDoseRec(lsTanCmt, ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_whI == EVIDF_NORMAL || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) continue;
       if (_wh0 != EVID0_REGULAR || _cmt < 0 || _cmt >= nb) { prEvBad = true; return; }   // an infusion record of a kind not reconstructed here

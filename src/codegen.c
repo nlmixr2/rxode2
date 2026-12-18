@@ -1773,18 +1773,22 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       switch (show_ode){
       case ode_dur:
         // RATE
-        sAppendN(&sbOut, "\n  return _dur[_cmt];\n", 22);
+        // (a compartment this model lacks, from an event table translated for a larger model: no modifier)
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_dur)/sizeof(_dur[0]))) ?"
+                " _dur[_cmt] : 0.0;\n");
         break;
       case ode_rate:
         // DUR
-        sAppendN(&sbOut, "\n  return _rate[_cmt];\n", 23);
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_rate)/sizeof(_rate[0]))) ?"
+                " _rate[_cmt] : 0.0;\n");
         break;
       case ode_lag:
         // Alag
-        sAppend(&sbOut, "\n  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
+        sAppend(&sbOut, "\n  if (_cmt < 0 || _cmt >= (int)(sizeof(_alag)/sizeof(_alag[0]))) return __t;\n"
+                "  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
         break;
       case ode_fbio:
-        sAppendN(&sbOut, "\n  return _f[_cmt]*_amt;\n", 25);
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_f)/sizeof(_f[0]))) ? _f[_cmt]*_amt : _amt;\n");
         break;
       case ode_past:
         // when foundPast the header opened the body + declared _past[]; close
