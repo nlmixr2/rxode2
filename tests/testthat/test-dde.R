@@ -397,6 +397,50 @@ rxTest({
     expect_lt(max(abs(sj[["rx__sens_central_BY_tau__"]] - fd)), 5e-3)
   })
 
+  test_that("param-dependent delay jump is exact for a nonlinear delay() term (#2573)", {
+    # f is nonlinear in delay(): the jump is the secant f(D + [y]) - f(D), not
+    # the delayed Jacobian times [y]
+    base <- "d/dt(central) = -k*central + emax*delay(central, tau)/(ec50 + delay(central, tau))"
+    p <- c(k = 0.3, tau = 2, emax = 2, ec50 = 3)
+    # two doses inside one delay span, then a zero dose
+    ev <- et(amt = 10, cmt = "central") %>%
+      et(amt = 25, time = 1.3, cmt = "central") %>%
+      et(amt = 0, time = 6, cmt = "central") %>%
+      et(seq(0.7, 15, by = 1.7))
+    .m <- rxode2::rxode2(base, calcSens = c("k", "tau"))
+    .l <- strsplit(rxode2::rxNorm(.m), "\n")[[1]]
+    .f <- .l[startsWith(.l, "f(rx__sens_central_BY_tau__)")]
+    expect_length(.f, 1L)
+    expect_true(grepl("podo0(rx__sens_central_BY_tau__)", .f, fixed = TRUE))
+    .map <- .rxDelaySensJumpMap(base, c("k", "tau"))
+    expect_true(any(grepl("podo0(rx__sens_central_BY_tau__)", .map$alagf, fixed = TRUE)))
+    mb <- rxode2::rxode2(base)
+    sb <- function(pp) {
+      as.data.frame(rxode2::rxSolve(
+        mb,
+        ev,
+        params = pp,
+        method = "dop853",
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = 1
+      ))$central
+    }
+    hh <- 1e-2
+    pp <- p
+    pm <- p
+    pp["tau"] <- pp["tau"] + hh
+    pm["tau"] <- pm["tau"] - hh
+    fd <- (sb(pp) - sb(pm)) / (2 * hh)
+    for (.meth in c("dop853", "dop853+ros4")) {
+      sj <- as.data.frame(rxode2::rxSolve(.m, ev, params = p, method = .meth, atol = 1e-10, rtol = 1e-10, cores = 1))
+      expect_lt(max(abs(sj[["rx__sens_central_BY_tau__"]] - fd)), 1e-3)
+    }
+    # a delay() term linear in the delayed value keeps the delayed-Jacobian form
+    .lin <- .rxDelaySensJumpMap("d/dt(central) = -k * delay(central, tau)", "tau")
+    expect_false(any(grepl("podo0", .lin$alagf, fixed = TRUE)))
+  })
+
   test_that("an lhs reading delay() is reported correctly in the output (#1140)", {
     # The output data frame recalculates lhs after the solve; the delay history
     # used to be freed at the end of each subject's solve, so such an lhs
