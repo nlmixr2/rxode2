@@ -1423,6 +1423,10 @@
   still uses the priors (#1502).
 
 ### Simulation
+- The `logit + boxCox` and `probit + boxCox` transforms (`logitNorm()`/`probitNorm()`
+  with `boxCox()`) returned `NA` for every value, so these models could not be
+  simulated or estimated.  They now apply Box-Cox to the logit/probit value, with
+  the inverse, derivatives and log-Jacobian (#2554).
 - `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
   `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
   cap with the ETA unchanged (#1866).
