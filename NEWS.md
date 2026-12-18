@@ -2164,7 +2164,9 @@
   regimen's stop, and equal-rate data infusions shared one start, so the
   profile was wrong; it now equals the sum of each regimen solved on its own,
   for any mix of `ss = 1`, `2` and `3`, with `tieOrder = "data"`, and for the
-  copies `splitInfusion()` makes (#2619).  That link now names the row's dose
+  copies `splitInfusion()` makes (#2619).  A co-timed plain lagged infusion at
+  the same rate no longer lends its start, and its duration, to the
+  steady-state record (#2634).  That link now names the row's dose
   record in the record's own compartment, rather than the time knot carrying
   the same row's covariates (which can sort first with `tieOrder = "data"`) or
   another compartment's copy.

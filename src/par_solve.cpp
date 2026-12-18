@@ -5923,49 +5923,54 @@ static inline int ssLagCompanionOf(rx_solving_options_ind *ind, int doseIdx,
   return eo - _rxRawFlg(eo) == et - _rxRawFlg(et) ? 0 : -1;
 }
 
-// Without that link the companions follow their records in order: the k-th such
-// record takes the k-th matching companion.  Returns the first such record's
-// dose index, the search start; *rank counts those before ssIxds, and *rankIi
-// (when not NULL) those that also have its ii.
-static inline int ssLagTwinRank(rx_solving_options_ind *ind, int ssIxds,
-                                int *rank, int *rankIi) {
-  int evid = getEvid(ind, ind->idose[ssIxds]);
-  int base = evid - _rxRawFlg(evid);
-  double t = getAllTimes(ind, ind->idose[ssIxds]);
-  double amt = getDoseNumber(ind, ssIxds), ii = getIiNumber(ind, ssIxds);
-  int first = ssIxds;
-  *rank = 0;
-  if (rankIi != NULL) *rankIi = 0;
-  for (int j = 0; j < ind->ndoses; ++j) {
-    if (j == ssIxds) continue;
-    int e = getEvid(ind, ind->idose[j]);
-    int wh, cmt, wh100, whI, wh0;
-    getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
-    if ((wh0 != EVID0_SS0 && wh0 != EVID0_SS20) || e - _rxRawFlg(e) != base ||
-        getDoseNumber(ind, j) != amt || getAllTimes(ind, ind->idose[j]) != t) {
-      continue;
-    }
-    if (j < first) first = j;
-    if (j < ssIxds) {
-      (*rank)++;
-      if (rankIi != NULL && getIiNumber(ind, j) == ii) (*rankIi)++;
-    }
-  }
-  return first;
+// Is dose j a co-timed twin of ssIxds: a lagged ss record into the same
+// compartment with the same amount (and, when sameIi, the same ii)?
+static inline bool ssLagIsTwin(rx_solving_options_ind *ind, int j, int ssIxds,
+                               bool sameIi) {
+  if (j == ssIxds) return false;
+  int evid = getEvid(ind, ind->idose[ssIxds]), e = getEvid(ind, ind->idose[j]);
+  int wh, cmt, wh100, whI, wh0;
+  getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
+  return (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) &&
+    e - _rxRawFlg(e) == evid - _rxRawFlg(evid) &&
+    getDoseNumber(ind, j) == getDoseNumber(ind, ssIxds) &&
+    getAllTimes(ind, ind->idose[j]) == getAllTimes(ind, ind->idose[ssIxds]) &&
+    (!sameIi || getIiNumber(ind, j) == getIiNumber(ind, ssIxds));
 }
 
-// Is dose doseIdx ssIxds's companion?  By the link when recorded, else the
-// *skip-th match from the search start is.  Every earlier twin's match counts
-// down *skip, linked or not, as the rank counts every earlier twin.
-static inline bool ssLagTakeCompanion(rx_solving_options_ind *ind, int doseIdx,
-                                      int ssIxds, int *skip) {
-  int own = ssLagCompanionOf(ind, doseIdx, ssIxds);
-  if (own == 1) return true;
-  if (*skip > 0) {
-    (*skip)--;
-    return false;
+// The dose index of ssIxds's companion among the doses `match` accepts, or -1:
+// the one linked to it when there is one; else, without links, companions
+// follow their records in order, so the k-th unlinked twin takes the k-th
+// unlinked match (#2619).  The search starts at the first co-timed twin.
+template <typename Match>
+static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
+                              bool sameIi, Match match) {
+  int from = ssIxds;
+  for (int j = 0; j < ssIxds; ++j) {
+    if (ssLagIsTwin(ind, j, ssIxds, false)) {
+      from = j;
+      break;
+    }
   }
-  return own == -1;
+  for (int j = from + 1; j < ind->ndoses; ++j) {
+    if (match(j) && ssLagCompanionOf(ind, j, ssIxds) == 1) return j;
+  }
+  // the earlier twins no match is linked to share the unlinked matches
+  int skip = 0;
+  for (int t = from; t < ssIxds; ++t) {
+    if (!ssLagIsTwin(ind, t, ssIxds, sameIi)) continue;
+    bool linked = false;
+    for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
+      linked = match(j) && ssLagCompanionOf(ind, j, t) == 1;
+    }
+    if (!linked) skip++;
+  }
+  for (int j = from + 1; j < ind->ndoses; ++j) {
+    if (!match(j) || ssLagCompanionOf(ind, j, ssIxds) != -1) continue;
+    if (skip == 0) return j;
+    skip--;
+  }
+  return -1;
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -6277,9 +6282,7 @@ void handleSS(int *neq,
         ignoreDoses[nIgnoredDoses++] = infBixds;
         int bEvid = getEvid(ind, ind->idose[infBixds2]);
         double bIi = getIiNumber(ind, infBixds2);
-        double cIi = bIi;
         double bDose = getDoseNumber(ind,ind->ixds);
-        double cDose = bDose;
         getWh(bEvid, &wh, &cmt, &wh100, &whI, &wh0);
         // This structure is
         // TIME  EVID AMT II
@@ -6298,33 +6301,22 @@ void handleSS(int *neq,
         // ...
         //   10 10201 -10  0
         int evid8 = bEvid - _rxRawFlg(bEvid) + EVID0_INFRM;
-        bool foundEvid8 = false;
         int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
-        bool foundEvid1 = false;
-        // skip the companions of the co-timed twins before this record (#2619)
-        int ssIxds = infBixds2, skip1, skip8;
-        infBixds2 = ssLagTwinRank(ind, ssIxds, &skip1, &skip8);
-        while (!foundEvid1 && infBixds2 < ind->ndoses) {
-          infBixds2++;
-          if (infBixds2 == ind->ndoses) {
-            infBixds = infBixds2 = infEixds = -1;
-            break;
-          } else {
-            bEvid = getEvid(ind, ind->idose[infBixds2]);
-            cDose = getDoseNumber(ind, infBixds2);
-            cIi = getIiNumber(ind, infBixds2);
-            if (!foundEvid8 && bEvid == evid8 && cDose == -bDose && cIi == bIi) {
-              if (ssLagTakeCompanion(ind, infBixds2, ssIxds, &skip8)) {
-                foundEvid8 = true;
-                ignoreDoses[nIgnoredDoses++] = infBixds2;
-              }
-            } else if (!foundEvid1 && bEvid == evid1 && cDose == bDose && cIi == 0.0) {
-              if (!ssLagTakeCompanion(ind, infBixds2, ssIxds, &skip1)) continue;
-              foundEvid1 = true;
-              ignoreDoses[nIgnoredDoses++] = infBixds2;
-              break;
-            }
-          }
+        // this record's own INFRM and start among co-timed twins (#2619)
+        int ssIxds = infBixds2;
+        int e8 = ssLagFindCompanion(ind, ssIxds, true, [&](int j) {
+          return getEvid(ind, ind->idose[j]) == evid8 &&
+            getDoseNumber(ind, j) == -bDose && getIiNumber(ind, j) == bIi;
+        });
+        if (e8 != -1) ignoreDoses[nIgnoredDoses++] = e8;
+        infBixds2 = ssLagFindCompanion(ind, ssIxds, false, [&](int j) {
+          return getEvid(ind, ind->idose[j]) == evid1 &&
+            getDoseNumber(ind, j) == bDose && getIiNumber(ind, j) == 0.0;
+        });
+        if (infBixds2 == -1) {
+          infBixds = infEixds = -1;
+        } else {
+          ignoreDoses[nIgnoredDoses++] = infBixds2;
         }
         if (infEixds != -1) {
           handleInfusionGetEndOfInfusionIndex(infBixds2,
@@ -6415,41 +6407,31 @@ void handleSS(int *neq,
         //    0 60201 100  0
         ignoreDoses[nIgnoredDoses++] = infBixds;
         int bEvid = getEvid(ind, ind->idose[infBixds]);
-        double cIi = 0.0;
         double bDose = getDoseNumber(ind,ind->ixds);
-        double cDose = bDose;
         int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
-        bool foundEvid1 = false;
         int evidOff = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR - 2*10000;
-        // the k-th co-timed twin takes the k-th matching start (#2619)
-        int ssIxds = infBixds, skip1;
-        int curRec = ssLagTwinRank(ind, ssIxds, &skip1, NULL);
+        // this record's own start among co-timed twins (#2619)
+        int ssIxds = infBixds;
         infEixds = -1;
-        while (!foundEvid1 && curRec < ind->ndoses) {
-          curRec++;
-          if (curRec == ind->ndoses) {
-            infBixds = infBixds2 = infEixds = -1;
-            break;
-          }
-          bEvid = getEvid(ind, ind->idose[curRec]);
-          cDose = getDoseNumber(ind, curRec);
-          cIi = getIiNumber(ind, curRec);
-          if (bEvid == evid1 && cDose == bDose && cIi == 0.0) {
-            if (!ssLagTakeCompanion(ind, curRec, ssIxds, &skip1)) continue;
-            foundEvid1 = true;
-            infBixds = infBixds2 = curRec;
-            ignoreDoses[nIgnoredDoses++] = infBixds;
-            // its stop is the record right after it, which stores the
-            // calculated infusion rate (in amt) and duration (in time)
-            int sWh, sCmt, sWh100, sWhI, sWh0;
-            getWh(bEvid, &sWh, &sCmt, &sWh100, &sWhI, &sWh0);
-            int e = getModeledInfusionStop(ind, ind->idose[curRec], sCmt, sWhI);
-            if (e >= 0 && e < ind->ndoses &&
-                getEvid(ind, ind->idose[e]) == evidOff &&
-                getDoseNumber(ind, e) < 0.0 && getIiNumber(ind, e) == 0.0) {
-              infEixds = e;
-              ignoreDoses[nIgnoredDoses++] = infEixds;
-            }
+        int curRec = ssLagFindCompanion(ind, ssIxds, false, [&](int j) {
+          return getEvid(ind, ind->idose[j]) == evid1 &&
+            getDoseNumber(ind, j) == bDose && getIiNumber(ind, j) == 0.0;
+        });
+        if (curRec == -1) {
+          infBixds = infBixds2 = -1;
+        } else {
+          infBixds = infBixds2 = curRec;
+          ignoreDoses[nIgnoredDoses++] = infBixds;
+          // its stop is the record right after it, which stores the
+          // calculated infusion rate (in amt) and duration (in time)
+          int sWh, sCmt, sWh100, sWhI, sWh0;
+          getWh(evid1, &sWh, &sCmt, &sWh100, &sWhI, &sWh0);
+          int e = getModeledInfusionStop(ind, ind->idose[curRec], sCmt, sWhI);
+          if (e >= 0 && e < ind->ndoses &&
+              getEvid(ind, ind->idose[e]) == evidOff &&
+              getDoseNumber(ind, e) < 0.0 && getIiNumber(ind, e) == 0.0) {
+            infEixds = e;
+            ignoreDoses[nIgnoredDoses++] = infEixds;
           }
         }
         if (infEixds == -1) {
