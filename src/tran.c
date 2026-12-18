@@ -687,6 +687,7 @@ void reset(void) {
   tb.curDdt     = 0;
   tb.hasIndLinProp = 0;
   tb.hasTlS     = 0;
+  tb.hasSensDdt = 0;
   tb.stmtN      = 0;
   tb.stmtAlloc  = MXSYM;
   tb.stmtRefN   = 0;
@@ -814,12 +815,7 @@ static inline void assertCorrectDfDy(void) {
 // in any other model: the slots are set up for none, and the matExp()/indLin()
 // solve does not check them (_esTlSsCheck()).
 static inline void assertTlSlotInternal(void) {
-  if (!tb.hasTlS) return;
-  int sens = 0;
-  for (int i = 0; !sens && i < tb.de.n; i++) {
-    sens = !strncmp(tb.de.line[i], "rx__sens_", 9);
-  }
-  if (tb.isMexp || !sens) {
+  if (tb.hasTlS && (tb.isMexp || !tb.hasSensDdt)) {
     trans_syntax_error_report_fn0("'rx__tls_<n>__' is an internal dose-time sensitivity name and cannot be used in a model");
   }
 }

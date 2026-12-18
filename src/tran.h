@@ -160,6 +160,7 @@ lhs symbols?
   int curDdt; // currently parsing the RHS of a d/dt() statement
   int hasIndLinProp;
   int hasTlS; // reads an internal rx__tls_<n>__ dose-time sensitivity slot
+  int hasSensDdt; // has a d/dt(rx__sens_*) statement
   // Every assignment and every indLin(state) <- expr forcing, in source order,
   // with the symbols its right-hand side reads.  Replayed in genModelVars to
   // report which states carry a state-dependent forcing (wIndLin).
