@@ -26,8 +26,8 @@ rxTest({
   .bolus <- function(evid) data.frame(time = 6, amt = 50, ii = 12, evid = evid)
   # a classic ss = 2 infusion into central: its start and stop records
   .inf <- data.frame(time = c(5, 7), amt = c(30, -30), ii = c(12, 0), evid = 10220)
-  .check <- function(nl, rec, lagCmt = "depot") {
-    .fw <- rxode2(.txt(nl, lagCmt), calcSens = c("eka", "ecl"))
+  .check <- function(nl, rec, lagCmt = "depot", fw = NULL) {
+    .fw <- if (is.null(fw)) rxode2(.txt(nl, lagCmt), calcSens = c("eka", "ecl")) else fw
     .pl <- rxode2(.txt(nl, lagCmt))
     .d <- .ev(rec)
     .s <- as.data.frame(do.call(
@@ -65,5 +65,21 @@ rxTest({
     # and a lagged ss = 2 infusion that ends one in the same compartment
     .run2 <- rbind(.run[1:2, ], .inf)
     .check(TRUE, .run2, "central")
+  })
+
+  test_that("a lagged classic ss = 2 record that ends a running infusion, matExp() and indLin() models (#2447)", {
+    # their right-hand side reads the infusion rates through IndF(), so f0(x-) takes the rates before the record
+    .lin <- .txt(FALSE)
+    .s <- c("eka", "ecl")
+    .mk <- list(
+      matExp = function(txt) rxode2(rxSensMatExp(txt, calcSens = .s)),
+      indLin = function(txt) rxode2(txt, calcSens = .s, indLin = TRUE, eventSens = "jump")
+    )
+    .run <- data.frame(time = c(0, 10, 6), amt = c(10, -10, 50), ii = c(0, 0, 12), evid = c(10201, 10201, 120))
+    .run2 <- rbind(.run[1:2, ], .inf)
+    for (.m in .mk) {
+      .check(FALSE, .run, fw = .m(.lin))
+      .check(FALSE, .run2, "central", fw = .m(.txt(FALSE, "central")))
+    }
   })
 })
