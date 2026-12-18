@@ -45,4 +45,17 @@ df(rx__sens_periph_BY_q__)/dy(rx__sens_periph_BY_q__) <- -(q/vp)"))
     expect_true(grepl("if (!_ON[__DDT1__]) for", .c, fixed = TRUE))
     expect_true(grepl("if (!_ON[__DDT2__] || !_ON[__DDT1__]) for", .c, fixed = TRUE))
   })
+
+  test_that("calc_jac gates a sensitivity row as its d/dt() is gated", {
+    # declared before its base state, the sensitivity's d/dt() is gated on
+    # itself only, and so is its Jacobian row
+    .m <- rxode2("
+d/dt(rx__sens_central_BY_cl__) <- -(cl/v)*rx__sens_central_BY_cl__ - central/v
+d/dt(central) <- -(cl/v)*central
+df(rx__sens_central_BY_cl__)/dy(rx__sens_central_BY_cl__) <- -(cl/v)
+df(central)/dy(central) <- -(cl/v)")
+    .c <- paste(capture.output(summary(rxC(.m))), collapse = "\n")
+    expect_true(grepl("if (!_ON[__DDT0__]) for", .c, fixed = TRUE))
+    expect_false(grepl("if (!_ON[__DDT0__] ||", .c, fixed = TRUE))
+  })
 })

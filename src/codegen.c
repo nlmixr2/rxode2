@@ -372,10 +372,12 @@ static int rxgDevOpen(int show_ode) {
   return 0;
 }
 
+static void cgJacOffRows(void);
 // Device code: closes rxg_pre()/rxg_dydt()/rxg_jac(); 1 when it did
 static int rxgDevClose(int show_ode) {
   if (!_rxgDev) return 0;
   if (show_ode != ode_dydt && show_ode != ode_jac) return 0;
+  if (show_ode == ode_jac) cgJacOffRows();
   sAppendN(&sbOut,  "}\n\n", 3);
   return 1;
 }
@@ -1070,27 +1072,37 @@ static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
 }
 
 // calc_jac's tail: zero each df()/dy() row whose d/dt() is gated off, by the
-// same _ON factors the rhs carries (parseDdt.h): the state itself and, for a
-// sensitivity state, the state it is a sensitivity of
+// _ON factors that state's d/dt() lines carry (parseDdt.h): the state itself
+// and, for a sensitivity state, the state it is a sensitivity of
 static void cgJacOffRows(void) {
-  const char *pre = "__PDStateVar__[__DDT";
-  const size_t preN = strlen(pre);
+  const char *jacPre = "__PDStateVar__[__DDT";
+  const char *ddtPre = "__DDtStateVar__[__DDT";
   const int n = tb.de.n;
   if (!found_jac || !good_jac || n <= 0) return;
   char *row = (char*)rxMemRalloc(fixed, n, sizeof(char));
+  int *base = (int*)rxMemRalloc(fixed, n, sizeof(int));
   memset(row, 0, (size_t)n);
+  for (int k = 0; k < n; k++) base[k] = -2;  // -2: no d/dt() line seen
   for (int i = 0; i < sbPm.n; i++) {
-    if (sbPm.lType[i] != TJAC) continue;
-    const char *s = strstr(sbPm.line[i], pre);
-    int k;
-    if (s != NULL && sscanf(s + preN, "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
+    int k, k2, b;
+    const char *s;
+    if (sbPm.lType[i] == TJAC) {
+      s = strstr(sbPm.line[i], jacPre);
+      if (s != NULL && sscanf(s + strlen(jacPre), "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
+    } else if (sbPm.lType[i] == TDDT && (s = strstr(sbPm.line[i], ddtPre)) != NULL) {
+      int got = sscanf(s, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))",
+                       &k, &k2, &b);
+      if (got < 2 || k < 0 || k >= n) continue;
+      if (got < 3 || b < 0 || b >= n) b = -1;
+      // gate on the base only when every d/dt() line of the state is
+      base[k] = (base[k] == -2 || base[k] == b) ? b : -1;
+    }
   }
   for (int k = 0; k < n; k++) {
     if (!row[k] || tb.idu[k] == 0) continue;
-    int base = sensBaseDe(tb.de.line[k]);
     sAppend(&sbOut, "  if (!_ON[__DDT%d__]", k);
-    if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
-    sAppend(&sbOut, ") for (unsigned int _c = 0; _c < __NROWPD__; ++_c) __PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
+    if (base[k] >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base[k]);
+    sAppend(&sbOut, ") for (int _c = 0; _c < (int)(__NROWPD__); ++_c) __PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
   }
 }
 
