@@ -93,6 +93,10 @@
   }
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
+  .why <- .rxAdjointDoseCopyDecline(.mv, .hasL)
+  if (!is.null(.why)) {
+    return(.no(.why))
+  }
   # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
   .rd <- character(0)
   for (.s in .st) {
@@ -108,8 +112,10 @@
       # tangent state gets the start and the stop record as boluses (of the rate,
       # minus the rate) with f(T) = -L_k and the same lag (etTran turns the copies of
       # a rx_as_* state that declares alag() and f() into boluses)
+      # (a modeled F, even without an eta, scales the rate of a data duration and the window of a data rate:
+      # the copies' boluses of the record's rate would miss both)
       if (
-        length(.x$dF) ||
+        inherits(.x$f, "Basic") ||
           length(.x$rd) ||
           any(vapply(
             .st,

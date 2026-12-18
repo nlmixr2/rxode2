@@ -636,6 +636,14 @@
   bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
   (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
 - `rxPeerSolvable()` accepts a pure `linCmt()` peer that drops only the carry states of a pure `linCmt()` installed model again; #2304 refused it, though `ind_solve()` solves it in closed form (#2257).
+- `.rxAdjointDoseTangents()` declines an eta in the lag of a fixed infusion
+  into a compartment with a modeled `f()` without an eta, whose tangent
+  copies used the record's rate and missed the bioavailability.  It also
+  declines an eta in a dosing modifier when the model reads `dosenum()`,
+  `dose()`, `podo()` or `transit()` (the split copies count as doses), an eta
+  in a lag when the model reads the time since a dose (`tad()`, `tlast()`,
+  `tafd()`, `tfirst()`), and an eta in a dosing modifier of a model that
+  pushes doses with `evid_()` (#2219).
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
   an Omega that is a single full block of 3 or more etas flagged the wrong
