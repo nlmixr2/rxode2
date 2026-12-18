@@ -199,4 +199,17 @@ rxTest({
     )
     expect_equal(.a$central, .r$central, tolerance = 1e-8)
   })
+  test_that("a lagged modeled start after a reset reads tad0() as 0", {
+    .b <- "alag(depot) <- 0.3\nka <- 0.8\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    .obs <- seq(0.05, 30, 0.05)
+    .ev <- function(...) {
+      et(time = 0, amt = 100, cmt = "depot") |>
+        et(time = 5, evid = 3) |>
+        et(time = 6, amt = 100, cmt = "depot", ii = 12, addl = 1, ...) |>
+        et(.obs)
+    }
+    .a <- .solve(rxode2(paste0("dur(depot) <- 1 + tad0()\n", .b)), .ev(rate = -2), c(), durAtDoseTime = TRUE)
+    .r <- .solve(rxode2(.b), .ev(dur = 1), c(), durAtDoseTime = TRUE)
+    expect_equal(.a$central, .r$central, tolerance = 1e-8)
+  })
 })
