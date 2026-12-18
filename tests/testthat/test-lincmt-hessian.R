@@ -78,6 +78,77 @@ rxTest({
     .hessCheck(txt, theta, etas, ev, c(0.1, -0.2, 0.15))
   })
 
+  .crossCheck <- function(pk, ev, theta, eta0, lin = "cp <- linCmt(cl, v)", pars = c("THETA_1_", "ETA_1_")) {
+    # the derivative text nlmixr2est builds: V stays an expression, so symengine
+    # hands the reads over as Subs(Derivative(linCmtB(.., rx_xi_N, ..)), rx_xi_N, V)
+    base <- rxode2(paste(c(pk, lin), collapse = "\n"))
+    s <- rxS(base, promoteLinSens = TRUE)
+    cp <- get("cp", envir = s)
+    .toRx <- function(e) {
+      .chr <- as.character(e)
+      .out <- rxFromSE(.chr)
+      gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .out))
+    }
+    S <- symengine::S
+    g <- symengine::D(cp, S(pars[2]))
+    h <- symengine::D(g, S(pars[1]))
+    txt <- paste(c(paste("cp <-", .toRx(cp)), paste("g <-", .toRx(g)), paste("h <-", .toRx(h))), collapse = "\n")
+    m <- rxode2(txt)
+    .solve <- function(p) as.data.frame(rxSolve(m, p, ev, returnType = "data.frame"))
+    par0 <- c(theta, ETA_1_ = eta0)
+    r0 <- .solve(par0)
+    d <- 1e-5 * max(abs(par0[[pars[1]]]), 1)
+    pp <- par0
+    pm <- par0
+    pp[[pars[1]]] <- pp[[pars[1]]] + d
+    pm[[pars[1]]] <- pm[[pars[1]]] - d
+    fd <- (.solve(pp)$g - .solve(pm)$g) / (2 * d)
+    expect_false(anyNA(r0$h))
+    expect_lt(max(abs(r0$h - fd)) / max(abs(fd)), 1e-6)
+  }
+
+  test_that("a Subs() of an operator call keeps its grouping under a division", {
+    expect_equal(rxFromSE("Subs(a/rx_xi_1, rx_xi_1, exp(ETA_1_)*THETA_2_)"), "a/(exp(ETA[1])*THETA[2])")
+    expect_equal(rxFromSE("Subs(a/rx_xi_1, rx_xi_1, b + c)"), "a/(b+c)")
+    expect_equal(rxFromSE("Subs(a - rx_xi_1, rx_xi_1, b + c)"), "(a-(b+c))")
+    expect_equal(rxFromSE("Subs(a*rx_xi_1, rx_xi_1, b + c)"), "a*(b+c)")
+    # a function argument and a sum under + need no grouping
+    expect_equal(rxFromSE("Subs(exp(rx_xi_1) + rx_xi_1, rx_xi_1, b*c)"), "(exp(b*c)+b*c)")
+  })
+
+  test_that("theta-eta curvature with V = THETA*exp(ETA) and an expression V (CL, V)", {
+    ev1 <- et(et(amt = 100, rate = 50, cmt = "central", ii = 12, addl = 2), obs)
+    # 1-cmt, an eta on V only, non-mu-referenced: the CL theta and the V theta against the V eta
+    for (pars in list(c("THETA_1_", "ETA_1_"), c("THETA_2_", "ETA_1_"))) {
+      .crossCheck(
+        c("cl <- THETA[1]", "v <- THETA[2]*exp(ETA[1])"),
+        ev1,
+        c(THETA_1_ = 2, THETA_2_ = 20),
+        0.1,
+        pars = pars
+      )
+    }
+    # an additive eta on V
+    .crossCheck(c("cl <- THETA[1]", "v <- THETA[2] + ETA[1]"), ev1, c(THETA_1_ = 2, THETA_2_ = 20), 0.5)
+    # etas on both CL and V: the cross term between the CL theta and the V eta
+    .crossCheck(
+      c("cl <- THETA[1]*exp(ETA[2])", "v <- THETA[2]*exp(ETA[1])"),
+      ev1,
+      c(THETA_1_ = 2, THETA_2_ = 20, ETA_2_ = -0.1),
+      0.1,
+      pars = c("THETA_1_", "ETA_1_")
+    )
+    # 2-cmt oral
+    ev2 <- et(et(amt = 100, cmt = "depot", ii = 12, addl = 2), obs)
+    .crossCheck(
+      c("cl <- THETA[1]", "v <- THETA[2]*exp(ETA[1])", "q <- THETA[3]", "v2 <- THETA[4]", "ka <- THETA[5]"),
+      ev2,
+      c(THETA_1_ = 2, THETA_2_ = 20, THETA_3_ = 4, THETA_4_ = 40, THETA_5_ = 0.8),
+      0.1,
+      lin = "cp <- linCmt(cl, v, q, v2, ka)"
+    )
+  })
+
   test_that("the chained rxFromSE() derivative keeps linCmt() curvature", {
     # the path nlmixr2est's exact inner Hessian takes: before, the cross term
     # silently lost its curvature and the diagonal was refused

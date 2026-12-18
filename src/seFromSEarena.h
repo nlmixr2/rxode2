@@ -119,6 +119,7 @@ typedef struct {
   int failed;          /* 1 = hand this expression back to the R walker */
   seSub subs[SE_MAX_SUBS];
   int nsubs;
+  int subGroup;        /* how the NEXT node is an operand: 0 none, 1 of a product or sign, 2 of / or ^ */
   int why;             /* seWhy: the first reason the walk declined */
   int depth;           /* current seEmit()/rtEmit() recursion depth */
   int numDer;          /* .rxFromNumDer: 0 error, 1 forward, 2 central */

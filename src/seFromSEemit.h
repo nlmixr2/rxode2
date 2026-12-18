@@ -138,8 +138,16 @@ static const char *seIfelseOp(seCtx *ctx, const char *x2, char op,
 /* `x2 op rhs` once the left operand is text: the right operand is emitted,
    folded, and the identities/power rules/peepholes applied.  Split out of
    seBinary() because .rxM1rmF() rewrites pi/x to 1/x and converts THAT. */
+/* how a spliced Subs() operand is grouped under an operator and side */
+static int seOperandGroup(char op, int right) {
+  if (op == '/' || op == '^') return right ? 2 : 1 + (op == '^');
+  if (op == '*') return 1;
+  return (op == '-' && right) ? 1 : 0;
+}
+
 static const char *seBinaryText(seCtx *ctx, const char *x2, char op,
                                 D_ParseNode *rhs) {
+  ctx->subGroup = seOperandGroup(op, 1);
   const char *x3 = seEmit(ctx, rhs);
   if (ctx->failed) return "";
 
@@ -173,11 +181,12 @@ static const char *seBinaryText(seCtx *ctx, const char *x2, char op,
 }
 
 static const char *seBinary(seCtx *ctx, D_ParseNode *pn) {
-  const char *x2 = seEmit(ctx, d_get_child(pn, 0));
-  if (ctx->failed) return "";
   D_ParseNode *opNode = d_get_child(pn, 1);
   /* symengine may print '**'; rxode2 always emits '^' */
   char op = seIsPowOp(opNode) ? '^' : seNodeName(opNode)[0];
+  ctx->subGroup = seOperandGroup(op, 0);
+  const char *x2 = seEmit(ctx, d_get_child(pn, 0));
+  if (ctx->failed) return "";
   return seBinaryText(ctx, x2, op, d_get_child(pn, 2));
 }
 
@@ -213,6 +222,7 @@ static const char *seEmitSymbol(seCtx *ctx, D_ParseNode *pn) {
 }
 
 static const char *seEmitNode(seCtx *ctx, D_ParseNode *pn);
+static int seTopSign(seCtx *ctx, D_ParseNode *pn);
 
 static const char *seEmit(seCtx *ctx, D_ParseNode *pn) {
   if (ctx->failed) return "";
@@ -223,18 +233,29 @@ static const char *seEmit(seCtx *ctx, D_ParseNode *pn) {
   return r;
 }
 
+/* Subs(): emit w for its placeholder.  The R walker groups a sum or product
+   it splices in as an operand (a/(b*c), a*(b+c), a-(b+c)); without it the
+   splice would print a/b*c.  A function argument or a bare sum stays as is. */
+static const char *seEmitSubW(seCtx *ctx, seSub *s, int group) {
+  s->active = 0;
+  const char *r = seEmit(ctx, s->w);
+  s->active = 1;
+  if (ctx->failed || group == 0) return r;
+  char op = seBinOp(seCore(ctx, s->w));
+  if (seTopSign(ctx, s->w) || (group == 2 && (op == '*' || op == '/'))) {
+    return seCat(ctx, "(", r, ")", NULL, NULL, NULL);
+  }
+  return r;
+}
+
 static const char *seEmitNode(seCtx *ctx, D_ParseNode *pn) {
   int nch = d_get_number_of_children(pn);
 
+  int group = ctx->subGroup;
+  ctx->subGroup = 0;
   if (seNodeHas(symbol)) {
     seSub *s = seSubFind(ctx, pn);
-    if (s != NULL) {
-      /* Subs(): the symbol is w's tree; R does not substitute inside w */
-      s->active = 0;
-      const char *r = seEmit(ctx, s->w);
-      s->active = 1;
-      return r;
-    }
+    if (s != NULL) return seEmitSubW(ctx, s, group);
     return seEmitSymbol(ctx, pn);
   }
   if (seNodeHas(number) || seNodeHas(integer_num) || seNodeHas(float_num)) {
@@ -244,8 +265,12 @@ static const char *seEmitNode(seCtx *ctx, D_ParseNode *pn) {
     return seNumToStr(ctx, R_strtod(seNodeText(ctx, pn), NULL));
   }
   if (seNodeHas(function_call)) return seFunctionCall(ctx, pn);
-  if (nch == 1) return seEmit(ctx, d_get_child(pn, 0));
+  if (nch == 1) {
+    ctx->subGroup = group;
+    return seEmit(ctx, d_get_child(pn, 0));
+  }
   if (nch == 2 && seNodeHas(unary_expression)) {
+    ctx->subGroup = 1;
     const char *inner = seEmit(ctx, d_get_child(pn, 1));
     if (ctx->failed) return "";
     return seCat(ctx, seNodeName(d_get_child(pn, 0)), inner,

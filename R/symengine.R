@@ -4026,6 +4026,29 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   return(.ret)
 }
 
+## Does a Subs() replacement need grouping as operand .i of a call to .f with
+## .n elements (the splice is printed without parentheses)?  a/(b*c), a*(b+c)
+## and a-(b+c) do; a function argument and a sum under + do not.
+.subsGroup <- function(.f, .i, .n, .with) {
+  if (!is.call(.with)) {
+    return(FALSE)
+  }
+  .o <- as.character(.with[[1]])[1]
+  .sum <- .o %in% c("+", "-")
+  .prod <- .o %in% c("*", "/")
+  if (.f == "/") {
+    .sum || (.prod && .i == 3L)
+  } else if (.f == "^") {
+    .sum || .prod
+  } else if (.f == "*") {
+    .sum
+  } else if (.f == "-") {
+    .sum && (.i == 3L || .n == 2L)
+  } else {
+    FALSE
+  }
+}
+
 .stripP <- function(x) {
   if (is.call(x)) {
     if (length(x) == 1) {
@@ -5079,7 +5102,15 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           if (identical(x, .what)) {
             return(.with)
           } else if (is.call(x)) {
-            as.call(lapply(x, .subs))
+            .f <- as.character(x[[1]])[1]
+            .n <- length(x)
+            as.call(lapply(seq_len(.n), function(.i) {
+              if (.i > 1L && identical(x[[.i]], .what) && .subsGroup(.f, .i, .n, .with)) {
+                call("(", .with)
+              } else {
+                .subs(x[[.i]])
+              }
+            }))
           } else if (is.pairlist(x)) {
             as.pairlist(lapply(x, .subs))
           } else {
