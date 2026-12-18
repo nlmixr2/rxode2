@@ -1459,6 +1459,8 @@
   classic ss = 2 infusion (`10220`, duration shorter than `ii`) whose `alag()` reads a parameter now use the exact
   jump at first and second order; they were off after the record. The lag term now also counts an infusion that
   such a record ends, which was missing on linear models too (#2428).
+- The same exact lag jump now applies to a classic ss = 2 infusion lasting `ii` or longer; its first- and
+  second-order forward event sensitivities were about 1% off after the record on a nonlinear model (#2440).
   jump; they were off after the record. The lag term now also counts an infusion that such a record ends, which was
   missing on linear models too (#2428).
 - On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record whose
