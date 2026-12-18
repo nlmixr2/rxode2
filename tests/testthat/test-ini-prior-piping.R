@@ -83,6 +83,10 @@ rxTest({
 
     ## what is printed parses back to the same priors
     .again <- eval(.u$iniFun)
+    ## a bare ini({}) call keeps its result for the next model(); drop it so
+    ## it does not leak into a later test file
+    assign("lastIni", NULL, envir = rxode2:::.rxState)
+    assign("lastIniQ", NULL, envir = rxode2:::.rxState)
     expect_equal(as.data.frame(.again)$prior[c(1, 5)], c("dnorm(0, 10)", "invWishart(4)"))
   })
 })

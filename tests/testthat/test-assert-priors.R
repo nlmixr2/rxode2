@@ -287,6 +287,8 @@ rxTest({
 
     ## what is printed is valid input that gives the same priors back
     .again <- eval(u$iniFun)
+    assign("lastIni", NULL, envir = rxode2:::.rxState)
+    assign("lastIniQ", NULL, envir = rxode2:::.rxState)
     expect_equal(as.data.frame(.again)$prior, as.data.frame(lotri::as.lotri(u$iniDf))$prior)
   })
 
