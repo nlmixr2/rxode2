@@ -92,6 +92,24 @@ rxTest({
     }
   })
 
+  test_that("a plain dose during the earlier infusions of a long steady state re-reads them", {
+    .m <- .mod("rate(depot) <- 5*exp(0.01*tad0())")
+    .s <- .solve(
+      .m,
+      et(time = .t0, amt = 100, rate = -1, cmt = "depot", ss = 1, ii = 12) |>
+        et(time = .t0 + 6, amt = 100, rate = -1, cmt = "depot") |>
+        et(.obs)
+    )
+    .p <- .solve(
+      .m,
+      et(time = .t0 - 12 * 60, amt = 100, rate = -1, cmt = "depot", addl = 60, ii = 12) |>
+        et(time = .t0 + 6, amt = 100, rate = -1, cmt = "depot") |>
+        et(.obs)
+    )
+    .w <- .s$time > .t0
+    expect_equal(.s$central[.w], .p$central[.w], tolerance = 1e-7)
+  })
+
   test_that("nonmem = TRUE re-reads the earlier infusions of a steady state longer than ii", {
     .m <- .mod(paste0("rate(depot) <- 5*exp(0.01*tad0()*(t > ", .t0 + 0.01, "))"))
     .s <- .ss(.m, -1, nonmem = TRUE)
