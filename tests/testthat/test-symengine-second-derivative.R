@@ -57,3 +57,43 @@ test_that("digamma and trigamma survive the from-symengine direction", {
   expect_true(grepl("trigamma", .rt, fixed = TRUE))
   expect_silent(str2lang(.rt))
 })
+
+test_that("Subs() keeps an operator replacement grouped where the symbol stood", {
+  # B/v with v = a*b was written B/a*b: the cross derivative of a linCmt() model
+  # with v <- tv*exp(eta.v) came out multiplied by v^2
+  .env <- list(x = 2, a = 3, b = 5)
+  .cases <- c(
+    "Subs(x/v, v, a*b)" = 2 / 15,
+    "Subs(x/v, v, a + b)" = 2 / 8,
+    "Subs(x - v, v, a - b)" = 4,
+    "Subs(v^x, v, a*b)" = 225,
+    "Subs(x/v, v, -a)" = -2 / 3,
+    "Subs(x/v, v, a/b)" = 10 / 3,
+    "Subs(x^v, v, a - b)" = 0.25,
+    "Subs(v^x, v, -a)" = 9,
+    "Subs(v - x, v, a - b)" = -4,
+    "Subs(x + v, v, a*b)" = 17
+  )
+  # the C emitter declines what it cannot group, so both paths give the same text
+  for (.e in names(.cases)) {
+    .rc <- withr::with_options(list(rxode2.symengineC = TRUE), rxode2::rxFromSE(.e))
+    .rr <- withr::with_options(list(rxode2.symengineC = FALSE), rxode2::rxFromSE(.e))
+    expect_identical(.rc, .rr, info = .e)
+  }
+  # grouping only where it is needed
+  expect_identical(rxode2::rxFromSE("Subs(v - x, v, a - b)"), "(a-b-x)")
+  expect_identical(rxode2::rxFromSE("Subs(x/v, v, a*b)"), "x/(a*b)")
+  for (.c in c(TRUE, FALSE)) {
+    withr::with_options(list(rxode2.symengineC = .c), {
+      for (.e in names(.cases)) {
+        .r <- rxode2::rxFromSE(.e)
+        expect_equal(eval(str2lang(.r), .env), .cases[[.e]], info = paste(.e, "->", .r, "C:", .c))
+      }
+      .l <- symengine::S("linCmtB(rx__PTR__,t,2,1,1,-1,-1,1,cl,tv*ev,0,0,0,0,ka)")
+      .d <- symengine::D(symengine::D(.l, symengine::S("ev")), symengine::S("ka"))
+      .r <- rxode2::rxFromSE(.d)
+      expect_false(grepl("/(tv\\*ev|ev\\*tv)", .r), info = .r)
+      expect_true(grepl("/\\((tv\\*ev|ev\\*tv)\\)", .r), info = .r)
+    })
+  }
+})

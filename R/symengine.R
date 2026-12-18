@@ -4294,6 +4294,47 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .g
 }
 
+## Subs() splices a replacement's parse tree where its symbol stood.  The
+## grouping class of a replacement: "" for a symbol, number or call, "a" a sum
+## or difference, "m" a product or quotient, "p" a power, "u" a sign, "o" any
+## other operator.  seSubs() in src/seFromSEcalls.h mirrors this.
+.rxSubsGroupClass <- function(w) {
+  if (!is.call(w)) {
+    return("")
+  }
+  .h <- as.character(w[[1]])[1]
+  if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", .h) || .h == "(") {
+    return("")
+  }
+  if (.h %in% c("+", "-")) {
+    return(if (length(w) == 2L) "u" else "a")
+  }
+  if (.h %in% c("*", "/")) {
+    return("m")
+  }
+  if (.h %in% c("^", "**")) {
+    return("p")
+  }
+  "o"
+}
+
+## Does a replacement of class cls need parentheses as element i of a call to
+## p of length n (B/v with v = a*b is B/(a*b))?
+.rxSubsNeedGroup <- function(cls, p, i, n) {
+  if (cls == "" || !(p %in% c("+", "-", "*", "/", "^", "**"))) {
+    return(FALSE)
+  }
+  .pow <- p %in% c("^", "**")
+  switch(
+    cls,
+    a = (n == 2L && p == "-") || p %in% c("*", "/") || .pow || (p == "-" && i == 3L),
+    m = (p == "/" && i == 3L) || .pow,
+    p = .pow && i == 2L,
+    u = n == 2L || i == 3L || (.pow && i == 2L),
+    TRUE
+  )
+}
+
 #' @export
 #' @rdname rxToSE
 .rxFromSE <- function(x) {
@@ -5075,11 +5116,19 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         .fun <- eval(parse(text = paste0("quote(", .rxFromSE(x[[2]]), ")")))
         .what <- .stripP(x[[3]])
         .with <- .stripP(x[[4]])
+        .cls <- .rxSubsGroupClass(.with)
         .subs <- function(x) {
           if (identical(x, .what)) {
             return(.with)
           } else if (is.call(x)) {
-            as.call(lapply(x, .subs))
+            .p <- as.character(x[[1]])[1]
+            as.call(lapply(seq_along(x), function(.i) {
+              if (.i > 1L && identical(x[[.i]], .what) && .rxSubsNeedGroup(.cls, .p, .i, length(x))) {
+                call("(", .with)
+              } else {
+                .subs(x[[.i]])
+              }
+            }))
           } else if (is.pairlist(x)) {
             as.pairlist(lapply(x, .subs))
           } else {
