@@ -1,5 +1,13 @@
 # rxode2 (development version)
 
+## Deprecations
+
+- `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
+  its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
+  are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
+  so a released nlmixr2est fit does not warn).  nlmixr2est builds its own omega parameter map; the released
+  nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
+
 ## New features
 
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
@@ -661,6 +669,8 @@
 
 ## Bug fixes
 
+- A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
+- `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
   `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
   compartments included); they used to point at a peripheral or at a compartment
@@ -1338,6 +1348,14 @@
   now move a delayed dose arrival with a modeled `alag()` as well as with the
   delay, as `cvodesadj` does, so the gradient of a parameter in `alag()` is
   right when the lagged state is read through `delay()` (#2369).
+- First-order forward sensitivities now jump when a bolus with a modeled `alag()` reaches a
+  `delay()` lookup (`t = dose + alag + T`), so the sensitivity to a parameter
+  in `alag()` is right past that point; before, it was off by about 70% in
+  both `eventSens` modes.  The jump of a parameter-dependent delay now also
+  lands after the dose lag, is scaled by the bioavailability, is not added for
+  an infusion, and is found in data with upper-case columns or no `cmt`; a
+  steady-state or reset dose no longer re-solves or resets the solution a
+  second time (#2551).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus
@@ -1509,6 +1527,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) and `liblsodaadj` now give the right lag column for a fixed-rate `ss = 1` infusion
+  into a compartment with `alag()` when lag + dur equals `ii`: the infusion stops
+  at the end of the steady-state period, as in the forward solve, instead of
+  wrapping into the next one (#2575).
 - Forward event sensitivities of a modeled `rate()` or `dur()` that reads the
   dose history (`podo0()`, `tlast0()`, ...) now read it at the infusion's stop as
   the infusion's start left it; a dose given while the infusion ran made the
@@ -1744,6 +1767,12 @@
 
 ### Solving
 
+- With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
+  has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
+  filled at the dose's data time when the lag is re-evaluated during the solve,
+  as it is when the records are sorted.  It was filled from the records around
+  the dose's arrival, so an observation at the dose's data time could change
+  when the dose fired (#2553).
 - A fixed-rate infusion's `f()`, which stretches the infusion to
   `F*amt/rate`, is now read with the dose counted, as a bolus, a
   fixed-duration infusion and a modeled `rate()`/`dur()` read it, so an
@@ -2060,6 +2089,16 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- An unlagged steady-state infusion with a modeled `rate()` or `dur()` that
+  reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data
+  record after its dose, as the same regimen given as repeated doses is; it
+  kept the rate read at the dose (#2629).
+- A lagged steady-state infusion lasting exactly `ii` now enters the
+  right-hand side's dose history at its lagged start, so `tlast()`, `tad()`,
+  `dose()` and `dosenum()` in the ODEs agree with the lhs after
+  `record + alag()`; the solve had skipped the arrival.  A later `ss = 1`
+  dose or a reset before the arrival cancels it, as it cancels the starts of
+  a shorter infusion (#2593).
 - A pushed dose (such as the stop of a steady-state infusion longer than `ii`)
   was applied a second time when, at its own time, a later dose pushed another
   one or a modeled `rate()`/`dur()` dose moved its stop, so the infusion

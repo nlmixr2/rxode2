@@ -9197,6 +9197,12 @@ static size_t rk4sRecordGroupPeriod(rx_solving_options_ind *ind, rx_solving_opti
   return on;
 }
 
+// Whether a lagged ss infusion stopping at lag + dur in the period wraps past ii into the next one.  A stop at ii itself
+// (the forward solve's same-time test) ends this period: the record's state is the one after it (#2575).
+static inline bool rk4sLagInfWraps(rx_solving_options *op, double tS, double ii) {
+  return tS > ii && !(op->stiff == 0 ? isSameTimeDop(tS, ii) : isSameTime(tS, ii));
+}
+
 // The steady-state period of a lagged fixed-rate infusion (rate R for dur < ii) from the record's state y, the periodic one at
 // phase 0: the infusion runs on [lag, lag + dur) of each period (wrapping past ii into [0, lag + dur - ii)).  hook / fd: the
 // boundaries and f jumps (R e_cmt at the start, -R e_cmt at the stop) of the start and stop, whose times move with the lag.
@@ -9208,7 +9214,7 @@ static bool rk4sRecordLagInfPeriod(rx_solving_options_ind *ind, rx_solving_optio
   int nb = op->adjNbase;
   std::vector<double> y0(y.begin(), y.begin() + nb);
   const double eps = 1e-12 * std::max(1.0, ii);
-  double tS = lag + dur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
+  double tS = lag + dur; bool wrap = rk4sLagInfWraps(op, tS, ii); if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
   double ev[2][2] = {{lag, R}, {tS, -R}};
   if (tS < lag) { std::swap(ev[0][0], ev[1][0]); std::swap(ev[0][1], ev[1][1]); }
   double saved = ind->InfusionRate[cmt], cur = wrap ? R : 0.0, t = 0.0;
@@ -9499,6 +9505,7 @@ struct rk4sSsIc {
   void periodT(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N,
                std::vector<double> &nu, std::vector<double> &muAcc, StiffPeriod *SP = NULL,
                const SsForce *FC = NULL) {
+    if (FC && FC->lagCmt >= 0) lagHooks(*FC, N, nu, muAcc);   // an event at the period's end (a stop at ii)
     if (SP && SP->rosen)      { rosPeriodT(*SP, nu, muAcc, FC); return; }
     if (SP && SP->implicitRK) { radauPeriodT(*SP, nu, muAcc, FC); return; }
     for (size_t nn = N; nn >= 1; --nn) {
@@ -10962,7 +10969,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 #pragma omp atomic write
           op->badSolve = 1;
         } else {
-          double tS = lag + ssInfDur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
+          double tS = lag + ssInfDur; bool wrap = rk4sLagInfWraps(op, tS, ii); if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
           std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
           evs.push_back(std::make_pair(lag, R)); evs.push_back(std::make_pair(tS, -R));
           std::stable_sort(evs.begin(), evs.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first < b.first; });
