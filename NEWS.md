@@ -1428,6 +1428,14 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) now end the window of a modeled `rate()`/`dur()` infusion that a
+  steady-state dose or a reset (`evid = 3`) cancels at that record, and read the
+  rate of a modeled steady-state dose's own infusion as all of the rate after it.
+  Before, a modeled infusion still running at such a record kept its `dR/dp`
+  forcing and moving-stop term, and an `ss` dose into the same compartment read
+  its rate less the cancelled one's, so the sensitivities of the modeled
+  parameter were wrong (#2371).
 - The lag sensitivity column of a lagged steady-state dose (`ss = 1` or `2`)
   whose `alag()` reads `t` now reads `d(alag)/dp` at the dose record, where the
   lag itself is read, for each infusion stop of the cycle and for the starts,
