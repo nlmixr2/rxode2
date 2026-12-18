@@ -416,29 +416,48 @@ static inline int modeledRateStarted(rx_solving_options_ind *ind, int i, int on,
 #define MODELED_RATE 1
 #define MODELED_DUR 2
 
+// whether the dose of raw record `raw` is ignored, as handleSS() leaves a
+// steady-state dose it solved, or a reset (ss = 1, evid = 4) leaves the stop
+// of an infusion it cancelled
+static inline int modeledDoseIgnored(rx_solving_options_ind *ind, int raw) {
+  int e = getDoseNumberFromIndexAny(ind, raw);
+  if (e < 0) return 0;
+  for (int k = 0; k < ind->ignoredDosesN[0]; ++k) {
+    if (ind->ignoredDoses[k] == e) return 1;
+  }
+  return 0;
+}
+
 // MODELED_RATE when raw record `on` starts a modeled rate infusion paired with
 // its stop at on + 1, MODELED_DUR for a modeled duration, 0 otherwise; sets
-// *cmt
-static inline int modeledInfusionKind(rx_solving_options_ind *ind, int on, int *cmt) {
+// *cmt.  An unlagged steady-state start counts too (rxode2#2629).
+static inline int modeledInfusionKindAny(rx_solving_options_ind *ind, int on, int *cmt) {
   if (on < 0 || on + 1 >= ind->n_all_times_orig) return 0;
   int wh, wh100, whI, wh0;
   getWh(getEvid(ind, on), &wh, cmt, &wh100, &whI, &wh0);
-  if (wh0 != EVID0_REGULAR) return 0;
+  if (wh0 != EVID0_REGULAR && wh0 != EVID0_SS && wh0 != EVID0_SS2) return 0;
   int stop = getEvid(ind, on + 1);
   if (whI == EVIDF_MODEL_RATE_ON) return isEvidModeledRateStop(stop) ? MODELED_RATE : 0;
   if (whI == EVIDF_MODEL_DUR_ON) return isEvidModeledDurationStop(stop) ? MODELED_DUR : 0;
   return 0;
 }
 
+// modeledInfusionKindAny() of an infusion running as a plain dose: a
+// steady-state start only once handleSS() solved it (its dose is then
+// ignored), and only while its own stop ends it (ssModeledStopKept())
+static inline int modeledInfusionKind(rx_solving_options_ind *ind, int on, int *cmt) {
+  int kind = modeledInfusionKindAny(ind, on, cmt);
+  if (kind == 0) return 0;
+  int wh, cmt2, wh100, whI, wh0;
+  getWh(getEvid(ind, on), &wh, &cmt2, &wh100, &whI, &wh0);
+  if (wh0 != EVID0_REGULAR && !modeledDoseIgnored(ind, on)) return 0;
+  return kind;
+}
+
 // whether the stop of the modeled infusion started by raw record `on` is
 // ignored, as a reset (ss = 1, evid = 4) that cancelled the infusion leaves it
 static inline int modeledStopIgnored(rx_solving_options_ind *ind, int on) {
-  int e = getDoseNumberFromIndexAny(ind, on + 1);
-  if (e < 0) return 0;
-  for (int k = 0; k < ind->ignoredDosesN[0]; ++k) {
-    if (ind->ignoredDoses[k] == e) return 1;
-  }
-  return 0;
+  return modeledDoseIgnored(ind, on + 1);
 }
 
 // the rate of the modeled infusion into cmt started by raw record `on` when it
