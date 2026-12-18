@@ -4,27 +4,26 @@ rxTest({
   # regimen solved on its own (rxode2#2619).  No infusion is running at the dose
   # time (lag + duration < ii), so no running infusion is cancelled.
   .mod <- function(kind) {
-    .extra <- switch(kind,
-      mrate = "rate(central) <- 20;",
-      mdur = "dur(central) <- 3;",
-      ""
-    )
-    eval(parse(text = sprintf(
-      "function() { ini({ cl <- 1; v <- 10 }); model({ alag(central) <- 2; %s d/dt(central) <- -cl/v*central }) }",
-      .extra
-    )))
+    .extra <- switch(kind, mrate = "rate(central) <- 20;", mdur = "dur(central) <- 3;", "")
+    eval(parse(
+      text = sprintf(
+        "function() { ini({ cl <- 1; v <- 10 }); model({ alag(central) <- 2; %s d/dt(central) <- -cl/v*central }) }",
+        .extra
+      )
+    ))
   }
   .rate <- function(kind, amt) {
-    switch(kind,
-      drate = 20,
-      ddur = amt / 3,
-      mrate = -1,
-      mdur = -2
-    )
+    switch(kind, drate = 20, ddur = amt / 3, mrate = -1, mdur = -2)
   }
   .obs <- data.frame(
-    id = 1, time = seq(0.5, 30, by = 0.5), amt = 0, ss = 0, ii = 0,
-    evid = 0, cmt = "central", rate = 0
+    id = 1,
+    time = seq(0.5, 30, by = 0.5),
+    amt = 0,
+    ss = 0,
+    ii = 0,
+    evid = 0,
+    cmt = "central",
+    rate = 0
   )
   .solve <- function(m, d) {
     suppressMessages(suppressWarnings(
@@ -35,8 +34,14 @@ rxTest({
     .m <- suppressMessages(.mod(.kind))
     .dose <- function(amt, ss, ii = 24) {
       data.frame(
-        id = 1, time = 0, amt = amt, ss = ss, ii = ii, evid = 1,
-        cmt = "central", rate = .rate(.kind, amt)
+        id = 1,
+        time = 0,
+        amt = amt,
+        ss = ss,
+        ii = ii,
+        evid = 1,
+        cmt = "central",
+        rate = .rate(.kind, amt)
       )
     }
     .regimens <- list(
