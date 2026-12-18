@@ -665,9 +665,8 @@ rxUiGet.thetaUpper <- function(x, ...) {
 attr(rxUiGet.thetaUpper, "desc") <- "thetaUpper"
 attr(rxUiGet.thetaUpper, "rstudio") <- c("thetaUpper" = 1.0) # named vector
 
-#' @export
-#' @rdname rxUiGet
-rxUiGet.lhsVar <- function(x, ...) {
+# Variable names and the lhs each defines, from the eta/theta/cov/level lhs frames
+.uiVarLhsPairs <- function(x) {
   .x <- x[[1]]
   .eta <- get("etaLhsDf", .x)
   .theta <- get("thetaLhsDf", .x)
@@ -677,22 +676,24 @@ rxUiGet.lhsVar <- function(x, ...) {
   } else {
     .level <- list(level = character(0), lhs = character(0))
   }
-  setNames(c(.eta$eta, .theta$theta, .cov$cov, .level$level), c(.eta$lhs, .theta$lhs, .cov$lhs, .level$lhs))
+  list(
+    var = c(.eta$eta, .theta$theta, .cov$cov, .level$level),
+    lhs = c(.eta$lhs, .theta$lhs, .cov$lhs, .level$lhs)
+  )
+}
+
+#' @export
+#' @rdname rxUiGet
+rxUiGet.lhsVar <- function(x, ...) {
+  .p <- .uiVarLhsPairs(x)
+  setNames(.p$var, .p$lhs)
 }
 
 #' @export
 #' @rdname rxUiGet
 rxUiGet.varLhs <- function(x, ...) {
-  .x <- x[[1]]
-  .eta <- get("etaLhsDf", .x)
-  .theta <- get("thetaLhsDf", .x)
-  .cov <- get("covLhsDf", .x)
-  if (exists("levelLhsDf", .x)) {
-    .level <- get("levelLhsDf", .x)
-  } else {
-    .level <- list(level = character(0), lhs = character(0))
-  }
-  setNames(c(.eta$lhs, .theta$lhs, .cov$lhs, .level$lhs), c(.eta$eta, .theta$theta, .cov$cov, .level$level))
+  .p <- .uiVarLhsPairs(x)
+  setNames(.p$lhs, .p$var)
 }
 attr(rxUiGet.varLhs, "desc") <- "var->lhs translation"
 attr(rxUiGet.varLhs, "rstudio") <- c("varLhs" = "lhs") # character
