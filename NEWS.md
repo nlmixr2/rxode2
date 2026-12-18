@@ -1488,6 +1488,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward event sensitivities of a modeled `rate()` or `dur()` that reads the
+  dose history (`podo0()`, `tlast0()`, ...) now read it at the infusion's stop as
+  the infusion's start left it; a dose given while the infusion ran made the
+  stop's terms wrong (#2530).
 - A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
   the default (jump) event sensitivities; the event-sensitivity code called
   `dosenum()` as an undeclared C function (#2522).
