@@ -7,7 +7,8 @@
 #' @keywords internal
 rxReq <- function(pkg) {
   ## nocov start
-  if (!requireNamespace(pkg, quietly = TRUE)) {
+  # (a loaded namespace needs no look-up: requireNamespace() costs 30 microseconds per call)
+  if (!isNamespaceLoaded(pkg) && !requireNamespace(pkg, quietly = TRUE)) {
     stop(sprintf(gettext("package \"%s\" needed for this function to work"), pkg), call. = FALSE)
   }
   ## nocov end
