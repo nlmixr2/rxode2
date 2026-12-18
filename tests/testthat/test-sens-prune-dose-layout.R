@@ -127,4 +127,21 @@ rxTest({
     .dense <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
     expect_false(grepl("rx__sensEvFp__", .dense, fixed = TRUE))
   })
+
+  test_that("a pruned layout without a fingerprint refuses a model given dose quantities after pruning (#2479)", {
+    skip_if_not_installed("symengine")
+    .msg <- "built without the modeled"
+    ## the per-state jump list of a pruned first order, built without a fingerprint
+    .txt <- sub("rx__sensEvFp__~[0-9]+;?", "", rxNorm(.build(.warf, .warfE, TRUE)))
+    expect_error(rxode2(.txt), NA)
+    expect_error(rxode2(paste0(.txt, "\nf(depot) <- exp(eta.cl)")), .msg)
+    expect_error(rxode2(paste0(.txt, "\nalag(center) <- 0.5")), .msg)
+    expect_error(rxode2(paste0("mtime(tsw) <- 2\n", .txt)), .msg)
+    ## a pruned second order whose fingerprint was dropped
+    .m <- "f(y) <- exp(a)\n d/dt(x) <- -c*x\n d/dt(y) <- -b*y"
+    .tg <- sub("rx__sensEvFp__~[0-9]+;?", "", .rxSensTangent(.m, c("a", "b", "c"))$model)
+    expect_error(rxode2(.tg), .msg)
+    ## a dense layout is not refused
+    expect_error(rxode2(paste0(rxNorm(.build(.warf, .warfE, FALSE)), "\nf(depot) <- exp(eta.cl)")), NA)
+  })
 })
