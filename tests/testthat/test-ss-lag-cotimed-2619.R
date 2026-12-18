@@ -50,6 +50,7 @@ rxTest({
       list(c(100, 24), c(40, 12)),
       list(c(40, 12), c(100, 24)),
       list(c(100, 24), c(100, 24)),
+      list(c(100, 24), c(100, 12)),
       list(c(100, 24), c(40, 24), c(60, 24)),
       list(c(60, 12), c(100, 24), c(40, 24), c(100, 24))
     )
@@ -85,6 +86,60 @@ rxTest({
         .a + .b,
         tolerance = 1e-5
       )
+    })
+  }
+  # splitInfusion() copies a lagged ss row into each compartment; each copy
+  # keeps its own records, as separate doses into each compartment do
+  for (.kind in c("drate", "mrate")) {
+    .rl <- if (.kind == "mrate") "rate(depot) <- 20; rate(central) <- 20;" else ""
+    .split <- function(split) {
+      eval(parse(
+        text = sprintf(
+          "function() { ini({ ka <- 0.5; cl <- 1; v <- 10 }); model({ %s alag(depot) <- 2; alag(central) <- 2; %s d/dt(depot) <- -ka*depot; d/dt(central) <- ka*depot - cl/v*central }) }",
+          if (split) "splitInfusion(depot, depot, central);" else "",
+          .rl
+        )
+      ))
+    }
+    .dd <- function(cmt) {
+      data.frame(
+        id = 1,
+        time = 0,
+        amt = 100,
+        ss = 2,
+        ii = 24,
+        evid = 1,
+        cmt = cmt,
+        rate = if (.kind == "mrate") -1 else 20
+      )
+    }
+    .o <- data.frame(
+      id = 1,
+      time = seq(1, 30, 1),
+      amt = 0,
+      ss = 0,
+      ii = 0,
+      evid = 0,
+      cmt = "central",
+      rate = 0
+    )
+    test_that(paste("splitInfusion() copies of a lagged ss record keep their own records:", .kind), {
+      .ms <- suppressMessages(.split(TRUE))
+      .m <- suppressMessages(.split(FALSE))
+      for (.n in 1:2) {
+        .x <- suppressMessages(rxSolve(
+          .ms,
+          rbind(do.call(rbind, rep(list(.dd("depot")), .n)), .o),
+          returnType = "data.frame"
+        ))
+        .y <- suppressMessages(rxSolve(
+          .m,
+          rbind(do.call(rbind, rep(list(.dd("depot"), .dd("central")), .n)), .o),
+          returnType = "data.frame"
+        ))
+        expect_equal(.x$depot, .y$depot, tolerance = 1e-6)
+        expect_equal(.x$central, .y$central, tolerance = 1e-6)
+      }
     })
   }
 })
