@@ -389,6 +389,12 @@ static inline double _powerDi(double x, double lambda, int yj0, double low, doub
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9: // inverse-Box-Cox followed by pnorm
+    yjd = _powerDi(x, lambda, 0, low, high);
+    return (high-low)*Rf_pnorm5(yjd, 0, 1, 1, 0)+low;
+  case 8: // inverse-Box-Cox followed by expit
+    yjd = _powerDi(x, lambda, 0, low, high);
+    return (high-low)/(1+exp(-yjd))+low;
   case 7: // inverse-Yeo Johnson followed by pnorm
     yjd = _powerDi(x, lambda, 1, low, high);
     return (high-low)*Rf_pnorm5(yjd, 0, 1, 1, 0)+low;
@@ -442,6 +448,10 @@ static inline double _powerD(double x, double lambda, int yj0, double low, doubl
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch (yj) {
+  case 9: // probit followed by Box-Cox
+    return _powerD(_powerD(x, lambda, 6, low, high), lambda, 0, low, high);
+  case 8: // logit followed by Box-Cox
+    return _powerD(_powerD(x, lambda, 4, low, high), lambda, 0, low, high);
   case 7:
     p = (x-low)/(high-low);
     if (p >= 1) return R_NaN;
@@ -509,6 +519,10 @@ static inline double _powerDD(double x, double lambda, int yj0, double low, doub
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9: // boxCox'(probit(x))*probit'(x)
+    return _powerDD(_powerD(x, lambda, 6, low, high), lambda, 0, low, high)*_powerDD(x, lambda, 6, low, high);
+  case 8: // boxCox'(logit(x))*logit'(x)
+    return _powerDD(_powerD(x, lambda, 4, low, high), lambda, 0, low, high)*_powerDD(x, lambda, 4, low, high);
   case 7:
     // Subs(Derivative(yeoJohnson(_xi_1), _xi_1), (_xi_1), (logit(x)))*Derivative(logit(x), x)
     return _powerDD(_powerD(x, lambda, 6, low, high), lambda, 1, low, high)*_powerDD(x, lambda, 6, low, high);
@@ -555,6 +569,18 @@ static inline double _powerDDD(double x, double lambda, int yj0, double low, dou
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9:
+    // bc''(probit(x))*probit'(x)^2 + bc'(probit(x))*probit''(x)
+    dL = _powerDD(x, lambda, 6, low, high);
+    t1 = _powerD(x, lambda, 6, low, high);
+    return dL*dL*_powerDDD(t1, lambda, 0, low, high) +
+      _powerDD(t1, lambda, 0, low, high)*_powerDDD(x, lambda, 6, low, high);
+  case 8:
+    // bc''(logit(x))*logit'(x)^2 + bc'(logit(x))*logit''(x)
+    dL = _powerDD(x, lambda, 4, low, high);
+    t1 = _powerD(x, lambda, 4, low, high);
+    return dL*dL*_powerDDD(t1, lambda, 0, low, high) +
+      _powerDD(t1, lambda, 0, low, high)*_powerDDD(x, lambda, 4, low, high);
   case 7:
     // yj''(probit(x))*probit'(x)^2 + yj'(probit(x))*probit''(x)
     dL = _powerDD(x, lambda, 6, low, high);
@@ -659,6 +685,12 @@ static inline double _powerDLambda(double x, double lambda, int yj0, double low,
   case 7: // probit then yeoJohnson
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDL(p, lambda);
+  case 8: // logit then boxCox
+    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    return _bcDL(p, lambda);
+  case 9: // probit then boxCox
+    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    return _bcDL(p, lambda);
   }
   return NA_REAL;
 }
@@ -678,6 +710,12 @@ static inline double _powerDLambda2(double x, double lambda, int yj0, double low
   case 7:
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDL2(p, lambda);
+  case 8:
+    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    return _bcDL2(p, lambda);
+  case 9:
+    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    return _bcDL2(p, lambda);
   }
   return NA_REAL;
 }
@@ -698,6 +736,12 @@ static inline double _powerDLambdaX(double x, double lambda, int yj0, double low
   case 7:
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDLx(p, lambda)*_powerDD(x, lambda, 6, low, high);
+  case 8:
+    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    return _bcDLx(p, lambda)*_powerDD(x, lambda, 4, low, high);
+  case 9:
+    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    return _bcDLx(p, lambda)*_powerDD(x, lambda, 6, low, high);
   }
   return NA_REAL;
 }
@@ -709,6 +753,10 @@ static inline double _powerL(double x, double lambda, int yj0, double low, doubl
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9:
+    return _powerL(_powerD(x, lambda, 6, low, high), lambda, 0, low, high)+_powerL(x, lambda, 6, low, high);
+  case 8:
+    return _powerL(_powerD(x, lambda, 4, low, high), lambda, 0, low, high)+_powerL(x, lambda, 4, low, high);
   case 7:
     return log(_powerDD(_powerD(x, lambda, 6, low, high), lambda, 1, low, high))+log(_powerDD(x, lambda, 6, low, high));
   case 6:
@@ -766,6 +814,10 @@ static inline double _powerDL(double x, double lambda, int yj0, double low, doub
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch (yj){
+  case 9:
+    return _powerDL(_powerD(x, lambda, 6, low, hi), lambda, 0, low, hi);
+  case 8:
+    return _powerDL(_powerD(x, lambda, 4, low, hi), lambda, 0, low, hi);
   case 7:
     return _powerDL(_powerD(x, lambda, 6, low, hi), lambda, 1, low, hi);
   case 6:

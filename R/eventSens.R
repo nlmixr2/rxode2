@@ -2481,6 +2481,8 @@
       perl = TRUE
     )
   }
+  # dosenum() is no C function: codegen reads the subject's dose count
+  expr <- gsub("(?<![A-Za-z0-9_.])dosenum\\(\\s*\\)", "((double)_ind->dosenum)", expr, perl = TRUE)
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate

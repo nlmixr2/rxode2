@@ -10,6 +10,7 @@
 #include "rxode2dataErr.h"
 #include "rxMemAlloc.h"
 #include <float.h>
+#include <algorithm>
 #include <vector>
 #include "needSortDefines.h"
 
@@ -398,10 +399,16 @@ static inline int syncIdx(rx_solving_options_ind *ind) {
   return 1;
 }
 
+// f()*dose without flagging an NA (getAmt() flags it)
+static inline double getAmtNoFlag(rx_solving_options_ind *ind, int id, int cmt,
+                                  double dose, double t, double *y) {
+  if (ind->fns->f == NULL) return dose;
+  return ind->fns->f(id, cmt, dose, t, y);
+}
+
 static inline double getAmt(rx_solving_options_ind *ind, int id, int cmt,
                             double dose, double t, double *y) {
-  if (ind->fns->f == NULL) return dose;
-  double ret = ind->fns->f(id, cmt, dose, t, y);
+  double ret = getAmtNoFlag(ind, id, cmt, dose, t, y);
   if (ISNA(ret)){
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
     int newBadSolve = 1;
@@ -1420,11 +1427,101 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
   if (ind->idx >= 0) return getAllTimes(ind, ind->ix[ind->idx]);
   return (-1 - ind->idx < ind->extraDoseN[0]) ? getAllTimes(ind, ind->idx) : xout;
 }
+// The dose history (tlast, tfirst, curDose, dosenum and the per-compartment
+// tlastS, tfirstS, curDoseS) a modeled rate()/dur() start left, kept per thread
+// by its record: the stop's event sensitivities read rate(), dur(), f() and
+// alag() with it, not with a dose given while the infusion ran.  An entry is
+// the subject, its epoch, the start record, then the history.
+#define _ES_OH_KEY 3
+static inline std::vector<double>& _esOnHists() {
+  RX_TLS_OBJ(static, std::vector<double>, v);
+  return v;
+}
+// the saved states ES_AT_POS() puts back after its statement
+static inline std::vector<double>& _esOnHistSaved() {
+  RX_TLS_OBJ(static, std::vector<double>, v);
+  return v;
+}
+static inline int _esOnHistNc(rx_solving_options_ind *ind) {
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  int nc = op->neq + op->extraCmt;
+  return (nc <= 0 || ind->tlastS == NULL || ind->tfirstS == NULL || ind->curDoseS == NULL) ? 0 : nc;
+}
+static inline void _esOnHistGet(rx_solving_options_ind *ind, int nc, double *o) {
+  o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
+  std::copy(ind->tlastS, ind->tlastS + nc, o + 4);
+  std::copy(ind->tfirstS, ind->tfirstS + nc, o + 4 + nc);
+  std::copy(ind->curDoseS, ind->curDoseS + nc, o + 4 + 2 * nc);
+}
+static inline void _esOnHistSet(rx_solving_options_ind *ind, int nc, const double *o) {
+  ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
+  std::copy(o + 4, o + 4 + nc, ind->tlastS);
+  std::copy(o + 4 + nc, o + 4 + 2 * nc, ind->tfirstS);
+  std::copy(o + 4 + 2 * nc, o + 4 + 3 * nc, ind->curDoseS);
+}
+// the entry of start record rec (-1: none)
+static inline long _esOnHistFind(rx_solving_options_ind *ind, int nc, int rec) {
+  const std::vector<double> &v = _esOnHists();
+  size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
+  for (size_t k = 0; k + len <= v.size(); k += len) {
+    if (v[k] == (double)ind->id && v[k + 1] == (double)ind->subjConstEpoch && v[k + 2] == (double)rec) {
+      return (long)k;
+    }
+  }
+  return -1;
+}
+// keep the history the modeled start being handled leaves (after its handleTlastInline())
+static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
+  int nc = _esOnHistNc(ind);
+  if (nc == 0 || ind->idx >= ind->n_all_times) return;
+  // no swap is running at a start: a save an R error skipped is dropped
+  _esOnHistSaved().clear();
+  std::vector<double> &v = _esOnHists();
+  size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
+  // another subject (or the same one set up again): the kept entries are stale
+  if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id || v[1] != (double)ind->subjConstEpoch))) {
+    v.clear();
+  }
+  int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
+  long k = _esOnHistFind(ind, nc, rec);
+  if (k < 0) {
+    k = (long)v.size();
+    v.insert(v.end(), len, 0.0);
+    v[k] = (double)ind->id; v[k + 1] = (double)ind->subjConstEpoch; v[k + 2] = (double)rec;
+  }
+  _esOnHistGet(ind, nc, &v[k + _ES_OH_KEY]);
+}
+// put the history the start at sorted position pos left on the subject; 1 when it did (undo with _esOnHistOut())
+static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
+  if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return 0;
+  int nc = _esOnHistNc(ind);
+  if (nc == 0 || _esOnHists().empty()) return 0;
+  long k = _esOnHistFind(ind, nc, pos >= 0 ? ind->ix[pos] : pos);
+  if (k < 0) return 0;
+  std::vector<double> &s = _esOnHistSaved();
+  size_t len = 4 + 3 * (size_t)nc, at = s.size();
+  s.insert(s.end(), len, 0.0);
+  _esOnHistGet(ind, nc, &s[at]);
+  _esOnHistSet(ind, nc, &_esOnHists()[k + _ES_OH_KEY]);
+  return 1;
+}
+static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
+  if (!in) return;
+  int nc = _esOnHistNc(ind);
+  std::vector<double> &s = _esOnHistSaved();
+  size_t len = 4 + 3 * (size_t)nc;
+  if (s.size() < len) return;
+  _esOnHistSet(ind, nc, &s[s.size() - len]);
+  s.erase(s.end() - len, s.end());
+}
+
 // Run `stmt` with ind->idx at sorted position pos (unchanged for _ES_NO_POS)
 // (with the data record of that position as esFRec, where f() is read: the
 // generated code would otherwise step back from a stop record that is not there)
+// and the dose history that start left (_esOnHistRemember())
 #define ES_AT_POS(ind, pos, ...) do { \
     int _esOnSave = (ind)->idx, _esOnPos = (pos), _esRecSave = (ind)->esFRec; \
+    int _esOnHist = _esOnHistIn((ind), _esOnPos); \
     if (_esOnPos != _ES_NO_POS) { \
       (ind)->idx = _esOnPos; \
       if (_esOnPos >= 0 && _esOnPos < (ind)->n_all_times) (ind)->esFRec = (ind)->ix[_esOnPos] + 1; \
@@ -1432,6 +1529,7 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
     __VA_ARGS__; \
     (ind)->idx = _esOnSave; \
     (ind)->esFRec = _esRecSave; \
+    _esOnHistOut((ind), _esOnHist); \
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
 static inline int getLagNewind(rx_solving_options_ind *ind);
@@ -2684,14 +2782,17 @@ static inline double _esModeledFAmt(rx_solving_options_ind *ind, int id, int cmt
   }
   int raw = ind->ix[ind->idx] - (stop ? 1 : 0);
   if (raw < 0) return _esModeledFAmtPushed(ind, id, cmt, amt, stop, tRec, yp);
-  int o = ind->idx;
+  int o = ind->idx, pos = _ES_NO_POS;
   for (int j = 0; j < ind->n_all_times; ++j) {
     if (ind->ix[j] == raw) {
-      ind->idx = j;
+      ind->idx = pos = j;
       break;
     }
   }
+  // a stop reads f() with the dose history its start left (ES_AT_POS())
+  int hist = stop ? _esOnHistIn(ind, pos) : 0;
   double ret = getAmtAtRecord(ind, raw, amt, yp);
+  _esOnHistOut(ind, hist);
   ind->idx = o;
   return ret;
 }
@@ -3090,6 +3191,8 @@ static inline int handle_evid(int evid, int neq,
     switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
     case EVIDF_MODEL_DUR_ON: // modeled duration.
+      // its stop's event sensitivities read the dose history as it is now (ES_AT_ON)
+      if (_esOn() && _rxEsNParam > 0 && cmt < _rxEsNState) _esOnHistRemember(ind);
       // Rate already calculated and saved in the next dose record
       if (ind->wh0 != EVID0_SS0 &&
           ind->wh0 != EVID0_SS20) {

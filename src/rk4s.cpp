@@ -10672,14 +10672,18 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // durMult/offFac must use F*amt to stay consistent with the captured
               // R_eff (else F != 1 mis-scales the dR/dp forcing + off transversality).
               double _amtRaw = getDose(ind, ind->ix[i]);
-              double _amt = getAmt(ind, ind->id, _cmtD, _amtRaw, xout, yp);
+              // read at the dose record, as updateRate()/updateDur() read it (not at the lagged start)
+              int _cmt0 = ind->cmt; ind->cmt = _cmtD;
+              double _amt = getAmtAtRecord(ind, ind->ix[i], _amtRaw, yp);
+              ind->cmt = _cmt0;
               rk4s_infus _f; _f.onStep = rec.nStep(); _f.offStep = (size_t)-1;
               _f.cmt = _cmtD; _f.R = 0.0; _f.amt = _amt; _f.amtRaw = _amtRaw;
               _f.durMult = (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0;
               _f.ni = ind->_newind;
               _f.isDur = (_whI == EVIDF_MODEL_DUR_ON);
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
-              _f.tOn = _f.tF = xout; _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
+              // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
+              _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it

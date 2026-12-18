@@ -3262,6 +3262,59 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
   }
 }
 
+// Is data record raw the start of a regular fixed-rate infusion?
+static inline int isRegularFixedRateStart(rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times_orig) return 0;
+  int evid = getEvid(ind, raw);
+  if (!isCmtDose(evid)) return 0;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  return whI == EVIDF_INF_RATE && wh0 == EVID0_REGULAR && getDose(ind, raw) > 0;
+}
+
+// Once the fixed-rate infusion start at sorted position i has run, reads its
+// f() again with the dose counted, as a bolus or fixed-duration infusion reads
+// it (rxode2#2508), and moves its stop to the start's time plus F*duration.
+// Returns 1 when the stop moved (re-sort needed).
+static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_ind *ind,
+                                             int i) {
+  if (!(rx->needSort & needSortF) || i < 0 || i >= ind->n_all_times) return 0;
+  int startRaw = ind->ix[i];
+  if (!isRegularFixedRateStart(ind, startRaw)) return 0;
+  rx_solving_options *op = &op_global;
+  int savedIdx = ind->idx;
+  int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
+    savedWhI = ind->whI, savedWh0 = ind->wh0;
+  double savedCurShift = ind->curShift;
+  ind->curShift = 0.0;
+  int changed = 0;
+  for (int k = i + 1; k < ind->n_all_times; k++) {
+    int raw = ind->ix[k];
+    int evidK = getEvid(ind, raw);
+    if (!isCmtDose(evidK)) continue;
+    int whK, cmtK, wh100K, whIK, wh0K;
+    getWh(evidK, &whK, &cmtK, &wh100K, &whIK, &wh0K);
+    if (whIK != EVIDF_INF_RATE || wh0K == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
+    ind->idx = k;
+    ind->wh = whK; ind->cmt = cmtK; ind->wh100 = wh100K; ind->whI = whIK; ind->wh0 = wh0K;
+    int infBidx = getInfusionStartDose(raw, rx, op, ind);
+    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
+    int infEidx = getDoseNumberFromIndex(ind, raw);
+    if (infEidx < 0) break;
+    double t = ind->timeThread[startRaw] + getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, 0);
+    if (!ISNA(t) && t != ind->timeThread[raw]) {
+      ind->timeThread[raw] = t;
+      changed = 1;
+    }
+    break;
+  }
+  ind->curShift = savedCurShift;
+  ind->idx = savedIdx;
+  ind->wh = savedWh; ind->cmt = savedCmt; ind->wh100 = savedWh100;
+  ind->whI = savedWhI; ind->wh0 = savedWh0;
+  return changed;
+}
+
 // Is the time of dose record raw not its own lagged time?  A modeled stop
 // stores an absolute time, a fixed-rate or fixed-duration infusion's stop
 // moves with its start (refreshInfusionStop()), and a rate adjustment keeps
@@ -3359,6 +3412,7 @@ static inline int rxRetimeAfterRecord(rx_solve *rx, rx_solving_options_ind *ind,
     ind->mainSorted = 0;
     requeued = 1;
   }
+  if (refreshFixedRateStopAtDose(rx, ind, i)) ind->mainSorted = 0;
   if ((rx->needSort & needSortAlag) &&
       refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
     ind->mainSorted = 0;

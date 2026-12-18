@@ -674,6 +674,46 @@ IntegerVector toCmt(RObject inCmt, CharacterVector& state,
   return IntegerVector::create(0);
 }
 
+// True when `cmt` (or its negative) is a compartment that dvid() lists; a negative dvid()
+// entry counts from the last compartment
+static inline bool etTransDvidHas(const IntegerVector &curDvid, int cmt, int nState) {
+  for (int j = curDvid.size(); j--;) {
+    int cmpCmt = curDvid[j] > 0 ? curDvid[j] : nState + curDvid[j] + 1;
+    if (cmpCmt == cmt || cmpCmt == -cmt) return true;
+  }
+  return false;
+}
+
+// True when a user evid column holds a classic internal evid (>= 100): data
+// translated before, whose compartments are numbered in model order
+static inline bool etTransHasClassicEvid(const IntegerVector &inEvid) {
+  for (int j = inEvid.size(); j--;) {
+    if (!IntegerVector::is_na(inEvid[j]) && inEvid[j] > 99) return true;
+  }
+  return false;
+}
+
+// The numeric 'cmt' as given, kept only for translated data of a model with
+// linCmt(): there getCmtNum() reads it in NONMEM order (depot, central, ODEs,
+// peripherals) while the data and dvid() number the states in model order
+static inline IntegerVector etTransRawCmt(RObject inCmt, int numLin, bool translated) {
+  if (numLin <= 0 || !translated || !rxIsNumIntLgl(inCmt) || rxIsFactor(inCmt)) {
+    return IntegerVector(0);
+  }
+  return asIv(inCmt, "inCmt");
+}
+
+// True when the as-given 'cmt' of row i is a state that dvid() lists as an endpoint
+static inline bool etTransRawEndpoint(const IntegerVector &raw, int i, const IntegerVector &curDvid, int baseSize) {
+  if (raw.size() == 0 || IntegerVector::is_na(raw[i])) return false;
+  int r = raw[i];
+  if (r < 1 || r > baseSize) return false;
+  for (int j = curDvid.size(); j--;) {
+    if (curDvid[j] == r) return true;
+  }
+  return false;
+}
+
 bool _ini0=true;
 //' Set Initial conditions to time zero instead of the first observed/dosed time
 //'
@@ -2588,6 +2628,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
   }
   IntegerVector inCmt;
+  IntegerVector inCmtRaw;
   RObject cmtInfo = R_NilValue;
   if (cmtCol != -1) {
     inCmt = as<IntegerVector>(toCmt(inData[cmtCol], state, false,
@@ -2642,6 +2683,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     evidCol= methodCol;
     //hasEvid=true; The EVID is not present in the right form.
     // This allows mixing of deSolve with rate info
+  }
+  if (cmtCol != -1) {
+    inCmtRaw = etTransRawCmt(inData[cmtCol], numLin,
+                             hasEvid && !evidIsMDV && etTransHasClassicEvid(inEvid));
   }
   IntegerVector inMdv;
   if (mdvCol != -1) {
@@ -3278,22 +3323,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
       {
         bool goodCmt = false;
-        int cmpCmt;
-        if ((curDvid.size()) > 1) {
-          for (j=curDvid.size();j--;) {
-            if (curDvid[j] > 0) {
-              if (curDvid[j] == cmt || curDvid[j] == -cmt) {
-                goodCmt=true;
-                break;
-              }
-            } else {
-              cmpCmt = state.size()+curDvid[j]+1;
-              if (cmpCmt == cmt || cmpCmt == -cmt){
-                goodCmt=true;
-                break;
-              }
-            }
-          }
+        if (etTransRawEndpoint(inCmtRaw, i, curDvid, baseSize) &&
+            (dvidCol == -1 || IntegerVector::is_na(inDvid[i]) || inDvid[i] <= 0)) {
+          // translated data number an observation on an ODE state of a linCmt()
+          // model in model order, as dvid() does
+          cmt = inCmtRaw[i];
+          goodCmt = true;
+        } else if ((curDvid.size()) > 1) {
+          goodCmt = etTransDvidHas(curDvid, cmt, state.size());
           if (combineDvidB && dvidCol != -1 &&
               !IntegerVector::is_na(inDvid[i]) &&
               inDvid[i]>0){
@@ -3312,8 +3349,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         if (!goodCmt) {
           IntegerVector dvidDF(curDvid.size());
-          for (i = dvidDF.size(); i--;){
-            dvidDF[i] = i+1;
+          for (int j = dvidDF.size(); j--;){
+            dvidDF[j] = j+1;
           }
           List dvidTrans = List::create(_["dvid"]=dvidDF, _["modeledCmt"]=curDvid);
           Rf_setAttrib(dvidTrans, R_ClassSymbol, wrap("data.frame"));
