@@ -1858,7 +1858,8 @@
   the rate of an infusion it does not enter into the dose history (a lagged
   steady state's cycles, or a second infusion starting at the same time), so
   before a lagged steady-state infusion arrives `dose()` agrees with the lhs
-  too (#2592).
+  too.  `transit()` likewise takes such an infusion's amount, not its rate
+  (#2592).
 
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate

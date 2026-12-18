@@ -100,4 +100,34 @@ rxTest({
       et(seq(0, 10, by = h))
     .expectSame(.rhsLhs(ms$data, e, NULL, h), "same time")
   })
+
+  test_that("an infusion pushed while solving: the right-hand side's dose() is its amount", {
+    for (.push in c("infuseDur(100, 2, 1, 0, 0, 0)", "infuse(100, 50, 1, 0, 0, 0)")) {
+      m <- rxode2(paste0(
+        "
+        ddx <- dose()
+        if (is.na(ddx)) ddx <- -1
+        d/dt(depot) <- -0.5 * depot
+        d/dt(cdd) <- ddx
+        if (t <= 0) ",
+        .push,
+        "
+        "
+      ))
+      s <- rxSolve(m, et(seq(0, 6, by = h)), atol = 1e-12, rtol = 1e-12)
+      .rdd <- diff(s$cdd) / h
+      expect_equal(.rdd[s$time[-nrow(s)] >= h], rep(100, sum(s$time[-nrow(s)] >= h)), tolerance = 1e-6, label = .push)
+    }
+  })
+
+  test_that("transit() of an infusion takes its amount, as of a bolus", {
+    m <- rxode2({
+      d/dt(depot) <- transit(3, 2, 1) - depot
+    })
+    .t <- c(0.5, 1, 1.5, 2)
+    inf <- rxSolve(m, et(amt = 100, rate = 50, cmt = "depot") |> et(.t), atol = 1e-12, rtol = 1e-12)
+    bol <- rxSolve(m, et(amt = 100, cmt = "depot") |> et(.t), atol = 1e-12, rtol = 1e-12)
+    # the runs differ only by the infusion against the bolus entering depot
+    expect_equal(inf$depot - bol$depot, 50 * (1 - exp(-.t)) - 100 * exp(-.t), tolerance = 1e-6)
+  })
 })
