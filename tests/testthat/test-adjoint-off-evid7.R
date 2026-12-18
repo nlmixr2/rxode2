@@ -75,8 +75,18 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
     )
   })
 
-  test_that("a lag time moves the off and on records with it", {
+  test_that("a lag time moves the doses but not the off and on records (#2275)", {
     .lg <- paste0(.two, "\nalag(central) <- exp(ll)")
+    # the dose at 2 lands at 2.37, while central is off (2 to 6): it switches central on
+    .expectFo(
+      .lg,
+      et(amt = 100, cmt = "central") |>
+        .rec(2, "-central") |>
+        et(time = 2, amt = 50, cmt = "central") |>
+        .rec(6, "central") |>
+        et(.obs),
+      c(.p2, ll = -1)
+    )
     .expectFo(
       .lg,
       et(amt = 100, cmt = "central") |> .rec(3, "-central") |> .rec(6, "central") |> et(.obs),
@@ -140,7 +150,7 @@ alag(depot) <- exp(ll)*(WT/70)^b"
       et(time = 4, amt = 60, cmt = "depot") |>
       et(c(0.25, 0.5, 1, 2, 3, 3.5, 4.5, 6, 8, 10, 12))
     for (.ip in c("locf", "nocb")) {
-      # the record at 3 lands at 4.1, after the covariate changes at 3.5
+      # the off record stays at 3; the dose at 0 lands at 1.1
       .expectFo(.lc, .wt(.offE, function(t) ifelse(t < 3.5, 60, 90)), .pc, covsInterpolation = .ip)
       .expectFo(.lc, .wt(.offE, function(t) 60 + 0 * t), .pc, covsInterpolation = .ip)
       # the dose at 0 lands at 1.1, after the change at 0.5; the covariate changes again while its history is read

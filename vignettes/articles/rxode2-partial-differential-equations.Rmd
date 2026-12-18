@@ -27,8 +27,8 @@ well as over time: diffusion through skin or tissue, age-structured cell
 populations, or drug release from particles of different sizes.  These are
 partial differential equations (PDEs).
 
-rxode2 solves one-dimensional PDEs by the **method of lines**: the dimension is
-split into `n` cells, and the PDE becomes one ODE per cell.  You write the PDE
+rxode2 solves one- and two-dimensional PDEs by the **method of lines**: each
+dimension is split into cells, and the PDE becomes one ODE per cell.  You write the PDE
 once on a grid and rxode2 writes the ODEs, so solving, sensitivities and
 nlmixr2 estimation see an ordinary ODE model.
 
@@ -200,6 +200,47 @@ s <- rxSolve(reaction, et(seq(0, 10, by = 0.5)))
 plot(s, eliminated)
 ```
 
+## Two-dimensional grids
+
+A state on two grids, `d/dt(C[x, y])`, becomes the states `C_i_j` (cell `i` of
+`x` and cell `j` of `y`, with `i` varying fastest).  `d2x()` and `d2y()` (and
+`dx()`, `dy()`) act along one grid, each edge takes its own `value()` or
+`flux()`, and a `value()` may use the other grid's coordinate.
+`integrate(C, x, y)` is the total over both grids, while `integrate(C, x)` is
+a value on `y` that a gridded variable such as `m[y]` can hold.  Diffusion on
+the unit square with zero edges has the exact solution
+`exp(-2*D*pi^2*t)*sin(pi*x)*sin(pi*y)`:
+
+```{r}
+square <- function() {
+  ini({
+    tD <- log(0.1)
+  })
+  model({
+    D <- exp(tD)
+    grid(x, from = 0, to = 1, n = 15)
+    grid(y, from = 0, to = 1, n = 15)
+    d/dt(C[x, y]) <- D * (d2x(C) + d2y(C))
+    C[x, y](0) <- sin(pi * x) * sin(pi * y)
+    value(C, x = 0) <- 0
+    value(C, x = 1) <- 0
+    value(C, y = 0) <- 0
+    value(C, y = 1) <- 0
+    center <- C[x = 0.5, y = 0.5]
+    profile[x] <- integrate(C, y)
+    total <- integrate(C, x, y)
+  })
+}
+s <- rxSolve(square, et(seq(0, 2, by = 0.1)))
+max(abs(s$center - exp(-2 * 0.1 * pi^2 * s$time)))
+```
+
+The `d2x()`/`d2y()`/`dx()`/`dy()` stencils on a grid of `n_x * n_y` cells give
+a block-banded Jacobian with a band of `n_x` on each side (a nonlocal term such
+as `integrate()` inside `d/dt()` widens it), so `rxControl(band = "auto")` uses
+a banded Jacobian when that band is narrow next to the number of cells, as it
+is here.
+
 ## Inspecting the expanded model
 
 `rxPde()` shows the ODEs that rxode2 writes for model text:
@@ -223,8 +264,8 @@ it afterwards.
 
 ## Notes
 
-- Only one-dimensional grids are supported; a model may have several grids and
-  several states per grid.
+- A state is on one grid or two; a model may have several grids and several
+  states per grid.
 - `n` must be a number or a fixed `ini()` value, set when the model is built
   (change it with `ini()`, not in `rxSolve()`); `from` and `to` may be parameters
   (point values `C[x = v]` need numeric `from` and `to`).
