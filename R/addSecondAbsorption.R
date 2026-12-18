@@ -109,12 +109,10 @@ addSecondAbsorption <- function(
   transitType <- match.arg(transitType)
   checkmate::assertFlag(libraryNames)
   .ui <- assertRxUi(ui)
-  if (libraryNames) {
-    # the library's parameter names: ka1/ka2, Tk01/Tk02 and F1
-    if (identical(ka, "ka")) {
-      ka <- "ka1"
-    }
-    if (identical(tk0, "tk0")) tk0 <- "Tk01"
+  if (libraryNames && identical(tk0, "tk0")) {
+    # the library names the added zero-order duration Tk01 (and the
+    # fraction F1, below); the parent model's ka is left alone
+    tk0 <- "Tk01"
   }
   .cmt <- as.character(substitute(depot2))
   depot2 <- try(force(depot2), silent = TRUE)

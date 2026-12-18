@@ -136,8 +136,9 @@ addCmtProp <- function(ui, prop = c("f", "lag", "dur", "rate", "ini"), cmt) {
 #'   form (only with `scale = "logit"`)
 #' @param f initial bioavailability fraction, in (0,1), for the logit
 #'   form, or NULL to leave the initial estimate unset
-#' @param f1 name of the fraction variable for the logit form; by default
-#'   it is derived from the compartment (`f` plus the compartment name)
+#' @param f1 name of the fraction variable (only with `scale = "logit"`);
+#'   by default it is derived from the compartment (`f` plus the
+#'   compartment name).  A supplied name must not already be in the model
 #' @export
 addBioavailability <- function(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, f = 0.8, f1 = NULL) {
   scale <- match.arg(scale)
@@ -163,6 +164,9 @@ addBioavailability <- function(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, 
   }
   if (scale == "logit") {
     return(addBioavailabilityLogit(ui, cmt, cmt2, f, f1 = f1))
+  }
+  if (!is.null(f1)) {
+    stop("f1 (the fraction's name) needs scale = \"logit\"", call. = FALSE)
   }
   if (!is.null(cmt2)) {
     stop(
@@ -264,7 +268,8 @@ addBioavailabilityLog <- function(ui, cmt, f = 0.8) {
 #' @param cmt2 optional second compartment; when supplied it receives
 #'   the remainder \code{1 - f<Depot>} (dose split)
 #' @param f1 name of the fraction variable; by default it is derived from
-#'   the compartment (`f` plus the compartment name)
+#'   the compartment (`f` plus the compartment name).  A supplied name
+#'   must not already be in the model
 #' @param f initial bioavailability fraction, in (0,1), or NULL to
 #'   leave the initial estimate unset
 #' @return rxode2 ui object with the logit bioavailability applied
@@ -307,6 +312,12 @@ addBioavailabilityLogit <- function(ui, cmt, cmt2 = NULL, f = 0.8, f1 = NULL) {
   .var <- if (is.null(f1)) defaultCombine("f", .cmt1) else f1
   assertVariableName(.var)
   .lvar <- paste0("logit", .var)
+  if (!is.null(f1)) {
+    # a chosen name (eg F1) can already be in the model; refuse rather
+    # than shadow it
+    assertVariableNew(.ui, .var)
+    assertVariableNew(.ui, .lvar)
+  }
   .label <- if (.split) {
     paste0("Fraction of dose absorbed from ", .cmt1, " (", .var, ")")
   } else {

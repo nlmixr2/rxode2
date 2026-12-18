@@ -32,6 +32,28 @@ rxTest({
     expect_true("Tk01 <- exp(lTk01)" %in% .lines)
     expect_true("logitF1" %in% res$iniDf$name)
     expect_false("logitfDepot" %in% res$iniDf$name)
+
+    # a first-order second path: F1 on the split, the parent's ka kept
+    res <- addSecondAbsorption(res0, type = "first", libraryNames = TRUE)
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true("f(depot2) <- 1 - F1" %in% .lines)
+    expect_true("d/dt(depot) <- -ka * depot" %in% .lines)
+    expect_false(any(grepl("ka1", .lines, fixed = TRUE)))
+
+    # a supplied duration name wins over the library's
+    res <- addSecondAbsorption(res0, type = "zero", tk0 = "myDur", libraryNames = TRUE)
+    expect_true("dur(central) <- myDur" %in% vapply(res$lstExpr, deparse1, character(1)))
+    expect_true("logitF1" %in% res$iniDf$name)
+  })
+
+  test_that("addBioavailability f1 names the fraction and refuses a clash", {
+    res <- addBioavailability(res0, depot, scale = "logit", f1 = "Fabs")
+    expect_equal(modelExtract(res, "f(depot)"), "f(depot) <- Fabs")
+    expect_true("logitFabs" %in% res$iniDf$name)
+    # an existing variable is not shadowed
+    expect_error(addBioavailability(res0, depot, scale = "logit", f1 = "ka"), "ka")
+    # the name only applies to the logit form
+    expect_error(addBioavailability(res0, depot, f1 = "Fabs"), "logit")
   })
 
   test_that("addSecondAbsorption lag and transit delays", {
