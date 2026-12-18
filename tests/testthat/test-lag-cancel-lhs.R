@@ -96,4 +96,89 @@ rxTest({
       .check(k, 1, "ss1", TRUE, 15, c(1.9, 9.5, 16.5))
     }
   })
+
+  test_that("lagged and repeated cancel records (#2611)", {
+    m <- rxode2({
+      alag(depot) <- lag
+      alag(depot2) <- lag2
+      d/dt(depot) <- -0.5 * depot
+      d/dt(depot2) <- -0.5 * depot2
+      d/dt(central) <- -0.1 * central
+      d/dt(cdn) <- 500 * (dosenum() - cdn)
+      d/dt(ctl) <- 500 * (tlast0() - ctl)
+      dn <- dosenum()
+      tl <- tlast0()
+    })
+    .run <- function(e, ..., tObs = c(1.9, 4.5, 6.8, 9.5, 11.5)) {
+      .lbl <- paste(deparse(list(...)), collapse = "")
+      s <- suppressWarnings(rxSolve(
+        m,
+        et(e, tObs),
+        c(lag = 5, lag2 = 4),
+        atol = 1e-10,
+        rtol = 1e-10,
+        addDosing = FALSE,
+        ...
+      ))
+      expect_equal(s$cdn, s$dn, tolerance = 1e-4, label = .lbl)
+      expect_equal(s$ctl, s$tl, tolerance = 1e-4, label = .lbl)
+      s
+    }
+    .cases <- list(
+      # a lagged constant ss = 1 infusion is itself a lagged cancel record
+      et(amt = 0, rate = 10, ss = 1, cmt = "depot", time = 0) |>
+        et(amt = 100, cmt = "depot", time = 1) |>
+        et(time = 2, evid = 3),
+      et(amt = 100, ss = 1, ii = 12, cmt = "depot", time = 0) |>
+        et(amt = 100, cmt = "depot", time = 1) |>
+        et(time = 2, evid = 3),
+      et(amt = 0, rate = 10, ss = 1, cmt = "depot", time = 0) |>
+        et(amt = 100, dur = 2, ss = 1, ii = 12, cmt = "depot2", time = 1.5) |>
+        et(time = 2, evid = 3),
+      et(amt = 100, dur = 2, ss = 1, ii = 12, cmt = "depot2", time = 0) |>
+        et(time = 1, evid = 3) |>
+        et(amt = 0, rate = 10, ss = 1, cmt = "depot", time = 1.5),
+      # two cancel records
+      et(amt = 100, dur = 2, cmt = "depot", time = 0) |>
+        et(time = 1, evid = 3) |>
+        et(time = 2, evid = 3),
+      et(amt = 100, dur = 2, cmt = "depot", time = 1.5, ss = 1, ii = 12) |>
+        et(time = 1, evid = 3) |>
+        et(amt = 10, cmt = "central", time = 3, ss = 1, ii = 12),
+      # a dose and a reset at the same time, in both orders
+      et(amt = 100, cmt = "depot", time = 2) |> et(time = 2, evid = 3),
+      et(time = 2, evid = 3) |> et(amt = 100, cmt = "depot", time = 2),
+      # ss = 3, addl and evid = 4
+      et(amt = 100, dur = 2, cmt = "depot", time = 0, ss = 1, ii = 12) |>
+        et(amt = 10, cmt = "central", time = 2, ss = 3, ii = 12),
+      et(amt = 100, dur = 2, cmt = "depot", time = 0, ii = 3, addl = 3) |>
+        et(time = 4, evid = 3),
+      et(amt = 100, rate = 50, cmt = "depot", time = 0, ss = 2, ii = 12) |>
+        et(amt = 10, cmt = "central", time = 2, evid = 4)
+    )
+    for (e in .cases) {
+      for (rcp in c(TRUE, FALSE)) {
+        for (sadt in c(TRUE, FALSE)) {
+          .run(e, resetCancelsPending = rcp, ssAtDoseTime = sadt)
+        }
+      }
+    }
+    # the lhs of a dosing record and of several subjects
+    e <- .cases[[3]]
+    s <- .run(e)
+    .obs <- c(1.9, 4.5, 6.8, 9.5, 11.5)
+    d1 <- as.data.frame(et(e, .obs))
+    d2 <- as.data.frame(et(.cases[[2]], .obs))
+    d1$id <- 1L
+    d2$id <- 2L
+    .cols <- union(names(d1), names(d2))
+    d1[setdiff(.cols, names(d1))] <- NA
+    d2[setdiff(.cols, names(d2))] <- NA
+    e2 <- rbind(d1[, .cols], d2[, .cols])
+    s2 <- suppressWarnings(rxSolve(m, e2, c(lag = 5, lag2 = 4), atol = 1e-10, rtol = 1e-10, cores = 2))
+    expect_equal(s2$cdn, s2$dn, tolerance = 1e-4)
+    expect_equal(s2$dn[s2$id == 1], s$dn)
+    s3 <- suppressWarnings(rxSolve(m, et(e, c(1.9, 4.5, 6.8, 9.5, 11.5)), c(lag = 5, lag2 = 4), addDosing = TRUE))
+    expect_equal(s3$dn[s3$evid == 0], s$dn)
+  })
 })
