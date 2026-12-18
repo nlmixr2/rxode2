@@ -31,9 +31,12 @@ rxTest({
   .check <- function(k, ss, cx, rcp, lag, tObs) {
     .k <- .kinds[[k]]
     .args <- c(list(amt = 120, cmt = "depot", time = 0), .k$a)
-    if (ss > 0) .args <- c(.args, list(ss = ss, ii = 12))
+    if (ss > 0) {
+      .args <- c(.args, list(ss = ss, ii = 12))
+    }
     e <- do.call(et, .args)
-    e <- switch(cx,
+    e <- switch(
+      cx,
       evid3 = et(e, time = 2, evid = 3),
       evid4 = et(e, amt = 10, cmt = "central", time = 2, evid = 4),
       et(e, amt = 10, cmt = "central", time = 2, ss = ifelse(cx == "ss1", 1, 2), ii = 12)
@@ -62,7 +65,9 @@ rxTest({
           for (rcp in c(FALSE, TRUE)) {
             # an ss = 2 dose lasting ii keeps its arrival out of the right-hand
             # side's history (#2593)
-            if (k == "durii" && ss > 0 && cx == "ss2") next
+            if (k == "durii" && ss > 0 && cx == "ss2") {
+              next
+            }
             .check(k, ss, cx, rcp, 5, c(1.9, 4.5, 6.5, 9.5))
           }
         }
