@@ -2243,7 +2243,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion that overlaps itself, or has a modeled rate()/dur() or F, has no term yet");
         return false;
       }
-      double tS = lag + _lsSsDur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
+      double tS = lag + _lsSsDur; bool wrap = rk4sLagInfWraps(op, tS, ii); if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
       std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
       evs.push_back(std::make_pair(lag, R)); evs.push_back(std::make_pair(tS, -R));
       std::stable_sort(evs.begin(), evs.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first < b.first; });
@@ -2998,6 +2998,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rxMemAssign(adjointSweep, ssYb, T, 0.0); rxMemAssign(adjointSweep, ssAb, T, 0.0); rxMemAssign(adjointSweep, ssKb, (size_t)sN * T, 0.0);
         double *Yb = ssYb.data(), *ab = ssAb.data();
         typedef rk4sSsIc::SsMember Mb;
+        // the lag terms of the events at the boundary before step ns (ns == nStep(): a stop at the period's end)
+        auto lagHk = [&](size_t ns) {
+          if (FC == NULL || FC->lagCmt < 0) return;
+          for (size_t hk = 0; hk < FC->hookStep.size(); ++hk) {
+            if (FC->hookStep[hk] != ns) continue;
+            aJ.clear();
+            for (int j = 0; j < nBase; ++j) if (FC->hookFd[hk * nBase + j] != 0.0) aJ.push_back({j, FC->hookFd[hk * nBase + j]});
+            addQ(P, nu, aJ, &FC->dLag[(size_t)FC->lagCmt * np], -1.0, *mq);
+          }
+        };
+        lagHk(R->nStep());
         for (size_t nn = R->nStep(); nn >= 1; --nn) {
           const size_t ns = nn - 1; const double h = R->h[ns];
           for (int c = 0; c < T; ++c) Yb[c] = nu[c];
@@ -3028,13 +3039,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             addC(P, nu, FC->cmt, FC->dRate.data(), FC->offFac, *mq); addC(P, nu, FC->cmt, FC->dF.data(), FC->dfOFac, *mq);
             if (!FC->dF.empty()) for (const std::pair<int, double> &d : FC->dfExtra) addC(P, nu, d.first, FC->dF.data(), d.second, *mq);
           }
-          if (FC->lagCmt >= 0)
-            for (size_t hk = 0; hk < FC->hookStep.size(); ++hk) {
-              if (FC->hookStep[hk] != ns) continue;
-              aJ.clear();
-              for (int j = 0; j < nBase; ++j) if (FC->hookFd[hk * nBase + j] != 0.0) aJ.push_back({j, FC->hookFd[hk * nBase + j]});
-              addQ(P, nu, aJ, &FC->dLag[(size_t)FC->lagCmt * np], -1.0, *mq);
-            }
+          lagHk(ns);
         }
       };
       // the recorded period of a steady state for its pair rows (addCmt, addAmt: an ss = 2 bolus's snapshot is the
