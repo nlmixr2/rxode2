@@ -1122,8 +1122,8 @@ static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, int idx, const u
 // Opens the interval of this call; true when t is strictly inside it and the
 // cache applies (the solve's own sorted times, no sampled covariates).
 static inline bool rxCovCacheUsable(rx_solving_options_ind *ind, int idx) {
-  return ind->timeThread != NULL && ind->lagParent <= 0 && ind->inLhs == 0 && ind->isIni == 0 && !_rxNaCovNoValue &&
-    idx >= 1 && idx < ind->n_all_times;
+  return ind->timeThread != NULL && ind->lagParent <= 0 && ind->inLhs == 0 && ind->isIni == 0 &&
+    !_rxNaCovNoValue && idx >= 1 && idx < ind->n_all_times;
 }
 
 // t is strictly inside (tp, ti), by every measure of the same time
