@@ -5765,7 +5765,9 @@ void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
 // amount have companions (start, stop, INFRM) that match each of them, so each
 // takes only its own (#2619): the one etTrans() links back to its dose row's
 // record (rxDoseRow).  1 when dose doseIdx is ssIxds's companion, 0 when it is
-// another record's, -1 when no link to a dose record is recorded.
+// another record's in the same compartment, -1 when that is not known: no link,
+// or one to a record in another compartment (splitInfusion() copies a row into
+// several compartments and links all their companions to one of the copies).
 static inline int ssLagCompanionOf(rx_solving_options_ind *ind, int doseIdx,
                                    int ssIxds) {
   int r = ind->idose[doseIdx];
@@ -5773,9 +5775,11 @@ static inline int ssLagCompanionOf(rx_solving_options_ind *ind, int doseIdx,
   if (ind->doseRow == NULL || r < 0 || r >= n || ind->doseRow[r] == 0) {
     return -1;
   }
-  int o = r + ind->doseRow[r];
+  int o = r + ind->doseRow[r], t = ind->idose[ssIxds];
+  if (o == t) return 1;
   if (o < 0 || o >= n || !isDose(getEvid(ind, o))) return -1;
-  return o == ind->idose[ssIxds];
+  int eo = getEvid(ind, o), et = getEvid(ind, t);
+  return eo - _rxRawFlg(eo) == et - _rxRawFlg(et) ? 0 : -1;
 }
 
 // Without that link the companions follow their records in order: the k-th such
@@ -6002,7 +6006,7 @@ void handleSS(int *neq,
           handleInfusionGetEndOfInfusionIndex(infBixds2,
                                               &infEixds, rx, op, ind);
         }
-        if (infEixds == -1 && infBixds2 != -1) {
+        if (infEixds == -1 || infBixds2 == -1) {
           ind->wrongSSDur=1;
           // // Bad Solve => NA
           badSolveExit(*i);
