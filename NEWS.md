@@ -2027,6 +2027,11 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A pushed dose (such as the stop of a steady-state infusion longer than `ii`)
+  was applied a second time when, at its own time, a later dose pushed another
+  one or a modeled `rate()`/`dur()` dose moved its stop, so the infusion
+  stopped twice and the states and sensitivities were wrong from then on.  It
+  is now applied once (#2577).
 - A dose that a lagged steady state pushes (with `alag() > ii`) and that
   arrives before an `evid = 3` reset now counts in the solve's `dosenum()`
   whether or not an observation lies between them; without one it was
