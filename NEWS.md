@@ -772,6 +772,13 @@
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
   are left unchanged by the check (#2000).
+- A chunked solve (`rxSolve(..., file=)`) now writes its chunk and parameter
+  files beside the manifest, as `<file>_chunk_NNNNN` and `<file>_params_NNNNN`,
+  as documented; they were written to `tempdir()`, so the manifest pointed at
+  files that were gone once the session ended.  A solve at a prefix used
+  before replaces the earlier solve's chunk files only once it succeeds, and a
+  directory the chunk files cannot be created in is refused before any chunk
+  is solved (#1968).
 - `sigmaUpper` is now used as the upper truncation bound for in-model
   `simeps()` redraws; it used to be filled from `sigmaLower`, so `simeps()`
   truncated EPS to the wrong interval (#1865).
