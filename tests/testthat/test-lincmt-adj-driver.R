@@ -1,4 +1,9 @@
 rxTest({
+  # the sweep entries come with rxode2lincmt's feat/lincmt-adjoint; with an older rxode2lincmt there is nothing to drive
+  testthat::skip_if_not(
+    exists(".lcAdjEig", envir = asNamespace("rxode2lincmt"), inherits = FALSE),
+    "rxode2lincmt without the costate-sweep entries"
+  )
   # The linCmt costate-sweep driver (rxode2LinCmtAdjGrad): the gradient of S = sum_o w_o cp(t_o) over the model
   # parameters from one backward sweep, against the forward lanes (linCmtB -2 reads) and central differences.
   .adjMod <- function(ncmt, dirs = integer(0)) {
@@ -69,46 +74,67 @@ rxTest({
     rate = c(0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0)
   )
   for (ncmt in 1:3) {
-    test_that(paste0("linCmt adjoint driver, ", ncmt, " compartment(s) oral: bolus, infusion, F, lag, bolus into central"), {
-      p <- .adjPar(ncmt)
-      nSlot <- length(p) - 2L
-      mAd <- .adjMod(ncmt)
-      w <- c(0.7, -1.1, 0.4, 1.3, -0.6, 0.9, 1.7, -0.3)
-      spec <- .adjCase(ncmt, p, .adjEv, w)
-      r <- .rxLinCmtAdjGrad(mAd, .adjFull(ncmt, p), .adjEv, spec)
-      expect_identical(r$why, 0L)
-      expect_identical(r$nCalls, 1L)
-      obs <- .adjEv[.adjEv$evid == 0, ]
-      val <- function(pp) {
-        o <- rxSolve(mAd, .adjFull(ncmt, pp), .adjEv, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
-        sum(w * o$cp[o$time %in% obs$time])
-      }
-      # forward lanes (slots): linCmtB -2 reads
-      dirs <- seq_len(nSlot) - 1L # 0-based slot directions
-      mF <- .adjMod(ncmt, dirs)
-      oF <- rxSolve(mF, .adjFull(ncmt, p), .adjEv, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
-      oF <- oF[oF$time %in% obs$time, ]
-      fwd <- vapply(seq_along(dirs), function(i) sum(w * oF[[paste0("d", dirs[i])]]), 0)
-      expect_equal(r$grad[seq_len(nSlot)], fwd, tolerance = 1e-10)
-      # central differences (Richardson) over every parameter including F and lag
-      fd <- vapply(seq_along(p), function(i) {
-        h <- 1e-3 * max(abs(p[i]), 0.1)
-        d <- function(h) {
-          up <- dn <- p
-          up[i] <- up[i] + h
-          dn[i] <- dn[i] - h
-          (val(up) - val(dn)) / (2 * h)
+    test_that(
+      paste0("linCmt adjoint driver, ", ncmt, " compartment(s) oral: bolus, infusion, F, lag, bolus into central"),
+      {
+        p <- .adjPar(ncmt)
+        nSlot <- length(p) - 2L
+        mAd <- .adjMod(ncmt)
+        w <- c(0.7, -1.1, 0.4, 1.3, -0.6, 0.9, 1.7, -0.3)
+        spec <- .adjCase(ncmt, p, .adjEv, w)
+        r <- .rxLinCmtAdjGrad(mAd, .adjFull(ncmt, p), .adjEv, spec)
+        expect_identical(r$why, 0L)
+        expect_identical(r$nCalls, 1L)
+        obs <- .adjEv[.adjEv$evid == 0, ]
+        val <- function(pp) {
+          o <- rxSolve(
+            mAd,
+            .adjFull(ncmt, pp),
+            .adjEv,
+            cores = 1L,
+            returnType = "data.frame",
+            atol = 1e-14,
+            rtol = 1e-13
+          )
+          sum(w * o$cp[o$time %in% obs$time])
         }
-        (4 * d(h / 2) - d(h)) / 3
-      }, 0)
-      expect_equal(unname(r$grad), unname(fd), tolerance = 1e-7)
-    })
+        # forward lanes (slots): linCmtB -2 reads
+        dirs <- seq_len(nSlot) - 1L # 0-based slot directions
+        mF <- .adjMod(ncmt, dirs)
+        oF <- rxSolve(mF, .adjFull(ncmt, p), .adjEv, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+        oF <- oF[oF$time %in% obs$time, ]
+        fwd <- vapply(seq_along(dirs), function(i) sum(w * oF[[paste0("d", dirs[i])]]), 0)
+        expect_equal(r$grad[seq_len(nSlot)], fwd, tolerance = 1e-10)
+        # central differences (Richardson) over every parameter including F and lag
+        fd <- vapply(
+          seq_along(p),
+          function(i) {
+            h <- 1e-3 * max(abs(p[i]), 0.1)
+            d <- function(h) {
+              up <- dn <- p
+              up[i] <- up[i] + h
+              dn[i] <- dn[i] - h
+              (val(up) - val(dn)) / (2 * h)
+            }
+            (4 * d(h / 2) - d(h)) / 3
+          },
+          0
+        )
+        expect_equal(unname(r$grad), unname(fd), tolerance = 1e-7)
+      }
+    )
   }
   test_that("linCmt adjoint driver refuses a steady-state subject (no tape recorded there yet), not a wrong gradient", {
     p <- .adjPar(2L)
     ev <- data.frame(
-      id = 1L, time = c(0, 2.3, 5.1), evid = c(1L, 0L, 0L), cmt = c(2L, 1L, 1L), amt = c(100, 0, 0), rate = 0,
-      ii = c(24, 0, 0), ss = c(1L, 0L, 0L)
+      id = 1L,
+      time = c(0, 2.3, 5.1),
+      evid = c(1L, 0L, 0L),
+      cmt = c(2L, 1L, 1L),
+      amt = c(100, 0, 0),
+      rate = 0,
+      ii = c(24, 0, 0),
+      ss = c(1L, 0L, 0L)
     )
     spec <- .adjCase(2L, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], c(1.1, -0.7))
     r <- .rxLinCmtAdjGrad(.adjMod(2L), .adjFull(2L, p), ev, spec)

@@ -10,6 +10,12 @@
 
 ## New features
 
+- The pure `linCmt()` solve (`ind_linCmt0`) can record the tape of rxode2lincmt's costate-sweep kernel and hand it to a
+  registered callback after the last record: `rxode2LinCmtAdjSet()` arms the callback and `rxode2LinCmtAdjGrad()`
+  returns the gradient of a weighted sum of the central amounts over the model parameters, including the
+  bioavailability, lag time, rate and duration of the dose records (pointer table entries 149 and 150, header
+  `rxode2LinCmtAdj.h`).  Nothing is armed by default and the solve is unchanged.  A subject with a steady-state dose
+  is declined with a message (`why = 3`).  Needs an rxode2lincmt with the sweep entries; nlmixr2est does not call it yet.
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
