@@ -1,3 +1,58 @@
+// (df, dy) -> index into tb.df/tb.dy, so adding a pair does not scan every
+// earlier pair (that made a long Jacobian text quadratic).  Filled lazily from
+// tb.df/tb.dy; dfdyHashReset() when they are reset.
+static int *_dfdyHash = NULL;
+static int _dfdyHashCap = 0, _dfdyHashN = 0;
+
+static inline void dfdyHashReset(void) {
+  if (_dfdyHash != NULL) R_Free(_dfdyHash);
+  _dfdyHash = NULL;
+  _dfdyHashCap = 0;
+  _dfdyHashN = 0;
+}
+
+static inline unsigned int dfdyHashKey(int df, int dy) {
+  return ((unsigned int)df * 2654435761u) ^ ((unsigned int)dy * 40503u + 0x9e3779b9u);
+}
+
+static inline void dfdyHashPut(int i) {
+  unsigned int m = (unsigned int)_dfdyHashCap - 1u;
+  unsigned int k = dfdyHashKey(tb.df[i], tb.dy[i]) & m;
+  while (_dfdyHash[k] >= 0) {
+    int j = _dfdyHash[k];
+    if (tb.df[j] == tb.df[i] && tb.dy[j] == tb.dy[i]) return;
+    k = (k + 1u) & m;
+  }
+  _dfdyHash[k] = i;
+}
+
+static inline void dfdyHashSync(void) {
+  if (tb.ndfdy < _dfdyHashN) dfdyHashReset();
+  if (2 * (tb.ndfdy + 1) > _dfdyHashCap) {
+    int cap = 1024;
+    while (cap < 2 * (tb.ndfdy + 1)) cap *= 2;
+    if (_dfdyHash != NULL) R_Free(_dfdyHash);
+    _dfdyHash = rxMemTag(fixed, R_Calloc(cap, int));
+    for (int k = 0; k < cap; k++) _dfdyHash[k] = -1;
+    _dfdyHashCap = cap;
+    _dfdyHashN = 0;
+  }
+  for (; _dfdyHashN < tb.ndfdy; _dfdyHashN++) dfdyHashPut(_dfdyHashN);
+}
+
+// index of the first (df, dy) pair, or -1
+static inline int dfdyHashFind(int df, int dy) {
+  dfdyHashSync();
+  unsigned int m = (unsigned int)_dfdyHashCap - 1u;
+  unsigned int k = dfdyHashKey(df, dy) & m;
+  while (_dfdyHash[k] >= 0) {
+    int j = _dfdyHash[k];
+    if (tb.df[j] == df && tb.dy[j] == dy) return j;
+    k = (k + 1u) & m;
+  }
+  return -1;
+}
+
 // Parsing df(a)/dy(b)
 static inline int handleRhsDf(nodeInfo ni, char *name, int i, D_ParseNode *xpn, int *ii, int *found) {
   if (nodeHas(dfdy_rhs) && i == 2){
@@ -130,14 +185,21 @@ static inline int handleDy(nodeInfo ni, char *name, int i, D_ParseNode *xpn, int
       } else {
         new_or_ith(v);
       }
-      *found = -1;
-      for (*ii = 0; *ii < tb.ndfdy; (*ii)++){
-        if (tb.df[*ii] == tb.cdf && tb.dy[*ii] == tb.ix){
-          *found = *ii;
-          break;
-        }
-      }
+      *found = dfdyHashFind(tb.cdf, tb.ix);
+      *ii = (*found < 0) ? tb.ndfdy : *found;
       if (*found < 0){
+        // df/dy/sdfdy are indexed by the number of df()/dy() pairs, which is
+        // independent of the number of symbols: grow them on their own.
+        if (tb.ndfdy + 1 > tb.allocDfdy) {
+          int oldDfdy = tb.allocDfdy;
+          tb.allocDfdy += MXDER;
+          tb.df = rxMemTag(fixed, R_Realloc(tb.df, tb.allocDfdy, int));
+          tb.dy = rxMemTag(fixed, R_Realloc(tb.dy, tb.allocDfdy, int));
+          tb.sdfdy = rxMemTag(fixed, R_Realloc(tb.sdfdy, tb.allocDfdy, int));
+          memset(tb.df + oldDfdy, 0, MXDER*sizeof(int));
+          memset(tb.dy + oldDfdy, 0, MXDER*sizeof(int));
+          memset(tb.sdfdy + oldDfdy, 0, MXDER*sizeof(int));
+        }
         tb.df[tb.ndfdy] = tb.cdf;
         tb.dy[tb.ndfdy] = tb.ix;
         tb.ndfdy = tb.ndfdy+1;
