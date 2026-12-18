@@ -100,6 +100,8 @@ extern "C" void par_gpu(rx_solve *rx) {
     (Rf_errorcall)(R_NilValue, _("the GPU solver is not set up"));
   }
   if (par_gpu0(rx)) {
+    // a subject's recorded error says more than the failed launch
+    rxParErrRaise();
     (Rf_errorcall)(R_NilValue, _("an OpenCL round failed"));
   }
 }

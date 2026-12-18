@@ -7,17 +7,17 @@
 #' per unordered pair).  These are exactly `rxGetModel(calcSens = c(eta, theta),
 #' calcSens2 = eta)` under rxode2's own naming, so every event jump (bolus F,
 #' lag, rate/dur, ss, replace/multiply, reset) is registered by the existing
-#' event-sensitivity machinery.  A model without modeled alag/F/rate/dur and
-#' mtime() gets the pruned symmetric layout (structurally zero tangents dropped,
-#' per-state jump list); one with them the symmetric layout without pruning (the
-#' event jumps address the pair grid).  The Laplace information adds its sigma rows on top of this
+#' event-sensitivity machinery.  The layout is the pruned symmetric one
+#' (structurally zero tangents dropped); a model with modeled alag/F/rate/dur or
+#' mtime() keeps its first order dense and prunes only the second order, keeping
+#' every row an event moves.  The Laplace information adds its sigma rows on top of this
 #' model.
 #'
 #' @param model rxode2 model (anything `rxModelVars()` accepts; not `linCmt()`, `matExp()` or `indLin()`)
 #' @param eta random-effect parameter names
 #' @param theta swept theta names (those without an eta that need a direction)
-#' @param prune,symmetric build the pruned symmetric layout (default); pruning is
-#'   dropped for modeled alag/F/rate/dur and mtime(); `FALSE` forces the dense grid
+#' @param prune,symmetric build the pruned symmetric layout (default); `FALSE`
+#'   forces the dense grid
 #' @return list: `model` (model text), `z` (state names of `z`), `tangent`
 #'   (state names of the tangent blocks); a pruned (structurally zero) state is
 #'   in neither
@@ -31,9 +31,6 @@
   .mv0 <- rxModelVars(model)
   if (.rxLinNcmt(.mv0)["numLin"] > 0L || length(.mv0$indLin) > 0L) {
     stop("'.rxSensTangent()' does not support linCmt(), matExp() or indLin() models", call. = FALSE)
-  }
-  if (length(unlist(.rxEventSensProp(.mv0))) || isTRUE(as.integer(.mv0$nMtime) > 0L)) {
-    prune <- FALSE
   }
   .old <- options(rxode2.sensPrune = prune, rxode2.sensSymmetric = symmetric)
   on.exit(options(.old))

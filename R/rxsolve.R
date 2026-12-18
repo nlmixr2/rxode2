@@ -1503,9 +1503,10 @@
 #'
 #' @param file Character string giving a file path prefix for out-of-memory
 #'   chunk solving. When set, `rxSolve()` splits subjects into chunks, writes
-#'   each chunk's result to `<file>_chunk_NNNNN.parquet` (or `.rds` if
-#'   `arrow` is unavailable), and returns an `rxSolveOom` object. The manifest
-#'   is saved to `<file>_manifest.rds`. Set to `NULL` (default) to use the
+#'   each chunk's result to `<file>_chunk_NNNNN.parquet` and its parameters
+#'   to `<file>_params_NNNNN.parquet` (or `.rds` if `arrow` is unavailable),
+#'   and returns an `rxSolveOom` object. The manifest is saved to
+#'   `<file>_manifest.rds`; together they persist after the session ends. Set to `NULL` (default) to use the
 #'   normal in-memory path.
 #'
 #'   A chunked solve draws the parameters once in the parent so that every
@@ -4432,6 +4433,23 @@ rxSolve.default <- function(
       "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
       "(tad(), tlast(), podo(), ...) together with an alag() that depends on a sensitivity parameter; ",
       "use forward sensitivities",
+      call. = FALSE
+    )
+  }
+  # The ss solve of a delay() model records the steady-state history that
+  # delay() reads after the dose; no adjoint driver carries its sensitivity
+  # (#2386).  An event table given as params is swapped into events later.
+  if (
+    .ctl$method >= 200L &&
+      isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
+  ) {
+    stop(
+      "adjoint sensitivities do not yet support a steady-state (ss) dose ",
+      "into a delay() model; for forward sensitivities build the model with ",
+      "rxode2(model, calcSens = <parameters>) and solve it with a ",
+      "non-adjoint method",
       call. = FALSE
     )
   }
