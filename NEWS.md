@@ -1487,6 +1487,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
+  the default (jump) event sensitivities; the event-sensitivity code called
+  `dosenum()` as an undeclared C function (#2522).
 - `cvodesadj` weights an infusion window by the `F*amt` the forward solve read:
   after the dose is counted, at the dose's record.  An `f()` that reads
   `dosenum()`, `tlast()` or `podo()` gave a wrong gradient for a modeled
