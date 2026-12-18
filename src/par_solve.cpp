@@ -5778,6 +5778,25 @@ extern "C" const int *rxSsHoldMask(void);
 
 // The states rxSolve(ssCmt=) leaves out keep their value from before the
 // steady-state dose
+// Enters dose ixds into the right-hand side's dose history at xout without
+// handling it: the record's own start of a lagged steady-state infusion whose
+// alag() is 0, which handleSS() runs inline and lists as ignored (#2610).
+static inline void ssDoseHistoryNow(rx_solving_options_ind *ind, int ixds, double xout, int neq) {
+  if (ixds < 0 || ixds >= ind->ndoses || ind->inLhs) return;
+  int rec = ind->idose[ixds], pos = 0;
+  while (pos < ind->n_all_times && ind->ix[pos] != rec) pos++;
+  if (pos >= ind->n_all_times) return;
+  int idx = ind->idx, oIxds = ind->ixds, wh = ind->wh, cmt = ind->cmt,
+    wh100 = ind->wh100, whI = ind->whI, wh0 = ind->wh0;
+  ind->idx = pos; ind->ixds = ixds;
+  getWh(getEvid(ind, rec), &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
+  handleTlastInline(&xout, ind);
+  if (ind->dosenum != dn) _esTlUntracked(ind, neq, firstAny);
+  ind->idx = idx; ind->ixds = oIxds; ind->wh = wh; ind->cmt = cmt;
+  ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+}
+
 struct ssAdvanceScope {
   rx_solving_options_ind *ind;
   double *yp;
@@ -6741,6 +6760,9 @@ void handleSS(int *neq,
                       BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
           ssInfCompApply(true, neq, BadDose, InfusionRate, dose, yp, xout, ind);
+          // alag() = 0: the record's own start arrives now, yet it is ignored
+          // when reached; with a lag of overIi*ii it is an earlier interval's (#2610)
+          if (isSsLag && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
           // Forward eventSens fix: this modeled ON set up the sensitivity forcing,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
