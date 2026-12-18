@@ -4,7 +4,7 @@ rxTest({
   # An infusion window's F*amt weight (and a fixed-rate window's dF weight) is
   # read as the forward solve reads it: after the dose is counted in the dose
   # history, at the dose's record (#2505).
-  .adjWeightMethods <- "cvodesadj"
+  .adjWeightMethods <- c("cvodesadj", "liblsodaadj")
 
   test_that("an infusion's F*amt weight with an f() reading dosenum() matches Richardson differences", {
     skip_on_cran()
@@ -58,6 +58,28 @@ rxTest({
         m = "f(depot) <- expit(tf) + 0.02*t\nalag(depot) <- 0.5\n",
         p = c(ka = 1.2, k = 0.2, tf = 0.4),
         ev = .two(rate = 20)
+      ),
+      # two windows started at one time: each reads its own dose's count
+      modeledDurTied = list(
+        m = paste0(.fD, "dur(depot) <- 50/r"),
+        p = c(ka = 1.2, k = 0.2, tf = 0.4, r = 20),
+        ev = et(amt = 100, cmt = "depot", time = 1, rate = -2) |>
+          et(amt = 60, cmt = "depot", time = 1, rate = -2) |>
+          et(.obs)
+      ),
+      # a covariate that changes at a record tied with the dose: the dose's own
+      modeledDurCovTied = list(
+        m = "f(depot) <- expit(0.4 + 0.3*x)\ndur(depot) <- 50/r",
+        p = c(ka = 1.2, k = 0.2, r = 20),
+        ev = data.frame(
+          id = 1,
+          time = c(0, 6, 6, 10, 20, 30),
+          evid = c(0, 1, 0, 0, 0, 0),
+          amt = c(0, 100, 0, 0, 0, 0),
+          rate = c(0, -2, 0, 0, 0, 0),
+          cmt = "depot",
+          x = c(0, 0, 1, 1, 1, 1)
+        )
       ),
       fixedDur = list(
         m = .fD,

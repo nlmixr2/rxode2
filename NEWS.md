@@ -1482,9 +1482,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
-- `cvodesadj` weights an infusion window by the `F*amt` the forward solve read:
-  after the dose is counted, at the dose's record.  An `f()` that reads
-  `dosenum()`, `tlast()` or `podo()` gave a wrong gradient for a modeled
+- `cvodesadj` and `liblsodaadj` weight an infusion window by the `F*amt` the
+  forward solve read: after the dose is counted, at the dose's record.  An `f()`
+  that reads `dosenum()`, `tlast()`, `podo()`, `newind` or a covariate changing
+  at a record tied with the dose gave a wrong gradient for a modeled
   `rate()`/`dur()` infusion, and for the `f()` parameter of a fixed-rate one
   (#2505).
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
