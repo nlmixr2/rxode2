@@ -88,6 +88,49 @@ rxTest({
       )
     })
   }
+  # a lagged ss record next to records with no link (hand-encoded classic
+  # evids) or to a plain lagged infusion at the same rate keeps its own records
+  # (#2619, #2634)
+  test_that("lagged ss records keep their own records next to unlinked or plain records", {
+    .m <- function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        alag(central) <- 2
+        d / dt(central) <- -cl / v * central
+      })
+    }
+    .row <- function(time, evid, amt, ss = 0, ii = 0, rate = 0) {
+      data.frame(
+        id = 1,
+        time = time,
+        amt = amt,
+        ss = ss,
+        ii = ii,
+        evid = evid,
+        cmt = "central",
+        rate = rate
+      )
+    }
+    .y <- rbind(
+      .row(0, 10109, 20, ii = 24),
+      .row(0, 10108, -20, ii = 24),
+      .row(0, 10101, 20),
+      .row(5, 10101, -20)
+    )
+    .yAlone <- .solve(.m, .row(0, 1, 100, 1, 24, 20))
+    expect_equal(.solve(.m, .y), .yAlone, tolerance = 1e-5)
+    expect_equal(.solve(.m, rbind(.y, .row(0, 1, 40, 2, 24, 20))), .yAlone, tolerance = 1e-5)
+    .a <- .row(0, 1, 100, 2, 24, 20)
+    .p <- .row(0, 1, 60, 0, 0, 20)
+    .b <- .row(0, 1, 40, 2, 24, 20)
+    .sum <- .solve(.m, transform(.a, ss = 1)) + .solve(.m, .p) + .solve(.m, transform(.b, ss = 1))
+    expect_equal(.solve(.m, rbind(.a, .p, .b)), .sum, tolerance = 1e-5)
+    expect_equal(.solve(.m, rbind(.p, .a, .b)), .sum, tolerance = 1e-5)
+    expect_equal(.solve(.m, rbind(.p, .a)), .solve(.m, transform(.a, ss = 1)) + .solve(.m, .p), tolerance = 1e-5)
+  })
   # splitInfusion() copies a lagged ss row into each compartment; each copy
   # keeps its own records, as separate doses into each compartment do
   for (.kind in c("drate", "mrate")) {
