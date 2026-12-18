@@ -5776,8 +5776,6 @@ static inline double ssInfRates(rx_solving_options_ind *ind, int infB, int infE,
 
 extern "C" const int *rxSsHoldMask(void);
 
-// The states rxSolve(ssCmt=) leaves out keep their value from before the
-// steady-state dose
 // Enters dose ixds into the right-hand side's dose history at xout without
 // handling it: the record's own start of a lagged steady-state infusion whose
 // alag() is 0, which handleSS() runs inline and lists as ignored (#2610).
@@ -5797,6 +5795,8 @@ static inline void ssDoseHistoryNow(rx_solving_options_ind *ind, int ixds, doubl
   ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
 }
 
+// The states rxSolve(ssCmt=) leaves out keep their value from before the
+// steady-state dose
 struct ssAdvanceScope {
   rx_solving_options_ind *ind;
   double *yp;
@@ -6545,6 +6545,8 @@ void handleSS(int *neq,
           // REprintf("Assign ind->ixds to %d (idx: %d) #5\n", ind->ixds, ind->idx);
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0], BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
+          // alag() = 0: as for an infusion shorter than ii (#2610)
+          if (isSsLag && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
         }
         // REprintf("Assign ind->ixds to %d (idx: %d) #5a\n", ind->ixds, ind->idx);
         // yp is last solve or y0

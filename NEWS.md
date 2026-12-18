@@ -1902,8 +1902,8 @@
   time could read the state of an earlier record.
 
 ### Steady state
-- A steady-state infusion shorter than `ii` in a model whose `alag()` is 0 now
-  enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
+- A steady-state infusion shorter or longer than `ii` in a model whose
+  `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
   `alag()` line; `dosenum()` there stayed 0 (#2610).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads

@@ -64,6 +64,36 @@ rxTest({
     }
   })
 
+  test_that("the right-hand side counts a steady-state infusion longer than ii with alag() = 0", {
+    h <- 0.05
+    m <- .mod("lag")
+    for (args in list(list(dur = 20), list(dur = 30), list(rate = 6))) {
+      .lbl <- paste(names(args), args[[1]])
+      e <- do.call(et, c(list(amt = 120, cmt = "depot", ss = 1, ii = 12, time = 0), args)) |>
+        et(seq(0, 20, by = h))
+      r <- .rhsLhs(m, e, c(lag = 0), h)
+      .expectRhsLhs(r, .lbl)
+      expect_equal(r$dn, rep(1, r$n - 1), tolerance = 1e-6, label = .lbl)
+    }
+  })
+
+  test_that("a second zero-lag steady-state infusion counts at its own record", {
+    h <- 0.05
+    m <- .mod("lag")
+    e <- et(amt = 120, dur = 2, cmt = "depot", ss = 1, ii = 12, time = 0) |>
+      et(amt = 60, dur = 2, cmt = "depot", ss = 1, ii = 12, time = 10) |>
+      et(seq(0, 20, by = h))
+    r <- .rhsLhs(m, e, c(lag = 0), h)
+    n <- r$n
+    .t <- r$s$time[-n]
+    # the second ss = 1 record resets the integrated states over the step into it
+    .k <- abs(.t - (10 - h)) > h / 2
+    expect_equal(r$dn[.k], r$s$dn[-n][.k], tolerance = 1e-6)
+    expect_equal(r$tl[.k], r$s$tl[-n][.k], tolerance = 1e-6)
+    expect_equal(r$dn[.t > 10 + h / 2], rep(2, sum(.t > 10 + h / 2)), tolerance = 1e-6)
+    expect_equal(r$tl[.t > 10 + h / 2], rep(10, sum(.t > 10 + h / 2)), tolerance = 1e-6)
+  })
+
   test_that("a later dose counts once more after a zero-lag steady-state infusion", {
     h <- 0.05
     m <- .mod("lag")
