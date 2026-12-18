@@ -3,6 +3,9 @@ rxTest({
   # factor levels from `idLvl` (unless `setLvl` is FALSE), push one aggregated
   # warning per internal solve id in `ids`, then flush listing `maxIds` subjects.
   .warnLabels <- function(idLvl, ids, setLvl = TRUE, maxIds = 64L) {
+    # RSprintf() prints nothing while the C-level silent flag is set, which an
+    # earlier test can leave set (rxSuppressMsg())
+    rxSetSilentErr(0L)
     .out <- capture.output(
       .Call("_rxTestSolveWarnLabels", idLvl, ids, setLvl, as.integer(maxIds), PACKAGE = "rxode2")
     )

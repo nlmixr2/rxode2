@@ -175,7 +175,15 @@ static inline int rk4sInfusionEventCmt(int evid, int nBase, bool ss = false) {
 // periods' infusions it carries in); fOn: a fixed window's F there.
 struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                     bool fixed = false; double dfW = 0.0, tOn = 0.0, tF = 0.0, fOn = 1.0; int key = -1; bool ss = false; int ni = 2;
-                    bool win = false; };   // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
+                    bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
+                    bool cut = false; };   // ended by a reset or steady-state dose that cancelled it: its end does not move
+
+// A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
+// modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
+static inline void rk4sCutModeledWindows(std::vector<rk4s_infus> &infus, size_t step, double t) {
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (!infus[w].fixed && infus[w].offStep == (size_t)-1 && infus[w].tOn < t) { infus[w].offStep = step; infus[w].cut = true; }
+}
 
 // window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
 static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
@@ -267,6 +275,24 @@ static inline int rk4sInfusionStartKey(rx_solving_options_ind *ind, int idx) {
   return getDoseNumberFromIndexScan(ind, idx);
 }
 
+// Whether F is the window of a cancelled infusion whose stop has start key `key`.
+static inline bool rk4sInfusionCutBy(const rk4s_infus &F, int cmt, bool fixed, int key) {
+  return key >= 0 && F.key == key && F.cut && F.fixed == fixed && F.cmt == cmt;
+}
+
+// Whether F is an open window into cmt that a stop of this kind may close.
+static inline bool rk4sInfusionOpenFor(const rk4s_infus &F, int cmt, bool fixed, int key, bool isDur) {
+  return F.fixed == fixed && F.cmt == cmt && F.offStep == (size_t)-1 &&
+    (!fixed || key < 0 || F.isDur == isDur);
+}
+
+// Index of the oldest open ss window into cmt for a stop without a start key, or -1.
+static inline int rk4sInfusionOldestSs(const std::vector<rk4s_infus> &infus, int cmt, bool fixed, bool isDur) {
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (infus[w].ss && rk4sInfusionOpenFor(infus[w], cmt, fixed, -1, isDur)) return (int)w;
+  return -1;
+}
+
 // Index of the open window into cmt that a stop with start key `key` closes: the
 // window with that key; for a stop without one, pushed by an ss = 1 infusion, the
 // oldest open ss window (the earlier periods' infusions of a long ss = 1 infusion
@@ -275,17 +301,15 @@ static inline int rk4sInfusionStartKey(rx_solving_options_ind *ind, int idx) {
 // stop is flagged as a fixed-rate stop whatever the kind, so it is not filtered.
 static inline int rk4sInfusionCloseIdx(const std::vector<rk4s_infus> &infus, int cmt, bool fixed, int key,
                                        bool isDur = false) {
-  auto open = [&](const rk4s_infus &F) {
-    return F.fixed == fixed && F.cmt == cmt && F.offStep == (size_t)-1 &&
-      (!fixed || key < 0 || F.isDur == isDur);
-  };
-  if (key < 0)
-    for (size_t w = 0; w < infus.size(); ++w)
-      if (open(infus[w]) && infus[w].ss) return (int)w;
+  if (key < 0) {
+    int ss = rk4sInfusionOldestSs(infus, cmt, fixed, isDur);
+    if (ss >= 0) return ss;
+  }
   int last = -1;
   for (size_t w = infus.size(); w-- > 0;) {
     const rk4s_infus &F = infus[w];
-    if (!open(F)) continue;
+    if (rk4sInfusionCutBy(F, cmt, fixed, key)) return -1;   // the stop of a cancelled infusion
+    if (!rk4sInfusionOpenFor(F, cmt, fixed, key, isDur)) continue;
     if (key >= 0 && F.key == key) return (int)w;
     if (last < 0) last = (int)w;
   }
@@ -8557,6 +8581,12 @@ static inline void rksFtT(const double *ftx, const double *ftp, const double *r,
 // read.  Otherwise the anticipating term lam_j(t_n) += h F_Xd_ij(t_n+tau)
 // lam_i(t_n+tau) after each step (first order in h).  No-op unless the model
 // has delay().
+// lhs index of the stiff DDE expansion's dJ/d(delay()) block (rx__adjJd_), between dJ/dy and F_Xd; -1 if none
+static inline int rk4sJdOff(const rx_solving_options *op, int nb) {
+  int n3 = nb * nb * nb;
+  if (op->adjJyOff < 0 || op->adjFxdOff != op->adjJyOff + 2 * n3) return -1;
+  return op->adjJyOff + n3;
+}
 struct rk4s_dde {
   bool active = false, hasDtau = false, exact = false;
   int nBase = 0, nfx = 0, np = 0, cSub = 0, eff = 0, fxdOff = -1, dlagOff = -1;
@@ -8579,6 +8609,8 @@ struct rk4s_dde {
   rxAdjHeapVec qL, qR;
   size_t curN = 0;   // the step the sweep is on: a history read before it is deferred to qL/qR
   rxAdjHeapVec ftFXd, ftTAU;   // a Rosenbrock step's df/dt: F_Xd / tau at its two times (rksFtTimes), per step
+  // a Rosenbrock step's frozen J reads the history too: dJ/d(delay(y_m)) at its start, ((a*nb+b)*nb+m) per step
+  rxAdjHeapVec Jd0;
   std::vector<size_t> stOff;
   double t0Hist = 0.0;
   double btime(size_t m) const {
@@ -8611,6 +8643,8 @@ struct rk4s_dde {
     size_t nStep = r.nStep(); int ndt = nfx*np;
     FXd.resize(nStep*nfx); TAU.resize(nStep*nfx); if (hasDtau) DTAU.resize(nStep*ndt);
     stAOff.clear(); stTOff.clear(); stT.clear();
+    // F_Xd / tau are read at (t_n, y_n): the recorded start state, not stage 0 (Radau's is at c_0 h)
+    bool haveY0 = r.yStart.size() == nStep * (size_t)nb;
     for (size_t n = 0; n < nStep; ++n) {
       const double *a0 = stageStart(n);
       if (hasDtau || dlagOff >= 0) {   // the arrivals' state (stateAt)
@@ -8618,8 +8652,9 @@ struct rk4s_dde {
         stAOff.push_back((size_t)(a0 - r.a.data())); stTOff.push_back(stT.size());
         for (int i = 0; i < ns; ++i) stT.push_back(r.t0[n] + c[i] * r.h[n]);
       }
+      const double *y0 = haveY0 ? &r.yStart[n * nb] : a0;
       for (int q = 0; q < eff_; ++q) Ascratch[q] = 0.0;
-      for (int q = 0; q < nb; ++q) Ascratch[q] = a0[q];
+      for (int q = 0; q < nb; ++q) Ascratch[q] = y0[q];
       rxAdjCovStepScope _cs(r.t0[n], r.h[n]);
       rk4sCtxScope _cx(&r, n, ind);   // the on flags and dose history step n was integrated with
       rk4sDelayStep _ds(ind, r.t0[n], r.h[n]);
@@ -8629,6 +8664,21 @@ struct rk4s_dde {
       if (hasDtau) for (int q = 0; q < ndt; ++q) DTAU[n*ndt+q] = ind->lhs[dtauOff+q];
     }
   }
+  // true when the subject's delay history is exactly the recorded steps
+  bool histIsRecord(const rx_solving_options_ind *ind) const {
+    const rk4s_rec &r = *rec; size_t nStep = r.nStep(), nb = (size_t)nBase;
+    if (nStep == 0 || r.yEnd.size() != nStep * nb || r.yStart.size() != nStep * nb) return false;
+    if (ind->delayHistN != (int)nStep || ind->delayHist == NULL) return false;
+    int stride = ind->delayHistStride;
+    for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return false;
+    return true;
+  }
+  // step n's dJ/d(delay(y)) from the lhs just evaluated at its start
+  void copyJd0(size_t n, const rx_solving_options_ind *ind, int jdOff, int njd) {
+    double *jd = &Jd0[n * (size_t)njd];
+    for (int q = 0; q < njd; ++q) jd[q] = ind->lhs[jdOff + q];
+    rk4sZeroOffRows(rk4sCtxOn(*rec, n), jd, nBase, (size_t)nfx);
+  }
   // The exact form, when the subject's history is the recorded steps: nS(n) stages of step n, cOf(n, i) their c,
   // stageY(n, i) their states.
   template<class NS, class CO, class SY>
@@ -8637,9 +8687,7 @@ struct rk4s_dde {
     exact = false;
     if (!active || rec == NULL) return;
     const rk4s_rec &r = *rec; size_t nStep = r.nStep(); int nb = nBase, nfp = nb * np;
-    if (nStep == 0 || r.yEnd.size() != nStep * (size_t)nb || r.yStart.size() != nStep * (size_t)nb || ind->delayHistN != (int)nStep || ind->delayHist == NULL) return;
-    int stride = ind->delayHistStride;
-    for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return;
+    if (!histIsRecord(ind)) return;
     t0Hist = ind->delayT0;
     int fxdOff = op->adjFxdOff, tauOff = op->adjTauOff;
     stOff.clear(); size_t tot = 0;
@@ -8650,6 +8698,8 @@ struct rk4s_dde {
     rxAdjAssign(FXd0, nStep * nfx, 0.0); rxAdjAssign(TAU0, nStep * nfx, 0.0);
     rxAdjAssign(Je, nStep * nfx, 0.0); rxAdjAssign(FPe, nStep * nfp, 0.0);
     rxAdjAssign(FXde, nStep * nfx, 0.0); rxAdjAssign(TAUe, nStep * nfx, 0.0);
+    int njd = nfx * nb, jdOff = rk4sJdOff(op, nb);
+    if (jdOff >= 0) rxAdjAssign(Jd0, nStep * (size_t)njd, 0.0); else Jd0.clear();
     rxAdjVec fx(nfx), fp(nfp);
     // F_X / F_p into fx/fp, F_Xd / tau into fxd/tau, at (t, y) of step n
     auto at = [&](size_t n, double t, const double *y, double *fxo, double *fpo, double *fxd, double *tau) {
@@ -8665,6 +8715,7 @@ struct rk4s_dde {
         at(n, r.t0[n] + c * h, stageY(n, i), fx.data(), fp.data(), &sFXd[k*nfx], &sTAU[k*nfx]);
       }
       at(n, r.t0[n], &r.yStart[n*nb], &J0[n*nfx], &FP0[n*nfp], &FXd0[n*nfx], &TAU0[n*nfx]);
+      if (jdOff >= 0) copyJd0(n, ind, jdOff, njd);
       at(n, r.t0[n] + h, &r.yEnd[n*nb], &Je[n*nfx], &FPe[n*nfp], &FXde[n*nfx], &TAUe[n*nfx]);
     }
     rxAdjAssign(pL, (nStep + 1) * (size_t)nb, 0.0); rxAdjAssign(pR, (nStep + 1) * (size_t)nb, 0.0);
@@ -8728,6 +8779,23 @@ struct rk4s_dde {
     size_t k = stOff[n] + i; double h = rec->h[n], c = sC[k], ts = rec->t0[n] + c * h;
     int side = (c == 0.0) ? 1 : ((ts == rec->t0[n] + h) ? -1 : 0);
     for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfx], &sTAU[k*nfx], a, w[a], mu, 0);
+  }
+  // The frozen J of Rosenbrock step n (at its start) reads the history: with w the cotangent of stage i's
+  // W-solve and k its stage, the history of y_m at t0 - tau_am takes w_a (dJ_ab/dyd_m) k_b
+  void jStage(size_t n, const double *w, const double *k, std::vector<double> &mu) {
+    if (!exact || Jd0.empty()) return;
+    const double *jd = &Jd0[n * (size_t)nfx * nBase], *tau = &TAU0[n*nfx];
+    double t0n = rec->t0[n];
+    for (int a = 0; a < nBase; ++a) {
+      if (w[a] == 0.0) continue;
+      for (int m = 0; m < nBase; ++m) {
+        double tj = tau[a*nBase + m];
+        if (tj <= 0.0) continue;
+        double c = 0.0;
+        for (int b = 0; b < nBase; ++b) c += jd[(a*nBase + b)*nBase + m] * k[b];
+        if (c != 0.0) addZ(fwdTd(t0n, 1, tj), m, c * w[a], mu, 0);
+      }
+    }
   }
   // A Rosenbrock step's df/dt difference (f(t2) - f(t1)) / (t2 - t1) at its start state also reads the history at
   // t1 - tau and t2 - tau: F_Xd / tau there for step n (stage0(n) its start state), before the sweeps
@@ -8813,21 +8881,42 @@ struct rk4s_dde {
     return lo;
   }
   // The base states at t into A (eff wide, the rest 0): linear between the two of
-  // step m's own stages nearest t on either side (the nearest one past them), so
-  // never across an event at a step boundary.
+  // step m's own points nearest t on either side (the nearest one past them), so
+  // never across an event at a step boundary.  The points are the step's start and
+  // end states y_n, y_n+1 when recorded (they win a tie), then its stages: a Radau
+  // step has no stage at t_n, where a delayed dose arrives.
+  // step m's point k: -2 the start, -1 the end, k >= 0 its stage k
+  double pointT(size_t m, long k) const {
+    if (k == -2) return rec->t0[m];
+    if (k == -1) return rec->t0[m] + rec->h[m];
+    return stT[stTOff[m] + (size_t)k];
+  }
+  const double *pointY(size_t m, long k) const {
+    if (k == -2) return &rec->yStart[m * nBase];
+    if (k == -1) return &rec->yEnd[m * nBase];
+    return &rec->a[stAOff[m] + (size_t)k * nBase];
+  }
+  // step m's points nearest t at or below (lo) and at or above (hi); -3 when none
+  void pointBracket(double t, size_t m, long &lo, long &hi) const {
+    size_t i0 = stTOff[m], i1 = (m + 1 < stTOff.size()) ? stTOff[m + 1] : stT.size();
+    bool ends = rec->yStart.size() == rec->nStep() * (size_t)nBase &&
+      rec->yEnd.size() == rec->yStart.size();
+    lo = -3; hi = -3;
+    for (long k = ends ? -2 : 0; k < (long)(i1 - i0); ++k) {
+      double tt = pointT(m, k);
+      if (tt <= t && (lo == -3 || tt > pointT(m, lo))) lo = k;
+      if (tt >= t && (hi == -3 || tt < pointT(m, hi))) hi = k;
+    }
+  }
   void stateAt(double t, size_t m, double *A) const {
     for (int q = 0; q < eff; ++q) A[q] = 0.0;
-    size_t i0 = stTOff[m], i1 = (m + 1 < stTOff.size()) ? stTOff[m + 1] : stT.size();
-    long lo = -1, hi = -1;
-    for (size_t i = i0; i < i1; ++i) {
-      if (stT[i] <= t && (lo < 0 || stT[i] > stT[lo])) lo = (long)i;
-      if (stT[i] >= t && (hi < 0 || stT[i] < stT[hi])) hi = (long)i;
-    }
-    if (lo < 0) lo = hi;
-    if (hi < 0) hi = lo;
-    const double *ya = &rec->a[stAOff[m] + (size_t)(lo - (long)i0) * nBase];
-    const double *yb = &rec->a[stAOff[m] + (size_t)(hi - (long)i0) * nBase];
-    double w = (stT[hi] > stT[lo]) ? (t - stT[lo]) / (stT[hi] - stT[lo]) : 0.0;
+    long lo, hi;
+    pointBracket(t, m, lo, hi);
+    if (lo == -3) lo = hi;
+    if (hi == -3) hi = lo;
+    const double *ya = pointY(m, lo), *yb = pointY(m, hi);
+    double tl = pointT(m, lo), th = pointT(m, hi);
+    double w = (th > tl) ? (t - tl) / (th - tl) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }
   // dlag_j/dp of a bolus d into j, read at its landing time with the state at the start of step sd (as cvodesadj
@@ -9025,7 +9114,7 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
     const rk4s_infus &F = infus[w];
     rk4sInfusTerm T; T.k = (int)w; T.c = F.cmt; T.fm = T.fd = T.of = T.od = 0.0;
     T.on = F.onStep; T.off = (F.offStep == (size_t)-1) ? nStep : std::min(F.offStep, nStep);
-    bool hasOff = F.offStep != (size_t)-1 && F.offStep < nStep;
+    bool hasOff = F.offStep != (size_t)-1 && F.offStep < nStep && !F.cut;
     if (F.fixed) {   // fixed rate/dur: F scales the rate (dur) or the duration (rate)
       if (!haveDf) continue;
       if (F.isDur) T.fd = F.dfW;
@@ -9822,6 +9911,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       for (int j = 0; j < nBase; ++j) { double v = 0; for (int ii = 0; ii < nBase; ++ii) v += fx[ii*nBase+j]*rhsbar[ii]; ubar[j] = v; }
       for (int p = 0; p < np; ++p) { double v = 0; for (int ii = 0; ii < nBase; ++ii) v += fp[ii*np+p]*rhsbar[ii]; muR[p] += v; }
       dde.stage(n, i, rhsbar.data(), muR);
+      dde.jStage(n, rhsbar.data(), &rec.k[(n*s+i)*nBase], muR);
       infM.forcing(n, rhsbar.data(), muR);   // infusion and bioavailability forcing
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
@@ -10021,6 +10111,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int j = 0; j < n; ++j) { double v=0; for (int a=0;a<n;++a) v += fx[a*n+j]*rhsbar[a]; ubar[j]=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*rhsbar[a]; muR[p]+=v; }
         dde.stage(nn, i, rhsbar.data(), muR);
+        dde.jStage(nn, rhsbar.data(), &P.kf[i*n], muR);
         if (jpOff >= 0) { const double *ki=&P.kf[i*n]; for (int p=0;p<np;++p){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jp[(a*n+b)*np+p]*ki[b]; v+=rhsbar[a]*sb;} muR[p]+=v; } }
         if (jyOff >= 0) { const double *ki=&P.kf[i*n]; for (int c=0;c<n;++c){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jy[(a*n+b)*n+c]*ki[b]; v+=rhsbar[a]*sb;} ybar[c]+=v; } }
         for (int j = 0; j < i; ++j) { double g=Tm.gam[i*s+j]; if (g!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=(g/h)*rhsbar[m]; } }
@@ -10479,9 +10570,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (_evCur == 3) {                                  // reset -> lambda := 0
           rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = 0; _d.amt = 0.0; _d.type = 3;
           doseRec.push_back(_d);
+          rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
+          if (_wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF)
+            rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
@@ -10565,7 +10659,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.tOn = _f.tF = xout; _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
-              _infusOnPre = ind->InfusionRate[_cmtD];
+              // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it
+              bool _ssOn = _wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF;
+              _infusOnPre = _ssOn ? 0.0 : ind->InfusionRate[_cmtD];
             } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
               int _w = rk4sInfusionCloseIdx(infusRec, _cmtD, false, rk4sInfusionStartKey(ind, ind->ix[i]));
               if (_w >= 0) infusRec[_w].offStep = rec.nStep();   // close its window

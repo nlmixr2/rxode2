@@ -51,7 +51,7 @@ RX_TLS_OBJ(static, std::vector<abRecCall>, abAdjCalls);
 static thread_local rk4s_rec              *abAdjDde    = NULL;
 // the base state just before each dose record (by sorted position) when a modeled alag()
 // moves it: the lag term needs f(x-) at the landing time, and a replace has lost x-
-static thread_local std::vector<std::vector<double> > abAdjPre;
+RX_TLS_OBJ(static, std::vector<std::vector<double> >, abAdjPre);
 
 static inline void abAdjSavePre(rx_solving_options *op, rx_solving_options_ind *ind, int i, const double *yp) {
   if (!abAdjActive || op->adjDlagOff < 0 || !isDose(getEvid(ind, ind->ix[i]))) return;
