@@ -346,6 +346,9 @@ rxode2 <- # nolint
     }
     .udfEnvLocal(envir)
     .rxState$fullPrint <- fullPrint
+    # the flag is for the messages of this compile only
+    .rxSilentPrev <- .rxGetSilent()
+    on.exit(rxSetSilentErr(.rxSilentPrev), add = TRUE)
     rxSuppressMsg()
     rxParseSuppressMsg()
     # named where it is used, so a `rxModelName()` method sees the model

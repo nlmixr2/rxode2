@@ -424,6 +424,11 @@ rxSuppressMsg <- function() {
   invisible(NULL)
 }
 
+# current value of the C silent flag (every setter writes the same C global)
+.rxGetSilent <- function() {
+  .Call(`_rxode2_rxGetSilentErr`)
+}
+
 #' Sync options with rxode2 variables
 #'
 #'
