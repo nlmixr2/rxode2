@@ -575,7 +575,14 @@
   .odeSh <- .rxSeShare(
     lapply(.st, function(i) {
       .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
-      if (.rxSEisZero(.d) || identical(.d, 0) || !inherits(.d, "Basic")) symengine::S(0) else .d
+      if (inherits(.d, "Basic")) {
+        .d
+      } else if (is.numeric(.d) && length(.d) == 1L) {
+        # (a constant right-hand side such as d/dt(x) = 1 is a plain number in the model environment)
+        symengine::S(.d)
+      } else {
+        symengine::S(0)
+      }
     }),
     "rx_adjsh_"
   )

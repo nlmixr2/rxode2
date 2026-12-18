@@ -58,5 +58,8 @@ rxTest({
     expect_match(.t, "Rx_pow_di(delay(y, tau),2)", fixed = TRUE)
     .ex <- rxode2::.rxAdjointExpand("d/dt(y)=0\nd/dt(z)=delay(y,tau)^2", "tau")$text
     expect_match(.ex, "d/dt(z)=Rx_pow_di(delay(y, tau),2)", fixed = TRUE)
+    # a constant right-hand side (d/dt(x) = 1) is kept
+    .ex <- rxode2::.rxAdjointExpand("d/dt(x)=1\nd/dt(y)=0\nd/dt(z)=x*delay(y,tau)", "tau")$text
+    expect_match(.ex, "d/dt(x)=1\n", fixed = TRUE)
   })
 })
