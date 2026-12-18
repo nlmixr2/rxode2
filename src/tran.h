@@ -204,6 +204,25 @@ lhs symbols?
 
 extern symtab tb;
 
+// The state (de index) whose sensitivity `v` is (rx__sens_<state>_BY_...,
+// first or second order), or -1.  The longest declared state name wins.
+static inline int sensBaseDe(const char *v) {
+  if (strncmp(v, "rx__sens_", 9) != 0) return -1;
+  const char *r = v + 9;
+  int best = -1;
+  size_t bestN = 0;
+  for (int j = 0; j < tb.de.n; j++) {
+    const char *s = tb.de.line[j];
+    size_t n = strlen(s);
+    if (n > bestN && strncmp(s, "rx__sens_", 9) != 0 && strncmp(r, s, n) == 0 &&
+        strncmp(r + n, "_BY_", 4) == 0) {
+      best = j;
+      bestN = n;
+    }
+  }
+  return best;
+}
+
 static inline int parse_micro_constant(const char *name, char *cmt1, char *cmt2) {
   int non_depleting = 0;
   char name_copy[256];

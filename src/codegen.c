@@ -1069,6 +1069,31 @@ static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
   return at0;
 }
 
+// calc_jac's tail: zero each df()/dy() row whose d/dt() is gated off, by the
+// same _ON factors the rhs carries (parseDdt.h): the state itself and, for a
+// sensitivity state, the state it is a sensitivity of
+static void cgJacOffRows(void) {
+  const char *pre = "__PDStateVar__[__DDT";
+  const size_t preN = strlen(pre);
+  const int n = tb.de.n;
+  if (!found_jac || !good_jac || n <= 0) return;
+  char *row = (char*)rxMemRalloc(fixed, n, sizeof(char));
+  memset(row, 0, (size_t)n);
+  for (int i = 0; i < sbPm.n; i++) {
+    if (sbPm.lType[i] != TJAC) continue;
+    const char *s = strstr(sbPm.line[i], pre);
+    int k;
+    if (s != NULL && sscanf(s + preN, "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
+  }
+  for (int k = 0; k < n; k++) {
+    if (!row[k] || tb.idu[k] == 0) continue;
+    int base = sensBaseDe(tb.de.line[k]);
+    sAppend(&sbOut, "  if (!_ON[__DDT%d__]", k);
+    if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
+    sAppend(&sbOut, ") for (unsigned int _c = 0; _c < __NROWPD__; ++_c) __PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
+  }
+}
+
 // whether function show_ode (dydt or calc_jac) emits line i: neither emits
 // f(), alag(), rate(), dur(), x(0) and past() lines; the df()/dy() lines are
 // calc_jac's only
@@ -1814,6 +1839,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
       //sAppendN(&sbOut, "  free(__ld_DDtStateVar__);\n");
+      cgJacOffRows();
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->jac_counter[0]++;\n", 52);
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_ini){
