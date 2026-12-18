@@ -873,9 +873,15 @@
       .idx <- rep(seq_len(nrow(.add)), .n)
       .k <- sequence(.n) - 1L
       .new <- .add[.idx, , drop = FALSE]
-      .new$time <- .new$time + .k * ifelse(.exp[.idx], .new$ii, 0)
+      .rep <- .exp[.idx] & .k > 0L
+      # ii * k keeps time units (ifelse() would drop them)
+      .new$time <- .new$time + .new$ii * (.k * .exp[.idx])
       .new$addl[.exp[.idx]] <- 0L
-      .new$ii[.exp[.idx]] <- 0
+      .new$ii[.exp[.idx]] <- .new$ii[.exp[.idx]] * 0
+      # an evid=4 series resets only on its first dose (#1351)
+      if (!is.null(.new$evid)) {
+        .new$evid[.rep & .new$evid == 4] <- 1L
+      }
       .add <- .new
     }
   }
