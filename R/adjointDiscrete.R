@@ -570,13 +570,16 @@
     }
     rxode2::rxFromSE(.d)
   }
-  .odeLines <- vapply(
-    .st,
-    function(i) {
-      sprintf("d/dt(%s)=%s", i, .fromSE(paste0("rx__d_dt_", i, "__")))
-    },
-    character(1)
+  # the right-hand sides are written once for all states, their common sub-expressions as temporaries
+  # (`rx_adjsh_<k>__`, ahead of the lines)
+  .odeSh <- .rxSeShare(
+    lapply(.st, function(i) {
+      .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
+      if (.rxSEisZero(.d) || identical(.d, 0) || !inherits(.d, "Basic")) symengine::S(0) else .d
+    }),
+    "rx_adjsh_"
   )
+  .odeLines <- sprintf("d/dt(%s)=%s", .st, .odeSh$text)
   # Preserve modeled dosing modifiers (f/alag/rate/dur) so the forward primal
   # applies the same dosing as the real model.
   .fLines <- character(0)
@@ -1048,13 +1051,14 @@
   .mv0 <- rxode2::rxModelVars(object)
   # (calcSens holds the normalized spelling THETA_1_ of a model's THETA[1])
   .outPar <- setdiff(
-    .outPar,
+    grep(.rxSeSharedRe, .outPar, value = TRUE, invert = TRUE),
     c(.mv0$params, if (length(.mv0$params)) .rxSensNameSE(.mv0$params), .mv0$lhs, .mv0$state, "t", "time", "pi")
   )
   .outPar <- if (length(.outPar)) sprintf("param(%s)", paste(.outPar, collapse = ", "))
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
+      .odeSh$defs,
       .odeLines,
       .carry$ode,
       .fLines,
@@ -1316,6 +1320,56 @@
   inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
+#' A symengine `Subs(Derivative(F(...), ...), ...)` node of a step function, resolved without its values
+#'
+#' The graph version of the tuple rules of `.rxSubsTupleExpand()`: the derivative of a comparison, of `ifelse()` with
+#' respect to its condition or of a second order is 0 almost everywhere, and the first derivative of `ifelse(C, v, B)`
+#' with respect to a branch `v` (C and B free of substitution variables) is `ifelse(C, 1, 0)`.
+#' @param e a symengine node of type `Subs`
+#' @return `NULL` (not such a node: it is written whole), or a list: `lit` (the text, or its tail after
+#'   `ifelse(<cond>`), `fn`, and `cond` (the condition node, when `lit` is a tail)
+#' @noRd
+.rxSeSubsStep <- function(e) {
+  .a <- symengine::get_args(e)
+  if (length(.a) < 3L || !identical(symengine::get_type(.a[[1L]]), "Derivative")) {
+    return(NULL)
+  }
+  .d <- symengine::get_args(.a[[1L]])
+  .f <- .d[[1L]]
+  if (!identical(symengine::get_type(.f), "FunctionSymbol")) {
+    return(NULL)
+  }
+  .fn <- symengine::get_name(.f)
+  if (.fn %in% .rxSEstepFun) {
+    return(list(lit = "0", fn = .fn))
+  }
+  if (.fn != "ifelse") {
+    return(NULL)
+  }
+  if (length(.d) > 2L) {
+    return(list(lit = "0", fn = .fn))
+  }
+  .v <- as.character(.d[[2L]])
+  .fa <- symengine::get_args(.f)
+  .is <- vapply(
+    seq_along(.fa),
+    function(.i) {
+      identical(symengine::get_type(.fa[[.i]]), "Symbol") &&
+        identical(as.character(.fa[[.i]]), .v)
+    },
+    NA
+  )
+  if (.is[1L]) {
+    return(list(lit = "0", fn = .fn))
+  }
+  .w <- which(.is[2:3])
+  .xi <- function(.x) any(startsWith(as.character(symengine::free_symbols(.x)), "_xi_"))
+  if (length(.w) != 1L || .xi(.fa[[1L]]) || .xi(.fa[[4L - .w]])) {
+    return(NULL)
+  }
+  list(lit = if (.w == 1L) ", 1, 0)" else ", 0, 1)", fn = .fn, cond = .fa[[1L]])
+}
+
 #' Write symengine expressions with their common sub-expressions shared
 #'
 #' The entries of a derivative table repeat the same factors (the partial derivatives of the right-hand side, the
@@ -1398,13 +1452,24 @@
     .k <- paste0(.h, "#", length(.ids) + 1L)
     .bk[[.h]] <- c(.ids, .k)
     .kids <- character(0)
-    # only arithmetic and elementary functions are opened; anything else (a model function, its derivative) is
-    # written whole, as rxFromSE() writes it
+    .lit <- NULL
+    .fn <- NULL
+    # only arithmetic and elementary functions (and ifelse() and the comparisons) are opened; anything else (a model
+    # function, its derivative) is written whole, as rxFromSE() writes it
     if (.ty %in% .open) {
       .a <- symengine::get_args(.e)
       .kids <- vapply(.a, .visit, "", USE.NAMES = FALSE)
+    } else if (.ty == "FunctionSymbol" && (.fn <- symengine::get_name(.e)) %in% c("ifelse", .rxSEstepFun)) {
+      .a <- symengine::get_args(.e)
+      .kids <- vapply(.a, .visit, "", USE.NAMES = FALSE)
+    } else if (.ty == "Subs" && !is.null(.sd <- .rxSeSubsStep(.e))) {
+      # a derivative of a step function: 0, or ifelse(cond, 1, 0) (see .rxSubsTupleExpand()); the substituted value
+      # (the whole branch) is never read
+      .lit <- .sd$lit
+      .fn <- .sd$fn
+      if (!is.null(.sd$cond)) .kids <- .visit(.sd$cond)
     }
-    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids)
+    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids, lit = .lit, fn = .fn)
     .cn[[.k]] <- 1L
     .k
   }
@@ -1428,7 +1493,9 @@
       return(.t)
     }
     .n <- .nd[[.k]]
-    if (!length(.n$kids)) {
+    if (!is.null(.n$lit)) {
+      .t <- if (length(.n$kids)) paste0("ifelse(", .write(.n$kids), .n$lit) else .n$lit
+    } else if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
       .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) {
@@ -1442,10 +1509,30 @@
     } else {
       .kt <- vapply(.n$kids, .write, "", USE.NAMES = FALSE)
       .t <- NULL
-      if (.n$type == "Add") {
-        .t <- paste(vapply(.kt, .par, ""), collapse = "+")
+      if (.n$type == "FunctionSymbol") {
+        .op <- c(
+          rxEq = "==",
+          rxNeq = "!=",
+          rxGeq = ">=",
+          rxLeq = "<=",
+          rxLt = "<",
+          rxGt = ">",
+          rxAnd = "&&",
+          rxOr = "||"
+        )
+        .t <- if (.n$fn %in% names(.op) && length(.kt) == 2L) {
+          paste0("(", .kt[1L], .op[[.n$fn]], .kt[2L], ")")
+        } else if (.n$fn == "rxNot" && length(.kt) == 1L) {
+          paste0("(!(", .kt, "))")
+        } else {
+          paste0(.n$fn, "(", paste(.kt, collapse = ", "), ")")
+        }
+      } else if (.n$type == "Add") {
+        # (the zero terms a step derivative leaves go: a + 0, 0 * a)
+        .kt <- .kt[.kt != "0"]
+        .t <- if (length(.kt)) paste(vapply(.kt, .par, ""), collapse = "+") else "0"
       } else if (.n$type == "Mul") {
-        .t <- paste(vapply(.kt, .par, ""), collapse = "*")
+        .t <- if ("0" %in% .kt) "0" else paste(vapply(.kt, .par, ""), collapse = "*")
       } else if (.n$type == "Pow") {
         .b <- .nd[[.n$kids[1L]]]
         .x <- .nd[[.n$kids[2L]]]
@@ -1520,6 +1607,14 @@
     .et[.has] <- .sh$text[seq_len(sum(.has))]
     .e[.nz] <- .et
     .ht <- .sh$text[sum(.has) + seq_along(h2$se)]
+    # (an entry that is 0 once its step-function derivatives are dropped has no row)
+    .kp <- .ht != "0"
+    if (!all(.kp)) {
+      for (.nm in c("row", "u", "r")) {
+        h2[[.nm]] <- h2[[.nm]][.kp]
+      }
+      .ht <- .ht[.kp]
+    }
     h2$expr <- unique(.ht)
     h2$val <- match(.ht, h2$expr) - 1L
     h2$se <- NULL
@@ -1653,8 +1748,23 @@
 # symengine::S() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
 # for an unknown function (its derivative would be written as a finite difference by rxFromSE()): loggamma() is the
 # symengine one
-.rxSEfromRx <- function(x) {
-  symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+# `model`: a pruned model environment; the temporaries of a shared text (`.rxSeSharedRe`) its lines define are
+# replaced by their expressions (the text of an output may read them)
+.rxSeSharedRe <- "^rx_(lapsh_|adjsh_)[0-9]+__$"
+.rxSEfromRx <- function(x, model = NULL) {
+  .e <- symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+  if (is.null(model)) {
+    return(.e)
+  }
+  .fs <- vapply(symengine::free_symbols(.e), as.character, "")
+  .fs <- grep(.rxSeSharedRe, .fs, value = TRUE)
+  .v <- lapply(.fs, function(.n) get0(.n, envir = model, inherits = FALSE))
+  .ok <- vapply(.v, inherits, NA, what = "Basic")
+  if (!any(.ok)) {
+    return(.e)
+  }
+  .pairs <- do.call(c, lapply(which(.ok), function(.i) list(symengine::S(.fs[.i]), .v[[.i]])))
+  do.call(symengine::subs, c(list(.e), .pairs))
 }
 
 #' Second-order block of the VJP companion
@@ -1709,6 +1819,10 @@
   .ten <- list() # tensor mode: the nonzero second derivatives, c(row, u, r) (0-based, u <= r) and expression
   # tensor mode keeps the expressions and shares their sub-expressions when the text is written
   .share <- isTRUE(tensor) && isTRUE(getOption("rxode2.adjointShare", TRUE))
+  # the text of a table entry: written with the table's sub-expressions shared (.rxSeShare()) when sharing, so not here
+  .tenText <- function(.x) {
+    if (.share) NA_character_ else rxode2::rxFromSE(.x)
+  }
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
   .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars)) {
     .jv <- character(0)
@@ -1761,7 +1875,7 @@
       .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
       if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
     }
-    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x, model))
     for (k in seq_along(.g)) {
       .second(.g[[k]], "", .row = .hb + k - 1L)
     }
@@ -1780,7 +1894,7 @@
           next
         }
         .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
-        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M), .M)
+        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), .tenText(.M), .M)
         for (m in 0L:.nh) {
           .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
           if (.rxSEisZero(.G)) {
@@ -1788,7 +1902,7 @@
           }
           .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
           if (m > 0L) {
-            .g1 <- rxode2::rxFromSE(.G)
+            .g1 <- .tenText(.G)
             if (!.isZero(.g1)) {
               .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
             }
@@ -1798,7 +1912,7 @@
     }
     # the gradients of the outputs (then of `outputs1`) over the states and the quadrature parameters `calcSens`:
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
-    .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
+    .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x, model)))
     .v1 <- c(st, calcSens)
     .s1 <- lapply(.rxSEres(.v1), symengine::S)
     for (k in seq_along(.g1)) {
@@ -1807,7 +1921,7 @@
         if (.rxSEisZero(.d1se)) {
           next
         }
-        .d1 <- rxode2::rxFromSE(.d1se)
+        .d1 <- .tenText(.d1se)
         if (!.isZero(.d1)) {
           .ten[[length(.ten) + 1L]] <- list(c(2L * .hb + length(outputs) + k - 1L, u - 1L, u - 1L), .d1, .d1se)
         }
@@ -1872,7 +1986,7 @@
   if (.nOut) {
     # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
     # derivatives of an unknown function rxFromSE() writes as finite differences
-    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x, model))
     .so <- lapply(.g, .second, .wt = "")
     .oj <- vapply(.so, function(.s) .sumT(.s$jv), character(1))
     .oy <- unlist(lapply(.so, function(.s) vapply(.s$hr[seq_len(.ns)], .sumT, character(1))))

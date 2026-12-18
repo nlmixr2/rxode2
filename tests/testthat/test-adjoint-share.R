@@ -100,4 +100,17 @@ rxTest({
     expect_gt(length(.a), 30L)
     expect_lt(max(abs(.a - .b[names(.a)]) / pmax(1e-300, abs(.a))), 1e-11)
   })
+
+  test_that("an expansion reads the temporaries of a shared text: lines and outputs", {
+    # `rx_lapsh_<k>__` temporaries (est's text of an expansion) stand for their expressions in the lines and in the
+    # outputs; the expansion has the same derivatives, and the temporaries are not parameters
+    .plain <- "d/dt(a) <- -k*a\nd/dt(b) <- k*a - (k*a)^2*b"
+    .shared <- "rx_lapsh_1__~k*a\nd/dt(a) <- -rx_lapsh_1__\nd/dt(b) <- rx_lapsh_1__ - rx_lapsh_1__^2*b"
+    .x0 <- .rxAdjointExpand(rxModelVars(.plain), "k", slots = FALSE, outputs1 = "b*(k*a)")
+    .x1 <- .rxAdjointExpand(rxModelVars(.shared), "k", slots = FALSE, outputs1 = "b*rx_lapsh_1__")
+    expect_false(grepl("param(rx_lapsh", .x1$text, fixed = TRUE))
+    expect_equal(.x1$st, .x0$st)
+    expect_equal(lengths(.x1$jacComp[c("row", "col", "val")]), lengths(.x0$jacComp[c("row", "col", "val")]))
+    expect_equal(.x1$jacComp$h2, .x0$jacComp$h2)
+  })
 })
