@@ -149,6 +149,13 @@ rxTest({
       c(.p, lg = 0.1),
       meth = .mL
     )
+    # and just below it (0.7 + 0.1 is under 0.8)
+    .expectFo(
+      .lgT,
+      et(amt = 100, cmt = "depot", ii = 0.8, ss = 1, rate = 1000) |> et(c(0.05, 0.3, 0.75, 0.85, 1.2, 1.7)),
+      c(.p, lg = 0.7),
+      meth = .mL
+    )
   })
 
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
