@@ -1252,6 +1252,20 @@ static inline int mexpNState(void) {
   return n;
 }
 
+// The #define of a model function's unique name.  Calls of the model's linCmtB go through
+// _rxLcBsw (second-order reads without a call): its unique name is also a function-like macro,
+// while the pointer is still declared and assigned under the name alone (a macro that takes
+// arguments is not expanded without a '(').
+static void cgDefineFun(const char *extra, const char *pMd5, const char *fnNm) {
+  const char *rnd = genRandomChar();
+  sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n", fnNm, extra, pMd5, __timeId, fnNm, rnd);
+  if (!strcmp(fnNm, "linCmtB")) {
+    sAppend(&sbOut, "#define _rx%s%s%ld_%s_%s(...) _rxLcBsw(_rx%s%s%ld_%s_%s, __VA_ARGS__)\n",
+            extra, pMd5, __timeId, fnNm, rnd, extra, pMd5, __timeId, fnNm, rnd);
+  }
+  __timeId++;
+}
+
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
@@ -1271,11 +1285,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       if (strncmp("rx_", libname, 3) != 0) extra = libname;
       writeHeader(pMd5, extra);
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
-        sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n",
-                R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                extra, pMd5, __timeId++,
-                R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                genRandomChar());
+        cgDefineFun(extra, pMd5, R_CHAR(STRING_ELT(_rxode2parse_functionName, i)));
       }
       sAppendN(&sbOut,"#include <rxode2_model_shared.h>\n",33);
       int mx = maxSumProdN;
