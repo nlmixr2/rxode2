@@ -599,8 +599,9 @@ static inline int getDoseNumberFromIndexAny(rx_solving_options_ind *ind, int r) 
 // Is dose record `r` an infusion start that sets a compartment's rate?
 static inline int isInfusionStartRecord(int wh0, int whI) {
   if (wh0 == EVID0_REGULAR) return 1;
-  // a phantom modeled start still sets the rate (its stop is regular)
-  return wh0 == EVID0_PHANTOM &&
+  // a phantom modeled start still sets the rate (its stop is regular), and so
+  // does an unlagged steady-state one that runs to its own stop (rxode2#2629)
+  return (wh0 == EVID0_PHANTOM || wh0 == EVID0_SS || wh0 == EVID0_SS2) &&
     (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON);
 }
 

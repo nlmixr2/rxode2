@@ -98,6 +98,22 @@ rxTest({
     expect_equal(.s$depot[.w], .p$depot, tolerance = 1e-7)
   })
 
+  test_that("a later ss = 1 dose or reset cancels the infusion that runs to its own stop", {
+    for (.c in .cases) {
+      .m <- .mod(.c[1])
+      .r <- as.numeric(.c[2])
+      .first <- et(time = .t0, amt = 100, rate = .r, cmt = "depot", ss = 1, ii = 12)
+      .s <- .solve(.m, .first |> et(time = .t0 + 1, amt = 100, rate = .r, cmt = "depot", ss = 1, ii = 12) |> et(.obs))
+      .k <- .solve(.m, et(time = .t0 + 1, amt = 100, rate = .r, cmt = "depot", ss = 1, ii = 12) |> et(.obs))
+      .w <- .s$time > .t0 + 1
+      expect_equal(.s$central[.w], .k$central[.w], tolerance = 1e-7, label = .c[1])
+      .s <- .solve(.m, .first |> et(time = .t0 + 1, evid = 3) |> et(.obs))
+      .w <- .s$time > .t0 + 1
+      expect_equal(.s$depot[.w], rep(0, sum(.w)), label = .c[1])
+      expect_equal(.s$central[.w], rep(0, sum(.w)), label = .c[1])
+    }
+  })
+
   test_that("ss = 2 re-reads its modeled rate() like ss = 1", {
     .m <- .mod("rate(depot) <- 50*exp(0.01*tad0())")
     .s1 <- .ss(.m, -1)
