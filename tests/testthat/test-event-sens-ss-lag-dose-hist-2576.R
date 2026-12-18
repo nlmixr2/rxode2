@@ -1,7 +1,7 @@
 rxTest({
   # A lagged steady-state modeled infusion whose rate()/dur()/f() reads the
-  # dose history (podo0(), tlast0()): the solve reads it with the dose in the
-  # history (#2576)
+  # dose history (podo0(), tlast0()): the solve and its jump event
+  # sensitivities read it with the dose in the history (#2576)
   .tol <- 1e-12
   .p0 <- c(eta_f = 0.1, tka = log(0.8))
 
@@ -117,8 +117,128 @@ rxTest({
     }
   })
 
-  test_that("lagged steady-state f() reading the dose history: first order", {
+  test_that("lagged steady-state rate()/dur()/f() reading the dose history: first order", {
+    .check(.durPodo, .ssEv(-2))
+    .check(.ratePodo, .ssEv(-1))
+    .check("dur(depot) <- exp(eta_f + 0.1*tlast0())", .ssEv(-2))
+    .check("rate(depot) <- 50*exp(eta_f + 0.1*tlast0())", .ssEv(-1))
     .check("f(depot) <- exp(eta_f + 0.004*podo0())\nrate(depot) <- 50*exp(tka)", .ssEv(-1))
     .check("f(depot) <- exp(eta_f + 0.004*podo0())\ndur(depot) <- exp(tka) + 1", .ssEv(-2))
+    .check(
+      "dur(depot) <- exp(eta_f + 0.1*tlast0())",
+      .ssEv(-2),
+      durAtDoseTime = TRUE,
+      rateAtDoseTime = TRUE
+    )
+  })
+
+  test_that("zero lag, lag past ii, ss = 2 and dur > ii", {
+    .check(.durPodo, .ssEv(-2), lag = "0")
+    .check(.durPodo, .ssEv(-2), lag = "14")
+    .check(
+      .durPodo,
+      .ssEv(-2) |> et(time = 7, amt = 50, rate = -2, cmt = "depot", ss = 2, ii = 12)
+    )
+    .check("dur(depot) <- 8*exp(eta_f + 0.004*podo0())", .ssEv(-2, ii = 6))
+  })
+
+  test_that("another compartment's dose history, dosed before the lagged arrival", {
+    .ev <- function(rate) {
+      et(time = 0.5, amt = 20, cmt = "central") |>
+        et(time = 1, amt = 100, rate = rate, cmt = "depot", ss = 1, ii = 12) |>
+        et(time = 1.1, amt = 40, cmt = "central") |>
+        et(seq(0.13, 12, 0.37))
+    }
+    .check("rate(depot) <- 50*exp(eta_f + 0.004*podo0(central))", .ev(-1))
+    .check("dur(depot) <- exp(eta_f + 0.1*tlast0(central))", .ev(-2))
+    .check("rate(depot) <- 50*exp(eta_f + 0.004*podo0(central))", .ev(-1), order = 3)
+  })
+
+  test_that("lagged steady-state data duration or rate whose f() reads the dose history", {
+    .ev <- function(...) {
+      et(time = 0.5, amt = 20, cmt = "central") |>
+        et(time = 1, amt = 100, cmt = "depot", ss = 1, ii = 12, ...) |>
+        et(time = 1.1, amt = 40, cmt = "central") |>
+        et(seq(0.13, 12, 0.37))
+    }
+    .f <- "f(depot) <- exp(eta_f + 0.004*podo0(central))"
+    .check(.f, .ev(dur = 2), order = 2)
+    .check(.f, .ev(rate = 40), order = 2)
+  })
+
+  test_that("an alag() moved by a parameter keeps its own tables", {
+    # tka moves the lag, so its rows are nonzero at every order
+    .check(.durPodo, .ssEv(-2), lag = "exp(tka - 1.5)", order = 2)
+    .check(.ratePodo, .ssEv(-1), lag = "exp(tka - 1.5)", order = 2)
+  })
+
+  test_that("ss = 2 while the first regimen's windows are still open", {
+    .check(
+      "dur(depot) <- 8*exp(eta_f + 0.004*podo0())",
+      et(time = 1, amt = 100, rate = -2, cmt = "depot", ss = 1, ii = 12) |>
+        et(time = 3, amt = 50, rate = -2, cmt = "depot", ss = 2, ii = 12) |>
+        et(seq(0.13, 24, 0.37))
+    )
+  })
+
+  test_that("ss = 2 doses whose earlier windows close in between", {
+    # the third dose drops the first's finished entry, moving the second's history
+    .check(
+      .durPodo,
+      et(time = 1, amt = 100, rate = -2, cmt = "depot", ss = 1, ii = 12) |>
+        et(time = 2, amt = 50, rate = -2, cmt = "depot", ss = 2, ii = 12) |>
+        et(time = 3.2, amt = 70, rate = -2, cmt = "depot", ss = 2, ii = 12) |>
+        et(seq(0.13, 12, 0.37))
+    )
+  })
+
+  test_that("two subjects with different dose histories, solved in parallel", {
+    .ev <- rbind(
+      data.frame(
+        id = 1L,
+        time = c(0.5, 1, seq(0.13, 12, 0.37)),
+        amt = c(20, 100, rep(0, 33)),
+        rate = c(0, -1, rep(0, 33)),
+        ii = c(0, 12, rep(0, 33)),
+        ss = c(0, 1, rep(0, 33)),
+        evid = c(1, 1, rep(0, 33)),
+        cmt = c("central", "depot", rep("central", 33))
+      ),
+      data.frame(
+        id = 2L,
+        time = c(0.7, 1.5, seq(0.13, 12, 0.37)),
+        amt = c(60, 80, rep(0, 33)),
+        rate = c(0, -1, rep(0, 33)),
+        ii = c(0, 12, rep(0, 33)),
+        ss = c(0, 1, rep(0, 33)),
+        evid = c(1, 1, rep(0, 33)),
+        cmt = c("central", "depot", rep("central", 33))
+      )
+    )
+    .check("rate(depot) <- 50*exp(eta_f + 0.004*podo0(central))", .ev, cores = 2L)
+  })
+
+  test_that("lagged steady-state rate()/dur()/f() reading the dose history: second order", {
+    .check(.durPodo, .ssEv(-2), order = 2)
+    .check(.ratePodo, .ssEv(-1), order = 2)
+    .check(
+      "f(depot) <- exp(eta_f + 0.1*tlast0())\nrate(depot) <- 50*exp(tka)",
+      .ssEv(-1),
+      order = 2
+    )
+    .check(
+      "f(depot) <- exp(eta_f + 0.1*tlast0())\ndur(depot) <- exp(tka) + 1",
+      .ssEv(-2),
+      order = 2
+    )
+  })
+
+  test_that("lagged steady-state rate()/dur()/f() reading the dose history: third order", {
+    .check(.durPodo, .ssEv(-2), order = 3)
+    .check(
+      "f(depot) <- exp(eta_f + 0.1*tlast0())\nrate(depot) <- 50*exp(tka)",
+      .ssEv(-1),
+      order = 3
+    )
   })
 })
