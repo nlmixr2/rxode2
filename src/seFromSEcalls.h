@@ -734,9 +734,15 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
   return res;
 }
 
-/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call */
+/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call under any
+   unary signs (.rxIsSubsCall()) */
 static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn) {
   D_ParseNode *c = seCore(ctx, pn);
+  while (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
+    char s = seNodeName(d_get_child(c, 0))[0];
+    if (s != '-' && s != '+') return 0;
+    c = seCore(ctx, d_get_child(c, 1));
+  }
   return seNiIs(c, function_call) &&
     strcmp(seNodeText(ctx, d_get_child(c, 0)), "Subs") == 0;
 }

@@ -4336,14 +4336,17 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   )
 }
 
-#' @export
-#' @rdname rxToSE
-#' Is `e` a `Subs()` call?
+#' Is `e` a `Subs()` call, under any unary signs?
 #' @noRd
 .rxIsSubsCall <- function(e) {
+  while (is.call(e) && length(e) == 2L && as.character(e[[1]])[1] %in% c("-", "+")) {
+    e <- e[[2]]
+  }
   is.call(e) && identical(e[[1]], quote(Subs))
 }
 
+#' @export
+#' @rdname rxToSE
 .rxFromSE <- function(x) {
   rxReq("symengine")
   if (is.name(x) || is.atomic(x)) {
@@ -4430,6 +4433,15 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (.x1 == "*" && .x2 == "1") {
           return(.x3)
         }
+        ## a Subs() result is grouped only when it is a sum
+        if (.x1 == "/" || .x1 == "^") {
+          if (.x1 == "^" && .rxIsSubsCall(x[[2]])) {
+            .x2 <- paste0("(", .x2, ")")
+          }
+          if (.rxIsSubsCall(x[[3]])) {
+            .x3 <- paste0("(", .x3, ")")
+          }
+        }
         if (.x1 == "*" || .x1 == "/") {
           .g <- .rxIfelseOp(.x2, .x1, .x3)
           if (!is.null(.g)) {
@@ -4459,15 +4471,6 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             }
           } else {
             return(paste0("Rx_pow(", .x2, ",", .x3, ")"))
-          }
-        }
-        ## a Subs() result is grouped only when it is a sum
-        if (.x1 == "/" || .x1 == "^") {
-          if (.x1 == "^" && .rxIsSubsCall(x[[2]])) {
-            .x2 <- paste0("(", .x2, ")")
-          }
-          if (.rxIsSubsCall(x[[3]])) {
-            .x3 <- paste0("(", .x3, ")")
           }
         }
         .ret <- paste0(.x2, .x1, .x3)
