@@ -3040,7 +3040,11 @@ rxTest({
     .mexp <- "k_depot_central <- ka\nk_central_cl <- 0.2\nmatExp()\n"
     .err(rxode2, paste0(.mexp, "b <- rx__tls_0__"))
     .err(rxode2, paste0(.mexp, "d/dt(rx__sens_central_BY_ka__) <- rx__tls_0__"))
-    # names that only look like a slot stay ordinary symbols
+    # names that only look like a slot stay ordinary symbols, in the jump tables too
+    expect_identical(
+      .rxEventSensCExpr("rx__tls_01__ + rx__tls_2__ + a.rx__tls_3__", character(0), c(depot = 1L)),
+      "rx__tls_01__ + _rxTlS(2) + a_DoT_rx__tls_3__"
+    )
     expect_error(rxode2("b <- rx__tls_a__ + rx__tls_1_ + rx__tls___ + rx__tls_01__"), NA)
     # the generated sensitivity model keeps them
     m1 <- rxode2(
