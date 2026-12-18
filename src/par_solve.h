@@ -680,6 +680,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
+    // nor do the lagged starts of steady-state infusions lasting ii (#2593)
+    dropHistoryDoses(ind);
     memcpy(yp, op->inits, neq[0]*sizeof(double));
     // a reset record is not integrated up to, so preSolve() never flushed a jump
     // deferred at an earlier lagged landing: it belongs to the replaced state
