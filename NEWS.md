@@ -662,6 +662,7 @@
 ## Bug fixes
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
+- `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
   `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
   compartments included); they used to point at a peripheral or at a compartment
@@ -1517,6 +1518,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) and `liblsodaadj` now give the right lag column for a fixed-rate `ss = 1` infusion
+  into a compartment with `alag()` when lag + dur equals `ii`: the infusion stops
+  at the end of the steady-state period, as in the forward solve, instead of
+  wrapping into the next one (#2575).
 - Forward event sensitivities of a modeled `rate()` or `dur()` that reads the
   dose history (`podo0()`, `tlast0()`, ...) now read it at the infusion's stop as
   the infusion's start left it; a dose given while the infusion ran made the
@@ -2074,6 +2080,16 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- An unlagged steady-state infusion with a modeled `rate()` or `dur()` that
+  reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data
+  record after its dose, as the same regimen given as repeated doses is; it
+  kept the rate read at the dose (#2629).
+- A lagged steady-state infusion lasting exactly `ii` now enters the
+  right-hand side's dose history at its lagged start, so `tlast()`, `tad()`,
+  `dose()` and `dosenum()` in the ODEs agree with the lhs after
+  `record + alag()`; the solve had skipped the arrival.  A later `ss = 1`
+  dose or a reset before the arrival cancels it, as it cancels the starts of
+  a shorter infusion (#2593).
 - A pushed dose (such as the stop of a steady-state infusion longer than `ii`)
   was applied a second time when, at its own time, a later dose pushed another
   one or a modeled `rate()`/`dur()` dose moved its stop, so the infusion
