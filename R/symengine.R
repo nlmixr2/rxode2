@@ -4080,7 +4080,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           return(paste0(
             .f(x[[2]], envir),
             "/",
-            .f(x[[3]], envir)
+            .rxM1rmDen(x[[3]], .f(x[[3]], envir))
           ))
         }
         ## Compound numerator (eg sin(2*(time-a)/period)): recurse into both
@@ -4092,7 +4092,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (!identical(x[[2]][[1]], quote(`(`))) {
           .num <- paste0("(", .num, ")")
         }
-        paste0(.num, "/", .f(x[[3]], envir))
+        paste0(.num, "/", .rxM1rmDen(x[[3]], .f(x[[3]], envir)))
       } else {
         return(.rxFromSE(x))
       }
@@ -4334,6 +4334,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
     u = n == 2L || i == 3L || (.pow && i == 2L),
     TRUE
   )
+}
+
+#' A `.rxM1rmF()` divisor, grouped when it is a `Subs()` result
+#' @noRd
+.rxM1rmDen <- function(e, txt) {
+  if (.rxIsSubsCall(e)) paste0("(", txt, ")") else txt
 }
 
 #' Is `e` a `Subs()` call, under any unary signs?

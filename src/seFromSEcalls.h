@@ -290,6 +290,19 @@ static D_ParseNode *seCore(seCtx *ctx, D_ParseNode *pn) {
   }
 }
 
+/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call under any
+   unary signs (.rxIsSubsCall()) */
+static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn) {
+  D_ParseNode *c = seCore(ctx, pn);
+  while (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
+    char s = seNodeName(d_get_child(c, 0))[0];
+    if (s != '-' && s != '+') return 0;
+    c = seCore(ctx, d_get_child(c, 1));
+  }
+  return seNiIs(c, function_call) &&
+    strcmp(seNodeText(ctx, d_get_child(c, 0)), "Subs") == 0;
+}
+
 /* collect arg_list left spine into args[], in source order; see seParseNode.h */
 #define seArgs(pn, args, max) seArgsFlattenT(sePt, (pn), (args), (max))
 #define SE_MAX_ARGS 32
@@ -529,6 +542,8 @@ static const char *seM1rmF(seCtx *ctx, D_ParseNode *pn, int *found) {
   }
   if (op == '/') {
     D_ParseNode *l = d_get_child(c, 0), *r = d_get_child(c, 2);
+    /* R groups a Subs() divisor (.rxM1rmDen()) */
+    if (seIsSubsCall(ctx, r)) return seFailWhy(ctx, SE_WHY_SUBS);
     D_ParseNode *lc = seCore(ctx, l);
     int lAtom = seNiIs(lc, symbol) || seNiNumber(lc);
     if (lAtom) {
@@ -732,19 +747,6 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
     }
   }
   return res;
-}
-
-/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call under any
-   unary signs (.rxIsSubsCall()) */
-static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn) {
-  D_ParseNode *c = seCore(ctx, pn);
-  while (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
-    char s = seNodeName(d_get_child(c, 0))[0];
-    if (s != '-' && s != '+') return 0;
-    c = seCore(ctx, d_get_child(c, 1));
-  }
-  return seNiIs(c, function_call) &&
-    strcmp(seNodeText(ctx, d_get_child(c, 0)), "Subs") == 0;
 }
 
 /* 1 when fnNode is a three-argument ifelse() call; its arguments go in fargs */

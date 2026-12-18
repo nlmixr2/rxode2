@@ -172,8 +172,6 @@ static const char *seBinaryText(seCtx *ctx, const char *x2, char op,
   return ret;
 }
 
-static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn);
-
 static const char *seBinary(seCtx *ctx, D_ParseNode *pn) {
   D_ParseNode *opNode = d_get_child(pn, 1);
   /* symengine may print '**'; rxode2 always emits '^' */
