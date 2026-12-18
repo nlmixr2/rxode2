@@ -98,6 +98,14 @@ addFirstPassEffect <- function(
   assertVariableNew(.ui, .abs)
   assertVariableNew(.ui, paste0("l", .abs))
   .newMetab <- !testCompartmentExists(.ui, metabCentral)
+  if (absorption == "zero" && !.newMetab) {
+    # the zero-order route sets dur(metabCentral); another dur() or rate()
+    # there would override it
+    .cp <- .ui$props$cmtProp
+    if (!is.null(.cp) && any(.cp$Compartment == metabCentral & .cp$Property %in% c("dur", "rate"))) {
+      stop("'", metabCentral, "' already has a modeled dur() or rate()", call. = FALSE)
+    }
+  }
   if (.newMetab) {
     assertVariableNew(.ui, clm)
     assertVariableNew(.ui, paste0("l", clm))

@@ -12,6 +12,10 @@ rxTest({
     expect_true("fd <- expit(logitfd, 0, 1)" %in% .lines)
     # the metabolite has its own depot and central compartment
     expect_true(all(c("depotm", "metabCentral") %in% res$state))
+    # the parent's compartments keep their numbers (CMT = 1, 2)
+    expect_equal(res$state[1:2], c("depot", "central"))
+    expect_equal(addFirstPassEffect(res0, absorption = "zero")$state[1:2], c("depot", "central"))
+    expect_equal(addFirstPassEffect(res0, apportionment = FALSE)$state[1:2], c("depot", "central"))
     expect_true(any(grepl("d/dt(metabCentral) <- kam * depotm", .lines, fixed = TRUE)))
     expect_true(all(c("lkam", "lclm", "lvmc", "logitfd") %in% res$iniDf$name))
     # the logit fraction starts at 0.5
@@ -152,7 +156,74 @@ rxTest({
     expect_no_error(rxode2::rxode2(res))
   })
 
+  test_that("addFirstPassEffect adds the absorbed input to an existing metabolite", {
+    # linear model: the metabolite is the parent-formed part (fd of the
+    # parent-only model, whose parent gets the whole dose) plus the
+    # absorbed part
+    fd <- 0.6
+    ka <- 1.2
+    kam <- 0.5
+    tk0m <- 3
+    kel <- 0.1
+    kelm <- 0.05
+    v <- 10
+    vm <- 5
+    .p <- c(
+      lka = log(ka),
+      lcl = log(kel * v),
+      lvc = log(v),
+      lclm = log(kelm * vm),
+      lvmc = log(vm),
+      logitfm = 0,
+      propSd = 0.5
+    )
+    res1 <- addMetabolite(res0, metab = "metabCentral")
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |> rxode2::et(seq(0.5, 48, by = 0.5))
+    s0 <- as.data.frame(rxode2::rxSolve(res1, e, params = .p))
+    t <- s0$time
+
+    s <- as.data.frame(rxode2::rxSolve(
+      addFirstPassEffect(res1),
+      e,
+      params = c(.p, lkam = log(kam), logitfd = logit(fd))
+    ))
+    .abs <- (1 - fd) * 100 * kam / (kam - kelm) * (exp(-kelm * t) - exp(-kam * t))
+    expect_equal(s$metabCentral, fd * s0$metabCentral + .abs, tolerance = 1e-4)
+
+    .r <- (1 - fd) * 100 / tk0m
+    .abs <- ifelse(
+      t <= tk0m,
+      .r / kelm * (1 - exp(-kelm * t)),
+      .r / kelm * (exp(-kelm * (t - tk0m)) - exp(-kelm * t))
+    )
+    s <- as.data.frame(rxode2::rxSolve(
+      addFirstPassEffect(res1, absorption = "zero"),
+      e,
+      params = c(.p, ltk0m = log(tk0m), logitfd = logit(fd))
+    ))
+    expect_equal(s$metabCentral, fd * s0$metabCentral + .abs, tolerance = 1e-4)
+
+    # without apportionment the parent gets ka / (ka + kam) of the dose
+    .k <- ka + kam
+    s <- as.data.frame(rxode2::rxSolve(
+      addFirstPassEffect(res1, apportionment = FALSE),
+      e,
+      params = c(.p, lkam = log(kam))
+    ))
+    # y' = c * exp(-a * t) - kelm * y, y(0) = 0
+    .resp <- function(c, a) c * (exp(-a * t) - exp(-kelm * t)) / (kelm - a)
+    .a <- 100 * ka / (.k - kel)
+    fm <- 0.5
+    .form <- .resp(fm * kel * .a, kel) - .resp(fm * kel * .a, .k)
+    .abs <- .resp(100 * kam, .k)
+    expect_equal(s$central, .a * (exp(-kel * t) - exp(-.k * t)), tolerance = 1e-4)
+    expect_equal(s$metabCentral, .form + .abs, tolerance = 1e-4)
+  })
+
   test_that("addFirstPassEffect refuses unsupported combinations", {
+    .dur <- addMetabolite(res0, metab = "metabCentral") |>
+      model(dur(metabCentral) <- 2, append = TRUE)
+    expect_error(addFirstPassEffect(.dur, absorption = "zero"), "dur\\(\\) or rate\\(\\)")
     expect_error(addFirstPassEffect(res0, absorption = "zero", apportionment = FALSE), "apportionment")
     expect_error(addFirstPassEffect(addFirstPassEffect(res0)), "split directive")
     expect_error(addFirstPassEffect(res0, kam = "ka"))
@@ -182,7 +253,8 @@ rxTest({
     s0 <- as.data.frame(rxode2::rxSolve(.ref, e))
     s1 <- as.data.frame(rxode2::rxSolve(.fpe, e))
     expect_equal(s1$central, fd * s0$central, tolerance = 1e-4)
-    expect_true(all(s1$metabCentral > -1e-8))
-    expect_gt(max(s1$metabCentral), 0)
+    # the metabolite's copy is an ordinary dose scaled by 1 - fd
+    .kam <- exp(.fpe$iniDf$est[.fpe$iniDf$name == "lkam"])
+    expect_equal(s1$depotm, (1 - fd) * 100 * exp(-.kam * s1$time), tolerance = 1e-4)
   })
 })
