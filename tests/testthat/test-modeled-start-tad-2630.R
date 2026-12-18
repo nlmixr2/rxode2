@@ -121,6 +121,8 @@ rxTest({
     .ref <- .f("dur(depot) <- 1")
     expect_equal(.f("dur(depot) <- 1 + tafd0()"), .ref, tolerance = 1e-8)
     expect_equal(.f("dur(depot) <- 1 + tad0()"), .ref, tolerance = 1e-8)
+    expect_equal(.f("dur(depot) <- 1 + tafd0(depot)"), .ref, tolerance = 1e-8)
+    expect_equal(.f("dur(depot) <- 1 + tad0(depot)"), .ref, tolerance = 1e-8)
   })
 
   test_that("a parameter-dependent lag: sensitivities of a dur() reading tad0()", {

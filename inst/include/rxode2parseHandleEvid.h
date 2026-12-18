@@ -914,10 +914,13 @@ static inline int startHistShift(rx_solving_options_ind *ind, double laggedStart
   h->cmt = cmt;
   ind->tlastS[cmt] -= d;
   if (!ISNA(ind->tlast) && isSameTime(ind->tlast, tl)) ind->tlast -= d;
-  // a first dose that arrives between t and tl has not been given at t
+  // this dose as the first, and a first dose that arrives between t and tl
+  // has not been given at t
   double t0 = t + ind->curShift;
-  if (ISNA(ind->tfirstS[cmt]) || ind->tfirstS[cmt] > t0) ind->tfirstS[cmt] = t0;
-  if (ISNA(ind->tfirst) || ind->tfirst > t0) ind->tfirst = t0;
+  if (ISNA(ind->tfirstS[cmt]) || ind->tfirstS[cmt] > t0 || isSameTime(ind->tfirstS[cmt], tl)) {
+    ind->tfirstS[cmt] = t0;
+  }
+  if (ISNA(ind->tfirst) || ind->tfirst > t0 || isSameTime(ind->tfirst, tl)) ind->tfirst = t0;
   return 1;
 }
 
