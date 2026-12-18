@@ -5494,6 +5494,11 @@ local({
 #'   so it stays separate from the `time` in `d/dt()` after those statements
 #'   are inlined; `rxSolve(..., nonmem = TRUE)` then reads it as the record
 #'   time.  Only for callers that write `..lhs0` into the model they build.
+#' @param linCmtLag When `TRUE` (the default), the modeled delay of a `linCmt()`
+#'   model is a trailing, solve-ignored argument of `linCmtB()`, so that its
+#'   derivatives with respect to the parameters of the delay exist.  A caller
+#'   that adds the derivative of the delay itself (nlmixr2est's inner eta
+#'   gradient) passes `FALSE` so that it is not counted twice.
 #' @param timeSwitch When `TRUE`, a comparison of time with an expression of
 #'   the parameters (`t >= exp(ltsw)`) is loaded as a comparison with an
 #'   internal variable `rx_tsw_<k>_` holding that expression, so a sensitivity
@@ -5519,7 +5524,15 @@ local({
 #' # each derivative is a symengine expression; differentiate it in the env
 #' with(s, D(rx__d_dt_central__, ka))
 #' }
-rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(), pkTime = FALSE, timeSwitch = FALSE) {
+rxS <- function(
+  x,
+  doConst = TRUE,
+  promoteLinSens = FALSE,
+  envir = parent.frame(),
+  pkTime = FALSE,
+  timeSwitch = FALSE,
+  linCmtLag = TRUE
+) {
   ## a new model, a new translation session (see rxSymEngineCacheReset())
   rxSymEngineCacheReset()
   .udfEnvLocal(envir)
@@ -5635,9 +5648,7 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   })
   .rxSEstate$promoteLinB <- promoteLinSens
   .expr <- eval(parse(text = paste0("quote({", rxNorm(.mv), "})")))
-  # the lag argument of linCmtB() is opt-in: nlmixr2est asks for it when it builds
-  # the outer gradient model (its inner gradient has its own alag() correction)
-  .env$..lagRhs <- if (isTRUE(getOption("rxode2.linCmtLag", FALSE))) .rxSElinCmtLagScan(.expr) else list()
+  .env$..lagRhs <- if (isTRUE(linCmtLag)) .rxSElinCmtLagScan(.expr) else list()
   .pkTime <- FALSE
   if (pkTime && isTRUE(.mv$flags["pkTime"] == 1L)) {
     .expr <- .rxPkTimeExpr(.expr, rxState(.mv))

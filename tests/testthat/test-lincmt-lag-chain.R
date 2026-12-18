@@ -41,7 +41,6 @@ rxTest({
     (16 * .r2 - .r1) / 15
   }
 
-  withr::local_options(rxode2.linCmtLag = TRUE)
   pk <- c(
     "cl <- exp(tcl + eta.cl)",
     "v <- exp(tv + eta.v)",
@@ -58,12 +57,6 @@ rxTest({
     expect_true(grepl("linCmtB(rx__PTR__,t,2,1,1,-3,-3,", gsub(" ", "", txt), fixed = TRUE))
     expect_true(grepl(",-13,", txt, fixed = TRUE))
     nolag <- .lagModel(pk[-4], "cp <- linCmt(cl, v, ka)", etas)
-    # opt-in: the lag is not an argument unless asked for
-    off <- withr::with_options(
-      list(rxode2.linCmtLag = FALSE),
-      .lagModel(pk, "cp <- linCmt(cl, v, ka)", etas)
-    )
-    expect_false(grepl(",-3,-3,", gsub(" ", "", off), fixed = TRUE))
     # the delay is an argument only when the model declares one
     expect_false(grepl("exp(tlag)", nolag, fixed = TRUE))
     expect_false(grepl(",-3,", nolag, fixed = TRUE))
