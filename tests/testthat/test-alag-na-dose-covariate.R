@@ -94,4 +94,55 @@ rxTest({
       expect_equal(sF$center, eF$center, tolerance = 1e-7, label = lab)
     }
   })
+
+  test_that("addlKeepsCov: an observation at a lagged dose's data time does not move it (#2553)", {
+    mod <- rxode2({
+      alag(depot) <- 3 * WT
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - k * center
+    })
+    # WT is 1 before t = 4 and 4 from it; the dose row at t = 2 has none.  Its
+    # locf fill at its data time is 1, so it arrives at 5; the 4 at its
+    # arrival would put it at 14
+    d <- data.frame(
+      id = 1,
+      time = c(0, 1, 2, 4, 20),
+      evid = c(0, 0, 1, 0, 0),
+      amt = c(0, 0, 100, 0, 0),
+      cmt = "center",
+      WT = c(1, 1, NA, 4, 4)
+    )
+    d$cmt[d$evid == 1] <- "depot"
+    dObs <- rbind(d, data.frame(id = 1, time = 2, evid = 0, amt = 0, cmt = "center", WT = NA))
+    dObs <- dObs[order(dObs$time, -dObs$evid), ]
+    p <- c(ka = 1, k = 0.1)
+    for (m in c("liblsoda", "lsoda", "dop853")) {
+      for (dense in c(FALSE, TRUE)) {
+        if (dense && m != "dop853") {
+          next
+        }
+        lab <- paste(m, dense)
+        .s <- function(dat) {
+          s <- rxSolve(
+            mod,
+            p,
+            dat,
+            addlKeepsCov = TRUE,
+            covsInterpolation = "locf",
+            method = m,
+            dense = dense,
+            atol = 1e-10,
+            rtol = 1e-10,
+            returnType = "data.frame"
+          )
+          s[!duplicated(s$time), ]
+        }
+        s1 <- .s(d)
+        s2 <- .s(dObs)
+        e <- .alagNaPk(s1$time, 5, 100, 1, 0.1)
+        expect_equal(s1$center, e$center, tolerance = 1e-6, label = lab)
+        expect_equal(s2$center[match(s1$time, s2$time)], s1$center, tolerance = 1e-8, label = lab)
+      }
+    }
+  })
 })
