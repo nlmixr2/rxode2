@@ -836,9 +836,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
-  for (int oi = (int)obsT.size() - 1; bok && oi >= 0; --oi) {
-    double ti = obsT[oi]; int solveIdx = obsIx[oi], si = obsSeq[oi];
-    double *out = getSolve(solveIdx);
+  // The backward from observation oi for nk starting costates: seedOf(k, lam) fills the costate of the
+  // observed state (e_k, or a seed callback's covector), put(k, g) takes its gradient (np).  false: the
+  // backward failed.
+  auto obsSweep = [&](int oi, int nk, auto &&seedOf, auto &&put) -> bool {
+    double ti = obsT[oi]; int si = obsSeq[oi];
+    std::vector<double> seedV(nBase), gV(np);
     // A reset processed before the observation zeroes the costate (dy_k(ti)/dp
     // depends only on the post-reset window), so the sweep only needs to reach
     // the most recent such reset; below tReset the costate is 0 and mu is frozen.
@@ -877,12 +880,13 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       bps.swap(keep);
       bu.ti = ti;
     }
-    for (int k = 0; bok && k < nBase; ++k) {
-      for (int j = 0; j < nBase; ++j) NV_Ith_S(B, j) = (j == k) ? 1.0 : 0.0;
+    for (int k = 0; bok && k < nk; ++k) {
+      seedOf(k, seedV.data());
+      for (int j = 0; j < nBase; ++j) NV_Ith_S(B, j) = seedV[j];
       for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) = 0.0;
       if (bu.dde) {
         bu.lam.clear();
-        for (int j = 0; j < nBase; ++j) bu.lamTop[j] = (j == k) ? 1.0 : 0.0;
+        for (int j = 0; j < nBase; ++j) bu.lamTop[j] = seedV[j];
       }
       if (CVodeReInit(bmem, (sunrealtype)ti, B) < 0) { bok = 0; break; }
       // integrate ti -> each event (applying its costate jump) -> tStop; mu (the
@@ -975,7 +979,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       for (int p = 0; p < np; ++p) {
         double ini = 0.0;
         if (dx0P) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0P[q * np + p];
-        out[sensOff + k * np + p] = NV_Ith_S(B, nBase + p) + ini;
+        gV[p] = NV_Ith_S(B, nBase + p) + ini;
       }
       // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,
       // multiply) jumps delay(y_j, tau_ij), and so f_i, at xi = t_e + tau_ij:
@@ -1043,9 +1047,50 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           cvB_lamAt(&bu, ar.xi, ls);
           double li = ls[ar.i];
           const double *dt = &ind->lhs[op->adjDtauOff + (ar.i * nBase + ar.j) * np];
-          for (int p = 0; p < np; ++p) out[sensOff + k * np + p] += -li * share[a] * (dt[p] + dlagv[p]);
+          for (int p = 0; p < np; ++p) gV[p] += -li * share[a] * (dt[p] + dlagv[p]);
         }
       }
+      put(k, gV.data());
+    }
+    return bok != 0;
+  };
+  if (bok && rk4sSeedActive()) {
+    // Seeded (.rxAdjointSeeded()): every term is linear in the costate, so the backward from each
+    // observation starts at its covector and the gradients add up.  ok[cSub] is set by rk4sSeedRun().
+    std::vector<int> obsOf(ind->n_all_times, -1);
+    for (int oi = 0; oi < (int)obsIx.size(); ++oi) obsOf[obsIx[oi]] = oi;
+    auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
+      std::fill(g.begin(), g.end(), 0.0);
+      for (int o = (int)obsI.size() - 1; o >= 0; --o) {
+        const double *c = &cv[(size_t)o * nBase];
+        // the backward starts at the covector scaled to unit size (CVODE's absolute tolerance applies to the
+        // costate as it does to a unit seed); the gradient is scaled back, exact by linearity
+        double sc = 0.0;
+        bool fin = true;   // a non-finite covector declines the subject before any backward starts
+        for (int j = 0; j < nBase; ++j) { fin = fin && std::isfinite(c[j]); sc = std::max(sc, fabs(c[j])); }
+        const int oi = obsI[o] < (int)obsOf.size() ? obsOf[obsI[o]] : -1;
+        if (fin && sc == 0.0) continue;
+        bool done = fin && oi >= 0 &&
+          obsSweep(oi, 1, [&](int, double *l) { for (int j = 0; j < nBase; ++j) l[j] = c[j] / sc; },
+                   [&](int, const double *r) { for (int p = 0; p < np; ++p) g[p] += sc * r[p]; });
+        if (!done) { std::fill(g.begin(), g.end(), R_NaN); return; }
+      }
+    };
+    auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cvs, double *g) {
+      rxAdjVec cv((size_t)obsI.size() * nBase);
+      std::vector<double> gk(np);
+      for (size_t k = 0; k < cvs.size(); ++k) {
+        std::copy(cvs[k], cvs[k] + cv.size(), cv.begin());
+        runSet(obsI, cv, gk);
+        std::copy(gk.begin(), gk.end(), g + k * np);
+      }
+    };
+    rk4sSeedRun(op, ind, cSub, nBase, np, NULL, runSet, runSets, false);
+  } else {
+    for (int oi = (int)obsT.size() - 1; bok && oi >= 0; --oi) {
+      double *out = getSolve(obsIx[oi]);
+      obsSweep(oi, nBase, [&](int k, double *l) { for (int j = 0; j < nBase; ++j) l[j] = (j == k) ? 1.0 : 0.0; },
+               [&](int k, const double *r) { for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = r[p]; });
     }
   }
 
