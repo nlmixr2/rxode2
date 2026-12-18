@@ -309,10 +309,12 @@ rxTest({
     # a replace record sets the compartment to F amt: the same term
     .evP <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 30, cmt = "depot"))
     .expectPairs(.run(.M, .p3, .evP))
-    # with a multiply record the rows are not formed (NA): its factor is the bioavailability's too; so are
-    # infusions at steady state
+    # a multiply record on a compartment whose F and lag read no direction (central) is the costate's scaling: rows
+    # formed.  On the depot its factor is the bioavailability's too: not formed (NA).  So are infusions at steady state
     .evR <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "central") |> et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.run(.M, .p3[1, ], .evR)$pair[[1]])))
+    .expectPairs(.run(.M, .p3[1, ], .evR))
+    .evRD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.run(.M, .p3[1, ], .evRD)$pair[[1]])))
     .evS <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
     # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
