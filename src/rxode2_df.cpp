@@ -194,6 +194,8 @@ typedef struct {
   int dullRate, dullDur, dullSS, dullIi;
   rx_solve *rx;
   rx_solving_options_ind *ind;
+  // the last record that cancelled the lagged doses still to arrive
+  int lastCancel;
 } rxDfWalkState;
 
 // With `state` NULL, the size the state needs.  Otherwise 1 when the state is
@@ -226,6 +228,7 @@ extern "C" int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
   w->dullRate = w->dullDur = w->dullSS = w->dullIi = 1;
   w->rx = rx;
   w->ind = ind;
+  w->lastCancel = -1;
   return 1;
 }
 
@@ -354,7 +357,8 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
   w->resetno++;
 }
 
-// A dose record: its infusion type, the dull flags it clears and tlast
+// A dose record: its infusion type, the dull flags it clears and tlast (unless
+// the solve cancelled it before it arrived, #2611)
 static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
   rx_solving_options_ind *ind = w->ind;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
@@ -370,6 +374,7 @@ static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
     w->dullDur = 0;
     break;
   }
+  if (isCancelledLaggedDose(ind, ind->ix[ind->idx], w->lastCancel)) return;
   handleTlastInline(curT, ind);
 }
 
@@ -452,6 +457,7 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   if (evid == 9) return RXDF_SKIP;
   double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
   if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
+  if (isPendingCancelRecord(ind, w->rx, ind->ix[i])) w->lastCancel = ind->ix[i];
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
     out[RXDF_OUT_NEWIND] = 1;
