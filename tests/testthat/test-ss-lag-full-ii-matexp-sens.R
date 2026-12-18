@@ -20,7 +20,19 @@ rxTest({
 
   test_that("matExp()/indLin() sensitivity builders refuse tad() of a dose with a modeled alag()", {
     .msg <- "do not support tad\\(\\)/tlast\\(\\)/tafd\\(\\)/tfirst\\(\\) of a dose with a modeled alag\\(\\)"
-    expect_error(rxSensMatExp(.tadOde, calcSens = .sp), .msg)
+    for (.fn in c(
+      "tad()",
+      "tad(central)",
+      "tad0(central)",
+      "tlast()",
+      "tlast(central)",
+      "tafd()",
+      "tafd(central)",
+      "tfirst(central)"
+    )) {
+      .ode <- paste0("alag(central) <- exp(tlag)\nd/dt(central) = -k*central + 0.01*", .fn)
+      expect_error(rxSensMatExp(.ode, calcSens = .sp), .msg, label = .fn)
+    }
     expect_error(
       suppressMessages(rxode2(.tadOde, calcSens = .sp, indLin = TRUE)),
       .msg
@@ -70,13 +82,20 @@ rxTest({
   })
 
   # The refusals above are the guard: a matExp() model that reads tad() of a
-  # modeled alag() is never built.  This checks the models that are built emit
-  # no _rxTlS() in any generated function, side tables included.
+  # modeled alag() is never built.  This checks the models that are built,
+  # with and without tad(), emit no _rxTlS() in any generated function, side
+  # tables included.
   test_that("matExp() sensitivity models of a modeled alag() never read the dose-time slots", {
     .m1 <- suppressMessages(rxode2(rxSensMatExp(.lagOde, calcSens = .sp)))
     .m2 <- suppressMessages(rxode2(rxSensMatExp(.lagOde, calcSens = .sp, calcSens2 = .sp)))
     .m3 <- suppressMessages(rxode2(.lagOde, calcSens = .sp, calcSens2 = .sp, indLin = TRUE, eventSens = "jump"))
-    for (.m in list(.m1, .m2, .m3)) {
+    # tad() of a constant alag() is built; its dose time does not move
+    .m4 <- suppressMessages(rxode2(rxSensMatExp(
+      "alag(central) <- 2\nd/dt(central) = -k*central + 0.01*tad()",
+      calcSens = "k"
+    )))
+    expect_true(any(grepl("_tlast0()", readLines(rxC(.m4)), fixed = TRUE)))
+    for (.m in list(.m1, .m2, .m3, .m4)) {
       expect_true(length(rxModelVars(.m)$indLin) > 0L)
       expect_false(.readsTlS(.m))
     }
