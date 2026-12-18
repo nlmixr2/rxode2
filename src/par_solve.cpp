@@ -1581,6 +1581,13 @@ int _rxEsUseCalcJac = 0;
 // pairs per state; _rxEsSymTab[p * nParam2 + q] is the kept pair's ordinal (-1 dropped).
 int _rxEsSym = 0;
 const int *_rxEsSymTab = NULL;
+// A pruned second-order block (first order dense): _rxEsI2[o * nState + k] is the
+// compartment of (kept pair o, state k), -1 for a pruned state; _rxEsI2Need is
+// the compartment count through it and _rxEsI2Ns its state count.  NULL: the
+// stride-nState pair layout.
+const int *_rxEsI2 = NULL;
+int _rxEsI2Need = 0;
+int _rxEsI2Ns = 0;
 int _rxEsPrN = 0;
 const int *_rxEsPrOff = NULL;
 const int *_rxEsPrCmt = NULL;
@@ -1589,6 +1596,7 @@ typedef struct rxEsPrEntry {
   std::string prefix;
   int n;
   std::vector<int> sym; // empty: full grid; else the kept-pair count, then the table (see _rxEsSym)
+  std::vector<int> i2;  // empty: stride layout; else the pruned second-order map (see _rxEsI2)
   std::vector<int> off, cmt;
 } rxEsPrEntry;
 static std::vector<rxEsPrEntry*> _rxEsPrReg;
@@ -1600,12 +1608,33 @@ static rxEsPrEntry *_rxEsPrFind(const char *prefix) {
   return NULL;
 }
 
+static void _rxEsI2Install(const rxEsPrEntry *e) {
+  _rxEsI2 = NULL;
+  _rxEsI2Need = 0;
+  _rxEsI2Ns = 0;
+  if (e == NULL || e->i2.empty()) return;
+  _rxEsI2 = e->i2.data();
+  _rxEsI2Ns = (int)(e->i2.size() / e->sym[0]);
+  for (size_t i = 0; i < e->i2.size(); i++) {
+    if (e->i2[i] >= _rxEsI2Need) _rxEsI2Need = e->i2[i] + 1;
+  }
+}
+
 static void _rxEsPrInstall(const rxEsPrEntry *e) {
-  _rxEsPrN = (e == NULL) ? 0 : e->n;
-  _rxEsPrOff = (e == NULL || e->n == 0) ? NULL : e->off.data();
-  _rxEsPrCmt = (e == NULL || e->n == 0) ? NULL : e->cmt.data();
-  _rxEsSym = (e == NULL || e->sym.empty()) ? 0 : e->sym[0];
-  _rxEsSymTab = (e == NULL || e->sym.empty()) ? NULL : e->sym.data() + 1;
+  _rxEsI2Install(e);
+  if (e == NULL) {
+    _rxEsPrN = 0;
+    _rxEsPrOff = NULL;
+    _rxEsPrCmt = NULL;
+    _rxEsSym = 0;
+    _rxEsSymTab = NULL;
+    return;
+  }
+  _rxEsPrN = e->n;
+  _rxEsPrOff = (e->n == 0) ? NULL : e->off.data();
+  _rxEsPrCmt = (e->n == 0) ? NULL : e->cmt.data();
+  _rxEsSym = e->sym.empty() ? 0 : e->sym[0];
+  _rxEsSymTab = e->sym.empty() ? NULL : e->sym.data() + 1;
 }
 
 // off/cmt form a valid layout: off[0] == 0, nondecreasing, off[n] == nc.
@@ -1617,20 +1646,23 @@ static bool _rxEsPrValid(const int *o, int n, int nc) {
   return true;
 }
 
-static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc, const std::vector<int> &sym) {
-  return e != NULL && e->n == n && e->sym == sym && e->off == std::vector<int>(o, o + n + 1) &&
+static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc, const std::vector<int> &sym,
+                        const std::vector<int> &i2) {
+  return e != NULL && e->n == n && e->sym == sym && e->i2 == i2 && e->off == std::vector<int>(o, o + n + 1) &&
     e->cmt == std::vector<int>(c, c + nc);
 }
 
 // Append a new registry entry (n = 0 is dense), built fully before it is
 // published; NULL when out of memory.
-static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc, const std::vector<int> &sym) {
+static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc, const std::vector<int> &sym,
+                               const std::vector<int> &i2) {
   rxEsPrEntry *ne = NULL;
   try {
     ne = new rxEsPrEntry();
     ne->prefix = p;
     ne->n = n;
     rxMemAssign(fixed, ne->sym, sym.begin(), sym.end());
+    rxMemAssign(fixed, ne->i2, i2.begin(), i2.end());
     if (n > 0) {
       rxMemAssign(fixed, ne->off, o, o + n + 1);
       rxMemAssign(fixed, ne->cmt, c, c + nc);
@@ -1643,11 +1675,21 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
 }
 
 // The symmetric-grid table from R (kept-pair count, then the table); empty = full grid.
-// Fills sym; false when out of memory.
-static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym) {
+// A list(table, map) also carries a pruned second-order map (see _rxEsI2).
+// Fills sym and i2; false when out of memory.
+static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym, std::vector<int> &i2) {
+  SEXP mapS = R_NilValue;
+  if (TYPEOF(symS) == VECSXP && Rf_length(symS) == 2) {
+    mapS = VECTOR_ELT(symS, 1);
+    symS = VECTOR_ELT(symS, 0);
+  }
   if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
     try {
       rxMemAssign(fixed, sym, INTEGER(symS), INTEGER(symS) + Rf_length(symS));
+      // one entry per (kept pair, state)
+      if (TYPEOF(mapS) == INTSXP && Rf_length(mapS) > 0 && Rf_length(mapS) % sym[0] == 0) {
+        rxMemAssign(fixed, i2, INTEGER(mapS), INTEGER(mapS) + Rf_length(mapS));
+      }
     } catch (...) {
       return false;
     }
@@ -1657,10 +1699,11 @@ static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym) {
 
 // Install a dense layout; a known pruned or differently-symmetric prefix gets
 // a dense entry so later lookups see it.  false when out of memory.
-static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym) {
-  bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym);
+static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym,
+                                const std::vector<int> &i2) {
+  bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym || e->i2 != i2);
   if (add) {
-    e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
+    e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym, i2);
     if (e == NULL) return false;
   }
   _rxEsPrInstall(e);
@@ -1670,17 +1713,17 @@ static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector
 // Register and install; returns an error message or NULL.  Keeps the vector
 // local so no (Rf_error) long-jumps past its destructor.
 static const char *_rxEsPrSet(const char *p, SEXP off, SEXP cmt, SEXP symS) {
-  std::vector<int> sym;
-  if (!_rxEsSymFromSEXP(symS, sym)) return "[eventSensSetPruned]: out of memory";
+  std::vector<int> sym, i2;
+  if (!_rxEsSymFromSEXP(symS, sym, i2)) return "[eventSensSetPruned]: out of memory";
   rxEsPrEntry *e = _rxEsPrFind(p);
   if (Rf_isNull(off)) {
-    return _rxEsPrInstallDense(p, e, sym) ? NULL : "[eventSensSetPruned]: out of memory";
+    return _rxEsPrInstallDense(p, e, sym, i2) ? NULL : "[eventSensSetPruned]: out of memory";
   }
   int n = Rf_length(off) - 1, nc = Rf_length(cmt);
   const int *o = INTEGER(off), *c = INTEGER(cmt);
   if (!_rxEsPrValid(o, n, nc)) return "[eventSensSetPruned]: bad layout";
-  if (!_rxEsPrSame(e, o, n, c, nc, sym)) {
-    e = _rxEsPrAdd(p, o, n, c, nc, sym);
+  if (!_rxEsPrSame(e, o, n, c, nc, sym, i2)) {
+    e = _rxEsPrAdd(p, o, n, c, nc, sym, i2);
     if (e == NULL) return "[eventSensSetPruned]: out of memory";
   }
   _rxEsPrInstall(e);
@@ -1833,7 +1876,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455333  /* "rES3" */
+#define RX_ES_SHAPE_MAGIC 0x72455334  /* "rES4" */
 
 typedef struct rxEsShape {
   unsigned int magic;
@@ -1849,6 +1892,9 @@ typedef struct rxEsShape {
   const int *prCmt;
   int sym;
   const int *symTab;
+  const int *i2;
+  int i2Need;
+  int i2Ns;
   t_dydt dydtEs;
   t_DUR durEsFn;
   t_dLag dLagEs;
@@ -1893,6 +1939,9 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.prCmt = _rxEsPrCmt;
   s.sym = _rxEsSym;
   s.symTab = _rxEsSymTab;
+  s.i2 = _rxEsI2;
+  s.i2Need = _rxEsI2Need;
+  s.i2Ns = _rxEsI2Ns;
   s.dydtEs = dydtEs;
   s.durEsFn = durEsFn;
   s.dLagEs = dLagEs;
@@ -1938,6 +1987,9 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   _rxEsPrCmt = s.prCmt;
   _rxEsSym = s.sym;
   _rxEsSymTab = s.symTab;
+  _rxEsI2 = s.i2;
+  _rxEsI2Need = s.i2Need;
+  _rxEsI2Ns = s.i2Ns;
   dydtEs = s.dydtEs;
   durEsFn = s.durEsFn;
   dLagEs = s.dLagEs;
@@ -2008,6 +2060,9 @@ extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsUseCalcJac = 0;
   _rxEsSym = 0;
   _rxEsSymTab = NULL;
+  _rxEsI2 = NULL;
+  _rxEsI2Need = 0;
+  _rxEsI2Ns = 0;
 }
 
 // R .Call wrappers around the entry points above, so the R side
