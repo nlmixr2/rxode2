@@ -120,3 +120,8 @@
   )
 }
 .linCmtTestStats <- function() rxode2::linCmtSeqStats(TRUE)
+# TRUE for the one-kernel rxode2lincmt (its pointer table carries a layout version); the older
+# window/tail/phi/delta-memo builds have no such attribute and report the machinery counters
+.linCmtOneKernel <- function() {
+  !is.null(attr(rxode2lincmt::.rxode2lincmtPtr(), "layoutVersion"))
+}
