@@ -2075,7 +2075,9 @@
 #'   (compartment-off / on and EVID 7 records have first-order and pair rows),
 #'   `lagSsClassic` (an `ss = 1` / `ss = 2` dose in classic EVID form into a
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
-#'   time and has its lag term; `liblsodaadj` and the one-step methods)
+#'   time and has its lag term; `liblsodaadj` and the one-step methods),
+#'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
+#'   moved by a modeled `alag()` has its lag term; both engines)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2097,7 +2099,8 @@
     etaRateDurSs2 = TRUE,
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
-    lagSsClassic = TRUE
+    lagSsClassic = TRUE,
+    lagSsInf = TRUE
   )
 }
 

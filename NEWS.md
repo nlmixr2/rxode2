@@ -1462,6 +1462,9 @@
 - The one-step `s` adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now also give the lag
   term of a steady-state dose in classic EVID form (`110`, `120`, `10210`); the gradient of a parameter that `alag()`
   reads was wrong with no warning.  `.rxAdjointDoseFixes()` reports it as `lagSsClassic` (#2220).
+- `liblsodaadj` and the one-step `s` adjoint methods now give the lag term of a steady-state constant infusion
+  (`amt = 0, rate = R, ss = 1`, classic `10240`) that `alag()` moves; the gradient of a parameter that `alag()` reads
+  was wrong with no warning.  `.rxAdjointDoseFixes()` reports it as `lagSsInf` (#2429).
 - Forward event sensitivities of a dose with a modeled `alag()` are no longer
   wrong after a reset (`evid = 3`) that is the next record after the dose
   lands: the jump of the compartments it does not dose, held until the next

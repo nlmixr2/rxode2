@@ -1405,8 +1405,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // the state with Y_ss(p)
       if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
         evs.push_back({8, _cmt, 1.0, 0.0, 0.0});
-        // a classic ss = 1 record (not split into SS0 + its dose) lands at its lagged time as a whole
-        evs.back().rec = i; evs.back().ssLag = _wh0 == EVID0_SS;
+        // a classic ss = 1 record (not split into SS0 + its dose) and a steady-state constant infusion land at their lagged
+        // time as a whole
+        evs.back().rec = i; evs.back().ssLag = _wh0 == EVID0_SS || _wh0 == EVID0_SSINF;
         continue;
       }
       // an ss = 2 dose adds the added regimen's steady state to the state (type 9)

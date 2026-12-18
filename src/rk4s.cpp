@@ -10840,6 +10840,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _adjSSinfKind = 0;
         }
       }
+      // (a steady-state constant infusion, flag 40, replaces the state as an ss = 1 record does)
+      if (_ssRecWh0 == EVID0_SSINF) _ssRecWh0 = EVID0_SS;
       if (_ssRecWh0 == EVID0_SS || _ssRecWh0 == EVID0_SS2) {
         for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
           rk4s_dose &_dq = doseRec[_q];

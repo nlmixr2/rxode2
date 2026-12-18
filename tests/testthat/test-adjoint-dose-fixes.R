@@ -244,4 +244,22 @@ rxTest({
     }
     expect_true(.rxAdjointDoseFixes()[["lagSsClassic"]])
   })
+
+  # A steady-state constant infusion (amt = 0, rate = R, ss = 1: the record 10240) replaces the state at its lagged time
+  # (issue #2429)
+  test_that("a lagged steady-state constant infusion has its lag term", {
+    .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
+    .inf <- et(amt = 0, rate = 40, cmt = "central", ss = 1) |> et(.oD)
+    .later <- et(amt = 100, cmt = "depot") |> et(time = 5, amt = 0, rate = 40, cmt = "central", ss = 1) |> et(.oD)
+    .classic <- .cl(.rec(10240, 40, ii = 0), .oD)
+    for (.m in c("liblsodaadj", "dop853s", "rk4s", "radauiia5s")) {
+      for (.lag in c(0.7, 11)) {
+        .S <- .mk("\nalag(central) = exp(tlag)", c(names(.p0), "tlag"), c(.p0, tlag = log(.lag)))
+        .check(.S, .later, active = "tlag", method = .m)
+      }
+      .check(.S, .inf, active = "tlag", method = .m)
+      .check(.S, .classic, active = "tlag", method = .m)
+    }
+    expect_true(.rxAdjointDoseFixes()[["lagSsInf"]])
+  })
 })
