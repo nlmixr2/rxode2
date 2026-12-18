@@ -159,4 +159,28 @@ rxTest({
     .r <- .solve(rxode2(paste0(.lag, .b)), .bolus, c())
     expect_equal(.a$central, .r$central, tolerance = 1e-8)
   })
+  test_that("the history is restored after the start reads, for either lag sign", {
+    # the right-hand side reads tad0()/tafd0() after the start
+    .ode <- paste0(
+      "ka <- 0.8\nd/dt(depot) <- -ka * depot\n",
+      "d/dt(central) <- ka * depot - central / 10 + 0.01*tad0() + 0.001*tafd0()\n"
+    )
+    .obs <- seq(0.05, 40, 0.05)
+    .evM <- et(time = 1, amt = 100, rate = -2, cmt = "depot", addl = 2, ii = 12) |> et(.obs)
+    .evD <- et(time = 1, amt = 100, dur = 1, cmt = "depot", addl = 2, ii = 12) |> et(.obs)
+    for (.lag in c("0.3", "-0.3")) {
+      .l <- paste0("alag(depot) <- ", .lag, "\n")
+      for (.dar in c(FALSE, TRUE)) {
+        .a <- .solve(
+          rxode2(paste0(.l, "dur(depot) <- 1 + 0.1*tad0()\n", .ode)),
+          .evM,
+          c(),
+          durAtDoseTime = TRUE,
+          doseAtRecord = .dar
+        )
+        .r <- .solve(rxode2(paste0(.l, .ode)), .evD, c(), durAtDoseTime = TRUE, doseAtRecord = .dar)
+        expect_equal(.a$central, .r$central, tolerance = 1e-8, label = paste(.lag, .dar))
+      }
+    }
+  })
 })
