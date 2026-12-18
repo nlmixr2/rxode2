@@ -214,6 +214,15 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     }
     pushIgnoredDose(l, ind);
   }
+  // Was dose record `r` (a raw index) cancelled (put on the ignored list)?
+  static inline int isIgnoredDoseRecord(rx_solving_options_ind *ind, int r) {
+    int l = getDoseNumberFromIndexAny(ind, r);
+    if (l < 0) return 0;
+    for (int q = 0; q < ind->ignoredDosesN[0]; ++q) {
+      if (ind->ignoredDoses[q] == l) return 1;
+    }
+    return 0;
+  }
   // tend(): the largest record time of the subject as given.  Modeled
   // infusion stops (moved in place by updateDur()), mtime records (placed
   // by the model) and the hidden evid 9 start record are skipped.
@@ -313,6 +322,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 		}
 		ind->ixds = ind->idx = ind->_update_par_ptr_in = 0; // reset dosing
     ind->covSeen = ind->covSame = 0; // constant-covariate scan
+    ind->covSetRd = NULL;
     ind->nPushedExtra = 0; // reset per-solve evid_() push counter
     // Reset n_all_times to the original event-table size for the ODE solve
     // pass.  _rxPushDose() grows n_all_times during the solve; the LHS output

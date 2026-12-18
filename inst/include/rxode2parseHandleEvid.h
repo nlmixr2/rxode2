@@ -1448,7 +1448,8 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   // d3F, which also holds f()'s rows, reads the covariates at the dose record
   // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
-  fn(id, getDoseRecordTime(ind, t), y, out);
+  // a lagged ss dose's records read it where handleSS() read the lag
+  fn(id, _esSSLagTime(ind, getDoseRecordTime(ind, t)), y, out);
   ind->_newind = ni0;
   ind->lagParent = 0;
 }
@@ -2192,8 +2193,9 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
                                 double *yp, double *dFrow, int ordinary) {
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
   if ((ind->infDurOnKey <= 0 && !ordinary) || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
-  // the generated dF row already leaves the lag out where rxEsFArrive is 0 (.rxEventSensCExpr())
-  if (ind->whI == 2 && ind->idx >= 0) return;
+  // the generated dF row already leaves the lag out where rxEsFArrive is 0 (.rxEventSensCExpr()),
+  // also while a steady-state cycle reads f() at its fixed ssTime
+  if ((ind->whI == 2 && ind->idx >= 0) || (!ISNA(ind->ssTime) && !ind->ssFLag)) return;
   int ns = _rxEsNState, np = _rxEsNParam;
   double *lb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (lb == NULL) return;
