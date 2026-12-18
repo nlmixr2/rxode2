@@ -1743,6 +1743,12 @@
 
 ### Solving
 
+- With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
+  has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
+  filled at the dose's data time when the lag is re-evaluated during the solve,
+  as it is when the records are sorted.  It was filled from the records around
+  the dose's arrival, so an observation at the dose's data time could change
+  when the dose fired (#2553).
 - A fixed-rate infusion's `f()`, which stretches the infusion to
   `F*amt/rate`, is now read with the dose counted, as a bolus, a
   fixed-duration infusion and a modeled `rate()`/`dur()` read it, so an
