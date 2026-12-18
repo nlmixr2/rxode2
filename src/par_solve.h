@@ -213,6 +213,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
       if (e >= 0) ignoreStopAfter(ind, pos, e);
     }
     pushIgnoredDose(l, ind);
+    dropHistoryDose(l, ind);
   }
   // tend(): the largest record time of the subject as given.  Modeled
   // infusion stops (moved in place by updateDur()), mtime records (placed
