@@ -1696,7 +1696,7 @@ rxMd5 <- function(
     if (is.null(.md5Rx)) {
       .tmp <- getLoadedDLLs()$rxode2
       class(.tmp) <- "list"
-      assignInMyNamespace(".md5Rx", digest::digest(.tmp$path, serialize = TRUE, file = TRUE, algo = "md5"))
+      assignInMyNamespace(".md5Rx", digest::digest(.tmp$path, file = TRUE, algo = "xxhash64"))
     }
     ## new rxode2 DLLs gives different digests.
     .ret <- c(.ret, .md5Rx)
