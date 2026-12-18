@@ -5,7 +5,7 @@
 # Warn once per session that a function of the Omega^-1 handle is deprecated.
 # The omega parameter map now lives in nlmixr2est; the functions are removed
 # after the next nlmixr2est release (the released nlmixr2est still calls them).
-# Silent when nested in another deprecated call or called from nlmixr2est,
+# Silent when nested in another deprecated call or called under nlmixr2est,
 # so only direct use warns (internal callers use .rxBlockZeros and rxSymInvChol_).
 .rxSymInvDeprecatedFns <- c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros")
 .rxSymInvDeprecated <- function(fn) {
@@ -27,12 +27,15 @@
   if (length(.k) > 1L) {
     return(invisible(NULL))
   }
-  if (length(.k) == 1L) {
-    .p <- sys.parents()[.k]
-    .caller <- if (.p == 0L) globalenv() else sys.frame(.p)
-    if (identical(environmentName(topenv(.caller)), "nlmixr2est")) {
-      return(invisible(NULL))
-    }
+  # Any nlmixr2est frame on the stack: its C++ calls through an Rcpp Function
+  # run in the global env, so the immediate caller does not show it.
+  .fromNlmixr2est <- vapply(
+    seq_len(.n),
+    function(i) identical(environmentName(topenv(sys.frame(i))), "nlmixr2est"),
+    logical(1)
+  )
+  if (any(.fromNlmixr2est)) {
+    return(invisible(NULL))
   }
   .rxSymInvEnv$warned <- c(.rxSymInvEnv$warned, fn)
   warning(

@@ -53,7 +53,12 @@ rxTest({
     .ns$f <- function() rxSymInvCholN()
     environment(.ns$f) <- .ns
     expect_no_warning(.ns$f())
+    # nlmixr2est's C++ calls through an Rcpp Function, which evaluates in the global env
+    .ns$g <- function() eval(quote(rxSymInvCholN()), globalenv())
+    environment(.ns$g) <- .ns
+    expect_no_warning(.ns$g())
     expect_false("rxSymInvCholN" %in% .rxSymInvEnv$warned)
+    expect_warning(eval(quote(rxSymInvCholN()), globalenv()), "'rxSymInvCholN\\(\\)' is deprecated")
   })
 
   test_that("rxInv() is not deprecated", {
