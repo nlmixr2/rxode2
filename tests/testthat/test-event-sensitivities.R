@@ -3111,6 +3111,35 @@ rxTest({
     expect_true(.rxEventSensStateLag(.m3, .rxEventSensMap(.m3)))
   })
 
+  test_that("an implicit method keeps the analytic Jacobian of a model reading dose-time slots (#2623)", {
+    m <- rxode2(
+      "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central",
+      calcSens = c("eta_ka", "eta_lag")
+    )
+    expect_true(grepl("rx__tls_", rxNorm(m), fixed = TRUE))
+    e <- et(amt = 100, cmt = "depot") |> et(1:12)
+    p <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    # dropping the sensitivities drops a temporary reading a slot with them
+    .txt <- sub(
+      "d/dt(rx__sens_central_BY_eta_lag__)=0.02*central*rx__tls_1__",
+      "rx_tmp_=0.02*rx__tls_1__;\nd/dt(rx__sens_central_BY_eta_lag__)=central*rx_tmp_",
+      rxNorm(m),
+      fixed = TRUE
+    )
+    expect_true(grepl("rx_tmp_=", .txt, fixed = TRUE))
+    for (.m in list(rxode2(.txt, calcSens = FALSE), rxode2(.txt, calcJac = TRUE))) {
+      expect_false(any(startsWith(rxModelVars(.m)$state, "rx__sens_")))
+      expect_false(grepl("rx__tls_", rxNorm(.m), fixed = TRUE))
+    }
+    expect_no_warning(a <- rxSolve(m, e, p, method = "ros4"))
+    b <- rxSolve(m, e, p, method = "liblsoda", atol = 1e-10, rtol = 1e-10)
+    expect_equal(a$rx__sens_central_BY_eta_lag__, b$rx__sens_central_BY_eta_lag__, tolerance = 1e-4)
+  })
+
   test_that("an alag() parameter named like a symengine constant still moves the dose time", {
     .ode <- "
       ka <- exp(tka)
