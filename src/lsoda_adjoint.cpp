@@ -2012,7 +2012,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // only bioavailabilities read a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta; a
       // replace record's, whose value is F amt; a multiply record is checked where it is reversed: exact when neither
       // its compartment's F nor its lag time reads a direction)
-      if (rk4sAdj().h2Dep == 2 && ((_whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      if (rk4sAdj().h2Dep == 2 &&
+          ((_whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) ||
+           _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
       // every dosing modifier may read a direction: boluses (dosePair, lagPair; at steady state only when the lag
       // time reads none, ssPairBuild), infusions (infBuild) and replace records (dosePair); a multiply
       // record only when its compartment's F and lag read none (checked where it is reversed)
