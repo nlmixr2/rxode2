@@ -159,5 +159,46 @@ rxTest({
         expect_equal(.x$central, .y$central, tolerance = 1e-6)
       }
     })
+    test_that(paste("splitInfusion() copies with mixed ss flags keep their own records:", .kind), {
+      .ms <- suppressMessages(.split(TRUE))
+      .m <- suppressMessages(.split(FALSE))
+      .d <- function(cmt, amt, ss) transform(.dd(cmt), amt = amt, ss = ss)
+      .cases <- list(
+        list(
+          rbind(.d("depot", 100, 1), .d("depot", 40, 2)),
+          rbind(.d("depot", 100, 1), .d("central", 100, 1), .d("depot", 40, 2), .d("central", 40, 2))
+        ),
+        list(
+          rbind(.d("depot", 40, 2), .d("depot", 100, 1)),
+          rbind(.d("depot", 40, 2), .d("central", 40, 2), .d("depot", 100, 1), .d("central", 100, 1))
+        ),
+        list(
+          rbind(.d("depot", 100, 1), .d("central", 40, 2)),
+          rbind(.d("depot", 100, 1), .d("central", 100, 1), .d("central", 40, 2))
+        ),
+        list(
+          rbind(.d("depot", 100, 2), .d("depot", 100, 1)),
+          rbind(.d("depot", 100, 2), .d("central", 100, 2), .d("depot", 100, 1), .d("central", 100, 1))
+        )
+      )
+      for (.c in .cases) {
+        for (.to in c("evid", "data")) {
+          .x <- suppressMessages(suppressWarnings(rxSolve(
+            .ms,
+            rbind(.c[[1]], .o),
+            returnType = "data.frame",
+            tieOrder = .to
+          )))
+          .y <- suppressMessages(suppressWarnings(rxSolve(
+            .m,
+            rbind(.c[[2]], .o),
+            returnType = "data.frame",
+            tieOrder = .to
+          )))
+          expect_equal(.x$depot, .y$depot, tolerance = 1e-6)
+          expect_equal(.x$central, .y$central, tolerance = 1e-6)
+        }
+      }
+    })
   }
 })
