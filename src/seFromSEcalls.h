@@ -734,6 +734,13 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
   return res;
 }
 
+/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call */
+static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn) {
+  D_ParseNode *c = seCore(ctx, pn);
+  return seNiIs(c, function_call) &&
+    strcmp(seNodeText(ctx, d_get_child(c, 0)), "Subs") == 0;
+}
+
 /* 1 when fnNode is a three-argument ifelse() call; its arguments go in fargs */
 static int seIsIfelse3(seCtx *ctx, D_ParseNode *fnNode, D_ParseNode **fargs) {
   return seNiIs(fnNode, function_call) &&
