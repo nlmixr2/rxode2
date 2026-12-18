@@ -18,7 +18,8 @@ addSecondAbsorption(
   mtt2 = "Mtt2",
   ktr2 = "Ktr2",
   transitType = c("ode", "analytic"),
-  f1 = 0.7
+  f1 = 0.5,
+  libraryNames = FALSE
 )
 }
 \arguments{
@@ -63,7 +64,11 @@ from \code{mtt2}/\code{ktr2} and marks \code{depot2} with \code{transitDose()} (
 \code{\link[=addTransitAnalytic]{addTransitAnalytic()}}).  The two forms solve the same profile.}
 
 \item{f1}{initial fraction of the dose entering the first path, in
-(0,1)}
+(0,1); the library's default is 0.5}
+
+\item{libraryNames}{use the library's parameter names for the
+parameters this function adds: the fraction is \code{F1} and the
+zero-order duration is \code{Tk01}}
 }
 \value{
 a model with two parallel absorption paths
