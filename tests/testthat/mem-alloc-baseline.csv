@@ -32,7 +32,7 @@ src/parseFuns.h,1
 src/parseIdentifier.h,6
 src/parseLogical.h,3
 src/parseSyntaxErrors.h,1
-src/parseVars.h,12
+src/parseVars.h,9
 src/pkTime.h,7
 src/priorDensity.cpp,7
 src/rk4s.cpp,35

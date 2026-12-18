@@ -140,15 +140,15 @@ rxTest({
     expect_identical(.rxFullOptOf(.r$none$mv$md5[["parsed_md5"]]), list(level = 0L, impure = character(0)))
   })
 
-  test_that("assignments to fields of the individual are kept", {
+  test_that("assignments to fields of the individual stay in calc_lhs only", {
     # rx_yj_/rx_lambda_/rx_hi_/rx_low_ write the individual's transform
-    # settings, read by estimation after calc_lhs/dydt
+    # settings, read by estimation after calc_lhs; dydt does not need them
     .r <- .fullOptBoth(
       "
-      rx_yj_ ~ 2
-      rx_lambda_ ~ 1
-      rx_hi_ ~ 1
-      rx_low_ ~ 0
+      rx_yj_ ~ 3
+      rx_lambda_ ~ 0.5
+      rx_hi_ ~ 2
+      rx_low_ ~ -1
       d/dt(x) <- -exp(tk)*x
       cp <- x
     ",
@@ -156,12 +156,37 @@ rxTest({
       params = c(tk = 0.1)
     )
     .fullOptSame(.r)
-    for (.f in c("dydt", "calc_lhs")) {
-      .b <- .fullOptBody(.r$slice$m, .f)
-      for (.v in c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_")) {
-        expect_true(any(grepl(paste0("^\\s*", .v, "\\s*="), .b)))
-      }
+    for (.v in c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_")) {
+      .re <- paste0("^\\s*", .v, "\\s*=")
+      expect_true(any(grepl(.re, .fullOptBody(.r$slice$m, "calc_lhs"))))
+      expect_false(any(grepl(.re, .fullOptBody(.r$slice$m, "dydt"))))
     }
+    .tbs <- rxSolve(.r$slice$m, .ev, params = c(tk = 0.1), returnType = "data.frame.TBS")
+    expect_true(all(.tbs$rxYj == 3 & .tbs$rxLambda == 0.5 & .tbs$rxHi == 2 & .tbs$rxLow == -1))
+  })
+
+  test_that("without an lhs, dydt keeps the writes to fields of the individual", {
+    # calc_lhs is empty and never called, so dydt is where they are set
+    .r <- .fullOptBoth(
+      "
+      rx_yj_ ~ 3
+      rx_lambda_ ~ 0.5
+      rx_hi_ ~ 2
+      rx_low_ ~ -1
+      d/dt(x) <- -exp(tk)*x
+    ",
+      .ev,
+      params = c(tk = 0.1)
+    )
+    .fullOptSame(.r)
+    for (.v in c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_")) {
+      expect_true(any(grepl(paste0("^\\s*", .v, "\\s*="), .fullOptBody(.r$slice$m, "dydt"))))
+    }
+    .tbs <- lapply(c("none", "slice"), function(.l) {
+      rxSolve(.r[[.l]]$m, .ev, params = c(tk = 0.1), returnType = "data.frame.TBS")
+    })
+    expect_identical(.tbs[[2]], .tbs[[1]])
+    expect_true(all(.tbs[[2]]$rxYj == 3 & .tbs[[2]]$rxLambda == 0.5 & .tbs[[2]]$rxHi == 2 & .tbs[[2]]$rxLow == -1))
   })
 
   test_that("a recompile generates at the level its md5 was made at", {

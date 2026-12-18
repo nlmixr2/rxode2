@@ -17,6 +17,7 @@
  * across threads (symengine itself is built without thread-safe refcounting,
  * so only this half can be threaded).
  */
+#include <ctype.h>
 #include "seParse.h"
 #include "seFromSE.g.d_parser.h"
 
