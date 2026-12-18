@@ -474,12 +474,14 @@ static void rdWriteUpdate(const char *tt) {
       j++;
     }
   }
+  // a model without covariates: both calls return at once (approx.cpp), so skip the call
+  const char *g = "if (_solveData->op->do_par_cov) ";
   if (all) {
-    sAppend(&sbOut, "  _update_par_ptr(%s, _cSub, _solveData, _idx);\n", tt);
+    sAppend(&sbOut, "  %s_update_par_ptr(%s, _cSub, _solveData, _idx);\n", g, tt);
     return;
   }
   if (nrd == 0) {
-    sAppend(&sbOut, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", tt);
+    sAppend(&sbOut, "  %s_update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", g, tt);
     return;
   }
   sAppend(&sbOut, "  static const unsigned char _rxRd[%d] = {", nrd);
@@ -489,7 +491,7 @@ static void rdWriteUpdate(const char *tt) {
     sAppend(&sbOut, j ? ",%d" : "%d", rdIsPopulated(i) && _cgRead[i]);
     j++;
   }
-  sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
+  sAppend(&sbOut, "};\n  %s_update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", g, tt, nrd);
 }
 
 // the event-sensitivity derivatives of F()
@@ -954,6 +956,18 @@ static inline void linCmtRefreshAmounts(const char *line) {
   }
 }
 
+// the statement `(void)linCmtA(...);` for the row-solve call on `line`
+static inline void linCmtEmitCall(const char *line) {
+  const char *a = linCmtSolveCall(line), *q = a + 8;
+  int depth = 1;
+  while (*q && depth > 0) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    q++;
+  }
+  sAppend(&sbOut, "  (void)%.*s;\n", (int)(q - a), a);
+}
+
 // The linCmtA() statement, then the amounts at t.  During a steady-state
 // iteration (doSS) linCmtA() advances the amounts over tout - tprior whatever
 // the time asked for, which freezes them at the end of the cycle for the ODE
@@ -961,17 +975,10 @@ static inline void linCmtRefreshAmounts(const char *line) {
 // copy (callOnly) evaluates only the linCmtA(...) call, so the statement's
 // left-hand side keeps its value until the statement itself.
 static inline int linCmtEmitA(const char *line, int callOnly) {
-  if (!linCmtMixedModel() || linCmtSolveCall(line) == NULL) return 0;
+  if (!tb.linCmt || (!callOnly && !linCmtMixedModel()) || linCmtSolveCall(line) == NULL) return 0;
   sAppend(&sbOut, "%s", "  { double _lcTo = _ind->tout; if (_ind->doSS) _ind->tout = t;\n");
   if (callOnly) {
-    const char *a = linCmtSolveCall(line), *q = a + 8;
-    int depth = 1;
-    while (*q && depth > 0) {
-      if (*q == '(') depth++;
-      if (*q == ')') depth--;
-      q++;
-    }
-    sAppend(&sbOut, "  (void)%.*s;\n", (int)(q - a), a);
+    linCmtEmitCall(line);
   } else {
     sAppend(&sbOut, "  %s", line);
   }
@@ -995,13 +1002,30 @@ static int linCmtEmitLine(int show_ode, int i) {
 // linCmtA() (the hoisted copy goes there) and *firstRead to the first line
 // reading an amount; -1 when nothing has to be hoisted.  A read above that
 // point cannot be given the amount at t: it warns and keeps the old read.
-// the line after the last assignment above line T of the variable `tok`; 0
-// when it is not a variable assigned there
-static int linCmtArgDefinedAt(const char *tok, int T) {
+// whether line i starts a top-level statement (a unit of codegenSubjConst.h)
+static int linCmtTopLevel(int i) {
+  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return 1;
+  return scInfo.uStart[scInfo.unit[i]] == i;
+}
+
+// the top-level statement holding line i
+static int linCmtTopStart(int i) {
+  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return i;
+  return scInfo.uStart[scInfo.unit[i]];
+}
+
+// the line after the top-level statement (the whole if/else block is one) that holds the last
+// assignment above line T of the variable `tok`; 0 when it is not a variable assigned there.
+// *same is set when that statement also holds line T: the call then reads a value that is
+// assigned in the branch that makes the call, which no row-level solve can have
+static int linCmtArgDefinedAt(const char *tok, int T, int *same) {
   int isVar = (tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z');
   if (!isVar || strcmp(tok, "t") == 0) return 0;
   for (int j = T; j--;) {
-    if (linCmtAssigns(sbPm.line[j], tok)) return j + 1;
+    if (!linCmtAssigns(sbPm.line[j], tok)) continue;
+    *same = !linCmtTopLevel(T) && linCmtTopStart(j) == linCmtTopStart(T);
+    if (scInfo.unit == NULL || scInfo.nLine != sbPm.n) return j + 1;
+    return scInfo.uEnd[scInfo.unit[j]] + 1;
   }
   return 0;
 }
@@ -1022,11 +1046,13 @@ static const char *linCmtCopyTok(const char *q, char *tok) {
 }
 
 // the first line before which every variable in the arguments of the
-// linCmtA(...) call on line T is defined
-static int linCmtArgsDefinedAt(int T) {
-  const char *q = linCmtSolveCall(sbPm.line[T]) + 8;
+// linCmtA(...) call on line T is defined; bad gets the name of an argument that is only
+// assigned in the statement that holds line T ("" when there is none)
+static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
+  const char *q = linCmtSolveCall(line) + 8;
   int depth = 1, at0 = 0;
   char tok[256];
+  bad[0] = 0;
   while (*q && depth > 0) {
     if (*q == '(') depth++;
     if (*q == ')') depth--;
@@ -1037,23 +1063,12 @@ static int linCmtArgsDefinedAt(int T) {
       q++;
     } else {
       q = linCmtCopyTok(q, tok);
-      int at1 = linCmtArgDefinedAt(tok, T);
+      int same = 0, at1 = linCmtArgDefinedAt(tok, T, &same);
+      if (same && !bad[0]) strcpy(bad, tok);
       if (at1 > at0) at0 = at1;
     }
   }
   return at0;
-}
-
-// whether line i starts a top-level statement (a unit of codegenSubjConst.h)
-static int linCmtTopLevel(int i) {
-  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return 1;
-  return scInfo.uStart[scInfo.unit[i]] == i;
-}
-
-// the top-level statement holding line i
-static int linCmtTopStart(int i) {
-  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return i;
-  return scInfo.uStart[scInfo.unit[i]];
 }
 
 // whether function show_ode (dydt or calc_jac) emits line i: neither emits
@@ -1081,32 +1096,98 @@ static int linCmtFirstAmountRead(int T, int show_ode) {
   return -1;
 }
 
-// a linCmt() assignment, or a d/dt() whose right-hand side calls linCmt()
-static int linCmtCallLine(int i) {
-  return (sbPm.lType[i] == TLIN || sbPm.lType[i] == TDDT) &&
-    linCmtSolveCall(sbPm.line[i]) != NULL;
+// a line that dydt (or calc_jac) emits and that calls linCmt(): an assignment,
+// a d/dt(), an if/while condition, a branch of if/else or ifelse()
+static int linCmtCallLine(int i, int show_ode) {
+  if (!(linCmtDydtLine(i, show_ode) || sbPm.lType[i] == TLIN) || linCmtSolveCall(sbPm.line[i]) == NULL) return 0;
+  return _cslKeep == NULL || _cslKeep[i];
+}
+
+// whether `op` occurs in `line` before `end`
+static int linCmtOpBefore(const char *line, const char *op, const char *end) {
+  const char *c = strstr(line, op);
+  return c != NULL && c < end;
+}
+
+// whether the call on line T may be skipped on a row: inside if/else, after a
+// ?: (ifelse()) or a short-circuit && / ||
+static int linCmtCondCall(int T) {
+  const char *a = linCmtSolveCall(sbPm.line[T]);
+  return !linCmtTopLevel(T) || linCmtOpBefore(sbPm.line[T], "?", a) ||
+    linCmtOpBefore(sbPm.line[T], "&&", a) || linCmtOpBefore(sbPm.line[T], "||", a);
+}
+
+static int linCmtFirstCallLine(int show_ode) {
+  for (int i = 0; i < sbPm.n; i++) {
+    if (linCmtCallLine(i, show_ode)) return i;
+  }
+  return -1;
+}
+
+// the first linCmt() argument assigned in the conditional that calls it; raised
+// by linCmtRefuseRaise() once _rxode2_codegen() has closed its file and state
+static char _lcRefuse[256] = "";
+
+// records an argument assigned in the statement of any call at or below line T
+static void linCmtRefuseArgs(int T, int show_ode) {
+  char bad[256];
+  for (int i = T; i < sbPm.n && !_lcRefuse[0]; i++) {
+    if (!linCmtCallLine(i, show_ode)) continue;
+    linCmtArgsDefinedAt(i, sbPm.line[i], bad);
+    if (bad[0]) snprintf(_lcRefuse, sizeof(_lcRefuse), "%s", bad);
+  }
+}
+
+static void linCmtRefuseRaise(void) {
+  if (!_lcRefuse[0]) return;
+  char bad[256];
+  snprintf(bad, sizeof(bad), "%s", _lcRefuse);
+  _lcRefuse[0] = 0;
+  Rf_errorcall(R_NilValue,
+    _("linCmt() is called inside a conditional where its argument '%s' is assigned, so there is no "
+      "point where it is defined on every row for the row solve; assign '%s' above the conditional"), bad, bad);
+}
+
+// the line whose read needs the solve first (-1: none) for a first call on line T
+static int linCmtHoistFirstRead(int T, int mixed, int cond, int show_ode) {
+  int fr = mixed ? linCmtFirstAmountRead(T, show_ode) : -1;
+  // no ODE reads an amount: the solve is only needed first when the call may be skipped
+  if (fr < 0 && cond) fr = T;
+  return fr;
+}
+
+// arguments assigned below the read on line fr: T when a call that may be
+// skipped can still be solved there, else -1 (start-of-interval amounts)
+static int linCmtHoistLate(int T, int fr, int at0, int mixed, int cond, int show_ode) {
+  // keep the amounts at the start of the interval there, as before (calc_jac
+  // repeats dydt's warning)
+  if (mixed && show_ode == ode_dydt) Rf_warningcall(R_NilValue,
+    _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
+      "(its arguments are assigned below it), so it is the "
+      "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
+  // a call that may be skipped still needs the row solve on every row
+  if (!cond || at0 > linCmtTopStart(T)) return -1;
+  return T;
 }
 
 static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
   *at = *firstRead = -1;
-  if ((show_ode != ode_dydt && show_ode != ode_jac) || !linCmtMixedModel()) return -1;
-  int T = -1;
-  for (int i = 0; i < sbPm.n; i++) {
-    if (linCmtCallLine(i)) { T = i; break; }
-  }
+  if ((show_ode != ode_dydt && show_ode != ode_jac) || !tb.linCmt) return -1;
+  int T = linCmtFirstCallLine(show_ode);
   if (T < 0) return -1;
-  int fr = linCmtFirstAmountRead(T, show_ode);
+  int mixed = linCmtMixedModel();
+  int cond = linCmtCondCall(T);
+  int fr = linCmtHoistFirstRead(T, mixed, cond, show_ode);
   if (fr < 0) return -1;
-  int at0 = linCmtArgsDefinedAt(T);
+  char bad[256];
+  int at0 = linCmtArgsDefinedAt(T, sbPm.line[T], bad);
+  // an unconditional first call already solves every row
+  if (cond) linCmtRefuseArgs(T, show_ode);
+  if (_lcRefuse[0]) return -1;
   while (at0 < T && !linCmtTopLevel(at0)) at0++;
-  if (!linCmtTopLevel(T) || at0 > linCmtTopStart(fr)) {
-    // keep the amounts at the start of the interval there, as before (calc_jac
-    // repeats dydt's warning)
-    if (show_ode == ode_dydt) Rf_warningcall(R_NilValue,
-      _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
-        "(its arguments are assigned below it, or the linCmt() line is inside if/else), so it is the "
-        "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
-    return -1;
+  if (at0 > linCmtTopStart(fr)) {
+    fr = linCmtHoistLate(T, fr, at0, mixed, cond, show_ode);
+    if (fr < 0) return -1;
   }
   *at = at0;
   *firstRead = fr;
@@ -1694,18 +1775,22 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       switch (show_ode){
       case ode_dur:
         // RATE
-        sAppendN(&sbOut, "\n  return _dur[_cmt];\n", 22);
+        // (a compartment this model lacks, from an event table translated for a larger model: no modifier)
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_dur)/sizeof(_dur[0]))) ?"
+                " _dur[_cmt] : 0.0;\n");
         break;
       case ode_rate:
         // DUR
-        sAppendN(&sbOut, "\n  return _rate[_cmt];\n", 23);
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_rate)/sizeof(_rate[0]))) ?"
+                " _rate[_cmt] : 0.0;\n");
         break;
       case ode_lag:
         // Alag
-        sAppend(&sbOut, "\n  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
+        sAppend(&sbOut, "\n  if (_cmt < 0 || _cmt >= (int)(sizeof(_alag)/sizeof(_alag[0]))) return __t;\n"
+                "  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
         break;
       case ode_fbio:
-        sAppendN(&sbOut, "\n  return _f[_cmt]*_amt;\n", 25);
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_f)/sizeof(_f[0]))) ? _f[_cmt]*_amt : _amt;\n");
         break;
       case ode_past:
         // when foundPast the header opened the body + declared _past[]; close
@@ -1727,7 +1812,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     if (rxgDevClose(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() are closed
     } else if (show_ode == ode_dydt){
-      sAppendN(&sbOut,  "  if (_rxDydtForceCb != NULL) _rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 90);
+      sAppendN(&sbOut,  "  if (*_rxDydtForceNp != 0) "
+               "_rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 88);
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
       //sAppendN(&sbOut, "  free(__ld_DDtStateVar__);\n");
@@ -1984,6 +2070,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode) {
   _rxgDev = 0; // host code, even after an error left the device mode set
   rxgPreReset();
+  _lcRefuse[0] = 0;
   // Event ("jump") sensitivities: the dLag/dF/dRate/dDur body lines are passed as
   // arguments (not a module global) so the setter and the codegen always run in
   // the same package instance -- the global channel was unreliable under
@@ -2241,5 +2328,6 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   reset();
   _es_freeCode(); // event-sensitivity code is single-use per model
   cslReset();
+  linCmtRefuseRaise();
   return R_NilValue;
 }

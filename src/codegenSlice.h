@@ -34,6 +34,7 @@ typedef struct cslModel {
   int *rd;
   int *slice;    // 1 when line i may be dropped (pure, understood)
   int *impure;   // 1 when line i calls something impure
+  int *indField; // 1 when line i assigns a field of the individual
   int *out;      // 1 when line i assigns a d/dt() value, 2 a Jacobian element
   int *span;     // top-level if/else/while chain of line i, -1 when none
   int *spanFirst;
@@ -145,7 +146,7 @@ static inline int cslIsImpureCall(const char *s, int len) {
 }
 
 // Model variables that are macros for fields of the individual
-// (rxode2_model_shared.h): assigning one is a side effect read after the call
+// (rxode2_model_shared.h): assigning one is a side effect read after lhs()
 static inline int cslIndField(const char *s, int len) {
   return (len == 10 && !strncmp(s, "rx_lambda_", 10)) ||
     (len == 6 && !strncmp(s, "rx_yj_", 6)) ||
@@ -349,9 +350,10 @@ static inline void cslBuildLine(int i, cslVec *rd) {
   _csl.def[i] = (start >= 0) ? cslId(&_csl.h, s + start, len, 1) : -1;
   // a TDDT/TJAC line may also be an ordinary assignment that reads one
   _csl.out[i] = cslLineOut(s, start, len);
-  _csl.slice[i] = cslLineSlice(i, t, impure || (start >= 0 &&
-                                               cslIndField(s + start, len)),
-                               nSemi <= 1 && nBrace == 0);
+  _csl.slice[i] = cslLineSlice(i, t, impure, nSemi <= 1 && nBrace == 0);
+  // an individual-field write is read after the lhs() call only: dydt and
+  // the Jacobian may drop it (they would read CMT for nothing)
+  _csl.indField[i] = start >= 0 && cslIndField(s + start, len);
 }
 
 // Index the lines assigning each identifier
@@ -383,6 +385,7 @@ static inline void cslBuild(void) {
   _csl.slice = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.impure = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.out = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  _csl.indField = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.rdStart = (int*)rxMemRalloc(fixed, n + 1, sizeof(int));
   cslFindSpans(n);
   cslVec rd = {NULL, 0, 0};
@@ -482,6 +485,13 @@ static inline int cslEmitted(int show_ode, int i) {
 static inline int cslRootLine(int show_ode, int i) {
   return (show_ode == ode_dydt && _csl.out[i] == 1) ||
     (show_ode == ode_jac && _csl.out[i] == 2);
+}
+
+// An individual-field write stays in every function but dydt and the
+// Jacobian; with no lhs, calc_lhs is empty and never called, so it stays there too
+static inline int cslIndPinned(int show_ode, int i) {
+  return _csl.indField[i] &&
+    ((show_ode != ode_dydt && show_ode != ode_jac) || tb.li == 0);
 }
 
 typedef struct cslWork {
@@ -606,7 +616,8 @@ static inline void cslForFunction(int show_ode) {
   cslWork w;
   cslWorkInit(&w, show_ode);
   for (int i = 0; i < n; ++i) {
-    if (w.emit[i] && (!_csl.slice[i] || cslRootLine(show_ode, i))) {
+    if (w.emit[i] && (!_csl.slice[i] || cslRootLine(show_ode, i) ||
+                      cslIndPinned(show_ode, i))) {
       cslKeepLine(&w, i);
     }
   }

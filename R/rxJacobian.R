@@ -399,6 +399,40 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero
 }
 
+# Structural pattern of the first-order sensitivity states, from the model's
+# expression graph and without differentiating: a logical matrix, states x vars,
+# FALSE where d(state)/d(var) is zero for sure.  An entry is TRUE when the state's
+# initial value or right-hand side reads the variable, or the right-hand side reads
+# a state whose entry is TRUE (closure over the state dependencies).  A superset of
+# the non-zero states (a cancelled term stays TRUE; .rxSensPrune() removes those).
+# Needs only the symengine environment, so it can be computed once per fit.
+.rxSensPattern <- function(model, state, vars) {
+  .stSe <- .rxSEres(state)
+  .vSe <- .rxSEres(vars)
+  .free <- function(e) {
+    if (inherits(e, "Basic")) as.character(symengine::free_symbols(e)) else character(0)
+  }
+  .fs <- lapply(state, function(.s) .free(get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)))
+  .ic <- lapply(state, function(.s) .free(get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)))
+  .reads <- function(l, nm, se) vapply(l, function(.f) nm %in% .f || se %in% .f, NA)
+  .nz <- matrix(FALSE, length(state), length(vars))
+  for (.j in seq_along(vars)) {
+    .nz[, .j] <- .reads(.fs, vars[.j], .vSe[.j]) | .reads(.ic, vars[.j], .vSe[.j])
+  }
+  .dep <- matrix(FALSE, length(state), length(state))
+  for (.k in seq_along(state)) {
+    .dep[, .k] <- .reads(.fs, state[.k], .stSe[.k])
+  }
+  repeat {
+    .new <- .nz | ((.dep %*% .nz) > 0)
+    if (all(.new == .nz)) {
+      break
+    }
+    .nz <- .new
+  }
+  .nz
+}
+
 # Prune the structurally zero rows of a sensitivity grid when `prune` is TRUE
 # (see .rxSensPrune()); returns the grid, rhs and initial conditions to keep.
 .rxSensDrop <- function(model, grd, se, s0se, prune) {
@@ -635,7 +669,16 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
-    for (.i in seq_len(nrow(.grd))) {
+    ## a row the model's structure makes zero is never built (see .rxSensPattern())
+    .skip <- rep(FALSE, nrow(.grd))
+    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state)) {
+      .skip <- !as.vector(.rxSensPattern(model, .state, vars))
+      for (.i in which(.skip)) {
+        assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
+        .se[.i] <- "0"
+      }
+    }
+    for (.i in which(!.skip)) {
       .x <- .grd[.i, ]
       .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
       if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {

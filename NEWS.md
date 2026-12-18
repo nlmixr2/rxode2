@@ -238,6 +238,11 @@
 - A `grid()` size may be a fixed `ini()` value (`nx <- fix(50)`,
   `grid(x, 0, 1, n = nx)`), and `ini(nx = 100)` then refines the grid
   (#1759).
+- A PDE state may be on two grids: `d/dt(C[x, y])` expands into states
+  `C_i_j`, with `d2x()`/`d2y()`/`dx()`/`dy()` along each grid, `value()` and
+  `flux()` on each edge (a `value()` may use the other grid's coordinate),
+  `integrate(C, x, y)` over both grids or `integrate(C, x)` over one, and
+  bilinear point values `C[x = a, y = b]` (#1861).
 - `rxSolve(method = "cvode", cvodeLinSolver = "band")` now uses a banded
   linear solver, with the bandwidth taken from which states each `d/dt()`
   depends on; it was an alias of `"dense"` before.  This speeds up large
@@ -619,6 +624,11 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- Sensitivity rows that the model structure makes zero are no longer built: a structural pattern from the expression graph (`.rxSensPattern()`) is applied before the tangent states are derived.
+- A model text is parsed fewer times: the `rxOptExpr()` passes after the first read the previous pass's text, and `rxode2()` of a plain model skips its second parse.
+- The optional helpers of the generated model C (`_max()`, `_min()`, the
+  transit and `delay()` helpers, ...) are now `static`, so the compiler drops
+  the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
 
@@ -799,6 +809,11 @@
   nested in the `no` slot (`ifelse(c1, old, ifelse(c2, new, old))`), and
   `rxS()` knows a condition inside its own branches, so an `if`/`else if`/
   `else` chain whose branches are equal once loaded folds to that branch.
+- A `linCmt()` call inside one branch of an `if`/`else`, an `ifelse()`, or
+  after a short-circuit `&&`/`||` now runs the closed-form solve on every row,
+  so the predictions on the rows that take that branch are no longer 0 or
+  stale.  A model whose `linCmt()` argument is assigned inside the branch that
+  calls it is now refused, since the solve cannot be placed on every row.
   The C `rxFromSE()` translator converts `ifelse()` and its branch
   derivatives itself, so these models no longer fall back to the slower R
   translator, and user functions with an `if`/`else` still translate to C.
@@ -1415,6 +1430,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The lag sensitivity column of a lagged steady-state dose (`ss = 1` or `2`)
+  whose `alag()` reads `t` now reads `d(alag)/dp` at the dose record, where the
+  lag itself is read, for each infusion stop of the cycle and for the starts,
+  stops and boluses pushed after the record; it was read at the stop record or
+  the pushed time and was off by several percent (#2476).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
@@ -1581,11 +1601,21 @@
 
 ### Solving
 
+- A subject whose observations all fell close together right after a late or
+  steady-state dose (for example a lagged `ss = 1` dose with no record after
+  the lagged dose time) failed with `could not solve the system`: the default
+  `hmax`, taken from the observation spacing, was too small to cover the
+  earlier gap or the steady-state interval within `maxsteps`.  A computed
+  `hmax` is now never so small that the longest gap or dosing interval takes
+  more than half of `maxsteps` (#2494).
+
 - On Windows, an OpenMP worker that exited (a solve asking for fewer threads
   than the one before it, as the threaded adjoint solves do) could crash R in
   the destructor of a thread-local buffer, because MinGW frees thread-local
   storage before running those destructors.  Such buffers now live on the heap
   there and are freed through a pthread key (#2483).
+- The `abs` adjoint's per-dose pre-dose state buffer is now one of those heap
+  thread-local buffers too, so it no longer risks the same Windows crash (#2498).
 - The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
   to an implicit method), `ros54p` and the GPU solver no longer count the carry
   states of `linCmt()` sensitivities as ODE states (#1858).
@@ -1879,6 +1909,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
+  an `alag()` that reads `t` at the dose record, as a rate or duration from
+  the data does; it read it at the already lagged start, so the lag was
+  `alag()` at `t + alag(t)` (#2476).
 - An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
   now cancels the lagged doses of earlier records that have not yet arrived,
   as an `evid = 3`/`4` reset does and as NONMEM does (#1588).
