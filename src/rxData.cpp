@@ -2060,6 +2060,7 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
 
     ind->extraDoseN = &(_globals.extraDoseN[t]);
     ind->extraDoseN[0] = 0; //reset
+    ind->ssMdlX0 = ind->ssMdlX1 = 0; // the pushed stops are gone with them
     ind->extraDoseAllocN = &(_globals.extraDoseAllocN[t]);
     ind->extraDoseTimeIdx = _globals.extraDoseTimeIdx[t];
     ind->extraDoseTime = _globals.extraDoseTime[t];
@@ -2511,6 +2512,8 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->infDurOnKey = 0;
   ind->ssFOff = 0.0;
   ind->ssFLag = 0;
+  ind->ssMdlOn = -1;
+  ind->ssMdlX0 = ind->ssMdlX1 = 0;
   free(ind->esTlS);
   ind->esTlS = NULL;
   ind->esTlSCap = 0;

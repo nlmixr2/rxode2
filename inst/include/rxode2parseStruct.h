@@ -672,6 +672,13 @@ struct rx_solving_options_ind_s {
   // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
   // (ind->ssFOff), also for a lag of 0
   int     ssFLag;
+  // handleSS(): the extra doses [ssMdlX0, ssMdlX1) it pushed as the stops of
+  // the earlier infusions a steady-state modeled infusion longer than ii,
+  // started by raw record ssMdlOn, leaves running; updateModeledRates() re-reads
+  // them with it (rxode2#2629).  None when ssMdlX1 <= ssMdlX0.
+  int     ssMdlOn;
+  int     ssMdlX0;
+  int     ssMdlX1;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
