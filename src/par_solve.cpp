@@ -1261,6 +1261,9 @@ thread_local double *_esSSdF = NULL;
 typedef struct {
   int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
   double amt, fdur, ft0, f;
+  // the dose history a lagged modeled rate()/dur() was read with is its row of
+  // _esSSHistAllS
+  int hist;
 } esSSReg;
 static thread_local esSSReg _esSSReg[ES_SS_NREG];
 static thread_local int _esSSRegN = 0;
@@ -1273,6 +1276,21 @@ struct esSSdFAllT {
   ~esSSdFAllT() { free(p); }
 };
 RX_TLS_OBJ(static, esSSdFAllT, _esSSdFAllS);
+// Dose histories (tlast, tfirst, curDose, dosenum, then tlastS, tfirstS and
+// curDoseS of every compartment, w values a row): one row per armed ss dose, then
+// the one handleSS() read a lagged modeled rate()/dur() with (ssLagModeledReread()),
+// until armSSOffs() keeps it, then the one of the record handle_evid() handles
+// (_esSSHistLoad()), freed when the thread exits
+#define ES_SS_HIST_PEND ES_SS_NREG
+#define ES_SS_HIST_CUR (ES_SS_NREG + 1)
+struct esSSHistAllT {
+  double *p = NULL;
+  int w = 0;
+  ~esSSHistAllT() { free(p); }
+};
+RX_TLS_OBJ(static, esSSHistAllT, _esSSHistAllS);
+static thread_local int _esSSHistPendOn = 0;
+static thread_local int _esSSHistCurOn = 0;
 // R_unload_rxode2: no thread exiting after the unload runs this library's deleters (rxTls.h)
 extern "C" void rxTlsUnloadC(void) { rxTlsUnload(); }
 
@@ -1333,6 +1351,29 @@ struct esSSLagScope {
   }
 };
 
+static inline double *esSSHistRow(int k) {
+  return _esSSHistAllS.p + (size_t)k * _esSSHistAllS.w;
+}
+
+static inline int esSSHistW(void) {
+  return 4 + 3 * (op_global.neq + op_global.extraCmt);
+}
+
+static inline void esSSHistSwap(rx_solving_options_ind *ind, double *h) {
+  int nc = op_global.neq + op_global.extraCmt;
+  std::swap(ind->tlast, h[0]);
+  std::swap(ind->tfirst, h[1]);
+  std::swap(ind->curDose, h[2]);
+  double dn = (double)ind->dosenum;
+  ind->dosenum = (int)h[3];
+  h[3] = dn;
+  for (int j = 0; j < nc; j++) {
+    std::swap(ind->tlastS[j], h[4 + j]);
+    std::swap(ind->tfirstS[j], h[4 + nc + j]);
+    std::swap(ind->curDoseS[j], h[4 + 2 * nc + j]);
+  }
+}
+
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
   _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
@@ -1348,6 +1389,9 @@ extern "C" void _esSSClear(int keep) {
         _esSSReg[k] = _esSSReg[j];
         if (_esSSdFAllS.p != NULL && np > 0) {
           memcpy(_esSSdFAllS.p + k * np, _esSSdFAllS.p + j * np, np * sizeof(double));
+        }
+        if (_esSSReg[k].hist) {
+          memcpy(esSSHistRow(k), esSSHistRow(j), (size_t)_esSSHistAllS.w * sizeof(double));
         }
       }
       k++;
@@ -1388,6 +1432,35 @@ extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
     return 1;
   }
   return 0;
+}
+
+// Make the dose history the loaded ss dose read its modeled rate()/dur() with
+// the one _esSSHistIn() puts on the subject; 0 when it kept none.
+extern "C" int _esSSHistLoad(void) {
+  _esSSHistCurOn = 0;
+  if (_esSSActive < 0 || !_esSSReg[_esSSActive].hist || _esSSHistAllS.w != esSSHistW()) return 0;
+  memcpy(esSSHistRow(ES_SS_HIST_CUR), esSSHistRow(_esSSActive),
+         (size_t)_esSSHistAllS.w * sizeof(double));
+  _esSSHistCurOn = 1;
+  return 1;
+}
+
+extern "C" void _esSSHistUnload(void) {
+  _esSSHistCurOn = 0;
+}
+
+// Put that history on the subject (1), until _esSSHistOut(); 0 when none is
+// loaded or it is already on
+extern "C" int _esSSHistIn(rx_solving_options_ind *ind) {
+  if (!_esSSHistCurOn) return 0;
+  esSSHistSwap(ind, esSSHistRow(ES_SS_HIST_CUR));
+  _esSSHistCurOn = 0;
+  return 1;
+}
+
+extern "C" void _esSSHistOut(rx_solving_options_ind *ind) {
+  esSSHistSwap(ind, esSSHistRow(ES_SS_HIST_CUR));
+  _esSSHistCurOn = 1;
 }
 
 // Save the live stop count and markers back to the loaded ss dose.
@@ -1432,6 +1505,10 @@ static inline int esSSRegReserve(int np) {
   if (_esSSRegN == ES_SS_NREG) {
     memmove(_esSSReg, _esSSReg + 1, (ES_SS_NREG - 1) * sizeof(esSSReg));
     memmove(_esSSdFAllS.p, _esSSdFAllS.p + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
+    if (_esSSHistAllS.p != NULL) {
+      memmove(_esSSHistAllS.p, esSSHistRow(1),
+              (size_t)(ES_SS_NREG - 1) * _esSSHistAllS.w * sizeof(double));
+    }
     _esSSRegN--;
   }
   return 1;
@@ -1470,8 +1547,13 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
+  // with the history handleSS() read f() with (esSSHistKeep())
+  double *hist = _esSSHistPendOn ? esSSHistRow(ES_SS_HIST_PEND) : NULL;
+  if (hist != NULL) esSSHistSwap(ind, hist);
+  int okF = esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np);
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  if (hist != NULL) esSSHistSwap(ind, hist);
+  if (!okF) return -1;
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
@@ -1485,6 +1567,11 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->fdur = f != 0.0 ? dur / f : 0.0;
   // a lagged fixed duration's windows read f() at its lagged start, as above
   r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
+  r->hist = _esSSHistPendOn;
+  if (r->hist) {
+    memcpy(esSSHistRow(k), esSSHistRow(ES_SS_HIST_PEND), (size_t)_esSSHistAllS.w * sizeof(double));
+  }
+  _esSSHistPendOn = 0;
   _esSSRegN++;
   return k;
 }
@@ -6330,10 +6417,37 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// Keep the dose history a lagged steady-state infusion reads its f(), rate()
+// and dur() with as the pending row for armSSOffs(): the derivative tables of
+// the records it pushes read the same history (#2576)
+static inline void esSSHistKeep(rx_solving_options_ind *ind) {
+  int w = esSSHistW();
+  if (_esSSHistAllS.w != w) {
+    // a new width (another model) starts empty: no armed dose keeps a row
+    double *tmp = (double*) rxMemRealloc(fixed, _esSSHistAllS.p,
+                                         (size_t)(ES_SS_NREG + 2) * w * sizeof(double));
+    if (tmp == NULL) {
+      rxSolverFail(ind);  // out of memory: fail rather than read the live history
+      return;
+    }
+    _esSSHistAllS.p = tmp;
+    _esSSHistAllS.w = w;
+    for (int j = 0; j < ES_SS_NREG; j++) _esSSReg[j].hist = 0;
+  }
+  int nc = op_global.neq + op_global.extraCmt;
+  double *h = esSSHistRow(ES_SS_HIST_PEND);
+  h[0] = ind->tlast; h[1] = ind->tfirst; h[2] = ind->curDose; h[3] = (double)ind->dosenum;
+  memcpy(h + 4, ind->tlastS, (size_t)nc * sizeof(double));
+  memcpy(h + 4 + nc, ind->tfirstS, (size_t)nc * sizeof(double));
+  memcpy(h + 4 + 2 * nc, ind->curDoseS, (size_t)nc * sizeof(double));
+  _esSSHistPendOn = 1;
+}
+
 // A lagged steady-state modeled rate()/dur() start (dose number infBixds, the
 // companion record) is skipped by handle_evid(), so its rate and stop still
 // hold what the sort read, before any dose was in the dose history.  Re-read
-// them now, as handle_evid() does for every other modeled start (#2576).
+// them now, as handle_evid() does for every other modeled start, and keep that
+// history for the records it pushes (#2576).
 static inline void ssLagModeledReread(rx_solving_options_ind *ind, int infBixds, double *yp) {
   rx_solve *rx = &rx_global;
   int raw = ind->idose[infBixds];
@@ -6344,6 +6458,7 @@ static inline void ssLagModeledReread(rx_solving_options_ind *ind, int infBixds,
   } else {
     return;
   }
+  if (_esOn()) esSSHistKeep(ind);
   ind->extraSorted = 0;
   ind->mainSorted = 0;
 }
@@ -6387,6 +6502,7 @@ void handleSS(int *neq,
   int offIxds = isSsLag ? ind->ixds + 1 : ind->ixds;
   // a lagged one's start (dose ind->ixds) is re-read first: a duration of 0
   // read while sorting may not be one
+  _esSSHistPendOn = 0;
   int ssReread = -1;
   if (isModeled && isSsLag && ind->ixds < ind->ndoses) {
     int w, c, w100, wI, w0;
@@ -6713,6 +6829,7 @@ void handleSS(int *neq,
     // the lagged part starts at the trigger record, which has no mate (its evid
     // differs from its stop's): its starts file their rate under the stop handled
     infDurOnKeyScope durKey(ind, isSsLag, ei);
+    if (isSsLag && isRateDose && _esOn() && !_esSSHistPendOn) esSSHistKeep(ind);
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;

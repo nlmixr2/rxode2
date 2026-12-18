@@ -1952,6 +1952,30 @@ static inline int _esEv3Hc(const double *h, int ns, int k) {
   return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
 }
 
+// The dose history a lagged steady-state modeled rate()/dur() was read with
+// (handleSS()), loaded while handle_evid() handles a record that dose pushed
+// (esSSHistRec), so its derivative tables read the same history (#2576)
+struct esSSHistRec {
+  esSSHistRec(int mine) {
+    if (mine) {
+      _esSSHistLoad();
+    } else {
+      _esSSHistUnload();
+    }
+  }
+  ~esSSHistRec() { _esSSHistUnload(); }
+};
+
+// Puts that history on the subject for the reads in its scope
+struct esSSHistAt {
+  rx_solving_options_ind *ind;
+  int on;
+  esSSHistAt(rx_solving_options_ind *i) : ind(i), on(_esSSHistIn(i)) {}
+  ~esSSHistAt() {
+    if (on) _esSSHistOut(ind);
+  }
+};
+
 // 1 when the model carries ev3 tables (bounds checked against neq)
 static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
   tr->buf = tr->bufL = NULL;
@@ -1960,7 +1984,11 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   size_t n = _esEv3Size(ns, np, n3);
   tr->buf = (double*) rxMemCalloc(fixed, n, sizeof(double));
   if (tr->buf == NULL) return 0;
-  d3FEs(id, xout, y, tr->buf);
+  rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  {
+    esSSHistAt hist(ind);
+    d3FEs(id, xout, y, tr->buf);
+  }
   const double *h = tr->buf + 4 * (size_t)ns * n3;
   tr->flag = (int) h[0];
   tr->ns = ns; tr->np = np; tr->np2 = _rxEsNParam2; tr->n3 = n3;
@@ -1981,7 +2009,10 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
     // the rate() and dur() rows (K = 2, 3) read at the dose record, as rate()/dur() are
     double *bQ = (double*) rxMemCalloc(fixed, n, sizeof(double));
     if (bQ != NULL) {
-      rxEsRec((t_dLag) d3FEs, id, xout, y, bQ);
+      {
+        esSSHistAt hist(ind);
+        rxEsRec((t_dLag) d3FEs, id, xout, y, bQ);
+      }
       size_t o = 2 * (size_t)ns * n3;
       memcpy(tr->buf + o, bQ + o, o * sizeof(double));
       free(bQ);
@@ -2507,7 +2538,10 @@ static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, doub
   }
   double *B = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   double *FB = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
-  if (B != NULL && FB != NULL) _esSSForceModeled(id, cmt, R, xout, yp, IR, sgn, B, FB);
+  if (B != NULL && FB != NULL) {
+    esSSHistAt hist(ind);
+    _esSSForceModeled(id, cmt, R, xout, yp, IR, sgn, B, FB);
+  }
   free(B); free(FB);
 }
 
@@ -2520,6 +2554,7 @@ static inline void _esSSOffDone(int *marker) {
 // first and second derivatives of the modeled rate() (K = 2) or dur() (K = 3)
 static inline void _esEv3WinQTables(int K, int id, double xout, double *y0,
                                     double *Q1, double *Q2) {
+  esSSHistAt hist(&(rx_global.subjects[id]));
   if (K == 2) {
     if (dRateEs != NULL) dRateEs(id, xout, y0, Q1);
     if (d2RateEs != NULL) d2RateEs(id, xout, y0, Q2);
@@ -2615,7 +2650,11 @@ static inline void _esEv3WinTables(int kind, int K, int id, double xout, double 
   double tQ = _esWinTQ(K, tF, xout);
   ES_AT_POS(ind, onPos,
             if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, y0, L1);
-            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, y0, L2);
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, y0, L2));
+  // alag() keeps the live history; f(), rate() and dur() read the one a lagged
+  // steady state read them with (esSSHistAt)
+  esSSHistAt hist(ind);
+  ES_AT_POS(ind, onPos,
             int oIdx = _esFIdxIn(id);
             {
               esWinFRead fRead(ind, kind);
@@ -2671,6 +2710,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
     int oIdx = _esFIdxIn(id);
     {
       esWinFRead fRead(ind, kind);
+      esSSHistAt hist(ind);
       ES_AT_POS(ind, onPos, d3FEs(id, tF, y0, bF));
     }
     _esFIdxOut(id, oIdx);
@@ -2780,17 +2820,21 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
   int K = _esWinKindK(kind);
   double tQ = _esWinTQ(K, tF, xout);
   // the tables at onPos (see _esEv3WinTables()); the right-hand side below at the event
+  {
+    esSSHistAt hist(ind);
+    ES_AT_POS(ind, onPos,
+              int oIdx = _esFIdxIn(id);
+              {
+                esWinFRead fRead(ind, kind);
+                if (dF != NULL) dF(id, tF, yp, Fp);
+                if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
+              }
+              _esFIdxOut(id, oIdx);
+              _esEv3WinQTables(K, id, tQ, yp, Qp, Qpq));
+  }
   ES_AT_POS(ind, onPos,
-            int oIdx = _esFIdxIn(id);
-            {
-              esWinFRead fRead(ind, kind);
-              if (dF != NULL) dF(id, tF, yp, Fp);
-              if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
-            }
-            _esFIdxOut(id, oIdx);
             if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, yp, Lp);
-            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, yp, Lpq);
-            _esEv3WinQTables(K, id, tQ, yp, Qp, Qpq));
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, yp, Lpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
     calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
@@ -3729,6 +3773,7 @@ static inline int handle_evid(int evid, int neq,
       // A fixed-rate extra stop ending a steady-state fixed-duration infusion
       // carries the rate its start added; when no armed dose claims it, it also
       // removes the f() sensitivity forcing that start added (rxode2#1568).
+      esSSHistRec _esSSHistR(_esMine);
       if (tmp < 0.0 && ind->idx < 0 && ind->infDurOnN > 0 && !_esMine) {
         int _ns = _infDurOnNs();
         double *_esB = (_ns > 0) ? (double*) calloc((size_t)_ns, sizeof(double)) : NULL;
@@ -3844,6 +3889,7 @@ static inline int handle_evid(int evid, int neq,
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _esAmt = _esSSAmt;
+        esSSHistAt _esHist(ind);
         double _esDur = durEsFn(id, cmt, _esAmt, _esSSFT0, yp);
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -3880,6 +3926,7 @@ static inline int handle_evid(int evid, int neq,
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) _esSSLoadFB(cmt, _esFB);
         if (_esB != NULL && _rrate != 0.0) {
+          esSSHistAt _esHist(ind);
           dRateEs(id, _esSSFT0, yp, _esB);
           for (int _p = 0; _p < _np; _p++) {
             InfusionRate[_ns + _p * _ns + cmt] -= _esB[cmt * _np + _p];

@@ -942,6 +942,10 @@ static inline double dabs2(double x) {
   extern "C" void _esSSClearCmt(int cmt);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
   extern "C" void _esSSStore(void);
+  extern "C" int _esSSHistLoad(void);
+  extern "C" void _esSSHistUnload(void);
+  extern "C" int _esSSHistIn(rx_solving_options_ind *ind);
+  extern "C" void _esSSHistOut(rx_solving_options_ind *ind);
   extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t);
 #else
   extern rx_solve rx_global;
@@ -995,6 +999,10 @@ static inline double dabs2(double x) {
   void _esSSClearCmt(int cmt);
   int _esSSSelect(rx_solving_options_ind *ind);
   void _esSSStore(void);
+  int _esSSHistLoad(void);
+  void _esSSHistUnload(void);
+  int _esSSHistIn(rx_solving_options_ind *ind);
+  void _esSSHistOut(rx_solving_options_ind *ind);
   double _esSSLagTime(rx_solving_options_ind *ind, double t);
 #endif
 
