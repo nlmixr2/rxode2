@@ -399,10 +399,16 @@ static inline int syncIdx(rx_solving_options_ind *ind) {
   return 1;
 }
 
+// f()*dose without flagging an NA (getAmt() flags it)
+static inline double getAmtNoFlag(rx_solving_options_ind *ind, int id, int cmt,
+                                  double dose, double t, double *y) {
+  if (ind->fns->f == NULL) return dose;
+  return ind->fns->f(id, cmt, dose, t, y);
+}
+
 static inline double getAmt(rx_solving_options_ind *ind, int id, int cmt,
                             double dose, double t, double *y) {
-  if (ind->fns->f == NULL) return dose;
-  double ret = ind->fns->f(id, cmt, dose, t, y);
+  double ret = getAmtNoFlag(ind, id, cmt, dose, t, y);
   if (ISNA(ret)){
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
     int newBadSolve = 1;

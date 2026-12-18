@@ -1723,6 +1723,14 @@
 
 ### Solving
 
+- A fixed-rate infusion's `f()`, which stretches the infusion to
+  `F*amt/rate`, is now read with the dose counted, as a bolus, a
+  fixed-duration infusion and a modeled `rate()`/`dur()` read it, so an
+  `f()` reading `dosenum()`, `podo()` or `tlast()` sees the dose.  It was
+  read while the events were sorted, before any dose, so for example
+  `f(depot) <- 1 + 0.5*dosenum()` gave every fixed-rate dose `F = 1`
+  (#2508).
+
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
