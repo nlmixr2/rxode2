@@ -1903,9 +1903,9 @@
 
 ### Steady state
 - An unlagged steady-state infusion with a modeled `rate()` or `dur()` that
-  reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data record after its dose, as
-  the same regimen given as repeated doses is; it kept the rate read at the
-  dose (#2629).
+  reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data
+  record after its dose, as the same regimen given as repeated doses is; it
+  kept the rate read at the dose (#2629).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
