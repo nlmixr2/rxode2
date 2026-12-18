@@ -449,6 +449,32 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
                              double p4, double p5,
                              double ka);
 
+/* A model call linCmtB(...) goes through _rxLcBsw (codegen.c defines the model's linCmtB name
+   as a macro over it).  The second-order reads which1 = -20 (amount Hessian, which2 =
+   row*49 + k*7 + l) and -21 (concentration Hessian, which2 = k*7 + l) are served from the block
+   rxode2lincmt keeps for the individual's record: its first member (hessBlk, see linCmt.cpp)
+   points at the record's m amount Hessians (n*n each) then the concentration Hessian, so a
+   read is two loads.  The offset is compile-time arithmetic (shape and which2 are literals);
+   NA where the read has no entry, as the call form answers. */
+static inline __attribute__((always_inline)) double _rxLcBsw(linCmtB_p fn, rx_solve *rx, int id,
+    double _t, int linCmt, int ncmt, int oral0, int which1, int which2, int trans,
+    double p1, double v1, double p2, double p3, double p4, double p5, double ka) {
+  if (which1 == -20 || which1 == -21) {
+    const int m = ncmt + oral0, n = 2*ncmt + oral0;
+    const int k = (which2 % 49) / 7, l = which2 % 7;
+    int off = -1;
+    if (which1 == -20) {
+      if (which2 >= 0 && which2 / 49 < m && k < n && l < n) off = (which2 / 49)*n*n + k + l*n;
+    } else if (which2 >= 0 && which2 < 49 && k < n && l < n) {
+      off = m*n*n + k + l*n;
+    }
+    if (off < 0) return NA_REAL;
+    const double *const *h = (const double *const *)rx->subjects[id].linCmtBind;
+    return h == NULL ? NA_REAL : (*h)[off];
+  }
+  return fn(rx, id, _t, linCmt, ncmt, oral0, which1, which2, trans, p1, v1, p2, p3, p4, p5, ka);
+}
+
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
 // covariates only at the parameter positions p < nrd with rd[p] != 0
 typedef void (*_update_par_ptr_rd_p)(double t, unsigned int id, rx_solve *rx, int idx,
