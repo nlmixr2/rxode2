@@ -185,8 +185,9 @@ rxTest({
       }
       a <- call1(3L)
       b <- call1(32L)
-      # the value is one shared primal and does hold to the bit
-      expect_identical(as.numeric(a$val), as.numeric(b$val))
+      # the value is one shared primal and holds to rounding
+      # FMA on macOS arm64 gives a 1-ulp difference
+      expect_equal(as.numeric(a$val), as.numeric(b$val), tolerance = 1e-14)
       # scaled by the largest entry: entries that are exactly zero carry 1e-16 noise
       expect_lt(.relScaled(a$J, b$J), 1e-10)
       expect_lt(.relScaled(a$Jg, b$Jg), 1e-10)
