@@ -3682,6 +3682,47 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   isTRUE(getOption("rxode2.symengineC", TRUE)) && !isTRUE(.rxSEstate$stepZeroD)
 }
 
+## Does the symengine text hold a substituted derivative of a comparison / logical function or of
+## ifelse()?  (With a compound argument symengine keeps Subs(Derivative(...)) tuples, and each one
+## carries the whole argument.)  A derivative with respect to a plain variable keeps the tables' bump.
+.rxSEhasStepD <- function(txt) {
+  any(grepl("Subs\\(Derivative\\((rx(Eq|Neq|Geq|Leq|Lt|Gt|And|Or|Not)|ifelse)\\(", txt))
+}
+
+## Remove the zero terms a dropped step derivative leaves: 0*a, a+0, a-0, 0-a, (0), 0/a
+.rxZeroProp <- function(e) {
+  if (!is.call(e)) {
+    return(e)
+  }
+  .z <- function(a) is.numeric(a) && length(a) == 1L && a == 0
+  .f <- as.character(e[[1L]])
+  .f <- if (length(.f) == 1L) .f else ""
+  e[-1L] <- lapply(e[-1L], .rxZeroProp)
+  if (length(e) == 3L) {
+    if (.f == "*" && (.z(e[[2L]]) || .z(e[[3L]])) || .f == "/" && .z(e[[2L]])) {
+      return(0)
+    } else if (.f == "+" || .f == "-") {
+      if (.z(e[[3L]])) {
+        return(e[[2L]])
+      } else if (.z(e[[2L]])) {
+        return(if (.f == "+") e[[3L]] else call("-", e[[3L]]))
+      }
+    }
+  } else if (length(e) == 2L && (.f == "(" || .f == "-" || .f == "+") && .z(e[[2L]])) {
+    return(0)
+  }
+  e
+}
+
+## symengine text with step-function derivatives: they are 0 (a comparison is locally constant, and
+## ifelse(c, a, b) does not change with c), so symengine's Derivative()/Subs() tuples of them go away
+## before any conversion instead of becoming tanh bumps that are expanded and then multiplied
+.rxFromSEstepD <- function(txt) {
+  .x <- .rxSubsTupleExpand(.rxUnXi(txt), TRUE)
+  .l <- .rxZeroProp(eval(parse(text = paste0("quote({", .x, "})"))))
+  .rxFromSE(.l)
+}
+
 #' Translate many symengine expressions at once
 #'
 #' rxFromSE() is called once per emitted line, and most of that call is fixed
@@ -3716,97 +3757,153 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #'
 #' which the existing single-variable `Subs` branch already handles.
 #'
-#' Paren-aware, and a no-op when there is no tuple.
+#' Paren-aware, a no-op when there is no tuple, and one pass over the text: a model with many
+#' if/else branches gives a 300 KB expression with hundreds of tuple Subs, which the earlier
+#' restart-from-the-top loop needed hours to expand.
 #' @param txt one symengine expression string
 #' @return the same string with every tuple `Subs` expanded
 #' @noRd
-.rxSubsTupleExpand <- function(txt) {
+.rxSubsTupleExpand <- function(txt, dropStepD = FALSE) {
   if (length(txt) != 1L || is.na(txt) || !grepl("Subs(", txt, fixed = TRUE)) {
     return(txt)
   }
-  ## top-level comma split of the text INSIDE one balanced paren group
-  .split <- function(.s) {
-    .d <- 0L
-    .out <- character(0)
-    .cur <- ""
-    for (.ch in strsplit(.s, "", fixed = TRUE)[[1]]) {
-      if (.ch == "(") {
-        .d <- .d + 1L
-      } else if (.ch == ")") {
-        .d <- .d - 1L
-      }
-      if (.ch == "," && .d == 0L) {
-        .out <- c(.out, .cur)
-        .cur <- ""
-      } else {
-        .cur <- paste0(.cur, .ch)
-      }
+  .chs <- strsplit(txt, "", fixed = TRUE)[[1]]
+  .n <- length(.chs)
+  ## matching ")" of every "(" in one pass (0 = unmatched)
+  .mt <- integer(.n)
+  .stk <- integer(.n)
+  .sp <- 0L
+  for (.i in which(.chs == "(" | .chs == ")")) {
+    if (.chs[.i] == "(") {
+      .sp <- .sp + 1L
+      .stk[.sp] <- .i
+    } else if (.sp > 0L) {
+      .mt[.stk[.sp]] <- .i
+      .sp <- .sp - 1L
     }
-    c(.out, .cur)
   }
-  ## index of the ")" matching the "(" at position .open
-  .close <- function(.s, .open) {
-    .chs <- strsplit(.s, "", fixed = TRUE)[[1]]
-    .d <- 0L
-    for (.i in seq(.open, length(.chs))) {
+  .sub <- function(.a, .b) if (.b < .a) "" else paste(.chs[.a:.b], collapse = "")
+  ## top-level comma split of [.a, .b]: a list of c(start, end) ranges
+  .split <- function(.a, .b) {
+    .out <- list()
+    .st <- .a
+    .i <- .a
+    while (.i <= .b) {
       if (.chs[.i] == "(") {
-        .d <- .d + 1L
-      } else if (.chs[.i] == ")") {
-        .d <- .d - 1L
-        if (.d == 0L) return(.i)
+        .i <- if (.mt[.i] > 0L && .mt[.i] <= .b) .mt[.i] else .b
+      } else if (.chs[.i] == ",") {
+        .out[[length(.out) + 1L]] <- c(.st, .i - 1L)
+        .st <- .i + 1L
       }
+      .i <- .i + 1L
     }
-    NA_integer_
+    c(.out, list(c(.st, .b)))
   }
-  .strip <- function(.s) {
-    .s <- trimws(.s)
-    if (nchar(.s) > 1L && substr(.s, 1, 1) == "(" && identical(.close(.s, 1L), nchar(.s))) {
-      return(trimws(substr(.s, 2, nchar(.s) - 1L)))
+  ## the pieces of a tuple "(a, b)" (or of a bare "a, b"), each expanded and trimmed
+  .pieces <- function(.r) {
+    .t <- .sub(.r[1], .r[2])
+    .s <- .r[1] + nchar(.t) - nchar(sub("^\\s+", "", .t))
+    .a <- .r[1]
+    .b <- .r[2]
+    if (.s <= .b && .chs[.s] == "(" && .mt[.s] > 0L && trimws(.sub(.mt[.s] + 1L, .b)) == "") {
+      .a <- .s + 1L
+      .b <- .mt[.s] - 1L
     }
-    .s
+    vapply(.split(.a, .b), function(.p) trimws(.rw(.p[1], .p[2])), character(1))
   }
-  repeat {
-    .at <- NA_integer_
-    ## innermost-first: the LAST occurrence whose own args carry no further Subs tuple
-    .locs <- gregexpr("Subs(", txt, fixed = TRUE)[[1]]
-    if (length(.locs) == 1L && .locs[1] == -1L) {
-      break
+  ## Is the Derivative( ... ) text of [.a, .b] one that is 0 almost everywhere: a derivative of a
+  ## comparison / logical function, or of ifelse() with respect to its condition?
+  .stepD <- function(.a, .b) {
+    .t <- trimws(.sub(.a, .b))
+    if (!startsWith(.t, "Derivative(") || !endsWith(.t, ")")) {
+      return(FALSE)
     }
-    .done <- TRUE
-    for (.p in rev(.locs)) {
-      .o <- .p + 4L # the "(" of Subs(
-      .c <- .close(txt, .o)
-      if (is.na(.c)) {
-        next
-      }
-      .args <- .split(substr(txt, .o + 1L, .c - 1L))
-      if (length(.args) != 3L) {
-        next
-      }
-      .v <- .strip(.args[2])
-      .r <- .strip(.args[3])
-      .vs <- .split(.v)
-      .rs <- .split(.r)
-      if (length(.vs) < 2L || length(.vs) != length(.rs)) {
-        next
-      }
-      .inner <- trimws(.args[1])
-      for (.k in seq_along(.vs)) {
-        .inner <- paste0("Subs(", .inner, ",(", trimws(.vs[.k]), "),(", trimws(.rs[.k]), "))")
-      }
-      txt <- paste0(substr(txt, 1L, .p - 1L), .inner, substr(txt, .c + 1L, nchar(txt)))
-      .done <- FALSE
-      break
+    .o <- .a + nchar(.sub(.a, .b)) - nchar(sub("^\\s+", "", .sub(.a, .b))) + 10L
+    .p <- .split(.o + 1L, .mt[.o] - 1L)
+    .f <- trimws(.sub(.p[[1]][1], .p[[1]][2]))
+    .fn <- sub("\\(.*$", "", .f)
+    if (.fn %in% .rxSEstepFun) {
+      return(TRUE)
     }
-    if (.done) break
+    if (.fn != "ifelse") {
+      return(FALSE)
+    }
+    .ia <- regexpr("(", .f, fixed = TRUE)[[1]]
+    .c <- .split(.p[[1]][1] + .ia, .p[[1]][1] + nchar(.f) - 2L)[[1]]
+    .cond <- trimws(.sub(.c[1], .c[2]))
+    .vars <- vapply(.p[-1], function(.q) trimws(.sub(.q[1], .q[2])), character(1))
+    ## ifelse() is linear in its branches: only the first derivative with respect to one is not 0
+    .cond %in% .vars || length(.vars) > 1L
   }
-  txt
+  ## Derivative(ifelse(C, v, B), v) (or ifelse(C, A, v)) of the branch variable v, with C and the
+  ## other branch free of substitution variables: ifelse(C, 1, 0) (ifelse(C, 0, 1)); else NA
+  .ifelseD1 <- function(.a, .b) {
+    .t <- trimws(.sub(.a, .b))
+    if (!startsWith(.t, "Derivative(ifelse(") || !endsWith(.t, ")")) {
+      return(NA_character_)
+    }
+    .o <- .a + nchar(.sub(.a, .b)) - nchar(sub("^\\s+", "", .sub(.a, .b))) + 10L
+    .p <- .split(.o + 1L, .mt[.o] - 1L)
+    if (length(.p) != 2L) {
+      return(NA_character_)
+    }
+    .f <- .p[[1]]
+    .ar <- .split(.f[1] + 7L, .f[2] - 1L)
+    if (length(.ar) != 3L) {
+      return(NA_character_)
+    }
+    .tx <- vapply(.ar, function(.q) trimws(.sub(.q[1], .q[2])), character(1))
+    .v <- trimws(.sub(.p[[2]][1], .p[[2]][2]))
+    .w <- which(.tx[2:3] == .v)
+    if (length(.w) != 1L || grepl("_xi_", paste(.tx[-(.w + 1L)], collapse = " "), fixed = TRUE)) {
+      return(NA_character_)
+    }
+    paste0("ifelse(", .tx[1], if (.w == 1L) ", 1, 0)" else ", 0, 1)")
+  }
+  ## text of [.a, .b] with every tuple Subs expanded
+  .rw <- function(.a, .b) {
+    .out <- character(0)
+    .from <- .a
+    .i <- .a
+    while (.i <= .b - 4L) {
+      if (.chs[.i] == "S" && .chs[.i + 4L] == "(" && .sub(.i, .i + 4L) == "Subs(") {
+        .c <- .mt[.i + 4L]
+        .args <- if (.c > 0L && .c <= .b) .split(.i + 5L, .c - 1L) else list()
+        if (dropStepD && length(.args) == 3L && .stepD(.args[[1]][1], .args[[1]][2])) {
+          .out <- c(.out, .sub(.from, .i - 1L), "0")
+          .from <- .c + 1L
+          .i <- .c
+        } else if (dropStepD && length(.args) == 3L && !is.na(.rep <- .ifelseD1(.args[[1]][1], .args[[1]][2]))) {
+          .out <- c(.out, .sub(.from, .i - 1L), .rep)
+          .from <- .c + 1L
+          .i <- .c
+        } else if (length(.args) == 3L) {
+          .vs <- .pieces(.args[[2]])
+          .rs <- .pieces(.args[[3]])
+          if (length(.vs) >= 2L && length(.vs) == length(.rs)) {
+            .inner <- trimws(.rw(.args[[1]][1], .args[[1]][2]))
+            for (.k in seq_along(.vs)) {
+              .inner <- paste0("Subs(", .inner, ",(", .vs[.k], "),(", .rs[.k], "))")
+            }
+            .out <- c(.out, .sub(.from, .i - 1L), .inner)
+            .from <- .c + 1L
+            .i <- .c
+          }
+        }
+      }
+      .i <- .i + 1L
+    }
+    paste(c(.out, .sub(.from, .b)), collapse = "")
+  }
+  .rw(1L, .n)
 }
 
 .rxFromSEvec <- function(x) {
   .x <- as.character(x)
   if (.rxFromSEuseC()) {
-    .ret <- .rxFromSEC(.x)
+    .step <- vapply(.x, .rxSEhasStepD, logical(1), USE.NAMES = FALSE)
+    .ret <- rep(NA_character_, length(.x))
+    .ret[!.step] <- .rxFromSEC(.x[!.step])
     .na <- which(is.na(.ret))
     if (length(.na) == 0L) {
       return(.ret)
@@ -3836,6 +3933,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## emitter (with the cache) first, then -- only for what it declines -- the
 ## .rxUnXi()/tuple-Subs rewrites and the R walker, whose answer is cached too.
 .rxFromSEtxt <- function(txt) {
+  if (.rxSEhasStepD(txt)) {
+    return(.rxFromSEstepD(txt))
+  }
   ## linCmtB() text goes to the R walker, which hands raw sensitivity-column
   ## reads back as their state names (see .rxLinCmtBrawName)
   .useC <- .rxFromSEuseC() && !grepl("linCmtB(", txt, fixed = TRUE)
@@ -3888,8 +3988,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       return(.rxFromSEtxt(x))
     }
     .x <- .rxUnXi(x)
-    .x <- vapply(.x, .rxSubsTupleExpand, character(1), USE.NAMES = FALSE)
-    return(.rxFromSE(eval(parse(text = paste0("quote({", .x, "})")))))
+    .d <- .rxSEhasStepD(.x)
+    .x <- vapply(.x, .rxSubsTupleExpand, character(1), dropStepD = .d, USE.NAMES = FALSE)
+    .q <- eval(parse(text = paste0("quote({", .x, "})")))
+    return(.rxFromSE(if (.d) .rxZeroProp(.q) else .q))
   } else if (is(substitute(x), "{")) {
     x <- deparse1(substitute(x))
     if (x[1] == "{") {
@@ -3929,8 +4031,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
                 .txt <- .rxUnXi(.txt)
                 ## Before parse(): a tuple-form Subs is not parsable R at all
                 ## (see .rxSubsTupleExpand).
-                .txt <- vapply(.txt, .rxSubsTupleExpand, character(1), USE.NAMES = FALSE)
+                .d <- .rxSEhasStepD(.txt)
+                .txt <- vapply(.txt, .rxSubsTupleExpand, character(1), dropStepD = .d, USE.NAMES = FALSE)
                 .val2 <- eval(parse(text = paste0("quote({", .txt, "})")))
+                if (.d) {
+                  .val2 <- .rxZeroProp(.val2)
+                }
                 .ret <- .rxFromSE(.val2)
                 return(.ret)
               }
