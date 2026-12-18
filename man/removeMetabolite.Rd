@@ -14,6 +14,12 @@ removeMetabolite(
   central = "central",
   kpm = "kpm",
   kmp = "kmp",
+  k12m = "k12m",
+  k21m = "k21m",
+  k13m = "k13m",
+  k31m = "k31m",
+  vmm = "vmm",
+  kmm = "kmm",
   model
 )
 }
@@ -38,6 +44,20 @@ metabolite}
 
 \item{kmp}{metabolite-to-parent back-transfer rate variable (\code{transform = "rate"} with \code{reversible = TRUE})}
 
+\item{k12m}{metabolite central to first peripheral exchange rate}
+
+\item{k21m}{metabolite first peripheral to central exchange rate}
+
+\item{k13m}{metabolite central to second peripheral exchange rate
+(\code{nperipheral = 2})}
+
+\item{k31m}{metabolite second peripheral to central exchange rate
+(\code{nperipheral = 2})}
+
+\item{vmm}{metabolite maximum elimination rate (\code{elimination = "mm"})}
+
+\item{kmm}{metabolite Michaelis-Menten constant (\code{elimination = "mm"})}
+
 \item{model}{Deprecated alias for \code{ui}. Supplying \code{model}
 instead of \code{ui} still works but emits a deprecation warning.}
 }
@@ -54,6 +74,7 @@ and \code{kmp} must match the \code{addMetabolite()} call.
 }
 \seealso{
 Other Metabolite building blocks:
+\code{\link[=addFirstPassEffect]{addFirstPassEffect()}},
 \code{\link[=addMetabolite]{addMetabolite()}}
 }
 \author{

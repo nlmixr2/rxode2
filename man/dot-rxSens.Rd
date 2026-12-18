@@ -38,7 +38,8 @@ condition, no direct parameter term, depending only on other zero states);
 their symbols are bound to 0 in \code{model} and their names are added to
 \code{model$..sensZero} (also the \code{"sensZero"} attribute of the result).
 Default \code{getOption("rxode2.sensPrune", FALSE)}.  Skipped for delay models
-and models with mtime() or modeled alag/F/rate/dur.}
+and time switches; with mtime() or modeled alag/F/rate/dur only the second
+order is pruned, keeping every row an event moves.}
 }
 \value{
 Sensitivity
