@@ -813,7 +813,7 @@ static char seSubClass(seCtx *ctx, D_ParseNode *w) {
 /* Would R group a class-cls replacement for v somewhere in txt
    (.rxSubsNeedGroup())?  Read from the operators on either side of each v,
    so it answers yes whenever R does, and sometimes when R does not: a yes
-   only declines. */
+   only declines.  txt is emitted text, which writes ** as ^. */
 static int seSubNeedGroup(const char *txt, const char *v, char cls) {
   size_t n = strlen(v);
   const char *p = txt;
@@ -828,10 +828,17 @@ static int seSubNeedGroup(const char *txt, const char *v, char cls) {
     while (*q == ' ') q++;
     char pc = (b > txt && strchr("+-*/^", b[-1]) != NULL) ? b[-1] : 0;
     char nc = (*q != '\0' && strchr("+-*/^", *q) != NULL) ? *q : 0;
+    /* a sign (not a binary + or -): nothing, or another operator, before it */
+    int sign = 0;
+    if (pc == '-' || pc == '+') {
+      const char *bb = b - 1;
+      while (bb > txt && bb[-1] == ' ') bb--;
+      sign = bb == txt || strchr("(,+-*/^=<>!&|", bb[-1]) != NULL;
+    }
     int need = 0;
     switch (cls) {
     case 'a': need = (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc)); break;
-    case 'm': need = pc == '/' || pc == '^' || nc == '^'; break;
+    case 'm': need = sign || pc == '/' || pc == '^' || nc == '^'; break;
     case 'p': need = nc == '^'; break;
     case 'u': need = pc != 0 || nc == '^'; break;
     default: need = pc != 0 || nc != 0; break;

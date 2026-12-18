@@ -4328,7 +4328,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   switch(
     cls,
     a = (n == 2L && p == "-") || p %in% c("*", "/") || .pow || (p == "-" && i == 3L),
-    m = (p == "/" && i == 3L) || .pow,
+    # under a sign too: its own parent may be / or ^ (x/-v)
+    m = n == 2L || (p == "/" && i == 3L) || .pow,
     p = .pow && i == 2L,
     u = n == 2L || i == 3L || (.pow && i == 2L),
     TRUE

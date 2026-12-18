@@ -72,7 +72,13 @@ test_that("Subs() keeps an operator replacement grouped where the symbol stood",
     "Subs(x^v, v, a - b)" = 0.25,
     "Subs(v^x, v, -a)" = 9,
     "Subs(v - x, v, a - b)" = -4,
-    "Subs(x + v, v, a*b)" = 17
+    "Subs(x + v, v, a*b)" = 17,
+    "Subs(x/-v, v, a*b)" = -2 / 15,
+    "Subs(x**-v, v, a*b)" = 2^-15,
+    "Subs(x/-v, v, a/b)" = -10 / 3,
+    "Subs(v**x, v, a**b)" = 243^2,
+    "Subs(x/v, v, -3)" = -2 / 3,
+    "Subs(Subs(x/v, v, u), u, a*b)" = 2 / 15
   )
   # the C emitter declines what it cannot group, so both paths give the same text
   for (.e in names(.cases)) {
