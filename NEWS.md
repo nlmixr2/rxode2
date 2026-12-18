@@ -1874,6 +1874,10 @@
   read while the events were sorted, before any dose, so for example
   `f(depot) <- 1 + 0.5*dosenum()` gave every fixed-rate dose `F = 1`
   (#2508).
+- A lagged steady-state infusion with `f()` gave the right-hand side's `dose()`
+  and `podo()` its `f()`-scaled amount once its lagged starts ran (30 instead
+  of 60 for `amt = 60` and `f() = 0.5`), while the lhs gave the record's
+  amount; both now give the record's amount (#2620).
 
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after

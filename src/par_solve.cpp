@@ -6337,6 +6337,31 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// The infusion starts handleSS() pushed since extraN0 into cmt read the amount the dose record dix enters
+// into dose() (handleTlastInline()), as the lhs does, not their f()-scaled rate or duration (#2620)
+static inline void ssRememberPushedAmts(rx_solving_options_ind *ind, int dix, int extraN0) {
+  if (dix < 0 || dix >= ind->ndoses) return;
+  int pos = ssRawPos(ind, ind->idose[dix]);
+  if (pos < 0) return;
+  int idx0 = ind->idx, ixds0 = ind->ixds, wh = ind->wh, cmt0 = ind->cmt, wh100 = ind->wh100,
+    whI = ind->whI, wh0 = ind->wh0;
+  ind->idx = pos; ind->ixds = dix;
+  getWh(getEvid(ind, ind->idose[dix]), &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  int cmt = ind->cmt;
+  double amt = getDoseIndex(ind, pos), tinf = NA_REAL;
+  int ok = handleTlastInlineUpateDosingInformation(ind, &amt, &tinf);
+  ind->idx = idx0; ind->ixds = ixds0; ind->wh = wh; ind->cmt = cmt0; ind->wh100 = wh100;
+  ind->whI = whI; ind->wh0 = wh0;
+  if (!ok || ISNA(amt) || cmt < 0) return;
+  for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
+    int w, c, w100, wI, w0;
+    getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
+    if (c == cmt && ind->extraDoseDose[j] > 0.0 && (wI == EVIDF_INF_RATE || wI == EVIDF_INF_DUR)) {
+      rxSsPushAmtRemember(ind, j, cmt, amt);
+    }
+  }
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -7403,6 +7428,7 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
+    if (isRateDose) ssRememberPushedAmts(ind, infBixds2, extraN0);
     if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the

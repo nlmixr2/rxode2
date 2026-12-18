@@ -274,12 +274,43 @@ static inline double handleTlastInlineDurExtra(rx_solving_options_ind *ind) {
   return NA_REAL;
 }
 
+// A start handleSS() pushed for a steady-state infusion carries the f()-scaled rate or duration; dose()
+// reads the steady-state record's own amount instead, as the lhs does (#2620).  Kept per pushed record
+// (its extra-dose index, compartment, time and rate) and cleared for each subject (iniSubjectFinish()).
+// Not static: one list per thread for every file that includes this header.
+struct rxSsPushAmt { int idx, cmt; double time, rate, amt; };
+inline std::vector<rxSsPushAmt>& rxSsPushAmts() {
+  RX_TLS_OBJ(static, std::vector<rxSsPushAmt>, v);
+  return v;
+}
+static inline void rxSsPushAmtClear() { rxSsPushAmts().clear(); }
+static inline void rxSsPushAmtRemember(rx_solving_options_ind *ind, int idx, int cmt, double amt) {
+  std::vector<rxSsPushAmt> &v = rxSsPushAmts();
+  for (size_t k = v.size(); k--;) if (v[k].idx == idx) { v.erase(v.begin() + k); }
+  v.push_back(rxSsPushAmt{idx, cmt, ind->extraDoseTime[idx], ind->extraDoseDose[idx], amt});
+}
+static inline int rxSsPushAmtFind(rx_solving_options_ind *ind, double *amt) {
+  const std::vector<rxSsPushAmt> &v = rxSsPushAmts();
+  int idx = -1 - ind->idx;
+  if (v.empty() || ind->extraDoseN == NULL || idx < 0 || idx >= ind->extraDoseN[0]) return 0;
+  for (size_t k = v.size(); k--;) {
+    const rxSsPushAmt &r = v[k];
+    if (r.idx == idx && r.cmt == ind->cmt && r.time == ind->extraDoseTime[idx] &&
+        r.rate == ind->extraDoseDose[idx]) {
+      *amt = r.amt;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Amount and duration of a fixed rate/duration infusion record.  In rxode2 the
 // amt of such a record is the infusion RATE, so the amount entered into the dose
 // history is rate*duration.  Returns 0 when the record should not be entered.
 static inline int handleTlastInlineInfusion(rx_solving_options_ind *ind, double *curDose, double *tinf) {
   if (curDose[0] <= 0) return 0;
   if (ind->idx < 0) {
+    if (rxSsPushAmtFind(ind, curDose)) return 1;
     // extra dose: it has no idose entry, so its duration comes from the
     // extra-dose arrays (see handleTlastInlineDurExtra)
     tinf[0] = handleTlastInlineDurExtra(ind);
