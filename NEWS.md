@@ -1517,6 +1517,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) and `liblsodaadj` now give the right lag column for a fixed-rate `ss = 1` infusion
+  into a compartment with `alag()` when lag + dur equals `ii`: the infusion stops
+  at the end of the steady-state period, as in the forward solve, instead of
+  wrapping into the next one (#2575).
 - Forward event sensitivities of a modeled `rate()` or `dur()` that reads the
   dose history (`podo0()`, `tlast0()`, ...) now read it at the infusion's stop as
   the infusion's start left it; a dose given while the infusion ran made the
