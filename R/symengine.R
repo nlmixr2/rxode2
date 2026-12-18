@@ -3629,6 +3629,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 }
 
 .rxUnXi <- function(x) {
+  x <- .rxSEunHard(x)
   ## IDEMPOTENT.  The bare pattern also matches INSIDE an already-renamed
   ## `rx_xi_1`, turning it into `rxrx_xi_1` -- which then leaks into the
   ## generated model as a free parameter ("the following parameter(s) are
@@ -3872,7 +3873,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 }
 
 .rxFromSEvec <- function(x) {
-  .x <- as.character(x)
+  .x <- .rxSEunHard(as.character(x))
   if (.rxFromSEuseC()) {
     .step <- vapply(.x, .rxSEhasStepD, logical(1), USE.NAMES = FALSE)
     .ret <- rep(NA_character_, length(.x))
@@ -3906,6 +3907,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## emitter (with the cache) first, then -- only for what it declines -- the
 ## .rxUnXi()/tuple-Subs rewrites and the R walker, whose answer is cached too.
 .rxFromSEtxt <- function(txt) {
+  txt <- .rxSEunHard(txt)
   if (.rxSEhasStepD(txt)) {
     return(.rxFromSEstepD(txt))
   }
@@ -5260,6 +5262,53 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## The name is captured lexically rather than spliced into a fresh body with
 ## bquote(), which is what made each of these a distinct, separately
 ## JIT-compiled function at run time.
+## Hard switches.  A comparison whose first argument is scaled by 1e30 (nlmixr2est's
+## proportional-error zero guard, `if (rx_rll_ * 1e30 <= 0)`) is a switch that is
+## exactly locally constant: its tanh bump has a width of ~1e-31, so it never
+## reaches a row.  symengine cannot know that: for a compound argument its
+## derivative is a Subs(Derivative(rxLeq(_xi_1, 0), _xi_1), ..) tuple that carries the
+## whole argument, nested into every higher order (megabytes at third order).  The
+## switch is therefore built as a constant placeholder symbol, so every derivative of it
+## is 0 at once, and the symbol is replaced by the comparison again in the text that
+## rxFromSE() converts (.rxSEunHard()).
+.rxSEhardScale <- "1e+30*"
+.rxSEstate$hardTab <- new.env(parent = emptyenv())
+.rxSEstate$hardByTxt <- new.env(parent = emptyenv())
+
+.rxSEhardStep <- function(name, args) {
+  .a <- args[[1L]]
+  if (!inherits(.a, "Basic") || symengine::get_type(.a) != "Mul") {
+    return(NULL)
+  }
+  if (!startsWith(as.character(.a), .rxSEhardScale)) {
+    return(NULL)
+  }
+  .txt <- as.character(symengine::FunctionSymbol(name, args))
+  .nm <- .rxSEstate$hardByTxt[[.txt]]
+  if (is.null(.nm)) {
+    .nm <- paste0("rx_hs_", length(.rxSEstate$hardTab) + 1L)
+    assign(.txt, .nm, envir = .rxSEstate$hardByTxt)
+    assign(.nm, .txt, envir = .rxSEstate$hardTab)
+  }
+  symengine::S(.nm)
+}
+
+## symengine text with its hard-switch placeholders replaced by the comparisons
+.rxSEunHard <- function(x) {
+  if (length(.rxSEstate$hardTab) == 0L || !any(grepl("rx_hs_", x, fixed = TRUE))) {
+    return(x)
+  }
+  repeat {
+    .nm <- unique(unlist(regmatches(x, gregexpr("rx_hs_[0-9]+", x))))
+    if (length(.nm) == 0L) {
+      return(x)
+    }
+    for (.n in .nm) {
+      x <- gsub(paste0(.n, "(?![0-9])"), paste0("(", .rxSEstate$hardTab[[.n]], ")"), x, perl = TRUE)
+    }
+  }
+}
+
 .rxFunctionMake <- cmpfun(function(name) {
   force(name)
   .fold <- .rxSEfoldLogic[[name]]
@@ -5294,6 +5343,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       .c <- .rxSEexactBasic(.args[[3L]])
       if (!is.null(.b) && !is.null(.c) && .rxSEsameValue(.b, .c)) {
         return(.b)
+      }
+    }
+    if (any(name == .rxSEstepFun)) {
+      .hs <- .rxSEhardStep(name, .args)
+      if (!is.null(.hs)) {
+        return(.hs)
       }
     }
     symengine::FunctionSymbol(name, .args)
