@@ -176,7 +176,7 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool fixed = false; double dfW = 0.0, tOn = 0.0, tF = 0.0, fOn = 1.0; int key = -1; bool ss = false; int ni = 2;
                     bool win = false; };   // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
 
-// Was data record r skipped by the forward solve (a reset, evid 3 or ss = 1, cancelled the pending lagged dose, #2574)?
+// Was data record r skipped by the forward solve (on ind->ignoredDoses, eg a pending lagged dose a later reset cancelled, #2574)?
 static inline bool rk4sDoseIgnored(rx_solving_options_ind *ind, int r) {
   if (r < 0) return false;
   const int dn = getDoseNumberFromIndexAny(ind, r);
@@ -10479,7 +10479,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (_evCur == 3) {                                  // reset -> lambda := 0
           rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = 0; _d.amt = 0.0; _d.type = 3;
           doseRec.push_back(_d);
-        } else if (isDose(_evCur) && !rk4sDoseIgnored(ind, ind->ix[i])) {   // a dose the forward solve skipped has no jump
+        } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
@@ -10516,7 +10516,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // A superposition (ss==2) dose is NOT applied to the window state
               // (its effect is the added Y_ss_new), so do not record it as a
               // window F-jump.
-              if (op->adjDfOff >= 0 && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 && _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM) {
+              // A plain bolus a later reset cancelled (#2574) is skipped by the forward solve: no jump.
+              if (op->adjDfOff >= 0 && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 && _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM &&
+                  !(_wh0 == EVID0_REGULAR && rk4sDoseIgnored(ind, ind->ix[i]))) {
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
                 _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind; _d.t = xout;
                 _d.amtF = getAmt(ind, ind->id, _cmtD, _d.amt, xout, yp);

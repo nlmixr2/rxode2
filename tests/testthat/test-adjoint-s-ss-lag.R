@@ -198,5 +198,13 @@ rxTest({
         et(.ot3),
       .p2
     )
+    # a lagged fixed-rate infusion cancelled the same way
+    .expectFo(
+      .f,
+      et(amt = 50, cmt = "depot", rate = 100) |>
+        et(time = 2, amt = 100, cmt = "depot", ii = 4, ss = 1) |>
+        et(.ot3),
+      .p2
+    )
   })
 })
