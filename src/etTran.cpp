@@ -1659,7 +1659,8 @@ static inline int etTransPromotedDoseRow(int idxIn, int cur) {
 static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& idxInput,
                                         const std::vector<char>& recImplied,
-                                        const std::vector<int>& idxOutput) {
+                                        const std::vector<int>& idxOutput,
+                                        const std::vector<int>& evid) {
   if (link.size() != idxInput.size()) return IntegerVector(0);
   if (std::find_if(link.begin(), link.end(),
                    [](int v) { return v >= 0; }) == link.end()) {
@@ -1671,7 +1672,9 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   std::unordered_map<int, int> inputRow;
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int q = outPre[r];
-    if (idxInput[q] < 0 || (hasImplied && recImplied[q])) continue;
+    // the row's own record, not the time knot (evid 8) carrying its covariates,
+    // which can sort before it with tieOrder = "data" (#2619)
+    if (idxInput[q] < 0 || (hasImplied && recImplied[q]) || evid[q] == 8) continue;
     inputRow.emplace(idxInput[q], r);
   }
   std::vector<int> ret;
@@ -4285,9 +4288,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   IntegerVector infPairAttr = etTransInfPairAttr(infPairs, infClassic, idxOutput,
                                                  id, evid, amt);
   IntegerVector doseRowAttr = etTransRowLinkAttr(doseRow, idxInput, recImplied,
-                                                 idxOutput);
+                                                 idxOutput, evid);
   IntegerVector addlCovDoseAttr = etTransRowLinkAttr(addlCovDose, idxInput,
-                                                    recImplied, idxOutput);
+                                                    recImplied, idxOutput, evid);
   if (!keepDosingOnly) {
     nid = obsId.size();
   } else {
