@@ -4330,7 +4330,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
     a = n == 2L || p %in% c("*", "/") || .pow || (p == "-" && i == 3L),
     # under a sign too: its own parent may be / or ^ (x/-v)
     m = n == 2L || (p == "/" && i == 3L) || .pow,
-    p = .pow && i == 2L,
+    p = .pow,
     u = n == 2L || i == 3L || (.pow && i == 2L),
     TRUE
   )
@@ -4418,6 +4418,15 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (!is.null(.x3v)) {
           .x3 <- .rxFromSEnum(.x3v)
         }
+        ## a Subs() result is grouped only when it is a sum
+        if (.x1 == "/" || .x1 == "^") {
+          if (.x1 == "^" && .rxIsSubsCall(x[[2]])) {
+            .x2 <- paste0("(", .x2, ")")
+          }
+          if (.rxIsSubsCall(x[[3]])) {
+            .x3 <- paste0("(", .x3, ")")
+          }
+        }
         if (.x1 == "^" && .x3 == "1") {
           return(.x2)
         }
@@ -4438,15 +4447,6 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         }
         if (.x1 == "*" && .x2 == "1") {
           return(.x3)
-        }
-        ## a Subs() result is grouped only when it is a sum
-        if (.x1 == "/" || .x1 == "^") {
-          if (.x1 == "^" && .rxIsSubsCall(x[[2]])) {
-            .x2 <- paste0("(", .x2, ")")
-          }
-          if (.rxIsSubsCall(x[[3]])) {
-            .x3 <- paste0("(", .x3, ")")
-          }
         }
         if (.x1 == "*" || .x1 == "/") {
           .g <- .rxIfelseOp(.x2, .x1, .x3)
