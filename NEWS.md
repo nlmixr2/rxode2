@@ -325,6 +325,13 @@
   after `addSecondAbsorption()`: in a split model it moves the first
   path's fraction into `transit()`'s bioavailability, and it accepts
   the deprecated `model =` alias like the rest of the family.
+- `addMetabolite()` now covers the library's metabolite variants:
+  `nperipheral = 1` or `2` adds metabolite peripheral compartments
+  (`<metab>Peripheral1`, `<metab>Peripheral2`) exchanging with the
+  metabolite's central compartment (`k12m`/`k21m` and `k13m`/`k31m`), and
+  `elimination = "mm"` gives the metabolite Michaelis-Menten elimination
+  (`vmm`/`kmm`) in place of `clm`/`vm`.  Both apply to either
+  `transform =` form.  `removeMetabolite()` removes them.
 - `addFirstPassEffect()` adds a first-pass effect to a
   parent-metabolite model: one dose on the parent's depot is split with a
   logit `fd` (initial 0.5) between the parent (absorbed at `ka`) and the
