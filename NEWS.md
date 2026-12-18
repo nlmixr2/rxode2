@@ -2163,9 +2163,11 @@
   back to that row's dose record.  A modeled `rate()`/`dur()` took the other
   regimen's stop, and equal-rate data infusions shared one start, so the
   profile was wrong; it now equals the sum of each regimen solved on its own,
-  for any mix of `ss = 1`, `2` and `3` and with `tieOrder = "data"` (#2619).
-  That link now names the dose record rather than the time knot carrying the
-  same row's covariates, which can sort first with `tieOrder = "data"`.
+  for any mix of `ss = 1`, `2` and `3`, with `tieOrder = "data"`, and for the
+  copies `splitInfusion()` makes (#2619).  That link now names the row's dose
+  record in the record's own compartment, rather than the time knot carrying
+  the same row's covariates (which can sort first with `tieOrder = "data"`) or
+  another compartment's copy.
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
