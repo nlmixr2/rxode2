@@ -1448,7 +1448,8 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   // d3F, which also holds f()'s rows, reads the covariates at the dose record
   // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
-  fn(id, getDoseRecordTime(ind, t), y, out);
+  // a lagged ss dose's records read it where handleSS() read the lag
+  fn(id, _esSSLagTime(ind, getDoseRecordTime(ind, t)), y, out);
   ind->_newind = ni0;
   ind->lagParent = 0;
 }

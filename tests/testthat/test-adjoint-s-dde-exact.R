@@ -100,6 +100,7 @@ rxTest({
     )
   })
 
+
   test_that("a Jacobian that reads the history: the frozen-W step of ros4s (#2385)", {
     .ev <- et(amt = 10, cmt = "y") |> et(c(0.7, 1.8, 2.9, 4, 5.1, 6.2, 7.3, 8.4))
     .expectFd("d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, 1.3) - k*z", .ev, c(ka = 0.8, k = 0.3))
@@ -109,7 +110,20 @@ rxTest({
       .ev,
       c(ka = 0.8, k = 0.3, tau = 1.3),
       meths = setdiff(.meths, "radauiia5s")
-    )
+   })
+
+  test_that("a dose arriving through a parameter delay into a state-dependent F_Xd (#2370)", {
+    # the arrival lands on a step start: Radau has no stage there, so the jump is read at y_n
+    .txt <- "d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, tau) - k*z"
+    .p <- c(ka = 0.8, k = 0.3, tau = 1.3)
+    .t <- c(0.7, 1.8, 2.9, 4, 5.1, 6.2, 7.3, 8.4)
+    .m <- setdiff(.meths, "ros4s") # ros4s drifts on any f nonlinear in the current state (#2385)
+    .expectFd(.txt, et(amt = 10, cmt = "y") |> et(.t), .p, meths = .m)
+    .expectFd(
+      .txt,
+      et(amt = 10, time = 1, cmt = "y") |> et(amt = 5, time = 4, cmt = "y") |> et(.t),
+      .p,
+      meths = .m
   })
 
   test_that("a self-delayed state over many delays (each history read feeds older ones once)", {
@@ -136,5 +150,31 @@ rxTest({
       ),
       "two delay"
     )
+  })
+
+  test_that("a steady-state dose into a delay() model is refused on every adjoint method (#2386)", {
+    .txt <- "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b"
+    .p <- c(k = 0.5, kb = 0.3, tau = 1.2)
+    .msg <- "steady-state \\(ss\\) dose into a delay\\(\\) model"
+    for (.ss in 1:2) {
+      .ev <- et(amt = 10, cmt = "a", ss = .ss, ii = 4) |> et(.ot)
+      for (.m in c(.meths, "cvodesadj", "liblsodaadj")) {
+        expect_error(.adj(.txt, .ev, .p, .m), .msg, label = paste0(.m, ", ss = ", .ss))
+      }
+    }
+    # an event data frame holding the parameters, given as params, with an
+    # upper-case SS column
+    .b <- .rxAdjointModel(.txt, names(.p), stiff = FALSE)
+    .df <- as.data.frame(et(amt = 10, cmt = "a", ss = 1, ii = 4) |> et(.ot))
+    names(.df)[names(.df) == "ss"] <- "SS"
+    for (.pn in names(.p)) {
+      .df[[.pn]] <- .p[[.pn]]
+    }
+    expect_error(rxSolve(.b$model, .df, method = "rk4s"), .msg)
+    # the event table first and the parameters second, or as an event matrix
+    .df <- .df[, setdiff(names(.df), names(.p))]
+    expect_error(rxSolve(.b$model, .df, .p, method = "rk4s"), .msg)
+    .df$cmt <- 1L
+    expect_error(rxSolve(.b$model, as.matrix(.df), .p, method = "rk4s"), .msg)
   })
 })
