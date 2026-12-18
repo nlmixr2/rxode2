@@ -358,7 +358,7 @@ static inline double rx_approxP(double v, double *y, int is_locf, int n, int nOr
 // the output walks) it can hold another subject's times; gettime() is used
 // there.
 static inline double rxRecMatchTime(rx_solving_options_ind *ind, int i) {
-  if (ind->timeThread != NULL && ind->inLhs == 0 && ind->isIni == 0) {
+  if (ind->timeThread != NULL && ind->lagParent <= 0 && ind->inLhs == 0 && ind->isIni == 0) {
     return ind->timeThread[ind->ix[i]];
   }
   return (ind->fns && ind->fns->gettime) ? ind->fns->gettime(ind->ix[i], ind) :
@@ -1122,7 +1122,7 @@ static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, int idx, const u
 // Opens the interval of this call; true when t is strictly inside it and the
 // cache applies (the solve's own sorted times, no sampled covariates).
 static inline bool rxCovCacheUsable(rx_solving_options_ind *ind, int idx) {
-  return ind->timeThread != NULL && ind->inLhs == 0 && ind->isIni == 0 && !_rxNaCovNoValue &&
+  return ind->timeThread != NULL && ind->lagParent <= 0 && ind->inLhs == 0 && ind->isIni == 0 && !_rxNaCovNoValue &&
     idx >= 1 && idx < ind->n_all_times;
 }
 
