@@ -1,0 +1,113 @@
+rxTest({
+  # A lagged modeled rate()/dur() read at its start sees its own dose in the
+  # history at its data time, so tad0() is 0 there as without a lag (#2630)
+  .tol <- 1e-10
+  .p0 <- c(eta_f = 0.1, tka = log(0.8))
+  .lag <- 0.3
+
+  .txt <- function(line, lag) {
+    paste0(
+      "ka <- exp(tka)\n",
+      if (lag != 0) paste0("alag(depot) <- ", lag, "\n"),
+      line,
+      "\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    )
+  }
+
+  .solve <- function(m, ev, p = .p0, ...) {
+    as.data.frame(suppressWarnings(rxSolve(
+      m,
+      p,
+      ev,
+      atol = .tol,
+      rtol = .tol,
+      atolSens = .tol,
+      rtolSens = .tol,
+      ...
+    )))
+  }
+
+  # 60 repeated doses; the lagged regimen samples `shift` later
+  .ev <- function(rate, shift = 0) {
+    et(time = 0, amt = 100, rate = rate, cmt = "depot", addl = 59, ii = 12) |>
+      et(seq(0.13, 720, 0.37) + shift)
+  }
+
+  .lines <- list(
+    c("dur(depot) <- exp(eta_f + 0.004*tad0())", -2),
+    c("rate(depot) <- 50*exp(eta_f + 0.004*tad0())", -1),
+    # 0 once the dose is in the history: a bolus, with or without the lag
+    c("dur(depot) <- exp(eta_f)*2*tad0()/12", -2)
+  )
+
+  test_that("a lagged modeled start reads tad0() as the unlagged one does", {
+    for (.c in .lines) {
+      .r <- as.numeric(.c[2])
+      for (.sens in c(FALSE, TRUE)) {
+        .mk <- function(lag) {
+          if (.sens) {
+            rxode2(.txt(.c[1], lag), calcSens = names(.p0))
+          } else {
+            rxode2(.txt(.c[1], lag))
+          }
+        }
+        .a <- .solve(.mk(0), .ev(.r))
+        .b <- .solve(.mk(.lag), .ev(.r, .lag))
+        expect_false(anyNA(.b$central), label = .c[1])
+        .cols <- setdiff(names(.a), c("time", "ka"))
+        for (.n in .cols) {
+          expect_equal(.b[[.n]], .a[[.n]], tolerance = 1e-6, label = paste(.c[1], .sens, .n))
+        }
+      }
+    }
+  })
+
+  test_that("a lagged modeled start reads tad0() as the unlagged one does: third order", {
+    .cs <- names(.p0)
+    .ev10 <- function(rate, shift = 0) {
+      et(time = 0, amt = 100, rate = rate, cmt = "depot", addl = 9, ii = 12) |>
+        et(seq(0.13, 120, 0.37) + shift)
+    }
+    for (.c in list(
+      .lines[[1]],
+      .lines[[2]],
+      c("f(depot) <- exp(eta_f + 0.004*tad0())\ndur(depot) <- exp(tka) + 1", -2)
+    )) {
+      .r <- as.numeric(.c[2])
+      .mk <- function(lag) {
+        rxode2(.txt(.c[1], lag), calcSens = .cs, calcSens2 = .cs, calcSens3 = .cs)
+      }
+      .a <- .solve(.mk(0), .ev10(.r))
+      .b <- .solve(.mk(.lag), .ev10(.r, .lag))
+      for (.n in setdiff(names(.a), c("time", "ka"))) {
+        expect_equal(.b[[.n]], .a[[.n]], tolerance = 1e-6, label = paste(.c[1], .n))
+      }
+    }
+  })
+
+  test_that("lagged modeled start reading tad0(): sensitivities match central differences", {
+    # the sensitivities keep the rate read at the start, as these controls do
+    .solveS <- function(m, ev, p = .p0) {
+      .solve(m, ev, p, durAtDoseTime = TRUE, rateAtDoseTime = TRUE)
+    }
+    # the first dose's tafd0() is 0 at its start too
+    for (.c in c(.lines, list(c("dur(depot) <- exp(eta_f)*(2 + tafd0()/100)", -2)))) {
+      .r <- as.numeric(.c[2])
+      .ev0 <- .ev(.r, .lag)
+      .m <- rxode2(.txt(.c[1], .lag))
+      .s <- .solveS(rxode2(.txt(.c[1], .lag), calcSens = names(.p0)), .ev0)
+      for (.n in names(.p0)) {
+        .d <- function(h) {
+          .a <- .p0
+          .b <- .p0
+          .a[.n] <- .a[.n] + h
+          .b[.n] <- .b[.n] - h
+          (.solveS(.m, .ev0, .a)$central - .solveS(.m, .ev0, .b)$central) / (2 * h)
+        }
+        .ref <- (4 * .d(5e-5) - .d(1e-4)) / 3
+        .fw <- .s[[paste0("rx__sens_central_BY_", .n, "__")]]
+        expect_lt(max(abs(.fw - .ref)) / max(1, abs(.ref)), 1e-5, label = paste(.c[1], .n))
+      }
+    }
+  })
+})
