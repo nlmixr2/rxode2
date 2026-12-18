@@ -5842,6 +5842,28 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   if (*rateOff == 0.0) *rateOff = -0.0;
 }
 
+// whether a steady-state modeled infusion (no lag, one window per interval)
+// ends at its own stop record (dose index offIxds) rather than at a pushed
+// copy: when its rate()/dur() is re-read at each data record (rxode2#1586)
+// and neither event sensitivities nor the adjoint, which keep the dose's rate,
+// nor a grouped regimen (_ssInfComp) is solving it (rxode2#2629)
+static inline bool ssModeledStopKept(rx_solve *rx, rx_solving_options_ind *ind, bool plain,
+                                     int offIxds, rx_solving_options *op) {
+  if (!plain || !_ssInfComp.empty() || _rxEsActive || op->adjoint) return false;
+  if (offIxds < 1 || offIxds >= ind->ndoses) return false;
+  int on = ind->idose[offIxds] - 1, cmt = -1;
+  if (ind->idose[offIxds - 1] != on) return false;
+  return modeledRereadKind(rx, modeledInfusionKindAny(ind, on, &cmt)) != 0;
+}
+
+// handleEvid1() re-read the running modeled infusions before handleSS() started
+// the kept one at its dose's rate: re-read it after the record at sorted
+// position i again, as a dose that is not steady state is (rxode2#2629)
+static inline void ssModeledStopReread(rx_solve *rx, rx_solving_options_ind *ind, int i,
+                                       double *yp) {
+  if (updateModeledRates(rx, ind, i, yp, ind->InfusionRate)) ind->mainSorted = 0;
+}
+
 // Names the stop record the start of a lagged steady-state infusion files its rate
 // under (ind->infDurOnKey, see pushInfDurOn()) for the rest of handleSS(), and
 // the lag its f() is read later than the dose record (ind->ssFOff), as for a
@@ -6411,6 +6433,8 @@ void handleSS(int *neq,
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
+    // the modeled infusion runs to its own stop record (ssModeledStopKept())
+    bool keepStop = false;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
@@ -6458,6 +6482,8 @@ void handleSS(int *neq,
       cancelPendingDoses(ind, neq[1]);
       // and the lagged doses of earlier records still to arrive (#1588)
       cancelPendingPriorDoses(ind, rx, op, *i, neq[0]);
+      // and the lagged starts of earlier infusions lasting ii (#2593)
+      dropHistoryDoses(ind);
     }
     ind->cacheME=0;
     // Reset LHS to NA
@@ -6530,11 +6556,19 @@ void handleSS(int *neq,
         // the unlagged trigger when dur rounds above curIi)
         double lagStart = isModeled ? getTime_(ind->idose[infBixds], ind) :
           startTimeD + overIi*curIi + curLagExtra;
-        pushDosingEvent(lagStart + curIi, rateOff, extraEvid, ind);
+        // a re-read modeled infusion runs to its own stop (rxode2#2629)
+        keepStop = ssModeledStopKept(rx, ind, isModeled && !isSsLag && overIi == 0,
+                                     infEixds, op);
+        if (!keepStop) pushDosingEvent(lagStart + curIi, rateOff, extraEvid, ind);
         if (esFull) esSSFullIiArm(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp, esFullF, esFulldF);
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
+          if (keepStop && ignoreDoses[ii] == infEixds) continue;
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
+        // the lagged start runs on the rate set above, yet still arrives (#2593);
+        // with alag() > ii the earlier intervals' starts are not doses here, as
+        // the constant rate pushes none
+        if (isSsLag && infBixds2 >= 0) pushHistoryDose(infBixds2, ind);
       } else {
         ind->InfusionRate[ind->cmt] = 0.0;
       }
@@ -6566,6 +6600,7 @@ void handleSS(int *neq,
         if (isModeled) _adjSSinfModeled = -1;
       }
       ind->doSS=0;
+      if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
       return;
     } else if (dur == 0) {
@@ -6987,6 +7022,11 @@ void handleSS(int *neq,
           doNoLag = true;
         }
         if (doNoLag) {
+          // a modeled infusion re-read at each data record (rxode2#1586) ends
+          // at its own stop record, which the re-read moves, as when it is not
+          // steady state (rxode2#2629)
+          keepStop = ssModeledStopKept(rx, ind, isModeled && !isSsLag && overIi == 0,
+                                       infEixds, op);
           ind->idx=bi;
           ind->ixds=infBixds;
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
@@ -6997,7 +7037,9 @@ void handleSS(int *neq,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
           // runs the MODEL_DUR_OFF sens logic at that off (modeled dur only).
-          ssInfPushStop(startTimeD+dur, rateOff, ind->cmt, _ssInfLeadNetZero, extraEvid, ind);
+          if (!keepStop) {
+            ssInfPushStop(startTimeD+dur, rateOff, ind->cmt, _ssInfLeadNetZero, extraEvid, ind);
+          }
           for (size_t kc = 0; kc < _ssInfComp.size(); ++kc) {   // and the other members' stops
             const ssInfCompRec &m = _ssInfComp[kc];
             int ev1 = getEvidClassic(m.cmt+1, -m.rateOff, -m.rateOff, 0.0, 0.0, 1, 0) - EVID0_REGULAR + EVID0_RATEADJ;
@@ -7020,6 +7062,7 @@ void handleSS(int *neq,
         ind->idx=fi;
         ind->ixds = infFixds;
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
+          if (keepStop && ignoreDoses[ii] == infEixds) continue;
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
         for (size_t kc = 0; kc < _ssInfComp.size(); ++kc) {
@@ -7085,6 +7128,7 @@ void handleSS(int *neq,
     // }
     ind->doSS=0;
     ind->ixds=oldIxds; ind->idx=oldIdx;
+    if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
   }
   updateExtraDoseGlobals(ind);
 }

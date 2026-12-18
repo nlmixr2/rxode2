@@ -124,6 +124,40 @@ rxTest({
     )
   })
 
+  test_that("a lagged steady-state fixed-rate infusion stopping at ii (lag + dur == ii, #2575)", {
+    # the stop ends the period, so the record's state is the one after it; no observation sits on a start or stop
+    .mL <- c(.meths, "liblsodaadj")
+    .otS <- c(0.25, 0.5, 1, 3, 5, 7, 9, 11, 13)
+    .evI <- et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |> et(.otS)
+    for (.lg in c(2, 6)) {
+      .expectFo(.lgT, .evI, c(.p, lg = .lg), meth = .mL)
+    }
+    for (.lg in c(2, 6)) {
+      .expectFo(
+        .lgT,
+        et(amt = 50, cmt = "depot") |>
+          et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |>
+          et(c(1, 3, 5, 7, 9, 11, 13)),
+        c(.p, lg = .lg),
+        meth = .mL
+      )
+    }
+    # lag + dur is ii only to rounding (0.1 + 0.2 is not 0.3)
+    .expectFo(
+      .lgT,
+      et(amt = 100, cmt = "depot", ii = 0.3, ss = 1, rate = 500) |> et(c(0.05, 0.15, 0.25, 0.35, 0.5, 0.7, 0.9)),
+      c(.p, lg = 0.1),
+      meth = .mL
+    )
+    # and just below it (0.7 + 0.1 is under 0.8)
+    .expectFo(
+      .lgT,
+      et(amt = 100, cmt = "depot", ii = 0.8, ss = 1, rate = 1000) |> et(c(0.05, 0.3, 0.75, 0.85, 1.2, 1.7)),
+      c(.p, lg = 0.7),
+      meth = .mL
+    )
+  })
+
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
     .refused <- function(txt, ev, p) {
       .out <- utils::capture.output(
