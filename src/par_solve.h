@@ -214,9 +214,27 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     }
     pushIgnoredDose(l, ind);
   }
+  // Was dose record `r` (a raw index) cancelled (put on the ignored list)?
+  static inline int isIgnoredDoseRecord(rx_solving_options_ind *ind, int r) {
+    int l = getDoseNumberFromIndexAny(ind, r);
+    if (l < 0) return 0;
+    for (int q = 0; q < ind->ignoredDosesN[0]; ++q) {
+      if (ind->ignoredDoses[q] == l) return 1;
+    }
+    return 0;
+  }
   // tend(): the largest record time of the subject as given.  Modeled
   // infusion stops (moved in place by updateDur()), mtime records (placed
   // by the model) and the hidden evid 9 start record are skipped.
+  // Drop a deferred non-dosed dtau jump (event sensitivities); the buffer stays
+  // zeroed when idle (the flush in preSolve re-zeros it after each use)
+  static inline void esPendingClear(rx_solving_options_ind *ind, rx_solving_options *op) {
+    ind->esHasPending = 0;
+    ind->esPendingTau = NA_REAL;
+    if (ind->esPendingJump != NULL) {
+      memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
+    }
+  }
   static inline void iniSubjectTend(rx_solving_options_ind *ind) {
     double tend = NA_REAL;
     for (int i = 0; i < ind->n_all_times_orig; ++i) {
@@ -304,6 +322,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 		}
 		ind->ixds = ind->idx = ind->_update_par_ptr_in = 0; // reset dosing
     ind->covSeen = ind->covSame = 0; // constant-covariate scan
+    ind->covSetRd = NULL;
     ind->nPushedExtra = 0; // reset per-solve evid_() push counter
     // Reset n_all_times to the original event-table size for the ODE solve
     // pass.  _rxPushDose() grows n_all_times during the solve; the LHS output
@@ -342,14 +361,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 		ind->lastIsSs2 = false;
     ind->idxLow=0;
     ind->idxHi=0;
-    // Event ("jump") sensitivities: clear any deferred non-dosed dtau jump so it
-    // does not leak across subjects; keep the buffer zeroed when idle (the flush
-    // in preSolve re-zeros it after each use).
-    ind->esHasPending = 0;
-    ind->esPendingTau = NA_REAL;
-    if (ind->esPendingJump != NULL) {
-      memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
-    }
+    // Event ("jump") sensitivities: no deferred non-dosed dtau jump leaks across subjects
+    esPendingClear(ind, op);
     if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);
@@ -558,6 +571,9 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
     memcpy(yp, op->inits, neq[0]*sizeof(double));
+    // a reset record is not integrated up to, so preSolve() never flushed a jump
+    // deferred at an earlier lagged landing: it belongs to the replaced state
+    esPendingClear(ind, op);
     // cmt(0) reads the reset record's covariates, as NONMEM re-runs $PK on
     // it (rxode2#1587); _inis() would otherwise reload them at t = 0
     _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);

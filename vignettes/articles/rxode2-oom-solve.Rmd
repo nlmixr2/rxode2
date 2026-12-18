@@ -187,9 +187,10 @@ res_file
 
 ## Persistent output files
 
-By default `file` points to a `tempfile()` prefix, so the chunk files and
-manifest are cleaned up when R's garbage collection removes the temp directory.
-To keep results across sessions, point `file` at a directory in your project:
+The chunk files are written beside the manifest, at the `file` prefix.  A
+`tempfile()` prefix (as `rxSolveChunked()` uses) puts them in the session's temp
+directory, which is removed when R exits.  To keep results across sessions,
+point `file` at a directory in your project:
 
 ```r
 res_persist <- rxSolve(pkModel, ev,
@@ -198,7 +199,10 @@ res_persist <- rxSolve(pkModel, ev,
 ```
 
 Files written will be `output/my_sim_chunk_00001.parquet`, ...,
-`output/my_sim_manifest.rds`.  Reload the manifest later:
+`output/my_sim_params_00001.parquet`, ... and
+`output/my_sim_manifest.rds`.  Solving again with the same `file` replaces
+them, so an earlier result at that prefix then reads the new files.  Reload the
+manifest later:
 
 ```r
 manifest <- readRDS("output/my_sim_manifest.rds")
