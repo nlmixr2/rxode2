@@ -2,6 +2,7 @@
 #define __RXODE2PTR_H__
 
 #include "rxode2.h"
+#include "rxode2LinCmtAdj.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -464,6 +465,12 @@ extern "C" {
   // solve stored all of them.  Slot 148
   typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
   extern rxLhsStoreGet_t rxLhsStoreGet;
+  // linCmt costate sweep driver (rxode2LinCmtAdj.h): arm a per-subject callback (slot 149) and the chained gradient
+  // of one solved subject (slot 150)
+  typedef void (*rxode2LinCmtAdjSet_t)(rxLcAdjCb_t fn, void *ctx);
+  extern rxode2LinCmtAdjSet_t rxode2LinCmtAdjSet;
+  typedef int (*rxode2LinCmtAdjGrad_t)(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q);
+  extern rxode2LinCmtAdjGrad_t rxode2LinCmtAdjGrad;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -567,6 +574,10 @@ extern "C" {
     if (Rf_length(p) > 148) {
       rxLhsStoreSet = (rxLhsStoreSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 147));
       rxLhsStoreGet = (rxLhsStoreGet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 148));
+    }
+    if (Rf_length(p) > 150) {
+      rxode2LinCmtAdjSet = (rxode2LinCmtAdjSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
+      rxode2LinCmtAdjGrad = (rxode2LinCmtAdjGrad_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 150));
     }
   }
 
@@ -854,6 +865,8 @@ extern "C" {
   rxPeerSolvable_t rxPeerSolvable = NULL;               \
   rxLhsStoreSet_t rxLhsStoreSet = NULL;                 \
   rxLhsStoreGet_t rxLhsStoreGet = NULL;                 \
+  rxode2LinCmtAdjSet_t rxode2LinCmtAdjSet = NULL;       \
+  rxode2LinCmtAdjGrad_t rxode2LinCmtAdjGrad = NULL;     \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
