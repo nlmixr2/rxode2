@@ -1902,6 +1902,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A steady-state infusion shorter than `ii` with a modeled `rate()` reading a
+  state now stops with the rate its last start adds.  The stop removed the rate
+  read before the steady-state cycles, so the difference kept infusing after
+  the infusion ended (#2636).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

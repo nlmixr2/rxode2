@@ -5731,6 +5731,17 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   if (*rateOff == 0.0) *rateOff = -0.0;
 }
 
+// The rates of a steady-state modeled infusion read again once its cycles are
+// solved: each cycle's start re-reads a state-dependent rate()/dur() into its
+// stop record, so the pushed starts and stops use the steady-state rate, not
+// the one read before the cycles (rxode2#2636)
+static inline void ssModeledRatesReread(rx_solving_options_ind *ind, bool isModeled,
+                                        int infB, double *rateOn, double *rateOff) {
+  if (!isModeled || infB < 0 || infB + 1 >= ind->ndoses) return;
+  *rateOn = -getDose(ind, ind->idose[infB + 1]);
+  *rateOff = -*rateOn;
+}
+
 // Names the stop record the start of a lagged steady-state infusion files its rate
 // under (ind->infDurOnKey, see pushInfDurOn()) for the rest of handleSS(), and
 // the lag its f() is read later than the dose record (ind->ssFOff), as for a
@@ -6573,6 +6584,7 @@ void handleSS(int *neq,
                    &dur2,
                    &canBreak,
                    (curLagExtra > 0 ? 1 : 0) + overIi);
+        ssModeledRatesReread(ind, isModeled, infBixds2, &rateOn, &rateOff);
         // Adjoint handoff: a fixed-rate (whI == EVIDF_INF_RATE) infusion with a
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period
