@@ -2,7 +2,20 @@ rxTest({
   # A state named `E` is symengine's constant `E` (M_E): the dose-history
   # functions of the sensitivity model must keep it a state.
   test_that("dose-history functions of a state named E survive calcSens", {
-    for (.f in c("tlast", "tlast0", "tfirst", "tad", "tad0", "tafd", "tafd0", "podo", "podo0")) {
+    for (.f in c(
+      "tlast",
+      "tlast0",
+      "tfirst",
+      "tad",
+      "tad0",
+      "tafd",
+      "tafd0",
+      "tfirst0",
+      "dose",
+      "dose0",
+      "podo",
+      "podo0"
+    )) {
       .m <- rxode2(
         paste0("ka <- exp(tka + eta_ka)\nd/dt(E) <- -ka*E\nx <- ", .f, "(E)"),
         calcSens = "eta_ka", calcJac = TRUE
@@ -28,5 +41,23 @@ rxTest({
     .sA <- rxSolve(rxode2("ka <- exp(tka + eta_ka)\nd/dt(A) <- -ka*delay(A, 1)", calcSens = "eta_ka"), .ev, .p)
     expect_equal(.sE$E, .sA$A)
     expect_equal(.sE$rx__sens_E_BY_eta_ka__, .sA$rx__sens_A_BY_eta_ka__)
+  })
+  test_that("transit() into a state named E survives calcSens", {
+    .ev <- et(amt = 1, cmt = 1) |> et(seq(0.5, 6, by = 0.5))
+    .p <- c(tka = -1, eta_ka = 0, mtt = 2)
+    for (.tr in c("transit(3, mtt)", "transit(3, mtt, 0.8)")) {
+      .sE <- rxSolve(
+        rxode2(paste0("ka <- exp(tka + eta_ka)\nd/dt(E) <- ", .tr, " - ka*E"), calcSens = "eta_ka"),
+        .ev,
+        .p
+      )
+      .sA <- rxSolve(
+        rxode2(paste0("ka <- exp(tka + eta_ka)\nd/dt(A) <- ", .tr, " - ka*A"), calcSens = "eta_ka"),
+        .ev,
+        .p
+      )
+      expect_equal(.sE$E, .sA$A, info = .tr)
+      expect_equal(.sE$rx__sens_E_BY_eta_ka__, .sA$rx__sens_A_BY_eta_ka__, info = .tr)
+    }
   })
 })
