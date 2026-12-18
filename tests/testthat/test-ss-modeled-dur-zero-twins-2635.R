@@ -40,17 +40,20 @@ rxTest({
     "different ii" = list(c(100, 24, 2), c(40, 12, 2)),
     "three regimens" = list(c(100, 24, 2), c(40, 12, 2), c(10, 6, 2)),
     "ss = 1 then ss = 2" = list(c(100, 24, 1), c(40, 12, 2)),
-    "ss = 2 then ss = 1" = list(c(100, 24, 2), c(40, 12, 1))
+    "ss = 2 then ss = 1" = list(c(100, 24, 2), c(40, 12, 1)),
+    "a plain dose between" = list(c(100, 24, 2), c(30, 24, 0), c(40, 12, 2))
   )
-  for (.lag in c(2, 30)) {
+  for (.lag in c(0, 2, 30)) {
     .md <- .mod(.lag, TRUE)
     .mb <- .mod(.lag, FALSE)
     for (.n in names(.regs)) {
       test_that(paste0("co-timed lagged ss doses with dur() = 0 solve as boluses: ", .n, ", alag ", .lag), {
-        .w <- rxSolve(.mb, .ev(.regs[[.n]], 0))
-        .r <- rxSolve(.md, .ev(.regs[[.n]], -2))
-        expect_false(anyNA(.r$central))
-        expect_equal(.r$central, .w$central, tolerance = 1e-6)
+        for (.tie in c("evid", "data")) {
+          .w <- rxSolve(.mb, .ev(.regs[[.n]], 0), tieOrder = .tie)
+          .r <- rxSolve(.md, .ev(.regs[[.n]], -2), tieOrder = .tie)
+          expect_false(anyNA(.r$central))
+          expect_equal(.r$central, .w$central, tolerance = 1e-6)
+        }
       })
     }
   }
