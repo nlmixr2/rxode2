@@ -5955,16 +5955,17 @@ static inline int ssLagTwinRank(rx_solving_options_ind *ind, int ssIxds,
 }
 
 // Is dose doseIdx ssIxds's companion?  By the link when recorded, else the
-// *skip-th match from the search start is (counted down here).
+// *skip-th match from the search start is.  Every earlier twin's match counts
+// down *skip, linked or not, as the rank counts every earlier twin.
 static inline bool ssLagTakeCompanion(rx_solving_options_ind *ind, int doseIdx,
                                       int ssIxds, int *skip) {
   int own = ssLagCompanionOf(ind, doseIdx, ssIxds);
-  if (own >= 0) return own == 1;
+  if (own == 1) return true;
   if (*skip > 0) {
     (*skip)--;
     return false;
   }
-  return true;
+  return own == -1;
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -6438,13 +6439,15 @@ void handleSS(int *neq,
             foundEvid1 = true;
             infBixds = infBixds2 = curRec;
             ignoreDoses[nIgnoredDoses++] = infBixds;
-            // its stop is the record right after it (getModeledInfusionStop()),
-            // which stores the calculated infusion rate (in amt) and duration (in time)
-            if (curRec + 1 < ind->ndoses &&
-                getEvid(ind, ind->idose[curRec + 1]) == evidOff &&
-                getDoseNumber(ind, curRec + 1) < 0.0 &&
-                getIiNumber(ind, curRec + 1) == 0.0) {
-              infEixds = curRec + 1;
+            // its stop is the record right after it, which stores the
+            // calculated infusion rate (in amt) and duration (in time)
+            int sWh, sCmt, sWh100, sWhI, sWh0;
+            getWh(bEvid, &sWh, &sCmt, &sWh100, &sWhI, &sWh0);
+            int e = getModeledInfusionStop(ind, ind->idose[curRec], sCmt, sWhI);
+            if (e >= 0 && e < ind->ndoses &&
+                getEvid(ind, ind->idose[e]) == evidOff &&
+                getDoseNumber(ind, e) < 0.0 && getIiNumber(ind, e) == 0.0) {
+              infEixds = e;
               ignoreDoses[nIgnoredDoses++] = infEixds;
             }
           }
@@ -6519,7 +6522,7 @@ void handleSS(int *neq,
       if (dur > curIi) {
         infSixds = infFixds;
       }
-      rateOn = -getDose(ind, ind->idose[infBixds2+1]);
+      rateOn = -getDose(ind, ind->idose[infEixds]);
       rateOff = -rateOn;
     }
     if (ind->wh0 == EVID0_SSINF) {

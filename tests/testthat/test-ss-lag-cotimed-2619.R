@@ -140,6 +140,24 @@ rxTest({
         expect_equal(.x$depot, .y$depot, tolerance = 1e-6)
         expect_equal(.x$central, .y$central, tolerance = 1e-6)
       }
+      # with a co-timed ss dose into one of the copies' compartments, in both
+      # tie orders
+      for (.to in c("evid", "data")) {
+        .x <- suppressMessages(rxSolve(
+          .ms,
+          rbind(.dd("central"), .dd("depot"), .dd("depot"), .o),
+          returnType = "data.frame",
+          tieOrder = .to
+        ))
+        .y <- suppressMessages(rxSolve(
+          .m,
+          rbind(.dd("central"), .dd("depot"), .dd("central"), .dd("depot"), .dd("central"), .o),
+          returnType = "data.frame",
+          tieOrder = .to
+        ))
+        expect_equal(.x$depot, .y$depot, tolerance = 1e-6)
+        expect_equal(.x$central, .y$central, tolerance = 1e-6)
+      }
     })
   }
 })
