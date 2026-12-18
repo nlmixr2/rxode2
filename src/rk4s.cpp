@@ -87,6 +87,7 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; int src = -1; double wT = 0.0; double t = 0.0;
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
+                   bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
                    rxAdjVec xm, xp, ir; };
 // type 11: the stop of a tangent copy of a moving infusion window (an adjoint tangent for an eta in a dosing modifier).  The state jumps by amtF
 // (a net-zero copy: -F amt; a copy over the source's window: f(T) A less what it infused; a stop-only bolus: f(T) A) at the stop, whose time moves
@@ -530,11 +531,14 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
 //   ss = 1   (type 8, at the ss dose's position): the dose replaces the whole
 //            state with its steady state, so the events recorded before it at
 //            this step do not reach later observations; the transpose stops
-//            here and the caller adds the steady-state term.
+//            here and the caller adds the steady-state term.  A record in
+//            classic EVID form (ssLag) lands at its lagged time as a whole: its
+//            lag term first, mu += dlag[c][p] lambda^T (-f(x+)).
 //   ss = 2   (type 10, at the ss dose's position): the state gains the added
 //            regimen's steady state, mu += lambda^T S2 (S2 = (*S2K)[d.ss2] =
 //            dY_ss_new/dp of that dose's own regimen, nBase x np); lambda
-//            passes through.
+//            passes through.  A classic ss = 2 record (ssLag) also adds its lag
+//            term, mu += dlag[c][p] lambda^T (f(x-) - f(x+)).
 // A replace or multiply value v = F*raw adds mu += lambda_n+[c] * dv/dp first:
 // raw*dF/dp for a replace, x_c- * raw*dF/dp for a multiply (x_c- = pre).
 // fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), row-major i*nBase+j,
@@ -574,7 +578,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     switch (d.type) {
     case 0: {
       if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.amt, lamR[d.cmt]);
-      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
+      if (dlag && !d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);   // (ssLag: the dose of a classic ss = 1 record, whose type 8 has the term)
       break;
     }
     case 3:
@@ -598,8 +602,10 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
+      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);   // lamR: costate of x+
       return;
     case 10:
+      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);
       if (S2K && d.ss2 >= 0 && (size_t)d.ss2 < S2K->size() && !(*S2K)[d.ss2].empty())
         rk4sMuAddSs2(muR, lamR, (*S2K)[d.ss2].data(), nBase, np);
       break;
@@ -629,9 +635,9 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   if (ir != NULL) std::copy(irLive.begin(), irLive.end(), ind->InfusionRate);
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
-// whether a modeled alag() moves a bolus/replace/multiply record's landing time
+// whether a modeled alag() moves a bolus/replace/multiply record's landing time (or a classic ss record's)
 static bool rk4sLagMoves(const rk4s_dose &d, int nBase, int np, const double *dlag) {
-  if (d.type != 0 && d.type != 5 && d.type != 6) return false;
+  if (d.type != 0 && d.type != 5 && d.type != 6 && !((d.type == 8 || d.type == 10) && d.ssLag)) return false;
   if (d.cmt < 0 || d.cmt >= nBase || (int)d.xm.size() != nBase || (int)d.xp.size() != nBase) return false;
   for (int p = 0; p < np; ++p) {
     if (dlag[d.cmt * np + p] != 0.0) return true;
@@ -640,8 +646,9 @@ static bool rk4sLagMoves(const rk4s_dose &d, int nBase, int np, const double *dl
 }
 // g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
 // nBase, NaN row when unavailable), from the states before and after it that the forward pass
-// kept: g' = 1 for a bolus (type 0); the replaced component of g'(x-) f(x-) is 0 for a replace
-// (5) and the factor times it for a multiply (6).
+// kept: g' = 1 for a bolus (type 0) and a classic ss = 2 record (10); the replaced component of
+// g'(x-) f(x-) is 0 for a replace (5) and the factor times it for a multiply (6); a classic ss = 1
+// record (8) replaces every state (g' = 0).
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag) {
   rxAdjVec r;
@@ -656,6 +663,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
     rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy, ir);
     if (d.type == 5) fm[d.cmt] = 0.0;
     else if (d.type == 6) fm[d.cmt] *= d.amt;
+    else if (d.type == 8) std::fill(fm.begin(), fm.end(), 0.0);
     for (int c = 0; c < nBase; ++c) r[di * nBase + c] = fm[c] - fp[c];
   }
   return r;
@@ -10701,6 +10709,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rk4sDoseAmtFt(rx, op, ind, _dq, xout, yp);
         }
       }
+      // a steady-state record in classic EVID form (not split into an unlagged ss record and its lagged dose) lands at its lagged
+      // time as a whole: its ss = 1 / ss = 2 record keeps the states around it for its lag term
+      int _ssRecWh0 = -1, _ssRecCmt = -1;
+      if (_lagRec && !_isEvid3) {
+        int _w, _w100, _wI; getWh(getEvid(ind, ind->ix[i]), &_w, &_ssRecCmt, &_w100, &_wI, &_ssRecWh0);
+      }
+      const size_t _ssRecN0 = doseRec.size();
       if (!_isEvid3 && _hEvid1) {
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
@@ -10825,6 +10840,18 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _adjSSinfKind = 0;
         }
       }
+      if (_ssRecWh0 == EVID0_SS || _ssRecWh0 == EVID0_SS2) {
+        for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
+          rk4s_dose &_dq = doseRec[_q];
+          if (_dq.type == 0 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) { _dq.ssLag = true; continue; }   // (its dose: no lag term of its own)
+          if (!((_dq.type == 8 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) || (_dq.type == 10 && _ssRecWh0 == EVID0_SS2 && _q >= _ssRecN0))) continue;
+          _dq.ssLag = true; _dq.t = xout; _dq.amtFt = 0.0;
+          if (_dq.type == 10) _dq.cmt = _ssRecCmt;
+          rxAdjAssign(_dq.xm, _lagXm.data(), _lagXm.data() + op->adjNbase);
+          rxAdjAssign(_dq.xp, yp, yp + op->adjNbase);
+          rxAdjAssign(_dq.ir, ind->InfusionRate, ind->InfusionRate + op->adjNbase);
+        }
+      }
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
@@ -10837,7 +10864,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       }
       if (_lagRateCmt >= 0) {
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
-        if (_dR != 0.0 && op->adjDlagOff >= 0 && _lagRateWh0 == EVID0_REGULAR) {
+        // (a classic ss = 2 infusion's start and stop, flag 20, land at their lagged time as a plain one's do)
+        if (_dR != 0.0 && op->adjDlagOff >= 0 && (_lagRateWh0 == EVID0_REGULAR || _lagRateWh0 == EVID0_SS2)) {
           rk4s_dose _d; _d.step = _lagRateStep; _d.cmt = _lagRateCmt; _d.amt = _dR; _d.type = 9;
           doseRec.push_back(_d);
         }
