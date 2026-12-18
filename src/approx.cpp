@@ -1098,7 +1098,21 @@ static inline bool rxUpdateSame(unsigned int id, rx_solve *rx, int idx,
       rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
     }
   }
+  if (rd != NULL) {
+    ind->covSetRd = rd;
+    ind->covSetNrd = nrd;
+  }
   return true;
+}
+
+// The call after rxUpdateSame() set this read set (rd) from one-valued covariates: rxSetSameCov() would write the
+// same values and leave cacheME alone unless the record is the first, pushed, lagged, or without a value of its own
+static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, int idx, const unsigned char *rd, int nrd) {
+  if (rd == NULL || rx == NULL) return false;
+  rx_solving_options_ind *ind = &(rx->subjects[id]);
+  return ind->covSetRd == rd && ind->covSetNrd == nrd && idx > 0 && idx < ind->n_all_times &&
+    ind->lagParent <= 0 && ind->recCovPos <= 0 && !_rxNaCovNoValue &&
+    !rxPushedRec(ind->ix, idx, ind->n_all_times_orig);
 }
 
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
@@ -1461,7 +1475,7 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   ind->recCovPos = oRec;
 }
 
-extern "C" int rxDydtForceN(void);
+extern "C" int rxNDydtForceG;
 // _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
 // covariates at the dose record it repeats (see getLag()).  For the alag() inside
 // the event-sensitivity f() rows.
@@ -1484,8 +1498,8 @@ extern "C" double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,
                                    const unsigned char *rd, int nrd) {
   // a registered dydt forcing hook may read any covariate
-  if (rxDydtForceN() > 0) { rd = NULL; nrd = INT_MAX; }
-  if (rxUpdateSame(id, rx, idxIn, rd, nrd)) return;
+  if (rxNDydtForceG > 0) { rd = NULL; nrd = INT_MAX; }
+  if (rxUpdateAgain(id, rx, idxIn, rd, nrd) || rxUpdateSame(id, rx, idxIn, rd, nrd)) return;
   _update_par_ptr(tt, id, rx, idxIn, rd, nrd);
 }
 
