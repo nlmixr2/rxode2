@@ -343,6 +343,22 @@ static inline double updateRateWinRate(rx_solving_options_ind *ind, int cmt, dou
   return ISNA(r) ? 0.0 : r;
 }
 
+// F*amt of the modeled rate()/dur() infusion start at record idx into cmt, as
+// updateRate()/updateDur() read it when the start runs: f() at the start's
+// record (the source's for an F-only copy).  The adjoint drivers read their
+// window weights with it, after the dose is applied, so the dose history and
+// newind are the forward solve's.
+static inline double getModeledInfusionAmt(rx_solving_options_ind *ind, int idx, int cmt, double *yp) {
+  int oldIdx = ind->idx, oCmt = ind->cmt;
+  ind->idx = getDoseRecordIdx(ind, idx);
+  double iiS = getIi(ind, idx);
+  ind->cmt = rxIiFOnly(iiS) ? rxIiSrc(iiS) : cmt;
+  double amt = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
+  ind->idx = oldIdx;
+  ind->cmt = oCmt;
+  return amt;
+}
+
 static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started) {
   double t = getAllTimes(ind, idx);
   // f() and rate() are read at the start's record, and alag() too with
