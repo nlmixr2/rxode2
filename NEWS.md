@@ -1455,6 +1455,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The seeded `liblsodaadj` reverse sweep now gives the lag term of a steady-state dose written in classic EVID
+  form (`110`, `120`, an `ss` infusion such as `10210`), which lands at its lagged time as a whole: the gradient
+  of a parameter that `alag()` reads was wrong with no warning.  Its pair rows are checked against the forward
+  third-order sensitivities and are `NA` when the lag reads a direction (#2220).
 - Forward event sensitivities of a dose with a modeled `alag()` are no longer
   wrong after a reset (`evid = 3`) that is the next record after the dose
   lands: the jump of the compartments it does not dose, held until the next

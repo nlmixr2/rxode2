@@ -724,4 +724,85 @@ rxTest({
       expect_lt(max(abs(.rl$pairK[[1]][[1]][.i, ] - .ref)) / max(abs(.ref)), 1e-4)
     }
   })
+
+  test_that("steady-state doses in classic EVID form, which land at their lagged time as a whole (#2220)", {
+    .cl <- function(rows, obs = c(1, 4, 8, 12, 20)) {
+      .d <- rbind(rows, data.frame(time = obs, amt = NA, ii = NA, evid = 0))
+      .d[order(.d$time, .d$evid == 0), ]
+    }
+    .rec <- function(evid, amt, time = 0, ii = 12) data.frame(time = time, amt = amt, ii = ii, evid = evid)
+    .d110 <- .cl(.rec(110, 100))
+    .d120 <- .cl(rbind(.rec(101, 100, ii = 0), .rec(120, 50, time = 5)))
+    .dInf <- .cl(rbind(.rec(10210, 30), .rec(10210, -30, time = 2, ii = 0)))
+    .dInf2 <- .cl(rbind(.rec(101, 100, ii = 0), .rec(10220, 30, time = 5), .rec(10220, -30, time = 7, ii = 0)))
+    for (.l in c("1.5", "exp(tka)")) {
+      .M <- .mk(sprintf("alag(depot) = %s", .l))
+      .expectPairs(.run(.M, .p3[1, ], .d110))
+      .expectPairs(.run(.M, .p3[1, ], .d120))
+      .Mc <- .mk(sprintf("alag(central) = %s", .l))
+      .expectPairs(.run(.Mc, .p3[1, ], .dInf))
+      .expectPairs(.run(.Mc, .p3[1, ], .dInf2))
+    }
+    # a lag time that reads a direction moves the record: no second-order moving-time term, NA rows
+    .Md <- .mk("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
+    expect_true(all(is.na(.run(.Md, .p3[1, ], .d110)$pair[[1]])))
+    expect_true(all(is.na(.run(.Md, .p3[1, ], .d120)$pair[[1]])))
+    # a layout with a parameter the lag reads: the record's lag term in the gradient, the pair rows against differences
+    .ex <- "alag(depot) = exp(tka)"
+    .x <- .rxAdjointExpand(.zText(.ex), "tka", slots = FALSE, hvp = .eta, outputs = c(o1 = "central"), hess = TRUE)
+    .mx <- rxode2(.x$text)
+    .jac <- c(list(model = .rxAdjointVjpModel(.mx, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
+    .tan <- cbind(rbind(2:3, 4:5), matrix(-1L, 2, 4))
+    .mz <- rxode2(.zText(.ex))
+    for (.ev in list(.d110, .dInf)) {
+      .nob <- sum(.ev$evid == 0)
+      set.seed(3)
+      .cv <- cbind(matrix(rnorm(.nob * 2), .nob, 2), matrix(0, .nob, 4))
+      .r <- .rxAdjointSeeded(
+        .mx,
+        .p3[1, ],
+        .ev,
+        NULL,
+        1L,
+        method = "liblsodaadj",
+        atol = 1e-11,
+        rtol = 1e-11,
+        ssAtol = 1e-11,
+        ssRtol = 1e-11,
+        maxSS = 100000L,
+        passes = list(list(.cv)),
+        jac = .jac,
+        pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(list(matrix(0, .nob, 1))))
+      )
+      expect_equal(as.integer(.r$ok), 1L)
+      .g <- function(dka = 0, da = 0, db = 0) {
+        .q <- .p3[1, ]
+        .q$tka <- .q$tka + dka
+        .q$eka <- .q$eka + da
+        .q$ecl <- .q$ecl + db
+        .s <- as.data.frame(rxSolve(
+          .mz,
+          .q,
+          .ev,
+          method = "dop853",
+          atol = 1e-13,
+          rtol = 1e-13,
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 100000L
+        ))
+        sum(.cv[, 1:2] * as.matrix(.s[, .st]))
+      }
+      .d <- function(h) (.g(h) - .g(-h)) / (2 * h)
+      expect_equal(as.vector(.r$grad[[1]][[1]]), (4 * .d(5e-4) - .d(1e-3)) / 3, tolerance = 1e-7)
+      .h <- 1e-3
+      .g0 <- .g()
+      .ref <- c(
+        (.g(da = .h) - 2 * .g0 + .g(da = -.h)) / .h^2,
+        (.g(da = .h, db = .h) - .g(da = .h, db = -.h) - .g(da = -.h, db = .h) + .g(da = -.h, db = -.h)) / (4 * .h^2),
+        (.g(db = .h) - 2 * .g0 + .g(db = -.h)) / .h^2
+      )
+      expect_equal(as.vector(.r$pairK[[1]][[1]]), .ref, tolerance = 1e-5)
+    }
+  })
 })
