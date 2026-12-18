@@ -74,4 +74,49 @@ test_that("muRefUse reports sharing information next to the mu-reference frames"
     })
   })
   expect_equal(nrow(.u$muRefUse$pairs), 0L)
+
+  # a use in an error line counts; an if/else block counts in full
+  .u <- .mk(function() {
+    ini({
+      tcl <- 1
+      tv <- 3
+      eta.cl ~ 0.1
+      add.sd <- 1
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      if (WT > 70) {
+        v <- tv
+      } else {
+        v <- 2 * tv
+      }
+      d/dt(c) <- -cl / v * c
+      c ~ add(add.sd) + prop(tcl)
+    })
+  })
+  .r <- .u$muRefUse
+  expect_equal(.r$pairs$theta, "tcl")
+  expect_equal(.r$pairs$thetaUses, 2L)
+  expect_equal(unname(.muRefNameUses(.u$lstExpr, "tv")), 2L)
+
+  # no etas: zero-row frames that still carry the new columns
+  .u <- .mk(function() {
+    ini({
+      tcl <- 1
+      add.sd <- 1
+    })
+    model({
+      cl <- exp(tcl)
+      d/dt(c) <- -cl * c
+      c ~ add(add.sd)
+    })
+  })
+  .r <- .u$muRefUse
+  expect_equal(nrow(.r$pairs), 0L)
+  expect_true(all(c("nEtaOnTheta", "thetaUses", "etaUses") %in% names(.r$pairs)))
+  expect_equal(nrow(.r$cov), 0L)
+  expect_true(all(c("coefFixed", "coefUses") %in% names(.r$cov)))
+
+  # unknown model lines count every name as shared (2)
+  expect_equal(.muRefNameUses(NULL, c("a", "b")), c(a = 2L, b = 2L))
 })
