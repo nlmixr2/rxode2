@@ -1987,6 +1987,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A dose that a lagged steady state pushes (with `alag() > ii`) and that
+  arrives before an `evid = 3` reset now counts in the solve's `dosenum()`
+  whether or not an observation lies between them; without one it was
+  dropped (#2594).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
