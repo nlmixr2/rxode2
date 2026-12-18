@@ -1602,6 +1602,11 @@
   too.  `transit()` likewise takes such an infusion's amount, not its rate
   (#2592).
 
+- A lagged steady-state infusion with `f()` gave the right-hand side's `dose()`
+  and `podo()` its `f()`-scaled amount once its lagged starts ran (30 instead
+  of 60 for `amt = 60` and `f() = 0.5`), while the lhs gave the record's
+  amount; both now give the record's amount (#2620).
+
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
