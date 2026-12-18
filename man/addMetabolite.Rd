@@ -144,6 +144,7 @@ pk1cmtDes |> addMetabolite()
 }
 \seealso{
 Other Metabolite building blocks:
+\code{\link[=addFirstPassEffect]{addFirstPassEffect()}},
 \code{\link[=removeMetabolite]{removeMetabolite()}}
 }
 \author{

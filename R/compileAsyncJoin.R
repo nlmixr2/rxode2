@@ -8,9 +8,11 @@
 #'
 #' All are joined even when one fails; the first failure is then raised.
 #' @param keep library paths left pending
+#' @param tok scope token, or NULL: keeps the first failure across an interrupted
+#'   join, so a later join raises it
 #' @noRd
-.rxCompileJoinAll <- function(keep = character(0)) {
-  .err <- NULL
+.rxCompileJoinAll <- function(keep = character(0), tok = NULL) {
+  .err <- if (is.environment(tok)) tok$err else NULL
   while (length(.d <- setdiff(names(.rxCompileAsyncEnv$pend), keep))) {
     .e <- tryCatch(
       {
@@ -19,7 +21,10 @@
       },
       error = function(e) e
     )
-    if (is.null(.err)) .err <- .e
+    if (is.null(.err)) {
+      .err <- .e
+      if (is.environment(tok)) tok$err <- .e
+    }
   }
   if (!is.null(.err)) {
     stop(.err)
