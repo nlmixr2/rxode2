@@ -1455,6 +1455,8 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record whose
+  `alag()` reads a parameter now use the exact jump; they were off after the record (#2428).
 - The seeded `liblsodaadj` reverse sweep now gives the lag term of a steady-state dose written in classic EVID
   form (`110`, `120`, an `ss` infusion such as `10210`), which lands at its lagged time as a whole: the gradient
   of a parameter that `alag()` reads was wrong with no warning.  Its pair rows are checked against the forward
