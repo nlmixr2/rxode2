@@ -2255,7 +2255,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("tad0(", as.character(x[[2]]), ")"))
+    return(paste0("tad0(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2268,7 +2268,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tlast(", as.character(x[[2]]), "))"))
+    return(paste0("(t-tlast(", .rxSEres(as.character(x[[2]])), "))"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2285,8 +2285,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   # symbol; it round-trips back to the bare name in rxFromSE().
   .vref <- function(v) {
     # .rxSEres(): a variable named like a symengine constant is bound under its
-    # rx_SymPy_Res_* name, and S() would read the plain name as the constant
-    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else v
+    # rx_SymPy_Res_* name, and S() would read the plain name as the constant;
+    # without an environment it must match the bare name's rx_SymPy_Res_*
+    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else .rxSEres(v)
   }
   if (.len == 1L) {
     stop(.fun, "() takes 1-2 arguments")
@@ -2350,7 +2351,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tfirst(", as.character(x[[2]]), "))"))
+    return(paste0("(t-tfirst(", .rxSEres(as.character(x[[2]])), "))"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2363,7 +2364,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("tafd0(", as.character(x[[2]]), ")"))
+    return(paste0("tafd0(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2374,16 +2375,16 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .len <- length(x)
   if (.len == 1L) {
     if (identical(x[[1]], quote(`podo`))) {
-      return(paste0("podo(", .rxSEstate$lastAssignedDdt, ")"))
+      return(paste0("podo(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
     if (identical(x[[1]], quote(`podo0`))) {
-      return(paste0("podo0(", .rxSEstate$lastAssignedDdt, ")"))
+      return(paste0("podo0(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
   } else if (.len == 2L) {
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0(as.character(x[[1]]), "(", as.character(x[[2]]), ")"))
+    return(paste0(as.character(x[[1]]), "(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2405,7 +2406,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .t <- .rxToSE(x[[3]], envir = envir)
   ## also handles rxDelayD() (the delayed time-derivative); keep the function
   ## name so it round-trips and differentiates to 0 like delay().
-  paste0(as.character(x[[1]]), "(", as.character(x[[2]]), ", ", .t, ")")
+  paste0(as.character(x[[1]]), "(", .rxSEres(as.character(x[[2]])), ", ", .t, ")")
 }
 
 .rxToSEPsigamma <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -2719,7 +2720,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "exp(log((",
       .bio,
       ")*(podo0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       ")))+log(",
       .n,
       " + 1)-log(",
@@ -2731,13 +2732,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "+1)-log(",
       .mtt,
       "))+log(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       ")))-((",
       .n,
       "+1)/(",
       .mtt,
       "))*(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       "))-lgamma(1+",
       .n,
       "))"
@@ -2754,7 +2755,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     paste0(
       "exp(log(podo0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       "))+(log(",
       .n,
       "+1)-log(",
@@ -2766,13 +2767,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "+1)-log(",
       .mtt,
       "))+ log(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       ")))-((",
       .n,
       " + 1)/(",
       .mtt,
       "))*(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       "))-lgamma(1+",
       .n,
       "))"
