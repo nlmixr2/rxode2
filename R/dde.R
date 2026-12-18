@@ -525,7 +525,7 @@
       if (rxFromSE(.dj2) != "0") {
         .sec <- symengine::subs(.f, .fn, .g + symengine::S(.rxDelayJumpAmtSym)) - symengine::subs(.f, .fn, .g)
         .secTxt <- rxFromSE(.sec)
-        .secTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), .secTxt, fixed = TRUE)
+        .secTxt <- gsub(.gName, .rxDelayJumpLeft(.stateJ, .tau), .secTxt, fixed = TRUE)
       }
       ## restore the substituted symbol back to the delay() subexpression
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), .djTxt, fixed = TRUE)
@@ -673,6 +673,20 @@
 # Placeholder for the jump [y_j] in the delayed state while building the secant
 .rxDelayJumpAmtSym <- "rx__gdlyAmtTMP__"
 
+#' Pre-jump (left-limit) delayed value at a breaking point
+#'
+#' At `t = t_dose + T` the history lookup lands exactly on the dose time, where
+#' it may return the post-dose value; reading a hair earlier gives the value
+#' before the jump.
+#'
+#' @param stateJ delayed state name.
+#' @param tau delay duration text.
+#' @return the `delay()` text.
+#' @noRd
+.rxDelayJumpLeft <- function(stateJ, tau) {
+  sprintf("delay(%s,(%s)+1e-9*(1+abs(t)))", stateJ, tau)
+}
+
 #' Bioavailability of the breaking-point jump bolus on a sensitivity compartment
 #'
 #' The bolus of `[y_j]` (the mirrored dose, read back as `podo0()` of the
@@ -787,7 +801,7 @@
         .gA <- call("+", as.name(.g), as.name(.rxDelayJumpAmtSym))
         .sec <- symengine::S(deparse1(.rxSEresLang(.substDelay(.full, .dc, .gA)))) -
           symengine::S(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))
-        .secTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.sec), fixed = TRUE)
+        .secTxt <- gsub(.g, .rxDelayJumpLeft(.stateJ, .tau), rxode2::rxFromSE(.sec), fixed = TRUE)
       }
       .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = .m), error = function(e) NULL)
       for (.p in calcSens) {
@@ -847,6 +861,14 @@
       .row$cmt <- .jm$sensCmt
       .add <- rbind(.add, .row)
     }
+  }
+  if (nrow(.add) > 1L && !is.null(.add$amt)) {
+    # same-time doses differing only in amt are one jump of the summed amount
+    # (the secant of a nonlinear f is not additive)
+    .key <- do.call(paste, c(.add[, setdiff(names(.add), "amt"), drop = FALSE], sep = "\r"))
+    .tot <- tapply(.add$amt, factor(.key, levels = unique(.key)), sum)
+    .add <- .add[!duplicated(.key), , drop = FALSE]
+    .add$amt <- as.vector(.tot)
   }
   if (nrow(.add)) rbind(.ev, .add) else .ev
 }

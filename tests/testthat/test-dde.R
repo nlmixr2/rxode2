@@ -402,9 +402,13 @@ rxTest({
     # the delayed Jacobian times [y]
     base <- "d/dt(central) = -k*central + emax*delay(central, tau)/(ec50 + delay(central, tau))"
     p <- c(k = 0.3, tau = 2, emax = 2, ec50 = 3)
-    # two doses inside one delay span, then a zero dose
+    # two doses inside one delay span (t_dose + tau - tau == t_dose exactly, so
+    # the jump must read the pre-dose delayed value), two doses at the same
+    # time, then a zero dose
     ev <- et(amt = 10, cmt = "central") %>%
-      et(amt = 25, time = 1.3, cmt = "central") %>%
+      et(amt = 25, time = 1, cmt = "central") %>%
+      et(amt = 5, time = 3, cmt = "central") %>%
+      et(amt = 7, time = 3, cmt = "central") %>%
       et(amt = 0, time = 6, cmt = "central") %>%
       et(seq(0.7, 15, by = 1.7))
     .m <- rxode2::rxode2(base, calcSens = c("k", "tau"))
