@@ -116,4 +116,38 @@ rxTest({
       expect_lt(max(abs(.a[[.c]] - .b[[.c]]) / (abs(.a[[.c]]) + 1e-8)), 1e-8)
     }
   })
+
+  .mkSens <- function(.m, .vars, share, ...) {
+    .model <- rxode2::rxS(rxode2::rxGetModel(.m), TRUE, promoteLinSens = FALSE)
+    .st <- rxode2::rxStateOde(.model)
+    invisible(rxode2::.rxJacobian(.model, c(.st, .vars)))
+    list(
+      rxode2::.rxSens(.model, .vars, share = share, ...),
+      rxode2::.rxSens(.model, .vars, .vars, share = share, ...)
+    )
+  }
+
+  test_that(".rxSens(share = TRUE) keeps the unshared text for delay() and a modeled alag() moving tad()", {
+    # the delay augmenters and the tad() augmenter read each entry as one d/dt line
+    .d <- "d/dt(cen) = -k * cen + 0.1 * delay(cen, 1)\ncen(0) = 10"
+    expect_identical(.mkSens(.d, "k", TRUE), .mkSens(.d, "k", FALSE))
+    .tl <- "lag(depot) = tlag\nd/dt(depot) = -ka * depot\nd/dt(center) = ka * depot - k * center * exp(-0.1 * tad())"
+    .old <- .mkSens(.tl, c("ka", "tlag"), FALSE)
+    expect_true(any(grepl("rx__tls", unlist(.old), fixed = TRUE)))
+    expect_identical(.mkSens(.tl, c("ka", "tlag"), TRUE), .old)
+  })
+
+  test_that(".rxSens(share = TRUE) with second-order symmetric pruning reads no pruned state", {
+    .m <- "d/dt(depot) = -ka * depot\nd/dt(center) = ka * depot - cl / v * center\nd/dt(eff) = kin - kout * eff"
+    .vars <- c("ka", "cl", "v", "kin")
+    .old <- .mkSens(.m, .vars, FALSE, prune = TRUE, symmetric = TRUE)
+    .new <- .mkSens(.m, .vars, TRUE, prune = TRUE, symmetric = TRUE)
+    expect_equal(lapply(.new, names), lapply(.old, names))
+    .z <- attr(.old[[2L]], "sensZero")
+    expect_true(length(.z) > 0L)
+    .txt <- paste(unlist(.new), collapse = "\n")
+    for (.s in .z) {
+      expect_false(grepl(.s, .txt, fixed = TRUE))
+    }
+  })
 })
