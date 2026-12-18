@@ -71,77 +71,75 @@ void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx) {
 }
 
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind) {
-  if (lcBind()) lcTape(ind, 1);
+  if (adjFn.load() != NULL && lcBind()) lcTape(ind, 1);
 }
 
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id) {
   rxLcAdjCb_t fn = adjFn.load();
-  if (fn != NULL) fn(ind, id, adjCtx);
+  if (fn == NULL) return;
+  fn(ind, id, adjCtx);
   if (lcBind()) lcTape(ind, 0);
 }
 }
 
-// the chain of the sweep's bars into grad[ncs]: slots, then the dose records (returns 0 with why set when not covered)
+struct DoseIn {
+  const double *dA, *dL, *dR, *dD;
+};
+static DoseIn doseIn(const rxLcAdjReq *q, int j) {
+  const size_t o = (size_t)j * q->ncs;
+  return DoseIn{q->dA ? q->dA + o : NULL, q->dLag ? q->dLag + o : NULL, q->dRate ? q->dRate + o : NULL,
+                q->dDur ? q->dDur + o : NULL};
+}
+static double val(const double *v, int m) { return v ? v[m] : 0.0; }
+
+// one infusion record: start bar of its first row, stop bar of the last row of the run it starts, rate bars of the run
+static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
+                         const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
+  if (rows[k].rec.ss != 0) return refuse(q, 23, "not covered: a modelled steady-state infusion");
+  if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
+    return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
+  int ke = k;
+  while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
+  for (int jj = 0; jj < q->nDose; jj++) {
+    int kk = (jj == j || !q->doseInf[jj]) ? -1 : rowOf(ti, q->doseRec[jj]);
+    if (kk > k && kk <= ke) return refuse(q, 22, "not covered: overlapping infusions");
+  }
+  double rBar = 0.0;
+  for (int r = k; r <= ke; r++)
+    rBar += (rows[r].rec.rc != 0.0 ? rbar[(size_t)r * 7 + 4] : 0.0) + (rows[r].rec.rd != 0.0 ? rbar[(size_t)r * 7 + 5] : 0.0);
+  const double sBar = rbar[(size_t)k * 7 + 2], eBar = rbar[(size_t)ke * 7 + 3];
+  for (int m = 0; m < q->ncs; m++)
+    q->grad[m] += (sBar + eBar) * val(d.dL, m) + eBar * val(d.dD, m) + rBar * val(d.dR, m);
+  return 1;
+}
+
+// the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
                      const std::vector<double> &pbar, const std::vector<double> &rbar, int nSlot) {
   const int ncs = q->ncs;
   for (int m = 0; m < ncs; m++) q->grad[m] = 0.0;
-  if (q->dslot != NULL)
-    for (int s = 0; s < nSlot; s++)
-      for (int m = 0; m < ncs; m++) q->grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
-  std::vector<char> isInf(nt, 0);
+  for (int s = 0; s < nSlot && q->dslot != NULL; s++)
+    for (int m = 0; m < ncs; m++) q->grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
   for (int j = 0; j < q->nDose; j++) {
-    int k = rowOf(ti, q->doseRec[j]);
+    const int k = rowOf(ti, q->doseRec[j]);
     if (k < 0) continue;  // after the last observation: no effect
-    const double *rb = &rbar[(size_t)k * 7];
-    const double *dA = q->dA ? q->dA + (size_t)j * ncs : NULL;
-    const double *dL = q->dLag ? q->dLag + (size_t)j * ncs : NULL;
-    const double *dR = q->dRate ? q->dRate + (size_t)j * ncs : NULL;
-    const double *dD = q->dDur ? q->dDur + (size_t)j * ncs : NULL;
-    const bool ss = rows[k].rec.ss != 0;
-    if (!q->doseInf[j]) {
-      if (ss && dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
-      for (int m = 0; m < ncs; m++)
-        q->grad[m] += (dA ? rb[0] * dA[m] : 0.0) + (dL ? rb[1] * dL[m] : 0.0);
+    const DoseIn d = doseIn(q, j);
+    if (q->doseInf[j]) {
+      if (!chainInfusion(q, rows, nt, ti, rbar, j, k, d)) return 0;
       continue;
     }
-    if (ss) return refuse(q, 23, "not covered: a modelled steady-state infusion");
-    int ke = k;
-    while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
-    if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
-      return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
-    for (int jj = 0; jj < q->nDose; jj++) {
-      if (jj == j || !q->doseInf[jj]) continue;
-      int kk = rowOf(ti, q->doseRec[jj]);
-      if (kk > k && kk <= ke) return refuse(q, 22, "not covered: overlapping infusions");
-    }
-    double rBar = 0.0;
-    for (int r = k; r <= ke; r++) {
-      if (rows[r].rec.rc != 0.0) rBar += rbar[(size_t)r * 7 + 4];
-      if (rows[r].rec.rd != 0.0) rBar += rbar[(size_t)r * 7 + 5];
-    }
-    const double sBar = rb[2], eBar = rbar[(size_t)ke * 7 + 3];
-    for (int m = 0; m < ncs; m++)
-      q->grad[m] += (dL ? (sBar + eBar) * dL[m] : 0.0) + (dD ? eBar * dD[m] : 0.0) + (dR ? rBar * dR[m] : 0.0);
+    if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
+    const double *rb = &rbar[(size_t)k * 7];
+    for (int m = 0; m < ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
   }
   return 1;
 }
 
-extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q) {
-  q->why = 0;
-  q->msg = "";
-  if (q->slotsTv) return refuse(q, 20, "not covered: time-varying linCmt slots (one slot set per subject only)");
-  if (q->ncmt < 1 || q->ncmt > 3 || q->nLane < 0 || q->nLane > 7 || q->ncs < 1)
-    return refuse(q, 1, "bad arguments");
-  if (!lcBind()) return refuse(q, 3, "rxode2lincmt has no adjoint sweep entry");
-  const int nSlot = 2 * q->ncmt + q->oral, nA = q->ncmt + q->oral, cen = q->oral ? 1 : 0, nl1 = 1 + q->nLane;
-  int nt = 0;
-  const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
-  if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
-  std::vector<double> seed((size_t)q->nObs * nA * nl1, 0.0), pbar(nSlot, 0.0), rbar((size_t)nt * 7, 0.0);
-  std::vector<int> ti(nt, 0);
+// seeds on the central amount (and its lane sensitivities) and the direct 1/v1 term of C = A / v1
+static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, std::vector<double> &seed,
+                      std::vector<double> &direct) {
+  const int nl1 = 1 + q->nLane;
   const double v1 = q->th[1];
-  std::vector<double> direct(nSlot, 0.0);
   for (int o = 0; o < q->nObs; o++) {
     double *sd = &seed[((size_t)o * nA + cen) * nl1];
     sd[0] += q->wPred[o] / v1;
@@ -150,6 +148,28 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
     for (int r = 0; r < nt; r++) if (rows[r].idx == q->obsRow[o]) { k = r; break; }
     if (k >= 0) direct[1] -= q->wPred[o] * rows[k].after[cen] / (v1 * v1);
   }
+}
+
+static int checkReq(rxLcAdjReq *q) {
+  if (q->slotsTv) return refuse(q, 20, "not covered: time-varying linCmt slots (one slot set per subject only)");
+  if (q->ncmt < 1 || q->ncmt > 3 || q->nLane < 0 || q->nLane > 7 || q->ncs < 1)
+    return refuse(q, 1, "bad arguments");
+  if (!lcBind()) return refuse(q, 3, "rxode2lincmt has no adjoint sweep entry");
+  return 1;
+}
+
+extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q) {
+  q->why = 0;
+  q->msg = "";
+  if (!checkReq(q)) return 0;
+  const int nSlot = 2 * q->ncmt + q->oral, nA = q->ncmt + q->oral, cen = q->oral ? 1 : 0, nl1 = 1 + q->nLane;
+  int nt = 0;
+  const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
+  if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
+  std::vector<double> seed((size_t)q->nObs * nA * nl1, 0.0), pbar(nSlot, 0.0), rbar((size_t)nt * 7, 0.0);
+  std::vector<int> ti(nt, 0);
+  std::vector<double> direct(nSlot, 0.0);
+  buildSeed(q, rows, nt, nA, cen, seed, direct);
   LcArgs a = {q->ncmt, q->oral, q->trans, q->th, q->nLane, q->lane, 1, q->nObs, q->obsRow, seed.data(),
               pbar.data(), rbar.data(), ti.data(), 0, 0};
   if (!lcSweep(ind, &a)) {
