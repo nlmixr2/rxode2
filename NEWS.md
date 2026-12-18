@@ -1428,6 +1428,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`
+  and their composites) returned wrong sensitivities for a steady-state
+  (`ss`) dose into a `delay()` model; every adjoint method now refuses that
+  case with an error, as `abs` already did (#2386).
 - The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
   composite) now end the window of a modeled `rate()`/`dur()` infusion that a
   steady-state dose or a reset (`evid = 3`) cancels at that record, and read the

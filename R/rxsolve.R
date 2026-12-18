@@ -4435,6 +4435,23 @@ rxSolve.default <- function(
       call. = FALSE
     )
   }
+  # The ss solve of a delay() model records the steady-state history that
+  # delay() reads after the dose; no adjoint driver carries its sensitivity
+  # (#2386).  An event table given as params is swapped into events later.
+  if (
+    .ctl$method >= 200L &&
+      isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
+  ) {
+    stop(
+      "adjoint sensitivities do not yet support a steady-state (ss) dose ",
+      "into a delay() model; for forward sensitivities build the model with ",
+      "rxode2(model, calcSens = <parameters>) and solve it with a ",
+      "non-adjoint method",
+      call. = FALSE
+    )
+  }
   # The discrete-adjoint forward primal now solves steady-state (ss) dosing
   # correctly (the ss pre-solve reuses the base method's stepper), but the
   # backward sweep does not yet propagate the steady-state initial condition's
