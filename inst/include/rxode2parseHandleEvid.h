@@ -2958,7 +2958,9 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
 
 // Steady-state doses (their cycles and the doses handleSS() pushes) do not
 // carry the dose-time sensitivities: fail the subject when the right-hand side
-// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).
+// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).  Skipped for
+// matExp()/indLin() (_rxEsUseCalcJac): their models never read _rxTlS(), as
+// rxSensMatExp() refuses tad()/tlast() of a modeled alag() (#2612).
 static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
                                 rx_solving_options_ind *ind) {
   int w = ind->wh0;
