@@ -110,4 +110,42 @@ rxTest({
       }
     }
   })
+  test_that("a dose into another compartment inside the lag window does not count at the start", {
+    .b <- "alag(depot) <- 0.3\nka <- 0.8\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    .ev <- et(time = 0, amt = 100, rate = -2, cmt = "depot") |>
+      et(time = 0.1, amt = 10, cmt = "central") |>
+      et(seq(0.05, 12, 0.05))
+    .f <- function(line) {
+      .solve(rxode2(paste0(line, "\n", .b)), .ev, c(), durAtDoseTime = TRUE)$central
+    }
+    .ref <- .f("dur(depot) <- 1")
+    expect_equal(.f("dur(depot) <- 1 + tafd0()"), .ref, tolerance = 1e-8)
+    expect_equal(.f("dur(depot) <- 1 + tad0()"), .ref, tolerance = 1e-8)
+  })
+
+  test_that("a parameter-dependent lag: sensitivities of a dur() reading tad0()", {
+    .t <- paste0(
+      "ka <- exp(tka)\nalag(depot) <- exp(tlag)\n",
+      "dur(depot) <- exp(eta_f + 0.04*tad0())\n",
+      "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    )
+    .p <- c(eta_f = 0.1, tka = log(0.8), tlag = log(0.3))
+    .ev <- et(time = 0, amt = 100, rate = -2, cmt = "depot", addl = 9, ii = 12) |>
+      et(seq(0.13, 120, 0.37))
+    .sv <- function(m, p) .solve(m, .ev, p, durAtDoseTime = TRUE)
+    .m <- rxode2(.t)
+    .s <- .sv(rxode2(.t, calcSens = names(.p)), .p)
+    for (.n in names(.p)) {
+      .d <- function(h) {
+        .a <- .p
+        .b <- .p
+        .a[.n] <- .a[.n] + h
+        .b[.n] <- .b[.n] - h
+        (.sv(.m, .a)$central - .sv(.m, .b)$central) / (2 * h)
+      }
+      .ref <- (4 * .d(5e-5) - .d(1e-4)) / 3
+      .fw <- .s[[paste0("rx__sens_central_BY_", .n, "__")]]
+      expect_lt(max(abs(.fw - .ref)) / max(1, abs(.ref)), 1e-5, label = .n)
+    }
+  })
 })
