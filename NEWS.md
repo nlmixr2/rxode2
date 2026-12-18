@@ -2079,6 +2079,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- An unlagged steady-state infusion with a modeled `rate()` or `dur()` that
+  reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data
+  record after its dose, as the same regimen given as repeated doses is; it
+  kept the rate read at the dose (#2629).
 - A lagged steady-state infusion lasting exactly `ii` now enters the
   right-hand side's dose history at its lagged start, so `tlast()`, `tad()`,
   `dose()` and `dosenum()` in the ODEs agree with the lhs after
