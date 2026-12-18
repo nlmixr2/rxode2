@@ -27,7 +27,14 @@ indLin <- function(model, doConst = FALSE, calcSens = NULL) {
   .mv <- rxModelVars(model)
   # a built sensitivity model's dose-time slots (rx__tls_*), which matExp()
   # never reads (the parser refuses them there)
-  if (any(grepl("rx__tls_", .mv$model[["normModel"]], fixed = TRUE))) {
+  if (
+    any(startsWith(.mv$state, "rx__sens_")) &&
+      grepl(
+        "(?<![A-Za-z0-9_.])rx__tls_(0|[1-9][0-9]*)__(?![A-Za-z0-9_.])",
+        .mv$model[["normModel"]],
+        perl = TRUE
+      )
+  ) {
     stop(
       "matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
       call. = FALSE

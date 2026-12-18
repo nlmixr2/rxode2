@@ -3056,6 +3056,17 @@ rxTest({
     expect_error(rxode2(rxNorm(m1)), NA)
     # indLin() of the built sensitivity model says why, not a parse error
     expect_error(indLin(rxode2(rxNorm(m1))), "matrix-exponential sensitivities do not support")
+    expect_error(
+      rxSolve(
+        rxode2(rxNorm(m1)),
+        et(amt = 100, cmt = "depot") |> et(1:5),
+        c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0),
+        method = "indLin"
+      ),
+      "matrix-exponential sensitivities do not support"
+    )
+    # a name that only looks like a slot still converts
+    expect_error(indLin("b <- 2 * rx__tls_a__ + rx__tls_01__\nd/dt(depot) <- -ka * depot * b"), NA)
     # a temporary reading a slot is dropped with the sensitivity lines when
     # the state-dependent lag check loads the model: no full-model fallback
     .txt <- sub(
