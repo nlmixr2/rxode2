@@ -65,8 +65,7 @@ rxTest({
         expect_equal(.s$depot[.w], .p$depot[.w], tolerance = 1e-7, label = paste(.method, .c[1]))
         # the re-read changes the solve: the rate at the dose alone differs
         .a <- .ss(.m, .r, method = .method, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
-        expect_false(isTRUE(all.equal(.s$central[.w], .a$central[.w], tolerance = 1e-4)),
-                     label = paste(.method, .c[1]))
+        expect_false(isTRUE(all.equal(.s$central[.w], .a$central[.w], tolerance = 1e-4)), label = paste(.method, .c[1]))
       }
     }
   })
@@ -111,18 +110,43 @@ rxTest({
       .w <- .s$time > .t0 + 1
       expect_equal(.s$depot[.w], rep(0, sum(.w)), label = .c[1])
       expect_equal(.s$central[.w], rep(0, sum(.w)), label = .c[1])
+      # turning the compartment off ends the infusion, and its stop removes nothing
+      .s <- .solve(.m, .first |> et(time = .t0 + 1, cmt = "-depot", evid = 2) |> et(.obs))
+      .w <- .s$time > .t0 + 1
+      expect_equal(.s$depot[.w], rep(0, sum(.w)), label = .c[1])
+      # an evid = 4 dose: as that dose alone
+      .s <- .solve(.m, .first |> et(time = .t0 + 1, amt = 100, rate = .r, cmt = "depot", evid = 4) |> et(.obs))
+      .k <- .solve(.m, et(time = .t0 + 1, amt = 100, rate = .r, cmt = "depot") |> et(.obs))
+      .w <- .s$time > .t0 + 1
+      expect_equal(.s$central[.w], .k$central[.w], tolerance = 1e-7, label = .c[1])
     }
   })
 
-  test_that("ss = 2 re-reads its modeled rate() like ss = 1", {
+  test_that("event sensitivities keep the steady-state infusion at its dose's rate", {
+    for (.c in .cases) {
+      .t <- paste0("ka <- 0.8\n", .c[1], "\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n")
+      .r <- as.numeric(.c[2])
+      .s <- .ss(rxode2(.t, calcSens = "ka"), .r)
+      .a <- .ss(.mod(.c[1]), .r, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
+      expect_equal(.s$central, .a$central, tolerance = 1e-7, label = .c[1])
+    }
+  })
+
+  test_that("ss = 2 re-reads its modeled rate() added to a running regimen", {
     .m <- .mod("rate(depot) <- 50*exp(0.01*tad0())")
-    .s1 <- .ss(.m, -1)
-    .s2 <- .ss(.m, -1, ss = 2)
-    expect_equal(.s2$central, .s1$central, tolerance = 1e-7)
+    # the model is linear: the ss = 2 regimen adds to the bolus given before it
+    .bolus <- et(time = .t0 - 3, amt = 50, cmt = "central", ss = 1, ii = 24)
+    .s <- .solve(
+      .m,
+      .bolus |> et(time = .t0, amt = 100, rate = -1, cmt = "depot", ss = 2, ii = 12) |> et(.obs)
+    )
+    .b <- .solve(.m, .bolus |> et(.obs))
+    .i <- .ss(.m, -1)
+    expect_equal(.s$central, .b$central + .i$central, tolerance = 1e-7)
   })
 
   test_that("rateAtDoseTime/durAtDoseTime keep the steady state at the dose's rate", {
-    for (.c in .cases[1:2]) {
+    for (.c in .cases) {
       .m <- .mod(.c[1])
       .r <- as.numeric(.c[2])
       .s <- .ss(.m, .r, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
