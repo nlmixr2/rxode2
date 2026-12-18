@@ -63,7 +63,7 @@ rxTest({
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", cores = 1L, ...)
   }
 
-  test_that("the closed-form matrix matches the row tail and reverse mode", {
+  test_that("linCmtSensPhi = 2 gives the kernel answer, which matches reverse mode", {
     for (cfg in list(c(1L, 0L), c(1L, 1L), c(2L, 0L), c(2L, 1L), c(3L, 0L), c(3L, 1L))) {
       ncmt <- cfg[1]
       oral0 <- cfg[2]
@@ -77,17 +77,15 @@ rxTest({
       st <- .linCmtTestStats()
       expect_true(.cmp(an, tl) < 1e-10)
       expect_true(.cmp(an, rev) < 1e-6)
-      # every ordinary row went through the matrix, including the
-      # rate-bearing ones the probe path excludes
-      expect_true(st[["phiAnalyticRows"]] > 0L)
-      expect_equal(st[["phiRows"]], 0L)
+      # the one kernel takes every row (rate-bearing ones included) and linCmtSensPhi
+      # does not change the answer
+      expect_true(st[["dualRows"]] > 0L)
+      expect_identical(an, tl)
     }
   })
 
-  test_that("the closed-form matrix agrees with the probe-built one", {
-    # a uniform design, where the probe engages on nearly every row; its
-    # entries ARE the kernel's response to unit-basis prior states, so this
-    # compares the closed-form algebra against an exact reference
+  test_that("linCmtSensPhi = 1 and 2 give the same answer on a uniform design", {
+    # a uniform design: every row gap equal; the one kernel serves it like any other
     for (ncmt in 2:3) {
       npars <- 2L * ncmt + 1L
       m <- .linCmtTestModel(ncmt, 1L, seq_len(npars) - 1L)
@@ -98,21 +96,21 @@ rxTest({
       s1 <- .linCmtTestStats()
       p2 <- .solve(m, ncmt, 1L, ev, linCmtSensType = "AD", linCmtSensPhi = 2L)
       s2 <- .linCmtTestStats()
-      expect_true(s1[["phiRows"]] > 0L)
-      expect_true(s2[["phiAnalyticRows"]] >= s1[["phiRows"]])
+      expect_true(s1[["dualRows"]] > 0L)
+      expect_true(s2[["dualRows"]] > 0L)
       expect_true(.cmp(p2, p1) < 1e-10)
+      expect_true(.cmp(p2, .solve(m, ncmt, 1L, ev, linCmtSensType = "ADr")) < 1e-6)
     }
   })
 
-  test_that("the closed-form matrix serves ADm too", {
+  test_that("ADm and AD agree on the irregular design", {
     m <- .linCmtTestModel(3L, 1L, 0:6)
     ev <- .evIrregular()
     a <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", linCmtSensPhi = 2L)
     b <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", linCmtSensPhi = 2L)
-    # the matrix is built in doubles from the window, so the scalar type of
-    # the fallback tail is irrelevant to a row it serves
+    # the value is one shared primal; the derivatives agree to round-off
     expect_true(identical(a$cp, b$cp))
-    expect_true(identical(a$d0, b$d0))
+    expect_true(.cmp(b, a) < 1e-10)
   })
 
   test_that("the closed-form matrix gives the same answer on any thread count", {
