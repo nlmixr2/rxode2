@@ -147,10 +147,10 @@ rxTest({
     for (meth in c("liblsoda", "dop853")) {
       got <- rxSolve(mix, c(p, flag = 1), et(amt = 100) |> et(obs), method = meth, atol = 1e-12, rtol = 1e-12)
       expect_equal(got$eff, ref$eff, tolerance = 1e-7, info = meth)
-      # never evaluated: linCmt() solves nothing, as before this change
+      # not taken: the row solve still runs, so the amounts are the same
       got <- rxSolve(mix, c(p, flag = 0), et(amt = 100) |> et(obs), method = meth, atol = 1e-12, rtol = 1e-12)
-      expect_equal(got$central, rep(0, length(obs)), info = meth)
-      expect_equal(got$eff, rep(0, length(obs)), info = meth)
+      expect_equal(got$eff, ref$eff, tolerance = 1e-7, info = meth)
+      expect_equal(got$central, ref$central, tolerance = 1e-7, info = meth)
     }
   })
 })
