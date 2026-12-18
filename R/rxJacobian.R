@@ -818,6 +818,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .skip <- rep(FALSE, nrow(.grd))
     if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state)) {
       .skip <- !as.vector(.rxSensPattern(model, .state, vars))
+      ## a parameter a modeled alag/F/rate/dur or mtime() reads acts through
+      ## the event jump, which the pattern of the right-hand side does not see
+      .evp <- .rxSensEventParams(.rxSensEventExprs(model, .state), .state, vars)
+      .skip <- .skip & !rep(vars %in% .evp, each = length(.state))
       for (.i in which(.skip)) {
         assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
         .se[.i] <- "0"

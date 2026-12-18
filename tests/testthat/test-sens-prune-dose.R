@@ -137,4 +137,22 @@ rxTest({
       et(.obs)
     .expectPruned(.m, .eta, "tv", .ev)
   })
+
+  test_that("a dose parameter that is a theta only (no eta) keeps its first-order sensitivities", {
+    skip_if_not_installed("symengine")
+    ## tf, talag, tdr and trt reach the states only through the dose jump: the
+    ## right-hand side's structural pattern must not drop their rows (a
+    ## regression of #2466: the gradient lost the theta of a modeled dose)
+    .th <- list(
+      list("f(depot) <- 1/(1+exp(-tf))", "tf", 0),
+      list("alag(depot) <- exp(talag)", "talag", 0),
+      list("dur(depot) <- exp(tdr)", "tdr", -2),
+      list("rate(depot) <- exp(trt)", "trt", -1)
+    )
+    for (.c in .th) {
+      .m <- paste0(.base, .c[[1]], "\n")
+      .pr <- .expectPruned(.m, .eta, c("tv", .c[[2]]), .dose(.c[[3]]) |> et(.obs))
+      expect_true(paste0("rx__sens_depot_BY_", .c[[2]], "__") %in% rxModelVars(.pr)$state, info = .c[[1]])
+    }
+  })
 })
