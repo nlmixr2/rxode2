@@ -1226,6 +1226,10 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
+- `rxSolve()` now warns when the forward-sensitivity jump at a
+  parameter-dependent `delay()` breaking point is only approximate: the delay
+  duration, or the delayed state's `f()` or `alag()`, depends on time, a state
+  or a time-varying covariate (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
