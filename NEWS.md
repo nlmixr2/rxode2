@@ -957,6 +957,11 @@
   jump at the first dose lacked the `tau_p tau_q d(f)/d(tad0)` term.
   The added term stays finite before the first dose (`tad0(x)^0.5` of an
   undosed `x`) and compiles for a compartment named `e`.
+- Second-order event sensitivities to a modeled `alag()` parameter were wrong
+  when the right-hand side read one compartment's dose time through two
+  different calls (`tad0(x)` and `tlast0(x)`, or `tafd0(x)` and `tfirst0(x)`):
+  the second-order dose-time term was added once per call instead of once per
+  compartment (#2557).
 - `calcSens2` on a subset of `calcSens` (a rectangular second-order grid, e.g.
   `calcSens = c("tlag", "WT")`, `calcSens2 = "tlag"`) is no longer mistaken for
   a symmetric second-order layout, which refused a modeled `alag()`/`f()`/
