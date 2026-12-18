@@ -825,7 +825,8 @@
             djac = .djTxt,
             dt = .dt,
             lagF = .lagF,
-            tauMoves = !identical(.dtau, "0")
+            tauMoves = !identical(.dtau, "0"),
+            deps = .rxDelaySensJumpDeps(.m, .tauRes, .stateJ)
           ))
         )
       }
@@ -848,7 +849,7 @@
       # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
       # on the sensitivity compartment.
       .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF))
-      .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ)
+      .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ, deps = .c$deps)
     }
   }
   if (length(.jumpMap) == 0L) {
@@ -867,6 +868,81 @@
     perl = TRUE
   )
   list(alagf = .alagf, jumpMap = .jumpMap, st = .st)
+}
+
+# Symbols the jump inputs (the delay duration and the delayed state's f() and
+# alag()) depend on; the jump assumes they are constant between dose and jump.
+.rxDelaySensJumpDeps <- function(m, tauRes, stateJ) {
+  .exprs <- c(
+    list(tauRes),
+    lapply(paste0(c("rx_f_", "rx_lag_"), stateJ, "_"), get0, envir = m, inherits = FALSE)
+  )
+  .deps <- unlist(lapply(.exprs, function(.e) {
+    if (inherits(.e, "Basic")) {
+      vapply(symengine::free_symbols(.e), as.character, character(1))
+    } else {
+      character(0)
+    }
+  }))
+  unique(.deps)
+}
+
+# Names each time, state or time-varying covariate a jump input depends on
+# (empty when the jump is supported).
+.rxDelaySensJumpUnsupported <- function(jumpMap, st, events) {
+  .deps <- unique(unlist(lapply(jumpMap, `[[`, "deps")))
+  if (length(.deps) == 0L) {
+    return(character(0))
+  }
+  .ret <- character(0)
+  if (any(.deps %in% c("t", "time"))) {
+    .ret <- "time"
+  }
+  .st <- intersect(.deps, st[!grepl("^rx__sens_", st)])
+  if (length(.st)) {
+    .ret <- c(.ret, paste0("state '", .st, "'"))
+  }
+  if (!is.null(events)) {
+    .ev <- as.data.frame(events)
+    .lc <- tolower(names(.ev))
+    .id <- if ("id" %in% .lc) .ev[[which(.lc == "id")[1L]]] else rep(1L, nrow(.ev))
+    for (.d in setdiff(.deps, c("t", "time", st))) {
+      .col <- which(names(.ev) == .d)
+      if (length(.col) == 0L) {
+        .col <- which(.lc == tolower(.d))
+      }
+      if (length(.col) == 0L) {
+        next
+      }
+      .v <- .ev[[.col[1L]]]
+      .varies <- any(tapply(.v, .id, function(.x) {
+        .x <- .x[!is.na(.x)]
+        length(unique(.x)) > 1L
+      }))
+      if (isTRUE(.varies)) {
+        .ret <- c(.ret, paste0("time-varying covariate '", .d, "'"))
+      }
+    }
+  }
+  .ret
+}
+
+# The breaking-point jump assumes the delay duration, f() and alag() are
+# constant between the dose and the jump; warn when they are not.
+.rxDelaySensJumpWarn <- function(map, events) {
+  .why <- tryCatch(.rxDelaySensJumpUnsupported(map$jumpMap, map$st, events), error = function(e) character(0))
+  if (length(.why) == 0L) {
+    return(invisible(FALSE))
+  }
+  warning(
+    "the forward-sensitivity jump at a parameter-dependent delay() breaking point ",
+    "assumes the delay duration, f() and alag() of the delayed state depend only on ",
+    "parameters; here they depend on ",
+    paste(.why, collapse = ", "),
+    ", so sensitivities past the breaking point are approximate",
+    call. = FALSE
+  )
+  invisible(TRUE)
 }
 
 #' @rdname dot-rxDelaySensJumpMap

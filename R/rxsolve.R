@@ -4667,6 +4667,7 @@ rxSolve.default <- function(
     )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
+  .delayJumpMap <- NULL
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
     # be honoured: delay() needs dense output (a non-dense method records no
@@ -4709,6 +4710,8 @@ rxSolve.default <- function(
           # normalized text; only the cheap event rbind runs per solve.
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
+            # warned after the Jacobian recursion below, so only once per solve
+            .delayJumpMap <- .map
             events <- tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events)
           }
         }
@@ -4856,6 +4859,9 @@ rxSolve.default <- function(
         }
       }
     }
+  }
+  if (!is.null(.delayJumpMap)) {
+    .rxDelaySensJumpWarn(.delayJumpMap, .eventsUnmirrored)
   }
   if (.ctl$addCov && length(.ctl$keep) > 0) {
     .mv <- rxModelVars(object)

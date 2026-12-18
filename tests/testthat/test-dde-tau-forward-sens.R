@@ -49,6 +49,37 @@ rxTest({
       }
     }
   })
+
+  # The jump assumes the delay duration and the delayed state's f()/alag()
+  # depend only on parameters (#2572); warn when they read time, a state or a
+  # time-varying covariate.
+  test_that("the jump warns when its inputs depend on time, states or covariates", {
+    .ev <- .scen$doseT0
+    .evCov <- as.data.frame(.ev)
+    .evCov$WT <- seq(60, 80, length.out = nrow(.evCov))
+    .evConst <- as.data.frame(.ev)
+    .evConst$WT <- 70
+    .solve <- function(txt, ev) {
+      rxSolve(rxode2(txt, calcSens = c("k", "tau")), ev, params = .p)
+    }
+    .w <- "delay\\(\\) breaking point"
+    expect_warning(.solve("d/dt(central) <- -k * delay(central, tau)", .ev), NA)
+    expect_warning(
+      .solve("d/dt(central) <- -k * delay(central, tau * (1 + 0.1 * t))", .ev),
+      paste0(.w, ".*depend on time")
+    )
+    expect_warning(
+      .solve("f(central) <- 1 / (1 + central)\nd/dt(central) <- -k * delay(central, tau)", .ev),
+      paste0(.w, ".*state 'central'")
+    )
+    .tauWt <- "d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))"
+    expect_warning(.solve(.tauWt, .evCov), paste0(.w, ".*time-varying covariate 'WT'"))
+    expect_warning(.solve(.tauWt, .evConst), NA)
+    expect_warning(
+      .solve("alag(central) <- 0.5 * exp(0.01 * WT)\nd/dt(central) <- -k * delay(central, tau)", .evCov),
+      paste0(.w, ".*time-varying covariate 'WT'")
+    )
+  })
 })
 
 rxTest({
