@@ -2014,6 +2014,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .rx <- paste0(.name, "=", rxFromSE(.val))
         .sym <- symengine::S(.var)
         .n <- envir$..laggedAssignN[.name]
+        # what the variable reads, for .rxSensEventParams(): a dose parameter
+        # behind a lagged variable (bio <- exp(tf); prev <- lag(bio); f(depot) <- bio)
+        .def <- .rxEventSensFreeSyms(.val)
         if (length(.n) == 1L && !is.na(.n)) {
           .seen <- envir$..laggedAssignSeen
           .i <- if (is.na(.seen[.name])) 1L else .seen[.name] + 1L
@@ -2023,8 +2026,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
             .snap <- paste0("rx_lagv", .i, "_", .name)
             .rx <- c(.rx, paste0(.snap, "=", .name))
             .sym <- symengine::S(.snap)
+            envir$..laggedDef[[.snap]] <- .def
           }
         }
+        envir$..laggedDef[[.var]] <- union(envir$..laggedDef[[.var]], .def)
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
         .rxSEassign(.var, .sym, envir)
         return(invisible(NULL))
@@ -5608,6 +5613,7 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .env$..laggedVars <- .rxCollectLaggedVars(.expr)
   .env$..laggedAssignN <- .rxCountLaggedAssign(.expr, .env$..laggedVars)
   .env$..laggedAssignSeen <- integer(0)
+  .env$..laggedDef <- list()
   .env$..reassignN <- .rxCountReassign(.expr, .env$..laggedVars)
   .env$..reassignSeen <- integer(0)
   .env$..inDdtRhs <- FALSE

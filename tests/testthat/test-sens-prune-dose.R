@@ -155,4 +155,35 @@ rxTest({
       expect_true(paste0("rx__sens_depot_BY_", .c[[2]], "__") %in% rxModelVars(.pr)$state, info = .c[[1]])
     }
   })
+
+  test_that("a dose parameter behind a variable read by lag() keeps its first-order sensitivities", {
+    skip_if_not_installed("symengine")
+    ## a variable lag() reads stays a symbol (it is not inlined), so f(depot)
+    ## sees `bio`, not tf: the pruning has to follow bio, also through another
+    ## lagged variable.  With the unit bolus the true S_tf(t) is exp(-t) (tf = 0,
+    ## ka = 1): the row d/dt(S) = -ka*S must stay.
+    .sens <- function(m, prune) {
+      .s <- rxS(m)
+      .rxJacobian(.s, c(rxStateOde(.s), "tf"))
+      .rxSens(.s, "tf", prune = prune)
+      .s$..sens
+    }
+    .l <- c(
+      "bio <- exp(tf)\nprev <- lag(bio, 1)\nf(depot) <- bio",
+      "a <- exp(tf)\npa <- lag(a, 1)\nb <- 2*a\npb <- lag(b, 1)\nf(depot) <- 1/(1+b)",
+      "bio <- exp(tf)\nprev <- lag(bio, 1)\nalag(depot) <- bio"
+    )
+    for (.c in .l) {
+      .m <- paste0("ka <- exp(eta1)\n", .c, "\nd/dt(depot) <- -ka*depot\ncp <- depot")
+      .p <- .sens(.m, TRUE)
+      expect_identical(.p, .sens(.m, FALSE), info = .c)
+      expect_match(.p, "-exp(eta1)*rx__sens_depot_BY_tf__", fixed = TRUE, info = .c)
+    }
+    ## a lagged variable that does not read tf still lets the row be pruned
+    .m <- paste0(
+      "ka <- exp(eta1)\nbio <- exp(eta1)\nprev <- lag(bio, 1)\nf(depot) <- bio\n",
+      "d/dt(depot) <- -ka*depot\ncp <- depot"
+    )
+    expect_identical(unname(.sens(.m, TRUE)), "d/dt(rx__sens_depot_BY_tf__)=0")
+  })
 })
