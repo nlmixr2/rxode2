@@ -436,6 +436,17 @@ static inline int _esDense(int neq) {
 // bounds yp/inits: the solved states, never the extra (non-ODE) compartments.
 static inline void _esPrunedJump(double *yp, double *rate, const double *inits,
                                  int cmt, int neq, int kind, double a) {
+  // an adjoint's forward model (no event-sensitivity shape): its eta tangents jump with the state
+  if (!_esOn() && _rxAdjTan != NULL && neq == _rxAdjTanNB && cmt >= 0 && cmt < neq) {
+    for (int d = 0; d < _rxAdjTanND; d++) {
+      const int c = _rxAdjTan[(size_t)d * _rxAdjTanNB + cmt];
+      if (c < 0 || c >= neq || c == cmt) continue;
+      if (kind == 0) yp[c] = 0.0;
+      else if (kind == 1) yp[c] *= a;
+      else { yp[c] = inits[c]; rate[c] = 0.0; }
+    }
+    return;
+  }
   if (!_esOn() || _rxEsPrOff == NULL || cmt < 0 || cmt >= _rxEsPrN) return;
   // a smaller model (no room for the states plus every kept sensitivity) is
   // left alone, as the dense check does

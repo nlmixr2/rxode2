@@ -346,9 +346,12 @@ static inline bool rk4sPairKindOk(const int *kind, int nDir) {
   for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return false;
   return true;
 }
+extern "C" void rxAdjTanSet(const int *tan, int nDir, int nB);   // (par_solve.cpp)
 extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess) {
   rk4sAdjSt &A = rk4sAdj();
+  rxAdjTanSet(tan, nDir, nBase);
+  if (hess == 4) return;   // the tangent map of the event records alone (the inner solves of an adjoint fit)
   if (hess == 3) {
     rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
     return;

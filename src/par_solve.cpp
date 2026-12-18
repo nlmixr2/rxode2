@@ -1593,6 +1593,21 @@ int _rxEsPrN = 0;
 const int *_rxEsPrOff = NULL;
 const int *_rxEsPrCmt = NULL;
 
+// The tangent states of an adjoint's forward model (rxode2AdjPairSet(): tan[d * nB + c] is the state holding d x_c / d p_d,
+// -1 none).  The adjoint model is solved with the event-sensitivity shape off, so a replace, multiply or compartment-off
+// record would leave these states as they were: _esAdjTanJump() jumps them like the pruned layout's compartments.
+static std::vector<int> _rxAdjTanTab;
+int _rxAdjTanNB = 0;
+int _rxAdjTanND = 0;
+const int *_rxAdjTan = NULL;
+extern "C" void rxAdjTanSet(const int *tan, int nDir, int nB) {
+  _rxAdjTan = NULL; _rxAdjTanNB = 0; _rxAdjTanND = 0;
+  _rxAdjTanTab.clear();
+  if (tan == NULL || nDir <= 0 || nB <= 0) return;
+  _rxAdjTanTab.assign(tan, tan + (size_t)nDir * nB);
+  _rxAdjTanNB = nB; _rxAdjTanND = nDir; _rxAdjTan = _rxAdjTanTab.data();
+}
+
 typedef struct rxEsPrEntry {
   std::string prefix;
   int n;
