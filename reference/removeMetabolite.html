@@ -155,6 +155,12 @@ and <code>kmp</code> must match the <code><a href="addMetabolite.html">addMetabo
 <span>  central <span class="op">=</span> <span class="st">"central"</span>,</span>
 <span>  kpm <span class="op">=</span> <span class="st">"kpm"</span>,</span>
 <span>  kmp <span class="op">=</span> <span class="st">"kmp"</span>,</span>
+<span>  k12m <span class="op">=</span> <span class="st">"k12m"</span>,</span>
+<span>  k21m <span class="op">=</span> <span class="st">"k21m"</span>,</span>
+<span>  k13m <span class="op">=</span> <span class="st">"k13m"</span>,</span>
+<span>  k31m <span class="op">=</span> <span class="st">"k31m"</span>,</span>
+<span>  vmm <span class="op">=</span> <span class="st">"vmm"</span>,</span>
+<span>  kmm <span class="op">=</span> <span class="st">"kmm"</span>,</span>
 <span>  <span class="va">model</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -201,6 +207,32 @@ metabolite</p></dd>
 <dd><p>metabolite-to-parent back-transfer rate variable (<code>transform = "rate"</code> with <code>reversible = TRUE</code>)</p></dd>
 
 
+<dt id="arg-k-m">k12m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite central to first peripheral exchange rate</p></dd>
+
+
+<dt id="arg-k-m">k21m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite first peripheral to central exchange rate</p></dd>
+
+
+<dt id="arg-k-m">k13m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite central to second peripheral exchange rate
+(<code>nperipheral = 2</code>)</p></dd>
+
+
+<dt id="arg-k-m">k31m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite second peripheral to central exchange rate
+(<code>nperipheral = 2</code>)</p></dd>
+
+
+<dt id="arg-vmm">vmm<a class="anchor" aria-label="anchor" href="#arg-vmm"></a></dt>
+<dd><p>metabolite maximum elimination rate (<code>elimination = "mm"</code>)</p></dd>
+
+
+<dt id="arg-kmm">kmm<a class="anchor" aria-label="anchor" href="#arg-kmm"></a></dt>
+<dd><p>metabolite Michaelis-Menten constant (<code>elimination = "mm"</code>)</p></dd>
+
+
 <dt id="arg-model">model<a class="anchor" aria-label="anchor" href="#arg-model"></a></dt>
 <dd><p>Deprecated alias for <code>ui</code>. Supplying <code>model</code>
 instead of <code>ui</code> still works but emits a deprecation warning.</p></dd>
@@ -213,6 +245,7 @@ instead of <code>ui</code> still works but emits a deprecation warning.</p></dd>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p>Other Metabolite building blocks:
+<code><a href="addFirstPassEffect.html">addFirstPassEffect()</a></code>,
 <code><a href="addMetabolite.html">addMetabolite()</a></code></p></div>
     </div>
     <div class="section level2">

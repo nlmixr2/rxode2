@@ -179,7 +179,8 @@ condition, no direct parameter term, depending only on other zero states);
 their symbols are bound to 0 in <code>model</code> and their names are added to
 <code>model$..sensZero</code> (also the <code>"sensZero"</code> attribute of the result).
 Default <code>getOption("rxode2.sensPrune", FALSE)</code>.  Skipped for delay models
-and models with mtime() or modeled alag/F/rate/dur.</p></dd>
+and time switches; with mtime() or modeled alag/F/rate/dur only the second
+order is pruned, keeping every row an event moves.</p></dd>
 
 </dl></div>
     <div class="section level2">

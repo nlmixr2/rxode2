@@ -2269,9 +2269,10 @@ hooks (e.g. in nlmixr2) can read and apply it.  The default is a
 <dt id="arg-file">file<a class="anchor" aria-label="anchor" href="#arg-file"></a></dt>
 <dd><p>Character string giving a file path prefix for out-of-memory
 chunk solving. When set, <code>rxSolve()</code> splits subjects into chunks, writes
-each chunk's result to <code>&lt;file&gt;_chunk_NNNNN.parquet</code> (or <code>.rds</code> if
-<code>arrow</code> is unavailable), and returns an <code>rxSolveOom</code> object. The manifest
-is saved to <code>&lt;file&gt;_manifest.rds</code>. Set to <code>NULL</code> (default) to use the
+each chunk's result to <code>&lt;file&gt;_chunk_NNNNN.parquet</code> and its parameters
+to <code>&lt;file&gt;_params_NNNNN.parquet</code> (or <code>.rds</code> if <code>arrow</code> is unavailable),
+and returns an <code>rxSolveOom</code> object. The manifest is saved to
+<code>&lt;file&gt;_manifest.rds</code>; together they persist after the session ends. Set to <code>NULL</code> (default) to use the
 normal in-memory path.</p>
 <p>A chunked solve draws the parameters once in the parent so that every
 chunk shares them, which is what keeps subjects in different chunks in

@@ -449,7 +449,10 @@ can use them in likelihood calculations.</p>
 character string or factor (the preferred form) is matched by name in
 the model. An integer is matched by the order in which compartments
 appear in the model. Prefix with <code>-</code>
-(e.g. <code>cmt="-depot"</code>) to turn off a compartment.</p>
+(e.g. <code>cmt="-depot"</code>) to turn off a compartment. A turn-off
+or turn-on (<code>evid=2</code>) acts at its data time:
+<code>alag()</code> moves doses only, as <code>ALAG</code> does in
+NONMEM.</p>
 </div>
 <div class="section level3">
 <h3 id="dur-column">

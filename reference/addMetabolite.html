@@ -164,6 +164,14 @@ routes.</p>
 <span>  kpm <span class="op">=</span> <span class="st">"kpm"</span>,</span>
 <span>  kmp <span class="op">=</span> <span class="st">"kmp"</span>,</span>
 <span>  reversible <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  nperipheral <span class="op">=</span> <span class="fl">0L</span>,</span>
+<span>  k12m <span class="op">=</span> <span class="st">"k12m"</span>,</span>
+<span>  k21m <span class="op">=</span> <span class="st">"k21m"</span>,</span>
+<span>  k13m <span class="op">=</span> <span class="st">"k13m"</span>,</span>
+<span>  k31m <span class="op">=</span> <span class="st">"k31m"</span>,</span>
+<span>  elimination <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"linear"</span>, <span class="st">"mm"</span><span class="op">)</span>,</span>
+<span>  vmm <span class="op">=</span> <span class="st">"vmm"</span>,</span>
+<span>  kmm <span class="op">=</span> <span class="st">"kmm"</span>,</span>
 <span>  <span class="va">model</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -237,6 +245,43 @@ elimination) or <code>"rate"</code> (formation as a free transfer rate)</p></dd>
 (<code>transform = "rate"</code> only)</p></dd>
 
 
+<dt id="arg-nperipheral">nperipheral<a class="anchor" aria-label="anchor" href="#arg-nperipheral"></a></dt>
+<dd><p>number of peripheral metabolite compartments (0, 1
+or 2), exchanging with the metabolite's central compartment; they are
+named <code>&lt;metab&gt;Peripheral1</code> and <code>&lt;metab&gt;Peripheral2</code></p></dd>
+
+
+<dt id="arg-k-m">k12m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite central to first peripheral exchange rate</p></dd>
+
+
+<dt id="arg-k-m">k21m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite first peripheral to central exchange rate</p></dd>
+
+
+<dt id="arg-k-m">k13m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite central to second peripheral exchange rate
+(<code>nperipheral = 2</code>)</p></dd>
+
+
+<dt id="arg-k-m">k31m<a class="anchor" aria-label="anchor" href="#arg-k-m"></a></dt>
+<dd><p>metabolite second peripheral to central exchange rate
+(<code>nperipheral = 2</code>)</p></dd>
+
+
+<dt id="arg-elimination">elimination<a class="anchor" aria-label="anchor" href="#arg-elimination"></a></dt>
+<dd><p>the metabolite's elimination: <code>"linear"</code> (<code>clm</code>
+over <code>vm</code>) or <code>"mm"</code> (Michaelis-Menten with <code>vmm</code> and <code>kmm</code>)</p></dd>
+
+
+<dt id="arg-vmm">vmm<a class="anchor" aria-label="anchor" href="#arg-vmm"></a></dt>
+<dd><p>metabolite maximum elimination rate (<code>elimination = "mm"</code>)</p></dd>
+
+
+<dt id="arg-kmm">kmm<a class="anchor" aria-label="anchor" href="#arg-kmm"></a></dt>
+<dd><p>metabolite Michaelis-Menten constant (<code>elimination = "mm"</code>)</p></dd>
+
+
 <dt id="arg-model">model<a class="anchor" aria-label="anchor" href="#arg-model"></a></dt>
 <dd><p>Deprecated alias for <code>ui</code>. Supplying <code>model</code>
 instead of <code>ui</code> still works but emits a deprecation warning.</p></dd>
@@ -255,11 +300,17 @@ instead of <code>ui</code> still works but emits a deprecation warning.</p></dd>
 <code>reversible = TRUE</code> a back-transformation <code>kmp</code> returns metabolite to
 parent: <code>+ kmp * &lt;metab&gt;</code> on the parent and <code>- kmp * &lt;metab&gt;</code> on the
 metabolite.  The parent elimination is not read in this form.</p>
-<p>In both forms the concentration is <code>&lt;concentration&gt; &lt;- &lt;metab&gt; / vm</code>.</p>
+<p>In both forms the concentration is <code>&lt;concentration&gt; &lt;- &lt;metab&gt; / vm</code>,
+<code>nperipheral</code> adds metabolite peripheral compartments exchanging with
+it (<code>k12m</code>/<code>k21m</code>, and <code>k13m</code>/<code>k31m</code> for the second), and
+<code>elimination = "mm"</code> replaces the linear <code>(clm / vm) * &lt;metab&gt;</code> loss
+with the Michaelis-Menten <code>vmm * C / (kmm + C) * vm</code>, <code>C</code> the
+metabolite concentration.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p>Other Metabolite building blocks:
+<code><a href="addFirstPassEffect.html">addFirstPassEffect()</a></code>,
 <code><a href="removeMetabolite.html">removeMetabolite()</a></code></p></div>
     </div>
     <div class="section level2">
