@@ -21,11 +21,20 @@ static inline void addLinCmtBdiffSlot(int slot) {
   }
 }
 
+// A lag read (which1 = -12 concentration, -13 amount row; which2 = [row*7 +]
+// k) needs the Jacobian column of slot k.  Returns whether it was one.
+static inline int addLinCmtBlagDiff(int which1, int which2) {
+  if (which1 != -12 && which1 != -13) return 0;
+  addLinCmtBdiffSlot(which1 == -13 ? which2 % 7 : which2);
+  return 1;
+}
+
 // A second-order read (which1 = -20 amount / -21 concentration Hessian): ask
 // the solve to keep the per-record Hessians (rxode2lincmt#17) and to
 // differentiate both parameter slots it names (which2 = [row*49 +] k*7 + l).
-// Returns whether it was one.
+// Also takes the lag reads.  Returns whether it was one.
 static inline int addLinCmtBhessDiff(int which1, int which2) {
+  if (addLinCmtBlagDiff(which1, which2)) return 1;
   if (which1 != -20 && which1 != -21) return 0;
   addLinCmtBdiff(diffHess);
   int kl = which1 == -20 ? which2 % 49 : which2;

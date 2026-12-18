@@ -447,7 +447,18 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
                              double p1, double v1,
                              double p2, double p3,
                              double p4, double p5,
-                             double ka);
+                             double ka,
+                             // Delay shared by every linCmt() dose: only the
+                             // symbolic derivatives read it, the solve ignores it
+                             double lag);
+
+// A linCmtB() call with the lag argument omitted passes 0 for it, so models
+// without an estimated lag keep their text (rx__PTR__ is two arguments here,
+// so a call has 16 arguments without the lag, 17 with it).
+#define RXLCB_PICK(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, N, ...) N
+#define RXLCB15(...) (linCmtB)(__VA_ARGS__, 0.0)
+#define RXLCB16(...) (linCmtB)(__VA_ARGS__)
+#define linCmtB(...) RXLCB_PICK(__VA_ARGS__, RXLCB16, RXLCB15, 0)(__VA_ARGS__)
 
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
 // covariates only at the parameter positions p < nrd with rd[p] != 0
