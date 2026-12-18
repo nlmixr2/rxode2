@@ -2960,8 +2960,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           pr.quad(prK[k], 1.0, [&](int j) { return j / nh1 == c ? dpW[j % nh1] : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW, dpO.data() + nBx + nJ);
         }
       };
-      // a multiply record x+ = m x on c: exact with the first-order scaling lambda- = m lambda+ (mapX, on every set's vectors
-      // and so on the pair rows) only when neither F nor the lag time of c reads a direction (m = F amt, and a moving
+      // a multiply record x+ = m x on c: exact with the first-order scaling lambda- = m lambda+ (mapX, on every set's
+      // vectors and so on the pair rows) only when neither F nor the lag time of c reads a direction (m = F amt, and a moving
       // record's time).  false: one does, and the second-order terms are not formed
       auto multPlain = [&](int c) {
         const int nh1 = pr.nVar - pr.nB + 3;
