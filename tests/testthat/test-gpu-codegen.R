@@ -483,7 +483,7 @@ rxTest({
       x = runif(.n, 0.01, 0.99),
       y = runif(.n, 0.5, 5),
       z = runif(.n, 0.5, 20),
-      tr = as.double(sample(0:7, .n, TRUE)),
+      tr = as.double(sample(0:9, .n, TRUE)),
       dig = as.double(sample(0:6, .n, TRUE))
     )
     .s <- as.data.frame(rxSolve(.mf, params = .p, events = et(0), returnType = "data.frame"))

@@ -1445,6 +1445,7 @@
   with `boxCox()`) returned `NA` for every value, so these models could not be
   simulated or estimated.  They now apply Box-Cox to the logit/probit value, with
   the inverse, derivatives and log-Jacobian (#2554).
+  The GPU device kernels gained the same two transforms.
 - `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
   `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
   cap with the ETA unchanged (#1866).
