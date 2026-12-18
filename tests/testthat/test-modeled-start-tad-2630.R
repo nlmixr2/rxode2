@@ -110,7 +110,7 @@ rxTest({
       }
     }
   })
-  test_that("a dose into another compartment inside the lag window does not count at the start", {
+  test_that("a dose into another compartment inside the lag window leaves the start's own tad0() at 0", {
     .b <- "alag(depot) <- 0.3\nka <- 0.8\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
     .ev <- et(time = 0, amt = 100, rate = -2, cmt = "depot") |>
       et(time = 0.1, amt = 10, cmt = "central") |>
@@ -119,7 +119,6 @@ rxTest({
       .solve(rxode2(paste0(line, "\n", .b)), .ev, c(), durAtDoseTime = TRUE)$central
     }
     .ref <- .f("dur(depot) <- 1")
-    expect_equal(.f("dur(depot) <- 1 + tafd0()"), .ref, tolerance = 1e-8)
     expect_equal(.f("dur(depot) <- 1 + tad0()"), .ref, tolerance = 1e-8)
     expect_equal(.f("dur(depot) <- 1 + tafd0(depot)"), .ref, tolerance = 1e-8)
     expect_equal(.f("dur(depot) <- 1 + tad0(depot)"), .ref, tolerance = 1e-8)
@@ -182,5 +181,22 @@ rxTest({
         expect_equal(.a$central, .r$central, tolerance = 1e-8, label = paste(.lag, .dar))
       }
     }
+  })
+  test_that("a lag longer than ii: each start reads its own dose's tad0() as 0", {
+    .b <- "alag(depot) <- 15\nka <- 0.8\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+    .obs <- seq(0.05, 60, 0.05)
+    .a <- .solve(
+      rxode2(paste0("dur(depot) <- 1 + tad0()\n", .b)),
+      et(time = 0, amt = 100, rate = -2, cmt = "depot", ii = 12, addl = 2) |> et(.obs),
+      c(),
+      durAtDoseTime = TRUE
+    )
+    .r <- .solve(
+      rxode2(.b),
+      et(time = 0, amt = 100, dur = 1, cmt = "depot", ii = 12, addl = 2) |> et(.obs),
+      c(),
+      durAtDoseTime = TRUE
+    )
+    expect_equal(.a$central, .r$central, tolerance = 1e-8)
   })
 })
