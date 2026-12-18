@@ -29,20 +29,49 @@ rxTest({
       suppressMessages(rxode2(.tadOde, calcSens = .sp, indLin = TRUE, eventSens = "jump")),
       .msg
     )
-  })
-
-  test_that("a matExp() model with forward sensitivities of tad() and a modeled alag() does not compile", {
-    .m <- "
+    # matExp() input: tad() in a rate constant and in an indLin() forcing
+    .k <- "
       matExp()
       alag(central) <- exp(tlag)
       k_central_output = k + 0.001*tad(central)
     "
-    expect_error(
-      suppressMessages(rxode2(.m, calcSens = .sp)),
-      "syntax errors"
-    )
+    .f <- "
+      matExp()
+      alag(central) <- exp(tlag)
+      k_central_output = k
+      indLin(central) <- 0.001*tad(central)
+    "
+    for (.m in list(.k, .f)) {
+      expect_error(rxSensMatExp(.m, calcSens = .sp), .msg)
+      expect_error(suppressMessages(rxode2(.m, calcSens = .sp, indLin = TRUE)), .msg)
+    }
   })
 
+  # The ODE route (calcSens without indLin = TRUE) adds d/dt() sensitivity
+  # lines, which a matExp() model refuses, with or without tad(): it never
+  # yields a compiled matExp() model that could read the slots.
+  test_that("matExp() input with calcSens but not indLin = TRUE never compiles", {
+    .tad <- "
+      matExp()
+      alag(central) <- exp(tlag)
+      k_central_output = k + 0.001*tad(central)
+    "
+    .plain <- "
+      matExp()
+      alag(central) <- exp(tlag)
+      k_central_output = k
+    "
+    for (.m in list(.tad, .plain)) {
+      expect_error(
+        utils::capture.output(suppressMessages(rxode2(.m, calcSens = .sp))),
+        "syntax errors"
+      )
+    }
+  })
+
+  # The refusals above are the guard: a matExp() model that reads tad() of a
+  # modeled alag() is never built.  This checks the models that are built emit
+  # no _rxTlS() in any generated function, side tables included.
   test_that("matExp() sensitivity models of a modeled alag() never read the dose-time slots", {
     .m1 <- suppressMessages(rxode2(rxSensMatExp(.lagOde, calcSens = .sp)))
     .m2 <- suppressMessages(rxode2(rxSensMatExp(.lagOde, calcSens = .sp, calcSens2 = .sp)))
