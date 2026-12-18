@@ -152,7 +152,6 @@ for (ncmt in 1:3) {
       }
       worstRev <- max(worstRev, dR)
       worstTailRev <- max(worstTailRev, dRT)
-      st <- rxode2::linCmtSeqStats(TRUE)
     }
   }
 }
@@ -182,19 +181,10 @@ for (ncmt in 2:3) {
       linCmtSensPhi = phi
     )
   }
-  invisible(rxode2::linCmtSeqStats(TRUE))
   p1 <- sol(1L)
-  s1 <- rxode2::linCmtSeqStats(TRUE)
   p2 <- sol(2L)
-  s2 <- rxode2::linCmtSeqStats(TRUE)
   d <- .colScaled(p2, p1)
-  message(sprintf(
-    "  %dcmt oral: %.3e   probeRows=%d analyticRows=%d",
-    ncmt,
-    d,
-    s1[["phiRows"]],
-    s2[["phiAnalyticRows"]]
-  ))
+  message(sprintf("  %dcmt oral: %.3e", ncmt, d))
   if (d > worstProbe) {
     worstProbe <- d
     whereP <- sprintf("%dcmt", ncmt)

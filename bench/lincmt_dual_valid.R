@@ -235,7 +235,9 @@ for (cfg in .configs()) {
       } else {
         ok <- is.finite(ref) & is.finite(rev)
         if (any(ok)) {
-          rd <- abs(ref[ok] - rev[ok]) / pmax(abs(ref[ok]), 1e-8)
+          # relative to the record's largest entry, as for ADm above: an entry that is
+          # zero up to round-off differs by round-off of its operands
+          rd <- abs(ref[ok] - rev[ok]) / max(scAd, 1e-8)
           worstRev <- max(worstRev, max(rd))
         }
       }
