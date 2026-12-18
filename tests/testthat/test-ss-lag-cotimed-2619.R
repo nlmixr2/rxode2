@@ -25,9 +25,9 @@ rxTest({
     cmt = "central",
     rate = 0
   )
-  .solve <- function(m, d) {
+  .solve <- function(m, d, ...) {
     suppressMessages(suppressWarnings(
-      rxSolve(m, rbind(d, .obs), returnType = "data.frame")$central
+      rxSolve(m, rbind(d, .obs), returnType = "data.frame", ...)$central
     ))
   }
   for (.kind in c("drate", "ddur", "mrate", "mdur")) {
@@ -59,7 +59,32 @@ rxTest({
         .alone <- Reduce(`+`, lapply(.r, function(x) .solve(.m, .dose(x[1], 1, x[2]))))
         .all <- .solve(.m, do.call(rbind, lapply(.r, function(x) .dose(x[1], 2, x[2]))))
         expect_equal(.all, .alone, tolerance = 1e-5)
+        # with tieOrder = "data" each record's companions follow it
+        .data <- .solve(
+          .m,
+          do.call(rbind, lapply(.r, function(x) .dose(x[1], 2, x[2]))),
+          tieOrder = "data"
+        )
+        expect_equal(.data, .alone, tolerance = 1e-5)
       })
     }
+    # A co-timed ss = 1 or ss = 3 record resets the system and cancels the
+    # pending lagged arrivals; its records sort after an ss = 2 record's, while
+    # the companions keep the data order, so each must still find its own
+    test_that(paste("co-timed lagged ss = 1/2/3 regimens keep their own records:", .kind), {
+      .a <- .solve(.m, .dose(100, 1))
+      .b <- .solve(.m, .dose(40, 1))
+      expect_equal(.solve(.m, rbind(.dose(100, 1), .dose(40, 2))), .a, tolerance = 1e-5)
+      expect_equal(.solve(.m, rbind(.dose(40, 2), .dose(100, 1))), .a, tolerance = 1e-5)
+      expect_equal(.solve(.m, rbind(.dose(100, 3), .dose(40, 2))), .a, tolerance = 1e-5)
+      expect_equal(.solve(.m, rbind(.dose(40, 2), .dose(100, 3))), .a, tolerance = 1e-5)
+      expect_equal(.solve(.m, rbind(.dose(100, 1), .dose(40, 1))), .b, tolerance = 1e-5)
+      expect_equal(.solve(.m, rbind(.dose(40, 1), .dose(100, 1))), .a, tolerance = 1e-5)
+      expect_equal(
+        .solve(.m, rbind(.dose(100, 1), .dose(40, 2)), tieOrder = "data"),
+        .a + .b,
+        tolerance = 1e-5
+      )
+    })
   }
 })
