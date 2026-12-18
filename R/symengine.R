@@ -3932,7 +3932,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .why <- attr(.c, "why")
   }
-  .lin <- !.useC && .rxFromSEuseC() && isTRUE(getOption("rxode2.symengineCache", TRUE))
+  .lin <- !.useC &&
+    .rxFromSEuseC() &&
+    isTRUE(getOption("rxode2.symengineCache", TRUE)) &&
+    nchar(txt, "bytes") <= 2000L
   if (.lin) {
     ## linCmtB() text only reaches the R walker, whose second derivatives round-trip
     ## through symengine: remember the answer (same state stamp as the C cache)
@@ -4217,7 +4220,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 
 ## the fold depends on the text alone, and a model text repeats the same operands
 .rxSEfoldValue <- function(txt) {
-  if (!is.character(txt) || length(txt) != 1L || is.na(txt) || !nzchar(txt)) {
+  if (!is.character(txt) || length(txt) != 1L || is.na(txt) || !nzchar(txt) || nchar(txt, "bytes") > 2000L) {
     return(.rxSEfoldValue0(txt))
   }
   .h <- .rxSEfoldValueCache[[txt]]
@@ -4378,7 +4381,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## a name always translates the same way: remember it (a model text repeats a few names many times)
 .rxFromSEname <- function(x) {
   .k <- as.character(x)
-  if (length(.k) != 1L || is.na(.k) || !nzchar(.k)) {
+  if (length(.k) != 1L || is.na(.k) || !nzchar(.k) || nchar(.k, "bytes") > 2000L) {
     return(.rxFromSEatom(x))
   }
   .h <- .rxFromSEatomCache[[.k]]

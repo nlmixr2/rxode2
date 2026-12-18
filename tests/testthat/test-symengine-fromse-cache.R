@@ -14,5 +14,7 @@ test_that("the linCmtB() text cache and the name and fold caches do not change t
   expect_identical(rxode2:::.rxSEfoldValue("2*pi"), 2 * pi)
   expect_identical(rxode2:::.rxSEfoldValue("2*pi"), 2 * pi)
   expect_null(rxode2:::.rxSEfoldValue("x + 1"))
+  # a text longer than an environment name can be is translated without the cache
+  expect_identical(rxode2:::.rxSEfoldValue(paste0("1", strrep("+1", 6000))), 6001)
   expect_identical(rxode2:::.rxFromSE(quote(ETA_1_)), rxode2:::.rxFromSEatom(quote(ETA_1_)))
 })
