@@ -800,6 +800,11 @@
   nested in the `no` slot (`ifelse(c1, old, ifelse(c2, new, old))`), and
   `rxS()` knows a condition inside its own branches, so an `if`/`else if`/
   `else` chain whose branches are equal once loaded folds to that branch.
+- A `linCmt()` call inside one branch of an `if`/`else`, an `ifelse()`, or
+  after a short-circuit `&&`/`||` now runs the closed-form solve on every row,
+  so the predictions on the rows that take that branch are no longer 0 or
+  stale.  A model whose `linCmt()` argument is assigned inside the branch that
+  calls it is now refused, since the solve cannot be placed on every row.
   The C `rxFromSE()` translator converts `ifelse()` and its branch
   derivatives itself, so these models no longer fall back to the slower R
   translator, and user functions with an `if`/`else` still translate to C.
