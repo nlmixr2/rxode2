@@ -643,7 +643,7 @@
 # Blanking rather than removing keeps every column where it was, so what the scan does read
 # it reads from the right place.
 .rxCodeOnly <- function(line) {
-  if (!grepl("[#\"']", line)) {
+  if (!grepl("[#\"']", line, perl = TRUE)) {
     return(line)
   }
   .ch <- strsplit(line, "", fixed = TRUE)[[1]]
@@ -1625,7 +1625,11 @@ rxOptExpr <- function(
   .rxOptEnv$.rep <- list()
   .rxOptEnv$.added <- NULL
   .rxOptEnv$.exclude <- ""
-  .malert(sprintf("finding duplicate expressions in %s...", msg))
+  # (a later pass of rxOptExpr() runs under suppressMessages(): do not format what is dropped)
+  .say <- !isTRUE(.rxOptEnv$.iterating)
+  if (.say) {
+    .malert(sprintf("finding duplicate expressions in %s...", msg))
+  }
   # a later pass reads text the previous pass wrote in the normalized form
   # (no comments, one statement per line): parsing it again changes nothing
   .norm <- if (normalized && is.character(x)) paste(x, collapse = "\n") else rxNorm(x)
@@ -1690,7 +1694,9 @@ rxOptExpr <- function(
     .rp <- rxOptRep_(.exprs, .prefix)
     .rxOptEnv$.rep <- as.list(.rp[[1]])
     .rxOptEnv$.exclude <- ""
-    .malert(sprintf("optimizing duplicate expressions in %s...", msg))
+    if (.say) {
+      .malert(sprintf("optimizing duplicate expressions in %s...", msg))
+    }
     .opt <- ..rxOpt(.p, progress = TRUE)
     .rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.opt, collapse = "\n")), .ssa)
   } else {
