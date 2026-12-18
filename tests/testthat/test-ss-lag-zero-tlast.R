@@ -66,14 +66,30 @@ rxTest({
 
   test_that("the right-hand side counts a steady-state infusion longer than ii with alag() = 0", {
     h <- 0.05
-    m <- .mod("lag")
-    for (args in list(list(dur = 20), list(dur = 30), list(rate = 6))) {
-      .lbl <- paste(names(args), args[[1]])
-      e <- do.call(et, c(list(amt = 120, cmt = "depot", ss = 1, ii = 12, time = 0), args)) |>
-        et(seq(0, 20, by = h))
-      r <- .rhsLhs(m, e, c(lag = 0), h)
-      .expectRhsLhs(r, .lbl)
-      expect_equal(r$dn, rep(1, r$n - 1), tolerance = 1e-6, label = .lbl)
+    ms <- list(
+      zero = .mod("0"),
+      par = .mod("lag"),
+      rate = .mod("lag", "rate(depot) <- 6"),
+      dur = .mod("lag", "dur(depot) <- 20")
+    )
+    .cases <- list(
+      list(lbl = "duration 20", m = "par", args = list(dur = 20)),
+      list(lbl = "duration 30", m = "par", args = list(dur = 30)),
+      list(lbl = "rate", m = "par", args = list(rate = 6)),
+      list(lbl = "literal zero", m = "zero", args = list(dur = 20)),
+      list(lbl = "modeled rate", m = "rate", args = list(rate = -1)),
+      list(lbl = "modeled duration", m = "dur", args = list(rate = -2))
+    )
+    for (ss in 1:2) {
+      for (.c in .cases) {
+        .lbl <- paste(.c$lbl, "ss", ss)
+        e <- do.call(et, c(list(amt = 120, cmt = "depot", ss = ss, ii = 12, time = 0), .c$args)) |>
+          et(seq(0, 20, by = h))
+        r <- .rhsLhs(ms[[.c$m]], e, c(lag = 0), h)
+        .expectRhsLhs(r, .lbl)
+        expect_equal(r$dn, rep(1, r$n - 1), tolerance = 1e-6, label = .lbl)
+        expect_equal(r$dd, rep(120, r$n - 1), tolerance = 1e-6, label = .lbl)
+      }
     }
   })
 
@@ -113,11 +129,13 @@ rxTest({
   test_that("a lag of a multiple of ii still leaves the earlier interval's start out", {
     h <- 0.05
     m <- .mod("lag")
-    e <- et(amt = 120, dur = 2, cmt = "depot", ss = 1, ii = 12, time = 0) |>
-      et(seq(0, 20, by = h))
-    r <- .rhsLhs(m, e, c(lag = 12), h)
-    n <- r$n
-    expect_equal(r$dn, r$s$dn[-n], tolerance = 1e-6)
-    expect_equal(r$tl, r$s$tl[-n], tolerance = 1e-6)
+    for (dur in c(2, 20)) {
+      e <- et(amt = 120, dur = dur, cmt = "depot", ss = 1, ii = 12, time = 0) |>
+        et(seq(0, 20, by = h))
+      r <- .rhsLhs(m, e, c(lag = 12), h)
+      n <- r$n
+      expect_equal(r$dn, r$s$dn[-n], tolerance = 1e-6, label = dur)
+      expect_equal(r$tl, r$s$tl[-n], tolerance = 1e-6, label = dur)
+    }
   })
 })
