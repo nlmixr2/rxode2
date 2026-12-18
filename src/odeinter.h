@@ -163,6 +163,11 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
   } else if (dydt != NULL) {
     rxFdJac(dydt, neq, t, x, J, n, ind);
   }
+  // a switched-off compartment has d/dt = 0 (the model's rhs sets it so): its row of J is zero, as the frozen J of a
+  // Rosenbrock step must be exact for the step to keep its order
+  if (ind != NULL && ind->on != NULL)
+    for (int i = 0; i < n; ++i)
+      if (!ind->on[i]) std::fill(J + (size_t)i * (size_t)n, J + (size_t)(i + 1) * (size_t)n, 0.0);
 }
 
 struct rxode2_system_jac_second {
