@@ -113,6 +113,9 @@ addSecondAbsorption <- function(
     # the library names the added zero-order duration Tk01 (and the
     # fraction F1, below); the parent model's ka is left alone
     tk0 <- "Tk01"
+    # a library-derived model may already define Tk01
+    assertVariableNew(.ui, tk0)
+    assertVariableNew(.ui, paste0("l", tk0))
   }
   .cmt <- as.character(substitute(depot2))
   depot2 <- try(force(depot2), silent = TRUE)
