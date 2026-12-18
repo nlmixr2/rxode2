@@ -812,6 +812,7 @@ static void cgUserC(void) {
   }
   rxUPAll();
 }
+#include "codegenChunk.h"
 #include "codegenSubjConst.h"
 
 // A model with linCmt() compartments AND ODE states reads the linCmt amounts
@@ -1252,6 +1253,13 @@ static inline int mexpNState(void) {
   return n;
 }
 
+// Cut the long function codegen(show_ode) has just written into smaller ones
+static void ckApplyFn(int show_ode) {
+  if (show_ode == ode_dydt) ckApply("dydt", 1);
+  if (show_ode == ode_jac) ckApply("jac", 0);
+  if (show_ode == ode_lhs) ckApply("lhs", 1);
+}
+
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
@@ -1264,6 +1272,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
   } else {
     int i, j;
     char *buf;
+    _ckFnAt = _ckBodyAt = _ckEnd = -1;
     if (rxgDevOpen(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() have no host header
     } else if (show_ode == ode_dydt){
@@ -1347,12 +1356,14 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut, "SEXP %smodel_vars(void);\n", prefix);
       sAppendN(&sbOut,"\n", 1);
 
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut, "\n// prj-specific differential eqns\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
               "#endif\nvoid ");
       sAppend(&sbOut, "%sdydt(int *_neq, double __t, double * __restrict__ __zzStateVar__, double * __restrict__ __DDtStateVar__)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = _neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=1;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0;\n  (void)_wasAtEventTime;\n", prefix);
     } else if (show_ode == ode_jac){
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut, "// Jacobian derived vars\nvoid %scalc_jac(int *_neq, double __t, double *__zzStateVar__, double *__PDStateVar__, unsigned int __NROWPD__) {\n  int _itwhile = 0;\n  (void)_itwhile;\n    int _cSub=_neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=2;\n", prefix);
     } else if (show_ode == ode_ini){
       sAppend(&sbOut,  "// Functional based initial conditions.\nvoid %sinis(int _cSub, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  \n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n _ind->_rxFlag=3;\n", prefix);
@@ -1544,6 +1555,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               "  (void)_esFRaw;\n" : "",
               _esBuf);
     } else {
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut,  "// prj-specific derived vars\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
@@ -1630,6 +1642,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          show_ode != ode_past &&
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
+      _ckBodyAt = sbOut.o;
       int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
       _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr, show_ode);
       _scGroupBreak = (_hoistT >= 0) ? _hoistAt : -1;
@@ -1770,6 +1783,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       scCgLine(sbPm.n, show_ode);
       _scGroupBreak = -1;
       rxgPreLine(sbPm.n, show_ode); // closes a unit left open
+      _ckEnd = sbOut.o;
       _cslKeep = NULL;
       // End statements
       switch (show_ode){
@@ -1849,6 +1863,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         sAppendN(&sbOut,  ";\n", 2);
         j++;
       }
+      _ckEnd = sbOut.o;
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_mtime && nmtime){
       sAppendN(&sbOut,  "\n", 1);
@@ -1911,6 +1926,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else {
       sAppendN(&sbOut,  "}\n", 2);
     }
+    ckApplyFn(show_ode);
   }
   _rxode2parse_unprotect();
 }
