@@ -71,7 +71,8 @@
 .rxCrossSE <- function(states) {
   force(states)
   function(...) {
-    .args <- list(...)
+    # the frozen-state substitution has to see the states in a guard comparison
+    .args <- lapply(list(...), .rxSEunHardBasic)
     if (length(.args) != 3L) {
       return(symengine::FunctionSymbol("crossTime", unlist(.args)))
     }

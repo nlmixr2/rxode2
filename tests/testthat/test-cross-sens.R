@@ -113,4 +113,13 @@ rxTest({
     expect_equal(s$tc[s$time == 8], 4)
     expect_equal(c(s$dtc_cl[s$time == 8], s$dtc_v[s$time == 8]), c(0, 0))
   })
+
+  test_that("a 1e30-scaled guard inside crossTime() does not hide the state it freezes", {
+    # x - p crosses 0 at t = p (x < 4 there, so the guard is 0): d tc/dp = 1, also at t = 5
+    txt <- "d/dt(x) = 1; x(0) = 0; tc = crossTime(x - p*(1 + (x*1e30 > 4e30)), 1)"
+    m <- .crossSensModel(txt, "tc", "p")
+    s <- as.data.frame(rxSolve(m, c(p = 1), et(c(0.5, 5)), atol = 1e-12, rtol = 1e-12))
+    expect_equal(s$tc[s$time == 5], 1)
+    expect_equal(s$dtc_p[s$time == 5], 1)
+  })
 })

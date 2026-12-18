@@ -868,6 +868,7 @@ rxD <- function(name, derivatives) {
 #' @export
 #' @family Symbolic tools
 rxSymEngineCacheReset <- function() {
+  .rxSEhardReset()
   .Call(`_rxode2_seCacheResetR`)
   invisible()
 }
@@ -5262,34 +5263,67 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## The name is captured lexically rather than spliced into a fresh body with
 ## bquote(), which is what made each of these a distinct, separately
 ## JIT-compiled function at run time.
-## Hard switches.  A comparison whose first argument is scaled by 1e30 (nlmixr2est's
-## proportional-error zero guard, `if (rx_rll_ * 1e30 <= 0)`) is a switch that is
+## Hard switches.  A comparison of nlmixr2est's proportional-error zero guard,
+## `if (rx_rll_ * 1e30 <= 0)` or `v*1e30 < floor*1e30`, has exactly this form: a
+## symbolic value times 1e30 against a numeric constant.  It is a switch that is
 ## exactly locally constant: its tanh bump has a width of ~1e-31, so it never
 ## reaches a row.  symengine cannot know that: for a compound argument its
 ## derivative is a Subs(Derivative(rxLeq(_xi_1, 0), _xi_1), ..) tuple that carries the
-## whole argument, nested into every higher order (megabytes at third order).  The
+## whole argument, nested into every higher order (megabytes at third order).  Such a
 ## switch is therefore built as a constant placeholder symbol, so every derivative of it
 ## is 0 at once, and the symbol is replaced by the comparison again in the text that
-## rxFromSE() converts (.rxSEunHard()).
-.rxSEhardScale <- "1e+30*"
+## rxFromSE() converts (.rxSEunHard()).  Nothing else matches: the second operand must
+## be a numeric constant, the operator an inequality, and crossTime() expressions get
+## the comparison back (.rxSEunHardBasic()), as their frozen-state substitution has to
+## see the states in it.  The table belongs to the translation session: it is
+## emptied by rxSymEngineCacheReset().  A placeholder is named by a hash of the
+## comparison text, so the names stay short however long the comparison is.
+.rxSEhardOps <- c("rxLeq", "rxLt", "rxGt", "rxGeq")
 .rxSEstate$hardTab <- new.env(parent = emptyenv())
-.rxSEstate$hardByTxt <- new.env(parent = emptyenv())
+.rxSEhardRe <- "(?<![A-Za-z0-9_.])rx_hs_[A-Za-z0-9]+(?![A-Za-z0-9_.])"
 
-.rxSEhardStep <- function(name, args) {
+.rxSEhardReset <- function() {
+  rm(list = ls(.rxSEstate$hardTab, all.names = TRUE), envir = .rxSEstate$hardTab)
+  invisible()
+}
+
+## TRUE when args are `v*1e30` and a numeric constant, the guard's form
+.rxSEhardForm <- function(args) {
+  if (length(args) != 2L) {
+    return(FALSE)
+  }
   .a <- args[[1L]]
   if (!inherits(.a, "Basic") || symengine::get_type(.a) != "Mul") {
-    return(NULL)
+    return(FALSE)
   }
-  if (!startsWith(as.character(.a), .rxSEhardScale)) {
+  .f <- symengine::get_args(.a)
+  if (
+    length(.f) < 2L || symengine::get_type(.f[[1L]]) != "RealDouble" || as.numeric(symengine::evalf(.f[[1L]])) != 1e30
+  ) {
+    return(FALSE)
+  }
+  !is.null(.rxSEconstNum(args[2L]))
+}
+
+.rxSEhardStep <- function(name, args) {
+  if (!any(name == .rxSEhardOps) || !.rxSEhardForm(args)) {
     return(NULL)
   }
   .txt <- as.character(symengine::FunctionSymbol(name, args))
-  .nm <- .rxSEstate$hardByTxt[[.txt]]
-  if (is.null(.nm)) {
-    .nm <- paste0("rx_hs_", length(.rxSEstate$hardTab) + 1L)
-    assign(.txt, .nm, envir = .rxSEstate$hardByTxt)
-    assign(.nm, .txt, envir = .rxSEstate$hardTab)
+  .base <- paste0("rx_hs_", digest::digest(.txt, algo = "xxhash64", serialize = FALSE))
+  .used <- vapply(symengine::free_symbols(args[[1L]]), as.character, "")
+  .nm <- .base
+  .i <- 1L
+  # a name that is a symbol of this comparison or another comparison's is not used
+  while (
+    any(.nm == .used) ||
+      (exists(.nm, envir = .rxSEstate$hardTab, inherits = FALSE) &&
+        !identical(.rxSEstate$hardTab[[.nm]]$txt, .txt))
+  ) {
+    .i <- .i + 1L
+    .nm <- paste0(.base, "x", .i)
   }
+  assign(.nm, list(txt = .txt, fun = name, args = args), envir = .rxSEstate$hardTab)
   symengine::S(.nm)
 }
 
@@ -5298,15 +5332,37 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   if (length(.rxSEstate$hardTab) == 0L || !any(grepl("rx_hs_", x, fixed = TRUE))) {
     return(x)
   }
-  repeat {
-    .nm <- unique(unlist(regmatches(x, gregexpr("rx_hs_[0-9]+", x))))
+  for (.k in 1:100) {
+    .nm <- unique(unlist(regmatches(x, gregexpr(.rxSEhardRe, x, perl = TRUE))))
+    .nm <- .nm[vapply(.nm, exists, NA, envir = .rxSEstate$hardTab, inherits = FALSE)]
     if (length(.nm) == 0L) {
-      return(x)
+      break
     }
     for (.n in .nm) {
-      x <- gsub(paste0(.n, "(?![0-9])"), paste0("(", .rxSEstate$hardTab[[.n]], ")"), x, perl = TRUE)
+      .r <- gsub("\\", "\\\\", paste0("(", .rxSEstate$hardTab[[.n]]$txt, ")"), fixed = TRUE)
+      x <- gsub(paste0("(?<![A-Za-z0-9_.])", .n, "(?![A-Za-z0-9_.])"), .r, x, perl = TRUE)
     }
   }
+  x
+}
+
+## a symengine expression with its hard-switch placeholders replaced by the comparisons
+.rxSEunHardBasic <- function(x) {
+  if (length(.rxSEstate$hardTab) == 0L || !inherits(x, "Basic")) {
+    return(x)
+  }
+  for (.k in 1:100) {
+    .fs <- vapply(symengine::free_symbols(x), as.character, "")
+    .fs <- .fs[vapply(.fs, exists, NA, envir = .rxSEstate$hardTab, inherits = FALSE)]
+    if (length(.fs) == 0L) {
+      break
+    }
+    for (.n in .fs) {
+      .h <- .rxSEstate$hardTab[[.n]]
+      x <- symengine::subs(x, symengine::S(.n), symengine::FunctionSymbol(.h$fun, .h$args))
+    }
+  }
+  x
 }
 
 .rxFunctionMake <- cmpfun(function(name) {
