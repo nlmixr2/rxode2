@@ -71,6 +71,31 @@ rxTest({
       expect_equal(r$dn[.t > 8 + h / 2], rep(1, length(r$dn[.t > 8 + h / 2])), tolerance = 1e-6, label = dur)
       expect_equal(r$tl[.t > 8 + h / 2], rep(8, length(r$tl[.t > 8 + h / 2])), tolerance = 1e-6, label = dur)
     }
+    # so does a reset, whether or not it cancels the prior records (dose() is NA after it)
+    m3 <- rxode2({
+      alag(depot) <- lag
+      d/dt(depot) <- -0.5 * depot
+      d/dt(cdn) <- dosenum()
+    })
+    for (rcp in c(FALSE, TRUE)) {
+      for (dur in c(2, 12)) {
+        e <- et(amt = 120, dur = dur, cmt = "depot", ss = 1, ii = 12, time = 0) |>
+          et(time = 2, evid = 3) |>
+          et(seq(0, 20, by = h))
+        s <- suppressWarnings(rxSolve(
+          m3,
+          e,
+          c(lag = 5),
+          atol = 1e-12,
+          rtol = 1e-12,
+          maxSS = 200,
+          minSS = 100,
+          resetCancelsPending = rcp
+        ))
+        .rdn <- diff(s$cdn) / h
+        expect_equal(.rdn, rep(0, length(.rdn)), tolerance = 1e-6, label = paste(rcp, dur))
+      }
+    }
     # ss = 2 keeps it
     e <- et(amt = 120, dur = 12, cmt = "depot", ss = 1, ii = 12, time = 0) |>
       et(amt = 60, dur = 12, cmt = "depot", ss = 2, ii = 12, time = 3) |>
