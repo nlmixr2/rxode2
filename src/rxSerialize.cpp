@@ -1546,7 +1546,6 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
       ind->solveThread = 0;
       ind->covSeen = ind->covSame = 0;
       ind->covSetRd = NULL; ind->covCKey = 0;
-      ind->covCKey = 0;
       _globals.gSubjConst = NULL;
       _globals.gSubjConstI = NULL;
 
