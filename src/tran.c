@@ -686,6 +686,8 @@ void reset(void) {
   tb.hasDdt     = 0;
   tb.curDdt     = 0;
   tb.hasIndLinProp = 0;
+  tb.hasTlS     = 0;
+  tb.hasSensDdt = 0;
   tb.stmtN      = 0;
   tb.stmtAlloc  = MXSYM;
   tb.stmtRefN   = 0;
@@ -805,6 +807,16 @@ static inline void assertCorrectDfDy(void) {
       snprintf(bufe,2048,NOSTATEVAR,den,den,den);
       trans_syntax_error_report_fn0(bufe);
     }
+  }
+}
+
+// rx__tls_<n>__ reads the dose-time sensitivity slots (_rxTlS()), which only
+// .rxSens() emits, into the d/dt(rx__sens_*) lines of an ODE model.  Refuse it
+// in any other model: the slots are set up for none, and the matExp()/indLin()
+// solve does not check them (_esTlSsCheck()).
+static inline void assertTlSlotInternal(void) {
+  if (tb.hasTlS && (tb.isMexp || !tb.hasSensDdt)) {
+    trans_syntax_error_report_fn0("'rx__tls_<n>__' is an internal dose-time sensitivity name and cannot be used in a model");
   }
 }
 
@@ -943,6 +955,7 @@ void trans_internal(const char* parse_file, int isStr){
     if (tb.hasIndLinProp && !tb.isMexp) {
       trans_syntax_error_report_fn0("indLin() cannot be used without matExp() defined in the model");
     }
+    assertTlSlotInternal();
     assertAdaptiveDosingArgsDeclared();
     nodeInfo dummyNi;
     niReset(&dummyNi);
