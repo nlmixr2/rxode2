@@ -325,8 +325,9 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         xp = xout;
       }
     }
-    // a compartment-off record that moves with a modeled lag time: its
-    // transversality is not reversed (an error, not a wrong adjoint)
+    // a compartment-off record of a compartment with a modeled lag time: a
+    // lagged dose that lands while it is off switches it on at a moving time,
+    // whose transversality is not reversed (an error, not a wrong adjoint)
     if (!localBadSolve && abAdjActive && op->adjDlagOff >= 0 && isDose(getEvid(ind, ind->ix[i]))) {
       int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
       if (_w0x == EVID0_OFF && _cx >= 0 && _cx < op->adjNbase &&
