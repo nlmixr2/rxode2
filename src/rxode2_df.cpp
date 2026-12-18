@@ -195,8 +195,11 @@ typedef struct {
   rx_solve *rx;
   rx_solving_options_ind *ind;
   // the cancel records (isPendingCancelRecord()) walked so far: the latest in
-  // record order, and the walk position of the last one
-  int lastCancel, lastCancelPos;
+  // record order; the walk position and time of the last one, the position
+  // of the last one walked at an earlier time, and of the last reset (evid 3)
+  // at the last one's time
+  int lastCancel, lastCancelPos, prevCancelPos, resetCancelPos;
+  double lastCancelT;
 } rxDfWalkState;
 
 // With `state` NULL, the size the state needs.  Otherwise 1 when the state is
@@ -229,7 +232,8 @@ extern "C" int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
   w->dullRate = w->dullDur = w->dullSS = w->dullIi = 1;
   w->rx = rx;
   w->ind = ind;
-  w->lastCancel = w->lastCancelPos = -1;
+  w->lastCancel = w->lastCancelPos = w->prevCancelPos = w->resetCancelPos = -1;
+  w->lastCancelT = NA_REAL;
   return 1;
 }
 
@@ -358,19 +362,23 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
   w->resetno++;
 }
 
-// Did the solve cancel the dose record at walk position i before it arrived
-// (#2611)?  With resetCancelsPending a cancel record cancels the doses of
-// earlier records still to arrive; the pushed arrival of a lagged
-// steady-state infusion is dropped by any cancel record processed after its
-// ss record.
-static inline bool rxDfWalkCancelled(rxDfWalkState *w, int i) {
+// Did the solve cancel the dose record at walk position i, arriving at
+// `curT`, before it arrived (#2611)?  With resetCancelsPending a cancel record
+// cancels the doses of earlier records still to arrive.  The pushed arrival of
+// a lagged steady-state infusion is dropped by a cancel record processed after
+// its ss record and before it arrives: the extra doses due at a record are
+// given before it, except at a reset.
+static inline bool rxDfWalkCancelled(rxDfWalkState *w, int i, double curT) {
   rx_solving_options_ind *ind = w->ind;
   int r = ind->ix[i];
-  if (isCancelledPriorDose(ind, r, w->lastCancel)) return true;
-  if (w->lastCancelPos < 0) return false;
   int ssRec = ssLagInfusionRecord(ind, r);
-  if (ssRec < 0) return false;
-  for (int j = i; --j >= w->lastCancelPos;) {
+  if (ssRec < 0) return isCancelledPriorDose(ind, r, w->lastCancel);
+  int pos = w->lastCancelPos;
+  if (pos >= 0 && !(w->lastCancelT < curT)) {
+    pos = w->resetCancelPos >= 0 ? w->resetCancelPos : w->prevCancelPos;
+  }
+  if (pos < 0) return false;
+  for (int j = i; --j >= pos;) {
     if (ind->ix[j] == ssRec) return false;
   }
   return true;
@@ -393,7 +401,7 @@ static inline bool rxDfWalkDoseStart(rxDfWalkState *w, int i, int evid, double *
     w->dullDur = 0;
     break;
   }
-  if (rxDfWalkCancelled(w, i)) return true;
+  if (rxDfWalkCancelled(w, i, *curT)) return true;
   handleTlastInline(curT, ind);
   return false;
 }
@@ -485,6 +493,12 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
     if (w->lastCancel < 0 || isLaterRecord(ind, ind->ix[i], w->lastCancel)) {
       w->lastCancel = ind->ix[i];
     }
+    if (w->lastCancelPos < 0 || curT > w->lastCancelT) {
+      w->prevCancelPos = w->lastCancelPos;
+      w->resetCancelPos = -1;
+      w->lastCancelT = curT;
+    }
+    if (evid == 3) w->resetCancelPos = i;
     w->lastCancelPos = i;
   }
   out[RXDF_OUT_LHS_TIME] = curT;

@@ -109,7 +109,7 @@ rxTest({
       dn <- dosenum()
       tl <- tlast0()
     })
-    .run <- function(e, ..., tObs = c(1.9, 4.5, 6.8, 9.5, 11.5)) {
+    .run <- function(e, ..., tObs = c(1.9, 4.5, 6.8, 9.5, 11.5), tl = TRUE) {
       .lbl <- paste(deparse(list(...)), collapse = "")
       s <- suppressWarnings(rxSolve(
         m,
@@ -121,7 +121,9 @@ rxTest({
         ...
       ))
       expect_equal(s$cdn, s$dn, tolerance = 1e-4, label = .lbl)
-      expect_equal(s$ctl, s$tl, tolerance = 1e-4, label = .lbl)
+      if (tl) {
+        expect_equal(s$ctl, s$tl, tolerance = 1e-4, label = .lbl)
+      }
       s
     }
     .cases <- list(
@@ -154,14 +156,39 @@ rxTest({
       et(amt = 100, dur = 2, cmt = "depot", time = 0, ii = 3, addl = 3) |>
         et(time = 4, evid = 3),
       et(amt = 100, rate = 50, cmt = "depot", time = 0, ss = 2, ii = 12) |>
-        et(amt = 10, cmt = "central", time = 2, evid = 4)
+        et(amt = 10, cmt = "central", time = 2, evid = 4),
+      # a cancel record at the arrival: the arrival is given first, except at
+      # a reset
+      et(amt = 100, dur = 2, ss = 1, ii = 12, cmt = "depot", time = 0) |>
+        et(amt = 10, dur = 1, ss = 1, ii = 12, cmt = "central", time = 5),
+      # co-timed steady-state infusions into one compartment
+      et(amt = 100, dur = 2, ss = 1, ii = 12, cmt = "depot", time = 0) |>
+        et(amt = 50, dur = 2, ss = 2, ii = 12, cmt = "depot", time = 0)
     )
     for (e in .cases) {
       for (rcp in c(TRUE, FALSE)) {
         for (sadt in c(TRUE, FALSE)) {
-          .run(e, resetCancelsPending = rcp, ssAtDoseTime = sadt)
+          for (tie in c("evid", "data")) {
+            .run(
+              e,
+              resetCancelsPending = rcp,
+              ssAtDoseTime = sadt,
+              tieOrder = tie,
+              ss2cancelAllPending = TRUE
+            )
+          }
         }
       }
+    }
+    # a reset at the arrival cancels it; with tieOrder = "data" the arrival
+    # comes first (the lhs keeps tlast() past a reset)
+    e <- et(amt = 100, dur = 2, ss = 1, ii = 12, cmt = "depot", time = 0) |>
+      et(time = 5, evid = 3)
+    for (rcp in c(TRUE, FALSE)) {
+      s <- .run(e, resetCancelsPending = rcp)
+      expect_equal(s$dn, rep(0, 5))
+      s <- .run(e, resetCancelsPending = rcp, tieOrder = "data", tl = FALSE)
+      expect_equal(s$dn, c(0, 0, 1, 1, 1))
     }
     # the lhs of a dosing record and of several subjects
     e <- .cases[[3]]

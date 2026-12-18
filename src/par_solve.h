@@ -541,15 +541,19 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     if (wh0 != EVID0_REGULAR ||
         (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR &&
          whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON)) return -1;
-    double t = getAllTimes(ind, r);
-    // the ss record, after which a data infusion has its stop record
-    for (int k = r - 1; k >= 0 && k >= r - 2; --k) {
+    double t = getAllTimes(ind, r), amt = getDose(ind, r);
+    // the ss record of the same amount, before the regular and stop records
+    // (co-timed regimens into one compartment interleave)
+    for (int k = r - 1; k >= 0; --k) {
       int ev = getEvid(ind, k), kWh, kCmt, kWh100, kWhI, kWh0;
       if (ev < 100 || getAllTimes(ind, k) != t) return -1;
       getWh(ev, &kWh, &kCmt, &kWh100, &kWhI, &kWh0);
       if (kCmt != cmt) return -1;
-      if (kWh0 == EVID0_SS0 || kWh0 == EVID0_SS20) return k;
-      if (kWh0 != EVID0_INFRM) return -1;
+      if (kWh0 == EVID0_SS0 || kWh0 == EVID0_SS20) {
+        if (getDose(ind, k) == amt) return k;
+      } else if (kWh0 != EVID0_INFRM && kWh0 != EVID0_REGULAR) {
+        return -1;
+      }
     }
     return -1;
   }
