@@ -92,6 +92,11 @@ static DoseIn doseIn(const rxLcAdjReq *q, int j) {
 }
 static double val(const double *v, int m) { return v ? v[m] : 0.0; }
 
+// the rate bars of a row on which a rate (central rc, depot rd) is on
+static double rateBar(const LcRow &row, const double *rb) {
+  return (row.rec.rc != 0.0 ? rb[4] : 0.0) + (row.rec.rd != 0.0 ? rb[5] : 0.0);
+}
+
 // one infusion record: start bar of its first row, stop bar of the last row of the run it starts, rate bars of the run
 static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
                          const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
@@ -105,8 +110,7 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
     if (kk > k && kk <= ke) return refuse(q, 22, "not covered: overlapping infusions");
   }
   double rBar = 0.0;
-  for (int r = k; r <= ke; r++)
-    rBar += (rows[r].rec.rc != 0.0 ? rbar[(size_t)r * 7 + 4] : 0.0) + (rows[r].rec.rd != 0.0 ? rbar[(size_t)r * 7 + 5] : 0.0);
+  for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
   const double sBar = rbar[(size_t)k * 7 + 2], eBar = rbar[(size_t)ke * 7 + 3];
   for (int m = 0; m < q->ncs; m++)
     q->grad[m] += (sBar + eBar) * val(d.dL, m) + eBar * val(d.dD, m) + rBar * val(d.dR, m);

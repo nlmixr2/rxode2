@@ -549,6 +549,11 @@ extern "C" {
   typedef void (*rxRemoveDydtForce_t)(t_rxDydtForce cb);
   extern rxRemoveDydtForce_t rxRemoveDydtForce;
 
+  // slot i of the table, NULL when an older rxode2 gave a shorter one
+  static inline DL_FUNC rxPtrAtOrNull(SEXP p, int i) {
+    return Rf_length(p) > i ? R_ExternalPtrAddrFn(VECTOR_ELT(p, i)) : NULL;
+  }
+
   // the adjoint slots, 126 and up (called by iniRxodePtrs0() when the table has them)
   static inline void iniRxodePtrsAdj(SEXP p) {
     rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
@@ -575,10 +580,8 @@ extern "C" {
       rxLhsStoreSet = (rxLhsStoreSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 147));
       rxLhsStoreGet = (rxLhsStoreGet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 148));
     }
-    if (Rf_length(p) > 150) {
-      rxode2LinCmtAdjSet = (rxode2LinCmtAdjSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
-      rxode2LinCmtAdjGrad = (rxode2LinCmtAdjGrad_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 150));
-    }
+    rxode2LinCmtAdjSet = (rxode2LinCmtAdjSet_t) rxPtrAtOrNull(p, 149);
+    rxode2LinCmtAdjGrad = (rxode2LinCmtAdjGrad_t) rxPtrAtOrNull(p, 150);
   }
 
   static inline SEXP iniRxodePtrs0(SEXP p) {
