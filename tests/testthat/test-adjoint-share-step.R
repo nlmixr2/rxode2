@@ -47,4 +47,16 @@ rxTest({
       expect_equal(unname(.ev(.sh$defs, .sh$text, .env)), .ref, tolerance = 1e-12)
     }
   })
+
+  test_that("a whole-number power of a delay() (exponent read as a double) is written as Rx_pow_di (#2344)", {
+    skip_on_cran()
+    # the model environment holds `^2` as 2.0 (RealDouble): the text is the one of rxFromSE()
+    .m <- rxode2::rxS("d/dt(y) = 0\nd/dt(z) = delay(y, tau)^2")
+    .e <- get("rx__d_dt_z__", envir = .m)
+    .t <- rxode2:::.rxSeShare(list(.e))$text
+    expect_equal(.t, rxFromSE(.e))
+    expect_match(.t, "Rx_pow_di(delay(y, tau),2)", fixed = TRUE)
+    .ex <- rxode2::.rxAdjointExpand("d/dt(y)=0\nd/dt(z)=delay(y,tau)^2", "tau")$text
+    expect_match(.ex, "d/dt(z)=Rx_pow_di(delay(y, tau),2)", fixed = TRUE)
+  })
 })

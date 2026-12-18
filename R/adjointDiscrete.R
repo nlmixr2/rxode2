@@ -1543,6 +1543,9 @@
           .t <- if (.i == "-1") paste0("1/", .par(.kt[1L])) else paste0("Rx_pow_di(", .kt[1L], ",", .i, ")")
         } else if (.x$type == "Rational" && identical(as.character(.x$e), "1/2")) {
           .t <- paste0("sqrt(", .kt[1L], ")")
+        } else if (.x$type == "RealDouble" && !is.na(.v <- as.numeric(.x$e)) && round(.v) == .v) {
+          # a whole-number exponent that came in as a double (the model environment reads `^2` as 2.0): as rxFromSE()
+          .t <- paste0("Rx_pow_di(", .kt[1L], ",", .kt[2L], ")")
         }
       }
       if (is.null(.t)) {
