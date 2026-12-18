@@ -1073,12 +1073,31 @@ static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
   return at0;
 }
 
+// one calc_jac line of type TJAC: mark the row it writes
+static void cgJacOffMarkRow(const char *line, int n, char *row) {
+  const char *jacPre = "__PDStateVar__[__DDT";
+  const char *s = strstr(line, jacPre);
+  int k;
+  if (s != NULL && sscanf(s + strlen(jacPre), "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
+}
+
+// one TDDT line: track the _ON base that every d/dt() line of a state shares
+static void cgJacOffBase(const char *line, int n, int *base) {
+  const char *s = strstr(line, "__DDtStateVar__[__DDT");
+  int k, k2, b;
+  if (s == NULL) return;
+  int got = sscanf(s, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))",
+                   &k, &k2, &b);
+  if (got < 2 || k < 0 || k >= n) return;
+  if (got < 3 || b < 0 || b >= n) b = -1;
+  // gate on the base only when every d/dt() line of the state is
+  base[k] = (base[k] == -2 || base[k] == b) ? b : -1;
+}
+
 // calc_jac's tail: zero each df()/dy() row whose d/dt() is gated off, by the
 // _ON factors that state's d/dt() lines carry (parseDdt.h): the state itself
 // and, for a sensitivity state, the state it is a sensitivity of
 static void cgJacOffRows(void) {
-  const char *jacPre = "__PDStateVar__[__DDT";
-  const char *ddtPre = "__DDtStateVar__[__DDT";
   const int n = tb.de.n;
   if (!found_jac || !good_jac || n <= 0) return;
   char *row = (char*)rxMemRalloc(fixed, n, sizeof(char));
@@ -1086,25 +1105,15 @@ static void cgJacOffRows(void) {
   memset(row, 0, (size_t)n);
   for (int k = 0; k < n; k++) base[k] = -2;  // -2: no d/dt() line seen
   for (int i = 0; i < sbPm.n; i++) {
-    int k, k2, b;
-    const char *s;
-    if (sbPm.lType[i] == TJAC) {
-      s = strstr(sbPm.line[i], jacPre);
-      if (s != NULL && sscanf(s + strlen(jacPre), "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
-    } else if (sbPm.lType[i] == TDDT && (s = strstr(sbPm.line[i], ddtPre)) != NULL) {
-      int got = sscanf(s, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))",
-                       &k, &k2, &b);
-      if (got < 2 || k < 0 || k >= n) continue;
-      if (got < 3 || b < 0 || b >= n) b = -1;
-      // gate on the base only when every d/dt() line of the state is
-      base[k] = (base[k] == -2 || base[k] == b) ? b : -1;
-    }
+    if (sbPm.lType[i] == TJAC) cgJacOffMarkRow(sbPm.line[i], n, row);
+    else if (sbPm.lType[i] == TDDT) cgJacOffBase(sbPm.line[i], n, base);
   }
   for (int k = 0; k < n; k++) {
     if (!row[k] || tb.idu[k] == 0) continue;
     sAppend(&sbOut, "  if (!_ON[__DDT%d__]", k);
     if (base[k] >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base[k]);
-    sAppend(&sbOut, ") for (int _c = 0; _c < (int)(__NROWPD__); ++_c) __PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
+    sAppend(&sbOut, ") for (int _c = 0; _c < (int)(__NROWPD__); ++_c) "
+            "__PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
   }
 }
 
