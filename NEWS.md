@@ -1486,6 +1486,11 @@
 
 ### Symbolic translation
 
+- `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
+  as an operand: the mixed second derivative of `linCmt()` with
+  `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of
+  `B/(exp(eta.v)*tv)`, so every second-order sensitivity, inner Hessian and
+  nlmixr2est analytic outer gradient of such a model was wrong.
 - `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
   longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
   "non-numeric argument to mathematical function".
