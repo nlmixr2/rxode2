@@ -800,10 +800,12 @@ rxD <- function(name, derivatives) {
 ## dGen, the generation the translation cache is keyed on.
 .rxSEstate$dTemplates <- NULL
 .rxSEstate$dGen <- 0L
-.rxSEstate$linBCache <- NULL
-.rxSEstate$linBStamp <- NULL
-.rxSEstate$linNCache <- NULL
-.rxSEstate$linNStamp <- NULL
+## The linCmtB() translation cache (.rxSElinGet(), .rxSElinPut()): one environment keyed by a
+## hash, its byte count, and hit / miss counters
+.rxSEstate$linCache <- NULL
+.rxSEstate$linBytes <- 0
+.rxSEstate$linHits <- 0L
+.rxSEstate$linMiss <- 0L
 .rxSEstate$linNBusy <- NULL
 
 .rxSEinvalidate <- function() {
@@ -851,6 +853,59 @@ rxD <- function(name, derivatives) {
   all(.f %in% .rxDtemplates()$known)
 }
 
+## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
+## An answer depends on the translation state: the C stamp, the event-sensitivity mode (stepZeroD)
+## and whether a left-hand side is being written.  The key is a hash of the kind, that state and
+## the text, so no long text becomes an environment name (R's symbol table keeps every name, and
+## a name is limited to 10000 bytes).  Only answers that call nothing from the caller's
+## environment are kept (.rxSEcallerFree()), and the cache holds at most a quarter of
+## options(rxode2.symengineCacheMB=) in answer bytes, then is emptied.
+.rxSElinStamp <- function() {
+  c(.rxSEstamp(), as.integer(isTRUE(.rxSEstate$stepZeroD)), as.integer(isTRUE(.rxSEstate$isLhs)))
+}
+
+.rxSElinKey <- function(kind, st, txt) {
+  digest::digest(paste(c(kind, st, txt), collapse = "\001"), algo = "md5", serialize = FALSE)
+}
+
+.rxSElinClear <- function() {
+  .rxSEstate$linCache <- NULL
+  .rxSEstate$linBytes <- 0
+  invisible()
+}
+
+.rxSElinGet <- function(key) {
+  .h <- .rxSEstate$linCache[[key]]
+  if (is.null(.h)) {
+    .rxSEstate$linMiss <- .rxSEstate$linMiss + 1L
+  } else {
+    .rxSEstate$linHits <- .rxSEstate$linHits + 1L
+  }
+  .h
+}
+
+.rxSElinPut <- function(key, val, st, txt) {
+  ## the state must be what the walk started with (a nested translation may change it),
+  ## and the walk must not have called anything of the caller's
+  if (
+    !is.character(val) ||
+      length(val) != 1L ||
+      !identical(.rxSElinStamp(), st) ||
+      !.rxSEcallerFree(txt)
+  ) {
+    return(invisible())
+  }
+  .cap <- .rxSEstamp()[8L] * 262144
+  .n <- .rxSEstate$linBytes + nchar(val, "bytes") + 200
+  if (!is.environment(.rxSEstate$linCache) || .n > .cap || length(.rxSEstate$linCache) >= 16384L) {
+    .rxSEstate$linCache <- new.env(parent = emptyenv())
+    .n <- nchar(val, "bytes") + 200
+  }
+  .rxSEstate$linBytes <- .n
+  assign(key, val, envir = .rxSEstate$linCache)
+  invisible()
+}
+
 ## decline reasons the C translators report (seWhy in src/seFromSEarena.h):
 ## an unknown function, which R resolves in the caller's environment
 .rxSEwhyUnknownFn <- 9L
@@ -874,6 +929,7 @@ rxD <- function(name, derivatives) {
 #' @family Symbolic tools
 rxSymEngineCacheReset <- function() {
   .Call(`_rxode2_seCacheResetR`)
+  .rxSElinClear()
   invisible()
 }
 
@@ -3935,29 +3991,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .why <- attr(.c, "why")
   }
-  .lin <- !.useC &&
-    .rxFromSEuseC() &&
-    isTRUE(getOption("rxode2.symengineCache", TRUE)) &&
-    nchar(txt, "bytes") <= 2000L
+  .lin <- !.useC && .rxFromSEuseC() && isTRUE(getOption("rxode2.symengineCache", TRUE))
   if (.lin) {
     ## linCmtB() text only reaches the R walker, whose second derivatives round-trip
-    ## through symengine: remember the answer (same state stamp as the C cache)
-    .st <- .rxSEstamp()
-    if (!identical(.rxSEstate$linBStamp, .st)) {
-      .rxSEstate$linBCache <- new.env(parent = emptyenv())
-      .rxSEstate$linBStamp <- .st
-    }
-    .hit <- .rxSEstate$linBCache[[txt]]
+    ## through symengine: remember the answer
+    .st <- .rxSElinStamp()
+    .key <- .rxSElinKey("t", .st, txt)
+    .hit <- .rxSElinGet(.key)
     if (!is.null(.hit)) {
       return(.hit)
     }
   }
   .ret <- .rxFromSE(eval(parse(text = paste0("quote({", .x2, "})"))))
-  if (.lin && is.character(.ret) && length(.ret) == 1L && .rxSEcallerFree(txt)) {
-    if (length(.rxSEstate$linBCache) >= 4096L) {
-      .rxSEstate$linBCache <- new.env(parent = emptyenv())
-    }
-    .rxSEstate$linBCache[[txt]] <- .ret
+  if (.lin) {
+    .rxSElinPut(.key, .ret, .st, txt)
   }
   if (
     .useC && is.character(.ret) && length(.ret) == 1L && !identical(.why, .rxSEwhyUnknownFn) && .rxSEcallerFree(txt)
@@ -4219,25 +4266,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## workspace variables into the conversion (#1109).  And only when every name
 ## in it is pi: baseenv() also binds T, F, LETTERS, ..., and a model variable
 ## of that name is a variable, not R's TRUE/FALSE (#1692).
-.rxSEfoldValueCache <- new.env(parent = emptyenv())
-
-## the fold depends on the text alone, and a model text repeats the same operands
 .rxSEfoldValue <- function(txt) {
-  if (!is.character(txt) || length(txt) != 1L || is.na(txt) || !nzchar(txt) || nchar(txt, "bytes") > 2000L) {
-    return(.rxSEfoldValue0(txt))
-  }
-  .h <- .rxSEfoldValueCache[[txt]]
-  if (is.null(.h)) {
-    if (length(.rxSEfoldValueCache) >= 4096L) {
-      rm(list = ls(.rxSEfoldValueCache, all.names = TRUE), envir = .rxSEfoldValueCache)
-    }
-    .h <- list(.rxSEfoldValue0(txt))
-    assign(txt, .h, envir = .rxSEfoldValueCache)
-  }
-  .h[[1L]]
-}
-
-.rxSEfoldValue0 <- function(txt) {
   .e <- try(parse(text = txt), silent = TRUE)
   if (inherits(.e, "try-error") || !all(all.vars(.e) == "pi")) {
     return(NULL)
@@ -4341,63 +4370,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .g
 }
 
-#' @export
-## the translation of one name or constant
-.rxFromSEatom <- function(x) {
-  .ret <- .rxFromSEnum(x)
-  .ret <- .rxRepRxQ(.ret)
-  .ret0 <- .rxSEreservedUnmask[.ret]
-  if (!is.na(.ret0)) {
-    return(.ret0)
-  }
-  .ret0 <- .rxSEreserved[[.ret]]
-  if (!is.null(.ret0)) {
-    if (is.character(.ret0)) {
-      return(.ret0)
-    } else if (is.numeric(.ret0)) {
-      return(sprintf("%.16f", .ret0))
-    }
-  }
-  if (.ret == "E") {
-    return("M_E")
-  }
-  ## the mangled names all start with rx; THETA_n_/ETA_n_ cannot
-  if (startsWith(.ret, "rx")) {
-    .ret <- sub(regDDt, "d/dt(\\1)", .ret)
-    .ret <- sub(regDfDyTh, "df(\\1)/dy(\\2[\\3])", .ret)
-    .ret <- sub(regDfDy, "df(\\1)/dy(\\2)", .ret)
-    .ret <- sub(regIni0, "\\1(0)", .ret)
-    .ret <- sub(.regF, "f(\\1)", .ret)
-    .ret <- sub(.regLag, "alag(\\1)", .ret)
-    .ret <- sub(.regDur, "dur(\\1)", .ret)
-    .ret <- sub(.regRate, "rate(\\1)", .ret)
-  } else if (grepl("ETA_", .ret, fixed = TRUE)) {
-    .ret <- sub(.regThEtAll, "\\1[\\2]", .ret)
-  }
-  .ret <- sub("(rx_SymPy_Res_", "(", .ret, fixed = TRUE)
-
-  return(.ret)
-}
-
-.rxFromSEatomCache <- new.env(parent = emptyenv())
-
-## a name always translates the same way: remember it (a model text repeats a few names many times)
-.rxFromSEname <- function(x) {
-  .k <- as.character(x)
-  if (length(.k) != 1L || is.na(.k) || !nzchar(.k) || nchar(.k, "bytes") > 2000L) {
-    return(.rxFromSEatom(x))
-  }
-  .h <- .rxFromSEatomCache[[.k]]
-  if (is.null(.h)) {
-    if (length(.rxFromSEatomCache) >= 4096L) {
-      rm(list = ls(.rxFromSEatomCache, all.names = TRUE), envir = .rxFromSEatomCache)
-    }
-    .h <- .rxFromSEatom(x)
-    assign(.k, .h, envir = .rxFromSEatomCache)
-  }
-  .h
-}
-
+## Is x a Subs(Derivative(linCmtB(...), v...), ...) or Derivative(linCmtB(...), v...) call?
 .rxFromSEnodeCacheable <- function(x) {
   .d <- x[[1]]
   if (identical(.d, quote(`Subs`))) {
@@ -4410,16 +4383,13 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   identical(.d, quote(`Derivative`)) && length(x) >= 3L && is.call(x[[2]]) && identical(x[[2]][[1]], quote(`linCmtB`))
 }
 
-## The walker's answer for Subs(Derivative(linCmtB(...), v...), ...) or Derivative(linCmtB(...), v...): it depends
-## on the call and the translation state alone, and a model repeats the same few of them hundreds of times.
+## The walker's answer for such a node: it depends on the call and the translation state alone,
+## and a model repeats the same few of them hundreds of times.
 .rxFromSEnode <- function(x) {
-  .st <- .rxSEstamp()
-  if (!identical(.rxSEstate$linNStamp, .st) || !is.environment(.rxSEstate$linNCache)) {
-    .rxSEstate$linNCache <- new.env(parent = emptyenv())
-    .rxSEstate$linNStamp <- .st
-  }
+  .st <- .rxSElinStamp()
   .k <- paste(deparse(x, width.cutoff = 500L), collapse = "")
-  .hit <- .rxSEstate$linNCache[[.k]]
+  .key <- .rxSElinKey("n", .st, .k)
+  .hit <- .rxSElinGet(.key)
   if (!is.null(.hit)) {
     return(.hit)
   }
@@ -4428,33 +4398,57 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .ret <- tryCatch(.rxFromSE(x), finally = {
     .rxSEstate$linNBusy <- .old
   })
-  if (is.character(.ret) && length(.ret) == 1L && nchar(.k) < 20000L) {
-    if (length(.rxSEstate$linNCache) >= 16384L) {
-      .rxSEstate$linNCache <- new.env(parent = emptyenv())
-    }
-    .rxSEstate$linNCache[[.k]] <- .ret
-  }
+  .rxSElinPut(.key, .ret, .st, .k)
   .ret
 }
 
+#' @export
 #' @rdname rxToSE
 .rxFromSE <- function(x) {
   rxReq("symengine")
   if (
     is.call(x) &&
       isTRUE(getOption("rxode2.symengineCache", TRUE)) &&
+      !identical(.rxSEstate$linNBusy, x) &&
       .rxFromSEnodeCacheable(x)
   ) {
-    ## the walk below calls .rxFromSE(x) again for the same x: let that one through
-    if (!identical(.rxSEstate$linNBusy, x)) {
-      return(.rxFromSEnode(x))
-    }
+    ## the walk calls .rxFromSE(x) again for the same x: linNBusy lets that one through
+    return(.rxFromSEnode(x))
   }
   if (is.name(x) || is.atomic(x)) {
-    if (is.name(x)) {
-      return(.rxFromSEname(x))
+    .ret <- .rxFromSEnum(x)
+    .ret <- .rxRepRxQ(.ret)
+    .ret0 <- .rxSEreservedUnmask[.ret]
+    if (!is.na(.ret0)) {
+      return(.ret0)
     }
-    return(.rxFromSEatom(x))
+    .ret0 <- .rxSEreserved[[.ret]]
+    if (!is.null(.ret0)) {
+      if (is.character(.ret0)) {
+        return(.ret0)
+      } else if (is.numeric(.ret0)) {
+        return(sprintf("%.16f", .ret0))
+      }
+    }
+    if (.ret == "E") {
+      return("M_E")
+    }
+    ## the mangled names all start with rx; THETA_n_/ETA_n_ cannot
+    if (startsWith(.ret, "rx")) {
+      .ret <- sub(regDDt, "d/dt(\\1)", .ret)
+      .ret <- sub(regDfDyTh, "df(\\1)/dy(\\2[\\3])", .ret)
+      .ret <- sub(regDfDy, "df(\\1)/dy(\\2)", .ret)
+      .ret <- sub(regIni0, "\\1(0)", .ret)
+      .ret <- sub(.regF, "f(\\1)", .ret)
+      .ret <- sub(.regLag, "alag(\\1)", .ret)
+      .ret <- sub(.regDur, "dur(\\1)", .ret)
+      .ret <- sub(.regRate, "rate(\\1)", .ret)
+    } else if (grepl("ETA_", .ret, fixed = TRUE)) {
+      .ret <- sub(.regThEtAll, "\\1[\\2]", .ret)
+    }
+    .ret <- sub("(rx_SymPy_Res_", "(", .ret, fixed = TRUE)
+
+    return(.ret)
   } else if (is.call(x)) {
     if (identical(x[[1]], quote(`(`))) {
       return(paste0("(", .rxFromSE(x[[2]]), ")"))
