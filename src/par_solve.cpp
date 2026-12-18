@@ -1049,8 +1049,8 @@ extern "C" int compareFactorVal(int val,
 // steady-state / single-interval solvers (solveWith1Pt -> _rxSolveOneInterval
 // and every *_solveWith1Pt) call `dydt` by name, so they integrated the
 // INSTALLED model: wrong states, and when that model has more states than the
-// stride, its dydt wrote past dop853's k-buffers (sized to the stride) and
-// aborted in dop853Next's R_Free(ctx.k10).  So `dydt` is a dispatcher: to the
+// stride, its dydt wrote past dop853's stage block (sized to the stride):
+// into the next stage vector, or past the block's end.  So `dydt` is a dispatcher: to the
 // subject's model while an ind_solve() with a different model runs on this
 // thread, to the installed one otherwise (one relaxed load when none does).
 static t_dydt dydt_global = NULL;

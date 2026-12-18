@@ -617,6 +617,8 @@
   `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
   name.  A `linCmt()` allocation failure on any solve thread is now raised as
   an R error after the solve loop instead of crashing R (#2286).
+- Sensitivity rows that the model structure makes zero are no longer built: a structural pattern from the expression graph (`.rxSensPattern()`) is applied before the tangent states are derived.
+- A model text is parsed fewer times: the `rxOptExpr()` passes after the first read the previous pass's text, and `rxode2()` of a plain model skips its second parse.
 - The optional helpers of the generated model C (`_max()`, `_min()`, the
   transit and `delay()` helpers, ...) are now `static`, so the compiler drops
   the ones a model does not call and compiling a small model is faster.
@@ -800,6 +802,11 @@
   nested in the `no` slot (`ifelse(c1, old, ifelse(c2, new, old))`), and
   `rxS()` knows a condition inside its own branches, so an `if`/`else if`/
   `else` chain whose branches are equal once loaded folds to that branch.
+- A `linCmt()` call inside one branch of an `if`/`else`, an `ifelse()`, or
+  after a short-circuit `&&`/`||` now runs the closed-form solve on every row,
+  so the predictions on the rows that take that branch are no longer 0 or
+  stale.  A model whose `linCmt()` argument is assigned inside the branch that
+  calls it is now refused, since the solve cannot be placed on every row.
   The C `rxFromSE()` translator converts `ifelse()` and its branch
   derivatives itself, so these models no longer fall back to the slower R
   translator, and user functions with an `if`/`else` still translate to C.
