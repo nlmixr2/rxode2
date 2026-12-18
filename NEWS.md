@@ -1900,6 +1900,12 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A lagged steady-state infusion lasting exactly `ii` now enters the
+  right-hand side's dose history at its lagged start, so `tlast()`, `tad()`,
+  `dose()` and `dosenum()` in the ODEs agree with the lhs after
+  `record + alag()`; the solve had skipped the arrival.  A later `ss = 1`
+  dose or a reset before the arrival cancels it, as it cancels the starts of
+  a shorter infusion (#2593).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

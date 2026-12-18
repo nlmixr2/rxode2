@@ -557,6 +557,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
+    // nor do the lagged starts of steady-state infusions lasting ii (#2593)
+    dropHistoryDoses(ind);
     memcpy(yp, op->inits, neq[0]*sizeof(double));
     // cmt(0) reads the reset record's covariates, as NONMEM re-runs $PK on
     // it (rxode2#1587); _inis() would otherwise reload them at t = 0
