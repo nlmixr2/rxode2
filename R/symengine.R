@@ -1894,6 +1894,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' @author Matthew Fidler
 #' @noRd
 .rxSElaggedTildeSnap <- function(var, value, envir) {
+  if (!length(envir$..laggedAssignN)) {
+    return(invisible(NULL))
+  }
   .name <- rxFromSE(var)
   .n <- envir$..laggedAssignN[.name]
   if (length(.n) != 1L || is.na(.n)) {
@@ -1985,7 +1988,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     # through the snapshot of its value here (#2144)
     if (
       length(envir$..reassignN) > 0L &&
-        regexpr(rex::rex(or(.regRate, .regDur, .regLag, .regF, regIni0, regDDt, regDfDy, regDfDyTh)), .var) != -1
+        regexpr(.regSEdosing, .var) != -1
     ) {
       envir$..inDdtRhs <- TRUE
       on.exit(envir$..inDdtRhs <- FALSE, add = TRUE)
@@ -2027,24 +2030,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         return(invisible(NULL))
       }
     }
-    if (
-      regexpr(
-        rex::rex(or(
-          .regRate,
-          .regDur,
-          .regLag,
-          .regF,
-          regIni0,
-          regDDt
-        )),
-        .var
-      ) !=
-        -1
-    ) {
+    if (regexpr(.regSEdosingDdt, .var) != -1) {
       ## A d/dt(state) whose state is read by delay() is a genuine ODE, not a
       ## derivable sensitivity -- keep it in ..ddt.. even if its name matches the
       ## sensitivity convention.
-      .ddtState <- if (regexpr(rex::rex(regDDt), .var) != -1) {
+      .ddtState <- if (regexpr(.regSEddt, .var) != -1) {
         sub(rex::rex(start, "rx__d_dt_", capture(anything), "__", end), "\\1", .var)
       } else {
         NA_character_
@@ -2054,11 +2044,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         (.ddtState %in% envir$..delayedStates)
       if (
         !.isDelayedOde &&
-          regexpr(
-            rex::rex(or(regSens, regSensEtaTheta)),
-            .var
-          ) !=
-            -1
+          regexpr(.regSEsens, .var) != -1
       ) {
         .lst <- get("..sens0..", envir = envir)
         .lst[[.var]] <- .expr
@@ -2104,16 +2090,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         assign("..ddt..", .lst, envir = envir)
         invisible(NULL)
       }
-    } else if (
-      regexpr(
-        rex::rex(or(
-          regDfDy,
-          regDfDyTh
-        )),
-        .var
-      ) !=
-        -1
-    ) {
+    } else if (regexpr(.regSEjac, .var) != -1) {
       .lst <- get("..jac0..", envir = envir)
       .lst[[.var]] <- .expr
       ## the list is not a value: pasting it per line is quadratic in the model size
@@ -2203,11 +2180,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .rxSEassign(.var, .expr, envir)
       .rxSElaggedTildeSnap(.var, .expr, envir)
       .rxSEreassignSnap(envir, x[[2]], .expr)
-      .rx <- paste0(
-        rxFromSE(.var),
-        "=",
-        rxFromSE(.expr)
-      )
     }
   }
   # every line's result is pasted by .rxToSECurlyBrace() but never used; an
