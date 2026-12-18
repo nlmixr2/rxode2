@@ -2971,6 +2971,41 @@ rxTest({
     )
   })
 
+  test_that("second order is right when one dose time is read through two calls (#2557)", {
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    e <- et(amt = 100, cmt = "depot", ii = 12, addl = 2) |> et(seq(24.1, 48, by = 1.3))
+    .p <- c("eta_ka", "eta_lag")
+    .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-11, rtol = 1e-11)
+    for (.h in list(c("tad0(depot)", "(t - tlast0(depot))"), c("tafd0(depot)", "(t - tfirst0(depot))"))) {
+      .ode <- sprintf(
+        "
+        ka <- exp(tka + eta_ka)
+        alag(depot) <- exp(tlag + eta_lag)
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
+        d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * %s * central",
+        .h[1],
+        .h[2]
+      )
+      m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+      m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+      s2 <- .sol(m2, pars)
+      for (.a in .p) {
+        .nm <- paste0("rx__sens_central_BY_", .a, "__")
+        for (.b in .p) {
+          pp <- pm <- pars
+          pp[.b] <- pp[.b] + 1e-4
+          pm[.b] <- pm[.b] - 1e-4
+          expect_equal(
+            s2[[paste0("rx__sens_central_BY_", .a, "_BY_", .b, "__")]],
+            (.sol(m1, pp)[[.nm]] - .sol(m1, pm)[[.nm]]) / 2e-4,
+            tolerance = 1e-5,
+            label = paste(.h[1], .a, .b)
+          )
+        }
+      }
+    }
+  })
+
   test_that("a steady-state dose is refused when the sensitivities read a moving dose time", {
     .ode <- "
       ka <- exp(tka + eta_ka)
