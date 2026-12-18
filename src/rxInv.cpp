@@ -64,6 +64,8 @@ arma::mat rxToCholOmega(arma::mat cholMat){
   return cholO;
 }
 
+static RObject rxSymInvChol_(RObject invObjOrMatrix, Nullable<NumericVector> theta, std::string type, int thetaNumber);
+
 //' Get Omega^-1 and derivatives
 //'
 //' Deprecated: removed after the next nlmixr2est release; the
@@ -114,8 +116,13 @@ arma::mat rxToCholOmega(arma::mat cholMat){
 // [[Rcpp::export]]
 RObject rxSymInvChol(RObject invObjOrMatrix, Nullable<NumericVector> theta = R_NilValue, std::string type = "cholOmegaInv", int thetaNumber = 0){
   // Deprecated (removed after the next nlmixr2est release); warns once per session.
+  // Internal callers use rxSymInvChol_(), which does not warn.
   Function deprecated = as<Function>(Environment::namespace_env("rxode2")[".rxSymInvDeprecated"]);
   deprecated("rxSymInvChol");
+  return rxSymInvChol_(invObjOrMatrix, theta, type, thetaNumber);
+}
+
+static RObject rxSymInvChol_(RObject invObjOrMatrix, Nullable<NumericVector> theta, std::string type, int thetaNumber){
   if (invObjOrMatrix.isObject()){
     List invObj  = as<List>(invObjOrMatrix);
     if (theta.isNull()){
@@ -157,7 +164,7 @@ RObject rxSymInvChol(RObject invObjOrMatrix, Nullable<NumericVector> theta = R_N
   } else  {
     Environment rxode2("package:rxode2");
     Function rxSymInvCholCreate = as<Function>(rxode2["rxSymInvCholCreate"]);
-    return rxSymInvChol(rxSymInvCholCreate(invObjOrMatrix), R_NilValue, "cholOmegaInv", 0);
+    return rxSymInvChol_(rxSymInvCholCreate(invObjOrMatrix), R_NilValue, "cholOmegaInv", 0);
   }
   return R_NilValue;
 }
@@ -180,10 +187,10 @@ RObject rxSymInvCholEnvCalculate(List obj, std::string what, Nullable<NumericVec
         stop(_("error in 'rxSymInvCholEnvCalculate' environment"));
       }
       if (what == "xType"){
-	e["xType"] = rxSymInvChol(invObj,NumericVector::create(1),"xType",0);
+	e["xType"] = rxSymInvChol_(invObj,NumericVector::create(1),"xType",0);
       }
       if (what == "ntheta"){
-        e["ntheta"] = rxSymInvChol(invObj,NumericVector::create(1),"ntheta",0);
+        e["ntheta"] = rxSymInvChol_(invObj,NumericVector::create(1),"ntheta",0);
         return(e["ntheta"]);
       }
       NumericVector theta;
@@ -197,19 +204,19 @@ RObject rxSymInvCholEnvCalculate(List obj, std::string what, Nullable<NumericVec
 	Function fn = as<Function>(invObj["fn"]);
 	e["theta.diag"] = fn(R_NilValue, R_NilValue);
       } else if (what == "chol.omegaInv"){
-        e["chol.omegaInv"]=as<NumericMatrix>(rxSymInvChol(invObj, theta, "cholOmegaInv"));
+        e["chol.omegaInv"]=as<NumericMatrix>(rxSymInvChol_(invObj, theta, "cholOmegaInv", 0));
       } else if (what == "omegaInv"){
-        e["omegaInv"]= as<NumericMatrix>(rxSymInvChol(invObj, theta, "omegaInv",-1));
+        e["omegaInv"]= as<NumericMatrix>(rxSymInvChol_(invObj, theta, "omegaInv",-1));
       } else if (what == "d.omegaInv"){
         List ret(ntheta);
         for (i = ntheta; i--; ){
-          ret[i] = as<NumericMatrix>(rxSymInvChol(invObj, theta, "d(omegaInv)",i+1));
+          ret[i] = as<NumericMatrix>(rxSymInvChol_(invObj, theta, "d(omegaInv)",i+1));
         }
         e["d.omegaInv"] = ret;
       } else if (what == "d.D.omegaInv"){
         List ret(ntheta);
         for (i = ntheta; i--; ){
-          ret[i] = as<NumericVector>(rxSymInvChol(invObj, theta, "d(D)",i+1));
+          ret[i] = as<NumericVector>(rxSymInvChol_(invObj, theta, "d(D)",i+1));
         }
         e["d.D.omegaInv"] = ret;
       } else if (what == "chol.omega1"){

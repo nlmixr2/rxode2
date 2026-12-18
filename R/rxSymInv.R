@@ -5,9 +5,34 @@
 # Warn once per session that a function of the Omega^-1 handle is deprecated.
 # The omega parameter map now lives in nlmixr2est; the functions are removed
 # after the next nlmixr2est release (the released nlmixr2est still calls them).
+# Silent when nested in another deprecated call or called from nlmixr2est,
+# so only direct use warns (internal callers use .rxBlockZeros and rxSymInvChol_).
+.rxSymInvDeprecatedFns <- c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros")
 .rxSymInvDeprecated <- function(fn) {
   if (fn %in% .rxSymInvEnv$warned) {
     return(invisible(NULL))
+  }
+  .ns <- environment(.rxSymInvDeprecated)
+  .funs <- lapply(.rxSymInvDeprecatedFns, get, envir = .ns)
+  .n <- sys.nframe() - 1L
+  .hit <- vapply(
+    seq_len(.n),
+    function(i) {
+      .f <- sys.function(i)
+      any(vapply(.funs, identical, logical(1), .f))
+    },
+    logical(1)
+  )
+  .k <- which(.hit)
+  if (length(.k) > 1L) {
+    return(invisible(NULL))
+  }
+  if (length(.k) == 1L) {
+    .p <- sys.parents()[.k]
+    .caller <- if (.p == 0L) globalenv() else sys.frame(.p)
+    if (identical(environmentName(topenv(.caller)), "nlmixr2est")) {
+      return(invisible(NULL))
+    }
   }
   .rxSymInvEnv$warned <- c(.rxSymInvEnv$warned, fn)
   warning(
@@ -69,6 +94,9 @@
 #' @export
 rxBlockZeros <- function(mat, i) {
   .rxSymInvDeprecated("rxBlockZeros")
+  .rxBlockZeros(mat, i)
+}
+.rxBlockZeros <- function(mat, i) {
   !((row(mat) > i & col(mat) > i) | (row(mat) <= i & col(mat) <= i))
 }
 rxIsBlock <- function(mat, i) {
@@ -81,7 +109,7 @@ rxIsBlock <- function(mat, i) {
       }
     }
   } else {
-    all(mat[rxBlockZeros(mat, i)] == 0)
+    all(mat[.rxBlockZeros(mat, i)] == 0)
   }
 }
 
@@ -389,7 +417,7 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
   last <- 1
   if (dmat != 0) {
     for (i in 1:dmat) {
-      if (all(mat1[rxBlockZeros(mat1, i)] == 0)) {
+      if (all(mat1[.rxBlockZeros(mat1, i)] == 0)) {
         s <- seq(last, i)
         cur <- matrix(as.double(mat[s, s]), length(s))
         last <- i + 1

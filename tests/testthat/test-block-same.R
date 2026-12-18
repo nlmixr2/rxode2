@@ -2,7 +2,7 @@
 assign(
   "warned",
   c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros"),
-  envir = rxode2:::.rxSymInvEnv
+  envir = .rxSymInvEnv
 )
 ## `same()` repeated blocks need lotri >= 1.0.5
 skipIfOldLotri()

@@ -2,7 +2,7 @@
 assign(
   "warned",
   c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros"),
-  envir = rxode2:::.rxSymInvEnv
+  envir = .rxSymInvEnv
 )
 rxTest({
   rxWithSeed(
