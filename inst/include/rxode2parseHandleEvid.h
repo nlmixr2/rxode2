@@ -4968,11 +4968,8 @@ static inline int handle_evid(int evid, int neq,
       // In this case bio-availability changes the rate, but the
       // duration remains constant.  rate = amt/dur
       _esTurnOn(id, xout, yp, InfusionRate, cmt, neq, &_esOnDefer, ind, op);
+      // dose() keeps the amount handleTlastInline() entered, as the lhs does (#2592)
       tmp = getDoseIndex(ind, ind->idx);
-      if (tmp > 0) {
-        ind->curDose = tmp;
-        ind->curDoseS[cmt] = ind->curDose;
-      }
       {
         // before this event changes any forcing (second-order Leibniz term)
         double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate, ind);
@@ -5077,10 +5074,7 @@ static inline int handle_evid(int evid, int neq,
         ind->cacheME = 0;
         break;
       }
-      if (tmp > 0) {
-        ind->curDose = tmp;
-        ind->curDoseS[cmt] = ind->curDose;
-      }
+      // dose() keeps the amount handleTlastInline() entered, as the lhs does (#2592)
       // if (!ind->doSS) {
       //   REprintf("infusion dose[cmt:%d] at %f is %f ind->ixds: %d\n",
       //            cmt, xout, tmp, ind->ixds);
