@@ -661,6 +661,7 @@
 
 ## Bug fixes
 
+- `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
   `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
   compartments included); they used to point at a peripheral or at a compartment
