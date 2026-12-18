@@ -3023,6 +3023,36 @@ rxTest({
     )
   })
 
+  test_that("a hand-written dose-time slot is refused outside a sensitivity model (#2623)", {
+    # the parser prints the reason and raises "syntax errors"
+    .err <- function(f, code) {
+      .out <- capture.output(expect_error(f(code), "syntax errors"))
+      expect_match(paste(.out, collapse = "\n"), "internal dose-time sensitivity name", fixed = TRUE)
+    }
+    # no sensitivity state
+    .err(rxode2, "d/dt(depot) <- -ka * depot + rx__tls_0__")
+    .err(rxode2, "b <- 2 * rx__tls_3__")
+    .err(rxNorm, "b <- 2 * rx__tls_3__")
+    # matExp() models never read the slots, sensitivity states or not
+    .mexp <- "k_depot_central <- ka\nk_central_cl <- 0.2\nmatExp()\n"
+    .err(rxode2, paste0(.mexp, "b <- rx__tls_0__"))
+    .err(rxode2, paste0(.mexp, "d/dt(rx__sens_central_BY_ka__) <- rx__tls_0__"))
+    # names that only look like a slot stay ordinary symbols
+    expect_error(rxode2("b <- rx__tls_a__ + rx__tls_1_ + rx__tls___"), NA)
+    # the generated sensitivity model keeps them
+    m1 <- rxode2(
+      "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central",
+      calcSens = c("eta_ka", "eta_lag"),
+      eventSens = "jump"
+    )
+    expect_true(grepl("rx__tls_", rxNorm(m1), fixed = TRUE))
+    expect_error(rxode2(rxNorm(m1)), NA)
+  })
+
   test_that("an alag() parameter named like a symengine constant still moves the dose time", {
     .ode <- "
       ka <- exp(tka)

@@ -706,10 +706,13 @@
   }
   ## Only the model without its sensitivity lines can feed an alag(): loading
   ## the full expanded model into symengine is the dominant cost at third order.
+  ## A line reading a dose-time slot (rx__tls_*) feeds only those lines, and
+  ## the parser refuses the slot in a model without them.
   .model <- tryCatch(
     {
       .lines <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
-      .rxLoadPrune(paste(.lines[!grepl("rx__sens_", .lines, fixed = TRUE)], collapse = "\n"))
+      .lines <- .lines[!grepl("rx__sens_|rx__tls_", .lines)]
+      .rxLoadPrune(paste(.lines, collapse = "\n"))
     },
     error = function(e) .rxLoadPrune(obj)
   )
