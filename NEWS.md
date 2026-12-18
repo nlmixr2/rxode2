@@ -1447,6 +1447,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward event sensitivities of a dose with a modeled `alag()` are no longer
+  wrong after a reset (`evid = 3`) that is the next record after the dose
+  lands: the jump of the compartments it does not dose, held until the next
+  step, was added after the reset to the following lagged dose's jump (#2417).
 - `method = "liblsodaadj"` no longer adds a lag (and `f()`) term for a lagged
   bolus, replace (`evid = 5`) or multiply (`evid = 6`) record that a reset
   (`evid = 3`) at its landing time cancels; the sensitivities after the reset
