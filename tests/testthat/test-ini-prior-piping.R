@@ -85,8 +85,8 @@ rxTest({
     .again <- eval(.u$iniFun)
     ## a bare ini({}) call keeps its result for the next model(); drop it so
     ## it does not leak into a later test file
-    rxode2:::.rxState$lastIni <- NULL
-    rxode2:::.rxState$lastIniQ <- NULL
+    assign("lastIni", NULL, envir = rxode2:::.rxState)
+    assign("lastIniQ", NULL, envir = rxode2:::.rxState)
     expect_equal(as.data.frame(.again)$prior[c(1, 5)], c("dnorm(0, 10)", "invWishart(4)"))
   })
 })
