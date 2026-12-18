@@ -1902,6 +1902,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- Two or more lagged steady-state doses with a modeled `dur()` of 0, given at
+  the same time into one compartment, now solve as boluses; each read the
+  other regimen's records and the solve failed (#2635).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
