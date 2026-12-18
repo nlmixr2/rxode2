@@ -8573,6 +8573,12 @@ static inline void rksFtT(const double *ftx, const double *ftp, const double *r,
 // read.  Otherwise the anticipating term lam_j(t_n) += h F_Xd_ij(t_n+tau)
 // lam_i(t_n+tau) after each step (first order in h).  No-op unless the model
 // has delay().
+// lhs index of the stiff DDE expansion's dJ/d(delay()) block (rx__adjJd_), between dJ/dy and F_Xd; -1 if none
+static inline int rk4sJdOff(const rx_solving_options *op, int nb) {
+  int n3 = nb * nb * nb;
+  if (op->adjJyOff < 0 || op->adjFxdOff != op->adjJyOff + 2 * n3) return -1;
+  return op->adjJyOff + n3;
+}
 struct rk4s_dde {
   bool active = false, hasDtau = false, exact = false;
   int nBase = 0, nfx = 0, np = 0, cSub = 0, eff = 0, fxdOff = -1, dlagOff = -1;
@@ -8595,6 +8601,8 @@ struct rk4s_dde {
   rxAdjHeapVec qL, qR;
   size_t curN = 0;   // the step the sweep is on: a history read before it is deferred to qL/qR
   rxAdjHeapVec ftFXd, ftTAU;   // a Rosenbrock step's df/dt: F_Xd / tau at its two times (rksFtTimes), per step
+  // a Rosenbrock step's frozen J reads the history too: dJ/d(delay(y_m)) at its start, ((a*nb+b)*nb+m) per step
+  rxAdjHeapVec Jd0;
   std::vector<size_t> stOff;
   double t0Hist = 0.0;
   double btime(size_t m) const {
@@ -8648,6 +8656,21 @@ struct rk4s_dde {
       if (hasDtau) for (int q = 0; q < ndt; ++q) DTAU[n*ndt+q] = ind->lhs[dtauOff+q];
     }
   }
+  // true when the subject's delay history is exactly the recorded steps
+  bool histIsRecord(const rx_solving_options_ind *ind) const {
+    const rk4s_rec &r = *rec; size_t nStep = r.nStep(), nb = (size_t)nBase;
+    if (nStep == 0 || r.yEnd.size() != nStep * nb || r.yStart.size() != nStep * nb) return false;
+    if (ind->delayHistN != (int)nStep || ind->delayHist == NULL) return false;
+    int stride = ind->delayHistStride;
+    for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return false;
+    return true;
+  }
+  // step n's dJ/d(delay(y)) from the lhs just evaluated at its start
+  void copyJd0(size_t n, const rx_solving_options_ind *ind, int jdOff, int njd) {
+    double *jd = &Jd0[n * (size_t)njd];
+    for (int q = 0; q < njd; ++q) jd[q] = ind->lhs[jdOff + q];
+    rk4sZeroOffRows(rk4sCtxOn(*rec, n), jd, nBase, (size_t)nfx);
+  }
   // The exact form, when the subject's history is the recorded steps: nS(n) stages of step n, cOf(n, i) their c,
   // stageY(n, i) their states.
   template<class NS, class CO, class SY>
@@ -8656,9 +8679,7 @@ struct rk4s_dde {
     exact = false;
     if (!active || rec == NULL) return;
     const rk4s_rec &r = *rec; size_t nStep = r.nStep(); int nb = nBase, nfp = nb * np;
-    if (nStep == 0 || r.yEnd.size() != nStep * (size_t)nb || r.yStart.size() != nStep * (size_t)nb || ind->delayHistN != (int)nStep || ind->delayHist == NULL) return;
-    int stride = ind->delayHistStride;
-    for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return;
+    if (!histIsRecord(ind)) return;
     t0Hist = ind->delayT0;
     int fxdOff = op->adjFxdOff, tauOff = op->adjTauOff;
     stOff.clear(); size_t tot = 0;
@@ -8669,6 +8690,8 @@ struct rk4s_dde {
     rxAdjAssign(FXd0, nStep * nfx, 0.0); rxAdjAssign(TAU0, nStep * nfx, 0.0);
     rxAdjAssign(Je, nStep * nfx, 0.0); rxAdjAssign(FPe, nStep * nfp, 0.0);
     rxAdjAssign(FXde, nStep * nfx, 0.0); rxAdjAssign(TAUe, nStep * nfx, 0.0);
+    int njd = nfx * nb, jdOff = rk4sJdOff(op, nb);
+    if (jdOff >= 0) rxAdjAssign(Jd0, nStep * (size_t)njd, 0.0); else Jd0.clear();
     rxAdjVec fx(nfx), fp(nfp);
     // F_X / F_p into fx/fp, F_Xd / tau into fxd/tau, at (t, y) of step n
     auto at = [&](size_t n, double t, const double *y, double *fxo, double *fpo, double *fxd, double *tau) {
@@ -8684,6 +8707,7 @@ struct rk4s_dde {
         at(n, r.t0[n] + c * h, stageY(n, i), fx.data(), fp.data(), &sFXd[k*nfx], &sTAU[k*nfx]);
       }
       at(n, r.t0[n], &r.yStart[n*nb], &J0[n*nfx], &FP0[n*nfp], &FXd0[n*nfx], &TAU0[n*nfx]);
+      if (jdOff >= 0) copyJd0(n, ind, jdOff, njd);
       at(n, r.t0[n] + h, &r.yEnd[n*nb], &Je[n*nfx], &FPe[n*nfp], &FXde[n*nfx], &TAUe[n*nfx]);
     }
     rxAdjAssign(pL, (nStep + 1) * (size_t)nb, 0.0); rxAdjAssign(pR, (nStep + 1) * (size_t)nb, 0.0);
@@ -8747,6 +8771,23 @@ struct rk4s_dde {
     size_t k = stOff[n] + i; double h = rec->h[n], c = sC[k], ts = rec->t0[n] + c * h;
     int side = (c == 0.0) ? 1 : ((ts == rec->t0[n] + h) ? -1 : 0);
     for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfx], &sTAU[k*nfx], a, w[a], mu, 0);
+  }
+  // The frozen J of Rosenbrock step n (at its start) reads the history: with w the cotangent of stage i's
+  // W-solve and k its stage, the history of y_m at t0 - tau_am takes w_a (dJ_ab/dyd_m) k_b
+  void jStage(size_t n, const double *w, const double *k, std::vector<double> &mu) {
+    if (!exact || Jd0.empty()) return;
+    const double *jd = &Jd0[n * (size_t)nfx * nBase], *tau = &TAU0[n*nfx];
+    double t0n = rec->t0[n];
+    for (int a = 0; a < nBase; ++a) {
+      if (w[a] == 0.0) continue;
+      for (int m = 0; m < nBase; ++m) {
+        double tj = tau[a*nBase + m];
+        if (tj <= 0.0) continue;
+        double c = 0.0;
+        for (int b = 0; b < nBase; ++b) c += jd[(a*nBase + b)*nBase + m] * k[b];
+        if (c != 0.0) addZ(fwdTd(t0n, 1, tj), m, c * w[a], mu, 0);
+      }
+    }
   }
   // A Rosenbrock step's df/dt difference (f(t2) - f(t1)) / (t2 - t1) at its start state also reads the history at
   // t1 - tau and t2 - tau: F_Xd / tau there for step n (stage0(n) its start state), before the sweeps
@@ -9862,6 +9903,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       for (int j = 0; j < nBase; ++j) { double v = 0; for (int ii = 0; ii < nBase; ++ii) v += fx[ii*nBase+j]*rhsbar[ii]; ubar[j] = v; }
       for (int p = 0; p < np; ++p) { double v = 0; for (int ii = 0; ii < nBase; ++ii) v += fp[ii*np+p]*rhsbar[ii]; muR[p] += v; }
       dde.stage(n, i, rhsbar.data(), muR);
+      dde.jStage(n, rhsbar.data(), &rec.k[(n*s+i)*nBase], muR);
       infM.forcing(n, rhsbar.data(), muR);   // infusion and bioavailability forcing
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
@@ -10061,6 +10103,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int j = 0; j < n; ++j) { double v=0; for (int a=0;a<n;++a) v += fx[a*n+j]*rhsbar[a]; ubar[j]=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*rhsbar[a]; muR[p]+=v; }
         dde.stage(nn, i, rhsbar.data(), muR);
+        dde.jStage(nn, rhsbar.data(), &P.kf[i*n], muR);
         if (jpOff >= 0) { const double *ki=&P.kf[i*n]; for (int p=0;p<np;++p){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jp[(a*n+b)*np+p]*ki[b]; v+=rhsbar[a]*sb;} muR[p]+=v; } }
         if (jyOff >= 0) { const double *ki=&P.kf[i*n]; for (int c=0;c<n;++c){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jy[(a*n+b)*n+c]*ki[b]; v+=rhsbar[a]*sb;} ybar[c]+=v; } }
         for (int j = 0; j < i; ++j) { double g=Tm.gam[i*s+j]; if (g!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=(g/h)*rhsbar[m]; } }

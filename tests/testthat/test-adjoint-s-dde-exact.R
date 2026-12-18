@@ -100,6 +100,18 @@ rxTest({
     )
   })
 
+
+  test_that("a Jacobian that reads the history: the frozen-W step of ros4s (#2385)", {
+    .ev <- et(amt = 10, cmt = "y") |> et(c(0.7, 1.8, 2.9, 4, 5.1, 6.2, 7.3, 8.4))
+    .expectFd("d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, 1.3) - k*z", .ev, c(ka = 0.8, k = 0.3))
+    # radauiia5s reads the delayed dose arrival at its first stage (#2370)
+    .expectFd(
+      "d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, tau) - k*z",
+      .ev,
+      c(ka = 0.8, k = 0.3, tau = 1.3),
+      meths = setdiff(.meths, "radauiia5s")
+   })
+
   test_that("a dose arriving through a parameter delay into a state-dependent F_Xd (#2370)", {
     # the arrival lands on a step start: Radau has no stage there, so the jump is read at y_n
     .txt <- "d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, tau) - k*z"
@@ -112,7 +124,6 @@ rxTest({
       et(amt = 10, time = 1, cmt = "y") |> et(amt = 5, time = 4, cmt = "y") |> et(.t),
       .p,
       meths = .m
-    )
   })
 
   test_that("a self-delayed state over many delays (each history read feeds older ones once)", {

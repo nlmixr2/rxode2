@@ -924,16 +924,31 @@
   # and rx__adjJy_ = dJ/dy (d2f/dy2, zero for state-linear f).
   .jpLines <- character(0)
   .jyLines <- character(0)
+  .jdLines <- character(0)
   if (isTRUE(stiff)) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
         .dfx <- get0(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"), envir = .model, inherits = FALSE)
+        # J reads the history too: rx__adjJd_ = dJ/d(delay(y_m, tau)), d2f/dy dy(t - tau)
+        .jd <- if (.hasDelayAdj) .rxAdjJdRow(.dfx, .st, .findDelays, .substDelay) else character(0)
+        .jdLines <- c(.jdLines, sprintf("rx__adjJd_%d_%d_%d__=%s", i - 1L, j - 1L, seq_along(.jd) - 1L, .jd))
         for (p in seq_len(.np)) {
           .expr <- if (is.null(.dfx)) {
             "0"
           } else {
             .d <- symengine::D(.dfx, .rxSEres(calcSens[p]))
             rxode2::rxFromSE(.d)
+          }
+          # a parameter delay moves the history J reads: -Jd * rxDelayD * dtau/dp
+          for (m in which(.jd != "0")) {
+            .dt <- if (!is.null(.dtauMat[[i]]) && !is.null(.dtauMat[[i]][[m]])) {
+              .dtauMat[[i]][[m]][[calcSens[p]]]
+            } else {
+              "0"
+            }
+            if (!identical(.dt, "0")) {
+              .expr <- paste0(.expr, "-(", .jd[m], ")*rxDelayD(", .st[m], ",", .tauMat[i, m], ")*(", .dt, ")")
+            }
           }
           .jpLines <- c(.jpLines, sprintf("rx__adjJp_%d_%d_%d__=%s", i - 1L, j - 1L, p - 1L, .expr))
         }
@@ -949,7 +964,7 @@
       }
     }
   }
-  # lhs layout (contiguous from 0): fx, fp, df, [jp, jy if stiff],
+  # lhs layout (contiguous from 0): fx, fp, df, [jp, jy if stiff, jd if stiff and DDE],
   # [fxd, tau, dtau if DDE]  (dtau is the (i,j,p) dose-jump block), [dlag],
   # [drate], [dx0]; the carried output columns follow
   # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
@@ -980,7 +995,7 @@
   }
   .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
-    .denseN + .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
+    .denseN + .ns * .np + .ns * .ns * .np + (if (.hasDelayAdj) 2L else 1L) * .ns * .ns * .ns
   } else {
     .denseN + length(.dfLines)
   }
@@ -1056,6 +1071,7 @@
       .dfLines,
       .jpLines,
       .jyLines,
+      .jdLines,
       .fxdLines,
       .tauLines,
       .dtauLines,
@@ -1168,6 +1184,37 @@
     nOut = if (length(hvp)) length(outputs) else 0L,
     hess = if (length(hvp) && (isTRUE(hess) || is.numeric(hess))) hess else FALSE
   )
+}
+
+#' Derivatives of one Jacobian entry with respect to each state's delay() read
+#'
+#' @param dfx the Jacobian entry (a symengine `Basic`, or `NULL` for zero)
+#' @param st the base states
+#' @param findDelays,substDelay the expansion's delay() call walker and substituter
+#' @return character, one derivative per state (`"0"` when the entry reads no delay of it)
+#' @noRd
+.rxAdjJdRow <- function(dfx, st, findDelays, substDelay) {
+  .ret <- rep("0", length(st))
+  if (is.null(dfx)) {
+    return(.ret)
+  }
+  .full <- parse(text = rxode2::rxFromSE(dfx))[[1L]]
+  .gName <- "rx__gdlyJTMP__"
+  for (.dc in unique(findDelays(.full))) {
+    .m <- match(deparse1(.dc[[2L]]), st)
+    if (is.na(.m)) {
+      next
+    }
+    .mod <- deparse1(.rxSEresLang(substDelay(.full, .dc, as.name(.gName))))
+    .d <- symengine::D(symengine::S(.mod), symengine::S(.gName))
+    .d <- rxode2::rxFromSE(.d)
+    if (identical(.d, "0")) {
+      next
+    }
+    .d <- gsub(.gName, deparse1(.dc), .d, fixed = TRUE)
+    .ret[.m] <- if (identical(.ret[.m], "0")) .d else paste0(.ret[.m], "+(", .d, ")")
+  }
+  .ret
 }
 
 #' Hoist the subject-constant transcendental terms of expansion lines into statements
