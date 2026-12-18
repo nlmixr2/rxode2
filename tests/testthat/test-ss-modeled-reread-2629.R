@@ -110,6 +110,28 @@ rxTest({
     expect_equal(.s$central[.w], .p$central[.w], tolerance = 1e-7)
   })
 
+  test_that("a record at an earlier infusion's stop does not apply that stop twice", {
+    # the dose lasts 30: the earlier ones stop at 6 and 18 after it, and the
+    # record at 6 moves the stop at 18
+    .m <- .mod("rate(depot) <- 100/30 + (4 - 100/30)*(tad0() >= 6)")
+    .o <- .t0 + c(1, 3, 6, 7, 10, 16, 18, 20, 30, 40)
+    for (.method in c("liblsoda", "lsoda", "dop853")) {
+      .s <- .solve(
+        .m,
+        et(time = .t0, amt = 100, rate = -1, cmt = "depot", ss = 1, ii = 12) |> et(.o),
+        method = .method
+      )
+      .p <- .solve(
+        .m,
+        et(time = .t0 - 12 * 60, amt = 100, rate = -1, cmt = "depot", addl = 60, ii = 12) |> et(.o),
+        method = .method
+      )
+      .w <- .s$time > .t0
+      expect_equal(.s$depot[.w], .p$depot[.w], tolerance = 1e-7, label = .method)
+      expect_equal(.s$central[.w], .p$central[.w], tolerance = 1e-7, label = .method)
+    }
+  })
+
   test_that("nonmem = TRUE re-reads the earlier infusions of a steady state longer than ii", {
     .m <- .mod(paste0("rate(depot) <- 5*exp(0.01*tad0()*(t > ", .t0 + 0.01, "))"))
     .s <- .ss(.m, -1, nonmem = TRUE)

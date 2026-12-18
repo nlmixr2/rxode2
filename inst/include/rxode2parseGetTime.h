@@ -572,6 +572,29 @@ static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, i
                                InfusionRate);
 }
 
+// puts the pushed doses not yet handled ([idxExtra, extraDoseN)) back in time
+// order, as sortExtraDoses() does, after a re-read moved some of them.  Unlike
+// a full re-sort (extraSorted = 0) it keeps idxExtra, so a dose already
+// handled at the current time is not handled again.
+static inline void modeledResortExtraTail(rx_solving_options_ind *ind) {
+  if (!ind->extraSorted) return;  // a full sort is pending anyway
+  int *a = ind->extraDoseTimeIdx;
+  for (int k = ind->idxExtra + 1; k < ind->extraDoseN[0]; ++k) {
+    int v = a[k], m = k;
+    double tv = ind->extraDoseTime[v];
+    int ev = ind->extraDoseEvid[v];
+    while (m > ind->idxExtra) {
+      int u = a[m - 1];
+      double tu = ind->extraDoseTime[u];
+      int eu = ind->extraDoseEvid[u];
+      if (tu < tv || (tu == tv && (eu < ev || (eu == ev && u < v)))) break;
+      a[m] = u;
+      --m;
+    }
+    a[m] = v;
+  }
+}
+
 // re-reads the earlier infusions a steady-state modeled infusion longer than
 // ii started by raw record `on` (rate rOld) leaves running, whose stops
 // handleSS() pushed (ind->ssMdlX0 .. ssMdlX1), from the data record at sorted
@@ -601,7 +624,7 @@ static inline int modeledRereadSSEarlier(rx_solving_options_ind *ind, int kind, 
       ret |= modeledRereadDurApply(rOld, *tOff - d + v, tNow, cmt, tOff, amt, InfusionRate);
     }
   }
-  if (ret) ind->extraSorted = 0;
+  if (ret) modeledResortExtraTail(ind);
   return ret;
 }
 
