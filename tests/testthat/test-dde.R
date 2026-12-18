@@ -404,12 +404,14 @@ rxTest({
     p <- c(k = 0.3, tau = 2, emax = 2, ec50 = 3)
     # two doses inside one delay span (t_dose + tau - tau == t_dose exactly, so
     # the jump must read the pre-dose delayed value), two doses at the same
-    # time, then a zero dose
+    # time, a zero dose, and an addl repeat meeting another dose
     ev <- et(amt = 10, cmt = "central") %>%
       et(amt = 25, time = 1, cmt = "central") %>%
       et(amt = 5, time = 3, cmt = "central") %>%
       et(amt = 7, time = 3, cmt = "central") %>%
       et(amt = 0, time = 6, cmt = "central") %>%
+      et(amt = 4, time = 6.5, ii = 3, addl = 1, cmt = "central") %>%
+      et(amt = 6, time = 9.5, cmt = "central") %>%
       et(seq(0.7, 15, by = 1.7))
     .m <- rxode2::rxode2(base, calcSens = c("k", "tau"))
     .l <- strsplit(rxode2::rxNorm(.m), "\n")[[1]]
@@ -440,6 +442,11 @@ rxTest({
       sj <- as.data.frame(rxode2::rxSolve(.m, ev, params = p, method = .meth, atol = 1e-10, rtol = 1e-10, cores = 1))
       expect_lt(max(abs(sj[["rx__sens_central_BY_tau__"]] - fd)), 1e-3)
     }
+    # a zero delay solves (the pre-jump read adds no positive delay)
+    p0 <- p
+    p0["tau"] <- 0
+    s0 <- as.data.frame(rxode2::rxSolve(.m, ev, params = p0, cores = 1))
+    expect_true(all(is.finite(s0[["rx__sens_central_BY_tau__"]])))
     # a delay() term linear in the delayed value keeps the delayed-Jacobian form
     .lin <- .rxDelaySensJumpMap("d/dt(central) = -k * delay(central, tau)", "tau")
     expect_false(any(grepl("podo0", .lin$alagf, fixed = TRUE)))

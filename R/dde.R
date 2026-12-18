@@ -684,7 +684,8 @@
 #' @return the `delay()` text.
 #' @noRd
 .rxDelayJumpLeft <- function(stateJ, tau) {
-  sprintf("delay(%s,(%s)+1e-9*(1+abs(t)))", stateJ, tau)
+  # no offset for a zero delay: a positive one would set the solver's step cap
+  sprintf("delay(%s,(%s)+((%s)>0)*1e-9*(1+abs(t)))", stateJ, tau, tau)
 }
 
 #' Bioavailability of the breaking-point jump bolus on a sensitivity compartment
@@ -862,9 +863,26 @@
       .add <- rbind(.add, .row)
     }
   }
+  if (nrow(.add) > 0L && !is.null(.add$addl) && !is.null(.add$ii)) {
+    # expand addl (not steady state) so doses meeting after expansion merge below
+    .addl <- ifelse(is.na(.add$addl), 0L, .add$addl)
+    .ss <- if (is.null(.add$ss)) rep(0, nrow(.add)) else ifelse(is.na(.add$ss), 0, .add$ss)
+    .exp <- .addl > 0 & .ss == 0
+    if (any(.exp)) {
+      .n <- ifelse(.exp, .addl + 1L, 1L)
+      .idx <- rep(seq_len(nrow(.add)), .n)
+      .k <- sequence(.n) - 1L
+      .new <- .add[.idx, , drop = FALSE]
+      .new$time <- .new$time + .k * ifelse(.exp[.idx], .new$ii, 0)
+      .new$addl[.exp[.idx]] <- 0L
+      .new$ii[.exp[.idx]] <- 0
+      .add <- .new
+    }
+  }
   if (nrow(.add) > 1L && !is.null(.add$amt)) {
     # same-time doses differing only in amt are one jump of the summed amount
-    # (the secant of a nonlinear f is not additive)
+    # (the secant of a nonlinear f is not additive, and podo0() keeps the first
+    # amount of a time)
     .key <- do.call(paste, c(.add[, setdiff(names(.add), "amt"), drop = FALSE], sep = "\r"))
     .tot <- tapply(.add$amt, factor(.key, levels = unique(.key)), sum)
     .add <- .add[!duplicated(.key), , drop = FALSE]
