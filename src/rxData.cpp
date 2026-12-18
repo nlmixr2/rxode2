@@ -223,9 +223,9 @@ static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
 // the methods whose seeded engine reverses an expansion without output slots
-// (a seeded solve on every discrete method but the Adams-Bashforth and CVODES ones)
+// (a seeded solve on every discrete method but the Adams-Bashforth one)
 static inline bool rxAdjEngineSlotless(int method) {
-  return method >= 200 && method != 208 && method != 221 && rxAdjSeedActive();
+  return method >= 200 && method != 208 && rxAdjSeedActive();
 }
 // .rxAdjointSeeded(allBase = TRUE): a plain model (its sensitivity states included) solved by liblsodaadj with every
 // state a recorded base state, the layout a caller of rxode2AdjLayoutSwap gives from C
@@ -2129,6 +2129,7 @@ extern "C" int rxModelTimeDep = 1;
 // the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
 // 1 until a solve sets it, so updateSolve() keeps its push state then
 extern "C" int rxModelEvidPush = 1;
+extern "C" void rxLhsStoreReset(void);
 extern "C" int rxGpuSolveClaim(const char *key);
 extern "C" int rxGpuSolveSlots(void);
 extern "C" void rxGpuSolveOneThread(void);
@@ -5909,7 +5910,8 @@ extern "C" SEXP _rxode2_rxClearActiveParLoader(void) {
 typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 #define RX_MAX_DYDT_FORCE 32
 static t_rxDydtForce _rxDydtForce[RX_MAX_DYDT_FORCE] = {NULL};
-static int _rxNDydtForce = 0;
+extern "C" int rxNDydtForceG = 0; // read directly by approx.cpp; generated models read it through rxDydtForceNPtr()
+#define _rxNDydtForce rxNDydtForceG
 
 extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
   if (cb == NULL) return;
@@ -5921,6 +5923,10 @@ extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
 // methods' device code does not call them)
 extern "C" int rxDydtForceN(void) {
   return _rxNDydtForce;
+}
+
+extern "C" const int *rxDydtForceNPtr(void) {
+  return &_rxNDydtForce;
 }
 
 extern "C" SEXP _rxode2_rxDydtForceN(void) {
@@ -8132,6 +8138,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->useDense = (int)asBool(rxControl[Rxc_dense], "dense");
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
+    rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
     // crossTime()/crossValue() call sites (none in models parsed before them)
@@ -10687,7 +10694,7 @@ static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
 // (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
 // adjoints with no seeded sweep
 static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
-  if (method == 208 || method == 221) {
+  if (method == 208) {
     if (why) *why = 3;
     return -1;
   }
