@@ -2313,8 +2313,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   # symbol; it round-trips back to the bare name in rxFromSE().
   .vref <- function(v) {
     # .rxSEres(): a variable named like a symengine constant is bound under its
-    # rx_SymPy_Res_* name, and S() would read the plain name as the constant
-    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else v
+    # rx_SymPy_Res_* name, and S() would read the plain name as the constant;
+    # without an environment it must match the bare name's rx_SymPy_Res_*
+    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else .rxSEres(v)
   }
   if (.len == 1L) {
     stop(.fun, "() takes 1-2 arguments")
