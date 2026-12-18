@@ -1257,6 +1257,10 @@
   now move a delayed dose arrival with a modeled `alag()` as well as with the
   delay, as `cvodesadj` does, so the gradient of a parameter in `alag()` is
   right when the lagged state is read through `delay()` (#2369).
+- The forward sensitivity to a `delay()` duration now jumps at the breaking
+  point by the actual jump of the right-hand side instead of the delayed
+  Jacobian times the dose, so it matches finite differences when the
+  right-hand side is nonlinear in the delayed state (#2573).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus

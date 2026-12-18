@@ -517,6 +517,16 @@
       .g <- symengine::S(.gName)
       .dj <- symengine::D(symengine::subs(.f, .fn, .g), .g)
       .djTxt <- rxFromSE(.dj)
+      ## nonlinear in the delayed value: the jump needs the secant numerator
+      ## f(g + A) - f(g) (A = the jump in the delayed state), not the tangent
+      .secTxt <- NULL
+      ## assign before rxFromSE, which captures its argument (NSE)
+      .dj2 <- symengine::D(.dj, .g)
+      if (rxFromSE(.dj2) != "0") {
+        .sec <- symengine::subs(.f, .fn, .g + symengine::S(.rxDelayJumpAmtSym)) - symengine::subs(.f, .fn, .g)
+        .secTxt <- rxFromSE(.sec)
+        .secTxt <- gsub(.gName, .rxDelayJumpLeft(.stateJ, .tau), .secTxt, fixed = TRUE)
+      }
       ## restore the substituted symbol back to the delay() subexpression
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), .djTxt, fixed = TRUE)
       ## param-dependent delay: precompute d tau/d p here (symengine work stays
@@ -533,7 +543,13 @@
           if (!is.null(.dD)) .dtauByP[.pp] <- rxFromSE(.dD)
         }
       }
-      .out[[length(.out) + 1L]] <- list(stateJ = .stateJ, tau = .tau, djac = .djTxt, dtauByP = .dtauByP)
+      .out[[length(.out) + 1L]] <- list(
+        stateJ = .stateJ,
+        tau = .tau,
+        djac = .djTxt,
+        sec = .secTxt,
+        dtauByP = .dtauByP
+      )
     }
     .out
   })
@@ -582,9 +598,9 @@
     return(sensVec)
   }
   ## Dose-induced breaking-point jump (param-dependent delay only): reproduce
-  ## [S_i]=-(djac)*[y_j]*dtau/dp with a modeled bolus on the sensitivity
-  ## compartment (alag=tau, f=-(djac)*dtau/dp); a no-op unless rxSolve() adds
-  ## the mirroring doses.
+  ## [S_i]=-[f_i]*dtau/dp with a modeled bolus on the sensitivity compartment
+  ## (alag=tau, f=-([f_i]/[y_j])*dtau/dp, see .rxDelayJumpF()); a no-op unless
+  ## rxSolve() adds the mirroring doses.
   .alagf <- character(0)
   .seenCmt <- character(0)
   for (.si in .states) {
@@ -606,7 +622,7 @@
         .alagf <- c(
           .alagf,
           sprintf("alag(%s)=%s", .sensCmt, z$tau),
-          sprintf("f(%s)=-(%s)*(%s)", .sensCmt, z$djac, .dtau)
+          sprintf("f(%s)=%s", .sensCmt, .rxDelayJumpF(z$djac, z$sec, .sensCmt, .dtau))
         )
       }
     }
@@ -654,12 +670,55 @@
   )
 }
 
+# Placeholder for the jump [y_j] in the delayed state while building the secant
+.rxDelayJumpAmtSym <- "rx__gdlyAmtTMP__"
+
+#' Pre-jump (left-limit) delayed value at a breaking point
+#'
+#' At `t = t_dose + T` the history lookup lands exactly on the dose time, where
+#' it may return the post-dose value; reading a hair earlier gives the value
+#' before the jump.
+#'
+#' @param stateJ delayed state name.
+#' @param tau delay duration text.
+#' @return the `delay()` text.
+#' @noRd
+.rxDelayJumpLeft <- function(stateJ, tau) {
+  # no offset for a zero delay: a positive one would set the solver's step cap
+  sprintf("delay(%s,(%s)+((%s)>0)*1e-9*(1+abs(t)))", stateJ, tau, tau)
+}
+
+#' Bioavailability of the breaking-point jump bolus on a sensitivity compartment
+#'
+#' The bolus of `[y_j]` (the mirrored dose, read back as `podo0()` of the
+#' sensitivity compartment) carries `-([f_i]/[y_j])*dT/dp`.  When `f_i` is linear
+#' in `delay(y_j, T)` the ratio is the delayed Jacobian; otherwise it is the
+#' secant `(f_i(D + [y_j]) - f_i(D))/[y_j]` at the pre-jump delayed value `D`.
+#'
+#' @param djac delayed Jacobian text.
+#' @param sec secant numerator text with `.rxDelayJumpAmtSym` for `[y_j]`, or
+#'   `NULL` when `f_i` is linear in the delayed value.
+#' @param sensCmt sensitivity compartment name.
+#' @param dtau `dT/dp` text.
+#' @return the `f()` expression text.
+#' @noRd
+.rxDelayJumpF <- function(djac, sec, sensCmt, dtau) {
+  if (is.null(sec)) {
+    return(sprintf("-(%s)*(%s)", djac, dtau))
+  }
+  .a <- sprintf("podo0(%s)", sensCmt)
+  .num <- gsub(.rxDelayJumpAmtSym, .a, sec, fixed = TRUE)
+  # a zero dose adds nothing; avoid 0/0
+  sprintf("-(%s)/(%s+(%s==0))*(%s)", .num, .a, .a, dtau)
+}
+
 #' Dose-induced breaking-point jump for forward delay sensitivities
 #'
 #' A dose propagated through `delay(y_j, T(p))` makes the 1st-order sensitivity
-#' jump at `t = t_dose + T` by `[S_i] = -(d f_i/d delay(y_j,T)) * [y_j] * dT/dp`,
-#' reproduced here as a modeled bolus of `[y_j]` on the sensitivity compartment
-#' with modeled lag `T` and bioavailability `-(d f_i/d delay)*dT/dp`.
+#' jump at `t = t_dose + T` by `[S_i] = -[f_i] * dT/dp`, where `[f_i]` is the
+#' jump in `f_i` as `delay(y_j, T)` jumps by `[y_j]`; reproduced here as a
+#' modeled bolus of `[y_j]` on the sensitivity compartment with modeled lag `T`
+#' and bioavailability `-([f_i]/[y_j])*dT/dp`.
 #' `.rxDelaySensJumpMap()` does the model-only symengine analysis (cached via
 #' `.rxDelaySensJumpMapCached()`); `.rxDelaySensJumpEvents()` rbinds the
 #' mirroring doses per solve; `.rxDelaySensJump()` does both.
@@ -737,6 +796,14 @@
         symengine::S(.g)
       )
       .djTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
+      .secTxt <- NULL
+      .dj2 <- symengine::D(.dj, symengine::S(.g))
+      if (rxode2::rxFromSE(.dj2) != "0") {
+        .gA <- call("+", as.name(.g), as.name(.rxDelayJumpAmtSym))
+        .sec <- symengine::S(deparse1(.rxSEresLang(.substDelay(.full, .dc, .gA)))) -
+          symengine::S(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))
+        .secTxt <- gsub(.g, .rxDelayJumpLeft(.stateJ, .tau), rxode2::rxFromSE(.sec), fixed = TRUE)
+      }
       .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = .m), error = function(e) NULL)
       for (.p in calcSens) {
         .dt <- "0"
@@ -757,9 +824,13 @@
           )
         }
         .seenCmt <- c(.seenCmt, .sensCmt)
-        # jump [S_i] = -(F_Xd_ij) * [y_j] * dtau/dp  ==  bolus [y_j] with lag tau,
-        # bioavailability -(F_Xd_ij)*dtau/dp, on the sensitivity compartment.
-        .alagf <- c(.alagf, sprintf("alag(%s)=%s", .sensCmt, .tau), sprintf("f(%s)=-(%s)*(%s)", .sensCmt, .djTxt, .dt))
+        # jump [S_i] = -[f_i] * dtau/dp  ==  bolus [y_j] with lag tau,
+        # bioavailability -([f_i]/[y_j])*dtau/dp, on the sensitivity compartment.
+        .alagf <- c(
+          .alagf,
+          sprintf("alag(%s)=%s", .sensCmt, .tau),
+          sprintf("f(%s)=%s", .sensCmt, .rxDelayJumpF(.djTxt, .secTxt, .sensCmt, .dt))
+        )
         .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .stateJ)
       }
     }
@@ -791,6 +862,39 @@
       .row$cmt <- .jm$sensCmt
       .add <- rbind(.add, .row)
     }
+  }
+  if (nrow(.add) > 0L && !is.null(.add$addl) && !is.null(.add$ii)) {
+    # expand addl (not steady state) so doses meeting after expansion merge below
+    .addl <- ifelse(is.na(.add$addl), 0L, .add$addl)
+    .ss <- if (is.null(.add$ss)) rep(0, nrow(.add)) else ifelse(is.na(.add$ss), 0, .add$ss)
+    .exp <- .addl > 0 & .ss == 0
+    if (any(.exp)) {
+      .n <- ifelse(.exp, .addl + 1L, 1L)
+      .idx <- rep(seq_len(nrow(.add)), .n)
+      .k <- sequence(.n) - 1L
+      .new <- .add[.idx, , drop = FALSE]
+      .e <- .exp[.idx]
+      .rep <- .e & .k > 0L
+      # index by position to keep time units
+      .new$time[.e] <- .new$time[.e] + .new$ii[.e] * .k[.e]
+      .new$addl[.e] <- 0L
+      .new$ii[.e] <- .new$ii[.e] * 0
+      # an evid=4 series resets only on its first dose (#1351)
+      if (!is.null(.new$evid)) {
+        .new$evid[.rep & .new$evid == 4] <- 1L
+      }
+      .add <- .new
+    }
+  }
+  if (nrow(.add) > 1L && !is.null(.add$amt)) {
+    # same-time doses (same dose columns) are one jump of the summed amount
+    # (the secant of a nonlinear f is not additive, and podo0() keeps the first
+    # amount of a time)
+    .kc <- intersect(c("id", "time", "cmt", "evid", "rate", "dur", "ss", "ii", "addl"), names(.add))
+    .key <- do.call(paste, c(.add[, .kc, drop = FALSE], sep = "\r"))
+    .tot <- tapply(.add$amt, factor(.key, levels = unique(.key)), sum)
+    .add <- .add[!duplicated(.key), , drop = FALSE]
+    .add$amt <- as.vector(.tot)
   }
   if (nrow(.add)) rbind(.ev, .add) else .ev
 }

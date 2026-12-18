@@ -38,9 +38,10 @@ list with \code{alagf} and \code{events}, or \code{NULL}.
 }
 \description{
 A dose propagated through \code{delay(y_j, T(p))} makes the 1st-order sensitivity
-jump at \code{t = t_dose + T} by \verb{[S_i] = -(d f_i/d delay(y_j,T)) * [y_j] * dT/dp},
-reproduced here as a modeled bolus of \verb{[y_j]} on the sensitivity compartment
-with modeled lag \code{T} and bioavailability \verb{-(d f_i/d delay)*dT/dp}.
+jump at \code{t = t_dose + T} by \verb{[S_i] = -[f_i] * dT/dp}, where \verb{[f_i]} is the
+jump in \code{f_i} as \code{delay(y_j, T)} jumps by \verb{[y_j]}; reproduced here as a
+modeled bolus of \verb{[y_j]} on the sensitivity compartment with modeled lag \code{T}
+and bioavailability \verb{-([f_i]/[y_j])*dT/dp}.
 \code{.rxDelaySensJumpMap()} does the model-only symengine analysis (cached via
 \code{.rxDelaySensJumpMapCached()}); \code{.rxDelaySensJumpEvents()} rbinds the
 mirroring doses per solve; \code{.rxDelaySensJump()} does both.
