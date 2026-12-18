@@ -2402,10 +2402,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .len <- length(x)
   if (.len == 1L) {
     if (identical(x[[1]], quote(`podo`))) {
-      return(paste0("podo(", .rxSEstate$lastAssignedDdt, ")"))
+      return(paste0("podo(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
     if (identical(x[[1]], quote(`podo0`))) {
-      return(paste0("podo0(", .rxSEstate$lastAssignedDdt, ")"))
+      return(paste0("podo0(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
   } else if (.len == 2L) {
     if (length(x[[2]]) != 1) {
@@ -2433,7 +2433,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .t <- .rxToSE(x[[3]], envir = envir)
   ## also handles rxDelayD() (the delayed time-derivative); keep the function
   ## name so it round-trips and differentiates to 0 like delay().
-  paste0(as.character(x[[1]]), "(", as.character(x[[2]]), ", ", .t, ")")
+  paste0(as.character(x[[1]]), "(", .rxSEres(as.character(x[[2]])), ", ", .t, ")")
 }
 
 .rxToSEPsigamma <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
