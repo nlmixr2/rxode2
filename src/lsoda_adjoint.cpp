@@ -2483,18 +2483,23 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<lsTan> lgT;
   std::vector<double> lgRec, lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgTd, lgG, lgGM, lgKeep;
   bool lgRecOn = false;
-  // mc: a multiply record's factor on x_c (x+ = K x-, K = diag(mc on c); NULL for a bolus): the pre-event side enters K-mapped
+  // mc: a multiply record's factor on x_c (x+ = K x-, K = diag(mc on c); NULL for a bolus):
+  // the pre-event side enters K-mapped
   double lgMc = 1.0;
   std::vector<char> lgMcS;   // the states K scales: x_c and its tangents
   auto lgMk = [&](int v) { return v >= 0 && v < (int)lgMcS.size() && lgMcS[(size_t)v] ? lgMc : 1.0; };
-  auto lagPrep = [&](const lsAdjEv &E, double t, const double *yP, const double *irate, int nEv, const double *mc) -> int {
+  auto lagPrep = [&](const lsAdjEv &E, double t, const double *yP, const double *irate, int nEv,
+                     const double *mc) -> int {
     if (!pr.on || pr.eL1 == pr.eF1 || E.cmt < 0 || E.cmt >= pr.nB) return 0;
     const int c = E.cmt, nb = pr.nB, nh = pr.nVar - pr.nB, nd = pr.nDir, nrw = nh + 3;
     lgMc = mc != NULL ? *mc : 1.0;
     lgMcS.clear();
     if (mc != NULL) {
       lgMcS.assign((size_t)nBase, 0); lgMcS[(size_t)c] = 1;
-      for (int d = 0; d < nd; ++d) { const int ti = pr.tan[(size_t)d * nb + c]; if (ti >= 0 && ti < nBase) lgMcS[(size_t)ti] = 1; }
+      for (int d = 0; d < nd; ++d) {
+        const int ti = pr.tan[(size_t)d * nb + c];
+        if (ti >= 0 && ti < nBase) lgMcS[(size_t)ti] = 1;
+      }
     }
     const std::vector<int> &par = rk4sAdj().pairPar;
     lsAdjTlsT &Tp = lsAdjTls;
@@ -2590,9 +2595,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     rxMemAssign(adjointSweep, lgGM, (size_t)nb * pr.npr, 0.0); rxMemAssign(adjointSweep, lgG, (size_t)nb * pr.npr, 0.0);
     auto zdTau = [&](int s, int a, int b, int v) { return lgZd[s][(size_t)a * nb + v] * td[b] + lgZd[s][(size_t)b * nb + v] * td[a] + lgZdd[s][v] * td[a] * td[b]; };
-    auto dg = [&](int d, int v) { return lgMk(v) * (lgZd[0][(size_t)d * nb + v] + lgZdd[0][v] * td[d]) - (lgZd[1][(size_t)d * nb + v] + lgZdd[1][v] * td[d]); };
+    auto dg = [&](int d, int v) {
+      return lgMk(v) * (lgZd[0][(size_t)d * nb + v] + lgZdd[0][v] * td[d]) -
+             (lgZd[1][(size_t)d * nb + v] + lgZdd[1][v] * td[d]);
+    };
     for (int a = 0, k = 0; a < nd; ++a) for (int b = a; b < nd; ++b, ++k) {
-      for (int v = 0; v < nb; ++v) { lgGM[(size_t)v * pr.npr + k] = zdTau(0, a, b, v); lgG[(size_t)v * pr.npr + k] += lgMk(v) * lgGM[(size_t)v * pr.npr + k] - zdTau(1, a, b, v); }
+      for (int v = 0; v < nb; ++v) {
+        lgGM[(size_t)v * pr.npr + k] = zdTau(0, a, b, v);
+        lgG[(size_t)v * pr.npr + k] += lgMk(v) * lgGM[(size_t)v * pr.npr + k] - zdTau(1, a, b, v);
+      }
       for (const lsTan &x : lgT) {   // sum_l nu_{S_l}' (tau_la Dg[b] + tau_lb Dg[a])
         if (par[a] >= 0 && par[a] < nh) lgG[(size_t)x.m * pr.npr + k] += lgL2[(size_t)par[x.l] * nh + par[a]] * dg(b, x.v);
         if (par[b] >= 0 && par[b] < nh) lgG[(size_t)x.m * pr.npr + k] += lgL2[(size_t)par[x.l] * nh + par[b]] * dg(a, x.v);
@@ -3382,12 +3393,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           const int a = P.aOf[(size_t)k * nBk + b];
           if (a < 0 || evMk[a]) continue;
           bool any = false;
-          for (int i = 0; i < n; ++i) { const int v = xk.st[(size_t)b * n + i]; if (v >= 0 && D[v] != 0.0) { lgV[(size_t)a * n + i] += D[v]; any = true; } }
+          for (int i = 0; i < n; ++i) {
+            const int v = xk.st[(size_t)b * n + i];
+            if (v >= 0 && D[v] != 0.0) { lgV[(size_t)a * n + i] += D[v]; any = true; }
+          }
           if (any) evMk[a] = 1;
         }
       };
       std::vector<double> lgDk;   // a multiply record's nu- correction per set (applied by lagUpd after the map)
-      auto lagX = [&](const XPlan &P, double *V, const lsAdjEv &E, double t, const double *y, const double *irate, int nEv, const double *mc = NULL) -> bool {
+      auto lagX = [&](const XPlan &P, double *V, const lsAdjEv &E, double t, const double *y, const double *irate,
+                      int nEv, const double *mc = NULL) -> bool {
         const int rc = lagPrep(E, t, y, irate, nEv, mc);
         if (rc <= 0) return rc == 0;
         // (the parameters' own terms of the jump need the mixed derivatives of the lag and the amount, which the companion
@@ -3408,7 +3423,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             lgW[1 + par[x.l]] += w * (lgMk(x.v) * lgF[0][x.v] - lgF[1][x.v]);
           }
           for (int i = 0; i < nBx; ++i) if (lgOm[i] != 0.0) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
-            if (sp.rw[e].a < nBx) lgD[sp.rw[e].a] += (lgMk(i) * JM[sp.rw[e].k] - lgMk(sp.rw[e].a) * JP[sp.rw[e].k]) * lgOm[i];
+            if (sp.rw[e].a < nBx)
+              lgD[sp.rw[e].a] += (lgMk(i) * JM[sp.rw[e].k] - lgMk(sp.rw[e].a) * JP[sp.rw[e].k]) * lgOm[i];
           if (prOn) {
             double *row = prK[k];
             // tau_ab (nu-' F- - nu+' F+) and the third-order lag terms: one contraction of the lag rows
@@ -3424,7 +3440,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             }
             for (int s = 0; s < 2; ++s) {   // omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b])
               for (int d = 0; d < pr.nDir; ++d) std::copy(lgZ[s].begin() + (size_t)d * nBx, lgZ[s].begin() + (size_t)(d + 1) * nBx, pr.W.begin() + (size_t)d * pr.nVar);
-              pr.quad(row, s == 0 ? 1.0 : -1.0, [&](int i) { return s == 0 ? lgMk(i) * lgOm[i] : lgOm[i]; }, 0, pr.e1, 0, lgO[s].data() + nBx + nJ);
+              pr.quad(row, s == 0 ? 1.0 : -1.0, [&](int i) { return s == 0 ? lgMk(i) * lgOm[i] : lgOm[i]; },
+                      0, pr.e1, 0,
+                      lgO[s].data() + nBx + nJ);
             }
             pairG(P, V, lgG, k);
             for (int v = 0; v < nBx; ++v) if (lgD[v] != 0.0) for (int q = 0; q < pr.npr; ++q) row[q] += lgD[v] * lgGM[(size_t)v * pr.npr + q];
@@ -3572,7 +3590,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             // (the lag of c reads a direction / a tangent the terms need is not carried)
             bool lagM = false;   // the lag of c reads a direction: the moving record's second-order terms (lagX, K-mapped)
             if (E.type == 6 && prOn && (mrc < 0 || !multPlain(E.cmt))) {
-              lagM = mrc == 0 && lagMap && lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0, &E.factor);
+              lagM = mrc == 0 && lagMap &&
+                     lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0, &E.factor);
               if (!lagM) prBad = true;
             }
             // (the first-order parameter terms of the tangents' jump are not formed)
