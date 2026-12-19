@@ -2365,7 +2365,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   struct lsTan { int l, v, m; };
   // a direction the solve carries: some state has its tangent along it.  A tangent a carried direction lacks for a
   // state is structurally zero (the pruned second-order grid drops only those), and every reader below takes it as 0
-  auto dirCarried = [&](int d) { for (int v = 0; v < pr.nB; ++v) if (pr.tan[(size_t)d * pr.nB + v] >= 0) return true; return false; };
+  auto dirCarried = [&](int d) {
+    for (int v = 0; v < pr.nB; ++v) if (pr.tan[(size_t)d * pr.nB + v] >= 0) return true;
+    return false;
+  };
   std::vector<lsTan> lgT;
   std::vector<double> lgRec, lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgTd, lgG, lgGM, lgKeep;
   bool lgRecOn = false;
