@@ -26,7 +26,8 @@ typedef struct rxLcAdjReq_s {
   int ncmt, oral, trans;
   const double *th;
   int slotsTv;                       /* the caller says a slot varies in time: refused */
-  int nSet;                          /* seed sets over the one tape (0 or 1 = one); wPred, wLane, grad get a leading [nSet] */
+  int nSet;                          /* seed sets over the one tape (0 or 1 = one); */
+                                     /* wPred, wLane and grad get a leading [nSet] */
   int nObs;
   const int *obsRow;
   const double *wPred;               /* [nSet][nObs] */
