@@ -29,7 +29,7 @@ struct LcArgs {
   int nTape;
   int why;
 };
-struct LcRec { double dt, rd, rc; int ss; double tau, tinf, amt; int cmt; };
+struct LcRec { double dt, rd, rc; int ss; double tau, tinf, amt; int cmt; int carry; };
 struct LcRow { LcRec rec; int idx; double before[4], after[4]; };
 
 typedef void (*tapeFn_t)(struct rx_solving_options_ind_s *, int);
@@ -100,7 +100,8 @@ static double rateBar(const LcRow &row, const double *rb) {
 // one infusion record: start bar of its first row, stop bar of the last row of the run it starts, rate bars of the run
 static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
                          const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
-  if (rows[k].rec.ss != 0) return refuse(q, 23, "not covered: a modelled steady-state infusion");
+  const bool ss = rows[k].rec.ss != 0;
+  if (ss && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
   if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
     return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
   int ke = k;
@@ -112,8 +113,9 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
   double rBar = 0.0;
   for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
   const double sBar = rbar[(size_t)k * 7 + 2], eBar = rbar[(size_t)ke * 7 + 3];
+  const double ssBar = ss ? rbar[(size_t)k * 7 + 6] : 0.0;  // the steady state moves with the duration
   for (int m = 0; m < q->ncs; m++)
-    q->grad[m] += (sBar + eBar) * val(d.dL, m) + eBar * val(d.dD, m) + rBar * val(d.dR, m);
+    q->grad[m] += (sBar + eBar) * val(d.dL, m) + (eBar + ssBar) * val(d.dD, m) + rBar * val(d.dR, m);
   return 1;
 }
 

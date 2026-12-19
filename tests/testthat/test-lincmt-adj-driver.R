@@ -124,7 +124,77 @@ rxTest({
       }
     )
   }
-  test_that("linCmt adjoint driver refuses a steady-state subject (no tape recorded there yet), not a wrong gradient", {
+  # steady-state doses: the closed-form steady state (linCmtSens = "linCmtB" with a plain linCmt() call), swept through
+  # the implicit function of the steady state (I - Phi') v = u, against central differences
+  .adjSsMod <- function(ncmt) {
+    a <- c("cl", "v", if (ncmt >= 2) c("q", "vp"), if (ncmt >= 3) c("q2", "vp2"), "ka")
+    suppressWarnings(rxode2(
+      paste(c("f(depot) <- fd", sprintf("cp=linCmt(%s)", paste(a, collapse = ", "))), collapse = "\n"),
+      linCmtSens = "linCmtB"
+    ))
+  }
+  .adjSsEv <- function(cmt, amt, rate, ii, ss, ssRec = 4L) {
+    n <- 7L
+    ev <- data.frame(
+      id = 1L,
+      time = c(0, 2.3, 5.1, 9, 11.5, 14.2, 19),
+      evid = c(1L, 0L, 0L, 1L, 0L, 0L, 0L),
+      cmt = c(cmt[1], 1L, 1L, cmt[2], 1L, 1L, 1L),
+      amt = c(amt[1], 0, 0, amt[2], 0, 0, 0),
+      rate = c(rate[1], 0, 0, rate[2], 0, 0, 0),
+      ii = 0,
+      ss = 0L
+    )
+    ev$ii[ssRec] <- ii
+    ev$ss[ssRec] <- ss
+    ev
+  }
+  .adjSsCases <- list(
+    "ss = 1 bolus into central, first record" = .adjSsEv(c(2L, 2L), c(100, 40), c(0, 0), 24, 1L, 1L),
+    "ss = 1 bolus into the depot (F), after other doses" = .adjSsEv(c(2L, 1L), c(60, 100), c(0, 0), 24, 1L),
+    "ss = 2 bolus into central, after other doses" = .adjSsEv(c(2L, 2L), c(60, 100), c(0, 0), 24, 2L),
+    "ss = 2 bolus into the depot (F)" = .adjSsEv(c(1L, 1L), c(60, 100), c(0, 0), 24, 2L),
+    "ss = 1 infusion into central, first record" = .adjSsEv(c(2L, 2L), c(100, 40), c(20, 0), 24, 1L, 1L),
+    "ss = 1 infusion into the depot (F), after other doses" = .adjSsEv(c(2L, 1L), c(60, 100), c(0, 20), 24, 1L),
+    "ss = 2 infusion into central, after other doses" = .adjSsEv(c(2L, 2L), c(60, 100), c(0, 20), 24, 2L)
+  )
+  for (ncmt in 1:3) {
+    test_that(paste0("linCmt adjoint driver, ", ncmt, " compartment(s) oral: steady-state doses against central differences"), {
+      m <- .adjSsMod(ncmt)
+      p <- .adjPar(ncmt)
+      p[c("fd", "lagd")] <- c(0.8, 0)
+      for (nm in names(.adjSsCases)) {
+        ev <- .adjSsCases[[nm]]
+        obs <- ev[ev$evid == 0L, ]
+        w <- seq(0.7, by = -0.35, length.out = nrow(obs)) * rep(c(1, -1), length.out = nrow(obs))
+        spec <- .adjCase(ncmt, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], w)
+        spec$dLag <- numeric(0)
+        r <- .rxLinCmtAdjGrad(m, .adjFull(ncmt, p), ev, spec)
+        expect_identical(r$why, 0L, label = nm)
+        val <- function(pp) {
+          o <- rxSolve(m, .adjFull(ncmt, pp), ev, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+          sum(w * o$cp[o$time %in% obs$time])
+        }
+        k <- seq_len(length(p) - 1L) # every parameter but the lag (no lag derivative is asked for)
+        fd <- vapply(
+          k,
+          function(i) {
+            h <- 1e-3 * max(abs(p[i]), 0.1)
+            d <- function(h) {
+              up <- dn <- p
+              up[i] <- up[i] + h
+              dn[i] <- dn[i] - h
+              (val(up) - val(dn)) / (2 * h)
+            }
+            (4 * d(h / 2) - d(h)) / 3
+          },
+          0
+        )
+        expect_equal(unname(r$grad[k]), unname(fd), tolerance = 1e-7, label = nm)
+      }
+    })
+  }
+  test_that("linCmt adjoint driver refuses a lag derivative on a steady-state dose, not a wrong gradient", {
     p <- .adjPar(2L)
     ev <- data.frame(
       id = 1L,
@@ -138,8 +208,8 @@ rxTest({
     )
     spec <- .adjCase(2L, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], c(1.1, -0.7))
     r <- .rxLinCmtAdjGrad(.adjMod(2L), .adjFull(2L, p), ev, spec)
-    expect_identical(r$why, 3L)
-    expect_match(r$msg, "no tape")
+    expect_identical(r$why, 23L)
+    expect_match(r$msg, "lag time on a steady-state dose")
   })
   test_that("linCmt adjoint driver reports what it does not cover", {
     p <- .adjPar(2)
