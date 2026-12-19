@@ -8110,7 +8110,7 @@ extern "C" SEXP _rxode2_rxOneStepCtl(SEXP onS) {
   const int old = rk4sCtlOn;
   // 2: dop853s without the stability cap
   if (onS != R_NilValue) rk4sCtlOn = Rf_asInteger(onS) > 0 ? Rf_asInteger(onS) : 0;
-  return Rf_ScalarLogical(old);
+  return Rf_ScalarInteger(old);
 }
 
 // dop853's initial step (hinit of src/dop853.c): f0 = f(t, y), tmp / f1 scratch
@@ -10383,7 +10383,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
         calc_lhs(cSub, rec.t0[n] + T.c[i]*h, Ascratch.data(), ind->lhs);
         std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JV[(n*s+i)*nJ]);
-        if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, &Hs[n*nH]);
+        if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, (Hs.data() + n*nH));
       }
       if (ftAt(n)) { rk4sSpSkipFill(spH, false);
         rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind,
@@ -10541,11 +10541,11 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         for (int k = 0; k < F; ++k) d[k] += v * sr[k];
       }
       const double *ki = &rec.k[(n*s+i)*nBase];
-      if (jpOff >= 0) { const double *Hn = &Hs[n*nH];
+      if (jpOff >= 0) { const double *Hn = (Hs.data() + n*nH);
         for (size_t t = 0; t < jpI.size(); ++t) { const double hk = Hn[jpI[t]] * ki[jpB[t]];
           double *d = MU + (size_t)jpP[t] * F; const double *sr = R + ix(jpA[t]);
           for (int k = 0; k < F; ++k) d[k] += sr[k] * hk; } }
-      if (jyOff >= 0) { const double *Hn = &Hs[n*nH];
+      if (jyOff >= 0) { const double *Hn = (Hs.data() + n*nH);
         for (size_t t = 0; t < jyI.size(); ++t) { const double hk = Hn[jyI[t]] * ki[jyB[t]]; double *d = Y + ix(jyC[t]);
           const double *sr = R + ix(jyA[t]);
           for (int k = 0; k < F; ++k) d[k] += sr[k] * hk; } }
@@ -10614,9 +10614,9 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         else rk4sBlkApply(bpat, &FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp], rhs, ac, ub, muR.data());
         if (ftn) for (int m = 0; m < nBase; ++m) ftr[m] += h*T.rd[i]*rhs[m];
         infM.forcing(n, rhs, muR);
-        if (jpOff >= 0) { const double *Jpn = useSp ? &Hs[n*nH] : &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
+        if (jpOff >= 0) { const double *Jpn = useSp ? (Hs.data() + n*nH) : &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhs[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
-        if (jyOff >= 0) { const double *Jyn = useSp ? &Hs[n*nH] : &Jy[n*njy]; const double *ki = &rec.k[(n*s+i)*nBase];
+        if (jyOff >= 0) { const double *Jyn = useSp ? (Hs.data() + n*nH) : &Jy[n*njy]; const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jyI.size(); ++t) yb[jyC[t]] += rhs[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]); }
         for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j];
           if (g != 0.0) rk4sBlkAxpy(kb0 + j*nBase, rhs, g/h, bn, nb, ac, allAct); }
@@ -11408,6 +11408,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
 // Jacobian companion (end of lsoda_adjoint.cpp)
 extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff);
 extern "C" void rk4sSpClose(void *h);
+extern "C" void rk4sSpObsSnap(void *h, rx_solving_options_ind *ind, int rec, int nc);
 extern "C" void *rk4sSpCoverOpen(rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff);
 struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 
@@ -11618,6 +11619,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     if (!localBadSolve){
       ind->idx = i;
       keep.record(getEvid(ind, ind->ix[i]));
+      if (adj && getEvid(ind, ind->ix[i]) == 0) {   // the dose history the output seeds' explicit terms read
+        rk4sSpObsSnap(spGuard.h, ind, i, op->neq + op->extraCmt);
+        rk4sSpObsSnap(coverGuard.h, ind, i, op->neq + op->extraCmt);
+      }
       // Record forward state-jump events for the adjoint transpose jumps, tagged
       // with the cumulative step count (the jump precedes the next RK step, whose
       // 0-based index == rec.nStep() at this point).

@@ -771,15 +771,22 @@ rxMemoryEstimate <- function(
   .meta <- c("sizeofInd", "rxLlikSaveSize")
   .sizes <- .raw[!names(.raw) %in% .meta]
   # an adjoint expansion's backward-work arena, one slice per thread
-  if (!is.null(model) && .mi$adjNp > 0L) {
+  # (a companion-only expansion has no dense rx__adjFX_ lhs: its layout comes from the companion)
+  .adjCo <- if (!is.null(model) && .mi$adjNp == 0L && stiff > 0L) {
+    rxMemoryAdjCompanion_(rxModelVars(model), as.integer(stiff))
+  } else {
+    c(0, 0, 0)
+  }
+  if (!is.null(model) && (.mi$adjNp > 0L || .adjCo[2] > 0)) {
     .sizes <- c(
       .sizes,
       rxMemoryAdjointComponents_(
         as.integer(neq),
-        .mi$adjNbase,
-        .mi$adjNp,
+        if (.adjCo[2] > 0) as.integer(.adjCo[1]) else .mi$adjNbase,
+        if (.adjCo[2] > 0) as.integer(.adjCo[2]) else .mi$adjNp,
         as.integer(cores),
-        as.double(.solveMaxAllTimes)
+        as.double(.solveMaxAllTimes),
+        as.double(.adjCo[3])
       )
     )
   }

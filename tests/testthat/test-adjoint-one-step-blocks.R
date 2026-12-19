@@ -463,3 +463,16 @@ test_that("one-step adjoint methods decline pair quadratures", {
   expect_identical(.r$ok, 0L)
   expect_true(all(is.na(.r$pair)))
 })
+
+test_that(".rxOneStepCtl returns the previous mode, so save and restore keeps modes 2 and 3", {
+  skip_if_not(exists(".rxOneStepCtl"))
+  .ctl0 <- .rxOneStepCtl()
+  on.exit(.rxOneStepCtl(.ctl0))
+  for (.m in 0:3) {
+    .rxOneStepCtl(.m)
+    .old <- .rxOneStepCtl(0L)
+    expect_identical(.old, .m)
+    .rxOneStepCtl(.old)
+    expect_identical(.rxOneStepCtl(), .m)
+  }
+})

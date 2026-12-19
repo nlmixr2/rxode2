@@ -4123,13 +4123,23 @@ struct rk4sSpHold {
   struct Cov { int o, to, k; };
   std::vector<Cov> cov;
   bool hooked = true;   // false: only the output covers are read (the model carries its dense lhs)
+  // the dose history (lsAdjDoseGet) the forward solve had at each observation record, so an output's explicit terms
+  // (tad(), tlast() ...) read the record's history, not the end of the solve's
+  std::vector<int> snapRec; std::vector<double> snapV; int snapNc = 0, nSnap = 0;
+  void snapAlloc(const rx_solving_options_ind *i) {
+    int n = 0;
+    for (int k = 0; k < i->n_all_times; ++k) n += getEvid(i, i->ix[k]) == 0;
+    rxMemAssign(adjointSweep, snapRec, (size_t)n, 0);
+    snapV.clear();
+  }
   // the output gradients (rows 2 h2Nb + nOut ..): the covers and explicit terms of output seeds (rk4sSpCover)
   void covList() {
     const rk4sAdjSt &As = rk4sAdj();
     for (size_t e = 0; As.pairSeedCover && e < As.h2.size() / 4; ++e) {
       const int *q = &As.h2[4 * e];
       const int o = q[0] - 2 * As.h2Nb - As.h2NOut;
-      if (q[0] < RXADJ_DROW && o >= 0 && o < As.pairNOut) cov.push_back({o, q[1], q[3]});
+      // the target is a state or nBase + a parameter: anything else would write past cov / mu
+      if (q[0] < RXADJ_DROW && o >= 0 && o < As.pairNOut && q[1] >= 0 && q[1] < nB + np) cov.push_back({o, q[1], q[3]});
     }
   }
   rx_solving_options_ind *ind = NULL; double *lhsSave = NULL;
@@ -4171,6 +4181,7 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
   for (int b = 0; b < 6; ++b) { h->sp.off[b] = o6[b]; mx = std::max(mx, o6[b] + nBase * std::max(nBase, np)); }
   h->sp.nBaseL = nBase;
   h->jpOff = op->adjJpOff; h->jyOff = op->adjJyOff; h->nB = nBase; h->np = np;
+  h->snapAlloc(ind);
   if (h->jpOff >= 0) mx = std::max(mx, h->jpOff + nBase * nBase * np);
   if (h->jyOff >= 0) mx = std::max(mx, h->jyOff + nBase * nBase * nBase);
   if (h->jpOff >= 0 || h->jyOff >= 0) rk4sSpTenList(h.get(), nBase, np);
@@ -4188,6 +4199,7 @@ extern "C" void *rk4sSpCoverOpen(rx_solving_options_ind *ind, int cSub, int nBas
   std::unique_ptr<rk4sSpHold> h(new rk4sSpHold());
   if (!h->sp.init(ind, cSub, nBase, np, eff) || h->sp.nB != nBase) return NULL;
   h->nB = nBase; h->np = np; h->ind = ind; h->hooked = false;
+  h->snapAlloc(ind);
   h->covList();
   rk4sSpCur = h.get();
   return h.release();
@@ -4251,14 +4263,37 @@ extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *see
   rk4sSpHold *h = rk4sSpCur;
   if (h == NULL) return 0;
   const int idx0 = h->ind->idx; h->ind->idx = rec;
+  // the dose history of this record, not the final one
+  std::vector<double> dEnd;
+  auto sr = std::lower_bound(h->snapRec.begin(), h->snapRec.begin() + h->nSnap, rec);
+  const bool haveD = sr != h->snapRec.begin() + h->nSnap && *sr == rec;
+  const size_t dl = 4 + 3 * (size_t)h->snapNc;
+  if (haveD) {
+    rxMemAssign(adjointSweep, dEnd, dl, 0.0);
+    lsAdjDoseGet(h->ind, h->snapNc, dEnd.data());
+    lsAdjDoseSet(h->ind, h->snapNc, &h->snapV[(size_t)(sr - h->snapRec.begin()) * dl]);
+  }
   h->sp.eval(t, z, true);
+  if (haveD) lsAdjDoseSet(h->ind, h->snapNc, dEnd.data());
   h->ind->idx = idx0;
   const double *H = h->sp.H2();
   for (const rk4sSpHold::Cov &c : h->cov) {
+    if (seed[c.o] == 0.0) continue;   // a zero seed adds nothing (0 * a non-finite derivative would be NaN)
     const double v = seed[c.o] * H[c.k];
     if (c.to < h->nB) cov[c.to] += v; else mu[c.to - h->nB] += v;
   }
   return 1;
+}
+// the forward solve's dose history at observation record rec (nc: compartments the history is kept for)
+extern "C" void rk4sSpObsSnap(void *p, rx_solving_options_ind *ind, int rec, int nc) {
+  if (p == NULL || ind->tlastS == NULL) return;
+  rk4sSpHold *h = (rk4sSpHold *)p;
+  const size_t dl = 4 + 3 * (size_t)nc;
+  if (h->nSnap >= (int)h->snapRec.size()) return;
+  if (h->snapNc != nc || h->snapV.empty()) { h->snapNc = nc; rxMemAssign(adjointSweep, h->snapV, h->snapRec.size() * dl, 0.0); }
+  h->snapRec[h->nSnap] = rec;
+  lsAdjDoseGet(ind, nc, &h->snapV[(size_t)h->nSnap * dl]);
+  ++h->nSnap;
 }
 extern "C" void rk4sSpClose(void *p) {
   if (p == NULL) return;
