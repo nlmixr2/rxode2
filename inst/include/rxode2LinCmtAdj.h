@@ -2,6 +2,7 @@
 #define RXODE2_LINCMT_ADJ_H
 /* Driver of the linCmt costate sweep (rxode2lincmt's linCmtAdjSweep) for one subject.
  *
+ * (The two entry points are table slots 149-150 in rxode2ptr.h, as function pointers.)
  * Use: rxode2LinCmtAdjSet(cb, ctx) before a solve.  Every pure-linCmt subject then records its tape while
  * it solves; right after the forward solve cb(ind, id, ctx) runs on the solver thread and calls
  * rxode2LinCmtAdjGrad(ind, &req); the tape is freed afterwards.  rxode2LinCmtAdjSet(NULL, NULL) clears it
@@ -42,8 +43,6 @@ typedef struct rxLcAdjReq_s {
   const char *msg;                   /* out: reason when why != 0 */
 } rxLcAdjReq;
 typedef int (*rxLcAdjCb_t)(struct rx_solving_options_ind_s *ind, int id, void *ctx);
-void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx);
-int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q);
 #if defined(__cplusplus)
 }
 #endif
