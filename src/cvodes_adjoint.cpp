@@ -458,8 +458,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   std::vector<cvJump> jumpRec;
   bool recJumps = op->hasDelay && op->adjDtauOff >= 0;
   std::vector<double> yPre(nBase);
-  int _infusOnCmt = -1; double _infusOnPre = 0.0;
-  int _lagRateCmt = -1, _lagRateWhI = 0, _lagRateKey = -1; double _lagRatePre = 0.0;   // infusion start/stop
+  int _infusOnCmt = -1, _infusOnRaw = -1; double _infusOnPre = 0.0;
+  int _lagRateCmt = -1, _lagRateWhI = 0, _lagRateKey = -1, _lagRateRaw = -1; double _lagRatePre = 0.0;   // infusion start/stop
   double *yp;
   hist.newSeg();   // segment 0 begins at t0
   // The on flags and dose history each history segment was integrated with
@@ -488,7 +488,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     cvB_record(&hist, &fu, tNow, ypNow);
   };
   // a compartment-off record is refused (a solve error, not a wrong adjoint)
-  // when it moves with a modeled lag time, or ends a running infusion whose
+  // when its compartment has a modeled lag time (a lagged dose that lands
+  // while it is off switches it on at a moving time), or ends a running infusion whose
   // modeled rate, duration or bioavailability windows are not reconstructed
   // past it; offRefused: before the record is applied
   std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
@@ -604,6 +605,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             int _wh, _c, _wh100, _wh0; getWh(_ev, &_wh, &_c, &_wh100, &_lagRateWhI, &_wh0);
             _lagRatePre = ind->InfusionRate[_lagRateCmt];
             _lagRateKey = rk4sInfusionStartKey(ind, ind->ix[i]);
+            _lagRateRaw = ind->ix[i];
           }
         }
         if (isDose(_ev)) {
@@ -639,13 +641,15 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
               evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff});
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
+              // F*amt (amt, and durMult for dur()) is re-read with R after handleEvid1;
+              // a copy over its source's window keeps this read of its own f()
               double _raw = getDose(ind, ind->ix[i]);
               double _amt = getAmt(ind, ind->id, _cmt, _raw, xout, yp);
               infusRec.push_back({xout, R_PosInf, _cmt, 0.0, _amt,
                                   (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, _raw,
                                   _whI == EVIDF_MODEL_DUR_ON, 0, -1});
               infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
-              _infusOnCmt = _cmt;   // R captured after handleEvid1
+              _infusOnCmt = _cmt; _infusOnRaw = ind->ix[i];   // R captured after handleEvid1
               _infusOnPre = ind->InfusionRate[_cmt];
             } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
               int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, ind->ix[i]));
@@ -693,7 +697,13 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
         // into the same cmt already contributes to InfusionRate
-        infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
+        cvInfus &W = infusRec.back();
+        W.R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
+        // F*amt as updateRate()/updateDur() read it, with this dose in the dose history
+        if (_infusOnRaw >= 0 && !rxIiFOnly(getIi(ind, _infusOnRaw))) {
+          W.amt = getModeledInfusionAmt(ind, _infusOnRaw, _infusOnCmt, yp);
+          if (W.isDur) W.durMult = W.amt;
+        }
         _infusOnCmt = -1;
       }
       if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
@@ -708,7 +718,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           double _f = getAmt(ind, ind->id, _lagRateCmt, 1.0, xout, yp);
           if (_f != 0.0 && _dR > 0.0) {
             cvInfus _w = {xout, R_PosInf, _lagRateCmt, _dR, 0.0, 0.0, 0.0, _isDur};
-            _w.fixed = true; _w.dfW = _isDur ? _dR / _f : 0.0; _w.key = _lagRateKey;
+            _w.fixed = true; _w.dfW = _isDur ? getDose(ind, _lagRateRaw) : 0.0; _w.key = _lagRateKey;   // the raw rate
             infusRec.push_back(_w);
           } else if (_f != 0.0) {
             int _wi = cvInfusCloseIdx(infusRec, _lagRateCmt, true, _isDur, _lagRateKey);
@@ -717,7 +727,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               F.tOff = xout; F.offSeq = seq;
               if (_yOff < 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
               F.offY = _yOff;
-              if (!_isDur) F.dfW = -_dR * (xout - F.tOn) / _f;
+              // F stretches the window's data-time length (handleInfusionItem()): t_off moves by it times dF
+              if (!_isDur) {
+                double _d0 = rk4sFOnlyD0(ind, _lagRateRaw);
+                F.dfW = -_dR * (_d0 > 0.0 ? _d0 : (xout - F.tOn) / _f);
+              }
             }
           }
         }
@@ -822,9 +836,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
-  for (int oi = (int)obsT.size() - 1; bok && oi >= 0; --oi) {
-    double ti = obsT[oi]; int solveIdx = obsIx[oi], si = obsSeq[oi];
-    double *out = getSolve(solveIdx);
+  // The backward from observation oi for nk starting costates: seedOf(k, lam) fills the costate of the
+  // observed state (e_k, or a seed callback's covector), put(k, g) takes its gradient (np).  false: the
+  // backward failed.
+  auto obsSweep = [&](int oi, int nk, auto &&seedOf, auto &&put) -> bool {
+    double ti = obsT[oi]; int si = obsSeq[oi];
+    std::vector<double> seedV(nBase), gV(np);
     // A reset processed before the observation zeroes the costate (dy_k(ti)/dp
     // depends only on the post-reset window), so the sweep only needs to reach
     // the most recent such reset; below tReset the costate is 0 and mu is frozen.
@@ -863,12 +880,13 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       bps.swap(keep);
       bu.ti = ti;
     }
-    for (int k = 0; bok && k < nBase; ++k) {
-      for (int j = 0; j < nBase; ++j) NV_Ith_S(B, j) = (j == k) ? 1.0 : 0.0;
+    for (int k = 0; bok && k < nk; ++k) {
+      seedOf(k, seedV.data());
+      for (int j = 0; j < nBase; ++j) NV_Ith_S(B, j) = seedV[j];
       for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) = 0.0;
       if (bu.dde) {
         bu.lam.clear();
-        for (int j = 0; j < nBase; ++j) bu.lamTop[j] = (j == k) ? 1.0 : 0.0;
+        for (int j = 0; j < nBase; ++j) bu.lamTop[j] = seedV[j];
       }
       if (CVodeReInit(bmem, (sunrealtype)ti, B) < 0) { bok = 0; break; }
       // integrate ti -> each event (applying its costate jump) -> tStop; mu (the
@@ -961,7 +979,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       for (int p = 0; p < np; ++p) {
         double ini = 0.0;
         if (dx0P) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0P[q * np + p];
-        out[sensOff + k * np + p] = NV_Ith_S(B, nBase + p) + ini;
+        gV[p] = NV_Ith_S(B, nBase + p) + ini;
       }
       // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,
       // multiply) jumps delay(y_j, tau_ij), and so f_i, at xi = t_e + tau_ij:
@@ -1029,9 +1047,50 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           cvB_lamAt(&bu, ar.xi, ls);
           double li = ls[ar.i];
           const double *dt = &ind->lhs[op->adjDtauOff + (ar.i * nBase + ar.j) * np];
-          for (int p = 0; p < np; ++p) out[sensOff + k * np + p] += -li * share[a] * (dt[p] + dlagv[p]);
+          for (int p = 0; p < np; ++p) gV[p] += -li * share[a] * (dt[p] + dlagv[p]);
         }
       }
+      put(k, gV.data());
+    }
+    return bok != 0;
+  };
+  if (bok && rk4sSeedActive()) {
+    // Seeded (.rxAdjointSeeded()): every term is linear in the costate, so the backward from each
+    // observation starts at its covector and the gradients add up.  ok[cSub] is set by rk4sSeedRun().
+    std::vector<int> obsOf(ind->n_all_times, -1);
+    for (int oi = 0; oi < (int)obsIx.size(); ++oi) obsOf[obsIx[oi]] = oi;
+    auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
+      std::fill(g.begin(), g.end(), 0.0);
+      for (int o = (int)obsI.size() - 1; o >= 0; --o) {
+        const double *c = &cv[(size_t)o * nBase];
+        // the backward starts at the covector scaled to unit size (CVODE's absolute tolerance applies to the
+        // costate as it does to a unit seed); the gradient is scaled back, exact by linearity
+        double sc = 0.0;
+        bool fin = true;   // a non-finite covector declines the subject before any backward starts
+        for (int j = 0; j < nBase; ++j) { fin = fin && std::isfinite(c[j]); sc = std::max(sc, fabs(c[j])); }
+        const int oi = obsI[o] < (int)obsOf.size() ? obsOf[obsI[o]] : -1;
+        if (fin && sc == 0.0) continue;
+        bool done = fin && oi >= 0 &&
+          obsSweep(oi, 1, [&](int, double *l) { for (int j = 0; j < nBase; ++j) l[j] = c[j] / sc; },
+                   [&](int, const double *r) { for (int p = 0; p < np; ++p) g[p] += sc * r[p]; });
+        if (!done) { std::fill(g.begin(), g.end(), R_NaN); return; }
+      }
+    };
+    auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cvs, double *g) {
+      rxAdjVec cv((size_t)obsI.size() * nBase);
+      std::vector<double> gk(np);
+      for (size_t k = 0; k < cvs.size(); ++k) {
+        std::copy(cvs[k], cvs[k] + cv.size(), cv.begin());
+        runSet(obsI, cv, gk);
+        std::copy(gk.begin(), gk.end(), g + k * np);
+      }
+    };
+    rk4sSeedRun(op, ind, cSub, nBase, np, NULL, runSet, runSets, false);
+  } else {
+    for (int oi = (int)obsT.size() - 1; bok && oi >= 0; --oi) {
+      double *out = getSolve(obsIx[oi]);
+      obsSweep(oi, nBase, [&](int k, double *l) { for (int j = 0; j < nBase; ++j) l[j] = (j == k) ? 1.0 : 0.0; },
+               [&](int k, const double *r) { for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = r[p]; });
     }
   }
 
