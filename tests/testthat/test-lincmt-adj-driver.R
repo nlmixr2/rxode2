@@ -223,4 +223,50 @@ rxTest({
     expect_identical(r$why, 20L)
     expect_match(r$msg, "time-varying")
   })
+  # observations at an infusion stop, a bolus, an infusion start or another observation have no tape row of their
+  # own (dt = 0); their seed and the direct 1/v1 term go on the row before
+  test_that("costate sweep seeds observations that coincide with other records", {
+    drv <- .rxLinCmtAdjGrad
+    mod <- suppressWarnings(rxode2(
+      "cp=linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, q, vp, q2, vp2, ka)"))
+    full <- function(p) {
+      f <- c(cl = 2.1, v = 21, q = 0, vp = 1, q2 = 0, vp2 = 1, ka = 1.3)
+      f[names(p)] <- p
+      f
+    }
+    p <- c(cl = 2.1, v = 21)
+    ev <- function(t, evid, amt, rate) data.frame(id = 1L, time = t, evid = evid, cmt = 1L, amt = amt, rate = rate)
+    cases <- list(
+      stop = ev(c(0, 1, 3, 5, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), c(20, 0, 0, 0, 0, 0)),
+      bolus = ev(c(0, 1, 4, 4, 8, 10), c(1L, 0L, 1L, 0L, 0L, 0L), c(100, 0, 50, 0, 0, 0), 0),
+      start = ev(c(0, 1, 4, 4, 8, 10), c(1L, 0L, 1L, 0L, 0L, 0L), c(100, 0, 60, 0, 0, 0), c(0, 0, 20, 0, 0, 0)),
+      twoObs = ev(c(0, 1, 3, 3, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), 0),
+      stopTwoObs = ev(c(0, 1, 5, 5, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), c(20, 0, 0, 0, 0, 0))
+    )
+    for (nm in names(cases)) {
+      e <- cases[[nm]]
+      e <- e[order(e$time, e$evid == 0), ]
+      isObs <- e$evid == 0L
+      w <- seq(1, by = 0.7, length.out = sum(isObs)) * rep(c(1, -1), length.out = sum(isObs))
+      spec <- list(th = unname(p), geo = c(1, 0, 1, 2, 0), wPred = w, dslot = as.vector(diag(2)), lane = integer(0), wLane = numeric(0))
+      r <- drv(mod, full(p), e, spec)
+      fof <- function(pp) {
+        o <- rxSolve(mod, full(pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+        sum(w * o$cp)
+      }
+      fd <- vapply(1:2, function(i) {
+        h <- 1e-4 * p[i]; up <- dn <- p; up[i] <- up[i] + h; dn[i] <- dn[i] - h
+        (fof(up) - fof(dn)) / (2 * h)
+      }, 0)
+      expect_equal(r$why, 0L, info = nm)
+      expect_equal(unname(r$grad), fd, tolerance = 1e-6, info = nm)
+    }
+    # a dose parameter (here a zero dA) with an observation behind a dose at the dose's time: refused, not wrong
+    e <- cases$bolus
+    spec <- list(th = unname(p), geo = c(1, 0, 1, 2, 0), wPred = c(1, -0.7, 1.4, -2.1), dslot = as.vector(diag(2)),
+                 dA = rep(0, 4), lane = integer(0), wLane = numeric(0))
+    r <- drv(mod, full(p), e, spec)
+    expect_identical(r$why, 24L)
+    expect_match(r$msg, "time of a dose")
+  })
 })
