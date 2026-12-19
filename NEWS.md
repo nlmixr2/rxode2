@@ -34,6 +34,12 @@
   can cover these models (#2219).  The same holds for a fixed infusion with an
   eta in its lag: the contracted states (named `rx_sg_*`) get a bolus at the
   start and the opposite one at the stop.
+- A very long generated `dydt()`, `calc_lhs()` or subject-level function (240 KB of statements or more) is cut into
+  several smaller C functions, so that the compile time grows with the size of the model instead of faster than it
+  (the forward outer sensitivity model of a large FOCEI fit: 307 to 100 s).  The values are bitwise the same;
+  `options(rxode2.chunk.bytes = 0)` turns it off; the option is part of the model cache key.  With gcc on a build
+  that fuses multiply-add (`__FP_FAST_FMA`, e.g. aarch64) a cut could change the last bit, so there it is only
+  done when `rxode2.chunk.bytes` is set.
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
