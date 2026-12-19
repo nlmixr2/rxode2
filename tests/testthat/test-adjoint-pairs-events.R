@@ -639,7 +639,7 @@ rxTest({
     }
   })
 
-  test_that("a multiply record together with a modeled rate, duration or bioavailability of the infusions: rows formed; a lag time on its compartment: NA", {
+  test_that("a multiply record together with a modeled rate, duration or bioavailability of the infusions: rows formed; a lag time on its compartment: served", {
     .mod <- "exp(%s + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
     .evM <- function(cmt, rate = 0, dur = 0, mcmt = cmt, tm = 2.5) {
       .d <- rbind(
@@ -667,9 +667,11 @@ rxTest({
     .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, mcmt = "depot")))
     .Mld <- .mk(sprintf("alag(depot) = %s", sprintf(.mod, "-0.7")))
     .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, mcmt = "central")))
-    # the lag time of the record's own compartment moves the record: its second-order terms are not formed
-    expect_true(all(is.na(.run(.Ml, .p3[1, ], .evM("central", rate = 40))$pair[[1]])))
-    expect_true(all(is.na(.run(.Mld, .p3[1, ], .evM("depot", rate = 40))$pair[[1]])))
+    # the lag time of the record's own compartment moves the record: its moving-time terms (K-mapped lag rows)
+    .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, tm = 1.5)))
+    .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, tm = 1.5)))
+    .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, tm = 4)))
+    .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, tm = 4)))
   })
 
   test_that("a lag time that reads a direction with two boluses into the lagged compartment landing together", {
