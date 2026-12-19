@@ -3588,7 +3588,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (E.type == 5 || E.type == 6) {
             const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;
             // (the lag of c reads a direction / a tangent the terms need is not carried)
-            bool lagM = false;   // the lag of c reads a direction: the moving record's second-order terms (lagX, K-mapped)
+            // (the lag of c reads a direction: the moving record's second-order terms, lagX K-mapped)
+            bool lagM = false;
             if (E.type == 6 && prOn && (mrc < 0 || !multPlain(E.cmt))) {
               lagM = mrc == 0 && lagMap &&
                      lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0, &E.factor);
