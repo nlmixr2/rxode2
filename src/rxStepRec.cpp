@@ -9,7 +9,7 @@
 // therefore keeps the record of its latest solve in a buffer of its own (hot in the cache: a repeat of the same subject
 // overwrites it) and hands it to the subject's slot only when another subject's solve ends on the thread, or when the
 // gradient asks (flush); a sequence number lets the latest solve of a subject win when two threads held one.
-// valid is read without the slot mutex (rxStepKeepAsk, rxStepKeepGet from several threads): atomic, released after the swap.
+// valid is read without the slot mutex (rxStepKeepAsk, rxStepKeepGet from several threads): atomic, set after the swap.
 // failSeq: the sequence number of the latest failed solve of the subject; a record older than it is never published.
 struct rxStepKeepSlot {
   std::atomic<bool> valid{false}; bool allow = false, done = false; unsigned long seq = 0, failSeq = 0; rxStepRec rec;
