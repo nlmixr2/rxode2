@@ -101,18 +101,49 @@ static double rateBar(const LcRow &row, const double *rb) {
   return (row.rec.rc != 0.0 ? rb[4] : 0.0) + (row.rec.rd != 0.0 ? rb[5] : 0.0);
 }
 
-// one infusion record: start bar of its first row, stop bar of the last row of the run it starts, rate bars of the run
+// the dose of record i of the subject's event order (extra doses, such as lagged ones, have a negative raw index)
+static double recDose(const rx_solving_options_ind *ind, int raw) {
+  return raw >= 0 ? ind->dose[raw] : ind->extraDoseDose[-1 - raw];
+}
+// the infusion stop records (a fixed infusion has +rate at its start and -rate at its stop; a stop sorts before a
+// start at the same time), as positions in the event order
+static std::vector<int> infStops(const rx_solving_options_ind *ind) {
+  std::vector<int> st;
+  for (int i = 0; i < ind->n_all_times; i++) {
+    const int raw = ind->ix[i];
+    if (getEvid(const_cast<rx_solving_options_ind *>(ind), raw) >= 10000 && recDose(ind, raw) < 0.0) st.push_back(i);
+  }
+  return st;
+}
+
+// whether another infusion record starts before record j's infusion stops (stop < 0: it never stops)
+static bool infusionOverlaps(const rxLcAdjReq *q, int j, int stop) {
+  for (int jj = 0; jj < q->nDose; jj++)
+    if (jj != j && q->doseInf[jj] && q->doseRec[jj] > q->doseRec[j] && (stop < 0 || q->doseRec[jj] < stop)) return true;
+  return false;
+}
+
+// one infusion record: start bar of its first row, stop bar of the last row up to its stop record, rate bars of those
+// rows. Another infusion starting before this one stops is not covered (two rates would add in the rows); a start
+// where this one stops (the total rate changes at one time) is: the rows end at the stop record
 static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
-                         const double *rbar, double *grad, int j, int k, const DoseIn &d) {
+                         const double *rbar, double *grad, const std::vector<int> &stops, int j, int k,
+                         const DoseIn &d) {
   if (rows[k].rec.ss != 0) return refuse(q, 23, "not covered: a modelled steady-state infusion");
   if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
     return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
   int ke = k;
-  while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
-  for (int jj = 0; jj < q->nDose; jj++) {
-    int kk = (jj == j || !q->doseInf[jj]) ? -1 : rowOf(ti, q->doseRec[jj]);
-    if (kk > k && kk <= ke) return refuse(q, 22, "not covered: overlapping infusions");
+  int stop = -1;
+  for (size_t s = 0; s < stops.size() && stop < 0; s++)
+    if (stops[s] > q->doseRec[j]) stop = stops[s];
+  if (stop < 0) {
+    while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
+  } else {
+    while (ke + 1 < nt && ti[ke + 1] <= stop) ke++;
+    if (rows[ke].rec.rd == 0.0 && rows[ke].rec.rc == 0.0)
+      return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
   }
+  if (infusionOverlaps(q, j, stop)) return refuse(q, 22, "not covered: overlapping infusions");
   double rBar = 0.0;
   for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
   const double sBar = rbar[(size_t)k * 7 + 2], eBar = rbar[(size_t)ke * 7 + 3];
@@ -140,7 +171,8 @@ static void secondOrderSlots(const rxLcAdjReq *q, double *grad, int nSlot, int s
 
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
-                     const double *pbar, const double *rbar, double *grad, int nSlot, int set) {
+                     const std::vector<int> &stops, const double *pbar, const double *rbar, double *grad, int nSlot,
+                     int set) {
   const int ncs = q->ncs;
   for (int m = 0; m < ncs; m++) grad[m] = 0.0;
   for (int s = 0; s < nSlot && q->dslot != NULL; s++)
@@ -151,7 +183,7 @@ static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector
     if (k < 0) continue;  // after the last observation: no effect
     const DoseIn d = doseIn(q, j);
     if (q->doseInf[j]) {
-      if (!chainInfusion(q, rows, nt, ti, rbar, grad, j, k, d)) return 0;
+      if (!chainInfusion(q, rows, nt, ti, rbar, grad, stops, j, k, d)) return 0;
       continue;
     }
     if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
@@ -229,9 +261,10 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   }
   if (a.nTape != nt) return refuse(q, 34, "tape rows and sweep rows differ");
   for (size_t i = 0; i < pbar.size(); i++) pbar[i] += direct[i];
+  const std::vector<int> stops = infStops(ind);
   for (int s = 0; s < nS; s++)
-    if (!chainBars(q, rows, nt, ti, &pbar[(size_t)nSlot * s], &rbar[(size_t)nt * 7 * s], q->grad + (size_t)s * q->ncs,
-                   nSlot, s))
+    if (!chainBars(q, rows, nt, ti, stops, &pbar[(size_t)nSlot * s], &rbar[(size_t)nt * 7 * s],
+                   q->grad + (size_t)s * q->ncs, nSlot, s))
       return 0;
   return 1;
 }
@@ -264,16 +297,14 @@ template <> std::vector<int> vecOf<int>(SEXP l, const char *nm) {
 int testCb(struct rx_solving_options_ind_s *ind, int id, void *) {
   tr.nCalls++;
   // the records of the solved subject: observations, dose records (lagged doses are their own records; the
-  // second record of an infusion pair is its stop)
+  // infusion start has dose > 0, its stop dose < 0)
   tr.obsRow.clear(); tr.doseRec.clear(); tr.doseInf.clear();
-  bool inInf = false;
   for (int i = 0; i < ind->n_all_times; i++) {
     int raw = ind->ix[i], ev = getEvid(ind, raw);
     tr.dump2.push_back(i); tr.dump2.push_back(ev); tr.dump2.push_back(getTime(raw, ind));
     if (ev == 0) tr.obsRow.push_back(i);
     else if (ev >= 10000) {
-      if (!inInf) { tr.doseRec.push_back(i); tr.doseInf.push_back(1); }
-      inInf = !inInf;
+      if (recDose(ind, raw) > 0.0) { tr.doseRec.push_back(i); tr.doseInf.push_back(1); }
     } else if (ev >= 100) { tr.doseRec.push_back(i); tr.doseInf.push_back(0); }
   }
   rxLcAdjReq &q = tr.q;
