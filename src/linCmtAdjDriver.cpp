@@ -68,6 +68,9 @@ int rxLcAdjActive(void) { return adjFn.load() != NULL; }
 
 void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx) {
   adjCtx = ctx;
+  // resolve rxode2lincmt's entry points here, on the calling (main) thread: rxLcAdjBegin() runs in the parallel
+  // subject loop, where the first lazy lcBind() would write the three function pointers from several threads
+  if (fn != NULL) lcBind();
   adjFn.store(fn);
 }
 
@@ -153,9 +156,11 @@ static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, in
     // its own: its amount is what the last row up to it ended with, plus the dose that entered at that time
     int k = -1;
     for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
+    // (before the first row, at the first record time: the amount the first row starts with, and nothing but this
+    // direct term depends on a slot there)
     double cenAmt = k >= 0 ? rows[k].after[cen] : 0.0;
-    if (k >= 0 && rows[k].idx != q->obsRow[o] && k + 1 < nt) cenAmt = rows[k + 1].before[cen];
-    if (k >= 0) direct[1] -= q->wPred[o] * cenAmt / (v1 * v1);
+    if ((k < 0 || rows[k].idx != q->obsRow[o]) && k + 1 < nt) cenAmt = rows[k + 1].before[cen];
+    direct[1] -= q->wPred[o] * cenAmt / (v1 * v1);
   }
 }
 
