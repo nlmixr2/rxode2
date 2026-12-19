@@ -214,23 +214,44 @@ rxTest({
       e <- e[order(e$time, e$evid == 0), ]
       isObs <- e$evid == 0L
       w <- seq(1, by = 0.7, length.out = sum(isObs)) * rep(c(1, -1), length.out = sum(isObs))
-      spec <- list(th = unname(p), geo = c(1, 0, 1, 2, 0), wPred = w, dslot = as.vector(diag(2)), lane = integer(0), wLane = numeric(0))
+      spec <- list(
+        th = unname(p),
+        geo = c(1, 0, 1, 2, 0),
+        wPred = w,
+        dslot = as.vector(diag(2)),
+        lane = integer(0),
+        wLane = numeric(0)
+      )
       r <- drv(mod, full(p), e, spec)
       fof <- function(pp) {
         o <- rxSolve(mod, full(pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
         sum(w * o$cp)
       }
-      fd <- vapply(1:2, function(i) {
-        h <- 1e-4 * p[i]; up <- dn <- p; up[i] <- up[i] + h; dn[i] <- dn[i] - h
-        (fof(up) - fof(dn)) / (2 * h)
-      }, 0)
+      fd <- vapply(
+        1:2,
+        function(i) {
+          h <- 1e-4 * p[i]
+          up <- dn <- p
+          up[i] <- up[i] + h
+          dn[i] <- dn[i] - h
+          (fof(up) - fof(dn)) / (2 * h)
+        },
+        0
+      )
       expect_equal(r$why, 0L, info = nm)
       expect_equal(unname(r$grad), fd, tolerance = 1e-6, info = nm)
     }
     # a dose parameter (here a zero dA) with an observation behind a dose at the dose's time: refused, not wrong
     e <- cases$bolus
-    spec <- list(th = unname(p), geo = c(1, 0, 1, 2, 0), wPred = c(1, -0.7, 1.4, -2.1), dslot = as.vector(diag(2)),
-                 dA = rep(0, 4), lane = integer(0), wLane = numeric(0))
+    spec <- list(
+      th = unname(p),
+      geo = c(1, 0, 1, 2, 0),
+      wPred = c(1, -0.7, 1.4, -2.1),
+      dslot = as.vector(diag(2)),
+      dA = rep(0, 4),
+      lane = integer(0),
+      wLane = numeric(0)
+    )
     r <- drv(mod, full(p), e, spec)
     expect_identical(r$why, 24L)
     expect_match(r$msg, "time of a dose")
