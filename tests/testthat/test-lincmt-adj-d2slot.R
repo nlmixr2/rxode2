@@ -4,7 +4,11 @@ rxTest({
     "rxode2lincmt without the costate-sweep entries"
   )
   # the driver reports what its request struct serves, so nlmixr2est can decline an older driver visibly
-  .Call("_rxTestLinCmtAdjArm", list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0)), PACKAGE = "rxode2")
+  .Call(
+    "_rxTestLinCmtAdjArm",
+    list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0)),
+    PACKAGE = "rxode2"
+  )
   testthat::expect_true(all(c("nSet", "d2slot") %in% .Call("_rxTestLinCmtAdjResult", PACKAGE = "rxode2")$caps))
   # Second-order slot terms of the linCmt costate driver.  A seed on a'_l = dA_c/deta_l rides as lane weights
   # aSeed * dslot_e/deta_l; the driver adds sum_o,l aSeed[o,l] sum_s g[o,s] d2slot[s,l,m] for the derivative of those
@@ -39,7 +43,9 @@ rxTest({
   )
   .evIv <- .evOral
   .evIv$cmt <- 1L
-  .slotNames <- function(ncmt, oral) c("cl", "v", if (ncmt >= 2) c("q", "vp"), if (ncmt >= 3) c("q2", "vp2"), if (oral) "ka")
+  .slotNames <- function(ncmt, oral) {
+    c("cl", "v", if (ncmt >= 2) c("q", "vp"), if (ncmt >= 3) c("q2", "vp2"), if (oral) "ka")
+  }
   .base <- c(cl = 2.1, v = 21, q = 3.3, vp = 43, q2 = 0.9, vp2 = 61, ka = 1.3, fd = 0.8, lagd = 0.45)
   .full <- function(p) {
     f <- c(cl = 2.1, v = 21, q = 0, vp = 1, q2 = 0, vp2 = 1, ka = 1.3, fd = 1, lagd = 0)
@@ -65,7 +71,9 @@ rxTest({
         Dm <- function(cs) {
           # D[s, l] = d slot_s / d eta_l at eta = 0
           D <- matrix(0, nSlot, nEta)
-          for (s in seq_len(nSlot)) D[s, ] <- cs[s] * (cc[s, ] + dd[s, ] * cs[nxt[s]])
+          for (s in seq_len(nSlot)) {
+            D[s, ] <- cs[s] * (cc[s, ] + dd[s, ] * cs[nxt[s]])
+          }
           D
         }
         d2 <- array(0, c(nSlot, nEta, ncs)) # d D[s, l] / d cs_m
@@ -158,8 +166,15 @@ rxTest({
     p <- .base[c("cl", "v", "ka")]
     ev <- .evOral
     nObs <- sum(ev$evid == 0L)
-    spec <- list(th = unname(p), geo = c(ncmt, 1, 1, 3, 0, 1, 1), wPred = rep(1, nObs), dslot = as.vector(diag(3)),
-                 lane = integer(0), wLane = numeric(0), aSeed = rep(1, nObs))
+    spec <- list(
+      th = unname(p),
+      geo = c(ncmt, 1, 1, 3, 0, 1, 1),
+      wPred = rep(1, nObs),
+      dslot = as.vector(diag(3)),
+      lane = integer(0),
+      wLane = numeric(0),
+      aSeed = rep(1, nObs)
+    )
     r <- .rxLinCmtAdjGrad(.mod(ncmt, 1L), .full(p), ev, spec)
     expect_identical(r$why, 2L)
     expect_match(r$msg, "g and d2slot")
