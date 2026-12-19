@@ -102,7 +102,12 @@ test_that("sensitivities through a lagged variable in d/dt() match a finite diff
 
 test_that("pruned models with a lagged variable in f()/alag()/rate()/dur() compile and solve finite", {
   skip_if_not_installed("symengine")
-  for (.d in list(list("f(depot) <- bio", 0), list("alag(depot) <- 0.1*bio", 0), list("rate(depot) <- 50*bio", -1), list("dur(depot) <- 2*bio", -2))) {
+  for (.d in list(
+    list("f(depot) <- bio", 0),
+    list("alag(depot) <- 0.1*bio", 0),
+    list("rate(depot) <- 50*bio", -1),
+    list("dur(depot) <- 2*bio", -2)
+  )) {
     .x <- .lagFdCase(.d[[1]], .d[[2]], prune = TRUE)
     expect_true(all(is.finite(unlist(.x$r[, -1]))), info = .d[[1]])
   }
@@ -117,7 +122,9 @@ test_that("a FOCEi fit with a lagged f() variable matches the unlagged model and
       "function() {\n",
       "ini({tka <- 0.2; tcl <- 1.2; tv <- 3.2; tf <- 0.1; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.f ~ 0.1; add.sd <- 0.9})\n",
       "model({\nka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)\nbio <- exp(tf + eta.f)\n",
-      "prev <- ", if (.lag) "lag(bio, 1)" else "bio", "\nf(depot) <- bio\n",
+      "prev <- ",
+      if (.lag) "lag(bio, 1)" else "bio",
+      "\nf(depot) <- bio\n",
       "d/dt(depot) <- -ka * depot\nd/dt(center) <- ka * depot - cl / v * center\n",
       "cp <- center / v + 0 * prev\ncp ~ add(add.sd)\n})\n}"
     )
@@ -126,9 +133,13 @@ test_that("a FOCEi fit with a lagged f() variable matches the unlagged model and
   .d <- nlmixr2data::theo_sd
   .ctl <- function(fast) {
     nlmixr2est::foceiControl(
-      print = 0L, covMethod = "", fast = fast, sigdig = 8,
+      print = 0L,
+      covMethod = "",
+      fast = fast,
+      sigdig = 8,
       rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12),
-      maxOuterIterations = 0L, maxInnerIterations = 300L
+      maxOuterIterations = 0L,
+      maxInnerIterations = 300L
     )
   }
   .fit <- function(.lag, fast) {

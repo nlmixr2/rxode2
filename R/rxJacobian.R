@@ -1109,7 +1109,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
   ## } else {
   ##   .malert("loading into {.pkg symengine} environment...")
   ## }
-  .newmod <- rxS(.newmod, doConst, promoteLinSens = promoteLinSens, pkTime = pkTime, timeSwitch = timeSwitch)
+  .newmod <- rxS(
+    .newmod,
+    doConst,
+    promoteLinSens = promoteLinSens,
+    pkTime = pkTime,
+    timeSwitch = timeSwitch,
+    bindLagged = TRUE
+  )
   if (length(.captures) > 0L) {
     .newmod$..capturedEvid <- .captures
     .newmod$..restoreLines <- .restoreAdaptiveDosing(.captures)
