@@ -194,4 +194,72 @@ rxTest({
     .SD <- .mk("\ndur(central) = exp(tdu)", c(names(.p0), "tdu"), c(.p0, tdu = log(3.2)))
     .multi(.SD, function(i) et(amt = 100 + 30 * i, rate = -2, cmt = "central", ii = 24, ss = 1) |> et(.o))
   })
+
+  # A steady-state record in classic EVID form (ss = 1: 110, ss = 2: 120, an ss infusion: 10210) is not split into an
+  # unlagged ss record and its lagged dose: the whole record lands at its lagged time (issue #2220)
+  .cl <- function(rows, obs) {
+    .d <- rbind(rows, data.frame(time = obs, amt = NA, ii = NA, evid = 0))
+    .d[order(.d$time, .d$evid == 0), ]
+  }
+  .rec <- function(evid, amt, time = 0, ii = 24) data.frame(time = time, amt = amt, ii = ii, evid = evid)
+
+  test_that("a steady-state dose in classic EVID form moves with the lag as a whole (liblsodaadj)", {
+    .S <- .SL(0.9)
+    .t <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 29.4)
+    .check(.S, .cl(.rec(110, 320), .obs), active = "tlag")
+    .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(110, 320, time = 5)), .t), active = "tlag")
+    .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(120, 320, time = 6)), .t), active = "tlag")
+    .check(.SL(30.5), .cl(.rec(110, 320), c(.obs, 31, 40)), active = "tlag")
+    .Si <- .mk("\nalag(central) = exp(tlag)", c(names(.p0), "tlag"), c(.p0, tlag = log(0.7)))
+    .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
+    .check(.Si, .cl(rbind(.rec(10210, 40), .rec(10210, -40, time = 8, ii = 0)), .oD), active = "tlag")
+    # an ss = 2 infusion: its start and stop move with the lag too
+    .i2 <- rbind(
+      .rec(10201, 40, ii = 0),
+      .rec(10201, -40, time = 2, ii = 0),
+      .rec(10220, 40, time = 5),
+      .rec(10220, -40, time = 13, ii = 0)
+    )
+    .check(.Si, .cl(.i2, .oD), active = "tlag")
+  })
+
+  test_that("a steady-state dose in classic EVID form moves with the lag as a whole (one-step methods)", {
+    .S <- .SL(0.9)
+    .t <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 29.4)
+    .Si <- .mk("\nalag(central) = exp(tlag)", c(names(.p0), "tlag"), c(.p0, tlag = log(0.7)))
+    .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
+    for (.m in c("dop853s", "rk4s", "radauiia5s")) {
+      .check(.S, .cl(.rec(110, 320), .obs), active = "tlag", method = .m)
+      .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(110, 320, time = 5)), .t), active = "tlag", method = .m)
+      .check(.S, .cl(rbind(.rec(101, 100, ii = 0), .rec(120, 320, time = 6)), .t), active = "tlag", method = .m)
+      .check(.SL(30.5), .cl(.rec(110, 320), c(.obs, 31, 40)), active = "tlag", method = .m)
+      .check(.Si, .cl(rbind(.rec(10210, 40), .rec(10210, -40, time = 8, ii = 0)), .oD), active = "tlag", method = .m)
+      .i2 <- rbind(
+        .rec(10201, 40, ii = 0),
+        .rec(10201, -40, time = 2, ii = 0),
+        .rec(10220, 40, time = 5),
+        .rec(10220, -40, time = 13, ii = 0)
+      )
+      .check(.Si, .cl(.i2, .oD), active = "tlag", method = .m)
+    }
+    expect_true(.rxAdjointDoseFixes()[["lagSsClassic"]])
+  })
+
+  # A steady-state constant infusion (amt = 0, rate = R, ss = 1: the record 10240) replaces the state at its lagged time
+  # (issue #2429)
+  test_that("a lagged steady-state constant infusion has its lag term", {
+    .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
+    .inf <- et(amt = 0, rate = 40, cmt = "central", ss = 1) |> et(.oD)
+    .later <- et(amt = 100, cmt = "depot") |> et(time = 5, amt = 0, rate = 40, cmt = "central", ss = 1) |> et(.oD)
+    .classic <- .cl(.rec(10240, 40, ii = 0), .oD)
+    for (.m in c("liblsodaadj", "dop853s", "rk4s", "radauiia5s")) {
+      for (.lag in c(0.7, 11)) {
+        .S <- .mk("\nalag(central) = exp(tlag)", c(names(.p0), "tlag"), c(.p0, tlag = log(.lag)))
+        .check(.S, .later, active = "tlag", method = .m)
+      }
+      .check(.S, .inf, active = "tlag", method = .m)
+      .check(.S, .classic, active = "tlag", method = .m)
+    }
+    expect_true(.rxAdjointDoseFixes()[["lagSsInf"]])
+  })
 })

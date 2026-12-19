@@ -60,4 +60,20 @@ rxTest({
     # out-of-range values are still rejected
     expect_error(rxSolve(m, et, safeLog = 3L))
   })
+
+  test_that("an integer power keeps pow()'s subnormal and overflow results", {
+    m <- rxode2({
+      big16 <- big^-16
+      small16 <- small^-16
+      pos3 <- big^3
+      hill <- (1 + small)^-2
+    })
+    p <- c(big = 1e20, small = 1e-20)
+    s <- rxSolve(m, et(1), p, useStdPow = FALSE)
+    expect_equal(s$big16, 1e20^-16)
+    expect_true(s$big16 > 0)
+    expect_equal(s$small16, Inf)
+    expect_equal(s$pos3, 1e60)
+    expect_equal(s$hill, (1 + 1e-20)^-2)
+  })
 })

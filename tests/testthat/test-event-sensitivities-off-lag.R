@@ -1,9 +1,9 @@
 rxTest({
   # A compartment turn-off (evid 2, negative cmt) and a turn-on (evid 2, positive
-  # cmt) of a compartment with a modeled alag() sit at their data time plus the
-  # lag, like a dose.  The forward sensitivities with respect to a parameter of
-  # the lag jump with them; each order is checked against Richardson central
-  # differences of the plain solve.
+  # cmt) of a compartment with a modeled alag() stay at their data time (#2275);
+  # the lagged doses move into and out of the off window.  The forward
+  # sensitivities with respect to a parameter of the lag are checked at each
+  # order against Richardson central differences of the plain solve.
 
   .solve <- function(m, ev, p) {
     rxSolve(m, ev, p, atol = 1e-12, rtol = 1e-12, method = "dop853", returnType = "data.frame")
@@ -64,7 +64,7 @@ rxTest({
   "
   .pOral <- c(tlag = log(1.3), ka = 0.7, k = 0.2)
 
-  test_that("a turn-off and a turn-on of a lagged compartment jump the sensitivities (1st, 2nd, 3rd order)", {
+  test_that("sensitivities with a turn-off and a turn-on of a lagged compartment (1st, 2nd, 3rd order)", {
     ev <- .events(data.frame(
       time = c(0, 2, 5, 8),
       evid = c(1, 2, 2, 1),
@@ -84,7 +84,7 @@ rxTest({
     .check(.oral, .pOral, ev, c("depot", "central"), label = "dose into off")
   })
 
-  test_that("a turn-off and a turn-on of a lagged compartment with inflow jump the sensitivities", {
+  test_that("sensitivities with a turn-off and a turn-on of a lagged compartment with inflow", {
     .inflow <- "
       alag(periph) <- exp(tlag)
       d/dt(central) <- -k * central - q * central + q * periph
@@ -107,7 +107,7 @@ rxTest({
     .check(.inflow, .p, ev, c("central", "periph"), label = "inflow, dose into off")
   })
 
-  test_that("a turn-off with a nonlinear right-hand side jumps the sensitivities", {
+  test_that("sensitivities with a turn-off and a nonlinear right-hand side", {
     .mm <- "
       alag(depot) <- exp(tlag)
       d/dt(depot) <- -ka * depot

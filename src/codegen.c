@@ -476,12 +476,14 @@ static void rdWriteUpdate(const char *tt) {
       j++;
     }
   }
+  // a model without covariates: both calls return at once (approx.cpp), so skip the call
+  const char *g = "if (_solveData->op->do_par_cov) ";
   if (all) {
-    sAppend(&sbOut, "  _update_par_ptr(%s, _cSub, _solveData, _idx);\n", tt);
+    sAppend(&sbOut, "  %s_update_par_ptr(%s, _cSub, _solveData, _idx);\n", g, tt);
     return;
   }
   if (nrd == 0) {
-    sAppend(&sbOut, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", tt);
+    sAppend(&sbOut, "  %s_update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", g, tt);
     return;
   }
   sAppend(&sbOut, "  static const unsigned char _rxRd[%d] = {", nrd);
@@ -491,7 +493,7 @@ static void rdWriteUpdate(const char *tt) {
     sAppend(&sbOut, j ? ",%d" : "%d", rdIsPopulated(i) && _cgRead[i]);
     j++;
   }
-  sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
+  sAppend(&sbOut, "};\n  %s_update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", g, tt, nrd);
 }
 
 // the event-sensitivity derivatives of F()
@@ -1847,7 +1849,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     if (rxgDevClose(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() are closed
     } else if (show_ode == ode_dydt){
-      sAppendN(&sbOut,  "  if (_rxDydtForceCb != NULL) _rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 90);
+      sAppendN(&sbOut,  "  if (*_rxDydtForceNp != 0) "
+               "_rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 88);
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
       //sAppendN(&sbOut, "  free(__ld_DDtStateVar__);\n");

@@ -11,7 +11,14 @@
 \usage{
 addCmtProp(ui, prop = c("f", "lag", "dur", "rate", "ini"), cmt)
 
-addBioavailability(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, f = 0.8)
+addBioavailability(
+  ui,
+  cmt,
+  scale = c("log", "logit"),
+  cmt2 = NULL,
+  f = 0.8,
+  f1 = NULL
+)
 
 addLag(ui, cmt)
 
@@ -45,6 +52,10 @@ form (only with \code{scale = "logit"})}
 
 \item{f}{initial bioavailability fraction, in (0,1), for the logit
 form, or NULL to leave the initial estimate unset}
+
+\item{f1}{name of the fraction variable (only with \code{scale = "logit"});
+by default it is derived from the compartment (\code{f} plus the
+compartment name).  A supplied name must not already be in the model}
 }
 \value{
 rxode2 ui object with property applied
