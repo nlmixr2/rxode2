@@ -186,4 +186,50 @@ rxTest({
     )
     expect_identical(unname(.sens(.m, TRUE)), "d/dt(rx__sens_depot_BY_tf__)=0")
   })
+  test_that("theta-only dose parameters with an infusion, steady state and a covariate: first-order rows equal central differences", {
+    skip_if_not_installed("symengine")
+    ## F and alag from thetas and a covariate (no eta), combined with an infusion
+    ## record, with and without steady state: the first-order sensitivity of the
+    ## states to tf, bf and talag must equal a Richardson central difference
+    .mc <- paste0(
+      .base,
+      "f(depot) <- 1/(1+exp(-(tf+bf*(WT-70)/10)))\n",
+      "alag(depot) <- exp(talag)\n"
+    )
+    .th <- c("tf", "bf", "talag")
+    .p0 <- c(tka = 0.4, tcl = -2, tv = 2, tf = 0.3, bf = 0.2, talag = -1, etaKa = 0, etaCl = 0, etaV = 0)
+    .obs2 <- c(0.7, 1.9, 3.3, 5.1, 9.3, 14.2, 20.5, 29.1)
+    .mk <- function(rate, ss) {
+      .e <- if (rate == 0) {
+        et(amt = 100, cmt = "depot", ii = if (ss) 12 else 0, ss = as.integer(ss))
+      } else {
+        et(amt = 100, cmt = "depot", rate = rate, ii = if (ss) 12 else 0, ss = as.integer(ss))
+      }
+      .e |> et(.obs2) |> as.data.frame()
+    }
+    .sv <- function(m, p, ev) {
+      .ev <- ev
+      .ev$WT <- 85
+      as.data.frame(rxSolve(m, p, .ev, atol = 1e-13, rtol = 1e-13, returnType = "data.frame"))
+    }
+    .ms <- rxode2(.mc, calcSens = .th)
+    for (.r in list(c(0, 0), c(30, 0), c(0, 1), c(30, 1))) {
+      .ev <- .mk(.r[1], .r[2] == 1)
+      .a <- .sv(.ms, .p0, .ev)
+      for (.n in .th) {
+        .fd <- function(h) {
+          .u <- .p0
+          .u[.n] <- .u[.n] + h
+          .d <- .p0
+          .d[.n] <- .d[.n] - h
+          (.sv(rxode2(.mc), .u, .ev)$center - .sv(rxode2(.mc), .d, .ev)$center) / (2 * h)
+        }
+        .r1 <- .fd(1e-3)
+        .r2 <- .fd(5e-4)
+        .ref <- (4 * .r2 - .r1) / 3
+        expect_equal(.a[[paste0("rx__sens_center_BY_", .n, "__")]], .ref, tolerance = 1e-5,
+          info = paste(.n, "rate", .r[1], "ss", .r[2]))
+      }
+    }
+  })
 })
