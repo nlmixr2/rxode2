@@ -358,7 +358,7 @@ static inline double rx_approxP(double v, double *y, int is_locf, int n, int nOr
 // the output walks) it can hold another subject's times; gettime() is used
 // there.
 static inline double rxRecMatchTime(rx_solving_options_ind *ind, int i) {
-  if (ind->timeThread != NULL && ind->inLhs == 0 && ind->isIni == 0) {
+  if (ind->timeThread != NULL && ind->lagParent <= 0 && ind->inLhs == 0 && ind->isIni == 0) {
     return ind->timeThread[ind->ix[i]];
   }
   return (ind->fns && ind->fns->gettime) ? ind->fns->gettime(ind->ix[i], ind) :
@@ -1115,6 +1115,105 @@ static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, int idx, const u
     !rxPushedRec(ind->ix, idx, ind->n_all_times_orig);
 }
 
+// The record interval cache (ind->covC*) of _update_par_ptr(): covariate values read
+// at a time strictly inside the interval between sorted records idx - 1 and idx
+// are constant (locf, nocb, midpoint) or linear in t, whatever the call, so
+// they are kept for the interval instead of searched and filtered per call.
+// Opens the interval of this call; true when t is strictly inside it and the
+// cache applies (the solve's own sorted times, no sampled covariates).
+static inline bool rxCovCacheUsable(rx_solving_options_ind *ind, int idx) {
+  return ind->timeThread != NULL && ind->lagParent <= 0 && ind->inLhs == 0 && ind->isIni == 0 &&
+    !_rxNaCovNoValue && idx >= 1 && idx < ind->n_all_times;
+}
+
+// t is strictly inside (tp, ti), by every measure of the same time
+static inline bool rxCovCacheIn(rx_solving_options *op, double t, double tp, double ti) {
+  return t > tp && t < ti && !isSameTimeOp(t, tp) && !isSameTimeOp(t, ti) &&
+    !isSameTime(t, tp) && !isSameTime(t, ti);
+}
+
+// The sorted record whose interval to the next one holds t strictly inside, or -1
+static int rxCovCacheFind(rx_solving_options_ind *ind, rx_solving_options *op, double t) {
+  int lo = 0, hi = ind->n_all_times - 1;
+  if (t < rxRecMatchTime(ind, lo) || t > rxRecMatchTime(ind, hi)) return -1;
+  while (hi - lo > 1) {
+    int mid = (lo + hi) / 2;
+    if (t < rxRecMatchTime(ind, mid)) hi = mid; else lo = mid;
+  }
+  return rxCovCacheIn(op, t, rxRecMatchTime(ind, lo), rxRecMatchTime(ind, hi)) ? lo : -1;
+}
+
+static inline bool rxCovCacheSame(rx_solving_options_ind *ind, int idx, int i, double tp, double ti) {
+  return ind->covCKey == 1 && ind->covCIdx == idx && ind->covCI == i && ind->covCN == ind->n_all_times &&
+    ind->covCIx0 == ind->ix[i] && ind->covCIx1 == ind->ix[i + 1] &&
+    ind->covCT0 == tp && ind->covCT1 == ti;
+}
+
+// The interval holding t (the last one when t is still inside it), for the
+// record idx the covariates are read at
+static bool rxCovCacheOpen(rx_solving_options_ind *ind, rx_solving_options *op, int idx, double t) {
+  if (!rxCovCacheUsable(ind, idx)) return false;
+  int i = ind->covCKey == 1 ? ind->covCI : -1;
+  if (i < 0 || i >= ind->n_all_times - 1 ||
+      !rxCovCacheIn(op, t, rxRecMatchTime(ind, i), rxRecMatchTime(ind, i + 1))) {
+    i = rxCovCacheFind(ind, op, t);
+    if (i < 0) return false;
+  }
+  double tp = rxRecMatchTime(ind, i), ti = rxRecMatchTime(ind, i + 1);
+  if (!rxCovCacheSame(ind, idx, i, tp, ti)) {
+    ind->covCKey = 1; ind->covCIdx = idx; ind->covCI = i; ind->covCN = ind->n_all_times;
+    ind->covCIx0 = ind->ix[i]; ind->covCIx1 = ind->ix[i + 1];
+    ind->covCT0 = tp; ind->covCT1 = ti;
+    ind->covCMask[0] = ind->covCMask[1] = ind->covCLin[0] = ind->covCLin[1] = 0;
+  }
+  // addl repeats and NA records are read differently inside a solver step
+  ind->covCState = rxCovInStep(ind, op) ? 1 : 0;
+  return true;
+}
+
+// The cached value of covariate k at t, inside the open interval
+static inline double rxCovCacheGet(rx_solving_options_ind *ind, int k, double t) {
+  const double *c = ind->covCV[ind->covCState][k];
+  if (!(ind->covCLin[ind->covCState] & (1u << k))) return c[0];
+  return c[0] + (c[1] - c[0]) * ((t - c[2])/(c[3] - c[2]));
+}
+
+// Covariate k of this call from the interval cache (cacheOn: the call is
+// strictly inside it) when it is there
+static inline bool rxCovCacheHit(rx_solving_options_ind *ind, rx_solving_options *op, bool cacheOn,
+                                 int k, double t, double *v) {
+  if (!cacheOn || k >= 32 || k == op->cmtCov || !(ind->covCMask[ind->covCState] & (1u << k))) {
+    return false;
+  }
+  *v = rxCovCacheGet(ind, k, t);
+  return true;
+}
+
+// Keep covariate k, read at t inside the open interval as v.  A linear
+// covariate keeps the two records it interpolates between (rxApproxLinear()).
+static void rxCovCachePut(rx_solving_options_ind *ind, rx_solving_options *op, double *y,
+                          int k, int is_locf, double v) {
+  if (k >= 32 || k == op->cmtCov) return;
+  int s = ind->covCState;
+  double *c = ind->covCV[s][k];
+  unsigned int b = 1u << k;
+  ind->covCMask[s] |= b;
+  c[0] = v;
+  if (is_locf != 0) return;
+  const int *ix = ind->ix;
+  int n = ind->n_all_times, nOrig = ind->n_all_times_orig;
+  int idxLow = ind->covCI, idxHi = ind->covCI + 1;
+  double vi = getValue(idxLow, y, 0, ix, n, nOrig, op, -2, &idxLow);
+  double vj = getValue(idxHi, y, 0, ix, n, nOrig, op, 2, &idxHi);
+  double ti = rxRecMatchTime(ind, idxLow), tj = rxRecMatchTime(ind, idxHi);
+  if (idxLow == idxHi || isSameTime(ti, tj)) {
+    c[0] = vi;
+    return;
+  }
+  c[0] = vi; c[1] = vj; c[2] = ti; c[3] = tj;
+  ind->covCLin[s] |= b;
+}
+
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
@@ -1211,6 +1310,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
     int k, idxSample;
     int ncov = op->ncov;
     if (op->do_par_cov) {
+      bool cacheOn = !rx->sample && rxCovCacheOpen(ind, op, idx, t);
       for (k = ncov; k--;) {
         if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
           int is_locf = op->par_cov_interp[k];
@@ -1259,6 +1359,11 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             par_ptr[op->par_cov[k]-1] =
               rxRecValue(rxRecCovRow(ind, ind->recCovPos - 1), y, is_locf, indSample, op);
             ind->cacheME=0;
+            continue;
+          }
+          double vc;
+          if (rxCovCacheHit(ind, op, cacheOn, k, t, &vc)) {
+            par_ptr[op->par_cov[k]-1] = vc;
             continue;
           }
           // integrating toward the record, a step covariate at an end of the
@@ -1320,6 +1425,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // Use the same methodology as approxfun.
             par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample, addlI,
                                                     idxSample - 1, naNo);
+            if (cacheOn) rxCovCachePut(ind, op, y, k, is_locf, par_ptr[op->par_cov[k]-1]);
             // Don't need to reset ME because solver doesn't use the
             // times in-between.
           }
