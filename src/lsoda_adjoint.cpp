@@ -1396,7 +1396,8 @@ static bool lsKeepCanReplay(const lsKeepSlot *K, int cSub, const lsAdjTlsT &T, c
     K->solve.size() == lsKeepSolveN(op, ind);
 }
 // an inner solve keeps its record (a subject lsKeepSimple declines keeps none)
-static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, const rx_solving_options *op, rx_solving_options_ind *ind, int nBase) {
+static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, const rx_solving_options *op, rx_solving_options_ind *ind,
+                      int nBase) {
   if (K == NULL || T.steps.empty() || T.segs.empty() || !lsKeepSimple(op, ind)) return;
   T.segs.back().stepEnd = T.steps.size();
   lsKeepSwap(*K, T);
