@@ -1284,16 +1284,18 @@
     }
     as.name(.nm)
   }
-  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)=([^=].*)$"
+  # (`name~rhs`, a shared sub-expression's line, too: an exp() of parameters inside a sum with a state is hoisted)
+  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)([=~])([^=].*)$"
   .out <- vapply(
     lines,
     function(.l) {
       .m <- regmatches(.l, regexec(.re, .l))[[1L]]
-      if (length(.m) != 3L) {
+      if (length(.m) != 4L) {
         return(.l)
       }
-      .e <- tryCatch(parse(text = .m[3L], keep.source = FALSE)[[1L]], error = function(e) NULL)
-      if (is.null(.e)) {
+      .e <- tryCatch(parse(text = .m[4L], keep.source = FALSE)[[1L]], error = function(e) NULL)
+      if (is.null(.e) || (.m[3L] == "~" && .isC(.e))) {
+        # (a `~` line of parameters alone is a cached statement of rxode2 itself)
         return(.l)
       }
       .n0 <- length(.defs)
@@ -1301,7 +1303,7 @@
       if (is.name(.e) || length(.defs) == .n0 && identical(.r, .e)) {
         return(.l)
       }
-      paste0(.m[2L], "=", .txt(.r))
+      paste0(.m[2L], .m[3L], .txt(.r))
     },
     character(1),
     USE.NAMES = FALSE

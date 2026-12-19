@@ -95,6 +95,7 @@ static inline void scCgHeader(const char *prefix) {
   if (!_scOn) {
     // every model can be enabled; one without values keeps none
     sAppend(&sbOut, "void %ssubjConstEnable(int gen) { (void)gen; }\n", prefix);
+    sAppend(&sbOut, "int %ssubjConstSize(void) { return 0; }\n", prefix);
     return;
   }
   sAppend(&sbOut, "#include <string.h>\n#include <stdint.h>\n");
@@ -102,6 +103,8 @@ static inline void scCgHeader(const char *prefix) {
           "// model is enabled for\n"
           "static int _rxScGen = -1;\n"
           "void %ssubjConstEnable(int gen) {\n  _rxScGen = gen;\n}\n"
+          "// the doubles of a block this model fills (a caller that calls the model's dydt() itself attaches one)\n"
+          "int %ssubjConstSize(void) {\n  return %d;\n}\n"
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch);\n"
           "// the block's first double names the model that filled it (the address of\n"
           "// this model's _rxScGen), at the same place whatever the model's layout;\n"
@@ -128,7 +131,7 @@ static inline void scCgHeader(const char *prefix) {
           "    if (_tag[0] != _me || _si[0] != -_cSub - 1 || _si[3] != _ind->subjConstEpoch) {\n"
           "      _tag[0] = _me;\n      _si[0] = -_cSub - 1;\n      _si[3] = _ind->subjConstEpoch;\n      return NULL;\n    }\n"
           "    _rxSubjConst(_cSub, _sc, _si, NULL);\n  } else if (_tag[0] != _me) {\n    return NULL;\n  }",
-          prefix, _scSize);
+          prefix, prefix, _scSize, _scSize);
   if (_scNKey > 0) {
     // a changed step covariate refills only the units that read it
     sAppend(&sbOut, " else if (_si[1] > 0) {\n"
