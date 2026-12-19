@@ -2026,6 +2026,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           }
         }
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
+        # The current-time value of a lagged variable that is an ordinary
+        # expression carries its derivative chain (bio <- exp(tf) must give
+        # d bio/d tf); only the history reads lag(bio) are separate symbols.
+        # A variable defined as a history call stays a bare symbol.
+        if (!.rxIsHistCall(x[[3]])) {
+          .sym <- .val
+        }
         .rxSEassign(.var, .sym, envir)
         return(invisible(NULL))
       }
@@ -5782,6 +5789,16 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   }
   .walk(expr)
   unique(.acc)
+}
+
+#' Is an expression a call to a history function (lag, lead, diff, ...)?
+#'
+#' @param e expression
+#' @return logical
+#' @noRd
+.rxIsHistCall <- function(e) {
+  is.call(e) && is.name(e[[1]]) &&
+    as.character(e[[1]]) %in% c("lag", "lead", "diff", "first", "last", "lag0", "lead0", "diff0")
 }
 
 #' Count the assignments (`<-`, `=` and `~`) of each lagged variable assigned
