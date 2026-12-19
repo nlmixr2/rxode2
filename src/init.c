@@ -333,6 +333,8 @@ void rxode2LinCmtSolveErr(const char *msg);
 int rxPeerSolvable(SEXP mv, int neq);
 int rxLhsStoreSet(rx_solve *rx, int on);
 const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs);
+void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx);
+int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q);
 SEXP _rxTestLinCmtAdjArm(SEXP spec);
 SEXP _rxTestLinCmtAdjResult(void);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
