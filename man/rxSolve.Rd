@@ -844,7 +844,9 @@ subject's solution does not depend on the other subjects in the data.
 The \code{hmaxSd} is a user specified parameter and which defaults to zero.  When
 \code{hmax=NULL} rxode2 uses the maximum difference in times in
 your sampling and events.  The value 0 is equivalent to infinite
-maximum absolute step size.
+maximum absolute step size.  Either computed value is raised, when
+needed, so the longest gap between records or dosing interval takes at
+most half of \code{maxsteps}.
 
 Note that for dense output methods (\code{"dop853"}, \code{"dop5"}, \code{"bs"},
 \code{"ros4"}, \code{"cvode"}, \code{"liblsoda"}), \code{hmax} defaults to \code{NULL} to allow the solvers to
@@ -1905,9 +1907,10 @@ hooks (e.g. in nlmixr2) can read and apply it.  The default is a
 
 \item{file}{Character string giving a file path prefix for out-of-memory
 chunk solving. When set, \code{rxSolve()} splits subjects into chunks, writes
-each chunk's result to \verb{<file>_chunk_NNNNN.parquet} (or \code{.rds} if
-\code{arrow} is unavailable), and returns an \code{rxSolveOom} object. The manifest
-is saved to \verb{<file>_manifest.rds}. Set to \code{NULL} (default) to use the
+each chunk's result to \verb{<file>_chunk_NNNNN.parquet} and its parameters
+to \verb{<file>_params_NNNNN.parquet} (or \code{.rds} if \code{arrow} is unavailable),
+and returns an \code{rxSolveOom} object. The manifest is saved to
+\verb{<file>_manifest.rds}; together they persist after the session ends. Set to \code{NULL} (default) to use the
 normal in-memory path.
 
 A chunked solve draws the parameters once in the parent so that every
