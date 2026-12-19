@@ -33,7 +33,7 @@ struct rxStepRec {
   size_t jc = 0, kc = 0, tj = 0, tk = 0;  // accepted J and k values; the open trial's
   double sx0 = 0.0;                       // ... and its start
   bool bad = false;                       // a solver call failed
-  std::vector<double> t0, h, a, J, yEnd, yStart;   // yStart: the first nq states of each segment
+  std::vector<double> t0, h, a, J, yEnd, yStart;   // yStart: the ny states at the start of each segment
   std::vector<double> sy0;                         // ... the open segment's
   std::vector<double, rxNoInit<double>> k;  // extras; liblsoda: step n's block [corrector iterates, a row, metadata]
   std::vector<size_t> kEnd;               // where step n's extras end in k (a solver whose extras vary in width)
@@ -48,14 +48,15 @@ struct rxStepRec {
   size_t nStep() const { return kEnd.empty() ? h.size() : kEnd.size(); }
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
-                kEnd.capacity()) + (aux ? aux->bytes() : 0);
+                yStart.capacity() + sy0.capacity()) +
+           kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg) + (aux ? aux->bytes() : 0);
   }
 };
 // Replay of a kept record into the backward driver's own record (dst: s, nq, t0, h, a, J, k), a segment per solver call
 struct rxStepReplay {
   const rxStepRec *R = nullptr; size_t seg = 0, miss = 0; bool failed = false;
   // the next segment of the record that is [xp, xout], ny states wide and starts from the very state ys holds (bit
-  // for bit; y is the state to move on to the end) is taken: its steps and end state go to dst / y.  A call the
+  // for bit, all ny states; y is the state to move on to the end) is taken: its steps and end state go to dst / y.  A call the
   // record has no such segment for (a solve the objective did not make the same way: a steady-state iteration,
   // say) is a miss: the caller solves it, and the replay goes on from the segment it had reached.
   template <class D> bool take(D &dst, double xp, double xout, double *y, int ny, const double *ys) {
@@ -64,7 +65,7 @@ struct rxStepReplay {
     size_t j = seg;
     for (; j < R->seg.size(); ++j)
       if (R->seg[j].x0 == xp && R->seg[j].x1 == xout &&
-          std::memcmp(R->yStart.data() + j * (size_t)R->nq, ys, (size_t)R->nq * sizeof(double)) == 0) break;
+          std::memcmp(R->yStart.data() + j * (size_t)ny, ys, (size_t)ny * sizeof(double)) == 0) break;
     if (j == R->seg.size()) { ++miss; return false; }
     const rxStepSeg &g = R->seg[j];
     const size_t sq = (size_t)R->s * R->nq, qq = (size_t)R->nq * R->nq;
@@ -92,7 +93,7 @@ void *rxStepRecHandle(void);
 double *rxStepRecTrial(void *h, int *nq);
 void rxStepRecTrialJK(void *h, size_t nJ, size_t nk, double **J, double **k);
 void rxStepRecAccept(void *h, double t, double dt);
-void rxStepRecSegBegin(void *h, double x0, const double *y);
+void rxStepRecSegBegin(void *h, double x0, const double *y, int n);   /* y: the n states of the whole state vector */
 void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok);
 void rxStepRecEnd(int sub, int ok);
 int rxStepRecWant(void);                  /* est asked this thread's solve to keep its record: base states, else 0 */

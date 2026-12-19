@@ -18,6 +18,26 @@ rxTest({
       "try-error"
     )
     skip_if_not(.ok, "the driver does not compile here")
-    expect_equal(stepRecPendingDrive(.so), c(1L, 0L, 0L, 1L, 1L, 1L))
+    expect_equal(stepRecPendingDrive(.so), c(1L, 0L, 0L, 1L, 1L, 1L, 1L, 0L, 0L, 0L, 1L, 1L))
+  })
+})
+
+rxTest({
+  test_that("replay is refused when any start component differs; segment storage is reported", {
+    skip_on_cran()
+    skip_on_os(c("windows", "mac"))
+    skip_if_not_installed("Rcpp")
+    .h <- testthat::test_path("../../src/rxStepRec.h")
+    skip_if_not(file.exists(.h), "source tree not available")
+    withr::local_envvar(c(PKG_CPPFLAGS = paste0("-I", system.file("include", package = "Rcpp"))))
+    .ok <- !inherits(
+      try(
+        Rcpp::sourceCpp(testthat::test_path("step-rec-replay.cpp"), env = environment(), verbose = FALSE),
+        silent = TRUE
+      ),
+      "try-error"
+    )
+    skip_if_not(.ok, "the driver does not compile here")
+    expect_equal(stepRecReplayDrive(), c(1L, 1L, 1L))
   })
 })
