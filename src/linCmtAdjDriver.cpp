@@ -13,6 +13,7 @@ extern "C" double getTime(int idx, rx_solving_options_ind *ind);
 #include <string>
 #include <cstring>
 #include "linCmtAdjDriver.h"
+#include "../inst/include/rxMemAlloc.h"
 
 namespace {
 // The layouts of rxode2lincmt's linCmtAdjApi.h and linCmtTape.h (plain C, rows read through linCmtAdjTapeRows)
@@ -259,7 +260,7 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
   tr.lane = vecOf<int>(spec, "lane");
   std::vector<double> g = vecOf<double>(spec, "geo");  // ncmt oral trans ncs slotsTv
   tr.ncs = (int)g[3];
-  tr.grad.assign(tr.ncs, 0.0);
+  rxMemAssign(fixed, tr.grad, tr.ncs, 0.0);  // test-only request buffer
   rxLcAdjReq &q = tr.q;
   q = rxLcAdjReq();
   q.ncmt = (int)g[0]; q.oral = (int)g[1]; q.trans = (int)g[2]; q.ncs = tr.ncs; q.slotsTv = (int)g[4];
