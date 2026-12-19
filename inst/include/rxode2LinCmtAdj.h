@@ -26,19 +26,20 @@ typedef struct rxLcAdjReq_s {
   int ncmt, oral, trans;
   const double *th;
   int slotsTv;                       /* the caller says a slot varies in time: refused */
+  int nSet;                          /* seed sets over the one tape (0 or 1 = one); wPred, wLane, grad get a leading [nSet] */
   int nObs;
   const int *obsRow;
-  const double *wPred;               /* [nObs] */
+  const double *wPred;               /* [nSet][nObs] */
   int nLane;
   const int *lane;                   /* slot index of each eta lane */
-  const double *wLane;               /* [nObs][nLane] */
+  const double *wLane;               /* [nSet][nObs][nLane] */
   int ncs;
   const double *dslot;               /* [nSlot][ncs] */
   int nDose;
   const int *doseRec;
   const int *doseInf;
   const double *dA, *dLag, *dRate, *dDur;
-  double *grad;                      /* out [ncs] */
+  double *grad;                      /* out [nSet][ncs] */
   int why;                           /* out: 0 ok */
   const char *msg;                   /* out: reason when why != 0 */
 } rxLcAdjReq;

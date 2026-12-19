@@ -100,7 +100,7 @@ static double rateBar(const LcRow &row, const double *rb) {
 
 // one infusion record: start bar of its first row, stop bar of the last row of the run it starts, rate bars of the run
 static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
-                         const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
+                         const double *rbar, double *grad, int j, int k, const DoseIn &d) {
   if (rows[k].rec.ss != 0) return refuse(q, 23, "not covered: a modelled steady-state infusion");
   if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
     return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
@@ -114,44 +114,46 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
   for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
   const double sBar = rbar[(size_t)k * 7 + 2], eBar = rbar[(size_t)ke * 7 + 3];
   for (int m = 0; m < q->ncs; m++)
-    q->grad[m] += (sBar + eBar) * val(d.dL, m) + eBar * val(d.dD, m) + rBar * val(d.dR, m);
+    grad[m] += (sBar + eBar) * val(d.dL, m) + eBar * val(d.dD, m) + rBar * val(d.dR, m);
   return 1;
 }
 
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
-                     const std::vector<double> &pbar, const std::vector<double> &rbar, int nSlot) {
+                     const double *pbar, const double *rbar, double *grad, int nSlot) {
   const int ncs = q->ncs;
-  for (int m = 0; m < ncs; m++) q->grad[m] = 0.0;
+  for (int m = 0; m < ncs; m++) grad[m] = 0.0;
   for (int s = 0; s < nSlot && q->dslot != NULL; s++)
-    for (int m = 0; m < ncs; m++) q->grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
+    for (int m = 0; m < ncs; m++) grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
   for (int j = 0; j < q->nDose; j++) {
     const int k = rowOf(ti, q->doseRec[j]);
     if (k < 0) continue;  // after the last observation: no effect
     const DoseIn d = doseIn(q, j);
     if (q->doseInf[j]) {
-      if (!chainInfusion(q, rows, nt, ti, rbar, j, k, d)) return 0;
+      if (!chainInfusion(q, rows, nt, ti, rbar, grad, j, k, d)) return 0;
       continue;
     }
     if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
     const double *rb = &rbar[(size_t)k * 7];
-    for (int m = 0; m < ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
+    for (int m = 0; m < ncs; m++) grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
   }
   return 1;
 }
 
 // seeds on the central amount (and its lane sensitivities) and the direct 1/v1 term of C = A / v1
-static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, std::vector<double> &seed,
-                      std::vector<double> &direct) {
+static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, int set, double *seed,
+                      double *direct) {
+  const double *wPred = q->wPred + (size_t)set * q->nObs;
+  const double *wLane = q->wLane + (size_t)set * q->nObs * q->nLane;
   const int nl1 = 1 + q->nLane;
   const double v1 = q->th[1];
   for (int o = 0; o < q->nObs; o++) {
     double *sd = &seed[((size_t)o * nA + cen) * nl1];
-    sd[0] += q->wPred[o] / v1;
-    for (int e = 0; e < q->nLane; e++) sd[1 + e] += q->wLane[(size_t)o * q->nLane + e];
+    sd[0] += wPred[o] / v1;
+    for (int e = 0; e < q->nLane; e++) sd[1 + e] += wLane[(size_t)o * q->nLane + e];
     int k = -1;
     for (int r = 0; r < nt; r++) if (rows[r].idx == q->obsRow[o]) { k = r; break; }
-    if (k >= 0) direct[1] -= q->wPred[o] * rows[k].after[cen] / (v1 * v1);
+    if (k >= 0) direct[1] -= wPred[o] * rows[k].after[cen] / (v1 * v1);
   }
 }
 
@@ -171,11 +173,13 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   int nt = 0;
   const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
   if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
-  std::vector<double> seed((size_t)q->nObs * nA * nl1, 0.0), pbar(nSlot, 0.0), rbar((size_t)nt * 7, 0.0);
+  const int nS = q->nSet > 1 ? q->nSet : 1;   // seed sets: one costate pass each over the one tape
+  const size_t sz = (size_t)q->nObs * nA * nl1;
+  std::vector<double> seed(sz * nS, 0.0), pbar((size_t)nSlot * nS, 0.0), rbar((size_t)nt * 7 * nS, 0.0);
   std::vector<int> ti(nt, 0);
-  std::vector<double> direct(nSlot, 0.0);
-  buildSeed(q, rows, nt, nA, cen, seed, direct);
-  LcArgs a = {q->ncmt, q->oral, q->trans, q->th, q->nLane, q->lane, 1, q->nObs, q->obsRow, seed.data(),
+  std::vector<double> direct((size_t)nSlot * nS, 0.0);
+  for (int s = 0; s < nS; s++) buildSeed(q, rows, nt, nA, cen, s, &seed[sz * s], &direct[(size_t)nSlot * s]);
+  LcArgs a = {q->ncmt, q->oral, q->trans, q->th, q->nLane, q->lane, nS, q->nObs, q->obsRow, seed.data(),
               pbar.data(), rbar.data(), ti.data(), 0, 0};
   if (!lcSweep(ind, &a)) {
     static const char *m[] = {"", "the sweep refused its arguments",
@@ -183,8 +187,12 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
     return refuse(q, 30 + a.why, a.why >= 0 && a.why <= 3 ? m[a.why] : "sweep refused");
   }
   if (a.nTape != nt) return refuse(q, 34, "tape rows and sweep rows differ");
-  for (int s = 0; s < nSlot; s++) pbar[s] += direct[s];
-  return chainBars(q, rows, nt, ti, pbar, rbar, nSlot);
+  for (size_t i = 0; i < pbar.size(); i++) pbar[i] += direct[i];
+  for (int s = 0; s < nS; s++)
+    if (!chainBars(q, rows, nt, ti, &pbar[(size_t)nSlot * s], &rbar[(size_t)nt * 7 * s], q->grad + (size_t)s * q->ncs,
+                   nSlot))
+      return 0;
+  return 1;
 }
 
 // ---- test hook (R helper .rxLinCmtAdjGrad): arms the callback with a request held in R vectors -------------------
@@ -193,7 +201,7 @@ struct TestReq {
   std::vector<double> th, wPred, wLane, dslot, dA, dLag, dRate, dDur, grad;
   std::vector<int> obsRow, lane, doseRec, doseInf;
   rxLcAdjReq q;
-  int ncs = 0, why = -1, nCalls = 0;
+  int ncs = 0, nSet = 1, why = -1, nCalls = 0;
   std::string msg;
   std::vector<double> dump, dump2;  // per tape row: idx, rd, rc, ss
 } tr;
@@ -230,7 +238,7 @@ int testCb(struct rx_solving_options_ind_s *ind, int id, void *) {
   rxLcAdjReq &q = tr.q;
   q.nObs = (int)tr.obsRow.size(); q.obsRow = tr.obsRow.data();
   q.nDose = (int)tr.doseRec.size(); q.doseRec = tr.doseRec.data(); q.doseInf = tr.doseInf.data();
-  if ((int)tr.wPred.size() != q.nObs || (tr.dA.size() && (int)tr.dA.size() != q.nDose * q.ncs)) {
+  if ((int)tr.wPred.size() != q.nObs * tr.nSet || (tr.dA.size() && (int)tr.dA.size() != q.nDose * q.ncs)) {
     tr.why = 1; tr.msg = "test hook: observation or dose count differs from the spec";
     return 0;
   }
@@ -260,10 +268,11 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
   tr.lane = vecOf<int>(spec, "lane");
   std::vector<double> g = vecOf<double>(spec, "geo");  // ncmt oral trans ncs slotsTv
   tr.ncs = (int)g[3];
-  rxMemAssign(fixed, tr.grad, tr.ncs, 0.0);  // test-only request buffer
+  tr.nSet = g.size() > 5 && g[5] > 1 ? (int)g[5] : 1;
+  rxMemAssign(fixed, tr.grad, (size_t)tr.ncs * tr.nSet, 0.0);  // test-only request buffer
   rxLcAdjReq &q = tr.q;
   q = rxLcAdjReq();
-  q.ncmt = (int)g[0]; q.oral = (int)g[1]; q.trans = (int)g[2]; q.ncs = tr.ncs; q.slotsTv = (int)g[4];
+  q.ncmt = (int)g[0]; q.oral = (int)g[1]; q.trans = (int)g[2]; q.ncs = tr.ncs; q.slotsTv = (int)g[4]; q.nSet = tr.nSet;
   q.th = tr.th.data();
   q.wPred = tr.wPred.data();
   q.nLane = (int)tr.lane.size(); q.lane = tr.lane.data(); q.wLane = tr.wLane.data();
@@ -280,8 +289,8 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
 extern "C" SEXP _rxTestLinCmtAdjResult(void) {
   rxode2LinCmtAdjSet(NULL, NULL);
   SEXP ret = PROTECT(Rf_allocVector(VECSXP, 6));
-  SEXP g = PROTECT(Rf_allocVector(REALSXP, tr.ncs));
-  for (int i = 0; i < tr.ncs; i++) REAL(g)[i] = tr.grad[i];
+  SEXP g = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t)tr.ncs * tr.nSet));
+  for (int i = 0; i < tr.ncs * tr.nSet; i++) REAL(g)[i] = tr.grad[i];
   SET_VECTOR_ELT(ret, 0, g);
   SET_VECTOR_ELT(ret, 1, Rf_ScalarInteger(tr.why));
   SET_VECTOR_ELT(ret, 2, Rf_mkString(tr.msg.c_str()));
