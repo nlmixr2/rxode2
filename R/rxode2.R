@@ -2840,11 +2840,6 @@ rxCompile.rxModelVars <- function(
           .Platform$dynlib.ext
         )
         .args <- c("CMD", "SHLIB", "-o", .tmpDll, basename(.cFile))
-        .direct <- .rxShlibDirect(.tmpDll, basename(.cFile))
-        if (!is.null(.direct)) {
-          .cmd <- .direct$cmd
-          .args <- .direct$args
-        }
         .rxBinpref <- Sys.getenv("rxBINPREF")
         if (.rxBinpref != "") {
           .oldBinpref <- Sys.getenv("BINPREF")
@@ -2869,6 +2864,13 @@ rxCompile.rxModelVars <- function(
             },
             add = TRUE
           )
+        }
+        # after R_MAKEVARS_USER points at the -O Makevars above: the direct
+        # make reads the user Makevars the way R CMD SHLIB would at this point
+        .direct <- .rxShlibDirect(.tmpDll, basename(.cFile))
+        if (!is.null(.direct)) {
+          .cmd <- .direct$cmd
+          .args <- .direct$args
         }
         # swap in the load-time (clean) compiler environment for the build:
         # another package may have leaked PKG_CPPFLAGS/PKG_LIBS/USE_CXX17
