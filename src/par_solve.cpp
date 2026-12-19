@@ -4441,6 +4441,7 @@ static inline void solveWith1Pt(int *neq,
 
 // rxControl(ssMethod=): 0 plain iteration, 1 Anderson acceleration (#1762)
 extern int ssMethod_global;
+extern "C" const int *rxSsTangentDepth(void);
 
 // One solve of a steady-state cycle, which runs on a 0..ii clock: tad() counts
 // from the cycle's dose at clock 0, and the dose times are restored after (#1585)
@@ -4600,7 +4601,7 @@ public:
   rxSsBolusAnderson(rx_solving_options *op, rx_solving_options_ind *ind,
                     int neq, int minSS, int maxSS) : n(neq) {
     if (ssMethod_global == 1 && minSS < maxSS && !op->hasDelay) {
-      aa.init(neq, op->ssAtol, op->ssRtol);
+      aa.init(neq, op->ssAtol, op->ssRtol, rxSsTangentDepth());
       if (aa.on) xin.assign(ind->solveLast, ind->solveLast + neq);
     }
   }

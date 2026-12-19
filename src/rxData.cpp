@@ -73,6 +73,9 @@ extern "C" void rxTteSsAtol(double *ssAtol, int neq);
 // before the dose and their ssAtol is Inf, so they never fail the
 // convergence test.
 static std::vector<int> _rxSsHold;
+// per state, the order of its forward sensitivity (0 for a model state, 1 for
+// rx__sens_<cmt>_BY_<p>__, 2 for ..._BY_<p>_BY_<q>__); empty when the model has none
+static std::vector<int> _rxSsDepth;
 
 extern "C" void rxTteDataNewSolve(void);
 extern "C" void ensureRworkPool(int nCores, int lrw, int liw);
@@ -2204,6 +2207,36 @@ extern "C" const int *rxSsHoldMask(void) {
   return _rxSsHold.empty() ? NULL : _rxSsHold.data();
 }
 
+extern "C" const int *rxSsTangentDepth(void) {
+  return _rxSsDepth.empty() ? NULL : _rxSsDepth.data();
+}
+
+// Fill _rxSsDepth from the state names: a forward-sensitivity state's steady
+// state is a derivative of the model's, so it can sit farther from the first
+// cycles' values than the model state itself (ssAnderson.h)
+static void rxSsDepthSetup(const List &mv, int neq) {
+  _rxSsDepth.clear();
+  if (mv.size() <= RxMv_state) return;
+  CharacterVector state = mv[RxMv_state];
+  int nState = min2((int)state.size(), neq);
+  std::vector<int> depth(neq, 0);
+  bool any = false;
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    if (cur.compare(0, 9, "rx__sens_") == 0) {
+      // rx__sens_<cmt>_BY_<p>__ is first order, rx__sens_<cmt>_BY_<p>_BY_<q>__ second
+      int by = 0;
+      for (size_t pos = cur.find("_BY_"); pos != std::string::npos;
+           pos = cur.find("_BY_", pos + 4)) {
+        by++;
+      }
+      depth[k] = by > 1 ? by : 1;
+    }
+    any = any || depth[k] > 0;
+  }
+  if (any) _rxSsDepth.swap(depth);
+}
+
 static inline void rxSsHoldAtol(double *ssAtol, int neq) {
   int n = min2(neq, (int)_rxSsHold.size());
   for (int k = 0; k < n; ++k) {
@@ -2295,6 +2328,7 @@ static inline bool rxSsHoldState(const std::string &cur, bool neg, bool isNamed)
 static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
                                  rx_solving_options *op) {
   _rxSsHold.clear();
+  rxSsDepthSetup(mv, op->neq);
   if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
       mv.size() <= RxMv_state) {
     return "";
@@ -3712,6 +3746,7 @@ LogicalVector rxSolveFree(){
   // read again until a setup or restore points them at new arrays
   rxRestoreFreeOwned();
   _rxSsHold.clear();
+  _rxSsDepth.clear();
   _rxode2_udfReset();
   resetFkeep();
   // Release what a solve acquires before `alloc` is set, so a solve that
