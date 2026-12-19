@@ -180,9 +180,18 @@ static inline int sensBaseDe(const char *v) {
   return best;
 }
 
+// Set (rxAdjCompParseSet) while an adjoint Jacobian companion is translated: only there are the slots below plain
+// outputs.  A user model may name a state rx__jac_1__ and keeps its on / infusion-rate wrapper.
+static int rxAdjCompParse = 0;
+
+SEXP _rxode2_rxAdjCompParseSet(SEXP on) {
+  rxAdjCompParse = Rf_asLogical(on) == TRUE;
+  return R_NilValue;
+}
+
 // A Jacobian (rx__jac_<k>__) or second-derivative (rx__h2_<k>__) slot of a Jacobian companion
 static inline int isAdjCompSlot(const char *v) {
-  return strncmp(v, "rx__jac_", 8) == 0 || strncmp(v, "rx__h2_", 7) == 0;
+  return rxAdjCompParse && (strncmp(v, "rx__jac_", 8) == 0 || strncmp(v, "rx__h2_", 7) == 0);
 }
 
 // The left-hand side and opening of the code line of d/dt(v) (the right-hand side follows)

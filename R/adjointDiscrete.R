@@ -1910,7 +1910,9 @@
   # long straight-line code: -O1 compiles faster and runs as fast as the default -O3 (debug info stays: never -g0)
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  .m <- rxode2(.txt)
+  # the parser writes the companion's Jacobian and second-derivative slots as plain outputs
+  .Call(`_rxode2_rxAdjCompParseSet`, TRUE, PACKAGE = "rxode2")
+  .m <- tryCatch(rxode2(.txt), finally = .Call(`_rxode2_rxAdjCompParseSet`, FALSE, PACKAGE = "rxode2"))
   .p2 <- rxModelVars(.m)$params
   if (!identical(.p2[seq_along(.par)], .par)) {
     stop("the VJP companion's parameters do not match the model's", call. = FALSE)

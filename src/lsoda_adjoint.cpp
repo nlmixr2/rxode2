@@ -358,10 +358,24 @@ static void lsAdjSelfCheckFlush(void) {
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <atomic>
 #ifndef _WIN32
 #include <dlfcn.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
+// sweeps that got a block of subject-level values of their own (a test reads the count, or switches the block off)
+static std::atomic<int> lsAdjScCount(0);
+static std::atomic<bool> lsAdjScOff(false);
+extern "C" SEXP _rxode2_rxAdjScCtl(SEXP off, SEXP reset) {
+  if (TYPEOF(off) == LGLSXP) lsAdjScOff = Rf_asLogical(off) == TRUE;
+  if (Rf_asLogical(reset) == TRUE) lsAdjScCount = 0;
+  return Rf_ScalarInteger(lsAdjScCount.load());
+}
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
   bool on = false;
@@ -445,42 +459,74 @@ struct lsAdjSp {
   // a library of the same name is the same code); the last answer is kept, dlopen/dlsym are not for every sweep
   typedef void (*t_scEn)(int);
   typedef int (*t_scSz)(void);
-  static bool scFind(t_dydt f, t_scEn &en, t_scSz &sz) {
-    en = NULL; sz = NULL;
+  // the library of f and the prefix of its generated functions (nothing: not a model's dydt())
+  struct ScLib { std::string pre, key, file; void *mod = NULL; };
+  static bool scLocate(t_dydt f, ScLib &L) {
 #ifndef _WIN32
     Dl_info di;
     if (!dladdr((void *)f, &di) || di.dli_sname == NULL || di.dli_fname == NULL) return false;
     const std::string nm = di.dli_sname;
     if (nm.size() <= 4 || nm.compare(nm.size() - 4, 4, "dydt") != 0) return false;
+    L.pre = nm.substr(0, nm.size() - 4); L.key = nm; L.file = di.dli_fname;
+    return true;
+#else
+    // no symbol name for an address here: the model's library is rx_<md5>_<arch>.dll and its functions are
+    // prefixed rx_<md5>_<arch>_ (rxode2's libname and prefix)
+    HMODULE hm = NULL;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)f, &hm) || hm == NULL) return false;
+    char path[MAX_PATH];
+    if (GetModuleFileNameA(hm, path, MAX_PATH) == 0) return false;
+    std::string base = path;
+    const size_t sl = base.find_last_of("\\/");
+    if (sl != std::string::npos) base = base.substr(sl + 1);
+    const size_t dt = base.find_last_of('.');
+    if (dt != std::string::npos) base = base.substr(0, dt);
+    if (base.compare(0, 3, "rx_") != 0) return false;
+    L.pre = base + "_"; L.key = L.pre; L.mod = (void *)hm;
+    return true;
+#endif
+  }
+  static void scSymbols(const ScLib &L, t_scEn &en, t_scSz &sz) {
+    en = NULL; sz = NULL;
+    const std::string e = L.pre + "subjConstEnable", z = L.pre + "subjConstSize";
+#ifndef _WIN32
+    void *h = dlopen(L.file.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (h == NULL) return;
+    en = (t_scEn)dlsym(h, e.c_str());
+    sz = (t_scSz)dlsym(h, z.c_str());
+    dlclose(h);
+#else
+    en = (t_scEn)GetProcAddress((HMODULE)L.mod, e.c_str());
+    sz = (t_scSz)GetProcAddress((HMODULE)L.mod, z.c_str());
+#endif
+  }
+  static bool scFind(t_dydt f, t_scEn &en, t_scSz &sz) {
+    en = NULL; sz = NULL;
+    ScLib L;
+    if (!scLocate(f, L)) return false;
     static std::mutex mtx;
     static std::string lastNm;
     static t_dydt lastF = NULL;
     static t_scEn lastEn = NULL;
     static t_scSz lastSz = NULL;
     std::lock_guard<std::mutex> lk(mtx);
-    if (f != lastF || nm != lastNm) {
-      lastF = f; lastNm = nm; lastEn = NULL; lastSz = NULL;
-      void *h = dlopen(di.dli_fname, RTLD_NOW | RTLD_NOLOAD);
-      if (h != NULL) {
-        const std::string pre = nm.substr(0, nm.size() - 4);
-        lastEn = (t_scEn)dlsym(h, (pre + "subjConstEnable").c_str());
-        lastSz = (t_scSz)dlsym(h, (pre + "subjConstSize").c_str());
-        dlclose(h);
-      }
+    if (f != lastF || L.key != lastNm) {
+      lastF = f; lastNm = L.key;
+      scSymbols(L, lastEn, lastSz);
     }
     en = lastEn; sz = lastSz;
-#else
-    (void)f;
-#endif
     return en != NULL && sz != NULL;
   }
   void scSetup() {
     scN = 0;
+    if (lsAdjScOff.load()) return;
     t_scEn en = NULL;
     t_scSz sz = NULL;
     if (!scFind(fn, en, sz) || sz() <= 0) return;
     en(getRxSolve_()->subjConstGen);
     scN = sz();
+    lsAdjScCount++;
     rxMemAssign(adjointSweep, scD, scN, 0.0);
     rxMemAssign(adjointSweep, scI, RX_SC_IHEAD, 0);
   }
