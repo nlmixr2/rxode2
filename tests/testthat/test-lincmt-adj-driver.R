@@ -159,40 +159,43 @@ rxTest({
     "ss = 2 infusion into central, after other doses" = .adjSsEv(c(2L, 2L), c(60, 100), c(0, 20), 24, 2L)
   )
   for (ncmt in 1:3) {
-    test_that(paste0("linCmt adjoint driver, ", ncmt, " compartment(s) oral: steady-state doses against central differences"), {
-      m <- .adjSsMod(ncmt)
-      p <- .adjPar(ncmt)
-      p[c("fd", "lagd")] <- c(0.8, 0)
-      for (nm in names(.adjSsCases)) {
-        ev <- .adjSsCases[[nm]]
-        obs <- ev[ev$evid == 0L, ]
-        w <- seq(0.7, by = -0.35, length.out = nrow(obs)) * rep(c(1, -1), length.out = nrow(obs))
-        spec <- .adjCase(ncmt, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], w)
-        spec$dLag <- numeric(0)
-        r <- .rxLinCmtAdjGrad(m, .adjFull(ncmt, p), ev, spec)
-        expect_identical(r$why, 0L, label = nm)
-        val <- function(pp) {
-          o <- rxSolve(m, .adjFull(ncmt, pp), ev, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
-          sum(w * o$cp[o$time %in% obs$time])
+    test_that(
+      paste0("linCmt adjoint driver, ", ncmt, " compartment(s) oral: steady-state doses against central differences"),
+      {
+        m <- .adjSsMod(ncmt)
+        p <- .adjPar(ncmt)
+        p[c("fd", "lagd")] <- c(0.8, 0)
+        for (nm in names(.adjSsCases)) {
+          ev <- .adjSsCases[[nm]]
+          obs <- ev[ev$evid == 0L, ]
+          w <- seq(0.7, by = -0.35, length.out = nrow(obs)) * rep(c(1, -1), length.out = nrow(obs))
+          spec <- .adjCase(ncmt, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], w)
+          spec$dLag <- numeric(0)
+          r <- .rxLinCmtAdjGrad(m, .adjFull(ncmt, p), ev, spec)
+          expect_identical(r$why, 0L, label = nm)
+          val <- function(pp) {
+            o <- rxSolve(m, .adjFull(ncmt, pp), ev, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+            sum(w * o$cp[o$time %in% obs$time])
+          }
+          k <- seq_len(length(p) - 1L) # every parameter but the lag (no lag derivative is asked for)
+          fd <- vapply(
+            k,
+            function(i) {
+              h <- 1e-3 * max(abs(p[i]), 0.1)
+              d <- function(h) {
+                up <- dn <- p
+                up[i] <- up[i] + h
+                dn[i] <- dn[i] - h
+                (val(up) - val(dn)) / (2 * h)
+              }
+              (4 * d(h / 2) - d(h)) / 3
+            },
+            0
+          )
+          expect_equal(unname(r$grad[k]), unname(fd), tolerance = 1e-7, label = nm)
         }
-        k <- seq_len(length(p) - 1L) # every parameter but the lag (no lag derivative is asked for)
-        fd <- vapply(
-          k,
-          function(i) {
-            h <- 1e-3 * max(abs(p[i]), 0.1)
-            d <- function(h) {
-              up <- dn <- p
-              up[i] <- up[i] + h
-              dn[i] <- dn[i] - h
-              (val(up) - val(dn)) / (2 * h)
-            }
-            (4 * d(h / 2) - d(h)) / 3
-          },
-          0
-        )
-        expect_equal(unname(r$grad[k]), unname(fd), tolerance = 1e-7, label = nm)
       }
-    })
+    )
   }
   test_that("linCmt adjoint driver refuses a lag derivative on a steady-state dose, not a wrong gradient", {
     p <- .adjPar(2L)
