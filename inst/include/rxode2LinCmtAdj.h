@@ -49,7 +49,7 @@ typedef struct rxLcAdjReq_s {
   int nEta;                          /* second-order slot terms (all three NULL or nEta = 0: none): */
   const double *aSeed;               /* [nSet][nObs][nEta]  seed on a_l = dC/deta_l (its lane weights are */
                                      /*   aSeed * dslot_e/deta_l in wLane: the caller builds them, A level) */
-  const double *g;                   /* [nObs][nSlot]  dA_c(o)/dslot_s: the lane values the weights multiply (A level, like wLane) */
+  const double *g;                   /* [nObs][nSlot]  dA_c(o)/dslot_s (A level, like wLane) */
   const double *d2slot;              /* [nSlot][nEta][ncs]  d(dslot_s/deta_l)/dcs_m */
   double *grad;                      /* out [nSet][ncs] */
   int why;                           /* out: 0 ok */
