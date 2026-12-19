@@ -12,6 +12,12 @@
  * (th[1] = v1, the central volume), over the cs parameters:
  *   grad[m] = sum_s pbar[s] dslot[s][m] + dose terms (below)
  * dslot[s*ncs+m] = d slot s / d cs_m (s in the theta layout p1 v1 [p2 p3 [p4 p5]] [ka]).
+ * Second-order slot terms: lanes are A-level (dA_c/dslot, as wLane above), so an a'_l = dA_c/deta_l seed rides as
+ * wLane_e = aSeed[o,l] dslot_e/deta_l.  The sweep freezes those weights; their own derivative is
+ *   grad[set][m] += sum_o,l aSeed[set,o,l] sum_s g[o,s] d2slot[s,l,m]
+ * (a contraction after the slot loop; aSeed entries equal to 0 add nothing, so an all-zero aSeed leaves grad
+ * bit-identical to a request without these fields).  Only the slot part: derivatives of the dose records with
+ * respect to eta (F, lag, rate, duration) are not included.
  * Dose records j (doseRec[j] = record index, doseInf[j] = 1 for an infusion) carry their own derivatives
  * over cs (arrays [nDose][ncs]; NULL = 0): dA (amount entering the compartment, bolus), dLag, dRate (the rate
  * the infusion runs at), dDur (its duration).
@@ -40,6 +46,11 @@ typedef struct rxLcAdjReq_s {
   const int *doseRec;
   const int *doseInf;
   const double *dA, *dLag, *dRate, *dDur;
+  int nEta;                          /* second-order slot terms (all three NULL or nEta = 0: none): */
+  const double *aSeed;               /* [nSet][nObs][nEta]  seed on a_l = dC/deta_l (its lane weights are */
+                                     /*   aSeed * dslot_e/deta_l in wLane: the caller builds them, A level) */
+  const double *g;                   /* [nObs][nSlot]  dA_c(o)/dslot_s: the lane values the weights multiply (A level, like wLane) */
+  const double *d2slot;              /* [nSlot][nEta][ncs]  d(dslot_s/deta_l)/dcs_m */
   double *grad;                      /* out [nSet][ncs] */
   int why;                           /* out: 0 ok */
   const char *msg;                   /* out: reason when why != 0 */

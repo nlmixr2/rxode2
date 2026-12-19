@@ -118,13 +118,31 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
   return 1;
 }
 
+// the derivative of the a_l lane weights themselves: grad[m] += sum_o,l aSeed[o,l] sum_s g[o,s] d2slot[s,l,m]
+static void secondOrderSlots(const rxLcAdjReq *q, double *grad, int nSlot, int set) {
+  if (q->nEta < 1 || q->aSeed == NULL) return;
+  const int ncs = q->ncs, nE = q->nEta;
+  const double *as = q->aSeed + (size_t)set * q->nObs * nE;
+  for (int o = 0; o < q->nObs; o++)
+    for (int l = 0; l < nE; l++) {
+      const double a = as[(size_t)o * nE + l];
+      if (a == 0.0) continue;
+      for (int s = 0; s < nSlot; s++) {
+        const double w = a * q->g[(size_t)o * nSlot + s];
+        const double *d2 = q->d2slot + ((size_t)s * nE + l) * ncs;
+        for (int m = 0; m < ncs; m++) grad[m] += w * d2[m];
+      }
+    }
+}
+
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
-                     const double *pbar, const double *rbar, double *grad, int nSlot) {
+                     const double *pbar, const double *rbar, double *grad, int nSlot, int set) {
   const int ncs = q->ncs;
   for (int m = 0; m < ncs; m++) grad[m] = 0.0;
   for (int s = 0; s < nSlot && q->dslot != NULL; s++)
     for (int m = 0; m < ncs; m++) grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
+  secondOrderSlots(q, grad, nSlot, set);
   for (int j = 0; j < q->nDose; j++) {
     const int k = rowOf(ti, q->doseRec[j]);
     if (k < 0) continue;  // after the last observation: no effect
@@ -161,6 +179,8 @@ static int checkReq(rxLcAdjReq *q) {
   if (q->slotsTv) return refuse(q, 20, "not covered: time-varying linCmt slots (one slot set per subject only)");
   if (q->ncmt < 1 || q->ncmt > 3 || q->nLane < 0 || q->nLane > 7 || q->ncs < 1)
     return refuse(q, 1, "bad arguments");
+  if (q->nEta > 0 && q->aSeed != NULL && (q->g == NULL || q->d2slot == NULL))
+    return refuse(q, 2, "an aSeed needs g and d2slot");
   if (!lcBind()) return refuse(q, 3, "rxode2lincmt has no adjoint sweep entry");
   return 1;
 }
@@ -190,7 +210,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   for (size_t i = 0; i < pbar.size(); i++) pbar[i] += direct[i];
   for (int s = 0; s < nS; s++)
     if (!chainBars(q, rows, nt, ti, &pbar[(size_t)nSlot * s], &rbar[(size_t)nt * 7 * s], q->grad + (size_t)s * q->ncs,
-                   nSlot))
+                   nSlot, s))
       return 0;
   return 1;
 }
@@ -198,7 +218,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
 // ---- test hook (R helper .rxLinCmtAdjGrad): arms the callback with a request held in R vectors -------------------
 namespace {
 struct TestReq {
-  std::vector<double> th, wPred, wLane, dslot, dA, dLag, dRate, dDur, grad;
+  std::vector<double> th, wPred, wLane, dslot, aSeed, gFwd, d2slot, dA, dLag, dRate, dDur, grad;
   std::vector<int> obsRow, lane, doseRec, doseInf;
   rxLcAdjReq q;
   int ncs = 0, nSet = 1, why = -1, nCalls = 0;
@@ -261,6 +281,9 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
   tr.wPred = vecOf<double>(spec, "wPred");
   tr.wLane = vecOf<double>(spec, "wLane");
   tr.dslot = vecOf<double>(spec, "dslot");
+  tr.aSeed = vecOf<double>(spec, "aSeed");
+  tr.gFwd = vecOf<double>(spec, "g");
+  tr.d2slot = vecOf<double>(spec, "d2slot");
   tr.dA = vecOf<double>(spec, "dA");
   tr.dLag = vecOf<double>(spec, "dLag");
   tr.dRate = vecOf<double>(spec, "dRate");
@@ -277,6 +300,10 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
   q.wPred = tr.wPred.data();
   q.nLane = (int)tr.lane.size(); q.lane = tr.lane.data(); q.wLane = tr.wLane.data();
   q.dslot = tr.dslot.empty() ? NULL : tr.dslot.data();
+  q.nEta = g.size() > 6 ? (int)g[6] : 0;
+  q.aSeed = tr.aSeed.empty() ? NULL : tr.aSeed.data();
+  q.g = tr.gFwd.empty() ? NULL : tr.gFwd.data();
+  q.d2slot = tr.d2slot.empty() ? NULL : tr.d2slot.data();
   q.dA = tr.dA.empty() ? NULL : tr.dA.data();
   q.dLag = tr.dLag.empty() ? NULL : tr.dLag.data();
   q.dRate = tr.dRate.empty() ? NULL : tr.dRate.data();
