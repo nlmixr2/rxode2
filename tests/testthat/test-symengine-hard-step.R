@@ -110,7 +110,8 @@ rxTest({
     rxSymEngineCacheReset()
     rxS("h <- ifelse(z*1e30 < 0, 3, 4)")
     rxSymEngineCacheReset()
-    .t <- rxFromSE(.s1$y)
+    .y <- .s1$y
+    .t <- rxFromSE(.y)
     expect_false(grepl("rx_hs_", .t, fixed = TRUE))
     expect_match(.t, "1e+30*x", fixed = TRUE)
   })
