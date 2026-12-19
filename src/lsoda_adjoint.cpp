@@ -3484,6 +3484,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       auto lagX = [&](const XPlan &P, double *V, const lsAdjEv &E, double t, const double *y, const double *irate,
                       int nEv, const double *mc = NULL) -> bool {
         const int rc = lagPrep(E, t, y, irate, nEv, mc);
+        // (nothing to form, rc == 0: a multiply record's lagUpd then applies a zero correction, not an unsized or stale lgDk)
+        if (rc == 0 && mc != NULL) rxMemAssign(adjointSweep, lgDk, (size_t)nSet * nBx, 0.0);
         if (rc <= 0) return rc == 0;
         // (the parameters' own terms of the jump need the mixed derivatives of the lag and the amount, which the companion
         // does not return: no first-order rows on a layout with parameters, not wrong ones)
