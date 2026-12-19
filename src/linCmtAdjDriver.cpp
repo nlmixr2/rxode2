@@ -97,6 +97,15 @@ static double rateBar(const LcRow &row, const double *rb) {
   return (row.rec.rc != 0.0 ? rb[4] : 0.0) + (row.rec.rd != 0.0 ? rb[5] : 0.0);
 }
 
+// whether another infusion record starts inside the run k..ke of record j's infusion
+static bool infusionOverlaps(const rxLcAdjReq *q, const std::vector<int> &ti, int j, int k, int ke) {
+  for (int jj = 0; jj < q->nDose; jj++) {
+    int kk = (jj == j || !q->doseInf[jj]) ? -1 : rowOf(ti, q->doseRec[jj]);
+    if (kk > k && kk <= ke) return true;
+  }
+  return false;
+}
+
 // one infusion record: start bar of its first row, stop bar of the last row of the run it starts, rate bars of the run
 static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
                          const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
@@ -106,10 +115,7 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
     return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
   int ke = k;
   while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
-  for (int jj = 0; jj < q->nDose; jj++) {
-    int kk = (jj == j || !q->doseInf[jj]) ? -1 : rowOf(ti, q->doseRec[jj]);
-    if (kk > k && kk <= ke) return refuse(q, 22, "not covered: overlapping infusions");
-  }
+  if (infusionOverlaps(q, ti, j, k, ke)) return refuse(q, 22, "not covered: overlapping infusions");
   double rBar = 0.0;
   for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
   const double sBar = rbar[(size_t)k * 7 + 2], eBar = rbar[(size_t)ke * 7 + 3];
