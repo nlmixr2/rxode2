@@ -1109,7 +1109,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
   ## } else {
   ##   .malert("loading into {.pkg symengine} environment...")
   ## }
-  .newmod <- rxS(.newmod, doConst, promoteLinSens = promoteLinSens, pkTime = pkTime, timeSwitch = timeSwitch)
+  .newmod <- rxS(
+    .newmod,
+    doConst,
+    promoteLinSens = promoteLinSens,
+    pkTime = pkTime,
+    timeSwitch = timeSwitch,
+    bindLagged = TRUE
+  )
   if (length(.captures) > 0L) {
     .newmod$..capturedEvid <- .captures
     .newmod$..restoreLines <- .restoreAdaptiveDosing(.captures)
@@ -1146,3 +1153,39 @@ rxExpandGrid <- function(x, y, type = 0L) {
 ## ## mu
 ## mu = 1 ## nonstiff; 10 moderately stiff; 1000 stiff
 ## ")
+
+#' The `..lhs` lines that must come before the ODE lines
+#'
+#' A variable that lag(), lead() or diff() reads stays a symbol in the
+#' differentiated expressions, so the d/dt(), f(), alag(), rate() and dur()
+#' lines read it by name.  Its definition (and every line before it) is then
+#' written ahead of them; written after them it is a parameter there and a
+#' redefinition at its definition, which rxode2 refuses for a lagged variable.
+#'
+#' @param s symengine environment of the model
+#' @param collapse is the model collapsed (the lhs lines are dropped)
+#' @return `..lhs` lines up to the last definition of a lagged variable
+#' @noRd
+.rxLhsLagCut <- function(s, collapse) {
+  .lhs <- s$..lhs
+  .v <- s$..laggedVars
+  if (isTRUE(collapse) || length(.lhs) == 0L || length(.v) == 0L) {
+    return(0L)
+  }
+  .nm <- sub("=.*$", "", .lhs)
+  .w <- which(.nm %in% .v | startsWith(.nm, "rx_lagv"))
+  if (length(.w) == 0L) 0L else max(.w)
+}
+
+.rxLhsPre <- function(s, collapse) {
+  .lhs <- s$..lhs
+  .lhs[seq_len(.rxLhsLagCut(s, collapse))]
+}
+
+.rxLhsPost <- function(s, collapse) {
+  if (isTRUE(collapse)) {
+    return("")
+  }
+  .lhs <- s$..lhs
+  .lhs[seq_along(.lhs) > .rxLhsLagCut(s, collapse)]
+}
