@@ -2,6 +2,7 @@
 #define __RXODE2PTR_H__
 
 #include "rxode2.h"
+#include "rxode2LinCmtAdj.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -464,6 +465,12 @@ extern "C" {
   // solve stored all of them.  Slot 148
   typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
   extern rxLhsStoreGet_t rxLhsStoreGet;
+  // linCmt costate sweep driver (rxode2LinCmtAdj.h): arm a per-subject callback (slot 149) and the chained gradient
+  // of one solved subject (slot 150)
+  typedef void (*rxode2LinCmtAdjSet_t)(rxLcAdjCb_t fn, void *ctx);
+  extern rxode2LinCmtAdjSet_t rxode2LinCmtAdjSet;
+  typedef int (*rxode2LinCmtAdjGrad_t)(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q);
+  extern rxode2LinCmtAdjGrad_t rxode2LinCmtAdjGrad;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -542,6 +549,14 @@ extern "C" {
   typedef void (*rxRemoveDydtForce_t)(t_rxDydtForce cb);
   extern rxRemoveDydtForce_t rxRemoveDydtForce;
 
+  // slots 149-150 (linCmt costate sweep driver); an older rxode2 gave a shorter table
+  static inline void iniRxodePtrsLcAdj(SEXP p) {
+    if (Rf_length(p) > 150) {
+      rxode2LinCmtAdjSet = (rxode2LinCmtAdjSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
+      rxode2LinCmtAdjGrad = (rxode2LinCmtAdjGrad_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 150));
+    }
+  }
+
   // the adjoint slots, 126 and up (called by iniRxodePtrs0() when the table has them)
   static inline void iniRxodePtrsAdj(SEXP p) {
     rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
@@ -568,6 +583,7 @@ extern "C" {
       rxLhsStoreSet = (rxLhsStoreSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 147));
       rxLhsStoreGet = (rxLhsStoreGet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 148));
     }
+    iniRxodePtrsLcAdj(p);
   }
 
   static inline SEXP iniRxodePtrs0(SEXP p) {
@@ -854,6 +870,8 @@ extern "C" {
   rxPeerSolvable_t rxPeerSolvable = NULL;               \
   rxLhsStoreSet_t rxLhsStoreSet = NULL;                 \
   rxLhsStoreGet_t rxLhsStoreGet = NULL;                 \
+  rxode2LinCmtAdjSet_t rxode2LinCmtAdjSet = NULL;       \
+  rxode2LinCmtAdjGrad_t rxode2LinCmtAdjGrad = NULL;     \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
