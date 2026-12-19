@@ -914,7 +914,8 @@ static bool rk4sSeedOutCoverOk(bool outCov, int id, int K, int nObs, int nBase, 
                                const std::vector<int> &obsI, const rxAdjVec &tObs, const rxAdjVec &zObs,
                                const rxAdjVec &oseed, int nOut, rxAdjVec &cover, rxAdjVec &exMu) {
   if (!outCov || rk4sSeedOutCover(K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) return true;
-  rxSolveWarnPush(id, "adjoint sensitivities declined: output seeds need the Jacobian companion with its output gradients");
+  rxSolveWarnPush(id,
+    "adjoint sensitivities declined: output seeds need the Jacobian companion with its output gradients");
   return false;
 }
 // outCov: add the output seeds' explicit parameter terms exMu to the K sets' gradients
@@ -972,7 +973,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
     // declined: the subject stays not ok (the callback is not told)
-    if (!rk4sSeedOutCoverOk(outCov, ind->id, K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) break;
+    if (!rk4sSeedOutCoverOk(outCov, ind->id, K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover,
+      exMu)) break;
     havePair = rk4sSeedKRunPass(K, pkSet, pairSet, all, merge, nObs, nBase, nOut, pc, obsI, cover, cv, oseed,
                                 g, grad, prow, porow, runSet, runSets);
     rk4sSeedAddExMu(outCov, grad, exMu, K, np);
@@ -1342,7 +1344,8 @@ extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP 
   rk4sAdjSt &A = rk4sAdj();
   rk4sPairOff(A);
   if (rxAdjPairSeedsOnly(nDir, nsub, dimS)) {
-    // output seeds only: no pair rows, the K sets' covers come from the seeds (rxode2AdjPairSet with nDir = 0, hess = 2)
+    // output seeds only: no pair rows, the K sets' covers come from the seeds (rxode2AdjPairSet with nDir = 0, hess =
+    // 2)
     rxode2AdjPairSet(NULL, NULL, NULL, 0, INTEGER(dimS)[0], INTEGER(dimS)[0], 0, INTEGER(dimS)[2], 2);
     return R_NilValue;
   }

@@ -245,7 +245,8 @@ static void rk4sSpSetsStep(const rk4sSpPat &P, int sN, const double *A, const do
   }
 }
 static inline void rk4sSpSets(const rk4sSpPat &P, int sN, const double *A, const double *b, double h,
-                              const double *const *Jv, int F, double *Y, double *MU, double *Y0, double *AB, double *KB) {
+                              const double *const *Jv, int F, double *Y, double *MU, double *Y0, double *AB,
+                                double *KB) {
   switch (F) {
   case 2: rk4sSpSetsStep<2>(P, sN, A, b, h, Jv, F, Y, MU, Y0, AB, KB); break;
   case 3: rk4sSpSetsStep<3>(P, sN, A, b, h, Jv, F, Y, MU, Y0, AB, KB); break;

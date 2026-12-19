@@ -4119,7 +4119,8 @@ struct rk4sSpHold {
   std::vector<Ten> ten;
   std::vector<double> lhsV;
   bool skipFill = false;   // the caller reads sp.J() itself: no dense scatter
-  struct Cov { int o, to, k; };   // output seed o, target (a state, or nBase + parameter), the companion state of the gradient entry
+  // output seed o, target (a state, or nBase + parameter), the companion state of the gradient entry
+  struct Cov { int o, to, k; };
   std::vector<Cov> cov;
   bool hooked = true;   // false: only the output covers are read (the model carries its dense lhs)
   // the output gradients (rows 2 h2Nb + nOut ..): the covers and explicit terms of output seeds (rk4sSpCover)
@@ -4197,7 +4198,8 @@ static bool rk4sSpBlkRow(const lsAdjSp &sp, int n, int r, int a, const std::vect
   int nd = 0;
   for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
     const int t = sp.rw[e].a, k = sp.rw[e].k;
-    if (t >= sp.nB) { P.fpRow.push_back(i); P.fpP.push_back(t - sp.nB); P.fpK.push_back(k); P.fpB.push_back(r); continue; }
+    if (t >= sp.nB) { P.fpRow.push_back(i); P.fpP.push_back(t - sp.nB); P.fpK.push_back(k); P.fpB.push_back(r);
+      continue; }
     const int c = t / n, b = t % n;
     if (c == 0) {
       if (r == 0) { P.fxA.push_back(i); P.fxJ.push_back(b); P.fxK.push_back(k); }
