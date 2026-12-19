@@ -2,10 +2,11 @@
 // a solve that keeps its record, one that fails, a control call that lets the subject replay.
 #include <Rcpp.h>
 #include <dlfcn.h>
+#include <thread>
 using namespace Rcpp;
 typedef void (*fBegin)(int, int);
 typedef void *(*fHandle)(void);
-typedef void (*fSegBegin)(void *, double, const double *);
+typedef void (*fSegBegin)(void *, double, const double *, int);
 typedef void (*fAccept)(void *, double, double);
 typedef void (*fSegEnd)(void *, double, const double *, int, int);
 typedef void (*fEnd)(int, int);
@@ -18,7 +19,7 @@ static void solve(int sub, int ok) {
   const double y0[2] = {1.0, 0.0}, y1[2] = {0.5, 0.25};
   pBegin(2, 1);
   void *h = pHandle();
-  pSegBegin(h, 0.0, y0);
+  pSegBegin(h, 0.0, y0, 2);
   pAccept(h, 0.0, 1.0);
   pSegEnd(h, 1.0, y1, 2, 1);
   pEnd(sub, ok);
@@ -34,13 +35,30 @@ IntegerVector stepRecPendingDrive(std::string so) {
   if (!pBegin || !pHandle || !pSegBegin || !pAccept || !pSegEnd || !pEnd || !pCtl || !pAsk) stop("entry missing");
   int lay[16] = {0}; lay[1] = 2;
   pCtl(0, 2, NULL); pCtl(1, 0, lay); pCtl(2, 1, NULL);
-  IntegerVector out(6);
+  IntegerVector out(12);
   solve(0, 1); out[0] = pAsk(5, 0);                      // kept
   solve(0, 0); out[1] = pAsk(5, 0);                      // failed solve: older record dropped
-  pCtl(3, 0, lay); out[2] = pAsk(5, 0);                  // nothing stale flushed
+  pCtl(3, 0, lay); out[2] = pAsk(8, 0);                  // replay authorization flushed, nothing stale to replay
   solve(0, 1); out[3] = pAsk(5, 0);                      // kept again
-  pCtl(3, 0, lay); out[4] = pAsk(6, 0) > 0 ? 1 : 0;      // flushed
-  solve(1, 1); solve(0, 0); out[5] = pAsk(5, 1);         // other subject kept
+  pCtl(3, 0, lay); out[4] = pAsk(8, 0);                  // authorization itself flushes the record (no query before)
+  out[5] = pAsk(6, 0) > 0 ? 1 : 0;                       // bytes reported
+  solve(1, 1); solve(0, 0); out[6] = pAsk(5, 1);         // other subject kept
+  pCtl(3, 0, lay); out[7] = pAsk(8, 0);                  // subject 0's slot invalidated by the later failure
+  // an older record held by another thread (pending there) is superseded by a failure here
+  pCtl(0, 2, NULL);
+  std::thread([] { solve(0, 1); }).join();
+  solve(0, 0);
+  pCtl(3, 0, lay); out[8] = pAsk(8, 0);
+  // worker threads that ended leave no thread record behind
+  int before = pAsk(9, 0);
+  for (int i = 0; i < 6; ++i) std::thread([] { solve(1, 1); }).join();
+  out[9] = pAsk(9, 0) - before;
+  // the ended worker's pending record was handed to its slot
+  pCtl(3, 1, lay); out[10] = pAsk(8, 1);
+  // many threads ask the slot's validity while another publishes (a race detector would flag a plain bool)
+  std::thread w([] { for (int i = 0; i < 200; ++i) { solve(0, 1); solve(1, 1); } });
+  long sum = 0; for (int i = 0; i < 20000; ++i) sum += pAsk(5, 0);
+  w.join(); out[11] = sum >= 0;
   pCtl(2, 0, NULL); pCtl(1, 0, NULL); pCtl(4, -1, NULL);
   return out;
 }
