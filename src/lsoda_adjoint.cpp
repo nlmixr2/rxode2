@@ -168,7 +168,8 @@ static void lsKeepSwap(lsKeepSlot &K, lsAdjTlsT &T) {
 // (word 86 is the timeThread pointer, a buffer of this solve: restoring a pointer kept from an earlier solve left the
 // sweep reading freed memory -- a zero or garbage gradient after the next rxSolve moved the buffer)
 static const int lsKeepWordRng[][2] = {{8, 12}, {32, 33}, {43, 56}, {59, 61}, {84, 86}, {87, 90}};
-static_assert(offsetof(rx_solving_options_ind, timeThread) == 86 * 8 && offsetof(rx_solving_options_ind, idxLow) == 87 * 8 &&
+static_assert(offsetof(rx_solving_options_ind, timeThread) == 86 * 8 &&
+              offsetof(rx_solving_options_ind, idxLow) == 87 * 8 &&
               offsetof(rx_solving_options_ind, tout) == 89 * 8, "lsKeepWordRng: the kept words hold no pointer");
 static void lsKeepSaveInd(lsKeepSlot &K, const rx_solving_options *op, rx_solving_options_ind *ind, int nBase) {
   K.words.clear();
@@ -229,16 +230,23 @@ static void lsKeepSetLay(const int *lay) {
 // est's control of the kept forward records: what = 0 size to sub subjects, 1 the adjoint layout of the solve (lay,
 // NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub may replay its record (lay
 // non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay
-extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
+static int lsKeepQuery(int what, int sub) {
   const bool inRange = sub >= 0 && sub < (int)lsKeepAllow.size();
-  if (what == 0) { rxMemResize(adjointSweep, lsKeepStore, (size_t)sub); rxMemAssign(adjointSweep, lsKeepAllow, (size_t)sub, 0); rxMemAssign(adjointSweep, lsKeepDone, (size_t)sub, 0); }
+  if (what == 5) return inRange && lsKeepStore[(size_t)sub].valid ? 1 : 0;
+  if (what == 6) return lsKeepBytes(sub);
+  return inRange && lsKeepDone[(size_t)sub] ? 1 : 0;   // 7
+}
+extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
+  if (what >= 5 && what <= 7) return lsKeepQuery(what, sub);
+  if (what == 0) {
+    rxMemResize(adjointSweep, lsKeepStore, (size_t)sub);
+    rxMemAssign(adjointSweep, lsKeepAllow, (size_t)sub, 0);
+    rxMemAssign(adjointSweep, lsKeepDone, (size_t)sub, 0);
+  }
   else if (what == 1) lsKeepSetLay(lay);
   else if (what == 2) lsKeepStashNow = sub != 0;
-  else if (what == 3) { if (inRange) lsKeepAllow[(size_t)sub] = lay != NULL; }
+  else if (what == 3) { if (sub >= 0 && sub < (int)lsKeepAllow.size()) lsKeepAllow[(size_t)sub] = lay != NULL; }
   else if (what == 4) lsKeepDrop(sub);
-  else if (what == 5) return inRange && lsKeepStore[(size_t)sub].valid ? 1 : 0;
-  else if (what == 6) return lsKeepBytes(sub);
-  else if (what == 7) return inRange && lsKeepDone[(size_t)sub] ? 1 : 0;
   else return -1;
   return 0;
 }
