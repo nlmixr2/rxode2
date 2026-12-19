@@ -377,6 +377,9 @@ typedef struct ckCtx {
   int simple;
   int used;
   int mut;           // assigned by the statements: lives in the struct
+  const char *init;  // initial value ("= ..." without the "="), or NULL
+  int initLen;
+  const char *line;  // the declaration line
 } ckCtx;
 
 // Everything known about the function being cut
@@ -400,6 +403,7 @@ typedef struct ckSt {
   int nChunk;
   unsigned char *use;
   int nShared;
+  int keepLoads;          // the statements may change the parameters (delay): loads stay in the function
 } ckSt;
 
 static int ckDbg(int k, const char *kind) {
@@ -453,16 +457,69 @@ static void ckAddVar(ckSt *s, const char *l, const char *le, const char *ns, int
   s->nv++;
 }
 
-static void ckAddCtx(ckSt *s, const char *ts, const char *te, const char *ns, int nl, int simple) {
+static void ckAddCtx(ckSt *s, const char *ts, const char *te, const char *ns, int nl, int simple,
+                     const char *init, int initLen, const char *line) {
   if (s->nc == s->ncCap) {
     ckCtx *nctx = (ckCtx*)rxMemRalloc(fixed, 2 * s->ncCap, sizeof(ckCtx));
     memcpy(nctx, s->ctx, s->nc * sizeof(ckCtx));
     s->ctx = nctx;
     s->ncCap *= 2;
   }
-  s->ctx[s->nc] = (ckCtx){ns, nl, ts, (int)(te - ts), simple, 0, 0};
+  s->ctx[s->nc] = (ckCtx){ns, nl, ts, (int)(te - ts), simple, 0, 0, init, initLen, line};
   cslId(&s->ch, ns, nl, 1);
   s->nc++;
+}
+
+// the end of one declarator: the next top-level ',' or ';' (or le)
+static const char *ckDeclEnd(const char *q, const char *le) {
+  int par = 0;
+  for (; q < le && !((*q == ',' || *q == ';') && par == 0); ++q) {
+    if (*q == '(' || *q == '[' || *q == '{') par++;
+    else if (*q == ')' || *q == ']' || *q == '}') par--;
+    else if (*q == '"' || *q == '\'') q = ckSkipQuoted(q, le) - 1;
+  }
+  return q;
+}
+
+// One declarator after its name: p is after the name.  Returns the terminating ',' or ';'
+// (or le); the initial value is "= ..." without the "=", and simple is 0 for an array.
+static const char *ckDeclarator(const char *p, const char *le, const char **init, int *initLen,
+                                int *simple) {
+  const char *q = ckBlanks(p, le);
+  *simple = !(q < le && *q == '[');
+  *init = NULL;
+  *initLen = 0;
+  const char *b = (q < le && *q == '=' && q + 1 < le && q[1] != '=') ? q + 1 : NULL;
+  q = ckDeclEnd(q, le);
+  if (b != NULL) {
+    *init = ckBlanks(b, le);
+    *initLen = (int)(q - *init);
+  }
+  return q;
+}
+
+// "type a = 1, b, c = 2;": every name is one local (declarators after a pointer are not understood)
+static int ckAddDecl(ckSt *s, const char *ts, const char *te, const char *ns, int nl,
+                     const char *l, const char *le) {
+  int ptr = 0;  // a later declarator may be a pointer: not understood
+  for (;;) {
+    const char *init;
+    int initLen, simple;
+    if (cslId(&s->ch, ns, nl, 0) >= 0) return 0;
+    const char *q = ckDeclarator(ns + nl, le, &init, &initLen, &simple);
+    ckAddCtx(s, ts, te, ns, nl, simple && !ptr, init, initLen, l);
+    if (q >= le || *q != ',') return 1;
+    q = ckBlanks(q + 1, le);
+    ptr = ptr || (te > ts && te[-1] == '*');
+    if (q < le && *q == '*') {
+      ptr = 1;
+      q = ckBlanks(q + 1, le);
+    }
+    if (q >= le || !ckIdStart(*q)) return 0;
+    ns = q;
+    while (q < le && ckIdChar(*q)) q++;
+    nl = (int)(q - ns);
+  }
 }
 
 // one declaration line before the statements; 0 when it is not understood
@@ -476,8 +533,7 @@ static int ckDeclLine(ckSt *s, char *l, char *le) {
     if (nl == 15 && !strncmp(ns, "_wasAtEventTime", 15)) {
       s->hasWas = 1;
     } else if (cslId(&s->hh, ns, nl, 0) < 0) {
-      if (cslId(&s->ch, ns, nl, 0) >= 0) return 0;
-      ckAddCtx(s, ts, te, ns, nl, simple);
+      return ckAddDecl(s, ts, te, ns, nl, l, le);
     }
   }
   return 1;
@@ -582,8 +638,8 @@ static void ckOutsideLine(ckSt *s, char *l, char *le) {
   const char *ns;
   int nl, init, v;
   if (l >= s->proEnd && (ckVarDecl(l, le, &ns, &nl, &init) || ckVoidLine(l, le, &ns, &nl))) return;
-  if (l >= s->proEnd && ckPopLine(l, le, &ns, &nl) && (v = cslId(&s->vh, ns, nl, 0)) >= 0 &&
-      s->vars[v].pop == NULL) {
+  if (l >= s->proEnd && !s->keepLoads && ckPopLine(l, le, &ns, &nl) &&
+      (v = cslId(&s->vh, ns, nl, 0)) >= 0 && s->vars[v].pop == NULL) {
     s->vars[v].pop = l;
     return;
   }
@@ -605,6 +661,11 @@ static void ckOutside(ckSt *s) {
 
 // which variables are in the struct
 static void ckShare(ckSt *s) {
+  // the names of one declaration line move together
+  for (int c = 0; c < s->nc; ++c) {
+    if (!s->ctx[c].mut) continue;
+    for (int d = 0; d < s->nc; ++d) if (s->ctx[d].line == s->ctx[c].line) s->ctx[d].mut = 1;
+  }
   for (int c = 0; c < s->nc; ++c) {
     if (!s->ctx[c].mut) continue;
     cslId(&s->sh, s->ctx[c].name, s->ctx[c].len, 1);
@@ -675,8 +736,10 @@ static int ckDropped(ckSt *s, sbuf *nb, char *l, char *le) {
   if (ckDecl(l, le, &ts, &te, &ns, &nl, &simple) && (v = cslId(&s->ch, ns, nl, 0)) >= 0 &&
       s->ctx[v].mut) {
     // lives in the struct: keep its initial value
-    const char *q = ckBlanks(ns + nl, le);
-    if (q < le && *q == '=') sAppend(nb, "  _s.%.*s\n", (int)(le - ns), ns);
+    for (int c = 0; c < s->nc; ++c) {
+      ckCtx *x = &s->ctx[c];
+      if (x->line == l && x->init != NULL) sAppend(nb, "  _s.%.*s = %.*s;\n", x->len, x->name, x->initLen, x->init);
+    }
     return 1;
   }
   if (ckVoidLine(l, le, &ns, &nl)) return 1;
@@ -729,6 +792,9 @@ static void ckInit(ckSt *s, const char *kind, int hot, int fnAt) {
 static int ckPlan(ckSt *s, int bodyAt, int endAt) {
   if (!ckLocate(s, s->fnAt, bodyAt, endAt)) return ckDbg(3, s->kind);
   if (!ckDeclared(s)) return ckDbg(10, s->kind);
+  // delay() refreshes the parameters (_rxPast) while the function runs: the values read at
+  // its start stay the ones every statement sees
+  s->keepLoads = ckHas(s->B, s->R, "_rxDelay");
   int nCut = ckCuts(s->B, s->R, _ckTarget, &s->cuts);
   if (nCut < 1) return ckDbg(11, s->kind);
   s->nChunk = nCut + 1;
@@ -742,12 +808,43 @@ static int ckPlan(ckSt *s, int bodyAt, int endAt) {
 static void ckSetTarget(void) {
   _ckTarget = 24000;
   _ckMin = 240000;
+#if defined(__FP_FAST_FMA) && !defined(__clang__)
+  // gcc fuses a*b+c across the statements of one function (-ffp-contract=fast) but not
+  // across a function call: a cut would change the last bit.  Only an explicit option cuts.
+  _ckTarget = 0;
+#endif
   SEXP o = Rf_GetOption1(Rf_install("rxode2.chunk.bytes"));
   if (Rf_length(o) != 1) return;
   double d = TYPEOF(o) == REALSXP ? REAL(o)[0] : TYPEOF(o) == INTSXP ? INTEGER(o)[0] : -1.0;
   if (!R_FINITE(d) || d < 0.0 || d > 1e9) return;
   _ckTarget = (int)d;
   _ckMin = 2 * _ckTarget;
+}
+
+// A function that is going to be cut: close the block of the key lines at each of the
+// offsets `brk` and open a new one, so that the pieces can be moved apart.  A function that
+// stays whole keeps the exact text it always had.
+static void ckBreakBlocks(cslVec *brk) {
+  if (_ckFnAt < 0 || _ckBodyAt < _ckFnAt || _ckEnd < _ckBodyAt || _ckEnd > sbOut.o) return;
+  if (_cgKeepAll || _rxgDev || brk->n == 0) return;
+  ckSetTarget();
+  if (_ckTarget <= 0 || _ckEnd - _ckBodyAt < _ckMin) return;
+  static const char brkTxt[] = "  }\n  if (_ch == NULL) {\n";
+  sbuf nb;
+  sNull(&nb);
+  sIni(&nb);
+  int cur = _ckFnAt;
+  for (int i = 0; i < brk->n; ++i) {
+    sAppendN(&nb, sbOut.s + cur, brk->v[i] - cur);
+    sAppendN(&nb, brkTxt, (int)sizeof(brkTxt) - 1);
+    cur = brk->v[i];
+  }
+  sAppendN(&nb, sbOut.s + cur, sbOut.o - cur);
+  _ckEnd += brk->n * ((int)sizeof(brkTxt) - 1);
+  sbOut.o = _ckFnAt;
+  sbOut.s[_ckFnAt] = '\0';
+  sAppendN(&sbOut, nb.s, nb.o);
+  sFree(&nb);
 }
 
 // Cut the function written to sbOut since _ckFnAt into chunk functions

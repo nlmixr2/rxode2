@@ -33,23 +33,106 @@ rxTest({
     expect_identical(.chunkSolve(mod1), .chunkSolve(mod0))
   })
 
-  test_that("a user Jacobian is cut and gives the same values", {
-    txt <- paste0(
-      "ka <- 1.2; k <- 0.3\n",
-      "d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\nd/dt(c) = k*b\n",
-      "df(a)/dy(a) = -ka\ndf(b)/dy(a) = ka\ndf(b)/dy(b) = -k\ndf(c)/dy(b) = k\n"
+  .rob <- function(jac = "df(b)/dy(b) = -1e4*c - 6e7*b\n") {
+    paste0(
+      "d/dt(a) = -0.04*a + 1e4*b*c\nd/dt(b) = 0.04*a - 1e4*b*c - 3e7*b*b\nd/dt(c) = 3e7*b*b\n",
+      "df(a)/dy(a) = -0.04\ndf(a)/dy(b) = 1e4*c\ndf(a)/dy(c) = 1e4*b\n",
+      "df(b)/dy(a) = 0.04\n", jac, "df(b)/dy(c) = -1e4*b\ndf(c)/dy(b) = 6e7*b\n"
     )
-    ev <- et(amt = 100, time = 0, cmt = "a") |> et(c(1, 2, 4))
+  }
+  .robSolve <- function(mod) {
+    ev <- et(amt = 1, time = 0, cmt = "a") |> et(c(0.4, 4, 40, 400, 4000))
+    as.data.frame(rxSolve(mod, ev, method = "lsoda", atol = 1e-12, rtol = 1e-10))
+  }
+
+  test_that("a stiff system with a user Jacobian: the cut Jacobian gives the same values", {
     old <- options(rxode2.chunk.bytes = 0)
     on.exit(options(old), add = TRUE)
-    m0 <- rxode2(txt, modName = "cgChunkJac0", wd = tempfile("rxcg"))
+    m0 <- rxode2(.rob(), modName = "cgChunkJac0", wd = tempfile("rxcg"))
     options(rxode2.chunk.bytes = 1)
-    m1 <- rxode2(txt, modName = "cgChunkJac1", wd = tempfile("rxcg"))
+    m1 <- rxode2(.rob(), modName = "cgChunkJac1", wd = tempfile("rxcg"))
     expect_true(any(grepl("^_rxCk_jac_1\\(", readLines(rxC(m1)))))
-    expect_identical(
-      as.data.frame(rxSolve(m1, ev, method = "lsoda", atol = 1e-10, rtol = 1e-10)),
-      as.data.frame(rxSolve(m0, ev, method = "lsoda", atol = 1e-10, rtol = 1e-10))
+    s0 <- .robSolve(m0)
+    # the Jacobian is used: a changed entry changes the solve
+    options(rxode2.chunk.bytes = 0)
+    mw <- rxode2(.rob("df(b)/dy(b) = -1e4*c - 5e7*b\n"), modName = "cgChunkJacW", wd = tempfile("rxcg"))
+    expect_false(identical(.robSolve(mw), s0))
+    expect_identical(.robSolve(m1), s0)
+  })
+
+  test_that("a delay() model is cut and gives the same values (the parameters are those read at entry)", {
+    txt <- "x(0) = 1\nd/dt(x) = -delay(x, 2)\nd/dt(y) = wt\npast(x, 2) = 1\n"
+    ev <- data.frame(id = 1, time = c(0, 0.5, 1), wt = c(10, 15, 20), evid = 0)
+    sv <- function(m) as.data.frame(rxSolve(m, ev, covsInterpolation = "linear", method = "dop853", atol = 1e-10, rtol = 1e-10))
+    old <- options(rxode2.chunk.bytes = 0)
+    on.exit(options(old), add = TRUE)
+    m0 <- rxode2(txt, modName = "cgChunkDel0", wd = tempfile("rxcg"))
+    options(rxode2.chunk.bytes = 1)
+    m1 <- rxode2(txt, modName = "cgChunkDel1", wd = tempfile("rxcg"))
+    expect_true(any(grepl("^_rxCk_dydt_1\\(", readLines(rxC(m1)))))
+    s0 <- sv(m0)
+    expect_equal(s0$y, c(0, 6.25, 15), tolerance = 1e-6)
+    expect_identical(sv(m1), s0)
+  })
+
+  test_that("subject constants with no key are cut and give the same values", {
+    txt <- "a = exp(1)\nb = exp(2)\nd/dt(x) = -a*x + b\n"
+    sv <- function(m) as.data.frame(rxSolve(m, et(0, 5, length.out = 4), c(x = 1)))
+    old <- options(rxode2.chunk.bytes = 0)
+    on.exit(options(old), add = TRUE)
+    m0 <- rxode2(txt, modName = "cgChunkZk0", wd = tempfile("rxcg"))
+    options(rxode2.chunk.bytes = 1)
+    m1 <- rxode2(txt, modName = "cgChunkZk1", wd = tempfile("rxcg"))
+    expect_identical(sv(m1), sv(m0))
+  })
+
+  .subjTxt <- function(n) {
+    paste0(
+      paste(sprintf("v%d = exp(theta + %d)", seq_len(n), seq_len(n)), collapse = "\n"),
+      "\nd/dt(x) = -ka*x\ntot = ", paste0("v", seq_len(n), collapse = " + "), "\n"
     )
+  }
+  .subjFn <- function(l) {
+    i <- grep("^static void _rxSubjConst.*\\{$", l)[1]
+    l[i:(i + which(l[i:length(l)] == "}")[1] - 1L)]
+  }
+
+  test_that("parameter-dependent subject constants are cut and give the same values", {
+    txt <- .subjTxt(300)
+    sv <- function(m) as.data.frame(rxSolve(m, et(amt = 1, cmt = "x") |> et(1, 2), c(theta = 0.1, ka = 0.5)))
+    old <- options(rxode2.chunk.bytes = 0)
+    on.exit(options(old), add = TRUE)
+    m0 <- rxode2(txt, modName = "cgChunkSj0", wd = tempfile("rxcg"))
+    options(rxode2.chunk.bytes = 1)
+    m1 <- rxode2(txt, modName = "cgChunkSj1", wd = tempfile("rxcg"))
+    expect_true(any(grepl("^_rxCk_subj_1\\(", readLines(rxC(m1)))))
+    expect_identical(sv(m1), sv(m0))
+  })
+
+  test_that("below the threshold or with the option 0 the subject function text is as without chunking", {
+    txt <- .subjTxt(300)
+    old <- options(rxode2.chunk.bytes = NULL)
+    on.exit(options(old), add = TRUE)
+    mD <- rxode2(txt, modName = "cgChunkTxt", wd = tempfile("rxcg"))
+    options(rxode2.chunk.bytes = 0)
+    m0 <- rxode2(txt, modName = "cgChunkTxt", wd = tempfile("rxcg"))
+    fD <- .subjFn(readLines(rxC(mD)))
+    f0 <- .subjFn(readLines(rxC(m0)))
+    expect_false(any(grepl("_rxCk_", readLines(rxC(mD)), fixed = TRUE)))
+    expect_identical(fD, f0)
+    expect_equal(sum(grepl("if (_ch == NULL) {", fD, fixed = TRUE)), 1L)
+  })
+
+  test_that("changing rxode2.chunk.bytes compiles the model again", {
+    txt <- "d/dt(a) = -kaCache*a\nkaCache <- 1\ny <- 2*a\nz <- 3*a\n"
+    cut <- function(m) any(grepl("_rxCk_", readLines(rxC(m)), fixed = TRUE))
+    old <- options(rxode2.chunk.bytes = 1)
+    on.exit(options(old), add = TRUE)
+    expect_true(cut(rxode2(txt)))
+    options(rxode2.chunk.bytes = 0)
+    expect_false(cut(rxode2(txt)))
+    options(rxode2.chunk.bytes = 1)
+    expect_true(cut(rxode2(txt)))
   })
 
   test_that("a function whose statements cannot move is left whole", {

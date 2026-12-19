@@ -1926,6 +1926,22 @@ rxTrans.default <- function(
       )
     }
   }
+  ## the size of the pieces a very long function is cut into changes the C code
+  ## (options(rxode2.chunk.bytes), see codegenChunk.h); an unset option leaves the md5 as it was
+  .chunkBytes <- getOption("rxode2.chunk.bytes")
+  if (
+    is.numeric(.chunkBytes) &&
+      length(.chunkBytes) == 1L &&
+      is.finite(.chunkBytes) &&
+      .chunkBytes >= 0 &&
+      .chunkBytes <= 1e9
+  ) {
+    .parsedMd5 <- digest::digest(
+      c(.parsedMd5, paste0("chunkBytes=", trunc(.chunkBytes))),
+      serialize = TRUE,
+      algo = "md5"
+    )
+  }
   md5 <- c(file_md5 = md5, parsed_md5 = .parsedMd5)
   .rxTimeId(md5["parsed_md5"])
   .ret$md5 <- md5

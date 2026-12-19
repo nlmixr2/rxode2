@@ -277,10 +277,9 @@ static inline void scCgLine(int i, int show_ode) {
   scCgLineOpen(i, show_ode);
 }
 
-// Short blocks of the key lines, so that a long function can be cut between them
-// (only for a model with very many units, so that the text of every other model is as before)
-static inline const char *scCgBlockBreak(int u) {
-  return (scInfo.nUnit >= 1500 && u % 128 == 127) ? "  }\n  if (_ch == NULL) {\n" : "";
+// Where the key lines may be cut apart (a function that is cut gets a block break there)
+static inline void scCgNoteBreak(cslVec *brk, int u) {
+  if (u % 128 == 127) cslVecPush(brk, sbOut.o);
 }
 
 // _rxSubjConst(): fill the subject's slice.
@@ -288,6 +287,7 @@ static inline void scCgWriteFn(void) {
   if (!_scOn) return;
   _ckFnAt = sbOut.o;
   _ckBodyAt = _ckEnd = -1;
+  cslVec brk = {NULL, 0, 0};  // where the key lines may be cut (for ckApply)
   sAppend(&sbOut, "// subject-level model lines (#1726)\n"
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch) {\n"
           "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0.0;\n  (void)t;\n"
@@ -332,7 +332,7 @@ static inline void scCgWriteFn(void) {
       sAppend(&sbOut, " && _sc[%d] >= 0.0", _scNKey + _scKeyOf[p]);
     }
     sAppend(&sbOut, ") ? 1.0 : 0.0;\n    _all &= (_sc[%d] != 0.0);\n", ok);
-    sAppend(&sbOut, "%s", scCgBlockBreak(u));
+    scCgNoteBreak(&brk, u);
   }
   sAppend(&sbOut, "  }\n");
   // the key values: all of them on a full fill, the changed ones otherwise
@@ -362,6 +362,7 @@ static inline void scCgWriteFn(void) {
     sAppend(&sbOut, "    }\n  }\n");
   }
   _ckEnd = sbOut.o;
+  ckBreakBlocks(&brk);
   sAppend(&sbOut, "  if (_ch != NULL) return;\n"
           "  _si[3] = _ind->subjConstEpoch;\n"
           "  _si[2] = _all;\n  _si[1] = _nKey;\n  _si[0] = _cSub + 1;\n}\n");
