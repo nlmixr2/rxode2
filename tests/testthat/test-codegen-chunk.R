@@ -1,4 +1,13 @@
 rxTest({
+  # A C compiler that fuses a*b - c (aarch64, -mfma, ...) rounds a cut function differently from
+  # the whole one, because it fuses across statements but not across a call.  The models of the
+  # equality tests are compiled with -ffp-contract=off so that they test the cutting.
+  .noContract <- function(env = parent.frame()) {
+    mk <- tempfile("Makevars")
+    writeLines("CFLAGS = -g -O3 -ffp-contract=off", mk)
+    withr::local_envvar(R_MAKEVARS_USER = mk, .local_envir = env)
+  }
+
   .chunkTxt <- function(n = 40) {
     paste0(
       "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
@@ -18,6 +27,7 @@ rxTest({
   }
 
   test_that("a long dydt and calc_lhs are cut into parts that give the same values", {
+    .noContract()
     txt <- .chunkTxt()
     old <- options(rxode2.chunk.bytes = 0)
     on.exit(options(old), add = TRUE)
@@ -48,6 +58,7 @@ rxTest({
   }
 
   test_that("a stiff system with a user Jacobian: the cut Jacobian gives the same values", {
+    .noContract()
     old <- options(rxode2.chunk.bytes = 0)
     on.exit(options(old), add = TRUE)
     m0 <- rxode2(.rob(), modName = "cgChunkJac0", wd = tempfile("rxcg"))
@@ -63,6 +74,7 @@ rxTest({
   })
 
   test_that("a delay() model is cut and gives the same values (the parameters are those read at entry)", {
+    .noContract()
     txt <- "x(0) = 1\nd/dt(x) = -delay(x, 2)\nd/dt(y) = wt\npast(x, 2) = 1\n"
     ev <- data.frame(id = 1, time = c(0, 0.5, 1), wt = c(10, 15, 20), evid = 0)
     sv <- function(m) {
@@ -80,6 +92,7 @@ rxTest({
   })
 
   test_that("subject constants with no key are cut and give the same values", {
+    .noContract()
     txt <- "a = exp(1)\nb = exp(2)\nd/dt(x) = -a*x + b\n"
     sv <- function(m) as.data.frame(rxSolve(m, et(0, 5, length.out = 4), c(x = 1)))
     old <- options(rxode2.chunk.bytes = 0)
@@ -104,6 +117,7 @@ rxTest({
   }
 
   test_that("parameter-dependent subject constants are cut and give the same values", {
+    .noContract()
     txt <- .subjTxt(300)
     sv <- function(m) as.data.frame(rxSolve(m, et(amt = 1, cmt = "x") |> et(1, 2), c(theta = 0.1, ka = 0.5)))
     old <- options(rxode2.chunk.bytes = 0)
