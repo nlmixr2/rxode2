@@ -1,6 +1,10 @@
 .lcNode <- function(vol = "v", sub = "") {
   paste0(
-    "Derivative(linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,", vol, ",0,0,0,0,0),cl", sub, ")"
+    "Derivative(linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,",
+    vol,
+    ",0,0,0,0,0),cl",
+    sub,
+    ")"
   )
 }
 
@@ -31,9 +35,13 @@
   })
   .st$stepZeroD <- zero
   .st$fromNumDer <- c(error = 0L, forward = 1L, central = 2L)[[mode]]
-  vapply(txts, function(x) {
-    tryCatch(paste(rxode2:::.rxFromSEtxt(x), collapse = "\n"), error = function(e) paste("ERR", conditionMessage(e)))
-  }, "")
+  vapply(
+    txts,
+    function(x) {
+      tryCatch(paste(rxode2:::.rxFromSEtxt(x), collapse = "\n"), error = function(e) paste("ERR", conditionMessage(e)))
+    },
+    ""
+  )
 }
 
 test_that("the linCmtB() caches give the uncached translation byte for byte in every mode", {
