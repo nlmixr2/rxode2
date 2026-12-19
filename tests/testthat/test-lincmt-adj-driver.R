@@ -224,7 +224,8 @@ rxTest({
     expect_match(r$msg, "time-varying")
   })
   # observations at an infusion stop, a bolus, an infusion start or another observation have no tape row of their
-  # own (dt = 0); their seed and the direct 1/v1 term go on the row before
+  # own (dt = 0); their seed and the direct 1/v1 term go on the row before (the first record time: the direct term
+  # of the amount the first row starts with)
   test_that("costate sweep seeds observations that coincide with other records", {
     drv <- .rxLinCmtAdjGrad
     mod <- suppressWarnings(rxode2(
@@ -240,6 +241,7 @@ rxTest({
       stop = ev(c(0, 1, 3, 5, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), c(20, 0, 0, 0, 0, 0)),
       bolus = ev(c(0, 1, 4, 4, 8, 10), c(1L, 0L, 1L, 0L, 0L, 0L), c(100, 0, 50, 0, 0, 0), 0),
       start = ev(c(0, 1, 4, 4, 8, 10), c(1L, 0L, 1L, 0L, 0L, 0L), c(100, 0, 60, 0, 0, 0), c(0, 0, 20, 0, 0, 0)),
+      first = ev(c(0, 0, 1, 4, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), 0),
       twoObs = ev(c(0, 1, 3, 3, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), 0),
       stopTwoObs = ev(c(0, 1, 5, 5, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0, 0), c(20, 0, 0, 0, 0, 0))
     )
