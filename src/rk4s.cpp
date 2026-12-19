@@ -10614,9 +10614,11 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         else rk4sBlkApply(bpat, &FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp], rhs, ac, ub, muR.data());
         if (ftn) for (int m = 0; m < nBase; ++m) ftr[m] += h*T.rd[i]*rhs[m];
         infM.forcing(n, rhs, muR);
-        if (jpOff >= 0) { const double *Jpn = useSp ? (Hs.data() + n*nH) : &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
+        if (jpOff >= 0) { const double *Jpn = useSp ? (Hs.data() + n*nH) : &Jp[n*njp];
+          const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhs[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
-        if (jyOff >= 0) { const double *Jyn = useSp ? (Hs.data() + n*nH) : &Jy[n*njy]; const double *ki = &rec.k[(n*s+i)*nBase];
+        if (jyOff >= 0) { const double *Jyn = useSp ? (Hs.data() + n*nH) : &Jy[n*njy];
+          const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jyI.size(); ++t) yb[jyC[t]] += rhs[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]); }
         for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j];
           if (g != 0.0) rk4sBlkAxpy(kb0 + j*nBase, rhs, g/h, bn, nb, ac, allAct); }
@@ -11410,6 +11412,12 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
 extern "C" void rk4sSpClose(void *h);
 extern "C" void rk4sSpObsSnap(void *h, rx_solving_options_ind *ind, int rec, int nc);
 extern "C" void *rk4sSpCoverOpen(rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff);
+// the dose history at an observation record, kept for the output seeds' explicit terms (the companion's holds)
+static inline void rk4sObsSnaps(bool adj, rx_solving_options_ind *ind, int rec, int nc, void *h1, void *h2) {
+  if (!adj || getEvid(ind, ind->ix[rec]) != 0) return;
+  rk4sSpObsSnap(h1, ind, rec, nc);
+  rk4sSpObsSnap(h2, ind, rec, nc);
+}
 struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
@@ -11619,10 +11627,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     if (!localBadSolve){
       ind->idx = i;
       keep.record(getEvid(ind, ind->ix[i]));
-      if (adj && getEvid(ind, ind->ix[i]) == 0) {   // the dose history the output seeds' explicit terms read
-        rk4sSpObsSnap(spGuard.h, ind, i, op->neq + op->extraCmt);
-        rk4sSpObsSnap(coverGuard.h, ind, i, op->neq + op->extraCmt);
-      }
+      rk4sObsSnaps(adj, ind, i, op->neq + op->extraCmt, spGuard.h, coverGuard.h);
       // Record forward state-jump events for the adjoint transpose jumps, tagged
       // with the cumulative step count (the jump precedes the next RK step, whose
       // 0-based index == rec.nStep() at this point).

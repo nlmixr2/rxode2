@@ -4290,7 +4290,10 @@ extern "C" void rk4sSpObsSnap(void *p, rx_solving_options_ind *ind, int rec, int
   rk4sSpHold *h = (rk4sSpHold *)p;
   const size_t dl = 4 + 3 * (size_t)nc;
   if (h->nSnap >= (int)h->snapRec.size()) return;
-  if (h->snapNc != nc || h->snapV.empty()) { h->snapNc = nc; rxMemAssign(adjointSweep, h->snapV, h->snapRec.size() * dl, 0.0); }
+  if (h->snapNc != nc || h->snapV.empty()) {
+    h->snapNc = nc;
+    rxMemAssign(adjointSweep, h->snapV, h->snapRec.size() * dl, 0.0);
+  }
   h->snapRec[h->nSnap] = rec;
   lsAdjDoseGet(ind, nc, &h->snapV[(size_t)h->nSnap * dl]);
   ++h->nSnap;
