@@ -80,6 +80,29 @@ rxTest({
     expect_no_warning(etTrans(.ev, .mSplit))
   })
 
+  test_that("an adjoint/tangent copy state (rx_as_*) is not checked, a user state still is", {
+    # the tangent copies rxode2 generates declare the source's rate()/dur(); data for the source model drives them
+    .mTan <- rxode2({
+      d / dt(depot) <- -ka * depot
+      d / dt(rx_as_depot_1) <- -ka * rx_as_depot_1
+      dur(rx_as_depot_1) <- 2
+      cp <- depot / v
+    })
+    .ev <- et(amt = 100, cmt = "rx_as_depot_1") |> et(.obs)
+    expect_no_warning(etTrans(.ev, .mTan))
+    .ev <- et(amt = 100, cmt = "rx_as_depot_1", rate = -1) |> et(.obs)
+    expect_no_warning(etTrans(.ev, .mTan))
+    # the same lines under a user's own state name warn as before
+    .mUser <- rxode2({
+      d / dt(depot) <- -ka * depot
+      d / dt(depot2) <- -ka * depot2
+      dur(depot2) <- 2
+      cp <- depot / v
+    })
+    .ev <- et(amt = 100, cmt = "depot2") |> et(.obs)
+    expect_warning(etTrans(.ev, .mUser), "'depot2' \\(dur\\(\\), 1 dose\\)")
+  })
+
   test_that("the warning becomes a catchable error with warn=2", {
     .ev <- et(amt = 100, cmt = "depot") |> et(.obs)
     withr::with_options(list(warn = 2), {

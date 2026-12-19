@@ -59,7 +59,7 @@ rxTest({
     obs <- .ev$time[.ev$evid == 0]
     set.seed(2)
     .cv <- matrix(rnorm(length(obs) * 2), length(obs), 2)
-    .r <- suppressWarnings(.rxAdjointSeeded(
+    .r <- expect_no_warning(.rxAdjointSeeded(
       S$m,
       S$p,
       .ev,

@@ -10,6 +10,8 @@
 
 ## New features
 
+- The `checkModeledRateDur` warning no longer fires for the adjoint/tangent copies of a model that rxode2 generates itself (states `rx_as_*`/`rx_sg_*`); it still fires for a user's own model.
+
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
