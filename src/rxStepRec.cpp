@@ -14,7 +14,8 @@
 struct rxStepKeepSlot {
   std::atomic<bool> valid{false}; bool allow = false, done = false; unsigned long seq = 0, failSeq = 0; rxStepRec rec;
   rxStepKeepSlot() {}
-  rxStepKeepSlot(const rxStepKeepSlot &o) : valid(o.valid.load()), allow(o.allow), done(o.done), seq(o.seq), failSeq(o.failSeq), rec() {}
+  rxStepKeepSlot(const rxStepKeepSlot &o) : valid(o.valid.load()), allow(o.allow), done(o.done), seq(o.seq),
+    failSeq(o.failSeq), rec() {}
   rxStepKeepSlot &operator=(const rxStepKeepSlot &o) {
     valid.store(o.valid.load()); allow = o.allow; done = o.done; seq = o.seq; failSeq = o.failSeq; return *this;
   }
@@ -139,7 +140,10 @@ static void rxKeepReset(int nsub) {
   for (rxStepKeepSlot &K : rxKeepSlots) { K.valid.store(false); K.allow = K.done = false; K.failSeq = 0; }
 }
 static void rxKeepDrop(int sub) {
-  { std::lock_guard<std::mutex> lk(rxThreadsMu); for (rxStepThread *t : rxThreads) if (sub < 0 || t->pendSub == sub) t->pendSub = -1; }
+  {
+    std::lock_guard<std::mutex> lk(rxThreadsMu);
+    for (rxStepThread *t : rxThreads) if (sub < 0 || t->pendSub == sub) t->pendSub = -1;
+  }
   for (size_t i = 0; i < rxKeepSlots.size(); ++i) if (sub < 0 || (int)i == sub) rxKeepSlots[i].valid.store(false);
 }
 // est's control (rxode2AdjKeepCtl): 0 size, 1 layout, 2 this thread's solves keep their record, 3 subject may
@@ -154,7 +158,8 @@ void rxStepKeepCtl(int what, int sub, const int *lay) {
   }
   else if (what == 4) rxKeepDrop(sub);
 }
-// 5 kept, 6 bytes, 7 did the last gradient solve replay (5: asked by the thread that ran the solve; 6: the main thread),
+// 5 kept, 6 bytes, 7 did the last gradient solve replay
+// (5: asked by the thread that ran the solve; 6: the main thread),
 // 8 may the subject replay now (kept and allowed, nothing flushed here), 9 the number of live thread records
 int rxStepKeepAsk(int what, int sub) {
   if (what == 9) { std::lock_guard<std::mutex> lk(rxThreadsMu); return (int)rxThreads.size(); }

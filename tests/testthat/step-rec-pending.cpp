@@ -43,7 +43,7 @@ IntegerVector stepRecPendingDrive(std::string so) {
   pCtl(3, 0, lay); out[4] = pAsk(8, 0);                  // authorization itself flushes the record (no query before)
   out[5] = pAsk(6, 0) > 0 ? 1 : 0;                       // bytes reported
   solve(1, 1); solve(0, 0); out[6] = pAsk(5, 1);         // other subject kept
-  pCtl(3, 0, lay); out[7] = pAsk(8, 0);                  // the failure after subject 1's solve invalidated subject 0's slot
+  pCtl(3, 0, lay); out[7] = pAsk(8, 0);                  // subject 0's slot invalidated by the later failure
   // an older record held by another thread (pending there) is superseded by a failure here
   pCtl(0, 2, NULL);
   std::thread([] { solve(0, 1); }).join();
