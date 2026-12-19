@@ -154,6 +154,7 @@ struct lsKeepSlot {
 };
 static std::vector<lsKeepSlot> lsKeepStore;
 static std::vector<char> lsKeepAllow;               // the subjects whose next adjoint solve may replay
+static std::vector<char> lsKeepDone;                // the subjects whose last adjoint solve replayed its record
 static int lsKeepLay[RXADJ_LAY_N] = {0};
 static bool lsKeepLayOn = false;
 static thread_local bool lsKeepStashNow = false;    // the inner solve now running keeps its record (no sweep)
@@ -223,16 +224,17 @@ static void lsKeepSetLay(const int *lay) {
 }
 // est's control of the kept forward records: what = 0 size to sub subjects, 1 the adjoint layout of the solve (lay,
 // NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub may replay its record (lay
-// non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes
+// non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay
 extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
   const bool inRange = sub >= 0 && sub < (int)lsKeepAllow.size();
-  if (what == 0) { rxMemResize(adjointSweep, lsKeepStore, (size_t)sub); rxMemAssign(adjointSweep, lsKeepAllow, (size_t)sub, 0); }
+  if (what == 0) { rxMemResize(adjointSweep, lsKeepStore, (size_t)sub); rxMemAssign(adjointSweep, lsKeepAllow, (size_t)sub, 0); rxMemAssign(adjointSweep, lsKeepDone, (size_t)sub, 0); }
   else if (what == 1) lsKeepSetLay(lay);
   else if (what == 2) lsKeepStashNow = sub != 0;
   else if (what == 3) { if (inRange) lsKeepAllow[(size_t)sub] = lay != NULL; }
   else if (what == 4) lsKeepDrop(sub);
   else if (what == 5) return inRange && lsKeepStore[(size_t)sub].valid ? 1 : 0;
   else if (what == 6) return lsKeepBytes(sub);
+  else if (what == 7) return inRange && lsKeepDone[(size_t)sub] ? 1 : 0;
   else return -1;
   return 0;
 }
@@ -1405,8 +1407,10 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
     lsKeepSwap(*KS, T);
     std::copy(KS->solve.begin(), KS->solve.end(), ind->solve);
     lsKeepLoadInd(*KS, op, ind, nBase);
+    lsKeepDone[(size_t)cSub] = 1;
     return false;
   }
+  if (KS != NULL && !stash) lsKeepDone[(size_t)cSub] = 0;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
   ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis);
