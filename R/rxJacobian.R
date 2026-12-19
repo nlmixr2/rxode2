@@ -369,8 +369,17 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # The parameters of `vars` that move one of the event expressions `ex` (all of
 # them when one reads a state), so that a dose or switch can make their
 # sensitivities jump.
-.rxSensEventParams <- function(ex, state, vars) {
+.rxSensEventParams <- function(ex, state, vars, model = NULL) {
   .fs <- unique(unlist(lapply(ex, .rxEventSensFreeSyms)))
+  # a lagged variable stays a symbol (see rxToSE()): follow what it reads
+  .def <- if (is.null(model)) NULL else get0("..laggedDef", envir = model, inherits = FALSE)
+  while (length(.def) > 0L) {
+    .new <- setdiff(unlist(.def[intersect(.fs, names(.def))]), .fs)
+    if (length(.new) == 0L) {
+      break
+    }
+    .fs <- c(.fs, .new)
+  }
   if (any(.rxSEres(state) %in% .fs)) {
     return(vars)
   }
@@ -548,7 +557,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # second order changed here is flagged (..sens2Pruned) for the third order to
 # refuse.
 .rxSensEventPrune <- function(model, grd, s0se, ex, state, vars, vars2, order) {
-  .ev <- .rxSensEventParams(ex, state, unique(c(vars, vars2)))
+  .ev <- .rxSensEventParams(ex, state, unique(c(vars, vars2)), model)
   if (order == 1L) {
     .seed <- grd$ddS2 %in%
       paste0("rx__sens_", rep(state, length(.ev)), "_BY_", rep(.ev, each = length(state)), "__")
@@ -818,6 +827,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .skip <- rep(FALSE, nrow(.grd))
     if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state)) {
       .skip <- !as.vector(.rxSensPattern(model, .state, vars))
+      ## a parameter a modeled alag/F/rate/dur or mtime() reads acts through
+      ## the event jump, which the pattern of the right-hand side does not see
+      .evp <- .rxSensEventParams(.rxSensEventExprs(model, .state), .state, vars, model)
+      .skip <- .skip & !rep(vars %in% .evp, each = length(.state))
       for (.i in which(.skip)) {
         assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
         .se[.i] <- "0"
