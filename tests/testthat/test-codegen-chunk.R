@@ -37,7 +37,9 @@ rxTest({
     paste0(
       "d/dt(a) = -0.04*a + 1e4*b*c\nd/dt(b) = 0.04*a - 1e4*b*c - 3e7*b*b\nd/dt(c) = 3e7*b*b\n",
       "df(a)/dy(a) = -0.04\ndf(a)/dy(b) = 1e4*c\ndf(a)/dy(c) = 1e4*b\n",
-      "df(b)/dy(a) = 0.04\n", jac, "df(b)/dy(c) = -1e4*b\ndf(c)/dy(b) = 6e7*b\n"
+      "df(b)/dy(a) = 0.04\n",
+      jac,
+      "df(b)/dy(c) = -1e4*b\ndf(c)/dy(b) = 6e7*b\n"
     )
   }
   .robSolve <- function(mod) {
@@ -63,7 +65,9 @@ rxTest({
   test_that("a delay() model is cut and gives the same values (the parameters are those read at entry)", {
     txt <- "x(0) = 1\nd/dt(x) = -delay(x, 2)\nd/dt(y) = wt\npast(x, 2) = 1\n"
     ev <- data.frame(id = 1, time = c(0, 0.5, 1), wt = c(10, 15, 20), evid = 0)
-    sv <- function(m) as.data.frame(rxSolve(m, ev, covsInterpolation = "linear", method = "dop853", atol = 1e-10, rtol = 1e-10))
+    sv <- function(m) {
+      as.data.frame(rxSolve(m, ev, covsInterpolation = "linear", method = "dop853", atol = 1e-10, rtol = 1e-10))
+    }
     old <- options(rxode2.chunk.bytes = 0)
     on.exit(options(old), add = TRUE)
     m0 <- rxode2(txt, modName = "cgChunkDel0", wd = tempfile("rxcg"))
@@ -89,7 +93,9 @@ rxTest({
   .subjTxt <- function(n) {
     paste0(
       paste(sprintf("v%d = exp(theta + %d)", seq_len(n), seq_len(n)), collapse = "\n"),
-      "\nd/dt(x) = -ka*x\ntot = ", paste0("v", seq_len(n), collapse = " + "), "\n"
+      "\nd/dt(x) = -ka*x\ntot = ",
+      paste0("v", seq_len(n), collapse = " + "),
+      "\n"
     )
   }
   .subjFn <- function(l) {
