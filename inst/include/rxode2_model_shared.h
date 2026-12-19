@@ -74,8 +74,8 @@ static inline double _div0_(double denom, rx_solve *rx) {
 #define factorial(a) exp(lgamma1p(a))
 #define sign_exp(sgn, x)(((sgn) > 0.0) ? exp(x) : (((sgn) < 0.0) ? -exp(x) : 0.0))
 // R_pow_di (R's arithmetic.c) for a finite x and a small exponent |n| <= 4, written out: the same multiplications in
-// the same order, so the same bits. R_pow_di is a call into libR; with a constant n (the generated code's x^2, x^-2) this
-// compiles to a few multiplications at any optimisation level
+// the same order, so the same bits. R_pow_di is a call into libR; with a constant n (the generated code's x^2, x^-2)
+// this compiles to a few multiplications at any optimisation level
 static inline double Rx_pow_di_small(double x, int n) {
   const int m = n < 0 ? -n : n;
   const double x2 = x * x;
