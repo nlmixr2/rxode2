@@ -2371,6 +2371,55 @@ rxNumLoaded <- function() {
   .cflags
 }
 
+#' Run the makefiles of `R CMD SHLIB` without starting R
+#'
+#' `R CMD SHLIB` starts an R process only to work out which makefiles to give
+#' `make`; that start-up is about 0.2 s of every model's 0.6-0.8 s build.  On
+#' Unix this returns the `make` command it would have run (same makefiles, same
+#' order: `Makevars`, `Makeconf`, `shlib.mk`, the user's Makevars), so the
+#' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
+#' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
+#' specific user Makevars or `options(rxode2.compile.direct = FALSE)`.
+#'
+#' @param dll library file to link
+#' @param cFile C file in the working directory
+#' @return list(cmd, args), or `NULL`
+#' @noRd
+.rxShlibDirect <- function(dll, cFile) {
+  if (.Platform$OS.type != "unix" || !isTRUE(getOption("rxode2.compile.direct", TRUE))) {
+    return(NULL)
+  }
+  .make <- Sys.which(Sys.getenv("MAKE", "make"))[[1]]
+  .conf <- file.path(R.home("etc"), "Makeconf")
+  .mk <- file.path(R.home("share"), "make", "shlib.mk")
+  if (
+    !nzchar(.make) ||
+      !file.exists(.conf) ||
+      !file.exists(.mk) ||
+      nzchar(Sys.getenv("R_ARCH")) ||
+      nzchar(Sys.getenv("R_MAKEVARS_SITE")) ||
+      file.exists(file.path(R.home("etc"), "Makevars.site"))
+  ) {
+    return(NULL)
+  }
+  .user <- Sys.getenv("R_MAKEVARS_USER", NA_character_)
+  if (is.na(.user)) {
+    if (file.exists(path.expand(paste0("~/.R/Makevars-", Sys.getenv("R_PLATFORM"))))) {
+      return(NULL)
+    }
+    .user <- path.expand("~/.R/Makevars")
+  }
+  .files <- c("Makevars", .conf, .mk, if (file.exists(.user)) .user)
+  list(
+    cmd = .make,
+    args = c(
+      as.vector(rbind("-f", .files)),
+      paste0("SHLIB=", dll),
+      paste0("OBJECTS=", sub("\\.c$", ".o", cFile))
+    )
+  )
+}
+
 #' Make `rxode2.compile.O` actually take effect for `R CMD SHLIB`
 #'
 #' `R CMD SHLIB` builds `ALL_CFLAGS = $(PKG_CFLAGS) $(CPICFLAGS) $(SHLIB_CFLAGS)
@@ -2791,6 +2840,11 @@ rxCompile.rxModelVars <- function(
           .Platform$dynlib.ext
         )
         .args <- c("CMD", "SHLIB", "-o", .tmpDll, basename(.cFile))
+        .direct <- .rxShlibDirect(.tmpDll, basename(.cFile))
+        if (!is.null(.direct)) {
+          .cmd <- .direct$cmd
+          .args <- .direct$args
+        }
         .rxBinpref <- Sys.getenv("rxBINPREF")
         if (.rxBinpref != "") {
           .oldBinpref <- Sys.getenv("BINPREF")

@@ -10,6 +10,10 @@
 
 ## New features
 
+- Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
+  (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
+  `options(rxode2.compile.direct = FALSE)` goes back to `R CMD SHLIB`.
+
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
