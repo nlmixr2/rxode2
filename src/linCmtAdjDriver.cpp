@@ -151,9 +151,13 @@ static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, in
     double *sd = &seed[((size_t)o * nA + cen) * nl1];
     sd[0] += wPred[o] / v1;
     for (int e = 0; e < q->nLane; e++) sd[1 + e] += wLane[(size_t)o * q->nLane + e];
+    // an observation at the time of the row before it (an infusion stop, a bolus, another observation) has no row of
+    // its own: its amount is what the last row up to it ended with, plus the dose that entered at that time
     int k = -1;
-    for (int r = 0; r < nt; r++) if (rows[r].idx == q->obsRow[o]) { k = r; break; }
-    if (k >= 0) direct[1] -= wPred[o] * rows[k].after[cen] / (v1 * v1);
+    for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
+    double cenAmt = k >= 0 ? rows[k].after[cen] : 0.0;
+    if (k >= 0 && rows[k].idx != q->obsRow[o] && k + 1 < nt) cenAmt = rows[k + 1].before[cen];
+    if (k >= 0) direct[1] -= wPred[o] * cenAmt / (v1 * v1);
   }
 }
 
@@ -173,6 +177,18 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   int nt = 0;
   const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
   if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
+  if (q->dA || q->dLag || q->dRate || q->dDur) {
+    // an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which
+    // misses the dose parameters' paths into that observation
+    for (int o = 0; o < q->nObs; o++) {
+      int k = -1;
+      for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
+      if (k < 0 || k + 1 >= nt || rows[k].idx == q->obsRow[o]) continue;
+      for (int j = 0; j < nA; j++)
+        if (rows[k + 1].before[j] != rows[k].after[j])
+          return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
+    }
+  }
   const int nS = q->nSet > 1 ? q->nSet : 1;   // seed sets: one costate pass each over the one tape
   const size_t sz = (size_t)q->nObs * nA * nl1;
   std::vector<double> seed(sz * nS, 0.0), pbar((size_t)nSlot * nS, 0.0), rbar((size_t)nt * 7 * nS, 0.0);
