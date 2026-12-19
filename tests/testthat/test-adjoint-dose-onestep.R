@@ -121,6 +121,37 @@ rxTest({
     }
   })
 
+  test_that("one-step methods: a steady-state infusion with a modeled rate() or dur()", {
+    # (the period's dR/dp forcing and moving stop are the same transpose on every one-step method)
+    .o <- c(0.5, 1, 2, 4, 6, 8, 12, 16, 23)
+    for (.m in c("dop853s", "ros4s", "radauiia5s")) {
+      .st <- .rxAdjointMethodStiff(.m)
+      .SR <- .mk4("\nrate(central) = exp(trt)", c(names(.p04), "trt"), c(.p04, trt = log(100)), stiff = .st)
+      .SD <- .mk4("\ndur(central) = exp(tdu)", c(names(.p04), "tdu"), c(.p04, tdu = log(3.2)), stiff = .st)
+      .SF <- .mk4(
+        "\nf(central) = expit(tF)\ndur(central) = exp(tdu)",
+        c(names(.p04), "tF", "tdu"),
+        c(.p04, tF = 0.4, tdu = log(3.2)),
+        stiff = .st
+      )
+      for (.ii in c(12, 24)) {
+        .check4(
+          .SR,
+          et(amt = 320, rate = -1, cmt = "central", ii = .ii, ss = 1) |> et(.o[.o < .ii]),
+          active = "trt",
+          method = .m
+        )
+        .check4(
+          .SD,
+          et(amt = 320, rate = -2, cmt = "central", ii = .ii, ss = 1) |> et(.o[.o < .ii]),
+          active = "tdu",
+          method = .m
+        )
+      }
+      .check4(.SF, et(amt = 320, rate = -2, cmt = "central", ii = 24, ss = 1) |> et(.o), active = "tF", method = .m)
+    }
+  })
+
   test_that("one-step methods: ss = 2 with a lag, and with a modeled bioavailability", {
     .o <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1)
     .ev <- et(amt = 50, cmt = "depot") |> et(time = 6, amt = 100, cmt = "depot", ii = 24, ss = 2) |> et(.o)
