@@ -331,7 +331,7 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
 
 extern "C" SEXP _rxTestLinCmtAdjResult(void) {
   rxode2LinCmtAdjSet(NULL, NULL);
-  SEXP ret = PROTECT(Rf_allocVector(VECSXP, 6));
+  SEXP ret = PROTECT(Rf_allocVector(VECSXP, 7));
   SEXP g = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t)tr.ncs * tr.nSet));
   for (int i = 0; i < tr.ncs * tr.nSet; i++) REAL(g)[i] = tr.grad[i];
   SET_VECTOR_ELT(ret, 0, g);
@@ -344,10 +344,15 @@ extern "C" SEXP _rxTestLinCmtAdjResult(void) {
   SEXP dm2 = PROTECT(Rf_allocVector(REALSXP, tr.dump2.size()));
   for (size_t i = 0; i < tr.dump2.size(); i++) REAL(dm2)[i] = tr.dump2[i];
   SET_VECTOR_ELT(ret, 5, dm2);
-  SEXP nm = PROTECT(Rf_allocVector(STRSXP, 6));
-  const char *n[] = {"grad", "why", "msg", "nCalls", "tape", "recs"};
-  for (int i = 0; i < 6; i++) SET_STRING_ELT(nm, i, Rf_mkChar(n[i]));
+  // what this driver's request struct serves, so a caller can tell an older driver (whose struct lacks the fields)
+  SEXP caps = PROTECT(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(caps, 0, Rf_mkChar("nSet"));
+  SET_STRING_ELT(caps, 1, Rf_mkChar("d2slot"));
+  SET_VECTOR_ELT(ret, 6, caps);
+  SEXP nm = PROTECT(Rf_allocVector(STRSXP, 7));
+  const char *n[] = {"grad", "why", "msg", "nCalls", "tape", "recs", "caps"};
+  for (int i = 0; i < 7; i++) SET_STRING_ELT(nm, i, Rf_mkChar(n[i]));
   Rf_setAttrib(ret, R_NamesSymbol, nm);
-  UNPROTECT(5);
+  UNPROTECT(6);
   return ret;
 }

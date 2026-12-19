@@ -3,6 +3,9 @@ rxTest({
     exists(".lcAdjEig", envir = asNamespace("rxode2lincmt"), inherits = FALSE),
     "rxode2lincmt without the costate-sweep entries"
   )
+  # the driver reports what its request struct serves, so nlmixr2est can decline an older driver visibly
+  .Call("_rxTestLinCmtAdjArm", list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0)), PACKAGE = "rxode2")
+  testthat::expect_true(all(c("nSet", "d2slot") %in% .Call("_rxTestLinCmtAdjResult", PACKAGE = "rxode2")$caps))
   # Second-order slot terms of the linCmt costate driver.  A seed on a'_l = dA_c/deta_l rides as lane weights
   # aSeed * dslot_e/deta_l; the driver adds sum_o,l aSeed[o,l] sum_s g[o,s] d2slot[s,l,m] for the derivative of those
   # weights.  Check: the driver gradient of F(cs) = sum_o,l aSeed[o,l] a'_ol(cs) against Richardson differences of F, where
