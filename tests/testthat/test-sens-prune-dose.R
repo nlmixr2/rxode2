@@ -227,9 +227,36 @@ rxTest({
         .r1 <- .fd(1e-3)
         .r2 <- .fd(5e-4)
         .ref <- (4 * .r2 - .r1) / 3
-        expect_equal(.a[[paste0("rx__sens_center_BY_", .n, "__")]], .ref, tolerance = 1e-5,
-          info = paste(.n, "rate", .r[1], "ss", .r[2]))
+        expect_equal(
+          .a[[paste0("rx__sens_center_BY_", .n, "__")]],
+          .ref,
+          tolerance = 1e-5,
+          info = paste(.n, "rate", .r[1], "ss", .r[2])
+        )
       }
+    }
+  })
+  test_that("an ODE alag() of a theta and an eta: forward and adjoint gradients equal central differences", {
+    skip_if_not_installed("symengine")
+    ## alag(depot) <- exp(tlag + eta.lag): tlag and eta.lag reach the states only through the moving dose.  Main
+    ## zeroed their first-order rows (the gradient was off by more than 100 %); both the forward sensitivities and the
+    ## backward (adjoint) sweep must equal a Richardson central difference
+    .txt <- paste0(
+      "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
+      "alag(depot) <- exp(tlag + eta.lag)\n",
+      "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center"
+    )
+    .p <- c(tka = 0.4, tcl = -2, tv = 2, tlag = -1, eta.cl = 0.05, eta.lag = 0.05)
+    .cs <- c("tlag", "eta.lag", "tka", "eta.cl")
+    .ev <- et(amt = 100, cmt = "depot") |> et(c(0.7, 1.9, 3.3, 5.1, 9.3, 14.2, 20.5, 29.1))
+    .fd <- .adjFd(.txt, .ev, .p, .cs, method = "liblsoda")
+    .fw <- as.data.frame(rxSolve(rxode2(.txt, calcSens = .cs), .p, .ev, atol = 1e-12, rtol = 1e-12))
+    .ad <- rxSolveAdjointRk4(.txt, .ev, params = .p, calcSens = .cs, method = "liblsodaadj", atol = 1e-10, rtol = 1e-10)
+    .ad <- .ad[.ad$time %in% .fw$time, , drop = FALSE]
+    for (.n in names(.fd)) {
+      .sc <- max(abs(.fd[[.n]]), 1e-3)
+      expect_lt(max(abs(.fw[[.n]] - .fd[[.n]])) / .sc, 1e-5, label = paste("forward", .n))
+      expect_lt(max(abs(.ad[[.n]] - .fd[[.n]])) / .sc, 1e-5, label = paste("adjoint", .n))
     }
   })
 })
