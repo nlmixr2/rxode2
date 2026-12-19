@@ -464,6 +464,11 @@ extern "C" {
   // solve stored all of them.  Slot 148
   typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
   extern rxLhsStoreGet_t rxLhsStoreGet;
+  // est's control of the kept forward records of liblsodaadj (slot 151): what = 0 size to sub subjects, 1 the adjoint
+  // layout of the solve (lay, NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub
+  // may replay its record (lay non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes
+  typedef int (*rxode2AdjKeepCtl_t)(int what, int sub, const int *lay);
+  extern rxode2AdjKeepCtl_t rxode2AdjKeepCtl;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -568,6 +573,7 @@ extern "C" {
       rxLhsStoreSet = (rxLhsStoreSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 147));
       rxLhsStoreGet = (rxLhsStoreGet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 148));
     }
+    if (Rf_length(p) > 151) rxode2AdjKeepCtl = (rxode2AdjKeepCtl_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 151));
   }
 
   static inline SEXP iniRxodePtrs0(SEXP p) {
@@ -854,6 +860,7 @@ extern "C" {
   rxPeerSolvable_t rxPeerSolvable = NULL;               \
   rxLhsStoreSet_t rxLhsStoreSet = NULL;                 \
   rxLhsStoreGet_t rxLhsStoreGet = NULL;                 \
+  rxode2AdjKeepCtl_t rxode2AdjKeepCtl = NULL;           \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
