@@ -124,6 +124,45 @@ rxTest({
       }
     )
   }
+  for (ncmt in 1:3) {
+    test_that(
+      paste0("linCmt adjoint driver, ", ncmt, " compartment(s): K seed sets in one call equal K single calls"),
+      {
+        p <- .adjPar(ncmt)
+        par <- .adjFull(ncmt, p)
+        mAd <- .adjMod(ncmt)
+        nObs <- sum(.adjEv$evid == 0L)
+        nSet <- 3L
+        nLane <- 2L
+        # deterministic seeds: wPred[set, obs], wLane[set, obs, lane]
+        W <- outer(seq_len(nSet), seq_len(nObs), function(s, o) sin(1.3 * s + 0.7 * o))
+        WL <- array(0, c(nSet, nObs, nLane))
+        for (l in seq_len(nLane)) {
+          WL[,, l] <- outer(seq_len(nSet), seq_len(nObs), function(s, o) cos(0.9 * s * l + 0.4 * o))
+        }
+        sp <- .adjCase(ncmt, p, .adjEv, W[1, ])
+        ncs <- sp$geo[4]
+        spK <- sp
+        spK$geo <- c(sp$geo, nSet)
+        spK$wPred <- as.vector(t(W)) # set-major
+        spK$lane <- c(0L, 1L)
+        spK$wLane <- as.vector(aperm(WL, c(3, 2, 1))) # [set][obs][lane]
+        rK <- .rxLinCmtAdjGrad(mAd, par, .adjEv, spK)
+        expect_identical(rK$why, 0L)
+        expect_identical(rK$nCalls, 1L)
+        gK <- matrix(rK$grad, ncs)
+        for (s in seq_len(nSet)) {
+          s1 <- sp
+          s1$wPred <- W[s, ]
+          s1$lane <- c(0L, 1L)
+          s1$wLane <- as.vector(t(WL[s, , ]))
+          r1 <- .rxLinCmtAdjGrad(mAd, par, .adjEv, s1)
+          expect_identical(r1$why, 0L)
+          expect_identical(r1$grad, gK[, s])
+        }
+      }
+    )
+  }
   test_that("linCmt adjoint driver refuses a steady-state subject (no tape recorded there yet), not a wrong gradient", {
     p <- .adjPar(2L)
     ev <- data.frame(
