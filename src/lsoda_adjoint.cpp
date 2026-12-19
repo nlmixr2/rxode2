@@ -1293,48 +1293,69 @@ struct lsMultT {
   std::vector<int> fam, famS;   // the directions whose tangent of c is a base state, and that state
   std::vector<double> m, m2, S, T;   // m_d, m_de, S_d, T_de (T by the family's index)
 };
-// H: the companion's states at the record (past the base states and the Jacobian);
-// Tp: the recorded states before each record
-static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int rec, const lsAdjTlsT &Tp, int nBase,
-                      lsMultT &mlt) {
-  const int nb = pr.nB, nd = pr.nDir, nh = pr.nVar - nb, nrw = nh + 3;
-  const std::vector<int> &par = rk4sAdj().pairPar;
-  std::vector<double> g1((size_t)nh, 0.0), g2((size_t)nh * nh, 0.0);
+// the tangent of base-or-recorded state v along direction d (-1: none)
+static inline int lsMultTan(const lsAdjPr &pr, int d, int v) {
+  return v >= 0 && v < pr.nB ? pr.tan[(size_t)d * pr.nB + v] : -1;
+}
+// raw F_u (g1) and raw F_ur (g2) of compartment c's bioavailability rows, from H: the companion's states at the record
+// (past the base states and the Jacobian)
+static void lsMultRows(const lsAdjPr &pr, const double *H, double raw, int c, std::vector<double> &g1,
+                       std::vector<double> &g2) {
+  const int nb = pr.nB, nh = pr.nVar - nb, nrw = nh + 3;
+  rxMemAssign(adjointSweep, g1, nh, 0.0); rxMemAssign(adjointSweep, g2, (size_t)nh * nh, 0.0);
   for (int e = pr.eF0; e < pr.eF1; ++e) {
     const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW, u = q[1] - nb, r = q[2] - nb;
     if (j / nrw != c || u < 0 || r < 0 || u >= nh || r >= nh) continue;
     if (j % nrw == nh + 1) g1[u] = raw * H[q[3]];
     else if (j % nrw == 0) g2[(size_t)u * nh + r] = g2[(size_t)r * nh + u] = raw * H[q[3]];
   }
+}
+// m_d, m_de, S_d and the family of c (false: a tangent the jump feeds is not carried); zp: the state before the record
+static bool lsMultDirs(const lsAdjPr &pr, const std::vector<double> &zp, const std::vector<double> &g1,
+                       const std::vector<double> &g2, int c, lsMultT &mlt) {
+  const int nb = pr.nB, nd = pr.nDir, nh = pr.nVar - nb;
+  const std::vector<int> &par = rk4sAdj().pairPar;
   auto pm = [&](int d) { return par[d] >= 0 && par[d] < nh ? par[d] : -1; };
-  auto tn = [&](int d, int v) { return v >= 0 && v < nb ? pr.tan[(size_t)d * nb + v] : -1; };
-  // the pre-record state of this record (the full state: the second-order tangents are not base states)
-  const std::vector<double> *zp = NULL;
-  for (size_t i = 0; i < Tp.preI.size() && zp == NULL; ++i) if (Tp.preI[i] == rec) zp = &Tp.preY[i];
-  if (zp == NULL || (int)zp->size() < nBase) return -1;
-  auto zv = [&](int i) { return i >= 0 && i < (int)zp->size() ? (*zp)[i] : 0.0; };
-  mlt.c = c; mlt.raw = raw; mlt.X = zv(c);
-  mlt.m.assign((size_t)nd, 0.0); mlt.m2.assign((size_t)nd * nd, 0.0);
-  mlt.S.assign((size_t)nd, 0.0); mlt.T.assign((size_t)nd * nd, 0.0);
-  mlt.fam.clear(); mlt.famS.clear();
   for (int d = 0; d < nd; ++d) {
+    const int sd = lsMultTan(pr, d, c);
     mlt.m[d] = pm(d) >= 0 ? g1[pm(d)] : 0.0;
-    if (mlt.m[d] != 0.0 && tn(d, c) < 0) return -1;   // (the tangent the jump S_d+ = .. + m_d X feeds is not carried)
-    mlt.S[d] = zv(tn(d, c));
+    if (mlt.m[d] != 0.0 && sd < 0) return false;   // (the tangent the jump S_d+ = .. + m_d X feeds is not carried)
+    mlt.S[d] = sd >= 0 && sd < (int)zp.size() ? zp[sd] : 0.0;
     for (int e = 0; e < nd; ++e)
       mlt.m2[(size_t)d * nd + e] = pm(d) >= 0 && pm(e) >= 0 ? g2[(size_t)pm(d) * nh + pm(e)] : 0.0;
-    if (tn(d, c) >= 0 && tn(d, c) < nb) { mlt.fam.push_back(d); mlt.famS.push_back(tn(d, c)); }
+    if (sd >= 0 && sd < nb) { mlt.fam.push_back(d); mlt.famS.push_back(sd); }
   }
+  return true;
+}
+// T_de of the family, by either order of the directions (false: needs a base tangent of a base tangent, or one that is
+// carried by neither order)
+static bool lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c, lsMultT &mlt) {
+  const int nb = pr.nB, nd = pr.nDir;
+  auto zv = [&](int i) { return i >= 0 && i < (int)zp.size() ? zp[i] : 0.0; };
   for (int f = 0; f < (int)mlt.fam.size(); ++f) for (int e = 0; e < nd; ++e) {
-    // T_de, by either order of the directions
-    const int d = mlt.fam[f], t1 = tn(e, mlt.famS[f]), se = tn(e, c), t2 = tn(d, se);
-    // (a base tangent of a base tangent would need fourth derivatives)
-    if ((t1 >= 0 && t1 < nb) || (t2 >= 0 && t2 < nb)) return -1;
+    const int t1 = lsMultTan(pr, e, mlt.famS[f]), se = lsMultTan(pr, e, c), t2 = lsMultTan(pr, mlt.fam[f], se);
+    if ((t1 >= 0 && t1 < nb) || (t2 >= 0 && t2 < nb)) return false;   // (fourth derivatives)
     if (t1 >= 0) mlt.T[(size_t)f * nd + e] = zv(t1);
     else if (t2 >= 0) mlt.T[(size_t)f * nd + e] = zv(t2);
-    else if (se >= 0) return -1;   // (both are carried, neither second-order tangent is)
+    else if (se >= 0) return false;   // (both are carried, neither second-order tangent is)
   }
-  return 1;
+  return true;
+}
+// Tp: the recorded states before each record
+static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int rec, const lsAdjTlsT &Tp, int nBase,
+                      lsMultT &mlt) {
+  const int nd = pr.nDir;
+  std::vector<double> g1, g2;
+  lsMultRows(pr, H, raw, c, g1, g2);
+  // the state before this record (the full state: the second-order tangents are not base states)
+  const std::vector<double> *zp = NULL;
+  for (size_t i = 0; i < Tp.preI.size() && zp == NULL; ++i) if (Tp.preI[i] == rec) zp = &Tp.preY[i];
+  if (zp == NULL || (int)zp->size() < nBase || c >= (int)zp->size()) return -1;
+  mlt.c = c; mlt.raw = raw; mlt.X = (*zp)[c];
+  rxMemAssign(adjointSweep, mlt.m, nd, 0.0); rxMemAssign(adjointSweep, mlt.m2, (size_t)nd * nd, 0.0);
+  rxMemAssign(adjointSweep, mlt.S, nd, 0.0); rxMemAssign(adjointSweep, mlt.T, (size_t)nd * nd, 0.0);
+  mlt.fam.clear(); mlt.famS.clear();
+  return lsMultDirs(pr, *zp, g1, g2, c, mlt) && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
 }
 
 extern int lsAdjUnver_global;
