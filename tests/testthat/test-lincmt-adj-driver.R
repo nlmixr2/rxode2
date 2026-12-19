@@ -219,4 +219,150 @@ rxTest({
     expect_identical(r$why, 24L)
     expect_match(r$msg, "time of a dose")
   })
+  # an infusion that stops where the next one starts (the total rate changes at one time) is served: every infusion owns
+  # the rows up to its own stop record. Two infusions on at once add their rates in the rows, which the chain does not
+  # separate: refused, not wrong
+  test_that("costate sweep serves back-to-back infusions and refuses concurrent ones", {
+    ncmt <- 2
+    mAd <- .adjMod(ncmt)
+    p <- .adjPar(ncmt)
+    p[c("fd", "lagd")] <- c(1, 0)
+    ev <- function(t, evid, amt, rate) {
+      data.frame(id = 1L, time = t, evid = evid, cmt = 1L, amt = amt, rate = rate)
+    }
+    # stop of the first at 2, second starts at 2 (same rate, other rate, a shorter second, an observation at the switch)
+    cases <- list(
+      same = ev(c(0, 1, 2, 3, 5, 8, 12), c(1, 0, 1, 0, 0, 0, 0), c(100, 0, 100, 0, 0, 0, 0), c(50, 0, 50, 0, 0, 0, 0)),
+      other = ev(c(0, 1, 2, 3, 5, 8, 12), c(1, 0, 1, 0, 0, 0, 0), c(100, 0, 100, 0, 0, 0, 0), c(50, 0, 25, 0, 0, 0, 0)),
+      shorter = ev(
+        c(0, 1, 2, 3, 5, 8, 12),
+        c(1, 0, 1, 0, 0, 0, 0),
+        c(100, 0, 40, 0, 0, 0, 0),
+        c(50, 0, 80, 0, 0, 0, 0)
+      ),
+      atSwitch = ev(
+        c(0, 1, 2, 2, 3, 5, 8, 12),
+        c(1, 0, 1, 0, 0, 0, 0, 0),
+        c(100, 0, 100, 0, 0, 0, 0, 0),
+        c(50, 0, 50, 0, 0, 0, 0, 0)
+      ),
+      three = ev(
+        c(0, 1, 2, 3, 6, 7, 9, 12),
+        c(1, 0, 1, 0, 1, 0, 0, 0),
+        c(100, 0, 100, 0, 50, 0, 0, 0),
+        c(50, 0, 25, 0, 25, 0, 0, 0)
+      )
+    )
+    for (nm in names(cases)) {
+      e <- cases[[nm]]
+      e <- e[order(e$time, e$evid == 0), ]
+      nObs <- sum(e$evid == 0)
+      w <- seq(1, by = 0.7, length.out = nObs) * rep(c(1, -1), length.out = nObs)
+      spec <- .adjCase(ncmt, p, e, w)
+      r <- .rxLinCmtAdjGrad(mAd, .adjFull(ncmt, p), e, spec)
+      expect_identical(r$why, 0L, info = nm)
+      obs <- e[e$evid == 0, ]
+      val <- function(pp) {
+        o <- rxSolve(mAd, .adjFull(ncmt, pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+        sum(w * o$cp[o$time %in% obs$time])
+      }
+      fd <- vapply(
+        seq_along(p),
+        function(i) {
+          h <- 1e-3 * max(abs(p[i]), 0.1)
+          d <- function(h) {
+            up <- dn <- p
+            up[i] <- up[i] + h
+            dn[i] <- dn[i] - h
+            (val(up) - val(dn)) / (2 * h)
+          }
+          (4 * d(h / 2) - d(h)) / 3
+        },
+        0
+      )
+      names(fd) <- names(p)
+      if (nm == "atSwitch") {
+        # an observation exactly where the first infusion stops: the response has a kink in F (the stop moves across the
+        # observation), the sweep gives the right-hand derivative of the record as it stands; compare with that one
+        .d <- function(h) {
+          up <- p
+          up["fd"] <- up["fd"] + h
+          (val(up) - val(p)) / h
+        }
+        fd["fd"] <- 2 * .d(5e-4) - .d(1e-3)
+      }
+      expect_equal(unname(r$grad), unname(fd), tolerance = 1e-6, info = nm)
+    }
+    # the central compartment (no depot), slots only
+    mod <- suppressWarnings(rxode2("cp=linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, q, vp, q2, vp2, ka)"))
+    full <- function(p) {
+      f <- c(cl = 2.1, v = 21, q = 0, vp = 1, q2 = 0, vp2 = 1, ka = 1.3)
+      f[names(p)] <- p
+      f
+    }
+    pc <- c(cl = 2.1, v = 21)
+    cc <- list(
+      same = ev(
+        c(0, 1, 2, 2, 3, 5, 8, 10),
+        c(1, 0, 1, 0, 0, 0, 0, 0),
+        c(100, 0, 100, 0, 0, 0, 0, 0),
+        c(50, 0, 50, 0, 0, 0, 0, 0)
+      ),
+      other = ev(
+        c(0, 1, 2, 2, 3, 5, 8, 10),
+        c(1, 0, 1, 0, 0, 0, 0, 0),
+        c(100, 0, 100, 0, 0, 0, 0, 0),
+        c(50, 0, 25, 0, 0, 0, 0, 0)
+      ),
+      shorter = ev(
+        c(0, 1, 2, 2, 3, 5, 8, 10),
+        c(1, 0, 1, 0, 0, 0, 0, 0),
+        c(100, 0, 40, 0, 0, 0, 0, 0),
+        c(50, 0, 80, 0, 0, 0, 0, 0)
+      ),
+      overlap = ev(
+        c(0, 1, 1.5, 2, 3, 5, 8, 10),
+        c(1, 0, 1, 0, 0, 0, 0, 0),
+        c(100, 0, 100, 0, 0, 0, 0, 0),
+        c(50, 0, 50, 0, 0, 0, 0, 0)
+      )
+    )
+    for (nm in names(cc)) {
+      e <- cc[[nm]]
+      e <- e[order(e$time, e$evid == 0), ]
+      nObs <- sum(e$evid == 0)
+      w <- seq(1, by = 0.7, length.out = nObs) * rep(c(1, -1), length.out = nObs)
+      spec <- list(
+        th = unname(pc),
+        geo = c(1, 0, 1, 2, 0),
+        wPred = w,
+        dslot = as.vector(diag(2)),
+        lane = integer(0),
+        wLane = numeric(0)
+      )
+      r <- .rxLinCmtAdjGrad(mod, full(pc), e, spec)
+      if (nm == "overlap") {
+        expect_identical(r$why, 22L)
+        expect_match(r$msg, "overlapping")
+        next
+      }
+      fof <- function(pp) {
+        o <- rxSolve(mod, full(pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+        sum(w * o$cp)
+      }
+      fd <- vapply(
+        1:2,
+        function(i) {
+          h <- 1e-4 * pc[i]
+          up <- dn <- pc
+          up[i] <- up[i] + h
+          dn[i] <- dn[i] - h
+          (fof(up) - fof(dn)) / (2 * h)
+        },
+        0
+      )
+      expect_identical(r$why, 0L, info = nm)
+      expect_equal(unname(r$grad), fd, tolerance = 1e-6, info = nm)
+    }
+  })
 })
