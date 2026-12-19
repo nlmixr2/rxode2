@@ -69,7 +69,8 @@ rxTest({
     rxSolve(S$m, S$p, S$ev, method = "liblsoda", atol = 1e-9, rtol = 1e-9, cores = 1L)
     invisible()
   }
-  for (.nm in names(.models)) {
+  # theo -> warf -> theo: a model switch (a new solve buffer each time) must not leave a kept pointer behind
+  for (.nm in c(names(.models), names(.models)[1])) {
     test_that(paste0(.nm, ": the replayed inner solve gives the gradient of the re-solved one"), {
       .ready()
       .S <- .setup(.models[[.nm]], 3L)

@@ -165,7 +165,11 @@ static void lsKeepSwap(lsKeepSlot &K, lsAdjTlsT &T) {
 }
 // the words of the subject record the forward writes (tlast .. tfirst, ixds, idx .. yj and the saved wh fields, the
 // error and update flags, the extra-dose position, the low / high / prior / out times), as 8-byte words of the struct
-static const int lsKeepWordRng[][2] = {{8, 12}, {32, 33}, {43, 56}, {59, 61}, {84, 90}};
+// (word 86 is the timeThread pointer, a buffer of this solve: restoring a pointer kept from an earlier solve left the
+// sweep reading freed memory -- a zero or garbage gradient after the next rxSolve moved the buffer)
+static const int lsKeepWordRng[][2] = {{8, 12}, {32, 33}, {43, 56}, {59, 61}, {84, 86}, {87, 90}};
+static_assert(offsetof(rx_solving_options_ind, timeThread) == 86 * 8 && offsetof(rx_solving_options_ind, idxLow) == 87 * 8 &&
+              offsetof(rx_solving_options_ind, tout) == 89 * 8, "lsKeepWordRng: the kept words hold no pointer");
 static void lsKeepSaveInd(lsKeepSlot &K, const rx_solving_options *op, rx_solving_options_ind *ind, int nBase) {
   K.words.clear();
   for (const int *r : lsKeepWordRng)
