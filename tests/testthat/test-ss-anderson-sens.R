@@ -48,8 +48,11 @@ rxTest({
       .k <- cl / v
       .r <- dose / dur
       .a0 <- .r / .k * (1 - exp(-.k * dur)) * exp(-.k * (ii - dur)) / (1 - exp(-.k * ii))
-      ifelse(.times <= dur, .a0 * exp(-.k * .times) + .r / .k * (1 - exp(-.k * .times)),
-        (.a0 * exp(-.k * dur) + .r / .k * (1 - exp(-.k * dur))) * exp(-.k * (.times - dur)))
+      ifelse(
+        .times <= dur,
+        .a0 * exp(-.k * .times) + .r / .k * (1 - exp(-.k * .times)),
+        (.a0 * exp(-.k * dur) + .r / .k * (1 - exp(-.k * dur))) * exp(-.k * (.times - dur))
+      )
     }
     .solve <- function(...) {
       as.data.frame(rxSolve(.m, .pars, .evi, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ...))
@@ -69,7 +72,38 @@ rxTest({
     .e <- quote(100 * exp(-cl / 30 * t) / (1 - exp(-cl / 30 * 24)))
     .d3 <- D(D(D(.e, "cl"), "cl"), "cl")
     .ref <- vapply(.times, function(t) eval(.d3, list(cl = 2e-4, t = t)), numeric(1))
-    .aa <- as.data.frame(rxSolve(.m, .pars, .ev3, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ssMethod = "anderson"))
+    # the third derivative of a slow elimination sits ~(1/(ii*k))^3 residuals from the first cycles: with the default
+    # ssRtol = 1e-6 the stop test leaves a platform-dependent 1e-4 relative error, so the steady state is asked for
+    # to 1e-8 (the accelerator and the closed-form reference are unchanged)
+    .aa <- as.data.frame(rxSolve(
+      .m,
+      .pars,
+      .ev3,
+      atol = 1e-12,
+      rtol = 1e-12,
+      maxSS = 300L,
+      ssMethod = "anderson",
+      ssRtol = 1e-8
+    ))
     expect_equal(.aa$rx__sens_center_BY_cl_BY_cl_BY_cl__, .ref, tolerance = 1e-4)
+  })
+
+  test_that("a sensitivity whose own residual crosses zero in the first cycles does not stop the accelerator", {
+    # the first-order sensitivity of x' = p*a - p*k*x under a bolus every 24 h has a zero first-cycle increment at
+    # the 10th dose while the model state is still far from the steady state
+    .m <- rxode2("d/dt(center) <- p * 77.93736025792045 - p * (0.1 / 24) * center", calcSens = "p")
+    .ev <- et(amt = 100, cmt = "center", ii = 24, ss = 1) |> et(24)
+    expect_no_warning(
+      .aa <- as.data.frame(rxSolve(.m, c(p = 1), .ev, atol = 1e-12, rtol = 1e-12, maxSS = 100L, ssMethod = "anderson"))
+    )
+    .x <- function(p) {
+      .k <- 0.1 / 24
+      .c <- 77.93736025792045 / .k
+      .E <- exp(-p * .k * 24)
+      .c + 100 * .E / (1 - .E)
+    }
+    .h <- 1e-4
+    expect_equal(.aa$center, .x(1), tolerance = 1e-6)
+    expect_equal(.aa$rx__sens_center_BY_p__, (.x(1 + .h) - .x(1 - .h)) / (2 * .h), tolerance = 1e-5)
   })
 })

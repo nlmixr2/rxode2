@@ -199,10 +199,7 @@ private:
       double d = (x[idx[j]] - x0[idx[j]])*w[j];
       t[cls[j]] += d*d;
     }
-    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) {
-      if (!(sqrt(t[c]) <= ceilRatio[c]*r0c[c])) return false;
-    }
-    return true;
+    return withinCeilings(t, r0c);
   }
 
   // the accelerated step xn - g is within the ceiling of each class of
@@ -213,8 +210,20 @@ private:
       double d = (a[j] - b[j])*w[j];
       t[cls[j]] += d*d;
     }
+    return withinCeilings(t, rc);
+  }
+
+  // class c is bounded by the residual of the classes up to c (a derivative
+  // is driven by the lower orders, so its own residual may cross zero while
+  // the model states are still far from the fixed point), and by at least
+  // one tolerance unit (orders above 0 only)
+  bool withinCeilings(const double *t, const double *res) const {
+    double s = 0.0;
     for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) {
-      if (!(sqrt(t[c]) <= ceilRatio[c]*rc[c])) return false;
+      s += res[c]*res[c];
+      double lim = ceilRatio[c]*sqrt(s);
+      if (c > 0 && lim < 1.0) lim = 1.0;
+      if (!(sqrt(t[c]) <= lim)) return false;
     }
     return true;
   }
