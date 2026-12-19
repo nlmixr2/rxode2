@@ -804,6 +804,7 @@ rxD <- function(name, derivatives) {
 ## hash, its byte count, and hit / miss counters
 .rxSEstate$linCache <- NULL
 .rxSEstate$linBytes <- 0
+.rxSEstate$linN <- 0L
 .rxSEstate$linHits <- 0L
 .rxSEstate$linMiss <- 0L
 .rxSEstate$linNBusy <- NULL
@@ -846,7 +847,11 @@ rxD <- function(name, derivatives) {
 ## decline reason names only the FIRST thing the C walk could not do.
 ## linCmt() also carries session state through rxToSE().
 .rxSEcallerFree <- function(txt, toSE = FALSE) {
-  .f <- regmatches(txt, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*(?=\\()", txt, perl = TRUE))[[1]]
+  ## as.character() writes numbers by OutDec, which no key holds; a backtick can hide a name
+  if (!identical(getOption("OutDec", "."), ".") || grepl("`", txt, fixed = TRUE)) {
+    return(FALSE)
+  }
+  .f <- regmatches(txt, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*(?=\\s*\\()", txt, perl = TRUE))[[1]]
   if (toSE && any(startsWith(.f, "linCmt"))) {
     return(FALSE)
   }
@@ -856,10 +861,11 @@ rxD <- function(name, derivatives) {
 ## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
 ## An answer depends on the translation state: the C stamp, the event-sensitivity mode (stepZeroD)
 ## and whether a left-hand side is being written.  The key is a hash of the kind, that state and
-## the text, so no long text becomes an environment name (R's symbol table keeps every name, and
-## a name is limited to 10000 bytes).  Only answers that call nothing from the caller's
-## environment are kept (.rxSEcallerFree()), and the cache holds at most a quarter of
-## options(rxode2.symengineCacheMB=) in answer bytes, then is emptied.
+## the text.  The hashes are kept in a fixed number of buckets (the first three hex digits), each a
+## named character vector: an environment binding per hash would intern an R symbol that is never
+## freed.  Only answers that call nothing from the caller's environment are kept
+## (.rxSEcallerFree()), an answer larger than the bound is not kept, and the cache holds at most a
+## quarter of options(rxode2.symengineCacheMB=) in answer bytes, then is emptied.
 .rxSElinStamp <- function() {
   c(.rxSEstamp(), as.integer(isTRUE(.rxSEstate$stepZeroD)), as.integer(isTRUE(.rxSEstate$isLhs)))
 }
@@ -871,12 +877,14 @@ rxD <- function(name, derivatives) {
 .rxSElinClear <- function() {
   .rxSEstate$linCache <- NULL
   .rxSEstate$linBytes <- 0
+  .rxSEstate$linN <- 0L
   invisible()
 }
 
 .rxSElinGet <- function(key) {
-  .h <- .rxSEstate$linCache[[key]]
-  if (is.null(.h)) {
+  .h <- unname(.rxSEstate$linCache[[substr(key, 1L, 3L)]][key])
+  if (is.null(.h) || is.na(.h)) {
+    .h <- NULL
     .rxSEstate$linMiss <- .rxSEstate$linMiss + 1L
   } else {
     .rxSEstate$linHits <- .rxSEstate$linHits + 1L
@@ -896,13 +904,21 @@ rxD <- function(name, derivatives) {
     return(invisible())
   }
   .cap <- .rxSEstamp()[8L] * 262144
-  .n <- .rxSEstate$linBytes + nchar(val, "bytes") + 200
-  if (!is.environment(.rxSEstate$linCache) || .n > .cap || length(.rxSEstate$linCache) >= 16384L) {
-    .rxSEstate$linCache <- new.env(parent = emptyenv())
-    .n <- nchar(val, "bytes") + 200
+  .sz <- nchar(val, "bytes") + 200
+  if (.sz > .cap) {
+    return(invisible())
   }
-  .rxSEstate$linBytes <- .n
-  assign(key, val, envir = .rxSEstate$linCache)
+  if (!is.environment(.rxSEstate$linCache) || .rxSEstate$linBytes + .sz > .cap || .rxSEstate$linN >= 16384L) {
+    .rxSEstate$linCache <- new.env(parent = emptyenv())
+    .rxSEstate$linBytes <- 0
+    .rxSEstate$linN <- 0L
+  }
+  .rxSEstate$linBytes <- .rxSEstate$linBytes + .sz
+  .rxSEstate$linN <- .rxSEstate$linN + 1L
+  .bk <- substr(key, 1L, 3L)
+  .b <- .rxSEstate$linCache[[.bk]]
+  .b[key] <- val
+  assign(.bk, .b, envir = .rxSEstate$linCache)
   invisible()
 }
 
@@ -4387,7 +4403,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## and a model repeats the same few of them hundreds of times.
 .rxFromSEnode <- function(x) {
   .st <- .rxSElinStamp()
-  .k <- paste(deparse(x, width.cutoff = 500L), collapse = "")
+  .k <- paste(
+    deparse(x, width.cutoff = 500L, control = c("keepNA", "keepInteger", "niceNames", "digits17")),
+    collapse = ""
+  )
   .key <- .rxSElinKey("n", .st, .k)
   .hit <- .rxSElinGet(.key)
   if (!is.null(.hit)) {

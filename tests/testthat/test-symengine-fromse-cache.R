@@ -28,10 +28,10 @@
 .lcRun <- function(cache, zero, mode, txts = .lcTxt) {
   withr::local_options(rxode2.symengineCache = cache)
   .st <- rxode2:::.rxSEstate
-  .old <- c(.st$stepZeroD, .st$fromNumDer)
+  .old <- list(.st$stepZeroD, .st$fromNumDer)
   on.exit({
-    .st$stepZeroD <- .old[1]
-    .st$fromNumDer <- .old[2]
+    .st$stepZeroD <- .old[[1]]
+    .st$fromNumDer <- .old[[2]]
   })
   .st$stepZeroD <- zero
   .st$fromNumDer <- c(error = 0L, forward = 1L, central = 2L)[[mode]]
@@ -63,11 +63,24 @@ test_that("the linCmtB() caches give the uncached translation byte for byte in e
   expect_gt(.st$linHits, .h)
   # the event-sensitivity mode changes the answer where a comparison is derived
   expect_false(identical(.ref[[1]][5], .ref[[2]][5]))
+  # (the unknown-derivative mode is reset by every rxFromSE() call, so it is exercised by
+  # the next test, through unknownDerivatives=, not by this matrix)
+  # restoring the switches leaves their type alone
+  .st <- rxode2:::.rxSEstate
+  .st$stepZeroD <- TRUE
+  .lcRun(TRUE, FALSE, "forward", .lcTxt[1])
+  expect_identical(.st$stepZeroD, TRUE)
+  .st$stepZeroD <- FALSE
 })
 
 test_that("rxFromSE() with a linCmtB() derivative is the same cached and uncached, also nested", {
   skip_if_not_installed("symengine")
-  .x <- paste0(.lcNode(), " + ", .lcNode("v", ",cl"), " + Derivative(logspace_add(a,b),a)")
+  .x <- paste0(
+    .lcNode("10+Derivative(logspace_add(z,w),z)"),
+    " + ",
+    .lcNode("v", ",cl"),
+    " + Derivative(logspace_add(a,b),a)"
+  )
   for (.m in c("forward", "central")) {
     withr::local_options(rxode2.symengineCache = FALSE)
     rxode2::rxSymEngineCacheReset()
@@ -77,6 +90,12 @@ test_that("rxFromSE() with a linCmtB() derivative is the same cached and uncache
     expect_identical(rxode2::rxFromSE(.x, unknownDerivatives = .m), .ref)
     expect_identical(rxode2::rxFromSE(.x, unknownDerivatives = .m), .ref)
   }
+  withr::local_options(rxode2.symengineCache = FALSE)
+  expect_false(identical(
+    rxode2::rxFromSE(.x, unknownDerivatives = "central"),
+    rxode2::rxFromSE(.x, unknownDerivatives = "forward")
+  ))
+  withr::local_options(rxode2.symengineCache = TRUE)
   # the other mode afterwards, on the same cache
   rxode2::rxSymEngineCacheReset()
   .c <- rxode2::rxFromSE(.x, unknownDerivatives = "central")
@@ -150,4 +169,73 @@ test_that("the cache stays under its byte bound and other text does not use it",
   rxode2:::.rxFromSEtxt("a*b + exp(c)")
   expect_identical(c(.st$linHits, .st$linMiss), .h)
   expect_null(.st$linCache)
+})
+
+test_that("review round 2: caller-dependent text is never cached", {
+  skip_if_not_installed("symengine")
+  withr::local_options(rxode2.symengineCache = TRUE)
+  # 1: a space between the name and the bracket
+  rxode2::rxSymEngineCacheReset()
+  .n <- "Derivative(linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,g (v),0,0,0,0,0),cl)"
+  g <- function(x) x
+  .a <- tryCatch(rxode2::rxFromSE(.n), error = function(e) conditionMessage(e))
+  g <- function(x, ...) x
+  .b <- tryCatch(rxode2::rxFromSE(.n), error = function(e) conditionMessage(e))
+  withr::local_options(rxode2.symengineCache = FALSE)
+  rxode2::rxSymEngineCacheReset()
+  expect_identical(.b, tryCatch(rxode2::rxFromSE(.n), error = function(e) conditionMessage(e)))
+  withr::local_options(rxode2.symengineCache = TRUE)
+  expect_true(rxode2:::.rxSEcallerFree("a*b"))
+  expect_false(rxode2:::.rxSEcallerFree("g (v)"))
+  expect_false(rxode2:::.rxSEcallerFree("`g`(v)"))
+  # 2: a registered derivative that captures a variable of the caller
+  .d <- rxode2:::rxode2parseD()
+  withr::defer(if (exists("gW2668", .d, inherits = FALSE)) rm("gW2668", envir = .d))
+  .mk <- function(k) list(function(x) as.character(k))
+  assign("gW2668", .mk(2), envir = .d)
+  rxode2:::.rxSEinvalidate()
+  expect_false(rxode2:::.rxSEcallerFree("gW2668(z)"))
+  expect_true(rxode2:::.rxSEcallerFree("logspace_add(z,w)"))
+  # 5: OutDec
+  rxode2::rxSymEngineCacheReset()
+  .n <- .lcNode("1.5")
+  withr::local_options(rxode2.symengineCache = FALSE)
+  .ref <- rxode2:::.rxFromSEtxt(.n)
+  withr::local_options(rxode2.symengineCache = TRUE, OutDec = ",")
+  rxode2:::.rxFromSEtxt(.n)
+  expect_false(rxode2:::.rxSEcallerFree(.n))
+  withr::local_options(OutDec = ".")
+  expect_identical(rxode2:::.rxFromSEtxt(.n), .ref)
+})
+
+test_that("review round 2: an oversized answer is not stored, keys use no symbols, numbers keep every digit", {
+  skip_if_not_installed("symengine")
+  withr::local_options(rxode2.symengineCache = TRUE, rxode2.symengineCacheMB = 1L)
+  .st <- rxode2:::.rxSEstate
+  # 3
+  rxode2::rxSymEngineCacheReset()
+  .n <- .lcNode(paste0("max(", paste(rep(strrep("w", 900), 300), collapse = ","), ")"))
+  rxode2:::.rxFromSEtxt(.n)
+  expect_lte(.st$linBytes, 262144)
+  expect_equal(.st$linN, 0L)
+  # 4: a key is never an environment binding, so no new symbols
+  rxode2::rxSymEngineCacheReset()
+  for (i in 1:50) {
+    rxode2:::.rxFromSEtxt(.lcNode(paste0("v*", i)))
+  }
+  expect_lte(length(ls(.st$linCache, all.names = TRUE)), 4096L)
+  expect_true(all(nchar(ls(.st$linCache, all.names = TRUE)) == 3L))
+  expect_equal(.st$linN, sum(lengths(as.list(.st$linCache))))
+  # 6: two exponents that deparse() writes alike are two nodes
+  withr::local_options(rxode2.symengineCacheMB = 256L)
+  .a <- .lcNode("v^2")
+  .b <- .lcNode("v^2.0000000000000004")
+  withr::local_options(rxode2.symengineCache = FALSE)
+  .ra <- rxode2:::.rxFromSEtxt(.a)
+  .rb <- rxode2:::.rxFromSEtxt(.b)
+  withr::local_options(rxode2.symengineCache = TRUE)
+  rxode2::rxSymEngineCacheReset()
+  expect_identical(rxode2:::.rxFromSEtxt(.a), .ra)
+  expect_identical(rxode2:::.rxFromSEtxt(.b), .rb)
+  expect_identical(rxode2:::.rxFromSEtxt(.a), .ra)
 })
