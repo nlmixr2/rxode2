@@ -868,7 +868,6 @@ rxD <- function(name, derivatives) {
 #' @export
 #' @family Symbolic tools
 rxSymEngineCacheReset <- function() {
-  .rxSEhardReset()
   .Call(`_rxode2_seCacheResetR`)
   invisible()
 }
@@ -5275,9 +5274,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## rxFromSE() converts (.rxSEunHard()).  Nothing else matches: the second operand must
 ## be a numeric constant, the operator an inequality, and crossTime() expressions get
 ## the comparison back (.rxSEunHardBasic()), as their frozen-state substitution has to
-## see the states in it.  The table belongs to the translation session: it is
-## emptied by rxSymEngineCacheReset().  A placeholder is named by a hash of the
-## comparison text, so the names stay short however long the comparison is.
+## see the states in it.  A placeholder is named by a hash of the comparison text,
+## so the names stay short however long the comparison is and the same comparison
+## is always the same name.  The table is NOT emptied by rxSymEngineCacheReset():
+## an environment loaded earlier (nlmixr2est keeps the outer model's) still holds
+## its placeholders when the next rxS() starts a new translation session, and
+## would lose the comparisons ("rx_hs_... required for solving").
 .rxSEhardOps <- c("rxLeq", "rxLt", "rxGt", "rxGeq")
 .rxSEstate$hardTab <- new.env(parent = emptyenv())
 .rxSEhardRe <- "(?<![A-Za-z0-9_.])rx_hs_[A-Za-z0-9]+(?![A-Za-z0-9_.])"

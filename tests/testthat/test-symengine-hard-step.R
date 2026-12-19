@@ -86,7 +86,7 @@ rxTest({
     expect_match(.t, "rx_hs_zz2", fixed = TRUE)
     expect_match(.t, "rx_hs_zz*", fixed = TRUE)
     # the same comparison is the same placeholder; two comparisons are two
-    rxSymEngineCacheReset()
+    rxode2:::.rxSEhardReset()
     rxS("a <- ifelse(x*1e30 <= 0, 1, 2)\nb <- ifelse(x*1e30 <= 0, 3, 4)\nc <- ifelse(x*1e30 < 0, 3, 4)")
     expect_length(.hardTab(), 2L)
   })
@@ -105,11 +105,14 @@ rxTest({
     expect_true(all(nchar(.hardTab()) < 40L))
   })
 
-  test_that("rxSymEngineCacheReset() empties the table", {
-    rxS(.guard)
-    expect_gt(length(.hardTab()), 0L)
+  test_that("an environment loaded earlier survives the next translation session", {
+    .s1 <- rxS("g <- ifelse(x*1e30 <= 0, 1, 2)\ny <- q*g")
     rxSymEngineCacheReset()
-    expect_length(.hardTab(), 0L)
+    rxS("h <- ifelse(z*1e30 < 0, 3, 4)")
+    rxSymEngineCacheReset()
+    .t <- rxFromSE(.s1$y)
+    expect_false(grepl("rx_hs_", .t, fixed = TRUE))
+    expect_match(.t, "1e+30*x", fixed = TRUE)
   })
 
   test_that("a guard inside crossTime() keeps the states the crossing freezes", {
