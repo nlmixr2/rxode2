@@ -42,7 +42,7 @@
 // derivative: dose/(k^2 ii) against dose/(k ii)).  Its ceiling is
 // RXSS_ANDERSON_MAXRATIO^(1 + d), d up to RXSS_ANDERSON_NCLASS - 1; the
 // states of the model keep RXSS_ANDERSON_MAXRATIO.
-#define RXSS_ANDERSON_NCLASS 3
+#define RXSS_ANDERSON_NCLASS 4
 
 class rxSsAnderson {
 public:
@@ -62,7 +62,7 @@ public:
     for (int k = 0; k < neq; k++) {
       if (std::isfinite(ssAtol[k]) && std::isfinite(ssRtol[k])) {
         idx.push_back(k);
-        int dk = depth == NULL ? 0 : depth[k];
+        int dk = depth == NULL || depth[k] < 0 ? 0 : depth[k];
         cls.push_back(dk < RXSS_ANDERSON_NCLASS ? dk : RXSS_ANDERSON_NCLASS - 1);
       }
     }
@@ -327,7 +327,7 @@ private:
   std::vector<int> idx, cls;
   // per class of states: residual norm, first residual norm, ceiling ratio
   double rc[RXSS_ANDERSON_NCLASS] = {0.0}, r0c[RXSS_ANDERSON_NCLASS] = {0.0};
-  double ceilRatio[RXSS_ANDERSON_NCLASS] = {1e4, 1e8, 1e12};
+  double ceilRatio[RXSS_ANDERSON_NCLASS] = {1e4, 1e8, 1e12, 1e16};
   int na = 0, nAll = 0, m = RXSS_ANDERSON_DEPTH;
   // ring buffers of the residual and output differences (column-major)
   std::vector<double> dF, dG;

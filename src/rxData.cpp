@@ -74,7 +74,7 @@ extern "C" void rxTteSsAtol(double *ssAtol, int neq);
 // convergence test.
 static std::vector<int> _rxSsHold;
 // per state, the order of its forward sensitivity (0 for a model state, 1 for
-// rx__sens_<cmt>_BY_<p>__, 2 for ..._BY_<p>_BY_<q>__); empty when the model has none
+// rx__sens_<cmt>_BY_<p>__, 2, 3 for more _BY_); empty when the model has none
 static std::vector<int> _rxSsDepth;
 
 extern "C" void rxTteDataNewSolve(void);
@@ -2207,8 +2207,10 @@ extern "C" const int *rxSsHoldMask(void) {
   return _rxSsHold.empty() ? NULL : _rxSsHold.data();
 }
 
-extern "C" const int *rxSsTangentDepth(void) {
-  return _rxSsDepth.empty() ? NULL : _rxSsDepth.data();
+// NULL unless the mask was built for a model of neq states (a solve that skipped
+// the set-up must not read a stale mask)
+extern "C" const int *rxSsTangentDepth(int neq) {
+  return (int)_rxSsDepth.size() == neq ? _rxSsDepth.data() : NULL;
 }
 
 // Fill _rxSsDepth from the state names: a forward-sensitivity state's steady
@@ -2224,13 +2226,13 @@ static void rxSsDepthSetup(const List &mv, int neq) {
   for (int k = 0; k < nState; ++k) {
     std::string cur = (std::string)state[k];
     if (cur.compare(0, 9, "rx__sens_") == 0) {
-      // rx__sens_<cmt>_BY_<p>__ is first order, rx__sens_<cmt>_BY_<p>_BY_<q>__ second
+      // rx__sens_<cmt>_BY_<p>__ is first order, ..._BY_<p>_BY_<q>__ second, and so on
       int by = 0;
       for (size_t pos = cur.find("_BY_"); pos != std::string::npos;
            pos = cur.find("_BY_", pos + 4)) {
         by++;
       }
-      depth[k] = by > 1 ? by : 1;
+      depth[k] = by > 1 ? by : 1;  // calcSens3: third order
     }
     any = any || depth[k] > 0;
   }

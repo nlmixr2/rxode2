@@ -39,4 +39,37 @@ rxTest({
     .aa <- as.data.frame(rxSolve(.m, .pars, .ev, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ssMethod = "anderson"))
     expect_equal(.aa$center, .center(2e-4), tolerance = 1e-5)
   })
+
+  test_that("a steady-state infusion with sensitivity states reaches the steady state within a few hundred doses", {
+    .m <- rxode2(.txt, calcSens = c("cl", "v"))
+    .evi <- et(amt = 100, cmt = "center", ii = 24, ss = 1, dur = 2) |> et(.times, cmt = "center")
+    # closed form of the amount in the central compartment at a steady state of an infusion into it
+    .cenI <- function(cl, v = 30, ii = 24, dur = 2, dose = 100) {
+      .k <- cl / v
+      .r <- dose / dur
+      .a0 <- .r / .k * (1 - exp(-.k * dur)) * exp(-.k * (ii - dur)) / (1 - exp(-.k * ii))
+      ifelse(.times <= dur, .a0 * exp(-.k * .times) + .r / .k * (1 - exp(-.k * .times)),
+        (.a0 * exp(-.k * dur) + .r / .k * (1 - exp(-.k * dur))) * exp(-.k * (.times - dur)))
+    }
+    .solve <- function(...) {
+      as.data.frame(rxSolve(.m, .pars, .evi, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ...))
+    }
+    expect_warning(.solve(ssMethod = "iterate"), "maxSS")
+    expect_no_warning(.aa <- .solve(ssMethod = "anderson"))
+    expect_equal(.aa$center, .cenI(2e-4), tolerance = 1e-5)
+    .h <- 2e-7
+    .d <- (.cenI(2e-4 + .h) - .cenI(2e-4 - .h)) / (2 * .h)
+    expect_equal(.aa$rx__sens_center_BY_cl__, .d, tolerance = 1e-4)
+  })
+
+  test_that("third-order sensitivity states of a slow elimination reach the steady state", {
+    .m <- rxode2(.txt, calcSens = "cl", calcSens2 = "cl", calcSens3 = "cl")
+    expect_true(any(grepl("_BY_cl_BY_cl_BY_cl__$", rxModelVars(.m)$state)))
+    .ev3 <- et(amt = 100, cmt = "center", ii = 24, ss = 1) |> et(.times, cmt = "center")
+    .e <- quote(100 * exp(-cl / 30 * t) / (1 - exp(-cl / 30 * 24)))
+    .d3 <- D(D(D(.e, "cl"), "cl"), "cl")
+    .ref <- vapply(.times, function(t) eval(.d3, list(cl = 2e-4, t = t)), numeric(1))
+    .aa <- as.data.frame(rxSolve(.m, .pars, .ev3, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ssMethod = "anderson"))
+    expect_equal(.aa$rx__sens_center_BY_cl_BY_cl_BY_cl__, .ref, tolerance = 1e-4)
+  })
 })
