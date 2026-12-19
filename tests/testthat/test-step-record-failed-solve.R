@@ -11,7 +11,10 @@ rxTest({
     skip_if_not(file.exists(.so), "rxode2.so not found")
     withr::local_envvar(c(PKG_CPPFLAGS = paste0("-I", system.file("include", package = "Rcpp"))))
     .ok <- !inherits(
-      try(Rcpp::sourceCpp(testthat::test_path("step-rec-pending.cpp"), env = environment(), verbose = FALSE), silent = TRUE),
+      try(
+        Rcpp::sourceCpp(testthat::test_path("step-rec-pending.cpp"), env = environment(), verbose = FALSE),
+        silent = TRUE
+      ),
       "try-error"
     )
     skip_if_not(.ok, "the driver does not compile here")
