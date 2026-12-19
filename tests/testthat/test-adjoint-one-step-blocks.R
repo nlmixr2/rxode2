@@ -139,11 +139,32 @@ test_that("one-step adjoint: companion-only text, small blocks and step control"
   .rxOneStepCtl(1L)
   .rxOneStepCtl(0L)
   expect_identical(.run("ros4s", TRUE, 1e-6)$r$grad, .a)
-  # a companion-only text built for a non-stiff method has no dJ/dtheta, dJ/dy rows: ros4s refuses it
+  # a companion-only text built for a non-stiff method has no dJ/dtheta, dJ/dy rows (mask bit 4): a stiff method, as
+  # primary or as the secondary of a composite, refuses it for that reason; the Jacobian companion is registered, so
+  # the refusal is not the missing-companion one
   .xn <- .rxAdjointExpand(.txt, .cs, slots = FALSE, jac = FALSE)
-  expect_error(
-    suppressWarnings(.rxAdjointSeeded(rxode2(.xn$text), .p, .ev, NULL, .xn$np, passes = list(.cov), method = "ros4s")),
-    "adjoint"
+  .jn <- list(
+    model = .rxAdjointVjpModel(rxode2(.xn$text), .xn$jacComp$text),
+    row = .xn$jacComp$row,
+    col = .xn$jacComp$col,
+    val = .xn$jacComp$val,
+    h2 = .xn$jacComp$h2
+  )
+  for (.m in c("ros4s", "dop853s+ros4s")) {
+    expect_error(
+      suppressWarnings(.rxAdjointSeeded(
+        rxode2(.xn$text), .p, .ev, NULL, .xn$np, passes = list(.cov), method = .m, jac = .jn
+      )),
+      "cannot solve a model without the adjoint expansion",
+      label = .m
+    )
+  }
+  # the nonstiff primary alone runs it
+  expect_equal(
+    suppressWarnings(.rxAdjointSeeded(
+      rxode2(.xn$text), .p, .ev, NULL, .xn$np, passes = list(.cov), method = "dop853s", jac = .jn
+    ))$ok,
+    c(1L, 1L)
   )
 })
 

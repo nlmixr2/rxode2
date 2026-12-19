@@ -219,6 +219,7 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
@@ -8326,6 +8327,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
       } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      _rc = rxAdjSecondaryRefuse(rxSolveDat->mv, op->stiff2, _rc, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
@@ -10794,6 +10796,20 @@ static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nB
   }
   if (mask < 0) return 0;
   return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+}
+
+// a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
+// expansion that lacks them: refused (rc 2, why 3), else rc
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
+  if (rc != 0 || (stiff2 != 213 && stiff2 != 236)) return rc;
+  CharacterVector _lhs = VECTOR_ELT(mv, RxMv_lhs);
+  int _off[11];
+  rxAdjBlockOffsets(_lhs, _off);
+  if (rxAdjVjpNpIf(_off, _lhs) < 0) return rc;
+  const int _mask = rxAdjSpMask(_lhs);
+  if (_mask >= 0 && (_mask & 16)) return rc;
+  *why = 3;
+  return 2;
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).

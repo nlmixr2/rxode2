@@ -517,7 +517,7 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
 // d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads a covariate.
 static void rk4sDoseAmtFt(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, rk4s_dose &d,
                           double t, double *y) {
-  if ((d.type != 0 && d.type != 5 && d.type != 6) || op->adjDfOff < 0 || op->ncov <= 0) return;
+  if ((d.type != 0 && d.type != 5 && d.type != 6) || op->ncov <= 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return;
   d.amtFt = lsAdjDoseAmtFt(rx, ind, d.ni, d.cmt, d.type == 0 ? d.amt : d.raw, t, y);
 }
 
@@ -602,6 +602,14 @@ static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vec
     }
   }
   if (dR && d.wT != 0.0) rk4sMuAdd(muR, dR + d.cmt * np, np, -d.wT, lamR[d.cmt]);
+}
+
+// a moving-window stop (type 11) reads the stage-0 f_x column at its jump, which the block reversal does not keep
+static inline bool rk4sMovingStop(const std::vector<rk4s_dose> &doses, int nBase) {
+  for (size_t di = 0; di < doses.size(); ++di) {
+    if (doses[di].type == 11 && doses[di].src >= 0 && doses[di].src < nBase) return true;
+  }
+  return false;
 }
 
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
@@ -746,6 +754,12 @@ struct rksTableau { int s; int adaptive; int errOrder;
 
 // .rxOneStepCtl(): the plain solvers' step control and the small-block reversal (off: results as before)
 static int rk4sCtlOn = 0;
+
+// the small-block reversal: switched on, no modeled lag, no switched-off compartment, no F_X offset, no moving stop
+static inline bool rk4sBlkOk(const rk4sBlkLay &blk, const rk4s_doseBlocks &db, bool cxOff, const rx_solving_options *op,
+                             const std::vector<rk4s_dose> &doses, int nBase) {
+  return rk4sCtlOn && blk.on() && db.lag() == NULL && !cxOff && op->adjFxdOff < 0 && !rk4sMovingStop(doses, nBase);
+}
 
 // -- LU for the Rosenbrock stage matrix W (n x n, n = nBase, small) via LAPACK
 //    dgetrf/dgetrs (robust, the same routines armadillo wraps).  W is stored
@@ -10356,7 +10370,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
-  bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL && !rec.J.empty() && !rec.cxOff && op->adjFxdOff < 0;
+  bool useBlk = !rec.J.empty() && rk4sBlkOk(blk, db, rec.cxOff, op, doses, nBase);
   const int bn = blk.n, nfc = nBase * bn;
   std::vector<double> Wf, FX, FC, FP, JV, Hs; std::vector<int> pivf;
   rk4sBlkPat bpat;
@@ -10728,7 +10742,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   // diagonal block, built from f_x(u_i) only: factor that (s bn x s bn) once per step for every block and set.
   const rk4sBlkLay blk = rk4sBlkDetect(n, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
-  bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL && !rec.cxOff && op->adjFxdOff < 0;
+  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op, doses, n);
   rk4sSpPat spP;
   bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk.n, blk.nb, np, spP);
   if (!useSp && blk.n < 3) useBlk = false;
@@ -11108,7 +11122,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
   // a modeled lag reads the dense F_X at the jump; a compartment switched off in the record takes the dense path,
   // which zeroes its rows; so do the delay() terms (rk4s_dde)
-  bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL && !rec.cxOff && op->adjFxdOff < 0;
+  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op, doses, nBase);
   const int nfc = nBase * blk.n;
   // companion-only text: the stage Jacobians are the companion's value vectors (nJ per stage), read through the
   // sparse pattern (no dense fill, no per-step block check)
