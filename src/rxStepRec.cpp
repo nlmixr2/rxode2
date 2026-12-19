@@ -74,7 +74,7 @@ void rxStepRecAccept(void *h, double t, double dt) {
 }
 void rxStepRecSegBegin(void *h, double x0, const double *y) {
   rxStepRec *r = (rxStepRec *)h; r->sx0 = x0; r->sn0 = r->nStep();
-  r->sy0.assign(y, y + r->nq);
+  rxMemAssign(adjointSweep, r->sy0, y, y + r->nq);
 }
 void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
   rxStepRec *r = (rxStepRec *)h;
