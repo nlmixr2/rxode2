@@ -1112,6 +1112,22 @@ struct lsAdjX {
   }
 };
 
+// A state the pruned grid leaves without dynamics (a structurally zero tangent) keeps its value over a period: I - M
+// is zero on it and has no entry into it (or out of it).  Its diagonal becomes one so that (I - M) is invertible; the
+// state stays zero and its outflow into the other states is kept.
+static void lsUnitPrunedDiag(double *mm, int n) {
+  for (int i = 0; i < n; ++i) {
+    if (mm[(size_t)i * n + i] != 0.0) continue;
+    bool rowZ = true, colZ = true;
+    for (int a = 0; a < n; ++a) {
+      if (a == i) continue;
+      rowZ = rowZ && mm[(size_t)i * n + a] == 0.0;
+      colZ = colZ && mm[(size_t)a * n + i] == 0.0;
+    }
+    if (rowZ || colZ) mm[(size_t)i * n + i] = 1.0;
+  }
+}
+
 // ---- backward transpose driver -------------------------------------------------
 
 // Evaluate J (F_X) and F_p at (t, base state yBase) via calc_lhs, like cvodesadj.
@@ -3099,6 +3115,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         perT(U, &Q.rec, Q.tab, Q.pc.data(), ssPper, e.data(), NULL, NULL, false);
         double *mm = xk.M.data();
         for (int i = 0; i < n; ++i) for (int a = 0; a < n; ++a) mm[(size_t)i * n + a] = (i == a ? 1.0 : 0.0) - e[(size_t)a * n + i];
+        lsUnitPrunedDiag(mm, n);
         rxMemAssign(adjointSweep, Q.Mi, (size_t)n * n, 0.0);
         if (lsAdjSp::inv(mm, Q.Mi.data(), n)) Q.st = 1;
       };
