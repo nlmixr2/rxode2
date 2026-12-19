@@ -772,8 +772,9 @@ rxMemoryEstimate <- function(
   .sizes <- .raw[!names(.raw) %in% .meta]
   # an adjoint expansion's backward-work arena, one slice per thread
   # (a companion-only expansion has no dense rx__adjFX_ lhs: its layout comes from the companion)
-  .adjCo <- if (!is.null(model) && .mi$adjNp == 0L && stiff > 0L) {
-    rxMemoryAdjCompanion_(rxModelVars(model), as.integer(stiff))
+  # (method 0: the layout alone, whichever one-step method the solve then registers its companion for)
+  .adjCo <- if (!is.null(model) && .mi$adjNp == 0L) {
+    rxMemoryAdjCompanion_(rxModelVars(model), 0L)
   } else {
     c(0, 0, 0)
   }

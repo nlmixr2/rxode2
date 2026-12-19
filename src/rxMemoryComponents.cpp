@@ -318,7 +318,7 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 //' \code{nBase^3} doubles.
 //'
 //' @param mv \code{rxModelVars()} of the model.
-//' @param method Solving method code (\code{op->stiff}).
+//' @param method Solving method code for the layout, 0: the layout alone (no registered companion needed).
 //' @return Numeric \code{c(nBase, np, doublesPerThread)}; zeros when the model is not a companion-only expansion.
 //' @noRd
 // [[Rcpp::export]]

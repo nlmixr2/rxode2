@@ -300,3 +300,17 @@ rxTest({
     expect_true(all(is.finite(.g)))
   })
 })
+
+test_that("the memory estimate counts a companion-only expansion's stand-in lhs, cubic in the states for dJ/dy", {
+  skip_on_cran()
+  .n <- 20L
+  .txt <- paste0("d/dt(x", seq_len(.n), ") = -k*x", seq_len(.n), " + x", c(.n, seq_len(.n - 1L)), "^2", collapse = "\n")
+  .x <- .rxAdjointExpand(.txt, "k", slots = FALSE, jac = FALSE, stiff = TRUE, stiffSp = TRUE)
+  .mv <- rxModelVars(rxode2(.x$text))
+  .co <- rxMemoryAdjCompanion_(.mv, 0L)
+  expect_identical(unname(.co[1:2]), c(as.numeric(.n), 1))
+  expect_gte(.co[3], .n^3)
+  .a <- rxMemoryAdjointComponents_(.n, .n, 1L, 4L, 20, .co[3])
+  expect_equal(unname(.a["adjointSweep"]), 4 * .co[3] * 8)
+  expect_gt(unname(.a["adjointSweep"]), 4 * .n^3 * 8)
+})
