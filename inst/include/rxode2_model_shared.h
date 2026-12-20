@@ -75,7 +75,7 @@ static inline double _div0_(double denom, rx_solve *rx) {
 #define sign_exp(sgn, x)(((sgn) > 0.0) ? exp(x) : (((sgn) < 0.0) ? -exp(x) : 0.0))
 // R_pow_di (R's arithmetic.c) for a finite x and a small exponent |n| <= 4, written out: the same multiplications in
 // the same order, so the same bits. R_pow_di is a call into libR; with a constant n (the generated x^2, x^-2)
-// this compiles to a few multiplications at any optimisation level
+// this compiles to a few multiplications once the caller is inlined (optimization on). Needs 1 <= |n| <= 4
 static inline double Rx_pow_di_small(double x, int n) {
   const int m = n < 0 ? -n : n;
   const double x2 = x * x;
@@ -84,7 +84,9 @@ static inline double Rx_pow_di_small(double x, int n) {
 }
 // R_pow_di, with the written-out form for a compile-time constant exponent -4 .. 4 (not 0) and a finite base
 static inline double Rx_pow_di_inl(double x, int n) {
+#if defined(__GNUC__) || defined(__clang__)
   if (__builtin_constant_p(n) && n != 0 && n >= -4 && n <= 4 && __builtin_isfinite(x)) return Rx_pow_di_small(x, n);
+#endif
   return R_pow_di(x, n);
 }
 static inline double Rx_pow_(double a, double b, rx_solve *rx) {
