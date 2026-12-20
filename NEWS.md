@@ -1358,6 +1358,12 @@
   second time (#2551).
 
 ### Event tables
+- `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads
+  them everywhere else, which is also how nlmixr2est 7.2.1's `.nmObsRows()` reads
+  them: a `NaN` DV is a value, so a record with one and a nonzero AMT stays an
+  observation instead of becoming a dose; a `NaN` AMT is missing, so a record
+  with a missing DV and a `NaN` AMT is EVID 2 rather than an observation with no
+  DV.
 - Split directives no longer turn a requested infusion into a bolus
   silently: a split copy that stays a bolus in a compartment with `dur()`/
   `rate()`, a mixed directive whose infusion target has neither, and a split
