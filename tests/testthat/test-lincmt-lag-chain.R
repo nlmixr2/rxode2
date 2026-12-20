@@ -9,8 +9,7 @@ rxTest({
   # the second-order lag reads (which1 -12, -13, -14) came with rxode2lincmt
   # PR 58 (version 0.1.1.9001); older installs return other values
   skip_if_not_installed("rxode2lincmt")
-  skip_if(utils::packageVersion("rxode2lincmt") < "0.1.1.9001",
-          "needs rxode2lincmt PR 58 (second-order lag reads)")
+  skip_if(utils::packageVersion("rxode2lincmt") < "0.1.1.9001", "needs rxode2lincmt PR 58 (second-order lag reads)")
 
   .lagTxt <- function(x) {
     .chr <- paste(x)
