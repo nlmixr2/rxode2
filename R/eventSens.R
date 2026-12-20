@@ -2890,6 +2890,10 @@
   .base <- setdiff(.st[!(.st %in% .all)], .lin)
   ## internal states (linCmt carry, adjoint costates) carry no sensitivities
   .base <- .base[!startsWith(.base, "rx__")]
+  ## the contracted copies of a seeded adjoint / Hessian sweep (rx_as_*, rx_sg_*) carry the
+  ## tangents their own layout needs (a contracted state has no second order of its own):
+  ## they are no ODE states of the model whose grid is compared
+  .base <- .base[!startsWith(.base, "rx_as_") & !startsWith(.base, "rx_sg_")]
   if (length(.sn) == 0L || length(.base) == 0L) {
     return(FALSE)
   }
