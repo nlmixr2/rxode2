@@ -123,6 +123,24 @@ static bool infusionOverlaps(const rxLcAdjReq *q, int j, int stop) {
   return false;
 }
 
+// the first infusion stop record after infusion record j (-1: it never stops)
+static int infusionStop(const rxLcAdjReq *q, int j, const std::vector<int> &stops) {
+  for (size_t s = 0; s < stops.size(); s++)
+    if (stops[s] > q->doseRec[j]) return stops[s];
+  return -1;
+}
+
+// the last row of an infusion starting at row k: the rows with a rate, or those up to its stop record
+static int infusionEndRow(const LcRow *rows, int nt, const std::vector<int> &ti, int k, int stop) {
+  int ke = k;
+  if (stop < 0) {
+    while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
+  } else {
+    while (ke + 1 < nt && ti[ke + 1] <= stop) ke++;
+  }
+  return ke;
+}
+
 // one infusion record: start bar of its first row, stop bar of the last row up to its stop record, rate bars of those
 // rows. Another infusion starting before this one stops is not covered (two rates would add in the rows); a start
 // where this one stops (the total rate changes at one time) is: the rows end at the stop record
@@ -132,17 +150,10 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
   if (rows[k].rec.ss != 0) return refuse(q, 23, "not covered: a modelled steady-state infusion");
   if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
     return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
-  int ke = k;
-  int stop = -1;
-  for (size_t s = 0; s < stops.size() && stop < 0; s++)
-    if (stops[s] > q->doseRec[j]) stop = stops[s];
-  if (stop < 0) {
-    while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
-  } else {
-    while (ke + 1 < nt && ti[ke + 1] <= stop) ke++;
-    if (rows[ke].rec.rd == 0.0 && rows[ke].rec.rc == 0.0)
-      return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
-  }
+  const int stop = infusionStop(q, j, stops);
+  const int ke = infusionEndRow(rows, nt, ti, k, stop);
+  if (stop >= 0 && rows[ke].rec.rd == 0.0 && rows[ke].rec.rc == 0.0)
+    return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
   if (infusionOverlaps(q, j, stop)) return refuse(q, 22, "not covered: overlapping infusions");
   double rBar = 0.0;
   for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
@@ -197,6 +208,26 @@ static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, in
   }
 }
 
+// an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which misses
+// the dose parameters' paths into that observation
+static int obsAtDoseCovered(rxLcAdjReq *q, const LcRow *rows, int nt, int nA) {
+  for (int o = 0; o < q->nObs; o++) {
+    int k = -1;
+    for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
+    if (k < 0 || k + 1 >= nt || rows[k].idx == q->obsRow[o]) continue;
+    for (int j = 0; j < nA; j++)
+      if (rows[k + 1].before[j] != rows[k].after[j])
+        return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
+  }
+  return 1;
+}
+
+static int refuseSweep(rxLcAdjReq *q, int why) {
+  static const char *m[] = {"", "the sweep refused its arguments",
+                            "a dose in more than one compartment between two rows", "no tape"};
+  return refuse(q, 30 + why, why >= 0 && why <= 3 ? m[why] : "sweep refused");
+}
+
 static int checkReq(rxLcAdjReq *q) {
   if (q->slotsTv) return refuse(q, 20, "not covered: time-varying linCmt slots (one slot set per subject only)");
   if (q->ncmt < 1 || q->ncmt > 3 || q->nLane < 0 || q->nLane > 7 || q->ncs < 1)
@@ -213,18 +244,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   int nt = 0;
   const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
   if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
-  if (q->dA || q->dLag || q->dRate || q->dDur) {
-    // an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which
-    // misses the dose parameters' paths into that observation
-    for (int o = 0; o < q->nObs; o++) {
-      int k = -1;
-      for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
-      if (k < 0 || k + 1 >= nt || rows[k].idx == q->obsRow[o]) continue;
-      for (int j = 0; j < nA; j++)
-        if (rows[k + 1].before[j] != rows[k].after[j])
-          return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
-    }
-  }
+  if ((q->dA || q->dLag || q->dRate || q->dDur) && !obsAtDoseCovered(q, rows, nt, nA)) return 0;
   const int nS = q->nSet > 1 ? q->nSet : 1;   // seed sets: one costate pass each over the one tape
   const size_t sz = (size_t)q->nObs * nA * nl1;
   std::vector<double> seed(sz * nS, 0.0), pbar((size_t)nSlot * nS, 0.0), rbar((size_t)nt * 7 * nS, 0.0);
@@ -233,11 +253,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   for (int s = 0; s < nS; s++) buildSeed(q, rows, nt, nA, cen, s, &seed[sz * s], &direct[(size_t)nSlot * s]);
   LcArgs a = {q->ncmt, q->oral, q->trans, q->th, q->nLane, q->lane, nS, q->nObs, q->obsRow, seed.data(),
               pbar.data(), rbar.data(), ti.data(), 0, 0};
-  if (!lcSweep(ind, &a)) {
-    static const char *m[] = {"", "the sweep refused its arguments",
-                              "a dose in more than one compartment between two rows", "no tape"};
-    return refuse(q, 30 + a.why, a.why >= 0 && a.why <= 3 ? m[a.why] : "sweep refused");
-  }
+  if (!lcSweep(ind, &a)) return refuseSweep(q, a.why);
   if (a.nTape != nt) return refuse(q, 34, "tape rows and sweep rows differ");
   for (size_t i = 0; i < pbar.size(); i++) pbar[i] += direct[i];
   const std::vector<int> stops = infStops(ind);
