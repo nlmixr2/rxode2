@@ -1526,6 +1526,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
+  default `sensPrune` with `fast = TRUE`) of a model with a modeled
+  `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
+  first-order sensitivity.  Since #2164 the structural pre-pass wrote `0` for a
+  sensitivity that only a dose or switch jump seeds (an eta only in `f()`), so it
+  never decayed after the jump and FOCEi gradients through such an eta were wrong.
 - The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
   composite) and `liblsodaadj` now give the right lag column for a fixed-rate `ss = 1` infusion
   into a compartment with `alag()` when lag + dur equals `ii`: the infusion stops

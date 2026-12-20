@@ -89,6 +89,35 @@ rxTest({
     }
   })
 
+  test_that("a pruned first order with modeled alag/F/rate/dur or mtime() keeps the rows a jump seeds", {
+    skip_if_not_installed("symengine")
+    .build <- function(m, sens, prune) {
+      withr::with_options(list(rxode2.sensPrune = prune), rxode2(m, calcSens = sens))
+    }
+    .mt <- sub(
+      "d/dt(depot) <- -ka*depot",
+      "mtime(tsw) <- exp(ttsw + etaSw)\n  d/dt(depot) <- -ka*depot*(1 + (t >= tsw))",
+      .base,
+      fixed = TRUE
+    )
+    .all <- c(
+      lapply(.cases, function(.c) list(paste0(.base, .c[[1]], "\n"), .c[[2]], .dose(.c[[3]]))),
+      list(list(.mt, "etaSw", .dose()))
+    )
+    for (.c in .all) {
+      .sens <- c(.eta, .c[[2]])
+      .ev <- .c[[3]] |> et(.obs)
+      .a <- .solve(.build(.c[[1]], .sens, FALSE), .ev)
+      .b <- .solve(.build(.c[[1]], .sens, TRUE), .ev)
+      ## the dose parameter's own sensitivity: seeded by the jump, then decays
+      .n <- paste0("rx__sens_center_BY_", .c[[2]], "__")
+      expect_gt(max(abs(.a[[.n]])), 0, label = .n)
+      for (.n in .s1(names(.a))) {
+        expect_equal(.b[[.n]], .a[[.n]], tolerance = 1e-8, info = paste(.c[[1]], .n))
+      }
+    }
+  })
+
   test_that("pruned second order with mtime() equals the dense grid", {
     skip_if_not_installed("symengine")
     .m <- sub(
