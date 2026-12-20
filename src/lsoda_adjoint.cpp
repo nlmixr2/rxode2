@@ -1112,19 +1112,16 @@ struct lsAdjX {
   }
 };
 
-// A state the pruned grid leaves without dynamics (a structurally zero tangent) keeps its value over a period: I - M
-// is zero on it and has no entry into it (or out of it).  Its diagonal becomes one so that (I - M) is invertible; the
-// state stays zero and its outflow into the other states is kept.
+// A state the pruned grid leaves without dynamics (a structurally zero tangent) keeps its value over a period and
+// nothing flows into it: mm = (I - M)^T has a zero diagonal and an empty column there.  Its diagonal becomes one so
+// that the inverse exists; the state stays zero and its outflow into the other states is kept.  A state that keeps
+// its value but has inflow (an accumulator, an empty row only) has no steady state: it stays singular and is refused.
 static void lsUnitPrunedDiag(double *mm, int n) {
   for (int i = 0; i < n; ++i) {
     if (mm[(size_t)i * n + i] != 0.0) continue;
-    bool rowZ = true, colZ = true;
-    for (int a = 0; a < n; ++a) {
-      if (a == i) continue;
-      rowZ = rowZ && mm[(size_t)i * n + a] == 0.0;
-      colZ = colZ && mm[(size_t)a * n + i] == 0.0;
-    }
-    if (rowZ || colZ) mm[(size_t)i * n + i] = 1.0;
+    bool colZ = true;
+    for (int a = 0; a < n && colZ; ++a) colZ = a == i || mm[(size_t)a * n + i] == 0.0;
+    if (colZ) mm[(size_t)i * n + i] = 1.0;
   }
 }
 

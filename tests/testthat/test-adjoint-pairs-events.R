@@ -85,7 +85,7 @@ rxTest({
     .e$evid == 0
   }
   # pair rows of every subject for K random cover sets; `ref`: the same contraction of the third-order forward solve
-  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L, np = 0L, ...) {
+  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L, np = 0L, maxSS = 100000L, ...) {
     .e <- as.data.frame(ev)
     .ids <- if ("id" %in% names(.e)) .e$id else rep(1L, nrow(.e))
     .ob <- split(.e$evid == 0, .ids)
@@ -112,7 +112,7 @@ rxTest({
       ssRtol = tol,
       ssAtolSens = tol,
       ssRtolSens = tol,
-      maxSS = 100000L,
+      maxSS = maxSS,
       cores = cores,
       passes = list(.cv),
       jac = M$jac,
@@ -133,7 +133,7 @@ rxTest({
       ssRtol = 1e-13,
       ssAtolSens = 1e-13,
       ssRtolSens = 1e-13,
-      maxSS = 100000L,
+      maxSS = maxSS,
       ...
     ))
     .sid <- if ("id" %in% names(.s)) .s$id else rep(1L, nrow(.s))
@@ -470,6 +470,22 @@ rxTest({
         et(c(1, 4, 8, 11))
       expect_true(all(is.na(.run(.Mr, .p3[1, ], .evr)$pair[[1]])))
     }
+  })
+  test_that("a steady state with an accumulator state (inflow, no outflow) has none: NA pair rows, not numbers", {
+    # the harness's model with d/dt(auc) = central: I - M of the period is singular on auc
+    .f <- c(.f, auc = "central")
+    .st <- names(.f)
+    .ex <- lapply(.f, function(.r) parse(text = .r)[[1]])
+    .e <- environment()
+    for (.n in c(".base", ".zText", ".mk", ".d2", ".run")) {
+      .fn <- get(.n)
+      environment(.fn) <- .e
+      assign(.n, .fn, envir = .e)
+    }
+    .Ma <- .mk()
+    .eva <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    .ra <- suppressWarnings(.run(.Ma, .p3[1, ], .eva, maxSS = 100L))
+    expect_true(all(is.na(.ra$pair[[1]])))
   })
   test_that("an ss = 2 dose with parameters in the layout (np > 0) gives NA pair rows: its first-order parameter term is not formed", {
     # (the harness solves a layout of its own without parameters and refuses np > 0: here z is the expansion itself,
