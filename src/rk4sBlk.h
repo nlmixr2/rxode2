@@ -132,26 +132,34 @@ struct rk4sBlkPat {
     }
   }
 };
-// abar = J^T kb over the active blocks; mu += F_p^T kb
-static inline void rk4sBlkApply(const rk4sBlkPat &P, const double *fc, const double *fp, const double *kb,
-                                const char *act, double *abar, double *mu) {
+// abar = J^T kb over the active blocks; mu += F_p^T kb, for a pattern P (fxA/fxJ: block 0's x-x entries, cpRow/cpJ/cpB:
+// the coupling entries, fpRow/fpP/fpB: F_p's) whose entry values val(kind, t) reads (kind 0 x-x, 1 coupling, 2 F_p)
+template <class Pat, class Val>
+static inline void rk4sBlkApplyT(const Pat &P, Val val, const double *kb, const char *act, double *abar, double *mu) {
   const int n = P.n, nb = P.nb, nBase = n * nb;
   for (int j = 0; j < nBase; ++j) abar[j] = 0.0;
   const size_t nfx = P.fxA.size();
   for (size_t t = 0; t < nfx; ++t) {
-    const int a = P.fxA[t], j = P.fxJ[t]; const double v = fc[(size_t)a * n + j];
+    const int a = P.fxA[t], j = P.fxJ[t]; const double v = val(0, t);
     for (int b = 0; b < nb; ++b) if (act[b]) abar[b * n + j] += v * kb[b * n + a];
   }
   const size_t ncp = P.cpRow.size();
   for (size_t t = 0; t < ncp; ++t) {
-    const int a = P.cpRow[t], j = P.cpJ[t];
-    if (act[P.cpB[t]]) abar[j] += fc[(size_t)a * n + j] * kb[a];
+    if (act[P.cpB[t]]) abar[P.cpJ[t]] += val(1, t) * kb[P.cpRow[t]];
   }
   const size_t nfp = P.fpRow.size();
   for (size_t t = 0; t < nfp; ++t) {
-    const int a = P.fpRow[t];
-    if (act[P.fpB[t]]) mu[P.fpP[t]] += fp[(size_t)a * P.np + P.fpP[t]] * kb[a];
+    if (act[P.fpB[t]]) mu[P.fpP[t]] += val(2, t) * kb[P.fpRow[t]];
   }
+}
+// the dense pattern's values: f_x's first n columns (fc) and F_p (fp)
+static inline void rk4sBlkApply(const rk4sBlkPat &P, const double *fc, const double *fp, const double *kb,
+                                const char *act, double *abar, double *mu) {
+  const int n = P.n, np = P.np;
+  rk4sBlkApplyT(P, [&](int k, size_t t) {
+    return k == 0 ? fc[(size_t)P.fxA[t] * n + P.fxJ[t]] :
+      k == 1 ? fc[(size_t)P.cpRow[t] * n + P.cpJ[t]] : fp[(size_t)P.fpRow[t] * np + P.fpP[t]];
+  }, kb, act, abar, mu);
 }
 
 // The same pattern read from a Jacobian companion's sparse rows (the one-step engines on a companion-only
@@ -165,24 +173,11 @@ struct rk4sSpPat {
 // the companion's second-derivative entries (stiff methods): dJ/dtheta entry q = (i*nB + u)*np + p, dJ/dy entry
 // q = (i*nB + u)*nB + r, each with its slot k in the companion's second-derivative values (nH of them)
 struct rk4sSpTen { int nH = 0; std::vector<int> jpQ, jpK, jyQ, jyK; };
-// abar = J^T kb over the active blocks; mu += F_p^T kb  (same order of terms as rk4sBlkApply)
+// the companion pattern's values: slots of the companion's value vector Jv
 static inline void rk4sBlkApplyJ(const rk4sSpPat &P, const double *Jv, const double *kb,
                                  const char *act, double *abar, double *mu) {
-  const int n = P.n, nb = P.nb, nBase = n * nb;
-  for (int j = 0; j < nBase; ++j) abar[j] = 0.0;
-  const size_t nfx = P.fxA.size();
-  for (size_t t = 0; t < nfx; ++t) {
-    const int a = P.fxA[t], j = P.fxJ[t]; const double v = Jv[P.fxK[t]];
-    for (int b = 0; b < nb; ++b) if (act[b]) abar[b * n + j] += v * kb[b * n + a];
-  }
-  const size_t ncp = P.cpRow.size();
-  for (size_t t = 0; t < ncp; ++t) {
-    if (act[P.cpB[t]]) abar[P.cpJ[t]] += Jv[P.cpK[t]] * kb[P.cpRow[t]];
-  }
-  const size_t nfp = P.fpRow.size();
-  for (size_t t = 0; t < nfp; ++t) {
-    if (act[P.fpB[t]]) mu[P.fpP[t]] += Jv[P.fpK[t]] * kb[P.fpRow[t]];
-  }
+  rk4sBlkApplyT(P, [&](int k, size_t t) { return Jv[k == 0 ? P.fxK[t] : k == 1 ? P.cpK[t] : P.fpK[t]]; },
+                kb, act, abar, mu);
 }
 
 // One explicit-RK step transposed for F sets at once on the companion's value vectors (sets innermost,
@@ -267,21 +262,20 @@ static inline void rk4sLuSolveTMulti(const double *W, int n, const int *piv, dou
       for (int q = 0; q < nc; ++q) { const double t = x[q]; x[q] = y[q]; y[q] = t; }
     }
   }
-  for (int k = 0; k < n; ++k) {
+  // eliminate row k from rows [i0, i1) with the factors in column k of W
+  auto elim = [&](int k, int i0, int i1) {
     const double *c = W + (size_t)k * n, *bk = B + (size_t)k * ldb;
-    for (int i = k + 1; i < n; ++i) {
+    for (int i = i0; i < i1; ++i) {
       const double f = c[i]; double *bi = B + (size_t)i * ldb;
       for (int q = 0; q < nc; ++q) bi[q] -= bk[q] * f;
     }
-  }
+  };
+  for (int k = 0; k < n; ++k) elim(k, k + 1, n);
   for (int k = n - 1; k >= 0; --k) {
-    const double *c = W + (size_t)k * n; double *bk = B + (size_t)k * ldb;
-    const double d = c[k];
+    double *bk = B + (size_t)k * ldb;
+    const double d = W[(size_t)k * n + k];
     for (int q = 0; q < nc; ++q) bk[q] /= d;
-    for (int i = 0; i < k; ++i) {
-      const double f = c[i]; double *bi = B + (size_t)i * ldb;
-      for (int q = 0; q < nc; ++q) bi[q] -= bk[q] * f;
-    }
+    elim(k, 0, k);
   }
 }
 // dst += a * src over the active blocks (flat when all are active)
