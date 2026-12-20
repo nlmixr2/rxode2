@@ -3,14 +3,18 @@ rxTest({
   # The kept-record control of liblsodaadj (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
   # record, and the gradient's seeded solve at the same point replays it instead of solving forward again.  Off (the
   # default) nothing changes; on, the gradient is identical() to the re-solved one.
-  .so <- file.path(system.file("libs", package = "rxode2"), "rxode2.so")
+  # the rxode2 library loaded now (installed, or built by load_all)
+  .so <- getLoadedDLLs()[["rxode2"]][["path"]]
   .ready <- function() {
     skip_on_cran()
     skip_on_os(c("windows", "mac"))
     skip_if_not_installed("Rcpp")
     skip_if_not_installed("nlmixr2data")
-    skip_if_not(file.exists(.so), "rxode2.so not found")
-    withr::local_envvar(c(PKG_CPPFLAGS = paste0("-I", system.file("include", package = "Rcpp"))), .local_envir = parent.frame())
+    skip_if(is.null(.so) || !file.exists(.so), "rxode2.so not found")
+    withr::local_envvar(
+      c(PKG_CPPFLAGS = paste0("-I", system.file("include", package = "Rcpp"))),
+      .local_envir = parent.frame()
+    )
     .ok <- !inherits(
       try(Rcpp::sourceCpp(testthat::test_path("adj-keep-ctl.cpp"), env = globalenv(), verbose = FALSE), silent = TRUE),
       "try-error"
@@ -51,7 +55,9 @@ rxTest({
     .x <- .rxAdjointExpand(s$txt, .cs, slots = FALSE)
     .m <- rxode2(.x$text)
     .ev <- .d[, intersect(c("id", "time", "amt", "evid", "cmt"), names(.d))]
-    if (is.null(.ev$cmt)) .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
+    if (is.null(.ev$cmt)) {
+      .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
+    }
     .nObs <- vapply(.ids, function(i) sum(.ev$id == i & (is.na(.ev$evid) | .ev$evid == 0)), 0L)
     set.seed(5)
     .nb <- length(.x$st[!startsWith(.x$st, "rx__")])
@@ -59,14 +65,29 @@ rxTest({
     list(m = .m, p = .p, ev = .ev, x = .x, cov = .cov, ids = .ids)
   }
   .grad <- function(S, ...) {
-    .rxAdjointSeeded(S$m, S$p, S$ev, NULL, S$x$np, passes = list(list(S$cov)), method = "liblsodaadj", atol = 1e-9, rtol = 1e-9, cores = 1L, ...)
+    .rxAdjointSeeded(
+      S$m,
+      S$p,
+      S$ev,
+      NULL,
+      S$x$np,
+      passes = list(list(S$cov)),
+      method = "liblsodaadj",
+      atol = 1e-9,
+      rtol = 1e-9,
+      cores = 1L,
+      ...
+    )
   }
-  # the inner solve: plain liblsoda at the same point with the gradient's seeds registered, keeping its record
+  # the inner solve: plain liblsoda at the same point with the gradient's seeds registered, keeping its record; each
+  # subject is solved through ind_solve(), as est does (rxSolve()'s own loop, par_liblsoda(), keeps nothing)
   .inner <- function(S) {
     .off <- as.integer(cumsum(c(0L, vapply(S$cov, length, 0L)))[seq_along(S$cov)])
     .Call(`_rxode2_rxAdjSeedFixedSet`, .flat(S$cov), .off, as.integer(S$x$np), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2"))
-    rxSolve(S$m, S$p, S$ev, method = "liblsoda", atol = 1e-9, rtol = 1e-9, cores = 1L)
+    rxSolve(S$m, S$p, S$ev, method = "liblsoda", atol = 1e-9, rtol = 1e-9, cores = 1L, .setupOnly = 1L)
+    on.exit(rxSolveFree(), add = TRUE)
+    adjKeepIndSolve(rxModelVars(S$m)$trans, length(S$ids))
     invisible()
   }
   # theo -> warf -> theo: a model switch (a new solve buffer each time) must not leave a kept pointer behind
@@ -89,7 +110,9 @@ rxTest({
       .by <- vapply(seq_len(.n) - 1L, function(i) .ctl(6L, i), 0L)
       expect_true(all(.by > 0L))
       message(.nm, ": kept record bytes per subject ", paste(.by, collapse = " "))
-      for (.i in seq_len(.n) - 1L) .ctl(3L, .i, 1L)
+      for (.i in seq_len(.n) - 1L) {
+        .ctl(3L, .i, 1L)
+      }
       .rep <- .grad(.S)
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
       expect_identical(.rep$grad, .ref$grad)

@@ -4210,6 +4210,7 @@ extern "C" void ind_liblsodaadjKeep(rx_solve *rx, int solveid, t_dydt_liblsoda d
   opt.h0 = o.H0; opt.hmax = o.hmax2; opt.hmin = o.HMIN; opt.hmxi = o.hmxi;
   opt.blockSens = 0;
   ind_liblsodaadj_0(rx, &o, opt, solveid, dydt_lls, c_dydt, u_inis);
+  rx->subjects[solveid].op = rx->op;   // (iniSubject pointed it at the local copy)
   if (o.badSolve) {
 #pragma omp atomic write
     rx->op->badSolve = 1;
