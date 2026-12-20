@@ -592,6 +592,35 @@ static inline int pushIgnoredDose(int doseIdx, rx_solving_options_ind *ind) {
   return re;
 }
 
+// An ignored dose record that still enters the dose history when reached: the
+// lagged start of a steady-state infusion lasting ii, whose rate handleSS()
+// already runs (#2593).  Listed with the ignored doses as RX_HIST_DOSE - doseIdx,
+// which no dose index or extra dose (-1 - i) reaches.
+#define RX_HIST_DOSE (INT_MIN / 2)
+static inline int pushHistoryDose(int doseIdx, rx_solving_options_ind *ind) {
+  return pushIgnoredDose(RX_HIST_DOSE - doseIdx, ind);
+}
+
+static inline int isHistoryDose(rx_solving_options_ind *ind, int ixds) {
+  if (ixds < 0) return 0;
+  for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
+    if (ind->ignoredDoses[i] == RX_HIST_DOSE - ixds) return 1;
+  }
+  return 0;
+}
+
+// A steady state or reset cancelling the pending doses cancels these arrivals
+// too; a marker whose record has passed no longer matters.
+static inline void dropHistoryDoses(rx_solving_options_ind *ind) {
+  int n = 0;
+  for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
+    int d = ind->ignoredDoses[i];
+    if (d <= RX_HIST_DOSE && d > RX_HIST_DOSE - ind->ndoses) continue;
+    ind->ignoredDoses[n++] = d;
+  }
+  ind->ignoredDosesN[0] = n;
+}
+
 // The dose number of record `r`; idose is not guaranteed ascending once doses
 // are pushed at solve time, so fall back to a linear search.
 static inline int getDoseNumberFromIndexAny(rx_solving_options_ind *ind, int r) {
@@ -606,8 +635,9 @@ static inline int getDoseNumberFromIndexAny(rx_solving_options_ind *ind, int r) 
 // Is dose record `r` an infusion start that sets a compartment's rate?
 static inline int isInfusionStartRecord(int wh0, int whI) {
   if (wh0 == EVID0_REGULAR) return 1;
-  // a phantom modeled start still sets the rate (its stop is regular)
-  return wh0 == EVID0_PHANTOM &&
+  // a phantom modeled start still sets the rate (its stop is regular), and so
+  // does an unlagged steady-state one that runs to its own stop (rxode2#2629)
+  return (wh0 == EVID0_PHANTOM || wh0 == EVID0_SS || wh0 == EVID0_SS2) &&
     (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON);
 }
 
@@ -3034,7 +3064,11 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
 
 // Steady-state doses (their cycles and the doses handleSS() pushes) do not
 // carry the dose-time sensitivities: fail the subject when the right-hand side
-// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).
+// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).  Skipped for
+// matExp()/indLin() (_rxEsUseCalcJac): rxSensMatExp() emits no _rxTlS() (it
+// refuses tad()/tlast() of a modeled alag() instead), so the models it builds
+// never read the slots a history-only arrival clears.  Emitting them in
+// rxSensMatExp() would need this check on that path too (#2612).
 static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
                                 rx_solving_options_ind *ind) {
   int w = ind->wh0;
@@ -3095,6 +3129,15 @@ static inline int handle_evid(int evid, int neq,
   // non-dosed jump to it (preSolve() flushes it when the solver restarts there).
   if (ind->idx < 0) xout = getAllTimes(ind, ind->idx);
   if (isIgnoredDose(ind, ind->ixds)) {
+    if (ind->idx >= 0 && isHistoryDose(ind, ind->ixds)) {
+      // the arrival changes no rate, only the dose history
+      int wh = ind->wh, cmt = ind->cmt, wh100 = ind->wh100, whI = ind->whI, wh0 = ind->wh0;
+      getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+      int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
+      handleTlastInline(&xout, ind);
+      if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
+      ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+    }
     // REprintf("ignored evid %d dose at time %f is value %f (ind->ixds: %d: ind->idx: %d)\n",
     //          evid, xout, getDoseIndex(ind, ind->idx), ind->ixds, ind->idx);
     ind->ixds++;

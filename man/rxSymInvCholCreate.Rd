@@ -31,7 +31,7 @@ block's parameters instead of being estimated separately.}
 A rxSymInv object OR a rxSymInv environment
 }
 \description{
-Creates an object for calculating Omega/Omega^-1 and derivatives
+Deprecated: removed after the next nlmixr2est release.
 }
 \author{
 Matthew L. Fidler
