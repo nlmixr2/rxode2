@@ -613,6 +613,10 @@
   .jacLines <- character(0)
   # stiffSp: the Jacobian and its derivatives are rows of the Jacobian companion, not lines of the model
   .spStiff <- isTRUE(stiffSp) && isTRUE(stiff) && identical(jac, FALSE) && !isTRUE(slots) && !isTRUE(vjp)
+  # (its companion holds dJ/dtheta, dJ/dy and the `outputs1` gradients: no pair block, and so no `hvp` outputs)
+  if (.spStiff && length(hvp)) {
+    stop("`stiffSp` does not take `hvp`; give output gradients with `outputs1`", call. = FALSE)
+  }
   if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {

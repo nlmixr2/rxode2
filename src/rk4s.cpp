@@ -769,12 +769,13 @@ static inline bool rk4sBlkOk(const rk4sBlkLay &blk, const rk4s_doseBlocks &db, b
 static inline bool luFactor(double *W, int n, int *piv) {
   // small n: the same right-looking elimination with partial pivoting, without the library's recursion
   if (n <= 32 && rk4sCtlOn) {
+    bool ok = true;
     for (int k = 0; k < n; ++k) {
       double *ck = W + (size_t)k * n;
       int p = k; double mx = fabs(ck[k]);
       for (int i = k + 1; i < n; ++i) { const double v = fabs(ck[i]); if (v > mx) { mx = v; p = i; } }
       piv[k] = p + 1;
-      if (!(mx > 0.0)) return false;
+      if (!(mx > 0.0)) { ok = false; continue; }   // (like dgetrf: every pivot is still set)
       if (p != k) for (int j = 0; j < n; ++j) { double *cj = W + (size_t)j * n; const double t = cj[k]; cj[k] = cj[p];
         cj[p] = t; }
       const double inv = 1.0 / ck[k];
@@ -784,7 +785,7 @@ static inline bool luFactor(double *W, int n, int *piv) {
         if (t != 0.0) for (int i = k + 1; i < n; ++i) cj[i] -= ck[i] * t;
       }
     }
-    return true;
+    return ok;
   }
   int info = 0; F77_CALL(dgetrf)(&n, &n, W, &n, piv, &info); return info == 0;
 }
@@ -8366,8 +8367,9 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   }
   dt = rk4s_hist_cap(ind, dt, sign);   // DDE: keep steps within delayMinT
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
-    // after a rejection, dop853's minimum-step test: fail where dop853 reports "step size too small"
-    if (nrej > 0 && 0.1 * fabs(dt) <= fabs(t) * DBL_EPSILON) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
+    // dop853's minimum-step test (dopC: every step, as dop853; else after a rejection): fail where dop853 reports
+    // "step size too small" (a zero step, e.g. from an overflowing hinit, never advances t)
+    if ((dopC || nrej > 0) && 0.1 * fabs(dt) <= fabs(t) * DBL_EPSILON) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
     double err, errI = 0.0; bool land = false; double bp = 0.0;
     try {
       if (hcap > 0.0) {
@@ -8563,7 +8565,7 @@ static inline bool ros_accept(rx_solving_options_ind *ind, rx_solving_options *o
   rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
   t += cdt; check(chk, t);
   if (ind->err != 0) return false;
-  dta = rk4s_hist_cap(ind, dta * fac, sign); nrej = 0;
+  dta = rk4s_hist_cap(ind, cdt * fac, sign); nrej = 0;   // (the step taken grows, not a truncated step's proposal)
   hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
   return true;
 }
@@ -8684,10 +8686,11 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
     if (!luFactor(M.data(), sn, piv.data())) { rxSolverFail(ind); if (ind->rc[0]==0) ind->rc[0] = -2019; return; }
     for (int q = 0; q < sn; ++q) G[q] = -G[q];              // solve M dK = -G
     luSolve(M.data(), sn, piv.data(), G.data());            // G is now dK
-    double nrm = 0, kmx = 0; for (int q = 0; q < sn; ++q) { K[q] += G[q]; double a = fabs(G[q]); if (a > nrm) nrm = a;
-      if (fabs(K[q]) > kmx) kmx = fabs(K[q]); }
-    // adaptive: also stop at round-off of large slopes
-    if (nrm < tol || (conv && nrm < 1e-13 * kmx)) { ok = true; break; }
+    // adaptive: also stop at round-off of large slopes (each component against its own slope)
+    double nrm = 0; bool small = true;
+    for (int q = 0; q < sn; ++q) { K[q] += G[q]; double a = fabs(G[q]); if (a > nrm) nrm = a;
+      if (!(a < tol || (conv && a < 1e-13 * fabs(K[q])))) small = false; }
+    if (small) { ok = true; break; }
     if (conv && !(nrm < 1e300)) break;
   }
   if (conv) { *conv = ok; if (!ok) return; }
@@ -10391,13 +10394,15 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       for (int i = 0; i < bn; ++i) for (int j = 0; j < bn; ++j) Mn[i*bn+j] = (i==j?invhg:0.0) - Jn[i*nBase+j];
       if (!luFactor(Mn, bn, &pivf[n*bn])) { useSp = false; break; }
       rxAdjCovStepScope _cs(rec.t0[n], h);
-      rk4sCtxScope _cx(&rec, n, ind);   // the dose history step n was integrated with
-      for (int i = 0; i < s; ++i) {
-        const double *a = &rec.a[(n*s+i)*nBase];
-        for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
-        calc_lhs(cSub, rec.t0[n] + T.c[i]*h, Ascratch.data(), ind->lhs);
-        std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JV[(n*s+i)*nJ]);
-        if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, (Hs.data() + n*nH));
+      {   // (closed before rksFtJac, whose own scopes share the record's save buffers)
+        rk4sCtxScope _cx(&rec, n, ind);   // the dose history step n was integrated with
+        for (int i = 0; i < s; ++i) {
+          const double *a = &rec.a[(n*s+i)*nBase];
+          for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
+          calc_lhs(cSub, rec.t0[n] + T.c[i]*h, Ascratch.data(), ind->lhs);
+          std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JV[(n*s+i)*nJ]);
+          if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, (Hs.data() + n*nH));
+        }
       }
       if (ftAt(n)) { rk4sSpSkipFill(spH, false);
         rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind,

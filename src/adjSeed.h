@@ -337,7 +337,11 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
   A.xBlk.clear(); A.xNBlk = 0;
   if (nDir <= 0 || nBase <= 0 || tan == NULL) return;
-  if (A.pairNDir <= 0) { rk4sPairOff(A); A.pairNBase = nBase; if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; } }
+  if (A.pairNDir <= 0) {
+    // (output seeds set before the blocks, nDir = 0 with hess = 2, are kept)
+    if (!(A.pairSeedCover && A.pairNBase == nBase)) { rk4sPairOff(A); A.pairNBase = nBase; }
+    if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; }
+  }
   else if (A.pairNBase != nBase) return;
   rxMemAssign(adjointSweep, A.xBlk, tan, tan + (size_t)nDir * nBase); A.xNBlk = nDir;
 }
