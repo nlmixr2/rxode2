@@ -170,6 +170,14 @@ rxTest({
       dur(cent) <- exp(tdur + eta.dur)
     "
     .ev <- et(amt = 100, cmt = "cent", rate = -2, ii = 6, addl = 1) |> et(.t)
-    .check(.base, c("eta.dur", "eta.cl"), .ev, .pd, c("tcl", "tv", "tF", "tdur", "eta.dur", "eta.cl"), .t, kind = "infusion")
+    .check(
+      .base,
+      c("eta.dur", "eta.cl"),
+      .ev,
+      .pd,
+      c("tcl", "tv", "tF", "tdur", "eta.dur", "eta.cl"),
+      .t,
+      kind = "infusion"
+    )
   })
 })
