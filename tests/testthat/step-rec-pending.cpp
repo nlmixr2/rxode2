@@ -3,6 +3,7 @@
 #include <Rcpp.h>
 #include <dlfcn.h>
 #include <thread>
+#include <future>
 using namespace Rcpp;
 typedef void (*fBegin)(int, int);
 typedef void *(*fHandle)(void);
@@ -35,7 +36,7 @@ IntegerVector stepRecPendingDrive(std::string so) {
   if (!pBegin || !pHandle || !pSegBegin || !pAccept || !pSegEnd || !pEnd || !pCtl || !pAsk) stop("entry missing");
   int lay[16] = {0}; lay[1] = 2;
   pCtl(0, 2, NULL); pCtl(1, 0, lay); pCtl(2, 1, NULL);
-  IntegerVector out(12);
+  IntegerVector out(13);
   solve(0, 1); out[0] = pAsk(5, 0);                      // kept
   solve(0, 0); out[1] = pAsk(5, 0);                      // failed solve: older record dropped
   pCtl(3, 0, lay); out[2] = pAsk(8, 0);                  // replay authorization flushed, nothing stale to replay
@@ -59,6 +60,14 @@ IntegerVector stepRecPendingDrive(std::string so) {
   std::thread w([] { for (int i = 0; i < 200; ++i) { solve(0, 1); solve(1, 1); } });
   long sum = 0; for (int i = 0; i < 20000; ++i) sum += pAsk(5, 0);
   w.join(); out[11] = sum >= 0;
+  // a record pending on a live thread is not reported kept once a later solve of the subject failed elsewhere
+  pCtl(0, 2, NULL);
+  std::promise<void> solved, failed; std::promise<int> asked;
+  std::thread a([&] {
+    solve(0, 1); solved.set_value(); failed.get_future().wait(); asked.set_value(pAsk(5, 0));
+  });
+  solved.get_future().wait(); solve(0, 0); failed.set_value();
+  out[12] = asked.get_future().get(); a.join();
   pCtl(2, 0, NULL); pCtl(1, 0, NULL); pCtl(4, -1, NULL);
   return out;
 }

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <utility>
 // what a solver keeps with its record besides the steps (liblsoda: segments, events' states); replay skips it
 struct rxStepAux { virtual ~rxStepAux() {} virtual void clear() = 0; virtual size_t bytes() const { return 0; } };
 struct rxStepSeg { double x0, x1; size_t n0, n1; };
@@ -46,6 +47,13 @@ struct rxStepRec {
     seg.clear(); bad = auxOn = false; if (aux) aux->clear();
   }
   size_t nStep() const { return kEnd.empty() ? h.size() : kEnd.size(); }
+  // segment j's steps have one block each in t0, h, a (and J, k when kept) and its end state is stored
+  bool holds(const rxStepSeg &g, size_t j, int n) const {
+    const size_t sq = (size_t)s * nq, qq = (size_t)nq * nq;
+    bool ok = g.n0 <= g.n1 && t0.size() >= g.n1 && h.size() >= g.n1 && a.size() >= g.n1 * sq;
+    ok = ok && (J.empty() || J.size() >= g.n1 * qq) && (k.empty() || k.size() >= g.n1 * sq);
+    return ok && yEnd.size() >= (j + 1) * (size_t)n;
+  }
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
                 yStart.capacity() + sy0.capacity()) +
@@ -70,6 +78,7 @@ struct rxStepReplay {
     if (j == R->seg.size()) { ++miss; return false; }
     const rxStepSeg &g = R->seg[j];
     const size_t sq = (size_t)R->s * R->nq, qq = (size_t)R->nq * R->nq;
+    if (!R->holds(g, j, ny)) { failed = true; return false; }   // (never read past the record's end)
     dst.t0.insert(dst.t0.end(), R->t0.begin() + g.n0, R->t0.begin() + g.n1);
     dst.h.insert(dst.h.end(), R->h.begin() + g.n0, R->h.begin() + g.n1);
     dst.a.insert(dst.a.end(), R->a.begin() + g.n0 * sq, R->a.begin() + g.n1 * sq);

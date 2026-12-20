@@ -166,7 +166,13 @@ int rxStepKeepAsk(int what, int sub) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return 0;
   if (what == 6) rxFlushAll();
   const rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
-  if (what == 5) return K.valid.load(std::memory_order_acquire) || (rxTh != NULL && rxTh->pendSub == sub);
+  if (what == 5) {
+    if (K.valid.load(std::memory_order_acquire)) return 1;
+    if (rxTh == NULL || rxTh->pendSub != sub) return 0;
+    // (a pending record older than the subject's latest failure is never published)
+    std::lock_guard<std::mutex> lk(rxSlotMu);
+    return rxTh->pendSeq > K.failSeq;
+  }
   if (what == 8) return K.valid.load(std::memory_order_acquire) && K.allow;
   return what == 6 ? (int)std::min<size_t>(K.rec.bytes(), 2000000000u) : K.done;
 }
