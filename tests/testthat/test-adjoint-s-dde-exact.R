@@ -110,7 +110,8 @@ rxTest({
       .ev,
       c(ka = 0.8, k = 0.3, tau = 1.3),
       meths = setdiff(.meths, "radauiia5s")
-   })
+    )
+  })
 
   test_that("a dose arriving through a parameter delay into a state-dependent F_Xd (#2370)", {
     # the arrival lands on a step start: Radau has no stage there, so the jump is read at y_n
@@ -124,6 +125,7 @@ rxTest({
       et(amt = 10, time = 1, cmt = "y") |> et(amt = 5, time = 4, cmt = "y") |> et(.t),
       .p,
       meths = .m
+    )
   })
 
   test_that("a self-delayed state over many delays (each history read feeds older ones once)", {
