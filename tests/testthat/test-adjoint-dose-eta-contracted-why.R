@@ -134,6 +134,12 @@ rxTest({
     # (a covariate not named time-varying is read like a constant)
     expect_null(.why(.wt))
     expect_match(.why(paste0(.lin, "\ndur(cent) <- exp(tr + eta.r + 0.01 * t)")), "time")
+    # a duration or F reading a state: declined at first order already
+    .st <- paste0(.lin, "\ndur(cent) <- exp(tr + eta.r) * (1 + 0.01 * cent)")
+    expect_match(.why(.st), "reads a state")
+    expect_match(.rxAdjointDoseTangents(.st, "eta.r", .tan, "infusion")$why, "reads a state")
+    .stF <- paste0(.lin, "\nf(cent) <- 1 / (1 + 0.01 * cent)\ndur(cent) <- exp(tr + eta.r)")
+    expect_match(.why(.stF), "reads a state")
     # the first-order jump of both is still formed
     expect_null(.rxAdjointDoseTangents(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)"), "eta.r", .tan, "infusion")$why)
   })
