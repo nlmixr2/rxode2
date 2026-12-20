@@ -38,6 +38,6 @@ rxTest({
       "try-error"
     )
     skip_if_not(.ok, "the driver does not compile here")
-    expect_equal(stepRecReplayDrive(), c(1L, 1L, 1L, 1L, 1L))
+    expect_equal(stepRecReplayDrive(), c(1L, 1L, 1L, 1L, 1L, 1L, 1L))
   })
 })

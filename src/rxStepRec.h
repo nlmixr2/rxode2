@@ -47,12 +47,18 @@ struct rxStepRec {
     seg.clear(); bad = auxOn = false; if (aux) aux->clear();
   }
   size_t nStep() const { return kEnd.empty() ? h.size() : kEnd.size(); }
-  // segment j's steps have one block each in t0, h, a (and J, k when kept) and its end state is stored
-  bool holds(const rxStepSeg &g, size_t j, int n) const {
+  // every segment has its start and end state (n wide) stored, and the extras are one block per step (jc, kc: the
+  // accepted J and k values, exact even before the trim; 0 in a record built by hand) or read by the record's own aux
+  bool rows(int n) const {
+    const size_t sq = (size_t)s * nq, qq = (size_t)nq * nq, m = seg.size() * (size_t)n;
+    bool ok = yStart.size() >= m && yEnd.size() >= m && (kEnd.empty() || auxOn);
+    return ok && (jc == 0 || jc == nStep() * qq) && (kc == 0 || kc == nStep() * sq);
+  }
+  // segment g's steps have one block each in t0, h, a (and J, k when kept)
+  bool holds(const rxStepSeg &g) const {
     const size_t sq = (size_t)s * nq, qq = (size_t)nq * nq;
     bool ok = g.n0 <= g.n1 && t0.size() >= g.n1 && h.size() >= g.n1 && a.size() >= g.n1 * sq;
-    ok = ok && (J.empty() || J.size() >= g.n1 * qq) && (k.empty() || k.size() >= g.n1 * sq);
-    return ok && yEnd.size() >= (j + 1) * (size_t)n;
+    return ok && (J.empty() || J.size() >= g.n1 * qq) && (k.empty() || k.size() >= g.n1 * sq);
   }
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
@@ -70,7 +76,7 @@ struct rxStepReplay {
   // say) is a miss: the caller solves it, and the replay goes on from the segment it had reached.
   template <class D> bool take(D &dst, double xp, double xout, double *y, int ny, const double *ys) {
     if (R == nullptr || failed || R->auxOn) return false;   // (a record with an aux is read by its own solver)
-    if (R->ny != ny || R->s != dst.s || R->nq != dst.nq) { failed = true; return false; }
+    if (R->ny != ny || R->s != dst.s || R->nq != dst.nq || !R->rows(ny)) { failed = true; return false; }
     size_t j = seg;
     for (; j < R->seg.size(); ++j)
       if (R->seg[j].x0 == xp && R->seg[j].x1 == xout &&
@@ -78,7 +84,7 @@ struct rxStepReplay {
     if (j == R->seg.size()) { ++miss; return false; }
     const rxStepSeg &g = R->seg[j];
     const size_t sq = (size_t)R->s * R->nq, qq = (size_t)R->nq * R->nq;
-    if (!R->holds(g, j, ny)) { failed = true; return false; }   // (never read past the record's end)
+    if (!R->holds(g)) { failed = true; return false; }   // (never read past the record's end)
     dst.t0.insert(dst.t0.end(), R->t0.begin() + g.n0, R->t0.begin() + g.n1);
     dst.h.insert(dst.h.end(), R->h.begin() + g.n0, R->h.begin() + g.n1);
     dst.a.insert(dst.a.end(), R->a.begin() + g.n0 * sq, R->a.begin() + g.n1 * sq);
