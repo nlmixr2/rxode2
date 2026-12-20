@@ -151,6 +151,9 @@ struct lsKeepSlot {
   // the subject record, its times and lhs buffer, the infusion rates and compartment flags
   std::vector<uint64_t> words;
   std::vector<double> infRate, dose; std::vector<int> on;
+  // the point the record was solved at: the subject's time-invariant parameters (covariates zeroed), the tolerances and
+  // the compartment count (a record of another point, model or tolerance is never replayed)
+  std::vector<double> key;
 };
 static std::vector<lsKeepSlot> lsKeepStore;
 static std::vector<char> lsKeepAllow;               // the subjects whose next adjoint solve may replay
@@ -193,22 +196,45 @@ static void lsKeepLoadInd(const lsKeepSlot &K, const rx_solving_options *op, rx_
   if (ind->on != NULL) for (int i = 0; i < nBase; ++i) ind->on[i] = K.on[(size_t)i];
   if (ind->tlastS != NULL && !K.dose.empty()) lsAdjDoseSet(ind, op->neq + op->extraCmt, K.dose.data());
 }
+// the key of a subject's solve (lsKeepSlot::key): written into key (put), or compared with it (replay)
+static bool lsKeepKey(std::vector<double> &key, bool write, rx_solve *rx, const rx_solving_options *op,
+                      const rx_solving_options_ind *ind) {
+  const int npar = rx->npars > 0 ? rx->npars : 0;
+  const size_t n = (size_t)(1 + npar + 2 * op->neq);
+  if (write) rxMemAssign(adjointSweep, key, n, 0.0);
+  else if (key.size() != n) return false;
+  bool eq = true;
+  auto at = [&](size_t i, double v) { if (write) key[i] = v; else eq = eq && key[i] == v; };
+  at(0, (double)(op->neq + op->extraCmt));
+  for (int j = 0; j < npar; ++j) {
+    bool cov = false;   // (a covariate's value is the last record's: not a key)
+    for (int k = 0; k < op->ncov && !cov; ++k) cov = op->par_cov[k] - 1 == j;
+    at((size_t)(1 + j), cov || ind->par_ptr == NULL ? 0.0 : ind->par_ptr[j]);
+  }
+  for (int q = 0; q < op->neq; ++q) {
+    at((size_t)(1 + npar + q), op->rtol2 != NULL ? op->rtol2[q] : 0.0);
+    at((size_t)(1 + npar + op->neq + q), op->atol2 != NULL ? op->atol2[q] : 0.0);
+  }
+  return eq;
+}
 // the subject's solve table span (the states of every record)
 static size_t lsKeepSolveN(const rx_solving_options *op, const rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
   if (op->numLin > 0 && eff != op->neq) eff = op->neq;
   return (size_t)ind->n_all_times * (size_t)(eff + op->numLin);
 }
-// a subject with steady state, modeled lag / rate / duration or extra doses is not kept (its forward reorders events)
-static bool lsKeepSimple(const rx_solving_options *op, rx_solving_options_ind *ind) {
+// a subject with steady state, modeled lag / rate / duration, mtime(), a state lag, f() on a fixed-rate infusion or
+// extra doses is not kept (its forward reorders or retimes events; replay keeps the sorted times iniSubject makes)
+static bool lsKeepSimple(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind) {
   if (op->adjDlagOff >= 0 || !_lsSsAll.empty() || _lsSsKind != 0 || ind->extraDoseN[0] > 0) return false;
+  if ((rx->needSort & needSortAlagState) != 0 || rx->nMtime > 0) return false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
     if (!isDose(ev)) continue;
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     if (_wh0 > EVID0_REGULAR || _wh100 != 0) return false;
     if (_whI != EVIDF_NORMAL && _whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR) return false;
-    if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0) return false;
+    if (_whI == EVIDF_INF_RATE && (getIi(ind, ind->ix[i]) < 0.0 || (rx->needSort & needSortF) != 0)) return false;
   }
   return true;
 }
@@ -238,7 +264,8 @@ static int lsKeepQuery(int what, int sub) {
 }
 extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
   if (what >= 5 && what <= 7) return lsKeepQuery(what, sub);
-  if (what == 0) {
+  if (what == 0) {   // (a new objective: nothing kept earlier is replayed)
+    for (lsKeepSlot &K : lsKeepStore) K.valid = false;
     rxMemResize(adjointSweep, lsKeepStore, (size_t)sub);
     rxMemAssign(adjointSweep, lsKeepAllow, (size_t)sub, 0);
     rxMemAssign(adjointSweep, lsKeepDone, (size_t)sub, 0);
@@ -1390,20 +1417,22 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
 }
 
 // the kept record of subject cSub is the one this solve would make (same recording form and solve table)
-static bool lsKeepCanReplay(const lsKeepSlot *K, int cSub, const lsAdjTlsT &T, const rx_solving_options *op,
-                            const rx_solving_options_ind *ind) {
-  return K != NULL && K->valid && lsKeepAllow[(size_t)cSub] && K->passes == T.passes && K->keepPre == T.keepPre &&
-    K->solve.size() == lsKeepSolveN(op, ind);
+static bool lsKeepCanReplay(lsKeepSlot *K, int cSub, const lsAdjTlsT &T, rx_solve *rx,
+                            const rx_solving_options *op, const rx_solving_options_ind *ind, int nBase) {
+  if (K == NULL || !K->valid || !lsKeepAllow[(size_t)cSub] || K->passes != T.passes || K->keepPre != T.keepPre ||
+      K->solve.size() != lsKeepSolveN(op, ind) || K->infRate.size() != (size_t)nBase) return false;
+  return lsKeepKey(K->key, false, rx, op, ind);
 }
 // an inner solve keeps its record (a subject lsKeepSimple declines keeps none)
-static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, const rx_solving_options *op, rx_solving_options_ind *ind,
-                      int nBase) {
-  if (K == NULL || T.steps.empty() || T.segs.empty() || !lsKeepSimple(op, ind)) return;
+static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op,
+                      rx_solving_options_ind *ind, int nBase) {
+  if (K == NULL || T.steps.empty() || T.segs.empty() || !lsKeepSimple(rx, op, ind)) return;
   T.segs.back().stepEnd = T.steps.size();
   lsKeepSwap(*K, T);
   K->passes = T.passes; K->keepPre = T.keepPre;
   rxMemAssign(adjointSweep, K->solve, ind->solve, ind->solve + lsKeepSolveN(op, ind));
   lsKeepSaveInd(*K, op, ind, nBase);
+  lsKeepKey(K->key, true, rx, op, ind);
   K->valid = true;
 }
 // The forward of ind_liblsodaadj_0: the solve, or this very point's kept record.  True: nothing more to do (the solve
@@ -1414,7 +1443,7 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   lsAdjTlsT &T = lsAdjTls;
   const bool stash = lsKeepStashNow;
   lsKeepSlot *KS = cSub >= 0 && cSub < (int)lsKeepStore.size() ? &lsKeepStore[(size_t)cSub] : NULL;
-  const bool replay = !stash && rxTteN() == 0 && lsKeepCanReplay(KS, cSub, T, op, ind);
+  const bool replay = !stash && rxTteN() == 0 && lsKeepCanReplay(KS, cSub, T, rx, op, ind, nBase);
   if (KS != NULL) { KS->valid = false; if (!stash) lsKeepAllow[(size_t)cSub] = 0; }   // spent, or about to be redone
   if (replay && iniSubject(solveid, 0, ind, op, rx, u_inis)) {   // what the forward starts with (pointers, sort, times)
     lsKeepSwap(*KS, T);
@@ -1431,7 +1460,7 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   T.ind = NULL;
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return true;
-  if (stash) lsKeepPut(KS, T, op, ind, nBase);
+  if (stash) lsKeepPut(KS, T, rx, op, ind, nBase);
   return stash;
 }
 
@@ -4221,10 +4250,20 @@ extern "C" void ind_liblsodaadjKeep(rx_solve *rx, int solveid, t_dydt_liblsoda d
   }
 }
 // the liblsoda solve of ind_solve: an inner solve of est keeps its record when asked to (rxode2AdjKeepCtl)
+// (not when the plain solve would differ from the adjoint's forward: a band or block-sensitivity iteration matrix,
+// which the adjoint's forward never uses -- keeping a record must not change the inner solve)
 extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
                                    t_update_inis u_inis) {
-  if (lsKeepStashNow && lsKeepLayOn) ind_liblsodaadjKeep(rx, solveid, dydt_lls, c_dydt, u_inis);
-  else ind_liblsoda(rx, solveid, dydt_lls, u_inis);
+  if (lsKeepStashNow && lsKeepLayOn && !rx->op->lsodaSensBlock) {
+    rx_solving_options *op = rx->op;
+    const int neqOde = rxEffNeq(&(rx->subjects[solveid]), op) - op->numLin - op->numLinSens - op->numLinCarry;
+    int ml, mu;
+    if (!rxBandFor(neqOde, &ml, &mu)) {
+      ind_liblsodaadjKeep(rx, solveid, dydt_lls, c_dydt, u_inis);
+      return;
+    }
+  }
+  ind_liblsoda(rx, solveid, dydt_lls, u_inis);
 }
 
 extern "C" void par_liblsodaadj(rx_solve *rx) {

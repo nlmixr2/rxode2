@@ -58,7 +58,9 @@ IntegerVector stepRecPendingDrive(std::string so) {
   // many threads ask the slot's validity while another publishes (a race detector would flag a plain bool)
   std::thread w([] { for (int i = 0; i < 200; ++i) { solve(0, 1); solve(1, 1); } });
   long sum = 0; for (int i = 0; i < 20000; ++i) sum += pAsk(5, 0);
-  w.join(); out[11] = sum >= 0;
+  w.join();
+  // ... and the ended writer's last record of subject 0 reached its slot
+  pCtl(3, 0, lay); out[11] = sum >= 0 && pAsk(8, 0) == 1;
   pCtl(2, 0, NULL); pCtl(1, 0, NULL); pCtl(4, -1, NULL);
   return out;
 }

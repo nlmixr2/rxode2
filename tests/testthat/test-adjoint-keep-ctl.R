@@ -132,6 +132,30 @@ rxTest({
       .ctl(2L, 0L)
       .ctl(4L, -1L)
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(0L, .n))
+      .none <- rep(0L, .n)
+      .replayed <- function() vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L)
+      # a new objective (the size call) drops every record kept before it
+      .ctl(2L, 1L)
+      .inner(.S)
+      .ctl(2L, 0L)
+      .ctl(0L, .n)
+      for (.i in seq_len(.n) - 1L) {
+        .ctl(3L, .i, 1L)
+      }
+      expect_identical(.grad(.S)$grad, .ref$grad)
+      expect_identical(.replayed(), .none)
+      # a record kept at other parameters is not replayed
+      .S2 <- .S
+      .S2$p$ka <- .S2$p$ka * 1.1
+      .ref2 <- .grad(.S2)
+      .ctl(2L, 1L)
+      .inner(.S)
+      .ctl(2L, 0L)
+      for (.i in seq_len(.n) - 1L) {
+        .ctl(3L, .i, 1L)
+      }
+      expect_identical(.grad(.S2)$grad, .ref2$grad)
+      expect_identical(.replayed(), .none)
       .ctl(1L, 0L, NULL)
       .ctl(4L, -1L)
     })

@@ -7,8 +7,9 @@ rxTest({
     skip_on_cran()
     skip_on_os(c("windows", "mac"))
     skip_if_not_installed("Rcpp")
-    .so <- file.path(system.file("libs", package = "rxode2"), "rxode2.so")
-    skip_if_not(file.exists(.so), "rxode2.so not found")
+    # the rxode2 library loaded now (installed, or built by load_all)
+    .so <- getLoadedDLLs()[["rxode2"]][["path"]]
+    skip_if(is.null(.so) || !file.exists(.so), "rxode2.so not found")
     withr::local_envvar(c(PKG_CPPFLAGS = paste0("-I", system.file("include", package = "Rcpp"))))
     .ok <- !inherits(
       try(
