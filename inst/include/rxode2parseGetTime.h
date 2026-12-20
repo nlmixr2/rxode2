@@ -623,6 +623,22 @@ static inline void modeledResortExtraTail(rx_solving_options_ind *ind) {
   }
 }
 
+// re-reads the earlier infusion pushed as extra dose x to the rate or dur v
+// (the same stop as the one it is re-read from); returns 1 when it moved
+static inline int modeledRereadSSEarlierOne(rx_solving_options_ind *ind, int kind, int x,
+                                            double v, double d, double tNow, int cmt,
+                                            double *InfusionRate) {
+  double *tOff = &(ind->extraDoseTime[x]), *amt = &(ind->extraDoseDose[x]);
+  double rOld = -*amt;
+  if (!(rOld > 0) || *tOff < tNow || isSameTime(*tOff, tNow)) return 0;
+  if (kind == MODELED_RATE) {
+    if (v == rOld) return 0;
+    modeledRereadRateApply(rOld, v, tNow, cmt, tOff, amt, InfusionRate);
+    return 1;
+  }
+  return modeledRereadDurApply(rOld, *tOff - d + v, tNow, cmt, tOff, amt, InfusionRate);
+}
+
 // re-reads the earlier infusions a steady-state modeled infusion longer than
 // ii started by raw record `on` (rate rOld) leaves running, whose stops
 // handleSS() pushed (ind->ssMdlX0 .. ssMdlX1), from the data record at sorted
@@ -641,16 +657,7 @@ static inline int modeledRereadSSEarlier(rx_solving_options_ind *ind, int kind, 
   int ret = 0;
   for (int x = ind->ssMdlX0; x < ind->ssMdlX1 && x < ind->extraDoseN[0]; ++x) {
     if (isIgnoredExtraDose(ind, x)) continue;
-    double *tOff = &(ind->extraDoseTime[x]), *amt = &(ind->extraDoseDose[x]);
-    double rOld = -*amt;
-    if (!(rOld > 0) || *tOff < tNow || isSameTime(*tOff, tNow)) continue;
-    if (kind == MODELED_RATE) {
-      if (v == rOld) continue;
-      modeledRereadRateApply(rOld, v, tNow, cmt, tOff, amt, InfusionRate);
-      ret = 1;
-    } else {
-      ret |= modeledRereadDurApply(rOld, *tOff - d + v, tNow, cmt, tOff, amt, InfusionRate);
-    }
+    ret |= modeledRereadSSEarlierOne(ind, kind, x, v, d, tNow, cmt, InfusionRate);
   }
   if (ret) modeledResortExtraTail(ind);
   return ret;
