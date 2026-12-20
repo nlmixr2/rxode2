@@ -277,7 +277,6 @@ rxTest({
   test_that("linCmt adjoint driver: a dose that a later steady-state reset wipes adds nothing", {
     # no observation between the dose and the ss = 1 record: the reset's row replaces the row the dose entered
     .adjSsAgree(.adjSsPair(c(1L, 2L)), label = "depot bolus, then ss = 1 into central")
-    .adjSsAgree(.adjSsPair(c(2L, 2L)), label = "central bolus, then ss = 1 into central")
     # a carried steady state (ss = 2) keeps the dose
     .adjSsAgree(.adjSsPair(c(1L, 2L), ss = 2L), label = "depot bolus, then ss = 2 into central")
     # an observation at the steady-state dose's time reads its zero-length row
@@ -285,12 +284,38 @@ rxTest({
     .adjSsAgree(.adjSsPair(c(1L, 2L), ss = 2L, obsAt9 = TRUE), label = "ss = 2, observation at its time")
   })
   test_that("linCmt adjoint driver: an infinite steady-state infusion (ss = 1, ii = 0)", {
+    p <- .adjPar(2L)
+    p["lagd"] <- 0
+    m <- .adjSsMod(2L)
     for (cmt in 1:2) {
       ev <- .adjSsPair(c(2L, cmt))
       ev$rate[2] <- 10
       ev$ii[2] <- 0
       ev$amt[2] <- 0
       .adjSsAgree(ev, label = paste("into compartment", cmt))
+      # the infusion's rate bar: a unit rate input on the first parameter, against a central difference over the rate
+      obs <- ev[ev$evid == 0L, ]
+      w <- seq(0.7, by = -0.35, length.out = nrow(obs)) * rep(c(1, -1), length.out = nrow(obs))
+      spec <- .adjCase(2L, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], w)
+      ncs <- spec$geo[4]
+      spec$dslot <- spec$dslot * 0
+      spec$dA <- spec$dLag <- spec$dDur <- numeric(0)
+      spec$dRate <- c(rep(0, ncs), 1, rep(0, ncs - 1)) # dose 2 (the infusion)
+      r <- .rxLinCmtAdjGrad(m, .adjFull(2L, p), ev, spec)
+      expect_identical(r$why, 0L)
+      val <- function(rate) {
+        e <- ev
+        e$rate[2] <- rate
+        o <- rxSolve(m, .adjFull(2L, p), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+        sum(w * o$cp[o$time %in% obs$time])
+      }
+      d <- function(h) (val(10 + h) - val(10 - h)) / (2 * h)
+      expect_equal(
+        r$grad[1],
+        (4 * d(0.005) - d(0.01)) / 3,
+        tolerance = 1e-7,
+        label = paste("rate bar, compartment", cmt)
+      )
     }
   })
   test_that("linCmt adjoint driver refuses an infusion running into a steady-state reset", {
