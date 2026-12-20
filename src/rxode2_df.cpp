@@ -470,6 +470,22 @@ static inline int rxDfWalkOutRow(rxDfWalkState *w, int evid) {
   return w->evid0 == 1 && evid == 0;
 }
 
+// Record position i as a cancel record the solve acts on (the lagged doses it
+// still has to deliver are cancelled there)
+static inline void rxDfWalkCancelRecord(rxDfWalkState *w, int i, int evid, double curT) {
+  rx_solving_options_ind *ind = w->ind;
+  if (w->lastCancel < 0 || isLaterRecord(ind, ind->ix[i], w->lastCancel)) {
+    w->lastCancel = ind->ix[i];
+  }
+  if (w->lastCancelPos < 0 || curT > w->lastCancelT) {
+    w->prevCancelPos = w->lastCancelPos;
+    w->resetCancelPos = -1;
+    w->lastCancelT = curT;
+  }
+  if (evid == 3) w->resetCancelPos = i;
+  w->lastCancelPos = i;
+}
+
 // Walk record position i (time order) of the subject; positions must be
 // walked in order from 0.  Returns RXDF_SKIP, RXDF_LHS, RXDF_ROW or RXDF_KNOT
 // (or RXDF_BAD) and fills out[0..RXDF_OUT_N-1].  The caller calls calc_lhs()
@@ -490,16 +506,7 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   }
   // a cancel record the solve cancelled cancels nothing
   if (!cancelled && isPendingCancelRecord(ind, w->rx, ind->ix[i])) {
-    if (w->lastCancel < 0 || isLaterRecord(ind, ind->ix[i], w->lastCancel)) {
-      w->lastCancel = ind->ix[i];
-    }
-    if (w->lastCancelPos < 0 || curT > w->lastCancelT) {
-      w->prevCancelPos = w->lastCancelPos;
-      w->resetCancelPos = -1;
-      w->lastCancelT = curT;
-    }
-    if (evid == 3) w->resetCancelPos = i;
-    w->lastCancelPos = i;
+    rxDfWalkCancelRecord(w, i, evid, curT);
   }
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {

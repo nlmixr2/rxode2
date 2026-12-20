@@ -546,6 +546,19 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
   // regular record etTrans() puts after it, or -1.  handleSS() ignores `r` and
   // pushes its arrival instead, which every later reset drops
   // (cancelPendingDoses()).
+  // One record k scanned by ssLagInfusionRecord(): 1 if it is the ss record of
+  // the amount, 0 to keep scanning, -1 to stop.
+  static inline int ssLagScanRecord(rx_solving_options_ind *ind, int k, int cmt,
+                                    double t, double amt) {
+    int ev = getEvid(ind, k), kWh, kCmt, kWh100, kWhI, kWh0;
+    if (ev < 100 || getAllTimes(ind, k) != t) return -1;
+    getWh(ev, &kWh, &kCmt, &kWh100, &kWhI, &kWh0);
+    if (kCmt != cmt) return -1;
+    if (kWh0 == EVID0_SS0 || kWh0 == EVID0_SS20) {
+      return getDose(ind, k) == amt ? 1 : 0;
+    }
+    return (kWh0 == EVID0_INFRM || kWh0 == EVID0_REGULAR) ? 0 : -1;
+  }
   static inline int ssLagInfusionRecord(rx_solving_options_ind *ind, int r) {
     if (r < 1) return -1;
     int wh, cmt, wh100, whI, wh0;
@@ -557,15 +570,9 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // the ss record of the same amount, before the regular and stop records
     // (co-timed regimens into one compartment interleave)
     for (int k = r - 1; k >= 0; --k) {
-      int ev = getEvid(ind, k), kWh, kCmt, kWh100, kWhI, kWh0;
-      if (ev < 100 || getAllTimes(ind, k) != t) return -1;
-      getWh(ev, &kWh, &kCmt, &kWh100, &kWhI, &kWh0);
-      if (kCmt != cmt) return -1;
-      if (kWh0 == EVID0_SS0 || kWh0 == EVID0_SS20) {
-        if (getDose(ind, k) == amt) return k;
-      } else if (kWh0 != EVID0_INFRM && kWh0 != EVID0_REGULAR) {
-        return -1;
-      }
+      int s = ssLagScanRecord(ind, k, cmt, t, amt);
+      if (s > 0) return k;
+      if (s < 0) return -1;
     }
     return -1;
   }
