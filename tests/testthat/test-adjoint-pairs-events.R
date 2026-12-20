@@ -573,7 +573,7 @@ rxTest({
       .tan <- cbind(rbind(2:3, 4:5), matrix(-1L, 2, 4))
       set.seed(3)
       .cv <- cbind(matrix(rnorm(8), 4, 2), matrix(0, 4, 4))
-      .go <- function(ev) {
+      .go <- function(ev, cv = .cv) {
         .rxAdjointSeeded(
           .mx,
           .p3[1, ],
@@ -586,7 +586,7 @@ rxTest({
           ssAtol = 1e-11,
           ssRtol = 1e-11,
           maxSS = 100000L,
-          passes = list(list(.cv)),
+          passes = list(list(cv)),
           jac = .jac,
           pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(list(matrix(0, 4, 1))))
         )
@@ -621,6 +621,11 @@ rxTest({
       # F reads the directions (the depot): the multiply's first-order term raw F_p x (the replayed pre-record state)
       .evD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
       expect_true(all(is.na(.chk(.evD)$pairK[[1]][[1]])))
+      # seeds on the tangents too: their costates feed x_c at the record, and the jump's parameter terms are not
+      # formed: NA, not a number missing them
+      .cvT <- .cv
+      .cvT[, 3:6] <- rnorm(16)
+      expect_true(all(is.na(.go(.evD, .cvT)$grad[[1]][[1]])))
       # a second multiply, one before the dose has gone
       .evD2 <- et(amt = 100, cmt = "depot") |>
         et(time = 0.5, evid = 6, amt = 0.7, cmt = "depot") |>

@@ -1286,8 +1286,8 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
 // (n0 = nu of x_c, n_d = nu of S_d, G_e = n0 S_e + sum_d n_d T_de, Q_e = sum_d n_d m_de), and the costate goes back
 // by nu-_{x_c} = m nu+_{x_c} + sum_d m_d n_d.  The first part is doseX's contraction of the companion's F rows
 // (dosePrep); the rest is rank-structured and formed per pair (multX).  lsMultPrep: 0 the F rows of c are absent (the
-// first-order scaling of mapX is exact), 1 ready, -1 not formed (a tangent the second-order terms need is not
-// carried)
+// first-order scaling of mapX is exact), 1 ready, -1 the first-order feed only (a tangent the second-order terms need
+// is not carried), -2 nothing formed (no state before the record)
 struct lsMultT {
   int c = -1; double X = 0.0, raw = 0.0;
   std::vector<int> fam, famS;   // the directions whose tangent of c is a base state, and that state
@@ -1310,22 +1310,24 @@ static void lsMultRows(const lsAdjPr &pr, const double *H, double raw, int c, st
     else if (j % nrw == 0) g2[(size_t)u * nh + r] = g2[(size_t)r * nh + u] = raw * H[q[3]];
   }
 }
-// m_d, m_de, S_d and the family of c (false: a tangent the jump feeds is not carried); zp: the state before the record
+// m_d, m_de, S_d and the family of c, every direction filled (the first-order feed needs them all); false: a tangent
+// the jump feeds is not carried (its second-order terms are not formed); zp: the state before the record
 static bool lsMultDirs(const lsAdjPr &pr, const std::vector<double> &zp, const std::vector<double> &g1,
                        const std::vector<double> &g2, int c, lsMultT &mlt) {
   const int nb = pr.nB, nd = pr.nDir, nh = pr.nVar - nb;
   const std::vector<int> &par = rk4sAdj().pairPar;
   auto pm = [&](int d) { return par[d] >= 0 && par[d] < nh ? par[d] : -1; };
+  bool ok = true;
   for (int d = 0; d < nd; ++d) {
     const int sd = lsMultTan(pr, d, c);
     mlt.m[d] = pm(d) >= 0 ? g1[pm(d)] : 0.0;
-    if (mlt.m[d] != 0.0 && sd < 0) return false;   // (the tangent the jump S_d+ = .. + m_d X feeds is not carried)
+    if (mlt.m[d] != 0.0 && sd < 0) ok = false;   // (the tangent the jump S_d+ = .. + m_d X feeds is not carried)
     mlt.S[d] = sd >= 0 && sd < (int)zp.size() ? zp[sd] : 0.0;
     for (int e = 0; e < nd; ++e)
       mlt.m2[(size_t)d * nd + e] = pm(d) >= 0 && pm(e) >= 0 ? g2[(size_t)pm(d) * nh + pm(e)] : 0.0;
     if (sd >= 0 && sd < nb) { mlt.fam.push_back(d); mlt.famS.push_back(sd); }
   }
-  return true;
+  return ok;
 }
 // T_de of the family, by either order of the directions (false: needs a base tangent of a base tangent, or one that is
 // carried by neither order)
@@ -1350,12 +1352,13 @@ static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int
   // the state before this record (the full state: the second-order tangents are not base states)
   const std::vector<double> *zp = NULL;
   for (size_t i = 0; i < Tp.preI.size() && zp == NULL; ++i) if (Tp.preI[i] == rec) zp = &Tp.preY[i];
-  if (zp == NULL || (int)zp->size() < nBase || c >= (int)zp->size()) return -1;
+  if (zp == NULL || (int)zp->size() < nBase || c >= (int)zp->size()) return -2;
   mlt.c = c; mlt.raw = raw; mlt.X = (*zp)[c];
   rxMemAssign(adjointSweep, mlt.m, nd, 0.0); rxMemAssign(adjointSweep, mlt.m2, (size_t)nd * nd, 0.0);
   rxMemAssign(adjointSweep, mlt.S, nd, 0.0); rxMemAssign(adjointSweep, mlt.T, (size_t)nd * nd, 0.0);
   mlt.fam.clear(); mlt.famS.clear();
-  return lsMultDirs(pr, *zp, g1, g2, c, mlt) && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
+  const bool dirs = lsMultDirs(pr, *zp, g1, g2, c, mlt);
+  return dirs && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
 }
 
 // does F of compartment c read a direction (the first-order scaling of a multiply record is then not exact)
@@ -3670,21 +3673,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;
             // (the lag of c reads a direction / a tangent the terms need is not carried)
             // (the lag of c reads a direction: the moving record's second-order terms, lagX K-mapped)
+            // (the lag's correction of the vectors, as at a bolus, is first-order too: not formed, the gradient is NA)
+            const bool lagDir = E.type == 6 && !multPlain(E.cmt);
             bool lagM = false;
-            if (E.type == 6 && prOn && (mrc < 0 || !multPlain(E.cmt))) {
+            if (E.type == 6 && (prOn || lagMap) && (mrc < 0 || lagDir)) {
               lagM = mrc == 0 && lagMap &&
                      lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0, &E.factor);
               if (!lagM) prBad = true;
+              if (!lagM && lagMap && lagDir) spBad = true;
             }
             // (the first-order parameter terms of the tangents' jump are not formed)
             if (mrc > 0 && np > 0 && !mlt.fam.empty()) spBad = true;
-            if (mrc > 0) multX(P, V);
+            // (-1: the costate feed is still formed; its pair rows are NA)
+            const bool mFeed = mrc == 1 || mrc == -1;
+            if (mFeed) multX(P, V);
+            if (mrc == -1 && np > 0) for (int k = 0; k < nSet; ++k) if (mxPhi[k] != 0.0) spBad = true;
             if (E.type == 5 && prOn) doseX(P, V, E, tBack, yBack);   // (a replace sets x_c = F amt: the bolus's term)
             replMultL(P, V, E, tBack, yBack, sgi);   // (nu of x+, before the map; yEv: the state before it out)
             if (op->adjDfOff >= 0) addC(P, V, E.cmt, &lhs[op->adjDfOff], (E.type == 6 ? E.pre : 1.0) * E.amt, muK);
             mapX(P, V, E.cmt, E.type == 5 ? 0.0 : E.factor);
             if (lagM) lagUpd(P, V);
-            if (mrc > 0) multFeed(P, V);
+            if (mFeed) multFeed(P, V);
           } else if (E.type == 21) {            // a phantom dose: no state map
             if (head && op->adjDlagOff >= 0) bolusL(P, V, evs, e, tBack, yBack, sgi);
           } else if (E.type == 20) {            // a compartment switched off: x_c := the solve's fixed initial value (a constant, not x_c(0)(p))
