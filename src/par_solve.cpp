@@ -5961,7 +5961,10 @@ static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
   // (tieOrder = "data" keeps each record's companions after it) takes none.
   int skip = 0;
   for (int t = from; t < ssIxds; ++t) {
-    if (!ssLagIsTwin(ind, t, ssIxds, sameIi)) continue;
+    // twins with another ss flag sort apart from their companions, which keep
+    // the data order: no rank can tell their records apart, so they do not count
+    if (!ssLagIsTwin(ind, t, ssIxds, sameIi) ||
+        getEvid(ind, ind->idose[t]) != getEvid(ind, ind->idose[ssIxds])) continue;
     bool linked = false, before = false;
     for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
       if (!match(j)) continue;
