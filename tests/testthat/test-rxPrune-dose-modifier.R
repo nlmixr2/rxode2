@@ -1,0 +1,72 @@
+rxTest({
+  .base <- "ka <- 1; k <- 0.2\n"
+  .tail <- "\nd/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - k*cen"
+  .ev <- et(amt = 10, cmt = "depot") |> et(c(0.7, 1, 2, 4, 8))
+  .cen <- function(text, cnd) {
+    rxSolve(rxode2(text), .ev, c(cnd = cnd), atol = 1e-12, rtol = 1e-12)$cen
+  }
+
+  test_that("alag()/f()/rate()/dur() in if/else prune to a model that solves the same", {
+    .mods <- list(
+      alag = "if (cnd > 0) {\n alag(depot) <- 1.5\n } else {\n alag(depot) <- 0.5\n }",
+      f = "if (cnd > 0) {\n f(depot) <- 0.6\n } else {\n f(depot) <- 0.9\n }",
+      both = paste0(
+        "if (cnd > 0) {\n alag(depot) <- 1.5\n f(depot) <- 0.6\n } else {\n",
+        " alag(depot) <- 0.5\n f(depot) <- 0.9\n }"
+      ),
+      before = "alag(depot) <- 0.3\nif (cnd > 0) {\n alag(depot) <- 1.5\n }",
+      only = "if (cnd > 0) {\n f(depot) <- 0.6\n }"
+    )
+    for (.n in names(.mods)) {
+      .m <- paste0(.base, .mods[[.n]], .tail)
+      .p <- rxPrune(.m)
+      expect_false(grepl("(alag|f)\\(depot\\), ", .p), info = .n)
+      for (.c in c(1, -1)) {
+        expect_equal(.cen(.p, .c), .cen(.m, .c), tolerance = 1e-8, info = paste(.n, .c))
+      }
+    }
+  })
+
+  test_that("a modifier set in if/else keeps the value of its earlier assignment", {
+    .chain <- paste0(
+      "if (cnd > 7) {\n alag(depot) <- 0.8\n }",
+      paste0(" else if (cnd > ", 6:1, ") {\n alag(depot) <- 0.", 7:2, "\n }", collapse = ""),
+      " else {\n alag(depot) <- 0.1\n }"
+    )
+    .mods <- list(
+      stale = "tl <- 0.3\nalag(depot) <- tl\ntl <- 2\nif (cnd > 0) {\n alag(depot) <- 1.5\n }",
+      condStale = paste0(
+        "tl <- 0.3\nalag(depot) <- tl\nif (cnd > 0) {\n tl <- 2\n }\n",
+        "if (cnd < 5) {\n alag(depot) <- 1.5\n }"
+      ),
+      inBranch = "tl <- 0.3\nalag(depot) <- tl\nif (cnd > 0) {\n tl <- 2\n alag(depot) <- 1.5\n }",
+      chain = .chain,
+      twoCmt = paste0(
+        "alag(cen) <- 0.2\nif (cnd > 0) {\n alag(depot) <- 1.5\n alag(cen) <- 0.7\n } else {\n",
+        " alag(depot) <- 0.5\n }"
+      )
+    )
+    for (.n in names(.mods)) {
+      .m <- paste0(.base, .mods[[.n]], .tail)
+      .p <- rxPrune(.m)
+      expect_lt(nchar(.p), 2000)
+      for (.c in c(8, 3, 1, -1)) {
+        expect_equal(.cen(.p, .c), .cen(.m, .c), tolerance = 1e-8, info = paste(.n, .c))
+      }
+    }
+  })
+
+  test_that("a modeled dur() set only in an if keeps its default otherwise", {
+    .m <- paste0(.base, "dur(depot) <- 0.5\nif (cnd > 0) {\n dur(depot) <- 2\n }", .tail)
+    .p <- rxPrune(.m)
+    .evd <- et(amt = 10, cmt = "depot", rate = -2) |> et(c(0.25, 1, 2, 4))
+    for (.c in c(1, -1)) {
+      expect_equal(
+        rxSolve(rxode2(.p), .evd, c(cnd = .c))$cen,
+        rxSolve(rxode2(.m), .evd, c(cnd = .c))$cen,
+        tolerance = 1e-8,
+        info = .c
+      )
+    }
+  })
+})

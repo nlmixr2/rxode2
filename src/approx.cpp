@@ -1190,12 +1190,17 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             ind->cacheME=0;
             continue;
           }
-          double v = rxRecRead(idxSample, y, is_locf, indSample, op, rx->addlKeepsCov);
+          // alag(), rate(), dur() and mtime() read at the record's data time,
+          // so a missing value is filled in record order even with
+          // addlKeepsCov: the same fill sortInd() gave it, wherever a lag has
+          // moved the record when refreshLagTimesIfNeeded() reads it again
+          // (#2553)
+          double v = rxRecRead(idxSample, y, is_locf, indSample, op, 0);
           ind->par_ptr[op->par_cov[k]-1] = v;
           // idxSample is the dose record's position for a repeat's alag(),
           // which can be 0 when idx is not
           if (idx == 0 || idxSample == 0 ||
-              !isSameTimeOp(v, rxRecRead(idxSample - 1, y, is_locf, indSample, op, rx->addlKeepsCov))) {
+              !isSameTimeOp(v, rxRecRead(idxSample - 1, y, is_locf, indSample, op, 0))) {
             ind->cacheME=0;
           }
         }

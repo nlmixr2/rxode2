@@ -12,9 +12,23 @@
 ## give the transposed jumps (amt dE/dp times the costate of T) with no engine
 ## change.
 ##
+## With `contracted` and `weight`, the contracted second-order states
+## sigma_j = sum_kl W_kl d2x_j/deta_k deta_l (W symmetric) get the dose of the
+## second derivative of the jump map along the tangents in the same way (a
+## bolus only, see .rxAdjointDoseContracted()); `covs` names the model's
+## covariates, which an eta-lag jump may not read.
+##
 ## Returns list(lines, why): `lines` are the model lines to append (empty when
 ## no eta is in f()/alag()), `why` the reason this case is not covered.
-.rxAdjointDoseTangents <- function(object, dirs, tangent, kind = c("bolus", "infusion")) {
+.rxAdjointDoseTangents <- function(
+  object,
+  dirs,
+  tangent,
+  kind = c("bolus", "infusion"),
+  contracted = NULL,
+  weight = NULL,
+  covs = character(0)
+) {
   kind <- match.arg(kind)
   .no <- function(why) list(lines = character(0), why = why)
   .mv <- rxode2::rxModelVars(object)
@@ -70,8 +84,19 @@
     return(.no("an eta in the bioavailability or lag of more than one compartment"))
   }
   .c <- .act
+  # the split directive of the dose with the tangents' copies and the contracted states' (s2, NULL without them)
+  .split <- function(dir, tg, lines, s2 = NULL) {
+    if (!is.null(s2$why)) {
+      return(.no(s2$why))
+    }
+    list(lines = c(sprintf("%s(%s)", dir, paste(c(.c, .c, tg, s2$tg), collapse = ", ")), lines, s2$lines), why = NULL)
+  }
   .x <- .dose[[.c]]
   .hasL <- length(.x$dL) > 0L
+  .why <- .rxAdjointDoseCopyDecline(.mv, .hasL)
+  if (!is.null(.why)) {
+    return(.no(.why))
+  }
   # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
   .rd <- character(0)
   for (.s in .st) {
@@ -87,8 +112,10 @@
       # tangent state gets the start and the stop record as boluses (of the rate,
       # minus the rate) with f(T) = -L_k and the same lag (etTran turns the copies of
       # a rx_as_* state that declares alag() and f() into boluses)
+      # (a modeled F, even without an eta, scales the rate of a data duration and the window of a data rate:
+      # the copies' boluses of the record's rate would miss both)
       if (
-        length(.x$dF) ||
+        inherits(.x$f, "Basic") ||
           length(.x$rd) ||
           any(vapply(
             .st,
@@ -115,8 +142,14 @@
         .tg <- c(.tg, .t)
         .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.lk)), sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
       }
-      return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
+      .s2 <- if (!is.null(contracted)) {
+        .rxAdjointDoseContractedLagInf(.model, .st, .c, .x, dirs, contracted, weight, covs)
+      }
+      return(.split("splitInfusion", .tg, .lines, .s2))
     }
+  }
+  if (!is.null(contracted) && kind == "infusion") {
+    return(.no("an eta in the bioavailability, rate or duration of an infusion (second order)"))
   }
   if (
     kind == "infusion" &&
@@ -192,7 +225,7 @@
         )
       }
     }
-    return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
+    return(.split("splitInfusion", .tg, .lines))
   }
   .J <- NULL
   if (.hasL) {
@@ -243,6 +276,6 @@
       }
     }
   }
-  .dir <- if (kind == "bolus") "splitBolus" else "splitInfusion"
-  list(lines = c(sprintf("%s(%s)", .dir, paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL)
+  .s2 <- if (!is.null(contracted)) .rxAdjointDoseContracted(.model, .st, .c, .x, .F, dirs, contracted, weight, covs)
+  .split(if (kind == "bolus") "splitBolus" else "splitInfusion", .tg, .lines, .s2)
 }
