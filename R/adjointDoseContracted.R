@@ -174,7 +174,7 @@
 ##
 ## The rate F amt / D moves by F amt (2 D_k D_l / D^3 - D_kl / D^2) over the window and the stop takes the same
 ## amount back; the moving stop adds -F amt D_k D_l J_jc / D to S_jkl, with J_c constant in the states and free of
-## the time and the covariates `covs` (it is read at the start).  The copies run on the source's window (etTrans
+## the time and the covariates `covs` (as D and F: the stop's copy reads them at the stop).  The copies run on the source's window (etTrans
 ## marks the copies of a rx_sg_* state that declares f() without alag() or dur()): f() per unit amount is the stop
 ## term, rate() per unit amount the window's.  A modeled rate is declined: its stop term grows with amt^2.
 ## Returns list(lines, tg, why).
@@ -192,12 +192,18 @@
   .jac <- .rxAdjointDoseJac(model)
   .J <- lapply(st, function(.j) .jac(.j, cmt))
   names(.J) <- st
-  for (.e in .J) {
+  # (the stop's copy reads its f() at the stop: D, F and J may not move with the time or a covariate)
+  for (.e in c(list(dose$rd$e, bio), .J)) {
     for (.v in c("t", "newind", covs)) {
       if (!.rxSEisZero(.d(.e, .v))) {
-        return(.no("an eta in a modeled duration of an infusion whose Jacobian reads the time, newind or a covariate"))
+        return(.no(paste(
+          "an eta in a modeled duration of an infusion whose duration, bioavailability or Jacobian",
+          "reads the time, newind or a covariate"
+        )))
       }
     }
+  }
+  for (.e in .J) {
     for (.s in st) {
       if (!.rxSEisZero(.d(.e, .s))) {
         return(.no(
