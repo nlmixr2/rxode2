@@ -829,36 +829,43 @@ static char seSubClass(seCtx *ctx, D_ParseNode *w) {
    (.rxSubsNeedGroup())?  Read from the operators on either side of each v,
    so it answers yes whenever R does, and sometimes when R does not: a yes
    only declines.  txt is emitted text, which writes ** as ^. */
+static int seSubWordChar(char c) {
+  return isalnum((unsigned char) c) || c == '_' || c == '.';
+}
+
+/* a sign (not a binary + or -): nothing, or another operator, before it */
+static int seSubSignAt(const char *txt, const char *b, char pc) {
+  if (pc != '-' && pc != '+') return 0;
+  const char *bb = b - 1;
+  while (bb > txt && bb[-1] == ' ') bb--;
+  return bb == txt || strchr("(,+-*/^=<>!&|", bb[-1]) != NULL;
+}
+
+static int seSubNeedClass(char cls, int sign, char pc, char nc) {
+  switch (cls) {
+  case 'a': return sign || (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc));
+  case 'm': return sign || pc == '/' || pc == '^' || nc == '^';
+  case 'p': return nc == '^' || pc == '^';
+  case 'u': return pc != 0 || nc == '^';
+  default: return pc != 0 || nc != 0;
+  }
+}
+
 static int seSubNeedGroup(const char *txt, const char *v, char cls) {
   size_t n = strlen(v);
   const char *p = txt;
   if (cls == 0) return 0;
   while ((p = strstr(p, v)) != NULL) {
     const char *b = p, *q = p + n;
-    int pre = p > txt && (isalnum((unsigned char) p[-1]) || p[-1] == '_' || p[-1] == '.');
-    int post = isalnum((unsigned char) *q) || *q == '_' || *q == '.';
+    int pre = p > txt && seSubWordChar(p[-1]);
+    int post = seSubWordChar(*q);
     p += n;
     if (pre || post) continue;
     while (b > txt && b[-1] == ' ') b--;
     while (*q == ' ') q++;
     char pc = (b > txt && strchr("+-*/^", b[-1]) != NULL) ? b[-1] : 0;
     char nc = (*q != '\0' && strchr("+-*/^", *q) != NULL) ? *q : 0;
-    /* a sign (not a binary + or -): nothing, or another operator, before it */
-    int sign = 0;
-    if (pc == '-' || pc == '+') {
-      const char *bb = b - 1;
-      while (bb > txt && bb[-1] == ' ') bb--;
-      sign = bb == txt || strchr("(,+-*/^=<>!&|", bb[-1]) != NULL;
-    }
-    int need = 0;
-    switch (cls) {
-    case 'a': need = sign || (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc)); break;
-    case 'm': need = sign || pc == '/' || pc == '^' || nc == '^'; break;
-    case 'p': need = nc == '^' || pc == '^'; break;
-    case 'u': need = pc != 0 || nc == '^'; break;
-    default: need = pc != 0 || nc != 0; break;
-    }
-    if (need) return 1;
+    if (seSubNeedClass(cls, seSubSignAt(txt, b, pc), pc, nc)) return 1;
   }
   return 0;
 }
