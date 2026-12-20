@@ -179,5 +179,18 @@ rxTest({
       .t,
       kind = "infusion"
     )
+    # two etas in the duration: the off-diagonal weight and the D_kl cross term
+    .base <- sub("exp(tdur + eta.dur)", "exp(tdur + eta.dur + 0.5 * eta.cl * eta.dur)", .base, fixed = TRUE)
+    .z <- .ctModel(.base, c("eta.dur", "eta.cl"), "infusion")
+    expect_true(any(grepl("rx_lw_1_2_", .z$h$lines, fixed = TRUE)))
+    .check(
+      .base,
+      c("eta.dur", "eta.cl"),
+      .ev,
+      .pd,
+      c("tcl", "tv", "tF", "tdur", "eta.dur", "eta.cl"),
+      .t,
+      kind = "infusion"
+    )
   })
 })
