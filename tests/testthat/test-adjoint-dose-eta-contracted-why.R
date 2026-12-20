@@ -113,4 +113,18 @@ rxTest({
       "contracted state"
     )
   })
+
+  test_that("an eta in a modeled rate, or in a duration with a nonlinear Jacobian, says why (second order)", {
+    .w2 <- .wn("eta.r")
+    .why <- function(base) {
+      .rxAdjointDoseTangents(base, "eta.r", .tan, "infusion", contracted = .sg, weight = .w2)$why
+    }
+    .lin <- "d/dt(cent) <- -exp(tcl - tv) * cent"
+    expect_match(.why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)")), "modeled rate.*squared amount")
+    expect_null(.why(paste0(.lin, "\ndur(cent) <- exp(tr + eta.r)")))
+    .mm <- "d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)\ndur(cent) <- exp(tr + eta.r)"
+    expect_match(.why(.mm), "Jacobian moves with the states")
+    # the first-order jump of both is still formed
+    expect_null(.rxAdjointDoseTangents(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)"), "eta.r", .tan, "infusion")$why)
+  })
 })
