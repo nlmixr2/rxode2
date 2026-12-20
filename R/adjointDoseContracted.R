@@ -200,7 +200,9 @@
     }
     for (.s in st) {
       if (!.rxSEisZero(.d(.e, .s))) {
-        return(.no("an eta in a modeled duration of an infusion into a compartment whose Jacobian moves with the states"))
+        return(.no(
+          "an eta in a modeled duration of an infusion into a compartment whose Jacobian moves with the states"
+        ))
       }
     }
   }
