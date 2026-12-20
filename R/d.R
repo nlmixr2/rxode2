@@ -446,7 +446,9 @@
 )
 
 ## ifelse(cond, yes, no) differentiates like cond*yes + (1-cond)*no; the
-## chain rule still multiplies each branch's own derivative
+## chain rule still multiplies each branch's own derivative.  rxFromSE() moves
+## a factor or denominator into the branch (ifelse(c, 1, 0)*d ->
+## ifelse(c, d, 0)), so a NaN d of the untaken branch is never multiplied by 0.
 .rxD$ifelse <- list(
   function(cond, yes, no) {
     paste0("((", yes, ")-(", no, "))")

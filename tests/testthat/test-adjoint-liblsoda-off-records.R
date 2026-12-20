@@ -95,8 +95,8 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph",
     )
   })
 
-  test_that("liblsodaadj: off records with a moving time, a running modeled infusion or a steady state", {
-    # the off record moves with its compartment's modeled lag time
+  test_that("liblsodaadj: off records of a lagged compartment, a running modeled infusion or a steady state", {
+    # the off record of a compartment with a modeled lag time stays at its data time (#2275)
     .lsExpectFd(
       paste0(.caTwo, "\nalag(central) <- exp(ll)"),
       et(amt = 100, cmt = "central") |>
