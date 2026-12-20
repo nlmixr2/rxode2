@@ -284,6 +284,15 @@ rxTest({
     .adjSsAgree(.adjSsPair(c(1L, 2L), obsAt9 = TRUE), label = "ss = 1, observation at its time")
     .adjSsAgree(.adjSsPair(c(1L, 2L), ss = 2L, obsAt9 = TRUE), label = "ss = 2, observation at its time")
   })
+  test_that("linCmt adjoint driver: an infinite steady-state infusion (ss = 1, ii = 0)", {
+    for (cmt in 1:2) {
+      ev <- .adjSsPair(c(2L, cmt))
+      ev$rate[2] <- 10
+      ev$ii[2] <- 0
+      ev$amt[2] <- 0
+      .adjSsAgree(ev, label = paste("into compartment", cmt))
+    }
+  })
   test_that("linCmt adjoint driver refuses an infusion running into a steady-state reset", {
     p <- .adjPar(2L)
     p["lagd"] <- 0
