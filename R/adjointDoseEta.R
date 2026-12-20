@@ -171,6 +171,14 @@
       # the copies below declare no alag(): they would run on the unlagged window
       return(.no("an eta in the rate or duration of a lagged infusion"))
     }
+    # (the copies differentiate the rate or duration and F by the parameters only: neither may read a state)
+    for (.e in list(.x$rd$e, .F)) {
+      for (.s in .st) {
+        if (!.rxSEisZero(.d(.e, .s))) {
+          return(.no("an eta in the rate or duration of an infusion whose rate, duration or F reads a state"))
+        }
+      }
+    }
     # input derivative of the modeled infusion R 1[ton, ton + F amt / R): d/deta_k = R_k
     # on the window (an infusion of the same window with amount F R_k / R) and, for the
     # moving stop, a bolus -F R_k amt / R at the stop (the net amount is 0); for a

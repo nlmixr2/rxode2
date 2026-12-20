@@ -60,7 +60,9 @@
   its stop term grows with the squared amount (nlmixr2/nlmixr2est#1844).  A
   model that solves a table built by another one no longer gives such a
   window copy into a compartment it does not own (one of its own
-  sensitivity states) the copy's infusion or its stop bolus.
+  sensitivity states) the copy's infusion or its stop bolus.  An eta in a
+  modeled `rate()` or `dur()` whose rate, duration or `f()` reads a state is
+  declined at first order too: its copies differentiated by the parameters only.
 - A very long generated `dydt()`, `calc_lhs()` or subject-level function (240 KB of statements or more) is cut into
   several smaller C functions, so that the compile time grows with the size of the model instead of faster than it
   (the forward outer sensitivity model of a large FOCEI fit: 307 to 100 s).  The values are bitwise the same;
