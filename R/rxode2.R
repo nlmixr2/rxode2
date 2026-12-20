@@ -346,6 +346,9 @@ rxode2 <- # nolint
     }
     .udfEnvLocal(envir)
     .rxState$fullPrint <- fullPrint
+    # the flag is for the messages of this compile only
+    .rxSilentPrev <- .rxGetSilent()
+    on.exit(rxSetSilentErr(.rxSilentPrev), add = TRUE)
     rxSuppressMsg()
     rxParseSuppressMsg()
     # named where it is used, so a `rxModelName()` method sees the model
@@ -486,9 +489,21 @@ rxode2 <- # nolint
     ## `calcSens=` expands a second time (nlmixr2/rxode2#1119).
     .modelBase <- model
     .eventSensKeyAtParse <- .rxState$eventSensCacheKey
-    .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
-                           collapseModel = collapseModel, indLin = indLin,
-                           calcSens2 = calcSens2, calcSens3 = calcSens3)
+    ## A plain model (no linCmt() rewrite, no sensitivities, no Jacobian, no
+    ## indLin) asks the same question as the detection parse above: its model
+    ## variables and the parser state are already those of this text, so
+    ## parse it once.
+    .plainParse <- !.isLinCmt &&
+      is.null(calcSens) &&
+      is.null(calcSens2) &&
+      is.null(calcSens3) &&
+      is.null(calcJac) &&
+      identical(indLin, FALSE)
+    if (!.plainParse) {
+      .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
+                             collapseModel = collapseModel, indLin = indLin,
+                             calcSens2 = calcSens2, calcSens3 = calcSens3)
+    }
     .eventSensEffectiveMode <- .rxEventSensEffectiveMode(.eventSensMode, .env$.mv)
     ## Warn when sensitivities are requested on a linCmt() model whose ODE
     ## compartment name collides with a linCmt reserved name: the ODE state loses
@@ -1053,6 +1068,8 @@ rxGetModel <- function(
       ## 3rd-order build keeps the dense grid (its event jumps need it)
       .sym <- isTRUE(getOption("rxode2.sensSymmetric", FALSE)) && is.null(calcSens3)
       if (!is.null(calcSens2)) {
+        ## a modeled-dose model keeps the second order its third order reads
+        assign("..sens3Next", !is.null(calcSens3), envir = .s)
         .rxSens(.s, calcSens, calcSens2, symmetric = .sym)
         .sens2 <- .s$..sens2
       }
@@ -1681,7 +1698,7 @@ rxMd5 <- function(
     if (is.null(.md5Rx)) {
       .tmp <- getLoadedDLLs()$rxode2
       class(.tmp) <- "list"
-      assignInMyNamespace(".md5Rx", digest::digest(.tmp$path, serialize = TRUE, file = TRUE, algo = "md5"))
+      assignInMyNamespace(".md5Rx", digest::digest(.tmp$path, file = TRUE, algo = "xxhash64"))
     }
     ## new rxode2 DLLs gives different digests.
     .ret <- c(.ret, .md5Rx)
