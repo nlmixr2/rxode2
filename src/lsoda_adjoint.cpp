@@ -227,18 +227,23 @@ static size_t lsKeepSolveN(const rx_solving_options *op, const rx_solving_option
   if (op->numLin > 0 && eff != op->neq) eff = op->neq;
   return (size_t)ind->n_all_times * (size_t)(eff + op->numLin);
 }
+// one record of a subject kept by lsKeepSimple(): a dose that is a plain, normal or fixed-rate/duration one
+static bool lsKeepDoseOk(rx_solving_options_ind *ind, int i, int needSort) {
+  int ev = getEvid(ind, ind->ix[i]);
+  if (!isDose(ev)) return true;
+  int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  if (_wh0 > EVID0_REGULAR || _wh100 != 0) return false;
+  if (_whI != EVIDF_NORMAL && _whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR) return false;
+  if (_whI == EVIDF_INF_RATE && (getIi(ind, ind->ix[i]) < 0.0 || (needSort & needSortF) != 0)) return false;
+  return true;
+}
 // a subject with steady state, modeled lag / rate / duration, mtime(), a state lag, f() on a fixed-rate infusion or
 // extra doses is not kept (its forward reorders or retimes events; replay keeps the sorted times iniSubject makes)
 static bool lsKeepSimple(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind) {
   if (op->adjDlagOff >= 0 || !_lsSsAll.empty() || _lsSsKind != 0 || ind->extraDoseN[0] > 0) return false;
   if ((rx->needSort & needSortAlagState) != 0 || rx->nMtime > 0) return false;
   for (int i = 0; i < ind->n_all_times; ++i) {
-    int ev = getEvid(ind, ind->ix[i]);
-    if (!isDose(ev)) continue;
-    int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-    if (_wh0 > EVID0_REGULAR || _wh100 != 0) return false;
-    if (_whI != EVIDF_NORMAL && _whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR) return false;
-    if (_whI == EVIDF_INF_RATE && (getIi(ind, ind->ix[i]) < 0.0 || (rx->needSort & needSortF) != 0)) return false;
+    if (!lsKeepDoseOk(ind, i, rx->needSort)) return false;
   }
   return true;
 }
