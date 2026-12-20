@@ -10,7 +10,7 @@ IntegerVector stepRecReplayDrive() {
   r.seg.push_back({0.0, 1.0, 0, 1});
   const double ys0[2] = {1.0, 0.0}, ye[2] = {0.5, 0.25};
   r.yStart.assign(ys0, ys0 + 2); r.yEnd.assign(ye, ye + 2);
-  IntegerVector out(7);
+  IntegerVector out(8);
   { Dst d; rxStepReplay p; p.R = &r; double y[2] = {9, 9}; const double ys[2] = {1.0, 0.0};
     out[0] = p.take(d, 0.0, 1.0, y, 2, ys) && y[1] == 0.25; }       // same state: taken
   { Dst d; rxStepReplay p; p.R = &r; double y[2] = {9, 9}; const double ys[2] = {1.0, 7.0};
@@ -40,5 +40,9 @@ IntegerVector stepRecReplayDrive() {
   { rxStepRec r5; two(r5); r5.k = {1.0, 2.0, 3.0, 4.0}; r5.kc = 4;
     Dst d; rxStepReplay p; p.R = &r5; double y[2] = {9, 9};
     out[6] = !p.take(d, 0.0, 1.0, y, 2, ys0) && p.failed; }
+  // a Jacobian count other than one nq^2 block per accepted step (jc) is refused
+  { rxStepRec r6; two(r6); r6.J = {1.0, 2.0, 3.0}; r6.jc = 3;
+    Dst d; rxStepReplay p; p.R = &r6; double y[2] = {9, 9};
+    out[7] = !p.take(d, 0.0, 1.0, y, 2, ys0) && p.failed; }
   return out;
 }

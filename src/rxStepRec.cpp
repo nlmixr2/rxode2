@@ -193,5 +193,7 @@ rxStepRec *rxStepKeepGet(int sub) {
 void rxStepKeepSpend(int sub, bool replayed) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return;
   rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
+  std::lock_guard<std::mutex> lk(rxSlotMu);   // (a record pending elsewhere that is not newer is never published)
+  K.failSeq = std::max(K.failSeq, K.seq);
   K.valid.store(false); K.allow = false; K.done = replayed;
 }
