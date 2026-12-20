@@ -15,8 +15,9 @@
 ## With `contracted` and `weight`, the contracted second-order states
 ## sigma_j = sum_kl W_kl d2x_j/deta_k deta_l (W symmetric) get the dose of the
 ## second derivative of the jump map along the tangents in the same way (a
-## bolus only, see .rxAdjointDoseContracted()); `covs` names the model's
-## covariates, which an eta-lag jump may not read.
+## bolus, the lag of a fixed infusion or a modeled duration, see
+## .rxAdjointDoseContracted*()); `covs` names the model's covariates, which
+## such a jump may not read.
 ##
 ## Returns list(lines, why): `lines` are the model lines to append (empty when
 ## no eta is in f()/alag()), `why` the reason this case is not covered.
@@ -148,7 +149,7 @@
       return(.split("splitInfusion", .tg, .lines, .s2))
     }
   }
-  if (!is.null(contracted) && kind == "infusion") {
+  if (!is.null(contracted) && kind == "infusion" && (length(.x$dF) || !length(.x$rd))) {
     return(.no("an eta in the bioavailability, rate or duration of an infusion (second order)"))
   }
   if (
@@ -225,7 +226,10 @@
         )
       }
     }
-    return(.split("splitInfusion", .tg, .lines))
+    .s2 <- if (!is.null(contracted)) {
+      .rxAdjointDoseContractedDur(.model, .st, .c, .x, .F, dirs, contracted, weight, covs)
+    }
+    return(.split("splitInfusion", .tg, .lines, .s2))
   }
   .J <- NULL
   if (.hasL) {

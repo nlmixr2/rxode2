@@ -54,6 +54,10 @@
   can cover these models (#2219).  The same holds for a fixed infusion with an
   eta in its lag: the contracted states (named `rx_sg_*`) get a bolus at the
   start and the opposite one at the stop.
+  An eta in a modeled `dur()` is covered too: the contracted states run on the
+  source's window with the second derivative of its rate, and the moving stop
+  adds the Jacobian term.  An eta in a modeled `rate()` stays declined, since
+  its stop term grows with the squared amount (nlmixr2/nlmixr2est#1844).
 - A very long generated `dydt()`, `calc_lhs()` or subject-level function (240 KB of statements or more) is cut into
   several smaller C functions, so that the compile time grows with the size of the model instead of faster than it
   (the forward outer sensitivity model of a large FOCEI fit: 307 to 100 s).  The values are bitwise the same;

@@ -168,3 +168,81 @@
   }
   list(lines = .lines, tg = .tg, why = NULL)
 }
+
+## Second-order dose jump of the contracted states for an eta in a modeled duration D of an infusion into c
+## (no eta in its bioavailability F, no lag).
+##
+## The rate F amt / D moves by F amt (2 D_k D_l / D^3 - D_kl / D^2) over the window and the stop takes the same
+## amount back; the moving stop adds -F amt D_k D_l J_jc / D to S_jkl, with J_c constant in the states and free of
+## the time and the covariates `covs` (it is read at the start).  The copies run on the source's window (etTrans
+## marks the copies of a rx_sg_* state that declares f() without alag() or dur()): f() per unit amount is the stop
+## term, rate() per unit amount the window's.  A modeled rate is declined: its stop term grows with amt^2.
+## Returns list(lines, tg, why).
+.rxAdjointDoseContractedDur <- function(model, st, cmt, dose, bio, dirs, contracted, weight, covs = character(0)) {
+  .no <- function(why) list(lines = character(0), tg = character(0), why = why)
+  if (dose$rd$w == "rate") {
+    return(.no("an eta in a modeled rate of an infusion (second order: the stop term grows with the squared amount)"))
+  }
+  .d <- function(e, p) symengine::D(e, .rxSEres(p))
+  .fromSE <- function(e) {
+    .e <- e
+    rxode2::rxFromSE(.e)
+  }
+  invisible(rxode2::.rxJacobian(model, c(st, dirs)))
+  .jac <- .rxAdjointDoseJac(model)
+  .J <- lapply(st, function(.j) .jac(.j, cmt))
+  names(.J) <- st
+  for (.e in .J) {
+    for (.v in c("t", "newind", covs)) {
+      if (!.rxSEisZero(.d(.e, .v))) {
+        return(.no("an eta in a modeled duration of an infusion whose Jacobian reads the time, newind or a covariate"))
+      }
+    }
+    for (.s in st) {
+      if (!.rxSEisZero(.d(.e, .s))) {
+        return(.no("an eta in a modeled duration of an infusion into a compartment whose Jacobian moves with the states"))
+      }
+    }
+  }
+  .D <- dose$rd$e
+  .stop <- function(.j, .k, .l) -bio * .d(.D, .k) * .d(.D, .l) * .J[[.j]] / .D
+  .win <- function(.k, .l) bio * (2 * .d(.D, .k) * .d(.D, .l) / .D^3 - .d(.d(.D, .k), .l) / .D^2)
+  .f <- lapply(st, function(.j) .rxAdjointDoseContract(function(.k, .l) .stop(.j, .k, .l), dirs, weight))
+  names(.f) <- st
+  .r <- .rxAdjointDoseContract(.win, dirs, weight)
+  .lines <- character(0)
+  .tg <- character(0)
+  for (.j in st) {
+    .hasR <- .j == cmt && !.rxSEisZero(.r)
+    if (.rxSEisZero(.f[[.j]]) && !.hasR) {
+      next
+    }
+    .t <- contracted(.j)
+    if (is.na(.t) || !startsWith(.t, "rx_sg_")) {
+      return(.no("a contracted state of the dose jump is not in the model or not named rx_sg_*"))
+    }
+    .tg <- c(.tg, .t)
+    # (f() is declared also when 0: the window mark needs it)
+    .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(.f[[.j]])))
+    if (.hasR) {
+      .lines <- c(.lines, sprintf("rate(%s)=%s", .t, .fromSE(.r)))
+    }
+  }
+  list(lines = .lines, tg = .tg, why = NULL)
+}
+
+## sum_kl W_kl E(k, l) over the symmetric weights (off-diagonal entries count twice)
+.rxAdjointDoseContract <- function(E, dirs, weight) {
+  .e <- symengine::S("0")
+  for (.b in seq_along(dirs)) {
+    for (.a in seq_len(.b)) {
+      .ekl <- symengine::expand(E(dirs[.a], dirs[.b]))
+      if (.rxSEisZero(.ekl)) {
+        next
+      }
+      .w <- symengine::Symbol(.rxSEres(weight(dirs[.a], dirs[.b])))
+      .e <- .e + (if (.a == .b) 1L else 2L) * .w * .ekl
+    }
+  }
+  .e
+}
