@@ -49,6 +49,9 @@ rxTest({
     # variable called `E` in the same expression
     expect_equal(rxToSE("M_E"), "E")
     expect_equal(rxToSE("E"), "rx_SymPy_Res_E")
+    .lagE <- rxToSE("lag(E) + E")
+    expect_equal(.lagE, "lag(rx_SymPy_Res_E)+rx_SymPy_Res_E")
+    expect_equal(rxFromSE(.lagE), "lag(E)+E")
     .s <- rxS(rxModelVars("cl=E*2+M_E;\nd/dt(center)=-cl*center;\n"))
     .b <- .s$cl
     expect_equal(rxFromSE(.b), "M_E+2*E")
