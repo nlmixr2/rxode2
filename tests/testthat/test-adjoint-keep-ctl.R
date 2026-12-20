@@ -59,9 +59,8 @@ rxTest({
       .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
     }
     .nObs <- vapply(.ids, function(i) sum(.ev$id == i & (is.na(.ev$evid) | .ev$evid == 0)), 0L)
-    set.seed(5)
     .nb <- length(.x$st[!startsWith(.x$st, "rx__")])
-    .cov <- lapply(.ids, function(i) matrix(rnorm(.nObs[i] * .nb), .nObs[i], .nb))
+    .cov <- withr::with_seed(5, lapply(.ids, function(i) matrix(rnorm(.nObs[i] * .nb), .nObs[i], .nb)))
     list(m = .m, p = .p, ev = .ev, x = .x, cov = .cov, ids = .ids)
   }
   .grad <- function(S, ...) {

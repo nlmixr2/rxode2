@@ -151,8 +151,9 @@ struct lsKeepSlot {
   // the subject record, its times and lhs buffer, the infusion rates and compartment flags
   std::vector<uint64_t> words;
   std::vector<double> infRate, dose; std::vector<int> on;
-  // the point the record was solved at: the subject's time-invariant parameters (covariates zeroed), the tolerances and
-  // the compartment count (a record of another point, model or tolerance is never replayed)
+  // the point the record was solved at: the subject's time-invariant parameters (covariates zeroed), its effective
+  // tolerances and the compartment and integrated state counts (a record of another point or tolerance is not replayed;
+  // the model itself is not compared, only its sizes)
   std::vector<double> key;
 };
 static std::vector<lsKeepSlot> lsKeepStore;
@@ -200,20 +201,23 @@ static void lsKeepLoadInd(const lsKeepSlot &K, const rx_solving_options *op, rx_
 static bool lsKeepKey(std::vector<double> &key, bool write, rx_solve *rx, const rx_solving_options *op,
                       const rx_solving_options_ind *ind) {
   const int npar = rx->npars > 0 ? rx->npars : 0;
-  const size_t n = (size_t)(1 + npar + 2 * op->neq);
+  const size_t n = (size_t)(2 + npar + 2 * op->neq);
   if (write) rxMemAssign(adjointSweep, key, n, 0.0);
   else if (key.size() != n) return false;
   bool eq = true;
   auto at = [&](size_t i, double v) { if (write) key[i] = v; else eq = eq && key[i] == v; };
   at(0, (double)(op->neq + op->extraCmt));
+  at(1, (double)rxEffNeq(ind, op));   // (a narrower pred-model solve under setIndNeqOverride)
   for (int j = 0; j < npar; ++j) {
     bool cov = false;   // (a covariate's value is the last record's: not a key)
     for (int k = 0; k < op->ncov && !cov; ++k) cov = op->par_cov[k] - 1 == j;
-    at((size_t)(1 + j), cov || ind->par_ptr == NULL ? 0.0 : ind->par_ptr[j]);
+    at((size_t)(2 + j), cov || ind->par_ptr == NULL ? 0.0 : ind->par_ptr[j]);
   }
+  // the subject's tolerances as iniSubject makes them (its sticky tolFactor)
   for (int q = 0; q < op->neq; ++q) {
-    at((size_t)(1 + npar + q), op->rtol2 != NULL ? op->rtol2[q] : 0.0);
-    at((size_t)(1 + npar + op->neq + q), op->atol2 != NULL ? op->atol2[q] : 0.0);
+    at((size_t)(2 + npar + q), op->rtol2 != NULL ? min2(op->rtol2[q] * ind->tolFactor, maxAtolRtolFactor) : 0.0);
+    at((size_t)(2 + npar + op->neq + q),
+       op->atol2 != NULL ? min2(op->atol2[q] * ind->tolFactor, maxAtolRtolFactor) : 0.0);
   }
   return eq;
 }
@@ -266,9 +270,10 @@ extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
   if (what >= 5 && what <= 7) return lsKeepQuery(what, sub);
   if (what == 0) {   // (a new objective: nothing kept earlier is replayed)
     for (lsKeepSlot &K : lsKeepStore) K.valid = false;
-    rxMemResize(adjointSweep, lsKeepStore, (size_t)sub);
-    rxMemAssign(adjointSweep, lsKeepAllow, (size_t)sub, 0);
-    rxMemAssign(adjointSweep, lsKeepDone, (size_t)sub, 0);
+    const size_t n = (size_t)std::max(sub, 0);
+    rxMemResize(adjointSweep, lsKeepStore, n);
+    rxMemAssign(adjointSweep, lsKeepAllow, n, 0);
+    rxMemAssign(adjointSweep, lsKeepDone, n, 0);
   }
   else if (what == 1) lsKeepSetLay(lay);
   else if (what == 2) lsKeepStashNow = sub != 0;
@@ -1427,6 +1432,8 @@ static bool lsKeepCanReplay(lsKeepSlot *K, int cSub, const lsAdjTlsT &T, rx_solv
 static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op,
                       rx_solving_options_ind *ind, int nBase) {
   if (K == NULL || T.steps.empty() || T.segs.empty() || !lsKeepSimple(rx, op, ind)) return;
+  // a dose the forward cancelled (iniSubject clears the list, and replay does not restore it)
+  if (ind->ignoredDosesN != NULL && ind->ignoredDosesN[0] > 0) return;
   T.segs.back().stepEnd = T.steps.size();
   lsKeepSwap(*K, T);
   K->passes = T.passes; K->keepPre = T.keepPre;
