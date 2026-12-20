@@ -5955,17 +5955,22 @@ static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
   for (int j = from + 1; j < ind->ndoses; ++j) {
     if (match(j) && ssLagCompanionOf(ind, j, ssIxds) == 1) return j;
   }
-  // the earlier twins no match is linked to share the unlinked matches
+  // The earlier twins no match is linked to share the unlinked matches that
+  // follow this record (records sorted by evid keep every companion after every
+  // ss record); a twin whose unlinked matches already sit before this record
+  // (tieOrder = "data" keeps each record's companions after it) takes none.
   int skip = 0;
   for (int t = from; t < ssIxds; ++t) {
     if (!ssLagIsTwin(ind, t, ssIxds, sameIi)) continue;
-    bool linked = false;
+    bool linked = false, before = false;
     for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
-      linked = match(j) && ssLagCompanionOf(ind, j, t) == 1;
+      if (!match(j)) continue;
+      linked = ssLagCompanionOf(ind, j, t) == 1;
+      if (j > t && j < ssIxds && ssLagCompanionOf(ind, j, ssIxds) == -1) before = true;
     }
-    if (!linked) skip++;
+    if (!linked && !before) skip++;
   }
-  for (int j = from + 1; j < ind->ndoses; ++j) {
+  for (int j = ssIxds + 1; j < ind->ndoses; ++j) {
     if (!match(j) || ssLagCompanionOf(ind, j, ssIxds) != -1) continue;
     if (skip == 0) return j;
     skip--;

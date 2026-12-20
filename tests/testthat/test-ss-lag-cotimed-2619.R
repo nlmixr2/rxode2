@@ -130,6 +130,20 @@ rxTest({
     expect_equal(.solve(.m, rbind(.a, .p, .b)), .sum, tolerance = 1e-5)
     expect_equal(.solve(.m, rbind(.p, .a, .b)), .sum, tolerance = 1e-5)
     expect_equal(.solve(.m, rbind(.p, .a)), .solve(.m, transform(.a, ss = 1)) + .solve(.m, .p), tolerance = 1e-5)
+    # hand-encoded twins around a plain infusion, in data order
+    .h <- function(stopTime) {
+      rbind(
+        .row(0, 10119, 20, ii = 24),
+        .row(0, 10108, -20, ii = 24),
+        .row(0, 10101, 20),
+        .row(stopTime, 10101, -20)
+      )
+    }
+    expect_equal(
+      .solve(.m, rbind(.h(5), .p, .h(2)), tieOrder = "data"),
+      .solve(.m, .h(5)) + .solve(.m, .p) + .solve(.m, .h(2)),
+      tolerance = 1e-5
+    )
   })
   # splitInfusion() copies a lagged ss row into each compartment; each copy
   # keeps its own records, as separate doses into each compartment do
