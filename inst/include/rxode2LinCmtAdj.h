@@ -16,8 +16,8 @@
  * over cs (arrays [nDose][ncs]; NULL = 0): dA (amount entering the compartment, bolus), dLag, dRate (the rate
  * the infusion runs at), dDur (its duration).
  * Not covered (why != 0, msg says why; nothing is returned in grad): time-varying slots (slotsTv), lag or
- * infusion modifiers on a steady-state dose, overlapping infusions, an observation record missing from the
- * tape, and the refusals of linCmtAdjSweep. */
+ * infusion modifiers on a steady-state dose, overlapping infusions, an infusion running into a steady-state
+ * reset, an observation record missing from the tape, and the refusals of linCmtAdjSweep. */
 #if defined(__cplusplus)
 extern "C" {
 #endif

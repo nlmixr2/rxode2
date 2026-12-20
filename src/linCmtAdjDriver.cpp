@@ -161,11 +161,13 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
 }
 
 // the row a dose record's bars sit on: a closed-form steady state has a zero-length row of its own record (after the
-// record's advance row when carried), any other dose enters the first row after its record
+// record's advance row when carried), any other dose enters the first row after its record.  -1: after the last row;
+// -2: that row is a later steady-state reset (ss = 1 replaces its record's advance row), which wipes the dose
 static int doseRowOf(const LcRow *rows, int nt, const std::vector<int> &ti, int rec) {
   for (int r = nt - 1; r >= 0; r--)
     if (rows[r].idx == rec && rows[r].rec.ss != 0) return r;
-  return rowOf(ti, rec);
+  const int k = rowOf(ti, rec);
+  return k >= 0 && rows[k].rec.ss != 0 && !rows[k].rec.carry ? -2 : k;
 }
 
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
@@ -179,7 +181,8 @@ static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcR
     for (int m = 0; m < ncs; m++) q->grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
   for (int j = 0; j < q->nDose; j++) {
     const int k = doseRowOf(rows, nt, ti, q->doseRec[j]);
-    if (k < 0) continue;  // after the last observation: no effect
+    if (k == -2 && q->doseInf[j]) return refuse(q, 25, "not covered: an infusion running into a steady-state reset");
+    if (k < 0) continue;  // after the last observation, or wiped by a steady-state reset: no effect
     const DoseIn d = doseIn(q, j);
     if (q->doseInf[j]) {
       if (!chainInfusion(q, rows, nt, ti, rbar, stops, j, k, d)) return 0;

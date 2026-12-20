@@ -221,15 +221,21 @@ rxTest({
     expect_identical(r$why, 23L)
     expect_match(r$msg, "lag time on a steady-state dose")
   })
-  test_that("linCmt adjoint driver: a steady-state dose without a lag of its own is covered in a model with a lag", {
-    m <- .adjSsMod(2L, lag = TRUE)
+  # the driver's gradient of one event table (2 compartments, oral) against central differences over every parameter
+  .adjSsAgree <- function(ev, lag = FALSE, label = "") {
+    m <- .adjSsMod(2L, lag = lag)
     p <- .adjPar(2L)
-    ev <- .adjSsEv(c(1L, 2L), c(60, 100), c(0, 0), 24, 1L) # lagged depot bolus, then ss = 1 bolus into central
+    if (!lag) {
+      p["lagd"] <- 0
+    }
     obs <- ev[ev$evid == 0L, ]
-    w <- c(0.7, -0.35, 0.2, -0.9, 0.5)
+    w <- seq(0.7, by = -0.35, length.out = nrow(obs)) * rep(c(1, -1), length.out = nrow(obs))
     spec <- .adjCase(2L, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], w)
+    if (!lag) {
+      spec$dLag <- numeric(0)
+    } # no alag(): no lag derivative is asked for
     r <- .rxLinCmtAdjGrad(m, .adjFull(2L, p), ev, spec)
-    expect_identical(r$why, 0L)
+    expect_identical(r$why, 0L, label = label)
     val <- function(pp) {
       o <- rxSolve(m, .adjFull(2L, pp), ev, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
       sum(w * o$cp[o$time %in% obs$time])
@@ -248,7 +254,45 @@ rxTest({
       },
       0
     )
-    expect_equal(unname(r$grad), unname(fd), tolerance = 1e-7)
+    expect_equal(unname(r$grad), unname(fd), tolerance = 1e-7, label = label)
+  }
+  # a dose at 0, a steady-state dose at 9 (ii = 24), observations after it (and at its time with obsAt9)
+  .adjSsPair <- function(cmt, ss = 1L, obsAt9 = FALSE) {
+    tObs <- c(if (obsAt9) 9, 11.5, 14.2, 19)
+    data.frame(
+      id = 1L,
+      time = c(0, 9, tObs),
+      evid = c(1L, 1L, rep(0L, length(tObs))),
+      cmt = c(cmt, rep(1L, length(tObs))),
+      amt = c(60, 100, rep(0, length(tObs))),
+      rate = 0,
+      ii = c(0, 24, rep(0, length(tObs))),
+      ss = c(0L, ss, rep(0L, length(tObs)))
+    )
+  }
+  test_that("linCmt adjoint driver: a steady-state dose without a lag of its own is covered in a model with a lag", {
+    # lagged depot bolus, then ss = 1 bolus into central
+    .adjSsAgree(.adjSsEv(c(1L, 2L), c(60, 100), c(0, 0), 24, 1L), lag = TRUE)
+  })
+  test_that("linCmt adjoint driver: a dose that a later steady-state reset wipes adds nothing", {
+    # no observation between the dose and the ss = 1 record: the reset's row replaces the row the dose entered
+    .adjSsAgree(.adjSsPair(c(1L, 2L)), label = "depot bolus, then ss = 1 into central")
+    .adjSsAgree(.adjSsPair(c(2L, 2L)), label = "central bolus, then ss = 1 into central")
+    # a carried steady state (ss = 2) keeps the dose
+    .adjSsAgree(.adjSsPair(c(1L, 2L), ss = 2L), label = "depot bolus, then ss = 2 into central")
+    # an observation at the steady-state dose's time reads its zero-length row
+    .adjSsAgree(.adjSsPair(c(1L, 2L), obsAt9 = TRUE), label = "ss = 1, observation at its time")
+    .adjSsAgree(.adjSsPair(c(1L, 2L), ss = 2L, obsAt9 = TRUE), label = "ss = 2, observation at its time")
+  })
+  test_that("linCmt adjoint driver refuses an infusion running into a steady-state reset", {
+    p <- .adjPar(2L)
+    p["lagd"] <- 0
+    ev <- .adjSsPair(c(2L, 2L))
+    ev$rate[1] <- 5 # 60 over 12: still running at the ss = 1 dose at 9
+    spec <- .adjCase(2L, p, ev[, c("id", "time", "evid", "cmt", "amt", "rate")], c(0.7, -0.35, 0.2))
+    r <- .rxLinCmtAdjGrad(.adjSsMod(2L), .adjFull(2L, p), ev, spec)
+    expect_identical(r$why, 25L)
+    expect_match(r$msg, "infusion running into a steady-state reset")
   })
   test_that("linCmt adjoint driver reports what it does not cover", {
     p <- .adjPar(2)
