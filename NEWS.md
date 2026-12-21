@@ -2190,8 +2190,7 @@
   right after a start row with `addl` (same `evid`, rate, `ii` and `addl`,
   stopping by its first repeat, with no other start open and no reset
   between them) now closes that row's repeats with its own, in turn, and is
-  paired with that row itself.  A reset now ends the classic infusions open
-  at it when pairing lagged steady-state stops.  A
+  paired with that row itself.  A
   grouped table whose plain infusion's repeat overlaps a later lagged
   steady-state infusion pairs that infusion's stop in data order again,
   without a warning.  A classic stop no longer counts as closing a start at

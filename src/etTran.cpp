@@ -1662,31 +1662,11 @@ static bool etTransClassicSsStarted(const etTransClassicSsSubj& sub, int base,
   return false;
 }
 
-// A reset at `time` of subject cid ends the infusions running then: count
-// the repeats before it, then none is open.  A stop row after it repeats with
-// no start row before it (#2782).
-static void etTransClassicSsReset(etTransClassicSsState& st, int cid, double time) {
+// A reset: a stop row after it repeats with no start row before it (#2782)
+static void etTransClassicSsReset(etTransClassicSsState& st, int cid) {
   auto s = st.subj.find(cid);
   if (s == st.subj.end()) return;
-  etTransClassicSsSubj& sub = s->second;
-  for (auto& oe : sub.open) {
-    etTransClassicSsOpen& o = oe.second;
-    int base = oe.first.first;
-    double rate = oe.first.second;
-    for (auto r = o.rep.begin(); r != o.rep.end() && r->first < time; ++r) {
-      if (r->second > 0) {
-        o.n++;
-        etTransClassicSsPendStart(sub, base, rate, r->first);
-      } else if (o.n > 0) {
-        o.n--;
-        etTransClassicSsRepStop(st, sub.wait, base, rate, r->first);
-      }
-    }
-    o.rep.clear();
-    o.n = 0;
-    o.nAt = 0;
-    o.serState = 0;
-  }
+  for (auto& o : s->second.open) o.second.serState = 0;
 }
 
 // An addl repeat (number repNo of nOcc, record rec, of a row with interval
@@ -3933,7 +3913,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
-      etTransClassicSsReset(classicSs, cid, ctime);
+      etTransClassicSsReset(classicSs, cid);
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
@@ -3981,7 +3961,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
-      etTransClassicSsReset(classicSs, cid, ctime);
+      etTransClassicSsReset(classicSs, cid);
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
