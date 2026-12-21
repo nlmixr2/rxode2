@@ -3167,6 +3167,21 @@ static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
 }
 
+// _esTlEvent() without the dose-time slots: handleTlastInline() alone, with
+// the lag history armed and the untracked-dose marking when the dose moved.
+static inline void _esTlPlain(int id, double xout, int neq,
+                              rx_solving_options_ind *ind) {
+  int firstAny = ISNA(ind->tfirst), dn = ind->dosenum, c = ind->cmt;
+  if (c >= 0 && c < neq && dLagEs != NULL) {
+    _esTlHist h0 = _esTlHistGet(ind, c);
+    handleTlastInline(&xout, ind);
+    _esLagHistArm(ind, id, &h0);
+  } else {
+    handleTlastInline(&xout, ind);
+  }
+  if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
+}
+
 // handleTlastInline() for a forward-sensitivity model: a dose moved by a
 // modeled alag() moves tlast()/tfirst() with it.  Records the dose-time
 // sensitivities and adds the jump of the right-hand side reading them; the
@@ -3184,15 +3199,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
     }
   }
   if (s.L == NULL) {
-    int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
-    if (c >= 0 && c < neq && dLagEs != NULL) {
-      _esTlHist h0 = _esTlHistGet(ind, c);
-      handleTlastInline(&xout, ind);
-      _esLagHistArm(ind, id, &h0);
-    } else {
-      handleTlastInline(&xout, ind);
-    }
-    if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
+    _esTlPlain(id, xout, neq, ind);
     return;
   }
   s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
