@@ -1375,7 +1375,10 @@
   which was left out (#2572).
 - The forward-sensitivity jump at a parameter-dependent `delay()` breaking
   point is now applied to doses given with uppercase `EVID`/`CMT` columns,
-  without a `cmt` or `evid` column, or into the default compartment (#2572).
+  without a `cmt` or `evid` column, or into the default compartment; the
+  second-order jump mirrors boluses only, writes `ss`/`ii`/`addl` in any case,
+  leaves `linCmt()` compartment numbers alone and, like the first order, is
+  not applied in a model that reads the dose history (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).

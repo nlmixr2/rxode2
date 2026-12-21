@@ -303,6 +303,62 @@ rxTest({
     }
   })
 
+  test_that("the second-order jump mirrors boluses only, with or without an evid column", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .col <- "rx__sens_central_BY_tau_BY_tau__"
+    .obs <- c(0.7, 2.4, 4.1, 5.8, 7.5)
+    .inf <- data.frame(
+      time = c(0, .obs),
+      amt = c(10, rep(NA, 5)),
+      rate = c(5, rep(NA, 5)),
+      evid = c(1L, rep(0L, 5)),
+      cmt = "central"
+    )
+    .map2 <- .rxDelaySensJump2Map(.m)
+    expect_false(is.null(.map2))
+    expect_equal(nrow(.rxDelaySensJump2Events(.map2, .inf, .p)), nrow(.inf))
+    .bol <- .inf
+    .bol$rate <- NULL
+    expect_gt(nrow(.rxDelaySensJump2Events(.map2, .bol, .p)), nrow(.bol))
+    .a <- as.data.frame(rxSolve(.m, .inf, params = .p))[[.col]]
+    .noEvid <- .inf
+    .noEvid$evid <- NULL
+    expect_equal(as.data.frame(rxSolve(.m, .noEvid, params = .p))[[.col]], .a, tolerance = 1e-6)
+    # mdv = 1 marks a non-observation record when evid is missing
+    .mdv <- data.frame(time = c(0, .obs), amt = c(10, rep(NA, 5)), mdv = c(1L, rep(0L, 5)), cmt = "central")
+    .ref <- as.data.frame(rxSolve(.m, .scen$doseT0, params = .p))[[.col]]
+    expect_equal(as.data.frame(rxSolve(.m, .mdv, params = .p))[[.col]], .ref, tolerance = 1e-6)
+  })
+
+  test_that("the second-order jump: upper-case ss/addl, dose history and linCmt()", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .map2 <- .rxDelaySensJump2Map(.m)
+    .df <- data.frame(
+      ID = 1L,
+      TIME = c(0, 0.7, 2.4),
+      EVID = c(1L, 0L, 0L),
+      AMT = c(10, NA, NA),
+      CMT = "central",
+      SS = c(1L, 0L, 0L),
+      II = c(12, 0, 0),
+      ADDL = c(2L, 0L, 0L)
+    )
+    .out <- .rxDelaySensJump2Events(.map2, .df, .p)
+    .add <- .out[-seq_len(nrow(.df)), , drop = FALSE]
+    expect_gt(nrow(.add), 0L)
+    expect_true(all(.add$SS == 0L & .add$II == 0 & .add$ADDL == 0L))
+    # a model reading the dose history gets no mirrored doses
+    .mh <- rxode2(paste0(.txt, "\nnd <- dosenum()"), calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .maph <- .rxDelaySensJump2Map(.mh)
+    expect_true(isTRUE(attr(.maph$st, "doseHistory")))
+    expect_equal(.rxDelaySensJump2Events(.maph, .df, .p), .df)
+    # linCmt() compartments are not ODE state numbers
+    .stLin <- structure(c("eff", "rx__sens_eff_BY_k__"), linCmt = TRUE)
+    expect_true(is.na(.rxDelaySensJumpCmtName("(default)", .stLin)))
+    expect_equal(.rxDelaySensJumpCmtName(1L, .stLin), "1")
+    expect_equal(.rxDelaySensJumpCmtName("(default)", c("eff", "x")), "eff")
+  })
+
   test_that("a chunked solve applies the jump once", {
     .m <- rxode2(.txt, calcSens = c("k", "tau"))
     .ev <- .scen$doseT0 |> et(id = 1:2)

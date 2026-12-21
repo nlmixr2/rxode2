@@ -993,11 +993,12 @@
   if (is.factor(c)) {
     c <- as.character(c)
   }
+  .lin <- isTRUE(attr(st, "linCmt"))
   if (length(c) == 0L || is.na(c) || identical(c, "(default)")) {
-    return(st[1L])
+    return(if (.lin) NA_character_ else st[1L])
   }
   .i <- suppressWarnings(as.integer(c))
-  if (!is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
+  if (!.lin && !is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
 }
 
 # Names each time, state or time-varying covariate a jump input depends on
@@ -1322,6 +1323,15 @@
   }
   # couplings stay symbolic; their defaults are resolved per dose at solve time
   .ini <- rxode2::rxModelVars(model)$ini
+  # as the first-order jump: linCmt() compartments are numbered apart from the
+  # ODE states, and a model reading the dose history gets no mirrored doses
+  .lin <- tryCatch(rxode2::rxModelVars(model)$flags[["linCmtFlg"]] != 0L, error = function(e) FALSE)
+  attr(.st, "linCmt") <- isTRUE(.lin)
+  attr(.st, "doseHistory") <- grepl(
+    "\\b(tad|tafd|tlast|tfirst|dosenum|podo|dose)0?\\(\\s*\\)",
+    paste(.norm, collapse = "\n"),
+    perl = TRUE
+  )
   list(st = .st, entries = .entries, ini = .ini[!is.na(.ini)])
 }
 
@@ -1353,7 +1363,7 @@
 }
 
 .rxDelaySensJump2Events <- function(map, events, params = NULL) {
-  if (is.null(map) || length(map$entries) == 0L) {
+  if (is.null(map) || length(map$entries) == 0L || isTRUE(attr(map$st, "doseHistory"))) {
     return(events)
   }
   .ev <- .rxDelaySensJumpLowerCols(as.data.frame(events))
@@ -1379,7 +1389,11 @@
   .cmtName <- function(c) .rxDelaySensJumpCmtName(c, .st)
   .mkRow <- function(.template, .t, .amt, .cmt) {
     .row <- .template[1L, , drop = FALSE]
-    .set <- function(col, val) if (!is.null(.row[[col]])) .row[[col]] <<- val
+    .set <- function(col, val) {
+      for (.w in which(tolower(names(.row)) == col)) {
+        .row[[.w]] <<- val
+      }
+    }
     .row$time <- .t
     .row$evid <- 1L
     .row$amt <- .amt
