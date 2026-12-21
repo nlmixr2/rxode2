@@ -468,13 +468,21 @@ static inline double *_rxDelayRec(double *hist, int nrec, int stride, double td,
 // forward declaration of the model's non-constant pre-history (past()); the
 // default (no past()) returns the constant initial condition.
 static __attribute__((unused)) double _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__);
+// _rxPast() sets _rxFlag (its own line-evaluation mode); restore the caller's,
+// which picks the side of later delay() reads in the same call.
+static inline double _rxDelayPast(rx_solving_options_ind *_ind, int i, double td) {
+  int flag = _ind->_rxFlag;
+  double v = _rxPast(_ind->id, i, td, (double*)0);
+  _ind->_rxFlag = flag;
+  return v;
+}
 static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
   // also learns the smallest delay so the solver can cap its step size and
   // never step over the delay (keeping the lagged time inside recorded history)
   double td = _rxDelayTd(_ind, t, T);
   double tol = _rxDelayTol(_ind, t, T, td);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + fmax(tol, 0.0)) {
-    return _rxPast(_ind->id, i, td, (double*)0);   // pre-history: user past() or constant IC
+    return _rxDelayPast(_ind, i, td);   // pre-history: user past() or constant IC
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
@@ -483,7 +491,7 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
   // index to its compact history column.
   int col = _solveData->op->delayCol[i];
   if (col < 0) {
-    return _rxPast(_ind->id, i, td, (double*)0);   // defensive: past() or constant IC
+    return _rxDelayPast(_ind, i, td);   // defensive: past() or constant IC
   }
   // Records are sorted by increasing step start time (xold) and cover
   // contiguous intervals [xold, xold+h].  _rxDelayRec() finds the step holding

@@ -59,6 +59,7 @@ rxTest({
         d/dt(y) <- -k * y
         dl <- delay(y, tau)
         ddl <- rxDelayD(y, tau)
+        ddl2 <- rxDelayD2(y, tau)
       })
     }
     .pre <- 100 * exp(-0.3 * 4)
@@ -72,6 +73,7 @@ rxTest({
         expect_equal(.s$dl[1], 0, info = .m)
         expect_equal(.s$dl[2], .pre, tolerance = 1e-6, info = .m)
         expect_equal(.s$ddl[2], -0.3 * .pre, tolerance = 1e-5, info = .m)
+        expect_equal(.s$ddl2[2], 0.09 * .pre, tolerance = 1e-3, info = .m)
         expect_equal(.s$dl[3], (.pre + 100) * exp(-0.3 * 0.5), tolerance = 1e-6, info = .m)
       }
     }
@@ -102,6 +104,43 @@ rxTest({
       et(c(0, 5))
     for (.m in c("dop853", "ros4", "rk4s", "ab")) {
       .s <- suppressWarnings(rxSolve(.h, .e, params = c(tau = 1000), method = .m, returnType = "data.frame"))
+      expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
+    }
+    ## f() reads the pre-dose value too
+    .ff <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        f(y2) <- delay(y, 2)
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1, time = 6, cmt = "y2") |>
+      et(7)
+    .s <- rxSolve(.ff, .e, returnType = "data.frame")
+    expect_equal(.s$y2, .pre, tolerance = 1e-6)
+    ## a pre-history (past()) read earlier in the right-hand side leaves a
+    ## later delay() on the post-dose side
+    .hp <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(w) <- delay(y, 5000)
+        d/dt(z) <- delay(y, 1000)
+        past(y, 5000) <- 0
+      })
+    }
+    .e <- et(amt = 100, time = -2000, cmt = "y") |>
+      et(amt = 100, time = -1000, cmt = "y") |>
+      et(c(0, 5))
+    for (.m in c("ros4", "dop853")) {
+      .s <- suppressWarnings(rxSolve(.hp, .e, method = .m, returnType = "data.frame"))
       expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
     }
     ## steady state: dose times inside the periodic history and after it
