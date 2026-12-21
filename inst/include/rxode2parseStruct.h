@@ -637,25 +637,6 @@ struct rx_solving_options_ind_s {
   // after every subject initialization.
   const unsigned char *covSetRd;
   int     covSetNrd;
-  // Per record interval cache of the covariates _update_par_ptr() reads strictly
-  // inside the interval (covCT0, covCT1) between sorted records covCI and
-  // covCI + 1, read at record covCIdx (the first 32 covariates): covCMask = set, covCLin = linear (the
-  // values at its two ends, covCV[state][k] = {y0, y1, t0, t1}), else a constant
-  // (covCV[state][k][0]), each for the read state 0 or 1 (inside a solver step
-  // or not).  Dropped by every subject initialization (covCKey = 0) and whenever
-  // the interval or its records change.
-  unsigned int covCMask[2];
-  unsigned int covCLin[2];
-  int covCKey;
-  int covCIdx;
-  int covCI;
-  int covCN;
-  int covCIx0;
-  int covCIx1;
-  int covCState;
-  double covCT0;
-  double covCT1;
-  double covCV[2][32][4];
   // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
   // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
   int    errExt;

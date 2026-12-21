@@ -11,8 +11,8 @@
 ## New features
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
-  constant; linear from the two end records) is kept per subject and interval instead of searched and filtered on every
-  call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.
+  constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
+  and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.
 
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
