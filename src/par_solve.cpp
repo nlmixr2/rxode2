@@ -10041,7 +10041,7 @@ static bool rxDelayHistPeriodic(rx_solving_options_ind *ind,
       double *rec = rxDelayHistSlot(ind, nd);
       if (rec == NULL) return false;
       rxDelayRecRefit(f, stride, nd, inv, cEnd - ii, fEnd - (cEnd - ii), rec);
-      rec[stride - 3] += sh;
+      rec[stride - 3] = t1 - (m + 1) * ii;  // the dose time, as the data has it
       ind->delayHistN++;
       k++;
     }
@@ -10051,6 +10051,19 @@ static bool rxDelayHistPeriodic(rx_solving_options_ind *ind,
       memcpy(rec, runH + (size_t)k * stride, (size_t)stride * sizeof(double));
       rec[stride - 3] += sh;
       ind->delayHistN++;
+    }
+  }
+  // close the rounding gaps the shifted clock left between records (and at
+  // t1), so a delay() read at a copy's dose time sees the step before it
+  double tol = 64.0 * DBL_EPSILON *
+    fmax(fmax(1.0, fabs(cEnd)), fmax(fabs(t1), nCopy * ii));
+  for (int r = 0; r < ind->delayHistN; ++r) {
+    double *rec = ind->delayHist + (size_t)r * stride;
+    double next = r + 1 < ind->delayHistN ?
+      ind->delayHist[(size_t)(r + 1) * stride + (stride - 3)] : t1;
+    double gap = next - (rec[stride - 3] + rec[stride - 2]);
+    if (gap != 0.0 && fabs(gap) <= tol && next > rec[stride - 3]) {
+      rec[stride - 2] = next - rec[stride - 3];
     }
   }
   ind->delayT0 = t1 - nCopy * ii;

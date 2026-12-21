@@ -144,7 +144,9 @@ RXG_FN double rxg_delay(const rxg_ctx *c, int i, double t, double T) {
   _rxg_noteLag(h, T);
   double td = t - c->curShift - T;
   int col = RXG_DCOL(i);
-  if (h->n == 0 || td <= h->t0 || col < 0) return h->ini[i];
+  // td within rounding of a step start (a dose time) reads the step before
+  double tol = 64.0*RXG_EPS*fmax(1.0, fabs(td));
+  if (h->n == 0 || td <= h->t0 + tol || col < 0) return h->ini[i];
   const int it = (RXG_HDEG + 1)*RXG_NDLY1;
   int lo = 0, hi = h->n - 1;
   while (lo < hi) {
@@ -152,11 +154,9 @@ RXG_FN double rxg_delay(const rxg_ctx *c, int i, double t, double T) {
     if (h->rec[mid*RXG_HREC + it] <= td) lo = mid; else hi = mid - 1;
   }
   if (lo > 0) {
-    // td on a step start the previous step ends on: the pre-dose value
-    double tol = 64.0*RXG_EPS*fmax(1.0, fabs(td));
     double st = h->rec[lo*RXG_HREC + it];
     RXG_GLOBAL const double *p = h->rec + (lo - 1)*RXG_HREC;
-    if (td - st <= tol && p[it + 1] > 0.0 && fabs(p[it] + p[it + 1] - st) <= tol) lo--;
+    if (td - st <= tol && p[it + 1] > 0.0 && p[it] + p[it + 1] >= st - tol) lo--;
   }
   RXG_GLOBAL const double *r = h->rec + lo*RXG_HREC;
   double s = (td - r[it])/r[it + 1];

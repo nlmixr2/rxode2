@@ -62,18 +62,42 @@ rxTest({
       })
     }
     .pre <- 100 * exp(-0.3 * 4)
-    for (.m in c("dop853", "dop853+ros4")) {
+    ## ros4, dop5 and bs overshoot the dose time and interpolate back
+    for (.m in c("dop853", "dop853+ros4", "ros4", "dop5", "bs", "liblsoda")) {
       for (.tau in c(2, 0.7)) {
         .e <- et(amt = 100, time = 0, cmt = "y") |>
           et(amt = 100, time = 4, cmt = "y") |>
           et(c(.tau, .tau + 4, .tau + 4.5))
-        .s <- rxSolve(.f, .e, params = c(tau = .tau), method = .m,
-                      returnType = "data.frame")
+        .s <- rxSolve(.f, .e, params = c(tau = .tau), method = .m, returnType = "data.frame")
         expect_equal(.s$dl[1], 0, info = .m)
         expect_equal(.s$dl[2], .pre, tolerance = 1e-6, info = .m)
         expect_equal(.s$ddl[2], -0.3 * .pre, tolerance = 1e-5, info = .m)
-        expect_equal(.s$dl[3], (.pre + 100) * exp(-0.3 * 0.5), tolerance = 1e-6,
-                     info = .m)
+        expect_equal(.s$dl[3], (.pre + 100) * exp(-0.3 * 0.5), tolerance = 1e-6, info = .m)
+      }
+    }
+    ## a first dose off time zero, read through a rounded t - T
+    .e <- et(amt = 100, time = 0.1, cmt = "y") |> et(c(0.1 + 0.2, 0.5))
+    .s <- rxSolve(.f, .e, params = c(tau = 0.2), returnType = "data.frame")
+    expect_equal(.s$dl[1], 0)
+    expect_equal(.s$dl[2], 100 * exp(-0.3 * 0.2), tolerance = 1e-6)
+    ## steady state: dose times inside the periodic history and after it
+    .g <- function() {
+      ini({
+        k <- 0.05
+      })
+      model({
+        d/dt(y) <- -k * y
+        dl <- delay(y, tau)
+      })
+    }
+    .trough <- 100 * exp(-0.05 * 24) / (1 - exp(-0.05 * 24))
+    .e <- et(amt = 100, time = 0, cmt = "y", ss = 1, ii = 24, addl = 4) |>
+      et(c(12, 24, 36, 48, 60, 72, 84, 96))
+    for (.m in c("dop853", "ros4")) {
+      for (.tau in c(24, 36, 48, 60)) {
+        .s <- rxSolve(.g, .e, params = c(tau = .tau), method = .m, returnType = "data.frame")
+        .at <- (.s$time - .tau) %% 24 == 0
+        expect_equal(.s$dl[.at], rep(.trough, sum(.at)), tolerance = 1e-5, info = paste(.m, .tau))
       }
     }
   })
