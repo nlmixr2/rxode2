@@ -65,6 +65,19 @@ rxTest({
     expect_equal(.s$rx__sens_y2_BY_l__, -0.5 * 3 * 10 * exp(-0.5 * (5.7 - 7)), tolerance = 1e-8)
   })
 
+  test_that("the slope of past() is read only where the history is defined (#2780)", {
+    # not a number before t = -tau
+    .mod <- "y(0)<-10+p*2^1.5\nd/dt(y) <- -0.2*y\nd/dt(y2) <- -0.1*y2+delay(y,tau)\npast(y,tau)<-10+p*(t+2)^1.5"
+    .m <- rxode2(.mod, calcSens = "tau", calcJac = TRUE)
+    .m0 <- rxode2(.mod)
+    .ev <- et(c(0.5, 1, 1.9))
+    .s <- .solve(.m, .pars, .ev)
+    # only a smaller tau keeps the lookup in the history
+    .y <- lapply(0:2, function(.k) .solve(.m0, .pars - c(0, .k * 1e-3), .ev)$y2)
+    .fd <- (3 * .y[[1]] - 4 * .y[[2]] + .y[[3]]) / 2e-3
+    expect_equal(.s$rx__sens_y2_BY_tau__, .fd, tolerance = 1e-4)
+  })
+
   test_that("third-order sensitivities read the third derivative of past() (#2780)", {
     .mod <- "y(0)<-10\nd/dt(y) <- -0.2*y\nd/dt(y2) <- -0.1*y2+p*delay(y,2)\npast(y,2)<-10*exp(-p*t)"
     .expectOrders(.mod, et(c(0.5, 1, 1.9, 4, 8)), "p", 3L)
