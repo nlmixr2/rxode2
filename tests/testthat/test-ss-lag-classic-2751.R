@@ -210,6 +210,37 @@ rxTest({
     expect_warning(etTrans(.hand(rbind(.dose(100, 3), .dose(40, 2))), .m), .warn)
     expect_no_warning(etTrans(.hand(rbind(.dose(100, 2), .dose(40, 2), .dose(60, 2))), .m))
   })
+  test_that("tables with addl repeats solve as their repeats written out", {
+    .row <- function(time, evid, amt, ii = 0, addl = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, addl = addl, evid = evid, cmt = "central")
+    }
+    .ss <- function(time, stop) {
+      rbind(.row(time, 10109, 20, 24), .row(time, 10108, -20, 24), .row(time, 10101, 20), .row(stop, 10101, -20))
+    }
+    .plain <- function(start, stop) rbind(.row(start, 10101, 20), .row(stop, 10101, -20))
+    .o <- .row(seq(0.5, 40, by = 0.5), 0, 0)
+    .solve <- function(d) {
+      suppressWarnings(rxSolve(.m, rbind(d, .o), returnType = "data.frame")$central)
+    }
+    .cases <- list(
+      list(
+        rbind(.row(0, 10101, 20, 10, 1), .row(2, 10101, -20, 10, 1), .ss(10, 12)),
+        rbind(.plain(0, 2), .plain(10, 12), .ss(10, 12))
+      ),
+      list(
+        rbind(.row(0, 10101, 20, 12, 2), .row(12, 10101, -20, 12, 2), .ss(34, 36)),
+        rbind(.plain(0, 12), .plain(12, 24), .plain(24, 36), .ss(34, 36))
+      ),
+      list(
+        rbind(.row(0, 10101, 20, 12, 1), .row(6, 10101, -20, 12, 1), .ss(10, 12)),
+        rbind(.plain(0, 6), .plain(12, 18), .ss(10, 12))
+      )
+    )
+    for (.c in .cases) {
+      expect_no_warning(etTrans(rbind(.c[[1]], .o), .m))
+      expect_equal(.solve(.c[[1]]), .solve(.c[[2]]), tolerance = 1e-5)
+    }
+  })
   test_that("swapped ss=2 twins with one ii solve the same", {
     .o <- data.frame(
       id = 1,
