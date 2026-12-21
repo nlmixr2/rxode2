@@ -183,14 +183,20 @@ static int chainBolus(rxLcAdjReq *q, const LcRow *rows, const double *rbar, doub
   return 1;
 }
 
+// the slot bars' chain into grad[ncs]
+static void firstOrderSlots(const rxLcAdjReq *q, const double *pbar, double *grad, int nSlot) {
+  const int ncs = q->ncs;
+  for (int s = 0; s < nSlot && q->dslot != NULL; s++)
+    for (int m = 0; m < ncs; m++) grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
+}
+
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
                      const std::vector<int> &stops, const double *pbar, const double *rbar, double *grad, int nSlot,
                      int set) {
   const int ncs = q->ncs;
   for (int m = 0; m < ncs; m++) grad[m] = 0.0;
-  for (int s = 0; s < nSlot && q->dslot != NULL; s++)
-    for (int m = 0; m < ncs; m++) grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
+  firstOrderSlots(q, pbar, grad, nSlot);
   secondOrderSlots(q, grad, nSlot, set);
   for (int j = 0; j < q->nDose; j++) {
     const int k = rowOf(ti, q->doseRec[j]);
@@ -204,6 +210,18 @@ static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector
   return 1;
 }
 
+// the central amount at the observation at record idx (see buildSeed)
+static double cenAmtAt(const LcRow *rows, int nt, int idx, int cen) {
+  // an observation at the time of the row before it (an infusion stop, a bolus, another observation) has no row of
+  // its own: its amount is what the last row up to it ended with, plus the dose that entered at that time
+  int k = -1;
+  for (int r = 0; r < nt && rows[r].idx <= idx; r++) k = r;
+  // (before the first row, at the first record time: the amount the first row starts with)
+  double cenAmt = k >= 0 ? rows[k].after[cen] : 0.0;
+  if ((k < 0 || rows[k].idx != idx) && k + 1 < nt) cenAmt = rows[k + 1].before[cen];
+  return cenAmt;
+}
+
 // seeds on the central amount (and its lane sensitivities) and the direct 1/v1 term of C = A / v1
 static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, int set, double *seed,
                       double *direct) {
@@ -215,15 +233,7 @@ static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, in
     double *sd = &seed[((size_t)o * nA + cen) * nl1];
     sd[0] += wPred[o] / v1;
     for (int e = 0; e < q->nLane; e++) sd[1 + e] += wLane[(size_t)o * q->nLane + e];
-    // an observation at the time of the row before it (an infusion stop, a bolus, another observation) has no row of
-    // its own: its amount is what the last row up to it ended with, plus the dose that entered at that time
-    int k = -1;
-    for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
-    // (before the first row, at the first record time: the amount the first row starts with, and nothing but this
-    // direct term depends on a slot there)
-    double cenAmt = k >= 0 ? rows[k].after[cen] : 0.0;
-    if ((k < 0 || rows[k].idx != q->obsRow[o]) && k + 1 < nt) cenAmt = rows[k + 1].before[cen];
-    direct[1] -= wPred[o] * cenAmt / (v1 * v1);
+    direct[1] -= wPred[o] * cenAmtAt(rows, nt, q->obsRow[o], cen) / (v1 * v1);
   }
 }
 
