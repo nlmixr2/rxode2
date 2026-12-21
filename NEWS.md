@@ -2188,8 +2188,8 @@
   them (#2751).
 - A classic infusion's stop row with `addl`, written right after a start
   row with `addl` (same `evid`, rate and `ii`, stopping within one `ii`), now
-  closes that row's repeats with its own, in turn, and a reset that cuts its
-  repeats short ends the rest.  A grouped table whose plain infusion's repeat
+  closes that row's repeats with its own, in turn, when that start row is the
+  one open start until then.  A grouped table whose plain infusion's repeat
   overlaps a later lagged steady-state infusion pairs that infusion's stop in
   data order again, without a warning (#2782).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
