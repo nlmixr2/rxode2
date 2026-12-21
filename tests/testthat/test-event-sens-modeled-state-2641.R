@@ -1,0 +1,70 @@
+rxTest({
+  # A modeled rate()/dur() that reads a state: its event sensitivities read the
+  # state and its sensitivities, so the stop removes the forcing its start added
+  # only when it reads them where the start did; read at the stop, a residual
+  # forcing kept the dosed compartment's sensitivity off 0 after the infusion
+  # (rxode2#2641).
+  .p <- c(tka = log(0.8), b = 0.1)
+  .modText <- function(line) {
+    paste0(
+      "ka <- exp(tka)\n",
+      line,
+      "\n",
+      "d/dt(depot) <- -ka * depot\n",
+      "d/dt(central) <- ka * depot - central / 10\n"
+    )
+  }
+  .nm <- function(...) {
+    .a <- c(...)
+    paste0("rx__sens_", .a[1], "_BY_", paste(.a[-1], collapse = "_BY_"), "__")
+  }
+  # central is not empty when the infusion into depot starts, and a second
+  # infusion starts while the first runs
+  .obs <- c(1, 2.5, 4, 6, 9, 12, 15, 24, 48, 240)
+  .ev <- function(rate) {
+    et(time = 0, amt = 20, cmt = "central") |>
+      et(time = 1, amt = 100, rate = rate, cmt = "depot") |>
+      et(time = 3, amt = 50, rate = rate, cmt = "depot") |>
+      et(.obs)
+  }
+
+  .cases <- list(
+    list(line = "rate(depot) <- 10 + b*ka*central", rate = -1),
+    list(line = "dur(depot) <- 2 + b*ka*central/10", rate = -2)
+  )
+
+  for (.c in .cases) {
+    test_that(paste("event sensitivities of a modeled infusion reading a state:", .c$line), {
+      .m <- rxode2(.modText(.c$line), calcSens = names(.p), calcSens2 = names(.p))
+      .e <- .ev(.c$rate)
+      .sv <- function(pp) {
+        .s <- as.data.frame(rxSolve(.m, pp, .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+        .s[.s$time %in% .obs, ]
+      }
+      .s <- .sv(.p)
+      h <- 3e-5
+      for (.q in names(.p)) {
+        .a <- .p
+        .a[.q] <- .a[.q] + h
+        .b <- .p
+        .b[.q] <- .b[.q] - h
+        .u <- .sv(.a)
+        .l <- .sv(.b)
+        for (.st in c("depot", "central")) {
+          .fd <- (.u[[.st]] - .l[[.st]]) / (2 * h)
+          expect_equal(.s[[.nm(.st, .q)]], .fd, tolerance = 1e-5, info = paste(.c$line, .st, .q))
+          for (.r in names(.p)) {
+            .fd2 <- (.u[[.nm(.st, .r)]] - .l[[.nm(.st, .r)]]) / (2 * h)
+            expect_equal(.s[[.nm(.st, .r, .q)]], .fd2, tolerance = 1e-5, info = paste(.c$line, .st, .r, .q))
+          }
+        }
+      }
+      # the depot is empty long after the infusions, and so are its sensitivities
+      .last <- .s[.s$time == 240, ]
+      expect_lt(abs(.last$depot), 1e-6)
+      for (.q in names(.p)) {
+        expect_lt(abs(.last[[.nm("depot", .q)]]), 1e-6, label = paste(.c$line, .q))
+      }
+    })
+  }
+})
