@@ -111,6 +111,26 @@ rxTest({
     }
   })
 
+  test_that("the arrival a modeled alag() moves reaches a lone rxDelayD() in f() (#2780)", {
+    .p <- c(k = 0.2, l = 0.7, tau = 2)
+    .m <- rxode2(
+      "y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- -0.1*y2\nalag(y2) <- l\nf(y2) <- 1-0.5*rxDelayD(y, tau)",
+      calcSens = names(.p),
+      calcJac = TRUE
+    )
+    .s <- .solve(.m, .p, et(amt = 3, time = 5, cmt = "y2") |> et(8))
+    .y2 <- quote(3 * (1 + 5 * k * exp(-k * (5 + l - tau))) * exp(-0.1 * (3 - l)))
+    expect_equal(.s$y2, eval(.y2, as.list(.p)), tolerance = 1e-7)
+    for (.q in names(.p)) {
+      expect_equal(
+        .s[[paste0("rx__sens_y2_BY_", .q, "__")]],
+        eval(stats::D(.y2, .q), as.list(.p)),
+        tolerance = 1e-6,
+        info = .q
+      )
+    }
+  })
+
   test_that("alag() reading delay() uses fd at an order the jump refuses (#2780)", {
     .lag <- "d/dt(y2) <- -0.1*y2\nalag(y2) <- l*delay(y, 2)/10"
     .nm <- c("k", "l")

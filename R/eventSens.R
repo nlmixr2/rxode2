@@ -1736,7 +1736,7 @@
       exists(.fn, envir = model, inherits = FALSE) &&
         exists(.ln, envir = model, inherits = FALSE) &&
         (length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L ||
-          grepl("delay(", as.character(get(.fn, envir = model)), fixed = TRUE))
+          grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(get(.fn, envir = model)), perl = TRUE))
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
       .l <- .rxEventSensLagAtDose(get(.ln, envir = model), exclude)
