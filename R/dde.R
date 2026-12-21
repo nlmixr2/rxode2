@@ -907,7 +907,7 @@
 }
 
 # Bolus rows, read as the jump mirroring reads them: columns in any case, a
-# missing evid from amt, evid 1 or 4 (or evid 0 with an amt, no dv and mdv not
+# missing evid from amt (and mdv), evid 1 or 4 (or evid 0 with an amt, no dv and mdv not
 # 1), and no rate or dur (an infusion leaves the state continuous).
 .rxDelaySensJumpBolus <- function(ev) {
   .col <- function(x) {
@@ -925,7 +925,8 @@
   .amt <- .num("amt", NA_real_)
   .hasAmt <- !is.na(.amt) & .amt != 0
   .isDose <- if (is.null(.col("evid"))) {
-    .hasAmt
+    # without evid the solver reads mdv as the event id
+    .hasAmt & (is.null(.col("mdv")) | .num("mdv", 1) %in% 1)
   } else {
     .evid <- .num("evid", NA_real_)
     .obsDose <- if (is.null(.col("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
