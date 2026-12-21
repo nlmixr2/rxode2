@@ -32,6 +32,8 @@ rxTest({
       rbind(.at(.st, 3), .at(.sp, -1)),
       # the plain stop is past the ss start's first repeat
       rbind(.at(.st, 1), .at(.sp, 20)),
+      # only the stop's addl repeat takes another start
+      rbind(.st, .at(.st, 1), .at(.sp, -3, ii = 2, addl = 1)),
       # the plain starts and stops repeat by addl
       rbind(.at(.st, 1, ii = 2, addl = 1), .at(.sp, -3, ii = 2, addl = 1))
     )) {
@@ -40,10 +42,23 @@ rxTest({
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
+  test_that("a same-rate start before the ss start, stopped after its repeating stop", {
+    .d <- rbind(.at(.h, 10), .at(.s, 10), .at(.late, 10), .at(.st, 5), .at(.sp, 45))
+    expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
+    expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
+  })
+  test_that("an ss stop row's repeats leave an earlier plain start open", {
+    # a later ss record keeps its own stop, as written out
+    .s2 <- .at(rbind(.h, .st), 12)
+    .d <- rbind(.h, .s, .at(.st, 10), transform(.sp, ii = 24, addl = 2), .s2, .at(.sp, 9), .at(.sp, 35))
+    expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
+    expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
+  })
   test_that("an infusion longer than ii with a plain infusion in its first interval", {
     # either start could own either stop: the table reads as written out
     .a <- .ssLagAddl(.m, .ssLagDose("drate", 600, 1))
     .d <- rbind(.a, .at(.st, 1), .at(.sp, -2))
+    expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
     expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
   })
   # the classic records of an ss dose row repeating every 12 by addl
