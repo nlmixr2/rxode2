@@ -219,6 +219,7 @@ static void buildSeed(const rxLcAdjReq *q, const LcRow *rows, int nt, int nA, in
 // an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which misses
 // the dose parameters' paths into that observation
 static int obsAtDoseCovered(rxLcAdjReq *q, const LcRow *rows, int nt, int nA) {
+  if (!q->dA && !q->dLag && !q->dRate && !q->dDur) return 1;  // no dose parameters: nothing missed
   for (int o = 0; o < q->nObs; o++) {
     int k = -1;
     for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
@@ -244,6 +245,18 @@ static int checkReq(rxLcAdjReq *q) {
   return 1;
 }
 
+// the chain of each seed set's bars into its block of q->grad (0 with why set when not covered)
+static int chainSets(rxLcAdjReq *q, struct rx_solving_options_ind_s *ind, const LcRow *rows, int nt,
+                     const std::vector<int> &ti, const std::vector<double> &pbar, const std::vector<double> &rbar,
+                     int nSlot, int nS) {
+  const std::vector<int> stops = infStops(ind);
+  for (int s = 0; s < nS; s++)
+    if (!chainBars(q, rows, nt, ti, stops, &pbar[(size_t)nSlot * s], &rbar[(size_t)nt * 7 * s],
+                   q->grad + (size_t)s * q->ncs, nSlot))
+      return 0;
+  return 1;
+}
+
 extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q) {
   q->why = 0;
   q->msg = "";
@@ -252,7 +265,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   int nt = 0;
   const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
   if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
-  if ((q->dA || q->dLag || q->dRate || q->dDur) && !obsAtDoseCovered(q, rows, nt, nA)) return 0;
+  if (!obsAtDoseCovered(q, rows, nt, nA)) return 0;
   const int nS = q->nSet > 1 ? q->nSet : 1;   // seed sets: one costate pass each over the one tape
   const size_t sz = (size_t)q->nObs * nA * nl1;
   std::vector<double> seed(sz * nS, 0.0), pbar((size_t)nSlot * nS, 0.0), rbar((size_t)nt * 7 * nS, 0.0);
@@ -264,12 +277,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   if (!lcSweep(ind, &a)) return refuseSweep(q, a.why);
   if (a.nTape != nt) return refuse(q, 34, "tape rows and sweep rows differ");
   for (size_t i = 0; i < pbar.size(); i++) pbar[i] += direct[i];
-  const std::vector<int> stops = infStops(ind);
-  for (int s = 0; s < nS; s++)
-    if (!chainBars(q, rows, nt, ti, stops, &pbar[(size_t)nSlot * s], &rbar[(size_t)nt * 7 * s],
-                   q->grad + (size_t)s * q->ncs, nSlot))
-      return 0;
-  return 1;
+  return chainSets(q, ind, rows, nt, ti, pbar, rbar, nSlot, nS);
 }
 
 // ---- test hook (R helper .rxLinCmtAdjGrad): arms the callback with a request held in R vectors -------------------
