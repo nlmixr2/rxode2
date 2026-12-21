@@ -9842,9 +9842,9 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
       M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec), 0);
     } else {
       ind->_newind = infus[w].ni;
-      // with doseAtRecord dR/dtheta reads its dose record's covariates, as updateRate()/updateDur() read rate()/dur() (#2727)
-      int oRec = ind->recCovPos;
-      if (infus[w].raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, infus[w].raw) + 1;
+      // dR/dtheta reads the covariates updateRate()/updateDur() read rate()/dur() with (#2727)
+      int oRec = ind->recCovPos, pos = getModeledCovPos(ind, infus[w].raw);
+      if (pos > 0) ind->recCovPos = pos;
       calc_lhs(cSub, infus[w].tF, A, ind->lhs);
       ind->recCovPos = oRec;
     }

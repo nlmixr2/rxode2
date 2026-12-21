@@ -1,7 +1,8 @@
 rxTest({
-  # With doseAtRecord the event-sensitivity rows of a modeled rate()/dur() read
-  # the dose record's covariates, as the forward rate()/dur() does (#2718),
-  # also in the windows a lagged steady state pushes (#2727).
+  # With doseAtRecord, or addlKeepsCov alone, the event-sensitivity rows of a
+  # modeled rate()/dur() read the dose record's covariates, as the forward
+  # rate()/dur() does (#2718), also in the windows a lagged steady state
+  # pushes (#2727).
   .obs <- data.frame(
     id = 1,
     time = seq(0.5, 30, by = 0.5),
@@ -55,36 +56,39 @@ rxTest({
         paste0("event sensitivities of a lagged modeled ", .kind, "() read the dose record's covariates: ", .n),
         {
           .d <- rbind(do.call(rbind, lapply(.regs[[.n]], .dose, kind = .kind)), .obs)
-          for (.tie in c("evid", "data")) {
-            .sol <- function(m, p) {
-              suppressMessages(suppressWarnings(rxSolve(
-                m,
-                p,
-                .d,
-                returnType = "data.frame",
-                doseAtRecord = TRUE,
-                durAtDoseTime = TRUE,
-                rateAtDoseTime = TRUE,
-                tieOrder = .tie,
-                atol = 1e-12,
-                rtol = 1e-12,
-                ssAtol = 1e-12,
-                ssRtol = 1e-12,
-                ssAtolSens = 1e-12,
-                ssRtolSens = 1e-12,
-                cores = 1,
-                method = "liblsoda"
-              )))
+          for (.opt in c("doseAtRecord", "addlKeepsCov")) {
+            for (.tie in c("evid", "data")) {
+              .sol <- function(m, p) {
+                suppressMessages(suppressWarnings(rxSolve(
+                  m,
+                  p,
+                  .d,
+                  returnType = "data.frame",
+                  doseAtRecord = .opt == "doseAtRecord",
+                  addlKeepsCov = .opt == "addlKeepsCov",
+                  durAtDoseTime = TRUE,
+                  rateAtDoseTime = TRUE,
+                  tieOrder = .tie,
+                  atol = 1e-12,
+                  rtol = 1e-12,
+                  ssAtol = 1e-12,
+                  ssRtol = 1e-12,
+                  ssAtolSens = 1e-12,
+                  ssRtolSens = 1e-12,
+                  cores = 1,
+                  method = "liblsoda"
+                )))
+              }
+              .s <- .sol(.ms, .p)
+              .fd <- function(h) {
+                .up <- .dn <- .p
+                .up["tq"] <- .p[["tq"]] + h
+                .dn["tq"] <- .p[["tq"]] - h
+                (.sol(.m0, .up)$central - .sol(.m0, .dn)$central) / (2 * h)
+              }
+              .rich <- (4 * .fd(1e-3) - .fd(2e-3)) / 3
+              expect_equal(.s$rx__sens_central_BY_tq__, .rich, tolerance = 1e-6)
             }
-            .s <- .sol(.ms, .p)
-            .fd <- function(h) {
-              .up <- .dn <- .p
-              .up["tq"] <- .p[["tq"]] + h
-              .dn["tq"] <- .p[["tq"]] - h
-              (.sol(.m0, .up)$central - .sol(.m0, .dn)$central) / (2 * h)
-            }
-            .rich <- (4 * .fd(1e-3) - .fd(2e-3)) / 3
-            expect_equal(.s$rx__sens_central_BY_tq__, .rich, tolerance = 1e-6)
           }
         }
       )
