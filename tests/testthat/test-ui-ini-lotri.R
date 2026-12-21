@@ -160,4 +160,59 @@ rxTest({
     .ui <- 1 %>% .gen()
     expect_equal(.ui$iniDf$name, "tka")
   })
+
+  test_that("a lost on.exit() handler does not leak the ini() stash (#2786)", {
+    .tok <- function(callers) {
+      .t <- new.env(parent = emptyenv())
+      .t$callers <- callers
+      .t
+    }
+    .dead <- (function() environment())()
+    expect_true(.rxIniOrphaned(.tok(list(.dead))))
+    expect_false(.rxIniOrphaned(.tok(list(.dead, environment()))))
+    expect_false(.rxIniOrphaned(.tok(list())))
+    # user code replaces the handler: the stash survives the handler ...
+    .replaced <- function() {
+      ini({
+        tv <- 1
+      })
+      on.exit(NULL, add = FALSE)
+      invisible()
+    }
+    .replaced()
+    .t <- .rxState$lastIniToken
+    expect_false(is.null(.t))
+    # ... but its calling function is gone, which model() now detects
+    expect_true(.rxIniOrphaned(.tok(.t$callers[1L])))
+    # a throwing earlier handler also leaves the stash
+    .throws <- function() {
+      on.exit(stop("exit handler"))
+      ini({
+        tv <- 1
+      })
+      invisible()
+    }
+    expect_error(.throws(), "exit handler")
+    .t2 <- .rxState$lastIniToken
+    expect_true(.rxIniOrphaned(.tok(.t2$callers[1L])))
+    # model() drops an orphaned stash
+    .t$callers <- .t$callers[1L]
+    .t2$callers <- .t2$callers[1L]
+    .rxIniDropOrphaned()
+    expect_null(.rxState$lastIniToken)
+    expect_null(.rxState$lastIni)
+    # a live caller still hands its ini() to a helper's model()
+    .helperModel <- function() {
+      model({
+        a <- tv
+      })
+    }
+    .live <- function() {
+      ini({
+        tv <- 1
+      })
+      .helperModel()
+    }
+    expect_equal(.live()$iniDf$name, "tv")
+  })
 })
