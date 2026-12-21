@@ -1882,18 +1882,18 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
              provRecs.count(r.rec) != 0 || subj.pairRecs.count(r.rec) == 0) &&
             (!byOcc || r.occ == occ);
         };
-        // the starts and stops left, in time order (a start first at a tie):
-        // (when, 0 start or 1 stop, record)
+        // the starts and stops left, in time order and at a tie in record
+        // order, as the records sort: (when, record, 0 start or 1 stop)
         std::vector<std::tuple<at_t, int, int>> ev;
         at_t startAt, stopAt;
         for (const auto& r : starts) {
           if (!left(r)) continue;
-          ev.emplace_back(atOf(r), 0, r.rec);
+          ev.emplace_back(atOf(r), r.rec, 0);
           if (r.rec == w.startRec) startAt = atOf(r);
         }
         for (const auto& r : stops) {
           if (!left(r)) continue;
-          ev.emplace_back(atOf(r), 1, r.rec);
+          ev.emplace_back(atOf(r), r.rec, 1);
           if (r.rec == w.stopRec) stopAt = atOf(r);
         }
         std::sort(ev.begin(), ev.end());
@@ -1903,9 +1903,9 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         int startLo = 0, startHi = -1, stopLo = 0, stopHi = -1, open = 0;
         for (const auto& e : ev) {
           const at_t& when = std::get<0>(e);
-          if (std::get<1>(e) == 0) {
+          if (std::get<2>(e) == 0) {
             open++;
-            int rec = std::get<2>(e);
+            int rec = std::get<1>(e);
             bool tied = when == startAt && rec != w.startRec &&
               subj.droppedStarts.count(rec) != 0;
             if (when < startAt || (tied && rec < w.startRec)) startLo++;
