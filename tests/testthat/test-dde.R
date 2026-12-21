@@ -48,6 +48,36 @@ rxTest({
     expect_equal(unname(rxModelVars(.m)$flags[["hasDelay"]]), 1L)
   })
 
+  test_that("delay() at a dose's breaking point reads the pre-dose value (#2754)", {
+    ## the history is left-continuous at a dose: at t = t_dose + T a later
+    ## dose reads the value just before it, as the first dose always did
+    .f <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        dl <- delay(y, tau)
+        ddl <- rxDelayD(y, tau)
+      })
+    }
+    .pre <- 100 * exp(-0.3 * 4)
+    for (.m in c("dop853", "dop853+ros4")) {
+      for (.tau in c(2, 0.7)) {
+        .e <- et(amt = 100, time = 0, cmt = "y") |>
+          et(amt = 100, time = 4, cmt = "y") |>
+          et(c(.tau, .tau + 4, .tau + 4.5))
+        .s <- rxSolve(.f, .e, params = c(tau = .tau), method = .m,
+                      returnType = "data.frame")
+        expect_equal(.s$dl[1], 0, info = .m)
+        expect_equal(.s$dl[2], .pre, tolerance = 1e-6, info = .m)
+        expect_equal(.s$ddl[2], -0.3 * .pre, tolerance = 1e-5, info = .m)
+        expect_equal(.s$dl[3], (.pre + 100) * exp(-0.3 * 0.5), tolerance = 1e-6,
+                     info = .m)
+      }
+    }
+  })
+
   test_that("delay()'s first argument must be an ODE state, not a parameter", {
     ## delay() interpolates the dense history of a differential state, so its
     ## first argument must have a d/dt() defined.  Passing a parameter

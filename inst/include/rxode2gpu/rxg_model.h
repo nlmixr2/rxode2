@@ -138,7 +138,7 @@ RXG_FN void _rxg_noteLag(rxg_hist *h, double T) {
 
 // State i at t - T (model time t): the constant pre-history before the
 // history starts, otherwise the interpolant of the step holding t - T (the
-// last step's, extrapolated, past its end)
+// last step's, extrapolated, past its end; the earlier step at a boundary)
 RXG_FN double rxg_delay(const rxg_ctx *c, int i, double t, double T) {
   rxg_hist *h = c->hist;
   _rxg_noteLag(h, T);
@@ -150,6 +150,13 @@ RXG_FN double rxg_delay(const rxg_ctx *c, int i, double t, double T) {
   while (lo < hi) {
     int mid = (lo + hi + 1)/2;
     if (h->rec[mid*RXG_HREC + it] <= td) lo = mid; else hi = mid - 1;
+  }
+  if (lo > 0) {
+    // td on a step start the previous step ends on: the pre-dose value
+    double tol = 64.0*RXG_EPS*fmax(1.0, fabs(td));
+    double st = h->rec[lo*RXG_HREC + it];
+    RXG_GLOBAL const double *p = h->rec + (lo - 1)*RXG_HREC;
+    if (td - st <= tol && p[it + 1] > 0.0 && fabs(p[it] + p[it + 1] - st) <= tol) lo--;
   }
   RXG_GLOBAL const double *r = h->rec + lo*RXG_HREC;
   double s = (td - r[it])/r[it + 1];
