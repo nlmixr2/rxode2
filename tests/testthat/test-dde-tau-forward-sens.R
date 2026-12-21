@@ -407,6 +407,11 @@ rxTest({
     .outEt <- .rxDelaySensJump2Events(.map2, as.et(.cov), .p)
     expect_true("WT" %in% names(.outEt))
     expect_equal(nrow(.outEt), nrow(.cov) + 1L)
+    # the solver's other names for amt and cmt are left alone
+    .alias <- data.frame(id = 1L, time = c(0, 0.7, 2.4), evid = c(1L, 0L, 0L), value = c(10, NA, NA), cmt = "depot")
+    expect_identical(.rxDelaySensJump2Events(.map2, .alias, .p), .alias)
+    .alias2 <- data.frame(id = 1L, time = c(0, 0.7, 2.4), evid = c(1L, 0L, 0L), amt = c(10, NA, NA), state = "depot")
+    expect_identical(.rxDelaySensJump2Events(.map2, .alias2, .p), .alias2)
     # a model reading the dose history gets no mirrored doses
     .mh <- rxode2(paste0(.txtDepot, "\nnd <- dosenum()"), calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
     .maph <- .rxDelaySensJump2Map(.mh)
