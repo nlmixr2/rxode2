@@ -10932,7 +10932,9 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
       if (!isSameTimeDop(xout, xp)) {
         dc.obs_next    = last_key_i + 1;
         dc.segment_end = i - 1;
-        if (dc.obs_next <= dc.segment_end) {
+        // a histRec model closes every obs on its own, so with delay() run
+        // the (empty) segment anyway: it records the history up to the reset
+        if (dc.obs_next <= dc.segment_end || (rxModelHistRec && ind->delayHistOn)) {
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
           idid = denseSegmentSolve(rx, op, ind, neq, c_dydt, xp, xout, yp,
