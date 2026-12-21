@@ -246,6 +246,14 @@ rxTest({
     .b <- as.data.frame(rxSolve(.m, .df))
     expect_gt(max(abs(.a$rx__sens_central_BY_tau__)), 2)
     expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+    # and when chunked
+    .df2 <- as.data.frame(.ev |> et(id = 1:2))
+    .df2$k <- .p[["k"]]
+    .df2$tau <- .p[["tau"]]
+    .f <- tempfile("rxDelayJump")
+    on.exit(unlink(paste0(.f, "*")), add = TRUE)
+    .c <- as.data.frame(rxSolve(.m, .df2, file = .f, chunkSize = 1))
+    expect_equal(.c$rx__sens_central_BY_tau__, rep(.a$rx__sens_central_BY_tau__, 2), tolerance = 1e-6)
   })
 
   test_that("a chunked solve applies the jump once", {
