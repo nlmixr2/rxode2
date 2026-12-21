@@ -1599,6 +1599,7 @@ struct etTransClassicSsSubj {
   // the start's input row of each stop row paired with an ss start, when
   // the two rows repeat alike: their records are that series' own (#2799)
   std::map<int, int> paired;
+  std::set<int> pairRecs; // the records of its pairs in `pairs`
   int occ = 0; // evid=3 resets read so far
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
@@ -1684,6 +1685,8 @@ static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
   std::vector<std::pair<int,int>>::iterator p =
     std::find(pairs.begin(), pairs.end(), std::make_pair(w.startRec, w.stopRec));
   if (p != pairs.end()) pairs.erase(p);
+  subj.pairRecs.erase(w.startRec);
+  subj.pairRecs.erase(w.stopRec);
   subj.paired.erase(w.stopRow);
   subj.wait.erase(subj.wait.begin() + k);
 }
@@ -1794,6 +1797,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
     pairs.emplace_back(w.startRec, rec);
+    st[cid].pairRecs.insert(w.startRec);
+    st[cid].pairRecs.insert(rec);
     if (rowIi == w.startIi && rowAddl == w.startAddl) {
       st[cid].paired[i] = w.startRow;
     }
@@ -1846,12 +1851,6 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
           other.insert(pr.first);
           if (pr.second != w.startRow) other.insert(pr.second);
         }
-        std::set<int> otherRec;
-        for (const auto& pr : pairs) {
-          if (pr.first == w.startRec && pr.second == w.stopRec) continue;
-          otherRec.insert(pr.first);
-          otherRec.insert(pr.second);
-        }
         std::pair<int, double> key(w.base, std::fabs(w.amt));
         const etTransClassicSsSeen& starts = subj.starts[key];
         const etTransClassicSsSeen& stops = subj.stops[key];
@@ -1860,7 +1859,9 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
           if (r.rec == w.startRec) occ = r.occ;
         }
         auto left = [&](const etTransClassicSsAt& r) {
-          return other.count(r.row) == 0 && otherRec.count(r.rec) == 0 &&
+          return other.count(r.row) == 0 &&
+            (r.rec == w.startRec || r.rec == w.stopRec ||
+             subj.pairRecs.count(r.rec) == 0) &&
             (!byOcc || r.occ == occ);
         };
         // the starts and stops left, in time order (a start first at a tie)

@@ -130,7 +130,14 @@ rxTest({
       .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
       .r[.r$resetno == 2 & .r$time < 60, "central"]
     }
-    .got <- .solve(rbind(transform(.st, time = 50), .reset, .occ2))
+    # a plain infusion that ended, and a start left open, before the reset
+    .got <- .solve(rbind(
+      transform(.st, time = 20),
+      transform(.sp, time = 25),
+      transform(.st, time = 50),
+      .reset,
+      .occ2
+    ))
     expect_true(all(is.finite(.got)))
     expect_equal(.got, .solve(rbind(transform(.o[1, ], time = 50), .reset, .occ2)), tolerance = 1e-5)
   })
