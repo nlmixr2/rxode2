@@ -3275,6 +3275,53 @@ rxEventSensDeactivate <- function() {
   invisible(.Call(`_rxode2_eventSensDeactivate`))
 }
 
+#' Refuse a pruned second order built for other modeled dose quantities
+#'
+#' A second order pruned around a modeled alag/F/rate/dur or mtime()
+#' (`.rxSensEventPrune()`) carries the fingerprint `rx__sensEvFp__~<hash>` of
+#' those quantities and the parameters each reads (`.rxSensEventFp()`).  When
+#' the model text no longer gives the same fingerprint (edited after pruning),
+#' the pruned rows and first-order structural zeros would be read as 0.
+#'
+#' Run by `rxode2()` for every sensitivity model, whatever its event-sensitivity
+#' mode (the finite-difference fallback reads the pruned layout too).
+#'
+#' @param obj A parsed model.
+#' @return invisibly `NULL`; an error on a mismatch.
+#' @noRd
+.rxSensEventFpCheck <- function(obj) {
+  .mv <- rxModelVars(obj)
+  .fp <- regmatches(
+    .mv$model["normModel"],
+    gregexpr("(?m)^rx__sensEvFp__[~=][0-9]+(\\.[0-9]*)?([eE][+]?[0-9]+)?(?=;|$)", .mv$model["normModel"], perl = TRUE)
+  )[[1]]
+  if (length(.fp) == 0L) {
+    return(invisible(NULL))
+  }
+  map <- .rxEventSensMap(obj)
+  .st <- map$states
+  if (is.null(map)) {
+    ## every sensitivity pruned: the physical ODE states, no parameter
+    .st <- grep("^rx__", .mv$normal.state, value = TRUE, invert = TRUE)
+  }
+  .s <- .rxLoadPrune(obj, doConst = FALSE)
+  .vars <- unique(c(map$sensParams, map$map2$q))
+  .ex <- .rxSensEventExprs(.s, .st)
+  .now <- .rxSensEventFp(.ex, .st, .vars)
+  ## read as a number (a rewrite may use scientific notation); an mtime() whose
+  ## value did not load cannot be fingerprinted
+  .old <- suppressWarnings(as.numeric(sub("^rx__sensEvFp__[~=]", "", .fp)))
+  if (anyNA(.old) || any(.old != as.numeric(.now)) || length(setdiff(.s$..mtimeVars, .s$..mtimeOrd)) > 0L) {
+    stop(
+      "the model's pruned sensitivities were built for other modeled ",
+      "alag()/f()/rate()/dur()/mtime() (or parameters moving them) than the model has now; ",
+      "rebuild the sensitivities from the edited model, or build them with prune = FALSE",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
 #' Assemble the event-sensitivity information for a built model
 #'
 #' Combines the resolved mode, the index map, and the symbolic total-derivative
