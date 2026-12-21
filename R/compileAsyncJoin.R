@@ -116,11 +116,7 @@
   on.exit(
     {
       .rxCompileAsyncSync()
-      unlink(.p$lock, recursive = TRUE)
-      if (!is.null(.p$mk)) {
-        unlink(.p$mk)
-      }
-      unlink(c(.p$tmp, paste0(.p$tmp, c(".out", ".err"))))
+      .rxCompileAsyncRemoveFiles(.p)
     },
     add = TRUE
   )

@@ -100,7 +100,6 @@ rxTest({
     )
   })
 
-
   test_that("a Jacobian that reads the history: the frozen-W step of ros4s (#2385)", {
     .ev <- et(amt = 10, cmt = "y") |> et(c(0.7, 1.8, 2.9, 4, 5.1, 6.2, 7.3, 8.4))
     .expectFd("d/dt(y) <- -ka*y\nd/dt(z) <- y*delay(y, 1.3) - k*z", .ev, c(ka = 0.8, k = 0.3))
