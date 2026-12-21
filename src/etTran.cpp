@@ -2099,6 +2099,8 @@ struct etTransClassicSs {
 struct etTransClassicSsOpen {
   int n = 0;
   std::multimap<double, int> rep;
+  // a repeat stop was counted: the table does not say which start it closed
+  bool repStop = false;
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing
@@ -2123,7 +2125,8 @@ struct etTransClassicSsState {
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
 // cid (an addl repeat when `rep`); the starts open at it.  A repeat counts
 // from its own time, not from its dose row's place in the data, and a stop
-// that closes nothing is not counted (#2751).
+// that closes nothing is not counted; -1 once a repeat stop has closed one,
+// since whose start it closed is not known (#2751).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
                                  double amt, double time, bool rep) {
   int wh, cmt, wh100, whI, wh0;
@@ -2142,11 +2145,15 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
       ++r;
       continue;
     }
-    if (r->second > 0) o.n++;
-    else if (o.n > 0) o.n--;
+    if (r->second > 0) {
+      o.n++;
+    } else if (o.n > 0) {
+      o.n--;
+      o.repStop = true;
+    }
     r = o.rep.erase(r);
   }
-  int ret = o.n;
+  int ret = o.repStop ? -1 : o.n;
   if (amt > 0) o.n++;
   else if (o.n > 0) o.n--;
   return ret;
@@ -2169,7 +2176,8 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 // unless the open starts are all these ss records, ss=2 with one ii and start
 // time (their sum is the same either way), or the other stops come at this
 // one's time; wait for those (#2751).
-static void etTransClassicSsAmbiguous(etTransClassicSsSubj& sub,
+static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
+                                      etTransClassicSsSubj& sub,
                                       int base, double amt, double ii,
                                       double time, int nOpen) {
   std::vector<etTransClassicSs>& wait = sub.wait;
@@ -2187,8 +2195,14 @@ static void etTransClassicSsAmbiguous(etTransClassicSsSubj& sub,
   wait.erase(it, wait.end());
   // a plain start of that evid and rate may take the stop instead
   if (nOpen != (int)rows.size()) exempt = false;
-  int left = std::max(nOpen, (int)rows.size()) - 1;
-  if (rows.empty() || exempt || left <= 0) return;
+  if (rows.empty() || exempt) return;
+  if (nOpen < (int)rows.size()) {
+    // the open starts are not known: another stop may be theirs
+    st.ambiguous.insert(st.ambiguous.end(), rows.begin(), rows.end());
+    return;
+  }
+  int left = nOpen - 1;
+  if (left <= 0) return;
   sub.pend.push_back({base, std::fabs(amt), time, left, false, rows});
 }
 
@@ -2228,7 +2242,8 @@ static void etTransClassicSsFinish(etTransClassicSsState& st) {
 // Index in `wait` of the ss record that a hand-encoded record takes, or -1.
 // Sets `unknown` when a stop's owner is not known and the fitting ss records
 // are dropped from `wait`.
-static int etTransClassicSsPick(etTransClassicSsSubj& sub, int base,
+static int etTransClassicSsPick(etTransClassicSsState& st,
+                                etTransClassicSsSubj& sub, int base,
                                 bool isInfrm, double amt, double ii, double time,
                                 bool fixedInf, int nOpen, bool& unknown) {
   std::vector<etTransClassicSs>& wait = sub.wait;
@@ -2249,7 +2264,7 @@ static int etTransClassicSsPick(etTransClassicSsSubj& sub, int base,
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      etTransClassicSsAmbiguous(sub, base, amt, ii, time, nOpen);
+      etTransClassicSsAmbiguous(st, sub, base, amt, ii, time, nOpen);
       unknown = true;
       return -1;
     }
@@ -2314,7 +2329,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   bool isStop = !isInfrm && amt < 0;
   if (isStop && fixedInf) etTransClassicSsPendStop(st, sub, base, -amt, time);
   bool unknown = false;
-  int found = etTransClassicSsPick(sub, base, isInfrm, amt, ii, time,
+  int found = etTransClassicSsPick(st, sub, base, isInfrm, amt, ii, time,
                                    fixedInf, nOpen, unknown);
   if (unknown || found == -1) return -1;
   return etTransClassicSsAttach(wait, found, rec, isInfrm, isStop, fixedInf,

@@ -114,6 +114,22 @@ rxTest({
       .row(22, 0, 0)
     )
     expect_warning(etTrans(.p, .m), .warn)
+    # the repeat stop (at 11) may be the ss start's own
+    .p <- rbind(.row(0, 10101, 20), .row(1, 10101, -20, 10, 1), .ss(10, 10109), .row(13, 10101, -20), .row(20, 0, 0))
+    expect_warning(etTrans(.p, .m), .warn)
+    # ss=2 twins with one ii, a plain start that may take a stop, and a repeat stop
+    .p <- rbind(
+      .row(0, 10101, 20),
+      .row(1, 10101, -20, 10, 1),
+      .row(9, 10101, 20),
+      .ss(10, 10119),
+      .ss(10, 10119),
+      .row(12, 10101, -20),
+      .row(13, 10101, -20),
+      .row(14, 10101, -20),
+      .row(20, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), .warn)
     # a repeat start at the ss stop's time is not open at it
     .p <- rbind(
       .row(0, 10101, 20, 12, 1),
