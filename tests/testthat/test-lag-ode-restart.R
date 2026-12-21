@@ -99,4 +99,22 @@ rxTest({
       expect_equal(r$eff2, ref$eff2, tolerance = 1e-5, info = meth)
     }
   })
+
+  test_that("a delay() model whose d/dt() reads lag() agrees across dense solvers", {
+    # delay() sends every method through the dense driver
+    m <- rxode2("
+      v <- 10
+      c0 <- central / v
+      s <- lag0(s) + c0
+      d/dt(central) <- -k * delay(central, 0.5)
+      d/dt(eff) <- 0.2 * (s - eff)
+    ")
+    .f <- function(meth) {
+      suppressWarnings(rxSolve(m, c(k = 0.3), .et, atol = 1e-10, rtol = 1e-10, method = meth)$eff)
+    }
+    ref <- .f("dop853")
+    for (meth in c("liblsoda", "cvode", "dop5", "bs", "ros4")) {
+      expect_equal(.f(meth), ref, tolerance = 1e-4, info = meth)
+    }
+  })
 })
