@@ -316,11 +316,33 @@ rxTest({
     .expectPairs(.run(.M, .p3[1, ], .evR))
     .evRD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
     .expectPairs(.run(.M, .p3[1, ], .evRD))
+    # with declared blocks of the model states (the tangents' jump feeds the model states' vector)
+    .Mb <- .M
+    .Mb$jac <- c(.Mb$jac, list(blk = cbind(.M$tan[, 1:2], matrix(-1L, 2, ncol(.M$tan) - 2))))
+    .expectPairs(.run(.Mb, .p3[1, ], .evRD))
     # three subjects, two records on the depot (one before the dose has gone), and with a dose at the same time
     .evRM <- .ev3(function(t) data.frame(time = t, evid = c(6, 1), amt = c(0.6, 25), cmt = "depot"))
     .rRM <- .run(.M, .p3, .evRM)
     .expectPairs(.rRM)
     expect_identical(.run(.M, .p3, .evRM, cores = 4L)$pair, .rRM$pair)
+    .expectPairs(.run(.Mb, .p3, .evRM))
+    # a dose before the multiply record at one time
+    .evDM <- do.call(
+      rbind,
+      lapply(1:3, function(.i) {
+        cbind(
+          id = .i,
+          data.frame(
+            time = c(0, 0.5, 1, 2, 3, 3, 4, 8, 12, 16),
+            evid = c(1, 0, 0, 0, 1, 6, 0, 0, 0, 0),
+            amt = c(100, 0, 0, 0, 25, 0.6, 0, 0, 0, 0),
+            cmt = c("depot", rep("central", 3), "depot", "depot", rep("central", 4))
+          )
+        )
+      })
+    )
+    .expectPairs(.run(.M, .p3, .evDM))
+    .expectPairs(.run(.Mb, .p3, .evDM))
     .evR2 <- .ev3(
       function(t) data.frame(time = t, evid = 6, amt = 0.6, cmt = "depot"),
       at = list(c(0.4, 4), 1, c(0.5, 7))
@@ -573,7 +595,7 @@ rxTest({
       .tan <- cbind(rbind(2:3, 4:5), matrix(-1L, 2, 4))
       set.seed(3)
       .cv <- cbind(matrix(rnorm(8), 4, 2), matrix(0, 4, 4))
-      .go <- function(ev) {
+      .go <- function(ev, cv = .cv) {
         .rxAdjointSeeded(
           .mx,
           .p3[1, ],
@@ -586,7 +608,7 @@ rxTest({
           ssAtol = 1e-11,
           ssRtol = 1e-11,
           maxSS = 100000L,
-          passes = list(list(.cv)),
+          passes = list(list(cv)),
           jac = .jac,
           pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(list(matrix(0, 4, 1))))
         )
@@ -621,6 +643,8 @@ rxTest({
       # F reads the directions (the depot): the multiply's first-order term raw F_p x (the replayed pre-record state)
       .evD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
       expect_true(all(is.na(.chk(.evD)$pairK[[1]][[1]])))
+      # seeds on the depot's tangents: its jump's first-order terms are not formed, so NA rather than a wrong number
+      expect_true(all(is.na(.go(.evD, matrix(rnorm(24), 4, 6))$grad[[1]][[1]])))
       # a second multiply, one before the dose has gone
       .evD2 <- et(amt = 100, cmt = "depot") |>
         et(time = 0.5, evid = 6, amt = 0.7, cmt = "depot") |>
