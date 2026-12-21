@@ -274,10 +274,32 @@
 
 .rxState$lastIni <- NULL
 .rxState$lastIniQ <- NULL
-# frames on the stack when the stashed ini() ran; model() uses it only when
-# called from one of them (#2703).  An abandoned stash keeps them until the
-# next ini() or model().
-.rxState$lastIniEnv <- NULL
+# token of the stashed ini(), so an error exit of its caller drops only it
+.rxState$lastIniToken <- NULL
+# what returnValue() gives in an on.exit() of a function exiting by error
+.rxIniNoReturn <- new.env(parent = emptyenv())
+
+#' Drop the stashed ini() when the function that called ini() errors
+#'
+#' Without this a model function that errors between `ini({})` and
+#' `model({})` leaves its ini for the next model without one (#2703).
+#'
+#' @param value `returnValue()` of the exiting caller
+#' @param token the token of the ini() the caller stashed
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropOnError <- function(value, token) {
+  if (
+    identical(value, .rxIniNoReturn) &&
+      identical(.rxState$lastIniToken, token)
+  ) {
+    .rxState$lastIni <- NULL
+    .rxState$lastIniQ <- NULL
+    .rxState$lastIniToken <- NULL
+  }
+  invisible()
+}
 
 #' Ini block for rxode2/nlmixr models
 #'
@@ -417,10 +439,23 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     )
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- bquote(.(substitute(x)))
-    .rxState$lastIniEnv <- c(
-      list(parent.frame()),
-      sys.frames()[seq_len(sys.nframe() - 1L)]
-    )
+    .token <- new.env(parent = emptyenv())
+    .rxState$lastIniToken <- .token
+    .caller <- parent.frame()
+    if (!identical(.caller, globalenv())) {
+      do.call(
+        base::on.exit,
+        list(
+          as.call(list(
+            .rxIniDropOnError,
+            as.call(list(base::returnValue, .rxIniNoReturn)),
+            .token
+          )),
+          add = TRUE
+        ),
+        envir = .caller
+      )
+    }
     return(invisible(.ini))
   }
   UseMethod("ini")
@@ -519,11 +554,6 @@ model <- function(
     }
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
-    .caller <- parent.frame()
-    if (!any(vapply(.rxState$lastIniEnv, identical, logical(1), .caller))) {
-      # a stale ini() from another call (one whose model() never ran)
-      .ini <- NULL
-    }
     if (is.null(.ini)) {
       .ini <- data.frame(
         ntheta = integer(0),
@@ -545,7 +575,7 @@ model <- function(
     }
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
-    .rxState$lastIniEnv <- NULL
+    .rxState$lastIniToken <- NULL
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
     # (#1416)

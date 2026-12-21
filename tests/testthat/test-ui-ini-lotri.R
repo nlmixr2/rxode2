@@ -78,5 +78,26 @@ rxTest({
       })
     }
     expect_equal(.withHelper()$iniDf$name, "tka")
+    # model() run by a helper of the function that called ini()
+    .modelHelper <- function() {
+      model({
+        ka <- exp(tka)
+      })
+    }
+    .withModelHelper <- function() {
+      ini({
+        tka <- 0.45
+      })
+      .modelHelper()
+    }
+    expect_equal(.withModelHelper()$iniDf$name, "tka")
+    # an abandoned ini() caught inside a model function does not leak into it
+    .tryBad <- function() {
+      try(.bad(), silent = TRUE)
+      model({
+        b <- 1
+      })
+    }
+    expect_equal(nrow(.tryBad()$iniDf), 0L)
   })
 })
