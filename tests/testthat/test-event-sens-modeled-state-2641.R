@@ -67,4 +67,20 @@ rxTest({
       }
     })
   }
+
+  test_that("third order of a lagged modeled rate() reading a state decays after the infusions", {
+    # the lag jumps the sensitivities at the start: the stop's third order reads
+    # the hierarchy the start's did, before that jump.  Only the decay is checked:
+    # the third order at the start is #2778.
+    .pl <- c(tka = log(0.8), tl = log(0.5))
+    .txt <- paste0(.modText("rate(depot) <- 10 + 0.1*ka*central"), "alag(depot) <- exp(tl)\n")
+    .m <- rxode2(.txt, calcSens = names(.pl), calcSens2 = names(.pl), calcSens3 = names(.pl))
+    .s <- as.data.frame(rxSolve(.m, .pl, .ev(-1), atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+    .last <- .s[.s$time == 240, ]
+    .cols <- grep("^rx__sens_depot_BY_", names(.s), value = TRUE)
+    expect_length(.cols, 2 + 4 + 8)
+    for (.col in .cols) {
+      expect_lt(abs(.last[[.col]]), 1e-6, label = .col)
+    }
+  })
 })
