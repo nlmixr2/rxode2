@@ -884,8 +884,15 @@
           return(character(0))
         }
         .ret <- vapply(symengine::free_symbols(.e), as.character, character(1))
-        # tad0(), tlast(), podo(), dosenum() ... read the dose history (time)
         .txt <- rxode2::rxFromSE(.e)
+        # first(x) and last(x) are constant within a subject
+        .txtNoFl <- gsub("\\b(first|last)\\([^()]*\\)", "", .txt)
+        .ret <- .ret[vapply(
+          .ret,
+          function(.v) grepl(paste0("\\b", gsub(".", "\\.", .v, fixed = TRUE), "\\b"), .txtNoFl),
+          logical(1)
+        )]
+        # tad0(), tlast(), podo(), dosenum() ... read the dose history (time)
         if (grepl(paste0("\\b(", paste(.rxToSEDualVarFunction, collapse = "|"), ")\\("), .txt)) {
           .ret <- c(.ret, "t")
         }

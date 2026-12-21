@@ -84,6 +84,10 @@ rxTest({
     expect_warning(.solve(.tauWt, .evCov), paste0(.w, ".*time-varying covariate 'WT'"))
     expect_warning(.solve(.tauWt, .evConst), NA)
     expect_warning(
+      .solve("d/dt(central) <- -k * delay(central, tau * exp(0.01 * first(WT)))", .evCov),
+      NA
+    )
+    expect_warning(
       .solve("alag(central) <- 0.5 * exp(0.01 * WT)\nd/dt(central) <- -k * delay(central, tau)", .evCov),
       paste0(.w, ".*time-varying covariate 'WT'")
     )
