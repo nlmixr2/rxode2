@@ -906,10 +906,10 @@
   )
 }
 
-# States a bolus goes into: only a bolus into the delayed state makes the jump
-# (an infusion leaves it continuous).  Columns are read in any case, a missing
-# evid from amt, and a missing or "(default)" cmt is the first state.
-.rxDelaySensJumpDosed <- function(ev, st) {
+# Bolus rows, read as the jump mirroring reads them: columns in any case, a
+# missing evid from amt, evid 1 or 4 (or evid 0 with an amt, no dv and mdv not
+# 1), and no rate or dur (an infusion leaves the state continuous).
+.rxDelaySensJumpBolus <- function(ev) {
   .col <- function(x) {
     .i <- c(match(x, names(ev)), match(x, tolower(names(ev))))
     .i <- .i[!is.na(.i)]
@@ -923,19 +923,28 @@
     suppressWarnings(as.numeric(if (is.factor(.v)) as.character(.v) else .v))
   }
   .amt <- .num("amt", NA_real_)
+  .hasAmt <- !is.na(.amt) & .amt != 0
   .isDose <- if (is.null(.col("evid"))) {
-    !is.na(.amt) & .amt != 0
+    .hasAmt
   } else {
-    .num("evid", NA_real_) %in% c(1, 4)
+    .evid <- .num("evid", NA_real_)
+    .obsDose <- if (is.null(.col("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
+    .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
   }
   for (.c in c("rate", "dur")) {
     .v <- .num(.c, 0)
     .isDose <- .isDose & (is.na(.v) | .v == 0)
   }
-  .cmt <- .col("cmt")
-  if (is.null(.cmt)) {
-    .cmt <- rep(NA, nrow(ev))
-  }
+  .isDose
+}
+
+# States a bolus goes into (a missing or "(default)" cmt is the first state);
+# only a bolus into the delayed state makes the jump.
+.rxDelaySensJumpDosed <- function(ev, st) {
+  .isDose <- .rxDelaySensJumpBolus(ev)
+  .i <- c(match("cmt", names(ev)), match("cmt", tolower(names(ev))))
+  .i <- .i[!is.na(.i)]
+  .cmt <- if (length(.i)) ev[[.i[1L]]] else rep(NA, nrow(ev))
   .cmt <- .cmt[.isDose]
   .num1 <- if (is.factor(.cmt)) rep(NA_integer_, length(.cmt)) else suppressWarnings(as.integer(.cmt))
   .ret <- ifelse(
