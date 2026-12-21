@@ -94,7 +94,17 @@ rxTest({
       # not interchangeable, but both stop at one time
       rbind(.two(15, 15), .ss(10109), .ss()),
       # one ss record, the only open start
-      rbind(.plain(0, 5, 12), .ss(10109))
+      rbind(.plain(0, 5, 12), .ss(10109)),
+      # ... whose stop comes before repeats of plain infusions
+      rbind(
+        .row(0, 10101, 20, 20, 1),
+        .row(2, 10101, 20, 20, 1),
+        .start(3),
+        .row(5, 10101, -20, 20, 1),
+        .row(8, 10101, -20, 20, 1),
+        .row(9, 10101, -20, 3, 1),
+        .ss(10109)
+      )
     )
     for (.c in .quiet) {
       expect_no_warning(etTrans(rbind(.c, .obs), .m))
@@ -102,6 +112,11 @@ rxTest({
     expect_warning(
       etTrans(rbind(.two(12, 15), .ss(10109), .ss(), .obs), .m),
       "which stop is whose.*rows: 5, 8$"
+    )
+    # a later ss record is the only open start at its repeat stop
+    expect_warning(
+      etTrans(rbind(.two(12, 25), .ss(10109), transform(.ss(10109), time = 20), .obs), .m),
+      "which stop is whose.*rows: 5$"
     )
     # a plain start may have the ss record's stop
     expect_warning(
