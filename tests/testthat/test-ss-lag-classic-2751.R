@@ -263,6 +263,50 @@ rxTest({
       expect_equal(.solve(.c[[1]]), .solve(.c[[2]]), tolerance = 1e-5)
     }
   })
+  test_that("ss=2 twins with one ii warn when a start opens between their stops", {
+    .row <- function(time, evid, amt, ii = 0, addl = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, addl = addl, evid = evid, cmt = "central")
+    }
+    .ss <- rbind(.row(0, 10119, 20, 24), .row(0, 10108, -20, 24), .row(0, 10101, 20))
+    .p <- rbind(
+      .ss,
+      .ss,
+      .row(2, 10101, -20),
+      .row(3, 10101, 20),
+      .row(5, 10101, -20),
+      .row(8, 10101, -20),
+      .row(9, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), "rows: 1, 4$")
+    # the start a repeat (at 13) of an earlier plain one
+    .ss10 <- transform(.ss, time = 10)
+    .p <- rbind(
+      .row(3, 10101, 20, 10, 1),
+      .row(4, 10101, -20),
+      .ss10,
+      .ss10,
+      .row(12, 10101, -20),
+      .row(15, 10101, -20),
+      .row(18, 10101, -20),
+      .row(19, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), .warn)
+  })
+  test_that("a model without alag() does not warn", {
+    .m0 <- suppressMessages(rxode2(function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        d / dt(central) <- -cl / v * central
+      })
+    }))
+    .x <- as.data.frame(etTrans(rbind(.dose(100, 1), .dose(40, 2), .obs), .m0))
+    .x <- .x[.x$EVID >= 100, ]
+    .h <- data.frame(id = 1, time = .x$TIME, amt = .x$AMT, ii = .x$II, evid = .x$EVID, cmt = "central")
+    expect_no_warning(etTrans(rbind(.h, .obs[, names(.h)]), .m0))
+  })
   test_that("swapped ss=2 twins with one ii solve the same", {
     .o <- data.frame(
       id = 1,

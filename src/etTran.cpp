@@ -1579,12 +1579,13 @@ struct etTransClassicSsOpen {
   int nAt = 0;
 };
 // ss records whose stop could be another start's, waiting for the `left`
-// other stops of their evid and rate: the stops all at `stop` swap nothing
+// other stops of their evid and rate: the stops all at `stop` swap nothing,
+// nor do any stops of `exempt` ss=2 twins, unless another start opens first
 struct etTransClassicSsPend {
   int base;
   double rate, stop;
   int left;
-  bool matters;
+  bool matters, exempt;
   std::vector<int> rows;
 };
 struct etTransClassicSsSubj {
@@ -1597,6 +1598,15 @@ struct etTransClassicSsState {
   // 1-based input rows of ss records whose stop could be another's (#2751)
   std::vector<int> ambiguous;
 };
+
+// A start at `time` of (base, rate) opens while a pending group still waits
+// for stops: it may take one of them (#2751)
+static void etTransClassicSsPendStart(etTransClassicSsSubj& sub, int base,
+                                      double rate, double time) {
+  for (etTransClassicSsPend& p : sub.pend) {
+    if (p.base == base && p.rate == rate && time != p.stop) p.matters = true;
+  }
+}
 
 // A repeat stop at `time` of (base, rate) may be the stop of any ss record
 // of them started before it: note those for the warning, and leave them to
@@ -1640,6 +1650,7 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
       if (o.n - atNow > nCo + 1) nCo++; // else it closes nothing
     } else if (r->second > 0) {
       o.n++;
+      etTransClassicSsPendStart(sub, base, std::fabs(amt), r->first);
     } else if (o.n > 0) {
       o.n--;
       etTransClassicSsRepStop(st, sub.wait, base, std::fabs(amt), r->first);
@@ -1649,6 +1660,7 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   int ret = std::max(o.n - atNow, 0);
   if (amt > 0) {
     o.n++;
+    etTransClassicSsPendStart(sub, base, amt, time);
     if (o.nAt > 0 && o.tStart == time) {
       o.nAt++;
     } else {
@@ -1698,8 +1710,8 @@ static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
   wait.erase(it, wait.end());
   // a plain start of that evid and rate may take the stop instead
   if (nOpen != (int)rows.size()) exempt = false;
-  if (rows.empty() || exempt) return;
-  if (nOpen < (int)rows.size()) {
+  if (rows.empty()) return;
+  if (!exempt && nOpen < (int)rows.size()) {
     // the open starts are not known: another stop may be theirs
     st.ambiguous.insert(st.ambiguous.end(), rows.begin(), rows.end());
     return;
@@ -1707,7 +1719,7 @@ static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
   // the other stops still to come; `co` repeat stops came at this time
   int left = nOpen - 1 - co;
   if (left <= 0) return;
-  sub.pend.push_back({base, std::fabs(amt), time, left, false, rows});
+  sub.pend.push_back({base, std::fabs(amt), time, left, false, exempt, rows});
 }
 
 // A hand-encoded fixed-rate stop at `time`: one of the other stops a pending
@@ -1722,7 +1734,7 @@ static void etTransClassicSsPendStop(etTransClassicSsState& st,
       ++g;
       continue;
     }
-    if (time != p.stop) p.matters = true;
+    if (!p.exempt && time != p.stop) p.matters = true;
     if (--p.left > 0) {
       ++g;
       continue;
