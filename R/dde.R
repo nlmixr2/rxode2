@@ -888,7 +888,7 @@
         .ret <- sub("^rx_SymPy_Res_", "", .ret)
         .txt <- rxode2::rxFromSE(.e)
         # first(x) and last(x) are constant within a subject
-        .txtNoFl <- gsub("\\b(first|last)\\([^()]*\\)", "", .txt)
+        .txtNoFl <- gsub("\\b(first|last)(\\((?:[^()]++|(?2))*\\))", "", .txt, perl = TRUE)
         .ret <- .ret[vapply(
           .ret,
           function(.v) grepl(paste0("\\b", gsub(".", "\\.", .v, fixed = TRUE), "\\b"), .txtNoFl),
