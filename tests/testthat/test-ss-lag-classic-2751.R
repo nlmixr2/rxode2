@@ -278,6 +278,21 @@ rxTest({
       .row(9, 0, 0)
     )
     expect_warning(etTrans(.p, .m), "rows: 1, 4$")
+    # a start at the first stop's time, in either row order, may take the later
+    .tl <- rbind(.row(5, 10101, -20), .row(8, 10101, -20), .row(9, 0, 0))
+    expect_warning(etTrans(rbind(.ss, .ss, .row(2, 10101, -20), .row(2, 10101, 20), .tl), .m), .warn)
+    expect_warning(etTrans(rbind(.ss, .ss, .row(2, 10101, 20), .row(2, 10101, -20), .tl), .m), .warn)
+    # a start at the later stop's time cannot take it
+    .p <- rbind(
+      .ss,
+      .ss,
+      .row(2, 10101, -20),
+      .row(5, 10101, 20),
+      .row(5, 10101, -20),
+      .row(8, 10101, -20),
+      .row(9, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
     # the start a repeat (at 13) of an earlier plain one
     .ss10 <- transform(.ss, time = 10)
     .p <- rbind(
