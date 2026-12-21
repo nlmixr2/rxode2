@@ -325,7 +325,8 @@ static inline int handleTlastInlineUpateDosingInformation(rx_solving_options_ind
 // (#2755).  handleTlastInline() can run more than once for a record, so the
 // records already counted at the compartment's last dose time are kept per
 // thread with the running sum after each; a history restored to an earlier
-// sum (or changed by an infusion) is matched through that sum.
+// sum (or changed by an infusion) is matched through that sum.  podo0()
+// with no argument is the sum of the compartment dosed last.
 struct rxSameTimeDose { int id, cmt, rec; double time, sum; };
 static inline std::vector<rxSameTimeDose>& rxSameTimeDoses() {
   RX_TLS_OBJ(static, std::vector<rxSameTimeDose>, v);
@@ -3109,6 +3110,12 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
     }
     if (moves) _esTlJump(&s, *defer);
+  } else if (moves && ind->curDoseS[c] != h.curDoseS) {
+    // a same-time bolus moves only podo()/dose() (#2755)
+    if (ind->esPendingJump != NULL) {
+      *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+    }
+    _esTlJump(&s, *defer);
   }
   free(s.L);
 }
