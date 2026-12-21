@@ -12116,7 +12116,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         boundary.resize(ind->n_all_times, 0);
         boundaryDose.resize(ind->n_all_times, 0);
         boundarySs1.resize(ind->n_all_times, 0);
-        boundaryOff.resize(ind->n_all_times, 0);
+        rxMemResize(adjointSweep, boundaryOff, ind->n_all_times, 0);
       }
       boundary[i] = rec.nStep(); boundaryDose[i] = doseRec.size(); boundarySs1[i] = ss1Steps.size();
       rk4sStampOffOrd(infusRec, offFrom, ++nBoundary, doseRec.size()); boundaryOff[i] = nBoundary;
