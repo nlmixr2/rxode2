@@ -132,4 +132,31 @@ rxTest({
     expect_equal(.evid, .solve(.m, .ss2first(.d), "data"), tolerance = 1e-6)
     expect_equal(.evid, .solve(.m, .d[1, ], "evid"), tolerance = 1e-6)
   })
+
+  test_that("a co-timed plain bolus of the same amount is not taken for the ss = 2 arrival", {
+    # the plain dose keeps its arrival, the ss = 2 regimen's is cancelled;
+    # f() reads the per-row covariate, so the two arrivals differ
+    .m <- function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        alag(central) <- 2
+        f(central) <- fr
+        d/dt(central) <- -cl / v * central
+      })
+    }
+    .d <- rbind(.row(100, 0, 0), .row(100, 24, 2), .row(40, 12, 1))
+    .d$fr <- c(0.5, 1, 1)
+    .obs2 <- .obs
+    .obs2$fr <- 1
+    .s <- function(d, to) {
+      rxSolve(.m, rbind(d, .obs2), tieOrder = to, returnType = "data.frame")$central
+    }
+    .evid <- .s(.d, "evid")
+    expect_equal(.evid, .s(.d[c(2, 1, 3), ], "evid"), tolerance = 1e-6)
+    # the ss = 1 regimen plus the plain dose after it
+    expect_equal(.evid, .s(.d[c(3, 1), ], "data"), tolerance = 1e-6)
+  })
 })

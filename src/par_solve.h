@@ -523,26 +523,16 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     return wh0 == wh0R && getDose(ind, r) == getDose(ind, reset) &&
       getIi(ind, r) == getIi(ind, reset);
   }
-  // A lagged ss bolus (or modeled dur() of 0) record `s` is followed by its own
-  // lagged start record: the same compartment and amount, a regular flag and
-  // no ii.  The n-th co-timed such ss record of a start kind pairs with the
-  // n-th start record of that kind, in record order; -1 when none.
+  // The lagged start record of the lagged ss record `s`: the record of the
+  // same compartment and kind with a regular flag that etTrans() linked to `s`
+  // as its dose row (ind->doseRow); -1 when there is none.
   static inline int ssLagStartRecord(rx_solving_options_ind *ind, int s) {
+    if (ind->doseRow == NULL) return -1;
     int ev = getEvid(ind, s);
-    double t = getAllTimes(ind, s), amt = getDose(ind, s);
     int evStart = ev - _rxRawFlg(ev) + EVID0_REGULAR;
-    int rank = 0, wh, cmt, wh100, whI, wh0;
-    for (int r = 0; r < s; ++r) {
-      int e = getEvid(ind, r);
-      if (e < 100 || getAllTimes(ind, r) != t || getDose(ind, r) != amt ||
-          e - _rxRawFlg(e) + EVID0_REGULAR != evStart) continue;
-      getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
-      if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) rank++;
-    }
-    for (int r = 0; r < ind->n_all_times_orig; ++r) {
-      if (getEvid(ind, r) != evStart || getAllTimes(ind, r) != t ||
-          getDose(ind, r) != amt || getIi(ind, r) != 0.0) continue;
-      if (rank-- == 0) return r;
+    for (int r = s + 1; r < ind->n_all_times_orig; ++r) {
+      if (r + ind->doseRow[r] == s && ind->doseRow[r] != 0 &&
+          getEvid(ind, r) == evStart) return r;
     }
     return -1;
   }
