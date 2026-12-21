@@ -1601,6 +1601,7 @@ struct etTransClassicSsSubj {
   std::map<int, int> paired;
   std::set<int> pairRecs; // the records of its pairs in `pairs`
   std::set<int> droppedStarts; // the start records of pairings dropped
+  std::set<std::pair<int, double>> droppedKeys; // and their (evid, rate)
   int occ = 0; // evid=3 resets read so far
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
@@ -1689,6 +1690,7 @@ static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
   subj.pairRecs.erase(w.startRec);
   subj.pairRecs.erase(w.stopRec);
   subj.droppedStarts.insert(w.startRec);
+  subj.droppedKeys.insert(std::make_pair(w.base, std::fabs(w.amt)));
   subj.paired.erase(w.stopRow);
   subj.wait.erase(subj.wait.begin() + k);
 }
@@ -1824,7 +1826,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
 // start: the start's rank among the starts matches the stop's among the stops
 // that close an open start, as the existing pairing reads them.  The records
 // of other pairs, and of other ss series paired with stop rows that repeat
-// alike, are left out.
+// alike, are left out, a provisional one only until a pairing drops.
 // Otherwise either of two starts could own the stop (another start between
 // the ss start and its stop, or before it and still open), and the pairing is
 // dropped so the records pair as they do written out row by row; a drop can
@@ -1847,13 +1849,27 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
       for (size_t k = 0; k < wait.size(); ++k) {
         const etTransClassicSs& w = wait[k];
         if (w.stopRec < 0) continue;
+        std::pair<int, double> key(w.base, std::fabs(w.amt));
+        // once a pairing of this evid and rate drops, the other provisional
+        // ones are ranked with the rest, as written out they are not paired
+        std::set<int> provRows, provRecs;
+        if (subj.droppedKeys.count(key) != 0) {
+          for (const etTransClassicSs& w2 : wait) {
+            if (w2.stopRec < 0 || &w2 == &w ||
+                key != std::make_pair(w2.base, std::fabs(w2.amt))) {
+              continue;
+            }
+            provRows.insert(w2.stopRow);
+            provRecs.insert(w2.startRec);
+            provRecs.insert(w2.stopRec);
+          }
+        }
         std::set<int> other;
         for (const auto& pr : subj.paired) {
-          if (pr.first == w.stopRow) continue;
+          if (pr.first == w.stopRow || provRows.count(pr.first) != 0) continue;
           other.insert(pr.first);
           if (pr.second != w.startRow) other.insert(pr.second);
         }
-        std::pair<int, double> key(w.base, std::fabs(w.amt));
         const etTransClassicSsSeen& starts = subj.starts[key];
         const etTransClassicSsSeen& stops = subj.stops[key];
         int occ = 0;
@@ -1863,7 +1879,7 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         auto left = [&](const etTransClassicSsAt& r) {
           return other.count(r.row) == 0 &&
             (r.rec == w.startRec || r.rec == w.stopRec ||
-             subj.pairRecs.count(r.rec) == 0) &&
+             provRecs.count(r.rec) != 0 || subj.pairRecs.count(r.rec) == 0) &&
             (!byOcc || r.occ == occ);
         };
         // the starts and stops left, in time order (a start first at a tie):
