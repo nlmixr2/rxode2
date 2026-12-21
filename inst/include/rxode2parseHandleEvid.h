@@ -2682,9 +2682,9 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   int K = _esWinKindK(kind);
   // the dosing tables read the state the start read them at (#2641)
   double *yT = _esOnY(ind, onPos, y0, neq, 1);
-  if (tF != xout || _esWinFWhI(ind, kind) != ind->whI) {
+  if (tF != xout || _esWinFWhI(ind, kind) != ind->whI || yT != y0) {
     // f() is read when the infusion started (as _esWindow2 reads it), and so are
-    // a modeled rate()/dur() and its alag()
+    // a modeled rate()/dur() and its alag(), with the state the start read them at
     double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
     if (bF == NULL) {
       _esEv3Free(&tr);
