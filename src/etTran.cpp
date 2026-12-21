@@ -1555,6 +1555,70 @@ static inline int etTransCompanionDoseRow(int k, int i) {
   return k == 0 ? -1 : i;
 }
 
+// A hand-encoded lagged steady-state infusion (classic evids, which etTrans()
+// does not link): its ss record, waiting for its INFRM, start and stop
+// (#2732).
+struct etTransClassicSs {
+  int cid, row, base;
+  double amt, ii, time;
+  bool infrm, start;
+  int startRec; // the start's record, before sorting
+};
+
+// Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
+// fit waiting ss record w?  Each ss record takes one of each.
+static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
+                                        double amt, double ii, double time,
+                                        bool fixedInf) {
+  if (isInfrm) return !w.infrm && amt == -w.amt && ii == w.ii && time == w.time;
+  if (ii != 0.0) return false;
+  if (amt > 0) return !w.start && amt == w.amt && time == w.time;
+  return w.start && fixedInf && amt == -w.amt && time >= w.time;
+}
+
+// For hand-encoded classic record `rec` (input row i), the input row of the
+// lagged ss record whose companion it is, else -1; a stop is paired with that
+// ss record's start in `pairs`.  Without this, co-timed twins sort apart from
+// their companions and lose them (#2732).  A companion follows its ss record
+// in the data; the first waiting ss record it fits takes it.
+static int etTransClassicSsLink(std::vector<etTransClassicSs>& wait, int cid,
+                                int i, int rec, int evid, double amt, double ii,
+                                double time, bool lagged,
+                                std::vector<std::pair<int,int>>& pairs) {
+  if (!wait.empty() && wait.front().cid != cid) wait.clear();
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  int base = evid - _rxRawFlg(evid);
+  bool fixedInf = _rxIsFixedInf(whI);
+  if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
+    if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
+                              whI == EVIDF_MODEL_DUR_ON)) {
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1});
+    }
+    return -1;
+  }
+  bool isInfrm = wh0 == EVID0_INFRM;
+  if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
+  for (size_t k = 0; k < wait.size(); ++k) {
+    etTransClassicSs& w = wait[k];
+    if (w.base != base || !etTransClassicSsFits(w, isInfrm, amt, ii, time, fixedInf)) {
+      continue;
+    }
+    int row = w.row;
+    if (isInfrm) {
+      w.infrm = true;
+    } else if (amt > 0) {
+      w.start = true;
+      w.startRec = rec;
+    } else {
+      pairs.emplace_back(w.startRec, rec);
+      wait.erase(wait.begin() + k);
+    }
+    return row;
+  }
+  return -1;
+}
+
 // A row that is a dose whatever its other columns hold; evidMode 0 reads
 // 'amt' alone, 1 an 'evid' column and 2 an 'mdv' column standing in for it
 static inline bool etTransRowSurelyDose(int i, const IntegerVector &inEvid,
@@ -2569,6 +2633,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // (addl repeat dose, the dose record it repeats) (rxode2#1583)
   std::vector<std::pair<int,int>> addlParents;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
+  std::vector<etTransClassicSs> classicSs;  // see etTransClassicSsLink()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
@@ -3700,7 +3765,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // when it carries covariate data: a translated table's implied records
       // carry none.  A lag that reads a state needs a stop at every lagged
       // dose's data time (not at a stop's).
-      bool lagCmt = false, lagState = false;
+      bool lagCmt = false, lagState = false, classicLagged = false;
       if (classicEvid) {
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
@@ -3710,6 +3775,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             lagged = (wCmt + 1 == curAlag[jj]);
           }
         }
+        classicLagged = lagged;
         lagCmt = lagged && rowHasCovData((int)i);
         // not a stop (a replacement or multiplication may set 0 or less); an
         // infusion's stop, modeled rate()/dur() included, moves with its start
@@ -3776,7 +3842,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             idxInput.push_back(k == 0 ? (int)i : -1);
             addlCovDose.push_back(-1);
             recImplied.push_back(k == 0 ? 0 : 1);
-            doseRow.push_back(etTransCompanionDoseRow(k, (int)i));
+            doseRow.push_back(classicEvid ?
+                              etTransClassicSsLink(classicSs, cid, (int)i,
+                                                   (int)evid.size() - 1,
+                                                   ev.evid[k], ev.amt[k],
+                                                   ev.ii[k], ev.time[k],
+                                                   classicLagged, infPairs) :
+                              etTransCompanionDoseRow(k, (int)i));
           } else {
             idxInput.push_back(addlKeepsCov ? (int)i : -1);
             // the dose it repeats, when it does not keep that dose's covariates

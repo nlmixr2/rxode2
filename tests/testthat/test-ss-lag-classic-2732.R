@@ -1,0 +1,63 @@
+rxTest({
+  # Co-timed lagged ss infusions written as hand-encoded classic evids (each
+  # group: ss record, INFRM, start, stop in data order) keep their own
+  # companions, whatever their ss flags, as the same doses written as data
+  # rows do (rxode2#2732)
+  .mod <- function(kind) {
+    .extra <- switch(kind, mrate = "rate(central) <- 20;", mdur = "dur(central) <- 3;", "")
+    eval(parse(
+      text = sprintf(
+        "function() { ini({ cl <- 1; v <- 10 }); model({ alag(central) <- 2; %s d/dt(central) <- -cl/v*central }) }",
+        .extra
+      )
+    ))
+  }
+  .obs <- data.frame(
+    id = 1,
+    time = seq(0.5, 30, by = 0.5),
+    amt = 0,
+    ss = 0,
+    ii = 0,
+    evid = 0,
+    cmt = "central",
+    rate = 0
+  )
+  .dose <- function(kind, amt, ss) {
+    data.frame(
+      id = 1,
+      time = 0,
+      amt = amt,
+      ss = ss,
+      ii = 24,
+      evid = 1,
+      cmt = "central",
+      rate = switch(kind, drate = 20, ddur = amt / 3, mrate = -1, mdur = -2)
+    )
+  }
+  # the classic records etTrans() makes of one dose row
+  .hand <- function(m, d) {
+    .x <- as.data.frame(etTrans(rbind(d, .obs[1, ]), m))
+    .x <- .x[.x$EVID >= 100, ]
+    data.frame(id = 1, time = .x$TIME, amt = .x$AMT, ii = .x$II, evid = .x$EVID, cmt = "central")
+  }
+  .solve <- function(m, d, obs, ...) {
+    suppressMessages(suppressWarnings(
+      rxSolve(m, rbind(d, obs), returnType = "data.frame", ...)$central
+    ))
+  }
+  .handObs <- .obs[, c("id", "time", "amt", "ii", "evid", "cmt")]
+  for (.kind in c("drate", "ddur", "mrate", "mdur")) {
+    .m <- suppressMessages(.mod(.kind))
+    test_that(paste("hand-encoded co-timed lagged ss twins keep their own records:", .kind), {
+      for (.f in list(c(1, 2), c(2, 1), c(2, 2), c(1, 1), c(3, 2), c(2, 3))) {
+        for (.tie in c("evid", "data")) {
+          .a <- .dose(.kind, 100, .f[1])
+          .b <- .dose(.kind, 40, .f[2])
+          .want <- .solve(.m, rbind(.a, .b), .obs, tieOrder = .tie)
+          .got <- .solve(.m, rbind(.hand(.m, .a), .hand(.m, .b)), .handObs, tieOrder = .tie)
+          expect_equal(.got, .want, tolerance = 1e-5, label = paste(.f, collapse = "/"))
+        }
+      }
+    })
+  }
+})
