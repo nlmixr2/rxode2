@@ -174,6 +174,15 @@ static void secondOrderSlots(const rxLcAdjReq *q, double *grad, int nSlot, int s
     }
 }
 
+// the chain of a bolus dose (dose j, its row k) into grad[ncs]; 0 with why set when not covered
+static int chainBolus(rxLcAdjReq *q, const LcRow *rows, const double *rbar, double *grad, int j, int k) {
+  const DoseIn d = doseIn(q, j);
+  if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
+  const double *rb = &rbar[(size_t)k * 7];
+  for (int m = 0; m < q->ncs; m++) grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
+  return 1;
+}
+
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
                      const std::vector<int> &stops, const double *pbar, const double *rbar, double *grad, int nSlot,
@@ -186,14 +195,11 @@ static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector
   for (int j = 0; j < q->nDose; j++) {
     const int k = rowOf(ti, q->doseRec[j]);
     if (k < 0) continue;  // after the last observation: no effect
-    const DoseIn d = doseIn(q, j);
     if (q->doseInf[j]) {
-      if (!chainInfusion(q, rows, nt, ti, rbar, grad, stops, j, k, d)) return 0;
+      if (!chainInfusion(q, rows, nt, ti, rbar, grad, stops, j, k, doseIn(q, j))) return 0;
       continue;
     }
-    if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
-    const double *rb = &rbar[(size_t)k * 7];
-    for (int m = 0; m < ncs; m++) grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
+    if (!chainBolus(q, rows, rbar, grad, j, k)) return 0;
   }
   return 1;
 }
