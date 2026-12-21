@@ -235,4 +235,14 @@ rxTest({
     .b <- rxSolve(rxode2(.ode, calcSens = "tlag"), events = .ev, params = .pars, atol = 1e-12, rtol = 1e-12)$eff
     expect_equal(.b, .a, tolerance = 1e-8)
   })
+
+  test_that("a chunked solve applies the jump once", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"))
+    .ev <- .scen$doseT0 |> et(id = 1:2)
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p))
+    .f <- tempfile("rxDelayJump")
+    on.exit(unlink(paste0(.f, "*")), add = TRUE)
+    .b <- as.data.frame(rxSolve(.m, .ev, params = .p, file = .f, chunkSize = 1))
+    expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+  })
 })
