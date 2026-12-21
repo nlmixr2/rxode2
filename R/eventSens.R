@@ -747,7 +747,9 @@
 #'
 #' A state-dependent lag is evaluated at the dose's own time (or the initial
 #' state), so its d(tau)/dp needs the sensitivities at that time; the jump
-#' runtime only has them at the arrival time, so such models use "fd".
+#' runtime only has them at the arrival time, so such models use "fd".  A lag
+#' that reads delay() is read from the history, so it uses "fd" only at the
+#' orders the jump refuses for the right-hand side.
 #'
 #' @param obj rxode2 model (or model variables)
 #' @param map result of `.rxEventSensMap(obj)`
@@ -774,7 +776,10 @@
     }
     ## a delay() is read from the history, at any time; its duration is not
     .hold <- .rxEventSensDelayHold(get(.symName, envir = .model))
-    if (.rxEventSensDelayTauState(.hold$calls, map$states)) {
+    if (
+      .rxEventSensDelayTauState(.hold$calls, map$states) ||
+        (length(.hold$calls) > 0L && !.rxEventSensLagOrderOk(.model, map))
+    ) {
       return(TRUE)
     }
     .sym <- .hold$sym
@@ -786,6 +791,27 @@
     }
   }
   FALSE
+}
+
+#' Can the jump move a dose at the orders the model carries?
+#'
+#' The second order refuses a right-hand side with delay() and the third one that
+#' reads the time (`.rxEventSensDerivs()`, `.rxEventSensInfo()`).
+#' @param model Loaded symbolic model.
+#' @param map result of `.rxEventSensMap(obj)`.
+#' @return `TRUE` when neither applies.
+#' @noRd
+.rxEventSensLagOrderOk <- function(model, map) {
+  if (is.null(map$map2)) {
+    return(TRUE)
+  }
+  .rhs <- paste0("rx__d_dt_", map$states, "__")
+  .delay <- vapply(
+    .rhs[vapply(.rhs, exists, logical(1), envir = model, inherits = FALSE)],
+    function(.n) grepl("delay(", as.character(get(.n, envir = model)), fixed = TRUE),
+    logical(1)
+  )
+  !any(.delay) && (is.null(map$map3) || .rxEventSensAuto(model, map$states))
 }
 
 #' Decode which compartments carry modeled alag/F/rate/dur
@@ -1246,6 +1272,14 @@
     .dg <- symengine::D(hold$sym, symengine::Symbol(.call$ph))
     if (as.character(.dg) == "0") {
       next
+    }
+    if (.call$fun == "rxDelayD3") {
+      stop(
+        "event sensitivities need a derivative of the delayed state '",
+        .call$state,
+        "' in f()/alag()/rate()/dur() beyond the third, which is not supported; use eventSens = \"fd\"",
+        call. = FALSE
+      )
     }
     .s <- if (.call$state %in% .statesSE) {
       paste0("rx__sens_", states[match(.call$state, .statesSE)], "_BY_", param, "__")
@@ -2651,6 +2685,15 @@
     perl = TRUE
   )
   expr <- .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
+  # a parameter or state named like a function (gamma) is _rxNotFun_gamma in codegen
+  for (.nm in intersect(c(plainParams, names(delayCmt)), .rxSupportedFuns())) {
+    expr <- gsub(
+      paste0("(?<![A-Za-z0-9_.])", .nm, "(?![A-Za-z0-9_.]|\\s*\\()"),
+      paste0("_rxNotFun_", .nm),
+      expr,
+      perl = TRUE
+    )
+  }
   # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
   .m <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_.]*", expr, perl = TRUE)
   regmatches(expr, .m) <- lapply(regmatches(expr, .m), gsub, pattern = ".", replacement = "_DoT_", fixed = TRUE)

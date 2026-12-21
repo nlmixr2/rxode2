@@ -80,6 +80,34 @@ rxTest({
     expect_equal(.m$eventSens, "fd")
   })
 
+  test_that("alag() reading delay() uses fd at an order the jump refuses (#2780)", {
+    .lag <- "d/dt(y2) <- -0.1*y2\nalag(y2) <- l*delay(y, 2)/10"
+    .nm <- c("k", "l")
+    .rhs <- paste0("y(0)<-10\nd/dt(y) <- -k*delay(y, 1)\n", .lag)
+    expect_equal(rxode2(.rhs, calcSens = .nm, calcJac = TRUE)$eventSens, "jump")
+    expect_equal(rxode2(.rhs, calcSens = .nm, calcSens2 = .nm, calcJac = TRUE)$eventSens, "fd")
+    .time <- paste0("y(0)<-10\nd/dt(y) <- -k*y*t\n", .lag)
+    expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcJac = TRUE)$eventSens, "jump")
+    expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcSens3 = "l", calcJac = TRUE)$eventSens, "fd")
+  })
+
+  test_that("parameters named like functions compile in the delay() terms (#2780)", {
+    .txt <- "y(0)<-10\nd/dt(y) <- -0.2*y\nd/dt(y2) <- 0\nf(y2) <- delay(y, gamma)\nalag(y2) <- beta*delay(y, 2)/10"
+    .m <- rxode2(.txt, calcSens = c("gamma", "beta"), calcJac = TRUE)
+    .s <- .solve(.m, c(gamma = 2, beta = 0.7), et(amt = 3, time = 5, cmt = "y2") |> et(8))
+    .l <- exp(-0.2 * 3) # d(alag)/d(beta)
+    .v <- 3 * 10 * exp(-0.2 * (5 + 0.7 * .l - 2))
+    expect_equal(.s$rx__sens_y2_BY_gamma__, 0.2 * .v, tolerance = 1e-8)
+    expect_equal(.s$rx__sens_y2_BY_beta__, -0.2 * .l * .v, tolerance = 1e-8)
+  })
+
+  test_that("a derivative past rxDelayD3() is refused (#2780)", {
+    expect_error(
+      rxode2(paste0(.base, "f(y2) <- p*rxDelayD3(y, tau)"), calcSens = "tau", calcJac = TRUE),
+      "beyond the third"
+    )
+  })
+
   test_that("rate() and dur() carry the delay() terms (#2780)", {
     .expectFirst(paste0(.base, "rate(y2) <- p*delay(y, tau)\nalag(y2) <- l"), .inf(-1))
     .expectFirst(paste0(.base, "f(y2) <- delay(y, 1)\ndur(y2) <- p*delay(y, tau)\nalag(y2) <- l"), .inf(-2))
