@@ -1594,9 +1594,9 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
                                         double amt, double ii, double time,
                                         bool fixedInf) {
   if (isInfrm) return !w.infrm && amt == -w.amt && ii == w.ii && time == w.time;
-  if (ii != 0.0) return false;
-  if (amt > 0) return !w.start && amt == w.amt && time == w.time;
-  return w.start && fixedInf && amt == -w.amt && time >= w.time;
+  // a stop closes the start whatever its ii, as etTransClassicSsCount() counts it
+  if (amt < 0) return w.start && fixedInf && amt == -w.amt && time >= w.time;
+  return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
 }
 
 // For hand-encoded classic record `rec` (input row i), the input row of the
