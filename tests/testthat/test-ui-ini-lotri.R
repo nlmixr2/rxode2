@@ -355,4 +355,28 @@ rxTest({
       expect_equal(.outer(.f)$iniDf$est, 1)
     }
   })
+
+  test_that("ini() ends when a calling frame is its own parent (#2802)", {
+    skip_if_not_installed("rlang")
+    .tidy <- function() {
+      rlang::eval_tidy(quote(ini({
+        tka <- 0.45
+      })))
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_equal(.tidy()$iniDf$name, "tka")
+    .late <- function() {
+      .delay <- function(x) function() x
+      .force <- .delay(ini({
+        tka <- 0.45
+      }))
+      .force()
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_equal(.late()$iniDf$name, "tka")
+  })
 })
