@@ -708,19 +708,35 @@ rxTest({
     expect_identical(.run(.M, .p3, .ev, cores = 4L)$pair, .run(.M, .p3, .ev)$pair)
   })
 
-  test_that("a lag time that reads a direction with another kind of event landing at the same time: NA rows, not numbers", {
+  test_that("a lag time that reads a direction with another kind of event landing at the same time", {
     .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
     .M <- .mk(sprintf("alag(depot) = %s", .lag))
-    # subject 1's lag, so that a dose into the central compartment at 4 + lag lands with the lagged bolus (the states
-    # between the two events are not recorded)
+    # subject 1's lag, so that a record at 4 + lag lands with the lagged bolus: the bolus's moving-time term reads the
+    # states right before and after it among the records there
     .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
-    .ev <- .ev3(
-      function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"),
-      at = list(4, 4, 4)
-    )
-    .ev <- rbind(.ev, data.frame(id = 1, time = 4 + .l1, evid = 1, amt = 15, cmt = "central"))
-    .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
-    .r <- suppressWarnings(.run(.M, .p3, .ev))
+    .ev0 <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(4, 4, 4))
+    .ev0$rate <- 0
+    .evAt <- function(...) {
+      .ev <- rbind(.ev0, data.frame(id = 1, ...))
+      .ev[order(.ev$id, .ev$time, -.ev$evid), ]
+    }
+    .at <- function(M, ...) suppressWarnings(.run(M, .p3, .evAt(...)))
+    # a bolus and a replace record into the central compartment
+    .expectPairs(.at(.M, time = 4 + .l1, evid = 1, amt = 15, cmt = "central", rate = 0))
+    .expectPairs(.at(.M, time = 4 + .l1, evid = 5, amt = 15, cmt = "central", rate = 0))
+    # an infusion starting there, and one stopping there
+    .expectPairs(.at(.M, time = 4 + .l1, evid = 1, amt = 20, cmt = "central", rate = 10))
+    .expectPairs(.at(.M, time = 4 + .l1 - 2, evid = 1, amt = 20, cmt = "central", rate = 10))
+    # an infusion into the lagged compartment, recorded at the landing time
+    .expectPairs(.at(.M, time = 4 + .l1, evid = 1, amt = 20, cmt = "depot", rate = 10))
+    # with a bioavailability that reads a direction as well
+    .Mf <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)"))
+    .evf <- .evAt(time = 4 + .l1, evid = 1, amt = 15, cmt = "central", rate = 0)
+    .rf <- suppressWarnings(.run(.Mf, .p3, .evf))
+    .expectPairs(.rf)
+    expect_identical(suppressWarnings(.run(.Mf, .p3, .evf, cores = 4L))$pair, .rf$pair)
+    # a multiply record is not transposed under such a lag time (anywhere): NA rows, not numbers
+    .r <- .at(.M, time = 4 + .l1, evid = 6, amt = 0.5, cmt = "central", rate = 0)
     expect_true(all(is.na(.r$pair[[1]][1, ])))
     expect_true(all(is.finite(.r$pair[[1]][-1, ])))
   })
