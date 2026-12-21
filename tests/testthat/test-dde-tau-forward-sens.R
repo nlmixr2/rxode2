@@ -246,6 +246,16 @@ rxTest({
     .b <- as.data.frame(rxSolve(.m, .df))
     expect_gt(max(abs(.a$rx__sens_central_BY_tau__)), 2)
     expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+    # the warning reads it too, once
+    .mWt <- rxode2("d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))", calcSens = c("k", "tau"))
+    .dfWt <- .df
+    .dfWt$WT <- seq(60, 80, length.out = nrow(.dfWt))
+    .n <- 0L
+    withCallingHandlers(rxSolve(.mWt, .dfWt), rxDelaySensJumpWarning = function(w) {
+      .n <<- .n + 1L
+      invokeRestart("muffleWarning")
+    })
+    expect_equal(.n, 1L)
     # the event table and the parameters given in each other's place
     .s <- as.data.frame(rxSolve(.m, as.data.frame(.ev), .p))
     expect_equal(.s$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
