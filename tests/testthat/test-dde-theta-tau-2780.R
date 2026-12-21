@@ -34,4 +34,26 @@ rxTest({
     .mod <- "y(0) <- 10\nd/dt(y) <- -0.2*y\nd/dt(y2) <- -0.1*y2\nf(y2) <- b*delay(y,exp(a+e))"
     .expectSame(.mod, et(amt = 3, time = 5, cmt = "y2") |> et(c(4, 6, 8)))
   })
+
+  test_that("a THETA delay time is refused where a plain name is (#2780)", {
+    .nm <- c("THETA[1]", "THETA[2]")
+    .y <- "y(0)<-10\nd/dt(y) <- -0.2*y\n"
+    expect_error(
+      rxode2(
+        paste0(.y, "d/dt(y2) <- -0.3*y2+0.1*THETA[2]*delay(y,exp(THETA[1]))"),
+        calcSens = .nm,
+        calcSens2 = .nm,
+        calcSens3 = .nm
+      ),
+      "not yet supported for analytic third-order"
+    )
+    # two moving delays, and a history whose initial slope moves
+    for (.mod in c(
+      paste0(.y, "x(0)<-5\nd/dt(x) <- -0.3*x\nd/dt(y2) <- -0.3*y2+delay(y,exp(THETA[1]))+delay(x,2*exp(THETA[1]))"),
+      "y(0)<-10\nd/dt(y) <- -THETA[2]*y\nd/dt(y2) <- -0.3*y2+0.1*delay(y,exp(THETA[1]))"
+    )) {
+      expect_error(rxode2(gsub("THETA\\[([12])\\]", "th\\1", .mod), calcSens = c("th1", "th2"), calcSens2 = c("th1", "th2")))
+      expect_error(rxode2(.mod, calcSens = .nm, calcSens2 = .nm))
+    }
+  })
 })
