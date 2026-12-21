@@ -206,7 +206,7 @@ rxTest({
     expect_equal(.live()$iniDf$name, "tv")
     # a helper that returned normally hands the stash to its callers
     .t3 <- new.env(parent = emptyenv())
-    .t3$callers <- list((function() environment())())
+    .t3$callers <- list(environment())
     .rxState$lastIniToken <- .t3
     .rxIniDropOnError(1, .t3, list())
     .rxState$lastIniToken <- NULL
@@ -253,6 +253,22 @@ rxTest({
     }
     expect_warning(.ui <- .outerLost(), "replacing its")
     expect_equal(.ui$iniDf$name, "tv")
+    # nor does it drop the intact ini() of a helper that caught it
+    .lostInHelper <- function() {
+      ini({
+        tka <- 0.45
+      })
+      try(.lostThenError(), silent = TRUE)
+      invisible()
+    }
+    .withLostInHelper <- function() {
+      .lostInHelper()
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_warning(.ui <- .withLostInHelper(), "replacing its")
+    expect_equal(.ui$iniDf$name, "tka")
     # an intact handler still hands a helper's ini() to its caller
     .iniHelper <- function() {
       ini({

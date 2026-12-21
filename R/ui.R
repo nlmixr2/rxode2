@@ -293,6 +293,9 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniDropOnError <- function(value, token, callers) {
+  # a nested ini() that lost its handler must not supersede this one (#2800)
+  .lost <- .rxIniPruneOrphaned()
+  on.exit(.rxIniWarnLost(.lost))
   if (!identical(.rxState$lastIniToken, token)) {
     # superseded or claimed: no handler is left to restore it later
     token$dead <- TRUE
@@ -342,31 +345,40 @@
   !any(vapply(sys.frames(), identical, logical(1), .callers[[1L]]))
 }
 
-#' Drop orphaned stashes, restoring the newest live one it replaced
+#' Drop orphaned stashes at the head of the stash
 #'
-#' Warns when a dropped stash lost its handler, since its caller may have
-#' returned normally and meant the ini() for the model.
+#' Restores the newest live one they replaced.
 #'
+#' @return logical, `TRUE` when a dropped stash lost its handler
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniPruneOrphaned <- function() {
+  .tok <- .rxState$lastIniToken
+  if (is.null(.tok) || !.rxIniOrphaned(.tok)) {
+    return(FALSE)
+  }
+  .lost <- FALSE
+  while (!is.null(.tok) && .rxIniOrphaned(.tok)) {
+    .lost <- .lost || !isTRUE(.tok$dead)
+    .tok$dead <- TRUE
+    .tok <- .tok$prev
+  }
+  .rxState$lastIni <- .tok$ini
+  .rxState$lastIniQ <- .tok$iniQ
+  .rxState$lastIniToken <- .tok
+  .lost
+}
+
+#' Warn that an ini() stash which lost its handler was dropped
+#'
+#' Its caller may have returned normally and meant the ini() for the model.
+#'
+#' @param lost logical, whether a dropped stash lost its handler
 #' @return nothing, called for its side effect
 #' @noRd
 #' @author Matthew L. Fidler
-.rxIniDropOrphaned <- function() {
-  .tok <- .rxState$lastIniToken
-  if (is.null(.tok) || !.rxIniOrphaned(.tok)) {
-    return(invisible())
-  }
-  .lost <- !isTRUE(.tok$dead)
-  .tok$dead <- TRUE
-  .prev <- .tok$prev
-  while (!is.null(.prev) && .rxIniOrphaned(.prev)) {
-    .lost <- .lost || !isTRUE(.prev$dead)
-    .prev$dead <- TRUE
-    .prev <- .prev$prev
-  }
-  .rxState$lastIni <- .prev$ini
-  .rxState$lastIniQ <- .prev$iniQ
-  .rxState$lastIniToken <- .prev
-  if (.lost) {
+.rxIniWarnLost <- function(lost) {
+  if (lost) {
     warning(
       "dropped the ini({}) of a function that exited after replacing its ",
       "on.exit() handler; use on.exit(add = TRUE) after ini({})",
@@ -374,6 +386,15 @@
     )
   }
   invisible()
+}
+
+#' Drop orphaned stashes, restoring the newest live one it replaced
+#'
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropOrphaned <- function() {
+  .rxIniWarnLost(.rxIniPruneOrphaned())
 }
 
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
