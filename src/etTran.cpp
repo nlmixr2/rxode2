@@ -2093,15 +2093,26 @@ struct etTransClassicSs {
 
 // One subject's waiting ss records, and its hand-encoded fixed-rate starts
 // (addl repeats included) that no stop has closed yet, by (evid less its
-// flag, rate): the records' count in data order, and the times of addl
-// repeats, which count only from their own time (#2751)
+// flag, rate): their count in data order, and the addl repeats (time, +1
+// start or -1 stop) not yet counted, which count only from their own time
+// (#2751)
 struct etTransClassicSsOpen {
   int n = 0;
-  std::vector<double> repStart, repStop;
+  std::multimap<double, int> rep;
+};
+// ss records whose stop could be another start's, waiting for the `left`
+// other stops of their evid and rate: the stops all at `stop` swap nothing
+struct etTransClassicSsPend {
+  int base;
+  double rate, stop;
+  int left;
+  bool matters;
+  std::vector<int> rows;
 };
 struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
   std::map<std::pair<int, double>, etTransClassicSsOpen> open;
+  std::vector<etTransClassicSsPend> pend;
 };
 struct etTransClassicSsState {
   std::unordered_map<int, etTransClassicSsSubj> subj;
@@ -2111,7 +2122,8 @@ struct etTransClassicSsState {
 
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
 // cid (an addl repeat when `rep`); the starts open at it.  A repeat counts
-// from its own time, not from its dose row's place in the data (#2751).
+// from its own time, not from its dose row's place in the data, and a stop
+// that closes nothing is not counted (#2751).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
                                  double amt, double time, bool rep) {
   int wh, cmt, wh100, whI, wh0;
@@ -2120,16 +2132,18 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   etTransClassicSsOpen& o =
     st.subj[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
   if (rep) {
-    (amt > 0 ? o.repStart : o.repStop).push_back(time);
+    o.rep.emplace(time, amt > 0 ? 1 : -1);
     return 0;
   }
+  auto e = o.rep.upper_bound(time);
+  for (auto r = o.rep.begin(); r != e; ++r) {
+    if (r->second > 0) o.n++;
+    else if (o.n > 0) o.n--;
+  }
+  o.rep.erase(o.rep.begin(), e);
   int ret = o.n;
-  for (double t : o.repStart) ret += (t <= time);
-  for (double t : o.repStop) ret -= (t <= time);
-  if (ret < 0) ret = 0;
-  // a stop that closes an addl repeat's start takes n below 0 to cancel it
   if (amt > 0) o.n++;
-  else if (ret > 0) o.n--;
+  else if (o.n > 0) o.n--;
   return ret;
 }
 
@@ -2145,46 +2159,74 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 }
 
 // Drop the waiting ss records a stop fits when the data does not say whose
-// stop it is.  The table does not say which open start has which duration:
-// the same table is written for either.  That changes the answer unless the
-// `nOpen` open starts are all these ss records, ss=2 with one ii and start
-// time (their sum is the same either way), so note their rows for a warning
-// (#2751).
-static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
-                                      std::vector<etTransClassicSs>& wait,
+// stop it is.  The table does not say which of the `nOpen` open starts has
+// which stop: the same table is written for either.  That changes the answer
+// unless the open starts are all these ss records, ss=2 with one ii and start
+// time (their sum is the same either way), or the other stops come at this
+// one's time; wait for those (#2751).
+static void etTransClassicSsAmbiguous(etTransClassicSsSubj& sub,
                                       int base, double amt, double ii,
                                       double time, int nOpen) {
+  std::vector<etTransClassicSs>& wait = sub.wait;
   std::vector<int> rows;
-  bool matters = false;
-  double ii0 = 0.0, t0 = 0.0;
+  bool exempt = true;
   auto it = std::stable_partition(wait.begin(), wait.end(),
                                   [&](const etTransClassicSs& w) {
                                     return !(w.base == base &&
                                              etTransClassicSsFits(w, false, amt, ii, time, true));
                                   });
   for (auto w = it; w != wait.end(); ++w) {
-    if (rows.empty()) {
-      ii0 = w->ii;
-      t0 = w->time;
-    }
-    if (w->flg != EVID0_SS20 || w->ii != ii0 || w->time != t0) matters = true;
+    if (w->flg != EVID0_SS20 || w->ii != it->ii || w->time != it->time) exempt = false;
     rows.push_back(w->row + 1);
   }
-  // a plain start of that evid and rate may take the stop instead
-  if (nOpen != (int)rows.size()) matters = true;
-  if (!rows.empty() && matters) {
-    st.ambiguous.insert(st.ambiguous.end(), rows.begin(), rows.end());
-  }
   wait.erase(it, wait.end());
+  // a plain start of that evid and rate may take the stop instead
+  if (nOpen != (int)rows.size()) exempt = false;
+  int left = std::max(nOpen, (int)rows.size()) - 1;
+  if (rows.empty() || exempt || left <= 0) return;
+  sub.pend.push_back({base, std::fabs(amt), time, left, false, rows});
+}
+
+// A hand-encoded fixed-rate stop at `time`: one of the other stops a pending
+// ambiguous group waits for.  A group whose stops differ in time is noted for
+// the warning.
+static void etTransClassicSsPendStop(etTransClassicSsState& st,
+                                     etTransClassicSsSubj& sub, int base,
+                                     double rate, double time) {
+  for (size_t g = 0; g < sub.pend.size();) {
+    etTransClassicSsPend& p = sub.pend[g];
+    if (p.base != base || p.rate != rate) {
+      ++g;
+      continue;
+    }
+    if (time != p.stop) p.matters = true;
+    if (--p.left > 0) {
+      ++g;
+      continue;
+    }
+    if (p.matters) st.ambiguous.insert(st.ambiguous.end(), p.rows.begin(), p.rows.end());
+    sub.pend.erase(sub.pend.begin() + g);
+  }
+}
+
+// After the last record: a group still missing stops has a start with no
+// stop, and which one is not known either
+static void etTransClassicSsFinish(etTransClassicSsState& st) {
+  for (auto& s : st.subj) {
+    for (const etTransClassicSsPend& p : s.second.pend) {
+      st.ambiguous.insert(st.ambiguous.end(), p.rows.begin(), p.rows.end());
+    }
+    s.second.pend.clear();
+  }
 }
 
 // Index in `wait` of the ss record that a hand-encoded record takes, or -1.
 // Sets `unknown` when a stop's owner is not known and the fitting ss records
 // are dropped from `wait`.
-static int etTransClassicSsPick(etTransClassicSsState& st,
-                                std::vector<etTransClassicSs>& wait, int base,
+static int etTransClassicSsPick(etTransClassicSsSubj& sub, int base,
                                 bool isInfrm, double amt, double ii, double time,
                                 bool fixedInf, int nOpen, bool& unknown) {
+  std::vector<etTransClassicSs>& wait = sub.wait;
   bool isStop = !isInfrm && amt < 0;
   int found = -1;
   for (size_t k = 0; k < wait.size(); ++k) {
@@ -2202,7 +2244,7 @@ static int etTransClassicSsPick(etTransClassicSsState& st,
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      etTransClassicSsAmbiguous(st, wait, base, amt, ii, time, nOpen);
+      etTransClassicSsAmbiguous(sub, base, amt, ii, time, nOpen);
       unknown = true;
       return -1;
     }
@@ -2249,7 +2291,8 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
   int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false);
-  std::vector<etTransClassicSs>& wait = st.subj[cid].wait;
+  etTransClassicSsSubj& sub = st.subj[cid];
+  std::vector<etTransClassicSs>& wait = sub.wait;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   int base = evid - _rxRawFlg(evid);
@@ -2264,8 +2307,9 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   bool isInfrm = wh0 == EVID0_INFRM;
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
   bool isStop = !isInfrm && amt < 0;
+  if (isStop && fixedInf) etTransClassicSsPendStop(st, sub, base, -amt, time);
   bool unknown = false;
-  int found = etTransClassicSsPick(st, wait, base, isInfrm, amt, ii, time,
+  int found = etTransClassicSsPick(sub, base, isInfrm, amt, ii, time,
                                    fixedInf, nOpen, unknown);
   if (unknown || found == -1) return -1;
   return etTransClassicSsAttach(wait, found, rec, isInfrm, isStop, fixedInf,
@@ -5373,6 +5417,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       "\nrows: " + etRowList(ssUnknownRows);
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }
+  etTransClassicSsFinish(classicSs);
   if (!classicSs.ambiguous.empty()) {
     std::sort(classicSs.ambiguous.begin(), classicSs.ambiguous.end());
     std::string msg = std::string(_("co-timed lagged steady-state infusions written as classic 'evid's do not say which stop is whose; the stops are paired in time order, which may swap their durations (write each dose's records together, or the doses as data rows)")) +

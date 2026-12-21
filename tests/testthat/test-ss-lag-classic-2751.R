@@ -103,12 +103,28 @@ rxTest({
       .row(20, 0, 0)
     )
     expect_warning(etTrans(.p, .m), .warn)
+    # a repeat stop (at 11) that closes nothing does not hide an open start
+    .p <- rbind(
+      .row(0, 10101, 20),
+      .row(1, 10101, -20, 10, 1),
+      .row(12, 10101, 20),
+      .ss(12, 10109),
+      .row(15, 10101, -20),
+      .row(20, 10101, -20),
+      .row(22, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), .warn)
     # a plain infusion closed before the ss start
     .p <- rbind(.row(0, 10101, 20), .row(2, 10101, -20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
     expect_no_warning(etTrans(.p, .m))
   })
   test_that("twins at different rates each have their own stop", {
     expect_no_warning(etTrans(.hand(rbind(.dose(100, 1), transform(.dose(40, 2), rate = 10))), .m))
+  })
+  test_that("twins whose stops come at one time swap nothing", {
+    expect_no_warning(etTrans(.hand(rbind(.dose(100, 1), .dose(100, 1))), .m))
+    expect_no_warning(etTrans(.hand(rbind(.dose(100, 1), .dose(100, 2))), .m))
+    expect_no_warning(etTrans(.hand(rbind(.dose(100, 2, 12), .dose(100, 2, 24))), .m))
   })
   test_that("ss=3 twins warn; three ss=2 twins with one ii do not", {
     expect_warning(etTrans(.hand(rbind(.dose(100, 3), .dose(40, 2))), .m), .warn)
