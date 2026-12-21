@@ -1570,6 +1570,7 @@ struct etTransClassicSs {
   // -1; the ss record waits for a stop that shows there are more stops than
   // starts (#2787)
   int stopRec;
+  int stopRow; // its input row, whose repeats close the start's own
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
@@ -1595,13 +1596,31 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
 }
 
 // Count hand-encoded fixed-rate start or stop `evid` at `time` (input row i)
-// of subject cid: a start opens, a stop closes the earliest open start
+// of subject cid: a start opens, a stop closes the earliest open start, or,
+// for a stop row paired by skipping a start's later repeats, the earliest
+// open occurrence of that start's row (#2787)
 static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
                                   double amt, double time, int i) {
   etTransClassicSsOpen* o = etTransClassicSsOpenOf(st, cid, evid, amt);
   if (o == NULL) return;
-  if (amt > 0) o->emplace(time, i);
-  else if (!o->empty() && o->begin()->first <= time) o->erase(o->begin());
+  if (amt > 0) {
+    o->emplace(time, i);
+    return;
+  }
+  if (o->empty() || o->begin()->first > time) return;
+  etTransClassicSsOpen::iterator close = o->begin();
+  for (const etTransClassicSs& w : st[cid].wait) {
+    if (w.stopRec < 0 || w.stopRow != i) continue;
+    for (etTransClassicSsOpen::iterator it = o->begin();
+         it != o->end() && it->first <= time; ++it) {
+      if (it->second == w.startRow) {
+        close = it;
+        break;
+      }
+    }
+    break;
+  }
+  o->erase(close);
 }
 
 // The open starts a stop at `time` may close, if w's start is one of them: a
@@ -1688,7 +1707,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, -1});
     }
     return -1;
   }
@@ -1748,6 +1767,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       // paired by skipping the start's later repeats: a stop left over would
       // show this one may not be the first (#2787)
       w.stopRec = rec;
+      w.stopRow = i;
     } else {
       wait.erase(wait.begin() + found);
     }

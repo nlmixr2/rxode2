@@ -226,6 +226,32 @@ rxTest({
       transform(.oData, time = .oData$time * 1.2)
     )
     expect_equal(.got, .want, tolerance = 1e-5)
+    # nor when a plain start between its repeats is written before its stop:
+    # the stop's repeats close the start's own repeats, not that start
+    .r <- .addl(.m, .a)
+    .stop <- .r$amt < 0 & .r$evid %% 100 == 1
+    .got <- .solve(
+      .m,
+      rbind(
+        .r[!.stop, ],
+        transform(.plain, time = 35),
+        .r[.stop, ],
+        transform(.plain, time = 37, amt = -20),
+        transform(.plain, time = 0),
+        transform(.plain, time = 2, amt = -20)
+      ),
+      .o3
+    )
+    .want <- .solve(
+      .m,
+      rbind(
+        transform(.a, addl = 2),
+        transform(.a, time = 35, ss = 0, ii = 0, addl = 0, amt = 40),
+        transform(.a, time = 0, ss = 0, ii = 0, addl = 0, amt = 40)
+      ),
+      transform(.oData, time = .oData$time * 1.2)
+    )
+    expect_equal(.got, .want, tolerance = 1e-5)
     # an INFRM that carries addl keeps its ii, and its link
     .h <- .addl(.m, .dose("drate", 100, 1))
     .h$addl[.h$evid %% 100 == 8] <- 2
