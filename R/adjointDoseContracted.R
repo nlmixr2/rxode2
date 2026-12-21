@@ -174,8 +174,9 @@
 ##
 ## The rate F amt / D moves by F amt (2 D_k D_l / D^3 - D_kl / D^2) over the window and the stop takes the same
 ## amount back; the moving stop adds -F amt D_k D_l J_jc / D to S_jkl, with J_c constant in the states and free of
-## the time and the covariates `covs` (as D and F: the stop's copy reads them at the stop).  The copies run on the source's window (etTrans
-## marks the copies of a rx_sg_* state that declares f() without alag() or dur()): f() per unit amount is the stop
+## the time and the covariates `covs` (as D and F: the stop's copy reads them at the stop).
+## The copies run on the source's window (etTrans marks the copies of a rx_sg_* state that
+## declares f() without alag() or dur()): f() per unit amount is the stop
 ## term, rate() per unit amount the window's.  A modeled rate is declined: its stop term grows with amt^2.
 ## Returns list(lines, tg, why).
 .rxAdjointDoseContractedDur <- function(model, st, cmt, dose, bio, dirs, contracted, weight, covs = character(0)) {
