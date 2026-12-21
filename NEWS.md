@@ -1656,6 +1656,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The third-order event sensitivities of an `f()`, `rate()` or `dur()` that
+  reads a state are now right; a repeated parameter (`tka, tka, tl`) counted a
+  first-order term twice (#2778).
 - The event sensitivities of a modeled `rate()` or `dur()` that reads a state
   now read the state and its sensitivities at the infusion's stop where its
   start read them.  Before, the stop removed a different forcing than the start
