@@ -144,8 +144,10 @@ RXG_FN double rxg_delay(const rxg_ctx *c, int i, double t, double T) {
   _rxg_noteLag(h, T);
   double td = t - c->curShift - T;
   int col = RXG_DCOL(i);
-  // td within rounding of a step start (a dose time) reads the step before
-  double tol = 64.0*RXG_EPS*fmax(1.0, fabs(td));
+  // td within rounding (of t - T, which cancels) of a step start, a dose
+  // time, reads the step before
+  double tol = 64.0*RXG_EPS*fmax(fmax(1.0, fabs(td)),
+                                fmax(fabs(t - c->curShift), fabs(T)));
   if (h->n == 0 || td <= h->t0 + tol || col < 0) return h->ini[i];
   const int it = (RXG_HDEG + 1)*RXG_NDLY1;
   int lo = 0, hi = h->n - 1;

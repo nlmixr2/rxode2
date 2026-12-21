@@ -435,22 +435,25 @@ static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T
   }
   return td;
 }
-// Rounding allowed when td falls on a dose time (a history step start).
-static inline double _rxDelayTol(double td) {
-  return 64.0 * DBL_EPSILON * fmax(1.0, fabs(td));
+// Rounding allowed when td = t - T falls on a dose time (a history step
+// start): sized from the operands, since t - T cancels.
+static inline double _rxDelayTol(rx_solving_options_ind *_ind, double t, double T,
+                                 double td) {
+  double a = fmax(fabs(t + _ind->delayTOff), fabs(T));
+  return 64.0 * DBL_EPSILON * fmax(1.0, fmax(a, fabs(td)));
 }
 // Record of the history step holding td: the last with t_old <= td, except
 // that a td on (within rounding of) a step start that the previous step
 // reaches (ends on, or overshoots) reads the previous step, so a lookup at a
 // dose time is the pre-dose value.
-static inline double *_rxDelayRec(double *hist, int nrec, int stride, double td) {
+static inline double *_rxDelayRec(double *hist, int nrec, int stride, double td,
+                                   double tol) {
   int lo = 0, hi = nrec - 1;
   while (lo < hi) {
     int mid = (lo + hi + 1) / 2;
     if (hist[(size_t) mid * stride + (stride - 3)] <= td) lo = mid; else hi = mid - 1;
   }
   if (lo > 0) {
-    double tol = _rxDelayTol(td);
     double start = hist[(size_t) lo * stride + (stride - 3)];
     double *prev = hist + (size_t) (lo - 1) * stride;
     if (td - start <= tol && prev[stride - 2] > 0.0 &&
@@ -465,7 +468,8 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
   // also learns the smallest delay so the solver can cap its step size and
   // never step over the delay (keeping the lagged time inside recorded history)
   double td = _rxDelayTd(_ind, t, T);
-  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + _rxDelayTol(td)) {
+  double tol = _rxDelayTol(_ind, t, T, td);
+  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + tol) {
     return _rxPast(_ind->id, i, td, (double*)0);   // pre-history: user past() or constant IC
   }
   int n = _ind->delayHistNeq;
@@ -486,7 +490,7 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
   // of every record, regardless of solver, so the bracketing search and the
   // interpolation dispatch are uniform even when a solve mixes dop853 and ros4
   // steps (the dense AutoSwitch composite).
-  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td);
+  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td, tol);
   double xold = rec[stride - 3];
   double h    = rec[stride - 2];
   double s  = (td - xold) / h;
@@ -514,7 +518,8 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
 // constant initial condition, so the derivative is 0.
 static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
-  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + _rxDelayTol(td)) {
+  double tol = _rxDelayTol(_ind, t, T, td);
+  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + tol) {
     return 0.0;   // constant initial history -> zero time-derivative
   }
   int n = _ind->delayHistNeq;
@@ -524,7 +529,7 @@ static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, in
   if (col < 0) {
     return 0.0;   // constant initial history -> zero time-derivative defensive fallback
   }
-  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td);
+  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td, tol);
   double xold = rec[stride - 3];
   double h    = rec[stride - 2];
   double s  = (td - xold) / h;
@@ -560,7 +565,8 @@ static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, in
 // initial history -> 0.
 static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
-  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + _rxDelayTol(td)) {
+  double tol = _rxDelayTol(_ind, t, T, td);
+  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + tol) {
     return 0.0;
   }
   int n = _ind->delayHistNeq;
@@ -568,7 +574,7 @@ static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, i
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
   if (col < 0) return 0.0;
-  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td);
+  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td, tol);
   double xold = rec[stride - 3];
   double h    = rec[stride - 2];
   double s  = (td - xold) / h;
@@ -605,7 +611,8 @@ static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, i
 // (breaking-point jump terms).  Constant initial history -> 0.
 static __attribute__((unused)) double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
-  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + _rxDelayTol(td)) {
+  double tol = _rxDelayTol(_ind, t, T, td);
+  if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0 + tol) {
     return 0.0;
   }
   int n = _ind->delayHistNeq;
@@ -613,7 +620,7 @@ static __attribute__((unused)) double _rxDelayD3(rx_solving_options_ind *_ind, i
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
   if (col < 0) return 0.0;
-  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td);
+  double *rec = _rxDelayRec(hist, _ind->delayHistN, stride, td, tol);
   double xold = rec[stride - 3];
   double h    = rec[stride - 2];
   double s  = (td - xold) / h;

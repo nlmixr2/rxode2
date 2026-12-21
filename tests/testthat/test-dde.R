@@ -80,6 +80,12 @@ rxTest({
     .s <- rxSolve(.f, .e, params = c(tau = 0.2), returnType = "data.frame")
     expect_equal(.s$dl[1], 0)
     expect_equal(.s$dl[2], 100 * exp(-0.3 * 0.2), tolerance = 1e-6)
+    ## a long delay: t - T rounds on the scale of T, not of t - T
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 0.2, cmt = "y") |>
+      et(10000.2)
+    .s <- rxSolve(.f, .e, params = c(tau = 10000), returnType = "data.frame")
+    expect_equal(.s$dl, 100 * exp(-0.3 * 0.2), tolerance = 1e-6)
     ## steady state: dose times inside the periodic history and after it
     .g <- function() {
       ini({
