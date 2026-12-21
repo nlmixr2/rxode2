@@ -161,9 +161,9 @@ rxTest({
       .f <- c(10109, 10119)[ss]
       rbind(
         .row(0, .f, 20, ii, wt = wt),
-        .row(0, 10108, -20, ii, wt = wt),
-        .row(0, 10101, 20, wt = wt),
-        .row(5, 10101, -20, wt = wt)
+        .row(0, 10108, -20, ii, wt = 50),
+        .row(0, 10101, 20, wt = 50),
+        .row(5, 10101, -20)
       )
     }
     .dat <- function(ss, ii, wt) .row(0, 1, 100, ii, wt = wt, rate = 20, ss = ss)
