@@ -1354,6 +1354,49 @@
   invisible(TRUE)
 }
 
+#' Add the pre-history of the second- and third-order sensitivities
+#'
+#' `past(rx__sens_<s>_BY_<p>_BY_<q>__, tau) = d^2 expr/dp dq`, and likewise with
+#' three parameters, appended to `..pastLines`.
+#'
+#' @param model symengine environment from the model loader.
+#' @param sensVec the second- or third-order `..sens` vector.
+#' @param states ODE states of the model.
+#' @return nothing, called for its side effect on `model`.
+#' @noRd
+.rxDelayPastSens <- function(model, sensVec, states) {
+  .cmts <- sub("^d/dt\\((rx__sens_.+?__)\\)=.*$", "\\1", sub("\n.*$", "", sensVec), perl = TRUE)
+  .lines <- character(0)
+  for (.si in states) {
+    .pe <- .rxPastFromEnv(model, .si)
+    if (is.null(.pe) || is.null(.pe$rhsB)) {
+      next
+    }
+    .pre <- paste0("rx__sens_", .si, "_BY_")
+    for (.cmt in unique(.cmts[startsWith(.cmts, .pre)])) {
+      .d <- .pe$rhsB
+      for (.p in strsplit(sub("__$", "", substring(.cmt, nchar(.pre) + 1L)), "_BY_", fixed = TRUE)[[1L]]) {
+        .d <- tryCatch(symengine::D(.d, .rxSEres(.p)), error = function(e) NULL)
+        if (is.null(.d)) {
+          break
+        }
+      }
+      if (is.null(.d)) {
+        next
+      }
+      .txt <- rxFromSE(.d)
+      if (!identical(.txt, "0")) {
+        .lines <- c(.lines, sprintf("past(%s,%s)=%s", .cmt, .pe$tau, .txt))
+      }
+    }
+  }
+  if (length(.lines) > 0L) {
+    .prev <- base::mget("..pastLines", envir = model, ifnotfound = list(NULL))[[1L]]
+    assign("..pastLines", unique(c(.prev, .lines)), envir = model)
+  }
+  invisible()
+}
+
 #' Augment second-order forward-sensitivity equations with the delayed terms
 #'
 #' Second-order analogue of `.rxDelaySensAugment()`: treating each
@@ -1376,44 +1419,7 @@
     return(sensVec)
   }
   .states <- rxStateOde(model)
-  ## 2nd-order pre-history: past(rx__sens_s_BY_p_BY_q__, tau) = d^2 expr/dp dq
-  .pastLines2 <- character(0)
-  for (.si in .states) {
-    .pe <- .rxPastFromEnv(model, .si)
-    if (is.null(.pe)) {
-      next
-    }
-    .rhsB <- .pe$rhsB
-    if (is.null(.rhsB)) {
-      next
-    }
-    .cmts <- regmatches(sensVec, regexpr(paste0("rx__sens_", .si, "_BY_[^,)]+_BY_[^,)]+__"), sensVec))
-    for (.cmt in unique(.cmts[nzchar(.cmts)])) {
-      .mm <- regmatches(
-        .cmt,
-        regexec(
-          paste0("^rx__sens_", .si, "_BY_(.+)_BY_(.+)__$"),
-          .cmt
-        )
-      )[[1L]]
-      if (length(.mm) != 3L) {
-        next
-      }
-      .d2 <- tryCatch(symengine::D(symengine::D(.rhsB, .rxSEres(.mm[2L])), .rxSEres(.mm[3L])), error = function(e) NULL)
-      if (is.null(.d2)) {
-        next
-      }
-      .d2Txt <- rxFromSE(.d2)
-      if (identical(.d2Txt, "0")) {
-        next
-      }
-      .pastLines2 <- c(.pastLines2, sprintf("past(%s,%s)=%s", .cmt, .pe$tau, .d2Txt))
-    }
-  }
-  if (length(.pastLines2)) {
-    .prevPast <- base::mget("..pastLines", envir = model, ifnotfound = list(NULL))[[1L]]
-    assign("..pastLines", unique(c(.prevPast, .pastLines2)), envir = model)
-  }
+  .rxDelayPastSens(model, sensVec, .states)
   .delayJac <- lapply(.states, function(.si) {
     .f <- get0(paste0("rx__d_dt_", .si, "__"), envir = model, inherits = FALSE)
     if (is.null(.f)) {
@@ -1754,6 +1760,7 @@
     return(sensVec)
   }
   .states <- rxStateOde(model)
+  .rxDelayPastSens(model, sensVec, .states)
   .delayJac <- lapply(.states, function(.si) {
     .f <- get0(paste0("rx__d_dt_", .si, "__"), envir = model, inherits = FALSE)
     if (is.null(.f)) {
