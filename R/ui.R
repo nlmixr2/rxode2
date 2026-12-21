@@ -283,16 +283,18 @@
 #'
 #' Without this a model function that errors between `ini({})` and
 #' `model({})` leaves its ini for the next model without one (#2703).  A
-#' caller that returns with the ini still unclaimed hands the check on to
-#' its own caller.
+#' caller that returns with the ini still unclaimed hands it, and the check,
+#' on to the environment it was called from; only a `model({})` called
+#' directly from there can then claim it (#2785).
 #'
 #' @param value `returnValue()` of the exiting caller
 #' @param token the token of the ini() the caller stashed
 #' @param callers the frames above the exiting caller, innermost first
+#' @param from the environment the exiting caller was called from
 #' @return nothing, called for its side effect
 #' @noRd
 #' @author Matthew L. Fidler
-.rxIniDropOnError <- function(value, token, callers) {
+.rxIniDropOnError <- function(value, token, callers, from) {
   if (!identical(.rxState$lastIniToken, token)) {
     # superseded or claimed: no handler is left to restore it later
     token$dead <- TRUE
@@ -307,8 +309,12 @@
     .rxState$lastIni <- .prev$ini
     .rxState$lastIniQ <- .prev$iniQ
     .rxState$lastIniToken <- .prev
-  } else if (length(callers) > 0L) {
-    .rxIniOnExit(callers, token)
+  } else {
+    # a helper ran ini() for its caller: only that caller's model() claims it
+    token$owner <- from
+    if (length(callers) > 0L) {
+      .rxIniOnExit(callers, token)
+    }
   }
   invisible()
 }
@@ -328,7 +334,8 @@
         .rxIniDropOnError,
         as.call(list(base::returnValue, .rxIniNoReturn)),
         token,
-        callers[-1L]
+        callers[-1L],
+        quote(parent.frame())
       )),
       add = TRUE,
       # unwind the stashes of several ini() calls last in, first out
@@ -593,6 +600,11 @@ model <- function(
     }
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
+    .owner <- .rxState$lastIniToken$owner
+    if (!is.null(.owner) && !identical(.owner, parent.frame())) {
+      # returned by a function this model() is not called from (#2785)
+      .ini <- NULL
+    }
     if (is.null(.ini)) {
       .ini <- data.frame(
         ntheta = integer(0),
@@ -611,10 +623,11 @@ model <- function(
       .iniQ <- NULL
       ## stop("ini({}) block must be called before the model block",
       ##      call.=FALSE)
+    } else {
+      .rxState$lastIni <- NULL
+      .rxState$lastIniQ <- NULL
+      .rxState$lastIniToken <- NULL
     }
-    .rxState$lastIni <- NULL
-    .rxState$lastIniQ <- NULL
-    .rxState$lastIniToken <- NULL
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
     # (#1416)
