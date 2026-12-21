@@ -324,7 +324,9 @@
         token,
         callers[-1L]
       )),
-      add = TRUE
+      add = TRUE,
+      # unwind the stashes of several ini() calls last in, first out
+      after = FALSE
     ),
     envir = callers[[1L]]
   )
