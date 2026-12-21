@@ -141,6 +141,13 @@ rxTest({
       et(c(6, 7))
     .s <- rxSolve(.gr, .e, returnType = "data.frame")
     expect_equal(diff(.s$y2), .post + 1, tolerance = 1e-4)
+    ## nonmem: the value read at a record holds over the interval it ends
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1000, time = 3, cmt = "y2", rate = -1) |>
+      et(c(5, 6, 7))
+    .s <- rxSolve(.gr, .e, nonmem = TRUE, returnType = "data.frame")
+    expect_equal(.s$y2[2] - .s$y2[1], .pre + 1, tolerance = 1e-4)
     ## a first dose off time zero, read through a rounded t - T
     .e <- et(amt = 100, time = 0.1, cmt = "y") |>
       et(amt = 1, time = 0.1 + 0.2, cmt = "y2") |>
