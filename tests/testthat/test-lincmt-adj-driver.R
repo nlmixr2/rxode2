@@ -425,6 +425,30 @@ rxTest({
     }
     expect_identical(r$why, 0L)
     expect_equal(unname(r$grad), vapply(1:2, function(i) .cfd(f, p, i), 0), tolerance = 1e-6)
+    # the bolus follows both observations: its amount derivative (dA) reaches only the last one
+    pa <- c(p, amt = 50)
+    spec <- .ivSpec(p, w, lane = integer(0), wLane = numeric(0))
+    spec$geo[4] <- 3
+    spec$dslot <- as.vector(t(cbind(diag(2), 0)))
+    spec$dA <- c(0, 0, 0, 0, 0, 1)
+    r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, spec, tieOrder = "data")
+    fa <- function(pp) {
+      e1 <- e
+      e1$amt[5] <- pp[["amt"]]
+      o <- rxSolve(
+        mod,
+        .ivFull(pp[1:2]),
+        e1,
+        cores = 1L,
+        returnType = "data.frame",
+        atol = 1e-14,
+        rtol = 1e-13,
+        tieOrder = "data"
+      )
+      sum(w * o$cp)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(unname(r$grad), vapply(1:3, function(i) .cfd(fa, pa, i), 0), tolerance = 1e-6)
     # an observation behind a bolus on the last record time has no row after the bolus: refused, not wrong
     e <- .ivEv(c(0, 1, 4, 4), c(1L, 0L, 1L, 0L), c(100, 0, 50, 0))
     r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, .ivSpec(p, c(1, 1), lane = integer(0), wLane = numeric(0)))
@@ -457,6 +481,26 @@ rxTest({
     }
     expect_identical(r$why, 0L)
     expect_equal(unname(r$grad), vapply(1:4, function(i) .cfd(f, p, i), 0), tolerance = 1e-6)
+    # only the first bolus moves (a lag of its own): two thirds of the row's lag bar
+    e$time[1:2] <- 1
+    spec$dLag <- c(0, 0, 0, 1, 0, 0, 0, 0)
+    r <- .rxLinCmtAdjGrad(mod, full(p), e, spec)
+    f1 <- function(t1) {
+      e1 <- e
+      e1$time[1] <- t1
+      o <- rxSolve(
+        mod,
+        full(p),
+        e1[order(e1$time), ],
+        cores = 1L,
+        returnType = "data.frame",
+        atol = 1e-14,
+        rtol = 1e-13
+      )
+      sum(w * o$cp)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(r$grad[4], (f1(1 + 1e-4) - f1(1 - 1e-4)) / 2e-4, tolerance = 1e-6)
   })
   test_that("costate sweep chains lane seeds and infusion rates", {
     p <- c(cl = 2.1, v = 21)

@@ -260,30 +260,34 @@ static int buildSeed(rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, 
   return 1;
 }
 
-static int checkReq(rxLcAdjReq *q) {
+// every record index of the request is a record of the subject
+static int recsOk(const rx_solving_options_ind *ind, rxLcAdjReq *q) {
+  for (int o = 0; o < q->nObs; o++)
+    if (q->obsRow[o] < 0 || q->obsRow[o] >= ind->n_all_times) return refuse(q, 1, "bad arguments");
+  for (int j = 0; j < q->nDose; j++)
+    if (q->doseRec[j] < 0 || q->doseRec[j] >= ind->n_all_times) return refuse(q, 1, "bad arguments");
+  return 1;
+}
+
+static int checkReq(const rx_solving_options_ind *ind, rxLcAdjReq *q) {
   if (q->slotsTv) return refuse(q, 20, "not covered: time-varying linCmt slots (one slot set per subject only)");
   if (q->ncmt < 1 || q->ncmt > 3 || (q->oral != 0 && q->oral != 1) || q->nLane < 0 || q->nLane > 7 || q->ncs < 1 ||
       q->nObs < 0 || q->nDose < 0)
     return refuse(q, 1, "bad arguments");
+  if (!recsOk(ind, q)) return 0;
   if (!lcBind()) return refuse(q, 3, "rxode2lincmt has no adjoint sweep entry");
   return 1;
 }
 
-// an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which misses
-// the dose parameters' paths into that observation
-static int checkDoseObs(rxLcAdjReq *q, const LcRow *rows, int nt, int nA) {
+// an observation behind a bolus at the bolus's time has no row: the sweep seeds it on the row before the bolus, which
+// misses the dose parameters' paths into that observation (a bolus listed after it at that time does not reach it)
+static int checkDoseObs(rxLcAdjReq *q, const LcRow *rows, int nt) {
   for (int o = 0; o < q->nObs; o++) {
     int k = -1;
     for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
-    if (k < 0 || rows[k].idx == q->obsRow[o]) continue;
-    if (k + 1 >= nt) {
-      if (bolusBetween(q, rows[k].idx, q->obsRow[o]) > 0)
-        return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
-      continue;
-    }
-    for (int j = 0; j < nA; j++)
-      if (rows[k + 1].before[j] != rows[k].after[j])
-        return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
+    if (k >= 0 && rows[k].idx == q->obsRow[o]) continue;
+    if (bolusBetween(q, k >= 0 ? rows[k].idx : -1, q->obsRow[o]) > 0)
+      return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
   }
   return 1;
 }
@@ -291,12 +295,12 @@ static int checkDoseObs(rxLcAdjReq *q, const LcRow *rows, int nt, int nA) {
 extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q) {
   q->why = 0;
   q->msg = "";
-  if (!checkReq(q)) return 0;
+  if (!checkReq(ind, q)) return 0;
   const int nSlot = 2 * q->ncmt + q->oral, nA = q->ncmt + q->oral, cen = q->oral ? 1 : 0, nl1 = 1 + q->nLane;
   int nt = 0;
   const LcRow *rows = (const LcRow *) lcRows(ind, &nt);
   if (nt == 0) return refuse(q, 3, "no tape: the subject was not solved with the tape on");
-  if ((q->dA || q->dLag || q->dRate || q->dDur) && !checkDoseObs(q, rows, nt, nA)) return 0;
+  if ((q->dA || q->dLag || q->dRate || q->dDur) && !checkDoseObs(q, rows, nt)) return 0;
   std::vector<double> seed((size_t)q->nObs * nA * nl1, 0.0), pbar(nSlot, 0.0), rbar((size_t)nt * 7, 0.0);
   std::vector<int> ti(nt, 0);
   std::vector<double> direct(nSlot, 0.0);
