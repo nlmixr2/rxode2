@@ -232,6 +232,21 @@ static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
   return getAmtAtRecordShift(ind, raw, dose, yp, 0.0);
 }
 
+// rate() (isDur = 0) or dur() of the modeled start at record raw, with ind->idx
+// at its record.  When the dose keeps its record's covariates
+// (doseKeepsRecordCov()) it reads that record's, as getAmtAtRecord() reads f(),
+// so co-timed records with their own covariates keep them when the start is
+// read again after a lag moved it (#2718)
+static inline double getModeledAtRecord(rx_solving_options_ind *ind, int raw, int isDur,
+                                        double amt, double t, double *yp) {
+  int oldRec = ind->recCovPos;
+  if (raw >= 0 && doseKeepsRecordCov(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
+  double ret = isDur ? getDur(ind, ind->id, ind->cmt, amt, t, yp) :
+    getRate(ind, ind->id, ind->cmt, amt, t, yp);
+  ind->recCovPos = oldRec;
+  return ret;
+}
+
 // The lagged start of a modeled infusion whose start is at data time t, with
 // ind->idx at its record: alag() read there with doseAtRecord, otherwise at
 // oldIdx; restores ind->idx to oldIdx
@@ -312,7 +327,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   bool win = rxIiFOnly(iiS);
   if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
-  dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
+  dur  = getModeledAtRecord(ind, idx, 1, amt, t, yp);
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
   double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
@@ -382,7 +397,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   bool win = rxIiFOnly(iiS);
   if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind,idx), yp);
-  rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
+  rate  = getModeledAtRecord(ind, idx, 0, amt, t, yp);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
