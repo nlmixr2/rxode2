@@ -2091,11 +2091,20 @@ struct etTransClassicSs {
   int startRec; // the start's record, before sorting
 };
 
+// A hand-encoded companion (INFRM, start or fixed-rate stop) that found no
+// waiting ss record: written ahead of its ss record (#2749)
+struct etTransClassicSsOrphan {
+  int rec, base, nOpen;
+  double amt, ii, time;
+  bool infrm, stop, fixedInf;
+};
+
 // One subject's waiting ss records, and its hand-encoded fixed-rate starts
 // (addl repeats included) that no stop has closed yet, by (evid less its
 // flag, rate)
 struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
+  std::vector<etTransClassicSsOrphan> orphan; // companions seen before their ss record
   std::map<std::pair<int, double>, int> open;
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
@@ -2191,6 +2200,35 @@ static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found
   return row;
 }
 
+// A newly waiting ss record (the last of `wait`) takes the companions written
+// before it, in data order; a stop only when that start was the one open start
+// and no other waiting ss record fits it (#2749)
+static void etTransClassicSsClaim(etTransClassicSsSubj& sj, const etTransClassicSs& added,
+                                  std::vector<std::pair<int,int>>& pairs,
+                                  std::vector<std::pair<int,int>>& patches) {
+  std::vector<etTransClassicSs>& wait = sj.wait;
+  int row = added.row;
+  for (size_t j = 0; j < sj.orphan.size();) {
+    const etTransClassicSsOrphan& o = sj.orphan[j];
+    int k = -1;
+    for (size_t q = 0; q < wait.size(); ++q) if (wait[q].row == row) k = (int)q;
+    if (k < 0) return; // the ss record was closed by a stop
+    bool ok = o.base == wait[k].base &&
+      etTransClassicSsFits(wait[k], o.infrm, o.amt, o.ii, o.time, o.fixedInf);
+    if (ok && o.stop) {
+      if (o.nOpen != 1) ok = false;
+      for (size_t q = 0; ok && q < wait.size(); ++q) {
+        if ((int)q != k && wait[q].base == o.base &&
+            etTransClassicSsFits(wait[q], false, o.amt, o.ii, o.time, true)) ok = false;
+      }
+    }
+    if (!ok) { ++j; continue; }
+    int r = etTransClassicSsAttach(wait, k, o.rec, o.infrm, o.stop, o.fixedInf, pairs);
+    if (!o.stop) patches.emplace_back(o.rec, r);
+    sj.orphan.erase(sj.orphan.begin() + j);
+  }
+}
+
 // For hand-encoded classic record `rec` (input row i), the input row of the
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
@@ -2203,7 +2241,8 @@ static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found
 static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
-                                std::vector<std::pair<int,int>>& pairs) {
+                                std::vector<std::pair<int,int>>& pairs,
+                                std::vector<std::pair<int,int>>& patches) {
   int nOpen = etTransClassicSsCount(st, cid, evid, amt);
   std::vector<etTransClassicSs>& wait = st[cid].wait;
   int wh, cmt, wh100, whI, wh0;
@@ -2214,6 +2253,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
       wait.push_back({cid, i, base, amt, ii, time, false, false, -1});
+      etTransClassicSsClaim(st[cid], wait.back(), pairs, patches);
     }
     return -1;
   }
@@ -2223,9 +2263,13 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   bool unknown = false;
   int found = etTransClassicSsPick(wait, base, isInfrm, amt, ii, time, fixedInf,
                                    nOpen, unknown);
-  if (unknown || found == -1) return -1;
-  return etTransClassicSsAttach(wait, found, rec, isInfrm, isStop, fixedInf,
-                                pairs);
+  if (unknown) return -1;
+  if (found == -1) {
+    // its ss record may come later: keep it to be claimed then (#2749)
+    st[cid].orphan.push_back({rec, base, nOpen, amt, ii, time, isInfrm, isStop, fixedInf});
+    return -1;
+  }
+  return etTransClassicSsAttach(wait, found, rec, isInfrm, isStop, fixedInf, pairs);
 }
 
 // A row that is a dose whatever its other columns hold; evidMode 0 reads
@@ -3616,6 +3660,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<std::pair<int,int>> addlParents;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
   etTransModeledSs modeledSs;
+  std::vector<std::pair<int,int>> classicPatch; // earlier records a later ss record claims
   etTransClassicSsState classicSs;          // see etTransClassicSsLink()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
@@ -4879,8 +4924,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                                                    (int)evid.size() - 1,
                                                    ev.evid[k], ev.amt[k],
                                                    ev.ii[k], ev.time[k],
-                                                   classicLagged, infPairs) :
+                                                   classicLagged, infPairs,
+                                                   classicPatch) :
                               etTransCompanionDoseRow(k, (int)i));
+            for (auto& pt : classicPatch) doseRow[pt.first] = pt.second;
+            classicPatch.clear();
           } else {
             etTransRepeatRow(addlKeepsCov, k, ev.evid[0], ev.evid[k], ev.amt[k], (int)i, idxInput, doseRow);
             // the dose it repeats, when it does not keep that dose's covariates

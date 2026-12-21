@@ -82,6 +82,18 @@ rxTest({
       expect_equal(.got, .want, tolerance = 1e-5)
     })
   }
+  # companions written before their ss record are linked to it too (#2749)
+  for (.kind in c("drate", "ddur")) {
+    test_that(paste("hand-encoded lagged ss companions written before their ss record:", .kind), {
+      .m <- suppressMessages(.mod(.kind))
+      .early <- function(h) h[c(seq_len(nrow(h))[-1], 1), ]
+      .a <- .dose(.kind, 100, 1)
+      .b <- .dose(.kind, 40, 2)
+      .want <- .solve(.m, rbind(.a, .b), .obs)
+      .got <- .solve(.m, rbind(.early(.hand(.m, .a)), .early(.hand(.m, .b))), .handObs)
+      expect_equal(.got, .want, tolerance = 1e-5)
+    })
+  }
   # a time-sorted table: a plain infusion's stop between the ss start and its
   # stop is not the ss record's; it solves as when the plain infusion is a
   # data row, which the translator pairs itself
