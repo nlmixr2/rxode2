@@ -65,18 +65,10 @@ static inline int getLagRecord(rx_solving_options_ind *ind, int raw) {
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
   if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  // alag() of a data-duration stop is read at its own record without doseAtRecord
+  if (whI == EVIDF_INF_DUR && !rx->doseAtRecord) return raw;
   int ret = getLagNewindRecord(ind, raw);
-  if (ret < 0 || ret >= ind->n_all_times_orig) return raw;
-  if (whI == EVIDF_INF_DUR && !rx->doseAtRecord) {
-    // without doseAtRecord a data-duration stop reads alag() at its own record,
-    // unless a lag reading the states moved it with its start (refreshInfusionStop())
-    if (!(rx->needSort & needSortAlagState) ||
-        !isSameTime(ind->timeThread[raw], ind->timeThread[ret] +
-                    getAllTimes(ind, raw) - getAllTimes(ind, ret))) {
-      return raw;
-    }
-  }
-  return ret;
+  return ret < 0 || ret >= ind->n_all_times_orig ? raw : ret;
 }
 
 // The time of the dose record being handled, which alag() reads as t (the arrival
