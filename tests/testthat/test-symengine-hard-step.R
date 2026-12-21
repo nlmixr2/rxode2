@@ -8,7 +8,7 @@ rxTest({
     "f <- a*exp(eta)\nr <- pe*sqrt(f^2)\n",
     "g <- ifelse(r*1e30 <= 0, 1, ifelse(r*1e30 < 1e-8*1e30, 1e-4, r))\ny <- g*f"
   )
-  .hardTab <- function() ls(rxode2:::.rxSEstate$hardTab, all.names = TRUE)
+  .hardTab <- function() ls(.rxSEstate$hardTab, all.names = TRUE)
 
   test_that("a 1e30-scaled guard is constant for symengine and restored in the text", {
     .s <- rxS(.guard)
@@ -86,7 +86,7 @@ rxTest({
     expect_match(.t, "rx_hs_zz2", fixed = TRUE)
     expect_match(.t, "rx_hs_zz*", fixed = TRUE)
     # the same comparison is the same placeholder; two comparisons are two
-    rxode2:::.rxSEhardReset()
+    .rxSEhardReset()
     rxS("a <- ifelse(x*1e30 <= 0, 1, 2)\nb <- ifelse(x*1e30 <= 0, 3, 4)\nc <- ifelse(x*1e30 < 0, 3, 4)")
     expect_length(.hardTab(), 2L)
   })

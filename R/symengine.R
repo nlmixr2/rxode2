@@ -5256,12 +5256,6 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   NULL
 }
 
-## Every opaque FunctionSymbol closure shares one body, written once here and
-## byte-compiled when the package is built (the factory is compiled explicitly
-## because a closure made by an interpreted factory keeps an interpreted body).
-## The name is captured lexically rather than spliced into a fresh body with
-## bquote(), which is what made each of these a distinct, separately
-## JIT-compiled function at run time.
 ## Hard switches.  A comparison of nlmixr2est's proportional-error zero guard,
 ## `if (rx_rll_ * 1e30 <= 0)` or `v*1e30 < floor*1e30`, has exactly this form: a
 ## symbolic value times 1e30 against a numeric constant.  It is a switch that is
@@ -5367,6 +5361,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   x
 }
 
+## Every opaque FunctionSymbol closure shares one body, written once here and
+## byte-compiled when the package is built (the factory is compiled explicitly
+## because a closure made by an interpreted factory keeps an interpreted body).
+## The name is captured lexically rather than spliced into a fresh body with
+## bquote(), which is what made each of these a distinct, separately
+## JIT-compiled function at run time.
 .rxFunctionMake <- cmpfun(function(name) {
   force(name)
   .fold <- .rxSEfoldLogic[[name]]
