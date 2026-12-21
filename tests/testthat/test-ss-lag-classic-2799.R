@@ -98,6 +98,42 @@ rxTest({
     expect_true(all(is.finite(.got)))
     expect_equal(.got, .solve(rbind(transform(.o[1, ], time = 25), .reset, .occ2)), tolerance = 1e-5)
   })
+  # the records of an ss dose of amt repeating every `by` from t0 (addl
+  # times), with one stop row at stopAt repeating stopAddl times
+  .ss <- function(amt, by, t0, addl, stopAt, stopAddl = 0) {
+    .p <- transform(.ssLagHand(.m, transform(.ssLagDose("drate", amt, 1), ii = by)), addl = 0)
+    .s0 <- .p[.p$evid %% 100 == 1 & .p$amt > 0, ]
+    .s0$time <- t0
+    .s0$ii <- if (addl > 0) by else 0
+    .s0$addl <- addl
+    .p0 <- .p[.p$evid %% 100 == 1 & .p$amt < 0, ]
+    .p0$time <- stopAt
+    .p0$ii <- if (stopAddl > 0) by else 0
+    .p0$addl <- stopAddl
+    rbind(.at(.p[.p$evid %% 100 != 1, ], t0), .s0, .p0)
+  }
+  test_that("a pair settled at read is left out, however its stops are written", {
+    .a <- .ss(280, 12, 10, 2, 24, 2)
+    .p <- rbind(transform(.st, time = 12), transform(.sp, time = 20))
+    .one <- rbind(.ss(420, 48, 5, 1, 26, 1), .a, .p)
+    .two <- rbind(.ss(420, 48, 5, 1, 26), transform(.sp, time = 74), .a, .p)
+    .want <- .ssLagSolve(.m, .expand(.one), .o)
+    expect_true(all(is.finite(.want)))
+    expect_equal(.ssLagSolve(.m, .one, .o), .want, tolerance = 1e-5)
+    expect_equal(.ssLagSolve(.m, .two, .o), .want, tolerance = 1e-5)
+  })
+  test_that("a start left open by an evid=3 reset does not take a later ss stop", {
+    .reset <- transform(.st, time = 0, amt = 0, evid = 3)
+    .occ2 <- rbind(.ss(600, 24, 10, 2, 40, 2), .o)
+    .occ2 <- .occ2[order(.occ2$time), ]
+    .solve <- function(d) {
+      .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
+      .r[.r$resetno == 2 & .r$time < 60, "central"]
+    }
+    .got <- .solve(rbind(transform(.st, time = 50), .reset, .occ2))
+    expect_true(all(is.finite(.got)))
+    expect_equal(.got, .solve(rbind(transform(.o[1, ], time = 50), .reset, .occ2)), tolerance = 1e-5)
+  })
   test_that("a later ss record keeps its own stop when an earlier plain start is open", {
     # an ss stop row's repeats close the earliest open start, as written out
     .s2 <- .at(rbind(.h, .st), 12)
