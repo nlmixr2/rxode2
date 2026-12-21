@@ -182,4 +182,36 @@ rxTest({
     # the stash survives for the top-level model() that follows
     expect_false(is.null(.rxState$lastIni))
   })
+
+  test_that("a helper ini() returned to the top level is not claimed by a model function (#2784)", {
+    on.exit(.rxState$lastIni <- .rxState$lastIniQ <- .rxState$lastIniToken <- NULL)
+    .helper <- function() {
+      ini({
+        tz <- 1
+      })
+    }
+    .noIni <- function() {
+      model({
+        a <- 1
+      })
+    }
+    .outer <- function() {
+      .helper()
+      invisible()
+    }
+    .outer()
+    # the frames above are test frames, so mark what a top-level return does
+    .rxState$lastIniToken$topLevel <- TRUE
+    expect_equal(nrow(.noIni()$iniDf), 0L)
+    .own <- function() {
+      ini({
+        tv <- 2
+      })
+      model({
+        a <- tv
+      })
+    }
+    expect_equal(.own()$iniDf$name, "tv")
+    expect_equal(.rxState$lastIniToken$topLevel, TRUE)
+  })
 })
