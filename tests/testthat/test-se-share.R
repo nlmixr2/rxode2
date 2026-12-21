@@ -49,6 +49,8 @@ rxTest({
       "sin(pi*b)",
       "b/sqrt(pi)",
       "b^pi",
+      "b^(b+pi)",
+      "b^(pi*b)",
       "lgamma(pi)*b",
       "atan2(b,pi)+c",
       "(b>pi)*c",

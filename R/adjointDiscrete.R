@@ -1379,7 +1379,7 @@
         for (.i in seq_along(.kt)) {
           .sh <- symengine::subs(.sh, .a[[.i]], symengine::Symbol(.ph[.i]))
         }
-        .t <- rxode2::rxFromSE(.sh)
+        .t <- gsub(.rxSePiRe, "M_PI", rxode2::rxFromSE(.sh), perl = TRUE)
         for (.i in rev(seq_along(.kt))) {
           .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
         }
