@@ -3245,9 +3245,13 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  int ss2 = s->ind->wh0 == EVID0_SS20 && !s->ind->doSS;
-  if (!(ss2 && s->ind->tlastS[c] == s->h.tlastS)) _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  if (!(ss2 && s->ind->tlast == s->h.tlast)) _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
+  rx_solving_options_ind *ind = s->ind;
+  double pa = (ind->wh0 == EVID0_SS20 && !ind->doSS) ?
+    rxSsLagPrevDoseTime(ind, s->xout) + ind->curShift : NA_REAL;
+  int keptC = !ISNA(pa) && !ISNA(ind->tlastS[c]) && ind->tlastS[c] > pa;
+  int keptAny = !ISNA(pa) && !ISNA(ind->tlast) && ind->tlast > pa;
+  if (!keptC) _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
+  if (!keptAny) _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
   if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
   if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
 }
