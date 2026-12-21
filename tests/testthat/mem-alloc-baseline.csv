@@ -12,7 +12,7 @@ src/cvode.cpp,1
 src/cvode_dense.cpp,1
 src/cvode_solver.cpp,1
 src/cvodes_adjoint.cpp,5
-src/dop853.c,20
+src/dop853.c,3
 src/etTran.cpp,9
 src/expm.cpp,6
 src/genModelVars.h,7
@@ -32,7 +32,7 @@ src/parseFuns.h,1
 src/parseIdentifier.h,6
 src/parseLogical.h,3
 src/parseSyntaxErrors.h,1
-src/parseVars.h,12
+src/parseVars.h,9
 src/pkTime.h,7
 src/priorDensity.cpp,7
 src/rk4s.cpp,35

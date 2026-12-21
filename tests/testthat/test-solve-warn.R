@@ -3,6 +3,9 @@ rxTest({
   # push "rxTest -- warning <k>" with no subject for each k, then flush
   # `nFlush` times.  The aggregator holds 64 distinct messages.
   .warnMany <- function(ks, nFlush = 1L) {
+    # RSprintf() prints nothing while the C-level silent flag is set, which an
+    # earlier test can leave set (rxSuppressMsg())
+    rxSetSilentErr(0L)
     capture.output(invisible(.Call("_rxTestSolveWarnMany", ks, nFlush, PACKAGE = "rxode2")))
   }
   .lines <- function(ks, n = 1L) sprintf("[rxTest -- warning %d]: %d warning(s)", ks, n)

@@ -32,6 +32,7 @@ _rxPushDose_t _rxPushDose=NULL;
 _rxTte_t _rxTte=NULL;
 _rxCross_t _rxCross=NULL;
 _rxDydtForce_t _rxDydtForceCb=NULL;
+_rxConstIntP _rxDydtForceNp=NULL;
 linCmtA_p linCmtA;
 linCmtB_p linCmtB;
 _rx_asgn _rxode2_rxAssignPtr =NULL;
@@ -666,6 +667,7 @@ void _assignFuns0(void) {
   _rxTte        = (_rxTte_t)        R_GetCCallable("rxode2","_rxTte");
   _rxCross      = (_rxCross_t)      R_GetCCallable("rxode2","_rxCross");
   _rxDydtForceCb= (_rxDydtForce_t)  R_GetCCallable("rxode2","rxCallDydtForce");
+  _rxDydtForceNp= ((_rxDydtForceNPtr_t) R_GetCCallable("rxode2","rxDydtForceNPtr"))();
   // dynamic start
   // Flags, read by inst/tools/workaround.R to build the translation tables
   // (defaults threadSafe=1, gpuSafe=0): a trailing '// gpuSafe' marks a

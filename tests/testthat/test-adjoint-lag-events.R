@@ -205,4 +205,45 @@ rxTest({
       et(.o)
     .leCheck(.cv, .mk(.ev), .leNlP, "multiply f(cov)", methods = .ms, covsInterpolation = "linear")
   })
+  test_that("a lagged replace or multiply at the first or last record time matches central differences", {
+    # the state before the event is the one the forward solve reached there (#2222)
+    .ic <- paste(.leNl, "central(0) <- 20", sep = "\n")
+    .two <- paste(.leTwo, "central(0) <- 20", sep = "\n")
+    .o <- c(1.5, 3, 6, 7, 10)
+    .ev <- et(amt = 30, time = 0, cmt = "central", evid = 5) |> et(.o)
+    .leCheck(.ic, .ev, .leNlP, "replace first record")
+    .ev <- et(amt = 0.4, time = 0, cmt = "central", evid = 6) |> et(.o)
+    .leCheck(.ic, .ev, .leNlP, "multiply first record")
+    .ev <- et(amt = 30, time = 0, cmt = "central", evid = 5) |>
+      et(amt = 10, time = 0, cmt = "periph") |>
+      et(.o)
+    .leCheck(.two, .ev, .leTwoP, "replace first record two compartments")
+    .ev <- et(amt = 100, cmt = "central") |>
+      et(amt = 30, time = 9.3, cmt = "central", evid = 5) |>
+      et(c(0.3, 1.5, 3, 6, 7, 10.5))
+    .leCheck(.leNl, .ev, .leNlP, "replace last record")
+  })
+
+  test_that("a lagged dose a reset or steady-state dose cancels has no lag term", {
+    # a reset at (or before) the landing time cancels the pending dose: the
+    # sensitivities after it do not move with the lag (#2222)
+    .ic <- paste(.leNl, "f(central) <- fb", "central(0) <- 20", sep = "\n")
+    .icP <- c(.leNlP, fb = 0.9)
+    .o <- c(1.5, 3, 4.9, 6)
+    for (.rt in c(4.7, 4.6)) {
+      .ev0 <- et(amt = 100, cmt = "central") |> et(time = .rt, evid = 3)
+      .ev <- et(.ev0, amt = 30, time = 4, cmt = "central", evid = 5) |> et(.o)
+      .leCheck(.ic, .ev, .icP, paste("replace reset", .rt), methods = "liblsodaadj")
+      .ev <- et(.ev0, amt = 0.4, time = 4, cmt = "central", evid = 6) |> et(.o)
+      .leCheck(.ic, .ev, .icP, paste("multiply reset", .rt), methods = "liblsodaadj")
+      .ev <- et(.ev0, amt = 30, time = 4, cmt = "central") |> et(.o)
+      .leCheck(.ic, .ev, .icP, paste("bolus reset", .rt), methods = "liblsodaadj")
+    }
+    .two <- paste(.leTwo, "central(0) <- 20", sep = "\n")
+    .ev <- et(amt = 100, cmt = "central") |>
+      et(amt = 50, time = 4.7, ii = 12, ss = 1, cmt = "periph") |>
+      et(amt = 30, time = 4, cmt = "central", evid = 5) |>
+      et(c(1.5, 3, 6, 7, 10))
+    .leCheck(.two, .ev, .leTwoP, "replace with a steady-state dose")
+  })
 })

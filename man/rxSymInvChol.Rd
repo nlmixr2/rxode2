@@ -47,7 +47,8 @@ matrixes calculated in variables \code{omega}, \code{omegaInv}, \code{dOmega},
 \code{dOmegaInv}.
 }
 \description{
-Get Omega^-1 and derivatives
+Deprecated: removed after the next nlmixr2est release; the
+C entries \verb{_rxode2_rxSymInvChol} and \verb{_rxode2_rxSymInvCholEnvCalculate} stay for ABI until then.
 }
 \examples{
 omega <- lotri::lotri(a + b ~ c(1, 0.5, 1))

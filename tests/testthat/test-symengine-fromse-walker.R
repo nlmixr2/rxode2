@@ -52,3 +52,27 @@ rxTest({
     expect_identical(.rxFromSE(str2lang("a + THETA_1_*exp(b)")), "a+THETA[1]*exp(b)")
   })
 })
+
+test_that(".rxSubsTupleExpand expands tuple Subs and scales linearly", {
+  .ex <- rxode2:::.rxSubsTupleExpand
+  expect_identical(.ex("a+b"), "a+b")
+  expect_identical(.ex("Subs(f(x),(a),(b))"), "Subs(f(x),(a),(b))")
+  expect_identical(
+    .ex("Subs(D(g(a,b),a,b), (a, b), (1+c, phi(e)))"),
+    "Subs(Subs(D(g(a,b),a,b),(a),(1+c)),(b),(phi(e)))"
+  )
+  expect_identical(
+    .ex("z*Subs(D(g(a,b),a,b),(a,b),(Subs(D(h(p,q),p,q),(p,q),(1,2)),3))+k"),
+    "z*Subs(Subs(D(g(a,b),a,b),(a),(Subs(Subs(D(h(p,q),p,q),(p),(1)),(q),(2)))),(b),(3))+k"
+  )
+  # a model with many if/else branches gives hundreds of tuple Subs in one text; the
+  # expansion took hours (nlmixr2est warfarin Laplace set-up) and must finish in seconds
+  .one <- function(i) {
+    paste0("Subs(Derivative(rxLeq(rx_xi_1, ", i, ".0), rx_xi_1, rx_xi_2),(rx_xi_1, rx_xi_2),(THETA_", i, "_, ETA_1_))")
+  }
+  .txt <- paste(vapply(seq_len(400), .one, character(1)), collapse = " + ")
+  .t <- system.time(.r <- .ex(.txt))[["elapsed"]]
+  expect_false(grepl("(rx_xi_1, rx_xi_2)", .r, fixed = TRUE))
+  expect_equal(lengths(regmatches(.r, gregexpr("Subs(", .r, fixed = TRUE))), 800L)
+  expect_lt(.t, 20)
+})

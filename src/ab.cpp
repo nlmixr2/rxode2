@@ -51,7 +51,7 @@ RX_TLS_OBJ(static, std::vector<abRecCall>, abAdjCalls);
 static thread_local rk4s_rec              *abAdjDde    = NULL;
 // the base state just before each dose record (by sorted position) when a modeled alag()
 // moves it: the lag term needs f(x-) at the landing time, and a replace has lost x-
-static thread_local std::vector<std::vector<double> > abAdjPre;
+RX_TLS_OBJ(static, std::vector<std::vector<double> >, abAdjPre);
 
 static inline void abAdjSavePre(rx_solving_options *op, rx_solving_options_ind *ind, int i, const double *yp) {
   if (!abAdjActive || op->adjDlagOff < 0 || !isDose(getEvid(ind, ind->ix[i]))) return;
@@ -325,8 +325,9 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         xp = xout;
       }
     }
-    // a compartment-off record that moves with a modeled lag time: its
-    // transversality is not reversed (an error, not a wrong adjoint)
+    // a compartment-off record of a compartment with a modeled lag time: a
+    // lagged dose that lands while it is off switches it on at a moving time,
+    // whose transversality is not reversed (an error, not a wrong adjoint)
     if (!localBadSolve && abAdjActive && op->adjDlagOff >= 0 && isDose(getEvid(ind, ind->ix[i]))) {
       int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
       if (_w0x == EVID0_OFF && _cx >= 0 && _cx < op->adjNbase &&
