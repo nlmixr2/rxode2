@@ -119,7 +119,9 @@ rxTest({
         .et <- suppressMessages(suppressWarnings(
           etTrans(.d, .mod(2))
         ))
-        expect_false(is.null(attr(.et, "rxDoseRow")))
+        # each ss record links its start and its stop back to its own record
+        .lk <- matrix(attr(.et, "rxDoseRow"), ncol = 2, byrow = TRUE)
+        expect_equal(sort(.lk[, 2]), c(1L, 1L, 2L, 2L))
       }
     }
   })
