@@ -151,6 +151,25 @@ rxTest({
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
+  test_that("a dropped pairing before an evid=3 reset leaves the next occasion alone", {
+    .reset <- transform(.st, time = 0, amt = 0, evid = 3)
+    .occ2 <- rbind(.ss(40, 12, 0, 2, 2, 2), .ss(600, 24, 3, 2, 33, 2), .o)
+    .occ2 <- .occ2[order(.occ2$time), ]
+    .solve <- function(d) {
+      .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
+      .r[.r$resetno == 2, "central"]
+    }
+    .occ1 <- rbind(
+      transform(.st, time = 0, ii = 12, addl = 1),
+      transform(.sp, time = 2, ii = 12, addl = 1),
+      .ss(600, 24, 10, 2, 40, 2),
+      transform(.o[1, ], time = 100)
+    )
+    .occ1 <- .occ1[order(.occ1$time), ]
+    .got <- .solve(rbind(.occ1, .reset, .occ2))
+    expect_true(all(is.finite(.got)))
+    expect_equal(.got, .solve(rbind(transform(.o[1, ], time = 100), .reset, .occ2)), tolerance = 1e-5)
+  })
   test_that("a start left open by an evid=3 reset does not take a later ss stop", {
     .reset <- transform(.st, time = 0, amt = 0, evid = 3)
     .occ2 <- rbind(.ss(600, 24, 10, 2, 40, 2), .o)
@@ -159,7 +178,9 @@ rxTest({
       .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
       .r[.r$resetno == 2 & .r$time < 60, "central"]
     }
-    # a plain infusion that ended, and a start left open, before the reset
+    # a plain infusion that ended, and a start left open, before the reset;
+    # only the ss dose's own pairing is checked, as the existing pairing
+    # still gives its later repeats to the open start (rxode2#2820)
     .got <- .solve(rbind(
       transform(.st, time = 20),
       transform(.sp, time = 25),
@@ -172,6 +193,7 @@ rxTest({
   })
   test_that("a later ss record keeps its own stop when an earlier plain start is open", {
     # an ss stop row's repeats close the earliest open start, as written out
+    # (nothing here is paired provisionally)
     .s2 <- .at(rbind(.h, .st), 12)
     .d <- rbind(.h, .s, .at(.st, 10), transform(.sp, ii = 24, addl = 2), .s2, .at(.sp, 9), .at(.sp, 35))
     expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))

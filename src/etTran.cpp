@@ -1566,6 +1566,7 @@ struct etTransClassicSs {
   int startRow; // the start's input row
   double startIi; // the ii and addl of the start's row
   int startAddl;
+  int startOcc; // its occasion (evid=3 resets read before it)
   // the record of a stop paired by skipping the start's later repeats, else
   // -1; the ss record waits for a stop that shows there are more stops than
   // starts (#2787)
@@ -1600,7 +1601,8 @@ struct etTransClassicSsSubj {
   std::map<int, int> paired;
   std::set<int> pairRecs; // the records of its pairs in `pairs`
   std::set<int> droppedStarts; // the start records of pairings dropped
-  std::set<std::pair<int, double>> droppedKeys; // and their (evid, rate)
+  // and their (evid, rate, occasion)
+  std::set<std::tuple<int, double, int>> droppedKeys;
   int occ = 0; // evid=3 resets read so far
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
@@ -1689,7 +1691,7 @@ static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
   subj.pairRecs.erase(w.startRec);
   subj.pairRecs.erase(w.stopRec);
   subj.droppedStarts.insert(w.startRec);
-  subj.droppedKeys.insert(std::make_pair(w.base, std::fabs(w.amt)));
+  subj.droppedKeys.insert(std::make_tuple(w.base, std::fabs(w.amt), w.startOcc));
   subj.paired.erase(w.stopRow);
   subj.wait.erase(subj.wait.begin() + k);
 }
@@ -1745,7 +1747,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, -1, 0.0});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, 0, -1, -1, 0.0});
     }
     return -1;
   }
@@ -1796,6 +1798,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     w.startRow = i;
     w.startIi = rowIi;
     w.startAddl = rowAddl;
+    w.startOcc = st[cid].occ;
     // a modeled stop is the record after its start, never paired here
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
@@ -1824,7 +1827,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
 // start: the start's rank among the starts matches the stop's among the stops
 // that close an open start, as the existing pairing reads them.  The records
 // of other pairs are left out, and, until a pairing of that evid and rate
-// drops, those of other ss series paired with stop rows that repeat alike.
+// (and occasion) drops, those of other ss series paired with stop rows that
+// repeat alike.
 // Otherwise either of two starts could own the stop (another start between
 // the ss start and its stop, or before it and still open), and the pairing is
 // dropped so the records pair as they do written out row by row; a drop can
@@ -1851,7 +1855,11 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         // once a pairing of this evid and rate drops, the rest pair in time
         // order: only the records of the pairs settled at read are left out,
         // and the other provisional ones are ranked with the rest
-        bool keyDropped = subj.droppedKeys.count(key) != 0;
+        auto dk = subj.droppedKeys.lower_bound(
+          std::make_tuple(w.base, key.second, byOcc ? w.startOcc : INT_MIN));
+        bool keyDropped = dk != subj.droppedKeys.end() &&
+          std::get<0>(*dk) == w.base && std::get<1>(*dk) == key.second &&
+          (!byOcc || std::get<2>(*dk) == w.startOcc);
         std::set<int> provRecs;
         if (keyDropped) {
           for (const etTransClassicSs& w2 : wait) {
