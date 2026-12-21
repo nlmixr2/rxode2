@@ -1564,6 +1564,8 @@ struct etTransClassicSs {
   bool infrm, start;
   int startRec; // the start's record, before sorting
   int startRow; // the start's input row
+  double startIi; // the ii and addl of the start's row
+  int startAddl;
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
@@ -1599,11 +1601,15 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
 }
 
 // The open starts a stop at `time` may close, if w's start is one of them: a
-// later start is never its (#2750), nor, when the stop repeats by addl
-// (`repeats`), is a later addl repeat of w's start, which its repeats close
+// later start is never its (#2750), nor, when the stop's row repeats with the
+// ii and addl of the start's row (rowIi, rowAddl), is a later addl repeat of
+// w's start, which the stop's repeats close
 static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
-                                  const etTransClassicSs& w, bool repeats) {
+                                  const etTransClassicSs& w, double rowIi,
+                                  int rowAddl) {
   if (o == NULL) return 0;
+  bool repeats = rowIi > 0.0 && rowAddl > 0 && rowIi == w.startIi &&
+    rowAddl == w.startAddl;
   int ret = 0;
   for (etTransClassicSsOpen::const_iterator it = o->begin();
        it != o->end() && it->first <= time; ++it) {
@@ -1631,10 +1637,11 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 // it fits takes it.  A stop is paired only when that start is the one open
 // start of its evid and rate: otherwise (a time-sorted table) the data does
 // not say whose stop it is, and the ss records it fits are left to the
-// existing pairing.
+// existing pairing.  rowIi and rowAddl are the ii and addl of input row i.
 static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
-                                double time, bool lagged, bool repeats,
+                                double time, bool lagged, double rowIi,
+                                int rowAddl,
                                 std::vector<std::pair<int,int>>& pairs) {
   const etTransClassicSsOpen* open = etTransClassicSsOpenOf(st, cid, evid, amt);
   std::vector<etTransClassicSs>& wait = st[cid].wait;
@@ -1645,7 +1652,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0});
     }
     return -1;
   }
@@ -1666,7 +1673,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    if (found != -1 || etTransClassicSsOpenAt(open, time, wait[k], repeats) != 1) {
+    if (found != -1 || etTransClassicSsOpenAt(open, time, wait[k], rowIi, rowAddl) != 1) {
       // whose stop this is is not known: leave these ss records unpaired
       wait.erase(std::remove_if(wait.begin(), wait.end(),
                                 [&](const etTransClassicSs& w) {
@@ -1686,6 +1693,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     w.start = true;
     w.startRec = rec;
     w.startRow = i;
+    w.startIi = rowIi;
+    w.startAddl = rowAddl;
     // a modeled stop is the record after its start, never paired here
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
@@ -1699,10 +1708,11 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
 // etTransClassicSsFind(), then count the record as an open or closed start
 static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
-                                double time, bool lagged, bool repeats,
+                                double time, bool lagged, double rowIi,
+                                int rowAddl,
                                 std::vector<std::pair<int,int>>& pairs) {
   int ret = etTransClassicSsFind(st, cid, i, rec, evid, amt, ii, time, lagged,
-                                 repeats, pairs);
+                                 rowIi, rowAddl, pairs);
   etTransClassicSsCount(st, cid, evid, amt, time, i);
   return ret;
 }
@@ -3940,7 +3950,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                                                    ev.evid[k], ev.amt[k],
                                                    zeroIi ? 0.0 : ev.ii[k],
                                                    ev.time[k],
-                                                   classicLagged, nOcc > 1,
+                                                   classicLagged, cii, caddl,
                                                    infPairs) :
                               etTransCompanionDoseRow(k, (int)i));
           } else {
