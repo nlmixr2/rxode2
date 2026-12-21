@@ -415,7 +415,7 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     )
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- bquote(.(substitute(x)))
-    .rxState$lastIniEnv <- envir
+    .rxState$lastIniEnv <- parent.frame()
     return(invisible(.ini))
   }
   UseMethod("ini")
@@ -514,7 +514,7 @@ model <- function(
     }
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
-    if (!identical(.rxState$lastIniEnv, envir)) {
+    if (!identical(.rxState$lastIniEnv, parent.frame())) {
       # a stale ini() from another call (one whose model() never ran)
       .ini <- NULL
     }
