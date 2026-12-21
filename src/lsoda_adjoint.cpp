@@ -368,13 +368,18 @@ static void lsAdjSelfCheckFlush(void) {
 #include <windows.h>
 #endif
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
-// sweeps that got a block of subject-level values of their own (a test reads the count, or switches the block off)
+// sweeps that got a block of subject-level values of their own, and those whose companion filled it (a test reads
+// the counts, or switches the block off)
 static std::atomic<int> lsAdjScCount(0);
+static std::atomic<int> lsAdjScFilled(0);
 static std::atomic<bool> lsAdjScOff(false);
 extern "C" SEXP _rxode2_rxAdjScCtl(SEXP off, SEXP reset) {
   if (TYPEOF(off) == LGLSXP) lsAdjScOff = Rf_asLogical(off) == TRUE;
-  if (Rf_asLogical(reset) == TRUE) lsAdjScCount = 0;
-  return Rf_ScalarInteger(lsAdjScCount.load());
+  if (Rf_asLogical(reset) == TRUE) { lsAdjScCount = 0; lsAdjScFilled = 0; }
+  SEXP ret = Rf_allocVector(INTSXP, 2);
+  INTEGER(ret)[0] = lsAdjScCount.load();
+  INTEGER(ret)[1] = lsAdjScFilled.load();
+  return ret;
 }
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
@@ -455,6 +460,7 @@ struct lsAdjSp {
   std::vector<double> scD;
   std::vector<int> scI;
   int scN = 0;
+  bool scFilled = false;
   // the enable and size functions of the companion that fn is the dydt() of, found by its symbol name (rx_<md5>__dydt:
   // a library of the same name is the same code); the last answer is kept, dlopen/dlsym are not for every sweep
   typedef void (*t_scEn)(int);
@@ -501,7 +507,10 @@ struct lsAdjSp {
     sz = (t_scSz)GetProcAddress((HMODULE)L.mod, z.c_str());
 #endif
   }
-  static bool scFind(t_dydt f, t_scEn &en, t_scSz &sz) {
+  // gen: the solve's generation, given to the companion's enable function only when it changes, under the lock
+  // (every sweep of a solve runs this before its first companion call, so no thread reads the companion's
+  // generation while another writes it)
+  static bool scFind(t_dydt f, int gen, t_scEn &en, t_scSz &sz) {
     en = NULL; sz = NULL;
     ScLib L;
     if (!scLocate(f, L)) return false;
@@ -510,10 +519,15 @@ struct lsAdjSp {
     static t_dydt lastF = NULL;
     static t_scEn lastEn = NULL;
     static t_scSz lastSz = NULL;
+    static int lastGen = -1;
     std::lock_guard<std::mutex> lk(mtx);
     if (f != lastF || L.key != lastNm) {
-      lastF = f; lastNm = L.key;
+      lastF = f; lastNm = L.key; lastGen = -1;
       scSymbols(L, lastEn, lastSz);
+    }
+    if (lastEn != NULL && lastGen != gen) {
+      lastEn(gen);
+      lastGen = gen;
     }
     en = lastEn; sz = lastSz;
     return en != NULL && sz != NULL;
@@ -523,9 +537,9 @@ struct lsAdjSp {
     if (lsAdjScOff.load()) return;
     t_scEn en = NULL;
     t_scSz sz = NULL;
-    if (!scFind(fn, en, sz) || sz() <= 0) return;
-    en(getRxSolve_()->subjConstGen);
+    if (!scFind(fn, getRxSolve_()->subjConstGen, en, sz) || sz() <= 0) return;
     scN = sz();
+    scFilled = false;
     lsAdjScCount++;
     rxMemAssign(adjointSweep, scD, scN, 0.0);
     rxMemAssign(adjointSweep, scI, RX_SC_IHEAD, 0);
@@ -625,6 +639,7 @@ struct lsAdjSp {
     if (scN > 0) { ind->subjConst = scD.data(); ind->subjConstI = scI.data(); ind->subjConstN = scN; }
     fn(neqC, t, buf.data(), out.data());
     ind->subjConst = scD0; ind->subjConstI = scI0; ind->subjConstN = scN0;
+    if (scN > 0 && !scFilled && scI[0] == cSub + 1) { scFilled = true; lsAdjScFilled++; }
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
     if (offCur) scaleOn();
   }

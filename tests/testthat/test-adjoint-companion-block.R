@@ -33,27 +33,96 @@ rxTest({
   })
 
   test_that("a sweep on the companion gets a block of subject-level values of its own, and the gradient is the same without", {
-    set.seed(7)
-    .cv <- lapply(1:2, function(k) matrix(rnorm(22), 11, 2))
+    .cv <- withr::with_seed(7, lapply(1:2, function(k) matrix(rnorm(22), 11, 2)))
     .x <- .rxAdjointExpand(.txt, .cs, slots = FALSE, jac = FALSE)
     .m <- rxode2(.x$text)
     .jac <- c(list(model = .rxAdjointVjpModel(.m, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
     .run <- function() {
-      .rxAdjointSeeded(.m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = 1e-9, rtol = 1e-9,
-                       passes = list(.cv), jac = .jac)
+      .rxAdjointSeeded(
+        .m,
+        .p,
+        .ev,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = 1e-9,
+        rtol = 1e-9,
+        passes = list(.cv),
+        jac = .jac
+      )
     }
     on.exit(.ctl(FALSE), add = TRUE)
     .ctl(FALSE, TRUE)
     .on <- .run()
-    # Windows resolves the library functions by the module's name; the block is attached there too
-    expect_gt(.ctl(), 0L)
+    # Windows resolves the library functions by the module's name; the block is attached there too, and the
+    # companion fills it (a block it never reads gives the same gradient)
+    .n <- .ctl()
+    expect_gt(.n[1], 0L)
+    expect_gt(.n[2], 0L)
     .ctl(TRUE, TRUE)
     .off <- .run()
-    expect_identical(.ctl(), 0L)
+    expect_identical(.ctl(), c(0L, 0L))
     .g1 <- do.call(rbind, .on$grad[[1]])
     .g0 <- do.call(rbind, .off$grad[[1]])
     expect_true(all(is.finite(.g1)))
     expect_true(all(colSums(abs(.g1)) > 0))
+    expect_equal(.g1, .g0, tolerance = 1e-12)
+  })
+
+  test_that("several subjects on two threads with a step covariate: the blocks are filled, the gradient is the same without", {
+    .txtW <- paste(
+      "param(tka, tcl, tv, tf, tlag, tb, wt)",
+      "d/dt(depot) = -exp(tka)*depot",
+      "d/dt(central) = exp(tka)*depot - exp(tcl - tv)*(wt/70)*central*(1 + central/(50 + central))",
+      "f(depot) = 1/(1 + exp(-tf))",
+      "alag(depot) = exp(tlag)",
+      "central(0) = exp(tb)",
+      sep = "\n"
+    )
+    .ev1 <- as.data.frame(.ev)
+    .evW <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        .e <- .ev1
+        .e$id <- i
+        .e$amt <- .e$amt * (1 + 0.1 * i)
+        # wt steps between the lagged dose's record and its landing time
+        .e$wt <- 60 + 5 * i + 10 * (.e$time >= 0.2)
+        .e
+      })
+    )
+    .evW <- .evW[order(.evW$id, .evW$time), ]
+    .x <- .rxAdjointExpand(.txtW, .cs, slots = FALSE, jac = FALSE)
+    .m <- rxode2(.x$text)
+    .jac <- c(list(model = .rxAdjointVjpModel(.m, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
+    .cv <- withr::with_seed(11, list(lapply(1:4, function(i) matrix(rnorm(22), 11, 2))))
+    .run <- function() {
+      .rxAdjointSeeded(
+        .m,
+        .p,
+        .evW,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = 1e-9,
+        rtol = 1e-9,
+        passes = list(.cv),
+        jac = .jac,
+        cores = 2L
+      )
+    }
+    on.exit(.ctl(FALSE), add = TRUE)
+    .ctl(FALSE, TRUE)
+    .on <- .run()
+    .n <- .ctl()
+    expect_gte(.n[1], 4L)
+    expect_gte(.n[2], 4L)
+    .ctl(TRUE, TRUE)
+    .off <- .run()
+    expect_identical(.ctl(), c(0L, 0L))
+    .g1 <- do.call(rbind, unlist(.on$grad, recursive = FALSE))
+    .g0 <- do.call(rbind, unlist(.off$grad, recursive = FALSE))
+    expect_true(all(is.finite(.g1)))
     expect_equal(.g1, .g0, tolerance = 1e-12)
   })
 })
