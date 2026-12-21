@@ -42,12 +42,14 @@ rxTest({
     .r <- .rxSens(.s, .warfE, prune = TRUE)
     expect_setequal(attr(.r, "sensZero"), .sn("depot", c("eta.cl", "eta.v")))
     expect_setequal(.s$..sensZero, attr(.r, "sensZero"))
-    expect_length(.r, 7L)
+    ## the equations, then the layout's fingerprint (#2479)
+    expect_length(grep("^d/dt\\(", .r), 7L)
+    expect_identical(.r[[length(.r)]], "rx__sensEvFp__~0")
     ## zeros are bound, so later lines see them as 0
     expect_equal(paste(.s[[.sn("depot", "eta.cl")]]), "0")
   })
 
-  test_that("a grid whose states all prune gives no lines", {
+  test_that("a grid whose states all prune gives no equations", {
     .txt <- "
     ka <- exp(tka); cl <- exp(tcl); v <- exp(tv)
     d/dt(depot) <- -ka*depot
@@ -56,10 +58,10 @@ rxTest({
     .s <- .rxLoadPrune(rxModelVars(rxode2(.txt)), FALSE, pkTime = TRUE)
     .rxJacobian(.s, "eta.e")
     .r <- .rxSens(.s, "eta.e", prune = TRUE)
-    expect_length(.r, 0L)
+    expect_identical(as.vector(.r), "rx__sensEvFp__~0")
     expect_setequal(attr(.r, "sensZero"), .sn(c("depot", "center"), "eta.e"))
     .r2 <- .rxSens(.s, "eta.e", "eta.e", prune = TRUE)
-    expect_length(.r2, 0L)
+    expect_identical(as.vector(.r2), "rx__sensEvFp__~0")
     .m <- .build(.txt, "eta.e", TRUE)
     expect_length(.sens(.m), 0L)
     .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.e = 0.1)

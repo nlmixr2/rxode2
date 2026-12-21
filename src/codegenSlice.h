@@ -641,21 +641,11 @@ static inline void cslMarkLine(int i, int *idf) {
 // The model variables C text not from a model line names (event-sensitivity code)
 static inline void cslMarkText(const char *s, int *idf) {
   if (s == NULL) return;
-  int k = 0;
-  while (s[k] != '\0') {
-    int j = pkTimeSkipLiteral(s, k);
-    if (j != k) {
-      k = j;
-    } else if (pkTimeIdStart(s[k])) {
-      j = k;
-      while (pkTimeIdChar(s[j])) j++;
-      if (!cslIsMember(s, k)) {
-        int v = cslId(&_csl.h, s + k, j - k, 0);
-        if (v >= 0) idf[v] = 1;
-      }
-      k = j;
-    } else {
-      k++;
+  int pos = 0, len = 0, k;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (!cslIsMember(s, k)) {
+      int v = cslId(&_csl.h, s + k, len, 0);
+      if (v >= 0) idf[v] = 1;
     }
   }
 }
