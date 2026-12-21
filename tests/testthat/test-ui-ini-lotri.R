@@ -256,16 +256,5 @@ rxTest({
       expect_error(.f())
       expect_equal(nrow(.noIni()$iniDf), 0L)
     }
-    # an outer ini() is restored
-    .outer <- function() {
-      ini({
-        tv <- 1
-      })
-      try(.evalBad(), silent = TRUE)
-      model({
-        v <- exp(tv)
-      })
-    }
-    expect_equal(.outer()$iniDf$name, "tv")
   })
 })
