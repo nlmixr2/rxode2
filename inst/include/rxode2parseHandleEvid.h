@@ -347,21 +347,34 @@ static inline void rxSameTimeDoseStart(rx_solving_options_ind *ind, double time,
   }
   if (rxSameTimeDoseBolus(ind)) v.push_back(rxSameTimeDose{id, cmt, rxSameTimeDoseRec(ind), ind->wh0, time, amt});
 }
+// index of the last kept bolus of this compartment at time with sum cur, or -1
+static inline long rxSameTimeDoseLast(rx_solving_options_ind *ind, double time, double cur) {
+  std::vector<rxSameTimeDose> &v = rxSameTimeDoses();
+  int id = (int)ind->id, cmt = ind->cmt;
+  long last = -1;
+  for (size_t k = 0; k < v.size(); ++k) {
+    if (v[k].id == id && v[k].cmt == cmt && v[k].time == time && v[k].sum == cur &&
+        v[k].wh0 == ind->wh0) last = (long)k;
+  }
+  return last;
+}
+// true when a kept record of this compartment up to index last already has record rec
+static inline bool rxSameTimeDoseCounted(rx_solving_options_ind *ind, int rec, long last) {
+  std::vector<rxSameTimeDose> &v = rxSameTimeDoses();
+  int id = (int)ind->id, cmt = ind->cmt;
+  for (long k = 0; k <= last; ++k) {
+    if (v[k].id == id && v[k].cmt == cmt && v[k].rec == rec) return true;
+  }
+  return false;
+}
 // a bolus at the compartment's last dose time: add it unless it is already counted
 static inline void rxSameTimeDoseAdd(rx_solving_options_ind *ind, double time, double amt) {
   if (!rxSameTimeDoseBolus(ind)) return;
   std::vector<rxSameTimeDose> &v = rxSameTimeDoses();
   int id = (int)ind->id, cmt = ind->cmt, rec = rxSameTimeDoseRec(ind);
   double cur = ind->curDoseS[cmt];
-  long last = -1;
-  for (size_t k = 0; k < v.size(); ++k) {
-    if (v[k].id == id && v[k].cmt == cmt && v[k].time == time && v[k].sum == cur &&
-        v[k].wh0 == ind->wh0) last = (long)k;
-  }
-  if (last < 0) return;
-  for (long k = 0; k <= last; ++k) {
-    if (v[k].id == id && v[k].cmt == cmt && v[k].rec == rec) return;
-  }
+  long last = rxSameTimeDoseLast(ind, time, cur);
+  if (last < 0 || rxSameTimeDoseCounted(ind, rec, last)) return;
   for (size_t k = v.size(); k-- > (size_t)last + 1;) {
     if (v[k].id == id && v[k].cmt == cmt) v.erase(v.begin() + k);
   }
@@ -3077,6 +3090,10 @@ static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
 }
 
+// the deferred first-order buffer, when a pending jump needs one (caller frees)
+static inline void _esTlDeferAlloc(rx_solving_options_ind *ind, int ns, int np, double **defer) {
+  if (ind->esPendingJump != NULL) *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+}
 // handleTlastInline() for a forward-sensitivity model: a dose moved by a
 // modeled alag() moves tlast()/tfirst() with it.  Records the dose-time
 // sensitivities and adds the jump of the right-hand side reading them; the
@@ -3107,15 +3124,13 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   handleTlastInline(&xout, ind);
   if (ind->dosenum != h.dosenum) {
     _esTlRecord(&s, firstC, firstAny);
-    if (moves && ind->esPendingJump != NULL) {
-      *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+    if (moves) {
+      _esTlDeferAlloc(ind, ns, np, defer);
+      _esTlJump(&s, *defer);
     }
-    if (moves) _esTlJump(&s, *defer);
   } else if (moves && (ind->curDoseS[c] != h.curDoseS || ind->curDose != h.curDose)) {
     // a same-time bolus moves only podo()/dose() (#2755)
-    if (ind->esPendingJump != NULL) {
-      *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
-    }
+    _esTlDeferAlloc(ind, ns, np, defer);
     _esTlJump(&s, *defer);
   }
   free(s.L);
