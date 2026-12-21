@@ -1559,7 +1559,7 @@ static inline int etTransCompanionDoseRow(int k, int i) {
 // does not link): its ss record, waiting for its INFRM, start and stop
 // (#2732).
 struct etTransClassicSs {
-  int cid, row, base;
+  int cid, row, base, flg;
   double amt, ii, time;
   bool infrm, start;
   int startRec; // the start's record, before sorting
@@ -1572,7 +1572,11 @@ struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
   std::map<std::pair<int, double>, int> open;
 };
-typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
+struct etTransClassicSsState {
+  std::unordered_map<int, etTransClassicSsSubj> subj;
+  // 1-based input rows of ss records whose stop could be another's (#2751)
+  std::vector<int> ambiguous;
+};
 
 // Count hand-encoded fixed-rate start or stop `evid` of subject cid; the
 // starts open before it
@@ -1581,7 +1585,7 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return 0;
-  int& o = st[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
+  int& o = st.subj[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
   int ret = o;
   if (amt > 0) o++;
   else if (o > 0) o--;
@@ -1599,6 +1603,34 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
   return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
 }
 
+// Drop the waiting ss records a stop fits when the data does not say whose
+// stop it is.  When two or more fit, the table does not say which regimen
+// has which duration: the same table is written for either.  That changes
+// the answer unless all are ss=2 with one ii (their sum is the same either
+// way), so note their rows for a warning (#2751).
+static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
+                                      std::vector<etTransClassicSs>& wait,
+                                      int base, double amt, double ii,
+                                      double time) {
+  std::vector<int> rows;
+  bool matters = false;
+  double ii0 = 0.0;
+  auto it = std::stable_partition(wait.begin(), wait.end(),
+                                  [&](const etTransClassicSs& w) {
+                                    return !(w.base == base &&
+                                             etTransClassicSsFits(w, false, amt, ii, time, true));
+                                  });
+  for (auto w = it; w != wait.end(); ++w) {
+    if (rows.empty()) ii0 = w->ii;
+    if (w->flg != EVID0_SS20 || w->ii != ii0) matters = true;
+    rows.push_back(w->row + 1);
+  }
+  if (rows.size() > 1 && matters) {
+    st.ambiguous.insert(st.ambiguous.end(), rows.begin(), rows.end());
+  }
+  wait.erase(it, wait.end());
+}
+
 // For hand-encoded classic record `rec` (input row i), the input row of the
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
@@ -1613,7 +1645,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
   int nOpen = etTransClassicSsCount(st, cid, evid, amt);
-  std::vector<etTransClassicSs>& wait = st[cid].wait;
+  std::vector<etTransClassicSs>& wait = st.subj[cid].wait;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   int base = evid - _rxRawFlg(evid);
@@ -1621,7 +1653,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1});
+      wait.push_back({cid, i, base, wh0, amt, ii, time, false, false, -1});
     }
     return -1;
   }
@@ -1644,11 +1676,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      wait.erase(std::remove_if(wait.begin(), wait.end(),
-                                [&](const etTransClassicSs& w) {
-                                  return w.base == base &&
-                                    etTransClassicSsFits(w, false, amt, ii, time, true);
-                                }), wait.end());
+      etTransClassicSsAmbiguous(st, wait, base, amt, ii, time);
       return -1;
     }
     found = (int)k;
@@ -4345,6 +4373,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (!ssUnknownRows.empty()) {
     std::string msg = std::string(_("'ss' other than 0, 1, 2 or 3 is not supported; solved as an ordinary dose")) +
       "\nrows: " + etRowList(ssUnknownRows);
+    Rf_warningcall(R_NilValue, "%s", msg.c_str());
+  }
+  if (!classicSs.ambiguous.empty()) {
+    std::sort(classicSs.ambiguous.begin(), classicSs.ambiguous.end());
+    std::string msg = std::string(_("co-timed lagged steady-state infusions written as classic 'evid's do not say which stop is whose; the stops are paired in time order, which may swap their durations (write each dose's records together, or the doses as data rows)")) +
+      "\nrows: " + etRowList(classicSs.ambiguous);
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }
   if (!ssIi0Rows.empty()) {
