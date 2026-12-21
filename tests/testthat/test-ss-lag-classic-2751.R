@@ -114,6 +114,21 @@ rxTest({
       .row(22, 0, 0)
     )
     expect_warning(etTrans(.p, .m), .warn)
+    # a repeat start at the ss stop's time is not open at it
+    .p <- rbind(
+      .row(0, 10101, 20, 12, 1),
+      .row(6, 10101, -20, 12, 1),
+      .ss(10, 10109),
+      .row(12, 10101, -20),
+      .row(20, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
+    # a plain infusion that stops with the ss one: either pairing is the same
+    .p <- rbind(.row(0, 10101, 20), .ss(4, 10109), .row(7, 10101, -20), .row(7, 10101, -20), .row(8, 0, 0))
+    expect_no_warning(etTrans(.p, .m))
+    # its other stop never comes: which start has no stop is not known
+    .p <- rbind(.row(0, 10101, 20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
+    expect_warning(etTrans(.p, .m), .warn)
     # a plain infusion closed before the ss start
     .p <- rbind(.row(0, 10101, 20), .row(2, 10101, -20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
     expect_no_warning(etTrans(.p, .m))

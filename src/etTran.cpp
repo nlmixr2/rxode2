@@ -1609,12 +1609,17 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     o.rep.emplace(time, amt > 0 ? 1 : -1);
     return 0;
   }
-  auto e = o.rep.upper_bound(time);
-  for (auto r = o.rep.begin(); r != e; ++r) {
+  // repeats before this time, then the repeat stops at it (a start at it is
+  // not open yet)
+  for (auto r = o.rep.begin(); r != o.rep.end() && r->first <= time;) {
+    if (r->first == time && r->second > 0) {
+      ++r;
+      continue;
+    }
     if (r->second > 0) o.n++;
     else if (o.n > 0) o.n--;
+    r = o.rep.erase(r);
   }
-  o.rep.erase(o.rep.begin(), e);
   int ret = o.n;
   if (amt > 0) o.n++;
   else if (o.n > 0) o.n--;
