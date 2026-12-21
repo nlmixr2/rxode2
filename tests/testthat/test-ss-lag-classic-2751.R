@@ -74,6 +74,40 @@ rxTest({
     )
     expect_warning(etTrans(.p, .m), .warn)
   })
+  test_that("open starts are counted at the stop's time, addl repeats included", {
+    .row <- function(time, evid, amt, ii = 0, addl = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, addl = addl, evid = evid, cmt = "central")
+    }
+    .ss <- function(time, f) {
+      rbind(.row(time, f, 20, 24), .row(time, 10108, -20, 24), .row(time, 10101, 20))
+    }
+    # the plain infusion's repeat starts after the ss stop: no other start is open
+    .p <- rbind(
+      .row(0, 10101, 20, 48, 1),
+      .row(1, 10101, -20),
+      .ss(4, 10109),
+      .row(7, 10101, -20),
+      .row(49, 10101, -20),
+      .row(60, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
+    # the plain infusion's repeat (8 to 13) is open at the ss stop
+    .p <- rbind(
+      .row(0, 10101, 20, 8, 1),
+      .row(5, 10101, -20, 8, 1),
+      .ss(10, 10109),
+      .row(12, 10101, -20),
+      .row(20, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), .warn)
+    # a plain infusion closed before the ss start
+    .p <- rbind(.row(0, 10101, 20), .row(2, 10101, -20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
+    expect_no_warning(etTrans(.p, .m))
+  })
+  test_that("ss=3 twins warn; three ss=2 twins with one ii do not", {
+    expect_warning(etTrans(.hand(rbind(.dose(100, 3), .dose(40, 2))), .m), .warn)
+    expect_no_warning(etTrans(.hand(rbind(.dose(100, 2), .dose(40, 2), .dose(60, 2))), .m))
+  })
   test_that("swapped ss=2 twins with one ii solve the same", {
     .o <- data.frame(
       id = 1,
