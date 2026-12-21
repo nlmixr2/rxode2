@@ -188,7 +188,7 @@ rxTest({
     expect_true(.rxIniOrphaned(.tok(.t$callers[1L])))
     # model() drops an orphaned stash
     .t$callers <- .t$callers[1L]
-    expect_warning(.rxIniDropOrphaned(), "replacing its")
+    expect_true(.rxIniDropOrphaned())
     expect_null(.rxState$lastIniToken)
     expect_null(.rxState$lastIni)
     # a live caller still hands its ini() to a helper's model()
@@ -294,6 +294,40 @@ rxTest({
       })
     }
     expect_equal(nrow(.withWarnHelper()$iniDf), 0L)
+    # a loss with no stash left still warns
+    .lostHelper2 <- function() {
+      ini({
+        tka <- 0.45
+      })
+      on.exit(NULL)
+      invisible()
+    }
+    .claimThenLost <- function() {
+      ini({
+        tv <- 1
+      })
+      .m <- model({
+        v <- tv
+      })
+      .lostHelper2()
+      invisible(.m)
+    }
+    .afterClaim <- function() {
+      .claimThenLost()
+      model({
+        b <- 1
+      })
+    }
+    expect_warning(.ui <- .afterClaim(), "replacing its")
+    expect_equal(nrow(.ui$iniDf), 0L)
+    expect_false(.rxState$lastIniLost)
+    # a warning turned into an error still consumes the stash
+    .lostInHelper()
+    withr::with_options(list(warn = 2), {
+      expect_error(.noIni(), "replacing its")
+    })
+    expect_null(.rxState$lastIniToken)
+    expect_equal(nrow(.noIni()$iniDf), 0L)
     # an intact handler still hands a helper's ini() to its caller
     .iniHelper <- function() {
       ini({

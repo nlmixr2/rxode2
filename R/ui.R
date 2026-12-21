@@ -276,6 +276,8 @@
 .rxState$lastIniQ <- NULL
 # token of the stashed ini(), so an error exit of its caller drops only it
 .rxState$lastIniToken <- NULL
+# a lost ini() was dropped with no stash left to carry the news to model()
+.rxState$lastIniLost <- FALSE
 # what returnValue() gives in an on.exit() of a function exiting by error
 .rxIniNoReturn <- new.env(parent = emptyenv())
 
@@ -295,8 +297,12 @@
 .rxIniDropOnError <- function(value, token, callers) {
   # a nested ini() that lost its handler must not supersede this one (#2800);
   # model() warns of it, as signaling here could mask the caller's own error
-  if (.rxIniPruneOrphaned() && !is.null(.rxState$lastIniToken)) {
-    .rxState$lastIniToken$lost <- TRUE
+  if (.rxIniPruneOrphaned()) {
+    if (!is.null(.rxState$lastIniToken)) {
+      .rxState$lastIniToken$lost <- TRUE
+    } else if (!identical(value, .rxIniNoReturn)) {
+      .rxState$lastIniLost <- TRUE
+    }
   }
   if (!identical(.rxState$lastIniToken, token)) {
     # superseded or claimed: no handler is left to restore it later
@@ -392,15 +398,16 @@
 
 #' Drop orphaned stashes, restoring the newest live one it replaced
 #'
-#' Also warns when the stash model() is about to claim had a lost one pruned
-#' above it by an exit handler.
+#' model() warns with `.rxIniWarnLost()` only after it consumed the stash, so
+#' a warning turned into an error cannot leave the stash behind.
 #'
-#' @return nothing, called for its side effect
+#' @return logical, `TRUE` when an ini() that lost its handler was dropped,
+#'   now or by an exit handler before the stash model() is about to claim
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniDropOrphaned <- function() {
   .lost <- .rxIniPruneOrphaned()
-  .rxIniWarnLost(.lost || isTRUE(.rxState$lastIniToken$lost))
+  .lost || isTRUE(.rxState$lastIniToken$lost) || isTRUE(.rxState$lastIniLost)
 }
 
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
@@ -572,6 +579,7 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- .token$iniQ
     .rxState$lastIniToken <- .token
+    .rxState$lastIniLost <- FALSE
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
     .callers <- list()
@@ -684,7 +692,7 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
-    .rxIniDropOrphaned()
+    .iniLost <- .rxIniDropOrphaned()
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
     if (is.null(.ini)) {
@@ -709,6 +717,8 @@ model <- function(
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
     .rxState$lastIniToken <- NULL
+    .rxState$lastIniLost <- FALSE
+    .rxIniWarnLost(.iniLost)
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
     # (#1416)
