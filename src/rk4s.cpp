@@ -10599,7 +10599,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
             doseRec.push_back(_d);
           }
-          if (_cmtD >= 0 && _cmtD < op->adjNbase) {
+          // a bolus / replace / multiply a reset or ss dose cancelled (a lagged dose still to land) is not applied
+          const bool _cancelled = (_whI == 0 || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) && isIgnoredDoseRecord(ind, ind->ix[i]);
+          if (_cmtD >= 0 && _cmtD < op->adjNbase && !_cancelled) {
             if (_wh0 != EVID0_OFF && _whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) infSeen[_cmtD] = 1;   // an infusion record
             if (_wh0 == EVID0_OFF) {                        // compartment off -> lambda[c] := 0
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 12;
