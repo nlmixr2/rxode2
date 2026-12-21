@@ -266,35 +266,48 @@ bool rxPruneIsDoseModifier(SEXP lhs) {
          strcmp(name, "rate") == 0 || strcmp(name, "dur") == 0;
 }
 
+// The assigned value, `lev` being its string level (0 when not a string)
+std::string rxPruneValue(rxPruneState &st, SEXP rhs, int lev) {
+  return lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
+}
+
+// One ifelse() per enclosing condition around `v`, `fb` in the branch not taken
+std::string rxPruneIfelseChain(rxPruneState &st, std::string v,
+                               const std::string &fb) {
+  for (size_t i = st.ifCond.size(); i-- > 0;) {
+    std::string yes = v, no = fb;
+    if (st.ifElse[i]) std::swap(yes, no);
+    v = "ifelse((" + st.ifCond[i] + "), " + yes + ", " + no + ")";
+  }
+  return v;
+}
+
+// An assignment inside if/else
+std::string rxPruneAssignIf(rxPruneState &st, SEXP lhs, SEXP rhs, int lev,
+                            const char *op) {
+  std::string f2 = rxPruneWalk(st, lhs);
+  // R checks `.def1` before pruning the rhs
+  bool defined = st.def1.count(f2) > 0;
+  std::string v = rxPruneValue(st, rhs, lev);
+  // ifelse() keeps a NA/Inf in the branch not taken out of the result,
+  // which an indicator blend c*a+(1-c)*b would not (#2002); nesting one
+  // ifelse() per condition (an else branch in the `no` slot) lets
+  // symengine fold an if/else if/else chain
+  bool keep = defined || (st.els != nullptr && st.els->count(f2));
+  v = rxPruneIfelseChain(st, v, keep ? f2 : std::string("0"));
+  st.def1.insert(f2);
+  return f2 + op + v;
+}
+
 std::string rxPruneAssign(rxPruneState &st, SEXP x, int, const char *op) {
   SEXP lhs = rxPruneArg(x, 1), rhs = rxPruneArg(x, 2);
   if (!st.ifs.empty() && rxPruneIsDoseModifier(lhs)) throw rxPruneUnsupported();
   int lev = rxPruneStrLevel(st, lhs, rhs);
   if (TYPEOF(lhs) == SYMSXP) st.lhsLog.push_back(CHAR(PRINTNAME(lhs)));
-  if (!st.ifs.empty()) {
-    std::string f2 = rxPruneWalk(st, lhs);
-    // R checks `.def1` before pruning the rhs
-    bool defined = st.def1.count(f2) > 0;
-    std::string v = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
-    // ifelse() keeps a NA/Inf in the branch not taken out of the result,
-    // which an indicator blend c*a+(1-c)*b would not (#2002); nesting one
-    // ifelse() per condition (an else branch in the `no` slot) lets
-    // symengine fold an if/else if/else chain
-    bool keep = defined || (st.els != nullptr && st.els->count(f2));
-    std::string fb = keep ? f2 : std::string("0");
-    for (size_t i = st.ifCond.size(); i-- > 0;) {
-      if (st.ifElse[i]) {
-        v = "ifelse((" + st.ifCond[i] + "), " + fb + ", " + v + ")";
-      } else {
-        v = "ifelse((" + st.ifCond[i] + "), " + v + ", " + fb + ")";
-      }
-    }
-    st.def1.insert(f2);
-    return f2 + op + v;
-  }
+  if (!st.ifs.empty()) return rxPruneAssignIf(st, lhs, rhs, lev, op);
   std::string f2 = rxPruneWalk(st, lhs);
   st.def1.insert(f2);
-  return f2 + op + (lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs));
+  return f2 + op + rxPruneValue(st, rhs, lev);
 }
 
 bool rxPruneIsAdaptive(SEXP head) {
