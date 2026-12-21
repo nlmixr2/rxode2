@@ -33,9 +33,18 @@ rxTest({
     # the two regimens give one table
     expect_equal(.t12, .t21)
     expect_warning(etTrans(.t21, .m), .warn)
-    expect_warning(etTrans(.t21, .m), "rows: 1, 2")
+    expect_warning(etTrans(.t21, .m), "rows: 1, 2$")
     expect_warning(etTrans(.hand(rbind(.dose(100, 1), .dose(40, 1))), .m), .warn)
     expect_warning(etTrans(.hand(rbind(.dose(100, 2, 24), .dose(40, 2, 12))), .m), .warn)
+    # ss=2 twins started at different times: a stop at 3 fits both
+    expect_warning(etTrans(.hand(rbind(.dose(100, 2), transform(.dose(40, 2), time = 1))), .m), .warn)
+    # two subjects, rows interleaved: only the second one's ss records are named
+    .s1 <- .hand(rbind(.dose(100, 2), .dose(40, 2)))
+    .s2 <- transform(.t21, id = 2)
+    .two <- rbind(.s1, .s2)[order(c(seq_len(nrow(.s1)), seq_len(nrow(.s2)) + 0.5)), ]
+    .rows <- which(.two$id == 2 & .two$evid %in% c(10109, 10119))
+    expect_length(.rows, 2)
+    expect_warning(etTrans(.two, .m), paste0("rows: ", paste(.rows, collapse = ", "), "$"))
   })
   test_that("classic ss twins whose stops are known or interchangeable do not warn", {
     # ss=2 twins with one ii add up the same whichever stop each has
