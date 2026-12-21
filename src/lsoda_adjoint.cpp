@@ -2593,7 +2593,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase &&
             !lsTanCmtIs(lsTanCmt, _cmt) && rxIiFOnly(getIi(ind, ind->ix[i])) &&
             !isIgnoredDoseRecord(ind, ind->ix[i])) {   // (cancelled with its infusion)
-          double amt = getDoseM1(ind, ind->ix[i]);
+          double amt = rxIiStopAmt(getIi(ind, ind->ix[i]), getDoseM1(ind, ind->ix[i]));
           evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data()), ind->_newind});
           continue;
         }
@@ -3010,7 +3010,9 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       if (fabs(LSg[sg].t0 - tS) > 1e-8) continue;
       std::vector<double> _y(eff, 0.0);
       for (int b = 0; b < nBase; ++b) _y[b] = LSg[sg].y0[b];
-      double amtF = getAmt(ind, ind->id, _cmt, bolusRaw, tS, _y.data()) - RT * (tS - ((_whI == EVIDF_INF_RATE) ? tS : ind->timeThread[ind->ix[i] - 1]));
+      // (the copy's own bolus amount: A^2 for a contracted copy of a modeled rate, the source's window keeps A)
+      double bolusF = (_whI == EVIDF_INF_RATE) ? bolusRaw : rxIiStopAmt(ii, bolusRaw);
+      double amtF = getAmt(ind, ind->id, _cmt, bolusF, tS, _y.data()) - RT * (tS - ((_whI == EVIDF_INF_RATE) ? tS : ind->timeThread[ind->ix[i] - 1]));
       if (wSrc < 0) wSrc = lsWinAdd(tOn, -1, src, onPos);
       LSg[sg].move.push_back({wSrc, _cmt, amtF * D0, amtF * CR});
       if (moveW != 0.0) {
