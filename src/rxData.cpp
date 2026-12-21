@@ -7801,6 +7801,8 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       SEXP _fl = mvRaw.size() > RxMv_flags ? VECTOR_ELT(mvRaw, RxMv_flags) : R_NilValue;
       rxCrossSetN((TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_nCross) ?
                   INTEGER(_fl)[RxMvFlag_nCross] : 0);
+      rxModelHistRec = (TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_histRec) ?
+        INTEGER(_fl)[RxMvFlag_histRec] : 0;
       if (mvRaw.size() > RxMv_state) rxCrossSetCopies(mvRaw[RxMv_state]);
       // nsub/nsim are restored with the solve (nSize only with a solve state)
       rxCrossAlloc((int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1)));

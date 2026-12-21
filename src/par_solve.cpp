@@ -10958,7 +10958,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           if (!isSameTimeDop(ind->extraDoseNewXout, xp)) {
             // Dense dop853 from xp to extraDoseNewXout, filling obs in this range.
             dc.obs_next    = last_key_i + 1;
-            dc.segment_end = need_seg ? i : i - 1;
+            dc.segment_end = i - 1;
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
             idid = denseSegmentSolve(rx, op, ind, neq, c_dydt, xp,
@@ -10984,12 +10984,13 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           ind->idxExtra++;
         }
 
-        // Dense segment solve from xp to xout, filling all pending obs via callback.
-        // For a key (non-obs) event: obs in segment are slots [last_key_i+1 .. i-1].
-        // For last-obs case (need_seg): obs in segment are slots [last_key_i+1 .. i].
+        // Dense segment solve from xp to xout, filling the pending obs
+        // [last_key_i+1 .. i-1] via callback.  Record i itself, an obs too when
+        // need_seg, is left to updateSolve() below: its calc_lhs() must run
+        // once, as a second run would advance lag()/diff() of an lhs twice.
         if (!localBadSolve && !isSameTimeDop(xout, xp)) {
           dc.obs_next    = last_key_i + 1;
-          dc.segment_end = need_seg ? i : i - 1;
+          dc.segment_end = i - 1;
 
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
