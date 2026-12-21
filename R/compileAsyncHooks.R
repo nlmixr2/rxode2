@@ -1,6 +1,17 @@
 ## Hooks into background builds (R/compileAsync.R) for the rest of rxode2: the C
 ## binders join a model's pending build by prefix, rxDelete()/rxClean() drop builds.
 
+#' Remove a pending build's lock, makefile and captured output
+#' @param p the pending-build record
+#' @noRd
+.rxCompileAsyncRemoveFiles <- function(p) {
+  unlink(p$lock, recursive = TRUE)
+  if (!is.null(p$mk)) {
+    unlink(p$mk)
+  }
+  unlink(c(p$tmp, paste0(p$tmp, c(".out", ".err"))))
+}
+
 #' Drop pending builds without loading them (`rxDelete()`, `rxClean()`)
 #'
 #' Waits for each running build, then removes its files and lock, so a deleted model
@@ -18,11 +29,7 @@
       try(sys::exec_status(.p$pid, wait = TRUE), silent = TRUE)
     }
     .rxCompileAsyncEnv$pend[[.k]] <- NULL
-    unlink(.p$lock, recursive = TRUE)
-    if (!is.null(.p$mk)) {
-      unlink(.p$mk)
-    }
-    unlink(c(.p$tmp, paste0(.p$tmp, c(".out", ".err"))))
+    .rxCompileAsyncRemoveFiles(.p)
   }
   .rxCompileAsyncSync()
   .rxCompileAsyncPump()
