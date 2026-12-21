@@ -217,12 +217,19 @@ rxTest({
     .p <- .sens(.m, TRUE)
     expect_identical(.p, .sens(.m, FALSE))
     expect_match(.p, "-exp(eta1)*rx__sens_depot_BY_tf__", fixed = TRUE)
-    ## a lagged variable that does not read tf still lets the row be pruned
+    ## a lagged variable that does not read tf leaves the layout as without the
+    ## lag: an event model keeps its first-order rows dense (.rxSensDrop()), so
+    ## the row stays, with the same value as the unpruned one
+    .m0 <- paste0(
+      "ka <- exp(eta1)\nbio <- exp(eta1)\nf(depot) <- bio\n",
+      "d/dt(depot) <- -ka*depot\ncp <- depot"
+    )
     .m <- paste0(
       "ka <- exp(eta1)\nbio <- exp(eta1)\nprev <- lag(bio, 1)\nf(depot) <- bio\n",
       "d/dt(depot) <- -ka*depot\ncp <- depot"
     )
-    expect_identical(unname(.sens(.m, TRUE)), "d/dt(rx__sens_depot_BY_tf__)=0")
+    expect_identical(unname(.sens(.m, TRUE)), unname(.sens(.m0, TRUE)))
+    expect_identical(.sens(.m, TRUE), .sens(.m, FALSE))
   })
   test_that("theta-only dose parameters with an infusion, steady state and a covariate: first-order rows equal central differences", {
     skip_if_not_installed("symengine")
