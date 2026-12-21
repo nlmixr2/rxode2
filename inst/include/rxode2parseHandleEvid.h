@@ -1601,13 +1601,18 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
 // With doseAtRecord the event-sensitivity rows of a modeled rate()/dur() (and
 // dur() itself) read the dose record's covariates, as getModeledAtRecord()
 // reads the forward ones: those of ind->idx, the infusion's start (ES_AT_ON()
-// at its stop), or for a pushed steady-state window the armed dose's (#2727)
+// at its stop) (#2727).  A window a steady state pushes reads its armed dose's
+// record either way: handleSS() read rate()/dur() there, not at the pushed time.
 struct esModeledAtRec {
   rx_solving_options_ind *ind;
   int old;
   explicit esModeledAtRec(rx_solving_options_ind *i) : ind(i), old(i->recCovPos) {
-    if (!doseAtRecord(ind)) return;
-    int pos = ind->idx >= 0 ? ind->idx : (_esSSRec >= 0 ? getSortedPosition(ind, _esSSRec) : -1);
+    int pos = -1;
+    if (ind->idx < 0) {
+      if (_esSSRec >= 0) pos = getSortedPosition(ind, _esSSRec);
+    } else if (doseAtRecord(ind)) {
+      pos = ind->idx;
+    }
     if (pos >= 0 && pos < ind->n_all_times) ind->recCovPos = pos + 1;
   }
   ~esModeledAtRec() { ind->recCovPos = old; }
