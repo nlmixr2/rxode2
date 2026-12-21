@@ -174,6 +174,11 @@ rxTest({
     .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
     .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
     expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
+    # nor are they when the stop repeats with another ii or addl
+    .stops <- rbind(transform(.sp, time = 26, ii = 24, addl = 1), .sp)
+    .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
+    .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
+    expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
     # an INFRM that carries addl keeps its ii, and its link
     .h <- .addl(.m, .dose("drate", 100, 1))
     .h$addl[.h$evid %% 100 == 8] <- 2
