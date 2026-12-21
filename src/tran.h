@@ -6,6 +6,7 @@
 #include <errno.h>
 extern int needSort;
 int rxAlagReadsState(void);
+int rxDdtReadsHist(void);
 int rxFReadsState(void);
 int rxModeledVaries(void);
 void updateSyntaxCol(void);
@@ -204,6 +205,7 @@ lhs symbols?
   int *spStack; // open blocks, innermost last
   int spStackN;
   int nCross; // crossTime()/crossValue() call sites (threshold crossings)
+  int histRec; // d/dt() reads lag()/diff()/lead()/first()/last(), which step at every record
   int doseHist; // reads a dose history that changes with every dose (tad(), tlast(), podo(), dosenum(), transit(), ...)
 } symtab;
 

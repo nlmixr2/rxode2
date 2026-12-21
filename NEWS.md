@@ -2533,6 +2533,12 @@
   (`evid = 2`, negative `cmt`) and of its sensitivities, as the model's
   `d/dt()` already does, so `method = "ros4"` keeps its accuracy while a
   compartment is off.
+
+- A `d/dt()` that reads `lag()`, `diff()`, `lead()`, `first()`, `last()` (or
+  their `0` forms) of a variable, covariate or time steps at every record, so
+  `liblsoda`, `lsoda`, `lsode`, `bdf`, `cvode` and the `dense = TRUE` solvers
+  now stop and restart there.  They stepped past observation records, giving a
+  wrong solve that was not smooth in the parameters (#2792).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,

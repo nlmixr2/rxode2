@@ -2142,6 +2142,9 @@ static void rxModelTimeSet(SEXP flags) {
   rxModelTimeDep = n > RxMvFlag_timeDep ? INTEGER(flags)[RxMvFlag_timeDep] : 1;
   rxModelClockDep = n > RxMvFlag_clockDep ? INTEGER(flags)[RxMvFlag_clockDep] : rxModelTimeDep;
 }
+// the model's d/dt() reads lag()/diff()/... (flags["histRec"]), which steps at
+// every record: the lsoda-family solvers stop and restart at each one
+extern "C" int rxModelHistRec = 0;
 // the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
 // 1 until a solve sets it, so updateSolve() keeps its push state then
 extern "C" int rxModelEvidPush = 1;
@@ -8393,6 +8396,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeSet(rxSolveDat->mv[RxMv_flags]);
+    rxModelHistRec = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_histRec) ?
+      INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_histRec] : 0;
     // crossTime()/crossValue() call sites (none in models parsed before them)
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);

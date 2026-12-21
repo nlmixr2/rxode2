@@ -227,6 +227,7 @@
 #define RxMvFlag_doseHist 24
 #define RxMvFlag_recLag 25
 #define RxMvFlag_clockDep 26
+#define RxMvFlag_histRec 27
 
 #define RxMvTrans_lib_name 0
 #define RxMvTrans_jac 1

@@ -1,0 +1,75 @@
+rxTest({
+  # A d/dt() reading lag() of an lhs holds the previous record's value, so it
+  # steps at every record: every solver must stop and restart there (#2792)
+  .m <- function() {
+    rxode2("
+      v <- 10
+      c0 <- central / v
+      d/dt(central) <- -k * central
+      d/dt(eff) <- 0.2 * (lag(c0) - eff)
+    ")
+  }
+  .et <- et(amt = 100) |> et(seq(0, 5, by = 1))
+
+  # piecewise-exact eff: on (t_i, t_i + 1) lag(c0) is c0(t_i)
+  .exact <- function(k) {
+    tt <- 0:5
+    c0 <- 10 * exp(-k * tt)
+    eff <- numeric(6)
+    for (i in 2:6) {
+      eff[i] <- c0[i - 1] + (eff[i - 1] - c0[i - 1]) * exp(-0.2)
+    }
+    eff
+  }
+
+  .meths <- c("dop853", "liblsoda", "lsoda", "lsode", "bdf", "rk4s", "cvode")
+
+  test_that("flags['histRec'] is set only when d/dt() reads lag()/diff()/...", {
+    .f <- function(x) unname(rxModelVars(x)$flags["histRec"])
+    expect_equal(.f(.m()), 1L)
+    expect_equal(.f("c0 = central\nx = diff(c0)\nd/dt(central) = -k*central\nd/dt(e) = x - e"), 1L)
+    expect_equal(.f("d/dt(central) = -k*central*lag(WT)"), 1L)
+    expect_equal(.f("d/dt(central) = -k*central*lag(t)"), 1L)
+    expect_equal(.f("c0 = central\nif (t > 2) {x = lag(c0)} else {x = 0}\nd/dt(central) = -k*central\nd/dt(e) = x"), 1L)
+    # lag() only in an output: the right-hand side does not step
+    expect_equal(.f("c0 = central/10\nd/dt(central) = -k*central\ne2 = lag(c0)"), 0L)
+    expect_equal(.f("d/dt(central) = -k*central"), 0L)
+  })
+
+  test_that("every solver restarts at each record when d/dt() reads lag() of an lhs", {
+    m <- .m()
+    ex <- .exact(0.3)
+    for (meth in .meths) {
+      r <- rxSolve(m, c(k = 0.3), .et, atol = 1e-12, rtol = 1e-12, method = meth)
+      expect_equal(r$eff, ex, tolerance = 1e-6, info = meth)
+    }
+    for (meth in c("dop853", "liblsoda", "cvode")) {
+      r <- rxSolve(m, c(k = 0.3), .et, atol = 1e-12, rtol = 1e-12, method = meth, dense = TRUE)
+      expect_equal(r$eff, ex, tolerance = 1e-6, info = paste(meth, "dense"))
+    }
+  })
+
+  test_that("the solve is smooth in the parameters when d/dt() reads lag()", {
+    m <- .m()
+    h <- 1e-5
+    # d eff / dk of the piecewise-exact solution
+    fd0 <- (.exact(0.3 + h) - .exact(0.3 - h)) / (2 * h)
+    for (meth in c("liblsoda", "lsoda", "cvode")) {
+      .f <- function(k) {
+        rxSolve(m, c(k = k), .et, atol = 1e-12, rtol = 1e-12, method = meth)$eff
+      }
+      fd <- (.f(0.3 + h) - .f(0.3 - h)) / (2 * h)
+      expect_equal(fd, fd0, tolerance = 1e-3, info = meth)
+    }
+  })
+
+  test_that("a lagged covariate in d/dt() steps at every record for every solver", {
+    m <- rxode2("d/dt(eff) <- 0.2 * (lag(WT) - eff)")
+    d <- data.frame(id = 1, time = 0:5, evid = 0, WT = c(1, 3, 2, 5, 4, 6))
+    ref <- rxSolve(m, d, atol = 1e-12, rtol = 1e-12, method = "dop853")$eff
+    for (meth in .meths[-1]) {
+      r <- rxSolve(m, d, atol = 1e-12, rtol = 1e-12, method = meth)
+      expect_equal(r$eff, ref, tolerance = 1e-6, info = meth)
+    }
+  })
+})
