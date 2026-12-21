@@ -1563,6 +1563,8 @@ struct etTransClassicSs {
   double amt, ii, time;
   bool infrm, start;
   int startRec; // the start's record, before sorting
+  // a repeat stop closed the last open start: no later one is its (#2781)
+  bool closed = false;
 };
 
 // One subject's waiting ss records, and its hand-encoded fixed-rate starts
@@ -1642,8 +1644,10 @@ static void etTransClassicSsRepStop(etTransClassicSsState& st,
                                     bool last) {
   etTransClassicSsPendStop(st, sub, base, rate, time);
   std::vector<etTransClassicSs> fit;
-  for (const etTransClassicSs& w : sub.wait) {
-    if (w.base == base && w.start && w.amt == rate && w.time < time) fit.push_back(w);
+  for (etTransClassicSs& w : sub.wait) {
+    if (w.closed || w.base != base || !w.start || w.amt != rate || w.time >= time) continue;
+    fit.push_back(w);
+    if (nOpen <= 1) w.closed = true;
   }
   bool several = fit.size() > 1 || (last && nOpen > 1);
   if (several && (last || etTransClassicSsExempt(fit, nOpen))) {
@@ -1749,9 +1753,12 @@ static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
                                     return !(w.base == base &&
                                              etTransClassicSsFits(w, false, amt, ii, time, true));
                                   });
-  for (auto w = it; w != wait.end(); ++w) rows.push_back(w->row + 1);
+  std::vector<etTransClassicSs> fit;
+  std::copy_if(it, wait.end(), std::back_inserter(fit),
+               [](const etTransClassicSs& w) { return !w.closed; });
+  for (const etTransClassicSs& w : fit) rows.push_back(w.row + 1);
   // not when a plain start of that evid and rate may take the stop instead
-  bool exempt = etTransClassicSsExempt(std::vector<etTransClassicSs>(it, wait.end()), nOpen);
+  bool exempt = etTransClassicSsExempt(fit, nOpen);
   wait.erase(it, wait.end());
   if (rows.empty()) return;
   if (!exempt && nOpen < (int)rows.size()) {
