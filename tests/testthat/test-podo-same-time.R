@@ -171,4 +171,62 @@ rxTest({
       expect_equal(sj[[.n]], s1[[.n]], tolerance = 1e-6, info = .sp)
     }
   })
+  # records at one time sort by compartment, so the two depot boluses stay next to each other
+  test_that("liblsodaadj: lagged same-time boluses with a dose into another compartment", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .txt <- paste0(
+      "d/dt(depot) = -exp(lka)*depot\n",
+      "d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central*(1+0.002*podo0(depot))\n",
+      "alag(depot) = exp(tlag)\nalag(central) = exp(tlag)"
+    )
+    .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), tlag = log(0.9))
+    .x <- .rxAdjointExpand(.txt, names(.p), slots = FALSE)
+    .m <- rxode2(.x$text)
+    .jm <- .rxAdjointVjpModel(.m, .x$jacComp$text)
+    .plain <- rxode2(.txt)
+    .obs <- c(0.2, 1.1, 2.2, 4.3, 6.7, 8.1, 11.3, 14.4)
+    .e <- as.data.frame(
+      et(amt = 100, time = 1, cmt = "depot") |>
+        et(amt = 50, time = 1, cmt = "central") |>
+        et(amt = 20, time = 1, cmt = "depot") |>
+        et(.obs)
+    )
+    .e$id <- 1L
+    set.seed(2)
+    .cv <- matrix(rnorm(length(.obs) * 2), length(.obs), 2)
+    .r <- suppressWarnings(.rxAdjointSeeded(
+      .m,
+      .p,
+      .e,
+      NULL,
+      .x$np,
+      method = "liblsodaadj",
+      atol = 1e-10,
+      rtol = 1e-10,
+      passes = list(list(list(.cv))),
+      jac = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col, val = .x$jacComp$val)
+    ))
+    expect_equal(as.integer(.r$ok), 1L)
+    .f <- function(p) {
+      .s <- as.data.frame(rxSolve(.plain, p, .e, atol = 1e-13, rtol = 1e-13))
+      .s <- .s[.s$time %in% .obs, ]
+      sum(.cv * as.matrix(.s[, c("depot", "central")]))
+    }
+    .ref <- vapply(
+      names(.p),
+      function(n) {
+        .h <- 1e-4 * max(1, abs(.p[[n]]))
+        .d <- function(h) {
+          .a <- .p
+          .b <- .p
+          .a[n] <- .a[n] + h
+          .b[n] <- .b[n] - h
+          (.f(.a) - .f(.b)) / (2 * h)
+        }
+        (4 * .d(.h / 2) - .d(.h)) / 3
+      },
+      numeric(1)
+    )
+    expect_lt(max(abs(as.numeric(.r$grad[[1]][[1]]) - .ref)) / max(abs(.ref)), 1e-7)
+  })
 })
