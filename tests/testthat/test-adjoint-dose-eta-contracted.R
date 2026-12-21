@@ -230,5 +230,19 @@ rxTest({
       c(.t, 15.5, 17),
       kind = "infusion"
     )
+    # the rk4s sweep squares the amount of the stop's copy too
+    .check(
+      .base,
+      c("eta.rate", "eta.cl"),
+      .ev,
+      .pr,
+      c("tcl", "tv", "tF", "trate", "eta.rate", "eta.cl"),
+      c(.t, 15.5, 17),
+      method = "rk4s",
+      kind = "infusion"
+    )
+    # a steady-state dose has no contracted copy: an error, not a wrong sigma
+    .ss <- et(amt = 100, cmt = "cent", rate = -1, ii = 12, ss = 1) |> et(c(1, 2, 4))
+    expect_error(rxSolve(rxode2(.z$txt), .pr, .ss), "steady-state modeled-rate")
   })
 })
