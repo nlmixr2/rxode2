@@ -67,6 +67,8 @@ rxTest({
       # ... or the first, also at that start's time
       rbind(.plain(0, 5, 12), .twins, .start(13), .stop(15), .stop(18)),
       rbind(.plain(0, 5, 12), .twins, .start(12), .stop(15), .stop(18)),
+      # two plain starts open between them, and one stops last
+      rbind(.plain(0, 5, 12), .twins, .start(13), .start(14), .stop(15), .stop(15), .stop(18)),
       # a twin has no stop
       rbind(.plain(0, 5, 12), .twins, .start(30)),
       # the twins are not interchangeable
