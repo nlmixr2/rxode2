@@ -177,4 +177,20 @@ rxTest({
     expect_identical(.rxFromSEtxt(.b), .rb)
     expect_identical(.rxFromSEtxt(.a), .ra)
   })
+
+  test_that("a new derivative table or promoteLinB misses the cache", {
+    skip_if_not_installed("symengine")
+    withr::local_options(rxode2.symengineCache = TRUE)
+    rxSymEngineCacheReset()
+    .st <- .rxSEstate
+    .old <- .st$promoteLinB
+    withr::defer(.st$promoteLinB <- .old)
+    .rxFromSEtxt(.lcNode())
+    .h <- .st$linHits
+    .rxSEinvalidate()
+    .rxFromSEtxt(.lcNode())
+    .st$promoteLinB <- !isTRUE(.old)
+    .rxFromSEtxt(.lcNode())
+    expect_identical(.st$linHits, .h)
+  })
 })
