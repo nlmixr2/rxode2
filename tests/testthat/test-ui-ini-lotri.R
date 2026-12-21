@@ -188,7 +188,7 @@ rxTest({
     expect_true(.rxIniOrphaned(.tok(.t$callers[1L])))
     # model() drops an orphaned stash
     .t$callers <- .t$callers[1L]
-    .rxIniDropOrphaned()
+    expect_warning(.rxIniDropOrphaned(), "replacing its")
     expect_null(.rxState$lastIniToken)
     expect_null(.rxState$lastIni)
     # a live caller still hands its ini() to a helper's model()
@@ -229,7 +229,8 @@ rxTest({
       })
     }
     expect_error(.lostThenError(), "lost")
-    expect_equal(nrow(.noIni()$iniDf), 0L)
+    expect_warning(.ui <- .noIni(), "replacing its")
+    expect_equal(nrow(.ui$iniDf), 0L)
     expect_null(.rxState$lastIniToken)
     # caught inside a model function, it does not leak into that one either
     .tryLost <- function() {
@@ -238,7 +239,8 @@ rxTest({
         b <- 1
       })
     }
-    expect_equal(nrow(.tryLost()$iniDf), 0L)
+    expect_warning(.ui <- .tryLost(), "replacing its")
+    expect_equal(nrow(.ui$iniDf), 0L)
     # an outer ini() of a live caller is still restored
     .outerLost <- function() {
       ini({
@@ -249,7 +251,8 @@ rxTest({
         v <- exp(tv)
       })
     }
-    expect_equal(.outerLost()$iniDf$name, "tv")
+    expect_warning(.ui <- .outerLost(), "replacing its")
+    expect_equal(.ui$iniDf$name, "tv")
     # an intact handler still hands a helper's ini() to its caller
     .iniHelper <- function() {
       ini({
@@ -263,5 +266,21 @@ rxTest({
       })
     }
     expect_equal(.withHelper()$iniDf$name, "tka")
+    # a lost handler cannot tell a normal return from an error: it warns
+    .lostHelper <- function() {
+      ini({
+        tka <- 0.45
+      })
+      on.exit(NULL)
+      invisible()
+    }
+    .withLostHelper <- function() {
+      .lostHelper()
+      model({
+        b <- 1
+      })
+    }
+    expect_warning(.ui <- .withLostHelper(), "replacing its")
+    expect_equal(nrow(.ui$iniDf), 0L)
   })
 })

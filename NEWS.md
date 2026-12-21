@@ -1529,7 +1529,7 @@
   using the closed form of an added dose, which gave wrong amounts.
 
 - A model function with only a `model({})` block no longer picks up the `ini({})` of an earlier model function whose `model({})` never ran (for example because it errored first), which failed with "in the ini block but not in the model block" (#2703).
-- An `ini({})` whose function lost its exit handler (for example to `on.exit(add = FALSE)`) and then errored no longer leaks into the next `model({})` while an enclosing call such as `test_that()` or `source()` is still running (#2800).
+- An `ini({})` whose function lost its exit handler (for example to `on.exit(add = FALSE)`) and then errored no longer leaks into the next `model({})` while an enclosing call such as `test_that()` or `source()` is still running; `model({})` drops it with a warning, as it cannot tell an error from a normal return once the handler is gone (#2800).
 - Fitting a model with nlmixr2 no longer stops with "function '...' or its derivatives are not supported in rxode2"
   when the model uses an R function that cannot be converted to C and is defined inside another function.  `rxToSE()`
   and `rxFromSE()` now look up the model's own functions first, as the parser does (#3163).
