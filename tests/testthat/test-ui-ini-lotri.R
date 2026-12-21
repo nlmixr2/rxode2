@@ -312,25 +312,47 @@ rxTest({
       expect_error(.f())
       expect_equal(nrow(.noIni()$iniDf), 0L)
     }
-    # an older ini() comes back once the abandoned one is stranded
-    ini({
-      tv <- 1
-    })
-    try(.evalBad(), silent = TRUE)
-    .model <- function() {
-      model({
-        v <- exp(tv)
+    # an outer ini() is restored after an inner one is abandoned in try(),
+    # including one whose error is raised inside the eval() itself
+    .outer <- function(.bad) {
+      ini({
+        tv <- 1
       })
+      try(.bad(), silent = TRUE)
+      .model <- function() {
+        model({
+          v <- exp(tv)
+        })
+      }
+      .model()
     }
-    expect_equal(.model()$iniDf$name, "tv")
-    # nor does it reach a later model() at top level
-    try(.evalBad(), silent = TRUE)
-    .m <- eval(
-      quote(model({
-        ka <- exp(THETA_KA)
-      })),
-      new.env(parent = globalenv())
-    )
-    expect_equal(nrow(.m$iniDf), 0L)
+    .nested <- function() {
+      eval(quote(eval(quote(ini({
+        tv <- 9
+      })))))
+      stop("nested")
+    }
+    .inEval <- function() {
+      eval(quote({
+        ini({
+          tv <- 9
+        })
+        stop("in eval")
+      }))
+    }
+    .inSource <- function() {
+      source(
+        exprs = quote({
+          ini({
+            tv <- 9
+          })
+          stop("in source")
+        }),
+        local = TRUE
+      )
+    }
+    for (.f in list(.evalBad, .localBad, .nested, .inEval, .inSource)) {
+      expect_equal(.outer(.f)$iniDf$est, 1)
+    }
   })
 })
