@@ -2179,9 +2179,9 @@
   same doses written as data rows when each dose's records are written
   together; a time-sorted table does not say which records are whose (#2732).
 - Such a hand-encoded start and stop that carry `addl` now keep their records
-  too: the start links by the zeroed `ii` it ends up with, and its own addl
-  repeats, which start later, no longer count as starts its stop could close
-  (#2750).
+  too: the start links by the zeroed `ii` it ends up with, and a stop no longer
+  counts as open a start that comes later or its own start's later addl
+  repeats, even when the infusion lasts longer than `ii` (#2750).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
