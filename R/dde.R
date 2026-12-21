@@ -1362,6 +1362,15 @@
   if (nrow(.ev) == 0L) {
     return(events)
   }
+  # the solver's other names for the amount and the compartment are left to the
+  # event translator, as the first-order jump does
+  .lc <- tolower(names(.ev))
+  if (
+    (is.null(.ev$amt) && any(c("value", "dose") %in% .lc)) ||
+      (is.null(.ev$cmt) && any(c("state", "var", "ytype") %in% .lc))
+  ) {
+    return(events)
+  }
   if (is.null(.ev$amt)) {
     .ev$amt <- NA_real_
   }
