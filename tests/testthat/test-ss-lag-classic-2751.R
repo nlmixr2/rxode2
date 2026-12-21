@@ -91,6 +91,9 @@ rxTest({
       .row(60, 0, 0)
     )
     expect_no_warning(etTrans(.p, .m))
+    # the stop at 49 closes the repeat: a later ss stop is the only one open
+    .p <- rbind(.p[-nrow(.p), ], .ss(60, 10109), .row(63, 10101, -20), .row(70, 0, 0))
+    expect_no_warning(etTrans(.p, .m))
     # the plain infusion's repeat (8 to 13) is open at the ss stop
     .p <- rbind(
       .row(0, 10101, 20, 8, 1),
@@ -103,6 +106,9 @@ rxTest({
     # a plain infusion closed before the ss start
     .p <- rbind(.row(0, 10101, 20), .row(2, 10101, -20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
     expect_no_warning(etTrans(.p, .m))
+  })
+  test_that("twins at different rates each have their own stop", {
+    expect_no_warning(etTrans(.hand(rbind(.dose(100, 1), transform(.dose(40, 2), rate = 10))), .m))
   })
   test_that("ss=3 twins warn; three ss=2 twins with one ii do not", {
     expect_warning(etTrans(.hand(rbind(.dose(100, 3), .dose(40, 2))), .m), .warn)

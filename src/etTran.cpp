@@ -1601,8 +1601,9 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   for (double t : o.repStart) ret += (t <= time);
   for (double t : o.repStop) ret -= (t <= time);
   if (ret < 0) ret = 0;
+  // a stop that closes an addl repeat's start takes n below 0 to cancel it
   if (amt > 0) o.n++;
-  else if (o.n > 0) o.n--;
+  else if (ret > 0) o.n--;
   return ret;
 }
 
