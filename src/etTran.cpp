@@ -3036,9 +3036,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     // An observation with no DV but a dose amount is read as that dose; its
     // MDV, if any, describes the observation it is not.  Decided here, as
     // the rate and duration below are read as a dose's only on a dose record;
-    // evidRow is the record's EVID as read, 1 for such a record.  A NaN DV
-    // or AMT counts as missing; a negative CMT turns a compartment off.
-    bool obsAmtDose = hasEvid && inEvid[i] == 0 && dvCol != -1 && ISNAN(inDv[i]) &&
+    // evidRow is the record's EVID as read, 1 for such a record.  A NaN DV is
+    // a value (as for EVID 2 below and nlmixr2est's .nmObsRows()), a NaN AMT
+    // is missing; a negative CMT turns a compartment off.
+    bool obsAmtDose = hasEvid && inEvid[i] == 0 && dvCol != -1 && ISNA(inDv[i]) &&
       !ISNAN(camt) && camt != 0.0 && !(mdvCol != -1 && inMdv[i] == 1) &&
       !(cmtCol != -1 && !IntegerVector::is_na(inCmt[i]) && inCmt[i] < 0);
     // A missing MDV standing in for the EVID is a dose, unless it has a zero
@@ -3318,7 +3319,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if (dvCol != -1 && ISNA(inDv[i])) {
         if (amtCol==-1) {
           cevid=2;
-        } else if (ISNA(inAmt[i]) || inAmt[i] == 0) {
+        } else if (ISNAN(inAmt[i]) || inAmt[i] == 0) {  // a NaN AMT is missing, as above
           cevid=2;
         }
       }
