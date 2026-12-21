@@ -1523,50 +1523,56 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   _esOnHistGet(ind, nc, &v[k + _ES_OH_KEY]);
 }
 // The state and its sensitivities a modeled rate()/dur() start saw, kept per
-// thread by its record (subject, epoch, record, length, then the state): the
-// rate()/dur() derivatives read the state and its sensitivities, so the stop
-// removes the forcing the start added only when it reads them there (#2641).
+// thread by its record (subject, epoch, record, length, then the state after
+// (slot 0) and before (slot 1) the start's own jumps): the rate()/dur()
+// derivatives read the state and its sensitivities, so the stop removes the
+// forcing the start added only when it reads them there (#2641).  The first and
+// second orders read slot 0, the third order (pre-event hierarchy) slot 1.
 static inline std::vector<double>& _esOnYs() {
   RX_TLS_OBJ(static, std::vector<double>, v);
   return v;
 }
 static inline long _esOnYFind(rx_solving_options_ind *ind, int rec, int neq) {
   const std::vector<double> &v = _esOnYs();
-  size_t len = 4 + (size_t)neq;
+  size_t len = 4 + 2 * (size_t)neq;
+  // entries of another subject, set up or model are stale (and another length)
+  if (v.empty() || v.size() % len != 0 || v[0] != (double)ind->id ||
+      v[1] != (double)ind->subjConstEpoch || v[3] != (double)neq) {
+    return -1;
+  }
   for (size_t k = 0; k + len <= v.size(); k += len) {
-    if (v[k] == (double)ind->id && v[k + 1] == (double)ind->subjConstEpoch &&
-        v[k + 2] == (double)rec && v[k + 3] == (double)neq) {
-      return (long)k;
-    }
+    if (v[k + 2] == (double)rec) return (long)k;
   }
   return -1;
 }
-// keep the state the modeled start being handled sees (before it changes it)
-static inline void _esOnYRemember(rx_solving_options_ind *ind, const double *yp, int neq) {
+// keep the state the modeled start being handled sees in `slot`
+static inline void _esOnYRemember(rx_solving_options_ind *ind, const double *yp, int neq,
+                                  int slot) {
   if (neq <= 0 || ind->idx >= ind->n_all_times) return;
   std::vector<double> &v = _esOnYs();
-  size_t len = 4 + (size_t)neq;
-  // another subject, model or set up: the kept entries are stale
-  if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id ||
-                                             v[1] != (double)ind->subjConstEpoch ||
-                                             v[3] != (double)neq))) {
-    v.clear();
-  }
+  size_t len = 4 + 2 * (size_t)neq;
   int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
   long k = _esOnYFind(ind, rec, neq);
   if (k < 0) {
+    // drop stale entries; a new start begins with both slots the state now
+    if (!v.empty() && (v.size() % len != 0 || v[0] != (double)ind->id ||
+                       v[1] != (double)ind->subjConstEpoch || v[3] != (double)neq)) {
+      v.clear();
+    }
     k = (long)v.size();
     v.insert(v.end(), len, 0.0);
     v[k] = (double)ind->id; v[k + 1] = (double)ind->subjConstEpoch;
     v[k + 2] = (double)rec; v[k + 3] = (double)neq;
+    std::copy(yp, yp + neq, v.begin() + k + 4 + neq);
   }
-  std::copy(yp, yp + neq, v.begin() + k + 4);
+  std::copy(yp, yp + neq, v.begin() + k + 4 + (size_t)slot * neq);
 }
-// the state the start at sorted position pos saw, or `y` when none was kept
-static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, int neq) {
+// the state (slot) the start at sorted position pos saw, or `y` when none was kept
+static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, int neq,
+                             int slot) {
   if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return y;
   long k = _esOnYFind(ind, pos >= 0 ? ind->ix[pos] : pos, neq);
-  return k < 0 ? y : &_esOnYs()[k + 4];
+  return k < 0 ? y : &_esOnYs()[k + 4 + (size_t)slot * neq];
 }
 
 // put the history the start at sorted position pos left on the subject; 1 when it did (undo with _esOnHistOut())
@@ -2675,7 +2681,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   int K = _esWinKindK(kind);
   // the dosing tables read the state the start read them at (#2641)
-  double *yT = _esOnY(ind, onPos, y0, neq);
+  double *yT = _esOnY(ind, onPos, y0, neq, 1);
   if (tF != xout || _esWinFWhI(ind, kind) != ind->whI) {
     // f() is read when the infusion started (as _esWindow2 reads it), and so are
     // a modeled rate()/dur() and its alag()
@@ -2797,7 +2803,7 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
   double tQ = _esWinTQ(K, tF, xout);
   // the tables at onPos (see _esEv3WinTables()); the right-hand side below at the event
   // with the state the start read them at (#2641)
-  double *yT = _esOnY(ind, onPos, yp, neq);
+  double *yT = _esOnY(ind, onPos, yp, neq, 0);
   ES_AT_POS(ind, onPos,
             int oIdx = _esFIdxIn(id);
             {
@@ -3427,6 +3433,10 @@ static inline int handle_evid(int evid, int neq,
         // alag(), rate(), dur() and f() read t at the data time of this record
         double _esTR = _esRecTime(ind, xout);
         InfusionRate[cmt] -= tmp;
+        // the state before this start's jumps, for its stop's third order (#2641)
+        if (_esOn() && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq)) {
+          _esOnYRemember(ind, yp, neq, 1);
+        }
         // Modeled rate/duration infusion moving boundary from a modeled lag.  The
         // start time tau1 = t0 + alag shifts by d(alag)/dp; the forcing change
         // here is -tmp, so the sensitivity jumps by [S] = -(-tmp)*d(alag)/dp =
@@ -3444,7 +3454,7 @@ static inline int handle_evid(int evid, int neq,
         }
         // the state the derivatives below read, for its stop to read them at (#2641)
         if (_esOn() && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq)) {
-          _esOnYRemember(ind, yp, neq);
+          _esOnYRemember(ind, yp, neq, 0);
         }
         // Event ("jump") sensitivities -- modeled rate continuous forcing.
         // The infusion rate is a solver-applied forcing (not a symbolic term in
@@ -3534,7 +3544,7 @@ static inline int handle_evid(int evid, int neq,
         yp[cmt] -= getAmt(ind, id, cmt, rxSsNzStopRaw(ind, cmt, xout), xout, yp);
       }
       // the state (and sensitivities) the start read rate()/dur(), f() and alag() at (#2641)
-      double *_esYOn = _esOnY(ind, _esOnIdx(ind), yp, neq);
+      double *_esYOn = _esOnY(ind, _esOnIdx(ind), yp, neq, 0);
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
       // [S] = -tmp*d(alag)/dp.  (Applies to MODEL_RATE_OFF and MODEL_DUR_OFF.)
