@@ -3311,8 +3311,10 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     const rxReadAt at(ind, i);
     const rxAdjHistAt hs(ind, h);
     if (rhs == 2) ind->recCovPos = i + 1;
-    if (rhs) return tabHere(t, y0);
+    if (rhs == 1 || rhs == 2) return tabHere(t, y0);
     const rxDoseReadAt rd(ind, i);
+    const int pos = rhs == 3 && i >= 0 && i < ind->n_all_times ? getModeledCovPos(ind, ind->ix[i]) : 0;
+    if (pos > 0) ind->recCovPos = pos;
     return tabHere(t, y0);
   };
   std::vector<double> dfRec;

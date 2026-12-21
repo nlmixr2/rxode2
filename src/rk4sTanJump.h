@@ -478,8 +478,11 @@ struct rk4sTanEng : rk4sTan {
       const rxAdjCovStepScope none(t, 0.0);   // (at the record, not inside the step being reversed)
       const rxAdjHistAt hs(ind, h);
       if (rhs == 2) ind->recCovPos = jl.srcOf(i) + 1;
-      if (rhs) { calc_lhs(cSub, t, A.data(), ind->lhs); return; }
-      const rxDoseReadAt rd(ind, jl.srcOf(i));
+      if (rhs == 1 || rhs == 2) { calc_lhs(cSub, t, A.data(), ind->lhs); return; }
+      const int src = jl.srcOf(i);
+      const rxDoseReadAt rd(ind, src);
+      const int pos = rhs == 3 && src >= 0 && src < ind->n_all_times ? getModeledCovPos(ind, ind->ix[src]) : 0;
+      if (pos > 0) ind->recCovPos = pos;
       calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
