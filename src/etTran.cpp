@@ -1574,6 +1574,9 @@ struct etTransClassicSsOpen {
   int n = 0;
   // (time, -1 stop or +1 start): a time's stops come before its starts
   std::multiset<std::pair<double, int>> rep;
+  // the last start's time and the starts at it, which a stop then cannot close
+  double tStart = 0.0;
+  int nAt = 0;
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing
@@ -1628,10 +1631,13 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     return 0;
   }
   int nCo = 0;
+  int atNow = (amt < 0 && o.nAt > 0 && o.tStart == time) ? o.nAt : 0;
   for (auto r = o.rep.begin(); r != o.rep.end() && r->first <= time;) {
-    if (r->first == time && r->second > 0) break; // not open yet
+    // a start at this time is not open yet; a stop at it is left to a stop
+    // record at it, or to a later record as an earlier stop
+    if (r->first == time && (r->second > 0 || amt > 0)) break;
     if (r->first == time && amt < 0) {
-      if (o.n > nCo + 1) nCo++; // else it closes nothing
+      if (o.n - atNow > nCo + 1) nCo++; // else it closes nothing
     } else if (r->second > 0) {
       o.n++;
     } else if (o.n > 0) {
@@ -1640,8 +1646,16 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     }
     r = o.rep.erase(r);
   }
-  int ret = o.n;
-  if (amt > 0) o.n++;
+  int ret = std::max(o.n - atNow, 0);
+  if (amt > 0) {
+    o.n++;
+    if (o.nAt > 0 && o.tStart == time) {
+      o.nAt++;
+    } else {
+      o.tStart = time;
+      o.nAt = 1;
+    }
+  }
   for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > 0; --c) o.n--;
   if (co != nullptr) *co = nCo;
   return ret;
@@ -4481,7 +4495,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::sort(classicSs.ambiguous.begin(), classicSs.ambiguous.end());
     classicSs.ambiguous.erase(std::unique(classicSs.ambiguous.begin(), classicSs.ambiguous.end()),
                               classicSs.ambiguous.end());
-    std::string msg = std::string(_("lagged steady-state infusions written as classic 'evid's in time order do not say which stop is whose; the stops are paired in time order, which may swap their durations (write each dose's records together, or the doses as data rows)")) +
+    std::string msg = std::string(_("lagged steady-state infusions written as classic 'evid's in time order do not say which stop is whose, so their durations may not be the ones intended (write each dose's records together, or the doses as data rows)")) +
       "\nrows: " + etRowList(classicSs.ambiguous);
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }

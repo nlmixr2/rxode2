@@ -2182,8 +2182,8 @@
   infusions written as classic `evid`s in time order do not say which stop is
   whose and that changes the answer (their stops differ in time, and they
   are not `ss = 2` doses with one `ii` and start time and no other open
-  infusion at that rate): the same table is written for either regimen, so the
-  stops are paired in time order and may swap durations.  An `addl` repeat of
+  infusion at that rate): the same table is written for either regimen, so
+  their durations may not be the ones intended.  An `addl` repeat of
   a classic infusion record now counts as open from its own time when pairing
   them (#2751).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
