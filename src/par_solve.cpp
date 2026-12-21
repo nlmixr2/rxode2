@@ -10867,9 +10867,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
   dc.ind = ind;
   dc.op  = op;
   dc.neq = neq;
-  // the lhs of the record before a closing observation (plKeep below)
-  RX_TLS_OBJ(static, std::vector<double>, plSave);
-  if ((int)plSave.size() < op->nlhs) rxMemResize(fixed, plSave, (size_t)op->nlhs);
 
   for (i = 0; i < nx; i++) {
     ind->idx  = i;
@@ -10961,7 +10958,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           if (!isSameTimeDop(ind->extraDoseNewXout, xp)) {
             // Dense dop853 from xp to extraDoseNewXout, filling obs in this range.
             dc.obs_next    = last_key_i + 1;
-            dc.segment_end = need_seg ? i : i - 1;
+            dc.segment_end = (need_seg && !rxModelHistRec) ? i : i - 1;
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
             idid = denseSegmentSolve(rx, op, ind, neq, c_dydt, xp,
@@ -10992,12 +10989,10 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
         // For last-obs case (need_seg): obs in segment are slots [last_key_i+1 .. i].
         if (!localBadSolve && !isSameTimeDop(xout, xp)) {
           dc.obs_next    = last_key_i + 1;
-          dc.segment_end = need_seg ? i : i - 1;
-          // the callback runs calc_lhs() for obs record i and updateSolve()
-          // below runs it again: that must start from the lhs of the record
-          // before, or a lag()/diff() of an lhs would move on twice
-          const bool plKeep = need_seg && op->nlhs > 0;
-          if (plKeep) std::copy(ind->lhs, ind->lhs + op->nlhs, plSave.begin());
+          // when d/dt() reads lag()/diff()/..., every obs closes its own
+          // segment and is left to updateSolve() below: a calc_lhs() in the
+          // callback too would move the lag on twice
+          dc.segment_end = (need_seg && !rxModelHistRec) ? i : i - 1;
 
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
@@ -11010,7 +11005,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           }
           idid = denseSegmentSolve(rx, op, ind, neq, c_dydt, xp, xout, yp,
                                    &dc, itol, eff);
-          if (plKeep) std::copy(plSave.begin(), plSave.begin() + op->nlhs, ind->lhs);
           neq[0] = eff;
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &idid, rc, &i, yp, err_msg, 4, true, ind, op, rx);
