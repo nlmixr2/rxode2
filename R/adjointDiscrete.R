@@ -1295,7 +1295,7 @@
 }
 
 # the constant `pi` in rxFromSE() text: not inside a string, another name or a call `pi()`
-.rxSePiRe <- "\"[^\"]*\"(*SKIP)(*FAIL)|(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])"
+.rxSePiRe <- r"--("(?:[^"\\]|\\.)*"(*SKIP)(*FAIL)|(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(]))--"
 
 #' Write symengine expressions with their common sub-expressions shared
 #'

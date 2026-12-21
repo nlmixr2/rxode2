@@ -69,6 +69,10 @@ rxTest({
     expect_match(.txt, "\"drug-pi\"", fixed = TRUE)
     expect_match(.txt, "M_PI", fixed = TRUE)
     expect_identical(gsub(.rxSePiRe, "M_PI", "pi(x,pi)", perl = TRUE), "pi(x,M_PI)")
+    expect_identical(
+      gsub(.rxSePiRe, "M_PI", r"(f((a=="b\"-pi"),pi,(a=="c")))", perl = TRUE),
+      r"(f((a=="b\"-pi"),M_PI,(a=="c")))"
+    )
   })
 
   test_that(".rxSens(share = TRUE) adds no pi parameter (#2834)", {
