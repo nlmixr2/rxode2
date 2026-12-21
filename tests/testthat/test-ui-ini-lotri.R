@@ -129,5 +129,20 @@ rxTest({
     }
     expect_error(.twoBad(), "two")
     expect_equal(nrow(.noIni()$iniDf), 0L)
+    # and so do two ini() calls of a helper whose caller errors
+    .twoHelper <- function() {
+      ini({
+        a <- 1
+      })
+      ini({
+        b <- 2
+      })
+    }
+    .twoHelperBad <- function() {
+      .twoHelper()
+      stop("two helper")
+    }
+    expect_error(.twoHelperBad(), "two helper")
+    expect_equal(nrow(.noIni()$iniDf), 0L)
   })
 })
