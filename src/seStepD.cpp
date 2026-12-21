@@ -134,6 +134,17 @@ int sdUnary(sdCtx *c);
 
 /* number: [0-9]+(.[0-9]*)?([eE][+-]?[0-9]+)? or .[0-9]+...; a suffix R
    reads differently (2L, 1i, 0x1F) is declined */
+/* an optional exponent (e or E) at c->pos: 0 when it is malformed */
+int sdExponent(sdCtx *c) {
+  if (c->pos >= c->n || (c->src[c->pos] != 'e' && c->src[c->pos] != 'E')) return 1;
+  int q = c->pos + 1;
+  if (q < c->n && (c->src[q] == '+' || c->src[q] == '-')) q++;
+  if (q >= c->n || !sdIsDigit(c->src[q])) return 0;
+  while (q < c->n && sdIsDigit(c->src[q])) q++;
+  c->pos = q;
+  return 1;
+}
+
 int sdNumber(sdCtx *c) {
   int s = c->pos;
   while (c->pos < c->n && sdIsDigit(c->src[c->pos])) c->pos++;
@@ -141,13 +152,7 @@ int sdNumber(sdCtx *c) {
     c->pos++;
     while (c->pos < c->n && sdIsDigit(c->src[c->pos])) c->pos++;
   }
-  if (c->pos < c->n && (c->src[c->pos] == 'e' || c->src[c->pos] == 'E')) {
-    int q = c->pos + 1;
-    if (q < c->n && (c->src[q] == '+' || c->src[q] == '-')) q++;
-    if (q >= c->n || !sdIsDigit(c->src[q])) return sdFail(c);
-    while (q < c->n && sdIsDigit(c->src[q])) q++;
-    c->pos = q;
-  }
+  if (!sdExponent(c)) return sdFail(c);
   if (c->pos < c->n && sdIsId(c->src[c->pos])) return sdFail(c);
   int x = sdNew(c, SD_NUM, s);
   c->nodes[x].e = c->pos;
@@ -182,41 +187,48 @@ int sdReservedName(const char *p, int len) {
   return 0;
 }
 
+/* a symbol, or a call when `(` follows it */
+int sdIdentifier(sdCtx *c) {
+  int s = c->pos;
+  while (c->pos < c->n && sdIsId(c->src[c->pos])) c->pos++;
+  int nlen = c->pos - s;
+  if (sdReservedName(c->src + s, nlen)) return sdFail(c);
+  int save = c->pos;
+  sdWs(c);
+  if (c->pos < c->n && c->src[c->pos] == '(') {
+    c->pos++;
+    int x = sdNew(c, SD_CALL, s);
+    c->nodes[x].nlen = nlen;
+    if (!sdList(c, x)) return sdFail(c);
+    c->nodes[x].e = c->pos;
+    return x;
+  }
+  c->pos = save;
+  int x = sdNew(c, SD_SYM, s);
+  c->nodes[x].e = c->pos;
+  return x;
+}
+
+/* a parenthesized expression, or a tuple of two or more */
+int sdParen(sdCtx *c) {
+  int s = c->pos;
+  c->pos++;
+  int x = sdNew(c, SD_PAREN, s);
+  if (!sdList(c, x) || c->nodes[x].nkid == 0) return sdFail(c);
+  if (c->nodes[x].nkid > 1) c->nodes[x].kind = SD_TUPLE;
+  c->nodes[x].e = c->pos;
+  return x;
+}
+
 int sdPrimary(sdCtx *c) {
   sdWs(c);
   if (c->pos >= c->n) return sdFail(c);
   char ch = c->src[c->pos];
-  int s = c->pos;
   if (sdIsDigit(ch) || (ch == '.' && c->pos + 1 < c->n && sdIsDigit(c->src[c->pos + 1]))) {
     return sdNumber(c);
   }
-  if (sdIsIdStart(ch)) {
-    while (c->pos < c->n && sdIsId(c->src[c->pos])) c->pos++;
-    int nlen = c->pos - s;
-    if (sdReservedName(c->src + s, nlen)) return sdFail(c);
-    int save = c->pos;
-    sdWs(c);
-    if (c->pos < c->n && c->src[c->pos] == '(') {
-      c->pos++;
-      int x = sdNew(c, SD_CALL, s);
-      c->nodes[x].nlen = nlen;
-      if (!sdList(c, x)) return sdFail(c);
-      c->nodes[x].e = c->pos;
-      return x;
-    }
-    c->pos = save;
-    int x = sdNew(c, SD_SYM, s);
-    c->nodes[x].e = c->pos;
-    return x;
-  }
-  if (ch == '(') {
-    c->pos++;
-    int x = sdNew(c, SD_PAREN, s);
-    if (!sdList(c, x) || c->nodes[x].nkid == 0) return sdFail(c);
-    if (c->nodes[x].nkid > 1) c->nodes[x].kind = SD_TUPLE;
-    c->nodes[x].e = c->pos;
-    return x;
-  }
+  if (sdIsIdStart(ch)) return sdIdentifier(c);
+  if (ch == '(') return sdParen(c);
   return sdFail(c);
 }
 
