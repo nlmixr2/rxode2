@@ -95,12 +95,11 @@ static inline void pkTimeAddVar(pkTimeVars *d, const char *s, int len) {
   d->v[d->n++] = c;
 }
 
-// Does the line read a state-dependent symbol?  Also reports (via *hasT)
-// whether it reads the identifier `t`.
-static inline int pkTimeLineReadsDep(const char *s, pkTimeVars *d, int *hasT) {
-  int ret = 0;
-  int k = 0;
-  *hasT = 0;
+// The next identifier of C text s at or after *pos (string and character
+// literals skipped): its start index, with *len its length and *pos the index
+// after it; -1 (and *pos at the end) when there is none.
+static inline int pkTimeNextId(const char *s, int *pos, int *len) {
+  int k = *pos;
   while (s[k] != '\0') {
     int j = pkTimeSkipLiteral(s, k);
     if (j != k) {
@@ -108,14 +107,28 @@ static inline int pkTimeLineReadsDep(const char *s, pkTimeVars *d, int *hasT) {
     } else if (pkTimeIdStart(s[k])) {
       j = k;
       while (pkTimeIdChar(s[j])) j++;
-      if (j - k == 1 && s[k] == 't') {
-        *hasT = 1;
-      } else if (pkTimeHasVar(d, s + k, j - k)) {
-        ret = 1;
-      }
-      k = j;
+      *len = j - k;
+      *pos = j;
+      return k;
     } else {
       k++;
+    }
+  }
+  *pos = k;
+  return -1;
+}
+
+// Does the line read a state-dependent symbol?  Also reports (via *hasT)
+// whether it reads the identifier `t`.
+static inline int pkTimeLineReadsDep(const char *s, pkTimeVars *d, int *hasT) {
+  int ret = 0;
+  int pos = 0, len = 0, k;
+  *hasT = 0;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (len == 1 && s[k] == 't') {
+      *hasT = 1;
+    } else if (pkTimeHasVar(d, s + k, len)) {
+      ret = 1;
     }
   }
   return ret;
