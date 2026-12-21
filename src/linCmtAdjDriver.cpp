@@ -172,13 +172,20 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
 }
 
 // the share of bolus j in the boluses entering tape row k: the row's lag bar is that of their sum (one landing time),
-// and each bolus moves its own amount
-static double bolusShare(const rx_solving_options_ind *ind, const rxLcAdjReq *q, const std::vector<int> &ti, int j,
-                         int k) {
+// and each bolus moves its own amount; 0 when several boluses there cancel (their sum's bar cannot be split)
+static int bolusShare(const rx_solving_options_ind *ind, const rxLcAdjReq *q, const std::vector<int> &ti, int j, int k,
+                      double *share) {
   double tot = 0.0;
+  int n = 0;
   for (int jj = 0; jj < q->nDose; jj++)
-    if (!q->doseInf[jj] && rowOf(ti, q->doseRec[jj]) == k) tot += recDose(ind, ind->ix[q->doseRec[jj]]);
-  return tot != 0.0 ? recDose(ind, ind->ix[q->doseRec[j]]) / tot : 1.0;
+    if (!q->doseInf[jj] && rowOf(ti, q->doseRec[jj]) == k) {
+      tot += recDose(ind, ind->ix[q->doseRec[jj]]);
+      n++;
+    }
+  if (n <= 1) *share = 1.0;
+  else if (tot != 0.0) *share = recDose(ind, ind->ix[q->doseRec[j]]) / tot;
+  else return 0;
+  return 1;
 }
 
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
@@ -200,7 +207,10 @@ static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcR
     }
     if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
     const double *rb = &rbar[(size_t)k * 7];
-    const double lagBar = d.dL != NULL ? rb[1] * bolusShare(ind, q, ti, j, k) : 0.0;
+    double share = 1.0;
+    if (d.dL != NULL && !bolusShare(ind, q, ti, j, k, &share))
+      return refuse(q, 25, "not covered: a lag time on boluses that cancel at one time");
+    const double lagBar = rb[1] * share;
     for (int m = 0; m < ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + lagBar * val(d.dL, m);
   }
   return 1;
@@ -216,21 +226,19 @@ static int bolusBetween(const rxLcAdjReq *q, int lo, int hi) {
 
 // the central amount observation o sees when it has no tape row of its own (k: the last row up to it, -1 before the
 // first): the boluses between row k and the next row land at the time of row k, so the amount is what row k ended
-// with when they all follow the observation and what the next row starts from when they all precede it; 0 (why set)
-// when the tape cannot tell (boluses on both sides, or before it with no row after them)
-static int obsCenAmt(rxLcAdjReq *q, const LcRow *rows, int nt, int k, int cen, int obs, double *amt) {
+// with (before the first row: the initial amount) when they all follow the observation and what the next row starts
+// from when they all precede it; 0 (why set) when the tape cannot tell (boluses on both sides, or before it with no
+// row after them)
+static int obsCenAmt(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt, int k, int cen,
+                     int obs, double *amt) {
   const int lo = k >= 0 ? rows[k].idx : -1, hi = k + 1 < nt ? rows[k + 1].idx : INT_MAX;
   const int pre = bolusBetween(q, lo, obs), post = bolusBetween(q, obs + 1, hi);
   if (post == 0 && k + 1 < nt) {
     *amt = rows[k + 1].before[cen];
     return 1;
   }
-  if (pre == 0 && k >= 0) {
-    *amt = rows[k].after[cen];
-    return 1;
-  }
-  if (pre == 0 && k + 1 >= nt) {  // no row at all
-    *amt = 0.0;
+  if (pre == 0) {
+    *amt = k >= 0 ? rows[k].after[cen] : ind->linCmtIni[cen];
     return 1;
   }
   if (k + 1 >= nt) return refuse(q, 25, "not covered: an observation behind a bolus at the time of the last tape row");
@@ -239,8 +247,8 @@ static int obsCenAmt(rxLcAdjReq *q, const LcRow *rows, int nt, int k, int cen, i
 
 // seeds on the central amount (and its lane sensitivities) and the direct 1/v1 term of C = A / v1 (0 with why set when
 // an observation's amount is not on the tape)
-static int buildSeed(rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, std::vector<double> &seed,
-                     std::vector<double> &direct) {
+static int buildSeed(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen,
+                     std::vector<double> &seed, std::vector<double> &direct) {
   const int nl1 = 1 + q->nLane;
   const double v1 = q->th[1];
   for (int o = 0; o < q->nObs; o++) {
@@ -254,7 +262,7 @@ static int buildSeed(rxLcAdjReq *q, const LcRow *rows, int nt, int nA, int cen, 
     for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
     double cenAmt = 0.0;
     if (k >= 0 && rows[k].idx == q->obsRow[o]) cenAmt = rows[k].after[cen];
-    else if (!obsCenAmt(q, rows, nt, k, cen, q->obsRow[o], &cenAmt)) return 0;
+    else if (!obsCenAmt(ind, q, rows, nt, k, cen, q->obsRow[o], &cenAmt)) return 0;
     direct[1] -= q->wPred[o] * cenAmt / (v1 * v1);
   }
   return 1;
@@ -304,7 +312,7 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
   std::vector<double> seed((size_t)q->nObs * nA * nl1, 0.0), pbar(nSlot, 0.0), rbar((size_t)nt * 7, 0.0);
   std::vector<int> ti(nt, 0);
   std::vector<double> direct(nSlot, 0.0);
-  if (!buildSeed(q, rows, nt, nA, cen, seed, direct)) return 0;
+  if (!buildSeed(ind, q, rows, nt, nA, cen, seed, direct)) return 0;
   LcArgs a = {q->ncmt, q->oral, q->trans, q->th, q->nLane, q->lane, 1, q->nObs, q->obsRow, seed.data(),
               pbar.data(), rbar.data(), ti.data(), 0, 0};
   if (!lcSweep(ind, &a)) {

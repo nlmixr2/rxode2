@@ -17,7 +17,8 @@
  * the infusion runs at), dDur (its duration).
  * Not covered (why != 0, msg says why; nothing is returned in grad): time-varying slots (slotsTv), lag or
  * infusion modifiers on a steady-state dose, overlapping infusions, an observation record missing from the
- * tape, an observation at the time of boluses the tape does not place it against (25), and the refusals of
+ * tape, an observation at the time of boluses the tape does not place it against or a lag on boluses that cancel
+ * at one time (25), and the refusals of
  * linCmtAdjSweep. */
 #if defined(__cplusplus)
 extern "C" {

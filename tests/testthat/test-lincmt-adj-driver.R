@@ -449,6 +449,31 @@ rxTest({
     }
     expect_identical(r$why, 0L)
     expect_equal(unname(r$grad), vapply(1:3, function(i) .cfd(fa, pa, i), 0), tolerance = 1e-6)
+    # a pre-dose observation at the first record time (listed before the dose): the initial amount, not the dose
+    e0 <- .ivEv(c(0, 0, 1, 4, 8), c(0L, 1L, 0L, 0L, 0L), c(0, 100, 0, 0, 0))
+    w0 <- c(0.9, 1, -0.5, 0.7)
+    r <- .rxLinCmtAdjGrad(
+      mod,
+      .ivFull(p),
+      e0,
+      .ivSpec(p, w0, lane = integer(0), wLane = numeric(0)),
+      tieOrder = "data"
+    )
+    f0 <- function(pp) {
+      o <- rxSolve(
+        mod,
+        .ivFull(pp),
+        e0,
+        cores = 1L,
+        returnType = "data.frame",
+        atol = 1e-14,
+        rtol = 1e-13,
+        tieOrder = "data"
+      )
+      sum(w0 * o$cp)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(unname(r$grad), vapply(1:2, function(i) .cfd(f0, p, i), 0), tolerance = 1e-6)
     # an observation behind a bolus on the last record time has no row after the bolus: refused, not wrong
     e <- .ivEv(c(0, 1, 4, 4), c(1L, 0L, 1L, 0L), c(100, 0, 50, 0))
     r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, .ivSpec(p, c(1, 1), lane = integer(0), wLane = numeric(0)))
