@@ -1608,6 +1608,12 @@
   forward solve read `rate()`/`dur()`, also without `doseAtRecord`.  They read
   the covariates at the pushed time, so a lagged `ss = 1` or `ss = 2` dose
   with `dur(central) <- tdur*D` read the next record's `D` (#2727).
+- With `addlKeepsCov = TRUE` alone, a lagged modeled `rate()` or `dur()` now
+  keeps its dose record's covariates, as its documentation says and as with
+  `doseAtRecord = TRUE`: the start a dose row expands to reads that row.  It
+  read the start's own record, whose missing covariate came from a neighbour,
+  so co-timed lagged steady-state doses with their own `D` in
+  `dur(central) <- D` took the other dose's duration (#2727).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every

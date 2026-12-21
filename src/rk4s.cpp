@@ -9596,9 +9596,9 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
-    // with doseAtRecord dR/dtheta reads its dose record's covariates, as updateRate()/updateDur() read rate()/dur() (#2727)
-    int oRec = ind->recCovPos;
-    if (infus[w].raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, infus[w].raw) + 1;
+    // dR/dtheta reads the covariates updateRate()/updateDur() read rate()/dur() with (#2727)
+    int oRec = ind->recCovPos, pos = getModeledCovPos(ind, infus[w].raw);
+    if (pos > 0) ind->recCovPos = pos;
     calc_lhs(cSub, infus[w].tF, A, ind->lhs);
     ind->recCovPos = oRec;
     if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
