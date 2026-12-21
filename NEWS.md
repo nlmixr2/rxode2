@@ -1796,6 +1796,9 @@
   `liblsoda`, `lsoda`, `lsode`, `bdf`, `cvode` and the `dense = TRUE` solvers
   now stop and restart there.  They stepped past observation records, giving a
   wrong solve that was not smooth in the parameters (#2792).
+- A `dense = TRUE` solve no longer evaluates the outputs twice at an
+  observation record that ends a segment, which moved a `lag()`/`diff()` of a
+  variable on twice there (#2792).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
