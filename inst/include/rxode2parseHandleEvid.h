@@ -547,6 +547,13 @@ static inline int popInfDurOnSS(rx_solving_options_ind *ind, int cmt,
   return 0;
 }
 
+// A reset (evid 3/4, ss) cancels every running fixed-duration infusion: forget
+// the rates their starts recorded, or the stop of a later steady-state infusion
+// would take one through popInfDurOnSS() (rxode2#2753).
+static inline void dropInfDurOn(rx_solving_options_ind *ind) {
+  ind->infDurOnN = 0;
+}
+
 static inline int isIgnoredDose(rx_solving_options_ind *ind, int ixds) {
   for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
     if (ind->idx < 0 ) {
