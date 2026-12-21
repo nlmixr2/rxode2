@@ -259,18 +259,13 @@ rxTest({
     .e1 <- .ev
     .e1$id <- 1L
     .nst <- length(rxModelVars(rxode2(.z$txt))$state)
-    .rc <- tryCatch(
-      suppressWarnings(rxSolveAdjointSeeded(
-        .z$txt,
-        .e1,
-        .pr,
-        c("tcl", "trate"),
-        list(list(matrix(1, 12L, .nst))),
-        method = "cvodesadj"
-      )),
-      error = function(e) list(ok = 0L)
-    )
-    expect_false(identical(.rc$ok, 1L))
+    .pw <- c(.pr, rx_lw_1_1_ = 0.5, rx_lw_1_2_ = 0.3, rx_lw_2_2_ = 0.7)
+    .seed <- function(m) {
+      rxSolveAdjointSeeded(.z$txt, .e1, .pw, c("tcl", "trate"), list(list(matrix(1, 12L, .nst))), method = m)
+    }
+    # (the same call solves under liblsodaadj: the refusal is cvodesadj's, its reason printed to stderr)
+    expect_equal(.seed("liblsodaadj")$ok, 1L)
+    expect_error(suppressWarnings(.seed("cvodesadj")), "could not solve")
     # a rate linear in the eta: R_kl = 0, the copies declare f() only (the squared mark without the rate bit)
     .lin <- sub("exp(trate + eta.rate + 0.5 * eta.cl * eta.rate)", "30 + 10 * eta.rate", .base, fixed = TRUE)
     .zl <- .ctModel(.lin, c("eta.rate", "eta.cl"), "infusion")
