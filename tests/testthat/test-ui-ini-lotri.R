@@ -320,7 +320,36 @@ rxTest({
     }
     expect_warning(.ui <- .afterClaim(), "replacing its")
     expect_equal(nrow(.ui$iniDf), 0L)
-    expect_false(.rxState$lastIniLost)
+    expect_null(.rxState$lastIniToken)
+    # a failed ini() between the loss and model() keeps the warning
+    .bad2 <- function() {
+      ini({
+        z <- 1
+      })
+      stop("bad2")
+    }
+    .afterClaimBad <- function() {
+      .claimThenLost()
+      try(.bad2(), silent = TRUE)
+      model({
+        b <- 1
+      })
+    }
+    expect_warning(.ui <- .afterClaimBad(), "replacing its")
+    expect_equal(nrow(.ui$iniDf), 0L)
+    # an error in the function enclosing the loss drops it without a warning
+    .claimLostError <- function() {
+      .claimThenLost()
+      stop("x")
+    }
+    .afterClaimError <- function() {
+      try(.claimLostError(), silent = TRUE)
+      model({
+        b <- 1
+      })
+    }
+    expect_no_warning(.ui <- .afterClaimError())
+    expect_equal(nrow(.ui$iniDf), 0L)
     # a warning turned into an error still consumes the stash
     .lostInHelper()
     withr::with_options(list(warn = 2), {
