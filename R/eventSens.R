@@ -1632,8 +1632,18 @@
   } else {
     1L
   }
+  .delayWarned <- FALSE
   .symOf <- function(symName, nm, kind) {
     .sym <- get(symName, envir = .model)
+    if (!.delayWarned && grepl("delay(", as.character(.sym), fixed = TRUE)) {
+      .delayWarned <<- TRUE
+      warning(
+        "event sensitivities treat delay() in f()/alag()/rate()/dur() as constant: ",
+        "the dependence of the delayed state and of the delay time on the sensitivity parameters is not carried; ",
+        "use eventSens = \"fd\" for those parameters",
+        call. = FALSE
+      )
+    }
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
@@ -2758,8 +2768,8 @@
       return(character(0))
     }
     .k <- unique(mt$d1$k)
-    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp)
-    .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
+    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp, info$map$stateCmt)
+    .g <- .rxEventSensCExpr(mt$fix$expr, .pp, info$map$stateCmt)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
         "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
@@ -2778,7 +2788,7 @@
     .o4 <- .o3 + .ns
     .o5 <- .o4 + .np2
     .o6 <- .o5 + .n
-    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp))
+    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp, info$map$stateCmt))
     .linesMt <- c(
       .l(.mt$d1$k * .np + .pIdx[.mt$d1$param], .mt$d1$expr),
       if (!is.null(.mt$d2)) .l(.o2 + .mt$d2$k * .np * .np2 + .pIdx[.mt$d2$p] * .np2 + .qIdx[.mt$d2$q], .mt$d2$expr),
