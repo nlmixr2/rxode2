@@ -1566,10 +1566,10 @@ struct etTransClassicSs {
   int startRow; // the start's input row
   double startIi; // the ii and addl of the start's row
   int startAddl;
-  // a stop paired by skipping the start's later repeats (#2787): its record
-  // and time, -1 while none is; the ss record waits for an earlier stop
+  // the record of a stop paired by skipping the start's later repeats, else
+  // -1; the ss record waits for a stop that shows there are more stops than
+  // starts (#2787)
   int stopRec;
-  double stopTime;
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
@@ -1638,10 +1638,10 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 
 // A stop at `time` with no open start left to close (more stops than
 // starts) that fits ss record w after w's start was paired with a repeating
-// stop at a later time: that stop was read as the first of w's start's
-// occurrences, which this earlier one shows it is not, so the data does not
-// say whose stop either is (#2787).  Drop the pairing and the ss record,
-// leaving both stops to the existing pairing.
+// stop: that stop was read as closing w's start's occurrences in order, which
+// holds only when there are as many stops as starts, so the data does not say
+// whose stop either is (#2787).  Drop the pairing and the ss record, leaving
+// both stops to the existing pairing.
 static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
                                        const etTransClassicSsOpen* open,
                                        int base, double amt, double ii,
@@ -1651,7 +1651,7 @@ static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
   bool ret = false;
   for (size_t k = 0; k < wait.size();) {
     const etTransClassicSs& w = wait[k];
-    if (w.stopRec < 0 || w.base != base || time >= w.stopTime ||
+    if (w.stopRec < 0 || w.base != base ||
         !etTransClassicSsFits(w, false, amt, ii, time, fixedInf)) {
       ++k;
       continue;
@@ -1688,7 +1688,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, 0.0});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1});
     }
     return -1;
   }
@@ -1745,15 +1745,29 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     pairs.emplace_back(w.startRec, rec);
     row = -1;
     if (skipped) {
-      // paired by skipping the start's later repeats: an earlier stop that
-      // fits it would show this one is not the first (#2787)
+      // paired by skipping the start's later repeats: a stop left over would
+      // show this one may not be the first (#2787)
       w.stopRec = rec;
-      w.stopTime = time;
     } else {
       wait.erase(wait.begin() + found);
     }
   }
   return row;
+}
+
+// An addl repeat of hand-encoded record `evid`: a stop left over undoes a
+// pairing as etTransClassicSsFind() does, then it is counted (#2787)
+static void etTransClassicSsRepeat(etTransClassicSsState& st, int cid, int evid,
+                                   double amt, double ii, double time, int i,
+                                   std::vector<std::pair<int,int>>& pairs) {
+  const etTransClassicSsOpen* open = etTransClassicSsOpenOf(st, cid, evid, amt);
+  if (open != NULL && amt < 0) {
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    etTransClassicSsUnpairLate(st[cid].wait, open, evid - _rxRawFlg(evid), amt,
+                               ii, time, _rxIsFixedInf(whI), pairs);
+  }
+  etTransClassicSsCount(st, cid, evid, amt, time, i);
 }
 
 // etTransClassicSsFind(), then count the record as an open or closed start
@@ -4011,7 +4025,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
             if (classicEvid) {
-              etTransClassicSsCount(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k], (int)i);
+              etTransClassicSsRepeat(classicSs, cid, ev.evid[k], ev.amt[k], ev.ii[k],
+                                     ev.time[k], (int)i, infPairs);
             }
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
