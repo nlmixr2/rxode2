@@ -2113,10 +2113,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
-- With `tieOrder = "evid"`, a co-timed lagged `ss = 1` dose now cancels the
-  lagged arrival of an `ss = 2` (or earlier `ss = 1`) bolus given at the same
-  time, as `tieOrder = "data"` and infusions already did; that arrival was
-  left on top of the `ss = 1` regimen (#2726).
+- With `tieOrder = "evid"`, a co-timed `ss = 1` dose now cancels the lagged
+  arrival of an `ss = 2` bolus (or `dur() = 0` dose) given at the same time,
+  as `tieOrder = "data"` and infusions already did; that arrival was left on
+  top of the `ss = 1` regimen (#2726).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
