@@ -1788,6 +1788,11 @@
 - A model with more than 90 `mtime()` statements now fails to compile with
   a clear error; it compiled and then solved wrongly or crashed R, since
   `mtime()` events use the event ids 10 to 99 (#1702).
+- On Windows, compiling a model again while its background build was still
+  pending (inside `.rxCompileAsyncBegin()`) no longer misses that build: the
+  model directory is now created before its path is normalized, so the
+  library path keeps one spelling.  The second compile used to wait out the
+  build lock (300 s) and rebuild the model (#2706).
 
 ### Solving
 

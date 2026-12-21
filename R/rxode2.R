@@ -2472,11 +2472,14 @@ rxCompile.rxModelVars <- function(
       }
     }
   }
-  .dir <- suppressMessages(.normalizePath(.dir, mustWork = FALSE))
   if (!file.exists(.dir)) {
     dir.create(.dir, recursive = TRUE, showWarnings = FALSE)
     writeLines("rxode2", file.path(.dir, paste0(rxode2.md5, ".md5")))
   }
+  # normalized once it exists: on Windows normalizePath()/shortPathName() rewrite
+  # only an existing path, so normalizing first spelled the library path (the key
+  # of a pending background build) differently on the next compile (#2706)
+  .dir <- suppressMessages(.normalizePath(.dir, mustWork = FALSE))
 
   .cFile <- file.path(.dir, sprintf("%s.c", substr(prefix, 0, nchar(prefix) - 1)))
   .cDllFile <- file.path(.dir, sprintf("%s%s", substr(prefix, 0, nchar(prefix) - 1), .Platform$dynlib.ext))
