@@ -975,18 +975,6 @@
   ev
 }
 
-# Dose rows, as the solver reads them: without an evid column a non-zero amt
-# is a dose.
-.rxDelaySensJumpIsDose <- function(ev) {
-  if (!is.null(ev$evid)) {
-    return(!is.na(ev$evid) & ev$evid != 0)
-  }
-  if (!is.null(ev$amt)) {
-    return(!is.na(ev$amt) & ev$amt != 0)
-  }
-  rep(FALSE, nrow(ev))
-}
-
 # The state a dose record's cmt names (a number, a name, or missing or
 # "(default)" for the first state).
 .rxDelaySensJumpCmtName <- function(c, st) {
@@ -1104,7 +1092,8 @@
   # no evid column: a nonzero amt is a dose; evid 0 with a nonzero amt, a dv
   # column holding NA and mdv not 1 is read as a dose too
   .isDose <- if (is.null(.nm("evid"))) {
-    .hasAmt
+    # the solver reads mdv as the event id then: an amt on an mdv 0 row is no dose
+    .hasAmt & (is.null(.nm("mdv")) | .num("mdv", 1) %in% 1)
   } else {
     .obsDose <- if (is.null(.nm("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
     .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
@@ -1370,19 +1359,16 @@
   if (nrow(.ev) == 0L) {
     return(.ev)
   }
-  if (is.null(.ev$evid)) {
-    # as the solver infers it: a non-zero amt is a dose, mdv = 1 a non-observation
-    .mdvW <- which(tolower(names(.ev)) == "mdv")
-    .mdv <- if (length(.mdvW)) .ev[[.mdvW[1L]]] %in% 1 else rep(FALSE, nrow(.ev))
-    .ev$evid <- ifelse(.rxDelaySensJumpIsDose(.ev), 1L, ifelse(.mdv, 2L, 0L))
-  }
   if (is.null(.ev$amt)) {
     .ev$amt <- NA_real_
   }
   if (is.null(.ev$cmt)) {
     .ev$cmt <- NA_character_
   }
-  .ev$cmt <- as.character(.ev$cmt)
+  .cmtNum <- is.numeric(.ev$cmt)
+  if (is.factor(.ev$cmt)) {
+    .ev$cmt <- as.character(.ev$cmt)
+  }
   .idCol <- intersect(c("id", "ID"), names(.ev))
   .idCol <- if (length(.idCol)) .idCol[1L] else NULL
   .st <- map$st
@@ -1395,9 +1381,11 @@
       }
     }
     .row$time <- .t
-    .row$evid <- 1L
     .row$amt <- .amt
     .row$cmt <- .cmt
+    # a bolus: evid 1, or (without evid, where mdv is the event id) mdv 1
+    .set("evid", 1L)
+    .set("mdv", 1L)
     .set("ss", 0L)
     .set("ii", 0)
     .set("addl", 0L)
@@ -1435,9 +1423,9 @@
               error = function(e) NA_real_
             )
           }
-          if (length(.cpn) != 1L || !is.finite(.cpn)) {
+          if (length(.cpn) != 1L || !is.finite(.cpn) || .cpn == 0) {
             next
-          } # unresolved/state coupling: skip (gradient stays exact)
+          } # unresolved/state or zero coupling: skip (gradient stays exact)
           .A <- .dose$amt[.r]
           if (is.na(.A) || .A == 0) {
             next
@@ -1447,7 +1435,20 @@
       }
     }
   }
-  if (nrow(.add)) rbind(.ev, .add) else .ev
+  if (nrow(.add) == 0L) {
+    return(events)
+  }
+  if (.cmtNum) {
+    # the mirrored rows name their compartment, so name every row's compartment
+    # (a number the model's states cannot name is left as it was)
+    .num <- .ev$cmt
+    .nm <- vapply(as.list(.num), function(.c) if (is.na(.c)) NA_character_ else .cmtName(.c), character(1))
+    if (isTRUE(attr(.st, "linCmt")) || any(!is.na(.num) & !(.nm %in% .st))) {
+      return(events)
+    }
+    .ev$cmt <- .nm
+  }
+  rbind(.ev, .add)
 }
 
 # The jump map depends only on the model, so optimizer inner loops compute the
