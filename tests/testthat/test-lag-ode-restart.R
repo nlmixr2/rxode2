@@ -143,4 +143,25 @@ rxTest({
       expect_equal(.f(mLag, meth), .f(mNo, meth), tolerance = 1e-6, info = meth)
     }
   })
+
+  test_that("the history before a reset does not depend on observations before it", {
+    # no observation before the reset: the reset's segment learns the delay
+    m <- rxode2("
+      c0 <- central / 10
+      d/dt(central) <- -k * delay(central, 0.5)
+      d/dt(eff) <- 0.2 * (lag0(c0) - eff)
+    ")
+    .ev <- function(obs) {
+      et(amt = 100) |>
+        et(obs) |>
+        et(time = 24, evid = 3) |>
+        et(amt = 100, time = 24) |>
+        et(seq(24.5, 30, by = 0.5))
+    }
+    .f <- function(ev) {
+      r <- rxSolve(m, c(k = 0.3), ev, atol = 1e-10, rtol = 1e-10, method = "dop853")
+      r$central[r$time > 24]
+    }
+    expect_equal(.f(.ev(numeric(0))), .f(.ev(1:23)), tolerance = 1e-6)
+  })
 })
