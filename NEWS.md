@@ -2549,6 +2549,12 @@
   fixed duration whose `f()` reads a state, read their event-sensitivity tables at the state
   their start read them at.  The stops read their own state, which left a residual sensitivity
   after the infusion (#2777).
+- With `doseAtRecord = TRUE`, the jump event sensitivities of a modeled
+  `rate()` or `dur()` and the one-step adjoints' `d(rate)/dp` now read the dose
+  record's covariates, as the forward `rate()`/`dur()` does (#2718).  They read
+  them at the lagged start or at a window a steady state pushes, so a per-row
+  covariate in `dur()` (such as `dur(central) <- tdur*D`) gave wrong
+  sensitivities, also for a single regimen (#2727).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every

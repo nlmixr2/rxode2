@@ -280,7 +280,8 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     // the dose records before its stop: the same-time jumps from there on follow it
                     size_t offDose = 0;
                     bool own = false;      // own: started by a steady-state record (its stop is ignored by design)
-                    int rec = -1; };       // the record that opened it (-1: a pushed dose)
+                    int rec = -1;          // the record that opened it (-1: a pushed dose)
+                    int raw = -1; };       // the start's record (raw index), whose covariates rate()/dur() read with doseAtRecord
 
 // Whether a dose record is a steady-state dose (a bolus or an infusion's start), which cancels the running infusions. 
 // The
@@ -9841,7 +9842,11 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
       M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec), 0);
     } else {
       ind->_newind = infus[w].ni;
+      // with doseAtRecord dR/dtheta reads its dose record's covariates, as updateRate()/updateDur() read rate()/dur() (#2727)
+      int oRec = ind->recCovPos;
+      if (infus[w].raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, infus[w].raw) + 1;
       calc_lhs(cSub, infus[w].tF, A, ind->lhs);
+      ind->recCovPos = oRec;
     }
     if (haveRate) {
       const double *dR = rxAdjDrateRow(op, ind->lhs, M.nBase, M.np, 0, infus[w].isDur);
@@ -12590,6 +12595,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
               _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
+              _f.raw = ind->ix[i];
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it
