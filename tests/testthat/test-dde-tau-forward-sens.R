@@ -80,6 +80,27 @@ rxTest({
       .solve("f(central) <- 1 + 0.01 * time\nd/dt(central) <- -k * delay(central, tau)", .ev),
       paste0(.w, ".*depend on time")
     )
+    # a reserved symengine name as the state
+    expect_warning(
+      rxSolve(
+        rxode2("f(I) <- 1 / (1 + I)\nd/dt(I) <- -k * delay(I, tau)", calcSens = c("k", "tau")),
+        et(amt = 10, cmt = "I") |> et(c(0.7, 2.4, 4.1)),
+        params = .p
+      ),
+      paste0(.w, ".*state 'I'")
+    )
+    # no dose into the delayed state, so no jump
+    expect_warning(
+      rxSolve(
+        rxode2(
+          "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * delay(central, tau * (1 + 0.1 * t))",
+          calcSens = c("k", "tau")
+        ),
+        et(amt = 10, cmt = "depot") |> et(c(0.7, 2.4, 4.1)),
+        params = c(.p, ka = 1)
+      ),
+      NA
+    )
     .tauWt <- "d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))"
     expect_warning(.solve(.tauWt, .evCov), paste0(.w, ".*time-varying covariate 'WT'"))
     expect_warning(.solve(.tauWt, .evConst), NA)
