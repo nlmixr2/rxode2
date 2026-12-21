@@ -232,7 +232,10 @@ int sdPower(sdCtx *c) {
   }
   if (skip == 0) return a;
   c->pos += skip;
+  /* a^b^c... recurses once per power */
+  if (++c->depth > sdMaxDepth) return sdFail(c);
   int b = sdUnary(c);
+  c->depth--;
   if (b < 0) return -1;
   int x = sdNew(c, SD_POW, c->nodes[a].s);
   int tail = -1;

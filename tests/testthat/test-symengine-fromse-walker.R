@@ -113,6 +113,16 @@ rxTest({
     for (.x in c("a %% b", "f((a, b))", "2L*a", "a + TRUE", "Inf*a", "a[1]")) {
       expect_null(.cDrop(.x), info = .x)
     }
+    # nesting past the depth limit is declined rather than overflowing the C stack
+    .deep <- c(
+      paste(rep("a", 50000), collapse = "^"),
+      paste0(strrep("(", 50000), "a", strrep(")", 50000)),
+      paste0(strrep("-", 50000), "a"),
+      paste0(strrep("f(", 50000), "a", strrep(")", 50000))
+    )
+    for (.x in .deep) {
+      expect_null(.cDrop(.x))
+    }
     .x <- "Subs(Derivative(rxLt(rx_xi_1, 0), rx_xi_1), (rx_xi_1), (a)) + a %% b"
     expect_identical(.rxStepDropLang(.x), .rDrop(.x))
   })
