@@ -1475,8 +1475,11 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
-  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
-  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f();
+  // a modeled rate()/dur() takes its record's raw amount, not curDoseS[cmt], which a
+  // co-timed dose into cmt leaves at the first dose's amount (rxode2#2738)
+  r->amt = (whI == EVIDF_INF_DUR || whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) ?
+    getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
   // a lagged fixed duration's windows read f() at its lagged start, as above
