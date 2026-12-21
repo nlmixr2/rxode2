@@ -96,7 +96,7 @@ rxTest({
           "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * delay(central, tau * (1 + 0.1 * t))",
           calcSens = c("k", "tau")
         ),
-        et(amt = 10, cmt = "depot") |> et(c(0.7, 2.4, 4.1)),
+        et(amt = 10, cmt = "depot") |> et(c(0.7, 2.4, 4.1)) |> et(time = 1, evid = 2, cmt = "central"),
         params = c(.p, ka = 1)
       ),
       NA
@@ -132,6 +132,11 @@ rxTest({
     .f <- tempfile("rxDelayJump")
     on.exit(unlink(paste0(.f, "*")), add = TRUE)
     expect_equal(.count(rxSolve(.m, .ev, params = .p, file = .f, chunkSize = 1)), 1L)
+    # a time-varying covariate too
+    .mWt <- rxode2("d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))", calcSens = c("k", "tau"))
+    .evWt <- as.data.frame(.ev)
+    .evWt$WT <- seq(60, 80, length.out = nrow(.evWt))
+    expect_equal(.count(rxSolve(.mWt, .evWt, params = .p, file = .f, chunkSize = 1)), 1L)
   })
 })
 
