@@ -236,6 +236,18 @@ rxTest({
     expect_equal(.b, .a, tolerance = 1e-8)
   })
 
+  test_that("an event table given as params gets the jump", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"))
+    .ev <- .scen$doseT0
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p))
+    .df <- as.data.frame(.ev)
+    .df$k <- .p[["k"]]
+    .df$tau <- .p[["tau"]]
+    .b <- as.data.frame(rxSolve(.m, .df))
+    expect_gt(max(abs(.a$rx__sens_central_BY_tau__)), 2)
+    expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+  })
+
   test_that("a chunked solve applies the jump once", {
     .m <- rxode2(.txt, calcSens = c("k", "tau"))
     .ev <- .scen$doseT0 |> et(id = 1:2)
