@@ -533,7 +533,8 @@ rxTest({
     .m <- rxode2({
       past(A1, 2) <- 1
       d/dt(A1) <- -0.1 * A1
-      d/dt(chk) <- (rxFlag - 1) + 0 * delay(A1, 2)
+      dl <- delay(A1, 2)
+      d/dt(chk) <- (rxFlag - 1) + 0 * dl
     })
     .s <- rxSolve(.m, et(0, 1, length.out = 5), c(A1 = 1), method = "dop853")
     expect_equal(.s$chk, rep(0, 5))
