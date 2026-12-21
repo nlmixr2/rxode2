@@ -106,6 +106,12 @@ rxTest({
       .s <- suppressWarnings(rxSolve(.h, .e, params = c(tau = 1000), method = .m, returnType = "data.frame"))
       expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
     }
+    ## and at the first dose, where the history starts
+    .e <- et(amt = 100, time = 0, cmt = "y") |> et(c(1000, 1005))
+    for (.m in c("dop853", "ros4")) {
+      .s <- rxSolve(.h, .e, params = c(tau = 1000), method = .m, returnType = "data.frame")
+      expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
+    }
     ## f() reads the pre-dose value too
     .ff <- function() {
       ini({

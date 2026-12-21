@@ -10049,7 +10049,11 @@ static bool rxDelayHistPeriodic(rx_solving_options_ind *ind,
       double *rec = rxDelayHistSlot(ind, nd);
       if (rec == NULL) return false;
       memcpy(rec, runH + (size_t)k * stride, (size_t)stride * sizeof(double));
-      rec[stride - 3] += sh;
+      if (rec[stride - 3] == cEnd - ii) {
+        rec[stride - 3] = t1 - (m + 1) * ii;  // the dose time, as the data has it
+      } else {
+        rec[stride - 3] += sh;
+      }
       ind->delayHistN++;
     }
   }

@@ -25,12 +25,16 @@ static thread_local void *rxAdjLhsCtx = NULL;
 // steps land on the delay breakpoints, so a stage's delayed time can fall exactly on a jump of the history.
 static thread_local rx_solving_options_ind *rk4sDsInd = NULL;
 static thread_local double rk4sDsT0 = 0.0, rk4sDsT1 = 0.0;
+// size of the side nudge at t: kept above _rxDelayTol() (t - T rounds on the
+// scale of the largest delay maxT); the adjoint replays it (fwdTd)
+static inline double rk4sDelaySideD(double t, double tOff, double maxT) {
+  return fmax(1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0),
+              256.0 * DBL_EPSILON * fmax(fabs(t + tOff), maxT));
+}
 static inline double rk4sDelaySide(double t) {
   rx_solving_options_ind *ind = rk4sDsInd;
   if (ind == NULL || !ind->delayHistOn || rk4sDsT1 == rk4sDsT0) return 0.0;
-  // kept above _rxDelayTol() (t - T rounds on the scale of T)
-  double d = fmax(1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0),
-                  256.0 * DBL_EPSILON * fmax(fabs(t + ind->delayTOff), ind->delayMaxT));
+  double d = rk4sDelaySideD(t, ind->delayTOff, ind->delayMaxT);
   if (t == rk4sDsT0) return (rk4sDsT1 > rk4sDsT0) ? d : -d;
   if (t == rk4sDsT1) return (rk4sDsT1 > rk4sDsT0) ? -d : d;
   return 0.0;
@@ -8615,6 +8619,7 @@ struct rk4s_dde {
   rxAdjHeapVec Jd0;
   std::vector<size_t> stOff;
   double t0Hist = 0.0;
+  double dMaxT = 0.0, dTOff = 0.0;  // the forward's rk4sDelaySide() scale
   double btime(size_t m) const {
     size_t nStep = rec->nStep();
     return (m < nStep) ? rec->t0[m] : (rec->t0[nStep-1] + rec->h[nStep-1]);
@@ -8691,6 +8696,7 @@ struct rk4s_dde {
     const rk4s_rec &r = *rec; size_t nStep = r.nStep(); int nb = nBase, nfp = nb * np;
     if (!histIsRecord(ind)) return;
     t0Hist = ind->delayT0;
+    dMaxT = ind->delayMaxT; dTOff = ind->delayTOff;
     int fxdOff = op->adjFxdOff, tauOff = op->adjTauOff;
     stOff.clear(); size_t tot = 0;
     for (size_t n = 0; n < nStep; ++n) { stOff.push_back(tot); tot += (size_t)nS(n); }
@@ -8736,8 +8742,8 @@ struct rk4s_dde {
     }
   }
   // the delayed time the forward read for a stage at ts on its step's side (rk4sDelaySide)
-  static double fwdTd(double ts, int side, double tau) {
-    double d = 1e-11 * (fabs(ts) > 1.0 ? fabs(ts) : 1.0);
+  double fwdTd(double ts, int side, double tau) const {
+    double d = rk4sDelaySideD(ts, dTOff, dMaxT);
     return (ts + side * d) - tau;
   }
   // cotangent c of the history of state j at the forward's delayed time td
