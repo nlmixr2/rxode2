@@ -4834,6 +4834,7 @@ rxSolve.default <- function(
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   .delayJumpMap <- NULL
+  .delayJump2 <- FALSE
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
     # be honoured: delay() needs dense output (a non-dense method records no
@@ -4890,6 +4891,7 @@ rxSolve.default <- function(
           .norm <- rxNorm(object)
         }
         if (length(.rxDelaySensJump2Cmts(.norm)) > 0L) {
+          .delayJump2 <- TRUE
           .map2 <- tryCatch(.rxDelaySensJump2Map(object), error = function(e) NULL)
           if (!is.null(.map2)) {
             events <- tryCatch(.rxDelaySensJump2Events(.map2, events, params), error = function(e) events)
@@ -5028,7 +5030,7 @@ rxSolve.default <- function(
     }
   }
   if (!is.null(.delayJumpMap)) {
-    .rxDelaySensJumpWarn(.delayJumpMap, .eventsUnmirrored)
+    .rxDelaySensJumpWarn(.delayJumpMap, .eventsUnmirrored, secondOrder = .delayJump2)
   }
   if (.ctl$addCov && length(.ctl$keep) > 0) {
     .mv <- rxModelVars(object)
