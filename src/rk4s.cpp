@@ -28,7 +28,9 @@ static thread_local double rk4sDsT0 = 0.0, rk4sDsT1 = 0.0;
 static inline double rk4sDelaySide(double t) {
   rx_solving_options_ind *ind = rk4sDsInd;
   if (ind == NULL || !ind->delayHistOn || rk4sDsT1 == rk4sDsT0) return 0.0;
-  double d = 1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
+  // kept above _rxDelayTol() (t - T rounds on the scale of T)
+  double d = fmax(1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0),
+                  256.0 * DBL_EPSILON * fmax(fabs(t + ind->delayTOff), ind->delayMaxT));
   if (t == rk4sDsT0) return (rk4sDsT1 > rk4sDsT0) ? d : -d;
   if (t == rk4sDsT1) return (rk4sDsT1 > rk4sDsT0) ? -d : d;
   return 0.0;

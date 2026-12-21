@@ -49,8 +49,8 @@ rxTest({
   })
 
   test_that("delay() at a dose's breaking point reads the pre-dose value (#2754)", {
-    ## the history is left-continuous at a dose: at t = t_dose + T a later
-    ## dose reads the value just before it, as the first dose always did
+    ## outputs read the left limit at a dose: at t = t_dose + T a later dose
+    ## reads the value just before it, as the first dose always did
     .f <- function() {
       ini({
         k <- 0.3
@@ -86,6 +86,24 @@ rxTest({
       et(10000.2)
     .s <- rxSolve(.f, .e, params = c(tau = 10000), returnType = "data.frame")
     expect_equal(.s$dl, 100 * exp(-0.3 * 0.2), tolerance = 1e-6)
+    ## the ODE right-hand side reads the post-dose side: a step starting on
+    ## the breaking point integrates the delayed dose (not stepped over)
+    .h <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(z) <- delay(y, tau)
+      })
+    }
+    .e <- et(amt = 100, time = -2000, cmt = "y") |>
+      et(amt = 100, time = -1000, cmt = "y") |>
+      et(c(0, 5))
+    for (.m in c("dop853", "ros4", "rk4s", "ab")) {
+      .s <- suppressWarnings(rxSolve(.h, .e, params = c(tau = 1000), method = .m, returnType = "data.frame"))
+      expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
+    }
     ## steady state: dose times inside the periodic history and after it
     .g <- function() {
       ini({
