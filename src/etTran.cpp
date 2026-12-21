@@ -1577,10 +1577,12 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 }
 
 // For hand-encoded classic record `rec` (input row i), the input row of the
-// lagged ss record whose companion it is, else -1; a stop is paired with that
-// ss record's start in `pairs`.  Without this, co-timed twins sort apart from
-// their companions and lose them (#2732).  A companion follows its ss record
-// in the data; the first waiting ss record it fits takes it.
+// lagged ss record whose INFRM or start it is, else -1; a stop is paired with
+// that ss record's start in `pairs` (and needs no link).  Without this,
+// co-timed twins sort apart from their companions and lose them (#2732).  A
+// companion follows its ss record in the data; the first waiting ss record it
+// fits takes it, and a stop only when no other one fits (a time-sorted table
+// does not say whose stop it is).
 static int etTransClassicSsLink(std::vector<etTransClassicSs>& wait, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
@@ -1599,24 +1601,32 @@ static int etTransClassicSsLink(std::vector<etTransClassicSs>& wait, int cid,
   }
   bool isInfrm = wh0 == EVID0_INFRM;
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
+  int found = -1;
   for (size_t k = 0; k < wait.size(); ++k) {
-    etTransClassicSs& w = wait[k];
-    if (w.base != base || !etTransClassicSsFits(w, isInfrm, amt, ii, time, fixedInf)) {
+    if (wait[k].base != base ||
+        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
       continue;
     }
-    int row = w.row;
-    if (isInfrm) {
-      w.infrm = true;
-    } else if (amt > 0) {
-      w.start = true;
-      w.startRec = rec;
-    } else {
-      pairs.emplace_back(w.startRec, rec);
-      wait.erase(wait.begin() + k);
-    }
-    return row;
+    if (found != -1) return -1; // a second stop fits: leave it unpaired
+    found = (int)k;
+    if (isInfrm || amt > 0) break;
   }
-  return -1;
+  if (found == -1) return -1;
+  etTransClassicSs& w = wait[found];
+  int row = w.row;
+  if (isInfrm) {
+    w.infrm = true;
+  } else if (amt > 0) {
+    w.start = true;
+    w.startRec = rec;
+    // a modeled stop is the record after its start, never paired here
+    if (!fixedInf) wait.erase(wait.begin() + found);
+  } else {
+    pairs.emplace_back(w.startRec, rec);
+    wait.erase(wait.begin() + found);
+    row = -1;
+  }
+  return row;
 }
 
 // A row that is a dose whatever its other columns hold; evidMode 0 reads
