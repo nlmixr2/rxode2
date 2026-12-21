@@ -120,6 +120,12 @@ static inline void lsAdjDoseSet(rx_solving_options_ind *ind, int nc, const doubl
   for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[3 + i]; ind->tfirstS[i] = o[3 + nc + i]; ind->curDoseS[i] = o[3 + 2 * nc + i]; }
 }
 
+// the number of compartments ind keeps a dose history for (op: the options when ind has none)
+static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_options *op) {
+  const rx_solving_options *o = ind->op != NULL ? ind->op : op;
+  return o->neq + o->extraCmt;
+}
+
 // Thread-local recording state (serial per subject; par is P6).
 // (one thread_local object: each access to a thread_local from a shared library is a call, so a hook takes one reference)
 struct lsAdjTlsT {
@@ -216,18 +222,15 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjSeg s;
   s.t0 = _rxC(tn);
   s.h0 = _rxC(h);
-  rxMemResize(adjointSweep, s.y0, T.nbase);
-  for (int i = 1; i <= T.nbase; ++i) s.y0[i - 1] = _rxC(yh)[1][i];
-  s.stepBegin = T.steps.size();
-  s.stepEnd = T.steps.size();
+  rxMemAssign(adjointSweep, s.y0, _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
+  s.stepBegin = s.stepEnd = T.steps.size();
   if (T.ind != NULL) rxAdjAssign(s.infRate, T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
   if (T.ind != NULL && T.ind->on != NULL) {
     rxAdjAssign(s.onS, (size_t)T.nbase, 1.0);
     for (int i = 0; i < T.nbase; ++i) if (!T.ind->on[i]) { T.anyOff = true; s.onS[i] = 0.0; }
   }
   if (T.ind != NULL && T.ind->tlastS != NULL) {
-    const rx_solving_options *o = T.ind->op != NULL ? T.ind->op : &op_global;
-    const int nc = o->neq + o->extraCmt;
+    const int nc = lsAdjNc(T.ind, &op_global);
     rxAdjAssign(s.doseS, (size_t)(4 + 3 * nc), 0.0);
     lsAdjDoseGet(T.ind, nc, s.doseS.data());
   }
@@ -360,6 +363,7 @@ static void lsAdjSelfCheckFlush(void) {
 // code of the base layout reads are filled from them (fill, dense).
 #include <deque>
 #include <functional>
+#include <type_traits>
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
@@ -1858,17 +1862,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
   } lsEnv;
   lsEnv.i = ind; lsEnv.nb = nBase;
-  {
-    const rx_solving_options *o = ind->op != NULL ? ind->op : op;
-    lsEnv.nc = o->neq + o->extraCmt;
-    if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
-      lsEnv.on0.push_back(ind->on[c]);
-      if (!ind->on[c]) T.anyOff = true;   // (an off record at the last time opens no segment: the segments keep their own flags)
-    }
-    if (ind->tlastS != NULL) {
-      rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
-      lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
-    }
+  lsEnv.nc = lsAdjNc(ind, op);
+  if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
+    lsEnv.on0.push_back(ind->on[c]);
+    // (an off record at the last time opens no segment: the segments keep their own flags)
+    if (!ind->on[c]) T.anyOff = true;
+  }
+  if (ind->tlastS != NULL) {
+    rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
+    lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
   }
   auto lsEnter = [&](int seg) {
     if (seg == lsEnv.cur || seg < 0 || seg >= (int)LSg.size()) return;
@@ -4066,8 +4068,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   }
 }
 
-extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt, t_update_inis u_inis) {
-  rx_solving_options *op = rx->op;
+static struct lsoda_opt_t lsAdjOpt(const rx_solving_options *op) {
   struct lsoda_opt_t opt = {0};
   opt.ixpr = 0;
   opt.rtol = op->rtol2; opt.atol = op->atol2;
@@ -4078,6 +4079,13 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_
   // no block-diagonal iteration matrix (lsodaSensBlock): the sweep transposes the full one; the default
   // block-triangular factoring of it (prja.c) still applies
   opt.blockSens = 0;
+  return opt;
+}
+
+extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
+                                  t_update_inis u_inis) {
+  rx_solving_options *op = rx->op;
+  struct lsoda_opt_t opt = lsAdjOpt(op);
   // the right-hand side of the model being solved (the pool's slot), not the global of the model loaded last
   ind_liblsodaadj_0(rx, op, opt, solveid, dydt_lls, c_dydt, u_inis);
   lsAdjSelfCheckFlush();
@@ -4098,16 +4106,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
   int nsolve = (int)(nsim * nsub);
   int displayProgress = (op->nDisplayProgress <= nsolve);
   clock_t t0 = clock();
-  struct lsoda_opt_t opt = {0};
-  opt.ixpr = 0;
-  opt.rtol = op->rtol2; opt.atol = op->atol2;
-  opt.itask = 1;
-  opt.mxstep = op->mxstep; opt.mxhnil = op->mxhnil;
-  opt.mxordn = op->MXORDN; opt.mxords = op->MXORDS;
-  opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
-  // no block-diagonal iteration matrix (lsodaSensBlock): the sweep transposes the full one; the default
-  // block-triangular factoring of it (prja.c) still applies
-  opt.blockSens = 0;
+  struct lsoda_opt_t opt = lsAdjOpt(op);
   int curTick = 0, cur = 0, abort = 0;
   uint32_t seed0 = getRxSeed1(cores);
 #ifdef _OPENMP
