@@ -276,8 +276,6 @@
 .rxState$lastIniQ <- NULL
 # token of the stashed ini(), so an error exit of its caller drops only it
 .rxState$lastIniToken <- NULL
-# a lost ini() was dropped with no stash left to carry the news to model()
-.rxState$lastIniLost <- FALSE
 # what returnValue() gives in an on.exit() of a function exiting by error
 .rxIniNoReturn <- new.env(parent = emptyenv())
 
@@ -301,7 +299,15 @@
     if (!is.null(.rxState$lastIniToken)) {
       .rxState$lastIniToken$lost <- TRUE
     } else if (!identical(value, .rxIniNoReturn)) {
-      .rxState$lastIniLost <- TRUE
+      # nothing is left to carry it: an empty stash owned by the frames above
+      # does, so it unwinds like any other
+      .lostTok <- new.env(parent = emptyenv())
+      .lostTok$lost <- TRUE
+      .lostTok$callers <- callers
+      .rxState$lastIniToken <- .lostTok
+      if (length(callers) > 0L) {
+        .rxIniOnExit(callers, .lostTok)
+      }
     }
   }
   if (!identical(.rxState$lastIniToken, token)) {
@@ -407,7 +413,7 @@
 #' @author Matthew L. Fidler
 .rxIniDropOrphaned <- function() {
   .lost <- .rxIniPruneOrphaned()
-  .lost || isTRUE(.rxState$lastIniToken$lost) || isTRUE(.rxState$lastIniLost)
+  .lost || isTRUE(.rxState$lastIniToken$lost)
 }
 
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
@@ -579,7 +585,6 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- .token$iniQ
     .rxState$lastIniToken <- .token
-    .rxState$lastIniLost <- FALSE
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
     .callers <- list()
@@ -717,7 +722,6 @@ model <- function(
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
     .rxState$lastIniToken <- NULL
-    .rxState$lastIniLost <- FALSE
     .rxIniWarnLost(.iniLost)
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
