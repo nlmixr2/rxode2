@@ -550,6 +550,15 @@ rxTest({
     .data <- rbind(.row(1, 1, 100, 8, 1, rate = 20), .row(10, 1, 40, 24, rate = 20, ss = 1))
     expect_no_warning(.got <- .solve(.m, .hand))
     expect_equal(.got, .solve(.m, .data), tolerance = 1e-5)
+    # two zero-length plain infusions at one time
+    .zz <- rbind(.z, .z)
+    expect_no_warning(etTrans(rbind(.zz, .ss, .row(20, 0, 0)), .m))
+    expect_no_warning(etTrans(rbind(.zz[c(1, 3, 2, 4), ], .ss, .row(20, 0, 0)), .m))
+    # a zero-length plain infusion at the ss start's own time
+    .hand <- rbind(.ss[1:3, ], .row(10, 10101, 20), .row(10, 10101, -20), .ss[4, ])
+    .data <- .row(10, 1, 40, 24, rate = 20, ss = 1)
+    expect_no_warning(.got <- .solve(.m, .hand))
+    expect_equal(.got, .solve(.m, .data), tolerance = 1e-5)
     # a reset (at 12) inside an ss infusion: its stop is its own
     .p <- rbind(
       .row(10, 10109, 20, 24),
