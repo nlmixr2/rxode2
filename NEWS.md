@@ -1318,8 +1318,11 @@
 ### Delay differential equations
 - `delay()` and its derivatives read in `f()`, `alag()`, `rate()` or `dur()`
   exactly at a dose's breaking point (`t = t_dose + T`) now return the value
-  just before the dose; a later dose returned the post-dose value.  Outputs
-  and the ODE are unchanged (#2754).
+  just before the dose that modifier defines; a later dose returned the
+  post-dose value.  The re-read of a running infusion's `rate()`/`dur()` at a
+  record reads the post-dose value, as the ODE over that interval does (with
+  `nonmem = TRUE` the pre-dose one), now also at the first dose.  Steady-state
+  `delay()` history copies start exactly on their dose times (#2754).
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
