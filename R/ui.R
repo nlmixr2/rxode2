@@ -294,13 +294,19 @@
 #' @author Matthew L. Fidler
 .rxIniDropOnError <- function(value, token, callers) {
   if (!identical(.rxState$lastIniToken, token)) {
+    # superseded or claimed: no handler is left to restore it later
+    token$dead <- TRUE
     return(invisible())
   }
   if (identical(value, .rxIniNoReturn)) {
-    # restore the ini() this one replaced, if any
-    .rxState$lastIni <- token$prevIni
-    .rxState$lastIniQ <- token$prevIniQ
-    .rxState$lastIniToken <- token$prevToken
+    # restore the newest ini() this one replaced that still has a handler
+    .prev <- token$prev
+    while (!is.null(.prev) && isTRUE(.prev$dead)) {
+      .prev <- .prev$prev
+    }
+    .rxState$lastIni <- .prev$ini
+    .rxState$lastIniQ <- .prev$iniQ
+    .rxState$lastIniToken <- .prev
   } else if (length(callers) > 0L) {
     .rxIniOnExit(callers, token)
   }
@@ -470,11 +476,11 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
       envir = envir
     )
     .token <- new.env(parent = emptyenv())
-    .token$prevIni <- .rxState$lastIni
-    .token$prevIniQ <- .rxState$lastIniQ
-    .token$prevToken <- .rxState$lastIniToken
+    .token$ini <- .ini
+    .token$iniQ <- bquote(.(substitute(x)))
+    .token$prev <- .rxState$lastIniToken
     .rxState$lastIni <- .ini
-    .rxState$lastIniQ <- bquote(.(substitute(x)))
+    .rxState$lastIniQ <- .token$iniQ
     .rxState$lastIniToken <- .token
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
