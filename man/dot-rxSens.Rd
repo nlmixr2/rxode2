@@ -10,7 +10,8 @@
   vars2,
   vars3,
   symmetric = getOption("rxode2.sensSymmetric", FALSE),
-  prune = getOption("rxode2.sensPrune", FALSE)
+  prune = getOption("rxode2.sensPrune", FALSE),
+  share = FALSE
 )
 }
 \arguments{
@@ -40,6 +41,11 @@ their symbols are bound to 0 in \code{model} and their names are added to
 Default \code{getOption("rxode2.sensPrune", FALSE)}.  Skipped for delay models
 and time switches; with mtime() or modeled alag/F/rate/dur only the second
 order is pruned, keeping every row an event moves.}
+
+\item{share}{write the right-hand sides from the shared expression graph (\code{.rxSeShare()}): each distinct
+sub-expression is written once, as a suppressed temporary (\verb{rx_expr_s<order>_<k>__~...}) placed before the
+first sensitivity line (the lines carry no \code{rxOptExpr()} pass; the values are equal to round-off).  Not used for
+a model with \code{delay()} or a modeled \code{alag()} that moves \code{tad()}; those take the unshared text.}
 }
 \value{
 Sensitivity
