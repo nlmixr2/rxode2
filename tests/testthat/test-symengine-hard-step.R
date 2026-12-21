@@ -152,6 +152,11 @@ rxTest({
     .t <- rxFromSE(.l)
     expect_match(.t, "rxEsAtDose_WT", fixed = TRUE)
     expect_false(grepl("(^|[^_A-Za-z])WT", .t))
+    # alag() reads t at the dose record, inside a guard as well
+    .lz <- .rxEventSensLagAtDose(.z)
+    .t <- rxFromSE(.lz)
+    expect_match(.t, "1e+30*rxEsAtDoseTime", fixed = TRUE)
+    expect_false(grepl("(^|[^_A-Za-z])t([^_A-Za-z]|$)", .t))
   })
 
   test_that("forward sensitivities of a model with a guard compile and solve", {
@@ -162,7 +167,12 @@ rxTest({
     .txt <- rxNorm(.m)
     expect_false(grepl("rx_hs_", .txt, fixed = TRUE))
     expect_match(.txt, "rx__sens_x_BY_k__", fixed = TRUE)
-    .s <- rxSolve(.m, c(k = 0.1), et(c(1, 2)))
-    expect_true(all(is.finite(.s$rx__sens_x_BY_k__)))
+    # x crosses 0.5 at tau = log(2)/k, where the rate doubles; the switch is held
+    # constant (no jump in tau), so after it S = exp(-2k(t - tau))*(-tau/2 - (t - tau))
+    .s <- rxSolve(.m, c(k = 0.5), et(c(1, 2, 3)), atol = 1e-12, rtol = 1e-12)
+    .tau <- log(2) / 0.5
+    .tt <- c(2, 3)
+    .an <- c(-exp(-0.5), exp(-(.tt - .tau)) * (-.tau / 2 - (.tt - .tau)))
+    expect_equal(.s$rx__sens_x_BY_k__, .an, tolerance = 1e-6)
   })
 })

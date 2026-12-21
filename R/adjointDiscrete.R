@@ -894,7 +894,8 @@
     if (!.hasIni[k]) {
       next
     }
-    .iSE <- get0(.st[k], envir = .iniEnv, inherits = FALSE)
+    # the substitution has to reach a guard comparison too
+    .iSE <- .rxSEunHardBasic(get0(.st[k], envir = .iniEnv, inherits = FALSE))
     for (j in which(.hasIni & .iniPos < .iniPos[k])) {
       .iSE <- symengine::subs(.iSE, .rxSEres(.st[j]), get0(.st[j], envir = .iniEnv, inherits = FALSE))
     }

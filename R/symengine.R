@@ -1827,6 +1827,14 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## the value of each in the `yes` branch; NULL when it is not a comparison or
 ## logical function (only those are 0 or 1)
 .rxSEifelseKnown <- function(cond) {
+  # a hard-switch placeholder is a comparison too
+  if (
+    inherits(cond, "Basic") &&
+      symengine::get_type(cond) == "Symbol" &&
+      exists(as.character(cond), envir = .rxSEstate$hardTab, inherits = FALSE)
+  ) {
+    return(list(list(c = cond, v = 1L)))
+  }
   if (
     !inherits(cond, "Basic") ||
       symengine::get_type(cond) != "FunctionSymbol" ||
