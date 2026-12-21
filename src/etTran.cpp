@@ -1768,8 +1768,10 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
       o.nAt = 1;
     }
   }
-  // a stop cannot close a start at its own time
-  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > atNow; --c) o.n--;
+  // a stop closes a start at its own time only when it is a plain one, no
+  // other start being open: never a started ss record's
+  int keep = (atNow == o.n && !etTransClassicSsStarted(sub, base, -amt)) ? 0 : atNow;
+  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > keep; --c) o.n--;
   if (co != nullptr) *co = nCo;
   if (at != nullptr) *at = atNow;
   return ret;

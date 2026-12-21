@@ -2193,8 +2193,8 @@
   paired with that row itself.  A
   grouped table whose plain infusion's repeat overlaps a later lagged
   steady-state infusion pairs that infusion's stop in data order again,
-  without a warning.  A classic stop no longer counts as closing a start at
-  its own time (#2782).
+  without a warning.  A classic stop at a started steady-state record's own
+  time no longer counts as closing it (#2782).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

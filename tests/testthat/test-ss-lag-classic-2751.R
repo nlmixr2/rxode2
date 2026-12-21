@@ -541,6 +541,15 @@ rxTest({
     )
     .data <- rbind(.row(0, 1, 200, 24, 1, rate = 20), .row(5, 1, 40, 24, 1, rate = 20))
     expect_equal(.solve(.mf, .hand), .solve(.mf, .data), tolerance = 1e-5)
+    # a zero-length plain infusion before the ss dose, alone or before a
+    # grouped series
+    .z <- rbind(.row(0, 10101, 20), .row(0, 10101, -20))
+    .ss <- rbind(.row(10, 10109, 20, 24), .row(10, 10108, -20, 24), .row(10, 10101, 20), .row(12, 10101, -20))
+    expect_no_warning(etTrans(rbind(.z, .ss, .row(20, 0, 0)), .m))
+    .hand <- rbind(.z, .row(1, 10101, 20, 8, 1), .row(6, 10101, -20, 8, 1), .ss)
+    .data <- rbind(.row(1, 1, 100, 8, 1, rate = 20), .row(10, 1, 40, 24, rate = 20, ss = 1))
+    expect_no_warning(.got <- .solve(.m, .hand))
+    expect_equal(.got, .solve(.m, .data), tolerance = 1e-5)
     # a reset (at 12) inside an ss infusion: its stop is its own
     .p <- rbind(
       .row(10, 10109, 20, 24),
