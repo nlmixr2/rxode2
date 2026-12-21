@@ -354,8 +354,9 @@ rxCreateCache <- function() {
 #' @return nothing; called for side effects
 #' @keywords internal
 #' @export
-## Cache of memoised function names; computed once on first rxForget() call.
-.rxMemoisedFns <- NULL
+## The memoised functions of the namespace (test-rxForget.R checks that the list is complete); finding them at run
+## time forced every object of the namespace out of the lazy-load database (0.2 to 0.5 s on the first call).
+.rxMemoisedFns <- "rxTrans.character"
 
 #' Clear memoise caches for rxode2
 #'
@@ -363,17 +364,6 @@ rxCreateCache <- function() {
 #' @keywords internal
 #' @export
 rxForget <- function() {
-  if (is.null(.rxMemoisedFns)) {
-    .ns <- getNamespace("rxode2")
-    .fns <- Filter(
-      function(fn) {
-        .v <- get(fn, envir = .ns, inherits = FALSE)
-        is.function(.v) && memoise::is.memoised(.v)
-      },
-      ls(envir = .ns)
-    )
-    assignInMyNamespace(".rxMemoisedFns", .fns)
-  }
   for (.fn in .rxMemoisedFns) {
     memoise::forget(getFromNamespace(.fn, "rxode2"))
   }
@@ -422,6 +412,11 @@ rxSuppressMsg <- function() {
     rxSetSilentErr(as.integer(length(capture.output(message(" "), type = "message")) == 0L))
   }
   invisible(NULL)
+}
+
+# current value of the C silent flag (every setter writes the same C global)
+.rxGetSilent <- function() {
+  .Call(`_rxode2_rxGetSilentErr`)
 }
 
 #' Sync options with rxode2 variables

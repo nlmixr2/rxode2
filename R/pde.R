@@ -1,13 +1,14 @@
-## Method-of-lines expansion of 1-D partial differential equations.
+## Method-of-lines expansion of 1-D and 2-D partial differential equations.
 ##
 ## A model that declares `grid(x, from, to, n)` is rewritten, before it is
 ## parsed, into plain ODE states `C_1 ... C_n` (cell-centered finite volumes of
-## width h = (to - from)/n); see `?rxPde` for the syntax.
+## width h = (to - from)/n), or `C_i_j` for a state on two grids; see `?rxPde`
+## for the syntax.
 
 #' Partial differential equations (method of lines) in rxode2 models
 #'
-#' A model that declares a one-dimensional grid with `grid()` may write
-#' partial differential equations on it; before parsing, they are expanded into
+#' A model that declares one or more grids with `grid()` may write partial
+#' differential equations on one grid or on two of them; before parsing, they are expanded into
 #' ordinary ODE states by the method of lines, so solving, sensitivities and
 #' estimation see a normal ODE model.
 #'
@@ -31,22 +32,33 @@
 #'   increasing `x`; `dx(C, "forward")` is upwind for flow towards decreasing
 #'   `x` and `dx(C, "central")` is a central difference.  For a grid named `a`
 #'   these are `d2a()` and `da()`.
+#' - `d/dt(C[x, y]) = rhs` declares a state on two grids, expanded into states
+#'   `C_i_j` (cell `i` of `x`, cell `j` of `y`, with `i` varying fastest).
+#'   `d2x(C)`, `d2y(C)`, `dx(C)` and `dy(C)` act along one grid; `C[x, y](0)`
+#'   and `r[x, y] <- expr` work as in one dimension, and a variable on one of
+#'   the grids (`r[y]`) may be used in its equations.
 #' - `value(C, x = 0) = g` is a fixed-value (Dirichlet) boundary condition at
 #'   the boundary `x = 0` (which must be `from` or `to`), used by `d2x()`,
 #'   central `dx()` and point values at that edge; an upwind `dx()` uses it
-#'   only at its inflow edge.  `g` cannot use gridded values.
+#'   only at its inflow edge.  `g` cannot use gridded values; for a state on
+#'   two grids it may use the other grid's coordinate (`value(C, x = 0) =
+#'   sin(y)`).
 #' - `flux(C, x = 0) = q` adds an inward flux `q` (amount per unit length per
-#'   time) through the boundary; the difference operators then use a zero
+#'   time, or per unit edge length on two grids) through the boundary; the difference operators then use a zero
 #'   gradient there.  A boundary without a condition has zero gradient
 #'   (no flux).
 #' - `integrate(C, x)` is the total over the grid (`h` times the cell sum); its
-#'   first argument may be an expression of gridded values.
+#'   first argument may be an expression of gridded values.  For a state on
+#'   two grids, `integrate(C, x, y)` is the total over both, while
+#'   `integrate(C, x)` is a value on `y` (for example `m[y] <- integrate(C,
+#'   x)`).
 #' - `C[x = 0.5]` is the value at a point, interpolated linearly between cell
-#'   centers and the boundary values.
+#'   centers and the boundary values; on two grids, `C[x = 0.5, y = 1]` is
+#'   bilinear and `C[x = 0.5, y]` is the value on the current `y` cell.
 #'
 #' Doses go to individual cells by their state names (for example
 #' `cmt = "C_1"`); a cell holds a concentration, so a dose `amt` adds
-#' `amt * h` to `integrate()`.
+#' `amt * h` to `integrate()` (`amt * h_x * h_y` on two grids).
 #'
 #' @param model model text
 #' @return the model text with every grid expanded into ODE states; text
@@ -156,13 +168,6 @@ rxPde <- function(model) {
   list(name = .name, n = as.integer(.n), from = .from, to = .to, num = .num, h = .h, h2 = .h2)
 }
 
-## Text of the center of cell i.
-.rxPdeCenter <- function(g, i) {
-  if (g$num) {
-    return(.rxPdeNum(g$from + (i - 0.5) * (g$to - g$from) / g$n))
-  }
-  paste0("(", .rxPdeDeparse(g$from), " + ", .rxPdeNum(i - 0.5), "*", g$h, ")")
-}
 
 ## Which boundary ("left"/"right") a value denotes, for grid g.
 .rxPdeSide <- function(g, b, what) {
@@ -187,20 +192,30 @@ rxPde <- function(model) {
   list(op = as.character(e[[1]]), lhs = e[[2]], rhs = e[[3]])
 }
 
-## Name of a gridded variable written as C[x], or NULL.
+## Gridded variable written as C[x] or C[x, y]: list(var, grid) with the grid
+## names in order, or NULL.
 .rxPdeIndexed <- function(e, grids) {
-  if (
-    is.call(e) &&
-      identical(e[[1]], as.name("[")) &&
-      length(e) == 3L &&
-      is.name(e[[2]]) &&
-      is.name(e[[3]]) &&
-      is.null(names(e)[3]) &&
-      as.character(e[[3]]) %in% names(grids)
-  ) {
-    return(c(var = as.character(e[[2]]), grid = as.character(e[[3]])))
+  if (!is.call(e) || !identical(e[[1]], as.name("[")) || length(e) < 3L || !is.name(e[[2]])) {
+    return(NULL)
   }
-  NULL
+  .a <- as.list(e)[-(1:2)]
+  if (!is.null(names(.a)) && any(names(.a) != "")) {
+    return(NULL)
+  }
+  if (!all(vapply(.a, is.name, logical(1)))) {
+    return(NULL)
+  }
+  .g <- vapply(.a, as.character, character(1))
+  if (!all(.g %in% names(grids))) {
+    return(NULL)
+  }
+  if (anyDuplicated(.g)) {
+    stop("a gridded variable cannot repeat a grid: ", .rxPdeDeparse(e), call. = FALSE)
+  }
+  if (length(.g) > 2L) {
+    stop("a gridded variable has at most two grids: ", .rxPdeDeparse(e), call. = FALSE)
+  }
+  list(var = as.character(e[[2]]), grid = .g)
 }
 
 ## Gridded state of d/dt(C[x]), or NULL.
@@ -228,7 +243,7 @@ rxPde <- function(model) {
       return(.ix)
     }
     if (is.name(.f) && as.character(.f) %in% names(vars)) {
-      return(c(var = as.character(.f), grid = vars[[as.character(.f)]]))
+      return(list(var = as.character(.f), grid = vars[[as.character(.f)]]))
     }
   }
   NULL
@@ -266,253 +281,15 @@ rxPde <- function(model) {
   NULL
 }
 
-.rxPdeSym <- function(var, i) paste0(var, "_", i)
-
-## Difference stencils for gridded variable `v` on grid g at cell i.
-.rxPdeD2 <- function(v, g, i, bc) {
-  .n <- g$n
-  .c <- .rxPdeSym(v, i)
-  if (i > 1L && i < .n) {
-    return(paste0(
-      "(",
-      .rxPdeSym(v, i - 1L),
-      " - 2*",
-      .c,
-      " + ",
-      .rxPdeSym(v, i + 1L),
-      ")/",
-      g$h2
-    ))
-  }
-  ## h * (face gradient) on the right and left faces
-  .r <- if (i < .n) {
-    paste0(.rxPdeSym(v, i + 1L), " - ", .c)
-  } else if (!is.null(bc$right) && bc$right$type == "value") {
-    paste0("2*((", bc$right$expr, ") - ", .c, ")")
-  } else {
-    NULL
-  }
-  .l <- if (i > 1L) {
-    paste0(.c, " - ", .rxPdeSym(v, i - 1L))
-  } else if (!is.null(bc$left) && bc$left$type == "value") {
-    paste0("2*(", .c, " - (", bc$left$expr, "))")
-  } else {
-    NULL
-  }
-  if (is.null(.r) && is.null(.l)) {
-    return("0")
-  }
-  .num <- if (is.null(.l)) {
-    paste0("(", .r, ")")
-  } else if (is.null(.r)) {
-    paste0("(-(", .l, "))")
-  } else {
-    paste0("((", .r, ") - (", .l, "))")
-  }
-  paste0(.num, "/", g$h2)
-}
-
-.rxPdeD1 <- function(v, g, i, bc, method) {
-  .n <- g$n
-  .bcv <- function(side, edge) {
-    .b <- bc[[side]]
-    if (!is.null(.b) && .b$type == "value") paste0("(", .b$expr, ")") else edge
-  }
-  ## value on face j + 1/2 (j = 0..n)
-  .face <- function(j) {
-    if (j == 0L) {
-      if (method == "forward") .rxPdeSym(v, 1L) else .bcv("left", .rxPdeSym(v, 1L))
-    } else if (j == .n) {
-      if (method == "backward") .rxPdeSym(v, .n) else .bcv("right", .rxPdeSym(v, .n))
-    } else {
-      switch(
-        method,
-        backward = .rxPdeSym(v, j),
-        forward = .rxPdeSym(v, j + 1L),
-        central = paste0("(", .rxPdeSym(v, j), " + ", .rxPdeSym(v, j + 1L), ")/2")
-      )
-    }
-  }
-  .r <- .face(i)
-  .l <- .face(i - 1L)
-  if (identical(.r, .l)) {
-    return("0")
-  }
-  paste0("((", .r, ") - (", .l, "))/", g$h)
-}
-
-## Linear interpolation of gridded variable v at the constant point `at`.
-.rxPdeInterp <- function(v, g, at, bc, what) {
-  .at <- .rxPdeConst(at)
-  if (!is.numeric(.at)) {
-    stop(what, ": the point must be a numeric constant", call. = FALSE)
-  }
-  if (!g$num) {
-    stop(what, ": point values need a grid with numeric 'from' and 'to'", call. = FALSE)
-  }
-  if (.at < g$from || .at > g$to) {
-    stop(what, ": the point is outside the grid", call. = FALSE)
-  }
-  .h <- (g$to - g$from) / g$n
-  .pos <- c(g$from, g$from + (seq_len(g$n) - 0.5) * .h, g$to)
-  .edge <- function(side, sym) {
-    .b <- bc[[side]]
-    if (!is.null(.b) && .b$type == "value") paste0("(", .b$expr, ")") else sym
-  }
-  .val <- c(
-    .edge("left", .rxPdeSym(v, 1L)),
-    .rxPdeSym(v, seq_len(g$n)),
-    .edge("right", .rxPdeSym(v, g$n))
-  )
-  .j <- findInterval(.at, .pos, rightmost.closed = TRUE)
-  .w <- (.at - .pos[.j]) / (.pos[.j + 1L] - .pos[.j])
-  if (isTRUE(all.equal(.w, 0))) {
-    return(.val[.j])
-  }
-  if (isTRUE(all.equal(.w, 1))) {
-    return(.val[.j + 1L])
-  }
-  paste0("(", .rxPdeNum(1 - .w), "*", .val[.j], " + ", .rxPdeNum(.w), "*", .val[.j + 1L], ")")
-}
 
 .rxPdeStop <- function(...) {
   stop(..., call. = FALSE)
 }
 
-## A gridded variable or grid coordinate written as a bare name.
-.rxPdeExprName <- function(e, env, ctx) {
-  .s <- as.character(e)
-  if (.s %in% names(env$vars)) {
-    .g <- env$vars[[.s]]
-    if (is.null(ctx) || ctx$grid != .g) {
-      .rxPdeStop(
-        "'",
-        .s,
-        "' is defined on grid '",
-        .g,
-        "'; use ",
-        .s,
-        "[",
-        .g,
-        " = value] or integrate(",
-        .s,
-        ", ",
-        .g,
-        ") here"
-      )
-    }
-    return(as.name(.rxPdeSym(.s, ctx$i)))
-  }
-  if (.s %in% names(env$grids)) {
-    if (is.null(ctx) || ctx$grid != .s) {
-      .rxPdeStop("the grid coordinate '", .s, "' is only defined in an equation on that grid")
-    }
-    return(str2lang(.rxPdeCenter(env$grids[[.s]], ctx$i)))
-  }
-  e
+.rxPdeGridList <- function(gn) {
+  paste0("'", gn, "'", collapse = ", ")
 }
 
-## C[x] or C[x = value]
-.rxPdeExprIndex <- function(e, env, ctx) {
-  .v <- as.character(e[[2]])
-  .g <- env$vars[[.v]]
-  .nm <- names(e)[3]
-  if (!is.null(.nm) && .nm != "") {
-    if (.nm != .g) {
-      .rxPdeStop("'", .v, "' is on grid '", .g, "', not '", .nm, "'")
-    }
-    return(str2lang(.rxPdeInterp(.v, env$grids[[.g]], e[[3]], env$bc[[.v]], .rxPdeDeparse(e))))
-  }
-  if (!identical(e[[3]], as.name(.g))) {
-    .rxPdeStop("'", .v, "' is indexed as ", .v, "[", .g, "] or ", .v, "[", .g, " = value]")
-  }
-  .rxPdeExprName(e[[2]], env, ctx)
-}
-
-## integrate(expr, x)
-.rxPdeExprIntegrate <- function(e, env) {
-  if (length(e) != 3L || !is.name(e[[3]]) || !(as.character(e[[3]]) %in% names(env$grids))) {
-    .rxPdeStop("use integrate(expr, <grid>): ", .rxPdeDeparse(e))
-  }
-  .g <- env$grids[[as.character(e[[3]])]]
-  .terms <- vapply(
-    seq_len(.g$n),
-    function(i) {
-      .rxPdeDeparse(.rxPdeExpr(e[[2]], env, list(grid = .g$name, i = i)))
-    },
-    character(1)
-  )
-  str2lang(paste0(.g$h, "*(", paste(.terms, collapse = " + "), ")"))
-}
-
-## Method of a first-derivative operator call.
-.rxPdeD1Method <- function(e, fn) {
-  if (length(e) == 2L) {
-    return("backward")
-  }
-  .method <- e[[3]]
-  if (length(e) > 3L || !is.character(.method) || !(.method %in% c("backward", "forward", "central"))) {
-    .rxPdeStop("use ", fn, "(<variable>) or ", fn, "(<variable>, \"backward\"|\"forward\"|\"central\")")
-  }
-  .method
-}
-
-## dx(C) / d2x(C)
-.rxPdeExprOp <- function(e, env, ctx, fn, op) {
-  if (length(e) < 2L || !is.name(e[[2]]) || !(as.character(e[[2]]) %in% names(env$vars))) {
-    .rxPdeStop("'", fn, "()' needs a variable on grid '", op$grid, "': ", .rxPdeDeparse(e))
-  }
-  .v <- as.character(e[[2]])
-  if (env$vars[[.v]] != op$grid) {
-    .rxPdeStop("'", .v, "' is not on grid '", op$grid, "'")
-  }
-  if (is.null(ctx) || ctx$grid != op$grid) {
-    .rxPdeStop("'", fn, "()' is only defined in an equation on grid '", op$grid, "'")
-  }
-  .g <- env$grids[[op$grid]]
-  if (op$order == 2L) {
-    if (length(e) != 2L) {
-      .rxPdeStop("'", fn, "()' takes one argument")
-    }
-    return(str2lang(.rxPdeD2(.v, .g, ctx$i, env$bc[[.v]])))
-  }
-  str2lang(.rxPdeD1(.v, .g, ctx$i, env$bc[[.v]], .rxPdeD1Method(e, fn)))
-}
-
-## Expand an expression.  `ctx` is NULL outside a gridded equation, or
-## list(grid = <grid name>, i = <cell>) inside one.
-.rxPdeExpr <- function(e, env, ctx) {
-  if (is.name(e)) {
-    return(.rxPdeExprName(e, env, ctx))
-  }
-  if (!is.call(e)) {
-    return(e)
-  }
-  .fn <- if (is.name(e[[1]])) as.character(e[[1]]) else ""
-  if (.fn == "[" && length(e) == 3L && is.name(e[[2]]) && as.character(e[[2]]) %in% names(env$vars)) {
-    return(.rxPdeExprIndex(e, env, ctx))
-  }
-  if (.fn == "integrate") {
-    return(.rxPdeExprIntegrate(e, env))
-  }
-  .op <- env$ops[[.fn]]
-  if (!is.null(.op)) {
-    return(.rxPdeExprOp(e, env, ctx, .fn, .op))
-  }
-  .args <- as.list(e)
-  for (.j in seq_along(.args)[-1]) {
-    if (!identical(.args[[.j]], quote(expr = )) && !is.null(.args[[.j]])) {
-      .args[.j] <- list(.rxPdeExpr(.args[[.j]], env, ctx))
-    }
-  }
-  as.call(.args)
-}
-
-## TRUE when expression `e` uses anything that needs expanding.
-.rxPdeUses <- function(e, env) {
-  .n <- all.names(e)
-  any(.n %in% c(names(env$vars), names(env$grids), names(env$ops), "integrate"))
-}
 
 ## Grids and their difference operators.
 .rxPdeSetupGrids <- function(env, gridExprs) {
@@ -532,21 +309,22 @@ rxPde <- function(model) {
 
 ## Record a gridded state (d/dt(C[x])) or gridded lhs (r[x] <- ...).
 .rxPdeAddVar <- function(env, ix, state) {
-  .v <- ix[["var"]]
+  .v <- ix$var
   .g <- env$vars[[.v]]
+  .grid <- paste(ix$grid, collapse = ", ")
   if (state && !is.null(.g)) {
     .rxPdeStop("'", .v, "' is defined more than once as a gridded state or variable")
   }
   if (!state && .v %in% env$states) {
-    .rxPdeStop("'", .v, "' is a gridded state and cannot also be assigned as ", .v, "[", ix[["grid"]], "]")
+    .rxPdeStop("'", .v, "' is a gridded state and cannot also be assigned as ", .v, "[", .grid, "]")
   }
-  if (!is.null(.g) && .g != ix[["grid"]]) {
-    .rxPdeStop("'", .v, "' is assigned on grids '", .g, "' and '", ix[["grid"]], "'")
+  if (!is.null(.g) && !identical(.g, ix$grid)) {
+    .rxPdeStop("'", .v, "' is assigned on grids '", paste(.g, collapse = ", "), "' and '", .grid, "'")
   }
   if (state) {
     env$states <- c(env$states, .v)
   }
-  env$vars[[.v]] <- ix[["grid"]]
+  env$vars[[.v]] <- ix$grid
   invisible(env)
 }
 
@@ -576,41 +354,30 @@ rxPde <- function(model) {
   ""
 }
 
-## Check one boundary condition and store it in env$bc.
+## Check one boundary condition and store it in env$bc[[var]][[grid]].
 .rxPdeAddBc <- function(bc, env) {
   .what <- paste0(bc$type, "(", bc$var, ", ", bc$grid, " = ", .rxPdeDeparse(bc$at), ")")
   if (!(bc$var %in% env$states)) {
     .rxPdeStop(.what, ": '", bc$var, "' is not a gridded state (d/dt(", bc$var, "[x]))")
   }
-  if (env$vars[[bc$var]] != bc$grid) {
-    .rxPdeStop(.what, ": '", bc$var, "' is on grid '", env$vars[[bc$var]], "'")
+  .gn <- env$vars[[bc$var]]
+  if (!(bc$grid %in% .gn)) {
+    .rxPdeStop(.what, ": '", bc$var, "' is on grid ", .rxPdeGridList(.gn))
   }
   .side <- .rxPdeSide(env$grids[[bc$grid]], bc$at, .what)
-  .cur <- env$bc[[bc$var]]
-  if (is.null(.cur)) {
-    .cur <- list()
-  }
-  if (!is.null(.cur[[.side]])) {
+  if (!is.null(env$bc[[bc$var]][[bc$grid]][[.side]])) {
     .rxPdeStop(.what, ": a boundary has only one condition")
   }
-  if (bc$type == "value" && .rxPdeUses(bc$rhs, env)) {
+  if (bc$type == "value" && .rxPdeUses(bc$rhs, env, allow = setdiff(.gn, bc$grid))) {
     .rxPdeStop(.what, ": a fixed boundary value cannot use gridded values")
   }
-  .cur[[.side]] <- list(type = bc$type, rhs = bc$rhs, expr = .rxPdeDeparse(bc$rhs))
-  env$bc[[bc$var]] <- .cur
-  invisible(env)
-}
-
-## Expand gridded values in flux() conditions, once every value() is known.
-.rxPdeExpandFlux <- function(env) {
-  for (.v in names(env$bc)) {
-    for (.side in names(env$bc[[.v]])) {
-      .b <- env$bc[[.v]][[.side]]
-      if (.b$type == "flux" && .rxPdeUses(.b$rhs, env)) {
-        env$bc[[.v]][[.side]]$expr <- .rxPdeDeparse(.rxPdeExpr(.b$rhs, env, NULL))
-      }
-    }
+  if (is.null(env$bc[[bc$var]])) {
+    env$bc[[bc$var]] <- list()
   }
+  if (is.null(env$bc[[bc$var]][[bc$grid]])) {
+    env$bc[[bc$var]][[bc$grid]] <- list()
+  }
+  env$bc[[bc$var]][[bc$grid]][[.side]] <- list(type = bc$type, rhs = bc$rhs, expr = .rxPdeDeparse(bc$rhs))
   invisible(env)
 }
 
@@ -645,17 +412,19 @@ rxPde <- function(model) {
 ## gridded variables; other references (f(C_1), C_1(0), ...) are allowed.
 .rxPdeCheckClash <- function(exprs, env) {
   .new <- unlist(lapply(names(env$vars), function(v) {
-    .rxPdeSym(v, seq_len(env$grids[[env$vars[[v]]]]$n))
+    .cells <- .rxPdeCells(env$vars[[v]], env)
+    apply(.cells, 1, function(idx) .rxPdeCell(v, idx))
   }))
   .clash <- c(
     intersect(.new, unique(unlist(lapply(exprs, .rxPdeAssigned)))),
     intersect(.new, names(env$vars)),
     .new[duplicated(.new)]
   )
+  env$cells <- .new
   if (length(.clash) > 0L) {
     .rxPdeStop(
       "the expanded grid variable(s) ",
-      paste(.clash, collapse = ", "),
+      paste(unique(.clash), collapse = ", "),
       " clash with names already in the model"
     )
   }
@@ -710,7 +479,6 @@ rxPde <- function(model) {
   for (.bc in .env$bcs) {
     .rxPdeAddBc(.bc, .env)
   }
-  .rxPdeExpandFlux(.env)
   .rxPdeCheckClash(.exprs, .env)
   .out <- lapply(seq_along(.exprs), function(k) {
     switch(
@@ -726,7 +494,26 @@ rxPde <- function(model) {
   paste(unlist(.out), collapse = "\n")
 }
 
-## Emit the n cell statements of a gridded d/dt(), lhs or initial condition.
+## Inward boundary fluxes of state v at cell ctx, as text added to its d/dt().
+.rxPdeFluxSrc <- function(v, env, ctx) {
+  .src <- character(0)
+  for (.a in env$vars[[v]]) {
+    .g <- env$grids[[.a]]
+    for (.side in c("left", "right")) {
+      .edge <- if (.side == "left") 1L else .g$n
+      if (ctx[[.a]] != .edge) {
+        next
+      }
+      .b <- .rxPdeBcAt(env, v, .a, .side, ctx, "flux")
+      if (!is.null(.b)) {
+        .src <- c(.src, paste0(" + (", .b$expr, ")/", .g$h))
+      }
+    }
+  }
+  .src
+}
+
+## Emit the cell statements of a gridded d/dt(), lhs or initial condition.
 .rxPdeEmitCells <- function(e, env, kind) {
   .st <- .rxPdeStatement(e)
   .ix <- switch(
@@ -735,22 +522,43 @@ rxPde <- function(model) {
     lhs = .rxPdeIndexed(.st$lhs, env$grids),
     ini = .rxPdeIniLhs(.st$lhs, env$grids, env$vars)
   )
-  .v <- .ix[["var"]]
-  .g <- env$grids[[.ix[["grid"]]]]
-  .bc <- env$bc[[.v]]
+  .v <- .ix$var
+  if (!is.null(env$vars[[.v]]) && !identical(env$vars[[.v]], .ix$grid)) {
+    .rxPdeStop(
+      "'",
+      .v,
+      "' is on grid ",
+      .rxPdeGridList(env$vars[[.v]]),
+      ", not ",
+      .rxPdeGridList(.ix$grid),
+      ": ",
+      .rxPdeDeparse(.st$lhs)
+    )
+  }
+  .cells <- .rxPdeCells(.ix$grid, env)
+  if (is.null(env$vars[[.v]])) {
+    ## cells written out by hand must not be another gridded variable's cells
+    .new <- apply(.cells, 1, function(idx) .rxPdeCell(.v, idx))
+    .clash <- intersect(.new, env$cells)
+    if (length(.clash) > 0L) {
+      .rxPdeStop(
+        "the initial condition ",
+        .rxPdeDeparse(.st$lhs),
+        " sets ",
+        paste(.clash, collapse = ", "),
+        ", cells of another gridded variable"
+      )
+    }
+  }
   vapply(
-    seq_len(.g$n),
-    function(i) {
-      .rhs <- .rxPdeDeparse(.rxPdeExpr(.st$rhs, env, list(grid = .g$name, i = i)))
-      .s <- .rxPdeSym(.v, i)
+    seq_len(nrow(.cells)),
+    function(r) {
+      .ctx <- .cells[r, ]
+      names(.ctx) <- colnames(.cells)
+      .rhs <- .rxPdeDeparse(.rxPdeExpr(.st$rhs, env, .ctx))
+      .s <- .rxPdeCell(.v, .ctx)
       if (kind == "ddt") {
-        .src <- character(0)
-        if (i == 1L && !is.null(.bc$left) && .bc$left$type == "flux") {
-          .src <- c(.src, paste0(" + (", .bc$left$expr, ")/", .g$h))
-        }
-        if (i == .g$n && !is.null(.bc$right) && .bc$right$type == "flux") {
-          .src <- c(.src, paste0(" + (", .bc$right$expr, ")/", .g$h))
-        }
+        .src <- .rxPdeFluxSrc(.v, env, .ctx)
         if (length(.src) > 0L) {
           .rhs <- paste0("(", .rhs, ")", paste(.src, collapse = ""))
         }

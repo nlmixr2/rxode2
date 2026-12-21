@@ -114,6 +114,7 @@ lhs symbols?
   int hasKa;
   int allocS;
   int allocNV;
+  int allocDfdy;
   int allocSV;
   int allocSC;
   int allocSCV;

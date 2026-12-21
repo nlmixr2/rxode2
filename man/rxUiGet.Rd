@@ -31,6 +31,7 @@
 \alias{rxUiGet.funTxt}
 \alias{rxUiGet.allCovs}
 \alias{rxUiGet.muRefTable}
+\alias{rxUiGet.muRefUse}
 \alias{rxUiGet.multipleEndpoint}
 \alias{rxUiGet.funPrint}
 \alias{rxUiGet.fun}
@@ -116,6 +117,8 @@ rxUiGet(x, ...)
 \method{rxUiGet}{allCovs}(x, ...)
 
 \method{rxUiGet}{muRefTable}(x, ...)
+
+\method{rxUiGet}{muRefUse}(x, ...)
 
 \method{rxUiGet}{multipleEndpoint}(x, ...)
 

@@ -1033,19 +1033,21 @@ int dop853Next
   else if (nrdens)
     {
       /* is there enough memory to allocate rcont12345678&indir ? */
-      ctx.rcont1 = R_Calloc(nrdens,double);
-      ctx.rcont2 = R_Calloc(nrdens,double);
-      ctx.rcont3 = R_Calloc(nrdens,double);
-      ctx.rcont4 = R_Calloc(nrdens,double);
-      ctx.rcont5 = R_Calloc(nrdens,double);
-      ctx.rcont6 = R_Calloc(nrdens,double);
-      ctx.rcont7 = R_Calloc(nrdens,double);
-      ctx.rcont8 = R_Calloc(nrdens,double);
+      // one block for the eight dense-output vectors (one allocation per call, rcont1 owns it)
+      ctx.rcont1 = R_Calloc(8 * (size_t)nrdens, double);
+      if (ctx.rcont1) {
+        ctx.rcont2 = ctx.rcont1 + nrdens;
+        ctx.rcont3 = ctx.rcont2 + nrdens;
+        ctx.rcont4 = ctx.rcont3 + nrdens;
+        ctx.rcont5 = ctx.rcont4 + nrdens;
+        ctx.rcont6 = ctx.rcont5 + nrdens;
+        ctx.rcont7 = ctx.rcont6 + nrdens;
+        ctx.rcont8 = ctx.rcont7 + nrdens;
+      }
       if (nrdens < n)
         ctx.indir = R_Calloc(n,int);
 
-      if (!ctx.rcont1 || !ctx.rcont2 || !ctx.rcont3 || !ctx.rcont4 || !ctx.rcont5 ||
-          !ctx.rcont6 || !ctx.rcont7 || !ctx.rcont8 || (!ctx.indir && (nrdens < n)))
+      if (!ctx.rcont1 || (!ctx.indir && (nrdens < n)))
         {
           /* if (fileout) */
 	  RSprintf( _("not enough free memory for rcont12345678&indir\n"));
@@ -1120,20 +1122,22 @@ int dop853Next
     hmax = xend - x;
 
   /* is there enough free memory for the method ? */
-  ctx.yy1 =R_Calloc(n,double);
-  ctx.k1 = R_Calloc(n,double);
-  ctx.k2 = R_Calloc(n,double);
-  ctx.k3 = R_Calloc(n,double);
-  ctx.k4 = R_Calloc(n,double);
-  ctx.k5 = R_Calloc(n,double);
-  ctx.k6 = R_Calloc(n,double);
-  ctx.k7 = R_Calloc(n,double);
-  ctx.k8 = R_Calloc(n,double);
-  ctx.k9 = R_Calloc(n,double);
-  ctx.k10 = R_Calloc(n,double);
+  // one block for yy1 and k1..k10 (one allocation per call, yy1 owns it)
+  ctx.yy1 = R_Calloc(11 * (size_t)n, double);
+  if (ctx.yy1) {
+    ctx.k1 = ctx.yy1 + n;
+    ctx.k2 = ctx.k1 + n;
+    ctx.k3 = ctx.k2 + n;
+    ctx.k4 = ctx.k3 + n;
+    ctx.k5 = ctx.k4 + n;
+    ctx.k6 = ctx.k5 + n;
+    ctx.k7 = ctx.k6 + n;
+    ctx.k8 = ctx.k7 + n;
+    ctx.k9 = ctx.k8 + n;
+    ctx.k10 = ctx.k9 + n;
+  }
 
-  if (!ctx.yy1 || !ctx.k1 || !ctx.k2 || !ctx.k3 || !ctx.k4 || !ctx.k5 ||
-      !ctx.k6 || !ctx.k7 || !ctx.k8 || !ctx.k9 || !ctx.k10)
+  if (!ctx.yy1)
     {
       if (fileout)
         fprintf (fileout, "Not enough free memory for the method\n");
@@ -1143,44 +1147,10 @@ int dop853Next
   /* when a failure has occured, we return -1 */
   if (arret)
     {
-      if (ctx.k10)
-        R_Free (ctx.k10);
-      if (ctx.k9)
-        R_Free (ctx.k9);
-      if (ctx.k8)
-        R_Free (ctx.k8);
-      if (ctx.k7)
-        R_Free (ctx.k7);
-      if (ctx.k6)
-        R_Free (ctx.k6);
-      if (ctx.k5)
-        R_Free (ctx.k5);
-      if (ctx.k4)
-        R_Free (ctx.k4);
-      if (ctx.k3)
-        R_Free (ctx.k3);
-      if (ctx.k2)
-        R_Free (ctx.k2);
-      if (ctx.k1)
-        R_Free (ctx.k1);
       if (ctx.yy1)
         R_Free (ctx.yy1);
       if (ctx.indir)
         R_Free (ctx.indir);
-      if (ctx.rcont8)
-        R_Free (ctx.rcont8);
-      if (ctx.rcont7)
-        R_Free (ctx.rcont7);
-      if (ctx.rcont6)
-        R_Free (ctx.rcont6);
-      if (ctx.rcont5)
-        R_Free (ctx.rcont5);
-      if (ctx.rcont4)
-        R_Free (ctx.rcont4);
-      if (ctx.rcont3)
-        R_Free (ctx.rcont3);
-      if (ctx.rcont2)
-        R_Free (ctx.rcont2);
       if (ctx.rcont1)
         R_Free (ctx.rcont1);
 
@@ -1192,30 +1162,11 @@ int dop853Next
                      solout, iout, nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont,
                      stiffState);
       if (hNext != NULL && idid > 0) *hNext = fmax(fabs(ctx.hout), fabs(ctx.hcut));
-      R_Free (ctx.k10);
-      R_Free (ctx.k9);
-      R_Free (ctx.k8);
-      R_Free (ctx.k7);
-      R_Free (ctx.k6);
-      R_Free (ctx.k5);    /* reverse order R_Freeing too increase chances */
-      R_Free (ctx.k4);    /* of efficient dynamic memory managing       */
-      R_Free (ctx.k3);
-      R_Free (ctx.k2);
-      R_Free (ctx.k1);
       R_Free (ctx.yy1);
       if (ctx.indir)
         R_Free (ctx.indir);
-      if (ctx.rcont8)
-        {
-          R_Free (ctx.rcont8);
-          R_Free (ctx.rcont7);
-          R_Free (ctx.rcont6);
-          R_Free (ctx.rcont5);
-          R_Free (ctx.rcont4);
-          R_Free (ctx.rcont3);
-          R_Free (ctx.rcont2);
-          R_Free (ctx.rcont1);
-        }
+      if (ctx.rcont1)
+        R_Free (ctx.rcont1);
 
       return idid;
     }

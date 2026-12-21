@@ -3605,3 +3605,24 @@ rxTest({
     expect_error(et(time = 0, rate = 5, ss = 1), NA)
   })
 })
+
+test_that("the undefined-compartment error names the row of the observation", {
+  mod <- rxode2({
+    d / dt(depot) <- -ka * depot
+    d / dt(cen) <- ka * depot - kel * cen
+    cp <- cen / v
+    pca <- cp
+    dvid(2, 3)
+  })
+  d <- data.frame(
+    id = 1L,
+    time = c(0, 1, 2, 3),
+    evid = c(1L, 0L, 0L, 0L),
+    amt = c(100, 0, 0, 0),
+    cmt = c(1L, 2L, 3L, 5L),
+    dv = c(NA, 1, 1, 1)
+  )
+  .msg <- tryCatch(suppressMessages(etTrans(d, mod)), error = conditionMessage)
+  expect_match(.msg, "undefined compartment", fixed = TRUE)
+  expect_match(.msg, "id: 1 row: 4", fixed = TRUE)
+})
