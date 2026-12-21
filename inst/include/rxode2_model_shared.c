@@ -490,10 +490,11 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
          s1 * (rec[6 * n + col] + s * rec[7 * n + col]))))));
 }
 
-// n-th (1-3) time-derivative of the pre-history past() at td: fourth-order
-// backward differences, so only times before td are read.  Exactly 0 for the
-// constant initial-condition history.
-static __attribute__((unused)) double _rxPastD(rx_solving_options_ind *_ind, int i, double td, int n) {
+// n-th (1-3) time-derivative of the pre-history past() at td = t - T:
+// fourth-order one-sided differences, backward, or forward near the start of the
+// history, so only times in [t0 - T, t0], where past() is defined, are read.
+// Exactly 0 for the constant initial-condition history.
+static __attribute__((unused)) double _rxPastD(rx_solving_options_ind *_ind, int i, double td, double T, int n) {
   static const double w[3][7] = {
     {25.0, -48.0, 36.0, -16.0, 3.0, 0.0, 0.0},
     {45.0, -154.0, 214.0, -156.0, 61.0, -10.0, 0.0},
@@ -501,6 +502,8 @@ static __attribute__((unused)) double _rxPastD(rx_solving_options_ind *_ind, int
   static const double den[3] = {12.0, 12.0, 8.0};
   static const double h0[3] = {1e-3, 3e-3, 1e-2};
   double h = h0[n - 1] * fmax(1.0, 1e-3 * fabs(td));
+  if (T > 0.0 && h > T / 12.0) h = T / 12.0;  // the stencil fits in half of T
+  if (td - (n + 3) * h < _ind->delayT0 - T) h = -h;
   int flag = _ind->_rxFlag;  // _rxPast() sets its own
   double f0 = _rxPast(_ind->id, i, td, (double*)0);
   double sum = 0.0;
@@ -522,14 +525,14 @@ static __attribute__((unused)) double _rxPastD(rx_solving_options_ind *_ind, int
 static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return _rxPastD(_ind, i, td, 1);
+    return _rxPastD(_ind, i, td, T, 1);
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
   if (col < 0) {
-    return _rxPastD(_ind, i, td, 1);
+    return _rxPastD(_ind, i, td, T, 1);
   }
   int lo = 0, hi = _ind->delayHistN - 1;
   while (lo < hi) {
@@ -573,13 +576,13 @@ static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, in
 static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return _rxPastD(_ind, i, td, 2);
+    return _rxPastD(_ind, i, td, T, 2);
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
-  if (col < 0) return _rxPastD(_ind, i, td, 2);
+  if (col < 0) return _rxPastD(_ind, i, td, T, 2);
   int lo = 0, hi = _ind->delayHistN - 1;
   while (lo < hi) {
     int mid = (lo + hi + 1) / 2;
@@ -624,13 +627,13 @@ static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, i
 static __attribute__((unused)) double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return _rxPastD(_ind, i, td, 3);
+    return _rxPastD(_ind, i, td, T, 3);
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
-  if (col < 0) return _rxPastD(_ind, i, td, 3);
+  if (col < 0) return _rxPastD(_ind, i, td, T, 3);
   int lo = 0, hi = _ind->delayHistN - 1;
   while (lo < hi) {
     int mid = (lo + hi + 1) / 2;
