@@ -536,6 +536,14 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     }
     return -1;
   }
+  // A modeled dur() start is cancelled only when its dur() is 0 (solved as a
+  // bolus, handleSS()); any other start is kept.
+  static inline int isCancelableSsLagStart(rx_solving_options_ind *ind, int r,
+                                           int cmt, int whI) {
+    if (whI != EVIDF_MODEL_DUR_ON) return 1;
+    int e = getModeledInfusionStop(ind, r, cmt, whI);
+    return e >= 0 && getDoseNumber(ind, e) == 0.0;
+  }
   // With tieOrder = "evid" a co-timed lagged ss bolus record sorts ahead of
   // the reset, but its own lagged start record after it, so
   // isPriorDoseRecord() misses that start: cancel it here (#2726).
@@ -556,12 +564,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
           isSsResetSibling(ind, s, reset)) continue;
       int r = ssLagStartRecord(ind, s);
       if (r < 0 || isPriorDoseRecord(ind, r, reset, tReset) ||
-          isIgnoredDoseRecord(ind, r)) continue;
-      if (whI == EVIDF_MODEL_DUR_ON) {
-        // only a dur() of 0, solved as a bolus (handleSS())
-        int e = getModeledInfusionStop(ind, r, cmt, whI);
-        if (e < 0 || getDoseNumber(ind, e) != 0.0) continue;
-      }
+          isIgnoredDoseRecord(ind, r) ||
+          !isCancelableSsLagStart(ind, r, cmt, whI)) continue;
       ignoreDoseAtReset(ind, rx, op, r, pos, neq);
     }
   }
