@@ -244,7 +244,9 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
               }
               istate = ind->err ? -1 : 1;
             } else {
-              istate = cvode_ctx_integrate(cvode_ctx, yp, xp, xout);
+              // stop at xout: the right-hand side can change there (a dose, a
+              // covariate, or a lag()/diff() in d/dt())
+              istate = cvode_ctx_integrate_stop(cvode_ctx, yp, xp, xout, xout, 1);
               dense_initialized = false;
             }
           }
