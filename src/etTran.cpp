@@ -1566,12 +1566,27 @@ struct etTransClassicSs {
 };
 
 // One subject's waiting ss records, and its hand-encoded fixed-rate starts
-// that no stop has closed yet, by (evid less its flag, rate)
-struct etTransClassicSsState {
-  int cid = -1;
+// (addl repeats included) that no stop has closed yet, by (evid less its
+// flag, rate)
+struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
   std::map<std::pair<int, double>, int> open;
 };
+typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
+
+// Count hand-encoded fixed-rate start or stop `evid` of subject cid; the
+// starts open before it
+static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
+                                 double amt) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return 0;
+  int& o = st[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
+  int ret = o;
+  if (amt > 0) o++;
+  else if (o > 0) o--;
+  return ret;
+}
 
 // Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
 // fit waiting ss record w?  Each ss record takes one of each.
@@ -1597,12 +1612,8 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
-  if (st.cid != cid) {
-    st.cid = cid;
-    st.wait.clear();
-    st.open.clear();
-  }
-  std::vector<etTransClassicSs>& wait = st.wait;
+  int nOpen = etTransClassicSsCount(st, cid, evid, amt);
+  std::vector<etTransClassicSs>& wait = st[cid].wait;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   int base = evid - _rxRawFlg(evid);
@@ -1617,13 +1628,6 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   bool isInfrm = wh0 == EVID0_INFRM;
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
   bool isStop = !isInfrm && amt < 0;
-  int nOpen = 0;
-  if (fixedInf && !isInfrm && ii == 0.0) {
-    int& o = st.open[std::make_pair(base, std::fabs(amt))];
-    nOpen = o;
-    if (amt > 0) o++;
-    else if (o > 0) o--;
-  }
   int found = -1;
   for (size_t k = 0; k < wait.size(); ++k) {
     if (wait[k].base != base ||
@@ -3899,6 +3903,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
+            if (classicEvid) etTransClassicSsCount(classicSs, cid, ev.evid[k], ev.amt[k]);
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
