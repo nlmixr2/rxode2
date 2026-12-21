@@ -104,10 +104,7 @@ static void rxGpuFillReq(rxGpuReq &q, int r, int sub, int init, double h,
   // constant (locf, nocb, midpoint, or no change)
   double *p0 = &q.p0[(size_t)r*d[RXG_D_NPAR1]];
   double *p1 = &q.p1[(size_t)r*d[RXG_D_NPAR1]];
-  double dt = xout - xp;
-  _update_par_ptr(xp + 0.25*dt, ind->id, rx, ind->idx);
-  for (int j = 0; j < npar; j++) p0[j] = ind->par_ptr[j];
-  _update_par_ptr(xp + 0.75*dt, ind->id, rx, ind->idx);
+  rxParAtQuarters(ind, rx, xp, xout, npar, p0);
   for (int j = 0; j < npar; j++) {
     double a = p0[j], b = ind->par_ptr[j];
     if (a != b) {
