@@ -10000,11 +10000,14 @@ static bool rxDelayHistPeriodic(rx_solving_options_ind *ind,
   ind->delayHistStride = stride;
   ind->delayHistNeq = nd;
   int first = 0;
+  // rounding of the steady-state run's clock (a sum of interval lengths)
+  double cTol = 64.0 * DBL_EPSILON * fmax(fmax(1.0, fabs(cEnd)), fabs(t1));
   if (ii > 0.0) {
-    // records reaching into the last interval [cEnd - ii, cEnd]
+    // records reaching into the last interval [cEnd - ii, cEnd] (beyond the
+    // rounding of its start)
     while (first < runN &&
            runH[(size_t)first * stride + (stride - 3)] +
-           runH[(size_t)first * stride + (stride - 2)] <= cEnd - ii) first++;
+           runH[(size_t)first * stride + (stride - 2)] <= cEnd - ii + cTol) first++;
   }
   if (ii <= 0.0 || first >= runN) {
     // constant: the state at cEnd over [t1 - span - 1, t1]
@@ -10037,7 +10040,7 @@ static bool rxDelayHistPeriodic(rx_solving_options_ind *ind,
   for (int m = nCopy - 1; m >= 0; --m) {
     double sh = t1 - cEnd - m * ii;
     int k = first;
-    if (f[stride - 3] < cEnd - ii) {
+    if (f[stride - 3] < cEnd - ii - cTol) {
       double *rec = rxDelayHistSlot(ind, nd);
       if (rec == NULL) return false;
       rxDelayRecRefit(f, stride, nd, inv, cEnd - ii, fEnd - (cEnd - ii), rec);
@@ -10049,7 +10052,7 @@ static bool rxDelayHistPeriodic(rx_solving_options_ind *ind,
       double *rec = rxDelayHistSlot(ind, nd);
       if (rec == NULL) return false;
       memcpy(rec, runH + (size_t)k * stride, (size_t)stride * sizeof(double));
-      if (rec[stride - 3] == cEnd - ii) {
+      if (fabs(rec[stride - 3] - (cEnd - ii)) <= cTol) {
         rec[stride - 3] = t1 - (m + 1) * ii;  // the dose time, as the data has it
       } else {
         rec[stride - 3] += sh;

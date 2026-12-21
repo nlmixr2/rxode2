@@ -479,12 +479,12 @@ static inline double *_rxDelayRec(double *hist, int nrec, int stride, double *td
 // forward declaration of the model's non-constant pre-history (past()); the
 // default (no past()) returns the constant initial condition.
 static __attribute__((unused)) double _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__);
-// _rxPast() sets _rxFlag (its own line-evaluation mode); restore the caller's,
-// which picks the side of later delay() reads in the same call.
+// _rxPast() sets _rxFlag (its own line-evaluation mode); a dose modifier's
+// (4-7) is restored, as it picks the side of its later delay() reads.
 static inline double _rxDelayPast(rx_solving_options_ind *_ind, int i, double td) {
   int flag = _ind->_rxFlag;
   double v = _rxPast(_ind->id, i, td, (double*)0);
-  _ind->_rxFlag = flag;
+  if (flag >= 4 && flag <= 7) _ind->_rxFlag = flag;
   return v;
 }
 static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {

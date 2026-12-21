@@ -193,6 +193,28 @@ rxTest({
         expect_equal(.s$y2, length(.t2) * .trough, tolerance = 1e-5, info = paste(.m, .tau))
       }
     }
+    ## an interval that binary floating point does not hold exactly: f() reads
+    ## the trough, an output the peak, at a copy's dose time
+    .gs <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        f(y2) <- delay(y, 1.4)
+        dl <- delay(y, 1.4)
+      })
+    }
+    .tr7 <- 100 * exp(-0.21) / (1 - exp(-0.21))
+    .e <- et(amt = 100, time = 0.3, cmt = "y", ss = 1, ii = 0.7, addl = 4) |>
+      et(amt = 1, time = 1, cmt = "y2") |>
+      et(c(1, 1.05))
+    for (.m in c("dop853", "ros4")) {
+      .s <- rxSolve(.gs, .e, method = .m, returnType = "data.frame")
+      expect_equal(.s$dl[1], .tr7 + 100, tolerance = 1e-5, info = .m)
+      expect_equal(.s$y2[2], .tr7, tolerance = 1e-5, info = .m)
+    }
     ## the ODE right-hand side reads the post-dose side: a step starting on
     ## the breaking point integrates the delayed dose (not stepped over)
     .h <- function() {
