@@ -884,6 +884,8 @@
           return(character(0))
         }
         .ret <- vapply(symengine::free_symbols(.e), as.character, character(1))
+        # reserved names (E, e, I, ...) come back masked
+        .ret <- sub("^rx_SymPy_Res_", "", .ret)
         .txt <- rxode2::rxFromSE(.e)
         # first(x) and last(x) are constant within a subject
         .txtNoFl <- gsub("\\b(first|last)\\([^()]*\\)", "", .txt)
@@ -907,6 +909,20 @@
 # Names each time, state or time-varying covariate a jump input depends on
 # (empty when the jump is supported).
 .rxDelaySensJumpUnsupported <- function(jumpMap, st, events) {
+  if (is.null(events)) {
+    return(character(0))
+  }
+  .ev <- as.data.frame(events)
+  # only a dose into the delayed state makes the jump
+  .isDose <- if (!is.null(.ev$evid)) .ev$evid != 0 else rep(FALSE, nrow(.ev))
+  .dosed <- unique(vapply(
+    .ev$cmt[.isDose],
+    function(.c) {
+      if (is.numeric(.c)) st[.c] else as.character(.c)
+    },
+    character(1)
+  ))
+  jumpMap <- Filter(function(.jm) .jm$stateJ %in% .dosed, jumpMap)
   .deps <- unique(unlist(lapply(jumpMap, `[[`, "deps")))
   if (length(.deps) == 0L) {
     return(character(0))
@@ -919,26 +935,23 @@
   if (length(.st)) {
     .ret <- c(.ret, paste0("state '", .st, "'"))
   }
-  if (!is.null(events)) {
-    .ev <- as.data.frame(events)
-    .lc <- tolower(names(.ev))
-    .id <- if ("id" %in% .lc) .ev[[which(.lc == "id")[1L]]] else rep(1L, nrow(.ev))
-    for (.d in setdiff(.deps, c("t", "time", st))) {
-      .col <- which(names(.ev) == .d)
-      if (length(.col) == 0L) {
-        .col <- which(.lc == tolower(.d))
-      }
-      if (length(.col) == 0L) {
-        next
-      }
-      .v <- .ev[[.col[1L]]]
-      .varies <- any(tapply(.v, .id, function(.x) {
-        .x <- .x[!is.na(.x)]
-        length(unique(.x)) > 1L
-      }))
-      if (isTRUE(.varies)) {
-        .ret <- c(.ret, paste0("time-varying covariate '", .d, "'"))
-      }
+  .lc <- tolower(names(.ev))
+  .id <- if ("id" %in% .lc) .ev[[which(.lc == "id")[1L]]] else rep(1L, nrow(.ev))
+  for (.d in setdiff(.deps, c("t", "time", st))) {
+    .col <- which(names(.ev) == .d)
+    if (length(.col) == 0L) {
+      .col <- which(.lc == tolower(.d))
+    }
+    if (length(.col) == 0L) {
+      next
+    }
+    .v <- .ev[[.col[1L]]]
+    .varies <- any(tapply(.v, .id, function(.x) {
+      .x <- .x[!is.na(.x)]
+      length(unique(.x)) > 1L
+    }))
+    if (isTRUE(.varies)) {
+      .ret <- c(.ret, paste0("time-varying covariate '", .d, "'"))
     }
   }
   .ret
