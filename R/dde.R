@@ -913,8 +913,8 @@
     return(character(0))
   }
   .ev <- as.data.frame(events)
-  # only a dose into the delayed state makes the jump
-  .isDose <- if (!is.null(.ev$evid)) .ev$evid != 0 else rep(FALSE, nrow(.ev))
+  # only a dose into the delayed state makes the jump (not evid 2 or 3 records)
+  .isDose <- if (!is.null(.ev$evid)) !(.ev$evid %in% c(0L, 2L, 3L)) else rep(FALSE, nrow(.ev))
   .dosed <- unique(vapply(
     .ev$cmt[.isDose],
     function(.c) {
