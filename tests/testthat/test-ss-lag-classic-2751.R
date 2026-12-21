@@ -53,19 +53,42 @@ rxTest({
     .g <- rbind(.hand(.dose(100, 2)), .hand(.dose(40, 1)))
     .g <- .g[.g$evid != 0, ]
     expect_no_warning(etTrans(rbind(.g, .obs[, names(.g)]), .m))
-    # one ss infusion and a plain infusion at the same rate
+  })
+  test_that("an open plain start of the same rate makes the stop ambiguous", {
     .row <- function(time, evid, amt, ii = 0) {
       data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central")
     }
+    .ss <- function(f) rbind(.row(4, f, 20, 24), .row(4, 10108, -20, 24), .row(4, 10101, 20))
+    # plain 0->6 and ss 3 h, or plain 0->7 and ss 2 h: one table
+    .p <- rbind(.row(0, 10101, 20), .ss(10119), .row(6, 10101, -20), .row(7, 10101, -20), .row(8, 0, 0))
+    expect_warning(etTrans(.p, .m), "rows: 2$")
+    # ss=2 twins with one ii, and a plain infusion that may take a stop
     .p <- rbind(
       .row(0, 10101, 20),
-      .row(4, 10119, 20, 24),
-      .row(4, 10108, -20, 24),
-      .row(4, 10101, 20),
+      .ss(10119),
+      .ss(10119),
       .row(6, 10101, -20),
       .row(7, 10101, -20),
-      .row(8, 0, 0)
+      .row(9, 10101, -20),
+      .row(10, 0, 0)
     )
-    expect_no_warning(etTrans(.p, .m))
+    expect_warning(etTrans(.p, .m), .warn)
+  })
+  test_that("swapped ss=2 twins with one ii solve the same", {
+    .o <- data.frame(
+      id = 1,
+      time = seq(0.5, 30, by = 0.5),
+      amt = 0,
+      ss = 0,
+      ii = 0,
+      evid = 0,
+      cmt = "central",
+      rate = 0
+    )
+    .solve <- function(d) rxSolve(.m, d, returnType = "data.frame")$central
+    .handO <- .o[-1, c("id", "time", "amt", "ii", "evid", "cmt")]
+    .got <- .solve(rbind(.hand(rbind(.dose(100, 2), .dose(40, 2))), .handO))
+    expect_equal(.got, .solve(rbind(.dose(100, 2), .dose(40, 2), .o)), tolerance = 1e-5)
+    expect_equal(.got, .solve(rbind(.dose(40, 2), .dose(100, 2), .o)), tolerance = 1e-5)
   })
 })
