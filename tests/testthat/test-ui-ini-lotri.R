@@ -169,7 +169,9 @@ rxTest({
     }
     .dead <- (function() environment())()
     expect_true(.rxIniOrphaned(.tok(list(.dead))))
-    expect_false(.rxIniOrphaned(.tok(list(.dead, environment()))))
+    # a live ancestor does not keep a stash whose caller is gone (#2800)
+    expect_true(.rxIniOrphaned(.tok(list(.dead, environment()))))
+    expect_false(.rxIniOrphaned(.tok(list(environment()))))
     expect_false(.rxIniOrphaned(.tok(list())))
     # user code replaces the handler: the stash survives the handler ...
     .replaced <- function() {
@@ -210,5 +212,56 @@ rxTest({
     .rxState$lastIniToken <- NULL
     expect_equal(length(.t3$callers), 0L)
     expect_false(.rxIniOrphaned(.t3))
+  })
+
+  test_that("a lost handler under a live ancestor does not leak the ini() (#2800)", {
+    # test_that() is an active ancestor of every ini() below
+    .lostThenError <- function() {
+      ini({
+        tka <- 0.45
+      })
+      on.exit(NULL, add = FALSE)
+      stop("lost")
+    }
+    .noIni <- function() {
+      model({
+        b <- 1
+      })
+    }
+    expect_error(.lostThenError(), "lost")
+    expect_equal(nrow(.noIni()$iniDf), 0L)
+    expect_null(.rxState$lastIniToken)
+    # caught inside a model function, it does not leak into that one either
+    .tryLost <- function() {
+      try(.lostThenError(), silent = TRUE)
+      model({
+        b <- 1
+      })
+    }
+    expect_equal(nrow(.tryLost()$iniDf), 0L)
+    # an outer ini() of a live caller is still restored
+    .outerLost <- function() {
+      ini({
+        tv <- 1
+      })
+      try(.lostThenError(), silent = TRUE)
+      model({
+        v <- exp(tv)
+      })
+    }
+    expect_equal(.outerLost()$iniDf$name, "tv")
+    # an intact handler still hands a helper's ini() to its caller
+    .iniHelper <- function() {
+      ini({
+        tka <- 0.45
+      })
+    }
+    .withHelper <- function() {
+      .iniHelper()
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_equal(.withHelper()$iniDf$name, "tka")
   })
 })
