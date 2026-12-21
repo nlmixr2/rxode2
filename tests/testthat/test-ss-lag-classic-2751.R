@@ -404,7 +404,25 @@ rxTest({
       ),
       # a reset cuts the stop row's repeat (13) short: the repeat start at 8
       # may have the ss stop
-      rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1), .ss(10, 12), .row(12.5, 3, 0))
+      rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1), .ss(10, 12), .row(12.5, 3, 0)),
+      # a stop row after a reset does not repeat with a start row before it
+      rbind(
+        .row(0, 10101, 20, 8, 1),
+        .row(10, 0, 0),
+        .row(0, 3, 0),
+        .row(5, 10101, -20, 8, 1),
+        .ss(10, 15)
+      ),
+      # a stop at a started ss record's own time leaves it open beside the start row
+      rbind(
+        .ss(0, 0)[1:3, ],
+        .row(0, 10101, -20),
+        .row(1, 10101, 20, 8, 1),
+        .row(5, 10101, -20, 8, 1),
+        .row(7, 10101, -20)
+      ),
+      # a stop row with more repeats than its start row may stop other starts
+      rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 2), .ss(10, 12), .row(15, 10101, 20))
     )
     for (.p in .warns) {
       expect_warning(etTrans(rbind(.p, .end), .m), .warn)
@@ -425,6 +443,34 @@ rxTest({
     for (.p in .quiet) {
       expect_no_warning(etTrans(rbind(.p, .end), .m))
     }
+  })
+  test_that("a grouped table's second repeat overlapping an ss dose solves as its dose rows (#2782)", {
+    .row <- function(time, evid, amt, ii = 0, addl = 0, rate = 0, ss = 0) {
+      data.frame(
+        id = 1,
+        time = time,
+        amt = amt,
+        ii = ii,
+        addl = addl,
+        evid = evid,
+        cmt = "central",
+        rate = rate,
+        ss = ss
+      )
+    }
+    .o <- .row(seq(0.5, 40, by = 0.5), 0, 0)
+    .solve <- function(d) rxSolve(.m, rbind(d, .o), returnType = "data.frame")$central
+    .hand <- rbind(
+      .row(0, 10101, 20, 8, 2),
+      .row(5, 10101, -20, 8, 2),
+      .row(18, 10109, 20, 24),
+      .row(18, 10108, -20, 24),
+      .row(18, 10101, 20),
+      .row(20, 10101, -20)
+    )
+    .data <- rbind(.row(0, 1, 100, 8, 2, rate = 20), .row(18, 1, 40, 24, rate = 20, ss = 1))
+    expect_no_warning(.got <- .solve(.hand))
+    expect_equal(.got, .solve(.data), tolerance = 1e-5)
   })
   test_that("grouped repeats overlapping ss=2 twins solve as their dose rows (#2782)", {
     .row <- function(time, evid, amt, ii = 0, addl = 0, rate = 0, ss = 0) {
