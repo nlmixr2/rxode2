@@ -1378,7 +1378,7 @@
   without a `cmt` or `evid` column, or into the default compartment, and an
   `amt` on an `mdv = 0` record without `evid` is no longer mirrored as a dose.
   The second-order jump mirrors boluses only, no longer rewrites `evid` or a
-  numeric `cmt`, resets `ss`/`ii`/`addl` in any case, leaves `linCmt()`
+  numeric `cmt`, mirrors every dose of an `addl` series, clears `ss` in any case, leaves `linCmt()`
   compartment numbers alone and, like the first order, is not applied in a
   model that reads the dose history (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.

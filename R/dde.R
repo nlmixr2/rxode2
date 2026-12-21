@@ -1376,7 +1376,7 @@
   .idCol <- if (length(.idCol)) .idCol[1L] else NULL
   .st <- map$st
   .cmtName <- function(c) .rxDelaySensJumpCmtName(c, .st)
-  .mkRow <- function(.template, .t, .amt, .cmt) {
+  .mkRow <- function(.template, .t, .amt, .cmt, series = FALSE) {
     .row <- .template[1L, , drop = FALSE]
     .set <- function(col, val) {
       for (.w in which(tolower(names(.row)) == col)) {
@@ -1390,8 +1390,11 @@
     .set("evid", 1L)
     .set("mdv", 1L)
     .set("ss", 0L)
-    .set("ii", 0)
-    .set("addl", 0L)
+    # a mirrored dose keeps its addl series, each repeat starting its own jump
+    if (!series) {
+      .set("ii", 0)
+      .set("addl", 0L)
+    }
     .set("rate", 0)
     .set("dur", 0)
     .set("dv", NA_real_)
@@ -1433,7 +1436,7 @@
           if (is.na(.A) || .A == 0) {
             next
           }
-          .add <- rbind(.add, .mkRow(.dose[.r, , drop = FALSE], .dose$time[.r], .A * .cpn, .e$cmt))
+          .add <- rbind(.add, .mkRow(.dose[.r, , drop = FALSE], .dose$time[.r], .A * .cpn, .e$cmt, series = TRUE))
         }
       }
     }
