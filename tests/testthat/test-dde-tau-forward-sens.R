@@ -368,7 +368,17 @@ rxTest({
     .out <- .rxDelaySensJump2Events(.map2, .df, .p)
     .add <- .out[-seq_len(nrow(.df)), , drop = FALSE]
     expect_equal(nrow(.add), 1L)
-    expect_true(all(.add$SS == 0L & .add$II == 0 & .add$ADDL == 0L))
+    # ss is cleared; the addl series stays, each repeat starting its own jump
+    expect_true(all(.add$SS == 0L & .add$II == 12 & .add$ADDL == 2L))
+    .obsT <- seq(0.5, 40, by = 1)
+    .addl <- et(amt = 10, cmt = "depot", ii = 12, addl = 2) |> et(.obsT)
+    .expl <- et(amt = 10, cmt = "depot", time = c(0, 12, 24)) |> et(.obsT)
+    .cs <- c("rx__sens_central_BY_tau__", "rx__sens_central_BY_tau_BY_tau__")
+    expect_equal(
+      as.data.frame(rxSolve(.m, .addl, params = .p, atol = 1e-10, rtol = 1e-10))[, .cs],
+      as.data.frame(rxSolve(.m, .expl, params = .p, atol = 1e-10, rtol = 1e-10))[, .cs],
+      tolerance = 1e-6
+    )
     # a numeric cmt stays a compartment number (named when rows are added)
     .num <- data.frame(
       id = 1L,
