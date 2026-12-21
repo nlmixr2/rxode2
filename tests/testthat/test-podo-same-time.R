@@ -192,7 +192,7 @@ rxTest({
         et(.obs)
     )
     .e$id <- 1L
-    set.seed(2)
+    withr::local_seed(2)
     .cv <- matrix(rnorm(length(.obs) * 2), length(.obs), 2)
     .r <- suppressWarnings(.rxAdjointSeeded(
       .m,
