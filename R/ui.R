@@ -354,26 +354,6 @@
     !any(vapply(sys.frames(), identical, logical(1), .callers[[1L]]))
 }
 
-#' Drop stranded stashes, restoring the newest ini() they replaced
-#'
-#' @param envir the caller of model()
-#' @return nothing, called for its side effect
-#' @noRd
-#' @author Matthew L. Fidler
-.rxIniDropStranded <- function(envir) {
-  .tok <- .rxState$lastIniToken
-  if (is.null(.tok) || !.rxIniStranded(.tok, envir)) {
-    return(invisible())
-  }
-  while (!is.null(.tok) && (isTRUE(.tok$dead) || .rxIniStranded(.tok, envir))) {
-    .tok <- .tok$prev
-  }
-  .rxState$lastIni <- .tok$ini
-  .rxState$lastIniQ <- .tok$iniQ
-  .rxState$lastIniToken <- .tok
-  invisible()
-}
-
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
 #'
 #' @param callers the frames of the call chain, innermost first
@@ -658,9 +638,15 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
-    .rxIniDropStranded(envir)
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
+    if (
+      !is.null(.rxState$lastIniToken) &&
+        .rxIniStranded(.rxState$lastIniToken, envir)
+    ) {
+      .ini <- NULL
+      .iniQ <- NULL
+    }
     if (is.null(.ini)) {
       .ini <- data.frame(
         ntheta = integer(0),
