@@ -14,6 +14,7 @@ extern "C" double getTime(int idx, rx_solving_options_ind *ind);
 #include <cstring>
 #include "linCmtAdjDriver.h"
 #include "../inst/include/rxMemAlloc.h"
+#include "rxProtect.h"
 
 namespace {
 // The layouts of rxode2lincmt's linCmtAdjApi.h and linCmtTape.h (plain C, rows read through linCmtAdjTapeRows)
@@ -189,15 +190,18 @@ static int chainBolus(rxLcAdjReq *q, const LcRow *rows, const std::vector<double
   return 1;
 }
 
-// the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
-static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt,
-                     const std::vector<int> &ti, const std::vector<double> &pbar, const std::vector<double> &rbar,
-                     int nSlot) {
+// the slot bars' chain into grad[ncs]
+static void chainSlots(rxLcAdjReq *q, const std::vector<double> &pbar, int nSlot) {
   const int ncs = q->ncs;
-  const std::vector<int> stops = infStops(ind);
   for (int m = 0; m < ncs; m++) q->grad[m] = 0.0;
   for (int s = 0; s < nSlot && q->dslot != NULL; s++)
     for (int m = 0; m < ncs; m++) q->grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
+}
+
+// the dose records' bars chained into grad[ncs] (0 with why set when not covered)
+static int chainDoses(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt,
+                      const std::vector<int> &ti, const std::vector<double> &rbar) {
+  const std::vector<int> stops = infStops(ind);
   for (int j = 0; j < q->nDose; j++) {
     const int k = doseRowOf(rows, nt, ti, q->doseRec[j]);
     if (k == -2 && q->doseInf[j]) return refuse(q, 25, "not covered: an infusion running into a steady-state reset");
@@ -210,6 +214,14 @@ static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcR
     if (!chainBolus(q, rows, rbar, k, d)) return 0;
   }
   return 1;
+}
+
+// the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
+static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt,
+                     const std::vector<int> &ti, const std::vector<double> &pbar, const std::vector<double> &rbar,
+                     int nSlot) {
+  chainSlots(q, pbar, nSlot);
+  return chainDoses(ind, q, rows, nt, ti, rbar);
 }
 
 // seeds on the central amount (and its lane sensitivities) and the direct 1/v1 term of C = A / v1
@@ -369,24 +381,24 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
 }
 
 extern "C" SEXP _rxTestLinCmtAdjResult(void) {
+  rxProtect rx_protect;
   rxode2LinCmtAdjSet(NULL, NULL);
-  SEXP ret = PROTECT(Rf_allocVector(VECSXP, 6));
-  SEXP g = PROTECT(Rf_allocVector(REALSXP, tr.ncs));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 6));
+  SEXP g = rx_protect.protect(Rf_allocVector(REALSXP, tr.ncs));
   for (int i = 0; i < tr.ncs; i++) REAL(g)[i] = tr.grad[i];
   SET_VECTOR_ELT(ret, 0, g);
   SET_VECTOR_ELT(ret, 1, Rf_ScalarInteger(tr.why));
   SET_VECTOR_ELT(ret, 2, Rf_mkString(tr.msg.c_str()));
   SET_VECTOR_ELT(ret, 3, Rf_ScalarInteger(tr.nCalls));
-  SEXP dm = PROTECT(Rf_allocVector(REALSXP, tr.dump.size()));
+  SEXP dm = rx_protect.protect(Rf_allocVector(REALSXP, tr.dump.size()));
   for (size_t i = 0; i < tr.dump.size(); i++) REAL(dm)[i] = tr.dump[i];
   SET_VECTOR_ELT(ret, 4, dm);
-  SEXP dm2 = PROTECT(Rf_allocVector(REALSXP, tr.dump2.size()));
+  SEXP dm2 = rx_protect.protect(Rf_allocVector(REALSXP, tr.dump2.size()));
   for (size_t i = 0; i < tr.dump2.size(); i++) REAL(dm2)[i] = tr.dump2[i];
   SET_VECTOR_ELT(ret, 5, dm2);
-  SEXP nm = PROTECT(Rf_allocVector(STRSXP, 6));
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 6));
   const char *n[] = {"grad", "why", "msg", "nCalls", "tape", "recs"};
   for (int i = 0; i < 6; i++) SET_STRING_ELT(nm, i, Rf_mkChar(n[i]));
   Rf_setAttrib(ret, R_NamesSymbol, nm);
-  UNPROTECT(5);
   return ret;
 }
