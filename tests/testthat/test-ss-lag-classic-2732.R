@@ -106,5 +106,42 @@ rxTest({
     .hand <- rbind(.rowA(8, 10101, 20, 24), .ss, .stops)
     .data <- rbind(.rowA(8, 1, 100, rate = 20), .ss, .stops[2, ])
     expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+    # an ss stop carrying an ii still closes its start
+    .ssStop <- .rowA(16, 10101, -20, 24)
+    .later <- rbind(.rowA(50, 10101, 20), .rowA(55, 10101, -20))
+    .hand <- rbind(.ss, .ssStop, .later)
+    .data <- rbind(.ss, .ssStop, .rowA(50, 1, 100, rate = 20))
+    expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+  })
+  # with doseAtRecord = TRUE a linked INFRM and start read the ss record's
+  # covariates, as a data row's companions do
+  test_that("hand-encoded lagged ss companions read the ss record's covariates", {
+    .m <- function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        alag(central) <- 2
+        f(central) <- wt / 70
+        d / dt(central) <- -cl / v * central
+      })
+    }
+    .row <- function(time, evid, amt, ii = 0, wt = 70, rate = 0, ss = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", wt = wt, rate = rate, ss = ss)
+    }
+    .o <- .row(seq(0.5, 30, by = 0.5), 0, NA)
+    .hand <- rbind(
+      .row(0, 10109, 20, 24),
+      .row(0, 10108, -20, 24, wt = 80),
+      .row(0, 10101, 20, wt = 80),
+      .row(5, 10101, -20)
+    )
+    .data <- .row(0, 1, 100, 24, rate = 20, ss = 1)
+    expect_equal(
+      .solve(.m, .hand, .o, doseAtRecord = TRUE),
+      .solve(.m, .data, .o, doseAtRecord = TRUE),
+      tolerance = 1e-5
+    )
   })
 })
