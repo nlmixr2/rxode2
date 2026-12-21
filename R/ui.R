@@ -293,9 +293,11 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniDropOnError <- function(value, token, callers) {
-  # a nested ini() that lost its handler must not supersede this one (#2800)
-  .lost <- .rxIniPruneOrphaned()
-  on.exit(.rxIniWarnLost(.lost))
+  # a nested ini() that lost its handler must not supersede this one (#2800);
+  # model() warns of it, as signaling here could mask the caller's own error
+  if (.rxIniPruneOrphaned() && !is.null(.rxState$lastIniToken)) {
+    .rxState$lastIniToken$lost <- TRUE
+  }
   if (!identical(.rxState$lastIniToken, token)) {
     # superseded or claimed: no handler is left to restore it later
     token$dead <- TRUE
@@ -390,11 +392,15 @@
 
 #' Drop orphaned stashes, restoring the newest live one it replaced
 #'
+#' Also warns when the stash model() is about to claim had a lost one pruned
+#' above it by an exit handler.
+#'
 #' @return nothing, called for its side effect
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniDropOrphaned <- function() {
-  .rxIniWarnLost(.rxIniPruneOrphaned())
+  .lost <- .rxIniPruneOrphaned()
+  .rxIniWarnLost(.lost || isTRUE(.rxState$lastIniToken$lost))
 }
 
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
