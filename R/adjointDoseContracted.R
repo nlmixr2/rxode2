@@ -185,6 +185,18 @@
   .no <- function(why) list(lines = character(0), tg = character(0), why = why)
   .isRate <- dose$rd$w == "rate"
   .what <- if (.isRate) "rate" else "duration"
+  # (the record's RATE picks which one runs, the copies are written for one)
+  if (
+    all(vapply(
+      c("rate", "dur"),
+      function(.w) inherits(get0(paste0("rx_", .w, "_", cmt, "_"), envir = model, inherits = FALSE), "Basic"),
+      logical(1)
+    ))
+  ) {
+    return(.no(
+      "an eta in a modeled rate or duration of an infusion that declares both rate() and dur() (second order)"
+    ))
+  }
   .d <- function(e, p) symengine::D(e, .rxSEres(p))
   .fromSE <- function(e) {
     .e <- e

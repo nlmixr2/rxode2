@@ -126,6 +126,11 @@ rxTest({
       "modeled rate.*Jacobian moves with the states"
     )
     expect_match(.why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r) * WT / 70"), "WT"), "modeled rate.*covariate")
+    # both declared: the record picks which one runs, the copies are written for one
+    expect_match(
+      .why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)\ndur(cent) <- exp(td)")),
+      "both rate\\(\\) and dur\\(\\)"
+    )
     expect_null(.why(paste0(.lin, "\ndur(cent) <- exp(tr + eta.r)")))
     .mm <- "d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)\ndur(cent) <- exp(tr + eta.r)"
     expect_match(.why(.mm), "Jacobian moves with the states")
