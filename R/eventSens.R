@@ -1819,6 +1819,8 @@
     for (.v in .syms) {
       .sym <- symengine::subs(.sym, symengine::Symbol(.v), .ph(.v))
     }
+    # before D goes in: the delay() in its alag() stays at the dose record
+    .sym <- .rxEventSensDelayShift(.sym, .d)
     for (.v in .syms) {
       .to <- symengine::Symbol(.v)
       if (.v == "t") {
@@ -1831,7 +1833,7 @@
       }
       .sym <- symengine::subs(.sym, .ph(.v), .to)
     }
-    .rxEventSensDelayShift(.sym, .d)
+    .sym
   }
   .build <- function(cmts, kind) {
     .rows <- list()
