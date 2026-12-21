@@ -52,5 +52,18 @@ rxTest({
     .ui <- .noIni()
     expect_s3_class(.ui, "rxUi")
     expect_equal(nrow(.ui$iniDf), 0L)
+    # an ini() evaluated in another environment still belongs to its caller
+    .withEnvir <- function() {
+      ini(
+        {
+          tka <- 0.45
+        },
+        envir = globalenv()
+      )
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_equal(.withEnvir()$iniDf$name, "tka")
   })
 })
