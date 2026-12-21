@@ -14,9 +14,6 @@ rxTest({
   rosCov <- rxode2({
     d / dt(y) <- x - y
   })
-  rosTimes <- seq(0.25, 4, by = 0.25)
-  rosLinExact <- function(t) t - 1 + exp(-t)
-  rosCovData <- data.frame(id = 1L, time = c(0, rosTimes), evid = 0L, x = c(0, rosTimes))
   # observed order on y' = t - y from the error ratio over two halvings of
   # the step, h to h/4, chosen so both errors sit well above round-off.  With
   # tolerances this loose and hmin above the interval, each observation

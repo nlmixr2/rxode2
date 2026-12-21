@@ -244,6 +244,57 @@
   paste0("(", .ret, ")!=0")
 }
 
+## A dose modifier (alag(), f(), rate(), dur()) is assigned, never read, so
+## one set inside if/else is carried by a hidden helper variable (a normal
+## variable for the pruner) that starts at the modifier's default (f() 1, the
+## others 0) and is copied to the modifier after each assignment.
+.rxPruneModRe <- "^(alag|lag|f|F|rate|dur)[(]"
+
+.rxPruneModHelper <- function(lhs) {
+  paste0("rx_", gsub("[^A-Za-z0-9]+", "_", sub("[)]$", "", lhs)))
+}
+
+## Modifiers assigned anywhere inside an if/else of the quoted model
+.rxPruneModInIf <- function(x, inIf = FALSE) {
+  if (!is.call(x)) {
+    return(character(0))
+  }
+  if (inIf && (identical(x[[1]], quote(`=`)) || identical(x[[1]], quote(`<-`)) || identical(x[[1]], quote(`~`)))) {
+    .lhs <- deparse1(x[[2]])
+    return(if (grepl(.rxPruneModRe, .lhs)) .lhs else character(0))
+  }
+  .in <- inIf || identical(x[[1]], quote(`if`))
+  unique(unlist(lapply(as.list(x)[-1], .rxPruneModInIf, inIf = .in)))
+}
+
+## The variable an assignment to `lhs` writes: the hidden helper of a modifier
+## set inside if/else, otherwise `lhs` itself
+.rxPruneModTarget <- function(lhs, envir) {
+  if (!any(envir$.modInIf == lhs)) {
+    return(lhs)
+  }
+  .h <- .rxPruneModHelper(lhs)
+  if (grepl("^(f|F)[(]", lhs)) {
+    assign(".modHelperDefault", unique(c(envir$.modHelperDefault, .h)), envir)
+  }
+  .h
+}
+
+## One assignment line; a helper is hidden (`~`) and copied to its modifier
+.rxPruneModLine <- function(mod, target, op, v) {
+  if (identical(mod, target)) {
+    return(paste0(target, op, v))
+  }
+  paste0(target, "~", v, "\n", mod, "=", target)
+}
+
+.rxPruneKeep <- function(lhs, envir) {
+  if (any(envir$.def1 == lhs) || any(envir$.else == lhs)) {
+    return(lhs)
+  }
+  if (any(envir$.modHelperDefault == lhs)) "1" else "0"
+}
+
 #'  Internal Pruning function
 #'
 #' @param x List of quoted lines
@@ -332,8 +383,9 @@
         ## result, which an indicator blend c*a+(1-c)*b would not (#2002);
         ## nesting one ifelse() per condition (an else branch in the `no`
         ## slot) lets symengine fold an if/else if/else chain
-        .keep <- any(envir$.def1 == .f2) || any(envir$.else == .f2)
-        .fb <- if (.keep) .f2 else "0"
+        .mod <- .f2
+        .f2 <- .rxPruneModTarget(.f2, envir)
+        .fb <- .rxPruneKeep(.f2, envir)
         .v <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
         for (.i in rev(seq_along(envir$.ifCond))) {
           .v <- if (envir$.ifElse[.i]) {
@@ -342,17 +394,14 @@
             paste0("ifelse((", envir$.ifCond[.i], "), ", .v, ", ", .fb, ")")
           }
         }
-        .ret <- paste0(.f2, as.character(x[[1]]), .v)
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
-        return(.ret)
+        return(.rxPruneModLine(.mod, .f2, as.character(x[[1]]), .v))
       } else {
-        .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+        .mod <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+        .f2 <- .rxPruneModTarget(.mod, envir)
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
-        return(paste0(
-          .f2,
-          as.character(x[[1]]),
-          .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
-        ))
+        .v <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+        return(.rxPruneModLine(.mod, .f2, as.character(x[[1]]), .v))
       }
     } else if (identical(x[[1]], quote(`%%`))) {
       return(paste0(
@@ -436,6 +485,7 @@
   .env$.ifCond <- NULL
   .env$.ifElse <- NULL
   .env$.def1 <- NULL
+  .env$.modInIf <- .rxPruneModInIf(expr)
   .env$..captureN <- 0L
   .env$..capturedEvid <- list()
   .ret <- .rxPrune(expr, envir = .env, strAssign = strAssign)

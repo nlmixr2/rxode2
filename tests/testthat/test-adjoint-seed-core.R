@@ -20,7 +20,7 @@ rxTest({
   }
   .ev <- do.call(rbind, lapply(seq_len(.nsub), .ev1))
   .opts <- list(atol = 1e-10, rtol = 1e-10)
-  .mc <- c(dop853s = 200L, ck54s = 207L, rk4s = 206L, liblsodaadj = 202L, abs = 208L)
+  .mc <- c(dop853s = 200L, ck54s = 207L, rk4s = 206L, liblsodaadj = 202L, abs = 208L, cvodesadj = 221L)
   # the layout of the method on a model: list(rc, lay, why)
   .layOf <- function(mod, meth) .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(mod), .mc[[meth]], PACKAGE = "rxode2")
   .lay <- function(meth) .layOf(.m, meth)$lay
@@ -44,7 +44,7 @@ rxTest({
     .xs <- .rxAdjointExpand(.txt, .cs)
     .ms <- rxode2(.xs$text)
     expect_true(any(startsWith(rxModelVars(.ms)$state, "rx__sens_")))
-    for (.meth in c("dop853s", "ck54s", "rk4s")) {
+    for (.meth in c("dop853s", "ck54s", "rk4s", "cvodesadj")) {
       .l <- .layOf(.m, .meth)
       expect_equal(.l$rc, 0L)
       # adjoint on, nBase, np, F_X and F_p lhs offsets, sensOff, method

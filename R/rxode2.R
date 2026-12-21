@@ -533,6 +533,10 @@ rxode2 <- # nolint
     if (.indLinSens) {
       .eventSensEffectiveMode <- "jump"
     }
+    ## a fully pruned layout keeps its fingerprint but no sensitivity state
+    if (length(.env$.mv$sens) > 0L || grepl("rx__sensEvFp__", .env$.mv$model["normModel"], fixed = TRUE)) {
+      .rxSensEventFpCheck(.env$.mv)
+    }
     .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
@@ -1068,6 +1072,8 @@ rxGetModel <- function(
       ## 3rd-order build keeps the dense grid (its event jumps need it)
       .sym <- isTRUE(getOption("rxode2.sensSymmetric", FALSE)) && is.null(calcSens3)
       if (!is.null(calcSens2)) {
+        ## a modeled-dose model keeps the second order its third order reads
+        assign("..sens3Next", !is.null(calcSens3), envir = .s)
         .rxSens(.s, calcSens, calcSens2, symmetric = .sym)
         .sens2 <- .s$..sens2
       }

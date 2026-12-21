@@ -827,6 +827,11 @@ rxMemoryEstimate <- function(
   if (.tte[["tteRecords"]] > 0) {
     .sizes <- c(.sizes, .tte)
   }
+  # each subject's per-record lhs rows (rxLhsStoreSet(), slot 147), when on
+  .lhsStore <- rxMemoryLhsStoreComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
+  if (.lhsStore[["lhsStore"]] > 0) {
+    .sizes <- c(.sizes, .lhsStore)
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -1032,6 +1037,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     drawTape = "drawTape (per-subject solve-pass random draws)",
     crossState = "crossState (per-subject crossTime() state)",
     tteRecords = "tteRecords (per-subject tte() record copies)",
+    lhsStore = "lhsStore (per-record lhs rows, when on)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",
