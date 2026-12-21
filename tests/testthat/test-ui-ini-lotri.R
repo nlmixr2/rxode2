@@ -106,5 +106,16 @@ rxTest({
     }
     expect_error(.helperBad(), "after the helper")
     expect_equal(nrow(.noIni()$iniDf), 0L)
+    # an inner ini() abandoned by an error gives back the outer one
+    .outer <- function() {
+      ini({
+        tv <- 1
+      })
+      try(.bad(), silent = TRUE)
+      model({
+        v <- exp(tv)
+      })
+    }
+    expect_equal(.outer()$iniDf$name, "tv")
   })
 })

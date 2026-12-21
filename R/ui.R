@@ -297,9 +297,10 @@
     return(invisible())
   }
   if (identical(value, .rxIniNoReturn)) {
-    .rxState$lastIni <- NULL
-    .rxState$lastIniQ <- NULL
-    .rxState$lastIniToken <- NULL
+    # restore the ini() this one replaced, if any
+    .rxState$lastIni <- token$prevIni
+    .rxState$lastIniQ <- token$prevIniQ
+    .rxState$lastIniToken <- token$prevToken
   } else if (length(callers) > 0L) {
     .rxIniOnExit(callers, token)
   }
@@ -466,9 +467,12 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
       bquote(lotri::lotri(.(substitute(x)), cov = TRUE, rcm = TRUE)),
       envir = envir
     )
+    .token <- new.env(parent = emptyenv())
+    .token$prevIni <- .rxState$lastIni
+    .token$prevIniQ <- .rxState$lastIniQ
+    .token$prevToken <- .rxState$lastIniToken
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- bquote(.(substitute(x)))
-    .token <- new.env(parent = emptyenv())
     .rxState$lastIniToken <- .token
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
