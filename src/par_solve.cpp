@@ -2870,6 +2870,12 @@ static thread_local int _rxEvidRequeueId  = -1;
 static thread_local int _rxEvidRequeueIdx = -1;
 // the model has a push statement (rxData.cpp; flags["evid_"])
 extern "C" int rxModelEvidPush;
+extern "C" int rxModelHistRec;
+// An observation record a solver may step past and interpolate over
+// (isPassObsEs()), unless d/dt() reads lag()/diff()/..., which steps there
+static inline int rxPassObs(int evid) {
+  return !rxModelHistRec && isPassObsEs(evid);
+}
 
 // A deferred abort of the solve from _rxPushDose(): badSolve = bad, and the
 // flag that names the message (NULL: none) once the parallel loop has finished
@@ -7940,7 +7946,7 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   double tc = ind->timeThread[ind->ix[ind->n_all_times - 1]];
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    if (!isPassObsEs(getEvid(ind, raw))) {
+    if (!rxPassObs(getEvid(ind, raw))) {
       tc = ind->timeThread[raw];
       break;
     }
@@ -7980,10 +7986,12 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
 // xout.  The solver then stops exactly at such an event instead of stepping
 // past it and interpolating back; it still steps past plain observation
 // records and interpolates them, as before.  The record scan is cached
-// until the timeline changes.
+// until the timeline changes.  When d/dt() reads lag()/diff()/... (which
+// steps at every record) it stops at every record.
 struct rxLsodaStop {
   int rec = -1, n = -1, pushed = -1;
   double at(rx_solving_options_ind *ind, int i, double xp, double xout) {
+    if (rxModelHistRec) return xout;
     if (rec < i || n != ind->n_all_times || pushed != ind->nPushedExtra) {
       n = ind->n_all_times;
       pushed = ind->nPushedExtra;
@@ -8513,6 +8521,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
+      // lag()/diff()/... in d/dt() step here
+      if (rxModelHistRec) ctx->state = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
@@ -9054,6 +9064,8 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // just short of it and can step over a window the record opens
         istate = 1;
       }
+      // lag()/diff()/... in d/dt() step here
+      if (rxModelHistRec) istate = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // Copy to next solve so when assigned to
       // yp=ind->solve[neq[0]*i]; it will be the prior values
@@ -9273,6 +9285,8 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
         // just short of it and can step over a window the record opens
         istate = 1;
       }
+      // lag()/diff()/... in d/dt() step here
+      if (rxModelHistRec) istate = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
@@ -10879,7 +10893,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // run there as they do in ind_dop0.
     bool refresh = is_obs && (modeledRereadPending(rx, ind, i) ||
                               lagRefreshPending(rx, ind, i + 1, xout));
-    bool need_seg = is_obs && (is_last || is_first || refresh || !isPassObsEs(this_evid));
+    bool need_seg = is_obs && (is_last || is_first || refresh || !rxPassObs(this_evid));
 
     if (is_obs && !need_seg) {
       // Pure observation interior to a segment.

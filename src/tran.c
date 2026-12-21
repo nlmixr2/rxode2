@@ -704,6 +704,7 @@ void reset(void) {
   tb.hasDelay   = 0;
   tb.nCross     = 0;
   tb.doseHist   = 0;
+  tb.histRec    = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
   tb.strCmpCurType = -1;
@@ -1094,6 +1095,11 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   trans_internal(in, isStr);
   if (foundLag && !rx_syntax_error && rxAlagReadsState()) {
     needSort |= needSortAlagState;
+  }
+  if (!rx_syntax_error && tb.de.n > 0) {
+    int hist = tb.lagTime;
+    for (int i = 0; i < NV && !hist; i++) hist = tb.lag[i] != 0;
+    tb.histRec = hist && rxDdtReadsHist();
   }
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
