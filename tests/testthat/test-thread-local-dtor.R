@@ -25,6 +25,7 @@ rxTest({
       "esSSLagRegT",
       "rxAdjArenaState",
       "lsAdjLimCache",
+      "rxCovCacheT",
       "rx_fn_pointers",
       "sitmo::threefry"
     )
