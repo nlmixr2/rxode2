@@ -253,6 +253,27 @@ static int checkReq(rxLcAdjReq *q) {
   return 1;
 }
 
+// an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which misses
+// the dose parameters' paths into that observation (0 with why set when so)
+static int checkObsAtDoses(rxLcAdjReq *q, const LcRow *rows, int nt, int nA) {
+  for (int o = 0; o < q->nObs; o++) {
+    int k = -1;
+    for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
+    if (k < 0 || k + 1 >= nt || rows[k].idx == q->obsRow[o]) continue;
+    for (int j = 0; j < nA; j++)
+      if (rows[k + 1].before[j] != rows[k].after[j])
+        return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
+  }
+  return 1;
+}
+
+// the sweep refused: its reason as the why code (0 with why set)
+static int refuseSweep(rxLcAdjReq *q, const LcArgs &a) {
+  static const char *m[] = {"", "the sweep refused its arguments",
+                            "a dose in more than one compartment between two rows", "no tape"};
+  return refuse(q, 30 + a.why, a.why >= 0 && a.why <= 3 ? m[a.why] : "sweep refused");
+}
+
 extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdjReq *q) {
   q->why = 0;
   q->msg = "";
@@ -264,29 +285,14 @@ extern "C" int rxode2LinCmtAdjGrad(struct rx_solving_options_ind_s *ind, rxLcAdj
     return refuse(q, 3,
                   "no tape: the subject was not solved with the tape on, or the tape refused a record it cannot follow "
                   "(an iterated or lagged steady state, a dose at a steady-state dose's time)");
-  if (q->dA || q->dLag || q->dRate || q->dDur) {
-    // an observation behind a dose at the dose's time has no row: the seed sits on the row before the dose, which
-    // misses the dose parameters' paths into that observation
-    for (int o = 0; o < q->nObs; o++) {
-      int k = -1;
-      for (int r = 0; r < nt && rows[r].idx <= q->obsRow[o]; r++) k = r;
-      if (k < 0 || k + 1 >= nt || rows[k].idx == q->obsRow[o]) continue;
-      for (int j = 0; j < nA; j++)
-        if (rows[k + 1].before[j] != rows[k].after[j])
-          return refuse(q, 24, "not covered: an observation at the time of a dose whose parameters vary");
-    }
-  }
+  if ((q->dA || q->dLag || q->dRate || q->dDur) && !checkObsAtDoses(q, rows, nt, nA)) return 0;
   std::vector<double> seed((size_t)q->nObs * nA * nl1, 0.0), pbar(nSlot, 0.0), rbar((size_t)nt * 7, 0.0);
   std::vector<int> ti(nt, 0);
   std::vector<double> direct(nSlot, 0.0);
   buildSeed(q, rows, nt, nA, cen, seed, direct);
   LcArgs a = {q->ncmt, q->oral, q->trans, q->th, q->nLane, q->lane, 1, q->nObs, q->obsRow, seed.data(),
               pbar.data(), rbar.data(), ti.data(), 0, 0};
-  if (!lcSweep(ind, &a)) {
-    static const char *m[] = {"", "the sweep refused its arguments",
-                              "a dose in more than one compartment between two rows", "no tape"};
-    return refuse(q, 30 + a.why, a.why >= 0 && a.why <= 3 ? m[a.why] : "sweep refused");
-  }
+  if (!lcSweep(ind, &a)) return refuseSweep(q, a);
   if (a.nTape != nt) return refuse(q, 34, "tape rows and sweep rows differ");
   for (int s = 0; s < nSlot; s++) pbar[s] += direct[s];
   return chainBars(ind, q, rows, nt, ti, pbar, rbar, nSlot);
