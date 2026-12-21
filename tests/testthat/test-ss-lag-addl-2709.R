@@ -32,10 +32,13 @@ rxTest({
     ))
   }
   .explicit <- function(d) {
-    do.call(rbind, lapply(seq_len(nrow(d)), function(i) {
-      .r <- d[i, ]
-      rbind(transform(.r, addl = 0), transform(.r, time = time + ii, addl = 0))
-    }))
+    do.call(
+      rbind,
+      lapply(seq_len(nrow(d)), function(i) {
+        .r <- d[i, ]
+        rbind(transform(.r, addl = 0), transform(.r, time = time + ii, addl = 0))
+      })
+    )
   }
   .flags <- list(c(1, 2), c(2, 1), c(3, 2), c(2, 3), c(2, 2))
   for (.kind in c("drate", "ddur", "mrate", "mdur")) {
@@ -54,12 +57,19 @@ rxTest({
       )
     }
     for (.f in .flags) {
-      test_that(paste0("co-timed lagged ss addl repeats keep their own records: ", .kind, " ss=", paste(.f, collapse = "/")), {
-        .d <- rbind(.dose(40, .f[1]), .dose(100, .f[2]))
-        .ref <- .solve(.m, .explicit(.d))
-        expect_equal(.solve(.m, .d), .ref, tolerance = 1e-5)
-        expect_equal(.solve(.m, .d, tieOrder = "data"), .solve(.m, .explicit(.d), tieOrder = "data"), tolerance = 1e-5)
-      })
+      test_that(
+        paste0("co-timed lagged ss addl repeats keep their own records: ", .kind, " ss=", paste(.f, collapse = "/")),
+        {
+          .d <- rbind(.dose(40, .f[1]), .dose(100, .f[2]))
+          .ref <- .solve(.m, .explicit(.d))
+          expect_equal(.solve(.m, .d), .ref, tolerance = 1e-5)
+          expect_equal(
+            .solve(.m, .d, tieOrder = "data"),
+            .solve(.m, .explicit(.d), tieOrder = "data"),
+            tolerance = 1e-5
+          )
+        }
+      )
     }
   }
 
