@@ -1566,6 +1566,10 @@ struct etTransClassicSs {
   int startRow; // the start's input row
   double startIi; // the ii and addl of the start's row
   int startAddl;
+  // a stop paired by skipping the start's later repeats (#2787): its record
+  // and time, -1 while none is; the ss record waits for an earlier stop
+  int stopRec;
+  double stopTime;
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
@@ -1603,10 +1607,12 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
 // The open starts a stop at `time` may close, if w's start is one of them: a
 // later start is never its (#2750), nor, when the stop's row repeats with the
 // ii and addl of the start's row (rowIi, rowAddl), is a later addl repeat of
-// w's start, which the stop's repeats close
+// w's start, which the stop's repeats close; `skipped` says whether such a
+// repeat was left out
 static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
                                   const etTransClassicSs& w, double rowIi,
-                                  int rowAddl) {
+                                  int rowAddl, bool& skipped) {
+  skipped = false;
   if (o == NULL) return 0;
   bool repeats = rowIi > 0.0 && rowAddl > 0 && rowIi == w.startIi &&
     rowAddl == w.startAddl;
@@ -1614,6 +1620,7 @@ static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
   for (etTransClassicSsOpen::const_iterator it = o->begin();
        it != o->end() && it->first <= time; ++it) {
     if (!repeats || it->second != w.startRow || it->first <= w.time) ret++;
+    else skipped = true;
   }
   return ret;
 }
@@ -1627,6 +1634,35 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
   // a stop closes the start whatever its ii, as etTransClassicSsCount() counts it
   if (amt < 0) return w.start && fixedInf && amt == -w.amt && time >= w.time;
   return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
+}
+
+// A stop at `time` with no open start left to close (more stops than
+// starts) that fits ss record w after w's start was paired with a repeating
+// stop at a later time: that stop was read as the first of w's start's
+// occurrences, which this earlier one shows it is not, so the data does not
+// say whose stop either is (#2787).  Drop the pairing and the ss record,
+// leaving both stops to the existing pairing.
+static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
+                                       const etTransClassicSsOpen* open,
+                                       int base, double amt, double ii,
+                                       double time, bool fixedInf,
+                                       std::vector<std::pair<int,int>>& pairs) {
+  if (open != NULL && !open->empty() && open->begin()->first <= time) return false;
+  bool ret = false;
+  for (size_t k = 0; k < wait.size();) {
+    const etTransClassicSs& w = wait[k];
+    if (w.stopRec < 0 || w.base != base || time >= w.stopTime ||
+        !etTransClassicSsFits(w, false, amt, ii, time, fixedInf)) {
+      ++k;
+      continue;
+    }
+    std::vector<std::pair<int,int>>::iterator p =
+      std::find(pairs.begin(), pairs.end(), std::make_pair(w.startRec, w.stopRec));
+    if (p != pairs.end()) pairs.erase(p);
+    wait.erase(wait.begin() + k);
+    ret = true;
+  }
+  return ret;
 }
 
 // For hand-encoded classic record `rec` (input row i), the input row of the
@@ -1652,16 +1688,29 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, 0.0});
     }
     return -1;
   }
   bool isInfrm = wh0 == EVID0_INFRM;
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
   bool isStop = !isInfrm && amt < 0;
+  // whose stop this is is not known: leave the ss records it fits unpaired
+  auto unknown = [&]() {
+    wait.erase(std::remove_if(wait.begin(), wait.end(),
+                              [&](const etTransClassicSs& w) {
+                                return w.stopRec < 0 && w.base == base &&
+                                  etTransClassicSsFits(w, false, amt, ii, time, true);
+                              }), wait.end());
+    return -1;
+  };
+  if (isStop && etTransClassicSsUnpairLate(wait, open, base, amt, ii, time, fixedInf, pairs)) {
+    return unknown();
+  }
   int found = -1;
+  bool skipped = false;
   for (size_t k = 0; k < wait.size(); ++k) {
-    if (wait[k].base != base ||
+    if (wait[k].stopRec >= 0 || wait[k].base != base ||
         !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
       continue;
     }
@@ -1673,14 +1722,9 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    if (found != -1 || etTransClassicSsOpenAt(open, time, wait[k], rowIi, rowAddl) != 1) {
-      // whose stop this is is not known: leave these ss records unpaired
-      wait.erase(std::remove_if(wait.begin(), wait.end(),
-                                [&](const etTransClassicSs& w) {
-                                  return w.base == base &&
-                                    etTransClassicSsFits(w, false, amt, ii, time, true);
-                                }), wait.end());
-      return -1;
+    if (found != -1 ||
+        etTransClassicSsOpenAt(open, time, wait[k], rowIi, rowAddl, skipped) != 1) {
+      return unknown();
     }
     found = (int)k;
   }
@@ -1699,8 +1743,15 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
     pairs.emplace_back(w.startRec, rec);
-    wait.erase(wait.begin() + found);
     row = -1;
+    if (skipped) {
+      // paired by skipping the start's later repeats: an earlier stop that
+      // fits it would show this one is not the first (#2787)
+      w.stopRec = rec;
+      w.stopTime = time;
+    } else {
+      wait.erase(wait.begin() + found);
+    }
   }
   return row;
 }

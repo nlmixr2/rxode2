@@ -179,6 +179,32 @@ rxTest({
     .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
     .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
     expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
+    # a stop repeating with the start's ii and addl that begins one interval
+    # late, an extra stop for the first dose after it, and a fourth start:
+    # the repeating stop is not the first dose's (rxode2#2787)
+    .late <- transform(.sp, time = .sp$time + 24, ii = 24, addl = 2)
+    .fourth <- transform(.st, time = .st$time + 72)
+    .written <- rbind(
+      .h, .st, transform(.st, time = .st$time + 24), transform(.st, time = .st$time + 48), .fourth,
+      transform(.sp, time = .sp$time + 24), transform(.sp, time = .sp$time + 48),
+      transform(.sp, time = .sp$time + 72), .sp
+    )
+    .o3 <- transform(.o, time = .o$time * 1.2)
+    .want <- .solve(.m, .written, .o3)
+    for (.order in list(c(1, 2), c(2, 1))) {
+      .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .fourth, rbind(.late, .sp)[.order, ])
+      expect_equal(.solve(.m, .viaAddl, .o3), .want, tolerance = 1e-5, label = paste(.order, collapse = "/"))
+    }
+    # an infusion longer than ii keeps its stop when a later stop follows it
+    .a <- .dose("drate", 600, 1)
+    .plain <- data.frame(id = 1, time = 70, amt = 20, ii = 0, evid = 10101, cmt = "central", addl = 0)
+    .got <- .solve(.m, rbind(.addl(.m, .a), .plain, transform(.plain, time = 72, amt = -20)), .o3)
+    .want <- .solve(
+      .m,
+      rbind(transform(.a, addl = 2), transform(.a, time = 70, ss = 0, ii = 0, addl = 0, amt = 40)),
+      transform(.oData, time = .oData$time * 1.2)
+    )
+    expect_equal(.got, .want, tolerance = 1e-5)
     # an INFRM that carries addl keeps its ii, and its link
     .h <- .addl(.m, .dose("drate", 100, 1))
     .h$addl[.h$evid %% 100 == 8] <- 2

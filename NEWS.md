@@ -2183,6 +2183,10 @@
   counts as open a start that comes later, nor, when it repeats with the
   start's `ii` and `addl`, the start's own addl repeats, so an infusion longer
   than `ii` keeps its stop too (#2750).
+- A stop repeating with such a start's `ii` and `addl` is no longer paired
+  with the start's first dose when an extra stop for that dose follows it
+  with no start left open (the series begins one interval late); both stops
+  go to the time-ordered pairing (#2787).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
