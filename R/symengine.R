@@ -2031,9 +2031,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         # expression (snapshotted or final) carries its derivative chain
         # (bio <- exp(tf) must give d bio/d tf); only the history reads lag(bio)
         # are separate symbols.  A variable defined as a history call stays a
-        # bare symbol.  Only the sensitivity model does this
-        # (rxS(bindLagged = TRUE)): a plain model's d/dt() keeps reading the
-        # variable by name (#1445).
+        # bare symbol.  Only the loads that differentiate the model do this
+        # (rxS(bindLagged = TRUE), set by .rxLoadPrune() and pkTime): a plain
+        # rxS() keeps d/dt() reading the variable by name (#1445).
         if (isTRUE(envir$..bindLagged) && !.rxIsHistCall(x[[3]])) {
           if (!is.null(.snap)) {
             assign(.snap, .val, envir = envir)
@@ -5474,9 +5474,9 @@ local({
 #'   `.rxTimeSwitchLines()`).  `"check"` only records such comparisons.  Only
 #'   for callers that write those declarations into the model they build.
 #' @param bindLagged When `TRUE`, a variable read by `lag()`, `lead()` or
-#'   `diff()` is bound to its defining expression (so a sensitivity through it
-#'   is not lost) instead of a bare symbol.  Only for the sensitivity model: it defaults to `pkTime`, which
-#'   the sensitivity loads set.
+#'   `diff()` is bound to its defining expression (so a derivative through it
+#'   is not lost) instead of a bare symbol.  For loads that differentiate the
+#'   model; defaults to `pkTime`, which those loads set.
 #' @inheritParams rxToSE
 #' @return rxode2/symengine environment
 #' @author Matthew Fidler

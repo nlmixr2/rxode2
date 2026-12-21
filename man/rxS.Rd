@@ -40,9 +40,9 @@ model can declare it \code{mtime()} and add the exact jump at the switch (see
 for callers that write those declarations into the model they build.}
 
 \item{bindLagged}{When \code{TRUE}, a variable read by \code{lag()}, \code{lead()} or
-\code{diff()} is bound to its defining expression (so a sensitivity through it
-is not lost) instead of a bare symbol.  Only for the sensitivity model: it defaults to \code{pkTime}, which
-the sensitivity loads set.}
+\code{diff()} is bound to its defining expression (so a derivative through it
+is not lost) instead of a bare symbol.  For loads that differentiate the
+model; defaults to \code{pkTime}, which those loads set.}
 }
 \value{
 rxode2/symengine environment
