@@ -366,15 +366,21 @@ static inline void handleTlastInlineRecord(rx_solving_options_ind *ind, double _
   }
 }
 
+static inline int handleTlastInlineEvid(rx_solving_options_ind *ind) {
+  if (ind->idx < 0) return getEvid(ind, ind->idx);
+  return getEvid(ind, ind->ix[ind->idx]);
+}
+
+// the lagged steady-state record was already handled at this dose (#1920)
+static inline int handleTlastInlineSeenSsLag(rx_solving_options_ind *ind, int ssLag) {
+  return ssLag && _rxSsLagInd == (void*)ind && _rxSsLagIx == ind->ix[ind->idx] &&
+    _rxSsLagN == ind->dosenum;
+}
+
 static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) {
   rx_solving_options *op = &op_global;
   double _time = *time + ind->curShift;
-  int evid = 0;
-  if (ind->idx < 0) {
-    evid = getEvid(ind, ind->idx);
-  } else {
-    evid = getEvid(ind, ind->ix[ind->idx]);
-  }
+  int evid = handleTlastInlineEvid(ind);
   // a lagged steady-state record's last dose arrived before it (#1920)
   int ssLag = ind->idx >= 0 && isDose(evid) &&
     (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20);
@@ -383,8 +389,7 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
   if (ssLag) _time = rxSsLagPrevDoseTime(ind, *time) + ind->curShift;
   // a lagged record replaces an earlier dose even at its time, once: a
   // forward-sensitivity solve handles it twice (_esTlPre(), handle_evid())
-  if (ssLag && _rxSsLagInd == (void*)ind && _rxSsLagIx == ind->ix[ind->idx] &&
-      _rxSsLagN == ind->dosenum) return;
+  if (handleTlastInlineSeenSsLag(ind, ssLag)) return;
   if (op->neq + op->extraCmt != 0 &&
       isDose(evid) &&
       ind->cmt >= 0 &&
