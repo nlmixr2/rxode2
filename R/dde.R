@@ -906,22 +906,55 @@
   )
 }
 
+# States a bolus goes into: only a bolus into the delayed state makes the jump
+# (an infusion leaves it continuous).  Columns are read in any case, a missing
+# evid from amt, and a missing or "(default)" cmt is the first state.
+.rxDelaySensJumpDosed <- function(ev, st) {
+  .col <- function(x) {
+    .i <- c(match(x, names(ev)), match(x, tolower(names(ev))))
+    .i <- .i[!is.na(.i)]
+    if (length(.i)) ev[[.i[1L]]] else NULL
+  }
+  .num <- function(x, def) {
+    .v <- .col(x)
+    if (is.null(.v)) {
+      return(rep(def, nrow(ev)))
+    }
+    suppressWarnings(as.numeric(if (is.factor(.v)) as.character(.v) else .v))
+  }
+  .amt <- .num("amt", NA_real_)
+  .isDose <- if (is.null(.col("evid"))) {
+    !is.na(.amt) & .amt != 0
+  } else {
+    .num("evid", NA_real_) %in% c(1, 4)
+  }
+  for (.c in c("rate", "dur")) {
+    .v <- .num(.c, 0)
+    .isDose <- .isDose & (is.na(.v) | .v == 0)
+  }
+  .cmt <- .col("cmt")
+  if (is.null(.cmt)) {
+    .cmt <- rep(NA, nrow(ev))
+  }
+  .cmt <- .cmt[.isDose]
+  .num1 <- if (is.factor(.cmt)) rep(NA_integer_, length(.cmt)) else suppressWarnings(as.integer(.cmt))
+  .ret <- ifelse(
+    is.na(.cmt) | as.character(.cmt) == "(default)",
+    st[1L],
+    ifelse(!is.na(.num1) & .num1 >= 1L & .num1 <= length(st), st[pmax(1L, pmin(length(st), .num1))], as.character(.cmt))
+  )
+  unique(.ret)
+}
+
 # Names each time, state or time-varying covariate a jump input depends on
 # (empty when the jump is supported).
 .rxDelaySensJumpUnsupported <- function(jumpMap, st, events) {
   if (is.null(events)) {
     return(character(0))
   }
-  .ev <- as.data.frame(events)
-  # only a dose into the delayed state makes the jump (not evid 2 or 3 records)
-  .isDose <- if (!is.null(.ev$evid)) !(.ev$evid %in% c(0L, 2L, 3L)) else rep(FALSE, nrow(.ev))
-  .dosed <- unique(vapply(
-    .ev$cmt[.isDose],
-    function(.c) {
-      if (is.numeric(.c)) st[.c] else as.character(.c)
-    },
-    character(1)
-  ))
+  # all = TRUE keeps the covariates an event table imported
+  .ev <- if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events)
+  .dosed <- .rxDelaySensJumpDosed(.ev, st)
   jumpMap <- Filter(function(.jm) .jm$stateJ %in% .dosed, jumpMap)
   .deps <- unique(unlist(lapply(jumpMap, `[[`, "deps")))
   if (length(.deps) == 0L) {

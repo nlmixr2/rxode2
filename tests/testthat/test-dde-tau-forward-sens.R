@@ -104,6 +104,20 @@ rxTest({
     .tauWt <- "d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))"
     expect_warning(.solve(.tauWt, .evCov), paste0(.w, ".*time-varying covariate 'WT'"))
     expect_warning(.solve(.tauWt, .evConst), NA)
+    # covariates imported into an et() table
+    .map <- .rxDelaySensJumpMap(rxode2(.tauWt, calcSens = c("k", "tau")), c("k", "tau"))
+    expect_equal(
+      .rxDelaySensJumpUnsupported(.map$jumpMap, .map$st, as.et(.evCov)),
+      "time-varying covariate 'WT'"
+    )
+    # an infusion leaves the delayed state continuous, so no jump
+    expect_warning(
+      .solve(
+        "d/dt(central) <- -k * delay(central, tau * (1 + 0.1 * t))",
+        et(amt = 10, rate = 5, cmt = "central") |> et(c(0.7, 2.4, 4.1))
+      ),
+      NA
+    )
     expect_warning(
       .solve("d/dt(central) <- -k * delay(central, tau * exp(0.01 * first(WT)))", .evCov),
       NA
