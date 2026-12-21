@@ -82,6 +82,12 @@ static inline double Rx_pow_(double a, double b, rx_solve *rx) {
   }
   if (rx->useStdPow) {
     return pow(a0, b);
+  } else if (b != 0.0 && b >= -16.0 && b <= 16.0 && b == (double)(int)b) {
+    // an integer exponent (the generated code writes x^-2 as Rx_pow(x, -2)): repeated multiplication, not libm's pow;
+    // R_pow_di forms x^|n| before 1/x^|n|, so a 0 or non-finite result (overflowed intermediate) goes to R_pow
+    double r = R_pow_di(a0, (int)b);
+    if (r != 0.0 && R_FINITE(r)) return r;
+    return R_pow(a0, b);
   } else {
     return R_pow(a0, b);
   }
@@ -458,6 +464,9 @@ typedef double (*_rxLagTime_p)(double t, unsigned int id, rx_solve *rx);
    plugin can add forcing to state derivatives (e.g. b_j for NN-weight variational
    states).  neq[0]=nstate, neq[1]=cSub; y=states, dydt=DADT array to add into. */
 typedef void (*_rxDydtForce_t)(int *neq, double t, double *y, double *dydt);
+/* the number of registered hooks, read by a model at the end of every dydt (rxDydtForceNPtr) */
+typedef const int *_rxConstIntP;
+typedef _rxConstIntP (*_rxDydtForceNPtr_t)(void);
 
 typedef double (*_getParCov_p)(unsigned int id, rx_solve *rx, int parNo, int idx);
 typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);

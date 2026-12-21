@@ -174,6 +174,12 @@ regIni0 <- rex::rex(
   "_ini_0__",
   end
 )
+# the names of the statements rxToSE() keeps apart (built once: it asks for them at every assignment)
+.regSEdosing <- rex::rex(or(.regRate, .regDur, .regLag, .regF, regIni0, regDDt, regDfDy, regDfDyTh))
+.regSEdosingDdt <- rex::rex(or(.regRate, .regDur, .regLag, .regF, regIni0, regDDt))
+.regSEsens <- rex::rex(or(regSens, regSensEtaTheta))
+.regSEjac <- rex::rex(or(regDfDy, regDfDyTh))
+.regSEddt <- rex::rex(regDDt)
 regIni <- rex::rex(
   or(
     group(one_of("_."), "0"),

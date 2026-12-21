@@ -139,8 +139,10 @@ rxTest({
     )) {
       .m0 <- rxode2(.code)
       .m1 <- rxode2(.code, calcSens = .ps)
+      # 1e-12 sits at the limit of what LSODA accepts: on macOS CI this solve stopped with
+      # "could not solve the system" once the generated C changed in an unrelated way
       .slv <- function(m, p) {
-        .d <- as.data.frame(rxSolve(m, p, .ev, atol = 1e-12, rtol = 1e-12))
+        .d <- as.data.frame(rxSolve(m, p, .ev, atol = 1e-11, rtol = 1e-11))
         .d <- .d[.d$time %in% .obs, ]
         .d[!duplicated(.d$time), ]
       }

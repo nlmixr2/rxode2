@@ -1023,7 +1023,8 @@
   chunkLines = 40L,
   parallel = 0L,
   expensive = FALSE,
-  stopIfNone = FALSE
+  stopIfNone = FALSE,
+  normalized = FALSE
 ) {
   # Never rxNorm() the whole model here.  Normalizing (i.e. parsing) is itself strongly
   # superlinear in model size, and is what actually dominates optimizing a large model: on a
@@ -1072,7 +1073,8 @@
       msg = msg,
       chunkLines = 0L,
       expensive = expensive,
-      stopIfNone = stopIfNone
+      stopIfNone = stopIfNone,
+      normalized = normalized
     ))
   }
   # Chunking introduces names of its own into the model's namespace: rx_expr_c<i>_ for the
@@ -1086,7 +1088,8 @@
       msg = msg,
       chunkLines = 0L,
       expensive = expensive,
-      stopIfNone = stopIfNone
+      stopIfNone = stopIfNone,
+      normalized = normalized
     ))
   }
 
@@ -1224,7 +1227,8 @@
       msg = msg,
       chunkLines = 0L,
       expensive = expensive,
-      stopIfNone = stopIfNone
+      stopIfNone = stopIfNone,
+      normalized = normalized
     ))
   }
   .out <- .rxRestoreCmt(.rxRestoreDelay(paste(.opt, collapse = "\n"), .delay$map))
@@ -1566,7 +1570,8 @@ rxOptExpr <- function(
       chunkLines = chunkLines,
       parallel = parallel,
       expensive = expensive,
-      stopIfNone = TRUE
+      stopIfNone = TRUE,
+      normalized = TRUE
     ))
     # keep a pass only when it shared something more; otherwise the text of
     # the last productive pass stands as written
@@ -1593,7 +1598,8 @@ rxOptExpr <- function(
   chunkLines = 40L,
   parallel = 0L,
   expensive = FALSE,
-  stopIfNone = FALSE
+  stopIfNone = FALSE,
+  normalized = FALSE
 ) {
   .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
   .expensive <- isTRUE(expensive)
@@ -1607,7 +1613,8 @@ rxOptExpr <- function(
       chunkLines = .chunkLines,
       parallel = parallel,
       expensive = .expensive,
-      stopIfNone = stopIfNone
+      stopIfNone = stopIfNone,
+      normalized = normalized
     ))
   }
   .oldOpts <- options()
@@ -1619,7 +1626,9 @@ rxOptExpr <- function(
   .rxOptEnv$.added <- NULL
   .rxOptEnv$.exclude <- ""
   .malert(sprintf("finding duplicate expressions in %s...", msg))
-  .norm <- rxNorm(x)
+  # a later pass reads text the previous pass wrote in the normalized form
+  # (no comments, one statement per line): parsing it again changes nothing
+  .norm <- if (normalized && is.character(x)) paste(x, collapse = "\n") else rxNorm(x)
   .rxOptWarnRepeat(.norm)
   ## Version reassigned variables so no temporary outlives one of its inputs (#1782)
   .ssa <- .rxOptSsa(.norm)

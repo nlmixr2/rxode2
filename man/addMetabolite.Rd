@@ -20,6 +20,14 @@ addMetabolite(
   kpm = "kpm",
   kmp = "kmp",
   reversible = FALSE,
+  nperipheral = 0L,
+  k12m = "k12m",
+  k21m = "k21m",
+  k13m = "k13m",
+  k31m = "k31m",
+  elimination = c("linear", "mm"),
+  vmm = "vmm",
+  kmm = "kmm",
   model
 )
 }
@@ -59,6 +67,27 @@ elimination) or \code{"rate"} (formation as a free transfer rate)}
 \item{reversible}{whether metabolite back-transforms to parent
 (\code{transform = "rate"} only)}
 
+\item{nperipheral}{number of peripheral metabolite compartments (0, 1
+or 2), exchanging with the metabolite's central compartment; they are
+named \verb{<metab>Peripheral1} and \verb{<metab>Peripheral2}}
+
+\item{k12m}{metabolite central to first peripheral exchange rate}
+
+\item{k21m}{metabolite first peripheral to central exchange rate}
+
+\item{k13m}{metabolite central to second peripheral exchange rate
+(\code{nperipheral = 2})}
+
+\item{k31m}{metabolite second peripheral to central exchange rate
+(\code{nperipheral = 2})}
+
+\item{elimination}{the metabolite's elimination: \code{"linear"} (\code{clm}
+over \code{vm}) or \code{"mm"} (Michaelis-Menten with \code{vmm} and \code{kmm})}
+
+\item{vmm}{metabolite maximum elimination rate (\code{elimination = "mm"})}
+
+\item{kmm}{metabolite Michaelis-Menten constant (\code{elimination = "mm"})}
+
 \item{model}{Deprecated alias for \code{ui}. Supplying \code{model}
 instead of \code{ui} still works but emits a deprecation warning.}
 }
@@ -83,7 +112,12 @@ With \code{transform = "rate"} the transformation is a free first-order rate
 parent: \verb{+ kmp * <metab>} on the parent and \verb{- kmp * <metab>} on the
 metabolite.  The parent elimination is not read in this form.
 
-In both forms the concentration is \verb{<concentration> <- <metab> / vm}.
+In both forms the concentration is \verb{<concentration> <- <metab> / vm},
+\code{nperipheral} adds metabolite peripheral compartments exchanging with
+it (\code{k12m}/\code{k21m}, and \code{k13m}/\code{k31m} for the second), and
+\code{elimination = "mm"} replaces the linear \verb{(clm / vm) * <metab>} loss
+with the Michaelis-Menten \code{vmm * C / (kmm + C) * vm}, \code{C} the
+metabolite concentration.
 }
 \examples{
 pk1cmtDes <- function() {
@@ -110,6 +144,7 @@ pk1cmtDes |> addMetabolite()
 }
 \seealso{
 Other Metabolite building blocks:
+\code{\link[=addFirstPassEffect]{addFirstPassEffect()}},
 \code{\link[=removeMetabolite]{removeMetabolite()}}
 }
 \author{

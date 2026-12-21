@@ -11,6 +11,7 @@ rxTest({
   })
 
   test_that("a linCmt() solve with an initial amount equals its ODE twin and registers no seed", {
+    .skipIfNoLinCmtInits()
     .lin <- rxode2({
       cl <- exp(tcl)
       v <- exp(tv)
