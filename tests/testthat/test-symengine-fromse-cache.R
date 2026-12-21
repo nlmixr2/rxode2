@@ -240,3 +240,44 @@ rxTest({
     expect_identical(.rxFromSEtxt(.a), .ra)
   })
 })
+
+rxTest({
+  test_that("a linCmtB() second derivative leaves the caller's environment in place, cached or not", {
+    skip_if_not_installed("symengine")
+    g <- function(x) x
+    .f <- function() {
+      g <- function(x, ...) x
+      tryCatch(
+        rxFromSE("Derivative(linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,v,0,0,0,0,0),cl,cl) + g(a)"),
+        error = function(e) conditionMessage(e)
+      )
+    }
+    for (.cache in c(FALSE, TRUE)) {
+      withr::local_options(rxode2.symengineCache = .cache)
+      rxSymEngineCacheReset()
+      # both calls see .f()'s own g(), which is refused
+      expect_match(.f(), "variable number of arguments")
+      expect_match(.f(), "variable number of arguments")
+    }
+    # the derivative mode survives the nested translation
+    .st <- .rxSEstate
+    .old <- .st$fromNumDer
+    withr::defer(.st$fromNumDer <- .old)
+    .st$fromNumDer <- 2L
+    .rxFromSEtxt("Derivative(linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,v,0,0,0,0,0),cl,cl)")
+    expect_identical(.st$fromNumDer, 2L)
+  })
+
+  test_that("the linCmtB() node cache is keyed on the C translator switch", {
+    skip_if_not_installed("symengine")
+    withr::local_options(rxode2.symengineCache = TRUE)
+    .x <- "Derivative(linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,v,0,0,0,0,0),cl,cl)"
+    rxSymEngineCacheReset()
+    rxFromSE(.x)
+    .st <- .rxSEstate
+    .h <- .st$linHits
+    withr::local_options(rxode2.symengineC = FALSE)
+    rxFromSE(.x)
+    expect_identical(.st$linHits, .h)
+  })
+})

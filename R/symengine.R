@@ -859,15 +859,43 @@ rxD <- function(name, derivatives) {
 }
 
 ## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
-## An answer depends on the translation state: the C stamp, the event-sensitivity mode (stepZeroD)
-## and whether a left-hand side is being written.  The key is a hash of the kind, that state and
-## the text.  The hashes are kept in a fixed number of buckets (the first three hex digits), each a
-## named character vector: an environment binding per hash would intern an R symbol that is never
-## freed.  Only answers that call nothing from the caller's environment are kept
-## (.rxSEcallerFree()), an answer larger than the bound is not kept, and the cache holds at most a
-## quarter of options(rxode2.symengineCacheMB=) in answer bytes, then is emptied.
+## An answer depends on the translation state: the C stamp, the event-sensitivity mode (stepZeroD),
+## whether a left-hand side is being written and whether the C translator is on.  The key is a hash
+## of the kind, that state and the text.  The hashes are kept in a fixed number of buckets (the
+## first three hex digits), each a named character vector: an environment binding per hash would
+## intern an R symbol that is never freed.  Only answers that call nothing from the caller's
+## environment are kept (.rxSEcallerFree()), an answer larger than the bound is not kept, and the
+## cache holds at most a quarter of options(rxode2.symengineCacheMB=) in answer bytes, then is
+## emptied.
 .rxSElinStamp <- function() {
-  c(.rxSEstamp(), as.integer(isTRUE(.rxSEstate$stepZeroD)), as.integer(isTRUE(.rxSEstate$isLhs)))
+  c(
+    .rxSEstamp(),
+    as.integer(isTRUE(.rxSEstate$stepZeroD)),
+    as.integer(isTRUE(.rxSEstate$isLhs)),
+    ## a nested translation takes the C or the R route by this option
+    as.integer(isTRUE(getOption("rxode2.symengineC", TRUE)))
+  )
+}
+
+## The globals a nested rxToSE()/rxFromSE() resets (the caller's environment, the derivative
+## mode, the linCmt() context).  A walk that translates again restores them, so the rest of the
+## walk -- and a linCmtB() node cache hit, which skips that walk -- sees the caller's.
+.rxSEglobalsSave <- function() {
+  list(
+    fromParent = .rxFromSE.envir$parent,
+    toParent = .rxToSE.envir$parent,
+    st = mget(c("fromNumDer", "promoteLinB", "isLhs", "lastAssignedDdt"), envir = .rxSEstate),
+    lin = as.list(.rxToSElinCmt, all.names = TRUE)
+  )
+}
+
+.rxSEglobalsRestore <- function(s) {
+  .rxFromSE.envir$parent <- s$fromParent
+  .rxToSE.envir$parent <- s$toParent
+  list2env(s$st, envir = .rxSEstate)
+  rm(list = ls(.rxToSElinCmt, all.names = TRUE), envir = .rxToSElinCmt)
+  list2env(s$lin, envir = .rxToSElinCmt)
+  invisible()
 }
 
 .rxSElinKey <- function(kind, st, txt) {
@@ -5077,6 +5105,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## gradient for any such model (`ui$foceiOuter` returned NULL, and
           ## est="vae" nonMuTheta="grad" silently fell back).
           .derivMore <- function(.txt, .var) {
+            ## the nested rxToSE()/rxFromSE() below reset the walk's globals: put them back
+            .glob <- .rxSEglobalsSave()
+            on.exit(.rxSEglobalsRestore(.glob), add = TRUE)
             ## `rx__sens_<state>_BY_<param>` is the solved form's first-order
             ## sensitivity placeholder (`.rxLinCmtBstateGrad()`): an opaque
             ## symbol carrying no declared dependence on anything.  When the
