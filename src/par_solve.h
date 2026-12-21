@@ -523,6 +523,58 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     return wh0 == wh0R && getDose(ind, r) == getDose(ind, reset) &&
       getIi(ind, r) == getIi(ind, reset);
   }
+  // A lagged ss bolus (or modeled dur() of 0) record `s` is followed by its own
+  // lagged start record: the same compartment and amount, a regular flag and
+  // no ii.  The n-th co-timed such ss record of a start kind pairs with the
+  // n-th start record of that kind, in record order; -1 when none.
+  static inline int ssLagStartRecord(rx_solving_options_ind *ind, int s) {
+    int ev = getEvid(ind, s);
+    double t = getAllTimes(ind, s), amt = getDose(ind, s);
+    int evStart = ev - _rxRawFlg(ev) + EVID0_REGULAR;
+    int rank = 0, wh, cmt, wh100, whI, wh0;
+    for (int r = 0; r < s; ++r) {
+      int e = getEvid(ind, r);
+      if (e < 100 || getAllTimes(ind, r) != t || getDose(ind, r) != amt ||
+          e - _rxRawFlg(e) + EVID0_REGULAR != evStart) continue;
+      getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
+      if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) rank++;
+    }
+    for (int r = 0; r < ind->n_all_times_orig; ++r) {
+      if (getEvid(ind, r) != evStart || getAllTimes(ind, r) != t ||
+          getDose(ind, r) != amt || getIi(ind, r) != 0.0) continue;
+      if (rank-- == 0) return r;
+    }
+    return -1;
+  }
+  // With tieOrder = "evid" a co-timed lagged ss bolus record sorts ahead of
+  // the reset, but its own lagged start record after it, so
+  // isPriorDoseRecord() misses that start: cancel it here (#2726).
+  static inline void cancelPriorSsLagStarts(rx_solving_options_ind *ind,
+                                            rx_solve *rx, rx_solving_options *op,
+                                            int pos, int neq) {
+    int reset = ind->ix[pos];
+    double tReset = getAllTimes(ind, reset);
+    int wh, cmt, wh100, whI, wh0;
+    for (int p = 0; p < pos; ++p) {
+      int s = ind->ix[p];
+      if (s < 0 || s >= ind->n_all_times_orig || getAllTimes(ind, s) != tReset) continue;
+      int ev = getEvid(ind, s);
+      if (ev < 100) continue;
+      getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+      if ((wh0 != EVID0_SS0 && wh0 != EVID0_SS20) ||
+          (whI != EVIDF_NORMAL && whI != EVIDF_MODEL_DUR_ON) ||
+          isSsResetSibling(ind, s, reset)) continue;
+      int r = ssLagStartRecord(ind, s);
+      if (r < 0 || isPriorDoseRecord(ind, r, reset, tReset) ||
+          isIgnoredDoseRecord(ind, r)) continue;
+      if (whI == EVIDF_MODEL_DUR_ON) {
+        // only a dur() of 0, solved as a bolus (handleSS())
+        int e = getModeledInfusionStop(ind, r, cmt, whI);
+        if (e < 0 || getDoseNumber(ind, e) != 0.0) continue;
+      }
+      ignoreDoseAtReset(ind, rx, op, r, pos, neq);
+    }
+  }
   static inline void cancelPendingPriorDoses(rx_solving_options_ind *ind,
                                              rx_solve *rx, rx_solving_options *op,
                                              int pos, int neq) {
@@ -538,6 +590,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
         ignoreDoseAtReset(ind, rx, op, r, pos, neq);
       }
     }
+    cancelPriorSsLagStarts(ind, rx, op, pos, neq);
   }
   // Turn every compartment on with no running infusion rate at a reset.
   static inline void resetInfusionRatesAndOn(rx_solving_options_ind *ind, int neq) {
