@@ -244,6 +244,20 @@ rxTest({
         rbind(.plain(0, 6), .plain(12, 18), .ss(10, 12))
       )
     )
+    # a plain stop at the ss start's time, written after or before the ss start
+    .cases <- c(
+      .cases,
+      list(
+        list(
+          rbind(.row(0, 10101, 20), .ss(4, 7)[1:3, ], .row(4, 10101, -20), .row(7, 10101, -20)),
+          rbind(.plain(0, 4), .ss(4, 7))
+        ),
+        list(
+          rbind(.plain(0, 4), .ss(4, 7)),
+          rbind(.ss(4, 7), .plain(0, 4))
+        )
+      )
+    )
     for (.c in .cases) {
       expect_no_warning(etTrans(rbind(.c[[1]], .o), .m))
       expect_equal(.solve(.c[[1]]), .solve(.c[[2]]), tolerance = 1e-5)
