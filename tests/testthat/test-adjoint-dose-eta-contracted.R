@@ -241,6 +241,22 @@ rxTest({
       method = "rk4s",
       kind = "infusion"
     )
+    # cvodesadj has no dual for the squared stop: the subject is refused, not a wrong gradient
+    .e1 <- .ev
+    .e1$id <- 1L
+    .nst <- length(rxModelVars(rxode2(.z$txt))$state)
+    .rc <- tryCatch(
+      suppressWarnings(rxSolveAdjointSeeded(
+        .z$txt,
+        .e1,
+        .pr,
+        c("tcl", "trate"),
+        list(list(matrix(1, 12L, .nst))),
+        method = "cvodesadj"
+      )),
+      error = function(e) list(ok = 0L)
+    )
+    expect_false(identical(.rc$ok, 1L))
     # a steady-state dose has no contracted copy: an error, not a wrong sigma
     .ss <- et(amt = 100, cmt = "cent", rate = -1, ii = 12, ss = 1) |> et(c(1, 2, 4))
     expect_error(rxSolve(rxode2(.z$txt), .pr, .ss), "steady-state modeled-rate")
