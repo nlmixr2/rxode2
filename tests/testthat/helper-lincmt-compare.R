@@ -56,7 +56,7 @@
 # largest elementwise distance relative to the reference b (floored at 1e-8);
 # an empty or misshapen input fails (Inf)
 .linCmtTestRelDiff <- function(a, b, cols = .linCmtTestCols(a)) {
-  if (!.linCmtTestHasCols(a, b, cols)) {
+  if ((missing(cols) && !.linCmtTestSameShape(a, b)) || !.linCmtTestHasCols(a, b, cols)) {
     return(Inf)
   }
   max(vapply(
@@ -73,12 +73,11 @@
 # all-zero reference column is compared absolutely; an empty or misshapen
 # input fails (Inf)
 .linCmtTestColDiff <- function(a, b) {
-  cols <- .linCmtTestCols(a)
-  if (!.linCmtTestHasCols(a, b, cols)) {
+  if (!.linCmtTestSameShape(a, b)) {
     return(Inf)
   }
   max(vapply(
-    cols,
+    .linCmtTestCols(a),
     function(cc) {
       sc <- max(abs(b[[cc]]))
       d <- max(abs(a[[cc]] - b[[cc]]))
