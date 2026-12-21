@@ -58,14 +58,16 @@ rxTest({
           expect_equal(.got, .want, tolerance = 1e-5, label = paste(.f, collapse = "/"))
         }
       }
-      # two subjects, each with its own twins
+      # two subjects, each with its own twins, their rows interleaved
       .a <- .dose(.kind, 100, 1)
       .b <- .dose(.kind, 40, 2)
       .two <- function(d1, d2, obs) {
         d2$id <- 2
         .o2 <- obs
         .o2$id <- 2
-        rbind(d1, obs, d2, .o2)
+        .d <- rbind(d1, d2)
+        .d <- .d[order(c(seq_len(nrow(d1)), seq_len(nrow(d2)) + 0.5)), ]
+        rbind(.d, obs, .o2)
       }
       .want <- suppressMessages(suppressWarnings(
         rxSolve(.m, .two(rbind(.a, .b), rbind(.b, .a), .obs), returnType = "data.frame")$central
