@@ -131,12 +131,50 @@ rxTest({
     }
   })
 
+  test_that("f() branching on delay() compiles under a modeled alag() (#2780)", {
+    .p <- c(k = 0.2, l = 0.7, tau = 2)
+    .nm <- names(.p)
+    # delay(y, tau) is about 5 at the arrival
+    .txt <- "y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- -0.1*y2\nalag(y2) <- l\n"
+    .f <- c(
+      "if (delay(y, tau)>3) {f(y2)<-l} else {f(y2)<-k}" = quote(l),
+      "if (delay(y, tau)>3 && delay(y, tau)<6+l) {f(y2)<-l*delay(y, tau)} else {f(y2)<-k}" = quote(
+        10 * l * exp(-k * (5 + l - tau))
+      )
+    )
+    for (.n in names(.f)) {
+      .m <- rxode2(paste0(.txt, .n), calcSens = .nm, calcSens2 = .nm, calcJac = TRUE)
+      .s <- .solve(.m, .p, et(amt = 3, time = 5, cmt = "y2") |> et(8))
+      .y2 <- bquote(3 * .(.f[[.n]]) * exp(-0.1 * (3 - l)))
+      expect_equal(.s$y2, eval(.y2, as.list(.p)), tolerance = 1e-7)
+      for (.q in .nm) {
+        .d1 <- stats::D(.y2, .q)
+        expect_equal(.s[[paste0("rx__sens_y2_BY_", .q, "__")]], eval(.d1, as.list(.p)), tolerance = 1e-6, info = .q)
+        for (.r in .nm) {
+          expect_equal(
+            .s[[paste0("rx__sens_y2_BY_", .q, "_BY_", .r, "__")]],
+            eval(stats::D(.d1, .r), as.list(.p)),
+            tolerance = 1e-6,
+            info = paste(.q, .r)
+          )
+        }
+      }
+    }
+  })
+
   test_that("alag() reading delay() uses fd at an order the jump refuses (#2780)", {
     .lag <- "d/dt(y2) <- -0.1*y2\nalag(y2) <- l*delay(y, 2)/10"
     .nm <- c("k", "l")
     .rhs <- paste0("y(0)<-10\nd/dt(y) <- -k*delay(y, 1)\n", .lag)
     expect_equal(rxode2(.rhs, calcSens = .nm, calcJac = TRUE)$eventSens, "jump")
     expect_equal(rxode2(.rhs, calcSens = .nm, calcSens2 = .nm, calcJac = TRUE)$eventSens, "fd")
+    .deriv <- sub(
+      "-0.1*y2",
+      "-0.1*y2*(1+0.3*rxDelayD(y, 1))",
+      paste0("y(0)<-10\nd/dt(y) <- -k*y\n", .lag),
+      fixed = TRUE
+    )
+    expect_equal(rxode2(.deriv, calcSens = .nm, calcSens2 = .nm, calcJac = TRUE)$eventSens, "fd")
     .time <- paste0("y(0)<-10\nd/dt(y) <- -k*y*t\n", .lag)
     expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcJac = TRUE)$eventSens, "jump")
     expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcSens3 = "l", calcJac = TRUE)$eventSens, "fd")

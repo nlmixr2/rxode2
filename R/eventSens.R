@@ -808,7 +808,7 @@
   .rhs <- paste0("rx__d_dt_", map$states, "__")
   .delay <- vapply(
     .rhs[vapply(.rhs, exists, logical(1), envir = model, inherits = FALSE)],
-    function(.n) grepl("delay(", as.character(get(.n, envir = model)), fixed = TRUE),
+    function(.n) grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(get(.n, envir = model)), perl = TRUE),
     logical(1)
   )
   !any(.delay) && (is.null(map$map3) || .rxEventSensAuto(model, map$states))
@@ -1145,7 +1145,11 @@
 #' @return symengine expression for `d(g)/dp`, or `NULL` if identically zero.
 #' @noRd
 .rxEventSensDSym <- function(sym, param, states) {
-  .hold <- .rxEventSensDelayHold(sym)
+  .br <- .rxEventSensDelayBranch(sym, function(x) .rxEventSensDSym(x, param, states))
+  if (!is.null(.br)) {
+    return(.br$d)
+  }
+  .hold <- .rxEventSensStepHold(.rxEventSensDelayHold(sym))
   sym <- .hold$sym
   ## guard on free symbols: skips zero terms and avoids D() on constants (errors)
   .vars <- .rxEventSensFreeSyms(sym)
@@ -1237,6 +1241,67 @@
   .f(symengine::Symbol(state), tau)
 }
 
+#' Differentiate an expression with an `ifelse()` that reads delay() by its arms
+#'
+#' symengine has no derivative of `ifelse()`: the unevaluated one it leaves keeps
+#' the placeholder of a held delay().
+#' @param sym symengine expression.
+#' @param op function giving the total derivative of an expression, or `NULL`.
+#' @return `NULL` when there is no such `ifelse()`, otherwise a list with the
+#'   derivative `d` (`NULL` when it is 0 in both arms).
+#' @noRd
+.rxEventSensDelayBranch <- function(sym, op) {
+  if (is.numeric(sym) || !grepl("ifelse(", as.character(sym), fixed = TRUE)) {
+    return(NULL)
+  }
+  .fns <- symengine::function_symbols(sym)
+  .txt <- vapply(seq_along(.fns), function(.i) as.character(.fns[[.i]]), character(1))
+  .w <- grep("^ifelse\\(.*\\b(delay|rxDelayD[23]?)\\(", .txt, perl = TRUE)
+  if (length(.w) == 0L) {
+    return(NULL)
+  }
+  # the outermost first
+  .fn <- .fns[[.w[which.max(nchar(.txt[.w]))]]]
+  .args <- symengine::get_args(.fn)
+  .yes <- op(symengine::subs(sym, .fn, .args[[2L]]))
+  .no <- op(symengine::subs(sym, .fn, .args[[3L]]))
+  if (is.null(.yes) && is.null(.no)) {
+    return(list(d = NULL))
+  }
+  .zero <- symengine::S(0)
+  .ifelse <- symengine::Function("ifelse")
+  list(d = .ifelse(.args[[1L]], if (is.null(.yes)) .zero else .yes, if (is.null(.no)) .zero else .no))
+}
+
+#' Hold the comparisons of a held expression that read delay()
+#'
+#' A comparison is constant between its jumps, and `symengine::subs()` does not
+#' reach a placeholder in the unevaluated `Derivative()` it leaves.
+#' @param hold result of `.rxEventSensDelayHold()`.
+#' @return `hold` with the comparisons of `sym` replaced by placeholder symbols,
+#'   listed in `steps`.
+#' @noRd
+.rxEventSensStepHold <- function(hold) {
+  hold$steps <- list()
+  if (length(hold$calls) == 0L) {
+    return(hold)
+  }
+  .re <- paste0("^(", paste(.rxSEstepFun, collapse = "|"), ")\\(.*rxEsDly_")
+  repeat {
+    .fns <- symengine::function_symbols(hold$sym)
+    .txt <- vapply(seq_along(.fns), function(.i) as.character(.fns[[.i]]), character(1))
+    .w <- grep(.re, .txt)
+    if (length(.w) == 0L) {
+      return(hold)
+    }
+    # the outermost first
+    .fn <- .fns[[.w[which.max(nchar(.txt[.w]))]]]
+    .ph <- paste0("rxEsStep_", length(hold$steps) + 1L)
+    hold$steps[[length(hold$steps) + 1L]] <- list(ph = .ph, fn = .fn)
+    hold$sym <- symengine::subs(hold$sym, .fn, symengine::Symbol(.ph))
+  }
+}
+
 #' Put the delay() calls held by `.rxEventSensDelayHold()` back
 #' @param sym symengine expression with the placeholders.
 #' @param calls `calls` of `.rxEventSensDelayHold()`.
@@ -1296,7 +1361,13 @@
       tot <- if (is.null(tot)) -.term else tot - .term
     }
   }
-  if (is.null(tot)) NULL else .rxEventSensDelayPut(tot, hold$calls)
+  if (is.null(tot)) {
+    return(NULL)
+  }
+  for (.st in hold$steps) {
+    tot <- symengine::subs(tot, symengine::Symbol(.st$ph), .st$fn)
+  }
+  .rxEventSensDelayPut(tot, hold$calls)
 }
 
 #' Read the delay() calls of an expression at a shifted time
@@ -1366,10 +1437,21 @@
 #' @noRd
 .rxEventSensD2Sym <- function(sym, p, q, states) {
   .dgp <- .rxEventSensDSym(sym, p, states)
-  if (is.null(.dgp)) {
-    return(NULL)
+  if (is.null(.dgp)) NULL else .rxEventSensD2Of(.dgp, p, q, states)
+}
+
+#' Total derivative with respect to `q` of a first derivative
+#'
+#' @param .dgp first derivative with respect to `p` (`.rxEventSensDSym()`).
+#' @inheritParams .rxEventSensD2Sym
+#' @return as `.rxEventSensD2Sym()`.
+#' @noRd
+.rxEventSensD2Of <- function(.dgp, p, q, states) {
+  .br <- .rxEventSensDelayBranch(.dgp, function(x) .rxEventSensD2Of(x, p, q, states))
+  if (!is.null(.br)) {
+    return(.br$d)
   }
-  .hold <- .rxEventSensDelayHold(.dgp)
+  .hold <- .rxEventSensStepHold(.rxEventSensDelayHold(.dgp))
   .dgp <- .hold$sym
   ## SE-mangled free symbols (see .rxEventSensFreeSyms)
   .vars <- .rxEventSensFreeSyms(.dgp)
@@ -1423,10 +1505,22 @@
 #' @noRd
 .rxEventSensD3Expr <- function(sym, p, q, r, states) {
   .dgpq <- .rxEventSensD2Sym(sym, p, q, states)
-  if (is.null(.dgpq)) {
-    return("0")
+  .d <- if (!is.null(.dgpq)) .rxEventSensD3Of(.dgpq, p, q, r, states)
+  if (is.null(.d)) "0" else rxFromSE(.d)
+}
+
+#' Total derivative with respect to `r` of a second derivative
+#'
+#' @param .dgpq second derivative (`.rxEventSensD2Sym()`).
+#' @inheritParams .rxEventSensD3Expr
+#' @return symengine expression, or `NULL` when it is 0.
+#' @noRd
+.rxEventSensD3Of <- function(.dgpq, p, q, r, states) {
+  .br <- .rxEventSensDelayBranch(.dgpq, function(x) .rxEventSensD3Of(x, p, q, r, states))
+  if (!is.null(.br)) {
+    return(.br$d)
   }
-  .hold <- .rxEventSensDelayHold(.dgpq)
+  .hold <- .rxEventSensStepHold(.rxEventSensDelayHold(.dgpq))
   .dgpq <- .hold$sym
   .vars <- .rxEventSensFreeSyms(.dgpq)
   .tot <- NULL
@@ -1489,11 +1583,7 @@
     .term <- .dSpql * .Spqr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
-  .tot <- .rxEventSensDelayChain(.tot, .hold, r, states)
-  if (is.null(.tot)) {
-    return("0")
-  }
-  rxFromSE(.tot)
+  .rxEventSensDelayChain(.tot, .hold, r, states)
 }
 
 #' rxFromSE() text of a derivative of the right-hand side
@@ -2052,7 +2142,7 @@
       # J v from the instantaneous Jacobian has no delayed-state term: a
       # delay() right-hand side takes f_t by a central difference in time,
       # which moves the delay() lookups with t (#1922)
-      if (grepl("delay(", as.character(.fSym), fixed = TRUE)) {
+      if (grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(.fSym), perl = TRUE)) {
         .e <- data.frame(k = integer(0), expr = character(0), stringsAsFactors = FALSE)
         return(structure(.e, rxFtFd = TRUE))
       }
