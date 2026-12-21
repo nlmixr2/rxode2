@@ -4097,12 +4097,18 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
     infPairs.swap(infPairs2);
-    // so do a repeat's ss record and its companions
+    // a repeat's companion copy links to its ss record's copy in the same
+    // compartment (a promoted companion has more copies than its ss record)
     std::vector<std::pair<int,int>> addlSsLinks2;
     for (const auto& pr : addlSsLinks) {
-      if (newCount[pr.first] != newCount[pr.second]) continue;
+      int s0 = newFirst[pr.second], sN = s0 + newCount[pr.second];
       for (int m = 0; m < newCount[pr.first]; ++m) {
-        addlSsLinks2.emplace_back(newFirst[pr.first] + m, newFirst[pr.second] + m);
+        int c = newFirst[pr.first] + m;
+        for (int s = s0; s < sN; ++s) {
+          if (cmtF2[s] != cmtF2[c]) continue;
+          addlSsLinks2.emplace_back(c, s);
+          break;
+        }
       }
     }
     addlSsLinks.swap(addlSsLinks2);

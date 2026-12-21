@@ -60,14 +60,17 @@ rxTest({
       test_that(
         paste0("co-timed lagged ss addl repeats keep their own records: ", .kind, " ss=", paste(.f, collapse = "/")),
         {
-          .d <- rbind(.dose(40, .f[1]), .dose(100, .f[2]))
-          .ref <- .solve(.m, .explicit(.d))
-          expect_equal(.solve(.m, .d), .ref, tolerance = 1e-5)
-          expect_equal(
-            .solve(.m, .d, tieOrder = "data"),
-            .solve(.m, .explicit(.d), tieOrder = "data"),
-            tolerance = 1e-5
-          )
+          # equal amounts make the records twins that only the link tells apart
+          for (.a in list(c(40, 100), c(100, 100))) {
+            .d <- rbind(.dose(.a[1], .f[1]), .dose(.a[2], .f[2]))
+            .ref <- .solve(.m, .explicit(.d))
+            expect_equal(.solve(.m, .d), .ref, tolerance = 1e-5)
+            expect_equal(
+              .solve(.m, .d, tieOrder = "data"),
+              .solve(.m, .explicit(.d), tieOrder = "data"),
+              tolerance = 1e-5
+            )
+          }
         }
       )
     }
@@ -100,4 +103,65 @@ rxTest({
     .y <- .link(TRUE)
     expect_equal(length(unique(.y$l[, 2])), 2L)
   })
+
+  # A split copies each record into its targets; a repeat's companion copies
+  # link to the ss record's copy in their own compartment, also when the
+  # split promotes the companion bolus to a modeled infusion
+  .splitMod <- function(directive) {
+    eval(parse(
+      text = sprintf(
+        "function() { ini({ ka <- 0.5; cl <- 1; v <- 10 }); model({ %s alag(depot) <- 2; alag(central) <- 2; dur(central) <- 3; d/dt(depot) <- -ka*depot; d/dt(central) <- ka*depot - cl/v*central }) }",
+        directive
+      )
+    ))
+  }
+  .sObs <- transform(.obs, cmt = "central")
+  .sSolve <- function(m, d, ...) {
+    suppressMessages(suppressWarnings(
+      rxSolve(m, rbind(d, .sObs), returnType = "data.frame", addlDropSs = FALSE, ...)
+    ))
+  }
+  .sDose <- function(amt, ss, rate) {
+    data.frame(
+      id = 1,
+      time = 0,
+      amt = amt,
+      ss = ss,
+      ii = 24,
+      evid = 1,
+      cmt = "depot",
+      rate = rate,
+      addl = 1
+    )
+  }
+  .sCases <- list(
+    splitInfusion = list(d = "splitInfusion(depot, depot, central);", rate = 20),
+    splitBolusInfusion = list(d = "splitBolusInfusion(depot, depot, central);", rate = 0)
+  )
+  for (.n in names(.sCases)) {
+    test_that(paste("split addl ss repeats keep their own records:", .n), {
+      .m <- suppressMessages(.splitMod(.sCases[[.n]]$d))
+      for (.f in list(c(1, 2), c(2, 1))) {
+        .d <- rbind(
+          .sDose(100, .f[1], .sCases[[.n]]$rate),
+          .sDose(100, .f[2], .sCases[[.n]]$rate)
+        )
+        for (.to in c("evid", "data")) {
+          .x <- .sSolve(.m, .d, tieOrder = .to)
+          .y <- .sSolve(.m, .explicit(.d), tieOrder = .to)
+          expect_equal(.x$depot, .y$depot, tolerance = 1e-5)
+          expect_equal(.x$central, .y$central, tolerance = 1e-5)
+        }
+        # every repeat companion links to an ss record in its own compartment
+        .t <- suppressMessages(suppressWarnings(
+          etTrans(rbind(.d, .sObs), .m, addlDropSs = FALSE)
+        ))
+        .df <- as.data.frame(.t)
+        .l <- matrix(attr(.t, "rxDoseRow"), ncol = 2, byrow = TRUE)
+        expect_equal(.df$CMT[.l[, 1]], .df$CMT[.l[, 2]])
+        .rep <- .l[.df$TIME[.l[, 2]] >= 24, , drop = FALSE]
+        expect_equal(nrow(.rep), nrow(.l[.df$TIME[.l[, 2]] < 24, , drop = FALSE]))
+      }
+    })
+  }
 })
