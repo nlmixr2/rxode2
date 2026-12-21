@@ -2186,6 +2186,9 @@
   their durations may not be the ones intended.  An `addl` repeat of
   a classic infusion record now counts as open from its own time when pairing
   them (#2751).
+- That warning no longer fires for `ss = 2` doses with one `ii` and start time
+  when one of their stops is an `addl` repeat of another stop record: the
+  repeat counts as a stop when it occurs (#2781).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
