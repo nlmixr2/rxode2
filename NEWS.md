@@ -2178,6 +2178,7 @@
   stop that follows it when no other start fits, so the profile matches the
   same doses written as data rows when each dose's records are written
   together; a time-sorted table does not say which records are whose (#2732).
+  Companions written before their ss record are linked to it too (#2749).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
