@@ -1455,6 +1455,14 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
+// Sets which compartment carries each modeled dur()/rate()/infusion-duration/f() term.
+static inline void armSSKind(esSSReg *r, int whI, int cmt, double f) {
+  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
+  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
+  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+}
+
 // Returns the index it registered the dose at, -1 when it registered none.
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                             int extraN0, double dur, double t0, double xout,
@@ -1472,10 +1480,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
   if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
-  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
-  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
-  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
-  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  armSSKind(r, whI, cmt, f);
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
