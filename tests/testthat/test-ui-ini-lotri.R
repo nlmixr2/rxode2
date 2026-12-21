@@ -99,5 +99,12 @@ rxTest({
       })
     }
     expect_equal(nrow(.tryBad()$iniDf), 0L)
+    # an error after a helper ran ini() drops it too
+    .helperBad <- function() {
+      .iniHelper()
+      stop("after the helper")
+    }
+    expect_error(.helperBad(), "after the helper")
+    expect_equal(nrow(.noIni()$iniDf), 0L)
   })
 })
