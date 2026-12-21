@@ -254,6 +254,14 @@ rxTest({
     on.exit(unlink(paste0(.f, "*")), add = TRUE)
     .c <- as.data.frame(rxSolve(.m, .df2, file = .f, chunkSize = 1))
     expect_equal(.c$rx__sens_central_BY_tau__, rep(.a$rx__sens_central_BY_tau__, 2), tolerance = 1e-6)
+    # the second-order jump, unchunked and chunked
+    .m2 <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .a2 <- as.data.frame(rxSolve(.m2, .ev, params = .p))$rx__sens_central_BY_tau_BY_tau__
+    expect_gt(max(abs(.a2)), 0)
+    .b2 <- as.data.frame(rxSolve(.m2, .df))$rx__sens_central_BY_tau_BY_tau__
+    expect_equal(.b2, .a2, tolerance = 1e-6)
+    .c2 <- as.data.frame(rxSolve(.m2, .df2, file = .f, chunkSize = 1))$rx__sens_central_BY_tau_BY_tau__
+    expect_equal(.c2, rep(.a2, 2), tolerance = 1e-6)
   })
 
   test_that("a chunked solve applies the jump once", {
