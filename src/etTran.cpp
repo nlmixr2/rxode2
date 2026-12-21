@@ -1651,6 +1651,27 @@ static inline int etTransPromotedDoseRow(int idxIn, int cur) {
   return idxIn >= 0 ? idxIn : cur;
 }
 
+// Input row -> output row (0-based, in outPre order) of each dose row's own
+// record, by input row and, when cmt is given, by input row and compartment.
+// Not the time knot (evid 8) carrying its covariates, which can sort before
+// it with tieOrder = "data" (#2619).
+static void etTransLinkInputRows(const std::vector<int>& outPre,
+                                 const std::vector<int>& idxInput,
+                                 const std::vector<char>& recImplied,
+                                 const std::vector<int>& evid,
+                                 const std::vector<int>& cmt,
+                                 std::unordered_map<int, int>& inputRow,
+                                 std::map<std::pair<int, int>, int>& inputRowCmt) {
+  bool hasImplied = recImplied.size() == idxInput.size();
+  bool hasCmt = cmt.size() == idxInput.size();
+  for (int r = 0; r < (int)outPre.size(); ++r) {
+    int q = outPre[r];
+    if (idxInput[q] < 0 || (hasImplied && recImplied[q]) || evid[q] == 8) continue;
+    inputRow.emplace(idxInput[q], r);
+    if (hasCmt) inputRowCmt.emplace(std::make_pair(idxInput[q], cmt[q]), r);
+  }
+}
+
 // (record, linked) 1-based output-row pairs from `link`, the input row each
 // record is linked to (-1 for none), to the record standing in for that input
 // row, which carries its covariates: the records a dose row expands to
@@ -1671,18 +1692,11 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   }
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
-  bool hasImplied = recImplied.size() == idxInput.size();
   bool hasCmt = cmt.size() == idxInput.size();
   std::unordered_map<int, int> inputRow;
   std::map<std::pair<int, int>, int> inputRowCmt;
-  for (int r = 0; r < (int)outPre.size(); ++r) {
-    int q = outPre[r];
-    // the row's own record, not the time knot (evid 8) carrying its covariates,
-    // which can sort before it with tieOrder = "data" (#2619)
-    if (idxInput[q] < 0 || (hasImplied && recImplied[q]) || evid[q] == 8) continue;
-    inputRow.emplace(idxInput[q], r);
-    if (hasCmt) inputRowCmt.emplace(std::make_pair(idxInput[q], cmt[q]), r);
-  }
+  etTransLinkInputRows(outPre, idxInput, recImplied, evid, cmt,
+                       inputRow, inputRowCmt);
   std::vector<int> ret;
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int p = link[outPre[r]];

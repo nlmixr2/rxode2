@@ -5938,6 +5938,28 @@ static inline bool ssLagIsTwin(rx_solving_options_ind *ind, int j, int ssIxds,
     (!sameIi || getIiNumber(ind, j) == getIiNumber(ind, ssIxds));
 }
 
+// The number of earlier twins (from t in [from, ssIxds)) that take none of the
+// unlinked matches following ssIxds (#2619)
+template <typename Match>
+static int ssLagEarlierTwinsSkipped(rx_solving_options_ind *ind, int from,
+                                    int ssIxds, bool sameIi, Match match) {
+  int skip = 0;
+  for (int t = from; t < ssIxds; ++t) {
+    // twins with another ss flag sort apart from their companions, which keep
+    // the data order: no rank can tell their records apart, so they do not count
+    if (!ssLagIsTwin(ind, t, ssIxds, sameIi) ||
+        getEvid(ind, ind->idose[t]) != getEvid(ind, ind->idose[ssIxds])) continue;
+    bool linked = false, before = false;
+    for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
+      if (!match(j)) continue;
+      linked = ssLagCompanionOf(ind, j, t) == 1;
+      if (j > t && j < ssIxds && ssLagCompanionOf(ind, j, ssIxds) == -1) before = true;
+    }
+    if (!linked && !before) skip++;
+  }
+  return skip;
+}
+
 // The dose index of ssIxds's companion among the doses `match` accepts, or -1:
 // the one linked to it when there is one; else, without links, companions
 // follow their records in order, so the k-th unlinked twin takes the k-th
@@ -5959,20 +5981,7 @@ static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
   // follow this record (records sorted by evid keep every companion after every
   // ss record); a twin whose unlinked matches already sit before this record
   // (tieOrder = "data" keeps each record's companions after it) takes none.
-  int skip = 0;
-  for (int t = from; t < ssIxds; ++t) {
-    // twins with another ss flag sort apart from their companions, which keep
-    // the data order: no rank can tell their records apart, so they do not count
-    if (!ssLagIsTwin(ind, t, ssIxds, sameIi) ||
-        getEvid(ind, ind->idose[t]) != getEvid(ind, ind->idose[ssIxds])) continue;
-    bool linked = false, before = false;
-    for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
-      if (!match(j)) continue;
-      linked = ssLagCompanionOf(ind, j, t) == 1;
-      if (j > t && j < ssIxds && ssLagCompanionOf(ind, j, ssIxds) == -1) before = true;
-    }
-    if (!linked && !before) skip++;
-  }
+  int skip = ssLagEarlierTwinsSkipped(ind, from, ssIxds, sameIi, match);
   for (int j = ssIxds + 1; j < ind->ndoses; ++j) {
     if (!match(j) || ssLagCompanionOf(ind, j, ssIxds) != -1) continue;
     if (skip == 0) return j;
