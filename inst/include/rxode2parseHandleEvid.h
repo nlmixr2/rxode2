@@ -321,6 +321,54 @@ static inline int handleTlastInlineUpateDosingInformation(rx_solving_options_ind
   return 1;
 }
 
+// Boluses (and phantom doses) given at one time into one compartment add up in podo()/dose()
+// (#2755).  handleTlastInline() can run more than once for a record, so the
+// records already counted at the compartment's last dose time are kept per
+// thread with the running sum after each; a history restored to an earlier
+// sum (or changed by an infusion) is matched through that sum.
+struct rxSameTimeDose { int id, cmt, rec; double time, sum; };
+static inline std::vector<rxSameTimeDose>& rxSameTimeDoses() {
+  RX_TLS_OBJ(static, std::vector<rxSameTimeDose>, v);
+  return v;
+}
+static inline int rxSameTimeDoseRec(rx_solving_options_ind *ind) {
+  return (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
+}
+static inline int rxSameTimeDoseBolus(rx_solving_options_ind *ind) {
+  return ind->whI == EVIDF_NORMAL && (ind->wh0 == EVID0_REGULAR || ind->wh0 == EVID0_PHANTOM);
+}
+// a dose at a new time for its compartment: the kept records start over
+static inline void rxSameTimeDoseStart(rx_solving_options_ind *ind, double time, double amt) {
+  std::vector<rxSameTimeDose> &v = rxSameTimeDoses();
+  int id = (int)ind->id, cmt = ind->cmt;
+  for (size_t k = v.size(); k--;) {
+    if (v[k].id != id || v[k].cmt == cmt) v.erase(v.begin() + k);
+  }
+  if (rxSameTimeDoseBolus(ind)) v.push_back(rxSameTimeDose{id, cmt, rxSameTimeDoseRec(ind), time, amt});
+}
+// a bolus at the compartment's last dose time: add it unless it is already counted
+static inline void rxSameTimeDoseAdd(rx_solving_options_ind *ind, double time, double amt) {
+  if (!rxSameTimeDoseBolus(ind)) return;
+  std::vector<rxSameTimeDose> &v = rxSameTimeDoses();
+  int id = (int)ind->id, cmt = ind->cmt, rec = rxSameTimeDoseRec(ind);
+  double cur = ind->curDoseS[cmt];
+  long last = -1;
+  for (size_t k = 0; k < v.size(); ++k) {
+    if (v[k].id == id && v[k].cmt == cmt && v[k].time == time && v[k].sum == cur) last = (long)k;
+  }
+  if (last < 0) return;
+  for (long k = 0; k <= last; ++k) {
+    if (v[k].id == id && v[k].cmt == cmt && v[k].rec == rec) return;
+  }
+  for (size_t k = v.size(); k-- > (size_t)last + 1;) {
+    if (v[k].id == id && v[k].cmt == cmt) v.erase(v.begin() + k);
+  }
+  cur += amt;
+  v.push_back(rxSameTimeDose{id, cmt, rec, time, cur});
+  ind->curDose = cur;
+  ind->curDoseS[cmt] = cur;
+}
+
 static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) {
   rx_solving_options *op = &op_global;
   double _time = *time + ind->curShift;
@@ -330,13 +378,16 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
   } else {
     evid = getEvid(ind, ind->ix[ind->idx]);
   }
-  if (op->neq + op->extraCmt != 0 &&
-      isDose(evid) &&
-      ind->cmt >= 0 &&
-      ind->cmt < op->neq + op->extraCmt &&
-      ind->tlastS[ind->cmt] != _time) {
+  if (op->neq + op->extraCmt == 0 || !isDose(evid) ||
+      ind->cmt < 0 || ind->cmt >= op->neq + op->extraCmt) {
+    return;
+  }
+  if (ind->tlastS[ind->cmt] == _time) {
+    rxSameTimeDoseAdd(ind, _time, getDoseIndex(ind, ind->idx));
+  } else {
     double curDose = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
     if (handleTlastInlineUpateDosingInformation(ind, &curDose, &tinf) == 0) return;
+    rxSameTimeDoseStart(ind, _time, curDose);
     ind->dosenum++;
     ind->tlast = _time;
     ind->curDose = curDose;
