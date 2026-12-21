@@ -1540,6 +1540,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Jump event sensitivities of two co-timed steady-state doses into one
+  compartment with a modeled `rate()` or `dur()` now agree with finite
+  differences.  The second regimen's window took the first dose's amount, so
+  its stop jumped by the wrong amount (#2738).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
