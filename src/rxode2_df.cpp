@@ -486,6 +486,18 @@ static inline void rxDfWalkCancelRecord(rxDfWalkState *w, int i, int evid, doubl
   w->lastCancelPos = i;
 }
 
+// a cancel record the solve cancelled cancels nothing
+static inline void rxDfWalkCancelPending(rxDfWalkState *w, int i, int evid, bool cancelled, double curT) {
+  if (!cancelled && isPendingCancelRecord(w->ind, w->rx, w->ind->ix[i])) {
+    rxDfWalkCancelRecord(w, i, evid, curT);
+  }
+}
+
+// count-only walk: the dose columns take the dose, so the count keeps the same dose index
+static inline void rxDfWalkCount(rxDfWalkState *w, int evid) {
+  if (w->doDose && isDose(evid)) w->di++;
+}
+
 // Walk record position i (time order) of the subject; positions must be
 // walked in order from 0.  Returns RXDF_SKIP, RXDF_LHS, RXDF_ROW or RXDF_KNOT
 // (or RXDF_BAD) and fills out[0..RXDF_OUT_N-1].  The caller calls calc_lhs()
@@ -504,10 +516,7 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   if (evid != 8 && isDose(evid) && !w->countOnly) {
     cancelled = rxDfWalkDoseStart(w, i, evid, &curT);
   }
-  // a cancel record the solve cancelled cancels nothing
-  if (!cancelled && isPendingCancelRecord(ind, w->rx, ind->ix[i])) {
-    rxDfWalkCancelRecord(w, i, evid, curT);
-  }
+  rxDfWalkCancelPending(w, i, evid, cancelled, curT);
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
     out[RXDF_OUT_NEWIND] = 1;
@@ -520,8 +529,7 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
   if (!outRow) return RXDF_LHS;
   if (w->countOnly) {
-    // the dose columns take the dose, so the count keeps the same dose index
-    if (w->doDose && isDose(evid)) w->di++;
+    rxDfWalkCount(w, evid);
     return RXDF_ROW;
   }
   rxDfWalkRowCols(w, i, evid, out);
