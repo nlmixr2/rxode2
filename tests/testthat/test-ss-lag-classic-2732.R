@@ -3,49 +3,12 @@ rxTest({
   # group: ss record, INFRM, start, stop in data order) keep their own
   # companions, whatever their ss flags, as the same doses written as data
   # rows do (rxode2#2732)
-  .mod <- function(kind) {
-    .extra <- switch(kind, mrate = "rate(central) <- 20;", mdur = "dur(central) <- 3;", "")
-    eval(parse(
-      text = sprintf(
-        "function() { ini({ cl <- 1; v <- 10 }); model({ alag(central) <- 2; %s d/dt(central) <- -cl/v*central }) }",
-        .extra
-      )
-    ))
-  }
-  .obs <- data.frame(
-    id = 1,
-    time = seq(0.5, 30, by = 0.5),
-    amt = 0,
-    ss = 0,
-    ii = 0,
-    evid = 0,
-    cmt = "central",
-    rate = 0
-  )
-  .dose <- function(kind, amt, ss) {
-    data.frame(
-      id = 1,
-      time = 0,
-      amt = amt,
-      ss = ss,
-      ii = 24,
-      evid = 1,
-      cmt = "central",
-      rate = switch(kind, drate = 20, ddur = amt / 3, mrate = -1, mdur = -2)
-    )
-  }
-  # the classic records etTrans() makes of one dose row
-  .hand <- function(m, d) {
-    .x <- as.data.frame(etTrans(rbind(d, .obs[1, ]), m))
-    .x <- .x[.x$EVID >= 100, ]
-    data.frame(id = 1, time = .x$TIME, amt = .x$AMT, ii = .x$II, evid = .x$EVID, cmt = "central")
-  }
-  .solve <- function(m, d, obs, ...) {
-    suppressMessages(suppressWarnings(
-      rxSolve(m, rbind(d, obs), returnType = "data.frame", ...)$central
-    ))
-  }
-  .handObs <- .obs[, c("id", "time", "amt", "ii", "evid", "cmt")]
+  .mod <- .ssLagMod
+  .obs <- .ssLagObs
+  .dose <- .ssLagDose
+  .hand <- .ssLagHand
+  .solve <- .ssLagSolve
+  .handObs <- .ssLagHandObs
   for (.kind in c("drate", "ddur", "mrate", "mdur")) {
     .m <- suppressMessages(.mod(.kind))
     test_that(paste("hand-encoded co-timed lagged ss twins keep their own records:", .kind), {
@@ -121,13 +84,7 @@ rxTest({
   test_that("hand-encoded lagged ss start repeated by addl keeps its records", {
     .o <- transform(.handObs, addl = 0, time = .handObs$time * 2.5)
     .oData <- transform(.obs, addl = 0, time = .obs$time * 2.5)
-    .addl <- function(m, d) {
-      .h <- transform(.hand(m, d), addl = 0)
-      .rep <- .h$ii == 0 & .h$evid %% 100 == 1
-      .h$ii[.rep] <- 24
-      .h$addl[.rep] <- 2
-      .h
-    }
+    .addl <- .ssLagAddl
     for (.kind in c("drate", "ddur", "mrate", "mdur")) {
       .m <- suppressMessages(.mod(.kind))
       for (.f in list(c(1, 2), c(2, 1), c(1, 1))) {
@@ -179,100 +136,6 @@ rxTest({
     .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
     .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
     expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
-    # a stop repeating with the start's ii and addl that begins one interval
-    # late, an extra stop for the first dose after it, and a fourth start:
-    # the repeating stop is not the first dose's (rxode2#2787)
-    .late <- transform(.sp, time = .sp$time + 24, ii = 24, addl = 2)
-    .fourth <- transform(.st, time = .st$time + 72)
-    .written <- rbind(
-      .h,
-      .st,
-      transform(.st, time = .st$time + 24),
-      transform(.st, time = .st$time + 48),
-      .fourth,
-      transform(.sp, time = .sp$time + 24),
-      transform(.sp, time = .sp$time + 48),
-      transform(.sp, time = .sp$time + 72),
-      .sp
-    )
-    .o3 <- transform(.o, time = .o$time * 1.2)
-    .want <- .solve(.m, .written, .o3)
-    for (.order in list(c(1, 2), c(2, 1))) {
-      .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .fourth, rbind(.late, .sp)[.order, ])
-      expect_equal(.solve(.m, .viaAddl, .o3), .want, tolerance = 1e-5, label = paste(.order, collapse = "/"))
-    }
-    # the stop left over is an addl repeat of another stop, or follows a plain
-    # start written after the repeating stop
-    .at <- function(r, t, ...) transform(r, time = r$time + t, ...)
-    .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .fourth, .late)
-    .written <- .written[seq_len(nrow(.written) - 1), ]
-    for (.extra in list(
-      list(rbind(.at(.st, 1), .at(.sp, -2, ii = 2, addl = 1)), rbind(.at(.st, 1), .at(.sp, -2), .sp)),
-      list(rbind(.at(.st, 2), .sp, .at(.sp, 35)), rbind(.at(.st, 2), .sp, .at(.sp, 35)))
-    )) {
-      expect_equal(
-        .solve(.m, rbind(.viaAddl, .extra[[1]]), .o3),
-        .solve(.m, rbind(.written, .extra[[2]]), .o3),
-        tolerance = 1e-5
-      )
-    }
-    # an infusion longer than ii keeps its stop when a later stop follows it
-    .a <- .dose("drate", 600, 1)
-    .plain <- data.frame(id = 1, time = 70, amt = 20, ii = 0, evid = 10101, cmt = "central", addl = 0)
-    .got <- .solve(.m, rbind(.addl(.m, .a), .plain, transform(.plain, time = 72, amt = -20)), .o3)
-    .want <- .solve(
-      .m,
-      rbind(transform(.a, addl = 2), transform(.a, time = 70, ss = 0, ii = 0, addl = 0, amt = 40)),
-      transform(.oData, time = .oData$time * 1.2)
-    )
-    expect_equal(.got, .want, tolerance = 1e-5)
-    # nor when a plain start between its repeats is written before its stop:
-    # the stop's repeats close the start's own repeats, not that start
-    .r <- .addl(.m, .a)
-    .stop <- .r$amt < 0 & .r$evid %% 100 == 1
-    .got <- .solve(
-      .m,
-      rbind(
-        .r[!.stop, ],
-        transform(.plain, time = 35),
-        .r[.stop, ],
-        transform(.plain, time = 37, amt = -20),
-        transform(.plain, time = 0),
-        transform(.plain, time = 2, amt = -20)
-      ),
-      .o3
-    )
-    .want <- .solve(
-      .m,
-      rbind(
-        transform(.a, addl = 2),
-        transform(.a, time = 35, ss = 0, ii = 0, addl = 0, amt = 40),
-        transform(.a, time = 0, ss = 0, ii = 0, addl = 0, amt = 40)
-      ),
-      transform(.oData, time = .oData$time * 1.2)
-    )
-    expect_equal(.got, .want, tolerance = 1e-5)
-    # nor when a later series without an ss record has a stop left over
-    .tw <- .dose("drate", 40, 2)
-    .b <- transform(.plain, time = 100, ii = 24, addl = 2)
-    .got <- .solve(
-      .m,
-      rbind(
-        .r,
-        .addl(.m, .tw),
-        .b,
-        transform(.plain, time = 172),
-        transform(.b, time = 126, amt = -20),
-        transform(.plain, time = 102, amt = -20)
-      ),
-      .o3
-    )
-    .want <- .solve(
-      .m,
-      rbind(transform(rbind(.a, .tw), addl = 2), transform(.a, time = 100, ss = 0, addl = 3, amt = 40)),
-      transform(.oData, time = .oData$time * 1.2)
-    )
-    expect_equal(.got, .want, tolerance = 1e-5)
     # an INFRM that carries addl keeps its ii, and its link
     .h <- .addl(.m, .dose("drate", 100, 1))
     .h$addl[.h$evid %% 100 == 8] <- 2
