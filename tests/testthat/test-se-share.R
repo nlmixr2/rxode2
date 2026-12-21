@@ -63,6 +63,12 @@ rxTest({
     }
     .sh <- .rxSeShare(list(symengine::S("log(2*pi)*b")))
     expect_false("pi" %in% rxModelVars(paste0("z=", .sh$text))$params)
+    # a string and a function named pi are kept
+    .s <- rxS("a=(arm==\"drug-pi\")*pi", TRUE, FALSE)
+    .txt <- .rxSeShare(list(.s$a))$text
+    expect_match(.txt, "\"drug-pi\"", fixed = TRUE)
+    expect_match(.txt, "M_PI", fixed = TRUE)
+    expect_identical(gsub(.rxSePiRe, "M_PI", "pi(x,pi)", perl = TRUE), "pi(x,M_PI)")
   })
 
   test_that(".rxSens(share = TRUE) adds no pi parameter (#2834)", {

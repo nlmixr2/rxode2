@@ -1294,6 +1294,9 @@
   inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
+# the constant `pi` in rxFromSE() text: not inside a string, another name or a call `pi()`
+.rxSePiRe <- "\"[^\"]*\"(*SKIP)(*FAIL)|(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])"
+
 #' Write symengine expressions with their common sub-expressions shared
 #'
 #' The entries of a derivative table repeat the same factors (the partial derivatives of the right-hand side, the
@@ -1348,7 +1351,7 @@
     if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (rxFromSE() leaves a `pi` on its own or as an argument, constant or symbol, which rxode2 reads as a parameter)
-      .t <- gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.])", "M_PI", rxode2::rxFromSE(.e0), perl = TRUE)
+      .t <- gsub(.rxSePiRe, "M_PI", rxode2::rxFromSE(.e0), perl = TRUE)
     } else {
       .kt <- vapply(.n$kids, .write, "")
       .t <- NULL
