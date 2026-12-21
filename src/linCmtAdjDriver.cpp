@@ -129,6 +129,22 @@ static bool infusionOverlaps(const rxLcAdjReq *q, int j, int stop) {
   return false;
 }
 
+// the last row of an infusion starting at row k (record rec): up to its stop record when one follows (stop set), else
+// while the rate stays on
+static int infusionLastRow(const LcRow *rows, int nt, const std::vector<int> &ti, const std::vector<int> &stops,
+                           int rec, int k, int &stop) {
+  int ke = k;
+  stop = -1;
+  for (size_t s = 0; s < stops.size() && stop < 0; s++)
+    if (stops[s] > rec) stop = stops[s];
+  if (stop < 0) {
+    while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
+  } else {
+    while (ke + 1 < nt && ti[ke + 1] <= stop) ke++;
+  }
+  return ke;
+}
+
 // one infusion record: start bar of its first row, stop bar of the last row up to its stop record, rate bars of those
 // rows. Another infusion starting before this one stops is not covered (two rates would add in the rows); a start
 // where this one stops (the total rate changes at one time) is: the rows end at the stop record
@@ -139,17 +155,10 @@ static int chainInfusion(rxLcAdjReq *q, const LcRow *rows, int nt, const std::ve
   if (ss && dependsOn(d.dL, q->ncs)) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
   if (rows[k].rec.rd == 0.0 && rows[k].rec.rc == 0.0)
     return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
-  int ke = k;
   int stop = -1;
-  for (size_t s = 0; s < stops.size() && stop < 0; s++)
-    if (stops[s] > q->doseRec[j]) stop = stops[s];
-  if (stop < 0) {
-    while (ke + 1 < nt && (rows[ke + 1].rec.rd != 0.0 || rows[ke + 1].rec.rc != 0.0)) ke++;
-  } else {
-    while (ke + 1 < nt && ti[ke + 1] <= stop) ke++;
-    if (rows[ke].rec.rd == 0.0 && rows[ke].rec.rc == 0.0)
-      return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
-  }
+  const int ke = infusionLastRow(rows, nt, ti, stops, q->doseRec[j], k, stop);
+  if (stop >= 0 && rows[ke].rec.rd == 0.0 && rows[ke].rec.rc == 0.0)
+    return refuse(q, 24, "not covered: an infusion record whose rate is not on the tape");
   if (infusionOverlaps(q, j, stop)) return refuse(q, 22, "not covered: overlapping infusions");
   double rBar = 0.0;
   for (int r = k; r <= ke; r++) rBar += rateBar(rows[r], &rbar[(size_t)r * 7]);
@@ -170,6 +179,16 @@ static int doseRowOf(const LcRow *rows, int nt, const std::vector<int> &ti, int 
   return k >= 0 && rows[k].rec.ss != 0 && !rows[k].rec.carry ? -2 : k;
 }
 
+// a bolus record's bars: amount and lag-time terms on its row (0 with why set when not covered)
+static int chainBolus(rxLcAdjReq *q, const LcRow *rows, const std::vector<double> &rbar, int k, const DoseIn &d) {
+  const int ncs = q->ncs;
+  if (rows[k].rec.ss != 0 && dependsOn(d.dL, ncs))
+    return refuse(q, 23, "not covered: a lag time on a steady-state dose");
+  const double *rb = &rbar[(size_t)k * 7];
+  for (int m = 0; m < ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
+  return 1;
+}
+
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt,
                      const std::vector<int> &ti, const std::vector<double> &pbar, const std::vector<double> &rbar,
@@ -188,10 +207,7 @@ static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcR
       if (!chainInfusion(q, rows, nt, ti, rbar, stops, j, k, d)) return 0;
       continue;
     }
-    if (rows[k].rec.ss != 0 && dependsOn(d.dL, ncs))
-      return refuse(q, 23, "not covered: a lag time on a steady-state dose");
-    const double *rb = &rbar[(size_t)k * 7];
-    for (int m = 0; m < ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + rb[1] * val(d.dL, m);
+    if (!chainBolus(q, rows, rbar, k, d)) return 0;
   }
   return 1;
 }
