@@ -1285,8 +1285,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
     int ncov = op->ncov;
     indSample = ind;
     // a given record's covariates (getModeledAtRecord(), esModeledAtRec), as
-    // the timed read below takes them; a spline reads at that record's time
+    // the timed read below takes them, unless a repeat's alag() reads its lag
+    // parent; a spline or a sampled subject reads at that record's time
     int recRow = ind->recCovPos > 0 ? rxRecCovRow(ind, ind->recCovPos - 1) : -1;
+    int timeIdx = recRow >= 0 ? ind->recCovPos - 1 : idx;
     if (op->do_par_cov) {
       for (k = ncov; k--;) {
         if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
@@ -1294,7 +1296,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           if (is_locf == -1) is_locf = op->is_locf;
           if (rxIsSplineInterp(is_locf)) {
             // smooth in time: read at the data time of record idx
-            rxSetSplineCov(getAllTimes(ind, ind->ix[recRow >= 0 ? ind->recCovPos - 1 : idx]), k, is_locf, op, ind,
+            rxSetSplineCov(getAllTimes(ind, ind->ix[timeIdx]), k, is_locf, op, ind,
                            (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) ?
                            rxCovSampleInd(ind, rx, k) : ind);
             continue;
@@ -1308,7 +1310,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             indSample = rxCovSampleInd(ind, rx, k);
             // the sampled subject at the data time of this subject's record idx
             ind->par_ptr[op->par_cov[k]-1] =
-              rxApproxCovData(getAllTimes(ind, ind->ix[idx]), k, is_locf, op, indSample);
+              rxApproxCovData(getAllTimes(ind, ind->ix[timeIdx]), k, is_locf, op, indSample);
             ind->cacheME=0;
             continue;
           } else {
@@ -1320,7 +1322,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           if (is_locf == 2 && ind->lagParent > 0) idxSample = ind->lagParent - 1;
           // cov_ptr is laid out by the data records (n_all_times_orig)
           double *y = indSample->cov_ptr + indSample->n_all_times_orig*k;
-          if (recRow >= 0) {
+          if (recRow >= 0 && idxSample == idx) {
             ind->par_ptr[op->par_cov[k]-1] = rxRecValue(recRow, y, is_locf, ind, op);
             ind->cacheME=0;
             continue;
