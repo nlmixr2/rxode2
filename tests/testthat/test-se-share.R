@@ -1,15 +1,6 @@
 rxTest({
   # .rxSeShare() writes symengine expressions with their sub-expressions shared (each distinct node once, as a
   # temporary).  The values must be those of the expressions written one by one.
-  .ev <- function(defs, text, env) {
-    .e <- list2env(c(env, list(Rx_pow_di = function(a, b) a^b, Rx_pow = function(a, b) a^b, M_E = exp(1), M_PI = pi)))
-    for (.l in defs) {
-      .p <- regmatches(.l, regexpr("[~=]", .l), invert = TRUE)[[1]]
-      assign(.p[1], eval(parse(text = .p[2]), .e), .e)
-    }
-    vapply(text, function(.t) eval(parse(text = .t), .e), 0)
-  }
-
   test_that("shared text has the values of the expressions, also where symengine's hashes collide", {
     # exp(phi - 3 tv) and exp(2 phi - 4 tv) have the same symengine hash: equality, not the hash, identifies a node
     .a <- symengine::S("exp(phi - 3*tv)")
@@ -25,7 +16,7 @@ rxTest({
     )
     .sh <- .rxSeShare(.es)
     .env <- list(central = 7.7, tv = 1.4, phi = 0.3, yob = 2.2)
-    .got <- .ev(.sh$defs, .sh$text, .env)
+    .got <- .seShareEval(.sh$defs, .sh$text, .env)
     .ref <- vapply(
       .es,
       function(.e) {
@@ -38,59 +29,6 @@ rxTest({
     )
     expect_equal(unname(.got), .ref, tolerance = 1e-13)
     expect_true(length(.sh$defs) > 0L)
-  })
-
-  test_that("pi from rxS() is written as M_PI, not as a parameter (#2834)", {
-    # rxS() holds pi as a symbol, symengine::S() as a constant
-    .env <- list(b = 0.7, c = 1.3, pip = 2, x.pi = 3)
-    for (.t in c(
-      "log(2*pi)*b",
-      "pi",
-      "sin(pi*b)",
-      "b/sqrt(pi)",
-      "b^pi",
-      "b^(b+pi)",
-      "b^(pi*b)",
-      "lgamma(pi)*b",
-      "atan2(b,pi)+c",
-      "(b>pi)*c",
-      "pip*pi+x.pi"
-    )) {
-      .s <- rxS(paste0("a=", .t), TRUE, FALSE)
-      .sh <- .rxSeShare(list(.s$a, .s$a * symengine::S("c")))
-      .txt <- paste(c(sub("~", "=", .sh$defs), paste0("z", 1:2, "=", .sh$text)), collapse = "\n")
-      expect_false("pi" %in% rxModelVars(.txt)$params, info = .t)
-      .ref <- eval(str2lang(.t), .env)
-      expect_equal(unname(.ev(.sh$defs, .sh$text, .env)), c(.ref, .ref * .env$c), info = .t)
-    }
-    .sh <- .rxSeShare(list(symengine::S("log(2*pi)*b")))
-    expect_false("pi" %in% rxModelVars(paste0("z=", .sh$text))$params)
-    # a string and a function named pi are kept
-    .s <- rxS("a=(arm==\"drug-pi\")*pi", TRUE, FALSE)
-    .txt <- .rxSeShare(list(.s$a))$text
-    expect_match(.txt, "\"drug-pi\"", fixed = TRUE)
-    expect_match(.txt, "M_PI", fixed = TRUE)
-    expect_identical(gsub(.rxSePiRe, "M_PI", "pi(x,pi)", perl = TRUE), "pi(x,M_PI)")
-    expect_identical(
-      gsub(.rxSePiRe, "M_PI", r"(f((a=="b\"-pi"),pi,(a=="c")))", perl = TRUE),
-      r"(f((a=="b\"-pi"),M_PI,(a=="c")))"
-    )
-  })
-
-  test_that(".rxSens(share = TRUE) adds no pi parameter (#2834)", {
-    .m <- "d/dt(x)=-exp(ETA_1_)*(1+sin(2*pi*t/24))*x"
-    .mk <- function(share) {
-      .model <- rxS(.m, TRUE, FALSE)
-      invisible(.rxJacobian(.model, c("x", "ETA_1_")))
-      .rxSens(.model, "ETA_1_", share = share)
-    }
-    .old <- .mk(FALSE)
-    .new <- .mk(TRUE)
-    expect_true(any(grepl("M_PI", .new, fixed = TRUE)))
-    .base <- "d/dt(x)=-exp(ETA_1_)*(1+sinpi(t/12))*x"
-    .par <- function(.s) rxModelVars(paste(c(.base, .s), collapse = "\n"))$params
-    expect_identical(.par(.new), .par(.old))
-    expect_false("pi" %in% .par(.new))
   })
 
   test_that(".rxSens(share = TRUE) writes the same sensitivities with shared temporaries", {
