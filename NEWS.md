@@ -2174,7 +2174,9 @@
   steady-state infusions with different `ss` flags now solve as the same
   regimen written as explicit rows: each repeat's companion records link to
   the repeat's own steady-state record (`rxDoseRow`), instead of pairing by
-  rank with another regimen's (#2709).
+  rank with another regimen's (#2709).  With `doseAtRecord = TRUE` those
+  companions, such as the stop of a repeated steady-state infusion, now read
+  the repeat's covariates, as the first dose's companions already did.
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
