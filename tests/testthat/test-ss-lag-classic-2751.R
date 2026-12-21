@@ -505,7 +505,7 @@ rxTest({
       expect_equal(.got, .solve(.data), tolerance = 1e-5, label = paste(.c, collapse = "/"))
     }
   })
-  test_that("grouped repeats pair as their rows do, and a reset ends them (#2782)", {
+  test_that("grouped repeats pair as their rows do; resets (#2782)", {
     .row <- function(time, evid, amt, ii = 0, addl = 0, rate = 0, ss = 0) {
       data.frame(
         id = 1,
@@ -541,19 +541,29 @@ rxTest({
     )
     .data <- rbind(.row(0, 1, 200, 24, 1, rate = 20), .row(5, 1, 40, 24, 1, rate = 20))
     expect_equal(.solve(.mf, .hand), .solve(.mf, .data), tolerance = 1e-5)
-    # a reset (at 11) ends the repeat (8 to 13) before the ss dose
-    .hand <- rbind(
-      .row(0, 10101, 20, 8, 1),
-      .row(5, 10101, -20, 8, 1),
-      .row(11, 3, 0),
-      .row(20, 10109, 20, 24),
-      .row(20, 10108, -20, 24),
-      .row(20, 10101, 20),
-      .row(22, 10101, -20)
+    # a reset (at 12) inside an ss infusion: its stop is its own
+    .p <- rbind(
+      .row(10, 10109, 20, 24),
+      .row(10, 10108, -20, 24),
+      .row(10, 10101, 20),
+      .row(12, 3, 0),
+      .row(14, 10101, -20),
+      .row(20, 0, 0)
     )
-    .data <- rbind(.row(0, 1, 100, 8, 1, rate = 20), .row(11, 3, 0), .row(20, 1, 40, 24, rate = 20, ss = 1))
-    expect_no_warning(.got <- .solve(.m, .hand))
-    expect_equal(.got, .solve(.m, .data), tolerance = 1e-5)
+    expect_no_warning(etTrans(.p, .m))
+    # a reset (at 3) does not let a plain infusion's stop (at 5) pair with
+    # a later ss start
+    .p <- rbind(
+      .row(0, 10101, 20),
+      .row(3, 3, 0),
+      .row(4, 10109, 20, 24),
+      .row(4, 10108, -20, 24),
+      .row(4, 10101, 20),
+      .row(5, 10101, -20),
+      .row(7, 10101, -20)
+    )
+    .data <- rbind(.row(0, 1, 100, rate = 20), .row(3, 3, 0), .row(4, 1, 60, 24, rate = 20, ss = 1))
+    expect_equal(suppressWarnings(.solve(.m, .p)), .solve(.m, .data), tolerance = 1e-5)
   })
   test_that("ss=2 twins with one ii warn when a start opens between their stops", {
     .row <- function(time, evid, amt, ii = 0, addl = 0) {
