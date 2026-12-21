@@ -110,7 +110,7 @@ rxTest({
       expect_identical(.cDrop(.x), .rDrop(.x), info = .x)
     }
     # text the C rewrite does not take is NULL, and the R rewrite runs instead
-    for (.x in c("a %% b", "f((a, b))", "2L*a", "a + TRUE", "Inf*a", "a[1]")) {
+    for (.x in c("a %% b", "f((a, b))", "2L*a", "a + TRUE", "Inf*a", "a[1]", "a\n-b", "a +\n b")) {
       expect_null(.cDrop(.x), info = .x)
     }
     # nesting past the depth limit is declined rather than overflowing the C stack
