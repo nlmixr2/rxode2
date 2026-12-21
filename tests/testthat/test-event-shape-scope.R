@@ -226,19 +226,22 @@ rxTest({
     })
     .m2 <- rxode2("d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2", calcSens = c("ka", "k"), calcSens2 = c("ka", "k"))
     .st <- rxModelVars(.m2)$state
-    .s2 <- grep("_BY_.*_BY_", .st, value = TRUE)[1L]
-    expect_true(match(.s2, .st) > 2L * (1L + 2L))
+    # the first and the last second-order states
+    .s2 <- grep("_BY_.*_BY_", .st, value = TRUE)
+    .s2 <- .s2[c(1L, length(.s2))]
+    expect_true(match(.s2[1L], .st) > 2L * (1L + 2L))
+    expect_equal(match(.s2[2L], .st), length(.st))
     .p <- c(ka = 1, k = 0.3)
     .obs <- c(1, 2, 4)
     .evT <- data.frame(
-      time = c(0, 0, .obs),
-      evid = c(1, 1, 0, 0, 0),
-      amt = c(100, 50, 0, 0, 0),
+      time = c(0, 0, 0, .obs),
+      evid = c(1, 1, 1, 0, 0, 0),
+      amt = c(100, 50, 50, 0, 0, 0),
       cmt = c("a1", .s2, "a2", "a2", "a2")
     )
     .ev0 <- data.frame(time = c(0, .obs), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), cmt = c("a1", "a2", "a2", "a2"))
     rxSolve(.m2, .p, .evT, .setupOnly = 1L)
-    rxEventSensLoadModel(.m2)
+    expect_true(rxEventSensLoadModel(.m2))
     .withT <- .Call(.sh$dll$shapesh, rxModelVars(.m2)$trans)
     rxEventSensDeactivate()
     rxSolve(.m2, .p, .ev0, .setupOnly = 1L)
@@ -275,7 +278,7 @@ rxTest({
       cmt = c("a", "central", "a", "a", "a")
     )
     rxSolve(.mL, .p, .ev, .setupOnly = 1L)
-    rxEventSensLoadModel(.mL)
+    expect_true(rxEventSensLoadModel(.mL))
     .with <- .Call(.sh$dll$shapesh, rxModelVars(.mL)$trans)
     rxEventSensDeactivate()
     rxSolve(.mL, .p, .ev, .setupOnly = 1L)

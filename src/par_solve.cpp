@@ -1833,6 +1833,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   _rxEsNState = nState;
   _rxEsNParam = nParam;
   _rxEsNParam2 = nParam2;
+  _rxEsNParam3 = 0; // (rxode2EventSensLoadFull() sets it; a stale count would widen handle_evid's guard)
   // the pruned jump layout registered for this model, if any
   rxEsPrEntry *e = _rxEsPrFind(prefix);
   _rxEsPrInstall(e);
