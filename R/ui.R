@@ -323,7 +323,9 @@
 #' above when that frame exits, so a gone innermost caller means the handler
 #' was lost (user code replaced it, or an earlier handler threw), even while
 #' an ancestor such as `test_that()` or `source()` is still active (#2786,
-#' #2800).  A top-level ini() has no caller frame and is never orphaned.
+#' #2800).  Without the handler a normal return cannot be told from an error,
+#' so the stash is dropped either way.  A top-level ini() has no caller frame
+#' and is never orphaned.
 #'
 #' @param token the token of a stashed ini()
 #' @return logical, `TRUE` when the innermost caller of the ini() has exited
@@ -342,6 +344,9 @@
 
 #' Drop orphaned stashes, restoring the newest live one it replaced
 #'
+#' Warns when a dropped stash lost its handler, since its caller may have
+#' returned normally and meant the ini() for the model.
+#'
 #' @return nothing, called for its side effect
 #' @noRd
 #' @author Matthew L. Fidler
@@ -350,15 +355,24 @@
   if (is.null(.tok) || !.rxIniOrphaned(.tok)) {
     return(invisible())
   }
+  .lost <- !isTRUE(.tok$dead)
   .tok$dead <- TRUE
   .prev <- .tok$prev
   while (!is.null(.prev) && .rxIniOrphaned(.prev)) {
+    .lost <- .lost || !isTRUE(.prev$dead)
     .prev$dead <- TRUE
     .prev <- .prev$prev
   }
   .rxState$lastIni <- .prev$ini
   .rxState$lastIniQ <- .prev$iniQ
   .rxState$lastIniToken <- .prev
+  if (.lost) {
+    warning(
+      "dropped the ini({}) of a function that exited after replacing its ",
+      "on.exit() handler; use on.exit(add = TRUE) after ini({})",
+      call. = FALSE
+    )
+  }
   invisible()
 }
 
