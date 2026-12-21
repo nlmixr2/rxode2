@@ -59,7 +59,9 @@
   adds the Jacobian term (nlmixr2/nlmixr2est#1844).  So is an eta in a modeled
   `rate()`: its stop term grows with the squared amount, so etTrans marks a
   contracted copy of a modeled rate and its stop bolus is `f()` times the
-  squared amount (nlmixr2/nlmixr2est#2258).  The rk4s-family seeded sweeps
+  squared amount (nlmixr2/nlmixr2est#2258).  A compartment that declares
+  both `rate()` and `dur()` is declined at second order: its duration copies
+  ran on a modeled-rate record's window and gave a wrong sigma.  The rk4s-family seeded sweeps
   scaled a modeled duration copy's window forcing by its `f()` and gave a wrong
   gradient; `cvodesadj`, which has no dual for any copy over its source's
   window (a modeled rate or duration, first or second order), now refuses the
