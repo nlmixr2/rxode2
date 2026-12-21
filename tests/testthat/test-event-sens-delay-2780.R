@@ -80,6 +80,37 @@ rxTest({
     expect_equal(.m$eventSens, "fd")
   })
 
+  test_that("f() reading the time keeps a delayed alag() at the dose record (#2780)", {
+    # closed forms: y(t) = 10*exp(-k*t), arrival a = 5 + l*y(5 - tau)/10
+    .p <- c(k = 0.2, p = 0.5, l = 0.7, tau = 2)
+    .a <- quote(5 + l * exp(-k * (5 - tau)))
+    .f <- list(
+      "p*(1+0.1*t)" = bquote(p * (1 + 0.1 * .(.a))),
+      "p*delay(y, 1+0.1*delay(y, tau)+0.02*t)" = bquote(
+        10 * p * exp(-k * (.(.a) - 1 - exp(-k * (.(.a) - tau)) - 0.02 * .(.a)))
+      )
+    )
+    for (.n in names(.f)) {
+      .m <- rxode2(
+        paste0("y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- -0.1*y2\nalag(y2) <- l*delay(y, tau)/10\nf(y2) <- ", .n),
+        calcSens = names(.p),
+        calcJac = TRUE
+      )
+      expect_equal(.m$eventSens, "jump")
+      .s <- .solve(.m, .p, et(amt = 3, time = 5, cmt = "y2") |> et(8))
+      .y2 <- bquote(3 * .(.f[[.n]]) * exp(-0.1 * (8 - .(.a))))
+      expect_equal(.s$y2, eval(.y2, as.list(.p)), tolerance = 1e-7)
+      for (.q in names(.p)) {
+        expect_equal(
+          .s[[paste0("rx__sens_y2_BY_", .q, "__")]],
+          eval(stats::D(.y2, .q), as.list(.p)),
+          tolerance = 1e-6,
+          info = paste(.n, .q)
+        )
+      }
+    }
+  })
+
   test_that("alag() reading delay() uses fd at an order the jump refuses (#2780)", {
     .lag <- "d/dt(y2) <- -0.1*y2\nalag(y2) <- l*delay(y, 2)/10"
     .nm <- c("k", "l")
