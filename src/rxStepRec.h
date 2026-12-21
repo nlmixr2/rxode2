@@ -77,21 +77,30 @@ struct rxStepReplay {
   template <class D> bool take(D &dst, double xp, double xout, double *y, int ny, const double *ys) {
     if (R == nullptr || failed || R->auxOn) return false;   // (a record with an aux is read by its own solver)
     if (R->ny != ny || R->s != dst.s || R->nq != dst.nq || !R->rows(ny)) { failed = true; return false; }
+    const size_t j = findSeg(xp, xout, ny, ys);
+    if (j == R->seg.size()) { ++miss; return false; }
+    const rxStepSeg &g = R->seg[j];
+    if (!R->holds(g)) { failed = true; return false; }   // (never read past the record's end)
+    appendSeg(dst, g);
+    std::memcpy(y, R->yEnd.data() + j * (size_t)ny, (size_t)ny * sizeof(double));
+    seg = j + 1; ++taken; return true;
+  }
+  // the first segment from seg on that matches the call, R->seg.size() when there is none
+  size_t findSeg(double xp, double xout, int ny, const double *ys) const {
     size_t j = seg;
     for (; j < R->seg.size(); ++j)
       if (R->seg[j].x0 == xp && R->seg[j].x1 == xout &&
           std::memcmp(R->yStart.data() + j * (size_t)ny, ys, (size_t)ny * sizeof(double)) == 0) break;
-    if (j == R->seg.size()) { ++miss; return false; }
-    const rxStepSeg &g = R->seg[j];
+    return j;
+  }
+  // copies the steps of segment g of the record to the end of dst
+  template <class D> void appendSeg(D &dst, const rxStepSeg &g) const {
     const size_t sq = (size_t)R->s * R->nq, qq = (size_t)R->nq * R->nq;
-    if (!R->holds(g)) { failed = true; return false; }   // (never read past the record's end)
     dst.t0.insert(dst.t0.end(), R->t0.begin() + g.n0, R->t0.begin() + g.n1);
     dst.h.insert(dst.h.end(), R->h.begin() + g.n0, R->h.begin() + g.n1);
     dst.a.insert(dst.a.end(), R->a.begin() + g.n0 * sq, R->a.begin() + g.n1 * sq);
     if (!R->J.empty()) dst.J.insert(dst.J.end(), R->J.begin() + g.n0 * qq, R->J.begin() + g.n1 * qq);
     if (!R->k.empty()) dst.k.insert(dst.k.end(), R->k.begin() + g.n0 * sq, R->k.begin() + g.n1 * sq);
-    std::memcpy(y, R->yEnd.data() + j * (size_t)ny, (size_t)ny * sizeof(double));
-    seg = j + 1; ++taken; return true;
   }
   size_t taken = 0;
   // the subject's reversal took its steps from the record (every call that asked found its segment)
