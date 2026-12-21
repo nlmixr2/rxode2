@@ -199,7 +199,11 @@
     for (.v in c("t", "newind", covs)) {
       if (!.rxSEisZero(.d(.e, .v))) {
         return(.no(paste0(
-          "an eta in a modeled ", .what, " of an infusion whose ", .what, ", bioavailability or Jacobian",
+          "an eta in a modeled ",
+          .what,
+          " of an infusion whose ",
+          .what,
+          ", bioavailability or Jacobian",
           " reads the time, newind or a covariate"
         )))
       }
@@ -209,7 +213,9 @@
     for (.s in st) {
       if (!.rxSEisZero(.d(.e, .s))) {
         return(.no(paste0(
-          "an eta in a modeled ", .what, " of an infusion into a compartment whose Jacobian moves with the states"
+          "an eta in a modeled ",
+          .what,
+          " of an infusion into a compartment whose Jacobian moves with the states"
         )))
       }
     }

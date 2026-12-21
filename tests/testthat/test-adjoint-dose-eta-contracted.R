@@ -200,7 +200,15 @@ rxTest({
     .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
     # two amounts: a stop term linear in the amount would be wrong for one of them
     .ev <- et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1) |> et(.t)
-    .check(.base, c("eta.rate", "eta.ka"), .ev, .pr, c("tka", "tcl", "trate", "eta.rate", "eta.ka"), .t, kind = "infusion")
+    .check(
+      .base,
+      c("eta.rate", "eta.ka"),
+      .ev,
+      .pr,
+      c("tka", "tcl", "trate", "eta.rate", "eta.ka"),
+      .t,
+      kind = "infusion"
+    )
     # into the central compartment, with a modeled f() without an eta (it stretches the window), repeated doses
     .base <- "
       cl <- exp(tcl + eta.cl); v <- exp(tv)
@@ -208,7 +216,9 @@ rxTest({
       f(cent) <- expit(tF)
       rate(cent) <- exp(trate + eta.rate + 0.5 * eta.cl * eta.rate)
     "
-    .ev <- et(amt = 100, cmt = "cent", rate = -1, ii = 6, addl = 1) |> et(amt = 40, time = 15, cmt = "cent", rate = -1) |> et(c(.t, 15.5, 17))
+    .ev <- et(amt = 100, cmt = "cent", rate = -1, ii = 6, addl = 1) |>
+      et(amt = 40, time = 15, cmt = "cent", rate = -1) |>
+      et(c(.t, 15.5, 17))
     .z <- .ctModel(.base, c("eta.rate", "eta.cl"), "infusion")
     expect_true(any(grepl("rx_lw_1_2_", .z$h$lines, fixed = TRUE)))
     .check(
