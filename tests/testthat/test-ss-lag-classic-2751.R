@@ -49,8 +49,13 @@ rxTest({
       data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central")
     }
     .p <- rbind(
-      .row(0, 10101, 20), .row(4, 10119, 20, 24), .row(4, 10108, -20, 24),
-      .row(4, 10101, 20), .row(6, 10101, -20), .row(7, 10101, -20), .row(8, 0, 0)
+      .row(0, 10101, 20),
+      .row(4, 10119, 20, 24),
+      .row(4, 10108, -20, 24),
+      .row(4, 10101, 20),
+      .row(6, 10101, -20),
+      .row(7, 10101, -20),
+      .row(8, 0, 0)
     )
     expect_no_warning(etTrans(.p, .m))
   })
