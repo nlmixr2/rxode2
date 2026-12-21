@@ -43,6 +43,11 @@ rxTest({
     }
   })
 
+  test_that("a lagged first dose reads tafd0() as 0 at its start", {
+    .ev <- function(...) et(time = 1, amt = 100, cmt = "depot", ...) |> et(seq(0.05, 12, 0.05))
+    .vsData("dur(depot) <- 1 + tafd0()", 0.3, .ev(rate = -2), .ev(dur = 1))
+  })
+
   test_that("a lagged start whose lag rounds still reads tad0() as exactly 0", {
     .obs <- seq(1.25, 12, 0.05)
     .vsData(
@@ -57,7 +62,8 @@ rxTest({
     # the right-hand side reads tad0()/tafd0() after the start
     .ode <- paste0(
       "ka <- 0.8\nd/dt(depot) <- -ka * depot\n",
-      "d/dt(central) <- ka * depot - central / 10 + 0.01*tad0() + 0.001*tafd0()\n"
+      "d/dt(central) <- ka * depot - central / 10 + 0.01*tad0() + 0.001*tafd0() +",
+      " 0.01*tad0(depot) + 0.001*tafd0(depot)\n"
     )
     .ev <- function(...) {
       et(time = 1, amt = 100, cmt = "depot", addl = 2, ii = 12, ...) |> et(seq(0.05, 40, 0.05))
