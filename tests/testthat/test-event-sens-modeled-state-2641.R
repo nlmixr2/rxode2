@@ -30,7 +30,10 @@ rxTest({
 
   .cases <- list(
     list(line = "rate(depot) <- 10 + b*ka*central", rate = -1),
-    list(line = "dur(depot) <- 2 + b*ka*central/10", rate = -2)
+    list(line = "dur(depot) <- 2 + b*ka*central/10", rate = -2),
+    # f() reading a state: the stop's dF/dp and F*amt as the start read them
+    list(line = "rate(depot) <- 10 + b*ka\nf(depot) <- 1 + b*central/100", rate = -1),
+    list(line = "dur(depot) <- 2 + b*ka\nf(depot) <- 1 + b*central/100", rate = -2)
   )
 
   for (.c in .cases) {
