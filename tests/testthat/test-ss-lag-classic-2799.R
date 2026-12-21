@@ -47,6 +47,20 @@ rxTest({
     expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
     expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
   })
+  test_that("the reading does not depend on where the other start is written", {
+    for (.d in list(
+      # an earlier start with no stop
+      rbind(.at(.h, 10), .at(.s, 10), .at(.late, 10), .at(.st, 5)),
+      # the plain infusion written before the ss rows
+      rbind(.at(.st, 1), .sp, .h, .s, .late),
+      rbind(.at(.st, 5), .at(.sp, 45), .at(.h, 10), .at(.s, 10), .at(.late, 10)),
+      # another ss start that does not repeat, with a stop row that does
+      rbind(.h, .s, .late, .h, .st, .at(.st, 4), .at(.sp, -3, ii = 4, addl = 1))
+    )) {
+      expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
+      expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
+    }
+  })
   test_that("an ss stop row's repeats leave an earlier plain start open", {
     # a later ss record keeps its own stop, as written out
     .s2 <- .at(rbind(.h, .st), 12)
