@@ -366,6 +366,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .ex[!vapply(.ex, is.null, logical(1))]
 }
 
+# Does a dose or switch jump the sensitivities (a modeled alag/F/rate/dur or
+# mtime())?  Then the first order is kept dense: a row with a zero initial
+# condition and no ODE term can still be seeded by a jump.
+.rxSensHasEvents <- function(model, state) {
+  length(model$..eventVars) > 0L || length(.rxSensEventExprs(model, state)) > 0L
+}
+
 # The parameters of `vars` that move one of the event expressions `ex` (all of
 # them when one reads a state), so that a dose or switch can make their
 # sensitivities jump.
@@ -874,7 +881,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .s0se <- rep(NA_character_, nrow(.grd))
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
-    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state)) {
+    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
       .skip <- !as.vector(.rxSensPattern(model, .state, vars))
       for (.i in which(.skip)) {
         assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
