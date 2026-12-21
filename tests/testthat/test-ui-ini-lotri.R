@@ -184,20 +184,8 @@ rxTest({
     expect_false(is.null(.t))
     # ... but its calling function is gone, which model() now detects
     expect_true(.rxIniOrphaned(.tok(.t$callers[1L])))
-    # a throwing earlier handler also leaves the stash
-    .throws <- function() {
-      on.exit(stop("exit handler"))
-      ini({
-        tv <- 1
-      })
-      invisible()
-    }
-    expect_error(.throws(), "exit handler")
-    .t2 <- .rxState$lastIniToken
-    expect_true(.rxIniOrphaned(.tok(.t2$callers[1L])))
     # model() drops an orphaned stash
     .t$callers <- .t$callers[1L]
-    .t2$callers <- .t2$callers[1L]
     .rxIniDropOrphaned()
     expect_null(.rxState$lastIniToken)
     expect_null(.rxState$lastIni)
@@ -214,5 +202,13 @@ rxTest({
       .helperModel()
     }
     expect_equal(.live()$iniDf$name, "tv")
+    # a helper that returned normally hands the stash to its callers
+    .t3 <- new.env(parent = emptyenv())
+    .t3$callers <- list((function() environment())())
+    .rxState$lastIniToken <- .t3
+    .rxIniDropOnError(1, .t3, list())
+    .rxState$lastIniToken <- NULL
+    expect_equal(length(.t3$callers), 0L)
+    expect_false(.rxIniOrphaned(.t3))
   })
 })

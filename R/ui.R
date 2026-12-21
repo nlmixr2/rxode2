@@ -307,8 +307,12 @@
     .rxState$lastIni <- .prev$ini
     .rxState$lastIniQ <- .prev$iniQ
     .rxState$lastIniToken <- .prev
-  } else if (length(callers) > 0L) {
-    .rxIniOnExit(callers, token)
+  } else {
+    # the caller returned normally: the stash belongs to the frames above it
+    token$callers <- callers
+    if (length(callers) > 0L) {
+      .rxIniOnExit(callers, token)
+    }
   }
   invisible()
 }
