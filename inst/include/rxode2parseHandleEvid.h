@@ -3352,6 +3352,19 @@ static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, doub
   _esEv3Free(&tr);
 }
 
+// Whether the lag of compartment cmt moves with a parameter (first or second order).
+static inline int _esLagMoves(const double *L1, const double *L2, int cmt,
+                              int np, int np2, int o2) {
+  for (int p = 0; p < np; p++) {
+    if (L1[cmt * np + p] != 0.0) return 1;
+  }
+  if (!o2) return 0;
+  for (size_t i = 0; i < (size_t)np * np2; i++) {
+    if (L2[(size_t)cmt * np * np2 + i] != 0.0) return 1;
+  }
+  return 0;
+}
+
 // A modeled rate()/dur() start at tau(p) = t0 + alag(p) reads rate(), dur() and
 // f() at y(tau(p), p): turn the sensitivities in y (the state just before the
 // event) into the total derivatives of y(tau(p), p), e.g. S^p + f*tau_p at first
@@ -3368,10 +3381,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   double *L2 = L1 + n1, *y0 = L2 + n2, *E0 = y0 + neq;
   rxEsLag(dLagEs, id, tR, y, L1);
   if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
-  int mv = 0;
-  for (int p = 0; p < np && !mv; p++) mv = L1[cmt * np + p] != 0.0;
-  for (size_t i = 0; o2 && i < (size_t)np * np2 && !mv; i++) mv = L2[(size_t)cmt * np * np2 + i] != 0.0;
-  if (mv) {
+  if (_esLagMoves(L1, L2, cmt, np, np2, o2)) {
     memcpy(y0, y, (size_t)neq * sizeof(double));
     int onSave = ind->on[cmt];
     ind->on[cmt] = on;
