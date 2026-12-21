@@ -1439,10 +1439,43 @@
   assign(key, list(exprs = exprs, res = res), envir = .rxSeShareMemo)
 }
 
+# Is the `Log`/`Sin`/`Cos`/`Tan` node e one that rxFromSE() writes as log1p()/log1pexp()/sinpi()/cospi()/tanpi()?  It
+# is written whole, so its text keeps that form.
+.rxSeWhole <- function(e, ty) {
+  if (!(ty %in% c("Log", "Sin", "Cos", "Tan"))) {
+    return(FALSE)
+  }
+  .a <- symengine::get_args(e)[[1L]]
+  .at <- symengine::get_type(.a)
+  if (ty == "Log") {
+    if (.at != "Add") {
+      return(FALSE)
+    }
+    return(any(vapply(
+      symengine::get_args(.a),
+      function(.x) {
+        identical(symengine::get_type(.x), "Integer") && identical(as.character(.x), "1")
+      },
+      NA
+    )))
+  }
+  .at == "Mul" &&
+    any(vapply(
+      symengine::get_args(.a),
+      function(.x) {
+        identical(symengine::get_type(.x), "Constant") && identical(as.character(.x), "pi")
+      },
+      NA
+    ))
+}
+
 .rxSeShareWrite <- function(exprs, prefix) {
   .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, ...)
   .cn <- new.env(hash = TRUE, parent = emptyenv()) # node id -> how often the node is used
   .bk <- new.env(hash = TRUE, parent = emptyenv()) # hash -> node ids (symengine's hash is not unique: equality decides)
+  # (a call whose evaluations can differ is written at each use, never shared: as rxOptExpr())
+  .impRe <- .rxOptCallRe(c(.rxOptImpureBuiltin, .rxImpureFunNames()))
+  .raw <- new.env(hash = TRUE, parent = emptyenv()) # node id -> its text before it became a temporary
   .open <- c("Add", "Mul", "Pow", "Log", "Abs", "Sin", "Cos", "Tan", "Sinh", "Cosh", "Tanh", "ATan", "Erf", "Erfc")
   # pass 1: the graph and how often each node is used
   .visit <- function(.e) {
@@ -1463,7 +1496,7 @@
     .fn <- NULL
     # only arithmetic and elementary functions (and ifelse() and the comparisons) are opened; anything else (a model
     # function, its derivative) is written whole, as rxFromSE() writes it
-    if (.ty %in% .open) {
+    if (.ty %in% .open && !.rxSeWhole(.e, .ty)) {
       .a <- symengine::get_args(.e)
       .kids <- vapply(.a, .visit, "", USE.NAMES = FALSE)
     } else if (.ty == "FunctionSymbol" && (.fn <- symengine::get_name(.e)) %in% c("ifelse", .rxSEstepFun)) {
@@ -1487,10 +1520,12 @@
   .parRe <- "^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$"
   .parMemo <- new.env(hash = TRUE, parent = emptyenv()) # text -> its parenthesized form
   .par <- function(.t) {
-    .p <- .parMemo[[.t]]
+    # (an environment's names are limited to 10000 bytes: a longer text is not kept)
+    .keep <- nchar(.t, "bytes") < 10000L
+    .p <- if (.keep) .parMemo[[.t]]
     if (is.null(.p)) {
       .p <- if (grepl(.parRe, .t)) .t else paste0("(", .t, ")")
-      .parMemo[[.t]] <- .p
+      if (.keep) .parMemo[[.t]] <- .p
     }
     .p
   }
@@ -1502,6 +1537,7 @@
     .n <- .nd[[.k]]
     if (!is.null(.n$lit)) {
       .t <- if (length(.n$kids)) paste0("ifelse(", .write(.n$kids), .n$lit) else .n$lit
+      .raw[[.k]] <- .t
     } else if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
@@ -1539,7 +1575,21 @@
         .kt <- .kt[.kt != "0"]
         .t <- if (length(.kt)) paste(vapply(.kt, .par, ""), collapse = "+") else "0"
       } else if (.n$type == "Mul") {
-        .t <- if ("0" %in% .kt) "0" else paste(vapply(.kt, .par, ""), collapse = "*")
+        if ("0" %in% .kt) {
+          .t <- "0"
+        } else {
+          # (a factor ifelse(C, a, 0) takes the other factors into its branch, so a non-finite factor is not read
+          # when C is false: as rxFromSE())
+          .ie <- which(vapply(.n$kids, function(.c) identical(.nd[[.c]]$fn, "ifelse"), NA))
+          if (length(.ie) && length(.kt) > 1L) {
+            .t <- .rxIfelseGuard(
+              .raw[[.n$kids[.ie[1L]]]],
+              paste(vapply(.kt[-.ie[1L]], .par, ""), collapse = "*"),
+              "l"
+            )
+          }
+          if (is.null(.t)) .t <- paste(vapply(.kt, .par, ""), collapse = "*")
+        }
       } else if (.n$type == "Pow") {
         .b <- .nd[[.n$kids[1L]]]
         .x <- .nd[[.n$kids[2L]]]
@@ -1568,7 +1618,8 @@
           .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
         }
       }
-      if (.cn[[.k]] > 1L && !grepl(.parRe, .t)) {
+      .raw[[.k]] <- .t
+      if (.cn[[.k]] > 1L && !grepl(.parRe, .t) && !identical(.n$fn, "ifelse") && !grepl(.impRe, .t, perl = TRUE)) {
         .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
         .defs <<- c(.defs, paste0(.nm, "~", .t))
         .t <- .nm
@@ -1769,6 +1820,8 @@
   .fs <- vapply(symengine::free_symbols(.e), as.character, "")
   .fs <- grep(.rxSeSharedRe, .fs, value = TRUE)
   .v <- lapply(.fs, function(.n) get0(.n, envir = model, inherits = FALSE))
+  # (a temporary the model environment folded to a number is bound as one)
+  .v <- lapply(.v, function(.x) if (is.numeric(.x) && length(.x) == 1L) symengine::S(.x) else .x)
   .ok <- vapply(.v, inherits, NA, what = "Basic")
   if (!any(.ok)) {
     return(.e)
