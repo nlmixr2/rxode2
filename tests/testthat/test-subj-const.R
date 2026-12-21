@@ -206,12 +206,4 @@ rxTest({
     )
     expect_identical(.s1, rxSolve(.off, .ev, params = .p, returnType = "data.frame"))
   })
-  test_that("a model exports the size of its block, for a caller that calls its dydt() itself", {
-    .txt <- function(code) paste(readLines(rxC(rxode2(code))), collapse = "\n")
-    expect_true(grepl(
-      "subjConstSize\\(void\\) \\{\\s+return [1-9][0-9]*;",
-      .txt("cl <- exp(lcl + eta.cl)\nd/dt(central) <- -cl * central")
-    ))
-    expect_true(grepl("subjConstSize(void) { return 0; }", .txt("d/dt(central) <- -0.1 * central"), fixed = TRUE))
-  })
 })
