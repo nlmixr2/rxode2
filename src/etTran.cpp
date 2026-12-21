@@ -1579,13 +1579,19 @@ struct etTransClassicSs {
 // evid less its flag and rate that no stop has closed yet: time -> input row
 typedef std::multimap<double, int> etTransClassicSsOpen;
 
-// One subject's waiting ss records, and its open starts by (evid less its
-// flag, rate)
+// The times and input rows of a subject's hand-encoded fixed-rate starts or
+// stops (addl repeats included) of one evid less its flag and rate
+typedef std::vector<std::pair<double, int>> etTransClassicSsSeen;
+
+// One subject's waiting ss records, its open starts, and all its starts and
+// stops, by (evid less its flag, rate)
 struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
-  // the input rows of stops paired with an ss record's start (#2799)
-  std::unordered_set<int> paired;
   std::map<std::pair<int, double>, etTransClassicSsOpen> open;
+  std::map<std::pair<int, double>, etTransClassicSsSeen> starts, stops;
+  // the start's input row of each stop row paired with an ss start, when
+  // the two rows repeat alike: their records are that series' own (#2799)
+  std::map<int, int> paired;
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
 
@@ -1599,65 +1605,16 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
   return &st[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
 }
 
-// Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
-// fit waiting ss record w?  Each ss record takes one of each.
-static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
-                                        double amt, double ii, double time,
-                                        bool fixedInf) {
-  if (isInfrm) return !w.infrm && amt == -w.amt && ii == w.ii && time == w.time;
-  // a stop closes the start whatever its ii, as etTransClassicSsCount() counts it
-  if (amt < 0) return w.start && fixedInf && amt == -w.amt && time >= w.time;
-  return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
-}
-
-// Drop waiting ss record wait[k] and the provisional pair of its start and
-// stop, leaving both to the existing pairing (#2787)
-static void etTransClassicSsDrop(std::vector<etTransClassicSs>& wait, size_t k,
-                                 std::vector<std::pair<int,int>>& pairs) {
-  const etTransClassicSs& w = wait[k];
-  std::vector<std::pair<int,int>>::iterator p =
-    std::find(pairs.begin(), pairs.end(), std::make_pair(w.startRec, w.stopRec));
-  if (p != pairs.end()) pairs.erase(p);
-  wait.erase(wait.begin() + k);
-}
-
-// A stop at `time` (input row i) closing open start `close`, another start
-// than w's: one that began after w's start, closed before w's provisional
-// stop, or one that began before it, closed after that stop.  Either start
-// could own either stop, and in time order w's start's is the earlier one.
-// Drop the provisional pair so the records pair as they do written out row by
-// row (#2799).  The repeats of a paired ss stop row are that series' own; a
-// start co-timed with w's has no time order to go by, and keeps the pair.
-static void etTransClassicSsUnpairOther(etTransClassicSsSubj& subj,
-                                        int base, double amt, double time,
-                                        int i,
-                                        etTransClassicSsOpen::const_iterator close,
-                                        std::vector<std::pair<int,int>>& pairs) {
-  if (subj.paired.count(i) != 0) return;
-  std::vector<etTransClassicSs>& wait = subj.wait;
-  for (size_t k = 0; k < wait.size();) {
-    const etTransClassicSs& w = wait[k];
-    if (w.stopRec < 0 || w.base != base || w.stopRow == i ||
-        close->second == w.startRow || close->first == w.time ||
-        time == w.stopTime ||
-        (close->first > w.time) != (time < w.stopTime) ||
-        !etTransClassicSsFits(w, false, amt, 0.0, time, true)) {
-      ++k;
-      continue;
-    }
-    etTransClassicSsDrop(wait, k, pairs);
-  }
-}
-
 // Count hand-encoded fixed-rate start or stop `evid` at `time` (input row i)
 // of subject cid: a start opens, a stop closes the earliest open start, or,
 // for a stop row paired by skipping a start's later repeats, the earliest
 // open occurrence of that start's row (#2787)
 static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
-                                  double amt, double time, int i,
-                                  std::vector<std::pair<int,int>>& pairs) {
+                                  double amt, double time, int i) {
   etTransClassicSsOpen* o = etTransClassicSsOpenOf(st, cid, evid, amt);
   if (o == NULL) return;
+  std::pair<int, double> key(evid - _rxRawFlg(evid), std::fabs(amt));
+  (amt > 0 ? st[cid].starts : st[cid].stops)[key].emplace_back(time, i);
   if (amt > 0) {
     o->emplace(time, i);
     return;
@@ -1675,8 +1632,6 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     }
     break;
   }
-  etTransClassicSsUnpairOther(st[cid], evid - _rxRawFlg(evid), amt, time,
-                              i, close, pairs);
   o->erase(close);
 }
 
@@ -1701,6 +1656,29 @@ static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
   return ret;
 }
 
+// Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
+// fit waiting ss record w?  Each ss record takes one of each.
+static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
+                                        double amt, double ii, double time,
+                                        bool fixedInf) {
+  if (isInfrm) return !w.infrm && amt == -w.amt && ii == w.ii && time == w.time;
+  // a stop closes the start whatever its ii, as etTransClassicSsCount() counts it
+  if (amt < 0) return w.start && fixedInf && amt == -w.amt && time >= w.time;
+  return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
+}
+
+// Drop waiting ss record k of subj and the provisional pair of its start and
+// stop, leaving both to the existing pairing (#2787)
+static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
+                                 std::vector<std::pair<int,int>>& pairs) {
+  const etTransClassicSs& w = subj.wait[k];
+  std::vector<std::pair<int,int>>::iterator p =
+    std::find(pairs.begin(), pairs.end(), std::make_pair(w.startRec, w.stopRec));
+  if (p != pairs.end()) pairs.erase(p);
+  subj.paired.erase(w.stopRow);
+  subj.wait.erase(subj.wait.begin() + k);
+}
+
 // A stop at `time` with no open start left to close (more stops than
 // starts) that fits ss record w, no later than the last repeat of the stop
 // w's start was paired with by skipping its repeats: that stop was read as
@@ -1708,13 +1686,14 @@ static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
 // as many stops as starts, so the data does not say whose stop either is
 // (#2787).  Drop the pairing and the ss record, leaving both stops to the
 // existing pairing.  A stop past that series is another series'.
-static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
+static bool etTransClassicSsUnpairLate(etTransClassicSsSubj& subj,
                                        const etTransClassicSsOpen* open,
                                        int base, double amt, double ii,
                                        double time, bool fixedInf,
                                        std::vector<std::pair<int,int>>& pairs) {
   if (open != NULL && !open->empty() && open->begin()->first <= time) return false;
   bool ret = false;
+  std::vector<etTransClassicSs>& wait = subj.wait;
   for (size_t k = 0; k < wait.size();) {
     const etTransClassicSs& w = wait[k];
     if (w.stopRec < 0 || w.base != base || time > w.stopEnd ||
@@ -1722,7 +1701,7 @@ static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
       ++k;
       continue;
     }
-    etTransClassicSsDrop(wait, k, pairs);
+    etTransClassicSsDrop(subj, k, pairs);
     ret = true;
   }
   return ret;
@@ -1767,7 +1746,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
                               }), wait.end());
     return -1;
   };
-  if (isStop && etTransClassicSsUnpairLate(wait, open, base, amt, ii, time, fixedInf, pairs)) {
+  if (isStop && etTransClassicSsUnpairLate(st[cid], open, base, amt, ii, time, fixedInf, pairs)) {
     return unknown();
   }
   int found = -1;
@@ -1806,7 +1785,9 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
     pairs.emplace_back(w.startRec, rec);
-    st[cid].paired.insert(i);
+    if (rowIi == w.startIi && rowAddl == w.startAddl) {
+      st[cid].paired[i] = w.startRow;
+    }
     row = -1;
     if (skipped) {
       // paired by skipping the start's later repeats: a stop left over would
@@ -1822,6 +1803,55 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   return row;
 }
 
+// Once every record is read: a stop paired by skipping its start's later
+// repeats keeps that pairing only when time order also gives the stop to the
+// start, the records of other ss series paired with stop rows that repeat
+// alike being left out.  Otherwise either of two starts could own the stop
+// (another start between the ss start and its stop, or before it and still
+// open), and the pairing is dropped so the records pair as they do written
+// out row by row.  Co-timed starts or stops have no time order to go by and
+// keep the pairing (#2799).
+static void etTransClassicSsFinish(etTransClassicSsState& st,
+                                   std::vector<std::pair<int,int>>& pairs) {
+  for (auto& sv : st) {
+    etTransClassicSsSubj& subj = sv.second;
+    std::vector<etTransClassicSs>& wait = subj.wait;
+    for (size_t k = 0; k < wait.size();) {
+      const etTransClassicSs& w = wait[k];
+      if (w.stopRec < 0) {
+        ++k;
+        continue;
+      }
+      std::set<int> other;
+      for (const auto& pr : subj.paired) {
+        if (pr.first == w.stopRow) continue;
+        other.insert(pr.first);
+        if (pr.second != w.startRow) other.insert(pr.second);
+      }
+      // the ranks, in time order, of records at `at` among those seen
+      auto ranks = [&](const etTransClassicSsSeen& seen, double at,
+                       int& lo, int& hi) {
+        lo = 0;
+        hi = -1;
+        for (const auto& r : seen) {
+          if (other.count(r.second) != 0 || r.first > at) continue;
+          if (r.first < at) lo++;
+          hi++;
+        }
+      };
+      std::pair<int, double> key(w.base, std::fabs(w.amt));
+      int startLo, startHi, stopLo, stopHi;
+      ranks(subj.starts[key], w.time, startLo, startHi);
+      ranks(subj.stops[key], w.stopTime, stopLo, stopHi);
+      if (std::max(startLo, stopLo) <= std::min(startHi, stopHi)) {
+        ++k;
+        continue;
+      }
+      etTransClassicSsDrop(subj, k, pairs);
+    }
+  }
+}
+
 // An addl repeat of hand-encoded record `evid`: a stop left over undoes a
 // pairing as etTransClassicSsFind() does, then it is counted (#2787)
 static void etTransClassicSsRepeat(etTransClassicSsState& st, int cid, int evid,
@@ -1831,10 +1861,10 @@ static void etTransClassicSsRepeat(etTransClassicSsState& st, int cid, int evid,
   if (open != NULL && amt < 0) {
     int wh, cmt, wh100, whI, wh0;
     getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-    etTransClassicSsUnpairLate(st[cid].wait, open, evid - _rxRawFlg(evid), amt,
+    etTransClassicSsUnpairLate(st[cid], open, evid - _rxRawFlg(evid), amt,
                                ii, time, _rxIsFixedInf(whI), pairs);
   }
-  etTransClassicSsCount(st, cid, evid, amt, time, i, pairs);
+  etTransClassicSsCount(st, cid, evid, amt, time, i);
 }
 
 // etTransClassicSsFind(), then count the record as an open or closed start
@@ -1845,7 +1875,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 std::vector<std::pair<int,int>>& pairs) {
   int ret = etTransClassicSsFind(st, cid, i, rec, evid, amt, ii, time, lagged,
                                  rowIi, rowAddl, pairs);
-  etTransClassicSsCount(st, cid, evid, amt, time, i, pairs);
+  etTransClassicSsCount(st, cid, evid, amt, time, i);
   return ret;
 }
 
@@ -4124,6 +4154,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
   }
+  etTransClassicSsFinish(classicSs, infPairs);
   // Dose-splitting directives: splitBolus() (bolus records), splitInfusion()
   // (infusion records), splitInfusionBolus() and splitBolusInfusion() (either).
   // Under the two mixed directives, a plain bolus record is split so the
