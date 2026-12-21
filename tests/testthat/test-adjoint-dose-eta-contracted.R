@@ -192,6 +192,9 @@ rxTest({
       .t,
       kind = "infusion"
     )
+    # a steady-state dose has no contracted copy: an error, not a wrong sigma
+    .ss <- et(amt = 100, cmt = "cent", rate = -2, ii = 12, ss = 1) |> et(c(1, 2, 4))
+    expect_error(rxSolve(rxode2(.z$txt), .pd, .ss), "steady-state modeled-rate or modeled-duration")
   })
 
   test_that("an eta in a modeled rate: sigma gets the window's rate change and the stop's term quadratic in the amount", {
@@ -257,8 +260,24 @@ rxTest({
       error = function(e) list(ok = 0L)
     )
     expect_false(identical(.rc$ok, 1L))
+    # a rate linear in the eta: R_kl = 0, the copies declare f() only (the squared mark without the rate bit)
+    .lin <- sub("exp(trate + eta.rate + 0.5 * eta.cl * eta.rate)", "30 + 10 * eta.rate", .base, fixed = TRUE)
+    .zl <- .ctModel(.lin, c("eta.rate", "eta.cl"), "infusion")
+    expect_false(any(grepl("^rate\\(rx_sg_", .zl$h$lines)))
+    for (.m in c("liblsodaadj", "rk4s")) {
+      .check(
+        .lin,
+        c("eta.rate", "eta.cl"),
+        .ev,
+        .pr,
+        c("tcl", "tv", "tF", "eta.rate", "eta.cl"),
+        c(.t, 15.5, 17),
+        method = .m,
+        kind = "infusion"
+      )
+    }
     # a steady-state dose has no contracted copy: an error, not a wrong sigma
     .ss <- et(amt = 100, cmt = "cent", rate = -1, ii = 12, ss = 1) |> et(c(1, 2, 4))
-    expect_error(rxSolve(rxode2(.z$txt), .pr, .ss), "steady-state modeled-rate")
+    expect_error(rxSolve(rxode2(.z$txt), .pr, .ss), "steady-state modeled-rate or modeled-duration")
   })
 })
