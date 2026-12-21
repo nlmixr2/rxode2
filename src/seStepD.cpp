@@ -30,6 +30,7 @@
 #include <Rinternals.h>
 #include <R_ext/Utils.h>
 #include <string.h>
+#include <limits.h>
 #include "rxProtect.h"
 
 namespace {
@@ -56,7 +57,10 @@ struct sdCtx {
   int failed;
   sdNode *nodes;
   int nn, cap;
-  SEXP keep;  /* VECSXP: [0] the node store, then two slots per depth */
+  SEXP keep;  /* VECSXP: [0] the node store, then two slots per depth; the
+                 text form keeps its output buffer in [1] */
+  char *out;
+  size_t olen, ocap;
 };
 
 const int sdMaxDepth = 2000;
@@ -582,27 +586,217 @@ SEXP sdTree(sdCtx *c, int x) {
   return c->failed ? R_NilValue : ret;
 }
 
+/* -------------------------------------------------------------- text -- */
+
+/* The same rewrite as symengine text, for the C translator.  It parses to the
+   tree above but for 0 - b*c, whose -(b*c) keeps its parentheses. */
+
+void sdPut(sdCtx *c, const char *p, size_t len) {
+  if (c->olen + len + 1 > c->ocap) {
+    size_t ncap = c->ocap == 0 ? 4096 : c->ocap;
+    while (c->olen + len + 1 > ncap) ncap *= 2;
+    SEXP raw = Rf_allocVector(RAWSXP, (R_xlen_t)ncap);
+    if (c->olen > 0) memcpy(RAW(raw), c->out, c->olen);
+    SET_VECTOR_ELT(c->keep, 1, raw);
+    c->out = (char*) RAW(raw);
+    c->ocap = ncap;
+  }
+  memcpy(c->out + c->olen, p, len);
+  c->olen += len;
+}
+
+void sdPuts(sdCtx *c, const char *p) {
+  sdPut(c, p, strlen(p));
+}
+
+/* replace the output from `at` on by the literal 0 */
+int sdTxtZero(sdCtx *c, size_t at) {
+  c->olen = at;
+  sdPuts(c, "0");
+  return 1;
+}
+
+int sdText(sdCtx *c, int x);
+
+/* f(args...); 1 when it wrote the literal 0 */
+int sdCallText(sdCtx *c, int x) {
+  const sdNode *nd = &c->nodes[x];
+  size_t at = c->olen;
+  if (sdCallIs(c, x, "Subs") && nd->nkid == 3) {
+    int f = sdKid(c, x, 0), a = sdKid(c, x, 1), b = sdKid(c, x, 2);
+    if (sdStepD(c, f)) return sdTxtZero(c, at);
+    int cond = -1, slot = sdIfelseD1(c, f, &cond);
+    if (slot > 0) {
+      sdPuts(c, "ifelse(");
+      sdText(c, cond);
+      sdPuts(c, slot == 1 ? ", 1, 0)" : ", 0, 1)");
+      return 0;
+    }
+    int vs, rs;
+    int nv = sdPieces(c, a, &vs), nr = sdPieces(c, b, &rs);
+    if (nv >= 2 && nv == nr) {
+      /* Subs(Subs(F, (v1), (w1)), (v2), (w2)) */
+      for (int k = 0; k < nv; k++) sdPuts(c, "Subs(");
+      sdText(c, f);
+      for (int k = 0; k < nv; k++) {
+        sdPuts(c, ", (");
+        sdText(c, vs);
+        sdPuts(c, "), (");
+        sdText(c, rs);
+        sdPuts(c, "))");
+        vs = c->nodes[vs].sib;
+        rs = c->nodes[rs].sib;
+      }
+      return 0;
+    }
+  }
+  sdPut(c, c->src + nd->s, (size_t)nd->nlen);
+  sdPuts(c, "(");
+  for (int k = nd->kid; k >= 0; k = c->nodes[k].sib) {
+    if (k != nd->kid) sdPuts(c, ", ");
+    sdText(c, k);
+  }
+  sdPuts(c, ")");
+  return 0;
+}
+
+/* 0+b -> b, 0-b -> -b over the text from `at`; b starts at `rs`.  A product
+   b*c becomes -(b*c), since -b*c would be (-b)*c.  The left operand wrote at
+   least "0 - ", so the sign and parenthesis fit before b's old start. */
+void sdTxtDropLeft(sdCtx *c, size_t at, size_t rs, char op, int paren) {
+  size_t len = c->olen - rs, off = at;
+  if (op == '-') {
+    c->out[off++] = '-';
+    if (paren) c->out[off++] = '(';
+  }
+  memmove(c->out + off, c->out + rs, len);
+  c->olen = off + len;
+  if (op == '-' && paren) sdPuts(c, ")");
+}
+
+/* a + - (or * /) run folded left to right */
+int sdChainText(sdCtx *c, int x) {
+  size_t at = c->olen;
+  int k = c->nodes[x].kid;
+  int z = sdText(c, k);
+  for (k = c->nodes[k].sib; k >= 0 && !c->failed; k = c->nodes[k].sib) {
+    char op = c->nodes[k].lop;
+    size_t mid = c->olen;
+    if (op == '+' || op == '-') {
+      sdPuts(c, op == '+' ? " + " : " - ");
+    } else {
+      sdPut(c, &op, 1);
+    }
+    size_t rs = c->olen;
+    int zr = sdText(c, k);
+    if (op == '*') {
+      if (z || zr) z = sdTxtZero(c, at);
+    } else if (op == '/') {
+      if (z) z = sdTxtZero(c, at);
+    } else if (zr) {
+      c->olen = mid;  /* a+0, a-0 -> a */
+    } else if (z) {
+      sdTxtDropLeft(c, at, rs, op, c->nodes[k].kind == SD_CHAIN);
+      z = 0;
+    }
+  }
+  return z;
+}
+
+/* (x), -x or +x: 0 when x is 0 */
+int sdWrapText(sdCtx *c, int x, const char *open, const char *close) {
+  size_t at = c->olen;
+  sdPuts(c, open);
+  if (sdText(c, c->nodes[x].kid)) return sdTxtZero(c, at);
+  sdPuts(c, close);
+  return 0;
+}
+
+int sdNodeText(sdCtx *c, int x) {
+  const sdNode *nd = &c->nodes[x];
+  switch (nd->kind) {
+  case SD_NUM: {
+    char buf[128];
+    int len = nd->e - nd->s;
+    sdPut(c, c->src + nd->s, (size_t)len);
+    if (len >= (int)sizeof(buf)) return 0;
+    memcpy(buf, c->src + nd->s, (size_t)len);
+    buf[len] = 0;
+    return R_strtod(buf, NULL) == 0.0;
+  }
+  case SD_SYM:
+    sdPut(c, c->src + nd->s, (size_t)(nd->e - nd->s));
+    return 0;
+  case SD_CALL:
+    return sdCallText(c, x);
+  case SD_PAREN:
+    return sdWrapText(c, x, "(", ")");
+  case SD_UN:
+    return sdWrapText(c, x, nd->op == '-' ? "-" : "+", "");
+  case SD_POW:
+    sdText(c, nd->kid);
+    sdPuts(c, "^");
+    sdText(c, c->nodes[nd->kid].sib);
+    return 0;
+  case SD_CHAIN:
+    return sdChainText(c, x);
+  default:
+    c->failed = 1;
+    return 0;
+  }
+}
+
+/* node x written to the output; 1 when it wrote the literal 0 */
+int sdText(sdCtx *c, int x) {
+  if (c->failed) return 0;
+  if (++c->depth > sdMaxDepth) {
+    c->failed = 1;
+    return 0;
+  }
+  int z = sdNodeText(c, x);
+  c->depth--;
+  return z;
+}
+
 } // namespace
+
+/* parse the one string in strS into c; the root node, or -1 */
+static int sdParse(sdCtx *c, SEXP strS, rxProtect &rx_protect) {
+  if (TYPEOF(strS) != STRSXP || Rf_xlength(strS) != 1 || STRING_ELT(strS, 0) == NA_STRING) {
+    return -1;
+  }
+  sdSymsInit();
+  memset(c, 0, sizeof(sdCtx));
+  c->keep = rx_protect.protect(Rf_allocVector(VECSXP, 2 * (sdMaxDepth + 2) + 1));
+  c->src = CHAR(STRING_ELT(strS, 0));
+  c->n = (int)strlen(c->src);
+  int root = sdExpr(c);
+  sdWs(c);
+  if (root < 0 || c->failed || c->pos != c->n) return -1;
+  c->depth = 0;
+  return root;
+}
 
 /* .Call: the `{` block of the step-derivative rewrite of one (.rxUnXi()'d)
    string, or NULL where the R rewrite must run instead */
 extern "C" SEXP _rxode2_rxSEstepDrop(SEXP strS) {
-  if (TYPEOF(strS) != STRSXP || Rf_xlength(strS) != 1 || STRING_ELT(strS, 0) == NA_STRING) {
-    return R_NilValue;
-  }
   rxProtect rx_protect;
-  sdSymsInit();
   sdCtx c;
-  memset(&c, 0, sizeof(sdCtx));
-  c.keep = rx_protect.protect(Rf_allocVector(VECSXP, 2 * (sdMaxDepth + 2) + 1));
-  c.src = CHAR(STRING_ELT(strS, 0));
-  c.n = (int)strlen(c.src);
-  int root = sdExpr(&c);
-  sdWs(&c);
-  if (root < 0 || c.failed || c.pos != c.n) return R_NilValue;
-  c.depth = 0;
+  int root = sdParse(&c, strS, rx_protect);
+  if (root < 0) return R_NilValue;
   SEXP t = sdTree(&c, root);
   if (c.failed) return R_NilValue;
   sdHold(&c, 1, t);
   return Rf_lang2(sdS_brace, t);
+}
+
+/* .Call: the same rewrite as symengine text, or NULL */
+extern "C" SEXP _rxode2_rxSEstepDropText(SEXP strS) {
+  rxProtect rx_protect;
+  sdCtx c;
+  int root = sdParse(&c, strS, rx_protect);
+  if (root < 0) return R_NilValue;
+  sdText(&c, root);
+  if (c.failed || c.olen > (size_t)INT_MAX) return R_NilValue;
+  return Rf_ScalarString(Rf_mkCharLen(c.out, (int)c.olen));
 }

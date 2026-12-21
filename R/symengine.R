@@ -3691,7 +3691,19 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## ifelse(c, a, b) does not change with c), so symengine's Derivative()/Subs() tuples of them go away
 ## before any conversion instead of becoming tanh bumps that are expanded and then multiplied
 .rxFromSEstepD <- function(txt) {
-  .rxFromSE(.rxStepDropLang(.rxUnXi(txt)))
+  .x <- .rxUnXi(txt)
+  ## the C translator takes the rewritten text (linCmtB() text stays with the walker, as in
+  ## .rxFromSEtxt())
+  if (.rxFromSEuseC() && !grepl("linCmtB(", .x, fixed = TRUE)) {
+    .t <- .Call(`_rxode2_rxSEstepDropText`, .x)
+    if (!is.null(.t)) {
+      .c <- .rxFromSEC(.t)
+      if (!is.na(.c)) {
+        return(as.character(.c))
+      }
+    }
+  }
+  .rxFromSE(.rxStepDropLang(.x))
 }
 
 ## The parsed `{` block of .rxUnXi()'d step-derivative text with those derivatives dropped and the

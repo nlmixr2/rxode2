@@ -32,8 +32,9 @@
 
 - `rxFromSE()` drops the derivatives of comparisons and `ifelse()` guards (symengine's
   `Subs(Derivative(ifelse(...)))` tuples, as a floored residual SD gives) in C instead of with a
-  character-by-character R rewrite, which made the set-up of a floored-SD Laplace fit slow; the
-  translated text is unchanged (#2761).
+  character-by-character R rewrite, which made the set-up of a floored-SD Laplace fit slow.  The
+  rewritten text then goes to the C translator rather than the R walker, except for `linCmtB()`
+  text, which the C translator does not take (#2761).
 
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
