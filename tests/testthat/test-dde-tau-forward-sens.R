@@ -246,6 +246,9 @@ rxTest({
     .b <- as.data.frame(rxSolve(.m, .df))
     expect_gt(max(abs(.a$rx__sens_central_BY_tau__)), 2)
     expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+    # the event table and the parameters given in each other's place
+    .s <- as.data.frame(rxSolve(.m, as.data.frame(.ev), .p))
+    expect_equal(.s$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
     # and when chunked
     .df2 <- as.data.frame(.ev |> et(id = 1:2))
     .df2$k <- .p[["k"]]
