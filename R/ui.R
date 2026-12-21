@@ -313,70 +313,12 @@
   invisible()
 }
 
-#' Is `env` also the frame of an eval() on the stack?
-#'
-#' `on.exit()` on such an env lands on the eval(), whose `returnValue()` gives
-#' the default even when it succeeds (#2802); eval(), evalq(), local(),
-#' source() and with() all do this.
-#'
-#' @param env a frame environment
-#' @return logical
-#' @noRd
-#' @author Matthew L. Fidler
-.rxIniInEval <- function(env) {
-  .frames <- sys.frames()
-  any(vapply(
-    seq_along(.frames),
-    function(i) {
-      identical(.frames[[i]], env) && is.primitive(sys.function(i))
-    },
-    logical(1)
-  ))
-}
-
-#' Was an ini() stashed under an eval() left behind by its functions?
-#'
-#' A function an eval() sits on cannot take the exit handler, so model()
-#' checks this.  The stash is kept while the innermost such function, or a
-#' user function that called ini(), is active, or for a model() called by one
-#' of the frames that called ini().
-#'
-#' @param token the token of a stashed ini()
-#' @param envir the caller of model()
-#' @return logical
-#' @noRd
-#' @author Matthew L. Fidler
-.rxIniStranded <- function(token, envir) {
-  if (is.null(token$owner)) {
-    return(FALSE)
-  }
-  .frames <- sys.frames()
-  .active <- function(env) any(vapply(.frames, identical, logical(1), env))
-  !any(vapply(token$evalCallers, identical, logical(1), envir)) &&
-    !any(vapply(c(token$owner, token$userCallers), .active, logical(1)))
-}
-
-#' Drop stranded stashes, restoring the newest ini() they replaced
-#'
-#' @param envir the caller of model()
-#' @return nothing, called for its side effect
-#' @noRd
-#' @author Matthew L. Fidler
-.rxIniDropStranded <- function(envir) {
-  .tok <- .rxState$lastIniToken
-  if (is.null(.tok) || !.rxIniStranded(.tok, envir)) {
-    return(invisible())
-  }
-  while (!is.null(.tok) && (isTRUE(.tok$dead) || .rxIniStranded(.tok, envir))) {
-    .tok <- .tok$prev
-  }
-  .rxState$lastIni <- .tok$ini
-  .rxState$lastIniQ <- .tok$iniQ
-  .rxState$lastIniToken <- .tok
-  invisible()
-}
-
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
+#'
+#' `on.exit()` on a frame an eval() sits on lands on the eval(), whose
+#' `returnValue()` gives the default even when it succeeds (#2802).  Register
+#' on the eval() or evalq() closure below it instead, and come back to the
+#' frame once that returns.
 #'
 #' @param callers the frames of the call chain, innermost first
 #' @param token the token of the stashed ini()
@@ -384,6 +326,23 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniOnExit <- function(callers, token) {
+  .env <- callers[[1L]]
+  .next <- callers[-1L]
+  .on <- which(vapply(sys.frames(), identical, logical(1), .env))
+  .primitive <- vapply(
+    .on,
+    function(i) is.primitive(sys.function(i)),
+    logical(1)
+  )
+  if (length(.on) > 0L && .primitive[length(.on)]) {
+    .env <- sys.frame(.on[length(.on)] - 1L)
+    # a local() environment has no frame of its own to come back to
+    if (!all(.primitive)) {
+      .next <- callers
+    }
+    # it cannot take a handler while running one, so do not hand on to it
+    .next <- .next[!vapply(.next, identical, logical(1), .env)]
+  }
   do.call(
     base::on.exit,
     list(
@@ -391,13 +350,13 @@
         .rxIniDropOnError,
         as.call(list(base::returnValue, .rxIniNoReturn)),
         token,
-        callers[-1L]
+        .next
       )),
       add = TRUE,
       # unwind the stashes of several ini() calls last in, first out
       after = FALSE
     ),
-    envir = callers[[1L]]
+    envir = .env
   )
   invisible()
 }
@@ -548,38 +507,12 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
     .callers <- list()
-    .nums <- integer(0)
     .p <- .parents[sys.nframe()]
     while (.p > 0L) {
       .callers[[length(.callers) + 1L]] <- sys.frame(.p)
-      .nums <- c(.nums, .p)
       # a function called through a pipe can list itself as its parent: step to
       # the frame below so the walk ends
       .p <- min(.parents[.p], .p - 1L)
-    }
-    .inEval <- vapply(.callers, .rxIniInEval, logical(1))
-    if (any(.inEval)) {
-      # these cannot take the handler, so model() checks them (#2802)
-      .funs <- lapply(.nums, sys.function)
-      .closure <- !vapply(.funs, is.primitive, logical(1))
-      .envs <- lapply(.funs, environment)
-      .base <- vapply(
-        .envs,
-        function(e) {
-          identical(e, baseenv()) || identical(e, .BaseNamespaceEnv)
-        },
-        logical(1)
-      )
-      .lost <- which(.inEval & .closure & !.base)
-      if (length(.lost) > 0L) {
-        .token$owner <- .callers[[.lost[1L]]]
-        .token$evalCallers <- .callers
-        # package frames (test_that() and the like) are not counted
-        .user <- .closure & !.base
-        .user[.user] <- !vapply(.envs[.user], isNamespace, logical(1))
-        .token$userCallers <- .callers[.user]
-      }
-      .callers <- .callers[!.inEval]
     }
     if (length(.callers) > 0L) {
       .rxIniOnExit(.callers, .token)
@@ -680,7 +613,6 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
-    .rxIniDropStranded(envir)
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
     if (is.null(.ini)) {
