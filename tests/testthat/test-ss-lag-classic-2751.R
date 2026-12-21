@@ -413,6 +413,14 @@ rxTest({
         .row(5, 10101, -20, 8, 1),
         .ss(10, 15)
       ),
+      # ... nor after a reset and dose (evid = 4)
+      rbind(
+        .row(0, 10101, 20, 8, 1),
+        .row(10, 0, 0),
+        .row(0, 4, 100),
+        .row(5, 10101, -20, 8, 1),
+        .ss(10, 15)
+      ),
       # a stop at a started ss record's own time leaves it open beside the start row
       rbind(
         .ss(0, 0)[1:3, ],
