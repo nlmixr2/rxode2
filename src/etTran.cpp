@@ -1662,6 +1662,17 @@ static bool etTransClassicSsStarted(const etTransClassicSsSubj& sub, int base,
   return false;
 }
 
+// The started ss records of (base, rate) at `time` waiting for their stop: a
+// stop at their own time cannot close them (#2782)
+static int etTransClassicSsStartedAt(const etTransClassicSsSubj& sub, int base,
+                                     double rate, double time) {
+  int n = 0;
+  for (const etTransClassicSs& w : sub.wait) {
+    if (w.base == base && w.start && w.amt == rate && w.time == time) n++;
+  }
+  return n;
+}
+
 // A reset: a stop row after it repeats with no start row before it (#2782)
 static void etTransClassicSsReset(etTransClassicSsState& st, int cid) {
   auto s = st.subj.find(cid);
@@ -1768,9 +1779,8 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
       o.nAt = 1;
     }
   }
-  // a stop closes a start at its own time only when it is a plain one, no
-  // other start being open: never a started ss record's
-  int keep = (atNow == o.n && !etTransClassicSsStarted(sub, base, -amt)) ? 0 : atNow;
+  // a stop closes a plain start at its own time, never a started ss record's
+  int keep = amt < 0 ? etTransClassicSsStartedAt(sub, base, -amt, time) : 0;
   for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > keep; --c) o.n--;
   if (co != nullptr) *co = nCo;
   if (at != nullptr) *at = atNow;
