@@ -2,18 +2,18 @@ rxTest({
   test_that("f() carries the delayed state's sensitivity and the delay time's (#2780)", {
     .mod <- "y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- 0\nf(y2) <- p*delay(y, 2)"
     .m <- rxode2(.mod, calcSens = c("p", "k"), calcJac = TRUE)
-    .s <- .esDlSolve(.m, .esDlPars[c("k", "p")], .esDlBolus)
+    .s <- .esDlSolve(.m, .esDlPars[c("k", "p")], .esDlBolus())
     # f = p * 10 * exp(-k * 3)
     expect_equal(
       .s$rx__sens_y2_BY_k__,
       c(0, rep(3 * 0.5 * 10 * -3 * exp(-0.2 * 3), 4)),
       tolerance = 1e-8
     )
-    .esDlExpectFirst(paste0(.esDlBase, "f(y2) <- p*delay(y, tau)"), .esDlBolus)
+    .esDlExpectFirst(paste0(.esDlBase, "f(y2) <- p*delay(y, tau)"), .esDlBolus())
     # nonlinear, several delays, a nested delay and a delay time reading a state
     .esDlExpectFirst(
       paste0(.esDlBase, "f(y2) <- p*sqrt(delay(y, tau*k*5)) + 0.1*delay(y, 1+0.1*delay(y, tau))*delay(y, 1+0.1*y)"),
-      .esDlBolus
+      .esDlBolus()
     )
   })
 
@@ -48,14 +48,14 @@ rxTest({
     .nm <- c("k", "tau")
     .p <- .esDlPars[c("k", "l", "tau")]
     .m <- rxode2(.mod, calcSens = .nm, calcSens2 = .nm, calcSens3 = .nm, calcJac = TRUE)
-    .s <- .esDlSolve(.m, .p, .esDlBolus)
+    .s <- .esDlSolve(.m, .p, .esDlBolus())
     .sens <- function(...) paste0("rx__sens_y2_BY_", paste(c(...), collapse = "_BY_"), "__")
     for (.a in .nm) {
       for (.b in .nm) {
-        .fd <- .esDlCd(function(.x) .esDlSolve(.m, .x, .esDlBolus)[[.sens(.a)]], .p, .b)
+        .fd <- .esDlCd(function(.x) .esDlSolve(.m, .x, .esDlBolus())[[.sens(.a)]], .p, .b)
         expect_equal(.s[[.sens(.a, .b)]], .fd, tolerance = 1e-6, info = paste(.a, .b))
         for (.c in .nm) {
-          .fd <- .esDlCd(function(.x) .esDlSolve(.m, .x, .esDlBolus)[[.sens(.a, .b)]], .p, .c)
+          .fd <- .esDlCd(function(.x) .esDlSolve(.m, .x, .esDlBolus())[[.sens(.a, .b)]], .p, .c)
           expect_equal(.s[[.sens(.a, .b, .c)]], .fd, tolerance = 1e-6, info = paste(.a, .b, .c))
         }
       }
