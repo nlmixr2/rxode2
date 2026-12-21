@@ -46,19 +46,6 @@ rxTest({
       })
     )
   }
-  .cols <- function(a) grep("^(cp|d[0-9]+)$", names(a), value = TRUE)
-  # Scaled by the column's own magnitude: a sensitivity that crosses zero has
-  # no meaningful relative error at the crossing.
-  .cmp <- function(a, b) {
-    max(vapply(
-      .cols(a),
-      function(cc) {
-        sc <- max(abs(b[[cc]]))
-        if (sc == 0) 0 else max(abs(a[[cc]] - b[[cc]])) / sc
-      },
-      0
-    ))
-  }
   .solve <- function(m, ncmt, oral0, ev, ...) {
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", cores = 1L, ...)
   }
@@ -75,8 +62,8 @@ rxTest({
       invisible(.linCmtTestStats())
       an <- .solve(m, ncmt, oral0, ev, linCmtSensType = "AD", linCmtSensPhi = 2L)
       st <- .linCmtTestStats()
-      expect_true(.cmp(an, tl) < 1e-10)
-      expect_true(.cmp(an, rev) < 1e-6)
+      expect_true(.linCmtTestColDiff(an, tl) < 1e-10)
+      expect_true(.linCmtTestColDiff(an, rev) < 1e-6)
       # the one kernel takes every row (rate-bearing ones included) and linCmtSensPhi
       # does not change the answer
       expect_true(st[["dualRows"]] > 0L)
@@ -98,8 +85,8 @@ rxTest({
       s2 <- .linCmtTestStats()
       expect_true(s1[["dualRows"]] > 0L)
       expect_true(s2[["dualRows"]] > 0L)
-      expect_true(.cmp(p2, p1) < 1e-10)
-      expect_true(.cmp(p2, .solve(m, ncmt, 1L, ev, linCmtSensType = "ADr")) < 1e-6)
+      expect_true(.linCmtTestColDiff(p2, p1) < 1e-10)
+      expect_true(.linCmtTestColDiff(p2, .solve(m, ncmt, 1L, ev, linCmtSensType = "ADr")) < 1e-6)
     }
   })
 
@@ -110,7 +97,7 @@ rxTest({
     b <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", linCmtSensPhi = 2L)
     # the value is one shared primal; the derivatives agree to round-off
     expect_true(identical(a$cp, b$cp))
-    expect_true(.cmp(b, a) < 1e-10)
+    expect_true(.linCmtTestColDiff(b, a) < 1e-10)
   })
 
   test_that("the closed-form matrix gives the same answer on any thread count", {
@@ -135,7 +122,7 @@ rxTest({
       linCmtSensType = "AD",
       linCmtSensPhi = 2L
     )
-    expect_true(all(vapply(.cols(s1), function(cc) identical(s1[[cc]], s2[[cc]]), TRUE)))
+    expect_true(.linCmtTestSameBits(s1, s2))
   })
 
   test_that("linCmtSensPhi rejects a level it does not have", {
