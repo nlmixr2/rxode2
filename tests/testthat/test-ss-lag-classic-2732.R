@@ -201,6 +201,21 @@ rxTest({
       .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .fourth, rbind(.late, .sp)[.order, ])
       expect_equal(.solve(.m, .viaAddl, .o3), .want, tolerance = 1e-5, label = paste(.order, collapse = "/"))
     }
+    # the stop left over is an addl repeat of another stop, or follows a plain
+    # start written after the repeating stop
+    .at <- function(r, t, ...) transform(r, time = r$time + t, ...)
+    .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .fourth, .late)
+    .written <- .written[seq_len(nrow(.written) - 1), ]
+    for (.extra in list(
+      list(rbind(.at(.st, 1), .at(.sp, -2, ii = 2, addl = 1)), rbind(.at(.st, 1), .at(.sp, -2), .sp)),
+      list(rbind(.at(.st, 2), .sp, .at(.sp, 35)), rbind(.at(.st, 2), .sp, .at(.sp, 35)))
+    )) {
+      expect_equal(
+        .solve(.m, rbind(.viaAddl, .extra[[1]]), .o3),
+        .solve(.m, rbind(.written, .extra[[2]]), .o3),
+        tolerance = 1e-5
+      )
+    }
     # an infusion longer than ii keeps its stop when a later stop follows it
     .a <- .dose("drate", 600, 1)
     .plain <- data.frame(id = 1, time = 70, amt = 20, ii = 0, evid = 10101, cmt = "central", addl = 0)
