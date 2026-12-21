@@ -2244,6 +2244,11 @@
   start again in each cycle.  Co-timed regimens with their own covariate
   (such as `dur(central) <- D`) read the covariate at the start's time
   instead, so each took the same duration (#2718).
+- Co-timed lagged steady-state doses into one compartment whose modeled
+  `dur()` is 0 for one regimen and not for the other now each solve as their
+  own regimen.  The zero-duration check paired the records by amount and rank,
+  which cannot tell equal amounts with different `ss` flags apart; it now
+  finds the record's own start through its dose-row link (#2718).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
