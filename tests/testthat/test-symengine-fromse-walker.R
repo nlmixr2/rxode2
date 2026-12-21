@@ -122,6 +122,7 @@ rxTest({
     )
     for (.x in .deep) {
       expect_null(.cDrop(.x))
+      expect_null(.Call(`_rxode2_rxSEstepDropText`, .x))
     }
     .x <- "Subs(Derivative(rxLt(rx_xi_1, 0), rx_xi_1), (rx_xi_1), (a)) + a %% b"
     expect_identical(.rxStepDropLang(.x), .rDrop(.x))
