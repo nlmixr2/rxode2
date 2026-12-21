@@ -1565,26 +1565,29 @@ struct etTransClassicSs {
   int startRec; // the start's record, before sorting
 };
 
-// One subject's waiting ss records, and its hand-encoded fixed-rate starts
-// (addl repeats included) that no stop has closed yet, by (evid less its
-// flag, rate)
+// One subject's waiting ss records, and the times of its hand-encoded
+// fixed-rate starts (addl repeats included) that no stop has closed yet, by
+// (evid less its flag, rate)
 struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
-  std::map<std::pair<int, double>, int> open;
+  std::map<std::pair<int, double>, std::multiset<double>> open;
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
 
-// Count hand-encoded fixed-rate start or stop `evid` of subject cid; the
-// starts open before it
+// Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
+// cid; the starts open before it, not after `time` (a later start, such as an
+// addl repeat, is never this stop's).  A stop closes the earliest of them.
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
-                                 double amt) {
+                                 double amt, double time) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return 0;
-  int& o = st[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
-  int ret = o;
-  if (amt > 0) o++;
-  else if (o > 0) o--;
+  std::multiset<double>& o =
+    st[cid].open[std::make_pair(evid - _rxRawFlg(evid), std::fabs(amt))];
+  std::multiset<double>::iterator end = o.upper_bound(time);
+  int ret = (int)std::distance(o.begin(), end);
+  if (amt > 0) o.insert(time);
+  else if (ret > 0) o.erase(o.begin());
   return ret;
 }
 
@@ -1612,7 +1615,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
-  int nOpen = etTransClassicSsCount(st, cid, evid, amt);
+  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time);
   std::vector<etTransClassicSs>& wait = st[cid].wait;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
@@ -3887,6 +3890,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           dv.push_back(NA_REAL);
           limit.push_back(NA_REAL);
           cens.push_back(0);
+          // the ii this record ends up with (a repeated record's is zeroed
+          // below), which a classic start links by (#2750)
+          bool zeroIi = k == ev.n - 1 && _rxAddlZeroLastIi(rep, flg, cii, caddl);
           // only the record standing in for the input row carries its
           // covariates; the companions it expands to never do, and a repeat
           // only does when addlKeepsCov asks for it
@@ -3898,7 +3904,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                               etTransClassicSsLink(classicSs, cid, (int)i,
                                                    (int)evid.size() - 1,
                                                    ev.evid[k], ev.amt[k],
-                                                   ev.ii[k], ev.time[k],
+                                                   zeroIi ? 0.0 : ev.ii[k],
+                                                   ev.time[k],
                                                    classicLagged, infPairs) :
                               etTransCompanionDoseRow(k, (int)i));
           } else {
@@ -3907,7 +3914,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
-            if (classicEvid) etTransClassicSsCount(classicSs, cid, ev.evid[k], ev.amt[k]);
+            if (classicEvid) {
+              etTransClassicSsCount(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k]);
+            }
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
