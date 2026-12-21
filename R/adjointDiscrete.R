@@ -1473,7 +1473,6 @@
   .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, ...)
   .cn <- new.env(hash = TRUE, parent = emptyenv()) # node id -> how often the node is used
   .bk <- new.env(hash = TRUE, parent = emptyenv()) # hash -> node ids (symengine's hash is not unique: equality decides)
-  # (a call whose evaluations can differ is written at each use, never shared: as rxOptExpr())
   .impRe <- .rxOptCallRe(c(.rxOptImpureBuiltin, .rxImpureFunNames()))
   .raw <- new.env(hash = TRUE, parent = emptyenv()) # node id -> its text before it became a temporary
   .open <- c("Add", "Mul", "Pow", "Log", "Abs", "Sin", "Cos", "Tan", "Sinh", "Cosh", "Tanh", "ATan", "Erf", "Erfc")
@@ -1529,6 +1528,23 @@
     }
     .p
   }
+  # a product: 0 when a factor is 0; a factor ifelse(C, a, 0) takes the other factors into its branch, so a
+  # non-finite factor is not read when C is false (as rxFromSE())
+  .mul <- function(.n, .kt) {
+    if ("0" %in% .kt) {
+      return("0")
+    }
+    .ie <- which(vapply(.n$kids, function(.c) identical(.nd[[.c]]$fn, "ifelse"), NA))
+    .t <- if (length(.ie) && length(.kt) > 1L) {
+      .rxIfelseGuard(.raw[[.n$kids[.ie[1L]]]], paste(vapply(.kt[-.ie[1L]], .par, ""), collapse = "*"), "l")
+    }
+    if (is.null(.t)) paste(vapply(.kt, .par, ""), collapse = "*") else .t
+  }
+  # does node .k (text .t) become a temporary: used more than once, not a name or number, not an ifelse() (.mul()
+  # reads its text), no call whose evaluations can differ (as rxOptExpr())
+  .temp <- function(.k, .n, .t) {
+    .cn[[.k]] > 1L && !grepl(.parRe, .t) && !identical(.n$fn, "ifelse") && !grepl(.impRe, .t, perl = TRUE)
+  }
   .write <- function(.k) {
     .t <- .txt[[.k]]
     if (!is.null(.t)) {
@@ -1575,21 +1591,7 @@
         .kt <- .kt[.kt != "0"]
         .t <- if (length(.kt)) paste(vapply(.kt, .par, ""), collapse = "+") else "0"
       } else if (.n$type == "Mul") {
-        if ("0" %in% .kt) {
-          .t <- "0"
-        } else {
-          # (a factor ifelse(C, a, 0) takes the other factors into its branch, so a non-finite factor is not read
-          # when C is false: as rxFromSE())
-          .ie <- which(vapply(.n$kids, function(.c) identical(.nd[[.c]]$fn, "ifelse"), NA))
-          if (length(.ie) && length(.kt) > 1L) {
-            .t <- .rxIfelseGuard(
-              .raw[[.n$kids[.ie[1L]]]],
-              paste(vapply(.kt[-.ie[1L]], .par, ""), collapse = "*"),
-              "l"
-            )
-          }
-          if (is.null(.t)) .t <- paste(vapply(.kt, .par, ""), collapse = "*")
-        }
+        .t <- .mul(.n, .kt)
       } else if (.n$type == "Pow") {
         .b <- .nd[[.n$kids[1L]]]
         .x <- .nd[[.n$kids[2L]]]
@@ -1619,7 +1621,7 @@
         }
       }
       .raw[[.k]] <- .t
-      if (.cn[[.k]] > 1L && !grepl(.parRe, .t) && !identical(.n$fn, "ifelse") && !grepl(.impRe, .t, perl = TRUE)) {
+      if (.temp(.k, .n, .t)) {
         .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
         .defs <<- c(.defs, paste0(.nm, "~", .t))
         .t <- .nm
