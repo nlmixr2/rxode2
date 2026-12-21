@@ -334,11 +334,11 @@
   ))
 }
 
-#' Was an ini() stashed under an eval() left behind by its caller?
+#' Was an ini() stashed under an eval() left behind by its function?
 #'
 #' An eval() frame cannot take the exit handler, so model() checks this.  The
-#' stash is kept while the frame that called ini() is active, or for a model()
-#' called at top level or by one of the frames that called ini().
+#' stash is kept while the function that ran ini() is active, or for a model()
+#' called by one of the frames that called ini().
 #'
 #' @param token the token of a stashed ini()
 #' @param envir the caller of model()
@@ -346,12 +346,30 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniStranded <- function(token, envir) {
-  .callers <- token$evalCallers
-  if (is.null(.callers) || identical(envir, globalenv())) {
-    return(FALSE)
+  .owner <- token$owner
+  !is.null(.owner) &&
+    !any(vapply(token$evalCallers, identical, logical(1), envir)) &&
+    !any(vapply(sys.frames(), identical, logical(1), .owner))
+}
+
+#' Drop stranded stashes, restoring the newest ini() they replaced
+#'
+#' @param envir the caller of model()
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropStranded <- function(envir) {
+  .tok <- .rxState$lastIniToken
+  if (is.null(.tok) || !.rxIniStranded(.tok, envir)) {
+    return(invisible())
   }
-  !any(vapply(.callers, identical, logical(1), envir)) &&
-    !any(vapply(sys.frames(), identical, logical(1), .callers[[1L]]))
+  while (!is.null(.tok) && (isTRUE(.tok$dead) || .rxIniStranded(.tok, envir))) {
+    .tok <- .tok$prev
+  }
+  .rxState$lastIni <- .tok$ini
+  .rxState$lastIniQ <- .tok$iniQ
+  .rxState$lastIniToken <- .tok
+  invisible()
 }
 
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
@@ -526,17 +544,33 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
     .callers <- list()
+    .nums <- integer(0)
     .p <- .parents[sys.nframe()]
     while (.p > 0L) {
       .callers[[length(.callers) + 1L]] <- sys.frame(.p)
+      .nums <- c(.nums, .p)
       # a function called through a pipe can list itself as its parent: step to
       # the frame below so the walk ends
       .p <- min(.parents[.p], .p - 1L)
     }
     .inEval <- vapply(.callers, .rxIniInEval, logical(1))
     if (any(.inEval)) {
-      # only the other callers take the handler; model() checks these (#2802)
-      .token$evalCallers <- .callers
+      if (.inEval[1L]) {
+        # the direct caller cannot take the handler, so model() checks that
+        # the innermost user function is still there (#2802)
+        for (.i in seq_along(.nums)) {
+          .fun <- sys.function(.nums[.i])
+          if (
+            !is.primitive(.fun) &&
+              !identical(environment(.fun), baseenv()) &&
+              !identical(environment(.fun), .BaseNamespaceEnv)
+          ) {
+            .token$owner <- .callers[[.i]]
+            .token$evalCallers <- .callers
+            break
+          }
+        }
+      }
       .callers <- .callers[!.inEval]
     }
     if (length(.callers) > 0L) {
@@ -638,15 +672,9 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
+    .rxIniDropStranded(envir)
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
-    if (
-      !is.null(.rxState$lastIniToken) &&
-        .rxIniStranded(.rxState$lastIniToken, envir)
-    ) {
-      .ini <- NULL
-      .iniQ <- NULL
-    }
     if (is.null(.ini)) {
       .ini <- data.frame(
         ntheta = integer(0),

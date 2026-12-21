@@ -219,6 +219,39 @@ rxTest({
         model({
           ka <- exp(tka)
         })
+      },
+      localModel = function() {
+        local(ini({
+          tka <- 0.45
+        }))
+        local(model({
+          ka <- exp(tka)
+        }))
+      },
+      localModelHelper = function() {
+        .model <- function() {
+          model({
+            ka <- exp(tka)
+          })
+        }
+        local(ini({
+          tka <- 0.45
+        }))
+        .model()
+      },
+      plainHelper = function() {
+        .ini <- function() {
+          ini({
+            tka <- 0.45
+          })
+        }
+        .model <- function() {
+          model({
+            ka <- exp(tka)
+          })
+        }
+        .ini()
+        .model()
       }
     )
     for (.n in names(.wrapped)) {
@@ -256,5 +289,28 @@ rxTest({
       expect_error(.f())
       expect_equal(nrow(.noIni()$iniDf), 0L)
     }
+    # an outer ini() comes back for a model() run by a helper
+    .outer <- function() {
+      ini({
+        tv <- 1
+      })
+      try(.evalBad(), silent = TRUE)
+      .model <- function() {
+        model({
+          v <- exp(tv)
+        })
+      }
+      .model()
+    }
+    expect_equal(.outer()$iniDf$name, "tv")
+    # nor does it reach a later model() at top level
+    try(.evalBad(), silent = TRUE)
+    .m <- eval(
+      quote(model({
+        ka <- exp(THETA_KA)
+      })),
+      new.env(parent = globalenv())
+    )
+    expect_equal(nrow(.m$iniDf), 0L)
   })
 })
