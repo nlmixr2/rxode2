@@ -1500,6 +1500,8 @@
 
 ### Symbolic translation
 
+- `.rxSens(share = TRUE)` wrote `pi` in shared right-hand sides as an
+  undeclared model parameter; it now writes the constant `M_PI` (#2834).
 - `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
   longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
   "non-numeric argument to mathematical function".

@@ -1347,8 +1347,8 @@
     .n <- .nd[[.k]]
     if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
-      # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+      # (rxFromSE() leaves a `pi` on its own or as an argument, constant or symbol, which rxode2 reads as a parameter)
+      .t <- gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.])", "M_PI", rxode2::rxFromSE(.e0), perl = TRUE)
     } else {
       .kt <- vapply(.n$kids, .write, "")
       .t <- NULL
