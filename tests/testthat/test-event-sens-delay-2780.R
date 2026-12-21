@@ -56,6 +56,15 @@ rxTest({
     )
   })
 
+  test_that("delay() terms of dotted and reserved state names (#2780)", {
+    .txt <- "E(0)<-10\nd/dt(E) <- -k.el*E\nd/dt(c.2) <- 0\nf(c.2) <- p*delay(E, t.d)"
+    .m <- rxode2(.txt, calcSens = c("k.el", "t.d"), calcJac = TRUE)
+    .s <- .solve(.m, c(k.el = 0.2, p = 0.5, t.d = 2), et(amt = 3, time = 5, cmt = "c.2") |> et(8))
+    .v <- 3 * 0.5 * 10 * exp(-0.2 * 3)
+    expect_equal(.s$rx__sens_c.2_BY_k.el__, -3 * .v, tolerance = 1e-8)
+    expect_equal(.s$rx__sens_c.2_BY_t.d__, 0.2 * .v, tolerance = 1e-8)
+  })
+
   test_that("f() reads delay() at the arrival a modeled alag() moves (#2780)", {
     .mod <- paste0(.base, "f(y2) <- p*delay(y, tau+0.05*t)\nalag(y2) <- l")
     .expectFirst(.mod, .bolus)

@@ -774,7 +774,7 @@
     }
     ## a delay() is read from the history, at any time; its duration is not
     .hold <- .rxEventSensDelayHold(get(.symName, envir = .model))
-    if (.rxEventSensDelayTauState(.hold$calls$tau, map$states)) {
+    if (.rxEventSensDelayTauState(.hold$calls, map$states)) {
       return(TRUE)
     }
     .sym <- .hold$sym
@@ -1150,50 +1150,65 @@
 #'
 #' @param sym symengine expression (or numeric constant).
 #' @return list with `sym`, the expression without delay() calls, and `calls`, a
-#'   data frame of the placeholder `ph`, function `fun`, state `state` and
-#'   duration `tau` (symengine text) of each call.
+#'   list with the placeholder name `ph`, function name `fun`, state name `state`
+#'   and symengine duration `tau` of each call.
 #' @noRd
 .rxEventSensDelayHold <- function(sym) {
-  .calls <- data.frame(
-    ph = character(0),
-    fun = character(0),
-    state = character(0),
-    tau = character(0),
-    stringsAsFactors = FALSE
-  )
+  .calls <- list()
+  .re <- "^(delay|rxDelayD[23]?)\\("
   if (is.numeric(sym) || !grepl("(delay|rxDelayD[23]?)\\(", as.character(sym))) {
     return(list(sym = sym, calls = .calls))
   }
   repeat {
     .fns <- symengine::function_symbols(sym)
     .txt <- vapply(seq_along(.fns), function(.i) as.character(.fns[[.i]]), character(1))
-    .w <- grep("^(delay|rxDelayD[23]?)\\(", .txt)
+    .w <- grep(.re, .txt)
     if (length(.w) == 0L) {
       return(list(sym = sym, calls = .calls))
     }
-    .w <- .w[which.max(nchar(.txt[.w]))]
-    .e <- parse(text = .txt[.w], keep.source = FALSE)[[1L]]
-    .ph <- paste0("rxEsDly_", nrow(.calls) + 1L)
-    .calls[nrow(.calls) + 1L, ] <- list(.ph, deparse1(.e[[1L]]), deparse1(.e[[2L]]), deparse1(.e[[3L]]))
-    sym <- symengine::subs(sym, .fns[[.w]], symengine::Symbol(.ph))
+    # a nested call is shorter than the call it is in
+    .fn <- .fns[[.w[which.max(nchar(.txt[.w]))]]]
+    .args <- symengine::get_args(.fn)
+    .ph <- paste0("rxEsDly_", length(.calls) + 1L)
+    .calls[[length(.calls) + 1L]] <- list(
+      ph = .ph,
+      fun = sub("\\(.*$", "", as.character(.fn)),
+      state = as.character(.args[[1L]]),
+      tau = .args[[2L]]
+    )
+    sym <- symengine::subs(sym, .fn, symengine::Symbol(.ph))
   }
 }
 
 #' Does a delay() duration read a state's current value?
-#' @param tau Duration texts of `.rxEventSensDelayHold()`.
+#' @param calls `calls` of `.rxEventSensDelayHold()`.
 #' @param states Physical state names.
 #' @return `TRUE` when one does, outside a nested delay().
 #' @noRd
-.rxEventSensDelayTauState <- function(tau, states) {
-  for (.t in tau) {
-    .hold <- .rxEventSensDelayHold(symengine::S(.t))
+.rxEventSensDelayTauState <- function(calls, states) {
+  for (.call in calls) {
+    .hold <- .rxEventSensDelayHold(.call$tau)
     if (
-      any(.rxSEres(states) %in% .rxEventSensFreeSyms(.hold$sym)) || .rxEventSensDelayTauState(.hold$calls$tau, states)
+      any(.rxSEres(states) %in% .rxEventSensFreeSyms(.hold$sym)) ||
+        .rxEventSensDelayTauState(.hold$calls, states)
     ) {
       return(TRUE)
     }
   }
   FALSE
+}
+
+#' A symbolic delay() (or `rxDelayD*()`) call
+#'
+#' Built from symbols: symengine does not parse a dotted name.
+#' @param fun Function name.
+#' @param state symengine name of the state.
+#' @param tau symengine duration.
+#' @return symengine function call.
+#' @noRd
+.rxEventSensDelayCall <- function(fun, state, tau) {
+  .f <- symengine::Function(fun)
+  .f(symengine::Symbol(state), tau)
 }
 
 #' Put the delay() calls held by `.rxEventSensDelayHold()` back
@@ -1202,9 +1217,12 @@
 #' @return `sym` with each placeholder replaced by its call.
 #' @noRd
 .rxEventSensDelayPut <- function(sym, calls) {
-  for (.i in seq_len(nrow(calls))) {
-    .call <- symengine::S(sprintf("%s(%s, %s)", calls$fun[.i], calls$state[.i], calls$tau[.i]))
-    sym <- symengine::subs(sym, symengine::Symbol(calls$ph[.i]), .call)
+  for (.call in calls) {
+    sym <- symengine::subs(
+      sym,
+      symengine::Symbol(.call$ph),
+      .rxEventSensDelayCall(.call$fun, .call$state, .call$tau)
+    )
   }
   sym
 }
@@ -1222,48 +1240,47 @@
 #' @return `tot` with the delay() terms and calls, or `NULL` if identically zero.
 #' @noRd
 .rxEventSensDelayChain <- function(tot, hold, param, states) {
-  .calls <- hold$calls
   .next <- c(delay = "rxDelayD", rxDelayD = "rxDelayD2", rxDelayD2 = "rxDelayD3")
-  for (.i in seq_len(nrow(.calls))) {
-    .dg <- symengine::D(hold$sym, symengine::Symbol(.calls$ph[.i]))
+  .statesSE <- .rxSEres(states)
+  for (.call in hold$calls) {
+    .dg <- symengine::D(hold$sym, symengine::Symbol(.call$ph))
     if (as.character(.dg) == "0") {
       next
     }
-    .st <- .calls$state[.i]
-    .tau <- .calls$tau[.i]
-    .s <- if (.st %in% .rxSEres(states)) {
-      paste0("rx__sens_", states[match(.st, .rxSEres(states))], "_BY_", param, "__")
-    } else if (startsWith(.st, "rx__sens_")) {
-      sub("__$", paste0("_BY_", param, "__"), .st)
+    .s <- if (.call$state %in% .statesSE) {
+      paste0("rx__sens_", states[match(.call$state, .statesSE)], "_BY_", param, "__")
+    } else if (startsWith(.call$state, "rx__sens_")) {
+      sub("__$", paste0("_BY_", param, "__"), .call$state)
     }
     if (!is.null(.s)) {
-      .term <- .dg * symengine::S(sprintf("%s(%s, %s)", .calls$fun[.i], .s, .tau))
+      .term <- .dg * .rxEventSensDelayCall(.call$fun, .s, .call$tau)
       tot <- if (is.null(tot)) .term else tot + .term
     }
-    .dT <- .rxEventSensDSym(symengine::S(.tau), param, states)
+    .dT <- .rxEventSensDSym(.call$tau, param, states)
     if (!is.null(.dT)) {
-      .term <- .dg * symengine::S(sprintf("%s(%s, %s)", .next[[.calls$fun[.i]]], .st, .tau)) * .dT
+      .term <- .dg * .rxEventSensDelayCall(.next[[.call$fun]], .call$state, .call$tau) * .dT
       tot <- if (is.null(tot)) -.term else tot - .term
     }
   }
-  if (is.null(tot)) NULL else .rxEventSensDelayPut(tot, .calls)
+  if (is.null(tot)) NULL else .rxEventSensDelayPut(tot, hold$calls)
 }
 
-#' Read the delay() calls of an f() expression at a moving arrival time
+#' Read the delay() calls of an expression at a shifted time
 #'
 #' `x(t + D - T)` is `delay(x, T - D)`.
-#' @param sym symbolic f() expression.
-#' @param d symbolic arrival shift `D` (zero in value).
+#' @param sym symbolic expression.
+#' @param d symbolic time shift `D`.
 #' @return the expression with every delay() duration, nested ones too, less `D`.
 #' @noRd
 .rxEventSensDelayShift <- function(sym, d) {
   .hold <- .rxEventSensDelayHold(sym)
-  .calls <- .hold$calls
-  for (.i in seq_len(nrow(.calls))) {
-    .t <- .rxEventSensDelayShift(symengine::S(.calls$tau[.i]), d) - d
-    .calls$tau[.i] <- as.character(.t)
-  }
-  .rxEventSensDelayPut(.hold$sym, .calls)
+  .rxEventSensDelayPut(
+    .hold$sym,
+    lapply(.hold$calls, function(.call) {
+      .call$tau <- .rxEventSensDelayShift(.call$tau, d) - d
+      .call
+    })
+  )
 }
 
 #' Second-order states a symmetric grid dropped, named by their kept mirror
