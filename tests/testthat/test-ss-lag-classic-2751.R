@@ -1,0 +1,57 @@
+rxTest({
+  # A time-sorted table of co-timed lagged ss infusions written as classic
+  # evids does not say which stop is whose: the same table is written for
+  # ss flags 1/2 and 2/1, so etTrans() warns when that changes the answer
+  # (rxode2#2751)
+  .m <- suppressMessages(rxode2(function() {
+    ini({
+      cl <- 1
+      v <- 10
+    })
+    model({
+      alag(central) <- 2
+      d / dt(central) <- -cl / v * central
+    })
+  }))
+  .obs <- data.frame(id = 1, time = 0.5, amt = 0, ss = 0, ii = 0, evid = 0, cmt = "central", rate = 0)
+  .dose <- function(amt, ss, ii = 24) {
+    data.frame(id = 1, time = 0, amt = amt, ss = ss, ii = ii, evid = 1, cmt = "central", rate = 20)
+  }
+  # the classic records etTrans() makes of the dose rows
+  .hand <- function(d) {
+    .x <- as.data.frame(etTrans(rbind(d, .obs), .m))
+    .x <- .x[.x$EVID >= 100, ]
+    rbind(
+      data.frame(id = 1, time = .x$TIME, amt = .x$AMT, ii = .x$II, evid = .x$EVID, cmt = "central"),
+      .obs[, c("id", "time", "amt", "ii", "evid", "cmt")]
+    )
+  }
+  .warn <- "which stop is whose"
+  test_that("time-sorted classic ss twins whose stops matter warn", {
+    .t12 <- .hand(rbind(.dose(100, 1), .dose(40, 2)))
+    .t21 <- .hand(rbind(.dose(100, 2), .dose(40, 1)))
+    # the two regimens give one table
+    expect_equal(.t12, .t21)
+    expect_warning(etTrans(.t21, .m), .warn)
+    expect_warning(etTrans(.t21, .m), "rows: 1, 2")
+    expect_warning(etTrans(.hand(rbind(.dose(100, 1), .dose(40, 1))), .m), .warn)
+    expect_warning(etTrans(.hand(rbind(.dose(100, 2, 24), .dose(40, 2, 12))), .m), .warn)
+  })
+  test_that("classic ss twins whose stops are known or interchangeable do not warn", {
+    # ss=2 twins with one ii add up the same whichever stop each has
+    expect_no_warning(etTrans(.hand(rbind(.dose(100, 2), .dose(40, 2))), .m))
+    # each dose's records written together
+    .g <- rbind(.hand(.dose(100, 2)), .hand(.dose(40, 1)))
+    .g <- .g[.g$evid != 0, ]
+    expect_no_warning(etTrans(rbind(.g, .obs[, names(.g)]), .m))
+    # one ss infusion and a plain infusion at the same rate
+    .row <- function(time, evid, amt, ii = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central")
+    }
+    .p <- rbind(
+      .row(0, 10101, 20), .row(4, 10119, 20, 24), .row(4, 10108, -20, 24),
+      .row(4, 10101, 20), .row(6, 10101, -20), .row(7, 10101, -20), .row(8, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
+  })
+})
