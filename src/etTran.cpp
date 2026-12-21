@@ -1577,9 +1577,15 @@ struct etTransClassicSsOpen {
   // the last start's time and the starts at it, which a stop then cannot close
   double tStart = 0.0;
   int nAt = 0;
-  // the starts open in data order: a start or stop record, with its addl
-  // repeats, counts at its own place in the data (#2782)
-  int dn = 0;
+  // addl start rows: their ii and first start, and the repeat starts (by
+  // repeat number) a stop row's repeats may close; the series the current
+  // stop row's repeats close, or -1 (#2782)
+  struct Series {
+    double ii, t0;
+    std::vector<double> starts;
+  };
+  std::vector<Series> series;
+  int stopSeries = -1;
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing,
@@ -1627,31 +1633,66 @@ static void etTransClassicSsRepStop(etTransClassicSsState& st,
   }
 }
 
+// An addl repeat (number repNo, of a row with interval ii) of hand-encoded
+// fixed-rate start or stop `evid` at `time` of subject cid.  A stop row whose
+// repeats follow a start row's (same evid, rate and ii, stopping within one
+// ii of it) closes each of that row's repeat starts not yet counted with its
+// own repeat: a plain infusion written with addl on both rows, whose repeats
+// are no other start's (#2782).  Other repeats count from their own time.
+static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
+                                double amt, double time, int repNo, double ii) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return;
+  int base = evid - _rxRawFlg(evid);
+  etTransClassicSsOpen& o = st.subj[cid].open[std::make_pair(base, std::fabs(amt))];
+  if (amt > 0) {
+    if (repNo == 1) o.series.push_back({ii, time - ii, std::vector<double>()});
+    if (!o.series.empty()) o.series.back().starts.push_back(time);
+    o.rep.emplace(time, 1);
+    return;
+  }
+  if (repNo == 1) {
+    // the one start row it may repeat with; none when two fit
+    o.stopSeries = -1;
+    double t1 = time - ii;
+    for (size_t s = 0; s < o.series.size(); ++s) {
+      const etTransClassicSsOpen::Series& se = o.series[s];
+      if (se.ii != ii || !(t1 > se.t0 && t1 <= se.t0 + ii)) continue;
+      if (o.stopSeries != -1) {
+        o.stopSeries = -1;
+        break;
+      }
+      o.stopSeries = (int)s;
+    }
+  }
+  if (o.stopSeries != -1 && repNo <= (int)o.series[o.stopSeries].starts.size()) {
+    double ts = o.series[o.stopSeries].starts[repNo - 1];
+    auto r = o.rep.find(std::make_pair(ts, 1));
+    if (r != o.rep.end()) {
+      o.rep.erase(r);
+      return;
+    }
+  }
+  o.rep.emplace(time, -1);
+}
+
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
-// cid (an addl repeat when `rep`); the starts open at it.  A repeat counts
+// cid; the starts open at it.  An addl repeat (etTransClassicSsRep()) counts
 // from its own time, not from its dose row's place in the data, and a stop
 // that closes nothing is not counted.  A started ss record a repeat stop
 // may close is noted for the warning; a stop's repeat stops at its own time
 // are closed with it and counted in `co`, and the starts at its own time,
-// which it cannot close, in `at` (#2751).  The starts open before it in data
-// order go in `data` (#2782).
+// which it cannot close, in `at` (#2751).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
-                                 double amt, double time, bool rep,
-                                 int* co = nullptr, int* at = nullptr,
-                                 int* data = nullptr) {
+                                 double amt, double time,
+                                 int* co = nullptr, int* at = nullptr) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return 0;
   etTransClassicSsSubj& sub = st.subj[cid];
   int base = evid - _rxRawFlg(evid);
   etTransClassicSsOpen& o = sub.open[std::make_pair(base, std::fabs(amt))];
-  if (data != nullptr) *data = o.dn;
-  if (amt > 0) o.dn++;
-  else if (o.dn > 0) o.dn--;
-  if (rep) {
-    o.rep.emplace(time, amt > 0 ? 1 : -1);
-    return 0;
-  }
   int nCo = 0;
   int atNow = (amt < 0 && o.nAt > 0 && o.tStart == time) ? o.nAt : 0;
   for (auto r = o.rep.begin(); r != o.rep.end() && r->first <= time;) {
@@ -1779,15 +1820,15 @@ static void etTransClassicSsFinish(etTransClassicSsState& st) {
 // co-timed twins sort apart from their companions and lose them (#2732).  A
 // companion follows its ss record in the data and the first waiting ss record
 // it fits takes it.  A stop is paired only when that start is the one open
-// start of its evid and rate, at the stop's time or in data order: otherwise
-// (a time-sorted table) the data does not say whose stop it is, and the ss
-// records it fits are left to the existing pairing.
+// start of its evid and rate: otherwise (a time-sorted table) the data does
+// not say whose stop it is, and the ss records it fits are left to the
+// existing pairing.
 static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
-  int co = 0, at = 0, dataOpen = 0;
-  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false, &co, &at, &dataOpen);
+  int co = 0, at = 0;
+  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, &co, &at);
   etTransClassicSsSubj& sub = st.subj[cid];
   std::vector<etTransClassicSs>& wait = sub.wait;
   int wh, cmt, wh100, whI, wh0;
@@ -1819,11 +1860,8 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    // the open starts all stop now (with co repeat stops) or only this one is
-    // open.  In data order every other start may already have its stop, as in
-    // a grouped table whose plain infusion's addl repeat stops are written
-    // before this stop but fall after it (#2782): the data says whose it is.
-    if (found != -1 || (dataOpen != 1 && (nOpen < 1 || nOpen - co > 1))) {
+    // the open starts all stop now (with co repeat stops) or only this one is open
+    if (found != -1 || nOpen < 1 || nOpen - co > 1) {
       // whose stop this is is not known: leave these ss records unpaired
       etTransClassicSsAmbiguous(st, sub, base, amt, ii, time, nOpen, co, at);
       return -1;
@@ -4084,7 +4122,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
-            if (classicEvid) etTransClassicSsCount(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k], true);
+            if (classicEvid) etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k], rep, cii);
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
