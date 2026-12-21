@@ -139,7 +139,9 @@ rxTest({
     }
   })
   # with doseAtRecord = TRUE a linked INFRM and start read the ss record's
-  # covariates, as a data row's companions do
+  # covariates, as a data row's companions do.  The twins have the same
+  # duration but different weights (and so lags), so a companion that goes to
+  # the other twin's ss record reads that twin's lag
   test_that("hand-encoded lagged ss companions read the ss record's covariates", {
     .m <- function() {
       ini({
@@ -147,8 +149,7 @@ rxTest({
         v <- 10
       })
       model({
-        alag(central) <- 2
-        f(central) <- wt / 70
+        alag(central) <- wt / 35
         d / dt(central) <- -cl / v * central
       })
     }
@@ -156,17 +157,22 @@ rxTest({
       data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", wt = wt, rate = rate, ss = ss)
     }
     .o <- .row(seq(0.5, 30, by = 0.5), 0, NA)
-    .hand <- rbind(
-      .row(0, 10109, 20, 24),
-      .row(0, 10108, -20, 24, wt = 80),
-      .row(0, 10101, 20, wt = 80),
-      .row(5, 10101, -20)
-    )
-    .data <- .row(0, 1, 100, 24, rate = 20, ss = 1)
-    expect_equal(
-      .solve(.m, .hand, .o, doseAtRecord = TRUE),
-      .solve(.m, .data, .o, doseAtRecord = TRUE),
-      tolerance = 1e-5
-    )
+    .grp <- function(ss, ii, wt) {
+      .f <- c(10109, 10119)[ss]
+      rbind(
+        .row(0, .f, 20, ii, wt = wt),
+        .row(0, 10108, -20, ii, wt = wt),
+        .row(0, 10101, 20, wt = wt),
+        .row(5, 10101, -20, wt = wt)
+      )
+    }
+    .dat <- function(ss, ii, wt) .row(0, 1, 100, ii, wt = wt, rate = 20, ss = ss)
+    for (.tie in c("evid", "data")) {
+      expect_equal(
+        .solve(.m, rbind(.grp(1, 24, 70), .grp(2, 12, 90)), .o, doseAtRecord = TRUE, tieOrder = .tie),
+        .solve(.m, rbind(.dat(1, 24, 70), .dat(2, 12, 90)), .o, doseAtRecord = TRUE, tieOrder = .tie),
+        tolerance = 1e-5
+      )
+    }
   })
 })
