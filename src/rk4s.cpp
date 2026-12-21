@@ -9611,6 +9611,23 @@ static inline bool rk4sHasOff(const rk4s_infus &F, size_t nStep) {
   return F.offStep != (size_t)-1 && F.offStep < nStep && !F.cut;
 }
 
+// dR/dtheta and dF weights of a fixed rate/dur window with a modeled F (F scales the rate (dur) or the duration (rate))
+static inline void rk4sInfusFixedWeights(const rk4s_infus &F, bool hasOff, rk4sInfusTerm &T) {
+  if (F.isDur) T.fd = F.dfW;
+  else if (hasOff) T.od = F.dfW;
+}
+
+// dR/dtheta and dF weights of a modeled rate()/dur() window
+static inline void rk4sInfusModeledWeights(const rk4s_infus &F, bool haveDf, bool hasOff, rk4sInfusTerm &T) {
+  double _dur = (F.R != 0.0) ? (F.amt / F.R) : 0.0;
+  T.fm = F.durMult;
+  if (haveDf && F.isDur && _dur != 0.0 && !F.win) T.fd = F.amtRaw / _dur;   // dur dF forcing
+  if (hasOff && F.R != 0.0 && !F.win) {
+    T.of = -(F.amt / F.R) * F.durMult;
+    if (haveDf && !F.isDur) T.od = F.amtRaw;                       // rate dF boundary
+  }
+}
+
 // Build the infusion dual maps (shared by all fills) from the recorded windows.
 static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *ind,
     int cSub, rk4s_rec &rec, const std::vector<rk4s_infus> &infus, int nBase, int np,
@@ -9635,17 +9652,8 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
     bool hasOff = rk4sHasOff(F, nStep);
     if (F.fixed) {   // fixed rate/dur: F scales the rate (dur) or the duration (rate)
       if (!haveDf) continue;
-      if (F.isDur) T.fd = F.dfW;
-      else if (hasOff) T.od = F.dfW;
-    } else {
-      double _dur = (F.R != 0.0) ? (F.amt / F.R) : 0.0;
-      T.fm = F.durMult;
-      if (haveDf && F.isDur && _dur != 0.0 && !F.win) T.fd = F.amtRaw / _dur;   // dur dF forcing
-      if (hasOff && F.R != 0.0 && !F.win) {
-        T.of = -(F.amt / F.R) * F.durMult;
-        if (haveDf && !F.isDur) T.od = F.amtRaw;                       // rate dF boundary
-      }
-    }
+      rk4sInfusFixedWeights(F, hasOff, T);
+    } else rk4sInfusModeledWeights(F, haveDf, hasOff, T);
     T.offStep = (hasOff && (T.of != 0.0 || T.od != 0.0)) ? F.offStep : (size_t)-1;
     if (T.fm == 0.0 && T.fd == 0.0) T.off = T.on;                       // no forcing
     if (T.on >= T.off && T.offStep == (size_t)-1) continue;
@@ -10276,19 +10284,22 @@ struct rk4sSsIc {
       if (doses != NULL && doses->size() > 1) rxMemAssign(adjointSweep, F.dfExtra, doses->begin() + 1, doses->end()); }
     if (op->adjDlagOff >= 0) { F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
       rxAdjAssign(F.dLag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + nBase*np); }
-    if (amtRaw == 0.0 && E != NULL && E->inf && E->rate != 0.0 && hookStep.size() == 2 && hookFd.size() == 2*(size_t)nBase) {
-      bool mdl = E->mdl > 0 && op->adjDrateOff >= 0;
-      if (mdl || (E->fixed != 0 && op->adjDfOff >= 0)) {
-        if (op->adjDrateOff >= 0) rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
-        else rxAdjAssign(F.dRate, (size_t)nBase*np, 0.0);
-        if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
-        F.onSteps = (size_t)-1; F.dfOFac = 0.0; F.dfExtra.clear();
-        forceWeights(op, *E, mdl, F);
-        int st0 = hookFd[cmt] > 0.0 ? 0 : 1;   // the start's f jump is +R e_cmt, the stop's -R e_cmt
-        F.lagOn = true; F.onA = hookStep[st0]; F.onB = hookStep[1 - st0];
-      }
-    }
+    if (amtRaw == 0.0 && E != NULL && E->inf && E->rate != 0.0 && hookStep.size() == 2 && hookFd.size() == 2*(size_t)nBase)
+      lagOnForce(op, ind, *E, cmt, hookStep, hookFd, F);
     return true;
+  }
+  // a lagged infusion's ON phase, between its start and stop hooks: its modeled rate()/dur() or fixed rate/dur with a modeled F
+  void lagOnForce(rx_solving_options *op, rx_solving_options_ind *ind, const rk4s_ss1Ev &E, int cmt,
+                  const std::vector<size_t> &hookStep, const std::vector<double> &hookFd, SsForce &F) {
+    bool mdl = E.mdl > 0 && op->adjDrateOff >= 0;
+    if (!mdl && !(E.fixed != 0 && op->adjDfOff >= 0)) return;
+    if (op->adjDrateOff >= 0) rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
+    else rxAdjAssign(F.dRate, (size_t)nBase*np, 0.0);
+    if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
+    F.onSteps = (size_t)-1; F.dfOFac = 0.0; F.dfExtra.clear();
+    forceWeights(op, E, mdl, F);
+    int st0 = hookFd[cmt] > 0.0 ? 0 : 1;   // the start's f jump is +R e_cmt, the stop's -R e_cmt
+    F.lagOn = true; F.onA = hookStep[st0]; F.onB = hookStep[1 - st0];
   }
   // the window-start (event 0, step 0) ss infusion period's forcing
   void setWindowForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op,
