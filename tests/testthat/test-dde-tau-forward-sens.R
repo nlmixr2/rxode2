@@ -140,6 +140,32 @@ rxTest({
     )
   })
 
+  test_that("the jump warning covers the second-order jump of a coupled dose", {
+    .m2 <- rxode2(
+      "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * delay(central, tau * (1 + 0.01 * t))",
+      calcSens = c("k", "tau"),
+      calcSens2 = c("k", "tau")
+    )
+    .ev <- et(amt = 10, cmt = "depot") |> et(c(0.7, 2.4, 4.1))
+    expect_warning(
+      rxSolve(.m2, .ev, params = c(.p, ka = 1)),
+      "delay\\(\\) breaking point.*depend on time"
+    )
+  })
+
+  test_that("a large second-order model keeps its first-order jump", {
+    # its Jacobian-expanded text is longer than an environment name may be
+    .txt2 <- "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * delay(central, tau * (1 + 0.01 * t))"
+    .ev <- et(amt = 10, cmt = "central") |> et(c(0.7, 2.4, 4.1, 5.8))
+    .pp <- c(.p, ka = 1)
+    .m1 <- rxode2(.txt2, calcSens = c("k", "tau"))
+    .m2 <- rxode2(.txt2, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .a <- suppressWarnings(as.data.frame(rxSolve(.m1, .ev, params = .pp)))$rx__sens_central_BY_tau__
+    .b <- suppressWarnings(as.data.frame(rxSolve(.m2, .ev, params = .pp)))$rx__sens_central_BY_tau__
+    expect_gt(max(abs(.a)), 1)
+    expect_equal(.b, .a, tolerance = 1e-4)
+  })
+
   test_that("the jump warning is given once per solve, also when chunked", {
     .m <- rxode2("d/dt(central) <- -k * delay(central, tau * (1 + 0.1 * t))", calcSens = c("k", "tau"))
     .ev <- et(amt = 10, cmt = "central") |>

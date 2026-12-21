@@ -963,14 +963,18 @@
 
 # Names each time, state or time-varying covariate a jump input depends on
 # (empty when the jump is supported).
-.rxDelaySensJumpUnsupported <- function(jumpMap, st, events) {
+.rxDelaySensJumpUnsupported <- function(jumpMap, st, events, dosedOnly = TRUE) {
   if (is.null(events)) {
     return(character(0))
   }
   # all = TRUE keeps the covariates an event table imported
   .ev <- if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events)
   .dosed <- .rxDelaySensJumpDosed(.ev, st)
-  jumpMap <- Filter(function(.jm) .jm$stateJ %in% .dosed, jumpMap)
+  # the second-order jump also follows doses into coupled states and the start
+  # of the delay history, so it is checked whatever is dosed
+  if (dosedOnly) {
+    jumpMap <- Filter(function(.jm) .jm$stateJ %in% .dosed, jumpMap)
+  }
   .deps <- unique(unlist(lapply(jumpMap, `[[`, "deps")))
   if (length(.deps) == 0L) {
     return(character(0))
@@ -1007,8 +1011,11 @@
 
 # The breaking-point jump assumes the delay duration, f() and alag() are
 # constant between the dose and the jump; warn when they are not.
-.rxDelaySensJumpWarn <- function(map, events) {
-  .why <- tryCatch(.rxDelaySensJumpUnsupported(map$jumpMap, map$st, events), error = function(e) character(0))
+.rxDelaySensJumpWarn <- function(map, events, secondOrder = FALSE) {
+  .why <- tryCatch(
+    .rxDelaySensJumpUnsupported(map$jumpMap, map$st, events, dosedOnly = !secondOrder),
+    error = function(e) character(0)
+  )
   if (length(.why) == 0L) {
     return(invisible(FALSE))
   }
@@ -1404,7 +1411,8 @@
   if (is.null(keyTxt)) {
     keyTxt <- rxode2::rxNorm(model)
   }
-  .key <- paste0(keyTxt, "\n##cs##", paste(calcSens, collapse = ","))
+  # hashed: an environment's names are limited to 10000 bytes
+  .key <- digest::digest(paste0(keyTxt, "\n##cs##", paste(calcSens, collapse = ",")))
   .hit <- get0(.key, envir = .rxDelaySensJumpCache, inherits = FALSE)
   if (!is.null(.hit)) {
     return(.hit$map)
