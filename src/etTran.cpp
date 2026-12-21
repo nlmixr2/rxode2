@@ -1754,7 +1754,8 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     } else if (r->second > 0) {
       o.n++;
       etTransClassicSsPendStart(sub, base, std::fabs(amt), r->first);
-    } else if (o.n > 0) {
+    } else if (o.n > (o.tStart == r->first ? o.nAt : 0)) {
+      // a repeat stop comes before the starts at its time: never theirs
       o.n--;
       etTransClassicSsRepStop(st, sub.wait, base, std::fabs(amt), r->first);
     }

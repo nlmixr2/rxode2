@@ -421,6 +421,26 @@ rxTest({
         .row(5, 10101, -20, 8, 1),
         .row(7, 10101, -20)
       ),
+      # a repeat stop (at 10) at a later start's time closes nothing: two
+      # starts are open beside the start row
+      rbind(
+        .row(0, 10101, 20),
+        .row(2, 10101, -20, 8, 1),
+        .row(10, 10101, 20),
+        .row(11, 10101, 20, 8, 1),
+        .row(13, 10101, -20, 8, 1),
+        .row(15, 10101, -20),
+        .ss(20, 22)
+      ),
+      # ... nor the ss start at its time
+      rbind(
+        .row(0, 10101, 20),
+        .row(2, 10101, -20, 8, 1),
+        .ss(10, 12)[1:3, ],
+        .row(11, 10101, 20),
+        .row(12, 10101, -20),
+        .row(14, 10101, -20)
+      ),
       # a stop row with more repeats than its start row may stop other starts
       rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 2), .ss(10, 12), .row(15, 10101, 20))
     )
