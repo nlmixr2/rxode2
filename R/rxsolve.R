@@ -4701,13 +4701,14 @@ rxSolve.default <- function(
     # model actually carrying rx__sens_* compartments, and a no-op unless a delay
     # duration depends on a sensitivity parameter (.rxDelaySensJump returns NULL).
     if (
-      is.null(events) &&
-        rxIs(params, "event.data.frame") &&
+      rxIs(params, "event.data.frame") &&
+        (is.null(events) || !rxIs(events, "event.data.frame")) &&
         any(startsWith(rxModelVars(object)$state, "rx__sens_"))
     ) {
       # an event data frame given as params is the event table: mirror its doses too
+      .tmp <- events
       events <- .eventsUnmirrored <- params
-      params <- NULL
+      params <- .tmp
     }
     if (!is.null(events)) {
       .eventsPreJump <- events
