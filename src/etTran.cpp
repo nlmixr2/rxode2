@@ -1615,11 +1615,14 @@ static inline int etTransPromotedDoseRow(int idxIn, int cur) {
 // record is linked to (-1 for none), to the record standing in for that input
 // row, which carries its covariates: the records a dose row expands to
 // (rxDoseRow) and the addl repeats that do not keep their covariates
-// (rxAddlCovDose)
+// (rxAddlCovDose).  A row splitInfusion() copied has a record standing in for
+// it in each compartment; a record links to the one in its own compartment
+// (rxode2#2634)
 static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& idxInput,
                                         const std::vector<char>& recImplied,
-                                        const std::vector<int>& idxOutput) {
+                                        const std::vector<int>& idxOutput,
+                                        const std::vector<int>& cmt) {
   if (link.size() != idxInput.size()) return IntegerVector(0);
   if (std::find_if(link.begin(), link.end(),
                    [](int v) { return v >= 0; }) == link.end()) {
@@ -1628,16 +1631,29 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
   bool hasImplied = recImplied.size() == idxInput.size();
+  bool hasCmt = cmt.size() == idxInput.size();
   std::unordered_map<int, int> inputRow;
+  std::map<std::pair<int, int>, int> inputRowCmt;
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int q = outPre[r];
     if (idxInput[q] < 0 || (hasImplied && recImplied[q])) continue;
     inputRow.emplace(idxInput[q], r);
+    if (hasCmt) inputRowCmt.emplace(std::make_pair(idxInput[q], cmt[q]), r);
   }
   std::vector<int> ret;
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int p = link[outPre[r]];
     if (p < 0) continue;
+    if (hasCmt) {
+      auto itC = inputRowCmt.find(std::make_pair(p, cmt[outPre[r]]));
+      if (itC != inputRowCmt.end()) {
+        if (itC->second < r) {
+          ret.push_back(r + 1);
+          ret.push_back(itC->second + 1);
+        }
+        continue;
+      }
+    }
     auto it = inputRow.find(p);
     if (it == inputRow.end() || it->second >= r) continue;
     ret.push_back(r + 1);
@@ -4244,9 +4260,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   IntegerVector infPairAttr = etTransInfPairAttr(infPairs, infClassic, idxOutput,
                                                  id, evid, amt);
   IntegerVector doseRowAttr = etTransRowLinkAttr(doseRow, idxInput, recImplied,
-                                                 idxOutput);
+                                                 idxOutput, cmtF);
   IntegerVector addlCovDoseAttr = etTransRowLinkAttr(addlCovDose, idxInput,
-                                                    recImplied, idxOutput);
+                                                    recImplied, idxOutput,
+                                                    std::vector<int>());
   if (!keepDosingOnly) {
     nid = obsId.size();
   } else {

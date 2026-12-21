@@ -105,4 +105,27 @@ rxTest({
       expect_equal(.a$depot, .b$depot, tolerance = 1e-6)
     }
   })
+
+  # each split copy's start links to the copy in its own compartment, so a
+  # co-timed ss dose into one of those compartments does not take it.  Only
+  # the steady state before the lag is checked; the profile after it is #2716
+  test_that("a co-timed ss dose does not take a split copy's start (#2634)", {
+    ms <- rxode2({
+      splitInfusion(depot, depot, central)
+      alag(depot) <- 2
+      alag(central) <- 2
+      d / dt(central) <- ka * depot - cl / v * central
+      d / dt(depot) <- -ka * depot
+    })
+    p <- c(ka = 0.5, cl = 1, v = 10)
+    obs <- data.frame(id = 1, time = c(0.5, 1, 1.5), amt = 0, ss = 0, ii = 0, evid = 0, cmt = "central", rate = 0)
+    .s <- function(d) {
+      rxSolve(ms, p, rbind(d, obs), returnType = "data.frame")[, c("central", "depot")]
+    }
+    .a <- data.frame(id = 1, time = 0, amt = 200, ss = 2, ii = 24, evid = 1, cmt = "depot", rate = 20)
+    .b <- transform(.a, amt = 100, cmt = "central")
+    .ref <- .s(.a) + .s(.b)
+    expect_equal(.s(rbind(.a, .b)), .ref, tolerance = 1e-6)
+    expect_equal(.s(rbind(.b, .a)), .ref, tolerance = 1e-6)
+  })
 })
