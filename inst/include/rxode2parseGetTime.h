@@ -506,6 +506,19 @@ static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int 
   return rate;
 }
 
+// Clock nudge for a re-read of a running infusion's rate()/dur() after its
+// start: the value holds from the record on, so a delay() read exactly at a
+// dose's breaking point takes the post-dose side (the ODE's), not the pre-dose
+// side rate() reads when it defines a dose (#2754); at the infusion's start it
+// reads as the dose did.  Well above that side's rounding allowance
+// (_rxDelayTol()).
+static inline double modeledRereadDelaySide(rx_solving_options_ind *ind, double t,
+                                            double tStart) {
+  if (!ind->delayHistOn || isSameTime(t, tStart)) return 0.0;
+  return 256.0 * DBL_EPSILON *
+    fmax(1.0, fmax(fabs(t + ind->delayTOff), ind->delayMaxT));
+}
+
 // re-reads the rate of the infusion started by raw
 // record `on` from the data record at sorted position j and moves its end so
 // the remaining amount is kept.  Returns 1 when moved, 0 when unchanged, -1 on
@@ -515,8 +528,11 @@ static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, 
                                    double *InfusionRate) {
   int oldIdx = ind->idx;
   ind->idx = j;
-  double rNew = getRate(ind, ind->id, cmt, ind->dose[on],
-                        ind->timeThread[ind->ix[j]], yp);
+  double tRead = ind->timeThread[ind->ix[j]];
+  double side = modeledRereadDelaySide(ind, tRead, ind->timeThread[on]);
+  ind->delayTOff += side;
+  double rNew = getRate(ind, ind->id, cmt, ind->dose[on], tRead, yp);
+  ind->delayTOff -= side;
   ind->idx = oldIdx;
   if (!(rNew > 0)) {
     if (!(ind->err & rxErrRate0)) ind->err += rxErrRate0;
@@ -539,8 +555,11 @@ static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, i
                                    double *InfusionRate) {
   int oldIdx = ind->idx;
   ind->idx = j;
-  double dNew = getDur(ind, ind->id, cmt, ind->dose[on],
-                       ind->timeThread[ind->ix[j]], yp);
+  double tRead = ind->timeThread[ind->ix[j]];
+  double side = modeledRereadDelaySide(ind, tRead, ind->timeThread[on]);
+  ind->delayTOff += side;
+  double dNew = getDur(ind, ind->id, cmt, ind->dose[on], tRead, yp);
+  ind->delayTOff -= side;
   ind->idx = oldIdx;
   if (ISNA(dNew)) return -1;
   if (dNew < 0) {

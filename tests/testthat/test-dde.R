@@ -117,6 +117,30 @@ rxTest({
     expect_equal(.s$y2, 1)
     expect_equal(.s$y3, 1, tolerance = 1e-6)
     expect_equal(.s$y4, 0.3 * .pre, tolerance = 1e-5)
+    ## rate(): the value that starts an infusion is read pre-dose; a running
+    ## infusion's re-read at a record holds from it on, post-dose like the ODE
+    .gr <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        rate(y2) <- delay(y, 2) + 1
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1, time = 6, cmt = "y2", rate = -1) |>
+      et(6.02)
+    .s <- rxSolve(.gr, .e, returnType = "data.frame")
+    expect_equal(.s$y2, (.pre + 1) * 0.02, tolerance = 1e-4)
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1000, time = 3, cmt = "y2", rate = -1) |>
+      et(c(6, 7))
+    .s <- rxSolve(.gr, .e, returnType = "data.frame")
+    expect_equal(diff(.s$y2), .post + 1, tolerance = 1e-4)
     ## a first dose off time zero, read through a rounded t - T
     .e <- et(amt = 100, time = 0.1, cmt = "y") |>
       et(amt = 1, time = 0.1 + 0.2, cmt = "y2") |>
