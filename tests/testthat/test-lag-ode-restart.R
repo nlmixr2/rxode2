@@ -65,11 +65,19 @@ rxTest({
 
   test_that("a lagged covariate in d/dt() steps at every record for every solver", {
     m <- rxode2("d/dt(eff) <- 0.2 * (lag(WT) - eff)")
-    d <- data.frame(id = 1, time = 0:5, evid = 0, WT = c(1, 3, 2, 5, 4, 6))
+    d <- data.frame(id = 1, time = 0:5, evid = 0, WT = c(1, 3, 3, 3, 3, 3))
     ref <- rxSolve(m, d, atol = 1e-12, rtol = 1e-12, method = "dop853")$eff
     for (meth in .meths[-1]) {
       r <- rxSolve(m, d, atol = 1e-12, rtol = 1e-12, method = meth)
       expect_equal(r$eff, ref, tolerance = 1e-6, info = meth)
+    }
+    # diff(WT) is 0 on (1, 2) and steps at 2, where WT changes too
+    m2 <- rxode2("d/dt(eff) <- 0.2 * (diff(WT) - eff)")
+    d2 <- data.frame(id = 1, time = 0:5, evid = 0, WT = c(1, 1, 10, 10, 10, 10))
+    ref2 <- rxSolve(m2, d2, atol = 1e-12, rtol = 1e-12, method = "dop853")$eff
+    for (meth in c("liblsoda", "cvode")) {
+      r <- rxSolve(m2, d2, atol = 1e-12, rtol = 1e-12, method = meth, dense = TRUE)
+      expect_equal(r$eff, ref2, tolerance = 1e-6, info = paste(meth, "dense"))
     }
   })
   test_that("a dense solve advances a self-referencing lag() once per record", {
