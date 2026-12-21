@@ -1600,6 +1600,7 @@ struct etTransClassicSsSubj {
   // the two rows repeat alike: their records are that series' own (#2799)
   std::map<int, int> paired;
   std::set<int> pairRecs; // the records of its pairs in `pairs`
+  std::set<int> droppedStarts; // the start records of pairings dropped
   int occ = 0; // evid=3 resets read so far
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
@@ -1687,6 +1688,7 @@ static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
   if (p != pairs.end()) pairs.erase(p);
   subj.pairRecs.erase(w.startRec);
   subj.pairRecs.erase(w.stopRec);
+  subj.droppedStarts.insert(w.startRec);
   subj.paired.erase(w.stopRow);
   subj.wait.erase(subj.wait.begin() + k);
 }
@@ -1864,32 +1866,40 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
              subj.pairRecs.count(r.rec) == 0) &&
             (!byOcc || r.occ == occ);
         };
-        // the starts and stops left, in time order (a start first at a tie)
-        std::vector<std::pair<at_t, int>> ev; // (when, 0 start or 1 stop)
+        // the starts and stops left, in time order (a start first at a tie):
+        // (when, 0 start or 1 stop, record)
+        std::vector<std::tuple<at_t, int, int>> ev;
         at_t startAt, stopAt;
         for (const auto& r : starts) {
           if (!left(r)) continue;
-          ev.emplace_back(atOf(r), 0);
+          ev.emplace_back(atOf(r), 0, r.rec);
           if (r.rec == w.startRec) startAt = atOf(r);
         }
         for (const auto& r : stops) {
           if (!left(r)) continue;
-          ev.emplace_back(atOf(r), 1);
+          ev.emplace_back(atOf(r), 1, r.rec);
           if (r.rec == w.stopRec) stopAt = atOf(r);
         }
         std::sort(ev.begin(), ev.end());
         // ranks [lo, hi] of the start among starts, and of the stop among
-        // the stops that close an open start
+        // the stops that close an open start.  A co-timed start of a dropped
+        // pairing goes in record order, as the existing pairing takes it.
         int startLo = 0, startHi = -1, stopLo = 0, stopHi = -1, open = 0;
         for (const auto& e : ev) {
-          if (e.second == 0) {
+          const at_t& when = std::get<0>(e);
+          if (std::get<1>(e) == 0) {
             open++;
-            if (e.first < startAt) startLo++;
-            if (e.first <= startAt) startHi++;
+            int rec = std::get<2>(e);
+            bool tied = when == startAt && rec != w.startRec &&
+              subj.droppedStarts.count(rec) != 0;
+            if (when < startAt || (tied && rec < w.startRec)) startLo++;
+            if (when < startAt || (when == startAt && !(tied && rec > w.startRec))) {
+              startHi++;
+            }
           } else if (open > 0) {
             open--;
-            if (e.first < stopAt) stopLo++;
-            if (e.first <= stopAt) stopHi++;
+            if (when < stopAt) stopLo++;
+            if (when <= stopAt) stopHi++;
           }
         }
         if (std::max(startLo, stopLo) <= std::min(startHi, stopHi)) continue;
