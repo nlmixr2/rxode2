@@ -98,6 +98,41 @@ rxTest({
     expect_equal(rxSolve(.t, .e)$depot, rxSolve(.t, .one)$depot, tolerance = 1e-6)
   })
 
+  test_that("a phantom dose and a bolus at one time do not add up", {
+    .t <- function() {
+      model({
+        d / dt(depot) <- transit(3, 2) - 0.5 * depot
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "depot", evid = 7) |>
+      et(amt = 20, time = 0, cmt = "depot", evid = 1) |>
+      et(seq(0.5, 6, by = 0.5))
+    .tr <- et(amt = 100, time = 0, cmt = "depot", evid = 7) |>
+      et(seq(0.5, 6, by = 0.5))
+    # transit() reads the phantom amount; the bolus only decays
+    expect_equal(
+      rxSolve(.t, .e)$depot,
+      rxSolve(.t, .tr)$depot + 20 * exp(-0.5 * seq(0.5, 6, by = 0.5)),
+      tolerance = 1e-5
+    )
+  })
+
+  test_that("lagged same-time boluses add up in the solve and the output", {
+    .ml <- function() {
+      model({
+        alag(depot) <- 0.5
+        d / dt(depot) <- -0.5 * depot
+        d / dt(hist) <- -0.5 * podo0(depot) * exp(-0.5 * tad0(depot))
+        p <- podo(depot)
+      })
+    }
+    .g <- seq(0.25, 5, by = 0.25)
+    .s <- rxSolve(.ml, et(amt = 100, time = 1, cmt = "depot") |> et(amt = 20, time = 1, cmt = "depot") |> et(.g))
+    .one <- rxSolve(.ml, et(amt = 120, time = 1, cmt = "depot") |> et(.g))
+    expect_equal(.s$hist, .one$hist, tolerance = 1e-6)
+    expect_equal(.s$p, .one$p)
+  })
+
   test_that("same-time infusions keep their former podo()", {
     .e <- et(amt = 100, time = 0, cmt = "depot", rate = 50) |>
       et(amt = 20, time = 0, cmt = "depot", rate = 10) |>

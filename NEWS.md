@@ -1791,7 +1791,7 @@
 
 ### Solving
 
-- `podo()`, `podo0()`, `dose()` and `dose0()` now add up boluses (and phantom
+- `podo()`, `podo0()`, `dose()` and `dose0()` now add up boluses (or phantom
   doses) given at the same time into the same compartment; they kept only the
   first amount, so `transit()` and right-hand sides reading them saw part of
   the dose (#2755).  With no compartment, they give the sum of the

@@ -321,13 +321,13 @@ static inline int handleTlastInlineUpateDosingInformation(rx_solving_options_ind
   return 1;
 }
 
-// Boluses (and phantom doses) given at one time into one compartment add up in podo()/dose()
+// Boluses (or phantom doses) given at one time into one compartment add up in podo()/dose()
 // (#2755).  handleTlastInline() can run more than once for a record, so the
 // records already counted at the compartment's last dose time are kept per
 // thread with the running sum after each; a history restored to an earlier
 // sum (or changed by an infusion) is matched through that sum.  podo0()
 // with no argument is the sum of the compartment dosed last.
-struct rxSameTimeDose { int id, cmt, rec; double time, sum; };
+struct rxSameTimeDose { int id, cmt, rec, wh0; double time, sum; };
 static inline std::vector<rxSameTimeDose>& rxSameTimeDoses() {
   RX_TLS_OBJ(static, std::vector<rxSameTimeDose>, v);
   return v;
@@ -345,7 +345,7 @@ static inline void rxSameTimeDoseStart(rx_solving_options_ind *ind, double time,
   for (size_t k = v.size(); k--;) {
     if (v[k].id != id || v[k].cmt == cmt) v.erase(v.begin() + k);
   }
-  if (rxSameTimeDoseBolus(ind)) v.push_back(rxSameTimeDose{id, cmt, rxSameTimeDoseRec(ind), time, amt});
+  if (rxSameTimeDoseBolus(ind)) v.push_back(rxSameTimeDose{id, cmt, rxSameTimeDoseRec(ind), ind->wh0, time, amt});
 }
 // a bolus at the compartment's last dose time: add it unless it is already counted
 static inline void rxSameTimeDoseAdd(rx_solving_options_ind *ind, double time, double amt) {
@@ -355,7 +355,8 @@ static inline void rxSameTimeDoseAdd(rx_solving_options_ind *ind, double time, d
   double cur = ind->curDoseS[cmt];
   long last = -1;
   for (size_t k = 0; k < v.size(); ++k) {
-    if (v[k].id == id && v[k].cmt == cmt && v[k].time == time && v[k].sum == cur) last = (long)k;
+    if (v[k].id == id && v[k].cmt == cmt && v[k].time == time && v[k].sum == cur &&
+        v[k].wh0 == ind->wh0) last = (long)k;
   }
   if (last < 0) return;
   for (long k = 0; k <= last; ++k) {
@@ -365,7 +366,7 @@ static inline void rxSameTimeDoseAdd(rx_solving_options_ind *ind, double time, d
     if (v[k].id == id && v[k].cmt == cmt) v.erase(v.begin() + k);
   }
   cur += amt;
-  v.push_back(rxSameTimeDose{id, cmt, rec, time, cur});
+  v.push_back(rxSameTimeDose{id, cmt, rec, ind->wh0, time, cur});
   ind->curDose = cur;
   ind->curDoseS[cmt] = cur;
 }
@@ -3110,7 +3111,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
     }
     if (moves) _esTlJump(&s, *defer);
-  } else if (moves && ind->curDoseS[c] != h.curDoseS) {
+  } else if (moves && (ind->curDoseS[c] != h.curDoseS || ind->curDose != h.curDose)) {
     // a same-time bolus moves only podo()/dose() (#2755)
     if (ind->esPendingJump != NULL) {
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
