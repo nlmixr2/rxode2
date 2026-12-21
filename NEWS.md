@@ -1906,6 +1906,9 @@
   takes a co-timed plain lagged infusion at the same rate into the same
   compartment as its own start when the plain row comes first; it took that
   infusion's duration, so the profile was wrong without a warning (#2634).
+  The records of a `splitInfusion()` copy now link to the steady-state
+  record in their own compartment, so a co-timed dose into one of those
+  compartments does not take a copy's start either.
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

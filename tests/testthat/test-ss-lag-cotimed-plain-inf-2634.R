@@ -79,8 +79,8 @@ rxTest({
     expect_equal(.s(rbind(.b, .a)), .ref, tolerance = 1e-5)
   })
 
-  # splitInfusion() copies all link to the first copy's ss record; each copy
-  # still takes its own start
+  # each splitInfusion() copy's records link (rxDoseRow) to the ss record in
+  # their own compartment, and each copy takes its own start
   test_that("a split lagged ss infusion solves as its copies dosed directly (#2634)", {
     ms <- rxode2({
       splitInfusion(depot, depot, central)
@@ -103,6 +103,13 @@ rxTest({
       .b <- rxSolve(mb, p, rbind(.d, transform(.d, cmt = "central"), obs), returnType = "data.frame")
       expect_equal(.a$central, .b$central, tolerance = 1e-6)
       expect_equal(.a$depot, .b$depot, tolerance = 1e-6)
+      .e <- etTrans(rbind(.d, obs), ms)
+      .lnk <- matrix(attr(.e, "rxDoseRow"), ncol = 2, byrow = TRUE)
+      .ev <- as.data.frame(.e)$EVID
+      .cmt <- (.ev %% 10000) %/% 100
+      expect_true(nrow(.lnk) > 0)
+      expect_equal(.cmt[.lnk[, 1]], .cmt[.lnk[, 2]])
+      expect_true(all(.ev[.lnk[, 2]] %% 100 %in% c(9, 19)))
     }
   })
 
