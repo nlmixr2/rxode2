@@ -313,6 +313,67 @@
   invisible()
 }
 
+#' Is `env` also the frame of an eval() on the stack?
+#'
+#' `on.exit()` on such an env lands on the eval(), whose `returnValue()` gives
+#' the default even when it succeeds (#2802); eval(), evalq(), local(),
+#' source() and with() all do this.
+#'
+#' @param env a frame environment
+#' @return logical
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniInEval <- function(env) {
+  .frames <- sys.frames()
+  any(vapply(
+    seq_along(.frames),
+    function(i) {
+      identical(.frames[[i]], env) && is.primitive(sys.function(i))
+    },
+    logical(1)
+  ))
+}
+
+#' Was an ini() stashed under an eval() left behind by its caller?
+#'
+#' An eval() frame cannot take the exit handler, so model() checks this.  The
+#' stash is kept while the frame that called ini() is active, or for a model()
+#' called at top level or by one of the frames that called ini().
+#'
+#' @param token the token of a stashed ini()
+#' @param envir the caller of model()
+#' @return logical
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniStranded <- function(token, envir) {
+  .callers <- token$evalCallers
+  if (is.null(.callers) || identical(envir, globalenv())) {
+    return(FALSE)
+  }
+  !any(vapply(.callers, identical, logical(1), envir)) &&
+    !any(vapply(sys.frames(), identical, logical(1), .callers[[1L]]))
+}
+
+#' Drop stranded stashes, restoring the newest ini() they replaced
+#'
+#' @param envir the caller of model()
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropStranded <- function(envir) {
+  .tok <- .rxState$lastIniToken
+  if (is.null(.tok) || !.rxIniStranded(.tok, envir)) {
+    return(invisible())
+  }
+  while (!is.null(.tok) && (isTRUE(.tok$dead) || .rxIniStranded(.tok, envir))) {
+    .tok <- .tok$prev
+  }
+  .rxState$lastIni <- .tok$ini
+  .rxState$lastIniQ <- .tok$iniQ
+  .rxState$lastIniToken <- .tok
+  invisible()
+}
+
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
 #'
 #' @param callers the frames of the call chain, innermost first
@@ -492,6 +553,12 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
       # the frame below so the walk ends
       .p <- min(.parents[.p], .p - 1L)
     }
+    .inEval <- vapply(.callers, .rxIniInEval, logical(1))
+    if (any(.inEval)) {
+      # only the other callers take the handler; model() checks these (#2802)
+      .token$evalCallers <- .callers
+      .callers <- .callers[!.inEval]
+    }
     if (length(.callers) > 0L) {
       .rxIniOnExit(.callers, .token)
     }
@@ -591,6 +658,7 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
+    .rxIniDropStranded(envir)
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
     if (is.null(.ini)) {

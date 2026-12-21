@@ -160,4 +160,112 @@ rxTest({
     .ui <- 1 %>% .gen()
     expect_equal(.ui$iniDf$name, "tka")
   })
+
+  test_that("ini() run under eval() or local() is kept (#2802)", {
+    .wrapped <- list(
+      eval = function() {
+        eval(quote(ini({
+          tka <- 0.45
+        })))
+        model({
+          ka <- exp(tka)
+        })
+      },
+      local = function() {
+        local(ini({
+          tka <- 0.45
+        }))
+        model({
+          ka <- exp(tka)
+        })
+      },
+      evalq = function() {
+        evalq(ini({
+          tka <- 0.45
+        }))
+        model({
+          ka <- exp(tka)
+        })
+      },
+      source = function() {
+        source(
+          exprs = quote(ini({
+            tka <- 0.45
+          })),
+          local = TRUE
+        )
+        model({
+          ka <- exp(tka)
+        })
+      },
+      with = function() {
+        with(
+          list(a = 0.45),
+          ini({
+            tka <- a
+          })
+        )
+        model({
+          ka <- exp(tka)
+        })
+      },
+      helper = function() {
+        .helper <- function() {
+          eval(quote(ini({
+            tka <- 0.45
+          })))
+        }
+        .helper()
+        model({
+          ka <- exp(tka)
+        })
+      }
+    )
+    for (.n in names(.wrapped)) {
+      expect_equal(.wrapped[[.n]]()$iniDf$name, "tka", info = .n)
+    }
+  })
+
+  test_that("ini() run under eval() or local() does not leak (#2802)", {
+    .noIni <- function() {
+      model({
+        ka <- exp(THETA_KA)
+      })
+    }
+    .evalBad <- function() {
+      eval(quote(ini({
+        tka <- 0.45
+      })))
+      stop("eval")
+    }
+    .localBad <- function() {
+      local(ini({
+        tka <- 0.45
+      }))
+      stop("local")
+    }
+    .inside <- function() {
+      local({
+        ini({
+          tka <- 0.45
+        })
+        stop("inside")
+      })
+    }
+    for (.f in list(.evalBad, .localBad, .inside)) {
+      expect_error(.f())
+      expect_equal(nrow(.noIni()$iniDf), 0L)
+    }
+    # an outer ini() is restored
+    .outer <- function() {
+      ini({
+        tv <- 1
+      })
+      try(.evalBad(), silent = TRUE)
+      model({
+        v <- exp(tv)
+      })
+    }
+    expect_equal(.outer()$iniDf$name, "tv")
+  })
 })
