@@ -72,4 +72,23 @@ rxTest({
       expect_equal(r$eff, ref, tolerance = 1e-6, info = meth)
     }
   })
+  test_that("a dense solve advances a self-referencing lag() once per record", {
+    # s reads its own previous value, so a second calc_lhs() at a record would
+    # move it on twice
+    m <- rxode2("
+      v <- 10
+      c0 <- central / v
+      s <- lag0(s) + c0
+      dd <- diff0(c0)
+      d/dt(central) <- -k * central
+      d/dt(eff) <- 0.2 * (s - eff)
+      d/dt(eff2) <- 0.2 * (lag0(dd) - eff2)
+    ")
+    ref <- rxSolve(m, c(k = 0.3), .et, atol = 1e-12, rtol = 1e-12, method = "dop853")
+    for (meth in c("dop853", "liblsoda", "cvode", "dop5", "bs", "ros4")) {
+      r <- suppressWarnings(rxSolve(m, c(k = 0.3), .et, atol = 1e-10, rtol = 1e-10, method = meth, dense = TRUE))
+      expect_equal(r$eff, ref$eff, tolerance = 1e-5, info = meth)
+      expect_equal(r$eff2, ref$eff2, tolerance = 1e-5, info = meth)
+    }
+  })
 })
