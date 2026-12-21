@@ -401,7 +401,7 @@
 .rxResolveRootVarsSE <- function(exprText, model) {
   .seen <- character(0)
   .roots <- character(0)
-  .stack <- all.vars(parse(text = exprText))
+  .stack <- all.vars(parse(text = .rxSensNameSE(exprText)))
   while (length(.stack) > 0L) {
     .v <- .stack[[1L]]
     .stack <- .stack[-1L]
@@ -414,7 +414,7 @@
       .roots <- c(.roots, .v)
       next
     }
-    .fv <- tryCatch(all.vars(parse(text = rxFromSE(.def))), error = function(e) .v)
+    .fv <- tryCatch(all.vars(parse(text = .rxSensNameSE(rxFromSE(.def)))), error = function(e) .v)
     if (length(.fv) == 0L) {
       ## numeric constant: not a parameter root
     } else if (length(.fv) == 1L && .fv == .v) {
