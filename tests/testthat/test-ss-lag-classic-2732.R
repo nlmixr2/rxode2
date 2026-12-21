@@ -140,6 +140,23 @@ rxTest({
         }
       }
     }
+    # an infusion as long as ii, or longer: its own repeat starts before its
+    # stop, which is still its own
+    .m <- suppressMessages(.mod("drate"))
+    for (.amt in c(480, 600)) {
+      for (.f in list(c(1, 2), c(2, 1))) {
+        .a <- .dose("drate", .amt, .f[1])
+        .b <- .dose("drate", 40, .f[2])
+        .want <- .solve(.m, transform(rbind(.a, .b), addl = 2), .oData)
+        .got <- .solve(.m, rbind(.addl(.m, .a), .addl(.m, .b)), .o)
+        expect_equal(.got, .want, tolerance = 1e-5, label = paste(.amt, paste(.f, collapse = "/")))
+      }
+    }
+    # an INFRM that carries addl keeps its ii, and its link
+    .h <- .addl(.m, .dose("drate", 100, 1))
+    .h$addl[.h$evid %% 100 == 8] <- 2
+    .x <- etTrans(rbind(.h, .o[1, ]), .m)
+    expect_equal(sum(attr(.x, "rxDoseRow")[c(FALSE, TRUE)] == 1L), 2L)
   })
   # twins with different ii whose companions follow both ss records, in the
   # other order: each start goes with the INFRM before it
