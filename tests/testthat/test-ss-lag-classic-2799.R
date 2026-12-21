@@ -131,6 +131,16 @@ rxTest({
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
+  test_that("three provisional pairings read as written out when one drops", {
+    .c <- .ss(600, 24, 0, 2, 30, 2)
+    .b <- .ss(280, 12, 1, 2, 15, 2)
+    .a <- .ss(1200, 48, 2, 1, 62, 1)
+    .p <- rbind(transform(.st, time = 4), transform(.sp, time = 35))
+    for (.d in list(rbind(.c, .b, .a, .p), rbind(.a, .b, .c, .p))) {
+      expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
+      expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
+    }
+  })
   test_that("a start left open by an evid=3 reset does not take a later ss stop", {
     .reset <- transform(.st, time = 0, amt = 0, evid = 3)
     .occ2 <- rbind(.ss(600, 24, 10, 2, 40, 2), .o)
