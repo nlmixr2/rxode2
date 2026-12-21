@@ -227,4 +227,3 @@
   .allow <- setdiff(allow, names(env$vars))
   any(.n %in% setdiff(c(names(env$vars), names(env$grids), names(env$ops), "integrate"), .allow))
 }
-

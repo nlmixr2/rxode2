@@ -77,4 +77,3 @@
   }
   stop(what, ": the boundary must be ", g$name, " = from or ", g$name, " = to of its grid", call. = FALSE)
 }
-
