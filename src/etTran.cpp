@@ -1565,6 +1565,14 @@ struct etTransClassicSs {
   int startRec; // the start's record, before sorting
 };
 
+// One subject's waiting ss records, and its hand-encoded fixed-rate starts
+// that no stop has closed yet, by (evid less its flag, rate)
+struct etTransClassicSsState {
+  int cid = -1;
+  std::vector<etTransClassicSs> wait;
+  std::map<std::pair<int, double>, int> open;
+};
+
 // Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
 // fit waiting ss record w?  Each ss record takes one of each.
 static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
@@ -1580,14 +1588,21 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
 // co-timed twins sort apart from their companions and lose them (#2732).  A
-// companion follows its ss record in the data; the first waiting ss record it
-// fits takes it, and a stop only when no other one fits (a time-sorted table
-// does not say whose stop it is).
-static int etTransClassicSsLink(std::vector<etTransClassicSs>& wait, int cid,
+// companion follows its ss record in the data and the first waiting ss record
+// it fits takes it.  A stop is paired only when that start is the one open
+// start of its evid and rate: otherwise (a time-sorted table) the data does
+// not say whose stop it is, and the ss records it fits are left to the
+// existing pairing.
+static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
-  if (!wait.empty() && wait.front().cid != cid) wait.clear();
+  if (st.cid != cid) {
+    st.cid = cid;
+    st.wait.clear();
+    st.open.clear();
+  }
+  std::vector<etTransClassicSs>& wait = st.wait;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   int base = evid - _rxRawFlg(evid);
@@ -1601,22 +1616,41 @@ static int etTransClassicSsLink(std::vector<etTransClassicSs>& wait, int cid,
   }
   bool isInfrm = wh0 == EVID0_INFRM;
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
+  bool isStop = !isInfrm && amt < 0;
+  int nOpen = 0;
+  if (fixedInf && !isInfrm && ii == 0.0) {
+    int& o = st.open[std::make_pair(base, std::fabs(amt))];
+    nOpen = o;
+    if (amt > 0) o++;
+    else if (o > 0) o--;
+  }
   int found = -1;
   for (size_t k = 0; k < wait.size(); ++k) {
     if (wait[k].base != base ||
         !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
       continue;
     }
-    if (found != -1) return -1; // a second stop fits: leave it unpaired
+    if (!isStop) {
+      found = (int)k;
+      break;
+    }
+    if (found != -1 || nOpen != 1) {
+      // whose stop this is is not known: leave these ss records unpaired
+      wait.erase(std::remove_if(wait.begin(), wait.end(),
+                                [&](const etTransClassicSs& w) {
+                                  return w.base == base &&
+                                    etTransClassicSsFits(w, false, amt, ii, time, true);
+                                }), wait.end());
+      return -1;
+    }
     found = (int)k;
-    if (isInfrm || amt > 0) break;
   }
   if (found == -1) return -1;
   etTransClassicSs& w = wait[found];
   int row = w.row;
   if (isInfrm) {
     w.infrm = true;
-  } else if (amt > 0) {
+  } else if (!isStop) {
     w.start = true;
     w.startRec = rec;
     // a modeled stop is the record after its start, never paired here
@@ -2643,7 +2677,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // (addl repeat dose, the dose record it repeats) (rxode2#1583)
   std::vector<std::pair<int,int>> addlParents;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
-  std::vector<etTransClassicSs> classicSs;  // see etTransClassicSsLink()
+  etTransClassicSsState classicSs;          // see etTransClassicSsLink()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
