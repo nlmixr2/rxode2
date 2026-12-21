@@ -21,8 +21,8 @@
  * 0*a, a*0, 0/a -> 0; a+0, a-0, 0+a -> a; 0-a -> -a; (0), -0, +0 -> 0.
  *
  * Anything else R's parser would read differently (a reserved word, a tuple
- * outside a Subs(), a character the symengine printer never writes) returns
- * NULL and the R rewrite runs instead.  All memory is R's, so an R error
+ * outside a Subs(), a newline, a character the symengine printer never
+ * writes) returns NULL and the R rewrite runs instead.  All memory is R's, so an R error
  * leaks nothing.
  */
 #define R_NO_REMAP
@@ -110,8 +110,9 @@ int sdFail(sdCtx *c) {
 
 void sdWs(sdCtx *c) {
   while (c->pos < c->n) {
+    /* not a newline: R ends a statement there (symengine prints none) */
     char ch = c->src[c->pos];
-    if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') break;
+    if (ch != ' ' && ch != '\t') break;
     c->pos++;
   }
 }
