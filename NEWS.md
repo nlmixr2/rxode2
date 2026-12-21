@@ -1540,6 +1540,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The event sensitivities of a modeled `rate()` or `dur()` that reads a state
+  now read the state and its sensitivities at the infusion's stop where its
+  start read them.  Before, the stop removed a different forcing than the start
+  added, so the dosed compartment's sensitivity stayed off 0 after the infusion
+  (#2641).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
