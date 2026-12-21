@@ -95,5 +95,16 @@ rxTest({
       .data <- rbind(.row(0, 1, 120, rate = 20), .ss, .row(7, 10101, -20))
       expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
     }
+    # a plain start repeated by addl, or carrying an ii, is still open
+    .o$addl <- 0
+    .rowA <- function(...) transform(.row(...), addl = 0)
+    .ss <- rbind(.rowA(10, 10109, 20, 24), .rowA(10, 10108, -20, 24), .rowA(10, 10101, 20))
+    .stops <- rbind(.rowA(13, 10101, -20), .rowA(16, 10101, -20))
+    .hand <- rbind(transform(.rowA(0, 10101, 20, 8), addl = 1), .rowA(5, 10101, -20), .ss, .stops)
+    .data <- rbind(transform(.rowA(0, 1, 100, 8, rate = 20), addl = 1), .ss, .stops[2, ])
+    expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+    .hand <- rbind(.rowA(8, 10101, 20, 24), .ss, .stops)
+    .data <- rbind(.rowA(8, 1, 100, rate = 20), .ss, .stops[2, ])
+    expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
   })
 })
