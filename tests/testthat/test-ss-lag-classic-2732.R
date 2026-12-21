@@ -58,6 +58,26 @@ rxTest({
           expect_equal(.got, .want, tolerance = 1e-5, label = paste(.f, collapse = "/"))
         }
       }
+      # two subjects, each with its own twins
+      .a <- .dose(.kind, 100, 1)
+      .b <- .dose(.kind, 40, 2)
+      .two <- function(d1, d2, obs) {
+        d2$id <- 2
+        .o2 <- obs
+        .o2$id <- 2
+        rbind(d1, obs, d2, .o2)
+      }
+      .want <- suppressMessages(suppressWarnings(
+        rxSolve(.m, .two(rbind(.a, .b), rbind(.b, .a), .obs), returnType = "data.frame")$central
+      ))
+      .got <- suppressMessages(suppressWarnings(
+        rxSolve(
+          .m,
+          .two(rbind(.hand(.m, .a), .hand(.m, .b)), rbind(.hand(.m, .b), .hand(.m, .a)), .handObs),
+          returnType = "data.frame"
+        )$central
+      ))
+      expect_equal(.got, .want, tolerance = 1e-5)
     })
   }
 })
