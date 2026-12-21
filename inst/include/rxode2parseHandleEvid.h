@@ -3172,20 +3172,15 @@ static inline int handle_evid(int evid, int neq,
   // a dose record into a sensitivity compartment of the installed event-sensitivity shape is not a dose of
   // the model: the adjoint's tangent-state records reach the inner model, whose sensitivity compartments sit
   // at the same indices, through the event table, and are ignored like a compartment it does not have.  With
-  // second-order sensitivities every ODE state past the base states is one (linCmt() compartments follow them): the
+  // second-order sensitivities the higher-order blocks follow the first-order one: the
   // records of the adjoint's contracted states (rx_sg_*) land among them.  A delay() model is left alone: its
   // translated event table carries its own records into the sensitivity compartments (the jump of the tau
   // sensitivity at t_dose + tau).
   rx_solving_options *_rxGuardOp = (ind->op ? ind->op : &op_global);
-  int _rxSensEnd = _rxEsNState * (1 + _rxEsNParam);
-  if (_rxEsNParam2 > 0) {
-    // (the higher-order blocks of the grid layout, at most up to the linCmt() compartments)
-    _rxSensEnd += _rxEsNState * _rxEsNParam * _rxEsNParam2 * (1 + (_rxEsNParam3 > 0 ? _rxEsNParam3 : 0));
-    if (_rxSensEnd > neq) _rxSensEnd = neq;
-    if (_rxGuardOp->numLin > 0 && _rxGuardOp->linOffset > _rxEsNState && _rxGuardOp->linOffset < _rxSensEnd) {
-      _rxSensEnd = _rxGuardOp->linOffset;
-    }
-  }
+  // (the higher-order blocks end where the layout does: later states, linCmt()'s among them, take doses)
+  int _rxSensEnd = _rxEsNParam2 > 0 ?
+    _esNeed2(_rxEsNState, _rxEsNParam, _rxEsNParam2) + (_rxEsNParam3 > 0 ? _rxEsNState * _rxEsNParam3 : 0) :
+    _rxEsNState * (1 + _rxEsNParam);
   if (cmt >= neq || (_esOn() && _rxEsNParam > 0 && !_rxGuardOp->hasDelay && _esDense(neq) &&
                      cmt >= _rxEsNState && cmt < _rxSensEnd)) {
     foundBad = 0;
