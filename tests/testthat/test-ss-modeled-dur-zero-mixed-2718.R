@@ -106,4 +106,21 @@ rxTest({
       })
     }
   }
+  test_that("etTrans() links the companions of co-timed lagged ss records (#2730)", {
+    # the no-link rank fallback of the companion search is not reachable from an
+    # event table: every shape of these regimens carries the rxDoseRow link
+    for (.ss in list(c(1, 1), c(2, 2), c(1, 2), c(2, 1))) {
+      for (.durs2 in list(c(0, 2), c(2, 0), c(2, 3), c(0, 0))) {
+        .d <- rbind(
+          .dose(100, 24, .ss[1], .durs2[1]),
+          .dose(100, 12, .ss[2], .durs2[2]),
+          .obs
+        )
+        .et <- suppressMessages(suppressWarnings(
+          etTrans(.d, .mod(2))
+        ))
+        expect_false(is.null(attr(.et, "rxDoseRow")))
+      }
+    }
+  })
 })
