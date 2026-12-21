@@ -1,14 +1,14 @@
 rxTest({
   test_that("f() reads delay() at the arrival a modeled alag() moves (#2780)", {
     .mod <- paste0(.esDlBase, "f(y2) <- p*delay(y, tau+0.05*t)\nalag(y2) <- l")
-    .esDlExpectFirst(.mod, .esDlBolus)
+    .esDlExpectFirst(.mod, .esDlBolus())
     .esDlExpectFirst(.mod, et(amt = 3, time = 5, cmt = "y2", ii = 3, addl = 2) |> et(c(4, 6, 9.5, 14)))
     .esDlExpectFirst(.mod, .esDlInf(2))
-    .esDlExpectFirst(.mod, .esDlBolus, "ros4")
+    .esDlExpectFirst(.mod, .esDlBolus(), "ros4")
   })
 
   test_that("alag() reads delay() at the dose record (#2780)", {
-    .esDlExpectFirst(paste0(.esDlBase, "f(y2) <- p*delay(y, tau)\nalag(y2) <- l*delay(y, tau+0.02*t)/10"), .esDlBolus)
+    .esDlExpectFirst(paste0(.esDlBase, "f(y2) <- p*delay(y, tau)\nalag(y2) <- l*delay(y, tau+0.02*t)/10"), .esDlBolus())
     # a state read outside the history still needs its value at the dose record
     .m <- rxode2(paste0(.esDlBase, "alag(y2) <- l*delay(y, tau+0.1*y)/10"), calcSens = "k", calcJac = TRUE)
     expect_equal(.m$eventSens, "fd")

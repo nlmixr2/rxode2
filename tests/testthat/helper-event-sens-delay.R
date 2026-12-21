@@ -36,5 +36,5 @@
     expect_equal(.s[[paste0("rx__sens_y2_BY_", .q, "__")]], .fd, tolerance = 1e-6, info = .q)
   }
 }
-.esDlBolus <- et(amt = 3, time = 5, cmt = "y2") |> et(c(4, 5.5, 6, 8, 12))
+.esDlBolus <- function() et(amt = 3, time = 5, cmt = "y2") |> et(c(4, 5.5, 6, 8, 12))
 .esDlInf <- function(.rate) et(amt = 3, time = 5, cmt = "y2", rate = .rate) |> et(c(4, 5.2, 6, 8, 12))
