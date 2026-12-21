@@ -252,6 +252,27 @@ rxTest({
       transform(.oData, time = .oData$time * 1.2)
     )
     expect_equal(.got, .want, tolerance = 1e-5)
+    # nor when a later series without an ss record has a stop left over
+    .tw <- .dose("drate", 40, 2)
+    .b <- transform(.plain, time = 100, ii = 24, addl = 2)
+    .got <- .solve(
+      .m,
+      rbind(
+        .r,
+        .addl(.m, .tw),
+        .b,
+        transform(.plain, time = 172),
+        transform(.b, time = 126, amt = -20),
+        transform(.plain, time = 102, amt = -20)
+      ),
+      .o3
+    )
+    .want <- .solve(
+      .m,
+      rbind(transform(rbind(.a, .tw), addl = 2), transform(.a, time = 100, ss = 0, addl = 3, amt = 40)),
+      transform(.oData, time = .oData$time * 1.2)
+    )
+    expect_equal(.got, .want, tolerance = 1e-5)
     # an INFRM that carries addl keeps its ii, and its link
     .h <- .addl(.m, .dose("drate", 100, 1))
     .h$addl[.h$evid %% 100 == 8] <- 2

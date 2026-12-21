@@ -2097,6 +2097,7 @@ struct etTransClassicSs {
   // starts (#2787)
   int stopRec;
   int stopRow; // its input row, whose repeats close the start's own
+  double stopEnd; // the time of its last repeat
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
@@ -2236,7 +2237,7 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
 static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found,
                                   int rec, int i, double rowIi, int rowAddl,
                                   bool isInfrm, bool isStop, bool fixedInf,
-                                  bool skipped,
+                                  double time, bool skipped,
                                   std::vector<std::pair<int,int>>& pairs) {
   etTransClassicSs& w = wait[found];
   int row = w.row;
@@ -2258,6 +2259,7 @@ static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found
       // show this one may not be the first (#2787)
       w.stopRec = rec;
       w.stopRow = i;
+      w.stopEnd = time + rowIi * rowAddl;
     } else {
       wait.erase(wait.begin() + found);
     }
@@ -2266,11 +2268,12 @@ static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found
 }
 
 // A stop at `time` with no open start left to close (more stops than
-// starts) that fits ss record w after w's start was paired with a repeating
-// stop: that stop was read as closing w's start's occurrences in order, which
-// holds only when there are as many stops as starts, so the data does not say
-// whose stop either is (#2787).  Drop the pairing and the ss record, leaving
-// both stops to the existing pairing.
+// starts) that fits ss record w, no later than the last repeat of the stop
+// w's start was paired with by skipping its repeats: that stop was read as
+// closing w's start's occurrences in order, which holds only when there are
+// as many stops as starts, so the data does not say whose stop either is
+// (#2787).  Drop the pairing and the ss record, leaving both stops to the
+// existing pairing.  A stop past that series is another series'.
 static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
                                        const etTransClassicSsOpen* open,
                                        int base, double amt, double ii,
@@ -2280,7 +2283,7 @@ static bool etTransClassicSsUnpairLate(std::vector<etTransClassicSs>& wait,
   bool ret = false;
   for (size_t k = 0; k < wait.size();) {
     const etTransClassicSs& w = wait[k];
-    if (w.stopRec < 0 || w.base != base ||
+    if (w.stopRec < 0 || w.base != base || time > w.stopEnd ||
         !etTransClassicSsFits(w, false, amt, ii, time, fixedInf)) {
       ++k;
       continue;
@@ -2317,7 +2320,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, -1});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, -1, 0.0});
     }
     return -1;
   }
@@ -2335,7 +2338,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
                                    open, rowIi, rowAddl, unknown, skipped);
   if (unknown || found == -1) return -1;
   return etTransClassicSsAttach(wait, found, rec, i, rowIi, rowAddl, isInfrm,
-                                isStop, fixedInf, skipped, pairs);
+                                isStop, fixedInf, time, skipped, pairs);
 }
 
 // An addl repeat of hand-encoded record `evid`: a stop left over undoes a
