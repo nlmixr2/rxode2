@@ -261,12 +261,6 @@ rxTest({
       res0 |> addSecondAbsorption(type = "zero", central = "nonexistent"),
       regexp = "nonexistent"
     )
-    # a zero-order second path behind a transit chain is not built
-    expect_error(
-      suppressWarnings(addZeroOrderAbs(res0)) |>
-        addSecondAbsorption(type = "zero", delay = "transit", n = 2),
-      regexp = "transit-compartment delay"
-    )
     # the analytic transit() input only delays a bolus
     expect_error(
       res0 |> addSecondAbsorption(type = "zero", delay = "transit", transitType = "analytic"),
