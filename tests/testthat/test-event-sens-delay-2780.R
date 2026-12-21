@@ -1,0 +1,108 @@
+rxTest({
+  # y2 starts empty and is only dosed, so its sensitivities come from the dose modifiers
+  .base <- "y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- -0.1*y2\n"
+  .pars <- c(k = 0.2, p = 0.5, l = 0.7, tau = 2)
+  .solve <- function(.m, .p, .ev, .method = "dop853") {
+    # a value-only solve re-reads rate()/dur() at data records unless asked not to
+    as.data.frame(rxSolve(
+      .m,
+      .p,
+      .ev,
+      method = .method,
+      atol = 1e-12,
+      rtol = 1e-12,
+      cores = 1L,
+      rateAtDoseTime = TRUE,
+      durAtDoseTime = TRUE
+    ))
+  }
+  .cd <- function(.f, .p, .nm, .h = 1e-5) {
+    .up <- .dn <- .p
+    .up[.nm] <- .up[.nm] + .h
+    .dn[.nm] <- .dn[.nm] - .h
+    (.f(.up) - .f(.dn)) / (2 * .h)
+  }
+  .expectFirst <- function(.mod, .ev, .method = "dop853") {
+    .nm <- intersect(names(.pars), rxModelVars(.mod)$params)
+    .p <- .pars[.nm]
+    expect_no_warning(.m <- rxode2(.mod, calcSens = .nm, calcJac = TRUE))
+    expect_equal(.m$eventSens, "jump")
+    .m0 <- rxode2(.mod)
+    .s <- .solve(.m, .p, .ev, .method)
+    for (.q in .nm) {
+      .fd <- .cd(function(.x) .solve(.m0, .x, .ev, .method)$y2, .p, .q)
+      expect_gt(max(abs(.fd)), 1e-3)
+      expect_equal(.s[[paste0("rx__sens_y2_BY_", .q, "__")]], .fd, tolerance = 1e-6, info = .q)
+    }
+  }
+  .bolus <- et(amt = 3, time = 5, cmt = "y2") |> et(c(4, 5.5, 6, 8, 12))
+  .inf <- function(.rate) et(amt = 3, time = 5, cmt = "y2", rate = .rate) |> et(c(4, 5.2, 6, 8, 12))
+
+  test_that("f() carries the delayed state's sensitivity and the delay time's (#2780)", {
+    .mod <- "y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- 0\nf(y2) <- p*delay(y, 2)"
+    .m <- rxode2(.mod, calcSens = c("p", "k"), calcJac = TRUE)
+    .s <- .solve(.m, .pars[c("k", "p")], .bolus)
+    # f = p * 10 * exp(-k * 3)
+    expect_equal(
+      .s$rx__sens_y2_BY_k__,
+      c(0, rep(3 * 0.5 * 10 * -3 * exp(-0.2 * 3), 4)),
+      tolerance = 1e-8
+    )
+    .expectFirst(paste0(.base, "f(y2) <- p*delay(y, tau)"), .bolus)
+    # nonlinear, several delays, a nested delay and a delay time reading a state
+    .expectFirst(
+      paste0(.base, "f(y2) <- p*sqrt(delay(y, tau*k*5)) + 0.1*delay(y, 1+0.1*delay(y, tau))*delay(y, 1+0.1*y)"),
+      .bolus
+    )
+  })
+
+  test_that("f() reads delay() at the arrival a modeled alag() moves (#2780)", {
+    .mod <- paste0(.base, "f(y2) <- p*delay(y, tau+0.05*t)\nalag(y2) <- l")
+    .expectFirst(.mod, .bolus)
+    .expectFirst(.mod, et(amt = 3, time = 5, cmt = "y2", ii = 3, addl = 2) |> et(c(4, 6, 9.5, 14)))
+    .expectFirst(.mod, .inf(2))
+    .expectFirst(.mod, .bolus, "ros4")
+  })
+
+  test_that("alag() reads delay() at the dose record (#2780)", {
+    .expectFirst(paste0(.base, "f(y2) <- p*delay(y, tau)\nalag(y2) <- l*delay(y, tau+0.02*t)/10"), .bolus)
+    # a state read outside the history still needs its value at the dose record
+    .m <- rxode2(paste0(.base, "alag(y2) <- l*delay(y, tau+0.1*y)/10"), calcSens = "k", calcJac = TRUE)
+    expect_equal(.m$eventSens, "fd")
+  })
+
+  test_that("rate() and dur() carry the delay() terms (#2780)", {
+    .expectFirst(paste0(.base, "rate(y2) <- p*delay(y, tau)\nalag(y2) <- l"), .inf(-1))
+    .expectFirst(paste0(.base, "f(y2) <- delay(y, 1)\ndur(y2) <- p*delay(y, tau)\nalag(y2) <- l"), .inf(-2))
+  })
+
+  test_that("a state that delays only itself in f() keeps its history (#2780)", {
+    .mod <- "d/dt(y2) <- -k*y2\nf(y2) <- p + 0.1*delay(y2, tau)"
+    .expectFirst(.mod, et(amt = 3, time = 0, cmt = "y2", ii = 3, addl = 3) |> et(c(1, 4, 8, 11)))
+  })
+
+  test_that("second and third order carry the delay() terms (#2780)", {
+    .mod <- paste0(.base, "f(y2) <- 0.5*delay(y, tau)\nalag(y2) <- l*k")
+    .nm <- c("k", "tau")
+    .p <- .pars[c("k", "l", "tau")]
+    .m <- rxode2(.mod, calcSens = .nm, calcSens2 = .nm, calcSens3 = .nm, calcJac = TRUE)
+    .s <- .solve(.m, .p, .bolus)
+    .sens <- function(...) paste0("rx__sens_y2_BY_", paste(c(...), collapse = "_BY_"), "__")
+    for (.a in .nm) {
+      for (.b in .nm) {
+        .fd <- .cd(function(.x) .solve(.m, .x, .bolus)[[.sens(.a)]], .p, .b)
+        expect_equal(.s[[.sens(.a, .b)]], .fd, tolerance = 1e-6, info = paste(.a, .b))
+        for (.c in .nm) {
+          .fd <- .cd(function(.x) .solve(.m, .x, .bolus)[[.sens(.a, .b)]], .p, .c)
+          expect_equal(.s[[.sens(.a, .b, .c)]], .fd, tolerance = 1e-6, info = paste(.a, .b, .c))
+        }
+      }
+    }
+  })
+
+  test_that("only the delayed sensitivity states are added to the history (#2780)", {
+    .m <- rxode2(paste0(.base, "f(y2) <- p*delay(y, 2)"), calcSens = "k", calcJac = TRUE)
+    .prop <- rxModelVars(.m)$stateProp
+    expect_setequal(names(.prop)[bitwAnd(.prop, 262144L) != 0L], c("y", "rx__sens_y_BY_k__"))
+  })
+})

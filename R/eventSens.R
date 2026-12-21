@@ -1187,7 +1187,9 @@
 .rxEventSensDelayTauState <- function(tau, states) {
   for (.t in tau) {
     .hold <- .rxEventSensDelayHold(symengine::S(.t))
-    if (any(.rxSEres(states) %in% .rxEventSensFreeSyms(.hold$sym)) || .rxEventSensDelayTauState(.hold$calls$tau, states)) {
+    if (
+      any(.rxSEres(states) %in% .rxEventSensFreeSyms(.hold$sym)) || .rxEventSensDelayTauState(.hold$calls$tau, states)
+    ) {
       return(TRUE)
     }
   }
