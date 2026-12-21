@@ -317,14 +317,16 @@
   invisible()
 }
 
-#' Is the stashed ini() orphaned: every frame that called it has exited?
+#' Is the stashed ini() orphaned: its innermost calling frame has exited?
 #'
-#' Needs no `on.exit()` handler, so it holds when user code replaced the
-#' handler or an earlier handler threw (#2786).  A top-level ini() has no
-#' caller frame and is never orphaned.
+#' An intact `on.exit()` handler drops the stash or hands it to the frames
+#' above when that frame exits, so a gone innermost caller means the handler
+#' was lost (user code replaced it, or an earlier handler threw), even while
+#' an ancestor such as `test_that()` or `source()` is still active (#2786,
+#' #2800).  A top-level ini() has no caller frame and is never orphaned.
 #'
 #' @param token the token of a stashed ini()
-#' @return logical, `TRUE` when no caller frame of the ini() is still active
+#' @return logical, `TRUE` when the innermost caller of the ini() has exited
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniOrphaned <- function(token) {
@@ -335,12 +337,7 @@
   if (length(.callers) == 0L) {
     return(FALSE)
   }
-  .frames <- sys.frames()
-  !any(vapply(
-    .callers,
-    function(.e) any(vapply(.frames, identical, logical(1), .e)),
-    logical(1)
-  ))
+  !any(vapply(sys.frames(), identical, logical(1), .callers[[1L]]))
 }
 
 #' Drop orphaned stashes, restoring the newest live one it replaced
