@@ -186,8 +186,9 @@ rxTest({
     expect_equal(sum(attr(.x, "rxDoseRow")[c(FALSE, TRUE)] == 1L), 2L)
   })
   # a stop closes no start later than itself: a stop written before a later
-  # plain start leaves it open, so the twins' stop is not the only open start's
-  # and is left unpaired (rxode2#2788)
+  # plain start leaves it open, so two starts are open when the twins' stop
+  # comes and it is left unpaired.  Starts and stops are counted in data order
+  # (rxode2#2788)
   test_that("hand-encoded lagged ss stop closes no start later than itself", {
     .m <- suppressMessages(.mod("drate"))
     .row <- function(time, evid, amt, ii = 0) {
