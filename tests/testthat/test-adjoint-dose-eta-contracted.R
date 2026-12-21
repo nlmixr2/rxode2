@@ -161,7 +161,18 @@ rxTest({
     .pd <- c(.p, tdur = 0.4, eta.dur = 0.15, eta.cl = 0.1)
     .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
     .ev <- et(amt = 100, cmt = "depot", rate = -2) |> et(amt = 50, time = 6, cmt = "depot", rate = -2) |> et(.t)
-    .check(.base, c("eta.dur", "eta.ka"), .ev, .pd, c("tka", "tcl", "tdur", "eta.dur", "eta.ka"), .t, kind = "infusion")
+    for (.m in c("liblsodaadj", "rk4s")) {
+      .check(
+        .base,
+        c("eta.dur", "eta.ka"),
+        .ev,
+        .pd,
+        c("tka", "tcl", "tdur", "eta.dur", "eta.ka"),
+        .t,
+        method = .m,
+        kind = "infusion"
+      )
+    }
     # into the central compartment of a one-compartment model, with a modeled f() without an eta, repeated doses
     .base <- "
       cl <- exp(tcl + eta.cl); v <- exp(tv)

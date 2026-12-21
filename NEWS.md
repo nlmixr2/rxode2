@@ -59,7 +59,9 @@
   adds the Jacobian term (nlmixr2/nlmixr2est#1844).  So is an eta in a modeled
   `rate()`: its stop term grows with the squared amount, so etTrans marks a
   contracted copy of a modeled rate and its stop bolus is `f()` times the
-  squared amount (nlmixr2/nlmixr2est#2258).  A
+  squared amount (nlmixr2/nlmixr2est#2258).  The rk4s-family seeded sweeps
+  scaled a modeled duration copy's window forcing by its `f()` and gave a wrong
+  gradient; `cvodesadj` now refuses such window copies instead.  A
   model that solves a table built by another one no longer gives such a
   window copy into a compartment it does not own (one of its own
   sensitivity states) the copy's infusion or its stop bolus.  An eta in a
