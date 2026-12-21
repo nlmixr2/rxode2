@@ -214,15 +214,18 @@ rxTest({
     .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
     # two amounts: a stop term linear in the amount would be wrong for one of them
     .ev <- et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1) |> et(.t)
-    .check(
-      .base,
-      c("eta.rate", "eta.ka"),
-      .ev,
-      .pr,
-      c("tka", "tcl", "trate", "eta.rate", "eta.ka"),
-      .t,
-      kind = "infusion"
-    )
+    for (.m in c("liblsodaadj", "rk4s")) {
+      .check(
+        .base,
+        c("eta.rate", "eta.ka"),
+        .ev,
+        .pr,
+        c("tka", "tcl", "trate", "eta.rate", "eta.ka"),
+        .t,
+        method = .m,
+        kind = "infusion"
+      )
+    }
     # into the central compartment, with a modeled f() without an eta (it stretches the window), repeated doses
     .base <- "
       cl <- exp(tcl + eta.cl); v <- exp(tv)
