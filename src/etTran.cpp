@@ -1577,6 +1577,9 @@ struct etTransClassicSsOpen {
   // the last start's time and the starts at it, which a stop then cannot close
   double tStart = 0.0;
   int nAt = 0;
+  // the starts open in data order: a start or stop record, with its addl
+  // repeats, counts at its own place in the data (#2782)
+  int dn = 0;
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing,
@@ -1630,16 +1633,21 @@ static void etTransClassicSsRepStop(etTransClassicSsState& st,
 // that closes nothing is not counted.  A started ss record a repeat stop
 // may close is noted for the warning; a stop's repeat stops at its own time
 // are closed with it and counted in `co`, and the starts at its own time,
-// which it cannot close, in `at` (#2751).
+// which it cannot close, in `at` (#2751).  The starts open before it in data
+// order go in `data` (#2782).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
                                  double amt, double time, bool rep,
-                                 int* co = nullptr, int* at = nullptr) {
+                                 int* co = nullptr, int* at = nullptr,
+                                 int* data = nullptr) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return 0;
   etTransClassicSsSubj& sub = st.subj[cid];
   int base = evid - _rxRawFlg(evid);
   etTransClassicSsOpen& o = sub.open[std::make_pair(base, std::fabs(amt))];
+  if (data != nullptr) *data = o.dn;
+  if (amt > 0) o.dn++;
+  else if (o.dn > 0) o.dn--;
   if (rep) {
     o.rep.emplace(time, amt > 0 ? 1 : -1);
     return 0;
@@ -1771,15 +1779,15 @@ static void etTransClassicSsFinish(etTransClassicSsState& st) {
 // co-timed twins sort apart from their companions and lose them (#2732).  A
 // companion follows its ss record in the data and the first waiting ss record
 // it fits takes it.  A stop is paired only when that start is the one open
-// start of its evid and rate: otherwise (a time-sorted table) the data does
-// not say whose stop it is, and the ss records it fits are left to the
-// existing pairing.
+// start of its evid and rate, at the stop's time or in data order: otherwise
+// (a time-sorted table) the data does not say whose stop it is, and the ss
+// records it fits are left to the existing pairing.
 static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
-  int co = 0, at = 0;
-  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false, &co, &at);
+  int co = 0, at = 0, dataOpen = 0;
+  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false, &co, &at, &dataOpen);
   etTransClassicSsSubj& sub = st.subj[cid];
   std::vector<etTransClassicSs>& wait = sub.wait;
   int wh, cmt, wh100, whI, wh0;
@@ -1811,8 +1819,11 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    // the open starts all stop now (with co repeat stops) or only this one is open
-    if (found != -1 || nOpen < 1 || nOpen - co > 1) {
+    // the open starts all stop now (with co repeat stops) or only this one is
+    // open.  In data order every other start may already have its stop, as in
+    // a grouped table whose plain infusion's addl repeat stops are written
+    // before this stop but fall after it (#2782): the data says whose it is.
+    if (found != -1 || (dataOpen != 1 && (nOpen < 1 || nOpen - co > 1))) {
       // whose stop this is is not known: leave these ss records unpaired
       etTransClassicSsAmbiguous(st, sub, base, amt, ii, time, nOpen, co, at);
       return -1;
