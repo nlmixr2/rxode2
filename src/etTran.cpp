@@ -1906,7 +1906,8 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         std::sort(ev.begin(), ev.end());
         // ranks [lo, hi] of the start among starts, and of the stop among
         // the stops that close an open start.  A co-timed start of a dropped
-        // pairing goes in record order, as the existing pairing takes it.
+        // pairing, or any once one has dropped, goes in record order, as the
+        // existing pairing takes it.
         int startLo = 0, startHi = -1, stopLo = 0, stopHi = -1, open = 0;
         for (const auto& e : ev) {
           const at_t& when = std::get<0>(e);
@@ -1914,7 +1915,7 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
             open++;
             int rec = std::get<1>(e);
             bool tied = when == startAt && rec != w.startRec &&
-              subj.droppedStarts.count(rec) != 0;
+              (keyDropped || subj.droppedStarts.count(rec) != 0);
             if (when < startAt || (tied && rec < w.startRec)) startLo++;
             if (when < startAt || (when == startAt && !(tied && rec > w.startRec))) {
               startHi++;

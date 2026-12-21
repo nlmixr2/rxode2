@@ -126,7 +126,19 @@ rxTest({
     .a <- .ss(600, 24, 0, 2, 30, 2)
     .b <- .ss(280, 12, 0, 2, 14, 2)
     .p <- rbind(transform(.st, time = 1), transform(.sp, time = 20))
-    for (.d in list(rbind(.a, .b, .p), rbind(.b, .a, .p))) {
+    .q <- rbind(transform(.st, time = 1), transform(.sp, time = 25))
+    .p0 <- rbind(transform(.st, time = 0), transform(.sp, time = 9))
+    .c <- .ss(140, 12, 0, 2, 14, 2)
+    .a1 <- .ss(600, 24, 1, 2, 40, 2)
+    .q2 <- rbind(transform(.st, time = 2), transform(.sp, time = 25))
+    for (.d in list(
+      rbind(.a, .b, .p),
+      rbind(.b, .a, .p),
+      # a plain start co-timed with both, written first
+      rbind(.p0, .a, .ss(400, 12, 0, 2, 20, 2), .q),
+      # a third pairing drops while the co-timed two stay provisional
+      rbind(.ss(400, 12, 0, 2, 20, 2), .c, .a1, .q2)
+    )) {
       expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
