@@ -4251,6 +4251,37 @@ static inline void _esTlJump3(_esTl *s, _esEv3Tr *tr, double *y0) {
   free(tauS);
 }
 
+// Allocate the dose-time buffers of _esTlEvent (s->L stays NULL when the
+// dose-time work is off).
+static inline void _esTlAlloc(_esTl *s, rx_solving_options_ind *ind, int neq) {
+  int ns = s->ns, np = s->np;
+  if (!_esTlOn(ind, neq)) return;
+  s->np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+  // the second half keeps the slots from before the dose (rxEsLag())
+  if (_esTlBuf(ind, 2 * _esTlSize(ns, np, s->np2))) {
+    s->L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s->np2) * 2 + (size_t)neq +
+                                 _esTlN3(np, s->np2), sizeof(double));
+  }
+}
+
+// The dose moved the record: record its dose-time sensitivities, then jump the
+// right-hand side reading them (at third order too with the ev3 tables `tr`).
+static inline void _esTlMoved(_esTl *s, _esEv3Tr *tr, int moves,
+                              int firstC, int firstAny, double **defer) {
+  int n = _esTlSize(s->ns, s->np, s->np2);
+  memcpy(s->ind->esTlS + n, s->ind->esTlS, (size_t)n * sizeof(double));
+  if (_esLagHistOwn(s->ind, s->id)) _esLagHist.tlN = n;
+  double *y0 = (tr != NULL && (tr->flag & 2)) ? _esEv3Copy(s->ind, s->yp, s->neq) : NULL;
+  _esTlRecord(s, firstC, firstAny);
+  if (moves && s->ind->esPendingJump != NULL) {
+    *defer = (double*) rxMemCalloc(fixed, (size_t)s->ns * s->np, sizeof(double));
+  }
+  // the third-order switch is skipped where the second-order one is
+  int jumps = moves ? _esTlJump(s, *defer) : 1;
+  if (jumps && y0 != NULL) _esTlJump3(s, tr, y0);
+  free(y0);
+}
+
 // handleTlastInline() for a forward-sensitivity model: a dose moved by a
 // modeled alag() moves tlast()/tfirst() with it.  Records the dose-time
 // sensitivities and adds the jump of the right-hand side reading them; the
@@ -4260,14 +4291,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   _esTl s = {id, neq, ind->cmt, _rxEsNState, _rxEsNParam, 0, xout, yp,
              NULL, NULL, NULL, NULL, {0}, ind, NULL};
   int ns = s.ns, np = s.np, c = s.c;
-  if (_esTlOn(ind, neq)) {
-    s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-    // the second half keeps the slots from before the dose (rxEsLag())
-    if (_esTlBuf(ind, 2 * _esTlSize(ns, np, s.np2))) {
-      s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq +
-                                  _esTlN3(np, s.np2), sizeof(double));
-    }
-  }
+  _esTlAlloc(&s, ind, neq);
   if (s.L == NULL) {
     _esTlPlain(id, xout, neq, ind);
     return;
@@ -4282,20 +4306,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   s.h = h;
   handleTlastInline(&xout, ind);
   _esLagHistArm(ind, id, &h);
-  if (ind->dosenum != h.dosenum) {
-    int n = _esTlSize(ns, np, s.np2);
-    memcpy(ind->esTlS + n, ind->esTlS, (size_t)n * sizeof(double));
-    if (_esLagHistOwn(ind, id)) _esLagHist.tlN = n;
-    double *y0 = (on3 && (tr.flag & 2)) ? _esEv3Copy(ind, yp, neq) : NULL;
-    _esTlRecord(&s, firstC, firstAny);
-    if (moves && ind->esPendingJump != NULL) {
-      *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
-    }
-    // the third-order switch is skipped where the second-order one is
-    int jumps = moves ? _esTlJump(&s, *defer) : 1;
-    if (jumps && y0 != NULL) _esTlJump3(&s, &tr, y0);
-    free(y0);
-  }
+  if (ind->dosenum != h.dosenum) _esTlMoved(&s, on3 ? &tr : NULL, moves, firstC, firstAny, defer);
   if (on3) _esEv3Free(&tr);
   free(s.L);
 }
