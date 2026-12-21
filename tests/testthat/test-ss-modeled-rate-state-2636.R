@@ -5,33 +5,32 @@ rxTest({
   .t0 <- 721
   .ii <- 24
 
-  .mod <- function(lag = NULL, sens = FALSE) {
+  .mod <- function(lag = NULL, sens = FALSE, rate = "10 + 0.1*central") {
     .txt <- paste0(
-      "ka <- 0.8\nrate(depot) <- 10 + 0.1*central\n",
+      "ka <- 0.8\nrate(depot) <- ",
+      rate,
+      "\n",
       if (!is.null(lag)) paste0("alag(depot) <- ", lag, "\n"),
       "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
     )
     if (sens) rxode2(.txt, calcSens = "ka") else rxode2(.txt)
   }
 
-  .solve <- function(m, ...) {
-    as.data.frame(rxSolve(
-      m,
-      et(time = .t0, amt = 100, rate = -1, cmt = "depot", ss = 1, ii = .ii) |>
-        et(c(.t0, .t0 + .ii, .t0 + 10 * .ii)),
-      atol = 1e-12,
-      rtol = 1e-12,
-      ssAtol = 1e-12,
-      ssRtol = 1e-12,
-      maxSS = 10000L,
-      ...
-    ))
+  .solve <- function(m, ..., ss = 1) {
+    .args <- utils::modifyList(
+      list(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12, maxSS = 10000L),
+      list(...)
+    )
+    .ev <- et(time = .t0, amt = 100, rate = -1, cmt = "depot", ss = ss, ii = .ii) |>
+      et(c(.t0, .t0 + .ii, .t0 + 10 * .ii))
+    as.data.frame(do.call(rxSolve, c(list(m, .ev), .args)))
   }
 
   .expectPeriodic <- function(s, cols, label) {
     for (.c in cols) {
       expect_equal(s[[.c]][2], s[[.c]][1], tolerance = 1e-6, label = paste(label, .c))
     }
+    # the infusion ends (the depot sensitivity keeps a residual, #2641)
     expect_equal(s$depot[3], 0, tolerance = 1e-6, label = paste(label, "depot after"))
   }
 
@@ -61,9 +60,21 @@ rxTest({
     }
   })
 
+  test_that("ss = 2 stops the modeled rate() at its own rate", {
+    .s <- .solve(.mod(), ss = 2)
+    .expectPeriodic(.s, c("depot", "central"), "ss = 2")
+  })
+
+  test_that("an unconverged steady state stops with the rate the last start adds", {
+    # the last start reads its rate at a state the cycles did not reach
+    expect_warning(.s <- .solve(.mod(), minSS = 2L, maxSS = 3L), "maxSS")
+    expect_equal(.s$depot[3], 0, tolerance = 1e-6)
+  })
+
   test_that("event sensitivities: the steady-state modeled rate() stops at its own rate", {
+    # the rate reads ka too, so it has a sensitivity forcing
     for (.lag in list(NULL, 23)) {
-      .s <- .solve(.mod(.lag, sens = TRUE))
+      .s <- .solve(.mod(.lag, sens = TRUE, rate = "10 + 0.1*ka*central"))
       .cols <- grep("^(depot|central|rx__sens_)", names(.s), value = TRUE)
       expect_true(any(grepl("^rx__sens_", .cols)))
       .expectPeriodic(.s, .cols, paste("sens lag", format(.lag)))

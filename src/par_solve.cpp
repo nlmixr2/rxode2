@@ -4684,6 +4684,14 @@ static inline void ssInfPushStop(double time, double rateOff, int cmt0, bool net
   pushDosingEvent(time, rateOff, ev, ind);
 }
 
+// the members' stop rates read again from their stop records, which each
+// member's start re-reads a state-dependent rate() into (rxode2#2636)
+static inline void ssInfCompRatesReread(rx_solving_options_ind *ind) {
+  for (size_t k = 0; k < _ssInfComp.size(); ++k) {
+    _ssInfComp[k].rateOff = getDose(ind, ind->idose[_ssInfComp[k].offIxds]);
+  }
+}
+
 static inline void handleSSbolusIterate(int *neq,
                                         int *BadDose,
                                         double *InfusionRate,
@@ -6585,6 +6593,7 @@ void handleSS(int *neq,
                    &canBreak,
                    (curLagExtra > 0 ? 1 : 0) + overIi);
         ssModeledRatesReread(ind, isModeled, infBixds2, &rateOn, &rateOff);
+        ssInfCompRatesReread(ind);
         // Adjoint handoff: a fixed-rate (whI == EVIDF_INF_RATE) infusion with a
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period
@@ -6651,6 +6660,8 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              // the post-steady-state start re-read its rate (rxode2#2636)
+              ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = dur;
               // yp is last solve or y0
@@ -6683,6 +6694,8 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              // the post-steady-state start re-read its rate (rxode2#2636)
+              ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = solveExtra;
               // yp is last solve or y0
@@ -6712,6 +6725,8 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              // the post-steady-state start re-read its rate (rxode2#2636)
+              ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
               // yp is last solve or y0
               *istate=1;
               // yp is last solve or y0
@@ -6753,6 +6768,9 @@ void handleSS(int *neq,
                       BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
           ssInfCompApply(true, neq, BadDose, InfusionRate, dose, yp, xout, ind);
+          // the stops remove the rates these starts re-read (rxode2#2636)
+          ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
+          ssInfCompRatesReread(ind);
           // Forward eventSens fix: this modeled ON set up the sensitivity forcing,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
