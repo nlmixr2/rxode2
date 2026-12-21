@@ -71,20 +71,34 @@ rxTest({
     })
   }
 
-  test_that("third order of a lagged modeled rate() reading a state decays after the infusions", {
-    # the lag jumps the depot's sensitivities at the start: the stop's third order
-    # reads the hierarchy the start's did, before that jump (rate() reads the
-    # depot, which the second infusion finds full).  Only the decay is checked:
-    # the third order at the start is #2778.
-    .pl <- c(tka = log(0.8), tl = log(0.5))
-    .txt <- paste0(.modText("rate(depot) <- 10 + 0.1*ka*(central + depot)"), "alag(depot) <- exp(tl)\n")
-    .m <- rxode2(.txt, calcSens = names(.pl), calcSens2 = names(.pl), calcSens3 = names(.pl))
-    .s <- as.data.frame(rxSolve(.m, .pl, .ev(-1), atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
-    .last <- .s[.s$time == 240, ]
-    .cols <- grep("^rx__sens_depot_BY_", names(.s), value = TRUE)
-    expect_length(.cols, 2 + 4 + 8)
-    for (.col in .cols) {
-      expect_lt(abs(.last[[.col]]), 1e-6, label = .col)
-    }
-  })
+  .cases3 <- list(
+    list(line = "rate(depot) <- 10 + 0.1*ka*(central + depot)", rate = -1),
+    list(line = "dur(depot) <- 2 + 0.1*ka*(central + depot)/10", rate = -2)
+  )
+  for (.c in .cases3) {
+    test_that(paste("third order of a lagged modeled infusion reading a state decays:", .c$line), {
+      # the lag jumps the depot's sensitivities at the start: the stop's third
+      # order reads the hierarchy the start's did, before that jump (the second
+      # infusion finds the depot full).  Only the decay is checked: the third
+      # order at the start is #2778.
+      .pl <- c(tka = log(0.8), tl = log(0.5))
+      .txt <- paste0(.modText(.c$line), "alag(depot) <- exp(tl)\n")
+      .m <- rxode2(.txt, calcSens = names(.pl), calcSens2 = names(.pl), calcSens3 = names(.pl))
+      .s <- as.data.frame(rxSolve(
+        .m,
+        .pl,
+        .ev(.c$rate),
+        atol = 1e-12,
+        rtol = 1e-12,
+        atolSens = 1e-12,
+        rtolSens = 1e-12
+      ))
+      .last <- .s[.s$time == 240, ]
+      .cols <- grep("^rx__sens_depot_BY_", names(.s), value = TRUE)
+      expect_length(.cols, 2 + 4 + 8)
+      for (.col in .cols) {
+        expect_lt(abs(.last[[.col]]), 1e-6, label = paste(.c$line, .col))
+      }
+    })
+  }
 })
