@@ -437,7 +437,8 @@ static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T
 }
 // Side of a dose's jump that a read exactly at the dose time (t = t_dose + T)
 // takes.  The dose modifiers f(), alag(), rate() and dur() and their event
-// sensitivities (_rxFlag 4-7) read the left limit, the pre-dose value, as the
+// sensitivities (_rxFlag 4-7; 5 for the event-sensitivity derivatives, except
+// dMt, 8, and dLagJac, 12) read the left limit, the pre-dose value, as the
 // dose they define is evaluated before it is given.  Every other read (the ODE
 // right-hand side, Jacobian, outputs) reads the right limit, the post-dose
 // value, except at the history start (the pre-history).  The left limit allows

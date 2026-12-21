@@ -92,6 +92,31 @@ rxTest({
         f(y2) <- delay(y, tau)
       })
     }
+    ## alag(), dur() and rxDelayD() in f() read the pre-dose side as well
+    .gm <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        d/dt(y3) <- 0
+        d/dt(y4) <- 0
+        alag(y2) <- delay(y, 2) / 100
+        dur(y3) <- delay(y, 2) / 100
+        f(y4) <- -rxDelayD(y, 2)
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1, time = 6, cmt = "y2") |>
+      et(amt = 1, time = 6, cmt = "y3", rate = -2) |>
+      et(amt = 1, time = 6, cmt = "y4") |>
+      et(6.5)
+    .s <- rxSolve(.gm, .e, returnType = "data.frame")
+    expect_equal(.s$y2, 1)
+    expect_equal(.s$y3, 1, tolerance = 1e-6)
+    expect_equal(.s$y4, 0.3 * .pre, tolerance = 1e-5)
     ## a first dose off time zero, read through a rounded t - T
     .e <- et(amt = 100, time = 0.1, cmt = "y") |>
       et(amt = 1, time = 0.1 + 0.2, cmt = "y2") |>
