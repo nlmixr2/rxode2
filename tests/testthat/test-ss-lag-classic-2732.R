@@ -80,4 +80,20 @@ rxTest({
       expect_equal(.got, .want, tolerance = 1e-5)
     })
   }
+  # a time-sorted table: a plain infusion's stop between the ss start and its
+  # stop is not the ss record's; it solves as when the plain infusion is a
+  # data row, which the translator pairs itself
+  test_that("hand-encoded lagged ss stop is not taken from a plain infusion", {
+    .m <- suppressMessages(.mod("drate"))
+    .row <- function(time, evid, amt, ii = 0, rate = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", rate = rate)
+    }
+    .o <- transform(.handObs, rate = 0)
+    for (.f in c(10119, 10109)) {
+      .ss <- rbind(.row(4, .f, 20, 24), .row(4, 10108, -20, 24), .row(4, 10101, 20))
+      .hand <- rbind(.row(0, 10101, 20), .ss, .row(6, 10101, -20), .row(7, 10101, -20))
+      .data <- rbind(.row(0, 1, 120, rate = 20), .ss, .row(7, 10101, -20))
+      expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+    }
+  })
 })
