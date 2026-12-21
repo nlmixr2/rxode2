@@ -239,6 +239,20 @@ rxTest({
         }))
         .model()
       },
+      evalHelperModelHelper = function() {
+        .ini <- function() {
+          eval(quote(ini({
+            tka <- 0.45
+          })))
+        }
+        .model <- function() {
+          model({
+            ka <- exp(tka)
+          })
+        }
+        .ini()
+        .model()
+      },
       plainHelper = function() {
         .ini <- function() {
           ini({
@@ -285,24 +299,30 @@ rxTest({
         stop("inside")
       })
     }
-    for (.f in list(.evalBad, .localBad, .inside)) {
+    .helperBad <- function() {
+      .ini <- function() {
+        ini({
+          tka <- 0.45
+        })
+      }
+      local(.ini())
+      stop("helper")
+    }
+    for (.f in list(.evalBad, .localBad, .inside, .helperBad)) {
       expect_error(.f())
       expect_equal(nrow(.noIni()$iniDf), 0L)
     }
-    # an outer ini() comes back for a model() run by a helper
-    .outer <- function() {
-      ini({
-        tv <- 1
+    # an older ini() comes back once the abandoned one is stranded
+    ini({
+      tv <- 1
+    })
+    try(.evalBad(), silent = TRUE)
+    .model <- function() {
+      model({
+        v <- exp(tv)
       })
-      try(.evalBad(), silent = TRUE)
-      .model <- function() {
-        model({
-          v <- exp(tv)
-        })
-      }
-      .model()
     }
-    expect_equal(.outer()$iniDf$name, "tv")
+    expect_equal(.model()$iniDf$name, "tv")
     # nor does it reach a later model() at top level
     try(.evalBad(), silent = TRUE)
     .m <- eval(

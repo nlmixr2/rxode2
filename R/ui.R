@@ -334,11 +334,12 @@
   ))
 }
 
-#' Was an ini() stashed under an eval() left behind by its function?
+#' Was an ini() stashed under an eval() left behind by its functions?
 #'
-#' An eval() frame cannot take the exit handler, so model() checks this.  The
-#' stash is kept while the function that ran ini() is active, or for a model()
-#' called by one of the frames that called ini().
+#' A function an eval() sits on cannot take the exit handler, so model()
+#' checks this.  The stash is kept while the innermost such function, or a
+#' user function that called ini(), is active, or for a model() called by one
+#' of the frames that called ini().
 #'
 #' @param token the token of a stashed ini()
 #' @param envir the caller of model()
@@ -346,10 +347,13 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniStranded <- function(token, envir) {
-  .owner <- token$owner
-  !is.null(.owner) &&
-    !any(vapply(token$evalCallers, identical, logical(1), envir)) &&
-    !any(vapply(sys.frames(), identical, logical(1), .owner))
+  if (is.null(token$owner)) {
+    return(FALSE)
+  }
+  .frames <- sys.frames()
+  .active <- function(env) any(vapply(.frames, identical, logical(1), env))
+  !any(vapply(token$evalCallers, identical, logical(1), envir)) &&
+    !any(vapply(c(token$owner, token$userCallers), .active, logical(1)))
 }
 
 #' Drop stranded stashes, restoring the newest ini() they replaced
@@ -555,21 +559,25 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     }
     .inEval <- vapply(.callers, .rxIniInEval, logical(1))
     if (any(.inEval)) {
-      if (.inEval[1L]) {
-        # the direct caller cannot take the handler, so model() checks that
-        # the innermost user function is still there (#2802)
-        for (.i in seq_along(.nums)) {
-          .fun <- sys.function(.nums[.i])
-          if (
-            !is.primitive(.fun) &&
-              !identical(environment(.fun), baseenv()) &&
-              !identical(environment(.fun), .BaseNamespaceEnv)
-          ) {
-            .token$owner <- .callers[[.i]]
-            .token$evalCallers <- .callers
-            break
-          }
-        }
+      # these cannot take the handler, so model() checks them (#2802)
+      .funs <- lapply(.nums, sys.function)
+      .closure <- !vapply(.funs, is.primitive, logical(1))
+      .envs <- lapply(.funs, environment)
+      .base <- vapply(
+        .envs,
+        function(e) {
+          identical(e, baseenv()) || identical(e, .BaseNamespaceEnv)
+        },
+        logical(1)
+      )
+      .lost <- which(.inEval & .closure & !.base)
+      if (length(.lost) > 0L) {
+        .token$owner <- .callers[[.lost[1L]]]
+        .token$evalCallers <- .callers
+        # package frames (test_that() and the like) are not counted
+        .user <- .closure & !.base
+        .user[.user] <- !vapply(.envs[.user], isNamespace, logical(1))
+        .token$userCallers <- .callers[.user]
       }
       .callers <- .callers[!.inEval]
     }
