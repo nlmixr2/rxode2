@@ -61,8 +61,45 @@ rxTest({
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
-  test_that("an ss stop row's repeats leave an earlier plain start open", {
-    # a later ss record keeps its own stop, as written out
+  test_that("two provisional pairings read the same in either row order", {
+    # the ss records and start of hand table p from t0, repeating every `by`,
+    # with a stop row at stopAt repeating alike
+    .grp <- function(p, t0, by, stopAt) {
+      .s0 <- .at(p[p$evid %% 100 == 1 & p$amt > 0, ], t0)
+      .s0$ii <- by
+      .s0$addl <- 2
+      .p0 <- p[p$evid %% 100 == 1 & p$amt < 0, ]
+      .p0$time <- stopAt
+      .p0$ii <- by
+      .p0$addl <- 2
+      rbind(.at(p[p$evid %% 100 != 1, ], t0), .s0, .p0)
+    }
+    .hand <- function(by) {
+      transform(.ssLagHand(.m, transform(.ssLagDose("drate", 100, 1), ii = by)), addl = 0)
+    }
+    .ga <- .grp(.hand(24), 10, 24, 40)
+    .gb <- .grp(.hand(12), 12, 12, 26)
+    .p <- rbind(.at(.st, 5), .at(.sp, 30))
+    .first <- .ssLagSolve(.m, rbind(.ga, .gb, .p), .o)
+    expect_true(all(is.finite(.first)))
+    expect_equal(.ssLagSolve(.m, rbind(.gb, .ga, .p), .o), .first, tolerance = 1e-5)
+    expect_equal(.first, .ssLagSolve(.m, .expand(rbind(.ga, .gb, .p)), .o), tolerance = 1e-5)
+  })
+  test_that("a plain infusion before an evid=3 reset does not cross a later ss pairing", {
+    # in time order before the reset, it ends before the ss start
+    .reset <- transform(.st, time = 0, amt = 0, evid = 3)
+    .occ2 <- rbind(.at(.h, 10), .at(.s, 10), .at(.late, 10), .o)
+    .occ2 <- .occ2[order(.occ2$time), ]
+    .solve <- function(d) {
+      .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
+      .r$central[.r$resetno == 2]
+    }
+    .got <- .solve(rbind(.at(.st, 20), .at(.sp, 20), .reset, .occ2))
+    expect_true(all(is.finite(.got)))
+    expect_equal(.got, .solve(rbind(transform(.o[1, ], time = 25), .reset, .occ2)), tolerance = 1e-5)
+  })
+  test_that("a later ss record keeps its own stop when an earlier plain start is open", {
+    # an ss stop row's repeats close the earliest open start, as written out
     .s2 <- .at(rbind(.h, .st), 12)
     .d <- rbind(.h, .s, .at(.st, 10), transform(.sp, ii = 24, addl = 2), .s2, .at(.sp, 9), .at(.sp, 35))
     expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
