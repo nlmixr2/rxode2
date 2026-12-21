@@ -158,6 +158,11 @@ rxTest({
       .row(20, 0, 0)
     )
     expect_no_warning(etTrans(.p, .m))
+    # ... with a plain start at 12 too, written before or after the ss stop
+    .head <- rbind(.row(0, 10101, 20, 10, 1), .row(2, 10101, -20, 10, 1), .ss(10, 10109))
+    .tail <- rbind(.row(20, 10101, -20), .row(30, 0, 0))
+    expect_no_warning(etTrans(rbind(.head, .row(12, 10101, 20), .row(12, 10101, -20), .tail), .m))
+    expect_no_warning(etTrans(rbind(.head, .row(12, 10101, -20), .row(12, 10101, 20), .tail), .m))
     # a plain infusion repeated back to back: its repeat stop at 24 comes
     # before its repeat start there, and it stops with the ss one at 36
     .p <- rbind(
@@ -194,6 +199,9 @@ rxTest({
     # its other stop never comes: which start has no stop is not known
     .p <- rbind(.row(0, 10101, 20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
     expect_warning(etTrans(.p, .m), .warn)
+    # ... named for that subject only, when a clean one follows
+    .s2 <- transform(rbind(.ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0)), id = 2)
+    expect_warning(etTrans(rbind(.p, .s2), .m), "rows: 2$")
     # a plain infusion closed before the ss start
     .p <- rbind(.row(0, 10101, 20), .row(2, 10101, -20), .ss(4, 10109), .row(7, 10101, -20), .row(8, 0, 0))
     expect_no_warning(etTrans(.p, .m))
