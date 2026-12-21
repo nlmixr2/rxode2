@@ -2052,7 +2052,17 @@ rxErrTypeCombine <- function(oldErrType, newErrType) {
       } else {
         .env$mvL <- NULL
       }
+      # A linCmt() model with ODE states: the linCmt() compartments mv0 does not
+      # list (peripherals) come before the endpoint compartments, or an endpoint
+      # collides with a peripheral.  A pure linCmt() model keeps its numbering.
+      # ODE states are counted, not named: an ODE may be called depot.
       .env$curCmt <- length(.env$mv0$state)
+      if (!is.null(.env$mvL)) {
+        .stL <- grep("^rx__sens_", .env$mvL$state, value = TRUE, invert = TRUE)
+        if (length(.stL) > getLinInfo_(.env$mvL)[["numLin"]]) {
+          .env$curCmt <- length(union(.env$mv0$state, .stL))
+        }
+      }
       .env$extraCmt <- NULL
       if (!is.null(.env$predDf)) {
         .env$predDf$cmt <- vapply(

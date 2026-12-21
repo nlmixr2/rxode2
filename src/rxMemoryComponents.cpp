@@ -405,6 +405,31 @@ NumericVector rxMemoryTteComponents_(int nsub, int nsim, double nallTotal) {
   return NumericVector::create(Named("tteRecords") = b);
 }
 
+extern "C" int rxLhsStoreNlhs(void);
+
+//' Report the bytes of the per-record lhs store
+//'
+//' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
+//' one row of \code{nlhs} doubles per record plus its header
+//' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nallTotal Records of one simulation, all subjects.
+//' @return Named numeric vector with \code{lhsStore} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryLhsStoreComponents_(int nsub, int nsim, double nallTotal) {
+  double ns = nsim > 0 ? nsim : 1;
+  int nlhs = rxLhsStoreNlhs();
+  double b = 0.0;
+  if (nlhs > 0) {
+    b = ns * (nallTotal * nlhs * sizeof(double) +
+              (double)nsub * (sizeof(std::vector<double>) + 2.0 * sizeof(int)));
+  }
+  return NumericVector::create(Named("lhsStore") = b);
+}
+
 //' Report the bytes of the subject-level values region of gsolve
 //'
 //' The values of the model lines computed once per subject (#1726) take

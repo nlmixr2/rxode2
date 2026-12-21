@@ -214,9 +214,27 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     }
     pushIgnoredDose(l, ind);
   }
+  // Was dose record `r` (a raw index) cancelled (put on the ignored list)?
+  static inline int isIgnoredDoseRecord(rx_solving_options_ind *ind, int r) {
+    int l = getDoseNumberFromIndexAny(ind, r);
+    if (l < 0) return 0;
+    for (int q = 0; q < ind->ignoredDosesN[0]; ++q) {
+      if (ind->ignoredDoses[q] == l) return 1;
+    }
+    return 0;
+  }
   // tend(): the largest record time of the subject as given.  Modeled
   // infusion stops (moved in place by updateDur()), mtime records (placed
   // by the model) and the hidden evid 9 start record are skipped.
+  // Drop a deferred non-dosed dtau jump (event sensitivities); the buffer stays
+  // zeroed when idle (the flush in preSolve re-zeros it after each use)
+  static inline void esPendingClear(rx_solving_options_ind *ind, rx_solving_options *op) {
+    ind->esHasPending = 0;
+    ind->esPendingTau = NA_REAL;
+    if (ind->esPendingJump != NULL) {
+      memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
+    }
+  }
   static inline void iniSubjectTend(rx_solving_options_ind *ind) {
     double tend = NA_REAL;
     for (int i = 0; i < ind->n_all_times_orig; ++i) {
@@ -343,14 +361,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 		ind->lastIsSs2 = false;
     ind->idxLow=0;
     ind->idxHi=0;
-    // Event ("jump") sensitivities: clear any deferred non-dosed dtau jump so it
-    // does not leak across subjects; keep the buffer zeroed when idle (the flush
-    // in preSolve re-zeros it after each use).
-    ind->esHasPending = 0;
-    ind->esPendingTau = NA_REAL;
-    if (ind->esPendingJump != NULL) {
-      memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
-    }
+    // Event ("jump") sensitivities: no deferred non-dosed dtau jump leaks across subjects
+    esPendingClear(ind, op);
     if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);
@@ -547,9 +559,59 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->tlast   = NA_REAL;
     ind->curDose = NA_REAL;
   }
+  // Sort the pending extra doses by time, then evid, then push order.
+  static inline void sortExtraDoses(rx_solving_options_ind *ind) {
+    SORT(ind->extraDoseTimeIdx + ind->idxExtra, ind->extraDoseTimeIdx + ind->extraDoseN[0],
+         [ind](int a, int b){
+           double timea = ind->extraDoseTime[a],
+             timeb = ind->extraDoseTime[b];
+           if (timea == timeb) {
+             int evida = ind->extraDoseEvid[a],
+               evidb = ind->extraDoseEvid[b];
+             if (evida == evidb){
+               return a < b;
+             }
+             return evida < evidb;
+           }
+           return timea < timeb;
+         });
+  }
+  // A reset record skips the extra-dose drain, so the pushed doses that arrived
+  // since the last record (up to and at the reset) enter the dose history here,
+  // as handle_evid() would enter them, before the reset cancels the rest (#2594)
+  static inline void countExtraDosesBeforeReset(rx_solving_options_ind *ind,
+                                                rx_solving_options *op,
+                                                double xp, double xout) {
+    if (ind->extraDoseN[0] <= ind->idxExtra) return;
+    if (ind->extraSorted == 0) {
+      sortExtraDoses(ind);
+      ind->extraSorted = 1;
+      ind->idxExtra = 0;
+    }
+    int idx = ind->idx, cmt = ind->cmt, wh = ind->wh, wh100 = ind->wh100,
+      whI = ind->whI, wh0 = ind->wh0;
+    for (int k = ind->idxExtra; k < ind->extraDoseN[0]; ++k) {
+      int trueIdx = ind->extraDoseTimeIdx[k];
+      double t = ind->extraDoseTime[trueIdx];
+      if (!isSameTimeOp(t, xout) && t > xout) break;
+      if ((!isSameTimeOp(t, xp) && t < xp) || isIgnoredExtraDose(ind, trueIdx)) continue;
+      ind->idx = -1 - trueIdx;
+      getWh(ind->extraDoseEvid[trueIdx], &(ind->wh), &(ind->cmt), &(ind->wh100),
+            &(ind->whI), &(ind->wh0));
+      handleTlastInline(&t, ind);
+      ind->idxExtra = k + 1;
+    }
+    ind->idx = idx;
+    ind->cmt = cmt;
+    ind->wh = wh;
+    ind->wh100 = wh100;
+    ind->whI = whI;
+    ind->wh0 = wh0;
+  }
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
+    countExtraDosesBeforeReset(ind, op, *xp, *xout);
     ind->curShift -= rx->maxShift;
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
@@ -558,7 +620,12 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
+    // nor do the lagged starts of steady-state infusions lasting ii (#2593)
+    dropHistoryDoses(ind);
     memcpy(yp, op->inits, neq[0]*sizeof(double));
+    // a reset record is not integrated up to, so preSolve() never flushed a jump
+    // deferred at an earlier lagged landing: it belongs to the replaced state
+    esPendingClear(ind, op);
     // cmt(0) reads the reset record's covariates, as NONMEM re-runs $PK on
     // it (rxode2#1587); _inis() would otherwise reload them at t = 0
     _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);
@@ -670,24 +737,6 @@ struct rxStepKeeper {
   }
 };
 
-// Sort the pending extra doses by time, then evid, then push order.
-static inline void sortExtraDoses(rx_solving_options_ind *ind) {
-  SORT(ind->extraDoseTimeIdx + ind->idxExtra, ind->extraDoseTimeIdx + ind->extraDoseN[0],
-       [ind](int a, int b){
-         double timea = ind->extraDoseTime[a],
-           timeb = ind->extraDoseTime[b];
-         if (timea == timeb) {
-           int evida = ind->extraDoseEvid[a],
-             evidb = ind->extraDoseEvid[b];
-           if (evida == evidb){
-             return a < b;
-           }
-           return evida < evidb;
-         }
-         return timea < timeb;
-       });
-}
-
 // Returns 1 when the next extra dose lies in [xp, xout]; callers loop until it
 // returns 0, since an extra dose left for the next interval falls before xp and
 // is skipped.
@@ -705,9 +754,10 @@ static inline int handleExtraDose(int *neq,
                                   void *ctx) {
   if (ind->extraDoseN[0] > ind->idxExtra) {
     if (ind->extraSorted == 0) {
+      // only the pending doses are sorted; restarting from the first would apply
+      // again a dose already given at xp (rxode2#2577)
       sortExtraDoses(ind);
       ind->extraSorted=1;
-      ind->idxExtra=0;
     }
     // Use "real" xout for handle_evid functions.
     int idx = ind->idx;

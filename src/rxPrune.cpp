@@ -256,8 +256,19 @@ std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
   return ret;
 }
 
+// alag(), f(), rate(), dur() are assigned, never read: inside if/else the R
+// walker carries them through a hidden helper variable
+bool rxPruneIsDoseModifier(SEXP lhs) {
+  if (TYPEOF(lhs) != LANGSXP || TYPEOF(CAR(lhs)) != SYMSXP) return false;
+  const char *name = CHAR(PRINTNAME(CAR(lhs)));
+  return strcmp(name, "alag") == 0 || strcmp(name, "lag") == 0 ||
+         strcmp(name, "f") == 0 || strcmp(name, "F") == 0 ||
+         strcmp(name, "rate") == 0 || strcmp(name, "dur") == 0;
+}
+
 std::string rxPruneAssign(rxPruneState &st, SEXP x, int, const char *op) {
   SEXP lhs = rxPruneArg(x, 1), rhs = rxPruneArg(x, 2);
+  if (!st.ifs.empty() && rxPruneIsDoseModifier(lhs)) throw rxPruneUnsupported();
   int lev = rxPruneStrLevel(st, lhs, rhs);
   if (TYPEOF(lhs) == SYMSXP) st.lhsLog.push_back(CHAR(PRINTNAME(lhs)));
   if (!st.ifs.empty()) {

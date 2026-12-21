@@ -44,7 +44,10 @@
 #'   from `mtt2`/`ktr2` and marks `depot2` with `transitDose()` (see
 #'   [addTransitAnalytic()]).  The two forms solve the same profile.
 #' @param f1 initial fraction of the dose entering the first path, in
-#'   (0,1)
+#'   (0,1); the library's default is 0.5
+#' @param libraryNames use the library's parameter names for the
+#'   parameters this function adds: the fraction is `F1` and the
+#'   zero-order duration is `Tk01`
 #' @return a model with two parallel absorption paths
 #' @family Absorption building blocks
 #' @export
@@ -97,13 +100,23 @@ addSecondAbsorption <- function(
   mtt2 = "Mtt2",
   ktr2 = "Ktr2",
   transitType = c("ode", "analytic"),
-  f1 = 0.7
+  f1 = 0.5,
+  libraryNames = FALSE
 ) {
   .useModelAsUi()
   type <- match.arg(type)
   delay <- match.arg(delay)
   transitType <- match.arg(transitType)
+  checkmate::assertFlag(libraryNames)
   .ui <- assertRxUi(ui)
+  if (libraryNames && identical(tk0, "tk0")) {
+    # the library names the added zero-order duration Tk01 (and the
+    # fraction F1, below); the parent model's ka is left alone
+    tk0 <- "Tk01"
+    # a library-derived model may already define Tk01
+    assertVariableNew(.ui, tk0)
+    assertVariableNew(.ui, paste0("l", tk0))
+  }
   .cmt <- as.character(substitute(depot2))
   depot2 <- try(force(depot2), silent = TRUE)
   if (inherits(depot2, "try-error")) {
@@ -131,7 +144,15 @@ addSecondAbsorption <- function(
   # (Monolix F1 convention); for a zero-order first path there is no
   # depot compartment, so the split is between central (which keeps
   # the modeled-duration input) and the second path
-  .ui <- addBioavailability(.ui, .path$src, .path$secondCmt, scale = "logit", f = f1)
+  .f1name <- if (libraryNames) "F1" else NULL
+  .ui <- addBioavailability(
+    .ui,
+    .path$src,
+    .path$secondCmt,
+    scale = "logit",
+    f = f1,
+    f1 = .f1name
+  )
   # a phantom (transitDose) first path ignores f(), so its fraction moves
   # into transit()'s bioavailability argument
   .ui <- .secondAbsorptionFirstTransitBio(.ui, .path$src)

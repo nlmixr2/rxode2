@@ -100,6 +100,78 @@ rxTest({
     }
   })
 
+  # Codes 8 (logit + boxCox) and 9 (probit + boxCox) used to return NA for
+  # every value (#2554).  x above the midpoint keeps the inner value positive.
+  test_that("logit/probit + boxCox match the composed transform and invert", {
+    x <- c(0.6, 0.75, 0.9)
+    .bc <- function(p, l) if (l == 0) log(p) else (p^l - 1) / l
+    h <- 1e-6
+    for (yjc in c(8, 9)) {
+      .inner <- if (yjc == 8) qlogis else qnorm
+      for (lambda in c(2.0, 1.0, 0.5, 0)) {
+        r <- .tbs(x, lambda, yjc)
+        expect_equal(r$v, .bc(.inner(x), lambda))
+        expect_equal(r$vi, x, tolerance = 1e-6)
+        fp <- .tbs(x + h, lambda, yjc)
+        fm <- .tbs(x - h, lambda, yjc)
+        expect_equal(r$d1, (fp$v - fm$v) / (2 * h), tolerance = 1e-4)
+        expect_equal(r$d2, (fp$d1 - fm$d1) / (2 * h), tolerance = 1e-4)
+      }
+    }
+    .tr <- c("logit + boxCox", "probit + boxCox")
+    expect_equal(.rxTransform(x * 12, 0.5, 0, 12, .tr[1]), .bc(qlogis(x), 0.5))
+    expect_equal(.rxTransform(x * 12, 0.5, 0, 12, .tr[2]), .bc(qnorm(x), 0.5))
+    for (.t in .tr) {
+      expect_equal(.rxTransform(.rxTransform(x, 0.5, transform = .t), 0.5, transform = .t, inverse = TRUE), x)
+    }
+  })
+
+  test_that("logitNorm/probitNorm + boxCox() simulate inside the bounds", {
+    for (.d in c("logitNorm", "probitNorm")) {
+      .f <- eval(str2lang(sprintf(
+        "function() {
+          ini({ tv <- 9; add.sd <- 0.1; lam <- 0.5 })
+          model({ ipre <- tv; ipre ~ %s(add.sd, 0, 12) + boxCox(lam) })
+        }",
+        .d
+      )))
+      .s <- withr::with_seed(42, rxSolve(.f, et(1:4), addDosing = FALSE))
+      expect_true(all(is.finite(.s$sim)))
+      expect_true(all(.s$sim > 0 & .s$sim < 12))
+    }
+  })
+
+  test_that("logit/probit + boxCox lambda derivatives (rxTBSdL/dL2/dLx)", {
+    .m <- function() {
+      model({
+        v <- rxTBS(xv, lam, yjc, 0, 1)
+        d1 <- rxTBSd(xv, lam, yjc, 0, 1)
+        dl <- rxTBSdL(xv, lam, yjc, 0, 1)
+        dl2 <- rxTBSdL2(xv, lam, yjc, 0, 1)
+        dlx <- rxTBSdLx(xv, lam, yjc, 0, 1)
+      })
+    }
+    .f <- function(x, lambda, yjc) {
+      .et <- et(seq_along(x))
+      .et$xv <- x
+      .et$lam <- lambda
+      .et$yjc <- yjc
+      as.data.frame(rxSolve(.m, .et, cores = 1L))
+    }
+    x <- c(0.6, 0.9)
+    h <- 1e-5
+    for (yjc in c(8, 9)) {
+      for (lambda in c(0.5, 1.0, 1.7)) {
+        r <- .f(x, lambda, yjc)
+        lp <- .f(x, lambda + h, yjc)
+        lm <- .f(x, lambda - h, yjc)
+        expect_equal(r$dl, (lp$v - lm$v) / (2 * h), tolerance = 1e-5)
+        expect_equal(r$dl2, (lp$dl - lm$dl) / (2 * h), tolerance = 1e-5)
+        expect_equal(r$dlx, (lp$d1 - lm$d1) / (2 * h), tolerance = 1e-5)
+      }
+    }
+  })
+
   # boxCox (yj = 0) and lnorm (yj = 3) clamp x at sqrt(.Machine$double.eps)
   # for stability; the clamped x is then run through the usual derivative
   # formula, so the derivatives are continuous at the clamp boundary (they
@@ -168,6 +240,16 @@ rxTest({
       x <- c(2, -0.5, 0.35, 0.35)[match(yj, c(0, 1, 5, 7))]
       fd <- (.pL(x, 0.75 + h, yj) - .pL(x, 0.75 - h, yj)) / (2 * h)
       expect_equal(.pDL(x, 0.75, yj), fd, tolerance = 1e-6)
+    }
+    # logit/probit + boxCox: log-Jacobian is log(rxTBSd) and powerDL is log(p)
+    # of the inner value p (yj = 8/9 used to return NA, #2554)
+    expect_equal(.pDL(0.75, 0.5, 8), log(qlogis(0.75)))
+    expect_equal(.pDL(0.75, 0.5, 9), log(qnorm(0.75)))
+    expect_equal(.pL(0.75, 0.5, 8), -0.5 * log(qlogis(0.75)) + log(1 / (0.75 * 0.25)))
+    expect_equal(.pL(0.75, 0.5, 9), -0.5 * log(qnorm(0.75)) - dnorm(qnorm(0.75), log = TRUE))
+    for (yj in c(8, 9)) {
+      fd <- (.pL(0.75, 0.75 + h, yj) - .pL(0.75, 0.75 - h, yj)) / (2 * h)
+      expect_equal(.pDL(0.75, 0.75, yj), fd, tolerance = 1e-6)
     }
     # logit log-Jacobian is finite at the upper bound (clamped)
     expect_true(is.finite(.pL(1, 1, 4)))

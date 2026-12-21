@@ -16,6 +16,6 @@ A logical matrix returning where the elements should be
 zero.
 }
 \description{
-Creates a logical matrix for block matrixes.
+Deprecated: removed after the next nlmixr2est release.
 }
 \keyword{internal}

@@ -1,3 +1,10 @@
+# The deprecation warning of the Omega^-1 handle is checked in test-syminv-deprecate.R
+.oldSymInvWarned <- .rxSymInvEnv$warned
+assign(
+  "warned",
+  c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros"),
+  envir = .rxSymInvEnv
+)
 ## `same()` repeated blocks need lotri >= 1.0.5
 skipIfOldLotri()
 
@@ -189,3 +196,5 @@ rxTest({
     expect_false(inherits(try(.r2$omega, silent = TRUE), "try-error"))
   })
 })
+
+assign("warned", .oldSymInvWarned, envir = .rxSymInvEnv)

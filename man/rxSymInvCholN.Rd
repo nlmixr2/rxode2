@@ -10,6 +10,6 @@ rxSymInvCholN()
 dimension of built-in derivatives/inverses
 }
 \description{
-Return the dimension of the built-in derivatives/inverses
+Deprecated: removed after the next nlmixr2est release.
 }
 \keyword{internal}
