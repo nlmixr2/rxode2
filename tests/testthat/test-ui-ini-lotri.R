@@ -160,4 +160,26 @@ rxTest({
     .ui <- 1 %>% .gen()
     expect_equal(.ui$iniDf$name, "tka")
   })
+
+  test_that("a top-level ini() is not claimed by a model function (#2784)", {
+    .noIni <- function() {
+      model({
+        a <- 1
+      })
+    }
+    # state left by an ini() run at the top level
+    .tok <- new.env(parent = emptyenv())
+    .tok$topLevel <- TRUE
+    .rxState$lastIni <- lotri::lotri({
+      tz <- 1
+    })
+    .rxState$lastIniQ <- quote({
+      tz <- 1
+    })
+    .rxState$lastIniToken <- .tok
+    on.exit(.rxState$lastIni <- .rxState$lastIniQ <- .rxState$lastIniToken <- NULL)
+    expect_equal(nrow(.noIni()$iniDf), 0L)
+    # the stash survives for the top-level model() that follows
+    expect_false(is.null(.rxState$lastIni))
+  })
 })
