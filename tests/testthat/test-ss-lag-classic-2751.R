@@ -385,7 +385,26 @@ rxTest({
       # a different ii
       rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 10, 1), .ss(10, 12)),
       # a stop more than one ii after its start
-      rbind(.row(0, 10101, 20, 8, 1), .row(10, 10101, -20, 8, 1), .ss(12, 14))
+      rbind(.row(0, 10101, 20, 8, 1), .row(10, 10101, -20, 8, 1), .ss(12, 14)),
+      # another start is open beside the start row: the stop row may be its
+      rbind(
+        .row(0, 10101, 20),
+        .row(1, 10101, 20, 8, 1),
+        .row(5, 10101, -20, 8, 1),
+        .row(7, 10101, -20),
+        .ss(10, 15)
+      ),
+      # a repeat stop (at 4) closes the start row before its stop row
+      rbind(
+        .row(0, 10101, 20),
+        .row(1, 10101, -20, 3, 1),
+        .row(2, 10101, 20, 8, 1),
+        .row(5, 10101, -20, 8, 1),
+        .ss(11, 14)
+      ),
+      # a reset cuts the stop row's repeat (13) short: the repeat start at 8
+      # may have the ss stop
+      rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1), .ss(10, 12), .row(12.5, 3, 0))
     )
     for (.p in .warns) {
       expect_warning(etTrans(rbind(.p, .end), .m), .warn)
@@ -439,35 +458,6 @@ rxTest({
       expect_no_warning(.got <- .solve(.hand))
       expect_equal(.got, .solve(.data), tolerance = 1e-5, label = paste(.c, collapse = "/"))
     }
-  })
-  test_that("a reset that cuts a stop row's repeats leaves the ss stop its own (#2782)", {
-    .row <- function(time, evid, amt, ii = 0, addl = 0, rate = 0, ss = 0) {
-      data.frame(
-        id = 1,
-        time = time,
-        amt = amt,
-        ii = ii,
-        addl = addl,
-        evid = evid,
-        cmt = "central",
-        rate = rate,
-        ss = ss
-      )
-    }
-    .o <- .row(seq(0.5, 20, by = 0.5), 0, 0)
-    .solve <- function(d) rxSolve(.m, rbind(d, .o), returnType = "data.frame")$central
-    .hand <- rbind(
-      .row(0, 10101, 20, 8, 1),
-      .row(5, 10101, -20, 8, 1),
-      .row(10, 10109, 20, 24),
-      .row(10, 10108, -20, 24),
-      .row(10, 10101, 20),
-      .row(12, 10101, -20),
-      .row(12.5, 3, 0)
-    )
-    .data <- rbind(.row(0, 1, 100, 8, 1, rate = 20), .row(10, 1, 40, 24, rate = 20, ss = 1), .row(12.5, 3, 0))
-    expect_no_warning(.got <- .solve(.hand))
-    expect_equal(.got, .solve(.data), tolerance = 1e-5)
   })
   test_that("ss=2 twins with one ii warn when a start opens between their stops", {
     .row <- function(time, evid, amt, ii = 0, addl = 0) {
