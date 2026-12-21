@@ -113,6 +113,29 @@ rxTest({
     .data <- rbind(.ss, .ssStop, .rowA(50, 1, 100, rate = 20))
     expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
   })
+  # twins with different ii whose companions follow both ss records, in the
+  # other order: each start goes with the INFRM before it
+  test_that("hand-encoded lagged ss start goes to the ss record of its INFRM", {
+    .m <- suppressMessages(.mod("drate"))
+    .row <- function(time, evid, amt, ii = 0, rate = 0, ss = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", rate = rate, ss = ss)
+    }
+    .o <- .row(seq(0.5, 30, by = 0.5), 0, NA)
+    .hand <- rbind(
+      .row(0, 10119, 20, 24),
+      .row(0, 10119, 20, 12),
+      .row(0, 10108, -20, 12),
+      .row(0, 10101, 20),
+      .row(5, 10101, -20),
+      .row(0, 10108, -20, 24),
+      .row(0, 10101, 20),
+      .row(2, 10101, -20)
+    )
+    .data <- rbind(.row(0, 1, 40, 24, rate = 20, ss = 2), .row(0, 1, 100, 12, rate = 20, ss = 2))
+    for (.tie in c("evid", "data")) {
+      expect_equal(.solve(.m, .hand, .o, tieOrder = .tie), .solve(.m, .data, .o, tieOrder = .tie), tolerance = 1e-5)
+    }
+  })
   # with doseAtRecord = TRUE a linked INFRM and start read the ss record's
   # covariates, as a data row's companions do
   test_that("hand-encoded lagged ss companions read the ss record's covariates", {
