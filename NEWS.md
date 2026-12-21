@@ -1316,11 +1316,10 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
-- `delay()` and `rxDelayD()` read exactly at a dose's breaking point
-  (`t = t_dose + T`) in outputs, `f()`, `alag()` and other non-ODE lines now
-  return the value just before the dose, as they already did for a dose at
-  the start of the history; a later dose returned the post-dose value.  The
-  ODE right-hand side still reads the post-dose value there (#2754).
+- `delay()` and its derivatives read in `f()`, `alag()`, `rate()` or `dur()`
+  exactly at a dose's breaking point (`t = t_dose + T`) now return the value
+  just before the dose; a later dose returned the post-dose value.  Outputs
+  and the ODE are unchanged (#2754).
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4

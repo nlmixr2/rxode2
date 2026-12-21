@@ -436,20 +436,22 @@ static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T
   return td;
 }
 // Side of a dose's jump that a read exactly at the dose time (t = t_dose + T)
-// takes.  The ODE right-hand side and Jacobian (_rxFlag 1, 2) read the right
-// limit, the history the step after the breaking point integrates; every other
-// read (outputs, f(), alag(), ...) reads the left limit, the pre-dose value.
-// The left limit allows the rounding of t - T, which cancels, so it is sized
-// from the operands.
+// takes.  The dose modifiers f(), alag(), rate() and dur() and their event
+// sensitivities (_rxFlag 4-7) read the left limit, the pre-dose value, as the
+// dose they define is evaluated before it is given.  Every other read (the ODE
+// right-hand side, Jacobian, outputs) reads the right limit, the post-dose
+// value, except at the history start (the pre-history).  The left limit allows
+// the rounding of t - T, which cancels, so it is sized from the operands; -1
+// asks for the right limit.
 static inline double _rxDelayTol(rx_solving_options_ind *_ind, double t, double T,
                                  double td) {
-  if (_ind->_rxFlag == 1 || _ind->_rxFlag == 2) return -1.0;  // right limit
+  if (_ind->_rxFlag < 4 || _ind->_rxFlag > 7) return -1.0;  // right limit
   double a = fmax(fabs(t + _ind->delayTOff), fabs(T));
   return 64.0 * DBL_EPSILON * fmax(1.0, fmax(a, fabs(td)));
 }
-// Before the history (the pre-history): at its start, the left limit only.
+// Before the history (the pre-history), including its start.
 static inline int _rxDelayPre(rx_solving_options_ind *_ind, double td, double tol) {
-  return tol < 0.0 ? td < _ind->delayT0 : td <= _ind->delayT0 + tol;
+  return td <= _ind->delayT0 + fmax(tol, 0.0);
 }
 // Record of the history step holding td: the last with t_old <= td.  For the
 // left limit (tol >= 0), a td on (within tol of) a step start that the
