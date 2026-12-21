@@ -2109,6 +2109,9 @@ typedef std::multimap<double, int> etTransClassicSsOpen;
 // flag, rate)
 struct etTransClassicSsSubj {
   std::vector<etTransClassicSs> wait;
+  // the start's input row of each stop row paired outright, by stop row:
+  // that stop row's repeats close the start row's own (#2799)
+  std::unordered_map<int, int> paired;
   std::map<std::pair<int, double>, etTransClassicSsOpen> open;
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
@@ -2146,21 +2149,24 @@ static void etTransClassicSsDrop(std::vector<etTransClassicSs>& wait, size_t k,
 }
 
 // A stop at `time` (input row i) closing open start `close`, another start
-// than w's that began after w's start, with the stop before both w's start's
-// first repeat and w's provisional stop: either start could own this stop,
-// and in time order it is w's start's.  Drop the provisional pair so the
-// records pair as they do written out row by row (#2799).  A stop past that
-// repeat may be another series' repeat closing its own.
-static void etTransClassicSsUnpairOther(std::vector<etTransClassicSs>& wait,
+// than w's that began after w's start, with the stop before w's provisional
+// stop: either start could own this stop, and in time order it is w's
+// start's.  Drop the provisional pair so the records pair as they do written
+// out row by row (#2799).  A repeat of a stop row paired outright closing its
+// own start row's repeat is that series' own.
+static void etTransClassicSsUnpairOther(etTransClassicSsSubj& subj,
                                         int base, double amt, double time,
                                         int i,
                                         etTransClassicSsOpen::const_iterator close,
                                         std::vector<std::pair<int,int>>& pairs) {
+  std::unordered_map<int, int>::const_iterator own = subj.paired.find(i);
+  if (own != subj.paired.end() && own->second == close->second) return;
+  std::vector<etTransClassicSs>& wait = subj.wait;
   for (size_t k = 0; k < wait.size();) {
     const etTransClassicSs& w = wait[k];
     if (w.stopRec < 0 || w.base != base || w.stopRow == i ||
         close->second == w.startRow || close->first <= w.time ||
-        time >= w.stopTime || time >= w.time + w.startIi ||
+        time >= w.stopTime ||
         !etTransClassicSsFits(w, false, amt, 0.0, time, true)) {
       ++k;
       continue;
@@ -2195,7 +2201,7 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     }
     break;
   }
-  etTransClassicSsUnpairOther(st[cid].wait, evid - _rxRawFlg(evid), amt, time,
+  etTransClassicSsUnpairOther(st[cid], evid - _rxRawFlg(evid), amt, time,
                               i, close, pairs);
   o->erase(close);
 }
@@ -2273,11 +2279,12 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
 // marks it, a start opens it, a stop pairs with its start.  Returns the row
 // the record links to, or -1 when it is paired.  A stop that skipped the
 // start's later repeats (#2787) stays on the ss record as its stop.
-static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found,
+static int etTransClassicSsAttach(etTransClassicSsSubj& subj, int found,
                                   int rec, int i, double rowIi, int rowAddl,
                                   bool isInfrm, bool isStop, bool fixedInf,
                                   double time, bool skipped,
                                   std::vector<std::pair<int,int>>& pairs) {
+  std::vector<etTransClassicSs>& wait = subj.wait;
   etTransClassicSs& w = wait[found];
   int row = w.row;
   if (isInfrm) {
@@ -2301,6 +2308,7 @@ static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found
       w.stopTime = time;
       w.stopEnd = time + rowIi * rowAddl;
     } else {
+      subj.paired[i] = w.startRow;
       wait.erase(wait.begin() + found);
     }
   }
@@ -2374,7 +2382,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   int found = etTransClassicSsPick(wait, base, isInfrm, amt, ii, time, fixedInf,
                                    open, rowIi, rowAddl, unknown, skipped);
   if (unknown || found == -1) return -1;
-  return etTransClassicSsAttach(wait, found, rec, i, rowIi, rowAddl, isInfrm,
+  return etTransClassicSsAttach(st[cid], found, rec, i, rowIi, rowAddl, isInfrm,
                                 isStop, fixedInf, time, skipped, pairs);
 }
 
