@@ -1572,8 +1572,10 @@ struct etTransClassicSs {
 // (#2751)
 struct etTransClassicSsOpen {
   int n = 0;
-  std::multimap<double, int> rep;
-  // a repeat stop was counted: the table does not say which start it closed
+  // (time, -1 stop or +1 start): a time's stops come before its starts
+  std::multiset<std::pair<double, int>> rep;
+  // a repeat stop closed one of several starts: which ones are open is not
+  // known
   bool repStop = false;
 };
 // ss records whose stop could be another start's, waiting for the `left`
@@ -1600,9 +1602,11 @@ struct etTransClassicSsState {
 // cid (an addl repeat when `rep`); the starts open at it.  A repeat counts
 // from its own time, not from its dose row's place in the data, and a stop
 // that closes nothing is not counted; -1 while a repeat stop that closed one
-// of several open starts leaves unknown which are open (#2751).
+// of several open starts leaves unknown which are open.  A stop's repeat
+// stops at its own time are closed with it and counted in `co` (#2751).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
-                                 double amt, double time, bool rep) {
+                                 double amt, double time, bool rep,
+                                 int* co = nullptr) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return 0;
@@ -1612,18 +1616,15 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     o.rep.emplace(time, amt > 0 ? 1 : -1);
     return 0;
   }
-  // repeats before this time, then the repeat stops at it (a start at it is
-  // not open yet)
+  int nCo = 0;
   for (auto r = o.rep.begin(); r != o.rep.end() && r->first <= time;) {
-    if (r->first == time && r->second > 0) {
-      ++r;
-      continue;
-    }
-    if (r->second > 0) {
+    if (r->first == time && r->second > 0) break; // not open yet
+    if (r->first == time && amt < 0) {
+      nCo++;
+    } else if (r->second > 0) {
       o.n++;
     } else if (o.n > 0) {
-      // one at this stop's own time is as good as this stop
-      if (o.n > 1 && (r->first < time || amt > 0)) o.repStop = true;
+      if (o.n > 1) o.repStop = true;
       o.n--;
     }
     if (o.n == 0) o.repStop = false;
@@ -1631,8 +1632,9 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   }
   int ret = o.repStop ? -1 : o.n;
   if (amt > 0) o.n++;
-  else if (o.n > 0) o.n--;
+  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > 0; --c) o.n--;
   if (o.n == 0) o.repStop = false;
+  if (co != nullptr) *co = nCo;
   return ret;
 }
 
@@ -1656,7 +1658,7 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
                                       etTransClassicSsSubj& sub,
                                       int base, double amt, double ii,
-                                      double time, int nOpen) {
+                                      double time, int nOpen, int co) {
   std::vector<etTransClassicSs>& wait = sub.wait;
   std::vector<int> rows;
   bool exempt = true;
@@ -1678,7 +1680,8 @@ static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
     st.ambiguous.insert(st.ambiguous.end(), rows.begin(), rows.end());
     return;
   }
-  int left = nOpen - 1;
+  // the other stops still to come; `co` repeat stops came at this time
+  int left = nOpen - 1 - co;
   if (left <= 0) return;
   sub.pend.push_back({base, std::fabs(amt), time, left, false, rows});
 }
@@ -1729,7 +1732,8 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 int i, int rec, int evid, double amt, double ii,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
-  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false);
+  int co = 0;
+  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false, &co);
   etTransClassicSsSubj& sub = st.subj[cid];
   std::vector<etTransClassicSs>& wait = sub.wait;
   int wh, cmt, wh100, whI, wh0;
@@ -1761,9 +1765,10 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    if (found != -1 || nOpen != 1) {
+    // the open starts all stop now (with co repeat stops) or only this one is open
+    if (found != -1 || nOpen < 1 || nOpen - co > 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      etTransClassicSsAmbiguous(st, sub, base, amt, ii, time, nOpen);
+      etTransClassicSsAmbiguous(st, sub, base, amt, ii, time, nOpen, co);
       return -1;
     }
     found = (int)k;
