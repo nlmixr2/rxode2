@@ -190,14 +190,9 @@ static void firstOrderSlots(const rxLcAdjReq *q, const double *pbar, double *gra
     for (int m = 0; m < ncs; m++) grad[m] += pbar[s] * q->dslot[(size_t)s * ncs + m];
 }
 
-// the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
-static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
-                     const std::vector<int> &stops, const double *pbar, const double *rbar, double *grad, int nSlot,
-                     int set) {
-  const int ncs = q->ncs;
-  for (int m = 0; m < ncs; m++) grad[m] = 0.0;
-  firstOrderSlots(q, pbar, grad, nSlot);
-  secondOrderSlots(q, grad, nSlot, set);
+// the chain of every dose record into grad[ncs] (0 with why set when not covered)
+static int chainDoses(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
+                      const std::vector<int> &stops, const double *rbar, double *grad) {
   for (int j = 0; j < q->nDose; j++) {
     const int k = rowOf(ti, q->doseRec[j]);
     if (k < 0) continue;  // after the last observation: no effect
@@ -208,6 +203,17 @@ static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector
     if (!chainBolus(q, rows, rbar, grad, j, k)) return 0;
   }
   return 1;
+}
+
+// the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
+static int chainBars(rxLcAdjReq *q, const LcRow *rows, int nt, const std::vector<int> &ti,
+                     const std::vector<int> &stops, const double *pbar, const double *rbar, double *grad, int nSlot,
+                     int set) {
+  const int ncs = q->ncs;
+  for (int m = 0; m < ncs; m++) grad[m] = 0.0;
+  firstOrderSlots(q, pbar, grad, nSlot);
+  secondOrderSlots(q, grad, nSlot, set);
+  return chainDoses(q, rows, nt, ti, stops, rbar, grad);
 }
 
 // the central amount at the observation at record idx (see buildSeed)
