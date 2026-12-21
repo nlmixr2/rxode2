@@ -7859,10 +7859,12 @@ struct rxTteHook {
             const rxTteInteg &integ) {
     int r = 0;
     if (nc > 0) rxCrossWatch(-1);
-    // solved up to a reset only to record the delay() history: no events there
-    if (getEvid(ind, ind->ix[i]) == 3) return 0;
-    if (n > 0) r = _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
-                                       xp, xout, yp, integ);
+    // the interval before a reset is solved for the delay() history: no tte()
+    // events there
+    if (n > 0 && getEvid(ind, ind->ix[i]) != 3) {
+      r = _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
+                              xp, xout, yp, integ);
+    }
     // crossings up to a tte() event, on the trajectory that is kept
     if (nc > 0 && rxCrossAfter(ind, subj, (int)ys.size(), xs, ys.data(), *xout, yp, integ) &&
         r == 0) r = 2;

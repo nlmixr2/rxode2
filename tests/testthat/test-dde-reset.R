@@ -113,4 +113,32 @@ rxTest({
     expect_equal(.b$b, .exact(.b$time), tolerance = 1e-5)
     expect_false(any(.r$time > 2 & .r$time < 10))
   })
+
+  test_that("a crossing before a reset is located in a delay() model", {
+    .mc <- rxode2(paste0(.txt, "\ntc <- crossTime(a - 50, -1)"))
+    .bolus <- et(amt = 100, cmt = "a")
+    expect_equal(.after(.mc, .ev(1), "tc", atol = 1e-10, rtol = 1e-10)[1], log(2) / 0.2, tolerance = 1e-6)
+    # the crossing follows an infusion stop pushed at 8
+    .inf <- et(amt = 100, rate = 12.5, ii = 24, ss = 1, cmt = "a")
+    .ref <- .after(.mc, .ev(c(1, 8, 9), .inf), "tc", atol = 1e-10, rtol = 1e-10)
+    expect_gt(.ref[1], 8.01)
+    expect_equal(.after(.mc, .ev(1, .inf), "tc", atol = 1e-10, rtol = 1e-10), .ref, tolerance = 1e-6)
+  })
+
+  test_that("doses pushed before a reset are counted once", {
+    # b reads the doses' history; the infusion stop at 8 (or at the reset) is pushed
+    .md <- rxode2(paste0(.txt, "\nnd <- dosenum()\ntl <- tad()"))
+    for (.rate in c(12.5, 10)) {
+      .inf <- et(amt = 100, rate = .rate, ii = 24, ss = 1, cmt = "a")
+      for (.meth in c("dop853", "liblsoda", "cvode", "rk4s")) {
+        for (.col in c("nd", "tl")) {
+          expect_equal(
+            .after(.md, .ev(1, .inf), .col, method = .meth, dense = TRUE),
+            .after(.md, .ev(c(1, 8, 9), .inf), .col, method = .meth, dense = TRUE),
+            info = paste(.meth, .rate, .col)
+          )
+        }
+      }
+    }
+  })
 })
