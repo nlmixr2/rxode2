@@ -614,11 +614,11 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     countExtraDosesBeforeReset(ind, op, *xp, *xout);
     ind->curShift -= rx->maxShift;
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
+    dropInfDurOn(ind);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
     // the modeled steady-state off these mark was cancelled with the rest
     if (_esOn()) _esSSClear(0);
     resetInfusionRatesAndOn(ind, neq[0]);
-    dropInfDurOn(ind);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
     // nor do the lagged starts of steady-state infusions lasting ii (#2593)
