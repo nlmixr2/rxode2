@@ -274,7 +274,9 @@
 
 .rxState$lastIni <- NULL
 .rxState$lastIniQ <- NULL
-# frame the stashed ini() was called from; model() only uses an ini() from its own frame (#2703)
+# frames on the stack when the stashed ini() ran; model() uses it only when
+# called from one of them (#2703).  An abandoned stash keeps them until the
+# next ini() or model().
 .rxState$lastIniEnv <- NULL
 
 #' Ini block for rxode2/nlmixr models
@@ -415,7 +417,10 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     )
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- bquote(.(substitute(x)))
-    .rxState$lastIniEnv <- parent.frame()
+    .rxState$lastIniEnv <- c(
+      list(parent.frame()),
+      sys.frames()[seq_len(sys.nframe() - 1L)]
+    )
     return(invisible(.ini))
   }
   UseMethod("ini")
@@ -514,7 +519,8 @@ model <- function(
     }
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
-    if (!identical(.rxState$lastIniEnv, parent.frame())) {
+    .caller <- parent.frame()
+    if (!any(vapply(.rxState$lastIniEnv, identical, logical(1), .caller))) {
       # a stale ini() from another call (one whose model() never ran)
       .ini <- NULL
     }

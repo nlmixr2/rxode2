@@ -65,5 +65,18 @@ rxTest({
       })
     }
     expect_equal(.withEnvir()$iniDf$name, "tka")
+    # an ini() run by a helper of the model function belongs to it too
+    .iniHelper <- function() {
+      ini({
+        tka <- 0.45
+      })
+    }
+    .withHelper <- function() {
+      .iniHelper()
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_equal(.withHelper()$iniDf$name, "tka")
   })
 })
