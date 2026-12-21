@@ -33,4 +33,24 @@ rxTest({
     )
     expect_equal(dimnames(f$omega)[[1]], c("eta.ka", "eta.v", "eta.cl"))
   })
+
+  test_that("a stale ini() does not leak into a later model without one (#2703)", {
+    # an ini() whose model() never ran, eg the model block errored first
+    .bad <- function() {
+      ini({
+        tka <- 0.45
+        eta.cl ~ 0.1
+      })
+      stop("before model")
+    }
+    expect_error(.bad(), "before model")
+    .noIni <- function() {
+      model({
+        b <- 1
+      })
+    }
+    .ui <- .noIni()
+    expect_s3_class(.ui, "rxUi")
+    expect_equal(nrow(.ui$iniDf), 0L)
+  })
 })

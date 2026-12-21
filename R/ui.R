@@ -274,6 +274,8 @@
 
 .rxState$lastIni <- NULL
 .rxState$lastIniQ <- NULL
+# frame the stashed ini() was called from; model() only uses an ini() from its own frame (#2703)
+.rxState$lastIniEnv <- NULL
 
 #' Ini block for rxode2/nlmixr models
 #'
@@ -413,6 +415,7 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     )
     .rxState$lastIni <- .ini
     .rxState$lastIniQ <- bquote(.(substitute(x)))
+    .rxState$lastIniEnv <- envir
     return(invisible(.ini))
   }
   UseMethod("ini")
@@ -511,6 +514,10 @@ model <- function(
     }
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
+    if (!identical(.rxState$lastIniEnv, envir)) {
+      # a stale ini() from another call (one whose model() never ran)
+      .ini <- NULL
+    }
     if (is.null(.ini)) {
       .ini <- data.frame(
         ntheta = integer(0),
@@ -532,6 +539,7 @@ model <- function(
     }
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
+    .rxState$lastIniEnv <- NULL
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
     # (#1416)
