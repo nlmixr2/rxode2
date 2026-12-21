@@ -1355,9 +1355,12 @@
   if (is.null(map) || length(map$entries) == 0L || isTRUE(attr(map$st, "doseHistory"))) {
     return(events)
   }
-  .ev <- .rxDelaySensJumpLowerCols(as.data.frame(events))
+  # all = TRUE keeps the covariates an event table imported
+  .ev <- .rxDelaySensJumpLowerCols(
+    if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events)
+  )
   if (nrow(.ev) == 0L) {
-    return(.ev)
+    return(events)
   }
   if (is.null(.ev$amt)) {
     .ev$amt <- NA_real_

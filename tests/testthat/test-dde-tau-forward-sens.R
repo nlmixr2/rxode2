@@ -385,6 +385,18 @@ rxTest({
       as.data.frame(rxSolve(.m, .nam, params = .p))[, .cols],
       tolerance = 1e-6
     )
+    # covariates an et() imported are kept
+    .cov <- data.frame(
+      id = 1L,
+      time = c(0, 0.7, 2.4),
+      amt = c(10, NA, NA),
+      evid = c(1L, 0L, 0L),
+      cmt = "depot",
+      WT = c(60, 70, 80)
+    )
+    .outEt <- .rxDelaySensJump2Events(.map2, as.et(.cov), .p)
+    expect_true("WT" %in% names(.outEt))
+    expect_equal(nrow(.outEt), nrow(.cov) + 1L)
     # a model reading the dose history gets no mirrored doses
     .mh <- rxode2(paste0(.txtDepot, "\nnd <- dosenum()"), calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
     .maph <- .rxDelaySensJump2Map(.mh)
