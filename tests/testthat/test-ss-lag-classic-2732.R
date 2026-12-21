@@ -152,6 +152,28 @@ rxTest({
         expect_equal(.got, .want, tolerance = 1e-5, label = paste(.amt, paste(.f, collapse = "/")))
       }
     }
+    # a later plain start written before the twins is not open at their stops
+    .plain <- data.frame(id = 1, time = 50, amt = 20, ii = 0, evid = 10101, cmt = "central", addl = 0)
+    .a <- .dose("drate", 100, 1)
+    .b <- .dose("drate", 40, 2)
+    .hand2 <- rbind(.plain, transform(.hand(.m, .a), addl = 0), transform(.hand(.m, .b), addl = 0))
+    .got <- .solve(.m, rbind(.hand2, transform(.plain, time = 55, amt = -20)), .o)
+    .want <- .solve(
+      .m,
+      rbind(transform(rbind(.a, .b), addl = 0), transform(.a, time = 50, ss = 0, ii = 0, addl = 0)),
+      .oData
+    )
+    expect_equal(.got, .want, tolerance = 1e-5)
+    # stops that do not repeat, out of time order: the start's repeats are open
+    # at them, as when the repeats are written out
+    .h <- transform(.hand(.m, .a), addl = 0)
+    .st <- .h[.h$evid %% 100 == 1 & .h$amt > 0, ]
+    .sp <- .h[.h$evid %% 100 == 1 & .h$amt < 0, ]
+    .stops <- rbind(transform(.sp, time = 53), transform(.sp, time = 29), .sp)
+    .h <- .h[.h$evid %% 100 != 1, ]
+    .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
+    .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
+    expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
     # an INFRM that carries addl keeps its ii, and its link
     .h <- .addl(.m, .dose("drate", 100, 1))
     .h$addl[.h$evid %% 100 == 8] <- 2
