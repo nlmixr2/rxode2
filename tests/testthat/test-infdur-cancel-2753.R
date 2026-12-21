@@ -34,9 +34,9 @@ rxTest({
         cmt = "central"
       )
     }
-    .check <- function(doses, ref) {
-      .s <- rxSolve(mod, rbind(doses, .obs))
-      .r <- rxSolve(mod, rbind(ref, .obs))
+    .check <- function(doses, ref, m = mod) {
+      .s <- rxSolve(m, rbind(doses, .obs))
+      .r <- rxSolve(m, rbind(ref, .obs))
       .w <- .s$time >= ref$time[1]
       expect_equal(.s$central[.w], .r$central[.w], tolerance = 1e-5)
     }
@@ -54,6 +54,20 @@ rxTest({
       rbind(.d(0, 300, dur = 4, ss = 1, ii = 12), .d(1, 0, evid = 3), .ssRate2),
       .ssRate2
     )
+    # cancelled by an evid = 4 steady-state dose
+    .check(rbind(.d(0, 300, dur = 4), .d(1, 100, dur = 5, ss = 1, ii = 12, evid = 4)), .ssDur)
+    # a lagged steady-state infusion (its start files its rate under infDurOnKey)
+    modLag <- function() {
+      ini({
+        k <- 0.1
+      })
+      model({
+        d / dt(central) <- -k * central
+        alag(central) <- 0.5
+      })
+    }
+    .check(rbind(.d(0, 300, dur = 4), .ssRate), .ssRate, modLag)
+    .check(rbind(.d(0, 300, dur = 4, ss = 1, ii = 12), .ssDur), .ssDur, modLag)
   })
 
   test_that("a reset keeps the rate of a zero-rate infusion whose stop still runs (rxode2#2753)", {
