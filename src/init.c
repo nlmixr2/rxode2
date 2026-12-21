@@ -1169,6 +1169,7 @@ SEXP _rxode2_rxMemoryAdjointComponents_(SEXP,SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemorySplineCovComponents_(SEXP,SEXP);
 SEXP _rxode2_rxMemoryRos4Components_(SEXP,SEXP);
 SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxCovCacheOn_(SEXP);
 SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryCrossComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryTteComponents_(SEXP,SEXP,SEXP);
@@ -1491,6 +1492,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemorySplineCovComponents_", (DL_FUNC) &_rxode2_rxMemorySplineCovComponents_, 2},
     {"_rxode2_rxMemoryRos4Components_", (DL_FUNC) &_rxode2_rxMemoryRos4Components_, 2},
     {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
+    {"_rxode2_rxCovCacheOn_", (DL_FUNC) &_rxode2_rxCovCacheOn_, 1},
     {"_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC) &_rxode2_rxMemoryDrawTapeComponents_, 3},
     {"_rxode2_rxMemoryCrossComponents_", (DL_FUNC) &_rxode2_rxMemoryCrossComponents_, 3},
     {"_rxode2_rxMemoryTteComponents_", (DL_FUNC) &_rxode2_rxMemoryTteComponents_, 3},
