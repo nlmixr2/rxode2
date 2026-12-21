@@ -3054,6 +3054,20 @@ static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
   }
 }
 
+// One (p, q) block of _esTlJump2(): all states k at once.
+static inline void _esTlJump2Pq(_esTl *s, int p, int q, int pq, const double *dF,
+                                const double *rPost, const double *rS, const double *dFt) {
+  int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
+  double tq = s->LQ[c * np2 + q];
+  double tp = s->L[c * np + p], tpq = s->L2[c * (np * np2) + p * np2 + q];
+  for (int k = 0; k < ns; k++) {
+    int i = ns + p * ns + k;
+    double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
+    if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
+    _esAdd2(s->yp, ns, np, np2, p, q, k, v);
+  }
+}
+
 // Second-order part of _esTlJump() (ODE layout); rPost = full right-hand side
 // after the dose at S-, rS scratch.
 static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
@@ -3067,16 +3081,7 @@ static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
   _esRhsFull(s->id, s->xout, ys, s->neq, rS, s->ind); // R(S+; +)
   for (int q = 0; q < np2; q++) {
     int pq = _esQToP((double*)map, ns, np, np2, q);
-    double tq = s->LQ[c * np2 + q];
-    for (int p = 0; p < np; p++) {
-      double tp = s->L[c * np + p], tpq = s->L2[c * (np * np2) + p * np2 + q];
-      for (int k = 0; k < ns; k++) {
-        int i = ns + p * ns + k;
-        double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
-        if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
-        _esAdd2(s->yp, ns, np, np2, p, q, k, v);
-      }
-    }
+    for (int p = 0; p < np; p++) _esTlJump2Pq(s, p, q, pq, dF, rPost, rS, dFt);
   }
 }
 
