@@ -62,10 +62,7 @@ rxTest({
       0
     ))
   }
-  # linCmtSensPhi = 0 by default here: the transition-matrix routes assemble
-  # the row in plain doubles from the window, so the scalar type never
-  # reaches them.  The dual pass is what these tests are about, so they have
-  # to ask for the route that uses it.
+  # linCmtSensPhi = 0 by default here; the one kernel gives the same answer for any setting.
   .solve <- function(m, ncmt, oral0, ev, phi = 0L, ...) {
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", linCmtSensPhi = phi, ...)
   }

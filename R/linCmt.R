@@ -39,8 +39,8 @@
 #' Read (and optionally reset) the amortized linCmt() sequential counters
 #'
 #' @param reset logical; when TRUE zero the counters after reading
-#' @return named integer vector: seqFullRows (rows solved by the kernel
-#'   with the full value pass), valueCompute (value executions that solved
+#' @return named integer vector: seqFullRows (kept for compatibility; the
+#'   one kernel always reports 0), valueCompute (value executions that solved
 #'   the row), valueRestore (value executions that restored an
 #'   already-solved row), memoHit (value executions short-circuited by the
 #'   last-row memo), valueLite (already-solved value re-executions served

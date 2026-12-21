@@ -7,8 +7,7 @@ rxTest({
     obs <- data.frame(id = 1, time = obsT, amt = 0, evid = 0, cmt = 1, rate = 0, ii = 0, ss = 0)
     rbind(dose, obs)
   }
-  # force forward mode: this tree's auto rule would pick reverse for
-  # many-direction models, and the memo lives on the forward tail path
+  # force forward mode: the auto rule would pick reverse for many-direction models
   .solve <- function(mod, pars, ev) {
     as.data.frame(rxode2::rxSolve(
       mod,
