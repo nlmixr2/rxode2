@@ -115,6 +115,32 @@ rxTest({
     .data <- rbind(.ss, .ssStop, .rowA(50, 1, 100, rate = 20))
     expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
   })
+  # a hand-encoded start and stop that carry addl (their ii is zeroed): the
+  # start links to its ss record and its stop is its own, the repeats not
+  # being open yet, as when the repeats are written out (rxode2#2750)
+  test_that("hand-encoded lagged ss start repeated by addl keeps its records", {
+    .o <- transform(.handObs, addl = 0, time = .handObs$time * 2.5)
+    .oData <- transform(.obs, addl = 0, time = .obs$time * 2.5)
+    .addl <- function(m, d) {
+      .h <- transform(.hand(m, d), addl = 0)
+      .rep <- .h$ii == 0 & .h$evid %% 100 == 1
+      .h$ii[.rep] <- 24
+      .h$addl[.rep] <- 2
+      .h
+    }
+    for (.kind in c("drate", "ddur", "mrate", "mdur")) {
+      .m <- suppressMessages(.mod(.kind))
+      for (.f in list(c(1, 2), c(2, 1), c(1, 1))) {
+        for (.tie in c("evid", "data")) {
+          .a <- .dose(.kind, 100, .f[1])
+          .b <- .dose(.kind, 40, .f[2])
+          .want <- .solve(.m, transform(rbind(.a, .b), addl = 2), .oData, tieOrder = .tie)
+          .got <- .solve(.m, rbind(.addl(.m, .a), .addl(.m, .b)), .o, tieOrder = .tie)
+          expect_equal(.got, .want, tolerance = 1e-5, label = paste(.kind, .tie, paste(.f, collapse = "/")))
+        }
+      }
+    }
+  })
   # twins with different ii whose companions follow both ss records, in the
   # other order: each start goes with the INFRM before it
   test_that("hand-encoded lagged ss start goes to the ss record of its INFRM", {
