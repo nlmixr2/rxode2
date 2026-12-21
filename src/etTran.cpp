@@ -1635,8 +1635,12 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
       continue;
     }
     if (!isStop) {
-      found = (int)k;
-      break;
+      // a start goes to the ss record whose INFRM it follows, when there is one
+      if (found == -1 || (isInfrm ? false : wait[k].infrm && !wait[found].infrm)) {
+        found = (int)k;
+      }
+      if (isInfrm || wait[k].infrm) break;
+      continue;
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
