@@ -938,8 +938,9 @@
   .isDose
 }
 
-# States a bolus goes into (a missing or "(default)" cmt is the first state);
-# only a bolus into the delayed state makes the jump.
+# States a bolus goes into (a missing or "(default)" cmt is the first state,
+# except in a linCmt() model, whose compartments are numbered apart from the
+# ODE states); only a bolus into the delayed state makes the jump.
 .rxDelaySensJumpDosed <- function(ev, st) {
   .isDose <- .rxDelaySensJumpBolus(ev)
   .i <- c(match("cmt", names(ev)), match("cmt", tolower(names(ev))))
@@ -949,10 +950,14 @@
   .num1 <- if (is.factor(.cmt)) rep(NA_integer_, length(.cmt)) else suppressWarnings(as.integer(.cmt))
   .ret <- ifelse(
     is.na(.cmt) | as.character(.cmt) == "(default)",
-    st[1L],
-    ifelse(!is.na(.num1) & .num1 >= 1L & .num1 <= length(st), st[pmax(1L, pmin(length(st), .num1))], as.character(.cmt))
+    if (isTRUE(attr(st, "linCmt"))) NA_character_ else st[1L],
+    ifelse(
+      !is.na(.num1) & !isTRUE(attr(st, "linCmt")) & .num1 >= 1L & .num1 <= length(st),
+      st[pmax(1L, pmin(length(st), .num1))],
+      as.character(.cmt)
+    )
   )
-  unique(.ret)
+  unique(.ret[!is.na(.ret)])
 }
 
 # Names each time, state or time-varying covariate a jump input depends on
@@ -1012,7 +1017,7 @@
       "assumes the delay duration, f() and alag() of the delayed state depend only on ",
       "parameters; here they depend on ",
       paste(.why, collapse = ", "),
-      ", so sensitivities past the breaking point are approximate"
+      ", so sensitivities past the breaking point may be wrong"
     ),
     class = "rxDelaySensJumpWarning"
   ))
