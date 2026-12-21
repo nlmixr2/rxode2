@@ -92,6 +92,20 @@ rxTest({
     .t <- c(0.5, 1, 2, 4, 6, 7, 8, 12)
     .ev <- et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 50, time = 6, cmt = "cent", rate = -2) |> et(.t)
     .adjDoseCheck(.base, "eta.F", .ev, .pInf, c("tcl", "tdur", "tF", "eta.F"), .t, kind = "infusion")
+    # the same eta in the duration: the copy infuses its rate() per unit raw amount over the source's window
+    .both <- paste0(.adjDoseInfF, "\ndur(cent) <- exp(tdur + 0.5 * eta.F)")
+    .adjDoseCheck(.both, "eta.F", .ev, .pInf, c("tcl", "tdur", "tF", "eta.F"), .t, kind = "infusion")
+    .adjDoseCheck(
+      .both,
+      "eta.F",
+      .ev,
+      .pInf,
+      c("tcl", "tdur", "tF", "eta.F"),
+      .t,
+      kind = "infusion",
+      fwdTan = FALSE,
+      method = "rk4s"
+    )
   })
 
   # an eta in a modeled rate() / dur(): the stop of the infusion moves with the eta, so the tangent's input is an infusion of the

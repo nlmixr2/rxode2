@@ -664,9 +664,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               // a copy over its source's window keeps this read of its own f()
               double _raw = getDose(ind, ind->ix[i]);
               double _amt = getAmt(ind, ind->id, _cmt, _raw, xout, yp);
-              // (a copy over its source's window infuses its rate() per unit RAW amount: f() is its stop bolus only)
               infusRec.push_back({xout, R_PosInf, _cmt, 0.0, _amt,
-                                  (_whI == EVIDF_MODEL_DUR_ON) ? (rxIiFOnly(getIi(ind, ind->ix[i])) ? _raw : _amt) : 1.0, _raw,
+                                  (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, _raw,
                                   _whI == EVIDF_MODEL_DUR_ON, 0, -1});
               infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
               _infusOnCmt = _cmt; _infusOnRaw = ind->ix[i];   // R captured after handleEvid1
