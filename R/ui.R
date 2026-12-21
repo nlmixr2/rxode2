@@ -309,6 +309,9 @@
     .rxState$lastIniToken <- .prev
   } else if (length(callers) > 0L) {
     .rxIniOnExit(callers, token)
+  } else {
+    # returned to the top level unclaimed (#2784)
+    token$topLevel <- TRUE
   }
   invisible()
 }
@@ -624,9 +627,16 @@ model <- function(
       ##      call.=FALSE)
     }
     if (.claimed) {
+      .prevTok <- .rxState$lastIniToken$prev
       .rxState$lastIni <- NULL
       .rxState$lastIniQ <- NULL
       .rxState$lastIniToken <- NULL
+      # an unclaimed top-level ini() stays for its own top-level model()
+      if (isTRUE(.prevTok$topLevel) && !isTRUE(.prevTok$dead)) {
+        .rxState$lastIni <- .prevTok$ini
+        .rxState$lastIniQ <- .prevTok$iniQ
+        .rxState$lastIniToken <- .prevTok
+      }
     }
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
