@@ -4119,12 +4119,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           w0q == EVID0_REGULAR) {
         double wm = tangentWinMark(cq, splitInfusion[0], wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF);
         if (wm != 0.0) ii[j] = wm;
-      } else if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF) &&
+      } else if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF || wIq == EVIDF_MODEL_DUR_ON || wIq == EVIDF_MODEL_DUR_OFF) &&
                  (w0q == EVID0_SS || w0q == EVID0_SS0 || w0q == EVID0_SS2 || w0q == EVID0_SS20 || w0q == EVID0_SSINF) &&
-                 tangentWinMark(cq, splitInfusion[0], true) <= -1999.5) {
-        // (a contracted copy of a modeled rate would run as an infusion of its own, f() A at its rate: a wrong sigma)
+                 tangentWinMark(cq, splitInfusion[0], true) != 0.0 && statePropSplit.hasAttribute("names") &&
+                 std::string(CHAR(STRING_ELT(as<CharacterVector>(statePropSplit.attr("names")), cq))).compare(0, 6, "rx_sg_") == 0) {
+        // (a contracted copy would run as an infusion of its own: a wrong sigma)
         Rf_errorcall(R_NilValue, "%s",
-                     _("a steady-state modeled-rate infusion with an eta in its rate has no contracted copy (the second-order stop is not built for steady-state records)"));
+                     _("a steady-state modeled-rate or modeled-duration infusion with an eta in its rate or duration has no contracted copy (the second-order window is not built for steady-state records)"));
       }
     }
   }
