@@ -141,6 +141,16 @@ rxTest({
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
+  test_that("a settled series' repeats are ranked once a pairing drops", {
+    .c <- .ss(400, 24, 0, 2, 20, 2)
+    .a <- .ss(600, 24, 25, 2, 55, 2)
+    .b <- .ss(140, 5, 30, 2, 37, 2)
+    .p <- rbind(transform(.st, time = 32), transform(.sp, time = 34))
+    for (.d in list(rbind(.c, .a, .b, .p), rbind(.c, .b, .a, .p))) {
+      expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
+      expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
+    }
+  })
   test_that("a start left open by an evid=3 reset does not take a later ss stop", {
     .reset <- transform(.st, time = 0, amt = 0, evid = 3)
     .occ2 <- rbind(.ss(600, 24, 10, 2, 40, 2), .o)
