@@ -77,10 +77,6 @@ rxTest({
   for (.lag in c(2, 30)) {
     .m <- suppressMessages(.mod(.lag))
     for (.n in names(.durs)) {
-      # alag() > ii with two nonzero modeled durations is #2725
-      if (.lag > 12 && all(.durs[[.n]] > 0)) {
-        next
-      }
       test_that(paste0("co-timed lagged ss doses with dur() ", .n, " solve as each alone, alag ", .lag), {
         .D <- .durs[[.n]]
         for (.amt in list(c(100, 100), c(100, 40))) {

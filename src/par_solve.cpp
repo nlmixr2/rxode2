@@ -6717,13 +6717,14 @@ void handleSS(int *neq,
     } else {
       startTimeD = getTime_(ind->idose[ind->ixds], ind);
     }
+    // the record's own time: a lagged modeled start's time already carries the
+    // lag, so a modeled dose reads it at its unlagged trigger record (infFixds)
+    double recTimeD = (isSsLag && isModeled) ?
+      (ind->fns ? ind->fns->gettime(ind->idose[infFixds], ind) : getTime(ind->idose[infFixds], ind)) :
+      startTimeD;
     if (isSsLag) {
-      // alag() is read at the dose record; a modeled start's own time already
-      // carries the lag, so a modeled dose reads it at its unlagged trigger
-      // record (infFixds), as a data rate or duration does (rxode2#2476)
-      double lagT = isModeled ?
-        (ind->fns ? ind->fns->gettime(ind->idose[infFixds], ind) : getTime(ind->idose[infFixds], ind)) :
-        startTimeD;
+      // alag() is read at the dose record, as for a data rate or duration (rxode2#2476)
+      double lagT = recTimeD;
       int wh0 = ind->wh0; ind->wh0=1;
       curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
       ind->wh0 = wh0;
@@ -6748,14 +6749,16 @@ void handleSS(int *neq,
     dropInfDurOn(ind);
     if (!rx->ss2cancelAllPending && doSS2) {
       // the pending stops of running steady-state infusions are kept too
-      for (j = neq[0]; j--;) cancelRunningExtraInfusionStops(ind, j, startTimeD);
+      for (j = neq[0]; j--;) cancelRunningExtraInfusionStops(ind, j, recTimeD);
     }
     for (j = neq[0]; j--;) {
       ind->InfusionRate[j] = 0;
       // ind->on[j] = 1; // nonmem doesn't reset on according to doc
     }
     // REprintf("reset & cancel pending doses\n");
-    cancelInfusionsThatHaveStarted(ind, neq[1], startTimeD);
+    // at the record, not the lagged start: a co-timed ss = 2 regimen's pushed
+    // starts before the lagged start are still to come (rxode2#2725)
+    cancelInfusionsThatHaveStarted(ind, neq[1], recTimeD);
     if (!rx->ss2cancelAllPending && doSS2) {
     } else {
       cancelPendingDoses(ind, neq[1]);
@@ -7172,7 +7175,7 @@ void handleSS(int *neq,
         }
         if (isModeled && isSsLag) {
           // adjust start time for modeled w/ssLag
-          startTimeD = (ind->fns ? ind->fns->gettime(ind->idose[infFixds],ind) : getTime(ind->idose[infFixds],ind));
+          startTimeD = recTimeD;
         }
         solveSSinf(neq,
                    BadDose,
