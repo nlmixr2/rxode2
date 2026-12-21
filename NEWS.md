@@ -1585,6 +1585,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The event sensitivities of a modeled `rate()` or `dur()` that reads a state
+  now read the state and its sensitivities at the infusion's stop where its
+  start read them.  Before, the stop removed a different forcing than the start
+  added, so the dosed compartment's sensitivity stayed off 0 after the infusion
+  (#2641).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
