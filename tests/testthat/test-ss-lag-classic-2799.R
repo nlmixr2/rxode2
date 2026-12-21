@@ -36,6 +36,7 @@ rxTest({
       rbind(.at(.st, 1, ii = 2, addl = 1), .at(.sp, -3, ii = 2, addl = 1))
     )) {
       .d <- rbind(.h, .s, .late, .extra)
+      expect_true(all(is.finite(.ssLagSolve(.m, .d, .o))))
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
@@ -45,16 +46,40 @@ rxTest({
     .d <- rbind(.a, .at(.st, 1), .at(.sp, -2))
     expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
   })
-  test_that("a twin series' own stop repeat does not withdraw the pairing", {
-    # the twin repeats every 12: its stop at 14 closes its own start at 12
-    .oData <- transform(.ssLagObs, addl = 0, time = .ssLagObs$time * 3)
-    .a <- .ssLagDose("drate", 600, 1)
-    .b <- transform(.ssLagDose("drate", 40, 2), ii = 12)
-    .hb <- transform(.ssLagHand(.m, .b), addl = 0)
+  # the classic records of an ss dose row repeating every 12 by addl
+  .every12 <- function(d) {
+    .hb <- transform(.ssLagHand(.m, d), addl = 0)
     .rep <- .hb$ii == 0 & .hb$evid %% 100 == 1
     .hb$ii[.rep] <- 12
     .hb$addl[.rep] <- 2
-    .want <- .ssLagSolve(.m, transform(rbind(.a, .b), addl = 2), .oData)
-    expect_equal(.ssLagSolve(.m, rbind(.ssLagAddl(.m, .a), .hb), .o), .want, tolerance = 1e-5)
+    .hb
+  }
+  .oData <- transform(.ssLagObs, addl = 0, time = .ssLagObs$time * 3)
+  test_that("a twin series' own stop repeats do not withdraw the pairing", {
+    # the twin repeats every 12: its stop repeats close its own starts, as
+    # its infusion lasts 2, or 14 (longer than its ii), from 0 or from 3
+    .a <- .ssLagDose("drate", 600, 1)
+    for (.b in list(
+      transform(.ssLagDose("drate", 40, 2), ii = 12),
+      transform(.ssLagDose("drate", 280, 2), ii = 12),
+      transform(.ssLagDose("drate", 280, 2), ii = 12, time = 3)
+    )) {
+      .want <- .ssLagSolve(.m, transform(rbind(.a, .b), addl = 2), .oData)
+      expect_true(all(is.finite(.want)))
+      for (.order in list(c(1, 2), c(2, 1))) {
+        .d <- list(.ssLagAddl(.m, .a), .every12(.b))[.order]
+        expect_equal(.ssLagSolve(.m, do.call(rbind, .d), .o), .want, tolerance = 1e-5)
+      }
+    }
+    # nor when an earlier plain start is open at the twin's stop repeat
+    .b <- transform(.ssLagDose("drate", 40, 2), ii = 12)
+    .p <- transform(.st, time = 10)
+    .d <- rbind(.ssLagAddl(.m, .a), .p, .every12(.b), transform(.sp, time = 40))
+    .want <- .ssLagSolve(
+      .m,
+      rbind(transform(rbind(.a, .b), addl = 2), transform(.a, time = 10, ss = 0, ii = 0, addl = 0)),
+      .oData
+    )
+    expect_equal(.ssLagSolve(.m, .d, .o), .want, tolerance = 1e-5)
   })
 })
