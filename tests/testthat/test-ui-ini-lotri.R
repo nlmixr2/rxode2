@@ -117,5 +117,17 @@ rxTest({
       })
     }
     expect_equal(.outer()$iniDf$name, "tv")
+    # two ini() calls in one function that errors both unwind
+    .twoBad <- function() {
+      ini({
+        a <- 1
+      })
+      ini({
+        b <- 2
+      })
+      stop("two")
+    }
+    expect_error(.twoBad(), "two")
+    expect_equal(nrow(.noIni()$iniDf), 0L)
   })
 })
