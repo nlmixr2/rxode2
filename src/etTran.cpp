@@ -1606,23 +1606,26 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 // Drop the waiting ss records a stop fits when the data does not say whose
 // stop it is.  When two or more fit, the table does not say which regimen
 // has which duration: the same table is written for either.  That changes
-// the answer unless all are ss=2 with one ii (their sum is the same either
-// way), so note their rows for a warning (#2751).
+// the answer unless all are ss=2 with one ii and start time (their sum is
+// the same either way), so note their rows for a warning (#2751).
 static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
                                       std::vector<etTransClassicSs>& wait,
                                       int base, double amt, double ii,
                                       double time) {
   std::vector<int> rows;
   bool matters = false;
-  double ii0 = 0.0;
+  double ii0 = 0.0, t0 = 0.0;
   auto it = std::stable_partition(wait.begin(), wait.end(),
                                   [&](const etTransClassicSs& w) {
                                     return !(w.base == base &&
                                              etTransClassicSsFits(w, false, amt, ii, time, true));
                                   });
   for (auto w = it; w != wait.end(); ++w) {
-    if (rows.empty()) ii0 = w->ii;
-    if (w->flg != EVID0_SS20 || w->ii != ii0) matters = true;
+    if (rows.empty()) {
+      ii0 = w->ii;
+      t0 = w->time;
+    }
+    if (w->flg != EVID0_SS20 || w->ii != ii0 || w->time != t0) matters = true;
     rows.push_back(w->row + 1);
   }
   if (rows.size() > 1 && matters) {
