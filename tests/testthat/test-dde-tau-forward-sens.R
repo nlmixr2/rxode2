@@ -277,6 +277,32 @@ rxTest({
     expect_equal(.c2, rep(.a2, 2), tolerance = 1e-6)
   })
 
+  test_that("the jump reads the event columns as the solver does", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .ev <- .scen$doseT0
+    .cols <- c("rx__sens_central_BY_tau__", "rx__sens_central_BY_tau_BY_tau__")
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p))[, .cols]
+    expect_gt(max(abs(.a[[1]])), 2)
+    expect_gt(max(abs(.a[[2]])), 0)
+    .df <- as.data.frame(.ev)
+    .upper <- .df
+    names(.upper) <- toupper(names(.upper))
+    .noCmt <- .df
+    .noCmt$cmt <- NULL
+    .noEvid <- .noCmt
+    .noEvid$evid <- NULL
+    .cases <- list(
+      upper = .upper,
+      noCmt = .noCmt,
+      noEvid = .noEvid,
+      etDefault = et(amt = 10) |> et(c(0.7, 2.4, 4.1, 5.8, 7.5))
+    )
+    for (.nm in names(.cases)) {
+      .b <- as.data.frame(rxSolve(.m, .cases[[.nm]], params = .p))[, .cols]
+      expect_equal(.b, .a, tolerance = 1e-6, label = .nm)
+    }
+  })
+
   test_that("a chunked solve applies the jump once", {
     .m <- rxode2(.txt, calcSens = c("k", "tau"))
     .ev <- .scen$doseT0 |> et(id = 1:2)

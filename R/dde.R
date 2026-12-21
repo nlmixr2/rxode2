@@ -961,6 +961,45 @@
   unique(.ret[!is.na(.ret)])
 }
 
+# The event columns the delay() jump reads and writes, named in lowercase
+# (rxode2 reads them in any case, so the solve is unchanged).
+.rxDelaySensJumpLowerCols <- function(ev) {
+  for (.c in c("id", "time", "evid", "amt", "cmt")) {
+    if (is.null(ev[[.c]])) {
+      .w <- which(tolower(names(ev)) == .c)
+      if (length(.w)) {
+        names(ev)[.w[1L]] <- .c
+      }
+    }
+  }
+  ev
+}
+
+# Dose rows, as the solver reads them: without an evid column a non-zero amt
+# is a dose.
+.rxDelaySensJumpIsDose <- function(ev) {
+  if (!is.null(ev$evid)) {
+    return(!is.na(ev$evid) & ev$evid != 0)
+  }
+  if (!is.null(ev$amt)) {
+    return(!is.na(ev$amt) & ev$amt != 0)
+  }
+  rep(FALSE, nrow(ev))
+}
+
+# The state a dose record's cmt names (a number, a name, or missing or
+# "(default)" for the first state).
+.rxDelaySensJumpCmtName <- function(c, st) {
+  if (is.factor(c)) {
+    c <- as.character(c)
+  }
+  if (length(c) == 0L || is.na(c) || identical(c, "(default)")) {
+    return(st[1L])
+  }
+  .i <- suppressWarnings(as.integer(c))
+  if (!is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
+}
+
 # Names each time, state or time-varying covariate a jump input depends on
 # (empty when the jump is supported).
 .rxDelaySensJumpUnsupported <- function(jumpMap, st, events, dosedOnly = TRUE) {
@@ -1317,28 +1356,27 @@
   if (is.null(map) || length(map$entries) == 0L) {
     return(events)
   }
-  .ev <- as.data.frame(events)
+  .ev <- .rxDelaySensJumpLowerCols(as.data.frame(events))
   if (nrow(.ev) == 0L) {
     return(.ev)
   }
   if (is.null(.ev$evid)) {
-    .ev$evid <- 0L
+    # as the solver infers it: a non-zero amt is a dose, mdv = 1 a non-observation
+    .mdvW <- which(tolower(names(.ev)) == "mdv")
+    .mdv <- if (length(.mdvW)) .ev[[.mdvW[1L]]] %in% 1 else rep(FALSE, nrow(.ev))
+    .ev$evid <- ifelse(.rxDelaySensJumpIsDose(.ev), 1L, ifelse(.mdv, 2L, 0L))
   }
   if (is.null(.ev$amt)) {
     .ev$amt <- NA_real_
   }
   if (is.null(.ev$cmt)) {
-    .ev$cmt <- 1L
+    .ev$cmt <- NA_character_
   }
   .ev$cmt <- as.character(.ev$cmt)
   .idCol <- intersect(c("id", "ID"), names(.ev))
   .idCol <- if (length(.idCol)) .idCol[1L] else NULL
   .st <- map$st
-  .cmtName <- function(c) {
-    c <- if (is.factor(c)) as.character(c) else c
-    .i <- suppressWarnings(as.integer(c))
-    if (!is.na(.i) && .i >= 1L && .i <= length(.st)) .st[.i] else as.character(c)
-  }
+  .cmtName <- function(c) .rxDelaySensJumpCmtName(c, .st)
   .mkRow <- function(.template, .t, .amt, .cmt) {
     .row <- .template[1L, , drop = FALSE]
     .set <- function(col, val) if (!is.null(.row[[col]])) .row[[col]] <<- val

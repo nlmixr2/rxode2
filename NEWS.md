@@ -1373,6 +1373,9 @@
 - An event data frame given to `rxSolve()` as `params` now gets the
   forward-sensitivity jump at a parameter-dependent `delay()` breaking point,
   which was left out (#2572).
+- The forward-sensitivity jump at a parameter-dependent `delay()` breaking
+  point is now applied to doses given with uppercase `EVID`/`CMT` columns,
+  without a `cmt` or `evid` column, or into the default compartment (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
