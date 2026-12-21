@@ -238,7 +238,9 @@ static bool rk4sStopJumpSourceWindow(rk4s_dose &d, const rk4s_infus &F, rx_solvi
   if (src < 0 || src >= (ind->op ? ind->op : &op_global)->adjNbase || !(W > 0.0)) return false;
   double Rs = getAmt(ind, ind->id, src, A, F.tOn, yp) / W;
   if (Rs == 0.0) return false;
-  d.amt = A; d.amtF = getAmt(ind, ind->id, cmt, A, xout, yp) - RT * W; d.src = src;
+  // (the copy's own bolus amount: A^2 for a contracted copy of a modeled rate, the source's window keeps A)
+  double Ab = rxIiStopAmt(ii, A);
+  d.amt = Ab; d.amtF = getAmt(ind, ind->id, cmt, Ab, xout, yp) - RT * W; d.src = src;
   if (F.isDur) { d.raw = 0.0; d.pre = -W * W; } else { d.raw = A / Rs; d.pre = -W / Rs; }
   d.wT = (RT != 0.0) ? (F.isDur ? A : 1.0) * W : 0.0;
   return true;
