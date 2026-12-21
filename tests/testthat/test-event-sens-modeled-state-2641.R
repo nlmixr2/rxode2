@@ -80,10 +80,8 @@ rxTest({
   )
   for (.c in .cases3) {
     test_that(paste("third order of a modeled infusion reading a state decays:", .c$line), {
-      # with a lag, the lag jumps the depot's sensitivities at the start: the
-      # stop's third order reads the hierarchy the start's did, before that jump
-      # (the second infusion finds the depot full).  Only the decay is checked:
-      # the third order while the infusions run is #2778.
+      # the stop's third order removes what the start's added (the values while the
+      # infusions run: test-event-sens-modeled-lag-state-2779.R)
       .pl <- .c$p
       .txt <- paste0(.modText(.c$line), if ("tl" %in% names(.pl)) "alag(depot) <- exp(tl)\n" else "")
       .m <- rxode2(.txt, calcSens = names(.pl), calcSens2 = names(.pl), calcSens3 = names(.pl))
