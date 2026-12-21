@@ -1725,7 +1725,9 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
 
 // `attr`, (record, linked) 1-based output-row pairs in record order, with
 // the (record, linked) pre-sort record pairs `links` added where both records
-// are output and the linked one comes first
+// are output and the linked one comes first; a record's link in `links`
+// replaces the one `attr` gives it (an addlKeepsCov repeat's promoted stop,
+// linked to the row's first record)
 static IntegerVector etTransAddRecLinks(const IntegerVector& attr,
                                         const std::vector<std::pair<int,int>>& links,
                                         const std::vector<int>& idxOutput,
@@ -1733,16 +1735,16 @@ static IntegerVector etTransAddRecLinks(const IntegerVector& attr,
   if (links.empty()) return attr;
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, nPre, outRow, outPre);
-  std::vector<std::pair<int,int>> all;
-  for (int k = 0; k + 1 < attr.size(); k += 2) all.emplace_back(attr[k], attr[k + 1]);
-  size_t nOld = all.size();
+  std::map<int, int> all;
+  for (int k = 0; k + 1 < attr.size(); k += 2) all[attr[k]] = attr[k + 1];
+  bool changed = false;
   for (const auto& pr : links) {
     int r = outRow[pr.first], to = outRow[pr.second];
     if (r < 0 || to < 0 || to >= r) continue;
-    all.emplace_back(r + 1, to + 1);
+    all[r + 1] = to + 1;
+    changed = true;
   }
-  if (all.size() == nOld) return attr;
-  std::sort(all.begin(), all.end());
+  if (!changed) return attr;
   std::vector<int> ret;
   ret.reserve(2 * all.size());
   for (const auto& pr : all) {

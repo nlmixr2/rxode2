@@ -164,4 +164,56 @@ rxTest({
       }
     })
   }
+
+  # With doseAtRecord a repeat's companions read the covariates of the
+  # repeat's own ss record, as an explicit row's companions read that row's;
+  # wt changes between a repeat's dose and its lagged stop
+  test_that("addl ss repeat companions read the repeat's covariates with doseAtRecord", {
+    .m <- function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        alag(central) <- 2
+        f(central) <- wt / 70
+        d / dt(central) <- -cl / v * central
+      })
+    }
+    .wt <- function(t) ifelse(t < 25, 70, 35)
+    .cObs <- transform(.obs, wt = .wt(time))
+    .d <- data.frame(
+      id = 1,
+      time = 0,
+      amt = c(40, 100),
+      ss = c(1, 2),
+      ii = 24,
+      evid = 1,
+      cmt = "central",
+      rate = 20,
+      addl = 1,
+      wt = 70
+    )
+    .e <- .explicit(.d)
+    .e$wt <- .wt(.e$time)
+    for (.to in c("evid", "data")) {
+      .x <- suppressMessages(suppressWarnings(rxSolve(
+        .m,
+        rbind(.d, .cObs),
+        returnType = "data.frame",
+        addlDropSs = FALSE,
+        doseAtRecord = TRUE,
+        tieOrder = .to
+      )))
+      .y <- suppressMessages(suppressWarnings(rxSolve(
+        .m,
+        rbind(.e, .cObs),
+        returnType = "data.frame",
+        addlDropSs = FALSE,
+        doseAtRecord = TRUE,
+        tieOrder = .to
+      )))
+      expect_equal(.x$central, .y$central, tolerance = 1e-5)
+    }
+  })
 })
