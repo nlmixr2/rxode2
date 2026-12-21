@@ -117,4 +117,30 @@ rxTest({
       expect_equal(.f(meth), ref, tolerance = 1e-4, info = meth)
     }
   })
+
+  test_that("a dense delay() solve records the history up to a reset when d/dt() reads lag()", {
+    # central does not depend on eff, so it must match the model without lag()
+    .mk <- function(rhs) {
+      rxode2(paste0(
+        "c0 <- central / 10\n",
+        "d/dt(central) <- -k * delay(central, 6)\n",
+        "d/dt(eff) <- 0.2 * (", rhs, " - eff)"
+      ))
+    }
+    ev <- et(amt = 100) |>
+      et(seq(0, 12, by = 1)) |>
+      et(time = 24, evid = 3) |>
+      et(amt = 100, time = 24) |>
+      et(25:36)
+    .f <- function(m, meth) {
+      suppressWarnings(rxSolve(m, c(k = 0.1), ev, atol = 1e-10, rtol = 1e-10, method = meth)$central)
+    }
+    mLag <- .mk("lag0(c0)")
+    mNo <- .mk("c0")
+    expect_equal(rxModelVars(mLag)$flags[["histRec"]], 1L)
+    expect_equal(rxModelVars(mNo)$flags[["histRec"]], 0L)
+    for (meth in c("dop853", "ros4")) {
+      expect_equal(.f(mLag, meth), .f(mNo, meth), tolerance = 1e-6, info = meth)
+    }
+  })
 })
