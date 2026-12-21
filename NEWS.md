@@ -2181,8 +2181,9 @@
 - `etTrans()` now warns, naming the rows, when co-timed lagged steady-state
   infusions written as classic `evid`s in time order do not say which stop is
   whose and that changes the answer (anything but `ss = 2` doses with one
-  `ii` and start time): the same table is written for either regimen, so the
-  stops are paired in time order and may swap durations (#2751).
+  `ii` and start time and no other open infusion at that rate): the same table
+  is written for either regimen, so the stops are paired in time order and
+  may swap durations (#2751).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

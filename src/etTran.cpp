@@ -1604,14 +1604,15 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
 }
 
 // Drop the waiting ss records a stop fits when the data does not say whose
-// stop it is.  When two or more fit, the table does not say which regimen
-// has which duration: the same table is written for either.  That changes
-// the answer unless all are ss=2 with one ii and start time (their sum is
-// the same either way), so note their rows for a warning (#2751).
+// stop it is.  The table does not say which open start has which duration:
+// the same table is written for either.  That changes the answer unless the
+// `nOpen` open starts are all these ss records, ss=2 with one ii and start
+// time (their sum is the same either way), so note their rows for a warning
+// (#2751).
 static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
                                       std::vector<etTransClassicSs>& wait,
                                       int base, double amt, double ii,
-                                      double time) {
+                                      double time, int nOpen) {
   std::vector<int> rows;
   bool matters = false;
   double ii0 = 0.0, t0 = 0.0;
@@ -1628,7 +1629,9 @@ static void etTransClassicSsAmbiguous(etTransClassicSsState& st,
     if (w->flg != EVID0_SS20 || w->ii != ii0 || w->time != t0) matters = true;
     rows.push_back(w->row + 1);
   }
-  if (rows.size() > 1 && matters) {
+  // a plain start of that evid and rate may take the stop instead
+  if (nOpen != (int)rows.size()) matters = true;
+  if (!rows.empty() && matters) {
     st.ambiguous.insert(st.ambiguous.end(), rows.begin(), rows.end());
   }
   wait.erase(it, wait.end());
@@ -1679,7 +1682,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      etTransClassicSsAmbiguous(st, wait, base, amt, ii, time);
+      etTransClassicSsAmbiguous(st, wait, base, amt, ii, time, nOpen);
       return -1;
     }
     found = (int)k;
