@@ -890,6 +890,8 @@ struct rxRestoreScratch {
 // leaves the previous solve in place
 static bool _rxRestoreStarted = false;
 
+extern "C" void rxCovCacheInvalidate(void);
+
 static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
   if (TYPEOF(rawSexp) != RAWSXP) {
     (Rf_error)("rxRestoreState_: expected a raw vector");
@@ -1546,6 +1548,7 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
       ind->solveThread = 0;
       ind->covSeen = ind->covSame = 0;
       ind->covSetRd = NULL;
+      rxCovCacheInvalidate(); // its epochs restart: drop every thread's covariate interval cache
       _globals.gSubjConst = NULL;
       _globals.gSubjConstI = NULL;
 

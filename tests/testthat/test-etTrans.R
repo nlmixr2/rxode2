@@ -2887,14 +2887,20 @@ cp = central
       expect_identical(capture_warnings(.e <- etTrans(.d, mod)), .etObsDoseMsg("3"))
       expect_identical(.e$EVID[.e$TIME == 2], 201L)
     }
-    # a NaN DV is missing; a NaN AMT is not a dose
+    # a NaN DV is a value, as for EVID 2 (an observation, not a dose); a NaN AMT is not a dose
     .d <- data.frame(ID = 1, TIME = 0:2, EVID = c(1, 0, 0), AMT = c(100, 50, 0), DV = c(NA, NaN, 2), CMT = 2)
-    expect_identical(capture_warnings(.e <- etTrans(.d, mod)), .etObsDoseMsg("2"))
-    expect_identical(.e$EVID[.e$TIME == 1], 201L)
+    expect_identical(capture_warnings(.e <- etTrans(.d, mod)), character(0))
+    expect_identical(.e$EVID[.e$TIME == 1], 0L)
+    expect_true(is.nan(.e$DV[.e$TIME == 1]))
+    .d$AMT[2] <- 0
+    expect_identical(etTrans(.d, mod)$EVID[.e$TIME == 1], 0L)
+    # with a missing DV it is missing as an NA AMT is: no observation (EVID 2)
     .d$AMT[2] <- NaN
     .d$DV[2] <- NA
     expect_identical(capture_warnings(.e <- etTrans(.d, mod)), character(0))
-    expect_identical(.e$EVID[.e$TIME == 1], 0L)
+    expect_identical(.e$EVID[.e$TIME == 1], 2L)
+    .d$AMT[2] <- NA
+    expect_identical(etTrans(.d, mod)$EVID[.e$TIME == 1], 2L)
     # a negative CMT turns the compartment off, with or without a rate
     .d <- data.frame(
       ID = 1,
