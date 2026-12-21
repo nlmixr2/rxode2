@@ -117,6 +117,11 @@ rxTest({
     expect_equal(.rxDelaySensJumpUnsupported(.mapT$jumpMap, .mapT$st, .dfObs), "time")
     .dfObs$dv[1] <- 1
     expect_equal(.rxDelaySensJumpUnsupported(.mapT$jumpMap, .mapT$st, .dfObs), character(0))
+    # without evid, mdv is the event id: an amt on an mdv = 0 row is no dose
+    .dfMdv <- data.frame(time = c(0, 0.7), amt = c(10, NA), mdv = c(0L, 0L), cmt = "central")
+    expect_equal(.rxDelaySensJumpUnsupported(.mapT$jumpMap, .mapT$st, .dfMdv), character(0))
+    .dfMdv$mdv[1] <- 1L
+    expect_equal(.rxDelaySensJumpUnsupported(.mapT$jumpMap, .mapT$st, .dfMdv), "time")
     # an infusion leaves the delayed state continuous, so no jump
     expect_warning(
       .solve(
