@@ -533,6 +533,10 @@ rxode2 <- # nolint
     if (.indLinSens) {
       .eventSensEffectiveMode <- "jump"
     }
+    ## a fully pruned layout keeps its fingerprint but no sensitivity state
+    if (length(.env$.mv$sens) > 0L || grepl("rx__sensEvFp__", .env$.mv$model["normModel"], fixed = TRUE)) {
+      .rxSensEventFpCheck(.env$.mv)
+    }
     .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
