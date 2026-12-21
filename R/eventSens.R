@@ -2489,7 +2489,7 @@
       perl = TRUE
     )
   }
-  # delay(state, T) and rxDelayD*(state, T) are _rxDelay*(_ind, __DDT<cmt>__, t, T) in codegen
+  # delay(state, T) and rxDelayD*(state, T) are _rxDelay*(_ind, <cmt0>, t, T) in codegen
   if (length(stateCmt) > 0L) {
     expr <- vapply(expr, .rxEventSensDelayC, character(1), stateCmt = stateCmt, USE.NAMES = FALSE)
   }
@@ -2558,13 +2558,13 @@
       next
     }
     .st <- trimws(paste(.ich[seq_len(.comma - 1L)], collapse = ""))
-    .tau <- paste(.ich[-seq_len(.comma)], collapse = "")
+    .tau <- .rxEventSensDelayC(paste(.ich[-seq_len(.comma)], collapse = ""), stateCmt)
     if (!(.st %in% names(stateCmt))) {
       .from <- .o + 1L
       next
     }
     .cf <- if (.fun == "delay") "_rxDelay" else paste0("_", .fun)
-    .new <- sprintf("%s(_ind, __DDT%d__, t, (double)(%s))", .cf, stateCmt[[.st]] - 1L, trimws(.tau))
+    .new <- sprintf("%s(_ind, %d, t, (double)(%s))", .cf, stateCmt[[.st]] - 1L, trimws(.tau))
     .end <- .o + .close - 1L
     x <- paste0(substring(x, 1L, .s - 1L), .new, substring(x, .end + 1L))
     .from <- .s + nchar(.new)

@@ -24,3 +24,12 @@ rxTest({
     expect_equal(.s$rx__sens_y2_BY_p__[.s$time >= 5], rep(3 * 10 * exp(-0.2 * 3), 2), tolerance = 1e-6)
   })
 })
+
+test_that(".rxEventSensDelayC rewrites nested delay() calls (#2765)", {
+  .sc <- c(y = 1L, z = 2L)
+  expect_equal(
+    .rxEventSensDelayC("a+delay(y, delay(z, 1)+f(2))", .sc),
+    "a+_rxDelay(_ind, 0, t, (double)(_rxDelay(_ind, 1, t, (double)(1))+f(2)))"
+  )
+  expect_equal(.rxEventSensDelayC("delay(w, 1)", .sc), "delay(w, 1)")
+})
