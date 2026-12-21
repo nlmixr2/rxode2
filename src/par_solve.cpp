@@ -5962,7 +5962,8 @@ void handleSS(int *neq,
           handleInfusionGetEndOfInfusionIndex(infBixds2,
                                               &infEixds, rx, op, ind);
         }
-        if (infEixds == -1 && infBixds2 != -1) {
+        if (infEixds == -1) {
+          // no stop, or no start of this record's own (infBixds2 == -1)
           ind->wrongSSDur=1;
           // // Bad Solve => NA
           badSolveExit(*i);

@@ -44,4 +44,38 @@ rxTest({
       }
     }
   })
+
+  # Two co-timed lagged ss = 2 infusions at the same rate: each takes its own
+  # start, not the other's.  Only the steady state before the lag is checked;
+  # the profile after it is #2716
+  test_that("co-timed lagged ss infusions each take their own start (#2634)", {
+    m <- function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        alag(central) <- 2
+        d / dt(central) <- -cl / v * central
+      })
+    }
+    obs <- data.frame(
+      id = 1,
+      time = c(0.5, 1, 1.5),
+      amt = 0,
+      ss = 0,
+      ii = 0,
+      evid = 0,
+      cmt = "central",
+      rate = 0
+    )
+    .s <- function(d) {
+      rxSolve(m, rbind(d, obs), returnType = "data.frame")$central
+    }
+    .a <- data.frame(id = 1, time = 0, amt = 200, ss = 2, ii = 24, evid = 1, cmt = "central", rate = 20)
+    .b <- transform(.a, amt = 100)
+    .ref <- .s(.a) + .s(.b)
+    expect_equal(.s(rbind(.a, .b)), .ref, tolerance = 1e-5)
+    expect_equal(.s(rbind(.b, .a)), .ref, tolerance = 1e-5)
+  })
 })
