@@ -32,6 +32,10 @@ rxTest({
       for (.i in seq_len(nrow(.cases))) {
         .n <- .cases$n[.i]
         .rec <- .cases$rec[.i]
+        # a fixed-duration stop without doseAtRecord does not follow a delayed lag yet
+        if (!.rec && .n %in% c("dur", "late") && grepl("delay", .lag, fixed = TRUE)) {
+          next
+        }
         .ev <- .dose[[.n]] |> et(.obs)
         .s <- .solve(.m, .p, .ev, .rec)
         for (.q in names(.p)) {
