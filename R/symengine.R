@@ -2343,6 +2343,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         envir$..laggedDiffSnap <- c(envir$..laggedDiffSnap, .snap)
         envir$..lhs <- c(envir$..lhs, paste0(.snap, "=", .fun, "(", .v, ")"))
         assign(.snap, symengine::Symbol(.snap), envir = envir)
+        # the snapshot reads the variable, for .rxSensEventParams()
+        envir$..laggedDef[[.snap]] <- .rxSEres(.v)
       }
       return(.snap)
     }

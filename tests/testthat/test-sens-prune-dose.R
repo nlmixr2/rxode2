@@ -179,6 +179,15 @@ rxTest({
       expect_identical(.p, .sens(.m, FALSE), info = .c)
       expect_match(.p, "-exp(eta1)*rx__sens_depot_BY_tf__", fixed = TRUE, info = .c)
     }
+    ## diff() of a variable reassigned later reads a snapshot symbol
+    ## (rx_diffv1_x), which the pruning has to follow back to x
+    .m <- paste0(
+      "ka <- exp(eta1)\nx <- exp(tf)\ndx <- diff(x)\nx <- 0\nf(depot) <- 1 + dx\n",
+      "d/dt(depot) <- -ka*depot\ncp <- depot"
+    )
+    .p <- .sens(.m, TRUE)
+    expect_identical(.p, .sens(.m, FALSE))
+    expect_match(.p, "-exp(eta1)*rx__sens_depot_BY_tf__", fixed = TRUE)
     ## a lagged variable that does not read tf still lets the row be pruned
     .m <- paste0(
       "ka <- exp(eta1)\nbio <- exp(eta1)\nprev <- lag(bio, 1)\nf(depot) <- bio\n",
