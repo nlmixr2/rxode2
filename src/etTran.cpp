@@ -1582,6 +1582,7 @@ struct etTransClassicSsOpen {
   // last record, 2 while the stop row right after it (at serStop) repeats
   // (#2782)
   int serState = 0, serN = 0;
+  int rowRec = -1, serRec = -1; // the last row's record; the start row's
   double serIi = 0.0, serT0 = 0.0, serStop = 0.0;
   std::vector<std::pair<double, int>> serStarts;
 };
@@ -1661,11 +1662,31 @@ static bool etTransClassicSsStarted(const etTransClassicSsSubj& sub, int base,
   return false;
 }
 
-// A reset: a stop row after it repeats with no start row before it (#2782)
-static void etTransClassicSsReset(etTransClassicSsState& st, int cid) {
+// A reset at `time` of subject cid ends the infusions running then: count
+// the repeats before it, then none is open.  A stop row after it repeats with
+// no start row before it (#2782).
+static void etTransClassicSsReset(etTransClassicSsState& st, int cid, double time) {
   auto s = st.subj.find(cid);
   if (s == st.subj.end()) return;
-  for (auto& o : s->second.open) o.second.serState = 0;
+  etTransClassicSsSubj& sub = s->second;
+  for (auto& oe : sub.open) {
+    etTransClassicSsOpen& o = oe.second;
+    int base = oe.first.first;
+    double rate = oe.first.second;
+    for (auto r = o.rep.begin(); r != o.rep.end() && r->first < time; ++r) {
+      if (r->second > 0) {
+        o.n++;
+        etTransClassicSsPendStart(sub, base, rate, r->first);
+      } else if (o.n > 0) {
+        o.n--;
+        etTransClassicSsRepStop(st, sub.wait, base, rate, r->first);
+      }
+    }
+    o.rep.clear();
+    o.n = 0;
+    o.nAt = 0;
+    o.serState = 0;
+  }
 }
 
 // An addl repeat (number repNo of nOcc, record rec, of a row with interval
@@ -1691,13 +1712,17 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
       o.serIi = ii;
       o.serN = nOcc;
       o.serT0 = o.tStart; // the start row's own time
+      o.serRec = o.rowRec;
       o.serStarts.clear();
     }
     if (o.serState == 1) o.serStarts.emplace_back(time, rec);
     o.rep.emplace(time, 1);
     return;
   }
-  if (etTransClassicSsSerFits(o, ii, nOcc) && repNo <= (int)o.serStarts.size()) {
+  bool fits = etTransClassicSsSerFits(o, ii, nOcc);
+  // the rows themselves pair too, so each occurrence pairs alike
+  if (fits && repNo == 1) pairs.emplace_back(o.serRec, o.rowRec);
+  if (fits && repNo <= (int)o.serStarts.size()) {
     const std::pair<double, int>& s = o.serStarts[repNo - 1];
     auto r = o.rep.find(std::make_pair(s.first, 1));
     if (r != o.rep.end()) {
@@ -1872,6 +1897,8 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 std::vector<std::pair<int,int>>& pairs) {
   int co = 0, at = 0;
   int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, &co, &at);
+  etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
+  if (op != nullptr) op->rowRec = rec;
   etTransClassicSsSubj& sub = st.subj[cid];
   std::vector<etTransClassicSs>& wait = sub.wait;
   int wh, cmt, wh100, whI, wh0;
@@ -3906,7 +3933,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
-      etTransClassicSsReset(classicSs, cid);
+      etTransClassicSsReset(classicSs, cid, ctime);
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
@@ -3954,7 +3981,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
-      etTransClassicSsReset(classicSs, cid);
+      etTransClassicSsReset(classicSs, cid, ctime);
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
