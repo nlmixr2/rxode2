@@ -269,6 +269,31 @@ rxTest({
     }
     expect_warning(.ui <- .withLostInHelper(), "replacing its")
     expect_equal(.ui$iniDf$name, "tka")
+    # the caller's own error is not masked by the warning
+    .lostThenOwnError <- function() {
+      ini({
+        tka <- 0.45
+      })
+      try(.lostThenError(), silent = TRUE)
+      stop("own error")
+    }
+    expect_error(
+      tryCatch(.lostThenOwnError(), warning = function(w) stop("warned")),
+      "own error"
+    )
+    expect_null(.rxState$lastIniToken)
+    # a helper aborted by a caught warning hands on no ini()
+    .warnHelper <- function() {
+      .lostInHelper()
+      warning("helper warning")
+    }
+    .withWarnHelper <- function() {
+      tryCatch(.warnHelper(), warning = function(w) NULL)
+      model({
+        b <- 1
+      })
+    }
+    expect_equal(nrow(.withWarnHelper()$iniDf), 0L)
     # an intact handler still hands a helper's ini() to its caller
     .iniHelper <- function() {
       ini({
