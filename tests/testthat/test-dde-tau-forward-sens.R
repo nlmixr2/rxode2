@@ -110,6 +110,13 @@ rxTest({
       .rxDelaySensJumpUnsupported(.map$jumpMap, .map$st, as.et(.evCov)),
       "time-varying covariate 'WT'"
     )
+    # a dose written as evid 0 with an amt and no dv
+    .dfObs <- data.frame(time = c(0, 0.7, 2.4), amt = c(10, NA, NA), evid = 0L, dv = c(NA, 1, 1), cmt = "central")
+    .mT <- rxode2("d/dt(central) <- -k * delay(central, tau * (1 + 0.1 * t))", calcSens = c("k", "tau"))
+    .mapT <- .rxDelaySensJumpMap(.mT, c("k", "tau"))
+    expect_equal(.rxDelaySensJumpUnsupported(.mapT$jumpMap, .mapT$st, .dfObs), "time")
+    .dfObs$dv[1] <- 1
+    expect_equal(.rxDelaySensJumpUnsupported(.mapT$jumpMap, .mapT$st, .dfObs), character(0))
     # an infusion leaves the delayed state continuous, so no jump
     expect_warning(
       .solve(
