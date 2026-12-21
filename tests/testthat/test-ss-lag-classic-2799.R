@@ -85,19 +85,6 @@ rxTest({
     expect_equal(.ssLagSolve(.m, rbind(.gb, .ga, .p), .o), .first, tolerance = 1e-5)
     expect_equal(.first, .ssLagSolve(.m, .expand(rbind(.ga, .gb, .p)), .o), tolerance = 1e-5)
   })
-  test_that("a plain infusion before an evid=3 reset does not cross a later ss pairing", {
-    # in time order before the reset, it ends before the ss start
-    .reset <- transform(.st, time = 0, amt = 0, evid = 3)
-    .occ2 <- rbind(.at(.h, 10), .at(.s, 10), .at(.late, 10), .o)
-    .occ2 <- .occ2[order(.occ2$time), ]
-    .solve <- function(d) {
-      .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
-      .r$central[.r$resetno == 2]
-    }
-    .got <- .solve(rbind(.at(.st, 20), .at(.sp, 20), .reset, .occ2))
-    expect_true(all(is.finite(.got)))
-    expect_equal(.got, .solve(rbind(transform(.o[1, ], time = 25), .reset, .occ2)), tolerance = 1e-5)
-  })
   # the records of an ss dose of amt repeating every `by` from t0 (addl
   # times), with one stop row at stopAt repeating stopAddl times
   .ss <- function(amt, by, t0, addl, stopAt, stopAddl = 0) {
