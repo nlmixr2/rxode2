@@ -3177,10 +3177,15 @@ static inline int handle_evid(int evid, int neq,
   // translated event table carries its own records into the sensitivity compartments (the jump of the tau
   // sensitivity at t_dose + tau).
   rx_solving_options *_rxGuardOp = (ind->op ? ind->op : &op_global);
-  const int _rxSensEnd = _rxEsNParam2 > 0 ?
-    (_rxGuardOp->numLin > 0 && _rxGuardOp->linOffset > _rxEsNState && _rxGuardOp->linOffset < neq ?
-     _rxGuardOp->linOffset : neq) :
-    _rxEsNState * (1 + _rxEsNParam);
+  int _rxSensEnd = _rxEsNState * (1 + _rxEsNParam);
+  if (_rxEsNParam2 > 0) {
+    // (the higher-order blocks of the grid layout, at most up to the linCmt() compartments)
+    _rxSensEnd += _rxEsNState * _rxEsNParam * _rxEsNParam2 * (1 + (_rxEsNParam3 > 0 ? _rxEsNParam3 : 0));
+    if (_rxSensEnd > neq) _rxSensEnd = neq;
+    if (_rxGuardOp->numLin > 0 && _rxGuardOp->linOffset > _rxEsNState && _rxGuardOp->linOffset < _rxSensEnd) {
+      _rxSensEnd = _rxGuardOp->linOffset;
+    }
+  }
   if (cmt >= neq || (_esOn() && _rxEsNParam > 0 && !_rxGuardOp->hasDelay && _esDense(neq) &&
                      cmt >= _rxEsNState && cmt < _rxSensEnd)) {
     foundBad = 0;

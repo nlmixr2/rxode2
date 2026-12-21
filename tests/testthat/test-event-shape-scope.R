@@ -250,6 +250,42 @@ rxTest({
     expect_equal(.m1[, ncol(.m1)], .m0[, ncol(.m0)])
   })
 
+  # the linCmt() compartments follow the second-order states: their doses stay doses
+  test_that("a dose into a linCmt() compartment of a model with second-order sensitivities is still a dose", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .mL <- rxode2(
+      "d/dt(a) = -k*a\ncl = tcl\nv = tv\ncp = linCmt()",
+      calcSens = c("k", "tcl"),
+      calcSens2 = c("k", "tcl")
+    )
+    .st <- rxModelVars(.mL)$state
+    expect_true(match("central", .st) > 1L + 2L + 4L)
+    .p <- c(k = 0.3, tcl = 2, tv = 20)
+    .ev <- data.frame(
+      time = c(0, 0, 1, 2, 4),
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(100, 50, 0, 0, 0),
+      cmt = c("a", "central", "a", "a", "a")
+    )
+    rxSolve(.mL, .p, .ev, .setupOnly = 1L)
+    rxEventSensLoadModel(.mL)
+    .with <- .Call(.sh$dll$shapesh, rxModelVars(.mL)$trans)
+    rxEventSensDeactivate()
+    rxSolve(.mL, .p, .ev, .setupOnly = 1L)
+    .without <- .Call(.sh$dll$shapesh, rxModelVars(.mL)$trans)
+    .m1 <- matrix(.with, ncol = 5L)
+    .m0 <- matrix(.without, ncol = 5L)
+    expect_gt(.m0[match("central", .st), 5L], 0)
+    expect_equal(.m1[, 5L], .m0[, 5L])
+  })
+
   test_that("a data dose into a compartment number past the model names the user's number in the warning", {
     .evN <- data.frame(time = c(0, 0, 1), evid = c(1, 1, 0), amt = c(100, 50, 0), cmt = c(1, 3, 2))
     # the plain model has two compartments; the model with sensitivities has four more behind them
