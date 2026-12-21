@@ -607,7 +607,7 @@ rxTest({
         data.frame(time = t + c(0, 1), evid = c(1, 3), amt = c(40, 0), cmt = "depot")
       })
     ))
-    # a reset at the landing time of a lagged bolus: NA rows, not numbers
+    # a reset at the landing time of a lagged bolus
     .l <- exp(-0.7 + 0.4 * .p3$eka - 0.2 * .p3$ecl + 0.1 * .p3$eka * .p3$ecl)
     .evL <- do.call(
       rbind,
@@ -619,7 +619,10 @@ rxTest({
         cbind(id = .i, .d[order(.d$time, -.d$evid), ])
       })
     )
-    expect_true(all(is.na(.run(.Mf, .p3, .evL)$pair[[1]])))
+    # the reset cancels the bolus (resetCancelsPending): the rows are those of the forward sensitivities
+    .expectPairs(.run(.Mf, .p3, .evL))
+    # the bolus lands with the reset: NA rows, not numbers
+    expect_true(all(is.na(.run(.Mf, .p3, .evL, resetCancelsPending = FALSE)$pair[[1]])))
   })
 
   test_that("a lag time that reads a direction with an EVID 2 record at the dose's time", {
