@@ -149,6 +149,9 @@ rxTest({
     r <- .rxLinCmtAdjGrad(mAd, .adjFull(2, p), .adjEv, spec)
     expect_identical(r$why, 20L)
     expect_match(r$msg, "time-varying")
+    spec$geo[c(2, 5)] <- c(-1, 0) # oral is 0 or 1
+    r <- .rxLinCmtAdjGrad(mAd, .adjFull(2, p), .adjEv, spec)
+    expect_identical(r$why, 1L)
   })
   # observations at an infusion stop, a bolus, an infusion start or another observation have no tape row of their
   # own (dt = 0); their seed and the direct 1/v1 term go on the row before (the first record time: the direct term
@@ -364,5 +367,132 @@ rxTest({
       expect_identical(r$why, 0L, info = nm)
       expect_equal(unname(r$grad), fd, tolerance = 1e-6, info = nm)
     }
+  })
+  # 1-compartment IV helpers for the cases below
+  .ivMod <- function(dirs = integer(0)) {
+    lines <- c(
+      "cp=linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, q, vp, q2, vp2, ka)",
+      vapply(
+        dirs,
+        function(k) {
+          sprintf("d%d=linCmtB(rx__PTR__, t, 1, 1, 0, -2, %d, 1, cl, v, q, vp, q2, vp2, ka)", k, k)
+        },
+        ""
+      )
+    )
+    suppressWarnings(rxode2(paste(lines, collapse = "\n")))
+  }
+  .ivFull <- function(p) {
+    f <- c(cl = 2.1, v = 21, q = 0, vp = 1, q2 = 0, vp2 = 1, ka = 1.3)
+    f[names(p)] <- p
+    f
+  }
+  .ivSpec <- function(p, w, ...) {
+    c(
+      list(th = unname(p[1:2]), geo = c(1, 0, 1, 2, 0), wPred = w, dslot = as.vector(diag(2))),
+      list(...)
+    )
+  }
+  .cfd <- function(f, p, i, rel = 1e-4) {
+    h <- rel * p[i]
+    up <- dn <- p
+    up[i] <- up[i] + h
+    dn[i] <- dn[i] - h
+    (f(up) - f(dn)) / (2 * h)
+  }
+  .ivEv <- function(t, evid, amt, rate = 0) {
+    data.frame(id = 1L, time = t, evid = evid, cmt = 1L, amt = amt, rate = rate)
+  }
+  test_that("costate sweep places same-time observations against the boluses that precede them", {
+    mod <- .ivMod()
+    p <- c(cl = 2.1, v = 21)
+    # tieOrder = "data": two observations, then a bolus, at one time; the bolus follows them
+    e <- .ivEv(c(0, 1, 4, 4, 4, 5), c(1L, 0L, 0L, 0L, 1L, 0L), c(100, 0, 0, 0, 50, 0))
+    w <- c(1, 1, -0.5, 0.7)
+    r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, .ivSpec(p, w, lane = integer(0), wLane = numeric(0)), tieOrder = "data")
+    f <- function(pp) {
+      o <- rxSolve(
+        mod,
+        .ivFull(pp),
+        e,
+        cores = 1L,
+        returnType = "data.frame",
+        atol = 1e-14,
+        rtol = 1e-13,
+        tieOrder = "data"
+      )
+      sum(w * o$cp)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(unname(r$grad), vapply(1:2, function(i) .cfd(f, p, i), 0), tolerance = 1e-6)
+    # an observation behind a bolus on the last record time has no row after the bolus: refused, not wrong
+    e <- .ivEv(c(0, 1, 4, 4), c(1L, 0L, 1L, 0L), c(100, 0, 50, 0))
+    r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, .ivSpec(p, c(1, 1), lane = integer(0), wLane = numeric(0)))
+    expect_identical(r$why, 25L)
+    expect_match(r$msg, "last tape row")
+  })
+  test_that("costate sweep splits the lag bar of boluses that land together by their amounts", {
+    mod <- suppressWarnings(rxode2(paste(
+      "alag(depot) <- lagd",
+      "cp=linCmtB(rx__PTR__, t, 1, 1, 1, -1, -1, 1, cl, v, q, vp, q2, vp2, ka)",
+      sep = "\n"
+    )))
+    p <- c(cl = 2.1, v = 21, ka = 1.3, lagd = 0.45)
+    full <- function(pp) c(.ivFull(pp[1:3]), lagd = pp[[4]])
+    e <- data.frame(id = 1L, time = c(0, 0, 2, 5), evid = c(1L, 1L, 0L, 0L), cmt = 1L, amt = c(100, 50, 0, 0), rate = 0)
+    w <- c(1, -0.6)
+    spec <- list(
+      th = unname(p[1:3]),
+      geo = c(1, 1, 1, 4, 0),
+      wPred = w,
+      dslot = as.vector(t(cbind(diag(3), 0))),
+      dLag = c(0, 0, 0, 1, 0, 0, 0, 1),
+      lane = integer(0),
+      wLane = numeric(0)
+    )
+    r <- .rxLinCmtAdjGrad(mod, full(p), e, spec)
+    f <- function(pp) {
+      o <- rxSolve(mod, full(pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+      sum(w * o$cp)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(unname(r$grad), vapply(1:4, function(i) .cfd(f, p, i), 0), tolerance = 1e-6)
+  })
+  test_that("costate sweep chains lane seeds and infusion rates", {
+    p <- c(cl = 2.1, v = 21)
+    # S = sum_o wLane_o dA(t_o)/dcl = sum_o wLane_o v dcp(t_o)/dcl (lane 0 = cl)
+    modF <- .ivMod(0L)
+    e <- .ivEv(c(0, 1, 3, 6, 10), c(1L, 0L, 0L, 0L, 0L), c(100, 0, 0, 0, 0))
+    wl <- c(0.8, -1.2, 0.5, 1.1)
+    r <- .rxLinCmtAdjGrad(.ivMod(), .ivFull(p), e, .ivSpec(p, rep(0, 4), lane = 0L, wLane = wl))
+    f <- function(pp) {
+      o <- rxSolve(modF, .ivFull(pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+      sum(wl * pp[["v"]] * o$d0)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(unname(r$grad), vapply(1:2, function(i) .cfd(f, p, i), 0), tolerance = 1e-6)
+    # an infusion of fixed duration 5: d rate / d amt = 1 / 5 (dRate), the duration does not move
+    mod <- .ivMod()
+    pa <- c(p, amt = 100)
+    ev <- function(pp) {
+      .ivEv(c(0, 1, 3, 5, 8, 10), c(1L, 0L, 0L, 0L, 0L, 0L), c(pp[["amt"]], rep(0, 5)), c(pp[["amt"]] / 5, rep(0, 5)))
+    }
+    w <- c(0.7, -1.1, 0.4, 1.3, -0.6)
+    spec <- list(
+      th = unname(p),
+      geo = c(1, 0, 1, 3, 0),
+      wPred = w,
+      dslot = as.vector(t(cbind(diag(2), 0))),
+      dRate = c(0, 0, 1 / 5),
+      lane = integer(0),
+      wLane = numeric(0)
+    )
+    r <- .rxLinCmtAdjGrad(mod, .ivFull(p), ev(pa), spec)
+    f <- function(pp) {
+      o <- rxSolve(mod, .ivFull(pp[1:2]), ev(pp), cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
+      sum(w * o$cp)
+    }
+    expect_identical(r$why, 0L)
+    expect_equal(unname(r$grad), vapply(1:3, function(i) .cfd(f, pa, i), 0), tolerance = 1e-6)
   })
 })
