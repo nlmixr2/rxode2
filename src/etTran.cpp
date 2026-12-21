@@ -1646,10 +1646,19 @@ static void etTransClassicSsClaim(etTransClassicSsSubj& sj, const etTransClassic
     bool ok = o.base == wait[k].base &&
       etTransClassicSsFits(wait[k], o.infrm, o.amt, o.ii, o.time, o.fixedInf);
     if (ok && o.stop) {
-      if (o.nOpen != 1) ok = false;
-      for (size_t q = 0; ok && q < wait.size(); ++q) {
+      bool amb = o.nOpen != 1;
+      for (size_t q = 0; !amb && q < wait.size(); ++q) {
         if ((int)q != k && wait[q].base == o.base &&
-            etTransClassicSsFits(wait[q], false, o.amt, o.ii, o.time, true)) ok = false;
+            etTransClassicSsFits(wait[q], false, o.amt, o.ii, o.time, true)) amb = true;
+      }
+      if (amb) {
+        // whose stop this is is not known: leave the ss records it fits unpaired
+        wait.erase(std::remove_if(wait.begin(), wait.end(),
+                                  [&](const etTransClassicSs& w) {
+                                    return w.base == o.base &&
+                                      etTransClassicSsFits(w, false, o.amt, o.ii, o.time, true);
+                                  }), wait.end());
+        return;
       }
     }
     if (!ok) { ++j; continue; }
@@ -1716,6 +1725,7 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
     found = (int)k;
   }
   if (found == -1) {
+    if (!isInfrm && !fixedInf && whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON) return -1;
     // its ss record may come later: keep it to be claimed then (#2749)
     st[cid].orphan.push_back({rec, base, nOpen, amt, ii, time, isInfrm, isStop, fixedInf});
     return -1;
