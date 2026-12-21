@@ -188,6 +188,19 @@ static int bolusShare(const rx_solving_options_ind *ind, const rxLcAdjReq *q, co
   return 1;
 }
 
+// one bolus record entering tape row k: the row's dose bar per unit amount, its share of the row's lag bar
+static int chainBolus(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, const std::vector<int> &ti,
+                      const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
+  if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
+  const double *rb = &rbar[(size_t)k * 7];
+  double share = 1.0;
+  if (d.dL != NULL && !bolusShare(ind, q, ti, j, k, &share))
+    return refuse(q, 25, "not covered: a lag time on boluses that cancel at one time");
+  const double lagBar = rb[1] * share;
+  for (int m = 0; m < q->ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + lagBar * val(d.dL, m);
+  return 1;
+}
+
 // the chain of the sweep's bars into grad[ncs]: slots, then the dose records (0 with why set when not covered)
 static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, int nt,
                      const std::vector<int> &ti, const std::vector<double> &pbar, const std::vector<double> &rbar,
@@ -205,13 +218,7 @@ static int chainBars(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcR
       if (!chainInfusion(q, rows, nt, ti, rbar, stops, j, k, d)) return 0;
       continue;
     }
-    if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
-    const double *rb = &rbar[(size_t)k * 7];
-    double share = 1.0;
-    if (d.dL != NULL && !bolusShare(ind, q, ti, j, k, &share))
-      return refuse(q, 25, "not covered: a lag time on boluses that cancel at one time");
-    const double lagBar = rb[1] * share;
-    for (int m = 0; m < ncs; m++) q->grad[m] += rb[0] * val(d.dA, m) + lagBar * val(d.dL, m);
+    if (!chainBolus(ind, q, rows, ti, rbar, j, k, d)) return 0;
   }
   return 1;
 }
@@ -359,7 +366,7 @@ bool specFits(const rxLcAdjReq &q) {
          sized(tr.dslot, nSlot * q.ncs) && sized(tr.dA, nDc) && sized(tr.dLag, nDc) && sized(tr.dRate, nDc) &&
          sized(tr.dDur, nDc);
 }
-int testCb(struct rx_solving_options_ind_s *ind, int id, void *) {
+int testCb(struct rx_solving_options_ind_s *ind, int, void *) {
   tr.nCalls++;
   // the records of the solved subject: observations, dose records (lagged doses are their own records; the
   // infusion start has dose > 0, its stop dose < 0)
