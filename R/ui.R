@@ -279,25 +279,54 @@
 # what returnValue() gives in an on.exit() of a function exiting by error
 .rxIniNoReturn <- new.env(parent = emptyenv())
 
-#' Drop the stashed ini() when the function that called ini() errors
+#' Drop the stashed ini() when a function on its call chain errors
 #'
 #' Without this a model function that errors between `ini({})` and
-#' `model({})` leaves its ini for the next model without one (#2703).
+#' `model({})` leaves its ini for the next model without one (#2703).  A
+#' caller that returns with the ini still unclaimed hands the check on to
+#' its own caller.
 #'
 #' @param value `returnValue()` of the exiting caller
 #' @param token the token of the ini() the caller stashed
+#' @param callers the frames above the exiting caller, innermost first
 #' @return nothing, called for its side effect
 #' @noRd
 #' @author Matthew L. Fidler
-.rxIniDropOnError <- function(value, token) {
-  if (
-    identical(value, .rxIniNoReturn) &&
-      identical(.rxState$lastIniToken, token)
-  ) {
+.rxIniDropOnError <- function(value, token, callers) {
+  if (!identical(.rxState$lastIniToken, token)) {
+    return(invisible())
+  }
+  if (identical(value, .rxIniNoReturn)) {
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
     .rxState$lastIniToken <- NULL
+  } else if (length(callers) > 0L) {
+    .rxIniOnExit(callers, token)
   }
+  invisible()
+}
+
+#' Register `.rxIniDropOnError()` on the exit of the first of `callers`
+#'
+#' @param callers the frames of the call chain, innermost first
+#' @param token the token of the stashed ini()
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniOnExit <- function(callers, token) {
+  do.call(
+    base::on.exit,
+    list(
+      as.call(list(
+        .rxIniDropOnError,
+        as.call(list(base::returnValue, .rxIniNoReturn)),
+        token,
+        callers[-1L]
+      )),
+      add = TRUE
+    ),
+    envir = callers[[1L]]
+  )
   invisible()
 }
 
@@ -441,20 +470,16 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     .rxState$lastIniQ <- bquote(.(substitute(x)))
     .token <- new.env(parent = emptyenv())
     .rxState$lastIniToken <- .token
-    .caller <- parent.frame()
-    if (!identical(.caller, globalenv())) {
-      do.call(
-        base::on.exit,
-        list(
-          as.call(list(
-            .rxIniDropOnError,
-            as.call(list(base::returnValue, .rxIniNoReturn)),
-            .token
-          )),
-          add = TRUE
-        ),
-        envir = .caller
-      )
+    # the frames calling ini(), innermost first
+    .parents <- sys.parents()
+    .callers <- list()
+    .p <- .parents[sys.nframe()]
+    while (.p > 0L) {
+      .callers[[length(.callers) + 1L]] <- sys.frame(.p)
+      .p <- .parents[.p]
+    }
+    if (length(.callers) > 0L) {
+      .rxIniOnExit(.callers, .token)
     }
     return(invisible(.ini))
   }
