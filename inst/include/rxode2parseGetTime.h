@@ -269,11 +269,25 @@ static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, in
   return getLaggedStartAtRecord(ind, oldIdx, t, yp);
 }
 
+// rate() of compartment cmt for amount amt at record idx, read as the window's
+// own rate()/dur() is (getModeledAtRecord()): at the record, with its covariates
+// under doseAtRecord (#2727).  Restores ind->idx and ind->cmt.
+static inline double getWinRateAtRecord(rx_solving_options_ind *ind, int idx, int cmt,
+                                        double amt, double t, double *yp) {
+  int oIdx = ind->idx, oCmt = ind->cmt;
+  ind->idx = getDoseRecordIdx(ind, idx);
+  ind->cmt = cmt;
+  double r = getModeledAtRecord(ind, idx, 0, amt, t, yp);
+  ind->idx = oIdx;
+  ind->cmt = oCmt;
+  return r;
+}
+
 // Rate of the F-only / window-of-the-source copy at record idx (see updateRate()):
 // its own rate() per unit raw amount, 0 when it has none.  A tangent rate may be negative.
 static inline double updateDurWinRate(rx_solving_options_ind *ind, int idx, int cmt,
                                       double iiS, double t, double *yp) {
-  double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, cmt, getDose(ind, idx), t, yp) : 0.0;
+  double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getWinRateAtRecord(ind, idx, cmt, getDose(ind, idx), t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
 }
 
@@ -360,9 +374,9 @@ static inline void updateRateNonPositive(int idx, rx_solving_options_ind *ind, d
 
 // Rate of the F-only copy at record idx (see updateRate()): its own rate(), 0
 // when it has none.  A tangent rate may be negative.
-static inline double updateRateWinRate(rx_solving_options_ind *ind, int cmt, double iiS,
+static inline double updateRateWinRate(rx_solving_options_ind *ind, int idx, int cmt, double iiS,
                                        double amt, double t, double *yp) {
-  double r = rxIiHasRate(iiS) ? getRate(ind, ind->id, cmt, amt, t, yp) : 0.0;
+  double r = rxIiHasRate(iiS) ? getWinRateAtRecord(ind, idx, cmt, amt, t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
 }
 
@@ -402,7 +416,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
   // the infusion rate of the record: the copy's own rate() over the source's window
-  double rateT = win ? updateRateWinRate(ind, oCmt, iiS, amt, t, yp) : rate;
+  double rateT = win ? updateRateWinRate(ind, idx, oCmt, iiS, amt, t, yp) : rate;
   // the infusion copy of an adjoint tangent (its stop marked net-zero) infuses R_k, which may be negative; so is its amount F A R_k / R
   bool signedRate = rate < 0.0 && amt < 0.0 && idx + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, idx + 1));
   if (rate > 0 || signedRate){
