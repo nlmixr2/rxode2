@@ -377,8 +377,9 @@
 #' Jump map for a pruned sensitivity layout
 #'
 #' `.rxSens(prune = TRUE)` drops structurally zero sensitivity states, so the
-#' dense `nState + p*nState + k` addressing fails.  Pruning refuses modeled
-#' alag/F/rate/dur (`.rxSensCanPrune()`), which leaves replace (S = 0),
+#' dense `nState + p*nState + k` addressing fails.  Without a modeled
+#' alag/F/rate/dur or mtime() (whose models keep the first order dense, see
+#' `.rxSensDrop()`), that leaves replace (S = 0),
 #' multiply (S *= alpha) and compartment off (S = S(0)) as the only nonzero
 #' jumps; each acts on every sensitivity compartment of the event's state, so
 #' the runtime only needs that list per state.  An absent (pruned) sensitivity
@@ -452,8 +453,10 @@
 # the first-order parameters) second-order block, for the jump code: c(kept pairs per state,
 # then for every (p in calcSens, q in calcSens2) p-outer/q-inner the kept pair's ordinal, -1
 # for a dropped pair), the sensitivity compartment of (state k, pair) being
-# nState * (1 + np) + nState * ordinal + k.  NULL for the full grid or any layout where a
-# dropped pair's mirror is not kept (the jumps address the pair a mirror shares).
+# nState * (1 + np) + nState * ordinal + k.  A pruned second-order block (first order
+# dense, .rxSensDrop()) gives list(that table, its map; see .rxEventSensSymLayoutPruned()).
+# NULL for the full grid or any layout where a dropped pair's mirror is not kept (the
+# jumps address the pair a mirror shares).
 .rxEventSensSymLayout <- function(map, states, sensParams) {
   .m2 <- map$map2
   .np <- length(sensParams)
@@ -461,16 +464,64 @@
   if (is.null(.m2) || !is.null(map$map3) || !is.null(map$pruned) || .np < 1L) {
     return(NULL)
   }
-  .p <- match(.m2$p, sensParams)
-  .qn <- unique(.m2$q)
-  .q <- match(.m2$q, .qn)
-  .k <- match(.m2$state, states) - 1L
+  .ret <- .rxEventSensSymLayoutStride(.m2, states, sensParams)
+  if (is.null(.ret) && .rxSensMap2Pruned(.m2, states)) {
+    .ret <- .rxEventSensSymLayoutPruned(.m2, states, sensParams)
+  }
+  .ret
+}
+
+# Does a second-order map keep different pairs for different states (a pruned build)?
+.rxSensMap2Pruned <- function(m2, states) {
+  .key <- vapply(
+    split(paste(m2$p, m2$q), factor(m2$state, levels = states)),
+    function(.x) paste(sort(.x), collapse = " "),
+    character(1)
+  )
+  any(.key != .key[1L])
+}
+
+# The pruned second-order layout: list(c(kept pairs, table), map), the table as in
+# .rxEventSensSymLayout() over the pairs keeping any state (-1: no state kept, or a
+# dropped mirror), the map giving, at ordinal * nState + k, the 0-based compartment of
+# (pair, state k) or -1 for a pruned state.  An absent pair or state is zero and stays
+# zero under every jump (.rxSensDrop() keeps every row an event moves).
+.rxEventSensSymLayoutPruned <- function(m2, states, sensParams) {
+  .np <- length(sensParams)
+  .ns <- length(states)
+  .p <- match(m2$p, sensParams)
+  .qn <- unique(m2$q)
+  .k <- match(m2$state, states) - 1L
+  .c <- as.integer(m2$sensCmt) - 1L
+  if (anyNA(.p) || anyNA(.k) || anyNA(.c) || any(.c < .ns * (1L + .np)) || anyDuplicated(.c)) {
+    return(NULL)
+  }
+  .pq <- (.p - 1L) * length(.qn) + match(m2$q, .qn)
+  if (anyDuplicated(paste(.pq, .k))) {
+    return(NULL)
+  }
+  .u <- unique(.pq)
+  .tab <- rep(-1L, .np * length(.qn))
+  .tab[.u] <- seq_along(.u) - 1L
+  .i2 <- rep(-1L, length(.u) * .ns)
+  .i2[(match(.pq, .u) - 1L) * .ns + .k + 1L] <- .c
+  list(c(length(.u), .tab), .i2)
+}
+
+# The stride layout of .rxEventSensSymLayout(): every state keeps the same pairs.
+.rxEventSensSymLayoutStride <- function(m2, states, sensParams) {
+  .np <- length(sensParams)
+  .ns <- length(states)
+  .p <- match(m2$p, sensParams)
+  .qn <- unique(m2$q)
+  .q <- match(m2$q, .qn)
+  .k <- match(m2$state, states) - 1L
   if (anyNA(.p) || anyNA(.q) || anyNA(.k)) {
     return(NULL)
   }
   .np2 <- length(.qn)
-  .o <- (as.integer(.m2$sensCmt) - 1L - .ns * (1L + .np) - .k) / .ns
-  .n <- nrow(.m2) / .ns
+  .o <- (as.integer(m2$sensCmt) - 1L - .ns * (1L + .np) - .k) / .ns
+  .n <- nrow(m2) / .ns
   if (anyNA(.o) || any(.o != round(.o)) || .n != round(.n) || .n >= .np * .np2) {
     return(NULL)
   }
@@ -485,18 +536,21 @@
     all(.tab[(.p - 1L) * .np2 + .q] == .o) &&
     !anyDuplicated(paste(.k, .o)) &&
     !anyNA(.mir)
-  if (.ok) {
-    for (.i in seq_len(.np)) {
-      for (.j in seq_len(.np2)) {
-        .mi <- .mir[.j]
-        .jj <- match(sensParams[.i], .qn)
-        if (.tab[(.i - 1L) * .np2 + .j] < 0L && (is.na(.jj) || .tab[(.mi - 1L) * .np2 + .jj] < 0L)) {
-          .ok <- FALSE
-        }
+  if (.ok && .rxEventSensMirrorsKept(.tab, sensParams, .qn, .mir)) c(as.integer(.n), .tab) else NULL
+}
+
+# Is every dropped pair's mirror kept in the symmetric-pair table `tab`?
+.rxEventSensMirrorsKept <- function(tab, sensParams, qn, mir) {
+  .np2 <- length(qn)
+  for (.i in seq_along(sensParams)) {
+    .jj <- match(sensParams[.i], qn)
+    for (.j in seq_len(.np2)) {
+      if (tab[(.i - 1L) * .np2 + .j] < 0L && (is.na(.jj) || tab[(mir[.j] - 1L) * .np2 + .jj] < 0L)) {
+        return(FALSE)
       }
     }
   }
-  if (.ok) c(as.integer(.n), .tab) else NULL
+  TRUE
 }
 
 #' Restrict jump sensitivities to ODE states for mixed ODE+linCmt models
@@ -2427,17 +2481,21 @@
       perl = TRUE
     )
   }
+  # dosenum() is no C function: codegen reads the subject's dose count
+  expr <- gsub("(?<![A-Za-z0-9_.])dosenum\\(\\s*\\)", "((double)_ind->dosenum)", expr, perl = TRUE)
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
   # infusion (f() at the raw dose time), a data-duration infusion of a record
   # with doseAtRecord (f() at the record, getInfusionDurAmt()) and modeled
-  # rate()/dur() (.rxEventSensDerivs())
+  # rate()/dur() (.rxEventSensDerivs()); also 0 while a steady-state cycle reads f()
+  # at its fixed record time (ssTime set, as covariates are: _rxCovSlopeP()) rather
+  # than at a lagged start (ssFLag)
   expr <- gsub(
     "\\brxEsFArrive\\b",
     paste0(
-      "((_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5 || ",
-      "(_ind->whI == 2 && !(_solveData->doseAtRecord && _ind->idx >= 0))) ? 1.0 : 0.0)"
+      "(((ISNA(_ind->ssTime) || _ind->ssFLag) && (_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5 || ",
+      "(_ind->whI == 2 && !(_solveData->doseAtRecord && _ind->idx >= 0)))) ? 1.0 : 0.0)"
     ),
     expr,
     perl = TRUE
@@ -2808,7 +2866,9 @@
 #' @noRd
 .rxEventSensHasPrunedJumps <- function(object) {
   .i <- tryCatch(object$eventSensInfo, error = function(e) NULL)
-  !is.null(.i) && !identical(.i$mode, "fd") && !is.null(.i$map$pruned)
+  !is.null(.i) &&
+    !identical(.i$mode, "fd") &&
+    (!is.null(.i$map$pruned) || is.list(.rxEventSensSymLayout(.i$map, .i$map$states, .i$map$sensParams)))
 }
 
 #' Is this sensitivity layout missing some (state, parameter) states?
@@ -3193,6 +3253,53 @@ rxEventSensLoadModel <- function(model) {
 #' @keywords internal
 rxEventSensDeactivate <- function() {
   invisible(.Call(`_rxode2_eventSensDeactivate`))
+}
+
+#' Refuse a pruned second order built for other modeled dose quantities
+#'
+#' A second order pruned around a modeled alag/F/rate/dur or mtime()
+#' (`.rxSensEventPrune()`) carries the fingerprint `rx__sensEvFp__~<hash>` of
+#' those quantities and the parameters each reads (`.rxSensEventFp()`).  When
+#' the model text no longer gives the same fingerprint (edited after pruning),
+#' the pruned rows and first-order structural zeros would be read as 0.
+#'
+#' Run by `rxode2()` for every sensitivity model, whatever its event-sensitivity
+#' mode (the finite-difference fallback reads the pruned layout too).
+#'
+#' @param obj A parsed model.
+#' @return invisibly `NULL`; an error on a mismatch.
+#' @noRd
+.rxSensEventFpCheck <- function(obj) {
+  .mv <- rxModelVars(obj)
+  .fp <- regmatches(
+    .mv$model["normModel"],
+    gregexpr("(?m)^rx__sensEvFp__[~=][0-9]+(\\.[0-9]*)?([eE][+]?[0-9]+)?(?=;|$)", .mv$model["normModel"], perl = TRUE)
+  )[[1]]
+  if (length(.fp) == 0L) {
+    return(invisible(NULL))
+  }
+  map <- .rxEventSensMap(obj)
+  .st <- map$states
+  if (is.null(map)) {
+    ## every sensitivity pruned: the physical ODE states, no parameter
+    .st <- grep("^rx__", .mv$normal.state, value = TRUE, invert = TRUE)
+  }
+  .s <- .rxLoadPrune(obj, doConst = FALSE)
+  .vars <- unique(c(map$sensParams, map$map2$q))
+  .ex <- .rxSensEventExprs(.s, .st)
+  .now <- .rxSensEventFp(.ex, .st, .vars)
+  ## read as a number (a rewrite may use scientific notation); an mtime() whose
+  ## value did not load cannot be fingerprinted
+  .old <- suppressWarnings(as.numeric(sub("^rx__sensEvFp__[~=]", "", .fp)))
+  if (anyNA(.old) || any(.old != as.numeric(.now)) || length(setdiff(.s$..mtimeVars, .s$..mtimeOrd)) > 0L) {
+    stop(
+      "the model's pruned sensitivities were built for other modeled ",
+      "alag()/f()/rate()/dur()/mtime() (or parameters moving them) than the model has now; ",
+      "rebuild the sensitivities from the edited model, or build them with prune = FALSE",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
 }
 
 #' Assemble the event-sensitivity information for a built model

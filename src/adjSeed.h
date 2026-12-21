@@ -6,7 +6,7 @@
 //
 // The setting is per-solve adjoint state: one process-global copy, and a copy per
 // thread slot for a thread between rxode2AdjTlsBegin() and rxode2AdjTlsEnd().
-#define RXADJ_KROLES 4
+#define RXADJ_KROLES 2
 // plain adjoint kernel registration (rxode2AdjVjpKernelSet, below)
 struct rk4sKern {
   rxAdjKSet_t kset = NULL, pset = NULL; rxAdjKCall_t kcall = NULL, pcall = NULL;
@@ -39,8 +39,7 @@ struct rk4sAdjSt {
   // VJP companions: full (with the second-order block), VJP-only (lean) and x-only pair
   t_dydt vjpFn = NULL, vjpFnLean = NULL, vjpFnPx = NULL;
   int vjpN = 0, vjpNLean = 0, vjpNPx = 0, pxHb = 0;
-  // plain kernels by role: 0 VJP-only (lean), 1 x-only pair, 2 the full companion's output block, 3 the lean
-  // companion over several costate columns (one call per stage for all of them)
+  // plain kernels by role: 0 VJP-only (lean), 1 x-only pair (rxode2AdjVjpKernelSet ignores any other role)
   rk4sKern kern[RXADJ_KROLES];
   // pair configuration (rxode2AdjPairSet); the fixed-seed route's rows (rxAdjPairFixedSet)
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
@@ -397,8 +396,8 @@ struct rk4sVjp {
   // plain kernel of the current role (-1: the compiled companion)
   // (kKey: the state it was resolved for, -1 to resolve again)
   int kKey = -1, kw = -1;
-  std::vector<double> buf, dbuf, ir, bufK, dbufK;   // bufK: the K-column kernel's buffers
-  std::vector<int> onv, onK;
+  std::vector<double> buf, dbuf, ir;
+  std::vector<int> onv;
   // buffers of the n-wide call; onv from ind->on below lim
   void alloc(int lim) {
     rxMemAssign(adjointSweep, buf, n, 0.0); rxMemAssign(adjointSweep, dbuf, n, 0.0);
@@ -469,33 +468,6 @@ struct rk4sVjp {
     const double *d = dbuf.data();
     if (outY) std::memcpy(outY, d + nBase, sizeof(double) * nBase);
     for (int p = 0; p < np; ++p) outP[p] += d[2 * nBase + p];
-  }
-  // nc costate columns v + c nBase at one Y: outY + c nBase = J(Y)^T v_c, outP + c np (+=) F_p(Y)^T v_c.  Through
-  // the kernel of the K-column text (role 3) when one is registered for this layout, nc columns per call at
-  // most K (the rest of a call zero); else column by column.
-  void evalCols(double t, const double *Y, const double *v, int nc, double *outY, double *outP) {
-    if (nc <= 1) { eval(t, Y, v, outY, outP); return; }   // (no kernel lookup on the single-set path)
-    const rk4sKern &k = rk4sAdj().kern[3];
-    const int w = nBase + np, K = (k.kcall != NULL && !px && w > 0) ? (k.n - nBase) / w : 0;
-    if (K <= 1 || k.n != nBase + K * w) {
-      for (int c = 0; c < nc; ++c) eval(t, Y, v + (size_t)c * nBase, outY + (size_t)c * nBase, outP + (size_t)c * np);
-      return;
-    }
-    rxMemResize(adjointSweep, bufK, (size_t)k.n); rxMemResize(adjointSweep, dbufK, (size_t)k.n);
-    rxMemAssign(adjointSweep, onK, (size_t)k.n, 1);   // the kernel's state flags: the base states' as the lean kernel's
-    std::copy(onv.begin(), onv.begin() + nBase, onK.begin());
-    for (int c0 = 0; c0 < nc; c0 += K) {
-      const int m = std::min(K, nc - c0);
-      double *b = bufK.data();
-      std::fill(b, b + k.n, 0.0);
-      std::memcpy(b, Y, sizeof(double) * nBase);
-      std::memcpy(b + nBase, v + (size_t)c0 * nBase, sizeof(double) * nBase * m);
-      rk4sKernPrep(3, ind, cSub, t, onK.data());
-      k.kcall(t, b, dbufK.data());
-      const double *d = dbufK.data() + nBase;
-      std::memcpy(outY + (size_t)c0 * nBase, d, sizeof(double) * nBase * m);
-      for (int c = 0; c < m; ++c) for (int p = 0; p < np; ++p) outP[(size_t)(c0 + c) * np + p] += d[(size_t)K * nBase + (size_t)c * np + p];
-    }
   }
   // second-order call at Y with costate v (NULL: 0) along (wy, wp), wp NULL: e_pk
   // (pk < 0: no parameter part); results in dbuf (Oy at oO, Op at oO+nBase, J at jO)

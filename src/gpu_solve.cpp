@@ -25,6 +25,7 @@ extern "C" void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx
 extern "C" double _rxPkTime(double t, unsigned int id, rx_solve *rx);
 
 #include "gpu_types.h"
+#include "parQuarters.h"
 #include "gpu_work.h"
 #include "gpu_subject.h"
 
@@ -100,6 +101,8 @@ extern "C" void par_gpu(rx_solve *rx) {
     (Rf_errorcall)(R_NilValue, _("the GPU solver is not set up"));
   }
   if (par_gpu0(rx)) {
+    // a subject's recorded error says more than the failed launch
+    rxParErrRaise();
     (Rf_errorcall)(R_NilValue, _("an OpenCL round failed"));
   }
 }

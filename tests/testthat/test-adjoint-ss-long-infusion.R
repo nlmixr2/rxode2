@@ -86,6 +86,25 @@ rxTest({
     }
   })
 
+  test_that("liblsoda solves a long ss = 1 infusion's finite-difference reference (#1932)", {
+    # liblsoda never meets ssAtol = 1e-13 here, so the ss iteration runs all of
+    # maxSS, each cycle a restart; the steps once added up against maxsteps
+    # across restarts (#1891), failing this reference with IDID = -1
+    .k <- .scen$rateTwoEarlierF
+    .l <- withCallingHandlers(
+      .adjFd(.k$txt, .k$ev, .k$p, method = "liblsoda", maxsteps = 1e6),
+      warning = function(w) {
+        if (grepl("steady state did not converge", conditionMessage(w))) {
+          invokeRestart("muffleWarning")
+        }
+      }
+    )
+    .d <- .adjFd(.k$txt, .k$ev, .k$p, maxsteps = 1e6)
+    for (.cn in names(.d)) {
+      expect_lt(max(abs(.l[[.cn]] - .d[[.cn]])), 1e-6, label = .cn)
+    }
+  })
+
   test_that("long ss = 1 infusions give the right sensitivities in every driver", {
     for (.nm in names(.scen)) {
       .k <- .scen[[.nm]]
