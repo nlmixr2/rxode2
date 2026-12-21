@@ -1571,7 +1571,6 @@ struct etTransClassicSs {
   // starts (#2787)
   int stopRec;
   int stopRow; // its input row, whose repeats close the start's own
-  double stopTime; // its time
   double stopEnd; // the time of its last repeat
 };
 
@@ -1746,7 +1745,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, -1, 0.0, 0.0});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, -1, -1, 0.0});
     }
     return -1;
   }
@@ -1812,7 +1811,6 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       // show this one may not be the first (#2787)
       w.stopRec = rec;
       w.stopRow = i;
-      w.stopTime = time;
       w.stopEnd = time + rowIi * rowAddl;
     } else {
       wait.erase(wait.begin() + found);
@@ -1825,8 +1823,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
 // repeats keeps that pairing only when time order also gives the stop to the
 // start: the start's rank among the starts matches the stop's among the stops
 // that close an open start, as the existing pairing reads them.  The records
-// of other pairs, and of other ss series paired with stop rows that repeat
-// alike, are left out, a provisional one only until a pairing drops.
+// of other pairs are left out, and, until a pairing of that evid and rate
+// drops, those of other ss series paired with stop rows that repeat alike.
 // Otherwise either of two starts could own the stop (another start between
 // the ss start and its stop, or before it and still open), and the pairing is
 // dropped so the records pair as they do written out row by row; a drop can
@@ -1850,23 +1848,24 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         const etTransClassicSs& w = wait[k];
         if (w.stopRec < 0) continue;
         std::pair<int, double> key(w.base, std::fabs(w.amt));
-        // once a pairing of this evid and rate drops, the other provisional
-        // ones are ranked with the rest, as written out they are not paired
-        std::set<int> provRows, provRecs;
-        if (subj.droppedKeys.count(key) != 0) {
+        // once a pairing of this evid and rate drops, the rest pair in time
+        // order: only the records of the pairs settled at read are left out,
+        // and the other provisional ones are ranked with the rest
+        bool keyDropped = subj.droppedKeys.count(key) != 0;
+        std::set<int> provRecs;
+        if (keyDropped) {
           for (const etTransClassicSs& w2 : wait) {
             if (w2.stopRec < 0 || &w2 == &w ||
                 key != std::make_pair(w2.base, std::fabs(w2.amt))) {
               continue;
             }
-            provRows.insert(w2.stopRow);
             provRecs.insert(w2.startRec);
             provRecs.insert(w2.stopRec);
           }
         }
         std::set<int> other;
         for (const auto& pr : subj.paired) {
-          if (pr.first == w.stopRow || provRows.count(pr.first) != 0) continue;
+          if (keyDropped || pr.first == w.stopRow) continue;
           other.insert(pr.first);
           if (pr.second != w.startRow) other.insert(pr.second);
         }
