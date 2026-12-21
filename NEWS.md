@@ -10,6 +10,10 @@
 
 ## New features
 
+- Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
+  constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
+  and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.
+
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
@@ -84,7 +88,10 @@
 - Internal `.rxSens(prune = TRUE)` and `.rxSensTangent()` now prune the second-order
   sensitivities of models with a modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()`,
   keeping the first order dense and every second-order state a dose or switch can move;
-  these models used to skip pruning altogether (#2164).
+  these models used to skip pruning altogether (#2164).  The pruned model text carries a
+  fingerprint (`rx__sensEvFp__`) of the modeled dose quantities, `mtime()` values and
+  the parameters moving them, and compiling a model whose text no longer matches it (edited
+  after pruning) stops with an error instead of reading pruned states as 0 (#2479).
 - The discrete adjoint's forward model z = (x, dx/deta) now covers a random effect in a modeled bioavailability `f()` or lag time `alag()`: `.rxAdjointDoseTangents()` writes the dose jump of the tangent states `dx_j/deta_k` (`dF/deta_k * amt`, and for a lag `-(f(x+) - f(x-)) dalag/deta_k`) as a `splitBolus()` / `splitInfusion()` dose of the tangent state with its own `f()`, so the engine's modeled-`f()` terms give the transposed jumps and the engine itself is unchanged.  Boluses and infusions (a data duration, a fixed rate, a modeled `rate()` or `dur()` including `RATE = -2`) are covered, and so are steady-state boluses (`ss = 1` and `ss = 2`) and steady-state infusions of a data or modeled rate or duration; the lag term of a bolus is exact also for a right-hand side that is not linear in the states.  Steady-state fixed-rate infusions with an eta in `f()`, an eta in `alag()` together with a modeled `f()`, `rate()` or `dur()` of an infusion, and several dosed compartments with such an eta stay with the forward sensitivities.
 - The discrete adjoint of `liblsodaadj` is now exact for steady-state doses the engine used to differentiate wrongly without saying so: a steady-state bolus or infusion into a compartment with a modeled `alag()` (the record's state is the periodic solution before the lagged dose: the period is recorded as flow lag, dose, flow `ii - lag`, and the lag enters at the dose boundary as `-(f(after) - f(before)) dlag/dp`), `ss = 2` superposition doses, and a steady-state infusion with a modeled `rate()` or `dur()`.  A random effect in a modeled `rate()` or `dur()` of an infusion (without steady state) is exact in the eta-tangent block: the tangent gets an infusion of the moving window plus the opposite bolus at its stop; with an eta in `f()` / `alag()` of a steady-state bolus the copies of the record are dosed in the same steady-state cycle.  `.rxAdjointDoseFixes()` reports what the engine gets right.  The one-step adjoint methods handle a window-start lagged steady-state bolus; the other lagged steady-state records stop with an error instead of a wrong gradient.
 - A dose record into a sensitivity compartment of an active event-sensitivity shape is ignored like a dose into a compartment the model does not have, in a model without `delay()` (a `delay()` model's translated event table carries its own records into its sensitivity compartments), so the records that dose the adjoint's tangent states (`.rxAdjointDoseTangents()`) do not reach the sensitivity states of a model solved on the same event table.
@@ -122,6 +129,7 @@
 - `liblsodaadj` pair rows (`.rxAdjointSeeded(pairs = )`) are now formed for a subject with a reset (`evid = 3`) record when a lag time reads a direction; they were `NA`.  A reset at the landing time of a lagged bolus still gives `NA` rows (#2417).
 - `liblsodaadj` reverses compartment-off records and the dose history, in first order and in the pair rows (nlmixr2/rxode2#2191).  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on; the reversal now evaluates every recorded step with the on flags that interval was integrated with (rows of the Jacobian, the parameter derivatives and the second derivatives of an off compartment and of its recorded tangents are zero), and the record's transpose cuts the costate (and its tangents') of the compartment; an infusion into a compartment that is switched off ends there (its modeled bioavailability, lag, rate and duration terms stop at the record).  The dose history that `podo()`, `tad()`, `tafd()`, `tlast()`, `dose()` and `dosenum()` read (`evid = 7` transit-compartment records, or several ordinary doses) is kept per recorded interval and restored for the backward evaluation, instead of the end-of-solve state.  An `evid = 7` record has no state map: its transpose is the identity (the pair rows included, if no lag time reads a direction).  A modeled `alag()` moves the off, on and phantom records with the parameters and the times `tad()`, `tlast()` and `transit()` read: both terms are formed in first order (the pair rows of a lag time that reads a direction and such a record stay `NA`).
 - `liblsodaadj`: the lag term of a dose whose equation reads the dose history of its own compartment (`tad()`, `podo()`, `tlast()` of the dosed compartment multiplying its own amount) is the exact difference of the right-hand side, `f(x-, history before) - f(x+, history after)`, for boluses, phantom doses, doses landing together and the start of every kind of infusion (fixed rate or duration, modeled rate or duration); the old sum of a state jump and a history jump at the state after the dose missed their cross term, and an infusion start had no history term.  `dlag/dp` of off records, phantom doses and the dose history is read at the dose's own record (its covariates).  A dose that switches its compartment back on is counted once.  The pair rows of such doses are unchanged.
+- `liblsodaadj` pair quadratures: a bolus whose lag time reads a direction now has its pair rows when an event of another kind lands at the same time (a bolus or replace record into another compartment, an infusion that starts or stops there); the moving-time term reads the states right before and after the bolus among the records at that time (nlmixr2/rxode2#2224).  Another event that moves at the same time, a multiply record and a reset still give `NA` pair rows.
 - Minimal text of the `liblsodaadj` adjoint model: an expansion without `vjp` (`.rxAdjointExpand(jac = FALSE)`, reversed through the Jacobian companion) no longer carries the derivative tables (`F_X`, `F_p`, the dose, lag, rate and initial-condition blocks) as output lines.  They are rows of the companion (`jacComp$h2`, nonzero entries only), the one marker line is `rx__adjVjp_<np>_<spMask>__`, the rows only the observations read (outputs, initial values) sit in an `if` block of the companion that is switched on by the engine at the observations, and the engine fills the dense blocks its readers expect into a local buffer after each evaluation (a new layout, `adjoint = 2`, which only `liblsodaadj` accepts), so steady-state doses run on the same text.  Output seeds without pairs form a set's cover from the companion's output gradients (`rxode2AdjPairSet(nDir = 0, hess = 2)`).  Results are unchanged; the generated C is smaller and compiles faster.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
@@ -1358,6 +1366,12 @@
   second time (#2551).
 
 ### Event tables
+- `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads
+  them everywhere else, which is also how nlmixr2est 7.2.1's `.nmObsRows()` reads
+  them: a `NaN` DV is a value, so a record with one and a nonzero AMT stays an
+  observation instead of becoming a dose; a `NaN` AMT is missing, so a record
+  with a missing DV and a `NaN` AMT is EVID 2 rather than an observation with no
+  DV.
 - Split directives no longer turn a requested infusion into a bolus
   silently: a split copy that stays a bolus in a compartment with `dur()`/
   `rate()`, a mixed directive whose infusion target has neither, and a split
@@ -1526,6 +1540,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
+  default `sensPrune` with `fast = TRUE`) of a model with a modeled
+  `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
+  first-order sensitivity.  Since #2164 the structural pre-pass wrote `0` for a
+  sensitivity that only a dose or switch jump seeds (an eta only in `f()`), so it
+  never decayed after the jump and FOCEi gradients through such an eta were wrong.
 - The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
   composite) and `liblsodaadj` now give the right lag column for a fixed-rate `ss = 1` infusion
   into a compartment with `alag()` when lag + dur equals `ii`: the infusion stops
@@ -1576,6 +1596,11 @@
   (`evid = 3`) at its landing time cancels; the sensitivities after the reset
   moved with the lag before.  Tests now cover a lagged replace at the
   first and last record times (#2222).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the
+  composites and the other one-step methods) likewise drop a lagged bolus,
+  replace or multiply record that a reset or `ss = 1` dose cancels before (or
+  at) its landing time; its lag and `f()` terms moved the sensitivities after
+  the reset (#2222).
 - The one-step adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`
   and their composites) returned wrong sensitivities for a steady-state
   (`ss`) dose into a `delay()` model; every adjoint method now refuses that
@@ -2091,6 +2116,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A steady-state infusion shorter or longer than `ii` in a model whose
+  `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
+  `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
+  `alag()` line; `dosenum()` there stayed 0 (#2610).
 - An unlagged steady-state infusion with a modeled `rate()` or `dur()` that
   reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data
   record after its dose, as the same regimen given as repeated doses is; it
