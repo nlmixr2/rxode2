@@ -30,6 +30,8 @@ rxTest({
       rbind(.at(.st, 1), .sp),
       rbind(.at(.st, 1), .at(.sp, 2)),
       rbind(.at(.st, 3), .at(.sp, -1)),
+      # the plain stop is past the ss start's first repeat
+      rbind(.at(.st, 1), .at(.sp, 20)),
       # the plain starts and stops repeat by addl
       rbind(.at(.st, 1, ii = 2, addl = 1), .at(.sp, -3, ii = 2, addl = 1))
     )) {
@@ -37,8 +39,22 @@ rxTest({
       expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
     }
   })
-  test_that("a same-rate start and stop after the repeating stop keep its pairing", {
-    .d <- rbind(.h, .s, .late, .at(.st, 30), .at(.sp, 30))
+  test_that("an infusion longer than ii with a plain infusion in its first interval", {
+    # either start could own either stop: the table reads as written out
+    .a <- .ssLagAddl(.m, .ssLagDose("drate", 600, 1))
+    .d <- rbind(.a, .at(.st, 1), .at(.sp, -2))
     expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .expand(.d), .o), tolerance = 1e-5)
+  })
+  test_that("a twin series' own stop repeat does not withdraw the pairing", {
+    # the twin repeats every 12: its stop at 14 closes its own start at 12
+    .oData <- transform(.ssLagObs, addl = 0, time = .ssLagObs$time * 3)
+    .a <- .ssLagDose("drate", 600, 1)
+    .b <- transform(.ssLagDose("drate", 40, 2), ii = 12)
+    .hb <- transform(.ssLagHand(.m, .b), addl = 0)
+    .rep <- .hb$ii == 0 & .hb$evid %% 100 == 1
+    .hb$ii[.rep] <- 12
+    .hb$addl[.rep] <- 2
+    .want <- .ssLagSolve(.m, transform(rbind(.a, .b), addl = 2), .oData)
+    expect_equal(.ssLagSolve(.m, rbind(.ssLagAddl(.m, .a), .hb), .o), .want, tolerance = 1e-5)
   })
 })
