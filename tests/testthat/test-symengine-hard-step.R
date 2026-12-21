@@ -84,7 +84,7 @@ rxTest({
     .y <- .s$y
     .t <- rxFromSE(.y)
     expect_match(.t, "rx_hs_zz2", fixed = TRUE)
-    expect_match(.t, "rx_hs_zz*", fixed = TRUE)
+    expect_match(.t, "(^|[^A-Za-z0-9_.])rx_hs_zz($|[^A-Za-z0-9_.])")
     # the same comparison is the same placeholder; two comparisons are two
     .rxSEhardReset()
     rxS("a <- ifelse(x*1e30 <= 0, 1, 2)\nb <- ifelse(x*1e30 <= 0, 3, 4)\nc <- ifelse(x*1e30 < 0, 3, 4)")
@@ -128,5 +128,41 @@ rxTest({
     # the frozen copy of the state is in the guard
     expect_match(.t, "rx_crossW1_x", fixed = TRUE)
     expect_match(.t, "1e+30*rx_crossW1_x", fixed = TRUE)
+  })
+})
+
+rxTest({
+  skip_if_not_installed("symengine")
+
+  test_that("a guard on a sum (the rx_r_ variance) is constant too", {
+    .s <- rxS("y <- ifelse((a + b^2)*1e30 <= 0, 1, a + b^2)")
+    .y <- .s$y
+    .d <- symengine::D(.y, "b")
+    expect_false(grepl("Derivative(rx", as.character(.d), fixed = TRUE))
+    expect_false(grepl("rx_hs_", rxFromSE(.d), fixed = TRUE))
+  })
+
+  test_that("free-symbol queries and the alag() renames see inside a guard", {
+    .s <- rxS("y <- q*(WT*1e30 > 70e30) + 0*t\nz <- ifelse(t*1e30 >= 2e30, 1, 2)")
+    .y <- .s$y
+    expect_true(all(c("WT", "q") %in% .rxEventSensFreeSyms(.y)))
+    .z <- .s$z
+    expect_true("t" %in% .rxEventSensFreeSyms(.z))
+    .l <- .rxEventSensLagAtDose(.y)
+    .t <- rxFromSE(.l)
+    expect_match(.t, "rxEsAtDose_WT", fixed = TRUE)
+    expect_false(grepl("(^|[^_A-Za-z])WT", .t))
+  })
+
+  test_that("forward sensitivities of a model with a guard compile and solve", {
+    .m <- rxode2(
+      "d/dt(x) = -k*x*(1 + (x*1e30 <= 0.5e30)); x(0) = 1",
+      calcSens = TRUE
+    )
+    .txt <- rxNorm(.m)
+    expect_false(grepl("rx_hs_", .txt, fixed = TRUE))
+    expect_match(.txt, "rx__sens_x_BY_k__", fixed = TRUE)
+    .s <- rxSolve(.m, c(k = 0.1), et(c(1, 2)))
+    expect_true(all(is.finite(.s$rx__sens_x_BY_k__)))
   })
 })

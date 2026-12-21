@@ -1035,7 +1035,10 @@
       mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)),
       function(.e) {
         inherits(.e, "Basic") &&
-          any(vapply(symengine::free_symbols(.e), as.character, character(1)) %in% c("t", "time", "rx_time_pk"))
+          any(
+            vapply(symengine::free_symbols(.rxSEunHardBasic(.e)), as.character, character(1)) %in%
+              c("t", "time", "rx_time_pk")
+          )
       },
       logical(1)
     ))

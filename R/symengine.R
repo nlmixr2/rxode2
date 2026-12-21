@@ -5268,7 +5268,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## rxFromSE() converts (.rxSEunHard()).  Nothing else matches: the second operand must
 ## be a numeric constant, the operator an inequality, and crossTime() expressions get
 ## the comparison back (.rxSEunHardBasic()), as their frozen-state substitution has to
-## see the states in it.  A placeholder is named by a hash of the comparison text,
+## see the states in it, as does every free-symbol query (.rxEventSensFreeSyms()).
+## A placeholder is named by symengine's hash of the comparison,
 ## so the names stay short however long the comparison is and the same comparison
 ## is always the same name.  The table is NOT emptied by rxSymEngineCacheReset():
 ## an environment loaded earlier (nlmixr2est keeps the outer model's) still holds
@@ -5306,7 +5307,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
     return(NULL)
   }
   .txt <- as.character(symengine::FunctionSymbol(name, args))
-  .base <- paste0("rx_hs_", digest::digest(.txt, algo = "xxhash64", serialize = FALSE))
+  .base <- paste0("rx_hs_", symengine::get_hash(symengine::FunctionSymbol(name, args)))
   .used <- vapply(symengine::free_symbols(args[[1L]]), as.character, "")
   .nm <- .base
   .i <- 1L
