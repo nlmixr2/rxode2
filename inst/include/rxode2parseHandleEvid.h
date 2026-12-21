@@ -342,6 +342,30 @@ static inline int handleTlastInlineUpateDosingInformation(rx_solving_options_ind
 // Defined in rxode2parseGetTime.h (included after this header)
 static inline double rxSsLagPrevDoseTime(rx_solving_options_ind *ind, double time);
 
+// Record a dose's time and amount as the last (and first) dose, overall and for its compartment
+static inline void handleTlastInlineRecord(rx_solving_options_ind *ind, double _time,
+                                           double _first, double curDose, int ssLag) {
+  // ss = 2 keeps the earlier regimen, whose last dose (time and amount) may
+  // be later
+  int keep = ssLag && ind->wh0 == EVID0_SS20;
+  ind->dosenum++;
+  if (!(keep && !ISNA(ind->tlast) && ind->tlast > _time)) {
+    ind->tlast = _time;
+    ind->curDose = curDose;
+  }
+  if (ISNA(ind->tfirst)) ind->tfirst = _first;
+  if (!(keep && !ISNA(ind->tlastS[ind->cmt]) && ind->tlastS[ind->cmt] > _time)) {
+    ind->tlastS[ind->cmt] = _time;
+    ind->curDoseS[ind->cmt] = curDose;
+  }
+  if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _first;
+  if (ssLag) {
+    _rxSsLagInd = (void*)ind;
+    _rxSsLagIx = ind->ix[ind->idx];
+    _rxSsLagN = ind->dosenum;
+  }
+}
+
 static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) {
   rx_solving_options *op = &op_global;
   double _time = *time + ind->curShift;
@@ -368,25 +392,7 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
       (ssLag || ind->tlastS[ind->cmt] != _time)) {
     double curDose = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
     if (handleTlastInlineUpateDosingInformation(ind, &curDose, &tinf) == 0) return;
-    // ss = 2 keeps the earlier regimen, whose last dose (time and amount) may
-    // be later
-    int keep = ssLag && ind->wh0 == EVID0_SS20;
-    ind->dosenum++;
-    if (!(keep && !ISNA(ind->tlast) && ind->tlast > _time)) {
-      ind->tlast = _time;
-      ind->curDose = curDose;
-    }
-    if (ISNA(ind->tfirst)) ind->tfirst = _first;
-    if (!(keep && !ISNA(ind->tlastS[ind->cmt]) && ind->tlastS[ind->cmt] > _time)) {
-      ind->tlastS[ind->cmt] = _time;
-      ind->curDoseS[ind->cmt] = curDose;
-    }
-    if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _first;
-    if (ssLag) {
-      _rxSsLagInd = (void*)ind;
-      _rxSsLagIx = ind->ix[ind->idx];
-      _rxSsLagN = ind->dosenum;
-    }
+    handleTlastInlineRecord(ind, _time, _first, curDose, ssLag);
   }
 }
 
