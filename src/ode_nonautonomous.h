@@ -5,10 +5,10 @@
 // their df/dt term can be nonzero over an interval.
 
 #include <vector>
+#include "parQuarters.h"
 
 extern "C" int rxModelTimeDep;
 extern "C" int rxDydtForceN(void);
-extern "C" void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
 
 // Whether d/dt() can change with time over [xp, xout]: the model reads time,
 // a registered dydt forcing hook (which gets t) is installed, covariates are
@@ -23,11 +23,8 @@ static inline bool implicit_nonautonomous(rx_solving_options_ind *ind,
     rx_solve *rx = getRxSolve_();
     if (rx->sample) return true;
     int npar = rx->npars;
-    double dt = xout - xp;
     std::vector<double> p0(npar);
-    _update_par_ptr(xp + 0.25*dt, ind->id, rx, ind->idx);
-    for (int j = 0; j < npar; j++) p0[j] = ind->par_ptr[j];
-    _update_par_ptr(xp + 0.75*dt, ind->id, rx, ind->idx);
+    rxParAtQuarters(ind, rx, xp, xout, npar, p0.data());
     for (int j = 0; j < npar; j++) {
         if (p0[j] != ind->par_ptr[j]) return true;
     }
