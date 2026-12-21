@@ -41,7 +41,8 @@ rxTest({
     "three regimens" = list(c(100, 24, 2), c(40, 12, 2), c(10, 6, 2)),
     "ss = 1 then ss = 2" = list(c(100, 24, 1), c(40, 12, 2)),
     "ss = 2 then ss = 1" = list(c(100, 24, 2), c(40, 12, 1)),
-    "a plain dose between" = list(c(100, 24, 2), c(30, 24, 0), c(40, 12, 2))
+    "a plain dose between" = list(c(100, 24, 2), c(30, 24, 0), c(40, 12, 2)),
+    "a plain dose of the same amount first" = list(c(100, 0, 0), c(100, 24, 2), c(100, 12, 2))
   )
   for (.lag in c(0, 2, 30)) {
     .md <- .mod(.lag, TRUE)
