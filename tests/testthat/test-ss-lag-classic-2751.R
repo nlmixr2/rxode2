@@ -148,6 +148,27 @@ rxTest({
       .row(20, 0, 0)
     )
     expect_no_warning(etTrans(.p, .m))
+    # a plain infusion repeated back to back: its repeat stop at 24 comes
+    # before its repeat start there, and it stops with the ss one at 36
+    .p <- rbind(
+      .row(0, 10101, 20, 12, 2),
+      .row(12, 10101, -20, 12, 2),
+      .ss(34, 10109),
+      .row(36, 10101, -20),
+      .row(40, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
+    # ss=2 twins with one ii and a repeat (10 to 12) that may have the later stop
+    .p <- rbind(
+      .row(0, 10101, 20, 10, 1),
+      .row(2, 10101, -20, 10, 1),
+      .ss(10, 10119),
+      .ss(10, 10119),
+      .row(12, 10101, -20),
+      .row(15, 10101, -20),
+      .row(20, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), "rows: 3, 6$")
     # a repeat start at the ss stop's time is not open at it
     .p <- rbind(
       .row(0, 10101, 20, 12, 1),
