@@ -1,7 +1,7 @@
 // codegenChunk.h -- split a very long generated function into several smaller
 // static functions, so that the C compiler's time grows linearly with the model.
 //
-// gcc's optimisation passes are superlinear in the size of one function.  The
+// gcc's optimization passes are superlinear in the size of one function.  The
 // outer forward-sensitivity model of a large FOCEI fit puts thousands of
 // statements into dydt(), calc_lhs() and _rxSubjConst(); here the finished text
 // of such a function is cut at statement boundaries into chunks that are called
@@ -788,7 +788,7 @@ static void ckInit(ckSt *s, const char *kind, int hot, int fnAt) {
   s->ctx = (ckCtx*)rxMemRalloc(fixed, s->ncCap, sizeof(ckCtx));
 }
 
-// Analyse the function; 0 when it stays as it is
+// Analyze the function; 0 when it stays as it is
 static int ckPlan(ckSt *s, int bodyAt, int endAt) {
   if (!ckLocate(s, s->fnAt, bodyAt, endAt)) return ckDbg(3, s->kind);
   if (!ckDeclared(s)) return ckDbg(10, s->kind);
