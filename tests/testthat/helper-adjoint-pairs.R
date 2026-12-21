@@ -1,5 +1,5 @@
-# The harness of the liblsodaadj pair-row tests (test-adjoint-pairs-events.R, -ss.R, -lag.R), as an
-# environment each file imports.
+# The harness of the liblsodaadj pair-row tests (test-adjoint-pairs-events.R, -dosing.R, -lag.R, -lag-cov.R,
+# -ss.R, -ss-layout.R), as an environment each file imports.
 # Pair rows of the liblsodaadj reversal across event records, against the forward sensitivities of the same
 # model and data.  The solve is the plain second-order sensitivity model (every state a recorded base state,
 # `allBase`); the seeds sit on z = (x, dx/deta); the tangents of z are the solve's own first- and second-order

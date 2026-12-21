@@ -1,0 +1,173 @@
+rxTest({
+  # Pair rows with a bioavailability, rate, duration or infusion lag time that reads the directions
+  # (the model, the solves and the reference: helper-adjoint-pairs.R)
+  .harness <- .adjPairsHarness()
+  list2env(as.list(.harness, all.names = TRUE), environment())
+
+  test_that("a bioavailability that reads the directions: the bolus's second-order jump term", {
+    .M <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl + 0.2*eka*ecl)")
+    expect_true(isTRUE(.M$x$jacComp$h2$depBolus))
+    expect_true(any(.M$x$jacComp$h2$row >= 1048576L + 16L))
+    # doses at, between and before observations, repeated; the first at the subject's first record
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+    .r4 <- .run(.M, .p3, .ev, cores = 4L)
+    expect_identical(.r4$pair, .r$pair)
+    # at the last observation's time
+    .evL <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(16, 14, 20))
+    .expectPairs(.run(.M, .p3, .evL))
+    # a replace record sets the compartment to F amt: the same term
+    .evP <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 30, cmt = "depot"))
+    .expectPairs(.run(.M, .p3, .evP))
+    # a multiply record on a compartment whose F and lag read no direction (central) is the costate's scaling: rows
+    # formed.  On the depot its factor is the bioavailability's too (multPrep): rows formed.  Not so infusions at
+    # steady state
+    .evR <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "central") |> et(c(1, 4, 8, 12))
+    .expectPairs(.run(.M, .p3[1, ], .evR))
+    .evRD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
+    .expectPairs(.run(.M, .p3[1, ], .evRD))
+    # with declared blocks of the model states (the tangents' jump feeds the model states' vector)
+    .Mb <- .M
+    .Mb$jac <- c(.Mb$jac, list(blk = cbind(.M$tan[, 1:2], matrix(-1L, 2, ncol(.M$tan) - 2))))
+    .expectPairs(.run(.Mb, .p3[1, ], .evRD))
+    # three subjects, two records on the depot (one before the dose has gone), and with a dose at the same time
+    .evRM <- .ev3(function(t) data.frame(time = t, evid = c(6, 1), amt = c(0.6, 25), cmt = "depot"))
+    .rRM <- .run(.M, .p3, .evRM)
+    .expectPairs(.rRM)
+    expect_identical(.run(.M, .p3, .evRM, cores = 4L)$pair, .rRM$pair)
+    .expectPairs(.run(.Mb, .p3, .evRM))
+    # a dose before the multiply record at one time
+    .evDM <- do.call(
+      rbind,
+      lapply(1:3, function(.i) {
+        cbind(
+          id = .i,
+          data.frame(
+            time = c(0, 0.5, 1, 2, 3, 3, 4, 8, 12, 16),
+            evid = c(1, 0, 0, 0, 1, 6, 0, 0, 0, 0),
+            amt = c(100, 0, 0, 0, 25, 0.6, 0, 0, 0, 0),
+            cmt = c("depot", rep("central", 3), "depot", "depot", rep("central", 4))
+          )
+        )
+      })
+    )
+    .expectPairs(.run(.M, .p3, .evDM))
+    .expectPairs(.run(.Mb, .p3, .evDM))
+    .evR2 <- .ev3(
+      function(t) data.frame(time = t, evid = 6, amt = 0.6, cmt = "depot"),
+      at = list(c(0.4, 4), 1, c(0.5, 7))
+    )
+    .expectPairs(.run(.M, .p3, .evR2))
+    # the multiply at the last observation's time
+    .evRL <- .ev3(function(t) data.frame(time = t, evid = 6, amt = 0.6, cmt = "depot"), at = list(16, 14, 20))
+    .expectPairs(.run(.M, .p3, .evRL))
+    # a bioavailability that reads one direction only, the other a state's tangent only
+    .M1 <- .mk("f(depot) = exp(0.4*ecl)")
+    .expectPairs(.run(.M1, .p3, .evRM))
+    .M2 <- .mk(c("f(depot) = exp(0.3*eka + 0.2*ecl)", "f(central) = exp(-0.4*eka)"))
+    .evRB <- .ev3(function(t) data.frame(time = t, evid = 6, amt = c(0.6, 1.4), cmt = c("depot", "central")))
+    .expectPairs(.run(.M2, .p3, .evRB))
+    .evS <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
+    # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
+    .evB <- et(amt = 100, cmt = "depot", ii = 12, ss = 1, addl = 1) |> et(c(0, 1, 4, 8, 12, 13, 20))
+    .expectPairs(.run(.M, .p3[2, ], .evB))
+    # a duration that reads a direction with equations that read time: no pair rows at all (the engine is not
+    # asked: `dep` without `depBolus`)
+    .xl <- .rxAdjointExpand(
+      rxModelVars(paste0(.zText("dur(depot) = exp(eka)"), "\nd/dt(tm) = t*exp(eka)")),
+      character(0),
+      slots = FALSE,
+      jac = FALSE,
+      hvp = .eta,
+      outputs = c(o1 = "central"),
+      hess = TRUE
+    )
+    expect_true(any(.xl$jacComp$h2$dep))
+    expect_false(isTRUE(.xl$jacComp$h2$depBolus))
+  })
+
+  test_that("infusions whose rate, duration, bioavailability or lag time reads the directions", {
+    .mod <- "exp(%s + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    # three subjects, an infusion at the first record and a second one later; `rate`, `dur` as in the data
+    .evI <- function(cmt, rate = 0, dur = 0, t2 = c(6, 7.5, 9)) {
+      .tm <- list(c(0.5, 1, 2, 4, 6.2, 8, 12, 16), c(0, 0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
+      do.call(
+        rbind,
+        lapply(1:3, function(.i) {
+          .o <- data.frame(time = .tm[[.i]], evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0)
+          .d <- data.frame(time = c(0, t2[.i]), evid = 1, amt = c(100, 50), cmt = cmt, rate = rate, dur = dur)
+          .d <- rbind(.o, .d)
+          cbind(id = .i, .d[order(.d$time, -.d$evid), ])
+        })
+      )
+    }
+    # modeled duration
+    .Md <- .mk(sprintf("dur(depot) = %s", sprintf(.mod, "0.5")))
+    expect_true(isTRUE(.Md$x$jacComp$h2$depMove))
+    expect_identical(unname(.Md$x$jacComp$h2$depKinds), c(FALSE, FALSE, FALSE, TRUE))
+    .rd <- .run(.Md, .p3, .evI("depot", rate = -2))
+    .expectPairs(.rd)
+    expect_identical(.run(.Md, .p3, .evI("depot", rate = -2), cores = 4L)$pair, .rd$pair)
+    # modeled rate, into the central compartment
+    .Mr <- .mk(sprintf("rate(central) = %s", sprintf(.mod, "3")))
+    .expectPairs(.run(.Mr, .p3, .evI("central", rate = -1)))
+    # a bioavailability on a fixed rate (the stop moves) and on a fixed duration (the rate scales)
+    .Mf <- .mk("f(central) = exp(0.3*eka - 0.2*ecl + 0.1*eka*ecl)")
+    .expectPairs(.run(.Mf, .p3, .evI("central", rate = 40)))
+    .expectPairs(.run(.Mf, .p3, .evI("central", dur = 2)))
+    # a lag time on an infusion (start and stop move)
+    .Ml <- .mk(sprintf("alag(central) = %s", sprintf(.mod, "-0.7")))
+    .expectPairs(.run(.Ml, .p3, .evI("central", rate = 40)))
+    # ... reading a covariate that changes between the record and the landing
+    .Mlw <- .mk(sprintf("alag(central) = %s*(1+0.05*WT)", sprintf(.mod, "-0.7")))
+    .evw <- .evI("central", rate = 40)
+    .evw$WT <- 60 + 3 * .evw$time
+    .expectPairs(.run(.Mlw, .p3, .evw))
+    # all of them: modeled duration with a bioavailability and a lag time
+    .Ma <- .mk(c(
+      sprintf("dur(depot) = %s", sprintf(.mod, "0.5")),
+      "f(depot) = exp(0.3*eka - 0.2*ecl)",
+      sprintf("alag(depot) = %s", sprintf(.mod, "-0.7"))
+    ))
+    .expectPairs(.run(.Ma, .p3, .evI("depot", rate = -2)))
+    # and boluses under the same model (a bolus into the depot does not read its dur(): rxode2 says so)
+    .expectPairs(suppressWarnings(
+      .run(.Ma, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central")))
+    ))
+  })
+
+  test_that("a multiply record together with a modeled rate, duration or bioavailability of the infusions: rows formed; a lag time on its compartment: NA", {
+    .mod <- "exp(%s + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .evM <- function(cmt, rate = 0, dur = 0, mcmt = cmt, tm = 2.5) {
+      .d <- rbind(
+        data.frame(time = c(0.5, 1, 2, 4, 6.2, 8, 12, 16), evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0),
+        data.frame(time = 0, evid = 1, amt = 100, cmt = cmt, rate = rate, dur = dur),
+        data.frame(time = tm, evid = 6, amt = 0.6, cmt = mcmt, rate = 0, dur = 0)
+      )
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .Md <- .mk(sprintf("dur(depot) = %s", sprintf(.mod, "0.5")))
+    # the record inside the window, after the stop, and on the other compartment
+    .expectPairs(.run(.Md, .p3[1, ], .evM("depot", rate = -2)))
+    .expectPairs(.run(.Md, .p3[1, ], .evM("depot", rate = -2, tm = 9)))
+    .expectPairs(.run(.Md, .p3[1, ], .evM("depot", rate = -2, mcmt = "central")))
+    .Mr <- .mk(sprintf("rate(central) = %s", sprintf(.mod, "3")))
+    .expectPairs(.run(.Mr, .p3[1, ], .evM("central", rate = -1)))
+    .expectPairs(.run(.Mr, .p3[1, ], .evM("central", rate = -1, tm = 9)))
+    .Mrf <- .mk(c(sprintf("rate(central) = %s", sprintf(.mod, "3")), "f(central) = exp(0.3*eka - 0.2*ecl)"))
+    .expectPairs(.run(.Mrf, .p3[1, ], .evM("central", rate = -1)))
+    .Mf <- .mk("f(central) = exp(0.3*eka - 0.2*ecl + 0.1*eka*ecl)")
+    .expectPairs(.run(.Mf, .p3[1, ], .evM("central", rate = 40)))
+    .expectPairs(.run(.Mf, .p3[1, ], .evM("central", dur = 2)))
+    # a lag time on the infusion's compartment, the record on the other
+    .Ml <- .mk(sprintf("alag(central) = %s", sprintf(.mod, "-0.7")))
+    .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, mcmt = "depot")))
+    .Mld <- .mk(sprintf("alag(depot) = %s", sprintf(.mod, "-0.7")))
+    .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, mcmt = "central")))
+    # the lag time of the record's own compartment moves the record: its second-order terms are not formed
+    expect_true(all(is.na(.run(.Ml, .p3[1, ], .evM("central", rate = 40))$pair[[1]])))
+    expect_true(all(is.na(.run(.Mld, .p3[1, ], .evM("depot", rate = 40))$pair[[1]])))
+  })
+})
