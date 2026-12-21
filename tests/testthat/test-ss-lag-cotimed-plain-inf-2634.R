@@ -78,4 +78,31 @@ rxTest({
     expect_equal(.s(rbind(.a, .b)), .ref, tolerance = 1e-5)
     expect_equal(.s(rbind(.b, .a)), .ref, tolerance = 1e-5)
   })
+
+  # splitInfusion() copies all link to the first copy's ss record; each copy
+  # still takes its own start
+  test_that("a split lagged ss infusion solves as its copies dosed directly (#2634)", {
+    ms <- rxode2({
+      splitInfusion(depot, depot, central)
+      alag(depot) <- 2
+      alag(central) <- 2
+      d / dt(depot) <- -ka * depot
+      d / dt(central) <- ka * depot - cl / v * central
+    })
+    mb <- rxode2({
+      alag(depot) <- 2
+      alag(central) <- 2
+      d / dt(depot) <- -ka * depot
+      d / dt(central) <- ka * depot - cl / v * central
+    })
+    p <- c(ka = 0.5, cl = 1, v = 10)
+    obs <- data.frame(id = 1, time = seq(0.5, 30, 0.5), amt = 0, ss = 0, ii = 0, evid = 0, cmt = "central", rate = 0)
+    for (.ss in 1:2) {
+      .d <- data.frame(id = 1, time = 0, amt = 100, ss = .ss, ii = 24, evid = 1, cmt = "depot", rate = 20)
+      .a <- rxSolve(ms, p, rbind(.d, obs), returnType = "data.frame")
+      .b <- rxSolve(mb, p, rbind(.d, transform(.d, cmt = "central"), obs), returnType = "data.frame")
+      expect_equal(.a$central, .b$central, tolerance = 1e-6)
+      expect_equal(.a$depot, .b$depot, tolerance = 1e-6)
+    }
+  })
 })

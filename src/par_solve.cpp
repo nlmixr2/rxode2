@@ -5576,16 +5576,24 @@ extern "C" void handleSSinf8(int *neq,
 }
 
 
-// Whether raw record cand is a companion of the lagged steady-state dose
-// record trig, by etTrans()'s rxDoseRow link (rxode2#2634): 1 when it links to
-// trig (or no links were recorded), -1 when it links to another dose row, 0
-// when it has none (a plain dose's own record, or an addl repeat's companion)
+// Whether raw record cand, a start into trig's compartment, is a companion of
+// the lagged steady-state dose record trig, by etTrans()'s rxDoseRow link
+// (rxode2#2634): 1 when it links to trig (or no links were recorded), -1 when
+// it links to another dose record into that compartment, 0 when it has none (a
+// plain dose's own record, or an addl repeat's companion).  A link to a record
+// into another compartment is a splitInfusion() copy's, whose copies all link
+// to the first copy: it counts as trig's.
 static inline int ssCompanionLink(rx_solving_options_ind *ind, int trig, int cand) {
   if (ind->doseRow == NULL) return 1;
   if (cand < 0 || cand >= ind->n_all_times_orig) return 0;
   int off = ind->doseRow[cand];
   if (off == 0) return 0;
-  return cand + off == trig ? 1 : -1;
+  int tgt = cand + off;
+  if (tgt == trig) return 1;
+  int wh, cmtT, cmtL, wh100, whI, wh0;
+  getWh(getEvid(ind, trig), &wh, &cmtT, &wh100, &whI, &wh0);
+  getWh(getEvid(ind, tgt), &wh, &cmtL, &wh100, &whI, &wh0);
+  return cmtL == cmtT ? -1 : 1;
 }
 
 static bool rxDelayHistSuperpose(rx_solving_options_ind *ind,
