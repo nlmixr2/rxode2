@@ -136,6 +136,24 @@ addMetabolite <- function(
   assertVariableName(vmm)
   assertVariableName(kmm)
   checkmate::assertFlag(reversible)
+  # both transforms share the metabolite kinetics and volume estimate
+  assertVariableNew(.ui, vm)
+  assertVariableNew(.ui, paste0("l", vm))
+  .kin <- .metabKinetics(
+    .ui,
+    metab = metab,
+    clm = clm,
+    vm = vm,
+    elimination = elimination,
+    vmm = vmm,
+    kmm = kmm,
+    nperipheral = nperipheral,
+    k12m = k12m,
+    k21m = k21m,
+    k13m = k13m,
+    k31m = k31m
+  )
+  .ui <- addLogEstimates(.kin$ui, stats::setNames("Metabolite volume (Vm)", vm))
   if (transform == "rate") {
     return(.addMetaboliteRate(
       .ui,
@@ -154,7 +172,8 @@ addMetabolite <- function(
       k31m = k31m,
       elimination = elimination,
       vmm = vmm,
-      kmm = kmm
+      kmm = kmm,
+      .kin = .kin
     ))
   }
   if (reversible) {
@@ -196,27 +215,9 @@ addMetabolite <- function(
     }
     .flux <- sprintf("%s * %s", kel, central)
   }
-  assertVariableNew(.ui, vm)
-  assertVariableNew(.ui, paste0("l", vm))
   assertVariableNew(.ui, fm)
   assertVariableNew(.ui, paste0("logit", fm))
   assertVariableNew(.ui, concentration)
-  .kin <- .metabKinetics(
-    .ui,
-    metab = metab,
-    clm = clm,
-    vm = vm,
-    elimination = elimination,
-    vmm = vmm,
-    kmm = kmm,
-    nperipheral = nperipheral,
-    k12m = k12m,
-    k21m = k21m,
-    k13m = k13m,
-    k31m = k31m
-  )
-  .ui <- .kin$ui
-  .ui <- addLogEstimates(.ui, stats::setNames("Metabolite volume (Vm)", vm))
   .modelLines <- .ui$lstExpr
   .w <- .whichDdt(.modelLines, central)
   .new <- list(str2lang(sprintf("%s <- expit(logit%s)", fm, fm)))

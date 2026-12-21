@@ -20,7 +20,8 @@
   k31m = "k31m",
   elimination = "linear",
   vmm = "vmm",
-  kmm = "kmm"
+  kmm = "kmm",
+  .kin
 ) {
   .names <- c(
     metab,
@@ -39,8 +40,6 @@
       call. = FALSE
     )
   }
-  assertVariableNew(ui, vm)
-  assertVariableNew(ui, paste0("l", vm))
   assertVariableNew(ui, kpm)
   assertVariableNew(ui, paste0("l", kpm))
   assertVariableNew(ui, concentration)
@@ -48,23 +47,7 @@
     assertVariableNew(ui, kmp)
     assertVariableNew(ui, paste0("l", kmp))
   }
-  .kin <- .metabKinetics(
-    ui,
-    metab = metab,
-    clm = clm,
-    vm = vm,
-    elimination = elimination,
-    vmm = vmm,
-    kmm = kmm,
-    nperipheral = nperipheral,
-    k12m = k12m,
-    k21m = k21m,
-    k13m = k13m,
-    k31m = k31m
-  )
-  .ui <- .kin$ui
-  .ui <- addLogEstimates(.ui, stats::setNames("Metabolite volume (Vm)", vm))
-  .ui <- addLogEstimates(.ui, stats::setNames("Parent to metabolite rate (Kpm)", kpm))
+  .ui <- addLogEstimates(ui, stats::setNames("Parent to metabolite rate (Kpm)", kpm))
   if (reversible) {
     .ui <- addLogEstimates(.ui, stats::setNames("Metabolite to parent rate (Kmp)", kmp))
   }
