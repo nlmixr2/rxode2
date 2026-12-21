@@ -185,9 +185,15 @@ rxTest({
     .late <- transform(.sp, time = .sp$time + 24, ii = 24, addl = 2)
     .fourth <- transform(.st, time = .st$time + 72)
     .written <- rbind(
-      .h, .st, transform(.st, time = .st$time + 24), transform(.st, time = .st$time + 48), .fourth,
-      transform(.sp, time = .sp$time + 24), transform(.sp, time = .sp$time + 48),
-      transform(.sp, time = .sp$time + 72), .sp
+      .h,
+      .st,
+      transform(.st, time = .st$time + 24),
+      transform(.st, time = .st$time + 48),
+      .fourth,
+      transform(.sp, time = .sp$time + 24),
+      transform(.sp, time = .sp$time + 48),
+      transform(.sp, time = .sp$time + 72),
+      .sp
     )
     .o3 <- transform(.o, time = .o$time * 1.2)
     .want <- .solve(.m, .written, .o3)
