@@ -213,6 +213,43 @@ rxTest({
     expect_equal(.m1[, ncol(.m1)], .m0[, ncol(.m0)])
   })
 
+  # With second-order sensitivities every state past the base states is one: a record into a second-order state (the
+  # adjoint's contracted-state copy of nlmixr2est's Laplace route reaches its inner Hessian model there) is no dose.
+  test_that("a data dose into a second-order sensitivity compartment of the shape's own model is not a dose", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .m2 <- rxode2("d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2", calcSens = c("ka", "k"), calcSens2 = c("ka", "k"))
+    .st <- rxModelVars(.m2)$state
+    .s2 <- grep("_BY_.*_BY_", .st, value = TRUE)[1L]
+    expect_true(match(.s2, .st) > 2L * (1L + 2L))
+    .p <- c(ka = 1, k = 0.3)
+    .obs <- c(1, 2, 4)
+    .evT <- data.frame(
+      time = c(0, 0, .obs),
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(100, 50, 0, 0, 0),
+      cmt = c("a1", .s2, "a2", "a2", "a2")
+    )
+    .ev0 <- data.frame(time = c(0, .obs), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), cmt = c("a1", "a2", "a2", "a2"))
+    rxSolve(.m2, .p, .evT, .setupOnly = 1L)
+    rxEventSensLoadModel(.m2)
+    .withT <- .Call(.sh$dll$shapesh, rxModelVars(.m2)$trans)
+    rxEventSensDeactivate()
+    rxSolve(.m2, .p, .ev0, .setupOnly = 1L)
+    rxEventSensLoadModel(.m2)
+    .without <- .Call(.sh$dll$shapesh, rxModelVars(.m2)$trans)
+    .n <- length(.st)
+    .m1 <- matrix(.withT, nrow = .n)
+    .m0 <- matrix(.without, nrow = .n)
+    expect_equal(.m1[, ncol(.m1)], .m0[, ncol(.m0)])
+  })
+
   test_that("a data dose into a compartment number past the model names the user's number in the warning", {
     .evN <- data.frame(time = c(0, 0, 1), evid = c(1, 1, 0), amt = c(100, 50, 0), cmt = c(1, 3, 2))
     # the plain model has two compartments; the model with sensitivities has four more behind them

@@ -3171,12 +3171,13 @@ static inline int handle_evid(int evid, int neq,
   }
   // a dose record into a sensitivity compartment of the installed event-sensitivity shape is not a dose of
   // the model: the adjoint's tangent-state records reach the inner model, whose sensitivity compartments sit
-  // at the same indices, through the event table, and are ignored like a compartment it does not have.  A
-  // delay() model is left alone: its translated event table carries its own records into the sensitivity
-  // compartments (the jump of the tau sensitivity at t_dose + tau).
+  // at the same indices, through the event table, and are ignored like a compartment it does not have.  With
+  // second-order sensitivities every state past the base states is one: the records of the adjoint's
+  // contracted states (rx_sg_*) land among them.  A delay() model is left alone: its translated event table
+  // carries its own records into the sensitivity compartments (the jump of the tau sensitivity at t_dose + tau).
   rx_solving_options *_rxGuardOp = (ind->op ? ind->op : &op_global);
   if (cmt >= neq || (_esOn() && _rxEsNParam > 0 && !_rxGuardOp->hasDelay && _esDense(neq) &&
-                     cmt >= _rxEsNState && cmt < _rxEsNState * (1 + _rxEsNParam))) {
+                     cmt >= _rxEsNState && (_rxEsNParam2 > 0 || cmt < _rxEsNState * (1 + _rxEsNParam)))) {
     foundBad = 0;
     for (j = 0; j < ind->nBadDose; j++) {
       if (BadDose[j] == cmt+1) {
