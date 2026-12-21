@@ -41,15 +41,6 @@ rxTest({
     })
   )
   cols <- c("cp", paste0("d", 0:4))
-  cmp <- function(a, b) {
-    max(vapply(
-      cols,
-      function(cc) {
-        max(abs(a[[cc]] - b[[cc]]) / pmax(1e-8, abs(b[[cc]])))
-      },
-      0
-    ))
-  }
   # sequential strategy throughout: this file tests the per-row kernel's
   # mode; under the default strategy the trailing observation run would
   # take the hybrid path, whose dose phase is always forward mode
@@ -61,7 +52,7 @@ rxTest({
   test_that("ADr solves multi-threaded and matches single-thread + forward", {
     fwd <- solve("AD", 1L)
     rev1 <- solve("ADr", 1L)
-    expect_true(cmp(rev1, fwd) < 1e-9)
+    expect_true(.linCmtTestRelDiff(rev1, fwd, cols) < 1e-9)
     invisible(linCmtBThreadsSeen(TRUE))
     solve("ADr", 1L)
     expect_equal(linCmtBThreadsSeen(TRUE), 1L)
@@ -71,7 +62,7 @@ rxTest({
       invisible(linCmtBThreadsSeen(TRUE))
       revN <- solve("ADr", nThr)
       seen <- c(seen, linCmtBThreadsSeen(TRUE))
-      worst <- max(worst, cmp(revN, rev1))
+      worst <- max(worst, .linCmtTestRelDiff(revN, rev1, cols))
     }
     expect_true(worst < 1e-12)
     expect_true(max(seen) > 1L)
@@ -88,14 +79,14 @@ rxTest({
     expect_true(3L %in% seenAuto)
     expect_false(31L %in% seenAuto)
     expect_true(linCmtBThreadsSeen(TRUE) > 1L)
-    expect_true(cmp(auto, solve("AD", 1L)) < 1e-12)
-    expect_true(cmp(auto, solve("ADr", 1L)) < 1e-9)
+    expect_true(.linCmtTestRelDiff(auto, solve("AD", 1L), cols) < 1e-12)
+    expect_true(.linCmtTestRelDiff(auto, solve("ADr", 1L), cols) < 1e-9)
   })
 
   test_that("cores=0 (auto) no longer throttles ADr to one core", {
     invisible(linCmtBThreadsSeen(TRUE))
     revA <- solve("ADr", 0L)
     expect_true(linCmtBThreadsSeen(TRUE) > 1L)
-    expect_true(cmp(revA, solve("AD", 1L)) < 1e-9)
+    expect_true(.linCmtTestRelDiff(revA, solve("AD", 1L), cols) < 1e-9)
   })
 })

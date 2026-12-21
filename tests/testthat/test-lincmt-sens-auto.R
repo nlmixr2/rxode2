@@ -49,15 +49,6 @@ rxTest({
     r <- rxSolve(m, pars, ev, linCmtSensType = st, cores = cores, returnType = "data.frame")
     list(st = linCmtBSensTypesSeen(TRUE), r = r)
   }
-  cmp <- function(a, b, cols) {
-    max(vapply(
-      cols,
-      function(cc) {
-        max(abs(a[[cc]] - b[[cc]]) / pmax(1e-8, abs(b[[cc]])))
-      },
-      0
-    ))
-  }
   # 2-cmt oral: m = 3, npars = 5
   one <- mk(0L)
   three <- mk(0:2)
@@ -86,13 +77,13 @@ rxTest({
     f <- seen(all5, "AD")$r
     r <- seen(all5, "ADr")$r
     cols <- c("cp", paste0("d", 0:4))
-    expect_true(cmp(a, f, cols) < 1e-12)
-    expect_true(cmp(a, r, cols) < 1e-9)
+    expect_true(.linCmtTestRelDiff(a, f, cols) < 1e-12)
+    expect_true(.linCmtTestRelDiff(a, r, cols) < 1e-9)
     if (getRxThreads() > 1L) {
       aN <- seen(all5, "auto", getRxThreads())$r
-      expect_true(cmp(aN, a, cols) < 1e-12)
+      expect_true(.linCmtTestRelDiff(aN, a, cols) < 1e-12)
       rN <- seen(all5, "ADr", getRxThreads())$r
-      expect_true(cmp(rN, r, cols) < 1e-12)
+      expect_true(.linCmtTestRelDiff(rN, r, cols) < 1e-12)
     }
   })
 

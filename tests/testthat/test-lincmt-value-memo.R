@@ -74,15 +74,7 @@ rxTest({
     expect_identical(sF$cp1, sF$cp3)
     # anchored against reverse mode, an independent evaluator
     sR <- rxSolve(m, .linCmtTestPars(2, 1), ev, returnType = "data.frame", cores = 1L, linCmtSensType = "ADr")
-    for (cc in grep("^(cp1|d[0-9]+)$", names(sF), value = TRUE)) {
-      expect_true(
-        max(
-          abs(sF[[cc]] - sR[[cc]]) /
-            pmax(1e-8, abs(sR[[cc]]))
-        ) <
-          1e-8
-      )
-    }
+    expect_true(.linCmtTestRelDiff(sF, sR, grep("^(cp1|d[0-9]+)$", names(sF), value = TRUE)) < 1e-8)
   })
 
   test_that("memo keys on the row: single value line still solves every row", {
@@ -104,15 +96,7 @@ rxTest({
     sF <- rxSolve(m, .linCmtTestPars(2, 1), ev, returnType = "data.frame", cores = 1L, linCmtSensType = "AD")
     sR <- rxSolve(m, .linCmtTestPars(2, 1), ev, returnType = "data.frame", cores = 1L, linCmtSensType = "ADr")
     expect_identical(sF$cp1, sF$cp2)
-    for (cc in grep("^(cp1|d[0-9]+)$", names(sF), value = TRUE)) {
-      expect_true(
-        max(
-          abs(sF[[cc]] - sR[[cc]]) /
-            pmax(1e-8, abs(sR[[cc]]))
-        ) <
-          1e-8
-      )
-    }
+    expect_true(.linCmtTestRelDiff(sF, sR, grep("^(cp1|d[0-9]+)$", names(sF), value = TRUE)) < 1e-8)
   })
 
   test_that("solves are identical across repeated runs and thread counts", {
@@ -144,14 +128,6 @@ g1 = rx__sens_central_BY_p1/v")
     st2 <- .linCmtTestStats()
     expect_gt(st2[["valueLite"]], 0L)
     sR <- rxSolve(mC, .linCmtTestPars(2, 1), ev, returnType = "data.frame", cores = 1L, linCmtSensType = "ADr")
-    for (cc in grep("^(cp1|d[0-9]+)$", names(sF), value = TRUE)) {
-      expect_true(
-        max(
-          abs(sF[[cc]] - sR[[cc]]) /
-            pmax(1e-8, abs(sR[[cc]]))
-        ) <
-          1e-8
-      )
-    }
+    expect_true(.linCmtTestRelDiff(sF, sR, grep("^(cp1|d[0-9]+)$", names(sF), value = TRUE)) < 1e-8)
   })
 })
