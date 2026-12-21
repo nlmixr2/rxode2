@@ -1599,8 +1599,8 @@ struct etTransClassicSsState {
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
 // cid (an addl repeat when `rep`); the starts open at it.  A repeat counts
 // from its own time, not from its dose row's place in the data, and a stop
-// that closes nothing is not counted; -1 once a repeat stop has closed one,
-// since whose start it closed is not known (#2751).
+// that closes nothing is not counted; -1 while a repeat stop that closed one
+// of several open starts leaves unknown which are open (#2751).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
                                  double amt, double time, bool rep) {
   int wh, cmt, wh100, whI, wh0;
@@ -1622,14 +1622,17 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     if (r->second > 0) {
       o.n++;
     } else if (o.n > 0) {
+      // one at this stop's own time is as good as this stop
+      if (o.n > 1 && (r->first < time || amt > 0)) o.repStop = true;
       o.n--;
-      o.repStop = true;
     }
+    if (o.n == 0) o.repStop = false;
     r = o.rep.erase(r);
   }
   int ret = o.repStop ? -1 : o.n;
   if (amt > 0) o.n++;
   else if (o.n > 0) o.n--;
+  if (o.n == 0) o.repStop = false;
   return ret;
 }
 
@@ -4462,7 +4465,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   etTransClassicSsFinish(classicSs);
   if (!classicSs.ambiguous.empty()) {
     std::sort(classicSs.ambiguous.begin(), classicSs.ambiguous.end());
-    std::string msg = std::string(_("co-timed lagged steady-state infusions written as classic 'evid's do not say which stop is whose; the stops are paired in time order, which may swap their durations (write each dose's records together, or the doses as data rows)")) +
+    std::string msg = std::string(_("lagged steady-state infusions written as classic 'evid's in time order do not say which stop is whose; the stops are paired in time order, which may swap their durations (write each dose's records together, or the doses as data rows)")) +
       "\nrows: " + etRowList(classicSs.ambiguous);
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }

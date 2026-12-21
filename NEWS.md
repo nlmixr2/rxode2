@@ -2178,7 +2178,7 @@
   stop that follows it when no other start fits, so the profile matches the
   same doses written as data rows when each dose's records are written
   together; a time-sorted table does not say which records are whose (#2732).
-- `etTrans()` now warns, naming the rows, when co-timed lagged steady-state
+- `etTrans()` now warns, naming the rows, when lagged steady-state
   infusions written as classic `evid`s in time order do not say which stop is
   whose and that changes the answer (their stops differ in time, and they
   are not `ss = 2` doses with one `ii` and start time and no other open

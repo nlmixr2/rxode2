@@ -130,6 +130,24 @@ rxTest({
       .row(20, 0, 0)
     )
     expect_warning(etTrans(.p, .m), .warn)
+    # a repeated plain infusion closed before the ss start
+    .p <- rbind(
+      .row(0, 10101, 20, 10, 1),
+      .row(2, 10101, -20, 10, 1),
+      .ss(20, 10109),
+      .row(23, 10101, -20),
+      .row(30, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
+    # its repeat stops with the ss infusion: either pairing is the same
+    .p <- rbind(
+      .row(0, 10101, 20, 10, 1),
+      .row(2, 10101, -20, 10, 1),
+      .ss(10, 10109),
+      .row(12, 10101, -20),
+      .row(20, 0, 0)
+    )
+    expect_no_warning(etTrans(.p, .m))
     # a repeat start at the ss stop's time is not open at it
     .p <- rbind(
       .row(0, 10101, 20, 12, 1),
