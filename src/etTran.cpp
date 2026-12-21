@@ -1582,7 +1582,7 @@ struct etTransClassicSsOpen {
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing,
-// nor do any stops of `exempt` ss=2 twins, unless another start opens first
+// nor do any stops of `exempt` ss=2 twins until another start opens
 struct etTransClassicSsPend {
   int base;
   double rate, stop;
@@ -1787,8 +1787,15 @@ static void etTransClassicSsPendStop(etTransClassicSsState& st,
       continue;
     }
     if (!p.exempt && time != p.stop) p.matters = true;
-    for (double t : p.opened) {
-      if (t < time) p.matters = true;
+    int nOpened = (int)std::count_if(p.opened.begin(), p.opened.end(),
+                                     [&](double t) { return t < time; });
+    if (nOpened > 0) {
+      // a start since may have this stop or a later one: that swaps nothing
+      // only when they all come now (#2781)
+      p.exempt = false;
+      p.stop = time;
+      p.left += nOpened;
+      p.opened.clear();
     }
     if (--p.left > 0) {
       ++g;

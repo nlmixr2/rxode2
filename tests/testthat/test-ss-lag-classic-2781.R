@@ -106,6 +106,15 @@ rxTest({
         .ss(10109)
       )
     )
+    # a start opens between the twins' stops, and stops with the later one: as
+    # repeats, and as records
+    .quiet <- c(
+      .quiet,
+      list(
+        rbind(.row(3, 10101, 20, 10, 1), .row(4, 10101, -20, 8, 1), .plain(4, 5, 15), .plain(5, 6, 15), .ss(), .ss()),
+        rbind(.ss(), .ss(), .stop(12), .start(13), .stop(15), .stop(15))
+      )
+    )
     for (.c in .quiet) {
       expect_no_warning(etTrans(rbind(.c, .obs), .m))
     }
