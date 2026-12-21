@@ -40,6 +40,20 @@ rxTest({
     }
   })
 
+  test_that("a sensitivity through the earlier value of a lagged variable assigned twice matches a finite difference", {
+    skip_if_not_installed("symengine")
+    .p <- c(tb = 0.2, ka = 1.1)
+    .ev <- et(amt = 100, cmt = "depot") |> et(c(0.5, 1.5, 3, 6))
+    .m <- "bio <- exp(tb)\nprev <- lag(bio, 1)\nbio <- bio*2\nd/dt(depot) <- -ka*depot*bio\ncp <- depot + 0*prev"
+    .solve <- function(x, p = .p) {
+      rxSolve(x, p, .ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    }
+    .r <- .solve(rxode2(.m, calcSens = "tb"))
+    .h <- 1e-5
+    .fd <- (.solve(.m, .p + c(.h, 0))$depot - .solve(.m, .p - c(.h, 0))$depot) / (2 * .h)
+    expect_equal(.r$rx__sens_depot_BY_tb__, .fd, tolerance = 1e-6)
+  })
+
   ## The current-time value of a lagged variable carries its derivative chain (only
   ## lag(bio) is a separate history symbol): the sensitivities of every state match a
   ## central finite difference of the solve and are finite.

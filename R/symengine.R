@@ -2013,7 +2013,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .name <- rxFromSE(.var)
         .rx <- paste0(.name, "=", rxFromSE(.val))
         .sym <- symengine::S(.var)
-        .snapped <- FALSE
+        .snap <- NULL
         .n <- envir$..laggedAssignN[.name]
         if (length(.n) == 1L && !is.na(.n)) {
           .seen <- envir$..laggedAssignSeen
@@ -2024,17 +2024,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
             .snap <- paste0("rx_lagv", .i, "_", .name)
             .rx <- c(.rx, paste0(.snap, "=", .name))
             .sym <- symengine::S(.snap)
-            .snapped <- TRUE
           }
         }
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
         # The current-time value of a lagged variable that is an ordinary
-        # expression carries its derivative chain (bio <- exp(tf) must give
-        # d bio/d tf); only the history reads lag(bio) are separate symbols.
-        # A variable defined as a history call stays a bare symbol.  Only the
-        # sensitivity model does this (rxS(bindLagged = TRUE)): a plain model's
-        # d/dt() keeps reading the variable by name (#1445).
-        if (isTRUE(envir$..bindLagged) && !.snapped && !.rxIsHistCall(x[[3]])) {
+        # expression (snapshotted or final) carries its derivative chain
+        # (bio <- exp(tf) must give d bio/d tf); only the history reads lag(bio)
+        # are separate symbols.  A variable defined as a history call stays a
+        # bare symbol.  Only the sensitivity model does this
+        # (rxS(bindLagged = TRUE)): a plain model's d/dt() keeps reading the
+        # variable by name (#1445).
+        if (isTRUE(envir$..bindLagged) && !.rxIsHistCall(x[[3]])) {
+          if (!is.null(.snap)) {
+            assign(.snap, .val, envir = envir)
+          }
           .sym <- .val
         }
         .rxSEassign(.var, .sym, envir)
