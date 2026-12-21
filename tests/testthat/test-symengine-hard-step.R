@@ -159,6 +159,21 @@ rxTest({
     expect_false(grepl("(^|[^_A-Za-z])t([^_A-Za-z]|$)", .t))
   })
 
+  test_that("a guard is a known condition inside its own ifelse() branches", {
+    .s <- rxS("y <- ifelse(x*1e30 <= 0, ifelse(x*1e30 <= 0, a, b), c)")
+    .y <- .s$y
+    .t <- rxFromSE(.y)
+    expect_false(grepl("(^|[^_A-Za-z])b([^_A-Za-z]|$)", .t))
+    expect_match(.t, "1e+30*x", fixed = TRUE)
+  })
+
+  test_that("the right-hand side's switch times include one inside a guard", {
+    .s <- rxS("d/dt(x) <- -k*x*(1 + ((x - (t >= 2))*1e30 <= 0))")
+    .sw <- .rxEventSensFixedSwitch(.s, "x", character(0))
+    expect_false(is.null(.sw))
+    expect_equal(eval(str2lang(.sw$expr[1])), 2)
+  })
+
   test_that("forward sensitivities of a model with a guard compile and solve", {
     .m <- rxode2(
       "d/dt(x) = -k*x*(1 + (x*1e30 <= 0.5e30)); x(0) = 1",

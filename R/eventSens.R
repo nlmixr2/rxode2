@@ -2280,7 +2280,8 @@
     if (!exists(.fn, envir = model, inherits = FALSE)) {
       next
     }
-    .e <- tryCatch(str2lang(as.character(get(.fn, envir = model))), error = function(e) NULL)
+    # a guard's comparison is restored, so its time switch is seen too
+    .e <- tryCatch(str2lang(.rxSEunHard(as.character(get(.fn, envir = model)))), error = function(e) NULL)
     .walk(.e)
   }
   .out <- unique(.out)
