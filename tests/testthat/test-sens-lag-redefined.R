@@ -4,6 +4,8 @@ rxTest({
   ## definition (formerly: "redefined 'bio': 'lag', ... not legal").
   test_that("a lagged variable read by f()/alag()/rate()/dur()/d/dt() compiles in the sensitivity model", {
     skip_if_not_installed("symengine")
+    skip_if_not_installed("nlmixr2est")
+    skip_if_not_installed("nlmixr2data")
     .ev <- et(amt = 100, cmt = "depot") |> et(c(0.5, 1.5, 3, 6))
     .p <- c(tb = 0.2, ka = 1.1, cl = 0.8, v = 5)
     .tail <- "\nd/dt(depot) <- -ka*depot*bio\nd/dt(cen) <- ka*depot*bio - cl/v*cen\ncp <- cen/v + 0*prev"
