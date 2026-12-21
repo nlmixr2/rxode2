@@ -1634,33 +1634,38 @@ static bool etTransClassicSsExempt(const std::vector<etTransClassicSs>& ws,
 // more at its own time, is one of the stops a pending group waits for.  It may
 // be the stop of any ss record started before it: exempt twins become a
 // pending group, as at a stop record (#2781); others are noted for the warning
-// and left to pair with their own stop (#2751).
+// and left to pair with their own stop (#2751).  After the last record (`last`)
+// no stop is left to pair, so any that are not the one open start are a group.
 static void etTransClassicSsRepStop(etTransClassicSsState& st,
                                     etTransClassicSsSubj& sub, int base,
-                                    double rate, double time, int nOpen, int at) {
+                                    double rate, double time, int nOpen, int at,
+                                    bool last) {
   etTransClassicSsPendStop(st, sub, base, rate, time);
   std::vector<etTransClassicSs> fit;
   for (const etTransClassicSs& w : sub.wait) {
     if (w.base == base && w.start && w.amt == rate && w.time < time) fit.push_back(w);
   }
-  if (fit.size() > 1 && etTransClassicSsExempt(fit, nOpen)) {
+  bool several = fit.size() > 1 || (last && nOpen > 1);
+  if (several && (last || etTransClassicSsExempt(fit, nOpen))) {
     etTransClassicSsAmbiguous(st, sub, base, -rate, 0.0, time, nOpen, 0, at);
     return;
   }
+  if (last) return;
   for (const etTransClassicSs& w : fit) st.ambiguous.push_back(w.row + 1);
 }
 
-// The next addl repeat `r` of (base, rate) occurs: count it (#2751)
+// The next addl repeat `r` of (base, rate) occurs, after the last record when
+// `last`: count it (#2751)
 static void etTransClassicSsRepNow(etTransClassicSsState& st,
                                    etTransClassicSsSubj& sub, int base,
                                    double rate, etTransClassicSsOpen& o,
-                                   const std::pair<double, int>& r) {
+                                   const std::pair<double, int>& r, bool last) {
   if (r.second > 0) {
     o.n++;
     etTransClassicSsPendStart(sub, base, rate, r.first);
   } else if (o.n > 0) {
     int at = o.tStart == r.first ? o.nAt : 0;
-    etTransClassicSsRepStop(st, sub, base, rate, r.first, o.n - at, at);
+    etTransClassicSsRepStop(st, sub, base, rate, r.first, o.n - at, at, last);
     o.n--;
   }
 }
@@ -1694,7 +1699,7 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     if (r->first == time && amt < 0) {
       if (o.n - atNow > nCo + 1) nCo++; // else it closes nothing
     } else {
-      etTransClassicSsRepNow(st, sub, base, std::fabs(amt), o, *r);
+      etTransClassicSsRepNow(st, sub, base, std::fabs(amt), o, *r, false);
     }
     r = o.rep.erase(r);
   }
@@ -1787,15 +1792,13 @@ static void etTransClassicSsPendStop(etTransClassicSsState& st,
   }
 }
 
-// After the last record: the addl repeats after it still occur for the pending
-// groups (#2781).  A group still missing stops then has a start with no stop,
+// After the last record: the addl repeats after it still occur (#2781).  A group still missing stops then has a start with no stop,
 // and which one is not known either.
 static void etTransClassicSsFinish(etTransClassicSsState& st) {
   for (auto& s : st.subj) {
-    s.second.wait.clear(); // no stop record left to pair or warn about
     for (auto& o : s.second.open) {
       for (const std::pair<double, int>& r : o.second.rep) {
-        etTransClassicSsRepNow(st, s.second, o.first.first, o.first.second, o.second, r);
+        etTransClassicSsRepNow(st, s.second, o.first.first, o.first.second, o.second, r, true);
       }
       o.second.rep.clear();
     }

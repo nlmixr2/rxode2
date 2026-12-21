@@ -87,4 +87,26 @@ rxTest({
     )
     expect_warning(etTrans(rbind(.p, .obs), .m), "which stop is whose.*rows: 7, 10$")
   })
+  test_that("ss twins whose stops are all repeats after the last record (#2781)", {
+    .two <- function(at1, at2) rbind(.plain(0, 5, at1), .plain(5, 6, at2))
+    .quiet <- list(
+      rbind(.two(12, 15), .ss(), .ss()),
+      # not interchangeable, but both stop at one time
+      rbind(.two(15, 15), .ss(10109), .ss()),
+      # one ss record, the only open start
+      rbind(.plain(0, 5, 12), .ss(10109))
+    )
+    for (.c in .quiet) {
+      expect_no_warning(etTrans(rbind(.c, .obs), .m))
+    }
+    expect_warning(
+      etTrans(rbind(.two(12, 15), .ss(10109), .ss(), .obs), .m),
+      "which stop is whose.*rows: 5, 8$"
+    )
+    # a plain start may have the ss record's stop
+    expect_warning(
+      etTrans(rbind(.two(12, 15), .start(8), .ss(10109), .obs), .m),
+      "which stop is whose.*rows: 6$"
+    )
+  })
 })
