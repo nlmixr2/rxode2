@@ -115,13 +115,17 @@ rxTest({
     }
   })
 
-  # six subjects on a steep absorption: some need the check (steps transposed as executed with h J_cc below -100)
+  # six subjects on a steep absorption.  The first dose of the even subjects is at 3: the states are at rest (exactly 0)
+  # before it, so liblsoda's steps grow far past the stability limit and these subjects need the check (steps transposed
+  # as executed with h J_cc below -100)
   .nz <- 6L
   .pz <- c(tka = log(2000), tcl = 1, tv = 3, eka = 0.1, ecl = -0.05)
   .evz <- do.call(
     rbind,
     lapply(seq_len(.nz), function(i) {
-      .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.tm))
+      .d <- as.data.frame(
+        et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = if (i %% 2 == 0) 3 else 0) |> et(.tm)
+      )
       .d$id <- i
       .d
     })
