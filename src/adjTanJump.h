@@ -183,30 +183,39 @@ struct rxAdjTanWin {
 // The doses and resets of one solve in the order they were applied (rx_solving_options_ind.applied)
 struct rxAdjHit {
   int raw, c;            // the raw record (negative: a pushed dose, -1 - j) and its compartment
-  double rate;           // the rate running there before it
+  double rate, after;    // the rate running there before it, and after it
   int push0, push1;      // the doses pushed before it, and at the end of its steady state (-1: it has none)
   rxSsApplied ss;
 };
 struct rxAdjLog {
   std::vector<rxAdjHit> hits;
   static rxAdjLog &tls() { static thread_local rxAdjLog L; return L; }
+  static double rateAt(const rx_solving_options_ind *ind, int c) {
+    return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
+  }
   static void add(rx_solving_options_ind *ind, const rxSsApplied *ss) {
     std::vector<rxAdjHit> &h = tls().hits;
     if (ss != NULL) {
       if (!h.empty()) { h.back().push1 = ind->extraDoseN[0]; h.back().ss = *ss; }
       return;
     }
+    if (!h.empty()) h.back().after = rateAt(ind, h.back().c);   // (no rate changes between two of them)
     const int raw = ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, ev = getEvid(ind, raw);
     int wh, c = -1, wh100, whI, wh0;
     if (ev != 3) getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-    h.push_back({raw, c, c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0, ind->extraDoseN[0], -1, {}});
+    const double rate = rateAt(ind, c);
+    h.push_back({raw, c, rate, rate, ind->extraDoseN[0], -1, {}});
   }
   // on while one subject is solved
   struct On {
     rx_solving_options_ind *ind;
     On(rx_solving_options_ind *i) : ind(i) { tls().hits.clear(); ind->applied = add; }
     On(const On &) = delete;
-    ~On() { ind->applied = NULL; }
+    ~On() {
+      std::vector<rxAdjHit> &h = tls().hits;
+      if (!h.empty()) h.back().after = rateAt(ind, h.back().c);
+      ind->applied = NULL;
+    }
   };
 };
 
@@ -287,33 +296,25 @@ struct rxAdjRecList {
     for (size_t w = 0; w < W.size(); ++w) if (runs[w] && W[w].c == h.c) r += W[w].R;
     return h.c < 0 || h.c >= (L.on() ? L.ns : nBase) || fabs(r - h.rate) <= 1e-6 * (fabs(r) + fabs(h.rate)) + 1e-12;
   }
-  // the rate and duration of infusion w, d the start record's amount or rate
-  void setSize(rxAdjTanWin &w, int raw, int stop, double d) {
-    switch (w.kind) {
-    case rxTanFixRate:
-      w.R = w.R0 = d; w.D0 = fabs(rk4sFOnlyD0(ind, stop >= 0 ? stop : raw)); w.D = w.F * w.D0;
-      break;
-    case rxTanFixDur:
-      w.R0 = d; w.R = d * w.F;
-      break;
-    case rxTanModRate:
-      w.R = w.R0 = getRate(ind, ind->id, w.c, d, w.tRead, y.data()); w.D0 = d / w.R; w.D = w.F * w.D0;
-      break;
-    default:
-      w.D = w.D0 = getDur(ind, ind->id, w.c, d, w.tRead, y.data()); w.R0 = d / w.D; w.R = w.F * w.R0;
-    }
-  }
-  // opens an infusion of this kind into c at time t, given by the raw records on and stop
-  void open(int c, int kind, int on, int stop, double t) {
-    rxAdjTanWin w; w.c = c; w.rec = pos[on]; w.kind = kind; w.t0 = t;
+  // Opens an infusion of this kind into c at time t, given by the raw records on and stop.  rate, dur: as the solve ran
+  // it, so that the modifiers are not read again (they may read the dose history, newind, ...); a fixed one's length is
+  // that of its records
+  void open(int c, int kind, int on, int stop, double t, double rate, double dur) {
+    rxAdjTanWin w; w.c = c; w.rec = pos[on]; w.kind = kind; w.t0 = t; w.R = rate; w.D = dur;
     w.atLand = kind == rxTanFixDur && !rx->doseAtRecord;
     w.tRead = w.atLand ? w.t0 : getAllTimes(ind, on);
-    w.F = getAmt(ind, ind->id, c, 1.0, w.tRead, y.data());
-    setSize(w, on, stop, getDose(ind, on));
+    const double d = getDose(ind, on);
+    switch (kind) {
+    case rxTanFixRate: w.R0 = rate; w.D0 = fabs(rk4sFOnlyD0(ind, stop >= 0 ? stop : on)); break;
+    case rxTanFixDur: w.R0 = d; w.F = rate / d; break;
+    case rxTanModRate: w.R0 = rate; w.D0 = d / rate; w.F = dur / w.D0; break;
+    default: w.D0 = dur; w.R0 = d / dur; w.F = rate / w.R0;
+    }
     W.push_back(w); stopOf.push_back(stop); runs.push_back(1);
   }
   // entry i starts an infusion of this kind into c
-  bool start(int i, int raw, int c, int kind, int whI) {
+  bool start(int i, const rxAdjHit &h, int c, int kind, int whI) {
+    const int raw = h.raw;
     const rxAdjHit *s = raw < 0 ? ssOf(raw) : NULL;
     int on = raw, stop = -1;
     if (s != NULL) { on = s->ss.start; stop = s->ss.stop; kind = kindOf(whIOf(on)); }
@@ -324,7 +325,7 @@ struct rxAdjRecList {
     }
     if (getIi(ind, on) < 0.0 || (stop >= 0 && getIi(ind, stop) < 0.0)) return false;   // (a tangent copy)
     R[i].c = c; R[i].sw = 1; R[i].win = (int)W.size(); R[i].lag = true;
-    open(c, kind, on, stop, R[i].t);
+    open(c, kind, on, stop, R[i].t, h.after - h.rate, s != NULL ? s->ss.dur : stop < 0 ? 0.0 : timeOf(stop) - R[i].t);
     return true;
   }
   // entry i stops the first infusion that runs to that stop
@@ -366,7 +367,8 @@ struct rxAdjRecList {
     ss.push_back(h);
     if (kind < 0 || h.ss.rate == 0.0) return true;
     if (h.ss.start < 0 || h.ss.stop < 0 || h.ss.rateOn == 0.0 || getIi(ind, h.ss.stop) < 0.0) return false;
-    for (long n = lround(h.ss.rate / h.ss.rateOn); n > 0; --n) open(h.c, kind, h.ss.start, h.ss.stop, t);
+    for (long n = lround(h.ss.rate / h.ss.rateOn); n > 0; --n)
+      open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
     return true;
   }
   // the dose or reset h, entry i; false: the infusions cannot be described
@@ -385,7 +387,7 @@ struct rxAdjRecList {
     if (rxAdjIsSs(wh0)) return in && steady(h, R[i].t, kind);
     if (kind < 0 && whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF)
       return !in || wh0 != EVID0_REGULAR || jump(i, raw, c, whI);
-    return in && (kind >= 0 && getDose(ind, raw) > 0.0 ? start(i, raw, c, kind, whI) : stop(i, raw, c));
+    return in && (kind >= 0 && getDose(ind, raw) > 0.0 ? start(i, h, c, kind, whI) : stop(i, raw, c));
   }
   void build(int eff, int first_) {
     const int n = ind->n_all_times;

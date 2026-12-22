@@ -78,7 +78,8 @@ rxTest({
     for (.d in c(2, 10.4)) {
       for (.r in c(7, 40)) {
         test_that(paste("a later reset keeps the lag terms of applied doses: lag", .l, "duration", .d, "reset", .r), {
-          .p <- replace(.pL, "tl", log(.l))
+          .p <- .pL
+          .p[["tl"]] <- log(.l)
           .ev <- .ssL(.d) |> .reset(.r) |> et(amt = 20, time = .r + 0.2, cmt = "depot") |> et(.obs)
           expect_lt(.err(.txtL, .ev, .p), 1e-6)
         })
