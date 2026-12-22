@@ -45,9 +45,9 @@ rxTest({
       returnType = "data.frame"
     ))
   }
-  .check <- function(m, e, q, info) {
+  .check <- function(m, e, q, info, one = 1) {
     .a <- .solve(m, e, 0, q)
-    .b <- .solve(m, e, 1, q)
+    .b <- .solve(m, e, one, q)
     .n <- grep("^rx__sens_", names(.a), value = TRUE)
     .nf <- lengths(regmatches(.n, gregexpr("_BY_fp", .n)))
     expect_true(any(.nf == 1))
@@ -107,6 +107,68 @@ rxTest({
       .e$dur <- ifelse(.e$rate == -2, 2, 0)
       .e$rate <- NULL
       .check(m, .e, 2, paste("data duration, evid", .e$evid[.e$time == 1]))
+    }
+  })
+
+  test_that("an f() of -0 is 0 too", {
+    .cs <- c("fp", "q")
+    .m <- sub("<- fp", "<- -fp", .txt(FALSE), fixed = TRUE)
+    m <- rxode2(.m, calcSens = .cs, calcSens2 = .cs, eventSens = "jump")
+    .check(m, .ev(0), 2, "-0", one = -1)
+    .check(m, .ev(1), 2, "-0, ss = 1", one = -1)
+  })
+
+  test_that("f() = 0 for some subjects or doses only", {
+    # f() = fp + w at fp = 0: the derivatives with respect to fp do not depend on w
+    .cs <- c("fp", "q")
+    .m <- sub("<- fp", "<- fp + w", .txt(FALSE), fixed = TRUE)
+    m <- rxode2(.m, calcSens = .cs, calcSens2 = .cs, eventSens = "jump")
+    .two <- .ev(0, extra = .extra(1, 30, -2))
+    for (.e in list(.ev(0), .ev(1), .two)) {
+      .e <- rbind(cbind(id = 1, .e), cbind(id = 2, .e))
+      .w1 <- .solve(m, cbind(.e, w = 1), 0, 2)
+      .bySubject <- .solve(m, cbind(.e, w = .e$id - 1), 0, 2)
+      .byDose <- .solve(m, cbind(.e, w = as.numeric(.e$time > 0)), 0, 2)
+      for (.v in c("depot_BY_fp", "cen_BY_fp", "depot_BY_fp_BY_q", "cen_BY_fp_BY_q")) {
+        .v <- paste0("rx__sens_", .v, "__")
+        expect_equal(.bySubject[[.v]], .w1[[.v]], tolerance = 1e-7, info = .v)
+        expect_equal(.byDose[[.v]], .w1[[.v]], tolerance = 1e-7, info = .v)
+      }
+    }
+  })
+
+  test_that("a dose pushed with evid_() at f() = 0", {
+    .cs <- c("fp", "q")
+    .o <- data.frame(time = c(0, 1 + .obs), evid = 0, amt = 0, cmt = "cen")
+    for (.ss in c("0, 0, 0", "12, 0, 1")) {
+      .m <- paste0(.txt(FALSE), "\nif (t < 1e-8) {\n  evid_(1, 1, 100, 1, -2, ", .ss, ")\n}")
+      m <- rxode2(.m, calcSens = .cs, calcSens2 = .cs, eventSens = "jump")
+      .check(m, .o, 2, paste("pushed", .ss))
+    }
+  })
+
+  test_that("the states are the same with and without event sensitivities", {
+    .fixed <- "f(depot) <- fp\nd/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - k*cen"
+    for (.m in c(.txt(FALSE), .txt(TRUE), .fixed)) {
+      m0 <- rxode2(.m)
+      m <- rxode2(.m, calcSens = c("fp", "ka"), eventSens = "jump")
+      for (.e in list(NULL, .extra(3), .extra(4, 30, -2), .extra(1, 30, -2, 12, 2), .extra(2, cmt = "-depot"))) {
+        for (ss in 0:2) {
+          .d <- .ev(ss, extra = .e)
+          if (identical(.m, .fixed)) {
+            .d$rate <- ifelse(.d$rate == -2, 20, 0)
+          }
+          for (fp in 0:1) {
+            # a data rate at f() = 0 and steady state is #2899
+            if (identical(.m, .fixed) && fp == 0 && any(.d$ss > 0)) {
+              next
+            }
+            .a <- .solve(m, .d, fp, 2)
+            .b <- .solve(m0, .d, fp, 2)
+            expect_equal(.a[c("depot", "cen")], .b[c("depot", "cen")], tolerance = 1e-7, info = paste(.m, ss, fp))
+          }
+        }
+      }
     }
   })
 

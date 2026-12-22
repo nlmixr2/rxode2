@@ -315,7 +315,8 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
-  double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
+  // + 0.0: an amount of -0 gives +0, so f() = 0 always stores -0 (_esZeroWin())
+  double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur + 0.0 : 0.0);
   if (dur > 0) {
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
