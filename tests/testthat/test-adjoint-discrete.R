@@ -350,7 +350,7 @@ rxTest({
     madj <- rxode2::rxode2(ex$text)
     evSS <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) %>% et(c(1, 2, 4, 8, 12))
     # MODELED rate()/dur() ss is covered on every s method (vs FD below and in
-    # test-adjoint-s-ss-lag.R) but guarded for large-duration (dur>=ii) regimens.
+    # test-adjoint-s-ss-lag.R), including dur>=ii (test-adjoint-ss-modeled-long.R).
     mMdl <- rxode2::rxode2(rxode2::.rxAdjointExpand(
       "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\ndur(center)=9*cl/3.5", c("ka", "cl", "v"))$text)
     expect_no_error(
@@ -362,13 +362,33 @@ rxTest({
         cores = 1
       )
     )
-    expect_error(rxode2::rxSolve(
-      mMdl,
-      et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 8) %>% et(c(1, 4, 8)),
-      params = p,
-      method = "rk4s",
-      cores = 1
-    )) # large-dur modeled -> errors
+    # a modeled dur longer than ii (#2371): served; checked against central differences, away from the infusion
+    # stops (t = 1 and 9), where the derivative jumps
+    evL <- et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 8) %>% et(c(0.5, 4, 8))
+    sL <- rxode2::rxSolve(mMdl, evL, params = p, method = "rk4s", cores = 1)
+    vL <- function(q) {
+      rxode2::rxSolve(
+        mMdl,
+        evL,
+        params = q,
+        method = "dop853",
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12,
+        maxSS = 100000L
+      )$center
+    }
+    for (n in c("cl", "v")) {
+      dL <- function(h) {
+        a <- p
+        b <- p
+        a[n] <- a[n] + h
+        b[n] <- b[n] - h
+        (vL(a) - vL(b)) / (2 * h)
+      }
+      expect_equal(sL[[paste0("rx__sens_center_BY_", n, "__")]], (4 * dL(1e-4) - dL(2e-4)) / 3, tolerance = 1e-6)
+    }
     # liblsodaadj covers single ss==1 and ss==2 (below; test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
