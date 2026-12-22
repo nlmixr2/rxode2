@@ -35,7 +35,7 @@ rxTest({
   test_that("rxS() keeps diff() of a reassigned lagged variable at its point of use (#1435)", {
     .ode <- "d/dt(central) = -0.1*central"
     e <- et(amt = 100) |> et(0:5)
-    for (.f in c("diff(c0)", "diff0(c0)", "diff(c0,1)", "lag0(c0)")) {
+    for (.f in c("diff(c0)", "diff0(c0)", "diff(c0,1)", "lag0(c0)", "diff(c0,2)", "diff0(c0,3)", "lag(c0,2)")) {
       m <- rxode2(paste(
         .ode,
         "c0 = central/10",
