@@ -71,14 +71,27 @@ struct rk4sDelayStep {
 // While in scope, the subject is on the clock it had at time t (records' clock) of the forward solve: a reset
 // that restarts time changes it, and the backward sweeps run after the last one (rxode2#2821).  An evaluation in
 // a step (rk4sDelayStep) is on that step's clock, also at an end that is a reset's time.
+// In a steady-state period (rk4sNewindScope) the clock is the period's own, 0..ii, but at its dose's time.
+static thread_local rx_solving_options_ind *rxAdjSsInd = NULL;
+static thread_local double rxAdjSsT = 0.0;
+// While in scope, the clock is the one at t0, the start of the segment a liblsodaadj step is in: the step may end at
+// the next reset.
+static thread_local rx_solving_options_ind *rxAdjStepInd = NULL;
+static thread_local double rxAdjStepT0 = 0.0;
+struct rxAdjStepClock {
+  rxAdjStepClock(rx_solving_options_ind *ind, double t0) { rxAdjStepInd = ind; rxAdjStepT0 = t0; }
+  ~rxAdjStepClock() { rxAdjStepInd = NULL; }
+};
 struct rxAdjClock {
   rx_solving_options_ind *ind; double shift, segT, ssT; int segNew;
   rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0) {
     rx_solve *rx = &rx_global;
     if (rx->maxShift == 0.0 || ind_ == NULL) return;
+    if (ind_ == rxAdjSsInd && t != rxAdjSsT) return;   // (curShift is 0)
     ind = ind_;
     shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew;
     if (rk4sDsInd == ind && rk4sDsT1 != rk4sDsT0 && (t == rk4sDsT0 || t == rk4sDsT1)) t = 0.5 * (rk4sDsT0 + rk4sDsT1);
+    if (ind == rxAdjStepInd) t = rxAdjStepT0;
     ind->curShift = 0.0; ind->delaySegT = R_NegInf; ind->delaySegNew = 0;
     int last = -1;
     for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
@@ -8234,20 +8247,29 @@ static inline double rk4sSsDoseT(const rk4s_rec &R) {
 
 // Sets newind for a scope, as the forward pass saw it for the evaluation; for a
 // steady-state period record also the forward's ss clock and the covariates of
-// its dose record, which the ss solve holds (ssRecHold, par_solve.cpp).
+// its dose record, which the ss solve holds (ssRecHold, par_solve.cpp), and the
+// clock of rxAdjClock (rxAdjSsInd: the period's own, 0..ii, at its dose's time).
 struct rk4sNewindScope : rxReadAt {
   std::vector<int> on0;   // (a period: the on flags of its solve are put on the subject)
+  bool clk = false;
+  rx_solving_options_ind *ssInd0 = NULL; double adjT0 = 0.0, shift0 = 0.0;   // rxAdjClock's
   rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : rxReadAt(ind_) { ind->_newind = ni; }
   rk4sNewindScope(rx_solving_options_ind *ind_, const rk4s_rec &R) : rk4sNewindScope(ind_, R.ni) {
     if (ISNA(R.ssT)) return;
     given(R.ssIdx);
     ind->ssTime = R.ssT; ind->idx = R.ssIdx;
+    clk = true;
+    ssInd0 = rxAdjSsInd; adjT0 = rxAdjSsT; shift0 = ind->curShift;
+    rxAdjSsInd = ind; rxAdjSsT = R.ssT; ind->curShift = 0.0;
     const double *on = adjSsOnAt(R.ssIdx);
     if (on == NULL || ind->on == NULL) return;
     on0 = std::vector<int>(ind->on, ind->on + op_global.neq);
     for (size_t c = 0; c < on0.size(); ++c) ind->on[c] = on[c] != 0.0;
   }
-  ~rk4sNewindScope() { std::copy(on0.begin(), on0.end(), ind->on); }
+  ~rk4sNewindScope() {
+    std::copy(on0.begin(), on0.end(), ind->on);
+    if (clk) { rxAdjSsInd = ssInd0; rxAdjSsT = adjT0; ind->curShift = shift0; }
+  }
 };
 
 // DDE history: record one accepted step [t0, t0+dt] as a cubic-Hermite dense

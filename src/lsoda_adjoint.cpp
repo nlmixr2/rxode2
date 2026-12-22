@@ -3407,6 +3407,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       const double a = lsAdjStabLimit(st.nq, st.el);
       if (!R_FINITE(a)) continue;
       lsEnter(st.seg);
+      rxAdjStepClock _sc(ind, LSg[st.seg].t0);
       const double *fx, *fp;
       evalJ(st.tn, st.y.data(), &fx, &fp);
       for (int c = 0; c < nBase && !unstable; ++c) {
@@ -4840,6 +4841,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         const lsAdjStep &st = LSs[ns];
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
         const lsAdjSeg &Sw = LSg[st.seg];
+        rxAdjStepClock _sc(ind, Sw.t0);
         const bool inf = (op->adjDrateOff >= 0 && !Sw.winR.empty()) || (op->adjDfOff >= 0 && !Sw.winF.empty());
         const rxReadAt back(ind); ind->idx = st.rec;   // (as the solve had it)
         evalD(st.tn, st.y.data(), false);   // (the window rows are read at the dose: no blocks at the step)
@@ -5214,6 +5216,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       }
       for (size_t n = Sg.stepBegin; n < Sg.stepEnd; ++n) {
         const lsAdjStep &st = LSs[n]; int nq = st.nq; double h = st.h, el1 = st.el[1];
+        rxAdjStepClock _sc(ind, Sg.t0);
         const double *fx, *fp; evalJ(st.tn, st.y.data(), &fx, &fp);
         // BRIDGE scaleh (segment-aware hPrevEnd)
         { double hPrevEnd = (n == Sg.stepBegin) ? Sg.h0 : LSs.hNext(n - 1);
