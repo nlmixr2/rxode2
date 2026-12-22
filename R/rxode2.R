@@ -1036,7 +1036,7 @@ rxGetModel <- function(
           FALSE,
           pkTime = TRUE,
           timeSwitch = if (is.null(calcSens3)) TRUE else "check",
-          histName = TRUE
+          histName = if (isTRUE(calcSens)) .rxParams(.ret, TRUE) else unique(c(calcSens, calcSens2, calcSens3))
         ),
         finally = {
           .rxSEstate$mtimeSmooth <- FALSE

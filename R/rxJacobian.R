@@ -1191,7 +1191,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   addProp = c("combined2", "combined1"),
   pkTime = FALSE,
   timeSwitch = FALSE,
-  histName = FALSE
+  histName = NULL
 ) {
   addProp <- match.arg(addProp)
   ## if (fullModel) {
@@ -1203,8 +1203,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .captures <- attr(.pruned, "capturedEvid")
   .newmod <- rxGetModel(.pruned)
   .hist <- NULL
-  if (histName) {
-    .hist <- .rxHistName(.newmod)
+  if (!is.null(histName)) {
+    .hist <- .rxHistName(.newmod, histName)
     .newmod <- .hist$mv
   }
   ## .msuccess("done")

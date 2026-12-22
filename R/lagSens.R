@@ -5,37 +5,49 @@
 # as a state whose sensitivity `rx__sens_rx__hist<i>___BY_<p>__` is the calculated variable
 # `lag0(rx__sens_<v>_BY_<p>__,1)` (.rxHistSensLines()), 0 at the first record.  The parser refuses lead(), first(),
 # last() and lag(v, k > 1) of a calculated variable.
+#
+# A parameter p is the same at every record, so every history call of p itself (lag(), lead(), first(), last(), any
+# number of records) has the derivative 1 where that record exists and 0 where it does not.
 
-#' Name the history calls of calculated variables
+#' Name the history calls of calculated variables and sensitivity parameters
 #'
 #' `diff(v)` becomes `v - lag(v)`, `lag(v, 0)` becomes `v`; each distinct
-#' `lag(v)`/`lag0(v)` is defined once, ahead of the first line that reads it.
+#' call is defined once, ahead of the first line that reads it.
 #'
 #' @param mv model variables of a pruned model
-#' @return list with the model variables and `hist`, a data.frame `(name, fn, var)`, `NULL` without such a call
+#' @param params sensitivity parameters
+#' @return list with the model variables and `hist`, a data.frame `(name, fn, var, k)`, `NULL` without such a call
 #' @noRd
-.rxHistName <- function(mv) {
+.rxHistName <- function(mv, params = character(0)) {
   .lines <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
-  .re <- "(?<![A-Za-z0-9_.])(lag|diff)(0?)\\(([A-Za-z.][A-Za-z0-9_.]*)(?:, *([0-9]+))?\\)"
+  .re <- "(?<![A-Za-z0-9_.])(lag|diff|lead|first|last)(0?)\\(([A-Za-z.][A-Za-z0-9_.]*)(?:, *([0-9]+))?\\)"
+  .params <- setdiff(params, mv$lhs)
   .hist <- NULL
   .new <- character(0)
   .one <- function(call) {
     .p <- regmatches(call, regexec(.re, call, perl = TRUE))[[1]]
     .v <- .p[4L]
-    if (!(.v %in% mv$lhs)) {
+    if (!(.v %in% c(mv$lhs, .params))) {
       return(call)
     }
     if (.p[5L] == "0") {
-      return(if (.p[2L] == "lag") .v else "0")
+      return(if (.p[2L] == "diff") "0" else .v)
     }
-    .fn <- paste0("lag", .p[3L])
-    .i <- which(.hist$fn == .fn & .hist$var == .v)
+    .fn <- paste0(if (.p[2L] == "diff") "lag" else .p[2L], .p[3L])
+    .k <- if (.p[2L] %in% c("first", "last")) {
+      ""
+    } else if (nzchar(.p[5L])) {
+      .p[5L]
+    } else {
+      "1"
+    }
+    .i <- which(.hist$fn == .fn & .hist$var == .v & .hist$k == .k)
     if (length(.i) == 0L) {
       .i <- NROW(.hist) + 1L
-      .hist <<- rbind(.hist, data.frame(name = paste0("rx__hist", .i, "__"), fn = .fn, var = .v))
-      .new <<- c(.new, paste0("rx__hist", .i, "__=", .fn, "(", .v, ",1);"))
+      .hist <<- rbind(.hist, data.frame(name = paste0("rx__hist", .i, "__"), fn = .fn, var = .v, k = .k))
+      .new <<- c(.new, paste0("rx__hist", .i, "__=", .rxHistCall(.hist[.i, ]), ";"))
     }
-    if (.p[2L] == "lag") .hist$name[.i] else paste0("(", .v, "-", .hist$name[.i], ")")
+    if (.p[2L] == "diff") paste0("(", .v, "-", .hist$name[.i], ")") else .hist$name[.i]
   }
   .out <- lapply(.lines, function(.l) {
     .m <- gregexpr(.re, .l, perl = TRUE)
@@ -49,15 +61,21 @@
   list(mv = rxGetModel(paste(unlist(.out), collapse = "\n")), hist = .hist)
 }
 
+# The text of the history call of a row of `hist`.
+.rxHistCall <- function(h) {
+  paste0(h$fn, "(", h$var, if (nzchar(h$k)) paste0(",", h$k), ")")
+}
+
 #' Which history values move with which parameter
 #'
 #' @param model symengine environment from `.rxLoadPrune(histName = TRUE)`
 #' @param params sensitivity parameters
+#' @param timed stop for a value that changes with time next to a record whose time moves
 #' @return `NULL` when no right-hand side or dose property reads a history value that moves with a parameter; else
 #'   a list: `hist` (the rows of `..hist` they read, also through each other), `val` (the value of each variable),
 #'   `nz` (logical, history values x parameters) and `event` (does a dose property read one)
 #' @noRd
-.rxHistSensInfo <- function(model, params) {
+.rxHistSensInfo <- function(model, params, timed = TRUE) {
   .h <- get0("..hist", envir = model, inherits = FALSE)
   if (is.null(.h)) {
     return(NULL)
@@ -66,8 +84,14 @@
   .state <- rxStateOde(model)
   .val <- lapply(.h$var, function(.v) {
     .e <- model$..lagVal[[.v]]
-    # a constant is not recorded: its value is the binding
-    if (is.null(.e)) .get(.v) else .e
+    # a constant is not recorded: its value is the binding; a parameter is its own value
+    if (!is.null(.e)) {
+      .e
+    } else if (.v %in% params) {
+      symengine::Symbol(.rxSEres(.v))
+    } else {
+      .get(.v)
+    }
   })
   .fs <- lapply(.val, .rxEventSensFreeSyms)
   .syms <- function(ex) unique(unlist(lapply(ex[!vapply(ex, is.null, NA)], .rxEventSensFreeSyms)))
@@ -106,26 +130,28 @@
   )
   .refuse(.moves[vapply(.moves, function(.m) any(grepl(.m, .txt, fixed = TRUE)), NA)], "in delay() or past()")
   .evRead <- .syms(.ev[!.mt])
-  .use <- intersect(c(.syms(.ddt), .evRead), .moves)
+  .read <- intersect(c(.syms(.ddt), .evRead), .h$name)
   repeat {
-    .new <- setdiff(intersect(unlist(.fs[.h$name %in% .use]), .moves), .use)
+    .new <- setdiff(intersect(unlist(.fs[.h$name %in% .read]), .h$name), .read)
     if (length(.new) == 0L) {
       break
     }
-    .use <- c(.use, .new)
+    .read <- c(.read, .new)
   }
+  # a record at a time that moves with a parameter: the value it stores moves with that time as well
+  .r <- .h$name %in% .read
+  .timed <- .rxHistTimed(vapply(.val[.r], as.character, ""), .rxSEres(.state))
+  .when <- .syms(c(.ev[grepl("^rx_(lag|rate|dur)_", names(.ev)) | .mt], model$..tswVal))
+  if (timed && any(.timed) && any(c(.rxSEres(params), .rxSEres(.state)) %in% .when)) {
+    .rxHistStop(.h$var[.r][.timed][1L], "when it changes with time and a dose or switch time moves with a parameter")
+  }
+  .use <- intersect(.read, .moves)
   if (length(.use) == 0L) {
     return(NULL)
   }
   .w <- .h$name %in% .use
   if (any(.rxSEres(setdiff(rxState(model), .state)) %in% unlist(.fs[.w]))) {
     .rxHistStop(.h$var[.w][1L], "when it reads a linCmt() compartment")
-  }
-  # a record at a time that moves with a parameter: the value it stores moves with that time as well
-  .timed <- .rxHistTimed(vapply(.val[.w], as.character, ""), .rxSEres(.state))
-  .when <- .syms(c(.ev[grepl("^rx_(lag|rate|dur)_", names(.ev)) | .mt], model$..tswVal))
-  if (any(.timed) && any(c(.rxSEres(params), .rxSEres(.state)) %in% .when)) {
-    .rxHistStop(.h$var[.w][.timed][1L], "when it changes with time and a dose or switch time moves with a parameter")
   }
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE], event = any(.use %in% .evRead))
 }
@@ -152,13 +178,13 @@
 #' @return nothing
 #' @noRd
 .rxHistRefuse <- function(object, params, what) {
-  .call <- grepl("(^|[^A-Za-z0-9_.])(lag|diff)0?\\(", rxNorm(rxModelVars(object)))
-  if (!.call || is.null(.rxHistName(rxModelVars(rxPrune(object)))$hist)) {
+  .call <- grepl("(^|[^A-Za-z0-9_.])(lag|diff|lead|first|last)0?\\(", rxNorm(rxModelVars(object)))
+  if (!.call || is.null(.rxHistName(rxModelVars(rxPrune(object)), params)$hist)) {
     return(invisible())
   }
-  .m <- .rxLoadPrune(object, FALSE, promoteLinSens = FALSE, histName = TRUE)
+  .m <- .rxLoadPrune(object, FALSE, promoteLinSens = FALSE, histName = params)
   .rxInjectMatExpOdes(.m)
-  .i <- .rxHistSensInfo(.m, params)
+  .i <- .rxHistSensInfo(.m, params, timed = FALSE)
   if (!is.null(.i)) {
     .rxHistStop(.i$hist$var[1L], what)
   }
@@ -275,6 +301,16 @@
         }
         next
       }
+      if (.h$var[.i] %in% unlist(vars)) {
+        # a parameter: 1 where the record exists
+        .to <- if (length(.p) == 1L) {
+          paste0("1-is.na(", sub("0(", "(", .rxHistCall(.h[.i, ]), fixed = TRUE), ")")
+        } else {
+          "0"
+        }
+        .pre <- c(.pre, paste0(.hs, "=", .to))
+        next
+      }
       .vs <- .rxHistSym(.h$var[.i], .p)
       if (is.na(.post[.vs])) {
         .v <- info$val[[.i]]
@@ -304,20 +340,33 @@
 #' @noRd
 .rxHistEventExpr <- function(tabs, obj) {
   .l <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
-  .re <- "^([A-Za-z.][A-Za-z0-9_.]*)=(?:(lag0?)\\(([A-Za-z.][A-Za-z0-9_.]*)(?:,1)?\\)|0);$"
+  .re <- paste0(
+    "^([A-Za-z.][A-Za-z0-9_.]*)=(?:(1-is\\.na\\()?((?:lag|lead|first|last)0?)",
+    "\\(([A-Za-z.][A-Za-z0-9_.]*)(?:,([0-9]+))?\\)\\)?|0);$"
+  )
   .m <- regmatches(.l, regexec(.re, .l, perl = TRUE))
-  .m <- .m[lengths(.m) == 4L]
+  .m <- .m[lengths(.m) == 6L]
   if (length(.m) == 0L) {
     return(tabs)
   }
   .m <- do.call(rbind, .m)
   # a variable assigned again is not that history value
   .m <- .m[.m[, 2L] %in% names(which(table(sub("=.*$", "", .l)) == 1L)), , drop = FALSE]
-  .m <- .m[nzchar(.m[, 3L]) | startsWith(.m[, 2L], "rx__sens_rx__hist"), , drop = FALSE]
-  if (!any(nzchar(.m[, 3L]))) {
+  .m <- .m[nzchar(.m[, 4L]) | startsWith(.m[, 2L], "rx__sens_rx__hist"), , drop = FALSE]
+  if (!any(nzchar(.m[, 4L]))) {
     return(tabs)
   }
-  .to <- ifelse(nzchar(.m[, 3L]), paste0(.m[, 3L], "_", .m[, 4L], "1(", .m[, 4L], ")"), "0.0")
+  .one <- .m[, 6L] %in% c("", "1")
+  .to <- paste0(
+    .m[, 4L],
+    "_",
+    .m[, 5L],
+    ifelse(.one, "1(", "("),
+    .m[, 5L],
+    ifelse(.one, ")", paste0(",", .m[, 6L], ")"))
+  )
+  .to <- ifelse(nzchar(.m[, 3L]), paste0("(ISNA(", .to, ") ? 0.0 : 1.0)"), .to)
+  .to[!nzchar(.m[, 4L])] <- "0.0"
   names(.to) <- .m[, 2L]
   .sub <- function(x) {
     .g <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z.][A-Za-z0-9_.]*", x, perl = TRUE)
@@ -361,19 +410,25 @@
   invisible()
 }
 
+# The refusals that need the events; every solve passes here, also one from or to a serialized file.
+.rxHistSolveGuard <- function(object, events, interp) {
+  if (is.data.frame(events)) {
+    .rxHistInfusionGuard(object, events)
+    .rxHistCovGuard(object, events, interp)
+  }
+  invisible()
+}
+
 #' Refuse infusions whose f() has no exact sensitivity with a history value
 #'
 #' An infusion reads f() at its start, its stop and when the records are sorted, each with another previous record,
 #' and the stop of a data-rate infusion moves with f().
 #'
 #' @param object solve target
-#' @param events event data (data frame or event table) or `NULL`
+#' @param events event data frame
 #' @return nothing; an error for the unsupported combination
 #' @noRd
 .rxHistInfusionGuard <- function(object, events) {
-  if (!is.data.frame(events)) {
-    return(invisible())
-  }
   .m <- tryCatch(.rxHistModelLines(object), error = function(e) NULL)
   if (length(.m$f) == 0L) {
     return(invisible())
@@ -388,6 +443,89 @@
   .reads <- any(grepl("rx__hist", .m$f, fixed = TRUE))
   if ((.reads && (.rate || any(.col("dur") > 0, na.rm = TRUE))) || (.timed && .rate)) {
     .rxHistStop(.m$var[1L], "with a modeled f() of an infusion")
+  }
+  invisible()
+}
+
+# The columns of the events that change within a subject.
+.rxHistVarying <- function(events, cols) {
+  .id <- which(tolower(names(events)) == "id")
+  .id <- if (length(.id)) as.character(events[[.id[1L]]]) else rep("1", nrow(events))
+  Filter(
+    function(.c) {
+      .x <- as.character(events[[.c]])
+      .w <- !is.na(.x)
+      anyDuplicated(unique(data.frame(.id[.w], .x[.w]))[[1L]]) > 0L
+    },
+    intersect(cols, names(events))
+  )
+}
+
+#' Refuse a history value of a time-varying covariate when a record moves with a parameter
+#'
+#' The record at a moving time stores a value for the next `lag()`, so the right-hand side jumps at that time by the
+#' change of the covariate; no sensitivity has that jump.  Only a calculated variable of a covariate that is carried
+#' forward has none at a lagged dose: it holds the same value on both sides.  The model cannot tell a covariate from a
+#' parameter, so this is checked with the events.
+#'
+#' @param object solve target
+#' @param events event data frame
+#' @param interp `rxControl()$covsInterpolation` (1: carried forward)
+#' @return nothing; an error for the unsupported combination
+#' @noRd
+.rxHistCovGuard <- function(object, events, interp) {
+  .mv <- tryCatch(rxModelVars(object), error = function(e) NULL)
+  .sens <- grep("^rx__sens_", .mv$state, value = TRUE)
+  .call <- "(?<![A-Za-z0-9_.])(?:lag|diff|lead)0?\\(([A-Za-z.][A-Za-z0-9_.]*)[,)]"
+  .txt <- if (length(.sens)) rxNorm(.mv) else ""
+  if (!grepl(.call, .txt, perl = TRUE)) {
+    return(invisible())
+  }
+  .cov <- .rxHistVarying(events, .mv$params)
+  if (length(.cov) == 0L) {
+    return(invisible())
+  }
+  .l <- strsplit(.rxSensNameSE(.txt), "\n", fixed = TRUE)[[1]]
+  .lhs <- sub("=.*$", "", .l)
+  .words <- function(x) unlist(regmatches(x, gregexpr("(?<![A-Za-z0-9_.])[A-Za-z.][A-Za-z0-9_.]*", x, perl = TRUE)))
+  # the lines, and the names in them, that the lines `w` depend on
+  .needs <- function(w) {
+    repeat {
+      .new <- setdiff(which(.lhs %in% .words(sub("^[^=]*=", "", .l[w]))), w)
+      if (length(.new) == 0L) {
+        return(list(line = .l[w], words = .words(sub("^[^=]*=", "", .l[w]))))
+      }
+      w <- c(w, .new)
+    }
+  }
+  .read <- .needs(grep("^(d/dt|[fF])\\(", .l))$line
+  .var <- unique(sub(.call, "\\1", unlist(regmatches(.read, gregexpr(.call, .read, perl = TRUE))), perl = TRUE))
+  # name the model's own variable in the message, not its sensitivity
+  .var <- .var[order(startsWith(.var, "rx__sens_"))]
+  .of <- lapply(.var, function(.v) if (.v %in% .lhs) intersect(.cov, .needs(which(.lhs == .v))$words) else .v)
+  .par <- c(.mv$state, sub("__$", "", unlist(strsplit(sub("^rx__sens_.*?_BY_", "", .sens, perl = TRUE), "_BY_"))))
+  .moves <- function(re) any(vapply(grep(re, .l), function(.w) any(.needs(.w)$words %in% .par), NA))
+  .col <- function(nm) {
+    .w <- which(tolower(names(events)) == nm)
+    if (length(.w)) suppressWarnings(as.numeric(events[[.w[1L]]])) else 0
+  }
+  .rate <- any(.col("rate") != 0, na.rm = TRUE) || any(.col("evid") >= 10000, na.rm = TRUE)
+  .all <- .moves("^mtime\\(") || (.rate && .moves("^(rate|dur|[fF])\\("))
+  .lag <- .moves("^alag\\(")
+  .how <- as.character(.mv$interp[.cov])
+  .locf <- .cov[.how == "locf" | (.how == "default" & identical(as.integer(interp), 1L))]
+  for (.i in seq_along(.var)) {
+    .c <- intersect(.of[[.i]], .cov)
+    if (length(.c) > 0L && (.all || (.lag && !(.var[.i] %in% .lhs && all(.c %in% .locf))))) {
+      .rxHistStop(
+        .var[.i],
+        paste0(
+          "when it reads the time-varying covariate '",
+          .c[1L],
+          "' and a dose or switch time moves with a parameter"
+        )
+      )
+    }
   }
   invisible()
 }

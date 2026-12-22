@@ -5366,23 +5366,29 @@ rxSolve.default <- function(
     .ctl["serializeFile"] <- list(NULL)
   }
 
-  .callSolve <- function() {
-    ## Event ("jump") sensitivities: push the model's runtime dims to the solver
-    ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
-    ## jumps.  No-op (active=0) for fd / models without jump info.
-    ## rxSolve(model, events) passes the events as `params`
-    .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
-      .eventsForSolve
-    } else if (is.matrix(.eventsForSolve)) {
-      as.data.frame(.eventsForSolve)
+  ## rxSolve(model, events) passes the events as `params`
+  .guardEvents <- function(events, params) {
+    .ev <- if (inherits(events, "data.frame")) {
+      events
+    } else if (is.matrix(events)) {
+      as.data.frame(events)
     } else if (is.rxEt(params)) {
       as.data.frame(params)
     } else if (inherits(params, "data.frame")) {
       params
     }
+    .rxSensPruneGuard(object, .ev)
+    .rxHistSolveGuard(object, .ev, .ctl$covsInterpolation)
+  }
+
+  .callSolve <- function() {
+    ## Event ("jump") sensitivities: push the model's runtime dims to the solver
+    ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
+    ## jumps.  No-op (active=0) for fd / models without jump info.
     .rxSensSymmetricGuard(object)
-    .rxSensPruneGuard(object, .guardEv)
-    .rxHistInfusionGuard(object, .guardEv)
+    if (!.isSer) {
+      .guardEvents(.eventsForSolve, params)
+    }
     .rxSetEventSensDims(object)
     .band <- .rxSetBand(object, .ctl)
     on.exit(.rxRestoreBand(.band), add = TRUE)
@@ -5399,6 +5405,7 @@ rxSolve.default <- function(
       .bundleParams <- if (!is.null(.bundle$params)) .bundle$params else .replayFallbackParams
       .bundleEvents <- if (!is.null(.bundle$events)) .bundle$events else .replayFallbackEvents
       .bundleInits <- if (!is.null(.bundle$inits)) .bundle$inits else .replayFallbackInits
+      .guardEvents(.bundleEvents, .bundleParams)
       if (
         inherits(.bundleEvents, "data.frame") &&
           !is.null(attr(.bundleEvents, "rxHomGroups", exact = TRUE)) &&
@@ -5453,6 +5460,7 @@ rxSolve.default <- function(
 
   .callSerializeOnly <- function(file) {
     .rxAssertSerializeFileWritable(file)
+    .guardEvents(.eventsForSolve, params)
     .saveCtl <- .ctl
     .saveCtl$serializeFile <- file
     # releases the lock the setup-only solve took
