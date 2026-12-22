@@ -246,10 +246,11 @@ rxTest({
     .ready()
     # (the model, the solves and the reference: helper-adjoint-pairs.R)
     .h <- .adjPairsHarness()
-    .M <- .h$.mk("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
+    # (the rate cancels between the two sides of the bolus unless both go into the compartment whose equation is not
+    # linear)
+    .M <- .h$.mk("alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
     .p <- .h$.p3
-    .l1 <- exp(-0.7 + 0.4 * .p$eka[1] - 0.2 * .p$ecl[1] + 0.1 * .p$eka[1] * .p$ecl[1])
-    .ev0 <- .h$.ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(4, 4, 4))
+    .ev0 <- .h$.ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"), at = list(4, 4, 4))
     .ev0$rate <- 0
     .n <- 3L
     .lay <- rep(1L, 64L)
@@ -258,12 +259,14 @@ rxTest({
       .ctl(1L, 0L, NULL)
       .ctl(0L, 0L)
     })
-    # an infusion that starts at the landing time, and one that stops there; into each compartment
-    for (.cmt in c("central", "depot")) {
+    # an infusion that starts with the bolus, and one that stops there (both move with the lag); the bolus first or last
+    for (.first in c(TRUE, FALSE)) {
       for (.back in c(0, 2)) {
-        .ev <- rbind(.ev0, data.frame(id = 1, time = 4 + .l1 - .back, evid = 1, amt = 20, cmt = .cmt, rate = 10))
+        .inf <- data.frame(id = 1, time = 4 - .back, evid = 1, amt = 20, cmt = "central", rate = 10)
+        .ev <- if (.first) rbind(.ev0, .inf) else rbind(.inf, .ev0)
         .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
         .ref <- suppressWarnings(.h$.run(.M, .p, .ev))
+        expect_true(all(is.finite(unlist(.ref$pair))))
         .ctl(0L, .n)
         .ctl(1L, 0L, .lay)
         # the same solve, asked to keep its record: it has no sweep
@@ -276,7 +279,7 @@ rxTest({
         }
         .rep <- suppressWarnings(.h$.run(.M, .p, .ev))
         expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
-        expect_identical(.rep$pair, .ref$pair, info = paste(.cmt, .back))
+        expect_identical(.rep$pair, .ref$pair, info = paste(.first, .back))
       }
     }
   })
