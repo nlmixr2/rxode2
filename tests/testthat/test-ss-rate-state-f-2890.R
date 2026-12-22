@@ -49,6 +49,34 @@ rxTest({
     }
   })
 
+  test_that("the dose history is the one a fixed-duration infusion leaves", {
+    # the cycles start neither the dose early nor count it again; 100/ii lasts ii
+    .hist <- function(f, lag) {
+      .ssWinMod(paste0(f, "\nd/dt(n) <- dosenum()\nd/dt(a) <- tad0(depot)"), lag)
+    }
+    for (.lag in list(NULL, 5)) {
+      for (.rate in c(10, 100 / 24)) {
+        .want <- .ssWinSolve(
+          .hist("f(depot) <- 1", .lag),
+          et(
+            time = .ssWinT0,
+            amt = 100,
+            dur = 100 / .rate,
+            cmt = "depot",
+            ss = 1,
+            ii = .ssWinIi
+          )
+        )
+        for (.fun in c("f(depot) <- 1", .f)) {
+          .s <- .ssWinSolve(.hist(.fun, .lag), .ssWinDose(.rate))
+          .label <- paste(.fun, .rate, "lag", format(.lag))
+          expect_equal(diff(.s$n), diff(.want$n), tolerance = 1e-6, label = paste(.label, "dosenum()"))
+          expect_equal(diff(.s$a), diff(.want$a), tolerance = 1e-6, label = paste(.label, "tad0()"))
+        }
+      }
+    }
+  })
+
   test_that("a linCmt() model agrees", {
     .m <- rxode2("ka <- 0.8\ncl <- 1\nv <- 10\nf(depot) <- 1/(1 + 0.01*central)\ncc <- linCmt(ka, cl, v)\n")
     for (.rate in c(10, 3)) {
