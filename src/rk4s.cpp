@@ -51,6 +51,23 @@ struct rk4sDelayStep {
   }
   ~rk4sDelayStep() { rk4sDsInd = pi; rk4sDsT0 = p0; rk4sDsT1 = p1; }
 };
+// The resets around time t (records' clock), kept on the subject until a t outside them: the last one at or before t
+// (adjClkLast, at adjClkT0, restarting time when adjClkNew) and the first after it (at adjClkT1); adjClkN resets and
+// adjClkK restarts up to t.
+static inline void rxAdjClockFind(rx_solving_options_ind *ind, double t) {
+  if (t >= ind->adjClkT0 && t < ind->adjClkT1) return;
+  rx_solve *rx = &rx_global;
+  ind->adjClkLast = -1; ind->adjClkN = 0; ind->adjClkK = 0; ind->adjClkNew = 0;
+  ind->adjClkT0 = R_NegInf; ind->adjClkT1 = R_PosInf;
+  for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
+    if (getEvid(ind, raw) != 3) continue;
+    const double tr = getAllTimes(ind, raw);
+    if (tr > t) { ind->adjClkT1 = tr; break; }
+    ind->adjClkLast = raw; ind->adjClkT0 = tr; ind->adjClkN++;
+    ind->adjClkNew = rxResetRestarts(rx, ind, raw);
+    ind->adjClkK += ind->adjClkNew;
+  }
+}
 // While in scope, the subject is on the clock it had at time t (records' clock) of the forward solve: a reset
 // that restarts time changes it, and the backward sweeps run after the last one (rxode2#2821).  An evaluation in
 // a step (rk4sDelayStep) is on that step's clock, also at an end that is a reset's time.
@@ -66,31 +83,28 @@ struct rxAdjStepClock {
   ~rxAdjStepClock() { rxAdjStepInd = NULL; }
 };
 struct rxAdjClock {
-  rx_solving_options_ind *ind; double shift, segT, ssT; int segNew;
-  rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0) {
+  rx_solving_options_ind *ind; double shift, segT, ssT; int segNew, iniK;
+  rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0), iniK(0) {
     rx_solve *rx = &rx_global;
     if (rx->maxShift == 0.0 || ind_ == NULL) return;
     if (ind_ == rxAdjSsInd && t != rxAdjSsT) return;   // (curShift is 0)
     ind = ind_;
-    shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew;
+    shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew; iniK = ind->delayIniK;
     if (rk4sDsInd == ind && rk4sDsT1 != rk4sDsT0 && (t == rk4sDsT0 || t == rk4sDsT1)) t = 0.5 * (rk4sDsT0 + rk4sDsT1);
     if (ind == rxAdjStepInd) t = rxAdjStepT0;
-    ind->curShift = 0.0; ind->delaySegT = R_NegInf; ind->delaySegNew = 0;
-    int last = -1;
-    for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
-      if (getEvid(ind, raw) != 3) continue;
-      if (getAllTimes(ind, raw) > t) break;
-      ind->curShift -= rx->maxShift;
-      last = raw;
-    }
-    if (last < 0) return;
-    if (getAllTimes(ind, last) == segT) { ind->delaySegT = segT; ind->delaySegNew = segNew; return; }
+    rxAdjClockFind(ind, t);
+    ind->curShift = -rx->maxShift * ind->adjClkN;
+    if (!rx->op->hasDelay) return;
+    if (ind->adjClkK != iniK) { ind->delayIniK = ind->adjClkK; rxDelayIniLoad(rx, ind); }
+    if (ind->adjClkLast < 0) { ind->delaySegT = R_NegInf; ind->delaySegNew = 0; return; }
+    if (ind->adjClkT0 == segT) return;
     ind->delaySsT = R_PosInf;   // (of the last reset's steady state)
-    rxDelaySegStart(rx, ind, last);
+    ind->delaySegT = ind->adjClkT0; ind->delaySegNew = ind->adjClkNew;
   }
   ~rxAdjClock() {
     if (ind == NULL) return;
     ind->curShift = shift; ind->delaySegT = segT; ind->delaySsT = ssT; ind->delaySegNew = segNew;
+    if (ind->delayIniK != iniK) { ind->delayIniK = iniK; rxDelayIniLoad(&rx_global, ind); }
   }
 };
 // the model's right-hand side in a backward sweep, on the clock of time t
@@ -110,10 +124,11 @@ static inline double rxAdjDelayArrive(rx_solving_options_ind *ind, double t, dou
   rx_solve *rx = &rx_global;
   double xi = t + tau;
   if (rx->maxShift == 0.0) return xi;
-  for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
-    if (getEvid(ind, raw) != 3 || getAllTimes(ind, raw) <= t) continue;
-    if (rxResetRestarts(rx, ind, raw)) return (xi < getAllTimes(ind, raw)) ? xi : R_PosInf;
-    if (xi < getAllTimes(ind, raw) - rx->maxShift) break;
+  for (rxAdjClockFind(ind, t); ind->adjClkT1 < R_PosInf;) {
+    const double tr = ind->adjClkT1;
+    if (xi < tr - rx->maxShift) break;
+    rxAdjClockFind(ind, tr);
+    if (ind->adjClkNew) return (xi < tr) ? xi : R_PosInf;
     xi += rx->maxShift;
   }
   return xi;

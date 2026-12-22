@@ -399,6 +399,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->delaySegT = R_NegInf;
     ind->delaySegNew = 0;
     ind->delayIniK = 0;
+    ind->adjClkT0 = R_PosInf;
+    ind->adjClkT1 = R_NegInf;
     if (inLhs == 1) rxDelayIniLoad(rx, ind);
     if (inLhs == 0) ind->delaySsT = R_PosInf; // the output pass reads the solve's history
 		rxSubjConstReset(ind);
