@@ -746,6 +746,7 @@ struct rx_solving_options_ind_s {
   double  adjClkT1;
   int     adjClkN;
   int     adjClkNew;
+  int     adjClkRaw;
   int     adjClkOn; // 1 in the backward sweeps: the forward solve keeps its own clock
 };
 
