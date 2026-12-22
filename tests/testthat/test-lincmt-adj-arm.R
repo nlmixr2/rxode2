@@ -2,7 +2,7 @@ rxTest({
   # The hook of the linCmt() costate sweep (rxode2LinCmtAdjSet(), pointer slot 149): the C++ side arms it and counts
   # the calls and the tape rows of every subject.
   test_that("the hook of the linCmt() costate sweep has its slot in the pointer table", {
-    expect_identical(names(.rxode2ptrs())[150], "rxode2LinCmtAdjSet")
+    expect_identical(names(.rxode2ptrs())[150], "rxode2LinCmtAdjArm")
   })
 
   # the tape's entries come with rxode2lincmt's costate sweep; an older one has nothing to arm
