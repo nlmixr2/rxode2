@@ -714,6 +714,11 @@ static inline double _powerD34(double x, double lambda, int yj0, double low, dou
   t = _powerD(x, lambda, inner, low, high);
   if (yj >= 8) {
     _bcD4(t, lambda, g);
+    if (t <= _eps) {
+      // clamped: g' and g'' are constants in rxTBSd2 = g''*p'^2 + g'*p''
+      if (order == 3) return 2.0*g[2]*p[1]*p[2] + g[1]*p[3];
+      return 2.0*g[2]*(p[2]*p[2] + p[1]*p[3]) + g[1]*p[4];
+    }
   } else {
     _yjD4(t, lambda, g);
   }

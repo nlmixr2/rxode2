@@ -230,8 +230,9 @@ rxTest({
       if (yjc == 1) {
         x <- c(-3, -0.5, x)
       }
-      if (yjc %in% 4:7) {
-        x <- c(0.15, x)
+      # (for codes 8 and 9 the inner value at 0.3 is negative, so the Box-Cox part is clamped)
+      if (yjc %in% 4:9) {
+        x <- c(0.3, x)
       }
       for (lambda in c(2, 1, 0.5, 0)) {
         r <- .tbs34(x, lambda, yjc)
