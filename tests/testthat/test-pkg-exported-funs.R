@@ -302,12 +302,15 @@ rxTest({
     .writeMmPackage(.pkgDir)
 
     ## -- install ----------------------------------------------------------
-    .out <- system2(
-      file.path(R.home("bin"), "R"),
-      args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", .libDir), .pkgDir),
-      env = paste0("R_LIBS=", paste(c(.libDir, .libPaths()), collapse = .Platform$path.sep)),
-      stdout = TRUE,
-      stderr = TRUE
+    # system2(env=) is not applied on Windows: set the variable for this process
+    .out <- withr::with_envvar(
+      c(R_LIBS = paste(c(.libDir, .libPaths()), collapse = .Platform$path.sep)),
+      system2(
+        file.path(R.home("bin"), "R"),
+        args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", .libDir), .pkgDir),
+        stdout = TRUE,
+        stderr = TRUE
+      )
     )
     if (!any(grepl("DONE \\(mm\\)", .out))) {
       skip(paste0("mm package failed to install (C compiler issue?):\n", paste(.out, collapse = "\n")))
@@ -481,12 +484,15 @@ rxTest({
 
     .writeMmPackage(.pkgDir)
 
-    .out <- system2(
-      file.path(R.home("bin"), "R"),
-      args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", .libDir), .pkgDir),
-      env = paste0("R_LIBS=", paste(c(.libDir, .libPaths()), collapse = .Platform$path.sep)),
-      stdout = TRUE,
-      stderr = TRUE
+    # system2(env=) is not applied on Windows: set the variable for this process
+    .out <- withr::with_envvar(
+      c(R_LIBS = paste(c(.libDir, .libPaths()), collapse = .Platform$path.sep)),
+      system2(
+        file.path(R.home("bin"), "R"),
+        args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", .libDir), .pkgDir),
+        stdout = TRUE,
+        stderr = TRUE
+      )
     )
     if (!any(grepl("DONE \\(mm\\)", .out))) {
       skip(paste0("mm package failed to install:\n", paste(.out, collapse = "\n")))
