@@ -5555,6 +5555,10 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
 
 ### Sensitivities
 
+- Adjoint sensitivities (`liblsodaadj` and the one-step `s` methods): a fixed-duration infusion with a modeled
+  `f()` that a reset (`evid = 3`/`4`) or a steady-state dose cancelled kept its bioavailability term after that
+  record, so the sensitivity to the parameters of `f()` was wrong without a message.
+
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`
   after a steady-state dose: the Jacobian columns nobody requested were
