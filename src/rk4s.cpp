@@ -25,12 +25,17 @@ static thread_local void *rxAdjLhsCtx = NULL;
 // steps land on the delay breakpoints, so a stage's delayed time can fall exactly on a jump of the history.
 static thread_local rx_solving_options_ind *rk4sDsInd = NULL;
 static thread_local double rk4sDsT0 = 0.0, rk4sDsT1 = 0.0;
+// Is the stage time t at the step's end t1?  A node summed from the A row can miss 1 by rounding (dop853s); the node
+// itself is kept, so the solve is unchanged, and only the side delay() reads is decided with this tolerance.
+static inline bool rk4sAtStepEnd(double t, double t0, double t1) {
+  return fabs(t - t1) <= 1e-12 * fabs(t1 - t0) + 4 * DBL_EPSILON * fabs(t1);
+}
 static inline double rk4sDelaySide(double t) {
   rx_solving_options_ind *ind = rk4sDsInd;
   if (ind == NULL || !ind->delayHistOn || rk4sDsT1 == rk4sDsT0) return 0.0;
   double d = 1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
   if (t == rk4sDsT0) return (rk4sDsT1 > rk4sDsT0) ? d : -d;
-  if (t == rk4sDsT1) return (rk4sDsT1 > rk4sDsT0) ? -d : d;
+  if (rk4sAtStepEnd(t, rk4sDsT0, rk4sDsT1)) return (rk4sDsT1 > rk4sDsT0) ? -d : d;
   return 0.0;
 }
 struct rk4sDelayStep {
@@ -7759,9 +7764,6 @@ static rksTableau rksGetTableau(int method) {
   case 205: rksTableauF78(T); break;   // f78s -- adaptive Fehlberg 7(8)
   default:  rksTableauRk4(T); break;
   }
-  // A node summed from the A row can miss 1 by rounding; a delay() stage at the step's end is then not read from
-  // the left, and rxDelayD() takes the slope after a kink of the history.
-  for (int i = 0; i < T.s; ++i) if (fabs(T.c[i] - 1.0) < 1e-12) T.c[i] = 1.0;
   if (T.adaptive && !T.rosenbrock && !T.implicitRK) { T.stabRe = rksStabRe(method, T); rksStabArg(method, T, T.stabArg); }
   return T;
 }
@@ -8780,7 +8782,7 @@ struct rk4s_dde {
   void stage(size_t n, int i, const double *w, std::vector<double> &mu) {
     if (!exact) return;
     size_t k = stOff[n] + i; double h = rec->h[n], c = sC[k], ts = rec->t0[n] + c * h;
-    int side = (c == 0.0) ? 1 : ((ts == rec->t0[n] + h) ? -1 : 0);
+    int side = (c == 0.0) ? 1 : (rk4sAtStepEnd(ts, rec->t0[n], rec->t0[n] + h) ? -1 : 0);
     for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfx], &sTAU[k*nfx], a, w[a], mu, 0);
   }
   // The frozen J of Rosenbrock step n (at its start) reads the history: with w the cotangent of stage i's
