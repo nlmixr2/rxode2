@@ -306,7 +306,13 @@
   .l <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
   .re <- "^([A-Za-z.][A-Za-z0-9_.]*)=(?:(lag0?)\\(([A-Za-z.][A-Za-z0-9_.]*)(?:,1)?\\)|0);$"
   .m <- regmatches(.l, regexec(.re, .l, perl = TRUE))
-  .m <- do.call(rbind, .m[lengths(.m) == 4L])
+  .m <- .m[lengths(.m) == 4L]
+  if (length(.m) == 0L) {
+    return(tabs)
+  }
+  .m <- do.call(rbind, .m)
+  # a variable assigned again is not that history value
+  .m <- .m[.m[, 2L] %in% names(which(table(sub("=.*$", "", .l)) == 1L)), , drop = FALSE]
   .m <- .m[nzchar(.m[, 3L]) | startsWith(.m[, 2L], "rx__sens_rx__hist"), , drop = FALSE]
   if (!any(nzchar(.m[, 3L]))) {
     return(tabs)
