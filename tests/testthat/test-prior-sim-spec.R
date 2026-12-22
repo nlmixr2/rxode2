@@ -99,6 +99,25 @@ rxTest({
     expect_equal(.s$omegaNu[[2]]$nu, 4)
   })
 
+  test_that("an explicit inverse Wishart scale is what the block is drawn around (#2847)", {
+    skipIfOldLotri()
+    .u <- .withPrior(.base(), "eta.cl", "invWishart(20, lotri(eta.v + eta.cl ~ c(0.2, 0.05, 0.5)))")
+    .u <- .withPrior(.u, "eta.ka", "invWishart(4)")
+    .om <- .rx$.rxPriorOmegaLotri(.u, .rx$.rxPriorOmegaNu(.u))
+    .nm <- c("eta.cl", "eta.v")
+    expect_equal(.om[[1]], matrix(c(0.5, 0.05, 0.05, 0.2), 2, 2, dimnames = list(.nm, .nm)))
+    expect_equal(unname(.om[[2]][1, 1]), 0.6)
+    expect_equal(vapply(attr(.om, "lotri"), function(x) x$nu, double(1), USE.NAMES = FALSE), c(20, 4))
+
+    ## `cvPost()` does not draw `nu <= 1`, so that block stays at its estimate
+    .u <- .withPrior(.base(), "eta.ka", "invWishart(1, 5)")
+    .om <- .rx$.rxPriorOmegaLotri(.u, .rx$.rxPriorOmegaNu(.u))
+    expect_equal(unname(.om[[2]][1, 1]), 0.6)
+
+    .u <- .withPrior(.base(), "eta.cl", "invWishart(20, 0.3)")
+    expect_error(.rx$.rxPriorSimSpec(.u, list()), "cannot simulate.*1x1, but the omega block is 2x2")
+  })
+
   test_that("an improper inverse Wishart on a block is an error", {
     skipIfOldLotri()
     ## a 2x2 block needs more than 1 degree of freedom; 'lotri' checks

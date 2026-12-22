@@ -10,6 +10,13 @@
 
 ## New features
 
+- `rxPriorLogDensity()`, `rxPriorBuildSpec()` and `rxSolve()`'s prior
+  simulation now use an explicit inverse-Wishart scale, e.g.
+  `prior(eta.cl) ~ invWishart(10, 0.3)` or a matrix/`lotri()` for a block, so
+  updating the omega estimates does not change the prior.  The density used to
+  refuse it and the simulation ignored it; `invWishart(nu)` still uses the
+  block's own values (#2847).
+
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
   and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.
