@@ -179,6 +179,31 @@ rxTest({
     .Mfn <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)", "wt2 = WT"))
     .expectPairs(suppressWarnings(.run(.Mfn, .p3, .evb, covsInterpolation = "linear")))
   })
+  test_that("f(), rate() and dur() that read the time under a lag time that reads a direction", {
+    # a bolus and an infusion with a data duration read f() where they land, t + lag(p): its rows are composed along the
+    # lag; f() of a fixed rate, rate() and dur() are read at the dose's record
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .f <- "f(depot) = exp(0.5*eka - 0.3*ecl*ecl - 0.05*t*exp(0.3*ecl))"
+    .ev <- function(rate = 0, what = "rate") {
+      .e <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+      .e[[what]] <- ifelse(.e$amt == 40, rate, 0)
+      .e
+    }
+    # (a bioavailability that reads the time only, and one that reads the directions as well)
+    .Mt <- .mk(c(.lag, "f(depot) = exp(-0.05*t)"))
+    .M <- .mk(c(.lag, .f))
+    .expectPairs(.run(.Mt, .p3, .ev()))
+    .r <- .run(.M, .p3, .ev())
+    .expectPairs(.r)
+    expect_identical(.run(.M, .p3, .ev(), cores = 4L)$pair, .r$pair)
+    # two boluses landing together
+    .expectPairs(.run(.M, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = c(40, 20), cmt = "depot"))))
+    # infusions: a data duration, a fixed rate, a modeled rate and a modeled duration
+    .expectPairs(.run(.M, .p3, .ev(1.5, "dur")))
+    .expectPairs(.run(.M, .p3, .ev(20)))
+    .expectPairs(.run(.mk(c(.lag, .f, "rate(depot) = 20*exp(0.2*eka - 0.03*t)")), .p3, .ev(-1)))
+    .expectPairs(.run(.mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)")), .p3, .ev(-2)))
+  })
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()
     .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
