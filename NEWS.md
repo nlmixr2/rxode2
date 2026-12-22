@@ -1562,6 +1562,10 @@
   partial, with its delayed-state term, by a central difference in time instead
   of refusing the model (#1922).
 - The second-order event sensitivities of a bolus whose `f()` reads a state are
+- The event sensitivities (first to third order) of an infusion with its rate
+  in the data now read the derivatives of an `f()` that reads a state at the
+  state its start saw, not the one at its stop (#2890).
+
   now right; the second derivatives of `f()` were read after the dose had already
   changed the first-order sensitivities (#2810).
 - The event sensitivities of a bolus, replace or multiply dose whose `f()` reads a
