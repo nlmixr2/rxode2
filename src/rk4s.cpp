@@ -8809,7 +8809,7 @@ static inline double radau_try_step(rx_solving_options_ind *ind, t_dydt dydt, in
 static inline bool radau_reject(rx_solving_options_ind *ind, rk4s_rec *rec, size_t nA, bool conv, double err,
                                 double fac, double cdt, double t, int &nrej, double &dta) {
   if (conv) { rxMemResize(adjointSweep, rec->a, nA); rec->t0.pop_back(); rec->h.pop_back();
-    rec->fx0.resize(rec->t0.size() * rec->fxN); }
+    rec->fx0.resize(rec->fx0.size() - rec->fxN); }   // (only the Radau steps of a composite have one)
   dta = cdt * (conv && R_FINITE(err) ? fac : 0.5);
   if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) {
     rxSolverFail(ind);
@@ -10771,6 +10771,41 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
 // stages).  Per step: rebuild M_{ij} = delta_ij I - h A_ij J(u_i), factor; the
 // transpose solves M^T z = h b (x) lam (coupled (s*n)x(s*n)), then
 // ybar = lam + sum_i J(u_i)^T z_i and mu += sum_i F_p(u_i)^T z_i.
+// The implicit-RK step's M = I - h (A x f_x(u_i)), row-major (s n)^2, factored in place (FX: the s stage Jacobians)
+static inline void rksImpFactor(const rksTableau &T, double h, int n, const double *FX, double *Mn, int *piv) {
+  const int s = T.s, sn = s*n;
+  for (int i = 0; i < s; ++i) {
+    const double *Ji = &FX[i*n*n];
+    for (int j = 0; j < s; ++j) {
+      const double aij = T.A[i*s+j];
+      for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b)
+        Mn[(i*n+a)*sn + (j*n+b)] = ((i==j && a==b) ? 1.0 : 0.0) - h*aij*Ji[a*n+b];
+    }
+  }
+  luFactor(Mn, sn, piv);
+}
+
+// One implicit-RK step transposed: M^T z = h b (x) lam, ybar = lam + sum_i f_x(u_i)^T z_i, mu += sum_i f_p(u_i)^T z_i;
+// stage(i, z_i) adds the stage's other forcings
+template <class Stage>
+static inline void rksImpTranspose(const rksTableau &T, double h, int n, int np, const double *FX, const double *FP,
+                                   const double *Mn, const int *piv, const double *lam, double *z, double *ybar,
+                                   double *mu, Stage stage) {
+  const int s = T.s;
+  for (int i = 0; i < s; ++i) { double hb = h*T.b[i]; for (int m = 0; m < n; ++m) z[i*n+m] = hb*lam[m]; }
+  luSolveT(Mn, s*n, piv, z);
+  for (int c = 0; c < n; ++c) ybar[c] = lam[c];
+  for (int i = 0; i < s; ++i) {
+    const double *Ji = &FX[i*n*n], *zi = &z[i*n];
+    for (int c = 0; c < n; ++c) { double v = 0; for (int a = 0; a < n; ++a) v += Ji[a*n+c]*zi[a]; ybar[c] += v; }
+  }
+  for (int i = 0; i < s; ++i) {
+    const double *Fpi = &FP[i*n*np], *zi = &z[i*n];
+    for (int p = 0; p < np; ++p) { double v = 0; for (int a = 0; a < n; ++a) v += Fpi[a*np+p]*zi[a]; mu[p] += v; }
+    stage(i, zi);
+  }
+}
+
 static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                 int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                                 int fxOff, int fpOff, int dfOff, int sensOff,
@@ -10871,13 +10906,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
       for (int i = 0; i < s; ++i)
         rk4s_eval_jac(cSub, rec.t0[nn] + T.c[i]*h, &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind,
           &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp], &rec, nn);
-      double *Mn = &Mf[nn*sn*sn];
-      for (int i = 0; i < s; ++i) { const double *Ji = &FX[(nn*s+i)*nfx];
-        for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];
-          for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b)
-            Mn[(i*n+a)*sn + (j*n+b)] = ((i==j && a==b) ? 1.0 : 0.0) - h*aij*Ji[a*n+b];
-        } }
-      luFactor(Mn, sn, &pivf[nn*sn]);
+      rksImpFactor(T, h, n, &FX[nn*s*nfx], &Mf[nn*sn*sn], &pivf[nn*sn]);
     }
   }
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10963,16 +10992,11 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
     if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(nn, 1, &l, &m); return; }
     dde.endState(nn, lamR, muR);
-    double h = rec.h[nn]; const double *Mn = &Mf[nn*sn*sn]; const int *pn = &pivf[nn*sn];
-    for (int i = 0; i < s; ++i) { double hb = h*T.b[i]; for (int m = 0; m < n; ++m) z[i*n+m] = hb*lamR[m]; }
-    luSolveT(Mn, sn, pn, z.data());                    // M^T z = h b (x) lam
-    for (int c = 0; c < n; ++c) ybar[c] = lamR[c];
-    for (int i = 0; i < s; ++i) { const double *Ji = &FX[(nn*s+i)*nfx]; const double *zi = &z[i*n];
-      for (int c = 0; c < n; ++c) { double v = 0; for (int a = 0; a < n; ++a) v += Ji[a*n+c]*zi[a]; ybar[c] += v; } }
-    for (int i = 0; i < s; ++i) { const double *Fpi = &FP[(nn*s+i)*nfp]; const double *zi = &z[i*n];
-      for (int p = 0; p < np; ++p) { double v = 0; for (int a = 0; a < n; ++a) v += Fpi[a*np+p]*zi[a]; muR[p] += v; }
-      dde.stage(nn, i, zi, muR);
-      infM.forcing(nn, zi, muR); }   // infusion and bioavailability forcing
+    rksImpTranspose(T, rec.h[nn], n, np, &FX[nn*s*nfx], &FP[nn*s*nfp], &Mf[nn*sn*sn], &pivf[nn*sn], lamR.data(),
+      z.data(), ybar.data(), muR.data(), [&](int i, const double *zi) {
+        dde.stage(nn, i, zi, muR);
+        infM.forcing(nn, zi, muR);   // infusion and bioavailability forcing
+      });
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     dde.startState(nn, lamR);
     postStep(nn, lamR, muR);
@@ -10999,9 +11023,21 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
 
 // AutoSwitch composite backward: each step was tagged (rec.method) with the
 // method that ran it; precompute each step's transpose data by its method and
-// dispatch per step in the reset sweep (explicit table-driven OR Rosenbrock).
-struct rksStepPre { int method, s, rosen; double h; size_t aOff;
+// dispatch per step in the reset sweep (explicit table-driven, Rosenbrock OR implicit RK).
+// Wlu: the factored W (Rosenbrock) or M (implicit RK); fx0: df/dy at the step's start state
+struct rksStepPre { int method, s, rosen, imp; double h; size_t aOff; const double *fx0;
                     std::vector<double> FX, FP, Wlu, Jp, Jy, kf; rxAdjHeapVec Ftx, Ftp; std::vector<int> piv; };
+// an implicit-RK step's factored M and its start-state df/dy (an explicit or Rosenbrock step's is its stage 0); nImp:
+// the implicit-RK steps before this one, the only steps rec.fx0 holds
+static void compositeImpPre(rksStepPre &P, const rksTableau &Tm, const rk4s_rec &rec, int n, size_t &nImp) {
+  P.fx0 = P.FX.data();
+  if (!P.imp) return;
+  const size_t sn = (size_t)P.s*n, nfx = (size_t)n*n;
+  rxMemResize(adjointSweep, P.Wlu, sn*sn); rxMemResize(adjointSweep, P.piv, sn);
+  rksImpFactor(Tm, P.h, n, P.FX.data(), P.Wlu.data(), P.piv.data());
+  P.fx0 = (nImp + 1)*nfx <= rec.fx0.size() ? &rec.fx0[nImp*nfx] : NULL;
+  ++nImp;
+}
 static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                     int cSub, rk4s_rec &rec, int nBase, int np,
                                     int fxOff, int fpOff, int dfOff, int sensOff,
@@ -11016,9 +11052,10 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   std::vector<double> Ascratch(eff, 0.0);
   std::vector<rksStepPre> pre(nStep);
   rxAdjHeapVec ftWork;
+  size_t nImp = 0;
   for (size_t nn = 0; nn < nStep; ++nn) {
     rksStepPre &P = pre[nn]; P.method = rec.method[nn]; rksTableau Tm = rksGetTableau(P.method);
-    int s = Tm.s; P.s = s; P.rosen = Tm.rosenbrock; P.h = rec.h[nn]; P.aOff = rec.aOff[nn];
+    int s = Tm.s; P.s = s; P.rosen = Tm.rosenbrock; P.imp = Tm.implicitRK; P.h = rec.h[nn]; P.aOff = rec.aOff[nn];
     P.FX.resize(s*nfx); P.FP.resize(s*nfp);
     rxAdjCovStepScope _cs(rec.t0[nn], P.h);
     for (int i = 0; i < s; ++i) {
@@ -11037,6 +11074,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       luFactor(P.Wlu.data(), n, P.piv.data());
       P.kf.assign(&rec.k[rec.kOff[nn]], &rec.k[rec.kOff[nn]] + (size_t)s*n);
     }
+    compositeImpPre(P, Tm, rec, n, nImp);
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
@@ -11062,9 +11100,26 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
                 [&](size_t nn, int i){ return rksGetTableau(pre[nn].method).c[i]; },
                 [&](size_t nn, int i){ return (const double *)&rec.a[rec.aOff[nn] + (size_t)i*n]; });
   for (size_t nn = 0; nn < nStep; ++nn) if (!pre[nn].Ftx.empty()) dde.initFt(op, ind, cSub, fxOff, fpOff, eff, Ascratch, nn, &rec.a[rec.aOff[nn]]);
+  // what every step's transpose ends with: the start state's delay() terms, the window ends and the dose jumps
+  auto postStep = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
+    dde.startState(nn, lamR);
+    infM.offBoundary(nn, lamR.data(), muR);   // infusion and bioavailability off-boundary
+    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, pre[nn].fx0, dx0P,
+      (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+  };
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
     dde.endState(nn, lamR, muR);
     rksStepPre &P = pre[nn]; rksTableau Tm = rksGetTableau(P.method); int s = P.s; double h = P.h;
+    if (P.imp) {
+      rksImpTranspose(Tm, h, n, np, P.FX.data(), P.FP.data(), P.Wlu.data(), P.piv.data(), lamR.data(), kbar.data(),
+        ybar.data(), muR.data(), [&](int i, const double *zi) {
+          dde.stage(nn, i, zi, muR);
+          infM.forcing(nn, zi, muR);
+        });
+      lamR = ybar;
+      postStep(nn, lamR, muR);
+      return;
+    }
     for (int c = 0; c < n; ++c) ybar[c] = lamR[c];
     // explicit: kbar_i = h*b_i*lam;  Rosenbrock: kbar_i = m_i*lam (h absorbed in k_i via W solve).
     for (int i = 0; i < s; ++i) { double bi = P.rosen ? Tm.b[i] : h*Tm.b[i]; for (int m = 0; m < n; ++m) kbar[i*n+m] = bi*lamR[m]; }
@@ -11079,6 +11134,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*rhsbar[a]; muR[p]+=v; }
         dde.stage(nn, i, rhsbar.data(), muR);
         dde.jStage(nn, rhsbar.data(), &P.kf[i*n], muR);
+        infM.forcing(nn, rhsbar.data(), muR);   // infusion and bioavailability forcing
         if (jpOff >= 0) { const double *ki=&P.kf[i*n]; for (int p=0;p<np;++p){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jp[(a*n+b)*np+p]*ki[b]; v+=rhsbar[a]*sb;} muR[p]+=v; } }
         if (jyOff >= 0) { const double *ki=&P.kf[i*n]; for (int c=0;c<n;++c){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jy[(a*n+b)*n+c]*ki[b]; v+=rhsbar[a]*sb;} ybar[c]+=v; } }
         for (int j = 0; j < i; ++j) { double g=Tm.gam[i*s+j]; if (g!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=(g/h)*rhsbar[m]; } }
@@ -11096,13 +11152,10 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     }
     if (ft) { rksFtT(P.Ftx.data(), P.Ftp.data(), ftr.data(), n, np, ybar.data(), muR.data()); dde.ftStep(nn, ftr.data(), muR); }
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
-    dde.startState(nn, lamR);
-    infM.offBoundary(nn, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, P.FX.data(), dx0P,
-      (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    postStep(nn, lamR, muR);
   };
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, pre[from < nStep ? from : nStep - 1].FX.data(), dx0P,
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, pre[from < nStep ? from : nStep - 1].fx0, dx0P,
       boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
