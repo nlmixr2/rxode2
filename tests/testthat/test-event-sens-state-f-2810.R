@@ -98,4 +98,24 @@ rxTest({
     .lag2 <- "alag(depot) <- 0.5 + (tl + 0.6931471805599453)^2\n"
     expect_lt(.err(.ev(amt = 50), 2, .pl, extra = .lag2), 1e-6)
   })
+
+  test_that("a fixed-duration infusion whose f() reads a state", {
+    # the two infusions overlap
+    .e <- et(time = 0, amt = 20, cmt = "central") |>
+      et(time = 1, amt = 100, dur = 3, cmt = "depot") |>
+      et(time = 3, amt = 50, dur = 3, cmt = "depot") |>
+      et(.obs)
+    expect_lt(.err(.e, 1), 1e-6)
+    expect_lt(.err(.e, 2), 1e-6)
+    expect_lt(.err(.e, 1, .pl, extra = .lag), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag, rhs = "*(1 + 0.3*sin(t))*depot/(5 + depot)"), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag, indLin = TRUE), 1e-6)
+  })
+
+  test_that("a pushed fixed-duration infusion whose f() reads a state", {
+    .e <- et(time = 0, amt = 20, cmt = "central") |> et(1) |> et(.obs)
+    .push <- "if (time == 1) {\ninfuseDur(100, 3, 1, 0, 0, 0)\n}\n"
+    expect_lt(.err(.e, 2, .pl, extra = paste0(.lag, .push)), 1e-6)
+  })
 })
