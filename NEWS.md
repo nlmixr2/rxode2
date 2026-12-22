@@ -690,7 +690,10 @@
   inner Hessian in nlmixr2est with `fast = TRUE`, without a message.  They now follow from one table of log
   densities.
 - The `size` of `llikNbinom()` and `llikNbinomMu()`, which may be non-integer, has its exact derivative instead of
-  0, and so does the observation of the continuous densities (before: a finite difference).
+  0, and so does the observation of the continuous densities (before: a finite difference).  The derivatives of a
+  count density truncate the count, as its value does.
+- `rxFromSE()` converts `tetragamma()` and `pentagamma()`.  A third derivative through `lgamma()` inside a registered
+  derivative stopped with "'tetragamma' not supported", so nlmixr2est fell back to finite differences.
 - `rxFromSE(unknownDerivatives = "error")` holds for second and higher derivatives too; they used to turn into a
   finite difference.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.

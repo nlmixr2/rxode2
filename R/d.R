@@ -268,7 +268,9 @@
 
 
 .rxD$llikGeom <- list(
-  NULL,
+  function(x, p) {
+    "0"
+  },
   function(x, p) {
     paste0("llikGeomDprob(", paste(c(x, p), collapse = ", "), ")")
   }
@@ -276,7 +278,9 @@
 
 .rxD$llikXGeom <- list(
   NULL,
-  NULL,
+  function(i, x, p) {
+    "0"
+  },
   function(i, x, p) {
     paste0("llikXGeomDprob(", paste(c(i, x, p), collapse = ", "), ")")
   }
@@ -433,18 +437,19 @@
 )
 
 ## A derivative table entry returning `expr` with its arguments `args`
-## parenthesized: function(x, rate) paste0("(-(1/(", rate, ")^2))")
-.rxDexpr <- function(expr, args) {
+## parenthesized: function(x, rate) paste0("(-(1/(", rate, ")^2))").  The
+## integer arguments `int` are truncated, as the compiled functions do.
+.rxDexpr <- function(expr, args, int = character(0)) {
   .txt <- paste(trimws(deparse(expr, width.cutoff = 500L)), collapse = " ")
   .at <- gregexpr(paste0("\\b(", paste(args, collapse = "|"), ")\\b"), .txt, perl = TRUE)
   .piece <- regmatches(.txt, .at, invert = NA)[[1]]
   .paste <- lapply(.piece, function(.p) {
-    if (.p %in% args) call("paste0", "(", as.name(.p), ")") else .p
+    if (.p %in% args) call("paste0", if (.p %in% int) "trunc(" else "(", as.name(.p), ")") else .p
   })
   .f <- function() NULL
   formals(.f) <- stats::setNames(rep(alist(a = ), length(args)), args)
   body(.f) <- as.call(c(quote(paste0), "(", .paste, ")"))
-  environment(.f) <- baseenv()
+  environment(.f) <- topenv()
   .f
 }
 
@@ -461,16 +466,16 @@
   .const <- c(if (.discrete) "x", if (name == "Binom") "size")
   .rule <- function(.e, .v) if (.v %in% .const) 0 else stats::D(.e, .v)
   .put <- function(.fun, .lst) {
-    .rxD[[paste0("llik", .fun)]] <- lapply(.lst, .rxDexpr, args = .args)
-    .rxD[[paste0("llikX", .fun)]] <- c(list(NULL), lapply(.lst, .rxDexpr, args = c("i", .args)))
+    .rxD[[paste0("llik", .fun)]] <- lapply(.lst, .rxDexpr, args = .args, int = .const)
+    .rxD[[paste0("llikX", .fun)]] <- c(list(NULL), lapply(.lst, .rxDexpr, args = c("i", .args), int = .const))
   }
   for (.p in .par) {
     .put(paste0(name, "D", .p), lapply(.args, .rule, .e = stats::D(.ld, .p)))
   }
   for (.v in setdiff(c("x", .size), .const)) {
     .w <- match(.v, .args)
-    .rxD[[paste0("llik", name)]][[.w]] <- .rxDexpr(stats::D(.ld, .v), .args)
-    .rxD[[paste0("llikX", name)]][[.w + 1L]] <- .rxDexpr(stats::D(.ld, .v), c("i", .args))
+    .rxD[[paste0("llik", name)]][[.w]] <- .rxDexpr(stats::D(.ld, .v), .args, .const)
+    .rxD[[paste0("llikX", name)]][[.w + 1L]] <- .rxDexpr(stats::D(.ld, .v), c("i", .args), .const)
   }
 }
 

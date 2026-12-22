@@ -143,6 +143,61 @@ rxTest({
     expect_equal(.llikEval(.txt, c(x = 1, shape = 2, rate = 1)), -psigamma(2, 2), tolerance = 1e-12)
   })
 
+  test_that("the size of a negative binomial has second and third derivatives", {
+    .at <- c(x = 3, size = 2.5, p = 0.4)
+    for (.f in c("llikNbinom", "llikNbinomMu", "llikXNbinom", "llikXNbinomMu")) {
+      .call <- paste0(.f, "(", if (startsWith(.f, "llikX")) "1, ", "x, size, p)")
+      # the derivative of an order against differences of the order below it
+      .txt <- vapply(
+        1:3,
+        function(n) {
+          .z <- paste0("Derivative(", .call, ", ", paste(rep("size", n), collapse = ", "), ")")
+          rxFromSE(.z, unknownDerivatives = "error")
+        },
+        ""
+      )
+      for (.n in 2:3) {
+        .ref <- .llikRef(function(a) .llikEval(.txt[.n - 1L], a), .at, "size")
+        expect_equal(.llikEval(.txt[.n], .at), .ref, tolerance = 1e-7, info = paste(.call, .n))
+      }
+    }
+  })
+
+  test_that("a size that depends on a parameter is served to the third derivative, compiled", {
+    # tetragamma() and pentagamma() were not known when a nested derivative was converted a second time
+    expect_equal(rxFromSE("tetragamma(x)"), "tetragamma(x)")
+    expect_equal(rxFromSE("pentagamma(x)"), "pentagamma(x)")
+    .s <- rxS("sz = exp(a)\nmu = 2 * exp(a)\ny = llikNbinomMu(k, sz, mu)")
+    .d <- list(get("y", .s))
+    for (.i in 1:3) {
+      .d[[.i + 1L]] <- symengine::D(.d[[.i]], "a")
+    }
+    .txt <- vapply(.d, function(e) rxFromSE(e, unknownDerivatives = "error"), "")
+    .m <- rxode2(paste0("k = 3\n", paste0("y", 0:3, " = ", .txt, collapse = "\n")))
+    .val <- function(a) unlist(rxSolve(.m, c(a = a), et(0), returnType = "data.frame")[paste0("y", 0:3)])
+    .h <- 1e-3
+    .fd <- (8 * (.val(0.7 + .h) - .val(0.7 - .h)) - (.val(0.7 + 2 * .h) - .val(0.7 - 2 * .h))) / (12 * .h)
+    expect_equal(unname(.val(0.7)[2:4]), unname(.fd[1:3]), tolerance = 1e-8)
+  })
+
+  test_that("a count is truncated in the derivatives, as in the value", {
+    for (.z in c(
+      "Derivative(llikPois(x, a), a, a)",
+      "Derivative(llikGeom(x, a), a, a)",
+      "Derivative(llikBinom(x, 9, a), a, a)",
+      "Derivative(llikNbinom(x, 2.5, a), a, a)",
+      "Derivative(llikNbinomMu(x, a, 4), a)"
+    )) {
+      .txt <- rxFromSE(.z, unknownDerivatives = "error")
+      expect_equal(.llikEval(.txt, c(x = 2.7, a = 0.4)), .llikEval(.txt, c(x = 2, a = 0.4)), info = .z)
+    }
+    # and its own derivative is 0
+    for (.f in c("llikPois(x, a)", "llikGeom(x, a)", "llikXGeom(1, x, a)", "llikBinom(x, 9, a)")) {
+      .z <- paste0("Derivative(", .f, ", x)")
+      expect_equal(rxFromSE(.z, unknownDerivatives = "error"), "0", info = .f)
+    }
+  })
+
   test_that("unknownDerivatives = 'error' reaches a higher-order derivative", {
     # gammapDera() has no registered derivative in its first argument
     .z <- "Derivative(gammapDera(a, z), a, a)"
