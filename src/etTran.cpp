@@ -1473,11 +1473,11 @@ struct etTransInfFifo {
   void add(bool start, int nReset) {
     isStart.push_back(start);
     occ.push_back(nReset);
+    mate.push_back(-1);
+    gaveUp.push_back(0);
   }
   void pair() {
     size_t n = isStart.size();
-    mate.assign(n, -1);
-    gaveUp.assign(n, 0);
     // how many starts must be open before each record for every later stop to
     // close one
     std::vector<int> need(n + 1, 0);
