@@ -104,6 +104,22 @@ rxTest({
     expect_false(is.unsorted(.s$time))
   })
 
+  test_that("a steady-state dose's stop record is not placed with the initial state's f()", {
+    # negative, infinite and 0.5 at the initial state
+    for (.fun in c("center - 2", "1/center", "0.5 + (center > 1)*0.5")) {
+      .mod <- rxode2(paste0("d/dt(depot) <- -depot\nd/dt(center) <- 0\nf(depot) <- ", .fun))
+      .ev <- et(time = 1, amt = 4, cmt = "center") |>
+        et(time = 24, amt = 100, rate = 10, ss = 1, ii = 24, cmt = "depot") |>
+        et(c(10, 20, 26, 40, 60))
+      .s <- as.data.frame(rxSolve(.mod, .ev, addDosing = NA))
+      .f4 <- switch(.fun, "center - 2" = 2, "1/center" = 0.25, 1)
+      expect_equal(.s$depot[.s$time %in% c(10, 20)], c(0, 0), info = .fun)
+      expect_false(anyNA(.s$depot), info = .fun)
+      expect_equal(.s$time[!is.na(.s$amt) & .s$amt == -10], 24 + 10 * .f4, info = .fun)
+      expect_false(is.unsorted(.s$time), info = .fun)
+    }
+  })
+
   test_that("a pushed fixed-rate infusion reads f() at its start", {
     .mod <- rxode2({
       d/dt(depot) <- 0
