@@ -4195,7 +4195,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 .rxSEfoldValue <- function(txt) {
   ## a constant needs a digit, `pi`, `Inf` or `NaN`; the answer depends on the text only, so
   ## it is looked up before anything is parsed
-  if (!grepl("[0-9]|pi|Inf|NaN", txt)) {
+  if (!grepl("[0-9]|pi|Inf|NaN|TRUE|FALSE|NA_real_|[(][[:space:]]*[)]", txt)) {
     return(NULL)
   }
   .rxSEmemo(paste0("f", txt), function() .rxSEfoldValue1(txt))
@@ -4212,13 +4212,18 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .ret <- .rxSEmemoEnv$bucket[[.b]][[.key]]
   if (is.null(.ret)) {
     .ret <- list(fun())
-    if (isTRUE(.rxSEmemoEnv$n >= 16384L) || is.null(.rxSEmemoEnv$n)) {
-      .rxSEmemoClear()
-    }
+    .rxSEmemoCount()
     .rxSEmemoEnv$bucket[[.b]][[.key]] <- .ret
-    .rxSEmemoEnv$n <- .rxSEmemoEnv$n + 1L
   }
   .ret[[1L]]
+}
+
+## counts one new entry of either memo, emptying both at the bound
+.rxSEmemoCount <- function() {
+  if (is.null(.rxSEmemoEnv$n) || .rxSEmemoEnv$n >= 16384L) {
+    .rxSEmemoClear()
+  }
+  .rxSEmemoEnv$n <- .rxSEmemoEnv$n + 1L
 }
 
 .rxSEmemoClear <- function() {
@@ -4343,13 +4348,15 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 .rxSEleafMemo <- new.env(parent = emptyenv())
 
 .rxFromSEleaf <- function(x) {
-  if (!is.name(x)) {
+  ## the empty symbol of max(a, ) cannot name a binding
+  .k <- if (is.name(x)) as.character(x) else ""
+  if (!nzchar(.k)) {
     return(.rxFromSEleaf1(x))
   }
-  .k <- as.character(x)
   .m <- .rxSEleafMemo[[.k]]
   if (is.null(.m)) {
     .m <- .rxFromSEleaf1(x)
+    .rxSEmemoCount()
     .rxSEleafMemo[[.k]] <- .m
   }
   .m
