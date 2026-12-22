@@ -3,9 +3,10 @@
 // sensitivities (eventSens = "jump", rxode2parseHandleEvid.h); this is the transpose of those jumps and of x's own.
 //
 // Which doses take part is not decided here: the solve writes down each dose and reset as it applies it (rxAdjLog, from
-// ind->applied), and what its steady-state solve left running and pushed.  A dose that is not in that list (cancelled by a
-// reset, a steady-state dose or a switched-off compartment) has no term, whatever the event table says of it.
-// rxAdjRecList::build() walks the list once and is the only place that reads event identifiers.  It turns each into (rxAdjRec)
+// ind->applied), and what its steady-state solve left running and pushed.  A dose that is not in that list (cancelled
+// by a reset, a steady-state dose or a switched-off compartment) has no term, whatever the event table says of it.
+// rxAdjRecList::build() walks the list once and is the only place that reads event identifiers.
+// It turns each into (rxAdjRec)
 //   a state map      x_c+ = g x_c-, and the same on T_{c,a} (g = 1 for a dose, 0 replaced or off, else the factor)
 //   a parameter part b F_p e_c, b the amount (times x_c- for a multiply)
 //   a time part      L_p (G_z f- - f+ + b F_t e_c), when the record lands at a time that alag() moves
@@ -344,7 +345,7 @@ struct rxAdjRecList {
     else {
       const int e = getInfusionStopDoseNumber(ind, rx, op, raw, c, whI);
       if (e >= 0) stop = ind->idose[e];
-      if (kind == rxTanModDur && stop >= 0 && getDose(ind, stop) == 0.0) return jump(i, raw, c, 0);   // (no duration: a bolus)
+      if (kind == rxTanModDur && stop >= 0 && getDose(ind, stop) == 0.0) return jump(i, raw, c, 0);   // (no duration)
     }
     if (getIi(ind, on) < 0.0 || (stop >= 0 && getIi(ind, stop) < 0.0)) return false;   // (a tangent copy)
     R[i].c = c; R[i].sw = 1; R[i].win = (int)W.size(); R[i].lag = true;
