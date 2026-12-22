@@ -140,4 +140,33 @@ rxTest({
       }
     }
   })
+
+  test_that("a long modeled ss infusion with dosed copies of the tangents is declined", {
+    # the steady-state solve does not carry the copies of an infusion as long as ii or longer, so their tangents are wrong
+    .b <- "cl <- exp(tcl)\nd/dt(center) <- -cl/10*center\ndur(center) <- exp(td + ed)"
+    .z <- .adjDoseZText(.b, "ed", "infusion")
+    .tobs <- c(6.7, 9, 13.3, 17, 21)
+    .ok <- function(d, ss, m) {
+      .e <- et(amt = 60, cmt = "center", rate = -2) |>
+        et(amt = 100, time = 6, cmt = "center", rate = -2, ii = 12, ss = ss) |>
+        et(.tobs)
+      .e$id <- 1L
+      suppressWarnings(rxSolveAdjointSeeded(
+        .z$txt,
+        .e,
+        c(tcl = 0.7, td = log(d), ed = 0),
+        c("tcl", "td"),
+        list(list(matrix(1, length(.tobs), 2))),
+        method = m
+      ))$ok
+    }
+    for (.ss in 1:2) {
+      expect_equal(.ok(5, .ss, "liblsodaadj"), 1L)
+      for (.d in c(12, 15)) {
+        for (.m in c("liblsodaadj", "dop853s")) {
+          expect_equal(.ok(.d, .ss, .m), 0L, label = paste(.m, .d, .ss))
+        }
+      }
+    }
+  })
 })
