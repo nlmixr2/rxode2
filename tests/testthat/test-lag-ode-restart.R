@@ -164,4 +164,36 @@ rxTest({
     }
     expect_equal(.f(.ev(numeric(0))), .f(.ev(1:23)), tolerance = 1e-6)
   })
+
+  # what a model object parsed before the flag existed looks like
+  .dropHistRec <- function(m) {
+    mv <- m$rxDll$modVars
+    mv$flags <- mv$flags[names(mv$flags) != "histRec"]
+    m$rxDll$modVars <- mv
+    m
+  }
+
+  test_that("a model parsed before the histRec flag restarts at each record too (#2819)", {
+    m <- .dropHistRec(.m())
+    expect_false("histRec" %in% names(rxModelVars(m)$flags))
+    ex <- .exact(0.3)
+    for (meth in c("liblsoda", "lsoda", "cvode")) {
+      r <- rxSolve(m, c(k = 0.3), .et, atol = 1e-12, rtol = 1e-12, method = meth)
+      expect_equal(r$eff, ex, tolerance = 1e-6, info = meth)
+    }
+  })
+
+  test_that("the flag of an old model is read from its model text", {
+    .f <- function(x) .rxHistRecOld(rxModelVars(x))
+    expect_equal(.f(.m()), 1L)
+    expect_equal(.f("d/dt(central) = -k*central*lag(WT)"), 1L)
+    # lag() only in an output, and lag times, do not step the right-hand side
+    expect_equal(.f("c0 = central/10\nd/dt(central) = -k*central\ne2 = lag(c0)"), 0L)
+    expect_equal(.f("d/dt(central) = -k*central\nlag(central) = tl"), 0L)
+    # text that cannot be reparsed restarts at each record
+    mv <- rxModelVars(.m())
+    mv$model[["normModel"]] <- "d/dt(central) = -k*lag(central) +* ;"
+    mv$md5[["parsed_md5"]] <- "test-2819-unparsable"
+    expect_equal(suppressWarnings(.rxHistRecOld(mv)), 1L)
+  })
 })
