@@ -53,12 +53,13 @@ rxTest({
   })
 
   test_that("cvodesadj: a reset ends the infusions it cancels, with or without delay()", {
+    # 13.7: the reference restarts where the second start arrives through the delay
     .inf <- function(rate) {
       et(amt = 60, cmt = "a", rate = rate) |>
         et(c(0.5, 2, 5, 9, 10 - 1e-7)) |>
         et(time = 10, evid = 3) |>
         et(amt = 40, cmt = "a", time = 10.7, rate = rate) |>
-        et(c(11, 12, 14, 16, 26, 30))
+        et(c(11, 12, 13.7, 14, 16, 26, 30))
     }
     for (.m in c(.txt, sub("delay(a, 3)", "a", .txt, fixed = TRUE))) {
       .expectFd(paste0(.m, "\ndur(a) <- exp(td)\nf(a) <- fa"), .inf(-2), c(.p, td = log(15), fa = 0.8), info = "dur")
