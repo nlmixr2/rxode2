@@ -187,4 +187,37 @@ rxTest({
     s <- rxSolve(mod, et(amt = 100, time = 0, cmt = "depot") |> et(c(1, 2)))
     expect_equal(s$depot, 100 * exp(-c(1, 2)), tolerance = 1e-4)
   })
+
+  test_that("a cut function reads the parameters as at entry after a pushed dose", {
+    # the push reads the modeled alag(), which leaves the pushed record's covariates behind
+    txt <- paste(
+      "alag(depot) <- 0.01*wt",
+      "if (t >= 2 && t < 2.5) { evid_(t + 1, 1, 50, 1, 0, 0, 0, 0) }",
+      "if (t >= 2 && t < 2.5) { evid_(t + 2, 1, wt, 1, 0, 0, 0, 0) }",
+      "d/dt(depot) = -ka*depot",
+      "d/dt(central) = ka*depot - cl*wt*central",
+      "ka <- 1",
+      "cl <- 0.01",
+      sep = "\n"
+    )
+    ev <- data.frame(
+      id = 1,
+      time = c(0, 0, 1, 2, 3, 4, 6, 8),
+      evid = c(1, rep(0, 7)),
+      amt = c(100, rep(0, 7)),
+      cmt = "depot",
+      wt = c(10, 10, 20, 30, 40, 50, 60, 70)
+    )
+    sv <- function(m) as.data.frame(rxSolve(m, ev, addDosing = TRUE, atol = 1e-10, rtol = 1e-10))
+    .noContract()
+    old <- options(rxode2.chunk.bytes = 0)
+    on.exit(options(old), add = TRUE)
+    m0 <- rxode2(txt, modName = "cgChunkPush0", wd = tempfile("rxcg"))
+    options(rxode2.chunk.bytes = 1)
+    m1 <- rxode2(txt, modName = "cgChunkPush1", wd = tempfile("rxcg"))
+    expect_true(any(grepl("^_rxCk_lhs_1\\(", readLines(rxC(m1)))))
+    s1 <- sv(m1)
+    expect_equal(sort(s1$amt[!is.na(s1$amt)]), c(30, 50, 100))
+    expect_identical(s1, sv(m0))
+  })
 })

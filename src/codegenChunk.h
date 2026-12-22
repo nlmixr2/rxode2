@@ -792,9 +792,11 @@ static void ckInit(ckSt *s, const char *kind, int hot, int fnAt) {
 static int ckPlan(ckSt *s, int bodyAt, int endAt) {
   if (!ckLocate(s, s->fnAt, bodyAt, endAt)) return ckDbg(3, s->kind);
   if (!ckDeclared(s)) return ckDbg(10, s->kind);
-  // delay() refreshes the parameters (_rxPast) while the function runs: the values read at
-  // its start stay the ones every statement sees
-  s->keepLoads = ckHas(s->B, s->R, "_rxDelay");
+  // delay() (_rxPast) and a pushed dose (_rxPushDose(); obs() through _obs(): getLag() of
+  // the model's alag()) refresh the parameters while the function runs: the values read at its
+  // start stay the ones every statement sees
+  s->keepLoads = ckHas(s->B, s->R, "_rxDelay") || ckHas(s->B, s->R, "_rxPushDose") ||
+    ckHas(s->B, s->R, "_obs(");
   int nCut = ckCuts(s->B, s->R, _ckTarget, &s->cuts);
   if (nCut < 1) return ckDbg(11, s->kind);
   s->nChunk = nCut + 1;
