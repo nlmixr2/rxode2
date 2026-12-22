@@ -18,6 +18,7 @@ typedef void (*fKey)(void *, int, const double *, int);
 typedef void *(*fGet)(int, int, const double *, size_t);
 static fKey pKey; static fGet pGet;
 static const double key0[2] = {1.0, 2.0};
+static int lay[16] = {0, 2};
 static fBegin pBegin; static fHandle pHandle; static fSegBegin pSegBegin; static fAccept pAccept;
 static fSegEnd pSegEnd; static fEnd pEnd; static fCtl pCtl; static fAsk pAsk; static fSpend pSpend;
 // one subject's solve of two base states with one accepted step; ok = 0: the solve failed
@@ -31,10 +32,8 @@ static void solve(int sub, int ok) {
   pSegEnd(h, 1.0, y1, 2, 1);
   pEnd(sub, ok);
 }
-// [[Rcpp::export]]
-IntegerVector stepRecPendingDrive(std::string so) {
-  void *lib = dlopen(so.c_str(), RTLD_LAZY | RTLD_NOLOAD);
-  if (lib == NULL) stop("rxode2 library not loaded");
+// resolve the entries of the loaded library; stops when one is missing
+static void bindEntries(void *lib) {
   pBegin = (fBegin)dlsym(lib, "rxStepRecBegin"); pHandle = (fHandle)dlsym(lib, "rxStepRecHandle");
   pSegBegin = (fSegBegin)dlsym(lib, "rxStepRecSegBegin"); pAccept = (fAccept)dlsym(lib, "rxStepRecAccept");
   pSegEnd = (fSegEnd)dlsym(lib, "rxStepRecSegEnd"); pEnd = (fEnd)dlsym(lib, "rxStepRecEnd");
@@ -43,9 +42,9 @@ IntegerVector stepRecPendingDrive(std::string so) {
   pKey = (fKey)dlsym(lib, "rxStepRecKey"); pGet = (fGet)dlsym(lib, "_Z13rxStepKeepGetiiPKdm");   // (C++)
   if (!pKey || !pGet) stop("key entry missing");
   if (!pBegin || !pHandle || !pSegBegin || !pAccept || !pSegEnd || !pEnd || !pCtl || !pAsk) stop("entry missing");
-  int lay[16] = {0}; lay[1] = 2;
-  pCtl(0, 2, NULL); pCtl(1, 0, lay); pCtl(2, 1, NULL);
-  IntegerVector out(15);
+}
+// keeping, failing, flushing and the threads that end or race while the record is kept
+static void scenarioKeepAndFlush(IntegerVector &out) {
   solve(0, 1); out[0] = pAsk(5, 0);                      // kept
   solve(0, 0); out[1] = pAsk(5, 0);                      // failed solve: older record dropped
   pCtl(3, 0, lay); out[2] = pAsk(8, 0);                  // replay authorization flushed, nothing stale to replay
@@ -71,6 +70,9 @@ IntegerVector stepRecPendingDrive(std::string so) {
   w.join();
   // ... and the ended writer's last record of subject 0 reached its slot
   pCtl(3, 0, lay); out[11] = sum >= 0 && pAsk(8, 0) == 1;
+}
+// a record handed out after a failure, a spent record and the method and point of a record
+static void scenarioHandOut(IntegerVector &out) {
   // a record pending on a live thread is not reported kept once a later solve of the subject failed elsewhere
   pCtl(0, 2, NULL);
   std::promise<void> solved, failed; std::promise<int> asked;
@@ -95,6 +97,16 @@ IntegerVector stepRecPendingDrive(std::string so) {
   pCtl(0, 2, NULL); solve(0, 1); pCtl(3, 0, lay);
   const double key1[2] = {1.0, 2.5};
   out[14] = pGet(0, 213, key0, 2) != NULL && pGet(0, 236, key0, 2) == NULL && pGet(0, 213, key1, 2) == NULL;
+}
+// [[Rcpp::export]]
+IntegerVector stepRecPendingDrive(std::string so) {
+  void *lib = dlopen(so.c_str(), RTLD_LAZY | RTLD_NOLOAD);
+  if (lib == NULL) stop("rxode2 library not loaded");
+  bindEntries(lib);
+  pCtl(0, 2, NULL); pCtl(1, 0, lay); pCtl(2, 1, NULL);
+  IntegerVector out(15);
+  scenarioKeepAndFlush(out);
+  scenarioHandOut(out);
   pCtl(2, 0, NULL); pCtl(1, 0, NULL); pCtl(4, -1, NULL);
   return out;
 }
