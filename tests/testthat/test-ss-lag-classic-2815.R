@@ -72,17 +72,22 @@ rxTest({
   })
 
   test_that("a repeat stop at the stop row's time still comes between the rows (#2815)", {
-    # 0.05 + 0.75 is the series' stop row time, 0.8, after 0.1 + 0.7
-    .hand <- rbind(
-      .row(0, 10101, 20),
-      .row(0.05, 10101, -20, 0.75, 1),
-      .table(0.1, 0.8, 0.7, 17),
-      .row(13, 10101, 20) # the start of the stop at 0.8
-    )
-    expect_warning(.solve(.hand), "which stop is whose")
+    # 0.05 + 0.75 is the series' stop row time, 0.8, after 0.1 + 0.7; with
+    # 2^-53 more it rounds just past it
+    for (.ii in c(0.75, 0.75 + 2^-53)) {
+      .hand <- rbind(
+        .row(0, 10101, 20),
+        .row(0.05, 10101, -20, .ii, 1),
+        .table(0.1, 0.8, 0.7, 17),
+        .row(13, 10101, 20) # the start of the stop at 0.8
+      )
+      expect_warning(.solve(.hand), "which stop is whose")
+    }
   })
 
   test_that("a stop past the first repeat by more than rounding still warns (#2815)", {
     expect_warning(.solve(.table(0.1, 0.8 + 1e-9, 0.7, 17)), "which stop is whose")
+    # later repeats do not widen what counts as the first one's time
+    expect_warning(.solve(.table(0, 1 + 2^-47, 1, 16)), "which stop is whose")
   })
 })

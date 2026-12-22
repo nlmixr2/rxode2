@@ -1586,7 +1586,7 @@ struct etTransClassicSsOpen {
   int rowRec = -1, serRec = -1; // the last row's record; the start row's
   double serIi = 0.0, serT0 = 0.0, serStop = 0.0;
   std::vector<std::pair<double, int>> serStarts;
-  double tol = 0.0; // the rounding of the repeat times (#2815)
+  double scale = 0.0; // the largest start or ii summed into a repeat time (#2815)
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing,
@@ -1648,10 +1648,14 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
 // The repeats within rounding of the written time `time` are at it: start + ii
 // may miss the time a row writes (#2815)
 static void etTransClassicSsSnap(etTransClassicSsOpen& o, double time) {
+  if (o.scale == 0.0) return;
+  double tol = 4.0 * DBL_EPSILON * std::max(std::fabs(time), o.scale);
+  auto near = [&](double t) { return std::fabs(t - time) <= tol; };
   int nStop = 0, nStart = 0;
-  auto r = o.rep.lower_bound(std::make_pair(time - o.tol, -1));
-  while (r != o.rep.end() && r->first <= time + o.tol) {
-    if (r->first == time) {
+  // search wider than tol: near() alone decides
+  auto r = o.rep.lower_bound(std::make_pair(time - 2.0 * tol, -1));
+  while (r != o.rep.end() && r->first <= time + 2.0 * tol) {
+    if (r->first == time || !near(r->first)) {
       ++r;
       continue;
     }
@@ -1662,7 +1666,7 @@ static void etTransClassicSsSnap(etTransClassicSsOpen& o, double time) {
   for (; nStop > 0; --nStop) o.rep.emplace(time, -1);
   for (; nStart > 0; --nStart) o.rep.emplace(time, 1);
   for (std::pair<double, int>& s : o.serStarts) {
-    if (std::fabs(s.first - time) <= o.tol) s.first = time;
+    if (near(s.first)) s.first = time;
   }
 }
 
@@ -1718,7 +1722,7 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
   etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
   if (op == nullptr) return;
   etTransClassicSsOpen& o = *op;
-  o.tol = std::max(o.tol, 4.0 * DBL_EPSILON * std::max(std::fabs(time), scale));
+  o.scale = std::max(o.scale, scale);
   if (amt > 0) {
     if (repNo == 1) {
       int base = evid - _rxRawFlg(evid);
@@ -4218,7 +4222,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
               // ctime0 + rep*cii: the accumulated ctime drifts
               etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], ctime0 + rep * cii,
                                   rep, nOcc, cii,
-                                  std::max(std::fabs(ctime0), rep * std::fabs(cii)),
+                                  std::max(std::fabs(ctime0), std::fabs(cii)),
                                   classicLagged, (int)evid.size() - 1, infPairs);
             }
             doseRow.push_back(-1);
