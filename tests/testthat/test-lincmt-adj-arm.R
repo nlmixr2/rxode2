@@ -25,7 +25,8 @@ rxTest({
     .done <- TRUE
     c(adjDisarm(), list(sim = .sim))
   }
-  .lin <- rxode2("cp <- linCmt(cl, v, q, vp, ka)")
+  # the call nlmixr2est's gradient models make: only linCmtB() keeps a tape
+  .lin <- rxode2("cp <- linCmtB(rx__PTR__, t, 1, 2, 1, -1, -1, 1, cl, v, q, vp, 0, 1, ka)")
   .par <- c(cl = 2.1, v = 21, q = 3.3, vp = 43, ka = 1.3)
   .ev <- et(amt = 100, cmt = "depot") |>
     et(amt = 60, rate = 20, time = 6, cmt = "central") |>
