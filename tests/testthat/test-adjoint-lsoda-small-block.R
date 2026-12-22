@@ -5,7 +5,39 @@ rxTest({
   # transpose as the dense one to round-off, the seeded sweep against forward sensitivities, K sets in one
   # pass against K single calls, thread-independence, the recorded corrector kind, and both branches of the
   # step rule (implicit-function form / transposed as executed).
+  # n states: depot, central and n - 2 tissues, each exchanging with central and passing on to the next one
+  .tissues <- function(n) {
+    .k <- seq_len(n - 2L)
+    .prev <- c(n - 2L, .k[-length(.k)])
+    list(
+      txt = paste(
+        c(
+          "d/dt(depot) = -exp(lka)*depot",
+          sprintf(
+            "d/dt(central) = exp(lka)*depot - (exp(lcl-lv) + %s)*central + %s",
+            paste0("exp(lq-lv)*", sum(.k), "/10"),
+            paste(sprintf("exp(lq-lv2)*t%d", .k), collapse = " + ")
+          ),
+          sprintf(
+            "d/dt(t%d) = exp(lq-lv)*%d/10*central - (exp(lq-lv2) + 0.%d)*t%d + 0.%d*t%d",
+            .k,
+            .k,
+            .k,
+            .k,
+            .prev,
+            .prev
+          )
+        ),
+        collapse = "\n"
+      ),
+      cs = c("lka", "lcl", "lv"),
+      p = c(lka = log(1.2), lcl = log(3), lv = log(30), lq = log(2), lv2 = log(40))
+    )
+  }
   .mods <- list(
+    # (the step matrix has loops of compile-time size up to 8 states)
+    eight = .tissues(8L),
+    nine = .tissues(9L),
     oral = list(
       txt = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central",
       cs = c("lka", "lcl", "lv"),
@@ -106,7 +138,7 @@ rxTest({
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   .S <- lapply(.mods, .setup)
 
-  test_that("the small-block reversal equals the dense one to round-off (oral, 3 states / 3 etas, infusion, ss)", {
+  test_that("the small-block reversal equals the dense one to round-off (2, 3, 8, 9 states / 3 etas, infusion, ss)", {
     for (.mn in names(.mods)) {
       for (.en in names(.evs)) {
         .ev <- .mkev(.evs[[.en]])
