@@ -956,6 +956,7 @@ static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_s
   int readsState = (rxp->needSort & needSortFState) != 0;
   double *yF = readsState ? fixedRateFState(startRaw, rxp, op, ind, yp) : rxp->ypNA;
   double f = getAmtAtRecordShiftNA(ind, startRaw, 1.0, yF, 0.0, !provisional);
+  if (readsState && ISNAN(f)) f = NA_REAL;  // fails as NA does
   if (provisional && readsState && !ind->inLhs && !(R_FINITE(f) && f >= 0)) f = 1.0;
   ind->cmt = oCmt;
   ind->idx = oIdx;

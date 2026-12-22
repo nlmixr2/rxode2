@@ -181,6 +181,26 @@ rxTest({
     )
   })
 
+  test_that("an f() without a value at the start fails the solve", {
+    .mod <- rxode2("d/dt(depot) <- 0\nd/dt(center) <- 0\nd/dt(periph) <- 0\nf(depot) <- acos(center + 2)")
+    .ev <- et(time = 0, amt = 100, rate = 10, cmt = "depot") |> et(c(5, 20))
+    for (.meth in c("liblsoda", "rk4")) {
+      expect_error(rxSolve(.mod, .ev, method = .meth), "produce NA", info = .meth)
+    }
+  })
+
+  test_that("a pushed fixed-rate infusion's f() that is NA and reads no state keeps the duration", {
+    .mod <- rxode2({
+      d/dt(depot) <- 0
+      f(depot) <- 1 - 0.1*exp(-tlast(center))
+      d/dt(center) <- 0
+      if (t >= 3 && t < 3.5) {
+        infuse(100, 40, 1, 0, 0, 0)
+      }
+    })
+    expect_equal(rxSolve(.mod, et(c(3, 4, 8)))$depot, c(0, 40, 100), tolerance = 1e-6)
+  })
+
   test_that("a pushed fixed-rate infusion's f() sees its dose in dosenum()", {
     .mod <- rxode2({
       d/dt(depot) <- 0
