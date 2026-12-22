@@ -75,4 +75,32 @@ rxTest({
       list(ss1 = et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs))
     )
   })
+
+  test_that("a conserved sum keeps its start, a slowly decaying state does not", {
+    .bind <- paste0(
+      "d/dt(depot) = -ka*depot\n",
+      "d/dt(central) = ka*depot - k*central - kon*central*r + koff*rc\n",
+      "d/dt(r) = -kon*central*r + koff*rc\n",
+      "d/dt(rc) = kon*central*r - koff*rc\n",
+      "r(0) = exp(tb)"
+    )
+    .ev <- list(ss1 = et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs))
+    .check(.bind, c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5), .ev)
+    .check(.txt("-ks*base"), c(.p, ks = 0.001), .ev, meths = "dop853s")
+  })
+
+  test_that("continuous infusion: a constant or an unread state does not spoil the other sensitivities", {
+    .ev <- list(cont = et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs))
+    .check(sub("exp(tb)", "1.35", .const, fixed = TRUE), .p[c("ka", "k")], .ev)
+    .auc <- "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central\nd/dt(auc) = central"
+    .p2 <- .p[c("ka", "k")]
+    .ref <- .adjFd("d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central", .ev[[1]], .p2)
+    for (.m in .meths) {
+      .a <- suppressWarnings(rxSolveAdjointRk4(.auc, .ev[[1]], .p2, names(.p2), .m, atol = 1e-10, rtol = 1e-10))
+      for (.cn in names(.ref)) {
+        expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 1e-5, label = paste(.m, .cn))
+      }
+      expect_true(all(is.nan(.a[["rx__sens_auc_BY_k__"]])), label = .m)
+    }
+  })
 })

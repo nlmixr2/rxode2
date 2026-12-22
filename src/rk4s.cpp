@@ -521,7 +521,7 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
                                 const double *S2, int nBase, int np) {
   for (int p = 0; p < np; ++p) {
     double v = 0.0;
-    for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p];
+    for (int q = 0; q < nBase; ++q) if (lamR[q] != 0.0) v += lamR[q] * S2[(size_t)q * np + p];   // (NaN: a state with no steady state)
     muR[p] += v;
   }
 }
@@ -9316,18 +9316,26 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
   }
 }
 
-// What the periods keep of the state they start from.  The search starts from the model's initial conditions x0(p) (ss = 3: from
-// the current state), so the costate that is left after the last period goes there.  It is zero for a state that forgets its start;
-// a state with d/dt() = 0 hands its costate through every period.
+// What a steady-state search keeps of the state it starts from: the model's initial conditions x0(p) (ss = 3: the current state).
+// The costate left after the periods goes there, for a state with d/dt() = 0 (a zero row of J and df/dp at every stage) and for a
+// conserved sum (the costate repeats itself).  What is left of a state that decays slowly does not: the solve extrapolates to its limit.
 //
-// Whether another period changes nothing any more: the values v (costates and parameter sums) equal those of the period before.
+// kept[i] = 0 for each state that moves at the point of J (n x n) and FP (n x np), row-major
+static void rk4sSsMoves(const double *J, const double *FP, int n, int np, std::vector<char> &kept) {
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) if (J[i*n+j] != 0.0) kept[i] = 0;
+    for (int p = 0; p < np; ++p) if (FP[i*np+p] != 0.0) kept[i] = 0;
+  }
+}
+// Whether another period changes the values v (costates, then parameter sums) any more, and which of them repeat themselves
 struct rk4sSsSettle {
-  std::vector<double> last; size_t at = 0; double change = 0.0;
+  std::vector<double> last, diff; size_t at = 0; double change = 0.0;
   void start() { at = 0; change = 0.0; }
   void add(const double *v, size_t n) {
-    if (last.size() < at + n) last.resize(at + n, 0.0);
-    for (size_t i = 0; i < n; ++i, ++at) { change += fabs(v[i] - last[at]); last[at] = v[i]; }
+    if (last.size() < at + n) { last.resize(at + n, 0.0); diff.resize(at + n, 0.0); }
+    for (size_t i = 0; i < n; ++i, ++at) { diff[at] = fabs(v[i] - last[at]); change += diff[at]; last[at] = v[i]; }
   }
+  bool repeats(size_t i) const { return diff[i] <= 1e-6 * fabs(last[i]); }
   bool done() const { return change < 1e-16; }
 };
 static const char *const rk4sSsSingular = "the steady state of a continuous infusion is not determined (singular Jacobian)";
@@ -9584,7 +9592,7 @@ struct rk4sSsIc {
     if (fCmt == wsFCmt) for (size_t q = 0; q < extraF.size(); ++q)
       for (int p = 0; p < np; ++p) muAcc[p] += extraF[q].second*dFv[extraF[q].first*np+p]*nu[extraF[q].first];
   }
-  // the geometric series sum_j (M^T)^j nu over the period: its parameter sums into muAcc, nu: the costate left after it
+  // the geometric series sum_j (M^T)^j nu over the period: its parameter sums into muAcc, nu: the costate of the start
   template <class Tape>
   void series(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N, std::vector<double> &nu, std::vector<double> &muAcc,
               StiffPeriod *SP, const SsForce *FC, int fCmt, double fAmt) {
@@ -9597,6 +9605,11 @@ struct rk4sSsIc {
       settle.start(); settle.add(nu.data(), nBase); settle.add(muAcc.data(), np);
       if (n2 < 1e-14 || settle.done()) break;
     }
+    if (settle.diff.empty()) return;
+    std::vector<char> kept(nBase, 1);
+    if (SP != NULL) for (size_t q = 0; q < SP->N*sN; ++q) rk4sSsMoves(&SP->FX[q*nfx], &SP->FP[q*nfp], nBase, np, kept);
+    else for (int i = 0; i < sN; ++i) for (size_t n = 0; n < N; ++n) rk4sSsMoves(&FXs[i][n*nfx], &FPs[i][n*nfp], nBase, np, kept);
+    for (int j = 0; j < nBase; ++j) if (!kept[j] && !settle.repeats(j)) nu[j] = 0.0;
   }
   // the window start's series, from the costate lam there
   template <class Tape>
@@ -9617,16 +9630,18 @@ struct rk4sSsIc {
     std::copy(mu.begin(), mu.begin() + np, S.begin() + (size_t)k*np);
   }
   size_t rowsSize(bool keep) const { return (size_t)nBase*np + (keep ? (size_t)nBase*nBase : 0); }
-  // LU of J at a constant steady state.  A state with d/dt() = 0 (a zero row of J and of df/dp) keeps its start, y = start: -1 on
-  // the diagonal, and kept[i] = 1.  false: singular
+  // LU of J at a constant steady state.  A state with d/dt() = 0 keeps its start (kept[i] = 1), y = start: -1 on the diagonal.
+  // So has a state that no equation reads (an accumulator, kept[i] = 2): it has no steady state, and the others do not need it.
+  // false: singular
   bool contFactor(double *J, const double *FP, int *piv, std::vector<char> &kept) {
-    kept.assign(nBase, 0);
+    kept.assign(nBase, 1);
+    rk4sSsMoves(J, FP, nBase, np, kept);
     for (int i = 0; i < nBase; ++i) {
-      bool zero = true;
-      for (int j = 0; j < nBase; ++j) zero = zero && J[i*nBase+j] == 0.0;
-      for (int p = 0; p < np; ++p) zero = zero && FP[i*np+p] == 0.0;
-      if (zero) { kept[i] = 1; J[i*nBase+i] = -1.0; }
+      bool read = false;
+      for (int j = 0; j < nBase; ++j) read = read || J[j*nBase+i] != 0.0;
+      if (!kept[i] && !read) kept[i] = 2;
     }
+    for (int i = 0; i < nBase; ++i) if (kept[i]) J[i*nBase+i] = -1.0;
     const bool ok = luFactor(J, nBase, piv);
     contSingular = contSingular || !ok;
     return ok;
@@ -9637,7 +9652,10 @@ struct rk4sSsIc {
     nu.assign(lam, lam + nBase);
     luSolveT(J, nBase, piv, nu.data());
     for (int p = 0; p < np; ++p) { double v = 0; for (int j = 0; j < nBase; ++j) v += nu[j]*FP[j*np+p]; mu[p] -= v; }
-    for (int j = 0; j < nBase; ++j) nu[j] = kept[j] ? -nu[j] : 0.0;
+    for (int j = 0; j < nBase; ++j) {
+      if (kept[j] == 2 && lam[j] != 0.0) std::fill(mu.begin(), mu.end(), R_NaN);
+      nu[j] = kept[j] == 1 ? -nu[j] : 0.0;
+    }
   }
   void contWindow(const double *J, const double *FP, const int *piv, const std::vector<char> &kept, const std::vector<double> &lam,
                   std::vector<double> &mu) const {
@@ -9923,7 +9941,7 @@ struct rk4sSsIc {
   }
   // interior ss=1: add lam^T dY_ss/dp, then reset lam (the event wipes the history)
   void applySss(const rxAdjVec &S, std::vector<double> &lam, std::vector<double> &mu) {
-    for (int p=0;p<np;++p){ double s=0; for(int q=0;q<nBase;++q) s+=lam[q]*S[(size_t)q*np+p]; mu[p]+=s; }
+    rk4sMuAddSs2(mu, lam, S.data(), nBase, np);
     std::vector<double> nu(nBase, 0.0);
     if (S.size() > rowsSize(false)) {   // ss = 3: what the periods keep comes from the state before the dose
       const double *K = S.data() + rowsSize(false);

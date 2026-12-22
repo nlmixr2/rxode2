@@ -1101,16 +1101,23 @@ struct lsAdjX {
     rxMemAssign(adjointSweep, M, (size_t)n * n, 0.0); rxMemAssign(adjointSweep, Mi, (size_t)n * n, 0.0);
     return on = true;
   }
-  // out = f_x^-T at the state of the Jacobian entries Jv; false: singular.  kept (a constant steady state): a state with
-  // d/dt() = 0 keeps its start, y = start: -1 on the diagonal, and kept[i] = 1 (as rk4sSsIc::contFactor)
+  // kept[i] = 0 for each state that moves at the Jacobian entries Jv (rk4sSsMoves)
+  void moves(const double *Jv, std::vector<char> &kept) const {
+    for (const En &e : fx) if (Jv[e.k] != 0.0) kept[e.i] = 0;
+    for (const En &e : fp) if (Jv[e.k] != 0.0) kept[e.i] = 0;
+  }
+  // out = f_x^-T at the state of the Jacobian entries Jv; false: singular.  kept (a constant steady state): -1 on the diagonal
+  // of the states that keep their start (1) and of those no equation reads (2), as rk4sSsIc::contFactor
   bool invT(const double *Jv, std::vector<double> &out, std::vector<char> *kept = NULL) {
     double *m = M.data();
     for (int i = 0; i < n * n; ++i) m[i] = 0.0;
     for (const En &e : fx) m[e.j * n + e.i] += Jv[e.k];
     if (kept != NULL) {
       rxMemAssign(adjointSweep, *kept, n, 1);
-      for (const En &e : fx) if (Jv[e.k] != 0.0) (*kept)[e.i] = 0;
-      for (const En &e : fp) if (Jv[e.k] != 0.0) (*kept)[e.i] = 0;
+      moves(Jv, *kept);
+      std::vector<char> read(n, 0);
+      for (const En &e : fx) if (Jv[e.k] != 0.0) read[e.j] = 1;
+      for (int i = 0; i < n; ++i) if (!(*kept)[i] && !read[i]) (*kept)[i] = 2;
       for (int i = 0; i < n; ++i) if ((*kept)[i]) m[i * n + i] = -1.0;
     }
     rxMemAssign(adjointSweep, out, (size_t)n * n, 0.0);
@@ -2321,9 +2328,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rk4sNewindScope _niX(ind, lsSsRec);
         const int sN = Tss.s;
         rxMemAssign(adjointSweep, xssP, lsIc.ssN * (size_t)sN * sp.nJ, 0.0);
+        rxMemAssign(adjointSweep, R.kept, xk.n, 1);
         for (size_t n = 0; n < lsIc.ssN; ++n) for (int i = 0; i < sN; ++i) {
           sp.eval(lsSsRec.t0[n] + Tss.c[i] * lsSsRec.h[n], &lsSsRec.a[(n * sN + i) * nBase]);
           std::copy(sp.J(), sp.J() + sp.nJ, xssP.begin() + (n * sN + i) * (size_t)sp.nJ);
+          xk.moves(sp.J(), R.kept);
         }
       }
       lsMono = lsIc.haveMono;
@@ -3102,7 +3111,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       auto dx0X = [&](const XPlan &P, const double *V, double sc, const std::vector<char> *only) {
         for (int k = 0; k < nSet; ++k) {
           double *mk = muK[k].data();
-          for (const XD &d : dx0S) if (only == NULL || (*only)[xk.posOf[d.c]]) mk[d.p] += sc * d.v * valZ(P, V, k, d.c);
+          for (const XD &d : dx0S) if (only == NULL || (*only)[xk.posOf[d.c]] == 1) mk[d.p] += sc * d.v * valZ(P, V, k, d.c);
         }
       };
       auto iniX = [&](const XPlan &P, const double *V) {
@@ -3334,7 +3343,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           solveX(P, MiS.data(), -1.0, xssJ.data(), ssNu.data(), ssW.data());
           quadX(P, -1.0, ssW.data(), xssJ.data(), muK);
           if (start == NULL) dx0X(P, ssW.data(), -1.0, &R.kept);
-          else for (int c = 0; c < T; ++c) if (R.kept[c % n]) start[c] = -ssW[c];
+          else for (int c = 0; c < T; ++c) if (R.kept[c % n] == 1) start[c] = -ssW[c];
+          // a seed on a state with no steady state
+          for (int k = 0; k < nSet; ++k) for (int c = 0; c < nBx; ++c)
+            if (R.kept[xk.posOf[c]] == 2 && valZ(P, ssNu.data(), k, c) != 0.0) std::fill(muK[k].begin(), muK[k].end(), R_NaN);
         }
         if (!lsMono) return;
         rxMemAssign(adjointSweep, muS, muK.size(), std::vector<double>(np, 0.0));
@@ -3345,7 +3357,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (const std::pair<int, double> &d : lsIc.extraF) addC(P, nu, d.first, lsIc.dFv.data(), d.second, muS);
         };
         addF(0);
-        ssSt.last.clear();
+        ssSt.last.clear(); ssSt.diff.clear();
         for (int git = 0; git < lsIc.maxGeo; ++git) {
           perT(P, lsIc.ssRec, lsIc.Tss, xssP.data(), (size_t)nJ, nu, lsIc.haveWsFC ? &lsIc.wsFC : NULL, &muS, false);
           addF(git + 1);
@@ -3355,6 +3367,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (const std::vector<double> &m : muS) ssSt.add(m.data(), np);
           if (n2 < 1e-14 || ssSt.done()) break;
         }
+        for (int c = 0; c < T; ++c) if (!R.kept[c % n] && !ssSt.repeats(c)) nu[c] = 0.0;
         if (start == NULL) dx0X(P, nu, 1.0, NULL); else std::copy(nu, nu + T, start);
         for (size_t k = 0; k < muK.size(); ++k) for (int p = 0; p < np; ++p) muK[k][p] += muS[k][p];
       };
