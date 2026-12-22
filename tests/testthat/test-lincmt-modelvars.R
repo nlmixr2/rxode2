@@ -212,4 +212,25 @@ rxTest({
       }
     }
   })
+
+  test_that("a 3-compartment model with a dose parameter and a named endpoint solves as its ODE form", {
+    .lin <- rxode2(paste0(
+      "f(central)=k\n",
+      "pred=linCmtB(rx__PTR__, t, 1, 3, 0, -1, -1, 1, p1, v1, p2, p3, p4, p5, 0)\n",
+      "cmt(cp)\n"
+    ))
+    .ode <- rxode2({
+      f(central) <- k
+      d / dt(central) <- -(p1 + p2 + p4) / v1 * central + p2 / p3 * periph1 + p4 / p5 * periph2
+      d / dt(periph1) <- p2 / v1 * central - p2 / p3 * periph1
+      d / dt(periph2) <- p4 / v1 * central - p4 / p5 * periph2
+      pred <- central / v1
+    })
+    .par <- c(k = 0.7, p1 = 4, v1 = 20, p2 = 3, p3 = 40, p4 = 1, p5 = 60)
+    .ev <- et(amt = 100, cmt = "central", ii = 12, addl = 1) |> et(seq(0.5, 36, by = 2.5))
+    .s <- rxSolve(.lin, .par, .ev)
+    .o <- rxSolve(.ode, .par, .ev, atol = 1e-12, rtol = 1e-12)
+    expect_gt(min(.o$pred), 0)
+    expect_equal(.s$pred, .o$pred, tolerance = 1e-6)
+  })
 })
