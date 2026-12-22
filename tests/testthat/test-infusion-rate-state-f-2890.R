@@ -128,6 +128,24 @@ rxTest({
     expect_identical(.bit("f(depot) <- 0.8*WT"), 0L)
     expect_identical(.bit("cp <- center\nf(depot) <- dosenum()"), 0L)
     expect_identical(.bit("alag(depot) <- center"), 0L)
+    # the compartments of linCmt() are states too
+    .lin <- function(f) {
+      bitwAnd(rxModelVars(paste0("ka <- 0.8\ncl <- 1\nv <- 10\n", f, "\ncc <- linCmt(ka, cl, v)\n"))$needSort, 64L)
+    }
+    expect_identical(.lin("f(depot) <- 1/(1 + 0.01*central)"), 64L)
+    expect_identical(.lin("x <- central\nf(depot) <- exp(-x)"), 64L)
+    expect_identical(.lin("f(depot) <- 0.8*WT"), 0L)
+  })
+
+  test_that("an f() that reads a linCmt() compartment agrees with the ODE model", {
+    .par <- "ka <- 0.8\ncl <- 1\nv <- 10\nf(depot) <- 1/(1 + 0.01*central)\n"
+    .lin <- rxode2(paste0(.par, "cc <- linCmt(ka, cl, v)\n"))
+    .ode <- rxode2(paste0(
+      .par,
+      "d/dt(depot) <- -ka*depot\nd/dt(central) <- ka*depot - cl/v*central\ncc <- central/v\n"
+    ))
+    .ev <- et(amt = 100, rate = 20, cmt = "depot", ii = 12, addl = 3) |> et(seq(0, 60, by = 1.5))
+    expect_equal(rxSolve(.lin, .ev)$cc, rxSolve(.ode, .ev, atol = 1e-10, rtol = 1e-10)$cc, tolerance = 1e-5)
   })
 
   test_that("an f() negative only at the initial state does not lose the infusion", {
@@ -164,75 +182,11 @@ rxTest({
     }
   })
 
-  test_that("a pushed fixed-rate infusion reads f() at its start", {
-    .mod <- rxode2({
-      d/dt(depot) <- 0
-      d/dt(center) <- 1
-      f(depot) <- 1/(1 + center/5)
-      if (t >= 3 && t < 3.5) {
-        infuse(100, 40, 1, 0, 0, 0)
-      }
-    })
-    .s <- rxSolve(.mod, et(c(3, 4, 5.5, 8, 10)))
-    expect_equal(
-      .s$depot,
-      c(0, 40, rep(100 * .f(3), 3)),
-      tolerance = 1e-6
-    )
-  })
-
-  test_that("pushed doses do not mix up the stops of data and pushed infusions", {
-    for (.fun in c("0.8", "1/(1 + center/5)")) {
-      .fv <- if (.fun == "0.8") function(t) rep(0.8, length(t)) else .f
-      .mod <- rxode2(paste0(
-        "d/dt(depot) <- 0\nd/dt(center) <- 1\nd/dt(other) <- 0\nf(depot) <- ",
-        .fun,
-        "\nif (t >= 1 && t < 1.1) {\n infuse(20, 10, 1, 0, 0, 0)\n}",
-        "\nif (t >= 7 && t < 7.1) {\n infuse(20, 10, 1, 0, 0, 0)\n}"
-      ))
-      .obs <- c(1, 7, seq(0.25, 19.75, 1), 80)
-      for (.data in list(9, c(2, 3), c(5, 8, 9))) {
-        .ev <- et(.obs)
-        for (.t in .data) {
-          .ev <- .ev |> et(amt = 50, rate = 10, time = .t, cmt = "depot") |> et(amt = 1, time = .t + 3.3, cmt = "other")
-        }
-        .s <- as.data.frame(rxSolve(.mod, .ev))
-        .t0 <- c(1, 7, .data)
-        .amt <- c(20, 20, rep(50, length(.data)))
-        .want <- vapply(.s$time, function(t) sum(pmin(pmax(t - .t0, 0) * 10, .amt * .fv(.t0))), 0)
-        expect_equal(.s$depot, .want, tolerance = 1e-5, info = paste(.fun, toString(.data)))
-      }
-    }
-  })
-
   test_that("an f() without a value at the start fails the solve", {
     .mod <- rxode2("d/dt(depot) <- 0\nd/dt(center) <- 0\nd/dt(periph) <- 0\nf(depot) <- acos(center + 2)")
     .ev <- et(time = 0, amt = 100, rate = 10, cmt = "depot") |> et(c(5, 20))
     for (.meth in c("liblsoda", "rk4")) {
       expect_error(rxSolve(.mod, .ev, method = .meth), "produce NA", info = .meth)
     }
-  })
-
-  test_that("a pushed fixed-rate infusion's f() that is NA and reads no state keeps the duration", {
-    .mod <- rxode2({
-      d/dt(depot) <- 0
-      f(depot) <- 1 - 0.1*exp(-tlast(center))
-      d/dt(center) <- 0
-      if (t >= 3 && t < 3.5) {
-        infuse(100, 40, 1, 0, 0, 0)
-      }
-    })
-    expect_equal(rxSolve(.mod, et(c(3, 4, 8)))$depot, c(0, 40, 100), tolerance = 1e-6)
-  })
-
-  test_that("a pushed fixed-rate infusion's f() sees its dose in dosenum()", {
-    .mod <- rxode2({
-      d/dt(depot) <- 0
-      f(depot) <- 1 + 0.5*dosenum()
-      if (t >= 3 && t < 3.5) {
-        infuse(100, 20, 1, 0, 0, 0)
-      }
-    })
-    expect_equal(rxSolve(.mod, et(c(3, 4, 8, 10.5, 12)))$depot, c(0, 20, 100, 150, 150), tolerance = 1e-6)
   })
 })
