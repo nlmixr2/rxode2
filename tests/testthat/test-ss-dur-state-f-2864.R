@@ -235,4 +235,20 @@ rxTest({
     .r <- .solve(.m, .ev(time = .t0 - 100 * .ii, addl = 100))
     expect_equal(.s$central, .r$central, tolerance = 1e-5)
   })
+
+  test_that("an infusion lasting ii reads f() after the steady state resets its state", {
+    .m <- rxode2(
+      "
+      enz(0) <- 1
+      f(central) <- enz
+      d/dt(enz) <- 0.1 - 0.1*enz
+      d/dt(central) <- -0.1*central
+    "
+    )
+    # enz is 1.6 at the dose, and 1 once reset to its initial condition
+    .ev <- et(time = 0, amt = 1, cmt = "enz") |>
+      et(time = 5, amt = 100, dur = .ii, cmt = "central", ss = 1, ii = .ii) |>
+      et(c(6, 25))
+    expect_equal(.solve(.m, .ev)$central, rep(100 / 24 / 0.1, 2), tolerance = 1e-6)
+  })
 })
