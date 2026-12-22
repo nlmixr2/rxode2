@@ -8,7 +8,7 @@
 // record only (tn, h, nq, el[], converged y) and recompute J,F_p via calc_lhs;
 // at an observation the costate is seeded by intdy^T on the bracketing step.
 // Variable order/step and Adams<->BDF switches are handled automatically (el
-// come from the elco table by order).  Interior event jumps chain Nordsieck
+// come from the lsAdjElco table).  Interior event jumps chain Nordsieck
 // segments via the re-init dual and the event jump dual dPhi/dy^T, with modeled
 // f()/alag()/rate()/dur() dose-modifier duals accumulated into the parameter
 // quadrature.  par_liblsodaadj runs subjects in parallel (thread_local
@@ -18,6 +18,30 @@
 // recording hooks reuse liblsoda's common block (common.h, already #included by
 // par_solve.cpp; no include guard, so do not re-include).
 
+#include "rxStepRec.h"   // rxNoInit
+// liblsoda's corrector coefficients el[1 .. nq + 1] of each method (1 Adams, 2 BDF) and order: constants (cfode), one
+// table for every solve, so a recorded step points at its row
+extern "C" void cfode(struct lsoda_context_t *ctx, int meth);
+struct lsAdjElcoT {
+  double c[2][13][14];
+  lsAdjElcoT() {
+    std::unique_ptr<lsoda_common_t> cm(new lsoda_common_t());
+    lsoda_context_t cx = {};
+    cx.common = cm.get();
+    for (int m = 0; m < 2; ++m) {
+      cfode(&cx, m + 1);
+      for (int q = 0; q < 13; ++q) for (int j = 0; j < 14; ++j) c[m][q][j] = q <= (m == 0 ? 12 : 5) ? cm->elco[q][j] : 0.0;
+    }
+  }
+};
+static inline const double *lsAdjElco(int meth, int nq) { static const lsAdjElcoT t; return t.c[meth == 2][nq]; }
+// a buffer of the record: rows of doubles appended at its end
+typedef std::vector<double, rxNoInit<double> > lsAdjBuf;
+static inline void lsAdjAppend(lsAdjBuf &b, const double *p, int n) {
+  const size_t k = b.size();
+  rxMemResize(adjointSweep, b, k + (size_t)n);
+  memcpy(b.data() + k, p, (size_t)n * sizeof(double));
+}
 // One recorded accepted step: the linearisation point + step metadata + the
 // post-step transition (order change + scaleh) that stoda applied before the next
 // step / before an observation interpolated in this step's interval.
@@ -32,8 +56,7 @@ struct lsAdjSpan {
 struct lsAdjStep {
   double tn, h;               // end-time and step size actually USED (hu)
   int nq;                     // order USED (nqu)
-  double el[14];              // el[1..nq+1] for the USED order (from the elco table,
-                              // NOT _rxC(el) which is already reset for the next step)
+  const double *el;           // el[1..nq+1] of the USED method and order (lsAdjElco: _rxC(el) is already the next step's)
   lsAdjSpan y;                // converged base states at tn (yh[1][1..nBase])
   size_t yOff = 0, itOff = 0; // where they and the iterates sit in the arenas
   // transition applied AFTER update, BEFORE step n+1 (and before any obs interp):
@@ -46,7 +69,7 @@ struct lsAdjStep {
   int nqNext;                 // order after transition (= order liblsoda's intdy uses)
   double hNext;               // h after transition (= h liblsoda's intdy uses)
   int meth;                   // method USED this step (1 Adams / 2 BDF); Adams<->BDF
-                              // switches change el only (recorded from elco), so the
+                              // switches change el only (lsAdjElco), so the
                               // transpose needs no special handling -- kept for the
                               // self-check to confirm switches are actually exercised.
   int seg;                    // segment index (a fresh liblsoda init starts a segment)
@@ -132,7 +155,7 @@ struct lsAdjTlsT {
   bool active = false; int nbase = 0;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
-  std::vector<double> yArena, itArena;  // the steps' states and corrector iterates (rows of nbase), in step order
+  lsAdjBuf yArena, itArena;  // the steps' states and corrector iterates (rows of nbase), in step order
   size_t itCommitted = 0;               // itArena size at the last accepted step; the running corrector's iterates follow
   bool anyOff = false;                  // a compartment was switched off at some segment's start
   int curN = 0, curMiter = 0;
@@ -152,7 +175,7 @@ RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 struct lsKeepSlot {
   bool valid = false, passes = false, keepPre = false;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
-  std::vector<double> yArena, itArena; size_t itCommitted = 0; bool anyOff = false;
+  lsAdjBuf yArena, itArena; size_t itCommitted = 0; bool anyOff = false;
   std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;
   std::vector<double> solve;
   // what the forward leaves in the subject's state and the sweep reads: the solver's position and dose-history words of
@@ -327,7 +350,7 @@ extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m) {
   lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active || !T.passes) return;   // only a seeded solve (or the debugging switch) reverses the executed passes
   if (m == 0) { T.curN = 0; T.curMiter = _rxC(miter); rxMemResize(adjointSweep, T.itArena, T.itCommitted); }
-  T.itArena.insert(T.itArena.end(), y + 1, y + 1 + T.nbase);
+  lsAdjAppend(T.itArena, y + 1, T.nbase);
   ++T.curN;
 }
 extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
@@ -401,31 +424,28 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
 // Called after every accepted step.  At this point stoda has already run UPDATE +
 // the post-step transition (methodswitch / orderswitch / scaleh), so _rxC(nq) /
 // _rxC(h) / _rxC(el) describe the NEXT step -- we recover the USED order/step from
-// _rxC(nqu) / _rxC(hu) and the USED el from the elco table (indexed by used order,
-// which survives resetcoeff), and read the transition off (nqu,hu) -> (nq,h).
+// _rxC(nqu) / _rxC(hu) and the USED el from lsAdjElco(mused, nqu), and read the transition off (nqu,hu) -> (nq,h).
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
-  lsAdjStep s;
+  T.steps.emplace_back();
+  lsAdjStep &s = T.steps.back();
   s.tn = _rxC(tn);
   s.h  = _rxC(hu);
   s.nq = _rxC(nqu);
-  // el for the USED order from the fixed elco table (el[i] = elco[nq][i]); _rxC(el)
-  // has already been reset to the next step's order by resetcoeff.
-  { const double *ec = _rxC(elco)[s.nq]; for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = ec[j]; }
+  s.meth   = _rxC(mused);     // method used in this (just-accepted) step
+  s.el     = lsAdjElco(s.meth, s.nq);   // (_rxC(el) is already the next step's: resetcoeff)
   s.yOff = T.yArena.size();
-  T.yArena.insert(T.yArena.end(), _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
+  lsAdjAppend(T.yArena, _rxC(yh)[1] + 1, T.nbase);
   s.nqNext = _rxC(nq);
   s.hNext  = _rxC(h);
   s.dOrder = s.nqNext - s.nq;
   s.rh     = s.hNext / s.h;
   s.rInc   = (s.dOrder == 1) ? s.el[s.nq + 1] / (double)(s.nq + 1) : 0.0;
-  s.meth   = _rxC(mused);     // method used in this (just-accepted) step
   s.seg    = T.segs.empty() ? 0 : (int)(T.segs.size() - 1);
   s.nIt = T.curN; s.chord = T.curMiter != 0; s.pIdx = (int)T.ps.size() - 1;
   s.itOff = T.itCommitted; s.it.n = (size_t)T.curN * T.nbase;
   T.itCommitted = T.itArena.size();
-  T.steps.push_back(std::move(s));
 }
 
 // ---- stability of the transpose -------------------------------------------------
