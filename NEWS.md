@@ -2,6 +2,10 @@
 
 ## Deprecations
 
+- A discrete adjoint whose forward model carries eta tangent states can register them with
+  `rxode2AdjPairSet(hess = 4)`: replace, multiply, compartment-off and EVID 7 records then jump them as they
+  jump their state, forward and backward (`.rxAdjointDoseFixes()[["evTan"]]`).
+
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
