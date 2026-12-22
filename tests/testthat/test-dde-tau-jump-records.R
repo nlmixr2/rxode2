@@ -197,6 +197,15 @@ rxTest({
     .d <- as.data.frame(.dose(5, "central"))
     .d$time[.d$evid %in% 5] <- NA
     expect_no_error(suppressWarnings(.solve(.d)))
+    # a clock time is not a missing one
+    .d <- data.frame(
+      DATE = "10-1-86",
+      TIME = c("8:00", "13:00", "14:00", "16:00"),
+      EVID = c(1, 5, 0, 0),
+      AMT = c(100, 3, NA, NA),
+      CMT = c("depot", "central", "central", "central")
+    )
+    expect_error(.solve(.d), class = "rxDelaySensJumpError")
     # deSolve: 1 = replace, 3 = multiply
     for (.method in c(1, 3)) {
       .d <- data.frame(
