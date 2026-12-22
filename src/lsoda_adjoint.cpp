@@ -74,6 +74,15 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   (not zero for an interpolated one): the landing time moves with a modeled lag, and F is read there.
 struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; double amtFt = 0.0; bool ssLag = false; };   // ss2: an ss = 2 bolus (read as the bolus it is here); ssLag: an ss record (type 8 / 9) the lag moves as a whole
 
+// whether sorted record i ends an infusion
+static inline bool rk4sIsStopRec(rx_solving_options_ind *ind, int i) {
+  const int ev = getEvid(ind, ind->ix[i]);
+  if (isObs(ev) || !isDose(ev)) return false;
+  int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) return true;
+  return (_whI == EVIDF_INF_RATE || _whI == EVIDF_INF_DUR) && getDose(ind, ind->ix[i]) < 0.0;
+}
+
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
   std::vector<double> y0;     // base state at segment start (post-event, yh[1])
@@ -1479,11 +1488,33 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     return evs;
   };
   std::vector<std::vector<int> > lsFam;   // lsFam[c]: the pair tangents of c among the solve's states (filled with the pair rows)
+  // No segment opens after the events at the last record time, so an infusion stopping there has none to hold its
+  // stop terms.  It gets an empty one while they are collected below; an observation recorded after the stop (it reads
+  // the state after it, as the forward sensitivities do) then transposes them itself.
+  lsAdjSeg tail;
+  int tailRec = -1;   // the sorted position of the last such stop (-1: none)
+  for (int i = ind->n_all_times - 1; i >= 0 && !LSg.empty() && !LSs.empty(); --i) {
+    const double t = ind->timeThread[ind->ix[i]];
+    if (t < ind->timeThread[ind->ix[ind->n_all_times - 1]] - 1e-8 || fabs(LSg.back().t0 - t) <= 1e-8) break;
+    if (!rk4sIsStopRec(ind, i)) continue;
+    tailRec = i;
+    lsAdjSeg Sg{};
+    Sg.t0 = t;
+    Sg.y0.assign(getSolve(i), getSolve(i) + nBase);
+    Sg.stepBegin = Sg.stepEnd = LSs.size();
+    rxMemAssign(adjointSweep, Sg.infRate, ind->InfusionRate, ind->InfusionRate + nBase);
+    LSg.push_back(Sg);
+    break;
+  }
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
   for (size_t sg = 0; sg < LSg.size(); ++sg)
     LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin));
 
+  auto lsWipes = [](const std::vector<lsAdjEv> &evs) {   // a reset or an ss = 1 dose among them replaces the state
+    for (const lsAdjEv &E : evs) if (E.type == 3 || E.type == 8) return true;
+    return false;
+  };
   // An infusion start/stop opening a segment changes the rate into its cmt by the
   // jump in InfusionRate across the segment boundary.  A modeled alag() moves that
   // time; a modeled F scales a fixed-dur rate (forcing rawRate*dF over the window) or
@@ -1739,6 +1770,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       lsAdjAddW(LSg[sg].moveCR, nBase, _cmt, CR);
       lsAdjAddW(LSg[sg].moveSrc, nBase, _cmt, (double)src);
     }
+  }
+  if (tailRec >= 0) {
+    tail = LSg.back();
+    LSg.pop_back();
   }
 
   std::vector<double> A(eff, 0.0);
@@ -3452,6 +3487,43 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int r = pr.nSeed - 1; r >= 0; --r) if (oPtr[r] > oPtr[r + 1]) oPtr[r] = oPtr[r + 1];
         oPtr[pr.nSeed] = pr.e4;
       }
+      // the terms of the infusions starting or stopping at segment Sg's start, on the costate cr of its start state
+      // (the caller has evaluated the blocks there)
+      auto stopX = [&](const XPlan &P, double *cr, const lsAdjSeg &Sg, int seg, const double *dFb) {
+        const double *dR = op->adjDrateOff >= 0 && !Sg.offFac.empty() ? &lhs[op->adjDrateOff] : NULL;
+        const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL, *dFo = Sg.offDfFac.empty() ? NULL : dF;
+        for (int c = 0; c < nBase; ++c) {
+          if (dR != NULL) addC(P, cr, c, dR, Sg.offFac[c], muK);
+          if (dFo != NULL) addC(P, cr, c, dFo, Sg.offDfFac[c], muK);
+          // a net-zero tangent infusion stops here (a state jump -F amt, a bolus at the window's stop): its amount moves with
+          // F (mu += -amt dF/dp nu_c), its time with the stop, dt_stop/dp = (offFac dR/dp + offDfFac dF/dp) / R:
+          // mu -= (nu' J[:,c]) jump dt_stop/dp
+          if (!Sg.stopAmt.empty() && Sg.stopAmt[c] != 0.0) {
+            if (dF != NULL) addC(P, cr, c, dF, Sg.stopRaw[c], muK);
+            const std::vector<XA> &jc = colJ(c); const double sc = -Sg.stopAmt[c] / Sg.offR[c];
+            if (dR != NULL) addQ(P, cr, jc, dR + (size_t)c * np, sc * Sg.offFac[c], muK);
+            if (dFo != NULL) addQ(P, cr, jc, dFo + (size_t)c * np, sc * Sg.offDfFac[c], muK);
+          }
+          // the bolus a tangent copy gets at the stop of its source's window: less what the copy infused itself (W dr_T/dp), and it
+          // moves with the stop: mu -= (nu' J[:,c]) bolus (D0 dF[src]/dp + CR dR[src]/dp)
+          const double *dRm = op->adjDrateOff >= 0 ? &lhs[op->adjDrateOff] : NULL;
+          if (dRm != NULL && !Sg.moveW.empty()) addC(P, cr, c, dRm, -Sg.moveW[c], muK);
+          if (!Sg.moveAmt.empty() && Sg.moveAmt[c] != 0.0) {
+            const std::vector<XA> &jc = colJ(c); const size_t src = (size_t)(Sg.moveSrc[c] + 0.5) * np;
+            if (dF != NULL) addQ(P, cr, jc, dF + src, -Sg.moveAmt[c] * Sg.moveD0[c], muK);
+            if (dRm != NULL) addQ(P, cr, jc, dRm + src, -Sg.moveAmt[c] * Sg.moveCR[c], muK);
+          }
+        }
+        std::vector<lsAdjEv> infSt;
+        if (op->adjDlagOff >= 0 && !Sg.lagRate.empty())   // (the lag as read at the record that moved the start / stop)
+          for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] != 0.0) {
+            lsAdjEv Er{0, c, 1.0, 0.0, 0.0};
+            Er.rec = Sg.lagRec.empty() ? -1 : (int)Sg.lagRec[c];   // (-1: no record known: the segment's)
+            addC(P, cr, c, lagDualX(Er, Sg.t0, Sg.y0.data()), -Sg.lagRate[c], muK);
+            if (Sg.ev.empty() && Sg.lagRate[c] > 0.0) { infSt.push_back({21, c, 1.0, 0.0, 0.0}); infSt.back().rec = Er.rec; }   // (a start; a stop leaves the history)
+          }
+        if (!infSt.empty()) eventsX(P, cr, infSt, dFb, seg, true, seg > 0, Sg.t0, Sg.y0.data());   // (an infusion's start sets the dose history as a bolus does)
+      };
       // 1. the seeds: per observation that keeps one, every set's covector as one vector per block (plan P0)
       XPlan P0;
       { std::vector<int> aOf((size_t)nSet * nBk), lev((size_t)nSet * nBk, 0), bl(nBk, 0), perm;
@@ -3495,7 +3567,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         bool keepS = true;
         if (rst) { iniX(P0, Sx); keepS = false; }
-        else if (!O.evAt.empty()) { evalD(O.t, getSolve(i), dosB); keepS = eventsX(P0, Sx, O.evAt, NULL, std::max(O.seg, 0), false, true, O.t, getSolve(i)); }
+        else if (i > tailRec && tailRec >= 0 && fabs(O.t - tail.t0) <= 1e-8 && !lsWipes(O.evAt)) {
+          evalD(tail.t0, tail.y0.data(), true);
+          stopX(P0, Sx, tail, std::max(O.seg, 0), NULL);
+          if (prOn) prBad = true;   // (the second-order terms of this stop are not formed)
+        }
+        if (keepS && !O.evAt.empty()) { evalD(O.t, getSolve(i), dosB); keepS = eventsX(P0, Sx, O.evAt, NULL, std::max(O.seg, 0), false, true, O.t, getSolve(i)); }
         if (keepS && O.seg < 0) { iniX(P0, Sx); keepS = false; }   // before the first segment: the initial conditions
         if (keepS) ob.push_back({O.seg, bracketStep(O.seg, O.t), O.t}); else rxMemResize(adjointSweep, sz, base);
         ++o;
@@ -3665,39 +3742,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (!infPrep(seg)) prBad = true;
           else if (!infG.empty()) for (int k = 0; k < nSet; ++k) pairG(P1, cr, infG, k);
         }
-        const double *dR = op->adjDrateOff >= 0 && !Sg.offFac.empty() ? &lhs[op->adjDrateOff] : NULL;
-        const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL, *dFo = Sg.offDfFac.empty() ? NULL : dF;
-        for (int c = 0; c < nBase; ++c) {
-          if (dR != NULL) addC(P1, cr, c, dR, Sg.offFac[c], muK);
-          if (dFo != NULL) addC(P1, cr, c, dFo, Sg.offDfFac[c], muK);
-          // a net-zero tangent infusion stops here (a state jump -F amt, a bolus at the window's stop): its amount moves with
-          // F (mu += -amt dF/dp nu_c), its time with the stop, dt_stop/dp = (offFac dR/dp + offDfFac dF/dp) / R:
-          // mu -= (nu' J[:,c]) jump dt_stop/dp
-          if (!Sg.stopAmt.empty() && Sg.stopAmt[c] != 0.0) {
-            if (dF != NULL) addC(P1, cr, c, dF, Sg.stopRaw[c], muK);
-            const std::vector<XA> &jc = colJ(c); const double sc = -Sg.stopAmt[c] / Sg.offR[c];
-            if (dR != NULL) addQ(P1, cr, jc, dR + (size_t)c * np, sc * Sg.offFac[c], muK);
-            if (dFo != NULL) addQ(P1, cr, jc, dFo + (size_t)c * np, sc * Sg.offDfFac[c], muK);
-          }
-          // the bolus a tangent copy gets at the stop of its source's window: less what the copy infused itself (W dr_T/dp), and it
-          // moves with the stop: mu -= (nu' J[:,c]) bolus (D0 dF[src]/dp + CR dR[src]/dp)
-          const double *dRm = op->adjDrateOff >= 0 ? &lhs[op->adjDrateOff] : NULL;
-          if (dRm != NULL && !Sg.moveW.empty()) addC(P1, cr, c, dRm, -Sg.moveW[c], muK);
-          if (!Sg.moveAmt.empty() && Sg.moveAmt[c] != 0.0) {
-            const std::vector<XA> &jc = colJ(c); const size_t src = (size_t)(Sg.moveSrc[c] + 0.5) * np;
-            if (dF != NULL) addQ(P1, cr, jc, dF + src, -Sg.moveAmt[c] * Sg.moveD0[c], muK);
-            if (dRm != NULL) addQ(P1, cr, jc, dRm + src, -Sg.moveAmt[c] * Sg.moveCR[c], muK);
-          }
-        }
-        std::vector<lsAdjEv> infSt;
-        if (op->adjDlagOff >= 0 && !Sg.lagRate.empty())   // (the lag as read at the record that moved the start / stop)
-          for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] != 0.0) {
-            lsAdjEv Er{0, c, 1.0, 0.0, 0.0};
-            Er.rec = Sg.lagRec.empty() ? -1 : (int)Sg.lagRec[c];   // (-1: no record known: the segment's)
-            addC(P1, cr, c, lagDualX(Er, Sg.t0, Sg.y0.data()), -Sg.lagRate[c], muK);
-            if (Sg.ev.empty() && Sg.lagRate[c] > 0.0) { infSt.push_back({21, c, 1.0, 0.0, 0.0}); infSt.back().rec = Er.rec; }   // (a start; a stop leaves the history)
-          }
-        if (!infSt.empty()) eventsX(P1, cr, infSt, dFb, seg, true, seg > 0, Sg.t0, Sg.y0.data());   // (an infusion's start sets the dose history as a bolus does)
+        stopX(P1, cr, Sg, seg, dFb);
         eventsX(P1, cr, Sg.ev, dFb, seg, true, seg > 0, Sg.t0, Sg.y0.data());
         if (seg != 0) return;
         if (ssAtStart) { ssIcX(P1, cr, true, Sg.t0, _lsSsIs2 != 0); if (_lsSsIs2) iniX(P1, cr); }

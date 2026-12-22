@@ -2,6 +2,8 @@
 
 ## Deprecations
 
+- `liblsodaadj` now reads the state after a moving infusion stop for an observation at that time when no record follows (an infusion with a modeled `rate()`, `dur()` or `alag()`, or a fixed rate with `f()`), as the forward sensitivities do.
+
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
