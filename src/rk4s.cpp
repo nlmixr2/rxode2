@@ -178,6 +178,13 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool cut = false; };   // ended by a reset or steady-state dose that cancelled it: its end does not move
 
+// Whether a dose record is a steady-state dose (a bolus or an infusion's start), which cancels the running infusions.  The stop of
+// a steady-state infusion carries the same flag and cancels none.
+static inline bool rk4sSsCancels(int wh0, int whI, double amt) {
+  return (wh0 == EVID0_SS || wh0 == EVID0_SS2 || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF) &&
+    (whI == 0 || amt > 0.0);
+}
+
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // windows still open that started before t end at that record, at a time that does not move with the parameters.  (A reset
 // passes t = Inf: it also cancels an infusion that an earlier record of the same time started.)
@@ -10582,7 +10589,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
-          if (_wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF)
+          if (rk4sSsCancels(_wh0, _whI, getDose(ind, ind->ix[i])))
             rk4sCutWindows(infusRec, rec.nStep(), xout);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it

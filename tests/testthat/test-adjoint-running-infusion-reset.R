@@ -104,6 +104,24 @@ rxTest({
       }
     }
   })
+  test_that("the stop of a steady-state infusion ends neither its own bioavailability term nor another infusion's", {
+    .txt <- paste0(.base, "\nf(center) <- exp(tf)")
+    .pF <- c(.p, tf = -0.3)
+    for (.ss in 1:2) {
+      for (.inf in list(list(rate = 20), list(dur = 2.3), list(rate = 7))) {
+        # alone, and with a second infusion running over the stop (rate = 7: longer than ii)
+        .e <- et(amt = 20, time = 1, cmt = "depot") |>
+          et(do.call(et, c(list(amt = 60, time = 2, cmt = "center", ii = 6, ss = .ss), .inf)))
+        for (.ev2 in list(.e, .e |> et(amt = 40, time = 3.2, cmt = "center", dur = 4))) {
+          .ev2 <- .ev2 |> et(.obs)
+          .fd <- .adjFd(.txt, .ev2, .pF)
+          for (.m in c("liblsodaadj", .oneStep)) {
+            expect_lt(.run(.txt, .ev2, .pF, .m, .fd), 1e-6, label = paste("ss", .ss, names(.inf), .inf[[1]], .m))
+          }
+        }
+      }
+    }
+  })
   test_that("the running infusion's window is served (not declined) when its stop is cancelled", {
     .r <- .run(paste0(.base, "\ndur(center) <- exp(td)"), .ev(-2, 2), c(.p, td = log(5.5)))
     expect_true(is.finite(.r) && .r < 1e-6)

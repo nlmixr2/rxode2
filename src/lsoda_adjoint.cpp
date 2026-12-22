@@ -1513,8 +1513,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (!isObs(ev) && isDose(ev)) {
           int _wo, _co, _wo100, _woI, _wo0; getWh(ev, &_wo, &_co, &_wo100, &_woI, &_wo0);
           if (_wo0 == EVID0_OFF) { fxCut(_co, sg, (size_t)-1); continue; }
-          // a steady-state dose cancels the infusions that started before it, not those of its own group
-          if (_wo0 == EVID0_SS || _wo0 == EVID0_SS2 || _wo0 == EVID0_SS0 || _wo0 == EVID0_SS20 || _wo0 == EVID0_SSINF) fxCut(-1, sg, sg);
+          // a steady-state dose cancels the infusions that started before it, not those of its own group (its stop cancels none)
+          if (rk4sSsCancels(_wo0, _woI, getDose(ind, ind->ix[i]))) fxCut(-1, sg, sg);
         }
         int c = rk4sInfusionEventCmt(ev, nBase, true);
         if (lsInfCmtBad(lsTanCmt, c)) continue;
