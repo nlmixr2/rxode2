@@ -2193,7 +2193,6 @@
   between the start and its stop, or one before the start still open), the
   table solves as the same records written out row by row, wherever those
   rows are written (#2799).
-
 - Hand-encoded classic infusions of one rate around an `evid=3` reset: a start
   the reset ended without a stop no longer takes a later infusion's stop, which
   left that infusion running (#2820).
