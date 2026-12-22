@@ -1253,8 +1253,9 @@ static inline int mexpNState(void) {
 }
 
 // The #define of a model function's unique name.  Calls of the model's linCmtB go through
-// RXLCB_CALL (drops the optional lag delay) and _rxLcBsw (second-order reads without a call): its unique name is also a function-like macro,
-// while the pointer is still declared and assigned under the name alone (a macro that takes
+// RXLCB_CALL (drops the optional lag delay) and _rxLcBsw (second-order reads without a call):
+// its unique name is also a function-like macro, while the pointer is still
+// declared and assigned under the name alone (a macro that takes
 // arguments is not expanded without a '(').
 static void cgDefineFun(const char *extra, const char *pMd5, const char *fnNm) {
   const char *rnd = genRandomChar();

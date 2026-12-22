@@ -5701,6 +5701,30 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   }
 }
 
+void getLinInfo(List mv, int &numLinSens, int &numLin, int &depotLin);
+
+// The derivatives of a linCmt() alag() need one delay per subject: stop when it
+// reads a covariate that changes within a subject (.rxLinCmtDelayVaryMsg()).
+static inline void rxSolve_linCmtDelayCheck(const CharacterVector& pars, rxSolve_t* rxSolveDat) {
+  int ncov = getRxSolve_()->op->ncov;
+  if (ncov == 0) return;
+  int numLinSens = 0, numLin = 0, depotLin = 0;
+  getLinInfo(rxSolveDat->mv, numLinSens, numLin, depotLin);
+  if (numLinSens == 0) return;
+  CharacterVector vary(ncov);
+  for (int j = ncov; j--;) {
+    int p = _globals.gpar_cov[j] - 1;
+    vary[j] = pars[p];
+  }
+  Function msgFn = getRxFn(".rxLinCmtDelayVaryMsg");
+  RObject msg = msgFn(rxSolveDat->mv, vary);
+  if (!Rf_isNull(msg)) {
+    std::string m = as<std::string>(msg);
+    rxSolveFree();
+    stop(m);
+  }
+}
+
 // Setup the parameter order and covariate from the dataset and input parameters
 static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -5732,6 +5756,7 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     List tmpCov1 = e[RxTrans_cov1];
     mvCov1N = tmpCov1.attr("names");
   }
+  rxSolve_linCmtDelayCheck(pars, rxSolveDat);
   int i, j;
 
   for (i = rx->npars; i--;) {

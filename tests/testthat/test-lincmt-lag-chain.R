@@ -22,11 +22,11 @@ rxTest({
   }
 
   .cp <- function(model) {
-    get("cp", envir = rxS(rxode2(paste(model, collapse = "\n")), promoteLinSens = TRUE))
+    get("cp", envir = rxS(rxode2(paste(model, collapse = "\n")), promoteLinSens = TRUE, linCmtLag = TRUE))
   }
 
   # `after` are the model lines following the linCmt() call
-  .lagModel <- function(pk, lin, etas, after = NULL) {
+  .lagModel <- function(pk, lin, etas, after = NULL, outFirst = FALSE) {
     cpSE <- .cp(c(pk, lin, after))
     gl <- .D(cpSE, "tlag")
     lines <- c(
@@ -43,6 +43,11 @@ rxTest({
         sprintf("hl%d <- %s", a, .lagTxt(.D(.D(cpSE, etas[a]), "tlag"))),
         sprintf("lh%d <- %s", a, .lagTxt(.D(gl, etas[a])))
       )
+    }
+    # the outputs are in terms of the parameters: before a model line rescales one
+    if (outFirst) {
+      .n <- length(c(pk, after))
+      lines <- c(lines[-seq_len(.n)], lines[seq_len(.n)])
     }
     paste(lines, collapse = "\n")
   }
@@ -172,9 +177,38 @@ rxTest({
     }
   })
 
-  test_that("rxS(linCmtLag = FALSE) has no delay argument", {
+  test_that("a parameter rescaled in place before linCmt() counts once in the delay", {
+    m <- .lagModel(
+      c("WT <- WT/70", pk[-4], "lag_d <- exp(tlag)", "lag_d <- lag_d*WT", "alag(depot) <- lag_d"),
+      "cp <- linCmt(cl, v, ka)",
+      etas,
+      outFirst = TRUE
+    )
+    .lagCheck(single, m, cov = c(WT = 140))
+  })
+
+  test_that("a delay that changes within a subject refuses the lag derivatives", {
+    m <- rxode2(.lagModel(c(pk[-4], "alag(depot) <- exp(tlag)*WT/70"), "cp <- linCmt(cl, v, ka)", etas))
+    ev <- as.data.frame(et(et(amt = 100, cmt = "depot", ii = 12, addl = 1), obs))
+    ev$id <- 1
+    p <- c(theta, eta.cl = 0.1, eta.v = -0.15)
+    ev$WT <- 60
+    expect_false(anyNA(rxSolve(m, p, ev, returnType = "data.frame")$cp))
+    ev$WT <- ifelse(ev$time > 10, 110, 60)
+    expect_error(rxSolve(m, p, ev), "WT.*changes within a subject")
+    # the same covariate elsewhere in the model is fine
+    ok <- rxode2(.lagModel(c("cl <- exp(tcl + eta.cl)*WT/70", pk[-1]), "cp <- linCmt(cl, v, ka)", etas))
+    expect_error(rxSolve(ok, p, ev), NA)
+    # time, also through another variable
+    expect_error(
+      rxode2(.lagModel(c(pk[-4], "alag(depot) <- exp(tlag)*(1 + (t > 10))"), "cp <- linCmt(cl, v, ka)", etas)),
+      "changes within a subject"
+    )
+  })
+
+  test_that("rxS() has no delay argument unless it is asked for", {
     base <- rxode2(paste(c(pk, "cp <- linCmt(cl, v, ka)"), collapse = "\n"))
-    cpSE <- get("cp", envir = rxS(base, promoteLinSens = TRUE, linCmtLag = FALSE))
+    cpSE <- get("cp", envir = rxS(base, promoteLinSens = TRUE))
     expect_false(grepl("tlag", paste(cpSE), fixed = TRUE))
   })
 })

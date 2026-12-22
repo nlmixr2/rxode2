@@ -1353,7 +1353,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 # side), read from its alag()/lag() statements before the model is loaded: the
 # delay symbol itself is only assigned after the whole model is loaded, too late
 # for a linCmt() read that comes first.  Each right hand side has the earlier
-# assignments substituted, so it does not depend on where the linCmt() read is.
+# assignments substituted, so it is in terms of the parameters, wherever the
+# linCmt() read is and even when a parameter is rescaled in place.
 .rxSElinCmtLagScan <- function(expr) {
   .def <- list()
   .ret <- list()
@@ -1375,6 +1376,25 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .ret
 }
 
+# Bind each modeled delay as the symengine symbol `rx_lcDelay_<cmt>_`.  Called
+# before the model is loaded into `envir`: a parameter the model reassigns
+# (`WT <- WT/70`) still is the parameter here, so the assignment counts once.
+.rxSElinCmtLagBind <- function(expr, envir) {
+  envir$..lagRhs <- .rxSElinCmtLagScan(expr)
+  for (.cmt in names(envir$..lagRhs)) {
+    .rhs <- envir$..lagRhs[[.cmt]]
+    .env <- new.env(parent = envir)
+    for (.v in all.vars(.rhs)) {
+      if (!exists(.v, envir = envir)) {
+        assign(.v, symengine::Symbol(.v), envir = .env)
+      }
+    }
+    .val <- eval(str2lang(.rxToSE(.rhs, envir = envir)), envir = .env)
+    assign(paste0("rx_lcDelay_", .cmt, "_"), symengine::S(.val), envir = envir)
+  }
+  invisible()
+}
+
 # The delay of the linCmt() doses appended as the extra argument of linCmtB()
 # when the model declares one; only its derivatives read it.  `args` is the
 # linCmtB() call as a list: the function name, then its 15 arguments.  The
@@ -1387,14 +1407,16 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     return(args)
   }
   .cmt <- c(if (as.numeric(paste(args[[6]])) == 1) "depot", "central")
-  .rhs <- unique(unname(envir$..lagRhs[intersect(.cmt, names(envir$..lagRhs))]))
-  if (length(.rhs) == 0L) {
+  .cmt <- intersect(.cmt, names(envir$..lagRhs))
+  .cmt <- .cmt[!duplicated(unname(envir$..lagRhs[.cmt]))]
+  if (length(.cmt) == 0L) {
     return(args)
   }
-  if (length(.rhs) > 1L) {
-    .rhs <- list(Reduce(function(a, b) call("+", a, b), lapply(.rhs, function(x) call("exp", x))))
+  .sym <- paste0("rx_lcDelay_", .cmt, "_")
+  if (length(.sym) > 1L) {
+    .sym <- paste0("exp(", .sym, ")", collapse = "+")
   }
-  c(args, list(.rxToSE(.rhs[[1]], envir = envir)))
+  c(args, list(.sym))
 }
 
 #' Change rxode2 syntax to symengine syntax for symbols and numbers
@@ -5516,11 +5538,13 @@ local({
 #'   so it stays separate from the `time` in `d/dt()` after those statements
 #'   are inlined; `rxSolve(..., nonmem = TRUE)` then reads it as the record
 #'   time.  Only for callers that write `..lhs0` into the model they build.
-#' @param linCmtLag When `TRUE` (the default), the modeled delay of a `linCmt()`
-#'   model is a trailing, solve-ignored argument of `linCmtB()`, so that its
-#'   derivatives with respect to the parameters of the delay exist.  A caller
-#'   that adds the derivative of the delay itself (nlmixr2est's inner eta
-#'   gradient) passes `FALSE` so that it is not counted twice.
+#' @param linCmtLag When `TRUE`, the modeled delay of a `linCmt()` model is a
+#'   trailing, solve-ignored argument of `linCmtB()`, so that its derivatives
+#'   with respect to the parameters of the delay exist.  They hold for one
+#'   delay per subject: a model that reads them is refused when the delay
+#'   depends on time or, while solving, on a covariate that changes within a
+#'   subject.  `FALSE` (the default) leaves the delay out; it is right for a
+#'   caller that adds the derivative of the delay itself.
 #' @param timeSwitch When `TRUE`, a comparison of time with an expression of
 #'   the parameters (`t >= exp(ltsw)`) is loaded as a comparison with an
 #'   internal variable `rx_tsw_<k>_` holding that expression, so a sensitivity
@@ -5553,7 +5577,7 @@ rxS <- function(
   envir = parent.frame(),
   pkTime = FALSE,
   timeSwitch = FALSE,
-  linCmtLag = TRUE
+  linCmtLag = FALSE
 ) {
   ## a new model, a new translation session (see rxSymEngineCacheReset())
   rxSymEngineCacheReset()
@@ -5670,7 +5694,9 @@ rxS <- function(
   })
   .rxSEstate$promoteLinB <- promoteLinSens
   .expr <- eval(parse(text = paste0("quote({", rxNorm(.mv), "})")))
-  .env$..lagRhs <- if (isTRUE(linCmtLag)) .rxSElinCmtLagScan(.expr) else list()
+  if (isTRUE(linCmtLag)) {
+    .rxSElinCmtLagBind(.expr, .env)
+  }
   .pkTime <- FALSE
   if (pkTime && isTRUE(.mv$flags["pkTime"] == 1L)) {
     .expr <- .rxPkTimeExpr(.expr, rxState(.mv))

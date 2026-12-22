@@ -11,7 +11,7 @@ rxS(
   envir = parent.frame(),
   pkTime = FALSE,
   timeSwitch = FALSE,
-  linCmtLag = TRUE
+  linCmtLag = FALSE
 )
 }
 \arguments{
@@ -39,11 +39,13 @@ model can declare it \code{mtime()} and add the exact jump at the switch (see
 \code{.rxTimeSwitchLines()}).  \code{"check"} only records such comparisons.  Only
 for callers that write those declarations into the model they build.}
 
-\item{linCmtLag}{When \code{TRUE} (the default), the modeled delay of a \code{linCmt()}
-model is a trailing, solve-ignored argument of \code{linCmtB()}, so that its
-derivatives with respect to the parameters of the delay exist.  A caller
-that adds the derivative of the delay itself (nlmixr2est's inner eta
-gradient) passes \code{FALSE} so that it is not counted twice.}
+\item{linCmtLag}{When \code{TRUE}, the modeled delay of a \code{linCmt()} model is a
+trailing, solve-ignored argument of \code{linCmtB()}, so that its derivatives
+with respect to the parameters of the delay exist.  They hold for one
+delay per subject: a model that reads them is refused when the delay
+depends on time or, while solving, on a covariate that changes within a
+subject.  \code{FALSE} (the default) leaves the delay out; it is right for a
+caller that adds the derivative of the delay itself.}
 }
 \value{
 rxode2/symengine environment
