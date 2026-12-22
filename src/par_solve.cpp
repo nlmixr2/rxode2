@@ -4541,6 +4541,14 @@ struct ssRecHold : rxReadAt {
   }
 };
 
+// While in scope the model's t is the solver's own clock: a steady-state solve
+// runs from 0, without the shift of the resets before its dose (rxode2#2821).
+struct rxSsClock {
+  rx_solving_options_ind *ind; double shift;
+  rxSsClock(rx_solving_options_ind *ind_) : ind(ind_), shift(ind_->curShift) { ind->curShift = 0.0; }
+  ~rxSsClock() { ind->curShift = shift; }
+};
+
 static inline void solveWith1Pt(int *neq,
                                 int *BadDose,
                                 double *InfusionRate,
@@ -4553,6 +4561,7 @@ static inline void solveWith1Pt(int *neq,
                                 rx_solving_options_ind *ind,
                                 t_update_inis u_inis,
                                 void *ctx){
+  rxSsClock _clk(ind);
   int idid = 1;
   ssRecHold ssRec(ind, *i);
   // Per-individual effective neq under neqOverride; allocations are still
@@ -4596,12 +4605,14 @@ static inline void solveSSCycle(int *neq,
                                 rx_solving_options_ind *ind,
                                 t_update_inis u_inis,
                                 void *ctx) {
+  rxSsClock _clk(ind);
   int cmt = ind->cmt;
   bool hasCmt = cmt >= 0 && cmt < op->neq + op->extraCmt;
   double tlast = ind->tlast;
   double tlastS = hasCmt ? ind->tlastS[cmt] : 0.0;
-  ind->tlast = ind->curShift;
-  if (hasCmt) ind->tlastS[cmt] = ind->curShift;
+  // the steady state's own clock starts at 0 (rxSsClock above)
+  ind->tlast = 0.0;
+  if (hasCmt) ind->tlastS[cmt] = 0.0;
   // a switch that moves with a parameter (`tad() > 1` after a lagged dose, `t > p`): the
   // cycle stops there for its jump.
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
@@ -5993,7 +6004,7 @@ extern "C" void handleSSinf8(int *neq,
 
     // turn off infusion
     ind->InfusionRate[ind->cmt] = 0.0;
-    *xp2=*xout;
+    *xp2 = *xout + ind->curShift;
     *istate=1;
 
     ind->linSS = 0; // switch back to normal solve
@@ -6058,7 +6069,7 @@ extern "C" void handleSSinf8(int *neq,
         if (R_FINITE(step)) infStep = max2(infStep, step);
       }
     }
-    *xp2=*xout;
+    *xp2 = *xout + ind->curShift;
     *istate=1;
   }
   // the step count actually run, which the user's minSS/maxSS do not fix; the

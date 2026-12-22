@@ -141,4 +141,76 @@ rxTest({
       }
     }
   })
+
+  test_that("a steady state after a reset that restarts time is solved on its own clock", {
+    .occ <- list(
+      data.frame(time = c(0, 1, 3, 24), evid = c(1, 0, 1, 0), amt = c(10, 0, 20, 0), rate = 0, ii = 0, ss = 0),
+      data.frame(
+        time = c(1, 2, 4, 20),
+        evid = c(1, 0, 0, 0),
+        amt = c(50, 0, 0, 0),
+        rate = 0,
+        ii = c(12, 0, 0, 0),
+        ss = c(1, 0, 0, 0)
+      )
+    )
+    .m <- rxode2("a(0) <- 100\nd/dt(a) <- -0.2 * a * (1 + 0.5 * sin(t))\nalag(a) <- lg")
+    .reset <- data.frame(time = 0, evid = 3, amt = 0, rate = 0, ii = 0, ss = 0)
+    for (.x in list(
+      c(0, 12, 50, 0),
+      c(0, 12, 50, 0.5),
+      c(10, 12, 50, 0),
+      c(10, 12, 50, 0.5),
+      c(2, 12, 50, 0),
+      c(10, 0, 0, 0)
+    )) {
+      .o <- .occ
+      .o[[2]][1, c("rate", "ii", "amt")] <- .x[1:3]
+      .a <- cbind(id = 1, cmt = 1, rbind(.o[[1]], .reset, .o[[2]]))
+      .b <- cbind(id = rep(1:2, each = 4), cmt = 1, rbind(.o[[1]], .o[[2]]))
+      for (.meth in c("dop853", "liblsoda")) {
+        .r <- lapply(list(.a, .b), function(d) {
+          as.data.frame(rxSolve(.m, c(lg = .x[4]), d, method = .meth, atol = 1e-10, rtol = 1e-10))$a
+        })
+        expect_equal(.r[[1]], .r[[2]], tolerance = 1e-6, info = paste(.meth, paste(.x, collapse = " ")))
+      }
+    }
+  })
+
+  test_that("the sensitivities of a steady state after a reset that restarts time are on its own clock", {
+    .p <- c(tcl = -1, tlag = -0.7, tf = -0.2)
+    .m <- rxode2(
+      paste0(
+        "d/dt(a) <- -exp(tcl) * (1 + 0.3 * sin(t)) * a\n",
+        "alag(a) <- exp(tlag) * (1 + 0.1 * t)\nf(a) <- exp(tf)"
+      ),
+      calcSens = names(.p),
+      calcSens2 = names(.p)
+    )
+    .rec <- function(time, evid, amt, rate = 0, ii = 0, ss = 0) data.frame(time, evid, amt, rate, ii, ss)
+    .one <- .rec(c(0, 1, 23), c(1, 0, 0), c(10, 0, 0))
+    # a bolus, and infusions shorter and longer than ii
+    for (.rate in c(0, 20, 8)) {
+      .two <- .rec(
+        c(1, 2.1, 3.7, 9),
+        c(1, 0, 0, 0),
+        c(48, 0, 0, 0),
+        c(.rate, 0, 0, 0),
+        c(4, 0, 0, 0),
+        c(1, 0, 0, 0)
+      )
+      .r <- lapply(
+        list(
+          cbind(id = 1, cmt = 1, rbind(.one, .rec(0, 3, 0), .two)),
+          cbind(id = rep(1:2, c(3, 4)), cmt = 1, rbind(.one, .two))
+        ),
+        function(d) {
+          .s <- as.data.frame(rxSolve(.m, .p, d, method = "dop853", atol = 1e-11, rtol = 1e-11))
+          .s[, grep("^(a|rx__sens_a_.*)$", names(.s))]
+        }
+      )
+      expect_equal(ncol(.r[[1]]), 13L)
+      expect_equal(.r[[1]], .r[[2]], tolerance = 1e-6, info = paste("rate", .rate))
+    }
+  })
 })
