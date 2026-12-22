@@ -351,7 +351,8 @@ struct rxAdjRecList {
     w.stopRows(L, w.kind == rxTanFixDur || (w.kind == rxTanFixRate && !(rx->needSort & needSortF)));
   }
   template <class E> void read(E &eng) {
-    const bool lag = op->adjDlagOff >= 0, lagF = lag && op->adjDfOff >= 0;
+    // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
+    const bool lag = op->adjDlagOff >= 0, lagF = lag && (op->adjDfOff >= 0 || (rx->needSort & needSortF) != 0);
     live.clear();
     for (size_t q = 0; q < W.size(); ++q) {
       rxAdjTanWin &w = W[q];
