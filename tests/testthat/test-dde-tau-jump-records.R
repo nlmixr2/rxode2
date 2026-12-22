@@ -102,9 +102,15 @@ rxTest({
     .s <- .solve(.n, .end)
     expect_equal(as.matrix(.s[.sens]), as.matrix(.ref[.sens]), tolerance = 1e-8)
     .map <- .rxDelaySensJumpMap(.end, .par)
-    .e <- etTrans(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, .n), .end, checkModeledRateDur = FALSE)
-    .e0 <- etTrans(.n, .end, checkModeledRateDur = FALSE)
-    expect_equal(as.data.frame(.e)$CMT[.e$EVID == 0], as.data.frame(.e0)$CMT[.e0$EVID == 0])
+    .cmtOf <- function(ev) {
+      .e <- as.data.frame(etTrans(ev, .end, checkModeledRateDur = FALSE))
+      .e$CMT[.e$EVID == 0]
+    }
+    expect_equal(.cmtOf(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, .n)), .cmtOf(.n))
+    # without an evid column
+    .n$evid <- NULL
+    .s <- .solve(.n, .end)
+    expect_equal(as.matrix(.s[.sens]), as.matrix(.ref[.sens]), tolerance = 1e-8)
     # addl of a numeric table
     .a <- et(amt = 100, time = 5, cmt = "central", addl = 2, ii = 1.3) |> et(.obs)
     .n <- as.data.frame(.a)
@@ -118,6 +124,30 @@ rxTest({
       .n$cmt <- .cmt
       suppressWarnings(.same(.n))
     }
+  })
+
+  test_that("a numeric cmt gives the second-order delay() jump of a named one (#2571)", {
+    .m2 <- rxode2(
+      "
+      tau <- exp(ltau)
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - kd * delay(central, tau)
+    ",
+      calcSens = "ltau",
+      calcSens2 = "ltau"
+    )
+    # (the mirrored doses only, as the solve itself is slow)
+    .map <- .rxDelaySensJumpMap(.m2, "ltau")
+    .map2 <- .rxDelaySensJump2Map(.m2)
+    .f <- function(ev) {
+      .e <- .rxDelaySensJump2Events(.map2, .rxDelaySensJumpEvents(.map$jumpMap, .map$st, ev), .pars)
+      .e[.e$evid %in% 1, c("time", "cmt", "amt")]
+    }
+    .n <- as.data.frame(.ev)
+    .r <- .f(.n)
+    expect_true("rx__sens_central_BY_ltau_BY_ltau__" %in% .r$cmt)
+    .n$cmt <- ifelse(.n$cmt %in% "depot", 1, 2)
+    expect_equal(.f(.n), .r)
   })
 
   test_that("the delay() jump doses keep the order of data whose time restarts after a reset (#2571)", {
