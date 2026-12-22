@@ -683,6 +683,10 @@
 
 ## Bug fixes
 
+- One-step adjoints (`dop853s`, `ros4s`, `radauiia5s`, `rk4s`, ...): the derivative of a modeled `alag()` that reads a
+  time-varying covariate is now read at each dose's own record, as the solve reads `alag()`. It was read once, at the
+  first step, and used for every dose, so the lag column was wrong without any message.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
