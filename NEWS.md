@@ -1621,6 +1621,11 @@
   start read them.  Before, the stop removed a different forcing than the start
   added, so the dosed compartment's sensitivity stayed off 0 after the infusion
   (#2641).
+
+- The pushed infusions of a steady-state modeled `rate()`/`dur()`, or of a steady-state
+  fixed duration whose `f()` reads a state, read their event-sensitivity tables at the state
+  their start read them at.  The stops read their own state, which left a residual sensitivity
+  after the infusion (#2777).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
