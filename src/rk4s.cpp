@@ -51,8 +51,63 @@ struct rk4sDelayStep {
   }
   ~rk4sDelayStep() { rk4sDsInd = pi; rk4sDsT0 = p0; rk4sDsT1 = p1; }
 };
+// While in scope, the subject is on the clock it had at time t (records' clock) of the forward solve: a reset
+// that restarts time changes it, and the backward sweeps run after the last one (rxode2#2821).  An evaluation in
+// a step (rk4sDelayStep) is on that step's clock, also at an end that is a reset's time.
+struct rxAdjClock {
+  rx_solving_options_ind *ind; double shift, segT, ssT; int segNew;
+  rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0) {
+    rx_solve *rx = &rx_global;
+    if (rx->maxShift == 0.0 || ind_ == NULL) return;
+    ind = ind_;
+    shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew;
+    if (rk4sDsInd == ind && rk4sDsT1 != rk4sDsT0 && (t == rk4sDsT0 || t == rk4sDsT1)) t = 0.5 * (rk4sDsT0 + rk4sDsT1);
+    ind->curShift = 0.0; ind->delaySegT = R_NegInf; ind->delaySegNew = 0;
+    int last = -1;
+    for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
+      if (getEvid(ind, raw) != 3) continue;
+      if (getAllTimes(ind, raw) > t) break;
+      ind->curShift -= rx->maxShift;
+      last = raw;
+    }
+    if (last < 0) return;
+    if (getAllTimes(ind, last) == segT) { ind->delaySegT = segT; ind->delaySegNew = segNew; return; }
+    ind->delaySsT = R_PosInf;   // (of the last reset's steady state)
+    rxDelaySegStart(rx, ind, last);
+  }
+  ~rxAdjClock() {
+    if (ind == NULL) return;
+    ind->curShift = shift; ind->delaySegT = segT; ind->delaySsT = ssT; ind->delaySegNew = segNew;
+  }
+};
+// the model's right-hand side in a backward sweep, on the clock of time t
+static inline void rxAdjDydt(t_dydt dydt, rx_solving_options_ind *ind, int *neq, double t, double *y, double *dy) {
+  rxAdjClock _ck(ind, t);
+  dydt(neq, t, y, dy);
+}
+// The time (records' clock) a right-hand side evaluated at ts read the history for td; -Inf for the pre-history.
+static inline double rxAdjDelayTd(rx_solving_options_ind *ind, double ts, double td) {
+  if (rx_global.maxShift == 0.0) return td;
+  rxAdjClock _ck(ind, ts);
+  return (td <= ind->delaySegT && td <= ind->delaySsT) ? _rxDelayBeforeReset(ind, td) : td;
+}
+// Its inverse: when (records' clock) a delay of tau reads what happened at t; Inf when a reset that restarts time
+// comes first.
+static inline double rxAdjDelayArrive(rx_solving_options_ind *ind, double t, double tau) {
+  rx_solve *rx = &rx_global;
+  double xi = t + tau;
+  if (rx->maxShift == 0.0) return xi;
+  for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
+    if (getEvid(ind, raw) != 3 || getAllTimes(ind, raw) <= t) continue;
+    if (rxResetRestarts(rx, ind, raw)) return (xi < getAllTimes(ind, raw)) ? xi : R_PosInf;
+    if (xi < getAllTimes(ind, raw) - rx->maxShift) break;
+    xi += rx->maxShift;
+  }
+  return xi;
+}
 static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
   double off = rk4sDelaySide(t);
+  rxAdjClock _ck(&(rx_global.subjects[cSub]), t);
   if (off != 0.0) rk4sDsInd->delayTOff += off;
   calc_lhs(cSub, t, A, lhs);
   if (off != 0.0) rk4sDsInd->delayTOff -= off;
@@ -702,7 +757,7 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
     std::copy(ir, ir + nb, ind->InfusionRate);
   }
   int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
-  _rxAdjLagDydt(neqA, t, y.data(), dy.data());
+  rxAdjDydt(_rxAdjLagDydt, ind, neqA, t, y.data(), dy.data());
   ind->_atEventTime = evSave;
   if (ir != NULL) std::copy(irLive.begin(), irLive.end(), ind->InfusionRate);
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
@@ -9248,8 +9303,9 @@ struct rk4s_dde {
     double d = 1e-11 * (fabs(ts) > 1.0 ? fabs(ts) : 1.0);
     return (ts + side * d) - tau;
   }
-  // cotangent c of the history of state j at the forward's delayed time td
-  void addZ(double td, int j, double c, std::vector<double> &mu, int depth) {
+  // cotangent c of the history of state j at the forward's delayed time td, read at ts
+  void addZ(double ts, double td, int j, double c, std::vector<double> &mu, int depth) {
+    td = rxAdjDelayTd(ind, ts, td);
     if (c == 0.0 || td <= t0Hist || depth > 256) return;   // the pre-history is constant
     const std::vector<double> &T0 = rec->t0;
     size_t m = (size_t)(std::upper_bound(T0.begin(), T0.end(), td) - T0.begin());
@@ -9280,7 +9336,7 @@ struct rk4s_dde {
                std::vector<double> &mu, int depth) {
     for (int j = 0; j < nBase; ++j) {
       double c = fxd[a*nBase + j] * w, tj = tau[a*nBase + j];
-      if (c != 0.0 && tj > 0.0) addZ(fwdTd(ts, side, tj), j, c, mu, depth);
+      if (c != 0.0 && tj > 0.0) addZ(ts, fwdTd(ts, side, tj), j, c, mu, depth);
     }
   }
   // stage i of step n: w the cotangent of its f (the vector its F_p^T gives mu from)
@@ -9303,7 +9359,7 @@ struct rk4s_dde {
         if (tj <= 0.0) continue;
         double c = 0.0;
         for (int b = 0; b < nBase; ++b) c += jd[(a*nBase + b)*nBase + m] * k[b];
-        if (c != 0.0) addZ(fwdTd(t0n, 1, tj), m, c * w[a], mu, 0);
+        if (c != 0.0) addZ(t0n, fwdTd(t0n, 1, tj), m, c * w[a], mu, 0);
       }
     }
   }
@@ -9376,7 +9432,7 @@ struct rk4s_dde {
         for (int jstate = 0; jstate < nBase; ++jstate) {
           double tau = TAU[n*nfx + istate*nBase + jstate];
           if (tau <= 0.0) continue;
-          double tq = t0n + tau;
+          double tq = rxAdjDelayArrive(ind, t0n, tau);
           if (tq > tObs + 1e-12) continue;         // lam_i beyond the obs time is 0
           size_t m; double lami = interpLamI(tq, istate, n+1, &m);
           lam[jstate] += h * FXd[m*nfx + istate*nBase + jstate] * lami;
@@ -9470,7 +9526,7 @@ struct rk4s_dde {
       for (int istate = 0; istate < nBase; ++istate) {
         double tau = TAU[sd*nfx + istate*nBase + jstate];
         if (tau <= 0.0) continue;                       // no delay(y_j) in f_istate
-        double xi = tDose + tau;
+        double xi = rxAdjDelayArrive(ind, tDose, tau);
         if (xi <= tDose) continue;                      // nothing to propagate
         if (!dlRead) { dl = doseDlag(d, sd); dlRead = true; }
         bool merged = false;   // records into j at one time (and one lag) arrive as one jump

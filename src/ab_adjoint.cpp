@@ -159,7 +159,10 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     for (int i = 0; i < eff; ++i) A[i] = 0.0;
     for (int i = 0; i < nBase; ++i) A[i] = yb[i];
     sided(t, 1.0);
-    calc_lhs(cSub, t, A.data(), lhs);
+    {
+      rxAdjClock _ck(ind, t);
+      calc_lhs(cSub, t, A.data(), lhs);
+    }
     sided(t, -1.0);
     if (cxK >= 0) cx.zeroOff(cxK, nBase, np, &lhs[fxOff], &lhs[fpOff]);
     *fx = &lhs[fxOff]; *fp = &lhs[fpOff];
@@ -186,7 +189,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     for (int i = 0; i < eff; ++i) Aw[i] = 0.0;
     for (int i = 0; i < nBase; ++i) Aw[i] = yb[i];
     sided(t, 1.0);
-    dydt(neqA, t, Aw.data(), out.data());
+    rxAdjDydt(dydt, ind, neqA, t, Aw.data(), out.data());
     sided(t, -1.0);
   };
 
