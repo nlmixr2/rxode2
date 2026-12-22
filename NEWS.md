@@ -8,6 +8,10 @@
   so a released nlmixr2est fit does not warn).  nlmixr2est builds its own omega parameter map; the released
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
 
+## Internal
+
+- `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9001); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
+
 ## New features
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
