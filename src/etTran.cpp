@@ -1913,7 +1913,11 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     bool ended = etTransClassicSsEnded(wait[k], occ), kSkipped = false;
     int nOpen = etTransClassicSsOpenAt(open, time, ended ? INT_MIN : occ, wait[k],
                                        rowIi, rowAddl, kSkipped);
-    if (ended && nOpen != 1) continue;
+    if (ended && nOpen != 1) {
+      // left to the existing pairing, or it could take a later start's stop
+      wait.erase(wait.begin() + k--);
+      continue;
+    }
     if (found != -1 || nOpen != 1) {
       return unknown();
     }
