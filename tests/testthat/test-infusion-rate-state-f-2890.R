@@ -145,7 +145,7 @@ rxTest({
       addDosing = NA
     ))
     expect_equal(.s$depot[.s$evid == 0], c(0, -10, -25), tolerance = 1e-6)
-    expect_equal(.s$time[!is.na(.s$amt) & .s$amt == -10], 7.5)
+    expect_equal(.s$time[.s$evid != 0], c(7.5, 10))
   })
 
   test_that("a steady-state dose's stop record is not placed with the initial state's f()", {
@@ -179,5 +179,16 @@ rxTest({
       c(0, 40, rep(100 * .f(3), 3)),
       tolerance = 1e-6
     )
+  })
+
+  test_that("a pushed fixed-rate infusion's f() sees its dose in dosenum()", {
+    .mod <- rxode2({
+      d/dt(depot) <- 0
+      f(depot) <- 1 + 0.5*dosenum()
+      if (t >= 3 && t < 3.5) {
+        infuse(100, 20, 1, 0, 0, 0)
+      }
+    })
+    expect_equal(rxSolve(.mod, et(c(3, 4, 8, 10.5, 12)))$depot, c(0, 20, 100, 150, 150), tolerance = 1e-6)
   })
 })
