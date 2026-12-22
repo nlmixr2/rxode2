@@ -11,6 +11,7 @@ rxTest({
     .c <- file.path(.dir, "shapesh.c")
     .src <- c(
       "#include <rxode2.h>",
+      "#include <pthread.h>",
       "typedef void (*t_ind_solve)(rx_solve *, unsigned int, t_dydt_liblsoda,",
       "  t_dydt_lsoda_dum, t_jdum_lsoda, t_dydt, t_update_inis, int);",
       "typedef rx_solve *(*t_getRx)(void);",
@@ -49,6 +50,20 @@ rxTest({
       "  t_thr f = (t_thr) R_GetCCallable(\"rxode2\", \"rxode2EventSensThreadShape\");",
       "  int ok = Rf_isNull(buf) ? f(NULL, 0) : f(RAW(buf), (int) Rf_xlength(buf));",
       "  return Rf_ScalarInteger(ok);",
+      "}",
+      "typedef struct { t_thr f; const void *buf; int size; int ok; } shapeArg;",
+      "static void *shapeSet(void *p) {",
+      "  shapeArg *a = (shapeArg *) p;",
+      "  a->ok = a->f(a->buf, a->size);",
+      "  return NULL;",
+      "}",
+      "SEXP shapeother(SEXP buf) {",
+      "  shapeArg a = {(t_thr) R_GetCCallable(\"rxode2\", \"rxode2EventSensThreadShape\"),",
+      "    RAW(buf), (int) Rf_xlength(buf), 0};",
+      "  pthread_t id;",
+      "  if (pthread_create(&id, NULL, shapeSet, &a) != 0) return Rf_ScalarInteger(-1);",
+      "  pthread_join(id, NULL);",
+      "  return Rf_ScalarInteger(a.ok);",
       "}"
     )
     writeLines(.src, .c)
@@ -334,5 +349,58 @@ rxTest({
     # and a restored shape brings it back
     .rxEventSensShapeRestore(.b1)
     expect_equal(.Call(.sh$dll$shapejac, .rxEventSensShapeSave()), -1)
+  })
+
+  test_that("a rejected buffer leaves the thread on the shape it had, and another thread's shape is its own", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      .Call(.sh$dll$shapethr, NULL)
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .bA <- .rxEventSensShapeSave()
+    .on <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxEventSensDeactivate()
+    .off <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    # an inactive shape without its stamp
+    .bad <- .rxEventSensShapeSave()
+    .bad[1:4] <- as.raw(0)
+    expect_equal(.Call(.sh$dll$shapethr, .bA), 1L)
+    expect_equal(.Call(.sh$dll$shapethr, .bad), 0L)
+    expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mA)$trans), .on)
+    .Call(.sh$dll$shapethr, NULL)
+    # set on a second thread and left there: this thread stays on the installed (inactive) shape
+    expect_equal(.Call(.sh$dll$shapeother, .bA), 1L)
+    expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mA)$trans), .off)
+  })
+
+  test_that("a thread shape saved after rxSolve() does not act on a model installed later", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      .Call(.sh$dll$shapethr, NULL)
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .ev5 <- et(amt = 100, cmt = "b1") |>
+      et(amt = 50, cmt = "b3") |>
+      et(time = 0.5, amt = 7, evid = 5, cmt = "b1") |>
+      et(c(1, 2, 4))
+    expect_true(rxEventSensLoadModel(.mA))
+    # rxSolve() sets the dims, so the saved shape names no owner
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    .bA <- .rxEventSensShapeSave()
+    rxSolve(.mB, c(kb = 0.5), .ev5, .setupOnly = 1L)
+    rxEventSensDeactivate()
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    expect_equal(.Call(.sh$dll$shapethr, .bA), 1L)
+    expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mB)$trans), .ref)
   })
 })

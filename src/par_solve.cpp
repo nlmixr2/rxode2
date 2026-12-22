@@ -1914,7 +1914,11 @@ extern "C" int rxode2EventSensThreadShape(const void *buf, int bufSize) {
     _rxEsCur = &_rxEsG;
     return 1;
   }
-  if (!rxEsShapeRead(buf, bufSize, &own)) return 0;
+  rxEsShape s; // a rejected buffer must not reach the shape the thread is on
+  if (!rxEsShapeRead(buf, bufSize, &s)) return 0;
+  // rxSolve()'s dims name no owner and another model may be installed by now: the owner is the one with the jump tables
+  if (s.es_owner == NULL) s.es_owner = s.es_dydtEs;
+  own = s;
   _rxEsCur = &own;
   return 1;
 }
