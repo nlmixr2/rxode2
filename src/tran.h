@@ -76,6 +76,7 @@ lhs symbols?
   int *idu;       /* Has the ith state been used in a derivative expression? */
   int *lag;  // Lag number (if present)
   int *lagMax; // deepest lag of the variable
+  int *lagFwd; // lead()/first()/last() of the variable?
   // history slots of a calculated variable lagged by more than one record:
   // on the variable, the index of its first slot; on a slot, -1 (0: neither)
   int *lagHist;

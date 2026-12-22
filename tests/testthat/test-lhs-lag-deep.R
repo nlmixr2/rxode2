@@ -49,6 +49,13 @@ rxTest({
     expect_equal(r$b, c(1, 1, 1.5, 1.5, 1.75, 1.75))
   })
 
+  test_that("lag slots stay together after `~` reassignments of other variables (#2775)", {
+    m <- rxode2("a=t\nb=t\nv=t^2\nw=lag(v,3)\na~t\nb~t")
+    expect_equal(rxLhs(m), c("v", "w", "rx_hist1_v", "rx_hist2_v"))
+    r <- rxSolve(m, et(1:6), returnType = "data.frame")
+    expect_equal(r$w, c(NA, NA, NA, 1, 4, 9))
+  })
+
   test_that("the lag helper columns are not in a ui model's output (#2775)", {
     f <- function() {
       ini({
@@ -61,6 +68,11 @@ rxTest({
     }
     r <- rxSolve(f, et(1:5), returnType = "data.frame")
     expect_equal(names(r), c("time", "v", "a"))
+    expect_warning(r2 <- rxSolve(f, et(1:5), params = data.frame(k = c(2, 3))), NA)
+    expect_false(any(grepl("rx_hist", names(r2), fixed = TRUE)))
+    # a fit solves through .rxSolveFromUi() too
+    .ctl <- .rxSolveFromUi(rxode2(f), events = et(1:5))[[2]]
+    expect_equal(.ctl$drop, c("rx_hist1_v", "rx_hist2_v"))
     expect_equal(r$a, c(NA, NA, NA, 30, 42))
   })
 
@@ -68,5 +80,9 @@ rxTest({
     expect_error(rxode2("v=t;a=lag(v,1001)"), "syntax errors")
     expect_error(rxode2("rx_hist1_v=3;v=t;a=lag(v,2)"), "syntax errors")
     expect_error(rxode2("v=t;a=lead(v,2)"), "syntax errors")
+    # whichever call comes last
+    expect_error(rxode2("v=t;a=lead(v,2);b=lag(v,3)"), "syntax errors")
+    expect_error(rxode2("v=t;b=lag(v,3);a=lead(v,2)"), "syntax errors")
+    expect_error(rxode2("v=t;a=first(v);b=lag(v,3);d=lag(v,1)"), "syntax errors")
   })
 })

@@ -466,6 +466,7 @@ void parseFree(int last) {
   R_Free(tb.interp);
   R_Free(tb.lag);
   R_Free(tb.lagMax);
+  R_Free(tb.lagFwd);
   R_Free(tb.lagHist);
   R_Free(tb.alag);
   R_Free(tb.splitBolus);
@@ -609,6 +610,7 @@ void reset(void) {
   tb.idu	= R_Calloc(MXDER, int);
   tb.lag	= R_Calloc(MXSYM, int);
   tb.lagMax = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lagFwd = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.lagHist = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.alag   = R_Calloc(MXSYM, int);
   tb.alagn  = 0;

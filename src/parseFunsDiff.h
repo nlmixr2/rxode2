@@ -86,6 +86,7 @@ static inline int setDiffLag(transFunctions *tf, char **v2, int lagNo) {
     // lag(x, 0) is x: it does not undo another lag of x
     if (lagNo != 0) tb.lag[ix] = lagNo;
     if (lagNo > tb.lagMax[ix]) tb.lagMax[ix] = lagNo;
+    if (lagNo < 0) tb.lagFwd[ix] = 1; // NA_INTEGER for first()/last()
   } else {
     updateSyntaxCol();
     sPrint(&_gbuf, _("'%s()' cannot be applied to '%s'"), tf->v, *v2);
@@ -167,8 +168,13 @@ static inline int handleFunctionDiff(transFunctions *tf) {
 // records gets the lhs slots rx_hist1_v .. rx_hist<k-1>_v: v one record further
 // back each (written in calc_lhs(), read by the lag macros in printLhsLag()).
 static inline void addLagHistSlots(void) {
-  int n = NV;
+  int n = NV, lho = 0;
   tb.fn = 0;
+  // after every other lhs, in consecutive order: tb.lhi may repeat an order
+  // already used, once a `~` reassignment has lowered it
+  for (int i = 0; i < n; i++) {
+    if (tb.lho[i] > lho) lho = tb.lho[i];
+  }
   for (int i = 0; i < n; i++) {
     int lh = tb.lh[i], k = tb.lagMax[i];
     if (k < 2 || tb.lagHist[i] != 0 ||
@@ -190,7 +196,7 @@ static inline void addLagHistSlots(void) {
       }
       addSymbolStr(_bufw.s);
       tb.lh[NV-1] = isLHS;
-      tb.lho[NV-1] = tb.lhi++;
+      tb.lho[NV-1] = ++lho;
       tb.lagHist[NV-1] = -1;
     }
   }
