@@ -272,4 +272,69 @@ rxTest({
       expect_equal(as.vector(.r$pairK[[1]][[1]]), .ref, tolerance = 1e-5)
     }
   })
+
+  # pair rows of a model whose period keeps a combination of its states
+  .runKept <- function(f, ini, ev, p = .p3[1, ], ...) {
+    .h <- .adjPairsHarness(f, ini)
+    suppressWarnings(.h$.run(.h$.mk(), p, ev, ...))
+  }
+
+  test_that("a state that keeps its parameter-dependent initial value at a steady state: its second derivatives count", {
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .obs <- c(1, 4, 8, 12)
+    .evs <- list(
+      et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+      et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+      et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 2) |> et(.obs),
+      et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    )
+    for (.ini in c("exp(0.3 + ecl)", "exp(0.3 + ecl*eka + 0.5*eka)")) {
+      for (.ev in .evs) {
+        .expectPairs(.runKept(.fb, c(base = .ini), .ev))
+      }
+    }
+    # ss = 3 starts from the state it finds: the kept value is the one before the record
+    .ev3s <- data.frame(time = c(0, 3, .obs), evid = c(1, 1, 0, 0, 0, 0), amt = c(50, 100, 0, 0, 0, 0))
+    .ev3s <- cbind(
+      .ev3s,
+      cmt = c("depot", "depot", rep("central", 4)),
+      ii = c(0, 12, 0, 0, 0, 0),
+      ss = c(0, 3, 0, 0, 0, 0)
+    )
+    .ev3s <- .ev3s[order(.ev3s$time), ]
+    .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .ev3s))
+    .ev3s <- rbind(.ev3s, data.frame(time = 2, evid = 6, amt = 1.7, cmt = "base", ii = 0, ss = 0))
+    .ev3s <- .ev3s[order(.ev3s$time), ]
+    .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .ev3s))
+    # a constant initial value has no term
+    .expectPairs(.runKept(.fb, c(base = "1.3"), .evs[[1]]))
+  })
+
+  test_that("a closed pair of states keeps its total at a steady state", {
+    # (the total is the initial value of one of them; the period's I - M is singular, with no zero row or column)
+    .fr <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + 0.02*free)",
+      free = "-0.01*exp(0.3*eka)*central*free + 0.2*exp(0.2*ecl)*bound",
+      bound = "0.01*exp(0.3*eka)*central*free - 0.2*exp(0.2*ecl)*bound"
+    )
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    .expectPairs(.runKept(.fr, c(free = "exp(1 + ecl + 0.5*eka)"), .ev), 1e-7)
+  })
+
+  test_that("a state without a steady state gives NA pair rows, not numbers", {
+    .fa <- c(.f, auc = "central")
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    # inflow from a state, from parameters, from neither; a dose into a state that keeps its value
+    expect_true(all(is.na(.runKept(.fa, character(0), .ev, maxSS = 100L)$pair[[1]])))
+    for (.in in c("exp(0.1 + ecl)", "0.5")) {
+      expect_true(all(is.na(.runKept(c(.f, clk = .in), character(0), .ev, maxSS = 100L)$pair[[1]])))
+    }
+    .evK <- et(amt = 1, cmt = "base", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.runKept(c(.f, base = "0"), c(base = "exp(ecl)"), .evK, maxSS = 100L)$pair[[1]])))
+  })
 })
