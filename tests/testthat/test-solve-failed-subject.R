@@ -273,6 +273,11 @@ rxTest({
       paste0(
         "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data ",
         "equal to its interval (ii) are not supported; use first-order sensitivities"
+      ),
+      paste0(
+        "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) ",
+        "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged ",
+        "dose's record time and its arrival; use eventSens = \"fd\""
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -304,7 +309,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 256L)), "[solve error: extended code 256]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 512L)), "[solve error: extended code 512]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),
