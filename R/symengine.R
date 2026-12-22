@@ -4848,9 +4848,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
                 ## Central
                 .a1 <- .args
                 .fn <- .fun[1]
-                .a1[.with] <- paste0(.a1[.with], "-", (0.5 * .rxDelta))
+                .a1[.with] <- paste0(.a1[.with], "+", (0.5 * .rxDelta))
                 .a2 <- .args
-                .a2[.with] <- paste0(.a2[.with], "+", (0.5 * .rxDelta))
+                .a2[.with] <- paste0(.a2[.with], "-", (0.5 * .rxDelta))
                 return(paste0(
                   "(",
                   .fn,

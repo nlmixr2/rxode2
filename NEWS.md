@@ -683,6 +683,7 @@
 
 ## Bug fixes
 
+- `rxFromSE(unknownDerivatives = "central")` returned the negative of the derivative.
 - Second and higher derivatives of the `llik*()` functions are exact.  The derivative of `llikExpDrate()`,
   `llikPoisDlambda()` and the other first derivatives was a finite difference with a fixed step of 6e-6, which is
   wrong when the parameter is small: a hand-written `ll(y) ~ llikExp(DV, rate)` with a small rate got a wrong
