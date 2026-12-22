@@ -6453,7 +6453,9 @@ struct ssMovingInf {
   rx_solving_options_ind *ind;
   t_update_inis u_inis;
   void *ctx;
-  int infB, infE, bi, ei;  // the start's and stop's dose and sorted indices
+  // the start's and stop's dose and sorted indices; a lagged data rate starts at
+  // its trigger, which the dose history does not count, not at _ssWin.start
+  int infB, infE, bi, ei;
   double curIi;
   bool probe;  // only find out whether the window moves: stop at the first that does
   // the last start
@@ -6478,6 +6480,7 @@ struct ssMovingInf {
     ind->idx = bi;
     ind->ixds = infB;
     handle_evid(getEvid(ind, rec), n, BadDose, InfusionRate, dose, yp, xout, neq[1], ind);
+    if (_ssWin.yRead != NULL && rec != _ssWin.start) _esOnYCopy(ind, rec, _ssWin.start, n);
     if (ind->err || (ssWindowMoved(ind, yp) && probe)) return false;
     rate = ssWindowRate(ind);
     dur = ssWindowDur(ind, yp);
@@ -7038,13 +7041,12 @@ void handleSS(int *neq,
     // the discrete adjoint refuses such a model
     // a dur() of 0 was given as a bolus: its window is the start and stop at offIxds
     bool zeroDur = ssZeroDur(ind, ind->idose[ind->ixds], offIxds);
-    // (a lagged data rate's start is the regular record after its trigger)
-    int winB = zeroDur ? offIxds - 1 : (dataRate ? infBixds2 : infBixds), winE = zeroDur ? offIxds : infEixds;
+    int winB = zeroDur ? offIxds - 1 : infBixds, winE = zeroDur ? offIxds : infEixds;
     bool modeledWin = (isModeled || zeroDur) && !doSSinf && !op->adjoint &&
       (rx->needSort & (!zeroDur && ind->whI == EVIDF_MODEL_RATE_ON ? needSortRate : needSortDur)) &&
       ind->idose[winE] == ind->idose[winB] + 1 &&
       !rxIiFOnly(getIi(ind, ind->idose[winB]));
-    ssWindowWatch(ind, modeledWin || dataRate, dataRate || modeledWin ? ind->idose[winB] : -1,
+    ssWindowWatch(ind, modeledWin || dataRate, dataRate ? ind->idose[infBixds2] : (modeledWin ? ind->idose[winB] : -1),
                   dataRate || modeledWin ? ind->idose[winE] : -1,
                   zeroDur ? 0.0 : dur, curIi, dataRate ? yRead.data() : NULL);
     std::vector<double> yStart;
@@ -7081,7 +7083,7 @@ void handleSS(int *neq,
                       zeroDur && !isSsLag && keptDose);
     };
     ssMovingInf mv = {neq, BadDose, InfusionRate, dose, yp, xout, xp, id, i, nx, istate, op, ind,
-                      u_inis, ctx, winB, winE, zeroDur || dataRate ? ssRawPos(ind, ind->idose[winB]) : bi,
+                      u_inis, ctx, winB, winE, zeroDur ? ssRawPos(ind, ind->idose[winB]) : bi,
                       zeroDur ? ssRawPos(ind, ind->idose[winE]) : ei, curIi, false};
     // whether the window moves in those cycles, for the solves that never start
     // the infusion (a constant rate, a bolus); leaves the starting state
@@ -7112,10 +7114,6 @@ void handleSS(int *neq,
         for (int d = infFixds; d <= winE; ++d) ignoreDoses[nIgnoredDoses++] = d;
         regEvid = getEvidClassic(ind->cmt+1, 1.0, 1.0, 0.0, 0.0, 1, 0);
         extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
-      }
-      if (dataRate) {
-        infBixds = winB;
-        bi = mv.bi;
       }
       // a lagged start's own record time carries its lag: the dose is at its trigger
       double t0 = isSsLag ?
