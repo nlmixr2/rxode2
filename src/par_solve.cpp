@@ -586,6 +586,10 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrEsSsFullIi,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
+  {rxExtErrEsLagHist,
+   "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) "
+   "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged dose's record time and its arrival; "
+   "use eventSens = \"fd\""},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
   {rxExtErrAdjSsLag, "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time (an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"},
@@ -4953,6 +4957,9 @@ static thread_local double _adjSSinfDur = 0.0, _adjSSinfDur2 = 0.0, _adjSSinfRat
 static thread_local int    _adjSSinfModeled = 0;
 static thread_local double _adjSSinfAmt = 0.0;      // F-adjusted (F*amt)
 static thread_local double _adjSSinfAmtRaw = 0.0;   // raw (non-F) amt, for the dF dual
+// a modeled infusion as long as ii or longer: the earlier periods' infusions still running at the dose (numDoseInf), and
+// how many of them end at the dose itself with no stop pushed (1 for one exactly as long as ii)
+static thread_local int    _adjSSinfOver = 0, _adjSSinfOverNow = 0;
 // FIXED-rate (1) or fixed-duration (2) ss infusion with a modeled F: F stretches a
 // fixed-rate ON phase (dF weight: the raw amount at the ON->OFF boundary) and
 // scales a fixed-duration rate (dF weight: the raw rate over the ON phase).
@@ -5028,7 +5035,8 @@ static inline void lsAdjSsKindSet() {
   else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
     _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
     _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; _lsSsInfLag = _adjSSinfLag;
-    _lsSsMdl = _adjSSinfModeled; _lsSsMdlAmt = _adjSSinfAmt; _lsSsMdlAmtRaw = _adjSSinfAmtRaw; _lsSsMembers = _adjSSinfMembers; }
+    // a modeled infusion as long as ii or longer is not yet reversed by liblsodaadj (#2371)
+    _lsSsMdl = (_adjSSinfOver > 0) ? -1 : _adjSSinfModeled; _lsSsMdlAmt = _adjSSinfAmt; _lsSsMdlAmtRaw = _adjSSinfAmtRaw; _lsSsMembers = _adjSSinfMembers; }
   else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; _lsSsMdl = _adjSSinfModeled; }
 }
 static inline void lsSsRegSave(lsSsReg &R) {
@@ -6090,6 +6098,33 @@ static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, dou
   if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own);
 }
 
+// The adjoint hand-off of a modeled rate()/dur() ss infusion as long as ii or longer (#2371): over the period from the dose
+// nOver + 1 infusions of rate R = F*amt/dur run for `on`, then nOver of them for `off`; nNow of the earlier ones end at the
+// dose itself, with no stop pushed.  A lagged one or a grouped regimen is refused.
+static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double amtRaw, double t, double *yp, double dur,
+                             double on, double off, int nOver, int nNow, bool lagged) {
+  _adjSSinfKind = 1; _adjSSinfCmt = c;
+  if (lagged || !_ssInfComp.empty() || nOver < 1 || !(dur > 0.0)) { _adjSSinfModeled = -1; return; }
+  double amt = getAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
+  _adjSSinfDur = on; _adjSSinfRate = (nOver + 1) * R;
+  _adjSSinfDur2 = off; _adjSSinfRate2 = nOver * R;
+  _adjSSinfModeled = (wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
+  _adjSSinfAmt = amt; _adjSSinfAmtRaw = amtRaw;
+  _adjSSinfOver = nOver; _adjSSinfOverNow = nNow;
+}
+
+// A modeled ss infusion exactly as long as ii: its steady state is constant, but its duration moves its stop off the next
+// dose, so the adjoint reverses it as one longer than ii whose earlier infusion ends at the dose (#2371); a continuous
+// one (doSSinf) is refused.
+static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t, double *yp, double dur, double ii,
+                             int doSSinf, bool lagged) {
+  if (doSSinf) { _adjSSinfModeled = -1; return; }
+  int w, c, w100, wI, w0;
+  getWh(getEvid(ind, ind->idose[infBixds]), &w, &c, &w100, &wI, &w0);
+  if (wI != EVIDF_MODEL_RATE_ON && wI != EVIDF_MODEL_DUR_ON) { _adjSSinfModeled = -1; return; }
+  adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6107,7 +6142,7 @@ void handleSS(int *neq,
   _ssComp.clear();
   _ssInfComp.clear(); _ssInfLeadNetZero = false;
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0; _adjSSOverIi = 0;   // reset adjoint ss handoffs
-  _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
+  _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0; _adjSSinfOver = 0; _adjSSinfOverNow = 0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0; _adjSSinfMembers.clear();
   int j;
   int doSS2=0;
@@ -6600,7 +6635,7 @@ void handleSS(int *neq,
         if (op->adjoint) {
           _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]);
           _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
-          if (isModeled) _adjSSinfModeled = -1;   // modeled full-interval ss2: not yet supported
+          if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
         }
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
@@ -6613,10 +6648,9 @@ void handleSS(int *neq,
       // solve, no monodromy).  kind 2 tells the rk4s driver to take that path.
       if (op->adjoint && !doSS2) {
         _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
-        // A MODELED rate/dur full-interval/continuous ss needs dR/dp in the linear
-        // solve (not yet done); flag it so the driver errors instead of returning
-        // silently-wrong sensitivities.
-        if (isModeled) _adjSSinfModeled = -1;
+        // A MODELED rate/dur continuous ss needs dR/dp in the linear solve (not yet done); flag it so the driver
+        // errors instead of returning silently-wrong sensitivities.  One exactly as long as ii is a period.
+        if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
       }
       ind->doSS=0;
       if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
@@ -6749,9 +6783,10 @@ void handleSS(int *neq,
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? (numDoseInf + 1) * _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
-            // modeled large-duration ss (overlapping infusions + moving boundary):
-            // not yet supported -- flag so the driver errors, not silently wrong.
-            _adjSSinfKind = 1; _adjSSinfCmt = _c; _adjSSinfModeled = -1;
+            // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
+            // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii
+            adjSsModeledLong(ind, _c, _wI, getDose(ind, ind->idose[infBixds]), xout, yp, dur, offTime, addTime, numDoseInf, 0,
+                             isSsLag && curLagExtra > 0);
           }
         }
         skipDosingEvent = true;
