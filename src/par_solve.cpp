@@ -6549,7 +6549,7 @@ struct ssMovingInf {
   // pushed, when keep.
   bool place(double t0, double lag, int overIi, int regEvid, int extraEvid, bool keep, bool *kept) {
     if (!(lag > 0 ? cycle(curIi - lag, t0) : start())) return false;
-    *kept = keep && tStop.size() == 1;
+    *kept = keep && rate != 0.0 && tStop.size() == 1;
     for (size_t q = 0; !*kept && q < tStop.size(); ++q) {
       pushDosingEvent(t0 + tStop[q], -rates[q], extraEvid, ind);
     }
@@ -7055,7 +7055,7 @@ void handleSS(int *neq,
       int nAfter = overIi + (lag > 0 ? 1 : 0);
       int minMv = max2(op->minSS - nAfter, 1);
       bool ok = mv.solve(minMv, max2(op->maxSS - nAfter, minMv),
-                         zeroDur && !(op->ssReset && !doSS2 && !ss3)) &&
+                         zeroDur && !isSsLag && !(op->ssReset && !doSS2 && !ss3)) &&
         mv.place(t0, lag, overIi, regEvid, extraEvid,
                  ssModeledStopKept(rx, ind, !isSsLag, infEixds, op), &keepStop);
       ind->ssTime = NA_REAL;
