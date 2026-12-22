@@ -4713,8 +4713,12 @@ rxSolve.default <- function(
             events <- withCallingHandlers(
               tryCatch(
                 .rxDelaySensJumpEvents(.map$jumpMap, .map$st, events),
-                rxDelaySensJumpError = function(e) stop(e), # a dose the jump cannot follow
-                error = function(e) events
+                error = function(e) {
+                  if (inherits(e, "rxDelaySensJumpError")) {
+                    stop(e) # a dose the jump cannot follow
+                  }
+                  events
+                }
               ),
               rxDelaySensJumpTranslated = function(w) {
                 .jumpWarn <<- w
