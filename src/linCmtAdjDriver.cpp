@@ -5,6 +5,7 @@
 #include <cstddef>
 #include "rxomp.h"
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxode2EventTranslate.h"
 #include <R_ext/Rdynload.h>
 extern "C" double getTime(int idx, rx_solving_options_ind *ind);
 #include <atomic>
@@ -44,12 +45,11 @@ sweepFn_t lcSweep = NULL;
 std::atomic<rxLcAdjCb_t> adjFn(NULL);
 void *adjCtx = NULL;
 
-bool lcBind(void) {
-  if (lcSweep != NULL) return true;
+// resolved afresh at every arming: a reloaded rxode2lincmt has its entry points elsewhere
+void lcBind(void) {
   lcTape = (tapeFn_t) R_GetCCallable("rxode2lincmt", "linCmtAdjTape");
   lcRows = (rowsFn_t) R_GetCCallable("rxode2lincmt", "linCmtAdjTapeRows");
   lcSweep = (sweepFn_t) R_GetCCallable("rxode2lincmt", "linCmtAdjSweep");
-  return lcSweep != NULL;
 }
 
 int refuse(rxLcAdjReq *q, int why, const char *msg) {
@@ -71,20 +71,20 @@ int rxLcAdjActive(void) { return adjFn.load() != NULL; }
 void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx) {
   adjCtx = ctx;
   // resolve rxode2lincmt's entry points here, on the calling (main) thread: rxLcAdjBegin() runs in the parallel
-  // subject loop, where the first lazy lcBind() would write the three function pointers from several threads
+  // subject loop, which must only read the three function pointers
   if (fn != NULL) lcBind();
   adjFn.store(fn);
 }
 
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind) {
-  if (adjFn.load() != NULL && lcBind()) lcTape(ind, 1);
+  if (adjFn.load() != NULL && lcTape != NULL) lcTape(ind, 1);
 }
 
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id) {
   rxLcAdjCb_t fn = adjFn.load();
   if (fn == NULL) return;
   fn(ind, id, adjCtx);
-  if (lcBind()) lcTape(ind, 0);
+  if (lcTape != NULL) lcTape(ind, 0);
 }
 }
 
@@ -188,10 +188,29 @@ static int bolusShare(const rx_solving_options_ind *ind, const rxLcAdjReq *q, co
   return 1;
 }
 
+// the sweep reads a bolus's compartment off the amount it adds to row k: with a depot, a row where nothing arrives
+// (f = 0) or boluses of different compartments arrive does not say whose dose bar the row holds
+static bool bolusCmtKnown(const rx_solving_options_ind *ind, const rxLcAdjReq *q, const LcRow *rows,
+                          const std::vector<int> &ti, int j, int k) {
+  if (!q->oral) return true;
+  rx_solving_options_ind *in = const_cast<rx_solving_options_ind *>(ind);
+  bool arrives = false;
+  for (int c = 0; c < q->ncmt + q->oral; c++) {
+    const double p = k > 0 ? rows[k - 1].after[c] : ind->linCmtIni[c], a = rows[k].before[c];
+    if (std::fabs(a - p) > 1e-9 * std::fmax(std::fabs(a), std::fabs(p))) arrives = true;
+  }
+  const int ev = getEvid(in, ind->ix[q->doseRec[j]]);
+  for (int jj = 0; jj < q->nDose; jj++)
+    if (!q->doseInf[jj] && rowOf(ti, q->doseRec[jj]) == k && getEvid(in, ind->ix[q->doseRec[jj]]) != ev) return false;
+  return arrives;
+}
+
 // one bolus record entering tape row k: the row's dose bar per unit amount, its share of the row's lag bar
 static int chainBolus(const rx_solving_options_ind *ind, rxLcAdjReq *q, const LcRow *rows, const std::vector<int> &ti,
                       const std::vector<double> &rbar, int j, int k, const DoseIn &d) {
   if (rows[k].rec.ss != 0 && d.dL != NULL) return refuse(q, 23, "not covered: a lag time on a steady-state dose");
+  if ((d.dA != NULL || d.dL != NULL) && !bolusCmtKnown(ind, q, rows, ti, j, k))
+    return refuse(q, 25, "not covered: a bolus whose compartment the tape does not show");
   const double *rb = &rbar[(size_t)k * 7];
   double share = 1.0;
   if (d.dL != NULL && !bolusShare(ind, q, ti, j, k, &share))
@@ -284,13 +303,39 @@ static int recsOk(const rx_solving_options_ind *ind, rxLcAdjReq *q) {
   return 1;
 }
 
+// a reset, replace, multiply or compartment-off record sets amounts the sweep cannot tell from a dose
+static bool setsAmounts(int ev) {
+  if (ev == 3) return true;
+  if (ev < 100) return false;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+  return whI == EVIDF_REPLACE || whI == EVIDF_MULT || wh0 == EVID0_OFF;
+}
+
+// what the driver does not serve, from the request and the records: a parameterization in which th[1] is not the
+// central volume (trans 10: 1 / v = a + b + c; trans 11 with peripherals), and a record that sets amounts after a
+// dose and before an observation (a reset before the first tape row is not seen by the sweep)
+static int covered(const rx_solving_options_ind *ind, rxLcAdjReq *q) {
+  if (q->trans == 10 || (q->trans == 11 && q->ncmt > 1))
+    return refuse(q, 21, "not covered: a linCmt() parameterization without v as its second slot (trans 10, 11)");
+  int last = -1;
+  for (int o = 0; o < q->nObs; o++) last = q->obsRow[o] > last ? q->obsRow[o] : last;
+  bool dosed = false;
+  for (int i = 0; i < last; i++) {
+    const int ev = getEvid(const_cast<rx_solving_options_ind *>(ind), ind->ix[i]);
+    if (dosed && setsAmounts(ev)) return refuse(q, 26, "not covered: a reset, replace or multiply record after a dose");
+    dosed = dosed || ev >= 100;
+  }
+  return 1;
+}
+
 static int checkReq(const rx_solving_options_ind *ind, rxLcAdjReq *q) {
   if (q->slotsTv) return refuse(q, 20, "not covered: time-varying linCmt slots (one slot set per subject only)");
   if (q->ncmt < 1 || q->ncmt > 3 || (q->oral != 0 && q->oral != 1) || q->nLane < 0 || q->nLane > 7 || q->ncs < 1 ||
       q->nObs < 0 || q->nDose < 0)
     return refuse(q, 1, "bad arguments");
-  if (!recsOk(ind, q)) return 0;
-  if (!lcBind()) return refuse(q, 3, "rxode2lincmt has no adjoint sweep entry");
+  if (!recsOk(ind, q) || !covered(ind, q)) return 0;
+  if (lcSweep == NULL) return refuse(q, 3, "rxode2lincmt has no adjoint sweep entry");
   return 1;
 }
 
