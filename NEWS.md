@@ -2381,6 +2381,9 @@
   slowly eliminated model with forward-sensitivity states (`calcSens`, `calcSens2`,
   `calcSens3`); the acceleration gave up there, so the sensitivities stopped short
   of their steady state or ran into `maxSS` (#2684).
+- `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
+  `ssReset = FALSE`; the reset erased the first one, which changed the result
+  when `minSS == maxSS` or `maxSS` was reached (#2891).
 - A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
   many doses as a plain lagged bolus; it gave one too few, which changed the
   result when `minSS == maxSS` or `maxSS` was reached (#2891).
