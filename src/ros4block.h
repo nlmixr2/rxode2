@@ -49,8 +49,7 @@ struct rxRosenbrock4Coefficients
 struct ros4RecTrial {
   int nq = 0;
   double *a = NULL, *J = NULL, *g = NULL;
-  ros4RecTrial(size_t n, const double *x, const double *jac) {
-    void *h = rxStepRecHandle();
+  ros4RecTrial(void *h, size_t n, const double *x, const double *jac) {
     if (h == NULL) return;
     a = rxStepRecTrial(h, &nq);
     rxStepRecTrialJK(h, (size_t)nq * nq, (size_t)6 * nq, &J, &g);
@@ -83,6 +82,8 @@ public:
 
   rxRosenbrock4() : m_n(0), m_bn(0) {}
 
+  void *stepRec = NULL;   // the open step record (rxStepRecHandle()) this solve's steps go to, if any
+
   order_type order() const { return stepper_order; }
 
   template <class System>
@@ -98,7 +99,7 @@ public:
     jacobi_func(x, m_jac, t, m_dfdt);
     if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
     // the adjoint asked for this solve's steps (rxStepRec.h): the trial's stage states, Jacobian and stage vectors
-    ros4RecTrial rec(n, &x[0], &m_jac.data()[0]);
+    ros4RecTrial rec(stepRec, n, &x[0], &m_jac.data()[0]);
     if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
       // one dense block
       m_bn = n;
