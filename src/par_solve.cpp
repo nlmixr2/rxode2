@@ -2180,9 +2180,12 @@ static inline void copyLinCmt(int *neq,
     std::copy(yp,
               yp + op->neq,
               ind->linCmtDummy);
-    // preSolve() set (tprior, tout] to the interval just solved
-    bool covInterval = linCmtCovIntervalStart(ind, ind->tprior, ind->tout);
-    dydt(neq, ind->tout, ind->linCmtDummy, ind->linCmtDummy);
+    // preSolve() set (tprior, tout] to the interval just solved, on the model's
+    // clock; dydt() and the covariates are read on the records' clock, which
+    // differs after a reset that restarts time (rxode2#2821)
+    double end = ind->tout - ind->curShift;
+    bool covInterval = linCmtCovIntervalStart(ind, ind->tprior - ind->curShift, end);
+    dydt(neq, end, ind->linCmtDummy, ind->linCmtDummy);
     linCmtCovIntervalEnd(ind, covInterval);
     std::copy(ind->linCmtSave,
               ind->linCmtSave + op->numLin + op->numLinSens,
