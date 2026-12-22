@@ -43,4 +43,55 @@ rxTest({
       }
     }
   })
+
+  # A stage at a step's end reads the history's slope from the left of a kink,
+  # also with a Butcher node that is summed from the A row (dop853s).  The
+  # system is linear, so doses inside the delay window superpose.
+  .dose <- data.frame(time = c(0, 1.3, 6.1), amt = c(10, 5, 5))
+  .truthAt <- function(t, tau) {
+    .r <- vapply(
+      seq_len(nrow(.dose)),
+      function(.d) {
+        .s <- t - .dose$time[.d]
+        if (.s < 0) {
+          return(c(0, 0))
+        }
+        .n <- seq_len(floor(.s / tau))
+        .a <- .dose$amt[.d] * (-.p[["k"]])^.n
+        c(
+          sum(.a * .n / .p[["k"]] * (.s - .n * tau)^.n / factorial(.n)),
+          sum(-.a * .n * (.s - .n * tau)^(.n - 1) / factorial(.n - 1))
+        )
+      },
+      numeric(2)
+    )
+    rowSums(.r)
+  }
+  .adj2 <- rxode2(.rxAdjointExpand(.txt, c("k", "tau"))$text)
+
+  test_that("the one-step delay() adjoint of the delay is exact for steps as long as the delay", {
+    for (.meth in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
+      for (.tau in c(0.3, 2, 4.7)) {
+        for (.t in list(.obs, 5.8)) {
+          .e <- et(amt = 10, cmt = "central") |>
+            et(amt = 5, cmt = "central", time = 1.3) |>
+            et(amt = 5, cmt = "central", time = 6.1) |>
+            et(.t)
+          .s <- as.data.frame(rxSolve(
+            .adj2,
+            .e,
+            params = c(k = 0.3, tau = .tau),
+            method = .meth,
+            atol = 1e-12,
+            rtol = 1e-12,
+            hmin = if (.meth == "rk4s") 0.01 else 0,
+            cores = 1
+          ))
+          .tr <- vapply(.t, .truthAt, numeric(2), tau = .tau)
+          .err <- max(abs(rbind(.s$rx__sens_central_BY_k__, .s$rx__sens_central_BY_tau__) - .tr))
+          expect_lt(.err, 1e-6, label = paste(.meth, .tau, length(.t)))
+        }
+      }
+    }
+  })
 })

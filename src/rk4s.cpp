@@ -7759,6 +7759,9 @@ static rksTableau rksGetTableau(int method) {
   case 205: rksTableauF78(T); break;   // f78s -- adaptive Fehlberg 7(8)
   default:  rksTableauRk4(T); break;
   }
+  // A node summed from the A row can miss 1 by rounding; a delay() stage at the step's end is then not read from
+  // the left, and rxDelayD() takes the slope after a kink of the history.
+  for (int i = 0; i < T.s; ++i) if (fabs(T.c[i] - 1.0) < 1e-12) T.c[i] = 1.0;
   if (T.adaptive && !T.rosenbrock && !T.implicitRK) { T.stabRe = rksStabRe(method, T); rksStabArg(method, T, T.stabArg); }
   return T;
 }
