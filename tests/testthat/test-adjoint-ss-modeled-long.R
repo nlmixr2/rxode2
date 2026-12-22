@@ -163,9 +163,9 @@ rxTest({
     for (.ss in 1:2) {
       expect_equal(.ok(5, .ss, "liblsodaadj"), 1L)
       for (.d in c(12, 15)) {
-        for (.m in c("liblsodaadj", "dop853s")) {
-          expect_equal(.ok(.d, .ss, .m), 0L, label = paste(.m, .d, .ss))
-        }
+        expect_equal(.ok(.d, .ss, "liblsodaadj"), 0L, label = paste(.d, .ss))
+        # (the one-step methods decline a steady state by failing the solve)
+        expect_error(.ok(.d, .ss, "dop853s"), "could not solve")
       }
     }
   })
