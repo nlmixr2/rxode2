@@ -3099,18 +3099,46 @@ static inline double *_esTlPre(int evid, int neq, double *yp, double xout, int i
   return defer;
 }
 
-// A dose that lands in a compartment that is off: the compartment's row of the
-// right-hand side was zero before it, so its event-time jump is a replace's.  A
-// turn-on (evid=2) stays at its data time (getLag()), so it has no jump.
-static inline int _esDoseIntoOff(rx_solving_options_ind *ind, int cmt, int neq) {
-  return !ind->on[cmt] && ind->wh0 != EVID0_PHANTOM && ind->wh0 != EVID0_ONDOSE &&
-    _esOn() && _rxEsNParam > 0 &&
-    cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL;
-}
-
-static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
-  if (ind->whI == EVIDF_NORMAL && _esDoseIntoOff(ind, cmt, neq)) return EVIDF_REPLACE;
-  return ind->whI;
+// A record that switches a compartment on (a dose, replace or multiply record into
+// an off compartment) starts that compartment's row of the right-hand side, so
+// with a modeled lag time it moves the start too.  That is its own event at the
+// record's time, ahead of what the record does: the state is kept, the
+// right-hand side goes from zero to f_c.  The record then acts on a compartment
+// that is on.  A turn-on (evid=2) stays at its data time (getLag()): no jump.  An
+// ss = 2 record's lag term is taken over the whole state by its steady state.
+static inline void _esSwitchOnJump(int id, double xout, double *yp, double *IR,
+                                   int cmt, int neq, rx_solving_options_ind *ind) {
+  if (ind->on[cmt] || ind->wh0 == EVID0_PHANTOM || ind->wh0 == EVID0_ONDOSE ||
+      ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20 ||
+      ind->whI == EVIDF_MODEL_RATE_OFF || ind->whI == EVIDF_MODEL_DUR_OFF ||
+      !_esOn() || _rxEsNParam <= 0 || cmt >= _rxEsNState || !_esDense(neq) ||
+      dLagEs == NULL) return;
+  int ns = _rxEsNState, np = _rxEsNParam;
+  double xc = yp[cmt];
+  double *dLag = (double*) calloc((size_t)ns * np, sizeof(double));
+  double *row = (double*) calloc((size_t)ns, sizeof(double));
+  double *yPre = (double*) malloc((size_t)neq * sizeof(double));
+  double *y3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
+  ind->on[cmt] = 1; // f_c after the switch
+  // fcCoef 1: f_c before the switch is zero, so row[cmt] = -f_c
+  if (dLag != NULL && row != NULL && yPre != NULL &&
+      _esDtauRow(id, xout, yp, cmt, ns, neq, xc, 1.0, row, ind)) {
+    memcpy(yPre, yp, (size_t)neq * sizeof(double));
+    rxEsLag(dLagEs, id, xout, yp, dLag);
+    for (int p = 0; p < np; p++) {
+      yp[ns + p * ns + cmt] += row[cmt] * dLag[cmt * np + p];
+    }
+    // 2nd and 3rd order: the event-time terms of a replace of x_c by itself (its
+    // sensitivities are zero while it is off, so nothing carries over)
+    _esReplMult2(id, xout, yp, yPre, cmt, ns, np, neq, 0.0, xc, 0.0, 0, 1, row, ind);
+    if (y3 != NULL) {
+      _esEv3Bolus(id, xout, yp, y3, IR, neq, cmt, _ES_EV3_REPL, 0.0, 0.0, xc, 0, -1, ind);
+    }
+  }
+  free(y3);
+  free(yPre);
+  free(row);
+  free(dLag);
 }
 
 static inline int handle_evid(int evid, int neq,
@@ -3222,14 +3250,13 @@ static inline int handle_evid(int evid, int neq,
       ind->on[cmt] = 0;
       return 1;
     }
+    _esSwitchOnJump(id, xout, yp, InfusionRate, cmt, neq, ind);
     if (!ind->doSS && (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) &&
         cmt < op->neq) {
       // Save for adding at the end; Only for ODE systems
       memcpy(ind->solveSave, yp, op->neq*sizeof(double));
     }
-    // a dose that lands in a compartment that is off is a replace for its jumps
-    int _esWhI = _esWhIOff(ind, cmt, neq);
-    int _esOffDose = (_esWhI != ind->whI);
+    int _esWhI = ind->whI; // EVIDF_NORMAL for a modeled duration of zero
   _esSwitch:
     switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
@@ -3820,8 +3847,7 @@ static inline int handle_evid(int evid, int neq,
         // -- see the plan's Phase B "B2" note): the saltation
         // dxk/dtau = f_k(x-) - f_k(x+) - [k==c]*f_c(x-), x+ = x- with x_c = xi
         // (exact for nonlinear f; paper Table 1 is its linearization).
-        double _esXi = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
-          _esOffDose * op->inits[cmt];
+        double _esXi = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);
         if (dLagEs != NULL) {
           double *_esDLagB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           _esRow = (double*) calloc((size_t)_ns, sizeof(double));
@@ -3849,19 +3875,18 @@ static inline int handle_evid(int evid, int neq,
         // 2nd order: value (F) and event-time (alag) terms; gx = 0
         if (_esYPre != NULL) {
           _esReplMult2(id, xout, yp, _esYPre, cmt, _ns, _np, neq, 0.0, _esXi,
-                       _esRawAmt, 0, _esOffDose, _esRow, ind);
+                       _esRawAmt, 0, 0, _esRow, ind);
           free(_esYPre);
         }
         if (_esRow != NULL) free(_esRow);
         // 3rd order (ev3)
         if (_esY3 != NULL) {
           _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
-                      0.0, _esXi, _esOffDose - 1, -1, ind);
+                      0.0, _esXi, -1, -1, ind);
           free(_esY3);
         }
       }
-      yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
-        _esOffDose * op->inits[cmt];     //dosing before obs
+      yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);     //dosing before obs
       break;
     case EVIDF_MULT: //multiply
       ind->on[cmt] = 1;
