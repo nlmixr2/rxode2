@@ -67,6 +67,16 @@ rxTest({
     .z <- .ss(40, 12, 45, 0, 47)
     .d <- rbind(.z[-nrow(.z), ], .ss(700, 12, 5, 2, 40, 2), .z[nrow(.z), ], .start(10), .reset(30))
     expect_equal(.stopOf(.d, 45), 47)
+    # its repeats close the start's, ended or not
+    .d <- rbind(
+      .z[-nrow(.z), ],
+      .ss(700, 12, 5, 2, 40, 2),
+      .z[nrow(.z), ],
+      .start(18),
+      .start(19),
+      .reset(30)
+    )
+    expect_equal(.stopOf(.d, 45), 47)
   })
   test_that("ss = 3 records are linked as ss = 1 records are", {
     .d <- rbind(.ss(600, 48, 0, 0, 30), .ss(40, 48, 12, 0, 14))
