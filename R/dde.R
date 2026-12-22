@@ -934,6 +934,28 @@
   )
 }
 
+## A replace or multiply dose changes y_j by an amount that depends on the
+## state, which the mirrored bolus of the jump cannot carry: refuse it, with a
+## class rxSolve() lets through.
+.rxDelayJumpRefuse <- function(jumpMap, evid, classic, to) {
+  .special <- evid %in% c(5, 6) | (classic$classic & classic$whI %in% c(4, 5))
+  for (.jm in jumpMap) {
+    if (any(.special & to %in% .jm$stateJ)) {
+      stop(errorCondition(
+        paste0(
+          "'",
+          .jm$sensCmt,
+          "' jumps when a dose into '",
+          .jm$stateJ,
+          "' reaches its delay(), which is not supported for a replace (evid=5) or multiply (evid=6) dose"
+        ),
+        class = "rxDelaySensJumpError"
+      ))
+    }
+  }
+  invisible()
+}
+
 ## Classic evid of a plain bolus into state number `cmt`
 .rxDelayJumpClassicBolus <- function(cmt) {
   (cmt %/% 100) * 100000 + (cmt %% 100) * 100 + 1
@@ -1003,6 +1025,8 @@
   .cmtV <- if (.hasCmt) .ev[[.cmtCol]] else rep(st[1L], nrow(.ev))
   # a linCmt() model's numeric or missing cmt cannot be named from st
   .cmtN <- if (.lin && !.hasCmt) rep(NA_character_, nrow(.ev)) else .rxDelayJumpCmtName(.cmtV, st, .lin)
+  # a replace or multiply dose is refused before the rows are named or mirrored
+  .rxDelayJumpRefuse(jumpMap, .evid, .cl, ifelse(.cl$classic, st[match(.cl$cmt, seq_along(st))], .cmtN))
   .stateJ <- vapply(jumpMap, function(x) x$stateJ, character(1))
   # the mirrored rows of the other doses name their compartment, so name every
   # row's compartment.  An observation's number that cannot be named only
@@ -1036,6 +1060,9 @@
       class = "rxDelaySensJumpTranslated"
     ))
     return(events)
+  }
+  if (!is.null(.nm("evid")) && is.factor(.ev[[.nm("evid")]])) {
+    .ev[[.nm("evid")]] <- .evid # the mirrored evid may not be a level
   }
   .add <- .ev[0, , drop = FALSE]
   .src <- integer(0)

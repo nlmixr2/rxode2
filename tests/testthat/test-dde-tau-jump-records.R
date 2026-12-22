@@ -174,4 +174,24 @@ rxTest({
     expect_equal(.cl$rx__sens_resp_BY_ltau__, .nm$rx__sens_resp_BY_ltau__, tolerance = 1e-6)
     expect_gt(max(abs(.nm$rx__sens_resp_BY_ltau__)), 1)
   })
+
+  test_that("a replace or multiply dose into the delayed state is refused (#2571)", {
+    .m0 <- rxode2(.ode)
+    .dose <- function(evid, cmt) {
+      et(amt = 100, time = 0, cmt = "depot") |> et(amt = 3, time = 5, cmt = cmt, evid = evid) |> et(.obs)
+    }
+    for (.evid in 5:6) {
+      expect_error(.solve(.dose(.evid, "central")), "replace .* or multiply", class = "rxDelaySensJumpError")
+      # the model without sensitivities, and a dose no delay() reads, still solve
+      expect_no_error(.solve(.dose(.evid, "central"), .m0))
+      .s <- .solve(.dose(.evid, "depot"))
+      expect_equal(.s$central, .solve(.dose(.evid, "depot"), .m0)$central, tolerance = 1e-6)
+    }
+    for (.evid in c(40201, 50201)) {
+      expect_error(.solve(.classic(c(101, .evid))), class = "rxDelaySensJumpError")
+    }
+    .d <- as.data.frame(.dose(5, "central"))
+    names(.d)[names(.d) == "cmt"] <- "state"
+    expect_error(.solve(.d), class = "rxDelaySensJumpError")
+  })
 })
