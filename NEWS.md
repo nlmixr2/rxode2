@@ -677,6 +677,11 @@
 
 ## Bug fixes
 
+- `linCmt()` models: a replace (`evid=5`) or multiply (`evid=6`) record now
+  acts on the sensitivities the solve carries as it does on the amounts.
+  Before, `d(pred)/d(eta)` was silently wrong from such a record on, and with
+  it the EBEs and the FOCEi gradient.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
