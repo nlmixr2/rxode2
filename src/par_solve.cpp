@@ -7477,8 +7477,10 @@ void handleSS(int *neq,
     // evid 9 record at time 0 is not in the output, so its values are dropped.
     ind->inLhs = 0;
     if (*i > 0 && getEvid(ind, ind->ix[*i - 1]) == 9) rxLhsIni(ind, op);
-    // an infusion with its rate in the data lasts F*duration: the state f() was read with
-    bool dataRate = !doSSinf && ind->whI == EVIDF_INF_RATE && (rx->needSort & needSortF) && !op->adjoint;
+    // an infusion with its rate in the data lasts F*duration: the state f() was
+    // read with, when it reads one (an f() of 0 is not a bolus either way)
+    bool dataRate = !doSSinf && ind->whI == EVIDF_INF_RATE && !op->adjoint &&
+      ((rx->needSort & needSortFState) || ((rx->needSort & needSortF) && dur == 0));
     std::vector<double> yRead;
     if (dataRate) rxMemAssign(fixed, yRead, yp, yp + neq[0]);
     double yDosed = ind->cmt < neq[0] ? yp[ind->cmt] : 0.0;

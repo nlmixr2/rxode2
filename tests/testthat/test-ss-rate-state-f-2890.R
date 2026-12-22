@@ -92,6 +92,14 @@ rxTest({
     }
   })
 
+  test_that("a negative f() that reads no state takes its amount away in every cycle", {
+    .m <- .ssWinMod("f(depot) <- -0.5")
+    .s <- .ssWinSolve(.m, .ssWinDose(10))
+    .p <- .ssWinSolve(.m, .ssWinRepeated(10, 40))
+    expect_lt(.s$central[1], 0)
+    expect_equal(.s$central[1], .p$central[1], tolerance = 1e-3)
+  })
+
   test_that("a first f() that is enormous does not stop the cycles", {
     # 1/central is 1/eps in an empty system, then the infusions add up
     .m <- .ssWinMod("f(depot) <- 1/central")
