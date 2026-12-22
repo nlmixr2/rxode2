@@ -682,7 +682,10 @@
   stiff method was kept, which hid the stiffness from the method switch, so the solver took Adams steps far past their
   stability limit and the reversal of such a subject came back not verified (`NA` gradient) or inaccurate.  Results of
   stiff models with more than one dose change within the solver tolerance; models that never switch to the stiff method
-  are bit-identical (#1611).
+  are bit-identical (#1611).  With a user-set `hmin` larger than the step the Adams start needs, such a restart now
+  fails as ODEPACK (`method = "lsoda"`) does, where it used to finish with the chord iteration kept: the solve stops
+  with "could not solve the system" (with several subjects, the failed ones are `NA` with a warning).  Use the default
+  `hmin = 0`.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
