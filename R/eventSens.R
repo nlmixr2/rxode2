@@ -2600,6 +2600,26 @@
   }
 }
 
+#' Mark C body lines of an alag() derivative that read the dose history
+#'
+#' `rxEsLag()` sets `esTlUsed` to `-1 - cmt` for the dose's compartment (the
+#' model code cannot name `_ind->cmt`); the body sets it to 1 when that
+#' compartment's lag rows read the history (#2528).
+#'
+#' @param lines C assignment lines (`.rxEventSensCExpr()` output).
+#' @param cmt The 1-based compartment of each line.
+#' @return `lines`, preceded by one `if (_ind->esTlUsed == -1 - k) _ind->esTlUsed = 1;`
+#'   per such compartment.
+#' @noRd
+.rxEventSensMarkHist <- function(lines, cmt) {
+  .re <- paste0(
+    "(?<![A-Za-z0-9_])_(tad|tafd|tadOn|tafdOn|tlast|tfirst|dose|podo)[01]+\\(|",
+    "_ind->dosenum|(?<![A-Za-z0-9_.])(dosenum|transit)\\("
+  )
+  .c <- sort(unique(cmt[grepl(.re, lines, perl = TRUE)] - 1L))
+  c(sprintf("  if (_ind->esTlUsed == %d) _ind->esTlUsed = 1;", -1L - .c), lines)
+}
+
 #' Generate the C assignment lines for the dLag / dF functions
 #'
 #' Produces the body assignment lines writing each dosing-parameter total
@@ -2764,12 +2784,12 @@
     nSensParam2 = .np2,
     paramIdx2 = .qIdx,
     nSensParam3 = .n3,
-    lag = .lines(info$derivs$lag, "_dLagSave"),
+    lag = .rxEventSensMarkHist(.lines(info$derivs$lag, "_dLagSave"), info$derivs$lag$cmt),
     f = .lines(info$derivs$f, "_dFSave"),
     rate = .lines(info$derivs$rate, "_dRateSave"),
     dur = .lines(info$derivs$dur, "_dDurSave"),
     f2 = .lines2(info$derivs$f2, "_d2FSave"),
-    lag2 = .lines2(info$derivs$lag2, "_d2LagSave"),
+    lag2 = .rxEventSensMarkHist(.lines2(info$derivs$lag2, "_d2LagSave"), info$derivs$lag2$cmt),
     rate2 = .lines2(info$derivs$rate2, "_d2RateSave"),
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
     f3 = c(
@@ -2813,7 +2833,7 @@
         )
       }
     ),
-    lagQ = .linesQ(info$derivs$lagQ, "_dLagQSave"),
+    lagQ = .rxEventSensMarkHist(.linesQ(info$derivs$lagQ, "_dLagQSave"), info$derivs$lagQ$cmt),
     durQ = .linesQ(info$derivs$durQ, "_dDurQSave"),
     mt = .linesMt
   )
