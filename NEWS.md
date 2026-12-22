@@ -25,6 +25,10 @@
 - Speed: the liblsoda adjoint sweep inverts the step matrix in place and stores the inverse by columns, with loops of
   compile-time size for up to 8 states (an 8-state FOCEi gradient takes about 20 % less time).  Gradients are the same
   up to rounding (bit-identical for up to 4 states).
+- `lag(x, k)`, `diff(x, k)`, `lag0(x, k)` and `diff0(x, k)` accept `k > 1` for a calculated variable, not only for a
+  covariate or `time` (#2775).  The older records are kept in calculated variables named `rx_hist<i>_<x>`, which
+  `rxSolve()` of a model function drops from its output.
+
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
@@ -1856,6 +1860,8 @@
 
 ### Solving
 
+- A model with both `lag(x, 2)` and a later `lag(x, 1)` of the same calculated variable no longer returns the
+  one-record lag for both, and `lag(x, 0)` no longer undoes another lag of `x` (#2775).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,

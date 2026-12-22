@@ -3697,6 +3697,11 @@ rxSolve.rxUi <- function(
   }
   .pred <- FALSE
   .mv <- rxModelVars(object)
+  # the helper columns behind lag(x, k) of a calculated variable
+  .hist <- grep("^rx_hist[0-9]+_", rxModelVars(.lst[[1]])$lhs, value = TRUE)
+  if (length(.hist) > 0L) {
+    .lst$drop <- c(.lst$drop, .hist)
+  }
   .hasIpred <- FALSE
   if (any(.mv$lhs == "ipredSim")) {
     .hasIpred <- TRUE

@@ -696,6 +696,16 @@ static inline int cgSkipVar(int scenario, int i, int *j) {
   return 0;
 }
 
+// A lag history slot has no variable: it is only read and written by index
+static inline int cgSkipLagHist(int scenario, int i, int *j) {
+  if (tb.lagHist[i] >= 0) return 0;
+  if (scenario == print_lastLhsValue) {
+    (*j)++;
+    return 1;
+  }
+  return scenario == print_double || scenario == print_void;
+}
+
 /* when prnt_vars() is called, user defines the behavior in "case" */
 void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str, int show_ode) {
   int i, j;
@@ -706,7 +716,8 @@ void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str,
     printPDStateVar(show_ode, scenario);
   }
   for (i=0, j=0; i<NV; i++) {
-    if (shouldSkipPrintLhsI(scenario, lhs, i) || cgSkipVar(scenario, i, &j)) continue;
+    if (shouldSkipPrintLhsI(scenario, lhs, i) || cgSkipVar(scenario, i, &j) ||
+        cgSkipLagHist(scenario, i, &j)) continue;
     buf = tb.ss.line[i];
     switch(scenario) {
     case print_paramLags: // Case 5 is for using #define lag_var(x)
@@ -1864,9 +1875,14 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_lhs && tb.li){
       sAppendN(&sbOut,  "\n", 1);
+      printLhsHistShift();
       for (i=0, j=0; i<NV; i++) {
         if (tb.lh[i] != isLHS && tb.lh[i] != isLhsStateExtra &&
             tb.lh[i] != isLHSparam && tb.lh[i] != isLHSstr) continue;
+        if (tb.lagHist[i] < 0) {
+          j++;
+          continue;
+        }
         buf = tb.ss.line[i];
         sAppend(&sbOut,  "  _lhs[_LHS_%d_]=", j);
         doDot(&sbOut, buf);

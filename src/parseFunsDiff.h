@@ -75,11 +75,17 @@ static inline int setDiffLag(transFunctions *tf, char **v2, int lagNo) {
     tb.lagTime = 1;
     return 0;
   }
+  int ix = -1;
   if (new_or_ith(*v2)){
     addSymbolStr(*v2);
-    tb.lag[NV-1] = lagNo;
+    ix = NV-1;
   } else if (tb.ix >= 0) {
-    tb.lag[tb.ix] = lagNo;
+    ix = tb.ix;
+  }
+  if (ix >= 0) {
+    // lag(x, 0) is x: it does not undo another lag of x
+    if (lagNo != 0) tb.lag[ix] = lagNo;
+    if (lagNo > tb.lagMax[ix]) tb.lagMax[ix] = lagNo;
   } else {
     updateSyntaxCol();
     sPrint(&_gbuf, _("'%s()' cannot be applied to '%s'"), tf->v, *v2);
@@ -152,4 +158,40 @@ static inline int handleFunctionDiff(transFunctions *tf) {
     return 1;
   }
   return 0;
+}
+
+// The deepest lag of a calculated variable: every step is an lhs slot
+#define RX_LAG_LHS_MAX 1000
+
+// lhs only holds the previous record, so a calculated variable v lagged by k > 1
+// records gets the lhs slots rx_hist1_v .. rx_hist<k-1>_v: v one record further
+// back each (written in calc_lhs(), read by the lag macros in printLhsLag()).
+static inline void addLagHistSlots(void) {
+  int n = NV;
+  tb.fn = 0;
+  for (int i = 0; i < n; i++) {
+    int lh = tb.lh[i], k = tb.lagMax[i];
+    if (k < 2 || tb.lagHist[i] != 0 ||
+        !(lh == isLHS || lh == isLHSstr || lh == isLhsStateExtra)) continue;
+    if (k > RX_LAG_LHS_MAX) {
+      sPrint(&_bufw, _("lhs '%s': a lag of more than %d records is not supported"),
+             tb.ss.line[i], RX_LAG_LHS_MAX);
+      trans_syntax_error_report_fn0(_bufw.s);
+      continue;
+    }
+    tb.lagHist[i] = NV;
+    for (int j = 1; j < k; j++) {
+      sPrint(&_bufw, "rx_hist%d_%s", j, tb.ss.line[i]);
+      if (!new_or_ith(_bufw.s)) {
+        sPrint(&_bufw2, _("'%s' is reserved for the lag of '%s'"), _bufw.s, tb.ss.line[i]);
+        trans_syntax_error_report_fn0(_bufw2.s);
+        tb.lagHist[i] = 0;
+        return;
+      }
+      addSymbolStr(_bufw.s);
+      tb.lh[NV-1] = isLHS;
+      tb.lho[NV-1] = tb.lhi++;
+      tb.lagHist[NV-1] = -1;
+    }
+  }
 }
