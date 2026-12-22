@@ -1026,9 +1026,12 @@
   # a linCmt() model's numeric or missing cmt cannot be named from st
   .cmtN <- if (.lin && !.hasCmt) rep(NA_character_, nrow(.ev)) else .rxDelayJumpCmtName(.cmtV, st, .lin)
   # a replace or multiply dose is refused before the rows are named or mirrored
-  .toR <- ifelse(.cl$classic, st[match(.cl$cmt, seq_along(st))], .cmtN)
-  # a record without a time is ignored by etTrans()
-  .rxDelayJumpRefuse(jumpMap, .evid, .cl, ifelse(is.na(.num("time", 0)), NA, .toR))
+  .to <- ifelse(.cl$classic, st[match(.cl$cmt, seq_along(st))], .cmtN)
+  # etTrans() ignores a record whose (numeric) time is missing
+  if (!is.null(.nm("time")) && is.numeric(.ev[[.nm("time")]])) {
+    .to[is.na(.ev[[.nm("time")]])] <- NA_character_
+  }
+  .rxDelayJumpRefuse(jumpMap, .evid, .cl, .to)
   .stateJ <- vapply(jumpMap, function(x) x$stateJ, character(1))
   # the mirrored rows of the other doses name their compartment, so name every
   # row's compartment.  An observation's number that cannot be named only
