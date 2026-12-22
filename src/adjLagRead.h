@@ -177,7 +177,7 @@ struct rxAdjLagRows {
   static int setter(rx_solving_options_ind *ind, int c, double tl, bool off = false) {
     double shift = 0.0;
     for (int i = 0; i < ind->n_all_times; ++i) {
-      if (getEvid(ind, ind->ix[i]) == 3) shift -= rx_global.maxShift;
+      if (getEvid(ind, ind->ix[i]) == 3) shift -= rxResetShift(&rx_global, ind, ind->ix[i]);
       if (rxAdjDoseCmt(ind, i, off) == c && (off || getDose(ind, ind->ix[i]) > 0.0) &&
           isSameTime(ind->timeThread[ind->ix[i]] + shift, tl)) return i;
     }
