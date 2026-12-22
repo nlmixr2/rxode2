@@ -3239,7 +3239,9 @@ static inline int handle_evid(int evid, int neq,
     ind->ixds++;
     ind->solved = ind->idx;
     return 0;
-  } // else if (!ind->doSS) {
+  }
+  if (ind->applied != NULL) ind->applied(ind, NULL);
+  // else if (!ind->doSS) {
   //   rx_solving_options *op = &op_global;
   //   REprintf("handle evid[%d] %d dose at time %f is value %f (ind->ixds: %d; ind->idx: %d; id: %d)\n",
   //            op->numLin, evid, xout,

@@ -204,6 +204,13 @@ typedef struct {
 } rx_solving_options;
 
 
+// What handleSS() did at a steady-state dose, for the list of applied doses (rx_solving_options_ind.applied)
+typedef struct {
+  int start, stop;        // the raw records of the regimen's infusion (-1: none)
+  double ii, lag, dur;    // its interval, the lag of its doses and the infusion's duration
+  double rate, rateOn;    // the rate left running in its compartment and that of one infusion
+} rxSsApplied;
+
 struct rx_solving_options_ind_s {
   double bT;
   int *slvr_counter;
@@ -672,6 +679,10 @@ struct rx_solving_options_ind_s {
   // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
   // (ind->ssFOff), also for a lag of 0
   int     ssFLag;
+  // Called for each dose or reset (at ind->idx) when the solve applies it, and again with what handleSS() did when that
+  // ends; not for a cancelled dose, nor for the doses of the steady-state cycles.  NULL: no reversal needs the list
+  // (src/adjTanJump.h, rxAdjLog)
+  void  (*applied)(rx_solving_options_ind *ind, const rxSsApplied *ss);
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
