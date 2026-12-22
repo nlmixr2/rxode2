@@ -137,6 +137,15 @@ rxTest({
     .expectRepeated(.mod("dur(depot) <- 0*central"), "dur always 0", rate = -2)
   })
 
+  test_that("a constant infusion or a bolus that is its own steady state is not kept", {
+    # as long as ii from an empty system and at the constant infusion's state
+    .m <- .mod("rate(depot) <- 100/24*(1 + (central > 10)*(central < 40))")
+    .expectRepeated(.m, "rate, first dur = ii")
+    # 0 from an empty system and at the bolus regimen's state
+    .m <- .mod("dur(depot) <- 50*((central > 5)*(central < 11) + (central > 15))", 2)
+    .expectRepeated(.m, "dur, first dur = 0", rate = -2, n = 320)
+  })
+
   test_that("an unconverged steady state still stops every infusion", {
     .m <- .mod("rate(depot) <- 2 + 0.05*central")
     expect_warning(.s <- .solve(.m, .ss(), minSS = 2L, maxSS = 3L), "maxSS")
