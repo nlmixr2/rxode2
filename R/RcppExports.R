@@ -1310,7 +1310,7 @@ rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
 #' Report the bytes of the per-record lhs store
 #'
 #' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
-#' one row of \code{nlhs} doubles per record plus its header
+#' one row of \code{nlhs} doubles and 4 transform values per record plus its header
 #' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
 #'
 #' @param nsub Subjects of one simulation.
