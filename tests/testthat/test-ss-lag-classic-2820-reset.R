@@ -63,6 +63,9 @@ rxTest({
     .d <- rbind(.ss(900, 60, 5, 0, 50), .ss(920, 60, 6, 0, 52), .start(2), .start(10), .start(12), .reset(30))
     expect_equal(.stopOf(.d, 5), 50)
     expect_equal(.stopOf(.d, 6), 52)
+    # nor does a plain infusion the reset ended, whose stop was read, count
+    .d <- rbind(.start(5), .stop(50), .ss(920, 60, 6, 0, 52), .start(2), .start(10), .start(12), .reset(30))
+    expect_equal(.stopOf(.d, 6), 52)
     # nor does that stop close one of the start's repeats too
     .z <- .ss(40, 12, 45, 0, 47)
     .d <- rbind(.z[-nrow(.z), ], .ss(700, 12, 5, 2, 40, 2), .z[nrow(.z), ], .start(10), .reset(30))
