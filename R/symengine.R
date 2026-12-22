@@ -4941,6 +4941,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## quantile chain is `Q(phiU(z))`, and with it the analytic outer
           ## gradient for any such model (`ui$foceiOuter` returned NULL, and
           ## est="vae" nonMuTheta="grad" silently fell back).
+          .numDer <- c("error", "forward", "central")[.rxSEstate$fromNumDer + 1L]
           .derivMore <- function(.txt, .var) {
             ## `rx__sens_<state>_BY_<param>` is the solved form's first-order
             ## sensitivity placeholder (`.rxLinCmtBstateGrad()`): an opaque
@@ -5002,7 +5003,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             if (inherits(.d, "try-error")) {
               return(NULL)
             }
-            .out <- try(rxFromSE(.d), silent = TRUE)
+            ## with the caller's unknownDerivatives=: its "error" must reach a
+            ## higher-order derivative too, not turn into a difference here
+            .out <- try(rxFromSE(.d, unknownDerivatives = .numDer), silent = TRUE)
             if (inherits(.out, "try-error")) {
               return(NULL)
             }

@@ -683,6 +683,16 @@
 
 ## Bug fixes
 
+- Second and higher derivatives of the `llik*()` functions are exact.  The derivative of `llikExpDrate()`,
+  `llikPoisDlambda()` and the other first derivatives was a finite difference with a fixed step of 6e-6, which is
+  wrong when the parameter is small: a hand-written `ll(y) ~ llikExp(DV, rate)` with a small rate got a wrong
+  inner Hessian in nlmixr2est with `fast = TRUE`, without a message.  They now follow from one table of log
+  densities.
+- The `size` of `llikNbinom()` and `llikNbinomMu()`, which may be non-integer, has its exact derivative instead of
+  0, and so does the observation of the continuous densities (before: a finite difference).
+- `rxFromSE(unknownDerivatives = "error")` holds for second and higher derivatives too; they used to turn into a
+  finite difference.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
