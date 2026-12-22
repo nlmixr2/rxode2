@@ -1523,7 +1523,7 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   }
   _esOnHistGet(ind, nc, &v[k + _ES_OH_KEY]);
 }
-// The state y(tau) a modeled rate()/dur() or fixed-duration start reads its tables at and its
+// The state y(tau) an infusion's start reads its tables at and its
 // total derivatives d y(tau(p), p) (_esOnYTotal()), kept per thread by its record
 // (subject, epoch, record, length, then the state): the rate()/dur()/f()
 // derivatives read the state and its sensitivities, so the stop removes the
@@ -1580,7 +1580,7 @@ static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, in
 }
 // The state the windows an armed ss dose pushed read their tables at: the one its
 // last start in handleSS() read them at, as that start's rate is the one they push
-// (#2777); `y` when none is armed or kept (a fixed rate).
+// (#2777); `y` when none is armed or kept.
 static inline double *_esSSY(rx_solving_options_ind *ind, double *y, int neq) {
   long k = _esSSRec == INT_MIN ? -1 : _esOnYFind(ind, _esSSRec, neq);
   return k < 0 ? y : &_esOnYs()[k + 4];
