@@ -86,6 +86,13 @@ rxTest({
     .b <- .ss(20, 60, 10, 0, 11)
     .d <- rbind(.b[-nrow(.b), ], .start(20), .reset(30), .stop(50), .stop(60), .start(55))
     expect_equal(.stopOf(.d, 55), 60)
+    # nor when another ss record's start is open too
+    .w <- .ss(40, 60, 40, 0, 42)
+    .d <- rbind(.w[-nrow(.w), ], .b[-nrow(.b), ], .start(45), .reset(30), .stop(50), .stop(42))
+    expect_equal(.stopOf(.d, 40), 42)
+    # nor when the reset ended the other start open with it
+    .d <- rbind(.b[-nrow(.b), ], .start(20), .reset(30), .stop(60), .w[-nrow(.w), ], .stop(25))
+    expect_equal(.stopOf(.d, 40), 60)
   })
   test_that("ss = 3 records are linked as ss = 1 records are", {
     .d <- rbind(.ss(600, 48, 0, 0, 30), .ss(40, 48, 12, 0, 14))

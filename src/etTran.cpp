@@ -1885,7 +1885,6 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     wait.erase(std::remove_if(wait.begin(), wait.end(),
                               [&](const etTransClassicSs& w) {
                                 return w.stopRec < 0 && w.base == base &&
-                                  !etTransClassicSsEnded(w, occ) &&
                                   etTransClassicSsFits(w, false, amt, ii, time, true);
                               }), wait.end());
     return -1;
@@ -1908,10 +1907,10 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    // a start the reset ended keeps this stop only when no other is open
-    // (INT_MIN: counting those the reset ended)
+    // a start from before a reset keeps this stop only when no other is open,
+    // ended by the reset or not (INT_MIN)
     bool ended = etTransClassicSsEnded(wait[k], occ), kSkipped = false;
-    int nOpen = etTransClassicSsOpenAt(open, time, ended ? INT_MIN : occ, wait[k],
+    int nOpen = etTransClassicSsOpenAt(open, time, wait[k].startOcc < occ ? INT_MIN : occ, wait[k],
                                        rowIi, rowAddl, kSkipped);
     if (ended && nOpen != 1) {
       // left to the existing pairing, or it could take a later start's stop
