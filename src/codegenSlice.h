@@ -763,15 +763,15 @@ static inline int cslTypeReadsState(int t) {
   return ret;
 }
 
-// Does the parsed model's alag() read an ODE state (or call something impure)?
-// 1 when the model or the impure names cannot be read.
-static inline int cslAlagReadsState(void) {
+// Do the parsed model's lines of type t (ALAG, FBIO) read an ODE state (or call
+// something impure)?  1 when the model or the impure names cannot be read.
+static inline int cslPropReadsState(int t) {
   cslReset();
   cslLoadInfo();
   // without the impure names a random draw or linCmt() would look pure
   if (_cslImpure.cap == 0) return 1;
   cslBuild();
-  int ret = _csl.ok ? cslTypeReadsState(ALAG) : 1;
+  int ret = _csl.ok ? cslTypeReadsState(t) : 1;
   cslReset();
   return ret;
 }
