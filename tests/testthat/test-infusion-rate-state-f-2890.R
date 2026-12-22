@@ -195,4 +195,15 @@ rxTest({
       expect_error(rxSolve(.mod, .ev, method = .meth), "produce NA", info = .meth)
     }
   })
+
+  test_that("a pushed fixed-rate infusion's f() sees its dose in dosenum()", {
+    .mod <- rxode2({
+      d/dt(depot) <- 0
+      f(depot) <- 1 + 0.5*dosenum()
+      if (t >= 3 && t < 3.5) {
+        infuse(100, 20, 1, 0, 0, 0)
+      }
+    })
+    expect_equal(rxSolve(.mod, et(c(3, 4, 8, 10.5, 12)))$depot, c(0, 20, 100, 150, 150), tolerance = 1e-6)
+  })
 })
