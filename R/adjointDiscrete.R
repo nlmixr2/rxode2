@@ -2044,7 +2044,10 @@
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
-#'   moved by a modeled `alag()` has its lag term; both engines)
+#'   moved by a modeled `alag()` has its lag term; both engines), `evTan` (the
+#'   eta tangent states of an adjoint's forward model jump with the state at a
+#'   replace, multiply, compartment-off and EVID 7 record, forward and
+#'   backward; the caller registers the map with `rxode2AdjPairSet(hess = 4)`)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2067,7 +2070,8 @@
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
     lagSsClassic = TRUE,
-    lagSsInf = TRUE
+    lagSsInf = TRUE,
+    evTan = TRUE
   )
 }
 
