@@ -18,7 +18,9 @@
  * Not covered (why != 0, msg says why; nothing is returned in grad): time-varying slots (slotsTv), lag or
  * infusion modifiers on a steady-state dose, overlapping infusions, an infusion running into a steady-state
  * reset, an observation record missing from the tape, an observation at the time of boluses the tape does not place
- * it against or a lag on boluses that cancel at one time (25), and the refusals of linCmtAdjSweep. */
+ * it against, a lag on boluses that cancel at one time or a bolus whose compartment the tape does not show (25),
+ * trans 10 and multi-compartment trans 11 (21), a reset, replace or multiply record after a dose (26), and the
+ * refusals of linCmtAdjSweep. */
 #if defined(__cplusplus)
 extern "C" {
 #endif

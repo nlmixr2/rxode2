@@ -755,4 +755,91 @@ rxTest({
     expect_identical(r$why, 0L)
     expect_equal(unname(r$grad), vapply(1:3, function(i) .cfd(f, pa, i), 0), tolerance = 1e-6)
   })
+  # S = sum(w * cp) of a one-compartment model and its driver spec (slots, then `k` dose parameters)
+  .poMod <- function(...) {
+    lines <- c(..., "cp=linCmtB(rx__PTR__, t, 1, 1, 1, -1, -1, 1, cl, v, q, vp, q2, vp2, ka)")
+    suppressWarnings(rxode2(paste(lines, collapse = "\n")))
+  }
+  .poSpec <- function(w, k, ...) {
+    c(
+      list(
+        th = c(2.1, 21, 1.3),
+        geo = c(1, 1, 1, 3 + k, 0),
+        wPred = w,
+        dslot = as.vector(t(cbind(diag(3), matrix(0, 3, k))))
+      ),
+      list(...)
+    )
+  }
+  .e <- function(time, evid, amt, cmt = 1L) {
+    data.frame(id = 1L, time = time, evid = evid, cmt = cmt, amt = amt, rate = 0)
+  }
+  test_that("costate sweep refuses a reset, replace or multiply record that follows a dose", {
+    mod <- .ivMod()
+    p <- c(cl = 2.1, v = 21)
+    spec3 <- function(w, nd) {
+      s <- .ivSpec(p, w)
+      s$geo[4] <- 3
+      s$dslot <- as.vector(t(cbind(diag(2), 0)))
+      s$dA <- rep(c(0, 0, 1), nd)
+      s
+    }
+    # a reset before the first tape row, a reset between rows, a reset with a new dose
+    for (e in list(
+      .e(c(0, 0.5, 1, 3), c(1L, 3L, 0L, 0L), c(100, 0, 0, 0)),
+      .e(c(0, 1, 2, 3), c(1L, 0L, 3L, 0L), c(100, 0, 0, 0))
+    )) {
+      r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, spec3(c(1, 1), 1))
+      expect_identical(r$why, 26L)
+    }
+    e <- .e(c(0, 2, 4, 6), c(1L, 0L, 4L, 0L), c(10, 0, 50, 0))
+    expect_identical(.rxLinCmtAdjGrad(mod, .ivFull(p), e, spec3(c(1, 1), 2))$why, 26L)
+    # a subject that starts with a reset has nothing to wipe: served
+    e <- .e(c(0, 2, 4), c(4L, 0L, 0L), c(100, 0, 0))
+    r <- .rxLinCmtAdjGrad(mod, .ivFull(p), e, .ivSpec(p, c(1, -0.5)))
+    expect_identical(r$why, 0L)
+    f <- function(pp) {
+      sum(
+        c(1, -0.5) * rxSolve(mod, .ivFull(pp), e, returnType = "data.frame", atol = 1e-14, rtol = 1e-13, cores = 1L)$cp
+      )
+    }
+    expect_equal(unname(r$grad), vapply(1:2, function(i) .cfd(f, p, i), 0), tolerance = 1e-6)
+  })
+  test_that("costate sweep refuses a bolus that adds nothing into a model with a depot", {
+    mod <- .poMod("f(central) <- fc")
+    p <- c(.ivFull(c(cl = 2.1, v = 21)), fc = 0)
+    e <- .e(c(0, 1), c(1L, 0L), c(100, 0), cmt = c(2L, 1L))
+    r <- .rxLinCmtAdjGrad(mod, p, e, .poSpec(1, 1, dA = c(0, 0, 0, 100)))
+    expect_identical(r$why, 25L)
+    expect_match(r$msg, "compartment")
+  })
+  test_that("costate sweep refuses the parameterizations in which the second slot is not the volume", {
+    mod <- suppressWarnings(rxode2("cp=linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 10, al, a, q, vp, q2, vp2, ka)"))
+    p <- c(al = 0.1, a = 0.05, q = 0, vp = 0, q2 = 0, vp2 = 0, ka = 0)
+    spec <- .ivSpec(c(cl = 0.1, v = 0.05), c(1, -0.5))
+    spec$geo[3] <- 10
+    r <- .rxLinCmtAdjGrad(mod, p, .e(c(0, 1, 3), c(1L, 0L, 0L), c(100, 0, 0)), spec)
+    expect_identical(r$why, 21L)
+  })
+  # an observation at a central infusion's stop is a kink in F: the sweep returns the derivative with the observation
+  # after the stop (from the left in F), not the zero of the other side
+  test_that("costate sweep takes one side of the kink at an observed infusion stop", {
+    mod <- .poMod("f(central) <- fc")
+    p <- c(.ivFull(c(cl = 2.1, v = 21)), fc = 1)
+    e <- data.frame(id = 1L, time = c(0, 2), evid = c(1L, 0L), cmt = 2L, amt = c(100, 0), rate = c(50, 0))
+    r <- .rxLinCmtAdjGrad(mod, p, e, .poSpec(1, 1, dDur = c(0, 0, 0, 2)))
+    expect_identical(r$why, 0L)
+    f <- function(fc) {
+      rxSolve(
+        mod,
+        c(.ivFull(c(cl = 2.1, v = 21)), fc = fc),
+        e,
+        returnType = "data.frame",
+        atol = 1e-14,
+        rtol = 1e-13,
+        cores = 1L
+      )$cp
+    }
+    expect_equal(r$grad[4], (f(1) - f(1 - 1e-5)) / 1e-5, tolerance = 1e-4)
+  })
 })
