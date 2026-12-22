@@ -2134,6 +2134,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
+  `ssReset = FALSE`; the reset erased the first one, which changed the result
+  when `minSS == maxSS` or `maxSS` was reached (#2891).
 - A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
   many doses as a plain lagged bolus; it gave one too few, which changed the
   result when `minSS == maxSS` or `maxSS` was reached (#2891).
