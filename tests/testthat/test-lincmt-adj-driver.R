@@ -373,6 +373,8 @@ rxTest({
         wLane = numeric(0)
       )
       r <- drv(mod, full(p), e, spec)
+      # what callers require of the driver (nlmixr2est declines one without them)
+      expect_true(all(c("mainBind", "firstObs") %in% r$caps), info = nm)
       fof <- function(pp) {
         o <- rxSolve(mod, full(pp), e, cores = 1L, returnType = "data.frame", atol = 1e-14, rtol = 1e-13)
         sum(w * o$cp)

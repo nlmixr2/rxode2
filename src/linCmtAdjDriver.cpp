@@ -389,7 +389,7 @@ extern "C" SEXP _rxTestLinCmtAdjArm(SEXP spec) {
 extern "C" SEXP _rxTestLinCmtAdjResult(void) {
   rxProtect rx_protect;
   rxode2LinCmtAdjSet(NULL, NULL);
-  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 6));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 7));
   SEXP g = rx_protect.protect(Rf_allocVector(REALSXP, tr.ncs));
   for (int i = 0; i < tr.ncs; i++) REAL(g)[i] = tr.grad[i];
   SET_VECTOR_ELT(ret, 0, g);
@@ -402,9 +402,15 @@ extern "C" SEXP _rxTestLinCmtAdjResult(void) {
   SEXP dm2 = rx_protect.protect(Rf_allocVector(REALSXP, tr.dump2.size()));
   for (size_t i = 0; i < tr.dump2.size(); i++) REAL(dm2)[i] = tr.dump2[i];
   SET_VECTOR_ELT(ret, 5, dm2);
-  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 6));
-  const char *n[] = {"grad", "why", "msg", "nCalls", "tape", "recs"};
-  for (int i = 0; i < 6; i++) SET_STRING_ELT(nm, i, Rf_mkChar(n[i]));
+  // what this driver gets right, for callers that must not use an older one: rxode2lincmt's entry points are bound on
+  // the calling thread, and an observation at the first record time keeps its direct volume term
+  SEXP caps = rx_protect.protect(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(caps, 0, Rf_mkChar("mainBind"));
+  SET_STRING_ELT(caps, 1, Rf_mkChar("firstObs"));
+  SET_VECTOR_ELT(ret, 6, caps);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 7));
+  const char *n[] = {"grad", "why", "msg", "nCalls", "tape", "recs", "caps"};
+  for (int i = 0; i < 7; i++) SET_STRING_ELT(nm, i, Rf_mkChar(n[i]));
   Rf_setAttrib(ret, R_NamesSymbol, nm);
   return ret;
 }
