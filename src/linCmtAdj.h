@@ -7,6 +7,7 @@ extern "C" {
 void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx);
 int rxLcAdjActive(void);
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind);
+int rxode2LinCmtDoseRec(struct rx_solving_options_ind_s *ind, int at, double *f);
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id);
 #if defined(__cplusplus)
 }

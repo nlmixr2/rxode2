@@ -2,7 +2,7 @@ rxTest({
   # The hook of the linCmt() costate sweep (rxode2LinCmtAdjArm(), pointer slot 149): the C++ side arms it and counts
   # the calls and the tape rows of every subject.
   test_that("the hook of the linCmt() costate sweep has its slot in the pointer table", {
-    expect_identical(names(.rxode2ptrs())[150], "rxode2LinCmtAdjArm")
+    expect_identical(names(.rxode2ptrs())[150:151], c("rxode2LinCmtAdjArm", "rxode2LinCmtDoseRec"))
   })
 
   # the tape's entries come with rxode2lincmt's costate sweep; an older one has nothing to arm
@@ -42,6 +42,32 @@ rxTest({
       expect_identical(length(unique(.r$rows)), 1L)
       expect_identical(.r$sim, .ref)
     }
+  })
+
+  # rxode2LinCmtDoseRec(), read for every dosing record in the callback
+  test_that("the f() of a record and the start of a stopped infusion are those of the solve", {
+    .mod <- rxode2("f(central) <- 0.5 + 0.02 * t + 0.1 * w; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
+    # equal rates, the second infusion ends first
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 2, 4, 6, 8, 20),
+      evid = c(1, 1, 0, 6, 5, 0),
+      amt = c(120, 30, 0, 0.4, 30, 0),
+      rate = c(10, 10, 0, 0, 0, 0),
+      cmt = 1,
+      w = c(1, 2, 3, 4, 5, 6)
+    )
+    .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)$recs
+    .t <- .r[, "time"]
+    .value <- .t %in% c(6, 8)
+    expect_equal(.r[.value, "f"], 0.5 + 0.02 * c(6, 8) + 0.1 * c(4, 5))
+    .stop <- .r[, "on"] >= 0
+    expect_equal(sum(.stop), 2)
+    # lengths f() * 12 and f() * 3, f() read at the start of each
+    .f <- 0.5 + c(0.1, 0.04 + 0.2)
+    .start <- c(0, 2)[match(.r[.stop, "start"], c(0, 2))]
+    expect_setequal(.start, c(0, 2))
+    expect_equal(.t[.stop], .start + ifelse(.start == 0, 12 * .f[1], 3 * .f[2]))
   })
 
   test_that("a disarmed hook and a model with ODEs do not run it", {
