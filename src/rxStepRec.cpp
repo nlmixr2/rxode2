@@ -181,6 +181,7 @@ int rxStepKeepAsk(int what, int sub) {
   const rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
   if (what == 5) {
     if (K.valid.load(std::memory_order_acquire)) return 1;
+    std::lock_guard<std::mutex> lkT(rxThreadsMu);   // (pendSub changes under it: rxFlushAll)
     if (rxTh == NULL || rxTh->pendSub != sub) return 0;
     // (a pending record older than the subject's latest failure is never published)
     std::lock_guard<std::mutex> lk(rxSlotMu);
