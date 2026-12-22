@@ -98,6 +98,13 @@ rxTest({
       .expectRepeated(.m, paste(.r, "anderson"), ssMethod = "anderson")
       .expectRepeated(.m, paste(.r, "5 doses"), n = 5, minSS = 5L, maxSS = 5L)
     }
+    .expectRepeated(
+      .mod("rate(depot) <- 100/24 + 0.02*central"),
+      "first dur = ii, 1 dose",
+      n = 1,
+      minSS = 1L,
+      maxSS = 1L
+    )
     # re-read at each data record, the infusion runs to its own stop
     .expectRepeated(.mod("rate(depot) <- 10 + 0.1*central"), "re-read", rateAtDoseTime = FALSE)
   })
@@ -176,6 +183,10 @@ rxTest({
   test_that("a rate() that is not positive at a cycle's state is refused", {
     .m <- .mod("rate(depot) <- 5 - 0.5*central")
     expect_error(suppressWarnings(.solve(.m, .ss())))
+    # also when the first duration is ii
+    for (.lag in list(NULL, 2)) {
+      expect_error(suppressWarnings(.solve(.mod("rate(depot) <- 100/24 - 0.5*central", .lag), .ss())))
+    }
   })
 
   test_that("event sensitivities agree with repeated doses and central differences", {

@@ -5285,7 +5285,7 @@ static inline bool ssWindowMoved(rx_solving_options_ind *ind) {
 }
 
 // ssWindowMoved() for a start at the steady state yp, which linCmt()'s own steady
-// state never started the infusion at
+// state and a short run of cycles never started the infusion at
 static inline bool ssWindowMovedAt(rx_solving_options_ind *ind, int bi, double *yp) {
   if (!_ssWin.on || _ssWin.moved || !_ssInfComp.empty() || ind->rc[0] == -2019) {
     return _ssWin.on && _ssWin.moved;
@@ -7055,12 +7055,14 @@ void handleSS(int *neq,
       ssMovingInf pr = mv;
       pr.probe = true;
       solveCycles(pr);
+      // a refused rate() or dur() is left for solveMoving() to report
+      bool moved = ind->err != err || ssWindowMovedAt(ind, mv.bi, yp);
       restart();
       ind->err = err; ind->rc[0] = rc; ind->ixds = ixds; ind->idx = idx; ind->wh = wh;
       ind->cmt = cmt0; ind->wh100 = wh100; ind->whI = whI0; ind->wh0 = wh0;
       ind->ssTime = NA_REAL;
       *istate = 1;
-      return _ssWin.moved;
+      return moved;
     };
     // solves such a regimen and finishes the dose
     auto solveMoving = [&]() {
