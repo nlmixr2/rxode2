@@ -749,7 +749,7 @@ struct rksTableau { int s; int adaptive; int errOrder;
                     double rd[36];
                     // rosenbrock=1 with rosAdapt=1: the last stage vector g_s is the embedded error estimate (Rodas)
                     int rosAdapt;
-                    int dopCtl;   // dop853: the plain solver writes its accepted steps (rxStepRec.h), the reversal takes them
+                    int plainRec; // RX_STEP_REC_*: the plain solver writes its accepted steps, the reversal takes them
                     // implicitRK=1: fully-implicit RK (Radau IIA).  A is the FULL
                     // s x s coefficient matrix; k_i = f(y + h sum_j A_ij k_j) solved
                     // by Newton; y_new = y + h sum_i b_i k_i.  Exact adjoint needs
@@ -863,7 +863,7 @@ static void rksTableauDop5(rksTableau &T) {
 // controller's (yhigh - ylow) equal h*sum er_j k_j (the DOP853 5th-order error).
 // Nodes c are the A row sums (consistent explicit RK).
 static void rksTableauDop853(rksTableau &T) {
-  const int s = 12; T.s = s; T.adaptive = 1; T.errOrder = 7; T.dopCtl = 1;
+  const int s = 12; T.s = s; T.adaptive = 1; T.errOrder = 7; T.plainRec = RX_STEP_REC_DOP853;
   double *A = T.A;
   A[1*s+0]=5.26001519587677318785587544488E-2;
   A[2*s+0]=1.97250569845378994544595329183E-2; A[2*s+1]=5.91751709536136983633785987549E-2;
@@ -1039,8 +1039,8 @@ static void rksTableauRos4(rksTableau &T) {
 // Radau IIA, 3-stage, 5th order, L-stable, stiffly accurate (rxode2 "radauiia5").
 // Fully-implicit: A is the full 3x3 matrix; b = last A row (stiffly accurate).
 static void rksTableauRadau5(rksTableau &T) {
-  // rosAdapt: Hairer-Wanner Radau5 error estimate
-  const int s = 3; T.s = s; T.implicitRK = 1; T.rosAdapt = 1; T.errOrder = 3;
+  const int s = 3; T.s = s; T.implicitRK = 1;
+  T.plainRec = RX_STEP_REC_RADAU5;
   double q = sqrt(6.0);
   T.c[0]=(4.0-q)/10.0; T.c[1]=(4.0+q)/10.0; T.c[2]=1.0;
   T.A[0*s+0]=(88.0-7.0*q)/360.0;    T.A[0*s+1]=(296.0-169.0*q)/1800.0; T.A[0*s+2]=(-2.0+3.0*q)/225.0;
@@ -7889,8 +7889,7 @@ struct rk4s_rec {
                              // &a[(n*s + i)*nq] (homogeneous) or &a[aOff[n] + i*nq] (composite)
   std::vector<double> J;     // Rosenbrock only: frozen df/dy per step (nq*nq)
   std::vector<double> k;     // Rosenbrock only: forward stage vectors k_i (s*nq)
-  std::vector<double> fx0;   // Radau only: df/dy at each step's start state (the post-dose state), fxN values per step
-  size_t fxN = 0;
+  std::vector<double> fx0;   // Radau only: df/dy at each step's start state (the post-dose state), nq*nq per step
   std::vector<char> ftOn;    // Rosenbrock only: the step carried the df/dt term (a non-autonomous interval)
   double hNext = 0.0;        // adaptive Rosenbrock: the step the previous interval predicted
   // -- composite (AutoSwitch) only: per-step method + offsets (variable s per step) --
@@ -8126,9 +8125,8 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
   }
 }
 
-// .rxOneStepCtl(TRUE): radauiia5s keeps radauiia5's fixed step (the plain solver takes none else; 3: error-controlled,
-// tests only); ros4s steps by its embedded error (off: the fixed step hmin / 0.01), dop853s takes dop853's own steps
-// (rks_plain_take(); not for delay()), the other adaptive methods carry the predicted step across intervals;
+// .rxOneStepCtl(TRUE): dop853s and radauiia5s take the plain solver's own steps (rks_plain_take(); not for delay()),
+// ros4s steps by its embedded error (off: the fixed step hmin / 0.01), the other adaptive methods carry the predicted step across intervals;
 // off (the default) keeps every one-step driver as it was
 static thread_local rxStepKeeper *rk4sKeep = NULL;   // dop853's step keeper for this subject's solve (option on)
 extern "C" SEXP _rxode2_rxOneStepCtl(SEXP onS) {
@@ -8614,6 +8612,17 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
     dt);
 }
 
+// df/dy at a step's start state, kept for what the jump of a moving infusion stop transposes through
+static inline void radau_push_fx0(int cSub, double t, double *y, int fxOff, int n, rx_solving_options_ind *ind,
+                                  rk4s_rec *rec) {
+  const size_t nn = (size_t)n * n;
+  calc_lhs(cSub, t, y, ind->lhs);
+  rec->fx0.insert(rec->fx0.end(), ind->lhs + fxOff, ind->lhs + fxOff + nn);
+  double *fx = rec->fx0.data() + rec->fx0.size() - nn;
+  if (ind->on != NULL)   // a switched-off compartment has d/dt = 0: its row is zero
+    for (int i = 0; i < n; ++i) if (!ind->on[i]) std::fill(fx + (size_t)i * n, fx + (size_t)(i + 1) * n, 0.0);
+}
+
 // Fully-implicit RK (Radau IIA) forward step.  Newton-solves the coupled stage
 // system G_i = k_i - f(u_i) = 0, u_i = y + h sum_j A_ij k_j, with the exact
 // Jacobian M_{ij} = delta_ij I - h A_ij J(u_i) (an (s*n)x(s*n) linear solve per
@@ -8621,13 +8630,11 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
 static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
                                      int cSub, int fxOff, int nAll, int nBase, int nRec,
                                      double t, double dt, double *y, rx_solving_options_ind *ind,
-                                     rk4s_rec *rec, double *Kout = NULL, bool *conv = NULL) {
+                                     rk4s_rec *rec) {
   int s = T.s, n = nBase, sn = s*n;
   std::vector<double> K(sn, 0.0), G(sn), u(nAll, 0.0), fbuf(nAll), M(sn*sn);
   std::vector<int> piv(sn);
-  // conv != NULL: adaptive driver, which rejects a non-converged step
-  const int maxit = conv ? 20 : 50; const double tol = 1e-12;
-  bool ok = conv == NULL;
+  const int maxit = 50; const double tol = 1e-12;
   for (int it = 0; it < maxit; ++it) {
     for (int i = 0; i < s; ++i) {
       for (int m = 0; m < nAll; ++m) u[m] = y[m];
@@ -8643,15 +8650,9 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
     if (!luFactor(M.data(), sn, piv.data())) { rxSolverFail(ind); if (ind->rc[0]==0) ind->rc[0] = -2019; return; }
     for (int q = 0; q < sn; ++q) G[q] = -G[q];              // solve M dK = -G
     luSolve(M.data(), sn, piv.data(), G.data());            // G is now dK
-    // adaptive: also stop at round-off of large slopes (each component against its own slope)
-    double nrm = 0; bool small = true;
-    for (int q = 0; q < sn; ++q) { K[q] += G[q]; double a = fabs(G[q]); if (a > nrm) nrm = a;
-      if (!(a < tol || (conv && a < 1e-13 * fabs(K[q])))) small = false; }
-    if (small) { ok = true; break; }
-    if (conv && !(nrm < 1e300)) break;
+    double nrm = 0; for (int q = 0; q < sn; ++q) { K[q] += G[q]; double a = fabs(G[q]); if (a > nrm) nrm = a; }
+    if (nrm < tol) break;
   }
-  if (conv) { *conv = ok; if (!ok) return; }
-  if (Kout) for (int q = 0; q < sn; ++q) Kout[q] = K[q];
   // record converged stages u_i (recompute) + advance y_new = y + h sum b_i k_i.
   if (rec) {
     for (int i = 0; i < s; ++i) {
@@ -8660,143 +8661,11 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
       rec->a.insert(rec->a.end(), u.begin(), u.begin() + nRec);
     }
     rec->t0.push_back(t); rec->h.push_back(dt);
-    // df/dy at the step's start state: what the jump of a moving infusion stop transposes through
-    calc_lhs(cSub, t, y, ind->lhs);
-    rec->fxN = (size_t)n*n; rec->fx0.insert(rec->fx0.end(), ind->lhs + fxOff, ind->lhs + fxOff + (size_t)n*n);
-    // a switched-off compartment has d/dt = 0: its row is zero
-    if (ind->on != NULL) for (int i = 0; i < n; ++i) if (!ind->on[i]) std::fill(rec->fx0.end() - (size_t)(n - i)*n,
-      rec->fx0.end() - (size_t)(n - i - 1)*n, 0.0);
+    radau_push_fx0(cSub, t, y, fxOff, n, ind, rec);
   }
   for (int i = 0; i < s; ++i) { double bi = T.b[i]; for (int m = 0; m < n; ++m) y[m] += dt*bi*K[i*n+m]; }
 }
 
-// F2 += sum_ij DD_i A_ij K_j (the weighted stage sum of the error estimate)
-static inline void radau_err_f2(const rksTableau &T, const double *DD, int n, const double *K, double *F2) {
-  for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) {
-    const double w = DD[i] * T.A[i*3+j];
-    for (int m = 0; m < n; ++m) F2[m] += w * K[j*n+m];
-  }
-}
-// scaled RMS norm of the error vector c
-static inline double radau_err_norm(int n, const double *c, const double *y0, const double *ynew, double atol,
-                                    double rtol) {
-  double e2 = 0.0;
-  for (int m = 0; m < n; ++m) {
-    const double sc = atol + rtol * fmax(fabs(y0[m]), fabs(ynew[m])), e = c[m] / sc;
-    e2 += e * e;
-  }
-  return sqrt(e2 / (n > 0 ? n : 1));
-}
-
-// Radau5 embedded error estimate (Hairer-Wanner II, IV.8): err = (g/h I - J)^-1 (f0 + (1/h) sum_i DD_i Z_i), Z_i = h
-// sum_j A_ij K_j, g the real eigenvalue of A^-1; if >= 1 filtered once more with f(y0 + err). Needs J(y0), f(y0) and
-// one n x n LU.
-static inline double radau_err(t_dydt dydt, int *neq, const rksTableau &T, int cSub, int fxOff, int nAll, int n,
-                               double t, double h, const double *y0, const double *K, const double *ynew,
-                               double atol, double rtol, rx_solving_options_ind *ind) {
-  const double q = sqrt(6.0), g = 3.637834252744496, DD[3] = {-(13.0 + 7.0*q) / 3.0, (-13.0 + 7.0*q) / 3.0, -1.0 / 3.0};
-  std::vector<double> y(y0, y0 + nAll), f(nAll), F2(n, 0.0), c(n), W(n * n); std::vector<int> piv(n);
-  radau_err_f2(T, DD, n, K, F2.data());
-  dydt(neq, t, y.data(), f.data());
-  calc_lhs(cSub, t, y.data(), ind->lhs);
-  for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) W[a*n+b] = (a == b ? g / h : 0.0) - ind->lhs[fxOff + a*n + b];
-  if (!luFactor(W.data(), n, piv.data())) return R_PosInf;
-  double err = 0.0;
-  for (int pass = 0; pass < 2; ++pass) {
-    for (int m = 0; m < n; ++m) c[m] = f[m] + F2[m];
-    luSolve(W.data(), n, piv.data(), c.data());
-    err = radau_err_norm(n, c.data(), y0, ynew, atol, rtol);
-    if (!(err >= 1.0) || pass == 1) break;
-    for (int m = 0; m < n; ++m) y[m] = y0[m] + c[m];
-    dydt(neq, t, y.data(), f.data());
-  }
-  return err;
-}
-
-// The Radau controller's step factor SAFE * err^-1/4, clamped to [0.2, 5]
-static inline double radau_step_fac(double err) {
-  const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
-  double fac = (err > 0.0) ? SAFE * pow(err, -0.25) : FACMAX;
-  if (fac < FACMIN) fac = FACMIN;
-  if (fac > FACMAX) fac = FACMAX;
-  return fac;
-}
-
-// One trial Radau step from yp into ytry (stages recorded, history start saved): its error norm, +Inf when the
-// Newton iteration did not converge (conv false)
-static inline double radau_try_step(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rksTableau &T, int cSub,
-                                    int fxOff, int nAll, int n, int nRec, double t, double cdt, double *yp,
-                                    std::vector<double> &ytry, std::vector<double> &y0h, std::vector<double> &K,
-                                    double atol, double rtol, rk4s_rec *rec, bool &conv) {
-  for (int m = 0; m < nAll; ++m) ytry[m] = yp[m];
-  if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
-  conv = true;
-  radau_step_record(dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, ytry.data(), ind, rec, K.data(), &conv);
-  if (ind->err != 0 || ind->rc[0] != 0 || !conv) return R_PosInf;
-  return radau_err(dydt, neq, T, cSub, fxOff, nAll, n, t, cdt, yp, K.data(), ytry.data(), atol, rtol, ind);
-}
-
-// A rejected Radau step: roll back its recorded stages and return the retry step; false (solver failed) after 50
-// rejections or a step below the time resolution
-static inline bool radau_reject(rx_solving_options_ind *ind, rk4s_rec *rec, size_t nA, bool conv, double err,
-                                double fac, double cdt, double t, int &nrej, double &dta) {
-  if (conv) { rxMemResize(adjointSweep, rec->a, nA); rec->t0.pop_back(); rec->h.pop_back();
-    rec->fx0.resize(rec->fx0.size() - rec->fxN); }   // (only the Radau steps of a composite have one)
-  dta = cdt * (conv && R_FINITE(err) ? fac : 0.5);
-  if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) {
-    rxSolverFail(ind);
-    if (ind->rc[0] == 0) ind->rc[0] = -2019;
-    return false;
-  }
-  return true;
-}
-
-// absolute and relative tolerance of the error-controlled driver
-static inline void radau_tols(const rx_solving_options *op, double &atol, double &rtol) {
-  atol = op->ATOL > 0 ? op->ATOL : 1e-8;
-  rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
-}
-// the step the next window starts with, when the window ended cleanly
-static inline void radau_set_hnext(const rx_solving_options_ind *ind, rk4s_rec *rec, double hLast) {
-  if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
-}
-
-// Error-controlled Radau IIA5 (.rxOneStepCtl): accepted steps are what the transpose sees (their converged stages u_i
-// and h are recorded); rejected steps are rolled back, so the estimator needs no transpose. Same controller as the
-// explicit driver.
-static inline void radau_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
-                                           const rksTableau &T, int nAll, int nRec, double *yp, double xp, double xout,
-                                           rk4s_rec *rec) {
-  int n = op->adjNbase, fxOff = op->adjFxOff, cSub = neq[1], sn = T.s * n;
-  double t = xp, atol, rtol;
-  radau_tols(op, atol, rtol);
-  double span = fabs(xout - xp); if (span == 0.0) return;
-  int sign = (xout > xp) ? 1 : -1;
-  double dta = radau_first_step(ind, op, rec, span, sign);
-  error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
-  std::vector<double> y0h, ytry(nAll), K(sn); if (ind->delayHistOn) rxMemResize(adjointSweep, y0h, nAll);
-  int nrej = 0; double hLast = 0.0, hTrunc = 0.0;
-  while (radau_before(t, xout, sign)) {
-    hTrunc = 0.0; double cdt = dta;
-    if (radau_before(xout, t + cdt, sign)) { hTrunc = fabs(cdt); cdt = xout - t; }
-    const size_t nA = rec->a.size();
-    bool conv = true;
-    double err = radau_try_step(ind, dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, yp, ytry, y0h, K, atol, rtol,
-                                rec, conv);
-    if (ind->err != 0 || ind->rc[0] != 0) break;
-    double fac = radau_step_fac(err);
-    if (err <= 1.0) {
-      for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
-      rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
-      t += cdt; check(chk, t); if (ind->err != 0) break;
-      dta = rk4s_hist_cap(ind, cdt * fac, sign); nrej = 0;
-      hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
-    } else if (!radau_reject(ind, rec, nA, conv, err, fac, cdt, t, nrej, dta)) {
-      break;
-    }
-  }
-  radau_set_hnext(ind, rec, hLast);
-}
 
 static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_options *op,
                                   t_dydt dydt, int *neq, const rksTableau &T,
@@ -8811,8 +8680,6 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
   std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(nAll);
   (void)scratch;
-  if (T.rosAdapt && rk4sCtlOn >= 3 && rec != NULL && !ind->delayHistOn) {
-    radau_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec); return; }
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
     double cdt = dt; if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) cdt = xout - t;
     bool land; double bp; cdt = rk4sDdeCap(ind, t, cdt, &land, &bp);
@@ -8830,16 +8697,33 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
 static thread_local rxStepReplay *rk4sReplayCur = NULL;
 // the steps of a plain solve of [xp, xout] go into the reversal's record, yp becomes the state at xout (ys: the state
 // at xp, bit for bit the record's)
-static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, int nAll, int nRec, double *yp,
+static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, rx_solving_options_ind *ind,
+                                   const rx_solving_options *op, int cSub, int nAll, int nRec, double *yp,
                                    const double *ys, double xp, double xout, rk4s_rec *rec) {
   struct { int s, nq; std::vector<double> &t0, &h, &a, &J, &k; } dst = {
     T.s, nRec, rec->t0, rec->h, rec->a, rec->J, rec->k};
-  return rp.take(dst, xp, xout, yp, nAll, ys);
+  const size_t n0 = rec->nStep(), a0 = rec->a.size(), st = (size_t)T.s * nRec;
+  rxAdjVec y0;
+  if (T.implicitRK) y0.assign(ys, ys + nAll);   // (ys may be yp)
+  if (!rp.take(dst, xp, xout, yp, nAll, ys)) return false;
+  // df/dy at the step starts, which a plain Radau solve does not have: a step starts at the last stage of the one before
+  for (size_t j = 0; T.implicitRK && j < rec->nStep() - n0; ++j) {
+    if (j > 0) std::copy_n(&rec->a[a0 + j * st - nRec], nRec, y0.begin());
+    radau_push_fx0(cSub, rec->t0[n0 + j], y0.data(), op->adjFxOff, op->adjNbase, ind, rec);
+  }
+  return true;
 }
-// one plain dop853 solve of [xp, xout], true when it succeeded.  The step the previous interval ended on starts the
-// next one, as in the plain solver's own loop (ind_dop0)
-static inline bool rks_plain_solve(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq, int nAll,
-                                   double *yp, double xp, double xout) {
+extern "C" void radauiia5_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate,
+                                       rx_solving_options *op, rx_solving_options_ind *ind);
+// one plain solve of [xp, xout] by the method the reversal belongs to, true when it succeeded.  dop853: the step the
+// previous interval ended on starts the next one, as in the plain solver's own loop (ind_dop0)
+static inline bool rks_plain_solve(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op,
+                                   t_dydt dydt, int *neq, int nAll, double *yp, double xp, double xout) {
+  if (T.plainRec == RX_STEP_REC_RADAU5) {
+    int istate = 1;
+    radauiia5_solveWith1Pt(neq, yp, &xp, xout, &istate, op, ind);
+    return istate > 0;
+  }
   const int neq0 = neq[0]; neq[0] = nAll;
   double hNext = 0.0;
   const double h0 = rk4sKeep != NULL ? rk4sKeep->first(op->H0, op, ind, neq, nAll, dydt, xp, yp) : op->H0;
@@ -8853,14 +8737,15 @@ static inline bool rks_plain_solve(rx_solving_options_ind *ind, rx_solving_optio
 static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt,
                                   int *neq, int nAll, int nRec, double *yp, double xp, double xout, rk4s_rec *rec) {
   if (rec == NULL) {
-    if (rks_plain_solve(ind, op, dydt, neq, nAll, yp, xp, xout)) return;
+    if (rks_plain_solve(T, ind, op, dydt, neq, nAll, yp, xp, xout)) return;
   } else {
-    if (rk4sReplayCur != NULL && rks_replay_take(*rk4sReplayCur, T, nAll, nRec, yp, yp, xp, xout, rec)) return;
+    if (rk4sReplayCur != NULL &&
+        rks_replay_take(*rk4sReplayCur, T, ind, op, neq[1], nAll, nRec, yp, yp, xp, xout, rec)) return;
     rxAdjVec ys(yp, yp + nAll);   // (the plain solve moves yp)
     rxStepRecBegin(nRec, T.s);
-    const bool ok = rks_plain_solve(ind, op, dydt, neq, nAll, yp, xp, xout) && ind->err == 0 && ind->rc[0] >= 0;
+    const bool ok = rks_plain_solve(T, ind, op, dydt, neq, nAll, yp, xp, xout) && ind->err == 0 && ind->rc[0] >= 0;
     rxStepReplay rp; rp.R = rxStepScratchEnd(ok);
-    if (rp.R != NULL && rks_replay_take(rp, T, nAll, nRec, yp, ys.data(), xp, xout, rec)) return;
+    if (rp.R != NULL && rks_replay_take(rp, T, ind, op, neq[1], nAll, nRec, yp, ys.data(), xp, xout, rec)) return;
   }
   if (ind->rc[0] == 0) ind->rc[0] = -2019;
   rxSolverFail(ind);
@@ -8877,7 +8762,7 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
     rk4sDsDydt = prev; rk4sDsRec = prevRec; rk4sDsNq = prevNq;
     return;
   }
-  if (rk4sCtlOn && T.dopCtl && !ind->delayHistOn && xout != xp)
+  if (rk4sCtlOn && T.plainRec != 0 && !ind->delayHistOn && xout != xp)
     rks_plain_take(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec);
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
@@ -11506,11 +11391,11 @@ struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 // the kept steps of this subject's own objective solve, for its reversal until the solve is over
 struct rk4sReplayScope {
   rxStepReplay r; int sub;
-  rk4sReplayScope(bool on, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind, int sub_)
+  rk4sReplayScope(bool on, int method, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind, int sub_)
     : sub(on ? sub_ : -1) {
-    if (!on || !rxStepKeepAsk(8, sub)) return;
+    if (!on || method == 0 || !rxStepKeepAsk(8, sub)) return;
     std::vector<double> key; rxAdjSolveKey(key, rx, op, ind);
-    r.R = rxStepKeepGet(sub, RX_STEP_REC_DOP853, key.data(), key.size());
+    r.R = rxStepKeepGet(sub, method, key.data(), key.size());
     if (r.R != NULL) rk4sReplayCur = &r;
   }
   ~rk4sReplayScope() { rk4sReplayCur = NULL; rxStepKeepSpend(sub, r.complete()); }
@@ -11633,7 +11518,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   keep.acrossDoses = false;
   struct KeepScope { KeepScope(rxStepKeeper *k) { rk4sKeep = k; } ~KeepScope() { rk4sKeep = NULL;
     } } _keepScope(rk4sCtlOn ? &keep : NULL);
-  rk4sReplayScope _replay(adj && rk4sCtlOn && op->stiff2 <= 0 && !op->hasDelay, rx, op, ind, solveid);
+  rk4sReplayScope _replay(adj && rk4sCtlOn && op->stiff2 <= 0 && !op->hasDelay, T.plainRec, rx, op, ind, solveid);
   if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;

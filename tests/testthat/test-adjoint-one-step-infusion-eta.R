@@ -68,7 +68,7 @@ rxTest({
       )
     )
     for (.m in c("dop853s", "ros4s", "radauiia5s")) {
-      .rxOneStepCtl(if (.m == "radauiia5s") 3L else 1L)
+      .rxOneStepCtl(1L)
       for (.n in names(.cases)) {
         .c <- .cases[[.n]]
         .ev <- (if (.c[[6]] == "single") {

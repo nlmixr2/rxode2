@@ -1,6 +1,6 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
-  # The kept-record control of liblsodaadj and dop853s (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
+  # The kept-record control of liblsodaadj, dop853s and radauiia5s (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
   # record, and the gradient's seeded solve at the same point replays it instead of solving forward again.  Off (the
   # default) nothing changes; on, the gradient is identical() to the re-solved one.
   # the rxode2 library loaded now (installed, or built by load_all)
@@ -72,7 +72,7 @@ rxTest({
     )
   )
   # the subjects of the data set, one parameter row each; the seeded solve of the adjoint model at their parameters
-  .setup <- function(s, nsub) {
+  .setup <- function(s, nsub, stiff = FALSE) {
     .d <- s$data()
     names(.d) <- tolower(names(.d))
     .d <- .d[.d$id %in% unique(.d$id)[seq_len(nsub)], , drop = FALSE]
@@ -80,7 +80,7 @@ rxTest({
     .ids <- sort(unique(.d$id))
     .p <- do.call(rbind, lapply(.ids, function(i) data.frame(id = i, t(s$par(i)))))
     .cs <- c("ka", "cl", "v")
-    .x <- .rxAdjointExpand(s$txt, .cs, slots = FALSE)
+    .x <- .rxAdjointExpand(s$txt, .cs, stiff = stiff, slots = FALSE)
     .m <- rxode2(.x$text)
     .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt"), names(.d))]
     if (is.null(.ev$cmt)) {
@@ -168,38 +168,44 @@ rxTest({
       .ctl(4L, -1L)
     }
   })
-  test_that("dop853: dop853s reverses the kept steps of the inner solve, the gradient is the re-solved one", {
-    .ready()
-    withr::defer(.rxOneStepCtl(.old), priority = "last")
-    .old <- .rxOneStepCtl(1L)
-    for (.nm in names(.models)) {
-      .S <- .setup(.models[[.nm]], 3L)
-      .n <- length(.S$ids)
-      # (a reset keeps no record: the same gradient, each interval solved by the reversal)
-      .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
-      # (dop853 reads the layout's number of base states only)
-      .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
-      .ref <- .grad(.S, method = "dop853s")
-      expect_identical(.ref$ok, rep(1L, .n), info = .nm)
-      # the same gradient as liblsoda's reversal, to the tolerance of the two solves
-      expect_equal(.ref$grad, .grad(.S)$grad, tolerance = 1e-6, info = .nm)
-      .ctl(0L, .n)
-      .ctl(1L, 0L, .lay)
-      .inner(.S, method = "dop853")
-      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(.k, .n), info = .nm)
-      for (.i in seq_len(.n) - 1L) {
-        .ctl(3L, .i, 1L)
+  for (.meth in c("dop853", "radauiia5")) {
+    test_that(
+      paste0(.meth, ": the adjoint reverses the kept steps of the inner solve, the gradient is the re-solved one"),
+      {
+        .ready()
+        .adj <- paste0(.meth, "s")
+        withr::defer(.rxOneStepCtl(.old), priority = "last")
+        .old <- .rxOneStepCtl(1L)
+        for (.nm in names(.models)) {
+          .S <- .setup(.models[[.nm]], 3L, stiff = .rxAdjointMethodStiff(.adj))
+          .n <- length(.S$ids)
+          # (a reset keeps no record: the same gradient, each interval solved by the reversal)
+          .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
+          # (these solvers read the layout's number of base states only)
+          .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
+          .ref <- .grad(.S, method = .adj)
+          expect_identical(.ref$ok, rep(1L, .n), info = .nm)
+          # the same gradient as liblsoda's reversal, to the tolerance of the two solves
+          expect_equal(.ref$grad, .grad(.setup(.models[[.nm]], 3L))$grad, tolerance = 1e-6, info = .nm)
+          .ctl(0L, .n)
+          .ctl(1L, 0L, .lay)
+          .inner(.S, method = .meth)
+          expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(.k, .n), info = .nm)
+          for (.i in seq_len(.n) - 1L) {
+            .ctl(3L, .i, 1L)
+          }
+          .rep <- .grad(.S, method = .adj)
+          expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(.k, .n), info = .nm)
+          expect_identical(.rep$grad, .ref$grad, info = .nm)
+          # one replay spends the record: the next gradient solves again
+          expect_identical(.grad(.S, method = .adj)$grad, .ref$grad, info = .nm)
+          expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(0L, .n), info = .nm)
+          .ctl(1L, 0L, NULL)
+          .ctl(4L, -1L)
+        }
       }
-      .rep <- .grad(.S, method = "dop853s")
-      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(.k, .n), info = .nm)
-      expect_identical(.rep$grad, .ref$grad, info = .nm)
-      # one replay spends the record: the next gradient solves again
-      expect_identical(.grad(.S, method = "dop853s")$grad, .ref$grad, info = .nm)
-      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(0L, .n), info = .nm)
-      .ctl(1L, 0L, NULL)
-      .ctl(4L, -1L)
-    }
-  })
+    )
+  }
   # theo -> warf -> theo: a model switch (a new solve buffer each time) must not leave a kept pointer behind
   for (.nm in c(names(.models), names(.models)[1])) {
     test_that(paste0(.nm, ": the replayed inner solve gives the gradient of the re-solved one"), {

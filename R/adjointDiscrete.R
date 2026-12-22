@@ -3037,12 +3037,11 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Select the plain solvers' step control for the one-step 's' methods
 #'
-#' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
-#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
-#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal
-#'   runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover
-#'   sets); `2` also drops dop853s' stability cap (tests only).  `FALSE` (default) keeps every driver and every sum
-#'   as it was (identical results); `NULL` only reports.
+#' @param on `TRUE`: dop853s and radauiia5s reverse the accepted steps of a plain dop853 or radauiia5 solve, ros4s takes
+#'   error-controlled steps (the embedded estimate), the other adaptive methods carry the predicted step across
+#'   intervals, and the reversal runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for
+#'   all blocks and cover sets).  `FALSE` (default) keeps every driver and every sum as it was (identical results);
+#'   `NULL` only reports.
 #' @return the previous setting
 #' @keywords internal
 #' @noRd
@@ -3268,8 +3267,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
 #'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
-#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
-#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
+#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method; `"carried"`: the
 #'   predicted step is carried across intervals, not the plain solver's controller;
 #'   `"own"`: liblsoda's own steps)
 #' @keywords internal
@@ -3283,7 +3281,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .a <- .a[.k]
   .p <- .p[.k]
   .code <- as.integer(.t[.a])
-  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53", "radauiia5")
+  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53")
   data.frame(
     method = .p,
     adjoint = .a,
@@ -3292,7 +3290,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
     companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
     steps = ifelse(
-      .p == "dop853",
+      .p %in% c("dop853", "radauiia5"),
       "plain",
       ifelse(.p == "ros4", "embedded", ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried")))
     ),

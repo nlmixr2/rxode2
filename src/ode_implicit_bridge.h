@@ -13,8 +13,14 @@
 #include <cmath>
 #include <type_traits>
 #include "ode/ode_rodas5p.h"
+#include "ode/ode_radau_iia_5.h"
 
 #include "ode_nonautonomous.h"
+#include "rxStepRec.h"
+
+// the solvers that write their accepted steps for the adjoint (rxStepRec.h)
+template <class OdeSolver>
+inline constexpr bool rxImplicitRec = std::is_same<OdeSolver, ode::OdeRadauIIA5>::value;
 
 template <class OdeSolver>
 class RxImplicit : public OdeSolver {
@@ -28,6 +34,8 @@ class RxImplicit : public OdeSolver {
     double                  jac_eval_time_;
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
+    void                   *rec_ = nullptr;   // the step record open on this thread (rxStepRec.h), if any
+    std::vector<double>     y0_;              // ... and the recorded states at the start of a step
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -44,6 +52,19 @@ public:
         this->set_sol(yp);
     }
 
+    // the accepted steps of this call go to the open step record as one segment; no record is open: nothing happens
+    void rec_begin(double x0, const double *y) {
+        rec_ = rxStepRecHandle();
+        if (rec_ == nullptr) return;
+        int nq = 0;
+        rxStepRecTrial(rec_, &nq);
+        y0_.resize((size_t)nq);
+        rxStepRecSegBegin(rec_, x0, y, (int)this->neq_);
+    }
+    void rec_end(double x1, const double *y) {
+        if (rec_ != nullptr) rxStepRecSegEnd(rec_, x1, y, (int)this->neq_, ind_->err == 0 && ind_->rc[0] >= 0);
+    }
+
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
     // OdeBase::step() sets dt_ only AFTER step_() returns, but Newton reads
     // *dt_ = &integrator_->dt_ DURING step_() -- so dt_=0 on step 1 without this.
@@ -57,7 +78,21 @@ public:
     // concrete solver's step logic runs with dt_ correctly primed.
     void step_(double dt) override {
         this->dt_ = dt;
+        if constexpr (rxImplicitRec<OdeSolver>) {
+            if (rec_ != nullptr) { step_recorded(dt); return; }
+        }
         OdeSolver::step_(dt);
+    }
+
+    // a step (the solver takes every step it tries) and its stage states, as the Newton solve left them
+    void step_recorded(double dt) {
+        const double t0 = this->t_;
+        std::copy(this->sol_, this->sol_ + y0_.size(), y0_.begin());
+        OdeSolver::step_(dt);
+        int nq = 0;
+        double *stages = rxStepRecTrial(rec_, &nq);
+        this->stage_states(y0_.data(), dt, y0_.size(), stages);
+        rxStepRecAccept(rec_, t0, dt);
     }
 
 protected:
@@ -146,6 +181,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     if constexpr (std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value) {
         solver.set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
     }
+    if constexpr (rxImplicitRec<OdeSolver>) solver.rec_begin(xp, yp);
     try {
         solver.solve_adaptive(std::fabs(tint), std::fabs(dt), true);
     } catch (...) {
@@ -156,6 +192,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     // set_sol_external to avoid Newton bridge cache staleness).
     double *result = solver.get_sol();
     for (int i = 0; i < neqOde; i++) yp[i] = result[i];
+    if constexpr (rxImplicitRec<OdeSolver>) solver.rec_end(xout, yp);
 }
 
 template <class OdeSolver>
@@ -175,6 +212,8 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     int localBadSolve = 0;
 
     if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
+    bool stepRec = false;
+    if constexpr (rxImplicitRec<OdeSolver>) stepRec = rxStepRecOpen(rx, op, ind, eff, 3, RX_STEP_REC_RADAU5);
 
     double xp = getAllTimes(ind, 0);
     ind->solvedIdx = 0;
@@ -242,6 +281,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         rxNewindAfterRecord(ind, i);
         ind->solvedIdx = i;
     }
+    if (stepRec) rxStepRecEnd(solveid, !localBadSolve && ind->rc[0] >= 0 && ind->err == 0);
     ind->solveTime += rxSolveClock() - t0;
 }
 
