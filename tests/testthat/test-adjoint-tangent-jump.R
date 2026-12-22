@@ -441,7 +441,7 @@ rxTest({
     )
   })
 
-  test_that("an f() that reads time: right without a lag, with one the states' gradient; the tangents' is declined", {
+  test_that("an f() that reads time: right without a lag, and with one, for the states and the tangents", {
     .ft <- "\nf(cent) <- exp(tF + eta.F - 0.05 * t)"
     .mix <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
     .tjExpect("no lag", paste0(.tjOne, .ft), .E, c(.t0, "tF", .E), .mix, fd = TRUE)
@@ -468,61 +468,116 @@ rxTest({
       expect_equal(as.integer(.g$ok), 1L, info = .me)
       expect_lt(.tjErr(.g$grad[[1]][1, ], unname(.fd)), 1e-7, label = .me)
     }
-    .tjDeclined(paste0(.tjOne, .ft, .tjL), .EL, .FL, .mix, why = "changes in time")
+    .tjExpect("lag", paste0(.tjOne, .ft, .tjL), .EL, .FL, .mix, fd = TRUE)
     # a fixed rate or a modeled infusion reads f() at the time of its record: no term, nothing to decline
     .r <- .tjBoth(paste0(.tjOne, .ft, .tjL), .EL, .FL, .tjEv(et(amt = 60, time = 5, cmt = "cent", rate = 35)))
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$ref), 1e-7)
   })
 
-  test_that("an alag() that reads the dose history reads the one from before its dose", {
-    .cs <- c("tcl", "tlag")
-    .o <- seq(0.13, 24, 0.71)
-    .b <- function(...) et(amt = 100, time = 1, cmt = "cent", ...)
-    .run <- function(x, ev) {
-      .txt <- paste0(.tjOne, "\nalag(cent) <- exp(tlag + ", x, ")")
-      .ev <- et(ev, .o)
-      .ev$id <- 1L
-      .C <- list(list(matrix(1, length(.o), 1)))
-      .g <- NULL
-      .why <- utils::capture.output(
-        .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .tjP, .cs, .C), .tjCtl))
+  test_that("an alag() that reads the dose history, with its eta among the tangents", {
+    # (the states' own gradient: test-adjoint-alag-dose-history.R)
+    .tjExpect(
+      "history",
+      paste0(.tjOne, "\nalag(cent) <- exp(tlag + eta.lag + 0.002 * dose0())"),
+      "eta.lag",
+      c("tcl", "tlag", "eta.lag"),
+      .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    )
+  })
+
+  test_that("the landing time enters f() with an eta, and a right-hand side that changes in time", {
+    # f() does not change in time at eta = 0, its derivative along the eta does
+    .p <- .tjP
+    .p["eta.F"] <- 0
+    .fa <- "\nf(cent) <- exp(tF + eta.F * (1 + t / 5))"
+    .rec <- et(amt = 100, cmt = "cent") |>
+      et(amt = 0.5, time = 3, cmt = "cent", evid = 6) |>
+      et(amt = 60, time = 5, cmt = "cent", dur = 1.5) |>
+      et(amt = 20, time = 8, cmt = "cent", evid = 5)
+    .tjExpect("f() along the eta", paste0(.tjOne, .fa, .tjL), .EL, .FL, .tjEv(.rec), p = .p, fd = TRUE)
+    .rhs <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * (1 + 0.4 * sin(t)) * cent - exp(tvm) * cent / (exp(tkm) + cent)
+    "
+    .tjExpect("clearance in time", paste0(.rhs, .tjF, .tjL), .EL, .FL, .tjEv(.rec), fd = TRUE)
+    .cov <- sub("(1 + 0.4 * sin(t))", "WT", .rhs, fixed = TRUE)
+    .ev <- as.data.frame(.tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent")))
+    .ev$WT <- 0.6 + 0.3 * .ev$time
+    for (.i in c("linear", "locf")) {
+      .r <- .tjBoth(paste0(.cov, .tjF, .tjL), .EL, .FL, .ev, fd = TRUE, fwd2 = FALSE, covsInterpolation = .i)
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-7, label = .i)
+    }
+  })
+
+  test_that("an eta in alag() with an ODE that reads the dose history is refused, a theta is served", {
+    .rhs <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * (1 + 0.4 * exp(-tad())) * cent
+    "
+    .ev <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    expect_error(
+      .tjBoth(paste0(.rhs, .tjL), c("eta.cl", "eta.lag"), c("tcl", "tlag", "eta.cl", "eta.lag"), .ev),
+      "dose history"
+    )
+    .r <- .tjBoth(
+      paste0(.rhs, "\nalag(cent) <- exp(tlag)"),
+      "eta.cl",
+      c("tcl", "tlag", "eta.cl"),
+      .ev,
+      fd = TRUE,
+      fwd2 = FALSE
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+  })
+
+  test_that("declared state blocks: the tangents' jumps feed the state's costate", {
+    # a linear model: no equation of a tangent reads the states, and the sets seed the tangents only
+    .b <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv); ka <- exp(tka)
+      d/dt(depot) <- -ka * depot
+      d/dt(cent) <- ka * depot - cl / v * cent
+    "
+    .ev <- as.data.frame(.tjEv(
+      et(amt = 100, cmt = "depot") |>
+        et(amt = 60, time = 5, cmt = "cent") |>
+        et(amt = 0.5, time = 3, cmt = "cent", evid = 6)
+    ))
+    .ev$id <- 1L
+    for (.l in list(list(.tjF, "eta.F", "tF"), list(paste0(.tjF, .tjL), .EL[-1], c("tF", "tlag")))) {
+      .txt <- .tjText(paste0(.b, .l[[1]]), .l[[2]])
+      .cs <- c("tka", "tcl", .l[[3]], .l[[2]])
+      .st <- rxModelVars(rxode2(.txt))$state
+      .tan <- startsWith(.st, "rx_as_")
+      withr::with_seed(4, .C <- matrix(rnorm(length(.tjObs) * length(.st)), length(.tjObs)))
+      .C[, !.tan] <- 0
+      .x <- .rxAdjointExpand(.txt, .cs, slots = FALSE, jac = FALSE)
+      .z <- rxode2(.x$text)
+      .jac <- c(
+        list(model = .rxAdjointVjpModel(.z, .x$jacComp$text)),
+        .x$jacComp[c("row", "col", "val", "h2")],
+        list(
+          blk = t(vapply(.l[[2]], function(e) match(paste0("rx_as_", .st, "_", e), .st, 0L) - 1L, integer(length(.st))))
+        )
       )
-      .m <- rxode2(.txt)
-      .y <- function(n, d) {
-        .p <- .tjP
-        .p[n] <- .p[n] + d
-        sum(.tjSolve(.m, .p, .ev)$cent)
+      .run <- function(jac) {
+        do.call(
+          .rxAdjointSeeded,
+          c(
+            list(.z, .tjP, .ev, NULL, .x$np, passes = list(list(list(.C), list(2 * .C), list(.C)))),
+            list(method = "liblsodaadj", jac = jac),
+            .tjCtl
+          )
+        )
       }
-      .h <- 1e-3
-      .fd <- vapply(.cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
-      list(ok = as.integer(.g$ok), err = .tjErr(.g$grad[[1]][1, ], unname(.fd)), why = .why)
-    }
-    .x <- list(
-      apart = .b() |> et(amt = 60, time = 7, cmt = "cent") |> et(amt = 50, time = 13, cmt = "cent"),
-      `two at one time` = .b() |> et(amt = 50, time = 1, cmt = "cent") |> et(amt = 60, time = 7, cmt = "cent")
-    )
-    for (.h in c("0.002 * dose0()", "0.05 * dosenum()")) {
-      for (.n in names(.x)) {
-        .r <- .run(.h, .x[[.n]])
-        expect_equal(.r$ok, 1L, info = paste(.h, .n))
-        expect_lt(.r$err, 1e-7, label = paste(.h, .n))
+      .d <- .run(.jac[names(.jac) != "blk"])
+      .g <- .run(.jac)
+      expect_equal(as.integer(c(.d$ok, .g$ok)), c(1L, 1L))
+      for (.k in 1:3) {
+        expect_lt(.tjErr(.g$grad[[1]][[.k]][1, ], .d$grad[[1]][[.k]][1, ]), 1e-10, label = paste(.l[[3]][1], .k))
       }
-    }
-    # not known at the read of the lag: an infusion's stop, a dose that another one overtakes, a steady-state dose
-    rxSetSilentErr(0L)
-    on.exit(rxSetSilentErr(1L))
-    .no <- list(
-      .b(rate = 40) |> et(amt = 60, time = 10, cmt = "cent", rate = 40),
-      .b() |> et(amt = 60, time = 1.2, cmt = "cent"),
-      .b() |> et(amt = 60, time = 10, cmt = "cent", ss = 1, ii = 12)
-    )
-    for (.e in .no) {
-      .r <- .run("0.002 * dose0()", .e)
-      expect_equal(.r$ok, 0L)
-      expect_true(any(grepl("dose history", .r$why, fixed = TRUE)))
-      # a lag without the history is served
-      expect_equal(.run("0", .e)$ok, 1L)
     }
   })
 
@@ -543,7 +598,9 @@ rxTest({
     .ft <- "\nf(cent) <- exp(tF + eta.F * WT - 0.05 * t)\nalag(cent) <- exp(tlag + eta.lag * WT)"
     .two <- .cov(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
     .ss <- .cov(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", ss = 1, ii = 12))
-    .tjDeclined(paste0(.tjOne, .ft), .EL[-1], .FL[-5], .two, fwd2 = FALSE, why = "changes in time")
+    .r <- .tjBoth(paste0(.tjOne, .ft), .EL[-1], .FL[-5], .two, fd = TRUE, fwd2 = FALSE)
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
     .tjDeclined(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fwd2 = FALSE, why = "steady-state")
     # served, and right, where there is a term
     .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .two, fd = TRUE, fwd2 = FALSE)
