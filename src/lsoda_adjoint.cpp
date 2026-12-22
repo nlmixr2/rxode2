@@ -1767,11 +1767,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const double lsP0 = 5.0, lsP1 = 0.5;
   lsAdjSp sp;   // the small-block transpose when a Jacobian companion is registered, otherwise the dense one
   sp.init(ind, cSub, nBase, np, eff);
-  if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt && np > 0))) {   // no dense J lhs: the companion gives J; the steady-state parameter terms need the lhs
-    rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
-               "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
+  if (fxOff < 0 && !sp.on) {   // no dense J lhs: the companion gives J
+    rk4sRefuse(op, ind, nBase, np, sensOff, "the expansion has no Jacobian lhs and no Jacobian companion is registered");
     return;
   }
+  // The steady-state record build reads F_X / F_p as lhs blocks.  An expansion with the dose blocks as lhs but no dense
+  // J (jac = FALSE, vjp = TRUE) gets them from the companion: during the build a stand-in buffer (the model's lhs, then
+  // F_X and F_p) is ind->lhs.
+  const bool ssStand = fxOff < 0 && !virt && sp.on && _lsSsKind != 0;
+  const int ssFx = virt ? fxV : (ssStand ? op->nlhs : fxOff), ssFp = virt ? fpV : (ssStand ? op->nlhs + nBase * nBase : fpOff);
   if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // overlapping / full-interval / continuous modeled infusions: no term yet
     rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is not supported");
     return;
@@ -2159,7 +2163,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // ss==1 bolus / fixed-rate finite infusion: the missing IC is the monodromy
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
   // period from y0 with a dop853 tableau and reuse the shared rk4sSsIc series.
-  if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt) && nBase > 0 && _lsSsKind == 1) {
+  if (!ssCont && ssY0 != NULL && op->adjoint && ssFx >= 0 && nBase > 0 && _lsSsKind == 1) {
     // (the solve's own states: a peer of a larger pool has eff < op->neq, and y / y0 below hold eff)
     int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
@@ -2291,7 +2295,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (recorded && lsSsRec.nStep() > 0) {
       std::vector<double> Asc(eff, 0.0);
       {   // the sweep transposes the period itself: the stages' Jacobian entries, no dense tables
-        lsIc.init(op, virt ? fxV : fxOff, virt ? fpV : fpOff, eff, Tss, nBase, np);
+        lsIc.init(op, ssFx, ssFp, eff, Tss, nBase, np);
         lsIc.ssRec = &lsSsRec; lsIc.ssN = lsSsRec.nStep(); lsIc.haveMono = true; lsIc.haveCont = false; lsIc.wsFCmt = -1; lsIc.haveWsFC = false;
         rk4sNewindScope _niX(ind, lsSsRec);
         const int sN = Tss.s;
@@ -2327,8 +2331,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     return true;
   };
   std::vector<int> snapRec(_lsSsAll.size(), -1);   // each snapshot's record (ss = 1 ones, and what is not built: -1)
-  if (!lsSsBuildAll(lsSsRecs, snapRec, nBase, np, ssY0, buildSsRecord,
-                    [&](const char *why) { rk4sRefuse(op, ind, nBase, np, sensOff, why); })) return;
+  {
+    std::vector<double> ssLhs;
+    struct SsStandBack { rx_solving_options_ind *i; double *p; bool on; ~SsStandBack() { if (on) { i->lhs = p; rxAdjLhsFn = NULL; rxAdjLhsCtx = NULL; } } } ssBack{ind, ind->lhs, ssStand};
+    if (ssStand) {
+      for (int b = 0; b < 4; ++b) sp.off[b] = -1;
+      sp.off[4] = ssFx; sp.off[5] = ssFp; sp.nBaseL = nBase;
+      rxMemAssign(adjointSweep, ssLhs, (size_t)ssFp + (size_t)nBase * np + 1, 0.0);
+      ind->lhs = ssLhs.data();
+      rxAdjLhsFn = lsAdjSp::lhsFill; rxAdjLhsCtx = &sp;
+    }
+    if (!lsSsBuildAll(lsSsRecs, snapRec, nBase, np, ssY0, buildSsRecord,
+                      [&](const char *why) { rk4sRefuse(op, ind, nBase, np, sensOff, why); })) return;
+  }
   // ---- event terms on the sweep's vectors ----
   // What an event's second-order term needs besides the costate (the companion at the event, the solve's rates on both
   // sides, the modifiers' derivatives) is formed once per event (the ...Prep functions) and contracted with every seed
