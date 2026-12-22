@@ -184,4 +184,19 @@ rxTest({
     expect_warning(.ui <- .withLostHelper(), "replacing its")
     expect_equal(nrow(.ui$iniDf), 0L)
   })
+
+  test_that("ini() in a method dispatched under a pipe does not loop (#2800)", {
+    # magrittr lists such a method as its own parent in sys.parents()
+    .gen <- function(x) UseMethod(".gen")
+    .gen.default <- function(x) {
+      ini({
+        tka <- 0.45
+      })
+      model({
+        ka <- exp(tka)
+      })
+    }
+    .ui <- 1 %>% .gen()
+    expect_equal(.ui$iniDf$name, "tka")
+  })
 })
