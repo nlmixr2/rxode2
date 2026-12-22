@@ -752,6 +752,28 @@ rxTest({
     .expectPairs(.run(.Ml, .p3[1, ], .evM("depot", tm = 4)))
   })
 
+  test_that("a replace record on a compartment whose lag time (and bioavailability) reads a direction moves with it", {
+    .evR <- function(cmt, rate = 0, tm = 4, amt = 30) {
+      .d <- rbind(
+        data.frame(time = c(0.5, 1, 2, 4.1, 6.2, 8, 12, 16), evid = 0, amt = 0, cmt = "central", rate = 0),
+        data.frame(time = 0, evid = 1, amt = 100, cmt = cmt, rate = rate),
+        data.frame(time = tm, evid = 5, amt = amt, cmt = cmt, rate = 0)
+      )
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .lag <- "alag(%s) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .bio <- "f(%s) = exp(0.3*eka - 0.2*ecl + 0.1*eka*ecl)"
+    for (.c in c("depot", "central")) {
+      for (.M in list(.mk(sprintf(.lag, .c)), .mk(c(sprintf(.lag, .c), sprintf(.bio, .c))))) {
+        # after a bolus, inside an infusion and after it; a replace with 0
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c)))
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c, rate = 20)))
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c, rate = 60)))
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c, amt = 0)))
+      }
+    }
+  })
+
   test_that("a lag time that reads a direction with two boluses into the lagged compartment landing together", {
     .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
     .M <- .mk(sprintf("alag(depot) = %s", .lag))

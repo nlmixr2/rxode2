@@ -2647,7 +2647,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<lsTan> lgT;
   std::vector<double> lgRec, lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgTd, lgG, lgGM, lgKeep;
   bool lgRecOn = false;
-  // mc: a multiply record's factor on x_c (x+ = K x-, K = diag(mc on c); NULL for a bolus):
+  // mc: a multiply (or, 0, a replace) record's factor on x_c (x+ = K x-, K = diag(mc on c); NULL for a bolus):
   // the pre-event side enters K-mapped
   double lgMc = 1.0;
   std::vector<char> lgMcS;   // the states K scales: x_c and its tangents
@@ -3717,9 +3717,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             // (the lag of c reads a direction / a tangent the terms need is not carried)
             // (the lag of c reads a direction: the moving record's second-order terms, lagX K-mapped)
             // (the lag's correction of the vectors, as at a bolus, is first-order too: not formed, the gradient is NA)
-            const bool lagDir = E.type == 6 && !multPlain(E.cmt);
+            // (a replace record is the same map with factor 0; the value it sets is the bolus's term, doseX)
+            const bool lagDir = !multPlain(E.cmt);
             bool lagM = false;
-            if (E.type == 6 && (prOn || lagMap) && (mrc < 0 || lagDir)) {
+            if ((prOn || lagMap) && (mrc < 0 || lagDir)) {
               lagM = mrc == 0 && lagMap &&
                      lagX(P, V, E, tBack, yBack, irate, evs.size() == 1 && !rsHere ? 1 : 0, &E.factor);
               if (!lagM) prBad = true;
