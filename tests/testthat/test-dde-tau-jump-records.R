@@ -62,18 +62,69 @@ rxTest({
     .same(.d, .solve(et(amt = 100, cmt = "depot") |> et(amt = 200, time = 5, rate = 100, cmt = "central") |> et(.obs)))
   })
 
-  test_that("the delay() jump reads an already translated event table (#2571)", {
-    .cov <- as.data.frame(.ev)
-    .cov$wt <- seq_len(nrow(.cov))
-    for (.e in list(
-      .ev,
-      .cov,
-      et(.ev, id = 1:2),
-      et(amt = 100, time = 5, cmt = "central", ss = 1, ii = 12) |> et(.obs),
-      et(amt = 100, time = 5, cmt = "central", addl = 2, ii = 1.3) |> et(.obs)
-    )) {
-      .same(etTrans(.e, .m, checkModeledRateDur = FALSE), .solve(.e))
+  test_that("the delay() jump reads a deSolve event table (#2571)", {
+    .d <- data.frame(
+      time = c(0, 5, .obs),
+      var = c("depot", "central", rep("central", 8)),
+      value = c(100, 100, rep(0, 8)),
+      method = c(2, 2, rep(0, 8)) # 2 = add
+    )
+    .same(.d)
+    expect_equal(
+      unname(.rxDelayJumpMethodEvid(c("add", "2", "Replace", "1", "multiply", "3", "0"))),
+      c(1, 1, 5, 5, 6, 6, NA)
+    )
+  })
+
+  test_that("the delay() jump reads a cmt of 0 or NA as the first state (#2571)", {
+    .one <- "
+      tau <- exp(ltau)
+      d/dt(central) = -cl / v * central - kd * delay(central, tau)
+    "
+    .m1 <- rxode2(.one, calcSens = "ltau")
+    .d <- data.frame(time = c(0, .obs), amt = c(100, rep(NA, 8)), evid = c(1, rep(0, 8)), cmt = 1)
+    .r <- .solve(.d, .m1)
+    expect_gt(max(abs(.r$rx__sens_central_BY_ltau__)), 1)
+    for (.cmt in c(0, NA)) {
+      .d$cmt <- .cmt
+      expect_equal(.solve(.d, .m1)$rx__sens_central_BY_ltau__, .r$rx__sens_central_BY_ltau__, tolerance = 1e-8)
     }
+  })
+
+  test_that("the delay() jump doses keep the order of data whose time restarts after a reset (#2571)", {
+    .map <- .rxDelaySensJumpMap(.m, .par)
+    for (.evid in list(c(201, 0, 3, 201, 0), c(1, 0, 3, 1, 0), c(1, 0, 4, 1, 0))) {
+      .d <- data.frame(time = c(0, 6, 0, 0, 6), amt = c(100, NA, 100, 100, NA), evid = .evid, cmt = "central")
+      .e <- .rxDelaySensJumpEvents(.map$jumpMap, .map$st, .d)
+      expect_gt(nrow(.e), nrow(.d))
+      # time goes back only on the reset, or etTrans() would sort the occasions together
+      expect_true(all(.e$evid[which(diff(.e$time) < 0) + 1L] %in% c(3, 4)))
+    }
+  })
+
+  test_that("a table translated by etTrans() is solved as it is, with a warning (#2571)", {
+    .cov <- as.data.frame(.ev)
+    .cov$kd <- 0.05 # constant, so kept only in the class attribute
+    .p <- .pars[names(.pars) != "kd"]
+    .f <- function(ev) {
+      as.data.frame(rxSolve(.m, events = ev, params = .p, method = "dop853", checkModeledRateDur = FALSE))
+    }
+    .tr <- etTrans(.cov, .m, checkModeledRateDur = FALSE)
+    expect_warning(.s <- .f(.tr), class = "rxDelaySensJumpTranslated")
+    expect_equal(.s$central, .f(.cov)$central, tolerance = 1e-4)
+    # once per solve, also when the solve recurses for the Jacobian
+    .n <- 0
+    withCallingHandlers(
+      .solve(etTrans(.ev, .m, checkModeledRateDur = FALSE)),
+      rxDelaySensJumpTranslated = function(w) {
+        .n <<- .n + 1
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_equal(.n, 1)
+    # no dose into the delayed state
+    .tr <- etTrans(et(amt = 100, time = 0, cmt = "depot") |> et(.obs), .m)
+    expect_no_warning(.solve(.tr))
   })
 
   test_that("the delay() jump reads the classic records of a linCmt() model (#2571)", {

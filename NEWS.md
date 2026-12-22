@@ -1407,9 +1407,11 @@
 - Forward sensitivities to a parameter that moves a `delay()` breaking point
   (the delay or the dose's `alag()`) now have the jump of a dose given in an
   event table that names the compartment `state`/`var`/`ytype` or the amount
-  `value`/`dose`, in a classic `evid >= 100` record, or in a table already
-  translated by `etTrans()`.  These doses were skipped without a warning, and
-  the sensitivities after the breaking point were wrong (#2571).
+  `value`/`dose`, or in a classic `evid >= 100` record.  These doses were
+  skipped without a warning, and the sensitivities after the breaking point
+  were wrong; for a table already translated by `etTrans()` they still are, now
+  with a warning.  Data whose time restarts after a reset is no longer
+  reordered (#2571).
 
 ### Event tables
 - `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads

@@ -889,17 +889,30 @@
   if (length(.hit) > 1L) NA_character_ else nms[.hit]
 }
 
-## State names of a compartment column: a number is a state index, "(default)"
-## (an et() dose without a cmt) the first state, anything else a name.  NA when
-## it cannot be named: out of range, or a number or default of a linCmt() model.
+## State names of a compartment column: a number is a state index, anything else
+## a name; 0, NA and "(default)" (an et() dose without a cmt) are the first
+## state.  NA when it cannot be named: out of range, or a number or default of a
+## linCmt() model.
 .rxDelayJumpCmtName <- function(cmt, st, lin) {
+  .first <- if (lin) NA_character_ else st[1L]
   if (is.numeric(cmt)) {
-    .ret <- if (lin) rep(NA_character_, length(cmt)) else st[match(as.integer(cmt), seq_along(st))]
+    if (lin) {
+      return(rep(NA_character_, length(cmt)))
+    }
+    .ret <- st[match(as.integer(cmt), seq_along(st))]
+    .ret[is.na(cmt) | cmt == 0] <- .first
     return(.ret)
   }
   .ret <- as.character(cmt)
-  .ret[.ret %in% "(default)"] <- if (lin) NA_character_ else st[1L]
+  .ret[.ret %in% c("(default)", NA)] <- .first
   .ret
+}
+
+## evid of a deSolve 'method' column, as etTrans() reads it: 1/replace is 5,
+## 2/add is 1 and 3/multiply is 6
+.rxDelayJumpMethodEvid <- function(method) {
+  .m <- tolower(substr(as.character(method), 1L, 1L))
+  c("1" = 5, r = 5, "2" = 1, a = 1, "3" = 6, m = 6)[.m]
 }
 
 ## Fields of classic (evid >= 100) records as getWh() reads them: `classic`,
@@ -954,11 +967,15 @@
   }
   .amt <- .num("amt", NA_real_)
   .hasAmt <- !is.na(.amt) & .amt != 0
-  .evid <- .num("evid", NA_real_)
+  .evid <- if (is.null(.nm("evid")) && is.null(.nm("mdv")) && !is.null(.nm("method"))) {
+    unname(.rxDelayJumpMethodEvid(.ev[[.nm("method")]]))
+  } else {
+    .num("evid", NA_real_)
+  }
   # no evid column: a nonzero amt is a dose; evid 0 with a nonzero amt, a dv
   # column holding NA and mdv not 1 is read as a dose too
   .isDose <- if (is.null(.nm("evid"))) {
-    .hasAmt
+    .hasAmt & !(.evid %in% c(5, 6))
   } else {
     .obsDose <- if (is.null(.nm("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
     .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
@@ -994,10 +1011,22 @@
   }
   .dose <- .isDose | .clDose
   .to <- ifelse(.clDose, st[match(.cl$cmt, seq_along(st))], .cmtN)
-  if (!is.null(.nm("evid")) && is.factor(.ev[[.nm("evid")]])) {
-    .ev[[.nm("evid")]] <- .evid # the mirrored evid may not be a level
+  if (!any(.dose & .to %in% .stateJ)) {
+    return(events)
+  }
+  if (inherits(events, "rxEtTran")) {
+    # translating it again would lose the covariates its class attribute holds
+    warning(warningCondition(
+      paste0(
+        "sensitivities to a parameter that moves a delay() or its dose's alag() are wrong after the dose ",
+        "reaches the delay(), as the event table is already translated by etTrans(); solve the original table"
+      ),
+      class = "rxDelaySensJumpTranslated"
+    ))
+    return(events)
   }
   .add <- .ev[0, , drop = FALSE]
+  .src <- integer(0)
   for (.jm in jumpMap) {
     for (.r in which(.dose & .to %in% .jm$stateJ)) {
       .row <- .ev[.r, , drop = FALSE]
@@ -1018,12 +1047,13 @@
         .row[[.nm("ss")]] <- 0L
       }
       .add <- rbind(.add, .row)
+      .src <- c(.src, .r)
     }
   }
-  if (nrow(.add) == 0L) {
-    return(events)
-  }
-  rbind(.ev, .add)
+  # next to its source row, as time may restart after a reset
+  .ret <- rbind(.ev, .add)[order(c(seq_len(nrow(.ev)), .src)), , drop = FALSE]
+  rownames(.ret) <- NULL
+  .ret
 }
 
 #' @rdname dot-rxDelaySensJumpMap
