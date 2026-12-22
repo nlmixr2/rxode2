@@ -84,13 +84,21 @@ rxTest({
   })
 
   test_that("adjoint sensitivities of the other parameters are right at f() = 0", {
-    .t <- "f(depot) <- 0\nd/dt(depot) <- 2 - ka*depot\nd/dt(center) <- ka*depot - k*center"
+    .body <- "\nd/dt(depot) <- 2 - ka*depot\nd/dt(center) <- ka*depot - k*center"
     .e <- et(amt = 100, rate = 20, ii = 12, ss = 1, cmt = "depot") |> et(c(1, 8, 20))
-    for (.method in c("ros4s", "dop853s", "liblsodaadj")) {
-      .a <- rxSolveAdjointRk4(.t, .e, params = c(ka = 1.2, k = 0.2), calcSens = c("ka", "k"), method = .method)
-      # center = 2/k at steady state
-      expect_equal(.a$rx__sens_center_BY_k__, rep(-50, 3), tolerance = 1e-3, label = .method)
-      expect_equal(.a$rx__sens_center_BY_ka__, rep(0, 3), tolerance = 1e-3, label = .method)
+    for (.lag in c("", "\nalag(depot) <- 0", "\nalag(depot) <- 3", "\nalag(depot) <- 15")) {
+      for (.method in c("ros4s", "dop853s", "liblsodaadj")) {
+        .a <- rxSolveAdjointRk4(
+          paste0("f(depot) <- 0", .lag, .body),
+          .e,
+          params = c(ka = 1.2, k = 0.2),
+          calcSens = c("ka", "k"),
+          method = .method
+        )
+        # center = 2/k at steady state
+        expect_equal(.a$rx__sens_center_BY_k__, rep(-50, 3), tolerance = 1e-3, label = paste(.method, .lag))
+        expect_equal(.a$rx__sens_center_BY_ka__, rep(0, 3), tolerance = 1e-3, label = paste(.method, .lag))
+      }
     }
   })
 })
