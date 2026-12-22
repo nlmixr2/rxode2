@@ -421,6 +421,30 @@ rxTest({
     ))
   })
 
+  test_that("a lag time that reads a direction some state has no tangent along (a pruned layout): rows, not NA", {
+    # the depot never reads ecl, so its tangent along (ecl, eka) is structurally zero: a pruned layout drops it
+    .lag <- "exp(-0.7 + 0.4*eka)"
+    .drop <- function(M) {
+      M$tan[1L, match("rx__sens_depot_BY_ecl__", M$zn)] <- -1L
+      M
+    }
+    .M <- .drop(.mk(sprintf("alag(depot) = %s", .lag)))
+    expect_equal(sum(.M$tan < 0L), 1L)
+    # a bolus whose landing time moves (lagPrep)
+    .expectPairs(.run(.M, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))))
+    # an infusion whose start and stop move (infPrep)
+    .evI <- do.call(
+      rbind,
+      lapply(1:3, function(.i) {
+        .o <- data.frame(time = c(0.5, 1, 2, 4, 6.2, 8, 12, 16), evid = 0, amt = 0, cmt = "central", rate = 0)
+        .d <- data.frame(time = c(0, 6), evid = 1, amt = c(100, 50), cmt = "depot", rate = 40)
+        .d <- rbind(.o, .d)
+        cbind(id = .i, .d[order(.d$time, -.d$evid), ])
+      })
+    )
+    .expectPairs(.run(.M, .p3, .evI))
+  })
+
   test_that("ss = 2 doses: the added regimen's own steady state", {
     .M <- .mk()
     .obs <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
