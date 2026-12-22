@@ -4,7 +4,7 @@
 #if defined(__cplusplus)
 extern "C" {
 #endif
-void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx);
+void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx);
 int rxLcAdjActive(void);
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind);
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id);

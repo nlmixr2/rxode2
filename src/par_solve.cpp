@@ -9308,7 +9308,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   int localBadSolve = 0;
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
 
-  // linCmt costate sweep (rxode2LinCmtAdjSet()): the tape records while the subject solves
+  // linCmt costate sweep (rxode2LinCmtAdjArm()): the tape records while the subject solves
   rxLcAdjBegin(ind);
   nx = ind->n_all_times;
   rc= ind->rc;
