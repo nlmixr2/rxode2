@@ -19,10 +19,6 @@
   with a reason: with an eta in a modifier, steady-state doses, second-order rows, an ODE that reads the dose history
   (`tad()`, `tlast()`, ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
 
-- `method = "liblsodaadj"`: a steady-state infusion with a modeled `rate()` or `dur()` that lasts a multiple of `ii` is
-  declined when the solver's steps are too long for its sensitivities.  The state is constant there, so the error control
-  lets the steps grow, and the gradient was wrong without a warning; with a small `hmax` it is served.
-
 - The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
   the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
   engine.

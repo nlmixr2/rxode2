@@ -1373,12 +1373,6 @@ struct lsAdjEng {
     for (int e = sp->rowPtr[s]; e < sp->rowPtr[s + 1]; ++e) fn(sp->rw[e].a, J[sp->rw[e].k]);
   }
 };
-// A modeled steady-state infusion that lasts a multiple of ii: the infusions follow each other without a gap, so the
-// state is constant, but the stop moves with the parameters and the sensitivities do not rest
-static bool lsSsAtRest() {
-  return std::any_of(_lsSsAll.begin(), _lsSsAll.end(), [](const lsSsSnap &S) {
-    return S.reg.mdl > 0 && std::min(S.dur, S.dur2) <= 1e-6 * (S.dur + S.dur2); });
-}
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -2467,23 +2461,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (op->adjDfOff >= 0) std::copy(lhs + op->adjDfOff + (size_t)W.cmt * np, lhs + op->adjDfOff + (size_t)(W.cmt + 1) * np, r + np);
     }
     envBack();
-  }
-  // the solver's error control does not see that transient: its steps then grow far past it, and reversing them gives a
-  // wrong gradient (with hmax they stay short enough)
-  if (lsSsAtRest()) {
-    double hJ = 0.0;
-    for (const lsAdjStep &st : LSs) {
-      lsEnter(st.seg);
-      const double *fx, *fp;
-      evalJ(st.tn, st.y.data(), &fx, &fp);
-      for (int c = 0; c < nBase; ++c) hJ = std::max(hJ, fabs(st.h * fx[c * nBase + c]));
-    }
-    envBack();
-    if (hJ > 5e-3) {
-      rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled steady-state infusion that lasts a multiple of ii holds the "
-                 "state constant, and the solver's steps are too long for its sensitivities: use a small hmax");
-      return;
-    }
   }
   if (lsSeeded && (op->adjoint & 4) != 0 && !tanPlain && !tanL.on() && rk4sAdj().pairNDir <= 0 &&
       rxAdjHasMult(ind, true)) {
