@@ -5440,6 +5440,45 @@ extern "C" void solveSSinf(int *neq,
   ind->ssTime = NA_REAL;
 }
 
+// The infusions of a steady-state fixed duration longer than ii that run at once,
+// oldest first: f() may read a state, so each adds its own rate (and sensitivity
+// forcing), and the stop handled in a cycle ends the oldest, not the start handled
+// last (rxode2#2864).  Off (no effect) for the other kinds.
+struct ssInfDurRunning {
+  bool on;
+  size_t neq;
+  std::vector<double> before, rates;  // rates: neq values per running infusion
+  ssInfDurRunning(bool isFixedDur, int n) : on(isFixedDur), neq(n) {}
+  // before and after handle_evid() of a start
+  void startPre(const double *IR) {
+    if (on) rxMemAssign(fixed, before, IR, IR + neq);
+  }
+  void startPost(const double *IR) {
+    if (!on) return;
+    size_t n0 = rates.size();
+    rxMemResize(fixed, rates, n0 + neq);
+    for (size_t k = 0; k < neq; ++k) rates[n0 + k] = IR[k] - before[k];
+  }
+  // after handle_evid() of a stop
+  void stopPost(double *IR) {
+    if (!on || rates.empty()) return;
+    rates.erase(rates.begin(), rates.begin() + neq);
+    apply(IR);
+  }
+  // the converged cycles' infusions all run at the last start's rate, which the
+  // pushed stops remove
+  void settle(double *IR) {
+    if (!on || rates.empty()) return;
+    for (size_t j = 0; j + neq < rates.size(); ++j) rates[j] = rates[rates.size() - neq + j % neq];
+    apply(IR);
+  }
+private:
+  void apply(double *IR) {
+    std::fill(IR, IR + neq, 0.0);
+    for (size_t j = 0; j < rates.size(); ++j) IR[j % neq] += rates[j];
+  }
+};
+
 extern "C" void solveSSinfLargeDur(int *neq,
                                    int *BadDose,
                                    double *InfusionRate,
@@ -5465,7 +5504,8 @@ extern "C" void solveSSinfLargeDur(int *neq,
                                    double *offTime,
                                    double *addTime,
                                    int *canBreak,
-                                   int nAfter) {
+                                   int nAfter,
+                                   ssInfDurRunning *running) {
   *numDoseInf = (int)(*dur / *curIi);
   *offTime = *dur - (*numDoseInf)*(*curIi);
   *addTime = *curIi - *offTime;
@@ -5481,9 +5521,11 @@ extern "C" void solveSSinfLargeDur(int *neq,
     *xp2 = 0.0;
     *xout2 = *curIi;
     // Use "real" xout for handle_evid functions.
+    running->startPre(InfusionRate);
     handle_evid(getEvid(ind, ind->ix[*bi]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    running->startPost(InfusionRate);
     // restart so lsoda integrates each interval from the dosed yp
     *istate=1;
     // yp is last solve or y0
@@ -5509,9 +5551,11 @@ extern "C" void solveSSinfLargeDur(int *neq,
     *xout2    = *offTime;
     ind->idx  = *bi;
     ind->ixds = *infBixds;
+    running->startPre(InfusionRate);
     handle_evid(getEvid(ind, ind->idose[*infBixds]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    running->startPost(InfusionRate);
     // yp is last solve or y0
     *istate=1;
     // yp is last solve or y0
@@ -5526,6 +5570,7 @@ extern "C" void solveSSinfLargeDur(int *neq,
     handle_evid(getEvid(ind, ind->idose[*infEixds]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout + *dur, neq[1], ind);
+    running->stopPost(InfusionRate);
     if (aa.rescue(ind, yp)) break;
     if (j + 1 < minSS && ind->rc[0]== -2019){
       badSolveExit(*i);
@@ -5874,6 +5919,19 @@ static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixed
   if (!isFixedDur || infE < 0 || infE >= ind->ndoses) return;
   if (!peekInfDurOn(ind, ind->idose[infE], rateOn, NULL)) return;
   *rateOff = -*rateOn;  // -0 for f() = 0, as in ssInfDurRates()
+}
+
+// After the start that follows the cycles of a fixed duration longer than ii: the
+// infusions still running and the windows pushed since extraN0 take its rate
+static inline void ssInfDurLargeStarted(rx_solving_options_ind *ind, ssInfDurRunning &running,
+                                        int infE, int extraN0, double *rateOn, double *rateOff) {
+  if (!running.on) return;
+  running.startPost(ind->InfusionRate);
+  running.settle(ind->InfusionRate);
+  ssInfDurRatesReread(ind, true, infE, rateOn, rateOff);
+  for (int j = extraN0; j < ind->extraDoseN[0]; ++j) {
+    ind->extraDoseDose[j] = std::signbit(ind->extraDoseDose[j]) ? *rateOff : *rateOn;
+  }
 }
 
 // whether a steady-state modeled infusion (no lag, one window per interval)
@@ -6777,6 +6835,7 @@ void handleSS(int *neq,
         // number of doses before infusions turn off:
         int numDoseInf;
         double offTime, addTime;
+        ssInfDurRunning running(isFixedDur, neq[0]);
         solveSSinfLargeDur(neq,
                            BadDose,
                            InfusionRate,
@@ -6802,7 +6861,8 @@ void handleSS(int *neq,
                            &offTime,
                            &addTime,
                            &canBreak,
-                           (isSsLag && curLagExtra > 0) ? 1 + overIi : 0);
+                           (isSsLag && curLagExtra > 0) ? 1 + overIi : 0,
+                           &running);
         // Adjoint handoff: large-duration fixed-rate infusion (dur>=ii) reaches
         // a periodic steady state with numDoseInf overlapping infusions -- the
         // period effective rate is (numDoseInf+1)*R for offTime then numDoseInf*R
@@ -6858,9 +6918,11 @@ void handleSS(int *neq,
             ind->idx=bi;
             ind->ixds = infBixds;
             // REprintf("Assign ind->ixds to %d (idx: %d) #2\n", ind->ixds, ind->idx);
+            running.startPre(InfusionRate);
             handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                         BadDose, InfusionRate, dose, yp,
                         xout, neq[1], ind);
+            ssInfDurLargeStarted(ind, running, infEixds, extraN0, &rateOn, &rateOff);
             // yp is last solve or y0
             *istate=1;
             // yp is last solve or y0
@@ -6875,6 +6937,7 @@ void handleSS(int *neq,
             handle_evid(getEvid(ind, ind->idose[infEixds]), neq[0],
                         BadDose, InfusionRate, dose, yp,
                         xout+dur, neq[1], ind);
+            running.stopPost(InfusionRate);
             *istate=1;
             solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
                           xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
@@ -6888,9 +6951,11 @@ void handleSS(int *neq,
             ind->ixds = infBixds;
             // REprintf("Assign ind->ixds to %d (idx: %d) #4\n", ind->ixds, ind->idx);
 
+            running.startPre(InfusionRate);
             handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                         BadDose, InfusionRate, dose, yp,
                         xout, neq[1], ind);
+            ssInfDurLargeStarted(ind, running, infEixds, extraN0, &rateOn, &rateOff);
             // yp is last solve or y0
             *istate=1;
             // yp is last solve or y0
@@ -6908,8 +6973,10 @@ void handleSS(int *neq,
           ind->idx = bi;
           ind->ixds = infBixds;
           // REprintf("Assign ind->ixds to %d (idx: %d) #5\n", ind->ixds, ind->idx);
+          running.startPre(InfusionRate);
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0], BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
+          ssInfDurLargeStarted(ind, running, infEixds, extraN0, &rateOn, &rateOff);
           // alag() = 0: as for an infusion shorter than ii (#2610)
           if (isSsLag && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
         }
