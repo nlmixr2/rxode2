@@ -1356,7 +1356,9 @@
   steps of a fully implicit secondary as implicit Runge-Kutta steps; it treated
   them as explicit steps, so stiff gradients were wrong or `NaN`.  The stiff
   steps of a Rosenbrock secondary (`"dop853s+ros4s"`) now include the forcing
-  of a modeled `rate()`, `dur()` or `f()` of an infusion (#2735).
+  of a modeled `rate()`, `dur()` or `f()` of an infusion, and a primary with
+  more than 16 stages (`"c108s+ros4s"`) no longer writes past its work array
+  (#2735).
 
 - The Radau adjoint fills (`radauiia5s` and the Radau steps of the composite
   methods) now read the state at a delayed dose arrival, and the delayed
