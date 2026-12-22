@@ -80,4 +80,19 @@ rxTest({
   test_that("data rate with alag(): first to third order", {
     .check("alag(depot) <- exp(tl)", c("tl", "ke"), .p, .ev(5), 3)
   })
+
+  # an infusion lasting exactly ii: the state is that of a constant rate, its
+  # sensitivities to what moves the stop are not
+  .full <- function(rate, amt = 30) {
+    data.frame(id = 1, time = c(3, 3 + .obs), evid = c(1, rep(0, 5)), amt = c(amt, rep(0, 5)),
+               rate = c(rate, rep(0, 5)), ss = c(1, rep(0, 5)), ii = c(6, rep(0, 5)), cmt = c(1, rep(2, 5)))
+  }
+  .p2 <- c(.p, tf = 0, tr = log(5), td = log(6))
+
+  test_that("an infusion lasting ii: fixed rate with f(), modeled rate() and dur()", {
+    .check("f(depot) <- exp(tf)", c("tf", "ke"), .p2, .full(5), 2)
+    .check("f(depot) <- exp(tf)\nalag(depot) <- exp(tl)", c("tf", "tl"), .p2, .full(5), 2)
+    .check("rate(depot) <- exp(tr)", c("tr", "ke"), .p2, .full(-1), 2)
+    .check("dur(depot) <- exp(td)\nf(depot) <- exp(tf)", c("td", "tf"), .p2, .full(-2), 2)
+  })
 })
