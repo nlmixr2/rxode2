@@ -5555,6 +5555,9 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
 
 ### Sensitivities
 
+- Sweep Hessian: a replace record (`evid = 5`) on a compartment whose lag time reads a direction now has the
+  second-order terms of its moving time; its rows were wrong without a message.
+
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`
   after a steady-state dose: the Jacobian columns nobody requested were
