@@ -541,6 +541,9 @@ rxode2 <- # nolint
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
     }
+    if (identical(.eventSensEffectiveMode, "fd")) {
+      .rxHistFdCheck(.env$.mv)
+    }
     .eventSensActive <- (!identical(.eventSensEffectiveMode, "fd") &&
       (!missing(eventSens) || .eventSensDefault)) ||
       .indLinSens
@@ -1028,7 +1031,13 @@ rxGetModel <- function(
       # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
       .s <- tryCatch(
-        .rxLoadPrune(.ret, FALSE, pkTime = TRUE, timeSwitch = if (is.null(calcSens3)) TRUE else "check"),
+        .rxLoadPrune(
+          .ret,
+          FALSE,
+          pkTime = TRUE,
+          timeSwitch = if (is.null(calcSens3)) TRUE else "check",
+          histName = TRUE
+        ),
         finally = {
           .rxSEstate$mtimeSmooth <- FALSE
         }
@@ -1090,6 +1099,13 @@ rxGetModel <- function(
         .rxSens(.s, calcSens, calcSens2, calcSens3, symmetric = .sym)
         .sens3 <- .s$..sens3
       }
+      .sensVars <- Filter(Negate(is.null), list(calcSens, calcSens2, calcSens3))
+      .hist <- .rxHistSensLines(
+        .s,
+        .rxHistSensInfo(.s, unique(unlist(.sensVars))),
+        c(.s$..sens, .sens2, .sens3),
+        .sensVars
+      )
       .tmp2 <- .rxLhsPost(.s, collapseModel)
       ## Jacobian for stiff (Rosenbrock/implicit) solvers.  `.rxJacobian(.s)`
       ## above ran over the ORIGINAL states only (it feeds the variational
@@ -1115,6 +1131,7 @@ rxGetModel <- function(
             .s$..mtimeLines,
             .tswLines,
             .s$..lhs0,
+            .hist$pre,
             .rxLhsPre(.s, collapseModel),
             .s$..ddt,
             .s$..sens,
@@ -1133,6 +1150,7 @@ rxGetModel <- function(
             ## the 2nd-order sens compartments (no-op unless rxSolve adds the t0 doses).
             .s$..sens2DelayAlagF,
             .tmp2,
+            .hist$post,
             .rxRestoreDosingLines(.s, collapseModel),
             .s$..stateInfo["statef"],
             .s$..stateInfo["dvid"],

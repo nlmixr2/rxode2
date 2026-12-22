@@ -378,7 +378,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # sensitivities jump.
 .rxSensEventParams <- function(ex, state, vars) {
   .fs <- unique(unlist(lapply(ex, .rxEventSensFreeSyms)))
-  if (any(.rxSEres(state) %in% .fs)) {
+  if (any(.rxSEres(state) %in% .fs) || any(startsWith(as.character(.fs), "rx__hist"))) {
     return(vars)
   }
   vars[.rxSEres(vars) %in% .fs]
@@ -867,11 +867,23 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
+    ## lag()/diff() of a calculated variable that moves with a parameter
+    .vars <- c(list(vars), if (!missing(vars2)) list(vars2), if (!missing(vars3)) list(vars3))
+    .hist <- .rxHistSensInfo(model, unique(unlist(.vars)))
+    if (!is.null(.hist) && length(.vars) > 1L && isTRUE(model$..mv$flags[["hasDelay"]] == 1L)) {
+      .rxHistStop(.hist$hist$var[1L], "together with delay() beyond the first order")
+    }
     ## the shared text (not with a delay())
     .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
-    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
+    if (
+      isTRUE(prune) &&
+        missing(vars2) &&
+        is.null(.hist) &&
+        .rxSensCanPrune(model, .state) &&
+        !.rxSensHasEvents(model, .state)
+    ) {
       .skip <- !as.vector(.rxSensPattern(model, .state, vars))
       for (.i in which(.skip)) {
         assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
@@ -886,6 +898,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
       rxTick()
+    }
+    if (!is.null(.hist)) {
+      .se <- .rxHistSensAugment(model, .grd, .se, .hist, .state, .vars)
     }
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
@@ -1175,7 +1190,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
   fullModel = FALSE,
   addProp = c("combined2", "combined1"),
   pkTime = FALSE,
-  timeSwitch = FALSE
+  timeSwitch = FALSE,
+  histName = FALSE
 ) {
   addProp <- match.arg(addProp)
   ## if (fullModel) {
@@ -1186,6 +1202,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .pruned <- rxPrune(mod)
   .captures <- attr(.pruned, "capturedEvid")
   .newmod <- rxGetModel(.pruned)
+  .hist <- NULL
+  if (histName) {
+    .hist <- .rxHistName(.newmod)
+    .newmod <- .hist$mv
+  }
   ## .msuccess("done")
   ## message("Loading into symengine environment...", appendLF=FALSE)
   ## if (fullModel) {
@@ -1201,6 +1222,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     timeSwitch = timeSwitch,
     bindLagged = TRUE
   )
+  .newmod$..hist <- .hist$hist
   if (length(.captures) > 0L) {
     .newmod$..capturedEvid <- .captures
     .newmod$..restoreLines <- .restoreAdaptiveDosing(.captures)

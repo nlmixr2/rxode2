@@ -24,6 +24,7 @@
 #' @keywords internal
 .rxDiscreteAdjointBuild <- function(object, calcSens) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)
@@ -559,6 +560,7 @@
   # assignments, each activated only when the data flags that dose.  A numeric
   # default such as `k <- 0.5` stays symbolic so the solve can override it;
   # other constants (`z <- 5; if (t > 1) z <- 2`) are substituted.
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- .rxLoadPrune(object, doConst = rxode2::rxModelVars(object)$params, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)

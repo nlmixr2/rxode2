@@ -5382,6 +5382,7 @@ rxSolve.default <- function(
     }
     .rxSensSymmetricGuard(object)
     .rxSensPruneGuard(object, .guardEv)
+    .rxHistInfusionGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     .band <- .rxSetBand(object, .ctl)
     on.exit(.rxRestoreBand(.band), add = TRUE)

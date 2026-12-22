@@ -2029,8 +2029,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
         # The current-time value of a lagged variable that is an ordinary
         # expression (snapshotted or final) carries its derivative chain
-        # (bio <- exp(tf) must give d bio/d tf); only the history reads lag(bio)
-        # are separate symbols.  A variable defined as a history call stays a
+        # (bio <- exp(tf) must give d bio/d tf); a history read lag(bio) is a
+        # separate value with its own derivative (R/lagSens.R).  A variable defined as a history call stays a
         # bare symbol.  Only the loads that differentiate the model do this
         # (rxS(bindLagged = TRUE), set by .rxLoadPrune() and pkTime): a plain
         # rxS() keeps d/dt() reading the variable by name (#1445).
@@ -2040,6 +2040,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           }
           .sym <- .val
         }
+        # the value lag() reads: the last assignment
+        envir$..lagVal[[.name]] <- .sym
         .rxSEassign(.var, .sym, envir)
         return(invisible(NULL))
       }
@@ -5634,6 +5636,7 @@ rxS <- function(
   .env$..laggedVars <- .rxCollectLaggedVars(.expr)
   .env$..laggedAssignN <- .rxCountLaggedAssign(.expr, .env$..laggedVars)
   .env$..laggedAssignSeen <- integer(0)
+  .env$..lagVal <- list()
   .env$..bindLagged <- isTRUE(bindLagged)
   .env$..reassignN <- .rxCountReassign(.expr, .env$..laggedVars)
   .env$..reassignSeen <- integer(0)

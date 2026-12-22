@@ -1254,9 +1254,22 @@
 #' @return `rxFromSE` text for `d^3(g)/dp/dq/dr` (the string `"0"` when zero).
 #' @noRd
 .rxEventSensD3Expr <- function(sym, p, q, r, states) {
+  .tot <- .rxEventSensD3Sym(sym, p, q, r, states)
+  if (is.null(.tot)) {
+    return("0")
+  }
+  rxFromSE(.tot)
+}
+
+#' Third-order total derivative as a symengine object
+#'
+#' @inheritParams .rxEventSensD3Expr
+#' @return symengine expression for `d^3(g)/dp/dq/dr`, or `NULL` if identically zero.
+#' @noRd
+.rxEventSensD3Sym <- function(sym, p, q, r, states) {
   .dgpq <- .rxEventSensD2Sym(sym, p, q, states)
   if (is.null(.dgpq)) {
-    return("0")
+    return(NULL)
   }
   .vars <- .rxEventSensFreeSyms(.dgpq)
   .tot <- NULL
@@ -1319,10 +1332,7 @@
     .term <- .dSpql * .Spqr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
-  if (is.null(.tot)) {
-    return("0")
-  }
-  rxFromSE(.tot)
+  .tot
 }
 
 #' rxFromSE() text of a derivative of the right-hand side
@@ -1611,6 +1621,8 @@
   # lazy: the costly symbolic load runs only if a modeled alag/F/rate/dur reads it
   delayedAssign(".model", .rxLoadPrune(obj, doConst = FALSE))
   .states <- map$states
+  # the history values (lag() of a calculated variable) carry sensitivities like a state
+  .dStates <- c(.states, grep("^rx__hist[0-9]+__$", rxModelVars(obj)$lhs, value = TRUE))
   .params <- map$sensParams
   .cmtName <- function(cmt) map$states[match(cmt, map$stateCmt)]
   ## A bolus, data-duration infusion, replace or multiply reads f() at the
@@ -1669,7 +1681,7 @@
       }
       .sym <- .symOf(.symName, .nm, kind)
       for (.p in .params) {
-        .e <- .rxEventSensDExpr(.model, .sym, .p, .states)
+        .e <- .rxEventSensDExpr(.model, .sym, .p, .dStates)
         if (.e != "0" && .e != "0.0") {
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, param = .p, expr = .e, stringsAsFactors = FALSE)
@@ -1713,7 +1725,7 @@
       .sym <- .symOf(.symName, .nm, kind)
       for (.p in .p2) {
         for (.q in .q2) {
-          .e <- .rxEventSensD2Expr(.sym, .p, .q, .states)
+          .e <- .rxEventSensD2Expr(.sym, .p, .q, .dStates)
           if (.e != "0" && .e != "0.0") {
             if (length(.mir)) {
               .m <- gregexpr("rx__sens_[A-Za-z0-9_.]+", .e)
@@ -1754,7 +1766,7 @@
       }
       .sym <- .symOf(.symName, .nm, kind)
       for (.s in seq_len(nrow(.slots3))) {
-        .e <- .rxEventSensD3Expr(.sym, .slots3$p[.s], .slots3$q[.s], .slots3$r[.s], .states)
+        .e <- .rxEventSensD3Expr(.sym, .slots3$p[.s], .slots3$q[.s], .slots3$r[.s], .dStates)
         if (.e != "0" && .e != "0.0") {
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, slot = .s, expr = .e, stringsAsFactors = FALSE)
@@ -1785,7 +1797,7 @@
       }
       .sym <- .symOf(.symName, .nm, kind)
       for (.q in qParams) {
-        .e <- .rxEventSensDExpr(.model, .sym, .q, .states)
+        .e <- .rxEventSensDExpr(.model, .sym, .q, .dStates)
         if (.e != "0" && .e != "0.0") {
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, param = .q, expr = .e, stringsAsFactors = FALSE)
@@ -1830,7 +1842,7 @@
         }
         .fSym <- get(.fSymName, envir = .model)
         for (.q in .q2) {
-          .dF <- .rxEventSensDSym(.fSym, .q, .states)
+          .dF <- .rxEventSensDSym(.fSym, .q, .dStates)
           # the dose time tlast()/tfirst() read moves with q
           .qp <- match(.q, .params) - 1L
           for (.tc in if (is.na(.qp)) NULL else .tl$calls) {
@@ -2001,6 +2013,7 @@
   for (.k in c("f", "f2", "f3", "fq")) {
     .ret[[.k]] <- .rxEventSensFLag(.ret[[.k]], .fLag)
   }
+  .ret <- .rxHistEventExpr(.ret, obj)
   # only a model with mtime() needs the symbolic model here
   .mv <- tryCatch(rxModelVars(obj), error = function(e) NULL)
   if (is.null(.mv) || !isTRUE(as.integer(.mv$nMtime) > 0L)) {
