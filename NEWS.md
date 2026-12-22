@@ -1549,6 +1549,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- `eventSens = "jump"` with `calcSens2` again supports `delay()` in the right-hand
+  side at a dose with a modeled `alag()`: the moving-lag row takes the time
+  partial, with its delayed-state term, by a central difference in time instead
+  of refusing the model (#1922).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every

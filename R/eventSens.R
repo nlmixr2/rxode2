@@ -1873,14 +1873,12 @@
         next
       }
       .fSym <- get(.fSymName, envir = .model)
-      # the moving-lag row takes J v from the instantaneous Jacobian, which
-      # has no delayed-state term
+      # J v from the instantaneous Jacobian has no delayed-state term: a
+      # delay() right-hand side takes f_t by a central difference in time,
+      # which moves the delay() lookups with t (#1922)
       if (grepl("delay(", as.character(.fSym), fixed = TRUE)) {
-        stop(
-          "second-order event sensitivities (calcSens2, eventSens = \"jump\") at a dose with a ",
-          "modeled alag() do not support delay() in the right-hand side; use eventSens = \"fd\"",
-          call. = FALSE
-        )
+        .e <- data.frame(k = integer(0), expr = character(0), stringsAsFactors = FALSE)
+        return(structure(.e, rxFtFd = TRUE))
       }
       # tad0()/tafd0() stay calls in symengine and read t: d/dt of each is 1
       # once the dose landed, 0 before it (tadOn()/tafdOn(), see .rxEventSensCExpr)
@@ -2678,11 +2676,16 @@
   ## (-1 when absent) so the runtime can read S^q from the 1st-order block, and
   ## one flag that is 1 when the d(f_k)/dq table is complete, then a flag that
   ## is 1 when the right-hand side reads time or a parameter (a possible
-  ## covariate) and its explicit time partials d(f_k)/dt (nState slots), then
+  ## covariate), 2 when f_t is a central difference in time (delay()), and its
+  ## explicit time partials d(f_k)/dt (nState slots), then
   ## the parameter count (0: none) and d(f_k)/dp_j (nState x npar, k major).
   .ns <- info$map$nState
   .nT <- if (is.null(info$derivs$lagRhsT)) 0L else nrow(info$derivs$lagRhsT)
   .nC <- if (is.null(info$derivs$lagRhsC)) 0L else nrow(info$derivs$lagRhsC)
+  .ftFd <- isTRUE(attr(info$derivs$lagRhsT, "rxFtFd"))
+  if (.ftFd) {
+    .nC <- 0L
+  }
   .npar <- length(.pp)
   .linesJacQ <- function(tab, buf) {
     if (is.null(tab) || nrow(tab) == 0L) {
@@ -2784,7 +2787,9 @@
         c(
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .qIdx, ifelse(is.na(.qp), -1L, .qp)),
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .np2, as.integer(isTRUE(info$derivs$lagRhsQOk))),
-          if (.nT + .nC > 0L) {
+          if (.ftFd) {
+            sprintf("  _dLagJacSave[%d] = 2;", .ns * .ns * .np2 + .np2 + 1L)
+          } else if (.nT + .nC > 0L) {
             sprintf("  _dLagJacSave[%d] = 1;", .ns * .ns * .np2 + .np2 + 1L)
           },
           if (.nT > 0L) {
