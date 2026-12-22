@@ -28,6 +28,8 @@ struct rk4sKern {
 // modeled rate, modeled duration of state c: the second derivatives over the h2Nh parameters of the modifier (m = 0)
 // and of its derivative along parameter m - 1 (m = 1 .. h2Nh), its gradient (m = h2Nh + 1, entries (u, u)) and its
 // value (m = h2Nh + 2).  h2Dep = 2: only bioavailabilities read a direction and none reads a state (a bolus's term);
+// Kinds 4 .. 6: the first to third time derivative of a bioavailability (as far as a composite along a lag time reads
+// them), kind 7: its flags (.rxAdjTimeMods()), only for one that reads the time or the dose history.
 // h2Dep = 3: the four kinds are there, none reads a state and the equations do not read time (moving event times,
 // infusions)
 #define RXADJ_MROW (RXADJ_DROW + 16)

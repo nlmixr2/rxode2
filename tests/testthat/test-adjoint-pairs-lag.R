@@ -204,6 +204,38 @@ rxTest({
     .expectPairs(.run(.mk(c(.lag, .f, "rate(depot) = 20*exp(0.2*eka - 0.03*t)")), .p3, .ev(-1)))
     .expectPairs(.run(.mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)")), .p3, .ev(-2)))
   })
+  test_that("f() under such a lag time where a difference in time would be wrong", {
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .f <- function(x) .mk(c(.lag, paste("f(depot) =", x)))
+    # the time after a dose does not change with the landing: the dose times move with it
+    .r0 <- .run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev)
+    .expectPairs(.r0)
+    .expectPairs(.run(.f("exp(0.2*eka - 0.05*tafd0())"), .p3, .ev))
+    # (tad() is the same number where the dose lands)
+    expect_equal(.run(.f("exp(0.2*eka - 0.05*tad())"), .p3, .ev)$pair, .r0$pair, tolerance = 1e-9)
+    # a dose into another compartment has another lag time: NA rows, not numbers
+    .ev2 <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
+    expect_true(all(is.na(.run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev2)$pair[[1]])))
+    # a switch in time right after a landing
+    .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
+    .expectPairs(.run(.f(sprintf("1 - 0.3*(t > %.17g)", 4 + .l1 + 0.003)), .p3, .ev))
+    # late times
+    .evL <- .ev
+    .evL$time <- .evL$time + 5000
+    .expectPairs(.run(.f("0.7 + 0.3*sin(2*pi*t/24 + eka)"), .p3, .evL))
+    # a covariate that jumps at the record a dose lands on, with and without the time in f()
+    .p0 <- .p3
+    .p0$eka <- .p0$ecl <- 0
+    .evW <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(3.5, 3.5, 3.5))
+    .evW$WT <- 60 + 3 * .evW$time
+    for (.x in c("exp(0.5*eka*WT/70 - 0.1*WT/70)", "exp(0.5*eka*WT/70 - 0.05*t)")) {
+      .M <- .mk(c("alag(depot) = 0.5*exp(0.4*eka - 0.2*ecl)", paste("f(depot) =", .x)))
+      for (.i in c("locf", "nocb", "midpoint")) {
+        .expectPairs(.run(.M, .p0, .evW, covsInterpolation = .i))
+      }
+    }
+  })
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()
     .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
