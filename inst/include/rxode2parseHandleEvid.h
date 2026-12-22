@@ -2359,6 +2359,21 @@ static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int ne
   return y;
 }
 
+// per-slot event-time (tauS) and amt*F (gS) derivatives of a bolus into c
+static inline void _esEv3BolusSlots(const _esEv3Tr *tr, int c, double rawAmt, double g0,
+                                    const double *L1, const double *L2, const double *F1,
+                                    const double *F2, double *tauS, double *gS) {
+  for (int s = 0; s < tr->n3; s++) {
+    const double *sl = _esEv3Sl(tr, s);
+    double *tau = tauS + 8 * s, *g = gS + 8 * s;
+    _esEv3Q(tr, sl, s, c, L1, L2, tr->bufL, 1, tau);
+    tau[0] = 0.0;
+    _esEv3Q(tr, sl, s, c, F1, F2, tr->buf, 0, g);
+    for (int m = 1; m < 8; m++) g[m] *= rawAmt;
+    g[0] = g0;
+  }
+}
+
 // ev3 at a bolus / replace / multiply into c: y0 the pre-event copy
 // (_esEv3Copy before any jump), the post state x_c = xcPost, g0 = alpha for
 // multiply.  yp's orders 1 and 2 are already jumped.
@@ -2393,15 +2408,7 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
     if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
     if (dF != NULL) dF(id, xout, yF, F1);
     if (d2FEs != NULL) d2FEs(id, xout, yF, F2);
-    for (int s = 0; s < n3; s++) {
-      const double *sl = _esEv3Sl(&tr, s);
-      double *tau = tauS + 8 * s, *g = gS + 8 * s;
-      _esEv3Q(&tr, sl, s, c, L1, L2, tr.bufL, 1, tau);
-      tau[0] = 0.0;
-      _esEv3Q(&tr, sl, s, c, F1, F2, tr.buf, 0, g);
-      for (int m = 1; m < 8; m++) g[m] *= rawAmt;
-      g[0] = g0;
-    }
+    _esEv3BolusSlots(&tr, c, rawAmt, g0, L1, L2, F1, F2, tauS, gS);
     y1[c] = xcPost;
     _esEv3Jump(&tr, id, xout, yp, y0, NULL, y1, IR, neq, c, kind, tauS, gS, onPre, onPost, ind);
   }
