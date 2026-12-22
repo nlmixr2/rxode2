@@ -181,6 +181,30 @@ rxTest({
     )
   })
 
+  test_that("pushed doses do not mix up the stops of data and pushed infusions", {
+    for (.fun in c("0.8", "1/(1 + center/5)")) {
+      .fv <- if (.fun == "0.8") function(t) rep(0.8, length(t)) else .f
+      .mod <- rxode2(paste0(
+        "d/dt(depot) <- 0\nd/dt(center) <- 1\nd/dt(other) <- 0\nf(depot) <- ",
+        .fun,
+        "\nif (t >= 1 && t < 1.1) {\n infuse(20, 10, 1, 0, 0, 0)\n}",
+        "\nif (t >= 7 && t < 7.1) {\n infuse(20, 10, 1, 0, 0, 0)\n}"
+      ))
+      .obs <- c(1, 7, seq(0.25, 19.75, 1), 80)
+      for (.data in list(9, c(2, 3), c(5, 8, 9))) {
+        .ev <- et(.obs)
+        for (.t in .data) {
+          .ev <- .ev |> et(amt = 50, rate = 10, time = .t, cmt = "depot") |> et(amt = 1, time = .t + 3.3, cmt = "other")
+        }
+        .s <- as.data.frame(rxSolve(.mod, .ev))
+        .t0 <- c(1, 7, .data)
+        .amt <- c(20, 20, rep(50, length(.data)))
+        .want <- vapply(.s$time, function(t) sum(pmin(pmax(t - .t0, 0) * 10, .amt * .fv(.t0))), 0)
+        expect_equal(.s$depot, .want, tolerance = 1e-5, info = paste(.fun, toString(.data)))
+      }
+    }
+  })
+
   test_that("an f() without a value at the start fails the solve", {
     .mod <- rxode2("d/dt(depot) <- 0\nd/dt(center) <- 0\nd/dt(periph) <- 0\nf(depot) <- acos(center + 2)")
     .ev <- et(time = 0, amt = 100, rate = 10, cmt = "depot") |> et(c(5, 20))
