@@ -12,6 +12,7 @@
 #include <climits>
 #include <regex>
 #include <set>
+#include <deque>
 #include <map>
 #include <string>
 #include <utility>
@@ -1460,54 +1461,68 @@ static void etTransInfGroupRows(std::vector<int>& rows, int seedRow, int nOut,
   }
 }
 
-// The starts left open by an evid=3 reset, by how many `keep` of them the later
-// stops need: a stop must keep a start, or the solve does not cancel it at the
-// reset and runs the compartment at minus its rate.  The earliest give theirs
-// up first (#2820).
-static void etTransInfResetOpen(std::vector<int>& open, int keep) {
-  int nDrop = (int)open.size() - keep;
-  if (nDrop > 0) open.erase(open.begin(), open.begin() + nDrop);
-}
-
-// For records in time order (isStart: 1 a start, 0 a stop), how many starts
-// must be open before each for every later stop to close one
-static std::vector<int> etTransInfOpenNeeded(const std::vector<int>& isStart) {
-  std::vector<int> need(isStart.size() + 1, 0);
-  for (size_t a = isStart.size(); a-- > 0;) {
-    need[a] = isStart[a] ? std::max(need[a + 1] - 1, 0) : need[a + 1] + 1;
+// Starts and stops of one evid and rate, in time order, paired
+// first-in-first-out.  An evid=3 reset ends what is open, so a start open at one
+// gives its stop up to a later start, the earliest first, unless a stop would
+// then have no start: the solve cancels a stop at a reset only through its
+// start, and would run the compartment at minus its rate (#2820).
+struct etTransInfFifo {
+  std::vector<int> isStart, occ; // 1 a start, 0 a stop; the resets before it
+  std::vector<int> mate;         // index of the other record, -1 for none
+  std::vector<int> gaveUp;       // 1 for a start that gave its stop up
+  void add(bool start, int nReset) {
+    isStart.push_back(start);
+    occ.push_back(nReset);
   }
-  return need;
-}
+  void pair() {
+    size_t n = isStart.size();
+    mate.assign(n, -1);
+    gaveUp.assign(n, 0);
+    // how many starts must be open before each record for every later stop to
+    // close one
+    std::vector<int> need(n + 1, 0);
+    for (size_t a = n; a-- > 0;) {
+      need[a] = isStart[a] ? std::max(need[a + 1] - 1, 0) : need[a + 1] + 1;
+    }
+    std::deque<int> open;
+    for (size_t a = 0; a < n; ++a) {
+      if (a > 0 && occ[a] != occ[a - 1]) {
+        while ((int)open.size() > need[a]) {
+          gaveUp[open.front()] = 1;
+          open.pop_front();
+        }
+      }
+      if (isStart[a]) {
+        open.push_back((int)a);
+      } else if (!open.empty()) {
+        mate[a] = open.front();
+        mate[open.front()] = (int)a;
+        open.pop_front();
+      }
+    }
+  }
+};
 
 // Classic records the translator did not pair are paired first-in-first-out; a
-// start with no stop left is known to have none.  An evid=3 reset ends what is
-// open: nReset[r] counts the resets up to output row r (#2820).
+// start with no stop left is known to have none.  nReset[r] counts the evid=3
+// resets up to output row r.
 static void etTransInfPairClassic(const std::vector<int>& rows,
                                   const std::vector<int>& isClassic,
                                   const std::vector<int>& outPre,
                                   const std::vector<double>& amt,
                                   const std::vector<int>& nReset,
                                   std::vector<int>& mate, std::vector<int>& known) {
-  std::vector<int> left, isStart, pending;
+  std::vector<int> left;
+  etTransInfFifo fifo;
   for (int r : rows) {
     if (!isClassic[r] || known[r]) continue;
     left.push_back(r);
-    isStart.push_back(amt[outPre[r]] > 0);
+    fifo.add(amt[outPre[r]] > 0, nReset[r]);
   }
-  std::vector<int> need = etTransInfOpenNeeded(isStart);
+  fifo.pair();
   for (size_t a = 0; a < left.size(); ++a) {
-    int r = left[a];
-    // a start that gives up its stop is known to have none
-    known[r] = isStart[a];
-    if (a > 0 && nReset[r] != nReset[left[a - 1]]) etTransInfResetOpen(pending, need[a]);
-    if (isStart[a]) {
-      pending.push_back(r);
-    } else if (!pending.empty()) {
-      int st = pending.front();
-      pending.erase(pending.begin());
-      mate[st] = r; mate[r] = st;
-      known[r] = 1;
-    }
+    if (fifo.mate[a] != -1) mate[left[a]] = left[fifo.mate[a]];
+    known[left[a]] = fifo.isStart[a] || fifo.mate[a] != -1;
   }
 }
 
