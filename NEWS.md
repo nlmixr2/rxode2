@@ -1540,6 +1540,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+
+- Fixed the adjoint's eta tangent copies of an infusion giving spurious `checkModeledRateDur` warnings
+  (for example "the model has no 'rate()' for: 'rx_as_cent_eta.F'"); the model's own compartments are
+  still checked (#2733).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
