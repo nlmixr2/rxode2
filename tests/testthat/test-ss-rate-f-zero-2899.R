@@ -62,6 +62,24 @@ rxTest({
     }
   })
 
+  test_that("linCmt() with drug on board and f() = 0 solves as a data duration", {
+    for (.cl in c(0.05, 1)) {
+      .txt <- paste0("cl <- ", .cl, "\nvc <- 10\nka <- 1\nf(central) <- 0")
+      .m <- rxode2(paste0(.txt, "\ncp <- linCmt(cl, vc, ka)"))
+      .mr <- rxode2(paste0(.txt, "\nrate(central) <- 10\ncp <- linCmt(cl, vc, ka)"))
+      for (.ss in 1:3) {
+        .e <- function(...) {
+          et(time = 0, amt = 100, cmt = "depot") |>
+            et(time = 3, amt = 100, ii = 24, ss = .ss, cmt = "central", ...) |>
+            et(c(1, 2, 4, 10))
+        }
+        .ref <- .solve(.m, .e(dur = 10))$cp
+        expect_equal(.solve(.m, .e(rate = 10))$cp, .ref, tolerance = 1e-6)
+        expect_equal(.solve(.mr, .e(rate = -1))$cp, .ref, tolerance = 1e-6)
+      }
+    }
+  })
+
   test_that("the f() sensitivities at f() = 0 match those at f() > 0", {
     .p <- c(ka = 1.3, ke = 0.2, fp = 0, lg = 0.7)
     .body <- "\nd/dt(depot) <- -ka*depot\nd/dt(central) <- ka*depot - ke*central"

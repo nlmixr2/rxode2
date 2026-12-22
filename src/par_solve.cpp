@@ -5130,6 +5130,8 @@ static inline int solveSSinfLinear(int *neq,
                                    int *canBreak,
                                    double ssStart) {
   if (!canHandleSSLinear(op, ind, ind->idose[*infBixds])) return 0;
+  // f() = 0: no time to solve over, so yp would stay at the state before the dose (#2899)
+  if (*dur == 0) return 0;
   // only a linear solved, use calculated steady state instead of
   // solved steady state.
   //
