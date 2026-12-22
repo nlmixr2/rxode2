@@ -59,8 +59,9 @@ explicit terms from output seeds}
 \code{"ros4s"} and a composite with a Rosenbrock secondary (\code{"dop853s+ros4s"}) need are rows of the Jacobian
 companion too (\code{jacComp$h2}, the second derivatives of the equations with respect to a state and a
 state or parameter), like \code{"liblsodaadj"} reads its Jacobian: the expansion then has no derivative
-table as an lhs and no \code{df()/dy()} line.  An implicit Runge-Kutta method (\code{"radauiia5s"},
-\code{"dop853s+radauiia5s"}) reads no second derivatives, so it also runs the text without \code{stiffSp}.}
+table as an lhs and no \code{df()/dy()} line.  \code{"radauiia5s"} and a composite with a
+fully implicit secondary (\code{"dop853s+radauiia5s"}) read no second derivatives, so they also run the text
+without \code{stiffSp}.}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},

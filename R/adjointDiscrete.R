@@ -518,8 +518,9 @@
 #'   `"ros4s"` and a composite with a Rosenbrock secondary (`"dop853s+ros4s"`) need are rows of the Jacobian
 #'   companion too (`jacComp$h2`, the second derivatives of the equations with respect to a state and a
 #'   state or parameter), like `"liblsodaadj"` reads its Jacobian: the expansion then has no derivative
-#'   table as an lhs and no `df()/dy()` line.  An implicit Runge-Kutta method (`"radauiia5s"`,
-#'   `"dop853s+radauiia5s"`) reads no second derivatives, so it also runs the text without `stiffSp`.
+#'   table as an lhs and no `df()/dy()` line.  `"radauiia5s"` and a composite with a
+#'   fully implicit secondary (`"dop853s+radauiia5s"`) read no second derivatives, so they also run the text
+#'   without `stiffSp`.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].

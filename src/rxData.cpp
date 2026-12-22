@@ -219,7 +219,7 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
-static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
+static int rxAdjSecondaryRefuse(SEXP mv, int method, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
@@ -8327,7 +8327,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
       } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
-      _rc = rxAdjSecondaryRefuse(rxSolveDat->mv, op->stiff2, _rc, &_why);
+      _rc = rxAdjSecondaryRefuse(rxSolveDat->mv, method, op->stiff2, _rc, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
@@ -10805,9 +10805,9 @@ static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nB
 }
 
 // a composite on an expansion without the dense lhs: refused (rc 2) when the text has no companion-carried blocks (why
-// 3: the composite fill reads F_X, F_p), or no dJ/dtheta, dJ/dy rows for a Rosenbrock secondary (why 4); else rc
-static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
-  if (rc != 0 || stiff2 <= 0) return rc;
+// 3: the composite fill reads F_X, F_p), or no dJ/dtheta, dJ/dy rows for a Rosenbrock secondary (why 4); else rc.  liblsodaadj (202) never steps with a secondary
+static int rxAdjSecondaryRefuse(SEXP mv, int method, int stiff2, int rc, int *why) {
+  if (rc != 0 || stiff2 <= 0 || method == 202) return rc;
   CharacterVector _lhs = VECTOR_ELT(mv, RxMv_lhs);
   int _off[11];
   rxAdjBlockOffsets(_lhs, _off);
