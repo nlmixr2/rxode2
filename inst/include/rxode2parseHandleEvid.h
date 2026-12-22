@@ -1601,11 +1601,15 @@ static inline double *_esOnYRemember(rx_solving_options_ind *ind, double *yp, in
   }
   return y;
 }
-// the state the start at sorted position pos read, or `y` when none was kept
+// the state the start at record rec read, or `y` when none was kept
+static inline double *_esOnYRec(rx_solving_options_ind *ind, int rec, double *y, int neq) {
+  long k = _esOnYFind(ind, rec, neq);
+  return k < 0 ? y : &_esOnYs()[k + 4];
+}
+// _esOnYRec() of the start at sorted position pos
 static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, int neq) {
   if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return y;
-  long k = _esOnYFind(ind, pos >= 0 ? ind->ix[pos] : pos, neq);
-  return k < 0 ? y : &_esOnYs()[k + 4];
+  return _esOnYRec(ind, pos >= 0 ? ind->ix[pos] : pos, y, neq);
 }
 // The state the windows an armed ss dose pushed read their tables at: the one its
 // last start in handleSS() read them at, as that start's rate is the one they push
@@ -1614,13 +1618,17 @@ static inline double *_esSSY(rx_solving_options_ind *ind, double *y, int neq) {
   long k = _esSSRec == INT_MIN ? -1 : _esOnYFind(ind, _esSSRec, neq);
   return k < 0 ? y : &_esOnYs()[k + 4];
 }
-// the state the tables of a modeled (K >= 0) or fixed-duration window switch are
-// read at: its start's (onPos at a modeled stop, ind->esFIdx at a fixed duration's,
-// the current record at the start, _esSSY() for a pushed steady-state window).
+// the state the tables of an infusion window's switch are read at: its start's (onPos
+// at a modeled (K >= 0) stop, ind->esFRec at a fixed rate's, ind->esFIdx at a fixed
+// duration's, the current record at the start, _esSSY() for a pushed steady-state
+// window).
 static inline double *_esWinY(rx_solving_options_ind *ind, int K, int stop, int onPos,
                               double *y, int neq) {
   if (_esSSRec != INT_MIN) return _esSSY(ind, y, neq);
   if (K >= 0) return _esOnY(ind, stop ? onPos : ind->idx, y, neq);
+  if (ind->whI == EVIDF_INF_RATE && stop && ind->esFRec > 0) {
+    return _esOnYRec(ind, ind->esFRec - 1, y, neq);
+  }
   if (ind->whI != EVIDF_INF_DUR) return y;
   if (!stop) return _esOnY(ind, ind->idx, y, neq);
   return ind->esFIdx > 0 ? _esOnY(ind, ind->esFIdx - 1, y, neq) : y;
@@ -3956,6 +3964,12 @@ static inline int handle_evid(int evid, int neq,
       //   REprintf("infusion dose[cmt:%d] at %f is %f ind->ixds: %d\n",
       //            cmt, xout, tmp, ind->ixds);
       // }
+      // the state its stop reads the f() tables at (rxode2#2890)
+      if (tmp > 0 && ind->idx >= 0 && _esOn() && _rxEsNParam > 0 && cmt < _rxEsNState &&
+          _esDense(neq) && dF != NULL) {
+        double *_esYS = _esOnYRemember(ind, yp, neq);
+        if (_esYS != yp) _esOnYTotal(id, xout, xout, _esYS, InfusionRate, cmt, neq, _esOnDose, ind);
+      }
       {
       double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       double _esWinA = 0.0; // `a` of _esWindow2(): raw duration when f() moves the stop
@@ -4023,7 +4037,7 @@ static inline int handle_evid(int evid, int neq,
           ind->esFRec = ind->idose[_esStart] + 1;
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esFB != NULL) {
-            dF(id, _esT0, yp, _esFB);
+            dF(id, _esT0, _esOnYRec(ind, ind->esFRec - 1, yp, neq), _esFB);
             for (int _p = 0; _p < _np; _p++) {
               yp[_ns + _p * _ns + cmt] += -tmp * _esDur * _esFB[cmt * _np + _p];
             }
