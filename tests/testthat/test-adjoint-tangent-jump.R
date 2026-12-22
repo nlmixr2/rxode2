@@ -454,6 +454,57 @@ rxTest({
     expect_lt(.tjErr(.r$grad, .r$ref), 1e-7)
   })
 
+  test_that("an alag() that reads the dose history reads the one from before its dose", {
+    .cs <- c("tcl", "tlag")
+    .o <- seq(0.13, 24, 0.71)
+    .b <- function(...) et(amt = 100, time = 1, cmt = "cent", ...)
+    .run <- function(x, ev) {
+      .txt <- paste0(.tjOne, "\nalag(cent) <- exp(tlag + ", x, ")")
+      .ev <- et(ev, .o)
+      .ev$id <- 1L
+      .C <- list(list(matrix(1, length(.o), 1)))
+      .g <- NULL
+      .why <- utils::capture.output(
+        .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .tjP, .cs, .C), .tjCtl))
+      )
+      .m <- rxode2(.txt)
+      .y <- function(n, d) {
+        .p <- .tjP
+        .p[n] <- .p[n] + d
+        sum(.tjSolve(.m, .p, .ev)$cent)
+      }
+      .h <- 1e-3
+      .fd <- vapply(.cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
+      list(ok = as.integer(.g$ok), err = .tjErr(.g$grad[[1]][1, ], unname(.fd)), why = .why)
+    }
+    .x <- list(
+      apart = .b() |> et(amt = 60, time = 7, cmt = "cent") |> et(amt = 50, time = 13, cmt = "cent"),
+      `two at one time` = .b() |> et(amt = 50, time = 1, cmt = "cent") |> et(amt = 60, time = 7, cmt = "cent")
+    )
+    for (.h in c("0.002 * podo0()", "0.002 * dose0()", "0.05 * dosenum()")) {
+      for (.n in names(.x)) {
+        .r <- .run(.h, .x[[.n]])
+        expect_equal(.r$ok, 1L, info = paste(.h, .n))
+        expect_lt(.r$err, 1e-7, label = paste(.h, .n))
+      }
+    }
+    # not known at the read of the lag: an infusion's stop, a dose that another one overtakes, a steady-state dose
+    rxSetSilentErr(0L)
+    on.exit(rxSetSilentErr(1L))
+    .no <- list(
+      .b(rate = 40) |> et(amt = 60, time = 10, cmt = "cent", rate = 40),
+      .b() |> et(amt = 60, time = 1.2, cmt = "cent"),
+      .b() |> et(amt = 60, time = 10, cmt = "cent", ss = 1, ii = 12)
+    )
+    for (.e in .no) {
+      .r <- .run("0.002 * podo0()", .e)
+      expect_equal(.r$ok, 0L)
+      expect_true(any(grepl("dose history", .r$why, fixed = TRUE)))
+      # a lag without the history is served
+      expect_equal(.run("0", .e)$ok, 1L)
+    }
+  })
+
   test_that("steady state: declined with an eta in a modifier, unchanged without one", {
     .ss <- .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6))
     .tjDeclined(paste0(.tjOne, .tjF), .E, c(.t0, "tF", .E), .ss, why = "steady-state")
