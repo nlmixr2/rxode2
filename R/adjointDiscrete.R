@@ -2071,7 +2071,7 @@
 .rxAdjointCompile <- function(text, tanJump = TRUE) {
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  # only liblsodaadj reverses the event jumps of tangent states (.rxEventSensTangents())
+  # only the .rxAdjointTanJumpMethods reverse the event jumps of tangent states (.rxEventSensTangents())
   if (tanJump) rxode2::rxode2(text) else rxode2::rxode2(text, eventSens = "fd")
 }
 
@@ -2099,6 +2099,9 @@
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
+
+## The methods whose seeded sweep reverses the event jumps of tangent states (src/adjTanJump.h).
+.rxAdjointTanJumpMethods <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
 
 ## Stiff (Rosenbrock / implicit-RK) adjoint methods: those needing the analytic
 ## Jacobian, so the expansion must be built with stiff=TRUE.  The dop853s+ros4s
@@ -2193,7 +2196,7 @@
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines)
-#'   `tanJump` (`liblsodaadj`, seeded: tangent states `rx_as_<state>_<eta>` of a model
+#'   `tanJump` (the methods of `.rxAdjointTanJumpMethods`, seeded: tangent states `rx_as_<state>_<eta>` of a model
 #'   built with `eventSens = "jump"` are moved by the event sensitivities and need no
 #'   dosed copies; not at steady state), `tanJumpRateDur` (also with `rate()` and
 #'   `dur()` on one compartment)
@@ -2311,7 +2314,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
-  .jump <- identical(method, "liblsodaadj")
+  .jump <- isTRUE(method %in% .rxAdjointTanJumpMethods)
   .key <- .rxAdjointModelKey(object, paste0("adjSeed", if (.stiff) "S" else "", if (.jump) "J" else ""), calcSens)
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {

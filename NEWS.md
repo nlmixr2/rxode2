@@ -25,6 +25,11 @@
   with a reason: with an eta in a modifier, steady-state doses, second-order rows, an ODE that reads the dose history
   (`tad()`, `tlast()`, ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
 
+- `method = "dop853s"`, `"ros4s"` and `"radauiia5s"`: a seeded adjoint reverses the dosing records with the same rule as
+  `"liblsodaadj"`, so tangent states `rx_as_<state>_<eta>` move at the doses with the event sensitivities there too and
+  need no dosed copies.  Records these methods refused or got wrong are served for the states' own gradients as well: a
+  compartment-off record with a modeled `f()`, `alag()`, `rate()` or `dur()`, and an infusion that a reset cancels.
+
 - The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
   the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
   engine.

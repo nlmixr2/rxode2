@@ -1555,26 +1555,6 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   return stash;
 }
 
-// (these two run before the solve sorts the records: raw order)
-// a multiply record in the subject's data (any: or a replace or compartment-off record)
-static bool rxAdjHasMult(rx_solving_options_ind *ind, bool any = false) {
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    int ev = getEvid(ind, i), wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-    if (isDose(ev) && (whI == EVIDF_MULT || (any && (whI == EVIDF_REPLACE || wh0 == EVID0_OFF)))) return true;
-  }
-  return false;
-}
-// whether every record is an observation, a bolus or a fixed infusion: without a dosing modifier no tangent jumps there
-static bool rxAdjPlainDoses(rx_solving_options_ind *ind) {
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    int ev = getEvid(ind, i), wh, c, wh100, whI, wh0;
-    if (isObs(ev)) continue;
-    if (!isCmtDose(ev)) return false;
-    getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-    if (wh0 == EVID0_OFF || (whI != 0 && whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR)) return false;
-  }
-  return true;
-}
 // What the reverse of the records asks of this engine (adjTanJump.h, which describes each member); the solve and the
 // sweep of ind_liblsodaadj_0 fill it in
 struct lsAdjEng {
@@ -1648,11 +1628,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
-  // the eta tangents, moved by the event sensitivities (adjTanJump.h).  Without a dosing modifier (op->adjoint & 8: the
-  // f() rows are zeros) and with plain doses only nothing jumps them: the solve is one without tangents
-  const bool tanPlain = (op->adjoint & 8) != 0 && rx->nMtime == 0 && rxAdjPlainDoses(ind);
-  const bool dosMod = !tanPlain && (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0);
-  const rxAdjTanQuiet tanQuiet(lsSeeded && tanPlain);
+  // the eta tangents, moved by the event sensitivities (adjTanJump.h)
+  const rxAdjTanUse tanUse(rx, op, ind);
+  const bool dosMod = tanUse.dosMod;
+  const rxAdjTanQuiet tanQuiet(lsSeeded && tanUse.plain);
   const rxAdjTanLay tanL(nBase, lsSeeded ? np : 0, (op->adjoint & 4) != 0);
   // (the state before each record: kept for a lag time that reads a direction, and for a lagged dose that switches a
   // compartment on)
@@ -2698,11 +2677,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     envBack();
   }
-  if (lsSeeded && (op->adjoint & 4) != 0 && !tanPlain && !tanL.on() && rk4sAdj().pairNDir <= 0 &&
-      rxAdjHasMult(ind, true)) {
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a replace, multiply or compartment-off record moves the eta tangents: "
-               "every state needs one, in a model built with eventSens = \"jump\"");
-    return;
+  if (lsSeeded && rk4sAdj().pairNDir <= 0) {
+    const char *why = tanUse.noJump(op, ind, tanL);
+    if (why != NULL) { rk4sRefuse(op, ind, nBase, np, sensOff, why); return; }
   }
   if (dosMod && lsSeeded && np > 0) {
     if (!jl.R.empty()) jl.read(eng);

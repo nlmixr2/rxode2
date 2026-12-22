@@ -1,6 +1,7 @@
-# The eta tangents rx_as_<state>_<eta> of a seeded liblsodaadj solve are moved at the dosing records by the event
+# The eta tangents rx_as_<state>_<eta> of a seeded solve (liblsodaadj, one-step methods) are moved at the dosing records by the event
 # sensitivities (eventSens = "jump"), without dosed copies, and the sweep transposes those jumps.
 rxTest({
+  .tjM <- c("liblsodaadj", "dop853s")
   .tjCtl <- list(atol = 1e-12, rtol = 1e-12, maxsteps = 500000L)
 
   .tjOne <- "
@@ -48,14 +49,20 @@ rxTest({
 
   # the adjoint gradient of sum(C * (states, tangents)) and the forward second-order sensitivities' one;
   # `fd`: also central differences (not at an observation tied with a stop: a kink)
-  .tjBoth <- function(base, dirs, cs, ev, tobs = .tjObs, p = .tjP, fd = FALSE, fwd2 = TRUE, ...) {
+  .tjBoth <- function(base, dirs, cs, ev, tobs = .tjObs, p = .tjP, fd = FALSE, fwd2 = TRUE, me = .tjM, ...) {
     .txt <- .tjText(base, dirs)
     .st <- rxModelVars(rxode2(.txt))$state
     withr::with_seed(11, .C <- matrix(rnorm(length(tobs) * length(.st)), length(tobs)))
     .ev <- ev
     .ev$id <- 1L
-    .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, p, cs, list(list(.C)), ...), .tjCtl))
-    .r <- list(ok = .g$ok, grad = .g$grad[[1]][1, ])
+    .g <- lapply(me, function(.m) {
+      do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, p, cs, list(list(.C)), method = .m, ...), .tjCtl))
+    })
+    # one row of grad per method
+    .r <- list(
+      ok = min(vapply(.g, function(x) as.integer(x$ok), 0L)),
+      grad = do.call(rbind, lapply(.g, function(x) x$grad[[1]][1, ]))
+    )
     if (fwd2) {
       .s2 <- .tjSolve(rxode2(base, calcSens = cs, calcSens2 = cs), p, ev)
       .s2 <- .s2[.s2$time %in% tobs, ]
@@ -96,7 +103,7 @@ rxTest({
     }
     .r
   }
-  .tjErr <- function(a, b) max(abs(a - b)) / max(abs(b))
+  .tjErr <- function(a, b) max(abs(sweep(rbind(a), 2, b))) / max(abs(b))
   .tjExpect <- function(nm, ..., fd = FALSE) {
     .r <- .tjBoth(..., fd = fd)
     expect_equal(as.integer(.r$ok), 1L, info = nm)
@@ -237,7 +244,7 @@ rxTest({
     .tjDeclined(.b, "eta.lag", .cs, .ev(20), why = "with inflow")
     .r <- .tjBoth(.b, "eta.lag", .cs, .ev(0))
     expect_equal(as.integer(.r$ok), 1L)
-    expect_lt(max(abs(.r$grad - .r$ref)) / max(abs(.r$ref)), 1e-8)
+    expect_lt(.tjErr(.r$grad, .r$ref), 1e-8)
   })
 
   test_that("ties: stops, doses and resets at one time and at the first and last observation", {
@@ -394,7 +401,7 @@ rxTest({
           doseAtRecord = .rec
         )
         expect_equal(as.integer(.r$ok), 1L, info = .c[[1]])
-        expect_lt(max(abs(.r$grad - .r$fd)) / max(abs(.r$fd)), 1e-7, label = paste(.c[[1]], .rec))
+        expect_lt(.tjErr(.r$grad, .r$fd), 1e-7, label = paste(.c[[1]], .rec))
       }
     }
     .tjDeclined(paste0(.tjOne, .tjF, .lw), .EL, .FL, .rate, fwd2 = FALSE, why = "by another lag than the solve")
@@ -408,7 +415,7 @@ rxTest({
       fwd2 = FALSE
     )
     expect_equal(as.integer(.r$ok), 1L)
-    expect_lt(max(abs(.r$grad - .r$fd)) / max(abs(.r$fd)), 1e-7)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
   })
 
   test_that("rate() and dur() on one compartment have their own derivatives in every engine", {
@@ -482,7 +489,8 @@ rxTest({
       paste0(.tjOne, "\nalag(cent) <- exp(tlag + eta.lag + 0.002 * dose0())"),
       "eta.lag",
       c("tcl", "tlag", "eta.lag"),
-      .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+      .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent")),
+      me = "liblsodaadj" # (the one-step methods refuse such a model)
     )
   })
 
@@ -528,7 +536,8 @@ rxTest({
       c("tcl", "tlag", "eta.cl"),
       .ev,
       fd = TRUE,
-      fwd2 = FALSE
+      fwd2 = FALSE,
+      me = "liblsodaadj" # (the one-step methods refuse such a model)
     )
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
@@ -670,6 +679,29 @@ rxTest({
     .tjExpect("reset", .tjOne, "eta.cl", .cs, .tjEv(et(.plain, time = 4, evid = 3)))
   })
 
+  test_that("ros4s and radauiia5s reverse the same records", {
+    .me <- c("ros4s", "radauiia5s")
+    .mix <- et(amt = 100, cmt = "cent") |>
+      et(amt = 50, time = 1, cmt = "cent", rate = 35) |>
+      et(amt = 60, time = 1.5, cmt = "cent", dur = 2) |>
+      et(amt = 0.3, time = 4, cmt = "cent", evid = 6) |>
+      et(amt = 20, time = 6, cmt = "cent", evid = 5)
+    .tjExpect("mixed", .m, .EL, .FL, .tjEv(.mix), me = .me)
+    .e <- c(.EL, "eta.r")
+    .tjExpect(
+      "modeled rate",
+      paste0(.m, .tjR),
+      .e,
+      c(.t0, "tF", "tlag", "trate", .e),
+      .tjEv(et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 60, time = 5, cmt = "cent", rate = -1)),
+      me = .me
+    )
+    .off <- et(amt = 100, cmt = "depot") |>
+      et(amt = 0, time = 0.5, cmt = "-cent", evid = 2) |>
+      et(amt = 60, time = 3, cmt = "cent")
+    .tjExpect("off with inflow", paste0(.tjOral, .tjFd, .tjL), .EL, c("tka", .FL), .tjEv(.off), me = .me)
+  })
+
   test_that("threads and repeated solves give identical gradients", {
     .txt <- .tjText(paste0(.m, .tjR), c(.EL, "eta.r"))
     .cs <- c(.t0, "tF", "tlag", "trate", .EL, "eta.r")
@@ -683,15 +715,17 @@ rxTest({
       })
     )
     .C <- rep(list(matrix(1, length(.tjObs), 5)), 8)
-    .run <- function(n) {
-      .old <- getRxThreads()
-      on.exit(setRxThreads(.old))
-      setRxThreads(n)
-      do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .tjP, .cs, list(.C)), .tjCtl))
+    for (.me in .tjM) {
+      .run <- function(n) {
+        .old <- getRxThreads()
+        on.exit(setRxThreads(.old))
+        setRxThreads(n)
+        do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .tjP, .cs, list(.C), method = .me), .tjCtl))
+      }
+      .g1 <- .run(1L)
+      expect_true(all(.g1$ok == 1))
+      expect_identical(.run(1L)$grad, .g1$grad)
+      expect_identical(.run(4L)$grad, .g1$grad)
     }
-    .g1 <- .run(1L)
-    expect_true(all(.g1$ok == 1))
-    expect_identical(.run(1L)$grad, .g1$grad)
-    expect_identical(.run(4L)$grad, .g1$grad)
   })
 })

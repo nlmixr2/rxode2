@@ -48,7 +48,7 @@ test_that("dop853s: declared blocks that lack states reverse to the dense sweep'
         ),
         collapse = "\n"
       )
-      .cs <- c(.et, "tka", "trate"[.case == "infusion"])
+      .cs <- c("tka", "trate"[.case == "infusion"], unique(.g$e)) # (the etas of the tangents last)
       .e <- .rxAdjointExpand(.txt, .cs, stiff = FALSE, slots = FALSE, jac = FALSE)
       .mod <- rxode2(.e$text)
       .st <- .e$st

@@ -119,8 +119,8 @@ test_that("one-step adjoint: companion-only text, small blocks and step control"
     .tol <- 1e-8
     .d <- .run(.m, FALSE, .tol)
     .s <- .run(.m, TRUE, .tol)
-    # no derivative table is an output line of the companion-only text
-    expect_equal(.s$nlhs, 1L, label = paste(.m, "output lines"))
+    # no derivative table is an output line of the companion-only text (its two: the model's and the mark of its tangents)
+    expect_equal(.s$nlhs, 2L, label = paste(.m, "output lines"))
     expect_gt(.d$nlhs, 100L)
     expect_false(any(grepl("rx__adj(FX|FP|Jp|Jy)_", .s$x$text)), label = paste(.m, "text"))
     expect_equal(.s$r$ok, c(1L, 1L), label = paste(.m, "ok"))

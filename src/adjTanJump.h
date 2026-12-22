@@ -27,7 +27,9 @@
 //
 // An engine calls build(); then, knowing the states, read(E) and declined(E) (it refuses when there is a reason); then
 // clear(nSet); in the sweep quad() for each step and reverse(E, i, t, y) for each record i with takes(i), last first;
-// and close() for each set.  E supplies (lsAdjEng in lsoda_adjoint.cpp is the first one):
+// and close() for each set.  An engine that takes its sets one at a time gives each its own sums: open(k), then set0 =
+// k before quad() and reverse().  E supplies (lsAdjEng in lsoda_adjoint.cpp; rk4sTanEng in rk4sTanJump.h, the one-step
+// methods):
 //   (i)   the state at a record.  before(i, y): y after record i in, before it out.  after(i, y): the state after all
 //         records at its time.  f(i, post, t, y, out): the right-hand side of z with the input rates from before record
 //         i and the on flags and dose history in force just before / after (post) it.  isOff(i, s, post): state s is
@@ -67,6 +69,41 @@ struct rxAdjTanLay {
   }
 };
 
+// (these two run before the solve sorts the records: raw order)
+// a multiply record in the subject's data (any: or a replace or compartment-off record)
+static bool rxAdjHasMult(rx_solving_options_ind *ind, bool any = false) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    int ev = getEvid(ind, i), wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+    if (isDose(ev) && (whI == EVIDF_MULT || (any && (whI == EVIDF_REPLACE || wh0 == EVID0_OFF)))) return true;
+  }
+  return false;
+}
+// whether every record is an observation, a bolus or a fixed infusion: without a dosing modifier no tangent jumps there
+static bool rxAdjPlainDoses(rx_solving_options_ind *ind) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    int ev = getEvid(ind, i), wh, c, wh100, whI, wh0;
+    if (isObs(ev)) continue;
+    if (!isCmtDose(ev)) return false;
+    getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_OFF || (whI != 0 && whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR)) return false;
+  }
+  return true;
+}
+// what a seeded solve does with the eta tangents, known before it starts
+struct rxAdjTanUse {
+  // Without a dosing modifier (op->adjoint & 8: the f() rows are zeros) and with plain doses only nothing jumps the
+  // tangents: the solve is one without event sensitivities.  dosMod: the records have a term
+  bool plain, dosMod;
+  rxAdjTanUse(const rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind) :
+    plain((op->adjoint & 8) != 0 && rx->nMtime == 0 && rxAdjPlainDoses(ind)),
+    dosMod(!plain && (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0)) {}
+  // why a subject whose model has tangents that no event sensitivity moves cannot be served (NULL: it can)
+  const char *noJump(const rx_solving_options *op, rx_solving_options_ind *ind, const rxAdjTanLay &L) const {
+    if ((op->adjoint & 4) == 0 || plain || L.on() || !rxAdjHasMult(ind, true)) return NULL;
+    return "a replace, multiply or compartment-off record moves the eta tangents: "
+      "every state needs one, in a model built with eventSens = \"jump\"";
+  }
+};
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an
 // output at a lagged dose reads them before it).  y, a state between the records, gets them here
 static inline void rxAdjAddPending(const rx_solving_options_ind *ind, std::vector<double> &y) {
@@ -99,6 +136,13 @@ struct rxAdjTanWin {
   void clear(const rxAdjTanLay &L, int nSet) {
     rxMemAssign(adjointSweep, q, (size_t)nSet * (L.nA + 1), 0.0);
     s0 = q; j0 = q; s1 = q; j1 = q;
+  }
+  void open(const rxAdjTanLay &L, int k) {
+    const size_t n = L.nA + 1, i = (size_t)k * n;
+    for (std::vector<double> *v : {&q, &s0, &j0, &s1, &j1}) {
+      if (v->size() < i + n) rxMemResize(adjointSweep, *v, i + n, 0.0);
+      std::fill_n(v->begin() + i, n, 0.0);
+    }
   }
   // first (p) and mixed (eta, p) derivatives of R and D from the rows of F and of rate() or 1/dur() (NULL: no block)
   void derivs(const rxAdjTanLay &L, const double *dF, const double *dW) {
@@ -210,6 +254,7 @@ struct rxAdjRecList {
   int nBase; rxAdjTanLay L;
   bool winOk = false;                // the infusions are served (not with a steady-state or pushed dose, or a copy)
   int first = -1;                    // the first record (newind = 1)
+  int set0 = 0;                      // the set (of the infusions' sums) that the engine's set 0 is
   std::vector<rxAdjRec> R;           // per record, in solve order
   std::vector<rxAdjTanWin> W;        // the infusions
   std::vector<int> live;             // those a parameter moves
@@ -424,13 +469,14 @@ struct rxAdjRecList {
 
   // ---- the reverse ----
   void clear(int nSet) { for (int w : live) W[w].clear(L, nSet); }
+  void open(int k) { for (int w : live) W[w].open(L, k); }   // one more set, or an old one again: from zero
   // a step of weight h in the part of the solve that begins at t0; val(k, s): its costate weights
   template <class V> void quad(double t0, double h, int nSet, V &&val) {
     for (int l : live) {
       rxAdjTanWin &w = W[l];
       if (t0 < w.t0 - 1e-8 || t0 >= w.t1 - 1e-8) continue;
       for (int k = 0; k < nSet; ++k) {
-        const size_t i = (size_t)k * (L.nA + 1);
+        const size_t i = (size_t)(set0 + k) * (L.nA + 1);
         w.q[i + L.nA] += h * val(k, w.c);
         for (int a = 0; w.c < L.ns && a < L.nP; ++a) w.q[i + a] += h * val(k, L.T(a, w.c));
       }
@@ -455,10 +501,10 @@ struct rxAdjRecList {
     rxAdjTanWin &w = W[r.win];
     std::vector<double> &S = r.sw > 0 ? w.s0 : w.s1, &SJ = r.sw > 0 ? w.j0 : w.j1;
     const int nT = r.c < L.ns ? L.nP : 0;
-    for (int k = 0; k < eng.nSet; ++k) S[(size_t)k * (L.nA + 1) + L.nA] += eng.val(k, r.c);
+    for (int k = 0; k < eng.nSet; ++k) S[(size_t)(set0 + k) * (L.nA + 1) + L.nA] += eng.val(k, r.c);
     if (nT > 0 && !on) eng.jac(t, ym.data(), JM);
     for (int k = 0; k < eng.nSet; ++k) for (int a = 0; a < nT; ++a) {
-      const size_t q = (size_t)k * (L.nA + 1) + a;
+      const size_t q = (size_t)(set0 + k) * (L.nA + 1) + a;
       S[q] += eng.val(k, L.T(a, r.c));
       for (int s = 0; !on && s < L.ns; ++s) {
         const double x = eng.val(k, L.T(a, s));

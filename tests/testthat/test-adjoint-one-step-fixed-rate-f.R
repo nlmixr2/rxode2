@@ -34,7 +34,7 @@ test_that("one-step adjoint: a modeled bioavailability on a fixed-rate infusion,
     }
   }
   .txt <- paste(.lines, collapse = "\n")
-  .cs <- c(.et, "fd")
+  .cs <- c("fd", .et) # (the etas of the tangents last)
   .p <- c(tka = 0.1, tcl = 1, tv = 3, tke = -0.9, fd = 0.8, etaka = 0.1, etacl = -0.05)
   .obs <- c(0.5, 1, 2, 4, 8, 12, 24)
   .ev <- do.call(
