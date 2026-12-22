@@ -2045,7 +2045,9 @@
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines), `sweepSsInf`
 #'   (the pair rows of a steady-state infusion whose modeled `f()`, `rate()`,
-#'   `dur()` or `alag()` reads a direction)
+#'   `dur()` or `alag()` reads a direction),
+#'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
+#'   only a direction the solve carries: a tangent a pruned layout drops is zero)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2069,7 +2071,8 @@
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
     lagSsClassic = TRUE,
-    lagSsInf = TRUE
+    lagSsInf = TRUE,
+    sweepLagPairs = TRUE
   )
 }
 

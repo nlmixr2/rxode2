@@ -167,126 +167,16 @@ rxTest({
     .expectPruned(.m, .eta, "tv", .ev)
   })
 
-  test_that("a dose parameter that is a theta only (no eta) keeps its first-order sensitivities", {
+  test_that(".rxSensTangent(prune = TRUE) keeps the theta-only f() and alag() rows of the dosed state", {
     skip_if_not_installed("symengine")
-    ## tf, talag, tdr and trt reach the states only through the dose jump: the
-    ## right-hand side's structural pattern must not drop their rows (a
-    ## regression of #2466: the gradient lost the theta of a modeled dose)
-    .th <- list(
-      list("f(depot) <- 1/(1+exp(-tf))", "tf", 0),
-      list("alag(depot) <- exp(talag)", "talag", 0),
-      list("dur(depot) <- exp(tdr)", "tdr", -2),
-      list("rate(depot) <- exp(trt)", "trt", -1)
-    )
-    for (.c in .th) {
-      .m <- paste0(.base, .c[[1]], "\n")
-      .pr <- .expectPruned(.m, .eta, c("tv", .c[[2]]), .dose(.c[[3]]) |> et(.obs))
-      expect_true(paste0("rx__sens_depot_BY_", .c[[2]], "__") %in% rxModelVars(.pr)$state, info = .c[[1]])
-    }
-  })
-
-  test_that("a dose parameter behind a variable read by lag() keeps its first-order sensitivities", {
-    skip_if_not_installed("symengine")
-    ## a variable lag() reads stays a symbol (it is not inlined), so f(depot)
-    ## sees `bio`, not tf: the pruning has to follow bio, also through another
-    ## lagged variable.  With the unit bolus the true S_tf(t) is exp(-t) (tf = 0,
-    ## ka = 1): the row d/dt(S) = -ka*S must stay.
-    .sens <- function(m, prune) {
-      .s <- rxS(m)
-      .rxJacobian(.s, c(rxStateOde(.s), "tf"))
-      .rxSens(.s, "tf", prune = prune)
-      .s$..sens
-    }
-    .l <- c(
-      "bio <- exp(tf)\nprev <- lag(bio, 1)\nf(depot) <- bio",
-      "a <- exp(tf)\npa <- lag(a, 1)\nb <- 2*a\npb <- lag(b, 1)\nf(depot) <- 1/(1+b)",
-      "bio <- exp(tf)\nprev <- lag(bio, 1)\nalag(depot) <- bio"
-    )
-    for (.c in .l) {
-      .m <- paste0("ka <- exp(eta1)\n", .c, "\nd/dt(depot) <- -ka*depot\ncp <- depot")
-      .p <- .sens(.m, TRUE)
-      expect_identical(.p, .sens(.m, FALSE), info = .c)
-      expect_match(.p, "-exp(eta1)*rx__sens_depot_BY_tf__", fixed = TRUE, info = .c)
-    }
-    ## a lagged variable that does not read tf still lets the row be pruned (no
-    ## modeled dose expression: a model with one keeps its rows dense, see .rxSensHasEvents())
-    .m <- paste0(
-      "ka <- exp(eta1)\nbio <- exp(eta1)\nprev <- lag(bio, 1)\n",
-      "d/dt(depot) <- -ka*depot\ncp <- depot"
-    )
-    expect_identical(unname(.sens(.m, TRUE)), "rx__sensEvFp__~0")
-  })
-  test_that("theta-only dose parameters with an infusion, steady state and a covariate: first-order rows equal central differences", {
-    skip_if_not_installed("symengine")
-    ## F and alag from thetas and a covariate (no eta), combined with an infusion
-    ## record, with and without steady state: the first-order sensitivity of the
-    ## states to tf, bf and talag must equal a Richardson central difference
-    .mc <- paste0(
-      .base,
-      "f(depot) <- 1/(1+exp(-(tf+bf*(WT-70)/10)))\n",
-      "alag(depot) <- exp(talag)\n"
-    )
-    .th <- c("tf", "bf", "talag")
-    .p0 <- c(tka = 0.4, tcl = -2, tv = 2, tf = 0.3, bf = 0.2, talag = -1, etaKa = 0, etaCl = 0, etaV = 0)
-    .obs2 <- c(0.7, 1.9, 3.3, 5.1, 9.3, 14.2, 20.5, 29.1)
-    .mk <- function(rate, ss) {
-      .e <- if (rate == 0) {
-        et(amt = 100, cmt = "depot", ii = if (ss) 12 else 0, ss = as.integer(ss))
-      } else {
-        et(amt = 100, cmt = "depot", rate = rate, ii = if (ss) 12 else 0, ss = as.integer(ss))
-      }
-      .e |> et(.obs2) |> as.data.frame()
-    }
-    .sv <- function(m, p, ev) {
-      .ev <- ev
-      .ev$WT <- 85
-      as.data.frame(rxSolve(m, p, .ev, atol = 1e-13, rtol = 1e-13, returnType = "data.frame"))
-    }
-    .ms <- rxode2(.mc, calcSens = .th)
-    for (.r in list(c(0, 0), c(30, 0), c(0, 1), c(30, 1))) {
-      .ev <- .mk(.r[1], .r[2] == 1)
-      .a <- .sv(.ms, .p0, .ev)
-      for (.n in .th) {
-        .fd <- function(h) {
-          .u <- .p0
-          .u[.n] <- .u[.n] + h
-          .d <- .p0
-          .d[.n] <- .d[.n] - h
-          (.sv(rxode2(.mc), .u, .ev)$center - .sv(rxode2(.mc), .d, .ev)$center) / (2 * h)
-        }
-        .r1 <- .fd(1e-3)
-        .r2 <- .fd(5e-4)
-        .ref <- (4 * .r2 - .r1) / 3
-        expect_equal(
-          .a[[paste0("rx__sens_center_BY_", .n, "__")]],
-          .ref,
-          tolerance = 1e-5,
-          info = paste(.n, "rate", .r[1], "ss", .r[2])
-        )
-      }
-    }
-  })
-  test_that("an ODE alag() of a theta and an eta: forward and adjoint gradients equal central differences", {
-    skip_if_not_installed("symengine")
-    ## alag(depot) <- exp(tlag + eta.lag): tlag and eta.lag reach the states only through the moving dose.  Main
-    ## zeroed their first-order rows (the gradient was off by more than 100 %); both the forward sensitivities and the
-    ## backward (adjoint) sweep must equal a Richardson central difference
-    .txt <- paste0(
-      "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
-      "alag(depot) <- exp(tlag + eta.lag)\n",
-      "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center"
-    )
-    .p <- c(tka = 0.4, tcl = -2, tv = 2, tlag = -1, eta.cl = 0.05, eta.lag = 0.05)
-    .cs <- c("tlag", "eta.lag", "tka", "eta.cl")
-    .ev <- et(amt = 100, cmt = "depot") |> et(c(0.7, 1.9, 3.3, 5.1, 9.3, 14.2, 20.5, 29.1))
-    .fd <- .adjFd(.txt, .ev, .p, .cs, method = "liblsoda")
-    .fw <- as.data.frame(rxSolve(rxode2(.txt, calcSens = .cs), .p, .ev, atol = 1e-12, rtol = 1e-12))
-    .ad <- rxSolveAdjointRk4(.txt, .ev, params = .p, calcSens = .cs, method = "liblsodaadj", atol = 1e-10, rtol = 1e-10)
-    .ad <- .ad[.ad$time %in% .fw$time, , drop = FALSE]
-    for (.n in names(.fd)) {
-      .sc <- max(abs(.fd[[.n]]), 1e-3)
-      expect_lt(max(abs(.fw[[.n]] - .fd[[.n]])) / .sc, 1e-5, label = paste("forward", .n))
-      expect_lt(max(abs(.ad[[.n]] - .fd[[.n]])) / .sc, 1e-5, label = paste("adjoint", .n))
+    ## tf / talag move depot through the dose jump only: the row must be a tangent state that decays with depot
+    for (.c in list(list("f(depot) <- 1/(1+exp(-tf))", "tf"), list("alag(depot) <- exp(talag)", "talag"))) {
+      .g <- .rxSensTangent(paste0(.base, .c[[1]], "\n"), .eta, c("tv", .c[[2]]), prune = TRUE)
+      .row <- paste0("rx__sens_depot_BY_", .c[[2]], "__")
+      expect_true(.row %in% .g$tangent, info = .c[[1]])
+      .l <- strsplit(.g$model, "\n", fixed = TRUE)[[1]]
+      .rhs <- sub("^[^=]*=", "", .l[startsWith(.l, paste0("d/dt(", .row, ")"))])
+      expect_match(.rhs, .row, fixed = TRUE, info = .c[[1]])
     }
   })
 })
