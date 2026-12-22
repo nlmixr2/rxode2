@@ -67,6 +67,8 @@ dde
 # partial differential equations (method of lines)
 pde
 pde-2d
+pde-solve
+pde-ui
 # simulation and random numbers
 random
 ui-simulation
