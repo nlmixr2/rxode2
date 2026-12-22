@@ -251,4 +251,18 @@ rxTest({
       et(c(6, 25))
     expect_equal(.solve(.m, .ev)$central, rep(100 / 24 / 0.1, 2), tolerance = 1e-6)
   })
+
+  test_that("an f() of 0 keeps its sensitivity for an infusion lasting ii", {
+    for (.f in c("fc", "fc*(1 + central/(50 + central))")) {
+      .txt <- paste0(
+        "f(depot) <- ",
+        .f,
+        "\nd/dt(depot) <- -0.8*depot\nd/dt(central) <- 0.8*depot - central/10\n"
+      )
+      .s <- .solve(rxode2(.txt, calcSens = "fc"), .ss(.ii), params = c(fc = 0))
+      expect_equal(.s$rx__sens_depot_BY_fc__[1:4], rep(100 / 24 / 0.8, 4), tolerance = 1e-6)
+      expect_equal(.s$rx__sens_central_BY_fc__[1:4], rep(100 / 24 / 0.1, 4), tolerance = 1e-6)
+      expect_equal(.s$rx__sens_depot_BY_fc__[8], 0, tolerance = 1e-6)
+    }
+  })
 })
