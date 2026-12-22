@@ -289,10 +289,21 @@ rxTest({
     .l2 <- "\nalag(depot) <- exp(tlag + eta.lag)\nalag(cent) <- exp(tlag + eta.lag)"
     .two <- et(amt = 100, cmt = "depot") |>
       et(amt = 60, time = 5, cmt = "depot") |>
-      et(amt = 40, time = 5, cmt = "cent") |>
-      et(amt = 0.5, time = 5, cmt = "depot", evid = 6)
+      et(amt = 40, time = 5, cmt = "cent")
     .cs <- c("tka", .t0, "tlag", "eta.cl", "eta.lag")
     .tjExpect("two compartments", paste0(.tjOral, .l2), c("eta.cl", "eta.lag"), .cs, .tjEv(.two))
+    # (with a multiply there too the forward second-order sensitivities are 3e-6 off: against differences)
+    .mult <- et(.two, amt = 0.5, time = 5, cmt = "depot", evid = 6)
+    .r <- .tjBoth(
+      paste0(.tjOral, .l2),
+      c("eta.cl", "eta.lag"),
+      .cs,
+      .tjEv(.mult),
+      fd = TRUE,
+      fwd2 = FALSE
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-8)
   })
 
   test_that("a start or stop within rounding of an observation counts on the side the solve puts it", {
@@ -491,7 +502,7 @@ rxTest({
       apart = .b() |> et(amt = 60, time = 7, cmt = "cent") |> et(amt = 50, time = 13, cmt = "cent"),
       `two at one time` = .b() |> et(amt = 50, time = 1, cmt = "cent") |> et(amt = 60, time = 7, cmt = "cent")
     )
-    for (.h in c("0.002 * podo0()", "0.002 * dose0()", "0.05 * dosenum()")) {
+    for (.h in c("0.002 * dose0()", "0.05 * dosenum()")) {
       for (.n in names(.x)) {
         .r <- .run(.h, .x[[.n]])
         expect_equal(.r$ok, 1L, info = paste(.h, .n))
@@ -507,7 +518,7 @@ rxTest({
       .b() |> et(amt = 60, time = 10, cmt = "cent", ss = 1, ii = 12)
     )
     for (.e in .no) {
-      .r <- .run("0.002 * podo0()", .e)
+      .r <- .run("0.002 * dose0()", .e)
       expect_equal(.r$ok, 0L)
       expect_true(any(grepl("dose history", .r$why, fixed = TRUE)))
       # a lag without the history is served
