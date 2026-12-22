@@ -3307,8 +3307,10 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
     if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
     int infEidx = getDoseNumberFromIndex(ind, raw);
     if (infEidx < 0) break;
+    // a pushed dose's f() that reads no state may be NA (its duration is kept)
+    int naOk = startRaw >= ind->n_all_times_orig && !(rx->needSort & needSortFState);
     double t = ind->timeThread[startRaw] +
-      getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, yp, 0);
+      getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, yp, naOk);
     if (!ISNA(t) && t != ind->timeThread[raw]) {
       ind->timeThread[raw] = t;
       changed = 1;
