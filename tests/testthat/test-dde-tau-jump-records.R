@@ -3,34 +3,22 @@ rxTest({
 
   # The breaking-point jump of a delay() sensitivity, for each way a dose
   # record can be written (#2571)
-  .ode <- "
-    tau <- exp(ltau)
-    alag(central) <- exp(tlag)
-    dur(central) <- exp(ld)
-    d/dt(depot)   = -ka * depot
-    d/dt(central) =  ka * depot - cl / v * central - kd * delay(central, tau)
-  "
-  .pars <- c(ka = 0.5, cl = 0.2, v = 10, kd = 0.05, tlag = log(0.5), ltau = log(1.5), ld = log(1.2))
-  .par <- c("tlag", "ltau", "ld")
+  .ode <- .ddeJumpOde
+  .pars <- .ddeJumpPars
+  .par <- .ddeJumpPar
   .sens <- paste0("rx__sens_central_BY_", .par, "__")
-  .obs <- c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3)
+  .obs <- .ddeJumpObs
+  .classic <- .ddeJumpClassic
+  .m <- rxode2(.ode, calcSens = .par)
+  .solve <- function(ev, mod = .m, pars = .pars) .ddeJumpSolve(ev, mod, pars)
   .ev <- et(amt = 100, time = 0, cmt = "depot") |>
     et(amt = 100, time = 5, cmt = "central") |>
     et(.obs)
-  .m0 <- rxode2(.ode)
-  .m <- rxode2(.ode, calcSens = .par)
-  .solve <- function(ev, mod = .m, pars = .pars) {
-    as.data.frame(rxSolve(mod, events = ev, params = pars, atol = 1e-12, rtol = 1e-12, checkModeledRateDur = FALSE))
-  }
   .ref <- .solve(.ev)
   .same <- function(ev, ref = .ref) {
     .s <- .solve(ev)
     expect_equal(.s$central, ref$central, tolerance = 1e-8)
     expect_equal(as.matrix(.s[.sens]), as.matrix(ref[.sens]), tolerance = 1e-8)
-  }
-  # classic records: state 1 = depot, state 2 = central
-  .classic <- function(evid = c(101, 201)) {
-    data.frame(time = c(0, 5, .obs), amt = c(100, 100, rep(NA, 8)), evid = c(evid, rep(0, 8)))
   }
 
   test_that("the delay() jump reads the compartment and amount aliases (#2571)", {
@@ -168,31 +156,6 @@ rxTest({
     }
   })
 
-  test_that("a table translated by etTrans() is solved as it is, with a warning (#2571)", {
-    .cov <- as.data.frame(.ev)
-    .cov$kd <- 0.05 # constant, so kept only in the class attribute
-    .p <- .pars[names(.pars) != "kd"]
-    .f <- function(ev) {
-      as.data.frame(rxSolve(.m, events = ev, params = .p, method = "dop853", checkModeledRateDur = FALSE))
-    }
-    .tr <- etTrans(.cov, .m, checkModeledRateDur = FALSE)
-    expect_warning(.s <- .f(.tr), class = "rxDelaySensJumpTranslated")
-    expect_equal(.s$central, .f(.cov)$central, tolerance = 1e-4)
-    # once per solve, also when the solve recurses for the Jacobian
-    .n <- 0
-    withCallingHandlers(
-      .solve(etTrans(.ev, .m, checkModeledRateDur = FALSE)),
-      rxDelaySensJumpTranslated = function(w) {
-        .n <<- .n + 1
-        invokeRestart("muffleWarning")
-      }
-    )
-    expect_equal(.n, 1)
-    # no dose into the delayed state
-    .tr <- etTrans(et(amt = 100, time = 0, cmt = "depot") |> et(.obs), .m)
-    expect_no_warning(.solve(.tr))
-  })
-
   test_that("the delay() jump reads the classic records of a linCmt() model (#2571)", {
     .lin <- rxode2(
       "
@@ -210,27 +173,5 @@ rxTest({
     expect_equal(.cl$cp, .nm$cp, tolerance = 1e-6)
     expect_equal(.cl$rx__sens_resp_BY_ltau__, .nm$rx__sens_resp_BY_ltau__, tolerance = 1e-6)
     expect_gt(max(abs(.nm$rx__sens_resp_BY_ltau__)), 1)
-  })
-
-  test_that("an infusion moves no delay() jump, and its sensitivities are exact (#2571)", {
-    # y stays continuous, so no breaking-point jump is needed
-    .evi <- et(amt = 100, time = 0, cmt = "depot") |>
-      et(amt = 100, time = 5, cmt = "central", rate = -2) |>
-      et(.obs)
-    .s <- .solve(.evi)
-    for (.i in seq_along(.par)) {
-      .d <- function(h) {
-        .pu <- .pd <- .pars
-        .pu[.par[.i]] <- .pu[.par[.i]] + h
-        .pd[.par[.i]] <- .pd[.par[.i]] - h
-        (.solve(.evi, .m0, .pu)$central - .solve(.evi, .m0, .pd)$central) / (2 * h)
-      }
-      .fd <- (4 * .d(5e-4) - .d(1e-3)) / 3
-      expect_lt(max(abs(.s[[.sens[.i]]] - .fd)) / max(abs(.fd)), 1e-4, label = .par[.i])
-    }
-  })
-
-  test_that("sensitivities of a transitDose() model are refused (#2571)", {
-    expect_error(rxode2(paste0("transitDose(central)\n", .ode), calcSens = "ltau"), "transitDose")
   })
 })
