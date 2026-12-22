@@ -937,8 +937,9 @@ static inline double *fixedRateFState(int startRaw, rx_solve *rx, rx_solving_opt
 // record with the state yp (fixedRateFState()), with the dose history as it
 // stands (reset while sorting, the start counted once it has run, see
 // refreshFixedRateStopAtDose()).  With provisional (a read the start's run
-// replaces), an f() that gives no time to stop at keeps the duration instead
-// of failing the solve or stopping before the start.
+// replaces, or one of the output pass) an NA f() keeps the duration instead of
+// failing the solve.  While sorting, the state is read only when f() needs it,
+// and then a time before the start or at infinity keeps the duration too.
 static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_solve *rxp,
                                          rx_solving_options_ind *ind, double *yp,
                                          int provisional) {
@@ -949,13 +950,18 @@ static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_s
   int oCmt = ind->cmt;
   double iiStop = getIi(ind, idx);
   if (iiStop < 0.0) ind->cmt = (int)(-iiStop + 0.5) - 1;
-  double f = getAmtAtRecordShiftNA(ind, ind->idose[infBidx], 1.0,
-                                   fixedRateFState(ind->idose[infBidx], rxp, op, ind, yp),
+  int startRaw = ind->idose[infBidx], sorting = provisional && !ind->inLhs;
+  double *yF = fixedRateFState(startRaw, rxp, op, ind, yp);
+  double f = getAmtAtRecordShiftNA(ind, startRaw, 1.0, sorting ? rxp->ypNA : yF,
                                    0.0, !provisional);
+  if (sorting && ISNAN(f)) {
+    f = getAmtAtRecordShiftNA(ind, startRaw, 1.0, yF, 0.0, 0);
+    if (!(R_FINITE(f) && f >= 0)) f = 1.0;
+  }
   ind->cmt = oCmt;
   ind->idx = oIdx;
-  if (provisional) {
-    if (!(R_FINITE(f) && f >= 0)) f = 1.0;
+  if (ISNA(f) && provisional) {
+    f = 1.0;
   } else if (ISNA(f)){
     int newBadSolve = 1;
 #pragma omp atomic write
@@ -995,8 +1001,14 @@ static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_option
     // the stop is the start's lagged time plus F*duration, with f() read at
     // the start's record, and alag() too with doseAtRecord
     double tB = getInfusionStartLag(infBidx, rx, op, ind, yp);
-    return tB + getInfusionRateFDur(idx, infBidx, infEidx, rxp, ind, yp,
-                                    ind->inLhs || isFixedRateStopReread(infBidx, rxp, ind));
+    int reread = isFixedRateStopReread(infBidx, rxp, ind);
+    double dur = getInfusionRateFDur(idx, infBidx, infEidx, rxp, ind, yp, ind->inLhs || reread);
+    if (reread && !ind->inLhs && dur >= 0) {
+      // tB reads the stop's alag(): keep the stop after its start, whose run moves it
+      double tOn = ind->timeThread[ind->idose[infBidx]];
+      if (tB + dur < tOn) return tOn;
+    }
+    return tB + dur;
   } else {
     /* Rf_errorcall(R_NilValue, "Corrupted events."); */
     if (!(ind->err & rxErrCorruptET2)){
