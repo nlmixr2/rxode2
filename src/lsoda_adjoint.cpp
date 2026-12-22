@@ -3729,6 +3729,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (mrc > 0 && np > 0 && !mlt.fam.empty()) spBad = true;
             // (-1: the costate feed is still formed; its pair rows are NA)
             const bool mFeed = mrc == 1 || mrc == -1;
+            // (not formed: the costate of x_c lacks sum_d m_d nu_{S_d} and those parameter terms wherever a recorded
+            // tangent of x_c has a costate)
+            if (mrc < 0 && np > 0 && E.cmt < (int)lsFam.size())
+              for (int k = 0; k < nSet && !spBad; ++k)
+                for (int v : lsFam[E.cmt]) if (valZ(P, V, k, v) != 0.0) { spBad = true; break; }
             if (mFeed) multX(P, V);
             if (mrc == -1 && np > 0) for (int k = 0; k < nSet; ++k) if (mxPhi[k] != 0.0) spBad = true;
             if (E.type == 5 && prOn) doseX(P, V, E, tBack, yBack);   // (a replace sets x_c = F amt: the bolus's term)
