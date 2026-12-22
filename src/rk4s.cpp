@@ -179,10 +179,11 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool cut = false; };   // ended by a reset or steady-state dose that cancelled it: its end does not move
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
-// modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
-static inline void rk4sCutModeledWindows(std::vector<rk4s_infus> &infus, size_t step, double t) {
+// windows still open that started before t end at that record, at a time that does not move with the parameters.  (A reset
+// passes t = Inf: it also cancels an infusion that an earlier record of the same time started.)
+static inline void rk4sCutWindows(std::vector<rk4s_infus> &infus, size_t step, double t) {
   for (size_t w = 0; w < infus.size(); ++w)
-    if (!infus[w].fixed && infus[w].offStep == (size_t)-1 && infus[w].tOn < t) { infus[w].offStep = step; infus[w].cut = true; }
+    if (infus[w].offStep == (size_t)-1 && infus[w].tOn < t) { infus[w].offStep = step; infus[w].cut = true; }
 }
 
 // window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
@@ -10577,12 +10578,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (_evCur == 3) {                                  // reset -> lambda := 0
           rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = 0; _d.amt = 0.0; _d.type = 3;
           doseRec.push_back(_d);
-          rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
+          rk4sCutWindows(infusRec, rec.nStep(), R_PosInf);
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if (_wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF)
-            rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
+            rk4sCutWindows(infusRec, rec.nStep(), xout);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());

@@ -83,6 +83,27 @@ rxTest({
       }
     }
   })
+  test_that("a fixed-duration or fixed-rate infusion with a modeled f() cancelled by an ss dose or a reset", {
+    # f() scales the rate of a fixed duration only while the infusion runs and moves the end of a fixed rate only when
+    # it is reached.  First a reset and a second dose, then ss doses, then a reset at the infusion's own start time.
+    .txt <- paste0(.base, "\nf(center) <- exp(tf)")
+    .pF <- c(.p, tf = -0.3)
+    .inf <- list(et(amt = 60, cmt = "center", dur = 5.5), et(amt = 60, cmt = "center", rate = 7))
+    for (.i in seq_along(.inf)) {
+      .cases <- list(
+        .inf[[.i]] |> et(time = 5.1, evid = 3) |> et(amt = 100, time = 5.1, cmt = "depot") |> et(.obs),
+        .inf[[.i]] |> et(amt = 100, time = 5.1, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+        .inf[[.i]] |> et(amt = 100, time = 5.1, cmt = "depot", ii = 12, ss = 2) |> et(.obs),
+        .inf[[.i]] |> et(time = 0, evid = 3) |> et(amt = 100, time = 2, cmt = "center", dur = 3) |> et(.obs)
+      )
+      for (.k in seq_along(.cases)) {
+        .fd <- .adjFd(.txt, .cases[[.k]], .pF)
+        for (.m in c("liblsodaadj", .oneStep)) {
+          expect_lt(.run(.txt, .cases[[.k]], .pF, .m, .fd), 1e-6, label = paste("infusion", .i, "case", .k, .m))
+        }
+      }
+    }
+  })
   test_that("the running infusion's window is served (not declined) when its stop is cancelled", {
     .r <- .run(paste0(.base, "\ndur(center) <- exp(td)"), .ev(-2, 2), c(.p, td = log(5.5)))
     expect_true(is.finite(.r) && .r < 1e-6)
