@@ -5661,7 +5661,9 @@ extern "C" void handleSSinf8(int *neq,
                              double *rateOn,
                              double *xout2,
                              double *xp2,
-                             int *canBreak) {
+                             int *canBreak,
+                             int *notConverged) {
+  *notConverged = 0;
   ind->ssTime = *xp2;
   if (canHandleSSLinear(op, ind, ind->idose[*infBixds])) {
     // only a linear solved, use calculated steady state instead of
@@ -5750,8 +5752,9 @@ extern "C" void handleSSinf8(int *neq,
     *xp2=*xout;
     *istate=1;
   }
-  // the step count actually run, which the user's minSS/maxSS do not fix
-  if (ranOut) ssNotConverged(minSS, maxSS, ind->rc[0]);
+  // the step count actually run, which the user's minSS/maxSS do not fix; the
+  // caller warns when it keeps this solve
+  *notConverged = ranOut && minSS < maxSS;
   ind->ssTime = NA_REAL;
 }
 
@@ -5922,18 +5925,20 @@ static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixed
 }
 
 // The rate a steady-state fixed duration lasting ii reads at a state, and with event
-// sensitivities its dF/dp row: when either moves with the state, one constant rate is
+// sensitivities its dF/dp row and whether f() has higher-order ones: when any moves with the state, one constant rate is
 // not the regimen, and each interval's start has to read it (rxode2#2864)
 struct ssInfDurRead {
   double on = 0.0, off = 0.0;
+  int moves2 = 0;
   std::vector<double> dFr;
   ssInfDurRead(rx_solving_options_ind *ind, int id, int infB, int infE, double tF, double *yp) {
     ssInfDurRates(ind, infB, infE, yp, &on, &off);
     if (!_esOn() || _rxEsNParam <= 0) return;
     rxMemAssign(fixed, dFr, _rxEsNParam, 0.0);
     if (!esSSFilldF(ind, id, ind->cmt, tF, yp, dFr.data())) rxSolverFail(ind);
+    if (_rxEsNParam2 > 0) moves2 = esSSFullIiFMoves(ind, id, ind->cmt, tF, yp, dFr.data());
   }
-  bool operator!=(const ssInfDurRead &o) const { return on != o.on || dFr != o.dFr; }
+  bool operator!=(const ssInfDurRead &o) const { return on != o.on || moves2 != o.moves2 || dFr != o.dFr; }
 };
 
 // After the start that follows the cycles of a fixed duration longer than ii: the
@@ -6686,6 +6691,7 @@ void handleSS(int *neq,
       double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
       bool readsF = isFixedDur && !doSSinf && !isSameTimeOp(dur, 0.0) && (rx->needSort & needSortF);
       std::vector<double> yPre;
+      int notConverged = 0;
       if (readsF) {
         // one interval at the rate read now, the first cycle: a rate that moves
         // over it is solved with cycles, not first at a constant rate
@@ -6738,7 +6744,8 @@ void handleSS(int *neq,
                      &rateOn,
                      &xout2,
                      &xp2,
-                     &canBreak);
+                     &canBreak,
+                     &notConverged);
         if (readsF && ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) !=
             ssInfDurRead(ind, id, infBixds2, infEixds, tF, yPre.data())) {
           // f() moved only later: start over with cycles
@@ -6746,6 +6753,8 @@ void handleSS(int *neq,
           std::copy(yPre.begin(), yPre.end(), yp);
           std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
           *istate = 1;
+        } else if (notConverged) {
+          ssNotConverged(0, 1, ind->rc[0]);
         }
       }
       if (rateMoved) {

@@ -221,4 +221,18 @@ rxTest({
     .s <- .solve(rxode2(.txt, calcSens = "fc"), .ss(.ii), params = .p)
     expect_equal(.s$rx__sens_central_BY_fc__, (.up$central - .dn$central) / 2e-4, tolerance = 1e-5)
   })
+
+  test_that("a constant-rate solve that is not kept does not warn", {
+    # f() falls only after the first interval, and the first rate has no steady state
+    .m <- rxode2(
+      "
+      f(central) <- 1/(1 + (central > 60)*(central - 60)/60)
+      d/dt(central) <- -3*central/(5 + central)
+    "
+    )
+    .ev <- function(...) et(amt = 100, dur = .ii, cmt = "central", ii = .ii, ...) |> et(.obs)
+    expect_no_warning(.s <- .solve(.m, .ev(time = .t0, ss = 1)))
+    .r <- .solve(.m, .ev(time = .t0 - 100 * .ii, addl = 100))
+    expect_equal(.s$central, .r$central, tolerance = 1e-5)
+  })
 })
