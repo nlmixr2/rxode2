@@ -297,6 +297,7 @@ static int lsKeepQuery(int what, int sub) {
 extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
   // (liblsoda keeps its record here, the solvers that write rxStepRec.h's in rxStepRec.cpp: a subject has one of them)
   if (what >= 5 && what <= 7) return std::max(lsKeepQuery(what, sub), rxStepKeepAsk(what, sub));
+  if (what == 10) { rxStepKeepCtl(what, sub, lay); return 0; }
   if (what >= 0 && what <= 4) rxStepKeepCtl(what, sub, lay);
   if (what == 0) {   // (a new objective: nothing kept earlier is replayed)
     for (lsKeepSlot &K : lsKeepStore) K.valid = false;
