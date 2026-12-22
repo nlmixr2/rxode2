@@ -75,7 +75,7 @@ rxTest({
 
   .ssL <- function(d, ss = 1) et(amt = 10 * d, rate = 10, time = 1, ii = 4, ss = ss, cmt = "center")
   for (.l in c(0.5, 2.7)) {
-    for (.d in c(2, 6, 10.4)) {
+    for (.d in c(2, 4, 6, 8, 10.4)) {
       for (.r in c(7, 40)) {
         test_that(paste("a later reset keeps the lag terms of applied doses: lag", .l, "duration", .d, "reset", .r), {
           .p <- .pL
@@ -105,4 +105,15 @@ rxTest({
       })
     }
   }
+
+  test_that("an interval-long steady-state infusion whose rate or end moves with f() is refused, not wrong", {
+    for (.i in .inf) {
+      .ev <- et() |> .i(1, 4, ii = 4, ss = 1) |> et(.obs)
+      .a <- suppressWarnings(try(
+        rxSolveAdjointRk4(.txtF, .ev, params = .pF, calcSens = names(.pF), method = "liblsodaadj"),
+        silent = TRUE
+      ))
+      expect_true(inherits(.a, "try-error") || anyNA(.a$rx__sens_center_BY_tf__))
+    }
+  })
 })

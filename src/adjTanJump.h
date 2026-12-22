@@ -266,6 +266,7 @@ struct rxAdjRecList {
   std::vector<int> stopOf, pos;      // per infusion the raw record of its stop (-1: none); raw record -> position
   std::vector<char> runs;            // per infusion, while the list is walked: it runs
   std::vector<rxAdjHit> ss;          // the steady-state doses
+  std::vector<int> flat;             // an infusion of each whose infusions last their interval
   std::vector<double> y, ym, yp, fm, df, v, G, JM, JP, ft;
   rxAdjTimeDiff td;
   rxAdjRecList(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
@@ -373,9 +374,11 @@ struct rxAdjRecList {
     ss.push_back(h);
     if (kind < 0 || h.ss.rate == 0.0) return true;
     if (h.ss.start < 0 || h.ss.stop < 0 || h.ss.rateOn == 0.0 || getIi(ind, h.ss.stop) < 0.0) return false;
-    // One that lasts ii: the one before it ends at this dose.  The solve goes on at the constant rate and pushes no such
-    // stop (it does for a longer multiple of ii), but it moves with the duration like the others
-    const bool ends = isSameTime(h.ss.dur, h.ss.ii);
+    // One that lasts ii: the one before it ends as it starts.  The solve goes on at the constant rate and pushes no
+    // such stop (it does for a longer multiple of ii), but it moves with the duration.  With a lag they meet at the
+    // lagged start, where the solve does not stop: nothing moves there with the lag alone
+    const bool full = isSameTime(h.ss.dur, h.ss.ii), ends = full && h.ss.lag == 0.0;
+    if (full) flat.push_back((int)W.size());
     for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
       open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
     if (ends) {
@@ -415,7 +418,7 @@ struct rxAdjRecList {
       winOk = applied(h, i) && winOk;
     }
     if (winOk) return;
-    W.clear(); ss.clear(); bad = false;
+    W.clear(); ss.clear(); flat.clear(); bad = false;
     for (int i = 0; i < (int)R.size(); ++i) if (R[i].sw != 0) { R[i].c = R[i].win = -1; R[i].sw = 0; }
   }
   // the rate right after the steady-state dose in place i, also of its infusions that end at that very time
@@ -516,9 +519,19 @@ struct rxAdjRecList {
     for (int i = 0; i < ind->n_all_times; ++i) if (rxAdjDoseCmt(ind, i) >= 0 && etaIn(eng, i)) return true;
     return false;
   }
-  // why the tangents cannot be served (NULL: they can)
+  // the constant steady state has no term for f() of a fixed infusion, nor for a moving end that a lag shifts
+  static bool flatMoves(const rxAdjTanWin &w) {
+    if (w.kind != rxTanFixRate && w.kind != rxTanFixDur) return false;
+    auto any = [](const std::vector<double> &v) {
+      return std::any_of(v.begin(), v.end(), [](double x) { return x != 0.0; });
+    };
+    return any(w.R1) || any(w.D1);
+  }
+  // why the subject cannot be served (NULL: it can)
   template <class E> const char *declined(E &eng) {
     if (bad) return "the infusions the reversal knows do not add up to the infusion rates of the solve";
+    for (int w : flat) if (flatMoves(W[w]))
+      return "a steady-state infusion as long as its interval whose rate or end moves with a parameter has no term yet";
     const bool served = winOk && ss.empty();   // (the period of a steady state has no tangent jumps yet)
     if (L.nP == 0 || (served && op->adjDlagOff < 0)) return NULL;
     if (!served) return !etaAny(eng) ? NULL :
