@@ -608,11 +608,16 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->whI = whI;
     ind->wh0 = wh0;
   }
+  // How far the reset record raw moves the model's time back.  Only resets of the
+  // event table can restart time; a pushed one happens at the time it is given.
+  static inline double rxResetShift(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
+    return raw < ind->n_all_times_orig ? rx->maxShift : 0.0;
+  }
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
     countExtraDosesBeforeReset(ind, op, *xp, *xout);
-    ind->curShift -= rx->maxShift;
+    ind->curShift -= rxResetShift(rx, ind, ind->ix[ind->idx]);
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     dropInfDurOn(ind);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
