@@ -12,7 +12,7 @@
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
-extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
+#include "rxStepRec.h"   // rxStepKeptBytes()
 
 extern "C" rx_solve *getRxSolve_(void);
 
@@ -308,7 +308,7 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
                                Named("adjointSweep") = 0.0,
-                               Named("adjointKeep") = rxAdjKeptBytes());
+                               Named("adjointKeep") = (double)rxStepKeptBytes());
 }
 
 //' Report the bytes of ros4's per-thread stepper scratch
