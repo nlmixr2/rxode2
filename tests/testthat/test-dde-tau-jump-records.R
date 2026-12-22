@@ -193,5 +193,19 @@ rxTest({
     .d <- as.data.frame(.dose(5, "central"))
     names(.d)[names(.d) == "cmt"] <- "state"
     expect_error(.solve(.d), class = "rxDelaySensJumpError")
+    # a record without a time is ignored
+    .d <- as.data.frame(.dose(5, "central"))
+    .d$time[.d$evid %in% 5] <- NA
+    expect_no_error(suppressWarnings(.solve(.d)))
+    # deSolve: 1 = replace, 3 = multiply
+    for (.method in c(1, 3)) {
+      .d <- data.frame(
+        time = c(0, 5, .obs),
+        var = c("depot", "central", rep("central", 8)),
+        value = c(100, 3, rep(0, 8)),
+        method = c(2, .method, rep(0, 8))
+      )
+      expect_error(.solve(.d), class = "rxDelaySensJumpError")
+    }
   })
 })
