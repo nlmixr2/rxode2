@@ -2309,7 +2309,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rk4s_ss1Ev E; E.inf = true; E.infCmt = _lsSsCmt; E.onSteps = lsSsOnSteps;
         E.fixed = _lsSsFixed; E.fixW = _lsSsFixW; E.fixW2 = _lsSsFixW2;
         E.mdl = _lsSsMdl; E.mdlAmt = _lsSsMdlAmt; E.mdlAmtRaw = _lsSsMdlAmtRaw; E.rate = _lsSsRate;   // a modeled rate()/dur(): dR/dp forcing and the moving ON->OFF boundary
-        lsIc.haveWsFC = lsIc.makeForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC, true);
+        lsIc.haveWsFC = lsIc.makeForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC);
       }
       if (lsMono && _lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0)   // the lagged infusion's start / stop times move with the lag
         lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, _lsSsCmt, 0, 0.0, lagHookStep, lagFd, Asc, lsIc.wsFC);
@@ -4143,6 +4143,206 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
   lsAdjSelfCheckFlush();
   if (abort == 1) { op->abort = 1; par_progress(cur, nsolve, curTick, cores, t0, 1); }
   else if (displayProgress && curTick < 50) par_progress(nsolve, nsolve, curTick, cores, t0, 0);
+}
+
+
+// ---- the one-step engines on a companion-only expansion (layout adjoint = 2, src/rk4s.cpp) ------------------------
+// ind_rk4s_0 reads the dense J / F_p (and dose, dJ/dtheta, dJ/dy) blocks from ind->lhs after its calc_lhs calls.  For
+// this layout they are rows of the Jacobian companion: a stand-in buffer replaces ind->lhs for the solve and the
+// companion's rows (lsAdjSp, as liblsodaadj reads them) are scattered into it after every calc_lhs (rxAdjLhsFn).
+// dJ/dtheta and dJ/dy (stiff methods) are the companion's second-derivative rows (equation, state, state or parameter).
+#include "rk4sBlk.h"
+struct rk4sSpHold {
+  lsAdjSp sp;
+  struct Ten { int k, jp, jy; };
+  std::vector<Ten> ten;
+  std::vector<double> lhsV;
+  bool skipFill = false;   // the caller reads sp.J() itself: no dense scatter
+  // output seed o, target (a state, or nBase + parameter), the companion state of the gradient entry
+  struct Cov { int o, to, k; };
+  std::vector<Cov> cov;
+  bool hooked = true;   // false: only the output covers are read (the model carries its dense lhs)
+  // the dose history (lsAdjDoseGet) the forward solve had at each observation record, so an output's explicit terms
+  // (tad(), tlast() ...) read the record's history, not the end of the solve's
+  std::vector<int> snapRec; std::vector<double> snapV; int snapNc = 0, nSnap = 0;
+  void snapAlloc(const rx_solving_options_ind *i) {
+    int n = 0;
+    for (int k = 0; k < i->n_all_times; ++k) n += getEvid(i, i->ix[k]) == 0;
+    rxMemAssign(adjointSweep, snapRec, (size_t)n, 0);
+    snapV.clear();
+  }
+  // the output gradients (rows 2 h2Nb + nOut ..): the covers and explicit terms of output seeds (rk4sSpCover)
+  void covList() {
+    const rk4sAdjSt &As = rk4sAdj();
+    for (size_t e = 0; As.pairSeedCover && e < As.h2.size() / 4; ++e) {
+      const int *q = &As.h2[4 * e];
+      const int o = q[0] - 2 * As.h2Nb - As.h2NOut;
+      // the target is a state or nBase + a parameter: anything else would write past cov / mu
+      if (q[0] < RXADJ_DROW && o >= 0 && o < As.pairNOut && q[1] >= 0 && q[1] < nB + np) cov.push_back({o, q[1], q[3]});
+    }
+  }
+  rx_solving_options_ind *ind = NULL; double *lhsSave = NULL;
+  int jpOff = -1, jyOff = -1, nB = 0, np = 0;
+  static void hook(void *c, double t, const double *y, double *lhs) {
+    rk4sSpHold *h = (rk4sSpHold *)c;
+    h->sp.eval(t, y);
+    if (h->skipFill) return;
+    h->sp.fill(lhs);
+    if (!h->ten.empty()) {
+      const double *H = h->sp.H2();
+      for (const Ten &e : h->ten) { if (e.jp >= 0) lhs[e.jp] = H[e.k]; if (e.jy >= 0) lhs[e.jy] = H[e.k]; }
+    }
+  }
+};
+static thread_local rk4sSpHold *rk4sSpCur = NULL;   // this thread's open companion
+// the second-derivative entries (dJ/dy at jyOff, dJ/dtheta at jpOff) the companion fills
+static void rk4sSpTenList(rk4sSpHold *h, int nBase, int np) {
+  const rk4sAdjSt &As = rk4sAdj();
+  for (size_t e = 0; e < As.h2.size() / 4; ++e) {
+    const int *q = &As.h2[4 * e];
+    if (q[0] < 0 || q[0] >= nBase || q[0] >= As.h2Nb || q[1] >= nBase) continue;
+    const int i = q[0], u = q[1], r = q[2];
+    if (r < nBase) {
+      if (h->jyOff < 0) continue;
+      h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + u) * nBase + r});
+      if (u != r) h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + r) * nBase + u});
+    } else if (r < nBase + np && h->jpOff >= 0) {
+      h->ten.push_back({q[3], h->jpOff + (i * nBase + u) * np + (r - nBase), -1});
+    }
+  }
+}
+extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff) {
+  if (rxAdjLhsFn != NULL) return NULL;   // a liblsodaadj reversal already holds the hook
+  std::unique_ptr<rk4sSpHold> h(new rk4sSpHold());
+  if (!h->sp.init(ind, cSub, nBase, np, eff) || h->sp.nB != nBase) return NULL;
+  const int o6[6] = {op->adjDfOff, op->adjDlagOff, op->adjDrateOff, op->adjDx0Off, op->adjFxOff, op->adjFpOff};
+  int mx = std::max(op->nlhs, 0);
+  for (int b = 0; b < 6; ++b) { h->sp.off[b] = o6[b]; mx = std::max(mx, o6[b] + nBase * std::max(nBase, np)); }
+  h->sp.nBaseL = nBase;
+  h->jpOff = op->adjJpOff; h->jyOff = op->adjJyOff; h->nB = nBase; h->np = np;
+  h->snapAlloc(ind);
+  if (h->jpOff >= 0) mx = std::max(mx, h->jpOff + nBase * nBase * np);
+  if (h->jyOff >= 0) mx = std::max(mx, h->jyOff + nBase * nBase * nBase);
+  if (h->jpOff >= 0 || h->jyOff >= 0) rk4sSpTenList(h.get(), nBase, np);
+  h->covList();
+  rxMemAssign(adjointSweep, h->lhsV, (size_t)mx + 1, 0.0);
+  h->ind = ind; h->lhsSave = ind->lhs;
+  rk4sSpCur = h.get();
+  ind->lhs = h->lhsV.data();
+  rxAdjLhsFn = rk4sSpHold::hook; rxAdjLhsCtx = h.get();
+  return h.release();
+}
+// A model that carries its dense derivative blocks (adjoint = 1) keeps its lhs: only the output seeds' covers read the
+// companion (rk4sSpCover)
+extern "C" void *rk4sSpCoverOpen(rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff) {
+  std::unique_ptr<rk4sSpHold> h(new rk4sSpHold());
+  if (!h->sp.init(ind, cSub, nBase, np, eff) || h->sp.nB != nBase) return NULL;
+  h->nB = nBase; h->np = np; h->ind = ind; h->hooked = false;
+  h->snapAlloc(ind);
+  h->covList();
+  rk4sSpCur = h.get();
+  return h.release();
+}
+// row a of block r into the pattern P (m0: block 0's x-x slots), or false when it is not block structured
+static bool rk4sSpBlkRow(const lsAdjSp &sp, int n, int r, int a, const std::vector<int> &m0, rk4sSpPat &P) {
+  const int i = r * n + a;
+  int nd = 0;
+  for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
+    const int t = sp.rw[e].a, k = sp.rw[e].k;
+    if (t >= sp.nB) { P.fpRow.push_back(i); P.fpP.push_back(t - sp.nB); P.fpK.push_back(k); P.fpB.push_back(r);
+      continue; }
+    const int c = t / n, b = t % n;
+    if (c == 0) {
+      if (r == 0) { P.fxA.push_back(i); P.fxJ.push_back(b); P.fxK.push_back(k); }
+      else { P.cpRow.push_back(i); P.cpJ.push_back(b); P.cpK.push_back(k); P.cpB.push_back(r); }
+    } else if (c == r) {
+      if (m0[(size_t)a * n + b] != k) return false;
+      ++nd;
+    } else return false;
+  }
+  if (r >= 1) { int n0 = 0; for (int b = 0; b < n; ++b) n0 += m0[(size_t)a * n + b] >= 0; if (nd != n0) return false; }
+  return true;
+}
+// the block pattern of a companion-only z = (x, dx/deta) model (n plain states, nb blocks, np parameters) from the
+// companion's rows, or false when the entries are not block structured with shared value slots
+bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P) {
+  if (p == NULL) return false;
+  const lsAdjSp &sp = ((rk4sSpHold *)p)->sp;
+  if (sp.nB != n * nb || sp.np != np || sp.rowPtr.size() != (size_t)sp.nB + 1) return false;
+  P = rk4sSpPat(); P.n = n; P.nb = nb; P.np = np; P.nJ = sp.nJ;
+  // block 0's x-x entries (a, b) -> slot; every other block's diagonal entries must be the same set
+  std::vector<int> m0((size_t)n * n, -1);
+  for (int i = 0; i < n; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
+    const int t = sp.rw[e].a;
+    if (t < n) m0[(size_t)i * n + t] = sp.rw[e].k;
+    else if (t < sp.nB) return false;   // block 0 couples to no sensitivity block
+  }
+  for (int r = 0; r < nb; ++r) for (int a = 0; a < n; ++a) {
+    if (!rk4sSpBlkRow(sp, n, r, a, m0, P)) return false;
+  }
+  return true;
+}
+// the second-derivative entries (dJ/dtheta, dJ/dy) as lhs-style indices with their value slots
+void rk4sSpTenGet(void *p, rk4sSpTen &T) {
+  const rk4sSpHold *h = (rk4sSpHold *)p;
+  T = rk4sSpTen();
+  for (const rk4sSpHold::Ten &e : h->ten) {
+    T.nH = std::max(T.nH, e.k + 1);
+    if (e.jp >= 0) { T.jpQ.push_back(e.jp - h->jpOff); T.jpK.push_back(e.k); }
+    if (e.jy >= 0) { T.jyQ.push_back(e.jy - h->jyOff); T.jyK.push_back(e.k); }
+  }
+}
+const double *rk4sSpHv(void *p) { return ((rk4sSpHold *)p)->sp.H2(); }
+// the stage Jacobian values (nJ) of the last companion call; the dense scatter off / on
+const double *rk4sSpJv(void *p) { return ((rk4sSpHold *)p)->sp.J(); }
+void rk4sSpSkipFill(void *p, bool on) { ((rk4sSpHold *)p)->skipFill = on; }
+// The cover and explicit terms of one observation's output seeds: cov[state] += sum_o seed_o dG_o/d state,
+// mu[p] += sum_o seed_o dG_o/d p at the record's state z (the record's covariates are read); 0 without a companion
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu) {
+  rk4sSpHold *h = rk4sSpCur;
+  if (h == NULL) return 0;
+  const int idx0 = h->ind->idx; h->ind->idx = rec;
+  // the dose history of this record, not the final one
+  std::vector<double> dEnd;
+  auto sr = std::lower_bound(h->snapRec.begin(), h->snapRec.begin() + h->nSnap, rec);
+  const bool haveD = sr != h->snapRec.begin() + h->nSnap && *sr == rec;
+  const size_t dl = 4 + 3 * (size_t)h->snapNc;
+  if (haveD) {
+    rxMemAssign(adjointSweep, dEnd, dl, 0.0);
+    lsAdjDoseGet(h->ind, h->snapNc, dEnd.data());
+    lsAdjDoseSet(h->ind, h->snapNc, &h->snapV[(size_t)(sr - h->snapRec.begin()) * dl]);
+  }
+  h->sp.eval(t, z, true);
+  if (haveD) lsAdjDoseSet(h->ind, h->snapNc, dEnd.data());
+  h->ind->idx = idx0;
+  const double *H = h->sp.H2();
+  for (const rk4sSpHold::Cov &c : h->cov) {
+    if (seed[c.o] == 0.0) continue;   // a zero seed adds nothing (0 * a non-finite derivative would be NaN)
+    const double v = seed[c.o] * H[c.k];
+    if (c.to < h->nB) cov[c.to] += v; else mu[c.to - h->nB] += v;
+  }
+  return 1;
+}
+// the forward solve's dose history at observation record rec (nc: compartments the history is kept for)
+extern "C" void rk4sSpObsSnap(void *p, rx_solving_options_ind *ind, int rec, int nc) {
+  if (p == NULL || ind->tlastS == NULL) return;
+  rk4sSpHold *h = (rk4sSpHold *)p;
+  const size_t dl = 4 + 3 * (size_t)nc;
+  if (h->nSnap >= (int)h->snapRec.size()) return;
+  if (h->snapNc != nc || h->snapV.empty()) {
+    h->snapNc = nc;
+    rxMemAssign(adjointSweep, h->snapV, h->snapRec.size() * dl, 0.0);
+  }
+  h->snapRec[h->nSnap] = rec;
+  lsAdjDoseGet(ind, nc, &h->snapV[(size_t)h->nSnap * dl]);
+  ++h->nSnap;
+}
+extern "C" void rk4sSpClose(void *p) {
+  if (p == NULL) return;
+  rk4sSpHold *h = (rk4sSpHold *)p;
+  if (h->hooked) { h->ind->lhs = h->lhsSave; rxAdjLhsFn = NULL; rxAdjLhsCtx = NULL; }
+  rk4sSpCur = NULL;
+  delete h;
 }
 
 #undef calc_lhs
