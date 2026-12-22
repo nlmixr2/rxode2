@@ -6505,9 +6505,9 @@ void handleSS(int *neq,
       dropHistoryDoses(ind);
     }
     ind->cacheME=0;
-    // Reset LHS to NA
+    // The calculated variables keep the previous record's values: lag() of one
+    // reads them at this record, in the solve as in the output.
     ind->inLhs = 0;
-    for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
     if (!ss3) {
       if (op->ssReset && !doSS2) {
         // NONMEM ss = 1 starts from the initial conditions; the linCmt()
