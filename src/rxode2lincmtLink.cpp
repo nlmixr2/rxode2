@@ -16,7 +16,6 @@
 #include "../inst/include/rxode2.h"
 #include "rxProtect.h"
 #include "rxode2lincmtLink.h"
-#include "linCmtDiffConstant.h"
 #include <rxode2lincmtHost.h>
 
 extern "C" double getTime(int idx, rx_solving_options_ind *ind);
@@ -57,18 +56,19 @@ rxLcScaleInitN_t _p_linCmtScaleInitN = &rxLcStubScaleInitN;
 rxLcZeroJac_t _p_linCmtZeroJac = &rxLcStubZeroJac;
 rxLcIndFree_t _p_linCmtFreeInd = &rxLcStubFreeInd;
 
-// layout of the record block the inline second-order reads use (_rxLcBsw), as
-// the loaded rxode2lincmt declares it; compared when a model that reads it is
-// solved (rxLcLayoutOk()), never at load
-static int rxLcLayout = 0;
+// Whether the loaded rxode2lincmt has the record block that the inline second-order
+// reads of a model use (_rxLcBsw).  A model holds the address and asks before each
+// read, so every solve is covered, whoever starts it, also after a re-link; with
+// another rxode2lincmt the reads are calls.  Nothing is checked at load.
+static int rxLcInline = 0;
 
-int rxLcLayoutOk(int ndiff) {
-  return (ndiff & diffHess) == 0 || rxLcLayout == RXLC_LAYOUT_VERSION;
+const int *rxLcInlinePtr(void) {
+  return &rxLcInline;
 }
 
 SEXP _rxode2_iniRxode2lincmtPtrs(SEXP p) {
   iniRxode2lincmtPtrs0(p);
-  rxLcLayout = rxode2lincmtLayoutVersion(p);
+  rxLcInline = rxode2lincmtLayoutVersion(p) == RXLC_LAYOUT_VERSION;
   return R_NilValue;
 }
 

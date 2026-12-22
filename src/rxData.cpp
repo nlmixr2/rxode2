@@ -7695,16 +7695,6 @@ static void rxRawRestoreModel(const List &mvRaw, const List &rxControl,
   }
 }
 
-// The second-order linCmtB() reads load rxode2lincmt's record block without a
-// call: stop before the solve when the loaded rxode2lincmt has another one
-static void rxCheckLinCmtLayout(int ndiff) {
-  if (rxLcLayoutOk(ndiff)) return;
-  rxSolveFree();
-  stop(_("this model reads linCmt() second derivatives, which the loaded 'rxode2lincmt' "
-         "does not provide in the layout 'rxode2' was built for; install the current "
-         "'rxode2lincmt' and 'rxode2' together and restart R"));
-}
-
 // rxSolveFromRaw_(): the per-thread pools, which are not serialized
 static void rxRawEnsurePools(rx_solving_options* op) {
   seedEng((int)(op->cores));
@@ -7811,7 +7801,6 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       // nsub/nsim are restored with the solve (nSize only with a solve state)
       rxCrossAlloc((int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1)));
     }
-    rxCheckLinCmtLayout(rx->ndiff);
     rxRawEnsurePools(op);
     rxRawGpuClaim(mvRaw, op);
   }
@@ -8044,7 +8033,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx->mixnum  = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_mix];
     rx->simflg  = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_simflg];
     rx->ndiff   =  INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_ndiff];
-    rxCheckLinCmtLayout(rx->ndiff);
     rx->sensType= asInt(rxControl[Rxc_linCmtSensType], "linCmtSensType");
     // "auto" resolves here, at the one place the control is read, so every
     // solve path (threaded rxSolve() and ind_solve()) sees the same method.

@@ -436,7 +436,8 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
 >   FIRST member of rxode2lincmt's per-subject `linCmtBind` (`hessBlk`), laid out
 >   as `m` amount Hessians then the concentration Hessian (`n*n` each,
 >   column-major).  That member's position and the block layout are part of the
->   ABI: never move them.
+>   ABI: never move them.  `rxLcInlinePtr()` tells a model whether the loaded
+>   rxode2lincmt has that block; without it the reads are calls.
 > - Invariants are asserted in `tests/testthat/test-lincmt-link.R`.
 
 #### `src/init.c` is the MANUAL `.Call` registration table (hardcoded arities)

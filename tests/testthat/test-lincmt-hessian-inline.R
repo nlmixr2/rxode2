@@ -39,32 +39,26 @@ rxTest({
     }
   })
 
-  test_that("another record block layout is an R error, not a wild read", {
+  test_that("with another record block layout the reads are calls with the same values", {
     m <- rxode2(paste(
       "cl <- exp(tcl)",
       "v <- exp(tv)",
       "cp <- linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,v,0,0,0,0,0)",
+      "a01 <- linCmtB(rx__PTR__,t,1,1,0,-20,1,1,cl,v,0,0,0,0,0)",
       "c11 <- linCmtB(rx__PTR__,t,1,1,0,-21,8,1,cl,v,0,0,0,0,0)",
-      sep = "\n"
-    ))
-    m1 <- rxode2(paste(
-      "cl <- exp(tcl)",
-      "v <- exp(tv)",
-      "cp <- linCmtB(rx__PTR__,t,1,1,0,-1,-1,1,cl,v,0,0,0,0,0)",
       sep = "\n"
     ))
     ev <- et(et(amt = 100, cmt = "central"), 1:3)
     p <- c(tcl = log(2), tv = log(20))
+    ref <- as.data.frame(rxSolve(m, p, ev))
+    expect_false(anyNA(ref))
     ptr <- rxode2lincmt::.rxode2lincmtPtr()
     on.exit(.Call(`_rxode2_iniRxode2lincmtPtrs`, rxode2lincmt::.rxode2lincmtPtr()))
+    # the model stays loaded: it asks at every read, not when it is set up
     for (v in list(NULL, 1000L)) {
       attr(ptr, "layoutVersion") <- v
       .Call(`_rxode2_iniRxode2lincmtPtrs`, ptr)
-      expect_error(rxSolve(m, p, ev), "rxode2lincmt")
-      # a model without these reads solves with any layout
-      expect_false(anyNA(as.data.frame(rxSolve(m1, p, ev))$cp))
+      expect_equal(as.data.frame(rxSolve(m, p, ev)), ref)
     }
-    .Call(`_rxode2_iniRxode2lincmtPtrs`, rxode2lincmt::.rxode2lincmtPtr())
-    expect_false(anyNA(as.data.frame(rxSolve(m, p, ev))$c11))
   })
 })

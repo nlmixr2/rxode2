@@ -1260,7 +1260,7 @@ static void cgDefineFun(const char *extra, const char *pMd5, const char *fnNm) {
   const char *rnd = genRandomChar();
   sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n", fnNm, extra, pMd5, __timeId, fnNm, rnd);
   if (!strcmp(fnNm, "linCmtB")) {
-    sAppend(&sbOut, "#define _rx%s%s%ld_%s_%s(...) _rxLcBsw(_rx%s%s%ld_%s_%s, __VA_ARGS__)\n",
+    sAppend(&sbOut, "#define _rx%s%s%ld_%s_%s(...) _rxLcBsw(_rxLcInlineP, _rx%s%s%ld_%s_%s, __VA_ARGS__)\n",
             extra, pMd5, __timeId, fnNm, rnd, extra, pMd5, __timeId, fnNm, rnd);
   }
   __timeId++;
