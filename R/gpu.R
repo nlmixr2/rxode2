@@ -1355,6 +1355,23 @@ rxGpuInfo <- function() {
   identical(a$params, b$params) && identical(a$state, b$state) && identical(a$lhs, b$lhs)
 }
 
+#' The events of a delay() model, with lower case names
+#'
+#' @param object rxode2 model
+#' @param events rxSolve() events
+#' @return data frame, or `NULL` when the model calls no delay() or the events
+#'   are not a table
+#' @noRd
+#' @author Matthew L. Fidler
+.rxGpuDelayEvents <- function(object, events) {
+  if (!isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) || !(is.data.frame(events) || is.rxEt(events))) {
+    return(NULL)
+  }
+  .e <- as.data.frame(events)
+  names(.e) <- tolower(names(.e))
+  .e
+}
+
 #' Does a delay() model's event table ask for steady state?
 #'
 #' Steady state is an ss column, or a classic evid whose last two digits are
@@ -1366,12 +1383,12 @@ rxGpuInfo <- function() {
 #' @noRd
 #' @author Matthew L. Fidler
 .rxGpuDelaySs <- function(object, events) {
-  if (!isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) || !(is.data.frame(events) || is.rxEt(events))) {
+  .e <- .rxGpuDelayEvents(object, events)
+  if (is.null(.e)) {
     return(FALSE)
   }
-  .e <- as.data.frame(events)
-  .w <- which(tolower(names(.e)) == "ss")
-  .v <- which(tolower(names(.e)) == "evid")
+  .w <- which(names(.e) == "ss")
+  .v <- which(names(.e) == "evid")
   .cl <- if (length(.v) > 0L) suppressWarnings(as.numeric(.e[[.v[1]]])) else numeric(0)
   (length(.w) > 0L && any(.e[[.w[1]]] %in% 1:3)) ||
     any(!is.na(.cl) & .cl >= 100 & (.cl %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40))
@@ -1387,12 +1404,8 @@ rxGpuInfo <- function() {
 #' @noRd
 #' @author Matthew L. Fidler
 .rxGpuDelayMixedReset <- function(object, events) {
-  if (!isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) || !(is.data.frame(events) || is.rxEt(events))) {
-    return(FALSE)
-  }
-  .e <- as.data.frame(events)
-  names(.e) <- tolower(names(.e))
-  if (!all(c("time", "evid") %in% names(.e)) || nrow(.e) < 2L) {
+  .e <- .rxGpuDelayEvents(object, events)
+  if (is.null(.e) || !all(c("time", "evid") %in% names(.e)) || nrow(.e) < 2L) {
     return(FALSE)
   }
   .time <- suppressWarnings(as.numeric(.e$time))
