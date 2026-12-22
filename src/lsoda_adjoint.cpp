@@ -2163,11 +2163,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsEnv.cur = -1;
   };
   eng.tab = [&](int i, int hist, double tLand, double t) -> const double * {
-    const int sg = i < 0 ? 0 : segBy(tLand);
+    const int sg = segBy(tLand);
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
-    if (i >= 0) { ind->_newind = jl.ni(i); ind->idx = i; }
-    if (i < 0) t = LSg[0].t0;
+    ind->_newind = jl.ni(i); ind->idx = i;
     if (hist >= 0) histOf(hist);
     if (virt) { sp.eval(t, y0); sp.fill(lhs); return lhs; }
     std::fill(A.begin(), A.end(), 0.0);
