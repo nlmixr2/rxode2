@@ -5921,16 +5921,20 @@ static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixed
   *rateOff = -*rateOn;  // -0 for f() = 0, as in ssInfDurRates()
 }
 
-// Whether the f() of a steady-state fixed duration lasting ii reads another rate at
-// the state yp its constant rate reached than the one it ran at: f() reads a state,
-// so each interval's start has to read it (rxode2#2864)
-static inline bool ssInfDurRateMoved(rx_solving_options_ind *ind, bool isFixedDur, int infB,
-                                     int infE, double *yp, double rateOn) {
-  if (!isFixedDur || ind->err || ind->rc[0] < 0) return false;
-  double on = rateOn, off = 0.0;
-  ssInfDurRates(ind, infB, infE, yp, &on, &off);
-  return on != rateOn;
-}
+// The rate a steady-state fixed duration lasting ii reads at a state, and with event
+// sensitivities its dF/dp row: when either moves with the state, one constant rate is
+// not the regimen, and each interval's start has to read it (rxode2#2864)
+struct ssInfDurRead {
+  double on = 0.0, off = 0.0;
+  std::vector<double> dFr;
+  ssInfDurRead(rx_solving_options_ind *ind, int id, int infB, int infE, double tF, double *yp) {
+    ssInfDurRates(ind, infB, infE, yp, &on, &off);
+    if (!_esOn() || _rxEsNParam <= 0) return;
+    rxMemAssign(fixed, dFr, _rxEsNParam, 0.0);
+    if (!esSSFilldF(ind, id, ind->cmt, tF, yp, dFr.data())) rxSolverFail(ind);
+  }
+  bool operator!=(const ssInfDurRead &o) const { return on != o.on || dFr != o.dFr; }
+};
 
 // After the start that follows the cycles of a fixed duration longer than ii: the
 // infusions still running and the windows pushed since extraN0 take its rate
@@ -6679,56 +6683,77 @@ void handleSS(int *neq,
     double *&esFulldF = esFullBuf.p;
     bool esFull = false;
     if (constRate) {
+      double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
+      bool readsF = isFixedDur && !doSSinf && !isSameTimeOp(dur, 0.0) && (rx->needSort & needSortF);
       std::vector<double> yPre;
-      if (isFixedDur && !doSSinf) rxMemAssign(fixed, yPre, yp, yp + neq[0]);
-      esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
-        _esOn() && _rxEsNParam > 0;
-      if (esFull) {
-        esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
-        double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
-        if (esFulldF == NULL) rxSolverFail(ind);
-        esFull = esFulldF != NULL &&
-          esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
-        if (ind->err) {
-          // higher orders refused or out of memory: stop the subject here, as handleSSinf8's solves do not
-          badSolveExit(*i);
-          ind->doSS = 0;
-          updateExtraDoseGlobals(ind);
-          ind->ixds = oldIxds;
-          ind->idx = oldIdx;
-          return;
+      if (readsF) {
+        // one interval at the rate read now, the first cycle: a rate that moves
+        // over it is solved with cycles, not first at a constant rate
+        rxMemAssign(fixed, yPre, yp, yp + neq[0]);
+        ssInfDurRead read0(ind, id, infBixds2, infEixds, tF, yp);
+        InfusionRate[ind->cmt] = rateOn;
+        ind->on[ind->cmt] = 1;
+        ind->ssTime = xp;
+        solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
+                     curIi, 0.0, id, i, nx, istate, op, ind, u_inis, ctx);
+        ind->ssTime = NA_REAL;
+        rateMoved = ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) != read0;
+        std::copy(yPre.begin(), yPre.end(), yp);
+        InfusionRate[ind->cmt] = 0.0;
+        *istate = 1;
+      }
+      if (!rateMoved) {
+        esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
+          _esOn() && _rxEsNParam > 0;
+        if (esFull) {
+          esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
+          if (esFulldF == NULL) rxSolverFail(ind);
+          esFull = esFulldF != NULL &&
+            esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
+          if (ind->err) {
+            // higher orders refused or out of memory: stop the subject here, as handleSSinf8's solves do not
+            badSolveExit(*i);
+            ind->doSS = 0;
+            updateExtraDoseGlobals(ind);
+            ind->ixds = oldIxds;
+            ind->idx = oldIdx;
+            return;
+          }
+        }
+        handleSSinf8(neq,
+                     BadDose,
+                     InfusionRate,
+                     dose,
+                     yp,
+                     &xout, xp, id,
+                     i, nx,
+                     istate,
+                     op,
+                     ind,
+                     u_inis,
+                     ctx,
+                     rx,
+                     &infBixds,
+                     &bi,
+                     &rateOn,
+                     &xout2,
+                     &xp2,
+                     &canBreak);
+        if (readsF && ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) !=
+            ssInfDurRead(ind, id, infBixds2, infEixds, tF, yPre.data())) {
+          // f() moved only later: start over with cycles
+          rateMoved = true;
+          std::copy(yPre.begin(), yPre.end(), yp);
+          std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
+          *istate = 1;
         }
       }
-      handleSSinf8(neq,
-                   BadDose,
-                   InfusionRate,
-                   dose,
-                   yp,
-                   &xout, xp, id,
-                   i, nx,
-                   istate,
-                   op,
-                   ind,
-                   u_inis,
-                   ctx,
-                   rx,
-                   &infBixds,
-                   &bi,
-                   &rateOn,
-                   &xout2,
-                   &xp2,
-                   &canBreak);
-      if (!yPre.empty() && !isSameTimeOp(dur, 0.0) &&
-          ssInfDurRateMoved(ind, isFixedDur, infBixds2, infEixds, yp, rateOn)) {
-        // start over with cycles, as for an infusion longer than ii
-        std::copy(yPre.begin(), yPre.end(), yp);
-        std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
-        *istate = 1;
+      if (rateMoved) {
+        // solved as an infusion longer than ii
         xp2 = xp;
         dur = curIi;
         dur2 = 0.0;
         constRate = false;
-        rateMoved = true;
       }
     }
     if (constRate) {
