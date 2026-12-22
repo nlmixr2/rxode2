@@ -8,7 +8,9 @@ rxTest({
   # whose asymmetry is many times the tolerance) and the first derivatives on the same solve.
   # Measured: 40 subjects, rtol 6e-6 / 1e-5 / 3e-5, the subjects that pass the reversal check: largest asymmetry
   # 0.7 rtol (median 0.01 rtol); the whole nlmixr2est path over 512 subject-solves: 99 % below 8 rtol.
-  .asymTol <- 10 # asymmetry (relative to max |H|) allowed per subject, in units of rtol
+  # The limits are three times what this test's subjects give (seeds 1 and 2: largest 0.61 rtol, median 0.009 rtol,
+  # 15 and 14 of 16 subjects pass the reversal check).
+  .asymTol <- 2 # asymmetry (relative to max |H|) allowed per subject, in units of rtol
   .eta <- c("ecl", "ev")
   .f <- c(
     depot = "-exp(tka)*depot",
@@ -99,9 +101,9 @@ rxTest({
       .asym <- vapply(.h, function(.a) max(abs(.a - t(.a))) / max(abs(.a)), 0)
       .ok <- !is.na(.asym)
       # the reversal check keeps back the subjects whose reversal it cannot verify: enough must remain
-      expect_gte(sum(.ok), 6L)
+      expect_gte(sum(.ok), .nsub - 2L)
       expect_lte(max(.asym[.ok]) / .tol, .asymTol)
-      expect_lte(median(.asym[.ok]) / .tol, 1)
+      expect_lte(median(.asym[.ok]) / .tol, 0.03)
       # first derivatives of the same solve: sum_o w_o S_ce,eta(t_o) from a tight forward solve of the same model
       .ref <- t(vapply(
         seq_len(.nsub),
