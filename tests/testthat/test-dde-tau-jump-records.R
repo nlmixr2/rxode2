@@ -70,6 +70,9 @@ rxTest({
       method = c(2, 2, rep(0, 8)) # 2 = add
     )
     .same(.d)
+    # method 0 is an observation, whatever its value
+    .d$value[-(1:2)] <- 3
+    .same(.d)
     expect_equal(
       unname(.rxDelayJumpMethodEvid(c("add", "2", "Replace", "1", "multiply", "3", "0"))),
       c(1, 1, 5, 5, 6, 6, NA)
@@ -88,6 +91,32 @@ rxTest({
     for (.cmt in c(0, NA)) {
       .d$cmt <- .cmt
       expect_equal(.solve(.d, .m1)$rx__sens_central_BY_ltau__, .r$rx__sens_central_BY_ltau__, tolerance = 1e-8)
+    }
+  })
+
+  test_that("the delay() jump reads numeric data with endpoints, addl or an evid 0 dose (#2571)", {
+    .end <- rxode2(paste0(.ode, "\n cp <- central / v\n cmt(cp)\n dvid(2, 3)"), calcSens = .par)
+    .n <- as.data.frame(.ev)
+    .n$ytype <- c(1, 2, rep(3, 8)) # 3 is cp, not the first sensitivity state
+    .n$cmt <- NULL
+    .s <- .solve(.n, .end)
+    expect_equal(as.matrix(.s[.sens]), as.matrix(.ref[.sens]), tolerance = 1e-8)
+    .map <- .rxDelaySensJumpMap(.end, .par)
+    .e <- etTrans(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, .n), .end, checkModeledRateDur = FALSE)
+    .e0 <- etTrans(.n, .end, checkModeledRateDur = FALSE)
+    expect_equal(as.data.frame(.e)$CMT[.e$EVID == 0], as.data.frame(.e0)$CMT[.e0$EVID == 0])
+    # addl of a numeric table
+    .a <- et(amt = 100, time = 5, cmt = "central", addl = 2, ii = 1.3) |> et(.obs)
+    .n <- as.data.frame(.a)
+    .n$cmt <- 2
+    .same(.n, .solve(.a))
+    # an evid 0 record with an amount and no dv is a dose, with mdv 0 as well
+    .n <- .classic(c(1, 0))
+    .n$dv <- c(NA, NA, rep(1, 8))
+    .n$mdv <- c(1, 0, rep(0, 8))
+    for (.cmt in list(c("depot", rep("central", 9)), c(1, rep(2, 9)))) {
+      .n$cmt <- .cmt
+      suppressWarnings(.same(.n))
     }
   })
 
