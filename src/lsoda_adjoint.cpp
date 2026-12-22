@@ -394,6 +394,7 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   if (T.ind != NULL && rec >= 0 && rec < T.ind->n_all_times &&
       lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) return;
   T.preT.push_back(t); T.preI.push_back(rec); T.preY.emplace_back(y, y + n);
+  if (T.ind != NULL) rxAdjAddPending(T.ind, T.preY.back());
   if (T.ind != NULL) T.preR.emplace_back(T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
   else T.preR.emplace_back();
   if (T.ind != NULL) T.preOn.emplace_back(T.ind->on, T.ind->on + T.nbase);

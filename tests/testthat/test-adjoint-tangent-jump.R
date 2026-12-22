@@ -285,6 +285,16 @@ rxTest({
     )
   })
 
+  test_that("lagged doses into two compartments at one time, seen in the tangents of the other one", {
+    .l2 <- "\nalag(depot) <- exp(tlag + eta.lag)\nalag(cent) <- exp(tlag + eta.lag)"
+    .two <- et(amt = 100, cmt = "depot") |>
+      et(amt = 60, time = 5, cmt = "depot") |>
+      et(amt = 40, time = 5, cmt = "cent") |>
+      et(amt = 0.5, time = 5, cmt = "depot", evid = 6)
+    .cs <- c("tka", .t0, "tlag", "eta.cl", "eta.lag")
+    .tjExpect("two compartments", paste0(.tjOral, .l2), c("eta.cl", "eta.lag"), .cs, .tjEv(.two))
+  })
+
   test_that("a start or stop within rounding of an observation counts on the side the solve puts it", {
     .lag <- exp(sum(.tjP[c("tlag", "eta.lag")]))
     .dur <- exp(sum(.tjP[c("tdur", "eta.d")]))
