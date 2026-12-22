@@ -1069,8 +1069,9 @@ rxGetModel <- function(
       ## `..sens2` stays NULL (dropped from the paste) when calcSens2 is absent.
       .sens2 <- NULL
       ## options(rxode2.sensSymmetric) drops the mirrored 2nd-order pairs; a
-      ## 3rd-order build keeps the dense grid (its event jumps need it)
-      .sym <- isTRUE(getOption("rxode2.sensSymmetric", FALSE)) && is.null(calcSens3)
+      ## 3rd-order build over other parameters than calcSens2 reads the mirrors
+      .sym <- isTRUE(getOption("rxode2.sensSymmetric", FALSE)) &&
+        (is.null(calcSens3) || identical(as.character(calcSens2), as.character(calcSens3)))
       if (!is.null(calcSens2)) {
         ## a modeled-dose model keeps the second order its third order reads
         assign("..sens3Next", !is.null(calcSens3), envir = .s)
