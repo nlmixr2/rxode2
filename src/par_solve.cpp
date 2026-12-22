@@ -1455,9 +1455,15 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
+// The duration of a data infusion before f() scales it: durRaw (its records')
+// when f() is 0 and the scaled dur no longer tells it (#2899)
+static inline double ssRawDur(double dur, double f, double durRaw) {
+  return f != 0.0 ? dur / f : durRaw;
+}
+
 // Returns the index it registered the dose at, -1 when it registered none.
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
-                            int extraN0, double dur, double t0, double xout,
+                            int extraN0, double dur, double durRaw, double t0, double xout,
                             double *yp) {
   if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
@@ -1475,14 +1481,14 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
-  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL) ? cmt : -1;
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
   // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
   r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
-  r->fdur = f != 0.0 ? dur / f : 0.0;
+  r->fdur = ssRawDur(dur, f, durRaw);
   // a lagged fixed duration's windows read f() at its lagged start, as above
   r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
   _esSSRegN++;
@@ -1553,7 +1559,7 @@ struct esSSFullIiBuf {
 static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
                                  double dur, double t0, double xout, double *yp, double f,
                                  const double *dFr) {
-  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, dur, t0, xout, yp);
   if (k < 0) {
     rxSolverFail(ind);
     return;
@@ -6402,6 +6408,7 @@ void handleSS(int *neq,
       doSSinf=1;
     }
     double dur = 0, dur2=0, rateOn=0.0, rateOff = 0.0;
+    double durRaw = 0.0;  // a data infusion's dur before f() scales it
     int infBixds =0, infBixds2=0, infEixds = 0, infFixds = 0,
       infSixds = 0,
       ei=0, wh, cmt, wh100, whI, wh0, oldI,
@@ -6470,6 +6477,7 @@ void handleSS(int *neq,
           // REprintf("\ttime infEixds: %f %d\n", dur, infEixds);
           dur -= getAllTimes(ind, ind->idose[infBixds2]);
           // REprintf("\ttime infBixds: %f %d\n", getAllTimes(ind, ind->idose[infBixds2]), infBixds2);
+          durRaw = dur;
           dur *= f;
           // REprintf("\tdur: %f\n", dur);
           dur2 = curIi - dur;
@@ -6497,6 +6505,7 @@ void handleSS(int *neq,
           dur = getAllTimes(ind, ind->idose[infEixds]);// -
           // REprintf("\ttime infEixds: %f\n", dur);
           dur -= getAllTimes(ind, ind->idose[ind->ixds]);
+          durRaw = dur;
           dur *= f;
           // REprintf("\tdur: %f\n", dur);
           dur2 =  curIi - dur;
@@ -6907,8 +6916,8 @@ void handleSS(int *neq,
       if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
       return;
-    } else if (dur == 0) {
-      // Bolus
+    } else if (dur == 0 && !isRateDose) {
+      // Bolus; a rate whose f() is 0 lasts no time, yet still needs its stop (#2899)
       ssCompanionsFind(rx, ind, *i, curIi);
       handleSSbolus(neq,
                     BadDose,
@@ -7181,7 +7190,7 @@ void handleSS(int *neq,
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period
         // for the monodromy IC term.  rate = getDose of the ON dose.
-        if (op->adjoint && dur > 0 && dur2 >= 0) {
+        if (op->adjoint && dur >= 0 && dur2 >= 0) {
           int _w, _c, _w100, _wI, _w0;
           getWh(getEvid(ind, ind->idose[infBixds]), &_w, &_c, &_w100, &_wI, &_w0);
           if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
@@ -7193,7 +7202,7 @@ void handleSS(int *neq,
             _adjSSinfRate = (_wI == EVIDF_INF_DUR) ? _f * _rawR : _rawR;
             _adjSSinfRate2 = 0.0;                 // OFF phase (dur<ii)
             _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
-            _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
+            _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : _rawR * ssRawDur(dur, _f, durRaw);
             _adjSSinfFixW2 = 0.0;
             _adjSSinfLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
@@ -7396,7 +7405,7 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
-    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
+    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, durRaw, startTimeD, xout, yp);
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.
