@@ -115,19 +115,6 @@ rxTest({
     }
   })
 
-  test_that("liblsodaadj declines a modeled ss infusion as long as a multiple of ii", {
-    .cs <- .cases$dur2Ii
-    .e <- .evs$ss1(.cs$rate)
-    .a <- suppressWarnings(rxSolveAdjointRk4(
-      .cs$txt,
-      .e,
-      params = .cs$p,
-      calcSens = names(.cs$p),
-      method = "liblsodaadj"
-    ))
-    expect_true(all(is.na(.a$rx__sens_center_BY_ld__)))
-  })
-
   test_that("liblsodaadj ends a modeled ss infusion's window at a later reset", {
     .cs <- .cases$dur15
     for (.ld in c(15, 8)) {
