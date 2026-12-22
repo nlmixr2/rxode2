@@ -119,4 +119,20 @@ rxTest({
       }
     }
   })
+
+  test_that("the one-step adjoints keep dF/dp of a modeled rate() at f() = 0", {
+    .t <- paste0(
+      "f(depot) <- fp\nrate(depot) <- 20\nd/dt(depot) <- -ka*depot",
+      "\nd/dt(center) <- ka*depot - k*center"
+    )
+    .p <- c(ka = 1.2, k = 0.2, fp = 0)
+    for (.ss in 1:2) {
+      .e <- et(amt = 100, rate = -1, ii = 12, ss = .ss, cmt = "depot") |> et(c(1, 4, 9, 11.9))
+      .f <- .solve(rxode2(.t, calcSens = "fp"), .e, params = .p)$rx__sens_center_BY_fp__
+      for (.method in c("ros4s", "dop853s")) {
+        .a <- rxSolveAdjointRk4(.t, .e, params = .p, calcSens = "fp", method = .method)
+        expect_equal(.a$rx__sens_center_BY_fp__, .f, tolerance = 1e-3, label = paste(.method, .ss))
+      }
+    }
+  })
 })

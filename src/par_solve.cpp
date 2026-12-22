@@ -8072,7 +8072,8 @@ void handleSS(int *neq,
             double _amt = ssReadAmt(ind, ind->id, _c, _amtRaw, xout, yp);
             _adjSSinfKind = 1; _adjSSinfCmt = _c;
             _adjSSinfDur = dur; _adjSSinfDur2 = dur2;
-            _adjSSinfRate = (dur > 0.0) ? _amt / dur : 0.0;
+            // f() = 0: amt/dur is 0/0, the rate itself is rateOn (#2899)
+            _adjSSinfRate = (dur > 0.0) ? _amt / dur : rateOn;
             _adjSSinfRate2 = 0.0;
             _adjSSinfModeled = (_wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
             _adjSSinfLag = isSsLag ? curLagExtra : -1.0;
