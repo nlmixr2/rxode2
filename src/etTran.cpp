@@ -1725,6 +1725,24 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
   o.rep.emplace(time, -1);
 }
 
+// A reset cut the repeats of hand-encoded fixed-rate stop `evid` (interval ii,
+// nOcc occurrences) after the first nOut.  When that row repeats with its start
+// row, the start repeats left have no stop in the table and are no other's, so
+// they are not open (#2814).
+static void etTransClassicSsCut(etTransClassicSsState& st, int cid, int evid,
+                                double amt, int nOut, int nOcc, double ii,
+                                std::vector<std::pair<int,int>>& pairs) {
+  etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
+  if (op == nullptr || amt > 0 || !etTransClassicSsSerFits(*op, ii, nOcc)) return;
+  etTransClassicSsOpen& o = *op;
+  // no repeat paired the rows themselves
+  if (nOut == 1) pairs.emplace_back(o.serRec, o.rowRec);
+  for (size_t k = nOut - 1; k < o.serStarts.size(); ++k) {
+    auto r = o.rep.find(std::make_pair(o.serStarts[k].first, 1));
+    if (r != o.rep.end()) o.rep.erase(r);
+  }
+}
+
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
 // cid; the starts open at it.  An addl repeat (etTransClassicSsRep()) counts
 // from its own time, not from its dose row's place in the data, and a stop
@@ -4130,7 +4148,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int addlParent = (int)evid.size();
       double addlStop = etTransAddlStop(addlLastOut, nOcc, cid, classicEvid,
                                         cevid, cmt, curAlag, knotSplit);
-      for (int rep = 0; rep < nOcc; ++rep) {
+      int rep = 0;
+      for (; rep < nOcc; ++rep) {
         if (rep > 0) ctime += cii;
         if (rep > 0 && !addlCap.empty() &&
             (ctime > addlCap[i] || (ctime == addlCap[i] && !addlCapStrict[i]))) {
@@ -4217,6 +4236,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           }
         }
         if (ctime > addlStop) break;
+      }
+      if (classicEvid && rep < nOcc) {
+        etTransClassicSsCut(classicSs, cid, cevid, camt, rep, nOcc, cii, infPairs);
       }
     }
   }
