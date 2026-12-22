@@ -1545,6 +1545,9 @@
   `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of
   `B/(exp(eta.v)*tv)`, so every second-order sensitivity, inner Hessian and
   nlmixr2est analytic outer gradient of such a model was wrong.
+
+- `diff(x, k)` and `diff0(x, k)` with a lag of `k` records now translate through symengine; estimation models
+  stopped with "'diff' takes 1 arguments" (#2775).
 - `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
   longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
   "non-numeric argument to mathematical function".

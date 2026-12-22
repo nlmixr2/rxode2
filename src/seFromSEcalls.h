@@ -1083,6 +1083,8 @@ static const char *seFunctionCall(seCtx *ctx, D_ParseNode *pn) {
   if (strcmp(en, c.name) != 0) return seFailWhy(ctx, SE_WHY_OTHER);
 
   int eqN = seEqNargs(ctx, c.name);
+  /* diff(x, k) */
+  if (c.nargs == 2 && (!strcmp(c.name, "diff") || !strcmp(c.name, "diff0"))) eqN = 2;
   if (eqN >= 0) return seCallSEeq(ctx, &c, eqN);
   return seCallLate(ctx, &c);
 }
