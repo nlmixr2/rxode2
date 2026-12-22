@@ -5555,6 +5555,11 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
 
 ### Sensitivities
 
+- Adjoint sensitivities (`liblsodaadj` and the one-step `s` methods): a steady-state infusion longer than `ii`
+  into a compartment with a lag time was reversed as an unlagged one, so its sensitivities were wrong without a
+  message.  They are now exact for a fixed rate or duration; with a modeled `f()` such a dose stops with the named
+  lagged steady-state reason, as a shorter one does.
+
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`
   after a steady-state dose: the Jacobian columns nobody requested were
