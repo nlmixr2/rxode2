@@ -73,6 +73,22 @@ rxTest({
     expect_equal(.got, .solve(.data), tolerance = 1e-5)
   })
 
+  test_that("infusions closed before a grouped series do not block it (#2817)", {
+    .dose <- .row(10, 1, 40, 24, rate = 20, ss = 2)
+    # overlapping infusions; a zero-length one
+    .closed <- list(
+      rbind(.row(0, 10101, 20), .row(2, 10101, 20), .row(4, 10101, -20), .row(5, 10101, -20)),
+      rbind(.row(5, 10101, 20), .row(5, 10101, -20))
+    )
+    .same <- list(rbind(.row(0, 1, 80, rate = 20), .row(2, 1, 60, rate = 20)), NULL)
+    for (.i in seq_along(.closed)) {
+      .hand <- rbind(.ss(10, 2), .closed[[.i]], .series(6, 8, 5), .row(12, 10101, -20))
+      .data <- rbind(.same[[.i]], .row(6, 1, 40, 5, 1, rate = 20), .dose)
+      expect_no_warning(.got <- .solve(.hand))
+      expect_equal(.got, .solve(.data), tolerance = 1e-5, label = paste("table", .i))
+    }
+  })
+
   test_that("a backwards table that does not say whose stop is whose still warns (#2817)", {
     .warns <- list(
       # the ss start (at 4) is open by the series' stop (at 5)
@@ -81,6 +97,18 @@ rxTest({
       rbind(.ss(5, 1), .series(0, 5, 8), .row(9, 10101, -20)),
       # an earlier plain start is open behind a later one
       rbind(.row(1, 10101, 20), .ss(10, 1), .series(2, 5, 8), .row(12, 10101, -20), .row(7, 10101, -20)),
+      # a stop (at 5) before the open start (at 10) does not close it
+      rbind(
+        .row(10, 10101, 20),
+        .row(5, 10101, -20),
+        .row(30, 10101, 20),
+        .series(9, 14, 6),
+        .ss(16, 1),
+        .row(12, 10101, -20),
+        .row(18, 10101, -20),
+        .row(33, 10101, -20),
+        .row(0, 10101, 20)
+      ),
       # the stop row is written before its start row
       rbind(.series(0, 5, 8)[2:1, ], .ss(10, 1), .row(12, 10101, -20)),
       # the ss dose is written between the series' rows

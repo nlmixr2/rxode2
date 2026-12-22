@@ -1577,10 +1577,10 @@ struct etTransClassicSsOpen {
   // the last start's time and the starts at it, which a stop then cannot close
   double tStart = 0.0;
   int nAt = 0;
-  // no open start is before tMin, nor one but the last (at tLast) before
-  // tPrev: later ones, in a table whose rows run backwards in time, cannot
-  // have an earlier stop (#2817)
-  double tMin = R_PosInf, tPrev = R_PosInf, tLast = R_PosInf;
+  // the open starts' times: a stop closes only a start before it (or a plain
+  // one at it), so a later start, in a table whose rows run backwards in
+  // time, stays open and cannot be its own (#2817)
+  std::multiset<double> starts;
   // the last start row with addl: its ii and time, its repeat starts (time,
   // record), and 1 while it is this evid and rate's last record, 2 while the
   // stop row right after it (at serStop) repeats (#2782)
@@ -1589,14 +1589,20 @@ struct etTransClassicSsOpen {
   double serIi = 0.0, serT0 = 0.0, serStop = 0.0;
   std::vector<std::pair<double, int>> serStarts;
   void open(double time) {
-    tPrev = n > 0 ? tMin : R_PosInf;
-    tMin = std::min(tPrev, time);
-    tLast = time;
     n++;
+    starts.insert(time);
   }
-  // a stop at `time` before every other start closes the last one
-  void closeLast(double time) {
-    if (tLast < time && time < tPrev) tMin = tPrev;
+  // a stop at `time` closes the last start before it, or at it past the
+  // first `keep` there
+  void close(double time, size_t keep) {
+    auto it = starts.count(time) > keep ? starts.upper_bound(time) : starts.lower_bound(time);
+    if (it != starts.begin()) starts.erase(std::prev(it));
+  }
+  // is one start alone open by `time`?
+  bool oneBy(double time) const {
+    auto it = starts.begin();
+    return it != starts.end() && *it <= time &&
+      (++it == starts.end() || *it > time);
   }
 };
 // ss records whose stop could be another start's, waiting for the `left`
@@ -1768,6 +1774,7 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     } else if (o.n > (o.tStart == r->first ? o.nAt : 0)) {
       // a repeat stop comes before the starts at its time: never theirs
       o.n--;
+      o.close(r->first, o.starts.size());
       etTransClassicSsRepStop(st, sub.wait, base, std::fabs(amt), r->first);
     }
     r = o.rep.erase(r);
@@ -1775,13 +1782,12 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   }
   // a stop row right after a start row with addl, the one start open by its
   // time, may repeat with it
-  if (amt < 0 && ser == 1 && o.tPrev > time && atNow == 0 &&
+  if (amt < 0 && ser == 1 && o.oneBy(time) && atNow == 0 &&
       !etTransClassicSsStarted(sub, base, -amt, time)) {
     o.serState = 2;
     o.serStop = time;
   }
   int ret = std::max(o.n - atNow, 0);
-  if (amt < 0) o.closeLast(time);
   if (amt > 0) {
     o.open(time);
     etTransClassicSsPendStart(sub, base, amt, time);
@@ -1794,7 +1800,10 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   }
   // a stop closes a plain start at its own time, never a started ss record's
   int keep = amt < 0 ? etTransClassicSsStartedAt(sub, base, -amt, time) : 0;
-  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > keep; --c) o.n--;
+  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > keep; --c) {
+    o.n--;
+    o.close(time, keep);
+  }
   if (co != nullptr) *co = nCo;
   if (at != nullptr) *at = atNow;
   return ret;
