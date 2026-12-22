@@ -171,6 +171,32 @@ rxTest({
       expect_identical(.rep$grad, .ref$grad)
     }
   })
+  test_that("a record that passes the memory limit is not kept and the gradient is the re-solved one", {
+    .ready()
+    withr::defer(.rxOneStepCtl(.old), priority = "last")
+    .old <- .rxOneStepCtl(1L)
+    .S <- .setup(.models$theo, 3L)
+    .n <- length(.S$ids)
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
+    withr::defer({
+      .ctl(10L, -1L)
+      .ctl(1L, 0L, NULL)
+      .ctl(4L, -1L)
+    })
+    for (.meth in "dop853") {
+      .ref <- .grad(.S, method = paste0(.meth, "s"))
+      .ctl(0L, .n)
+      .ctl(1L, 0L, .lay)
+      # 3 KB for three subjects: less than one solve's steps
+      .ctl(10L, 3L)
+      .inner(.S, method = .meth)
+      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(0L, .n), info = .meth)
+      expect_identical(.grad(.S, method = paste0(.meth, "s"))$grad, .ref$grad, info = .meth)
+      .ctl(10L, -1L)
+      .inner(.S, method = .meth)
+      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(1L, .n), info = .meth)
+    }
+  })
   test_that("keeping on leaves a linCmt() model's solve alone", {
     .ready()
     withr::local_options(rxode2.useLinCmt = TRUE)
