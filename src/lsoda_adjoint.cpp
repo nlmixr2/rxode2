@@ -286,7 +286,9 @@ static void lsKeepSetLay(const int *lay) {
 // est's control of the kept forward records: what = 0 size to sub subjects (0: the fit is over, all
 // memory of the records is freed), 1 the adjoint layout of the solve (lay,
 // NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub may replay its record (lay
-// non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay
+// non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay.
+// Inside a parallel loop only 2 and 5 may be called (each thread for the subject it solves); the others change or read
+// every subject's record: from the main thread while no solve runs
 static int lsKeepQuery(int what, int sub) {
   const bool inRange = sub >= 0 && sub < (int)lsKeepAllow.size();
   if (what == 5) return inRange && lsKeepStore[(size_t)sub].valid ? 1 : 0;
