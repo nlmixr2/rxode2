@@ -513,10 +513,11 @@ rxTest({
 
   test_that("an eta in alag() with an ODE that reads the dose history is refused, a theta is served", {
     .rhs <- "
-      cl <- exp(tcl + eta.cl); v <- exp(tv)
-      d/dt(cent) <- -cl / v * (1 + 0.4 * exp(-tad())) * cent
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(cent) <- ka * depot - cl / v * (1 + 0.4 * exp(-tad())) * cent
     "
-    .ev <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    .ev <- .tjEv(et(amt = 100, cmt = "depot") |> et(amt = 60, time = 5, cmt = "cent"))
     expect_error(
       .tjBoth(paste0(.rhs, .tjL), c("eta.cl", "eta.lag"), c("tcl", "tlag", "eta.cl", "eta.lag"), .ev),
       "dose history"
