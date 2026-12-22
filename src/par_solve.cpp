@@ -5761,11 +5761,11 @@ extern "C" void handleSSinf8(int *neq,
 
 
 // Whether a steady-state infusion lasting exactly ii has a stop that a parameter
-// moves (a modeled rate() or dur(), or a fixed rate with a modeled f()): the state
+// moves (a modeled rate() or dur(), or a fixed rate in a model with f()): the state
 // is then that of a constant rate, but its event sensitivities are not.
 static inline bool ssFullIiStopMoves(rx_solving_options_ind *ind) {
   if (!_esOn() || _rxEsNParam <= 0) return false;
-  if (ind->whI == EVIDF_INF_RATE) return dF != NULL;
+  if (ind->whI == EVIDF_INF_RATE) return dF != NULL && (ind->rx->needSort & needSortF);
   return ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
 }
 
@@ -6600,12 +6600,15 @@ void handleSS(int *neq,
       rateOn = -getDose(ind, ind->idose[infBixds2+1]);
       rateOff = -rateOn;
     }
+    std::vector<double> ssRateY; // the state a constant modeled rate() is read at
     if (ind->wh0 == EVID0_SSINF) {
       infEixds=infBixds=infBixds2 = ind->ixds;
       if (ind->whI == EVIDF_INF_RATE) {
         rateOn = getDose(ind, ind->idose[infBixds]);
         rateOff = -getDose(ind, ind->idose[infEixds]);
       } else if (isModeled) {
+        // its sensitivities read this state too, before the reset below
+        if (_esOn()) rxMemAssign(fixed, ssRateY, yp, yp + neq[0]);
         rateOn =getRate(ind, ind->id, ind->cmt, 0.0,
                         getAllTimes(ind, ind->idose[ind->ixds]), yp);
         rateOff = -rateOn;
@@ -6779,8 +6782,9 @@ void handleSS(int *neq,
         // a modeled rate() held constant (AMT = 0): its sensitivity forcing, at every
         // order, is on while the solve reaches steady state, as the rate itself is
         int ssModRate = doSSinf && ind->whI == EVIDF_MODEL_RATE_ON;
+        double *ssRateYp = ssRateY.empty() ? yp : ssRateY.data();
         double ssRateT = doSSinf ? getAllTimes(ind, ind->idose[infBixds]) : 0.0;
-        if (ssModRate) _esSSInfRate(id, ind->cmt, ssRateT, yp, ind->InfusionRate, neq[0], 1.0);
+        if (ssModRate) _esSSInfRate(id, ind->cmt, ssRateT, ssRateYp, ind->InfusionRate, neq[0], 1.0);
         handleSSinf8(neq,
                      BadDose,
                      InfusionRate,
@@ -6804,7 +6808,7 @@ void handleSS(int *neq,
         // the constant infusion ends here: forcing off and, with alag(), the moved stop
         if (doSSinf) {
           _esSSInfStop(ind, id, ind->cmt, ssRateT, getTime_(ind->idose[infBixds], ind), yp,
-                       ind->InfusionRate, neq[0], ssModRate, rateOn);
+                       ssRateYp, ind->InfusionRate, neq[0], ssModRate, rateOn);
         }
         if (readsF && ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) !=
             ssInfDurRead(ind, id, infBixds2, infEixds, tF, yPre.data())) {

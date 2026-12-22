@@ -77,6 +77,18 @@ rxTest({
     .check("rate(depot) <- exp(trate + b*ke)\nalag(depot) <- exp(tl)", c("trate", "tl", "ke"), .p, .ev(-1, TRUE), 2)
   })
 
+  test_that("modeled rate() that reads a state: read before the steady state at both ends", {
+    .rate <- "rate(depot) <- exp(trate)*(1 + b*central)"
+    .cs <- c("trate", "ke", "b")
+    .check(.rate, .cs, .p, .ev(-1), 2)
+    # with drug on board: rate() and its derivatives read the state the ss dose replaces
+    .before <- data.frame(id = 1, time = 0, evid = 1, amt = 20, rate = 0, ss = 0, ii = 0, cmt = 1)
+    .check(.rate, .cs, .p, rbind(.before, .ev(-1)), 2)
+    .check(.rate, "ke", .p, rbind(.before, .ev(-1)), 3)
+    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "tl"), .p, .ev(-1), 3)
+    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "ke"), .p, rbind(.before, .ev(-1)), 3)
+  })
+
   test_that("data rate with alag(): first to third order", {
     .check("alag(depot) <- exp(tl)", c("tl", "ke"), .p, .ev(5), 3)
   })
