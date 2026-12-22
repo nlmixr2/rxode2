@@ -5921,6 +5921,17 @@ static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixed
   *rateOff = -*rateOn;  // -0 for f() = 0, as in ssInfDurRates()
 }
 
+// Whether the f() of a steady-state fixed duration lasting ii reads another rate at
+// the state yp its constant rate reached than the one it ran at: f() reads a state,
+// so each interval's start has to read it (rxode2#2864)
+static inline bool ssInfDurRateMoved(rx_solving_options_ind *ind, bool isFixedDur, int infB,
+                                     int infE, double *yp, double rateOn) {
+  if (!isFixedDur || ind->err || ind->rc[0] < 0) return false;
+  double on = rateOn, off = 0.0;
+  ssInfDurRates(ind, infB, infE, yp, &on, &off);
+  return on != rateOn;
+}
+
 // After the start that follows the cycles of a fixed duration longer than ii: the
 // infusions still running and the windows pushed since extraN0 take its rate
 static inline void ssInfDurLargeStarted(rx_solving_options_ind *ind, ssInfDurRunning &running,
@@ -6660,13 +6671,17 @@ void handleSS(int *neq,
     double xp2, xout2;
     int canBreak=0;
     xp2 = xp;
-    if (doSSinf || isSameTimeOp(curIi, dur)) {
-      // a data duration equal to the interval is a constant rate: its sensitivity
-      // forcing is on while it reaches steady state and its pushed stop removes it
-      double esFullF = 0.0;
-      esSSFullIiBuf esFullBuf;  // frees the row on every exit
-      double *&esFulldF = esFullBuf.p;
-      bool esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
+    bool constRate = doSSinf || isSameTimeOp(curIi, dur), rateMoved = false;
+    // a data duration equal to the interval is a constant rate: its sensitivity
+    // forcing is on while it reaches steady state and its pushed stop removes it
+    double esFullF = 0.0;
+    esSSFullIiBuf esFullBuf;  // frees the row on every exit
+    double *&esFulldF = esFullBuf.p;
+    bool esFull = false;
+    if (constRate) {
+      std::vector<double> yPre;
+      if (isFixedDur && !doSSinf) rxMemAssign(fixed, yPre, yp, yp + neq[0]);
+      esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
         _esOn() && _rxEsNParam > 0;
       if (esFull) {
         esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
@@ -6703,6 +6718,20 @@ void handleSS(int *neq,
                    &xout2,
                    &xp2,
                    &canBreak);
+      if (!yPre.empty() && !isSameTimeOp(dur, 0.0) &&
+          ssInfDurRateMoved(ind, isFixedDur, infBixds2, infEixds, yp, rateOn)) {
+        // start over with cycles, as for an infusion longer than ii
+        std::copy(yPre.begin(), yPre.end(), yp);
+        std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
+        *istate = 1;
+        xp2 = xp;
+        dur = curIi;
+        dur2 = 0.0;
+        constRate = false;
+        rateMoved = true;
+      }
+    }
+    if (constRate) {
       if (isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0)) {
         ind->InfusionRate[ind->cmt] = rateOn;
         // the last dose stops one interval after its lagged start; a modeled
@@ -6830,7 +6859,7 @@ void handleSS(int *neq,
         xp2 = xout2;
       }
     } else {
-      if (dur > curIi) {
+      if (dur > curIi || rateMoved) {
         // in this case, the duration is greater than the inter-dose interval
         // number of doses before infusions turn off:
         int numDoseInf;
