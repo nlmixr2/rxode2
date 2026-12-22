@@ -62,7 +62,7 @@ rxTest({
     .ss2 <- .ss(14, 10119)[1:3, ]
     .dss2 <- .row(14, 1, 100, 24, rate = 20, ss = 2)
     .dss2$amt <- 40
-    expect_no_warning(.got <- .solve(rbind(.g, .ss2, .ss2, .row(16, 10101, -20), .row(19, 10101, -20))))
+    expect_no_warning(.got <- .solve(rbind(.g, .ss2, .row(16, 10101, -20), .ss2, .row(19, 10101, -20))))
     .dss2b <- .dss2
     .dss2b$amt <- 100
     expect_equal(.got, .solve(rbind(.d, .dss2, .dss2b)), tolerance = 1e-4)
@@ -93,6 +93,25 @@ rxTest({
     # ... so a later ss stop could be either's
     .p <- rbind(.g, .row(10, 3, 0), .ss(10.5, 10109)[1:3, ], .row(11, 10101, -20), .row(14, 10101, -20))
     expect_warning(etTrans(rbind(.p, .row(40, 0, 0)), .m), "which stop is whose")
+  })
+
+  test_that("a spare stop beside a start left running keeps the cut start repeat open (#2814)", {
+    .g <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1))
+    .p <- rbind(.g, .row(9, 3, 0), .row(13, 10101, -20), .row(20, 10101, 20))
+    expect_equal(
+      .solve(.p),
+      .solve(rbind(.row(0, 1, 100, 8, 1, rate = 20), .row(9, 3, 0), .row(20, 10101, 20))),
+      tolerance = 1e-4
+    )
+    .p <- rbind(
+      .g,
+      .row(10, 3, 0),
+      .ss(10.5, 10109)[1:3, ],
+      .row(11, 10101, -20),
+      .row(14, 10101, -20),
+      .row(40, 10101, 20)
+    )
+    expect_warning(etTrans(rbind(.p, .row(50, 0, 0)), .m), "which stop is whose")
   })
 
   test_that("a reset cutting a stop row that does not repeat with the start row still warns (#2814)", {

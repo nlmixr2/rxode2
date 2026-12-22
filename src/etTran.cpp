@@ -2252,14 +2252,21 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
   o.rep.emplace(time, -1);
 }
 
-// Starts less stops of the hand-encoded fixed-rate infusion records as written
-// (every addl occurrence, no reset), by subject, evid less its flag, and rate.
-// Not 0: a start or stop has no partner, so a stop may be any start's (#2814).
-typedef std::map<std::tuple<int, int, double>, int> etTransClassicBal;
-static void etTransClassicBalance(etTransClassicBal &bal, const IntegerVector &inEvid,
+// Are the hand-encoded fixed-rate infusion records of a subject, evid (less its
+// flag) and rate written as grouped doses: each start row followed, among them,
+// by its own stop row (same ii and addl, not before it)?  Then no other row can
+// stop a start repeat whose own stop repeat a reset cancels (#2814).
+struct etTransClassicGroup {
+  bool open = false, bad = false;
+  int n = 0;
+  double ii = 0.0, time = 0.0;
+};
+typedef std::map<std::tuple<int, int, double>, etTransClassicGroup> etTransClassicGroups;
+static void etTransClassicGrouped(etTransClassicGroups &groups, const IntegerVector &inEvid,
                                   const IntegerVector &inId, bool hasId,
-                                  const NumericVector &inAmt, const NumericVector &inIi,
-                                  bool hasIi, const IntegerVector &inAddl) {
+                                  const NumericVector &inTime, const NumericVector &inAmt,
+                                  const NumericVector &inIi, bool hasIi,
+                                  const IntegerVector &inAddl) {
   for (int i = 0; i < inEvid.size(); ++i) {
     int evid = inEvid[i];
     double amt = inAmt[i];
@@ -2268,10 +2275,19 @@ static void etTransClassicBalance(etTransClassicBal &bal, const IntegerVector &i
     getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
     if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR) continue;
     double ii = hasIi && !ISNAN(inIi[i]) ? inIi[i] : 0.0;
-    int addl = IntegerVector::is_na(inAddl[i]) ? 0 : inAddl[i];
-    int n = _rxAddlCount(ii, addl);
-    bal[std::make_tuple(hasId ? inId[i] : 1, evid - _rxRawFlg(evid), std::fabs(amt))] +=
-      amt > 0 ? n : -n;
+    int n = _rxAddlCount(ii, IntegerVector::is_na(inAddl[i]) ? 0 : inAddl[i]);
+    etTransClassicGroup &g =
+      groups[std::make_tuple(hasId ? inId[i] : 1, evid - _rxRawFlg(evid), std::fabs(amt))];
+    if (amt > 0) {
+      g.bad = g.bad || g.open;
+      g.open = true;
+      g.n = n;
+      g.ii = ii;
+      g.time = inTime[i];
+    } else {
+      g.bad = g.bad || !g.open || n != g.n || (n > 1 && ii != g.ii) || !(inTime[i] >= g.time);
+      g.open = false;
+    }
   }
 }
 
@@ -3935,7 +3951,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
   etTransModeledSs modeledSs;
   etTransClassicSsState classicSs;          // see etTransClassicSsLink()
-  etTransClassicBal classicBal;             // see etTransClassicBalance()
+  etTransClassicGroups classicGroups;       // see etTransClassicGrouped()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
@@ -5239,13 +5255,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         if (ctime > addlStop) break;
       }
-      // only when the table as written leaves no stop for another start
+      // only in a grouped table, where no other row can stop those start repeats
       if (classicEvid && rep < nOcc) {
-        if (classicBal.empty()) {
-          etTransClassicBalance(classicBal, inEvid, inId, idCol != -1, inAmt, inIi,
-                                iiCol != -1, inAddl);
+        if (classicGroups.empty()) {
+          etTransClassicGrouped(classicGroups, inEvid, inId, idCol != -1, inTime, inAmt,
+                                inIi, iiCol != -1, inAddl);
         }
-        if (classicBal[std::make_tuple(cid, cevid - _rxRawFlg(cevid), std::fabs(camt))] == 0)
+        const etTransClassicGroup &g =
+          classicGroups[std::make_tuple(cid, cevid - _rxRawFlg(cevid), std::fabs(camt))];
+        if (!g.bad && !g.open)
           etTransClassicSsCut(classicSs, cid, cevid, camt, rep, nOcc, cii, infPairs);
       }
     }
