@@ -123,6 +123,11 @@ extern "C" void ind_radauiia5(rx_solve *rx, int solveid, t_dydt c_dydt, t_update
   ind_radauiia5_0(rx, op, solveid, neq, c_dydt, u_inis);
 }
 extern "C" void par_radauiia5(rx_solve *rx) { par_implicit_tmpl<ode::OdeRadauIIA5>(rx, "radauiia5 failed"); }
+// [xp, xout] by radauiia5 with the Jacobian the caller has (the adjoint's solve of an interval it reverses)
+void rxRadau5Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double xp, double xout,
+                      rx_solving_options *op, rx_solving_options_ind *ind) {
+  implicit_do_steps<ode::OdeRadauIIA5>(ind, op, c_dydt, jac, neq, yp, xp, xout);
+}
 extern "C" void radauiia5_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
   int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens - op->numLinCarry;
   if (neqOde > 0) { implicit_do_steps<ode::OdeRadauIIA5>(ind, op, dydt, rxJacFor(dydt), neq, yp, *xp, xout); if (ind->rc[0] < 0) { *istate = -1; return; } }
