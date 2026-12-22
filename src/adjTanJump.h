@@ -332,24 +332,21 @@ struct rxAdjRecList {
   template <class E> bool landRows(E &eng, int i, int c, const double *l, std::vector<double> &D) {
     const int np = L.np, nT = c < L.ns ? L.nP : 0;
     const double t = R[i].t;
-    // F, then the rows of c and of its tangents
-    auto F = [&](double tt, std::vector<double> &o) {
-      const double *f = op->adjDfOff < 0 ? NULL : eng.tab(i, -1, t, tt) + op->adjDfOff;
-      for (int a = -1; a < nT; ++a) for (int p = 0; p < np; ++p)
-        o.push_back(f == NULL ? 0.0 : f[(size_t)(a < 0 ? c : L.T(a, c)) * np + p]);
+    auto rows = [&](double tt) { return op->adjDfOff < 0 ? NULL : eng.tab(i, -1, t, tt) + op->adjDfOff; };
+    auto F = [&](double tt, std::vector<double> &o) {   // the row of c, then F
+      const double *f = rows(tt);
+      if (f == NULL) o.assign(np, 0.0); else o.assign(f + (size_t)c * np, f + (size_t)(c + 1) * np);
       o.push_back(lsAdjDoseAmtF(ind, ni(i), c, 1.0, tt, ym.data()));
     };
     if (rx->doseAtRecord || !td.run(ind, t, F)) return false;
-    const double *f = td.v[0].data(), *f1 = td.d1.data(), Ft = td.d1.back(), Ftt = td.d2.back();
-    rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
-    for (int p = 0; p < np; ++p) D[(size_t)c * np + p] = f[p] + Ft * l[(size_t)c * np + p];
+    const double *f1 = td.d1.data(), Ft = td.d1.back(), Ftt = td.d2.back(), *lc = l + (size_t)c * np, *f = rows(t);
+    if (f == NULL) rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
+    else rxMemAssign(adjointSweep, D, f, f + (size_t)nBase * np);
+    for (int p = 0; p < np; ++p) D[(size_t)c * np + p] += Ft * lc[p];
     for (int a = 0; a < nT; ++a) {
-      const double La = l[(size_t)c * np + L.pa(a)];
-      const size_t s = (size_t)L.T(a, c) * np, q = (size_t)(a + 1) * np;
-      for (int p = 0; p < np; ++p) {
-        const double Lp = l[(size_t)c * np + p];
-        D[s + p] = f[q + p] + f1[q + p] * Lp + f1[p] * La + Ftt * La * Lp + Ft * l[s + p];
-      }
+      const int pa = L.pa(a);
+      const size_t s = (size_t)L.T(a, c) * np;
+      for (int p = 0; p < np; ++p) D[s + p] += f1[pa] * lc[p] + f1[p] * lc[pa] + Ftt * lc[pa] * lc[p] + Ft * l[s + p];
     }
     return true;
   }

@@ -1403,10 +1403,10 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt
   if (rx->doseAtRecord) return 0.0;   // (f() is read at the dose's own record)
   for (int k = 0; !moves && k < op->ncov; ++k) moves = _rxCovSlope(t, (unsigned int)ind->id, rx, ind->idx, k) != 0.0;
   if (!moves) {   // (f() may read the time itself)
-    const double e = 1e-4 * (1.0 + fabs(t));
+    const double h0 = 1e-3 * (1.0 + fabs(t));
     const double f0 = lsAdjDoseAmtF(ind, ni, cmt, amt, t, y);
-    const double f1 = lsAdjDoseAmtF(ind, ni, cmt, amt, t + e, y);
-    if (f1 == f0 && lsAdjDoseAmtF(ind, ni, cmt, amt, t - e, y) == f0) return 0.0;
+    const double f1 = lsAdjDoseAmtF(ind, ni, cmt, amt, t + 0.1 * h0, y);
+    if (f1 == f0 && lsAdjDoseAmtF(ind, ni, cmt, amt, t - 0.1 * h0, y) == f0) return 0.0;
   }
   // a central stencil t +- h, or a one-sided t .. t + 2h at a breakpoint, ends short of the next breakpoint
   double h; bool onBreak;
@@ -1594,12 +1594,23 @@ struct lsAdjEng {
     for (int e = sp->rowPtr[s]; e < sp->rowPtr[s + 1]; ++e) fn(sp->rw[e].a, J[sp->rw[e].k]);
   }
 };
-// A modeled steady-state infusion that lasts a multiple of ii: the infusions follow each other without a gap, so the
-// state is constant, but the stop moves with the parameters and the sensitivities do not rest
-static bool lsSsAtRest() {
-  return std::any_of(_lsSsAll.begin(), _lsSsAll.end(), [](const lsSsSnap &S) {
-    return S.reg.mdl > 0 && std::min(S.dur, S.dur2) <= 1e-6 * (S.dur + S.dur2); });
+// A modeled ss infusion lasting (nearly) a multiple of ii starts at an equilibrium: the state barely moves, so nothing limits
+// the forward's steps, and the reverse of those steps misses the transient a parameter change starts.  True when the
+// movement is below 1e3 times the solver's tolerance and hmax does not resolve it (#2388).
+static bool lsSsCoarse(rx_solving_options *op, int nBase) {
+  for (const lsSsSnap &S : _lsSsAll) {
+    const lsSsReg &G = S.reg;
+    if (G.kind != 1 || G.mdl <= 0 || G.cmt < 0 || G.cmt >= nBase || (int)S.y0.size() <= G.cmt) continue;
+    const double ii = G.dur + G.dur2;
+    if (op->hmax2 > 0.0 && op->hmax2 <= 1.000001e-4 * ii) continue;
+    // the infusion's distance from a multiple of ii (one shorter than ii: from ii only)
+    const double dist = (G.over > 0) ? std::min(G.dur, G.dur2) : G.dur2;
+    const double tol = op->atol2[G.cmt] + op->rtol2[G.cmt] * fabs(S.y0[G.cmt]);
+    if (fabs(G.rate) / (G.over + 1) * dist < 1e3 * tol) return true;
+  }
+  return false;
 }
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -2178,8 +2189,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const int ssFx = virt ? fxV : (ssStand ? op->nlhs : fxOff), ssFp = virt ? fpV : (ssStand ? op->nlhs + nBase * nBase : fpOff);
   // continuous modeled infusions, lagged long ones or long ones with copies of the tangents: no term yet
   if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a continuous steady state, or as "
-               "long as ii or longer with a lag or with dosed copies of the tangents, is not supported");
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous "
+               "steady state, or as long as ii or longer with a lag or with dosed copies of the tangents, is not supported");
+    return;
+  }
+  if (lsSsCoarse(op, nBase)) {
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() steady-state infusion as long as a multiple of ii (or nearly so) starts at an equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step method (such as dop853s)");
     return;
   }
   std::vector<double> lhsV;
@@ -2682,23 +2697,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (op->adjDfOff >= 0) std::copy(lhs + op->adjDfOff + (size_t)W.cmt * np, lhs + op->adjDfOff + (size_t)(W.cmt + 1) * np, r + np);
     }
     envBack();
-  }
-  // the solver's error control does not see that transient: its steps then grow far past it, and reversing them gives a
-  // wrong gradient (with hmax they stay short enough)
-  if (lsSsAtRest()) {
-    double hJ = 0.0;
-    for (const lsAdjStep &st : LSs) {
-      lsEnter(st.seg);
-      const double *fx, *fp;
-      evalJ(st.tn, st.y.data(), &fx, &fp);
-      for (int c = 0; c < nBase; ++c) hJ = std::max(hJ, fabs(st.h * fx[c * nBase + c]));
-    }
-    envBack();
-    if (hJ > 5e-3) {
-      rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled steady-state infusion that lasts a multiple of ii holds the "
-                 "state constant, and the solver's steps are too long for its sensitivities: use a small hmax");
-      return;
-    }
   }
   if (lsSeeded && (op->adjoint & 4) != 0 && !tanPlain && !tanL.on() && rk4sAdj().pairNDir <= 0 &&
       rxAdjHasMult(ind, true)) {
