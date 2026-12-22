@@ -186,4 +186,39 @@ rxTest({
       .expectRepeated(.ii, .lag, ssMethod = "anderson")
     }
   })
+
+  test_that("an infusion lasting ii whose first rate has no steady state still reaches its own", {
+    # 100/24 per h exceeds vmax = 3 until f() falls
+    .m <- rxode2(
+      "
+      f(central) <- 1/(1 + central/20)
+      d/dt(central) <- -3*central/(5 + central)
+    "
+    )
+    .ev <- function(...) et(amt = 100, dur = .ii, cmt = "central", ii = .ii, ...) |> et(.obs)
+    expect_no_warning(.s <- .solve(.m, .ev(time = .t0, ss = 1)))
+    .r <- .solve(.m, .ev(time = .t0 - 60 * .ii, addl = 60))
+    expect_equal(.s$central, .r$central, tolerance = 1e-6)
+  })
+
+  test_that("an f() that switches on a state after the first interval is read at each start", {
+    .m <- .mod(f = "1 + (central > 39)")
+    .s <- .solve(.m, .ss(.ii))
+    .r <- .solve(.m, .rep(.ii))
+    expect_equal(.s$central, .r$central, tolerance = 1e-6)
+  })
+
+  test_that("a covariate effect of 0 keeps its sensitivity for an infusion lasting ii", {
+    .txt <- "
+      f(depot) <- 1 + fc*central/(50 + central)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - central / 10
+    "
+    .p <- c(ka = 0.8, fc = 0)
+    .m <- rxode2(.txt)
+    .up <- .solve(.m, .ss(.ii), params = .p + c(0, 1e-4))
+    .dn <- .solve(.m, .ss(.ii), params = .p - c(0, 1e-4))
+    .s <- .solve(rxode2(.txt, calcSens = "fc"), .ss(.ii), params = .p)
+    expect_equal(.s$rx__sens_central_BY_fc__, (.up$central - .dn$central) / 2e-4, tolerance = 1e-5)
+  })
 })
