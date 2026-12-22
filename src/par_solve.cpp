@@ -2362,7 +2362,7 @@ static void rxBandSwapSet(t_dydt d) {
 }
 
 // The loaded models whose d/dt() reads lag()/diff()/... (flags["histRec"]), by
-// dydt entry point: each registers itself when its dll loads and leaves when it
+// dydt entry points: each registers itself when its dll loads and leaves when it
 // unloads (generated _rxHistRecReg()), so a peer needs no field in rx_peer_fns.
 // Written between solves only.
 static std::vector<DL_FUNC> rxHistRecModels;
@@ -2373,8 +2373,8 @@ extern "C" void _rxHistRecRegister(int on, DL_FUNC dydtF) {
   if (!on && it != rxHistRecModels.end()) rxHistRecModels.erase(it);
 }
 
-static int rxHistRecFind(t_dydt d) {
-  return std::find(rxHistRecModels.begin(), rxHistRecModels.end(), (DL_FUNC) d) != rxHistRecModels.end();
+static bool rxHistRecFind(DL_FUNC d) {
+  return std::find(rxHistRecModels.begin(), rxHistRecModels.end(), d) != rxHistRecModels.end();
 }
 
 extern "C" int rxModelHistRec;
@@ -2382,6 +2382,14 @@ extern "C" int rxModelHistRec;
 // steps at every record?
 extern "C" int rxHistRec(void) {
   return rxPeerHistRec >= 0 ? rxPeerHistRec : rxModelHistRec;
+}
+
+// The flag of an ind_solve() swap, each callback on its own (NULL: the installed
+// model's); restarting is the safe side, so any lagged one sets it
+static int rxHistRecSwap(t_dydt d, t_dydt_lsoda_dum l, t_dydt_liblsoda lls) {
+  if (d == NULL && l == NULL && lls == NULL) return -1;
+  if (rxModelHistRec && (d == NULL || l == NULL || lls == NULL)) return 1;
+  return rxHistRecFind((DL_FUNC) d) || rxHistRecFind((DL_FUNC) l) || rxHistRecFind((DL_FUNC) lls);
 }
 
 static void rxBandModelRemove(int i) {
@@ -11861,7 +11869,7 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   // a peer uses its own registered band (rxSetModelBand())
   rxBandSwapSet(swapD ? c_dydt : NULL);
   const int prevHistRec = rxPeerHistRec;
-  rxPeerHistRec = swapD ? rxHistRecFind(c_dydt) : -1;
+  rxPeerHistRec = rxHistRecSwap(swapD ? c_dydt : NULL, swapL ? dydt_lsoda : NULL, rxDydtLlsSwap);
   if (swap) {
     rxDydtSwap = swapD ? c_dydt : NULL;
     rxDydtLsodaSwap = swapL ? dydt_lsoda : NULL;

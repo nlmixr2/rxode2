@@ -33,7 +33,14 @@ rxTest({
   })
 
   test_that("a model with a lagged d/dt() registers itself while its dll is loaded", {
-    .reg <- function(m) any(grepl("_rxHistRecReg(1);", capture.output(summary(rxC(m))), fixed = TRUE))
+    # registered by R_init0_*(), dropped by R_unload_*()
+    .reg <- function(m) {
+      .c <- paste(capture.output(summary(rxC(m))), collapse = "\n")
+      .on <- grepl("R_init0_[^{]*\\{[^}]*_rxHistRecReg\\(1\\);", .c)
+      .off <- grepl("R_unload_.*_rxHistRecReg\\(0\\);", .c)
+      expect_equal(.on, .off)
+      .on
+    }
     expect_true(.reg(rxode2("d/dt(eff) <- 0.2 * (lag(WT) - eff)\nregOn <- 1")))
     expect_false(.reg(rxode2("d/dt(eff) <- 0.2 * (WT - eff)\nregOff <- lag(WT)")))
     # an unloaded and reloaded model is registered again
