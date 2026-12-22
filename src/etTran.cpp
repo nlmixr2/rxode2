@@ -5,6 +5,7 @@
 
 #include <Rcpp.h>
 #include <algorithm>
+#include <cfloat>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -1643,13 +1644,20 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
   return &st.subj[cid].open[std::make_pair(base, std::fabs(amt))];
 }
 
+// The same time, to the rounding of start + ii against a written stop (#2815):
+// rxode2.h's isSameTime()
+static inline bool etTransClassicSsSameTime(double a, double b) {
+  return fabs(a - b) <= 2.0 * DBL_EPSILON * std::max(fabs(a), fabs(b));
+}
+
 // Does the stop row now repeating (interval ii, nOcc occurrences) repeat with
 // the start row right before it: same ii and addl, and its stop after that
 // start, by its first repeat at the latest?
 static inline bool etTransClassicSsSerFits(const etTransClassicSsOpen& o, double ii,
                                            int nOcc) {
   return o.serState == 2 && o.serIi == ii && o.serN == nOcc && !o.serStarts.empty() &&
-    o.serStop > o.serT0 && o.serStop <= o.serStarts.front().first;
+    o.serStop > o.serT0 && (o.serStop <= o.serStarts.front().first ||
+                            etTransClassicSsSameTime(o.serStop, o.serStarts.front().first));
 }
 
 // Has subject sub a started ss record of (base, rate) waiting for its stop?
@@ -1749,6 +1757,11 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     // a start at this time is not open yet; a stop at it is left to a stop
     // record at it, or to a later record as an earlier stop
     if (r->first == time && (r->second > 0 || amt > 0)) break;
+    // nor is a back-to-back series' first repeat, rounded just before its stop
+    // row (#2815)
+    if (amt < 0 && ser == 1 && r->second > 0 && !o.serStarts.empty() &&
+        r->first == o.serStarts.front().first &&
+        etTransClassicSsSameTime(r->first, time)) break;
     if (r->first == time && amt < 0) {
       if (o.n - atNow > nCo + 1) nCo++; // else it closes nothing
     } else if (r->second > 0) {
