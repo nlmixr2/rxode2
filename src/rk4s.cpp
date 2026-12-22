@@ -7887,7 +7887,8 @@ struct rk4s_rec {
                              // &a[(n*s + i)*nq] (homogeneous) or &a[aOff[n] + i*nq] (composite)
   std::vector<double> J;     // Rosenbrock only: frozen df/dy per step (nq*nq)
   std::vector<double> k;     // Rosenbrock only: forward stage vectors k_i (s*nq)
-  std::vector<double> fx0;   // Radau only: df/dy at each step's start state (the post-dose state), nq*nq per step
+  std::vector<double> fx0;   // Radau only: df/dy at the start state (the post-dose state) of the steps fxAt, nq*nq each
+  std::vector<size_t> fxAt;  // ... which are at least the first and last of every interval, where the events are
   std::vector<char> ftOn;    // Rosenbrock only: the step carried the df/dt term (a non-autonomous interval)
   // -- composite (AutoSwitch) only: per-step method + offsets (variable s per step) --
   int composite = 0;
@@ -7904,10 +7905,15 @@ struct rk4s_rec {
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
-  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); ftOn.clear(); method.clear();
+  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear(); ftOn.clear(); method.clear();
     aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
+  // df/dy at the start of step n, NULL when not kept
+  const double *fx0At(size_t n, size_t nfx) const {
+    const auto it = std::lower_bound(fxAt.begin(), fxAt.end(), n);
+    return it != fxAt.end() && *it == n ? &fx0[(size_t)(it - fxAt.begin()) * nfx] : NULL;
+  }
 };
 
 // The time a steady-state period's dose reads f() and rate()/dur() at: its dose
@@ -8426,6 +8432,14 @@ static inline bool ros_factor_W(const double *J, double invhg, int nBase, double
   return false;
 }
 
+// df/dy(t, y) of the adjoint's n base states, by rows, from its derivative outputs (in ind->lhs)
+static inline double *rk4sLhsJac(int cSub, double t, double *y, int fxOff, int n, rx_solving_options_ind *ind) {
+  calc_lhs(cSub, t, y, ind->lhs);
+  double *J = ind->lhs + fxOff;
+  if (ind->on != NULL)   // a switched-off compartment has d/dt = 0: its row is zero
+    for (int i = 0; i < n; ++i) if (!ind->on[i]) std::fill(J + (size_t)i * n, J + (size_t)(i + 1) * n, 0.0);
+  return J;
+}
 static inline void ros_step_record(t_dydt dydt, int *neq, const rksTableau &T,
                                    int cSub, int fxOff, int nAll, int nBase, int nRec,
                                    double t, double dt, double *y, rx_solving_options_ind *ind,
@@ -8434,11 +8448,9 @@ static inline void ros_step_record(t_dydt dydt, int *neq, const rksTableau &T,
   double *kbuf = scratch, *u = kbuf + s * nBase, *fbuf = u + nAll, *rhs = fbuf + nAll, *ftv = rhs + nBase;
   if (ft) ros_ft(dydt, neq, t, y, nBase, fbuf, ftv);   // df/dt(t, y) of the base states
   // J = F_X(y) via calc_lhs; record it; W = I/(dt*gamma) - J; factor.
-  calc_lhs(cSub, t, y, ind->lhs);
-  // a switched-off compartment has d/dt = 0: its row of the frozen J is zero
-  if (ind->on != NULL) for (int i = 0; i < nBase; ++i) if (!ind->on[i]) for (int j = 0; j < nBase; ++j) ind->lhs[fxOff + i*nBase + j] = 0.0;
-  if (rec) rec->J.insert(rec->J.end(), &ind->lhs[fxOff], &ind->lhs[fxOff] + nBase*nBase);
-  if (!ros_factor_W(&ind->lhs[fxOff], 1.0 / (dt * T.gamma), nBase, W, piv, ind)) return;
+  const double *J = rk4sLhsJac(cSub, t, y, fxOff, nBase, ind);
+  if (rec) rec->J.insert(rec->J.end(), J, J + nBase*nBase);
+  if (!ros_factor_W(J, 1.0 / (dt * T.gamma), nBase, W, piv, ind)) return;
   for (int i = 0; i < s; ++i) {
     for (int m = 0; m < nAll; ++m) u[m] = y[m];
     ros_stage_sum(u, T.A + i*s, 1.0, kbuf, i, nBase);
@@ -8506,15 +8518,23 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
     dt);
 }
 
+// rk4sLhsJac() as the plain solvers read a Jacobian (calc_jac)
+static void rk4sPlainJac(int *neq, double t, double *A, double *JAC, unsigned int n) {
+  const double *J = rk4sLhsJac(neq[1], t, A, op_global.adjFxOff, (int)n, &rx_global.subjects[neq[1]]);
+  std::copy(J, J + (size_t)n * n, JAC);
+}
+// the Jacobian of a plain solve for the reversal: the model's own, else the adjoint's (else NULL: finite differences)
+static inline t_calc_jac rk4sPlainJacFor(t_dydt dydt, const rx_solving_options *op, int nAll) {
+  const t_calc_jac jac = rxJacFor(dydt);
+  return jac != NULL || op->adjFxOff < 0 || op->adjNbase != nAll ? jac : rk4sPlainJac;
+}
+
 // df/dy at a step's start state, kept for what the jump of a moving infusion stop transposes through
 static inline void radau_push_fx0(int cSub, double t, double *y, int fxOff, int n, rx_solving_options_ind *ind,
-                                  rk4s_rec *rec) {
-  const size_t nn = (size_t)n * n;
-  calc_lhs(cSub, t, y, ind->lhs);
-  rec->fx0.insert(rec->fx0.end(), ind->lhs + fxOff, ind->lhs + fxOff + nn);
-  double *fx = rec->fx0.data() + rec->fx0.size() - nn;
-  if (ind->on != NULL)   // a switched-off compartment has d/dt = 0: its row is zero
-    for (int i = 0; i < n; ++i) if (!ind->on[i]) std::fill(fx + (size_t)i * n, fx + (size_t)(i + 1) * n, 0.0);
+                                  rk4s_rec *rec, size_t step) {
+  const double *J = rk4sLhsJac(cSub, t, y, fxOff, n, ind);
+  rec->fxAt.push_back(step);
+  rec->fx0.insert(rec->fx0.end(), J, J + (size_t)n * n);
 }
 
 // Fully-implicit RK (Radau IIA) forward step.  Newton-solves the coupled stage
@@ -8555,7 +8575,7 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
       rec->a.insert(rec->a.end(), u.begin(), u.begin() + nRec);
     }
     rec->t0.push_back(t); rec->h.push_back(dt);
-    radau_push_fx0(cSub, t, y, fxOff, n, ind, rec);
+    radau_push_fx0(cSub, t, y, fxOff, n, ind, rec, rec->nStep() - 1);
   }
   for (int i = 0; i < s; ++i) { double bi = T.b[i]; for (int m = 0; m < n; ++m) y[m] += dt*bi*K[i*n+m]; }
 }
@@ -8600,32 +8620,36 @@ static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, rx_sol
   rxAdjVec y0;
   if (T.implicitRK) y0.assign(ys, ys + nAll);   // (ys may be yp)
   if (!rp.take(dst, xp, xout, yp, nAll, ys)) return false;
-  // df/dy at the step starts, which a plain Radau solve does not have: a step starts at the last stage of the one before
-  for (size_t j = 0; T.implicitRK && j < rec->nStep() - n0; ++j) {
-    if (j > 0) std::copy_n(&rec->a[a0 + j * st - nRec], nRec, y0.begin());
-    radau_push_fx0(cSub, rec->t0[n0 + j], y0.data(), op->adjFxOff, op->adjNbase, ind, rec);
+  if (T.implicitRK && rec->nStep() > n0) {
+    // df/dy at the start of the first and the last step, which a plain Radau solve does not have (a step starts at the
+    // last stage of the one before)
+    radau_push_fx0(cSub, rec->t0[n0], y0.data(), op->adjFxOff, op->adjNbase, ind, rec, n0);
+    const size_t j = rec->nStep() - n0 - 1;
+    if (j > 0) {
+      std::copy_n(&rec->a[a0 + j * st - nRec], nRec, y0.begin());
+      radau_push_fx0(cSub, rec->t0[n0 + j], y0.data(), op->adjFxOff, op->adjNbase, ind, rec, n0 + j);
+    }
   }
   if (T.rosenbrock) rec->ftOn.resize(rec->nStep(), implicit_nonautonomous(ind, op, xp, xout) ? 1 : 0);
   return true;
 }
-void rxRos4Interval(int *neq, t_dydt c_dydt, double *yp, double *xp, double xout, double *dt0, int *istate,
-                    rx_solving_options *op, rx_solving_options_ind *ind);
-extern "C" void radauiia5_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate,
-                                       rx_solving_options *op, rx_solving_options_ind *ind);
+void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
+                    int *istate, rx_solving_options *op, rx_solving_options_ind *ind);
+void rxRadau5Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double xp, double xout,
+                      rx_solving_options *op, rx_solving_options_ind *ind);
 // one plain solve of [xp, xout] by the method the reversal belongs to, true when it succeeded.  dop853, ros4: the
 // step the previous interval ended on starts the next one, as in the plain solvers' own loops
 static inline bool rks_plain_solve(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op,
                                    t_dydt dydt, int *neq, int nAll, double *yp, double xp, double xout) {
   if (T.plainRec == RX_STEP_REC_RADAU5) {
-    int istate = 1;
-    radauiia5_solveWith1Pt(neq, yp, &xp, xout, &istate, op, ind);
-    return istate > 0;
+    rxRadau5Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, xp, xout, op, ind);
+    return ind->rc[0] >= 0;
   }
   if (rk4sKeep != NULL) rk4sKeep->scalarTol = T.plainRec == RX_STEP_REC_ROS4;
   if (T.plainRec == RX_STEP_REC_ROS4) {
     int istate = 1;
     double dt0 = rk4sKeep != NULL ? rk4sKeep->first(0.0, op, ind, neq, nAll, dydt, xp, yp) : 0.0;
-    rxRos4Interval(neq, dydt, yp, &xp, xout, &dt0, &istate, op, ind);
+    rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &xp, xout, &dt0, &istate, op, ind);
     if (rk4sKeep != NULL && istate > 0) rk4sKeep->solved(dt0);
     return istate > 0;
   }
@@ -10564,10 +10588,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   std::vector<double> Ascratch(eff, 0.0);
   // df/dy at a step's start state, for the transposed dose jumps (a lagged bolus, the stop of a moving infusion
   // window), not the first stage's, which sits h c_1 later
-  auto fxStart = [&](size_t k) -> const double * {
-    if (rec.fx0.size() != nStep * (size_t)nfx) return (const double *)NULL;
-    return &rec.fx0[(k < nStep ? k : nStep - 1) * (size_t)nfx];
-  };
+  auto fxStart = [&](size_t k) { return rec.fx0At(k < nStep ? k : nStep - 1, (size_t)nfx); };
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db.lag());
@@ -10772,16 +10793,14 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
 // Wlu: the factored W (Rosenbrock) or M (implicit RK); fx0: df/dy at the step's start state
 struct rksStepPre { int method, s, rosen, imp; double h; size_t aOff; const double *fx0;
                     std::vector<double> FX, FP, Wlu, Jp, Jy, kf; rxAdjHeapVec Ftx, Ftp; std::vector<int> piv; };
-// an implicit-RK step's factored M and its start-state df/dy (an explicit or Rosenbrock step's is its stage 0); nImp:
-// the implicit-RK steps before this one, the only steps rec.fx0 holds
-static void compositeImpPre(rksStepPre &P, const rksTableau &Tm, const rk4s_rec &rec, int n, size_t &nImp) {
+// an implicit-RK step's factored M and its start-state df/dy (an explicit or Rosenbrock step's is its stage 0)
+static void compositeImpPre(rksStepPre &P, const rksTableau &Tm, const rk4s_rec &rec, int n, size_t step) {
   P.fx0 = P.FX.data();
   if (!P.imp) return;
   const size_t sn = (size_t)P.s*n, nfx = (size_t)n*n;
   rxMemResize(adjointSweep, P.Wlu, sn*sn); rxMemResize(adjointSweep, P.piv, sn);
   rksImpFactor(Tm, P.h, n, P.FX.data(), P.Wlu.data(), P.piv.data());
-  P.fx0 = (nImp + 1)*nfx <= rec.fx0.size() ? &rec.fx0[nImp*nfx] : NULL;
-  ++nImp;
+  P.fx0 = rec.fx0At(step, nfx);
 }
 static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                     int cSub, rk4s_rec &rec, int nBase, int np,
@@ -10797,7 +10816,6 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   std::vector<double> Ascratch(eff, 0.0);
   std::vector<rksStepPre> pre(nStep);
   rxAdjHeapVec ftWork;
-  size_t nImp = 0;
   for (size_t nn = 0; nn < nStep; ++nn) {
     rksStepPre &P = pre[nn]; P.method = rec.method[nn]; rksTableau Tm = rksGetTableau(P.method);
     int s = Tm.s; P.s = s; P.rosen = Tm.rosenbrock; P.imp = Tm.implicitRK; P.h = rec.h[nn]; P.aOff = rec.aOff[nn];
@@ -10819,7 +10837,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       luFactor(P.Wlu.data(), n, P.piv.data());
       P.kf.assign(&rec.k[rec.kOff[nn]], &rec.k[rec.kOff[nn]] + (size_t)s*n);
     }
-    compositeImpPre(P, Tm, rec, n, nImp);
+    compositeImpPre(P, Tm, rec, n, nn);
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);

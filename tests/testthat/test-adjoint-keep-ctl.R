@@ -196,7 +196,9 @@ rxTest({
           }
           .rep <- .grad(.S, method = .adj)
           expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(.k, .n), info = .nm)
-          expect_identical(.rep$grad, .ref$grad, info = .nm)
+          # (a stiff solve of the reversal's own takes its Jacobian from the adjoint's derivative outputs, the inner solve
+          # from the model's calc_jac(): equal to round-off, not bit for bit)
+          expect_equal(.rep$grad, .ref$grad, tolerance = if (.meth == "dop853") 0 else 1e-9, info = .nm)
           # one replay spends the record: the next gradient solves again
           expect_identical(.grad(.S, method = .adj)$grad, .ref$grad, info = .nm)
           expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(0L, .n), info = .nm)
