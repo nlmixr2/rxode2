@@ -76,6 +76,25 @@ rxTest({
     }
   })
 
+  test_that("the delay() jump reads the classic records of a linCmt() model (#2571)", {
+    .lin <- rxode2(
+      "
+      cp <- linCmt(cl, v, ka)
+      tau <- exp(ltau)
+      d/dt(resp) = 1 - 0.1 * resp - kd * delay(resp, tau)
+    ",
+      calcSens = "ltau"
+    )
+    .nm <- .solve(et(amt = 100, time = 0, cmt = "depot") |> et(amt = 100, time = 5, cmt = "resp") |> et(.obs), .lin)
+    # resp is state 1; the classic numbers follow etTrans()
+    .cl <- .classic(c(201, 101))
+    .cl$evid[1] <- as.data.frame(etTrans(et(amt = 1, cmt = "depot") |> et(1), .lin))$EVID[1]
+    .cl <- .solve(.cl, .lin)
+    expect_equal(.cl$cp, .nm$cp, tolerance = 1e-6)
+    expect_equal(.cl$rx__sens_resp_BY_ltau__, .nm$rx__sens_resp_BY_ltau__, tolerance = 1e-6)
+    expect_gt(max(abs(.nm$rx__sens_resp_BY_ltau__)), 1)
+  })
+
   test_that("an infusion moves no delay() jump, and its sensitivities are exact (#2571)", {
     # y stays continuous, so no breaking-point jump is needed
     .evi <- et(amt = 100, time = 0, cmt = "depot") |>

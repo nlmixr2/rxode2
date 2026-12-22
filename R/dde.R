@@ -889,6 +889,19 @@
   if (length(.hit) > 1L) NA_character_ else nms[.hit]
 }
 
+## State names of a compartment column: a number is a state index, "(default)"
+## (an et() dose without a cmt) the first state, anything else a name.  NA when
+## it cannot be named: out of range, or a number or default of a linCmt() model.
+.rxDelayJumpCmtName <- function(cmt, st, lin) {
+  if (is.numeric(cmt)) {
+    .ret <- if (lin) rep(NA_character_, length(cmt)) else st[match(as.integer(cmt), seq_along(st))]
+    return(.ret)
+  }
+  .ret <- as.character(cmt)
+  .ret[.ret %in% "(default)"] <- if (lin) NA_character_ else st[1L]
+  .ret
+}
+
 ## Fields of classic (evid >= 100) records as getWh() reads them: `classic`,
 ## the state number `cmt`, the infusion/special flag `whI` and the last two
 ## digits `wh0` (0 for the other records).
@@ -963,21 +976,7 @@
   # a dose without a cmt goes to the first state
   .cmtV <- if (.hasCmt) .ev[[.cmtCol]] else rep(st[1L], nrow(.ev))
   # a linCmt() model's numeric or missing cmt cannot be named from st
-  if (.lin && (!.hasCmt || is.numeric(.cmtV))) {
-    .isDose[] <- FALSE
-  }
-  # a number is a state index, "(default)" (an et() dose without a cmt) the
-  # first state, anything else a name
-  .cmtN <- if (is.numeric(.cmtV)) {
-    ifelse(
-      !is.na(.cmtV) & .cmtV >= 1 & .cmtV <= length(st),
-      st[pmax(1L, pmin(length(st), as.integer(.cmtV)))],
-      NA_character_
-    )
-  } else {
-    as.character(.cmtV)
-  }
-  .cmtN[.cmtN %in% "(default)"] <- if (.lin) NA_character_ else st[1L]
+  .cmtN <- if (.lin && !.hasCmt) rep(NA_character_, nrow(.ev)) else .rxDelayJumpCmtName(.cmtV, st, .lin)
   .stateJ <- vapply(jumpMap, function(x) x$stateJ, character(1))
   # the mirrored rows of the other doses name their compartment, so name every
   # row's compartment (a numeric cmt the model's states cannot name is left to
