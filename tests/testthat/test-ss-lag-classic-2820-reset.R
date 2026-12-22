@@ -6,9 +6,9 @@ rxTest({
   .h <- transform(.ssLagHand(.m, .ssLagDose("drate", 100, 1)), addl = 0)
   .st <- .h[.h$evid %% 100 == 1 & .h$amt > 0, ]
   .sp <- .h[.h$evid %% 100 == 1 & .h$amt < 0, ]
-  .start <- function(time) transform(.st, time = time)
-  .stop <- function(time) transform(.sp, time = time)
-  .reset <- function(time) transform(.st, time = time, amt = 0, evid = 3)
+  .start <- function(at) transform(.st, time = at)
+  .stop <- function(at) transform(.sp, time = at)
+  .reset <- function(at) transform(.st, time = at, amt = 0, evid = 3)
   .ss <- function(...) .ssLagSeries(.m, ...)
   .sorted <- function(d) d[order(d$time), ]
   # `d` solves as `want`, both finite
