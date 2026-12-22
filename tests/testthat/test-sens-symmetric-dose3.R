@@ -96,7 +96,8 @@ rxTest({
     .m <- paste0(.base, "f(depot) <- 1/(1+exp(-(tf+etaX)))\n")
     .d <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
     ## fast elimination, so the steady state converges
-    .p <- replace(.pp, "tcl", 1)
+    .p <- .pp
+    .p["tcl"] <- 1
     .expectSymFull(.m, .d, .e, .e, c(80L, 40L), p = .p, tol = 1e-8, tolerance = 1e-5)
     .m <- sub("-ka*depot\n", "-ka*depot*(1 + (t >= tsw))\n", .m, fixed = TRUE)
     .expectSymFull(paste0("mtime(tsw) <- 4\n", .m), .ev(0), .e, .e, c(80L, 40L))
