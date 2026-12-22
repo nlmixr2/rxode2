@@ -5850,6 +5850,16 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   if (*rateOff == 0.0) *rateOff = -0.0;
 }
 
+// The rates of a steady-state fixed-duration infusion read again after a start:
+// f() may read a state, so the pushed windows use the rate that start added (filed
+// under its stop, dose infE), not the one read before the cycles (rxode2#2864)
+static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixedDur, int infE,
+                                       double *rateOn, double *rateOff) {
+  if (!isFixedDur || infE < 0 || infE >= ind->ndoses) return;
+  if (!peekInfDurOn(ind, ind->idose[infE], rateOn)) return;
+  *rateOff = -*rateOn;  // -0 for f() = 0, as in ssInfDurRates()
+}
+
 // whether a steady-state modeled infusion (no lag, one window per interval)
 // ends at its own stop record (dose index offIxds) rather than at a pushed
 // copy: when its rate()/dur() is re-read at each data record (rxode2#1586)
@@ -6156,6 +6166,7 @@ void handleSS(int *neq,
   bool skipDosingEvent = false, isRateDose = false;
   bool isModeled = ind->whI == EVIDF_MODEL_DUR_ON ||
     ind->whI == EVIDF_MODEL_RATE_ON;
+  bool isFixedDur = ind->whI == EVIDF_INF_DUR;
   int adjustEvidBolusLag = 0;
   // the modeled duration's stop record follows its start in idose (with an ss
   // lag the start follows the ss record); read it by dose index, not record
@@ -6982,6 +6993,7 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = dur;
               // yp is last solve or y0
@@ -7014,6 +7026,7 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = solveExtra;
               // yp is last solve or y0
@@ -7043,6 +7056,7 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               // yp is last solve or y0
               *istate=1;
               // yp is last solve or y0
@@ -7088,6 +7102,7 @@ void handleSS(int *neq,
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                       BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
+          ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
           ssInfCompApply(true, neq, BadDose, InfusionRate, dose, yp, xout, ind);
           // alag() = 0: the record's own start arrives now, yet it is ignored
           // when reached; with a lag of overIi*ii it is an earlier interval's (#2610)
