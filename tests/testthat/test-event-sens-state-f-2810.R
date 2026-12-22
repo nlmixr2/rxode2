@@ -70,4 +70,32 @@ rxTest({
     expect_lt(.err(.ev(amt = 50, evid = 5), 2), 1e-6)
     expect_lt(.err(.ev(amt = 2, evid = 6), 2), 1e-6)
   })
+
+  .pl <- c(.p, tl = log(0.5))
+  .lag <- "alag(depot) <- exp(tl)\n"
+
+  test_that("a lag moves a bolus whose f() reads a state", {
+    .e <- .ev(amt = 50)
+    expect_lt(.err(.e, 1, .pl, extra = .lag), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag, rhs = "*(1 + 0.3*sin(t))*depot/(5 + depot)"), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag, indLin = TRUE), 1e-6)
+    # a pushed dose
+    .e <- et(time = 0, amt = 20, cmt = "central") |> et(1) |> et(.obs)
+    .push <- "if (time == 1) {\nevid_(1, 1, 100, 1, 0, 0, 0, 0)\n}\n"
+    expect_lt(.err(.e, 2, .pl, extra = paste0(.lag, .push)), 1e-6)
+  })
+
+  test_that("a lag moves a replace and a multiply whose f() reads a state", {
+    for (.e in list(.ev(amt = 50, evid = 5), .ev(amt = 2, evid = 6))) {
+      expect_lt(.err(.e, 1, .pl, extra = .lag), 1e-6)
+      expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
+    }
+  })
+
+  test_that("a lag that moves a bolus only at second order", {
+    # d(alag)/d(tl) is 0 at tl = log(0.5), its second derivative is not
+    .lag2 <- "alag(depot) <- 0.5 + (tl + 0.6931471805599453)^2\n"
+    expect_lt(.err(.ev(amt = 50), 2, .pl, extra = .lag2), 1e-6)
+  })
 })
