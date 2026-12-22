@@ -91,7 +91,8 @@ rxTest({
 
   test_that("an infusion lasting ii: fixed rate with f(), modeled rate() and dur()", {
     .check("f(depot) <- exp(tf)", c("tf", "ke"), .p2, .full(5), 2)
-    .check("f(depot) <- exp(tf)\nalag(depot) <- exp(tl)", c("tf", "tl"), .p2, .full(5), 2)
+    # no observation next to the lagged start, where the differences would straddle it
+    .check("f(depot) <- exp(tf)\nalag(depot) <- exp(tl)", c("tf", "tl"), replace(.p2, "tl", -1.5), .full(5), 2)
     .check("rate(depot) <- exp(tr)", c("tr", "ke"), .p2, .full(-1), 2)
     .check("dur(depot) <- exp(td)\nf(depot) <- exp(tf)", c("td", "tf"), .p2, .full(-2), 2)
   })
