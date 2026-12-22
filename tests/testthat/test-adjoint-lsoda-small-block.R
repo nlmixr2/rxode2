@@ -178,6 +178,57 @@ rxTest({
     }
   })
 
+  # z = (x, dx/deta_1, dx/deta_2) as plain states, the tangent blocks declared (jac = list(blk = )): the sweep carries
+  # one n-vector per set and block, in two levels (the tangents' vectors, then the model states' vectors they force)
+  .blockMod <- function(md) {
+    .l <- strsplit(md$txt, "\n", fixed = TRUE)[[1]]
+    .st <- sub("^d/dt\\(([^)]+)\\).*$", "\\1", .l)
+    .rhs <- sub("^[^=]*= *", "", .l)
+    .rhs <- gsub("\\blka\\b", "(lka+e1)", gsub("\\blcl\\b", "(lcl+e2)", .rhs))
+    .dp <- function(.e) paste(deparse(.e, width.cutoff = 500L), collapse = "")
+    .txt <- sprintf("d/dt(%s) = %s", .st, .rhs)
+    for (.e in c("e1", "e2")) {
+      for (.i in seq_along(.st)) {
+        .ex <- str2lang(.rhs[.i])
+        .t <- .dp(D(.ex, .e))
+        for (.j in .st) {
+          .t <- sprintf("%s + (%s)*rx_as_%s_%s", .t, .dp(D(.ex, .j)), .j, .e)
+        }
+        .txt <- c(.txt, sprintf("d/dt(rx_as_%s_%s) = %s", .st[.i], .e, .t))
+      }
+    }
+    .p <- c(md$p, e1 = 0.1, e2 = -0.2)
+    .s <- .setup(list(txt = paste(.txt, collapse = "\n"), cs = md$cs, p = .p))
+    .blk <- matrix(-1L, 2L, .s$x$ns)
+    for (.k in 1:2) {
+      .blk[.k, match(.st, .s$x$st)] <- match(paste0("rx_as_", .st, "_e", .k), .s$x$st) - 1L
+    }
+    .s$jlBlk <- c(.s$jl, list(h2 = .s$x$jacComp$h2, blk = .blk))
+    .s$jl$h2 <- .s$x$jacComp$h2
+    .s
+  }
+
+  test_that("several vectors on several levels in one batch equal the single-set and dense results (3, 6, 9 states)", {
+    for (.md in list(.mods$three, .tissues(6L), .mods$nine)) {
+      .b <- .blockMod(.md)
+      .n <- .b$x$ns / 3
+      .blkS <- .b
+      .blkS$jl <- .b$jlBlk
+      for (.en in c("bolus", "infusion")) {
+        .ev <- .mkev(.evs[[.en]])
+        .cv <- .cov(.b, 3L)
+        .all <- .run(.blkS, .ev, .cv, 1e-8)
+        .dn <- .run(.b, .ev, .cv, 1e-8, dense = TRUE)
+        expect_equal(.all$ok, rep(1L, .nsub), label = paste(.n, .en))
+        for (.k in 1:3) {
+          .one <- .run(.blkS, .ev, .cv[.k], 1e-8)
+          expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-11, label = paste("single", .n, .en, .k))
+          expect_lt(.rel(.all$grad[[1]][[.k]], .dn$grad[[1]][[.k]]), 1e-9, label = paste("dense", .n, .en, .k))
+        }
+      }
+    }
+  })
+
   test_that("K cover sets in one pass equal K single calls", {
     .ev <- .mkev(.evs$bolus)
     for (.mn in names(.mods)) {
