@@ -115,6 +115,21 @@ rxTest({
     }
   })
 
+  test_that("liblsodaadj declines a constant steady state that its own steps do not resolve", {
+    # (served with a small hmax: the loop above)
+    for (.cn in c("durEqIi", "dur2Ii", "rateEqIi")) {
+      .cs <- .cases[[.cn]]
+      .a <- suppressWarnings(rxSolveAdjointRk4(
+        .cs$txt,
+        .evs$ss1(.cs$rate),
+        params = .cs$p,
+        calcSens = names(.cs$p),
+        method = "liblsodaadj"
+      ))
+      expect_true(all(is.na(.a[[sprintf("rx__sens_center_BY_%s__", names(.cs$p)[3])]])), info = .cn)
+    }
+  })
+
   test_that("liblsodaadj ends a modeled ss infusion's window at a later reset", {
     .cs <- .cases$dur15
     for (.ld in c(15, 8)) {
