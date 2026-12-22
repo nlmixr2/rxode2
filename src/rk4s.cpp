@@ -101,7 +101,8 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
                    bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
-                   rxAdjVec xm, xp, ir; };
+                   rxAdjVec xm, xp, ir;
+                   rxAdjVec fxT; };   // type 11 with no step after it: J[:,cmt] at its own state
 // d(F amt)/dt of a dose landing at t (lsoda_adjoint.cpp), the same term liblsodaadj adds to the lag
 double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
 // type 12: a compartment switched off (x_c := its initial value, a constant): lambda[c] := 0.
@@ -593,7 +594,7 @@ static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vec
   const double *dR = db.rate();
   if (fx0 && d.src >= 0 && d.src < nBase) {
     double sc = 0.0;
-    for (int i = 0; i < nBase; ++i) sc += lamR[i] * fx0[i * nBase + d.cmt];
+    for (int i = 0; i < nBase; ++i) sc += lamR[i] * (d.fxT.empty() ? fx0[i * nBase + d.cmt] : d.fxT[i]);
     for (int p = 0; p < np; ++p) {
       double dt = 0.0;
       if (db.haveDf) dt += d.raw * db.F(di)[d.src * np + p];
@@ -610,6 +611,23 @@ static inline bool rk4sMovingStop(const std::vector<rk4s_dose> &doses, int nBase
     if (doses[di].type == 11 && doses[di].src >= 0 && doses[di].src < nBase) return true;
   }
   return false;
+}
+
+// A moving stop at the end of the solve has no step after it, so the step's start state the other jumps read J at is
+// the one before the stop: keep J[:,cmt] at the stop's own state (the last record, i)
+static void rk4sTerminalStopJ(std::vector<rk4s_dose> &doses, size_t nStep, int cSub, rx_solving_options_ind *ind,
+                              rx_solving_options *op, int i) {
+  const int nB = op->adjNbase, ni0 = ind->_newind;
+  for (rk4s_dose &d : doses) {
+    if (d.type != 11 || d.step != nStep || op->adjFxOff < 0 || d.cmt >= nB) continue;
+    ind->idx = i;
+    ind->_newind = d.ni;
+    calc_lhs(cSub, ind->timeThread[ind->ix[i]], getSolve(i), ind->lhs);
+    rxMemAssign(adjointSweep, d.fxT, (size_t)nB, 0.0);
+    for (int r = 0; r < nB; ++r)
+      if (ind->on == NULL || ind->on[r]) d.fxT[r] = ind->lhs[op->adjFxOff + r * nB + d.cmt];
+  }
+  ind->_newind = ni0;
 }
 
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
@@ -11616,7 +11634,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _xWhI == EVIDF_INF_DUR, ind->InfusionRate[_xCmt] - _xPre,
                                         rec.nStep(), ind->extraDoseNewXout, yp);
-              if (adj && _xWhI == 0 && _xWh0 == EVID0_REGULAR && _xCmt >= 0 && _xCmt < op->adjNbase && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
+              if (adj && _xWhI == 0 && _xWh0 == EVID0_REGULAR && _xCmt >= 0 && _xCmt < op->adjNbase && (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjFxdOff >= 0)) {
                 // a bolus the steady-state solve pushed itself (a lag over ii: the earlier intervals' doses): its F and lag duals
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.amt = ind->extraDoseDose[trueIdx]; _d.type = 0; _d.ni = 2; _d.t = ind->extraDoseNewXout;
                 _d.amtF = getAmt(ind, ind->id, _xCmt, _d.amt, ind->extraDoseNewXout, yp);
@@ -11708,8 +11726,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // (its effect is the added Y_ss_new), so do not record it as a
               // window F-jump.
               // (a companion-only expansion has a dF block only for a modeled f(): a modeled alag() alone needs the
-              // record too)
-              if ((op->adjDfOff >= 0 || op->adjDlagOff >= 0) && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 &&
+              // record too; so does a delay(), whose arrival jumps with the bolus)
+              if ((op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjFxdOff >= 0) && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 &&
                 _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM) {
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
                 _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind; _d.t = xout;
@@ -12013,6 +12031,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
+
+  if (adj && !localBadSolve && ind->err == 0)
+    rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);
 
   // The steady-state periods are recorded and reversed below with the on flags the solve ended with and without zeroing the
   // rows of an off compartment: a steady-state record with a compartment off when it is given or at the end of the solve is
