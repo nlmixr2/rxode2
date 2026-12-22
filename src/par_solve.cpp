@@ -4891,9 +4891,10 @@ extern "C" void handleSSbolus(int *neq,
     handle_evid(getEvid(ind, ind->ix[*i])-adjustEvidBolusLag, neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
-    ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
     ind->ixds--; // This dose stays in place
   }
+  // the main loop only gives the lead's dose before handleSS(), never the copies'
+  ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
   // linCmt() iterates a fixed dose count (minSS == maxSS) and stops at minSS
   // doses when converged there, as the ODE solve does; otherwise its steady
   // state is exact (#1500)

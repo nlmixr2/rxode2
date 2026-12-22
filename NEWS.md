@@ -2200,6 +2200,9 @@
   reset no longer hands its rate to the stop of a later steady-state infusion
   into the same compartment; that stop removed the cancelled infusion's rate
   and left the compartment at a wrong, often negative, rate (#2753).
+- Every `splitBolus()` target of a steady-state bolus now gets the same number
+  of doses; all but one got one too few, which changed the result when
+  `minSS == maxSS` or `maxSS` was reached (#2891).
 - `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
   `ssReset = FALSE`; the reset erased the first one, which changed the result
   when `minSS == maxSS` or `maxSS` was reached (#2891).
