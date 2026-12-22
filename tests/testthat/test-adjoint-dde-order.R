@@ -69,7 +69,7 @@ rxTest({
   }
   .adj2 <- rxode2(.rxAdjointExpand(.txt, c("k", "tau"))$text)
 
-  test_that("the one-step delay() adjoint of the delay is exact for steps as long as the delay", {
+  test_that("the one-step delay() adjoint of the delay is exact with doses inside the delay window", {
     for (.meth in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
       for (.tau in c(0.3, 2, 4.7)) {
         for (.t in list(.obs, 5.8)) {
@@ -92,6 +92,31 @@ rxTest({
           expect_lt(.err, 1e-6, label = paste(.meth, .tau, length(.t)))
         }
       }
+    }
+  })
+  test_that("the dop853s delay() adjoint of the delay is exact for steps equal to the delay", {
+    # hini = hmax = tau: every step is one delay long, so the end stage reads the history at a dose's jump
+    for (.tau in c(0.5, 1, 2)) {
+      .t <- 2.9 * .tau
+      .s <- as.data.frame(rxSolve(
+        .adj2,
+        et(amt = 10, cmt = "central") |> et(.t),
+        params = c(k = 0.3, tau = .tau),
+        method = "dop853s",
+        atol = 1e-8,
+        rtol = 1e-8,
+        hini = .tau,
+        hmax = .tau,
+        cores = 1
+      ))
+      .n <- seq_len(floor(.t / .tau))
+      .a <- 10 * (-0.3)^.n
+      .tr <- c(
+        sum(.a * .n / 0.3 * (.t - .n * .tau)^.n / factorial(.n)),
+        sum(-.a * .n * (.t - .n * .tau)^(.n - 1) / factorial(.n - 1))
+      )
+      .err <- max(abs(c(.s$rx__sens_central_BY_k__, .s$rx__sens_central_BY_tau__) - .tr))
+      expect_lt(.err, 1e-6, label = paste(.tau))
     }
   })
 })
