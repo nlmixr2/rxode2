@@ -35,12 +35,12 @@ rxTest({
   }
   .sens <- function(x, n) grep(paste0("^rx__sens_.*", strrep("_BY_.*", n)), x, value = TRUE)
   ## every sensitivity the symmetric build keeps equals the full grid's
-  .expectSymFull <- function(m, d, e, e2, nState, tol = 1e-12, tolerance = 1e-8) {
+  .expectSymFull <- function(m, d, e, e2, nState, p = .pp, tol = 1e-12, tolerance = 1e-8) {
     .full <- .build(m, e, e2, e2, FALSE)
     .sym <- .build(m, e, e2, e2, TRUE)
     expect_equal(c(length(rxModelVars(.full)$state), length(rxModelVars(.sym)$state)), nState)
-    .a <- .solve(.full, d, tol = tol)
-    .b <- .solve(.sym, d, tol = tol)
+    .a <- .solve(.full, d, p, tol = tol)
+    .b <- .solve(.sym, d, p, tol = tol)
     for (.n in .sens(names(.b), 1)) {
       expect_equal(.b[[.n]], .a[[.n]], tolerance = tolerance, info = .n)
     }
@@ -95,7 +95,9 @@ rxTest({
     skip_if_not_installed("symengine")
     .m <- paste0(.base, "f(depot) <- 1/(1+exp(-(tf+etaX)))\n")
     .d <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
-    .expectSymFull(.m, .d, .e, .e, c(80L, 40L), tol = 1e-8, tolerance = 1e-5)
+    ## fast elimination, so the steady state converges
+    .p <- replace(.pp, "tcl", 1)
+    .expectSymFull(.m, .d, .e, .e, c(80L, 40L), p = .p, tol = 1e-8, tolerance = 1e-5)
     .m <- sub("-ka*depot\n", "-ka*depot*(1 + (t >= tsw))\n", .m, fixed = TRUE)
     .expectSymFull(paste0("mtime(tsw) <- 4\n", .m), .ev(0), .e, .e, c(80L, 40L))
   })
