@@ -350,7 +350,7 @@ rxTest({
     madj <- rxode2::rxode2(ex$text)
     evSS <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) %>% et(c(1, 2, 4, 8, 12))
     # MODELED rate()/dur() ss is covered on every s method (vs FD below and in
-    # test-adjoint-s-ss-lag.R) but guarded for large-duration (dur>=ii) regimens.
+    # test-adjoint-s-ss-lag.R), including dur>=ii (test-adjoint-ss-modeled-long.R).
     mMdl <- rxode2::rxode2(rxode2::.rxAdjointExpand(
       "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\ndur(center)=9*cl/3.5", c("ka", "cl", "v"))$text)
     expect_no_error(
