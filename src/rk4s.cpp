@@ -8132,7 +8132,7 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
 // .rxOneStepCtl(TRUE): dop853s, ros4s and radauiia5s take the plain solver's own steps (rks_plain_take(); not for
 // delay()), the other adaptive methods carry the predicted step across intervals; off (the default) keeps every
 // one-step driver as it was
-static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step keeper for this subject's solve (option on)
+static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step keeper (option on)
 extern "C" SEXP _rxode2_rxOneStepCtl(SEXP onS) {
   const int old = rk4sCtlOn;
   if (onS != R_NilValue) rk4sCtlOn = Rf_asInteger(onS) > 0 ? Rf_asInteger(onS) : 0;

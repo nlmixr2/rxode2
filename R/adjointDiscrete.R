@@ -3037,10 +3037,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Select the plain solvers' step control for the one-step 's' methods
 #'
-#' @param on `TRUE`: dop853s, ros4s and radauiia5s reverse the accepted steps of a plain dop853, ros4 or radauiia5 solve,
-#'   the other adaptive methods carry the predicted step across intervals, and the reversal runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for
-#'   all blocks and cover sets).  `FALSE` (default) keeps every driver and every sum as it was (identical results);
-#'   `NULL` only reports.
+#' @param on `TRUE`: dop853s, ros4s and radauiia5s reverse the accepted steps of a plain dop853, ros4 or radauiia5
+#'   solve, the other adaptive methods carry the predicted step across intervals, and the reversal runs on the small
+#'   blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets).  `FALSE` (default)
+#'   keeps every driver and every sum as it was (identical results); `NULL` only reports.
 #' @return the previous setting
 #' @keywords internal
 #' @noRd

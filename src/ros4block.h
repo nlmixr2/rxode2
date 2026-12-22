@@ -24,6 +24,8 @@
 #include <boost/numeric/ublas/vector.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
 #include <vector>
+#include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cfloat>
 #include "../inst/include/rxMemAlloc.h"
@@ -146,8 +148,7 @@ public:
       xerr[i] = m_dxdtnew[i] + (m_coef.c61 * m_g1[i] + m_coef.c62 * m_g2[i] + m_coef.c63 * m_g3[i] + m_coef.c64 * m_g4[i] + m_coef.c65 * m_g5[i]) / dt;
     solve(xerr);
     rec.k(5, xerr);
-    for (size_t i = 0; i < n; ++i)
-      xout[i] = m_xtmp[i] + xerr[i];
+    std::transform(m_xtmp.begin(), m_xtmp.end(), xerr.begin(), xout.begin(), std::plus<double>());
   }
 
   template <class System>
