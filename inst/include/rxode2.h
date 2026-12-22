@@ -914,6 +914,7 @@ typedef struct rxEsShape {
   t_DUR es_durEsFn;
   t_dydt es_dydtEs;
   t_dydt es_owner; // the model the shape was loaded for (see rxEsIsForeign())
+  t_calc_jac es_calcJac; // its analytic Jacobian, for handle_evid (matExp()/indLin() jumps)
 } rxEsShape;
 #if defined(__cplusplus)
   extern "C" rxEsShape _rxEsG;
@@ -953,6 +954,7 @@ typedef struct rxEsShape {
 #define durEsFn (_rxEsCur->es_durEsFn)
 #define dydtEs (_rxEsCur->es_dydtEs)
 #define _rxEsOwner (_rxEsCur->es_owner)
+#define calcJacEs (_rxEsCur->es_calcJac)
 
 #if defined(__cplusplus)
   extern "C" rx_solve rx_global;

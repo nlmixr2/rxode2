@@ -1209,6 +1209,10 @@ extern "C" {
   __thread rxEsShape *_rxEsCur = &_rxEsG;
 }
 
+// Called by everything that installs a shape: it writes the installed one, and a thread shape left on this thread (an
+// R error or a missing NULL) ends here.
+static inline void rxEsUseInstalled(void) { _rxEsCur = &_rxEsG; }
+
 // Event ("jump") sensitivity runtime dims for the current model (one model
 // solves at a time, so module globals are sufficient -- same pattern as me_code
 // / _es_*Code).  Set from R before a solve via _rxode2_setEventSensDims().
@@ -1611,6 +1615,7 @@ static void _rxEsI2Install(const rxEsPrEntry *e) {
 }
 
 static void _rxEsPrInstall(const rxEsPrEntry *e) {
+  rxEsUseInstalled();
   _rxEsI2Install(e);
   if (e == NULL) {
     _rxEsPrN = 0;
@@ -1751,6 +1756,7 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP
 // rxSolve() sets the dims for the model it solves.  Kept apart from dydtEs, which rxUpdateFuns() rewrites.
 
 extern "C" SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2) {
+  rxEsUseInstalled();
   _rxEsActive = INTEGER(active)[0];
   _rxEsNState = INTEGER(nState)[0];
   _rxEsNParam = INTEGER(nParam)[0];
@@ -1759,11 +1765,13 @@ extern "C" SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, 
 }
 
 extern "C" SEXP _rxode2_setEventSensUseCalcJac(SEXP useCalcJac) {
+  rxEsUseInstalled();
   _rxEsUseCalcJac = INTEGER(useCalcJac)[0];
   return R_NilValue;
 }
 
 extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
+  rxEsUseInstalled();
   _rxEsNParam3 = INTEGER(nParam3)[0];
   return R_NilValue;
 }
@@ -1780,6 +1788,7 @@ extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
 extern "C" void rxCompileJoinPendingC(SEXP trans);
 extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nParam, int nParam2) {
   rxCompileJoinPendingC(trans); // its library must be in place (R/compileAsync.R)
+  rxEsUseInstalled();
   const char *lib = CHAR(STRING_ELT(trans, 0));
   const char *prefix = CHAR(STRING_ELT(trans, 2));
   const char *s_dydt = CHAR(STRING_ELT(trans, 3));
@@ -1787,6 +1796,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   char nm[300];
   dydtEs = (t_dydt) R_GetCCallable(lib, s_dydt);
   _rxEsOwner = dydtEs;
+  calcJacEs = (t_calc_jac) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 4)));
   durEsFn = (t_DUR) R_GetCCallable(lib, s_DUR);
   snprintf(nm, 300, "%sdLag", prefix);  dLagEs  = (t_dLag)  R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdF", prefix);    dFEs    = (t_dF)    R_GetCCallable(lib, nm);
@@ -1814,6 +1824,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
 // Toggle only the active flag (cheap; for bracketing or for turning the jumps
 // off after a run).  Pointers/dims are preserved.
 extern "C" void rxode2EventSensSetActive(int active) {
+  rxEsUseInstalled();
   _rxEsActive = active;
 }
 
@@ -1851,7 +1862,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when rxEsShape changes.
-#define RX_ES_SHAPE_MAGIC 0x72455335  /* "rES5" */
+#define RX_ES_SHAPE_MAGIC 0x72455336  /* "rES6" */
 
 // 1 when buf holds a shape saved by this build (memcpy'd, so no alignment is needed)
 static int rxEsShapeRead(const void *buf, int bufSize, rxEsShape *s) {
@@ -1871,7 +1882,7 @@ extern "C" int rxode2EventSensShapeSize(void) {
 // out-of-bounds write).  memcpy'd, so `buf` needs no particular alignment.
 extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   if (buf == NULL || bufSize < (int) sizeof(rxEsShape)) return 0;
-  rxEsShape s = *_rxEsCur;
+  rxEsShape s = _rxEsG;
   s.magic = RX_ES_SHAPE_MAGIC;
   s.size = (int) sizeof(rxEsShape);
   memcpy(buf, &s, sizeof(rxEsShape));
@@ -1887,14 +1898,16 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
 extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   rxEsShape s;
   if (!rxEsShapeRead(buf, bufSize, &s)) return 0;
-  *_rxEsCur = s;
+  rxEsUseInstalled();
+  _rxEsG = s;
   return 1;
 }
 
 // Make the calling thread solve under a saved shape, leaving the installed one to every other thread; NULL goes back
 // to the installed shape.  Unlike the batch entry points above this is safe inside a parallel region, so a caller's
 // per-subject loop can alternate between models with different shapes.  Returns 0 for a rejected buffer (the thread
-// keeps what it had).  Pair every set with a NULL on the same thread.
+// keeps what it had).  Pair every set with a NULL on the same thread; sets do not nest (a second one replaces the
+// first).  Installing a shape on the thread (the entry points above, or a model load) also ends it.
 extern "C" int rxode2EventSensThreadShape(const void *buf, int bufSize) {
   static thread_local rxEsShape own;
   if (buf == NULL) {
@@ -1916,25 +1929,26 @@ extern "C" void rxode2EventSensLoadFull(SEXP trans, int active, int nState,
   _rxEsUseCalcJac = useCalcJac;
 }
 
-// Read the installed dims (any pointer may be NULL to skip it).  Pair with
+// Read the installed dims (any pointer may be NULL to skip it), whatever shape this thread solves under.  Pair with
 // rxode2EventSensSetDims() when only the dims change between peers -- use the
 // shape save/restore when the models differ, since the dosing-derivative
 // function pointers differ with them.
 extern "C" void rxode2EventSensGetDims(int *active, int *nState, int *nParam,
                                        int *nParam2, int *nParam3,
                                        int *useCalcJac) {
-  if (active != NULL) *active = _rxEsActive;
-  if (nState != NULL) *nState = _rxEsNState;
-  if (nParam != NULL) *nParam = _rxEsNParam;
-  if (nParam2 != NULL) *nParam2 = _rxEsNParam2;
-  if (nParam3 != NULL) *nParam3 = _rxEsNParam3;
-  if (useCalcJac != NULL) *useCalcJac = _rxEsUseCalcJac;
+  if (active != NULL) *active = _rxEsG.es_Active;
+  if (nState != NULL) *nState = _rxEsG.es_NState;
+  if (nParam != NULL) *nParam = _rxEsG.es_NParam;
+  if (nParam2 != NULL) *nParam2 = _rxEsG.es_NParam2;
+  if (nParam3 != NULL) *nParam3 = _rxEsG.es_NParam3;
+  if (useCalcJac != NULL) *useCalcJac = _rxEsG.es_UseCalcJac;
 }
 
 // Set all six dims at once, leaving the function pointers alone.
 extern "C" void rxode2EventSensSetDims(int active, int nState, int nParam,
                                        int nParam2, int nParam3,
                                        int useCalcJac) {
+  rxEsUseInstalled();
   _rxEsActive = active;
   _rxEsNState = nState;
   _rxEsNParam = nParam;
@@ -1948,6 +1962,7 @@ extern "C" void rxode2EventSensSetDims(int active, int nState, int nParam,
 // preserved, so a later rxode2EventSensSetDims() can turn the same model back
 // on; installing another model goes through rxode2EventSensLoad().
 extern "C" void rxode2EventSensDeactivate(void) {
+  rxEsUseInstalled();
   _rxEsActive = 0;
   _rxEsNState = 0;
   _rxEsNParam = 0;
@@ -1976,6 +1991,7 @@ extern "C" SEXP _rxode2_eventSensLoadFull(SEXP trans, SEXP active, SEXP nState,
 extern "C" SEXP _rxode2_eventSensSetDims(SEXP active, SEXP nState, SEXP nParam,
                                          SEXP nParam2, SEXP nParam3,
                                          SEXP useCalcJac) {
+  rxEsUseInstalled();
   _rxEsOwner = NULL; // rxSolve()'s dims, for the model it installs
   rxode2EventSensSetDims(INTEGER(active)[0], INTEGER(nState)[0],
                          INTEGER(nParam)[0], INTEGER(nParam2)[0],
@@ -2432,6 +2448,7 @@ void rxUpdateFuns(SEXP trans){
   // (a longjmp out of ind_solve_peer() leaves the peer's own-compartment count in the subjects)
   if (inds_global != NULL) for (int i = 0; i < inds_globalN; ++i) inds_global[i].cmtOwn = 0;
   _rxEsForeign = 0;   // (a longjmp out of ind_solve() skips its restore)
+  rxEsUseInstalled(); // (and its caller's rxode2EventSensThreadShape(NULL))
   rxPeerSplitOn = false;
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
@@ -2504,6 +2521,7 @@ void rxUpdateFuns(SEXP trans){
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
     dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt_global;
+    calcJacEs = calc_jac;
     // the pruned jump layout follows a registered bound model; an unregistered
     // one (e.g. the Jacobian variant an implicit method swaps in) keeps the
     // layout installed for the solve
@@ -2561,6 +2579,7 @@ extern "C" void rxClearFuns(){
   calc_lhs_global	= NULL;
   dydt_global		= NULL;
   calc_jac		= NULL;
+  _rxEsG.es_calcJac	= NULL;
   update_inis		= NULL;
   dydt_lsoda_dum_global	= NULL;
   jdum_lsoda		= NULL;

@@ -1038,7 +1038,7 @@ static inline void _esMoveDeferredToPending(rx_solving_options_ind *ind, double 
 // Event ("jump") sensitivities: physical Jacobian column J[.,cmt] (and
 // optionally f_cmt), the linearized fallback of _esDtauRow() and the
 // matExp() source of the 2nd-order rows.  matExp()/indLin() models
-// (_rxEsUseCalcJac) read it from calc_jac, with the Jacobian row dotted with
+// (_rxEsUseCalcJac) read it from calcJacEs, with the Jacobian row dotted with
 // the state as f_cmt; ordinary ODE models take it exactly from the
 // sensitivity rows of dydt (_esJv()).  `_esJcol` (size >= ns) and `*_esFc`
 // are left untouched if neither source is available; pass `_esFc = NULL` when
@@ -1047,7 +1047,7 @@ static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt
                                     int ns, double *_esJcol, double *_esFc) {
   double *_esPD = (double*) calloc((size_t)ns * ns, sizeof(double));
   if (_esPD == NULL) return;
-  calc_jac(_esNj, xout, yp, _esPD, (unsigned int) ns);
+  calcJacEs(_esNj, xout, yp, _esPD, (unsigned int) ns);
   double _f = 0.0;
   for (int _k = 0; _k < ns; _k++) {
     _esJcol[_k] = _esPD[_k * ns + cmt];
@@ -1111,7 +1111,7 @@ static inline void _esJacColF(int id, double xout, double *yp, int cmt, int ns,
 // Is a physical Jacobian column source available for this model (see
 // _esJacColF())?  Mirrors the guard the additive-bolus dtau row already used.
 static inline int _esHaveJacCol(void) {
-  return _rxEsUseCalcJac ? (calc_jac != NULL) : (dydtEs != NULL && _rxEsNParam > 0);
+  return _rxEsUseCalcJac ? (calcJacEs != NULL) : (dydtEs != NULL && _rxEsNParam > 0);
 }
 
 // State count ME()/IndF() write: the compiled one when known.
@@ -2654,7 +2654,7 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
             _esEv3WinQTables(K, id, tQ, yp, Qp, Qpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
-    calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
+    calcJacEs(nj, xout, yp, jac, (unsigned int) _rxEsNState);
   } else {
     dydtEs(nj, xout, yp, post);
   }
@@ -2667,7 +2667,7 @@ static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (pre == NULL || !_esOn() || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
       _esNeed2(ns, np, np2) > neq || dLagJacEs == NULL) return 0;
-  if (_rxEsUseCalcJac ? (calc_jac == NULL) : (dydtEs == NULL)) return 0;
+  if (_rxEsUseCalcJac ? (calcJacEs == NULL) : (dydtEs == NULL)) return 0;
   return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
 }
 
@@ -4180,11 +4180,11 @@ static inline int handle_evid(int evid, int neq,
             // (row-major, J[k][l] = _esFullJac[k*ns+l]), needed for the
             // Leibniz term's `sum_l J[k][l]*(S^p_l|post - S^p_l|pre)`.
             double *_esFullJac = NULL;
-            if (_rxEsUseCalcJac && calc_jac != NULL) {
+            if (_rxEsUseCalcJac && calcJacEs != NULL) {
               _esFullJac = (double*) calloc((size_t)_ns * _ns, sizeof(double));
               if (_esFullJac != NULL) {
                 int _esNjF[2]; _esNjF[0] = neq; _esNjF[1] = id;
-                calc_jac(_esNjF, xout, yp, _esFullJac, (unsigned int) _ns);
+                calcJacEs(_esNjF, xout, yp, _esFullJac, (unsigned int) _ns);
               }
             }
             if (_esDLagB2 != NULL && _esD2LagB != NULL && _esDLagQB != NULL) {
