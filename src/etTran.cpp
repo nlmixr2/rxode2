@@ -1494,7 +1494,6 @@ static void etTransInfSeed(const std::vector<std::pair<int,int>>& pairs,
   for (const auto& pr : pairs) {
     int s = outRow[pr.first], e = outRow[pr.second];
     if (s < 0 || e < 0) continue;
-    if (s == e) { known[s] = 1; continue; } // a start with no stop record
     mate[s] = e; mate[e] = s;
     known[s] = known[e] = 1;
     seed.push_back(s);
@@ -1728,19 +1727,21 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
 
 // Are the hand-encoded fixed-rate infusion records of a subject, evid (less its
 // flag) and rate written as grouped doses: each start row followed, among them,
-// by its own stop row (same ii and addl, not before it)?  Then no other row can
-// stop a start repeat whose own stop repeat a reset cancels (#2814).
+// by its own stop row (same ii and addl, not before it), with a reset cancelling
+// their repeats alike?  Then no other row is a stop of their start repeats.
 struct etTransClassicGroup {
   bool open = false, bad = false;
-  int n = 0;
-  double ii = 0.0, time = 0.0;
+  int row = 0, n = 0;
+  double ii = 0.0;
 };
 typedef std::map<std::tuple<int, int, double>, etTransClassicGroup> etTransClassicGroups;
 static void etTransClassicGrouped(etTransClassicGroups &groups, const IntegerVector &inEvid,
                                   const IntegerVector &inId, bool hasId,
                                   const NumericVector &inTime, const NumericVector &inAmt,
                                   const NumericVector &inIi, bool hasIi,
-                                  const IntegerVector &inAddl) {
+                                  const IntegerVector &inAddl,
+                                  const std::vector<double> &cap,
+                                  const std::vector<char> &capStrict) {
   for (int i = 0; i < inEvid.size(); ++i) {
     int evid = inEvid[i];
     double amt = inAmt[i];
@@ -1755,33 +1756,25 @@ static void etTransClassicGrouped(etTransClassicGroups &groups, const IntegerVec
     if (amt > 0) {
       g.bad = g.bad || g.open;
       g.open = true;
+      g.row = i;
       g.n = n;
       g.ii = ii;
-      g.time = inTime[i];
     } else {
-      g.bad = g.bad || !g.open || n != g.n || (n > 1 && ii != g.ii) || !(inTime[i] >= g.time);
+      g.bad = g.bad || !g.open || n != g.n || !(inTime[i] >= inTime[g.row]) ||
+        (n > 1 && (ii != g.ii || cap[i] != cap[g.row] || capStrict[i] != capStrict[g.row]));
       g.open = false;
     }
   }
 }
 
-// A reset cut the repeats of hand-encoded fixed-rate stop `evid` (interval ii,
-// nOcc occurrences) after the first nOut.  When that row repeats with its start
-// row, the start repeats left have no stop in the table: they are not open, and
-// `pairs` marks each as having none by pairing it with itself (#2814).
-static void etTransClassicSsCut(etTransClassicSsState& st, int cid, int evid,
-                                double amt, int nOut, int nOcc, double ii,
-                                std::vector<std::pair<int,int>>& pairs) {
+// Is occurrence `rep` of the hand-encoded fixed-rate stop row now repeating
+// (interval ii, nOcc occurrences) the stop of a start repeat its start row
+// emitted?  A reset cancels that start, not its record.
+static bool etTransClassicSsStops(etTransClassicSsState& st, int cid, int evid,
+                                  double amt, double ii, int nOcc, int rep) {
   etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
-  if (op == nullptr || amt > 0 || !etTransClassicSsSerFits(*op, ii, nOcc)) return;
-  etTransClassicSsOpen& o = *op;
-  // no repeat paired the rows themselves
-  if (nOut == 1) pairs.emplace_back(o.serRec, o.rowRec);
-  for (size_t k = nOut - 1; k < o.serStarts.size(); ++k) {
-    auto r = o.rep.find(std::make_pair(o.serStarts[k].first, 1));
-    if (r != o.rep.end()) o.rep.erase(r);
-    pairs.emplace_back(o.serStarts[k].second, o.serStarts[k].second);
-  }
+  return op != nullptr && amt < 0 && etTransClassicSsSerFits(*op, ii, nOcc) &&
+    rep <= (int)op->serStarts.size();
 }
 
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
@@ -4190,12 +4183,19 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int addlParent = (int)evid.size();
       double addlStop = etTransAddlStop(addlLastOut, nOcc, cid, classicEvid,
                                         cevid, cmt, curAlag, knotSplit);
-      int rep = 0;
-      for (; rep < nOcc; ++rep) {
+      for (int rep = 0; rep < nOcc; ++rep) {
         if (rep > 0) ctime += cii;
         if (rep > 0 && !addlCap.empty() &&
             (ctime > addlCap[i] || (ctime == addlCap[i] && !addlCapStrict[i]))) {
-          break;
+          // in a grouped table, keep the stop of a start repeat that stayed (#2814)
+          if (!classicEvid ||
+              !etTransClassicSsStops(classicSs, cid, cevid, camt, cii, nOcc, rep)) break;
+          if (classicGroups.empty()) {
+            etTransClassicGrouped(classicGroups, inEvid, inId, idCol != -1, inTime, inAmt,
+                                  inIi, iiCol != -1, inAddl, addlCap, addlCapStrict);
+          }
+          if (classicGroups[std::make_tuple(cid, cevid - _rxRawFlg(cevid),
+                                            std::fabs(camt))].bad) break;
         }
         double occIi = 0.0;
         int occFlg = _rxAddlOccurrence(rep, flg, cii, caddl, addlDropSs, &occIi);
@@ -4278,17 +4278,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           }
         }
         if (ctime > addlStop) break;
-      }
-      // only in a grouped table, where no other row can stop those start repeats
-      if (classicEvid && rep < nOcc) {
-        if (classicGroups.empty()) {
-          etTransClassicGrouped(classicGroups, inEvid, inId, idCol != -1, inTime, inAmt,
-                                inIi, iiCol != -1, inAddl);
-        }
-        const etTransClassicGroup &g =
-          classicGroups[std::make_tuple(cid, cevid - _rxRawFlg(cevid), std::fabs(camt))];
-        if (!g.bad && !g.open)
-          etTransClassicSsCut(classicSs, cid, cevid, camt, rep, nOcc, cii, infPairs);
       }
     }
   }
