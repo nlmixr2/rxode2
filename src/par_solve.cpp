@@ -5361,6 +5361,20 @@ static inline int solveSSinfIterate(int *neq,
   return 1;
 }
 
+static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
+                                 double *yp, double *rateOn, double *rateOff);
+
+// Whether a fixed duration's f() reads another rate at the state y1 than at y0, so a
+// closed form that reads it once is not its steady state (rxode2#2864)
+static inline bool ssInfDurRateMoved(rx_solve *rx, rx_solving_options_ind *ind, bool isFixedDur,
+                                     int infB, int infE, double *y0, double *y1) {
+  if (!isFixedDur || !(rx->needSort & needSortF)) return false;
+  double on0 = 0.0, on1 = 0.0, off = 0.0;
+  ssInfDurRates(ind, infB, infE, y0, &on0, &off);
+  ssInfDurRates(ind, infB, infE, y1, &on1, &off);
+  return on0 != on1;
+}
+
 extern "C" void solveSSinf(int *neq,
                            int *BadDose,
                            double *InfusionRate,
@@ -5384,7 +5398,8 @@ extern "C" void solveSSinf(int *neq,
                            double *dur,
                            double *dur2,
                            int *canBreak,
-                           int nAfter) {
+                           int nAfter,
+                           bool isFixedDur) {
   // every phase of the cycle uses the covariates of the ss dose record
   double ssStart = *xp2;
   // minSS/maxSS count every dose before the steady-state one, including the
@@ -5408,7 +5423,8 @@ extern "C" void solveSSinf(int *neq,
     *xp2 = xp20; *xout2 = xout20;
     if (solveSSinfLinear(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx, istate,
                          op, ind, u_inis, ctx, xout2, xp2, infBixds, bi, infEixds,
-                         ei, curIi, dur, dur2, canBreak, ssStart)) {
+                         ei, curIi, dur, dur2, canBreak, ssStart) &&
+        !ssInfDurRateMoved(rx, ind, isFixedDur, *infBixds, *infEixds, y0.data(), yp)) {
       ind->ssTime = NA_REAL;
       return;
     }
@@ -6926,7 +6942,8 @@ void handleSS(int *neq,
                    &dur,
                    &dur2,
                    &canBreak,
-                   (curLagExtra > 0 ? 1 : 0) + overIi);
+                   (curLagExtra > 0 ? 1 : 0) + overIi,
+                   isFixedDur);
         // Adjoint handoff: a fixed-rate (whI == EVIDF_INF_RATE) infusion with a
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period

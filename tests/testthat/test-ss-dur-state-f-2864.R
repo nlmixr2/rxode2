@@ -76,4 +76,19 @@ rxTest({
       .expectRepeated(3, .lag, ssMethod = "anderson")
     }
   })
+
+  test_that("linCmt() cycles an infusion whose f() reads a compartment", {
+    # its closed form reads f() once
+    .m <- rxode2(
+      "
+      f(central) <- 1 + 0.5*central/(50 + central)
+      cp <- linCmt(cl, v)
+    "
+    )
+    .p <- c(cl = 0.5, v = 10)
+    .ev <- function(...) et(amt = 100, dur = 3, cmt = "central", ii = .ii, ...) |> et(.obs)
+    .s <- .solve(.m, .ev(time = .t0, ss = 1), params = .p)
+    .r <- .solve(.m, .ev(time = .t0 - 60 * .ii, addl = 60), params = .p)
+    expect_equal(.s$cp, .r$cp, tolerance = 1e-6)
+  })
 })
