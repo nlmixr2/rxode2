@@ -1356,6 +1356,12 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
+- After an `evid = 3` record that restarts time, a `delay()` that reaches before
+  the reset reads the pre-history (`past()` or the state at the reset), as at the
+  start of a subject; it read states of the time before the reset, picked with
+  mismatched clocks.  In data with such a record, a `delay()` across a reset that
+  does not restart time now reads the states before it.  The GPU methods refuse a
+  `delay()` model whose data mix the two kinds of reset (#2821).
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4

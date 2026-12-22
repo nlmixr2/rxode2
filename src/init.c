@@ -429,6 +429,7 @@ void _update_par_ptr_rd(double t, unsigned int id, rx_solve *rx, int idx,
 double _rxPkTime(double t, unsigned int id, rx_solve *rx);
 double _rxDoseTime(double t, unsigned int id, rx_solve *rx);
 double _rxLagTime(double t, unsigned int id, rx_solve *rx);
+double _rxDelayBeforeReset(rx_solving_options_ind *ind, double td);
 double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
 void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw);
 double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx);
@@ -1617,6 +1618,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "_rxPkTime", (DL_FUNC) &_rxPkTime);
   R_RegisterCCallable("rxode2", "_rxDoseTime", (DL_FUNC) &_rxDoseTime);
   R_RegisterCCallable("rxode2", "_rxLagTime", (DL_FUNC) &_rxLagTime);
+  R_RegisterCCallable("rxode2", "_rxDelayBeforeReset", (DL_FUNC) &_rxDelayBeforeReset);
   R_RegisterCCallable("rxode2", "rxCallDydtForce", (DL_FUNC) &rxCallDydtForce);
   R_RegisterCCallable("rxode2", "rxDydtForceNPtr", (DL_FUNC) &rxDydtForceNPtr);
   R_RegisterCCallable("rxode2", "_getParCov", (DL_FUNC) &_getParCov);

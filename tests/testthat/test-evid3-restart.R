@@ -176,4 +176,78 @@ rxTest({
       }
     }
   })
+
+  .dde <- "a(0) <- 100\nd/dt(a) <- -0.2 * a\nd/dt(b) <- delay(a, 3) - 0.5 * b\n"
+
+  test_that("a delay() reaching before a reset that restarts time reads the pre-history", {
+    for (.x in list(
+      list("", c("a", "b")),
+      list("past(a, 3) <- 100 + 5 * t", c("a", "b")),
+      list("la <- delay(a, 2)", c("a", "b", "la")),
+      list("d/dt(c) <- delay(a, 1 + 0.1 * t) - c", c("a", "b", "c"))
+    )) {
+      .m <- rxode2(paste0(.dde, .x[[1]]))
+      for (.meth in c("dop853", "dop853+ros4", "liblsoda", "cvode", "ros4", "ab", "dop853s")) {
+        .expectSame(.m, .x[[2]], method = .meth, tolerance = 1e-4, info = paste(.meth, .x[[1]]))
+      }
+    }
+  })
+
+  test_that("a steady state after a reset that restarts time keeps its delay() history", {
+    .ss <- function(d) {
+      .w <- d$evid == 1 & d$amt %in% c(50, 10)
+      cbind(d, ii = ifelse(.w, 12, 0), ss = ifelse(.w, 1, 0))
+    }
+    .m <- rxode2(.dde)
+    for (.meth in c("dop853", "liblsoda", "cvode")) {
+      .r <- lapply(list(.restart, .apart), function(d) {
+        as.data.frame(rxSolve(.m, .ss(d), method = .meth, atol = 1e-9, rtol = 1e-9))[, c("time", "a", "b")]
+      })
+      expect_equal(.r[[1]], .r[[2]], tolerance = 1e-4, info = .meth)
+    }
+  })
+
+  # subject 1 has resets that do not restart time; subject 2 has one that does,
+  # which shifts the records of both.  An observation at each reset runs the
+  # history up to it.
+  .e <- function(time, evid = 0, amt = 0) data.frame(time = time, evid = evid, amt = amt)
+  .goesOn <- cbind(
+    id = 1,
+    cmt = 1,
+    rbind(
+      .e(0, 1, 50),
+      .e(c(1, 5, 10 - 1e-7)),
+      .e(10, 3),
+      .e(10.5),
+      .e(11, 1, 30),
+      .e(c(12, 12.7 - 1e-7)),
+      .e(12.7, 3),
+      .e(c(13, 14, 16, 30))
+    )
+  )
+  .both <- rbind(.goesOn, cbind(id = 2, cmt = 1, rbind(.e(0, 1, 50), .e(c(1, 24)), .e(0, 3), .e(c(1, 2, 5)))))
+
+  test_that("a delay() reaches before a reset that does not restart time", {
+    for (.x in c("", "past(a, 3) <- 100 + 5 * t", "d/dt(c) <- delay(a, 11.5) - c")) {
+      .m <- rxode2(paste0(.dde, .x))
+      for (.meth in c("dop853", "liblsoda", "cvode")) {
+        .one <- as.data.frame(rxSolve(.m, .goesOn, method = .meth, atol = 1e-9, rtol = 1e-9))
+        .two <- as.data.frame(rxSolve(.m, .both, method = .meth, atol = 1e-9, rtol = 1e-9))
+        .two <- .two[.two$id == 1, ]
+        .cols <- intersect(c("time", "a", "b", "c"), names(.one))
+        expect_equal(.two[, .cols], .one[, .cols], tolerance = 1e-4, ignore_attr = TRUE, info = paste(.meth, .x))
+      }
+    }
+  })
+
+  test_that("the GPU methods restart the delay() history", {
+    skip_on_cran()
+    .m <- rxode2(.dde)
+    .expectSame(.m, c("a", "b"), method = "gpuT54", gpuBackend = "cpu", tolerance = 1e-4)
+    # the device history cannot hold both kinds of reset
+    expect_error(rxSolve(.m, .both, method = "gpuT54", gpuBackend = "cpu"), "restart time")
+    expect_false(.rxGpuDelayMixedReset(.m, .restart))
+    expect_false(.rxGpuDelayMixedReset(.m, .goesOn))
+    expect_false(.rxGpuDelayMixedReset(rxode2("d/dt(a) <- -a"), .both))
+  })
 })

@@ -5831,11 +5831,16 @@ static bool rxDelaySSBuild(rx_solving_options_ind *ind, rx_solving_options *op,
   try {
     ok = rxDelayHistPeriodic(ind, op, runH, ind->delayHistN,
                              ind->delaySSClock, ii, t1);
+    double ws = ind->delayT0;
     if (ok && ss2) {
       ssH = ind->delayHist;
-      ok = rxDelayHistSuperpose(ind, op, old.hist, old.n, old.t0, ssH,
+      // a reset that restarted time starts the previous history (rxode2#2821)
+      double t0 = ind->delaySegNew ? fmax2(old.t0, ind->delaySegT) : old.t0;
+      ok = rxDelayHistSuperpose(ind, op, old.hist, old.n, t0, ssH,
                                 ind->delayHistN, t1);
+      if (old.n > 0 && old.t0 < ws) ind->delayT0 = old.t0;
     }
+    ind->delaySsT = ws;
   } catch (const std::bad_alloc &) {
     ok = false;
   }
@@ -5850,6 +5855,26 @@ static bool rxDelaySSBuild(rx_solving_options_ind *ind, rx_solving_options *op,
     ind->delayHistCap = 0;
   }
   return ok;
+}
+
+// Where the delay() history holds td, a time up to the last event-table reset
+// (both on the records' clock).  -Inf, the pre-history, when that reset
+// restarted time: what came before is another occasion.  Otherwise time ran on
+// and only the records' clock jumped by maxShift, so td is that much earlier
+// (rxode2#2821).
+extern "C" double _rxDelayBeforeReset(rx_solving_options_ind *ind, double td) {
+  rx_solve *rx = &rx_global;
+  int restarted = ind->delaySegNew;
+  int raw = ind->n_all_times_orig;
+  while (raw-- > 0 && !(getEvid(ind, raw) == 3 && getAllTimes(ind, raw) == ind->delaySegT)) {}
+  for (;;) {
+    if (restarted) return R_NegInf;
+    td -= rx->maxShift;
+    // the reset before it
+    while (raw-- > 0 && getEvid(ind, raw) != 3) {}
+    if (raw < 0 || td > getAllTimes(ind, raw)) return td;
+    restarted = rxResetRestarts(rx, ind, raw);
+  }
 }
 
 // Steady state of a delay() model (rxode2#1447): the iterations record their

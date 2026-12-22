@@ -672,6 +672,14 @@ struct rx_solving_options_ind_s {
   // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
   // (ind->ssFOff), also for a lag of 0
   int     ssFLag;
+  // delay() history after an event-table reset in data where a reset restarts
+  // time (rxode2#2821).  delaySegT: the last such reset on the records' clock
+  // (-Inf before any), where the lookups that reach before it change;
+  // delaySegNew: 1 when it restarted time.  delaySsT: the start of the history
+  // a steady state after it rebuilt (Inf without one).
+  double  delaySegT;
+  double  delaySsT;
+  int     delaySegNew;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

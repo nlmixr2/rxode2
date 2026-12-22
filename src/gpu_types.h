@@ -39,6 +39,7 @@ typedef void (*rxGpuHostTimeline_t)(int *n, int *nthreads, int *off, RXG_HOST_PA
 #define RXGS_RI_INIT 3
 #define RXGS_RI_ISTATE 4
 #define RXGS_INIT_ALL 3
+#define RXGS_INIT_HIST 2 // RXG_INIT_HIST
 
 typedef struct rxGpuSolveCfg_t {
   int on;                  // a GPU solve is set up

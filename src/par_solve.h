@@ -357,6 +357,9 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     }
 		ind->cacheME=0;
 		ind->curShift=0.0;
+    ind->delaySegT = R_NegInf;
+    ind->delaySegNew = 0;
+    if (inLhs == 0) ind->delaySsT = R_PosInf; // the output pass reads the solve's history
 		rxSubjConstReset(ind);
 		ind->lastIsSs2 = false;
     ind->idxLow=0;
@@ -613,11 +616,40 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
   static inline double rxResetShift(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
     return raw < ind->n_all_times_orig ? rx->maxShift : 0.0;
   }
+  // Is raw a record given at its time, not one that only marks where an infusion
+  // stops (which can be past the reset that cancels it)?
+  static inline bool rxIsGivenRecord(rx_solving_options_ind *ind, int raw) {
+    int evid = getEvid(ind, raw);
+    if (!isDose(evid)) return evid == 0 || evid == 2;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI == EVIDF_MODEL_DUR_OFF || whI == EVIDF_MODEL_RATE_OFF) return false;
+    return !((whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && getDose(ind, raw) < 0);
+  }
+  // Does the event-table reset raw restart time, that is come before a record
+  // that precedes it?  All of them shift the records' clock when any does.
+  static inline int rxResetRestarts(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
+    double t = getAllTimes(ind, raw) - rx->maxShift;
+    for (int j = raw; j-- > 0;) {
+      if (getEvid(ind, j) == 3) return t < getAllTimes(ind, j) && !isSameTime(t, getAllTimes(ind, j));
+      if (!rxIsGivenRecord(ind, j)) continue;
+      return t < getAllTimes(ind, j) && !isSameTime(t, getAllTimes(ind, j));
+    }
+    return 0;
+  }
+  // The delay() lookups change at reset raw (_rxDelayBeforeReset())
+  static inline void rxDelaySegStart(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
+    if (!rx->op->hasDelay || rxResetShift(rx, ind, raw) == 0.0) return;
+    ind->delaySegT = getAllTimes(ind, raw);
+    ind->delaySegNew = rxResetRestarts(rx, ind, raw);
+  }
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
     countExtraDosesBeforeReset(ind, op, *xp, *xout);
     ind->curShift -= rxResetShift(rx, ind, ind->ix[ind->idx]);
+    rxDelaySegStart(rx, ind, ind->ix[ind->idx]);
+    ind->delaySsT = R_PosInf;
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     dropInfDurOn(ind);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
