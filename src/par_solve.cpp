@@ -1909,7 +1909,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
 // keeps what it had).  Pair every set with a NULL on the same thread; sets do not nest (a second one replaces the
 // first).  Installing a shape on the thread (the entry points above, or a model load) also ends it.
 extern "C" int rxode2EventSensThreadShape(const void *buf, int bufSize) {
-  static thread_local rxEsShape own;
+  static __thread rxEsShape own; // plain C storage, as _rxEsCur: no destructor (test-thread-local-dtor.R)
   if (buf == NULL) {
     _rxEsCur = &_rxEsG;
     return 1;

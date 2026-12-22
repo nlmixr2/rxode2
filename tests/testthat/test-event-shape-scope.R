@@ -32,10 +32,17 @@ rxTest({
       "  UNPROTECT(1);",
       "  return ret;",
       "}",
-      "SEXP shapenome(void) {",
+      "SEXP shapejac(SEXP buf) {",
       "  t_getRx gr = (t_getRx) R_GetCCallable(\"rxode2\", \"getRxSolve_\");",
-      "  gr()->fns.me = NULL;",
-      "  return R_NilValue;",
+      "  rxEsShape s;",
+      "  memcpy(&s, RAW(buf), sizeof(rxEsShape));",
+      "  int n = gr()->op->neq, neq[2] = {n, 0};",
+      "  double *J = (double *) R_alloc((size_t) n * n, sizeof(double));",
+      "  double *y = (double *) R_alloc(n, sizeof(double));",
+      "  memset(J, 0, (size_t) n * n * sizeof(double));",
+      "  memset(y, 0, (size_t) n * sizeof(double));",
+      "  s.es_calcJac(neq, 0.0, y, J, (unsigned int) n);",
+      "  return Rf_ScalarReal(J[0]);",
       "}",
       "typedef int (*t_thr)(const void *, int);",
       "SEXP shapethr(SEXP buf) {",
@@ -286,7 +293,8 @@ rxTest({
     }
   })
 
-  test_that("the jumps read the Jacobian of the shape's model, not of the installed one", {
+  # handle_evid reads the Jacobian (matExp()/indLin() jumps) from the shape, not from the installed model
+  test_that("a shape carries the Jacobian of its own model", {
     skip_on_cran()
     .sh <- .shapeShim()
     on.exit({
@@ -313,31 +321,18 @@ rxTest({
     .m2 <- .jac(3)
     .p <- c(ka = 1, k = 0.3, tl = 0.4)
     .ev <- et(amt = 100, cmt = "a1") |> et(c(1, 2, 4))
-    # the shape of .m1, reading the Jacobian column from calc_jac as for a matExp() model without ME()
-    .load <- function() {
-      expect_true(rxEventSensLoadModel(.m1))
-      .d <- .rxGetEventSensDims()
-      .Call(
-        `_rxode2_eventSensSetDims`,
-        .d[["active"]],
-        .d[["nState"]],
-        .d[["nParam"]],
-        .d[["nParam2"]],
-        .d[["nParam3"]],
-        1L
-      )
-    }
     rxSolve(.m1, .p, .ev, .setupOnly = 1L)
-    .load()
-    .Call(.sh$dll$shapenome)
-    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.m1)$trans)
-    rxSolveFree()
-    rxEventSensDeactivate()
     # the other model is the installed one
     rxSolve(.m2, .p, .ev, .setupOnly = 1L)
-    .load()
-    .Call(.sh$dll$shapenome)
-    .got <- .Call(.sh$dll$shapesh, rxModelVars(.m1)$trans)
-    expect_equal(.got, .ref, tolerance = 1e-6)
+    # one solve: the subject's compartments are on for calc_jac
+    .Call(.sh$dll$shapesh, rxModelVars(.m2)$trans)
+    expect_true(rxEventSensLoadModel(.m1))
+    .b1 <- .rxEventSensShapeSave()
+    expect_equal(.Call(.sh$dll$shapejac, .b1), -1)
+    expect_true(rxEventSensLoadModel(.m2))
+    expect_equal(.Call(.sh$dll$shapejac, .rxEventSensShapeSave()), -3)
+    # and a restored shape brings it back
+    .rxEventSensShapeRestore(.b1)
+    expect_equal(.Call(.sh$dll$shapejac, .rxEventSensShapeSave()), -1)
   })
 })
