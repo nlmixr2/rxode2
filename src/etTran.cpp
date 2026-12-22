@@ -1726,12 +1726,13 @@ static bool etTransClassicSsCloseRow(etTransClassicSsOpen& o, double time, int r
 }
 
 // Close the earliest start of o open to a stop at `time` in occasion occ: one of
-// input row `ownRow` when it has any
+// input row `ownRow` when it has any, else one a reset ended when no other is
 static void etTransClassicSsClose(etTransClassicSsOpen& o, double time, int occ,
                                   int ownRow) {
   if (ownRow != -1 && etTransClassicSsCloseRow(o, time, ownRow)) return;
   etTransClassicSsOpen::const_iterator close =
     etTransClassicSsNextOpen(o, o.begin(), time, occ);
+  if (close == o.end()) close = etTransClassicSsNextOpen(o, o.begin(), time, INT_MIN);
   if (close != o.end()) o.erase(close);
 }
 
