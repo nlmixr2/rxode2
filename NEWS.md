@@ -683,6 +683,11 @@
 
 ## Bug fixes
 
+- `method = "liblsodaadj"`: an `alag()` that reads the dose history (`podo()`, `dose()`, `dosenum()`, ...) has the right
+  gradient.  Its derivatives are read with the history from before the dose, as the solve and the event sensitivities
+  read it; they were read after it, without a warning.  For an infusion, a steady-state dose or a dose that another
+  one overtakes such an `alag()` is declined, as the forward sensitivities do.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
