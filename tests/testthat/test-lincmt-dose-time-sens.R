@@ -308,6 +308,8 @@ rxTest({
     # ones an individual doses is DATA, so this can only be caught while
     # solving -- report NA rather than the single-delay answer, which is
     # biased by the undelayed dose's contribution (nlmixr2/rxode2#1237).
+    # rxode2lincmt 0.1.1.9001 reads the lagged doses' own state instead, so
+    # there the read is exact.
     .ms <- list(
       # numLin = 2 (depot, central): lagged bit 0, dosed bits 0 and 1
       "1cmt oral" = rxode2({
@@ -328,7 +330,11 @@ rxTest({
     e <- et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "central", time = 0) |> et(seq(0.1, 24, 0.25))
     for (.nm in names(.ms)) {
       s <- rxSolve(.ms[[.nm]], e, params = .p)
-      expect_true(all(is.na(s$dcp)), info = .nm)
+      if (utils::packageVersion("rxode2lincmt") < "0.1.1.9001") {
+        expect_true(all(is.na(s$dcp)), info = .nm)
+      } else {
+        expect_equal(s$dcp, .fdCol(.ms[[.nm]], e, "cp"), tolerance = 1e-5, info = .nm)
+      }
       expect_false(any(is.na(s$cp)), info = .nm) # the model itself still solves
       # and the lagged-only regimen of the same model is still exact
       eL <- et(amt = 100, cmt = "depot") |> et(seq(0.1, 24, 0.25))
@@ -386,7 +392,11 @@ rxTest({
     e <- et(amt = 100, cmt = "depot") |>
       et(amt = 0, rate = 10, cmt = "central", time = 2) |>
       et(seq(0.1, 24, 0.25))
-    expect_true(all(is.na(rxSolve(m, e, params = .p)$dcp)))
+    if (utils::packageVersion("rxode2lincmt") < "0.1.1.9001") {
+      expect_true(all(is.na(rxSolve(m, e, params = .p)$dcp)))
+    } else {
+      expect_equal(rxSolve(m, e, params = .p)$dcp, .fdCol(m, e, "cp"), tolerance = 1e-5)
+    }
   })
 
   test_that("a steady-state infusion into an ODE compartment does not refuse linCmtB(-3)", {
