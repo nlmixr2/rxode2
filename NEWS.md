@@ -1796,6 +1796,9 @@
   `liblsoda`, `lsoda`, `lsode`, `bdf`, `cvode` and the `dense = TRUE` solvers
   now stop and restart there.  They stepped past observation records, giving a
   wrong solve that was not smooth in the parameters (#2792).
+- A model swapped into another model's solve (`ind_solve_peer()`, as nlmixr2est
+  does) now restarts at every record when its own `d/dt()` reads `lag()`,
+  `diff()`, ...; it followed the model the solve was set up with (#2818).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,

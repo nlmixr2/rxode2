@@ -141,7 +141,7 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
   // cvStop/cvStopRec cache that stop time and its record.  A covariate sampled
   // from another subject, a delay() history, or a d/dt() reading lag()/diff()/...
   // (which steps at every record), always re-initialises.
-  const bool cvMayCarry = !rx->sample && !op->hasDelay && !rxModelHistRec;
+  const bool cvMayCarry = !rx->sample && !op->hasDelay && !rxHistRec();
   bool cvLive = false;
   double cvStop = 0.0;
   int cvStopRec = -1;

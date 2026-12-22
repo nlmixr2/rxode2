@@ -751,7 +751,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       cxSync(xout, yp);
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
-      if (!didEvent && rxModelHistRec) {
+      if (!didEvent && rxHistRec()) {
         // a d/dt() reading lag()/diff()/... steps here, once updateSolve() has
         // moved the lag on
         for (int k = 0; k < nBase; ++k) NV_Ith_S(y, k) = yp[k];

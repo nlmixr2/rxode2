@@ -451,8 +451,9 @@ static inline void printCModelVars(const char *prefix) {
 }
 
 // cross: register the model for its threshold crossings (_rxCrossReg(), see
-// printCrossReg() in codegen.c)
-static inline void printRInit(const char *libname, const char *libname2, const char *prefix, int cross) {
+// printCrossReg() in codegen.c); histRec: register its d/dt() as reading
+// lag()/diff()/... (_rxHistRecReg(), see printHistRecReg())
+static inline void printRInit(const char *libname, const char *libname2, const char *prefix, int cross, int histRec) {
   sAppend(&sbOut,"\n//Create function to call from R's main thread that assigns the required functions. Sometimes they don't get assigned.\nextern void %sassignFuns(void){\n  _assignFuns();\n}\n", prefix);
   sAppend(&sbOut,"\n//Initialize the dll to match rxode2's calls\nvoid R_init0_%s(void){\n  // Get C callables on load; Otherwise it isn't thread safe\n", libname2);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sassignFuns2\", (DL_FUNC) __assignFuns2);\n", libname, prefix);
@@ -489,6 +490,7 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sIndF\", (DL_FUNC) %sIndF);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt_liblsoda\", (DL_FUNC) %sdydt_liblsoda);\n", libname, prefix, prefix);
   if (cross) sAppend(&sbOut, "  _rxCrossReg(1);\n");
+  if (histRec) sAppend(&sbOut, "  _rxHistRecReg(1);\n");
   sAppend(&sbOut,"}\n//Initialize the dll to match rxode2's calls\nvoid R_init_%s(DllInfo *info){\n  // Get C callables on load; Otherwise it isn't thread safe\n  R_init0_%s();", libname2, libname2);
   sAppend(&sbOut, "\n  static const R_CallMethodDef callMethods[]  = {\n    {\"%smodel_vars\", (DL_FUNC) &%smodel_vars, 0},\n    {NULL, NULL, 0}\n  };\n",
   	  prefix, prefix);
@@ -499,6 +501,7 @@ static inline void printRInit(const char *libname, const char *libname2, const c
 	  libname2, prefix);
   sAppend(&sbOut, "  if (!Rf_isNull(_mv)){\n    _rxRmModelLib(\"%smodel_vars\");\n  }\n  UNPROTECT(1);\n", prefix);
   if (cross) sAppend(&sbOut, "  _rxCrossReg(0);\n");
+  if (histRec) sAppend(&sbOut, "  _rxHistRecReg(0);\n");
   sAppendN(&sbOut, "}\n", 2);
 }
 

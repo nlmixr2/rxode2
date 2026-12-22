@@ -770,6 +770,15 @@ static void printCrossReg(const char *prefix) {
           prefix, prefix, prefix, _rxCrossNlhs, n);
 }
 
+// A model whose d/dt() reads lag()/diff()/... tells rxode2 its dydt() when it
+// loads (on = 1) and unloads (on = 0), so a solve that swaps it in as a peer
+// restarts at every record (_rxHistRecRegister(), src/par_solve.cpp)
+static void printHistRecReg(const char *prefix) {
+  sAppend(&sbOut, "\nstatic void _rxHistRecReg(int on) {\n  typedef void (*_rxHistRecReg_t)(int, DL_FUNC);\n");
+  sAppend(&sbOut, "  _rxHistRecReg_t f = (_rxHistRecReg_t) R_GetCCallable(\"rxode2\", \"_rxHistRecRegister\");\n");
+  sAppend(&sbOut, "  f(on, (DL_FUNC) %sdydt);\n}\n", prefix);
+}
+
 void print_aux_info(const char *prefix, const char *libname,
                     const char *libname2){
   sbuf bufw;
@@ -786,7 +795,8 @@ void print_aux_info(const char *prefix, const char *libname,
           prefix, prefix);
 
   if (tb.nCross > 0) printCrossReg(prefix);
-  printRInit(libname, libname2, prefix, tb.nCross > 0);
+  if (tb.histRec) printHistRecReg(prefix);
+  printRInit(libname, libname2, prefix, tb.nCross > 0, tb.histRec);
 
   sFree(&bufw);
 }
