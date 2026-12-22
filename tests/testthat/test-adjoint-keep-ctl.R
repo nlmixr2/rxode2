@@ -72,6 +72,10 @@ rxTest({
     ),
     # replace and multiply records are kept: with a covariate that moves in time and a modeled lag time
     records = list(
+      # (liblsoda keeps none for it; with the plain solver's steps dop853s is within its solve's error at 1e-9, about
+      # 1e-6, of liblsoda's reversal: the two agree to all digits from 1e-11 on)
+      lsKept = 0L,
+      agree = 1e-5,
       txt = paste0(
         "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*(wt/70)*center\n",
         "alag(depot) <- cl/10"
@@ -208,7 +212,8 @@ rxTest({
       .ref <- .grad(.S, method = "dop853s")
       expect_identical(.ref$ok, rep(1L, .n), info = .nm)
       # the same gradient as liblsoda's reversal, to the tolerance of the two solves
-      expect_equal(.ref$grad, .grad(.S)$grad, tolerance = 1e-6, info = .nm)
+      .tol <- if (is.null(.models[[.nm]]$agree)) 1e-6 else .models[[.nm]]$agree
+      expect_equal(.ref$grad, .grad(.S)$grad, tolerance = .tol, info = .nm)
       .ctl(0L, .n)
       .ctl(1L, 0L, .lay)
       .inner(.S, method = "dop853")
@@ -233,6 +238,7 @@ rxTest({
       .S <- .setup(.models[[.nm]], 3L)
       .n <- length(.S$ids)
       .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
+      .k <- if (is.null(.models[[.nm]]$lsKept)) .k else .models[[.nm]]$lsKept
       .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
       .ref <- .grad(.S)
       expect_identical(.ref$ok, rep(1L, .n))
