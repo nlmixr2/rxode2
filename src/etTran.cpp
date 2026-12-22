@@ -1820,6 +1820,19 @@ static bool etTransClassicSsUnpairLate(etTransClassicSsSubj& subj,
   return ret;
 }
 
+// Close w's own start, which a stop past the reset that ended it is paired with
+// and etTransClassicSsCount() no longer sees
+static void etTransClassicSsCloseEnded(etTransClassicSsOpen& o,
+                                       const etTransClassicSs& w) {
+  for (etTransClassicSsOpen::iterator it = o.lower_bound(w.time);
+       it != o.end() && it->first == w.time; ++it) {
+    if (it->second.row == w.startRow) {
+      o.erase(it);
+      return;
+    }
+  }
+}
+
 // For hand-encoded classic record `rec` (input row i), the input row of the
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
@@ -1908,6 +1921,9 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
     pairs.emplace_back(w.startRec, rec);
+    if (etTransClassicSsEnded(w, occ)) {
+      etTransClassicSsCloseEnded(*etTransClassicSsOpenOf(st, cid, evid, amt), w);
+    }
     st[cid].pairRecs.insert(w.startRec);
     st[cid].pairRecs.insert(rec);
     if (rowIi == w.startIi && rowAddl == w.startAddl) {
