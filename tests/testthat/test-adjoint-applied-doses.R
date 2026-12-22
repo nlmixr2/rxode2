@@ -86,4 +86,23 @@ rxTest({
       }
     }
   }
+
+  # rate() and dur() are read at each dose's own record: a covariate that differs between the doses
+  .covEv <- function(rate, ii, ss) {
+    .d <- data.frame(id = 1, time = c(0, 9.5, .obs), amt = 0, evid = 0, rate = 0, ii = 0, ss = 0, cmt = "center")
+    .d[1:2, c("amt", "evid", "rate")] <- cbind(c(40, 30), 1, rate)
+    .d[2, c("ii", "ss")] <- c(ii, ss)
+    .d$wt <- ifelse(.d$time < 9, 1, 1.7)
+    .d[order(.d$time), ]
+  }
+  .cov <- c(rate = "\nrate(center) <- 20*exp(-tm)*wt", dur = "\ndur(center) <- exp(tm)*wt")
+  for (.k in names(.cov)) {
+    for (.s in 0:2) {
+      test_that(paste("a covariate in", .k, "that differs between the doses, ss", .s), {
+        .p <- c(ka = 1.2, k = 0.25, vm = 0.4, tm = log(2))
+        .ev <- .covEv(if (.k == "rate") -1 else -2, if (.s > 0) 6 else 0, .s)
+        expect_lt(.err(paste0(.base, .cov[[.k]]), .ev, .p), 1e-6)
+      })
+    }
+  }
 })
