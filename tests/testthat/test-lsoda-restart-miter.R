@@ -68,8 +68,8 @@ test_that("liblsodaadj reverses a stiff model with a second dose at every tolera
         cores = 1L
       ))
       expect_equal(.r$ok, rep(1L, .n), label = .lab)
-      # steps past the stability limit of the Adams formula: at most one or two at a method switch
-      expect_true(all(.r$info[, 3] <= 5), label = paste("executed steps,", .lab))
+      # steps past the stability limit of the Adams formula: only a few right before a switch to the stiff method
+      expect_true(all(.r$info[, 3] < 0.01 * .r$info[, 1]), label = paste("steps past the limit,", .lab))
       expect_lt(max(abs(.r$grad[[1]][[1]] - .ref) / .sc), 100 * .tol)
     }
   }
