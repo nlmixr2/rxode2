@@ -1225,8 +1225,8 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
 // J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none):
 // the explicit partial plus, for each covariate the right-hand side reads,
 // df/dc times the covariate's interpolation slope dc/dt (_rxCovSlope(); 0
-// for a step covariate).  Without a complete table (matExp()), f_t is a
-// central difference in time.
+// for a step covariate).  Without a complete table (matExp()), or with a
+// delay() right-hand side (table flag 2), f_t is a central difference in time.
 // The 2nd-order dtau rows need it when q also drives the event time.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
 static inline int _esRhsQOk(double *G, int ns, int np2);
@@ -1301,8 +1301,9 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
   }
   int np2 = _rxEsNParam2;
   size_t _esTo = (size_t)ns * ns * np2 + np2 + 1;
-  if (_ok && !_esRhsQOk((double *)gPre, ns, np2)) {
-    // no complete symbolic table (matExp())
+  if (_ok && (!_esRhsQOk((double *)gPre, ns, np2) || gPre[_esTo] == 2.0)) {
+    // no complete symbolic table (matExp()), or delay(): the difference in
+    // time also moves the delayed lookups
     _ok = _esFtFd(id, xout, yp, ns, neq, _esFt, _esJm, ind) &&
       _esFtFd(id, xout, _esYp, ns, neq, _esFt, _esJp, ind);
   } else if (_ok && gPre[_esTo] == 1.0) {
