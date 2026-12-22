@@ -10829,9 +10829,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // regimen supported; a later ss dose overwrites -- the last-in-window
         // trough is the one whose IC the sweep reaches).
         // A MODELED rate/dur ss on a path that carries the moving boundary but is
-        // not yet implemented for adjoint (large-duration / full-interval /
-        // continuous, flagged _adjSSinfModeled < 0) -- error rather than return
-        // silently-wrong sensitivities.  Only periodic modeled (dur<ii) is covered.
+        // not yet implemented for adjoint (continuous, or dur>=ii when lagged or
+        // grouped, flagged _adjSSinfModeled < 0) -- error rather than return
+        // silently-wrong sensitivities.
         if (_adjSSinfModeled < 0) {
           rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
         }
