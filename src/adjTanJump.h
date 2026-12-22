@@ -418,9 +418,10 @@ struct rxAdjRecList {
     W.clear(); ss.clear(); bad = false;
     for (int i = 0; i < (int)R.size(); ++i) if (R[i].sw != 0) { R[i].c = R[i].win = -1; R[i].sw = 0; }
   }
-  // the rate of the infusions of the steady-state dose in place i that end at its own time: it still ran right after it
-  double endsAt(int i) const {
+  // the rate right after the steady-state dose in place i, also of its infusions that end at that very time
+  double ssRate(int i) const {
     double r = 0.0;
+    for (const rxAdjHit &h : ss) if (h.raw == ind->ix[i]) r += h.ss.rate;
     for (const rxAdjTanWin &w : W) if (w.rec == i && w.t1 - w.t0 <= 1e-8) r += w.R;
     return r;
   }

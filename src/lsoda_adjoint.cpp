@@ -2171,6 +2171,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       ownF(sgi, E.rec, E.cmt, fP.data(), true);
       ownF(sgi, E.rec, E.cmt, df.data(), false);
     }
+    if (E.type == 9 && winOn) ownF(sgi, E.rec, E.cmt, df.data(), false);
     if (E.type == 5) df[E.cmt] = 0.0;
     else if (E.type == 6) df[E.cmt] *= E.factor;
     else if (E.type == 8) std::fill(df.begin(), df.end(), 0.0);   // (an ss = 1 record replaces every state: g' = 0)
@@ -3851,7 +3852,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (!mv) { preState(E, yEv); return; }
         const double *h = hEv.empty() ? NULL : hEv.data();
         bolusJump(sgi, E, tBack, yEv, dfEv, h, h);
-        dfEv[E.cmt] -= jl.endsAt(E.rec);
+        const auto &ir = LSg[sgi].infRate;
+        if (winOn && (int)ir.size() == nBase) {   // f right after it with its own rates, not the segment's
+          for (int c = 0; c < nBase; ++c) dfEv[c] += ir[c];
+          dfEv[E.cmt] -= jl.ssRate(E.rec);
+        }
         aJ.clear();
         for (int i = 0; i < nBx; ++i) if (dfEv[i] != 0.0) aJ.push_back({i, dfEv[i]});
         addQ(P, V, aJ, dlag + (size_t)E.cmt * np, 1.0, muK);
