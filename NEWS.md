@@ -1571,6 +1571,9 @@
   (not at steady state) whose `f()` reads a state are now right: its stop reads `f()`'s derivatives at
   the state its start read them at, and both include how that state changes with a
   parameter-dependent `alag()` (#2810).
+- The stop of a steady-state fixed-duration infusion (no longer than `ii`) whose
+  `f()` reads a state now removes the first-order sensitivity forcing its start
+  added, also with a lag that runs the infusion over `ii` (#2810).
 - The second-order event sensitivities of a bolus now keep the second derivative
   of an `alag()` whose first derivatives are all 0 (#2810).
 - The first- and second-order event sensitivities of a modeled infusion whose
