@@ -2319,9 +2319,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' that is reassigned later (#1435), the difference is emitted as its own lhs
 #' at this point and read through that symbol.
 #'
-#' In an environment `diff(x, k)` with `k > 1` is `x - lag(x, k)` (`lag0()` for
-#' `diff0()`): `x` then follows the snapshots and stays differentiable (#2775).
-#'
 #' @inheritParams .rxToSELagOrLead
 #' @return symengine text
 #' @author Matthew Fidler
@@ -2344,12 +2341,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       }
       return(.snap)
     }
-  }
-  if (isEnv && is.environment(envir) && length(x) == 3L && is.name(x[[2]])) {
-    .lag <- x
-    .lag[[1]] <- if (identical(x[[1]], quote(`diff0`))) quote(`lag0`) else quote(`lag`)
-    .lag <- .rxToSELagOrLead(.lag, envir = envir, progress = progress, isEnv = isEnv)
-    return(paste0("(", .rxToSE(x[[2]], envir = envir), "-", .lag, ")"))
   }
   .rxToSELagOrLead(x, envir = envir, progress = progress, isEnv = isEnv)
 }
