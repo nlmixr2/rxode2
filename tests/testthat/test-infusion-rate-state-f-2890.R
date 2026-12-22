@@ -119,6 +119,25 @@ rxTest({
     expect_equal(rxSolve(.mod, .ev)$depot, c(10, 25, 25), tolerance = 1e-6)
   })
 
+  test_that("rxModelVars() marks an f() that reads a state", {
+    .bit <- function(f) {
+      bitwAnd(rxModelVars(paste0("d/dt(depot) <- -depot\nd/dt(center) <- depot\n", f))$needSort, 64L)
+    }
+    expect_identical(.bit("f(depot) <- 1/(1 + center)"), 64L)
+    expect_identical(.bit("x <- center\nf(depot) <- ifelse(x > 1, 1, 0.5)"), 64L)
+    expect_identical(.bit("f(depot) <- 0.8*WT"), 0L)
+    expect_identical(.bit("cp <- center\nf(depot) <- dosenum()"), 0L)
+    expect_identical(.bit("alag(depot) <- center"), 0L)
+  })
+
+  test_that("an f() negative only at the initial state does not lose the infusion", {
+    .mod <- rxode2("d/dt(depot) <- 0\nd/dt(center) <- 0\nf(depot) <- 3*(center > 1) - 1")
+    .ev <- et(time = 1, amt = 4, cmt = "center") |>
+      et(time = 24, amt = 100, rate = 10, cmt = "depot") |>
+      et(c(20, 34, 60))
+    expect_equal(rxSolve(.mod, .ev)$depot, c(0, 100, 200), tolerance = 1e-6)
+  })
+
   test_that("a negative f() that reads no state still takes its amount away", {
     .s <- as.data.frame(rxSolve(
       rxode2("d/dt(depot) <- 0\nf(depot) <- -0.5"),
