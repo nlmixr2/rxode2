@@ -2512,6 +2512,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   // (until the sweep has read it)
   const rxAdjLagLog::On lagReads(T.lagLog, ind, op->adjDlagOff >= 0 || rk4sAdj().h2Dep == 3);
   if (lsKeepForward(rx, op, opt, solveid, c_dydt_ll, u_inis, ind, cSub, nBase)) return;
+  ind->adjClkOn = 1;
 
   // (the thread's recording through plain references: every use of a thread_local in a shared library is a call)
   const lsAdjRec LSs{*T.R, (size_t)nBase, lsAdjElcoTab()}; std::vector<lsAdjSeg> &LSg = T.A->segs;
