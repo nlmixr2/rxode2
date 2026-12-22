@@ -56,13 +56,13 @@ struct rk4sDelayStep {
 static inline void rxAdjClockFind(rx_solving_options_ind *ind, double t) {
   if (t >= ind->adjClkT0 && t < ind->adjClkT1) return;
   rx_solve *rx = &rx_global;
-  ind->adjClkN = 0; ind->adjClkNew = 0;
+  ind->adjClkN = 0; ind->adjClkNew = 0; ind->adjClkRaw = -1;
   ind->adjClkT0 = R_NegInf; ind->adjClkT1 = R_PosInf;
   for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
     if (getEvid(ind, raw) != 3) continue;
     const double tr = getAllTimes(ind, raw);
     if (tr > t) { ind->adjClkT1 = tr; break; }
-    ind->adjClkT0 = tr; ind->adjClkN++;
+    ind->adjClkT0 = tr; ind->adjClkRaw = raw; ind->adjClkN++;
     ind->adjClkNew = rxResetRestarts(rx, ind, raw);
   }
 }
@@ -81,24 +81,24 @@ struct rxAdjStepClock {
   ~rxAdjStepClock() { rxAdjStepInd = NULL; }
 };
 struct rxAdjClock {
-  rx_solving_options_ind *ind; double shift, segT, ssT; int segNew, iniK;
-  rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0), iniK(0) {
+  rx_solving_options_ind *ind; double shift, segT, ssT; int segNew, segRaw, iniK;
+  rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0), segRaw(0), iniK(0) {
     rx_solve *rx = &rx_global;
     if (rx->maxShift == 0.0 || ind_ == NULL || !ind_->adjClkOn) return;
     if (ind_ == rxAdjSsInd && t != rxAdjSsT) return;   // (curShift is 0)
     ind = ind_;
-    shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew; iniK = ind->delayIniK;
+    shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew; segRaw = ind->delaySegRaw; iniK = ind->delayIniK;
     if (rk4sDsInd == ind && rk4sDsT1 != rk4sDsT0 && (t == rk4sDsT0 || t == rk4sDsT1)) t = 0.5 * (rk4sDsT0 + rk4sDsT1);
     if (ind == rxAdjStepInd) t = rxAdjStepT0;
     rxAdjClockFind(ind, t);
     ind->curShift = -rx->maxShift * ind->adjClkN;
     if (!rx->op->hasDelay) return;
     if (ind->adjClkN != iniK) { ind->delayIniK = ind->adjClkN; rxDelayIniLoad(rx, ind); }
-    ind->delaySegT = ind->adjClkT0; ind->delaySegNew = ind->adjClkNew;
+    ind->delaySegT = ind->adjClkT0; ind->delaySegNew = ind->adjClkNew; ind->delaySegRaw = ind->adjClkRaw;
   }
   ~rxAdjClock() {
     if (ind == NULL) return;
-    ind->curShift = shift; ind->delaySegT = segT; ind->delaySsT = ssT; ind->delaySegNew = segNew;
+    ind->curShift = shift; ind->delaySegT = segT; ind->delaySsT = ssT; ind->delaySegNew = segNew; ind->delaySegRaw = segRaw;
     if (ind->delayIniK != iniK) { ind->delayIniK = iniK; rxDelayIniLoad(&rx_global, ind); }
   }
 };
