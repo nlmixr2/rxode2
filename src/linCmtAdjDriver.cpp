@@ -353,7 +353,7 @@ static int covered(const rx_solving_options_ind *ind, rxLcAdjReq *q) {
   bool dosed = false;
   for (int i = 0; i < last; i++) {
     const int ev = getEvid(const_cast<rx_solving_options_ind *>(ind), ind->ix[i]);
-    if (dosed && setsAmounts(ev)) return refuse(q, 26, "not covered: a reset, replace or multiply record after a dose");
+    if (dosed && setsAmounts(ev)) return refuse(q, 26, "not covered: a reset, replace or multiply after a dose");
     dosed = dosed || ev >= 100;
   }
   return 1;
