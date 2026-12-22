@@ -922,6 +922,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .udfEnvLocal(parent)
   .rxToSE.envir$parent <- parent
   .rxToSElinCmt$linCmt <- NULL # no linCmt() found
+  .rxToSElinCmt$lag <- NULL
   if (exists("t", envir = .rxToSElinCmt, inherits = FALSE)) {
     rm("t", envir = .rxToSElinCmt)
   }
@@ -1351,33 +1352,49 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 # The modeled delays of a model, as a named list (compartment -> right hand
 # side), read from its alag()/lag() statements before the model is loaded: the
 # delay symbol itself is only assigned after the whole model is loaded, too late
-# for a linCmt() read that comes first.
+# for a linCmt() read that comes first.  Each right hand side has the earlier
+# assignments substituted, so it does not depend on where the linCmt() read is.
 .rxSElinCmtLagScan <- function(expr) {
+  .def <- list()
   .ret <- list()
   for (.e in as.list(expr)[-1]) {
-    if (
-      is.call(.e) &&
-        as.character(.e[[1]])[1] %in% c("=", "<-") &&
-        is.call(.e[[2]]) &&
-        as.character(.e[[2]][[1]])[1] %in% c("alag", "lag") &&
-        length(.e[[2]]) == 2L
-    ) {
-      .ret[[as.character(.e[[2]][[2]])]] <- .e[[3]]
+    if (!is.call(.e) || !(as.character(.e[[1]])[1] %in% c("=", "<-", "~"))) {
+      next
+    }
+    .lhs <- .e[[2]]
+    .rhs <- do.call(substitute, list(.e[[3]], .def))
+    if (is.name(.lhs)) {
+      # a linCmt() solution stays a symbol
+      if (!any(grepl("^linCmt", all.names(.rhs)))) {
+        .def[[as.character(.lhs)]] <- .rhs
+      }
+    } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% c("alag", "lag") && length(.lhs) == 2L) {
+      .ret[[as.character(.lhs[[2]])]] <- .rhs
     }
   }
   .ret
 }
 
-# The delay shared by the linCmt() doses (alag() of the depot when oral, else
-# of the central compartment) appended as the extra argument of linCmtB() when
-# the model declares one; only its derivatives read it.  `args` is the
-# linCmtB() call as a list: the function name, then its 15 arguments.
+# The delay of the linCmt() doses appended as the extra argument of linCmtB()
+# when the model declares one; only its derivatives read it.  `args` is the
+# linCmtB() call as a list: the function name, then its 15 arguments.  The
+# delay reads hold for ONE delay: when the depot and central compartments are
+# delayed differently the argument combines both (a sum of exponentials, which
+# cannot cancel), so that a derivative wrt either delay emits a lag read and
+# .rxLinCmtDoseTimeSensCheck() refuses the model instead of it being 0.
 .rxSElinCmtAddLag <- function(args, envir) {
-  .rhs <- envir$..lagRhs[[if (as.numeric(paste(args[[6]])) == 1) "depot" else "central"]]
-  if (length(args) == 16L && !is.null(.rhs)) {
-    args <- c(args, list(.rxToSE(.rhs, envir = envir)))
+  if (length(args) != 16L) {
+    return(args)
   }
-  args
+  .cmt <- c(if (as.numeric(paste(args[[6]])) == 1) "depot", "central")
+  .rhs <- unique(unname(envir$..lagRhs[intersect(.cmt, names(envir$..lagRhs))]))
+  if (length(.rhs) == 0L) {
+    return(args)
+  }
+  if (length(.rhs) > 1L) {
+    .rhs <- list(Reduce(function(a, b) call("+", a, b), lapply(.rhs, function(x) call("exp", x))))
+  }
+  c(args, list(.rxToSE(.rhs[[1]], envir = envir)))
 }
 
 #' Change rxode2 syntax to symengine syntax for symbols and numbers
@@ -4926,6 +4943,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .derFun <- .funLst[[.with]]
             if (is.null(.derFun)) {
               return(.errD())
+            }
+            # the solve ignores the linCmtB() delay argument: a difference in
+            # it is identically 0, so an unsupported derivative is an error
+            if (.fun[1] == "linCmtB" && .with == 16L) {
+              return(do.call(.derFun, as.list(.args)))
             }
             .ret <- try(do.call(.derFun, as.list(.args)), silent = TRUE)
             if (inherits(.ret, "try-error")) {

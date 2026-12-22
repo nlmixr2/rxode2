@@ -900,12 +900,14 @@
   .env
 }
 
-#' Does the model call `linCmtB(which1 = -3)` (the dose-time sensitivity)?
+#' Does the model call a `linCmtB()` dose-time sensitivity (`which1` -3, -12,
+#' -13 or -14)?
 #'
 #' `which1` is the 6th argument to `linCmtB()`
 #' (`rx__PTR__, t, linCmt, ncmt, oral0, which1, which2, trans, ...`); only a
-#' (possibly indirect, via `.rxLinCmtConstEnv()`) `-3` there triggers
-#' `linCmtBdoseTime()` (`src/linCmt.cpp`).
+#' (possibly indirect, via `.rxLinCmtConstEnv()`) `-3` (or a second-order
+#' `-12`/`-13`/`-14`) there reads the single-delay sensitivity
+#' (`src/linCmt.cpp`).
 #'
 #' @param mv Model vars (or normalized model text, one line per element).
 #' @return `TRUE`/`FALSE`.
@@ -929,7 +931,8 @@
         next
       }
       .which1 <- tryCatch(eval(.args[[6]], envir = .constEnv), error = function(e) NA_real_)
-      if (isTRUE(.which1 == -3)) return(TRUE)
+      # -12/-13/-14 are the second-order reads of the same one delay
+      if (isTRUE(.which1 %in% c(-3, -12, -13, -14))) return(TRUE)
     }
   }
   FALSE

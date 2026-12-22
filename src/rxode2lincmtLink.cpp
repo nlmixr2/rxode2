@@ -78,8 +78,7 @@ double rxode2LinCmtAFwd(rx_solve *rx, int id, double _t, int linCmt, int ncmt,
 double rxode2LinCmtBFwd(rx_solve *rx, int id, double _t, int linCmt, int ncmt,
                         int oral0, int which1, int which2, int trans, double p1,
                         double v1, double p2, double p3, double p4, double p5,
-                        double ka, double lag) {
-  (void) lag; // read by the symbolic derivatives only
+                        double ka) {
   return _p_linCmtB(rx, id, _t, linCmt, ncmt, oral0, which1, which2, trans,
                     p1, v1, p2, p3, p4, p5, ka);
 }

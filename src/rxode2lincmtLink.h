@@ -18,7 +18,7 @@ double rxode2LinCmtAFwd(struct rx_solve_s *rx, int id, double _t, int linCmt, in
 double rxode2LinCmtBFwd(struct rx_solve_s *rx, int id, double _t, int linCmt, int ncmt,
                         int oral0, int which1, int which2, int trans, double p1,
                         double v1, double p2, double p3, double p4, double p5,
-                        double ka, double lag);
+                        double ka);
 int rxode2LinCmtThread(int mx);
 
 #if defined(__cplusplus)
