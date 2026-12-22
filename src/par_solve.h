@@ -675,7 +675,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     if (op->adjoint) rxAdjIniKeep(ind, op, true);   // (its covariates are still on the subject)
     // the state was reset, so the integrator restarts
     *idid = 1;
-    *xout -= rx->maxShift;
+    // the records keep the shifted clock after a reset that restarts time; only
+    // curShift moves the model's time back (rxode2#2821)
     *xp = *xout;
     ind->linCmtAlast = yp ;
     linCmtIniSet(ind, op, yp);
