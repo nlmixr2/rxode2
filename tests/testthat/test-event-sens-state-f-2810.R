@@ -135,8 +135,8 @@ rxTest({
     expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
   })
 
-  test_that("a steady-state fixed duration with a zero lag leaves no sensitivity forcing", {
-    # the stop removes the forcing the start added
+  test_that("a steady-state fixed duration leaves no first-order sensitivity forcing", {
+    # the pushed stop removes the forcing the start added
     .m <- rxode2(
       "f(depot) <- 1 + b*(central + depot)/100
        alag(depot) <- tl
@@ -144,16 +144,14 @@ rxTest({
        d/dt(central) <- 0.8*depot - central/10",
       calcSens = c("b", "tl")
     )
-    .s <- rxSolve(
-      .m,
-      c(b = 0.1, tl = 0),
-      et(amt = 100, dur = 3, ii = 12, ss = 1, cmt = "depot") |> et(c(2, 240)),
-      atol = 1e-12,
-      rtol = 1e-12
-    )
-    expect_gt(abs(.s$rx__sens_depot_BY_tl__[1]), 1)
-    expect_lt(abs(.s$rx__sens_depot_BY_tl__[2]), 1e-8)
-    expect_lt(abs(.s$rx__sens_depot_BY_b__[2]), 1e-8)
+    .e <- et(amt = 100, dur = 3, ii = 12, ss = 1, cmt = "depot") |> et(c(2, 240))
+    # no lag, a lag within ii, one the infusion runs over ii with, and ii
+    for (.tl in c(0, 1, 10, 12)) {
+      .s <- rxSolve(.m, c(b = 0.1, tl = .tl), .e, atol = 1e-12, rtol = 1e-12)
+      expect_gt(max(abs(.s$rx__sens_depot_BY_tl__)), 0.1)
+      expect_lt(abs(.s$rx__sens_depot_BY_tl__[2]), 1e-8)
+      expect_lt(abs(.s$rx__sens_depot_BY_b__[2]), 1e-8)
+    }
   })
 
   test_that("third order of a dose whose f() reads a state", {

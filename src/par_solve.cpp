@@ -6688,7 +6688,6 @@ void handleSS(int *neq,
     // the modeled infusion runs to its own stop record (ssModeledStopKept())
     bool keepStop = false;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
-    bool ssInlineOn = false;            // the infusion's start is handled here, not pushed
     esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
@@ -7345,7 +7344,6 @@ void handleSS(int *neq,
           doNoLag = true;
         }
         if (doNoLag) {
-          ssInlineOn = true;
           // a modeled infusion re-read at each data record (rxode2#1586) ends
           // at its own stop record, which the re-read moves, as when it is not
           // steady state (rxode2#2629)
@@ -7402,7 +7400,7 @@ void handleSS(int *neq,
     ind->ssTime = NA_REAL;
     if (isRateDose && !doSSinf) {
       armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp,
-                ssInlineOn ? _esOnY(ind, bi, yp, neq[0]) : yp);
+                _esOnY(ind, bi, yp, neq[0]));
     }
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
