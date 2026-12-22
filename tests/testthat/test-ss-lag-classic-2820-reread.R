@@ -30,4 +30,15 @@ rxTest({
     )
     .ssLagExpectWritten(.m, .d, .o)
   })
+  test_that("a plain stop's addl repeat does not take an ss start before later rows are read", {
+    .b <- .ss(200, 24, 10, 0, 20)
+    .d <- rbind(.start(0), .b[-nrow(.b), ], .stop(3, ii = 24, addl = 1), .b[nrow(.b), ], .start(26))
+    .want <- rbind(.start(0), .stop(3), .b, .start(26), .stop(27))
+    expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .want, .o), tolerance = 1e-5)
+    # nor one a reset ended
+    .reset <- transform(.st, time = 15, amt = 0, evid = 3)
+    .d <- rbind(.b[-nrow(.b), ], .reset, .start(20), .stop(22, ii = 24, addl = 1), .start(44))
+    .want <- rbind(.b[-nrow(.b), ], .reset, .start(20), .stop(22), .start(44), .stop(46))
+    expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, .want, .o), tolerance = 1e-5)
+  })
 })
