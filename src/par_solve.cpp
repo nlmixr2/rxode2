@@ -1204,7 +1204,10 @@ void calc_lhs(int cSub, double t, double *A, double *lhs) {
 // the modeled alag / F fractions (resolved by name from the model lib, like
 // calc_jac/Lag/F -- model-internal ABI, never crosses a package boundary).
 t_dLag dLag = NULL;
-t_dF dF = NULL;
+extern "C" {
+  rxEsShape _rxEsG;
+  __thread rxEsShape *_rxEsCur = &_rxEsG;
+}
 
 // Event ("jump") sensitivity runtime dims for the current model (one model
 // solves at a time, so module globals are sufficient -- same pattern as me_code
@@ -1212,15 +1215,11 @@ t_dF dF = NULL;
 // _rxEsActive: 1 when jump injection is on; _rxEsNState/_rxEsNParam: the physical
 // state count and first-order sensitivity-parameter count (sens compartment for
 // state k / param p is nState + p*nState + k).
-int _rxEsActive = 0;
 // Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
 // The shape's owners are _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
 // rxSolve() set the dims) and the model whose jump tables are installed (dydtEs); a direct ind_solve() caller solving
 // another model leaves the shape installed, and its dims must not act on that model's compartments.
 thread_local int _rxEsForeign = 0;
-int _rxEsNState = 0;
-int _rxEsNParam = 0;
-int _rxEsNParam2 = 0;
 // The ss markers below, and the table of armed ss doses after them, are per thread: they follow the subject a thread solves,
 // so subjects on different threads (or one after another) do not overwrite each other's armed stops.
 // Marker (cmt of a modeled-dur ss observation-window infusion) for the forward
@@ -1438,12 +1437,12 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
                              double *yp, double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   for (int p = 0; p < np; p++) dFr[p] = 0.0;
-  if (dF == NULL || cmt >= ns || np <= 0) return 1;
+  if (dFEs == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
   {
     ssFAtLag atLag(ind);
-    dF(id, tF, yp, fb);
+    dFEs(id, tF, yp, fb);
   }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
   esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
@@ -1471,7 +1470,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
-  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dFEs != NULL && f != 0.0) ? cmt : -1;
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
@@ -1519,7 +1518,7 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
                                     double tF, double R, double *yp, double *IR, double *f,
                                     double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
-  if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
+  if (!_esOn() || np <= 0 || dFEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
   if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) {
     rxSolverFail(ind);  // out of memory: fail rather than drop the forcing
     return 0;
@@ -1562,7 +1561,6 @@ static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBix
 // dims -- same rationale as `_rxEsUseCalcJac`'s dedicated setter (added
 // after the original dims setter shipped; a new arg would break the
 // existing 4-arg call sites).
-int _rxEsNParam3 = 0;
 // When 1, handle_evid's dtau/lag jump row sources its Jacobian column from
 // `calc_jac` instead of the sensitivity rows of `dydt` -- needed for
 // matExp()/indLin() models, whose compiled `dydt()` is a no-op stub (the
@@ -1570,7 +1568,6 @@ int _rxEsNParam3 = 0;
 // evaluation), which otherwise makes that row silently always zero. Set
 // alongside the dims from R (`.rxSetEventSensDims()`/`rxEventSensLoadModel()`)
 // based on the model's `mv$indLin`.
-int _rxEsUseCalcJac = 0;
 // Pruned sensitivity layout of the installed model (see _esDense() in
 // rxode2parseHandleEvid.h): per physical state k < _rxEsPrN, its kept
 // sensitivity compartments _rxEsPrCmt[_rxEsPrOff[k] .. _rxEsPrOff[k + 1]).
@@ -1580,18 +1577,10 @@ int _rxEsUseCalcJac = 0;
 // model up, so C-side installs (nlmixr2est's swaps) get the right layout.
 // _rxEsSym > 0: the second-order sensitivity states are a symmetric grid of _rxEsSym kept
 // pairs per state; _rxEsSymTab[p * nParam2 + q] is the kept pair's ordinal (-1 dropped).
-int _rxEsSym = 0;
-const int *_rxEsSymTab = NULL;
 // A pruned second-order block (first order dense): _rxEsI2[o * nState + k] is the
 // compartment of (kept pair o, state k), -1 for a pruned state; _rxEsI2Need is
 // the compartment count through it and _rxEsI2Ns its state count.  NULL: the
 // stride-nState pair layout.
-const int *_rxEsI2 = NULL;
-int _rxEsI2Need = 0;
-int _rxEsI2Ns = 0;
-int _rxEsPrN = 0;
-const int *_rxEsPrOff = NULL;
-const int *_rxEsPrCmt = NULL;
 
 typedef struct rxEsPrEntry {
   std::string prefix;
@@ -1749,33 +1738,17 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP
 // local `dydt`/`dLag` globals so the widely-used `dydt` identifier is not shadowed
 // in the many TUs that include handle_evid.  Point at the model functions in
 // rxUpdateFuns().
-t_dLag dLagEs = NULL;
-t_dRate dRateEs = NULL;
-t_dDur dDurEs = NULL;
-t_dF d2FEs = NULL;
-t_dLag d2LagEs = NULL;
-t_dRate d2RateEs = NULL;
-t_dDur d2DurEs = NULL;
-t_dF d3FEs = NULL;
 // Phase H1's dtau/lag row: d(F)/dq (q in calcSens2's index space) and the
 // total derivative of the physical right-hand side d(f_k)/dq (dLagJac).
-t_dF dFQEs = NULL;
-t_dLag dLagJacEs = NULL;
 // Safety guard for the dtau/lag row's 2nd-order piece: nonzero at (cmt,q)
 // means q ALSO drives this alag, the case not yet handled (see
 // `.rxEventSensDerivs()`'s "lagQ" table).
-t_dLag dLagQEs = NULL;
 // Modeled-DUR continuous-forcing 2nd-order piece: d(dur)/dq (q in calcSens2's
 // index space), avoiding a calcSens2-position -> calcSens-position
 // cross-index map (see `.rxEventSensDerivs()`'s "durQ" table).
-t_dDur dDurQEs = NULL;
 // Moving mtime() tables (`.rxEventSensDerivs()`'s "mt"; see _esMtJump()).
-t_dLag dMtEs = NULL;
-t_DUR durEsFn = NULL;
-t_dydt dydtEs = NULL;
 // The model the installed shape belongs to, by its dydt (rxode2EventSensLoad()); NULL is the installed model, as
 // rxSolve() sets the dims for the model it solves.  Kept apart from dydtEs, which rxUpdateFuns() rewrites.
-static t_dydt _rxEsOwner = NULL;
 
 extern "C" SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2) {
   _rxEsActive = INTEGER(active)[0];
@@ -1816,7 +1789,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   _rxEsOwner = dydtEs;
   durEsFn = (t_DUR) R_GetCCallable(lib, s_DUR);
   snprintf(nm, 300, "%sdLag", prefix);  dLagEs  = (t_dLag)  R_GetCCallable(lib, nm);
-  snprintf(nm, 300, "%sdF", prefix);    dF      = (t_dF)    R_GetCCallable(lib, nm);
+  snprintf(nm, 300, "%sdF", prefix);    dFEs    = (t_dF)    R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdRate", prefix); dRateEs = (t_dRate) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdDur", prefix);  dDurEs  = (t_dDur)  R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sd2F", prefix);   d2FEs   = (t_dF)    R_GetCCallable(lib, nm);
@@ -1868,52 +1841,24 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // live).  The shape is saved into a caller-owned opaque buffer rather than a
 // published struct, so its layout stays rxode2's business.
 //
-// The shape globals are read (not written) inside the OpenMP solve loops, so
-// install and restore only at batch boundaries -- never from inside a parallel
-// region, and never while another thread is solving.
+// The installed shape is shared by every thread and read inside the OpenMP solve
+// loops, so install and restore only at batch boundaries -- never from inside a
+// parallel region.  A loop that needs a second shape uses
+// rxode2EventSensThreadShape().
 ////////////////////////////////////////////////////////////////////////
 
 // Stamped into every saved buffer and checked on restore, so a buffer that did
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
-// installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455334  /* "rES4" */
+// installed as live function pointers.  Bump when rxEsShape changes.
+#define RX_ES_SHAPE_MAGIC 0x72455335  /* "rES5" */
 
-typedef struct rxEsShape {
-  unsigned int magic;
-  int size;
-  int active;
-  int nState;
-  int nParam;
-  int nParam2;
-  int nParam3;
-  int useCalcJac;
-  int prN;
-  const int *prOff;
-  const int *prCmt;
-  int sym;
-  const int *symTab;
-  const int *i2;
-  int i2Need;
-  int i2Ns;
-  t_dydt dydtEs;
-  t_DUR durEsFn;
-  t_dLag dLagEs;
-  t_dLag d2LagEs;
-  t_dLag dLagJacEs;
-  t_dLag dLagQEs;
-  t_dF dF;
-  t_dF d2FEs;
-  t_dF d3FEs;
-  t_dF dFQEs;
-  t_dRate dRateEs;
-  t_dRate d2RateEs;
-  t_dDur dDurEs;
-  t_dDur d2DurEs;
-  t_dDur dDurQEs;
-  t_dLag dMtEs;
-  t_dydt owner;
-} rxEsShape;
+// 1 when buf holds a shape saved by this build (memcpy'd, so no alignment is needed)
+static int rxEsShapeRead(const void *buf, int bufSize, rxEsShape *s) {
+  if (buf == NULL || bufSize < (int) sizeof(rxEsShape)) return 0;
+  memcpy(s, buf, sizeof(rxEsShape));
+  return s->magic == RX_ES_SHAPE_MAGIC && s->size == (int) sizeof(rxEsShape);
+}
 
 // Bytes a caller must allocate for one saved shape.
 extern "C" int rxode2EventSensShapeSize(void) {
@@ -1926,40 +1871,9 @@ extern "C" int rxode2EventSensShapeSize(void) {
 // out-of-bounds write).  memcpy'd, so `buf` needs no particular alignment.
 extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   if (buf == NULL || bufSize < (int) sizeof(rxEsShape)) return 0;
-  rxEsShape s;
+  rxEsShape s = *_rxEsCur;
   s.magic = RX_ES_SHAPE_MAGIC;
   s.size = (int) sizeof(rxEsShape);
-  s.active = _rxEsActive;
-  s.nState = _rxEsNState;
-  s.nParam = _rxEsNParam;
-  s.nParam2 = _rxEsNParam2;
-  s.nParam3 = _rxEsNParam3;
-  s.useCalcJac = _rxEsUseCalcJac;
-  s.prN = _rxEsPrN;
-  s.prOff = _rxEsPrOff;
-  s.prCmt = _rxEsPrCmt;
-  s.sym = _rxEsSym;
-  s.symTab = _rxEsSymTab;
-  s.i2 = _rxEsI2;
-  s.i2Need = _rxEsI2Need;
-  s.i2Ns = _rxEsI2Ns;
-  s.dydtEs = dydtEs;
-  s.durEsFn = durEsFn;
-  s.dLagEs = dLagEs;
-  s.d2LagEs = d2LagEs;
-  s.dLagJacEs = dLagJacEs;
-  s.dLagQEs = dLagQEs;
-  s.dF = dF;
-  s.d2FEs = d2FEs;
-  s.d3FEs = d3FEs;
-  s.dFQEs = dFQEs;
-  s.dRateEs = dRateEs;
-  s.d2RateEs = d2RateEs;
-  s.dDurEs = dDurEs;
-  s.d2DurEs = d2DurEs;
-  s.dDurQEs = dDurQEs;
-  s.dMtEs = dMtEs;
-  s.owner = _rxEsOwner;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1971,43 +1885,24 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
 // calls Rf_error, so a C++ caller holding the buffer in a local container is
 // not longjmp'd past its destructor.
 extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
-  if (buf == NULL || bufSize < (int) sizeof(rxEsShape)) return 0;
   rxEsShape s;
-  memcpy(&s, buf, sizeof(rxEsShape));
-  if (s.magic != RX_ES_SHAPE_MAGIC || s.size != (int) sizeof(rxEsShape)) {
-    return 0;
+  if (!rxEsShapeRead(buf, bufSize, &s)) return 0;
+  *_rxEsCur = s;
+  return 1;
+}
+
+// Make the calling thread solve under a saved shape, leaving the installed one to every other thread; NULL goes back
+// to the installed shape.  Unlike the batch entry points above this is safe inside a parallel region, so a caller's
+// per-subject loop can alternate between models with different shapes.  Returns 0 for a rejected buffer (the thread
+// keeps what it had).  Pair every set with a NULL on the same thread.
+extern "C" int rxode2EventSensThreadShape(const void *buf, int bufSize) {
+  static thread_local rxEsShape own;
+  if (buf == NULL) {
+    _rxEsCur = &_rxEsG;
+    return 1;
   }
-  _rxEsActive = s.active;
-  _rxEsNState = s.nState;
-  _rxEsNParam = s.nParam;
-  _rxEsNParam2 = s.nParam2;
-  _rxEsNParam3 = s.nParam3;
-  _rxEsUseCalcJac = s.useCalcJac;
-  _rxEsPrN = s.prN;
-  _rxEsPrOff = s.prOff;
-  _rxEsPrCmt = s.prCmt;
-  _rxEsSym = s.sym;
-  _rxEsSymTab = s.symTab;
-  _rxEsI2 = s.i2;
-  _rxEsI2Need = s.i2Need;
-  _rxEsI2Ns = s.i2Ns;
-  dydtEs = s.dydtEs;
-  durEsFn = s.durEsFn;
-  dLagEs = s.dLagEs;
-  d2LagEs = s.d2LagEs;
-  dLagJacEs = s.dLagJacEs;
-  dLagQEs = s.dLagQEs;
-  dF = s.dF;
-  d2FEs = s.d2FEs;
-  d3FEs = s.d3FEs;
-  dFQEs = s.dFQEs;
-  dRateEs = s.dRateEs;
-  d2RateEs = s.d2RateEs;
-  dDurEs = s.dDurEs;
-  d2DurEs = s.d2DurEs;
-  dDurQEs = s.dDurQEs;
-  dMtEs = s.dMtEs;
-  _rxEsOwner = s.owner;
+  if (!rxEsShapeRead(buf, bufSize, &own)) return 0;
+  _rxEsCur = &own;
   return 1;
 }
 
@@ -2594,7 +2489,7 @@ void rxUpdateFuns(SEXP trans){
     snprintf(s_dDurQ, 300, "%sdDurQ", s_prefix);
     snprintf(s_dMt, 300, "%sdMt", s_prefix);
     dLag = (t_dLag) R_GetCCallable(lib, s_dLag);
-    dF = (t_dF) R_GetCCallable(lib, s_dF);
+    dFEs = (t_dF) R_GetCCallable(lib, s_dF);
     dLagEs = dLag;   // expose to handle_evid (jump sensitivities)
     dRateEs = (t_dRate) R_GetCCallable(lib, s_dRate);
     dDurEs = (t_dDur) R_GetCCallable(lib, s_dDur);
