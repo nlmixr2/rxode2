@@ -1523,7 +1523,7 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   }
   _esOnHistGet(ind, nc, &v[k + _ES_OH_KEY]);
 }
-// The state y(tau) a modeled rate()/dur() start reads its tables at and its
+// The state y(tau) a modeled rate()/dur() or fixed-duration start reads its tables at and its
 // total derivatives d y(tau(p), p) (_esOnYTotal()), kept per thread by its record
 // (subject, epoch, record, length, then the state): the rate()/dur()/f()
 // derivatives read the state and its sensitivities, so the stop removes the
@@ -1546,7 +1546,7 @@ static inline long _esOnYFind(rx_solving_options_ind *ind, int rec, int neq) {
   }
   return -1;
 }
-// keep the state the modeled start being handled sees, with the deferred
+// keep the state the infusion start being handled sees, with the deferred
 // first-order jumps; returns the kept copy (`yp` when it cannot be kept)
 static inline double *_esOnYRemember(rx_solving_options_ind *ind, double *yp, int neq) {
   if (neq <= 0 || ind->idx >= ind->n_all_times) return yp;
@@ -1574,11 +1574,16 @@ static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, in
   long k = _esOnYFind(ind, pos >= 0 ? ind->ix[pos] : pos, neq);
   return k < 0 ? y : &_esOnYs()[k + 4];
 }
-// the state the tables of a modeled window switch are read at: its start's
-// (onPos at the stop, the current record at the start)
+// the state the tables of a modeled (K >= 0) or fixed-duration window switch are
+// read at: its start's (onPos at a modeled stop, ind->esFIdx at a fixed duration's,
+// the current record at the start).  A fixed duration's pushed as a fixed rate
+// (steady state) keeps no state.
 static inline double *_esWinY(rx_solving_options_ind *ind, int K, int stop, int onPos,
                               double *y, int neq) {
-  return K < 0 ? y : _esOnY(ind, stop ? onPos : ind->idx, y, neq);
+  if (K >= 0) return _esOnY(ind, stop ? onPos : ind->idx, y, neq);
+  if (ind->whI != EVIDF_INF_DUR) return y;
+  if (!stop) return _esOnY(ind, ind->idx, y, neq);
+  return ind->esFIdx > 0 ? _esOnY(ind, ind->esFIdx - 1, y, neq) : y;
 }
 
 // put the history the start at sorted position pos left on the subject; 1 when it did (undo with _esOnHistOut())
@@ -3802,6 +3807,12 @@ static inline int handle_evid(int evid, int neq,
         // before this event changes any forcing (second-order Leibniz term)
         double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
         double _esRawD = tmp; // raw rate amt/dur
+        // the state the f() tables below (and at the stop) are read at (#2810)
+        double *_esYS = yp;
+        if (tmp > 0 && _esOn() && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) && dF != NULL) {
+          _esYS = _esOnYRemember(ind, yp, neq);
+          if (_esYS != yp) _esOnYTotal(id, xout, xout, _esYS, InfusionRate, cmt, neq, _esOnDose, ind);
+        }
         // Event ("jump") sensitivities -- the rate F*amt/dur is a solver-applied
         // forcing, so the sensitivity ODE misses d(rate)/dp = (amt/dur)*dF/dp
         // over the infusion.  Mirror it on each sensitivity compartment: the
@@ -3816,7 +3827,7 @@ static inline int handle_evid(int evid, int neq,
         double _rateOn;
         if (tmp > 0) {
           if (_esNp > 0) {
-            esInfDurStartDF(ind, id, cmt, xout, yp, _esDRate, _esNp);
+            esInfDurStartDF(ind, id, cmt, xout, _esYS, _esDRate, _esNp);
             // d(rate)/dp for this cmt, at the front of the buffer
             for (int _p = 0; _p < _esNp; _p++) {
               _esDRate[_p] = tmp * _esDRate[cmt * _esNp + _p];
