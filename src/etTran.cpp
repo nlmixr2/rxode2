@@ -5,6 +5,7 @@
 
 #include <Rcpp.h>
 #include <algorithm>
+#include <cfloat>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -1585,6 +1586,7 @@ struct etTransClassicSsOpen {
   int rowRec = -1, serRec = -1; // the last row's record; the start row's
   double serIi = 0.0, serT0 = 0.0, serStop = 0.0;
   std::vector<std::pair<double, int>> serStarts;
+  double tol = 0.0; // the rounding of the repeat times (#2815)
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing,
@@ -1643,19 +1645,25 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
   return &st.subj[cid].open[std::make_pair(base, std::fabs(amt))];
 }
 
-// The time the classic ss pairing compares: `time`, a sum of values as large
-// as `scale`, to the 15 significant digits that sum holds.  So a start + ii
-// that misses the written time by rounding is that time (#2815).
-static double etTransClassicSsTime(double time, double scale) {
-  scale = std::max(std::fabs(scale), std::fabs(time));
-  if (!R_FINITE(time) || scale == 0.0) return time;
-  if (time == 0.0) return 0.0;
-  int digits = 15 - ((int)std::floor(std::log10(scale)) -
-                     (int)std::floor(std::log10(std::fabs(time))));
-  if (digits < 1) return 0.0; // all rounding: the terms canceled
-  char buf[32];
-  snprintf(buf, sizeof(buf), "%.*g", digits, time);
-  return R_atof(buf);
+// The repeats within rounding of the written time `time` are at it: start + ii
+// may miss the time a row writes (#2815)
+static void etTransClassicSsSnap(etTransClassicSsOpen& o, double time) {
+  int nStop = 0, nStart = 0;
+  auto r = o.rep.lower_bound(std::make_pair(time - o.tol, -1));
+  while (r != o.rep.end() && r->first <= time + o.tol) {
+    if (r->first == time) {
+      ++r;
+      continue;
+    }
+    if (r->second > 0) nStart++;
+    else nStop++;
+    r = o.rep.erase(r);
+  }
+  for (; nStop > 0; --nStop) o.rep.emplace(time, -1);
+  for (; nStart > 0; --nStart) o.rep.emplace(time, 1);
+  for (std::pair<double, int>& s : o.serStarts) {
+    if (std::fabs(s.first - time) <= o.tol) s.first = time;
+  }
 }
 
 // Does the stop row now repeating (interval ii, nOcc occurrences) repeat with
@@ -1705,11 +1713,12 @@ static void etTransClassicSsReset(etTransClassicSsState& st, int cid) {
 // Other repeats count from their own time.
 static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
                                 double amt, double time, int repNo, int nOcc,
-                                double ii, bool lagged, int rec,
+                                double ii, double scale, bool lagged, int rec,
                                 std::vector<std::pair<int,int>>& pairs) {
   etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
   if (op == nullptr) return;
   etTransClassicSsOpen& o = *op;
+  o.tol = std::max(o.tol, 4.0 * DBL_EPSILON * std::max(std::fabs(time), scale));
   if (amt > 0) {
     if (repNo == 1) {
       int base = evid - _rxRawFlg(evid);
@@ -1758,6 +1767,8 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   etTransClassicSsOpen& o = sub.open[std::make_pair(base, std::fabs(amt))];
   int ser = o.serState;
   o.serState = 0;
+  etTransClassicSsSnap(o, o.tStart);
+  etTransClassicSsSnap(o, time);
   int nCo = 0;
   int atNow = (amt < 0 && o.nAt > 0 && o.tStart == time) ? o.nAt : 0;
   for (auto r = o.rep.begin(); r != o.rep.end() && r->first <= time;) {
@@ -4194,8 +4205,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                               etTransClassicSsLink(classicSs, cid, (int)i,
                                                    (int)evid.size() - 1,
                                                    ev.evid[k], ev.amt[k],
-                                                   ev.ii[k],
-                                                   etTransClassicSsTime(ev.time[k], 0.0),
+                                                   ev.ii[k], ev.time[k],
                                                    classicLagged, infPairs) :
                               etTransCompanionDoseRow(k, (int)i));
           } else {
@@ -4205,12 +4215,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
             if (classicEvid) {
-              // ctime0 + rep*cii, not the accumulated ctime, which drifts
-              double repTime =
-                etTransClassicSsTime(ctime0 + rep * cii,
-                                     std::max(std::fabs(ctime0), rep * std::fabs(cii)));
-              etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], repTime, rep, nOcc,
-                                  cii, classicLagged, (int)evid.size() - 1, infPairs);
+              // ctime0 + rep*cii: the accumulated ctime drifts
+              etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], ctime0 + rep * cii,
+                                  rep, nOcc, cii,
+                                  std::max(std::fabs(ctime0), rep * std::fabs(cii)),
+                                  classicLagged, (int)evid.size() - 1, infPairs);
             }
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
