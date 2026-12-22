@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cfloat>
 #include "../inst/include/rxMemAlloc.h"
+#include "rxStepRec.h"
 
 // Boost's rosenbrock4 coefficients (Hairer & Wanner's RODAS4, rodas.f
 // METH=1) with d4, the stage-4 weight of the df/dt term, as Hairer & Wanner
@@ -39,6 +40,23 @@ struct rxRosenbrock4Coefficients
   typedef Value value_type;
   rxRosenbrock4Coefficients() : d4(static_cast<value_type>(-0.3620000000000023e-01)) {}
   const value_type d4;
+};
+
+// where a trial step's six stage states, Jacobian and six stage vectors go in the adjoint's step record (rxStepRec.h):
+// its open tail, taken with the step by rxStepRecAccept().  No record is open: nothing happens.
+struct ros4RecTrial {
+  int nq = 0;
+  double *a = NULL, *J = NULL, *g = NULL;
+  ros4RecTrial(size_t n, const double *x, const double *jac) {
+    void *h = rxStepRecHandle();
+    if (h == NULL) return;
+    a = rxStepRecTrial(h, &nq);
+    rxStepRecTrialJK(h, (size_t)nq * nq, (size_t)6 * nq, &J, &g);
+    std::copy(x, x + nq, a);
+    for (int r = 0; r < nq; ++r) std::copy(jac + r * n, jac + r * n + nq, J + (size_t)r * nq);
+  }
+  template <class V> void stage(int i, const V &v) const { if (a != NULL) std::copy(&v[0], &v[0] + nq, a + (size_t)i * nq); }
+  template <class V> void k(int i, const V &v) const { if (g != NULL) std::copy(&v[0], &v[0] + nq, g + (size_t)i * nq); }
 };
 
 class rxRosenbrock4 {
@@ -74,6 +92,8 @@ public:
     deriv_func(x, m_dxdt, t);
     jacobi_func(x, m_jac, t, m_dfdt);
     if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
+    // the adjoint asked for this solve's steps (rxStepRec.h): the trial's stage states, Jacobian and stage vectors
+    ros4RecTrial rec(n, &x[0], &m_jac.data()[0]);
     if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
       // one dense block
       m_bn = n;
@@ -82,36 +102,47 @@ public:
     for (size_t i = 0; i < n; ++i)
       m_g1[i] = m_dxdt[i] + dt * m_coef.d1 * m_dfdt[i];
     solve(m_g1);
+    rec.k(0, m_g1);
     for (size_t i = 0; i < n; ++i)
       m_xtmp[i] = x[i] + m_coef.a21 * m_g1[i];
+    rec.stage(1, m_xtmp);
     deriv_func(m_xtmp, m_dxdtnew, t + m_coef.c2 * dt);
     for (size_t i = 0; i < n; ++i)
       m_g2[i] = m_dxdtnew[i] + dt * m_coef.d2 * m_dfdt[i] + m_coef.c21 * m_g1[i] / dt;
     solve(m_g2);
+    rec.k(1, m_g2);
     for (size_t i = 0; i < n; ++i)
       m_xtmp[i] = x[i] + m_coef.a31 * m_g1[i] + m_coef.a32 * m_g2[i];
+    rec.stage(2, m_xtmp);
     deriv_func(m_xtmp, m_dxdtnew, t + m_coef.c3 * dt);
     for (size_t i = 0; i < n; ++i)
       m_g3[i] = m_dxdtnew[i] + dt * m_coef.d3 * m_dfdt[i] + (m_coef.c31 * m_g1[i] + m_coef.c32 * m_g2[i]) / dt;
     solve(m_g3);
+    rec.k(2, m_g3);
     for (size_t i = 0; i < n; ++i)
       m_xtmp[i] = x[i] + m_coef.a41 * m_g1[i] + m_coef.a42 * m_g2[i] + m_coef.a43 * m_g3[i];
+    rec.stage(3, m_xtmp);
     deriv_func(m_xtmp, m_dxdtnew, t + m_coef.c4 * dt);
     for (size_t i = 0; i < n; ++i)
       m_g4[i] = m_dxdtnew[i] + dt * m_coef.d4 * m_dfdt[i] + (m_coef.c41 * m_g1[i] + m_coef.c42 * m_g2[i] + m_coef.c43 * m_g3[i]) / dt;
     solve(m_g4);
+    rec.k(3, m_g4);
     for (size_t i = 0; i < n; ++i)
       m_xtmp[i] = x[i] + m_coef.a51 * m_g1[i] + m_coef.a52 * m_g2[i] + m_coef.a53 * m_g3[i] + m_coef.a54 * m_g4[i];
+    rec.stage(4, m_xtmp);
     deriv_func(m_xtmp, m_dxdtnew, t + dt);
     for (size_t i = 0; i < n; ++i)
       m_g5[i] = m_dxdtnew[i] + (m_coef.c51 * m_g1[i] + m_coef.c52 * m_g2[i] + m_coef.c53 * m_g3[i] + m_coef.c54 * m_g4[i]) / dt;
     solve(m_g5);
+    rec.k(4, m_g5);
     for (size_t i = 0; i < n; ++i)
       m_xtmp[i] += m_g5[i];
+    rec.stage(5, m_xtmp);
     deriv_func(m_xtmp, m_dxdtnew, t + dt);
     for (size_t i = 0; i < n; ++i)
       xerr[i] = m_dxdtnew[i] + (m_coef.c61 * m_g1[i] + m_coef.c62 * m_g2[i] + m_coef.c63 * m_g3[i] + m_coef.c64 * m_g4[i] + m_coef.c65 * m_g5[i]) / dt;
     solve(xerr);
+    rec.k(5, xerr);
     for (size_t i = 0; i < n; ++i)
       xout[i] = m_xtmp[i] + xerr[i];
   }

@@ -250,9 +250,11 @@ make_rxode2_system_iem(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac
 // proposed before that step was cut to end at t1 (unless the cut step was
 // rejected).  The stepper is taken by
 // value, as integrate_adaptive() takes it, so each call starts it afresh.
-template <class Stepper, class System, class State, class Observer>
+struct rxNoAccept { template <class S> void operator()(S &, double, double) const {} };
+// onAccept(stepper, t, dt) follows each accepted step (the adjoint's step record, rxStepRec.h)
+template <class Stepper, class System, class State, class Observer, class Accept = rxNoAccept>
 inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
-                                  double t, double t1, double &dt, Observer obs) {
+                                  double t, double t1, double &dt, Observer obs, Accept onAccept = Accept()) {
   using boost::numeric::odeint::detail::less_with_sign;
   boost::numeric::odeint::failed_step_checker failChecker;
   size_t count = 0;
@@ -265,7 +267,9 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
     }
     boost::numeric::odeint::controlled_step_result res;
     do {
+      const double tTry = t, dtTry = dt;
       res = stepper.try_step(sys, x, t, dt);
+      if (res != boost::numeric::odeint::fail) onAccept(stepper, tTry, dtTry);
       // a rejected step: the step it was cut from was too large
       if (res == boost::numeric::odeint::fail) dtCut = 0.0;
       failChecker();

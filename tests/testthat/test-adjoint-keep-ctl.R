@@ -1,6 +1,6 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
-  # The kept-record control of liblsodaadj, dop853s and radauiia5s (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
+  # The kept-record control of liblsodaadj, dop853s, ros4s and radauiia5s (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
   # record, and the gradient's seeded solve at the same point replays it instead of solving forward again.  Off (the
   # default) nothing changes; on, the gradient is identical() to the re-solved one.
   # the rxode2 library loaded now (installed, or built by load_all)
@@ -168,7 +168,7 @@ rxTest({
       .ctl(4L, -1L)
     }
   })
-  for (.meth in c("dop853", "radauiia5")) {
+  for (.meth in c("dop853", "ros4", "radauiia5")) {
     test_that(
       paste0(.meth, ": the adjoint reverses the kept steps of the inner solve, the gradient is the re-solved one"),
       {
