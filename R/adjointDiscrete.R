@@ -1398,6 +1398,8 @@
       prefix,
       isTRUE(getOption("rxode2.symengineC", TRUE)),
       isTRUE(.rxSEstate$stepZeroD),
+      # (rxD() / rxFun() / rxRmFun() change how a derivative is written)
+      .rxSEstate$dGen,
       # (the C user functions registered: rxFun() / rxRmFun() change what a function call is written as)
       digest::digest(.udfRegPortable()),
       vapply(exprs, function(.e) paste0(symengine::get_type(.e), ":", symengine::get_hash(.e)), "", USE.NAMES = FALSE)
@@ -1580,7 +1582,7 @@
           .t <- if (.i == "-1") paste0("1/", .par(.kt[1L])) else paste0("Rx_pow_di(", .kt[1L], ",", .i, ")")
         } else if (.x$type == "Rational" && identical(as.character(.x$e), "1/2")) {
           .t <- paste0("sqrt(", .kt[1L], ")")
-        } else if (.x$type == "RealDouble" && !is.na(.v <- as.numeric(.x$e)) && round(.v) == .v) {
+        } else if (.x$type == "RealDouble" && !is.na(.v <- as.numeric(.x$e)) && .v >= 0 && round(.v) == .v) {
           # a whole-number exponent that came in as a double (the model environment reads `^2` as 2.0): as rxFromSE()
           .t <- paste0("Rx_pow_di(", .kt[1L], ",", .kt[2L], ")")
         }

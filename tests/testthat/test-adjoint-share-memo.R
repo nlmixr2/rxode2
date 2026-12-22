@@ -39,4 +39,24 @@ rxTest({
     .e2[[300]] <- symengine::S("exp(a300*b)^5")
     expect_false(identical(.rxSeShareKey(.e2, "rx_memo_long_"), .k))
   })
+
+  test_that(".rxSeShare writes the new derivative after rxD()", {
+    withr::defer(suppressMessages(try(rxRmFun("rxMemoD"), silent = TRUE)))
+    rxMemoD <- function(x) {
+      x^2
+    }
+    suppressMessages(rxFun(rxMemoD))
+    .x <- symengine::S("x")
+    .e <- list(symengine::D(symengine::S("a*rxMemoD(x)"), .x))
+    .r1 <- .rxSeShare(.e, "rx_memo_d_")
+    rxD(
+      "rxMemoD",
+      list(function(x) {
+        paste0("2*(", x, ")")
+      })
+    )
+    .r2 <- .rxSeShare(.e, "rx_memo_d_")
+    expect_false(identical(.r2, .r1))
+    expect_identical(.r2, .rxSeShareWrite(.e, "rx_memo_d_"))
+  })
 })
