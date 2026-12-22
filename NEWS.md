@@ -2134,6 +2134,11 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
+  whose `f()` reads a state now gives the same states with and without
+  `calcSens`, and with an `alag()` those of the same regimen given as repeated
+  doses.  Its later starts and stops used the rate read before the steady-state
+  cycles, so with sensitivities the infusion never ended (#2864).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
