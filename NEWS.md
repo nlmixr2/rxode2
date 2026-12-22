@@ -10,6 +10,20 @@
 
 ## New features
 
+- `method = "liblsodaadj"`: tangent states `rx_as_<state>_<eta>` of a seeded adjoint's model are now moved at the dosing
+  records by the event sensitivities (`eventSens = "jump"`), as `rx__sens_` states are, and the backward sweep transposes
+  those jumps.  A model with etas in `f()`, `alag()`, `rate()` or `dur()` then needs no dosed copies of its tangents, any
+  mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
+  records at one time, or at the last observation, are taken in record order.  What the jumps
+  do not cover yet is declined with a reason: with an eta in a modifier, steady-state doses, second-order rows, an `f()`
+  that changes in time next to a lag, and two lagged infusions whose forward sensitivities are not right.
+
+- The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
+  the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
+  engine.
+
+- A lagged dose whose `f()` reads time has its `alag()` gradient include the change of `f()` at the landing time.
+
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
   and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.

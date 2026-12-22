@@ -6094,13 +6094,19 @@ static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, dou
   if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own);
 }
 
+// dosed copies of the adjoint's tangents among the records (a copy's stop is marked with ii < 0)
+static bool ssInfHasCopies(rx_solving_options_ind *ind) {
+  for (int k = 0; k < ind->ndoses; ++k) if (getIi(ind, ind->idose[k]) < 0.0) return true;
+  return false;
+}
+
 // The adjoint hand-off of a modeled rate()/dur() ss infusion as long as ii or longer (#2371): over the period from the dose
 // nOver + 1 infusions of rate R = F*amt/dur run for `on`, then nOver of them for `off`; nNow of the earlier ones end at the
-// dose itself, with no stop pushed.  A lagged one or a grouped regimen is refused.
+// dose itself, with no stop pushed.  A lagged one is refused, and one with copies: no group is formed for it above.
 static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double amtRaw, double t, double *yp, double dur,
                              double on, double off, int nOver, int nNow, bool lagged) {
   _adjSSinfKind = 1; _adjSSinfCmt = c;
-  if (lagged || !_ssInfComp.empty() || nOver < 1 || !(dur > 0.0)) { _adjSSinfModeled = -1; return; }
+  if (lagged || ssInfHasCopies(ind) || nOver < 1 || !(dur > 0.0)) { _adjSSinfModeled = -1; return; }
   double amt = getAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
   _adjSSinfDur = on; _adjSSinfRate = (nOver + 1) * R;
   _adjSSinfDur2 = off; _adjSSinfRate2 = nOver * R;

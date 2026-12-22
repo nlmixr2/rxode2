@@ -84,6 +84,13 @@ struct rxAdjRecCtx {
   ~rxAdjRecCtx() { restore(); }
 };
 
+// The derivative row of compartment c's modeled infusions in the lhs: d rate(c)/dp, or d(1/dur(c))/dp for a dose of
+// modeled duration.  A compartment may have both, each dose reads its own (.rxAdjointExpand()).
+static inline const double *rxAdjDrateRow(const rx_solving_options *op, const double *lhs, int nBase, int np, int c,
+                                          bool isDur) {
+  return lhs + op->adjDrateOff + (size_t)(isDur ? nBase + c : c) * np;
+}
+
 // Whether a compartment-off record into c at (t, y) carries terms cvodesadj and
 // abs do not reverse: c has a modeled lag time (a lagged dose that lands while
 // c is off switches it on at a time that moves with it), or it ends a
@@ -99,7 +106,8 @@ static inline bool rxAdjOffRefused(rx_solving_options *op, rx_solving_options_in
     if (op->adjDlagOff >= 0 && ind->lhs[op->adjDlagOff + c * np + p] != 0.0) return true;
     if (!running) continue;
     if (op->adjDfOff >= 0 && ind->lhs[op->adjDfOff + c * np + p] != 0.0) return true;
-    if (op->adjDrateOff >= 0 && ind->lhs[op->adjDrateOff + c * np + p] != 0.0) return true;
+    for (int d = 0; op->adjDrateOff >= 0 && d < 2; ++d)
+      if (rxAdjDrateRow(op, ind->lhs, nBase, np, c, d == 1)[p] != 0.0) return true;
   }
   return false;
 }

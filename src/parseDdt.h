@@ -162,17 +162,19 @@ static inline void add_de(nodeInfo ni, char *name, char *v, int hasLhs, int from
 }
 
 // The state (de index) whose sensitivity `v` is (rx__sens_<state>_BY_...,
-// first or second order), or -1.  The longest declared state name wins.
+// first or second order, or a tangent rx_as_<state>_<parameter> of the
+// adjoint), or -1.  The longest declared state name wins.
 static inline int sensBaseDe(const char *v) {
-  if (strncmp(v, "rx__sens_", 9) != 0) return -1;
-  const char *r = v + 9;
+  const bool as = strncmp(v, "rx_as_", 6) == 0;
+  if (!as && strncmp(v, "rx__sens_", 9) != 0) return -1;
+  const char *r = v + (as ? 6 : 9), *sep = as ? "_" : "_BY_";
   int best = -1;
   size_t bestN = 0;
   for (int j = 0; j < tb.de.n; j++) {
     const char *s = tb.de.line[j];
     size_t n = strlen(s);
-    if (n > bestN && strncmp(s, "rx__sens_", 9) != 0 && strncmp(r, s, n) == 0 &&
-        strncmp(r + n, "_BY_", 4) == 0) {
+    if (n > bestN && strncmp(s, "rx__sens_", 9) != 0 && strncmp(s, "rx_as_", 6) != 0 &&
+        strncmp(r, s, n) == 0 && strncmp(r + n, sep, strlen(sep)) == 0) {
       best = j;
       bestN = n;
     }

@@ -507,7 +507,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     for (int q = 0; q < nBase; ++q) A[q] = yNow[q];
     calc_lhs(cSub, t, A, ind->lhs);
     double *b = &infBlk[W.blk];
-    if (op->adjDrateOff >= 0) std::copy_n(&ind->lhs[op->adjDrateOff + W.cmt * np], np, b);
+    if (op->adjDrateOff >= 0) std::copy_n(rxAdjDrateRow(op, ind->lhs, nBase, np, W.cmt, W.isDur), np, b);
     if (op->adjDfOff >= 0) std::copy_n(&ind->lhs[op->adjDfOff + W.cmt * np], np, b + np);
   };
   auto offRefused = [&](int c, double t, const double *yNow) {

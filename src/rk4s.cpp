@@ -12,6 +12,7 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
 #include "ddeArrivalJump.h"
+#include "adjRecCtx.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
 
@@ -499,10 +500,10 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
   }
 }
 
-// d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads a covariate.
+// d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads time or a covariate.
 static void rk4sDoseAmtFt(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, rk4s_dose &d,
                           double t, double *y) {
-  if ((d.type != 0 && d.type != 5 && d.type != 6) || op->adjDfOff < 0 || op->ncov <= 0) return;
+  if ((d.type != 0 && d.type != 5 && d.type != 6) || op->adjDfOff < 0) return;
   d.amtFt = lsAdjDoseAmtFt(rx, ind, d.ni, d.cmt, d.type == 0 ? d.amt : d.raw, t, y);
 }
 
@@ -9127,7 +9128,10 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
     calc_lhs(cSub, infus[w].tF, A, ind->lhs);
-    if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
+    if (haveRate) {
+      const double *dR = rxAdjDrateRow(op, ind->lhs, M.nBase, M.np, 0, infus[w].isDur);
+      std::copy(dR, dR + len, M.dRateV.begin() + w * len);
+    }
     if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
   }
   ind->_newind = ni0;
@@ -9674,7 +9678,8 @@ struct rk4sSsIc {
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[i];
     calc_lhs(cSub, rk4sSsDoseT(R), Ascratch.data(), ind->lhs);
     F = SsForce(); F.cmt = E.infCmt; F.onSteps = E.onSteps;
-    if (op->adjDrateOff >= 0) rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
+    const double *dR = op->adjDrateOff < 0 ? NULL : rxAdjDrateRow(op, ind->lhs, nBase, np, 0, E.mdl == 2);
+    if (dR != NULL) rxAdjAssign(F.dRate, dR, dR + nBase*np);
     else rxAdjAssign(F.dRate, (size_t)nBase*np, 0.0);
     if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
     forceWeights(op, E, mdl, F);
@@ -9689,7 +9694,8 @@ struct rk4sSsIc {
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[i];
     calc_lhs(cSub, R.t0[0], Ascratch.data(), ind->lhs);
     F = SsForce(); F.cmt = Ms[0].cmt; F.onSteps = onSteps;
-    rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
+    const double *dR = rxAdjDrateRow(op, ind->lhs, nBase, np, 0, Ms[0].mdl == 2);
+    rxAdjAssign(F.dRate, dR, dR + nBase*np);
     if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
     for (size_t q = 0; q < Ms.size(); ++q) {
       const ssInfMember &m = Ms[q];

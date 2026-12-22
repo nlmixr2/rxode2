@@ -537,7 +537,8 @@ rxode2 <- # nolint
     if (length(.env$.mv$sens) > 0L || grepl("rx__sensEvFp__", .env$.mv$model["normModel"], fixed = TRUE)) {
       .rxSensEventFpCheck(.env$.mv)
     }
-    .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
+    .eventSensDefault <- missing(eventSens) &&
+      (length(.env$.mv$sens) > 0L || any(startsWith(.env$.mv$state, "rx_as_")))
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
     }
