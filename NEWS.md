@@ -1564,6 +1564,11 @@
 - The second-order event sensitivities of a bolus whose `f()` reads a state are
   now right; the second derivatives of `f()` were read after the dose had already
   changed the first-order sensitivities (#2810).
+- The event sensitivities of a bolus, replace or multiply dose whose `f()` reads a
+  state are now right in the direction of a parameter-dependent `alag()`; they
+  missed how the state at the dose changes with the lag (#2810).
+- The second-order event sensitivities of a bolus now keep the second derivative
+  of an `alag()` whose first derivatives are all 0 (#2810).
 - The first- and second-order event sensitivities of a modeled infusion whose
   `rate()`, `dur()` or `f()` reads a state are now right when a
   parameter-dependent `alag()` moves its start; they missed how the state at the

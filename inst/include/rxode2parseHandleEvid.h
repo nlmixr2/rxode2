@@ -1376,6 +1376,7 @@ static inline void _esGOverlay(int id, double xout, double *y, int ns, int np,
 
 // State shared by the _esReplMult2() term helpers.
 typedef struct {
+  double *yF;                                     // state f() derivatives are read at (_esDoseY())
   double *dLag, *dF, *d2Lag, *d2F, *dLagQ, *dFQ; // event-parameter derivatives
   double *rPre, *rFix, *rPost;                    // full RHS: pre, fixed-time post, post
   double *dDt, *D, *fm;                           // d(D)/dtau, saltation D, f(x-)
@@ -1751,14 +1752,15 @@ static inline void rxEsRec(t_dLag fn, int id, double t, double *y, double *out) 
   fn(id, t, y, out);
 }
 
-// Fill the event-parameter derivative tables at the pre-event state.
+// Fill the event-parameter derivative tables at the pre-event state (f()'s with its
+// total derivatives).
 static inline void _esRm2Tables(_esRm2 *s, int id, double xout) {
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, s->yPre, s->dLag);
-  if (dF != NULL) dF(id, xout, s->yPre, s->dF);
+  if (dF != NULL) dF(id, xout, s->yF, s->dF);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, s->yPre, s->d2Lag);
-  if (d2FEs != NULL) d2FEs(id, xout, s->yPre, s->d2F);
+  if (d2FEs != NULL) d2FEs(id, xout, s->yF, s->d2F);
   if (dLagQEs != NULL) rxEsLag(dLagQEs, id, xout, s->yPre, s->dLagQ);
-  if (dFQEs != NULL) dFQEs(id, xout, s->yPre, s->dFQ);
+  if (dFQEs != NULL) dFQEs(id, xout, s->yF, s->dFQ);
 }
 
 // Full right-hand side before the event, after it at fixed time (S+ =
@@ -1869,9 +1871,10 @@ static inline void _esRm2Apply(const _esRm2 *s, double *yp, int hasRow) {
 // the moving-boundary term (when tau_q != 0) gives the S^{pq} increments added
 // here; the caller has already applied gx*S^{pq}_c-.  d(f_k)/dq and dS^p/dt
 // are sensitivity rows of the full right-hand side (_esRhsFull), so ODE and
-// matExp() models share the formula.  `yPre` is the full pre-event state;
+// matExp() models share the formula.  `yPre` is the full pre-event state, `yF`
+// the state the derivatives of f() are read at (_esDoseY());
 // `row` (D) may be NULL when the event time is fixed.
-static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
+static inline void _esReplMult2(int id, double xout, double *yp, double *yPre, double *yF,
                                 int cmt, int ns, int np, int neq, double gx,
                                 double xcPost, double rawAmt, int isMult, int preOff,
                                 double *row, rx_solving_options_ind *ind) {
@@ -1882,7 +1885,7 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
   if (_esBuf != NULL && _esMap != NULL) {
     _esRm2 s;
     double *_esY = _esRm2Init(&s, _esBuf, ns, np, np2, neq);
-    s.yPre = yPre; s.map = _esMap;
+    s.yPre = yPre; s.yF = (yF != NULL) ? yF : yPre; s.map = _esMap;
     s.cmt = cmt; s.isMult = isMult; s.preOff = preOff;
     s.gx = gx; s.rawAmt = rawAmt; s.xc = yPre[cmt];
     _esRm2Tables(&s, id, xout);
@@ -2347,7 +2350,7 @@ static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int ne
 // ev3 at a bolus / replace / multiply into c: y0 the pre-event copy
 // (_esEv3Copy before any jump), the post state x_c = xcPost, g0 = alpha for
 // multiply.  yp's orders 1 and 2 are already jumped.
-static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, double *IR,
+static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, double *yF, double *IR,
                                int neq, int c, int kind, double rawAmt, double g0,
                                double xcPost, int onPre, int onPost,
                                rx_solving_options_ind *ind) {
@@ -2358,6 +2361,16 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
     return;
   }
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
+  if (yF == NULL) yF = y0;
+  if (yF != y0) {
+    // the f() rows
+    double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
+    if (bF != NULL) {
+      d3FEs(id, xout, yF, bF);
+      memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
+      free(bF);
+    }
+  }
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
@@ -2366,8 +2379,8 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
     double *tauS = F2 + n2, *gS = tauS + 8 * (size_t)n3;
     if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
     if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
-    if (dF != NULL) dF(id, xout, y0, F1);
-    if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
+    if (dF != NULL) dF(id, xout, yF, F1);
+    if (d2FEs != NULL) d2FEs(id, xout, yF, F2);
     for (int s = 0; s < n3; s++) {
       const double *sl = _esEv3Sl(&tr, s);
       double *tau = tauS + 8 * s, *g = gS + 8 * s;
@@ -3397,6 +3410,16 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   free(L1);
 }
 
+// The state just before the dose being handled with the total derivatives of
+// y(tau(p), p) (_esOnYTotal()), where the derivatives of f() are read (#2810): a
+// copy to free, or NULL when it cannot be made.
+static inline double *_esDoseY(int id, double xout, double *yp, double *IR, int cmt,
+                               int neq, int on, rx_solving_options_ind *ind) {
+  double *y = _esEv3Copy(ind, yp, neq);
+  if (y != NULL && dF != NULL) _esOnYTotal(id, xout, xout, y, IR, cmt, neq, on, ind);
+  return y;
+}
+
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -3520,6 +3543,7 @@ static inline int handle_evid(int evid, int neq,
     // a dose that lands in a compartment that is off is a replace for its jumps
     int _esWhI = _esWhIOff(ind, cmt, neq);
     int _esOffDose = (_esWhI != ind->whI);
+    int _esOnDose = ind->on[cmt]; // whether it was on before the dose
   _esSwitch:
     switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
@@ -4091,7 +4115,8 @@ static inline int handle_evid(int evid, int neq,
         if (_esYPre != NULL) memcpy(_esYPre, yp, (size_t)neq * sizeof(double));
         double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
         double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
-        if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
+        double *_esYF = _esDoseY(id, xout, yp, InfusionRate, cmt, neq, _esOnDose, ind);
+        if (_esDFB != NULL) dF(id, xout, _esYF != NULL ? _esYF : yp, _esDFB);
         for (int _p = 0; _p < _np; _p++) {
           yp[_ns + _p * _ns + cmt] = (_esDFB != NULL) ? _esRawAmt * _esDFB[cmt * _np + _p] : 0.0;
         }
@@ -4147,17 +4172,18 @@ static inline int handle_evid(int evid, int neq,
         }
         // 2nd order: value (F) and event-time (alag) terms; gx = 0
         if (_esYPre != NULL) {
-          _esReplMult2(id, xout, yp, _esYPre, cmt, _ns, _np, neq, 0.0, _esXi,
+          _esReplMult2(id, xout, yp, _esYPre, _esYF, cmt, _ns, _np, neq, 0.0, _esXi,
                        _esRawAmt, 0, _esOffDose, _esRow, ind);
           free(_esYPre);
         }
         if (_esRow != NULL) free(_esRow);
         // 3rd order (ev3)
         if (_esY3 != NULL) {
-          _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
+          _esEv3Bolus(id, xout, yp, _esY3, _esYF, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
                       0.0, _esXi, _esOffDose - 1, -1, ind);
           free(_esY3);
         }
+        free(_esYF);
       }
       yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
         _esOffDose * op->inits[cmt];     //dosing before obs
@@ -4181,7 +4207,8 @@ static inline int handle_evid(int evid, int neq,
           double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
           // alpha = F*amt: S^p_c+ = alpha*S^p_c- + x1*amt*dF/dp
           double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
-          if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
+          double *_esYF = _esDoseY(id, xout, yp, InfusionRate, cmt, neq, _esOnDose, ind);
+          if (_esDFB != NULL) dF(id, xout, _esYF != NULL ? _esYF : yp, _esDFB);
           for (int _p = 0; _p < _np; _p++) {
             yp[_ns + _p * _ns + cmt] *= _esAlpha;
             if (_esDFB != NULL) yp[_ns + _p * _ns + cmt] += _esX1 * _esRawAmt * _esDFB[cmt * _np + _p];
@@ -4235,17 +4262,18 @@ static inline int handle_evid(int evid, int neq,
           }
           // 2nd order: value (F) and event-time (alag) terms; gx = alpha
           if (_esYPre != NULL) {
-            _esReplMult2(id, xout, yp, _esYPre, cmt, _ns, _np, neq, _esAlpha,
+            _esReplMult2(id, xout, yp, _esYPre, _esYF, cmt, _ns, _np, neq, _esAlpha,
                          _esAlpha * _esX1, _esRawAmt, 1, 0, _esRow, ind);
             free(_esYPre);
           }
           if (_esRow != NULL) free(_esRow);
           // 3rd order (ev3)
           if (_esY3 != NULL) {
-            _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_MULT, _esRawAmt,
+            _esEv3Bolus(id, xout, yp, _esY3, _esYF, InfusionRate, neq, cmt, _ES_EV3_MULT, _esRawAmt,
                         _esAlpha, _esAlpha * _esX1, -1, -1, ind);
             free(_esY3);
           }
+          free(_esYF);
         }
         yp[cmt] *= _esAlpha;     //dosing before obs
       }
@@ -4306,10 +4334,9 @@ static inline int handle_evid(int evid, int neq,
             _esGOverlay(id, xout, yp, _ns, _np, _rxEsNParam2, neq, cmt, _esGPre, ind);
           }
           double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
-          // f() and its derivatives are read at the pre-event state and
-          // sensitivities, which the rows below change (#2810)
-          double *_esYF = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
-          if (_esYF != NULL) memcpy(_esYF, yp, (size_t)neq * sizeof(double));
+          // f()'s derivatives are read at the pre-event state, with the total
+          // derivatives of a moved dose, which the rows below change (#2810)
+          double *_esYF = _esDoseY(id, xout, yp, InfusionRate, cmt, neq, _esOnDose, ind);
           // ddelta row (bioavailability)
           if (dF != NULL) {
             double *_dFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -4517,9 +4544,11 @@ static inline int handle_evid(int evid, int neq,
                   _esDSaltDt = NULL;
                 }
               }
+              // a stationary alag() still moves the dose at second order
+              int _esAnyLag2 = _esLagMoves(_esDLagB2, _esD2LagB, cmt, _np, _np2, 1);
               for (int _p = 0; _p < _np; _p++) {
                 double _esDLagP2 = _esDLagB2[cmt * _np + _p];
-                if (_esDLagP2 == 0.0 && !_esAnyLagQ) continue;
+                if (!_esAnyLag2 && !_esAnyLagQ) continue;
                 // Leibniz term prerequisite: g+ - g- = dS^p_./dt|post -
                 // dS^p_./dt|pre, computed ONCE per active p (independent of
                 // q). ODE: two real dydt() evaluations (handles state-
@@ -4602,7 +4631,7 @@ static inline int handle_evid(int evid, int neq,
           }
           // 3rd order (ev3), before the 1st-order deferral below
           if (_esY3 != NULL) {
-            _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_ADD, _esRawAmt,
+            _esEv3Bolus(id, xout, yp, _esY3, _esYF, InfusionRate, neq, cmt, _ES_EV3_ADD, _esRawAmt,
                         0.0, yp[cmt] + _esDelta, -1, -1, ind);
             free(_esY3);
           }
