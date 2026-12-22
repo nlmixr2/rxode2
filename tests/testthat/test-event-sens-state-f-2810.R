@@ -19,7 +19,7 @@ rxTest({
   }
   # max difference of the event sensitivities of order `ord` from central
   # differences, relative to the column's size
-  .err <- function(ev, ord, p = .p, rhs = "", extra = "", ...) {
+  .err <- function(ev, ord, p = .p, rhs = "", extra = "", ctl = list(), ...) {
     .m <- rxode2(
       paste0(
         "ka <- exp(tka)\n",
@@ -34,7 +34,8 @@ rxTest({
       ...
     )
     .sv <- function(pp) {
-      .s <- as.data.frame(rxSolve(.m, pp, ev, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+      .tol <- list(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12)
+      .s <- as.data.frame(do.call(rxSolve, c(list(.m, pp, ev), .tol, ctl)))
       .s[.s$time %in% .obs, ]
     }
     .s <- .sv(p)
@@ -117,5 +118,63 @@ rxTest({
     .e <- et(time = 0, amt = 20, cmt = "central") |> et(1) |> et(.obs)
     .push <- "if (time == 1) {\ninfuseDur(100, 3, 1, 0, 0, 0)\n}\n"
     expect_lt(.err(.e, 2, .pl, extra = paste0(.lag, .push)), 1e-6)
+  })
+
+  test_that("addl and doseAtRecord infusions and boluses whose f() reads a state", {
+    .b <- et(time = 0, amt = 20, cmt = "central")
+    .dur <- et(.b, time = 1, amt = 100, dur = 3, cmt = "depot", addl = 2, ii = 2) |> et(.obs)
+    .bol <- et(.b, time = 1, amt = 100, cmt = "depot", addl = 2, ii = 2) |> et(.obs)
+    for (.e in list(.dur, .bol)) {
+      expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
+      expect_lt(.err(.e, 2, .pl, extra = .lag, ctl = list(doseAtRecord = TRUE)), 1e-6)
+    }
+  })
+
+  test_that("a dose into a compartment that is off", {
+    .e <- et(.ev(amt = 50), time = 0.5, cmt = "-depot", evid = 2)
+    expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
+  })
+
+  test_that("a steady-state fixed duration with a zero lag leaves no sensitivity forcing", {
+    # the stop removes the forcing the start added
+    .m <- rxode2(
+      "f(depot) <- 1 + b*(central + depot)/100
+       alag(depot) <- tl
+       d/dt(depot) <- -0.8*depot
+       d/dt(central) <- 0.8*depot - central/10",
+      calcSens = c("b", "tl")
+    )
+    .s <- rxSolve(
+      .m,
+      c(b = 0.1, tl = 0),
+      et(amt = 100, dur = 3, ii = 12, ss = 1, cmt = "depot") |> et(c(2, 240)),
+      atol = 1e-12,
+      rtol = 1e-12
+    )
+    expect_gt(abs(.s$rx__sens_depot_BY_tl__[1]), 1)
+    expect_lt(abs(.s$rx__sens_depot_BY_tl__[2]), 1e-8)
+    expect_lt(abs(.s$rx__sens_depot_BY_b__[2]), 1e-8)
+  })
+
+  test_that("third order of a dose whose f() reads a state", {
+    # directions of distinct parameters
+    .txt <- "f(depot) <- 1 + b*(central + depot)/100\nalag(depot) <- exp(tl)
+      d/dt(depot) <- -exp(tka)*depot\nd/dt(central) <- exp(tka)*depot - central/10"
+    .m <- rxode2(.txt, calcSens = names(.pl), calcSens2 = names(.pl), calcSens3 = names(.pl))
+    .dur <- et(time = 0, amt = 20, cmt = "central") |>
+      et(time = 1, amt = 100, dur = 3, cmt = "depot") |>
+      et(time = 3, amt = 50, dur = 3, cmt = "depot") |>
+      et(.obs)
+    h <- 3e-5
+    for (.e in list(.ev(amt = 50), .ev(amt = 50, evid = 5), .ev(amt = 2, evid = 6), .dur)) {
+      .sv <- function(pp) {
+        .s <- as.data.frame(rxSolve(.m, pp, .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+        .s[.s$time %in% .obs, ]
+      }
+      .n2 <- .nm("depot", "tka", "b")
+      .fd <- (.sv(.pl + c(0, 0, h))[[.n2]] - .sv(.pl - c(0, 0, h))[[.n2]]) / (2 * h)
+      .a <- .sv(.pl)[[.nm("depot", "tka", "b", "tl")]]
+      expect_lt(max(abs(.a - .fd)) / max(1, abs(.fd)), 1e-6)
+    }
   })
 })
