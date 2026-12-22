@@ -328,17 +328,22 @@ struct rxAdjRecList {
     open(c, kind, on, stop, R[i].t, h.after - h.rate, s != NULL ? s->ss.dur : stop < 0 ? 0.0 : timeOf(stop) - R[i].t);
     return true;
   }
-  // entry i stops the first infusion that runs to that stop
+  // entry i is the stop of the first infusion into c that runs to the raw record key
+  bool stopFirst(int i, int c, int key) {
+    for (size_t w = 0; w < W.size(); ++w) {
+      if (!runs[w] || W[w].c != c || stopOf[w] != key) continue;
+      runs[w] = 0; W[w].t1 = R[i].t;
+      R[i].c = c; R[i].sw = -1; R[i].win = (int)w;
+      return true;
+    }
+    return false;
+  }
+  // entry i, the stop at the raw record or pushed dose raw
   bool stop(int i, int raw, int c) {
     const rxAdjHit *s = raw < 0 ? ssOf(raw) : NULL;
     const int key = s != NULL ? s->ss.stop : raw;
     if (getIi(ind, key) < 0.0) return false;
-    for (size_t w = 0; w < W.size(); ++w) {
-      if (!runs[w] || W[w].c != c || stopOf[w] != key) continue;
-      runs[w] = 0; W[w].t1 = R[i].t; if (raw >= 0) W[w].recOff = i;
-      R[i].c = c; R[i].sw = -1; R[i].win = (int)w;
-      return true;
-    }
+    if (stopFirst(i, c, key)) { if (raw >= 0) W[R[i].win].recOff = i; return true; }
     if (getDose(ind, raw) != 0.0) bad = true;
     return true;
   }
@@ -359,16 +364,25 @@ struct rxAdjRecList {
     int wh, c, wh100, whI, wh0; getWh(getEvid(ind, raw), &wh, &c, &wh100, &whI, &wh0);
     return whI;
   }
-  // a steady-state dose: ends what runs, and leaves infusions of its own running
-  bool steady(const rxAdjHit &h, double t, int kind) {
+  // a steady-state dose, entry i: ends what runs, and leaves infusions of its own running
+  bool steady(const rxAdjHit &h, int i, int kind) {
+    const double t = R[i].t;
     if (kind >= 0 && getDose(ind, h.raw) < 0.0) return true;   // (the stop of one: nothing)
     if (h.push1 < 0) return false;
     cut(t, -1);
     ss.push_back(h);
     if (kind < 0 || h.ss.rate == 0.0) return true;
     if (h.ss.start < 0 || h.ss.stop < 0 || h.ss.rateOn == 0.0 || getIi(ind, h.ss.stop) < 0.0) return false;
-    for (long n = lround(h.ss.rate / h.ss.rateOn); n > 0; --n)
+    // One that lasts ii: the one before it ends at this dose.  The solve goes on at the constant rate and pushes no such
+    // stop (it does for a longer multiple of ii), but it moves with the duration like the others
+    const bool ends = isSameTime(h.ss.dur, h.ss.ii);
+    for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
       open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
+    if (ends) {
+      rxAdjRec e; e.t = t; e.src = R[i].src;
+      order.push_back((int)R.size()); R.push_back(e);
+      stopFirst(order.back(), h.c, h.ss.stop);
+    }
     return true;
   }
   // the dose or reset h, entry i; false: the infusions cannot be described
@@ -384,7 +398,7 @@ struct rxAdjRecList {
     if (wh0 == EVID0_OFF) { cut(R[i].t, c); if (in) { R[i].c = c; R[i].g = 0.0; } return true; }
     if (!isDose(ev) || wh0 == EVID0_INFRM) return true;
     const int kind = kindOf(whI);
-    if (rxAdjIsSs(wh0)) return in && steady(h, R[i].t, kind);
+    if (rxAdjIsSs(wh0)) return in && steady(h, i, kind);
     if (kind < 0 && whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF)
       return !in || wh0 != EVID0_REGULAR || jump(i, raw, c, whI);
     return in && (kind >= 0 && getDose(ind, raw) > 0.0 ? start(i, h, c, kind, whI) : stop(i, raw, c));
@@ -396,12 +410,19 @@ struct rxAdjRecList {
     rxMemAssign(adjointSweep, pos, n, -1); rxMemAssign(adjointSweep, y, eff, 0.0);
     for (int i = 0; i < n; ++i) { pos[ind->ix[i]] = i; R[i].src = i; R[i].t = timeOf(ind->ix[i]); }
     for (const rxAdjHit &h : rxAdjLog::tls().hits) {
-      order.push_back(h.raw >= 0 ? pos[h.raw] : n - 1 - h.raw);
-      winOk = applied(h, order.back()) && winOk;
+      const int i = h.raw >= 0 ? pos[h.raw] : n - 1 - h.raw;
+      order.push_back(i);
+      winOk = applied(h, i) && winOk;
     }
     if (winOk) return;
     W.clear(); ss.clear(); bad = false;
     for (int i = 0; i < (int)R.size(); ++i) if (R[i].sw != 0) { R[i].c = R[i].win = -1; R[i].sw = 0; }
+  }
+  // the rate of the infusions of the steady-state dose in place i that end at its own time: it still ran right after it
+  double endsAt(int i) const {
+    double r = 0.0;
+    for (const rxAdjTanWin &w : W) if (w.rec == i && w.t1 - w.t0 <= 1e-8) r += w.R;
+    return r;
   }
   int srcOf(int i) const { return i >= 0 && i < (int)R.size() ? R[i].src : i; }
 

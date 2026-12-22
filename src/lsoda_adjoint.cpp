@@ -1504,11 +1504,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int e = 0, nE = winOn ? (int)jl.order.size() : upTo; e < nE; ++e) {
       const int i = winOn ? jl.order[e] : e;
       if (i >= upTo && i < ind->n_all_times) continue;
-      const int raw = i < ind->n_all_times ? ind->ix[i] : ind->n_all_times - 1 - i, ev = getEvid(ind, raw);
-      if (isObs(ev)) continue;
-      const double te = jl.timeOf(raw), dt = fabs(te - t);
+      const double te = winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], dt = fabs(te - t);
       if (dt > 1e-8 || fabs(te - tPrev) <= dt || fabs(te - tNext) < dt) continue;
-      if (ev == 3) { evs.push_back({3, -1, 1.0, 0.0, 0.0}); continue; }
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
@@ -1518,7 +1515,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evs.push_back({0, r.c, 1.0, r.b, lsAdjDoseAmtF(ind, jl.ni(i), r.c, r.b, t, _y.data()), jl.ni(i), 0.0, false, i});
         continue;
       }
-      if (raw < 0) continue;
+      if (i >= ind->n_all_times) continue;
+      const int ev = getEvid(ind, ind->ix[i]);
+      if (isObs(ev)) continue;
+      if (ev == 3) { evs.push_back({3, -1, 1.0, 0.0, 0.0}); continue; }
       {
         // the stop of the F-only copy of a modeled-rate infusion (an eta in f()): a bolus f(T) amt at the stop (the start does nothing)
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
@@ -3851,6 +3851,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (!mv) { preState(E, yEv); return; }
         const double *h = hEv.empty() ? NULL : hEv.data();
         bolusJump(sgi, E, tBack, yEv, dfEv, h, h);
+        dfEv[E.cmt] -= jl.endsAt(E.rec);
         aJ.clear();
         for (int i = 0; i < nBx; ++i) if (dfEv[i] != 0.0) aJ.push_back({i, dfEv[i]});
         addQ(P, V, aJ, dlag + (size_t)E.cmt * np, 1.0, muK);
