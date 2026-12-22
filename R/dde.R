@@ -938,7 +938,8 @@
 ## state, which the mirrored bolus of the jump cannot carry: refuse it, with a
 ## class rxSolve() lets through.
 .rxDelayJumpRefuse <- function(jumpMap, evid, classic, to) {
-  .special <- evid %in% c(5, 6) | (classic$classic & classic$whI %in% c(4, 5))
+  # (wh0 30 turns the compartment off, whatever whI holds)
+  .special <- evid %in% c(5, 6) | (classic$classic & classic$whI %in% c(4, 5) & classic$wh0 != 30)
   for (.jm in jumpMap) {
     if (any(.special & to %in% .jm$stateJ)) {
       stop(errorCondition(
