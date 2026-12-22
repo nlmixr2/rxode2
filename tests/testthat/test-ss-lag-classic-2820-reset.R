@@ -60,6 +60,9 @@ rxTest({
   test_that("a start the reset ended keeps a stop only it could own when read", {
     .d <- rbind(.ss(900, 60, 5, 0, 50), .start(2), .start(10), .reset(30))
     expect_equal(.stopOf(.d, 5), 50)
+    .d <- rbind(.ss(900, 60, 5, 0, 50), .ss(920, 60, 6, 0, 52), .start(2), .start(10), .start(12), .reset(30))
+    expect_equal(.stopOf(.d, 5), 50)
+    expect_equal(.stopOf(.d, 6), 52)
   })
   test_that("ss = 3 records are linked as ss = 1 records are", {
     .d <- rbind(.ss(600, 48, 0, 0, 30), .ss(40, 48, 12, 0, 14))
