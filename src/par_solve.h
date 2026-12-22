@@ -672,6 +672,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
   static inline void rxDelaySegStart(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
     if (!rx->op->hasDelay || rxResetShift(rx, ind, raw) == 0.0) return;
     ind->delaySegT = getAllTimes(ind, raw);
+    ind->delaySegRaw = raw;
     ind->delaySegNew = rxResetRestarts(rx, ind, raw);
   }
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,

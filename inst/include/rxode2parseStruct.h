@@ -682,6 +682,7 @@ struct rx_solving_options_ind_s {
   double  delaySegT;
   double  delaySsT;
   int     delaySegNew;
+  int     delaySegRaw; // the record of that reset
   int     delayIniK;
 };
 

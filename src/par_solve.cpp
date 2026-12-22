@@ -5864,9 +5864,7 @@ static bool rxDelaySSBuild(rx_solving_options_ind *ind, rx_solving_options *op,
 // (rxode2#2821).
 extern "C" double _rxDelayBeforeReset(rx_solving_options_ind *ind, double td) {
   rx_solve *rx = &rx_global;
-  int restarted = ind->delaySegNew;
-  int raw = ind->n_all_times_orig;
-  while (raw-- > 0 && !(getEvid(ind, raw) == 3 && getAllTimes(ind, raw) == ind->delaySegT)) {}
+  int restarted = ind->delaySegNew, raw = ind->delaySegRaw;
   for (;;) {
     if (restarted) return R_NegInf;
     td -= rx->maxShift;
