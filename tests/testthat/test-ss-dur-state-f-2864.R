@@ -161,4 +161,15 @@ rxTest({
     expect_equal(.c$depot, .s$depot, tolerance = 1e-6)
     expect_equal(.c$central, .s$central, tolerance = 1e-6)
   })
+
+  test_that("it does with a constant f() and regimens given at the same time", {
+    .m <- .mod(f = "1")
+    for (.dur in c(10, 24, 48)) {
+      for (.method in c("liblsoda", "lsoda", "dop853")) {
+        .ev <- .ss(.dur) |> et(time = .t0, amt = 30, dur = 3, cmt = "depot", ss = 2, ii = .ii)
+        .s <- .solve(.m, .ev, method = .method)
+        expect_equal(.s$depot[length(.obs)], 0, tolerance = 1e-6, label = paste(.dur, .method))
+      }
+    }
+  })
 })

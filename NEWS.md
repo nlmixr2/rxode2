@@ -2149,8 +2149,8 @@
   running (#2864).
 - The stop of a steady-state fixed-duration infusion no longer takes the rate of
   another steady-state infusion into the same compartment (`ss = 2` while an
-  `ss = 1` infusion runs) when `f()` reads a state; the difference kept running
-  after both had ended (#2864).
+  `ss = 1` infusion runs); the difference kept running after both had ended, also
+  with a constant `f()` (#2864).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
