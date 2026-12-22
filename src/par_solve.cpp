@@ -4819,59 +4819,6 @@ static inline void ssInfCompRatesReread(rx_solving_options_ind *ind) {
   }
 }
 
-// The window (rate, duration) a steady-state modeled infusion was read with
-// before its cycles, which solveSSinf() and solveSSinfLargeDur() keep.  They
-// return as soon as a start re-reads another window (a rate(), dur() or f()
-// reading a state), and ssMovingInf solves the steady state (rxode2#2638).
-struct ssWindowT { bool on, moved; int start; double rate, dur, tol; };
-static thread_local ssWindowT _ssWin = {false, false, -1, 0.0, 0.0, 0.0};
-
-// the duration the start record filed in its stop record
-static inline double ssWindowDur(rx_solving_options_ind *ind, int start) {
-  return getAllTimes(ind, start + 1) - ind->timeThread[start];
-}
-
-static inline void ssWindowWatch(rx_solving_options_ind *ind, bool on, int start,
-                                 double dur, double curIi) {
-  _ssWin.on = on;
-  _ssWin.moved = false;
-  if (!on) return;
-  _ssWin.start = start;
-  _ssWin.rate = -getDose(ind, start + 1);
-  _ssWin.dur = dur;
-  // rounding of the stop's absolute time
-  _ssWin.tol = 32.0 * DBL_EPSILON * max2(fabs(getAllTimes(ind, start)), max2(dur, curIi));
-}
-
-// whether the start just handled (or read) has another window
-static inline bool ssWindowMoved(rx_solving_options_ind *ind) {
-  if (!_ssWin.on || !_ssInfComp.empty()) return false;
-  if (!_ssWin.moved) {
-    _ssWin.moved = -getDose(ind, _ssWin.start + 1) != _ssWin.rate ||
-      fabs(ssWindowDur(ind, _ssWin.start) - _ssWin.dur) > _ssWin.tol;
-  }
-  return _ssWin.moved;
-}
-
-// ssWindowMoved() for a start at the steady state yp, for the solves that never
-// started the infusion there (a constant rate, linCmt()'s own steady state)
-static inline bool ssWindowMovedAt(rx_solving_options_ind *ind, int bi, double *yp) {
-  if (!_ssWin.on || _ssWin.moved || !_ssInfComp.empty() || ind->rc[0] == -2019) {
-    return _ssWin.on && _ssWin.moved;
-  }
-  int idx = ind->idx, wh = ind->wh, cmt = ind->cmt, wh100 = ind->wh100, whI = ind->whI,
-    wh0 = ind->wh0, err = ind->err;
-  ind->idx = bi;
-  getWh(getEvid(ind, _ssWin.start), &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
-  if (ind->whI == EVIDF_MODEL_RATE_ON) updateRate(_ssWin.start, ind, yp, 1);
-  else updateDur(_ssWin.start, ind, yp, 1);
-  // a rate() <= 0 here comes from the fixed window: the moving one decides
-  if (ind->err != err) _ssWin.moved = true;
-  ind->idx = idx; ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI;
-  ind->wh0 = wh0; ind->err = err;
-  return ssWindowMoved(ind);
-}
-
 static inline void handleSSbolusIterate(int *neq,
                                         int *BadDose,
                                         double *InfusionRate,
@@ -4920,7 +4867,6 @@ static inline void handleSSbolusIterate(int *neq,
     handle_evid(evid, neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
-    if (ssWindowMoved(ind)) return;
     ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
     // restart so lsoda integrates from the dosed yp, not its internal state
     *istate=1;
@@ -4967,7 +4913,7 @@ extern "C" void handleSSbolus(int *neq,
     handleSSbolusIterate(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx,
                          istate, op, ind, u_inis, ctx, xout2, xp2, curIi,
                          canBreak, adjustEvidBolusLag, minSS, minSS);
-    if (*canBreak || _ssWin.moved) {
+    if (*canBreak) {
       ind->ssTime = NA_REAL;
       return;
     }
@@ -4986,7 +4932,7 @@ extern "C" void handleSSbolus(int *neq,
                        istate, op, ind, u_inis, ctx, xout2, xp2, curIi,
                        canBreak, adjustEvidBolusLag, minSS, maxSS);
   // canBreak is only unset when maxSS doses were given without converging
-  if (!*canBreak && !_ssWin.moved) ssNotConverged(op->minSS, op->maxSS, ind->rc[0]);
+  if (!*canBreak) ssNotConverged(op->minSS, op->maxSS, ind->rc[0]);
   ind->ssTime = NA_REAL;
 }
 
@@ -5303,6 +5249,59 @@ private:
   std::vector<double> xin, midPrev, midAA;
   int jAA = -1, nDupPrev = 0, nDupAA = 0;
 };
+
+// The window (rate, duration) a steady-state modeled infusion was read with
+// before its cycles, which solveSSinf() and solveSSinfLargeDur() keep.  They
+// return as soon as a start re-reads another window (a rate(), dur() or f()
+// reading a state), and ssMovingInf solves the steady state (rxode2#2638).
+struct ssWindowT { bool on, moved; int start; double rate, dur, tol; };
+static thread_local ssWindowT _ssWin = {false, false, -1, 0.0, 0.0, 0.0};
+
+// the duration the start record filed in its stop record
+static inline double ssWindowDur(rx_solving_options_ind *ind, int start) {
+  return getAllTimes(ind, start + 1) - ind->timeThread[start];
+}
+
+static inline void ssWindowWatch(rx_solving_options_ind *ind, bool on, int start,
+                                 double dur, double curIi) {
+  _ssWin.on = on;
+  _ssWin.moved = false;
+  if (!on) return;
+  _ssWin.start = start;
+  _ssWin.rate = -getDose(ind, start + 1);
+  _ssWin.dur = dur;
+  // rounding of the stop's absolute time
+  _ssWin.tol = 32.0 * DBL_EPSILON * max2(fabs(getAllTimes(ind, start)), max2(dur, curIi));
+}
+
+// whether the start just handled (or read) has another window
+static inline bool ssWindowMoved(rx_solving_options_ind *ind) {
+  if (!_ssWin.on || !_ssInfComp.empty()) return false;
+  if (!_ssWin.moved) {
+    _ssWin.moved = -getDose(ind, _ssWin.start + 1) != _ssWin.rate ||
+      fabs(ssWindowDur(ind, _ssWin.start) - _ssWin.dur) > _ssWin.tol;
+  }
+  return _ssWin.moved;
+}
+
+// ssWindowMoved() for a start at the steady state yp, which linCmt()'s own steady
+// state never started the infusion at
+static inline bool ssWindowMovedAt(rx_solving_options_ind *ind, int bi, double *yp) {
+  if (!_ssWin.on || _ssWin.moved || !_ssInfComp.empty() || ind->rc[0] == -2019) {
+    return _ssWin.on && _ssWin.moved;
+  }
+  int idx = ind->idx, wh = ind->wh, cmt = ind->cmt, wh100 = ind->wh100, whI = ind->whI,
+    wh0 = ind->wh0, err = ind->err;
+  ind->idx = bi;
+  getWh(getEvid(ind, _ssWin.start), &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  if (ind->whI == EVIDF_MODEL_RATE_ON) updateRate(_ssWin.start, ind, yp, 1);
+  else updateDur(_ssWin.start, ind, yp, 1);
+  // a rate() <= 0 here comes from the fixed window: the moving one decides
+  if (ind->err != err) _ssWin.moved = true;
+  ind->idx = idx; ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI;
+  ind->wh0 = wh0; ind->err = err;
+  return ssWindowMoved(ind);
+}
 
 // iterate steady-state infusions until converged between minSS and maxSS
 // doses; returns 1 when maxSS doses were given without converging
@@ -6439,6 +6438,7 @@ struct ssMovingInf {
   void *ctx;
   int infB, infE, bi, ei;  // the start's and stop's dose and sorted indices
   double curIi;
+  bool probe;  // only find out whether the window moves: stop at the first that does
   // the last start
   double rate = 0.0, dur = 0.0;
   // the running infusions: stop time on the 0..ii cycle clock, rate, and what
@@ -6461,7 +6461,7 @@ struct ssMovingInf {
     ind->idx = bi;
     ind->ixds = infB;
     handle_evid(getEvid(ind, rec), n, BadDose, InfusionRate, dose, yp, xout, neq[1], ind);
-    if (ind->err) return false;
+    if (ind->err || (ssWindowMoved(ind) && probe)) return false;
     rate = -getDose(ind, rec + 1);
     dur = ssWindowDur(ind, rec);
     if (rate == 0.0) return true;  // dur() = 0: given as a bolus
@@ -6540,7 +6540,7 @@ struct ssMovingInf {
       // the infusions still running started from converged troughs too
       if (j + 1 >= minSS && same > (int)tStop.size()) return true;
     }
-    ssNotConverged(op->minSS, op->maxSS, ind->rc[0]);
+    if (!probe) ssNotConverged(op->minSS, op->maxSS, ind->rc[0]);
     return true;
   }
   // The steady-state dose at t0, whose own start arrives lag + overIi*ii later:
@@ -7023,8 +7023,11 @@ void handleSS(int *neq,
                   ind->idose[winB], zeroDur ? 0.0 : dur, curIi);
     std::vector<double> yStart;
     if (_ssWin.on) rxMemAssign(fixed, yStart, yp, yp + neq[0]);
-    // solves such a regimen again from the starting state and finishes the dose
-    auto solveMoving = [&]() {
+    double lagMv = curLagExtra > 0 ? curLagExtra : 0.0;
+    // minSS/maxSS count the doses place() gives before the steady-state one
+    int nAfterMv = overIi + (lagMv > 0 ? 1 : 0), minMv = max2(op->minSS - nAfterMv, 1);
+    // the regimen dose by dose from the starting state
+    auto restart = [&]() {
       std::copy(yStart.begin(), yStart.end(), yp);
       std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
       ind->cacheME = 0;
@@ -7033,37 +7036,57 @@ void handleSS(int *neq,
         ind->delaySSClock = xp;
         ind->delayTOff = 0.0;
       }
+    };
+    auto solveCycles = [&](ssMovingInf &mv) {
+      restart();
+      // yp holds the first dose of an unlagged dur() of 0
+      return mv.solve(minMv, max2(op->maxSS - nAfterMv, minMv),
+                      zeroDur && !isSsLag && !(op->ssReset && !doSS2 && !ss3));
+    };
+    ssMovingInf mv = {neq, BadDose, InfusionRate, dose, yp, xout, xp, id, i, nx, istate, op, ind,
+                      u_inis, ctx, winB, winE, zeroDur ? ssRawPos(ind, ind->idose[winB]) : bi,
+                      zeroDur ? ssRawPos(ind, ind->idose[winE]) : ei, curIi, false};
+    // whether the window moves in those cycles, for the solves that never start
+    // the infusion (a constant rate, a bolus); leaves the starting state
+    auto cyclesMove = [&]() {
+      if (!_ssWin.on) return false;
+      int err = ind->err, rc = ind->rc[0], ixds = ind->ixds, idx = ind->idx, wh = ind->wh,
+        cmt0 = ind->cmt, wh100 = ind->wh100, whI0 = ind->whI, wh0 = ind->wh0;
+      ssMovingInf pr = mv;
+      pr.probe = true;
+      solveCycles(pr);
+      restart();
+      ind->err = err; ind->rc[0] = rc; ind->ixds = ixds; ind->idx = idx; ind->wh = wh;
+      ind->cmt = cmt0; ind->wh100 = wh100; ind->whI = whI0; ind->wh0 = wh0;
+      ind->ssTime = NA_REAL;
+      *istate = 1;
+      return _ssWin.moved;
+    };
+    // solves such a regimen and finishes the dose
+    auto solveMoving = [&]() {
       if (zeroDur) {
         infFixds = ind->idose[winB] == ind->ix[*i] ? winB : winB - 1;
         infBixds = infBixds2 = winB;
         infEixds = winE;
-        bi = ssRawPos(ind, ind->idose[winB]);
-        ei = ssRawPos(ind, ind->idose[winE]);
+        bi = mv.bi;
         nIgnoredDoses = 0;
         for (int d = infFixds; d <= winE; ++d) ignoreDoses[nIgnoredDoses++] = d;
         regEvid = getEvidClassic(ind->cmt+1, 1.0, 1.0, 0.0, 0.0, 1, 0);
         extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
       }
-      double lag = curLagExtra > 0 ? curLagExtra : 0.0;
       // a lagged start's own record time carries its lag: the dose is at its trigger
       double t0 = isSsLag ?
         (ind->fns ? ind->fns->gettime(ind->idose[infFixds], ind) : getTime(ind->idose[infFixds], ind)) :
         startTimeD;
-      ssMovingInf mv = {neq, BadDose, InfusionRate, dose, yp, xout, xp, id, i, nx, istate, op, ind,
-                        u_inis, ctx, infBixds, infEixds, bi, ei, curIi};
-      // minSS/maxSS count the doses place() gives before the steady-state one
-      int nAfter = overIi + (lag > 0 ? 1 : 0);
-      int minMv = max2(op->minSS - nAfter, 1);
-      bool ok = mv.solve(minMv, max2(op->maxSS - nAfter, minMv),
-                         zeroDur && !isSsLag && !(op->ssReset && !doSS2 && !ss3)) &&
-        mv.place(t0, lag, overIi, regEvid, extraEvid,
+      bool ok = solveCycles(mv) &&
+        mv.place(t0, lagMv, overIi, regEvid, extraEvid,
                  ssModeledStopKept(rx, ind, !isSsLag, infEixds, op), &keepStop);
       ind->ssTime = NA_REAL;
       if (!ok) {
         badSolveExit(*i);
       } else {
         // alag() = 0: as for a window that does not move (#2610)
-        if (isSsLag && lag == 0 && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
+        if (isSsLag && lagMv == 0 && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
         *istate = 1;
         std::copy(yp, yp + neq[0], ind->solveLast);
         ind->idx = fi;
@@ -7085,6 +7108,10 @@ void handleSS(int *neq,
       if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
     };
+    if ((zeroDur || (!doSSinf && isSameTimeOp(curIi, dur))) && cyclesMove()) {
+      solveMoving();
+      return;
+    }
     bool constRate = doSSinf || isSameTimeOp(curIi, dur), rateMoved = false;
     // a data duration equal to the interval is a constant rate: its sensitivity
     // forcing is on while it reaches steady state and its pushed stop removes it
@@ -7154,10 +7181,6 @@ void handleSS(int *neq,
                      &xp2,
                      &canBreak,
                      &notConverged);
-        if (ssWindowMovedAt(ind, bi, yp)) {
-          solveMoving();
-          return;
-        }
         if (readsF && ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) !=
             ssInfDurRead(ind, id, infBixds2, infEixds, tF, yPre.data())) {
           // f() moved only later: start over with cycles
@@ -7253,10 +7276,6 @@ void handleSS(int *neq,
                     &curIi,
                     &canBreak,
                     adjustEvidBolusLag);
-      if (ssWindowMovedAt(ind, ssRawPos(ind, _ssWin.start), yp)) {
-        solveMoving();
-        return;
-      }
       // Adjoint handoff (liblsodaadj): a bolus ss window has period curIi and dose
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
