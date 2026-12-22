@@ -381,6 +381,8 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 .rxSEzeroD <- c(
   "lead",
   "lag",
+  "diff",
+  "diff0",
   "delay",
   "rxDelayD",
   "rxDelayD2",
