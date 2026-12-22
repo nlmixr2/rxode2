@@ -1246,6 +1246,9 @@ thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies 
 // only those records carry its sensitivity forcing and jumps
 thread_local int _esSSIdx0 = 0;
 thread_local int _esSSIdx1 = 0;
+// the data record of the armed ss dose's start, whose kept state its pushed
+// windows read their tables at (_esSSY()); INT_MIN for none
+thread_local int _esSSRec = INT_MIN;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
 thread_local double _esSSF = 0.0;
 thread_local double *_esSSdF = NULL;
@@ -1255,7 +1258,7 @@ thread_local double *_esSSdF = NULL;
 // and handle_evid loads the one that pushed the record it handles.
 #define ES_SS_NREG 8
 typedef struct {
-  int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
+  int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1, rec;
   double amt, fdur, ft0, f;
 } esSSReg;
 static thread_local esSSReg _esSSReg[ES_SS_NREG];
@@ -1331,7 +1334,7 @@ struct esSSLagScope {
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
-  _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
+  _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1; _esSSRec = INT_MIN;
 }
 
 // Disarm every armed ss dose (keep = 0), or only those with no stop left (keep = 1).
@@ -1377,7 +1380,7 @@ extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
     if (i < r->idx0 || i >= r->idx1 || r->offN <= 0) continue;
     _esSSDurOffCmt = r->durCmt; _esSSRateOffCmt = r->rateCmt;
     _esSSFOffCmt = r->fCmt; _esSSDDurOffCmt = r->ddurCmt;
-    _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1;
+    _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1; _esSSRec = r->rec;
     _esSSAmt = r->amt; _esSSFDur = r->fdur; _esSSFT0 = r->ft0; _esSSF = r->f;
     _esSSdF = _esSSdFAllS.p + j * _rxEsNParam;
     _esSSActive = j;
@@ -1451,10 +1454,12 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
-// Returns the index it registered the dose at, -1 when it registered none.
+// Returns the index it registered the dose at, -1 when it registered none.  yF:
+// the state the dose's start read f() and dF/dp at (yp for a fixed rate, which keeps
+// none), so its stop removes the forcing the start added (#2810, #2777).
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                             int extraN0, double dur, double t0, double xout,
-                            double *yp) {
+                            double *yp, double *yF) {
   if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
@@ -1466,8 +1471,8 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
-  double f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  if (!esSSFilldF(ind, id, cmt, tF, yF, _esSSdFAllS.p + k * np)) return -1;
+  double f = getAmt(ind, id, cmt, 1.0, tF, yF);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
@@ -1475,6 +1480,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
+  r->rec = ind->idose[infBixds];
   // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
   r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
@@ -1548,7 +1554,7 @@ struct esSSFullIiBuf {
 static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
                                  double dur, double t0, double xout, double *yp, double f,
                                  const double *dFr) {
-  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp, yp);
   if (k < 0) {
     rxSolverFail(ind);
     return;
@@ -7397,7 +7403,10 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
-    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
+    if (isRateDose && !doSSinf) {
+      armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp,
+                _esOnY(ind, bi, yp, neq[0]));
+    }
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.

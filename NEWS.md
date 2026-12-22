@@ -1540,6 +1540,34 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The second-order event sensitivities of a bolus whose `f()` reads a state are
+  now right; the second derivatives of `f()` were read after the dose had already
+  changed the first-order sensitivities (#2810).
+- The event sensitivities of a bolus, replace or multiply dose whose `f()` reads a
+  state are now right in the direction of a parameter-dependent `alag()`; they
+  missed how the state at the dose changes with the lag (#2810).
+- The first- and second-order event sensitivities of a fixed-duration infusion
+  (not at steady state) whose `f()` reads a state are now right: its stop reads `f()`'s derivatives at
+  the state its start read them at, and both include how that state changes with a
+  parameter-dependent `alag()` (#2810).
+- The stop of a steady-state fixed-duration infusion (no longer than `ii`) whose
+  `f()` reads a state now removes the first-order sensitivity forcing its start
+  added, also with a lag that runs the infusion over `ii` (#2810).
+- The second-order event sensitivities of a bolus now keep the second derivative
+  of an `alag()` whose first derivatives are all 0 (#2810).
+- The first- and second-order event sensitivities of a modeled infusion whose
+  `rate()`, `dur()` or `f()` reads a state are now right when a
+  parameter-dependent `alag()` moves its start; they missed how the state at the
+  start changes with the lag (#2779).
+- The event sensitivities of a modeled `rate()` or `dur()` that reads a state
+  now read the state and its sensitivities at the infusion's stop where its
+  start read them.  Before, the stop removed a different forcing than the start
+  added, so the dosed compartment's sensitivity stayed off 0 after the infusion
+  (#2641).
+- The pushed infusions of a steady-state modeled `rate()`/`dur()`, or of a steady-state
+  fixed duration whose `f()` reads a state, read their event-sensitivity tables at the state
+  their start read them at.  The stops read their own state, which left a residual sensitivity
+  after the infusion (#2777).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
