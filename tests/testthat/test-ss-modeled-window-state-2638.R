@@ -134,6 +134,12 @@ rxTest({
     .m <- .mod("dur(depot) <- 0.2*central")
     .expectRepeated(.m, "dur 0, ss = 2", rate = -2, ss = 2)
     .expectRepeated(.m, "dur 0, 5 doses", rate = -2, n = 5, minSS = 5L, maxSS = 5L)
+    # ssReset wipes the first dose of an ODE compartment, not of linCmt()
+    .expectRepeated(.m, "dur 0, ssReset", rate = -2, n = 5, minSS = 5L, maxSS = 5L, ssReset = TRUE)
+    .m <- rxode2("ka <- 0.8\ncl <- 1\nv <- 10\ndur(depot) <- 0.2*central\ncc <- linCmt(ka, cl, v)\n")
+    for (.reset in c(TRUE, FALSE)) {
+      .expectRepeated(.m, "linCmt dur 0", rate = -2, n = 5, minSS = 5L, maxSS = 5L, ssReset = .reset)
+    }
     # a lagged one is given after the dose record, with the last cycle's window:
     # the doses before it are counted until it arrives
     .m <- .mod("dur(depot) <- 0.2*central", 2)
@@ -151,6 +157,17 @@ rxTest({
     # 0 from an empty system and at the bolus regimen's state
     .m <- .mod("dur(depot) <- 50*((central > 5)*(central < 11) + (central > 15))", 2)
     .expectRepeated(.m, "dur, first dur = 0", rate = -2, n = 320)
+  })
+
+  test_that("a modeled rate() whose f() is 0 before the cycles is not a bolus", {
+    for (.lag in list(NULL, 2)) {
+      .m <- .mod("rate(depot) <- 10\nf(depot) <- 1 - (central > 200)", .lag)
+      .ev <- et(.ss(), time = .t0 - 0.1, amt = 500, cmt = "central")
+      .s <- .solve(.m, .ev)
+      .p <- .solve(.m, .repeated())
+      expect_equal(.s$central, .p$central, tolerance = 1e-6, label = paste("lag", format(.lag)))
+      expect_equal(.s$depot, .p$depot, tolerance = 1e-6, label = paste("lag", format(.lag)))
+    }
   })
 
   test_that("an unconverged steady state still stops every infusion", {
@@ -207,6 +224,21 @@ rxTest({
       .expectRepeated(.m, .label, rate = .c[[3]])
       .s <- .solve(.m, .ss(.c[[3]]))
       expect_equal(.s$rx__sens_central_BY_ka__, .diff(.m, .ss(.c[[3]])), tolerance = 1e-5, label = .label)
+    }
+  })
+
+  test_that("a start given up when the window moves leaves no sensitivity jump", {
+    # durations 20, 0, ...: the start that finds the move is a lagged bolus
+    .m <- rxode2(
+      "ka <- 0.8\ndur(depot) <- (central < 25)*20\nalag(depot) <- tlag
+      d/dt(depot) <- -ka*depot\nd/dt(central) <- ka*depot - central/50",
+      calcSens = "tlag"
+    )
+    .s <- .solve(.m, .ss(-2), params = c(tlag = 2), minSS = 3L, maxSS = 3L)
+    .p <- .solve(.m, .repeated(-2, 3), params = c(tlag = 2))
+    # until the lagged dose arrives
+    for (.c in names(.s)) {
+      expect_equal(.s[[.c]][1:2], .p[[.c]][1:2], tolerance = 1e-6, label = .c)
     }
   })
 })
