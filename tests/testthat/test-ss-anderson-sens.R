@@ -34,7 +34,7 @@ rxTest({
     expect_equal(.aa$rx__sens_center_BY_cl__, .d, tolerance = 1e-4)
   })
 
-  test_that("a model without sensitivities is unchanged", {
+  test_that("a model without sensitivities reaches the closed-form steady state", {
     .m <- rxode2(.txt)
     .aa <- as.data.frame(rxSolve(.m, .pars, .ev, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ssMethod = "anderson"))
     expect_equal(.aa$center, .center(2e-4), tolerance = 1e-5)
@@ -105,5 +105,47 @@ rxTest({
     .h <- 1e-4
     expect_equal(.aa$center, .x(1), tolerance = 1e-6)
     expect_equal(.aa$rx__sens_center_BY_p__, (.x(1 + .h) - .x(1 - .h)) / (2 * .h), tolerance = 1e-5)
+  })
+
+  test_that("a sensitivity that still grows is not accepted because the accelerator moved it far", {
+    # y and z grow by about p*ii per dose: the steady-state derivatives are ii/a = 2^40 and 2^22 (a = 0: none)
+    .m <- rxode2("d/dt(x) <- -2*x\nd/dt(y) <- p - a*y\nd/dt(z) <- p - b*z", calcSens = "p")
+    for (.dur in c(0, 0.5)) {
+      .ev <- et(amt = 1, cmt = "x", ii = 1, ss = 1, dur = .dur) |> et(0)
+      expect_warning(
+        .s <- rxSolve(.m, c(p = 0, a = 2^-40, b = 2^-22), .ev, method = "euler", hmin = 0.5, maxSS = 300L),
+        "maxSS"
+      )
+      expect_lt(.s$rx__sens_y_BY_p__, 1000)
+    }
+  })
+
+  test_that("_BY_ inside a compartment or parameter name is not a sensitivity order", {
+    .state <- c(
+      "x_BY_y",
+      "center",
+      "rx__sens_x_BY_y_BY_k__",
+      "rx__sens_center_BY_p_BY_q__",
+      "rx__sens_center_BY_k__",
+      "rx__sens_x_BY_y_BY_k_BY_k__",
+      "rx__sens_center_BY_k_BY_p_BY_q__",
+      "rx__sens_center_BY_k_BY_p_BY_q_BY_k__"
+    )
+    expect_equal(.Call("_rxode2_rxSensDepthTest", .state, PACKAGE = "rxode2"), c(0L, 0L, 1L, 1L, 1L, 2L, 2L, 3L))
+  })
+
+  test_that("a peer model is solved with its own sensitivity orders", {
+    # nlmixr2est solves models other than the installed one through ind_solve_peer()
+    .pl <- rxode2("param(cl)\nd/dt(x) <- -2*x\nd/dt(u) <- -x*cl")
+    .pe <- rxode2("param(cl)\nd/dt(y) <- -cl/30*y", calcSens = "cl")
+    .ev <- et(amt = 100, cmt = 1, ii = 24, ss = 1) |> et(24)
+    .solve <- function(m) {
+      as.data.frame(rxSolve(m, c(cl = 2e-4), .ev, atol = 1e-12, rtol = 1e-12, maxSS = 300L))
+    }
+    .own <- .solve(.pe)
+    suppressWarnings(.solve(.pl))
+    .got <- .Call("_rxode2_rxPeerSolveStateTest", rxModelVars(.pe), 2L, PACKAGE = "rxode2")
+    .got <- .got[.got[, 2] == 0, -(1:2), drop = FALSE]
+    expect_equal(as.vector(.got), c(.own$y, .own$rx__sens_y_BY_cl__), tolerance = 1e-8)
   })
 })

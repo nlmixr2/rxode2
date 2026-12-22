@@ -1182,7 +1182,11 @@ extern "C" {
   const void *rxSensLayPeer(const char *const *state, int nState);
   const rxLsodaLay *rxSensLayLsoda(const void *lay);
   const int *rxSensLayRos4(const void *lay);
+  const void *rxSensLayNone(void);
+  const int *rxSensLayDepth(const void *lay, int neq);
 }
+// the layout of the model this thread solves, for its sensitivity orders (NULL: the installed model)
+static thread_local const void *rxSsLayTls = NULL;
 static const rxLsodaLay rxLsodaNoLay = {0, 0, NULL, NULL, NULL};
 static const int rxRos4NoLay[2] = {0, 0};
 
@@ -4441,7 +4445,6 @@ static inline void solveWith1Pt(int *neq,
 
 // rxControl(ssMethod=): 0 plain iteration, 1 Anderson acceleration (#1762)
 extern int ssMethod_global;
-extern "C" const int *rxSsTangentDepth(int neq);
 
 // One solve of a steady-state cycle, which runs on a 0..ii clock: tad() counts
 // from the cycle's dose at clock 0, and the dose times are restored after (#1585)
@@ -4601,7 +4604,7 @@ public:
   rxSsBolusAnderson(rx_solving_options *op, rx_solving_options_ind *ind,
                     int neq, int minSS, int maxSS) : n(neq) {
     if (ssMethod_global == 1 && minSS < maxSS && !op->hasDelay) {
-      aa.init(neq, op->ssAtol, op->ssRtol, rxSsTangentDepth(neq));
+      aa.init(neq, op->ssAtol, op->ssRtol, rxSensLayDepth(rxSsLayTls, neq));
       if (aa.on) xin.assign(ind->solveLast, ind->solveLast + neq);
     }
   }
@@ -4618,7 +4621,7 @@ public:
     }
     bool ret = ssBolusDone(nDose, minSS, maxSS, neq, yp, i, op, ind, canBreak);
     if (failed || !aa.on) return ret;
-    if (ret && *canBreak && !aa.settled(xin.data(), op->ssAtol, op->ssRtol)) {
+    if (ret && *canBreak && !aa.settled(xin.data(), yp, op->ssAtol, op->ssRtol)) {
       // a small residual alone is not enough: the input must have settled too
       *canBreak = 0;
       ret = nDose >= maxSS;
@@ -5161,7 +5164,7 @@ public:
     // never for a delay() model, whose recorded history must come from
     // consecutive cycles
     if (ssMethod_global == 1 && minSS < maxSS && !op->hasDelay) {
-      aa.init(neq, op->ssAtol, op->ssRtol, rxSsTangentDepth(neq));
+      aa.init(neq, op->ssAtol, op->ssRtol, rxSensLayDepth(rxSsLayTls, neq));
       if (aa.on) xin.assign(yp, yp + neq);
     }
   }
@@ -5186,8 +5189,8 @@ public:
     return true;
   }
   // a small residual alone is not enough: the input must have settled too
-  void checkSettled(rx_solving_options *op, int *canBreak) {
-    if (aa.on && *canBreak && !aa.settled(xin.data(), op->ssAtol, op->ssRtol)) {
+  void checkSettled(rx_solving_options *op, const double *yp, int *canBreak) {
+    if (aa.on && *canBreak && !aa.settled(xin.data(), yp, op->ssAtol, op->ssRtol)) {
       *canBreak = 0;
     }
   }
@@ -5343,7 +5346,7 @@ static inline int solveSSinfIterate(int *neq,
         }
         ind->solveLast2[k] = yp[k];
       }
-      aa.checkSettled(op, canBreak);
+      aa.checkSettled(op, yp, canBreak);
       if (*canBreak){
         return 0;
       }
@@ -5556,7 +5559,7 @@ extern "C" void solveSSinfLargeDur(int *neq,
         }
         ind->solveLast2[k] = yp[k];
       }
-      aa.checkSettled(op, canBreak);
+      aa.checkSettled(op, yp, canBreak);
       if (*canBreak){
         nDup++;
       }
@@ -11865,13 +11868,16 @@ static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *
 static void rxSetSolveLayout(const rx_peer_fns *peer, bool other) {
   if (peer != NULL && peer->state != NULL && peer->nState > 0) {
     const void *pl = rxSensLayPeer(peer->state, peer->nState);
+    rxSsLayTls = pl;
     rxLsodaLayTls = rxSensLayLsoda(pl);
     rxRos4LayTls = rxSensLayRos4(pl);
   } else if (other) {
+    rxSsLayTls = rxSensLayNone();
     rxLsodaLayTls = &rxLsodaNoLay;
     rxRos4LayTls = rxRos4NoLay;
   } else {
     // the installed model, also inside a peer's solve: never the outer peer's layout
+    rxSsLayTls = NULL;
     rxLsodaLayTls = NULL;
     rxRos4LayTls = NULL;
   }
@@ -11905,6 +11911,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
   const rxLsodaLay *prevLay = rxLsodaLayTls;
   const int *prevRosLay = rxRos4LayTls;
+  const void *prevSsLay = rxSsLayTls;
   rxSetSolveLayout(peer, rxIsPeerRhs(dydt_lls, dydt_lsoda, c_dydt));
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
@@ -11945,6 +11952,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rxPeerSplitN = prevSplitN;
   rxLsodaLayTls = prevLay;
   rxRos4LayTls = prevRosLay;
+  rxSsLayTls = prevSsLay;
   ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
 }
 

@@ -35,6 +35,7 @@
 // AA falls back once its iterate moves farther than this many first
 // residuals.  It is lowered to 0.1/ssRtol: a state that only grows passes
 // the relative test once it has moved 1/ssRtol of its (constant) residual.
+// (Sensitivity states have higher ceilings and their own check, below.)
 #define RXSS_ANDERSON_MAXRATIO 1e4
 // A forward-sensitivity state of order d is a derivative of the order d-1
 // steady state, so its distance to the fixed point can reach the order d+1
@@ -43,6 +44,11 @@
 // RXSS_ANDERSON_MAXRATIO^(1 + d), d up to RXSS_ANDERSON_NCLASS - 1; the
 // states of the model keep RXSS_ANDERSON_MAXRATIO.
 #define RXSS_ANDERSON_NCLASS 4
+// Those ceilings pass 0.1/ssRtol, so a sensitivity is also accepted only when
+// its cycle residual, in units of the first accelerated cycle's tolerance, is
+// at most one or has fallen to this share of the largest one seen: neither
+// depends on how far the accelerator moved the state
+#define RXSS_ANDERSON_SHRINK 0.01
 
 class rxSsAnderson {
 public:
@@ -68,6 +74,7 @@ public:
     }
     na = (int)idx.size();
     if (na == 0) return;
+    fMax.assign(na, 0.0);
     maxRatio = RXSS_ANDERSON_MAXRATIO;
     for (int j = 0; j < na; j++) {
       if (ssRtol[idx[j]] > 0.0 && 0.1/ssRtol[idx[j]] < maxRatio) {
@@ -95,8 +102,10 @@ public:
   // steady-state tolerance from the previous cycle's input.  Before the first
   // accelerated step the inputs are plain iterates, which the residual test
   // alone judges, as with ssMethod = "iterate"
-  bool settled(const double *x, const double *ssAtol, const double *ssRtol) {
+  bool settled(const double *x, const double *yp,
+               const double *ssAtol, const double *ssRtol) {
     if (!haveX) return true;
+    if (!contracted(x, yp)) return false;
     for (int k = nAll; k--;) {
       if (ssRtol[k]*fabs(x[k]) + ssAtol[k] <= fabs(x[k] - xPrev[k])) return false;
     }
@@ -153,6 +162,18 @@ public:
   }
 
 private:
+  // a sensitivity's one-cycle change |P(x) - x| has really shrunk: it is not
+  // only small beside a value the accelerator extrapolated to
+  // (RXSS_ANDERSON_SHRINK)
+  bool contracted(const double *x, const double *yp) const {
+    for (int j = 0; j < na; j++) {
+      if (cls[j] == 0) continue;
+      double r = fabs(yp[idx[j]] - x[idx[j]])*w[j];
+      if (!(r <= 1.0 || r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
+    }
+    return true;
+  }
+
   bool fallBack() {
     on = false;
     mixed = false;
@@ -183,6 +204,7 @@ private:
       // (no steady state) cannot shrink its own residual
       if (!havePrev) w[j] = 1.0/(ssRtol[k]*fabs(g[j]) + ssAtol[k]);
       double d = f[j]*w[j];
+      if (fabs(d) > fMax[j]) fMax[j] = fabs(d);
       r += d*d;
       rc[cls[j]] += d*d;
     }
@@ -340,7 +362,7 @@ private:
   int na = 0, nAll = 0, m = RXSS_ANDERSON_DEPTH;
   // ring buffers of the residual and output differences (column-major)
   std::vector<double> dF, dG;
-  std::vector<double> fPrev, gPrev, gLast, xPrev, x0, w;
+  std::vector<double> fPrev, gPrev, gLast, xPrev, x0, w, fMax;
   int nHist = 0, head = 0;
   bool havePrev = false, haveX = false;
   double best = INFINITY, maxRatio = RXSS_ANDERSON_MAXRATIO;
