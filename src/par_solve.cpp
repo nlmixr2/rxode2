@@ -4884,6 +4884,15 @@ extern "C" void handleSSbolus(int *neq,
   int isSsLag = ind->wh0 == EVID0_SS20 || ind->wh0 == EVID0_SS0;
   int minSS = max2(op->minSS - isSsLag, 1);
   int maxSS = max2(op->maxSS - isSsLag, minSS);
+  if (isSsLag && adjustEvidBolusLag) {
+    // handle_evid() does not give a lagged modeled start (its dur() is 0 here),
+    // so give the first dose now (rxode2#2891)
+    ind->idx = *i;
+    handle_evid(getEvid(ind, ind->ix[*i])-adjustEvidBolusLag, neq[0],
+                BadDose, InfusionRate, dose, yp,
+                *xout, neq[1], ind);
+    ind->ixds--; // This dose stays in place
+  }
   // linCmt() iterates a fixed dose count (minSS == maxSS) and stops at minSS
   // doses when converged there, as the ODE solve does; otherwise its steady
   // state is exact (#1500)

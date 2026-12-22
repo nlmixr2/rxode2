@@ -2134,6 +2134,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
+  many doses as a plain lagged bolus; it gave one too few, which changed the
+  result when `minSS == maxSS` or `maxSS` was reached (#2891).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
