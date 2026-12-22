@@ -80,8 +80,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   keep.acrossDoses = false;
 
   auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
-  // (a dense solve interpolates its observations: no steps that end there)
-  const bool stepRec = !op->useDense && rxStepRecOpen(rx, op, ind, eff, 6, RX_STEP_REC_ROS4);
+  const bool stepRec = rxStepRecOpen(rx, op, ind, eff, 6, RX_STEP_REC_ROS4);
   const ros4Rec srec;
   
   double *yp;
@@ -120,7 +119,8 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                       srec.begin(xp, yp, neqOde);
                       rxIntegrateAdaptive(
 
-                          stepper, sys, state, xp, ind->extraDoseNewXout, dt, error_checker(ind, ind->rc, op->mxstep), srec);
+                          stepper, sys, state, xp, ind->extraDoseNewXout, dt, error_checker(ind, ind->rc, op->mxstep),
+                          srec);
                       srec.end(ind->extraDoseNewXout, &state[0], neqOde, !ind->err);
                       stepper_initialized = false;
                       keep.solved(fabs(dt));
@@ -233,7 +233,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // after the solve (rxode2_df), so an lhs reading delay() still needs to
   // interpolate it.  rxFreeInd() releases it with the other per-subject
   // buffers; the next solve resets delayHistN and reuses the allocation.
-  if (stepRec) rxStepRecEnd(solveid, !localBadSolve && ind->rc[0] >= 0 && ind->err == 0);
+  rxStepRecClose(stepRec, solveid, ind, localBadSolve);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -322,7 +322,8 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
   *istate = 1;
 }
 
-extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
+extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate,
+                                  rx_solving_options *op, rx_solving_options_ind *ind) {
   double dt0 = 0.0;
   rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, istate, op, ind);
 }

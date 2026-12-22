@@ -9704,6 +9704,7 @@ static bool rxStepRecOpen(rx_solve *rx, const rx_solving_options *op, rx_solving
                           int method) {
   const int nq = rxStepRecWant();
   if (method == RX_STEP_REC_DOP853 && op->stiff != 0) return false;   // (ind_dop0() also runs other methods)
+  if (method == RX_STEP_REC_ROS4 && op->useDense) return false;   // (its steps do not end at the observations)
   if (nq <= 0 || op->stiff2 > 0 || op->hasDelay ||
       nq > eff - op->numLin - op->numLinSens - op->numLinCarry) return false;
   for (int i = 0; i < ind->n_all_times; ++i) {

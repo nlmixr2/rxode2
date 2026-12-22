@@ -55,8 +55,11 @@ struct ros4RecTrial {
     std::copy(x, x + nq, a);
     for (int r = 0; r < nq; ++r) std::copy(jac + r * n, jac + r * n + nq, J + (size_t)r * nq);
   }
-  template <class V> void stage(int i, const V &v) const { if (a != NULL) std::copy(&v[0], &v[0] + nq, a + (size_t)i * nq); }
-  template <class V> void k(int i, const V &v) const { if (g != NULL) std::copy(&v[0], &v[0] + nq, g + (size_t)i * nq); }
+  template <class V> void put(double *to, int i, const V &v) const {
+    if (to != NULL) std::copy(&v[0], &v[0] + nq, to + (size_t)i * nq);
+  }
+  template <class V> void stage(int i, const V &v) const { put(a, i, v); }
+  template <class V> void k(int i, const V &v) const { put(g, i, v); }
 };
 
 class rxRosenbrock4 {
