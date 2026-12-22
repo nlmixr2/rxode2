@@ -552,10 +552,14 @@ rxTest({
       b <- lag(a)
     })))
 
-    suppressMessages(expect_error(rxode2({
-      a <- 13 + b
-      b <- lag(a, 3)
-    })))
+    # a lag deeper than one record of a calculated variable is legal (#2775)
+    suppressMessages(expect_error(
+      rxode2({
+        a <- 13 + b
+        b <- lag(a, 3)
+      }),
+      NA
+    ))
 
     suppressMessages(expect_error(rxode2({
       a <- 13 + b
