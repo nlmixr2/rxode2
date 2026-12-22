@@ -37,7 +37,7 @@ rxTest({
       (.sv(m0, .a, e)[[v0]] - .sv(m0, .b, e)[[v0]]) / (2 * h)
     }
     .r <- (4 * .d(5e-4) - .d(1e-3)) / 3
-    max(abs(.sv(m, p, e)[[v]] - .r)) / max(abs(.r))
+    max(abs(.sv(m, p, e)[[v]] - .r)) / max(abs(.r), 1e-3) # (some are 0)
   }
   .col <- function(...) paste0("rx__sens_central", paste0("_BY_", c(...), collapse = ""), "__")
   # every column of central of order up to `order` against differences one order lower
