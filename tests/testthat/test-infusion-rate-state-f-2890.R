@@ -104,6 +104,31 @@ rxTest({
     expect_false(is.unsorted(.s$time))
   })
 
+  test_that("a stop whose record has a shorter lag is not placed before its start", {
+    .mod <- rxode2(
+      "d/dt(depot) <- 0\nd/dt(center) <- 0\nalag(depot) <- LAGCOV\nf(depot) <- center/(5 + center)"
+    )
+    .ev <- data.frame(
+      time = c(0, 10, 14, 20, 40),
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(5, 50, 0, 0, 0),
+      rate = c(0, 10, 0, 0, 0),
+      cmt = c("center", "depot", "depot", "depot", "depot"),
+      LAGCOV = c(3, 3, 1, 1, 1)
+    )
+    expect_equal(rxSolve(.mod, .ev)$depot, c(10, 25, 25), tolerance = 1e-6)
+  })
+
+  test_that("a negative f() that reads no state still takes its amount away", {
+    .s <- as.data.frame(rxSolve(
+      rxode2("d/dt(depot) <- 0\nf(depot) <- -0.5"),
+      et(time = 10, amt = 50, rate = 10, cmt = "depot") |> et(c(5, 8.5, 12)),
+      addDosing = NA
+    ))
+    expect_equal(.s$depot[.s$evid == 0], c(0, -10, -25), tolerance = 1e-6)
+    expect_equal(.s$time[!is.na(.s$amt) & .s$amt == -10], 7.5)
+  })
+
   test_that("a steady-state dose's stop record is not placed with the initial state's f()", {
     # negative, infinite and 0.5 at the initial state
     for (.fun in c("center - 2", "1/center", "0.5 + (center > 1)*0.5")) {
