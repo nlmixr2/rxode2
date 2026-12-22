@@ -399,6 +399,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->delaySegT = R_NegInf;
     ind->delaySegNew = 0;
     ind->delayIniK = 0;
+    ind->adjClkOn = 0;
     ind->adjClkT0 = R_PosInf;
     ind->adjClkT1 = R_NegInf;
     if (inLhs == 1) rxDelayIniLoad(rx, ind);

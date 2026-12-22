@@ -74,6 +74,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   int neqF[2]; neqF[0] = op->neq; neqF[1] = 0;
   ind_ab_0(rx, op, solveid, neqF, c_dydt, u_inis);
   abAdjActive = false; abAdjCx = NULL; abAdjRefuse = false; abAdjDde = NULL;
+  ind->adjClkOn = 1;
   rk4sDsRec = prevRec; rk4sDsNq = prevNq;
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return;

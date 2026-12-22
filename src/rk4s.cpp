@@ -84,7 +84,7 @@ struct rxAdjClock {
   rx_solving_options_ind *ind; double shift, segT, ssT; int segNew, iniK;
   rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0), iniK(0) {
     rx_solve *rx = &rx_global;
-    if (rx->maxShift == 0.0 || ind_ == NULL) return;
+    if (rx->maxShift == 0.0 || ind_ == NULL || !ind_->adjClkOn) return;
     if (ind_ == rxAdjSsInd && t != rxAdjSsT) return;   // (curShift is 0)
     ind = ind_;
     shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew; iniK = ind->delayIniK;
@@ -12163,6 +12163,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     ind->solvedIdx = i;
   }
 
+  ind->adjClkOn = 1;
   if (adj && !localBadSolve && ind->err == 0)
     rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);
 

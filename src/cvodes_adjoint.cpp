@@ -810,6 +810,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                        F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw), 0.0, (int)w});
   }
 
+  ind->adjClkOn = 1;
   N_Vector B = N_VNew_Serial(nAug, sunctx);
   void *bmem = CVodeCreate(CV_BDF, sunctx);
   int bok = (bmem != NULL);
