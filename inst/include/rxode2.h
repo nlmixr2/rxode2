@@ -628,6 +628,98 @@ static inline double _powerDDD(double x, double lambda, int yj0, double low, dou
   return NA_REAL;
 }
 
+// Third and fourth x-derivatives of the both-sides transform (rxTBSd3/rxTBSd4): d[k] is the k-th derivative.
+// Box-Cox (and log, lambda = 0) of b; orders 3 and 4 are 0 at or below the clamp, where rxTBSd2 is constant
+static inline void _bcD4(double b, double lam, double *d) __attribute__((unused));
+static inline void _bcD4(double b, double lam, double *d) {
+  int flat = b <= _eps;
+  if (flat) b = _eps;
+  d[1] = pow(b, lam - 1.0);
+  d[2] = (lam - 1.0)*pow(b, lam - 2.0);
+  d[3] = flat ? 0.0 : (lam - 1.0)*(lam - 2.0)*pow(b, lam - 3.0);
+  d[4] = flat ? 0.0 : (lam - 1.0)*(lam - 2.0)*(lam - 3.0)*pow(b, lam - 4.0);
+}
+// Yeo-Johnson of x: Box-Cox of 1 + x, or the reflected one of 1 - x
+static inline void _yjD4(double x, double lam, double *d) __attribute__((unused));
+static inline void _yjD4(double x, double lam, double *d) {
+  if (x >= 0) {
+    _bcD4(x + 1.0, lam, d);
+  } else {
+    _bcD4(1.0 - x, 2.0 - lam, d);
+    d[2] = -d[2];
+    d[4] = -d[4];
+  }
+}
+// logit, from the distances to the two bounds
+static inline void _logitD4(double x, double low, double high, double *d) __attribute__((unused));
+static inline void _logitD4(double x, double low, double high, double *d) {
+  double a = 1.0/(x - low), b = 1.0/(high - x);
+  d[1] = a + b;
+  d[2] = b*b - a*a;
+  d[3] = 2.0*(a*a*a + b*b*b);
+  d[4] = 6.0*(b*b*b*b - a*a*a*a);
+}
+// probit, from the normal quantile z of the nearer bound's probability
+static inline void _probitD4(double x, double low, double high, double *d) __attribute__((unused));
+static inline void _probitD4(double x, double low, double high, double *d) {
+  double hl = high - low, lo = (x - low)/hl, hi = (high - x)/hl, z, g;
+  if (!(lo > 0 && hi > 0)) {
+    d[1] = d[2] = d[3] = d[4] = R_NaN;
+    return;
+  }
+  z = (lo <= hi) ? Rf_qnorm5(lo, 0, 1, 1, 0) : -Rf_qnorm5(hi, 0, 1, 1, 0);
+  g = 2.506628274631000241612*exp(0.5*z*z)/hl;
+  d[1] = g;
+  d[2] = z*g*g;
+  d[3] = (1.0 + 2.0*z*z)*g*g*g;
+  d[4] = z*(7.0 + 6.0*z*z)*g*g*g*g;
+}
+// the third (order 3) or fourth derivative of g(p(x)) from the derivatives of g and p
+static inline double _tbsChain34(const double *g, const double *p, int order) __attribute__((unused));
+static inline double _tbsChain34(const double *g, const double *p, int order) {
+  double p1 = p[1], p2 = p[2];
+  if (order == 3) return g[3]*p1*p1*p1 + 3.0*g[2]*p1*p2 + g[1]*p[3];
+  return g[4]*p1*p1*p1*p1 + 6.0*g[3]*p1*p1*p2 + g[2]*(3.0*p2*p2 + 4.0*p1*p[3]) + g[1]*p[4];
+}
+static inline double _powerD34(double x, double lambda, int yj0, double low, double high, int order) __attribute__((unused));
+static inline double _powerD34(double x, double lambda, int yj0, double low, double high, int order) {
+  if (!R_finite(x)) return NA_REAL;
+  double p[5], g[5], t;
+  int yj, dist, inner;
+  _splitYj(&yj0, &dist, &yj);
+  switch(yj){
+  case 2: // norm
+    return 0;
+  case 0: // boxCoxNorm
+    _bcD4(x, lambda, g);
+    return g[order];
+  case 3: // logNorm
+    _bcD4(x, 0.0, g);
+    return g[order];
+  case 1: // yeoJohnsonNorm
+    _yjD4(x, lambda, g);
+    return g[order];
+  case 4: case 5: case 8: // logit, alone or followed by yeoJohnson or boxCox
+    inner = 4;
+    _logitD4(x, low, high, p);
+    break;
+  case 6: case 7: case 9: // probit, alone or followed by yeoJohnson or boxCox
+    inner = 6;
+    _probitD4(x, low, high, p);
+    break;
+  default:
+    return NA_REAL;
+  }
+  if (yj == inner) return p[order];
+  t = _powerD(x, lambda, inner, low, high);
+  if (yj >= 8) {
+    _bcD4(t, lambda, g);
+  } else {
+    _yjD4(t, lambda, g);
+  }
+  return _tbsChain34(g, p, order);
+}
+
 // Box-Cox VALUE lambda-derivatives at base b (>0), exponent lam.  y=(b^lam-1)/lam;
 // near lam=0, y ~ ln b + lam*(ln b)^2/2 + lam^2*(ln b)^3/6 gives the removable-singularity limits.
 static inline double _bcDL(double b, double lam) __attribute__((unused));

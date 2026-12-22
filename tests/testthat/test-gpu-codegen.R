@@ -436,6 +436,8 @@ rxTest({
       rxTBSi = 3,
       rxTBSd = 3,
       rxTBSd2 = 3,
+      rxTBSd3 = 3,
+      rxTBSd4 = 3,
       rxTBSdL = 3,
       rxTBSdL2 = 3,
       rxTBSdLx = 3
