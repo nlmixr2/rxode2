@@ -533,6 +533,54 @@ rxTest({
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
   })
 
+  test_that("declared state blocks: the tangents' jumps feed the state's costate", {
+    # a linear model: no equation of a tangent reads the states, and the sets seed the tangents only
+    .b <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv); ka <- exp(tka)
+      d/dt(depot) <- -ka * depot
+      d/dt(cent) <- ka * depot - cl / v * cent
+    "
+    .ev <- as.data.frame(.tjEv(
+      et(amt = 100, cmt = "depot") |>
+        et(amt = 60, time = 5, cmt = "cent") |>
+        et(amt = 0.5, time = 3, cmt = "cent", evid = 6)
+    ))
+    .ev$id <- 1L
+    for (.l in list(list(.tjF, "eta.F", "tF"), list(paste0(.tjF, .tjL), .EL[-1], c("tF", "tlag")))) {
+      .txt <- .tjText(paste0(.b, .l[[1]]), .l[[2]])
+      .cs <- c("tka", "tcl", .l[[3]], .l[[2]])
+      .st <- rxModelVars(rxode2(.txt))$state
+      .tan <- startsWith(.st, "rx_as_")
+      withr::with_seed(4, .C <- matrix(rnorm(length(.tjObs) * length(.st)), length(.tjObs)))
+      .C[, !.tan] <- 0
+      .x <- .rxAdjointExpand(.txt, .cs, slots = FALSE, jac = FALSE)
+      .z <- rxode2(.x$text)
+      .jac <- c(
+        list(model = .rxAdjointVjpModel(.z, .x$jacComp$text)),
+        .x$jacComp[c("row", "col", "val", "h2")],
+        list(
+          blk = t(vapply(.l[[2]], function(e) match(paste0("rx_as_", .st, "_", e), .st, 0L) - 1L, integer(length(.st))))
+        )
+      )
+      .run <- function(jac) {
+        do.call(
+          .rxAdjointSeeded,
+          c(
+            list(.z, .tjP, .ev, NULL, .x$np, passes = list(list(list(.C), list(2 * .C), list(.C)))),
+            list(method = "liblsodaadj", jac = jac),
+            .tjCtl
+          )
+        )
+      }
+      .d <- .run(.jac[names(.jac) != "blk"])
+      .g <- .run(.jac)
+      expect_equal(as.integer(c(.d$ok, .g$ok)), c(1L, 1L))
+      for (.k in 1:3) {
+        expect_lt(.tjErr(.g$grad[[1]][[.k]][1, ], .d$grad[[1]][[.k]][1, ]), 1e-10, label = paste(.l[[3]][1], .k))
+      }
+    }
+  })
+
   test_that("steady state: declined with an eta in a modifier, unchanged without one", {
     .ss <- .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6))
     .tjDeclined(paste0(.tjOne, .tjF), .E, c(.t0, "tF", .E), .ss, why = "steady-state")
