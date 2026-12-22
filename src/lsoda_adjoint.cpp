@@ -1232,10 +1232,10 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt
   if (rx->doseAtRecord) return 0.0;   // (f() is read at the dose's own record)
   for (int k = 0; !moves && k < op->ncov; ++k) moves = _rxCovSlope(t, (unsigned int)ind->id, rx, ind->idx, k) != 0.0;
   if (!moves) {   // (f() may read the time itself)
-    const double e = 1e-4 * (1.0 + fabs(t));
+    const double h0 = 1e-3 * (1.0 + fabs(t));
     const double f0 = lsAdjDoseAmtF(ind, ni, cmt, amt, t, y);
-    const double f1 = lsAdjDoseAmtF(ind, ni, cmt, amt, t + e, y);
-    if (f1 == f0 && lsAdjDoseAmtF(ind, ni, cmt, amt, t - e, y) == f0) return 0.0;
+    const double f1 = lsAdjDoseAmtF(ind, ni, cmt, amt, t + 0.1 * h0, y);
+    if (f1 == f0 && lsAdjDoseAmtF(ind, ni, cmt, amt, t - 0.1 * h0, y) == f0) return 0.0;
   }
   // a central stencil t +- h, or a one-sided t .. t + 2h at a breakpoint, ends short of the next breakpoint
   double h; bool onBreak;
@@ -1963,8 +1963,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const int ssFx = virt ? fxV : (ssStand ? op->nlhs : fxOff), ssFp = virt ? fpV : (ssStand ? op->nlhs + nBase * nBase : fpOff);
   // continuous modeled infusions, lagged long ones or long ones with copies of the tangents: no term yet
   if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a continuous steady state, or as "
-               "long as ii or longer with a lag or with dosed copies of the tangents, is not supported");
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous "
+               "steady state, or as long as ii or longer with a lag or with dosed copies of the tangents, is not supported");
     return;
   }
   std::vector<double> lhsV;
