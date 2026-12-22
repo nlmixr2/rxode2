@@ -104,6 +104,19 @@ rxTest({
       c("rk4s", "dop853s", "ros4s", "cvodesadj"),
       tolerance = 1e-5
     )
+    # each occasion's pre-history is its own initial state
+    .w <- function(d) {
+      d$w <- if (max(d$id) == 1) 60 + 10 * cumsum(d$evid == 3) else 50 + 10 * d$id
+      d
+    }
+    .adjSame(
+      "a(0) <- 2 * w\nd/dt(a) <- -k * a\nd/dt(b) <- 10 * delay(a, 3) / (50 + delay(a, 3)) - kb * b",
+      c(k = 0.2, kb = 0.3),
+      c("dop853s", "ros4s", "cvodesadj"),
+      .w(.restart),
+      .w(.apart),
+      tolerance = 1e-5
+    )
   })
 
   .ode <- "a(0) <- 100\nd/dt(a) <- -0.2 * a\nd/dt(b) <- 0.2 * a - 0.1 * b\ntm <- t\n"
