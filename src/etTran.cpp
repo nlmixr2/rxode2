@@ -2188,6 +2188,7 @@ struct etTransClassicSsSubj {
   bool hasSs = false; // has a lagged ss record to link
   std::vector<std::pair<double, int>> resets; // time and record, sorted
   bool dataOrder = false; // tied records keep the order read (tieOrder="data")
+  int closedRec = -1; // the stop that already closed its ended start
   std::set<int> gaveUp; // start records that give their stop up at a reset
   std::vector<etTransClassicSs> wait;
   std::map<std::pair<int, double>, etTransClassicSsOpen> open;
@@ -2241,6 +2242,10 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   (amt > 0 ? subj.starts : subj.stops)[key].push_back({occ, time, i, rec});
   if (amt > 0) {
     o->insert({time, {i, subj.gaveUp.count(rec) != 0 ? occ : INT_MAX}});
+    return;
+  }
+  if (subj.closedRec == rec) {
+    subj.closedRec = -1;
     return;
   }
   etTransClassicSsOpen::const_iterator close =
@@ -2475,6 +2480,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     pairs.emplace_back(w.startRec, rec);
     if (etTransClassicSsEnded(w, occ)) {
       etTransClassicSsCloseEnded(*etTransClassicSsOpenOf(st, cid, evid, amt), w);
+      st[cid].closedRec = rec;
     }
     st[cid].pairRecs.insert(w.startRec);
     st[cid].pairRecs.insert(rec);
