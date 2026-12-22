@@ -6995,6 +6995,7 @@ void handleSS(int *neq,
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
+    double yDosed = ind->cmt < neq[0] ? yp[ind->cmt] : 0.0;
     if (!ss3) {
       if (op->ssReset && !doSS2) {
         // NONMEM ss = 1 starts from the initial conditions; the linCmt()
@@ -7031,6 +7032,7 @@ void handleSS(int *neq,
     if (_ssWin.on && ind->esPendingJump != NULL) {
       rxMemAssign(fixed, pending, ind->esPendingJump, ind->esPendingJump + neq[0]);
     }
+    bool keptDose = ind->cmt < neq[0] && yp[ind->cmt] == yDosed;
     double lagMv = curLagExtra > 0 ? curLagExtra : 0.0;
     // minSS/maxSS count the doses place() gives before the steady-state one
     int nAfterMv = overIi + (lagMv > 0 ? 1 : 0), minMv = max2(op->minSS - nAfterMv, 1);
@@ -7050,12 +7052,9 @@ void handleSS(int *neq,
     };
     auto solveCycles = [&](ssMovingInf &mv) {
       restart();
-      // yp holds the first dose of an unlagged dur() of 0, unless ssReset wiped it
-      // (it leaves the linCmt() compartments, as above)
-      bool wiped = op->ssReset && !doSS2 && !ss3 &&
-        !(op->numLin > 0 && op->linOffset < neq[0] && ind->cmt >= op->linOffset);
+      // yp holds the first dose of an unlagged dur() of 0, unless the reset wiped it
       return mv.solve(minMv, max2(op->maxSS - nAfterMv, minMv),
-                      zeroDur && !isSsLag && !wiped);
+                      zeroDur && !isSsLag && keptDose);
     };
     ssMovingInf mv = {neq, BadDose, InfusionRate, dose, yp, xout, xp, id, i, nx, istate, op, ind,
                       u_inis, ctx, winB, winE, zeroDur ? ssRawPos(ind, ind->idose[winB]) : bi,

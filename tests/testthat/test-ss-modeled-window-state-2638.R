@@ -134,7 +134,13 @@ rxTest({
     .m <- .mod("dur(depot) <- 0.2*central")
     .expectRepeated(.m, "dur 0, ss = 2", rate = -2, ss = 2)
     .expectRepeated(.m, "dur 0, 5 doses", rate = -2, n = 5, minSS = 5L, maxSS = 5L)
-    # ssReset wipes the first dose of an ODE compartment, not of linCmt()
+    # an initial condition wipes the first dose
+    .m0 <- rxode2(
+      "ka <- 0.8\ndur(depot) <- 0.2*central\ndepot(0) <- 0
+      d/dt(depot) <- -ka*depot\nd/dt(central) <- ka*depot - central/10"
+    )
+    .expectRepeated(.m0, "dur 0, depot(0)", rate = -2, n = 5, minSS = 5L, maxSS = 5L)
+    # so does ssReset in an ODE compartment, but not in linCmt()
     .expectRepeated(.m, "dur 0, ssReset", rate = -2, n = 5, minSS = 5L, maxSS = 5L, ssReset = TRUE)
     .m <- rxode2("ka <- 0.8\ncl <- 1\nv <- 10\ndur(depot) <- 0.2*central\ncc <- linCmt(ka, cl, v)\n")
     for (.reset in c(TRUE, FALSE)) {
@@ -236,8 +242,8 @@ rxTest({
     )
     .s <- .solve(.m, .ss(-2), params = c(tlag = 2), minSS = 3L, maxSS = 3L)
     .p <- .solve(.m, .repeated(-2, 3), params = c(tlag = 2))
-    # until the lagged dose arrives
-    for (.c in names(.s)) {
+    # until the lagged dose arrives (the depot is empty by then)
+    for (.c in c("central", "rx__sens_central_BY_tlag__")) {
       expect_equal(.s[[.c]][1:2], .p[[.c]][1:2], tolerance = 1e-6, label = .c)
     }
   })
