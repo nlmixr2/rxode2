@@ -3210,12 +3210,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           return;
         }
         // the steady state's bolus (the last ss bolus at that time; an ss infusion has none)
+        std::vector<std::pair<int, double> > bDose;   // every ss bolus there
         if (S.bolusIi > 0.0) for (int i = 0; i < ind->n_all_times; ++i) {
           const int ev = getEvid(ind, ind->ix[i]);
           if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - S.t) > 1e-8) continue;
           int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
           if (_wh0 != EVID0_SS && _wh0 != EVID0_SSINF) continue;
-          if (_whI == 0 && _cmt >= 0 && _cmt < nBase) { Q.bCmt = _cmt; Q.bAmt = getDose(ind, ind->ix[i]); }
+          if (_whI == 0 && _cmt >= 0 && _cmt < nBase) {
+            Q.bCmt = _cmt; Q.bAmt = getDose(ind, ind->ix[i]);
+            bDose.push_back({_cmt, Q.bAmt});
+          }
           else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) Q.bCmt = -1;
         }
         // A lagged regimen (alag() of the dosed compartment, as the first-order record): the snapshot is the periodic state
@@ -3279,6 +3283,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (dmax > 1e-6 * sc) return;
           }
           rxMemAssign(adjointSweep, yEnd, y.begin(), y.begin() + nBase);
+          // (the snapshot is the state after the boluses, the record ends before them)
+          if (!lagged && !S.ss2) for (const std::pair<int, double> &d : bDose)
+            yEnd[d.first] += getAmt(ind, ind->id, d.first, d.second, S.t, y.data());
         }
         const size_t N = Q.rec.nStep();
         const int s = Q.tab.s;
