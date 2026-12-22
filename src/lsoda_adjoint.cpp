@@ -2157,7 +2157,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     engSeg = segBy(jl.R[i].t);
     rxMemAssign(adjointSweep, y, LSg[engSeg].y0.begin(), LSg[engSeg].y0.begin() + nBase);
   };
-  // puts the dose history from before record rec on the subject (what lsEnter() put there is gone: its next call is due)
+  // puts the dose history from before record rec on the subject (over the segment's: the next lsEnter() sets that again)
   auto histOf = [&](int rec) {
     const int q = preOf(rec);
     if (q >= 0 && (int)T.preD[q].size() == 4 + 3 * lsEnv.nc) lsAdjDoseSet(ind, lsEnv.nc, T.preD[q].data());
