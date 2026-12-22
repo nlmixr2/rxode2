@@ -2554,6 +2554,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double a = lsAdjStabLimit(st.nq, st.el);
       if (!R_FINITE(a)) continue;
       lsEnter(st.seg);
+      rxAdjStepClock _sc(ind, LSg[st.seg].t0);
       const double *fx, *fp;
       evalJ(st.tn, st.y.data(), &fx, &fp);
       for (int c = 0; c < nBase && !unstable; ++c) {
@@ -4319,6 +4320,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjStep &st = LSs[ns];
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
         const lsAdjSeg &Sw = LSg[st.seg];
+        rxAdjStepClock _sc(ind, Sw.t0);
         const bool inf = (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) || (op->adjDfOff >= 0 && !Sw.infDfMult.empty());
         evalD(st.tn, st.y.data(), inf);
         const double *Jv = sp.J();
@@ -4673,6 +4675,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       for (size_t n = Sg.stepBegin; n < Sg.stepEnd; ++n) {
         const lsAdjStep &st = LSs[n]; int nq = st.nq; double h = st.h, el1 = st.el[1];
+        rxAdjStepClock _sc(ind, Sg.t0);
         const double *fx, *fp; evalJ(st.tn, st.y.data(), &fx, &fp);
         // BRIDGE scaleh (segment-aware hPrevEnd)
         { double hPrevEnd = (n == Sg.stepBegin) ? Sg.h0 : LSs[n - 1].hNext;

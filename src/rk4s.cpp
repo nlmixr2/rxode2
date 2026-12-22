@@ -54,14 +54,27 @@ struct rk4sDelayStep {
 // While in scope, the subject is on the clock it had at time t (records' clock) of the forward solve: a reset
 // that restarts time changes it, and the backward sweeps run after the last one (rxode2#2821).  An evaluation in
 // a step (rk4sDelayStep) is on that step's clock, also at an end that is a reset's time.
+// In a steady-state period (rk4sNewindScope) the clock is the period's own, 0..ii, but at its dose's time.
+static thread_local rx_solving_options_ind *rxAdjSsInd = NULL;
+static thread_local double rxAdjSsT = 0.0;
+// While in scope, the clock is the one at t0, the start of the segment a liblsodaadj step is in: the step may end at
+// the next reset.
+static thread_local rx_solving_options_ind *rxAdjStepInd = NULL;
+static thread_local double rxAdjStepT0 = 0.0;
+struct rxAdjStepClock {
+  rxAdjStepClock(rx_solving_options_ind *ind, double t0) { rxAdjStepInd = ind; rxAdjStepT0 = t0; }
+  ~rxAdjStepClock() { rxAdjStepInd = NULL; }
+};
 struct rxAdjClock {
   rx_solving_options_ind *ind; double shift, segT, ssT; int segNew;
   rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0) {
     rx_solve *rx = &rx_global;
     if (rx->maxShift == 0.0 || ind_ == NULL) return;
+    if (ind_ == rxAdjSsInd && t != rxAdjSsT) return;   // (curShift is 0)
     ind = ind_;
     shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew;
     if (rk4sDsInd == ind && rk4sDsT1 != rk4sDsT0 && (t == rk4sDsT0 || t == rk4sDsT1)) t = 0.5 * (rk4sDsT0 + rk4sDsT1);
+    if (ind == rxAdjStepInd) t = rxAdjStepT0;
     ind->curShift = 0.0; ind->delaySegT = R_NegInf; ind->delaySegNew = 0;
     int last = -1;
     for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
@@ -7995,15 +8008,21 @@ static inline double rk4sSsDoseT(const rk4s_rec &R) {
 // clock, so the period's covariates are read at its dose record, as the ss solve did.
 struct rk4sNewindScope {
   rx_solving_options_ind *ind; int ni0, idx0 = 0; double ssT0 = 0.0; bool clk = false;
+  rx_solving_options_ind *ssInd0 = NULL; double adjT0 = 0.0, shift0 = 0.0;   // rxAdjClock's
   rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : ind(ind_), ni0(ind_->_newind) { ind->_newind = ni; }
   rk4sNewindScope(rx_solving_options_ind *ind_, const rk4s_rec &R) : rk4sNewindScope(ind_, R.ni) {
     if (ISNA(R.ssT)) return;
     clk = true; idx0 = ind->idx; ssT0 = ind->ssTime;
     ind->ssTime = R.ssT; ind->idx = R.ssIdx;
+    ssInd0 = rxAdjSsInd; adjT0 = rxAdjSsT; shift0 = ind->curShift;
+    rxAdjSsInd = ind; rxAdjSsT = R.ssT; ind->curShift = 0.0;
   }
   ~rk4sNewindScope() {
     ind->_newind = ni0;
-    if (clk) { ind->idx = idx0; ind->ssTime = ssT0; }
+    if (clk) {
+      ind->idx = idx0; ind->ssTime = ssT0;
+      rxAdjSsInd = ssInd0; rxAdjSsT = adjT0; ind->curShift = shift0;
+    }
   }
 };
 
