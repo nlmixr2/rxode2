@@ -5270,6 +5270,12 @@ static inline double ssWindowDur(rx_solving_options_ind *ind, double *yp) {
     (getAllTimes(ind, _ssWin.stop) - getAllTimes(ind, _ssWin.start));
 }
 
+// whether the f() of a data rate's own compartment is NA without the state
+static inline bool ssWindowFReadsState(rx_solving_options_ind *ind) {
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  return ISNAN(getAmtAtRecordShiftNA(ind, _ssWin.start, 1.0, rx->ypNA, 0.0, 0));
+}
+
 static inline double ssWindowRate(rx_solving_options_ind *ind) {
   return _ssWin.yRead == NULL ? -getDose(ind, _ssWin.stop) : getDose(ind, _ssWin.start);
 }
@@ -7036,7 +7042,7 @@ void handleSS(int *neq,
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
     // an infusion with its rate in the data lasts F*duration: the state f() was
-    // read with, when it reads one (an f() of 0 is not a bolus either way)
+    // read with, when the model has one that reads it (an f() of 0 is not a bolus either way)
     bool dataRate = !doSSinf && ind->whI == EVIDF_INF_RATE && !op->adjoint &&
       ((rx->needSort & needSortFState) || ((rx->needSort & needSortF) && dur == 0));
     std::vector<double> yRead;
@@ -7173,8 +7179,8 @@ void handleSS(int *neq,
     };
     // a rate that f() = 0 gives no time is not a bolus either
     if ((_ssWin.on && isModeled && dur == 0) ||
-        // nor is one it makes last longer than the overlapping windows can be counted
-        (dataRate && !(dur > 0 && dur < 1e6 * curIi)) ||
+        // nor is a window f() gives no length, or one too long to count its overlaps
+        (dataRate && (dur == 0 || (!(dur > 0 && dur < 1e6 * curIi) && ssWindowFReadsState(ind)))) ||
         ((zeroDur || (!doSSinf && isSameTimeOp(curIi, dur))) && cyclesMove())) {
       solveMoving();
       return;
