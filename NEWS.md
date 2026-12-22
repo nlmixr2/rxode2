@@ -677,6 +677,13 @@
 
 ## Bug fixes
 
+- `method = "liblsoda"` (and `"liblsodaadj"`): a dose that restarts the solver after a stiff stretch starts with the Adams
+  method and its own functional iteration, as ODEPACK does (`MITER = 0` at `ISTATE = 1`).  The chord iteration of the
+  stiff method was kept, which hid the stiffness from the method switch, so the solver took Adams steps far past their
+  stability limit and the reversal of such a subject came back not verified (`NA` gradient) or inaccurate.  Results of
+  stiff models with more than one dose change within the solver tolerance; models that never switch to the stiff method
+  are bit-identical (#1611).
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment

@@ -598,6 +598,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		const double * atol = opt->atol - 1;
 		if (ctx->state == 1) {
 			_rxC(meth) = 1;
+			_rxC(miter) = 0; /* restart: functional iteration with Adams, as ODEPACK (not the last call's chord) */
 			_rxC(tn) = *t;
 			_rxC(nslast) = _rxC(nst); /* restart: maxsteps counts per call, as ODEPACK */
 			_rxC(tsw) = *t;
