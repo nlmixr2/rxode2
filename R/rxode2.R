@@ -2375,6 +2375,20 @@ rxNumLoaded <- function() {
   .cflags
 }
 
+#' Is `make` in this session sure to run as under `R CMD SHLIB`?
+#'
+#' `bin/R` exports `R_INCLUDE_DIR` and `R_SHARE_DIR`, which `Makeconf` needs and
+#' an embedded R may lack (without `R_HOME` there is no `R.home()` at all), and
+#' `SHLIB` adds arguments for a non-empty `SHLIB_LIBADD` or a cross build.
+#' @param conf path of R's `Makeconf`
+#' @return logical
+#' @noRd
+.rxShlibSameAsR <- function(conf) {
+  all(nzchar(Sys.getenv(c("R_INCLUDE_DIR", "R_SHARE_DIR")))) &&
+    !nzchar(Sys.getenv("R_CROSS_BUILD")) &&
+    !any(grepl("^SHLIB_LIBADD *= *[^ ]", readLines(conf, warn = FALSE)))
+}
+
 #' Run the makefiles of `R CMD SHLIB` without starting R
 #'
 #' `R CMD SHLIB` starts an R process only to work out which makefiles to give
@@ -2383,7 +2397,10 @@ rxNumLoaded <- function() {
 #' order: `Makevars`, `Makeconf`, `shlib.mk`, the user's Makevars), so the
 #' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
 #' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
-#' specific user Makevars or `options(rxode2.compile.direct = FALSE)`.
+#' specific user Makevars, a relative `MAKE` or `R_MAKEVARS_USER` (resolved in
+#' the build directory, not here), when [.rxShlibSameAsR()] is `FALSE`, or with
+#' `options(rxode2.compile.direct = FALSE)`.  An empty `R_MAKEVARS_USER` means no
+#' user Makevars, as in `R CMD SHLIB`.
 #'
 #' @param dll library file to link
 #' @param cFile C file in the working directory
@@ -2393,7 +2410,8 @@ rxNumLoaded <- function() {
   if (.Platform$OS.type != "unix" || !isTRUE(getOption("rxode2.compile.direct", TRUE))) {
     return(NULL)
   }
-  .make <- Sys.which(Sys.getenv("MAKE", "make"))[[1]]
+  .makeEnv <- Sys.getenv("MAKE", "make")
+  .make <- Sys.which(.makeEnv)[[1]]
   .conf <- file.path(R.home("etc"), "Makeconf")
   .mk <- file.path(R.home("share"), "make", "shlib.mk")
   if (
@@ -2402,7 +2420,9 @@ rxNumLoaded <- function() {
       !file.exists(.mk) ||
       nzchar(Sys.getenv("R_ARCH")) ||
       nzchar(Sys.getenv("R_MAKEVARS_SITE")) ||
-      file.exists(file.path(R.home("etc"), "Makevars.site"))
+      file.exists(file.path(R.home("etc"), "Makevars.site")) ||
+      grepl("^[^/~].*/", .makeEnv) ||
+      !.rxShlibSameAsR(.conf)
   ) {
     return(NULL)
   }
@@ -2412,6 +2432,8 @@ rxNumLoaded <- function() {
       return(NULL)
     }
     .user <- path.expand("~/.R/Makevars")
+  } else if (grepl("^[^/~]", .user)) {
+    return(NULL)
   }
   .files <- c("Makevars", .conf, .mk, if (file.exists(.user)) .user)
   list(
@@ -2872,7 +2894,10 @@ rxCompile.rxModelVars <- function(
         # after R_MAKEVARS_USER points at the -O Makevars above: the direct
         # make reads the user Makevars the way R CMD SHLIB would at this point
         .direct <- .rxShlibDirect(.tmpDll, basename(.cFile))
+        # what to run instead should the direct make fail
+        .fallback <- NULL
         if (!is.null(.direct)) {
+          .fallback <- list(cmd = .cmd, args = .args)
           .cmd <- .direct$cmd
           .args <- .direct$args
         }
@@ -2904,6 +2929,7 @@ rxCompile.rxModelVars <- function(
             run = list(
               cmd = .cmd,
               args = .args,
+              fallback = .fallback,
               dir = .dir,
               env = Sys.getenv(c("R_MAKEVARS_USER", "BINPREF"), unset = NA_character_)
             )
@@ -2915,7 +2941,13 @@ rxCompile.rxModelVars <- function(
         } else {
           .rxWithCleanCompileEnv(.rxWithWd(.dir, {
             .out <- sys::exec_internal(cmd = .cmd, args = .args, error = FALSE)
+            if (!is.null(.fallback) && !(.out$status == 0 && file.exists(.tmpDll))) {
+              unlink(c(.tmpDll, sub("\\.c$", ".o", basename(.cFile))))
+              .out <- sys::exec_internal(cmd = .fallback$cmd, args = .fallback$args, error = FALSE)
+              .fallback <- NULL
+            }
           }))
+          .rxCompileEnv$route <- if (is.null(.fallback)) "SHLIB" else "make"
           .stderr <- rawToChar(.out$stderr)
           .rxCompileEnv$lst <- list()
           if (!(all(.stderr == "") && length(.stderr) == 1)) {

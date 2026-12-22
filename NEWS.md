@@ -12,7 +12,8 @@
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
-  `options(rxode2.compile.direct = FALSE)` goes back to `R CMD SHLIB`.
+  `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
+  `options(rxode2.compile.direct = FALSE)` always uses `R CMD SHLIB`.
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
