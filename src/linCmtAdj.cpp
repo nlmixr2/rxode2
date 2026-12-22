@@ -12,7 +12,7 @@ static rxLcAdjCb_t adjFn = NULL;
 static void *adjCtx = NULL;
 
 extern "C" {
-void rxode2LinCmtAdjSet(rxLcAdjCb_t fn, void *ctx) {
+void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx) {
   adjFn = NULL;  // stays off when the entry is missing (R_GetCCallable() raises the error)
   // resolved at every arming: a reloaded rxode2lincmt has its entry elsewhere
   if (fn != NULL) lcTape = (tapeFn_t) R_GetCCallable("rxode2lincmt", "linCmtAdjTape");

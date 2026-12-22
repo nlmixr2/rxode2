@@ -21,10 +21,10 @@ void adjArm(SEXP ptrs, int nsub) {
   tapeRows = (rows_f) R_GetCCallable("rxode2lincmt", "linCmtAdjTapeRows");
   calls.assign((size_t)nsub, 0);
   rows.assign((size_t)nsub, 0);
-  rxode2LinCmtAdjSet(cb, &calls);
+  rxode2LinCmtAdjArm(cb, &calls);
 }
 // [[Rcpp::export]]
 Rcpp::List adjDisarm() {
-  rxode2LinCmtAdjSet(NULL, NULL);
+  rxode2LinCmtAdjArm(NULL, NULL);
   return Rcpp::List::create(Rcpp::_["calls"] = calls, Rcpp::_["rows"] = rows);
 }

@@ -466,8 +466,8 @@ extern "C" {
   typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
   extern rxLhsStoreGet_t rxLhsStoreGet;
   // the hook of the linCmt() costate sweep (rxode2LinCmtAdj.h).  Slot 149
-  typedef void (*rxode2LinCmtAdjSet_t)(rxLcAdjCb_t fn, void *ctx);
-  extern rxode2LinCmtAdjSet_t rxode2LinCmtAdjSet;
+  typedef void (*rxode2LinCmtAdjArm_t)(rxLcAdjCb_t fn, void *ctx);
+  extern rxode2LinCmtAdjArm_t rxode2LinCmtAdjArm;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -548,7 +548,7 @@ extern "C" {
 
   // slot 149, the hook of the linCmt() costate sweep; an older rxode2 gave a shorter table
   static inline void iniRxodePtrsLcAdj(SEXP p) {
-    if (Rf_length(p) > 149) rxode2LinCmtAdjSet = (rxode2LinCmtAdjSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
+    if (Rf_length(p) > 149) rxode2LinCmtAdjArm = (rxode2LinCmtAdjArm_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
   }
 
   // the adjoint slots, 126 and up (called by iniRxodePtrs0() when the table has them)
@@ -864,7 +864,7 @@ extern "C" {
   rxPeerSolvable_t rxPeerSolvable = NULL;               \
   rxLhsStoreSet_t rxLhsStoreSet = NULL;                 \
   rxLhsStoreGet_t rxLhsStoreGet = NULL;                 \
-  rxode2LinCmtAdjSet_t rxode2LinCmtAdjSet = NULL;       \
+  rxode2LinCmtAdjArm_t rxode2LinCmtAdjArm = NULL;       \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
