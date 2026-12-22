@@ -759,6 +759,14 @@ static inline int cslTypeReadsState(int t) {
     int v = cslIdStr(&_csl.h, buf.s);
     ret = v >= 0 && w.needed[v];
   }
+  if (t == FBIO && tb.linCmt) {
+    // the compartments of linCmt() are not in tb.de yet
+    static const char *lin[] = {"depot", "central", "peripheral1", "peripheral2"};
+    for (int i = 0; i < 4 && !ret; i++) {
+      int v = cslIdStr(&_csl.h, lin[i]);
+      ret = v >= 0 && w.needed[v];
+    }
+  }
   sFree(&buf);
   return ret;
 }
