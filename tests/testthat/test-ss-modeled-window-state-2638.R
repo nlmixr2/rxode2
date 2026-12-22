@@ -113,6 +113,22 @@ rxTest({
       d/dt(central) <- ka*depot - delay(central, 1)/20 - central/20"
     )
     .expectRepeated(.m, "delay")
+    .expectRepeated(.m, "delay, 5 doses", n = 5, minSS = 5L, maxSS = 5L)
+  })
+
+  test_that("a dur() that is 0 before the cycles is not kept as a bolus", {
+    for (.lag in list(NULL, 0, 2, 30)) {
+      for (.d in c("0.2*central", "2*central")) {
+        .m <- .mod(paste("dur(depot) <-", .d), .lag)
+        # infusions of over 3 intervals settle slowly
+        .expectRepeated(.m, paste("dur", .d, "lag", format(.lag)), rate = -2, n = 320)
+      }
+    }
+    .m <- .mod("dur(depot) <- 0.2*central")
+    .expectRepeated(.m, "dur 0, ss = 2", rate = -2, ss = 2)
+    .expectRepeated(.m, "dur 0, 5 doses", rate = -2, n = 5, minSS = 5L, maxSS = 5L)
+    # always 0: a bolus
+    .expectRepeated(.mod("dur(depot) <- 0*central"), "dur always 0", rate = -2)
   })
 
   test_that("an unconverged steady state still stops every infusion", {
