@@ -193,6 +193,7 @@ rxTest({
     .d <- as.data.frame(.dose(5, "central"))
     names(.d)[names(.d) == "cmt"] <- "state"
     expect_error(.solve(.d), class = "rxDelaySensJumpError")
+    expect_no_error(.solve(.classic(c(101, 40230)))) # a turn-off
     # a record without a time is ignored
     .d <- as.data.frame(.dose(5, "central"))
     .d$time[.d$evid %in% 5] <- NA
