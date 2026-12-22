@@ -923,6 +923,7 @@ rxMemoryEstimate <- function(
     "adjointWork",
     "adjointSsState",
     "adjointSweep",
+    "adjointKeep",
     # per solve
     "gomega",
     "gsigma"
@@ -1041,6 +1042,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     adjointWork = "adjointWork (per-thread adjoint backward-work arena)",
     adjointSsState = "adjointSsState (per-thread adjoint steady-state snapshot)",
     adjointSweep = "adjointSweep (seeded adjoint per-thread state, when on)",
+    adjointKeep = "adjointKeep (kept forward records held now)",
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
     drawTape = "drawTape (per-subject solve-pass random draws)",
