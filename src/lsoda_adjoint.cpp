@@ -4348,7 +4348,8 @@ extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dy
                                    t_update_inis u_inis) {
   if (lsKeepStashNow && lsKeepLayOn && !rx->op->lsodaSensBlock) {
     rx_solving_options *op = rx->op;
-    const int neqOde = rxEffNeq(&(rx->subjects[solveid]), op) - op->numLin - op->numLinSens - op->numLinCarry;
+    const int eff = rxEffNeq(&(rx->subjects[solveid]), op);
+    const int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     int ml, mu;
     if (!rxBandFor(neqOde, &ml, &mu)) {
       ind_liblsodaadjKeep(rx, solveid, dydt_lls, c_dydt, u_inis);
