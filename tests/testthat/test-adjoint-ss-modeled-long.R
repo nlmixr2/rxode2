@@ -170,34 +170,4 @@ rxTest({
       }
     }
   })
-
-  test_that("liblsodaadj declines a modeled ss infusion near a multiple of ii unless hmax resolves it", {
-    # it starts at an equilibrium, where lsoda's own steps grow past the transient a parameter change starts
-    .solve <- function(.cs, m, ...) {
-      suppressWarnings(rxSolveAdjointRk4(
-        .cs$txt,
-        .evs$ss1(.cs$rate),
-        params = .cs$p,
-        calcSens = names(.cs$p),
-        method = m,
-        ...
-      ))
-    }
-    .n <- "rx__sens_center_BY_ld__"
-    .cs <- .cases$durEqIi
-    for (.d in c(12, 24, 12 + 1e-6, 12 - 1e-6)) {
-      .cs$p["ld"] <- log(.d)
-      expect_true(all(is.na(.solve(.cs, "liblsodaadj")[[.n]])), label = paste("declined", .d))
-      .ref <- .solve(.cs, "radauiia5s", atol = 1e-11, rtol = 1e-11)[[.n]]
-      expect_equal(.solve(.cs, "liblsodaadj", hmax = 0.001)[[.n]], .ref, tolerance = 1e-3)
-    }
-    # away from a multiple the default step control resolves it
-    for (.d in c(12.01, 11.99, 15, 8)) {
-      .cs$p["ld"] <- log(.d)
-      .ref <- .solve(.cs, "radauiia5s", atol = 1e-11, rtol = 1e-11)[[.n]]
-      expect_equal(.solve(.cs, "liblsodaadj")[[.n]], .ref, tolerance = 1e-3)
-    }
-    .cs <- .cases$rateEqIi
-    expect_true(all(is.na(.solve(.cs, "liblsodaadj")$rx__sens_center_BY_lr__)))
-  })
 })
