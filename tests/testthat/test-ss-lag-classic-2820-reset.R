@@ -81,6 +81,12 @@ rxTest({
     )
     expect_equal(.stopOf(.d, 45), 47)
   })
+  test_that("a start the reset ended does not take a later start's stop", {
+    # the stop at 50 could be either start's, and that at 60 is read before its start
+    .b <- .ss(20, 60, 10, 0, 11)
+    .d <- rbind(.b[-nrow(.b), ], .start(20), .reset(30), .stop(50), .stop(60), .start(55))
+    expect_equal(.stopOf(.d, 55), 60)
+  })
   test_that("ss = 3 records are linked as ss = 1 records are", {
     .d <- rbind(.ss(600, 48, 0, 0, 30), .ss(40, 48, 12, 0, 14))
     .d3 <- transform(.d, evid = ifelse(evid %% 100 == 9, evid + 3, evid))
