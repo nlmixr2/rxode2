@@ -10,7 +10,7 @@ rxTest({
   .pF <- c(ka = 1.2, k = 0.2, vm = 0.4, tf = -0.3)
   .pL <- c(ka = 1.2, k = 0.25, vm = 0.4, tl = log(0.5))
   .obs <- c(0.43, 3.03, 4.73, 5.33, 6.63, 8.93, 10.33, 12.73, 14.13, 17.53, 24.63)
-  .ctl <- list(ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 50000)
+  .ctl <- list(ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 50000, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
 
   .states <- c("depot", "center")
   .solve <- function(m, ev, p) {
