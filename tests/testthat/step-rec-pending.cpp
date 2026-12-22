@@ -3,6 +3,7 @@
 #include <Rcpp.h>
 #include <dlfcn.h>
 #include <thread>
+#include <future>
 using namespace Rcpp;
 typedef void (*fBegin)(int, int);
 typedef void *(*fHandle)(void);
@@ -12,8 +13,9 @@ typedef void (*fSegEnd)(void *, double, const double *, int, int);
 typedef void (*fEnd)(int, int);
 typedef void (*fCtl)(int, int, const int *);
 typedef int (*fAsk)(int, int);
+typedef void (*fSpend)(int, bool);
 static fBegin pBegin; static fHandle pHandle; static fSegBegin pSegBegin; static fAccept pAccept;
-static fSegEnd pSegEnd; static fEnd pEnd; static fCtl pCtl; static fAsk pAsk;
+static fSegEnd pSegEnd; static fEnd pEnd; static fCtl pCtl; static fAsk pAsk; static fSpend pSpend;
 // one subject's solve of two base states with one accepted step; ok = 0: the solve failed
 static void solve(int sub, int ok) {
   const double y0[2] = {1.0, 0.0}, y1[2] = {0.5, 0.25};
@@ -32,10 +34,11 @@ IntegerVector stepRecPendingDrive(std::string so) {
   pSegBegin = (fSegBegin)dlsym(lib, "rxStepRecSegBegin"); pAccept = (fAccept)dlsym(lib, "rxStepRecAccept");
   pSegEnd = (fSegEnd)dlsym(lib, "rxStepRecSegEnd"); pEnd = (fEnd)dlsym(lib, "rxStepRecEnd");
   pCtl = (fCtl)dlsym(lib, "rxStepKeepCtl"); pAsk = (fAsk)dlsym(lib, "rxStepKeepAsk");
+  pSpend = (fSpend)dlsym(lib, "_Z15rxStepKeepSpendib");   // (rxStepKeepSpend(int, bool): C++)
   if (!pBegin || !pHandle || !pSegBegin || !pAccept || !pSegEnd || !pEnd || !pCtl || !pAsk) stop("entry missing");
   int lay[16] = {0}; lay[1] = 2;
   pCtl(0, 2, NULL); pCtl(1, 0, lay); pCtl(2, 1, NULL);
-  IntegerVector out(12);
+  IntegerVector out(14);
   solve(0, 1); out[0] = pAsk(5, 0);                      // kept
   solve(0, 0); out[1] = pAsk(5, 0);                      // failed solve: older record dropped
   pCtl(3, 0, lay); out[2] = pAsk(8, 0);                  // replay authorization flushed, nothing stale to replay
@@ -61,6 +64,26 @@ IntegerVector stepRecPendingDrive(std::string so) {
   w.join();
   // ... and the ended writer's last record of subject 0 reached its slot
   pCtl(3, 0, lay); out[11] = sum >= 0 && pAsk(8, 0) == 1;
+  // a record pending on a live thread is not reported kept once a later solve of the subject failed elsewhere
+  pCtl(0, 2, NULL);
+  std::promise<void> solved, failed; std::promise<int> asked;
+  std::thread a([&] {
+    solve(0, 1); solved.set_value(); failed.get_future().wait(); asked.set_value(pAsk(5, 0));
+  });
+  solved.get_future().wait(); solve(0, 0); failed.set_value();
+  out[12] = asked.get_future().get(); a.join();
+  // a record spent by the gradient is not replaced by an older one still pending on another thread
+  out[13] = NA_INTEGER;
+  if (pSpend != NULL) {
+    pCtl(0, 2, NULL);
+    std::promise<void> older, spent; std::promise<int> done;
+    std::thread b([&] { solve(0, 1); older.set_value(); spent.get_future().wait(); solve(1, 1); done.set_value(0); });
+    older.get_future().wait();
+    solve(0, 1); solve(1, 1);   // a newer record of subject 0 reaches its slot ...
+    pSpend(0, true); spent.set_value();   // ... and is replayed; then the older one is handed over
+    done.get_future().get(); b.join();
+    pCtl(3, 0, lay); out[13] = pAsk(8, 0);
+  }
   pCtl(2, 0, NULL); pCtl(1, 0, NULL); pCtl(4, -1, NULL);
   return out;
 }
