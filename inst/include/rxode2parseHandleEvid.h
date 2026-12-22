@@ -518,15 +518,16 @@ static inline int popInfDurOn(rx_solving_options_ind *ind, double *rate,
   return 0;
 }
 
-// Rate the start of the infusion that raw record `rec` stops added, kept; returns 0
-// when no start recorded one.
-static inline int peekInfDurOn(rx_solving_options_ind *ind, int rec, double *rate) {
-  int w = 2 + _infDurOnNs();
+// Rate (and, with `sens`, its _infDurOnNs() sensitivities) the start of the infusion
+// that raw record `rec` stops added, kept; returns 0 when no start recorded one.
+static inline int peekInfDurOn(rx_solving_options_ind *ind, int rec, double *rate, double *sens) {
+  int ns = _infDurOnNs(), w = 2 + ns;
   for (int j = 0; j < ind->infDurOnN; j++) {
-    if (ind->infDurOn[w*j] == (double)rec) {
-      *rate = ind->infDurOn[w*j + 1];
-      return 1;
-    }
+    double *e = ind->infDurOn + w*j;
+    if (e[0] != (double)rec) continue;
+    *rate = e[1];
+    if (sens != NULL) for (int k = 0; k < ns; k++) sens[k] = e[2+k];
+    return 1;
   }
   return 0;
 }

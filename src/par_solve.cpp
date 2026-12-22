@@ -5872,7 +5872,7 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
 static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixedDur, int infE,
                                        double *rateOn, double *rateOff) {
   if (!isFixedDur || infE < 0 || infE >= ind->ndoses) return;
-  if (!peekInfDurOn(ind, ind->idose[infE], rateOn)) return;
+  if (!peekInfDurOn(ind, ind->idose[infE], rateOn, NULL)) return;
   *rateOff = -*rateOn;  // -0 for f() = 0, as in ssInfDurRates()
 }
 
@@ -5999,6 +5999,7 @@ struct esSS2Lag {
   double *y[3];  // the state before the record, the added regimen's steady state, their sum
   const double *rate0;  // the infusion rates (all neq) at the record, with its own infusion
   double own;  // the record's own infusion rate in cmt
+  const std::vector<double> *ownS;  // and its d(rate)/dp, empty for none
   std::vector<double> dLag;
 };
 
@@ -6012,6 +6013,11 @@ static inline int esSS2LagRhs(esSS2Lag &s, int j, bool full, double *out) {
     rxMemAssign(fixed, rate, s.ind->InfusionRate, s.ind->InfusionRate + s.neq);
     for (int k = 0; k < s.neq; ++k) s.ind->InfusionRate[k] = s.rate0[k] - rate[k];
     s.ind->InfusionRate[s.cmt] = s.rate0[s.cmt] - s.own;
+    int ns = _rxEsNState;
+    for (size_t p = 0; p < s.ownS->size(); ++p) {
+      int k = ns + (int)p * ns + s.cmt;
+      s.ind->InfusionRate[k] = s.rate0[k] - (*s.ownS)[p];
+    }
   }
   int ok = full ? _esRhsFull(s.id, s.t, s.y[j], s.neq, out, s.ind) : _esRhs(s.id, s.t, s.y[j], ns, s.neq, out, s.ind);
   if (j == 0) std::copy(rate.begin(), rate.end(), s.ind->InfusionRate);
@@ -6095,10 +6101,11 @@ static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
 // yPre: the state before the record, ySs: the added regimen's steady state, yp: their sum (updated); rate0: the
 // infusion rates at the record, with its own infusion, whose rate in cmt is own
 static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t, double *yPre,
-                               double *ySs, double *yp, const double *rate0, double own) {
+                               double *ySs, double *yp, const double *rate0, double own,
+                               const std::vector<double> &ownS) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return;
-  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, {}};
+  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, &ownS, {}};
   rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
   rxEsLag(dLagEs, id, t, yp, s.dLag.data());
   if (std::all_of(s.dLag.begin() + cmt * np, s.dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; })) {
@@ -6116,12 +6123,13 @@ static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int
 // the infusion rates at the record (NULL without forward event sensitivities), own: the record's own rate in its
 // compartment
 static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, double t, double *yp,
-                              const std::vector<double> &add, const double *rate0, double own, bool fix) {
+                              const std::vector<double> &add, const double *rate0, double own,
+                              const std::vector<double> &ownS, bool fix) {
   std::vector<double> ySs;
   fix = fix && rate0 != NULL && _esOn() && dLagEs != NULL;
   if (fix) rxMemAssign(fixed, ySs, yp, yp + neq[0]);
   for (int j = neq[0]; j--;) yp[j] += add[j];
-  if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own);
+  if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own, ownS);
 }
 
 // The adjoint hand-off of a modeled rate()/dur() ss infusion as long as ii or longer (#2371): over the period from the dose
@@ -6544,8 +6552,13 @@ void handleSS(int *neq,
     }
     // the infusion rates at the record (with its own infusion, already on), for the lag terms of an ss = 2 record
     // (esSS2LagFix())
-    // rateOwn: the record's own part of them, read at the state before it
+    // rateOwn: the record's own part of them, as its start filed it
     double rateOwn = rateOn;
+    std::vector<double> sensOwn;
+    if (isFixedDur && !isSsLag && infEixds >= 0 && infEixds < ind->ndoses) {
+      rxMemAssign(fixed, sensOwn, _infDurOnNs(), 0.0);
+      if (!peekInfDurOn(ind, ind->idose[infEixds], &rateOwn, sensOwn.data())) sensOwn.clear();
+    }
     std::vector<double> esRate0;
     if (doSS2 && _esOn()) rxMemAssign(fixed, esRate0, ind->InfusionRate, ind->InfusionRate + neq[0]);
     // First Reset
@@ -6670,7 +6683,8 @@ void handleSS(int *neq,
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
         if (op->adjoint) _adjSS2add = ssAdd;
         // the added regimen is a constant steady state, f(x_ss) = 0: its lag terms are esSS2LagFix()'s too (#2440)
-        ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOwn, !isSsLag && !doSSinf);
+        ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOwn, sensOwn,
+                   !isSsLag && !doSSinf);
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
@@ -7176,7 +7190,8 @@ void handleSS(int *neq,
       // a duration longer than ii has several of its regimen's infusions running at the record, the record's own
       // being one of them (#2440)
       double esOwn = (skipDosingEvent || isFixedDur) ? rateOwn : ind->InfusionRate[ind->cmt];
-      ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), esOwn, !isSsLag);
+      ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), esOwn, sensOwn,
+                 !isSsLag);
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){
       // REprintf("handleEvid %d %d %d\n", doSSinf, isSsLag, skipDosingEvent);
