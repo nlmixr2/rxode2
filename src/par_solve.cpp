@@ -7180,7 +7180,7 @@ void handleSS(int *neq,
     // a rate that f() = 0 gives no time is not a bolus either
     if ((_ssWin.on && isModeled && dur == 0) ||
         // nor is a window f() gives no length, or one too long to count its overlaps
-        (dataRate && (dur == 0 || (!(dur > 0 && dur < 1e6 * curIi) && ssWindowFReadsState(ind)))) ||
+        (dataRate && (dur == 0 || !(fabs(dur) < 1e9 * curIi) || (!(dur > 0 && dur < 1e6 * curIi) && ssWindowFReadsState(ind)))) ||
         ((zeroDur || (!doSSinf && isSameTimeOp(curIi, dur))) && cyclesMove())) {
       solveMoving();
       return;

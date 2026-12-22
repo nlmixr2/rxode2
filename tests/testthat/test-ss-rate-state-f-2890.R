@@ -104,11 +104,13 @@ rxTest({
 
   test_that("a first f() that is enormous does not stop the cycles", {
     # 1/central is 1/eps in an empty system, then the infusions add up
-    .m <- .ssWinMod("f(depot) <- 1/central")
-    suppressWarnings(.s <- .ssWinSolve(.m, .ssWinDose(10), minSS = 5L, maxSS = 5L))
-    suppressWarnings(.p <- .ssWinSolve(.m, .ssWinRepeated(10, 5)))
-    expect_equal(.s$central[1], .p$central[1], tolerance = 1e-6)
-    expect_gt(.s$central[1], 50)
+    for (.fun in c("f(depot) <- 1/central", "f(depot) <- 1/max(0, central)")) {
+      .m <- .ssWinMod(.fun)
+      suppressWarnings(.s <- .ssWinSolve(.m, .ssWinDose(10), minSS = 5L, maxSS = 5L))
+      suppressWarnings(.p <- .ssWinSolve(.m, .ssWinRepeated(10, 5)))
+      expect_equal(.s$central[1], .p$central[1], tolerance = 1e-6, info = .fun)
+      expect_gt(.s$central[1], 50)
+    }
   })
 
   test_that("overlapping infusions of unconverged cycles keep their own start's sensitivities", {
