@@ -702,6 +702,9 @@
   in a lag when the model reads the time since a dose (`tad()`, `tlast()`,
   `tafd()`, `tfirst()`), and an eta in a dosing modifier of a model that
   pushes doses with `evid_()` (#2219).
+- `integrate()` in a `grid()` model now expands on very large grids (about 65k
+  cells and more), which crashed R with a C stack overflow; the cell sum is
+  grouped in nested chunks of at most 256 terms (#2392).
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
   `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
   an Omega that is a single full block of 3 or more etas flagged the wrong
