@@ -229,6 +229,10 @@ static bool lsKeepKey(std::vector<double> &key, bool write, rx_solve *rx, const 
   }
   return eq;
 }
+void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
+                   const rx_solving_options_ind *ind) {
+  lsKeepKey(key, true, rx, op, ind);
+}
 // the subject's solve table span (the states of every record)
 static size_t lsKeepSolveN(const rx_solving_options *op, const rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
@@ -291,7 +295,9 @@ static int lsKeepQuery(int what, int sub) {
   return inRange && lsKeepDone[(size_t)sub] ? 1 : 0;   // 7
 }
 extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
-  if (what >= 5 && what <= 7) return lsKeepQuery(what, sub);
+  // (liblsoda keeps its record here, the solvers that write rxStepRec.h's in rxStepRec.cpp: a subject has one of them)
+  if (what >= 5 && what <= 7) return std::max(lsKeepQuery(what, sub), rxStepKeepAsk(what, sub));
+  if (what >= 0 && what <= 4) rxStepKeepCtl(what, sub, lay);
   if (what == 0) {   // (a new objective: nothing kept earlier is replayed)
     for (lsKeepSlot &K : lsKeepStore) K.valid = false;
     const size_t n = (size_t)std::max(sub, 0);

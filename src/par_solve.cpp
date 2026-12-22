@@ -53,6 +53,7 @@ extern "C" {
 #include "rxode2_df.h"
 }
 #include "par_solve.h"
+#include "rxStepRec.h"
 #include "tte.h"
 #include "cross.h"
 #include "crossModel.h"
@@ -9694,6 +9695,27 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
                           rxGenericCvodeRhs, (void *)neq, lin);
 }
 
+// the key of a subject's solve: sizes, parameters (no covariates) and tolerances (lsoda_adjoint.cpp)
+void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
+                   const rx_solving_options_ind *ind);
+// est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with a
+// steady-state or a replace / multiply / off / reset dose record keeps none: its reversal solves its own intervals
+static bool rxStepRecDop(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff) {
+  const int nq = rxStepRecWant();
+  if (nq <= 0 || op->stiff != 0 || op->stiff2 > 0 || op->hasDelay ||
+      nq > eff - op->numLin - op->numLinSens - op->numLinCarry) return false;
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (!isDose(ev)) continue;
+    int wh, cmt, wh100, whI, wh0; getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 > EVID0_REGULAR || wh100 != 0) return false;
+  }
+  std::vector<double> key;
+  rxAdjSolveKey(key, rx, op, ind);
+  rxStepRecBegin(nq, 12);
+  rxStepRecKey(rxStepRecHandle(), RX_STEP_REC_DOP853, key.data(), (int)key.size());
+  return true;
+}
 extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                          t_dydt c_dydt,
                          t_update_inis u_inis) {
@@ -9766,6 +9788,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     neq[0] = eff;
     copyLinCmt(neq, ind, op, y);
   };
+  const bool stepRec = rxStepRecDop(rx, op, ind, eff);
   rxStepKeeper keep; // how each segment starts
   // dop853 restarts after a dose: hinit() already starts near the capped
   // kept step, and growing from the cap costs it more steps than hinit()
@@ -9863,6 +9886,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   }
   _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
+  if (stepRec) rxStepRecEnd(solveid, !localBadSolve && ind->rc[0] >= 0 && ind->err == 0);
   ind->solveTime += rxSolveClock() - t0;
 }
 
