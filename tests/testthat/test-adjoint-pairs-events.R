@@ -161,5 +161,12 @@ rxTest({
       })
     )
     .expectPairs(.run(.M, .p3, .evI))
+    # a dropped tangent of a state that moves at the landing time: its total derivative there is its rate times the
+    # lag's derivative, not 0, so the rows are NA, not numbers
+    .Mc <- .mk("alag(central) = exp(-0.7 + 0.3*ecl)")
+    .evC <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
+    .expectPairs(.run(.Mc, .p3, .evC))
+    .Mc$tan[2L, match("depot", .Mc$zn)] <- -1L
+    expect_true(all(is.na(.run(.Mc, .p3, .evC)$pair[[1]])))
   })
 })

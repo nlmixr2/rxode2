@@ -2393,6 +2393,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   struct lsTan { int l, v, m; };
   // a direction the solve carries: some state has its tangent along it.  A tangent a carried direction lacks for a
   // state is structurally zero (the pruned second-order grid drops only those), and every reader below takes it as 0
+  // (at a moving landing time only where the state's own rate is 0 too: lagPrep)
   auto dirCarried = [&](int d) {
     for (int v = 0; v < pr.nB; ++v) if (pr.tan[(size_t)d * pr.nB + v] >= 0) return true;
     return false;
@@ -2500,6 +2501,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
         const int ti = pr.tan[(size_t)d * nb + v];
+        if (ti < 0 && td[d] * lgF[s][v] != 0.0) return -1;   // (its total derivative F tau_d is not zero)
         lgZ[s][(size_t)d * nb + v] = (ti >= 0 ? y[ti] : 0.0) + lgF[s][v] * td[d];
         lgZd[s][(size_t)d * nb + v] = ti >= 0 ? lgF[s][ti] : 0.0;
       }
