@@ -2040,6 +2040,7 @@
 #'   `ssInfusionThreads` (the sensitivities of a steady-state infusion with an eta
 #'   in its rate or duration do not depend on the number of threads), `cmtOff`
 #'   (compartment-off / on and EVID 7 records have first-order and pair rows),
+#'   `sweepMultFdep` (the sweep reverses a multiply record on a compartment whose `f()` reads a direction),
 #'   `lagSsClassic` (an `ss = 1` / `ss = 2` dose in classic EVID form into a
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
@@ -2049,6 +2050,7 @@
 .rxAdjointDoseFixes <- function() {
   c(
     ss2 = TRUE,
+    sweepMultFdep = TRUE,
     lagSs = TRUE,
     lagAddl = TRUE,
     rateDurSs = TRUE,
