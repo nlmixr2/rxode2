@@ -84,6 +84,17 @@ rxTest({
     expect_equal(.got, .solveF(rbind(.d, .row(12, 1, 40, rate = 20))), tolerance = 1e-4)
   })
 
+  test_that("a stop written after the reset keeps the cut start repeat open (#2814)", {
+    .g <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1))
+    # it pairs with that repeat, which the reset cancels
+    .p <- rbind(.g, .row(9, 3, 0), .row(13, 10101, -20))
+    expect_no_warning(.got <- .solve(.p))
+    expect_equal(.got, .solve(rbind(.row(0, 1, 100, 8, 1, rate = 20), .row(9, 3, 0))), tolerance = 1e-4)
+    # ... so a later ss stop could be either's
+    .p <- rbind(.g, .row(10, 3, 0), .ss(10.5, 10109)[1:3, ], .row(11, 10101, -20), .row(14, 10101, -20))
+    expect_warning(etTrans(rbind(.p, .row(40, 0, 0)), .m), "which stop is whose")
+  })
+
   test_that("a reset cutting a stop row that does not repeat with the start row still warns (#2814)", {
     # a different ii: the repeat start at 8 may have the ss stop
     .p <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 10, 1), .row(10, 3, 0), .ss(14, 10109))

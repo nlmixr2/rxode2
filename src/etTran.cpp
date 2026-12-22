@@ -1726,6 +1726,29 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
   o.rep.emplace(time, -1);
 }
 
+// Starts less stops of the hand-encoded fixed-rate infusion records as written
+// (every addl occurrence, no reset), by subject, evid less its flag, and rate.
+// Not 0: a start or stop has no partner, so a stop may be any start's (#2814).
+typedef std::map<std::tuple<int, int, double>, int> etTransClassicBal;
+static void etTransClassicBalance(etTransClassicBal &bal, const IntegerVector &inEvid,
+                                  const IntegerVector &inId, bool hasId,
+                                  const NumericVector &inAmt, const NumericVector &inIi,
+                                  bool hasIi, const IntegerVector &inAddl) {
+  for (int i = 0; i < inEvid.size(); ++i) {
+    int evid = inEvid[i];
+    double amt = inAmt[i];
+    if (IntegerVector::is_na(evid) || evid < 100 || ISNAN(amt) || amt == 0) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR) continue;
+    double ii = hasIi && !ISNAN(inIi[i]) ? inIi[i] : 0.0;
+    int addl = IntegerVector::is_na(inAddl[i]) ? 0 : inAddl[i];
+    int n = _rxAddlCount(ii, addl);
+    bal[std::make_tuple(hasId ? inId[i] : 1, evid - _rxRawFlg(evid), std::fabs(amt))] +=
+      amt > 0 ? n : -n;
+  }
+}
+
 // A reset cut the repeats of hand-encoded fixed-rate stop `evid` (interval ii,
 // nOcc occurrences) after the first nOut.  When that row repeats with its start
 // row, the start repeats left have no stop in the table: they are not open, and
@@ -2984,6 +3007,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<std::pair<int,int>> addlParents;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
   etTransClassicSsState classicSs;          // see etTransClassicSsLink()
+  etTransClassicBal classicBal;             // see etTransClassicBalance()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
@@ -4239,8 +4263,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         if (ctime > addlStop) break;
       }
+      // only when the table as written leaves no stop for another start
       if (classicEvid && rep < nOcc) {
-        etTransClassicSsCut(classicSs, cid, cevid, camt, rep, nOcc, cii, infPairs);
+        if (classicBal.empty()) {
+          etTransClassicBalance(classicBal, inEvid, inId, idCol != -1, inAmt, inIi,
+                                iiCol != -1, inAddl);
+        }
+        if (classicBal[std::make_tuple(cid, cevid - _rxRawFlg(cevid), std::fabs(camt))] == 0)
+          etTransClassicSsCut(classicSs, cid, cevid, camt, rep, nOcc, cii, infPairs);
       }
     }
   }

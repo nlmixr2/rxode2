@@ -2197,7 +2197,8 @@
   steady-state record at its own time, nor an `addl` repeat stop any start
   at its time (#2782).
 - When a reset cancels the `addl` repeats of such a stop row but not an
-  earlier repeat of its start row, that start no longer counts as open, so a
+  earlier repeat of its start row, and the table as written has no stop to
+  spare, that start no longer counts as open, so a
   later lagged steady-state infusion keeps its own stop and solves, without a
   warning (#2814).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
