@@ -10,12 +10,10 @@
 
 ## New features
 
-- The pure `linCmt()` solve (`ind_linCmt0`) can record the tape of rxode2lincmt's costate-sweep kernel and hand it to a
-  registered callback after the last record: `rxode2LinCmtAdjSet()` arms the callback and `rxode2LinCmtAdjGrad()`
-  returns the gradient of a weighted sum of the central amounts over the model parameters, including the
-  bioavailability, lag time, rate and duration of the dose records (pointer table entries 149 and 150, header
-  `rxode2LinCmtAdj.h`).  Nothing is armed by default and the solve is unchanged.  A subject with a steady-state dose
-  is declined with a message (`why = 3`).  Needs an rxode2lincmt with the sweep entries; nlmixr2est does not call it yet.
+- The pure `linCmt()` solve can record the tape of rxode2lincmt's costate sweep and hand each solved subject to a
+  registered callback after its last record: `rxode2LinCmtAdjSet()` (pointer table entry 149, header
+  `rxode2LinCmtAdj.h`) arms it.  Nothing is armed by default and the solve is unchanged.  Needs an rxode2lincmt with
+  the sweep's entry points.
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
   and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.

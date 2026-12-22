@@ -29,7 +29,7 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "linCmtDiffConstant.h"
 #include "linCmtSensType.h"
-#include "linCmtAdjDriver.h"
+#include "linCmtAdj.h"
 
 #define SORT gfx::timsort
 
