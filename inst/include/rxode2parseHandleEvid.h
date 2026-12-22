@@ -4109,11 +4109,15 @@ static inline int handle_evid(int evid, int neq,
             _esGOverlay(id, xout, yp, _ns, _np, _rxEsNParam2, neq, cmt, _esGPre, ind);
           }
           double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
+          // f() and its derivatives are read at the pre-event state and
+          // sensitivities, which the rows below change (#2810)
+          double *_esYF = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
+          if (_esYF != NULL) memcpy(_esYF, yp, (size_t)neq * sizeof(double));
           // ddelta row (bioavailability)
           if (dF != NULL) {
             double *_dFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             if (_dFB != NULL) {
-              dF(id, xout, yp, _dFB);
+              dF(id, xout, _esYF != NULL ? _esYF : yp, _dFB);
               for (int _p = 0; _p < _np; _p++) {
                 yp[_ns + _p * _ns + cmt] += _esRawAmt * _dFB[cmt * _np + _p];
               }
@@ -4149,7 +4153,7 @@ static inline int handle_evid(int evid, int neq,
             int _np2 = _rxEsNParam2;
             double *_d2FB = (double*) calloc((size_t)_ns * _np * _np2, sizeof(double));
             if (_d2FB != NULL) {
-              d2FEs(id, xout, yp, _d2FB);
+              d2FEs(id, xout, _esYF != NULL ? _esYF : yp, _d2FB);
               for (int _i2 = 0; _i2 < _np; _i2++) {
                 for (int _i3 = 0; _i3 < _np2; _i3++) {
                   _esAdd2(yp, _ns, _np, _np2, _i2, _i3, cmt,
@@ -4276,7 +4280,7 @@ static inline int handle_evid(int evid, int neq,
               _esJcolL = (double*) calloc((size_t)_ns, sizeof(double));
               _esDFQL = (double*) calloc((size_t)_ns * _np2, sizeof(double));
               if (_esJcolL != NULL) _esJacColF(id, xout, yp, cmt, _ns, neq, _esJcolL, NULL, ind);
-              if (_esDFQL != NULL && dFQEs != NULL) dFQEs(id, xout, yp, _esDFQL);
+              if (_esDFQL != NULL && dFQEs != NULL) dFQEs(id, xout, _esYF != NULL ? _esYF : yp, _esDFQL);
             }
             // matExp()/indLin() only: the full physical ns x ns Jacobian
             // (row-major, J[k][l] = _esFullJac[k*ns+l]), needed for the
@@ -4412,6 +4416,7 @@ static inline int handle_evid(int evid, int neq,
           if (_esDydtPre != NULL) free(_esDydtPre);
           if (_esSensPre != NULL) free(_esSensPre);
           if (_esSalt != NULL) free(_esSalt);
+          free(_esYF);
           if (_esGPre != NULL) free(_esGPre);
           if (_esGPost != NULL) free(_esGPost);
         }
