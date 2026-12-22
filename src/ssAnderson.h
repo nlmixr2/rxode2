@@ -74,7 +74,7 @@ public:
     }
     na = (int)idx.size();
     if (na == 0) return;
-    fMax.assign(na, 0.0);
+    rxMemAssign(fixed, fMax, na, 0.0);
     maxRatio = RXSS_ANDERSON_MAXRATIO;
     for (int j = 0; j < na; j++) {
       if (ssRtol[idx[j]] > 0.0 && 0.1/ssRtol[idx[j]] < maxRatio) {

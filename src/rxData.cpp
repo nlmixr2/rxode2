@@ -9691,7 +9691,7 @@ static std::vector<int> rxSensDepth(const std::vector<std::string> &state) {
   }
   std::vector<int> depth;
   if (base.size() == state.size()) return depth;
-  depth.resize(state.size(), 0);
+  rxMemResize(fixed, depth, state.size(), 0);
   for (size_t k = 0; k < state.size(); k++) {
     const std::string &cur = state[k];
     if (!rxSensStart(cur, "rx__sens_")) continue;
