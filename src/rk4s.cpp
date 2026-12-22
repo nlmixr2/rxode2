@@ -8126,8 +8126,8 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
 }
 
 // .rxOneStepCtl(TRUE): dop853s and radauiia5s take the plain solver's own steps (rks_plain_take(); not for delay()),
-// ros4s steps by its embedded error (off: the fixed step hmin / 0.01), the other adaptive methods carry the predicted step across intervals;
-// off (the default) keeps every one-step driver as it was
+// ros4s steps by its embedded error (off: the fixed step hmin / 0.01), the other adaptive methods carry the predicted
+// step across intervals; off (the default) keeps every one-step driver as it was
 static thread_local rxStepKeeper *rk4sKeep = NULL;   // dop853's step keeper for this subject's solve (option on)
 extern "C" SEXP _rxode2_rxOneStepCtl(SEXP onS) {
   const int old = rk4sCtlOn;
@@ -11391,7 +11391,8 @@ struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 // the kept steps of this subject's own objective solve, for its reversal until the solve is over
 struct rk4sReplayScope {
   rxStepReplay r; int sub;
-  rk4sReplayScope(bool on, int method, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind, int sub_)
+  rk4sReplayScope(bool on, int method, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind,
+                  int sub_)
     : sub(on ? sub_ : -1) {
     if (!on || method == 0 || !rxStepKeepAsk(8, sub)) return;
     std::vector<double> key; rxAdjSolveKey(key, rx, op, ind);
