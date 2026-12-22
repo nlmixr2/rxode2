@@ -10,6 +10,9 @@
 
 ## New features
 
+- The backward sweep of the exact outer Hessian (`liblsoda`) sums each second-derivative entry once, for
+  one of its two variables, instead of twice.  Values agree to round-off.
+
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
   and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.
