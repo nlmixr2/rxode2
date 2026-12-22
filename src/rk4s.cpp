@@ -27,8 +27,8 @@ static thread_local rx_solving_options_ind *rk4sDsInd = NULL;
 static thread_local double rk4sDsT0 = 0.0, rk4sDsT1 = 0.0;
 // Is the stage time t at the step's end t1?  A node summed from the A row can miss 1 by rounding (dop853s); the node
 // itself is kept, so the solve is unchanged, and only the side delay() reads is decided with this tolerance.  The
-// part growing with |t1| is limited to a fraction of the step, so that at large times an interior node (the closest
-// is 0.9995) is not taken for the end.
+// part growing with |t1| is limited to a fraction of the step, so that at large times an interior node (tmy7ss's
+// 0.9995) is not taken for the end.
 static inline bool rk4sAtStepEnd(double t, double t0, double t1) {
   double h = fabs(t1 - t0);
   return fabs(t - t1) <= std::min(1e-12 * h + 4 * DBL_EPSILON * fabs(t1), 1e-4 * h);
