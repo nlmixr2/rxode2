@@ -2126,6 +2126,9 @@ double maxAtolRtolFactor = 0.1;
 // before the flag): ros54p evaluates df/dt only then or with a covariate
 // changing over the interval
 extern "C" int rxModelTimeDep = 1;
+// the model's d/dt() reads lag()/diff()/... (flags["histRec"]), which steps at
+// every record: the lsoda-family solvers stop and restart at each one
+extern "C" int rxModelHistRec = 0;
 // the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
 // 1 until a solve sets it, so updateSolve() keeps its push state then
 extern "C" int rxModelEvidPush = 1;
@@ -7797,6 +7800,8 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       SEXP _fl = mvRaw.size() > RxMv_flags ? VECTOR_ELT(mvRaw, RxMv_flags) : R_NilValue;
       rxCrossSetN((TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_nCross) ?
                   INTEGER(_fl)[RxMvFlag_nCross] : 0);
+      rxModelHistRec = (TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_histRec) ?
+        INTEGER(_fl)[RxMvFlag_histRec] : 0;
       if (mvRaw.size() > RxMv_state) rxCrossSetCopies(mvRaw[RxMv_state]);
       // nsub/nsim are restored with the solve (nSize only with a solve state)
       rxCrossAlloc((int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1)));
@@ -8141,6 +8146,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
+    rxModelHistRec = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_histRec) ?
+      INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_histRec] : 0;
     // crossTime()/crossValue() call sites (none in models parsed before them)
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
