@@ -7205,6 +7205,12 @@ void handleSS(int *neq,
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : _rawR * ssRawDur(dur, _f, durRaw);
             _adjSSinfFixW2 = 0.0;
             _adjSSinfLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi;
+            if (isSsLag && dur == 0) {
+              // f() = 0 gives nothing: a zero rate over part of the period, since
+              // the lagged period needs a duration between 0 and ii
+              _adjSSinfDur = _adjSSinfDur2 = 0.5*curIi;
+              _adjSSinfRate = 0.0;
+            }
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur(): the effective ON rate is R = F*amt/D (the
             // bioavailability-adjusted amount, matching the non-ss dual's getAmt);
