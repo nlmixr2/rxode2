@@ -1757,11 +1757,15 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     // a start at this time is not open yet; a stop at it is left to a stop
     // record at it, or to a later record as an earlier stop
     if (r->first == time && (r->second > 0 || amt > 0)) break;
-    // nor is a back-to-back series' first repeat, rounded just before its stop
-    // row (#2815)
+    // nor is one rounded just before a back-to-back series' stop row, along
+    // with that series' first repeat; repeat stops at this time still count
+    // (#2815)
     if (amt < 0 && ser == 1 && r->second > 0 && !o.serStarts.empty() &&
-        r->first == o.serStarts.front().first &&
-        etTransClassicSsSameTime(r->first, time)) break;
+        etTransClassicSsSameTime(o.serStarts.front().first, time) &&
+        etTransClassicSsSameTime(r->first, time)) {
+      ++r;
+      continue;
+    }
     if (r->first == time && amt < 0) {
       if (o.n - atNow > nCo + 1) nCo++; // else it closes nothing
     } else if (r->second > 0) {
