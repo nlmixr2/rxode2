@@ -38,6 +38,17 @@ rxTest({
     # (the step matrix has loops of compile-time size up to 8 states)
     eight = .tissues(8L),
     nine = .tissues(9L),
+    # depot reads the later state periph strongly, so the step matrix needs a row swap when it is inverted
+    swap = list(
+      txt = paste(
+        "d/dt(depot) = -exp(lka)*depot + 50*periph",
+        "d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central",
+        "d/dt(periph) = exp(lq) - exp(lq-lv2)*periph",
+        sep = "\n"
+      ),
+      cs = c("lka", "lcl", "lv"),
+      p = c(lka = log(1.2), lcl = log(3), lv = log(30), lq = log(2), lv2 = log(40))
+    ),
     oral = list(
       txt = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central",
       cs = c("lka", "lcl", "lv"),
@@ -138,7 +149,7 @@ rxTest({
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   .S <- lapply(.mods, .setup)
 
-  test_that("the small-block reversal equals the dense one to round-off (2, 3, 8, 9 states / 3 etas, infusion, ss)", {
+  test_that("the small-block reversal equals the dense one to round-off (2, 3, 8, 9 states / 3 etas, row swaps, infusion, ss)", {
     for (.mn in names(.mods)) {
       for (.en in names(.evs)) {
         .ev <- .mkev(.evs[[.en]])
