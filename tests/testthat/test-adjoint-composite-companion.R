@@ -111,6 +111,8 @@ rxTest({
         label = .m
       )
     }
+    # liblsodaadj takes every step itself: a secondary changes nothing
+    expect_equal(.ccGrad(.ns, "liblsodaadj+ros43s", .p), .ccGrad(.ns, "liblsodaadj", .p))
   })
 
   test_that("a composite refuses a text whose blocks neither the lhs nor the companion carries", {
