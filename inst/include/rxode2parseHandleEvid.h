@@ -1573,12 +1573,19 @@ static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, in
   long k = _esOnYFind(ind, pos >= 0 ? ind->ix[pos] : pos, neq);
   return k < 0 ? y : &_esOnYs()[k + 4];
 }
+// The state the windows an armed ss dose pushed read their tables at: the one its
+// last start in handleSS() read them at, as that start's rate is the one they push
+// (#2777); `y` when none is armed or kept (a fixed rate).
+static inline double *_esSSY(rx_solving_options_ind *ind, double *y, int neq) {
+  long k = _esSSRec == INT_MIN ? -1 : _esOnYFind(ind, _esSSRec, neq);
+  return k < 0 ? y : &_esOnYs()[k + 4];
+}
 // the state the tables of a modeled (K >= 0) or fixed-duration window switch are
 // read at: its start's (onPos at a modeled stop, ind->esFIdx at a fixed duration's,
-// the current record at the start).  A fixed duration's pushed as a fixed rate
-// (steady state) keeps no state.
+// the current record at the start, _esSSY() for a pushed steady-state window).
 static inline double *_esWinY(rx_solving_options_ind *ind, int K, int stop, int onPos,
                               double *y, int neq) {
+  if (_esSSRec != INT_MIN) return _esSSY(ind, y, neq);
   if (K >= 0) return _esOnY(ind, stop ? onPos : ind->idx, y, neq);
   if (ind->whI != EVIDF_INF_DUR) return y;
   if (!stop) return _esOnY(ind, ind->idx, y, neq);
@@ -2366,7 +2373,8 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
 // Forcing d(rate)/dp one pushed steady-state window (rate R) adds at its start and
 // removes at its stop (sgn = +1/-1) in the sensitivity compartments of `cmt`: a
 // fixed duration (R/F)*dF/dp, a modeled dur() Q (amt*dF/dp - R*dQ/dp)/Q, a
-// modeled rate() dQ/dp.  Only the armed kind (handleSS) acts.
+// modeled rate() dQ/dp.  Only the armed kind (handleSS) acts.  `yp` is the state the
+// armed dose's start read (_esSSY()).
 // The armed dose's dF/dp row (read by handleSS where f() was read) into FB's cmt row
 static inline void _esSSLoadFB(int cmt, double *FB) {
   if (_esSSdF == NULL) return;
@@ -3826,6 +3834,7 @@ static inline int handle_evid(int evid, int neq,
       // start added (rxode2#1568).
       // load the armed ss dose that pushed this record (_esSSStore() below)
       int _esMine = _esOn() ? _esSSSelect(ind) : 0;
+      double *_esYSS = _esMine ? _esSSY(ind, yp, neq) : yp;
       if (tmp < 0.0 && ind->idx < 0 && ind->infDurOnN > 0 && !(_esMine && _esSSDDurOffCmt == cmt)) {
         int _ns = _infDurOnNs();
         double _rateOn;
@@ -3900,7 +3909,7 @@ static inline int handle_evid(int evid, int neq,
           (_esSSDDurOffCmt == cmt || _esSSDurOffCmt == cmt || _esSSRateOffCmt == cmt)) {
         // a pushed fixed-duration window with f() = 0 starts at +0 and stops at -0
         if (tmp > 0.0 || (tmp == 0.0 && copysign(1.0, tmp) > 0.0)) {
-          _esSSForce(ind, id, cmt, tmp, xout, yp, InfusionRate, 1.0);
+          _esSSForce(ind, id, cmt, tmp, xout, _esYSS, InfusionRate, 1.0);
           // second order opens the window as the kind it is
           if (_esSSDDurOffCmt == cmt) {
             _esWinK = _ES_WIN_DDUR;
@@ -3913,7 +3922,7 @@ static inline int handle_evid(int evid, int neq,
             _esTF = _esSSFT0;
           }
         } else if (_esSSDDurOffCmt == cmt) {
-          _esSSForce(ind, id, cmt, -tmp, xout, yp, InfusionRate, -1.0);
+          _esSSForce(ind, id, cmt, -tmp, xout, _esYSS, InfusionRate, -1.0);
           _esWinK = _ES_WIN_DDUR;
           _esWinA = _esSSAmt;
           _esTF = _esSSFT0;
@@ -3946,12 +3955,12 @@ static inline int handle_evid(int evid, int neq,
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _esAmt = _esSSAmt;
-        double _esDur = durEsFn(id, cmt, _esAmt, _esSSFT0, yp);
+        double _esDur = durEsFn(id, cmt, _esAmt, _esSSFT0, _esYSS);
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL && _esFB != NULL) {
-            dDurEs(id, _esSSFT0, yp, _esB);
+            dDurEs(id, _esSSFT0, _esYSS, _esB);
             _esSSLoadFB(cmt, _esFB);
             for (int _p = 0; _p < _np; _p++) {
               double _esDDur = _esB[cmt * _np + _p];
@@ -3982,7 +3991,7 @@ static inline int handle_evid(int evid, int neq,
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) _esSSLoadFB(cmt, _esFB);
         if (_esB != NULL && _rrate != 0.0) {
-          dRateEs(id, _esSSFT0, yp, _esB);
+          dRateEs(id, _esSSFT0, _esYSS, _esB);
           for (int _p = 0; _p < _np; _p++) {
             InfusionRate[_ns + _p * _ns + cmt] -= _esB[cmt * _np + _p];
             double _jmp = -(_amtEff / _rrate) * _esB[cmt * _np + _p];
@@ -3998,11 +4007,11 @@ static inline int handle_evid(int evid, int neq,
         _esTF = _esSSFT0;
         _esSSOffDone(&_esSSRateOffCmt);
       }
-      if (_esMine) _esSSStore();
       // second order at the switch (alag, and f() moving the stop)
       // a -0 stop (f() = 0 fixed duration) closes its window too
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
+      if (_esMine) _esSSStore();
       ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
