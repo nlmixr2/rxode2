@@ -1812,6 +1812,11 @@
 
 ### Solving
 
+- An infusion with its rate in the data (`rate=`) into a compartment whose
+  `f()` reads a state now solves: `f()` is read when the infusion starts, as
+  for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe
+  more items produce NA" (#2890).
+
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
