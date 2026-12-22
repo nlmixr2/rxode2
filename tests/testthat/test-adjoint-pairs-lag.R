@@ -262,3 +262,9 @@ rxTest({
     }
   })
 })
+
+rxTest({
+  test_that("the lagged steady-state pair rows are reported to nlmixr2est", {
+    expect_true(.rxAdjointDoseFixes()[["sweepLagSs"]])
+  })
+})

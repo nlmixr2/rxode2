@@ -2044,7 +2044,9 @@
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
-#'   moved by a modeled `alag()` has its lag term; both engines)
+#'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `sweepLagSs` (the pair rows of the second-order sweep take the lag into the
+#'   steady-state period: a lagged `ss = 1` / `ss = 3` dose is exact)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2067,7 +2069,8 @@
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
     lagSsClassic = TRUE,
-    lagSsInf = TRUE
+    lagSsInf = TRUE,
+    sweepLagSs = TRUE
   )
 }
 
