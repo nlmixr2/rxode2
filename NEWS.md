@@ -1568,7 +1568,7 @@
   state are now right in the direction of a parameter-dependent `alag()`; they
   missed how the state at the dose changes with the lag (#2810).
 - The first- and second-order event sensitivities of a fixed-duration infusion
-  whose `f()` reads a state are now right: its stop reads `f()`'s derivatives at
+  (not at steady state) whose `f()` reads a state are now right: its stop reads `f()`'s derivatives at
   the state its start read them at, and both include how that state changes with a
   parameter-dependent `alag()` (#2810).
 - The second-order event sensitivities of a bolus now keep the second derivative

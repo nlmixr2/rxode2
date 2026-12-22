@@ -1455,10 +1455,12 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
-// Returns the index it registered the dose at, -1 when it registered none.
+// Returns the index it registered the dose at, -1 when it registered none.  yF:
+// the state a fixed duration's start read dF/dp at, so its stop removes the
+// forcing the start added (#2810).
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                             int extraN0, double dur, double t0, double xout,
-                            double *yp) {
+                            double *yp, double *yF) {
   if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
@@ -1470,7 +1472,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
+  if (!esSSFilldF(ind, id, cmt, tF, whI == EVIDF_INF_DUR ? yF : yp, _esSSdFAllS.p + k * np)) return -1;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
@@ -1552,7 +1554,7 @@ struct esSSFullIiBuf {
 static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
                                  double dur, double t0, double xout, double *yp, double f,
                                  const double *dFr) {
-  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp, yp);
   if (k < 0) {
     rxSolverFail(ind);
     return;
@@ -6720,6 +6722,7 @@ void handleSS(int *neq,
     // the modeled infusion runs to its own stop record (ssModeledStopKept())
     bool keepStop = false;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
+    bool ssInlineOn = false;            // the infusion's start is handled here, not pushed
     esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
@@ -7381,6 +7384,7 @@ void handleSS(int *neq,
           doNoLag = true;
         }
         if (doNoLag) {
+          ssInlineOn = true;
           // a modeled infusion re-read at each data record (rxode2#1586) ends
           // at its own stop record, which the re-read moves, as when it is not
           // steady state (rxode2#2629)
@@ -7437,7 +7441,10 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
-    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
+    if (isRateDose && !doSSinf) {
+      armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp,
+                ssInlineOn ? _esOnY(ind, bi, yp, neq[0]) : yp);
+    }
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.
