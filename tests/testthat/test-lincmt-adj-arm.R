@@ -51,4 +51,29 @@ rxTest({
     .ode <- rxode2("d/dt(depot) <- -ka * depot; d/dt(central) <- ka * depot - cl / v * central; cp <- central / v")
     expect_identical(.armed(.ode, .ev, .par, 6L)$calls, integer(6))
   })
+
+  # A steady state may stop at a few iterated doses that agree to ssAtol/ssRtol.  The tape follows the closed form
+  # only, so an armed solve must take that one, whatever the tolerance.
+  test_that("an armed solve takes the closed-form steady state, not the iterated one", {
+    .mod <- rxode2("cp <- linCmt(cl, v)")
+    .k <- 0.1
+    .tau <- 12
+    .t <- c(1, 5, 11)
+    .bolus <- 100 / 10 * exp(-.k * .t) / (1 - exp(-.k * .tau))
+    # infusion of 4 h at rate 25 into 10 L, read after its end
+    .inf <- 25 / (.k * 10) * (1 - exp(-.k * 4)) * exp(-.k * (.t - 4)) / (1 - exp(-.k * .tau))
+    for (.ss in 1:2) {
+      for (.rate in c(0, 25)) {
+        .ev <- et(amt = 100, rate = .rate, ss = .ss, ii = .tau) |> et(.t)
+        .use <- if (.rate > 0) .t > 4 else rep(TRUE, 3)
+        .want <- (if (.rate > 0) .inf else .bolus)[.use]
+        .err <- function(sim) max(abs(sim$cp[.use] / .want - 1))
+        .plain <- rxSolve(.mod, c(cl = 1, v = 10), .ev, returnType = "data.frame", ssAtol = 1e-2, ssRtol = 1e-2)
+        .r <- .armed(.mod, .ev, c(cl = 1, v = 10), 1L, ssAtol = 1e-2, ssRtol = 1e-2)
+        expect_gt(.err(.plain), 1e-9) # the case does stop at the iterated steady state
+        expect_lt(.err(.r$sim), 1e-12)
+        expect_identical(.r$calls, 1L)
+      }
+    }
+  })
 })
