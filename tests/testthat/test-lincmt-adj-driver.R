@@ -449,6 +449,8 @@ rxTest({
     }
     expect_identical(r$why, 0L)
     expect_equal(unname(r$grad), vapply(1:3, function(i) .cfd(fa, pa, i), 0), tolerance = 1e-6)
+    # what callers require of the driver (nlmixr2est declines one without them)
+    expect_true(all(c("mainBind", "firstObs") %in% r$caps))
     # a pre-dose observation at the first record time (listed before the dose): the initial amount, not the dose
     e0 <- .ivEv(c(0, 0, 1, 4, 8), c(0L, 1L, 0L, 0L, 0L), c(0, 100, 0, 0, 0))
     w0 <- c(0.9, 1, -0.5, 0.7)
