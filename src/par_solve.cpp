@@ -6544,6 +6544,8 @@ void handleSS(int *neq,
     }
     // the infusion rates at the record (with its own infusion, already on), for the lag terms of an ss = 2 record
     // (esSS2LagFix())
+    // rateOwn: the record's own part of them, read at the state before it
+    double rateOwn = rateOn;
     std::vector<double> esRate0;
     if (doSS2 && _esOn()) rxMemAssign(fixed, esRate0, ind->InfusionRate, ind->InfusionRate + neq[0]);
     // First Reset
@@ -6668,7 +6670,7 @@ void handleSS(int *neq,
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
         if (op->adjoint) _adjSS2add = ssAdd;
         // the added regimen is a constant steady state, f(x_ss) = 0: its lag terms are esSS2LagFix()'s too (#2440)
-        ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOn, !isSsLag && !doSSinf);
+        ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOwn, !isSsLag && !doSSinf);
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
@@ -7173,7 +7175,7 @@ void handleSS(int *neq,
       if (op->adjoint) _adjSS2add = ssAdd;
       // a duration longer than ii has several of its regimen's infusions running at the record, the record's own
       // being one of them (#2440)
-      double esOwn = skipDosingEvent ? rateOn : ind->InfusionRate[ind->cmt];
+      double esOwn = (skipDosingEvent || isFixedDur) ? rateOwn : ind->InfusionRate[ind->cmt];
       ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), esOwn, !isSsLag);
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){
