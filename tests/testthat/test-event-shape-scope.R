@@ -32,6 +32,11 @@ rxTest({
       "  UNPROTECT(1);",
       "  return ret;",
       "}",
+      "SEXP shapenome(void) {",
+      "  t_getRx gr = (t_getRx) R_GetCCallable(\"rxode2\", \"getRxSolve_\");",
+      "  gr()->fns.me = NULL;",
+      "  return R_NilValue;",
+      "}",
       "typedef int (*t_thr)(const void *, int);",
       "SEXP shapethr(SEXP buf) {",
       "  t_thr f = (t_thr) R_GetCCallable(\"rxode2\", \"rxode2EventSensThreadShape\");",
@@ -308,7 +313,7 @@ rxTest({
     .m2 <- .jac(3)
     .p <- c(ka = 1, k = 0.3, tl = 0.4)
     .ev <- et(amt = 100, cmt = "a1") |> et(c(1, 2, 4))
-    # the shape of .m1, reading the Jacobian column from calc_jac as for matExp()
+    # the shape of .m1, reading the Jacobian column from calc_jac as for a matExp() model without ME()
     .load <- function() {
       expect_true(rxEventSensLoadModel(.m1))
       .d <- .rxGetEventSensDims()
@@ -324,12 +329,14 @@ rxTest({
     }
     rxSolve(.m1, .p, .ev, .setupOnly = 1L)
     .load()
+    .Call(.sh$dll$shapenome)
     .ref <- .Call(.sh$dll$shapesh, rxModelVars(.m1)$trans)
     rxSolveFree()
     rxEventSensDeactivate()
     # the other model is the installed one
     rxSolve(.m2, .p, .ev, .setupOnly = 1L)
     .load()
+    .Call(.sh$dll$shapenome)
     .got <- .Call(.sh$dll$shapesh, rxModelVars(.m1)$trans)
     expect_equal(.got, .ref, tolerance = 1e-6)
   })
