@@ -3007,11 +3007,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // inverse (Mi), the vectors solved level by level, the coupling of a level from one more transposed period.  The
   // constant state of a continuous infusion solves f(Y_ss, p) + R = 0: the term is -(J^-T lam)' D2f[W_a, W_b] at Y_ss.
   // One per steady state of the subject (_lsSsAll), built on first use.
-  struct lsSsP { int st = 0, bCmt = -1; double bAmt = 0.0; rk4s_rec rec; rksTableau tab; std::vector<double> pc, Mi;   // st: 0 not built, 1 ready, 2 cannot be formed; pc: the companion's states at every stage
-                 double lag = -1.0; size_t lagStep = 0; std::vector<double> yLag;
-                 // (lag ..: a lagged bolus: its time in the period, the steps before it, the state after it)
-                 // the forcings and jumps of an infusion whose modifiers read a direction (ssInfPeriod)
-                 std::vector<double> mult; std::vector<lsPF> fs; std::vector<std::pair<size_t, std::vector<double> > > G;
+  struct lsSsP { int st = 0, bCmt = -1; double bAmt = 0.0; rk4s_rec rec; rksTableau tab;
+                 std::vector<double> pc, Mi, mult; std::vector<lsPF> fs;
+                 // st: 0 not built, 1 ready, 2 cannot be formed; pc: the companion's states at every stage; an
+                 // infusion that reads a direction: fs its rate's forcing, mult the copies running in every step, G
+                 // the terms of its start and stop (before step first)
+                 std::vector<std::pair<size_t, std::vector<double> > > G;
+                 double lag = -1.0; size_t lagStep = 0; std::vector<double> yLag;   // a lagged bolus: its time in the period, the steps before it, the state after it
                  std::vector<double> Pi; };   // the quantities a period keeps (lsKeptProj; empty: none)
   std::vector<lsSsP> ssPs(_lsSsAll.size());
   size_t ssPper = 0;
@@ -3411,20 +3413,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // A lagged regimen (alag() of the dosed compartment, as the first-order record): the snapshot is the periodic state
         // at the record's time, before the dose lands.  A bolus: flow lag, the dose, flow ii - lag (its pair term at the
         // dose, ssPairX); an infusion runs on [lag, lag + dur) of each period, and on [0, lag + dur - ii) from the earlier
-        // dose when that passes ii.  An ss = 2 regimen, an infusion that overlaps itself and a bolus whose compartment is
-        // not found are not formed
+        // dose when that passes ii (ssInfPeriod's when a dosing modifier reads a direction: any lag, overlap or ss = 2).  An
+        // ss = 2 bolus, a bolus whose compartment is not found and, without ssInfPeriod, an ss = 2 infusion or one that
+        // overlaps itself are not formed
         const bool lagged = S.lag >= 0.0;
         // (a lagged record sits at its landing time: the snapshot has its compartment and amount)
         if (lagged && S.bolusIi > 0.0) { Q.bCmt = S.dcmt >= 0 && S.dcmt < nBase ? S.dcmt : -1; Q.bAmt = S.amt; }
         if (lagged && S.bolusIi > 0.0 && (S.ss2 || Q.bCmt < 0)) return;
-        double iiI = 0.0, tS = 0.0; bool wrap = false, plain = true;
-        if (lagged && S.bolusIi <= 0.0) {
-          iiI = S.dur + S.dur2;
-          const double eps = 1e-12 * std::max(1.0, iiI);
-          if (S.cmt < 0 || S.cmt >= nBase) return;
-          plain = S.rate2 == 0.0 && S.dur > 0.0 && S.dur < iiI - eps && S.lag < iiI - eps;
-          tS = S.lag + S.dur; wrap = tS > iiI - eps; if (wrap) tS -= iiI; if (tS < eps) tS = 0.0;
-        }
         if (lagged && S.bolusIi > 0.0 && S.lag >= S.bolusIi) return;
         // the period from Y_ss: the flow over ii from the state after an ss bolus; an ss infusion's two phases
         std::vector<double> yEnd;
@@ -3445,20 +3440,23 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             rxMemAssign(adjointSweep, Q.yLag, y.begin(), y.begin() + nBase);
             rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), S.lag, S.bolusIi, &Q.rec, scr);
           } else if (lagged) {
-            // an infusion whose modifiers read a direction has its own period (#2882); else the lagged one (#2420)
-            mvI = ssInfPeriod(S, Q, neq2, neqOde, y, scr);
-            // (without such a modifier a lagged ss = 2 dose, or one that overlaps itself, is not formed)
-            if (mvI == 0 && (S.ss2 || !plain)) return;
+            // a dosing modifier reads a direction: ssInfPeriod; else the constant lag's rate steps
+            mvI = S.cmt >= 0 && S.cmt < nBase ? ssInfPeriod(S, Q, neq2, neqOde, y, scr) : -1;
+            const double iiI = S.dur + S.dur2, eps = 1e-12 * std::max(1.0, iiI);
+            if (mvI == 0 && ((S.ss2 && S.lag > 0.0) || S.rate2 != 0.0 || S.dur <= 0.0 || S.dur >= iiI - eps ||
+                             S.lag >= iiI - eps)) mvI = -1;
             if (mvI == 0) {
-            const double eps = 1e-12 * std::max(1.0, iiI);
-            std::pair<double, double> ch[2] = {std::make_pair(S.lag, S.rate), std::make_pair(tS, -S.rate)};   // (time, rate change)
-            if (ch[1].first < ch[0].first) std::swap(ch[0], ch[1]);
-            double t = 0.0, cur = wrap ? S.rate : 0.0;
-            for (int e = 0; e < 3; ++e) {
-              const double tE = e < 2 ? ch[e].first : iiI;
-              if (tE > t + eps) { ind->InfusionRate[S.cmt] = cur; rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), t, tE, &Q.rec, scr); t = tE; }
-              if (e < 2) cur += ch[e].second;
-            }
+              double tS = S.lag + S.dur; const bool wrap = tS > iiI - eps;
+              if (wrap) tS -= iiI;
+              if (tS < eps) tS = 0.0;
+              std::pair<double, double> ch[2] = {std::make_pair(S.lag, S.rate), std::make_pair(tS, -S.rate)};   // (time, rate change)
+              if (ch[1].first < ch[0].first) std::swap(ch[0], ch[1]);
+              double t = 0.0, cur = wrap ? S.rate : 0.0;
+              for (int e = 0; e < 3; ++e) {
+                const double tE = e < 2 ? ch[e].first : iiI;
+                if (tE > t + eps) { ind->InfusionRate[S.cmt] = cur; rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), t, tE, &Q.rec, scr); t = tE; }
+                if (e < 2) cur += ch[e].second;
+              }
             }
           } else if (S.bolusIi > 0.0) rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), 0.0, S.bolusIi, &Q.rec, scr);
           else if (S.cmt >= 0 && S.cmt < nBase) {
@@ -3475,7 +3473,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           // a lagged period closes on the snapshot (the solve's periodic state): else the record is not the solve's map (as
           // for a bioavailability that reads a direction, whose regimen also doses the tangents' copies: not replayed here,
           // nlmixr2/rxode2#2193)
-          if (lagged) {
+          if (lagged && mvI == 0) {
             double dmax = 0.0, sc = 1e-300;
             for (int j = 0; j < nBase; ++j) { dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j])); }
             if (dmax > 1e-6 * sc) return;

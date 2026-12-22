@@ -164,12 +164,15 @@ rxTest({
     .M <- .mk(c(.ff, "alag(central) = exp(-0.4 + 0.2*eka + 0.1*eka*ecl)"))
     # a lag of more than one interval, a modeled duration
     .Md <- .mk(c(.ff, "alag(central) = 4.3*exp(0.2*eka)", "dur(central) = exp(0.7 + 0.4*eka - 0.2*ecl)"))
+    # a modeled duration longer than ii
+    .Ml <- .mk(c(.ff, "alag(central) = 0.7*exp(0.2*eka)", "dur(central) = exp(1.5 + 0.3*eka - 0.2*ecl)"))
     # a constant lag time
     .Mc <- .mk(c(.ff, "alag(central) = 0.7"))
     for (.ss in 1:3) {
       .expectPairs(.run(.M, .p3[1, ], .ev(.ss, 12, 40)))
       .expectPairs(.run(.Md, .p3[1, ], .ev(.ss, 3.5, -2)))
       .expectPairs(.run(.Mc, .p3[1, ], .ev(.ss, 12, 40)))
+      .expectPairs(.run(.Ml, .p3[1, ], .ev(.ss, 3.5, -2)))
     }
   })
   test_that("a steady-state infusion that lasts exactly ii gives NA pair rows when its duration moves, not numbers", {

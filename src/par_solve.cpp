@@ -6108,7 +6108,7 @@ static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double 
   double amt = getAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
   _adjSSinfDur = on; _adjSSinfRate = (nOver + 1) * R;
   _adjSSinfDur2 = off; _adjSSinfRate2 = nOver * R;
-  // no first-order term; the pair rows (lsoda_adjoint.cpp, ssInfPeriod) take the regimen
+  // no first-order term; the pair rows (ssInfPeriod, lsoda_adjoint.cpp) read the rates and durations
   if (lagged || !_ssInfComp.empty()) { _adjSSinfModeled = -1; return; }
   _adjSSinfModeled = (wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
   _adjSSinfAmt = amt; _adjSSinfAmtRaw = amtRaw;
@@ -6786,7 +6786,8 @@ void handleSS(int *neq,
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
-            // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii
+            // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii.
+            // liblsodaadj forms only the pair rows of such a period (ssInfPeriod, lsoda_adjoint.cpp)
             adjSsModeledLong(ind, _c, _wI, getDose(ind, ind->idose[infBixds]), xout, yp, dur, offTime, addTime, numDoseInf, 0,
                              isSsLag && curLagExtra > 0);
           }
