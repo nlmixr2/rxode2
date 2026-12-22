@@ -3397,6 +3397,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             rxMemAssign(adjointSweep, Q.yLag, y.begin(), y.begin() + nBase);
             rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), S.lag, S.bolusIi, &Q.rec, scr);
           } else if (lagged) {
+            // an infusion whose modifiers read a direction has its own period (#2882); else the lagged one (#2420)
+            mvI = ssInfPeriod(S, Q, neq2, neqOde, y, scr);
+            if (mvI == 0) {
             const double eps = 1e-12 * std::max(1.0, iiI);
             std::pair<double, double> ch[2] = {std::make_pair(S.lag, S.rate), std::make_pair(tS, -S.rate)};   // (time, rate change)
             if (ch[1].first < ch[0].first) std::swap(ch[0], ch[1]);
@@ -3405,6 +3408,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               const double tE = e < 2 ? ch[e].first : iiI;
               if (tE > t + eps) { ind->InfusionRate[S.cmt] = cur; rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), t, tE, &Q.rec, scr); t = tE; }
               if (e < 2) cur += ch[e].second;
+            }
             }
           } else if (S.bolusIi > 0.0) rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), 0.0, S.bolusIi, &Q.rec, scr);
           else if (S.cmt >= 0 && S.cmt < nBase) {
