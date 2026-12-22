@@ -458,10 +458,15 @@ extern "C" {
   extern rxPeerSolvable_t rxPeerSolvable;
   // keep every record's lhs row from the next solve on, so it can be read back
   // without calling calc_lhs() again (on = 0 stops); returns the row width.  Slot 147
+  // on = 2 returns minus the row width and also keeps the rows of a peer model's
+  // solve (ind_solve_peer()) and each record's transform values; a build without
+  // them returns the positive width
   typedef int (*rxLhsStoreSet_t)(rx_solve *rx, int on);
   extern rxLhsStoreSet_t rxLhsStoreSet;
   // the stored rows of a subject (record j at j*nlhs), NULL unless its last
   // solve stored all of them.  Slot 148
+  // Set with 2: *nlhs is the width of the model that stored the rows (a peer's own),
+  // and record j's rx_yj_, rx_lambda_, rx_hi_, rx_low_ are at n*nlhs + 4*j
   typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
   extern rxLhsStoreGet_t rxLhsStoreGet;
 

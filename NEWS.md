@@ -18,7 +18,8 @@
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
 - The lhs store also keeps the rows of a peer model's solve, with each record's `rx_yj_`, `rx_lambda_`,
-  `rx_hi_` and `rx_low_` after them; `rxLhsStoreSet(rx, 2)` returns minus the row width to say so.
+  `rx_hi_` and `rx_low_` after them, only when asked with `rxLhsStoreSet(rx, 2)` (which returns minus the
+  row width to say so).
 
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular

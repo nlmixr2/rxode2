@@ -1066,6 +1066,8 @@ static std::atomic<int> rxDydtSwapN(0);
 // is not the installed one.  rxPeerFnsTls is read by iniSubject() (par_solve.h) for the subject's ind->fns.
 // thread_local, like the dydt switch: another thread's solve of another model is not touched.
 static thread_local t_calc_lhs rxCalcLhsSwap = NULL;
+// the row width of the model being solved when it is a peer (ind_solve_impl()), else 0
+static thread_local int rxPeerStoreNlhs = 0;
 thread_local rx_fn_pointers *rxPeerFnsTls = NULL;
 // the lhs row of a peer wider than the pool's, read by _setIndPointersByThread() (rxData.cpp)
 thread_local double *rxPeerLhsTls = NULL;
@@ -1088,6 +1090,7 @@ static void rxDydtSwapReset(void) {
   rxLsodaLayTls = NULL;
   rxRos4LayTls = NULL;
   rxCalcLhsSwap = NULL;
+  rxPeerStoreNlhs = 0;
   rxPeerFnsTls = NULL;
   rxPeerLhsTls = NULL;
   rxDydtFullHint = NULL;
@@ -7248,21 +7251,22 @@ static t_calc_lhs _rxLhsStoreFn = NULL;
 static rx_solve *_rxLhsStoreRx = NULL; // the solve the store belongs to
 static int _rxLhsStoreNlhs = 0;
 static unsigned int _rxLhsStoreGen = 1;
-// the row width of the model being solved when it is a peer (ind_solve_impl()), else 0
-static thread_local int rxPeerStoreNlhs = 0;
+static bool _rxLhsStorePeer = false; // asked with on == 2
 
 // Turns the store off; every new rxSolve() setup calls this
 extern "C" void rxLhsStoreReset(void) {
   _rxLhsStoreFn = NULL;
   _rxLhsStoreRx = NULL;
   _rxLhsStoreNlhs = 0;
+  _rxLhsStorePeer = false;
   std::vector<rxLhsStoreInd>().swap(_rxLhsStore);
 }
 
 // on != 0 stores every record's lhs row of the current solve's subjects from
 // the next solve on; returns the row width (op->nlhs), 0 when off.  on == 2 returns
-// minus the width: a caller that needs the peer-model rows and the transform values
-// asks with 2, and a build without them answers with the positive width.
+// minus the width and also keeps the rows of a peer model's solve (ind_solve_peer())
+// and each record's transform values; a build without them answers with the positive
+// width.  Any other on != 0 keeps the installed model's rows only.
 extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
   rxLhsStoreReset();
   if (!on || rx == NULL || rx->op == NULL || calc_lhs_global == NULL ||
@@ -7279,22 +7283,36 @@ extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
   _rxLhsStoreNlhs = rx->op->nlhs;
   _rxLhsStoreFn = calc_lhs_global;
   _rxLhsStoreRx = rx;
+  _rxLhsStorePeer = on == 2;
   return on == 2 ? -_rxLhsStoreNlhs : _rxLhsStoreNlhs;
 }
 
 // The row width while the store is on, 0 when off (its memory estimate)
 extern "C" int rxLhsStoreNlhs(void) { return _rxLhsStoreFn == NULL ? 0 : _rxLhsStoreNlhs; }
 
+// The doubles the store keeps per record (the widest row stored so far, plus the 4
+// transform values when asked with 2) and the bytes of its per-subject header
+extern "C" int rxLhsStoreRecordDoubles(void) {
+  int w = rxLhsStoreNlhs();
+  if (w == 0 || !_rxLhsStorePeer) return w;
+  for (size_t k = 0; k < _rxLhsStore.size(); ++k) {
+    if (_rxLhsStore[k].w > w) w = _rxLhsStore[k].w;
+  }
+  return w + 4;
+}
+extern "C" int rxLhsStoreIndBytes(void) { return (int)sizeof(rxLhsStoreInd); }
+
 // The stored rows of subject solveid (row j at j*nlhs), or NULL unless the
-// last par_solve() or ind_solve() of it stored all its records.  After the n rows
-// come n groups of 4 doubles, record j's rx_yj_, rx_lambda_, rx_hi_ and rx_low_ (the
+// last par_solve() or ind_solve() of it stored all its records.  Asked with 2,
+// *nlhs is the width of the model that stored them, and after the n rows come
+// n groups of 4 doubles, record j's rx_yj_, rx_lambda_, rx_hi_ and rx_low_ (the
 // transform values a model's calc_lhs leaves in the individual).
 extern "C" const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs) {
   if (nlhs != NULL) *nlhs = _rxLhsStoreNlhs;
   if (_rxLhsStoreFn == NULL || rx != _rxLhsStoreRx || solveid < 0 ||
       (size_t)solveid >= _rxLhsStore.size()) return NULL;
   rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
-  if (nlhs != NULL) *nlhs = s.w;
+  if (nlhs != NULL && _rxLhsStorePeer) *nlhs = s.w;
   rx_solving_options_ind *ind = &(rx->subjects[solveid]);
   if (s.gen != _rxLhsStoreGen || s.n <= 0 || s.n != ind->n_all_times) return NULL;
   return s.v.data();
@@ -7306,16 +7324,44 @@ static inline void rxLhsStoreDrop(unsigned int cid) {
   if (_rxLhsStoreFn != NULL && (size_t)cid < _rxLhsStore.size()) _rxLhsStore[cid].n = -1;
 }
 
+// Record i's row when the store was asked with 2: the rows of all nall records,
+// then their transform values
+static inline void rxLhsStorePeerCopy(rx_solving_options_ind *ind, rxLhsStoreInd &s,
+                                      int i, size_t w) {
+  size_t nall = (size_t)s.nall;
+  if (s.v.size() < nall * (w + 4)) rxMemResize(lhsStore, s.v, nall * (w + 4));
+  std::copy(ind->lhs, ind->lhs + w, s.v.begin() + (size_t)i * w);
+  double *x = s.v.data() + nall * w + (size_t)i * 4;
+  x[0] = ind->yj;
+  x[1] = ind->lambda;
+  x[2] = ind->logitHi;
+  x[3] = ind->logitLow;
+}
+
+// Record i's row of the installed model
+static inline void rxLhsStoreCopy(rx_solving_options_ind *ind, rxLhsStoreInd &s,
+                                  int i, size_t w) {
+  size_t need = (size_t)(i + 1) * w;
+  if (s.v.size() < need) {
+    size_t want = (size_t)ind->n_all_times * w;
+    rxMemResize(lhsStore, s.v, want > need ? want : need);
+  }
+  std::copy(ind->lhs, ind->lhs + w, s.v.begin() + (size_t)i * w);
+}
+
+// The width of the row just computed; 0 when it does not belong in the store
+static inline size_t rxLhsStoreRowWidth(void) {
+  if (calc_lhs_global != _rxLhsStoreFn) return 0; // another installed model
+  if (rxCalcLhsSwap == NULL) return (size_t)_rxLhsStoreNlhs;
+  return _rxLhsStorePeer ? (size_t)rxPeerStoreNlhs : 0; // a peer's output function
+}
+
 static inline void rxLhsStoreRow(rx_solving_options_ind *ind, int solveid, int i) {
   if (solveid < 0 || (size_t)solveid >= _rxLhsStore.size()) return;
   rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
-  if (calc_lhs_global != _rxLhsStoreFn) {
-    s.n = -1; // another installed model: the stored rows are no longer its last
-    return;
-  }
-  size_t w = (size_t)(rxCalcLhsSwap != NULL ? rxPeerStoreNlhs : _rxLhsStoreNlhs);
+  size_t w = rxLhsStoreRowWidth();
   if (w == 0) {
-    s.n = -1;
+    s.n = -1; // another model's solve: the stored rows are no longer its last
     return;
   }
   if (i == 0) {
@@ -7325,19 +7371,14 @@ static inline void rxLhsStoreRow(rx_solving_options_ind *ind, int solveid, int i
     s.nall = ind->n_all_times;
   }
   // a record skipped (or stored by another solve) leaves the subject unread
-  // (or a solve that pushed records: the layout below is fixed at its first record)
-  if (s.gen != _rxLhsStoreGen || s.n < 0 || i > s.n || s.nall != ind->n_all_times) {
+  // (as do records pushed under 2: that layout is fixed at the first record)
+  if (s.gen != _rxLhsStoreGen || s.n < 0 || i > s.n ||
+      (_rxLhsStorePeer && s.nall != ind->n_all_times)) {
     s.n = -1;
     return;
   }
-  size_t nall = (size_t)s.nall;
-  if (s.v.size() < nall * (w + 4)) rxMemResize(lhsStore, s.v, nall * (w + 4));
-  std::copy(ind->lhs, ind->lhs + w, s.v.begin() + (size_t)i * w);
-  double *x = s.v.data() + nall * w + (size_t)i * 4;
-  x[0] = ind->yj;
-  x[1] = ind->lambda;
-  x[2] = ind->logitHi;
-  x[3] = ind->logitLow;
+  if (_rxLhsStorePeer) rxLhsStorePeerCopy(ind, s, i, w);
+  else rxLhsStoreCopy(ind, s, i, w);
   if (i == s.n) s.n++;
 }
 
@@ -12769,11 +12810,35 @@ extern "C" SEXP _rxTestParSolveAfterPush(void) {
   return R_NilValue;
 }
 
+// Solve every subject through ind_solve_peer() with a peer model's (its
+// rxModelVars() `mv`, same states and parameters) output function and width
+static void rxTestLhsStorePeerSolve(rx_solve *rx, SEXP mv) {
+  SEXP trans = VECTOR_ELT(mv, RxMv_trans);
+  const char *lib = CHAR(STRING_ELT(trans, 0));
+  t_dydt p_dydt = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
+  t_update_inis p_inis = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));
+  t_dydt_lsoda_dum p_lsoda = (t_dydt_lsoda_dum) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 9)));
+  t_jdum_lsoda p_jdum = (t_jdum_lsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 10)));
+  t_dydt_liblsoda p_lls = (t_dydt_liblsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 13)));
+  int p_jt = (strcmp(CHAR(STRING_ELT(trans, 1)), "fulluser") == 0) ? 1 : 2;
+  rx_peer_fns peer;
+  memset(&peer, 0, sizeof(peer));
+  peer.calc_lhs = (t_calc_lhs) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 5)));
+  peer.nlhs = Rf_length(VECTOR_ELT(mv, RxMv_lhs));
+  peer.splitBolus = rx->splitBolus;
+  peer.splitBolusN = rx->splitBolusN;
+  assignFuns();
+  for (int j = 0; j < rx->nsim * rx->nsub; j++) {
+    ind_solve_peer(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt, &peer);
+  }
+}
+
 // Test hook for the lhs store (slots 147-148), called through the pointer table
 // as a downstream package calls it: on the current (setup-only) solve, set the
-// store to `on` (unless NA), solve `nsolve` times and return list(nlhs, rows, evid) with
-// each subject's stored rows (NULL when not stored) and record evids.
-extern "C" SEXP _rxTestLhsStore(SEXP ptrs, SEXP onS, SEXP nsolveS) {
+// store to `on` (unless NA), solve `nsolve` times, then once more as the peer `peerS`
+// (unless NULL) and return list(nlhs, rows, evid, trans) with each subject's stored
+// rows (NULL when not stored), record evids and, under on == 2, transform values.
+extern "C" SEXP _rxTestLhsStore(SEXP ptrs, SEXP onS, SEXP nsolveS, SEXP peerS) {
   int (*set)(rx_solve *, int) = (int (*)(rx_solve *, int)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 147));
   const double *(*get)(rx_solve *, int, int *) =
     (const double *(*)(rx_solve *, int, int *)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 148));
@@ -12781,10 +12846,12 @@ extern "C" SEXP _rxTestLhsStore(SEXP ptrs, SEXP onS, SEXP nsolveS) {
   int on = Rf_asInteger(onS), nlhs = -1;
   if (on != NA_INTEGER) nlhs = set(rx, on); // NA leaves the store as the setup left it
   for (int k = Rf_asInteger(nsolveS); k-- > 0; ) par_solve(rx);
+  if (!Rf_isNull(peerS)) rxTestLhsStorePeerSolve(rx, peerS);
   int n = rx->nsub * rx->nsim;
   rxProtect rx_protect;
   SEXP rows = rx_protect.protect(Rf_allocVector(VECSXP, n));
   SEXP evid = rx_protect.protect(Rf_allocVector(VECSXP, n));
+  SEXP tr = rx_protect.protect(Rf_allocVector(VECSXP, n));
   for (int id = 0; id < n; ++id) {
     rx_solving_options_ind *ind = &(rx->subjects[id]);
     int nr = ind->n_all_times, w = 0;
@@ -12798,12 +12865,21 @@ extern "C" SEXP _rxTestLhsStore(SEXP ptrs, SEXP onS, SEXP nsolveS) {
       for (int c = 0; c < w; ++c) REAL(m)[j + (size_t)c * nr] = s[(size_t)j * w + c];
     }
     SET_VECTOR_ELT(rows, id, m);
+    if (on != 2) continue;
+    SEXP t = rx_protect.protect(Rf_allocMatrix(REALSXP, nr, 4));
+    const double *x = s + (size_t)nr * w;
+    for (int j = 0; j < nr; ++j) {
+      for (int c = 0; c < 4; ++c) REAL(t)[j + (size_t)c * nr] = x[(size_t)j * 4 + c];
+    }
+    SET_VECTOR_ELT(tr, id, t);
   }
-  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 3));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 4));
   SET_VECTOR_ELT(ret, 0, Rf_ScalarInteger(nlhs));
   SET_VECTOR_ELT(ret, 1, rows);
   SET_VECTOR_ELT(ret, 2, evid);
-  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 3));
+  SET_VECTOR_ELT(ret, 3, tr);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 4));
+  SET_STRING_ELT(nm, 3, Rf_mkChar("trans"));
   SET_STRING_ELT(nm, 0, Rf_mkChar("nlhs"));
   SET_STRING_ELT(nm, 1, Rf_mkChar("rows"));
   SET_STRING_ELT(nm, 2, Rf_mkChar("evid"));

@@ -23,10 +23,14 @@ rxTest({
     et(seq(0.5, 24, by = 2.5), id = 1:3)
   .storePar <- data.frame(eta.ka = c(-0.3, 0, 0.4))
 
-  .storeRows <- function(mod, on, nsolve) {
+  .storeRows <- function(mod, on, nsolve, peer = NULL) {
     on.exit(rxSolveFree(), add = TRUE)
     rxSolve(mod, .storePar, .storeEv, .setupOnly = 1L)
-    .Call("_rxTestLhsStore", .rxode2ptrs(), on, nsolve, PACKAGE = "rxode2")
+    .s <- .Call("_rxTestLhsStore", .rxode2ptrs(), on, nsolve, if (!is.null(peer)) rxModelVars(peer), PACKAGE = "rxode2")
+    # the memory estimate's bytes per record while the store is as left here
+    .b <- function(n) rxode2:::rxMemoryLhsStoreComponents_(3L, 1L, n)[["lhsStore"]]
+    .s$recordBytes <- (.b(100) - .b(0)) / 100
+    .s
   }
 
   for (.m in list(ode = .storeOde, linCmt = .storeLin)) {
@@ -58,5 +62,44 @@ rxTest({
     expect_false(any(vapply(.two$rows, is.null, logical(1))))
     .new <- .storeRows(.storeOde, NA_integer_, 1L)
     expect_true(all(vapply(.new$rows, is.null, logical(1))))
+  })
+
+  # the installed model's states and parameters with a wider row and transform values
+  .storePeer <- rxode2({
+    ka <- 1.2 * exp(eta.ka)
+    cl <- 3
+    v <- 30
+    d / dt(depot) <- -ka * depot
+    d / dt(center) <- ka * depot - cl / v * center
+    cp <- center / v
+    lcp <- log(cp + 1)
+    rx_yj_ <- 2
+    rx_lambda_ <- 0.2 + 0.01 * t + 0.1 * eta.ka
+    rx_hi_ <- 3 + 0.02 * t
+    rx_low_ <- 0.5 * eta.ka
+    lcp2 <- 2 * lcp
+  })
+
+  test_that("asked with 1, a peer's solve leaves the subjects unread", {
+    .p <- .storeRows(.storeOde, 1L, 1L, .storePeer)
+    expect_equal(.p$nlhs, length(.storeOde$lhs))
+    expect_true(all(vapply(.p$rows, is.null, logical(1))))
+    expect_equal(.p$recordBytes, 8 * length(.storeOde$lhs))
+  })
+
+  test_that("asked with 2, a peer's rows and transform values are kept", {
+    .ref <- as.data.frame(rxSolve(.storePeer, .storePar, .storeEv, returnType = "data.frame", addDosing = FALSE))
+    .p <- .storeRows(.storeOde, 2L, 1L, .storePeer)
+    expect_equal(.p$nlhs, -length(.storeOde$lhs))
+    .lhs <- .storePeer$lhs
+    expect_equal(.p$recordBytes, 8 * (length(.lhs) + 4))
+    for (.id in 1:3) {
+      .r <- .p$rows[[.id]]
+      expect_equal(ncol(.r), length(.lhs))
+      .obs <- .p$evid[[.id]] == 0L
+      .refId <- .ref[.ref$id == .id, ]
+      expect_equal(.r[.obs, which(.lhs == "lcp2")], .refId$lcp2)
+      expect_equal(.p$trans[[.id]], unname(.r[, match(c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_"), .lhs)]))
+    }
   })
 })
