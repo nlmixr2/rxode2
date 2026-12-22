@@ -607,7 +607,8 @@ rxTest({
         data.frame(time = t + c(0, 1), evid = c(1, 3), amt = c(40, 0), cmt = "depot")
       })
     ))
-    # a reset at the landing time of a lagged bolus: NA rows, not numbers
+    # a reset at the landing time of a lagged bolus: the reset removes the dose whether it lands just before or after
+    # it, and no observation lies between, so the rows exist (central differences of the gradient give them too)
     .l <- exp(-0.7 + 0.4 * .p3$eka - 0.2 * .p3$ecl + 0.1 * .p3$eka * .p3$ecl)
     .evL <- do.call(
       rbind,
@@ -619,7 +620,7 @@ rxTest({
         cbind(id = .i, .d[order(.d$time, -.d$evid), ])
       })
     )
-    expect_true(all(is.na(.run(.Mf, .p3, .evL)$pair[[1]])))
+    .expectPairs(.run(.Mf, .p3, .evL))
   })
 
   test_that("a lag time that reads a direction with an EVID 2 record at the dose's time", {
