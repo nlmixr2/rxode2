@@ -3057,7 +3057,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), t, tE, &Q.rec, scr);
         t = tE;
       }
-      Q.mult.resize(Q.rec.nStep(), N);
+      rxMemResize(adjointSweep, Q.mult, Q.rec.nStep(), N);
       if (e == 2 || jetFlat(*ev[e].tau)) continue;
       std::vector<double> yb(y.begin(), y.begin() + nBase);
       if (!infStep(S.t, rA.data(), rB.data(), S.cmt, ev[e].sg, W->R, *ev[e].tau, yb, 1.0)) return -1;
