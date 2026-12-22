@@ -269,18 +269,18 @@ rxTest({
     expect_equal(
       rxFromSE("Derivative(llikNbinomMu(x,size,mu),size)"),
       paste0(
-      "(digamma(trunc(x) + (size)) - digamma((size)) + (log((size)) + (size) * (1/(size))) - ",
-      "(log((size) + (mu)) + (trunc(x) + (size)) * (1/((size) + (mu)))))"
-    )
+        "(digamma(trunc(x) + (size)) - digamma((size)) + (log((size)) + (size) * (1/(size))) - ",
+        "(log((size) + (mu)) + (trunc(x) + (size)) * (1/((size) + (mu)))))"
+      )
     )
     expect_equal(rxFromSE("Derivative(llikNbinomMu(x,size, mu),mu)"), "llikNbinomMuDmu(x, size, mu)")
 
     expect_equal(
       rxFromSE("Derivative(llikXNbinomMu(i,x,size,mu),size)"),
       paste0(
-      "(digamma(trunc(x) + (size)) - digamma((size)) + (log((size)) + (size) * (1/(size))) - ",
-      "(log((size) + (mu)) + (trunc(x) + (size)) * (1/((size) + (mu)))))"
-    )
+        "(digamma(trunc(x) + (size)) - digamma((size)) + (log((size)) + (size) * (1/(size))) - ",
+        "(log((size) + (mu)) + (trunc(x) + (size)) * (1/((size) + (mu)))))"
+      )
     )
     expect_equal(rxFromSE("Derivative(llikXNbinomMu(i,x,size, mu),mu)"), "llikXNbinomMuDmu(i, x, size, mu)")
 
