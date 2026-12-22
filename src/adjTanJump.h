@@ -36,7 +36,7 @@
 //         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
 //         record (NULL: no such block).  tab(i, hist, tLand, t): all blocks (as lhs) at time t, or as alag() is read
 //         (t = NA_REAL), with record i current and the state it lands on at tLand.
-//         hist: with the dose history from before record hist (alag() is read with that before lagRec(i)); -1: after i
+//         hist: with the dose history from before record hist (alag() is read before rxAdjLagRec(i)); -1: after i
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
 //   (iii) the input quadrature: val on the weights of a step, handed to quad()
@@ -44,6 +44,7 @@
 // time, and steady-state records (build() leaves them to the engine).
 #ifndef RX_ADJ_TAN_JUMP_H
 #define RX_ADJ_TAN_JUMP_H
+#include "adjLagHist.h"
 enum { rxTanFixRate = 0, rxTanFixDur, rxTanModRate, rxTanModDur };
 
 // the tangent layout of the solved model: ns states, then nA blocks of ns tangents (off: nA = 0)
@@ -221,49 +222,6 @@ struct rxAdjRecList {
   bool takes(int i) const { return i >= 0 && i < (int)R.size() && R[i].c >= 0; }
   int ni(int i) const { return i == first ? 1 : 2; }
 
-  // ---- the dose history (tad(), podo(), dosenum(), ...) that alag() is read with ----
-  static int cmtOf(rx_solving_options_ind *ind, int i) {   // the compartment record i doses, or -1
-    const int ev = getEvid(ind, ind->ix[i]);
-    int wh, c, wh100, whI, wh0;
-    if (!isDose(ev) || ev == 3) return -1;
-    getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-    return wh0 == EVID0_OFF ? -1 : c;
-  }
-  // The solve times a dose with the history from before it, and doses that land together in one compartment with that
-  // from before the first of them (_esLagHistArm() does the same for the forward sensitivities)
-  static int lagRec(rx_solving_options_ind *ind, int i) {
-    const int c = cmtOf(ind, i);
-    int r = i;
-    for (int j = i - 1; j >= 0 && ind->timeThread[ind->ix[j]] == ind->timeThread[ind->ix[i]]; --j)
-      if (cmtOf(ind, j) == c) r = j;
-    return r;
-  }
-  // a dose lands between the record time of dose i and its landing: getLag() did not see it
-  bool lagLate(int i) const {
-    const double td = getAllTimes(ind, ind->ix[i]);
-    for (int j = lagRec(ind, i) - 1; j >= 0; --j) {
-      const double t = ind->timeThread[ind->ix[j]];
-      if (cmtOf(ind, j) >= 0 && t > td && !isSameTime(t, td)) return true;
-    }
-    return false;
-  }
-  // whether the lag rows of c change with the history, for a dose whose history at that read is not known: an infusion
-  // (its stop reads alag() too), a steady-state dose (its cycles do) or a late one
-  template <class E> bool lagHistUnknown(E &eng) {
-    std::vector<double> l;
-    for (int i = 0; op->adjDlagOff >= 0 && i < ind->n_all_times; ++i) {
-      const int c = cmtOf(ind, i), ev = getEvid(ind, ind->ix[i]);
-      int wh, cc, wh100, whI, wh0; getWh(ev, &wh, &cc, &wh100, &whI, &wh0);
-      if (c < 0 || c >= nBase || getDose(ind, ind->ix[i]) <= 0.0) continue;
-      if (kindOf(whI) < 0 && !isSs(wh0) && !lagLate(i)) continue;
-      const size_t a = op->adjDlagOff + (size_t)c * L.np;
-      const double t = ind->timeThread[ind->ix[i]], *p = eng.tab(i, lagRec(ind, i), t, NA_REAL) + a;
-      l.assign(p, p + L.np);
-      p = eng.tab(i, -1, t, NA_REAL) + a;
-      if (!std::equal(l.begin(), l.end(), p)) return true;
-    }
-    return false;
-  }
 
   // ---- the records ----
   static int kindOf(int whI) {
@@ -362,12 +320,12 @@ struct rxAdjRecList {
 
   // ---- the tables ----
   template <class E> void readLag(E &eng, rxAdjTanWin &w) {   // (as the forward solve reads alag(): no time)
-    w.lagRows(L, eng.tab(w.rec, lagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff, false);
+    w.lagRows(L, eng.tab(w.rec, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff, false);
     w.M1 = w.L1; w.M2 = w.L2;
     if (op->ncov <= 0 || rx->doseAtRecord || w.recOff < 0) return;
     // a fixed infusion's stop reads alag() at its own record (its covariates).  Not a modeled one's, nor a fixed rate's
     // next to an f(), which is timed when the start has run (refreshFixedRateStopAtDose())
-    w.lagRows(L, eng.tab(w.recOff, lagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff, true);
+    w.lagRows(L, eng.tab(w.recOff, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff, true);
     w.stopRows(L, w.kind == rxTanFixDur || (w.kind == rxTanFixRate && !(rx->needSort & needSortF)));
   }
   // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there
@@ -398,7 +356,7 @@ struct rxAdjRecList {
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {
     std::vector<double> land;
     if (lagF && w.atLand) {
-      const double *l = eng.tab(w.rec, lagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff;
+      const double *l = eng.tab(w.rec, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lag(l, l + (size_t)nBase * L.np);
       eng.after(w.rec, ym); landRows(eng, w.rec, w.c, lag.data(), land);
     }
@@ -418,7 +376,7 @@ struct rxAdjRecList {
     for (int i = 0; lagF && i < (int)R.size(); ++i) {
       rxAdjRec &r = R[i];
       if (r.c < 0 || r.b == 0.0 || !r.lag) continue;
-      const double *l = eng.tab(i, lagRec(ind, i), r.t, NA_REAL) + op->adjDlagOff;
+      const double *l = eng.tab(i, rxAdjLagRec(ind, i), r.t, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lk(l, l + (size_t)nBase * L.np);
       const double *lc = lk.data() + (size_t)r.c * L.np;
       if (std::count(lc, lc + L.np, 0.0) == L.np) continue;
@@ -446,17 +404,14 @@ struct rxAdjRecList {
       l = eng.tab(i, -1, t, td);
       if (in(l, op->adjDfOff, 1) || in(l, op->adjDrateOff, 2)) return true;
     }
-    return op->adjDlagOff >= 0 && in(eng.tab(i, lagRec(ind, i), t, NA_REAL), op->adjDlagOff, 1);
+    return op->adjDlagOff >= 0 && in(eng.tab(i, rxAdjLagRec(ind, i), t, NA_REAL), op->adjDlagOff, 1);
   }
   template <class E> bool etaAny(E &eng) {
-    for (int i = 0; i < ind->n_all_times; ++i) if (cmtOf(ind, i) >= 0 && etaIn(eng, i)) return true;
+    for (int i = 0; i < ind->n_all_times; ++i) if (rxAdjDoseCmt(ind, i) >= 0 && etaIn(eng, i)) return true;
     return false;
   }
   // why the tangents cannot be served (NULL: they can)
   template <class E> const char *declined(E &eng) {
-    if (lagHistUnknown(eng))
-      return "an alag() that reads the dose history (tad(), podo(), dosenum(), ...) of an infusion, a steady-state "
-        "dose or a dose that another one overtakes has no term";
     if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
     if (!winOk) return !etaAny(eng) ? NULL :
       "an eta in a dosing modifier with a steady-state dose or second-order rows needs dosed copies of the "
