@@ -399,12 +399,38 @@
 }
 
 ## Stop when `eta`, along which there are tangent states, is in a dosing modifier of one of `states`.
-.rxAdjointEtaInModifier <- function(model, states, eta, need) {
-  for (.w in c("f", "lag", "rate", "dur")) {
+.rxAdjointEtaInModifier <- function(model, states, eta, need, kinds = c("f", "lag", "rate", "dur")) {
+  for (.w in kinds) {
     for (.s in unique(states)) {
       if (.rxAdjointDStr(.rxAdjointGet(model, "rx_", .w, "_", .s, "_"), eta) != "0") {
         stop(sprintf("the tangent states of '%s', which is in a dosing modifier, %s", eta, need), call. = FALSE)
       }
+    }
+  }
+}
+
+## An eta that moves a dose in time also moves the dose history (tad(), tlast(), podo(), ...) that the right-hand side
+## reads from then on.  The reverse of the tangents' jumps has no terms for that clock: its second derivatives with the
+## lag, and its change on both sides of every later dose.  (A lag without an eta is served.)
+.rxAdjointHistoryRhs <- function(model, states, etas) {
+  .re <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|podo|dose|dosenum)0?\\("
+  .rhs <- vapply(
+    states,
+    function(.s) {
+      .e <- .rxAdjointGet(model, "rx__d_dt_", .s, "__")
+      if (inherits(.e, "Basic")) rxode2::rxFromSE(.e) else ""
+    },
+    ""
+  )
+  if (any(grepl(.re, .rhs))) {
+    for (.k in etas) {
+      .rxAdjointEtaInModifier(
+        model,
+        states,
+        .k,
+        "have no adjoint yet when an ODE reads the dose history (tad(), tlast(), podo(), ...)",
+        kinds = "lag"
+      )
     }
   }
 }
@@ -465,6 +491,9 @@
     }
   }
   attr(.ret, "tangents") <- !is.null(.tan)
+  if (!is.null(.tan)) {
+    .rxAdjointHistoryRhs(model, unique(.tan$state), unique(.tan$param))
+  }
   .ret
 }
 

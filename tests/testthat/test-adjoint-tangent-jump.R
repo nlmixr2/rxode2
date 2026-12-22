@@ -441,7 +441,7 @@ rxTest({
     )
   })
 
-  test_that("an f() that reads time: right without a lag, with one the states' gradient; the tangents' is declined", {
+  test_that("an f() that reads time: right without a lag, and with one, for the states and the tangents", {
     .ft <- "\nf(cent) <- exp(tF + eta.F - 0.05 * t)"
     .mix <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
     .tjExpect("no lag", paste0(.tjOne, .ft), .E, c(.t0, "tF", .E), .mix, fd = TRUE)
@@ -468,7 +468,7 @@ rxTest({
       expect_equal(as.integer(.g$ok), 1L, info = .me)
       expect_lt(.tjErr(.g$grad[[1]][1, ], unname(.fd)), 1e-7, label = .me)
     }
-    .tjDeclined(paste0(.tjOne, .ft, .tjL), .EL, .FL, .mix, why = "changes in time")
+    .tjExpect("lag", paste0(.tjOne, .ft, .tjL), .EL, .FL, .mix, fd = TRUE)
     # a fixed rate or a modeled infusion reads f() at the time of its record: no term, nothing to decline
     .r <- .tjBoth(paste0(.tjOne, .ft, .tjL), .EL, .FL, .tjEv(et(amt = 60, time = 5, cmt = "cent", rate = 35)))
     expect_equal(as.integer(.r$ok), 1L)
@@ -526,6 +526,53 @@ rxTest({
     }
   })
 
+  test_that("the landing time enters f() with an eta, and a right-hand side that changes in time", {
+    # f() does not change in time at eta = 0, its derivative along the eta does
+    .p <- .tjP
+    .p["eta.F"] <- 0
+    .fa <- "\nf(cent) <- exp(tF + eta.F * (1 + t / 5))"
+    .rec <- et(amt = 100, cmt = "cent") |>
+      et(amt = 0.5, time = 3, cmt = "cent", evid = 6) |>
+      et(amt = 60, time = 5, cmt = "cent", dur = 1.5) |>
+      et(amt = 20, time = 8, cmt = "cent", evid = 5)
+    .tjExpect("f() along the eta", paste0(.tjOne, .fa, .tjL), .EL, .FL, .tjEv(.rec), p = .p, fd = TRUE)
+    .rhs <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * (1 + 0.4 * sin(t)) * cent - exp(tvm) * cent / (exp(tkm) + cent)
+    "
+    .tjExpect("clearance in time", paste0(.rhs, .tjF, .tjL), .EL, .FL, .tjEv(.rec), fd = TRUE)
+    .cov <- sub("(1 + 0.4 * sin(t))", "WT", .rhs, fixed = TRUE)
+    .ev <- as.data.frame(.tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent")))
+    .ev$WT <- 0.6 + 0.3 * .ev$time
+    for (.i in c("linear", "locf")) {
+      .r <- .tjBoth(paste0(.cov, .tjF, .tjL), .EL, .FL, .ev, fd = TRUE, fwd2 = FALSE, covsInterpolation = .i)
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-7, label = .i)
+    }
+  })
+
+  test_that("an eta in alag() with an ODE that reads the dose history is refused, a theta is served", {
+    .rhs <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * (1 + 0.4 * exp(-tad())) * cent
+    "
+    .ev <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    expect_error(
+      .tjBoth(paste0(.rhs, .tjL), c("eta.cl", "eta.lag"), c("tcl", "tlag", "eta.cl", "eta.lag"), .ev),
+      "dose history"
+    )
+    .r <- .tjBoth(
+      paste0(.rhs, "\nalag(cent) <- exp(tlag)"),
+      "eta.cl",
+      c("tcl", "tlag", "eta.cl"),
+      .ev,
+      fd = TRUE,
+      fwd2 = FALSE
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+  })
+
   test_that("steady state: declined with an eta in a modifier, unchanged without one", {
     .ss <- .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6))
     .tjDeclined(paste0(.tjOne, .tjF), .E, c(.t0, "tF", .E), .ss, why = "steady-state")
@@ -543,7 +590,9 @@ rxTest({
     .ft <- "\nf(cent) <- exp(tF + eta.F * WT - 0.05 * t)\nalag(cent) <- exp(tlag + eta.lag * WT)"
     .two <- .cov(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
     .ss <- .cov(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", ss = 1, ii = 12))
-    .tjDeclined(paste0(.tjOne, .ft), .EL[-1], .FL[-5], .two, fwd2 = FALSE, why = "changes in time")
+    .r <- .tjBoth(paste0(.tjOne, .ft), .EL[-1], .FL[-5], .two, fd = TRUE, fwd2 = FALSE)
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
     .tjDeclined(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fwd2 = FALSE, why = "steady-state")
     # served, and right, where there is a term
     .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .two, fd = TRUE, fwd2 = FALSE)

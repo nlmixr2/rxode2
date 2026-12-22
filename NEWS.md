@@ -20,9 +20,14 @@
   records by the event sensitivities (`eventSens = "jump"`), as `rx__sens_` states are, and the backward sweep transposes
   those jumps.  A model with etas in `f()`, `alag()`, `rate()` or `dur()` then needs no dosed copies of its tangents, any
   mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
-  records at one time, or at the last observation, are taken in record order.  What the jumps
-  do not cover yet is declined with a reason: with an eta in a modifier, steady-state doses, second-order rows, an `f()`
-  that changes in time next to a lag, and two lagged infusions whose forward sensitivities are not right.
+  records at one time, or at the last observation, are taken in record order.  An `f()` or a right-hand side that
+  changes in time (time itself, a covariate) next to a lag is served too.  What the jumps do not cover yet is declined
+  with a reason: with an eta in a modifier, steady-state doses, second-order rows, an ODE that reads the dose history
+  (`tad()`, `tlast()`, ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
+
+- `method = "liblsodaadj"`: a steady-state infusion with a modeled `rate()` or `dur()` that lasts a multiple of `ii` is
+  declined when the solver's steps are too long for its sensitivities.  The state is constant there, so the error control
+  lets the steps grow, and the gradient was wrong without a warning; with a small `hmax` it is served.
 
 - `method = "liblsodaadj"`: an `alag()` that reads the dose history (`podo()`, `dose()`, `dosenum()`, ...) has the right
   gradient: its derivatives are read with the history from before the dose, as the solve and the event sensitivities
