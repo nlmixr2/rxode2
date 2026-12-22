@@ -20,6 +20,9 @@ double rxode2LinCmtBFwd(struct rx_solve_s *rx, int id, double _t, int linCmt, in
                         double v1, double p2, double p3, double p4, double p5,
                         double ka);
 int rxode2LinCmtThread(int mx);
+/* 0 when a model with these linCmtB() derivatives (rx->ndiff) reads a record block the
+   loaded rxode2lincmt does not have */
+int rxLcLayoutOk(int ndiff);
 
 #if defined(__cplusplus)
 }
