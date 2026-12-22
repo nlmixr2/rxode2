@@ -546,7 +546,7 @@ rxTest({
   })
   test_that("a steady-state infusion that lasts exactly ii gives NA pair rows when its duration moves, not numbers", {
     .M <- .mk("f(central) = exp(0.3*eka)")
-    .ev <- et(amt = 100, rate = 100 / (6 * exp(-0.03)), cmt = "central", ii = 6, ss = 1) |> et(c(1, 4, 8, 11))
+    .ev <- et(amt = 100, rate = 100 * exp(-0.03) / 6, cmt = "central", ii = 6, ss = 1) |> et(c(1, 4, 8, 11))
     .p <- .p3[1, ]
     .p$eka <- -0.1
     expect_true(all(is.na(.run(.M, .p, .ev)$pair[[1]])))
