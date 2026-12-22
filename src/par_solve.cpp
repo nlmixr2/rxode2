@@ -6290,6 +6290,7 @@ struct ssMovingInf {
   // covariates are read at ssTime; no start when the dose was given already
   bool cycle(double span, double ssTime, bool given = false) {
     if (!given && !start()) return false;
+    stopDue(0.0);  // f() = 0: a rate that lasts no time
     for (double t = 0.0; t < span - _ssWin.tol;) {
       double next = span;
       for (size_t q = 0; q < tStop.size(); ++q) next = min2(next, tStop[q]);
@@ -6819,6 +6820,13 @@ void handleSS(int *neq,
                   ind->idose[winB], zeroDur ? 0.0 : dur, curIi);
     std::vector<double> yStart;
     if (_ssWin.on) rxMemAssign(fixed, yStart, yp, yp + neq[0]);
+    // and an earlier event's sensitivity jump still to apply (preSolve())
+    int hasPending = ind->esHasPending;
+    double pendingTau = ind->esPendingTau;
+    std::vector<double> pending;
+    if (_ssWin.on && ind->esPendingJump != NULL) {
+      rxMemAssign(fixed, pending, ind->esPendingJump, ind->esPendingJump + neq[0]);
+    }
     double lagMv = curLagExtra > 0 ? curLagExtra : 0.0;
     // minSS/maxSS count the doses place() gives before the steady-state one
     int nAfterMv = overIi + (lagMv > 0 ? 1 : 0), minMv = max2(op->minSS - nAfterMv, 1);
@@ -6827,6 +6835,9 @@ void handleSS(int *neq,
       std::copy(yStart.begin(), yStart.end(), yp);
       std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
       ind->cacheME = 0;
+      std::copy(pending.begin(), pending.end(), ind->esPendingJump);
+      ind->esHasPending = hasPending;
+      ind->esPendingTau = pendingTau;
       if (ind->delaySS) {  // and its delay() history (handleSSDelay())
         ind->delayHistN = 0;
         ind->delaySSClock = xp;
@@ -6835,9 +6846,12 @@ void handleSS(int *neq,
     };
     auto solveCycles = [&](ssMovingInf &mv) {
       restart();
-      // yp holds the first dose of an unlagged dur() of 0
+      // yp holds the first dose of an unlagged dur() of 0, unless ssReset wiped it
+      // (it leaves the linCmt() compartments, as above)
+      bool wiped = op->ssReset && !doSS2 && !ss3 &&
+        !(op->numLin > 0 && op->linOffset < neq[0] && ind->cmt >= op->linOffset);
       return mv.solve(minMv, max2(op->maxSS - nAfterMv, minMv),
-                      zeroDur && !isSsLag && !(op->ssReset && !doSS2 && !ss3));
+                      zeroDur && !isSsLag && !wiped);
     };
     ssMovingInf mv = {neq, BadDose, InfusionRate, dose, yp, xout, xp, id, i, nx, istate, op, ind,
                       u_inis, ctx, winB, winE, zeroDur ? ssRawPos(ind, ind->idose[winB]) : bi,
@@ -6898,7 +6912,7 @@ void handleSS(int *neq,
         if (doSS2) {
           std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
           ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(),
-                     mv.rate, !isSsLag);
+                     _ssWin.rate, !isSsLag);  // the record's own rate in esRate0
         }
       }
       ind->doSS = 0;
@@ -6906,7 +6920,9 @@ void handleSS(int *neq,
       if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
     };
-    if ((zeroDur || (!doSSinf && isSameTimeOp(curIi, dur))) && cyclesMove()) {
+    // a modeled rate() that f() = 0 gives no time is not a bolus either
+    if ((_ssWin.on && isModeled && dur == 0) ||
+        ((zeroDur || (!doSSinf && isSameTimeOp(curIi, dur))) && cyclesMove())) {
       solveMoving();
       return;
     }
