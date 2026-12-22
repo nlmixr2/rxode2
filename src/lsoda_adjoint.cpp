@@ -3600,7 +3600,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           solveX(P, MiS.data(), -1.0, xssJ.data(), V, ssW.data());
           quadX(P, -1.0, ssW.data(), xssJ.data(), muK);
         }
-        if (!lsMono) return;
+        if (!lsMono || np == 0) return;   // (no parameter in the layout: no quadrature to sum)
         rxMemAssign(adjointSweep, ssNu, V, V + T);
         rxMemAssign(adjointSweep, muS, muK.size(), std::vector<double>(np, 0.0));
         double *nu = ssNu.data();
