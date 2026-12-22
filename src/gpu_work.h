@@ -70,6 +70,30 @@ extern "C" void rxGpuHostBytes(const int *d, int opencl, int threads, double *ou
     (double)d[RXG_D_NROW]*req + (rows + 1.0)*sizeof(int) : 0.0;
 }
 
+// Parameters at the interval ends: the line through (1/4, a) and (3/4, b)
+// at 0 and 1 when they differ (covType 1), else constant
+static void rxGpuLinePar(rx_solving_options_ind *ind, int npar, double *p0,
+                         double *p1) {
+  for (int j = 0; j < npar; j++) {
+    double a = p0[j], b = ind->par_ptr[j];
+    if (a != b) {
+      p0[j] = 1.5*a - 0.5*b;
+      p1[j] = 1.5*b - 0.5*a;
+    } else {
+      p1[j] = a;
+    }
+  }
+}
+
+// delay() pre-history: the initial condition, as _rxDelayIni() reads it
+static void rxGpuDelayIni(rx_solving_options_ind *ind, rx_solving_options *op,
+                          int neq, double *rd) {
+  for (int j = 0; j < neq; j++) {
+    rd[RXGS_RD_INI + j] =
+      (j < ind->delayIniN) ? ind->delayIni[j] : op->inits[j];
+  }
+}
+
 // Fill request row r: subject state sub integrates yp from xp to xout
 static void rxGpuFillReq(rxGpuReq &q, int r, int sub, int init, double h,
                          rx_solve *rx, rx_solving_options *op,
@@ -105,16 +129,7 @@ static void rxGpuFillReq(rxGpuReq &q, int r, int sub, int init, double h,
   double *p0 = &q.p0[(size_t)r*d[RXG_D_NPAR1]];
   double *p1 = &q.p1[(size_t)r*d[RXG_D_NPAR1]];
   rxParAtQuarters(ind, rx, xp, xout, npar, p0);
-  for (int j = 0; j < npar; j++) {
-    double a = p0[j], b = ind->par_ptr[j];
-    if (a != b) {
-      // the line through (1/4, a) and (3/4, b) at 0 and 1
-      p0[j] = 1.5*a - 0.5*b;
-      p1[j] = 1.5*b - 0.5*a;
-    } else {
-      p1[j] = a;
-    }
-  }
+  rxGpuLinePar(ind, npar, p0, p1);
   int covType = 1;
   double *rd = &q.rd[(size_t)r*d[RXG_D_RD]];
   rd[RXGS_RD_T0] = xp;
@@ -129,13 +144,8 @@ static void rxGpuFillReq(rxGpuReq &q, int r, int sub, int init, double h,
   // the subject's sticky tolerance factor (atolRtolFactorC_()), read every
   // request so a change between rounds applies to the next one
   rd[RXGS_RD_TOLF] = ind->tolFactor;
-  // delay() pre-history: the initial condition, as _rxDelayIni() reads it; yp
-  // already holds the doses at the first time
-  if (d[RXG_D_DELAY]) {
-    for (int j = 0; j < neq; j++) {
-      rd[RXGS_RD_INI + j] = (j < ind->delayIniN) ? ind->delayIni[j] : op->inits[j];
-    }
-  }
+  // yp already holds the doses at the first time
+  if (d[RXG_D_DELAY]) rxGpuDelayIni(ind, op, neq, rd);
   int *ri = &q.ri[(size_t)r*d[RXG_D_RI]];
   ri[RXGS_RI_SUB] = sub;
   ri[RXGS_RI_COV] = covType;
