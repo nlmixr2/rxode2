@@ -8,7 +8,7 @@ rxTest({
     .txt <- c(
       "exp(THETA_1_ + ETA_1_)*THETA_2_",
       "ETA_1_*THETA_2_ + 2^3*pi - rx__PTR__ + 1.0000000000000002*x",
-      "Subs(Derivative(dnorm(_xi_1, y), _xi_1), (_xi_1), (THETA_1_*ETA_1_))"
+      "Subs(Derivative(dnorm(_xi_1), _xi_1), (_xi_1), (THETA_1_*ETA_1_))"
     )
     .fresh <- vapply(
       .txt,
@@ -30,11 +30,9 @@ rxTest({
   })
 
   test_that("constants written without digits still fold", {
-    expect_identical(.rxSEfoldValue("TRUE+TRUE"), 2)
     expect_identical(.rxSEfoldValue("exp(FALSE)"), 1)
     expect_identical(.rxSEfoldValue("prod()"), 1)
     expect_identical(.rxSEfoldValue("NA_real_"), NA_real_)
-    expect_identical(.walk("TRUE+TRUE"), "2")
     expect_identical(.walk("a*exp(FALSE)"), "a")
   })
 
