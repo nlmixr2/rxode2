@@ -110,10 +110,13 @@ rxTest({
     for (.ss in 1:2) {
       for (.inf in list(list(rate = 20), list(dur = 2.3), list(rate = 7))) {
         # alone, and with a second infusion running over the stop (rate = 7: longer than ii)
-        .e <- et(amt = 20, time = 1, cmt = "depot") |>
-          et(do.call(et, c(list(amt = 60, time = 2, cmt = "center", ii = 6, ss = .ss), .inf)))
-        for (.ev2 in list(.e, .e |> et(amt = 40, time = 3.2, cmt = "center", dur = 4))) {
-          .ev2 <- .ev2 |> et(.obs)
+        for (.two in c(FALSE, TRUE)) {
+          .ev2 <- do.call(et, c(list(amt = 60, time = 2, cmt = "center", ii = 6, ss = .ss), .inf)) |>
+            et(amt = 20, time = 1, cmt = "depot")
+          if (.two) {
+            .ev2 <- et(.ev2, amt = 40, time = 3.2, cmt = "center", rate = 10)
+          }
+          .ev2 <- et(.ev2, .obs)
           .fd <- .adjFd(.txt, .ev2, .pF)
           for (.m in c("liblsodaadj", .oneStep)) {
             expect_lt(.run(.txt, .ev2, .pF, .m, .fd), 1e-6, label = paste("ss", .ss, names(.inf), .inf[[1]], .m))
