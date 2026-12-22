@@ -10769,7 +10769,11 @@ static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int n
   int _o = nLhs;
   lay[3] = _o; _o += nBase * nBase;
   lay[4] = _o; _o += nBase * np;
-  for (int b = 0; b < 4; ++b) if (mask & (1 << b)) { lay[_slot[b]] = _o; _o += nBase * np; }
+  for (int b = 0; b < 4; ++b) {
+    if (!(mask & (1 << b))) continue;
+    lay[_slot[b]] = _o;
+    _o += (b == 2 ? 2 : 1) * nBase * np;   // (drate: rate() and dur() rows)
+  }
   // bit 4: the stiff one-step methods' dJ/dtheta (nBase^2 np) and dJ/dy (nBase^3) blocks
   if (mask & 16) { lay[6] = _o; _o += nBase * nBase * np; lay[7] = _o; _o += nBase * nBase * nBase; }
   lay[0] = 2;
@@ -10813,7 +10817,8 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
-// lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
+// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8 with tangents, see below), nBase, np,
+// fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
 // 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
@@ -10837,7 +10842,15 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   lay[13] = _nBase; lay[15] = _off[10];
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
-  return rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
+  const int rc = rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
+  // the marker of tangent states whose etas are the last parameters (.rxAdjointExpand()): + 4, and + 8 in a model
+  // without f(), alag(), rate() and dur()
+  for (int i = _adjLhs.size(); rc == 0 && i-- > 0;)
+    if (strncmp(CHAR(_adjLhs[i]), "rx__adjTan", 10) == 0) {
+      lay[0] |= strcmp(CHAR(_adjLhs[i]), "rx__adjTanPlain__") == 0 ? 12 : 4;
+      break;
+    }
+  return rc;
 }
 
 // downstream C entry point: no C++ exception crosses it

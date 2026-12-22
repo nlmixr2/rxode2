@@ -76,14 +76,5 @@ rxTest({
     .check(.cs, .ms, .mk(ii = 8, dur = 20))
   })
 
-  test_that("an ss = 2 modeled infusion longer than ii is still refused", {
-    .cs <- .cases$dur
-    .cs$p["ld"] <- log(30)
-    .run <- function(.m) {
-      rxSolveAdjointRk4(.cs$txt, .ev(-2), params = .cs$p, calcSens = names(.cs$p), method = .m)
-    }
-    expect_error(suppressWarnings(.run("rk4s")))
-    .l <- suppressWarnings(.run("liblsodaadj"))
-    expect_true(all(is.na(.l$rx__sens_center_BY_ld__)))
-  })
+  # (an ss = 2 modeled infusion longer than ii: test-adjoint-ss-modeled-long.R)
 })

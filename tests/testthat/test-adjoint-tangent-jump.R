@@ -1,0 +1,545 @@
+# The eta tangents rx_as_<state>_<eta> of a seeded liblsodaadj solve are moved at the dosing records by the event
+# sensitivities (eventSens = "jump"), without dosed copies, and the sweep transposes those jumps.
+rxTest({
+  .tjCtl <- list(atol = 1e-12, rtol = 1e-12, maxsteps = 500000L)
+
+  .tjOne <- "
+    cl <- exp(tcl + eta.cl); v <- exp(tv)
+    d/dt(cent) <- -cl / v * cent - exp(tvm) * cent / (exp(tkm) + cent)
+  "
+  .tjOral <- "
+    ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+    d/dt(depot) <- -ka * depot
+    d/dt(cent) <- ka * depot - cl / v * cent - exp(tvm) * cent / (exp(tkm) + cent)
+  "
+  .tjF <- "\nf(cent) <- exp(tF + eta.F)"
+  .tjL <- "\nalag(cent) <- exp(tlag + eta.lag)"
+  .tjR <- "\nrate(cent) <- exp(trate + eta.r)"
+  .tjD <- "\ndur(cent) <- exp(tdur + eta.d)"
+  .tjFd <- "\nf(depot) <- exp(tF + eta.F)"
+  .tjLd <- "\nalag(depot) <- exp(tlag + eta.lag)"
+  .tjP <- c(
+    tka = 0.2,
+    tcl = -1,
+    tv = 1,
+    tvm = 0.5,
+    tkm = 2,
+    tF = -0.3,
+    tlag = -0.7,
+    trate = log(40),
+    tdur = 0.6,
+    eta.cl = 0.1,
+    eta.F = 0.2,
+    eta.lag = 0.1,
+    eta.r = 0.2,
+    eta.d = -0.1
+  )
+  .tjObs <- c(0.25, 0.9, 1.3, 2.45, 3.1, 4.7, 6.3, 7.6, 9.1, 12.3)
+
+  .tjSolve <- function(m, p, ev, ...) as.data.frame(do.call(rxSolve, c(list(m, p, ev, ...), .tjCtl)))
+
+  # `base` with the tangents of `dirs` as ordinary states
+  .tjText <- function(base, dirs) {
+    .l <- strsplit(rxNorm(rxode2(base, calcSens = dirs)), "\n", fixed = TRUE)[[1]]
+    .l <- .l[startsWith(.l, "d/dt(rx__sens_")]
+    .l <- gsub("rx__sens_(.+?)_BY_(.+?)__", "rx_as_\\1_\\2", .l, perl = TRUE)
+    paste(c(base, .l), collapse = "\n")
+  }
+
+  # the adjoint gradient of sum(C * (states, tangents)) and the forward second-order sensitivities' one;
+  # `fd`: also central differences (not at an observation tied with a stop: a kink)
+  .tjBoth <- function(base, dirs, cs, ev, tobs = .tjObs, p = .tjP, fd = FALSE, fwd2 = TRUE, ...) {
+    .txt <- .tjText(base, dirs)
+    .st <- rxModelVars(rxode2(.txt))$state
+    withr::with_seed(11, .C <- matrix(rnorm(length(tobs) * length(.st)), length(tobs)))
+    .ev <- ev
+    .ev$id <- 1L
+    .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, p, cs, list(list(.C)), ...), .tjCtl))
+    .r <- list(ok = .g$ok, grad = .g$grad[[1]][1, ])
+    if (fwd2) {
+      .s2 <- .tjSolve(rxode2(base, calcSens = cs, calcSens2 = cs), p, ev)
+      .s2 <- .s2[.s2$time %in% tobs, ]
+      .col <- function(x, n) {
+        if (!startsWith(x, "rx_as_")) {
+          return(sprintf("rx__sens_%s_BY_%s__", x, n))
+        }
+        .k <- dirs[vapply(dirs, function(d) endsWith(x, paste0("_", d)), NA)]
+        .j <- substr(x, 7L, nchar(x) - nchar(.k) - 1L)
+        .n <- c(sprintf("rx__sens_%s_BY_%s_BY_%s__", .j, .k, n), sprintf("rx__sens_%s_BY_%s_BY_%s__", .j, n, .k))
+        .n[.n %in% names(.s2)][1]
+      }
+      .ref <- vapply(
+        cs,
+        function(n) {
+          sum(vapply(seq_along(.st), function(i) sum(.C[, i] * .s2[[.col(.st[i], n)]]), 0))
+        },
+        0
+      )
+      .r$ref <- unname(.ref)
+    }
+    if (fd) {
+      .m <- rxode2(.rxAdjointExpand(.txt, cs, slots = FALSE)$text)
+      .y <- function(n, d) {
+        p[n] <- p[n] + d
+        .s <- .tjSolve(.m, p, ev, ...)
+        sum(.C * as.matrix(.s[.s$time %in% tobs, .st]))
+      }
+      .h <- 2e-3
+      .r$fd <- vapply(
+        cs,
+        function(n) {
+          (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h)
+        },
+        0,
+        USE.NAMES = FALSE
+      )
+    }
+    .r
+  }
+  .tjErr <- function(a, b) max(abs(a - b)) / max(abs(b))
+  .tjExpect <- function(nm, ..., fd = FALSE) {
+    .r <- .tjBoth(..., fd = fd)
+    expect_equal(as.integer(.r$ok), 1L, info = nm)
+    expect_lt(.tjErr(.r$grad, .r$ref), 1e-8, label = nm)
+    if (fd) expect_lt(.tjErr(.r$grad, .r$fd), 1e-7, label = paste(nm, "(differences)"))
+  }
+  # ok = 0 and the reason is printed, never a value
+  .tjDeclined <- function(..., why) {
+    rxSetSilentErr(0L)
+    on.exit(rxSetSilentErr(1L))
+    .o <- utils::capture.output(.r <- .tjBoth(...))
+    expect_equal(as.integer(.r$ok), 0L)
+    expect_true(all(is.na(.r$grad)))
+    expect_true(any(grepl(why, .o, fixed = TRUE)), label = why)
+  }
+  .tjEv <- function(e, tobs = .tjObs) et(e, tobs)
+  .t0 <- c("tcl", "tvm")
+  .E <- c("eta.cl", "eta.F")
+  .EL <- c(.E, "eta.lag")
+  .FL <- c(.t0, "tF", "tlag", .EL)
+  .m <- paste0(.tjOne, .tjF, .tjL)
+
+  test_that("eta tangents are recognized as first-order sensitivities", {
+    .z <- rxode2(.tjText(paste0(.tjOne, .tjF), .E))
+    .mv <- rxModelVars(.z)
+    .t <- .rxEventSensTangents(.mv$state, .mv$params, rxNorm(.z))
+    expect_equal(.t$sens, c("rx_as_cent_eta.cl", "rx_as_cent_eta.F"))
+    expect_equal(.t$param, .E)
+    # a dosed copy: the model moves the tangents itself
+    expect_null(.rxEventSensTangents(.mv$state, .mv$params, paste0(rxNorm(.z), "\nf(rx_as_cent_eta.F)=1")))
+    expect_true(.rxAdjointDoseFixes()[["tanJump"]])
+  })
+
+  test_that("an eta of a tangent state that a modifier reads must be a parameter of the gradient", {
+    expect_error(
+      .rxAdjointExpand(.tjText(paste0(.tjOne, .tjF), .E), c("tcl", "tF"), slots = FALSE),
+      "need it in 'calcSens'"
+    )
+    expect_error(
+      .rxAdjointExpand(.tjText(paste0(.tjOne, .tjF), .E), c(.E, "tcl", "tF"), slots = FALSE),
+      "must be the last"
+    )
+  })
+
+  test_that("bolus and infusions, fixed and modeled, with f() and alag()", {
+    .bol <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    .inf <- .tjEv(et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
+    .idr <- .tjEv(et(amt = 100, cmt = "cent", dur = 2) |> et(amt = 60, time = 5, cmt = "cent", dur = 1.5))
+    .mr <- .tjEv(et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 60, time = 5, cmt = "cent", rate = -1))
+    .md <- .tjEv(et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 60, time = 5, cmt = "cent", rate = -2))
+    .tjExpect("bolus", .m, .EL, .FL, .bol, fd = TRUE)
+    .tjExpect("fixed rate", .m, .EL, .FL, .inf, fd = TRUE)
+    .tjExpect("fixed duration", .m, .EL, .FL, .idr, fd = TRUE)
+    .er <- c(.EL, "eta.r")
+    .ed <- c(.EL, "eta.d")
+    .tjExpect("modeled rate", paste0(.m, .tjR), .er, c(.t0, "tF", "tlag", "trate", .er), .mr, fd = TRUE)
+    .tjExpect("modeled duration", paste0(.m, .tjD), .ed, c(.t0, "tF", "tlag", "tdur", .ed), .md, fd = TRUE)
+  })
+
+  test_that("several kinds of dose into one compartment, overlapping, addl, two dosed compartments", {
+    .tjExpect(
+      "bolus, rate and duration",
+      .m,
+      .EL,
+      .FL,
+      .tjEv(
+        et(amt = 100, cmt = "cent") |>
+          et(amt = 50, time = 1, cmt = "cent", rate = 35) |>
+          et(amt = 60, time = 1.5, cmt = "cent", dur = 2)
+      )
+    )
+    .tjExpect("addl", .m, .EL, .FL, .tjEv(et(amt = 100, cmt = "cent", rate = 80, ii = 3, addl = 3)))
+    .tjExpect(
+      "etas in two compartments",
+      paste0(.tjOral, .tjFd, .tjL),
+      .EL,
+      c("tka", .FL),
+      .tjEv(
+        et(amt = 100, cmt = "depot") |>
+          et(amt = 60, time = 5, cmt = "cent", rate = 35) |>
+          et(amt = 20, time = 8, cmt = "cent")
+      )
+    )
+  })
+
+  test_that("one eta in two modifiers of a compartment", {
+    .f <- "\nf(cent) <- exp(tF + eta.F)"
+    .md <- .tjEv(et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 60, time = 5, cmt = "cent", rate = -2))
+    .mr <- .tjEv(et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 60, time = 5, cmt = "cent", rate = -1))
+    .inf <- .tjEv(et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
+    .tjExpect("f, dur", paste0(.tjOne, .f, "\ndur(cent) <- exp(tdur + eta.F)"), .E, c(.t0, "tF", "tdur", .E), .md)
+    .tjExpect("f, rate", paste0(.tjOne, .f, "\nrate(cent) <- exp(trate + eta.F)"), .E, c(.t0, "tF", "trate", .E), .mr)
+    .tjExpect("f, lag", paste0(.tjOne, .f, "\nalag(cent) <- exp(tlag + eta.F)"), .E, c(.t0, "tF", "tlag", .E), .inf)
+  })
+
+  test_that("replace, multiply, compartment off, resets and EVID 7", {
+    .b0 <- et(amt = 100, cmt = "cent")
+    .i0 <- .b0 |> et(amt = 100, time = 2, cmt = "cent", rate = 20)
+    .off <- function(e, t, c = "cent") et(e, amt = 0, time = t, cmt = paste0("-", c), evid = 2)
+    .x <- list(
+      replace = et(.i0, amt = 4, time = 4, cmt = "cent", evid = 5),
+      multiply = et(.i0, amt = 0.3, time = 4, cmt = "cent", evid = 6),
+      `replace, lagged dose under way` = et(.b0, amt = 50, time = 0.3, cmt = "cent", evid = 5),
+      `multiply, lagged dose under way` = et(.b0, amt = 0.5, time = 0.3, cmt = "cent", evid = 6),
+      off = .off(.i0, 4) |> et(amt = 60, time = 8, cmt = "cent"),
+      `off, two lagged doses at one time` = .off(.b0, 2) |>
+        et(amt = 60, time = 3, cmt = "cent") |>
+        et(amt = 20, time = 3, cmt = "cent"),
+      reset = et(.i0, time = 3.5, evid = 3) |> et(amt = 60, time = 5, cmt = "cent"),
+      `reset and dose` = et(.i0, amt = 60, time = 5, cmt = "cent", evid = 4),
+      `wiped stop, then an infusion` = et(amt = 100, cmt = "cent", rate = 20) |>
+        et(time = 3, evid = 3) |>
+        et(amt = 50, time = 3, cmt = "cent", rate = 20),
+      `evid 7` = et(.b0, amt = 50, time = 3, cmt = "cent", evid = 7)
+    )
+    for (.n in names(.x)) {
+      .tjExpect(.n, .m, .EL, .FL, .tjEv(.x[[.n]]))
+    }
+    # a lagged dose that switches its compartment on while drug flows in
+    .tjExpect(
+      "off with inflow",
+      paste0(.tjOral, .tjFd, .tjL),
+      .EL,
+      c("tka", .FL),
+      .tjEv(.off(et(amt = 100, cmt = "depot"), 0.5) |> et(amt = 60, time = 3, cmt = "cent"))
+    )
+  })
+
+  test_that("a lagged infusion that switches on a compartment with inflow is declined, a bolus is not", {
+    .ev <- function(rate) {
+      et(amt = 100, cmt = "depot") |>
+        et(amt = 0, time = 0.5, cmt = "-cent", evid = 2) |>
+        et(amt = 60, time = 3, cmt = "cent", rate = rate) |>
+        .tjEv()
+    }
+    .b <- paste0(.tjOral, .tjL)
+    .cs <- c("tka", .t0, "tlag", "eta.lag")
+    .tjDeclined(.b, "eta.lag", .cs, .ev(20), why = "with inflow")
+    .r <- .tjBoth(.b, "eta.lag", .cs, .ev(0))
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(max(abs(.r$grad - .r$ref)) / max(abs(.r$ref)), 1e-8)
+  })
+
+  test_that("ties: stops, doses and resets at one time and at the first and last observation", {
+    .p <- .tjP
+    .p[c("tF", "eta.F")] <- 0 # (an infusion of 100 at rate 25 stops at 4)
+    .t <- c(0.5, 1.2, 4)
+    .s <- et(amt = 100, cmt = "cent", rate = 25)
+    .x <- list(
+      stop = .s,
+      `two stops` = et(.s, amt = 60, time = 2, cmt = "cent", rate = 30),
+      `stop and replace` = et(.s, amt = 30, time = 4, cmt = "cent", evid = 5),
+      `stop and bolus` = et(.s, amt = 30, time = 4, cmt = "cent"),
+      `stop and reset` = et(.s, time = 4, evid = 3),
+      `stop and start` = et(.s, amt = 50, time = 4, cmt = "cent", rate = 25),
+      `cancelled stop` = et(.s, time = 2, evid = 3) |> et(amt = 10, time = 2.5, cmt = "cent"),
+      `bolus at the last observation` = et(amt = 100, cmt = "cent") |> et(amt = 40, time = 4, cmt = "cent")
+    )
+    .f <- paste0(.tjOne, .tjF)
+    .cs <- c(.t0, "tF", .E)
+    for (.n in names(.x)) {
+      .tjExpect(.n, .f, .E, .cs, et(.x[[.n]], .t), tobs = .t, p = .p)
+    }
+    .tjExpect("stop between observations' records", .f, .E, .cs, et(.s, c(0, .t, 6)), tobs = c(0, .t, 6), p = .p)
+    .tjExpect(
+      "two starts and a bolus at one time",
+      .m,
+      .EL,
+      .FL,
+      .tjEv(
+        et(amt = 100, cmt = "cent", rate = 40) |>
+          et(amt = 50, time = 0, cmt = "cent", dur = 3) |>
+          et(amt = 20, time = 0, cmt = "cent")
+      )
+    )
+    .tjExpect(
+      "start and multiply at one time",
+      .m,
+      .EL,
+      .FL,
+      .tjEv(
+        et(amt = 60, cmt = "cent") |>
+          et(amt = 100, time = 5, cmt = "cent", rate = 40) |>
+          et(amt = 0.5, time = 5, cmt = "cent", evid = 6)
+      )
+    )
+  })
+
+  test_that("a start or stop within rounding of an observation counts on the side the solve puts it", {
+    .lag <- exp(sum(.tjP[c("tlag", "eta.lag")]))
+    .dur <- exp(sum(.tjP[c("tdur", "eta.d")]))
+    for (.d in c(0, -1e-10, 1e-10, -5e-9, 5e-9)) {
+      .o <- c(0.25, .lag + .d, 7.6)
+      .e <- et(et(amt = 100, cmt = "cent", rate = 40), .o)
+      .tjExpect(
+        paste("start", .d),
+        paste0(.tjOne, .tjL),
+        c("eta.cl", "eta.lag"),
+        c("tcl", "tlag", "eta.cl", "eta.lag"),
+        .e,
+        .o
+      )
+      .o <- c(0.25, 1.3, 2 + .dur + .d)
+      .e <- et(et(amt = 100, cmt = "cent", rate = -2, time = 2), .o)
+      .tjExpect(
+        paste("stop", .d),
+        paste0(.tjOne, .tjD),
+        c("eta.cl", "eta.d"),
+        c("tcl", "tdur", "eta.cl", "eta.d"),
+        .e,
+        .o
+      )
+    }
+  })
+
+  test_that("zero amounts and a bioavailability of zero", {
+    .tjExpect("zero amount", .m, .EL, .FL, .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 0, time = 5, cmt = "cent")))
+    .p <- .tjP
+    .p[c("tF", "eta.F")] <- 0
+    .f0 <- paste0(.tjOne, "\nf(cent) <- tF + eta.F")
+    .cs <- c(.t0, "tF", .E)
+    .tjExpect("f = 0, duration", .f0, .E, .cs, .tjEv(et(amt = 100, cmt = "cent", dur = 2)), p = .p)
+    .tjExpect("f = 0, bolus", .f0, .E, .cs, .tjEv(et(amt = 100, cmt = "cent")), p = .p)
+  })
+
+  test_that("the bioavailability of an infusion is read at its start, not at its stop", {
+    # dx/db = 0 for f = 0.5 + b * t and an infusion that starts at 0
+    .g <- do.call(
+      rxSolveAdjointSeeded,
+      c(
+        list(
+          "d/dt(x) <- -x\nf(x) <- 0.5 + b * t",
+          et(amt = 144, cmt = "x", rate = 12) |> et(c(1, 6)) |> et(id = 1L),
+          c(b = 0),
+          "b",
+          list(list(matrix(1, 2, 1)))
+        ),
+        .tjCtl
+      )
+    )
+    expect_equal(as.integer(.g$ok), 1L)
+    expect_equal(unname(.g$grad[[1]][1, ]), 0, tolerance = 1e-10)
+  })
+
+  test_that("an alag() with a covariate that changes between the start and the stop of an infusion", {
+    .lw <- "\nalag(cent) = exp(tlag + eta.lag)*(1 + 0.05*WT)"
+    .ev <- function(e) {
+      .d <- as.data.frame(.tjEv(e))
+      .d$WT <- ifelse(.d$time < 1, 6, 9)
+      .d
+    }
+    .bol <- .ev(et(amt = 100, cmt = "cent"))
+    .rate <- .ev(et(amt = 100, cmt = "cent", rate = 40))
+    .dur <- .ev(et(amt = 100, cmt = "cent", dur = 2.5))
+    .mod <- .ev(et(amt = 100, cmt = "cent", rate = -1))
+    .csL <- c(.t0, "tlag", "eta.cl", "eta.lag")
+    .cases <- list(
+      # an f() next to a fixed rate: the solve then times the stop with the start's lag, the event sensitivities do not
+      list("bolus", .tjF, .EL, .FL, .bol, c(FALSE, TRUE)),
+      list("rate, f()", .tjF, .EL, .FL, .rate, TRUE),
+      list("rate", "", c("eta.cl", "eta.lag"), .csL, .rate, c(FALSE, TRUE)),
+      list("dur, f()", .tjF, .EL, .FL, .dur, c(FALSE, TRUE)),
+      list("modeled rate", .tjR, c("eta.cl", "eta.lag"), .csL, .mod, c(FALSE, TRUE))
+    )
+    for (.c in .cases) {
+      for (.rec in .c[[6]]) {
+        .r <- .tjBoth(
+          paste0(.tjOne, .c[[2]], .lw),
+          .c[[3]],
+          .c[[4]],
+          .c[[5]],
+          fd = TRUE,
+          fwd2 = FALSE,
+          doseAtRecord = .rec
+        )
+        expect_equal(as.integer(.r$ok), 1L, info = .c[[1]])
+        expect_lt(max(abs(.r$grad - .r$fd)) / max(abs(.r$fd)), 1e-7, label = paste(.c[[1]], .rec))
+      }
+    }
+    .tjDeclined(paste0(.tjOne, .tjF, .lw), .EL, .FL, .rate, fwd2 = FALSE, why = "by another lag than the solve")
+    # without an eta in the lag that infusion is served
+    .r <- .tjBoth(
+      paste0(.tjOne, .tjF, "\nalag(cent) = exp(tlag)*(1 + 0.05*WT)"),
+      .E,
+      c(.t0, "tF", "tlag", .E),
+      .rate,
+      fd = TRUE,
+      fwd2 = FALSE
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(max(abs(.r$grad - .r$fd)) / max(abs(.r$fd)), 1e-7)
+  })
+
+  test_that("rate() and dur() on one compartment have their own derivatives in every engine", {
+    .txt <- paste0(.tjOne, .tjR, .tjD)
+    .ev <- .tjEv(et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 60, time = 5, cmt = "cent", rate = -2))
+    .cs <- c("tcl", "trate", "tdur")
+    .s <- .tjSolve(rxode2(.txt, calcSens = .cs), .tjP, .ev)
+    .s <- .s[.s$time %in% .tjObs, ]
+    .ref <- vapply(.cs, function(n) sum(.s[[sprintf("rx__sens_cent_BY_%s__", n)]]), 0, USE.NAMES = FALSE)
+    .ev$id <- 1L
+    for (.me in c("liblsodaadj", "dop853s", "ros4s")) {
+      .g <- do.call(
+        rxSolveAdjointSeeded,
+        c(
+          list(.txt, .ev, .tjP, .cs, list(list(matrix(1, length(.tjObs), 1))), method = .me),
+          .tjCtl
+        )
+      )
+      expect_equal(as.integer(.g$ok), 1L, info = .me)
+      expect_lt(.tjErr(.g$grad[[1]][1, ], .ref), 1e-7, label = .me)
+    }
+    .e <- c(.EL, "eta.r", "eta.d")
+    .tjExpect(
+      "tangents, both",
+      paste0(.m, .tjR, .tjD),
+      .e,
+      c(.t0, "tF", "tlag", "trate", "tdur", .e),
+      .tjEv(et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 60, time = 5, cmt = "cent", rate = -2)),
+      fd = TRUE
+    )
+  })
+
+  test_that("an f() that reads time: right without a lag, with one the states' gradient; the tangents' is declined", {
+    .ft <- "\nf(cent) <- exp(tF + eta.F - 0.05 * t)"
+    .mix <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
+    .tjExpect("no lag", paste0(.tjOne, .ft), .E, c(.t0, "tF", .E), .mix, fd = TRUE)
+    .cs <- c("tcl", "tF", "tlag")
+    .m1 <- rxode2(paste0(.tjOne, .ft, .tjL))
+    .y <- function(n, d) {
+      .p <- .tjP
+      .p[n] <- .p[n] + d
+      .s <- .tjSolve(.m1, .p, .mix)
+      sum(.s$cent[.s$time %in% .tjObs])
+    }
+    .h <- 2e-3
+    .fd <- vapply(.cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
+    .ev <- .mix
+    .ev$id <- 1L
+    for (.me in c("liblsodaadj", "dop853s")) {
+      .g <- do.call(
+        rxSolveAdjointSeeded,
+        c(
+          list(paste0(.tjOne, .ft, .tjL), .ev, .tjP, .cs, list(list(matrix(1, length(.tjObs), 1))), method = .me),
+          .tjCtl
+        )
+      )
+      expect_equal(as.integer(.g$ok), 1L, info = .me)
+      expect_lt(.tjErr(.g$grad[[1]][1, ], unname(.fd)), 1e-7, label = .me)
+    }
+    .tjDeclined(paste0(.tjOne, .ft, .tjL), .EL, .FL, .mix, why = "changes in time")
+    # a fixed rate or a modeled infusion reads f() at the time of its record: no term, nothing to decline
+    .r <- .tjBoth(paste0(.tjOne, .ft, .tjL), .EL, .FL, .tjEv(et(amt = 60, time = 5, cmt = "cent", rate = 35)))
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$ref), 1e-7)
+  })
+
+  test_that("steady state: declined with an eta in a modifier, unchanged without one", {
+    .ss <- .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6))
+    .tjDeclined(paste0(.tjOne, .tjF), .E, c(.t0, "tF", .E), .ss, why = "steady-state")
+    .tjExpect("theta in f()", paste0(.tjOne, "\nf(cent) <- exp(tF)"), "eta.cl", c(.t0, "tF", "eta.cl"), .ss)
+    .tjExpect("no modifier", .tjOne, "eta.cl", c(.t0, "eta.cl"), .ss)
+  })
+
+  test_that("a tangent state left out: declined where a dose moves the tangents, right elsewhere", {
+    # (depot does not depend on eta.cl, so its tangent is zero)
+    .less <- function(base, dirs) {
+      .l <- strsplit(.tjText(base, dirs), "\n", fixed = TRUE)[[1]]
+      .l <- .l[!startsWith(.l, "d/dt(rx_as_depot_eta.cl)")]
+      gsub("rx_as_depot_eta.cl", "0", paste(.l, collapse = "\n"), fixed = TRUE)
+    }
+    .run <- function(txt, ev, cs, n) {
+      .ev <- as.data.frame(ev)
+      .ev$id <- 1L
+      .C <- matrix(1, length(.tjObs), n)
+      .g <- NULL
+      utils::capture.output(.g <- do.call(rxSolveAdjointSeeded, c(list(txt, .ev, .tjP, cs, list(list(.C))), .tjCtl)))
+      .g
+    }
+    .cs <- c(.t0, "eta.cl")
+    .b <- et(amt = 100, cmt = "depot") |> et(amt = 30, time = 2, cmt = "cent")
+    .a <- .run(.less(.tjOral, "eta.cl"), .tjEv(.b), .cs, 3)
+    expect_equal(as.integer(.a$ok), 1L)
+    expect_equal(.a$grad, .run(.tjText(.tjOral, "eta.cl"), .tjEv(.b), .cs, 4)$grad, tolerance = 1e-9)
+    .r <- .tjEv(et(.b, amt = 20, time = 4, cmt = "cent", evid = 5))
+    expect_equal(as.integer(.run(.less(.tjOral, "eta.cl"), .r, .cs, 3)$ok), 0L)
+    expect_error(
+      .run(.less(paste0(.tjOral, .tjF), .E), .tjEv(.b), c(.t0, "tF", .E), 5),
+      "need a tangent state of every state"
+    )
+  })
+
+  test_that("dosed copies of the tangents: a modeled steady-state infusion as long as ii is declined", {
+    .b <- "cl <- exp(tcl + eta.cl); v <- exp(tv); d/dt(cent) <- -cl / v * cent; dur(cent) <- exp(tdur + eta.d)"
+    .z <- .adjDoseZText(.b, "eta.d", "infusion")$txt
+    .o <- c(3, 9, 14, 24)
+    .ev <- as.data.frame(et(et(amt = 100, time = 6, cmt = "cent", rate = -2, ii = 12, ss = 2), .o))
+    .ev$id <- 1L
+    .C <- matrix(1, length(.o), length(rxModelVars(rxode2(.z))$state))
+    .ok <- function(dur) {
+      .p <- .tjP
+      .p["tdur"] <- log(dur) - .p["eta.d"]
+      .g <- NULL
+      utils::capture.output(.g <- do.call(rxSolveAdjointSeeded, c(list(.z, .ev, .p, "tdur", list(list(.C))), .tjCtl)))
+      as.integer(.g$ok)
+    }
+    expect_equal(.ok(3), 1L)
+    expect_equal(.ok(15), 0L)
+  })
+
+  test_that("a model without a dosing modifier: plain doses, and records that still move the tangents", {
+    .cs <- c(.t0, "eta.cl")
+    .plain <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", rate = 35)
+    .tjExpect("plain", .tjOne, "eta.cl", .cs, .tjEv(.plain))
+    .tjExpect("steady state", .tjOne, "eta.cl", .cs, .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6)))
+    .tjExpect("replace", .tjOne, "eta.cl", .cs, .tjEv(et(.plain, amt = 20, time = 4, cmt = "cent", evid = 5)))
+    .tjExpect("multiply", .tjOne, "eta.cl", .cs, .tjEv(et(.plain, amt = 0.4, time = 4, cmt = "cent", evid = 6)))
+    .tjExpect("off", .tjOne, "eta.cl", .cs, .tjEv(et(.plain, amt = 0, time = 4, cmt = "-cent", evid = 2)))
+    .tjExpect("reset", .tjOne, "eta.cl", .cs, .tjEv(et(.plain, time = 4, evid = 3)))
+  })
+
+  test_that("threads and repeated solves give identical gradients", {
+    .txt <- .tjText(paste0(.m, .tjR), c(.EL, "eta.r"))
+    .cs <- c(.t0, "tF", "tlag", "trate", .EL, "eta.r")
+    .e <- as.data.frame(.tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", rate = -1)))
+    .ev <- do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .e$id <- i
+        .e$amt <- .e$amt * (1 + i / 10)
+        .e
+      })
+    )
+    .C <- rep(list(matrix(1, length(.tjObs), 5)), 8)
+    .run <- function(n) {
+      .old <- getRxThreads()
+      on.exit(setRxThreads(.old))
+      setRxThreads(n)
+      do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .tjP, .cs, list(.C)), .tjCtl))
+    }
+    .g1 <- .run(1L)
+    expect_true(all(.g1$ok == 1))
+    expect_identical(.run(1L)$grad, .g1$grad)
+    expect_identical(.run(4L)$grad, .g1$grad)
+  })
+})

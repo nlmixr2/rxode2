@@ -16,6 +16,20 @@
 
 ## New features
 
+- `method = "liblsodaadj"`: tangent states `rx_as_<state>_<eta>` of a seeded adjoint's model are now moved at the dosing
+  records by the event sensitivities (`eventSens = "jump"`), as `rx__sens_` states are, and the backward sweep transposes
+  those jumps.  A model with etas in `f()`, `alag()`, `rate()` or `dur()` then needs no dosed copies of its tangents, any
+  mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
+  records at one time, or at the last observation, are taken in record order.  What the jumps
+  do not cover yet is declined with a reason: with an eta in a modifier, steady-state doses, second-order rows, an `f()`
+  that changes in time next to a lag, and two lagged infusions whose forward sensitivities are not right.
+
+- The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
+  the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
+  engine.
+
+- A lagged dose whose `f()` reads time has its `alag()` gradient include the change of `f()` at the landing time.
+
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
   and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.
@@ -59,6 +73,15 @@
   (steady-state superposition) infusion whose rate or duration is modeled
   (`rate()`/`dur()`, a periodic infusion shorter than `ii`), which used to stop
   with an unsupported steady-state error (#2330).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) support an `ss = 1` or `ss = 2` infusion whose rate or duration is
+  modeled (`rate()`/`dur()`) and that lasts as long as `ii` or longer: the
+  earlier periods' infusions still running at the dose each carry their
+  `dR/dp` forcing and moving stop.  It used to stop with an unsupported
+  steady-state error.  `liblsodaadj` supports it too, also for an infusion
+  lasting exactly a multiple of `ii` (#2371, #2388).  It also
+  ends a modeled `rate()`/`dur()` ss infusion's window at a later reset (`evid =
+  3`) that cancels it, which it used to keep forcing until the infusion's end.
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -1578,9 +1601,10 @@
 - A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
   the default (jump) event sensitivities; the event-sensitivity code called
   `dosenum()` as an undeclared C function (#2522).
-- `cvodesadj` weights an infusion window by the `F*amt` the forward solve read:
-  after the dose is counted, at the dose's record.  An `f()` that reads
-  `dosenum()`, `tlast()` or `podo()` gave a wrong gradient for a modeled
+- `cvodesadj` and `liblsodaadj` weight an infusion window by the `F*amt` the
+  forward solve read: after the dose is counted, at the dose's record.  An `f()`
+  that reads `dosenum()`, `tlast()`, `podo()`, `newind` or a covariate changing
+  at a record tied with the dose gave a wrong gradient for a modeled
   `rate()`/`dur()` infusion, and for the `f()` parameter of a fixed-rate one
   (#2505).
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
@@ -1638,6 +1662,22 @@
   lag itself is read, for each infusion stop of the cycle and for the starts,
   stops and boluses pushed after the record; it was read at the stop record or
   the pushed time and was off by several percent (#2476).
+- The `cvodesadj` and `liblsodaadj` adjoints now read an infusion window's `dR/dtheta` and
+  `dF/dtheta` at its dose, where the forward solve reads `rate()`, `dur()` and
+  `f()`, instead of at the backward time or step; a modeled `rate()`/`dur()` or `f()`
+  that depends on time, `newind` or a time-varying covariate
+  (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
+- The one-step adjoints now give an observation at the time of an infusion stop
+  that moves with the parameters (a fixed rate stretched by `f()`, a modeled
+  `rate()`/`dur()`) the sensitivity after the stop, as the forward event
+  sensitivities and `liblsodaadj` do; it read the one before the stop.  A
+  reset, replace or multiply at the time of such a stop is now transposed in
+  record order with it, and `liblsodaadj` no longer carries a stop's
+  sensitivity through a reset or `ss = 1` dose at its time (#2388).
+- `liblsodaadj` gave a steady-state dose's record to two segments when the
+  forward pushed an infusion stop a rounding error after it (a modeled
+  infusion lasting exactly twice `ii` or more), so its steady state was applied
+  in the wrong place and every sensitivity after it was wrong (#2388).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
