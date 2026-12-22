@@ -906,15 +906,20 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
   return getAmt(ind, id, cmt, amt, xout + ind->ssFOff, yp);
 }
 
-// Whether the stop of the fixed-rate infusion starting at dose number infBidx
-// is read again once its start has run, with the dose counted
-// (refreshFixedRateStopAtDose()): a regular start of a model with f()
+// Whether a fixed-rate infusion's start of this kind (wh0) has its stop read
+// again once it has run, with the dose counted (refreshFixedRateStopAtDose())
+static inline int isFixedRateRereadStart(int wh0) {
+  return wh0 == EVID0_REGULAR || wh0 == EVID0_SS || wh0 == EVID0_SS2;
+}
+
+// isFixedRateRereadStart() of the infusion starting at dose number infBidx, in
+// a model with f()
 static inline int isFixedRateStopReread(int infBidx, rx_solve *rxp,
                                         rx_solving_options_ind *ind) {
   if (!(rxp->needSort & needSortF)) return 0;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBidx]), &wh, &cmt, &wh100, &whI, &wh0);
-  return wh0 == EVID0_REGULAR;
+  return isFixedRateRereadStart(wh0);
 }
 
 // The state the f() of the fixed-rate infusion started by record startRaw reads:

@@ -3267,14 +3267,16 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
   }
 }
 
-// Is record raw (of the data or pushed) the start of a regular fixed-rate infusion?
-static inline int isRegularFixedRateStart(rx_solving_options_ind *ind, int raw) {
+// Is record raw (of the data or pushed) the start of a fixed-rate infusion whose
+// stop is read again?  A steady-state dose's stop is ignored, yet it is still a
+// record of the timeline and the output.
+static inline int isRereadFixedRateStart(rx_solving_options_ind *ind, int raw) {
   if (raw < 0 || raw >= ind->n_all_times) return 0;
   int evid = getEvid(ind, raw);
   if (!isCmtDose(evid)) return 0;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  return whI == EVIDF_INF_RATE && wh0 == EVID0_REGULAR && getDose(ind, raw) > 0;
+  return whI == EVIDF_INF_RATE && isFixedRateRereadStart(wh0) && getDose(ind, raw) > 0;
 }
 
 // Once the fixed-rate infusion start at sorted position i has run, reads its
@@ -3285,7 +3287,7 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
                                              double *yp, int i) {
   if (!(rx->needSort & needSortF) || i < 0 || i >= ind->n_all_times) return 0;
   int startRaw = ind->ix[i];
-  if (!isRegularFixedRateStart(ind, startRaw)) return 0;
+  if (!isRereadFixedRateStart(ind, startRaw)) return 0;
   rx_solving_options *op = &op_global;
   int savedIdx = ind->idx;
   int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
