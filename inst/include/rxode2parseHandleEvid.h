@@ -475,11 +475,13 @@ static inline void pushInfDurOn(rx_solving_options_ind *ind, double rate,
     rec = (double)(ind->infDurOnKey - 1);
   } else {
     int stop = -1, start = handleTlastInlineDoseIndex(ind);
+    // An ordinary start with no stop record files nothing: the scan would hand
+    // it another start's stop.  A steady-state one is ended through that scan.
+    int cur = ind->ix[ind->idx], wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, cur), &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_REGULAR && isInfusionUnpaired(ind, cur)) return;
     handleInfusionGetEndOfInfusionIndex(start, &stop, NULL, NULL, ind);
     if (stop < 0 || stop >= ind->ndoses) return;
-    // a start with no stop record files nothing under another start's stop
-    if (isInfusionUnpaired(ind, ind->idose[start]) &&
-        getInfusionMateRecord(ind, ind->idose[stop]) != -1) return;
     rec = (double)ind->idose[stop];
   }
   int w = 2 + ns, j;
