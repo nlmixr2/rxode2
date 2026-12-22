@@ -52,20 +52,18 @@ struct rk4sDelayStep {
   ~rk4sDelayStep() { rk4sDsInd = pi; rk4sDsT0 = p0; rk4sDsT1 = p1; }
 };
 // The resets around time t (records' clock), kept on the subject until a t outside them: the last one at or before t
-// (adjClkLast, at adjClkT0, restarting time when adjClkNew) and the first after it (at adjClkT1); adjClkN resets and
-// adjClkK restarts up to t.
+// (at adjClkT0, restarting time when adjClkNew), the adjClkN-th, and the first after it (at adjClkT1).
 static inline void rxAdjClockFind(rx_solving_options_ind *ind, double t) {
   if (t >= ind->adjClkT0 && t < ind->adjClkT1) return;
   rx_solve *rx = &rx_global;
-  ind->adjClkLast = -1; ind->adjClkN = 0; ind->adjClkK = 0; ind->adjClkNew = 0;
+  ind->adjClkN = 0; ind->adjClkNew = 0;
   ind->adjClkT0 = R_NegInf; ind->adjClkT1 = R_PosInf;
   for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
     if (getEvid(ind, raw) != 3) continue;
     const double tr = getAllTimes(ind, raw);
     if (tr > t) { ind->adjClkT1 = tr; break; }
-    ind->adjClkLast = raw; ind->adjClkT0 = tr; ind->adjClkN++;
+    ind->adjClkT0 = tr; ind->adjClkN++;
     ind->adjClkNew = rxResetRestarts(rx, ind, raw);
-    ind->adjClkK += ind->adjClkNew;
   }
 }
 // While in scope, the subject is on the clock it had at time t (records' clock) of the forward solve: a reset
@@ -95,10 +93,7 @@ struct rxAdjClock {
     rxAdjClockFind(ind, t);
     ind->curShift = -rx->maxShift * ind->adjClkN;
     if (!rx->op->hasDelay) return;
-    if (ind->adjClkK != iniK) { ind->delayIniK = ind->adjClkK; rxDelayIniLoad(rx, ind); }
-    if (ind->adjClkLast < 0) { ind->delaySegT = R_NegInf; ind->delaySegNew = 0; return; }
-    if (ind->adjClkT0 == segT) return;
-    ind->delaySsT = R_PosInf;   // (of the last reset's steady state)
+    if (ind->adjClkN != iniK) { ind->delayIniK = ind->adjClkN; rxDelayIniLoad(rx, ind); }
     ind->delaySegT = ind->adjClkT0; ind->delaySegNew = ind->adjClkNew;
   }
   ~rxAdjClock() {

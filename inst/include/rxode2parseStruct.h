@@ -688,9 +688,7 @@ struct rx_solving_options_ind_s {
   // the last time looked up; adjClkT0 > adjClkT1 before any.
   double  adjClkT0;
   double  adjClkT1;
-  int     adjClkLast;
   int     adjClkN;
-  int     adjClkK;
   int     adjClkNew;
 };
 
