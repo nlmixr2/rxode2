@@ -2039,6 +2039,8 @@
 #'   `ssInfusionThreads` (the sensitivities of a steady-state infusion with an eta
 #'   in its rate or duration do not depend on the number of threads), `cmtOff`
 #'   (compartment-off / on and EVID 7 records have first-order and pair rows),
+#'   `sweepSsPruned` (the steady-state pair rows of a layout with tangents that
+#'   have no dynamics, a bolus whose `f()` reads a direction among them),
 #'   `lagSsClassic` (an `ss = 1` / `ss = 2` dose in classic EVID form into a
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
@@ -2057,6 +2059,7 @@
     rateDurSs = TRUE,
     etaRateDur = TRUE,
     etaDoseSs = TRUE,
+    sweepSsPruned = TRUE,
     etaLagInf = TRUE,
     etaRateDurSs = TRUE,
     etaFixedRateF = TRUE,
