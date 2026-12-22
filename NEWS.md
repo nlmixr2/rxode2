@@ -2141,6 +2141,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A steady-state infusion with a modeled `rate()`, `dur()` or `f()` that reads a
+  state now reaches the steady state of the same regimen given as repeated
+  doses.  Every cycle kept the duration read before the cycles, and an infusion
+  longer than `ii` never ended after the dose (#2638).
 - A steady-state infusion shorter than `ii` with a modeled `rate()` reading a
   state now stops with the rate its last start adds.  The stop removed the rate
   read before the steady-state cycles, so the difference kept infusing after

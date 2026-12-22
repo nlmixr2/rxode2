@@ -6797,7 +6797,8 @@ void handleSS(int *neq,
           if (keepStop && ignoreDoses[ii] == infEixds) continue;
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
-        armSSOffs(ind, id, infBixds, extraN0, mv.dur, t0, xout, yp);
+        armSSOffs(ind, id, infBixds, extraN0, mv.dur, t0, xout, yp,
+                  _esOnY(ind, bi, yp, neq[0]));
         if (doSS2) {
           std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
           ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(),
