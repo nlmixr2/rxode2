@@ -1,7 +1,7 @@
 rxTest({
-  # A reset cancels the addl repeats of a grouped classic table's stop row but
-  # not the start row's earlier repeat, which then has no stop in the table and
-  # is not the later ss stop's (rxode2#2814)
+  # A reset inside a grouped classic table's plain addl repeat keeps the start
+  # repeat, so the stop row's repeat is kept too and is not the later ss stop's
+  # (rxode2#2814)
   .m <- suppressMessages(rxode2(function() {
     ini({
       cl <- 1
@@ -55,18 +55,7 @@ rxTest({
     }
   })
 
-  test_that("a cut start repeat takes no later infusion's stop (#2814)", {
-    .g <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1), .row(10, 3, 0))
-    .d <- rbind(.row(0, 1, 100, 8, 1, rate = 20), .row(10, 3, 0))
-    # ss = 2 twins, whose stops are left to the fallback pairing
-    .ss2 <- .ss(14, 10119)[1:3, ]
-    .dss2 <- .row(14, 1, 100, 24, rate = 20, ss = 2)
-    .dss2$amt <- 40
-    expect_no_warning(.got <- .solve(rbind(.g, .ss2, .row(16, 10101, -20), .ss2, .row(19, 10101, -20))))
-    .dss2b <- .dss2
-    .dss2b$amt <- 100
-    expect_equal(.got, .solve(rbind(.d, .dss2, .dss2b)), tolerance = 1e-4)
-    # a plain infusion after the reset, with f() moving the stop
+  test_that("the kept stop repeat leaves later infusions and the dose history alone (#2814)", {
     .mf <- suppressMessages(rxode2(function() {
       ini({
         cl <- 1
@@ -76,15 +65,19 @@ rxTest({
         alag(central) <- 2
         f(central) <- 0.5
         d / dt(central) <- -cl / v * central
+        n <- dosenum()
+        since <- tad()
       })
     }))
-    .solveF <- function(d) rxSolve(.mf, rbind(d, .o), returnType = "data.frame")$central
-    .p <- rbind(.g, .row(12, 10101, 20), .row(14, 10101, -20))
+    .solveF <- function(d) rxSolve(.mf, rbind(d, .o), returnType = "data.frame")[, c("central", "n", "since")]
+    .later <- rbind(.row(12, 10101, 20), .row(14, 10101, -20))
+    .p <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1), .row(10, 3, 0), .later)
+    .d <- rbind(.row(0, 1, 100, 8, 1, rate = 20), .row(10, 3, 0), .row(12, 1, 40, rate = 20))
     expect_no_warning(.got <- .solveF(.p))
-    expect_equal(.got, .solveF(rbind(.d, .row(12, 1, 40, rate = 20))), tolerance = 1e-4)
+    expect_equal(.got, .solveF(.d), tolerance = 1e-4)
   })
 
-  test_that("a stop written after the reset keeps the cut start repeat open (#2814)", {
+  test_that("a stop written after the reset is that start repeat's (#2814)", {
     .g <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1))
     # it pairs with that repeat, which the reset cancels
     .p <- rbind(.g, .row(9, 3, 0), .row(13, 10101, -20))
@@ -95,7 +88,7 @@ rxTest({
     expect_warning(etTrans(rbind(.p, .row(40, 0, 0)), .m), "which stop is whose")
   })
 
-  test_that("a spare stop beside a start left running keeps the cut start repeat open (#2814)", {
+  test_that("a spare stop beside a start left running is still that start repeat's (#2814)", {
     .g <- rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1))
     .p <- rbind(.g, .row(9, 3, 0), .row(13, 10101, -20), .row(20, 10101, 20))
     expect_equal(
@@ -112,6 +105,18 @@ rxTest({
       .row(40, 10101, 20)
     )
     expect_warning(etTrans(rbind(.p, .row(50, 0, 0)), .m), "which stop is whose")
+  })
+
+  test_that("a reset inside a later group leaves the table as written (#2814)", {
+    .p <- rbind(
+      .row(0, 10101, 20, 8, 1),
+      .row(5, 10101, -20, 8, 1),
+      .row(10, 3, 0),
+      .row(32, 10101, 20, 8, 1),
+      .row(32.5, 3, 0),
+      .row(33, 10101, -20, 8, 1)
+    )
+    expect_equal(min(.solve(.p)), 0)
   })
 
   test_that("a reset cutting a stop row that does not repeat with the start row still warns (#2814)", {
