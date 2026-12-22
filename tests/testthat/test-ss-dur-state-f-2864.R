@@ -103,7 +103,7 @@ rxTest({
     }
   })
 
-  test_that("sensitivities of an infusion longer than ii match central differences", {
+  test_that("sensitivities of an infusion lasting ii or longer match central differences", {
     .txt <- "
       f(depot) <- 1 + fc*central/(50 + central)
       d/dt(depot) <- -ka * depot
@@ -111,19 +111,22 @@ rxTest({
     "
     .p <- c(ka = 0.8, fc = 0.5)
     .m <- rxode2(.txt)
-    .at <- function(m, p) .solve(m, .ss(30), params = p)
-    .s <- .at(rxode2(.txt, calcSens = names(.p)), .p)
-    for (.n in names(.p)) {
-      .h <- 1e-4 * (names(.p) == .n)
-      .up <- .at(.m, .p + .h)
-      .dn <- .at(.m, .p - .h)
-      for (.v in c("depot", "central")) {
-        expect_equal(
-          .s[[paste0("rx__sens_", .v, "_BY_", .n, "__")]],
-          (.up[[.v]] - .dn[[.v]]) / 2e-4,
-          tolerance = 1e-5,
-          label = paste(.v, .n)
-        )
+    .at <- function(m, p, dur) .solve(m, .ss(dur), params = p)
+    .ms <- rxode2(.txt, calcSens = names(.p))
+    for (.dur in c(.ii, 30)) {
+      .s <- .at(.ms, .p, .dur)
+      for (.n in names(.p)) {
+        .h <- 1e-4 * (names(.p) == .n)
+        .up <- .at(.m, .p + .h, .dur)
+        .dn <- .at(.m, .p - .h, .dur)
+        for (.v in c("depot", "central")) {
+          expect_equal(
+            .s[[paste0("rx__sens_", .v, "_BY_", .n, "__")]],
+            (.up[[.v]] - .dn[[.v]]) / 2e-4,
+            tolerance = 1e-5,
+            label = paste(.v, .n, .dur)
+          )
+        }
       }
     }
   })
@@ -170,6 +173,17 @@ rxTest({
         .s <- .solve(.m, .ev, method = .method)
         expect_equal(.s$depot[length(.obs)], 0, tolerance = 1e-6, label = paste(.dur, .method))
       }
+    }
+  })
+
+  test_that("an infusion lasting ii matches repeated doses", {
+    for (.lag in list(NULL, 0, 2, 22, 24, 30, 50)) {
+      .expectRepeated(.ii, .lag)
+    }
+    for (.lag in list(NULL, 2)) {
+      .expectRepeated(.ii, .lag, method = "dop853")
+      .expectRepeated(.ii, .lag, ss = 2)
+      .expectRepeated(.ii, .lag, ssMethod = "anderson")
     }
   })
 })

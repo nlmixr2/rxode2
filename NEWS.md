@@ -2184,6 +2184,9 @@
   doses.  Each stop of the steady-state cycles removed the rate of the newest
   infusion instead of the oldest, which kept the rates of the first cycles
   running (#2864).
+- A steady-state fixed-duration infusion lasting exactly `ii` whose `f()` reads a
+  state now reads it at each interval's start, as repeated doses do; it ran at
+  the rate read before the steady state (#2864).
 - The stop of a steady-state fixed-duration infusion no longer takes the rate of
   another steady-state infusion into the same compartment (`ss = 2` while an
   `ss = 1` infusion runs); the difference kept running after both had ended, also
