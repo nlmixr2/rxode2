@@ -1494,6 +1494,7 @@ static void etTransInfSeed(const std::vector<std::pair<int,int>>& pairs,
   for (const auto& pr : pairs) {
     int s = outRow[pr.first], e = outRow[pr.second];
     if (s < 0 || e < 0) continue;
+    if (s == e) { known[s] = 1; continue; } // a start with no stop record
     mate[s] = e; mate[e] = s;
     known[s] = known[e] = 1;
     seed.push_back(s);
@@ -1727,8 +1728,8 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
 
 // A reset cut the repeats of hand-encoded fixed-rate stop `evid` (interval ii,
 // nOcc occurrences) after the first nOut.  When that row repeats with its start
-// row, the start repeats left have no stop in the table and are no other's, so
-// they are not open (#2814).
+// row, the start repeats left have no stop in the table: they are not open, and
+// `pairs` marks each as having none by pairing it with itself (#2814).
 static void etTransClassicSsCut(etTransClassicSsState& st, int cid, int evid,
                                 double amt, int nOut, int nOcc, double ii,
                                 std::vector<std::pair<int,int>>& pairs) {
@@ -1740,6 +1741,7 @@ static void etTransClassicSsCut(etTransClassicSsState& st, int cid, int evid,
   for (size_t k = nOut - 1; k < o.serStarts.size(); ++k) {
     auto r = o.rep.find(std::make_pair(o.serStarts[k].first, 1));
     if (r != o.rep.end()) o.rep.erase(r);
+    pairs.emplace_back(o.serStarts[k].second, o.serStarts[k].second);
   }
 }
 
