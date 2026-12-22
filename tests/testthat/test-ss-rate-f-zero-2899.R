@@ -130,7 +130,15 @@ rxTest({
       .e <- et(amt = 100, rate = -1, ii = 12, ss = .ss, cmt = "depot") |> et(c(1, 4, 9, 11.9))
       .f <- .solve(rxode2(.t, calcSens = "fp"), .e, params = .p)$rx__sens_center_BY_fp__
       for (.method in c("ros4s", "dop853s")) {
-        .a <- rxSolveAdjointRk4(.t, .e, params = .p, calcSens = "fp", method = .method)
+        # this solve warns for any steady-state dose with an f() parameter
+        .a <- withCallingHandlers(
+          rxSolveAdjointRk4(.t, .e, params = .p, calcSens = "fp", method = .method),
+          warning = function(w) {
+            if (grepl("steady state did not converge", conditionMessage(w))) {
+              invokeRestart("muffleWarning")
+            }
+          }
+        )
         expect_equal(.a$rx__sens_center_BY_fp__, .f, tolerance = 1e-3, label = paste(.method, .ss))
       }
     }
