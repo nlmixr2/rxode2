@@ -54,7 +54,7 @@ public:
 
     // the accepted steps of this call go to the open step record as one segment; no record is open: nothing happens
     void rec_begin(double x0, const double *y) {
-        rec_ = rxStepRecHandle();
+        rec_ = rxImplicitRec<OdeSolver> ? rxStepRecHandle() : nullptr;
         if (rec_ == nullptr) return;
         int nq = 0;
         rxStepRecTrial(rec_, &nq);
@@ -181,7 +181,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     if constexpr (std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value) {
         solver.set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
     }
-    if constexpr (rxImplicitRec<OdeSolver>) solver.rec_begin(xp, yp);
+    solver.rec_begin(xp, yp);
     try {
         solver.solve_adaptive(std::fabs(tint), std::fabs(dt), true);
     } catch (...) {
@@ -192,7 +192,13 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     // set_sol_external to avoid Newton bridge cache staleness).
     double *result = solver.get_sol();
     for (int i = 0; i < neqOde; i++) yp[i] = result[i];
-    if constexpr (rxImplicitRec<OdeSolver>) solver.rec_end(xout, yp);
+    solver.rec_end(xout, yp);
+}
+
+// the kept step record of this subject's solve, for a solver that writes one
+template <class OdeSolver>
+static inline bool implicit_rec_open(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff) {
+    return rxImplicitRec<OdeSolver> && rxStepRecOpen(rx, op, ind, eff, 3, RX_STEP_REC_RADAU5);
 }
 
 template <class OdeSolver>
@@ -212,8 +218,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     int localBadSolve = 0;
 
     if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
-    bool stepRec = false;
-    if constexpr (rxImplicitRec<OdeSolver>) stepRec = rxStepRecOpen(rx, op, ind, eff, 3, RX_STEP_REC_RADAU5);
+    const bool stepRec = implicit_rec_open<OdeSolver>(rx, op, ind, eff);
 
     double xp = getAllTimes(ind, 0);
     ind->solvedIdx = 0;
@@ -281,7 +286,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         rxNewindAfterRecord(ind, i);
         ind->solvedIdx = i;
     }
-    if (stepRec) rxStepRecEnd(solveid, !localBadSolve && ind->rc[0] >= 0 && ind->err == 0);
+    rxStepRecClose(stepRec, solveid, ind, localBadSolve);
     ind->solveTime += rxSolveClock() - t0;
 }
 
