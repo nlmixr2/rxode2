@@ -76,20 +76,23 @@ static inline int csNumFormat(char *out, size_t n, double v) {
   if (v == -1.0/0.0) { snprintf(out, n, "-Inf"); return 1; }
   if (v == 0.0) { snprintf(out, n, "0"); return 1; }   /* also -0 -> "0" in R */
   sig = csNumSigDigits(v);
-  /* R caps as.character() at 15 significant digits, and when 15 still does not
-     round trip it decides how many to print with a relative-tolerance rule in
-     scientific() (format.c) that computes in long double.  That rule cannot be
-     reproduced from here with confidence -- fitting a tolerance to 34099
-     doubles never got below 6 disagreements -- so instead of guessing, this
-     DECLINES in exactly the band where R might print one digit fewer than the
-     round-trip rule wants, and the R walker renders that model.
-     Measured: 8 declines and 0 wrong answers in 34099. */
+  /* R caps as.character() at 15 significant digits.  A value 15 digits give back
+     exactly (every literal of up to 15 digits) is printed with them.  One they do
+     not give back is rounded in scientific() (format.c), in long double, by a
+     rule that cannot be reproduced from here with confidence -- fitting a
+     tolerance to 34099 doubles never got below 6 disagreements -- so instead of
+     guessing, this DECLINES in exactly the band where R might print one digit
+     fewer, and the R walker renders that model. */
   if (sig >= 15) {
-    int kp = (int)floor(log10(fabs(v)));
-    double alpha = v / pow(10.0, (double)kp);
-    double p14 = pow(10.0, 13.0);
-    double a14 = round(alpha * p14) / p14;
-    if (fabs(alpha - a14) < 1e-15 * fabs(alpha)) return 0;
+    char d15[64];
+    snprintf(d15, sizeof(d15), "%.14e", v);
+    if (strtod(d15, NULL) != v) {
+      int kp = (int)floor(log10(fabs(v)));
+      double alpha = v / pow(10.0, (double)kp);
+      double p14 = pow(10.0, 13.0);
+      double a14 = round(alpha * p14) / p14;
+      if (fabs(alpha - a14) < 1e-15 * fabs(alpha)) return 0;
+    }
   }
   dec = sig - 1 - (int)floor(log10(fabs(v)));
   if (dec < 0) dec = 0;
