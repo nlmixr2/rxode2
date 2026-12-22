@@ -146,6 +146,7 @@ struct lsAdjTlsT {
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 
+#include "rxStepRec.h"   // rxStepKeptBytes()
 // Kept forward record (est: the last inner solve of a subject, replayed by the gradient solve at the same point).  One
 // slot per subject; a record is swapped in (no copy), together with a copy of the subject's solve table.
 struct lsKeepSlot {
@@ -254,12 +255,23 @@ static bool lsKeepSimple(rx_solve *rx, const rx_solving_options *op, rx_solving_
   }
   return true;
 }
+static size_t lsKeepSlotBytes(const lsKeepSlot &K) {
+  size_t b = (K.yArena.capacity() + K.itArena.capacity() + K.solve.capacity() + K.preT.capacity() + K.words.capacity() +
+              K.infRate.capacity() + K.dose.capacity() + K.key.capacity()) * 8 +
+    (K.preI.capacity() + K.on.capacity()) * sizeof(int) + K.steps.capacity() * sizeof(lsAdjStep) +
+    K.segs.capacity() * sizeof(lsAdjSeg) + K.ps.capacity() * sizeof(lsAdjP);
+  for (const std::vector<double> &y : K.preY) b += y.capacity() * 8;
+  return b;
+}
 static int lsKeepBytes(int sub) {
   if (sub < 0 || sub >= (int)lsKeepStore.size()) return 0;
-  const lsKeepSlot &K = lsKeepStore[(size_t)sub];
-  size_t b = K.yArena.capacity() * 8 + K.itArena.capacity() * 8 + K.solve.capacity() * 8 +
-    K.steps.capacity() * sizeof(lsAdjStep) + K.segs.capacity() * sizeof(lsAdjSeg);
-  return (int)std::min<size_t>(b, 2000000000u);
+  return (int)std::min<size_t>(lsKeepSlotBytes(lsKeepStore[(size_t)sub]), 2000000000u);
+}
+// every kept record's bytes, both kinds (rxMemoryEstimate())
+extern "C" double rxAdjKeptBytes(void) {
+  double b = (double)rxStepKeptBytes();
+  for (const lsKeepSlot &K : lsKeepStore) b += (double)lsKeepSlotBytes(K);
+  return b;
 }
 static void lsKeepDrop(int sub) {
   if (sub < 0) for (lsKeepSlot &K : lsKeepStore) K.valid = false;

@@ -10,7 +10,7 @@ IntegerVector stepRecReplayDrive() {
   r.seg.push_back({0.0, 1.0, 0, 1});
   const double ys0[2] = {1.0, 0.0}, ye[2] = {0.5, 0.25};
   r.yStart.assign(ys0, ys0 + 2); r.yEnd.assign(ye, ye + 2);
-  IntegerVector out(8);
+  IntegerVector out(9);
   { Dst d; rxStepReplay p; p.R = &r; double y[2] = {9, 9}; const double ys[2] = {1.0, 0.0};
     out[0] = p.take(d, 0.0, 1.0, y, 2, ys) && y[1] == 0.25; }       // same state: taken
   { Dst d; rxStepReplay p; p.R = &r; double y[2] = {9, 9}; const double ys[2] = {1.0, 7.0};
@@ -44,5 +44,12 @@ IntegerVector stepRecReplayDrive() {
   { rxStepRec r6; two(r6); r6.J = {1.0, 2.0, 3.0}; r6.jc = 3;
     Dst d; rxStepReplay p; p.R = &r6; double y[2] = {9, 9};
     out[7] = !p.take(d, 0.0, 1.0, y, 2, ys0) && p.failed; }
+  // the key: the method, every value and the length must match; a record without one matches nothing
+  { rxStepRec r7; const double k1[2] = {1.0, 2.0}, k2[2] = {1.0, 2.5};
+    bool none = !r7.keyIs(0, k1, 0);
+    r7.method = 213; r7.key.assign(k1, k1 + 2);
+    bool ok = none && r7.keyIs(213, k1, 2) && !r7.keyIs(236, k1, 2) && !r7.keyIs(213, k2, 2) && !r7.keyIs(213, k1, 1);
+    r7.clear();
+    out[8] = ok && !r7.keyIs(213, k1, 2); }
   return out;
 }

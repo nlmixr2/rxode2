@@ -3,6 +3,9 @@
 #include <Rcpp.h>
 #include <R_ext/Rdynload.h>
 #include <dlfcn.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 using namespace Rcpp;
 typedef int (*fCtl)(int, int, const int *);
 typedef void (*fIndSolve)(void *, unsigned int, DL_FUNC, DL_FUNC, DL_FUNC, DL_FUNC, DL_FUNC, int);
@@ -18,8 +21,9 @@ int adjKeepCtlCall(std::string so, int what, int sub, Nullable<IntegerVector> la
   return f(what, sub, l.begin());
 }
 // ind_solve() of subjects 0 .. nsub - 1 of the solve set up last (rxSolve(.setupOnly = 1L)), with the model's functions
+// (cores > 1: est's inner problem, one subject per thread; each thread asks for its own solve's record)
 // [[Rcpp::export]]
-void adjKeepIndSolve(CharacterVector trans, int nsub) {
+void adjKeepIndSolve(CharacterVector trans, int nsub, std::string so, int cores) {
   std::string lib = as<std::string>(trans[0]);
   DL_FUNC dydt = R_GetCCallable(lib.c_str(), as<std::string>(trans[3]).c_str());
   DL_FUNC inis = R_GetCCallable(lib.c_str(), as<std::string>(trans[8]).c_str());
@@ -29,5 +33,13 @@ void adjKeepIndSolve(CharacterVector trans, int nsub) {
   fIndSolve is = (fIndSolve)R_GetCCallable("rxode2", "ind_solve");
   fGetRx gr = (fGetRx)R_GetCCallable("rxode2", "getRxSolve_");
   void *rx = gr();
-  for (int i = 0; i < nsub; ++i) is(rx, (unsigned int)i, dydtLL, dydtL, jdum, dydt, inis, 2);
+  fCtl ctl = (fCtl)dlsym(dlopen(so.c_str(), RTLD_LAZY | RTLD_NOLOAD), "rxode2AdjKeepCtl");
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(cores) schedule(static, 1)
+#endif
+  for (int i = 0; i < nsub; ++i) {
+    ctl(2, 1, NULL);
+    is(rx, (unsigned int)i, dydtLL, dydtL, jdum, dydt, inis, 2);
+    ctl(2, 0, NULL);
+  }
 }

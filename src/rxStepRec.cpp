@@ -112,6 +112,11 @@ void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
   r->yEnd.insert(r->yEnd.end(), y, y + n);
   r->yStart.insert(r->yStart.end(), r->sy0.begin(), r->sy0.end());
 }
+void rxStepRecKey(void *h, int method, const double *key, int n) {
+  rxStepRec *r = (rxStepRec *)h;
+  r->method = method;
+  rxMemAssign(adjointSweep, r->key, key, key + n);
+}
 // the subject's solve is over: its record stays on the thread (a failed or empty one is dropped)
 void rxStepRecEnd(int sub, int ok) {
   rxStepThread *t = rxTh;
@@ -190,10 +195,18 @@ const rxStepRec *rxStepScratchEnd(bool ok) {
   t->on = false;
   return ok && !t->cur.bad && !t->cur.seg.empty() ? &t->cur : nullptr;
 }
-rxStepRec *rxStepKeepGet(int sub) {
+rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return nullptr;
   rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
-  return K.valid.load(std::memory_order_acquire) && K.allow ? &K.rec : nullptr;
+  return K.valid.load(std::memory_order_acquire) && K.allow && K.rec.keyIs(method, key, n) ? &K.rec : nullptr;
+}
+size_t rxStepKeptBytes(void) {
+  std::lock_guard<std::mutex> lk(rxThreadsMu);
+  size_t b = 0;
+  for (const rxStepThread *t : rxThreads) b += t->cur.bytes() + t->pend.bytes();
+  std::lock_guard<std::mutex> lkS(rxSlotMu);
+  for (const rxStepKeepSlot &K : rxKeepSlots) b += K.rec.bytes();
+  return b;
 }
 void rxStepKeepSpend(int sub, bool replayed) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return;

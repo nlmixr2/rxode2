@@ -12,6 +12,7 @@
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
+extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
 
 extern "C" rx_solve *getRxSolve_(void);
 
@@ -287,7 +288,10 @@ NumericVector rxMemoryComponents_(
 //' \code{adjointSsState}, the per-thread heap copy of the state right after a
 //' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
 //' seeded sweep's per-thread state copies and work (0: a downstream caller turns
-//' them on and they do not scale with the solve).
+//' them on and they do not scale with the solve), and \code{adjointKeep}, the
+//' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
+//' subject, each as long as its solve's steps, so measured, not predicted; 0
+//' before a solve has kept one).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
@@ -295,7 +299,7 @@ NumericVector rxMemoryComponents_(
 //' @param cores Number of parallel OMP threads.
 //' @param maxAllTimes Maximum events for any single subject.
 //' @return Named numeric vector with \code{adjointWork},
-//'   \code{adjointSsState} and \code{adjointSweep} bytes.
+//'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 //' @noRd
 // [[Rcpp::export]]
 NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes) {
@@ -303,7 +307,8 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
-                               Named("adjointSweep") = 0.0);
+                               Named("adjointSweep") = 0.0,
+                               Named("adjointKeep") = rxAdjKeptBytes());
 }
 
 //' Report the bytes of ros4's per-thread stepper scratch
