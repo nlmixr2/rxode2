@@ -3370,7 +3370,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const bool lagged = S.lag >= 0.0;
         // (a lagged record sits at its landing time: the snapshot has its compartment and amount)
         if (lagged && S.bolusIi > 0.0) { Q.bCmt = S.dcmt >= 0 && S.dcmt < nBase ? S.dcmt : -1; Q.bAmt = S.amt; }
-        if (lagged && (S.ss2 || (S.bolusIi > 0.0 && Q.bCmt < 0))) return;
+        if (lagged && S.bolusIi > 0.0 && (S.ss2 || Q.bCmt < 0)) return;
         double iiI = 0.0, tS = 0.0; bool wrap = false;
         if (lagged && S.bolusIi <= 0.0) {
           iiI = S.dur + S.dur2;
@@ -3399,6 +3399,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (lagged) {
             // an infusion whose modifiers read a direction has its own period (#2882); else the lagged one (#2420)
             mvI = ssInfPeriod(S, Q, neq2, neqOde, y, scr);
+            if (mvI == 0 && S.ss2) return;   // (#2420 does not form a lagged ss = 2 dose)
             if (mvI == 0) {
             const double eps = 1e-12 * std::max(1.0, iiI);
             std::pair<double, double> ch[2] = {std::make_pair(S.lag, S.rate), std::make_pair(tS, -S.rate)};   // (time, rate change)
