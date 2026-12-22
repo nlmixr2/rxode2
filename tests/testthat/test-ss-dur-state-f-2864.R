@@ -114,7 +114,7 @@ rxTest({
     .at <- function(m, p) .solve(m, .ss(30), params = p)
     .s <- .at(rxode2(.txt, calcSens = names(.p)), .p)
     for (.n in names(.p)) {
-      .h <- replace(0 * .p, .n, 1e-4)
+      .h <- 1e-4 * (names(.p) == .n)
       .up <- .at(.m, .p + .h)
       .dn <- .at(.m, .p - .h)
       for (.v in c("depot", "central")) {
