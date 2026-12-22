@@ -242,14 +242,18 @@ rxTest({
       expect_identical(rxMemoryAdjointComponents_(2L, 2L, .S$x$np, 1L, 20)[["adjointKeep"]], 0)
     })
   }
-  test_that("a replayed pair sweep has the infusion rates before a lagged bolus that lands on an infusion record", {
+  test_that("a replayed pair sweep that reads the states before the events: a lagged bolus landing on an infusion record", {
     .ready()
     # (the model, the solves and the reference: helper-adjoint-pairs.R)
     .h <- .adjPairsHarness()
-    # (the rate cancels between the two sides of the bolus unless both go into the compartment whose equation is not
-    # linear)
-    .M <- .h$.mk("alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
+    # the bolus goes into central and the infusion into depot, whose rate enters d^2 central/dt^2 with a factor that the
+    # bolus changes (in the harness's own model the rate cancels between the two sides of the bolus)
+    .h$.f[["central"]] <- "exp(tka+eka)*depot*(1 + central/50) - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+    .h$.ex <- lapply(.h$.f, function(.r) parse(text = .r)[[1]])
+    .M <- .h$.mk("alag(central) = 0.5*exp(0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
     .p <- .h$.p3
+    # (subject 1: a lag of exactly 0.5, so that both records are at the very same time)
+    .p$eka[1] <- .p$ecl[1] <- 0
     .ev0 <- .h$.ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"), at = list(4, 4, 4))
     .ev0$rate <- 0
     .n <- 3L
@@ -259,28 +263,25 @@ rxTest({
       .ctl(1L, 0L, NULL)
       .ctl(0L, 0L)
     })
-    # an infusion that starts with the bolus, and one that stops there (both move with the lag); the bolus first or last
-    for (.first in c(TRUE, FALSE)) {
-      for (.back in c(0, 2)) {
-        .inf <- data.frame(id = 1, time = 4 - .back, evid = 1, amt = 20, cmt = "central", rate = 10)
-        .ev <- if (.first) rbind(.ev0, .inf) else rbind(.inf, .ev0)
-        .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
-        .ref <- suppressWarnings(.h$.run(.M, .p, .ev))
-        expect_true(all(is.finite(unlist(.ref$pair))))
-        .ctl(0L, .n)
-        .ctl(1L, 0L, .lay)
-        # the same solve, asked to keep its record: it has no sweep
-        .ctl(2L, 1L)
-        suppressWarnings(.h$.run(.M, .p, .ev))
-        .ctl(2L, 0L)
-        expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(1L, .n))
-        for (.i in seq_len(.n) - 1L) {
-          .ctl(3L, .i, 1L)
-        }
-        .rep <- suppressWarnings(.h$.run(.M, .p, .ev))
-        expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
-        expect_identical(.rep$pair, .ref$pair, info = paste(.first, .back))
+    # an infusion that starts at the landing time, and one that stops there
+    for (.back in c(0, 2)) {
+      .ev <- rbind(.ev0, data.frame(id = 1, time = 4.5 - .back, evid = 1, amt = 20, cmt = "depot", rate = 10))
+      .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
+      .ref <- suppressWarnings(.h$.run(.M, .p, .ev))
+      expect_true(all(is.finite(unlist(.ref$pair))))
+      .ctl(0L, .n)
+      .ctl(1L, 0L, .lay)
+      # the same solve, asked to keep its record: it has no sweep
+      .ctl(2L, 1L)
+      suppressWarnings(.h$.run(.M, .p, .ev))
+      .ctl(2L, 0L)
+      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(1L, .n))
+      for (.i in seq_len(.n) - 1L) {
+        .ctl(3L, .i, 1L)
       }
+      .rep <- suppressWarnings(.h$.run(.M, .p, .ev))
+      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
+      expect_identical(.rep$pair, .ref$pair, info = paste("infusion", .back, "before"))
     }
   })
 })
