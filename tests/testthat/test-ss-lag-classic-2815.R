@@ -64,6 +64,13 @@ rxTest({
     expect_equal(.got, .solve(.data), tolerance = 1e-4)
   })
 
+  test_that("a series with non-terminating times pairs when its terms cancel (#2815)", {
+    .ii <- 10 + 1 / 3
+    for (.stop in c(1 / 3, -10 + .ii)) {
+      expect_no_warning(.solve(.table(-10, .stop, .ii, 3)), message = "which stop is whose")
+    }
+  })
+
   test_that("a repeat stop at the stop row's time still comes between the rows (#2815)", {
     # 0.05 + 0.75 is the series' stop row time, 0.8, after 0.1 + 0.7
     .hand <- rbind(
