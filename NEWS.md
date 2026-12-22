@@ -1863,6 +1863,9 @@
   with `evid_()` (`bolus()`, `infuse()`, ...) lands at the time it is given; both
   used the internal, shifted time.  A pushed reset no longer moves the time back
   in such data (#2821).
+- A steady state after an `evid = 3` record that restarts time, in a model whose
+  equations read `t`, was solved with times shifted by the resets before it
+  (#2821).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
