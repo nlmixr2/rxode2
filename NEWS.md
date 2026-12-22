@@ -18,6 +18,11 @@
   do not cover yet is declined with a reason: with an eta in a modifier, steady-state doses, second-order rows, an `f()`
   that changes in time next to a lag, and two lagged infusions whose forward sensitivities are not right.
 
+- `method = "liblsodaadj"`: an `alag()` that reads the dose history (`podo()`, `dose()`, `dosenum()`, ...) has the right
+  gradient: its derivatives are read with the history from before the dose, as the solve and the event sensitivities
+  read it.  They were read after it, without a warning.  For an infusion, a steady-state dose or a dose that another
+  one overtakes such an `alag()` is declined, as the forward sensitivities do.
+
 - The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
   the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
   engine.

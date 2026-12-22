@@ -162,6 +162,7 @@ struct lsAdjTlsT {
   // each modeled rate()/dur() start's F*amt as the forward solve read it (raw record, value)
   std::vector<int> amtI; std::vector<double> amtV;
   std::vector<std::vector<int> > preOn;     // (and the on flags)
+  std::vector<std::vector<double> > preD;   // (and the dose history)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 // (retired: the two-pass form with known costate rows is gone; the call is kept for the pointer table and does nothing)
@@ -228,6 +229,9 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   else T.preR.emplace_back();
   if (T.ind != NULL) T.preOn.emplace_back(T.ind->on, T.ind->on + T.nbase);
   else T.preOn.emplace_back();
+  const int nc = op_global.neq + op_global.extraCmt;
+  T.preD.emplace_back(T.ind != NULL && T.ind->tlastS != NULL ? 4 + 3 * nc : 0, 0.0);
+  if (!T.preD.back().empty()) lsAdjDoseGet(T.ind, nc, T.preD.back().data());
 }
 // after a record's events: a modeled rate()/dur() start's F*amt, read as updateRate()/updateDur() read it (with this
 // dose in the dose history, at its record and newind), for the window's weights
@@ -1351,7 +1355,7 @@ struct lsAdjEng {
   std::function<bool(int, int, bool)> isOff;
   std::function<void(double, const double *, std::vector<double> &)> jac;
   std::function<const double *(int)> F, L;
-  std::function<const double *(int, double, double)> tab;
+  std::function<const double *(int, int, double, double)> tab;
   std::function<double(int, int)> val;
   std::function<double *(int)> mu;
   std::function<void(int, double)> mapX;
@@ -1408,6 +1412,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0 ||
     (op->adjDfOff >= 0 && tanL.on() && rxAdjHasMult(ind));
   T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear(); T.preOn.clear();
+  T.preD.clear();
   T.amtI.clear(); T.amtV.clear();
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
@@ -2139,12 +2144,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     engSeg = segBy(jl.R[i].t);
     rxMemAssign(adjointSweep, y, LSg[engSeg].y0.begin(), LSg[engSeg].y0.begin() + nBase);
   };
-  eng.tab = [&](int i, double tLand, double t) -> const double * {
+  // puts the dose history from before record rec on the subject (what lsEnter() put there is gone: its next call is due)
+  auto histOf = [&](int rec) {
+    const int q = preOf(rec);
+    if (q >= 0 && (int)T.preD[q].size() == 4 + 3 * lsEnv.nc) lsAdjDoseSet(ind, lsEnv.nc, T.preD[q].data());
+    lsEnv.cur = -1;
+  };
+  eng.tab = [&](int i, int hist, double tLand, double t) -> const double * {
     const int sg = i < 0 ? 0 : segBy(tLand);
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
     if (i >= 0) { ind->_newind = jl.ni(i); ind->idx = i; }
     if (i < 0) t = LSg[0].t0;
+    if (hist >= 0) histOf(hist);
     if (virt) { sp.eval(t, y0); sp.fill(lhs); return lhs; }
     std::fill(A.begin(), A.end(), 0.0);
     std::copy(y0, y0 + nBase, A.begin());
@@ -3489,7 +3501,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         lagKeep = sp.out;
         const int idx0 = ind->idx;
         ind->idx = E.rec;
+        const int cur = lsEnv.cur;
+        std::vector<double> hist(ind->tlastS != NULL ? 4 + 3 * lsEnv.nc : 0);
+        if (!hist.empty()) { lsAdjDoseGet(ind, lsEnv.nc, hist.data()); histOf(rxAdjRecList::lagRec(ind, E.rec)); }
         evalD(NA_REAL, yBack, true);
+        if (!hist.empty()) lsAdjDoseSet(ind, lsEnv.nc, hist.data());
+        lsEnv.cur = cur;
         ind->idx = idx0;
         rxAdjAssign(dlE, lhs + op->adjDlagOff, lhs + op->adjDlagOff + (size_t)nBase * np);
         evalD(tBack, yBack, true);
