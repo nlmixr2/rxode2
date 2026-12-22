@@ -2034,9 +2034,8 @@
 #'   `dur()` of an `ss = 2` infusion: the tangent states were right already, the
 #'   seeded sweep refused the record; the added regimen's own steady state is
 #'   superposed on the state, so the costate before the dose passes unchanged and
-#'   the added part is transposed as the `ss = 1` window; first-order gradients
-#'   only, the pair rows stay NA as for any `ss = 2` dose with a direction in a
-#'   dosing modifier); `etaRateDurSs` is for `ss = 1`,
+#'   the added part is transposed as the `ss = 1` window; first-order gradients,
+#'   the pair rows are `sweepSsInf`'s); `etaRateDurSs` is for `ss = 1`,
 #'   `ssInfusionThreads` (the sensitivities of a steady-state infusion with an eta
 #'   in its rate or duration do not depend on the number of threads), `cmtOff`
 #'   (compartment-off / on and EVID 7 records have first-order and pair rows),
@@ -2044,7 +2043,9 @@
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
-#'   moved by a modeled `alag()` has its lag term; both engines)
+#'   moved by a modeled `alag()` has its lag term; both engines), `sweepSsInf`
+#'   (the pair rows of a steady-state infusion whose modeled `f()`, `rate()` or
+#'   `dur()` reads a direction, `ss = 1` and `ss = 2`, no lag time)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2063,6 +2064,7 @@
     tangentCopiesOneStep = TRUE,
     etaLagInfRetrans = TRUE,
     etaFRateDurTied = TRUE,
+    sweepSsInf = TRUE,
     etaRateDurSs2 = TRUE,
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,

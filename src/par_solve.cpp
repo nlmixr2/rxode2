@@ -6750,8 +6750,12 @@ void handleSS(int *neq,
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled large-duration ss (overlapping infusions + moving boundary):
-            // not yet supported -- flag so the driver errors, not silently wrong.
+            // no first-order term yet -- flag so the driver errors, not silently
+            // wrong; the pair rows (lsoda_adjoint.cpp, ssInfPeriod) take the regimen.
+            const double _R = getAmt(ind, ind->id, _c, getDose(ind, ind->idose[infBixds]), xout, yp) / dur;
             _adjSSinfKind = 1; _adjSSinfCmt = _c; _adjSSinfModeled = -1;
+            _adjSSinfDur  = offTime; _adjSSinfRate  = (numDoseInf + 1) * _R;
+            _adjSSinfDur2 = addTime; _adjSSinfRate2 = numDoseInf * _R;
           }
         }
         skipDosingEvent = true;

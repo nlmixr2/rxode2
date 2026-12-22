@@ -309,12 +309,12 @@ rxTest({
     # a replace record sets the compartment to F amt: the same term
     .evP <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 30, cmt = "depot"))
     .expectPairs(.run(.M, .p3, .evP))
-    # with a multiply record the rows are not formed (NA): its factor is the bioavailability's too; so are
-    # infusions at steady state
+    # with a multiply record the rows are not formed (NA): its factor is the bioavailability's too
     .evR <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "central") |> et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.M, .p3[1, ], .evR)$pair[[1]])))
+    # an infusion at steady state: the stop moves inside every period
     .evS <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
+    .expectPairs(.run(.M, .p3[1, ], .evS))
     # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
     .evB <- et(amt = 100, cmt = "depot", ii = 12, ss = 1, addl = 1) |> et(c(0, 1, 4, 8, 12, 13, 20))
     .expectPairs(.run(.M, .p3[2, ], .evB))
@@ -487,13 +487,38 @@ rxTest({
       et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.Mf, .p3[1, ], .ev2)$pair[[1]])))
   })
-  test_that("ss = 2 infusion with an eta in a modeled rate or duration: first-order served elsewhere, pair rows NA", {
-    for (.ex in c("rate(central) = 20*exp(0.2*eka)", "dur(central) = 2*exp(0.2*eka)")) {
-      .Mr <- .mk(.ex)
-      .evr <- et(amt = 100, cmt = "central", rate = if (startsWith(.ex, "rate")) -1 else -2, ii = 12, ss = 2) |>
-        et(c(1, 4, 8, 11))
-      expect_true(all(is.na(.run(.Mr, .p3[1, ], .evr)$pair[[1]])))
+  test_that("steady-state infusions whose rate or duration reads the directions: the stop inside the period moves", {
+    .ff <- "f(central) = exp(-0.1 + 0.3*eka - 0.2*ecl + 0.1*eka*ecl + 0.2*eka*eka)"
+    .mod <- "exp(%s + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .obs <- c(0.5, 1, 2.7, 4, 6.1, 8, 12, 13, 16, 22)
+    .M <- .mk(.ff)
+    .Mr <- .mk(c(.ff, sprintf("rate(central) = %s", sprintf(.mod, "3"))))
+    .Md <- .mk(c(.ff, sprintf("dur(central) = %s", sprintf(.mod, "0.7"))))
+    for (.ss in 1:2) {
+      # (ss = 2: on the remains of a first bolus)
+      .ev <- function(rate = 0, dur = 0, ii = 12) {
+        .d <- data.frame(time = 3 * (.ss - 1), evid = 1, amt = 100, cmt = "central", rate = rate, dur = dur, ii = ii, ss = .ss)
+        .b <- data.frame(time = 0, evid = 1, amt = 40, cmt = "central", rate = 0, dur = 0, ii = 0, ss = 0)
+        .o <- data.frame(time = .obs, evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0, ii = 0, ss = 0)
+        .d <- rbind(if (.ss == 2) .b, .d, .o)
+        cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+      }
+      # a fixed rate (the duration scales with f), a fixed duration (the rate does), modeled rate() and dur() with f()
+      .r <- .run(.M, .p3[1, ], .ev(rate = 40))
+      .expectPairs(.r)
+      expect_identical(.run(.M, .p3[1, ], .ev(rate = 40), cores = 4L)$pair, .r$pair)
+      .expectPairs(.run(.M, .p3[1, ], .ev(dur = 3)))
+      .expectPairs(.run(.Mr, .p3[1, ], .ev(rate = -1)))
+      .expectPairs(.run(.Md, .p3[1, ], .ev(rate = -2)))
+      # longer than ii: earlier infusions still run at the dose and stop after it
+      .expectPairs(.run(.M, .p3[1, ], .ev(rate = 20, ii = 1.9)))
     }
+  })
+  test_that("steady-state infusions the pair rows do not form give NA, not numbers", {
+    .ev <- et(amt = 100, rate = 40, cmt = "central", ii = 12, ss = 1) |> et(c(1, 4, 8, 11))
+    # a lag time that reads a direction moves the start inside the period
+    .M <- .mk(c("f(central) = exp(0.3*eka)", "alag(central) = exp(-1 + 0.2*eka)"))
+    expect_true(all(is.na(.run(.M, .p3[1, ], .ev)$pair[[1]])))
   })
   test_that("a steady state with an accumulator state (inflow, no outflow) has none: NA pair rows, not numbers", {
     # the harness's model with d/dt(auc) = central: I - M of the period is singular on auc
