@@ -1,0 +1,100 @@
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  # The breaking-point jump of a delay() sensitivity, for each way a dose
+  # record can be written (#2571)
+  .ode <- "
+    tau <- exp(ltau)
+    alag(central) <- exp(tlag)
+    dur(central) <- exp(ld)
+    d/dt(depot)   = -ka * depot
+    d/dt(central) =  ka * depot - cl / v * central - kd * delay(central, tau)
+  "
+  .pars <- c(ka = 0.5, cl = 0.2, v = 10, kd = 0.05, tlag = log(0.5), ltau = log(1.5), ld = log(1.2))
+  .par <- c("tlag", "ltau", "ld")
+  .sens <- paste0("rx__sens_central_BY_", .par, "__")
+  .obs <- c(5.6, 6.3, 7.2, 7.9, 8.7, 9.4, 10.2, 11.3)
+  .ev <- et(amt = 100, time = 0, cmt = "depot") |>
+    et(amt = 100, time = 5, cmt = "central") |>
+    et(.obs)
+  .m0 <- rxode2(.ode)
+  .m <- rxode2(.ode, calcSens = .par)
+  .solve <- function(ev, mod = .m, pars = .pars) {
+    as.data.frame(rxSolve(mod, events = ev, params = pars, atol = 1e-12, rtol = 1e-12, checkModeledRateDur = FALSE))
+  }
+  .ref <- .solve(.ev)
+  .same <- function(ev, ref = .ref) {
+    .s <- .solve(ev)
+    expect_equal(.s$central, ref$central, tolerance = 1e-8)
+    expect_equal(as.matrix(.s[.sens]), as.matrix(ref[.sens]), tolerance = 1e-8)
+  }
+  # classic records: state 1 = depot, state 2 = central
+  .classic <- function(evid = c(101, 201)) {
+    data.frame(time = c(0, 5, .obs), amt = c(100, 100, rep(NA, 8)), evid = c(evid, rep(0, 8)))
+  }
+
+  test_that("the delay() jump reads the compartment and amount aliases (#2571)", {
+    .d <- as.data.frame(.ev)
+    for (.a in c("state", "var", "ytype", "STATE")) {
+      .d2 <- .d
+      names(.d2)[names(.d2) == "cmt"] <- .a
+      .same(.d2)
+    }
+    .d2 <- .d
+    .d2$cmt <- ifelse(.d$cmt %in% "depot", 1, 2)
+    names(.d2)[names(.d2) == "cmt"] <- "ytype"
+    .same(.d2)
+    # no evid column: a nonzero 'value' is the dose
+    .d2 <- .d[, c("time", "cmt", "amt")]
+    names(.d2)[3] <- "value"
+    .same(.d2)
+  })
+
+  test_that("the delay() jump reads classic evid >= 100 records (#2571)", {
+    .same(.classic())
+    # next to a NONMEM-style record with a numeric cmt
+    .d <- .classic(c(101, 1))
+    .d$cmt <- 2
+    .same(.d)
+    # a classic infusion (start and stop) moves no jump
+    .d <- .classic(c(101, 10201))
+    .d <- rbind(.d, data.frame(time = 7, amt = -100, evid = 10201))
+    .same(.d, .solve(et(amt = 100, cmt = "depot") |> et(amt = 200, time = 5, rate = 100, cmt = "central") |> et(.obs)))
+  })
+
+  test_that("the delay() jump reads an already translated event table (#2571)", {
+    .cov <- as.data.frame(.ev)
+    .cov$wt <- seq_len(nrow(.cov))
+    for (.e in list(
+      .ev,
+      .cov,
+      et(.ev, id = 1:2),
+      et(amt = 100, time = 5, cmt = "central", ss = 1, ii = 12) |> et(.obs),
+      et(amt = 100, time = 5, cmt = "central", addl = 2, ii = 1.3) |> et(.obs)
+    )) {
+      .same(etTrans(.e, .m, checkModeledRateDur = FALSE), .solve(.e))
+    }
+  })
+
+  test_that("an infusion moves no delay() jump, and its sensitivities are exact (#2571)", {
+    # y stays continuous, so no breaking-point jump is needed
+    .evi <- et(amt = 100, time = 0, cmt = "depot") |>
+      et(amt = 100, time = 5, cmt = "central", rate = -2) |>
+      et(.obs)
+    .s <- .solve(.evi)
+    for (.i in seq_along(.par)) {
+      .d <- function(h) {
+        .pu <- .pd <- .pars
+        .pu[.par[.i]] <- .pu[.par[.i]] + h
+        .pd[.par[.i]] <- .pd[.par[.i]] - h
+        (.solve(.evi, .m0, .pu)$central - .solve(.evi, .m0, .pd)$central) / (2 * h)
+      }
+      .fd <- (4 * .d(5e-4) - .d(1e-3)) / 3
+      expect_lt(max(abs(.s[[.sens[.i]]] - .fd)) / max(abs(.fd)), 1e-4, label = .par[.i])
+    }
+  })
+
+  test_that("sensitivities of a transitDose() model are refused (#2571)", {
+    expect_error(rxode2(paste0("transitDose(central)\n", .ode), calcSens = "ltau"), "transitDose")
+  })
+})
