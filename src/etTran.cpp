@@ -1961,7 +1961,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
 // dropped so the records pair as they do written out row by row; a drop can
 // change another pairing's ranks, so this repeats until none drops (#2799).
 // Co-timed starts or stops have no time order to go by and keep the pairing.
-// A start that gives its stop up at an evid=3 reset is not ranked (#2820).
+// A start that gives its stop up at an evid=3 reset is not ranked, unless w's
+// own did (#2820).
 static void etTransClassicSsFinish(etTransClassicSsState& st,
                                    std::vector<std::pair<int,int>>& pairs) {
   for (auto& sv : st) {
@@ -2023,13 +2024,15 @@ static void etTransClassicSsFinish(etTransClassicSsState& st,
           fifo.add(std::get<2>(e) == 0, subj.occOf(std::get<0>(e), std::get<1>(e)));
         }
         fifo.pair();
+        // a start the reset ended was read as this stop's only owner: rank them all
+        bool ended = etTransClassicSsEnded(w, subj.occOf(stopAt, w.stopRec));
         // ranks [lo, hi] of the start among starts, and of the stop among
         // the stops that close an open start.  A co-timed start of a dropped
         // pairing, or any once one has dropped, goes in record order, as the
         // existing pairing takes it.
         int startLo = 0, startHi = -1, stopLo = 0, stopHi = -1, open = 0;
         for (size_t a = 0; a < ev.size(); ++a) {
-          if (fifo.gaveUp[a]) continue;
+          if (fifo.gaveUp[a] && !ended) continue;
           const auto& e = ev[a];
           double when = std::get<0>(e);
           if (std::get<2>(e) == 0) {
