@@ -128,6 +128,9 @@
   a symmetric third-order build works with a modeled `alag()`/`f()`/`rate()`/`dur()`, `mtime()` and replace/multiply
   records; these solves were refused.  `options(rxode2.sensSymmetric = TRUE)` now also applies to a `calcSens3` build
   over the `calcSens2` parameters (#2776).
+- `rxSolve()` no longer refuses second- and third-order sensitivities of a model mixing ODEs and `linCmt()` with a
+  modeled `alag()`/`f()`/`rate()`/`dur()` on an ODE compartment: the layout check counted the `linCmt()` compartments,
+  which the event jumps do not address (#2776).
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of
   fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion

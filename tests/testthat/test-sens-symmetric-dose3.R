@@ -103,6 +103,32 @@ rxTest({
     .expectSymFull(paste0("mtime(tsw) <- 4\n", .m), .ev(0), .e, .e, c(80L, 40L))
   })
 
+  test_that("second and third order dose jumps of an ODE and linCmt() model solve on either layout", {
+    skip_if_not_installed("symengine")
+    .m <- "ka <- exp(tka + etaKa); cl <- exp(tcl + etaCl); v <- exp(tv)
+    d/dt(gut) <- -ka*gut
+    d/dt(cen) <- ka*gut - cl/v*cen/(1 + cen/200)
+    f(gut) <- exp(etaX)
+    alag(gut) <- exp(talag + etaX)
+    cp <- cen/v + linCmt(cl, v)"
+    .d <- et(amt = 100, cmt = "gut") |>
+      et(amt = 0.5, cmt = "cen", time = 9, evid = 6) |>
+      et(amt = 50, cmt = "gut", time = 12) |>
+      et(.obs)
+    ## the same ODE part without linCmt()
+    .ode <- .solve(.build(sub(" + linCmt(cl, v)", "", .m, fixed = TRUE), .e, .e, .e, FALSE), .d)
+    for (.s3 in list(NULL, .e)) {
+      for (.sym in c(FALSE, TRUE)) {
+        .b <- .solve(.build(.m, .e, .e, .s3, .sym), .d)
+        .n <- grep("^rx__sens_(gut|cen)_BY_", names(.b), value = TRUE)
+        expect_length(.n, 2L * (3L + if (.sym) 6L + 10L * !is.null(.s3) else 9L + 27L * !is.null(.s3)))
+        for (.i in .n) {
+          expect_equal(.b[[.i]], .ode[[.i]], tolerance = 1e-8, info = .i)
+        }
+      }
+    }
+  })
+
   test_that(".rxEventSensSymLayout() needs whole strided third-order slots", {
     .st <- c("x", "y")
     .m2 <- data.frame(

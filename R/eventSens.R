@@ -3061,6 +3061,11 @@
     return(invisible(NULL))
   }
   .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  ## the layout the jumps address: only the ODE states of a linCmt() model
+  .jump <- if (is.null(.map)) NULL else tryCatch(.rxEventSensFilterMap(object, .map), error = function(e) NULL)
+  if (!is.null(.jump)) {
+    .map <- .jump
+  }
   .map2 <- .map$map2
   if (is.null(.map2) || nrow(.map2) == 0L) {
     return(invisible(NULL))
