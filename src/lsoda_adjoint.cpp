@@ -600,6 +600,7 @@ struct lsAdjPr {
   // the table of the equation entries by cell (u, r): the cell and the companion slot of each entry, the next row's
   // first entry; setW's (W slot, y index) pairs and the gather of W into WT; the terms of PT's rows (by cell) and the
   // variables the cells touch, with each direction's list of them
+  std::vector<int> dgC;   // the diagonal cells (half of each: Q = X + X')
   std::vector<int> eCell, eH, eNx, sDst, sSrc, gDst, gSrc, tRow, tOff, tC, tS, vLU, vOU, rOff, rEnd;
   std::vector<char> spS, rSp;   // sources with few directions (terms add per direction); the runs of a row's terms
   int nC = 0, ndp = 0;
@@ -665,7 +666,7 @@ struct lsAdjPr {
     dirLists(A);
     rxMemAssign(adjointSweep, W, (size_t)nDir * nVar, 1.0);
     ndp = (nDir + 1) & ~1;
-    rxMemAssign(adjointSweep, acc, (size_t)ndp, 0.0);
+    rxMemAssign(adjointSweep, acc, (size_t)ndp * ndp, 0.0);
     rxMemAssign(adjointSweep, WT, (size_t)nVar * ndp, 0.0); rxMemAssign(adjointSweep, PT, (size_t)nVar * ndp, 0.0);
     buildTables(A);
     return on = true;
@@ -690,12 +691,34 @@ struct lsAdjPr {
     dirTables();
     pickWidth();
   }
-  // the terms of each variable's row of PT in the order of the cells: PT[u] += m WT[r], PT[r] += m WT[u]
+  // Every cell m(u, r) (m W_a[u] W_b[r] + m W_a[r] W_b[u]) is summed once, in the row of one of its two variables: PT[u] +=
+  // m WT[r].  The rows are a small set of variables that holds an end of every cell (greedily: the variable with the
+  // most cells left).  The equations of the tangents are linear in them, so these are the model states and the
+  // parameters, not the copies: the pairs' sum runs over them alone.  Q = X + X', X = sum_rows W[row] PT[row]'.
+  std::vector<char> coverRows(const std::vector<int> &cU, const std::vector<int> &cR) const {
+    std::vector<int> deg((size_t)nVar, 0);
+    std::vector<char> row((size_t)nVar, 0), done((size_t)nC, 0);
+    for (int c = 0; c < nC; ++c) { ++deg[cU[c]]; if (cU[c] != cR[c]) ++deg[cR[c]]; }
+    for (int left = nC; left > 0;) {
+      const int v = (int)(std::max_element(deg.begin(), deg.end()) - deg.begin());
+      row[v] = 1;
+      for (int c = 0; c < nC; ++c) {
+        if (done[c] || (cU[c] != v && cR[c] != v)) continue;
+        done[c] = 1; --left; --deg[cU[c]]; if (cU[c] != cR[c]) --deg[cR[c]];
+      }
+    }
+    return row;
+  }
   void termTables(const std::vector<int> &cU, const std::vector<int> &cR) {
+    const std::vector<char> row = coverRows(cU, cR);
+    auto nTan = [&](int v) { return dOff[v + 1] - dOff[v]; };
     std::vector<std::vector<int> > tm((size_t)nVar), ts((size_t)nVar);
+    dgC.clear();
     for (int c = 0; c < nC; ++c) {
-      tm[cU[c]].push_back(c); ts[cU[c]].push_back(cR[c]);
-      if (cU[c] != cR[c]) { tm[cR[c]].push_back(c); ts[cR[c]].push_back(cU[c]); }
+      int u = cU[c], r = cR[c];
+      if (u == r) dgC.push_back(c);
+      if (!row[u] || (row[r] && nTan(u) < nTan(r))) std::swap(u, r);   // (two rows: the source with fewer tangents)
+      tm[u].push_back(c); ts[u].push_back(r);
     }
     tRow.clear(); rxMemAssign(adjointSweep, tOff, 1, 0); tC.clear(); tS.clear();
     for (int v = 0; v < nVar; ++v) {
@@ -776,18 +799,23 @@ struct lsAdjPr {
     const double *w1 = &WT[(size_t)s * nd];
     for (int x = dOff[s]; x < dOff[s + 1]; ++x) buf[dList[x]] += m * w1[dList[x]];
   }
+  // row += sc (X + X') on the pairs a <= b, X (nd wide) from the pairs' sum over the rows of PT
+  void addPairs(double *row, double sc, const double *X, int nd) const {
+    for (int a = 0, k = 0; a < nDir; ++a)
+      for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * (X[a * nd + b2] + X[b2 * nd + a]);
+  }
   template <int N> void pairsN(double *row, double sc) {
-    double ac[N];
-    for (int a = 0, k = 0; a < nDir; ++a) {
+    double X[N * N];
+    for (int a = 0; a < nDir; ++a) {
       V2 s[N / 2];
       for (int j = 0; j < N / 2; ++j) s[j] = V2{0.0, 0.0};
       for (int x = vOU[a]; x < vOU[a + 1]; ++x) {
         const double wa = WT[(size_t)vLU[x] * N + a]; const double *pv = &PT[(size_t)vLU[x] * N];
         for (int j = 0; j < N / 2; ++j) s[j] += wa * ld2(pv + 2 * j);
       }
-      for (int j = 0; j < N / 2; ++j) st2(ac + 2 * j, s[j]);
-      for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * ac[b2];
+      for (int j = 0; j < N / 2; ++j) st2(X + a * N + 2 * j, s[j]);
     }
+    addPairs(row, sc, X, N);
   }
   // any width: the same sums, one direction at a time
   void rowsPG() {
@@ -806,16 +834,16 @@ struct lsAdjPr {
     }
   }
   void pairsG(double *row, double sc) {
-    const int nd = ndp; double *ac = acc.data();
-    for (int a = 0, k = 0; a < nDir; ++a) {
-      const int b0 = a & ~1;
-      for (int b2 = b0; b2 < nd; ++b2) ac[b2] = 0.0;
+    const int nd = ndp;
+    std::fill(acc.begin(), acc.end(), 0.0);
+    for (int a = 0; a < nDir; ++a) {
+      double *xa = &acc[(size_t)a * nd];
       for (int x = vOU[a]; x < vOU[a + 1]; ++x) {
         const double wa = WT[(size_t)vLU[x] * nd + a]; const double *pv = &PT[(size_t)vLU[x] * nd];
-        for (int b2 = b0; b2 < nd; b2 += 2) st2(ac + b2, ld2(ac + b2) + wa * ld2(pv + b2));
+        for (int b2 = 0; b2 < nd; b2 += 2) st2(xa + b2, ld2(xa + b2) + wa * ld2(pv + b2));
       }
-      for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * ac[b2];
     }
+    addPairs(row, sc, acc.data(), nd);
   }
   void pickWidth() {
     typedef void (lsAdjPr::*RF)();
@@ -865,6 +893,7 @@ struct lsAdjPr {
       if (wi == 0.0) continue;
       for (; e < en; ++e) M[eCell[e]] += wi * H[eH[e]];
     }
+    for (int c : dgC) M[c] *= 0.5;
   }
   // row[pair (a, b)] += sc * W_a' M W_b, M = sum_i w(i - row0) D2(row i) over the entries [ea, eb) (H: the companion's
   // states at the point of setW): the rows are contracted with w first, then the directions
