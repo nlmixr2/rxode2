@@ -69,6 +69,32 @@ rxTest({
       .oral,
       kept = 0L,
       data = .made(function(i) data.frame(time = c(0, 10, 12), amt = c(100 + i, 0, 50), rate = 0, evid = c(1L, 3L, 1L)))
+    ),
+    # replace and multiply records are kept: with a covariate that moves in time and a modeled lag time
+    records = list(
+      txt = paste0(
+        "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*(wt/70)*center\n",
+        "alag(depot) <- cl/10"
+      ),
+      par = .oral$par,
+      data = function() {
+        do.call(
+          rbind,
+          lapply(1:3, function(i) {
+            .dose <- data.frame(
+              time = c(0, 10, 12),
+              amt = c(100 + i, 20, 0.5),
+              evid = c(1L, 5L, 6L),
+              cmt = c("depot", "center", "center")
+            )
+            .obs <- data.frame(time = c(0.5, 1, 2, 4, 8, 11, 13, 16, 24), amt = 0, evid = 0L, cmt = "center")
+            .d <- rbind(.dose, .obs)
+            .d$id <- i
+            .d$wt <- 70 + i + .d$time
+            .d[order(.d$time, -.d$evid), ]
+          })
+        )
+      }
     )
   )
   # the subjects of the data set, one parameter row each; the seeded solve of the adjoint model at their parameters
@@ -82,7 +108,7 @@ rxTest({
     .cs <- c("ka", "cl", "v")
     .x <- .rxAdjointExpand(s$txt, .cs, slots = FALSE)
     .m <- rxode2(.x$text)
-    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt"), names(.d))]
+    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt", "wt"), names(.d))]
     if (is.null(.ev$cmt)) {
       .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
     }

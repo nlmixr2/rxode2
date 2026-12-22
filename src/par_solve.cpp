@@ -9699,7 +9699,8 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind);
 // est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with a
-// steady-state or a replace / multiply / off / reset dose record keeps none: its reversal solves its own intervals
+// steady-state, reset or compartment-off record keeps none: its reversal solves its own intervals.  Replace and multiply
+// records are kept (the replay compares each interval's start state)
 static bool rxStepRecDop(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff) {
   const int nq = rxStepRecWant();
   if (nq <= 0 || op->stiff != 0 || op->stiff2 > 0 || op->hasDelay ||
