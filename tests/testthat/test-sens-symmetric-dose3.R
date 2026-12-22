@@ -127,6 +127,11 @@ rxTest({
         }
       }
     }
+    ## a modeled f() on a linCmt() compartment turns the analytic jumps off: still refused
+    .m <- sub("f(gut) <- exp(etaX)", "f(gut) <- exp(etaX)\nf(central) <- exp(etaX)", .m, fixed = TRUE)
+    for (.sym in c(FALSE, TRUE)) {
+      expect_error(.solve(.build(.m, .e, .e, NULL, .sym), .d), "second-order sensitivity layout")
+    }
   })
 
   test_that(".rxEventSensSymLayout() needs whole strided third-order slots", {
