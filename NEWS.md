@@ -1540,6 +1540,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The second-order event sensitivities of a bolus whose `f()` reads a state are
+  now right; the second derivatives of `f()` were read after the dose had already
+  changed the first-order sensitivities (#2810).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
