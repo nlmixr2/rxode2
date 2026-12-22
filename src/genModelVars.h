@@ -157,6 +157,27 @@ static inline void calcNparamsNlhsNslhs(void) {
   tb.sli=sli;
 }
 
+// Is `v` a compartment of linCmt(): an amount, its sensitivity to a parameter
+// (rx__sens_<amount>_BY_<parameter>) or a carry?
+static inline int isLinCmtStateName(const char *v) {
+  static const char *cmts[] = {"depot", "central", "peripheral1", "peripheral2"};
+  static const char *pars[] = {"p1", "v1", "p2", "p3", "p4", "p5", "ka"};
+  if (strncmp(v, "rx__carry_", 10) == 0) return 1;
+  const int sens = strncmp(v, "rx__sens_", 9) == 0;
+  if (sens) v += 9;
+  for (int c = 0; c < 4; c++) {
+    const size_t n = strlen(cmts[c]);
+    if (strncmp(v, cmts[c], n) != 0) continue;
+    if (!sens) return v[n] == 0;
+    if (strncmp(v + n, "_BY_", 4) != 0) return 0;
+    for (int k = 0; k < 7; k++) {
+      if (strcmp(v + n + 4, pars[k]) == 0) return 1;
+    }
+    return 0;
+  }
+  return 0;
+}
+
 static inline void calcNextra(void) {
   int offCmt=0,nExtra = 0;
   char *buf=NULL, buf2[200];
@@ -178,30 +199,7 @@ static inline void calcNextra(void) {
         trans_syntax_error_report_fn0(buf2);
       } else {
         char *b2=tb.ss.line[tb.di[i]];
-        if (strcmp(b2, "depot") == 0 ||
-            strcmp(b2, "central") == 0 ||
-            strcmp(b2, "peripheral1") == 0 ||
-            strcmp(b2, "peripheral2") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p1") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_v1") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p2") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p3") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p4") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_ka") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_v1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p2") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p3") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p4") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_ka") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_v1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p2") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p3") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p4") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_ka") == 0 ||
-            strcmp(b2, "rx__sens_depot_BY_ka") == 0 ||
-            strncmp(b2, "rx__carry_", 10) == 0) {
+        if (isLinCmtStateName(b2)) {
           continue;
         }
         // If there is only a linear compartment model AND this is a cmt() item, then

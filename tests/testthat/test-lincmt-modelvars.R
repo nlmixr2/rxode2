@@ -185,4 +185,31 @@ rxTest({
     invisible(rxGetModel("a=1;\nd/dt(b)=a;"))
     expect_true(.isExpanded(rxGetLin(.mv)))
   })
+
+  test_that("an endpoint compartment follows the 3-compartment sensitivity compartments", {
+    # the parser knew every sensitivity compartment but those of the fifth
+    # parameter: "compartment 'cp' needs differential equations defined"
+    .par <- c("p1, v1, 0, 0, 0, 0", "p1, v1, p2, p3, 0, 0", "p1, v1, p2, p3, p4, p5")
+    for (.n in 1:3) {
+      for (.ka in c("0", "ka")) {
+        for (.mod in c("alag", "f", "rate", "dur")) {
+          .mv <- rxModelVars(paste0(
+            .mod,
+            "(central)=k\n",
+            "pred=linCmtB(rx__PTR__, t, 1, ",
+            .n,
+            ", ",
+            if (.ka == "0") 0 else 1,
+            ", -1, -1, 1, ",
+            .par[.n],
+            ", ",
+            .ka,
+            ")\n",
+            "cmt(cp)\n"
+          ))
+          expect_equal(.mv$stateExtra, "cp", info = paste(.n, .ka, .mod))
+        }
+      }
+    }
+  })
 })
