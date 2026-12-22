@@ -1101,11 +1101,18 @@ struct lsAdjX {
     rxMemAssign(adjointSweep, M, (size_t)n * n, 0.0); rxMemAssign(adjointSweep, Mi, (size_t)n * n, 0.0);
     return on = true;
   }
-  // out = f_x^-T at the state of the Jacobian entries Jv; false: singular
-  bool invT(const double *Jv, std::vector<double> &out) {
+  // out = f_x^-T at the state of the Jacobian entries Jv; false: singular.  kept (a constant steady state): a state with
+  // d/dt() = 0 keeps its start, y = start: -1 on the diagonal, and kept[i] = 1 (as rk4sSsIc::contFactor)
+  bool invT(const double *Jv, std::vector<double> &out, std::vector<char> *kept = NULL) {
     double *m = M.data();
     for (int i = 0; i < n * n; ++i) m[i] = 0.0;
     for (const En &e : fx) m[e.j * n + e.i] += Jv[e.k];
+    if (kept != NULL) {
+      rxMemAssign(adjointSweep, *kept, n, 1);
+      for (const En &e : fx) if (Jv[e.k] != 0.0) (*kept)[e.i] = 0;
+      for (const En &e : fp) if (Jv[e.k] != 0.0) (*kept)[e.i] = 0;
+      for (int i = 0; i < n; ++i) if ((*kept)[i]) m[i * n + i] = -1.0;
+    }
     rxMemAssign(adjointSweep, out, (size_t)n * n, 0.0);
     return lsAdjSp::inv(m, out.data(), n);
   }
@@ -1234,7 +1241,7 @@ static bool lsSs1Differs(int np) {
 // dose of another regimen has its own): the monodromy period, its stages' Jacobian entries and the dose's force terms
 struct lsSsRecord {
   rk4sSsIc ic; rk4s_rec rec;
-  std::vector<double> xssP, xssJ, MiS;
+  std::vector<double> xssP, xssJ, MiS; std::vector<char> kept;
   bool mono = false, cont = false;
 };
 // the record of the ss dose of that time and kind (the first one's when no other is built)
@@ -1244,6 +1251,12 @@ static size_t lsSsRecAt(const std::vector<int> &snapRec, bool is2, double t) {
     if (snapRec[q] >= 0 && _lsSsAll[q].ss2 == is2 && fabs(_lsSsAll[q].t - t) < 1e-8) r = (size_t)snapRec[q];
   return r;
 }
+// whether the ss = 1 kind of steady state established at time t is an ss = 3 one (its search starts from the state before the dose)
+static bool lsSs3At(const rx_solving_options_ind *ind, double t) {
+  bool r = false;
+  for (const lsSsSnap &S : _lsSsAll) if (!S.ss2 && S.idx >= 0 && fabs(S.t - t) < 1e-8) r = _rxIsSs3Evid(getEvid(ind, ind->ix[S.idx]));
+  return r;
+}
 // the continuous-infusion steady state's term -J^{-T} (false: singular J)
 template <class SP, class XK>
 static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *y, int nBase) {
@@ -1251,7 +1264,7 @@ static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *
   if (!R.cont) return;
   sp.eval(t, y);
   rxMemAssign(adjointSweep, R.xssJ, sp.J(), sp.J() + sp.nJ);
-  R.cont = xk.invT(R.xssJ.data(), R.MiS);
+  R.cont = xk.invT(R.xssJ.data(), R.MiS, &R.kept);
 }
 // every other ss = 2 regimen gets a record (a repeat shares one)
 template <class B>
@@ -2166,6 +2179,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // Y_ss with dY_ss/dp = -J^{-1} df/dp, so its contribution per observation is
   // -(J^{-T} lam)^T df/dp.
   lsSsContInit(R, sp, xk, _lsSsT, ssY0, nBase);
+  if (_lsSsKind == 2 && !ssCont) { rk4sRefuse(op, ind, nBase, np, sensOff, rk4sSsSingular); return false; }
 
   // ss==1 bolus / fixed-rate finite infusion: the missing IC is the monodromy
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
@@ -3084,8 +3098,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       struct XD { int c, p; double v; };
       std::vector<XD> dx0S;
       if (dx0P != NULL) for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) if (dx0P[c * np + p] != 0.0) dx0S.push_back({c, p, dx0P[c * np + p]});
+      // (sc V; only: of these model states)
+      auto dx0X = [&](const XPlan &P, const double *V, double sc, const std::vector<char> *only) {
+        for (int k = 0; k < nSet; ++k) {
+          double *mk = muK[k].data();
+          for (const XD &d : dx0S) if (only == NULL || (*only)[xk.posOf[d.c]]) mk[d.p] += sc * d.v * valZ(P, V, k, d.c);
+        }
+      };
       auto iniX = [&](const XPlan &P, const double *V) {
-        for (int k = 0; k < nSet; ++k) { double *mk = muK[k].data(); for (const XD &d : dx0S) mk[d.p] += d.v * valZ(P, V, k, d.c); }
+        dx0X(P, V, 1.0, NULL);
         if (prOn) pairQ(P, V, 1.0, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, sp.H2());
       };
       // the steady state the subject starts from or is put on: mu += V' dY_ss/dp (on the vectors).
@@ -3297,19 +3318,25 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (Q.bCmt >= 0) { rk4sNewindScope _ni(ind, Q.rec); lsAdjEv E{0, Q.bCmt, 1.0, Q.bAmt, 0.0, S.ni}; doseX(P, z, E, S.t, S.y.data()); }
         perT(P, &Q.rec, Q.tab, Q.pc.data(), ssPper, z, NULL, NULL, true);
       };
-      auto ssIcX = [&](const XPlan &P, const double *V, bool rows, double tSs, bool is2) {
+      // What the search keeps of its start (rk4sSsSettle, src/rk4s.cpp) goes to the initial conditions, or into `start` (the costate
+      // of the state before an ss = 3 dose)
+      rk4sSsSettle ssSt;
+      auto ssIcX = [&](const XPlan &P, const double *V, bool rows, double tSs, bool is2, double *start = NULL) {
         const int T = P.T;
         lsSsRecord &R = lsSsRecs[lsSsRecAt(snapRec, is2, tSs)];
         rk4sSsIc &lsIc = R.ic; const std::vector<double> &MiS = R.MiS, &xssJ = R.xssJ, &xssP = R.xssP;
         const bool ssCont = R.cont, lsMono = R.mono;
         if (rows && prOn) ssPairX(P, V, tSs, false, -1, 0.0);
+        rxMemAssign(adjointSweep, ssNu, V, V + T);
+        if (start != NULL) std::fill(start, start + T, 0.0);
         if (ssCont) {
           rxMemAssign(adjointSweep, ssW, T, 0.0);
-          solveX(P, MiS.data(), -1.0, xssJ.data(), V, ssW.data());
+          solveX(P, MiS.data(), -1.0, xssJ.data(), ssNu.data(), ssW.data());
           quadX(P, -1.0, ssW.data(), xssJ.data(), muK);
+          if (start == NULL) dx0X(P, ssW.data(), -1.0, &R.kept);
+          else for (int c = 0; c < T; ++c) if (R.kept[c % n]) start[c] = -ssW[c];
         }
         if (!lsMono) return;
-        rxMemAssign(adjointSweep, ssNu, V, V + T);
         rxMemAssign(adjointSweep, muS, muK.size(), std::vector<double>(np, 0.0));
         double *nu = ssNu.data();
         auto addF = [&](int j) {
@@ -3318,13 +3345,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (const std::pair<int, double> &d : lsIc.extraF) addC(P, nu, d.first, lsIc.dFv.data(), d.second, muS);
         };
         addF(0);
+        ssSt.last.clear();
         for (int git = 0; git < lsIc.maxGeo; ++git) {
           perT(P, lsIc.ssRec, lsIc.Tss, xssP.data(), (size_t)nJ, nu, lsIc.haveWsFC ? &lsIc.wsFC : NULL, &muS, false);
           addF(git + 1);
           double n2 = 0.0;
           for (int c = 0; c < T; ++c) n2 += fabs(nu[c]);
-          if (n2 < 1e-14) break;
+          ssSt.start(); ssSt.add(nu, T);
+          for (const std::vector<double> &m : muS) ssSt.add(m.data(), np);
+          if (n2 < 1e-14 || ssSt.done()) break;
         }
+        if (start == NULL) dx0X(P, nu, 1.0, NULL); else std::copy(nu, nu + T, start);
         for (size_t k = 0; k < muK.size(); ++k) for (int p = 0; p < np; ++p) muK[k][p] += muS[k][p];
       };
       // The events at one time, last first, on the vectors V (a segment's start, or an observation at an event time): a dose's explicit-parameter terms
@@ -3543,6 +3574,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             break;
           } else if (E.type == 8) {             // ss = 1: the state becomes Y_ss(p)
             ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
+            if (inner && lsSs3At(ind, tBack)) { ssIcX(P, V, true, tBack, false, V); continue; }
             if (inner) { ssIcX(P, V, true, tBack, false); for (int c = 0; c < P.T; ++c) V[c] = 0.0; return false; }
             break;
           } else if (E.type == 9) {             // ss = 2: the state gains Y_ss_new(p), the costate goes on through it
