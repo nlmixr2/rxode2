@@ -500,8 +500,9 @@ struct rxAdjRecList {
   // why the tangents cannot be served (NULL: they can)
   template <class E> const char *declined(E &eng) {
     if (bad) return "the infusions the reversal knows do not add up to the infusion rates of the solve";
-    if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
-    if (!winOk || !ss.empty()) return !etaAny(eng) ? NULL :
+    const bool served = winOk && ss.empty();   // (the period of a steady state has no tangent jumps yet)
+    if (L.nP == 0 || (served && op->adjDlagOff < 0)) return NULL;
+    if (!served) return !etaAny(eng) ? NULL :
       "an eta in a dosing modifier with a steady-state dose or second-order rows needs dosed copies of the "
         "tangents";
     for (int i = 0; i < (int)R.size(); ++i) if (inflowOn(eng, i))
