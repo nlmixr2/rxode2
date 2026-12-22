@@ -81,6 +81,8 @@ struct lsAdjRec {
   const double *meta(size_t n) const { return R.k.data() + R.kEnd[n] - lsMeta; }
   double tn(size_t n) const { return meta(n)[0]; }
   double hNext(size_t n) const { return meta(n)[4]; }
+  int nq(size_t n) const { return (int)meta(n)[2]; }
+  int nqNext(size_t n) const { return (int)meta(n)[3]; }
   lsAdjStep operator[](size_t n) const {
     const double *m = meta(n);
     lsAdjStep s;
@@ -1961,7 +1963,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<double> Pmat;   // (the self-check's replay)
   std::vector<int> piv;
   int maxRows = 2;
-  for (size_t s = 0; s < nStep; ++s) maxRows = std::max(maxRows, std::max(LSs[s].nq, LSs[s].nqNext) + 1);
+  for (size_t s = 0; s < nStep; ++s) maxRows = std::max(maxRows, std::max(LSs.nq(s), LSs.nqNext(s)) + 1);
   Pmat.assign((size_t)nBase * nBase, 0.0);
   piv.assign(nBase, 0);
   double *lhs = ind->lhs;
@@ -3926,7 +3928,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::vector<double> cA(nRow * (size_t)T, 0.0), aC(T, 0.0), W(T, 0.0), carry(T, 0.0), exR, exG, exWs, JvP, MiP;
       int curPx = -1;
       auto seedAt = [&](size_t S, double t, const double *sv) {
-        const int nqSeed = LSs[S].nqNext; const double sS = (t - LSs.tn(S)) / LSs.hNext(S);
+        const int nqSeed = LSs.nqNext(S); const double sS = (t - LSs.tn(S)) / LSs.hNext(S);
         double spw = 1.0;
         for (int j = 0; j <= nqSeed; ++j) {
           double *__restrict__ row = cA.data() + (size_t)(j + 1) * T;
