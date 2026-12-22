@@ -49,13 +49,17 @@ rxTest({
       ),
       .script
     )
-    .out <- suppressWarnings(
-      system2(
-        file.path(R.home("bin"), "Rscript"),
-        args = c("--vanilla", shQuote(.script)),
-        env = c("OMP_NUM_THREADS=2", "MKL_NUM_THREADS=2", "NOT_CRAN=true"),
-        stdout = TRUE,
-        stderr = TRUE
+    # system2(env=) makes the Windows child fail at once (status 5): the variables
+    # are set in this process and inherited
+    .out <- withr::with_envvar(
+      c(OMP_NUM_THREADS = "2", MKL_NUM_THREADS = "2", NOT_CRAN = "true"),
+      suppressWarnings(
+        system2(
+          file.path(R.home("bin"), "Rscript"),
+          args = c("--vanilla", shQuote(.script)),
+          stdout = TRUE,
+          stderr = TRUE
+        )
       )
     )
     .status <- attr(.out, "status")
