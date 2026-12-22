@@ -2597,34 +2597,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), 0.0, _lsSsBolusIi, &lsSsRec, ssScr);
       recorded = true;
     } else if (_lsSsInfLag >= 0.0) {                 // lagged periodic infusion: events inside the period
-      // The record's state X0 is the periodic one at phase 0; the infusion runs on [lag, lag + dur) of each period (and, when that
-      // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
-      const double ii = _lsSsDur + _lsSsDur2, lag = _lsSsInfLag, R = _lsSsRate, eps = 1e-12 * std::max(1.0, ii);
+      const double ii = _lsSsDur + _lsSsDur2, eps = 1e-12 * std::max(1.0, ii);
       bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
       if (op->adjDfOff >= 0 && _lsSsCmt >= 0 && _lsSsCmt < nBase) {
         std::vector<double> yv(eff, 0.0); for (int j = 0; j < nBase; ++j) yv[j] = ssY0[j];
         calc_lhs(cSub, _lsSsT, yv.data(), ind->lhs);
         for (int p = 0; p < np; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + _lsSsCmt * np + p] != 0.0;
       }
-      if (_lsSsRate2 != 0.0 || _lsSsDur <= 0.0 || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase || _lsSsMdl != 0 || fMoves) {
-        rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion that overlaps itself, or has a modeled rate()/dur() or F, has no term yet");
+      if ((_lsSsRate2 == 0.0 && _lsSsDur <= 0.0) || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase || _lsSsMdl != 0 || fMoves) {
+        rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet");
         return false;
       }
-      double tS = lag + _lsSsDur; bool wrap = rk4sLagInfWraps(op, tS, ii); if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
-      std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
-      evs.push_back(std::make_pair(lag, R)); evs.push_back(std::make_pair(tS, -R));
-      std::stable_sort(evs.begin(), evs.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first < b.first; });
-      double savedR = ind->InfusionRate[_lsSsCmt], cur = wrap ? R : 0.0, t = 0.0;
-      for (size_t e = 0; e < evs.size(); ++e) {
-        if (evs[e].first > t + eps) { ind->InfusionRate[_lsSsCmt] = cur;
-          rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, evs[e].first, &lsSsRec, ssScr); t = evs[e].first; }
-        lagHookStep.push_back(lsSsRec.nStep());
-        rxMemResize(adjointSweep, lagFd, lagFd.size() + nBase, 0.0); lagFd[lagFd.size() - nBase + _lsSsCmt] = evs[e].second;   // f(after) - f(before) = dR e_c
-        cur += evs[e].second;
-      }
-      if (ii > t + eps) { ind->InfusionRate[_lsSsCmt] = cur;
-        rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, ii, &lsSsRec, ssScr); }
-      ind->InfusionRate[_lsSsCmt] = savedR;
+      rk4sRecordLagInfPeriod(ind, op, c_dydt, neq2, Tss, neqOde, y0, _lsSsCmt, _lsSsRate, _lsSsRate2, _lsSsDur, ii, _lsSsInfLag,
+                             &lsSsRec, lagHookStep, lagFd, ssScr);   // (its closing is checked below)
       recorded = true;
     } else {                                         // periodic/large-dur infusion: two-phase from trough
       double savedR = ind->InfusionRate[_lsSsCmt], t = 0.0;
