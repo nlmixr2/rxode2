@@ -51,4 +51,21 @@ rxTest({
       .same(rbind(.start(5), .reset(8), .d, .o), rbind(.start(5), .stop(5.5), .reset(8), .d, .o))
     }
   })
+  # c(start, stop) times of the ss dose starting at `at`
+  .stopOf <- function(d, at) {
+    .e <- suppressWarnings(etTrans(rbind(d, transform(.o[1, ], time = 400)), .m, keepDosingOnly = TRUE))
+    .p <- matrix(as.integer(attr(.e, "rxInfPair")), nrow = 2)
+    .e$TIME[.p[2, .e$TIME[.p[1, ]] == at]]
+  }
+  test_that("a start the reset ended keeps a stop only it could own when read", {
+    .d <- rbind(.ss(900, 60, 5, 0, 50), .start(2), .start(10), .reset(30))
+    expect_equal(.stopOf(.d, 5), 50)
+  })
+  test_that("ss = 3 records are linked as ss = 1 records are", {
+    .d <- rbind(.ss(600, 48, 0, 0, 30), .ss(40, 48, 12, 0, 14))
+    .d3 <- transform(.d, evid = ifelse(evid %% 100 == 9, evid + 3, evid))
+    expect_true(any(.d3$evid %% 100 == 12))
+    expect_equal(.stopOf(.d3, 0), 30)
+    expect_equal(.stopOf(.d3, 12), 14)
+  })
 })

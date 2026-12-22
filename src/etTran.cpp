@@ -1615,7 +1615,7 @@ struct etTransClassicSs {
   double startIi; // the ii and addl of the start's row
   int startAddl;
   int startOcc; // its occasion (the evid=3 resets before it)
-  bool startGaveUp; // etTransClassicSsAt's gaveUp
+  bool startGaveUp; // it gives its stop up at a reset (etTransInfFifo)
   // the record of a stop paired by skipping the start's later repeats, else
   // -1; the ss record waits for a stop that shows there are more stops than
   // starts (#2787)
@@ -1757,17 +1757,19 @@ static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
 }
 
 // Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
-// in occasion occ fit waiting ss record w?  Each ss record takes one of each.
+// fit waiting ss record w?  Each ss record takes one of each.
 static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
                                         double amt, double ii, double time,
-                                        int occ, bool fixedInf) {
+                                        bool fixedInf) {
   if (isInfrm) return !w.infrm && amt == -w.amt && ii == w.ii && time == w.time;
   // a stop closes the start whatever its ii, as etTransClassicSsCount() counts it
-  if (amt < 0) {
-    return w.start && fixedInf && amt == -w.amt && time >= w.time &&
-      !(w.startGaveUp && w.startOcc < occ);
-  }
+  if (amt < 0) return w.start && fixedInf && amt == -w.amt && time >= w.time;
   return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
+}
+
+// Did w's start give its stop up at a reset before occasion occ?
+static inline bool etTransClassicSsEnded(const etTransClassicSs& w, int occ) {
+  return w.startGaveUp && w.startOcc < occ;
 }
 
 // Drop waiting ss record k of subj and the provisional pair of its start and
@@ -1807,7 +1809,8 @@ static bool etTransClassicSsUnpairLate(etTransClassicSsSubj& subj,
   for (size_t k = 0; k < wait.size();) {
     const etTransClassicSs& w = wait[k];
     if (w.stopRec < 0 || w.base != base || time > w.stopEnd ||
-        !etTransClassicSsFits(w, false, amt, ii, time, occ, fixedInf)) {
+        etTransClassicSsEnded(w, occ) ||
+        !etTransClassicSsFits(w, false, amt, ii, time, fixedInf)) {
       ++k;
       continue;
     }
@@ -1853,7 +1856,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     wait.erase(std::remove_if(wait.begin(), wait.end(),
                               [&](const etTransClassicSs& w) {
                                 return w.stopRec < 0 && w.base == base &&
-                                  etTransClassicSsFits(w, false, amt, ii, time, occ, true);
+                                  !etTransClassicSsEnded(w, occ) &&
+                                  etTransClassicSsFits(w, false, amt, ii, time, true);
                               }), wait.end());
     return -1;
   };
@@ -1864,7 +1868,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   bool skipped = false;
   for (size_t k = 0; k < wait.size(); ++k) {
     if (wait[k].stopRec >= 0 || wait[k].base != base ||
-        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, occ, fixedInf)) {
+        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
       continue;
     }
     if (!isStop) {
@@ -1875,11 +1879,17 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    if (found != -1 ||
-        etTransClassicSsOpenAt(open, time, occ, wait[k], rowIi, rowAddl, skipped) != 1) {
+    // a start the reset ended keeps this stop only when no other is open
+    // (INT_MIN: counting those the reset ended)
+    bool ended = etTransClassicSsEnded(wait[k], occ), kSkipped = false;
+    int nOpen = etTransClassicSsOpenAt(open, time, ended ? INT_MIN : occ, wait[k],
+                                       rowIi, rowAddl, kSkipped);
+    if (ended && nOpen != 1) continue;
+    if (found != -1 || nOpen != 1) {
       return unknown();
     }
     found = (int)k;
+    skipped = kSkipped;
   }
   if (found == -1) return -1;
   etTransClassicSs& w = wait[found];
@@ -4376,7 +4386,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             etTransClassicSsSubj& subj = classicSs[cid];
             subj.rows.push_back({(int)evid.size() - 1, (int)i, rep > 0,
                                  classicLagged, zeroIi ? 0.0 : ev.ii[k], cii, caddl});
-            int wh0 = ev.evid[k] % 100;
+            int wh, wCmt, wh100, whI, wh0; // getWh() folds the ss = 3 flags
+            getWh(ev.evid[k], &wh, &wCmt, &wh100, &whI, &wh0);
             subj.hasSs = subj.hasSs ||
               (classicLagged && (wh0 == EVID0_SS0 || wh0 == EVID0_SS20));
           }
