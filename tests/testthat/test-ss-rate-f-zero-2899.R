@@ -53,6 +53,24 @@ rxTest({
     expect_equal(.solve(.m, .e)$depot, 50 * exp(-0.1 * .t), tolerance = 1e-6)
   })
 
+  test_that("a record at the time of the dose cancels the stop of an f() = 0 rate", {
+    .m <- rxode2("f(d) <- 0\nf(td) <- 0\nd/dt(d) <- -1.2*d\nd/dt(td) <- -1.2*td")
+    .one <- et(amt = 100, rate = 20, ii = 12, ss = 1, cmt = "d", time = 0)
+    .two <- et(amt = 100, rate = 20, ii = 12, ss = 2, cmt = "d", time = 0)
+    .cases <- list(
+      off = .one |> et(time = 0, evid = 2, cmt = "-d"),
+      bolus = .one |> et(amt = 100, ii = 12, ss = 2, cmt = "td", time = 0),
+      rate = .one |> et(amt = 100, rate = 20, ii = 12, ss = 2, cmt = "td", time = 0),
+      ss2 = .two |> et(amt = 100, rate = 20, ii = 12, ss = 2, cmt = "td", time = 0)
+    )
+    for (.n in names(.cases)) {
+      for (.method in c("liblsoda", "lsoda", "dop853", "ros4", "rk4", "cvode")) {
+        .s <- .solve(.m, .cases[[.n]] |> et(c(1, 4, 20)), method = .method)
+        expect_equal(c(.s$d, .s$td), rep(0, 6), label = paste(.n, .method))
+      }
+    }
+  })
+
   test_that("linCmt() gives nothing with f() = 0", {
     for (.lag in c(0, 5, 30)) {
       .m <- rxode2(paste0("cl <- 1\nvc <- 10\nf(central) <- 0\nalag(central) <- ", .lag, "\ncp <- linCmt(cl, vc)"))
