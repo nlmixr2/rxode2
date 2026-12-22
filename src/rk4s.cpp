@@ -11296,7 +11296,8 @@ struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 // the kept steps of this subject's own objective solve, for its reversal until the solve is over
 struct rk4sReplayScope {
   rxStepReplay r; int sub;
-  rk4sReplayScope(bool on, int method, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind, int sub_)
+  rk4sReplayScope(bool on, int method, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind,
+                  int sub_)
     : sub(on ? sub_ : -1) {
     if (!on || method == 0 || !rxStepKeepAsk(8, sub)) return;
     std::vector<double> key; rxAdjSolveKey(key, rx, op, ind);
