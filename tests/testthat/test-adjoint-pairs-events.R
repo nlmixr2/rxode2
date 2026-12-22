@@ -497,7 +497,16 @@ rxTest({
     for (.ss in 1:2) {
       # (ss = 2: on the remains of a first bolus)
       .ev <- function(rate = 0, dur = 0, ii = 12) {
-        .d <- data.frame(time = 3 * (.ss - 1), evid = 1, amt = 100, cmt = "central", rate = rate, dur = dur, ii = ii, ss = .ss)
+        .d <- data.frame(
+          time = 3 * (.ss - 1),
+          evid = 1,
+          amt = 100,
+          cmt = "central",
+          rate = rate,
+          dur = dur,
+          ii = ii,
+          ss = .ss
+        )
         .b <- data.frame(time = 0, evid = 1, amt = 40, cmt = "central", rate = 0, dur = 0, ii = 0, ss = 0)
         .o <- data.frame(time = .obs, evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0, ii = 0, ss = 0)
         .d <- rbind(if (.ss == 2) .b, .d, .o)
@@ -514,11 +523,33 @@ rxTest({
       .expectPairs(.run(.M, .p3[1, ], .ev(rate = 20, ii = 1.9)))
     }
   })
-  test_that("steady-state infusions the pair rows do not form give NA, not numbers", {
-    .ev <- et(amt = 100, rate = 40, cmt = "central", ii = 12, ss = 1) |> et(c(1, 4, 8, 11))
-    # a lag time that reads a direction moves the start inside the period
-    .M <- .mk(c("f(central) = exp(0.3*eka)", "alag(central) = exp(-1 + 0.2*eka)"))
-    expect_true(all(is.na(.run(.M, .p3[1, ], .ev)$pair[[1]])))
+  test_that("lagged steady-state infusions: the start and the stop move inside the period", {
+    .ff <- "f(central) = exp(-0.1 + 0.3*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .obs <- c(0.5, 1, 2.7, 4, 6.1, 8, 12, 13, 16, 22)
+    .ev <- function(ss, ii, rate) {
+      .d <- data.frame(time = c(0, 3), evid = 1, amt = c(40, 100), cmt = "central")
+      .d <- cbind(.d, rate = c(0, rate), ii = c(0, ii), ss = c(0, ss))
+      .o <- data.frame(time = .obs, evid = 0, amt = 0, cmt = "central", rate = 0, ii = 0, ss = 0)
+      .d <- rbind(.d, .o)
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .M <- .mk(c(.ff, "alag(central) = exp(-0.4 + 0.2*eka + 0.1*eka*ecl)"))
+    # a lag of more than one interval, a modeled duration
+    .Md <- .mk(c(.ff, "alag(central) = 4.3*exp(0.2*eka)", "dur(central) = exp(0.7 + 0.4*eka - 0.2*ecl)"))
+    # a constant lag time
+    .Mc <- .mk(c(.ff, "alag(central) = 0.7"))
+    for (.ss in 1:3) {
+      .expectPairs(.run(.M, .p3[1, ], .ev(.ss, 12, 40)))
+      .expectPairs(.run(.Md, .p3[1, ], .ev(.ss, 3.5, -2)))
+      .expectPairs(.run(.Mc, .p3[1, ], .ev(.ss, 12, 40)))
+    }
+  })
+  test_that("a steady-state infusion that lasts exactly ii gives NA pair rows when its duration moves, not numbers", {
+    .M <- .mk("f(central) = exp(0.3*eka)")
+    .ev <- et(amt = 100, rate = 100 / (6 * exp(-0.03)), cmt = "central", ii = 6, ss = 1) |> et(c(1, 4, 8, 11))
+    .p <- .p3[1, ]
+    .p$eka <- -0.1
+    expect_true(all(is.na(.run(.M, .p, .ev)$pair[[1]])))
   })
   test_that("a steady state with an accumulator state (inflow, no outflow) has none: NA pair rows, not numbers", {
     # the harness's model with d/dt(auc) = central: I - M of the period is singular on auc

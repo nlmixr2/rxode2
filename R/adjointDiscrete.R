@@ -2044,8 +2044,8 @@
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines), `sweepSsInf`
-#'   (the pair rows of a steady-state infusion whose modeled `f()`, `rate()` or
-#'   `dur()` reads a direction, `ss = 1` and `ss = 2`, no lag time)
+#'   (the pair rows of a steady-state infusion whose modeled `f()`, `rate()`,
+#'   `dur()` or `alag()` reads a direction)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
