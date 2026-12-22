@@ -2216,6 +2216,11 @@
 
 ### Steady state
 - A steady-state infusion with a modeled `rate()` or `dur()`, where that or `f()`
+- A steady-state infusion with its rate in the data whose `f()` reads a state
+  now reaches the steady state of the same regimen given as repeated doses:
+  each cycle's infusion lasts as its own start reads `f()`.  An `f()` of 0 is
+  no longer given as a bolus (#2890).
+
   reads a state, now reaches the steady state of the same regimen given as repeated
   doses.  Every cycle kept the duration read before the cycles, and an infusion
   longer than `ii` never ended after the dose (#2638).
