@@ -5939,6 +5939,10 @@ struct ssInfDurRead {
     if (!esSSFilldF(ind, id, ind->cmt, tF, yp, dFr.data())) rxSolverFail(ind);
     if (_rxEsNParam2 > 0) moves2 = esSSFullIiFMoves(ind, id, ind->cmt, tF, yp, dFr.data());
   }
+  // f() = 0 with a sensitivity: the constant rate R/F*dF/dp cannot carry it, the cycles do
+  bool zeroF() const {
+    return on == 0.0 && std::any_of(dFr.begin(), dFr.end(), [](double v) { return v != 0.0; });
+  }
   bool operator!=(const ssInfDurRead &o) const { return on != o.on || moves2 != o.moves2 || dFr != o.dFr; }
 };
 
@@ -6707,7 +6711,7 @@ void handleSS(int *neq,
         solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                      curIi, 0.0, id, i, nx, istate, op, ind, u_inis, ctx);
         ind->ssTime = NA_REAL;
-        rateMoved = ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) != read0;
+        rateMoved = read0.zeroF() || ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) != read0;
         std::copy(yPre.begin(), yPre.end(), yp);
         InfusionRate[ind->cmt] = 0.0;
         *istate = 1;
