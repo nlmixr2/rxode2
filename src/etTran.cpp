@@ -2346,11 +2346,10 @@ static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
 // Drop the unpaired ss records of `base` that a stop (amt < 0) fits: its
 // owner is not known
 static void etTransClassicSsDropStop(std::vector<etTransClassicSs>& wait, int base,
-                                     double amt, double ii, double time, int occ) {
+                                     double amt, double ii, double time) {
   wait.erase(std::remove_if(wait.begin(), wait.end(),
                             [&](const etTransClassicSs& w) {
                               return w.stopRec < 0 && w.base == base &&
-                                !etTransClassicSsEnded(w, occ) &&
                                 etTransClassicSsFits(w, false, amt, ii, time, true);
                             }), wait.end());
 }
@@ -2381,10 +2380,10 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
       if (isInfrm || wait[k].infrm) break;
       continue;
     }
-    // a start the reset ended keeps this stop only when no other is open
-    // (INT_MIN: counting those the reset ended)
+    // a start from before a reset keeps this stop only when no other is open,
+    // ended by the reset or not (INT_MIN)
     bool ended = etTransClassicSsEnded(wait[k], occ), kSkipped = false;
-    int nOpen = etTransClassicSsOpenAt(open, time, ended ? INT_MIN : occ, wait[k],
+    int nOpen = etTransClassicSsOpenAt(open, time, wait[k].startOcc < occ ? INT_MIN : occ, wait[k],
                                        rowIi, rowAddl, kSkipped);
     if (ended && nOpen != 1) {
       // left to the existing pairing, or it could take a later start's stop
@@ -2393,7 +2392,7 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      etTransClassicSsDropStop(wait, base, amt, ii, time, occ);
+      etTransClassicSsDropStop(wait, base, amt, ii, time);
       unknown = true;
       return -1;
     }
@@ -2468,7 +2467,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   bool isStop = !isInfrm && amt < 0;
   if (isStop && etTransClassicSsUnpairLate(st[cid], open, base, amt, ii, time, occ, fixedInf, pairs)) {
     // whose stop this is is not known: leave the ss records it fits unpaired
-    etTransClassicSsDropStop(wait, base, amt, ii, time, occ);
+    etTransClassicSsDropStop(wait, base, amt, ii, time);
     return -1;
   }
   bool unknown = false;
