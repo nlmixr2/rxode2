@@ -5,7 +5,6 @@
 
 #include <Rcpp.h>
 #include <algorithm>
-#include <cfloat>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -1644,10 +1643,19 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
   return &st.subj[cid].open[std::make_pair(base, std::fabs(amt))];
 }
 
-// The same time, to the rounding of start + ii against a written stop (#2815):
-// rxode2.h's isSameTime()
-static inline bool etTransClassicSsSameTime(double a, double b) {
-  return fabs(a - b) <= 2.0 * DBL_EPSILON * std::max(fabs(a), fabs(b));
+// The time the classic ss pairing compares: `time`, a sum of values as large
+// as `scale`, to the 15 significant digits that sum holds.  So a start + ii
+// that misses the written time by rounding is that time (#2815).
+static double etTransClassicSsTime(double time, double scale) {
+  scale = std::max(std::fabs(scale), std::fabs(time));
+  if (!R_FINITE(time) || scale == 0.0) return time;
+  if (time == 0.0) return 0.0;
+  int digits = 15 - ((int)std::floor(std::log10(scale)) -
+                     (int)std::floor(std::log10(std::fabs(time))));
+  if (digits < 1) return 0.0; // all rounding: the terms canceled
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%.*g", digits, time);
+  return R_atof(buf);
 }
 
 // Does the stop row now repeating (interval ii, nOcc occurrences) repeat with
@@ -1656,8 +1664,7 @@ static inline bool etTransClassicSsSameTime(double a, double b) {
 static inline bool etTransClassicSsSerFits(const etTransClassicSsOpen& o, double ii,
                                            int nOcc) {
   return o.serState == 2 && o.serIi == ii && o.serN == nOcc && !o.serStarts.empty() &&
-    o.serStop > o.serT0 && (o.serStop <= o.serStarts.front().first ||
-                            etTransClassicSsSameTime(o.serStop, o.serStarts.front().first));
+    o.serStop > o.serT0 && o.serStop <= o.serStarts.front().first;
 }
 
 // Has subject sub a started ss record of (base, rate) waiting for its stop?
@@ -1757,15 +1764,6 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     // a start at this time is not open yet; a stop at it is left to a stop
     // record at it, or to a later record as an earlier stop
     if (r->first == time && (r->second > 0 || amt > 0)) break;
-    // nor is one rounded just before a back-to-back series' stop row, along
-    // with that series' first repeat; repeat stops at this time still count
-    // (#2815)
-    if (amt < 0 && ser == 1 && r->second > 0 && !o.serStarts.empty() &&
-        etTransClassicSsSameTime(o.serStarts.front().first, time) &&
-        etTransClassicSsSameTime(r->first, time)) {
-      ++r;
-      continue;
-    }
     if (r->first == time && amt < 0) {
       if (o.n - atNow > nCo + 1) nCo++; // else it closes nothing
     } else if (r->second > 0) {
@@ -4147,6 +4145,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int addlParent = (int)evid.size();
       double addlStop = etTransAddlStop(addlLastOut, nOcc, cid, classicEvid,
                                         cevid, cmt, curAlag, knotSplit);
+      double ctime0 = ctime;
       for (int rep = 0; rep < nOcc; ++rep) {
         if (rep > 0) ctime += cii;
         if (rep > 0 && !addlCap.empty() &&
@@ -4195,7 +4194,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                               etTransClassicSsLink(classicSs, cid, (int)i,
                                                    (int)evid.size() - 1,
                                                    ev.evid[k], ev.amt[k],
-                                                   ev.ii[k], ev.time[k],
+                                                   ev.ii[k],
+                                                   etTransClassicSsTime(ev.time[k], 0.0),
                                                    classicLagged, infPairs) :
                               etTransCompanionDoseRow(k, (int)i));
           } else {
@@ -4205,7 +4205,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
             if (classicEvid) {
-              etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k], rep, nOcc,
+              // ctime0 + rep*cii, not the accumulated ctime, which drifts
+              double repTime =
+                etTransClassicSsTime(ctime0 + rep * cii,
+                                     std::max(std::fabs(ctime0), rep * std::fabs(cii)));
+              etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], repTime, rep, nOcc,
                                   cii, classicLagged, (int)evid.size() - 1, infPairs);
             }
             doseRow.push_back(-1);

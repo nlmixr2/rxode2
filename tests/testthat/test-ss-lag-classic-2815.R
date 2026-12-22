@@ -1,7 +1,7 @@
 rxTest({
   # A back-to-back grouped classic series (its stop row at its start row's first
-  # repeat) where start + ii rounds just below the written stop: the two are one
-  # time, so the series still pairs as its rows do (rxode2#2815)
+  # repeat) where start + ii rounds off the written stop: the two are one time,
+  # so the series still pairs as its rows do (rxode2#2815)
   .m <- suppressMessages(rxode2(function() {
     ini({
       cl <- 1
@@ -55,6 +55,13 @@ rxTest({
         expect_equal(.got, .solve(.data), tolerance = 1e-4, label = paste(c(.c, .ss), collapse = " "))
       }
     }
+  })
+
+  test_that("a series with a negative start pairs when its terms cancel (#2815)", {
+    .data <- rbind(.row(-10, 1, 202, 10.1, 3, rate = 20), .row(10, 1, 40, 24, rate = 20, ss = 1))
+    # negative times also warn once a session about initial conditions
+    expect_no_warning(.got <- .solve(.table(-10, 0.1, 10.1, 3)), message = "which stop is whose")
+    expect_equal(.got, .solve(.data), tolerance = 1e-4)
   })
 
   test_that("a repeat stop at the stop row's time still comes between the rows (#2815)", {
