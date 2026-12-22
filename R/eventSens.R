@@ -1873,14 +1873,12 @@
         next
       }
       .fSym <- get(.fSymName, envir = .model)
-      # the moving-lag row takes J v from the instantaneous Jacobian, which
-      # has no delayed-state term
+      # J v from the instantaneous Jacobian has no delayed-state term: a
+      # delay() right-hand side takes f_t by a central difference in time,
+      # which moves the delay() lookups with t (#1922)
       if (grepl("delay(", as.character(.fSym), fixed = TRUE)) {
-        stop(
-          "second-order event sensitivities (calcSens2, eventSens = \"jump\") at a dose with a ",
-          "modeled alag() do not support delay() in the right-hand side; use eventSens = \"fd\"",
-          call. = FALSE
-        )
+        .e <- data.frame(k = integer(0), expr = character(0), stringsAsFactors = FALSE)
+        return(structure(.e, rxFtFd = TRUE))
       }
       # tad0()/tafd0() stay calls in symengine and read t: d/dt of each is 1
       # once the dose landed, 0 before it (tadOn()/tafdOn(), see .rxEventSensCExpr)
@@ -2602,6 +2600,26 @@
   }
 }
 
+#' Mark C body lines of an alag() derivative that read the dose history
+#'
+#' `rxEsLag()` sets `esTlUsed` to `-1 - cmt` for the dose's compartment (the
+#' model code cannot name `_ind->cmt`); the body sets it to 1 when that
+#' compartment's lag rows read the history (#2528).
+#'
+#' @param lines C assignment lines (`.rxEventSensCExpr()` output).
+#' @param cmt The 1-based compartment of each line.
+#' @return `lines`, preceded by one `if (_ind->esTlUsed == -1 - k) _ind->esTlUsed = 1;`
+#'   per such compartment.
+#' @noRd
+.rxEventSensMarkHist <- function(lines, cmt) {
+  .re <- paste0(
+    "(?<![A-Za-z0-9_])_(tad|tafd|tadOn|tafdOn|tlast|tfirst|dose|podo)[01]+\\(|",
+    "_ind->dosenum|(?<![A-Za-z0-9_.])(dosenum|transit)\\("
+  )
+  .c <- sort(unique(cmt[grepl(.re, lines, perl = TRUE)] - 1L))
+  c(sprintf("  if (_ind->esTlUsed == %d) _ind->esTlUsed = 1;", -1L - .c), lines)
+}
+
 #' Generate the C assignment lines for the dLag / dF functions
 #'
 #' Produces the body assignment lines writing each dosing-parameter total
@@ -2678,11 +2696,16 @@
   ## (-1 when absent) so the runtime can read S^q from the 1st-order block, and
   ## one flag that is 1 when the d(f_k)/dq table is complete, then a flag that
   ## is 1 when the right-hand side reads time or a parameter (a possible
-  ## covariate) and its explicit time partials d(f_k)/dt (nState slots), then
+  ## covariate), 2 when f_t is a central difference in time (delay()), and its
+  ## explicit time partials d(f_k)/dt (nState slots), then
   ## the parameter count (0: none) and d(f_k)/dp_j (nState x npar, k major).
   .ns <- info$map$nState
   .nT <- if (is.null(info$derivs$lagRhsT)) 0L else nrow(info$derivs$lagRhsT)
   .nC <- if (is.null(info$derivs$lagRhsC)) 0L else nrow(info$derivs$lagRhsC)
+  .ftFd <- isTRUE(attr(info$derivs$lagRhsT, "rxFtFd"))
+  if (.ftFd) {
+    .nC <- 0L
+  }
   .npar <- length(.pp)
   .linesJacQ <- function(tab, buf) {
     if (is.null(tab) || nrow(tab) == 0L) {
@@ -2761,12 +2784,12 @@
     nSensParam2 = .np2,
     paramIdx2 = .qIdx,
     nSensParam3 = .n3,
-    lag = .lines(info$derivs$lag, "_dLagSave"),
+    lag = .rxEventSensMarkHist(.lines(info$derivs$lag, "_dLagSave"), info$derivs$lag$cmt),
     f = .lines(info$derivs$f, "_dFSave"),
     rate = .lines(info$derivs$rate, "_dRateSave"),
     dur = .lines(info$derivs$dur, "_dDurSave"),
     f2 = .lines2(info$derivs$f2, "_d2FSave"),
-    lag2 = .lines2(info$derivs$lag2, "_d2LagSave"),
+    lag2 = .rxEventSensMarkHist(.lines2(info$derivs$lag2, "_d2LagSave"), info$derivs$lag2$cmt),
     rate2 = .lines2(info$derivs$rate2, "_d2RateSave"),
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
     f3 = c(
@@ -2784,7 +2807,9 @@
         c(
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .qIdx, ifelse(is.na(.qp), -1L, .qp)),
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .np2, as.integer(isTRUE(info$derivs$lagRhsQOk))),
-          if (.nT + .nC > 0L) {
+          if (.ftFd) {
+            sprintf("  _dLagJacSave[%d] = 2;", .ns * .ns * .np2 + .np2 + 1L)
+          } else if (.nT + .nC > 0L) {
             sprintf("  _dLagJacSave[%d] = 1;", .ns * .ns * .np2 + .np2 + 1L)
           },
           if (.nT > 0L) {
@@ -2808,7 +2833,7 @@
         )
       }
     ),
-    lagQ = .linesQ(info$derivs$lagQ, "_dLagQSave"),
+    lagQ = .rxEventSensMarkHist(.linesQ(info$derivs$lagQ, "_dLagQSave"), info$derivs$lagQ$cmt),
     durQ = .linesQ(info$derivs$durQ, "_dDurQSave"),
     mt = .linesMt
   )
