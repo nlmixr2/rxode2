@@ -219,6 +219,13 @@ rxTest({
       })
       expect_equal(.r[[1]], .r[[2]], tolerance = 1e-4, info = .meth)
     }
+    # an output delay() of that occasion, with another reset after it
+    .m <- rxode2(paste0(.dde, "la <- delay(a, 4)"))
+    .second <- function(d) {
+      d <- cbind(d, ii = ifelse(d$amt == 50, 12, 0), ss = ifelse(d$amt == 50, 1, 0))
+      as.data.frame(rxSolve(.m, d, method = "dop853", atol = 1e-9, rtol = 1e-9))[4:7, c("time", "a", "b", "la")]
+    }
+    expect_equal(.second(.restart), .second(.apart), tolerance = 1e-4)
   })
 
   # subject 1 has resets that do not restart time; subject 2 has one that does,

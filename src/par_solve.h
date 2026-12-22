@@ -283,29 +283,43 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
-  // delay()'s pre-history of occasion delayIniK (rxode2#2821): the n states y it
-  // starts from become the ones in use, kept for the passes after the solve
+  // delay()'s pre-history after reset delayIniK (rxode2#2821): the n states y it
+  // starts from become the ones in use (NULL: they stay as they are).  In data where a reset restarts time
+  // each reset's are kept, with its delaySsT, for the passes after the solve.
   static inline void rxDelayIniStore(rx_solve *rx, rx_solving_options_ind *ind, const double *y, int n) {
     int k = (rx->maxShift != 0.0) ? ind->delayIniK + 1 : 0;
-    if (ind->delayIniCap < (k + 1) * n) {
-      double *_p = (double*)realloc(ind->delayIni, (size_t)(k + 1) * n * sizeof(double));
+    int need = n + k * (n + 1);
+    if (ind->delayIniCap < need) {
+      double *_p = (double*)realloc(ind->delayIni, need * sizeof(double));
       if (_p == NULL) {
         ind->delayIniN = 0;
         return;
       }
       ind->delayIni = _p;
-      ind->delayIniCap = (k + 1) * n;
+      ind->delayIniCap = need;
     }
-    memcpy(ind->delayIni, y, n * sizeof(double));
-    if (k > 0) memcpy(ind->delayIni + (size_t)k * n, y, n * sizeof(double));
+    if (y != NULL) memcpy(ind->delayIni, y, n * sizeof(double));
     ind->delayIniN = n;
+    if (k == 0) return;
+    double *slot = ind->delayIni + n + (size_t)(k - 1) * (n + 1);
+    memcpy(slot, ind->delayIni, n * sizeof(double));
+    slot[n] = ind->delaySsT;
+  }
+  static inline double *rxDelayIniSlot(rx_solve *rx, rx_solving_options_ind *ind) {
+    int n = ind->delayIniN, k = ind->delayIniK;
+    if (rx->maxShift == 0.0 || n <= 0 || ind->delayIniCap < n + (k + 1) * (n + 1)) return NULL;
+    return ind->delayIni + n + (size_t)k * (n + 1);
   }
   static inline void rxDelayIniLoad(rx_solve *rx, rx_solving_options_ind *ind) {
-    if (rx->maxShift == 0.0) return;
-    int n = ind->delayIniN, k = ind->delayIniK + 1;
-    if (n > 0 && ind->delayIniCap >= (k + 1) * n) {
-      memcpy(ind->delayIni, ind->delayIni + (size_t)k * n, n * sizeof(double));
-    }
+    double *slot = rxDelayIniSlot(rx, ind);
+    if (slot == NULL) return;
+    memcpy(ind->delayIni, slot, ind->delayIniN * sizeof(double));
+    ind->delaySsT = slot[ind->delayIniN];
+  }
+  static inline void rxDelaySsTSet(rx_solve *rx, rx_solving_options_ind *ind, double t) {
+    ind->delaySsT = t;
+    double *slot = rxDelayIniSlot(rx, ind);
+    if (slot != NULL) slot[ind->delayIniN] = t;
   }
 
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
@@ -695,9 +709,9 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // curShift moves the model's time back (rxode2#2821)
     *xp = *xout;
     ind->linCmtAlast = yp ;
-    if (op->hasDelay && ind->delayIniN > 0 && ind->delaySegNew && rxResetShift(rx, ind, ind->ix[ind->idx]) != 0.0) {
+    if (op->hasDelay && ind->delayIniN > 0 && rxResetShift(rx, ind, ind->ix[ind->idx]) != 0.0) {
       ind->delayIniK++;
-      rxDelayIniStore(rx, ind, yp, ind->delayIniN);
+      rxDelayIniStore(rx, ind, ind->delaySegNew ? yp : NULL, ind->delayIniN);
     }
     linCmtIniSet(ind, op, yp);
     linCmtOriginReset(ind);

@@ -676,9 +676,9 @@ struct rx_solving_options_ind_s {
   // time (rxode2#2821).  delaySegT: the last such reset on the records' clock
   // (-Inf before any), where the lookups that reach before it change;
   // delaySegNew: 1 when it restarted time.  delaySsT: the start of the history
-  // a steady state after it rebuilt (Inf without one).  delayIniK: the resets
-  // that restarted time so far; with any in the data, delayIni also keeps the
-  // initial state of each occasion k from (k + 1) * delayIniN on.
+  // a steady state after it rebuilt (Inf without one).  delayIniK: these
+  // resets so far; delayIni also keeps the pre-history state and the delaySsT
+  // after each (rxDelayIniStore()).
   double  delaySegT;
   double  delaySsT;
   int     delaySegNew;

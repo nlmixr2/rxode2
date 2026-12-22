@@ -5840,7 +5840,7 @@ static bool rxDelaySSBuild(rx_solving_options_ind *ind, rx_solving_options *op,
                                 ind->delayHistN, t1);
       if (old.n > 0 && old.t0 < ws) ind->delayT0 = old.t0;
     }
-    ind->delaySsT = ws;
+    rxDelaySsTSet(&rx_global, ind, ws);
   } catch (const std::bad_alloc &) {
     ok = false;
   }

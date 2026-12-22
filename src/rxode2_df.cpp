@@ -353,7 +353,7 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
   if (!w->countOnly) {
     ind->curShift -= rxResetShift(w->rx, ind, ind->ix[i - 1]);
     rxDelaySegStart(w->rx, ind, ind->ix[i - 1]);
-    if (ind->delaySegNew && rxResetShift(w->rx, ind, ind->ix[i - 1]) != 0.0) {
+    if (rxResetShift(w->rx, ind, ind->ix[i - 1]) != 0.0) {
       ind->delayIniK++;
       rxDelayIniLoad(w->rx, ind);
     }
