@@ -1614,7 +1614,8 @@ struct etTransClassicSs {
   int startRow; // the start's input row
   double startIi; // the ii and addl of the start's row
   int startAddl;
-  int startOcc; // its occasion (evid=3 resets read before it)
+  int startOcc; // its occasion (the evid=3 resets before it)
+  bool startGaveUp; // etTransClassicSsAt's gaveUp
   // the record of a stop paired by skipping the start's later repeats, else
   // -1; the ss record waits for a stop that shows there are more stops than
   // starts (#2787)
@@ -1624,12 +1625,18 @@ struct etTransClassicSs {
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
-// evid less its flag and rate that no stop has closed yet: time -> input row
-typedef std::multimap<double, int> etTransClassicSsOpen;
+// evid less its flag and rate that no stop has closed yet, by time
+struct etTransClassicSsOpened {
+  int row; // input row
+  // the last occasion it is open in: its own when a reset ends it and its stop
+  // goes to a later start (etTransInfFifo), else INT_MAX (#2820)
+  int lastOcc;
+};
+typedef std::multimap<double, etTransClassicSsOpened> etTransClassicSsOpen;
 
 // A subject's hand-encoded fixed-rate starts or stops (addl repeats
-// included) of one evid less its flag and rate: the occasion (evid=3 resets
-// read before it), time, input row and record of each
+// included) of one evid less its flag and rate: the occasion (the evid=3
+// resets before it in time order), time, input row and record of each
 struct etTransClassicSsAt {
   int occ;
   double time;
@@ -1638,9 +1645,24 @@ struct etTransClassicSsAt {
 };
 typedef std::vector<etTransClassicSsAt> etTransClassicSsSeen;
 
+// A hand-encoded classic record, in the order read: its record before sorting
+// and input row, whether it is an addl repeat, the ii it is linked by, whether
+// its compartment is lagged, and the ii and addl of its row
+struct etTransClassicSsRow {
+  int rec, row;
+  bool repeat, lagged;
+  double ii, rowIi;
+  int rowAddl;
+};
+
 // One subject's waiting ss records, its open starts, and all its starts and
 // stops, by (evid less its flag, rate)
 struct etTransClassicSsSubj {
+  std::vector<etTransClassicSsRow> rows;
+  bool hasSs = false; // has a lagged ss record to link
+  std::vector<std::pair<double, int>> resets; // time and record, sorted
+  bool dataOrder = false; // tied records keep the order read (tieOrder="data")
+  std::set<int> gaveUp; // start records that give their stop up at a reset
   std::vector<etTransClassicSs> wait;
   std::map<std::pair<int, double>, etTransClassicSsOpen> open;
   std::map<std::pair<int, double>, etTransClassicSsSeen> starts, stops;
@@ -1651,9 +1673,23 @@ struct etTransClassicSsSubj {
   std::set<int> droppedStarts; // the start records of pairings dropped
   // and their (evid, rate, occasion)
   std::set<std::tuple<int, double, int>> droppedKeys;
-  int occ = 0; // evid=3 resets read so far
+  // the resets sorted before record rec at `time`
+  int occOf(double time, int rec) const {
+    return (int)(std::upper_bound(resets.begin(), resets.end(),
+                                  std::make_pair(time, dataOrder ? rec : INT_MAX)) -
+                 resets.begin());
+  }
 };
 typedef std::unordered_map<int, etTransClassicSsSubj> etTransClassicSsState;
+
+// The first open start a stop at `time` in occasion occ may close, from `it` on
+static etTransClassicSsOpen::const_iterator
+etTransClassicSsNextOpen(const etTransClassicSsOpen& o,
+                         etTransClassicSsOpen::const_iterator it, double time,
+                         int occ) {
+  while (it != o.end() && it->first <= time && it->second.lastOcc < occ) ++it;
+  return it != o.end() && it->first <= time ? it : o.end();
+}
 
 // The open starts hand-encoded fixed-rate start or stop `evid` of subject cid
 // counts against, else NULL
@@ -1675,18 +1711,20 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   if (o == NULL) return;
   std::pair<int, double> key(evid - _rxRawFlg(evid), std::fabs(amt));
   etTransClassicSsSubj& subj = st[cid];
-  (amt > 0 ? subj.starts : subj.stops)[key].push_back({subj.occ, time, i, rec});
+  int occ = subj.occOf(time, rec);
+  (amt > 0 ? subj.starts : subj.stops)[key].push_back({occ, time, i, rec});
   if (amt > 0) {
-    o->emplace(time, i);
+    o->insert({time, {i, subj.gaveUp.count(rec) != 0 ? occ : INT_MAX}});
     return;
   }
-  if (o->empty() || o->begin()->first > time) return;
-  etTransClassicSsOpen::iterator close = o->begin();
+  etTransClassicSsOpen::const_iterator close =
+    etTransClassicSsNextOpen(*o, o->begin(), time, occ);
+  if (close == o->end()) return;
   for (const etTransClassicSs& w : st[cid].wait) {
     if (w.stopRec < 0 || w.stopRow != i) continue;
-    for (etTransClassicSsOpen::iterator it = o->begin();
-         it != o->end() && it->first <= time; ++it) {
-      if (it->second == w.startRow) {
+    for (etTransClassicSsOpen::const_iterator it = close; it != o->end();
+         it = etTransClassicSsNextOpen(*o, std::next(it), time, occ)) {
+      if (it->second.row == w.startRow) {
         close = it;
         break;
       }
@@ -1696,35 +1734,39 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   o->erase(close);
 }
 
-// The open starts a stop at `time` may close, if w's start is one of them: a
+// The open starts a stop at `time` in occasion occ may close, if w's start is one of them: a
 // later start is never its (#2750), nor, when the stop's row repeats with the
 // ii and addl of the start's row (rowIi, rowAddl), is a later addl repeat of
 // w's start, which the stop's repeats close; `skipped` says whether such a
 // repeat was left out
 static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
-                                  const etTransClassicSs& w, double rowIi,
+                                  int occ, const etTransClassicSs& w, double rowIi,
                                   int rowAddl, bool& skipped) {
   skipped = false;
   if (o == NULL) return 0;
   bool repeats = rowIi > 0.0 && rowAddl > 0 && rowIi == w.startIi &&
     rowAddl == w.startAddl;
   int ret = 0;
-  for (etTransClassicSsOpen::const_iterator it = o->begin();
-       it != o->end() && it->first <= time; ++it) {
-    if (!repeats || it->second != w.startRow || it->first <= w.time) ret++;
+  for (etTransClassicSsOpen::const_iterator it =
+         etTransClassicSsNextOpen(*o, o->begin(), time, occ);
+       it != o->end(); it = etTransClassicSsNextOpen(*o, std::next(it), time, occ)) {
+    if (!repeats || it->second.row != w.startRow || it->first <= w.time) ret++;
     else skipped = true;
   }
   return ret;
 }
 
 // Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
-// fit waiting ss record w?  Each ss record takes one of each.
+// in occasion occ fit waiting ss record w?  Each ss record takes one of each.
 static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
                                         double amt, double ii, double time,
-                                        bool fixedInf) {
+                                        int occ, bool fixedInf) {
   if (isInfrm) return !w.infrm && amt == -w.amt && ii == w.ii && time == w.time;
   // a stop closes the start whatever its ii, as etTransClassicSsCount() counts it
-  if (amt < 0) return w.start && fixedInf && amt == -w.amt && time >= w.time;
+  if (amt < 0) {
+    return w.start && fixedInf && amt == -w.amt && time >= w.time &&
+      !(w.startGaveUp && w.startOcc < occ);
+  }
   return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
 }
 
@@ -1754,15 +1796,18 @@ static void etTransClassicSsDrop(etTransClassicSsSubj& subj, size_t k,
 static bool etTransClassicSsUnpairLate(etTransClassicSsSubj& subj,
                                        const etTransClassicSsOpen* open,
                                        int base, double amt, double ii,
-                                       double time, bool fixedInf,
+                                       double time, int occ, bool fixedInf,
                                        std::vector<std::pair<int,int>>& pairs) {
-  if (open != NULL && !open->empty() && open->begin()->first <= time) return false;
+  if (open != NULL &&
+      etTransClassicSsNextOpen(*open, open->begin(), time, occ) != open->end()) {
+    return false;
+  }
   bool ret = false;
   std::vector<etTransClassicSs>& wait = subj.wait;
   for (size_t k = 0; k < wait.size();) {
     const etTransClassicSs& w = wait[k];
     if (w.stopRec < 0 || w.base != base || time > w.stopEnd ||
-        !etTransClassicSsFits(w, false, amt, ii, time, fixedInf)) {
+        !etTransClassicSsFits(w, false, amt, ii, time, occ, fixedInf)) {
       ++k;
       continue;
     }
@@ -1788,6 +1833,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
                                 std::vector<std::pair<int,int>>& pairs) {
   const etTransClassicSsOpen* open = etTransClassicSsOpenOf(st, cid, evid, amt);
   std::vector<etTransClassicSs>& wait = st[cid].wait;
+  int occ = st[cid].occOf(time, rec);
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   int base = evid - _rxRawFlg(evid);
@@ -1795,7 +1841,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, 0, -1, -1, 0.0});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, 0, false, -1, -1, 0.0});
     }
     return -1;
   }
@@ -1807,18 +1853,18 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     wait.erase(std::remove_if(wait.begin(), wait.end(),
                               [&](const etTransClassicSs& w) {
                                 return w.stopRec < 0 && w.base == base &&
-                                  etTransClassicSsFits(w, false, amt, ii, time, true);
+                                  etTransClassicSsFits(w, false, amt, ii, time, occ, true);
                               }), wait.end());
     return -1;
   };
-  if (isStop && etTransClassicSsUnpairLate(st[cid], open, base, amt, ii, time, fixedInf, pairs)) {
+  if (isStop && etTransClassicSsUnpairLate(st[cid], open, base, amt, ii, time, occ, fixedInf, pairs)) {
     return unknown();
   }
   int found = -1;
   bool skipped = false;
   for (size_t k = 0; k < wait.size(); ++k) {
     if (wait[k].stopRec >= 0 || wait[k].base != base ||
-        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
+        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, occ, fixedInf)) {
       continue;
     }
     if (!isStop) {
@@ -1830,7 +1876,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
       continue;
     }
     if (found != -1 ||
-        etTransClassicSsOpenAt(open, time, wait[k], rowIi, rowAddl, skipped) != 1) {
+        etTransClassicSsOpenAt(open, time, occ, wait[k], rowIi, rowAddl, skipped) != 1) {
       return unknown();
     }
     found = (int)k;
@@ -1846,7 +1892,8 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
     w.startRow = i;
     w.startIi = rowIi;
     w.startAddl = rowAddl;
-    w.startOcc = st[cid].occ;
+    w.startOcc = occ;
+    w.startGaveUp = st[cid].gaveUp.count(rec) != 0;
     // a modeled stop is the record after its start, never paired here
     if (!fixedInf) wait.erase(wait.begin() + found);
   } else {
@@ -1880,16 +1927,11 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
 // Otherwise either of two starts could own the stop (another start between
 // the ss start and its stop, or before it and still open), and the pairing is
 // dropped so the records pair as they do written out row by row; a drop can
-// change another pairing's ranks, so this repeats until none drops.  Co-timed
-// starts or stops have no time order to go by and keep the pairing.  When
-// evid=3 restarts time (`byOcc`), only the ss start's occasion counts, as a
-// reset ends what was open (#2799).
-static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
+// change another pairing's ranks, so this repeats until none drops (#2799).
+// Co-timed starts or stops have no time order to go by and keep the pairing.
+// A start that gives its stop up at an evid=3 reset is not ranked (#2820).
+static void etTransClassicSsFinish(etTransClassicSsState& st,
                                    std::vector<std::pair<int,int>>& pairs) {
-  typedef std::pair<int, double> at_t;
-  auto atOf = [&](const etTransClassicSsAt& r) {
-    return at_t(byOcc ? r.occ : 0, r.time);
-  };
   for (auto& sv : st) {
     etTransClassicSsSubj& subj = sv.second;
     std::vector<etTransClassicSs>& wait = subj.wait;
@@ -1903,11 +1945,8 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         // once a pairing of this evid and rate drops, the rest pair in time
         // order: only the records of the pairs settled at read are left out,
         // and the other provisional ones are ranked with the rest
-        auto dk = subj.droppedKeys.lower_bound(
-          std::make_tuple(w.base, key.second, byOcc ? w.startOcc : INT_MIN));
-        bool keyDropped = dk != subj.droppedKeys.end() &&
-          std::get<0>(*dk) == w.base && std::get<1>(*dk) == key.second &&
-          (!byOcc || std::get<2>(*dk) == w.startOcc);
+        bool keyDropped = subj.droppedKeys.count(
+          std::make_tuple(w.base, key.second, w.startOcc)) != 0;
         std::set<int> provRecs;
         if (keyDropped) {
           for (const etTransClassicSs& w2 : wait) {
@@ -1927,38 +1966,40 @@ static void etTransClassicSsFinish(etTransClassicSsState& st, bool byOcc,
         }
         const etTransClassicSsSeen& starts = subj.starts[key];
         const etTransClassicSsSeen& stops = subj.stops[key];
-        int occ = 0;
-        for (const auto& r : starts) {
-          if (r.rec == w.startRec) occ = r.occ;
-        }
         auto left = [&](const etTransClassicSsAt& r) {
           return other.count(r.row) == 0 &&
             (r.rec == w.startRec || r.rec == w.stopRec ||
-             provRecs.count(r.rec) != 0 || subj.pairRecs.count(r.rec) == 0) &&
-            (!byOcc || r.occ == occ);
+             provRecs.count(r.rec) != 0 || subj.pairRecs.count(r.rec) == 0);
         };
         // the starts and stops left, in time order and at a tie in record
         // order, as the records sort: (when, record, 0 start or 1 stop)
-        std::vector<std::tuple<at_t, int, int>> ev;
-        at_t startAt, stopAt;
+        std::vector<std::tuple<double, int, int>> ev;
+        double startAt = 0.0, stopAt = 0.0;
         for (const auto& r : starts) {
           if (!left(r)) continue;
-          ev.emplace_back(atOf(r), r.rec, 0);
-          if (r.rec == w.startRec) startAt = atOf(r);
+          ev.emplace_back(r.time, r.rec, 0);
+          if (r.rec == w.startRec) startAt = r.time;
         }
         for (const auto& r : stops) {
           if (!left(r)) continue;
-          ev.emplace_back(atOf(r), r.rec, 1);
-          if (r.rec == w.stopRec) stopAt = atOf(r);
+          ev.emplace_back(r.time, r.rec, 1);
+          if (r.rec == w.stopRec) stopAt = r.time;
         }
         std::sort(ev.begin(), ev.end());
+        etTransInfFifo fifo;
+        for (const auto& e : ev) {
+          fifo.add(std::get<2>(e) == 0, subj.occOf(std::get<0>(e), std::get<1>(e)));
+        }
+        fifo.pair();
         // ranks [lo, hi] of the start among starts, and of the stop among
         // the stops that close an open start.  A co-timed start of a dropped
         // pairing, or any once one has dropped, goes in record order, as the
         // existing pairing takes it.
         int startLo = 0, startHi = -1, stopLo = 0, stopHi = -1, open = 0;
-        for (const auto& e : ev) {
-          const at_t& when = std::get<0>(e);
+        for (size_t a = 0; a < ev.size(); ++a) {
+          if (fifo.gaveUp[a]) continue;
+          const auto& e = ev[a];
+          double when = std::get<0>(e);
           if (std::get<2>(e) == 0) {
             open++;
             int rec = std::get<1>(e);
@@ -1994,9 +2035,37 @@ static void etTransClassicSsRepeat(etTransClassicSsState& st, int cid, int evid,
     int wh, cmt, wh100, whI, wh0;
     getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
     etTransClassicSsUnpairLate(st[cid], open, evid - _rxRawFlg(evid), amt,
-                               ii, time, _rxIsFixedInf(whI), pairs);
+                               ii, time, st[cid].occOf(time, rec),
+                               _rxIsFixedInf(whI), pairs);
   }
   etTransClassicSsCount(st, cid, evid, amt, time, i, rec);
+}
+
+// The starts among a subject's hand-encoded fixed-rate records that give their
+// stop up at an evid=3 reset, read in time order (#2820)
+static void etTransClassicSsGiveUp(etTransClassicSsSubj& subj,
+                                   const std::vector<int>& evid,
+                                   const std::vector<double>& amt,
+                                   const std::vector<double>& time) {
+  if (subj.resets.empty()) return;
+  std::map<std::pair<int, double>, std::vector<std::pair<double, int>>> recs;
+  for (const etTransClassicSsRow& r : subj.rows) {
+    int wh, cmt, wh100, whI, wh0, e = evid[r.rec];
+    getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
+    if (!_rxIsFixedInf(whI) || _rxRawFlg(e) != EVID0_REGULAR || amt[r.rec] == 0) continue;
+    recs[std::make_pair(e, std::fabs(amt[r.rec]))].emplace_back(time[r.rec], r.rec);
+  }
+  for (auto& kv : recs) {
+    std::sort(kv.second.begin(), kv.second.end());
+    etTransInfFifo fifo;
+    for (const auto& r : kv.second) {
+      fifo.add(amt[r.second] > 0, subj.occOf(r.first, r.second));
+    }
+    fifo.pair();
+    for (size_t a = 0; a < kv.second.size(); ++a) {
+      if (fifo.gaveUp[a]) subj.gaveUp.insert(kv.second[a].second);
+    }
+  }
 }
 
 // etTransClassicSsFind(), then count the record as an open or closed start
@@ -2009,6 +2078,60 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                  rowIi, rowAddl, pairs);
   etTransClassicSsCount(st, cid, evid, amt, time, i, rec);
   return ret;
+}
+
+// Link the hand-encoded classic records once every row is read, when the
+// evid=3 resets and the times they restart are known: doseRow of each INFRM and
+// start of a lagged ss record, and `pairs` of its start and stop
+static void etTransClassicSsLinkAll(etTransClassicSsState& st,
+                                    const std::vector<int>& id,
+                                    const std::vector<int>& evid,
+                                    const std::vector<double>& amt,
+                                    const std::vector<double>& time,
+                                    bool dataOrder, std::vector<int>& doseRow,
+                                    std::vector<std::pair<int,int>>& pairs) {
+  if (st.empty()) return;
+  for (size_t j = 0; j < evid.size(); ++j) {
+    if (evid[j] != 3) continue;
+    etTransClassicSsState::iterator sv = st.find(id[j]);
+    if (sv != st.end()) sv->second.resets.emplace_back(time[j], (int)j);
+  }
+  for (auto& sv : st) {
+    etTransClassicSsSubj& subj = sv.second;
+    if (!subj.hasSs) continue;
+    subj.dataOrder = dataOrder;
+    std::sort(subj.resets.begin(), subj.resets.end());
+    etTransClassicSsGiveUp(subj, evid, amt, time);
+    for (const etTransClassicSsRow& r : subj.rows) {
+      if (r.repeat) {
+        etTransClassicSsRepeat(st, sv.first, evid[r.rec], amt[r.rec], r.ii,
+                               time[r.rec], r.row, r.rec, pairs);
+      } else {
+        doseRow[r.rec] =
+          etTransClassicSsLink(st, sv.first, r.row, r.rec, evid[r.rec],
+                               amt[r.rec], r.ii, time[r.rec], r.lagged, r.rowIi,
+                               r.rowAddl, pairs);
+      }
+    }
+  }
+  etTransClassicSsFinish(st, pairs);
+}
+
+// Shift the times after each evid=3 reset that restarts time past those before
+// it; as.data.frame() takes the shift back out
+static void etTransShiftResets(const std::vector<int>& id,
+                               const std::vector<int>& evid, double maxShift,
+                               std::vector<double>& time) {
+  int lastId = NA_INTEGER;
+  double curShift = 0.0;
+  for (size_t j = 0; j < evid.size(); ++j) {
+    if (lastId != id[j]) {
+      lastId = id[j];
+      curShift = 0.0;
+    }
+    if (evid[j] == 3) curShift += maxShift;
+    time[j] += curShift;
+  }
 }
 
 // A row that is a dose whatever its other columns hold; evidMode 0 reads
@@ -3988,7 +4111,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
-      classicSs[cid].occ++;
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
@@ -4036,7 +4158,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
-      classicSs[cid].occ++;
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
@@ -4240,28 +4361,24 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             idxInput.push_back(k == 0 ? (int)i : -1);
             addlCovDose.push_back(-1);
             recImplied.push_back(k == 0 ? 0 : 1);
-            doseRow.push_back(classicEvid ?
-                              etTransClassicSsLink(classicSs, cid, (int)i,
-                                                   (int)evid.size() - 1,
-                                                   ev.evid[k], ev.amt[k],
-                                                   zeroIi ? 0.0 : ev.ii[k],
-                                                   ev.time[k],
-                                                   classicLagged, cii, caddl,
-                                                   infPairs) :
-                              etTransCompanionDoseRow(k, (int)i));
+            // a classic record's is set by etTransClassicSsLinkAll()
+            doseRow.push_back(classicEvid ? -1 : etTransCompanionDoseRow(k, (int)i));
           } else {
             idxInput.push_back(addlKeepsCov ? (int)i : -1);
             // the dose it repeats, when it does not keep that dose's covariates
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
-            if (classicEvid) {
-              etTransClassicSsRepeat(classicSs, cid, ev.evid[k], ev.amt[k], ev.ii[k],
-                                     ev.time[k], (int)i, (int)evid.size() - 1,
-                                     infPairs);
-            }
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
+          }
+          if (classicEvid) {
+            etTransClassicSsSubj& subj = classicSs[cid];
+            subj.rows.push_back({(int)evid.size() - 1, (int)i, rep > 0,
+                                 classicLagged, zeroIi ? 0.0 : ev.ii[k], cii, caddl});
+            int wh0 = ev.evid[k] % 100;
+            subj.hasSs = subj.hasSs ||
+              (classicLagged && (wh0 == EVID0_SS0 || wh0 == EVID0_SS20));
           }
           ndose++;
         }
@@ -4289,7 +4406,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
   }
-  etTransClassicSsFinish(classicSs, hasReset && isSorted && maxShift > 0, infPairs);
+  if (hasReset && isSorted && maxShift > 0) {
+    // Here EVID=3 resets time
+    maxShift += 0.1;
+    etTransShiftResets(id, evid, maxShift, time);
+  }
+  etTransClassicSsLinkAll(classicSs, id, evid, amt, time, tieOrder == "data",
+                          doseRow, infPairs);
   // Dose-splitting directives: splitBolus() (bolus records), splitInfusion()
   // (infusion records), splitInfusionBolus() and splitBolusInfusion() (either).
   // Under the two mixed directives, a plain bolus record is split so the
@@ -4601,28 +4724,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if ((wIq == EVIDF_MODEL_DUR_OFF || wIq == EVIDF_MODEL_RATE_OFF) && tangentNetZero(cq)) ii[j] = -1.0;
     }
   }
-  if (hasReset && isSorted) {
-    // Here EVID=3 resets time
-    // need to reset times here based on maxShift
-    if (maxShift > 0) {
-      maxShift += 0.1;
-      lastId = NA_INTEGER;
-      lastTime = time[0];
-      double curShift = 0.0;
-      for (int j = 0; j < (int)evid.size(); ++j) {
-        if (lastId != id[j]) {
-          lastId = id[j];
-          curShift = 0.0;
-          lastTime = time[j];
-        }
-        if (evid[j] == 3) {
-          curShift += maxShift;
-        }
-        time[j] += curShift;
-        lastTime = time[j];
-      }
-    }
-  } else if (hasReset && !isSorted && maxShift > 0) {
+  if (hasReset && !isSorted && maxShift > 0) {
     warning(_("there are evid=3/4 records in an incorrectly sorted dataset, system is reset, but time is not reset"));
     maxShift = 0.0;
   }

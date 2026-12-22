@@ -2196,6 +2196,10 @@
 - Hand-encoded classic infusions of one rate around an `evid=3` reset: a start
   the reset ended without a stop no longer takes a later infusion's stop, which
   left that infusion running (#2820).
+- Linking hand-encoded classic lagged steady-state records to their start and
+  stop now also accounts for `evid=3` resets, whether or not the reset restarts
+  time: a start the reset ended without a stop no longer counts as open after
+  it (#2820).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
