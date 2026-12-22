@@ -8336,9 +8336,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       }
       if (_rc == 2) {
         // 1: no ODE state; 2: sensitivity states without the Jacobian lhs;
-        // 3: a model the method cannot solve without the expansion
+        // 3: a model the method cannot solve without the expansion;
+        // 4: a companion-only expansion without the rows a Rosenbrock method reads
         Function _msgFn = getRxFn(".rxAdjointRefuseMsg");
-        std::string _msg = as<std::string>(_msgFn(method, _why));
+        std::string _msg = as<std::string>(_msgFn(method, _why, op->stiff2));
         rxSolveFree();
         Rcpp::stop(_msg);
       }
@@ -10741,13 +10742,14 @@ static int rxAdjSpMask(CharacterVector &lhs) {
   return -1;
 }
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
+extern "C" int rk4sNeedsDJ(int method);   // src/rk4s.cpp
 static bool rxAdjDenseOnly(int method) {
   if (method == 202) {   // liblsodaadj reverses it through a registered Jacobian companion
     t_dydt fn; int n; const int *r, *c;
     return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
   }
-  // ros4s (213) and radauiia5s (236) read their derivative tables from the companion (mask bit 4); the other
-  // stiff one-step methods still need the dense lhs
+  // ros4s (213; mask bit 4) and radauiia5s (236) read the companion; the other stiff one-step methods still need the
+  // dense lhs
   return method == 221 || (method >= 231 && method <= 238 && method != 236) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
@@ -10790,25 +10792,29 @@ static int rxAdjLayoutNp(int npVjp, int nSens, int nBase, int method, CharacterV
 static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nBase, int np, int *lay, int *why) {
   if (npVjp < 0) return 0;
   const int mask = rxAdjSpMask(lhs);
-  if ((method == 213 || method == 236) && (mask < 0 || !(mask & 16))) {   // needs dJ/dtheta, dJ/dy
+  if ((method == 213 || method == 236) && mask < 0) {   // no companion-carried blocks at all
     if (why) *why = 3;
+    return 2;
+  }
+  if (method == 213 && !(mask & 16)) {   // needs dJ/dtheta, dJ/dy
+    if (why) *why = 4;
     return 2;
   }
   if (mask < 0) return 0;
   return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
 }
 
-// a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
-// expansion that lacks them: refused (rc 2, why 3), else rc
+// a composite on an expansion without the dense lhs: refused (rc 2) when the text has no companion-carried blocks (why
+// 3: the composite fill reads F_X, F_p), or no dJ/dtheta, dJ/dy rows for a Rosenbrock secondary (why 4); else rc
 static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
-  if (rc != 0 || (stiff2 != 213 && stiff2 != 236)) return rc;
+  if (rc != 0 || stiff2 <= 0) return rc;
   CharacterVector _lhs = VECTOR_ELT(mv, RxMv_lhs);
   int _off[11];
   rxAdjBlockOffsets(_lhs, _off);
   if (rxAdjVjpNpIf(_off, _lhs) < 0) return rc;
   const int _mask = rxAdjSpMask(_lhs);
-  if (_mask >= 0 && (_mask & 16)) return rc;
-  *why = 3;
+  if (_mask >= 0 && ((_mask & 16) || !rk4sNeedsDJ(stiff2))) return rc;
+  *why = _mask < 0 ? 3 : 4;
   return 2;
 }
 
@@ -10817,7 +10823,8 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
 // 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
-// expansion or cannot run this one).
+// expansion or cannot run this one, 4 a Rosenbrock method on a companion-only
+// expansion without the dJ/dtheta, dJ/dy rows).
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   CharacterVector _adjSt = VECTOR_ELT(mv, RxMv_state);
   CharacterVector _adjLhs = VECTOR_ELT(mv, RxMv_lhs);

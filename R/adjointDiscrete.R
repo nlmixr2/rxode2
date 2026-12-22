@@ -514,11 +514,12 @@
 #'   block is an lhs: the dose and initial-condition blocks are rows of `jacComp$h2` (nonzero
 #'   entries only, rows `.rxAdjDoseRow` + block), and the one marker lhs is
 #'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with `stiffSp`).
-#' @param stiffSp with `stiff`, `jac = FALSE`, `slots = FALSE` and no `vjp`: the one-step stiff methods
-#'   (`"ros4s"`, `"radauiia5s"`, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
+#' @param stiffSp with `stiff`, `jac = FALSE`, `slots = FALSE` and no `vjp`: the dJ/dtheta and dJ/dy blocks that
+#'   `"ros4s"` and a composite with a Rosenbrock secondary (`"dop853s+ros4s"`) need are rows of the Jacobian
 #'   companion too (`jacComp$h2`, the second derivatives of the equations with respect to a state and a
 #'   state or parameter), like `"liblsodaadj"` reads its Jacobian: the expansion then has no derivative
-#'   table as an lhs and no `df()/dy()` line.
+#'   table as an lhs and no `df()/dy()` line.  An implicit Runge-Kutta method (`"radauiia5s"`,
+#'   `"dop853s+radauiia5s"`) reads no second derivatives, so it also runs the text without `stiffSp`.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].
@@ -2015,16 +2016,18 @@
 #' @param method the method's code, as from [odeMethodToInt()]
 #' @param why 1, the model has no ODE state; 2, it has sensitivity states but
 #'   not the expansion's Jacobian lhs; 3, a stiff adjoint method on a model
-#'   without the expansion, which it cannot solve forward-only
+#'   without the expansion, which it cannot solve forward-only; 4, a Rosenbrock
+#'   method (or secondary) on a companion-only expansion without its
+#'   second-derivative rows
+#' @param stiff2 a composite's stiff secondary, its code; 0 for none
 #' @return the message, naming the method
 #' @noRd
 #' @author Matthew L. Fidler
-.rxAdjointRefuseMsg <- function(method, why) {
+.rxAdjointRefuseMsg <- function(method, why, stiff2 = 0L) {
   .idx <- odeMethodToInt(NULL)
-  .name <- names(.idx)[match(method, .idx)]
-  if (is.na(.name)) {
-    .name <- as.character(method)
-  }
+  .code <- c(method, stiff2[stiff2 > 0L])
+  .name <- names(.idx)[match(.code, .idx)]
+  .name <- paste(ifelse(is.na(.name), as.character(.code), .name), collapse = "+")
   .build <- "; build it with calcSens or rxode2::.rxAdjointExpand()"
   switch(
     why,
@@ -2037,7 +2040,14 @@
       .name,
       .build
     ),
-    sprintf("method='%s' cannot solve a model without the adjoint expansion%s", .name, .build)
+    sprintf("method='%s' cannot solve a model without the adjoint expansion%s", .name, .build),
+    sprintf(
+      paste0(
+        "method='%s' needs the second-derivative rows of the Jacobian companion; ",
+        "build the expansion with .rxAdjointExpand(jac = FALSE, slots = FALSE, stiff = TRUE, stiffSp = TRUE)"
+      ),
+      .name
+    )
   )
 }
 
@@ -3275,8 +3285,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' adjoint method whose plain solver exists.
 #' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
-#'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
-#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
+#'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the
+#'   Rosenbrock ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
 #'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
 #'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
 #'   predicted step is carried across intervals, not the plain solver's controller;
