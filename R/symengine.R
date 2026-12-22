@@ -2557,6 +2557,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' that is reassigned later (#1435), the difference is emitted as its own lhs
 #' at this point and read through that symbol.
 #'
+#' There `diff(x, k)` with `k > 1` is the snapshot of `x` minus `lag(x, k)`
+#' (`lag0()` for `diff0()`), since `lag()` reads the previous records wherever
+#' it is (#2775).
+#'
 #' @inheritParams .rxToSELagOrLead
 #' @return symengine text
 #' @author Matthew Fidler
@@ -2564,6 +2568,26 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 .rxToSEDiff <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
   if (length(x) == 3L && length(x[[2]]) == 1L && identical(as.character(x[[3]]), "1")) {
     x <- x[1:2]
+  }
+  if (isEnv && is.environment(envir) && length(x) %in% 2:3 && is.name(x[[2]])) {
+    .v <- as.character(x[[2]])
+    .n <- envir$..laggedAssignN[.v]
+    .i <- envir$..laggedAssignSeen[.v]
+    if (length(.n) == 1L && !is.na(.n) && length(.i) == 1L && !is.na(.i) && .i < .n) {
+      .fun <- as.character(x[[1]])
+      if (length(x) == 3L) {
+        x[[1]] <- as.name(sub("diff", "lag", .fun, fixed = TRUE))
+        .lag <- .rxToSELagOrLead(x, envir = envir, progress = progress, isEnv = isEnv)
+        return(paste0("(", .rxToSE(x[[2]], envir = envir), "-", .lag, ")"))
+      }
+      .snap <- paste0("rx_", .fun, "v", .i, "_", .v)
+      if (!any(.snap == envir$..laggedDiffSnap)) {
+        envir$..laggedDiffSnap <- c(envir$..laggedDiffSnap, .snap)
+        envir$..lhs <- c(envir$..lhs, paste0(.snap, "=", .fun, "(", .v, ")"))
+        assign(.snap, symengine::Symbol(.snap), envir = envir)
+      }
+      return(.snap)
+    }
   }
   if (length(x) == 3L) {
     # diff(x, n) is x - lag(x, n); symengine has no two-argument diff()
@@ -2573,21 +2597,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       envir = envir,
       progress = progress
     ))
-  }
-  if (isEnv && is.environment(envir) && length(x) == 2L && is.name(x[[2]])) {
-    .v <- as.character(x[[2]])
-    .n <- envir$..laggedAssignN[.v]
-    .i <- envir$..laggedAssignSeen[.v]
-    if (length(.n) == 1L && !is.na(.n) && length(.i) == 1L && !is.na(.i) && .i < .n) {
-      .fun <- as.character(x[[1]])
-      .snap <- paste0("rx_", .fun, "v", .i, "_", .v)
-      if (!any(.snap == envir$..laggedDiffSnap)) {
-        envir$..laggedDiffSnap <- c(envir$..laggedDiffSnap, .snap)
-        envir$..lhs <- c(envir$..lhs, paste0(.snap, "=", .fun, "(", .v, ")"))
-        assign(.snap, symengine::Symbol(.snap), envir = envir)
-      }
-      return(.snap)
-    }
   }
   .rxToSELagOrLead(x, envir = envir, progress = progress, isEnv = isEnv)
 }
