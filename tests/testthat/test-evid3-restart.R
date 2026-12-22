@@ -193,6 +193,20 @@ rxTest({
     }
   })
 
+  test_that("the pre-history of a delay() is the initial state of its own occasion", {
+    .m <- rxode2("a(0) <- 2 * w\nd/dt(a) <- -0.2 * a\nd/dt(b) <- delay(a, 3) - 0.5 * b\nla <- delay(a, 2)")
+    .w <- lapply(list(.restart, .apart), function(d) {
+      d$w <- if (max(d$id) == 1) 60 + 10 * cumsum(d$evid == 3) else 50 + 10 * d$id
+      d
+    })
+    for (.meth in c("dop853", "liblsoda", "cvode")) {
+      .r <- lapply(.w, function(d) {
+        as.data.frame(rxSolve(.m, d, method = .meth, atol = 1e-9, rtol = 1e-9))[, c("time", "a", "b", "la")]
+      })
+      expect_equal(.r[[1]], .r[[2]], tolerance = 1e-4, info = .meth)
+    }
+  })
+
   test_that("a steady state after a reset that restarts time keeps its delay() history", {
     .ss <- function(d) {
       .w <- d$evid == 1 & d$amt %in% c(50, 10)
