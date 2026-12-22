@@ -1,0 +1,149 @@
+rxTest({
+  # A steady-state modeled infusion whose rate(), dur() or f() reads a state:
+  # each cycle's infusion lasts as its own start read it, so the steady state is
+  # the one repeated doses reach (#2638)
+  .t0 <- 721
+  .ii <- 24
+
+  .mod <- function(window, lag = NULL, ...) {
+    rxode2(
+      paste0(
+        "ka <- 0.8\n",
+        window,
+        "\n",
+        if (!is.null(lag)) paste0("alag(depot) <- ", lag, "\n"),
+        "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n"
+      ),
+      ...
+    )
+  }
+
+  .solve <- function(m, ev, ...) {
+    .args <- utils::modifyList(
+      list(
+        rateAtDoseTime = TRUE,
+        durAtDoseTime = TRUE,
+        atol = 1e-10,
+        rtol = 1e-10,
+        ssAtol = 1e-10,
+        ssRtol = 1e-10,
+        maxSS = 5000L
+      ),
+      list(...)
+    )
+    as.data.frame(do.call(rxSolve, c(list(m, et(ev, .t0 + c(0, 1, 5, 12, 23, 30, 47, 240))), .args)))
+  }
+
+  .ss <- function(rate = -1, ss = 1) {
+    et(time = .t0, amt = 100, rate = rate, cmt = "depot", ss = ss, ii = .ii)
+  }
+
+  .repeated <- function(rate = -1, n = 80) {
+    et(time = .t0 - n * .ii, amt = 100, rate = rate, cmt = "depot", addl = n, ii = .ii)
+  }
+
+  .expectRepeated <- function(m, label, rate = -1, ss = 1, n = 80, ...) {
+    .s <- .solve(m, .ss(rate, ss), ...)
+    .p <- .solve(m, .repeated(rate, n), ...)
+    for (.c in setdiff(names(.s), "time")) {
+      expect_equal(.s[[.c]], .p[[.c]], tolerance = 1e-6, label = paste(label, .c))
+    }
+  }
+
+  # shorter than ii, longer, longer only before the cycles, longer only after
+  # them, and as long as ii before them
+  .rates <- c(
+    "10 + 0.1*central",
+    "2 + 0.05*central",
+    "3 + 0.05*central",
+    "8 - 0.08*central",
+    "100/24 + 0.02*central"
+  )
+
+  test_that("a modeled rate() reading a state reaches the repeated doses' steady state", {
+    for (.r in .rates) {
+      # no lag, within ii, a multiple of ii, longer than ii
+      for (.lag in list(NULL, 2, 24, 30)) {
+        .expectRepeated(.mod(paste("rate(depot) <-", .r), .lag), paste(.r, "lag", format(.lag)))
+      }
+    }
+  })
+
+  test_that("a modeled dur() or f() reading a state does too", {
+    for (.lag in list(NULL, 30)) {
+      for (.d in c("5 + 0.1*central", "20 + 0.2*central", "40 - 0.3*central", "(central < 5)*4")) {
+        .expectRepeated(
+          .mod(paste("dur(depot) <-", .d), .lag),
+          paste("dur", .d, "lag", format(.lag)),
+          rate = -2
+        )
+      }
+      for (.r in c(3, 10)) {
+        .expectRepeated(
+          .mod(paste0("rate(depot) <- ", .r, "\nf(depot) <- 1/(1 + 0.01*central)"), .lag),
+          paste("f(), rate", .r, "lag", format(.lag))
+        )
+      }
+    }
+  })
+
+  test_that("solving methods, ss = 2 and 3, and a fixed number of doses agree", {
+    for (.r in .rates[1:2]) {
+      .m <- .mod(paste("rate(depot) <-", .r))
+      for (.method in c("lsoda", "dop853", "ros4")) {
+        .expectRepeated(.m, paste(.r, .method), method = .method)
+      }
+      .expectRepeated(.m, paste(.r, "ss = 2"), ss = 2)
+      .expectRepeated(.m, paste(.r, "ss = 3"), ss = 3)
+      .expectRepeated(.m, paste(.r, "anderson"), ssMethod = "anderson")
+      .expectRepeated(.m, paste(.r, "5 doses"), n = 5, minSS = 5L, maxSS = 5L)
+    }
+    # re-read at each data record, the infusion runs to its own stop
+    .expectRepeated(.mod("rate(depot) <- 10 + 0.1*central"), "re-read", rateAtDoseTime = FALSE)
+  })
+
+  test_that("linCmt() and delay() models agree", {
+    .lin <- function(rate) {
+      rxode2(paste0("ka <- 0.8\ncl <- 1\nv <- 10\nrate(depot) <- ", rate, "\ncc <- linCmt(ka, cl, v)\n"))
+    }
+    .expectRepeated(.lin("10 + 0.1*central"), "linCmt short")
+    .expectRepeated(.lin("2 + 0.05*central"), "linCmt long")
+    .m <- rxode2(
+      "ka <- 0.8\nrate(depot) <- 10 + 0.1*central\nd/dt(depot) <- -ka*depot
+      d/dt(central) <- ka*depot - delay(central, 1)/20 - central/20"
+    )
+    .expectRepeated(.m, "delay")
+  })
+
+  test_that("an unconverged steady state still stops every infusion", {
+    .m <- .mod("rate(depot) <- 2 + 0.05*central")
+    expect_warning(.s <- .solve(.m, .ss(), minSS = 2L, maxSS = 3L), "maxSS")
+    expect_equal(.s$depot[.s$time == .t0 + 240], 0, tolerance = 1e-6)
+  })
+
+  test_that("a rate() that is not positive at a cycle's state is refused", {
+    .m <- .mod("rate(depot) <- 5 - 0.5*central")
+    expect_error(suppressWarnings(.solve(.m, .ss())))
+  })
+
+  test_that("event sensitivities agree with repeated doses and central differences", {
+    .h <- 1e-4
+    .diff <- function(m, ev) {
+      (.solve(m, ev, params = c(ka = 0.8 + .h))$central - .solve(m, ev, params = c(ka = 0.8 - .h))$central) / (2 * .h)
+    }
+    .cases <- list(
+      list("rate(depot) <- 10 + 0.1*ka*central", NULL, -1),
+      list("rate(depot) <- 10 + 0.1*ka*central", 2, -1),
+      list("rate(depot) <- 2 + 0.05*ka*central", NULL, -1),
+      list("rate(depot) <- 2 + 0.05*ka*central", 30, -1),
+      list("dur(depot) <- 20 + 0.2*ka*central", NULL, -2)
+    )
+    for (.c in .cases) {
+      .m <- .mod(.c[[1]], .c[[2]], calcSens = "ka")
+      .label <- paste(.c[[1]], "lag", format(.c[[2]]))
+      .expectRepeated(.m, .label, rate = .c[[3]])
+      .s <- .solve(.m, .ss(.c[[3]]))
+      expect_equal(.s$rx__sens_central_BY_ka__, .diff(.m, .ss(.c[[3]])), tolerance = 1e-5, label = .label)
+    }
+  })
+})
