@@ -72,8 +72,7 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   rec: a bolus's own data record (its sorted position): the forward solve read the modeled alag() with that record's
 //   covariates, whatever time the dose lands at.  amtFt: d(F*amt)/dt at the landing time through the covariates F reads
 //   (not zero for an interpolated one): the landing time moves with a modeled lag, and F is read there.
-extern int _rxAdjTanNB, _rxAdjTanND;   // par_solve.cpp: the eta tangent states of an adjoint's forward model
-extern const int *_rxAdjTan;
+#include "adjTan.h"
 struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; double amtFt = 0.0; bool ssLag = false; };   // ss2: an ss = 2 bolus (read as the bolus it is here); ssLag: an ss record (type 8 / 9) the lag moves as a whole
 // v is c itself or one of its recorded tangents: the pair rows' family, or (an adjoint model's eta tangents are plain
 // states without pair rows) the forward's tangent map of par_solve.cpp
@@ -1934,8 +1933,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsRhs(sgi, t, y.data(), fP.data(), -1, 0.0, hA);
     preState(E, y);
     lsRhs(sgi, t, y.data(), df.data(), -1, 0.0, hB);
-    if (E.type == 5) df[E.cmt] = 0.0;
-    else if (E.type == 6) df[E.cmt] *= E.factor;
+    if (E.type == 5 || E.type == 6) {
+      const double f = E.type == 5 ? 0.0 : E.factor;
+      df[E.cmt] *= f;
+      rxAdjTanScale(df.data(), E.cmt, f, nBase);
+    }
     else if (E.type == 8) std::fill(df.begin(), df.end(), 0.0);   // (an ss = 1 record replaces every state: g' = 0)
     for (int i = 0; i < nBase; ++i) df[i] -= fP[i];
   };
