@@ -936,6 +936,7 @@ static inline double dabs2(double x) {
   extern "C" thread_local int _esSSOffN;
   extern "C" thread_local int _esSSIdx0;
   extern "C" thread_local int _esSSIdx1;
+  extern "C" thread_local int _esSSRec;
   extern "C" thread_local double _esSSF;
   extern "C" thread_local double *_esSSdF;
   extern "C" void _esSSClear(int keep);
@@ -989,6 +990,7 @@ static inline double dabs2(double x) {
   extern __thread int _esSSOffN;
   extern __thread int _esSSIdx0;
   extern __thread int _esSSIdx1;
+  extern __thread int _esSSRec;
   extern __thread double _esSSF;
   extern __thread double *_esSSdF;
   void _esSSClear(int keep);
