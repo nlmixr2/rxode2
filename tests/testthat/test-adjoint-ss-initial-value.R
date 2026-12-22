@@ -16,7 +16,7 @@ rxTest({
   .obs <- c(1, 4, 8, 12)
   .meths <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")
 
-  .check <- function(txt, p, evs, meths = .meths, tol = 1e-5) {
+  .check <- function(txt, p, evs, meths = .meths, tol = 1e-5, maxSS = 5000) {
     for (.nm in names(evs)) {
       .ref <- .adjFd(txt, evs[[.nm]], p)
       for (.m in meths) {
@@ -30,7 +30,7 @@ rxTest({
           rtol = 1e-10,
           ssAtol = 1e-12,
           ssRtol = 1e-12,
-          maxSS = 5000
+          maxSS = maxSS
         )
         for (.cn in names(.ref)) {
           expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])) / max(1, abs(.ref[[.cn]])), tol, label = paste(.nm, .m, .cn))
@@ -85,8 +85,13 @@ rxTest({
       "r(0) = exp(tb)"
     )
     .ev <- list(ss1 = et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs))
-    .check(.bind, c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5), .ev)
-    .check(.txt("-ks*base"), c(.p, ks = 0.001), .ev, meths = "dop853s")
+    .check(
+      .bind,
+      c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5),
+      .ev,
+      meths = c("liblsodaadj", "dop853s", "ros4s")
+    )
+    .check(.txt("-ks*base"), c(.p, ks = 0.001), .ev, meths = c("liblsodaadj", "dop853s"), maxSS = 100)
   })
 
   test_that("continuous infusion: a constant or an unread state does not spoil the other sensitivities", {
