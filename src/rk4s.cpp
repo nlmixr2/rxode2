@@ -11084,7 +11084,9 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
-  std::vector<double> ybar(n), ubar(n), rhsbar(n), kbar(16*n), ftr(n);
+  int sMax = 1;   // the most stages any step has (a high-order primary has up to 35)
+  for (const rksStepPre &P : pre) sMax = std::max(sMax, P.s);
+  std::vector<double> ybar(n), ubar(n), rhsbar(n), kbar((size_t)sMax*n), ftr(n);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, n, np, rec.nStep(), Ascratch, infM);
   rk4s_dde dde;   // DDE term (no-op unless the model has delay())
