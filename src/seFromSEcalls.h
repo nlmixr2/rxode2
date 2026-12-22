@@ -66,6 +66,8 @@ static const seFnInfo seFnTab[] = {
   {"lead",      SE_K_LAG,   SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"lag0",      SE_K_LAG,   0, NULL, NULL, NULL, NULL},
   {"lead0",     SE_K_LAG,   0, NULL, NULL, NULL, NULL},
+  {"diff",      SE_K_NONE,  SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"diff0",     SE_K_NONE,  SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"delay",     SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD",  SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD2", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},

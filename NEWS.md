@@ -1547,7 +1547,7 @@
   nlmixr2est analytic outer gradient of such a model was wrong.
 
 - `diff(x, k)` and `diff0(x, k)` with a lag of `k` records now translate through symengine; estimation models
-  stopped with "'diff' takes 1 arguments" (#2775).
+  stopped with "'diff' takes 1 arguments".  The derivative of `diff0()` is 0, as for `diff()` (#2775).
 - `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
   longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
   "non-numeric argument to mathematical function".
