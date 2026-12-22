@@ -165,6 +165,7 @@ struct lsAdjTlsT {
   std::vector<std::vector<double> > preD;   // (and the dose history)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
+#include "adjLagHist.h"
 
 #include "rxStepRec.h"   // rxStepKeptBytes()
 // Kept forward record (est: the last inner solve of a subject, replayed by the gradient solve at the same point).  One
@@ -173,7 +174,7 @@ struct lsKeepSlot {
   bool valid = false, passes = false, keepPre = false;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   std::vector<double> yArena, itArena; size_t itCommitted = 0; bool anyOff = false;
-  std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY, preR;
+  std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY, preR, preD;
   std::vector<std::vector<int> > preOn; std::vector<int> amtI; std::vector<double> amtV;
   std::vector<double> solve;
   // what the forward leaves in the subject's state and the sweep reads: the solver's position and dose-history words of
@@ -196,6 +197,7 @@ static void lsKeepSwap(lsKeepSlot &K, lsAdjTlsT &T) {
   K.yArena.swap(T.yArena); K.itArena.swap(T.itArena); std::swap(K.itCommitted, T.itCommitted);
   std::swap(K.anyOff, T.anyOff); K.preT.swap(T.preT); K.preI.swap(T.preI); K.preY.swap(T.preY);
   K.preR.swap(T.preR); K.preOn.swap(T.preOn); K.amtI.swap(T.amtI); K.amtV.swap(T.amtV);
+  K.preD.swap(T.preD);
 }
 // the words of the subject record the forward writes (tlast .. tfirst, ixds, idx .. yj and the saved wh fields, the
 // error and update flags, the extra-dose position, the low / high / prior / out times), as 8-byte words of the struct
@@ -2311,6 +2313,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsEnv.cur = -1; lsEnter(cur);
   };
   // the state before event E from y, the state after it: the record's own when the solve kept it, else undone from its map
+  // puts the dose history from before record rec on the subject (the next lsEnter() sets the segment's again)
+  auto histOf = [&](int rec) {
+    const size_t q = std::find(T.preI.begin(), T.preI.end(), rec) - T.preI.begin();
+    if (q < T.preI.size() && (int)T.preD[q].size() == 4 + 3 * lsEnv.nc) lsAdjDoseSet(ind, lsEnv.nc, T.preD[q].data());
+    lsEnv.cur = -1;
+  };
+  if (op->adjDlagOff >= 0 && np > 0) {
+    auto rows = [&](int i, int hist) -> const double * {
+      const double t = ind->timeThread[ind->ix[i]], *fx, *fp;
+      int sg = 0;
+      for (size_t q = 0; q < LSg.size() && LSg[q].t0 <= t + 1e-8; ++q) sg = (int)q;
+      lsEnv.cur = -1; lsEnter(sg);
+      if (hist >= 0) histOf(hist);
+      const int idx0 = ind->idx;
+      ind->idx = i; evalJ(NA_REAL, LSg[sg].y0.data(), &fx, &fp); ind->idx = idx0;
+      return lhs + op->adjDlagOff;
+    };
+    const bool no = rxAdjLagHistUnknown(ind, nBase, np, rows);
+    lsEnv.cur = -1;
+    if (no) { rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjLagHistWhy); return; }
+  }
   auto preState = [&](const lsAdjEv &E, std::vector<double> &y) {
     if (E.rec >= 0) for (size_t i = 0; i < T.preI.size(); ++i) if (T.preI[i] == E.rec && (int)T.preY[i].size() >= nBase) { std::copy(T.preY[i].begin(), T.preY[i].begin() + nBase, y.begin()); return; }
     if (E.cmt < 0 || E.cmt >= nBase) return;
@@ -2375,12 +2398,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   eng.after = [&](int i, std::vector<double> &y) {
     engSeg = segBy(jl.R[i].t);
     rxMemAssign(adjointSweep, y, LSg[engSeg].y0.begin(), LSg[engSeg].y0.begin() + nBase);
-  };
-  // puts the dose history from before record rec on the subject (over the segment's: the next lsEnter() sets that again)
-  auto histOf = [&](int rec) {
-    const int q = preOf(rec);
-    if (q >= 0 && (int)T.preD[q].size() == 4 + 3 * lsEnv.nc) lsAdjDoseSet(ind, lsEnv.nc, T.preD[q].data());
-    lsEnv.cur = -1;
   };
   eng.tab = [&](int i, int hist, double tLand, double t) -> const double * {
     const int sg = segBy(tLand);
@@ -3899,7 +3916,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         ind->idx = E.rec;
         const int cur = lsEnv.cur;
         std::vector<double> hist(ind->tlastS != NULL ? 4 + 3 * lsEnv.nc : 0);
-        if (!hist.empty()) { lsAdjDoseGet(ind, lsEnv.nc, hist.data()); histOf(rxAdjRecList::lagRec(ind, E.rec)); }
+        if (!hist.empty()) { lsAdjDoseGet(ind, lsEnv.nc, hist.data()); histOf(rxAdjLagRec(ind, E.rec)); }
         evalD(NA_REAL, yBack, true);
         if (!hist.empty()) lsAdjDoseSet(ind, lsEnv.nc, hist.data());
         lsEnv.cur = cur;
