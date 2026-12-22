@@ -263,6 +263,8 @@ test_that("a literal of 15 digits that ends in 1 or 9 does not make the C pass d
     "a = 0.892198252055701*exp(k)*x + exp(k)",
     "b = 8.92198252055709e-05*exp(k)*x + exp(k)",
     "c = 98219825205570.1*x + 0.00040273521553489*x",
+    # log10() of the second one rounds up to the next integer
+    "d = 9.99999999999999*exp(k)*x + 999999.999999999*exp(k)",
     sep = "\n"
   )
   .c <- .rxOptExprC(rxNorm(.m))
@@ -272,6 +274,8 @@ test_that("a literal of 15 digits that ends in 1 or 9 does not make the C pass d
   })
   expect_identical(.c, .r)
   expect_match(.c, "0.892198252055701", fixed = TRUE)
+  expect_match(.c, "9.99999999999999", fixed = TRUE)
+  expect_match(.c, "999999.999999999", fixed = TRUE)
 })
 
 test_that('CSE reserves temporary names across repeated passes', {

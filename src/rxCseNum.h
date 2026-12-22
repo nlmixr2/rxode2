@@ -94,7 +94,16 @@ static inline int csNumFormat(char *out, size_t n, double v) {
       if (fabs(alpha - a14) < 1e-15 * fabs(alpha)) return 0;
     }
   }
-  dec = sig - 1 - (int)floor(log10(fabs(v)));
+  {
+    /* the decimal exponent of the 15 digit text: log10() of 999999.999999999
+       rounds up to 6, one decimal too few */
+    char e15[64];
+    const char *ep;
+    snprintf(e15, sizeof(e15), "%.14e", v);
+    ep = strchr(e15, 'e');
+    if (ep == NULL) return 0;
+    dec = sig - 1 - atoi(ep + 1);
+  }
   if (dec < 0) dec = 0;
   if (dec > 350) return 0;
   snprintf(fixed, sizeof(fixed), "%.*f", dec, v);
