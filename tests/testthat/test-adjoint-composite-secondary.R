@@ -67,4 +67,14 @@ rxTest({
       }
     }
   })
+
+  test_that("a composite whose primary has more than 16 stages", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .ev <- et(amt = 100, cmt = "central") |> et(c(0.3, 0.6, 5, 5.2))
+    .p <- c(k = 0.2, vm = 3, ke0 = 30)
+    # 21 and 29 stages
+    for (.m in c("c108s+ros4s", "o129s+radauiia5s")) {
+      expect_lt(.csErr(.csBase, .ev, .p, .m), 1e-5, label = .m)
+    }
+  })
 })
