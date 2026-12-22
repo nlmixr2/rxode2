@@ -211,7 +211,8 @@ static bool bolusCmtKnown(const rx_solving_options_ind *ind, const rxLcAdjReq *q
   }
   const int ev = getEvid(in, ind->ix[q->doseRec[j]]);
   for (int jj = 0; jj < q->nDose; jj++)
-    if (!q->doseInf[jj] && doseRowOf(rows, nt, ti, q->doseRec[jj]) == k && getEvid(in, ind->ix[q->doseRec[jj]]) != ev) return false;
+    if (!q->doseInf[jj] && doseRowOf(rows, nt, ti, q->doseRec[jj]) == k && getEvid(in, ind->ix[q->doseRec[jj]]) != ev)
+      return false;
   return arrives;
 }
 
