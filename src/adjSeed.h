@@ -901,15 +901,15 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
 // The covers and explicit parameter terms of the K sets' output seeds (nObs x nOut each) at the observations:
 // sum_o seed_o dG_o/d(state, parameter), the companion's output gradients (rk4sSpCover, lsoda_adjoint.cpp).  false when
 // the engine holds no companion.
-extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu);
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu, int fresh);
 static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const std::vector<int> &obsI,
                              const rxAdjVec &tObs, const rxAdjVec &zObs, const rxAdjVec &oseed, int nOut,
                              rxAdjVec &cover, rxAdjVec &exMu) {
   std::fill(exMu.begin(), exMu.begin() + (size_t)K * np, 0.0);
-  for (int k = 0; k < K; ++k)
-    for (int o = 0; o < nObs; ++o) {
+  for (int o = 0; o < nObs; ++o)   // (the companion is evaluated once per observation, for the first set)
+    for (int k = 0; k < K; ++k) {
       if (!rk4sSpCover(obsI[o], tObs[o], &zObs[(size_t)o * neq], &oseed[((size_t)k * nObs + o) * nOut],
-                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np])) return false;
+                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np], k == 0)) return false;
     }
   return true;
 }
