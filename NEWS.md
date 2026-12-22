@@ -2200,6 +2200,9 @@
   the start row's repeat and each start row at that rate is followed by its own
   stop row, so a later lagged steady-state infusion keeps its own stop and
   solves, without a warning (#2814).
+- A fixed-rate infusion start with no stop record no longer replaces the rate
+  that another infusion's stop removes, when a time-varying `alag()` starts it
+  after that infusion (#2814).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

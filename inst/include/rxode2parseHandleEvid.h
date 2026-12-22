@@ -474,10 +474,12 @@ static inline void pushInfDurOn(rx_solving_options_ind *ind, double rate,
   if (ind->infDurOnKey > 0) {
     rec = (double)(ind->infDurOnKey - 1);
   } else {
-    int stop = -1;
-    handleInfusionGetEndOfInfusionIndex(handleTlastInlineDoseIndex(ind), &stop,
-                                        NULL, NULL, ind);
+    int stop = -1, start = handleTlastInlineDoseIndex(ind);
+    handleInfusionGetEndOfInfusionIndex(start, &stop, NULL, NULL, ind);
     if (stop < 0 || stop >= ind->ndoses) return;
+    // a start with no stop record files nothing under another start's stop
+    if (isInfusionUnpaired(ind, ind->idose[start]) &&
+        getInfusionMateRecord(ind, ind->idose[stop]) != -1) return;
     rec = (double)ind->idose[stop];
   }
   int w = 2 + ns, j;
