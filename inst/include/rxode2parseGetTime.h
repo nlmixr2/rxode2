@@ -915,10 +915,10 @@ static inline int isFixedRateRereadStart(rx_solve *rxp, int wh0) {
 }
 
 // Whether the stop of the infusion starting at dose number infBidx is
-// provisional until that start has run: its f() reads a state
+// provisional until that start has run, in a model with f()
 static inline int isFixedRateStopReread(int infBidx, rx_solve *rxp,
                                         rx_solving_options_ind *ind) {
-  if (!(rxp->needSort & needSortFState)) return 0;
+  if (!(rxp->needSort & needSortF)) return 0;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBidx]), &wh, &cmt, &wh100, &whI, &wh0);
   return isFixedRateRereadStart(rxp, wh0);
@@ -939,9 +939,9 @@ static inline double *fixedRateFState(int startRaw, rx_solve *rx, rx_solving_opt
 // record with the state yp (fixedRateFState()), with the dose history as it
 // stands (reset while sorting, the start counted once it has run, see
 // refreshFixedRateStopAtDose()).  With provisional (a read the start's run
-// replaces, or one of the output pass, of an f() that reads a state) an NA f()
-// keeps the duration instead of failing the solve; while sorting, so does one
-// that puts the stop before the start or at infinity.
+// replaces) an NA f() keeps the duration instead of failing the solve; while
+// sorting, so does an f() that reads a state and puts the stop before the start
+// or at infinity.
 static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_solve *rxp,
                                          rx_solving_options_ind *ind, double *yp,
                                          int provisional) {
@@ -953,9 +953,10 @@ static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_s
   double iiStop = getIi(ind, idx);
   if (iiStop < 0.0) ind->cmt = (int)(-iiStop + 0.5) - 1;
   int startRaw = ind->idose[infBidx];
-  double *yF = (rxp->needSort & needSortFState) ? fixedRateFState(startRaw, rxp, op, ind, yp) : rxp->ypNA;
+  int readsState = (rxp->needSort & needSortFState) != 0;
+  double *yF = readsState ? fixedRateFState(startRaw, rxp, op, ind, yp) : rxp->ypNA;
   double f = getAmtAtRecordShiftNA(ind, startRaw, 1.0, yF, 0.0, !provisional);
-  if (provisional && !ind->inLhs && !(R_FINITE(f) && f >= 0)) f = 1.0;
+  if (provisional && readsState && !ind->inLhs && !(R_FINITE(f) && f >= 0)) f = 1.0;
   ind->cmt = oCmt;
   ind->idx = oIdx;
   if (ISNA(f) && provisional) {
@@ -1001,7 +1002,7 @@ static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_option
     double tB = getInfusionStartLag(infBidx, rx, op, ind, yp);
     int reread = isFixedRateStopReread(infBidx, rxp, ind);
     double dur = getInfusionRateFDur(idx, infBidx, infEidx, rxp, ind, yp, reread);
-    if (reread && !ind->inLhs) {
+    if (reread && (rxp->needSort & needSortFState) && !ind->inLhs) {
       // tB reads the stop's alag(): keep the stop after its start, whose run moves it
       double tOn = ind->timeThread[ind->idose[infBidx]];
       if (tB + dur < tOn) return tOn;
