@@ -92,6 +92,23 @@ rxTest({
     }
   })
 
+  test_that("a first f() that is enormous does not stop the cycles", {
+    # 1/central is 1/eps in an empty system, then the infusions add up
+    .m <- .ssWinMod("f(depot) <- 1/central")
+    suppressWarnings(.s <- .ssWinSolve(.m, .ssWinDose(10), minSS = 5L, maxSS = 5L))
+    suppressWarnings(.p <- .ssWinSolve(.m, .ssWinRepeated(10, 5)))
+    expect_equal(.s$central[1], .p$central[1], tolerance = 1e-6)
+    expect_gt(.s$central[1], 50)
+  })
+
+  test_that("overlapping infusions of unconverged cycles keep their own start's sensitivities", {
+    .m <- .ssWinMod("f(depot) <- 1/(1 + 0.01*ka*central)", calcSens = "ka")
+    .s <- .ssWinSolve(.m, .ssWinDose(3), minSS = 5L, maxSS = 5L)
+    .p <- .ssWinSolve(.m, .ssWinRepeated(3, 5))
+    # up to the dose: the infusions still running then share the newest start's
+    expect_equal(.s$rx__sens_central_BY_ka__[1], .p$rx__sens_central_BY_ka__[1], tolerance = 1e-6)
+  })
+
   test_that("event sensitivities agree with repeated doses and central differences", {
     .h <- 1e-4
     .fk <- "f(depot) <- 1/(1 + 0.01*ka*central)"

@@ -6463,7 +6463,9 @@ struct ssMovingInf {
   // the running infusions: stop time on the 0..ii cycle clock, rate, and what
   // the start added to every state's rate (its sensitivities' forcing too)
   std::vector<double> tStop, rates, forcing;
-  std::vector<double> before, last, tStop0, rates0, forcing0;
+  std::vector<double> yOn;  // the state each one's start read its event sensitivities at
+  std::vector<double> before, last, tStop0, rates0, forcing0, yOn0, yNew;
+  double tol = 0.0;  // of the cycle clock
 
   // the rates of the running infusions, summed so no rounding is left behind
   void sumRates() {
@@ -6472,6 +6474,13 @@ struct ssMovingInf {
     for (size_t q = 0; q < rates.size(); ++q) {
       for (int k = 0; k < n; ++k) InfusionRate[k] += forcing[q * n + k];
     }
+  }
+  // whether a data rate's stop reads the state its start kept
+  bool keepsY() const { return _ssWin.yRead != NULL && _esOn(); }
+  // files y as the state the start kept, for the stop handled next
+  void putY(const double *y) {
+    double *kept = _esOnYRec(ind, _ssWin.start, NULL, neq[0]);
+    if (kept != NULL) std::copy(y, y + neq[0], kept);
   }
   // starts the regimen's infusion; false when rate() or dur() is refused
   bool start() {
@@ -6488,6 +6497,10 @@ struct ssMovingInf {
     tStop.push_back(dur);
     rates.push_back(rate);
     for (int k = 0; k < n; ++k) forcing.push_back(InfusionRate[k] - before[k]);
+    if (keepsY()) {
+      double *y = _esOnYRec(ind, _ssWin.start, yp, n);
+      yOn.insert(yOn.end(), y, y + n);
+    }
     sumRates();
     return true;
   }
@@ -6495,20 +6508,25 @@ struct ssMovingInf {
   void stopDue(double t) {
     int n = neq[0], rec = ind->idose[infE];
     double keep = ind->dose[rec];
+    double *kept = keepsY() ? _esOnYRec(ind, _ssWin.start, NULL, n) : NULL;
+    if (kept != NULL) rxMemAssign(fixed, yNew, kept, kept + n);
     for (size_t q = 0; q < tStop.size();) {
-      if (tStop[q] > t + _ssWin.tol) {
+      if (tStop[q] > t + tol) {
         ++q;
         continue;
       }
       if (ind->dose[rec] != -rates[q]) ind->dose[rec] = -rates[q];
       ind->idx = ei;
       ind->ixds = infE;
+      if (!yOn.empty()) putY(&yOn[q * n]);
       handle_evid(getEvid(ind, rec), n, BadDose, InfusionRate, dose, yp, xout + dur, neq[1], ind);
       tStop.erase(tStop.begin() + q);
       rates.erase(rates.begin() + q);
       forcing.erase(forcing.begin() + q * n, forcing.begin() + (q + 1) * n);
+      if (!yOn.empty()) yOn.erase(yOn.begin() + q * n, yOn.begin() + (q + 1) * n);
       sumRates();
     }
+    if (kept != NULL) putY(yNew.data());
     if (ind->dose[rec] != keep) ind->dose[rec] = keep;
   }
   // one start and the solve to span on the cycle clock, which then restarts;
@@ -6516,10 +6534,10 @@ struct ssMovingInf {
   bool cycle(double span, double ssTime, bool given = false) {
     if (!given && !start()) return false;
     stopDue(0.0);  // f() = 0: a rate that lasts no time
-    for (double t = 0.0; t < span - _ssWin.tol;) {
+    for (double t = 0.0; t < span - tol;) {
       double next = span;
       for (size_t q = 0; q < tStop.size(); ++q) next = min2(next, tStop[q]);
-      if (next > span - _ssWin.tol) next = span;
+      if (next > span - tol) next = span;
       *istate = 1;
       ind->ssTime = ssTime;
       solveSSCycle(neq, BadDose, InfusionRate, dose, yp, next, t, id, i, nx, istate,
@@ -6544,15 +6562,17 @@ struct ssMovingInf {
   // given: yp holds the first one, a bolus
   bool solve(int minSS, int maxSS, bool given) {
     int n = neq[0], same = 0;
+    // a first duration of many intervals does not loosen the clock
+    tol = min2(_ssWin.tol, 32.0 * DBL_EPSILON * max2(fabs(getAllTimes(ind, _ssWin.start)), 1000 * curIi));
     rxMemAssign(fixed, before, n, 0.0);
     rxMemAssign(fixed, last, yp, yp + n);
     for (int j = 0; j < maxSS; ++j) {
-      tStop0 = tStop; rates0 = rates; forcing0 = forcing;
+      tStop0 = tStop; rates0 = rates; forcing0 = forcing; yOn0 = yOn;
       if (!cycle(curIi, xp, given && j == 0)) {
         if (ind->err || j + 1 < minSS || op->strictSS) return false;
         // keep the last trough, as the other steady-state solves do
         std::copy(last.begin(), last.end(), yp);
-        tStop = tStop0; rates = rates0; forcing = forcing0;
+        tStop = tStop0; rates = rates0; forcing = forcing0; yOn = yOn0;
         sumRates();
         ind->rc[0] = 2019;
         return true;
@@ -7151,7 +7171,8 @@ void handleSS(int *neq,
     };
     // a rate that f() = 0 gives no time is not a bolus either
     if ((_ssWin.on && isModeled && dur == 0) ||
-        (dataRate && !(R_FINITE(dur) && dur > 0)) ||
+        // nor is one it makes last longer than the overlapping windows can be counted
+        (dataRate && !(dur > 0 && dur < 1e6 * curIi)) ||
         ((zeroDur || (!doSSinf && isSameTimeOp(curIi, dur))) && cyclesMove())) {
       solveMoving();
       return;
