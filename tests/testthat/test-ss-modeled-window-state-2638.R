@@ -127,6 +127,12 @@ rxTest({
     .m <- .mod("dur(depot) <- 0.2*central")
     .expectRepeated(.m, "dur 0, ss = 2", rate = -2, ss = 2)
     .expectRepeated(.m, "dur 0, 5 doses", rate = -2, n = 5, minSS = 5L, maxSS = 5L)
+    # a lagged one is given after the dose record, with the last cycle's window:
+    # the doses before it are counted until it arrives
+    .m <- .mod("dur(depot) <- 0.2*central", 2)
+    .s <- .solve(.m, .ss(-2), minSS = 5L, maxSS = 5L)
+    .p <- .solve(.m, .repeated(-2, 5))
+    expect_equal(.s$central[1:2], .p$central[1:2], tolerance = 1e-6)
     # always 0: a bolus
     .expectRepeated(.mod("dur(depot) <- 0*central"), "dur always 0", rate = -2)
   })
@@ -135,6 +141,27 @@ rxTest({
     .m <- .mod("rate(depot) <- 2 + 0.05*central")
     expect_warning(.s <- .solve(.m, .ss(), minSS = 2L, maxSS = 3L), "maxSS")
     expect_equal(.s$depot[.s$time == .t0 + 240], 0, tolerance = 1e-6)
+  })
+
+  test_that("a dose that reads dur() = 0 leaves no earlier infusion running", {
+    # durations 30, 0, 30 and 0: the last start is a bolus in a running infusion
+    .m <- .mod("dur(depot) <- (central < 25)*30")
+    for (.at in c(TRUE, FALSE)) {
+      .s <- .solve(.m, .ss(-2), minSS = 3L, maxSS = 3L, durAtDoseTime = .at)
+      expect_equal(.s$depot[.s$time == .t0 + 240], 0, tolerance = 1e-6)
+    }
+  })
+
+  test_that("ss = 2 adds the regimen's steady state to the state before it", {
+    .prior <- et(time = .t0 - 5, amt = 50, cmt = "central")
+    for (.r in .rates[1:2]) {
+      .m <- .mod(paste("rate(depot) <-", .r))
+      .s <- .solve(.m, et(.prior, time = .t0, amt = 100, rate = -1, cmt = "depot", ss = 2, ii = .ii))
+      .s1 <- .solve(.m, .ss())
+      .s0 <- .solve(.m, .prior)
+      expect_equal(.s$central[1], .s1$central[1] + .s0$central[1], tolerance = 1e-6, label = .r)
+      expect_equal(.s$depot[8], 0, tolerance = 1e-6, label = .r)
+    }
   })
 
   test_that("a rate() that is not positive at a cycle's state is refused", {
