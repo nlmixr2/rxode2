@@ -111,6 +111,13 @@ rxTest({
     .n$evid <- NULL
     .s <- .solve(.n, .end)
     expect_equal(as.matrix(.s[.sens]), as.matrix(.ref[.sens]), tolerance = 1e-8)
+    # a number past every compartment on an observation, and one turned off
+    .n <- .classic(c(1, 1))
+    .n$cmt <- c(1, 2, rep(9, 8))
+    .same(.n)
+    .n$evid[10] <- 2
+    .n$cmt[10] <- -1
+    expect_equal(as.matrix(.solve(.n)[1:7, .sens]), as.matrix(.ref[1:7, .sens]), tolerance = 1e-8)
     # addl of a numeric table
     .a <- et(amt = 100, time = 5, cmt = "central", addl = 2, ii = 1.3) |> et(.obs)
     .n <- as.data.frame(.a)

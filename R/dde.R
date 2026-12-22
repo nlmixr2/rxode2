@@ -858,6 +858,7 @@
   # or missing cmt cannot be named from .st
   .lin <- tryCatch(rxModelVars(model)$flags[["linCmtFlg"]] != 0L, error = function(e) FALSE)
   attr(.st, "linCmt") <- isTRUE(.lin)
+  attr(.st, "endpoints") <- tryCatch(length(rxModelVars(model)$dvid), error = function(e) 0L)
   attr(.st, "extra") <- tryCatch(rxModelVars(model)$stateExtra, error = function(e) NULL)
   # mirrored doses would count in the subject-wide dose history (tad(),
   # dosenum(), ...), changing the solution itself; such a model gets no jump
@@ -901,7 +902,9 @@
       return(rep(NA_character_, length(cmt)))
     }
     .nms <- c(st[!startsWith(st, "rx__sens_")], attr(st, "extra"))
-    .ret <- .nms[match(as.integer(cmt), seq_along(.nms))]
+    .ret <- .nms[match(abs(as.integer(cmt)), seq_along(.nms))]
+    .off <- !is.na(.ret) & cmt < 0 # turns the compartment off
+    .ret[.off] <- paste0("-", .ret[.off])
     .ret[is.na(cmt) | cmt == 0] <- .first
     return(.ret)
   }
@@ -981,7 +984,9 @@
   .isDose <- if (!.hasEvid) {
     .hasAmt & (!.method | .evid %in% 1)
   } else {
-    .obsDose <- if (is.null(.nm("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
+    # (a NaN dv is a value)
+    .dv <- .num("dv", 0)
+    .obsDose <- is.na(.dv) & !is.nan(.dv) & !(.num("mdv", 0) %in% 1)
     .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
   }
   .cl <- .rxDelayJumpClassic(.evid)
@@ -1000,12 +1005,16 @@
   .cmtN <- if (.lin && !.hasCmt) rep(NA_character_, nrow(.ev)) else .rxDelayJumpCmtName(.cmtV, st, .lin)
   .stateJ <- vapply(jumpMap, function(x) x$stateJ, character(1))
   # the mirrored rows of the other doses name their compartment, so name every
-  # row's compartment (a number that cannot be named is left to the translator)
+  # row's compartment.  An observation's number that cannot be named only
+  # matters with several endpoints; others are left to the translator.
   if (any(.isDose & .cmtN %in% .stateJ)) {
     if (is.numeric(.cmtV)) {
-      if (anyNA(.cmtN)) {
+      .bad <- is.na(.cmtN)
+      .obs <- .evid %in% c(0, 2, 3) | (is.na(.evid) & !.hasAmt)
+      if (any(.bad & (!.obs | isTRUE(attr(st, "endpoints") > 1L)))) {
         return(events)
       }
+      .cmtN[.bad] <- st[1L]
       .ev[[.cmtCol]] <- .cmtN
     } else if (!.hasCmt) {
       .cmtCol <- "cmt"
