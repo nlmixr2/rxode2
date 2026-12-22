@@ -512,6 +512,28 @@ rxTest({
     .tjExpect("no modifier", .tjOne, "eta.cl", c(.t0, "eta.cl"), .ss)
   })
 
+  test_that("an eta that is in a modifier at some doses only is seen at each of them", {
+    .cov <- function(e) {
+      .d <- as.data.frame(.tjEv(e))
+      .d$WT <- as.numeric(.d$time >= 4.7) # (0 at the first dose)
+      .d
+    }
+    .f <- "\nf(cent) <- exp(tF + eta.F * WT)"
+    .ft <- "\nf(cent) <- exp(tF + eta.F * WT - 0.05 * t)\nalag(cent) <- exp(tlag + eta.lag * WT)"
+    .two <- .cov(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    .ss <- .cov(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", ss = 1, ii = 12))
+    .tjDeclined(paste0(.tjOne, .ft), .EL[-1], .FL[-5], .two, fwd2 = FALSE, why = "changes in time")
+    .tjDeclined(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fwd2 = FALSE, why = "steady-state")
+    # served, and right, where there is a term
+    .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .two, fd = TRUE, fwd2 = FALSE)
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+    # the eta multiplied by a covariate that is 0 throughout: nothing to decline
+    .ss$WT <- 0
+    .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fd = TRUE, fwd2 = FALSE)
+    expect_equal(as.integer(.r$ok), 1L)
+  })
+
   test_that("a tangent state left out: declined where a dose moves the tangents, right elsewhere", {
     # (depot does not depend on eta.cl, so its tangent is zero)
     .less <- function(base, dirs) {

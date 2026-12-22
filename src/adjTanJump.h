@@ -32,7 +32,7 @@
 //         jac(t, y, J) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
 //         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
 //         record (NULL: no such block).  tab(i, hist, tLand, t): all blocks (as lhs) at time t, or as alag() is read
-//         (t = NA_REAL), with record i current and the state it lands on at tLand; i < 0: at the first time. 
+//         (t = NA_REAL), with record i current and the state it lands on at tLand.
 //         hist: with the dose history from before record hist (alag() is read with that before lagRec(i)); -1: after i
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
@@ -373,19 +373,37 @@ struct rxAdjRecList {
     eng.f(i, true, r.t, ym.data(), fm.data());
     return fm[r.c] != 0.0;
   }
-  // whether an eta is in a dosing modifier, so that a dose moves the tangents (l: the dose blocks)
-  bool etaMod(const double *l) const {
-    auto in = [&](int off, int nBlk) { return off >= 0 && L.inRows(l + off, nBlk); };
-    return in(op->adjDfOff, 1) || in(op->adjDlagOff, 1) || in(op->adjDrateOff, 2);
+  // whether an eta is in a dosing modifier of a dose, as the solve reads it there: f() where the dose lands, rate(),
+  // dur() and an f() at the dose's record, alag() without a time.  Every dose is asked: a covariate may be 0 at some
+  template <class E> bool etaIn(E &eng, int i) {
+    auto in = [&](const double *l, int off, int nBlk) { return off >= 0 && L.inRows(l + off, nBlk); };
+    const double t = ind->timeThread[ind->ix[i]], td = getAllTimes(ind, ind->ix[i]);
+    const double *l = eng.tab(i, -1, t, t);
+    if (in(l, op->adjDfOff, 1)) return true;
+    if (td != t || op->adjDrateOff >= 0) {
+      l = eng.tab(i, -1, t, td);
+      if (in(l, op->adjDfOff, 1) || in(l, op->adjDrateOff, 2)) return true;
+    }
+    return op->adjDlagOff >= 0 && in(eng.tab(i, lagRec(ind, i), t, NA_REAL), op->adjDlagOff, 1);
+  }
+  template <class E> bool etaAny(E &eng) {
+    for (int i = 0; i < ind->n_all_times; ++i) if (cmtOf(ind, i) >= 0 && etaIn(eng, i)) return true;
+    return false;
+  }
+  // d(F b)/dt with an eta in a modifier of that dose
+  template <class E> bool etaTime(E &eng) {
+    for (const rxAdjTanWin &w : W) if (w.Ft != 0.0 && etaIn(eng, w.rec)) return true;
+    for (int i = 0; i < (int)R.size(); ++i) if (R[i].Ft != 0.0 && etaIn(eng, i)) return true;
+    return false;
   }
   // why the tangents cannot be served (NULL: they can)
   template <class E> const char *declined(E &eng) {
     if (lagHistUnknown(eng))
-      return "an alag() that reads the dose history (tad(), podo(), dosenum(), ...) of an infusion, a steady-state dose "
-        "or a dose that another one overtakes has no term";
-    if (L.nP == 0 || (winOk && op->adjDlagOff < 0) || !etaMod(eng.tab(-1, -1, NA_REAL, 0.0))) return NULL;
-    if (!winOk)
-      return "an eta in a dosing modifier with a steady-state dose or second-order rows needs dosed copies of the "
+      return "an alag() that reads the dose history (tad(), podo(), dosenum(), ...) of an infusion, a steady-state "
+        "dose or a dose that another one overtakes has no term";
+    if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
+    if (!winOk) return !etaAny(eng) ? NULL :
+      "an eta in a dosing modifier with a steady-state dose or second-order rows needs dosed copies of the "
         "tangents";
     for (int i = 0; i < (int)R.size(); ++i) if (inflowOn(eng, i))
       return "an eta in the alag() of an infusion that switches on a compartment with inflow has no jump of the "
@@ -393,8 +411,7 @@ struct rxAdjRecList {
     if (std::any_of(W.begin(), W.end(), [](const rxAdjTanWin &w) { return w.lagSplit; }))
       return "an eta in an alag() that reads a covariate changing before a fixed-rate infusion with an f() stops: "
         "the event sensitivities move that stop by another lag than the solve";
-    if (std::any_of(W.begin(), W.end(), [](const rxAdjTanWin &w) { return w.Ft != 0.0; }) ||
-        std::any_of(R.begin(), R.end(), [](const rxAdjRec &r) { return r.Ft != 0.0; }))
+    if (etaTime(eng))
       return "an eta in a dosing modifier with an alag() and an f() that changes in time has no term yet";
     return NULL;
   }
