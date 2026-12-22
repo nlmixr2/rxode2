@@ -1316,6 +1316,9 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
+
+- The GPU methods took a dose at a subject's first time as part of the `delay()` pre-history; the pre-history is
+  now the initial condition, as with the CPU methods (#2808).
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4

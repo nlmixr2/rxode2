@@ -129,6 +129,13 @@ static void rxGpuFillReq(rxGpuReq &q, int r, int sub, int init, double h,
   // the subject's sticky tolerance factor (atolRtolFactorC_()), read every
   // request so a change between rounds applies to the next one
   rd[RXGS_RD_TOLF] = ind->tolFactor;
+  // delay() pre-history: the initial condition, as _rxDelayIni() reads it; yp
+  // already holds the doses at the first time
+  if (d[RXG_D_DELAY]) {
+    for (int j = 0; j < neq; j++) {
+      rd[RXGS_RD_INI + j] = (j < ind->delayIniN) ? ind->delayIni[j] : op->inits[j];
+    }
+  }
   int *ri = &q.ri[(size_t)r*d[RXG_D_RI]];
   ri[RXGS_RI_SUB] = sub;
   ri[RXGS_RI_COV] = covType;

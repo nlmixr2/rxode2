@@ -1207,6 +1207,7 @@ rxGpuInfo <- function() {
 #'   history at `t0` (first interval of a subject)
 #' @inheritParams .rxGpuHostEval
 #' @param tolFactor each subject's tolerance factor
+#' @param ini `delay()` pre-history states (matrix)
 #' @return list of flat request vectors
 #' @noRd
 #' @author Matthew L. Fidler
@@ -1228,7 +1229,8 @@ rxGpuInfo <- function() {
   tbs = c(1, 2, 1, 0),
   covType = 0L,
   nonmem = FALSE,
-  tolFactor = 1
+  tolFactor = 1,
+  ini = y
 ) {
   checkmate::assertIntegerish(sub, lower = 1, upper = run$nsub, any.missing = FALSE, min.len = 1, unique = TRUE)
   .lib <- run$lib
@@ -1250,6 +1252,9 @@ rxGpuInfo <- function() {
     matrix(tbs, .n, 4, byrow = TRUE),
     rep_len(if (is.null(tolFactor)) 1 else as.double(tolFactor), .n)
   )
+  if (.lib$hasDelay) {
+    .rd <- cbind(.rd, matrix(.w(ini, .lib$neq, .lay[["rd"]] - ncol(.rd), 0), .n, byrow = TRUE))
+  }
   .init <- ifelse(init, 3L, 0L)
   .ri <- cbind(as.integer(sub) - 1L, covType, as.integer(nonmem), .init, matrix(0L, .n, .lay["ri"] - 4L))
   list(

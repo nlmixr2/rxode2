@@ -19,7 +19,14 @@
 #define RXG_RD_HI 7
 #define RXG_RD_LOW 8
 #define RXG_RD_TOLF 9  // the subject's tolerance factor (ind->tolFactor)
-#define RXG_RD 10
+// a delay() model's rows end with the pre-history, the subject's initial
+// condition without the events at its first time (read with RXG_INIT_HIST)
+#define RXG_RD_INI 10
+#if RXG_HAS_DELAY
+#define RXG_RD (RXG_RD_INI + RXG_NEQ1)
+#else
+#define RXG_RD RXG_RD_INI
+#endif
 // ri: ints per request
 #define RXG_RI_SUB 0
 #define RXG_RI_COV 1
@@ -249,7 +256,9 @@ RXG_FN void rxg_round1(int i, RXG_GLOBAL double *y, RXG_GLOBAL double *rd,
   RXG_GLOBAL double *hss = hs + (size_t)s*RXG_HHDR;
   RXG_GLOBAL double *rec = hrec + (size_t)s*(size_t)cap*RXG_HREC;
   if (init & RXG_INIT_HIST) {
-    rxg_histInit(&hist, rec, cap, c.t0, yy);
+    double ini[RXG_NEQ1];
+    for (int j = 0; j < RXG_NEQ1; j++) ini[j] = rdi[RXG_RD_INI + j];
+    rxg_histInit(&hist, rec, cap, c.t0, ini);
   } else {
     _rxg_histLoad(&hist, hss, rec);
   }
