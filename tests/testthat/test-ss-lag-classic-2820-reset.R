@@ -42,4 +42,13 @@ rxTest({
       rbind(.start(5), .stop(5.5), .reset(8), .ss(600, 24, 10, 0, 40), .o)
     )
   })
+  test_that("infusions written dose by dose after the reset keep their own stops", {
+    # nested: time order alone would swap their stops
+    for (.d in list(
+      rbind(.ss(600, 24, 10, 0, 40), .ss(40, 24, 12, 0, 14)),
+      rbind(.ss(600, 24, 10, 2, 40, 2), .ss(40, 12, 12, 2, 14, 2))
+    )) {
+      .same(rbind(.start(5), .reset(8), .d, .o), rbind(.start(5), .stop(5.5), .reset(8), .d, .o))
+    }
+  })
 })
