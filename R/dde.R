@@ -869,6 +869,45 @@
   list(alagf = .alagf, jumpMap = .jumpMap, st = .st)
 }
 
+## Name of the event-table column the event translator reads as the amount or
+## compartment ("" when absent): an exact 'cmt' wins over its aliases, and any
+## 'amt' over 'value'/'dose' (see etTrans()).  NA when it is ambiguous.
+.rxDelayJumpCol <- function(nms, what = c("cmt", "amt")) {
+  what <- match.arg(what)
+  .low <- tolower(nms)
+  if (what == "amt") {
+    .hit <- if ("amt" %in% .low) which(.low == "amt") else which(.low %in% c("value", "dose"))
+  } else {
+    .hit <- which(nms == "cmt")
+    if (length(.hit) == 0L) {
+      .hit <- which(.low %in% c("cmt", "ytype", "state", "var"))
+    }
+  }
+  if (length(.hit) == 0L) {
+    return("")
+  }
+  if (length(.hit) > 1L) NA_character_ else nms[.hit]
+}
+
+## Fields of classic (evid >= 100) records as getWh() reads them: `classic`,
+## the state number `cmt`, the infusion/special flag `whI` and the last two
+## digits `wh0` (0 for the other records).
+.rxDelayJumpClassic <- function(evid) {
+  .classic <- !is.na(evid) & evid >= 100
+  .e <- ifelse(.classic, evid, 0)
+  list(
+    classic = .classic,
+    cmt = (.e %/% 100000) * 100 + (.e %% 10000) %/% 100,
+    whI = (.e %/% 10000) %% 10,
+    wh0 = .e %% 100
+  )
+}
+
+## Classic evid of a plain bolus into state number `cmt`
+.rxDelayJumpClassicBolus <- function(cmt) {
+  (cmt %/% 100) * 100000 + (cmt %% 100) * 100 + 1
+}
+
 #' @rdname dot-rxDelaySensJumpMap
 #' @export
 #' @keywords internal
@@ -887,8 +926,13 @@
     .i <- match(x, tolower(names(.ev)))
     if (is.na(.i)) NULL else names(.ev)[.i]
   }
+  .amtCol <- .rxDelayJumpCol(names(.ev), "amt")
+  .cmtCol <- .rxDelayJumpCol(names(.ev), "cmt")
+  if (is.na(.amtCol) || is.na(.cmtCol)) {
+    return(events) # the event translator reports the ambiguous column
+  }
   .num <- function(x, def) {
-    .c <- .nm(x)
+    .c <- if (x == "amt" && nzchar(.amtCol)) .amtCol else .nm(x)
     if (is.null(.c)) {
       return(rep(def, nrow(.ev)))
     }
@@ -906,26 +950,24 @@
     .obsDose <- if (is.null(.nm("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
     .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
   }
+  .cl <- .rxDelayJumpClassic(.evid)
   for (.col in c("rate", "dur")) {
     .v <- .num(.col, 0)
     .isDose <- .isDose & (is.na(.v) | .v == 0)
   }
-  .cmtCol <- .nm("cmt")
+  # classic records name their own state and infusion; rate/dur/ss/cmt are
+  # ignored.  A lagged steady state (9, 19) gives its dose in its own record.
+  .clDose <- .cl$classic & .cl$whI == 0 & .cl$wh0 %in% c(1, 10, 11, 20) & .hasAmt
   .lin <- isTRUE(attr(st, "linCmt"))
-  if (is.null(.cmtCol)) {
-    if (.lin || any(c("state", "var", "ytype") %in% tolower(names(.ev)))) {
-      return(events) # compartment aliases are left to the event translator
-    }
-    # a dose without a cmt goes to the first state
-    .cmtCol <- "cmt"
-    .ev$cmt <- st[1L]
+  .hasCmt <- nzchar(.cmtCol)
+  # a dose without a cmt goes to the first state
+  .cmtV <- if (.hasCmt) .ev[[.cmtCol]] else rep(st[1L], nrow(.ev))
+  # a linCmt() model's numeric or missing cmt cannot be named from st
+  if (.lin && (!.hasCmt || is.numeric(.cmtV))) {
+    .isDose[] <- FALSE
   }
   # a number is a state index, "(default)" (an et() dose without a cmt) the
   # first state, anything else a name
-  .cmtV <- .ev[[.cmtCol]]
-  if (.lin && is.numeric(.cmtV)) {
-    return(events)
-  }
   .cmtN <- if (is.numeric(.cmtV)) {
     ifelse(
       !is.na(.cmtV) & .cmtV >= 1 & .cmtV <= length(st),
@@ -936,19 +978,42 @@
     as.character(.cmtV)
   }
   .cmtN[.cmtN %in% "(default)"] <- if (.lin) NA_character_ else st[1L]
+  .stateJ <- vapply(jumpMap, function(x) x$stateJ, character(1))
+  # the mirrored rows of the other doses name their compartment, so name every
+  # row's compartment (a numeric cmt the model's states cannot name is left to
+  # the translator)
+  if (any(.isDose & .cmtN %in% .stateJ)) {
+    if (is.numeric(.cmtV)) {
+      if (any(!is.na(.cmtV) & is.na(.cmtN))) {
+        return(events)
+      }
+      .ev[[.cmtCol]] <- .cmtN
+    } else if (!.hasCmt) {
+      .cmtCol <- "cmt"
+      .ev$cmt <- .cmtV
+    }
+  }
+  .dose <- .isDose | .clDose
+  .to <- ifelse(.clDose, st[match(.cl$cmt, seq_along(st))], .cmtN)
+  if (!is.null(.nm("evid")) && is.factor(.ev[[.nm("evid")]])) {
+    .ev[[.nm("evid")]] <- .evid # the mirrored evid may not be a level
+  }
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
-    for (.r in which(.isDose)) {
-      if (!identical(.cmtN[.r], .jm$stateJ)) {
-        next
-      }
+    for (.r in which(.dose & .to %in% .jm$stateJ)) {
       .row <- .ev[.r, , drop = FALSE]
-      .row[[.cmtCol]] <- .jm$sensCmt
+      if (!.clDose[.r]) {
+        .row[[.cmtCol]] <- .jm$sensCmt
+      }
       # a plain bolus: a mirrored reset (evid 4) or steady state (ss) record
       # would reset or re-solve the real compartments again
       # (with no evid column the nonzero amt makes it a dose)
       if (!is.null(.nm("evid"))) {
-        .row[[.nm("evid")]] <- 1L
+        .row[[.nm("evid")]] <- if (.clDose[.r]) {
+          .rxDelayJumpClassicBolus(match(.jm$sensCmt, st))
+        } else {
+          1L
+        }
       }
       if (!is.null(.nm("ss"))) {
         .row[[.nm("ss")]] <- 0L
@@ -958,14 +1023,6 @@
   }
   if (nrow(.add) == 0L) {
     return(events)
-  }
-  if (is.numeric(.cmtV)) {
-    # the mirrored rows name their compartment, so name every row's compartment
-    # (a numeric cmt the model's states cannot name is left to the translator)
-    if (any(!is.na(.cmtV) & is.na(.cmtN))) {
-      return(events)
-    }
-    .ev[[.cmtCol]] <- .cmtN
   }
   rbind(.ev, .add)
 }
