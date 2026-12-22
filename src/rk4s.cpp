@@ -524,15 +524,14 @@ static void rk4sDoseAmtFt(rx_solve *rx, rx_solving_options *op, rx_solving_optio
 
 // Modeled-lag transversality of dose-like record di (see rk4sApplyEventJumps).
 static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<double> &lamR,
-    std::vector<double> &muR, int nBase, int np, const double *fx0, const double *dlag,
+    std::vector<double> &muR, int nBase, int np, const rk4sFx0 &fx0, const double *dlag,
     const double *lagDf) {
   if (lagDf && !ISNAN(lagDf[di * nBase])) {
     double sc = 0.0;                          // lambda^T (f- - f+)
     for (int i = 0; i < nBase; ++i) sc += lamR[i] * lagDf[di * nBase + i];
     for (int p = 0; p < np; ++p) muR[p] += dlag[d.cmt * np + p] * sc;
-  } else if (fx0) {
-    double sc = 0.0;                          // lambda^T F_X[:,c]
-    for (int i = 0; i < nBase; ++i) sc += lamR[i] * fx0[i * nBase + d.cmt];
+  } else if (fx0.on()) {
+    const double sc = fx0.colDot(lamR.data(), nBase, d.cmt);   // lambda^T F_X[:,c]
     for (int p = 0; p < np; ++p) muR[p] += -d.amtF * dlag[d.cmt * np + p] * sc;
   }
   if (d.amtFt != 0.0 && d.cmt >= 0 && d.cmt < nBase) {   // the landed value F*amt moves with the lag too
@@ -581,20 +580,21 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
 //            term, mu += dlag[c][p] lambda^T (f(x-) - f(x+)).
 // A replace or multiply value v = F*raw adds mu += lambda_n+[c] * dv/dp first:
 // raw*dF/dp for a replace, x_c- * raw*dF/dp for a multiply (x_c- = pre).
-// fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), row-major i*nBase+j,
-// or NULL; dlag = d(lag)/dtheta block (c*np+p) or NULL.  When a bolus into cmt c has
+// fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), dense or in block form
+// (rk4sFx0), or NULL; dlag = d(lag)/dtheta block (c*np+p) or NULL.  When a bolus into cmt c has
 // a modeled lag, the dose time t_d+lag(theta) shifts with theta, adding the
 // transversality  mu += -F*amt * dlag[c][p] * (lambda^T F_X[:,c]), exact only for a
 // linear f.  With lagDf (row di = g'(x-) f(x-) - f(x+) at bolus, replace or multiply di,
 // NaN when unavailable) the exact mu += dlag[c][p] * lambda^T lagDf[di] is used instead.
 // transpose of the type 11 jump (see rk4s_dose)
 static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
-    std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np, const double *fx0) {
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np, const rk4sFx0 &fx0) {
   if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.amt, lamR[d.cmt]);
   const double *dR = db.rate();
-  if (fx0 && d.src >= 0 && d.src < nBase) {
-    double sc = 0.0;
-    for (int i = 0; i < nBase; ++i) sc += lamR[i] * (d.fxT.empty() ? fx0[i * nBase + d.cmt] : d.fxT[i]);
+  if (fx0.on() && d.src >= 0 && d.src < nBase) {
+    double sc = 0.0;   // (fxT: a stop at the end of the solve has its own J column)
+    if (d.fxT.empty()) sc = fx0.colDot(lamR.data(), nBase, d.cmt);
+    else for (int i = 0; i < nBase; ++i) sc += lamR[i] * d.fxT[i];
     for (int p = 0; p < np; ++p) {
       double dt = 0.0;
       if (db.haveDf) dt += d.raw * db.F(di)[d.src * np + p];
@@ -603,14 +603,6 @@ static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vec
     }
   }
   if (dR && d.wT != 0.0) rk4sMuAdd(muR, dR + d.cmt * np, np, -d.wT, lamR[d.cmt]);
-}
-
-// a moving-window stop (type 11) reads the stage-0 f_x column at its jump, which the block reversal does not keep
-static inline bool rk4sMovingStop(const std::vector<rk4s_dose> &doses, int nBase) {
-  for (size_t di = 0; di < doses.size(); ++di) {
-    if (doses[di].type == 11 && doses[di].src >= 0 && doses[di].src < nBase) return true;
-  }
-  return false;
 }
 
 // A moving stop at the end of the solve has no step after it, so the step's start state the other jumps read J at is
@@ -633,7 +625,7 @@ static void rk4sTerminalStopJ(std::vector<rk4s_dose> &doses, size_t nStep, int c
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
-    const double *fx0, const double *dx0,
+    const rk4sFx0 &fx0, const double *dx0,
     size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const rk4sSsMats *S2K = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
   const double *dlag = db.lag();
@@ -651,7 +643,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
-      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);   // lamR: costate of x+
+      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);   // lamR: costate of x+
       if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.raw, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
       break;
@@ -659,7 +651,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       lamR[d.cmt] = 0.0;
       break;
     case 6:
-      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);
+      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
       if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
@@ -667,10 +659,10 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
-      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);   // lamR: costate of x+
+      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);   // lamR: costate of x+
       return;
     case 10:
-      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);
+      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
       if (S2K && d.ss2 >= 0 && (size_t)d.ss2 < S2K->size() && !(*S2K)[d.ss2].empty())
         rk4sMuAddSs2(muR, lamR, (*S2K)[d.ss2].data(), nBase, np);
       break;
@@ -773,10 +765,10 @@ struct rksTableau { int s; int adaptive; int errOrder;
 // .rxOneStepCtl(): the plain solvers' step control and the small-block reversal (off: results as before)
 static int rk4sCtlOn = 0;
 
-// the small-block reversal: switched on, no modeled lag, no switched-off compartment, no F_X offset, no moving stop
-static inline bool rk4sBlkOk(const rk4sBlkLay &blk, const rk4s_doseBlocks &db, bool cxOff, const rx_solving_options *op,
-                             const std::vector<rk4s_dose> &doses, int nBase) {
-  return rk4sCtlOn && blk.on() && db.lag() == NULL && !cxOff && op->adjFxdOff < 0 && !rk4sMovingStop(doses, nBase);
+// the small-block reversal: switched on, no modeled lag, no switched-off compartment, no F_X offset
+static inline bool rk4sBlkOk(const rk4sBlkLay &blk, const rk4s_doseBlocks &db, bool cxOff,
+                             const rx_solving_options *op) {
+  return rk4sCtlOn && blk.on() && db.lag() == NULL && !cxOff && op->adjFxdOff < 0;
 }
 
 // -- LU for the Rosenbrock stage matrix W (n x n, n = nBase, small) via LAPACK
@@ -10391,7 +10383,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
-  bool useBlk = !rec.J.empty() && rk4sBlkOk(blk, db, rec.cxOff, op, doses, nBase);
+  bool useBlk = !rec.J.empty() && rk4sBlkOk(blk, db, rec.cxOff, op);
   const int bn = blk.n, nfc = nBase * bn;
   std::vector<double> Wf, FX, FC, FP, JV, Hs; std::vector<int> pivf;
   rk4sBlkPat bpat;
@@ -10523,9 +10515,14 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   for (size_t n = 0; n < nStep; ++n) if (ftAt(n)) dde.initFt(op, ind, cSub, fxOff, fpOff, eff, Ascratch, n,
     &rec.a[(n*s)*nBase]);
   rk4sBlkScratch bsc;
+  // df/dy at a step's start state for the dose jumps: stage 0's, which the block form reads from the step's J
+  auto fxStart = [&](size_t n) -> const double * {
+    const size_t k = n < nStep ? n : nStep - 1;
+    return useBlk ? &rec.J[k*nfx] : &FX[k*s*nfx];
+  };
   auto postStep = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
     infM.offBoundary(n, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, useBlk ? NULL : &FX[n*s*nfx], dx0P,
+    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, fxStart(n), dx0P,
       (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
   };
   // companion-only block form: the sets whose every block carries costate share one pass per stage. Layout: state r*bn
@@ -10722,8 +10719,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     stepBlk(n, (int)L.size(), lp.data(), mp.data());
   };
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np,
-      useBlk ? NULL : &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P,
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np, fxStart(from), dx0P,
       boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
@@ -10765,7 +10761,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   // diagonal block, built from f_x(u_i) only: factor that (s bn x s bn) once per step for every block and set.
   const rk4sBlkLay blk = rk4sBlkDetect(n, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
-  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op, doses, n);
+  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op);
   rk4sSpPat spP;
   bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk.n, blk.nb, np, spP);
   if (!useSp && blk.n < 3) useBlk = false;
@@ -11145,7 +11141,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
   // a modeled lag reads the dense F_X at the jump; a compartment switched off in the record takes the dense path,
   // which zeroes its rows; so do the delay() terms (rk4s_dde)
-  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op, doses, nBase);
+  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op);
   const int nfc = nBase * blk.n;
   // companion-only text: the stage Jacobians are the companion's value vectors (nJ per stage), read through the
   // sparse pattern (no dense fill, no per-step block check)
@@ -11239,11 +11235,18 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // jump transpose adds lambda^T S2 at each ss=2 dose's position
   rk4sSsIc ssInt;
   rk4sBlkScratch bsc;
+  // df/dy at a step's start state (stage 0) for the dose jumps
+  auto fxStart = [&](size_t n) -> rk4sFx0 {
+    const size_t k = n < nStep ? n : nStep - 1;
+    if (useSp) return rk4sFx0(spP, &JVs[0][k * nJ]);
+    if (useBlk) return rk4sFx0(&FCs[0][k * nfc], blk.n);
+    return rk4sFx0(&FXs[0][k * nfx]);
+  };
   // the post-RK part of a step (infusion off-boundary, event jumps), per set
   auto postStep = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
     infM.offBoundary(n, lamR.data(), muR);   // and the bioavailability off-boundary
     if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np,
-                                            useBlk ? NULL : &FXs[0][n * nfx], dx0P, (size_t)-1, lagDf,
+                                            fxStart(n), dx0P, (size_t)-1, lagDf,
                                             ssInt.S2K.empty() ? NULL : &ssInt.S2K);
   };
   // companion-only block form: the sets whose every block carries costate go through one pass per stage together
@@ -11411,8 +11414,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
     if (!doses.empty())
       rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np,
-                          useBlk ? NULL : &FXs[0][(from < nStep ? from : nStep - 1) * nfx],
-                          dx0P, boundaryDose[i], lagDf, ssInt.S2K.empty() ? NULL : &ssInt.S2K);
+                          fxStart(from), dx0P, boundaryDose[i], lagDf, ssInt.S2K.empty() ? NULL : &ssInt.S2K);
     ssInt.seedBoundary(from, i, lam, mu);
   };
   // interior ss=1: add lambda^T dY_ss/dp, then reset lambda := 0 (the event re-establishes a
