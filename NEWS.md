@@ -1316,13 +1316,13 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
-- `method="cvodesadj"` sensitivities of a `delay()` model after an `evid = 3` or
-  `evid = 4` reset now include the dependence on the states before the reset; it
-  was dropped without a warning (#2809).
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
   because the frozen Jacobian's dependence on the history was dropped (#2385).
+- `method="cvodesadj"` sensitivities of a `delay()` model after an `evid = 3` or
+  `evid = 4` reset now include the dependence on the states before the reset; it
+  was dropped without a warning (#2809).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
