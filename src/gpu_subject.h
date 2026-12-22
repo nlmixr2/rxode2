@@ -145,6 +145,10 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
   if (getEvid(ind, ind->ix[s->i]) == 3) {
     handleEvid3(ind, op, rx, neq, &(s->xp), &(s->xout), s->yp,
                 &(s->istate), update_inis);
+    // a reset that restarts time starts a new delay() history (rxode2#2821)
+    if (op->hasDelay && ind->delaySegNew && rxResetShift(rx, ind, ind->ix[s->i]) != 0.0) {
+      s->init |= RXGS_INIT_HIST;
+    }
   } else if (handleEvid1(&(s->i), rx, neq, s->yp, &(s->xout))) {
     handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, s->yp,
              s->xout, s->xp, ind->id, &(s->i), ind->n_all_times,
