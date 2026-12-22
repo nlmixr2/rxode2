@@ -383,7 +383,7 @@ struct lsAdjSp {
   // a dosing modifier's row (lsAdjPr reads them) out of range
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
-    return j / RXADJ_MSTEP > 3 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
+    return j / RXADJ_MSTEP > 7 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
   }
   // a dose / initial-condition row out of range
   bool badDoseRow(const int *q) const {
