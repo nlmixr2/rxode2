@@ -45,4 +45,35 @@ rxTest({
     .fd <- (.f(.m1, 1e-3)$rx__sens_cent_BY_eta__ - .f(.m1, -1e-3)$rx__sens_cent_BY_eta__) / 2e-3
     expect_equal(.f(.m2, 0)$rx__sens_cent_BY_eta_BY_th__, .fd, tolerance = 1e-5)
   })
+
+  test_that("the same for an ss = 2 record its lag moves as a whole", {
+    # with ssAtDoseTime = TRUE a lagged ss = 2 record is split at its data time and never needs esSS2LagFix()
+    .cs <- c("tcl", "th", "eta")
+    .b <- "d/dt(cent) = -exp(tcl)*cent - cent/(5 + cent)\nalag(cent) = 0.5 + th*eta"
+    .m1 <- rxode2(.b, calcSens = .cs)
+    .m2 <- rxode2(.b, calcSens = .cs, calcSens2 = .cs)
+    .t <- c(1, 4, 6, 7, 9)
+    .f <- function(m, ev, th) {
+      as.data.frame(rxSolve(m, c(tcl = -1, th = th, eta = 0), ev, atol = 1e-12, rtol = 1e-12, ssAtDoseTime = FALSE))
+    }
+    .first <- et(amt = 100, cmt = "cent")
+    .classic <- data.frame(
+      time = c(0, 5, .t),
+      evid = c(101, 120, 0 * .t),
+      amt = c(100, 60, 0 * .t),
+      ii = c(0, 12, 0 * .t)
+    )
+    .evs <- list(
+      bolus = et(.first, amt = 60, time = 5, cmt = "cent", ss = 2, ii = 12) |> et(.t),
+      infusion = et(.first, amt = 60, time = 5, cmt = "cent", rate = 40, ss = 2, ii = 12) |> et(.t),
+      `classic evid = 120` = .classic[order(.classic$time), ]
+    )
+    for (.n in names(.evs)) {
+      .ev <- .evs[[.n]]
+      .s2 <- .f(.m2, .ev, 0)
+      .fd <- (.f(.m1, .ev, 1e-3)$rx__sens_cent_BY_eta__ - .f(.m1, .ev, -1e-3)$rx__sens_cent_BY_eta__) / 2e-3
+      expect_equal(.s2$rx__sens_cent_BY_eta_BY_th__, .fd, tolerance = 1e-5, info = .n)
+      expect_equal(.s2$rx__sens_cent_BY_th_BY_eta__, .fd, tolerance = 1e-5, info = .n)
+    }
+  })
 })
