@@ -493,7 +493,7 @@ rxTest({
       .x <- .d
       .x$.rxAdded <- .v
       expect_equal(.solveB(.m, .x), .solveB(.m, .d), tolerance = 1e-6, info = class(.v))
-      expect_equal(.solveB(rxode2::rxode2(.ab), .x), c(0, 0), info = class(.v))
+      expect_equal(.solveB(rxode2::rxode2(.ab), .x)$b, c(0, 0), info = class(.v))
     }
     .t <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
     .d0 <- data.frame(id = 2, time = c(0, 1, 2), evid = 0, amt = 0)
