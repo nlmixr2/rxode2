@@ -86,8 +86,8 @@ rxTest({
       # (the steady-state solve reads dosenum() with the dose counted, the sort without it)
       .expectLag(.mod("exp(tlag)*(1 + 0.1*dosenum())"), .ev, ssAtol = 1e-12, ssRtol = 1e-12)
       .inf <- et(amt = 100, time = 1, cmt = "cent") |>
-        et(amt = 60, time = 10, rate = 30, ss = .ss, ii = 12, cmt = "cent")
-      # (the stop has no covariate of its own: it takes that of the record before it, in the order of the read)
+        et(amt = 60, time = 10, rate = 25, ss = .ss, ii = 12, cmt = "cent")
+      # (rate 25: at 30 the infusion stops 4e-4 after an observation, a kink within the difference step)
       .expectLag(.mod("exp(tlag)*WT"), .inf, methods = "liblsodaadj", wt = .wt, ssAtol = 1e-12, ssRtol = 1e-12)
     }
   })
