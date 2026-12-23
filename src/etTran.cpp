@@ -969,47 +969,12 @@ LogicalVector cmtSupportsInfusion_(IntegerVector cmt, List mv) {
 }
 
 /*
- * Determine if actual compartment can be turned off (linear cannot)
- *
- * @param cmt The compartment number provided with traditional NONMEM numbering
- *
- * @param numLin The number of linear compartments in the model
- *
- * @param numLinSens The number of linear sensitivity compartments in the model
- *
- * @param depotLin If the solved linear model has a depot compartment
- *
- * @param numCmt represents the number of compartments in the model
- *
- * @param numSens represents the number of sensitivity compartments in the model
- *
- * @return an integer that tells if this compartment supports infusion
- *
+ * Determine if actual compartment can be turned off: every compartment that takes a dose can, the linCmt() depot and
+ * central ones included (rxode2lincmt holds the amount of one that is off).  Arguments: cmtSupportsInfusion().
  */
 int cmtSupportsOff(int cmt, int numLin, int numLinSens, int depotLin, int numCmt,
                    int numSens) {
-  if (cmt == 0) return 0;
-  // For ODEs, all compartments support off
-  if (numLin == 0 && depotLin == 0) {
-    return 1;
-  }
-  // Negative values give same values as positive values
-  if (cmt < 0) {
-    // The same rules apply for negative compartments (called recursively)
-    return cmtSupportsInfusion(-cmt, numLin, numLinSens, depotLin, numCmt,
-                               numSens);
-  }
-  int numOff = 1 + depotLin;
-  int nODEsens = numSens - numLinSens;
-  int nODE = numCmt - numLin - numSens;
-
-  if (cmt <= nODE + nODEsens) {
-    // ODEs and ODE sensitivities can be turned off
-    return 1;
-  }
-  // All other compartments are linear compartments at this time, and
-  // cannot be turned off
-  return 0;
+  return cmtSupportsInfusion(cmt, numLin, numLinSens, depotLin, numCmt, numSens);
 }
 
 
@@ -3097,7 +3062,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         tmpCmt = cmt1;
       } else if (inCmt[i] < 0) {
         if (flg != 1) stop(_("steady state records cannot be on negative compartments (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
-        if (cmtSupportsOff(cmt, numLin, numLinSens, depotLin, numCmt, numSens)) {
+        if (cmtSupportsOff(-tmpCmt, numLin, numLinSens, depotLin, numCmt, numSens)) {
           flg = 30;
           tmpCmt = -tmpCmt;
         } else {

@@ -3323,6 +3323,7 @@ static inline int handle_evid(int evid, int neq,
       if (_esOn()) _esSSClearCmt(cmt);
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
+      _linCmtSensKeep(yp, op, ind, cmt, 0.0);
       // and its event sensitivities, whose forcing the ignored stop no longer
       // removes
       if (_esOn() && cmt < _rxEsNState &&
