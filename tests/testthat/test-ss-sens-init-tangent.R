@@ -26,8 +26,18 @@ rxTest({
       cont = pre(amt = 0, rate = 5, ss = 1)
     )
     solve <- function(mod, e, q, method) {
-      as.data.frame(rxSolve(mod, e, params = q, method = method, atol = 1e-12, rtol = 1e-12,
-                            ssAtol = 1e-11, ssRtol = 1e-11, maxSS = 5000, maxsteps = 1e6))
+      as.data.frame(rxSolve(
+        mod,
+        e,
+        params = q,
+        method = method,
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-11,
+        ssRtol = 1e-11,
+        maxSS = 5000,
+        maxsteps = 1e6
+      ))
     }
     central <- function(mod, e, n, col) {
       h <- 3e-5 * p[[n]]
@@ -62,5 +72,29 @@ rxTest({
         }
       }
     }
+  })
+
+  test_that("an adjoint expansion keeps an initial value of zero that is an expression", {
+    # `was` stands for the tangent of a state with an initial value: a base state of the expansion.  Set to zero again
+    # at the steady-state dose, unlike a numeric x(0)
+    .txt <- "d/dt(depot)=-ka*depot
+      d/dt(central)=ka*depot*(1+was+num)-k*central
+      d/dt(was)=0
+      d/dt(num)=0
+      was(0)=0*k
+      num(0)=0"
+    .x <- .rxAdjointExpand(.txt, c("ka", "k"))
+    expect_match(.x$text, "was\\(0\\)=0\\+0\\*")
+    .ev <- et(amt = 1, cmt = "was") |>
+      et(amt = 1, cmt = "num") |>
+      et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |>
+      et(c(2, 4, 8))
+    .s <- as.data.frame(rxSolve(rxode2(.txt), .ev, params = c(ka = 1.2, k = 0.3)))
+    .a <- as.data.frame(rxSolve(rxode2(.x$text), .ev, params = c(ka = 1.2, k = 0.3), method = "liblsodaadj"))
+    expect_equal(.s$was, c(1, 0, 0))
+    expect_equal(.s$num, c(1, 1, 1))
+    expect_equal(.a$was, .s$was)
+    expect_equal(.a$num, .s$num)
+    expect_equal(.a$central, .s$central, tolerance = 1e-5)
   })
 })
