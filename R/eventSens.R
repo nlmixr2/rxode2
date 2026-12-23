@@ -3387,7 +3387,9 @@
     rate2 = .lines2(info$derivs$rate2, "_d2RateSave"),
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
     f3 = c(
-      .lines3(info$derivs$f3, 0L),
+      ## rxEsLag() also evaluates these rows (for the alag() ones): a dose-time slot
+      ## read by f() must not count as alag() reading the history
+      gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$f3, 0L), fixed = TRUE),
       .lines3(info$derivs$lag3, 1L),
       .lines3(info$derivs$rate3, 2L),
       .lines3(info$derivs$dur3, 3L),

@@ -682,7 +682,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       any(vapply(
         params,
         function(.p) {
-          paste(symengine::D(.hold$sym, symengine::S(.rxSEres(.p)))) != "0" ||
+          paste(symengine::D(.hold$sym, .rxSEres(.p))) != "0" ||
             (length(.hold$calls) > 0L && !is.null(.rxEventSensDelayChain(NULL, .hold, .p, state)))
         },
         logical(1)
