@@ -128,15 +128,24 @@ struct rk4s_doseBlocks {
     if (haveDf) fillDf(cSub, ind, t, A, doses, dfOff);
     ind->_newind = ni0;
   }
-  // sorted position of the record whose alag() moves the record at sorted position idx: an infusion stop's start
-  static int lagIdx(rx_solving_options_ind *ind, int idx) {
-    const int raw = ind->ix[idx], r = getLagNewindRecord(ind, raw);
-    if (r != raw)
-      for (int j = idx; j-- > 0;) if (ind->ix[j] == r) return j;
-    return idx;
+  // The sorted positions whose covariates (ci) and data time (ti) the solve reads alag() with for the record at idx: an
+  // infusion stop's time is read at getLagRecord(), its covariates at its start's too with doseAtRecord and for a fixed rate in
+  // a model with f(), where the stop is set again from the start's lagged time.  A modeled stop follows its start.
+  static void lagRead(rx_solving_options_ind *ind, int idx, int &ci, int &ti) {
+    const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+    const int raw = ind->ix[idx];
+    int wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+    const bool modeled = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
+    const int r = modeled ? getLagNewindRecord(ind, raw) : getLagRecord(ind, raw);
+    ci = ti = idx;
+    if (r == raw) return;
+    while (ti > 0 && ind->ix[ti] != r) --ti;
+    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
+    if (modeled || rx->doseAtRecord || ((rx->needSort & needSortF) && wh0 == EVID0_REGULAR)) ci = ti;
   }
-  // dlag per dose, read with the covariates and newind of its data record, as getLag() reads alag(), not at the time the
-  // dose lands (an infusion stop with doseAtRecord: its start's record; a dose with no record: at the segment start)
+  // dlag per dose, read as getLag() reads alag() for its record (lagRead()), not at the time the dose lands (a dose with no
+  // record: at the segment start)
   void fillDlag(int cSub, rx_solving_options_ind *ind, double t, double *A,
                 const std::vector<rk4s_dose> &doses, int dlagOff) {
     rxAdjAssign(dlag, doses.size() * len, 0.0);
@@ -150,13 +159,15 @@ struct rk4s_doseBlocks {
       }
       prev = d.idx;
       if (d.idx >= 0) {
-        ind->idx = (ind->rx ? ind->rx : &rx_global)->doseAtRecord ? lagIdx(ind, d.idx) : d.idx;
+        int ci, ti;
+        lagRead(ind, d.idx, ci, ti);
+        ind->idx = ci;
         ind->lagParent = getAddlParentPosition(ind) + 1;
         ind->_newind = getLagNewind(ind);
         calc_lhs(cSub, NA_REAL, A, ind->lhs);   // (NA: the record's own covariates)
         for (size_t j = 0; j < len; ++j)
           if (ISNAN(ind->lhs[dlagOff + j])) {   // (a lag time that reads t)
-            calc_lhs(cSub, getAllTimes(ind, ind->ix[ind->idx]), A, ind->lhs);
+            calc_lhs(cSub, getAllTimes(ind, ind->ix[ti]), A, ind->lhs);
             break;
           }
         ind->lagParent = 0;

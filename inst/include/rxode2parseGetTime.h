@@ -67,6 +67,19 @@ static inline int getLagNewindRecord(rx_solving_options_ind *ind, int raw) {
   return infBidx == -1 ? raw : ind->idose[infBidx];
 }
 
+// The record whose alag() lags record `raw`: the start for a fixed infusion's stop
+// (handleInfusionItem(), getInfusionDurTime()), otherwise `raw`
+static inline int getLagRecord(rx_solving_options_ind *ind, int raw) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  // alag() of a data-duration stop is read at its own record without doseAtRecord
+  if (whI == EVIDF_INF_DUR && !rx->doseAtRecord) return raw;
+  int ret = getLagNewindRecord(ind, raw);
+  return ret < 0 || ret >= ind->n_all_times_orig ? raw : ret;
+}
+
 // newind of the record alag() is read for (ind->idx): 1 for the subject's
 // first data record, 2 otherwise, wherever the solve or the output pass reads
 // it (hidden and mtime() records do not count); an infusion stop reads its
