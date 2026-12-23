@@ -8,8 +8,10 @@
 #include "../inst/include/rxode2parseGetTime.h"
 #include <R_ext/Rdynload.h>
 #include "linCmtAdj.h"
+#include "timsort.h"
+#define SORT gfx::timsort
+#include "par_solve.h"  // isIgnoredDoseRecord()
 #include "../inst/include/rxTls.h"
-#include <utility>
 #include <vector>
 
 // written by the main thread before a solve, only read by the solver threads
@@ -17,9 +19,11 @@ typedef void (*tapeFn_t)(struct rx_solving_options_ind_s *, int);
 static tapeFn_t lcTape = NULL;
 static rxLcAdjCb_t adjFn = NULL;
 static void *adjCtx = NULL;
-// the f() of each bolus, replace and multiply record of the subject this thread solves, with its record number
-typedef std::vector<std::pair<int, double> > rxLcRecF;
-RX_TLS_OBJ(static, rxLcRecF, recF);
+// the dosing records of the subject this thread solves, in the order of the solve: the record, whether the solve skipped
+// it, and the f() it applied (NA for an infusion)
+struct rxLcRec { int raw; bool skip; double f; };
+typedef std::vector<rxLcRec> rxLcRecs;
+RX_TLS_OBJ(static, rxLcRecs, recs);
 
 extern "C" {
 void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx) {
@@ -35,11 +39,16 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   const int raw = ind->ix[at], keep = ind->wh0;
+  *f = NA_REAL;
+  for (size_t k = recs.size(); k-- > 0;) {
+    if (recs[k].raw != raw) continue;
+    if (recs[k].skip) return -2;
+    *f = recs[k].f;
+    break;
+  }
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
-  // a model without dose parameters has no f(); a record that was not kept is NA, never 1
-  *f = op->linCmtOriginMask == 0 ? 1.0 : NA_REAL;
-  for (size_t k = recF.size(); k-- > 0;) if (recF[k].first == raw) { *f = recF[k].second; break; }
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return raw - 1;  // its start is the record before it
   if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return -1;
   ind->wh0 = wh0;
   const int on = getInfusionStartDose(raw, rx, op, ind);
@@ -51,19 +60,26 @@ int rxLcAdjActive(void) { return adjFn != NULL; }
 
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind) {
   if (adjFn == NULL) return;
-  recF.clear();
+  recs.clear();
   lcTape(ind, 1);
 }
 
-// right after the record at ind->idx was applied: the dose history that f() may read is still the record's
-void rxLcAdjRecord(rx_solving_options_ind *ind, double t, double *yp) {
-  if (adjFn == NULL || (ind->op ? ind->op : &op_global)->linCmtOriginMask == 0) return;
-  int wh, cmt, wh100, whI, wh0;
+// before the solve handles the record at ind->idx: will it skip it (cancelled by a reset or a steady-state dose)?
+void rxLcAdjBefore(rx_solving_options_ind *ind) {
+  const int raw = ind->ix[ind->idx];
+  if (adjFn == NULL || getEvid(ind, raw) < 100) return;
+  recs.push_back(rxLcRec{raw, isIgnoredDoseRecord(ind, raw) != 0, NA_REAL});
+}
+
+// right after it was handled: the dose history that f() may read is still the record's
+void rxLcAdjAfter(rx_solving_options_ind *ind, double t, double *yp) {
   const int raw = ind->ix[ind->idx], evid = getEvid(ind, raw);
-  if (evid < 100) return;
+  if (adjFn == NULL || evid < 100 || recs.empty() || recs.back().raw != raw || recs.back().skip) return;
+  int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (whI != EVIDF_NORMAL && whI != EVIDF_REPLACE && whI != EVIDF_MULT) return;
-  recF.push_back(std::make_pair(raw, getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp)));
+  const bool hasF = (ind->op ? ind->op : &op_global)->linCmtOriginMask != 0;
+  recs.back().f = hasF ? getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp) : 1.0;
 }
 
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id) {

@@ -83,6 +83,32 @@ rxTest({
     .r <- .r[.r[, "on"] >= 0, ]
     expect_equal(unname(.r[, "time"]), c(5, 10))
     expect_equal(unname(.r[, "start"]), c(2, 0))
+    # a modeled duration: the stop too
+    .mod <- rxode2("dur(central) <- 3; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
+    .d <- data.frame(id = 1, time = c(1, 20), evid = 1:0, amt = c(100, 0), rate = c(-2, 0), cmt = 1)
+    .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)$recs
+    expect_equal(unname(.r[, "time"]), c(1, 4))
+    expect_equal(unname(.r[, "start"]), c(NA, 1))
+  })
+
+  test_that("a record that a reset cancels is reported as not applied", {
+    .mod <- rxode2("alag(central) <- 2; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
+    for (.evid in c(1, 5, 6)) {
+      # the record at 5 would arrive at 7, the reset at 6 cancels it; the one at 9 arrives
+      .d <- data.frame(
+        id = 1,
+        time = c(0, 5, 6, 9, 20),
+        evid = c(1, .evid, 3, .evid, 0),
+        amt = c(100, 0.4, 0, 0.4, 0),
+        cmt = 1
+      )
+      .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)$recs
+      expect_equal(unname(.r[, "time"]), c(2, 7, 11), label = paste("evid", .evid))
+      expect_equal(unname(.r[, "on"]), c(-1, -2, -1), label = paste("evid", .evid))
+      expect_equal(unname(.r[, "f"]), c(1, NA, 1), label = paste("evid", .evid))
+      .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L, resetCancelsPending = FALSE)$recs
+      expect_equal(unname(.r[, "on"]), c(-1, -1, -1), label = paste("evid", .evid, "not cancelled"))
+    }
   })
 
   test_that("a disarmed hook and a model with ODEs do not run it", {

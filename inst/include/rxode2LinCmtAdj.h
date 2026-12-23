@@ -10,9 +10,13 @@
  * rxode2 never reads the tape, so its layout is rxode2lincmt's own.
  *
  * rxode2LinCmtDoseRec(ind, at, f), pointer slot 150 (rxode2lincmt finds it by name), says what the solve did with the
- * dosing record at sorted position at: *f is the f() it applied to a bolus, replace or multiply record, kept while the
- * subject was solved (1 in a model without dose parameters, NA for every other record); the return value is the record of the data that started the infusion this one stops, -1
- * when it stops none.  Call it on the thread that solves the subject, during its solve or in cb. */
+ * dosing record at sorted position at, as noted while the subject was solved.  It returns
+ *   -2     the solve did not apply the record (a reset or a steady-state dose cancelled it); *f is NA;
+ *   >= 0   the record is the stop of an infusion (given or modeled rate or duration): the record that started it;
+ *   -1     the record was applied and stops no infusion, or its start is not known.
+ * *f is the f() the solve applied to a bolus, replace or multiply record (1 in a model without dose parameters).  It is
+ * NA for an infusion record and for a record that was not noted (a dose rxode2 pushed itself): not known, which is not
+ * the same as not applied.  Call it on the thread that solves the subject, during its solve or in cb. */
 #if defined(__cplusplus)
 extern "C" {
 #endif

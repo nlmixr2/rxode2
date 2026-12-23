@@ -8,7 +8,8 @@ void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx);
 int rxLcAdjActive(void);
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind);
 int rxode2LinCmtDoseRec(struct rx_solving_options_ind_s *ind, int at, double *f);
-void rxLcAdjRecord(struct rx_solving_options_ind_s *ind, double t, double *yp);
+void rxLcAdjBefore(struct rx_solving_options_ind_s *ind);
+void rxLcAdjAfter(struct rx_solving_options_ind_s *ind, double t, double *yp);
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id);
 #if defined(__cplusplus)
 }
