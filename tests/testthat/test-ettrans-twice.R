@@ -439,4 +439,60 @@ rxTest({
     expect_equal(.f(.t), .f(.d), tolerance = 1e-6)
     expect_equal(.f(as.data.frame(rxode2::etTrans(.t, .l, addCmt = TRUE, allTimeVar = TRUE))), .f(.d), tolerance = 1e-6)
   })
+
+  test_that("marked doses of the same split written differently, or with more targets, are not split again", {
+    .three <- paste0(.ab, "d/dt(cc) <- -0.1*cc")
+    .mm <- function(x) rxode2::rxode2(paste0(x, .three))
+    .s <- function(m, x) {
+      rxode2::rxSolve(m, events = x, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")[, c("a", "b", "cc")]
+    }
+    .d <- data.frame(id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), amt = c(100, 0, 0), rate = 0, cmt = "a")
+    .inf <- .d
+    .inf$rate[1] <- 50
+    for (.p in list(
+      c("splitBolus(a, b, a)", "splitBolus(a, a, b)"),
+      c("splitBolus(a, a, b)", "splitBolus(a, b, a)"),
+      c("splitBolus(a, a, cc, b)", "splitBolus(a, a, b, cc)"),
+      c("splitBolus(a, a, b, cc)", "splitBolus(a, a, b)"),
+      c("splitInfusion(a, b, a)", "splitInfusion(a, a, b)"),
+      c("splitInfusionBolus(a, a, b)", "splitBolus(a, a, b)")
+    )) {
+      .from <- .mm(.p[1])
+      .to <- .mm(.p[2])
+      .x <- if (startsWith(.p[1], "splitInfusion(")) .inf else .d
+      .t <- as.data.frame(rxode2::etTrans(.x, .from, addCmt = TRUE))
+      # the table holds what the first model made of the dose
+      .ref <- .s(.from, .x)
+      .info <- paste(.p, collapse = " -> ")
+      expect_equal(.s(.to, .t), .ref, tolerance = 1e-6, info = .info)
+      # and again, with the marks of both directives in one table
+      .t2 <- as.data.frame(rxode2::etTrans(.t, .to, addCmt = TRUE))
+      expect_equal(.s(.to, .t2), .ref, tolerance = 1e-6, info = .info)
+      expect_equal(.s(.from, .t2), .ref, tolerance = 1e-6, info = .info)
+    }
+  })
+
+  test_that("the mark of an etTrans() object is not read once its rows are reordered", {
+    .m <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab))
+    .m2 <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab, "zz <- 1"))
+    .d <- data.frame(id = 1, time = c(0.5, 1, 0, 3), evid = c(0, 0, 1, 0), amt = c(0, 0, 100, 0))
+    .d <- .d[order(.d$time), ]
+    .x <- rxode2::etTrans(.d, .m, addCmt = TRUE)
+    expect_equal(.solveB(.m2, .x[rev(seq_len(nrow(.x))), ]), .solveB(.m, .d), tolerance = 1e-6)
+  })
+
+  test_that("a text column .rxAdded is the user's own; a table without a split dose has the column too", {
+    .m <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab))
+    .d <- data.frame(id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), amt = c(100, 0, 0))
+    for (.v in list("x", factor("x"), TRUE)) {
+      .x <- .d
+      .x$.rxAdded <- .v
+      expect_equal(.solveB(.m, .x), .solveB(.m, .d), tolerance = 1e-6, info = class(.v))
+      expect_equal(.solveB(rxode2::rxode2(.ab), .x), c(0, 0), info = class(.v))
+    }
+    .t <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
+    .d0 <- data.frame(id = 2, time = c(0, 1, 2), evid = 0, amt = 0)
+    .t0 <- as.data.frame(rxode2::etTrans(.d0, .m, addCmt = TRUE))
+    expect_identical(names(.t0), names(.t))
+  })
 })

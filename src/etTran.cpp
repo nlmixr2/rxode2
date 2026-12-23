@@ -1884,9 +1884,12 @@ static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
 // The ".rxAdded" column of a translated table (see rxEtTransAsDataFrame_()): 1
 // for a record that etTrans() added, plus 2 times the id of the split directive
 // (etTransSplitId()) the row's doses went through.  -1 when there is none.
-static inline int etTransAddedCol(const CharacterVector &lName) {
+// A column of that name that is not numeric is the user's own.
+static inline int etTransAddedCol(const List &inData, const CharacterVector &lName) {
   for (int c = lName.size(); c--;) {
-    if (!strcmp(CHAR(STRING_ELT(lName, c)), ".rxadded")) return c;
+    if (strcmp(CHAR(STRING_ELT(lName, c)), ".rxadded")) continue;
+    SEXP col = inData[c];
+    if (TYPEOF(col) == REALSXP || (TYPEOF(col) == INTSXP && !Rf_isFactor(col))) return c;
   }
   return -1;
 }
@@ -1894,7 +1897,7 @@ static inline int etTransAddedCol(const CharacterVector &lName) {
 // By input row, whether the column marks it as added; so is a row bound to it (NA)
 static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
   std::vector<char> added(Rf_xlength(inData[0]), 0);
-  int c = etTransAddedCol(lName);
+  int c = etTransAddedCol(inData, lName);
   if (c == -1) return added;
   NumericVector col = as<NumericVector>(inData[c]);
   for (int i = col.size(); i--;) added[i] = ISNAN(col[i]) || (((int)col[i]) & 1);
@@ -1905,16 +1908,11 @@ static std::vector<char> etTransAddedRows(const List &inData, const CharacterVec
 // `known` is false for a table that does not say so
 static std::vector<int> etTransSplitRows(const List &inData, const CharacterVector &lName, bool &known) {
   std::vector<int> ret(Rf_xlength(inData[0]), 0);
-  int c = etTransAddedCol(lName);
-  SEXP att = Rf_getAttrib(inData, Rf_install("rxSplitRows"));
-  known = true;
-  if (c != -1) {
+  int c = etTransAddedCol(inData, lName);
+  known = c != -1;
+  if (known) {
     NumericVector col = as<NumericVector>(inData[c]);
     for (int i = col.size(); i--;) ret[i] = ISNAN(col[i]) ? 0 : ((int)col[i]) >> 1;
-  } else if (TYPEOF(att) == INTSXP && Rf_length(att) == (int)ret.size()) {
-    std::copy(INTEGER(att), INTEGER(att) + ret.size(), ret.begin());
-  } else {
-    known = false;
   }
   return ret;
 }
@@ -1928,9 +1926,13 @@ static inline int etTransSplitId(int kind, const IntegerVector &cmts) {
 }
 
 // The attribute "rxSplitRows": by output row, the mark of its record (records
-// added after the split have none)
-static void etTransMarkSplit(List &lstF, const std::vector<int> &splitMark, const std::vector<int> &idxOutput) {
-  if (std::all_of(splitMark.begin(), splitMark.end(), [](int v) { return v == 0; })) return;
+// added after the split have none).  Only rxEtTransAsDataFrame_() reads it: it
+// does not follow the rows when they are reordered.  A model with a split
+// directive sets it also when nothing was split, so that its tables have the
+// same columns.
+static void etTransMarkSplit(List &lstF, const std::vector<int> &splitMark, const std::vector<int> &idxOutput,
+                             bool splitModel) {
+  if (!splitModel && std::all_of(splitMark.begin(), splitMark.end(), [](int v) { return v == 0; })) return;
   std::vector<int> ret;
   for (int q : idxOutput) {
     if (q != -1) ret.push_back(q >= 0 && q < (int)splitMark.size() ? splitMark[q] : 0);
@@ -4111,19 +4113,28 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     bool ssPromoteWarned = false;
     // The doses that are split already (a translated table translated again):
     // the directive is not applied a second time.  The table says which, or
-    // the records tell.
+    // the records tell: without the column, and for the doses another split
+    // directive marked (the same split written differently, or more targets).
     const int splitId = etTransSplitId(splitKind, splitCmts);
     std::vector<char> isSplit(evid.size(), 0);
+    bool guess = !splitKnown;
     if (splitKnown) {
-      for (int j = (int)evid.size(); j--;) isSplit[j] = splitMark[j] == splitId;
-    } else if (anyClassicEvid) {
+      for (int j = (int)evid.size(); j--;) {
+        isSplit[j] = splitMark[j] == splitId;
+        guess = guess || (splitMark[j] != 0 && !isSplit[j]);
+      }
+    }
+    if (guess && anyClassicEvid) {
+      // with a column, only marked doses can be copies
       std::vector<char> internal(evid.size(), 0);
       for (int j = (int)evid.size(); j--;) {
-        internal[j] = idxInput[j] >= 0 && idxInput[j] < (int)inEvid.size() && inEvid[idxInput[j]] >= 100;
+        internal[j] = idxInput[j] >= 0 && idxInput[j] < (int)inEvid.size() && inEvid[idxInput[j]] >= 100 &&
+          (!splitKnown || splitMark[j] != 0);
       }
       int promoteSelf = 0;
       for (int k = 1; k < splitN; ++k) if (splitCmts[k] == splitSrc && promote[k]) promoteSelf = promote[k];
-      isSplit = etTransGuessSplit(id, time, evid, amt, internal, splitCmts, promoteSelf, copyEvid);
+      std::vector<char> found = etTransGuessSplit(id, time, evid, amt, internal, splitCmts, promoteSelf, copyEvid);
+      for (int j = (int)evid.size(); j--;) isSplit[j] |= found[j];
     }
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
@@ -5329,7 +5340,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
   }
   etTransMarkNotData(lstF, mvFlags, idxOutput, idxInput, recImplied, evid, inData, lName);
-  etTransMarkSplit(lstF, splitMark, idxOutput);
+  etTransMarkSplit(lstF, splitMark, idxOutput, splitKind >= 0);
   if (pkSkipRows.size() > 0) {
     std::reverse(pkSkipRows.begin(), pkSkipRows.end());
     Rf_setAttrib(lstF, Rf_install("rxPkSkip"), wrap(pkSkipRows));
