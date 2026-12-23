@@ -1856,12 +1856,36 @@ static std::vector<char> etTransDataRecords(const std::vector<int> &idxOutput,
 
 // By input row, whether the "rxAdded" column of a translated table (see
 // rxEtTransAsDataFrame_()) marks it as added; so is a row bound to it (NA)
-static std::vector<char> etTransAddedRows(const List &inData, int addedCol) {
+static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
   std::vector<char> added(Rf_xlength(inData[0]), 0);
-  if (addedCol == -1) return added;
-  NumericVector col = as<NumericVector>(inData[addedCol]);
-  for (int i = col.size(); i--;) added[i] = !(col[i] == 0.0);
+  for (int c = lName.size(); c--;) {
+    if (strcmp(CHAR(STRING_ELT(lName, c)), "rxadded")) continue;
+    NumericVector col = as<NumericVector>(inData[c]);
+    for (int i = col.size(); i--;) added[i] = !(col[i] == 0.0);
+  }
   return added;
+}
+
+// lag()/lead() of a covariate or of time count one record per input row: for a
+// model that reads one, the attribute "rxNotData" lists the other rows of the
+// table (1-based)
+static void etTransMarkNotData(List &lstF, const IntegerVector &mvFlags,
+                               const std::vector<int> &idxOutput,
+                               const std::vector<int> &idxInput,
+                               const std::vector<char> &recImplied,
+                               const std::vector<int> &evid,
+                               const List &inData, const CharacterVector &lName) {
+  if (mvFlags.size() <= RxMvFlag_recLag || mvFlags[RxMvFlag_recLag] == 0) return;
+  std::vector<char> isData = etTransDataRecords(idxOutput, idxInput, recImplied, evid,
+                                                etTransAddedRows(inData, lName));
+  std::vector<int> rows;
+  int row = 0;
+  for (int q : idxOutput) {
+    if (q == -1) continue;
+    row++;
+    if (!isData[q]) rows.push_back(row);
+  }
+  Rf_setAttrib(lstF, Rf_install("rxNotData"), wrap(rows));
 }
 
 //' Event translation for rxode2
@@ -2106,7 +2130,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int i, idCol = -1, evidCol=-1, timeCol=-1, amtCol=-1, cmtCol=-1,
     dvCol=-1, ssCol=-1, rateCol=-1, addlCol=-1, iiCol=-1, durCol=-1, j,
     mdvCol=-1, dvidCol=-1, censCol=-1, limitCol=-1, methodCol = -1,
-    idIcovCol = -1, addedCol = -1;
+    idIcovCol = -1;
   bool amtExplicit = false;
   bool hasMixest = false;
   bool hasMixUnif = false;
@@ -2180,7 +2204,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     else if (tmpS == "cens") censCol=i;
     else if (tmpS == "limit") limitCol=i;
     else if (tmpS == "method") methodCol=i;
-    else if (tmpS == "rxadded") addedCol=i;
     else if (nmix > 0 && tmpS == "mixest") {
       // add it to the parameters
       if (hasMixUnif) stop(_("cannot have both 'mixest' and 'mixunif' in the same dataset"));
@@ -4702,18 +4725,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                      (mvFlags.size() > RxMvFlag_pkTime && mvFlags[RxMvFlag_pkTime] != 0) ||
                      (mvNeedSort & (needSortRate | needSortDur)) != 0) &&
     recImplied.size() == idxInput.size();
-  // lag()/lead() of a covariate or of time count one record per input row
-  bool needData = mvFlags.size() > RxMvFlag_recLag && mvFlags[RxMvFlag_recLag] != 0;
-  std::vector<char> isData;
-  if (needData) {
-    isData = etTransDataRecords(idxOutput, idxInput, recImplied, evid,
-                                etTransAddedRows(inData, addedCol));
-  }
-  std::vector<int> notDataRows;
   for (i =idxOutput.size(); i--;){
     if (idxOutput[i] != -1) {
       jj--;
-      if (needData && !isData[idxOutput[i]]) notDataRows.push_back(jj + 1);
       if (needPkSkip && recImplied[idxOutput[i]]) {
         pkSkipRows.push_back(jj + 1);
         if (needAddlRep && recImplied[idxOutput[i]] == 2) {
@@ -5144,10 +5158,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (infPairAttr.size() > 0) {
     Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
   }
-  if (needData) {
-    std::reverse(notDataRows.begin(), notDataRows.end());
-    Rf_setAttrib(lstF, Rf_install("rxNotData"), wrap(notDataRows));
-  }
+  etTransMarkNotData(lstF, mvFlags, idxOutput, idxInput, recImplied, evid, inData, lName);
   if (pkSkipRows.size() > 0) {
     std::reverse(pkSkipRows.begin(), pkSkipRows.end());
     Rf_setAttrib(lstF, Rf_install("rxPkSkip"), wrap(pkSkipRows));
