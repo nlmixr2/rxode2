@@ -1760,6 +1760,17 @@ static inline int _esIdx2(int ns, int np, int np2, int p, int q, int k) {
   }
   return _rxEsUseCalcJac ? ns * (1 + np) + k + ns * (p * np2 + q) : ns * (1 + np) + k + ns * (p + q * np);
 }
+// Whether a derivative of any order moves a dose's alag(): its n first ones l,
+// and with np2 > 0 the calcSens2 ones lq and the n x np2 mixed ones l2.  The
+// first ones alone do not tell: 0.5 + th * eta at th = eta = 0 has only the
+// mixed one.
+static inline int _esLagMoves(const double *l, int n, const double *lq,
+                              const double *l2, int np2) {
+  for (int i = 0; i < n; i++) if (l[i] != 0.0) return 1;
+  for (int i = 0; i < np2; i++) if (lq[i] != 0.0) return 1;
+  for (int i = 0; i < n * np2; i++) if (l2[i] != 0.0) return 1;
+  return 0;
+}
 // Compartments needed through the second-order block.
 static inline int _esNeed2(int ns, int np, int np2) {
   if (_rxEsSym > 0 && _rxEsI2 != NULL) return _rxEsI2Need;
@@ -3082,16 +3093,15 @@ static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
 // alag() derivatives of this dose and, when they move it, the full
 // right-hand side before it; 1 when the dose time moves.
 static inline int _esTlLag(_esTl *s) {
-  int c = s->c, np = s->np, np2 = s->np2, moves = 0;
+  int c = s->c, np = s->np, np2 = s->np2;
   rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
-  for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
   if (np2 > 0) {
     rxEsLag(dLagQEs, s->id, s->xout, s->yp, s->LQ);
     rxEsLag(d2LagEs, s->id, s->xout, s->yp, s->L2);
-    for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
   }
   s->ind->esTlUsed = 0;
-  return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
+  return _esLagMoves(s->L + c * np, np, s->LQ + c * np2, s->L2 + c * np * np2, np2) &&
+    !_rxEsUseCalcJac && !s->ind->doSS &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
 
@@ -4318,12 +4328,8 @@ static inline int handle_evid(int evid, int neq,
               }
               for (int _p = 0; _p < _np; _p++) {
                 double _esDLagP2 = _esDLagB2[cmt * _np + _p];
-                // (nor on both first derivatives: 0.5 + th * eta at th = eta = 0
-                // has only the mixed one)
-                const double *_esD2LagP = _esD2LagB + (cmt * _np + _p) * _np2;
-                int _esAnyD2Lag = 0;
-                for (int _qq = 0; _qq < _np2 && !_esAnyD2Lag; _qq++) _esAnyD2Lag = _esD2LagP[_qq] != 0.0;
-                if (_esDLagP2 == 0.0 && !_esAnyLagQ && !_esAnyD2Lag) continue;
+                if (!_esLagMoves(&_esDLagP2, 1, _esDLagQB + cmt * _np2,
+                                 _esD2LagB + (cmt * _np + _p) * _np2, _np2)) continue;
                 // Leibniz term prerequisite: g+ - g- = dS^p_./dt|post -
                 // dS^p_./dt|pre, computed ONCE per active p (independent of
                 // q). ODE: two real dydt() evaluations (handles state-

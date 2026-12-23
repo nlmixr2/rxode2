@@ -15,7 +15,11 @@ rxTest({
       bolus = .bol,
       infusion = et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 50),
       replace = et(.bol, amt = 10, time = 2, cmt = "cent", evid = 5),
-      multiply = et(.bol, amt = 0.5, time = 2, cmt = "cent", evid = 6)
+      multiply = et(.bol, amt = 0.5, time = 2, cmt = "cent", evid = 6),
+      `ss = 1` = et(amt = 60, cmt = "cent", ss = 1, ii = 12),
+      `ss = 2` = et(amt = 100, cmt = "cent", ss = 1, ii = 12) |> et(amt = 60, time = 5, cmt = "cent", ss = 2, ii = 12),
+      `ss = 2 infusion` = et(amt = 100, cmt = "cent", ss = 1, ii = 12) |>
+        et(amt = 60, time = 5, cmt = "cent", rate = 40, ss = 2, ii = 12)
     )
     .h <- 1e-3
     for (.n in names(.evs)) {
@@ -27,5 +31,18 @@ rxTest({
       expect_equal(.s2$rx__sens_cent_BY_eta_BY_th__, .fd, tolerance = 1e-5, info = .n)
       expect_equal(.s2$rx__sens_cent_BY_th_BY_eta__, .fd, tolerance = 1e-5, info = .n)
     }
+  })
+
+  test_that("the same with a right-hand side that reads tad()", {
+    .cs <- c("tcl", "th", "eta")
+    .b <- "ka <- 0.5\nif (tad() > 0) ka <- 0.5 + 0.3*exp(-tad())\nd/dt(cent) = -ka*cent\nalag(cent) = 0.5 + th*eta + 0*tcl"
+    .m1 <- rxode2(.b, calcSens = .cs)
+    .m2 <- rxode2(.b, calcSens = .cs, calcSens2 = .cs)
+    .ev <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent") |> et(c(1, 4, 7, 9))
+    .f <- function(m, th) {
+      as.data.frame(rxSolve(m, c(tcl = -1, th = th, eta = 0), .ev, atol = 1e-12, rtol = 1e-12))
+    }
+    .fd <- (.f(.m1, 1e-3)$rx__sens_cent_BY_eta__ - .f(.m1, -1e-3)$rx__sens_cent_BY_eta__) / 2e-3
+    expect_equal(.f(.m2, 0)$rx__sens_cent_BY_eta_BY_th__, .fd, tolerance = 1e-5)
   })
 })
