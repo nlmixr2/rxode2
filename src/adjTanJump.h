@@ -471,8 +471,9 @@ struct rxAdjRecList {
   bool pushedAt(const rxAdjHit &h, double t, double sg) const {
     const double tol = 1e-12 * std::max(1.0, std::max(h.ss.ii, fabs(t)));   // (as rxAdjPer::near())
     for (int j = h.push0; j < h.push1; ++j) {
-      int wh, c, wh100, whI, wh0; getWh(getEvid(ind, -1 - j), &wh, &c, &wh100, &whI, &wh0);
-      if (c == h.c && sg * getDose(ind, -1 - j) > 0.0 && fabs(getAllTimes(ind, -1 - j) - t) <= tol) return true;
+      const int cur = -1 - j;   // (these are macros that take a name, not an expression)
+      int wh, c, wh100, whI, wh0; getWh(getEvid(ind, cur), &wh, &c, &wh100, &whI, &wh0);
+      if (c == h.c && sg * getDose(ind, cur) > 0.0 && fabs(getAllTimes(ind, cur) - t) <= tol) return true;
     }
     return false;
   }
