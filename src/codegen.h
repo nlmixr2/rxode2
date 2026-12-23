@@ -224,7 +224,7 @@ static inline void printParamLags(char *buf, int *j, int i) {
   sAppendN(&sbOut, "1\n", 2);
   sAppendN(&sbOut, "#define last_", 13);
   doDot(&sbOut, buf);
-  sAppend(&sbOut, "1(x) _getParCov(_cSub, _solveData, %d, (&_solveData->subjects[_cSub])->n_all_times - 1)\n", *j);
+  sAppend(&sbOut, "1(x) _getParCov(_cSub, _solveData, %d, 2147483647)\n", *j);
 
   sAppendN(&sbOut, "#undef lead_", 12);
   doDot(&sbOut, buf);

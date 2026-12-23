@@ -853,6 +853,8 @@ extern "C" double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx0)
   if (idx0 == NA_INTEGER){
     idx=0;
     if (getEvid(ind, ind->ix[idx]) == 9) idx++;
+  } else if (idx0 == INT_MAX) { // last()
+    idx=ind->n_all_times - 1;
   } else if (idx0 >= ind->n_all_times) {
     return NA_REAL;
   } else {
@@ -863,12 +865,17 @@ extern "C" double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx0)
     for (int k = op->ncov; k--;){
       if (op->par_cov[k] == parNo+1){
         double *y = ind->cov_ptr + ind->n_all_times_orig*k;
-        // a pushed record has no value; use the nearest data record before it
-        // (or after it, when none is before)
-        int i = idx;
-        while (i > 0 && rxPushedRec(ind->ix, i, ind->n_all_times_orig)) i--;
-        while (i < ind->n_all_times-1 && rxPushedRec(ind->ix, i, ind->n_all_times_orig)) i++;
-        return rxCovRec(y, ind->ix[i], ind->n_all_times_orig);
+        // Records rxode2 adds (infusion stops, addl repeats, mtime(), pushed
+        // doses) have no value: lag() and lead() count only records with one;
+        // first() and last() take the nearest one
+        int rel = idx0 != NA_INTEGER && idx0 != INT_MAX && idx != ind->idx;
+        int step = rel ? (idx > ind->idx ? 1 : -1) : (idx0 == INT_MAX ? -1 : 1);
+        int left = rel ? abs(idx - ind->idx) : 1;
+        for (int i = rel ? ind->idx + step : idx; i >= 0 && i < ind->n_all_times; i += step) {
+          double v = rxCovRec(y, ind->ix[i], ind->n_all_times_orig);
+          if (!ISNAN(v) && --left == 0) return v;
+        }
+        return NA_REAL;
       }
     }
   }
