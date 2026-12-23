@@ -67,6 +67,15 @@ rxTest({
     ))
   })
 
+  test_that("one infusion running and one still to land at the same reset, and one given after it", {
+    .ev <- .inf(-2, 0) |>
+      et(amt = 30, cmt = "center", rate = -2, time = 2) |>
+      et(time = 2.5, evid = 3) |>
+      et(amt = 40, cmt = "center", rate = -2, time = 3) |>
+      .depot(2.7)
+    .expectFd(list(mixed = list(txt = paste0(.base, .dur, .lag), ev = .ev, p = c(.pD, .tl))))
+  })
+
   test_that("a lagged steady-state modeled infusion stays refused, not wrong", {
     # its lagged start is ignored by its own steady-state solve, not cancelled
     .txt <- paste0(.base, .dur, .lag)
