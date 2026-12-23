@@ -1832,6 +1832,11 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
   }
 }
 
+// Which record stands for an input row first, see etTransNotDataRows()
+static inline int etTransRowRank(int evid) {
+  return evid == 8 ? 0 : (evid == 2 ? 1 : 2);
+}
+
 // The one record that stands for each input row: the record at its data time
 // when alag() adds one (evid 8; knots false ignores these), else its evid 2
 // record (its compartment records are not in the output), else the first that is
@@ -1847,7 +1852,7 @@ static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
   bool hasImplied = recImplied.size() == idxInput.size();
   for (int pass = knots ? 0 : 1; pass < 3; ++pass) {
     for (int q : idxOutput) {
-      if (q < 0 || (evid[q] == 8 ? 0 : evid[q] == 2 ? 1 : 2) != pass) continue;
+      if (q < 0 || etTransRowRank(evid[q]) != pass) continue;
       int row = idxInput[q];
       if (row < 0 || (hasImplied && recImplied[q])) continue;
       if (!seen[row]) isData[q] = seen[row] = 1;
