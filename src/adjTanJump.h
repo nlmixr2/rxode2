@@ -246,7 +246,7 @@ struct rxAdjLog : rxApplied {
   static void hit(rxApplied *log, rx_solving_options_ind *ind, double t, const rxSsApplied *ss) {
     std::vector<rxAdjHit> &h = static_cast<rxAdjLog *>(log)->hits;
     if (ss != NULL) {
-      if (!h.empty()) { h.back().push1 = ind->extraDoseN[0]; h.back().ss = *ss; h.back().more.assign(ss->more, ss->more + ss->nMore); }
+      if (!h.empty()) { h.back().push1 = ind->extraDoseN[0]; h.back().ss = *ss; rxMemAssign(adjointSweep, h.back().more, ss->more, ss->more + ss->nMore); }
       return;
     }
     if (!h.empty()) h.back().after = rateAt(ind, h.back().c);   // (no rate changes between two of them)
@@ -794,6 +794,9 @@ struct rxAdjRecList {
   // whether a constant state of an infusion that lasts ii has terms of its interval: its end or its rate moves, or the
   // record lands later as a whole
   bool flatMoves(const rxAdjPer &Q) const { return Q.ii > 0.0 && (perMoves(Q) || (Q.whole && Q.sh >= 0)); }
+  // whether an eta moves an ss = 1 record that lands later as a whole: a state that keeps its value from before the dose
+  // then has second-order terms that are not formed (the engines decline it)
+  bool wholeEta(const rxAdjPer &Q) const { return Q.whole && Q.sh >= 0 && etaMoves(Q.c, lag.at(Q.rec)); }
   // the interval forward, as the event sensitivities of the solve move the tangents: the input rates while n of its
   // infusions run, and the jump of the tangents z at the entry i (F: its dF block, NULL: none)
   void perRates(const rxAdjPer &Q, int n, double *rate) const {

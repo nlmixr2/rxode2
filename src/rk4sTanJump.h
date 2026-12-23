@@ -98,7 +98,7 @@ struct rk4sTanEng : rk4sTan {
       // keeps the engine's term, with the rate of the infusion that ends there (its stop is an entry)
       const rxAdjPer *Q = jl.winOk ? jl.perAt(d.src) : NULL;
       for (rk4s_dose *q = &doses[d.n0]; Q != NULL && Q->whole && q != &d; ++q) {
-        if (q->type == 8) q->ssLag = false;
+        if (q->type == 8) q->shifted = Q->sh >= 0;
         if (q->type == 10) q->ended = jl.ssEnded(d.src);
       }
       bool own; d.src = entryOf(d, own);

@@ -4599,7 +4599,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int i = 0; i < nBx; ++i) if (ssFm[i] != 0.0) aJ.push_back({i, ssFm[i]});
         addQ(P, V, aJ, ssDl.data(), 1.0, muK);
       };
-      auto ssLagL = [&](const XPlan &P, const double *V, const lsAdjEv &E, double tBack, const double *yBack, int sgi, bool lagMap) {
+      auto ssLagL = [&](const XPlan &P, const double *V, const lsAdjEv &E, double tBack, const double *yBack, int sgi, bool lagMap,
+                        bool shifted = false) {
         ssDl.clear();
         if (!E.ssLag || op->adjDlagOff < 0 || E.cmt < 0 || E.cmt >= nBase) { preState(E, yEv); return; }
         if (lagMap) prBad = true;
@@ -4625,7 +4626,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           ssFm[i] -= df1[i];
           if (df1[i] != 0.0) aJ.push_back({i, df1[i]});
         }
-        addQ(P, V, aJ, ssDl.data(), 1.0, muK);
+        if (!shifted) addQ(P, V, aJ, ssDl.data(), 1.0, muK);
       };
       // the record of an ss = 1 dose that another one of the same time replaced (rec: its record in the data); without
       // its snapshot the costates are NaN
@@ -4760,14 +4761,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (E.type == 8) {             // ss = 1: the state becomes Y_ss(p)
             // (one that lands later as a whole: the shift of its steady state, ssOpen())
             const rxAdjPer *Q = jl.perAt(E.rec);
-            if (Q != NULL && Q->whole && Q->sh >= 0) { ssDl.clear(); preState(E, yEv); }
-            else ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
+            ssLagL(P, V, E, tBack, yBack, sgi, lagMap, Q != NULL && Q->whole && Q->sh >= 0);
             if (inner) {
               ssIcX(P, V, true, tBack, false, V, -1, ssLater ? ssOldRec(E.rec) : NULL);
               ssLater = true;
               bool on = false;   // (the search keeps something of the state before the dose)
               for (int c = 0; c < P.T; ++c) on = on || V[c] != 0.0;
               if (!on) return false;
+              if (Q != NULL && jl.wholeEta(*Q)) {
+                rk4sSsPathWarn(ind);
+                for (std::vector<double> &m : muK) std::fill(m.begin(), m.end(), R_NaN);
+              }
               ssLagB(P, V);
               continue;
             }

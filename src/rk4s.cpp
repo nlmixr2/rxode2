@@ -107,6 +107,7 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
                    double ended = 0.0;   // type 10: the rate of the regimen's infusion that ends at the record (an entry of the list)
+                   bool shifted = false; // type 8: the state it leaves has the term of the lag (rxAdjPer), only the one before it is left
                    bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
                    int idx = -1;   // sorted position of the record whose alag() moves it
                    size_t n0 = 0;        // type 13: where the entries of its record begin
@@ -9209,6 +9210,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, const rk4s_rec &rec, int 
       rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy, ir);
     }
     if (d.type == 10) fp[d.cmt] += d.ended;
+    if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
     if (d.type == 5) fm[d.cmt] = 0.0;
     else if (d.type == 6) fm[d.cmt] *= d.amt;
     else if (d.type == 8 || d.type == 10) {
@@ -10651,6 +10653,8 @@ struct rk4sSsIc {
       size_t st = (*ss1Steps)[z]; if (st == 0 || st > nStep) continue;
       eventS(cSub, ind, op, Ascratch, (*evs)[z], SssK[z]);
       if (SssK[z].size() <= rowsSize(false)) continue;
+      const rk4s_ss1Ev &E = (*evs)[z];
+      if (E.te->jl.wholeEta(E.pr.per)) { std::fill(SssK[z].begin(), SssK[z].end(), R_NaN); rk4sSsPathWarn(ind); }
       // the costate goes on through this dose: the event jumps apply it at its place among the records
       // (rk4sApplySsRows)
       if (S2K.size() < nSs2 + z + 1) rxMemResize(adjointSweep, S2K, nSs2 + z + 1);
