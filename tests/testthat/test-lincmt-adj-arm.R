@@ -3,7 +3,7 @@ rxTest({
   # the calls and the tape rows of every subject.
   test_that("the hook of the linCmt() costate sweep has its slot in the pointer table", {
     expect_identical(names(.rxode2ptrs())[150:151], c("rxode2LinCmtAdjArm", "rxode2LinCmtDoseRec"))
-    expect_identical(names(.rxode2ptrs())[154], "rxode2LinCmtAdjArmThread")
+    expect_identical(names(.rxode2ptrs())[155], "rxode2LinCmtAdjArmThread")
   })
 
   # the tape's entries come with rxode2lincmt's costate sweep; an older one has nothing to arm
