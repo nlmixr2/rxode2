@@ -1262,16 +1262,18 @@
     }
     as.name(.nm)
   }
-  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)=([^=].*)$"
+  # (`name~rhs`, a shared sub-expression's line, too: an exp() of parameters inside a sum with a state is hoisted)
+  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)([=~])([^=].*)$"
   .out <- vapply(
     lines,
     function(.l) {
       .m <- regmatches(.l, regexec(.re, .l))[[1L]]
-      if (length(.m) != 3L) {
+      if (length(.m) != 4L) {
         return(.l)
       }
-      .e <- tryCatch(parse(text = .m[3L], keep.source = FALSE)[[1L]], error = function(e) NULL)
-      if (is.null(.e)) {
+      .e <- tryCatch(parse(text = .m[4L], keep.source = FALSE)[[1L]], error = function(e) NULL)
+      if (is.null(.e) || (.m[3L] == "~" && .isC(.e))) {
+        # (a `~` line of parameters alone is a cached statement of rxode2 itself)
         return(.l)
       }
       .n0 <- length(.defs)
@@ -1279,7 +1281,7 @@
       if (is.name(.e) || length(.defs) == .n0 && identical(.r, .e)) {
         return(.l)
       }
-      paste0(.m[2L], "=", .txt(.r))
+      paste0(.m[2L], .m[3L], .txt(.r))
     },
     character(1),
     USE.NAMES = FALSE
@@ -1886,7 +1888,9 @@
   # long straight-line code: -O1 compiles faster and runs as fast as the default -O3 (debug info stays: never -g0)
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  .m <- rxode2(.txt)
+  # the parser writes the companion's Jacobian and second-derivative slots as plain outputs
+  .Call(`_rxode2_rxAdjCompParseSet`, TRUE, PACKAGE = "rxode2")
+  .m <- tryCatch(rxode2(.txt), finally = .Call(`_rxode2_rxAdjCompParseSet`, FALSE, PACKAGE = "rxode2"))
   .p2 <- rxModelVars(.m)$params
   if (!identical(.p2[seq_along(.par)], .par)) {
     stop("the VJP companion's parameters do not match the model's", call. = FALSE)
@@ -2045,7 +2049,9 @@
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
-#'   moved by a modeled `alag()` has its lag term; both engines)
+#'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
+#'   only a direction the solve carries: a tangent a pruned layout drops is zero)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2069,7 +2075,8 @@
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
     lagSsClassic = TRUE,
-    lagSsInf = TRUE
+    lagSsInf = TRUE,
+    sweepLagPairs = TRUE
   )
 }
 
