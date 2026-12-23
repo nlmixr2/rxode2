@@ -124,6 +124,10 @@ compartment.  A turn-off or turn-on (`evid=2`) acts at its data time:
 
 A classic `EVID` (101 and up) names its own compartment: a `CMT` in
 the same row is ignored, with a warning when it names another one.
+In a model with `splitBolus()` or another split directive, a table with
+classic `EVID`s may be split already.  A translated table marks this in
+the column `.rxAdded`; without the column, a dose into a target that is
+identical to the copy `rxode2` would add is taken for that copy.
 
 ### `DUR` column
 

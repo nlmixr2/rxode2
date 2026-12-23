@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <climits>
 #include <regex>
+#include <deque>
 #include <set>
 #include <map>
 #include <string>
@@ -1880,16 +1881,143 @@ static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
   return rows;
 }
 
-// By input row, whether the ".rxAdded" column of a translated table (see
-// rxEtTransAsDataFrame_()) marks it as added; so is a row bound to it (NA)
+// The ".rxAdded" column of a translated table (see rxEtTransAsDataFrame_()): 1
+// for a record that etTrans() added, plus 2 times the id of the split directive
+// (etTransSplitId()) the row's doses went through.  -1 when there is none.
+static inline int etTransAddedCol(const CharacterVector &lName) {
+  for (int c = lName.size(); c--;) {
+    if (!strcmp(CHAR(STRING_ELT(lName, c)), ".rxadded")) return c;
+  }
+  return -1;
+}
+
+// By input row, whether the column marks it as added; so is a row bound to it (NA)
 static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
   std::vector<char> added(Rf_xlength(inData[0]), 0);
-  for (int c = lName.size(); c--;) {
-    if (strcmp(CHAR(STRING_ELT(lName, c)), ".rxadded")) continue;
-    NumericVector col = as<NumericVector>(inData[c]);
-    for (int i = col.size(); i--;) added[i] = !(col[i] == 0.0);
-  }
+  int c = etTransAddedCol(lName);
+  if (c == -1) return added;
+  NumericVector col = as<NumericVector>(inData[c]);
+  for (int i = col.size(); i--;) added[i] = ISNAN(col[i]) || (((int)col[i]) & 1);
   return added;
+}
+
+// By input row, the id of the split directive its doses went through (0: none);
+// `known` is false for a table that does not say so
+static std::vector<int> etTransSplitRows(const List &inData, const CharacterVector &lName, bool &known) {
+  std::vector<int> ret(Rf_xlength(inData[0]), 0);
+  int c = etTransAddedCol(lName);
+  SEXP att = Rf_getAttrib(inData, Rf_install("rxSplitRows"));
+  known = true;
+  if (c != -1) {
+    NumericVector col = as<NumericVector>(inData[c]);
+    for (int i = col.size(); i--;) ret[i] = ISNAN(col[i]) ? 0 : ((int)col[i]) >> 1;
+  } else if (TYPEOF(att) == INTSXP && Rf_length(att) == (int)ret.size()) {
+    std::copy(INTEGER(att), INTEGER(att) + ret.size(), ret.begin());
+  } else {
+    known = false;
+  }
+  return ret;
+}
+
+// An id (1 to 2^29) of a split directive: its kind and its compartments
+static inline int etTransSplitId(int kind, const IntegerVector &cmts) {
+  unsigned int h = 2166136261u;
+  h = (h ^ (unsigned int)kind) * 16777619u;
+  for (int k = 0; k < cmts.size(); ++k) h = (h ^ (unsigned int)cmts[k]) * 16777619u;
+  return (int)((h ^ (h >> 29)) & 0x1FFFFFFF) + 1;
+}
+
+// The attribute "rxSplitRows": by output row, the mark of its record (records
+// added after the split have none)
+static void etTransMarkSplit(List &lstF, const std::vector<int> &splitMark, const std::vector<int> &idxOutput) {
+  if (std::all_of(splitMark.begin(), splitMark.end(), [](int v) { return v == 0; })) return;
+  std::vector<int> ret;
+  for (int q : idxOutput) {
+    if (q != -1) ret.push_back(q >= 0 && q < (int)splitMark.size() ? splitMark[q] : 0);
+  }
+  lstF.attr("rxSplitRows") = ret;
+}
+
+// Which doses of a table with classic evids and no ".rxAdded" column are split
+// already: those with all their copies at their time.  A copy has the evid
+// (copyEvid) and the amount the split gives it and belongs to one source; a
+// fixed infusion needs the copies of its start and of its stop.  The user's own
+// dose that is identical to a copy is taken for it.  promoteOn: the flag of a
+// source that is its own modeled infusion target (0: it is not).
+template <class CopyEvid>
+static std::vector<char> etTransGuessSplit(const std::vector<int> &id, const std::vector<double> &time,
+                                           const std::vector<int> &evid, const std::vector<double> &amt,
+                                           const std::vector<char> &internal, const IntegerVector &cmts,
+                                           int promoteOn, CopyEvid copyEvid) {
+  typedef std::tuple<int, int, double> key; // subject and time, evid, amount
+  int n = (int)evid.size(), src = cmts[0];
+  std::vector<char> ret(n, 0), seen(n, 0);
+  std::vector<int> tie(n, 0), stop(n, -1);
+  std::map<key, std::vector<int>> rows;
+  std::map<key, std::deque<int>> open;
+  auto usable = [&](int j) { return internal[j] && !ISNAN(amt[j]); };
+  for (int j = 1; j < n; ++j) tie[j] = tie[j-1] + (id[j] != id[j-1] || time[j] != time[j-1]);
+  for (int j = n; j--;) if (usable(j)) rows[key(tie[j], evid[j], amt[j])].push_back(j);
+  auto flags = [&](int j, int &cmt) {
+    int wh, wh100, whI, wh0;
+    getWh(evid[j], &wh, &cmt, &wh100, &whI, &wh0);
+    cmt++;
+    return whI;
+  };
+  // the stop of each start in the source, equal infusions first in first out
+  for (int j = 0; j < n; ++j) {
+    int cmt, whI = usable(j) ? flags(j, cmt) : 0;
+    if (whI == 0 || cmt != src) continue;
+    if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
+      std::deque<int> &o = open[key(id[j], evid[j], fabs(amt[j]))];
+      if (amt[j] > 0) {
+        o.push_back(j);
+      } else if (!o.empty()) {
+        stop[o.front()] = j;
+        o.pop_front();
+      }
+    } else if ((whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_RATE_ON) && j + 1 < n && id[j+1] == id[j] &&
+               usable(j + 1)) {
+      int off = whI == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
+      if (evid[j+1] == _rxEncodeEventCmtInf(evid[j], src, off)) stop[j] = j + 1;
+    }
+  }
+  // take the copies of record j, read as evid ev, off `rows`
+  std::vector<std::vector<int>*> from;
+  std::vector<int> got;
+  auto take = [&](int j, int ev) {
+    bool any = false;
+    for (int k = 1; k < cmts.size(); ++k) {
+      if (cmts[k] == src) continue; // the source's own record
+      any = true;
+      auto it = rows.find(key(tie[j], copyEvid(ev, k), amt[j]));
+      if (it == rows.end() || it->second.empty()) return false;
+      from.push_back(&it->second);
+      got.push_back(it->second.back());
+      it->second.pop_back();
+    }
+    return any;
+  };
+  auto done = [&](bool ok) {
+    for (size_t g = got.size(); !ok && g--;) from[g]->push_back(got[g]);
+    from.clear();
+    got.clear();
+    return ok;
+  };
+  for (int j = 0; j < n; ++j) {
+    int cmt, whI = usable(j) ? flags(j, cmt) : 0, e = stop[j];
+    if (!usable(j) || cmt != src || seen[j]) continue;
+    // a bolus of a source that is itself promoted: the others got the bolus
+    bool ok = promoteOn != 0 && whI == promoteOn && e != -1 &&
+      done(take(j, _rxEncodeEventCmtInf(evid[j], src, 0)));
+    ok = ok || done(take(j, evid[j]) && (e == -1 || take(e, evid[e])));
+    ret[j] = ok;
+    if (e != -1) {
+      ret[e] = ok;
+      seen[e] = 1;
+    }
+  }
+  return ret;
 }
 
 // lag()/lead() of a covariate or of time count one record per input row: for a
@@ -3881,6 +4009,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // splitInfusion()/splitInfusionBolus()/splitBolusInfusion() do not rewrite
   // doses pushed at solve time with evid_().
   IntegerVector splitCmts;
+  bool splitKnown = false;
+  std::vector<int> splitMark; // by record: the id of the split it went through
+  {
+    std::vector<int> splitRow = etTransSplitRows(inData, lName, splitKnown);
+    splitMark.reserve(idxInput.size());
+    for (int row : idxInput) splitMark.push_back(row < 0 ? 0 : splitRow[row]);
+  }
   int splitKind = -1; // 0 bolus, 1 infusion, 2 infusion-then-bolus, 3 bolus-then-infusion
   if (splitBolusN >= 2) {
     splitKind = 0;
@@ -3952,6 +4087,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::vector<int> idxInput2;
     std::vector<int> addlCovDose2;
     std::vector<char> recImplied2;
+    std::vector<int> splitMark2;
     std::vector<int> doseRow2;
     id2.reserve(id.size());
     evid2.reserve(evid.size());
@@ -3965,6 +4101,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     idxInput2.reserve(idxInput.size());
     addlCovDose2.reserve(addlCovDose.size());
     recImplied2.reserve(recImplied.size());
+    splitMark2.reserve(splitMark.size());
     doseRow2.reserve(doseRow.size());
     // where each record's copies land, to carry infPairs across
     std::vector<int> newFirst(evid.size(), 0), newCount(evid.size(), 0);
@@ -3972,12 +4109,22 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     nobs = 0;
     mxCmt = 0;
     bool ssPromoteWarned = false;
-    // of a table that is already split: the copies found, and their sources
-    std::vector<char> isCopy(evid.size(), 0), splitBefore(evid.size(), 0);
-    // the flags of a source that is its own infusion target
-    int promoteSelf = 0;
-    for (int k = 1; k < splitN; ++k) if (splitCmts[k] == splitSrc && promote[k]) promoteSelf = promote[k];
-    const int promoteSelfStop = promoteSelf == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
+    // The doses that are split already (a translated table translated again):
+    // the directive is not applied a second time.  The table says which, or
+    // the records tell.
+    const int splitId = etTransSplitId(splitKind, splitCmts);
+    std::vector<char> isSplit(evid.size(), 0);
+    if (splitKnown) {
+      for (int j = (int)evid.size(); j--;) isSplit[j] = splitMark[j] == splitId;
+    } else if (anyClassicEvid) {
+      std::vector<char> internal(evid.size(), 0);
+      for (int j = (int)evid.size(); j--;) {
+        internal[j] = idxInput[j] >= 0 && idxInput[j] < (int)inEvid.size() && inEvid[idxInput[j]] >= 100;
+      }
+      int promoteSelf = 0;
+      for (int k = 1; k < splitN; ++k) if (splitCmts[k] == splitSrc && promote[k]) promoteSelf = promote[k];
+      isSplit = etTransGuessSplit(id, time, evid, amt, internal, splitCmts, promoteSelf, copyEvid);
+    }
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
       if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
@@ -3995,48 +4142,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
-      // a record whose input row carried a hand-encoded internal evid (a row of a translated table)
-      auto internalRow = [&](int r) {
-        int row = idxInput[r];
-        return row >= 0 && row < (int)inEvid.size() && inEvid[row] >= 100;
-      };
-      if (splitThis && anyClassicEvid && internalRow(j)) {
-        // a table that is already split (a translated table translated again) has the copies at their source's time
-        // (the sort puts them before or after it): the directive is not applied a second time (it would dose the
-        // targets twice).  Only rows of a translated table can be; in raw data a dose to a target at the source's
-        // time is the user's own, not a copy.  A copy has the evid and the amount the split gives it, and belongs
-        // to one source.
-        int evS = evid[j];
-        bool ownStop = false;
-        if (promoteSelf && whIJ == promoteSelf) {
-          // the source's bolus, itself promoted: the others copied the bolus
-          evS = _rxEncodeEventCmtInf(evid[j], splitSrc, 0);
-        } else if (promoteSelf && whIJ == promoteSelfStop) {
-          ownStop = j > 0 && splitBefore[j - 1];            // its stop has no copies
-        }
-        std::vector<int> found;
-        int nOther = 0;   // (a target equal to the source is the source's own record)
-        int tieLo = j, tieHi = j + 1;
-        while (tieLo > 0 && id[tieLo - 1] == id[j] && time[tieLo - 1] == time[j]) --tieLo;
-        while (tieHi < (int)evid.size() && id[tieHi] == id[j] && time[tieHi] == time[j]) ++tieHi;
-        for (int k = 1; k < splitN && !ownStop; ++k) {
-          if (splitCmts[k] == splitSrc) continue;
-          ++nOther;
-          int evC = copyEvid(evS, k);
-          for (int q = tieLo; q < tieHi; ++q) {
-            if (q == j || isCopy[q] || evid[q] != evC || amt[q] != amt[j] || !internalRow(q)) continue;
-            isCopy[q] = 1;
-            found.push_back(q);
-            break;
-          }
-        }
-        if (ownStop || (nOther > 0 && (int)found.size() == nOther)) {
-          splitThis = false;
-          splitBefore[j] = 1;
-        } else {
-          for (int q : found) isCopy[q] = 0;
-        }
-      }
+      if (isSplit[j]) splitThis = false;
       // does this record get promoted to modeled infusion pairs, and to how many targets
       // a phantom (transitDose) source bolus promotes like a plain one
       bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);
@@ -4064,6 +4170,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         idxInput2.push_back(idxInput[j]);
         addlCovDose2.push_back(addlCovDose[j]);
         recImplied2.push_back(recImplied[j]);
+        splitMark2.push_back(isSplit[j] ? splitId : splitMark[j]);
         doseRow2.push_back(doseRow[j]);
         mxCmt = max2(mxCmt, cmtF[j]);
         newCount[j] = 1;
@@ -4104,6 +4211,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           idxInput2.push_back(idxInput[j]);
           addlCovDose2.push_back(addlCovDose[j]);
           recImplied2.push_back(recImplied[j]);
+          splitMark2.push_back(splitId);
           doseRow2.push_back(doseRow[j]);
           mxCmt = max2(mxCmt, curCmt);
         };
@@ -4170,6 +4278,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     idxInput.swap(idxInput2);
     addlCovDose.swap(addlCovDose2);
     recImplied.swap(recImplied2);
+    splitMark.swap(splitMark2);
     doseRow.swap(doseRow2);
   }
   // The stop of a modeled infusion into a compartment that declares BOTH rate() and dur() (the infusion copy of an adjoint tangent of a
@@ -5220,6 +5329,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
   }
   etTransMarkNotData(lstF, mvFlags, idxOutput, idxInput, recImplied, evid, inData, lName);
+  etTransMarkSplit(lstF, splitMark, idxOutput);
   if (pkSkipRows.size() > 0) {
     std::reverse(pkSkipRows.begin(), pkSkipRows.end());
     Rf_setAttrib(lstF, Rf_install("rxPkSkip"), wrap(pkSkipRows));
@@ -5280,12 +5390,19 @@ List rxEtTransAsDataFrame_(List inData1) {
     //lastTime = time[j];
     }
   }
-  // For a model with lag() of a covariate or of time: the records etTrans()
-  // added, so that translating this table again does not take them for data
+  // The records etTrans() added (for a model with lag() of a covariate or of
+  // time) and the doses it split, so that translating this table again does not
+  // take the first for data and does not split the others again
   SEXP addedRows = Rf_getAttrib(inData, Rf_install("rxAddedRows"));
-  if (TYPEOF(addedRows) == INTSXP) {
+  SEXP splitRows = Rf_getAttrib(inData, Rf_install("rxSplitRows"));
+  if (TYPEOF(addedRows) == INTSXP || TYPEOF(splitRows) == INTSXP) {
     IntegerVector added(Rf_xlength(inData[0]));
-    for (int k = Rf_length(addedRows); k--;) added[INTEGER(addedRows)[k] - 1] = 1;
+    if (TYPEOF(splitRows) == INTSXP) {
+      for (int k = added.size(); k--;) added[k] = 2 * INTEGER(splitRows)[k];
+    }
+    if (TYPEOF(addedRows) == INTSXP) {
+      for (int k = Rf_length(addedRows); k--;) added[INTEGER(addedRows)[k] - 1] |= 1;
+    }
     int n = inData.size();
     List out(n + 1);
     CharacterVector nmIn = inData.names(), nmOut(n + 1);
@@ -5299,6 +5416,7 @@ List rxEtTransAsDataFrame_(List inData1) {
     out.names() = nmOut;
     Rf_setAttrib(out, Rf_install("rxNotData"), R_NilValue);
     Rf_setAttrib(out, Rf_install("rxAddedRows"), R_NilValue);
+    Rf_setAttrib(out, Rf_install("rxSplitRows"), R_NilValue);
     inData = out;
   }
   cls = CharacterVector::create("data.frame");

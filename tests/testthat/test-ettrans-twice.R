@@ -279,7 +279,7 @@ rxTest({
     expect_equal(.b(rbind(.t, .new)), 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
   })
 
-  test_that("a split is applied once: every directive, source compartment, with and without CMT, one or several records at a time", {
+  test_that("a split is applied once: every directive, source compartment, with and without CMT, one or several records at a time, marked or not", {
     .dose <- function(x) {
       x <- as.data.frame(x)
       x <- x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
@@ -333,22 +333,110 @@ rxTest({
           .raw <- .d(.src, .n, .x[[3]])
           .ref <- .solve(.m, .raw)
           for (.cmt in c(TRUE, FALSE)) {
-            .info <- paste(.x[[1]], .x[[2]], "source", .src, "doses", .n, "CMT", .cmt)
-            .tab <- function(x) as.data.frame(suppressWarnings(rxode2::etTrans(x, .m, addCmt = .cmt)))
-            .t1 <- .tab(.raw)
-            if (!.cmt) {
-              .t1$CMT <- NULL
+            # .rxAdded says which doses are split already; without it the records tell
+            for (.mark in c(TRUE, FALSE)) {
+              .info <- paste(.x[[1]], .x[[2]], "source", .src, "doses", .n, "CMT", .cmt, "mark", .mark)
+              .tab <- function(x) {
+                .t <- as.data.frame(suppressWarnings(rxode2::etTrans(x, .m, addCmt = .cmt)))
+                .t[, setdiff(names(.t), c(if (!.cmt) "CMT", if (!.mark) ".rxAdded"))]
+              }
+              expect_true(
+                ".rxAdded" %in% names(suppressWarnings(as.data.frame(rxode2::etTrans(.raw, .m)))),
+                info = .info
+              )
+              .t1 <- .tab(.raw)
+              .t2 <- .tab(.t1)
+              expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE, info = .info)
+              expect_equal(.solve(.m, .t1), .ref, tolerance = 1e-6, info = .info)
+              expect_equal(.solve(.m, .t2), .ref, tolerance = 1e-6, info = .info)
             }
-            .t2 <- .tab(.t1)
-            if (!.cmt) {
-              .t2$CMT <- NULL
-            }
-            expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE, info = .info)
-            expect_equal(.solve(.m, .t1), .ref, tolerance = 1e-6, info = .info)
-            expect_equal(.solve(.m, .t2), .ref, tolerance = 1e-6, info = .info)
           }
         }
       }
     }
+  })
+
+  .ab <- "\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b\n"
+  .solveB <- function(m, x) {
+    rxode2::rxSolve(m, events = x, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")[, c("a", "b")]
+  }
+  test_that("a modeled infusion (RATE = -1, -2) into a source that is its own infusion target is split once", {
+    for (.sp in c("splitInfusionBolus(a, a, b)", "splitBolusInfusion(a, b, a)")) {
+      for (.md in c("dur(a) <- 2\ndur(b) <- 3", "dur(a) <- 2", "rate(a) <- 40\nrate(b) <- 50")) {
+        .m <- rxode2::rxode2(paste0(.sp, .ab, .md))
+        .rate <- if (grepl("dur(a)", .md, fixed = TRUE)) -2 else -1
+        # one modeled infusion, alone and with a bolus at its time
+        for (.r in list(.rate, c(.rate, 0), c(0, .rate))) {
+          .d <- rbind(
+            data.frame(id = 1, time = 0, evid = 1, amt = 100, cmt = "a", rate = .r),
+            data.frame(id = 1, time = c(1, 3, 6), evid = 0, amt = 0, cmt = "a", rate = 0)
+          )
+          .ref <- suppressWarnings(.solveB(.m, .d))
+          expect_false(anyNA(.ref))
+          .t <- as.data.frame(suppressWarnings(rxode2::etTrans(.d, .m, addCmt = TRUE)))
+          for (.x in list(.t, .t[, setdiff(names(.t), ".rxAdded")])) {
+            expect_equal(
+              suppressWarnings(.solveB(.m, .x)),
+              .ref,
+              tolerance = 1e-6,
+              info = paste(.sp, .md, .r[1], length(.r))
+            )
+          }
+        }
+      }
+    }
+  })
+
+  test_that("the user's own infusion with the rate of a copy and one end in common is not half taken for it", {
+    .m <- rxode2::rxode2(paste0("splitInfusion(a, a, b)", .ab))
+    .two <- rxode2::rxode2(.ab)
+    .ob <- data.frame(id = 1, time = c(1, 4, 9, 31), evid = 0, amt = 0)
+    .inf <- function(evid, on, off) data.frame(id = 1, time = c(on, off), evid = evid, amt = c(20, -20))
+    # c(start, stop) of the user's own infusion into b; the one into a runs from 0 to 5
+    for (.own in list(c(2, 5), c(0, 7), c(0, 3), c(1, 6))) {
+      .d <- rbind(.inf(10101, 0, 5), .inf(10201, .own[1], .own[2]), .ob)
+      .d <- .d[order(.d$time), ]
+      .e <- rbind(.inf(10101, 0, 5), .inf(10201, 0, 5), .inf(10201, .own[1], .own[2]), .ob)
+      .e <- .e[order(.e$time), ]
+      expect_equal(.solveB(.m, .d), .solveB(.two, .e), tolerance = 1e-6, info = paste(.own, collapse = " to "))
+    }
+  })
+
+  test_that("a marked table needs no guess: an identical dose, another directive, lag() of a covariate", {
+    .m <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab))
+    .d <- data.frame(id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), amt = c(100, 0, 0))
+    .t <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
+    # the user's own doses, equal to the split dose and to its copy
+    .own <- .t[.t$EVID > 100, ]
+    .own$.rxAdded <- NA
+    expect_equal(.solveB(.m, rbind(.t, .own[.own$EVID == 201, ]))$b, 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    expect_equal(.solveB(.m, rbind(.t, .own[.own$EVID == 101, ]))$b, 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    # a model without the directive hands the mark on; one with another directive splits its own way
+    .plain <- rxode2::rxode2(.ab)
+    .t0 <- as.data.frame(rxode2::etTrans(.t, .plain, addCmt = TRUE))
+    expect_equal(.solveB(.m, .t0), .solveB(.m, .d), tolerance = 1e-6)
+    .other <- rxode2::rxode2(paste0("splitBolus(a, a, cc)", .ab, "d/dt(cc) <- -0.1*cc"))
+    .s <- rxode2::rxSolve(.other, events = .t, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
+    expect_equal(.s$cc, 100 * exp(-0.1 * c(1, 2)), tolerance = 1e-6)
+    expect_equal(.s$b, 100 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    # no column for a model without a split
+    expect_false(".rxAdded" %in% names(as.data.frame(rxode2::etTrans(.d, .plain))))
+    # both uses of the column
+    .l <- rxode2::rxode2(paste0("splitInfusion(a, a, b)", .ab, "l <- lag0(wt, 1)"))
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 1, 2, 4, 6),
+      evid = c(1, 0, 0, 0, 0),
+      amt = c(30, 0, 0, 0, 0),
+      rate = c(10, 0, 0, 0, 0)
+    )
+    .d$wt <- 100 + .d$time
+    .f <- function(x) {
+      rxode2::rxSolve(.l, events = x, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")[, c("a", "b", "l")]
+    }
+    .t <- as.data.frame(rxode2::etTrans(.d, .l, addCmt = TRUE, allTimeVar = TRUE))
+    expect_equal(.f(.d)$l, c(100, 101, 102, 104))
+    expect_equal(.f(.t), .f(.d), tolerance = 1e-6)
+    expect_equal(.f(as.data.frame(rxode2::etTrans(.t, .l, addCmt = TRUE, allTimeVar = TRUE))), .f(.d), tolerance = 1e-6)
   })
 })
