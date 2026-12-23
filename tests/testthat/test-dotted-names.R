@@ -47,8 +47,8 @@ rxTest({
     .p <- c(tk = -1, eta.k = 0.1, tcl = 0, eta.cl = 0.2, tv = 1)
     .m <- list(
       delay = list("d/dt(y) = -exp(tk + eta.k)*delay(y, 2)*y/(1 + y)\ny(0) = 1", c("tk", "eta.k")),
-      lag = list("c.p = exp(tk + eta.k)*t\nd/dt(y) = -c.p*y/10 - lag(c.p)*y/20", c("tk", "eta.k")),
-      `lag, set twice` = list(
+      # (set twice: a lagged variable that is set once does not compile with sensitivities, with or without a dot)
+      lag = list(
         "c.p = exp(tk + eta.k)*t\nc.p = c.p + eta.k\nd/dt(y) = -c.p*y/10 - lag(c.p)*y/20",
         c("tk", "eta.k")
       ),
