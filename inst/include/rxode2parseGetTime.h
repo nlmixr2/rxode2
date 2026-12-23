@@ -917,6 +917,25 @@ static inline int isFixedRateStopReread(int infBidx, rx_solve *rxp,
   return wh0 == EVID0_REGULAR;
 }
 
+// Sorted position of the start record when the current record is the stop of a
+// fixed-rate infusion that f() moves (start's time plus F*duration), else -1
+static inline int _esLagStopPos(rx_solving_options_ind *ind) {
+  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return -1;
+  int raw = ind->ix[ind->idx];
+  if (raw < 0 || raw >= ind->n_all_times) return -1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_INF_RATE || wh0 == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) return -1;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  int oWh0 = ind->wh0;
+  ind->wh0 = wh0;
+  int infBidx = getInfusionStartDose(raw, rx, op, ind);
+  ind->wh0 = oWh0;
+  if (infBidx < 0 || !isFixedRateStopReread(infBidx, rx, ind)) return -1;
+  return getSortedPosition(ind, ind->idose[infBidx]);
+}
+
 // F*duration of the fixed-rate infusion that starts at dose number infBidx
 // and stops at dose number infEidx (stop record idx): f() read at the start's
 // record, with the dose history as it stands (reset while sorting, the start

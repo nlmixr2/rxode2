@@ -1656,6 +1656,9 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
   return h;
 }
 
+// defined in rxode2parseGetTime.h
+static inline int _esLagStopPos(rx_solving_options_ind *ind);
+
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
 // its nocb covariates at the dose record it repeats (rxode2parseGetTime.h)
@@ -1666,6 +1669,12 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   if (hist) {
     h = _esLagHist.h;
     _esTlSwap(ind, c, &h);
+  }
+  // a stop moved by f() takes its start's lag: read it at the start record
+  int oIdx = ind->idx, oRec = ind->esFRec, pos = _esLagStopPos(ind);
+  if (pos >= 0) {
+    ind->idx = pos;
+    ind->esFRec = ind->ix[pos] + 1;
   }
   // the body sets 1 when this compartment's lag reads the dose history
   // (.rxEventSensMarkHist())
@@ -1680,6 +1689,8 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   fn(id, _esSSLagTime(ind, getDoseRecordTime(ind, t)), y, out);
   ind->_newind = ni0;
   ind->lagParent = 0;
+  ind->idx = oIdx;
+  ind->esFRec = oRec;
   if (hist) {
     _esTlSwap(ind, c, &h);
     if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed == 1) rxErrSetExt(ind, rxExtErrEsLagHist);
