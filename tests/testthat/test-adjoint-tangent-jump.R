@@ -264,7 +264,10 @@ rxTest({
     .tjExpect("f()", .f, .E, .cs, .bol, p = .p, fd = TRUE)
     # d2 alag / dth deta is 1 while both first derivatives are 0
     .csL <- c(.t0, "th", "eta.cl", "eta.lag")
-    .tjExpect("alag()", .l, c("eta.cl", "eta.lag"), .csL, .bol, p = .p, fd = TRUE)
+    # (against differences: the forward second-order sensitivities to alag() are 0 there)
+    .r <- .tjBoth(.l, c("eta.cl", "eta.lag"), .csL, .bol, p = .p, fd = TRUE, fwd2 = FALSE)
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
     .inf <- .tjEv(et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
     .tjExpect("alag() of an infusion", .l, c("eta.cl", "eta.lag"), .csL, .inf, p = .p, fd = TRUE)
     # a steady state is declined at every value, and served when no modifier has an eta
