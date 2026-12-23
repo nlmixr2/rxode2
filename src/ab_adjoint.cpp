@@ -79,6 +79,10 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   rk4sDsRec = prevRec; rk4sDsNq = prevNq;
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return;
+  if (const char *why = rxAdjTanNone(op, ind, nBase, np)) {
+    rk4sRefuse(op, ind, nBase, np, sensOff, why);
+    return;
+  }
   if (abAdjCalls.empty()) {             // no step taken: still at the initial conditions
     rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
     return;

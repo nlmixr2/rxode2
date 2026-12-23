@@ -47,7 +47,7 @@ static inline void rxAdjClockMove(rx_solving_options_ind *ind, int c, double d, 
 
 // one read: the raw record alag() was read at, newind, the time, the dose history and the covariates.  (These cannot be
 // read again later: a record without a value takes its neighbours', and a lag moves the records)
-struct rxAdjLagRead { int rec = -1, hist = -1, newind = 2; double t = 0.0; std::vector<double> cov; };
+struct rxAdjLagRead { int rec = -1, hist = -1, newind = 2; double t = 0.0, shift = 0.0; std::vector<double> cov; };
 struct rxAdjLagAt;
 // The engine owns it for the length of one subject's solve and sweep; the subject points at it (rxAdjLagLog::On)
 struct rxAdjLagLog : rxLagLog {
@@ -67,6 +67,7 @@ struct rxAdjLagLog : rxLagLog {
     last = rxAdjLagRead();
     if (ind->idx < 0 || ind->idx >= ind->n_all_times) return;
     last.rec = ind->ix[ind->idx]; last.t = t; last.newind = ind->_newind;
+    last.shift = ind->curShift;   // (a reset moves the clock of the model)
     for (int k = 0; k < op_global.ncov; ++k)
       last.cov.push_back(op_global.par_cov[k] ? ind->par_ptr[op_global.par_cov[k] - 1] : NA_REAL);
     if (ind->tlastS == NULL) return;
@@ -118,7 +119,7 @@ struct rxAdjLagAt {
     }
     ind->idx = getSortedPosition(ind, r.rec);
     ind->_newind = r.newind;
-    ind->curShift = 0.0;
+    ind->curShift = r.shift;
     cov = r.cov; swapCov();
     ind->_update_par_ptr_in = 1;
   }

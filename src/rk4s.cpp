@@ -12299,11 +12299,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   // the dosing records and the eta tangents they move (adjTanJump.h): not with pair rows or delay()
   const bool tanSeed = op->adjoint != 0 && rk4sSeedActive();
-  const bool useTan = op->adjoint != 0 && !(tanSeed && rk4sAdj().pairNDir > 0) && !op->hasDelay;
+  const bool useTan = op->adjoint != 0 && !(tanSeed && rk4sAdj().pairNDir > 0);
   const rxAdjTanUse tanUse(rx, op, ind);
   const rxAdjTanQuiet tanQuiet(useTan && tanSeed && tanUse.plain);
   const rxAdjTanLay tanL(op->adjNbase, useTan ? op->adjNp : 0, (op->adjoint & 16) != 0);
-  const char *tanWhy = useTan && tanSeed ? tanUse.noJump(op, ind, tanL) : NULL;
+  const char *tanWhy = useTan ? tanUse.noJump(op, ind, tanL) : NULL;
 
   rxAdjLagLog lagLog;
   const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);

@@ -1116,6 +1116,10 @@
       lapply(seq_along(.bl), function(.b) {
         .e <- sub("^[^=]*=", "", .bl[[.b]])
         .w <- which(!(.e %in% c("0", "0.0", "")))
+        # (the time rows are one table: its last entry gives the companion's buffer the table's full length)
+        if (.b == 5L && length(.e)) {
+          .w <- union(.w, length(.e))
+        }
         data.frame(
           row = rep(.rxAdjDoseRow + .b - 1L, length(.w)),
           u = (.w - 1L) %/% max(.np, 1L),

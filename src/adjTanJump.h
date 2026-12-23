@@ -116,6 +116,13 @@ struct rxAdjTanUse {
       "every state needs one, in a model built with eventSens = \"jump\"";
   }
 };
+// why an engine that reverses no jump of the eta tangents (abs, cvodesadj) cannot serve the subject (NULL: it can)
+static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np) {
+  if ((op->adjoint & 4) == 0) return NULL;
+  const rxAdjTanLay L(nBase, np, (op->adjoint & 16) != 0);
+  if (!(L.on() && L.nP > 0) && !rxAdjHasMult(ind, true)) return NULL;
+  return "the eta tangents move at these dosing records: use liblsodaadj, dop853s, ros4s or radauiia5s";
+}
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an
 // output at a lagged dose reads them before it).  y, a state between the records, gets them here
 static inline void rxAdjAddPending(const rx_solving_options_ind *ind, std::vector<double> &y) {
@@ -578,6 +585,11 @@ struct rxAdjRecList {
       rxAdjRec &r = R[i];
       if (r.c >= 0 && r.timesX && (rx->needSort & needSortF) != 0)   // (jump() read f() with the last dose history)
         eng.during(r.src, [&] { r.g = getAmt(ind, ind->id, r.c, r.b, r.t, y.data()); });
+      // the dF block, read at this record (its covariates and dose history; the sweep has moved past them)
+      if (r.c >= 0 && r.b != 0.0 && op->adjDfOff >= 0) {
+        const double *f = eng.F(i);
+        rxMemAssign(adjointSweep, r.D, f, f + (size_t)nBase * L.np);
+      }
       if (!lg) continue;
       if (r.c < 0 || !r.lag || (r.sw != 0 && !eng.isOff(i, r.c, false))) continue;
       const double *l = lag.at(r.src);
@@ -585,7 +597,8 @@ struct rxAdjRecList {
       rhsSmooth(eng, i, l);
       if (!lagF || r.b == 0.0) continue;
       eng.after(i, ym);
-      if (!landRows(eng, r.src, r.t, r.c, l, r.D, true, r.t)) r.D.clear();
+      std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
+      if (landRows(eng, r.src, r.t, r.c, l, atLand, true, r.t)) r.D.swap(atLand);
     }
   }
   // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads

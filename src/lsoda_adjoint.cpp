@@ -565,6 +565,7 @@ static void lsAdjSelfCheckFlush(void) {
 #include <windows.h>
 #endif
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
+extern "C" void rxAdjCovAtRecord(int on);
 // sweeps that got a block of subject-level values of their own, and those whose companion filled it (a test reads
 // the counts, or switches the block off)
 static std::atomic<int> lsAdjScCount(0);
@@ -2809,7 +2810,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
     ind->_newind = jl.ni(i); ind->idx = i;
-    return eng.tabAt(t, y0);
+    rxAdjCovAtRecord(1);
+    const double *q = eng.tabAt(t, y0);
+    rxAdjCovAtRecord(0);
+    return q;
+  };
+  std::vector<double> dfRec;
+  eng.F = [&](int i) -> const double * {   // (of an entry of the record list: rxAdjRecList::read())
+    if (op->adjDfOff < 0) return NULL;
+    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t) + op->adjDfOff;
+    rxMemAssign(adjointSweep, dfRec, q, q + (size_t)nBase * np);
+    return dfRec.data();
   };
   // A modeled lag time moves the dose history that tad(), tlast(), tafd() and podo()'s clock read: the time of a
   // lagged dose is t_dose + lag(p).  The Jacobian companion has no column for it, so the extra column of F_p of the
@@ -3097,7 +3108,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     envBack();
   }
-  if (lsSeeded && rk4sAdj().pairNDir <= 0) {
+  if (rk4sAdj().pairNDir <= 0) {
     const char *why = tanUse.noJump(op, ind, tanL);
     if (why != NULL) { rk4sRefuse(op, ind, nBase, np, sensOff, why); return; }
   }
@@ -4822,7 +4833,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       // the costate side of the record list's engine: the vectors V of plan P at the event E (time evT, state evY)
       const XPlan *evP = NULL; double *evV = NULL; const lsAdjEv *evE = NULL;
-      const double *evDf = NULL, *evY = NULL; double evT = 0.0;
+      const double *evY = NULL; double evT = 0.0;
       eng.nSet = nSet;
       eng.before = [&](int, std::vector<double> &y) { preState(*evE, y); };
       eng.val = [&](int k, int s) { return valZ(*evP, evV, k, s); };
@@ -4838,9 +4849,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (j >= 0 && j < tanL.ns) { evV[(size_t)a * n + i] += d[(size_t)k * tanL.ns + j]; evMk[a] = 1; }
           }
         }
-      };
-      eng.F = [&](int) -> const double * {
-        return op->adjDfOff < 0 ? NULL : evE->ni == 1 && evDf != NULL ? evDf : &lhs[op->adjDfOff];
       };
       eng.L = [&](int i) -> const double * {
         if (op->adjDlagOff < 0) return NULL;
@@ -4876,7 +4884,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const bool hist = E.type == 0 || (E.type == 22 && (head || eng.isOff(E.rec, E.cmt, false)));
             if (hist) histBefore(evs, e, sgi); else hBef = hEv;
             engSeg = sgi; engHb = hBef.empty() ? NULL : hBef.data(); engHa = hEv.empty() ? NULL : hEv.data();
-            evE = &E; evDf = dFb; evP = &P; evV = V; evT = tBack; evY = yBack;
+            evE = &E; evP = &P; evV = V; evT = tBack; evY = yBack;
             jl.reverse(eng, E.rec, tBack, yEv);
             hEv = hBef;
             continue;
@@ -5680,7 +5688,8 @@ extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dy
     rx_solving_options *op = rx->op;
     const int neqOde = rxEffNeq(&(rx->subjects[solveid]), op) - op->numLin - op->numLinSens - op->numLinCarry;
     int ml, mu;
-    if (!rxBandFor(neqOde, &ml, &mu)) {
+    // (the layout is that of one model: a model with linCmt() compartments or fewer states is not it)
+    if (op->numLin == 0 && lsKeepLay[1] <= neqOde && !rxBandFor(neqOde, &ml, &mu)) {
       ind_liblsodaadjKeep(rx, solveid, dydt_lls, c_dydt, u_inis);
       return;
     }

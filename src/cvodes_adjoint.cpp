@@ -785,6 +785,10 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
 
   // ================= backward sweep -> rx__sens_* output slots =================
   if (localBadSolve) return 0;
+  if (const char *why = rxAdjTanNone(op, ind, nBase, np)) {
+    rk4sRefuse(op, ind, nBase, np, sensOff, why);
+    return 1;
+  }
   int nAug = nBase + np;
   cvBwdUser bu;
   bu.hist = &hist; bu.cSub = cSub; bu.nBase = nBase; bu.np = np; bu.eff = eff;
