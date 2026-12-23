@@ -220,6 +220,36 @@ rxTest({
     # a switch in time right after a landing
     .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
     .expectPairs(.run(.f(sprintf("1 - 0.3*(t > %.17g)", 4 + .l1 + 0.003)), .p3, .ev))
+    # step functions of the time, a switch inside && and alone, %% and abs()
+    for (.x in c(
+      "1 - 0.05*floor(t/3) + 0.1*eka",
+      "1 - 0.1*(t > 3 && t < 9) - 0.1*(t > 3)",
+      "exp(0.2*eka - 0.05*(t %% 5))",
+      "exp(0.2*eka - 0.05*abs(t - 5))"
+    )) {
+      .expectPairs(.run(.f(.x), .p3, .ev))
+    }
+    # read at the dose's record the time stands still, but the dose times move: NA rows, not numbers (the forward
+    # sensitivities leave that out)
+    .evR <- function(rate) {
+      .e <- .ev
+      .e$rate <- ifelse(.e$amt == 40, rate, 0)
+      .e
+    }
+    .na <- function(M, ev, ...) expect_true(all(is.na(suppressWarnings(.run(M, .p3, ev, ...))$pair[[1]])))
+    .na(.f("exp(0.2*eka - 0.05*tad0())"), .evR(20))
+    .na(.mk(c(.lag, "rate(depot) = 20*exp(0.1*ecl - 0.03*tad0())")), .evR(-1))
+    .na(.mk(c(.lag, "dur(depot) = 1.5*exp(0.1*ecl - 0.03*tad0())")), .evR(-2))
+    # a switch right after a landing, next to an interpolated covariate: NA rows for that subject
+    .evC <- .ev
+    .evC$WT <- 60 + 3 * .evC$time
+    .Ms <- function(at) {
+      .mk(c("alag(depot) = exp(-0.7 + 0.4*eka)", sprintf("f(depot) = exp(0.3*eka*WT/70)*(1 - 0.3*(t > %.17g))", at)))
+    }
+    .l4 <- 4 + exp(-0.7 + 0.4 * .p3$eka[1])
+    .rs <- suppressWarnings(.run(.Ms(.l4 + 0.003), .p3, .evC, covsInterpolation = "linear"))
+    expect_true(all(is.na(.rs$pair[[1]][1, ])))
+    .expectPairs(suppressWarnings(.run(.Ms(.l4 + 0.5), .p3, .evC, covsInterpolation = "linear")))
     # late times
     .evL <- .ev
     .evL$time <- .evL$time + 5000

@@ -1127,7 +1127,7 @@
                 .mods <- lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
                 })
-                c(.mods, if (.depMove) .rxAdjTimeMods(.mods[[1L]], .mods[[2L]], c(.st, hvp)))
+                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, c(.st, hvp)))
               }
             ),
             # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
@@ -1468,36 +1468,47 @@
   )
 }
 
-#' The time rows of the bioavailabilities for the Jacobian companion
+#' The time rows of the dosing modifiers for the Jacobian companion
 #'
-#' Only for an `f()` that reads the time or the dose history in a compartment with an
-#' `alag()`: its dose is read at a landing time that may move.
-#' @param f,lag the modifiers by state (`NULL`: none).
+#' Only for a compartment with an `alag()`, whose dose is read at a landing time that may
+#' move, or after dose times that may.
+#' @param mods the modifiers `f`, `lag`, `rate`, `dur`, each by state (`NULL`: none).
 #' @param known names of the states and directions, which are no covariates.
-#' @return four lists by state, further `mods` of `.rxAdjointHvpText()`: the first to third
-#'   time derivative of `f()`, and its flags: 8 always, 1 it reads the dose history, 2 not
-#'   served (a derivative cannot be written, or `tad()` / `tlast()`), 4 it may read a covariate.
-#'   `NULL` when no `f()` needs them.
+#' @return five lists by state, further `mods` of `.rxAdjointHvpText()`: the first to third
+#'   time derivative of `f()`; the flags: 1 `f()` reads the dose history, 2 not served (a
+#'   derivative cannot be written, or `tad()` / `tlast()`), 4 `f()` may read a covariate,
+#'   8 `f()` reads the time or the dose history, 16 `rate()` or `dur()` reads the dose
+#'   history; and a number that changes at a jump of `f()` (`.rxTimeJump()`).  `NULL` when
+#'   no modifier needs them.
 #' @noRd
-.rxAdjTimeMods <- function(f, lag, known) {
-  .r <- lapply(1:4, function(.k) stats::setNames(vector("list", length(f)), names(f)))
-  for (.s in names(f)[vapply(lag, inherits, NA, "Basic")]) {
-    .p <- .rxTimePartials(f[[.s]], 3L)
-    if (is.null(.p$d) && !.p$history) {
-      next
-    }
-    # (the forward sensitivities take t - tlast() along the landing without the dose time: the tangents that the rows
-    # read are wrong there)
-    .bad <- (!is.null(.p$d) && !is.list(.p$d)) || length(.rxSeCalls(f[[.s]], c("tlast", "tfirst"))) > 0L
-    .cov <- length(setdiff(.rxEventSensFArriveSyms(f[[.s]], .rxSEres(known)), "t")) > 0L
-    if (is.list(.p$d)) {
-      for (.k in 1:3) {
-        .r[[.k]][[.s]] <- .p$d[[.k]]
+.rxAdjTimeMods <- function(mods, known) {
+  .f <- mods[[1L]]
+  .r <- lapply(1:5, function(.k) stats::setNames(vector("list", length(.f)), names(.f)))
+  for (.s in names(.f)[vapply(mods[[2L]], inherits, NA, "Basic")]) {
+    .hist <- vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA)
+    .flag <- 16L * any(.hist)
+    .p <- .rxTimePartials(.f[[.s]], 3L)
+    if (!is.null(.p$d) || .p$history) {
+      # (the forward sensitivities take t - tlast() along the landing without the dose time: the tangents that the
+      # rows read are wrong there)
+      .bad <- (!is.null(.p$d) && !is.list(.p$d)) || length(.rxSeCalls(.f[[.s]], c("tlast", "tfirst"))) > 0L
+      .cov <- length(setdiff(.rxEventSensFArriveSyms(.f[[.s]], .rxSEres(known)), "t")) > 0L
+      .flag <- .flag + 8L + .p$history + 2L * .bad + 4L * .cov
+      if (is.list(.p$d)) {
+        for (.k in 1:3) {
+          .r[[.k]][[.s]] <- .p$d[[.k]]
+        }
       }
     }
-    .r[[4L]][[.s]] <- symengine::S(8L + .p$history + 2L * .bad + 4L * .cov)
+    if (.flag > 0L) {
+      .r[[4L]][[.s]] <- symengine::S(.flag)
+    }
+    .j <- .rxTimeJump(.f[[.s]])
+    if (!is.null(.j)) {
+      .r[[5L]][[.s]] <- .j
+    }
   }
-  if (all(vapply(.r[[4L]], is.null, NA))) {
+  if (all(vapply(unlist(.r[4:5], recursive = FALSE), is.null, NA))) {
     return(NULL)
   }
   .r
@@ -1725,7 +1736,7 @@
     # (m = 1 .. nh), its gradient (m = nh + 1, entries (u, u)) and its value (m = nh + 2, one entry).  The time
     # derivatives of f() (.rxAdjTimeMods()) have what a third-order composite along the lag reads: `.ord` derivatives
     for (kd in seq_along(mods)) {
-      .ord <- c(3L, 3L, 3L, 3L, 2L, 1L, 0L, 0L)[kd]
+      .ord <- c(3L, 3L, 3L, 3L, 2L, 1L, 0L, 0L, 0L)[kd]
       for (i in seq_len(.hb)) {
         .M <- mods[[kd]][[st[i]]]
         if (!inherits(.M, "Basic")) {

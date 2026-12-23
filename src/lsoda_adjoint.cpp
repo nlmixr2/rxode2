@@ -383,7 +383,7 @@ struct lsAdjSp {
   // a dosing modifier's row (lsAdjPr reads them) out of range
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
-    return j / RXADJ_MSTEP > 7 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
+    return j / RXADJ_MSTEP > 8 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
   }
   // a dose / initial-condition row out of range
   bool badDoseRow(const int *q) const {
@@ -591,7 +591,7 @@ struct lsAdjSp {
 struct lsAdjPr {
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
-  int eM[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW: f, lag, rate, dur, then f()'s time rows)
+  int eM[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW: f, lag, rate, dur, then f()'s time rows)
   int eF0 = 0, eF1 = 0, eL1 = 0;   // (the bioavailability rows [eF0, eF1), the lag rows [eF1, eL1))
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
@@ -610,7 +610,7 @@ struct lsAdjPr {
     e4 = (int)(A.h2.size() / 4);
     while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
     eM[0] = e4;
-    for (int k = 0; k < 8; ++k)
+    for (int k = 0; k < 9; ++k)
       for (eM[k + 1] = eM[k]; eM[k + 1] < (int)(A.h2.size() / 4) && h2[4 * eM[k + 1]] >= RXADJ_MROW && h2[4 * eM[k + 1]] < RXADJ_MROW + (k + 1) * RXADJ_MSTEP; ++eM[k + 1]) {}
     eF0 = eM[0]; eF1 = eM[1]; eL1 = eM[2];
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
@@ -2620,9 +2620,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                                     {-0.5, 1.0, 0.0, -1.0, 0.5}};
     static const double wF[3][5] = {{-25.0 / 12, 48.0 / 12, -36.0 / 12, 16.0 / 12, -3.0 / 12}, {35.0 / 12, -104.0 / 12, 114.0 / 12, -56.0 / 12, 11.0 / 12},
                                     {-2.5, 9.0, -12.0, 7.0, -1.5}};
+    double jump0 = 0.0, jumpK = 0.0; bool jumps = false;   // (a switch of f() inside the stencil: no slope)
     for (int k = 0; k < 5; ++k) {
       sp.eval(t + (onBreak ? k : k - 2) * h, y, true);
       jetRead(0, c, sp.out.data() + pr.nB + sp.nJ, Fk[k]);
+      if (jetRead(8, c, sp.H2(), tmp)) (k == 0 ? jump0 : jumpK) = tmp.v;
+      jumps = jumps || (k > 0 && jumpK != jump0);
     }
     lsJet *dk[3] = {&Fs, &Fss, &Fsss};
     for (int o = 0; o < 3; ++o) {
@@ -2634,6 +2637,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     bool same = true;
     for (int k = 1; k < 5 && same; ++k) same = Fk[k].v == Fk[0].v && Fk[k].g == Fk[0].g && Fk[k].H == Fk[0].H && Fk[k].T == Fk[0].T;
     if (same) return true;
+    if (jumps) return false;
     // a landing close to a breakpoint shortens the step, and the k-th difference's roundoff grows as h^-k: bound what it
     // adds to the composite (eps |F| sum |w| / h^k along D^k / k!), and do not form a composite it would spoil
     auto jMax = [](const lsJet &A) { double m = fabs(A.v); for (double x : A.g) m = std::max(m, fabs(x)); for (double x : A.H) m = std::max(m, fabs(x));
@@ -2669,7 +2673,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6, D = lag(p) - lag, of the companion's rows of f() and of its generated time
   // derivatives (kinds 4 .. 6) at the landing time.  Kind 7 is there when f() reads the time or the dose history, with
   // the flags of .rxAdjTimeMods(): 1 the dose history (its times move with the landing: only when every dose has this
-  // lag's derivatives), 2 not served, 4 perhaps a covariate, 8 always (0: no such row).
+  // lag's derivatives), 2 not served, 4 perhaps a covariate, 8 one of the two; 16: rate() or dur() reads the history.
   // fRows: the f() rows H of a dose E landing at (t, y).  0: they hold (fMove() may have changed them); 1: J is the
   // composite; -1: not formed
   auto fFlag = [&](int c, const double *H) -> int { lsJet J; return pr.eM[8] > pr.eM[7] && jetRead(7, c, H, J) ? (int)J.v : 0; };
@@ -2712,7 +2716,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   auto fRows = [&](const lsAdjEv &E, double t, const double *y, double *H, lsJet &J) -> int {
     const int c = E.cmt;
-    const int flag = c >= 0 && c < pr.nB && lagRows(c) ? fFlag(c, H) : 0;
+    const int flag = c >= 0 && c < pr.nB && lagRows(c) ? fFlag(c, H) & 15 : 0;
     const bool byCov = flag == 0 || (lsCovMoves && (flag & 4));   // (an interpolated covariate: fMove's differences, which move the time too)
     if (byCov && !(flag & 1)) return fMove(E, t, y, H) ? 0 : -1;
     fmKeep = sp.out;
@@ -2820,9 +2824,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         ind->idx = idx0;
         if (!jetRead(1, c, sp.H2(), L)) jetC(L, 0.0);
       }
-      if (atLand) {   // (an f() that reads the time where the lag moves the start)
-        if (fTime(c, W.tOn, LSg[sOn].y0.data(), HF.data(), fFlag(c, HF.data()), L, F) < 0) { prEvBad = true; break; }
-      }
+      // An f() that reads the time where the lag moves the start.  Read at the record the time stands still, but the dose
+      // times of a dose history move with the lags: the forward's tangents leave that out, the rows are not formed
+      const int flag = fFlag(c, HF.data());
+      if (atLand ? fTime(c, W.tOn, LSg[sOn].y0.data(), HF.data(), flag & 15, L, F) < 0 : (flag & 1) && !jetFlat(L)) { prEvBad = true; break; }
+      if (mdl && (flag & 16) && !jetFlat(L)) { prEvBad = true; break; }
       lsJet Ls = L;   // the lag the stop moves with
       if (W.recOff >= 0 && W.recOff != W.rec) {
         const int idx0 = ind->idx;
