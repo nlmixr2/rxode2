@@ -140,6 +140,29 @@ rxTest({
     expect_equal(.a, .run("eta_f"), tolerance = 1e-8)
   })
 
+  test_that("a state named E is not Euler's number in the zero check", {
+    .m <- "d/dt(Ex) <- exp(k_el)*t*(1 - log(Ex)) - 0.1*Ex
+      Ex(0) <- 1
+      alag(Ex) <- exp(tl)"
+    .run <- function(st, nm) {
+      .txt <- gsub("k_el", nm, gsub("Ex", st, .m, fixed = TRUE), fixed = TRUE)
+      .mod <- rxode2(.txt, calcSens = "tl", calcSens2 = "tl")
+      .s <- rxSolve(
+        .mod,
+        stats::setNames(c(0.3, -2), c("tl", nm)),
+        et(amt = 1, time = 0, cmt = 1) |> et(c(2, 3.5, 6)),
+        atol = 1e-10,
+        rtol = 1e-10
+      )
+      as.data.frame(.s)[[paste0("rx__sens_", st, "_BY_tl_BY_tl__")]]
+    }
+    .ref <- .run("Ex", "k_el")
+    expect_true(all(is.finite(.ref)) && all(.ref != 0))
+    for (.n in c("k_el", "k.el")) {
+      expect_equal(.run("E", .n), .ref, tolerance = 1e-6, info = .n)
+    }
+  })
+
   test_that("second order at a moving mtime(), with a right-hand side that reads time", {
     .m <- "mtime(tm) <- exp(lt)
       r <- k_el
