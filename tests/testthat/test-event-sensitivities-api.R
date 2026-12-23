@@ -69,7 +69,7 @@ rxTest({
     p <- .rxode2ptrs()
     # every slot is read exactly once, and none is out of range (the slots other draft branches reserve
     # hold an external pointer with a NULL address here)
-    .rxReserved <- 140:142
+    .rxReserved <- c(140:142)
     expect_equal(sort(idx), setdiff(seq_along(p) - 1L, .rxReserved))
     # names carry an inconsistent rxode2/rx prefix, so compare on the normalized stem
     .stem <- function(x) {
