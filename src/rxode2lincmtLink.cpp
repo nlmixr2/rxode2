@@ -126,10 +126,10 @@ SEXP _rxode2_rxode2lincmtHost(void) {
   return ret;
 }
 
-// Test hook: which lincmt slots are bound to something other than their stub
+// Test hook: which lincmt slots are bound to something other than their stub, then rxLcInline
 SEXP _rxode2_rxode2lincmtLinked(void) {
   rxProtect rx_protect;
-  SEXP ret = rx_protect.protect(Rf_allocVector(LGLSXP, 9));
+  SEXP ret = rx_protect.protect(Rf_allocVector(LGLSXP, 10));
   int *p = LOGICAL(ret);
   p[0] = _p_linCmtA != &rxLcStubA;
   p[1] = _p_linCmtB != &rxLcStubB;
@@ -140,6 +140,7 @@ SEXP _rxode2_rxode2lincmtLinked(void) {
   p[6] = _p_linCmtScaleInitN != &rxLcStubScaleInitN;
   p[7] = _p_linCmtZeroJac != &rxLcStubZeroJac;
   p[8] = _p_linCmtFreeInd != &rxLcStubFreeInd;
+  p[9] = rxLcInline;
   return ret;
 }
 
