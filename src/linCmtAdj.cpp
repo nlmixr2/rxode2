@@ -40,7 +40,18 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   const int raw = ind->ix[at], keep = ind->wh0;
   *f = NA_REAL;
-  for (size_t k = recs.size(); k-- > 0;) {
+  if (adjFn == NULL) {
+    // no tape was recorded (the forward sensitivities of rxode2lincmt ask here): f() as handle_evid() reads it, at
+    // the record's time and position in the solve
+    const int idx = ind->idx;
+    int cmt0, x1, x2, x3, x4;
+    getWh(getEvid(ind, raw), &x1, &cmt0, &x2, &x3, &x4);
+    const double t = raw < 0 ? getAllTimes(ind, raw) : ind->timeThread[raw];
+    ind->idx = at;
+    *f = getAmtNoFlag(ind, ind->id, cmt0, 1.0, t, getSolve(at));
+    ind->idx = idx;
+  }
+  for (size_t k = adjFn == NULL ? 0 : recs.size(); k-- > 0;) {
     if (recs[k].raw != raw) continue;
     if (recs[k].skip) return -2;
     *f = recs[k].f;
