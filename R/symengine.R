@@ -2014,7 +2014,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         # still reads the variable itself, which holds the final value.
         .name <- rxFromSE(.var)
         .rx <- paste0(.name, "=", rxFromSE(.val))
-        .sym <- symengine::S(.var)
+        .sym <- symengine::Symbol(.var)
         .n <- envir$..laggedAssignN[.name]
         if (length(.n) == 1L && !is.na(.n)) {
           .seen <- envir$..laggedAssignSeen
@@ -2024,7 +2024,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           if (.i < .n) {
             .snap <- paste0("rx_lagv", .i, "_", .name)
             .rx <- c(.rx, paste0(.snap, "=", .name))
-            .sym <- symengine::S(.snap)
+            .sym <- symengine::Symbol(.snap)
           }
         }
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
@@ -2100,8 +2100,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       invisible(NULL)
     } else if (!identical(x[[1]], quote(`~`))) {
       if (is.call(x[[3]]) && identical(as.character(x[[3]][[1]]), "linCmt")) {
-        .rxSEassign(.var, symengine::S(.var), envir)
-        .rxSEreassignSnap(envir, x[[2]], symengine::S(.var))
+        .rxSEassign(.var, symengine::Symbol(.var), envir)
+        .rxSEreassignSnap(envir, x[[2]], symengine::Symbol(.var))
         .name <- rxFromSE(.var)
         .rx <- paste0(.name, "=", paste(deparse(x[[3]]), collapse = ""))
         if (regexpr("^(nlmixr|rx)_", .var) == -1) {
@@ -2283,13 +2283,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   # lag()/lead() reference the previous/next record value of a *variable*, so the
   # variable must stay a symbol.  In a symengine environment the assignment eval
   # (`with(envir, ...)`) would otherwise inline an lhs variable's definition and
-  # break the call, so wrap the variable in symengine::S("var") to keep it a raw
+  # break the call, so wrap the variable in symengine::Symbol("var") to keep it a raw
   # symbol; it round-trips back to the bare name in rxFromSE().
   .vref <- function(v) {
     # .rxSEres(): a variable named like a symengine constant is bound under its
     # rx_SymPy_Res_* name, and S() would read the plain name as the constant;
     # without an environment it must match the bare name's rx_SymPy_Res_*
-    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else .rxSEres(v)
+    if (isEnv) paste0("symengine::Symbol(\"", .rxSEres(v), "\")") else .rxSEres(v)
   }
   if (.len == 1L) {
     stop(.fun, "() takes 1-2 arguments")
@@ -5049,23 +5049,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             if (inherits(.sv, "try-error")) {
               return(NULL)
             }
-            ## symengine::S() cannot read a dotted name such as `eta.cl`:
-            ## stand each one in by a placeholder and put it back afterwards
-            .dots <- unique(regmatches(
-              .se,
-              gregexpr("\\b[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+\\b", .se)
-            )[[1]])
-            .dotTmp <- paste0("rxDotTmp", seq_along(.dots), "x")
-            for (.j in seq_along(.dots)) {
-              .pat <- paste0("\\b", gsub(".", "\\.", .dots[.j], fixed = TRUE), "\\b")
-              .se <- gsub(.pat, .dotTmp[.j], .se)
-              .sv <- gsub(.pat, .dotTmp[.j], .sv)
-            }
-            .sy <- try(symengine::S(.se), silent = TRUE)
+            .sy <- try(.rxSEparse(.se), silent = TRUE)
             if (inherits(.sy, "try-error")) {
               return(NULL)
             }
-            .sd <- try(symengine::S(.sv), silent = TRUE)
+            .sd <- try(.rxSEparse(.sv), silent = TRUE)
             if (inherits(.sd, "try-error")) {
               return(NULL)
             }
@@ -5076,9 +5064,6 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .out <- try(rxFromSE(.d), silent = TRUE)
             if (inherits(.out, "try-error")) {
               return(NULL)
-            }
-            for (.j in seq_along(.dots)) {
-              .out <- gsub(paste0("\\b", .dotTmp[.j], "\\b"), .dots[.j], .out)
             }
             if (.hasSolvedSens && identical(gsub("[ ()]", "", .out), "0")) {
               return(NULL)
@@ -5423,6 +5408,30 @@ local({
     name[.w] <- paste0("rx_SymPy_Res_", name[.w])
   }
   name
+}
+
+#' `symengine::S()` of a text whose variables may have a dot in their name
+#'
+#' The parser stops at `eta.cl`: a placeholder stands in for each such name, and its `Symbol` is put back afterwards.
+#' For the name of one variable use `symengine::Symbol()`.
+#'
+#' @param txt text of one symengine expression
+#' @return symengine expression
+#' @author Matthew L. Fidler
+#' @noRd
+.rxSEparse <- function(txt) {
+  .re <- "(?<![A-Za-z0-9_.])[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+(?![A-Za-z0-9_.]|\\s*\\()"
+  .dots <- unique(regmatches(txt, gregexpr(.re, txt, perl = TRUE))[[1L]])
+  .tmp <- paste0("rxDotTmp", seq_along(.dots), "x")
+  for (.i in seq_along(.dots)) {
+    .one <- paste0("(?<![A-Za-z0-9_.])", gsub(".", "\\.", .dots[.i], fixed = TRUE), "(?![A-Za-z0-9_.])")
+    txt <- gsub(.one, .tmp[.i], txt, perl = TRUE)
+  }
+  .ret <- symengine::S(txt)
+  for (.i in seq_along(.dots)) {
+    .ret <- symengine::subs(.ret, symengine::Symbol(.tmp[.i]), symengine::Symbol(.dots[.i]))
+  }
+  .ret
 }
 
 #' Rename every reserved name in a parsed model expression to its symengine name

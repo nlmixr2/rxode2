@@ -738,11 +738,6 @@
 
 ## Bug fixes
 
-- `method = "liblsodaadj"`: an `alag()` that reads the dose history (`podo()`, `dose()`, `dosenum()`, ...) has the right
-  gradient.  Its derivatives are read with the history from before the dose, as the solve and the event sensitivities
-  read it; they were read after it, without a warning.  For an infusion, a steady-state dose or a dose that another
-  one overtakes such an `alag()` is declined, as the forward sensitivities do.
-
 - The adjoint methods (`liblsodaadj` and the one-step `s` methods) evaluate the derivative of a modeled `alag()` as the
   solve read it for each dose and infusion stop: at that record (covariates, `newind`), at that time and with that dose
   history.  Wrong or refused before: `alag()` that reads `dose()`, `dosenum()`, `tad()` or `t` when doses overtake each
@@ -757,6 +752,11 @@
   A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
   `d/dt(auc) = central` no longer spoils the other sensitivities of a continuous infusion (its own are `NaN`, it has no
   steady state), and the adjoint methods take `ss = 3` where they take `ss = 1`.
+
+- A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
+  (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()` or with `lag()` of such a
+  variable, and `rxSumProdModel(expand = TRUE)`.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
