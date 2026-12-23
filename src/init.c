@@ -353,6 +353,8 @@ SEXP _rxode2_rxAdjPairFixedGet(void);
 SEXP _rxode2_rxAdjOutHvpFixed(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjLayoutOf(SEXP, SEXP);
 SEXP _rxode2_rxAdjAllBaseSet(SEXP);
+SEXP _rxode2_rxAdjCompParseSet(SEXP);
+SEXP _rxode2_rxAdjScCtl(SEXP, SEXP);
 SEXP _rxode2_rxPriorBuildSpec(SEXP);
 SEXP _rxode2_rxPriorLogDensity(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxPriorOmegaToCholOmegaInvGrad(SEXP, SEXP);
@@ -967,6 +969,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT, rxode2IndSolvePeerPtr);
   // slots 149-150 belong to the linCmt costate-sweep branch (#2674): reserved here the same way
   for (int _r = 149; _r < RXODE2_SLOT_ADJKEEPCTL; ++_r) {
+    if (!Rf_isNull(VECTOR_ELT(ret, _r))) continue;   // (filled)
     SET_VECTOR_ELT(ret, _r, rxP(R_MakeExternalPtrFn((DL_FUNC)NULL, R_NilValue, R_NilValue)));
   }
   SET_VECTOR_ELT(ret, RXODE2_SLOT_ADJKEEPCTL,
@@ -1139,6 +1142,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 147, Rf_mkChar("rxLhsStoreSet"));
   SET_STRING_ELT(retN, 148, Rf_mkChar("rxLhsStoreGet"));
   for (int _r = 149; _r < RXODE2_SLOT_ADJKEEPCTL; ++_r) {
+    if (LENGTH(STRING_ELT(retN, _r)) > 0) continue;
     char _nm[32];
     snprintf(_nm, sizeof(_nm), "rxode2Reserved%d", _r);
     SET_STRING_ELT(retN, _r, Rf_mkChar(_nm));
@@ -1399,6 +1403,8 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjOutHvpFixed", (DL_FUNC) &_rxode2_rxAdjOutHvpFixed, 3},
     {"_rxode2_rxAdjLayoutOf", (DL_FUNC) &_rxode2_rxAdjLayoutOf, 2},
     {"_rxode2_rxAdjAllBaseSet", (DL_FUNC) &_rxode2_rxAdjAllBaseSet, 1},
+    {"_rxode2_rxAdjCompParseSet", (DL_FUNC) &_rxode2_rxAdjCompParseSet, 1},
+    {"_rxode2_rxAdjScCtl", (DL_FUNC) &_rxode2_rxAdjScCtl, 2},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
     {"_rxode2_rxPriorBuildSpec", (DL_FUNC) &_rxode2_rxPriorBuildSpec, 1},
     {"_rxode2_rxPriorLogDensity", (DL_FUNC) &_rxode2_rxPriorLogDensity, 3},

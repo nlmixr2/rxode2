@@ -15,16 +15,16 @@
 #include "rk4sBlk.h"
 // (-O2 does not vectorize before gcc 12; the reversal and the recorded forward are plain double loops, results as
 // scalar)
-#pragma GCC push_options
-#pragma GCC optimize("O3")
 #include "dop853Tab.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
 
 // the companion-only block sweep's readers of the Jacobian companion (end of lsoda_adjoint.cpp)
-bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P);   // (lsoda_adjoint.cpp)
+bool rk4sSpLay(void *p, rk4sBlkLay &l);   // (lsoda_adjoint.cpp)
+bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P);
 const double *rk4sSpJv(void *p);
 void rk4sSpSkipFill(void *p, bool on);
+void rk4sSpEval(void *p, double t, const double *y);
 void rk4sSpTenGet(void *p, rk4sSpTen &T);
 const double *rk4sSpHv(void *p);
 
@@ -10190,6 +10190,19 @@ struct rk4sSsIc {
 
 bool rxAdjSeedActive(void) { return rk4sSeedActive(); }
 
+// The block layout of the base states: the one declared for the solve (rxode2AdjPairSet, hess = 3; a block may lack
+// states) or read from the state names
+static rk4sBlkLay rk4sBlkLayOf(int nBase, void *spH) {
+  rk4sBlkLay l;
+  if (spH != NULL && rk4sSpLay(spH, l)) return l;
+  return rk4sBlkDetect(nBase, spH != NULL);
+}
+// Copies the companion's value vector (the stage Jacobian) to dst; false when its values break the block structure.
+static bool rk4sSpCopyJv(void *spH, const rk4sSpPat &spP, int nJ, double *dst) {
+  std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, dst);
+  return rk4sSpDiagEq(spP, rk4sSpJv(spH));
+}
+
 static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                               int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                               int fxOff, int fpOff, int dfOff, int sensOff,
@@ -10229,7 +10242,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   // companion-only text: the stage Jacobians and the second-derivative values are read from the companion's value
   // vectors through the sparse pattern (no dense fill, no per-stage block check, no dense dJ/dtheta, dJ/dy)
   rk4sSpPat spP; rk4sSpTen spT;
-  bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk.n, blk.nb, np, spP);
+  bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk, np, spP);
   if (!useSp && blk.n < 3) useBlk = false;
   if (useSp) rk4sSpTenGet(spH, spT);
   const int nJ = useSp ? spP.nJ : 0, nH = useSp ? spT.nH : 0;
@@ -10249,7 +10262,8 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
           const double *a = &rec.a[(n*s+i)*nBase];
           for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
           calc_lhs(cSub, rec.t0[n] + T.c[i]*h, Ascratch.data(), ind->lhs);
-          std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JV[(n*s+i)*nJ]);
+          // false: the values break the block structure (dense path)
+          useSp &= rk4sSpCopyJv(spH, spP, nJ, &JV[(n*s+i)*nJ]);
           if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, (Hs.data() + n*nH));
         }
       }
@@ -10634,7 +10648,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   // (a compartment switched off in the record, or delay() terms: the dense path)
   bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op);
   rk4sSpPat spP;
-  bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk.n, blk.nb, np, spP);
+  bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk, np, spP);
   if (!useSp && blk.n < 3) useBlk = false;
   const int nJ = useSp ? spP.nJ : 0;
   std::vector<double> JV;
@@ -10654,7 +10668,8 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
         const double *a = &rec.a[(nn*s+i)*n];
         for (int j = 0; j < n; ++j) Ascratch[j] = a[j];
         calc_lhs(cSub, rec.t0[nn] + T.c[i]*h, Ascratch.data(), ind->lhs);
-        std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JV[(nn*s+i)*nJ]);
+        const bool eq = rk4sSpCopyJv(spH, spP, nJ, &JV[(nn*s+i)*nJ]);   // false: values break the block structure
+        useSp &= eq; useBlk &= eq;
       }
       double *Mn = &Mf[nn*sbn*sbn];
       for (int i = 0; i < s; ++i) {
@@ -10967,6 +10982,32 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   rk4sObsSweeps(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin);
 }
 
+// The stage Jacobians of every step as the companion's value vectors (JVs[i][n * nJ ..]); false when a stage's values
+// break the block structure (the caller then takes the dense path).
+static bool rk4sSpStageJv(int cSub, rx_solving_options_ind *ind, const rk4s_rec &rec, const rksTableau &T, void *spH,
+                          const rk4sSpPat &spP, int nBase, int nJ, std::vector<double> &Ascratch,
+                          std::vector<std::vector<double> > &JVs) {
+  const int sN = T.s;
+  const size_t nStep = rec.h.size();
+  for (int i = 0; i < sN; ++i) rxMemResize(adjointSweep, JVs[i], nStep * nJ);
+  rk4sSpSkipFill(spH, true);
+  bool ok = true;
+  for (size_t n = 0; n < nStep && ok; ++n) {
+    double h = rec.h[n], t0 = rec.t0[n];
+    rxAdjCovStepScope _cs(t0, h);
+    rk4sCtxScope _cx(&rec, n, ind);   // the dose history step n was integrated with
+    for (int i = 0; i < sN && ok; ++i) {
+      const double *a = &rec.a[(n * sN + i) * nBase];
+      for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
+      if (ind->delayHistOn) calc_lhs(cSub, t0 + T.c[i] * h, Ascratch.data(), ind->lhs);
+      else rk4sSpEval(spH, t0 + T.c[i] * h, Ascratch.data());
+      ok = rk4sSpCopyJv(spH, spP, nJ, &JVs[i][n * nJ]);   // false: not block structured, the dense path
+    }
+  }
+  rk4sSpSkipFill(spH, false);
+  return ok;
+}
+
 static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                                int fxOff, int fpOff, int dfOff, int sensOff,
@@ -11026,7 +11067,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   std::vector<double> Ascratch(eff, 0.0);
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
-  const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
+  const rk4sBlkLay blk = rk4sBlkLayOf(nBase, spH);
   // a modeled lag reads the dense F_X at the jump; a compartment switched off in the record takes the dense path,
   // which zeroes its rows; so do the delay() terms (rk4s_dde)
   bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op);
@@ -11034,29 +11075,20 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // companion-only text: the stage Jacobians are the companion's value vectors (nJ per stage), read through the
   // sparse pattern (no dense fill, no per-step block check)
   rk4sSpPat spP;
-  const bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk.n, blk.nb, np, spP);
-  if (!useSp && blk.n < 3) useBlk = false;   // (n = 2 stays dense without the pattern)
+  bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk, np, spP);
+  // (n = 2 stays dense without the pattern; so does a layout that is not the states' own order)
+  const bool blkDense = blk.n >= 3 && blk.at.empty();
+  if (!useSp && !blkDense) useBlk = false;
   const int nJ = useSp ? spP.nJ : 0;
   // Precompute each step's per-stage Jacobians: FXs[i] holds stage i for all
   // steps (n*nfx + ...), FPs[i] likewise.  Stage i of step n is at
   // &rec.a[(n*sN + i)*nBase], time t0 + c_i*h.  The block form keeps FCs[i] (the first n
   // columns, nBase x n) instead of FXs[i] and checks the block structure on the way.
   if (useSp) {
-    for (int i = 0; i < sN; ++i) rxMemResize(adjointSweep, JVs[i], nStep * nJ);
-    rk4sSpSkipFill(spH, true);
-    for (size_t n = 0; n < nStep; ++n) {
-      double h = rec.h[n], t0 = rec.t0[n];
-      rxAdjCovStepScope _cs(t0, h);
-      rk4sCtxScope _cx(&rec, n, ind);   // the dose history step n was integrated with
-      for (int i = 0; i < sN; ++i) {
-        const double *a = &rec.a[(n * sN + i) * nBase];
-        for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
-        calc_lhs(cSub, t0 + T.c[i] * h, Ascratch.data(), ind->lhs);
-        std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JVs[i][n * nJ]);
-      }
-    }
-    rk4sSpSkipFill(spH, false);
-  } else {
+    useSp = rk4sSpStageJv(cSub, ind, rec, T, spH, spP, nBase, nJ, Ascratch, JVs);
+    if (!useSp && !blkDense) useBlk = false;
+  }
+  if (!useSp) {
   for (int i = 0; i < sN; ++i) { rxMemResize(adjointSweep, FPs[i], nStep * nfp);
     if (useBlk) rxMemResize(adjointSweep, FCs[i], nStep * nfc); else rxMemResize(adjointSweep, FXs[i], nStep * nfx); }
   std::vector<double> FXtmp(useBlk ? nfx : 0);
@@ -11137,67 +11169,43 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
                                             fxStart(n), dx0P, (size_t)-1, lagDf,
                                             ssInt.S2K.empty() ? NULL : &ssInt.S2K);
   };
-  // companion-only block form: the sets whose every block carries costate go through one pass per stage together
-  // (sets innermost: the pattern, the value slots and the loop control are read once for all of them); same
-  // operations in the same order per set as the single-set pass, so the results are identical
-  std::vector<double> spY, spY0, spKB, spAB, spMU;
+  // companion-only block form: the active (set, block) pairs of a step are the lanes of one pass per stage
+  // (rk4sLaneStep); the same operations in the same order per set as the single-set pass, so the results are identical
+  rk4sLaneScr lsc;
   std::vector<const double *> spJvP(sN);
-  auto stepSpSets = [&](size_t n, int F, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
-    const double h = rec.h[n];
-    const size_t N = (size_t)nBase, Nf = N * F;
-    rxMemResize(adjointSweep, spY, Nf); rxMemResize(adjointSweep, spY0, Nf); rxMemResize(adjointSweep, spKB, Nf);
-      rxMemResize(adjointSweep, spAB, (size_t)sN * Nf); rxMemResize(adjointSweep, spMU, (size_t)np * F);
-    for (int k = 0; k < F; ++k) {
-      const double *lam = lamS[k]->data(), *mu = muS[k]->data();
-      for (size_t j = 0; j < N; ++j) spY[j * F + k] = lam[j];
-      for (int p = 0; p < np; ++p) spMU[(size_t)p * F + k] = mu[p];
-    }
+  // block form: S sets through one step; a set (or block) with zero costate does no work.  The infusion forcing only
+  // feeds the quadratures, so it is read from the lanes' stage costates after the step.
+  std::vector<double> kbB(nBase);
+  auto stepSp = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
     for (int i = 0; i < sN; ++i) spJvP[i] = &JVs[i][n * nJ];
-    rk4sSpSets(spP, sN, T.A, T.b, h, spJvP.data(), F, spY.data(), spMU.data(), spY0.data(), spAB.data(), spKB.data());
-    for (int k = 0; k < F; ++k) {
-      double *lam = lamS[k]->data(), *mu = muS[k]->data();
-      for (size_t j = 0; j < N; ++j) lam[j] = spY[j * F + k];
-      for (int p = 0; p < np; ++p) mu[p] = spMU[(size_t)p * F + k];
+    rk4sLaneStep(spP, sN, T.A, T.b, rec.h[n], spJvP.data(), S, lamS, muS, lsc);
+    for (int ai = 0; ai < (int)lsc.setOf.size(); ++ai) {
+      const int k = lsc.setOf[ai];
+      for (int i = sN - 1; i >= 0 && infM.forces(n); --i) {
+        rk4sLaneStageKb(spP, lsc, i, ai, kbB.data());
+        infM.forcing(n, kbB.data(), *muS[k]);
+      }
       postStep(n, *lamS[k], *muS[k]);
     }
   };
-  // block form: S sets through one step; a set (or block) with zero costate does no work
   auto stepBlk = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
+    if (useSp) { stepSp(n, S, lamS, muS); return; }
     const int bn = blk.n, nb = blk.nb;
     double h = rec.h[n];
-    rxMemResize(adjointSweep, bsc.abar, nBase); rxMemResize(adjointSweep, bsc.Ybar, (size_t)S * nBase);
-      rxMemResize(adjointSweep, bsc.kbar, (size_t)S * sN * nBase);
-    rxMemAssign(adjointSweep, bsc.act, (size_t)S * nb, 0);
-    std::vector<char> batched(S, 0);
-    if (useSp && S >= 2 && !infM.forces(n)) {
-      std::vector<std::vector<double> *> bl, bm;
-      for (int k = 0; k < S; ++k) {
-        const std::vector<double> &lamR = *lamS[k];
-        bool full = true;
-        for (int b = 0; b < nb && full; ++b) { bool nz = false;
-          for (int j = 0; j < bn; ++j) if (lamR[b * bn + j] != 0.0) { nz = true; break; } full = nz; }
-        if (full) { batched[k] = 1; bl.push_back(lamS[k]); bm.push_back(muS[k]); }
-      }
-      if (bl.size() >= 2) stepSpSets(n, (int)bl.size(), bl.data(), bm.data());
-      else std::fill(batched.begin(), batched.end(), 0);
-    }
+    rxMemResize(adjointSweep, bsc.abar, nBase); rxMemResize(adjointSweep, bsc.Ybar, nBase);
+    rxMemResize(adjointSweep, bsc.kbar, (size_t)sN * nBase);
     for (int k = 0; k < S; ++k) {
-      if (batched[k]) continue;
-      const std::vector<double> &lamR = *lamS[k];
-      char *ac = &bsc.act[(size_t)k * nb];
-      for (int b = 0; b < nb; ++b) { for (int j = 0; j < bn; ++j) if (lamR[b * bn + j] != 0.0) { ac[b] = 1; break; } }
-      bool any = false; for (int b = 0; b < nb; ++b) any = any || ac[b];
-      if (!any) continue;
-      ac[0] = 1;
-      bool allAct = true; for (int b = 0; b < nb; ++b) allAct = allAct && ac[b];
-      double *Yb = &bsc.Ybar[(size_t)k * nBase], *kb0 = &bsc.kbar[(size_t)k * sN * nBase];
+      std::vector<double> &lamR = *lamS[k], &muR = *muS[k];
+      rxMemAssign(adjointSweep, bsc.act, (size_t)nb, 0);
+      char *ac = bsc.act.data();
+      if (!rk4sBlkActive(bn, nb, lamR.data(), ac)) continue;
+      const bool allAct = rk4sBlkAll(ac, nb);
+      double *Yb = bsc.Ybar.data(), *kb0 = bsc.kbar.data();
       for (int j = 0; j < nBase; ++j) Yb[j] = lamR[j];
       for (int i = 0; i < sN; ++i) for (int j = 0; j < nBase; ++j) kb0[i * nBase + j] = h * T.b[i] * lamR[j];
-      std::vector<double> &muR = *muS[k];
       for (int i = sN - 1; i >= 0; --i) {
         double *kb = kb0 + i * nBase;
-        if (useSp) rk4sBlkApplyJ(spP, &JVs[i][n * nJ], kb, ac, bsc.abar.data(), muR.data());
-        else rk4sBlkApply(bpat, &FCs[i][n * nfc], &FPs[i][n * nfp], kb, ac, bsc.abar.data(), muR.data());
+        rk4sBlkApply(bpat, &FCs[i][n * nfc], &FPs[i][n * nfp], kb, ac, bsc.abar.data(), muR.data());
         infM.forcing(n, kb, muR);
         rk4sBlkAxpy(Yb, bsc.abar.data(), 1.0, bn, nb, ac, allAct);
         for (int js = 0; js < i; ++js) {
@@ -11205,9 +11213,8 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
           if (aij != 0.0) rk4sBlkAxpy(kb0 + js * nBase, bsc.abar.data(), h * aij, bn, nb, ac, allAct);
         }
       }
-      std::vector<double> &lamW = *lamS[k];
-      for (int j = 0; j < nBase; ++j) lamW[j] = Yb[j];
-      postStep(n, lamW, muR);
+      for (int j = 0; j < nBase; ++j) lamR[j] = Yb[j];
+      postStep(n, lamR, muR);
     }
   };
   auto stepTranspose = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
@@ -12138,6 +12145,5 @@ extern "C" void par_rk4s(rx_solve *rx){
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
 
-#pragma GCC pop_options
 
 #endif // IN_PAR_SOLVE

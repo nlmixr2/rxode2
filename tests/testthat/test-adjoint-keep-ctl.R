@@ -69,6 +69,36 @@ rxTest({
       .oral,
       kept = 0L,
       data = .made(function(i) data.frame(time = c(0, 10, 12), amt = c(100 + i, 0, 50), rate = 0, evid = c(1L, 3L, 1L)))
+    ),
+    # replace and multiply records are kept: with a covariate that moves in time and a modeled lag time
+    records = list(
+      # (liblsoda keeps none for it; with the plain solver's steps dop853s is within its solve's error at 1e-9, about
+      # 1e-6, of liblsoda's reversal: the two agree to all digits from 1e-11 on)
+      lsKept = 0L,
+      agree = 1e-5,
+      txt = paste0(
+        "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*(wt/70)*center\n",
+        "alag(depot) <- cl/10"
+      ),
+      par = .oral$par,
+      data = function() {
+        do.call(
+          rbind,
+          lapply(1:3, function(i) {
+            .dose <- data.frame(
+              time = c(0, 10, 12),
+              amt = c(100 + i, 20, 0.5),
+              evid = c(1L, 5L, 6L),
+              cmt = c("depot", "center", "center")
+            )
+            .obs <- data.frame(time = c(0.5, 1, 2, 4, 8, 11, 13, 16, 24), amt = 0, evid = 0L, cmt = "center")
+            .d <- rbind(.dose, .obs)
+            .d$id <- i
+            .d$wt <- 70 + i + .d$time
+            .d[order(.d$time, -.d$evid), ]
+          })
+        )
+      }
     )
   )
   # the subjects of the data set, one parameter row each; the seeded solve of the adjoint model at their parameters
@@ -82,7 +112,7 @@ rxTest({
     .cs <- c("ka", "cl", "v")
     .x <- .rxAdjointExpand(s$txt, .cs, stiff = stiff, slots = FALSE)
     .m <- rxode2(.x$text)
-    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt"), names(.d))]
+    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt", "wt"), names(.d))]
     if (is.null(.ev$cmt)) {
       .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
     }
@@ -179,16 +209,13 @@ rxTest({
     )
     for (.txt in .lin) {
       .m <- rxode2(.txt)
-      .s <- function() {
-        as.data.frame(rxSolve(.m, .S$ev, method = "liblsoda", atol = 1e-9, rtol = 1e-9, cores = 1L))
-      }
-      .off <- .s()
+      .L <- .S
+      .L$m <- .m
+      .L$p <- data.frame(id = .S$ids)
       .ctl(0L, 3L)
       .ctl(1L, 0L, .lay)
-      .ctl(2L, 1L)
-      .on <- .s()
-      .ctl(2L, 0L)
-      expect_identical(.on, .off, info = .txt)
+      # (through ind_solve(), where a record is kept: this model takes the plain solve)
+      .inner(.L)
       expect_identical(vapply(0:2, function(i) .ctl(5L, i), 0L), rep(0L, 3L), info = .txt)
       .ctl(1L, 0L, NULL)
       .ctl(4L, -1L)
@@ -212,7 +239,8 @@ rxTest({
           .ref <- .grad(.S, method = .adj)
           expect_identical(.ref$ok, rep(1L, .n), info = .nm)
           # the same gradient as liblsoda's reversal, to the tolerance of the two solves
-          expect_equal(.ref$grad, .grad(.setup(.models[[.nm]], 3L))$grad, tolerance = 1e-6, info = .nm)
+          .tol <- if (is.null(.models[[.nm]]$agree)) 1e-6 else .models[[.nm]]$agree
+          expect_equal(.ref$grad, .grad(.setup(.models[[.nm]], 3L))$grad, tolerance = .tol, info = .nm)
           .ctl(0L, .n)
           .ctl(1L, 0L, .lay)
           .inner(.S, method = .meth)
@@ -241,6 +269,7 @@ rxTest({
       .S <- .setup(.models[[.nm]], 3L)
       .n <- length(.S$ids)
       .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
+      .k <- if (is.null(.models[[.nm]]$lsKept)) .k else .models[[.nm]]$lsKept
       .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
       .ref <- .grad(.S)
       expect_identical(.ref$ok, rep(1L, .n))
@@ -297,8 +326,63 @@ rxTest({
       }
       expect_identical(.grad(.S2)$grad, .ref2$grad)
       expect_identical(.replayed(), .none)
+      # nor one made with another maximum order
+      .refO <- .grad(.S, maxordn = 3L)
+      .inner(.S)
+      for (.i in seq_len(.n) - 1L) {
+        .ctl(3L, .i, 1L)
+      }
+      expect_identical(.grad(.S, maxordn = 3L)$grad, .refO$grad)
+      expect_identical(.replayed(), .none)
       .ctl(1L, 0L, NULL)
-      .ctl(4L, -1L)
+      # the end of a fit: size 0 frees every record
+      .inner(.S)
+      .ctl(0L, 0L)
+      expect_identical(rxMemoryAdjointComponents_(2L, 2L, .S$x$np, 1L, 20)[["adjointKeep"]], 0)
     })
   }
+  test_that("a replayed pair sweep that reads the states before the events: a lagged bolus landing on an infusion record", {
+    .ready()
+    # (the model, the solves and the reference: helper-adjoint-pairs.R)
+    .h <- .adjPairsHarness()
+    # the bolus goes into central and the infusion into depot, whose rate enters d^2 central/dt^2 with a factor that the
+    # bolus changes (in the harness's own model the rate cancels between the two sides of the bolus)
+    .h$.f[["central"]] <- "exp(tka+eka)*depot*(1 + central/50) - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+    .h$.ex <- lapply(.h$.f, function(.r) parse(text = .r)[[1]])
+    .M <- .h$.mk("alag(central) = 0.5*exp(0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
+    .p <- .h$.p3
+    # (subject 1: a lag of exactly 0.5, so that both records are at the very same time)
+    .p$eka[1] <- .p$ecl[1] <- 0
+    .ev0 <- .h$.ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"), at = list(4, 4, 4))
+    .ev0$rate <- 0
+    .n <- 3L
+    .lay <- rep(1L, 64L)
+    withr::defer({
+      .ctl(2L, 0L)
+      .ctl(1L, 0L, NULL)
+      .ctl(0L, 0L)
+    })
+    # an infusion that starts at the landing time, and one that stops there.  The records in the order of the data: the
+    # bolus first, so that the rate before it is not the rate after both (by default the infusion goes first)
+    .run <- function() .h$.run(.M, .p, .ev, tieOrder = "data")
+    for (.back in c(0, 2)) {
+      .ev <- rbind(.ev0, data.frame(id = 1, time = 4.5 - .back, evid = 1, amt = 20, cmt = "depot", rate = 10))
+      .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
+      .ref <- suppressWarnings(.run())
+      .h$.expectPairs(.ref)
+      .ctl(0L, .n)
+      .ctl(1L, 0L, .lay)
+      # the same solve, asked to keep its record: it has no sweep
+      .ctl(2L, 1L)
+      suppressWarnings(.run())
+      .ctl(2L, 0L)
+      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(1L, .n))
+      for (.i in seq_len(.n) - 1L) {
+        .ctl(3L, .i, 1L)
+      }
+      .rep <- suppressWarnings(.run())
+      expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
+      expect_identical(.rep$pair, .ref$pair, info = paste("infusion", .back, "before"))
+    }
+  })
 })
