@@ -1065,6 +1065,24 @@ static inline int etTransModeledPairType(int evid, int *cmt) {
   return 0;
 }
 
+// The stop record of a modeled rate or duration only ends the infusion its start
+// record began, steady state or not.  A hand-encoded stop that repeats its
+// start's steady-state flag or ii (90110 with 70110, ii on both) would be solved
+// as a steady-state dose of its own, so it becomes the stop written for a data
+// dose: flag 1, no ii.
+static inline void etTransModeledStopPlain(int *evid, double *ii) {
+  int wh, cmt, wh100, whI, wh0;
+  if (*evid < 100) return;
+  getWh(*evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF) return;
+  if (wh0 == EVID0_SS || wh0 == EVID0_SS0 || wh0 == EVID0_SS2 || wh0 == EVID0_SS20) {
+    *evid += EVID0_REGULAR - _rxRawFlg(*evid);
+  } else if (wh0 != EVID0_REGULAR) {
+    return;
+  }
+  *ii = 0.0;
+}
+
 // Modeled rate/duration doses are emitted as a start record immediately
 // followed by its stop record sharing one time; the solver pairs the two
 // positionally (handleTurnOn/OffModeled*() in rxode2parseGetTime.h).  The sort
@@ -3716,6 +3734,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           ev.time[0] = ctime;
           ev.amt[0] = camt;
           ev.ii[0] = occIi;
+          etTransModeledStopPlain(&ev.evid[0], &ev.ii[0]);
           ev.isDose[0] = 1;
         } else {
           ev.n = _rxTranslateDoseInto(&ev, 0, ctime, cmt100, cmt99, rateI,

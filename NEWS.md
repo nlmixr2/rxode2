@@ -701,6 +701,12 @@
 
 ## Bug fixes
 
+- A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
+  steady-state flag and `ii` (`90110` with `70110`, `80110` with `60110`) solved the stop as a steady-state dose of its
+  own: concentrations were far off (large and negative), for ODE models and `linCmt()`.  With an `alag()` record
+  (`90109`, `90101`, `70101`) an `ii` on the stop could not be solved.  The stop now only ends its infusion, as the stop
+  of a fixed infusion (`10110`) already did.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
