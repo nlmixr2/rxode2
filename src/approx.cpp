@@ -1586,11 +1586,10 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
 extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
 // Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope
 // (a
-// linear one; pchip: its second derivative).  The record in place itself is no such point: a dose with a lag of 0 is
-// read to its right, as rxCovSlopeOwn() does
+// linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its right,
+// as rxCovSlopeOwn() does: there only a value that jumps just after the record (nocb, midpoint) is not smooth
 static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_options_ind *ind) {
   if (interp == 4) return true;
-  if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) return true;
   rx_solving_options_ind *s = (rx->sample && rx->par_sample[rx->op->par_cov[k]-1] == 1) ? rxCovSampleInd(ind, rx, k)
       : ind;
   const int n = s->n_all_times_orig;
@@ -1604,6 +1603,9 @@ static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_op
   if (m0 < 0) return true;
   if (l < 0) l = m0;
   if (r < 0) r = m1;
+  // the record in place: smooth unless a step covariate changes just to its right
+  if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx])))
+    return !(interp == 2 || interp == 3) || (y[r] == y[m0] && y[m0] == y[m1]);
   if (y[m0] != y[m1]) return false;
   if (interp == 1) return y[l] == y[m0];
   if (interp == 2) return y[r] == y[m0];

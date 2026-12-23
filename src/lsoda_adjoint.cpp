@@ -168,7 +168,10 @@ struct lsKeepSlot {
   // the model itself is not compared, only its sizes)
   std::vector<double> key;
   rxAdjLog log; rxAdjLagLog lagLog;   // the doses it applied and its reads of alag()
+  std::vector<std::vector<double> > ini;   // the covariates its initial conditions read (rxAdjIniKeep())
 };
+// No lock: rxode2AdjKeepCtl() is called between solves, by the thread that starts them; inside a parallel solve a
+// thread only reads and writes its own subject's slot.
 static std::vector<lsKeepSlot> lsKeepStore;
 static std::vector<char> lsKeepAllow;               // the subjects whose next adjoint solve may replay
 static std::vector<char> lsKeepDone;                // the subjects whose last adjoint solve replayed its record
@@ -1813,6 +1816,7 @@ static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solvin
   K->passes = T.passes; K->keepPre = T.keepPre;
   rxMemAssign(adjointSweep, K->solve, ind->solve, ind->solve + lsKeepSolveN(op, ind));
   lsKeepSaveInd(*K, op, ind, nBase);
+  K->ini = _rxAdjIni.sets;
   lsKeepKey(K->key, true, rx, op, ind);
   K->valid = true;
 }
@@ -1831,6 +1835,7 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
     T.log.of = ind;   // (the record is of this subject at this very point: lsKeepCanReplay())
     std::copy(KS->solve.begin(), KS->solve.end(), ind->solve);
     lsKeepLoadInd(*KS, op, ind, nBase);
+    _rxAdjIni.sets = KS->ini;   // (the replay runs no reset, and its start not from this order of the records)
     lsKeepDone[(size_t)cSub] = 1;
     return false;
   }
@@ -2962,6 +2967,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rxAdjVec dx0V;                                   // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  for (lsSsSnap &S : _lsSsAll) rk4sSsDx0(op, ind, cSub, eff, nBase, np, S.search);
+  for (lsSsSnap &S : _lsSsOld) rk4sSsDx0(op, ind, cSub, eff, nBase, np, S.search);
   // ss=1 steady-state IC term (built below, before any sweep runs)
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   // The segment the ss=1 steady state opened: 0 when it starts the window; an
@@ -4433,7 +4440,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         } else if (R.snap != NULL && R.snap->reg.kind == 2) ssPath(P, V.data(), R, nu);   // (singular, or not reached)
         if (before != NULL) ssBefore(P, R, nu, before);
         for (int k = 0; k < nSet; ++k) jl.perClose(R.per, k, muS[k].data());
-        for (int k = 0; k < nSet; ++k) for (const XD &d : dx0S) if (d.r == 0) muS[k][d.p] += d.v * valZ(P, nu, k, d.c);
+        const std::vector<double> *own = R.snap == NULL || R.snap->search.dx0.empty() ? NULL : &R.snap->search.dx0;
+        for (int k = 0; own == NULL && k < nSet; ++k)
+          for (const XD &d : dx0S) if (d.r == 0) muS[k][d.p] += d.v * valZ(P, nu, k, d.c);
+        for (size_t q = 0; own != NULL && q < own->size(); ++q) if ((*own)[q] != 0.0)
+          for (int k = 0; k < nSet; ++k) muS[k][q % np] += (*own)[q] * valZ(P, nu, k, (int)(q / np));
         for (size_t k = 0; k < muK.size(); ++k) for (int p = 0; p < np; ++p) muK[k][p] += muS[k][p];
       };
       // The events at one time, last first, on the vectors V (a segment's start, or an observation at an event time): a dose's explicit-parameter terms

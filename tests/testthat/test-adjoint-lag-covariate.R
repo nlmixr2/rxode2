@@ -253,4 +253,27 @@ rxTest({
       }
     }
   })
+
+  test_that("a lag of exactly 0: nocb / midpoint have no derivative when f()'s covariate changes after the record", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .txt <- "d/dt(depot) <- -ka*depot\nalag(depot) <- lg\nf(depot) <- exp(tf)*cov\nd/dt(central) <- ka*depot - k*central\n"
+    .p <- c(ka = 1, k = 0.2, tf = 0, lg = 0)
+    .d <- data.frame(
+      time = c(0, 5, 7, 9),
+      evid = c(0, 1, 0, 0),
+      amt = c(0, 100, 0, 0),
+      cov = c(1, 1, 2, 2),
+      cmt = "depot"
+    )
+    for (.m in c("dop853s", "liblsodaadj")) {
+      .lg <- function(i) {
+        suppressWarnings(
+          rxSolveAdjointRk4(.txt, .d, .p, names(.p), .m, atol = 1e-10, rtol = 1e-10, covsInterpolation = i)
+        )$rx__sens_central_BY_lg__
+      }
+      expect_true(all(is.nan(.lg("nocb"))), label = .m)
+      expect_true(all(is.nan(.lg("midpoint"))), label = .m)
+      expect_true(all(is.finite(.lg("locf"))), label = .m)
+    }
+  })
 })
