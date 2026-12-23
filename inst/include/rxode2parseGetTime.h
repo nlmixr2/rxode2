@@ -627,7 +627,7 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   if (op->adjoint) return NULL;
   // sensitivities: a rate()/dur() of the parameters alone, with no time-varying
   // covariate, reads the same at every record
-  if (_rxEsActive && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
+  if (_rxEsActive == 1 && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
   int raw = ind->ix[i];
   if (raw < 0 || raw >= ind->n_all_times_orig) return NULL;
   return op;

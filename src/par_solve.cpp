@@ -1217,7 +1217,7 @@ t_dF dF = NULL;
 // Event ("jump") sensitivity runtime dims for the current model (one model
 // solves at a time, so module globals are sufficient -- same pattern as me_code
 // / _es_*Code).  Set from R before a solve via _rxode2_setEventSensDims().
-// _rxEsActive: 1 when jump injection is on; _rxEsNState/_rxEsNParam: the physical
+// _rxEsActive: 1 when jump injection is on, 2 for the record resets of an "fd" model; _rxEsNState/_rxEsNParam: the physical
 // state count and first-order sensitivity-parameter count (sens compartment for
 // state k / param p is nState + p*nState + k).
 int _rxEsActive = 0;
@@ -6076,7 +6076,7 @@ static inline void ssInfDurLargeStarted(rx_solving_options_ind *ind, ssInfDurRun
 // nor a grouped regimen (_ssInfComp) is solving it (rxode2#2629)
 static inline bool ssModeledStopKept(rx_solve *rx, rx_solving_options_ind *ind, bool plain,
                                      int offIxds, rx_solving_options *op) {
-  if (!plain || !_ssInfComp.empty() || _rxEsActive || op->adjoint) return false;
+  if (!plain || !_ssInfComp.empty() || _rxEsActive == 1 || op->adjoint) return false;
   if (offIxds < 1 || offIxds >= ind->ndoses) return false;
   int on = ind->idose[offIxds] - 1, cmt = -1;
   if (ind->idose[offIxds - 1] != on) return false;
@@ -7541,7 +7541,7 @@ void handleSS(int *neq,
         // Infusion
         dur2 = curIi-dur;
         // (the group is per record: a record that forms none must not replay an earlier record's)
-        if (isModeled && !isSsLag && !_rxEsActive) {
+        if (isModeled && !isSsLag && _rxEsActive != 1) {
           ssInfCompFind(ind, infFixds, curIi);
         } else {
           _ssInfComp.clear();

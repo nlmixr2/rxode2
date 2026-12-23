@@ -918,7 +918,9 @@ static inline double dabs2(double x) {
   // set (per thread) while ind_solve() integrates a model that is not the one the installed event-sensitivity shape
   // belongs to; _esOn() is the shape's activity for the solve running on this thread
   extern thread_local int _rxEsForeign;
-  static inline int _esOn(void) { return _rxEsActive && !_rxEsForeign; }
+  // _rxEsActive 2 is the reset-only layout of an eventSens = "fd" model (.rxEventSensReset()): replace, multiply and
+  // turn-off records act on its sensitivities, and no jump does
+  static inline int _esOn(void) { return _rxEsActive == 1 && !_rxEsForeign; }
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;

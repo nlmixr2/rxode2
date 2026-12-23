@@ -436,7 +436,7 @@ static inline int _esDense(int neq) {
 // bounds yp/inits: the solved states, never the extra (non-ODE) compartments.
 static inline void _esPrunedJump(double *yp, double *rate, const double *inits,
                                  int cmt, int neq, int kind, double a) {
-  if (!_esOn() || _rxEsPrOff == NULL || cmt < 0 || cmt >= _rxEsPrN) return;
+  if (!_rxEsActive || _rxEsForeign || _rxEsPrOff == NULL || cmt < 0 || cmt >= _rxEsPrN) return;
   // a smaller model (no room for the states plus every kept sensitivity) is
   // left alone, as the dense check does
   if (_rxEsPrN + _rxEsPrOff[_rxEsPrN] > neq) return;
@@ -2702,7 +2702,7 @@ static inline void _esSSForceModeled(int id, int cmt, double R, double xout, dou
 static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, double t,
                                 double *yp, double *dFrow, int ordinary) {
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  if ((ind->infDurOnKey <= 0 && !ordinary) || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
+  if ((ind->infDurOnKey <= 0 && !ordinary) || !rx->doseAtRecord || dLagEs == NULL || _rxEsActive != 1) return;
   // the generated dF row already leaves the lag out where rxEsFArrive is 0 (.rxEventSensCExpr()),
   // also while a steady-state cycle reads f() at its fixed ssTime
   if ((ind->whI == 2 && ind->idx >= 0) || (!ISNA(ind->ssTime) && !ind->ssFLag)) return;
