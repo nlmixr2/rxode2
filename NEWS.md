@@ -2186,6 +2186,16 @@
   their durations may not be the ones intended.  An `addl` repeat of
   a classic infusion record now counts as open from its own time when pairing
   them (#2751).
+- In a lagged compartment, a classic infusion's stop row with `addl` written
+  right after a start row with `addl` (same `evid`, rate, `ii` and `addl`,
+  stopping by its first repeat, with no other start open and no reset
+  between them) now closes that row's repeats with its own, in turn, and is
+  paired with that row itself.  A
+  grouped table whose plain infusion's repeat overlaps a later lagged
+  steady-state infusion pairs that infusion's stop in data order again,
+  without a warning.  A classic stop no longer counts as closing a started
+  steady-state record at its own time, nor an `addl` repeat stop any start
+  at its time (#2782).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

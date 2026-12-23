@@ -1577,6 +1577,14 @@ struct etTransClassicSsOpen {
   // the last start's time and the starts at it, which a stop then cannot close
   double tStart = 0.0;
   int nAt = 0;
+  // the last start row with addl: its ii and time, its repeat starts (time,
+  // record), and 1 while it is the one open start and this evid and rate's
+  // last record, 2 while the stop row right after it (at serStop) repeats
+  // (#2782)
+  int serState = 0, serN = 0;
+  int rowRec = -1, serRec = -1; // the last row's record; the start row's
+  double serIi = 0.0, serT0 = 0.0, serStop = 0.0;
+  std::vector<std::pair<double, int>> serStarts;
 };
 // ss records whose stop could be another start's, waiting for the `left`
 // other stops of their evid and rate: the stops all at `stop` swap nothing,
@@ -1624,15 +1632,108 @@ static void etTransClassicSsRepStop(etTransClassicSsState& st,
   }
 }
 
+// The open-start counter of a hand-encoded fixed-rate start or stop `evid`
+// (none for other records)
+static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
+                                                    int cid, int evid, double amt) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR || amt == 0) return nullptr;
+  int base = evid - _rxRawFlg(evid);
+  return &st.subj[cid].open[std::make_pair(base, std::fabs(amt))];
+}
+
+// Does the stop row now repeating (interval ii, nOcc occurrences) repeat with
+// the start row right before it: same ii and addl, and its stop after that
+// start, by its first repeat at the latest?
+static inline bool etTransClassicSsSerFits(const etTransClassicSsOpen& o, double ii,
+                                           int nOcc) {
+  return o.serState == 2 && o.serIi == ii && o.serN == nOcc && !o.serStarts.empty() &&
+    o.serStop > o.serT0 && o.serStop <= o.serStarts.front().first;
+}
+
+// Has subject sub a started ss record of (base, rate) waiting for its stop?
+// The open count may miss it (#2782).
+static bool etTransClassicSsStarted(const etTransClassicSsSubj& sub, int base,
+                                    double rate) {
+  for (const etTransClassicSs& w : sub.wait) {
+    if (w.base == base && w.start && w.amt == rate) return true;
+  }
+  return false;
+}
+
+// The started ss records of (base, rate) at `time` waiting for their stop: a
+// stop at their own time cannot close them (#2782)
+static int etTransClassicSsStartedAt(const etTransClassicSsSubj& sub, int base,
+                                     double rate, double time) {
+  int n = 0;
+  for (const etTransClassicSs& w : sub.wait) {
+    if (w.base == base && w.start && w.amt == rate && w.time == time) n++;
+  }
+  return n;
+}
+
+// A reset: a stop row after it repeats with no start row before it (#2782)
+static void etTransClassicSsReset(etTransClassicSsState& st, int cid) {
+  auto s = st.subj.find(cid);
+  if (s == st.subj.end()) return;
+  for (auto& o : s->second.open) o.second.serState = 0;
+}
+
+// An addl repeat (number repNo of nOcc, record rec, of a row with interval
+// ii) of hand-encoded fixed-rate start or stop `evid` at `time` of subject
+// cid, into a lagged compartment when `lagged`.  There a stop row right after
+// a start row with addl, among the records of their evid and rate, closes
+// that row's repeat starts with its own repeats, in turn, when that row was
+// the one open start until then: a plain infusion written with addl on both
+// rows, whose repeats are paired in `pairs` and are no other start's (#2782).
+// Other repeats count from their own time.
+static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
+                                double amt, double time, int repNo, int nOcc,
+                                double ii, bool lagged, int rec,
+                                std::vector<std::pair<int,int>>& pairs) {
+  etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
+  if (op == nullptr) return;
+  etTransClassicSsOpen& o = *op;
+  if (amt > 0) {
+    if (repNo == 1) {
+      int base = evid - _rxRawFlg(evid);
+      o.serState = (lagged && o.n == 1 &&
+                    !etTransClassicSsStarted(st.subj[cid], base, amt)) ? 1 : 0;
+      o.serIi = ii;
+      o.serN = nOcc;
+      o.serT0 = o.tStart; // the start row's own time
+      o.serRec = o.rowRec;
+      o.serStarts.clear();
+    }
+    if (o.serState == 1) o.serStarts.emplace_back(time, rec);
+    o.rep.emplace(time, 1);
+    return;
+  }
+  bool fits = etTransClassicSsSerFits(o, ii, nOcc);
+  // the rows themselves pair too, so each occurrence pairs alike
+  if (fits && repNo == 1) pairs.emplace_back(o.serRec, o.rowRec);
+  if (fits && repNo <= (int)o.serStarts.size()) {
+    const std::pair<double, int>& s = o.serStarts[repNo - 1];
+    auto r = o.rep.find(std::make_pair(s.first, 1));
+    if (r != o.rep.end()) {
+      o.rep.erase(r);
+      pairs.emplace_back(s.second, rec);
+      return;
+    }
+  }
+  o.rep.emplace(time, -1);
+}
+
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
-// cid (an addl repeat when `rep`); the starts open at it.  A repeat counts
+// cid; the starts open at it.  An addl repeat (etTransClassicSsRep()) counts
 // from its own time, not from its dose row's place in the data, and a stop
 // that closes nothing is not counted.  A started ss record a repeat stop
 // may close is noted for the warning; a stop's repeat stops at its own time
 // are closed with it and counted in `co`, and the starts at its own time,
 // which it cannot close, in `at` (#2751).
 static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
-                                 double amt, double time, bool rep,
+                                 double amt, double time,
                                  int* co = nullptr, int* at = nullptr) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
@@ -1640,10 +1741,8 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
   etTransClassicSsSubj& sub = st.subj[cid];
   int base = evid - _rxRawFlg(evid);
   etTransClassicSsOpen& o = sub.open[std::make_pair(base, std::fabs(amt))];
-  if (rep) {
-    o.rep.emplace(time, amt > 0 ? 1 : -1);
-    return 0;
-  }
+  int ser = o.serState;
+  o.serState = 0;
   int nCo = 0;
   int atNow = (amt < 0 && o.nAt > 0 && o.tStart == time) ? o.nAt : 0;
   for (auto r = o.rep.begin(); r != o.rep.end() && r->first <= time;) {
@@ -1655,11 +1754,20 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     } else if (r->second > 0) {
       o.n++;
       etTransClassicSsPendStart(sub, base, std::fabs(amt), r->first);
-    } else if (o.n > 0) {
+    } else if (o.n > (o.tStart == r->first ? o.nAt : 0)) {
+      // a repeat stop comes before the starts at its time: never theirs
       o.n--;
       etTransClassicSsRepStop(st, sub.wait, base, std::fabs(amt), r->first);
     }
     r = o.rep.erase(r);
+    ser = 0; // another start or stop came between the rows
+  }
+  // a stop row right after a start row with addl, still its one open start,
+  // may repeat with it
+  if (amt < 0 && ser == 1 && o.n == 1 && atNow == 0 &&
+      !etTransClassicSsStarted(sub, base, -amt)) {
+    o.serState = 2;
+    o.serStop = time;
   }
   int ret = std::max(o.n - atNow, 0);
   if (amt > 0) {
@@ -1672,7 +1780,9 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
       o.nAt = 1;
     }
   }
-  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > 0; --c) o.n--;
+  // a stop closes a plain start at its own time, never a started ss record's
+  int keep = amt < 0 ? etTransClassicSsStartedAt(sub, base, -amt, time) : 0;
+  for (int c = (amt < 0 ? nCo + 1 : 0); c > 0 && o.n > keep; --c) o.n--;
   if (co != nullptr) *co = nCo;
   if (at != nullptr) *at = atNow;
   return ret;
@@ -1779,7 +1889,9 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
                                 double time, bool lagged,
                                 std::vector<std::pair<int,int>>& pairs) {
   int co = 0, at = 0;
-  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, false, &co, &at);
+  int nOpen = etTransClassicSsCount(st, cid, evid, amt, time, &co, &at);
+  etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
+  if (op != nullptr) op->rowRec = rec;
   etTransClassicSsSubj& sub = st.subj[cid];
   std::vector<etTransClassicSs>& wait = sub.wait;
   int wh, cmt, wh100, whI, wh0;
@@ -3814,6 +3926,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
+      etTransClassicSsReset(classicSs, cid);
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
@@ -3861,6 +3974,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cmtF.push_back(cmt);
       time.push_back(ctime);
       hasReset = true;
+      etTransClassicSsReset(classicSs, cid);
       if (ctime == 0){
         if (zeroIdSet.find(cid) == zeroIdSet.end()){
           zeroId.push_back(cid);
@@ -4073,7 +4187,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
-            if (classicEvid) etTransClassicSsCount(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k], true);
+            if (classicEvid) {
+              etTransClassicSsRep(classicSs, cid, ev.evid[k], ev.amt[k], ev.time[k], rep, nOcc,
+                                  cii, classicLagged, (int)evid.size() - 1, infPairs);
+            }
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
