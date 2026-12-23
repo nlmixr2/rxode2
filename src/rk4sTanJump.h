@@ -1,0 +1,234 @@
+// The one-step methods as an engine of the dosing records' reverse (adjTanJump.h): the state, input rates, on flags and
+// dose history around each record, kept by the solve, and the costate of the set being reversed.  What a record does,
+// and the reverse of it, is in rxAdjRecList only.  Every method of ind_rk4s_0 uses it: the sweeps meet it as type 13
+// entries of the dose records (rk4sApplyEventJumps), in the step's infusion forcing (rk4sInfusMaps) and at their end.
+// Included once, by rk4s.cpp.
+#ifndef RK4S_TAN_JUMP_H
+#define RK4S_TAN_JUMP_H
+
+struct rk4sTanEng : rk4sTan {
+  // an evaluation at a record: every set of a sweep (and every pass) asks for the same ones
+  struct Memo { int what; double t; std::vector<double> y, out; };
+  struct Rec {
+    int pre = -1, post = -1, last = 0;   // the snapshots before and after it; the last one applied at its time
+    std::vector<double> y, z, ir, F, L;  // the state before and after it, the input rates before it; its table blocks
+    std::vector<Memo> memo;
+  };
+
+  rx_solve *rx; rx_solving_options *op; rx_solving_options_ind *ind;
+  int cSub, eff, nBase, np, nSet = 1;
+  t_dydt dydt;
+  bool on;                          // the records of this solve go through the list
+  bool left = false;                // (see leave())
+  rxAdjRecList jl;
+  rxAdjRecCtx cx;
+  std::vector<Rec> rec, pushed;     // per entry of the list (jl.R); during the solve the pushed doses apart
+  std::unique_ptr<rxAdjLog::On> log;
+  std::vector<std::pair<size_t, double> > marks;   // per dosing record or pushed dose: the first step after it, its time
+  std::vector<int> onOf;            // (rk4sOnOf)
+  std::vector<double> segT;         // per step, the time of the last of those before it
+  std::vector<char> inWin;          // per step, whether an infusion that a parameter moves runs
+  std::vector<const double *> slot; // the quadratures that have sums in the list (NULL: free)
+  std::vector<double> A;
+  std::vector<double> *lam = NULL; double *muP = NULL; int cur = -1;
+
+  rk4sTanEng(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int cSub_, int eff_, t_dydt dydt_,
+             bool on_, const rxAdjTanLay &L) :
+    rx(rx_), op(op_), ind(ind_), cSub(cSub_), eff(eff_), nBase(op_->adjNbase), np(op_->adjNp), dydt(dydt_), on(on_),
+    jl(rx_, op_, ind_, op_->adjNbase, L) {
+    if (on) { cx.init(ind, op); log.reset(new rxAdjLog::On(ind)); }
+    for (int s = 0; L.on() && s < nBase; ++s) onOf.push_back(L.of(s));
+    if (L.on()) rk4sOnOf = onOf.data();
+  }
+  rk4sTanEng(const rk4sTanEng &) = delete;
+  ~rk4sTanEng() { rk4sOnOf = NULL; }
+  // (whether the list is complete is known at the end of the solve only, see finish())
+  bool leave() override { return left = on; }
+
+  // ---- the solve: around the record in place i, or (-1 - j) the pushed dose j ----
+  bool acts(int i) const { return on && (i < 0 || !isObs(getEvid(ind, ind->ix[i]))); }
+  void before(int i, const double *y) {
+    if (!acts(i)) return;
+    std::vector<Rec> &v = i < 0 ? pushed : rec;
+    const size_t q = i < 0 ? -1 - i : i;
+    if (v.size() <= q) v.resize(std::max(q + 1, i < 0 ? q + 1 : (size_t)ind->n_all_times));
+    v[q].y.assign(y, y + nBase); rxAdjAddPending(ind, v[q].y);
+    v[q].ir.assign(ind->InfusionRate, ind->InfusionRate + nBase);
+    v[q].pre = cx.snap();
+  }
+  // n0: where the record's own entries in doses begin
+  void after(int i, double t, const double *y, std::vector<rk4s_dose> &doses, size_t n0, size_t step) {
+    if (!acts(i)) return;
+    Rec &r = i < 0 ? pushed[-1 - i] : rec[i];
+    r.z.assign(y, y + nBase); rxAdjAddPending(ind, r.z);
+    r.post = cx.snap();
+    marks.push_back({step, t});
+    rk4s_dose d; d.step = step; d.cmt = -1; d.amt = 0.0; d.type = 13; d.src = i; d.n0 = n0;
+    doses.push_back(d);
+  }
+  // the entry of the list that stands for the record or pushed dose of d, whose own entries go away (own = false)
+  int entryOf(const rk4s_dose &d, bool &own) const {
+    const int n = ind->n_all_times, i = d.src < 0 ? n - 1 - d.src : d.src;
+    own = !jl.takes(i);
+    if (!jl.winOk || d.src < 0) { own = own && !jl.winOk; return i; }
+    const int ev = getEvid(ind, ind->ix[i]);
+    int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+    // a reset and a steady state are the engine's; what the latter ends is an entry behind those of the solve
+    own = ev == 3 || rxAdjIsSs(wh0);
+    for (int e = n + (int)pushed.size(); own && ev != 3 && e < (int)jl.R.size(); ++e) if (jl.R[e].src == i) return e;
+    return i;
+  }
+  // takes what the list serves, or the solve did not apply, out of the engine's own records
+  void take(std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) const {
+    for (rk4s_dose &d : doses) {
+      if (d.type != 13) continue;
+      bool own; d.src = entryOf(d, own);
+      if (!own) for (rk4s_dose *q = &doses[d.n0]; q != &d; ++q) q->type = -1;
+      if (!jl.takes(d.src)) d.type = -1;
+    }
+    if (jl.winOk) infus.clear();
+  }
+  // the states of the entries, in the order of the list
+  void entries() {
+    const size_t n = ind->n_all_times;
+    rec.resize(n);
+    pushed.resize(ind->extraDoseN[0]);
+    std::move(pushed.begin(), pushed.end(), std::back_inserter(rec));
+    for (size_t e = rec.size(); e < jl.R.size(); ++e) {   // (the end of an infusion at a steady-state dose: right after it)
+      Rec r = rec[jl.R[e].src]; r.y = r.z; r.pre = r.post;
+      rec.push_back(r);
+    }
+    for (size_t i = 0; i < rec.size(); ++i) rec[i].last = (int)i;
+    int l = -1;   // the one after it
+    for (size_t q = jl.order.size(); q-- > 0;) {
+      const int i = jl.order[q];
+      if (rec[i].z.empty()) continue;
+      if (l >= 0 && fabs(jl.R[l].t - jl.R[i].t) <= 1e-8) rec[i].last = rec[l].last;
+      l = i;
+    }
+  }
+  // the end of the solve, of nStep steps: makes the list.  Returns why the subject cannot be served (NULL: it can)
+  const char *finish(size_t nStep, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
+    if (!on) return NULL;
+    log.reset();
+    jl.build(eff, rxNewindFirst(ind) == 2);
+    if (!jl.winOk && left) return "a dose pushed by the model during the solve next to a cancelled infusion";
+    entries();
+    take(doses, infus);
+    jl.read(*this);
+    windows(nStep);
+    return jl.declined(*this);
+  }
+  void windows(size_t nStep) {
+    if (jl.live.empty()) return;
+    rxMemAssign(adjointSweep, segT, nStep, R_NegInf);
+    for (size_t m = 0; m < marks.size(); ++m)
+      for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n) segT[n] = marks[m].second;
+    rxMemAssign(adjointSweep, inWin, nStep, 0);
+    for (size_t n = 0; n < nStep; ++n)
+      for (int w : jl.live) if (segT[n] >= jl.W[w].t0 - 1e-8 && segT[n] < jl.W[w].t1 - 1e-8) inWin[n] = 1;
+  }
+
+  // ---- the sweep of one set ----
+  void select(const std::vector<double> &mu) {   // its sums in the list
+    size_t q = std::find(slot.begin(), slot.end(), mu.data()) - slot.begin();
+    if (q == slot.size()) {
+      q = std::find(slot.begin(), slot.end(), (const double *)NULL) - slot.begin();
+      if (q == slot.size()) slot.push_back(NULL);
+      slot[q] = mu.data();
+      jl.open((int)q);
+    }
+    jl.set0 = (int)q;
+  }
+  void reverse(int i, std::vector<double> &lam_, std::vector<double> &mu_) override {
+    select(mu_);
+    lam = &lam_; muP = mu_.data(); cur = i;
+    std::vector<double> y = rec[i].z;
+    jl.reverse(*this, i, jl.R[i].t, y);
+  }
+  bool forces(size_t n) const override { return n < inWin.size() && inWin[n]; }
+  void quad(size_t n, const double *w, std::vector<double> &mu) override {
+    if (!forces(n)) return;
+    select(mu);
+    jl.quad(segT[n], 1.0, 1, [&](int, int s) { return w[s]; });
+  }
+  void close(std::vector<double> &mu) override {
+    const size_t q = std::find(slot.begin(), slot.end(), mu.data()) - slot.begin();
+    if (q == slot.size()) return;
+    jl.set0 = 0; jl.close((int)q, mu.data());
+    slot[q] = NULL;
+  }
+
+  // ---- the engine's members (described in adjTanJump.h) ----
+  double val(int, int s) const { return (*lam)[s]; }
+  double *mu(int) const { return muP; }
+  void mapX(int c, double g) {
+    (*lam)[c] *= g;
+    for (int a = 0; c < jl.L.ns && a < jl.L.nA; ++a) (*lam)[jl.L.T(a, c)] *= g;
+  }
+  void addX(const double *d) { for (int j = 0; j < jl.L.ns; ++j) (*lam)[j] += d[j]; }
+  void before(int i, std::vector<double> &y) const { y = rec[i].y; }
+  void after(int i, std::vector<double> &y) const { y = rec[rec[i].last].z; }
+  bool isOff(int i, int s, bool post) const { return cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s)); }
+  // runs g with the record of entry i current and snapshot k (on flags, dose history) on the subject
+  template <class G> void at(int i, int k, G &&g) {
+    const int idx0 = ind->idx, ni0 = ind->_newind, ev0 = ind->_atEventTime;
+    ind->idx = jl.srcOf(i); ind->_newind = jl.ni(ind->idx);
+    cx.apply(k);
+    g();
+    cx.restore();
+    ind->idx = idx0; ind->_newind = ni0; ind->_atEventTime = ev0;
+  }
+  // the evaluation what of record i at (t, y) that eval(out) makes, once
+  template <class G> const std::vector<double> &once(int i, int what, double t, const double *y, G &&eval) {
+    std::vector<Memo> &memo = rec[i].memo;
+    for (const Memo &m : memo)
+      if (m.what == what && m.t == t && std::equal(m.y.begin(), m.y.end(), y)) return m.out;
+    memo.push_back({what, t, std::vector<double>(y, y + nBase), std::vector<double>()});
+    eval(memo.back().out);
+    return memo.back().out;
+  }
+  void f(int i, bool post, double t, const double *y, double *out) {
+    const std::vector<double> &r = once(i, post, t, y, [&](std::vector<double> &o) {
+      rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(y, y + nBase, A.begin());
+      rxMemAssign(adjointSweep, o, eff, 0.0);
+      std::vector<double> ir(ind->InfusionRate, ind->InfusionRate + nBase);
+      std::copy(rec[i].ir.begin(), rec[i].ir.end(), ind->InfusionRate);
+      int neq[2] = {eff, cSub};
+      at(i, post ? rec[i].post : rec[i].pre, [&] { dydt(neq, t, A.data(), o.data()); });
+      std::copy(ir.begin(), ir.end(), ind->InfusionRate);
+      for (int s = 0; s < nBase; ++s) if (isOff(i, s, post)) o[s] = 0.0;
+    });
+    std::copy(r.begin(), r.begin() + nBase, out);
+  }
+  // J: the rows f_x of every state, then the rows f_p
+  void jac(double t, const double *y, std::vector<double> &J) {
+    const size_t nx = (size_t)nBase * nBase;
+    J = once(cur, 2, t, y, [&](std::vector<double> &o) {
+      rxMemAssign(adjointSweep, o, nx + (size_t)nBase * np, 0.0);
+      rxMemAssign(adjointSweep, A, eff, 0.0);
+      at(cur, rec[cur].post, [&] {
+        rk4s_eval_jac(cSub, t, y, nBase, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, &o[0], &o[nx]); });
+    });
+  }
+  template <class Fn> void eachJ(const std::vector<double> &J, int s, Fn &&fn) const {
+    const double *x = &J[(size_t)s * nBase], *p = &J[(size_t)nBase * nBase + (size_t)s * np];
+    for (int j = 0; j < nBase; ++j) if (x[j] != 0.0) fn(j, x[j]);
+    for (int j = 0; j < np; ++j) if (p[j] != 0.0) fn(nBase + j, p[j]);
+  }
+  const double *tab(int i, int hist, double, double t) {
+    const int r = rec[i].last;
+    rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(rec[r].z.begin(), rec[r].z.end(), A.begin());
+    at(i, hist < 0 ? rec[r].post : rec[hist].pre, [&] { calc_lhs(cSub, t, A.data(), ind->lhs); });
+    return ind->lhs;
+  }
+  // a block of the table of record i, kept: at its landing time, or as alag() is read
+  const double *block(int i, std::vector<double> &b, int off, int hist, double t) {
+    if (off < 0) return NULL;
+    if (b.empty()) { const double *l = tab(i, hist, t, t) + off; b.assign(l, l + (size_t)nBase * np); }
+    return b.data();
+  }
+  const double *F(int i) { return block(i, rec[i].F, op->adjDfOff, -1, jl.R[i].t); }
+  const double *L(int i) { return block(i, rec[i].L, op->adjDlagOff, rxAdjLagRec(ind, jl.srcOf(i)), NA_REAL); }
+};
+#endif

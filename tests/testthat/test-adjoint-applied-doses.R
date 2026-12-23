@@ -26,17 +26,29 @@ rxTest({
     }
     lapply(setNames(names(p), names(p)), function(n) (4 * .one(n, 5e-5) - .one(n, 1e-4)) / 3)
   }
+  .methods <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
+  # the largest relative error of the per-observation and of the seeded sweep, over the methods
   .err <- function(txt, ev, p) {
     .f <- .diffs(txt, ev, p)
-    .a <- as.data.frame(do.call(
-      rxSolveAdjointRk4,
-      c(list(txt, ev, params = p, calcSens = names(p), method = "liblsodaadj", atol = 1e-10, rtol = 1e-10), .ctl)
-    ))
+    .ev <- as.data.frame(ev)
+    .ev$id <- 1L
+    .w <- cbind(sin(seq_len(sum(.ev$evid == 0))), cos(seq_len(sum(.ev$evid == 0))))
+    .fs <- vapply(.f, function(x) sum(x * .w), 0)
     max(vapply(
-      names(p),
-      function(n) {
-        .s <- as.matrix(.a[paste0("rx__sens_", .states, "_BY_", n, "__")])
-        max(abs(.s - .f[[n]])) / max(abs(.f[[n]]), 1)
+      .methods,
+      function(m) {
+        .arg <- c(list(method = m, atol = 1e-10, rtol = 1e-10), .ctl)
+        .a <- as.data.frame(do.call(rxSolveAdjointRk4, c(list(txt, ev, params = p, calcSens = names(p)), .arg)))
+        .g <- do.call(rxSolveAdjointSeeded, c(list(txt, .ev, p, names(p), list(list(.w))), .arg))
+        .e <- vapply(
+          names(p),
+          function(n) {
+            .s <- as.matrix(.a[paste0("rx__sens_", .states, "_BY_", n, "__")])
+            max(abs(.s - .f[[n]])) / max(abs(.f[[n]]), 1)
+          },
+          0
+        )
+        max(.e, if (.g$ok[1]) abs(.g$grad[[1]][1, ] - .fs) / max(abs(.fs)) else Inf)
       },
       0
     ))
