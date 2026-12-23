@@ -1548,7 +1548,21 @@
   symengine::subs(l, symengine::Symbol("t"), symengine::Symbol("rxEsAtDoseTime"))
 }
 
-#' alag() text of each compartment whose f() reads the time or a parameter that may be a covariate
+#' The tlast() calls of an f() that read the dose being given
+#'
+#' @param sym symbolic f() expression.
+#' @param nm Compartment name of the f().
+#' @return the tlast() and tlast(nm) calls, named.
+#' @noRd
+.rxEventSensFOwnTlast <- function(sym, nm) {
+  .calls <- .rxTlCalls(sym)
+  .own <- sub("^tlast\\((.*)\\)$", "\\1", names(.calls))
+  ## symengine writes tlast() of any compartment as tlast(NaN)
+  .calls[grepl("^tlast\\(", names(.calls)) & .rxEventSensModelName(.own) %in% c("NaN", nm)]
+}
+
+#' alag() text of each compartment whose f() reads the time, the dose's own tlast()
+#' or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
 #' @param nms Compartment names with both a modeled f() and alag().
 #' @param exclude Symbols that are directions or states.
@@ -1562,7 +1576,8 @@
     if (
       exists(.fn, envir = model, inherits = FALSE) &&
         exists(.ln, envir = model, inherits = FALSE) &&
-        length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L
+        (length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L ||
+          length(.rxEventSensFOwnTlast(get(.fn, envir = model), .nm)) > 0L)
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
       .l <- .rxEventSensLagAtDose(get(.ln, envir = model), exclude)
@@ -1639,6 +1654,11 @@
     }
     .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
     .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
+    ## the dose being given is the last one, so its tlast() moves with the
+    ## arrival too (tad() = t - tlast() stays put)
+    for (.tc in .rxEventSensFOwnTlast(.sym, nm)) {
+      .sym <- symengine::subs(.sym, .tc, .tc + .d)
+    }
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
     .ph <- function(v) symengine::Symbol(paste0("rxEsPh_", .rxEventSensModelName(v)))
