@@ -1486,7 +1486,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const bool tanPlain = (op->adjoint & 8) != 0 && rx->nMtime == 0 && rxAdjPlainDoses(ind);
   const bool dosMod = !tanPlain && (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0);
   const rxAdjTanQuiet tanQuiet(lsSeeded && tanPlain);
-  const rxAdjTanLay tanL(nBase, np, (op->adjoint & 4) != 0);
+  const rxAdjTanLay tanL(nBase, np, (op->adjoint & 16) != 0);
   // (the state before each record: kept for a lag time that reads a direction, and for a lagged dose that switches a
   // compartment on)
   T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0 ||
