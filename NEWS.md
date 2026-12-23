@@ -1644,6 +1644,11 @@
   lag itself is read, for each infusion stop of the cycle and for the starts,
   stops and boluses pushed after the record; it was read at the stop record or
   the pushed time and was off by several percent (#2476).
+- The `cvodesadj` adjoint now reads an infusion window's `dR/dtheta` and
+  `dF/dtheta` at its dose, where the forward solve reads `rate()`, `dur()` and
+  `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
+  that depends on time, `newind` or a time-varying covariate
+  (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
