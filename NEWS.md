@@ -705,12 +705,11 @@
   column (or with another compartment in it) `splitBolus()`, `splitInfusion()` and the other dose-splitting
   directives did not see a dose into any compartment but the first, without a message.  A `CMT` that contradicts
   such an `EVID` is now reported with a warning.
-- Translating an already translated table again no longer applies `splitBolus()`, `splitInfusion()` or the mixed
-  directives a second time when several records fall at one time, when the target of a mixed directive has a
-  modeled `dur()` or `rate()`, or when `transitDose()` is used.  Such doses were given twice, or an infusion never
-  stopped.  `as.data.frame()` of a table translated with such a directive marks the doses that are split already
-  (column `.rxAdded`).  Without that column they are recognized by their copies; then only a dose of your own that
-  is identical to a copy is taken for it.
+- `as.data.frame()` of a table translated with `splitBolus()`, `splitInfusion()` or a mixed split directive marks
+  the doses that are split already (column `.rxAdded`), and translating the table again leaves them alone.  Before,
+  they could be given twice (several records at one time, a modeled `dur()` or `rate()` target, `transitDose()`).
+  Doses marked by a directive with another kind or other compartments are now an error.  A table without the mark is
+  treated as before.
 - `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.

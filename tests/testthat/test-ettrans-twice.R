@@ -258,28 +258,7 @@ rxTest({
     )
   })
 
-  test_that("another dose into a split target is not taken for the copy", {
-    # hand-written evids: b gets the copy of 100, three doses of cc lie between, and its own 30
-    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b\nd/dt(cc) <- -0.1*cc")
-    .ob <- data.frame(id = 1, time = c(1, 2), evid = 0, amt = 0)
-    .d <- data.frame(id = 1, time = 0, evid = c(101, 301, 301, 301, 201), amt = c(100, 5, 5, 5, 30))
-    .b <- function(d) {
-      rxode2::rxSolve(.m, events = d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")$b
-    }
-    for (.i in c(0, 1, 2, 3)) {
-      expect_equal(.b(rbind(.d[c(1, seq_len(.i) + 1, 5), ], .ob)), 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
-    }
-    # a new dose into the source at the time of a dose that is split already: only the new one is split, whichever row is first
-    .t <- as.data.frame(rxode2::etTrans(rbind(data.frame(id = 1, time = 0, evid = 1, amt = 100), .ob), .m))
-    .t <- .t[, c("ID", "TIME", "EVID", "AMT")]
-    .new <- data.frame(ID = 1, TIME = 0, EVID = 101, AMT = 40)
-    expect_equal(.b(rbind(.t, .new)), 140 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
-    expect_equal(.b(rbind(.new, .t)), 140 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
-    .new$AMT <- 100
-    expect_equal(.b(rbind(.t, .new)), 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
-  })
-
-  test_that("a split is applied once: every directive, source compartment, with and without CMT, one or several records at a time, marked or not", {
+  test_that("a split is applied once: every directive, source compartment, with and without CMT, one or several records at a time", {
     .dose <- function(x) {
       x <- as.data.frame(x)
       x <- x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
@@ -333,23 +312,20 @@ rxTest({
           .raw <- .d(.src, .n, .x[[3]])
           .ref <- .solve(.m, .raw)
           for (.cmt in c(TRUE, FALSE)) {
-            # .rxAdded says which doses are split already; without it the records tell
-            for (.mark in c(TRUE, FALSE)) {
-              .info <- paste(.x[[1]], .x[[2]], "source", .src, "doses", .n, "CMT", .cmt, "mark", .mark)
-              .tab <- function(x) {
-                .t <- as.data.frame(suppressWarnings(rxode2::etTrans(x, .m, addCmt = .cmt)))
-                .t[, setdiff(names(.t), c(if (!.cmt) "CMT", if (!.mark) ".rxAdded"))]
-              }
-              expect_true(
-                ".rxAdded" %in% names(suppressWarnings(as.data.frame(rxode2::etTrans(.raw, .m)))),
-                info = .info
-              )
-              .t1 <- .tab(.raw)
-              .t2 <- .tab(.t1)
-              expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE, info = .info)
-              expect_equal(.solve(.m, .t1), .ref, tolerance = 1e-6, info = .info)
-              expect_equal(.solve(.m, .t2), .ref, tolerance = 1e-6, info = .info)
+            .info <- paste(.x[[1]], .x[[2]], "source", .src, "doses", .n, "CMT", .cmt)
+            .tab <- function(x) {
+              .t <- as.data.frame(suppressWarnings(rxode2::etTrans(x, .m, addCmt = .cmt)))
+              .t[, setdiff(names(.t), if (!.cmt) "CMT")]
             }
+            expect_true(
+              ".rxAdded" %in% names(suppressWarnings(as.data.frame(rxode2::etTrans(.raw, .m)))),
+              info = .info
+            )
+            .t1 <- .tab(.raw)
+            .t2 <- .tab(.t1)
+            expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE, info = .info)
+            expect_equal(.solve(.m, .t1), .ref, tolerance = 1e-6, info = .info)
+            expect_equal(.solve(.m, .t2), .ref, tolerance = 1e-6, info = .info)
           }
         }
       }
@@ -374,35 +350,18 @@ rxTest({
           .ref <- suppressWarnings(.solveB(.m, .d))
           expect_false(anyNA(.ref))
           .t <- as.data.frame(suppressWarnings(rxode2::etTrans(.d, .m, addCmt = TRUE)))
-          for (.x in list(.t, .t[, setdiff(names(.t), ".rxAdded")])) {
-            expect_equal(
-              suppressWarnings(.solveB(.m, .x)),
-              .ref,
-              tolerance = 1e-6,
-              info = paste(.sp, .md, .r[1], length(.r))
-            )
-          }
+          expect_equal(
+            suppressWarnings(.solveB(.m, .t)),
+            .ref,
+            tolerance = 1e-6,
+            info = paste(.sp, .md, .r[1], length(.r))
+          )
         }
       }
     }
   })
 
-  test_that("the user's own infusion with the rate of a copy and one end in common is not half taken for it", {
-    .m <- rxode2::rxode2(paste0("splitInfusion(a, a, b)", .ab))
-    .two <- rxode2::rxode2(.ab)
-    .ob <- data.frame(id = 1, time = c(1, 4, 9, 31), evid = 0, amt = 0)
-    .inf <- function(evid, on, off) data.frame(id = 1, time = c(on, off), evid = evid, amt = c(20, -20))
-    # c(start, stop) of the user's own infusion into b; the one into a runs from 0 to 5
-    for (.own in list(c(2, 5), c(0, 7), c(0, 3), c(1, 6))) {
-      .d <- rbind(.inf(10101, 0, 5), .inf(10201, .own[1], .own[2]), .ob)
-      .d <- .d[order(.d$time), ]
-      .e <- rbind(.inf(10101, 0, 5), .inf(10201, 0, 5), .inf(10201, .own[1], .own[2]), .ob)
-      .e <- .e[order(.e$time), ]
-      expect_equal(.solveB(.m, .d), .solveB(.two, .e), tolerance = 1e-6, info = paste(.own, collapse = " to "))
-    }
-  })
-
-  test_that("a marked table needs no guess: an identical dose, another directive, lag() of a covariate", {
+  test_that("a marked table: an identical dose of the user, another directive, lag() of a covariate", {
     .m <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab))
     .d <- data.frame(id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), amt = c(100, 0, 0))
     .t <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
@@ -411,14 +370,12 @@ rxTest({
     .own$.rxAdded <- NA
     expect_equal(.solveB(.m, rbind(.t, .own[.own$EVID == 201, ]))$b, 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
     expect_equal(.solveB(.m, rbind(.t, .own[.own$EVID == 101, ]))$b, 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
-    # a model without the directive hands the mark on; one with another directive splits its own way
+    # a model without the directive hands the mark on; one with another directive is an error
     .plain <- rxode2::rxode2(.ab)
     .t0 <- as.data.frame(rxode2::etTrans(.t, .plain, addCmt = TRUE))
     expect_equal(.solveB(.m, .t0), .solveB(.m, .d), tolerance = 1e-6)
     .other <- rxode2::rxode2(paste0("splitBolus(a, a, cc)", .ab, "d/dt(cc) <- -0.1*cc"))
-    .s <- rxode2::rxSolve(.other, events = .t, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
-    expect_equal(.s$cc, 100 * exp(-0.1 * c(1, 2)), tolerance = 1e-6)
-    expect_equal(.s$b, 100 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    expect_error(rxode2::etTrans(.t, .other), "split by another split directive")
     # no column for a model without a split
     expect_false(".rxAdded" %in% names(as.data.frame(rxode2::etTrans(.d, .plain))))
     # both uses of the column
@@ -440,7 +397,7 @@ rxTest({
     expect_equal(.f(as.data.frame(rxode2::etTrans(.t, .l, addCmt = TRUE, allTimeVar = TRUE))), .f(.d), tolerance = 1e-6)
   })
 
-  test_that("marked doses of the same split written differently, or with more targets, are not split again", {
+  test_that("the same split written differently is not applied again; other targets or another directive are an error", {
     .three <- paste0(.ab, "d/dt(cc) <- -0.1*cc")
     .mm <- function(x) rxode2::rxode2(paste0(x, .three))
     .s <- function(m, x) {
@@ -451,28 +408,39 @@ rxTest({
     .inf$rate[1] <- 50
     for (.p in list(
       c("splitBolus(a, b, a)", "splitBolus(a, a, b)"),
-      c("splitBolus(a, a, b)", "splitBolus(a, b, a)"),
       c("splitBolus(a, a, cc, b)", "splitBolus(a, a, b, cc)"),
-      c("splitBolus(a, a, b, cc)", "splitBolus(a, a, b)"),
-      c("splitInfusion(a, b, a)", "splitInfusion(a, a, b)"),
-      c("splitInfusionBolus(a, a, b)", "splitBolus(a, a, b)")
+      c("splitInfusion(a, b, a)", "splitInfusion(a, a, b)")
     )) {
       .from <- .mm(.p[1])
       .to <- .mm(.p[2])
       .x <- if (startsWith(.p[1], "splitInfusion(")) .inf else .d
       .t <- as.data.frame(rxode2::etTrans(.x, .from, addCmt = TRUE))
-      # the table holds what the first model made of the dose
-      .ref <- .s(.from, .x)
       .info <- paste(.p, collapse = " -> ")
-      expect_equal(.s(.to, .t), .ref, tolerance = 1e-6, info = .info)
-      # and again, with the marks of both directives in one table
-      .t2 <- as.data.frame(rxode2::etTrans(.t, .to, addCmt = TRUE))
-      expect_equal(.s(.to, .t2), .ref, tolerance = 1e-6, info = .info)
-      expect_equal(.s(.from, .t2), .ref, tolerance = 1e-6, info = .info)
+      expect_equal(.s(.to, .t), .s(.from, .x), tolerance = 1e-6, info = .info)
+    }
+    for (.p in list(
+      c("splitBolus(a, a, b)", "splitBolus(a, a, b, cc)"),
+      c("splitBolus(a, a, b, cc)", "splitBolus(a, a, b)"),
+      c("splitInfusionBolus(a, a, b)", "splitBolus(a, a, b)")
+    )) {
+      .t <- as.data.frame(rxode2::etTrans(.d, .mm(.p[1]), addCmt = TRUE))
+      expect_error(
+        rxode2::etTrans(.t, .mm(.p[2])),
+        "split by another split directive",
+        info = paste(.p, collapse = " -> ")
+      )
     }
   })
 
-  test_that("the mark of an etTrans() object is not read once its rows are reordered", {
+  test_that("a table of two records keeps its marks", {
+    .m <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab))
+    .d <- data.frame(id = 1, time = 0, evid = 1, amt = 100, cmt = "a")
+    .t <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE, keepDosingOnly = TRUE))
+    expect_identical(nrow(.t), 2L)
+    expect_true(all(.t$.rxAdded >= 2))
+  })
+
+  test_that("the mark of an etTrans() object goes with its rows when they are reordered or repeated", {
     .m <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab))
     .m2 <- rxode2::rxode2(paste0("splitBolus(a, a, b)", .ab, "zz <- 1"))
     .d <- data.frame(id = 1, time = c(0.5, 1, 0, 3), evid = c(0, 0, 1, 0), amt = c(0, 0, 100, 0))
@@ -484,6 +452,10 @@ rxTest({
       .y <- as.data.frame(.x[.i, ])
       expect_equal(.y$.rxAdded, as.data.frame(.x)$.rxAdded[.i])
     }
+    expect_equal(as.data.frame(.x[c(1, 1), ])$.rxAdded, as.data.frame(.x)$.rxAdded[c(1, 1)])
+    .y <- .x
+    rownames(.y) <- paste0("r", seq_len(nrow(.y)))
+    expect_error(as.data.frame(.y), "row names")
   })
 
   test_that("a text column .rxAdded is the user's own; a table without a split dose has the column too", {

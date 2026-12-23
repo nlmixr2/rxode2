@@ -176,6 +176,11 @@ rxTest({
         -1,
         .rows(time = 0, evid = c(90109, 90101, 70101), amt = 60, ii = 12, addl = 2)
       ),
+      flagged = list(
+        "\nrate(central) <- 30",
+        -1,
+        .rows(time = 0, evid = c(90109, 90101, 70109), amt = 60, ii = 12, addl = 2)
+      ),
       fixed = list(
         "",
         30,
