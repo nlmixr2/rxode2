@@ -20,6 +20,8 @@
 - The lhs store also keeps the rows of a peer model's solve, with each record's `rx_yj_`, `rx_lambda_`,
   `rx_hi_` and `rx_low_` after them, only when asked with `rxLhsStoreSet(rx, 2)` (which returns minus the
   row width to say so).
+- `rxLhsStoreGet()` gives no rows for a subject whose `tteTime()`/`tteCount()` was read at one of its event
+  times while solving: there the solve counts the event and the output does not.
 
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular

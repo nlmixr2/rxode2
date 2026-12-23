@@ -49,6 +49,23 @@ rxTest({
     })
   }
 
+  test_that("rows that differ from the output at an event time are not offered", {
+    # the output counts the events before a record's time, the solve also the one at it
+    .tte <- rxode2({
+      d / dt(a) <- -a
+      since <- time - tteTime(101)
+    })
+    .d <- data.frame(id = rep(1:2, each = 3), time = rep(1:3, 2), evid = 0, dv = c(0, 1, 0, 0, 0, 0))
+    .ref <- rxSolve(.tte, events = .d, returnType = "data.frame", addDosing = TRUE)
+    expect_equal(.ref$since[.ref$id == 1], c(0, 1, 1))
+    on.exit(rxSolveFree(), add = TRUE)
+    rxSolve(.tte, events = .d, .setupOnly = 1L)
+    .s <- .Call("_rxTestLhsStore", .rxode2ptrs(), 2L, 1L, NULL, PACKAGE = "rxode2")
+    expect_null(.s$rows[[1]])
+    .obs <- .s$rows[[2]][.s$evid[[2]] == 0L, which(.tte$lhs == "since")]
+    expect_equal(.obs, .ref$since[.ref$id == 2])
+  })
+
   test_that("the store is empty when off or before a solve", {
     .off <- .storeRows(.storeOde, 0L, 1L)
     expect_equal(.off$nlhs, 0L)

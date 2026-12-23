@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <vector>
 
+extern "C" void rxLhsStoreDiffers(int cSub);
+
 // 1 when the subject's current record is an event row of endpoint k
 static double rxTteRowSim(int cSub, int k) {
   rx_solve *rx = getRxSolve2_();
@@ -95,9 +97,11 @@ static double rxTteData(int cSub, double t, int what, int cmtBase, int cmtSens,
   if (what == 1) return NA_REAL;
   rx_solving_options_ind *ind = &(getRxSolve2_()->subjects[cSub]);
   const rxTteDataCache &c = rxTteDataEvents(ind, cmtBase, cmtSens, code);
-  int n = ind->inLhs ?
-    (int)(std::lower_bound(c.evT.begin(), c.evT.end(), t) - c.evT.begin()) :
-    (int)(std::upper_bound(c.evT.begin(), c.evT.end(), t) - c.evT.begin());
+  int before = (int)(std::lower_bound(c.evT.begin(), c.evT.end(), t) - c.evT.begin());
+  int by = (int)(std::upper_bound(c.evT.begin(), c.evT.end(), t) - c.evT.begin());
+  // at an event time the two reads differ: a row stored while solving is not the output
+  if (!ind->inLhs && by != before) rxLhsStoreDiffers(cSub);
+  int n = ind->inLhs ? before : by;
   if (what == 3) return (double)n;
   return n > 0 ? c.evT[n - 1] : c.start;
 }

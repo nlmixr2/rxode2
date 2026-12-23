@@ -7280,6 +7280,7 @@ typedef struct {
   unsigned int gen;   // the par_solve() that stored them
   int w;              // the row width of the solve that stored them (a peer model's own)
   int nall;           // the records the solve had when it began (the layout below)
+  bool differs;       // a solve-time calc_lhs() read what the output pass reads differently
 } rxLhsStoreInd;
 static std::vector<rxLhsStoreInd> _rxLhsStore;
 static t_calc_lhs _rxLhsStoreFn = NULL;
@@ -7314,6 +7315,7 @@ extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
     _rxLhsStore[k].gen = 0;
     _rxLhsStore[k].w = 0;
     _rxLhsStore[k].nall = 0;
+    _rxLhsStore[k].differs = false;
   }
   _rxLhsStoreNlhs = rx->op->nlhs;
   _rxLhsStoreFn = calc_lhs_global;
@@ -7349,14 +7351,22 @@ extern "C" const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs) {
   rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
   if (nlhs != NULL && _rxLhsStorePeer) *nlhs = s.w;
   rx_solving_options_ind *ind = &(rx->subjects[solveid]);
-  if (s.gen != _rxLhsStoreGen || s.n <= 0 || s.n != ind->n_all_times) return NULL;
+  if (s.differs || s.gen != _rxLhsStoreGen || s.n <= 0 || s.n != ind->n_all_times) return NULL;
   return s.v.data();
 }
 
 // A subject solved again on its own: its rows count only once it re-stores
 // them, even when the solve stops before the first record
 static inline void rxLhsStoreDrop(unsigned int cid) {
-  if (_rxLhsStoreFn != NULL && (size_t)cid < _rxLhsStore.size()) _rxLhsStore[cid].n = -1;
+  if (_rxLhsStoreFn == NULL || (size_t)cid >= _rxLhsStore.size()) return;
+  _rxLhsStore[cid].n = -1;
+  _rxLhsStore[cid].differs = false;
+}
+
+// Something calc_lhs() reads has, for this subject, another value while solving than
+// in the output pass: its rows are not the outputs
+extern "C" void rxLhsStoreDiffers(int cSub) {
+  if (_rxLhsStoreFn != NULL && (size_t)cSub < _rxLhsStore.size()) _rxLhsStore[cSub].differs = true;
 }
 
 // Record i's row when the store was asked with 2: the rows of all nall records,
