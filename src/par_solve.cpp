@@ -10529,6 +10529,15 @@ static int rxDelayRecordSegment(rx_solve *rx, rx_solving_options *op,
   return denseSegmentSolve(rx, op, ind, neq, c_dydt, xp, xout, yp, &dc, 1, eff);
 }
 
+// The outputs at an observation at the time of the last key event
+static inline void denseObsLhs(rx_solving_options_ind *ind, rx_solving_options *op,
+                               int solveid, double xout, int i) {
+  if (rxOneRowAsPrev(ind, i)) return;
+  rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
+  calc_lhs(solveid, xout, getSolve(i), ind->lhs);
+  rxDrawKeyClear(ind);
+}
+
 extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid,
                                int *neq, t_dydt c_dydt, t_update_inis u_inis) {
   double t0 = rxSolveClock();
@@ -10621,11 +10630,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
         _growSolveIfNeeded(ind, op, i, 1);
         int src = (last_key_i >= 0) ? last_key_i : 0;
         std::copy(getSolve(src), getSolve(src) + eff, getSolve(i));
-        if (!rxOneRowAsPrev(ind, i)) {
-          rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
-          calc_lhs(solveid, xout, getSolve(i), ind->lhs);
-          rxDrawKeyClear(ind);
-        }
+        denseObsLhs(ind, op, solveid, xout, i);
         // also prime the next slot so getSolve(i+1) stays consistent
         std::copy(getSolve(i), getSolve(i) + eff, getSolve(i+1));
       }

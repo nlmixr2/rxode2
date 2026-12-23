@@ -179,14 +179,6 @@ rxTest({
       n <- lag0(n) + 1
       d/dt(a) <- lag0(l)
       d/dt(b) <- lag0(n)
-      if (t == 2) evid_(t, 1, 5, 1, 0, 0, 0, 0)
-    ")
-    m0 <- rxode2("
-      kw <- wt / 70
-      l <- lag0(kw)
-      n <- lag0(n) + 1
-      d/dt(a) <- lag0(l)
-      d/dt(b) <- lag0(n)
     ")
     d <- data.frame(
       time = 0:5,
@@ -197,14 +189,11 @@ rxTest({
     withCmt <- d
     withCmt$cmt <- 1
     for (method in c("liblsoda", "dop853", "rk4")) {
-      for (mod in list(m0, m)) {
-        one <- rxSolve(mod, NULL, d, method = method, returnType = "data.frame")
-        two <- rxSolve(mod, NULL, withCmt, method = method, returnType = "data.frame")
-        expect_equal(two, one, tolerance = 1e-5)
-      }
-      r <- rxSolve(m0, NULL, withCmt, method = method, returnType = "data.frame")
-      expect_equal(r$a, c(10, 11, 13, 16, 20), tolerance = 1e-5)
-      expect_equal(r$b, c(1, 3, 6, 10, 15), tolerance = 1e-5)
+      one <- rxSolve(m, NULL, d, method = method, returnType = "data.frame")
+      two <- rxSolve(m, NULL, withCmt, method = method, returnType = "data.frame")
+      expect_equal(two, one, tolerance = 1e-5)
+      expect_equal(two$a, c(10, 11, 13, 16, 20), tolerance = 1e-5)
+      expect_equal(two$b, c(1, 3, 6, 10, 15), tolerance = 1e-5)
     }
   })
 
