@@ -7506,6 +7506,7 @@ static inline void iniRx(rx_solve* rx) {
   op->ssReset = 0;
   op->adjSensOff = 0;
   op->hasDelay = 0;
+  op->doseHist = 0;
   op->ncov = 0;
   op->stiff2 = 0;
   op->autoSwitchMaxStiff    = 10;
@@ -8137,6 +8138,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     op->useDense = (int)asBool(rxControl[Rxc_dense], "dense");
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
+    op->doseHist = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_doseHist];
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?

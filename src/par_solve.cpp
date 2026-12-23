@@ -1283,9 +1283,10 @@ extern "C" void rxTlsUnloadC(void) { rxTlsUnload(); }
 // of its cycle and of the records it pushes read d(alag)/dp there too, not at
 // the cycle clock, a stop record or a pushed time (rxode2#2476).  Live while
 // handleSS() runs; then kept per dose for its pushed records [idx0, idx1),
-// keyed by the subject and the first pushed record's time.
+// keyed by the subject and the first pushed record's time.  rec: the raw dose record
+// (its covariates), -1 for a pushed one.
 typedef struct {
-  int id, idx0, idx1;
+  int id, idx0, idx1, rec;
   double t0, t;
 } esSSLagRegT;
 static thread_local esSSLagRegT _esSSLagReg[ES_SS_NREG];
@@ -1293,27 +1294,41 @@ static thread_local int _esSSLagRegN = 0;
 static thread_local int _esSSLagOn = 0;
 static thread_local double _esSSLagT = 0.0;
 
-extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
-  if (_esSSLagOn) return _esSSLagT;
-  if (ind->idx >= 0) return t;
+// the entry of the dose that pushed the current record (NULL: none did)
+static inline esSSLagRegT *esSSLagRegOf(rx_solving_options_ind *ind) {
   int i = -1 - ind->idx;
-  if (i >= ind->extraDoseN[0]) return t;
+  if (ind->idx >= 0 || i >= ind->extraDoseN[0]) return NULL;
   for (int j = _esSSLagRegN; j--;) {
     esSSLagRegT *r = &_esSSLagReg[j];
     if (r->id == ind->id && i >= r->idx0 && i < r->idx1 &&
-        ind->extraDoseTime[r->idx0] == r->t0) return r->t;
+        ind->extraDoseTime[r->idx0] == r->t0) return r;
   }
-  return t;
+  return NULL;
+}
+
+extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
+  if (_esSSLagOn) return _esSSLagT;
+  esSSLagRegT *r = esSSLagRegOf(ind);
+  return r == NULL ? t : r->t;
+}
+
+// The raw record whose covariates alag() was read with for a record that handleSS()
+// pushed; -1 for any other
+extern "C" int _esSSLagRec(rx_solving_options_ind *ind) {
+  if (_esSSLagOn) return -1;
+  esSSLagRegT *r = esSSLagRegOf(ind);
+  return r == NULL ? -1 : r->rec;
 }
 
 // Arms the live time for the rest of handleSS(); registers the pushed records on exit
 struct esSSLagScope {
   rx_solving_options_ind *ind;
-  int extraN0;
+  int extraN0, rec = -1;
   bool on = false;
   esSSLagScope(rx_solving_options_ind *i, int n0) : ind(i), extraN0(n0) {}
   void arm(double t) {
     on = true;
+    rec = ind->idx >= 0 && ind->idx < ind->n_all_times ? ind->ix[ind->idx] : -1;
     _esSSLagOn = 1;
     _esSSLagT = t;
   }
@@ -1333,6 +1348,7 @@ struct esSSLagScope {
     r->idx1 = n1;
     r->t0 = ind->extraDoseTime[extraN0];
     r->t = _esSSLagT;
+    r->rec = rec;
   }
 };
 

@@ -201,6 +201,8 @@ typedef struct {
   /* rxControl(ssReset=TRUE): an ss = 1 steady state starts from the initial
      conditions (rxode2#1728); appended last */
   int    ssReset;
+  /* the model reads a dose history that moves with every dose (tad(), tlast(), dose(), ...); appended last */
+  int    doseHist;
 } rx_solving_options;
 
 
@@ -601,8 +603,8 @@ struct rx_solving_options_ind_s {
   // record whose f() the solve read with getAmtAtRecord() (a fixed-rate
   // infusion's start, for its stop); 0 otherwise (_rxEsFAtRec())
   int    esFRec;
-  // 1 + the sorted index of a data-duration infusion's start, while its stop's
-  // second-order window reads f() at that start (_esFIdxIn()); 0 otherwise
+  // 1 + the sorted index of a data-rate or data-duration infusion's start, while
+  // its stop's event sensitivities read f() at that start (_esFStartIn()); 0 otherwise
   int    esFIdx;
   // Values of the model lines computed once per subject (#1726): the solving
   // thread's slice of gsolve, set with the other per-thread pointers; NULL when

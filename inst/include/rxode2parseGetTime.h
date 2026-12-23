@@ -947,6 +947,25 @@ static inline double *fixedRateFState(int startRaw, rx_solve *rx, rx_solving_opt
   return ind->solve + rxEffNeq(ind, op) * getSortedPosition(ind, startRaw);
 }
 
+// Sorted position of the record whose covariates alag() was read with to time the current
+// record, when that is another one (else -1): the start (getLagRecord()) of a stop that
+// was timed at it, as f() moves a data-rate stop or doseAtRecord does, and the
+// steady-state dose that pushed a record
+static inline int _esLagPos(rx_solving_options_ind *ind) {
+  int rec, raw = ind->idx < 0 || ind->idx >= ind->n_all_times ? -1 : ind->ix[ind->idx];
+  if (ind->idx < 0) {
+    rec = _esSSLagRec(ind);
+  } else if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw)) ||
+             (rec = getLagRecord(ind, raw)) == raw) {
+    return -1;
+  } else {
+    rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+    int st = rx->doseAtRecord ? -1 : getDoseNumberFromIndex(ind, rec);
+    if (!rx->doseAtRecord && (st < 0 || !isFixedRateStopReread(st, rx, ind))) return -1;
+  }
+  return rec < 0 ? -1 : getSortedPosition(ind, rec);
+}
+
 // F*duration of the fixed-rate infusion that starts at dose number infBidx
 // and stops at dose number infEidx (stop record idx): f() read at the start's
 // record with the state yp (fixedRateFState()), with the dose history as it
