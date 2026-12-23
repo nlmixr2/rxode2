@@ -131,6 +131,7 @@ static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_op
 struct lsAdjTlsT {
   bool active = false; int nbase = 0;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
+  std::vector<char> pushed;   // per pushed (extra) dose: the solve applied it (a later reset marks it ignored all the same)
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
   std::vector<double> yArena, itArena;  // the steps' states and corrector iterates (rows of nbase), in step order
   size_t itCommitted = 0;               // itArena size at the last accepted step; the running corrector's iterates follow
@@ -198,6 +199,14 @@ static bool lsDoseRec(const std::vector<char> &tan, int ev) { return isDose(ev) 
 // a dose record of the steady-state / modifier kind (evid >= 100, not a reset) into a state that is no tangent
 static bool lsSsRec(const std::vector<char> &tan, int ev) { return ev != 3 && ev >= 100 && !lsTanRec(tan, ev); }
 static bool lsInfCmtBad(const std::vector<char> &tan, int c) { return c < 0 || lsTanCmtIs(tan, c); }
+// the solve applied pushed dose k
+extern "C" void lsAdjPushedDose(int k) {
+  lsAdjTlsT &T = lsAdjTls;
+  if (!T.active) return;
+  if ((size_t)k >= T.pushed.size()) rxMemResize(adjointSweep, T.pushed, (size_t)k + 1);
+  T.pushed[k] = 1;
+}
+static bool lsPushedApplied(const lsAdjTlsT &T, int k) { return (size_t)k < T.pushed.size() && T.pushed[k]; }
 // the state the solve reached at a record, before the record's events are applied
 extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   lsAdjTlsT &T = lsAdjTls;
@@ -1314,6 +1323,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.segs.clear();
   T.anyOff = false;
   T.ps.clear(); T.curN = 0;
+  T.pushed.clear();
   T.yArena.clear(); T.itArena.clear(); T.itCommitted = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear(); _lsSsAll.clear();
@@ -1473,7 +1483,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // the doses the steady-state solve pushed itself (a lag longer than ii: the earlier intervals' boluses arriving in this one)
     for (int j = 0; j < ind->extraDoseN[0]; ++j) {
       int cur = -1 - j;
-      if (isIgnoredExtraDose(ind, j)) continue;
+      if (!lsPushedApplied(lsAdjTls, j)) continue;
       int ev = getEvid(ind, cur);
       if (!isDose(ev) || fabs(getAllTimes(ind, cur) - t) > 1e-8) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
@@ -1573,7 +1583,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if ((int)Sg.infRate.size() != nBase) continue;
         for (int j = 0; j < ind->extraDoseN[0]; ++j) {
           int cur = -1 - j;
-          if (isIgnoredExtraDose(ind, j) || fabs(getAllTimes(ind, cur) - Sg.t0) > 1e-8) continue;
+          if (!lsPushedApplied(lsAdjTls, j) || fabs(getAllTimes(ind, cur) - Sg.t0) > 1e-8) continue;
           // (a stop the ss solve keeps for itself is a rate-adjust record: any infusion flag counts here)
           int _wh, c, _wh100, _whI, _wh0; getWh(getEvid(ind, cur), &_wh, &c, &_wh100, &_whI, &_wh0);
           if (c < 0 || c >= nBase || (_whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR)) continue;

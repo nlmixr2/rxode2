@@ -1553,6 +1553,8 @@
   into a compartment with a lag time was reversed as an unlagged one, so its sensitivities were wrong without a
   message.  They are now exact for a fixed rate or duration; with a modeled `f()` such a dose stops with the named
   lagged steady-state reason, as a shorter one does.
+- `liblsodaadj`: after a reset (`evid = 3`) later in the record, the lag terms of the starts, stops and boluses
+  that a lagged steady-state dose had already given were dropped from the sensitivities without a message.
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
