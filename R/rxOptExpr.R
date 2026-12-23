@@ -1584,44 +1584,40 @@ rxOptExpr <- function(
   .cur
 }
 
+# a number as an initial condition: what the grammar reads as a numeric x(0) (ini_const in inst/tran.g).  Anything
+# else, `+0` or `0*k` included, is an expression that the generated inis() assigns
 .rxIsNumText <- function(txt) {
-  !is.na(suppressWarnings(as.numeric(txt)))
+  grepl("^\\s*(-\\s*)?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?\\s*$", txt)
 }
 
-# the right-hand sides of the initial conditions `state(0)=` in the lines of a normalized model text, with their lines
-.rxIniRhs <- function(lines) {
-  .w <- grep("^\\s*[A-Za-z.][A-Za-z0-9_.]*\\(0\\)\\s*=", lines)
-  .rhs <- trimws(sub(";\\s*$", "", sub("^[^=]*=", "", lines[.w])))
-  data.frame(line = .w, state = trimws(sub("\\(0\\).*$", "", lines[.w])), rhs = .rhs)
+# the initial-condition lines of a normalized model text: `state(0)=`, also under the name .rxDisguiseCmt()
+# gives it in a chunk (283029 is "(0)" in its hex form)
+.rxIniLineRe <- paste0(
+  "^\\s*([A-Za-z.][A-Za-z0-9_.]*\\(0\\)|rx__disg_ic__[A-Za-z0-9_.]*__|rx__disg_lhs__[0-9a-f]*283029__)",
+  "\\s*="
+)
+
+# The optimizer never sees an initial condition: folding an expression to a number (`0*tb` to 0) would change what
+# inis() assigns again when a steady-state dose starts its search.  Each line leaves a placeholder in its place,
+# since it reads what is assigned before it, and comes back as it was written.
+.rxIniHide <- function(norm) {
+  .l <- strsplit(norm, "\n", fixed = TRUE)[[1]]
+  .w <- grep(.rxIniLineRe, .l)
+  .ini <- .l[.w]
+  if (length(.w) > 0L) {
+    .l[.w] <- sprintf("rx__ini%d__=1;", seq_along(.w))
+  }
+  list(txt = paste(.l, collapse = "\n"), ini = .ini)
 }
 
-# An initial condition written as an expression must stay one when it simplifies to a number (`0*tb` to 0): the
-# generated inis() assigns expressions, and assigns them again when a steady-state dose starts its search, while a
-# numeric x(0) is only the value at the start of the solve.  Folding it would keep the state's old value there.
-.rxIniKeepExpr <- function(txt, norm) {
-  if (!is.character(txt) || length(txt) != 1L) {
+.rxIniShow <- function(txt, ini) {
+  if (length(ini) == 0L) {
     return(txt)
   }
   .l <- strsplit(txt, "\n", fixed = TRUE)[[1]]
-  .new <- .rxIniRhs(.l)
-  .new <- .new[.rxIsNumText(.new$rhs), ]
-  if (nrow(.new) == 0L) {
-    return(txt)
-  }
-  .old <- .rxIniRhs(strsplit(norm, "\n", fixed = TRUE)[[1]])
-  .old <- .old[.old$state %in% .new$state & !.rxIsNumText(.old$rhs), ]
-  if (nrow(.old) == 0L) {
-    return(txt)
-  }
-  for (.i in which(.new$state %in% .old$state)) {
-    .k <- .new$line[.i]
-    .l[.k] <- paste0(
-      .new$state[.i],
-      "(0)=",
-      .old$rhs[match(.new$state[.i], .old$state)],
-      if (endsWith(.l[.k], ";")) ";"
-    )
-  }
+  .w <- grep("^rx__ini[0-9]+__=", .l)
+  .i <- as.integer(sub("^rx__ini([0-9]+)__=.*$", "\\1", .l[.w]))
+  .l[.w] <- paste0(sub(";\\s*$", "", ini[.i]), ifelse(endsWith(.l[.w], ";"), ";", ""))
   paste(.l, collapse = "\n")
 }
 
@@ -1672,8 +1668,8 @@ rxOptExpr <- function(
   # (no comments, one statement per line): parsing it again changes nothing
   .norm <- if (normalized && is.character(x)) paste(x, collapse = "\n") else rxNorm(x)
   .rxOptWarnRepeat(.norm)
-  # the parsed model before any rewrite, for the initial conditions
-  .parsed <- .norm
+  .ini <- .rxIniHide(.norm)
+  .norm <- .ini$txt
   ## Version reassigned variables so no temporary outlives one of its inputs (#1782)
   .ssa <- .rxOptSsa(.norm)
   if (!is.null(.ssa)) {
@@ -1686,7 +1682,7 @@ rxOptExpr <- function(
   .impure <- .rxOptImpureCalls(.norm)
   .cse <- .rxOptExprC(.norm, .impure, .expensive)
   if (!is.na(.cse)) {
-    return(.rxIniKeepExpr(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(.cse), .ssa), .parsed))
+    return(.rxIniShow(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(.cse), .ssa), .ini$ini))
   }
   # nothing left to share and the caller drops a pass that shares nothing:
   # skip the R walker, which would only reprint the text
@@ -1736,8 +1732,8 @@ rxOptExpr <- function(
     .rxOptEnv$.exclude <- ""
     .malert(sprintf("optimizing duplicate expressions in %s...", msg))
     .opt <- ..rxOpt(.p, progress = TRUE)
-    .rxIniKeepExpr(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.opt, collapse = "\n")), .ssa), .parsed)
+    .rxIniShow(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.opt, collapse = "\n")), .ssa), .ini$ini)
   } else {
-    .rxIniKeepExpr(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.lines, collapse = "\n")), .ssa), .parsed)
+    .rxIniShow(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.lines, collapse = "\n")), .ssa), .ini$ini)
   }
 }

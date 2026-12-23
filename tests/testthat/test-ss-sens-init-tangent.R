@@ -158,4 +158,50 @@ rxTest({
     .x <- .rxAdjointExpand("d/dt(central)=-central\nd/dt(was)=0\nwas(0)=exp(0)", character(0))
     expect_match(.x$text, "was\\(0\\)=1\\+0")
   })
+
+  # the x(0) lines of an optimized text, without the final `;`
+  .iniLines <- function(x, ...) {
+    .o <- suppressMessages(rxOptExpr(x, ...))
+    sub(";$", "", grep("\\(0\\)=", strsplit(.o, "\n")[[1]], value = TRUE))
+  }
+
+  test_that("rxOptExpr() keeps an expression x(0) of a model it optimizes in chunks", {
+    .old <- options(rxode2.optExprChunkChars = 0L)
+    on.exit(options(.old))
+    .pad <- paste(sprintf("v%d=exp(k+%d)", 1:50, 1:50), collapse = "\n")
+    expect_equal(.iniLines(paste("d/dt(was)=0\nwas(0)=0*k", .pad, sep = "\n")), "was(0)=0*k")
+    # with a space, which the chunks write under another name
+    expect_equal(.iniLines(paste("d/dt(was)=0\nwas (0)=1+0.0", .pad, sep = "\n")), "was(0)=1+0")
+  })
+
+  test_that("rxOptExpr() keeps each of two x(0) lines of one state", {
+    expect_equal(
+      .iniLines("d/dt(r)=-k*r\nr(0)=exp(tb)\nr(0)=0*k"),
+      c("r(0)=exp(tb)", "r(0)=0*k")
+    )
+    expect_equal(
+      .iniLines("d/dt(r)=-k*r\nd/dt(s)=-k*s\nr(0)=5\ns(0)=r+1\nr(0)=exp(tb)"),
+      c("r(0)=5", "s(0)=r+1", "r(0)=exp(tb)")
+    )
+  })
+
+  test_that("the adjoint guard sees every x(0) line, and `+0` as the expression it is", {
+    for (.ini in c("was(0)=0\nwas(0)=0*k", "was(0)=+0")) {
+      .txt <- paste("d/dt(depot)=-ka*depot\nd/dt(central)=ka*depot*(1+was)-k*central\nd/dt(was)=0", .ini, sep = "\n")
+      .x <- .rxAdjointExpand(.txt, c("ka", "k"))
+      expect_match(.x$text, "was\\(0\\)=0\\+0")
+      .ev <- et(amt = 1, cmt = "was") |>
+        et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |>
+        et(c(2, 4, 8))
+      .s <- rxSolve(rxode2(.txt), .ev, params = c(ka = 1.2, k = 0.3), returnType = "data.frame")
+      expect_equal(.s$was, c(1, 0, 0))
+      .o <- rxSolve(
+        rxode2(suppressMessages(rxOptExpr(.txt))),
+        .ev,
+        params = c(ka = 1.2, k = 0.3),
+        returnType = "data.frame"
+      )
+      expect_equal(.o$was, .s$was)
+    }
+  })
 })
