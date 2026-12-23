@@ -106,6 +106,62 @@ rxTest({
     }
   }
 
+  # Each ss = 2 dose adds the steady state of its own regimen, also next to another one at the same time
+  .two <- function(t, s1, s2) {
+    et(amt = 50, time = t, ii = 6, ss = s1, cmt = "depot") |> et(amt = 40, time = t, ii = 6, ss = s2, cmt = "center")
+  }
+  .twoInf <- function(t) {
+    et(amt = 50, time = t, ii = 6, ss = 2, cmt = "depot") |>
+      et(amt = 40, dur = 2, time = t, ii = 6, ss = 2, cmt = "center")
+  }
+  .same <- list(
+    "two boluses" = .two(1, 2, 2),
+    "two boluses at the first time" = .two(0, 2, 2),
+    "a bolus and an infusion" = .twoInf(1),
+    "three doses after an earlier one" = et(amt = 33, time = 0.3, cmt = "depot") |>
+      et(amt = 50, time = 1, ii = 6, ss = 2, cmt = "depot") |>
+      et(amt = 40, time = 1, ii = 6, ss = 2, cmt = "center") |>
+      et(amt = 30, time = 1, ii = 4, ss = 2, cmt = "center")
+  )
+  for (.n in names(.same)) {
+    test_that(paste("ss = 2 doses at one time:", .n), {
+      .ev <- .same[[.n]] |> et(.obs)
+      expect_lt(.err(.txtF, .ev, .pF), 1e-6)
+      expect_lt(.err(.base, .ev, .pF[c("ka", "k", "vm")]), 1e-6)
+    })
+  }
+
+  test_that("a constant infusion is one of the applied doses", {
+    .ev <- et(amt = 0, rate = 3, ii = 0, ss = 1, time = 1, cmt = "center") |> .reset(5) |> .inf$dur(6, 2) |> et(.obs)
+    expect_lt(.err(.txtF, .ev, .pF), 1e-6)
+  })
+
+  .cancelled <- et() |> .inf$dur(0, 6) |> .reset(4) |> .inf$dur(4.5, 4) |> .depot(6)
+  test_that("a dose into a compartment the model does not have changes nothing", {
+    .ev <- as.data.frame(.cancelled |> et(amt = 30, dur = 1, time = 0.5, cmt = 5) |> et(.obs))
+    expect_lt(suppressWarnings(.err(.txtF, .ev, .pF)), 1e-6)
+  })
+
+  test_that("the gradients do not depend on the number of threads", {
+    .evs <- list(.cancelled, .two(1, 2, 2), et() |> .depot(0), et() |> .inf$dur(2, 9, ii = 6, ss = 1) |> .reset(3.5))
+    .ev <- do.call(
+      rbind,
+      lapply(seq_len(12), function(i) {
+        .d <- etTrans(.evs[[(i - 1) %% 4 + 1]] |> et(.obs), rxode2(.txtF))
+        data.frame(ID = i, as.data.frame(.d)[, c("TIME", "EVID", "AMT", "II", "DV")])
+      })
+    )
+    .g <- function(cores) {
+      as.data.frame(do.call(
+        rxSolveAdjointRk4,
+        c(list(.txtF, .ev, params = .pF, calcSens = names(.pF), method = "liblsodaadj", cores = cores), .ctl)
+      ))
+    }
+    .g1 <- .g(1)
+    expect_false(anyNA(.g1$rx__sens_center_BY_tf__))
+    expect_identical(.g1, .g(4))
+  })
+
   test_that("an interval-long steady-state infusion whose rate or end moves with f() is refused, not wrong", {
     for (.i in .inf) {
       .ev <- et() |> .i(1, 4, ii = 4, ss = 1) |> et(.obs)
