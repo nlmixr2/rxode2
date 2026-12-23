@@ -617,9 +617,9 @@ static bool rk4sLagMoves(rx_solving_options_ind *ind, rx_solving_options *op, in
   return moves;
 }
 
-// A lagged steady-state infusion with a start or stop on the steady-state record itself: the lag is a multiple of ii (lag:
-// what is left of it modulo ii), or, for an infusion longer than ii, the stop at lag + dur (modulo ii) is.  The order of
-// that event and the record is not reversed, so a lag gradient there is refused.
+// A lagged steady-state infusion with a start or stop on the steady-state record itself: the lag is a multiple of ii
+// (lag: what is left of it modulo ii), or, for an infusion longer than ii, the stop at lag + dur (modulo ii) is.  The
+// order of that event and the record is not reversed, so a lag gradient there is refused.
 static bool rk4sSsLagOnRecord(double lag, double dur, double ii, bool longer) {
   const double eps = 1e-8 * std::max(1.0, ii);
   return lag < eps || lag > ii - eps || (longer && dur > eps && fabs(lag + dur - ii) < eps);
