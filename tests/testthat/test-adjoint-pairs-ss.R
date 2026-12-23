@@ -345,6 +345,11 @@ rxTest({
     .cont <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
     .expectPairs(.runKept(.fw, .ini, .bolus), 1e-6)
     .expectPairs(.runKept(.fw, .ini, .cont), 1e-6)
+    # after a first dose: the bound part starts the search from its value before the record
+    for (.ss in 1:2) {
+      .later <- et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = .ss) |> et(.obs)
+      .expectPairs(.runKept(.fw, .ini, .later), 1e-6)
+    }
     # a constant state under a continuous infusion
     .fb <- c(
       depot = "-exp(tka+eka)*depot",

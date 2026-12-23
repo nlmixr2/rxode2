@@ -3396,8 +3396,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (lsAdjSp::inv(mm, Q.Mi.data(), n)) Q.st = 1;
       };
       // the sets' pair rows of the steady state established at time t (ss2: of the regimen an ss = 2 dose added there)
-      std::vector<double> ssZ, ssR, ssBf, ssBf2;
-      // (ssBf, ssBf2: the costate of the state before the ss = 1 / 3, ss = 2 record)
+      std::vector<double> ssZ, ssR, ssBf;   // ssBf: the costate of the state before the ss record
       // z = (I - M')^-1 V over the vectors' levels (Mi: of the model states)
       auto ssLevX = [&](const XPlan &P, const rk4s_rec &rec, const rksTableau &tab, const double *Jt, size_t strd,
         const double *Mi, const double *V, double *z) {
@@ -3417,11 +3416,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
       };
       // the initial values' rows of the states that start the search from an initial value, with the costate nu there;
-      // the others' part goes on to the state before the record (bf)
-      auto ssPairStart = [&](const XPlan &P, const lsSsP &Q, const lsSsSnap &S, double *nu, std::vector<double> &bf) {
+      // the others' part goes on to the state before the record (ssBf)
+      auto ssPairStart = [&](const XPlan &P, const lsSsP &Q, const lsSsSnap &S, double *nu) {
         for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i) {
           const int c = xk.st[(q % nBk) * n + i]; const size_t at = (size_t)P.aOf[q] * n + i;
-          if (c >= 0 && c < (int)S.current.size() && S.current[c] && nu[at] != 0.0) { bf[at] += nu[at]; nu[at] = 0.0; }
+          if (c >= 0 && c < (int)S.current.size() && S.current[c] && nu[at] != 0.0) { ssBf[at] += nu[at]; nu[at] = 0.0; }
         }
         const std::vector<double> keep = sp.out;
         {
@@ -3463,8 +3462,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         return sc.ok();
       };
       auto ssPairX = [&](const XPlan &P, const double *V, double t, bool ss2, int addCmt, double addAmt) {
-        std::vector<double> &bf = ss2 ? ssBf2 : ssBf;
-        if (!ss2 || (int)bf.size() != P.T) rxMemAssign(adjointSweep, bf, P.T, 0.0);
+        rxMemAssign(adjointSweep, ssBf, P.T, 0.0);
         int q = -1;
         for (size_t i = 0; i < _lsSsAll.size(); ++i) if (fabs(_lsSsAll[i].t - t) < 1e-8 && _lsSsAll[i].ss2 == ss2) q = (int)i;
         if (q < 0) { prBad = true; return; }
@@ -3479,7 +3477,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (Q.path) {
           if (!ssPairRun(P, Q, S, z)) prBad = true;
           sp.out = outKeep;
-          ssPairStart(P, Q, S, z, bf);
+          ssPairStart(P, Q, S, z);
           return;
         }
         if (S.kind == 2) {
@@ -3497,7 +3495,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           const size_t at = (size_t)a * n + i;
           nu[at] = S.kind == 2 ? -z[at] : z[at]; any = any || nu[at] != 0.0;
         }
-        if (any) ssPairStart(P, Q, S, nu.data(), bf);
+        if (any) ssPairStart(P, Q, S, nu.data());
         if (S.kind == 2) return;
         if (Q.lag < 0.0) ssPairDose(P, Q, S, z);
         ssPairPer(P, Q, S, z);
@@ -3645,9 +3643,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (rows && prOn) ssPairX(P, V0, tSs, false, -1, 0.0);
         // (no parameter in the layout: no quadrature to sum; the costate before the record is ssPairX's)
         if (np == 0) {
-          std::vector<double> &bf = is2 ? ssBf2 : ssBf;
-          if (before != NULL) for (int c = 0; c < T; ++c) before[c] = prOn && (int)bf.size() == T ? bf[c] : 0.0;
-          if (is2) bf.clear();
+          if (before != NULL) for (int c = 0; c < T; ++c) before[c] = rows && prOn ? ssBf[c] : 0.0;
           return;
         }
         const std::vector<double> V(V0, V0 + T);   // (before can be V0)
@@ -3873,6 +3869,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             }
             if (E.ss2 && prOn) ssPairX(P, V, tBack, true, E.cmt, E.amtF);   // ss = 2: nu' d2Y/da db of the added regimen's steady state
             if (prOn) doseX(P, V, E, tBack, yBack);
+            // (what the added regimen's search keeps of the state before the dose)
+            if (E.ss2 && prOn) for (int c = 0; c < P.T; ++c) V[c] += ssBf[c];
             if (lagMap) {
               // a reset (or an ss record) at the landing time: not formed.  Other events there are taken where they sit among
               // the records; one that moves too (into this compartment, or under a lag time of its own with rows) is not formed
