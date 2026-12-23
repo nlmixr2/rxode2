@@ -9234,15 +9234,16 @@ static inline bool rk4sLagInfWraps(rx_solving_options *op, double tS, double ii)
   return tS > ii && !(op->stiff == 0 ? isSameTimeDop(tS, ii) : isSameTime(tS, ii));
 }
 
-// The steady-state period of a lagged fixed-rate infusion from the record's state y, the periodic one at phase 0.  One infusion
-// starts every period at lag and one stops every period at lag + dur (modulo ii).  rate2 / (rate - rate2) = n earlier infusions run
-// through the whole period of the unlagged regimen (rate for dur, then rate2; n > 0 when an infusion lasts longer than ii): at phase 0
-// n of them run, one more when the stop wraps past ii.  hook / fd: the boundaries and f jumps (R e_cmt at the start, -R e_cmt at the
-// stop) of the start and stop, whose times move with the lag.  Returns false when the period does not close on y.
+// The steady-state period of a lagged fixed-rate infusion from the record's state y, the periodic one at phase 0.  One
+// infusion starts every period at lag and one stops every period at lag + dur (modulo ii).  rate2 / (rate - rate2) = n
+// earlier infusions run through the whole period of the unlagged regimen (rate for dur, then rate2; n > 0 when an infusion
+// lasts longer than ii): at phase 0 n of them run, one more when the stop wraps past ii.  hook / fd: the boundaries and f
+// jumps (R e_cmt at the start, -R e_cmt at the stop) of the start and stop, whose times move with the lag.  Returns false
+// when the period does not close on y.
 static bool rk4sRecordLagInfPeriod(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
-                                   const rksTableau &T, int nAll, std::vector<double> &y, int cmt, double rate, double rate2, double dur,
-                                   double ii, double lag, rk4s_rec *Rr, std::vector<size_t> &hook, std::vector<double> &fd,
-                                   std::vector<double> &scratch) {
+                                   const rksTableau &T, int nAll, std::vector<double> &y, int cmt, double rate,
+                                   double rate2, double dur, double ii, double lag, rk4s_rec *Rr,
+                                   std::vector<size_t> &hook, std::vector<double> &fd, std::vector<double> &scratch) {
   int nb = op->adjNbase;
   const double R = rate - rate2;
   std::vector<double> y0(y.begin(), y.begin() + nb);
@@ -9281,8 +9282,8 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
   rk4sNewindScope _ni(ind, E.rec);
   std::vector<double> y(E.y.begin(), E.y.end()), scratch;
   if (E.inf && E.lag >= 0.0) {
-    E.closed = rk4sRecordLagInfPeriod(ind, op, dydt, neq, T, nAll, y, E.lagCmt, E.rate, E.rate2, E.dur, E.dur + E.dur2, E.lag, &E.rec,
-                                      E.lagHook, E.lagFd, scratch);
+    E.closed = rk4sRecordLagInfPeriod(ind, op, dydt, neq, T, nAll, y, E.lagCmt, E.rate, E.rate2, E.dur, E.dur + E.dur2,
+                                      E.lag, &E.rec, E.lagHook, E.lagFd, scratch);
   } else if (E.inf && !E.members.empty()) {
     E.onSteps = rk4sRecordGroupPeriod(ind, op, dydt, neq, T, nAll, y, &E.rec, scratch, E.members, E.infCmt, E.dur, E.dur2, E.rate, E.rate2);
   } else if (E.inf) {
@@ -10860,7 +10861,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             // an interior lagged ss infusion (the window start is recorded below): served for a fixed rate whose F
             // does not depend on the parameters
             const double _ii = _adjSSinfDur + _adjSSinfDur2;
-            bool _ok = _adjSSinfLag >= 0.0 && (_adjSSinfRate2 != 0.0 || _adjSSinfDur > 0.0) && _adjSSinfDur < _ii * (1.0 - 1e-12) &&
+            bool _ok = _adjSSinfLag >= 0.0 && (_adjSSinfRate2 != 0.0 || _adjSSinfDur > 0.0) &&
+              _adjSSinfDur < _ii * (1.0 - 1e-12) &&
               _adjSSinfModeled == 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase;
             if (_ok && op->adjDfOff >= 0) {
               std::vector<double> _yv(yp, yp + eff);
@@ -11016,14 +11018,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
           for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
         }
-        if ((ssInfRate2 == 0.0 && ssInfDur <= 0.0) || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
+        if ((ssInfRate2 == 0.0 && ssInfDur <= 0.0) || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB ||
+            _adjSSinfModeled != 0 || fMoves) {
           // a modeled rate()/dur() or F: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
           op->badSolve = 1;
         } else {
-          rk4sRecordLagInfPeriod(ind, op, c_dydt, neq, Tss, nAll, ytmp, ssInfCmt, ssInfRate, ssInfRate2, ssInfDur, ii, ssInfLag,
-                                 &ssRec, ssLagHook, ssLagFd, ssScratch);   // (its closing is checked below)
+          rk4sRecordLagInfPeriod(ind, op, c_dydt, neq, Tss, nAll, ytmp, ssInfCmt, ssInfRate, ssInfRate2, ssInfDur, ii,
+                                 ssInfLag, &ssRec, ssLagHook, ssLagFd, ssScratch);   // (its closing is checked below)
         }
       } else if (!ss1Evs.empty() && ss1Steps[0] == 0 && !ss1Evs[0].members.empty()) {
         ssOnSteps = rk4sRecordGroupPeriod(ind, op, c_dydt, neq, Tss, nAll, ytmp, &ssRec, ssScratch, ss1Evs[0].members, ssInfCmt, ssInfDur, ssInfDur2,

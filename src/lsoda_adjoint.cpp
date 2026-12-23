@@ -131,7 +131,7 @@ static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_op
 struct lsAdjTlsT {
   bool active = false; int nbase = 0;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
-  std::vector<char> pushed;   // per pushed (extra) dose: the solve applied it (a later reset marks it ignored all the same)
+  std::vector<char> pushed;   // per pushed (extra) dose: the solve applied it (a later reset also marks it ignored)
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
   std::vector<double> yArena, itArena;  // the steps' states and corrector iterates (rows of nbase), in step order
   size_t itCommitted = 0;               // itArena size at the last accepted step; the running corrector's iterates follow
@@ -2259,12 +2259,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         calc_lhs(cSub, _lsSsT, yv.data(), ind->lhs);
         for (int p = 0; p < np; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + _lsSsCmt * np + p] != 0.0;
       }
-      if ((_lsSsRate2 == 0.0 && _lsSsDur <= 0.0) || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase || _lsSsMdl != 0 || fMoves) {
+      if ((_lsSsRate2 == 0.0 && _lsSsDur <= 0.0) || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase ||
+          _lsSsMdl != 0 || fMoves) {
         rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet");
         return false;
       }
-      rk4sRecordLagInfPeriod(ind, op, c_dydt, neq2, Tss, neqOde, y0, _lsSsCmt, _lsSsRate, _lsSsRate2, _lsSsDur, ii, _lsSsInfLag,
-                             &lsSsRec, lagHookStep, lagFd, ssScr);   // (its closing is checked below)
+      rk4sRecordLagInfPeriod(ind, op, c_dydt, neq2, Tss, neqOde, y0, _lsSsCmt, _lsSsRate, _lsSsRate2, _lsSsDur, ii,
+                             _lsSsInfLag, &lsSsRec, lagHookStep, lagFd, ssScr);   // (its closing is checked below)
       recorded = true;
     } else {                                         // periodic/large-dur infusion: two-phase from trough
       double savedR = ind->InfusionRate[_lsSsCmt], t = 0.0;
