@@ -1845,7 +1845,9 @@
       ## 0 until its compartment is dosed: tadOn()/tafdOn(), a symbol here
       ## (.rxEventSensCExpr())
       .on <- symengine::Symbol(paste0("rxEsOn_", sub("0$", "", .fun), "_", if (.arg != "NaN") .arg, "_rxEsOn"))
-      .add <- (1 - ss) * .on * d
+      ## in a steady-state dose only its own compartment's does not move
+      .own <- .rxEventSensOwnTlast(.n, nm, c("tad0", "tafd0"))
+      .add <- (1 - (if (.own) ss else 0)) * .on * d
     } else {
       next
     }
@@ -2007,8 +2009,11 @@
     if (kind != "f") {
       return(list(sym = .sym, tz = .tlZ(.sym, kind)))
     }
-    .calls <- .rxTlCalls(.sym)
-    .tz <- if (slots) .rxEventSensTlZ(.model, .sym, .states, .params)
+    ## the shift d below is differentiated with the history of the dose's own
+    ## time, so an alag() that reads the history moves only t in f()
+    .lagHist <- nm %in% names(.fLag) && length(.rxTlCalls(get(paste0("rx_lag_", nm, "_"), envir = .model))) > 0L
+    .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
+    .tz <- if (slots && !.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params)
     if (!is.null(.tz)) {
       .sym <- .tz$sym
       .slot <- vapply(.tz$tl$calls, function(.c) as.character(.c$call), "")

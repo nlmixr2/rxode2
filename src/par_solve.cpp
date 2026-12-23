@@ -2848,8 +2848,9 @@ static inline void rxApplyNextExtraDose(rx_solving_options_ind *ind, int *neq,
   int ixds = ind->ixds;
   int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
   ind->idx = -1 - trueIdx;
-  handle_evid(ind->extraDoseEvid[trueIdx], neq[0], ind->BadDose, ind->InfusionRate,
-              ind->dose, yp, xout, neq[1], ind);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                ind->BadDose, ind->InfusionRate, yp, xout, neq[1], ind);
   ind->ixds = ixds;
   ind->idx = idx;
   ind->idxExtra++;
@@ -8591,8 +8592,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
             int ixds= ind->ixds;
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                          ind->BadDose, ind->InfusionRate, yp, xout, neq[1], ind);
             ctx->state = 1;
             ind->idx = idx;
             ind->ixds = ixds;
@@ -9364,8 +9365,8 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
             int idx = ind->idx, ixds = ind->ixds;
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1 - trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                          ind->BadDose, ind->InfusionRate, yp, xout, neq[1], ind);
             istate = 1;
             ind->ixds = ixds;
             ind->idx  = idx;
@@ -9555,8 +9556,8 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
             int ixds = ind->ixds;
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        BadDose, InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                          BadDose, InfusionRate, yp, xout, neq[1], ind);
             ind->idx = idx;
             ind->ixds = ixds;
             ind->idxExtra++;
@@ -10247,8 +10248,8 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
             int ixds = ind->ixds;
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                          ind->BadDose, InfusionRate, yp, xout, neq[1], ind);
             idid = 1;
             keep.stateChanged();
             ind->idx = idx;
@@ -11096,8 +11097,8 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           int ixds = ind->ixds;
           int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
           ind->idx = -1-trueIdx;
-          handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                      ind->BadDose, InfusionRate, ind->dose, yp, xout, neq[1], ind);
+          _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                        ind->BadDose, InfusionRate, yp, xout, neq[1], ind);
           idid = 1;
           ind->idx = idx;
           ind->ixds = ixds;

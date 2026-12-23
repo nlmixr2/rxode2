@@ -201,8 +201,6 @@ typedef struct {
   /* rxControl(ssReset=TRUE): an ss = 1 steady state starts from the initial
      conditions (rxode2#1728); appended last */
   int    ssReset;
-  /* the model reads a dose history that moves with every dose (tad(), tlast(), dose(), ...); appended last */
-  int    doseHist;
 } rx_solving_options;
 
 

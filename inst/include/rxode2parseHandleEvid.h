@@ -1556,8 +1556,9 @@ static inline long _esOnYFind(rx_solving_options_ind *ind, int rec, int neq) {
 // keep the state the infusion start being handled sees, with the deferred
 // first-order jumps; returns the kept copy (`yp` when it cannot be kept)
 static inline double *_esOnYRemember(rx_solving_options_ind *ind, double *yp, int neq) {
-  // and the dose history it leaves, which f() may read too
-  if ((ind->op ? ind->op : &op_global)->doseHist) _esOnHistRemember(ind);
+  // and the dose history it leaves, which f() may read too.  Always: an entry is
+  // only dropped at another subject, so one an earlier solve left must be overwritten
+  _esOnHistRemember(ind);
   if (neq <= 0 || ind->idx >= ind->n_all_times) return yp;
   std::vector<double> &v = _esOnYs();
   int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
@@ -1779,7 +1780,9 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   int oIdx = ind->idx, pos = _esLagPos(ind);
   if (pos >= 0) {
     ind->idx = pos;
-    if (oIdx >= 0) tRec = getAllTimes(ind, ind->ix[pos]);
+    // a record the model pushed: its start read alag() where it landed
+    int r = ind->ix[pos];
+    if (oIdx >= 0) tRec = r < ind->n_all_times_orig ? getAllTimes(ind, r) : ind->timeThread[r];
   }
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
@@ -4995,6 +4998,19 @@ static inline int isPassObsEs(int evid) {
     !(evid >= 10 && evid <= 99 && _esOn() && dMtEs != NULL);
 }
 
+// handle_evid() of a dose with its dose-time sensitivities, for the records and
+// the pushed (extra) doses alike
+static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, double *InfusionRate,
+                                double *yp, double xout, int id, rx_solving_options_ind *ind) {
+  double *defer = _esTlPre(evid, neqTl, yp, xout, id, ind);
+  int he = handle_evid(evid, neq, BadDose, InfusionRate, ind->dose, yp, xout, id, ind);
+  if (defer != NULL) {
+    _esMoveDeferredToPending(ind, yp, defer, _rxEsNState, _rxEsNParam, xout);
+    free(defer);
+  }
+  return he;
+}
+
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   rx_solving_options *op = rx->op;
@@ -5007,15 +5023,9 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
-  double *esTlDefer = _esTlPre(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
-                               yp, effectiveXout, neq[1], ind);
-  int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
-                       ind->BadDose, ind->InfusionRate, ind->dose, yp,
-                       effectiveXout, neq[1], ind);
-  if (esTlDefer != NULL) {
-    _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
-    free(esTlDefer);
-  }
+  int he = _esHandleEvid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
+                         neq[0] + op->extraCmt, ind->BadDose, ind->InfusionRate,
+                         yp, effectiveXout, neq[1], ind);
   int ev = getEvid(ind, ind->ix[ind->idx]);
   if (ev >= 10 && ev <= 99 && _esOn() && dMtEs != NULL && !ind->doSS) {
     _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);

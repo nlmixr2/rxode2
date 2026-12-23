@@ -96,4 +96,76 @@ rxTest({
       et(amt = 100, rate = 20, cmt = "per", time = 1.1)
     .expectFd(.two, .p, .withWT(.ev))
   })
+
+  test_that("another compartment first dosed while the infusion runs does not change the start's history", {
+    .ev <- .rate() |> et(amt = 10, time = 1, cmt = "per") |> et(.obs)
+    for (.hist in c("tfirst0(per)", "tafd0(per)")) {
+      .t <- paste0(
+        "d/dt(cent) <- -exp(tcl) * cent\nd/dt(per) <- -0.3 * per\nalag(per) <- 0.5\n",
+        "f(cent) <- exp(tf) * (1 + 0.1 * ",
+        .hist,
+        ")\n"
+      )
+      .expectFd(.t, .p[c("tcl", "tf")], .ev)
+    }
+  })
+
+  test_that("tad0() of another compartment moves with a steady-state dose's lag", {
+    .t <- paste0(
+      "d/dt(cent) <- -exp(tcl) * cent\nd/dt(per) <- -0.1 * per\nalag(cent) <- exp(tlag)\n",
+      "f(cent) <- exp(tf) * (1 + 0.1 * tad0(per))\n"
+    )
+    .ev <- et(amt = 10, time = 1, cmt = "per") |>
+      .cent(amt = 100, dur = 2, time = 5, ii = 6, ss = 1) |>
+      et(c(5.3, 6.6, 7.9, 9, 11.1, 14, 20))
+    .expectFd(.t, .p, .ev, ssAtol = 1e-12, ssRtol = 1e-12)
+  })
+
+  test_that("the earlier interval's bolus of a steady state with a lag beyond ii records its dose time", {
+    .t <- .txt("f(cent) <- exp(tf) * (1 + 0.1 * tad0())\n", lag = "exp(tlag)")
+    .ev <- .cent(et(), amt = 100, time = 24, ii = 6, ss = 1) |> et(c(24.4, 25.5, 26.5, 31.3, 33, 40))
+    .expectFd(.t, c(tlag = log(8), tcl = -1.6, tf = -0.1), .ev)
+  })
+
+  test_that("an alag() that reads the dose history, with an f() that does too", {
+    .t <- .txt("f(cent) <- exp(tf) * (1 + 0.1 * tad0())\n", lag = "exp(tlag + 0.05 * tlast0())")
+    .expectFd(
+      .t,
+      c(tlag = 0, tcl = -1.6, tf = -0.1),
+      .cent(et(), amt = 100, time = 1) |>
+        .cent(amt = 100, time = 6) |>
+        et(.obs)
+    )
+  })
+
+  test_that("the stop of a pushed infusion reads alag() where its start did", {
+    .t <- paste0(
+      "d/dt(cent) <- 0\nf(cent) <- 0.8\nalag(cent) <- p * (1 + t / 10)\n",
+      "if (t == 2) evid_(t, 1, 100, 1, 20, 0, 0, 0)\n"
+    )
+    .s <- rxode2(.t, calcSens = "p", eventSens = "jump")
+    .r <- as.data.frame(do.call(
+      rxSolve,
+      c(list(.s, c(p = 0.5), et(c(1, 2, 8.23, 10.41, 13.7))), .ctl, list(addDosing = FALSE))
+    ))
+    # the amount delivered does not depend on the lag
+    expect_equal(.r$rx__sens_cent_BY_p__[.r$time > 8], c(0, 0, 0))
+  })
+
+  test_that("third order: tad0() of another compartment moves with the dose's lag", {
+    .t <- paste0(
+      "d/dt(depot) <- -depot\nd/dt(cent) <- depot - 0.1 * cent\nalag(depot) <- exp(tlag)\n",
+      "f(depot) <- exp(-0.05 * tad0(cent))\n"
+    )
+    .ev <- et(amt = 10, time = 1, cmt = "cent") |>
+      et(amt = 100, time = 4, cmt = "depot") |>
+      et(c(5.5, 6.3, 8, 11))
+    .s3 <- rxode2(.t, calcSens = "tlag", calcSens2 = "tlag", calcSens3 = "tlag", eventSens = "jump")
+    .s2 <- rxode2(.t, calcSens = "tlag", calcSens2 = "tlag", eventSens = "jump")
+    .solve <- function(m, d) as.data.frame(do.call(rxSolve, c(list(m, c(tlag = 0.2 + d), .ev), .ctl)))
+    .h <- 1e-5
+    .fd <- (.solve(.s2, .h)$rx__sens_cent_BY_tlag_BY_tlag__ - .solve(.s2, -.h)$rx__sens_cent_BY_tlag_BY_tlag__) /
+      (2 * .h)
+    expect_equal(.solve(.s3, 0)$rx__sens_cent_BY_tlag_BY_tlag_BY_tlag__, .fd, tolerance = 1e-6)
+  })
 })
