@@ -7,6 +7,7 @@
 #include "../inst/include/rxode2parseHandleEvid.h"
 #include "../inst/include/rxode2parseGetTime.h"
 #include <R_ext/Rdynload.h>
+#include "rxomp.h"
 #include "linCmtAdj.h"
 #include "timsort.h"
 #define SORT gfx::timsort
@@ -19,6 +20,10 @@ typedef void (*tapeFn_t)(struct rx_solving_options_ind_s *, int);
 static tapeFn_t lcTape = NULL;
 static rxLcAdjCb_t adjFn = NULL;
 static void *adjCtx = NULL;
+// one thread's own hook (rxode2LinCmtAdjArmThread()), before the one of all threads
+static thread_local rxLcAdjCb_t myFn = NULL;
+static thread_local void *myCtx = NULL;
+static inline bool armed() { return myFn != NULL || adjFn != NULL; }
 // the dosing records of the subject this thread solves, in the order of the solve: the record, whether the solve skipped
 // it, and the f() it applied (NA for an infusion)
 struct rxLcRec { int raw; bool skip; double f; };
@@ -34,13 +39,19 @@ void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx) {
   adjFn = fn;
 }
 
+void rxode2LinCmtAdjArmThread(rxLcAdjCb_t fn, void *ctx) {
+  if (fn != NULL && !omp_in_parallel()) lcTape = (tapeFn_t) R_GetCCallable("rxode2lincmt", "linCmtAdjTape");
+  myCtx = ctx;
+  myFn = fn;
+}
+
 // what the solve did with the dosing record at sorted position at (rxode2LinCmtAdj.h)
 int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   const int raw = ind->ix[at], keep = ind->wh0;
   *f = NA_REAL;
-  if (adjFn == NULL) {
+  if (!armed()) {
     // no tape was recorded (the forward sensitivities of rxode2lincmt ask here): f() as handle_evid() reads it, at
     // the record's time and position in the solve
     const int idx = ind->idx;
@@ -51,7 +62,7 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
     *f = getAmtNoFlag(ind, ind->id, cmt0, 1.0, t, getSolve(at));
     ind->idx = idx;
   }
-  for (size_t k = adjFn == NULL ? 0 : recs.size(); k-- > 0;) {
+  for (size_t k = !armed() ? 0 : recs.size(); k-- > 0;) {
     if (recs[k].raw != raw) continue;
     if (recs[k].skip) return -2;
     *f = recs[k].f;
@@ -67,25 +78,25 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   return on < 0 ? -1 : ind->idose[on];
 }
 
-int rxLcAdjActive(void) { return adjFn != NULL; }
+int rxLcAdjActive(void) { return armed(); }
 
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind) {
-  if (adjFn == NULL) return;
+  if (!armed()) return;
   recs.clear();
-  lcTape(ind, 1);
+  lcTape(ind, myFn != NULL ? 2 : 1);
 }
 
 // before the solve handles the record at ind->idx: will it skip it (cancelled by a reset or a steady-state dose)?
 void rxLcAdjBefore(rx_solving_options_ind *ind) {
   const int raw = ind->ix[ind->idx];
-  if (adjFn == NULL || getEvid(ind, raw) < 100) return;
+  if (!armed() || getEvid(ind, raw) < 100) return;
   recs.push_back(rxLcRec{raw, isIgnoredDoseRecord(ind, raw) != 0, NA_REAL});
 }
 
 // right after it was handled: the dose history that f() may read is still the record's
 void rxLcAdjAfter(rx_solving_options_ind *ind, double t, double *yp) {
   const int raw = ind->ix[ind->idx], evid = getEvid(ind, raw);
-  if (adjFn == NULL || evid < 100 || recs.empty() || recs.back().raw != raw || recs.back().skip) return;
+  if (!armed() || evid < 100 || recs.empty() || recs.back().raw != raw || recs.back().skip) return;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (whI != EVIDF_NORMAL && whI != EVIDF_REPLACE && whI != EVIDF_MULT) return;
@@ -94,8 +105,9 @@ void rxLcAdjAfter(rx_solving_options_ind *ind, double t, double *yp) {
 }
 
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id) {
-  if (adjFn == NULL) return;
-  adjFn(ind, id, adjCtx);
+  if (!armed()) return;
+  if (myFn != NULL) myFn(ind, id, myCtx);
+  else adjFn(ind, id, adjCtx);
   lcTape(ind, 0);
 }
 }

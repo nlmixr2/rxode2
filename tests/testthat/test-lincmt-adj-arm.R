@@ -3,6 +3,7 @@ rxTest({
   # the calls and the tape rows of every subject.
   test_that("the hook of the linCmt() costate sweep has its slot in the pointer table", {
     expect_identical(names(.rxode2ptrs())[150:151], c("rxode2LinCmtAdjArm", "rxode2LinCmtDoseRec"))
+    expect_identical(names(.rxode2ptrs())[154], "rxode2LinCmtAdjArmThread")
   })
 
   # the tape's entries come with rxode2lincmt's costate sweep; an older one has nothing to arm
@@ -17,8 +18,8 @@ rxTest({
   Rcpp::sourceCpp(testthat::test_path("lincmt-adj-arm.cpp"), env = environment(), verbose = FALSE)
 
   # the solve of `mod` with the hook armed: list(calls, rows, sim)
-  .armed <- function(mod, ev, par, nsub, ...) {
-    adjArm(.rxode2ptrs(), nsub)
+  .armed <- function(mod, ev, par, nsub, ..., thread = FALSE) {
+    adjArm(.rxode2ptrs(), nsub, thread)
     .done <- FALSE
     on.exit(if (!.done) adjDisarm())
     .sim <- rxSolve(mod, par, ev, returnType = "data.frame", ...)
@@ -42,6 +43,19 @@ rxTest({
       expect_identical(length(unique(.r$rows)), 1L)
       expect_identical(.r$sim, .ref)
     }
+  })
+
+  test_that("a hook of one thread sees the solves of that thread only", {
+    .ref <- rxSolve(.lin, .par, .ev, returnType = "data.frame")
+    .r <- .armed(.lin, .ev, .par, 6L, cores = 1L, thread = TRUE)
+    expect_identical(.r$calls, rep(1L, 6))
+    expect_identical(.r$sim, .ref)
+    # the main thread armed: the subjects of the other thread are solved without a tape
+    .r <- .armed(.lin, .ev, .par, 6L, cores = 2L, thread = TRUE)
+    expect_true(all(.r$calls %in% 0:1))
+    expect_identical(.r$sim, .ref)
+    # disarmed again
+    expect_identical(rxSolve(.lin, .par, .ev, returnType = "data.frame"), .ref)
   })
 
   # rxode2LinCmtDoseRec(), read in the callback, so after the subject's last record

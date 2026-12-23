@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx);
+void rxode2LinCmtAdjArmThread(rxLcAdjCb_t fn, void *ctx);
 int rxLcAdjActive(void);
 void rxLcAdjBegin(struct rx_solving_options_ind_s *ind);
 int rxode2LinCmtDoseRec(struct rx_solving_options_ind_s *ind, int at, double *f);

@@ -25,17 +25,18 @@ static int cb(rx_solving_options_ind *ind, int id, void *ctx) {
   return 0;
 }
 // [[Rcpp::export]]
-void adjArm(SEXP ptrs, int nsub) {
+void adjArm(SEXP ptrs, int nsub, bool thread) {
   iniRxodePtrs0(ptrs);
   tapeRows = (rows_f) R_GetCCallable("rxode2lincmt", "linCmtAdjTapeRows");
   calls.assign((size_t)nsub, 0);
   rows.assign((size_t)nsub, 0);
   recs.clear();
-  rxode2LinCmtAdjArm(cb, &calls);
+  (thread ? rxode2LinCmtAdjArmThread : rxode2LinCmtAdjArm)(cb, &calls);
 }
 // [[Rcpp::export]]
 Rcpp::List adjDisarm() {
   rxode2LinCmtAdjArm(NULL, NULL);
+  rxode2LinCmtAdjArmThread(NULL, NULL);
   Rcpp::NumericMatrix r(4, (int)(recs.size() / 4), recs.begin());
   Rcpp::rownames(r) = Rcpp::CharacterVector::create("time", "f", "on", "start");
   return Rcpp::List::create(Rcpp::_["calls"] = calls, Rcpp::_["rows"] = rows, Rcpp::_["recs"] = Rcpp::transpose(r));
