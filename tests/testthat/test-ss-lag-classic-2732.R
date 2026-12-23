@@ -115,6 +115,76 @@ rxTest({
     .data <- rbind(.ss, .ssStop, .rowA(50, 1, 100, rate = 20))
     expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
   })
+  # a hand-encoded start and stop that carry addl (their ii is zeroed): the
+  # start links to its ss record and its stop is its own, the repeats not
+  # being open yet, as when the repeats are written out (rxode2#2750)
+  test_that("hand-encoded lagged ss start repeated by addl keeps its records", {
+    .o <- transform(.handObs, addl = 0, time = .handObs$time * 2.5)
+    .oData <- transform(.obs, addl = 0, time = .obs$time * 2.5)
+    .addl <- function(m, d) {
+      .h <- transform(.hand(m, d), addl = 0)
+      .rep <- .h$ii == 0 & .h$evid %% 100 == 1
+      .h$ii[.rep] <- 24
+      .h$addl[.rep] <- 2
+      .h
+    }
+    for (.kind in c("drate", "ddur", "mrate", "mdur")) {
+      .m <- suppressMessages(.mod(.kind))
+      for (.f in list(c(1, 2), c(2, 1), c(1, 1))) {
+        for (.tie in c("evid", "data")) {
+          .a <- .dose(.kind, 100, .f[1])
+          .b <- .dose(.kind, 40, .f[2])
+          .want <- .solve(.m, transform(rbind(.a, .b), addl = 2), .oData, tieOrder = .tie)
+          .got <- .solve(.m, rbind(.addl(.m, .a), .addl(.m, .b)), .o, tieOrder = .tie)
+          expect_equal(.got, .want, tolerance = 1e-5, label = paste(.kind, .tie, paste(.f, collapse = "/")))
+        }
+      }
+    }
+    # an infusion as long as ii, or longer: its own repeat starts before its
+    # stop, which is still its own
+    .m <- suppressMessages(.mod("drate"))
+    for (.amt in c(480, 600)) {
+      for (.f in list(c(1, 2), c(2, 1))) {
+        .a <- .dose("drate", .amt, .f[1])
+        .b <- .dose("drate", 40, .f[2])
+        .want <- .solve(.m, transform(rbind(.a, .b), addl = 2), .oData)
+        .got <- .solve(.m, rbind(.addl(.m, .a), .addl(.m, .b)), .o)
+        expect_equal(.got, .want, tolerance = 1e-5, label = paste(.amt, paste(.f, collapse = "/")))
+      }
+    }
+    # a later plain start written before the twins is not open at their stops
+    .plain <- data.frame(id = 1, time = 50, amt = 20, ii = 0, evid = 10101, cmt = "central", addl = 0)
+    .a <- .dose("drate", 100, 1)
+    .b <- .dose("drate", 40, 2)
+    .hand2 <- rbind(.plain, transform(.hand(.m, .a), addl = 0), transform(.hand(.m, .b), addl = 0))
+    .got <- .solve(.m, rbind(.hand2, transform(.plain, time = 55, amt = -20)), .o)
+    .want <- .solve(
+      .m,
+      rbind(transform(rbind(.a, .b), addl = 0), transform(.a, time = 50, ss = 0, ii = 0, addl = 0)),
+      .oData
+    )
+    expect_equal(.got, .want, tolerance = 1e-5)
+    # stops that do not repeat, out of time order: the start's repeats are open
+    # at them, as when the repeats are written out
+    .h <- transform(.hand(.m, .a), addl = 0)
+    .st <- .h[.h$evid %% 100 == 1 & .h$amt > 0, ]
+    .sp <- .h[.h$evid %% 100 == 1 & .h$amt < 0, ]
+    .stops <- rbind(transform(.sp, time = 53), transform(.sp, time = 29), .sp)
+    .h <- .h[.h$evid %% 100 != 1, ]
+    .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
+    .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
+    expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
+    # nor are they when the stop repeats with another ii or addl
+    .stops <- rbind(transform(.sp, time = 26, ii = 24, addl = 1), .sp)
+    .viaAddl <- rbind(.h, transform(.st, ii = 24, addl = 2), .stops)
+    .written <- rbind(.h, .st, transform(.st, time = 24), transform(.st, time = 48), .stops)
+    expect_equal(.solve(.m, .viaAddl, .o), .solve(.m, .written, .o), tolerance = 1e-5)
+    # an INFRM that carries addl keeps its ii, and its link
+    .h <- .addl(.m, .dose("drate", 100, 1))
+    .h$addl[.h$evid %% 100 == 8] <- 2
+    .x <- etTrans(rbind(.h, .o[1, ]), .m)
+    expect_equal(sum(attr(.x, "rxDoseRow")[c(FALSE, TRUE)] == 1L), 2L)
+  })
   # twins with different ii whose companions follow both ss records, in the
   # other order: each start goes with the INFRM before it
   test_that("hand-encoded lagged ss start goes to the ss record of its INFRM", {
