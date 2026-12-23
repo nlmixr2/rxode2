@@ -10,6 +10,10 @@
 
 ## New features
 
+- Pointer-table slots 149-150, `rxode2LinCmtDoseRec()` and `rxode2IndIi()`, tell rxode2lincmt the `f()` a dosing record
+  got and its dose interval, and the solve tells it which of `f()`, `alag()`, `rate()` and `dur()` a `linCmt()`
+  compartment models.  With an rxode2lincmt that uses them, `linCmtB(which1 = -16)` is the sensitivity to each of these.
+
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
   and filtered on every call, in the forward solve and in the backward sweep of the adjoint.  Results are bit-identical.

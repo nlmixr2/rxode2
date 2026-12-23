@@ -19,7 +19,7 @@ rxTest({
     tdur = 0.6
   )
   .kinds <- c(f = 0, lag = 1, rate = 2, dur = 3)
-  .model <- function(ncmt, cmt, kinds) {
+  .model <- function(ncmt, cmt, kinds, by = "") {
     .q <- if (cmt == "depot") 0 else 1
     .call <- function(w1, w2) {
       sprintf(
@@ -34,10 +34,14 @@ rxTest({
     rxode2(paste(
       c(
         paste0("cp <- ", .call(-1, -1)),
-        sprintf("%s(%s) <- exp(t%s)", .fun[kinds], cmt, kinds),
+        sprintf("%s(%s) <- exp(t%s)%s", .fun[kinds], cmt, kinds, ifelse(kinds == "lag", "", by)),
         vapply(
           kinds,
-          function(k) sprintf("s_%s <- exp(t%s) * %s", k, k, .call(-16, (4 * .q + .kinds[[k]]) * 8 + 7)),
+          function(k) {
+            # the parameters are exp(t), so d / dt is the derivative in the logarithm; that of the lag needs its value
+            .by <- if (k == "lag") "exp(tlag) * " else ""
+            paste0("s_", k, " <- ", .by, .call(-16, (4 * .q + .kinds[[k]]) * 8 + 7))
+          },
           ""
         )
       ),
@@ -51,7 +55,7 @@ rxTest({
       as.data.frame(rxSolve(
         m,
         p,
-        et(ev, .obs),
+        if (inherits(ev, "rxEt")) et(ev, .obs) else ev,
         returnType = "data.frame",
         cores = 1L,
         ssAtol = 1e-12,
@@ -119,6 +123,33 @@ rxTest({
         }
         expect_lt(.err(.mod[[.key]], .cs[[.n]][[2]], .k), 1e-8, label = paste(.shape[[1]], .shape[[2]], .n))
       }
+    }
+  })
+
+  test_that("linCmtB(-16) follows an f(), rate() or dur() that a covariate changes between the doses by a factor", {
+    skip_if_not(.capable())
+    .cs <- list(
+      "f() of a bolus" = list("f", 0),
+      "f() of overlapping infusions by rate" = list("f", 20),
+      "rate()" = list(c("f", "rate"), -1),
+      "dur()" = list(c("f", "dur"), -2)
+    )
+    for (.n in names(.cs)) {
+      .k <- .cs[[.n]][[1]]
+      .m <- .model(2, "central", .k, " * w")
+      .ev <- data.frame(
+        id = 1,
+        time = c(0, 2, 6),
+        amt = c(100, 60, 80),
+        rate = .cs[[.n]][[2]],
+        evid = 1,
+        cmt = "central"
+      )
+      .ob <- data.frame(id = 1, time = .obs, amt = 0, rate = 0, evid = 0, cmt = "central")
+      .ev <- rbind(.ev, .ob)
+      .ev <- .ev[order(.ev$time), ]
+      .ev$w <- ifelse(.ev$time < 2, 1, ifelse(.ev$time < 6, 1.6, 0.7))
+      expect_lt(.err(.m, .ev, .k), 1e-8, label = .n)
     }
   })
 
