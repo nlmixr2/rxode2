@@ -71,13 +71,34 @@ static inline int getLagRecord(rx_solving_options_ind *ind, int raw) {
   return ret < 0 || ret >= ind->n_all_times_orig ? raw : ret;
 }
 
+// getLagRecord() as the solve ended up timing record `raw`, for the event
+// sensitivities: a pushed stop has a pushed start, and a data-duration stop that
+// refreshInfusionStop() moved with its start (an alag() reading a state or delay())
+// was timed by the start's alag()
+static inline int _esLagRecord(rx_solving_options_ind *ind, int raw) {
+  int rec = getLagRecord(ind, raw);
+  if (rec != raw) return rec;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int moved = whI == EVIDF_INF_DUR && !rx->doseAtRecord;
+  if (moved && !(rx->needSort & needSortAlag)) return raw;
+  int st = getLagNewindRecord(ind, raw);
+  if (st < 0 || st >= ind->n_all_times || st == raw) return raw;
+  if (moved && ind->timeThread[raw] !=
+      ind->timeThread[st] + getAllTimes(ind, raw) - getAllTimes(ind, st)) return raw;
+  return st;
+}
+
 // The time of the dose record being handled, which alag() reads as t (the arrival
 // moves with it); `fallback` when the current record is not a dose
 static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
   if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
   int raw = ind->ix[ind->idx];
-  if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw))) return fallback;
-  return getAllTimes(ind, getLagRecord(ind, raw));
+  // a record the model pushed keeps the time it was pushed with (_rxPushRetime())
+  if (raw < 0 || raw >= ind->n_all_times || !isDose(getEvid(ind, raw))) return fallback;
+  return getAllTimes(ind, _esLagRecord(ind, raw));
 }
 
 // newind of the record alag() is read for (ind->idx): 1 for the subject's
@@ -961,8 +982,8 @@ static inline int _esLagPos(rx_solving_options_ind *ind) {
   int wh, cmt, wh100, whI, wh0, rec;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-  if (rx->doseAtRecord) {
-    rec = getLagRecord(ind, raw);
+  if (rx->doseAtRecord || whI == EVIDF_INF_DUR) {
+    rec = _esLagRecord(ind, raw);
   } else {
     rec = whI == EVIDF_INF_RATE ? getLagNewindRecord(ind, raw) : raw;
     int st = rec == raw ? -1 : getDoseNumberFromIndexAny(ind, rec);

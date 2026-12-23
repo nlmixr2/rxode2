@@ -1503,9 +1503,12 @@
 #' @param states Physical state names `x_l`.
 #' @return `rxFromSE` text for `d^3(g)/dp/dq/dr` (the string `"0"` when zero).
 #' @noRd
-.rxEventSensD3Expr <- function(sym, p, q, r, states) {
+.rxEventSensD3Expr <- function(sym, p, q, r, states, text = TRUE) {
   .dgpq <- .rxEventSensD2Sym(sym, p, q, states)
   .d <- if (!is.null(.dgpq)) .rxEventSensD3Of(.dgpq, p, q, r, states)
+  if (!text) {
+    return(.d)
+  }
   if (is.null(.d)) "0" else rxFromSE(.d)
 }
 
@@ -1555,8 +1558,8 @@
     .term <- .dSpl * .Spr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
-  ## q-chain coupling: d/d(S^q_l) * S^{qr}_l
-  for (.l in states) {
+  ## q-chain coupling: d/d(S^q_l) * S^{qr}_l.  With q = p, S^q_l is S^p_l and the p-chain already took both
+  for (.l in if (identical(p, q)) character(0) else states) {
     .Sql <- paste0("rx__sens_", .l, "_BY_", q, "__")
     if (!(.Sql %in% .vars)) {
       next
@@ -1935,15 +1938,25 @@
 #' @param e symengine total derivative over the stand-ins.
 #' @param tz `.rxEventSensTlZ()` result.
 #' @param q2 calcSens2 parameters, in the order of the second-order slots.
+#' @param slot3 Third-order slot (`list(p, q, r, s)`, `s` 0-based of `n3`), or `NULL`.
+#' @param n3 Number of third-order slots.
 #' @return `e` with the slots and the calls substituted.
 #' @noRd
-.rxEventSensTlBack <- function(e, tz, q2 = character(0)) {
+.rxEventSensTlBack <- function(e, tz, q2 = character(0), slot3 = NULL, n3 = 0L) {
   .tl <- tz$tl
   ## in a steady-state dose its own tlast() moves by the lag instead, and its tad0() does not (.rxEventSensFHist())
   .on <- function(j) if (j %in% tz$own) 1 - symengine::S("rxEsSsRec") else 1
   .np2 <- length(q2)
   for (.j in seq_along(tz$z)) {
     .c <- .tl$calls[[.j]]
+    if (!is.null(slot3)) {
+      .s <- paste0("rx__sens_", tz$z[.j], "_BY_", slot3$p, "_BY_", slot3$q, "_BY_", slot3$r, "__")
+      e <- symengine::subs(
+        e,
+        symengine::Symbol(.s),
+        .on(.j) * .c$sgn * .rxTlSym(.tl, .c, 0L, np2 = .np2, s3 = slot3$s, n3 = n3)
+      )
+    }
     for (.p in seq_along(.tl$params)) {
       for (.q in seq_along(q2)) {
         .s <- symengine::Symbol(paste0("rx__sens_", tz$z[.j], "_BY_", .tl$params[.p], "_BY_", q2[.q], "__"))
@@ -2003,8 +2016,8 @@
     1L
   }
   ## the expression and its dose-time stand-ins (NULL: it reads no moving dose
-  ## time); `slots` = FALSE at third order, which has no slots
-  .symOf <- function(symName, nm, kind, slots = TRUE) {
+  ## time)
+  .symOf <- function(symName, nm, kind) {
     .sym <- get(symName, envir = .model)
     if (kind != "f") {
       return(list(sym = .sym, tz = .tlZ(.sym, kind)))
@@ -2013,7 +2026,7 @@
     ## time, so an alag() that reads the history moves only t in f()
     .lagHist <- nm %in% names(.fLag) && length(.rxTlCalls(get(paste0("rx_lag_", nm, "_"), envir = .model))) > 0L
     .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
-    .tz <- if (slots && !.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params)
+    .tz <- if (!.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params)
     if (!is.null(.tz)) {
       .sym <- .tz$sym
       .slot <- vapply(.tz$tl$calls, function(.c) as.character(.c$call), "")
@@ -2025,7 +2038,7 @@
     }
     .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
     .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
-    .ss <- if (slots) symengine::S("rxEsSsRec") else 1
+    .ss <- symengine::S("rxEsSsRec")
     .sym <- .rxEventSensFHist(.sym, .calls, .tz, nm, .d, .ss)
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
@@ -2069,6 +2082,21 @@
       return("0")
     }
     .d <- .rxEventSensTlBack(.d, tz, .q2All)
+    .rxEventSensFromSE(.d)
+  }
+  ## third order of slot s of `.slots3`
+  .tlD3 <- function(sym, tz, s) {
+    .p <- .slots3$p[s]
+    .q <- .slots3$q[s]
+    .r <- .slots3$r[s]
+    if (is.null(tz)) {
+      return(.rxEventSensD3Expr(sym, .p, .q, .r, .states))
+    }
+    .d <- .rxEventSensD3Expr(tz$sym, .p, .q, .r, c(.states, tz$z), text = FALSE)
+    if (is.null(.d)) {
+      return("0")
+    }
+    .d <- .rxEventSensTlBack(.d, tz, .q2All, list(p = .p, q = .q, r = .r, s = s - 1L), nrow(.slots3))
     .rxEventSensFromSE(.d)
   }
   .build <- function(cmts, kind) {
@@ -2164,9 +2192,8 @@
       if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
-      .s3 <- .symOf(.symName, .nm, kind, slots = FALSE)
-      .sym <- .s3$sym
-      if (!is.null(.s3$tz)) {
+      .s3 <- .symOf(.symName, .nm, kind)
+      if (kind == "lag" && !is.null(.s3$tz)) {
         stop(
           "third-order event sensitivities (calcSens3) are not supported for an alag() that reads ",
           "tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag(); use eventSens = \"fd\"",
@@ -2174,7 +2201,7 @@
         )
       }
       for (.s in seq_len(nrow(.slots3))) {
-        .e <- .rxEventSensD3Expr(.sym, .slots3$p[.s], .slots3$q[.s], .slots3$r[.s], .states)
+        .e <- .tlD3(.s3$sym, .s3$tz, .s)
         if (.e != "0" && .e != "0.0") {
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, slot = .s, expr = .e, stringsAsFactors = FALSE)

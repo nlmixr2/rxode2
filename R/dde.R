@@ -614,7 +614,7 @@
       # one delay term per state/param (per-cmt alag/f)
       .sensCmt <- paste0("rx__sens_", .si, "_BY_", .p, "__")
       .z <- .cand[[1L]]$z
-      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .z$tau, .z$djac, .cand[[1L]]$dt, .z$lagF))
+      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .z$tau, .z$djac, .cand[[1L]]$dt, .z$lagF, .states))
     }
   }
   assign("..sensDelayAlagF", if (length(.alagf)) .alagf else NULL, envir = model)
@@ -709,12 +709,35 @@
   if (length(cands) == 1L) cands else list()
 }
 
+## `e` as read `tau` earlier: each state from its history, and t shifted
+.rxDelayEarlier <- function(e, states, tau) {
+  if (is.name(e)) {
+    .nm <- as.character(e)
+    if (.nm %in% states) {
+      ## just before the dose: the history holds the value after it at the dose time
+      return(call("delay", e, call("+", call("(", tau), 1e-7)))
+    }
+    if (.nm %in% c("t", "time")) {
+      return(call("(", call("-", e, call("(", tau))))
+    }
+    return(e)
+  }
+  if (is.call(e)) {
+    for (.i in seq_along(e)[-1L]) {
+      e[[.i]] <- .rxDelayEarlier(e[[.i]], states, tau)
+    }
+  }
+  e
+}
+
 ## alag()/f() lines of the jump bolus on a 1st-order sensitivity compartment
-.rxDelayJumpAlagF <- function(sensCmt, tau, djac, dt, lagF) {
+.rxDelayJumpAlagF <- function(sensCmt, tau, djac, dt, lagF, states) {
   .lag <- if (identical(lagF$lag, "0")) tau else paste0("(", tau, ")+(", lagF$lag, ")")
   .f <- sprintf("-(%s)*(%s)", djac, dt)
   if (!identical(lagF$f, "1")) {
-    .f <- paste0(.f, "*(", lagF$f, ")")
+    ## the bolus is given `tau` after the dose whose f() it repeats
+    .at <- .rxDelayEarlier(str2lang(lagF$f), states, str2lang(tau))
+    .f <- paste0(.f, "*(", paste(deparse(.at, width.cutoff = 500L), collapse = ""), ")")
   }
   c(sprintf("alag(%s)=%s", sensCmt, .lag), sprintf("f(%s)=%s", sensCmt, .f))
 }
@@ -847,7 +870,7 @@
       # jump [S_i] = -(F_Xd_ij) * [y_j] * d(alag_j + tau)/dp  ==  bolus [y_j]
       # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
       # on the sensitivity compartment.
-      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF))
+      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF, .st))
       .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ)
     }
   }

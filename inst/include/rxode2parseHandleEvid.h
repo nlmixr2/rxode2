@@ -1785,9 +1785,7 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   int oIdx = ind->idx, pos = _esLagPos(ind);
   if (pos >= 0) {
     ind->idx = pos;
-    // a record the model pushed: its start read alag() where it landed
-    int r = ind->ix[pos];
-    if (oIdx >= 0) tRec = r < ind->n_all_times_orig ? getAllTimes(ind, r) : ind->timeThread[r];
+    if (oIdx >= 0) tRec = getAllTimes(ind, ind->ix[pos]);
   }
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
@@ -3089,24 +3087,42 @@ static inline double _esModeledFAmt(rx_solving_options_ind *ind, int id, int cmt
 // (lag-shifted) time of the last dose into each state and into any state,
 // then of the first dose likewise.  Slot k = cmt0, ns for any state, plus
 // ns + 1 for tfirst; i = k*np + p (first order), then
-// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q).
+// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q), then
+// 2*(ns + 1)*np*(1 + np2) + k*n3 + s (third order, calcSens3 slot s).
 static inline int _esTlNp2(int ns, int np, int neq) {
   int np2 = _rxEsNParam2;
   return (np2 > 0 && _esNeed2(ns, np, np2) <= neq) ? np2 : 0;
 }
 
+static inline int _esTlN3() {
+  return _esEv3On() ? _rxEsNParam3 : 0;
+}
+
+// Doubles in one copy of the dose-time slots
+static inline int _esTlSize(int ns, int np, int np2) {
+  return 2 * (ns + 1) * (np * (1 + np2) + _esTlN3());
+}
+
 // EVID 3 clears tlast (not tfirst): zero its slots.
 static inline void _esTlReset(rx_solving_options_ind *ind, int neq) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  if (ind->esTlS == NULL || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
   memset(ind->esTlS, 0, (size_t)(ns + 1) * np * sizeof(double));
   memset(ind->esTlS + 2 * (ns + 1) * np, 0, (size_t)(ns + 1) * np * np2 * sizeof(double));
+  memset(ind->esTlS + 2 * (ns + 1) * np * (1 + np2), 0, (size_t)(ns + 1) * _esTlN3() * sizeof(double));
 }
 
 // The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c) into slot k.
 static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
-                            const double *dLag, const double *d2Lag) {
+                            const double *dLag, const double *d2Lag, const double *d3Lag) {
   memcpy(b + k * np, dLag + c * np, (size_t)np * sizeof(double));
+  int n3 = _esTlN3();
+  if (n3 > 0) {
+    // d3Lag: the alag() rows of a d3FEs buffer (NULL: not moved)
+    double *to = b + 2 * (ns + 1) * np * (1 + np2) + k * n3;
+    if (d3Lag == NULL) memset(to, 0, (size_t)n3 * sizeof(double));
+    else memcpy(to, d3Lag + (size_t)(ns + c) * n3, (size_t)n3 * sizeof(double));
+  }
   if (np2 > 0) {
     memcpy(b + 2 * (ns + 1) * np + k * (np * np2), d2Lag + c * (np * np2),
            (size_t)np * np2 * sizeof(double));
@@ -3119,11 +3135,13 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
 static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
   int ns = _rxEsNState, np = _rxEsNParam;
   int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
+  int n3 = _esTlN3();
   for (int j = 0; j < 1 + firstAny; j++) {
     int k = j == 0 ? ns : 2 * ns + 1;
     memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
     memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+    memset(ind->esTlS + 2 * (ns + 1) * np * (1 + np2) + k * n3, 0, (size_t)n3 * sizeof(double));
   }
 }
 
@@ -3133,7 +3151,7 @@ static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firs
 typedef struct {
   int id, neq, c, ns, np, np2;
   double xout;
-  double *yp, *L, *LQ, *L2, *rPre;
+  double *yp, *L, *LQ, *L2, *rPre, *L3;
   _esTlHist h;
   rx_solving_options_ind *ind;
 } _esTl;
@@ -3242,6 +3260,10 @@ static inline int _esTlLag(_esTl *s) {
   int c = s->c, np = s->np, np2 = s->np2, moves = 0, w = s->ind->wh0;
   if (w == EVID0_SS0 || w == EVID0_SS20 || w == EVID0_OFF || w == EVID0_ONDOSE) return 0;
   rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
+  if (_esTlN3() > 0) {
+    s->L3 = (double*) rxMemCalloc(fixed, _esEv3Size(s->ns, np, _esTlN3()), sizeof(double));
+    if (s->L3 != NULL) rxEsLag((t_dLag) d3FEs, s->id, s->xout, s->yp, s->L3);
+  }
   for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
   if (np2 > 0) {
     rxEsLag(dLagQEs, s->id, s->xout, s->yp, s->LQ);
@@ -3265,10 +3287,10 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
-  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
-  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
+  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2, s->L3);
+  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2, s->L3);
+  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2, s->L3);
+  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2, s->L3);
 }
 
 // _esTlEvent() without the dose-time slots: handleTlastInline() alone, with
@@ -3293,12 +3315,12 @@ static inline void _esTlPlain(int id, double xout, int neq,
 static inline void _esTlEvent(int id, double xout, double *yp, int neq,
                               rx_solving_options_ind *ind, double **defer) {
   _esTl s = {id, neq, ind->cmt, _rxEsNState, _rxEsNParam, 0, xout, yp,
-             NULL, NULL, NULL, NULL, {0}, ind};
+             NULL, NULL, NULL, NULL, NULL, {0}, ind};
   int ns = s.ns, np = s.np, c = s.c;
   if (_esTlOn(ind, neq)) {
     s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
     // the second half keeps the slots from before the dose (rxEsLag())
-    if (_esTlBuf(ind, 4 * (ns + 1) * np * (1 + s.np2))) {
+    if (_esTlBuf(ind, 2 * _esTlSize(ns, np, s.np2))) {
       s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
     }
   }
@@ -3315,7 +3337,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   handleTlastInline(&xout, ind);
   _esLagHistArm(ind, id, &h);
   if (ind->dosenum != h.dosenum) {
-    int n = 2 * (ns + 1) * np * (1 + s.np2);
+    int n = _esTlSize(ns, np, s.np2);
     memcpy(ind->esTlS + n, ind->esTlS, (size_t)n * sizeof(double));
     if (_esLagHistOwn(ind, id)) _esLagHist.tlN = n;
     _esTlRecord(&s, firstC, firstAny);
@@ -3324,6 +3346,7 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
     }
     if (moves) _esTlJump(&s, *defer);
   }
+  free(s.L3);
   free(s.L);
 }
 
@@ -3386,7 +3409,8 @@ static inline int _esXtt(int id, double xout, double *y, int ns, int neq,
   double *g = _esRhsQ(id, xout, y, ns, np2);
   int ok = w != NULL && g != NULL && _esJv(id, xout, y, ns, neq, f, out, NULL, ind);
   size_t to = (size_t)ns * ns * np2 + np2 + 1;
-  if (ok && !_esRhsQOk(g, ns, np2)) {
+  if (ok && (!_esRhsQOk(g, ns, np2) || g[to] == 2.0)) {
+    // 2: delay(), f_t by a central difference in time, as _esDtauRowDt()
     ok = _esFtFd(id, xout, y, ns, neq, w, out, ind);
   } else if (ok && g[to] == 1.0) {
     for (int k = 0; k < ns; k++) out[k] += g[to + 1 + k];

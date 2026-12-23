@@ -1045,6 +1045,15 @@ rxGetModel <- function(
       if (!is.null(calcSens3)) {
         calcSens3 <- .rxSensVarNames(calcSens3, .sensPars)
       }
+      ## the 2nd-order equations read the 1st-order sensitivities of both parameters
+      if (length(.miss <- setdiff(calcSens2, calcSens))) {
+        stop(
+          "'calcSens2' must be a subset of 'calcSens' (every second-order parameter needs its own ",
+          "first-order sensitivity); not in 'calcSens': ",
+          paste(.miss, collapse = ", "),
+          call. = FALSE
+        )
+      }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))

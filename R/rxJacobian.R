@@ -670,21 +670,46 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # to scan (default the d/dt() right-hand sides).
 .rxTlSensInfo <- function(model, state, params, exprs = NULL) {
   .ns <- length(state)
+  .lags <- lapply(state, function(.s) get0(paste0("rx_lag_", .s, "_"), envir = model, inherits = FALSE))
+  ## directly, or through a delayed state or its duration
   .lagDep <- vapply(
-    state,
-    function(.s) {
-      .l <- get0(paste0("rx_lag_", .s, "_"), envir = model, inherits = FALSE)
-      !is.null(.l) &&
-        any(vapply(
-          params,
-          function(.p) {
-            paste(symengine::D(.l, .rxSEres(.p))) != "0"
-          },
-          logical(1)
-        ))
+    .lags,
+    function(.l) {
+      if (is.null(.l)) {
+        return(FALSE)
+      }
+      .hold <- .rxEventSensDelayHold(.l)
+      any(vapply(
+        params,
+        function(.p) {
+          paste(symengine::D(.hold$sym, symengine::S(.rxSEres(.p)))) != "0" ||
+            (length(.hold$calls) > 0L && !is.null(.rxEventSensDelayChain(NULL, .hold, .p, state)))
+        },
+        logical(1)
+      ))
     },
     logical(1)
   )
+  ## and an alag() that reads the dose time of a compartment whose lag moves
+  repeat {
+    .new <- .lagDep |
+      vapply(
+        .lags,
+        function(.l) {
+          if (is.null(.l) || !grepl("tlast|tfirst|tad|tafd", as.character(.l))) {
+            return(FALSE)
+          }
+          .args <- sub("^[^(]*\\((.*)\\)$", "\\1", names(.rxTlCalls(.l)))
+          any(.args == "NaN" & any(.lagDep)) || any(.args %in% .rxSEres(state[.lagDep]))
+        },
+        logical(1)
+      )
+    if (identical(.new, .lagDep)) {
+      break
+    }
+    .lagDep <- .new
+  }
+  names(.lagDep) <- NULL
   if (!any(.lagDep)) {
     return(NULL)
   }
@@ -725,10 +750,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # First-order slot symbol of call `.c` for parameter index p (0-based); with
-# q (calcSens2 index, `np2` of them) the second-order one.
-.rxTlSym <- function(tl, c, p, q = NULL, np2 = 0L) {
+# q (calcSens2 index, `np2` of them) the second-order one; with `s3` (a 0-based
+# third-order slot of `n3`) the third-order one.
+.rxTlSym <- function(tl, c, p, q = NULL, np2 = 0L, s3 = NULL, n3 = 0L) {
   .np <- length(tl$params)
-  .i <- if (is.null(q)) {
+  .i <- if (!is.null(s3)) {
+    2L * (tl$ns + 1L) * .np * (1L + np2) + c$k * n3 + s3
+  } else if (is.null(q)) {
     c$k * .np + p
   } else {
     2L * (tl$ns + 1L) * .np + c$k * .np * np2 + p * np2 + q
