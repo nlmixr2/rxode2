@@ -541,9 +541,6 @@ rxode2 <- # nolint
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
     }
-    if (identical(.eventSensEffectiveMode, "fd")) {
-      .rxHistFdCheck(.env$.mv)
-    }
     .eventSensActive <- (!identical(.eventSensEffectiveMode, "fd") &&
       (!missing(eventSens) || .eventSensDefault)) ||
       .indLinSens

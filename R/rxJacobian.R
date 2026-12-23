@@ -378,7 +378,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # sensitivities jump.
 .rxSensEventParams <- function(ex, state, vars) {
   .fs <- unique(unlist(lapply(ex, .rxEventSensFreeSyms)))
-  if (any(.rxSEres(state) %in% .fs) || any(startsWith(as.character(.fs), "rx__hist"))) {
+  if (any(.rxSEres(state) %in% .fs)) {
     return(vars)
   }
   vars[.rxSEres(vars) %in% .fs]

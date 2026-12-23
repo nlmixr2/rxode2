@@ -170,53 +170,27 @@ rxTest({
     }
   }
 
-  test_that("the derivative of lag() is the lag() of the derivative in d/dt() and f()", {
+  .histUse <- "\nd/dt(depot) <- -ka*depot*(1 + 0.2*prev)\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev)"
+
+  test_that("the derivative of lag() is the lag() of the derivative", {
     skip_if_not_installed("symengine")
-    .histCheck(paste0(.histDef, "d/dt(depot) <- -ka*depot*(1 + 0.3*prev)\nd/dt(cen) <- ka*depot - cl/v*cen*prev"))
-    .histCheck(paste0(.histDef, "f(depot) <- 1 + 0.3*prev", .histOde))
-    # an infusion without f(), and a modeled lag time with a value that does not change with time
+    .histCheck(paste0(.histDef, .histUse))
     .inf <- et(amt = 100, cmt = "depot", rate = 50) |>
       et(amt = 100, time = 6, cmt = "depot", rate = 50) |>
       et(c(0.5, 1.3, 3, 5, 6.6, 7.1, 9, 12))
-    .ode <- "\nd/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*prev"
-    .histCheck(paste0(.histDef, .ode), .inf)
+    .histCheck(paste0(.histDef, .histUse), .inf)
     .histCheck(paste0(
-      "bio <- exp(tf)\nprev <- lag0(bio, 1)\nf(depot) <- 1 + 0.3*prev\nalag(depot) <- 0.1*bio",
-      .ode
+      "bio <- exp(tf)*(1 + 0.05*t)\n",
+      "d/dt(depot) <- -ka*depot*(1 + 0.3*diff0(bio))\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*lag0(bio))"
     ))
-    # f() of an infusion reads several previous records
-    .g <- rxode2(paste0(.histDef, "f(depot) <- 1 + 0.3*prev", .ode), calcSens = "tf")
-    expect_error(rxSolve(.g, .histP, .inf), "modeled f\\(\\) of an infusion")
-  })
-
-  test_that("lag() inside an expression, diff(), a lag of a lag and a missing first value keep their derivative", {
-    skip_if_not_installed("symengine")
-    .histCheck(paste0(
-      "bio <- exp(tf)*(1 + 0.05*t)\nf(depot) <- 1 + 0.5*lag0(bio)\n",
-      "d/dt(depot) <- -ka*depot*(1 + 0.3*diff0(bio))\nd/dt(cen) <- ka*depot - cl/v*cen"
-    ))
-    .histCheck(paste0(
-      .histDef,
-      "b2 <- prev*bio\np2 <- lag0(b2, 1)\n",
-      "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.05*p2)"
-    ))
-    # the review's model: lag() is missing at the first record, where it is not read
+    .histCheck(paste0(.histDef, "b2 <- prev*bio\np2 <- lag0(b2, 1)\nprev <- 0.2*p2", .histUse))
+    # lag() is missing at the first record, where it is not read
     .hv <- "bio <- exp(tf)\nprev <- lag(bio, 1)\nhv <- 1\nif (t > 0.5) {\n  hv <- prev\n}\n"
     .histCheck(paste0(.hv, "kk <- 1 + 0.1*hv\nd/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - kk*cen"))
-    .histCheck(paste0(.hv, "f(depot) <- bio*(1 + 0.1*hv)", .histOde))
-  })
-
-  test_that("the history of a variable that reads a state and a time-varying covariate keeps its derivative", {
-    skip_if_not_installed("symengine")
+    # a value that reads a state and a time-varying covariate
     .e <- as.data.frame(.histEv)
     .e$wt <- 60 + 3 * .e$time
-    .histCheck(
-      paste0(
-        "bio <- exp(tf)*wt/70*cen\nprev <- lag0(bio, 1)\nf(depot) <- 1 + 0.01*prev\n",
-        "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.01*prev)"
-      ),
-      .e
-    )
+    .histCheck(paste0("bio <- exp(tf)*wt/700*cen\nprev <- lag0(bio, 1)", .histUse), .e)
   })
 
   test_that("a history value has its derivative after a steady-state dose", {
@@ -224,48 +198,21 @@ rxTest({
     .ev <- et(amt = 100, cmt = "depot") |>
       et(amt = 100, time = 8, cmt = "depot", ii = 8, ss = 1) |>
       et(c(1, 3, 7, 9, 12, 17, 23))
-    .m <- paste0(
-      .histDef,
-      "f(depot) <- 1 + 0.2*prev\nd/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.1*prev)"
-    )
+    .m <- paste0(.histDef, .histUse)
     # without #2923 a steady-state dose clears the lagged variables
     .r <- rxSolve(rxode2(.m), .histP, .ev, returnType = "data.frame")
     skip_if(any(.r$prev[-1] == 0), "a steady-state dose clears the calculated variables")
     .histCheck(.m, .ev)
   })
 
-  test_that("a use of lag() without a derivative stops with a message", {
+  test_that("lag(), lead(), diff(), first() and last() of a parameter have the derivative 1 where the record exists", {
     skip_if_not_installed("symengine")
-    .msg <- "do not support lag\\(\\) or diff\\(\\) of 'bio'"
-    expect_error(rxode2(paste0(.histDef, "depot(0) <- prev", .histOde), calcSens = "tf"), .msg)
-    .sw <- paste0(.histDef, "z <- 1\nif (t >= 2*prev) {\n  z <- 2\n}\nd/dt(depot) <- -ka*depot*z")
-    expect_error(rxode2(.sw, calcSens = "tf"), .msg)
-    .f <- paste0(.histDef, "f(depot) <- prev", .histOde)
-    expect_error(rxode2(.f, calcSens = "tf", eventSens = "fd"), .msg)
-    .d <- paste0(.histDef, "d/dt(depot) <- -ka*depot*prev")
-    expect_error(rxode2(.d, calcSens = "tf", indLin = TRUE), .msg)
-    expect_error(rxode2:::.rxDiscreteAdjointBuild(rxode2(.d), "tf"), .msg)
-    # the solver sorts the records with these, so their previous record is not defined
-    for (.p in c("alag", "rate", "dur")) {
-      expect_error(rxode2(paste0(.histDef, .p, "(depot) <- 1 + prev", .histOde), calcSens = "tf"), .msg)
+    for (.d in c("lag0(tf, 1)", "lead0(tf, 1)*exp(tf)", "lag0(tf, 2)*first(tf) + diff0(tf)*last(tf)")) {
+      .histCheck(paste0("prev <- ", .d, .histUse))
     }
-    # the previous record of a time-varying value is at a time that moves
-    .a <- paste0(.histDef, "alag(depot) <- 0.1*bio\nd/dt(depot) <- -ka*depot*prev")
-    expect_error(rxode2(.a, calcSens = "tf"), "moves with a parameter")
-    # a history no parameter of interest moves needs no derivative
-    expect_no_error(rxode2(.d, calcSens = "ka"))
-  })
-
-  test_that("lag(), lead(), diff() and first() of a parameter have the derivative 1 where the record exists", {
-    skip_if_not_installed("symengine")
-    .ode <- "\nd/dt(depot) <- -ka*depot*(1 + 0.2*prev)\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev)"
-    .histCheck(paste0("prev <- lag0(tf, 1)", .ode))
-    .histCheck(paste0("prev <- lead0(tf, 1)*exp(tf)", .ode))
-    .histCheck(paste0("prev <- lag0(tf, 2)*first(tf) + diff0(tf)", .ode))
-    .histCheck(paste0("f(depot) <- 1 + lead0(tf, 2)^2 + lag0(tf, 1)\nprev <- exp(tf)", .ode))
     # the parameter as a column that changes within the subject: the whole column is shifted
     .e <- as.data.frame(.histEv)
-    .m <- paste0("prev <- lag0(tf, 1)*exp(tf) + lead0(tf, 2)", .ode)
+    .m <- paste0("prev <- lag0(tf, 1)*exp(tf) + lead0(tf, 2)", .histUse)
     .y <- function(model, d = 0) {
       .e$tf <- 0.2 + 0.05 * .e$time + d
       rxSolve(model, .histP[-1], .e, method = "dop853", atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
@@ -277,69 +224,56 @@ rxTest({
     expect_equal(.y(rxode2(.m, calcSens = "tf"))$rx__sens_cen_BY_tf__, .fd, tolerance = 1e-6)
   })
 
-  test_that("a lagged time-varying covariate next to a record that moves with a parameter stops", {
+  test_that("a use of a history value without a derivative stops when the model is built", {
     skip_if_not_installed("symengine")
-    .ode <- "\nd/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev)"
-    .ev <- function(rate = 0) {
-      .e <- as.data.frame(
-        et(amt = 100, cmt = "depot", rate = rate) |>
-          et(amt = 100, time = 6, cmt = "depot", rate = rate) |>
-          et(c(0.7, 1.3, 3, 5, 6.3, 7.1, 9, 12))
-      )
-      .e$wt <- 60 + 3 * .e$time
-      .e
+    .stop <- function(model, var = "bio", ...) {
+      expect_error(rxode2(model, calcSens = "tf", ...), paste0("do not support the history .* of '", var, "'"))
     }
-    .solve <- function(model, ev, ...) {
-      rxSolve(model, .histP, ev, checkModeledRateDur = FALSE, returnType = "data.frame", ...)
+    .stop(paste0(.histDef, "depot(0) <- prev", .histOde))
+    .stop(paste0(.histDef, .histUse), indLin = TRUE)
+    expect_error(rxode2:::.rxDiscreteAdjointBuild(rxode2(paste0(.histDef, .histUse)), "tf"), "of 'bio'")
+    # f() and the other dose properties read it
+    for (.p in c("f", "alag", "rate", "dur")) {
+      .stop(paste0(.histDef, .p, "(depot) <- 1 + prev", .histOde))
+      .stop(paste0(.p, "(depot) <- 1 + lag0(tf, 1)", .histOde), "tf")
     }
-    .msg <- "of '(bio|wt)' when it reads the time-varying covariate 'wt' and a dose or switch time moves"
-    .bio <- "bio <- exp(tf)*wt/70\nprev <- lag0(bio, 1)\n"
-    .lag <- "alag(depot) <- 0.4*exp(tf)"
-    .g <- rxode2(paste0(.bio, "dur(depot) <- 2*exp(tf)", .ode), calcSens = "tf")
-    expect_error(.solve(.g, .ev(-2)), .msg)
-    # a covariate that is the same at every record changes nothing
-    .e <- .ev(-2)
-    .e$wt <- 65
-    expect_no_error(.solve(.g, .e))
-    expect_error(.solve(rxode2(paste0(.bio, "rate(depot) <- 50*exp(tf)", .ode), calcSens = "tf"), .ev(-1)), .msg)
-    expect_error(.solve(rxode2(paste0(.bio, "mtime(tm) <- 2*exp(tf)", .ode), calcSens = "tf"), .ev()), .msg)
-    # a lagged dose: exact when the covariate is carried forward
-    .g <- rxode2(paste0(.bio, .lag, .ode), calcSens = "tf")
-    for (.i in c("linear", "nocb", "midpoint")) {
-      expect_error(.solve(.g, .ev(), covsInterpolation = .i), .msg)
+    .stop(paste0("f(depot) <- 1 + lag0(tf, 1)", .histOde), "tf", eventSens = "fd")
+    # a record that can move, next to a history value of a parameter, a calculated variable or a covariate
+    .moves <- c(paste0(c("f", "alag", "rate", "dur"), "(depot) <- exp(tf)"), "mtime(tm) <- 2*exp(tf)")
+    for (.d in c(.moves, "z <- 1\nif (t >= 2*exp(tf)) {\n  z <- 2\n}")) {
+      .stop(paste0("prev <- lag0(tf, 1)\n", .d, .histUse, "*(1 + 0*z)"[startsWith(.d, "z")]), "tf")
+      .stop(paste0("bio <- wt/70\nprev <- lag0(bio, 1)\n", .d, .histUse, "*(1 + 0*z)"[startsWith(.d, "z")]))
+      .stop(paste0("prev <- lag0(wt, 1)\n", .d, .histUse, "*(1 + 0*z)"[startsWith(.d, "z")]), "wt")
     }
-    .histCheck(paste0(.bio, .lag, .ode), .ev())
-    # the covariate itself, also when no history moves with the parameter
-    .g <- rxode2(paste0("prev <- lag0(wt, 1)/70\n", .lag, .ode), calcSens = "tf")
-    expect_error(.solve(.g, .ev()), .msg)
-    # no record moves with the parameter
-    expect_no_error(.solve(rxode2(paste0(.bio, .lag, .ode), calcSens = "ka"), .ev(), covsInterpolation = "linear"))
-    # the same for a value of time that no parameter moves
-    expect_error(
-      rxode2(paste0("bio <- 1 + 0.05*t\nprev <- lag0(bio, 1)\n", .lag, .ode), calcSens = "tf"),
-      "moves with a parameter"
-    )
+    # a history no parameter of interest moves needs no derivative
+    expect_no_error(rxode2(paste0(.histDef, .histUse), calcSens = "ka"))
   })
 
-  test_that("the refusals that need the events also hold for a serialized solve", {
+  test_that("a history call of a covariate in an expression is left as it is", {
     skip_if_not_installed("symengine")
-    .g <- rxode2(paste0(.histDef, "f(depot) <- 1 + 0.3*prev", .histOde), calcSens = "tf")
-    .inf <- et(amt = 100, cmt = "depot", rate = 50) |> et(c(0.5, 1.3, 3))
-    .msg <- "modeled f\\(\\) of an infusion"
-    .f <- withr::local_tempfile(fileext = ".rxbin")
-    expect_error(rxSolve(.g, .histP, .inf, serializeFile = .f), .msg)
-    expect_error(rxSolve(.g, .histP, .inf, serializeFile = TRUE), .msg)
-    # a file written without the check
-    .guard <- rxode2:::.rxHistSolveGuard
-    local_mocked_bindings(.rxHistSolveGuard = function(...) invisible(), .package = "rxode2")
-    rxSolve(.g, .histP, .inf, serializeFile = .f)
-    local_mocked_bindings(.rxHistSolveGuard = .guard, .package = "rxode2")
-    expect_error(rxSolve(.g, .f), .msg)
-    # a file of a served solve still solves
-    .b <- et(amt = 100, cmt = "depot") |> et(c(0.5, 1.3, 3))
-    unlink(.f)
-    rxSolve(.g, .histP, .b, serializeFile = .f)
-    expect_equal(as.data.frame(rxSolve(.g, .f))$cen, as.data.frame(rxSolve(.g, .histP, .b))$cen)
+    # the sensitivity model is the one of a covariate that holds the history value
+    .norm <- function(model) rxNorm(rxode2(model, calcSens = "tf"))
+    # the order of the factors in a product follows the names
+    .sorted <- function(x) {
+      vapply(strsplit(strsplit(x, "\n", fixed = TRUE)[[1]], ""), function(.c) paste(sort(.c), collapse = ""), "")
+    }
+    for (.h in c("lag0(wt,1)", "diff0(wt)", "lead0(wt,1)", "first(wt)", "lag0(ka,1)")) {
+      for (.d in c(
+        "alag(depot) <- 0.2*exp(tf)",
+        "alag(cen) <- 0.2*exp(tf)",
+        "dur(depot) <- 2*exp(tf)",
+        "f(depot) <- exp(tf)",
+        "mtime(tm) <- 2*exp(tf)"
+      )) {
+        .m <- paste0("prev <- HIST/70\n", .d, .histUse)
+        .r <- .norm(gsub("HIST", "wlag", .m, fixed = TRUE))
+        .r <- gsub("\\bwlag\\b", .h, .r)
+        expect_equal(.sorted(.norm(gsub("HIST", .h, .m, fixed = TRUE))), .sorted(.r), info = paste(.h, .d))
+      }
+    }
+    .e <- as.data.frame(.histEv)
+    .e$wt <- 60 + 3 * .e$time
+    .histCheck(paste0("prev <- lag0(wt, 1)/70\nalag(depot) <- 0.2*exp(tf)", .histUse), .e, order2 = FALSE)
   })
 
   test_that("the third order through a history value is the derivative of the second", {
@@ -375,11 +309,11 @@ rxTest({
         }
       }
     }
-    .check(paste0("bio <- exp(tf)\nprev <- lag0(bio, 1)\nf(depot) <- 1 + 0.3*prev^2*cl", .histOde))
     .check(paste0(
       "bio <- exp(tf)*cen/10\nprev <- lag0(bio, 1)\n",
       "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev)"
     ))
+    .check(paste0(.histDef, "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev^2*cl)"))
   })
 
   test_that("a FOCEi fit with a lagged f() variable matches the unlagged model and its gradient matches a finite difference", {
