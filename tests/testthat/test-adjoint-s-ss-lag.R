@@ -170,7 +170,9 @@ rxTest({
       }
       .e <- et(amt = 60, dur = 6, ii = 4, ss = 1, cmt = "cen") |> et(.ot + 0.03)
       .expectFo(.txt, .e, .p2, c("liblsodaadj", .meths))
-      .e <- et(amt = 20, cmt = "cen") |> et(amt = 60, time = 3.3, rate = 10, ii = 4, ss = 1, cmt = "cen") |> et(.ot2 + 0.03)
+      .e <- et(amt = 20, cmt = "cen") |>
+        et(amt = 60, time = 3.3, rate = 10, ii = 4, ss = 1, cmt = "cen") |>
+        et(.ot2 + 0.03)
       .expectFo(.txt, .e, .p2, c("liblsodaadj", .meths))
     }
   })
@@ -216,17 +218,26 @@ rxTest({
     .obs <- c(1.11, 2.13, 3.17, 4.63, 5.61, 7.13, 8.77, 10.21, 13.3, 16.4)
     .ev <- function(.d, .reset) {
       .e <- et(amt = 10 * .d, rate = 10, time = 1, ii = 4, ss = 1, cmt = "cen")
-      if (.reset > 0) .e <- .e |> et(time = .reset, evid = 3) |> et(amt = 20, time = .reset + 0.2, cmt = "depot")
+      if (.reset > 0) {
+        .e <- .e |> et(time = .reset, evid = 3) |> et(amt = 20, time = .reset + 0.2, cmt = "depot")
+      }
       .e |> et(.obs)
     }
     .run <- function(.ev, .lg, .m) {
-      rxSolveAdjointRk4(.txt, .ev, params = c(k = 0.25, vm = 0.4, tl = log(.lg)), calcSens = c("k", "vm", "tl"), method = .m)
+      rxSolveAdjointRk4(
+        .txt,
+        .ev,
+        params = c(k = 0.25, vm = 0.4, tl = log(.lg)),
+        calcSens = c("k", "vm", "tl"),
+        method = .m
+      )
     }
     # duration, lag: stop on the record (10/2, 6/2), lag = ii (8, 6 and a short 2 with lag 4)
     for (.x in list(c(10, 2), c(6, 2), c(8, 4), c(6, 4), c(2, 4))) {
       for (.r in c(0, 10)) {
         .e <- .ev(.x[1], .r)
-        expect_warning(.a <- .run(.e, .x[2], "liblsodaadj"), "steady-state record")
+        .o <- utils::capture.output(.a <- .run(.e, .x[2], "liblsodaadj"))
+        expect_true(any(grepl("on the steady-state record", .o)))
         expect_true(all(is.na(.a$rx__sens_cen_BY_tl__)))
         utils::capture.output(expect_error(suppressWarnings(.run(.e, .x[2], "dop853s")), "could not solve"))
         for (.d in c(-1e-6, 1e-6)) {
@@ -244,10 +255,10 @@ rxTest({
         et(time = .x[1], evid = 3) |>
         et(amt = 20, time = 6, cmt = "depot") |>
         et(c(2.13, 3.17, 7.13, 8.77))
-      expect_warning(
-        .a <- rxSolveAdjointRk4(.txt, .e, params = .p2, calcSens = names(.p2), method = "liblsodaadj"),
-        "reset at the lagged start or stop"
+      .o <- utils::capture.output(
+        .a <- rxSolveAdjointRk4(.txt, .e, params = .p2, calcSens = names(.p2), method = "liblsodaadj")
       )
+      expect_true(any(grepl("reset at the lagged start or stop", .o)))
       expect_true(all(is.na(.a$rx__sens_cen_BY_tl__)))
       .expectFo(.txt, .e, .p2, "dop853s")
     }
