@@ -13,14 +13,16 @@ rxTest({
     expect_true(all(.s$d9 == 0))
   })
 
-  test_that("linCmtB(-9) reports NA for a steady-state infusion", {
-    # The SS infusion's rate is not carried past the SS solve, so -dA/dt is
-    # not recoverable for that origin (same limit as -3, see linCmtDoseScan).
+  test_that("linCmtB(-9) is exact or NA for a steady-state infusion", {
+    # An rxode2lincmt that does not carry the SS infusion's rate past the SS
+    # solve cannot recover -dA/dt and reports NA; one that follows the rate of
+    # the steady state gives the derivative.  Both are accepted until the
+    # required rxode2lincmt version has the second.
     .m <- .rxOriginModel(1L, 0L, 0L)
     .e <- et(amt = 100, rate = 25, ii = 12, ss = 1, cmt = "central") |>
       et(seq(0.1, 12, 0.5))
     .s <- rxSolve(.m, .e, params = .p)
-    expect_true(all(is.na(.s$d9)))
+    expect_true(all(is.na(.s$d9)) || (!anyNA(.s$d9) && .rel(.s$d9, .fd(.m, .e, "eta_lag")) < 1e-6))
   })
 
   test_that("linCmtB(-9)/(-10) reject an out of range origin or output", {
