@@ -49,10 +49,14 @@
 // at most one or has fallen to this share of the largest one seen: neither
 // is relative to the value the accelerator moved the state to
 #define RXSS_ANDERSON_SHRINK 0.01
-// and, above one unit, differs from the change of the cycle before by more
-// than this share of itself: a sensitivity that converges cuts or flips its
-// change, one that grows repeats it
-#define RXSS_ANDERSON_SAME 0.1
+// and, above RXSS_ANDERSON_FLOOR units, differs from the change of the cycle
+// before by more than RXSS_ANDERSON_SAME of itself: a sensitivity that
+// converges cuts or flips its change, one that grows repeats it.  Both hold
+// for RXSS_ANDERSON_NSETTLED cycles in a row, as the last of a transient can
+// hide the growth in one
+#define RXSS_ANDERSON_SAME 0.9
+#define RXSS_ANDERSON_FLOOR 0.1
+#define RXSS_ANDERSON_NSETTLED 2
 
 class rxSsAnderson {
 public:
@@ -67,12 +71,15 @@ public:
     on = false;
     mixed = false;
     fellBack = false;
+    hasSens = false;
+    nStep = 0; settledAt = -2; nSettled = 0;
     idx.clear();
     cls.clear();
     for (int k = 0; k < neq; k++) {
       if (std::isfinite(ssAtol[k]) && std::isfinite(ssRtol[k])) {
         idx.push_back(k);
         int dk = depth == NULL || depth[k] < 0 ? 0 : depth[k];
+        if (dk > 0) hasSens = true;
         cls.push_back(dk < RXSS_ANDERSON_NCLASS ? dk : RXSS_ANDERSON_NCLASS - 1);
       }
     }
@@ -113,7 +120,10 @@ public:
     for (int k = nAll; k--;) {
       if (ssRtol[k]*fabs(x[k]) + ssAtol[k] <= fabs(x[k] - xPrev[k])) return false;
     }
-    return true;
+    if (!hasSens) return true;
+    nSettled = settledAt == nStep - 1 ? nSettled + 1 : 1;
+    settledAt = nStep;
+    return nSettled >= RXSS_ANDERSON_NSETTLED;
   }
 
   // the last true cycle output P(x)
@@ -137,6 +147,7 @@ public:
   bool step(double *yp, const double *x,
             const double *ssAtol, const double *ssRtol) {
     if (!on) return false;
+    nStep++;
     if (!haveX) std::copy(x, x + nAll, x0.begin());
     std::copy(x, x + nAll, xPrev.begin());
     haveX = true;
@@ -174,10 +185,9 @@ private:
       if (cls[j] == 0) continue;
       double f = yp[idx[j]] - x[idx[j]];
       double r = fabs(f)*w[j];
-      if (r <= 1.0) continue;
-      if (!(r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
-      // the same change as the cycle before is growth left over once a larger
-      // transient has died out, wherever the accelerator moved the state
+      if (r <= RXSS_ANDERSON_FLOOR) continue;
+      if (!(r <= 1.0 || r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
+      // (growth left over once a larger transient has died out)
       if (havePrev && fabs(f - fPrev[j]) <= RXSS_ANDERSON_SAME*fabs(f)) return false;
     }
     return true;
@@ -376,6 +386,9 @@ private:
   bool havePrev = false, haveX = false;
   double best = INFINITY, maxRatio = RXSS_ANDERSON_MAXRATIO;
   int stall = 0, restarts = 0;
+  // cycles stepped, and the run of settled ones up to cycle settledAt
+  bool hasSens = false;
+  int nStep = 0, settledAt = -2, nSettled = 0;
 };
 
 #endif // __RXODE2_SS_ANDERSON_H__

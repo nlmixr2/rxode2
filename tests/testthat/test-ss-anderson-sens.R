@@ -145,6 +145,27 @@ rxTest({
     .check(2^-16, 0.5, 3L)
   })
 
+  test_that("a sensitivity that still grows is not accepted while a state settles to a large baseline", {
+    # q moves by up to ssRtol*Q a cycle when it passes its own test, which hides the growth of the sensitivity of y
+    .m <- rxode2(
+      "param(p, a, b, kq, q0, Q)
+      d/dt(x) <- -2 * x
+      d/dt(q) <- kq * (Q - q)
+      q(0) <- q0
+      d/dt(y) <- p * (1 + q - Q) - a * y
+      d/dt(z) <- p - b * z",
+      calcSens = "p"
+    )
+    .ev <- et(amt = 1, cmt = "x", ii = 1, ss = 1) |> et(0)
+    for (.minSS in c(3L, 10L)) {
+      for (.q in c(1e3, 1e4)) {
+        .p <- c(p = 0, a = 2^-40, b = 2^-24, kq = 0.3, q0 = 1e7 + .q, Q = 1e7)
+        expect_warning(.s <- rxSolve(.m, .p, .ev, minSS = .minSS, maxSS = 300L), "maxSS")
+        expect_lt(.s$rx__sens_y_BY_p__, 1e6)
+      }
+    }
+  })
+
   test_that("a steady-state infusion longer than ii with sensitivity states reaches the steady state", {
     .m <- rxode2(.txt, calcSens = c("cl", "v"))
     .evl <- et(amt = 100, cmt = "center", ii = 24, ss = 1, dur = 30) |> et(.times, cmt = "center")
