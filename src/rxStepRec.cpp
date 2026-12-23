@@ -1,5 +1,6 @@
 #include "rxStepRec.h"
 #include "../inst/include/rxMemAlloc.h"
+#include "../inst/include/rxTls.h"
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -31,7 +32,8 @@ static thread_local bool rxRecStash = false;
 static int rxRecNq = 0;   // the adjoint layout's base states (est registers it: rxode2AdjKeepCtl what = 1)
 static void rxPendToSlot(rxStepThread *t);
 // a thread that ends hands its pending record to the subject's slot and frees its buffers (the thread list is not left
-// with a record per worker ever created)
+// with a record per worker ever created); a thread's own object with a destructor: RX_TLS_OBJ, and the destructor reads
+// no thread_local (rxTlsFreeList runs it after the thread's TLS may be gone)
 struct rxThreadHolder {
   rxStepThread *p = NULL;
   ~rxThreadHolder() {
@@ -39,12 +41,12 @@ struct rxThreadHolder {
     std::lock_guard<std::mutex> lk(rxThreadsMu);
     rxPendToSlot(p);
     rxThreads.erase(std::remove(rxThreads.begin(), rxThreads.end(), p), rxThreads.end());
-    delete p; p = NULL; rxTh = NULL;
+    delete p; p = NULL;
   }
 };
 static rxStepThread *rxThread() {
   if (rxTh == NULL) {
-    static thread_local rxThreadHolder hold;
+    RX_TLS_OBJ(static, rxThreadHolder, hold);
     std::lock_guard<std::mutex> lk(rxThreadsMu);
     rxTh = hold.p = new rxStepThread();
     rxThreads.push_back(rxTh);
@@ -110,11 +112,18 @@ void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
   r->yEnd.insert(r->yEnd.end(), y, y + n);
   r->yStart.insert(r->yStart.end(), r->sy0.begin(), r->sy0.end());
 }
+void rxStepRecKey(void *h, int method, const double *key, int n) {
+  rxStepRec *r = (rxStepRec *)h;
+  r->method = method;
+  rxMemAssign(adjointSweep, r->key, key, key + n);
+}
 // the subject's solve is over: its record stays on the thread (a failed or empty one is dropped)
 void rxStepRecEnd(int sub, int ok) {
   rxStepThread *t = rxTh;
   if (t == NULL || !t->on) return;
   t->on = false;
+  // (the thread's pending record is read by rxFlushAll from another thread: changed only under rxThreadsMu)
+  std::lock_guard<std::mutex> lkT(rxThreadsMu);
   if (t->pendSub == sub) t->pendSub = -1;   // (this solve replaces the subject's earlier one)
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return;
   if (!ok || t->cur.bad || t->cur.seg.empty()) {
@@ -135,7 +144,11 @@ void rxStepRecEnd(int sub, int ok) {
 }
 // a new objective: nothing kept earlier may be replayed (the slots keep their buffers: no allocation per solve)
 static void rxKeepReset(int nsub) {
-  { std::lock_guard<std::mutex> lk(rxThreadsMu); for (rxStepThread *t : rxThreads) t->pendSub = -1; }
+  std::lock_guard<std::mutex> lk(rxThreadsMu);   // (an exiting thread publishes into the slots under it)
+  for (rxStepThread *t : rxThreads) {
+    t->pendSub = -1;
+    if (nsub <= 0) { t->on = false; t->cur = rxStepRec(); t->pend = rxStepRec(); }   // (the fit is over: no solve runs)
+  }
   rxMemResize(adjointSweep, rxKeepSlots, (size_t)std::max(nsub, 0));
   for (rxStepKeepSlot &K : rxKeepSlots) { K.valid.store(false); K.allow = K.done = false; K.failSeq = 0; }
 }
@@ -168,6 +181,7 @@ int rxStepKeepAsk(int what, int sub) {
   const rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
   if (what == 5) {
     if (K.valid.load(std::memory_order_acquire)) return 1;
+    std::lock_guard<std::mutex> lkT(rxThreadsMu);   // (pendSub changes under it: rxFlushAll)
     if (rxTh == NULL || rxTh->pendSub != sub) return 0;
     // (a pending record older than the subject's latest failure is never published)
     std::lock_guard<std::mutex> lk(rxSlotMu);
@@ -185,10 +199,18 @@ const rxStepRec *rxStepScratchEnd(bool ok) {
   t->on = false;
   return ok && !t->cur.bad && !t->cur.seg.empty() ? &t->cur : nullptr;
 }
-rxStepRec *rxStepKeepGet(int sub) {
+rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return nullptr;
   rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
-  return K.valid.load(std::memory_order_acquire) && K.allow ? &K.rec : nullptr;
+  return K.valid.load(std::memory_order_acquire) && K.allow && K.rec.keyIs(method, key, n) ? &K.rec : nullptr;
+}
+size_t rxStepKeptBytes(void) {
+  std::lock_guard<std::mutex> lk(rxThreadsMu);
+  size_t b = 0;
+  for (const rxStepThread *t : rxThreads) b += t->cur.bytes() + t->pend.bytes();
+  std::lock_guard<std::mutex> lkS(rxSlotMu);
+  for (const rxStepKeepSlot &K : rxKeepSlots) b += K.rec.bytes();
+  return b;
 }
 void rxStepKeepSpend(int sub, bool replayed) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return;
