@@ -3725,7 +3725,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
       };
       std::vector<double> ssZ, ssR, ssBf;   // ssBf: the costate of the state before the ss record
-      // z = (I - M')^-1 V over the vectors' levels (Mi: of the model states)
+      // z = (I - M')^-1 V over the vectors' levels (Mi: of the model states, by columns as lsAdjInv() leaves it)
       auto ssLevX = [&](const XPlan &P, const rk4s_rec &rec, const rksTableau &tab, const double *Jt, size_t strd,
         const double *Mi, const double *V, double *z) {
         for (int L = 0; L < P.nLev; ++L) {
@@ -3737,7 +3737,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int a = P.lvOff[L]; a < P.lvOff[L + 1]; ++a) for (int i = 0; i < n; ++i) {
             double x = 0.0;
             for (int j = 0; j < n; ++j) {
-              x += Mi[(size_t)i * n + j] * (V[(size_t)a * n + j] + (L > 0 ? ssR[(size_t)a * n + j] : 0.0));
+              x += Mi[(size_t)j * n + i] * (V[(size_t)a * n + j] + (L > 0 ? ssR[(size_t)a * n + j] : 0.0));
             }
             z[(size_t)a * n + i] = P.maskOn ? x * P.mask[(size_t)a * n + i] : x;
           }
@@ -3776,7 +3776,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int j = 0; j < n; ++j) if (!unread[j]) {
           const int c = xk.st[j];
           Y[c] = y0[c];
-          for (int i = 0; i < n; ++i) d[c] += inv[(size_t)i * n + j] * res[i];
+          for (int i = 0; i < n; ++i) d[c] += inv[(size_t)j * n + i] * res[i];
         }
         return rk4sSsNear(op, Y.data(), d.data(), nBase);
       };
