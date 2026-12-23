@@ -406,7 +406,7 @@ struct lsAdjSp {
   // a dosing modifier's row (lsAdjPr reads them) out of range
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
-    return j / RXADJ_MSTEP > 3 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
+    return j / RXADJ_MSTEP > 8 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
   }
   // a dose / initial-condition row out of range
   bool badDoseRow(const int *q) const {
@@ -674,7 +674,7 @@ struct lsAdjSp {
 struct lsAdjPr {
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
-  int eM[5] = {0, 0, 0, 0, 0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW: f, lag, rate, dur)
+  int eM[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW: f, lag, rate, dur, then f()'s time rows)
   int eF0 = 0, eF1 = 0, eL1 = 0;   // (the bioavailability rows [eF0, eF1), the lag rows [eF1, eL1))
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
@@ -693,7 +693,7 @@ struct lsAdjPr {
     e4 = (int)(A.h2.size() / 4);
     while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
     eM[0] = e4;
-    for (int k = 0; k < 4; ++k)
+    for (int k = 0; k < 9; ++k)
       for (eM[k + 1] = eM[k]; eM[k + 1] < (int)(A.h2.size() / 4) && h2[4 * eM[k + 1]] >= RXADJ_MROW && h2[4 * eM[k + 1]] < RXADJ_MROW + (k + 1) * RXADJ_MSTEP; ++eM[k + 1]) {}
     eF0 = eM[0]; eF1 = eM[1]; eL1 = eM[2];
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
@@ -2890,7 +2890,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       HL = lgRec.data() + nb + sp.nJ; lgRecOn = true;
     }
     if (!lsLagRows(pr, HL, c, lgL1, lgL2)) return 0;   // this compartment's lag reads no direction
-    // (an amount that reads a covariate interpolated where it lands: its rows are composed along the lag, fMove)
+    // (an amount that reads the time, or a covariate interpolated, where it lands: its rows are composed along the lag, fMove)
     if (nEv <= 0) return -1;   // (a multiply record with other events at its time, or a reset: not formed)
     if (stBad) return -1;
     rxMemAssign(adjointSweep, lgTd, nd, 0.0);
@@ -3065,9 +3065,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                                     {-0.5, 1.0, 0.0, -1.0, 0.5}};
     static const double wF[3][5] = {{-25.0 / 12, 48.0 / 12, -36.0 / 12, 16.0 / 12, -3.0 / 12}, {35.0 / 12, -104.0 / 12, 114.0 / 12, -56.0 / 12, 11.0 / 12},
                                     {-2.5, 9.0, -12.0, 7.0, -1.5}};
+    double jump0 = 0.0, jumpK = 0.0; bool jumps = false;   // (a switch of f() inside the stencil: no slope)
     for (int k = 0; k < 5; ++k) {
       sp.eval(t + (onBreak ? k : k - 2) * h, y, true);
       jetRead(0, c, sp.out.data() + pr.nB + sp.nJ, Fk[k]);
+      if (jetRead(8, c, sp.H2(), tmp)) (k == 0 ? jump0 : jumpK) = tmp.v;
+      jumps = jumps || (k > 0 && jumpK != jump0);
     }
     lsJet *dk[3] = {&Fs, &Fss, &Fsss};
     for (int o = 0; o < 3; ++o) {
@@ -3079,6 +3082,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     bool same = true;
     for (int k = 1; k < 5 && same; ++k) same = Fk[k].v == Fk[0].v && Fk[k].g == Fk[0].g && Fk[k].H == Fk[0].H && Fk[k].T == Fk[0].T;
     if (same) return true;
+    if (jumps) return false;
     // a landing close to a breakpoint shortens the step, and the k-th difference's roundoff grows as h^-k: bound what it
     // adds to the composite (eps |F| sum |w| / h^k along D^k / k!), and do not form a composite it would spoil
     auto jMax = [](const lsJet &A) { double m = fabs(A.v); for (double x : A.g) m = std::max(m, fabs(x)); for (double x : A.H) m = std::max(m, fabs(x));
@@ -3109,6 +3113,73 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const std::vector<double> *a[3] = {&Fh.g, &Fh.H, &Fh.T}, *b[3] = {&tmp.g, &tmp.H, &tmp.T};
     for (int o = 0; o < 3; ++o) for (size_t i = 0; i < a[o]->size(); ++i) { big = std::max(big, fabs((*a[o])[i])); bad = std::max(bad, fabs((*a[o])[i] - (*b[o])[i])); }
     return bad <= 1e-12 * std::max(1.0, big);
+  };
+  // An f() that reads the time t, not an interpolated covariate, is F(p, t + lag(p)) where its dose lands: the composite
+  // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6, D = lag(p) - lag, of the companion's rows of f() and of its generated time
+  // derivatives (kinds 4 .. 6) at the landing time.  Kind 7 is there when f() reads the time or the dose history, with
+  // the flags of .rxAdjTimeMods(): 1 the dose history (its times move with the landing: only when every dose has this
+  // lag's derivatives), 2 not served, 4 perhaps a covariate, 8 one of the two; 16: rate() or dur() reads the history.
+  // fRows: the f() rows H of a dose E landing at (t, y).  0: they hold (fMove() may have changed them); 1: J is the
+  // composite; -1: not formed
+  auto fFlag = [&](int c, const double *H) -> int { lsJet J; return pr.eM[8] > pr.eM[7] && jetRead(7, c, H, J) ? (int)J.v : 0; };
+  auto lagJet = [&](int c, int rec, int ni, double t, const double *y, lsJet &L) {   // (alag() as the forward read it: at the dose's record)
+    rk4sNewindScope _ni(ind, ni);
+    const int idx0 = ind->idx;
+    if (rec >= 0) ind->idx = rec;
+    sp.eval(rec >= 0 ? NA_REAL : t, y, true);
+    ind->idx = idx0;
+    if (!jetRead(1, c, sp.H2(), L)) jetC(L, 0.0);
+  };
+  auto oneLag = [&](int c, double t, const double *y, const lsJet &L) -> bool {   // every dose of the subject goes into c, under a lag with L's derivatives
+    lsJet K;
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      const int ev = getEvid(ind, ind->ix[i]);
+      if (isObs(ev) || !isDose(ev)) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_cmt != c) return false;
+      lagJet(c, i, 2 - (i == _first), t, y, K);
+      if (K.g != L.g || K.H != L.H || K.T != L.T) return false;
+    }
+    return true;
+  };
+  auto fTime = [&](int c, double t, const double *y, const double *H, int flag, const lsJet &L, lsJet &J) -> int {   // (moves sp.out)
+    lsJet D = L, Dk, tmp, dF;
+    D.v = 0.0;
+    if (flag == 0 || jetFlat(D)) return 0;
+    if ((flag & 2) || !jetRead(0, c, H, J)) return -1;
+    std::vector<lsJet> dt;
+    for (int k = 4; k < 7; ++k) { if (!jetRead(k, c, H, dF)) break; dt.push_back(dF); }
+    if ((flag & 1) && !oneLag(c, t, y, L)) return -1;
+    if (dt.size() < 3) return 0;
+    Dk = D;
+    double fac = 1.0;
+    for (int k = 0; k < 3; ++k) {
+      if (k > 0) { jetMul(Dk, D, tmp); Dk = tmp; fac /= k + 1.0; }
+      jetMul(dt[k], Dk, tmp); jetAxpy(fac, tmp, J);
+    }
+    return 1;
+  };
+  auto fRows = [&](const lsAdjEv &E, double t, const double *y, double *H, lsJet &J) -> int {
+    const int c = E.cmt;
+    const int flag = c >= 0 && c < pr.nB && lagRows(c) ? fFlag(c, H) & 15 : 0;
+    const bool byCov = flag == 0 || (lsCovMoves && (flag & 4));   // (an interpolated covariate: fMove's differences, which move the time too)
+    if (byCov && !(flag & 1)) return fMove(E, t, y, H) ? 0 : -1;
+    fmKeep = sp.out;
+    struct Back { lsAdjSp &s; std::vector<double> &k; ~Back() { s.out = k; } } back{sp, fmKeep};
+    lsJet L;
+    lagJet(c, E.rec, E.ni, t, y, L);
+    return fTime(c, t, y, H, byCov ? 2 : flag, L, J);
+  };
+  // the pair rows of a composed modifier: row += w[0] J_ab + sum_l w[1 + l] J_lab (what pr.quad forms of the table's rows)
+  auto jetRows = [&](double *row, const lsJet &J, const double *w, bool third) {
+    const std::vector<int> &par = rk4sAdj().pairPar;
+    const int n = jN;
+    for (int a = 0, k = 0; a < pr.nDir; ++a) for (int b = a; b < pr.nDir; ++b, ++k) {
+      if (par[a] < 0 || par[a] >= n || par[b] < 0 || par[b] >= n) continue;
+      const size_t ab = (size_t)par[a] * n + par[b];
+      row[k] += w[0] * J.H[ab];
+      for (int l = 0; third && l < n; ++l) if (w[1 + l] != 0.0) row[k] += w[1 + l] * J.T[(size_t)l * n * n + ab];
+    }
   };
   struct lsInfEv { int seg, cmt; double sgn; lsJet R, tau; };   // a start (sgn 1) or stop (-1) at a segment's start
   std::vector<lsInfEv> infEv;
@@ -3174,14 +3245,23 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const int c = W.cmt, sOn = segAt(W.tOn), sOff = R_FINITE(W.tOff) ? segAt(W.tOff) : -1;
       if (sOn < 0) continue;   // it starts at the last record time: nothing after it
       lsJet F, L, M, Fa, Mi, R, d, tOn, tOff;
-      { rk4sNewindScope _ni(ind, W.ni); sp.eval(W.tOn, LSg[sOn].y0.data(), true); }
-      const double *H = sp.H2();
+      // The solve reads f() of a data duration where the infusion lands, f() of a fixed rate, rate() and dur() at the
+      // start's record (its data time), as every modifier with doseAtRecord
+      const bool atLand = W.rec < 0 || (W.kind == EVIDF_INF_DUR && !rx->doseAtRecord);
+      {
+        const int idx0 = ind->idx;
+        if (!atLand) ind->idx = W.rec;
+        { rk4sNewindScope _ni(ind, W.ni); sp.eval(atLand ? W.tOn : getAllTimes(ind, ind->ix[W.rec]), LSg[sOn].y0.data(), true); }
+        ind->idx = idx0;
+      }
+      const std::vector<double> HF(sp.H2(), sp.H2() + (sp.out.size() - nb - sp.nJ));   // (the rows as read: the lag's reads below move sp.out)
+      const double *H = HF.data();
       if (!jetRead(0, c, H, F)) jetC(F, 1.0);
       if (!jetRead(1, c, H, L)) jetC(L, 0.0);
       jetC(R, 0.0); jetC(d, 0.0);
       const bool mdl = W.kind == EVIDF_MODEL_RATE_ON || W.kind == EVIDF_MODEL_DUR_ON;
       if (mdl && !jetRead(W.kind == EVIDF_MODEL_RATE_ON ? 2 : 3, c, H, M)) { prEvBad = true; break; }
-      // the lag time was read by the forward solve at the start's record (its covariates), the other rows at the landing
+      // the lag time was read by the forward solve at the start's record (its covariates)
       if (W.rec >= 0) {
         const int idx0 = ind->idx;
         ind->idx = W.rec;
@@ -3189,6 +3269,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         ind->idx = idx0;
         if (!jetRead(1, c, sp.H2(), L)) jetC(L, 0.0);
       }
+      // An f() that reads the time where the lag moves the start.  Read at the record the time stands still, but the dose
+      // times of a dose history move with the lags: the forward's tangents leave that out, the rows are not formed
+      const int flag = fFlag(c, HF.data());
+      if (atLand ? fTime(c, W.tOn, LSg[sOn].y0.data(), HF.data(), flag & 15, L, F) < 0 : (flag & 1) && !jetFlat(L)) { prEvBad = true; break; }
+      if (mdl && (flag & 16) && !jetFlat(L)) { prEvBad = true; break; }
       lsJet Ls = L;   // the lag the stop moves with
       if (W.recOff >= 0 && W.recOff != W.rec) {
         const int idx0 = ind->idx;
@@ -3496,7 +3581,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::vector<double> dpW;
       auto doseX = [&](const XPlan &P, const double *V, const lsAdjEv &E, double t, const double *y) {
         if (!dosePrep(E, t, y)) return;
-        if (!fMove(E, t, y, dpO.data() + nBx + nJ)) { prBad = true; return; }
+        lsJet Fm;
+        const int mv = fRows(E, t, y, dpO.data() + nBx + nJ, Fm);
+        if (mv < 0) { prBad = true; return; }
         const int c = E.cmt, nh1 = pr.nVar - pr.nB + 3;
         const std::vector<int> &par = rk4sAdj().pairPar;
         for (int k = 0; k < nSet; ++k) {
@@ -3506,7 +3593,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int m = pr.tan[(size_t)d * pr.nB + c];
             if (m >= 0 && m < pr.nB && par[d] >= 0 && par[d] < nh1 - 3) dpW[1 + par[d]] += E.amt * valZ(P, V, k, m);
           }
-          pr.quad(prK[k], 1.0, [&](int j) { return j / nh1 == c ? dpW[j % nh1] : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW, dpO.data() + nBx + nJ);
+          if (mv > 0) jetRows(prK[k], Fm, dpW.data(), true);
+          else pr.quad(prK[k], 1.0, [&](int j) { return j / nh1 == c ? dpW[j % nh1] : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW, dpO.data() + nBx + nJ);
         }
       };
       // a multiply record x+ = m x on c: exact with the first-order scaling lambda- = m lambda+ (mapX, on every set's
@@ -3832,7 +3920,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // (a multiply record's lagUpd applies lgDk even when nothing is formed: zero, not an unsized or stale vector)
         rxMemAssign(adjointSweep, lgDk, (size_t)nSet * nBx * (mc != NULL), 0.0);
         if (rc <= 0) return rc == 0;
-        if (!fMove(E, t, y, lgO[1].data() + nBx + nJ)) return false;
+        lsJet Fm;
+        const int fm = fRows(E, t, y, lgO[1].data() + nBx + nJ, Fm);
+        if (fm < 0) return false;
         if (nEv <= 1) {   // (an infusion start or stop that moves at the same time: two moving times at once, not formed)
           const int sg = segAt(t);
           for (const lsInfEv &W : infEv) if (W.seg == sg && !jetFlat(W.tau)) return false;
@@ -3867,7 +3957,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (pr.eF1 > pr.eF0 && E.amt != 0.0) {   // - (omega' f_x(x+) e_c) b_ab: the bioavailability's second derivatives (b = amt F e_c)
               double oj = 0.0;
               for (const std::pair<int, int> &q : lsCol(c)) oj += JP[q.first] * lgOm[q.second];
-              pr.quad(row, -oj * E.amt, [&](int j) { return j == c * nrw ? 1.0 : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW, HP);
+              const double w0 = -oj * E.amt;
+              if (fm > 0) jetRows(row, Fm, &w0, false);
+              else pr.quad(row, w0, [&](int j) { return j == c * nrw ? 1.0 : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW, HP);
             }
             for (int s = 0; s < 2; ++s) {   // omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b])
               for (int d = 0; d < pr.nDir; ++d) std::copy(lgZ[s].begin() + (size_t)d * nBx, lgZ[s].begin() + (size_t)(d + 1) * nBx, pr.W.begin() + (size_t)d * pr.nVar);

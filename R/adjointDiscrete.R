@@ -1124,9 +1124,10 @@
               outputs1 = outputs1,
               calcSens = calcSens,
               mods = if (.depBolus) {
-                lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
+                .mods <- lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
                 })
+                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, c(.st, hvp)))
               }
             ),
             # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
@@ -1350,7 +1351,11 @@
     if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+      .t <- if (.n$type %in% c("Constant", "Symbol") && identical(as.character(.e0), "pi")) {
+        "M_PI"
+      } else {
+        rxode2::rxFromSE(.e0)
+      }
     } else {
       .kt <- vapply(.n$kids, .write, "")
       .t <- NULL
@@ -1463,6 +1468,52 @@
       )
     }
   )
+}
+
+#' The time rows of the dosing modifiers for the Jacobian companion
+#'
+#' Only for a compartment with an `alag()`, whose dose is read at a landing time that may
+#' move, or after dose times that may.
+#' @param mods the modifiers `f`, `lag`, `rate`, `dur`, each by state (`NULL`: none).
+#' @param known names of the states and directions, which are no covariates.
+#' @return five lists by state, further `mods` of `.rxAdjointHvpText()`: the first to third
+#'   time derivative of `f()`; the flags: 1 `f()` reads the dose history, 2 not served (a
+#'   derivative cannot be written, or `tad()` / `tlast()`), 4 `f()` may read a covariate,
+#'   8 `f()` reads the time or the dose history, 16 `rate()` or `dur()` reads the dose
+#'   history; and a number that changes at a jump of `f()` (`.rxTimeJump()`).  `NULL` when
+#'   no modifier needs them.
+#' @noRd
+.rxAdjTimeMods <- function(mods, known) {
+  .f <- mods[[1L]]
+  .r <- lapply(1:5, function(.k) stats::setNames(vector("list", length(.f)), names(.f)))
+  for (.s in names(.f)[vapply(mods[[2L]], inherits, NA, "Basic")]) {
+    .hist <- vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA)
+    .flag <- 16L * any(.hist)
+    .p <- .rxTimePartials(.f[[.s]], 3L)
+    if (!is.null(.p$d) || .p$history) {
+      # (the forward sensitivities take t - tlast() along the landing without the dose time: the tangents that the
+      # rows read are wrong there)
+      .bad <- (!is.null(.p$d) && !is.list(.p$d)) || length(.rxSeCalls(.f[[.s]], c("tlast", "tfirst"))) > 0L
+      .cov <- length(setdiff(.rxEventSensFArriveSyms(.f[[.s]], .rxSEres(known)), "t")) > 0L
+      .flag <- .flag + 8L + .p$history + 2L * .bad + 4L * .cov
+      if (is.list(.p$d)) {
+        for (.k in 1:3) {
+          .r[[.k]][[.s]] <- .p$d[[.k]]
+        }
+      }
+    }
+    if (.flag > 0L) {
+      .r[[4L]][[.s]] <- symengine::S(.flag)
+    }
+    .j <- .rxTimeJump(.f[[.s]])
+    if (!is.null(.j)) {
+      .r[[5L]][[.s]] <- .j
+    }
+  }
+  if (all(vapply(unlist(.r[4:5], recursive = FALSE), is.null, NA))) {
+    return(NULL)
+  }
+  .r
 }
 
 # first row of the dose / initial-condition blocks in a companion's second table (src/adjSeed.h RXADJ_DROW)
@@ -1684,8 +1735,10 @@
     }
     # dosing modifiers (`mods`: per kind f, lag, rate, dur a list by state): rows .rxAdjModRow + kind .rxAdjModStep
     # + (state) (nh + 3) + m hold the second derivatives over `hvp` of the modifier M (m = 0) and of dM / d hvp[m]
-    # (m = 1 .. nh), its gradient (m = nh + 1, entries (u, u)) and its value (m = nh + 2, one entry)
+    # (m = 1 .. nh), its gradient (m = nh + 1, entries (u, u)) and its value (m = nh + 2, one entry).  The time
+    # derivatives of f() (.rxAdjTimeMods()) have what a third-order composite along the lag reads: `.ord` derivatives
     for (kd in seq_along(mods)) {
+      .ord <- c(3L, 3L, 3L, 3L, 2L, 1L, 0L, 0L, 0L)[kd]
       for (i in seq_len(.hb)) {
         .M <- mods[[kd]][[st[i]]]
         if (!inherits(.M, "Basic")) {
@@ -1693,12 +1746,14 @@
         }
         .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
         .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M), .M)
-        for (m in 0L:.nh) {
+        for (m in if (.ord > 0L) 0L:.nh) {
           .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
           if (.rxSEisZero(.G)) {
             next
           }
-          .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
+          if (.ord > 2L || (.ord == 2L && m == 0L)) {
+            .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
+          }
           if (m > 0L) {
             .g1 <- rxode2::rxFromSE(.G)
             if (!.isZero(.g1)) {
