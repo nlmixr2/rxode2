@@ -145,9 +145,6 @@ inline double rxAdjLagLog::hook(rx_solving_options_ind *ind, int what, int raw, 
 struct rxAdjLagRows {
   std::vector<std::vector<double> > row;   // empty: the record is not timed by a lag
   std::vector<double> none;                // zeros
-  // the steady-state solve read alag() with another dose history than the timeline did for the dose that lands: the
-  // steady state's term has one lag only
-  bool ssSplit = false;
   bool etaClock = false;                   // an alag() reads the time of a dose that an eta moves: no mixed row
   const double *at(int i) const { return has(i) ? row[i].data() : none.data(); }
   bool has(int i) const { return i >= 0 && i < (int)row.size() && !row[i].empty(); }
@@ -201,24 +198,6 @@ struct rxAdjLagRows {
       rxMemAssign(adjointSweep, row[i], l, l + (size_t)nBase * np);
       clock(ind, i, c, nBase, np, eta0, *r, y.data());
     }
-    for (int i = 0; i < ind->n_all_times; ++i) ssSplit = ssSplit || splits(ind, i, np);
-  }
-  // whether record i triggers a steady state whose lag has another row than that of a dose given with it
-  bool splits(rx_solving_options_ind *ind, int i, int np) const {
-    int wh, c, wh100, whI, wh0;
-    getWh(getEvid(ind, ind->ix[i]), &wh, &c, &wh100, &whI, &wh0);
-    if (!has(i) || (wh0 != EVID0_SS0 && wh0 != EVID0_SS20)) return false;
-    const double t = getAllTimes(ind, ind->ix[i]);
-    for (int j = 0; j < ind->n_all_times; ++j) {
-      if (j == i || !has(j) || rxAdjDoseCmt(ind, j) != c || !isSameTime(getAllTimes(ind, ind->ix[j]), t)) continue;
-      for (int p = 0; p < np; ++p) {
-        const double a = row[i][(size_t)c * np + p], b = row[j][(size_t)c * np + p];
-        if (fabs(a - b) > 1e-10 * (fabs(a) + fabs(b))) return true;
-      }
-    }
-    return false;
   }
 };
-static const char *const rxAdjLagSsWhy = "an alag() that reads the dose history (dosenum(), podo(), tad(), ...) is read "
-  "differently by the steady-state solve and by the dose that follows it";
 #endif

@@ -9217,6 +9217,7 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
 // keeps only the bolus cmt/amtRaw, for the bioavailability term.
 struct rk4s_ss1Ev {
   size_t step = 0; int kind = 0; rxAdjVec y; rk4s_rec rec;
+  int raw = -1;   // its raw record
   int cmt = -1; double amtRaw = 0.0, ii = 0.0;                      // bolus
   bool ss2 = false;   // an ss = 2 bolus: its peak is D(F) + Phi(peak), so dF enters at every power j >= 0, read at the dose's own time
   bool ss3 = false;   // ss = 3: the search starts from the state before the dose
@@ -9826,10 +9827,11 @@ struct rk4sSsIc {
   }
   // Forcing of a period with the events of a LAGGED dose into cmt, recorded in R from the record's state: a bolus (its raw amount
   // amtRaw, dose boundary at R's step `step`, for its modeled F) and the events' f jumps hookFd (one nBase block per event, at
-  // hookStep), whose times move with the lag.
+  // hookStep), whose times move with the lag, as handleSS() read it at the raw record `raw`.
   bool makeLagForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, int cmt, size_t step,
                     double amtRaw, const std::vector<size_t> &hookStep, const std::vector<double> &hookFd,
-                    std::vector<double> &Ascratch, SsForce &F, const std::vector<std::pair<int, double> > *doses = NULL) {
+                    std::vector<double> &Ascratch, SsForce &F, int raw,
+                    const std::vector<std::pair<int, double> > *doses = NULL) {
     if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return false;
     size_t st = std::min(step, R.nStep() - 1);
     for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
@@ -9838,8 +9840,15 @@ struct rk4sSsIc {
     F = SsForce(); F.cmt = cmt; F.onSteps = (amtRaw != 0.0) ? step : (size_t)-1;
     if (amtRaw != 0.0 && op->adjDfOff >= 0) { rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np); F.dfOFac = amtRaw;
       if (doses != NULL && doses->size() > 1) rxMemAssign(adjointSweep, F.dfExtra, doses->begin() + 1, doses->end()); }
-    if (op->adjDlagOff >= 0) { F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
-      rxAdjAssign(F.dLag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + nBase*np); }
+    if (op->adjDlagOff >= 0) {
+      F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
+      const rxAdjLagRead *rd = rxAdjLagLog::tls().get(raw);
+      if (rd != NULL) {
+        const rxAdjLagAt at(ind, op, *rd);
+        calc_lhs(cSub, rd->t, Ascratch.data(), ind->lhs);
+      }
+      rxAdjAssign(F.dLag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + nBase*np);
+    }
     return true;
   }
   // the window-start (event 0, step 0) ss infusion period's forcing
@@ -9850,7 +9859,7 @@ struct rk4sSsIc {
     if (!ssRec || !evs || !steps || evs->empty() || steps->empty() || (*steps)[0] != 0) return;
     const rk4s_ss1Ev &E0 = (*evs)[0];
     if (E0.lag >= 0.0) {   // a lagged ss dose: its period has the dose / the infusion's events inside
-      haveWsFC = makeLagForce(cSub, ind, op, *ssRec, E0.lagCmt, E0.lagHook.empty() ? 0 : E0.lagHook[0], E0.lagAmtRaw, E0.lagHook, E0.lagFd, Ascratch, wsFC);
+      haveWsFC = makeLagForce(cSub, ind, op, *ssRec, E0.lagCmt, E0.lagHook.empty() ? 0 : E0.lagHook[0], E0.lagAmtRaw, E0.lagHook, E0.lagFd, Ascratch, wsFC, E0.raw);
       return;
     }
     if (!E0.members.empty()) { haveWsFC = makeGroupForce(cSub, ind, op, *ssRec, E0.members, E0.onSteps, Ascratch, wsFC); return; }
@@ -9883,7 +9892,7 @@ struct rk4sSsIc {
     SsForce F; bool haveF = false;
     if (E.lag >= 0.0) {   // a lagged dose: its dF and lag terms sit at the event boundaries inside the period
       fCmt = -1;
-      haveF = makeLagForce(cSub, ind, op, E.rec, E.lagCmt, E.lagHook.empty() ? 0 : E.lagHook[0], E.lagAmtRaw, E.lagHook, E.lagFd, Ascratch, F);
+      haveF = makeLagForce(cSub, ind, op, E.rec, E.lagCmt, E.lagHook.empty() ? 0 : E.lagHook[0], E.lagAmtRaw, E.lagHook, E.lagFd, Ascratch, F, E.raw);
     } else if (!E.members.empty()) haveF = makeGroupForce(cSub, ind, op, E.rec, E.members, E.onSteps, Ascratch, F);
     else haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, true);
     if (stiff()) {
@@ -10073,7 +10082,6 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
-  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10179,7 +10187,6 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
-  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, n, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10272,7 +10279,6 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
-  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, n, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10423,7 +10429,6 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // dose-parameter jump and the modeled-alag dose-time jump transposes.
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
-  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                          // parameter-dependent initial conditions
@@ -10668,6 +10673,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // lambda^T dY_ss/dp there, then resets lambda := 0.
   std::vector<size_t> ss1Steps; std::vector<rk4s_ss1Ev> ss1Evs;
   auto addSs1 = [&](rk4s_ss1Ev &e, int record) {   // (a record of the solve order)
+    e.raw = ind->ix[record];
     e.ss3 = _rxIsSs3Evid(getEvid(ind, ind->ix[record]));
     ss1Steps.push_back(e.step); ss1Evs.push_back(std::move(e));
   };
@@ -10996,6 +11002,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             _e.kind = 2;                    // continuous: -J^{-1} df/dp at Y_ss_new
           }
           if ((int)_e.y.size() < op->adjNbase) _e.kind = 0;
+          _e.raw = ind->ix[i];
           ss2Evs.push_back(std::move(_e));
           { rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = -1; _d.amt = 0.0; _d.type = 10;
             _d.ss2 = (int)ss2Evs.size() - 1; doseRec.push_back(_d); }

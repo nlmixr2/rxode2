@@ -14,10 +14,7 @@ rxTest({
     )
     .ev <- et(ev, .o)
     .ev$id <- 1L
-    .g <- NULL
-    .why <- utils::capture.output(
-      .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .p, .cs, list(list(matrix(1, length(.o), 1)))), .ctl))
-    )
+    .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .p, .cs, list(list(matrix(1, length(.o), 1)))), .ctl))
     .m <- rxode2(.txt)
     .y <- function(n, d) {
       .q <- .p
@@ -26,7 +23,7 @@ rxTest({
     }
     .h <- 1e-3
     .fd <- vapply(.cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
-    list(ok = as.integer(.g$ok), err = max(abs(.g$grad[[1]][1, ] - .fd)) / max(abs(.fd)), why = .why)
+    list(ok = as.integer(.g$ok), err = max(abs(.g$grad[[1]][1, ] - .fd)) / max(abs(.fd)))
   }
 
   test_that("alag() reads the dose history from before its dose", {
@@ -43,21 +40,19 @@ rxTest({
     }
   })
 
-  test_that("a dose whose history at the read of alag() is not known is declined with a reason", {
-    rxSetSilentErr(0L)
-    on.exit(rxSetSilentErr(1L))
-    # an infusion's stop reads it too; the second dose lands after the first one's record; a steady state's cycles
-    .no <- list(
+  test_that("the read that timed the dose is the one that counts", {
+    # an infusion's stop reads it too; the second dose lands after the first one's record; a steady state's solve
+    .x <- list(
       .dose(rate = 40) |> et(amt = 60, time = 10, cmt = "cent", rate = 40),
       .dose() |> et(amt = 60, time = 1.2, cmt = "cent"),
       .dose() |> et(amt = 60, time = 10, cmt = "cent", ss = 1, ii = 12)
     )
-    for (.e in .no) {
-      .r <- .run("0.002 * dose0()", .e)
-      expect_equal(.r$ok, 0L)
-      expect_true(any(grepl("dose history", .r$why, fixed = TRUE)))
-      # a lag without the history is served
-      expect_equal(.run("0", .e)$ok, 1L)
+    for (.e in .x) {
+      for (.h in c("0", "0.002 * dose0()", "0.05 * dosenum()")) {
+        .r <- .run(.h, .e)
+        expect_equal(.r$ok, 1L, info = .h)
+        expect_lt(.r$err, 1e-6, label = .h)
+      }
     }
   })
 })

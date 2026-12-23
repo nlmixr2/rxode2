@@ -83,23 +83,11 @@ rxTest({
     for (.ss in 1:2) {
       .ev <- et(amt = 100, time = 1, cmt = "cent") |> et(amt = 60, time = 10, ss = .ss, ii = 12, cmt = "cent")
       .expectLag(.mod("exp(tlag)*WT"), .ev, wt = .wt, ssAtol = 1e-12, ssRtol = 1e-12)
-      # the steady-state solve and the dose after it read another dosenum(): refused, not wrong
-      .e <- as.data.frame(et(.ev, .obs))
-      .e$id <- 1L
-      for (.me in .methods) {
-        .g <- suppressMessages(suppressWarnings(try(
-          rxSolveAdjointSeeded(
-            .mod("exp(tlag)*(1 + 0.1*dosenum())"),
-            .e,
-            .p,
-            .cs,
-            list(list(matrix(1, length(.obs), 1))),
-            method = .me
-          ),
-          silent = TRUE
-        )))
-        expect_true(inherits(.g, "try-error") || as.integer(.g$ok) == 0L, label = .me)
-      }
+      # (the steady-state solve reads dosenum() with the dose counted, the sort without it)
+      .expectLag(.mod("exp(tlag)*(1 + 0.1*dosenum())"), .ev, ssAtol = 1e-12, ssRtol = 1e-12)
+      .inf <- et(amt = 100, time = 1, cmt = "cent") |>
+        et(amt = 60, time = 10, rate = 30, ss = .ss, ii = 12, cmt = "cent")
+      .expectLag(.mod("exp(tlag)*WT"), .inf, methods = "liblsodaadj", wt = .wt, ssAtol = 1e-12, ssRtol = 1e-12)
     }
   })
 
