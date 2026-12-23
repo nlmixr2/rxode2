@@ -258,6 +258,15 @@ rxTest({
         .fo(.e |> et(amt = 120, rate = .r, ii = 12, ss = .s, cmt = "cen") |> et(.t), .p)
       }
     }
+    # a bolus with an f(): its dose is in the steady state, once
+    .b <- "d/dt(cen) <- -kel*cen - vm*cen/(5 + cen)\nalag(cen) <- tlag\nf(cen) <- fd"
+    for (.s in 1:2) {
+      .fo(
+        et(amt = 40, cmt = "cen", time = 0.5) |> et(amt = 120, ii = 12, ss = .s, cmt = "cen") |> et(.t),
+        c(.p, fd = 0.7),
+        .b
+      )
+    }
     # the state is constant: it does not know the lag
     .a <- .fo(
       et(amt = 120, rate = 10, ii = 12, ss = 1, cmt = "cen") |> et(5),

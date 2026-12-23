@@ -827,8 +827,9 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4s_dose &d = doses[di];
     switch (d.type) {
     case 0: {
+      if (d.ssLag) break;   // (the dose of a classic ss = 1 record: it is in the steady state, which has its terms)
       if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.amt, lamR[d.cmt]);
-      if (dlag && !d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);   // (ssLag: the dose of a classic ss = 1 record, whose type 8 has the term)
+      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
       break;
     }
     case 3:
@@ -12334,7 +12335,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (_ssRecWh0 == EVID0_SS || _ssRecWh0 == EVID0_SS2) {
         for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
           rk4s_dose &_dq = doseRec[_q];
-          if (_dq.type == 0 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) { _dq.ssLag = true; continue; }   // (its dose: no lag term of its own)
+          if (_dq.type == 0 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) { _dq.ssLag = true; continue; }   // (its dose: no term of its own)
           if (!((_dq.type == 8 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) || (_dq.type == 10 && _ssRecWh0 == EVID0_SS2 && _q >= _ssRecN0))) continue;
           _dq.ssLag = true; _dq.t = xout; _dq.amtFt = 0.0;
           if (_dq.type == 10) _dq.cmt = _ssRecCmt;
