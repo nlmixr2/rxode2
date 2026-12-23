@@ -65,10 +65,54 @@ rxTest({
     # a replace record sets the compartment to F amt: the same term
     .evP <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 30, cmt = "depot"))
     .expectPairs(.run(.M, .p3, .evP))
-    # with a multiply record the rows are not formed (NA): its factor is the bioavailability's too; so are
-    # infusions at steady state
+    # a multiply record on a compartment whose F and lag read no direction (central) is the costate's scaling: rows
+    # formed.  On the depot its factor is the bioavailability's too (multPrep): rows formed.  Not so infusions at
+    # steady state
     .evR <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "central") |> et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.run(.M, .p3[1, ], .evR)$pair[[1]])))
+    .expectPairs(.run(.M, .p3[1, ], .evR))
+    .evRD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
+    .expectPairs(.run(.M, .p3[1, ], .evRD))
+    # with declared blocks of the model states (the tangents' jump feeds the model states' vector)
+    .Mb <- .M
+    .Mb$jac <- c(.Mb$jac, list(blk = cbind(.M$tan[, 1:2], matrix(-1L, 2, ncol(.M$tan) - 2))))
+    .expectPairs(.run(.Mb, .p3[1, ], .evRD))
+    # three subjects, two records on the depot (one before the dose has gone), and with a dose at the same time
+    .evRM <- .ev3(function(t) data.frame(time = t, evid = c(6, 1), amt = c(0.6, 25), cmt = "depot"))
+    .rRM <- .run(.M, .p3, .evRM)
+    .expectPairs(.rRM)
+    expect_identical(.run(.M, .p3, .evRM, cores = 4L)$pair, .rRM$pair)
+    .expectPairs(.run(.Mb, .p3, .evRM))
+    # a dose before the multiply record at one time
+    .evDM <- do.call(
+      rbind,
+      lapply(1:3, function(.i) {
+        cbind(
+          id = .i,
+          data.frame(
+            time = c(0, 0.5, 1, 2, 3, 3, 4, 8, 12, 16),
+            evid = c(1, 0, 0, 0, 1, 6, 0, 0, 0, 0),
+            amt = c(100, 0, 0, 0, 25, 0.6, 0, 0, 0, 0),
+            cmt = c("depot", rep("central", 3), "depot", "depot", rep("central", 4))
+          )
+        )
+      })
+    )
+    .expectPairs(.run(.M, .p3, .evDM))
+    .expectPairs(.run(.Mb, .p3, .evDM))
+    .evR2 <- .ev3(
+      function(t) data.frame(time = t, evid = 6, amt = 0.6, cmt = "depot"),
+      at = list(c(0.4, 4), 1, c(0.5, 7))
+    )
+    .expectPairs(.run(.M, .p3, .evR2))
+    # the multiply at the last observation's time
+    .evRL <- .ev3(function(t) data.frame(time = t, evid = 6, amt = 0.6, cmt = "depot"), at = list(16, 14, 20))
+    .expectPairs(.run(.M, .p3, .evRL))
+    # a bioavailability that reads one direction only, the other a state's tangent only
+    .M1 <- .mk("f(depot) = exp(0.4*ecl)")
+    .expectPairs(.run(.M1, .p3, .evRM))
+    .M2 <- .mk(c("f(depot) = exp(0.3*eka + 0.2*ecl)", "f(central) = exp(-0.4*eka)"))
+    .evRB <- .ev3(function(t) data.frame(time = t, evid = 6, amt = c(0.6, 1.4), cmt = c("depot", "central")))
+    .expectPairs(.run(.M2, .p3, .evRB))
     .evS <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
     # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
