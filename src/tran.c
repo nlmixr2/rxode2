@@ -600,7 +600,7 @@ void reset(void) {
   tb.si     = R_Calloc(MXDER, int);
   tb.sin    = R_Calloc(MXDER, int);
   tb.idi	= R_Calloc(MXDER, int);
-  tb.if0	= R_Calloc(MXDER, int);
+  tb.if0	= rxMemTag(fixed, R_Calloc(MXDER, int));
   tb.strValI= R_Calloc(MXDER, int);
   tb.strValII= R_Calloc(MXDER, int);
   tb.strCmpN= R_Calloc(MXDER, int);
