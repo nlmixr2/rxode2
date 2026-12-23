@@ -86,6 +86,22 @@ rxTest({
       .p3,
       .mkEv(function(.i) et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1))
     )))
+    # ss = 3 (`sweepLagSs` of .rxAdjointDoseFixes() covers it too): a bolus and an infusion after a first dose
+    .expectPairs(suppressWarnings(.run(
+      .Md,
+      .p3,
+      .mkEv(function(.i) {
+        et(amt = 50, cmt = "depot") |> et(time = c(3, 4.5, 7)[.i], amt = 100, cmt = "depot", ii = 12, ss = 3)
+      })
+    )))
+    .expectPairs(suppressWarnings(.run(
+      .Mc,
+      .p3,
+      .mkEv(function(.i) {
+        et(amt = 50, cmt = "depot") |>
+          et(time = c(3, 4.5, 7)[.i], amt = 100, rate = 40, cmt = "central", ii = 12, ss = 3)
+      })
+    )))
   })
 
   test_that("ss = 2 doses: the added regimen's own steady state", {
