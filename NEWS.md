@@ -2196,6 +2196,10 @@
   without a warning.  A classic stop no longer counts as closing a started
   steady-state record at its own time, nor an `addl` repeat stop any start
   at its time (#2782).
+- In a classic table whose rows run backwards in time, an infusion start later
+  than a grouped `addl` infusion's stop row no longer counts as a start that
+  stop may belong to: the infusion's repeats pair as its rows do, without a
+  warning, and solve as the matching dose rows (#2817).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
