@@ -2162,6 +2162,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A fixed-duration infusion cancelled by a steady-state dose or an `evid = 3`
+  reset no longer hands its rate to the stop of a later steady-state infusion
+  into the same compartment; that stop removed the cancelled infusion's rate
+  and left the compartment at a wrong, often negative, rate (#2753).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an

@@ -6521,6 +6521,7 @@ void handleSS(int *neq,
     if (doSS2 && _esOn()) rxMemAssign(fixed, esRate0, ind->InfusionRate, ind->InfusionRate + neq[0]);
     // First Reset
     cancelRunningInfusionStops(ind, rx, op, *i, neq[0], -1);
+    dropInfDurOn(ind);
     if (!rx->ss2cancelAllPending && doSS2) {
       // the pending stops of running steady-state infusions are kept too
       for (j = neq[0]; j--;) cancelRunningExtraInfusionStops(ind, j, startTimeD);
