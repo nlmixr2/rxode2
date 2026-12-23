@@ -11742,7 +11742,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           const bool _ssRec = rk4sIsSsFlag(_wh0), _ssIgn = _ssRec && rk4sStopIgnored(ind, ind->ix[i]);
-          if (_ssRec && !_ssIgn && getDose(ind, ind->ix[i]) >= 0.0) {   // (not an infusion's stop)
+          if (_ssRec && !_ssIgn && (_whI == 0 || getDose(ind, ind->ix[i]) >= 0.0)) {   // (not an infusion's stop)
             rk4sCutModeledWindows(infusRec, rec.nStep());
             _ssAppliedT = xout; _ssAppliedRt = getAllTimes(ind, ind->ix[i]);
             rxMemAssign(adjointSweep, _ssIgn0, ind->ignoredDoses, ind->ignoredDoses + ind->ignoredDosesN[0]);

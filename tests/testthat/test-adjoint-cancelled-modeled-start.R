@@ -66,4 +66,13 @@ rxTest({
       ss2 = list(txt = .txt, ev = .cmsDepot(.first, 2, ii = 12, ss = 2), p = .cmsPD)
     ))
   })
+
+  test_that("a running modeled infusion cancelled by a steady-state bolus of a negative amount", {
+    .txt <- paste0(.cmsBase, .cmsDur)
+    .neg <- function(ev) et(ev, amt = -10, cmt = "depot", time = 2, ii = 12, ss = 1) |> et(c(1, 3, 6.4, 9))
+    .cmsExpectFd(list(
+      plain = list(txt = .txt, ev = .neg(.cmsInf(-2, 0)), p = .cmsPD),
+      ss1 = list(txt = .txt, ev = .neg(.cmsInf(-2, 0, ii = 12, ss = 1)), p = .cmsPD)
+    ))
+  })
 })
