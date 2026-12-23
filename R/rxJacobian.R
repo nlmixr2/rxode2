@@ -456,6 +456,26 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero
 }
 
+# An initial condition that reads another state (`b(0) <- 2*a`) reads that state's own
+# initial condition: put it in before differentiating, as .rxAdjointExpand() does
+.rxSensIniSubs <- function(model, state) {
+  # in the model's order: an initial condition reads only those set before it
+  .norm <- strsplit(rxNorm(model$..mv), "\n", fixed = TRUE)[[1]]
+  .pos <- vapply(state, function(.s) match(TRUE, startsWith(.norm, paste0(.s, "(0)=")), nomatch = 0L), integer(1))
+  .set <- character(0)
+  for (.s in state[order(.pos)][sort(.pos) > 0L]) {
+    .nm <- paste0("rx_", .s, "_ini_0__")
+    .ini <- get0(.nm, envir = model, inherits = FALSE)
+    if (inherits(.ini, "Basic")) {
+      for (.p in .set) {
+        .ini <- symengine::subs(.ini, symengine::S(.rxSEres(.p)), get(paste0("rx_", .p, "_ini_0__"), envir = model))
+      }
+      assign(.nm, .ini, envir = model)
+    }
+    .set <- c(.set, .s)
+  }
+}
+
 # Structural pattern of the first-order sensitivity states, from the model's
 # expression graph and without differentiating: a logical matrix, states x vars,
 # FALSE where d(state)/d(var) is zero for sure.  An entry is TRUE when the state's
@@ -869,6 +889,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .s0se <- rep(NA_character_, nrow(.grd))
     ## the shared text (not with a delay())
     .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
+    .rxSensIniSubs(model, .state)
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
     if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
