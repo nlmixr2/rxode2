@@ -25,7 +25,7 @@ static int cb(rx_solving_options_ind *ind, int id, void *ctx) {
   return 0;
 }
 // [[Rcpp::export]]
-void adjArm(SEXP ptrs, int nsub, bool thread) {
+void adjArm(SEXP ptrs, int nsub, bool thread = false) {
   iniRxodePtrs0(ptrs);
   tapeRows = (rows_f) R_GetCCallable("rxode2lincmt", "linCmtAdjTapeRows");
   calls.assign((size_t)nsub, 0);
