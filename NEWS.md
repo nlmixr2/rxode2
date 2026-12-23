@@ -685,14 +685,20 @@
 
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
-  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and
-  `lag()`, `lead()`, `first()`, `last()` and `diff()` of a value that depends on a sensitivity parameter, are
-  refused with a message.
+  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and a
+  derivative that still has to read another record, are refused with a message.
 
 - The derivative of `x %% y` to `y` is `-trunc(x/y)`; it was 0, so sensitivities of a model with an estimated
   divisor were wrong.  As for `floor()`, this is the derivative between the jumps of `%%`: a jump that moves
   with a parameter (`t %% p`) adds no term to the sensitivities.
 
+- Sensitivities: `first()`, `last()`, `lag()`, `lead()` and `diff()` of a parameter have their derivative
+  (1, and 0 for `diff()`); it was 0, or the model did not build.  A variable that `lag()` keeps as a symbol
+  is followed to its definition before an `f()`, `alag()`, `rate()`, `dur()` or `mtime()` expression is
+  differentiated; where that has no derivative it is an error.
+- Sensitivities: comparisons in an event expression (also inside `max()`) have their locally constant
+  derivative, constants are folded with the model's `round()` and `%%`, the incomplete gamma derivatives
+  are right in the upper tail and for large shapes, and the GPU keeps a small shape positive.
 - `rxFromSE()` keeps the operands of `%%` together (`rxMod(x+1,3)` was written as `x+1%%3`).
 
 - `rxS()` no longer swaps the two arguments of `lowergamma()` and `uppergamma()`, so their sensitivities are

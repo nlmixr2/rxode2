@@ -736,13 +736,34 @@
 })
 
 ## lowergamma(a, z) = gamma(a)*gammap(a, z) and uppergamma(a, z) =
-## gamma(a)*gammaq(a, z); d/dz is +/- z^(a-1)*exp(-z)
+## gamma(a)*gammaq(a, z); d/dz is +/- z^(a-1)*exp(-z), in log space since z^(a-1)
+## alone can overflow
+.rxIncGammaDz <- function(a, z) {
+  paste0(
+    "ifelse((",
+    z,
+    ")>0, exp(((",
+    a,
+    ")-1)*log(",
+    z,
+    ")-(",
+    z,
+    ")), ",
+    "(",
+    z,
+    ")^((",
+    a,
+    ")-1)*exp(-(",
+    z,
+    ")))"
+  )
+}
 .rxD$lowergamma <- list(
   function(a, z) {
     paste0("(lowergamma(", a, ",", z, ")*digamma(", a, ")+gamma(", a, ")*gammapDera(", a, ",", z, "))")
   },
   function(a, z) {
-    paste0("((", z, ")^((", a, ")-1)*exp(-(", z, ")))")
+    .rxIncGammaDz(a, z)
   }
 )
 .rxD$uppergamma <- list(
@@ -750,7 +771,7 @@
     paste0("(uppergamma(", a, ",", z, ")*digamma(", a, ")-gamma(", a, ")*gammapDera(", a, ",", z, "))")
   },
   function(a, z) {
-    paste0("(-(", z, ")^((", a, ")-1)*exp(-(", z, ")))")
+    paste0("(-", .rxIncGammaDz(a, z), ")")
   }
 )
 

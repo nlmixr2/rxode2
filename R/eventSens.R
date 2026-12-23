@@ -1084,28 +1084,78 @@
   )
 }
 
-#' Refuse the derivative of a function that reads another record
+#' Follow the variables that lag() keeps as symbols
 #'
-#' The derivative table holds 0 for first()/last()/diff() (and there is no rule
-#' for lag()/lead()), so an argument that moves with a parameter would be lost
-#' without a message once rxFromSE() writes the derivative.  symengine still
-#' shows it as `Derivative(first(k), k)`.
+#' A variable that lag()/first()/... read, or that is assigned from them
+#' (`z = first(k)`), stays a symbol in the symengine model, so a derivative
+#' taken through it would be 0 without a message.  Its definition is put in its
+#' place.  Refused: a reassigned one, and the history of a variable that is not
+#' constant (`lag(z)` with `z = 2 * k`), which has no derivative here.
 #'
-#' @param d symengine derivative
-#' @return `d`
+#' @param model symengine model environment
+#' @param sym symengine expression that is going to be differentiated
+#' @param by symbols it is differentiated by (`t` is never one); by default
+#'   `model$..followBy`, or else every symbol
+#' @return `sym` with those symbols replaced by their definitions
 #' @noRd
-.rxEventSensNoHist <- function(d) {
-  .re <- "Derivative\\((lag|lead|diff|first|last)0?\\("
-  .txt <- as.character(d)
-  if (grepl(.re, .txt)) {
+.rxSEfollow <- function(model, sym, by = get0("..followBy", envir = model, inherits = FALSE)) {
+  .def <- get0("..laggedDef", envir = model, inherits = FALSE)
+  if (length(.def) == 0L || !inherits(sym, "Basic")) {
+    return(sym)
+  }
+  .no <- function(v) {
     stop(
-      "event sensitivities cannot differentiate ",
-      sub(paste0("^.*?", .re, ".*$"), "\\1()", .txt, perl = TRUE),
-      " in f()/alag()/rate()/dur()/mtime(): it reads another record",
+      "sensitivities cannot differentiate through '",
+      v,
+      "', which lag()/first()/diff() read: ",
+      "it is reassigned, or the history of a variable that is not constant",
       call. = FALSE
     )
   }
-  d
+  .moves <- function(v) {
+    any(vapply(
+      .def[names(.def) == v],
+      function(d) {
+        .free <- .rxEventSensFreeSyms(symengine::S(d))
+        # a definition through other kept variables moves with what they move with
+        .kept <- setdiff(intersect(.free, names(.def)), v)
+        length(if (is.null(by)) setdiff(.free, "t") else intersect(.free, by)) > 0L ||
+          any(vapply(.kept, .moves, logical(1)))
+      },
+      logical(1)
+    ))
+  }
+  # asked before every replacement: it reaches into the history calls too
+  .re <- "(?<![A-Za-z0-9_.])(lag|lead|diff|first|last)0?\\(([A-Za-z0-9_.]+)"
+  .checkHist <- function(sym) {
+    .txt <- as.character(sym)
+    for (.v in unique(sub(".*\\(", "", unlist(regmatches(.txt, gregexpr(.re, .txt, perl = TRUE)))))) {
+      if (.v %in% names(.def) && .moves(.v)) .no(.v)
+    }
+  }
+  for (.i in seq_len(length(.def) + 1L)) {
+    .checkHist(sym)
+    .free <- .rxEventSensFreeSyms(sym)
+    .z <- intersect(.free, names(.def))
+    .snap <- grep("^rx_(lag|lead|diff)0?v[0-9]+_", .free, value = TRUE)
+    if (length(.snap) > 0L) {
+      .v <- sub("^rx_(lag|lead|diff)0?v[0-9]+_", "", .snap[1])
+      if (.moves(.v)) .no(.v)
+    }
+    if (length(.z) == 0L) {
+      break
+    }
+    .z <- .z[1]
+    if (sum(names(.def) == .z) > 1L || .i > length(.def)) {
+      if (.moves(.z)) {
+        .no(.z)
+      }
+      break
+    }
+    sym <- symengine::subs(sym, symengine::Symbol(.z), symengine::S(.def[[.z]]))
+  }
+  .checkHist(sym)
+  sym
 }
 
 #' Total derivative of one dosing-parameter expression wrt a parameter
@@ -1126,13 +1176,13 @@
   ## assign symengine results before rxFromSE (NSE capture; see R/dde.R)
   .tot <- NULL
   if (.rxSEres(param) %in% .vars) {
-    .tot <- .rxEventSensNoHist(symengine::D(sym, .rxSEres(param)))
+    .tot <- symengine::D(sym, .rxSEres(param))
   }
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dl <- .rxEventSensNoHist(symengine::D(sym, .rxSEres(.l)))
+    .dl <- symengine::D(sym, .rxSEres(.l))
     .dlTxt <- rxFromSE(.dl)
     if (.dlTxt != "0" && .dlTxt != "0.0") {
       .S <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", param, "__"))
@@ -1232,14 +1282,14 @@
   .tot <- NULL
   ## direct partial wrt q
   if (.rxSEres(q) %in% .vars) {
-    .tot <- .rxEventSensNoHist(symengine::D(.dgp, .rxSEres(q)))
+    .tot <- symengine::D(.dgp, .rxSEres(q))
   }
   ## state-coupling: d/dx_l * S^q_l
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dxl <- .rxEventSensNoHist(symengine::D(.dgp, .rxSEres(.l)))
+    .dxl <- symengine::D(.dgp, .rxSEres(.l))
     if (rxFromSE(.dxl) %in% c("0", "0.0")) {
       next
     }
@@ -1253,7 +1303,7 @@
     if (!(.Spl %in% .vars)) {
       next
     }
-    .dSpl <- .rxEventSensNoHist(symengine::D(.dgp, symengine::Symbol(.Spl)))
+    .dSpl <- symengine::D(.dgp, symengine::Symbol(.Spl))
     if (rxFromSE(.dSpl) %in% c("0", "0.0")) {
       next
     }
@@ -1286,14 +1336,14 @@
   .tot <- NULL
   ## direct partial wrt r
   if (.rxSEres(r) %in% .vars) {
-    .tot <- .rxEventSensNoHist(symengine::D(.dgpq, .rxSEres(r)))
+    .tot <- symengine::D(.dgpq, .rxSEres(r))
   }
   ## state-coupling: d/dx_l * S^r_l
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dxl <- .rxEventSensNoHist(symengine::D(.dgpq, .rxSEres(.l)))
+    .dxl <- symengine::D(.dgpq, .rxSEres(.l))
     if (rxFromSE(.dxl) %in% c("0", "0.0")) {
       next
     }
@@ -1307,7 +1357,7 @@
     if (!(.Spl %in% .vars)) {
       next
     }
-    .dSpl <- .rxEventSensNoHist(symengine::D(.dgpq, symengine::Symbol(.Spl)))
+    .dSpl <- symengine::D(.dgpq, symengine::Symbol(.Spl))
     if (rxFromSE(.dSpl) %in% c("0", "0.0")) {
       next
     }
@@ -1321,7 +1371,7 @@
     if (!(.Sql %in% .vars)) {
       next
     }
-    .dSql <- .rxEventSensNoHist(symengine::D(.dgpq, symengine::Symbol(.Sql)))
+    .dSql <- symengine::D(.dgpq, symengine::Symbol(.Sql))
     if (rxFromSE(.dSql) %in% c("0", "0.0")) {
       next
     }
@@ -1335,7 +1385,7 @@
     if (!(.Spql %in% .vars)) {
       next
     }
-    .dSpql <- .rxEventSensNoHist(symengine::D(.dgpq, symengine::Symbol(.Spql)))
+    .dSpql <- symengine::D(.dgpq, symengine::Symbol(.Spql))
     if (rxFromSE(.dSpql) %in% c("0", "0.0")) {
       next
     }
@@ -1361,8 +1411,13 @@
 #' @noRd
 .rxEventSensFromSE <- function(x) {
   .old <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
   .rxSEstate$stepZeroD <- TRUE
-  on.exit(.rxSEstate$stepZeroD <- .old)
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .old
+    .rxSEstate$parHistD <- .oldHist
+  })
   .x <- rxFromSE(x) # NSE: a plain variable
   if (.x == "0" || .x == "0.0") {
     return("0")
@@ -1631,6 +1686,17 @@
   if (is.null(map)) {
     return(NULL)
   }
+  # these are read at events: every comparison (also inside max() or abs()) has
+  # its locally constant derivative, not the smoothed one
+  # history functions of a parameter have its derivative (.rxSEparHistD())
+  .oldStep <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$stepZeroD <- TRUE
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .oldStep
+    .rxSEstate$parHistD <- .oldHist
+  })
   # numeric defaults (`lg <- 0.3`) stay symbolic so their derivatives survive
   # lazy: the costly symbolic load runs only if a modeled alag/F/rate/dur reads it
   delayedAssign(".model", .rxLoadPrune(obj, doConst = FALSE))
@@ -1648,6 +1714,7 @@
   ## a parameter) up to the model's highest sensitivity order.  The alag() in D
   ## reads its parameters as alag() does (rxEsAtDose_v)
   .fExclude <- .rxSEres(c(.states, .params))
+  .follow <- function(sym) .rxSEfollow(.model, sym, by = .fExclude)
   .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)), .fExclude)
   .fOrd <- if (!is.null(map$map3)) {
     3L
@@ -1657,11 +1724,11 @@
     1L
   }
   .symOf <- function(symName, nm, kind) {
-    .sym <- get(symName, envir = .model)
+    .sym <- .follow(get(symName, envir = .model))
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
-    .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
+    .l <- .rxEventSensLagAtDose(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)), .fExclude)
     .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
@@ -2101,7 +2168,9 @@
   .states <- map$states
   .params <- map$sensParams
   .q2 <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
-  .rhs <- lapply(.vars, function(.v) get(paste0("rx__mtimeRhs_", .v, "__"), envir = model))
+  .rhs <- lapply(.vars, function(.v) {
+    .rxSEfollow(model, get(paste0("rx__mtimeRhs_", .v, "__"), envir = model), by = .rxSEres(c(.states, .params)))
+  })
   .d1 <- .d2 <- .val <- NULL
   .mtUsed <- character(0)
   for (.k in seq_along(.vars)) {

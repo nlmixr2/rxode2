@@ -329,6 +329,11 @@ static inline double rxShapeStep(double a) {
 
 extern "C" double gammapDera(double a, double z) {
   double h = rxShapeStep(a);
+  // in the upper tail P rounds to 1: difference Q = 1 - P
+  if (z > a + 1.0) {
+    RX_RICHARDSON(gamma_q(a - h, z), gamma_q(a + h, z),
+                  gamma_q(a - 0.5 * h, z), gamma_q(a + 0.5 * h, z), h);
+  }
   RX_RICHARDSON(gamma_p(a + h, z), gamma_p(a - h, z),
                 gamma_p(a + 0.5 * h, z), gamma_p(a - 0.5 * h, z), h);
 }
