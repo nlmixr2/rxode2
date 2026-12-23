@@ -9439,11 +9439,9 @@ static bool rk4sSsSingular(const double *A, int n, const std::vector<char> &skip
   }
   return false;
 }
-// The periods of the search, from its own start: y, the state at the start of each (and len, the lengths of a
-// continuous
-// infusion's stretches), end: the state after the last.  They are plain ones, their number is the solve's own when it
-// is
-// known (adjSsSearch::n, time); an accelerated search (n = 0) is followed until its periods settle.
+// The periods of the search, from its own start: y, the state at the start of each (and len, the lengths of the
+// stretches of a continuous infusion), end: the state after the last.  They are plain ones; their number is the solve's
+// own when it is known (adjSsSearch::n, time), an accelerated search (n = 0) is followed until its periods settle.
 // The FIRST period starts from the state before the dose: no dose precedes it, so it has no dose term, while every
 // later one starts with the regimen's dose added (D).  run() false: the periods could not be followed; else the
 // caller has to check endsAll(), that they lead to the solved state.  In both cases there is no derivative to be had
@@ -9494,8 +9492,7 @@ struct rk4sSsPath {
   }
 };
 // Whether the solved state Y is the steady state, which (I - M)^-1 and J^-1 need; if not, follow the search
-// (rk4sSsPath)
-// or decline.  It is when the Newton step d to the steady state is small against the tolerances of the solve
+// (rk4sSsPath) or decline.  It is when the Newton step d to the steady state is small against the solve's tolerances
 // (which stops at a small change per period, not at a small distance)
 static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const double *d, int n) {
   for (int i = 0; i < n; ++i) {
