@@ -242,6 +242,12 @@ struct rk4sTanEng : rk4sTan {
       rxAdjCovAtRecord(1); calc_lhs(cSub, t, A.data(), ind->lhs); rxAdjCovAtRecord(0); });
     return ind->lhs;
   }
+  const double *tabAt(double t, const double *y) {
+    rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(y, y + nBase, A.begin());
+    at(cur, rec[cur].post, [&] { calc_lhs(cSub, t, A.data(), ind->lhs); });
+    return ind->lhs;
+  }
+  template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
   // the dF block of record i at its landing time, kept; its dlag block as the solve read alag()
   const double *F(int i) {
     std::vector<double> &b = rec[i].F;

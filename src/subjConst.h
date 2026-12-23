@@ -80,7 +80,7 @@ static inline int scIsStateName(const char *s, int len) {
   static const char *prefixes[] = {
     "__DDtStateVar_", "__PDStateVar_", "_rxDelay", "_rxTte", "_tad", "_tafd",
     "_tlast", "_tfirst", "_dose", "_podo", "_transit", "_obs", "_mix",
-    "_getParCov", "linCmt", "_rxTlS", NULL
+    "_getParCov", "rxCovSlope_", "linCmt", "_rxTlS", NULL
   };
   for (int k = 0; names[k] != NULL; ++k) {
     if ((int)strlen(names[k]) == len && !strncmp(names[k], s, len)) return 1;

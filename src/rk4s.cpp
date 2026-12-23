@@ -110,9 +110,8 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    int idx = -1;   // sorted position of the record whose alag() moves it
                    size_t n0 = 0;        // type 13: where the entries of its record begin
                    rxAdjVec xm, xp, ir;
+                   const char *why = NULL;   // why amtFt cannot be formed (NULL: it is)
                    rxAdjVec fxT; };   // type 11 with no step after it: J[:,cmt] at its own state
-// d(F amt)/dt of a dose landing at t (lsoda_adjoint.cpp), the same term liblsodaadj adds to the lag
-double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
 // type 13: the place of record src among the events of its step, for the record list (rk4sTan); what the list does
 // not take stays in the record's own entries, and the entries of what it takes have type -1.
 // The state whose on flag holds for state i: a compartment that is off holds its eta tangents too (NULL: each its own)
@@ -134,6 +133,9 @@ struct rk4sTan {
 // (a net-zero copy: -F amt; a copy over the source's window: f(T) A less what it infused; a stop-only bolus: f(T) A) at the stop, whose time moves
 // with the parameters by dt_p = raw dF[src] + pre dRate[src]: mu += amt dF[cmt] lam[cmt]  (amt: the raw amount of the jump),
 // mu -= (lam^T J[:,cmt]) amtF dt_p, and mu -= wT dRate[cmt] lam[cmt] (a copy's own infusion over the window, W per unit).
+// d(F amt)/dt of a dose landing at t (lsoda_adjoint.cpp), the same term liblsodaadj adds to the lag
+double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int cmt, double amt, double t, double *y,
+                      const char **why);
 
 // Per-event steady-state sensitivities dY_ss/dp (nBase x np each, empty when unavailable).
 typedef std::vector<rxAdjVec, rxAdjAlloc<rxAdjVec> > rk4sSsMats;
@@ -593,8 +595,8 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
 // d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads time or a covariate.
 static void rk4sDoseAmtFt(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, rk4s_dose &d,
                           double t, double *y) {
-  if ((d.type != 0 && d.type != 5 && d.type != 6) || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return;
-  d.amtFt = lsAdjDoseAmtFt(rx, ind, d.ni, d.cmt, d.type == 0 ? d.amt : d.raw, t, y);
+  if (d.type != 0 && d.type != 5 && d.type != 6) return;
+  d.amtFt = lsAdjDoseAmtFt(rx, ind, ind->idx, d.ni, d.cmt, d.type == 0 ? d.amt : d.raw, t, y, &d.why);
 }
 
 // Modeled-lag transversality of dose-like record di (see rk4sApplyEventJumps).
@@ -12827,6 +12829,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
   const bool backward = adj && !localBadSolve && ind->err == 0;
   if (backward && tanWhy == NULL) tanWhy = tan.finish(rec.nStep(), doseRec, infusRec);
+  // what the list does not take
+  for (const rk4s_dose &d : doseRec) if (backward && tanWhy == NULL && d.type >= 0 && d.type != 13) tanWhy = d.why;
+  for (int k = 0; backward && tanWhy == NULL && k < ind->n_all_times; ++k)
+    if (!tan.on || !tan.jl.takes(k)) tanWhy = rxAdjInfTimeWhy(rx, ind, k);
   if (backward && tanWhy != NULL) rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, tanWhy);
   else if (backward) {
     if (tan.on) rec.tan = &tan;

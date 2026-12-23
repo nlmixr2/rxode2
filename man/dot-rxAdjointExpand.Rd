@@ -15,7 +15,8 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE
+  stiffSp = FALSE,
+  timeCovs = NULL
 )
 }
 \arguments{
@@ -42,10 +43,6 @@ Hessian-vector products to the companion.}
 \code{hvp}) as companion outputs \verb{rx__hessO_<a>_<b>__} (upper triangle).  An
 integer keeps only the leading \code{hess} base states and also returns
 \code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
-
-\item{outputs1}{further output expressions whose gradients alone (over the base states and \code{calcSens}) join
-the Jacobian companion (\code{jacComp}), after those of \code{outputs}: an engine then forms a seed set's cover and
-explicit terms from output seeds}
 
 \item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with
 \code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve

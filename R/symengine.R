@@ -378,6 +378,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD",
   "rxDelayD2",
   "rxDelayD3",
+  "rxCovSlope",
   "crossDot",
   "crossBefore",
   "tend",
@@ -468,6 +469,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD",
   "rxDelayD2",
   "rxDelayD3",
+  "rxCovSlope",
   "rxTBSi"
 )
 
@@ -3167,7 +3169,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     identical(x[[1]], quote(`delay`)) ||
       identical(x[[1]], quote(`rxDelayD`)) ||
       identical(x[[1]], quote(`rxDelayD2`)) ||
-      identical(x[[1]], quote(`rxDelayD3`))
+      identical(x[[1]], quote(`rxDelayD3`)) ||
+      identical(x[[1]], quote(`rxCovSlope`))
   ) {
     return(.rxToSEDelay(x, envir = envir, progress = progress, isEnv = isEnv))
   } else if (identical(x[[1]], quote(`tafd`))) {
@@ -4618,6 +4621,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       return(paste0("rxDelayD2(", .rxFromSE(x[[2]]), ", ", .rxFromSE(x[[3]]), ")"))
     } else if (identical(x[[1]], quote(`rxDelayD3`))) {
       return(paste0("rxDelayD3(", .rxFromSE(x[[2]]), ", ", .rxFromSE(x[[3]]), ")"))
+    } else if (identical(x[[1]], quote(`rxCovSlope`))) {
+      return(paste0("rxCovSlope(", .rxFromSE(x[[2]]), ", ", .rxFromSE(x[[3]]), ")"))
     } else if (identical(x[[1]], quote(`polygamma`))) {
       if (length(x) == 3) {
         .a <- .rxFromSE(x[[2]])

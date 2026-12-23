@@ -10757,8 +10757,15 @@ static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
   return 1;
 }
 
+// the number of time rows after the dlag block (the marker rx__adjTime_<n>__ of .rxAdjointExpand()); 0: none
+static int rxAdjTimeRows(CharacterVector &lhs) {
+  int n = 0;
+  for (int i = lhs.size(); i-- > 0;)
+    if (strncmp(CHAR(lhs[i]), "rx__adjTime_", 12) == 0) return sscanf(CHAR(lhs[i]) + 12, "%d", &n) == 1 ? n : 0;
+  return 0;
+}
 // companion-carried blocks: offsets past the lhs; 0 (filled) or 2 (refused)
-static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
+static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int nTime, int *lay, int *why) {
   // liblsodaadj, and the one-step discrete-adjoint methods (src/rk4s.cpp) that read the companion the same way
   if (method != 202 && method != 0 && !(method >= 200 && !rxAdjDenseOnly(method))) { if (why) *why = 3; return 2; }
   if (method != 202 && method != 0) {   // a one-step method without a registered Jacobian companion has nothing to read
@@ -10772,7 +10779,7 @@ static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int n
   for (int b = 0; b < 4; ++b) {
     if (!(mask & (1 << b))) continue;
     lay[_slot[b]] = _o;
-    _o += (b == 2 ? 2 : 1) * nBase * np;   // (drate: rate() and dur() rows)
+    _o += (b == 2 ? 2 : 1) * nBase * np + (b == 1 ? nTime : 0);   // (drate: rate() and dur() rows)
   }
   // bit 4: the stiff one-step methods' dJ/dtheta (nBase^2 np) and dJ/dy (nBase^3) blocks
   if (mask & 16) { lay[6] = _o; _o += nBase * nBase * np; lay[7] = _o; _o += nBase * nBase * nBase; }
@@ -10799,7 +10806,7 @@ static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nB
     return 2;
   }
   if (mask < 0) return 0;
-  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, rxAdjTimeRows(lhs), lay, why);
 }
 
 // a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
@@ -10817,7 +10824,7 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
-// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents, see below), nBase, np,
+// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents and + 32 with time rows, see below), nBase, np,
 // fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
@@ -10843,6 +10850,7 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
   const int rc = rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
+  if (rc == 0 && lay[11] >= 0 && rxAdjTimeRows(_adjLhs) > 0) lay[0] |= 32;   // (time rows after the dlag block)
   // the marker of tangent states (.rxAdjointExpand()): + 4, and + 8 in a model without f(), alag(), rate() and dur(),
   // + 16 in one with an eta in one of those (the etas are the last parameters then)
   for (int i = _adjLhs.size(); rc == 0 && i-- > 0;)
