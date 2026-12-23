@@ -968,6 +968,17 @@ static inline double *fixedRateFState(int startRaw, rx_solve *rx, rx_solving_opt
   return ind->solve + rxEffNeq(ind, op) * getSortedPosition(ind, startRaw);
 }
 
+// The record _esLagPos() takes the covariates of: a fixed rate's stop without
+// doseAtRecord moves to its start only when it was timed again
+static inline int _esLagPosRecord(rx_solving_options_ind *ind, int raw, int whI) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  if (rx->doseAtRecord || whI == EVIDF_INF_DUR) return _esLagRecord(ind, raw);
+  if (whI != EVIDF_INF_RATE) return raw;
+  int rec = getLagNewindRecord(ind, raw);
+  int st = rec == raw ? -1 : getDoseNumberFromIndexAny(ind, rec);
+  return st >= 0 && isFixedRateStopReread(st, rx, ind) ? rec : raw;
+}
+
 // Sorted position of the record whose covariates alag() was read with to time the current
 // record, when that is another one (else -1): the start of a stop that was timed at it, as
 // doseAtRecord does (getLagRecord()) and f() for a data rate, given or pushed
@@ -979,16 +990,9 @@ static inline int _esLagPos(rx_solving_options_ind *ind) {
   }
   int raw = ind->idx >= ind->n_all_times ? -1 : ind->ix[ind->idx];
   if (raw < 0 || raw >= ind->n_all_times || !isDose(getEvid(ind, raw))) return -1;
-  int wh, cmt, wh100, whI, wh0, rec;
+  int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
-  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-  if (rx->doseAtRecord || whI == EVIDF_INF_DUR) {
-    rec = _esLagRecord(ind, raw);
-  } else {
-    rec = whI == EVIDF_INF_RATE ? getLagNewindRecord(ind, raw) : raw;
-    int st = rec == raw ? -1 : getDoseNumberFromIndexAny(ind, rec);
-    if (st < 0 || !isFixedRateStopReread(st, rx, ind)) return -1;
-  }
+  int rec = _esLagPosRecord(ind, raw, whI);
   return rec == raw ? -1 : getSortedPosition(ind, rec);
 }
 
