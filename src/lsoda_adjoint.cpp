@@ -143,6 +143,7 @@ struct lsAdjTlsT {
   std::vector<char> tanCmt;   // the pair sweep's tangent states (see lsTanSet): no state kept before a record into one
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
   std::vector<std::vector<double> > preR;   // (and the infusion rates then)
+  std::vector<int> tanI; std::vector<double> tanY;   // a tangent's own records: sorted position, the tangent before it
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 // (retired: the two-pass form with known costate rows is gone; the call is kept for the pointer table and does nothing)
@@ -203,7 +204,11 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active || !T.keepPre) return;
   if (T.ind != NULL && rec >= 0 && rec < T.ind->n_all_times &&
-      lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) return;
+      lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) {
+    int _wh, _cmt, _wh100, _whI, _wh0; getWh(getEvid(T.ind, T.ind->ix[rec]), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+    if (_cmt < n) { T.tanI.push_back(rec); T.tanY.push_back(y[_cmt]); }
+    return;
+  }
   T.preT.push_back(t); T.preI.push_back(rec); T.preY.emplace_back(y, y + n);
   if (T.ind != NULL) T.preR.emplace_back(T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
   else T.preR.emplace_back();
@@ -1520,9 +1525,37 @@ static void lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c
     else if (se >= 0) mlt.noT[f] = 1;   // (both are carried, neither second-order tangent is)
   }
 }
-// Tp: the recorded states before each record
-static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int rec, const lsAdjTlsT &Tp, int nBase,
-                      lsMultT &mlt) {
+// The tangents fam of c in z as they were before their part of the multiply record rec: a layout whose tangents are
+// base states has records of its own for them, which the event table may sort before c's at the same time.  The k-th
+// multiply of c goes with a tangent's k-th multiply (or replace) record then.  false: a tangent moved before rec
+// without one
+static bool lsMultPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &Tp, int rec, int c, const std::vector<int> &fam,
+                         std::vector<double> &z) {
+  auto at = [&](int i, int &cmt) -> int {   // the kind of record i when it is at rec's time (-1: it is not)
+    int _wh, _wh100, _whI, _wh0;
+    if (fabs(ind->timeThread[ind->ix[i]] - ind->timeThread[ind->ix[rec]]) > 1e-8) return -1;
+    if (isObs(getEvid(ind, ind->ix[i]))) return -1;
+    getWh(getEvid(ind, ind->ix[i]), &_wh, &cmt, &_wh100, &_whI, &_wh0);
+    return _whI;
+  };
+  int k = 0, cmt = -1;
+  for (int i = 0; i < rec; ++i) if (at(i, cmt) == EVIDF_MULT && cmt == c) ++k;
+  for (int v : fam) {
+    int seen = 0;
+    bool moved = false;
+    for (size_t q = 0; q < Tp.tanI.size() && seen <= k; ++q) {
+      const int kind = at(Tp.tanI[q], cmt);
+      if (kind < 0 || cmt != v) continue;
+      if (kind == EVIDF_MULT || kind == EVIDF_REPLACE) { if (seen++ == k && v < (int)z.size()) z[v] = Tp.tanY[q]; }
+      else if (Tp.tanI[q] < rec) moved = true;
+    }
+    if (seen <= k && (moved || seen > 0)) return false;
+  }
+  return true;
+}
+// Tp: the recorded states before each record; fam: the recorded tangents of c, and theirs
+static int lsMultPrep(rx_solving_options_ind *ind, const std::vector<int> &fam, const lsAdjPr &pr, const double *H,
+                      double raw, int c, int rec, const lsAdjTlsT &Tp, int nBase, lsMultT &mlt) {
   const int nd = pr.nDir;
   std::vector<double> g1, g2;
   lsMultRows(pr, H, raw, c, g1, g2);
@@ -1530,6 +1563,11 @@ static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int
   const std::vector<double> *zp = NULL;
   for (size_t i = 0; i < Tp.preI.size() && zp == NULL; ++i) if (Tp.preI[i] == rec) zp = &Tp.preY[i];
   if (zp == NULL || (int)zp->size() < nBase || c >= (int)zp->size()) return -1;
+  std::vector<double> zt;
+  if (!Tp.tanI.empty()) {
+    zt = *zp; zp = &zt;
+    if (!lsMultPreTan(ind, Tp, rec, c, fam, zt)) return -1;
+  }
   mlt.c = c; mlt.raw = raw; mlt.X = (*zp)[c];
   rxMemAssign(adjointSweep, mlt.m, nd, 0.0); rxMemAssign(adjointSweep, mlt.m2, (size_t)nd * nd, 0.0);
   rxMemAssign(adjointSweep, mlt.S, nd, 0.0); rxMemAssign(adjointSweep, mlt.T, (size_t)nd * nd, 0.0);
@@ -1581,6 +1619,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // and for a lagged dose that switches a compartment on)
   T.keepPre = (lsSeeded && (rk4sAdj().h2Dep == 3 || rk4sAdj().h2Dep == 2)) ||
               op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear();
+  T.tanI.clear(); T.tanY.clear();
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
@@ -2812,7 +2851,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     bool anyF = false;
     for (int e = pr.eF0; e < pr.eF1; ++e) anyF = anyF || (pr.h2[4 * e] - RXADJ_MROW) / nrw == E.cmt;
     if (!anyF || E.amt == 0.0 || !dosePrep(E, t, y)) return 0;
-    return lsMultPrep(pr, dpO.data() + pr.nB + sp.nJ, E.amt, E.cmt, E.rec, lsAdjTls, nBase, mlt);
+    return lsMultPrep(ind, lsFam[E.cmt], pr, dpO.data() + pr.nB + sp.nJ, E.amt, E.cmt, E.rec, lsAdjTls, nBase, mlt);
   };
   // The boluses into one compartment at one time move together under a lag time (the compartment's alag() is one
   // value) and add up: they are one bundle for lagPair.  n: the bundle's boluses (every event at the time, none an
@@ -3397,6 +3436,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const int nd = pr.nDir, nh1 = pr.nVar - pr.nB + 3;
         const std::vector<int> &par = rk4sAdj().pairPar;
         rxMemAssign(adjointSweep, mxPhi, nSet, 0.0);
+        bool fPar = np > 0 && op->adjDfOff >= 0;   // F of the compartment may read a parameter
+        if (fPar && virt) { fPar = false; for (const auto &q : sp.ds) fPar = fPar || (q.b == 0 && q.i / np == mlt.c); }
         for (int k = 0; k < nSet; ++k) {
           rxMemAssign(adjointSweep, dpW, nh1, 0.0);
           rxMemAssign(adjointSweep, mxGv, nd, 0.0); rxMemAssign(adjointSweep, mxQv, nd, 0.0);
@@ -3409,7 +3450,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const double nf = valZ(P, V, k, mlt.famS[f]);
             if (nf == 0.0) continue;
             if (mlt.noT[f]) prBad = true;
-            muBad = true;   // (the parameter terms of the tangent's jump, nf (m_p S_d + m_dp X), are not formed)
+            if (fPar) muBad = true;   // (the parameter terms of the tangent's jump, nf (m_p S_d + m_dp X), are not formed)
             s += nf * mlt.S[d]; mxPhi[k] += mlt.m[d] * nf;
             if (par[d] >= 0 && par[d] < nh1 - 3) dpW[1 + par[d]] += mlt.raw * nf * mlt.X;
             for (int e = 0; e < nd; ++e) {

@@ -318,7 +318,9 @@ rxTest({
           .c <- d$cmt[.i]
           .v <- function(...) {
             .e <- .fe[[.c]]
-            for (.w in c(...)) .e <- D(.e, .w)
+            for (.w in c(...)) {
+              .e <- D(.e, .w)
+            }
             d$amt[.i] * eval(.e, .p)
           }
           .mul <- d$evid[.i] == 6
@@ -363,6 +365,7 @@ rxTest({
         if (length(z) > length(.z1)) .text2(.F) else .zText(.F),
         "tka",
         slots = FALSE,
+        jac = FALSE,
         hvp = .eta,
         outputs = c(o1 = "central"),
         hess = TRUE
@@ -425,8 +428,27 @@ rxTest({
             },
             0
           )
+          # the gradient: finite differences over tka of the forward sensitivities
+          .f <- function(h) {
+            .q <- .p
+            .q$tka <- .q$tka + h
+            .e <- rbind(.d, .rows(.obs, 0, 0, "central"))
+            .s <- as.data.frame(rxSolve(
+              M$fw,
+              .q,
+              .e[order(.e$time, .e$evid == 0), ],
+              method = "liblsoda",
+              atol = 1e-13,
+              rtol = 1e-13,
+              atolSens = 1e-13,
+              rtolSens = 1e-13
+            ))
+            sum(.cv[, seq_along(.z1)] * as.matrix(.s[, M$zn]))
+          }
+          .fd <- function(h) (.f(h) - .f(-h)) / (2 * h)
           list(
             grad = as.vector(.r$grad[[1]][[1]]),
+            fd = (4 * .fd(5e-4) - .fd(1e-3)) / 3,
             pair = list(matrix(.r$pairK[[1]][[1]], 1)),
             ref = list(matrix(.ref, 1))
           )
@@ -446,24 +468,31 @@ rxTest({
       "f(depot) = exp(0.5*eka - 0.3*ecl + 0.1*eka*ecl)",
       c("f(depot) = exp(0.5*eka - 0.3*ecl + 0.4*tka*eka)", "f(central) = exp(0.2*ecl + 0.1*eka*ecl)")
     )
-    for (.F in .Fs) {
-      .M <- .mk(.F)
-      # seeds on the model states
-      for (.r in .go(.M, .F, .z1, .d, list(.st))) {
-        .expectPairs(.r[[1]])
-        expect_true(is.finite(.r[[1]]$grad))
-      }
-      # seeds on the tangents too: the rows are formed, the gradient lacks the tangents' first-order terms (NA)
-      for (.r in .go(.M, .F, .z2, .d, list(.st, .z1))) {
-        .expectPairs(.r[[1]])
-        expect_true(is.finite(.r[[1]]$grad))
-        .expectPairs(.r[[2]])
-      }
-      # a seed on a second-order tangent of the multiplied compartment: neither
-      .r <- .go(.M, .F, .z2, list(.d1), list("rx_as_depot_eka_ecl"))[[1]][[1]]
+    .ok <- function(.r) {
+      .expectPairs(.r)
+      expect_equal(.r$grad, .r$fd, tolerance = 1e-7)
+    }
+    .none <- function(.r) {
       expect_true(is.na(.r$grad))
       expect_true(all(is.na(.r$pair[[1]])))
     }
+    # F reads the directions alone: seeds on the model states, on either layout, and on their tangents too
+    .M <- .mk(.Fs[[1]])
+    for (.r in .go(.M, .Fs[[1]], .z1, .d, list(.st))) {
+      .ok(.r[[1]])
+    }
+    for (.r in .go(.M, .Fs[[1]], .z2, .d, list(.st, .z1))) {
+      .ok(.r[[1]])
+      .ok(.r[[2]])
+    }
+    # F reads the parameter as well: the tangents' first-order terms are not formed, so only seeds on the model states
+    .M <- .mk(.Fs[[2]])
+    for (.r in .go(.M, .Fs[[2]], .z1, .d, list(.st))) {
+      .ok(.r[[1]])
+    }
+    .r <- .go(.M, .Fs[[2]], .z2, list(.d1), list(.z1, "rx_as_depot_eka_ecl"))[[1]]
+    .none(.r[[1]])
+    .none(.r[[2]]) # (a seed on a second-order tangent of the multiplied compartment)
   })
 
   test_that("a multiply record together with a modeled rate, duration or bioavailability of the infusions: rows formed; a lag time on its compartment: NA", {
