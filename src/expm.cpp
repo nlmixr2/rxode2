@@ -1192,8 +1192,9 @@ static void indLinForcingJacFd(int cSub, rx_solving_options *op,
   }
 }
 
-// Whether a state is switched off: calc_jac then zeroes its row (codegen.c
-// cgJacOffRows) while ME() and IndF() keep it, so calc_jac - A is not f'
+// Whether a state is switched off: calc_jac (codegen.c cgJacOffRows), ME() and
+// IndF() then zero its row, and ME() also its column, which calc_jac does not,
+// so calc_jac - A is not f'
 static inline bool indLinAnyOff(const rx_solving_options_ind *ind, int neq) {
   if (ind == NULL || ind->on == NULL) return false;
   for (int i = 0; i < neq; ++i) if (ind->on[i] == 0) return true;

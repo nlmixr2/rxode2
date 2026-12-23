@@ -161,23 +161,44 @@ static inline void add_de(nodeInfo ni, char *name, char *v, int hasLhs, int from
   addLine(&(tb.de),"%s",v);
 }
 
-// The state (de index) whose sensitivity `v` is (rx__sens_<state>_BY_...,
-// first or second order), or -1.  The longest declared state name wins.
-static inline int sensBaseDe(const char *v) {
-  if (strncmp(v, "rx__sens_", 9) != 0) return -1;
-  const char *r = v + 9;
-  int best = -1;
-  size_t bestN = 0;
-  for (int j = 0; j < tb.de.n; j++) {
-    const char *s = tb.de.line[j];
-    size_t n = strlen(s);
-    if (n > bestN && strncmp(s, "rx__sens_", 9) != 0 && strncmp(r, s, n) == 0 &&
-        strncmp(r + n, "_BY_", 4) == 0) {
-      best = j;
-      bestN = n;
+// Set (rxAdjCompParseSet) while an adjoint Jacobian companion is translated: only there are the slots below plain
+// outputs.  A user model may name a state rx__jac_1__ and keeps its on / infusion-rate wrapper.
+static int rxAdjCompParse = 0;
+
+SEXP _rxode2_rxAdjCompParseSet(SEXP on) {
+  rxAdjCompParse = Rf_asLogical(on) == TRUE;
+  return R_NilValue;
+}
+
+// A Jacobian (rx__jac_<k>__) or second-derivative (rx__h2_<k>__) slot of a Jacobian companion
+static inline int isAdjCompSlot(const char *v) {
+  return rxAdjCompParse && (strncmp(v, "rx__jac_", 8) == 0 || strncmp(v, "rx__h2_", 7) == 0);
+}
+
+// The left-hand side and opening of the code line of d/dt(v) (the right-hand side follows)
+static inline void appendDdtHead(const char *v) {
+  int sensBase = sensBaseDe(v);
+  if (isAdjCompSlot(v)) {
+    // a Jacobian / second-derivative slot of an adjoint companion is a plain output: the engine evaluates the
+    // companion with every such slot on and no infusion, so the on / infusion-rate wrapper only costs
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = (", tb.id);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = (", tb.id);
+  } else if (sensBase >= 0) {
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(",
+            tb.id, tb.id, sensBase);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(",
+            tb.id, tb.id, sensBase);
+    if (tb.idu[tb.id] == 0) {
+      sAppend(&sb, "_IR[__DDT%d__] ", tb.id);
+      sAppend(&sbDt, "_IR[__DDT%d__] ", tb.id);
     }
+  } else if (tb.idu[tb.id] == 0){
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
+  } else {
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
   }
-  return best;
 }
 
 static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *pn, D_ParseNode *xpn) {
@@ -208,21 +229,7 @@ static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *p
     // A sensitivity state rx__sens_<state>_BY_... is frozen while <state> is
     // switched off (EVID 2, CMT < 0): <state> then stays at its initial value
     // whatever the parameters, so its sensitivities have zero derivative.
-    int sensBase = sensBaseDe(v);
-    if (sensBase >= 0) {
-      sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(", tb.id, tb.id, sensBase);
-      sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(", tb.id, tb.id, sensBase);
-      if (tb.idu[tb.id] == 0) {
-        sAppend(&sb, "_IR[__DDT%d__] ", tb.id);
-        sAppend(&sbDt, "_IR[__DDT%d__] ", tb.id);
-      }
-    } else if (tb.idu[tb.id] == 0){
-      sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
-      sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
-    } else {
-      sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
-      sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
-    }
+    appendDdtHead(v);
     tb.idu[tb.id]=1;
     aType(TDDT);
     aProp(tb.id);
