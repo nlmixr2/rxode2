@@ -77,7 +77,7 @@
 #'
 #' Served: a history value in `d/dt()` of a model whose records stay where they are.  A record whose time can move with
 #' a parameter (`alag()`, `rate()`, `dur()`, a switch time, and `f()`, which moves the stop of a data-rate infusion)
-#' stores its value for the next `lag()`, so the right-hand side jumps there, and `f()` of an infusion is read at several
+#' stores its value for the next `lag()`, so the right-hand side jumps there; `f()` of an infusion is read at several
 #' records; no sensitivity has those terms.  Whether the value does jump depends on the data, so the model stops here.
 #' A history call of a covariate inside an expression is not a history value: it is solved as before.
 #'
