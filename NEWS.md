@@ -12,7 +12,8 @@
 
 - The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
   record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
-  fewer instructions.  Results are bit-identical.
+  fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
+  which makes the gradient of a stiff model faster.  Results are bit-identical.
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
