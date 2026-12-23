@@ -3118,6 +3118,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // Continuous-infusion steady state (kind 2): that segment's y0 is the constant
   // Y_ss with dY_ss/dp = -J^{-1} df/dp, so its contribution per observation is
   // -(J^{-T} lam)^T df/dp.
+  lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind, clock and on flags
+  const lsSsScope _ni(ind, lsSsRec, sp);
   lsSsContInit(R, sp, xk, _lsSsT, ssY0, nBase);
 
   // ss==1 bolus / fixed-rate finite infusion: the missing IC is the monodromy
@@ -3131,8 +3133,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<double> y0(ssY0, ssY0 + nBase), ssScr;
     y0.resize(eff, 0.0);
     bool recorded = false; size_t lsSsOnSteps = 0;
-    lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
-    const lsSsScope _ni(ind, lsSsRec, sp);
     // the dose of an ss bolus: the last one at that time sets the steady state
     if (_lsSsBolusIi <= 0.0) {
       // an ss infusion: one start per time.  Several (the copies of a split ss infusion, a tangent state's dose) would be ONE grouped

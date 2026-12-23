@@ -143,7 +143,7 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
   })
 
   test_that("an off record with a steady-state dose", {
-    # on again before the end: the period runs with the on flags the solve ends with
+    # (the period runs with the on flags it was solved with)
     .expectFo(
       .two,
       et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
@@ -153,17 +153,14 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
       .p2,
       meth = c("rk4s", "dop853s")
     )
-    # never on again: an error, not a wrong value
-    .expectRefused(
-      rxSolveAdjointRk4(
-        .two,
-        et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
-          .rec(3, "-periph") |>
-          et(.obs),
-        params = .p2,
-        calcSens = names(.p2),
-        method = "rk4s"
-      )
+    # never on again
+    .expectFo(
+      .two,
+      et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
+        .rec(3, "-periph") |>
+        et(.obs),
+      .p2,
+      meth = c("rk4s", "dop853s")
     )
     # switched off before the steady-state dose and never on again
     .expectRefused(
