@@ -6180,7 +6180,7 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
   for (int q = 0; q < 2; ++q) {
     std::vector<double> y(n, probe[q]);
     rxDrawKeySet(ind, ix, RX_DRAW_INIS);   // (the draws of the call above: the probe takes none of its own)
-    u_inis(neq[1], y.data());
+    rxInisStart(ind, &rx_global, u_inis, y.data());
     rxDrawKeyClear(ind);
     for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSSsearch.current[j] = 0;
   }
@@ -6612,7 +6612,7 @@ void handleSS(int *neq,
         std::copy(op->inits, op->inits + nOde, yp);
       }
       rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-      u_inis(neq[1], yp); // Update initial conditions @ current time
+      rxInisStart(ind, rx, u_inis, yp);
       rxDrawKeyClear(ind);
     }
     if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis, ind, ind->ix[*i]);
