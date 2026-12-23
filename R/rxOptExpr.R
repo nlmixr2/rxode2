@@ -1547,6 +1547,7 @@ rxOptExpr <- function(
   parallel = 0L,
   expensive = getOption("rxode2.optExprExpensive", TRUE)
 ) {
+  force(x) # (a nested rxOptExpr() call is a call of its own, not a chunk of this one)
   .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
   if (.depth > 0L) {
     # a chunk of an outer call: one pass, the outer call iterates
