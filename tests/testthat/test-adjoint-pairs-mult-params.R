@@ -39,16 +39,8 @@ rxTest({
     .e[order(.e$time, .e$evid == 0), ]
   }
   .fwd <- function(m, p, ev) {
-    as.data.frame(rxSolve(
-      m,
-      p,
-      ev,
-      method = "liblsoda",
-      atol = 1e-13,
-      rtol = 1e-13,
-      atolSens = 1e-13,
-      rtolSens = 1e-13
-    ))
+    .tol <- list(atol = 1e-13, rtol = 1e-13, atolSens = 1e-13, rtolSens = 1e-13)
+    as.data.frame(do.call(rxSolve, c(list(m, p, ev, method = "liblsoda"), .tol)))
   }
   # the records `d` with those of the tangents after each: `M$fw` gives x and S before a multiply
   .jumps <- function(M, .F, d, z) {
@@ -85,10 +77,8 @@ rxTest({
         for (.l in .eta) {
           .r <- rbind(.r, .one(.tn(.c, .l, z), .v(.l) * .X))
           for (.d in .eta) {
-            .r <- rbind(
-              .r,
-              .one(.tn(.tn(.c, .l, z), .d, z), .v(.l, .d) * .X + .v(.l) * .S(.d) + .v(.d) * .S(.l))
-            )
+            .a <- .v(.l, .d) * .X + .v(.l) * .S(.d) + .v(.d) * .S(.l)
+            .r <- rbind(.r, .one(.tn(.tn(.c, .l, z), .d, z), .a))
           }
         }
         .r
@@ -191,9 +181,8 @@ rxTest({
     for (.r in .go(.M, .F, .z1, .d, list(.st))) {
       .ok(.r[[1]])
     }
-    for (.r in .go(.M, .F, .z2, .d, list(.st, .z1))) {
-      .ok(.r[[1]])
-      .ok(.r[[2]])
+    for (.r in unlist(.go(.M, .F, .z2, .d, list(.st, .z1)), recursive = FALSE)) {
+      .ok(.r)
     }
   })
 
