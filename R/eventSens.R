@@ -1254,22 +1254,9 @@
 #' @return `rxFromSE` text for `d^3(g)/dp/dq/dr` (the string `"0"` when zero).
 #' @noRd
 .rxEventSensD3Expr <- function(sym, p, q, r, states) {
-  .tot <- .rxEventSensD3Sym(sym, p, q, r, states)
-  if (is.null(.tot)) {
-    return("0")
-  }
-  rxFromSE(.tot)
-}
-
-#' Third-order total derivative as a symengine object
-#'
-#' @inheritParams .rxEventSensD3Expr
-#' @return symengine expression for `d^3(g)/dp/dq/dr`, or `NULL` if identically zero.
-#' @noRd
-.rxEventSensD3Sym <- function(sym, p, q, r, states) {
   .dgpq <- .rxEventSensD2Sym(sym, p, q, states)
   if (is.null(.dgpq)) {
-    return(NULL)
+    return("0")
   }
   .vars <- .rxEventSensFreeSyms(.dgpq)
   .tot <- NULL
@@ -1332,7 +1319,10 @@
     .term <- .dSpql * .Spqr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
-  .tot
+  if (is.null(.tot)) {
+    return("0")
+  }
+  rxFromSE(.tot)
 }
 
 #' rxFromSE() text of a derivative of the right-hand side

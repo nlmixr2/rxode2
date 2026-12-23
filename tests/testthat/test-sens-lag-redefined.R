@@ -231,6 +231,7 @@ rxTest({
     }
     .stop(paste0(.histDef, "depot(0) <- prev", .histOde))
     .stop(paste0(.histDef, .histUse), indLin = TRUE)
+    .stop(paste0(.histDef, .histUse), calcSens2 = "tf", calcSens3 = "tf")
     expect_error(rxode2:::.rxDiscreteAdjointBuild(rxode2(paste0(.histDef, .histUse)), "tf"), "of 'bio'")
     # f() and the other dose properties read it
     for (.p in c("f", "alag", "rate", "dur")) {
@@ -238,13 +239,14 @@ rxTest({
       .stop(paste0(.p, "(depot) <- 1 + lag0(tf, 1)", .histOde), "tf")
     }
     .stop(paste0("f(depot) <- 1 + lag0(tf, 1)", .histOde), "tf", eventSens = "fd")
-    # a record that can move, next to a history value of a parameter, a calculated variable or a covariate
+    # a record that can move, next to a history value of a parameter or a calculated variable
     .moves <- c(paste0(c("f", "alag", "rate", "dur"), "(depot) <- exp(tf)"), "mtime(tm) <- 2*exp(tf)")
     for (.d in c(.moves, "z <- 1\nif (t >= 2*exp(tf)) {\n  z <- 2\n}")) {
       .stop(paste0("prev <- lag0(tf, 1)\n", .d, .histUse, "*(1 + 0*z)"[startsWith(.d, "z")]), "tf")
       .stop(paste0("bio <- wt/70\nprev <- lag0(bio, 1)\n", .d, .histUse, "*(1 + 0*z)"[startsWith(.d, "z")]))
-      .stop(paste0("prev <- lag0(wt, 1)\n", .d, .histUse, "*(1 + 0*z)"[startsWith(.d, "z")]), "wt")
     }
+    # the dose functions cannot read a history variable of the model
+    .stop(paste0("prev <- lag0(wt, 1)/70\nhw <- lag0(wt, 1)\nf(depot) <- exp(tf)*hw", .histUse), "wt")
     # a history no parameter of interest moves needs no derivative
     expect_no_error(rxode2(paste0(.histDef, .histUse), calcSens = "ka"))
   })
@@ -274,46 +276,30 @@ rxTest({
     .e <- as.data.frame(.histEv)
     .e$wt <- 60 + 3 * .e$time
     .histCheck(paste0("prev <- lag0(wt, 1)/70\nalag(depot) <- 0.2*exp(tf)", .histUse), .e, order2 = FALSE)
+    # the same for a variable that is the history call
+    .e$wt <- .e$wt / 70
+    .histCheck(paste0("prev <- lag0(wt, 1)\nalag(depot) <- 0.2*exp(tf)", .histUse), .e, order2 = FALSE)
+    .histCheck(paste0("prev <- lag0(wt, 1)\nf(depot) <- exp(tf)", .histUse), .e, order2 = FALSE)
   })
 
-  test_that("the third order through a history value is the derivative of the second", {
+  test_that("the history of a parameter that is only compared is left as it is", {
     skip_if_not_installed("symengine")
-    # d3(x^2)/dp dp dq has 4 S^p S^pq
-    .x <- rxode2:::.rxEventSensD3Sym(symengine::S("x^2"), "p", "p", "q", "x")
-    for (.s in rxode2:::.rxEventSensFreeSyms(.x)) {
-      .x <- symengine::subs(.x, symengine::Symbol(.s), symengine::S(as.integer(grepl("_BY_p(__|_BY_q__)$", .s))))
+    .e <- as.data.frame(.histEv)
+    .e$wt <- 60 + 3 * .e$time
+    .solve <- function(x) {
+      rxSolve(x, .histP, .e, method = "dop853", atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
     }
-    skip_if_not(as.numeric(.x) == 4, "a repeated parameter counts twice in the third order (see #2812)")
-    .par <- c("tf", "cl")
-    .check <- function(model) {
-      .g <- rxode2(model, calcSens = .par, calcSens2 = .par, calcSens3 = .par)
-      .y <- function(p = "tf", d = 0) {
-        .q <- .histP
-        .q[p] <- .q[p] + d
-        rxSolve(.g, .q, .histEv, method = "dop853", atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-      }
-      .r <- .y()
-      .h <- 1e-3
-      for (.p in .par) {
-        .lo <- .y(.p, -.h)
-        .hi <- .y(.p, .h)
-        .lo2 <- .y(.p, -2 * .h)
-        .hi2 <- .y(.p, 2 * .h)
-        for (.a in .par) {
-          for (.b in .par) {
-            .n <- paste0("rx__sens_cen_BY_", .a, "_BY_", .b, "__")
-            .fd <- (8 * (.hi[[.n]] - .lo[[.n]]) - (.hi2[[.n]] - .lo2[[.n]])) / (12 * .h)
-            .n3 <- paste0("rx__sens_cen_BY_", .a, "_BY_", .b, "_BY_", .p, "__")
-            expect_equal(.r[[.n3]], .fd, tolerance = 1e-6, info = .n3)
-          }
-        }
+    for (.c in c("lag0(wt, 1) > 70", "diff0(wt) != 0")) {
+      for (.d in c("f(depot) <- exp(tf)", "alag(depot) <- 0.2*exp(tf)")) {
+        .m <- paste0("prev <- 0\nif (", .c, ") {\n  prev <- 1\n}\n", .d, .histUse)
+        .histCheck(.m, .e, order2 = FALSE)
+        # with TRUE the covariate is a sensitivity parameter
+        .one <- .solve(rxode2(.m, calcSens = "tf"))
+        .all <- .solve(rxode2(.m, calcSens = TRUE))
+        expect_equal(.all$rx__sens_cen_BY_tf__, .one$rx__sens_cen_BY_tf__, tolerance = 1e-8)
+        expect_true(all(.all$rx__sens_cen_BY_wt__ == 0))
       }
     }
-    .check(paste0(
-      "bio <- exp(tf)*cen/10\nprev <- lag0(bio, 1)\n",
-      "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev)"
-    ))
-    .check(paste0(.histDef, "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - cl/v*cen*(1 + 0.3*prev^2*cl)"))
   })
 
   test_that("a FOCEi fit with a lagged f() variable matches the unlagged model and its gradient matches a finite difference", {

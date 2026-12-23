@@ -79,7 +79,8 @@
 #' a parameter (`alag()`, `rate()`, `dur()`, a switch time, and `f()`, which moves the stop of a data-rate infusion)
 #' stores its value for the next `lag()`, so the right-hand side jumps there; `f()` of an infusion is read at several
 #' records; no sensitivity has those terms.  Whether the value does jump depends on the data, so the model stops here.
-#' A history call of a covariate inside an expression is not a history value: it is solved as before.
+#' The history of a covariate is no history value there, nor is one of a parameter that is only compared
+#' (`if (lag0(occ) != occ)`, derivative 0): these are solved as before.
 #'
 #' @param model symengine environment from `.rxLoadPrune(histName = )`
 #' @param params sensitivity parameters
@@ -140,9 +141,13 @@
   )
   .refuse(.moves[vapply(.moves, function(.m) any(grepl(.m, .txt, fixed = TRUE)), NA)], "in delay() or past()")
   .when <- .syms(c(.rxSensEventExprs(model, .state), model$..tswVal))
+  # in d/dt(): not a covariate's own line, and a parameter's history only outside a comparison
+  .cond <- .own & !(.h$var %in% .lhs)
+  .cond[.cond] <- .h$name[.cond] %in% .rxHistOutsideCmp(.ddt)
   .read <- intersect(c(.syms(.ddt), .when), .h$name)
+  .read <- .h$name[.h$name %in% .read & (.h$name %in% .when | .cond | (.own & .h$var %in% .lhs))]
   repeat {
-    .new <- setdiff(intersect(unlist(.fs[.h$name %in% .read]), .h$name), .read)
+    .new <- setdiff(intersect(unlist(.fs[.h$name %in% .read]), .h$name[.own]), .read)
     if (length(.new) == 0L) {
       break
     }
@@ -164,12 +169,28 @@
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE])
 }
 
+# The names that the expressions read outside the arguments of a comparison, whose derivative is 0.
+.rxHistOutsideCmp <- function(ex) {
+  .cmp <- c("rxEq", "rxNeq", "rxGt", "rxLt", "rxGeq", "rxLeq", "rxAnd", "rxOr", "rxNot")
+  .walk <- function(e) {
+    if (is.name(e)) {
+      as.character(e)
+    } else if (is.call(e) && !(as.character(e[[1L]])[1L] %in% .cmp)) {
+      unlist(lapply(as.list(e)[-1L], .walk))
+    }
+  }
+  unlist(lapply(ex[!vapply(ex, is.null, NA)], function(.e) {
+    .walk(str2lang(gsub("**", "^", as.character(.e), fixed = TRUE)))
+  }))
+}
+
 .rxHistStop <- function(var, what) {
   stop(
     "sensitivities do not support the history (lag(), diff(), lead(), first() or last()) of '",
     var,
     "' ",
     what,
+    "; name in 'calcSens' only the parameters you need (TRUE takes the covariates too)",
     call. = FALSE
   )
 }
@@ -209,7 +230,7 @@
 #' @param grd,se rows and text from `.rxSens()`
 #' @param info `.rxHistSensInfo()`
 #' @param state the ODE states
-#' @param vars list of the 1 to 3 parameter sets
+#' @param vars list of the 1 or 2 parameter sets
 #' @return `se` with the rows completed
 #' @noRd
 .rxHistSensAugment <- function(model, grd, se, info, state, vars) {
@@ -252,7 +273,7 @@
 #' @param model symengine environment after `.rxSens()`
 #' @param info `.rxHistSensInfo()` or `NULL`
 #' @param sens the sensitivity lines of every order
-#' @param vars list of the 1 to 3 parameter sets
+#' @param vars list of the 1 or 2 parameter sets
 #' @return list with `pre`, the lines ahead of the model (the variables get a start line, as lag() must follow a
 #'   definition), and `post`, the derivatives, which read every state sensitivity
 #' @noRd
@@ -317,8 +338,7 @@
         .d <- switch(
           length(.p),
           .rxEventSensDSym(.v, .p, .state),
-          .rxEventSensD2Sym(.v, .p[1L], .p[2L], .state),
-          .rxEventSensD3Sym(.v, .p[1L], .p[2L], .p[3L], .state)
+          .rxEventSensD2Sym(.v, .p[1L], .p[2L], .state)
         )
         .post[.vs] <- paste0(.vs, "=", if (is.null(.d)) "0" else .resolve(.d))
         .pre <- c(.pre, paste0(.vs, "=0*t"))

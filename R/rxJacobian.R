@@ -870,6 +870,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## lag()/diff() of a calculated variable that moves with a parameter
     .vars <- c(list(vars), if (!missing(vars2)) list(vars2), if (!missing(vars3)) list(vars3))
     .hist <- .rxHistSensInfo(model, unique(unlist(.vars)))
+    if (!is.null(.hist) && length(.vars) > 2L) {
+      .rxHistStop(.hist$hist$var[1L], "in the third order (calcSens3)")
+    }
     if (!is.null(.hist) && length(.vars) > 1L && isTRUE(model$..mv$flags[["hasDelay"]] == 1L)) {
       .rxHistStop(.hist$hist$var[1L], "together with delay() beyond the first order")
     }
