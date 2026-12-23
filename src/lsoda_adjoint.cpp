@@ -203,7 +203,7 @@ static void lsKeepSaveInd(lsKeepSlot &K, const rx_solving_options *op, rx_solvin
   K.dose.clear();
   if (ind->tlastS != NULL) {
     const int nc = op->neq + op->extraCmt;
-    rxMemAssign(adjointSweep, K.dose, (size_t)(4 + 3 * nc), 0.0);
+    rxMemAssign(adjointSweep, K.dose, (size_t)(5 + 3 * nc), 0.0);
     lsAdjDoseGet(ind, nc, K.dose.data());
   }
 }
@@ -420,7 +420,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   }
   if (T.ind != NULL && T.ind->tlastS != NULL) {
     const int nc = lsAdjNc(T.ind, &op_global);
-    rxAdjAssign(s.doseS, (size_t)(4 + 3 * nc), 0.0);
+    rxAdjAssign(s.doseS, (size_t)(5 + 3 * nc), 0.0);
     lsAdjDoseGet(T.ind, nc, s.doseS.data());
   }
   T.segs.push_back(std::move(s));
@@ -2680,7 +2680,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (!ind->on[c]) T.anyOff = true;
   }
   if (ind->tlastS != NULL) {
-    rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
+    rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(5 + 3 * lsEnv.nc), 0.0);
     lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
   }
   auto lsEnter = [&](int seg) {
@@ -5972,7 +5972,7 @@ extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *see
     std::vector<double> dEnd;
     auto sr = std::lower_bound(h->snapRec.begin(), h->snapRec.begin() + h->nSnap, rec);
     const bool haveD = sr != h->snapRec.begin() + h->nSnap && *sr == rec;
-    const size_t dl = 4 + 3 * (size_t)h->snapNc;
+    const size_t dl = 5 + 3 * (size_t)h->snapNc;
     if (haveD) {
       rxMemAssign(adjointSweep, dEnd, dl, 0.0);
       lsAdjDoseGet(h->ind, h->snapNc, dEnd.data());
@@ -5994,7 +5994,7 @@ extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *see
 extern "C" void rk4sSpObsSnap(void *p, rx_solving_options_ind *ind, int rec, int nc) {
   if (p == NULL || ind->tlastS == NULL) return;
   rk4sSpHold *h = (rk4sSpHold *)p;
-  const size_t dl = 4 + 3 * (size_t)nc;
+  const size_t dl = 5 + 3 * (size_t)nc;
   if (h->nSnap >= (int)h->snapRec.size()) return;
   if (h->snapNc != nc || h->snapV.empty()) {
     h->snapNc = nc;

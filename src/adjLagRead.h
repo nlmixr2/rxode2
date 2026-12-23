@@ -19,9 +19,11 @@ static inline int rxAdjDoseCmt(rx_solving_options_ind *ind, int i) {
   return wh0 == EVID0_OFF ? -1 : c;
 }
 
-// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS, then dosenum
+// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS, then dosenum,
+// then the clock a reset moves (curShift: the model's time is the solve's time plus it)
 static inline void lsAdjDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
   o[3 + 3 * nc] = (double)ind->dosenum;
+  o[4 + 3 * nc] = ind->curShift;
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose;
   for (int i = 0; i < nc; ++i) {
     o[3 + i] = ind->tlastS[i]; o[3 + nc + i] = ind->tfirstS[i]; o[3 + 2 * nc + i] = ind->curDoseS[i];
@@ -29,6 +31,7 @@ static inline void lsAdjDoseGet(const rx_solving_options_ind *ind, int nc, doubl
 }
 static inline void lsAdjDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->dosenum = (int)o[3 + 3 * nc];
+  ind->curShift = o[4 + 3 * nc];
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2];
   for (int i = 0; i < nc; ++i) {
     ind->tlastS[i] = o[3 + i]; ind->tfirstS[i] = o[3 + nc + i]; ind->curDoseS[i] = o[3 + 2 * nc + i];
@@ -72,7 +75,7 @@ struct rxAdjLagLog : rxLagLog {
       last.cov.push_back(op_global.par_cov[k] ? ind->par_ptr[op_global.par_cov[k] - 1] : NA_REAL);
     if (ind->tlastS == NULL) return;
     const int nc = lsAdjNc(ind, &op_global);
-    std::vector<double> h((size_t)(4 + 3 * nc));
+    std::vector<double> h((size_t)(5 + 3 * nc));
     lsAdjDoseGet(ind, nc, h.data());
     // (by its bytes: NA is a value here)
     if (hist.empty() || memcmp(hist.back().data(), h.data(), h.size() * sizeof(double)) != 0) hist.push_back(h);
@@ -113,7 +116,7 @@ struct rxAdjLagAt {
     ind(i), nc(lsAdjNc(i, op)), idx(i->idx), ni(i->_newind), in(i->_update_par_ptr_in),
     shift(i->curShift) {
     if (r.hist >= 0) {
-      rxMemAssign(adjointSweep, keep, (size_t)(4 + 3 * nc), 0.0);
+      rxMemAssign(adjointSweep, keep, (size_t)(5 + 3 * nc), 0.0);
       lsAdjDoseGet(ind, nc, keep.data());
       lsAdjDoseSet(ind, nc, rxAdjLagLog::on(ind)->hist[r.hist].data());
     }

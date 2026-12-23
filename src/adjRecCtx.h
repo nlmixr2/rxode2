@@ -25,7 +25,7 @@ struct rxAdjRecCtx {
     nc = op->neq + op->extraCmt;
     if (nc <= 0 || ind_->on == NULL || ind_->tlastS == NULL) return;
     ind = ind_;
-    len = (size_t)nc + 4 + 3 * (size_t)nc;
+    len = (size_t)nc + 5 + 3 * (size_t)nc;
   }
   void get(double *o) const {
     for (int i = 0; i < nc; ++i) o[i] = ind->on[i] ? 1.0 : 0.0;
@@ -34,6 +34,7 @@ struct rxAdjRecCtx {
     std::copy(ind->tlastS, ind->tlastS + nc, d + 4);
     std::copy(ind->tfirstS, ind->tfirstS + nc, d + 4 + nc);
     std::copy(ind->curDoseS, ind->curDoseS + nc, d + 4 + 2 * nc);
+    d[4 + 3 * nc] = ind->curShift;
   }
   void set(const double *o) {
     for (int i = 0; i < nc; ++i) ind->on[i] = o[i] != 0.0;
@@ -42,6 +43,7 @@ struct rxAdjRecCtx {
     std::copy(d + 4, d + 4 + nc, ind->tlastS);
     std::copy(d + 4 + nc, d + 4 + 2 * nc, ind->tfirstS);
     std::copy(d + 4 + 2 * nc, d + 4 + 3 * nc, ind->curDoseS);
+    ind->curShift = d[4 + 3 * nc];
   }
   // the snapshot of the subject's current state: the last one when nothing changed since
   int snap() {

@@ -9122,13 +9122,15 @@ static inline void rks_step_interval(rx_solving_options_ind *ind, rx_solving_opt
 }
 
 // the dose-history state of ind as one snapshot: tlast, tfirst, curDose, dosenum, then tlastS, tfirstS, curDoseS
-static inline size_t rk4sDoseLen(int nc) { return 4 + 3 * (size_t)nc; }
+static inline size_t rk4sDoseLen(int nc) { return 5 + 3 * (size_t)nc; }
 static inline void rk4sDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
+  o[4 + 3 * nc] = ind->curShift;
   for (int i = 0; i < nc; ++i) { o[4 + i] = ind->tlastS[i]; o[4 + nc + i] = ind->tfirstS[i]; o[4 + 2 * nc + i] = ind->curDoseS[i]; }
 }
 static inline void rk4sDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
+  ind->curShift = o[4 + 3 * nc];
   for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[4 + i]; ind->tfirstS[i] = o[4 + nc + i]; ind->curDoseS[i] = o[4 + 2 * nc + i]; }
 }
 // keep the record state when it changed since the last snapshot (called before the first record and after each one)
