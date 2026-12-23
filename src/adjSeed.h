@@ -606,9 +606,8 @@ static void rk4sRefuse(rx_solving_options *op, rx_solving_options_ind *ind, int 
 }
 
 // whether the modeled lag of compartment cmt moves with the parameters, at (t, y)
-static bool rk4sLagMoves(rx_solving_options_ind *ind, rx_solving_options *op, int cSub, double t,
-// const double *y, int n,
-                         int cmt) {
+static bool rk4sLagMoves(rx_solving_options_ind *ind, rx_solving_options *op, int cSub, double t, const double *y,
+                         int n, int cmt) {
   if (op->adjDlagOff < 0 || cmt < 0 || cmt >= op->adjNbase) return false;
   std::vector<double> yv(std::max(n, op->neq + op->extraCmt), 0.0);
   std::copy(y, y + n, yv.begin());
