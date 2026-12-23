@@ -2495,10 +2495,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       int ev = getEvid(ind, ind->ix[i]);
       if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - t) > 1e-8) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-      if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20) continue;
+      if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20)
+        continue;
       if (_whI == 0 && _cmt >= 0 && _cmt < nBase) {
-        // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time replaces
-        // the regimen (the last one wins)
+        // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time
+        // replaces the regimen (the last one wins)
         bool grp = false;
         if (RX_SPLIT_BOLUS(&rx_global) != NULL && RX_SPLIT_BOLUS_N(&rx_global) >= 2)
           for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) grp = grp || _cmt + 1 == RX_SPLIT_BOLUS(&rx_global)[k];
@@ -3958,7 +3959,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           std::vector<double> y(yEnd);
           rxMemResize(adjointSweep, y, eff, 0.0);
           rk4sNewindScope _ni(ind, rec);
-          for (const std::pair<int, double> &d : doses) D[d.first] = getAmt(ind, ind->id, d.first, d.second, S.t, y.data());
+          for (const std::pair<int, double> &d : doses)
+            D[d.first] = getAmt(ind, ind->id, d.first, d.second, S.t, y.data());
         }
         if (pr.eF1 == pr.eF0) return;
         const std::vector<double> D0 = D;
