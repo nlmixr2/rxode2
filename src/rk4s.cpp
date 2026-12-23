@@ -11910,8 +11910,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // A MODELED rate/dur ss on a path that carries the moving boundary but is
         // not yet implemented for adjoint (continuous, or dur>=ii when lagged or
         // grouped, flagged _adjSSinfModeled < 0) -- error rather than return
-        // silently-wrong sensitivities.
-        if (_adjSSinfModeled < 0) {
+        // silently-wrong sensitivities.  With a lag that is a multiple of ii (0 included) its own infusion would open two windows.
+        if (_adjSSinfModeled < 0 || (_ssInfLagPend && _adjSSinfModeled != 0 && _adjSSinfOver > 0)) {
           rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
         }
         // ss=2 superposition (interior, bolus OR fixed-rate infusion).  Caught
@@ -12140,8 +12140,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
         const int nB = op->adjNbase;
         const double ii = ssInfDur + ssInfDur2, lag = ssInfLag, R = ssInfRate, eps = 1e-12 * std::max(1.0, ii);
-        // this record's own flag: a later steady-state dose resets _adjSSinfModeled
-        const bool mdl = _adjSSinfModeled != 0 || (!ss1Evs.empty() && ss1Steps[0] == 0 && ss1Evs[0].mdl != 0);
+        // the window-start record's own flag: _adjSSinfModeled is the last steady-state dose's
+        const bool mdl = !ss1Evs.empty() && ss1Steps[0] == 0 && ss1Evs[0].mdl != 0;
         bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
         if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < nB) {
           std::vector<double> yv(eff, 0.0); for (int j = 0; j < nB; ++j) yv[j] = ssTrough[j];

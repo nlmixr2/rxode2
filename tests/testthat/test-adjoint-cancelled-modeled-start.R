@@ -148,5 +148,21 @@ rxTest({
         expect_error(.grad(.txt, .evs[[.k]], c(.pD, .tl), .m), "could not solve the system", label = paste(.k, .m))
       }
     }
+    # a lag of 0 and an infusion longer than ii, cut by a reset before its stop
+    .ev0 <- .inf(-2, 0, ii = 5, ss = 1) |> et(time = 3, evid = 3) |> et(c(1, 2, 4))
+    for (.m in .methods) {
+      expect_error(
+        .grad(paste0(.base, .dur, "\nalag(center) <- 0*ka"), .ev0, c(.p, td = log(8)), .m),
+        "could not solve the system",
+        label = paste("zero lag", .m)
+      )
+    }
+  })
+
+  test_that("a lagged fixed-rate steady-state infusion is served with a later modeled one", {
+    .ev <- et(amt = 60, cmt = "center", rate = 20, time = 0, ii = 12, ss = 1) |>
+      et(amt = 100, cmt = "depot", rate = -2, time = 24, ii = 12, ss = 1) |>
+      et(c(1, 6.4, 14, 25, 28, 33))
+    .expectFd(list(fixed = list(txt = paste0(.base, .lag, "\ndur(depot) <- exp(td)"), ev = .ev, p = c(.pD, .tl))))
   })
 })
