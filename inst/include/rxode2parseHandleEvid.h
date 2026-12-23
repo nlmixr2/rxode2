@@ -4318,7 +4318,12 @@ static inline int handle_evid(int evid, int neq,
               }
               for (int _p = 0; _p < _np; _p++) {
                 double _esDLagP2 = _esDLagB2[cmt * _np + _p];
-                if (_esDLagP2 == 0.0 && !_esAnyLagQ) continue;
+                // (nor on both first derivatives: 0.5 + th * eta at th = eta = 0
+                // has only the mixed one)
+                const double *_esD2LagP = _esD2LagB + (cmt * _np + _p) * _np2;
+                int _esAnyD2Lag = 0;
+                for (int _qq = 0; _qq < _np2 && !_esAnyD2Lag; _qq++) _esAnyD2Lag = _esD2LagP[_qq] != 0.0;
+                if (_esDLagP2 == 0.0 && !_esAnyLagQ && !_esAnyD2Lag) continue;
                 // Leibniz term prerequisite: g+ - g- = dS^p_./dt|post -
                 // dS^p_./dt|pre, computed ONCE per active p (independent of
                 // q). ODE: two real dydt() evaluations (handles state-

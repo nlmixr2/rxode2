@@ -1,0 +1,31 @@
+# alag() = 0.5 + th * eta at th = eta = 0: both first derivatives are 0, the mixed second one is 1.
+rxTest({
+  test_that("the second-order sensitivities have the mixed derivative of alag() when both first ones are zero", {
+    .cs <- c("tcl", "th", "eta")
+    .b <- "d/dt(cent) = -exp(tcl)*cent - cent/(5 + cent)\nalag(cent) = 0.5 + th*eta"
+    .m1 <- rxode2(.b, calcSens = .cs)
+    .m2 <- rxode2(.b, calcSens = .cs, calcSens2 = .cs)
+    .t <- c(1, 4, 7, 9)
+    .solve <- function(m, ev, th = 0, eta = 0) {
+      .s <- rxSolve(m, c(tcl = -1, th = th, eta = eta), ev, atol = 1e-12, rtol = 1e-12)
+      as.data.frame(.s)
+    }
+    .bol <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent")
+    .evs <- list(
+      bolus = .bol,
+      infusion = et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 50),
+      replace = et(.bol, amt = 10, time = 2, cmt = "cent", evid = 5),
+      multiply = et(.bol, amt = 0.5, time = 2, cmt = "cent", evid = 6)
+    )
+    .h <- 1e-3
+    for (.n in names(.evs)) {
+      .ev <- et(.evs[[.n]], .t)
+      .s2 <- .solve(.m2, .ev)
+      .fd <- (.solve(.m1, .ev, th = .h)$rx__sens_cent_BY_eta__ - .solve(.m1, .ev, th = -.h)$rx__sens_cent_BY_eta__) /
+        (2 * .h)
+      expect_gt(max(abs(.fd)), 1)
+      expect_equal(.s2$rx__sens_cent_BY_eta_BY_th__, .fd, tolerance = 1e-5, info = .n)
+      expect_equal(.s2$rx__sens_cent_BY_th_BY_eta__, .fd, tolerance = 1e-5, info = .n)
+    }
+  })
+})
