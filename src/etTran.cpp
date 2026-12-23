@@ -3608,6 +3608,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // rateI/flg resets just above are themselves gated on hasEvid.
       classicEvid = hasEvid;
       anyClassicEvid = anyClassicEvid || classicEvid;
+      // The record's compartment is the one its EVID names, not the CMT column's
+      // (or, without one, compartment 1): the dose splits and the output CMT read
+      // it from here
+      if (classicEvid && cevid >= 100) {
+        int wh, wCmt, wh100, whI, wh0;
+        getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+        cmt = wCmt + 1;
+      }
     }
     if (cevid != -1){
       if (rateI == 9){
