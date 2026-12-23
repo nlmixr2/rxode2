@@ -219,6 +219,7 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
@@ -8326,6 +8327,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
       } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      _rc = rxAdjSecondaryRefuse(rxSolveDat->mv, op->stiff2, _rc, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
@@ -9651,8 +9653,18 @@ bool rxIsCurrent(RObject obj){
   }
 }
 
+#include "rk4sBlk.h"
 extern int rxRos4BlkN;
 extern int rxRos4BlkMax;
+
+// the z = (x, dx/deta) block layout of the one-step adjoint (src/rk4sBlk.h)
+int rxAdjBlkN = 0, rxAdjBlkNb = 0;
+static void rxAdjBlkLayout(CharacterVector state) {
+  std::vector<std::string> st(state.size());
+  for (int i = 0; i < state.size(); i++) st[i] = std::string(state[i]);
+  rk4sBlkLayoutFromNames(st, rxAdjBlkN, rxAdjBlkNb);
+}
+
 extern "C" {
   extern int rxLsodaN, rxLsodaNb;
   extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
@@ -10017,6 +10029,7 @@ void rxAssignPtr(SEXP object = R_NilValue){
   rxCompileJoinPending(trans);
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
+  rxAdjBlkLayout(mv[RxMv_state]);
   rxSensLayInstall(mv[RxMv_state]);
   getRxSolve_();
   // Update rxModels environment.
@@ -10733,7 +10746,9 @@ static bool rxAdjDenseOnly(int method) {
     t_dydt fn; int n; const int *r, *c;
     return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
   }
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 208;
+  // ros4s (213) and radauiia5s (236) read their derivative tables from the companion (mask bit 4); the other
+  // stiff one-step methods still need the dense lhs
+  return method == 221 || (method >= 231 && method <= 238 && method != 236) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
 static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
@@ -10744,12 +10759,19 @@ static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
 
 // companion-carried blocks: offsets past the lhs; 0 (filled) or 2 (refused)
 static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
-  if (method != 202 && method != 0) { if (why) *why = 3; return 2; }
+  // liblsodaadj, and the one-step discrete-adjoint methods (src/rk4s.cpp) that read the companion the same way
+  if (method != 202 && method != 0 && !(method >= 200 && !rxAdjDenseOnly(method))) { if (why) *why = 3; return 2; }
+  if (method != 202 && method != 0) {   // a one-step method without a registered Jacobian companion has nothing to read
+    t_dydt _fn; int _n; const int *_r, *_c;
+    if (rxAdjJacGet(&_fn, &_n, &_r, &_c) <= 0) { if (why) *why = 3; return 2; }
+  }
   static const int _slot[4] = {5, 11, 12, 15};
   int _o = nLhs;
   lay[3] = _o; _o += nBase * nBase;
   lay[4] = _o; _o += nBase * np;
   for (int b = 0; b < 4; ++b) if (mask & (1 << b)) { lay[_slot[b]] = _o; _o += nBase * np; }
+  // bit 4: the stiff one-step methods' dJ/dtheta (nBase^2 np) and dJ/dy (nBase^3) blocks
+  if (mask & 16) { lay[6] = _o; _o += nBase * nBase * np; lay[7] = _o; _o += nBase * nBase * nBase; }
   lay[0] = 2;
   return 0;
 }
@@ -10768,8 +10790,26 @@ static int rxAdjLayoutNp(int npVjp, int nSens, int nBase, int method, CharacterV
 static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nBase, int np, int *lay, int *why) {
   if (npVjp < 0) return 0;
   const int mask = rxAdjSpMask(lhs);
+  if ((method == 213 || method == 236) && (mask < 0 || !(mask & 16))) {   // needs dJ/dtheta, dJ/dy
+    if (why) *why = 3;
+    return 2;
+  }
   if (mask < 0) return 0;
   return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+}
+
+// a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
+// expansion that lacks them: refused (rc 2, why 3), else rc
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
+  if (rc != 0 || (stiff2 != 213 && stiff2 != 236)) return rc;
+  CharacterVector _lhs = VECTOR_ELT(mv, RxMv_lhs);
+  int _off[11];
+  rxAdjBlockOffsets(_lhs, _off);
+  if (rxAdjVjpNpIf(_off, _lhs) < 0) return rc;
+  const int _mask = rxAdjSpMask(_lhs);
+  if (_mask >= 0 && (_mask & 16)) return rc;
+  *why = 3;
+  return 2;
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
