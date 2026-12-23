@@ -142,4 +142,34 @@ rxTest({
     .r <- .solve(.m, .ev(time = .t0 - 60 * .ii, addl = 60), params = .p)
     expect_equal(.s$cp, .r$cp, tolerance = 1e-6)
   })
+
+  test_that("a stop removes its own infusion's rate when another shares the compartment", {
+    .txt <- "
+      ka <- 0.8
+      f(depot) <- 1 + 0.5*central/(50 + central)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - central / 10
+    "
+    .o <- .t0 + c(1, 3, 4.9, 5.1, 7, 9.9, 10.1, 12, 20, 200)
+    # an ss = 2 regimen whose dose arrives while the ss = 1 infusion runs
+    .ev <- et(time = .t0, amt = 100, dur = 10, cmt = "depot", ss = 1, ii = .ii) |>
+      et(time = .t0 + 2, amt = 30, dur = 3, cmt = "depot", ss = 2, ii = .ii) |>
+      et(.o)
+    .s <- .solve(rxode2(.txt), .ev)
+    expect_equal(.s$depot[10], 0, tolerance = 1e-6)
+    .c <- .solve(rxode2(.txt, calcSens = "ka"), .ev)
+    expect_equal(.c$depot, .s$depot, tolerance = 1e-6)
+    expect_equal(.c$central, .s$central, tolerance = 1e-6)
+  })
+
+  test_that("it does with a constant f() and regimens given at the same time", {
+    .m <- .mod(f = "1")
+    for (.dur in c(10, 24, 48)) {
+      for (.method in c("liblsoda", "lsoda", "dop853")) {
+        .ev <- .ss(.dur) |> et(time = .t0, amt = 30, dur = 3, cmt = "depot", ss = 2, ii = .ii)
+        .s <- .solve(.m, .ev, method = .method)
+        expect_equal(.s$depot[length(.obs)], 0, tolerance = 1e-6, label = paste(.dur, .method))
+      }
+    }
+  })
 })

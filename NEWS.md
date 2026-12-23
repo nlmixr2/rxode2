@@ -2184,6 +2184,10 @@
   doses.  Each stop of the steady-state cycles removed the rate of the newest
   infusion instead of the oldest, which kept the rates of the first cycles
   running (#2864).
+- The stop of a steady-state fixed-duration infusion no longer takes the rate of
+  another steady-state infusion into the same compartment (`ss = 2` while an
+  `ss = 1` infusion runs); the difference kept running after both had ended, also
+  with a constant `f()` (#2864).
 - A fixed-duration infusion cancelled by a steady-state dose or an `evid = 3`
   reset no longer hands its rate to the stop of a later steady-state infusion
   into the same compartment; that stop removed the cancelled infusion's rate
