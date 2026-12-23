@@ -3882,16 +3882,20 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         return row >= 0 && row < (int)inEvid.size() && inEvid[row] >= 100;
       };
       if (splitThis && anyClassicEvid && internalRow(j)) {
-        // a table that is already split (a translated table translated again) has the copies next to their source (the sort puts
+        // a table that is already split (a translated table translated again) has the copies at their source's time (the sort puts
         // them before or after it): the directive is not applied a second time (it would dose the targets twice).  Only rows of a
         // translated table can be; in raw data a dose to a target at the source's time is the user's own, not a copy
         bool done = true;
         int nOther = 0;   // (a target equal to the source is the source's own record)
+        // every record at the source's time: other doses' records can lie between a source and its copy
+        int tieLo = j, tieHi = j + 1;
+        while (tieLo > 0 && id[tieLo - 1] == id[j] && time[tieLo - 1] == time[j]) --tieLo;
+        while (tieHi < (int)evid.size() && id[tieHi] == id[j] && time[tieHi] == time[j]) ++tieHi;
         for (int k = 1; k < splitN && done; ++k) {
           if (splitCmts[k] == splitSrc) continue;
           ++nOther;
           bool found = false;
-          for (int q = std::max(0, j - splitN); q < std::min((int)evid.size(), j + splitN + 1) && !found; ++q) {
+          for (int q = tieLo; q < tieHi && !found; ++q) {
             if (q == j || !internalRow(q)) continue;
             int wq, cq, w100q, wIq, w0q;
             getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
@@ -3899,7 +3903,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             // boluses there, at every translation)
             bool lagBolus = splitKind == 1 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(splitCmts[k] - 1);
             // (the compartment from the evid: a translated table without a CMT column has none of its own)
-            found = id[q] == id[j] && time[q] == time[j] && cq + 1 == splitCmts[k] && (wIq == whIJ || (lagBolus && wIq == 0)) &&
+            found = cq + 1 == splitCmts[k] && (wIq == whIJ || (lagBolus && wIq == 0)) &&
               w0q == wh0J;
           }
           done = found;

@@ -221,4 +221,40 @@ rxTest({
     # b: the copy of the first dose, then the copy of the second plus its own 30
     expect_equal(.s$b, c(100 * exp(-0.2), 100 * exp(-0.2 * c(5, 6)) + 130 * exp(-0.2 * c(1, 2))), tolerance = 1e-6)
   })
+
+  test_that("a translated split table is not split again when other doses' records tie with its copies", {
+    .dose <- function(x) {
+      x <- as.data.frame(x)
+      x <- x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
+      x[order(x$TIME, x$EVID, x$AMT), ]
+    }
+    .twice <- function(m, d) {
+      .t1 <- rxode2::etTrans(d, m, addCmt = TRUE)
+      .t2 <- rxode2::etTrans(as.data.frame(.t1), m, addCmt = TRUE)
+      expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE)
+      .s <- lapply(list(d, as.data.frame(.t1)), function(x) {
+        rxode2::rxSolve(m, events = x, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+      })
+      expect_equal(.s[[2]]$b, .s[[1]]$b, tolerance = 1e-6)
+    }
+    # six doses of the source at one time
+    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+    .twice(
+      .m,
+      data.frame(id = 1, time = c(rep(0, 6), 1, 2), evid = c(rep(1, 6), 0, 0), amt = c(1:6 * 10, 0, 0), cmt = "a")
+    )
+    # infusions that start where others stop
+    .m <- rxode2::rxode2("splitInfusion(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+    .twice(
+      .m,
+      data.frame(
+        id = 1,
+        time = c(0, 0, 0, 3, 3, 3, 4, 8),
+        evid = c(rep(1, 6), 0, 0),
+        amt = c(30, 60, 90, 20, 40, 80, 0, 0),
+        rate = c(10, 20, 30, 10, 20, 40, 0, 0),
+        cmt = "a"
+      )
+    )
+  })
 })

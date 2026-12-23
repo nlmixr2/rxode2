@@ -683,6 +683,9 @@
 
 ## Bug fixes
 
+- Translating an already translated table again no longer applies `splitBolus()`, `splitInfusion()` or the mixed
+  directives a second time when several records fall at one time.  The copy of a dose was only looked for a few
+  rows around it, so its targets were dosed twice, or an infusion never stopped.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
