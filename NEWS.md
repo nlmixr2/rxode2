@@ -2188,6 +2188,11 @@
   start open (as when that series begins one interval late and an extra stop
   for the first dose follows it); the stops go to the time-ordered pairing
   (#2787).
+- Such a pairing is now kept only when time order also gives the repeating
+  stop to the start.  When another start of the same rate could own it (one
+  between the start and its stop, or one before the start still open), the
+  table solves as the same records written out row by row, wherever those
+  rows are written (#2799).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
