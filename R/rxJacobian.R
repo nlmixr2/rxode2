@@ -460,31 +460,57 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # then: put that in before differentiating.  A state inis() does not set (a numeric x(0) or
 # none) stays a symbol, since inits= or a steady-state dose can give it another value; `start`
 # puts in its default value at the start instead.
-.rxSensIniSubs <- function(model, state, start = FALSE) {
+# `asWritten`: the model solved is the text itself, where a variable keeps the value it was
+# given before a later x(0) line; otherwise it is the text with the variables put in.
+.rxSensIniSubs <- function(model, state, start = FALSE, asWritten = start) {
   # in the model's order: an initial condition reads only those set before it
-  .norm <- strsplit(rxNorm(model$..mv), "\n", fixed = TRUE)[[1]]
-  .pos <- vapply(state, function(.s) match(TRUE, startsWith(.norm, paste0(.s, "(0)=")), nomatch = 0L), integer(1))
-  .ord <- state[order(.pos)][sort(.pos) > 0L]
-  .num <- .ord[.rxIsNumText(sub(";\\s*$", "", sub("^[^=]*=", "", .norm[sort(.pos[.pos > 0L])])))]
-  .expr <- setdiff(.ord, .num)
+  .norm <- sub(";\\s*$", "", strsplit(rxNorm(model$..mv), "\n", fixed = TRUE)[[1]])
+  .lines <- lapply(state, function(.s) which(startsWith(.norm, paste0(.s, "(0)="))))
+  .pos <- stats::setNames(vapply(.lines, function(.l) max(0L, .l), integer(1)), state)
+  .isNum <- vapply(.lines, function(.l) all(.rxIsNumText(sub("^[^=]*=", "", .norm[.l]))), logical(1))
+  .num <- state[.pos > 0L & .isNum]
+  .expr <- state[order(.pos)]
+  .expr <- .expr[.expr %in% state[!.isNum]]
   .put <- function(ini, p, value) symengine::subs(ini, symengine::Symbol(.rxSEres(p)), value)
   .set <- if (start) .num else character(0)
   for (.s in .expr) {
     .nm <- paste0("rx_", .s, "_ini_0__")
     .ini <- get0(.nm, envir = model, inherits = FALSE)
     if (inherits(.ini, "Basic")) {
-      for (.p in .set) {
+      .early <- if (asWritten) .rxSensIniEarly(.norm, .pos, .s, .expr) else character(0)
+      for (.p in setdiff(.set, .early)) {
         .ini <- .put(.ini, .p, get(paste0("rx_", .p, "_ini_0__"), envir = model))
       }
       # the state itself and those set after it start at zero; the
       # sensitivity lines, which come last, would read their final values
-      for (.p in setdiff(if (start) state else .expr, .set)) {
+      for (.p in union(.early, setdiff(if (start) state else .expr, .set))) {
         .ini <- .put(.ini, .p, symengine::S("0"))
       }
       assign(.nm, .ini, envir = model)
     }
     .set <- c(.set, .s)
   }
+}
+
+# The states of `expr` whose x(0) line (at `pos`) comes after the line at which the initial
+# condition of state `s` reads them, through the variables it is written with
+.rxSensIniEarly <- function(norm, pos, s, expr) {
+  .m <- regexpr("[=~]", norm)
+  .lhs <- ifelse(.m > 0L, substr(norm, 1L, .m - 1L), "")
+  .first <- stats::setNames(rep(Inf, length(expr)), expr)
+  .todo <- pos[[s]]
+  .seen <- integer(0)
+  while (length(.todo) > 0L) {
+    .at <- .todo[1L]
+    .todo <- .todo[-1L]
+    .seen <- c(.seen, .at)
+    .v <- tryCatch(all.vars(str2lang(substring(norm[.at], .m[.at] + 1L))), error = function(e) character(0))
+    .r <- intersect(.v, expr)
+    .first[.r] <- pmin(.first[.r], .at)
+    .def <- vapply(setdiff(.v, expr), function(.x) max(0L, which(.lhs[seq_len(.at - 1L)] == .x)), integer(1))
+    .todo <- union(.todo, setdiff(.def[.def > 0L], .seen))
+  }
+  expr[pos[expr] > .first]
 }
 
 # The states an initial condition still reads after .rxSensIniSubs()

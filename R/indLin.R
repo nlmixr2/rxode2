@@ -952,7 +952,7 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
       .by <- c(.by, unlist(lapply(.by2, function(.pq) lapply(calcSens3, function(.r) c(.pq, .r))), recursive = FALSE))
     }
   }
-  .rxSensIniSubs(env, states)
+  .rxSensIniSubs(env, states, asWritten = TRUE)
   .ret <- character(0)
   for (.s in states) {
     .ini <- get0(paste0("rx_", .s, "_ini_0__"), envir = env, inherits = FALSE)

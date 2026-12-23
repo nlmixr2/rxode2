@@ -82,4 +82,58 @@ rxTest({
       expect_equal(as.numeric(x$rx__sens_b_BY_k__), 21 * exp(-0.2 * c(1, 3, 10)), tolerance = 1e-5)
     }
   })
+
+  # the value and sensitivities of state b, whose x(0) alone matters, at time 0
+  .at0 <- function(txt, p) {
+    x <- rxSolve(rxode2(txt), p, et(0:1), returnType = "data.frame", atol = 1e-12, rtol = 1e-12)
+    unlist(x[1, grepl("^b$|^rx__sens_b_", names(x))])
+  }
+
+  test_that("a state with a numeric and an expression x(0) line is one that inis() sets", {
+    skip_if_not_installed("symengine")
+    txt <- "d/dt(b) <- -k*b\nd/dt(r) <- -k*r\nr(0) <- 0\nr(0) <- exp(tb)\nb(0) <- 2*r"
+    p <- c(k = 0.3, tb = 2)
+    expect_equal(.at0(rxode2(txt, calcSens = "tb"), p)[["rx__sens_b_BY_tb__"]], 2 * exp(2))
+    expect_equal(.at0(rxSensMatExp(txt, "tb"), p)[["rx__sens_b_BY_tb__"]], 2 * exp(2))
+  })
+
+  test_that("a variable an initial condition reads keeps the value of its own line", {
+    skip_if_not_installed("symengine")
+    ode <- "d/dt(a) <- -0.1*a\nd/dt(b) <- -0.2*b\n"
+    for (i in list(list("tmp <- 2*a\na(0) <- 10*k\n", 1), list("a(0) <- 10*k\ntmp <- 2*a\n", 21))) {
+      txt <- paste0(ode, i[[1]], "b(0) <- tmp + k")
+      s <- .at0(rxSensMatExp(txt, "k"), c(k = 1))
+      expect_equal(s[["b"]], i[[2]])
+      expect_equal(s[["rx__sens_b_BY_k__"]], i[[2]])
+      x <- .rxAdjointSolve(rxode2(txt), c(k = 1), et(c(1, 3, 10)), "k", c(1, 3, 10))
+      expect_equal(as.numeric(x$rx__sens_b_BY_k__), i[[2]] * exp(-0.2 * c(1, 3, 10)), tolerance = 1e-5)
+    }
+  })
+
+  test_that("third-order and symmetric layouts chain the state an initial condition reads", {
+    skip_if_not_installed("symengine")
+    v <- c("k", "tb")
+    p <- c(k = 0.3, tb = 2)
+    # b is set again at the steady-state dose, from a(3) = tb * 5 * exp(-3 * k)
+    txt <- "d/dt(d) <- -d\nd/dt(a) <- -k*a\nd/dt(b) <- 0\nb(0) <- k*a"
+    ev <- et(amt = 5, cmt = "a") |> et(time = 3, amt = 1, cmt = "d", ii = 12, ss = 1) |> et(4)
+    ref <- quote(k * tb * 5 * exp(-3 * k))
+    txt <- paste0(txt, "\nf(a) <- tb")
+    check <- function(m, ...) {
+      x <- rxSolve(m, p, ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame", ...)
+      n <- grep("^rx__sens_b_BY_", names(x), value = TRUE)
+      for (c1 in n) {
+        d <- ref
+        for (y in strsplit(sub("__$", "", sub("^rx__sens_b_BY_", "", c1)), "_BY_")[[1]]) {
+          d <- D(d, y)
+        }
+        expect_equal(x[[c1]], eval(d, as.list(p)), tolerance = 1e-5, info = c1)
+      }
+      length(n)
+    }
+    expect_equal(check(rxode2(txt, calcSens = v, calcSens2 = v, calcSens3 = v)), 14L)
+    expect_equal(check(rxode2(rxSensMatExp(txt, v, v, v)), method = "indLin"), 14L)
+    withr::local_options(rxode2.sensSymmetric = TRUE)
+    expect_equal(check(rxode2(txt, calcSens = v, calcSens2 = v)), 5L)
+  })
 })
