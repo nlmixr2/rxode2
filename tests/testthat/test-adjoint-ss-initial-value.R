@@ -259,6 +259,6 @@ rxTest({
     )
     .p <- c(ka = 1.2, k = 0.3, tb = 0.3, kx = 0.3, ky = 0.05)
     .ev <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
-    .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11, meths = .short)
+    .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11)
   })
 })
