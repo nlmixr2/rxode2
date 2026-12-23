@@ -3995,7 +3995,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         const std::vector<double> keep = sp.out;
         const std::vector<double> &y = (int)S.search.start.size() >= nBase ? S.search.start : S.y;
-        const rk4sIniScope at(ind, cSub, S.idx);   // (the record's covariates, as the search read them)
+        const rk4sIniScope at(ind, cSub, 0);   // (inis() reads the covariates of time 0 at a steady-state dose too)
         sp.eval(at.t, y.data(), true);
         pairQ(P, nu, 1.0, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, sp.H2());
         sp.out = keep;

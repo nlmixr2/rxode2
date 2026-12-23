@@ -491,7 +491,7 @@ rxTest({
     }
   })
 
-  test_that("an initial value that reads a covariate: its value at the steady-state record", {
+  test_that("an initial value that reads a covariate: the value the solve's search starts from", {
     .fb <- c(
       depot = "-exp(tka+eka)*depot",
       central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",

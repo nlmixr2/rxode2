@@ -10302,7 +10302,7 @@ struct rk4sSsIc {
              const rksTableau &Tss_, int nBase_, int np_, size_t nStep,
              std::vector<rk4s_ss1Ev> *ss1Evs = NULL) {
     init(op, fxOff, fpOff, eff, Tss_, nBase_, np_);
-    rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0);
+    rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0);   // (a steady-state dose: the first block, the start's)
     haveMono = false; haveCont = false;
     setSolve(cSub, ind, op, ss1Evs, ss1Steps_);
     ssRec = ssRec_; ss1Steps = ss1Steps_; boundarySs1 = boundarySs1_;
