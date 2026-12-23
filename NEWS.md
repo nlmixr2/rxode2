@@ -2182,6 +2182,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A fixed-duration infusion cancelled by a steady-state dose or an `evid = 3`
+  reset no longer hands its rate to the stop of a later steady-state infusion
+  into the same compartment; that stop removed the cancelled infusion's rate
+  and left the compartment at a wrong, often negative, rate (#2753).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
@@ -2205,6 +2209,19 @@
   arrives before an `evid = 3` reset now counts in the solve's `dosenum()`
   whether or not an observation lies between them; without one it was
   dropped (#2594).
+- Two or more lagged steady-state infusions given at the same time into one
+  compartment now each pair with their own start and stop records, found
+  through the link `etTrans()` records from each record a dose row expands to
+  back to that row's dose record.  A modeled `rate()`/`dur()` took the other
+  regimen's stop, and equal-rate data infusions shared one start, so the
+  profile was wrong; it now equals the sum of each regimen solved on its own,
+  for any mix of `ss = 1`, `2` and `3`, with `tieOrder = "data"`, and for the
+  copies `splitInfusion()` makes (#2619).  A co-timed plain lagged infusion at
+  the same rate no longer lends its start, and its duration, to the
+  steady-state record (#2634).  That link now names the row's dose
+  record in the record's own compartment, rather than the time knot carrying
+  the same row's covariates (which can sort first with `tieOrder = "data"`) or
+  another compartment's copy.
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
