@@ -189,4 +189,68 @@ rxTest({
     .ev$rate <- ifelse(.ev$evid == 0, 0, -2)
     expect_error(.seeded(.S, .ev, .cover(length(.obs))), "modeled dur\\(\\) that can change during an infusion")
   })
+
+  test_that("a fixed-rate infusion stop takes the lag its start moves it with", {
+    skip_on_cran()
+    .wt <- function(t) 1 + t / 12
+    .p <- c(.p0, tlag = log(0.37))
+    .cv <- .cover(length(.obs))
+    .inf <- function(t0, amt, rate) data.frame(time = t0, amt = amt, rate = rate, evid = 1L, cmt = "depot")
+    .make <- function(...) {
+      .ev <- rbind(..., data.frame(time = .obs, amt = 0, rate = 0, evid = 0L, cmt = "depot"))
+      .ev <- .ev[order(.ev$time, -.ev$evid), ]
+      .ev$WT <- .wt(.ev$time)
+      .ev
+    }
+    .one <- .make(.inf(0, 320, 160))
+    .two <- .make(.inf(0, 320, 160), .inf(12, 160, 160))
+    .over <- .make(.inf(0, 320, 160), .inf(1, 160, 80))
+    # with f() the stop is set again from the start's lagged time; a lag reading t is read at the start's time
+    .cases <- list(
+      list("\nf(depot) = 1\nalag(depot) = exp(tlag)*WT", list(.one, .two, .over)),
+      list("\nalag(depot) = exp(tlag)*(1+t/12)", list(.one, .two, .over))
+    )
+    for (.case in .cases) {
+      .S <- .mkS(.case[[1]], names(.p), .p)
+      for (.ev in .case[[2]]) {
+        .ref <- .fd(.S, .ev, .cv[[1]])
+        for (.m in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
+          .r <- .seeded(.S, .ev, .cv, method = .m)
+          expect_identical(as.integer(.r$ok), 1L)
+          .g <- as.numeric(.r$grad[[1]][[1]])
+          .rel <- abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))
+          expect_lt(.rel[4], 1e-5, label = .m)
+          # ros4s takes fixed steps here: judged against the largest column, since one column is near zero (the error falls
+          # five-fold with a five-fold smaller hmin)
+          .err <- if (.m == "ros4s") abs(.g - .ref) / max(abs(.ref)) else .rel
+          expect_lt(max(.err), if (.m == "ros4s") 1e-3 else 1e-4, label = .m)
+        }
+      }
+    }
+  })
+
+  test_that("a fixed-duration infusion with a lag reading time or a covariate", {
+    skip_on_cran()
+    .p <- c(.p0, tlag = log(0.37))
+    .cv <- .cover(length(.obs))
+    .ev <- as.data.frame(
+      et(amt = 320, dur = 2, cmt = "depot") |> et(time = 12, amt = 160, dur = 2, cmt = "depot") |> et(.obs)
+    )
+    .ev$WT <- 1 + .ev$time / 12
+    # without doseAtRecord the solve reads the stop's alag() at the stop's own record
+    for (.lag in c("exp(tlag)*(1+t/12)", "exp(tlag)*WT")) {
+      .S <- .mkS(paste0("\nalag(depot) = ", .lag), names(.p), .p)
+      for (.dar in c(FALSE, TRUE)) {
+        .ref <- .fd(.S, .ev, .cv[[1]], doseAtRecord = .dar)
+        for (.m in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
+          .r <- .seeded(.S, .ev, .cv, method = .m, doseAtRecord = .dar)
+          expect_identical(as.integer(.r$ok), 1L)
+          .g <- as.numeric(.r$grad[[1]][[1]])
+          .rel <- abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))
+          expect_lt(.rel[4], 1e-5, label = paste(.m, .lag, .dar))
+          expect_lt(max(.rel), if (.m == "ros4s") 2e-3 else 1e-4, label = paste(.m, .lag, .dar))
+        }
+      }
+    }
+  })
 })

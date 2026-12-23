@@ -87,4 +87,52 @@ rxTest({
     .r <- .run(paste0(.base, "\ndur(center) <- exp(td)"), .ev(-2, 2), c(.p, td = log(5.5)))
     expect_true(is.finite(.r) && .r < 1e-6)
   })
+
+  # the same on the two routes that do not use the list of applied doses: dosed copies of the tangents, and pair rows
+  .routes <- function(i, bolus) {
+    list(
+      i |> et(time = 5.1, evid = 3) |> bolus(5.1),
+      i |> bolus(5.1, ii = 12, ss = 1),
+      i |> bolus(5.1, ii = 12, ss = 2),
+      i |> bolus(2)
+    )
+  }
+  test_that("a fixed infusion with an eta in f() that is cancelled, with dosed copies of the tangents", {
+    skip_on_cran()
+    .mod <- paste(
+      "cl <- exp(tcl); v <- exp(tv)",
+      "d/dt(depot) <- -exp(tka)*depot",
+      "d/dt(cent) <- exp(tka)*depot - cl/v*cent",
+      "f(cent) <- exp(tF + eta.F)",
+      sep = "\n"
+    )
+    .pc <- c(tka = 0.2, tcl = -1, tv = 1, tF = -0.3, eta.F = 0.2)
+    .to <- c(0.4, 3, 6.4, 9, 10.3, 14, 17.5, 19)
+    .bolus <- function(e, t, ...) et(e, amt = 100, time = t, cmt = "depot", ...)
+    for (.i in list(et(amt = 60, cmt = "cent", rate = 7), et(amt = 60, cmt = "cent", dur = 5.5))) {
+      for (.e in .routes(.i, .bolus)) {
+        for (.m in c("liblsodaadj", "dop853s")) {
+          # (the gradient is that of the copies' own forward solve, whose tangents of a fixed rate go on after the cancellation)
+          .adjDoseCheck(.mod, "eta.F", et(.e, .to), .pc, names(.pc), .to, "infusion", fwdTan = FALSE, method = .m)
+        }
+      }
+    }
+  })
+  test_that("a fixed infusion with an eta in f() that is cancelled, with pair rows", {
+    skip_on_cran()
+    .H <- .adjPairsHarness()
+    .M <- .H$.mk("f(central) = exp(0.5*eka - 0.3*ecl*ecl)")
+    .ob <- list(c(0.5, 1, 2, 4, 6.3, 8, 12, 16), c(0.25, 2, 4, 5.3, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
+    .bolus <- function(e, t, ...) et(e, amt = 100, time = t, cmt = "depot", ...)
+    for (.r in c(7, 12)) {
+      .i <- et(amt = 100, cmt = "depot") |> et(amt = 60, cmt = "central", time = 0.1, rate = .r)
+      .e <- .routes(.i, .bolus)
+      for (.k in c(1, 2, 4)) {
+        .H$.expectPairs(.H$.run(.M, .H$.p3, .H$.mkEv(function(j) .e[[.k]], .ob)))
+      }
+      # an ss = 2 dose has no pair rows: refused, not wrong
+      .x <- .H$.run(.M, .H$.p3, .H$.mkEv(function(j) .e[[3]], .ob))
+      expect_true(all(vapply(.x$pair, function(z) anyNA(z), NA)))
+    }
+  })
 })

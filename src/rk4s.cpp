@@ -248,6 +248,9 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     size_t offDose = 0;           // the dose records before its stop: the same-time jumps from there on follow it
                     bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
 
+// Whether a dose record is a steady-state dose (a bolus or an infusion's start), which cancels the running infusions.  The
+// stop of a steady-state infusion carries the same flag and cancels none.
+static inline bool rk4sSsCancels(int wh0, int whI, double amt) { return rxAdjIsSs(wh0) && (whI == 0 || amt > 0.0); }
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
 static inline void rk4sCutModeledWindows(std::vector<rk4s_infus> &infus, size_t step, double t) {

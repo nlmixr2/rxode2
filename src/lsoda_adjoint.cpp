@@ -2237,6 +2237,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // win: its lsWin entry; f: its F at the start
     struct lsFxWin { int cmt, key; size_t seg; double raw; bool isDur; int win; double f; };
     std::vector<lsFxWin> fxOpen;
+    // a record that ends the running infusions of c (-1: of every compartment; their stops are then ignored): a fixed-dur
+    // window opened before segment `open` has forced up to segment sg, a fixed-rate one has no stretched end
+    auto fxCut = [&](int c, size_t sg, size_t open) {
+      for (size_t w = fxOpen.size(); w-- > 0;) {
+        const lsFxWin W = fxOpen[w];
+        if ((c >= 0 && W.cmt != c) || W.seg >= open) continue;
+        if (W.isDur) for (size_t s2 = W.seg; s2 < sg; ++s2) lsAdjAddB(LSg[s2].winF, W.win, W.raw);
+        fxOpen.erase(fxOpen.begin() + w);
+      }
+    };
     std::vector<std::pair<int, int> > lagKeyRec;   // an infusion's start key and the record that starts it: a stop moves with its start's lag
     for (size_t sg = 0; sg < LSg.size(); ++sg) {
       lsAdjSeg &Sg = LSg[sg];
@@ -2244,16 +2254,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int i = 0; i < ind->n_all_times; ++i) {
         if (fabs(ind->timeThread[ind->ix[i]] - Sg.t0) > 1e-8) continue;
         int ev = getEvid(ind, ind->ix[i]);
-        if (!isObs(ev) && isDose(ev)) {   // a compartment switched off ends its running infusions here (their stops are then ignored): a fixed-dur window has forced up to this record, a fixed-rate one has no stretched end
+        if (ev == 3) { fxCut(-1, sg, (size_t)-1); continue; }
+        if (!isObs(ev) && isDose(ev)) {
           int _wo, _co, _wo100, _woI, _wo0; getWh(ev, &_wo, &_co, &_wo100, &_woI, &_wo0);
-          if (_wo0 == EVID0_OFF) {
-            for (size_t w = fxOpen.size(); w-- > 0;) {
-              if (fxOpen[w].cmt != _co) continue;
-              if (fxOpen[w].isDur) for (size_t s2 = fxOpen[w].seg; s2 < sg; ++s2) lsAdjAddB(LSg[s2].winF, fxOpen[w].win, fxOpen[w].raw);
-              fxOpen.erase(fxOpen.begin() + w);
-            }
-            continue;
-          }
+          if (_wo0 == EVID0_OFF) { fxCut(_co, sg, (size_t)-1); continue; }
+          // a steady-state dose cancels the infusions that started before it, not those of its own group
+          if (rk4sSsCancels(_wo0, _woI, getDose(ind, ind->ix[i]))) fxCut(-1, sg, sg);
         }
         int c = rk4sInfusionEventCmt(ev, nBase, true);
         if (lsInfCmtBad(lsTanCmt, c)) continue;
