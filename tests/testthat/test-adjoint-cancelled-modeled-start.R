@@ -12,6 +12,12 @@ rxTest({
     ))
   })
 
+  test_that("a modeled infusion starting at the time of the reset that cancels it", {
+    # tieOrder = "data" keeps the infusion's record before the reset's
+    .ev <- .cmsInf(-2) |> et(time = 2, evid = 3) |> .cmsDepot(2.7)
+    .cmsExpectFd(list(reset = list(txt = paste0(.cmsBase, .cmsDur), ev = .ev, p = .cmsPD)), tieOrder = "data")
+  })
+
   test_that("a lagged modeled infusion cancelled before its start lands", {
     .cmsExpectFd(list(
       durReset = list(txt = paste0(.cmsBase, .cmsDur, .cmsLag), ev = .cmsReset(-2), p = c(.cmsPD, .cmsTl)),
