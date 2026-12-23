@@ -766,13 +766,9 @@
   `mtime()` is refused again; its forward sensitivity was doubled.
 
 - Adjoint sensitivities of an initial condition that reads a time-varying covariate (`central(0) <- exp(tb) * WT`): the
-  derivative is read with the covariates of the record the solve set the initial condition at, the subject's first record or
-  the reset (`evid = 3` / `4`).  Every adjoint method used the first record's covariates after a reset, and the second-order
+  derivative is read with the covariates the solve itself used there: at the start, at every reset (`evid = 3` / `4`)
+  and at a steady-state dose.  `rxSolve()` does not change.  Every adjoint method used the first record's covariates after a reset, and the second-order
   pair rows of `liblsodaadj` those of an observation, without a warning.
-
-- The start of a solve evaluates `cmt(0)` with the covariates of the subject's first record in every solve.  With a negative
-  first time only the first solve of a subject did; later ones, as in an estimation, and a later steady-state dose read the covariates at time 0.  Nothing
-  changes for a first time of 0 or later.
 
 - `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
 

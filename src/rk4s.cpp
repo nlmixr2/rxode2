@@ -466,33 +466,39 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
 }
 
 // Puts the subject where the forward solve evaluated its initial conditions, for
-// a scope: the covariates of the start (rec < 0: rxIniCovStart()) or of the reset
-// at sorted record rec (handleEvid3()), held against the reload of the function called in
-// it, and at `t` the time 0 that inis() reads.
+// a scope: the covariates recorded there (rxAdjIniKeep(), adjSsStartSet()), held
+// against the reload of the function called in it, at sorted record rec (< 0: the
+// start) and at `t` the time 0 that inis() reads.
 struct rk4sIniScope {
   rx_solving_options_ind *ind; int idx0, in0; double t;
-  rk4sIniScope(rx_solving_options_ind *ind_, int cSub, int rec) :
-    ind(ind_), idx0(ind_->idx), in0(ind_->_update_par_ptr_in), t(-ind_->curShift) {
-    if (rec < 0) {
-      ind->idx = 0;
-      rxIniCovStart(ind, &rx_global);
-    } else {
-      ind->idx = rec;
-      _update_par_ptr(NA_REAL, cSub, &rx_global, rec);
+  const rx_solving_options *op; std::vector<double> was;
+  rk4sIniScope(rx_solving_options_ind *ind_, int cSub, int rec, const std::vector<double> *cov) :
+    ind(ind_), idx0(ind_->idx), in0(ind_->_update_par_ptr_in), t(-ind_->curShift), op(ind_->op) {
+    ind->idx = rec < 0 ? 0 : rec;
+    rxAdjCovGet(ind, op, was);
+    if (cov != NULL) rxAdjCovPut(ind, op, *cov);
+    else {   // not recorded: as the forward solve loads them
+      ind->_update_par_ptr_in = 0;
+      _update_par_ptr(rec < 0 ? 0.0 : NA_REAL, cSub, &rx_global, ind->idx);
     }
     ind->_update_par_ptr_in = 1;
   }
-  ~rk4sIniScope() { ind->_update_par_ptr_in = in0; ind->idx = idx0; ind->cacheME = 0; }
+  ~rk4sIniScope() { rxAdjCovPut(ind, op, was); ind->_update_par_ptr_in = in0; ind->idx = idx0; ind->cacheME = 0; }
 };
+
+// the recorded covariates of set b of this subject's solve, or NULL
+static inline const std::vector<double> *rk4sIniCovOf(const rx_solving_options_ind *ind, int b) {
+  return _rxAdjIni.ind == ind && b < (int)_rxAdjIni.sets.size() ? &_rxAdjIni.sets[b] : NULL;
+}
 
 // f(b, scope) for every set of initial conditions the subject takes: b = 0 the
 // start of the solve, b = r the r-th reset in record order.
 template <class F> static inline void rk4sEachIni(rx_solving_options_ind *ind, int cSub, F f) {
   int b = 0;
-  { rk4sIniScope at(ind, cSub, -1); f(b++, at); }
+  { rk4sIniScope at(ind, cSub, -1, rk4sIniCovOf(ind, 0)); f(b++, at); }
   for (int i = 0; i < ind->n_all_times; ++i) {
     if (getEvid(ind, ind->ix[i]) != 3) continue;
-    rk4sIniScope at(ind, cSub, i); f(b++, at);
+    rk4sIniScope at(ind, cSub, i, rk4sIniCovOf(ind, b)); f(b++, at);
   }
 }
 
@@ -512,6 +518,18 @@ static inline void rk4sIniDx0(rx_solving_options *op, rx_solving_options_ind *in
     rxAdjResize(dx0, (b + 1) * len);
     std::copy_n(ind->lhs + op->adjDx0Off, len, dx0.begin() + b * len);
   });
+}
+
+// q.dx0: the block of a steady-state search, whose initial conditions were read with
+// the covariates q.par (left empty without them: the start's block holds)
+static inline void rk4sSsDx0(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
+                             int eff, int nBase, int np, adjSsSearch &q) {
+  q.dx0.clear();
+  if (op->adjDx0Off < 0 || q.par.empty()) return;
+  std::vector<double> a(eff, 0.0);
+  rk4sIniScope at(ind, cSub, -1, &q.par);
+  calc_lhs(cSub, at.t, a.data(), ind->lhs);
+  q.dx0.assign(ind->lhs + op->adjDx0Off, ind->lhs + op->adjDx0Off + (size_t)nBase * np);
 }
 
 // the block of the r-th reset (r = 0: the start) in rk4sIniDx0()'s dx0
@@ -10483,17 +10501,18 @@ struct rk4sSsIc {
     return st > 0;
   }
   // the costate nu at the state the search started from: the model's initial conditions
-  void toStart(const double *nu, double *muAcc) const {
-    rk4sAddIni(dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np);
+  void toStart(const double *nu, double *muAcc, const std::vector<double> &own) const {
+    rk4sAddIni(!own.empty() ? own.data() : dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np);
   }
   // row k of a steady state's S = dY_ss/dp from its sums mu and the costate nu at the start of the search: for the
   // states `current` it goes on to the state before the dose, in the nBase x nBase block after S
   template <class V>
-  void setRow(V &S, int k, std::vector<double> &mu, std::vector<double> &nu, const std::vector<char> &current) {
+  void setRow(V &S, int k, std::vector<double> &mu, std::vector<double> &nu, const std::vector<char> &current,
+              const std::vector<double> &own) {
     if (S.size() > rowsSize(false)) for (int j = 0; j < nBase; ++j) if (current[j]) {
       S[rowsSize(false) + (size_t)k*nBase + j] = nu[j]; nu[j] = 0.0;
     }
-    toStart(nu.data(), mu.data());
+    toStart(nu.data(), mu.data(), own);
     std::copy(mu.begin(), mu.begin() + np, S.begin() + (size_t)k*np);
   }
   size_t rowsSize(bool keep) const { return (size_t)nBase*np + (keep ? (size_t)nBase*nBase : 0); }
@@ -10699,9 +10718,11 @@ struct rk4sSsIc {
       if (!next(y, path.len[q])) return false;
       backAll(cSub, ind, op, Ascratch, E, (int)(path.y.size() - q), q > 0, nu, mu);
     }
+    adjSsSearch own = E.search;
+    rk4sSsDx0(op, ind, cSub, effM, nBase, np, own);
     for (int k = 0; k < nBase; ++k) {
       if (unread[k] && !path.ends(k, Y[k])) std::fill(mu[k].begin(), mu[k].end(), R_NaN);
-      setRow(S, k, mu[k], nu[k], E.search.current);
+      setRow(S, k, mu[k], nu[k], E.search.current, own.dx0);
     }
     return true;
   }
