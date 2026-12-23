@@ -176,17 +176,8 @@ rxTest({
       .expectFo(.txt, .e, .p2, c("liblsodaadj", .meths))
     }
   })
-  test_that("a lagged steady-state infusion with a modeled f() stops with a named reason, one with ss = 2 is served", {
-    .refused <- function(txt, ev, p) {
-      .out <- utils::capture.output(
-        expect_error(
-          suppressWarnings(rxSolveAdjointRk4(txt, ev, params = p, calcSens = names(p), method = "rk4s")),
-          "could not solve"
-        )
-      )
-      expect_true(any(grepl("steady-state dose into a compartment with a lag time", .out)))
-    }
-    .refused(
+  test_that("a lagged steady-state infusion with a modeled f(), and one with ss = 2", {
+    .expectFo(
       paste0(.lgT, "\nf(depot) <- fd"),
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |> et(.ot),
       c(.p, lg = 1.3, fd = 0.7)
