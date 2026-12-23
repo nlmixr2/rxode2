@@ -12,6 +12,7 @@
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
+extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
 
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay);
@@ -289,7 +290,10 @@ NumericVector rxMemoryComponents_(
 //' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
 //' seeded sweep's per-thread state copies and work (0: a downstream caller turns
 //' them on and they do not scale with the solve; a companion-only expansion's stand-in lhs,
-//' \code{sweepDoubles} per thread, is counted).
+//' \code{sweepDoubles} per thread, is counted), and \code{adjointKeep}, the
+//' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
+//' subject, each as long as its solve's steps, so measured, not predicted; 0
+//' before a solve has kept one).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
@@ -298,7 +302,7 @@ NumericVector rxMemoryComponents_(
 //' @param maxAllTimes Maximum events for any single subject.
 //' @param sweepDoubles Doubles of the companion's stand-in lhs per thread (\code{rxMemoryAdjCompanion_()}).
 //' @return Named numeric vector with \code{adjointWork},
-//'   \code{adjointSsState} and \code{adjointSweep} bytes.
+//'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 //' @noRd
 // [[Rcpp::export]]
 NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes,
@@ -307,7 +311,8 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
-                               Named("adjointSweep") = nc * sweepDoubles * sizeof(double));
+                               Named("adjointSweep") = nc * sweepDoubles * sizeof(double),
+                               Named("adjointKeep") = rxAdjKeptBytes());
 }
 
 //' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
