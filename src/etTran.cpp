@@ -2342,6 +2342,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   CharacterVector covUnitsN(covCol.size());
   NumericVector nvTmp, nvTmp2;
   bool hasCmt = false;
+  bool cmtEvidWarned = false; // a cmt column that contradicts a classic evid
   int cmtI =0;
   List strCmpParams = mv[RxMv_strCmpParams];
   CharacterVector strCmpParamNames = strCmpParams.names();
@@ -3618,7 +3619,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // rateI/flg resets just above are themselves gated on hasEvid.
       classicEvid = hasEvid;
       anyClassicEvid = anyClassicEvid || classicEvid;
-      cmt = etTransRecordCmt(classicEvid, cevid, cmt);
+      int evidCmt = etTransRecordCmt(classicEvid, cevid, cmt);
+      // (a translated table of a linCmt() model has the number in model order)
+      if (evidCmt != cmt && cmtCol != -1 && inCmt[i] > 0 && !cmtEvidWarned &&
+          !(inCmtRaw.size() > 0 && inCmtRaw[i] == evidCmt)) {
+        Rf_warningcall(R_NilValue, _("'cmt' is ignored with classic rxode2 'EVID's, which name their own compartment (first at id: %s row: %d)"),
+                       CHAR(idLvl[cid-1]), i+1);
+        cmtEvidWarned = true;
+      }
+      cmt = evidCmt;
     }
     if (cevid != -1){
       if (rateI == 9){
@@ -3838,6 +3847,29 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
       }
     }
+    // The evid of the copy a dose record `ev` puts into target k (of a promoted
+    // copy, its start)
+    auto copyEvid = [&](int ev, int k) {
+      int curCmt = splitCmts[k], wh, c, wh100, whI, wh0;
+      getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+      bool plain = whI == 0 && (wh0 == EVID0_REGULAR || wh0 == EVID0_PHANTOM);
+      if (plain && promote[k]) {
+        // the promoted infusion is never phantom, even from a phantom source
+        return _rxEncodeEventCmtInf(wh0 == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(ev, curCmt) : ev, curCmt, promote[k]);
+      }
+      // a split plain bolus into a target that feeds transit() gets a
+      // phantom dose; steady-state and infusion records keep their
+      // flags, as they do when dosed there directly
+      if (plain && etTransitDoseCmt(transitDoseCmt, curCmt)) return _rxEncodeEventCmtPhantom(ev, curCmt);
+      // a phantom source keeps the phantom copy on itself; the other
+      // targets are ordinary boluses
+      if (wh0 == EVID0_PHANTOM) return _rxEncodeEventCmtRegular(ev, curCmt);
+      if (splitKind == 1 && (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && tangentLagBolus(curCmt - 1)) {
+        // the start / stop of a fixed infusion as a bolus of its rate (a stop: minus the rate) into the tangent state
+        return _rxEncodeEventCmtInf(ev, curCmt, 0) - _rxRawFlg(ev) + wh0;
+      }
+      return _rxEncodeEventCmt(ev, curCmt);
+    };
     std::vector<int> id2;
     std::vector<int> evid2;
     std::vector<int> cmtF2;
@@ -3870,6 +3902,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     nobs = 0;
     mxCmt = 0;
     bool ssPromoteWarned = false;
+    // of a table that is already split: the copies found, and their sources
+    std::vector<char> isCopy(evid.size(), 0), splitBefore(evid.size(), 0);
+    // the flags of a source that is its own infusion target
+    int promoteSelf = 0;
+    for (int k = 1; k < splitN; ++k) if (splitCmts[k] == splitSrc && promote[k]) promoteSelf = promote[k];
+    const int promoteSelfStop = promoteSelf == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
       if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
@@ -3895,31 +3933,37 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if (splitThis && anyClassicEvid && internalRow(j)) {
         // a table that is already split (a translated table translated again) has the copies at their source's time (the sort puts
         // them before or after it): the directive is not applied a second time (it would dose the targets twice).  Only rows of a
-        // translated table can be; in raw data a dose to a target at the source's time is the user's own, not a copy
-        bool done = true;
+        // translated table can be; in raw data a dose to a target at the source's time is the user's own, not a copy.  A copy has
+        // the evid and the amount the split gives it, and belongs to one source.
+        int evS = evid[j];
+        bool ownStop = false;
+        if (promoteSelf && whIJ == promoteSelf) {
+          evS = _rxEncodeEventCmtInf(evid[j], splitSrc, 0); // the source's bolus, itself promoted: the others copied the bolus
+        } else if (promoteSelf && whIJ == promoteSelfStop) {
+          ownStop = j > 0 && splitBefore[j - 1];            // its stop has no copies
+        }
+        std::vector<int> found;
         int nOther = 0;   // (a target equal to the source is the source's own record)
-        // every record at the source's time: other doses' records can lie between a source and its copy
         int tieLo = j, tieHi = j + 1;
         while (tieLo > 0 && id[tieLo - 1] == id[j] && time[tieLo - 1] == time[j]) --tieLo;
         while (tieHi < (int)evid.size() && id[tieHi] == id[j] && time[tieHi] == time[j]) ++tieHi;
-        for (int k = 1; k < splitN && done; ++k) {
+        for (int k = 1; k < splitN && !ownStop; ++k) {
           if (splitCmts[k] == splitSrc) continue;
           ++nOther;
-          bool found = false;
-          for (int q = tieLo; q < tieHi && !found; ++q) {
-            if (q == j || !internalRow(q)) continue;
-            int wq, cq, w100q, wIq, w0q;
-            getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
-            // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop are
-            // boluses there, at every translation)
-            bool lagBolus = splitKind == 1 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(splitCmts[k] - 1);
-            // (the compartment from the evid: a translated table without a CMT column has none of its own)
-            found = cq + 1 == splitCmts[k] && (wIq == whIJ || (lagBolus && wIq == 0)) &&
-              w0q == wh0J;
+          int evC = copyEvid(evS, k);
+          for (int q = tieLo; q < tieHi; ++q) {
+            if (q == j || isCopy[q] || evid[q] != evC || amt[q] != amt[j] || !internalRow(q)) continue;
+            isCopy[q] = 1;
+            found.push_back(q);
+            break;
           }
-          done = found;
         }
-        if (done && nOther > 0) splitThis = false;
+        if (ownStop || (nOther > 0 && (int)found.size() == nOther)) {
+          splitThis = false;
+          splitBefore[j] = 1;
+        } else {
+          for (int q : found) isCopy[q] = 0;
+        }
       }
       // does this record get promoted to modeled infusion pairs, and to how many targets
       // a phantom (transitDose) source bolus promotes like a plain one
@@ -4003,29 +4047,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // modeled infusion start immediately followed by its stop,
           // mirroring the translator's own RATE=-1/-2 record pairs
           int stopFlag = promotion == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
-          // the promoted infusion is never phantom, even from a phantom source
-          int evJ = wh0J == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(evid[j], curCmt) : evid[j];
-          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, promotion));
-          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, stopFlag));
+          int evOn = copyEvid(evid[j], k);
+          pushRow(evOn);
+          pushRow(_rxEncodeEventCmtInf(evOn, curCmt, stopFlag));
           recImplied2.back() = 1;
           // the promoted stop is a record its dose row expands to
           doseRow2.back() = etTransPromotedDoseRow(idxInput[j], doseRow2.back());
           hasModeledRateDur = true;
-        } else if (plainBolusJ && etTransitDoseCmt(transitDoseCmt, curCmt)) {
-          // a split plain bolus into a target that feeds transit() gets a
-          // phantom dose; steady-state and infusion records keep their
-          // flags, as they do when dosed there directly
-          pushRow(_rxEncodeEventCmtPhantom(evid[j], curCmt));
-        } else if (wh0J == EVID0_PHANTOM) {
-          // a phantom source keeps the phantom copy on itself; the other
-          // targets are ordinary boluses
-          pushRow(_rxEncodeEventCmtRegular(evid[j], curCmt));
-        } else if (splitKind == 1 && whIJ != 0 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(curCmt - 1)) {
-          // the start / stop of a fixed infusion as a bolus of its rate (a stop: minus the rate) into the tangent state
-          int c0 = curCmt - 1;
-          pushRow(((c0 / 100) * 100000) + 0 * 10000 + ((c0 % 100) + 1) * 100 + wh0J);
         } else {
-          pushRow(_rxEncodeEventCmt(evid[j], curCmt));
+          pushRow(copyEvid(evid[j], k));
         }
       }
       newCount[j] = (int)id2.size() - newFirst[j];

@@ -257,4 +257,98 @@ rxTest({
       )
     )
   })
+
+  test_that("another dose into a split target is not taken for the copy", {
+    # hand-written evids: b gets the copy of 100, three doses of cc lie between, and its own 30
+    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b\nd/dt(cc) <- -0.1*cc")
+    .ob <- data.frame(id = 1, time = c(1, 2), evid = 0, amt = 0)
+    .d <- data.frame(id = 1, time = 0, evid = c(101, 301, 301, 301, 201), amt = c(100, 5, 5, 5, 30))
+    .b <- function(d) {
+      rxode2::rxSolve(.m, events = d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")$b
+    }
+    for (.i in c(0, 1, 2, 3)) {
+      expect_equal(.b(rbind(.d[c(1, seq_len(.i) + 1, 5), ], .ob)), 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    }
+    # a new dose into the source at the time of a dose that is split already: only the new one is split, whichever row is first
+    .t <- as.data.frame(rxode2::etTrans(rbind(data.frame(id = 1, time = 0, evid = 1, amt = 100), .ob), .m))
+    .t <- .t[, c("ID", "TIME", "EVID", "AMT")]
+    .new <- data.frame(ID = 1, TIME = 0, EVID = 101, AMT = 40)
+    expect_equal(.b(rbind(.t, .new)), 140 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    expect_equal(.b(rbind(.new, .t)), 140 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+    .new$AMT <- 100
+    expect_equal(.b(rbind(.t, .new)), 200 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+  })
+
+  test_that("a split is applied once: every directive, source compartment, with and without CMT, one or several records at a time", {
+    .dose <- function(x) {
+      x <- as.data.frame(x)
+      x <- x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
+      x[order(x$TIME, x$EVID, x$AMT), ]
+    }
+    .solve <- function(m, x) {
+      .r <- suppressWarnings(rxode2::rxSolve(m, events = x, atol = 1e-10, rtol = 1e-10, returnType = "data.frame"))
+      .r[, c("c1", "c2", "c3", "c4")]
+    }
+    .d <- function(src, n, rate) {
+      # n doses at 0 (one also into the target: the user's own), one at 5 where an infusion of 0 stops
+      .o <- data.frame(
+        id = 1,
+        time = c(rep(0, n), 0, 5, 1, 4, 9),
+        evid = c(rep(1, n + 2), 0, 0, 0),
+        amt = c(rep(20, n), 7, 30, 0, 0, 0),
+        cmt = c(rep(src, n), 3, src, 1, 1, 1)
+      )
+      if (rate) {
+        .o$rate <- c(rep(4, n), 0, 6, 0, 0, 0)
+      }
+      .o
+    }
+    .mods <- list(
+      list("splitBolus(S, S, c3)", "", FALSE),
+      list("splitBolus(S, c3, c4)", "", FALSE),
+      list("splitBolus(S, S, c3)", "transitDose(S)", FALSE),
+      list("splitBolus(S, S, c3)", "transitDose(c3)", FALSE),
+      list("splitInfusion(S, S, c3)", "", TRUE),
+      list("splitInfusion(S, S, c3, c4)", "", TRUE)
+    )
+    for (.sp in c(
+      "splitInfusionBolus(S, c3, S)",
+      "splitBolusInfusion(S, S, c3)",
+      "splitBolusInfusion(S, c3, S)",
+      "splitInfusionBolus(S, S, c3)",
+      "splitInfusionBolus(S, c3, c4)"
+    )) {
+      for (.md in c("", "dur(c3) <- 2", "rate(c3) <- 4", "dur(S) <- 2", "dur(S) <- 2\ndur(c3) <- 3")) {
+        .mods <- c(.mods, list(list(.sp, .md, FALSE)))
+      }
+    }
+    for (.x in .mods) {
+      for (.src in 1:2) {
+        .m <- rxode2::rxode2(gsub(
+          "\\bS\\b",
+          paste0("c", .src),
+          paste(.x[[1]], paste0("d/dt(c", 1:4, ") <- -0.", 1:4, "*c", 1:4, collapse = "\n"), .x[[2]], sep = "\n")
+        ))
+        for (.n in c(1, 4)) {
+          .raw <- .d(.src, .n, .x[[3]])
+          .ref <- .solve(.m, .raw)
+          for (.cmt in c(TRUE, FALSE)) {
+            .info <- paste(.x[[1]], .x[[2]], "source", .src, "doses", .n, "CMT", .cmt)
+            .tab <- function(x) as.data.frame(suppressWarnings(rxode2::etTrans(x, .m, addCmt = .cmt)))
+            .t1 <- .tab(.raw)
+            if (!.cmt) {
+              .t1$CMT <- NULL
+            }
+            .t2 <- .tab(.t1)
+            if (!.cmt) {
+              .t2$CMT <- NULL
+            }
+            expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE, info = .info)
+            expect_equal(.solve(.m, .t1), .ref, tolerance = 1e-6, info = .info)
+            expect_equal(.solve(.m, .t2), .ref, tolerance = 1e-6, info = .info)
+          }
+        }
+      }
+    }
+  })
 })

@@ -23,10 +23,16 @@ rxTest({
     .cls <- .obs(classic)
     .cls$ss <- .cls$rate <- NULL
     expect_equal(.solve(m, .cls), .ref)
-    # a CMT column does not move the dose elsewhere
-    for (.other in c(cmt, 1L)) {
+    # a CMT column does not move the dose elsewhere; one that contradicts the EVID is reported, once
+    for (.other in unique(c(cmt, 1L))) {
       .cls$cmt <- .other
-      expect_equal(.solve(m, .cls), .ref)
+      .warn <- character(0)
+      .got <- withCallingHandlers(.solve(m, .cls), warning = function(w) {
+        .warn <<- c(.warn, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+      expect_equal(.got, .ref)
+      expect_equal(length(grep("'cmt' is ignored", .warn)), as.integer(.other != cmt))
     }
   }
 
@@ -45,5 +51,34 @@ rxTest({
     .b <- .mod("splitBolus", 2L)
     .e <- etTrans(data.frame(id = 1, time = c(0, 1), evid = c(201, 0), amt = c(100, 0)), .b, addCmt = TRUE)
     expect_equal(sort(as.integer(.e$CMT[.e$EVID > 100])), c(2L, 14L))
+  })
+
+  test_that("a translated table has no contradicting CMT", {
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 0, 4, 1, 6),
+      evid = c(1, 1, 1, 0, 0),
+      amt = c(100, 30, 50, 0, 0),
+      rate = c(0, 10, 0, 0, 0),
+      ii = c(12, 0, 0, 0, 0),
+      ss = c(1, 0, 0, 0, 0)
+    )
+    .mods <- list(
+      list(rxode2("d/dt(a) <- -0.1*a\nd/dt(b) <- 0.1*a - 0.2*b\nalag(b) <- 0.3"), c("b", "a", "b", "a", "b")),
+      list(
+        rxode2("cp <- linCmt(ka, cl, v)\nka <- 1\ncl <- 2\nv <- 20"),
+        c("depot", "central", "depot", "central", "central")
+      ),
+      list(
+        rxode2("cp <- linCmt(ka, cl, v)\nka <- 1\ncl <- 2\nv <- 20\nd/dt(e) <- cp - 0.2*e"),
+        c("depot", "e", "central", "central", "e")
+      )
+    )
+    for (.x in .mods) {
+      .d$cmt <- .x[[2]]
+      .t <- as.data.frame(etTrans(.d, .x[[1]], addCmt = TRUE))
+      expect_no_warning(.t2 <- as.data.frame(etTrans(.t, .x[[1]], addCmt = TRUE)), message = "'cmt' is ignored")
+      expect_equal(.t2$CMT[.t2$EVID > 100], .t$CMT[.t$EVID > 100])
+    }
   })
 })

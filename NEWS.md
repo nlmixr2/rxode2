@@ -701,13 +701,15 @@
 
 ## Bug fixes
 
-- Translating an already translated table again no longer applies `splitBolus()`, `splitInfusion()` or the mixed
-  directives a second time when several records fall at one time.  The copy of a dose was only looked for a few
-  rows around it, so its targets were dosed twice, or an infusion never stopped.
 - A classic rxode2 `EVID` (101 and up) doses the compartment it names in the event table as well: without a `CMT`
   column (or with another compartment in it) `splitBolus()`, `splitInfusion()` and the other dose-splitting
-  directives did not see a dose into any compartment but the first, without a message.
-
+  directives did not see a dose into any compartment but the first, without a message.  A `CMT` that contradicts
+  such an `EVID` is now reported with a warning.
+- Translating an already translated table again no longer applies `splitBolus()`, `splitInfusion()` or the mixed
+  directives a second time when several records fall at one time, when the target of a mixed directive has a
+  modeled `dur()` or `rate()`, or when `transitDose()` is used.  Such doses were given twice, or an infusion never
+  stopped.  Another dose into the target at the same time is no longer taken for the copy, unless it has the same
+  amount and `EVID` flags.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
