@@ -12,6 +12,7 @@
 #include <climits>
 #include <regex>
 #include <set>
+#include <deque>
 #include <map>
 #include <string>
 #include <utility>
@@ -1460,26 +1461,69 @@ static void etTransInfGroupRows(std::vector<int>& rows, int seedRow, int nOut,
   }
 }
 
+// Starts and stops of one evid and rate, in time order, paired
+// first-in-first-out.  An evid=3 reset ends what is open, so a start open at one
+// gives its stop up to a later start, the earliest first, unless a stop would
+// then have no start: the solve cancels a stop at a reset only through its
+// start, and would run the compartment at minus its rate (#2820).
+struct etTransInfFifo {
+  std::vector<int> isStart, occ; // 1 a start, 0 a stop; the resets before it
+  std::vector<int> mate;         // index of the other record, -1 for none
+  std::vector<int> gaveUp;       // 1 for a start that gave its stop up
+  void add(bool start, int nReset) {
+    isStart.push_back(start);
+    occ.push_back(nReset);
+    mate.push_back(-1);
+    gaveUp.push_back(0);
+  }
+  void pair() {
+    size_t n = isStart.size();
+    // how many starts must be open before each record for every later stop to
+    // close one
+    std::vector<int> need(n + 1, 0);
+    for (size_t a = n; a-- > 0;) {
+      need[a] = isStart[a] ? std::max(need[a + 1] - 1, 0) : need[a + 1] + 1;
+    }
+    std::deque<int> open;
+    for (size_t a = 0; a < n; ++a) {
+      if (a > 0 && occ[a] != occ[a - 1]) {
+        while ((int)open.size() > need[a]) {
+          gaveUp[open.front()] = 1;
+          open.pop_front();
+        }
+      }
+      if (isStart[a]) {
+        open.push_back((int)a);
+      } else if (!open.empty()) {
+        mate[a] = open.front();
+        mate[open.front()] = (int)a;
+        open.pop_front();
+      }
+    }
+  }
+};
+
 // Classic records the translator did not pair are paired first-in-first-out; a
-// start with no stop left is known to have none.
+// start with no stop left is known to have none.  nReset[r] counts the evid=3
+// resets up to output row r.
 static void etTransInfPairClassic(const std::vector<int>& rows,
                                   const std::vector<int>& isClassic,
                                   const std::vector<int>& outPre,
                                   const std::vector<double>& amt,
+                                  const std::vector<int>& nReset,
                                   std::vector<int>& mate, std::vector<int>& known) {
-  std::vector<int> pending;
+  std::vector<int> left;
+  etTransInfFifo fifo;
   for (int r : rows) {
     if (!isClassic[r] || known[r]) continue;
-    if (amt[outPre[r]] > 0) {
-      pending.push_back(r);
-    } else if (!pending.empty()) {
-      int st = pending.front();
-      pending.erase(pending.begin());
-      mate[st] = r; mate[r] = st;
-      known[st] = known[r] = 1;
-    }
+    left.push_back(r);
+    fifo.add(amt[outPre[r]] > 0, nReset[r]);
   }
-  for (int r : pending) known[r] = 1;
+  fifo.pair();
+  for (size_t a = 0; a < left.size(); ++a) {
+    if (fifo.mate[a] != -1) mate[left[a]] = left[fifo.mate[a]];
+    known[left[a]] = fifo.isStart[a] || fifo.mate[a] != -1;
+  }
 }
 
 // What the translator emitted, and the classic records it passed through, as
@@ -1520,6 +1564,10 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
   std::vector<int> mate(nOut, -1), known(nOut, 0), isClassic(nOut, 0), seed;
   etTransInfSeed(pairs, classic, outRow, outPre, amt, mate, known, isClassic, seed);
   if (seed.empty()) return IntegerVector(0);
+  std::vector<int> nReset(nOut, 0);
+  for (int r = 0; r < nOut; ++r) {
+    nReset[r] = (r > 0 ? nReset[r - 1] : 0) + (evid[outPre[r]] == 3);
+  }
   // group by subject, evid and rate; the output is sorted by subject
   auto key = [&](int row) {
     return std::make_tuple(id[outPre[row]], evid[outPre[row]], amt[outPre[row]]);
@@ -1535,7 +1583,7 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
     size_t gEnd = g + 1;
     while (gEnd < seed.size() && key(seed[gEnd]) == key(seed[g])) gEnd++;
     etTransInfGroupRows(rows, seed[g], nOut, outPre, id, evid, amt);
-    etTransInfPairClassic(rows, isClassic, outPre, amt, mate, known);
+    etTransInfPairClassic(rows, isClassic, outPre, amt, nReset, mate, known);
     if (etTransInfGroupMispaired(rows, mate, known, outPre, amt)) {
       for (int r : rows) {
         if (!known[r] || amt[outPre[r]] < 0) continue;
