@@ -3207,12 +3207,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       recorded = true;
     } else if (_lsSsInfLag >= 0.0) {                 // lagged periodic infusion: events inside the period
       const double ii = _lsSsDur + _lsSsDur2, eps = 1e-12 * std::max(1.0, ii);
-      bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
-      if (op->adjDfOff >= 0 && _lsSsCmt >= 0 && _lsSsCmt < nBase) {
-        std::vector<double> yv(eff, 0.0); for (int j = 0; j < nBase; ++j) yv[j] = ssY0[j];
-        calc_lhs(cSub, _lsSsT, yv.data(), ind->lhs);
-        for (int p = 0; p < np; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + _lsSsCmt * np + p] != 0.0;
-      }
+      // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
+      const bool fMoves = rxAdjSsLagF(op, ind, cSub, _lsSsT, _lsSsCmt, ssY0, eff);
       if ((_lsSsRate2 == 0.0 && _lsSsDur <= 0.0) || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase || _lsSsMdl != 0 || fMoves) {
         rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet");
         return false;
@@ -4208,8 +4204,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // A lagged regimen (alag() of the dosed compartment, as the first-order record): the snapshot is the periodic state
         // at the record's time, before the dose lands.  A bolus: flow lag, the dose, flow ii - lag (its pair term at the
         // dose, ssPairX); an infusion runs on [lag, lag + dur) of each period, and on [0, lag + dur - ii) from the earlier
-        // dose when that passes ii.  An ss = 2 regimen, an infusion that overlaps itself and a bolus whose compartment is
-        // not found are not formed
+        // dose when that passes ii.  An ss = 2 regimen and a bolus whose compartment is not found are not formed
         const bool lagged = S.lag >= 0.0;
         // (a lagged record sits at its landing time: the snapshot has its compartment and amount)
         if (lagged && S.bolusIi > 0.0) { Q.bCmt = S.dcmt >= 0 && S.dcmt < nBase ? S.dcmt : -1; Q.bAmt = S.amt; }
@@ -4218,7 +4213,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (lagged && S.bolusIi <= 0.0) {
           iiI = S.dur + S.dur2;
           const double eps = 1e-12 * std::max(1.0, iiI);
-          if (S.rate2 != 0.0 || S.dur <= 0.0 || S.dur >= iiI - eps || S.lag >= iiI - eps || S.cmt < 0 || S.cmt >= nBase) return;
+          if ((S.rate2 == 0.0 && S.dur <= 0.0) || S.dur >= iiI - eps || S.lag >= iiI - eps || S.cmt < 0 || S.cmt >= nBase) return;
           tS = S.lag + S.dur; wrap = tS > iiI - eps; if (wrap) tS -= iiI; if (tS < eps) tS = 0.0;
         }
         if (lagged && S.bolusIi > 0.0 && S.lag >= S.bolusIi) return;
@@ -4241,9 +4236,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), S.lag, S.bolusIi, &Q.rec, scr);
           } else if (lagged) {
             const double eps = 1e-12 * std::max(1.0, iiI);
-            std::pair<double, double> ch[2] = {std::make_pair(S.lag, S.rate), std::make_pair(tS, -S.rate)};   // (time, rate change)
+            std::pair<double, double> ch[2] = {std::make_pair(S.lag, S.rate - S.rate2), std::make_pair(tS, S.rate2 - S.rate)};   // (time, rate change)
             if (ch[1].first < ch[0].first) std::swap(ch[0], ch[1]);
-            double t = 0.0, cur = wrap ? S.rate : 0.0;
+            double t = 0.0, cur = wrap ? S.rate : S.rate2;   // (rate2: the earlier infusions that run all through the period)
             for (int e = 0; e < 3; ++e) {
               const double tE = e < 2 ? ch[e].first : iiI;
               if (tE > t + eps) { ind->InfusionRate[S.cmt] = cur; rks_step_interval(ind, op, c_dydt, neq2, Q.tab, neqOde, nBase, y.data(), t, tE, &Q.rec, scr); t = tE; }

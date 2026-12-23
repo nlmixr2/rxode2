@@ -9921,15 +9921,11 @@ static bool rk4sRecordLagInfPeriod(rx_solving_options_ind *ind, rx_solving_optio
 static bool rk4sSsInfLag(rk4s_ss1Ev &E, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t,
                          const double *y, int eff) {
   const double ii = _adjSSinfDur + _adjSSinfDur2;
-  const int c = _adjSSinfCmt, np = op->adjNp;
+  const int c = _adjSSinfCmt;
   E.lag = _adjSSinfLag; E.lagCmt = c; E.lagAmtRaw = 0.0; E.fixed = 0;
   if (!(_adjSSinfLag >= 0.0) || (_adjSSinfRate2 == 0.0 && _adjSSinfDur <= 0.0) || _adjSSinfDur >= ii * (1.0 - 1e-12) ||
       _adjSSinfModeled != 0 || c < 0 || c >= op->adjNbase) return false;
-  if (op->adjDfOff < 0) return true;
-  std::vector<double> A(y, y + eff);
-  calc_lhs(cSub, t, A.data(), ind->lhs);
-  const double *f = ind->lhs + op->adjDfOff + c * np;
-  return std::count(f, f + np, 0.0) == np;
+  return !rxAdjSsLagF(op, ind, cSub, t, c, y, eff);
 }
 // Record the steady-state period of an interior kind-1 ss=1 event from its
 // captured state: a bolus flows over ii from its peak; a periodic infusion runs
@@ -12858,12 +12854,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
         const int nB = op->adjNbase;
         const double ii = ssInfDur + ssInfDur2, eps = 1e-12 * std::max(1.0, ii);
-        bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
-        if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < nB) {
-          std::vector<double> yv(eff, 0.0); for (int j = 0; j < nB; ++j) yv[j] = ssTrough[j];
-          calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
-          for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
-        }
+        // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
+        const bool fMoves = rxAdjSsLagF(op, ind, neq[1], ssRec.ssT, ssInfCmt, ssTrough.data(), eff);
         if ((ssInfRate2 == 0.0 && ssInfDur <= 0.0) || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
           // a modeled rate()/dur() or F: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;

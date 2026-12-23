@@ -292,6 +292,7 @@ struct rxAdjRecList {
   std::vector<char> runs;            // per infusion, while the list is walked: it runs
   std::vector<rxAdjHit> ss;          // the steady-state doses
   std::vector<int> flat;             // an infusion of each whose infusions last their interval
+  std::vector<int> late;             // ... and of each whose infusions land later than their record
   std::vector<double> y, ym, yp, fm, df, v, G, JM, JP, ft;
   rxAdjLagRows lag;                  // the lag rows of each record, as the solve read them (built by the engine)
   const char *why = NULL;            // why an f() or a right-hand side has no derivative at a landing time
@@ -353,6 +354,14 @@ struct rxAdjRecList {
     }
     W.push_back(w); stopOf.push_back(stop); runs.push_back(1);
   }
+  // one of the infusions that the steady state of h, at time t, left running: a fixed duration's f() is read where the
+  // regimen lands, not at the record
+  void openSs(const rxAdjHit &h, int kind, double t) {
+    open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
+    if (h.ss.lag <= 0.0) return;
+    if (W.back().atLand) W.back().tRead = t + h.ss.lag;
+    late.push_back((int)W.size() - 1);
+  }
   // entry i starts an infusion of this kind into c
   bool start(int i, const rxAdjHit &h, int c, int kind, int whI) {
     const int raw = h.raw;
@@ -367,6 +376,7 @@ struct rxAdjRecList {
     if (isCopy(on) || (stop >= 0 && isCopy(stop))) return false;
     R[i].c = c; R[i].sw = 1; R[i].win = (int)W.size(); R[i].lag = true;
     open(c, kind, on, stop, R[i].t, h.after - h.rate, s != NULL ? s->ss.dur : stop < 0 ? 0.0 : timeOf(stop) - R[i].t);
+    if (s != NULL && s->ss.lag > 0.0) late.push_back(R[i].win);
     return true;
   }
   // entry i is the stop of the first infusion into c that runs to the raw record key
@@ -428,7 +438,7 @@ struct rxAdjRecList {
     const bool full = h.ss.full != 0, ends = full && h.ss.lag == 0.0;
     if (full) flat.push_back((int)W.size());
     for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
-      open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
+      openSs(h, kind, t);
     if (ends) {
       rxAdjRec e; e.t = t; e.src = R[i].src;
       e.seq = (int)order.size();
@@ -490,7 +500,7 @@ struct rxAdjRecList {
     if (winOk) return;
     if (copies) bad = NULL;
     else if (bad == NULL) bad = "a dose the solve applied is of a kind the reversal does not know";
-    W.clear(); ss.clear(); flat.clear();
+    W.clear(); ss.clear(); flat.clear(); late.clear();
     for (int i = 0; i < (int)R.size(); ++i) if (R[i].sw != 0) { R[i].c = R[i].win = -1; R[i].sw = 0; }
   }
   // the rate right after the steady-state dose in place i, also of its infusions that end at that very time
@@ -589,7 +599,8 @@ struct rxAdjRecList {
     eng.f(i, true, r.t, ym.data(), fm.data());
     return fm[r.c] != 0.0;
   }
-  // the constant steady state has no term for f() of a fixed infusion, nor for a moving end that a lag shifts
+  // neither the constant steady state nor the period of a lagged one has a term for f() of a fixed infusion, nor for a
+  // moving end that a lag shifts
   static bool flatMoves(const rxAdjTanWin &w) {
     if (w.kind != rxTanFixRate && w.kind != rxTanFixDur) return false;
     auto any = [](const std::vector<double> &v) {
@@ -603,6 +614,8 @@ struct rxAdjRecList {
     if (bad != NULL) return bad;
     for (int w : flat) if (flatMoves(W[w]))
       return "a steady-state infusion as long as its interval whose rate or end moves with a parameter has no term yet";
+    for (int w : late) if (flatMoves(W[w]))
+      return "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet";
     const bool served = winOk && ss.empty();   // (the period of a steady state has no tangent jumps yet)
     if (L.nP == 0 || (served && op->adjDlagOff < 0)) return NULL;
     if (!served) return

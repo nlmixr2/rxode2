@@ -262,4 +262,14 @@ rxTest({
       expect_lt(max(abs(.rl$pairK[[1]][[1]][.i, ] - .ref)) / max(abs(.ref)), 1e-4)
     }
   })
+
+  test_that("a lagged steady-state infusion that is longer than its interval", {
+    # 6 h (one or two run at a time) and 8 h (always two): the period starts from the infusions that run all through it
+    for (.l in c(0, 0.8)) {
+      .M <- .mk(paste0("alag(central) = ", .l))
+      for (.a in c(60, 80)) {
+        .expectPairs(.run(.M, .p3, .mkEv(function(.i) et(amt = .a, rate = 10, ii = 4, ss = 1, cmt = "central"))))
+      }
+    }
+  })
 })

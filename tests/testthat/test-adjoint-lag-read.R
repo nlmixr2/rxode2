@@ -173,4 +173,77 @@ rxTest({
       }
     }
   })
+
+  # one model per case: gradient against differences (`refused`: no gradient, with a reason)
+  .grad <- function(txt, ev, p, refused = FALSE, wt = NULL, ...) {
+    .ev <- as.data.frame(ev)
+    .ev$id <- 1L
+    if (!is.null(wt)) {
+      .ev$WT <- wt(.ev$time)
+    }
+    .ctl <- list(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 20000L, ...)
+    .m <- rxode2(txt)
+    .st <- rxModelVars(.m)$state
+    .w <- withr::with_seed(3, matrix(rnorm(sum(.ev$evid == 0) * length(.st)), ncol = length(.st)))
+    .y <- function(n, d) {
+      .q <- p
+      .q[n] <- .q[n] + d
+      sum(.w * as.matrix(as.data.frame(do.call(rxSolve, c(list(.m, .q, .ev), .ctl)))[, .st]))
+    }
+    .fd <- vapply(
+      names(p),
+      function(n) (.y(n, -2e-3) - 8 * .y(n, -1e-3) + 8 * .y(n, 1e-3) - .y(n, 2e-3)) / 12e-3,
+      0
+    )
+    for (.me in .methods) {
+      .g <- suppressWarnings(try(
+        do.call(rxSolveAdjointSeeded, c(list(txt, .ev, p, names(p), list(list(.w)), method = .me), .ctl)),
+        silent = TRUE
+      ))
+      if (refused) {
+        expect_true(inherits(.g, "try-error") || !isTRUE(.g$ok[1] == 1), label = .me)
+      } else {
+        expect_equal(as.integer(.g$ok), 1L, label = .me)
+        expect_lt(max(abs(.g$grad[[1]][1, ] - .fd)) / max(abs(.fd)), 1e-6, label = .me)
+      }
+    }
+  }
+  .one <- function(lag, extra = "") paste0("d/dt(cen) <- -k*cen\nalag(cen) <- ", lag, extra)
+
+  test_that("resets at the time of a stop, and stops that a reset has cancelled", {
+    skip_on_cran()
+    .k <- c(k = 0.25)
+    .inf <- et(amt = 30, rate = 10, cmt = "cen")
+    .grad(.one("lg"), .inf |> et(time = 3.5, evid = 3) |> et(c(1, 4, 6)), c(.k, lg = 0.5))
+    .twice <- .inf |> et(time = 1.5, evid = 3) |> et(time = 3.5, evid = 3) |> et(c(1, 2, 4))
+    .grad(.one("lg", "\ncen(0) <- 1"), .twice, c(.k, lg = 0.5))
+    .wt <- function(t) as.numeric(t < 2)
+    .grad(.one("0.5+p*WT"), .inf |> et(time = 3.5, evid = 3) |> et(c(1, 3, 4.5)), c(.k, p = 0), wt = .wt)
+    # a start and a stop that the steady-state solve pushed
+    .two <- "d/dt(cen) <- -k*cen\nd/dt(oth) <- -0.3*oth\nalag(cen) <- lg"
+    .ss <- et(amt = 60, rate = 10, ii = 4, ss = 1, cmt = "cen") |>
+      et(amt = 5, cmt = "oth", time = 0.5) |>
+      et(time = 0.5, evid = 3) |>
+      et(c(0.25, 1.5, 3))
+    .grad(.two, .ss, c(.k, lg = 4.5), tieOrder = "data")
+    .ss <- et(amt = 104, rate = 10, ii = 4, ss = 1, time = 1, cmt = "cen") |>
+      et(time = 7.9, evid = 3) |>
+      et(c(2, 5, 8.5))
+    .grad(.one("lg"), .ss, c(.k, lg = 0.5))
+  })
+
+  test_that("a lagged steady-state infusion: a lag that reads the time, an f() read at the landing", {
+    skip_on_cran()
+    .ev <- function(...) et(ii = 4, ss = 1, time = 1, cmt = "cen", ...) |> et(c(0.25, 1.25, 3.3))
+    .p <- c(k = 0.25, p = 0)
+    .grad(.one("2+p*t"), .ev(amt = 60, rate = 10), .p)
+    # the derivative of f() is zero at the record and not where a fixed duration lands: no term, no wrong number
+    .f <- .one("0.5", "\nf(cen) <- 1+p*(t-1)")
+    .grad(.f, .ev(amt = 60, dur = 6), .p, refused = TRUE, doseAtRecord = FALSE)
+    .grad(.f, .ev(amt = 60, dur = 6), .p, doseAtRecord = TRUE)
+    # a start next to the record, on either side
+    for (.l in c(4.00000003, 3.99999999)) {
+      .grad(.one("lg"), .ev(amt = 20, rate = 10), c(k = 0.25, lg = .l))
+    }
+  })
 })

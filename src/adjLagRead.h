@@ -156,6 +156,17 @@ inline double rxAdjLagLog::hook(rxLagLog *log, rx_solving_options_ind *ind, int 
   return NA_REAL;
 }
 
+// Whether a parameter moves f(c) at time t, state y (a lagged steady-state infusion has no term for it; the list of
+// infusions also knows one that is read where it lands: rxAdjRecList::declined())
+static inline bool rxAdjSsLagF(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t, int c,
+                               const double *y, int eff) {
+  if (op->adjDfOff < 0 || c < 0 || c >= op->adjNbase) return false;
+  std::vector<double> A(eff, 0.0); std::copy(y, y + op->adjNbase, A.begin());
+  calc_lhs(cSub, t, A.data(), ind->lhs);
+  const double *f = ind->lhs + op->adjDfOff + (size_t)c * op->adjNp;
+  return std::any_of(f, f + op->adjNp, [](double q) { return q != 0.0; });
+}
+
 // The dlag block (nBase x np) of each record, in solve order, in the context the solve read its alag() in
 struct rxAdjLagRows {
   std::vector<std::vector<double> > row;   // empty: the record is not timed by a lag
