@@ -3765,8 +3765,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rxMemAssign(adjointSweep, R.unB, nBase, 0);
         for (int c = 0; c < nBx; ++c) R.unB[c] = R.unread[xk.posOf[c]];
         double rate = 0.0;
-        std::vector<double> D(nBase, 0.0), rs(n, 0.0);
-        if (S.reg.kind == 2) for (const En &e : xk.fx) rate = std::max(rate, rs[e.i] += fabs(R.xssJ[e.k]));
+        std::vector<double> D(nBase, 0.0);
+        if (S.reg.kind == 2) for (const En &e : xk.fx) if (e.i == e.j) rate = std::max(rate, fabs(R.xssJ[e.k]));
         else ssDoseEnd(R, D);
         for (int c = 0; c < nBase; ++c) if (R.unB[c]) D[c] = 0.0;
         size_t used = 0;

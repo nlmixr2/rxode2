@@ -9439,8 +9439,10 @@ static bool rk4sSsSingular(const double *A, int n, const std::vector<char> &skip
   }
   return false;
 }
-// The periods of the search, from its own start: y, the state at the start of each (and len, the lengths of a continuous
-// infusion's stretches), end: the state after the last.  They are plain ones, their number is the solve's own when it is
+// The periods of the search, from its own start: y, the state at the start of each (and len, the lengths of a
+// continuous
+// infusion's stretches), end: the state after the last.  They are plain ones, their number is the solve's own when it
+// is
 // known (adjSsSearch::n, time); an accelerated search (n = 0) is followed until its periods settle.
 // The FIRST period starts from the state before the dose: no dose precedes it, so it has no dose term, while every
 // later one starts with the regimen's dose added (D).  run() false: the periods could not be followed; else the
@@ -9465,8 +9467,8 @@ struct rk4sSsPath {
     for (size_t i = 0; i < u.size(); ++i) if (!unread[i] && !(fabs(w[i] - u[i]) <= 1e-11 * top[i])) return false;
     return true;
   }
-  // next(y, len): the state one period (or `len` time units) later, false: failed. rate: the norm of J of a continuous
-  // infusion (0: periods)
+  // next(y, len): the state one period (or `len` time units) later, false: failed. rate: the largest |J_ii| of a
+  // continuous infusion, which sets its stretches (0: periods)
   template <class Next>
   bool run(const adjSsSearch &q, const double *D, int n, double rate, const std::vector<char> &unread, Next next) {
     const bool cont = rate > 0.0;
@@ -9491,7 +9493,8 @@ struct rk4sSsPath {
     return true;
   }
 };
-// Whether the solved state Y is the steady state, which (I - M)^-1 and J^-1 need; if not, follow the search (rk4sSsPath)
+// Whether the solved state Y is the steady state, which (I - M)^-1 and J^-1 need; if not, follow the search
+// (rk4sSsPath)
 // or decline.  It is when the Newton step d to the steady state is small against the tolerances of the solve
 // (which stops at a small change per period, not at a small distance)
 static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const double *d, int n) {
@@ -9953,11 +9956,7 @@ struct rk4sSsIc {
       rk4sNewindScope _ni(ind, E.rec);
       rk4s_eval_jac(cSub, 0.0, Y.data(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, J.data(), FP.data());
     }
-    for (int i = 0; i < nBase; ++i) {
-      double v = 0.0;
-      for (int j = 0; j < nBase; ++j) v += fabs(J[i*nBase+j]);
-      rate = std::max(rate, v);
-    }
+    for (int i = 0; i < nBase; ++i) rate = std::max(rate, fabs(J[i*nBase+i]));
     if (!(rate > 0.0)) return false;
     E.kind = 1; E.inf = true; E.lag = -1.0; E.members.clear(); E.mdl = E.fixed = 0; E.dur2 = E.rate2 = 0.0;
     E.rate = E.search.rate;

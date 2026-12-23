@@ -251,4 +251,14 @@ rxTest({
     .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
     .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11, meths = .short)
   })
+
+  test_that("a continuous infusion whose state settles long after the start of the search", {
+    .nl <- paste0(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central*x\n",
+      "d/dt(x) = -kx*x*y\nd/dt(y) = -ky*y\nx(0) = exp(tb)\ny(0) = 1"
+    )
+    .p <- c(ka = 1.2, k = 0.3, tb = 0.3, kx = 0.3, ky = 0.05)
+    .ev <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11, meths = .short)
+  })
 })
