@@ -145,7 +145,10 @@ void rxStepRecEnd(int sub, int ok) {
 // a new objective: nothing kept earlier may be replayed (the slots keep their buffers: no allocation per solve)
 static void rxKeepReset(int nsub) {
   std::lock_guard<std::mutex> lk(rxThreadsMu);   // (an exiting thread publishes into the slots under it)
-  for (rxStepThread *t : rxThreads) t->pendSub = -1;
+  for (rxStepThread *t : rxThreads) {
+    t->pendSub = -1;
+    if (nsub <= 0) { t->on = false; t->cur = rxStepRec(); t->pend = rxStepRec(); }   // (the fit is over: no solve runs)
+  }
   rxMemResize(adjointSweep, rxKeepSlots, (size_t)std::max(nsub, 0));
   for (rxStepKeepSlot &K : rxKeepSlots) { K.valid.store(false); K.allow = K.done = false; K.failSeq = 0; }
 }
@@ -178,6 +181,7 @@ int rxStepKeepAsk(int what, int sub) {
   const rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
   if (what == 5) {
     if (K.valid.load(std::memory_order_acquire)) return 1;
+    std::lock_guard<std::mutex> lkT(rxThreadsMu);   // (pendSub changes under it: rxFlushAll)
     if (rxTh == NULL || rxTh->pendSub != sub) return 0;
     // (a pending record older than the subject's latest failure is never published)
     std::lock_guard<std::mutex> lk(rxSlotMu);
