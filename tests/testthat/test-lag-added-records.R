@@ -104,6 +104,17 @@ rxTest({
     }
   })
 
+  test_that("the row of an evid = 2 record with a compartment reads the record before it", {
+    d <- data.frame(time = c(0, 1, 2, 3), evid = c(1, 0, 2, 0), amt = c(1, 0, 0, 0), cmt = 1, wt = 1:4)
+    m <- rxode2("l1 <- lag(wt)\nn1 <- lead(wt)\nd/dt(central) <- -0.1 * central")
+    tab <- as.data.frame(etTrans(d, m))
+    for (x in list(d, tab)) {
+      r <- rxSolve(m, NULL, x, returnType = "data.frame")
+      expect_equal(r$l1, 1:3)
+      expect_equal(r$n1, c(3, 4, NA))
+    }
+  })
+
   test_that("a row bound to a translated table is not a data record", {
     m <- rxode2("l1 <- lag(wt, 1)\nd/dt(central) <- -0.1 * central")
     d <- data.frame(id = 1, time = c(1, 2, 4), evid = 0, amt = 0, wt = c(10, 20, 40))

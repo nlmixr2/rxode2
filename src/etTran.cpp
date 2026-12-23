@@ -1833,8 +1833,9 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
 }
 
 // The one record that stands for each input row: the record at its data time
-// when alag() adds one (evid 8; knots false ignores these), else the first that
-// is not implied (an addl repeat or a record a dose expands to).  seen starts
+// when alag() adds one (evid 8; knots false ignores these), else its evid 2
+// record (its compartment records are not in the output), else the first that is
+// not implied (an addl repeat or a record a dose expands to).  seen starts
 // with the input rows that a former translation added (etTransAddedRows()).
 // Returns the output rows (1-based) of all other records.
 static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
@@ -1844,9 +1845,9 @@ static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
                                            std::vector<char> seen, bool knots) {
   std::vector<char> isData(idxInput.size(), 0);
   bool hasImplied = recImplied.size() == idxInput.size();
-  for (int knot = knots; knot >= 0; --knot) {
+  for (int pass = knots ? 0 : 1; pass < 3; ++pass) {
     for (int q : idxOutput) {
-      if (q < 0 || (evid[q] == 8) != (knot == 1)) continue;
+      if (q < 0 || (evid[q] == 8 ? 0 : evid[q] == 2 ? 1 : 2) != pass) continue;
       int row = idxInput[q];
       if (row < 0 || (hasImplied && recImplied[q])) continue;
       if (!seen[row]) isData[q] = seen[row] = 1;
