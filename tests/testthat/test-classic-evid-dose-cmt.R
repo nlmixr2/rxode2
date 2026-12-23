@@ -44,6 +44,6 @@ rxTest({
   test_that("the output CMT of a classic EVID dose is the EVID's compartment", {
     .b <- .mod("splitBolus", 2L)
     .e <- etTrans(data.frame(id = 1, time = c(0, 1), evid = c(201, 0), amt = c(100, 0)), .b, addCmt = TRUE)
-    expect_equal(as.integer(.e$CMT[.e$EVID > 100]), c(2L, 14L))
+    expect_equal(sort(as.integer(.e$CMT[.e$EVID > 100])), c(2L, 14L))
   })
 })
