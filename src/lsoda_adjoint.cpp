@@ -3471,7 +3471,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int k = 0; k < nSet; ++k) {
           if (mxPhi[k] == 0.0) continue;
           const int a = P.aOf[(size_t)k * nBk + xk.blkOf[mlt.c]];
-          if (a < 0) { prBad = true; continue; }   // (the set has no vector to feed)
+          if (a < 0) { prBad = muBad = true; continue; }   // (the set has no vector to feed)
           if (mxDn[a]) continue;
           mxDn[a] = 1; V[(size_t)a * n + xk.posOf[mlt.c]] += mxPhi[k];
         }
