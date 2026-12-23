@@ -684,6 +684,10 @@
 ## Bug fixes
 
 - `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values.
+- Solving a table from `etTrans(allTimeVar = TRUE)` keeps the record marks and links of `etTrans()`, which were dropped.
+- An `evid=2` row with a compartment evaluates the calculated variables once instead of twice.  `lag()`, `lag0()` and
+  `diff()` of a calculated variable read that row's own value on its output row, and a `d/dt()` reading a lagged lag
+  or a counter was wrong after it.
 - The row of an `mtime()` record showed the covariate of a neighbour in data order (its placeholder sits at time 0)
   in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
   right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
