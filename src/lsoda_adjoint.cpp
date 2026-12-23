@@ -1291,6 +1291,87 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
   return ok;
 }
 
+// ---- a multiply record whose bioavailability reads a direction (the reversal's multPrep) ---------------------
+// A multiply record x_c+ = m(p) x_c, m = raw F_c(p), whose F reads a direction.  With X = x_c-, S_d the recorded
+// tangent of c along d, T_de the second-order tangent of it (recorded states of the state before the record),
+// m_a = raw F_{par a}, m_ab = raw F_{par a, par b}:  S_d+ = m S_d + m_d X  and
+// T_de+ = m T_de + m_d S_e + m_e S_d + m_de X.  The row gains nu+' D2K[W_a, W_b] =
+//   raw [(n0 X + sum_d n_d S_d) F_ab + sum_d n_d X F_{d,ab}] + m_a G_b + m_b G_a + Q_a S_b + Q_b S_a
+// (n0 = nu of x_c, n_d = nu of S_d, G_e = n0 S_e + sum_d n_d T_de, Q_e = sum_d n_d m_de), and the costate goes back
+// by nu-_{x_c} = m nu+_{x_c} + sum_d m_d n_d.  The first part is doseX's contraction of the companion's F rows
+// (dosePrep); the rest is rank-structured and formed per pair (multX).  lsMultPrep: 0 the F rows of c are absent (the
+// first-order scaling of mapX is exact), 1 ready, -1 not formed (a tangent the second-order terms need is not
+// carried)
+struct lsMultT {
+  int c = -1; double X = 0.0, raw = 0.0;
+  std::vector<int> fam, famS;   // the directions whose tangent of c is a base state, and that state
+  std::vector<double> m, m2, S, T;   // m_d, m_de, S_d, T_de (T by the family's index)
+};
+// the tangent of base-or-recorded state v along direction d (-1: none)
+static inline int lsMultTan(const lsAdjPr &pr, int d, int v) {
+  return v >= 0 && v < pr.nB ? pr.tan[(size_t)d * pr.nB + v] : -1;
+}
+// raw F_u (g1) and raw F_ur (g2) of compartment c's bioavailability rows, from H: the companion's states at the record
+// (past the base states and the Jacobian)
+static void lsMultRows(const lsAdjPr &pr, const double *H, double raw, int c, std::vector<double> &g1,
+                       std::vector<double> &g2) {
+  const int nb = pr.nB, nh = pr.nVar - nb, nrw = nh + 3;
+  rxMemAssign(adjointSweep, g1, nh, 0.0); rxMemAssign(adjointSweep, g2, (size_t)nh * nh, 0.0);
+  for (int e = pr.eF0; e < pr.eF1; ++e) {
+    const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW, u = q[1] - nb, r = q[2] - nb;
+    if (j / nrw != c || u < 0 || r < 0 || u >= nh || r >= nh) continue;
+    if (j % nrw == nh + 1) g1[u] = raw * H[q[3]];
+    else if (j % nrw == 0) g2[(size_t)u * nh + r] = g2[(size_t)r * nh + u] = raw * H[q[3]];
+  }
+}
+// m_d, m_de, S_d and the family of c (false: a tangent the jump feeds is not carried); zp: the state before the record
+static bool lsMultDirs(const lsAdjPr &pr, const std::vector<double> &zp, const std::vector<double> &g1,
+                       const std::vector<double> &g2, int c, lsMultT &mlt) {
+  const int nb = pr.nB, nd = pr.nDir, nh = pr.nVar - nb;
+  const std::vector<int> &par = rk4sAdj().pairPar;
+  auto pm = [&](int d) { return par[d] >= 0 && par[d] < nh ? par[d] : -1; };
+  for (int d = 0; d < nd; ++d) {
+    const int sd = lsMultTan(pr, d, c);
+    mlt.m[d] = pm(d) >= 0 ? g1[pm(d)] : 0.0;
+    if (mlt.m[d] != 0.0 && sd < 0) return false;   // (the tangent the jump S_d+ = .. + m_d X feeds is not carried)
+    mlt.S[d] = sd >= 0 && sd < (int)zp.size() ? zp[sd] : 0.0;
+    for (int e = 0; e < nd; ++e)
+      mlt.m2[(size_t)d * nd + e] = pm(d) >= 0 && pm(e) >= 0 ? g2[(size_t)pm(d) * nh + pm(e)] : 0.0;
+    if (sd >= 0 && sd < nb) { mlt.fam.push_back(d); mlt.famS.push_back(sd); }
+  }
+  return true;
+}
+// T_de of the family, by either order of the directions (false: needs a base tangent of a base tangent, or one that is
+// carried by neither order)
+static bool lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c, lsMultT &mlt) {
+  const int nb = pr.nB, nd = pr.nDir;
+  auto zv = [&](int i) { return i >= 0 && i < (int)zp.size() ? zp[i] : 0.0; };
+  for (int f = 0; f < (int)mlt.fam.size(); ++f) for (int e = 0; e < nd; ++e) {
+    const int t1 = lsMultTan(pr, e, mlt.famS[f]), se = lsMultTan(pr, e, c), t2 = lsMultTan(pr, mlt.fam[f], se);
+    if ((t1 >= 0 && t1 < nb) || (t2 >= 0 && t2 < nb)) return false;   // (fourth derivatives)
+    if (t1 >= 0) mlt.T[(size_t)f * nd + e] = zv(t1);
+    else if (t2 >= 0) mlt.T[(size_t)f * nd + e] = zv(t2);
+    else if (se >= 0) return false;   // (both are carried, neither second-order tangent is)
+  }
+  return true;
+}
+// Tp: the recorded states before each record
+static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int rec, const lsAdjTlsT &Tp, int nBase,
+                      lsMultT &mlt) {
+  const int nd = pr.nDir;
+  std::vector<double> g1, g2;
+  lsMultRows(pr, H, raw, c, g1, g2);
+  // the state before this record (the full state: the second-order tangents are not base states)
+  const std::vector<double> *zp = NULL;
+  for (size_t i = 0; i < Tp.preI.size() && zp == NULL; ++i) if (Tp.preI[i] == rec) zp = &Tp.preY[i];
+  if (zp == NULL || (int)zp->size() < nBase || c >= (int)zp->size()) return -1;
+  mlt.c = c; mlt.raw = raw; mlt.X = (*zp)[c];
+  rxMemAssign(adjointSweep, mlt.m, nd, 0.0); rxMemAssign(adjointSweep, mlt.m2, (size_t)nd * nd, 0.0);
+  rxMemAssign(adjointSweep, mlt.S, nd, 0.0); rxMemAssign(adjointSweep, mlt.T, (size_t)nd * nd, 0.0);
+  mlt.fam.clear(); mlt.famS.clear();
+  return lsMultDirs(pr, *zp, g1, g2, c, mlt) && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
+}
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -1328,8 +1409,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
-  // (the state before each record: kept for a lag time that reads a direction, and for a lagged dose that switches a compartment on)
-  T.keepPre = (lsSeeded && rk4sAdj().h2Dep == 3) || op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear();
+  // (the state before each record: kept for a lag time that reads a direction, a multiply record whose F reads one,
+  // and for a lagged dose that switches a compartment on)
+  T.keepPre = (lsSeeded && (rk4sAdj().h2Dep == 3 || rk4sAdj().h2Dep == 2)) ||
+              op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear();
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
@@ -1989,13 +2072,36 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   bool prEvBad = false;
   // a lag time that reads a direction: the tangents' equations jump by (f(x-) - f(x+)) tau_l, so at such a dose the
   // vector of the model states is fed by the tangents' vectors, whether or not the steps couple them
-  if (pr.on && pr.eL1 > pr.eF1 && xk.nBk > 1) {
+  // a multiply record on a compartment whose bioavailability F reads a direction: the tangents' jump
+  // S_d+ = m S_d + m_d x feeds the costate of x_c, so the tangents' vectors feed the model states' vector there
+  std::vector<int> multF;   // the compartments of such records
+  if (pr.on && pr.eF1 > pr.eF0 && xk.nBk > 1) {
+    const int nrwF = pr.nVar - pr.nB + 3;
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      const int ev = getEvid(ind, ind->ix[i]);
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (isObs(ev) || _whI != EVIDF_MULT || _cmt < 0 || _cmt >= pr.nB) continue;
+      for (int e = pr.eF0; e < pr.eF1; ++e)
+        if ((pr.h2[4 * e] - RXADJ_MROW) / nrwF == _cmt) { multF.push_back(_cmt); break; }
+    }
+  }
+  if (pr.on && xk.nBk > 1 && (pr.eL1 > pr.eF1 || !multF.empty())) {
     rxMemAssign(adjointSweep, xk.evl, (size_t)xk.nBk * xk.nBk, 0);
     for (int d = 0; d < pr.nDir; ++d) for (int v = 0; v < pr.nB; ++v) {
       const int m = pr.tan[(size_t)d * pr.nB + v];
-      if (m >= 0 && m < pr.nB) for (int e = sp.rowPtr[v]; e < sp.rowPtr[v + 1]; ++e) if (sp.rw[e].a < sp.nB) xk.evl[(size_t)xk.blkOf[m] * xk.nBk + xk.blkOf[sp.rw[e].a]] = 1;
+      if (m < 0 || m >= pr.nB) continue;
+      const size_t rb = (size_t)xk.blkOf[m] * xk.nBk;
+      if (pr.eL1 > pr.eF1)
+        for (int e = sp.rowPtr[v]; e < sp.rowPtr[v + 1]; ++e)
+          if (sp.rw[e].a < sp.nB) xk.evl[rb + xk.blkOf[sp.rw[e].a]] = 1;
+      if (std::find(multF.begin(), multF.end(), v) != multF.end()) xk.evl[rb + xk.blkOf[v]] = 1;
     }
-    if (!xk.order()) { rk4sRefuse(op, ind, nBase, np, sensOff, "the declared blocks of the base states do not follow from the tangents' jump at a lagged dose"); return; }
+    if (!xk.order()) {
+      rk4sRefuse(op, ind, nBase, np, sensOff,
+                 "the declared blocks of the base states do not follow from the tangents' jump at a lagged dose "
+                 "or a multiply record");
+      return;
+    }
   }
   if (pr.on) {
     rxMemAssign(adjointSweep, lsFam, nBase, std::vector<int>());
@@ -2026,16 +2132,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // layout without parameters (np = 0), and without dosing modifiers that read a direction
       if (_wh0 == EVID0_SS2 && (np > 0 || rk4sAdj().h2Dep != 0)) prEvBad = true;
       // only bioavailabilities read a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta; a
-      // replace record's, whose value is F amt)
-      if (rk4sAdj().h2Dep == 2 && ((_whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE) || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      // replace record's, whose value is F amt; a multiply record's, multPrep, where it is reversed; exact when its
+      // compartment's lag time reads none)
+      if (rk4sAdj().h2Dep == 2 &&
+          ((_whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) ||
+           _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
       // every dosing modifier may read a direction: boluses (dosePair, lagPair; at steady state only when the lag
-      // time reads none, ssPairBuild), infusions (infBuild) and replace records (dosePair), no multiply
+      // time reads none, ssPairBuild), infusions (infBuild) and replace records (dosePair); a multiply
+      // record only when its compartment's lag reads none (checked where it is reversed)
       // (a compartment-off record is a constant map and a phantom record has no state map: neither reads a direction, if
       // no lag time does: it moves the dose-history time; an on record is a zero bolus; a reset (evid 3) ends the
       // costate, iniX)
       const bool noMap = _wh0 == EVID0_OFF || _wh0 == EVID0_ONDOSE || (_wh0 == EVID0_PHANTOM && _whI == EVIDF_NORMAL);
-      if (rk4sAdj().h2Dep == 3 && (_whI == EVIDF_MULT ||
-                                   !(ev == 3 || _wh0 == EVID0_REGULAR || (_wh0 == EVID0_SS && _whI == EVIDF_NORMAL) || (noMap && pr.eL1 == pr.eF1)))) prEvBad = true;
+      if (rk4sAdj().h2Dep == 3 &&
+          !(ev == 3 || _wh0 == EVID0_REGULAR || (_wh0 == EVID0_SS && _whI == EVIDF_NORMAL) ||
+            (noMap && pr.eL1 == pr.eF1))) prEvBad = true;
     }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
@@ -2515,6 +2626,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
     }
     return 1;
+  };
+  // A multiply record whose F reads a direction (lsMultPrep): 0 the F rows of c are absent (the first-order scaling of
+  // mapX is exact), 1 ready (dosePrep: the companion's F rows at the record), -1 not formed
+  lsMultT mlt;
+  auto multPrep = [&](const lsAdjEv &E, double t, const double *y) -> int {
+    if (!pr.on || E.cmt < 0 || E.cmt >= pr.nB) return 0;
+    const int nrw = pr.nVar - pr.nB + 3;
+    bool anyF = false;
+    for (int e = pr.eF0; e < pr.eF1; ++e) anyF = anyF || (pr.h2[4 * e] - RXADJ_MROW) / nrw == E.cmt;
+    if (!anyF || E.amt == 0.0 || !dosePrep(E, t, y)) return 0;
+    return lsMultPrep(pr, dpO.data() + pr.nB + sp.nJ, E.amt, E.cmt, E.rec, lsAdjTls, nBase, mlt);
   };
   // The boluses into one compartment at one time move together under a lag time (the compartment's alag() is one
   // value) and add up: they are one bundle for lagPair.  n: the bundle's boluses (every event at the time, none an
@@ -3080,6 +3202,57 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           pr.quad(prK[k], 1.0, [&](int j) { return j / nh1 == c ? dpW[j % nh1] : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW, dpO.data() + nBx + nJ);
         }
       };
+      // a multiply record x+ = m x on c: exact with the first-order scaling lambda- = m lambda+ (mapX, on every set's
+      // vectors and so on the pair rows) when F of c reads no direction (multPrep: else its terms) and neither does the
+      // lag time of c (a moving record's time).  false: the lag time does, and its second-order terms are not formed
+      auto multPlain = [&](int c) {
+        const int nh1 = pr.nVar - pr.nB + 3;
+        for (int e = pr.eF1; e < pr.eL1; ++e) if ((pr.h2[4 * e] - RXADJ_MROW - RXADJ_MSTEP) / nh1 == c) return false;
+        return true;
+      };
+      // the multiply record's terms (multPrep, before mapX, on nu+): every set's pair row, and phi_k = sum_d m_d n_d
+      // that the costate of x_c gains in multFeed (after mapX)
+      std::vector<double> mxPhi, mxGv, mxQv;
+      std::vector<char> mxDn;   // the vectors that gained their phi (sets with equal seeds share one)
+      auto multX = [&](const XPlan &P, const double *V) {
+        const int nd = pr.nDir, nh1 = pr.nVar - pr.nB + 3;
+        const std::vector<int> &par = rk4sAdj().pairPar;
+        rxMemAssign(adjointSweep, mxPhi, nSet, 0.0);
+        for (int k = 0; k < nSet; ++k) {
+          rxMemAssign(adjointSweep, dpW, nh1, 0.0);
+          rxMemAssign(adjointSweep, mxGv, nd, 0.0); rxMemAssign(adjointSweep, mxQv, nd, 0.0);
+          const double n0 = valZ(P, V, k, mlt.c);
+          double s = n0 * mlt.X;
+          for (int e = 0; e < nd; ++e) mxGv[e] = n0 * mlt.S[e];
+          for (size_t f = 0; f < mlt.fam.size(); ++f) {
+            const int d = mlt.fam[f];
+            const double nf = valZ(P, V, k, mlt.famS[f]);
+            if (nf == 0.0) continue;
+            s += nf * mlt.S[d]; mxPhi[k] += mlt.m[d] * nf;
+            if (par[d] >= 0 && par[d] < nh1 - 3) dpW[1 + par[d]] += mlt.raw * nf * mlt.X;
+            for (int e = 0; e < nd; ++e) {
+              mxGv[e] += nf * mlt.T[f * nd + e]; mxQv[e] += nf * mlt.m2[(size_t)d * nd + e];
+            }
+          }
+          if (!prOn) continue;
+          dpW[0] = mlt.raw * s;
+          pr.quad(prK[k], 1.0, [&](int j) { return j / nh1 == mlt.c ? dpW[j % nh1] : 0.0; }, pr.eF0, pr.eF1, RXADJ_MROW,
+                  dpO.data() + nBx + nJ);
+          for (int a = 0; a < nd; ++a) for (int b = a; b < nd; ++b)
+            prK[k][rk4sPairK(a, b, nd)] +=
+                mlt.m[a] * mxGv[b] + mlt.m[b] * mxGv[a] + mxQv[a] * mlt.S[b] + mxQv[b] * mlt.S[a];
+        }
+      };
+      auto multFeed = [&](const XPlan &P, double *V) {
+        rxMemAssign(adjointSweep, mxDn, P.m, 0);
+        for (int k = 0; k < nSet; ++k) {
+          if (mxPhi[k] == 0.0) continue;
+          const int a = P.aOf[(size_t)k * nBk + xk.blkOf[mlt.c]];
+          if (a < 0) { prBad = true; continue; }   // (the set has no vector to feed)
+          if (mxDn[a]) continue;
+          mxDn[a] = 1; V[(size_t)a * n + xk.posOf[mlt.c]] += mxPhi[k];
+        }
+      };
       // the initial values: mu += V' dx0/dp (and their second derivatives along the pairs)
       struct XD { int c, p; double v; };
       std::vector<XD> dx0S;
@@ -3550,10 +3723,22 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
             if (inner) ssIcX(P, V, false, tBack, true);
           } else if (E.type == 5 || E.type == 6) {
+            const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;
+            // (the lag of c reads a direction / a tangent the terms need is not carried)
+            if (E.type == 6 && prOn && (mrc < 0 || !multPlain(E.cmt))) prBad = true;
+            // (the first-order parameter terms of the tangents' jump are not formed)
+            if (mrc > 0 && np > 0 && !mlt.fam.empty()) spBad = true;
+            // (not formed: the costate of x_c lacks sum_d m_d nu_{S_d} and those parameter terms wherever a recorded
+            // tangent of x_c has a costate)
+            if (mrc < 0 && np > 0 && E.cmt < (int)lsFam.size())
+              for (int k = 0; k < nSet && !spBad; ++k)
+                for (int v : lsFam[E.cmt]) if (valZ(P, V, k, v) != 0.0) { spBad = true; break; }
+            if (mrc > 0) multX(P, V);
             if (E.type == 5 && prOn) doseX(P, V, E, tBack, yBack);   // (a replace sets x_c = F amt: the bolus's term)
             replMultL(P, V, E, tBack, yBack, sgi);   // (nu of x+, before the map; yEv: the state before it out)
             if (op->adjDfOff >= 0) addC(P, V, E.cmt, &lhs[op->adjDfOff], (E.type == 6 ? E.pre : 1.0) * E.amt, muK);
             mapX(P, V, E.cmt, E.type == 5 ? 0.0 : E.factor);
+            if (mrc > 0) multFeed(P, V);
           } else if (E.type == 21) {            // a phantom dose: no state map
             if (head && op->adjDlagOff >= 0) bolusL(P, V, evs, e, tBack, yBack, sgi);
           } else if (E.type == 20) {            // a compartment switched off: x_c := the solve's fixed initial value (a constant, not x_c(0)(p))
