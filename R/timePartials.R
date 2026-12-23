@@ -348,17 +348,6 @@
   c(as.character(c(.m, .w, if (is.null(.r)) 0L else nEta)), unlist(.f[seq_len(.m)]), .r)
 }
 
-#' The covariates of `events` that a solve interpolates in time (linear, spline or pchip)
-#' @noRd
-.rxAdjointMovingCovs <- function(object, events, covsInterpolation = NULL) {
-  .mv <- rxode2::rxModelVars(object)
-  .p <- intersect(.mv$params, names(as.data.frame(events)))
-  .step <- c("locf", "nocb", "midpoint")
-  .all <- !is.null(covsInterpolation) && !(as.character(covsInterpolation)[1L] %in% .step)
-  .own <- stats::setNames(as.character(.mv$interp), names(.mv$interp))[.p]
-  .p[(is.na(.own) | .own == "default") & .all | .own %in% c("linear", "spline", "pchip")]
-}
-
 #' Refuse a `rate()` or `dur()` that reads the dose history of a dose that `alag()` moves: it is read at the data time, so
 #' the lag is in it, and no row has that derivative
 #' @noRd

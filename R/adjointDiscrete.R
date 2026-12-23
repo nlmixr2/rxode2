@@ -641,8 +641,6 @@
 #'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
 #'   integer keeps only the leading `hess` base states and also returns
 #'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
-#' @param timeCovs covariates that the solve may interpolate in time (their slopes enter the terms of a dose that `alag()`
-#'   moves); `NULL`: every parameter that can be one
 #' @param outputs1 further output expressions whose gradients alone (over the base states and `calcSens`) join
 #'   the Jacobian companion (`jacComp`), after those of `outputs`: an engine then forms a seed set's cover and
 #'   explicit terms from output seeds
@@ -664,8 +662,7 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE,
-  timeCovs = NULL
+  stiffSp = FALSE
 ) {
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
@@ -960,7 +957,7 @@
       .model,
       .st,
       calcSens,
-      if (is.null(timeCovs)) .rxAdjointTimeCovs(object, calcSens) else timeCovs,
+      .rxAdjointTimeCovs(object, calcSens),
       if (isTRUE(attr(.mod, "eta"))) attr(.mod, "nModel") else 0L
     )
     sprintf("rx__adjTm_%d__=%s", seq_along(.tm) - 1L, .tm)
@@ -2372,15 +2369,14 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
   .jump <- isTRUE(method %in% .rxAdjointTanJumpMethods)
-  .cov <- .rxAdjointMovingCovs(object, events, list(...)$covsInterpolation)
   .key <- .rxAdjointModelKey(
     object,
-    paste0("adjSeed", if (.stiff) "S" else "", if (.jump) "J" else "", paste(.cov, collapse = ",")),
+    paste0("adjSeed", if (.stiff) "S" else "", if (.jump) "J" else ""),
     calcSens
   )
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
-    .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE, timeCovs = .cov)
+    .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
     # (tangent states jump at the doses only where the engine transposes that)
     .m <- if (.jump) .rxAdjointCompile(.ex$text) else .rxAdjointCompile(.ex$text, tanJump = FALSE)
     .hit <- list(model = .m, np = .ex$np)
