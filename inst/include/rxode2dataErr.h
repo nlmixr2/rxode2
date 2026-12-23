@@ -61,6 +61,10 @@
 // second- and third-order sensitivities of a steady-state data-duration infusion whose duration
 // equals its interval, run as a constant rate (esSSFullIiForceOn())
 #define rxExtErrEsSsFullIi    128
+// the event sensitivities of an alag() reading the dose history, for an
+// infusion, a steady-state dose or when another dose arrived between the lagged dose's record time
+// and its arrival (rxEsLag())
+#define rxExtErrEsLagHist     256
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
