@@ -1245,20 +1245,13 @@ static void cgUseBegin(int show_ode) {
 }
 
 // A sensitivity state without an initial condition of its own, of a state that
-// has one: its initial condition is zero and has to be set wherever inis() sets
-// the parent (a steady-state search starts from a state that is not zeroed)
+// inis() assigns (tb.if0: it has a TF0 line, unlike a numeric x(0)): its
+// initial condition is zero and has to be set wherever inis() sets the parent (a
+// steady-state search starts from a state that is not zeroed)
 static int isTangentOfInitState(int i) {
   if ((tb.dprop[i] & prop0) != 0) return 0;
-  const char *s = tb.ss.line[tb.di[i]];
-  if (strncmp(s, "rx__sens_", 9) != 0) return 0;
-  s += 9;
-  for (int j = 0; j < tb.de.n; j++) {
-    if ((tb.dprop[j] & prop0) == 0) continue;
-    const char *p = tb.ss.line[tb.di[j]];
-    size_t n = strlen(p);
-    if (strncmp(s, p, n) == 0 && strncmp(s + n, "_BY_", 4) == 0) return 1;
-  }
-  return 0;
+  int j = sensBaseDe(tb.de.line[i]);
+  return j >= 0 && tb.if0[j];
 }
 
 // Write state i back from its local at the end of inis()
