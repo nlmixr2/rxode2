@@ -24,7 +24,8 @@
 //   infusion of rate R into c over [t0 + L, t0 + L + D):  T_{c,a} has the input R_a between the two times, and at each
 //     T_{c,a} -= dR tau_a   (dR = R, tau = L at the start; dR = -R, tau = L + D at the stop)
 //   bolus A into c at t0 + L:  T_a += A F_a e_c + L_a (f(x-) - f(x+))
-// (f with the input I = sum R of the infusions that run into each state: f_p is the model's derivative and I_p, inputs())
+// (f with the input I = sum R of the infusions that run into each state: f_p is the model's derivative and I_p,
+// inputs())
 // and with lambda the costate after the event, S_a = lambda on T_a, J = f_x:
 // An f() that is read at the landing time and changes there (time, a covariate) moves with the lag: F_p stands for
 // F_p + F_t L_p and F_ap for F_ap + F_at L_p + F_tp L_a + F_tt L_a L_p + F_t L_ap (landRows()).  With f_t the change of
@@ -46,8 +47,9 @@
 //         jac(t, y, J) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
 //         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
 //         record (NULL: no such block).  tab(i, tLand, t): all blocks (as lhs) at time t, with
-//         record i current and the state it lands on at tLand.  tabAt(t, y): the same at (t, y), as record i of the last tab() or
-//         reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
+// record i current and the state it lands on at tLand.  tabAt(t, y): the same at (t, y), as record i of the last tab()
+// or
+// reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
 //         `lag`, adjLagRead.h.)
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
@@ -62,7 +64,8 @@ enum { rxTanFixRate = 0, rxTanFixDur, rxTanModRate, rxTanModDur };
 
 // the tangent layout of the solved model: ns states, then nA blocks of ns tangents (off: nA = 0)
 struct rxAdjTanLay {
-  // nP: nA when a dosing modifier has an eta (the etas are the last parameters then), else 0.  The expansion says so from
+  // nP: nA when a dosing modifier has an eta (the etas are the last parameters then), else 0.  The expansion says so
+  // from
   // the model (op->adjoint & 16): a derivative that is 0 now, as at theta = 0 or eta = 0, tells nothing
   int ns = 0, nA = 0, np = 0, nP = 0;
   rxAdjTanLay(int nBase, int np_, bool etaMod) : np(np_) {
@@ -517,8 +520,10 @@ struct rxAdjRecList {
     w.lagRows(L, lag.at(w.rec), false);
     w.lagRows(L, lag.at(lag.has(w.recOff) ? w.recOff : w.rec), true);   // (a stop may read alag() at its own record)
   }
-  // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there.  why is
-  // set when it changes in a way that has no derivative.  land: f() is read there; else at tRead, the data time of the dose,
+  // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there.  why
+  // is
+  // set when it changes in a way that has no derivative.  land: f() is read there; else at tRead, the data time of the
+  // dose,
   // and moves with the dose times that it reads alone
   // (i: the record its modifiers are read at, t: when the dose lands)
   template <class E> bool landRows(E &eng, int i, double t, int c, const double *l, std::vector<double> &D, bool land,
@@ -583,7 +588,8 @@ struct rxAdjRecList {
       if (!landRows(eng, r.src, r.t, r.c, l, r.D, true, r.t)) r.D.clear();
     }
   }
-  // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads it)
+  // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads
+  // it)
   template <class E> void rhsSmooth(E &eng, int i, const double *l) {
     if (!(op->adjoint & 32) || !etaMoves(R[i].c, l)) return;
     const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t));
@@ -707,7 +713,8 @@ struct rxAdjRecList {
       rxMemAssign(adjointSweep, ft, q + 2, q + 2 + L.ns);
       ft[r.c] *= r.g;
       q = rxAdjTimeRhs(op, eng.tabAt(t, yp.data())) + 2;
-      for (int s = 0; s < L.ns; ++s) ft[s] = (eng.isOff(i, s, false) ? 0.0 : ft[s]) - (eng.isOff(i, s, true) ? 0.0 : q[s]);
+      for (int s = 0; s < L.ns; ++s) ft[s] = (eng.isOff(i, s, false) ? 0.0 : ft[s])
+          - (eng.isOff(i, s, true) ? 0.0 : q[s]);
     }
     ind->idx = idx0; ind->_newind = ni0;
   }

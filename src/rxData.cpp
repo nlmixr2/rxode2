@@ -10824,7 +10824,8 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
-// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents and + 32 with time rows, see below), nBase, np,
+// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents and + 32 with time rows, see
+// below), nBase, np,
 // fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,

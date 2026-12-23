@@ -56,7 +56,8 @@ struct rk4sAdjSt {
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
   // over (base states, h2Nh parameters); h2Dep: a dosing modifier reads one of those parameters
-  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate, dx0; 4: the time
+  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate,
+  // dx0; 4: the time
   // rows, flat, .rxAdjointTimeRows())
   std::vector<int> jacVal, h2;
   int h2Nb = 0, h2Nh = 0, h2NOut = 0, h2Dep = 0;

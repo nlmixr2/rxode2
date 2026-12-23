@@ -69,7 +69,8 @@ struct rxStepRec {
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
                 yStart.capacity() + sy0.capacity()) +
-           key.capacity() * 8 + kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg) + (aux ? aux->bytes() : 0);
+           key.capacity() * 8 + kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg)
+               + (aux ? aux->bytes() : 0);
   }
 };
 // Replay of a kept record into the backward driver's own record (dst: s, nq, t0, h, a, J, k), a segment per solver call

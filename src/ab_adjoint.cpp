@@ -90,7 +90,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // replace[c] (->0) | 6 multiply[c] (*=factor = F*raw).  A replace or multiply
   // keeps its raw value in raw and a multiply its pre-event y[c] in pre.
   // xm: the base state just before the record (modeled alag() only: the lag term reads f(x-))
-  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp; int ini = 0; };   // ini: a reset's number (rk4sIniDx0())
+  // ini: a reset's number (rk4sIniDx0())
+  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp;
+      int ini = 0; };
   // the events at time t among the first `upTo` records (a reset only when it
   // follows a solved interval, `reset`); yPost is the base state after them
   auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {

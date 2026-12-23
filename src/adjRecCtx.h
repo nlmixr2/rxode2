@@ -101,7 +101,8 @@ static inline const double *rxAdjTimeF(const rx_solving_options *op, const doubl
   b += 3 + (size_t)c * (size_t)b[1];
   return b[0] != 0.0 ? b : NULL;
 }
-// F_t (and with an eta in a modifier F_tt and F_tp) in row r: along the landing time (land), or of an f() read at the data
+// F_t (and with an eta in a modifier F_tt and F_tp) in row r: along the landing time (land), or of an f() read at the
+// data
 // time of its dose, which moves with the dose times it reads alone (NULL: it reads none)
 static inline const double *rxAdjTimeSet(const rx_solving_options *op, const double *r, bool land) {
   if (land) return r + 2;
@@ -112,7 +113,8 @@ static inline const double *rxAdjTimeRhs(const rx_solving_options *op, const dou
   const double *b = lhs + op->adjDlagOff + (size_t)op->adjNbase * op->adjNp;
   return b[2] > 0.0 ? b + 3 + (size_t)b[0] * (size_t)b[1] : NULL;
 }
-// why the time derivatives in row r of f() (rhs: of a right-hand side) say nothing at the landing time t (NULL: they do)
+// why the time derivatives in row r of f() (rhs: of a right-hand side) say nothing at the landing time t (NULL: they
+// do)
 static inline const char *rxAdjTimeWhy(const double *r, double t, bool rhs) {
   if ((int)r[0] & 4) return rhs ? "a right-hand side at a dose that alag() moves has no written derivative in time" :
     "the f() of a dose that alag() moves has no written derivative in time";
@@ -128,7 +130,8 @@ double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt, double amt, d
 // subject, which moves otherwise.  lhs: the blocks at t.  land: f() is read at the landing time
 const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int c, double t, double *y,
                           const double *lhs, const double *lagRow, bool land);
-// why an infusion that no window of rxAdjRecList serves cannot be reversed: a lag moves what its f() reads (NULL: not so)
+// why an infusion that no window of rxAdjRecList serves cannot be reversed: a lag moves what its f() reads (NULL: not
+// so)
 const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i);
 
 // Whether a compartment-off record into c at (t, y) carries terms cvodesadj and

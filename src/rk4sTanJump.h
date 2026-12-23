@@ -11,7 +11,8 @@ struct rk4sTanEng : rk4sTan {
   struct Memo { int what; double t; std::vector<double> y, out; };
   struct Rec {
     int pre = -1, post = -1, last = 0;   // the snapshots before and after it; the last one applied at its time
-    std::vector<double> y, z, ir, ia, F;  // the state and the input rates before (y, ir) and after it (z, ia); its dF block
+    // the state and the input rates before (y, ir) and after it (z, ia); its dF block
+    std::vector<double> y, z, ir, ia, F;
     std::vector<Memo> memo;
   };
 
@@ -25,7 +26,8 @@ struct rk4sTanEng : rk4sTan {
   std::vector<Rec> rec, pushed;     // per entry of the list (jl.R); during the solve the pushed doses apart
   rxAdjLog hits;                    // the doses and resets the solve applied
   std::unique_ptr<rxAdjLog::On> log;
-  std::vector<std::pair<size_t, double> > marks;   // per dosing record or pushed dose: the first step after it, its time
+  // per dosing record or pushed dose: the first step after it, its time
+  std::vector<std::pair<size_t, double> > marks;
   std::vector<int> onOf;            // (rk4sOnOf)
   std::vector<double> segT;         // per step, the time of the last of those before it
   std::vector<char> inWin;          // per step, whether an infusion that a parameter moves runs
@@ -96,7 +98,8 @@ struct rk4sTanEng : rk4sTan {
     rxMemResize(adjointSweep, rec, n);
     rxMemResize(adjointSweep, pushed, ind->extraDoseN[0]);
     std::move(pushed.begin(), pushed.end(), std::back_inserter(rec));
-    for (size_t e = rec.size(); e < jl.R.size(); ++e) {   // (the end of an infusion at a steady-state dose: right after it)
+    // (the end of an infusion at a steady-state dose: right after it)
+    for (size_t e = rec.size(); e < jl.R.size(); ++e) {
       Rec r = rec[jl.R[e].src]; r.y = r.z; r.pre = r.post;
       rec.push_back(r);
     }
@@ -134,7 +137,8 @@ struct rk4sTanEng : rk4sTan {
     if (jl.live.empty()) return;
     rxMemAssign(adjointSweep, segT, nStep, R_NegInf);
     for (size_t m = 0; m < marks.size(); ++m)
-      for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n) segT[n] = marks[m].second;
+      for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n) segT[n] =
+          marks[m].second;
     rxMemAssign(adjointSweep, inWin, nStep, 0);
     for (size_t n = 0; n < nStep; ++n)
       for (int w : jl.live) if (segT[n] >= jl.W[w].t0 - 1e-8 && segT[n] < jl.W[w].t1 - 1e-8) inWin[n] = 1;

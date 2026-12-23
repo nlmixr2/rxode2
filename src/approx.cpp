@@ -1584,13 +1584,15 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
 }
 
 extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
-// Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope (a
+// Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope
+// (a
 // linear one; pchip: its second derivative).  The record in place itself is no such point: a dose with a lag of 0 is
 // read to its right, as rxCovSlopeOwn() does
 static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_options_ind *ind) {
   if (interp == 4) return true;
   if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) return true;
-  rx_solving_options_ind *s = (rx->sample && rx->par_sample[rx->op->par_cov[k]-1] == 1) ? rxCovSampleInd(ind, rx, k) : ind;
+  rx_solving_options_ind *s = (rx->sample && rx->par_sample[rx->op->par_cov[k]-1] == 1) ? rxCovSampleInd(ind, rx, k)
+      : ind;
   const int n = s->n_all_times_orig;
   const double *y = s->cov_ptr + (size_t)n * k, tol = 1e-10 * (1.0 + fabs(t));
   int l = -1, m0 = -1, m1 = -1, r = -1;   // the last value before t, the first and last at t, the first after it
@@ -1618,8 +1620,10 @@ extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind
   return rxCovSmooth(t, k, interp, rx, ind);
 }
 
-// The covariate that is parameter p, for the time rows of an adjoint expansion (rxCovSlope(cov, n) in a model): order 0:
-// whether it is smooth at tt (1 or 0); order 11, 12: its first and second derivative and 10: order 0, as a dose's f() reads
+// The covariate that is parameter p, for the time rows of an adjoint expansion (rxCovSlope(cov, n) in a model): order
+// 0:
+// whether it is smooth at tt (1 or 0); order 11, 12: its first and second derivative and 10: order 0, as a dose's f()
+// reads
 // it (a dose that keeps the covariates of its record does not see them move)
 static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order) {
   if (order >= 10 && rx->addlKeepsCov) return order == 10 ? 1.0 : 0.0;
