@@ -3769,7 +3769,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (const std::pair<int, double> &d : R.doses) D[d.first] = getAmt(ind, ind->id, d.first, d.second, S.t,
           y.data());
       };
-      // whether the Newton step inv' res to the steady state is small (inv: the inverse transpose, on the model states)
+      // whether the Newton step inv' res to the steady state is small (inv: the inverse transpose by columns, on the
+      // model states)
       auto ssStepOk = [&](const std::vector<char> &unread, const double *y0, const double *inv,
         const std::vector<double> &res) {
         std::vector<double> Y(nBase, 0.0), d(nBase, 0.0);
@@ -3854,8 +3855,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int c = 0; c < nBx; ++c) R.unB[c] = R.unread[xk.posOf[c]];
         double rate = 0.0;
         std::vector<double> D(nBase, 0.0);
-        if (S.reg.kind == 2) for (const En &e : xk.fx) if (e.i == e.j) rate = std::max(rate, fabs(R.xssJ[e.k]));
-        else ssDoseEnd(R, D);
+        if (S.reg.kind == 2) {
+          for (const En &e : xk.fx) if (e.i == e.j) rate = std::max(rate, fabs(R.xssJ[e.k]));
+        } else ssDoseEnd(R, D);
         for (int c = 0; c < nBase; ++c) if (R.unB[c]) D[c] = 0.0;
         size_t used = 0;
         bool keep = true;
