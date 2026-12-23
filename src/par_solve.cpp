@@ -5683,7 +5683,9 @@ extern "C" void handleSSinf8(int *neq,
       } else {
         // Assumes that this is at least one half life.
         double a2 = yp[ind->cmt];
-        infStep = max2(infStep,M_LN2/(*rateOn/(a1+a2) + 2*(a1-a2)/((a1+a2)*(*xout-t1))));
+        double step = M_LN2/(*rateOn/(a1+a2) + 2*(a1-a2)/((a1+a2)*(*xout-t1)));
+        // with a rate of 0 (f() = 0) the level may say nothing: 0/0 or 1/0
+        if (R_FINITE(step)) infStep = max2(infStep, step);
       }
     }
     *xp2=*xout;

@@ -701,10 +701,24 @@ static inline void ignoreStopAfter(rx_solving_options_ind *ind, int pos, int e) 
   }
 }
 
-// May an infusion into cmt be running?  With f() = 0 its rate is 0, but the
-// forcing d(rate)/dp of its event sensitivities is on.
+// Is an infusion into cmt running?  With f() = 0 its rate is 0, but the forcing
+// d(rate)/dp of its event sensitivities (any order) is on.
 static inline int isInfusionRunning(rx_solving_options_ind *ind, int cmt) {
-  return ind->InfusionRate[cmt] != 0.0 || _esOn();
+  if (ind->InfusionRate[cmt] != 0.0) return 1;
+  int ns = _rxEsNState;
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  if (!_esOn() || cmt >= ns || !_esDense(op->neq)) return 0;
+  // a pruned second-order block (_rxEsI2) is not strided: its own map
+  int lim = (_rxEsI2 != NULL) ? ns * (1 + _rxEsNParam) : op->neq;
+  for (int k = cmt + ns; k < lim; k += ns) {
+    if (ind->InfusionRate[k] != 0.0) return 1;
+  }
+  if (_rxEsI2 == NULL || _rxEsI2Ns != ns) return 0;
+  for (int o = 0; o < _rxEsSym; o++) {
+    int k = _rxEsI2[o * ns + cmt];
+    if (k >= 0 && k < op->neq && ind->InfusionRate[k] != 0.0) return 1;
+  }
+  return 0;
 }
 
 // A reset (evid 3/4, ss=1) zeros InfusionRate and so cancels every running
