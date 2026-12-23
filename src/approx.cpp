@@ -1287,6 +1287,23 @@ static int rxMtimeTieRec(rx_solving_options_ind *ind, rx_solving_options *op,
   return -1;
 }
 
+// Whether covariate y has no value of its own at sorted record *idx, where
+// _update_par_ptr() reads it (rxNoValueRec()).  An mtime() record reads the
+// data record at its time (*idx moves there), and without one has no value of
+// its own either: *naNo then interpolates across it.
+static inline bool rxSampleNoValue(rx_solving_options_ind *ind, rx_solve *rx, const double *y,
+                                   int *idx, const int *addl, bool *naNo) {
+  if (rx->nMtime > 0 && rxMtimeRec(ind, *idx)) {
+    int tie = rxMtimeTieRec(ind, rx->op, y, *idx);
+    if (tie < 0) {
+      *naNo = true;
+      return true;
+    }
+    *idx = tie;
+  }
+  return rxNoValueRec(y, rxTteDvs(ind), ind->ix, *idx, ind->n_all_times_orig, addl, *naNo);
+}
+
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
@@ -1465,19 +1482,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // interpolated across too
           const int *addlI = rxAddlNoValue(ind, op);
           bool naNo = rxNaNoValue(is_locf, ind, op);
-          // an mtime() record reads the data record at its time, and without
-          // one has no value of its own either
-          bool mtimeRec = false;
-          if (rx->nMtime > 0 && rxMtimeRec(ind, idxSample)) {
-            int tie = rxMtimeTieRec(ind, op, y, idxSample);
-            if (tie >= 0) {
-              idxSample = tie;
-            } else {
-              mtimeRec = naNo = true;
-            }
-          }
-          bool pushed = mtimeRec || rxNoValueRec(y, rxTteDvs(ind), ind->ix, idxSample,
-                                                 ind->n_all_times_orig, addlI, naNo);
+          bool pushed = rxSampleNoValue(ind, rx, y, &idxSample, addlI, &naNo);
           if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
               (pushed || idxSample >= indSample->n_all_times ||
                !isSameTimeOp(tc, getAllTimes(indSample, indSample->ix[idxSample])) ||
