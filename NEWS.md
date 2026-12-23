@@ -710,7 +710,19 @@
   they could be given twice (several records at one time, a modeled `dur()` or `rate()` target, `transitDose()`).
   Doses marked by a directive with another kind or other compartments are now an error.  A table without the mark is
   treated as before.
-- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values.
+- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values; such a model cannot use `.rxAdded` as a covariate (an error).
+- Solving a table from `etTrans(allTimeVar = TRUE)` keeps the record marks and links of `etTrans()`, which were dropped.
+- An `evid=2` row with a compartment evaluates the calculated variables once instead of twice.  `lag()`, `lag0()` and
+  `diff()` of a calculated variable read that row's own value on its output row, and a `d/dt()` reading a lagged lag
+  or a counter was wrong after it.
+- The row of an `mtime()` record showed the covariate of a neighbour in data order (its placeholder sits at time 0)
+  in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
+  right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
+  so those states can change within the solver tolerance (more with a fixed-step method or `indLin`).
+- The row of a modeled infusion's stop (`dur()` or `rate()`) showed the covariate of its dose's row instead of the one
+  at the time the infusion stops (`locf`, `linear` and `midpoint`; `nocb` was right).  `lag()` of a calculated variable
+  read it at the next record, and so did the `linCmt()` sensitivities of `nlmixr2est` with a covariate that changes
+  during the infusion.  It is now read by time.  The states were right and do not change.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

@@ -1275,6 +1275,47 @@ static void rxCovCachePut(rxCovCacheT *C, rx_solving_options_ind *ind, rx_solvin
   C->lin[s] |= b;
 }
 
+// Whether sorted record i is an mtime() record (evid 10-99).  Its row holds no
+// covariate value, and its place in data order (time 0) says nothing about
+// when it happens.
+static inline bool rxMtimeRec(rx_solving_options_ind *ind, int i) {
+  if (i < 0 || i >= ind->n_all_times || rxPushedRec(ind->ix, i, ind->n_all_times_orig)) return false;
+  int evid = ind->evid[ind->ix[i]];
+  return evid >= 10 && evid <= 99;
+}
+
+// The record with a value of covariate y at the time of the mtime() record at
+// sorted position i; of several the last, or with nocb the first, whose value
+// the interval up to that time has.  -1 when there is none, and the covariate
+// is then read by time, across the mtime() record
+static int rxMtimeTieRec(rx_solving_options_ind *ind, rx_solving_options *op,
+                         const double *y, int is_locf, int i) {
+  double ti = rxRecMatchTime(ind, i);
+  int lo = i, hi = i;
+  while (lo > 0 && isSameTimeOp(rxRecMatchTime(ind, lo - 1), ti)) lo--;
+  while (hi < ind->n_all_times - 1 && isSameTimeOp(rxRecMatchTime(ind, hi + 1), ti)) hi++;
+  bool nocb = is_locf == 2;
+  for (int j = nocb ? lo : hi; j >= lo && j <= hi; j += nocb ? 1 : -1) {
+    if (!rxIsNA(rxCovRec(const_cast<double*>(y), ind->ix[j], ind->n_all_times_orig))) return j;
+  }
+  return -1;
+}
+
+// Whether covariate y has no value of its own at sorted record *idx, where
+// _update_par_ptr() reads it (rxNoValueRec()).  An mtime() record reads the
+// data record at its time (*idx moves there), and without one has no value of
+// its own either.  *naNo interpolates across every record without a value.
+static inline bool rxSampleNoValue(rx_solving_options_ind *ind, rx_solve *rx, const double *y,
+                                   int is_locf, int *idx, const int *addl, bool *naNo) {
+  if (rx->nMtime > 0 && rxMtimeRec(ind, *idx)) {
+    *naNo = true;
+    int tie = rxMtimeTieRec(ind, rx->op, y, is_locf, *idx);
+    if (tie < 0) return true;
+    *idx = tie;
+  }
+  return rxNoValueRec(y, rxTteDvs(ind), ind->ix, *idx, ind->n_all_times_orig, addl, *naNo);
+}
+
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
@@ -1453,10 +1494,18 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // interpolated across too
           const int *addlI = rxAddlNoValue(ind, op);
           bool naNo = rxNaNoValue(is_locf, ind, op);
-          bool pushed = rxNoValueRec(y, rxTteDvs(ind), ind->ix, idxSample, ind->n_all_times_orig,
-                                     addlI, naNo);
-          if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
-              (pushed || idxSample >= indSample->n_all_times ||
+          bool pushed = rxSampleNoValue(ind, rx, y, is_locf, &idxSample, addlI, &naNo);
+          bool lagTimes = (rx->needSort & needSortAlag) != 0;
+          // the stop of a modeled infusion has no covariate value of its own
+          // (but for a repeat with addlKeepsCov), and filling it in record
+          // order gives its dose row's: calc_lhs (_rxFlag 11) reads it by time,
+          // on the data records' times, as the interval after it has it.  The
+          // solver has its own rules at a stop (rxStepCovSideStop()).
+          bool modelStop = ind->_rxFlag == 11 && rxModelStopRec(ind, idxSample) &&
+            rxIsNA(rxCovRec(y, ind->ix[idxSample], ind->n_all_times_orig)) &&
+            !(rx->addlKeepsCov && lagTimes);
+          if ((modelStop || (!rx->addlKeepsCov && lagTimes)) &&
+              (pushed || modelStop || idxSample >= indSample->n_all_times ||
                !isSameTimeOp(tc, getAllTimes(indSample, indSample->ix[idxSample])) ||
                !isSameTimeOp(tc, rxRecMatchTime(indSample, idxSample)) ||
                rxIsNA(rxCovRec(y, indSample->ix[idxSample], indSample->n_all_times_orig)))) {
