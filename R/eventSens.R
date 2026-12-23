@@ -1811,7 +1811,51 @@
   .rxEventSensDelayShift(l, symengine::Symbol("rxEsAtDoseTime") - symengine::Symbol("t"))
 }
 
-#' alag() text of each compartment whose f() reads the time or a parameter that may be a covariate
+## Whether the call `call` is the tlast() a dose into `nm` itself sets; symengine writes tlast() of any compartment
+## as tlast(NaN)
+.rxEventSensOwnTlast <- function(call, nm) {
+  startsWith(call, "tlast(") && .rxEventSensModelName(sub("^[^(]*\\((.*)\\)$", "\\1", call)) %in% c("NaN", nm)
+}
+
+#' The shift of the dose-history calls of an f() that the dose-time slots miss
+#'
+#' The slots give how each tlast()/tfirst() moves (.rxEventSensTlZ()).  Added
+#' here: `tad0()`/`tafd0()` also read `t`, which moves by `d` with the arrival,
+#' and in a steady-state dose, whose cycles set no slots, the dose's own `tlast()`
+#' moves by `d`.
+#'
+#' @param sym symbolic f() expression over the slot stand-ins.
+#' @param calls Its history calls (.rxTlCalls()).
+#' @param tz `.rxEventSensTlZ()` result, or `NULL`.
+#' @param nm Compartment name of the f().
+#' @param d symbolic shift of the arrival.
+#' @param ss 1 in a steady-state dose: a symbol, or 1 without slots.
+#' @return `sym` with the shifts added.
+#' @noRd
+.rxEventSensFHist <- function(sym, calls, tz, nm, d, ss) {
+  .slot <- if (is.null(tz)) character(0) else vapply(tz$tl$calls, function(.c) as.character(.c$call), "")
+  for (.n in names(calls)) {
+    .fun <- sub("\\(.*$", "", .n)
+    .arg <- .rxEventSensModelName(sub("^[^(]*\\((.*)\\)$", "\\1", .n))
+    if (.rxEventSensOwnTlast(.n, nm)) {
+      .add <- ss * d
+    } else if (.fun %in% c("tad0", "tafd0")) {
+      ## 0 until its compartment is dosed: tadOn()/tafdOn(), a symbol here
+      ## (.rxEventSensCExpr())
+      .on <- symengine::Symbol(paste0("rxEsOn_", sub("0$", "", .fun), "_", if (.arg != "NaN") .arg, "_rxEsOn"))
+      .add <- (1 - ss) * .on * d
+    } else {
+      next
+    }
+    .i <- match(as.character(calls[[.n]]), .slot)
+    .to <- if (is.na(.i)) calls[[.n]] else symengine::Symbol(tz$z[.i])
+    sym <- symengine::subs(sym, .to, .to + .add)
+  }
+  sym
+}
+
+#' alag() text of each compartment whose f() reads the time, the dose history
+#' or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
 #' @param nms Compartment names with both a modeled f() and alag().
 #' @param exclude Symbols that are directions or states.
@@ -1826,6 +1870,7 @@
       exists(.fn, envir = model, inherits = FALSE) &&
         exists(.ln, envir = model, inherits = FALSE) &&
         (length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L ||
+          length(.rxTlCalls(get(.fn, envir = model))) > 0L ||
           grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(get(.fn, envir = model)), perl = TRUE))
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
@@ -1890,16 +1935,18 @@
 #' @noRd
 .rxEventSensTlBack <- function(e, tz, q2 = character(0)) {
   .tl <- tz$tl
+  ## in a steady-state dose its own tlast() moves by the lag instead (.rxEventSensFHist())
+  .on <- function(j) if (j %in% tz$own) 1 - symengine::S("rxEsSsRec") else 1
   .np2 <- length(q2)
   for (.j in seq_along(tz$z)) {
     .c <- .tl$calls[[.j]]
     for (.p in seq_along(.tl$params)) {
       for (.q in seq_along(q2)) {
         .s <- symengine::Symbol(paste0("rx__sens_", tz$z[.j], "_BY_", .tl$params[.p], "_BY_", q2[.q], "__"))
-        e <- symengine::subs(e, .s, .c$sgn * .rxTlSym(.tl, .c, .p - 1L, .q - 1L, .np2))
+        e <- symengine::subs(e, .s, .on(.j) * .c$sgn * .rxTlSym(.tl, .c, .p - 1L, .q - 1L, .np2))
       }
       .s <- symengine::Symbol(paste0("rx__sens_", tz$z[.j], "_BY_", .tl$params[.p], "__"))
-      e <- symengine::subs(e, .s, .c$sgn * .rxTlSym(.tl, .c, .p - 1L))
+      e <- symengine::subs(e, .s, .on(.j) * .c$sgn * .rxTlSym(.tl, .c, .p - 1L))
     }
     e <- symengine::subs(e, symengine::Symbol(tz$z[.j]), .c$call)
   }
@@ -1951,13 +1998,28 @@
   } else {
     1L
   }
-  .symOf <- function(symName, nm, kind) {
+  ## the expression and its dose-time stand-ins (NULL: it reads no moving dose
+  ## time); `slots` = FALSE at third order, which has no slots
+  .symOf <- function(symName, nm, kind, slots = TRUE) {
     .sym <- get(symName, envir = .model)
-    if (kind != "f" || !(nm %in% names(.fLag))) {
-      return(.sym)
+    if (kind != "f") {
+      return(list(sym = .sym, tz = .tlZ(.sym, kind)))
+    }
+    .calls <- .rxTlCalls(.sym)
+    .tz <- if (slots) .rxEventSensTlZ(.model, .sym, .states, .params)
+    if (!is.null(.tz)) {
+      .sym <- .tz$sym
+      .slot <- vapply(.tz$tl$calls, function(.c) as.character(.c$call), "")
+      .own <- vapply(names(.calls), .rxEventSensOwnTlast, NA, nm = nm)
+      .tz$own <- match(vapply(.calls[.own], as.character, ""), .slot)
+    }
+    if (!(nm %in% names(.fLag))) {
+      return(list(sym = .sym, tz = .tz))
     }
     .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
     .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
+    .ss <- if (slots) symengine::S("rxEsSsRec") else 1
+    .sym <- .rxEventSensFHist(.sym, .calls, .tz, nm, .d, .ss)
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
     .ph <- function(v) symengine::Symbol(paste0("rxEsPh_", .rxEventSensModelName(v)))
@@ -1978,7 +2040,11 @@
       }
       .sym <- symengine::subs(.sym, .ph(.v), .to)
     }
-    .sym
+    ## .tlD() differentiates the stand-in expression: the shifted one
+    if (!is.null(.tz)) {
+      .tz$sym <- .sym
+    }
+    list(sym = .sym, tz = .tz)
   }
   .q2All <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
   ## an alag() that reads tlast()/tfirst() also moves with the earlier doses'
@@ -1986,7 +2052,7 @@
   .tlZ <- function(sym, kind) {
     if (kind == "lag") .rxEventSensTlZ(.model, sym, .states, .params)
   }
-  .tlD <- function(sym, tz, p, q = NULL) {
+  .tlD <- function(sym, tz, kind, p, q = NULL) {
     if (is.null(tz)) {
       return(if (is.null(q)) .rxEventSensDExpr(.model, sym, p, .states) else .rxEventSensD2Expr(sym, p, q, .states))
     }
@@ -1996,7 +2062,7 @@
       return("0")
     }
     .d <- .rxEventSensTlBack(.d, tz, .q2All)
-    rxFromSE(.d)
+    .rxEventSensFromSE(.d)
   }
   .build <- function(cmts, kind) {
     .rows <- list()
@@ -2006,10 +2072,9 @@
       if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
-      .sym <- .symOf(.symName, .nm, kind)
-      .tz <- .tlZ(.sym, kind)
+      .s <- .symOf(.symName, .nm, kind)
       for (.p in .params) {
-        .e <- .tlD(.sym, .tz, .p)
+        .e <- .tlD(.s$sym, .s$tz, kind, .p)
         if (.e != "0" && .e != "0.0") {
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, param = .p, expr = .e, stringsAsFactors = FALSE)
@@ -2050,11 +2115,10 @@
       if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
-      .sym <- .symOf(.symName, .nm, kind)
-      .tz <- .tlZ(.sym, kind)
+      .s <- .symOf(.symName, .nm, kind)
       for (.p in .p2) {
         for (.q in .q2) {
-          .e <- .tlD(.sym, .tz, .p, .q)
+          .e <- .tlD(.s$sym, .s$tz, kind, .p, .q)
           if (.e != "0" && .e != "0.0") {
             if (length(.mir)) {
               .m <- gregexpr("rx__sens_[A-Za-z0-9_.]+", .e)
@@ -2093,8 +2157,9 @@
       if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
-      .sym <- .symOf(.symName, .nm, kind)
-      if (!is.null(.tlZ(.sym, kind))) {
+      .s3 <- .symOf(.symName, .nm, kind, slots = FALSE)
+      .sym <- .s3$sym
+      if (!is.null(.s3$tz)) {
         stop(
           "third-order event sensitivities (calcSens3) are not supported for an alag() that reads ",
           "tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag(); use eventSens = \"fd\"",
@@ -2131,10 +2196,9 @@
       if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
-      .sym <- .symOf(.symName, .nm, kind)
-      .tz <- .tlZ(.sym, kind)
+      .s <- .symOf(.symName, .nm, kind)
       for (.q in qParams) {
-        .e <- .tlD(.sym, .tz, .q)
+        .e <- .tlD(.s$sym, .s$tz, kind, .q)
         if (.e != "0" && .e != "0.0") {
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, param = .q, expr = .e, stringsAsFactors = FALSE)
@@ -2822,6 +2886,8 @@
     }
     expr
   }
+  # tadOn()/tafdOn() of the f() rows (.rxEventSensFHist()), mapped next
+  expr <- gsub("\\brxEsOn_(tad|tafd)_(.*?)_rxEsOn\\b", "\\1On(\\2)", expr, perl = TRUE)
   # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
   # the lookbehind keeps a user function such as pk.tad() intact
   .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tadOn|tafdOn|tlast0?|tfirst0?|dose0?|podo0?)"
@@ -2849,6 +2915,16 @@
   # rate()/dur() (.rxEventSensDerivs()); also 0 while a steady-state cycle reads f()
   # at its fixed record time (ssTime set, as covariates are: _rxCovSlopeP()) rather
   # than at a lagged start (ssFLag)
+  # 1 for a steady-state dose: its own tlast() has no dose-time slot
+  expr <- gsub(
+    "\\brxEsSsRec\\b",
+    paste0(
+      ## wh0 of the ss doses: EVID0_SS0 to EVID0_SSINF3 (9-13), SS20, SS2, SSINF
+      "((!ISNA(_ind->ssTime) || (_ind->wh0 >= 9 && _ind->wh0 <= 13) || ",
+      "_ind->wh0 == 19 || _ind->wh0 == 20 || _ind->wh0 == 40) ? 1.0 : 0.0)"
+    ),
+    expr
+  )
   expr <- gsub(
     "\\brxEsFArrive\\b",
     paste0(

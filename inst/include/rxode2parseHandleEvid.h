@@ -1479,22 +1479,29 @@ static inline int _esOnHistNc(rx_solving_options_ind *ind) {
   int nc = op->neq + op->extraCmt;
   return (nc <= 0 || ind->tlastS == NULL || ind->tfirstS == NULL || ind->curDoseS == NULL) ? 0 : nc;
 }
+// doubles of a kept history: the times and amounts, then the dose-time slots (the
+// first half of ind->esTlS, _esTlEvent())
+static inline size_t _esOnHistLen(rx_solving_options_ind *ind, int nc) {
+  return 4 + 3 * (size_t)nc + (ind->esTlS == NULL ? 0 : (size_t)ind->esTlSCap / 2);
+}
 static inline void _esOnHistGet(rx_solving_options_ind *ind, int nc, double *o) {
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
   std::copy(ind->tlastS, ind->tlastS + nc, o + 4);
   std::copy(ind->tfirstS, ind->tfirstS + nc, o + 4 + nc);
   std::copy(ind->curDoseS, ind->curDoseS + nc, o + 4 + 2 * nc);
+  if (ind->esTlS != NULL) std::copy(ind->esTlS, ind->esTlS + ind->esTlSCap / 2, o + 4 + 3 * nc);
 }
 static inline void _esOnHistSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
   std::copy(o + 4, o + 4 + nc, ind->tlastS);
   std::copy(o + 4 + nc, o + 4 + 2 * nc, ind->tfirstS);
   std::copy(o + 4 + 2 * nc, o + 4 + 3 * nc, ind->curDoseS);
+  if (ind->esTlS != NULL) std::copy(o + 4 + 3 * nc, o + 4 + 3 * nc + ind->esTlSCap / 2, ind->esTlS);
 }
 // the entry of start record rec (-1: none)
 static inline long _esOnHistFind(rx_solving_options_ind *ind, int nc, int rec) {
   const std::vector<double> &v = _esOnHists();
-  size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
+  size_t len = _ES_OH_KEY + _esOnHistLen(ind, nc);
   for (size_t k = 0; k + len <= v.size(); k += len) {
     if (v[k] == (double)ind->id && v[k + 1] == (double)ind->subjConstEpoch && v[k + 2] == (double)rec) {
       return (long)k;
@@ -1509,7 +1516,7 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   // no swap is running at a start: a save an R error skipped is dropped
   _esOnHistSaved().clear();
   std::vector<double> &v = _esOnHists();
-  size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
+  size_t len = _ES_OH_KEY + _esOnHistLen(ind, nc);
   // another subject (or the same one set up again): the kept entries are stale
   if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id || v[1] != (double)ind->subjConstEpoch))) {
     v.clear();
@@ -1611,7 +1618,7 @@ static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
   long k = _esOnHistFind(ind, nc, pos >= 0 ? ind->ix[pos] : pos);
   if (k < 0) return 0;
   std::vector<double> &s = _esOnHistSaved();
-  size_t len = 4 + 3 * (size_t)nc, at = s.size();
+  size_t len = _esOnHistLen(ind, nc), at = s.size();
   s.insert(s.end(), len, 0.0);
   _esOnHistGet(ind, nc, &s[at]);
   _esOnHistSet(ind, nc, &_esOnHists()[k + _ES_OH_KEY]);
@@ -1621,7 +1628,7 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
   if (!in) return;
   int nc = _esOnHistNc(ind);
   std::vector<double> &s = _esOnHistSaved();
-  size_t len = 4 + 3 * (size_t)nc;
+  size_t len = _esOnHistLen(ind, nc);
   if (s.size() < len) return;
   _esOnHistSet(ind, nc, &s[s.size() - len]);
   s.erase(s.end() - len, s.end());
@@ -3218,9 +3225,11 @@ static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
 }
 
 // alag() derivatives of this dose and, when they move it, the full
-// right-hand side before it; 1 when the dose time moves.
+// right-hand side before it; 1 when the dose time moves.  A record that stays at its
+// data time (getLag()) has none: its slots are 0.
 static inline int _esTlLag(_esTl *s) {
-  int c = s->c, np = s->np, np2 = s->np2, moves = 0;
+  int c = s->c, np = s->np, np2 = s->np2, moves = 0, w = s->ind->wh0;
+  if (w == EVID0_SS0 || w == EVID0_SS20 || w == EVID0_OFF || w == EVID0_ONDOSE) return 0;
   rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
   for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
   if (np2 > 0) {
