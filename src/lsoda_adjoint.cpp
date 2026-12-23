@@ -1312,11 +1312,16 @@ static int lsSsSnapAt(double t, bool ss2, int rec) {
     if (own ? _lsSsAll[i].idx == rec : fabs(_lsSsAll[i].t - t) < 1e-8 && _lsSsAll[i].ss2 == ss2) q = (int)i;
   return q;
 }
-// fn(record) for each ss = 2 dose among the events, or fn(-1) when none is there
-template <class Fn> static void lsSs2Each(const std::vector<lsAdjEv> &evs, Fn fn) {
+// The steady states of the first time, last first: fn(record, ss2) for each ss = 2 dose, down to an ss = 1 dose,
+// which replaces what was there (true); fn(-1, true) when none is among the events
+template <class Fn> static bool lsSsEach(const std::vector<lsAdjEv> &evs, Fn fn) {
   bool any = false;
-  for (const lsAdjEv &E : evs) if (E.type == 9) { fn(E.rec); any = true; }
-  if (!any) fn(-1);
+  for (size_t e = evs.size(); e-- > 0;) {
+    if (evs[e].type == 8) { fn(evs[e].rec, false); return true; }
+    if (evs[e].type == 9) { fn(evs[e].rec, true); any = true; }
+  }
+  if (!any) fn(-1, true);
+  return false;
 }
 // refuses the subject unless the infusions of the list are the solve's input rates on every segment (one that ends
 // within the tolerance of its start is at a stop a rounding error after its dose)
@@ -1350,17 +1355,22 @@ static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *
   rxMemAssign(adjointSweep, R.xssJ, sp.J(), sp.J() + sp.nJ);
   R.cont = xk.invT(R.xssJ.data(), R.MiS, &R.kept);
 }
+// whether an ss = 1 snapshot needs a record of its own: the first record is of an ss = 2 dose at its time (t0, first2),
+// which was added to it
+static bool lsSs1Under(const lsSsSnap &S, double t0, bool first2) { return !S.ss2 && first2 && S.t == t0; }
 // every other ss = 2 regimen gets a record (a repeat shares one)
 template <class B>
 static bool lsSsBuildMore(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec, int nBase, B build) {
   bool ok = true;
+  const double t0 = _lsSsT; const bool first2 = _lsSsIs2 != 0;
   for (size_t q = 0; ok && q < _lsSsAll.size(); ++q) {
     const lsSsSnap &S = _lsSsAll[q];
-    if (!S.ss2 || S.reg.kind == 0 || snapRec[q] >= 0 || (int)S.y0.size() < nBase) continue;
+    if (!(S.ss2 || lsSs1Under(S, t0, first2))) continue;
+    if (S.reg.kind == 0 || snapRec[q] >= 0 || (int)S.y0.size() < nBase) continue;
     for (size_t r = 0; r < q && snapRec[q] < 0; ++r)
-      if (snapRec[r] >= 0 && lsSs2Same(_lsSsAll[r], S, nBase)) snapRec[q] = snapRec[r];
+      if (snapRec[r] >= 0 && _lsSsAll[r].ss2 == S.ss2 && lsSs2Same(_lsSsAll[r], S, nBase)) snapRec[q] = snapRec[r];
     if (snapRec[q] >= 0) continue;
-    lsSsRegLoad(S.reg); _lsSsT = S.t; _lsSsIdx = S.idx; _lsSsNi = S.ni; _lsSsIs2 = 1;
+    lsSsRegLoad(S.reg); _lsSsT = S.t; _lsSsIdx = S.idx; _lsSsNi = S.ni; _lsSsIs2 = S.ss2;
     recs.emplace_back();
     ok = build(recs.back(), S.y0.data());
     snapRec[q] = (int)recs.size() - 1;
@@ -4340,8 +4350,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         eventsX(P1, cr, Sg.ev, dFb, seg, true, seg > 0, Sg.t0, Sg.y0.data());
         if (seg != 0) return;
         if (ssAtStart && _lsSsIs2) {   // every ss = 2 dose at the start adds its own
-          lsSs2Each(Sg.ev, [&](int rec) { ssIcX(P1, cr, true, Sg.t0, true, NULL, rec); });
-          iniX(P1, cr);
+          const bool gone = lsSsEach(Sg.ev, [&](int rec, bool is2) { ssIcX(P1, cr, true, Sg.t0, is2, NULL, rec); });
+          if (!gone) iniX(P1, cr);
         } else if (ssAtStart) ssIcX(P1, cr, true, Sg.t0, false);
         else iniX(P1, cr);
       };

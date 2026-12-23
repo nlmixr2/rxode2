@@ -118,6 +118,9 @@ rxTest({
     "two boluses" = .two(1, 2, 2),
     "two boluses at the first time" = .two(0, 2, 2),
     "a bolus and an infusion" = .twoInf(1),
+    "an ss = 1 and an ss = 2 bolus" = .two(1, 1, 2),
+    "an ss = 2 and an ss = 1 bolus" = .two(1, 2, 1),
+    "an ss = 2 and an ss = 1 bolus at the first time" = .two(0, 2, 1),
     "three doses after an earlier one" = et(amt = 33, time = 0.3, cmt = "depot") |>
       et(amt = 50, time = 1, ii = 6, ss = 2, cmt = "depot") |>
       et(amt = 40, time = 1, ii = 6, ss = 2, cmt = "center") |>
