@@ -17,6 +17,7 @@
 
 #include "ode_nonautonomous.h"
 #include "rxStepRec.h"
+#include "../inst/include/rxMemAlloc.h"
 
 // the solvers that write their accepted steps for the adjoint (rxStepRec.h)
 template <class OdeSolver>
@@ -58,7 +59,7 @@ public:
         if (rec_ == nullptr) return;
         int nq = 0;
         rxStepRecTrial(rec_, &nq);
-        y0_.resize((size_t)nq);
+        rxMemResize(adjointSweep, y0_, (size_t)nq);
         rxStepRecSegBegin(rec_, x0, y, (int)this->neq_);
     }
     void rec_end(double x1, const double *y) {

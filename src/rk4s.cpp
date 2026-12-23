@@ -8629,7 +8629,7 @@ static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, rx_sol
     T.s, nRec, rec->t0, rec->h, rec->a, rec->J, rec->k};
   const size_t n0 = rec->nStep(), a0 = rec->a.size(), st = (size_t)T.s * nRec;
   rxAdjVec y0;
-  if (T.implicitRK) y0.assign(ys, ys + nAll);   // (ys may be yp)
+  if (T.implicitRK) rxAdjAssign(y0, ys, ys + nAll);   // (ys may be yp)
   if (!rp.take(dst, xp, xout, yp, nAll, ys)) return false;
   if (T.implicitRK && rec->nStep() > n0) {
     // df/dy at the start of the first and the last step, which a plain Radau solve does not have (a step starts at the
@@ -8641,7 +8641,7 @@ static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, rx_sol
       radau_push_fx0(cSub, rec->t0[n0 + j], y0.data(), op->adjFxOff, op->adjNbase, ind, rec, n0 + j);
     }
   }
-  if (T.rosenbrock) rec->ftOn.resize(rec->nStep(), implicit_nonautonomous(ind, op, xp, xout) ? 1 : 0);
+  if (T.rosenbrock) rxMemResize(adjointSweep, rec->ftOn, rec->nStep(), implicit_nonautonomous(ind, op, xp, xout) ? 1 : 0);
   return true;
 }
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
