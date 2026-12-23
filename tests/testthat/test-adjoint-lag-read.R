@@ -87,6 +87,7 @@ rxTest({
       .expectLag(.mod("exp(tlag)*(1 + 0.1*dosenum())"), .ev, ssAtol = 1e-12, ssRtol = 1e-12)
       .inf <- et(amt = 100, time = 1, cmt = "cent") |>
         et(amt = 60, time = 10, rate = 30, ss = .ss, ii = 12, cmt = "cent")
+      # (the stop has no covariate of its own: it takes that of the record before it, in the order of the read)
       .expectLag(.mod("exp(tlag)*WT"), .inf, methods = "liblsodaadj", wt = .wt, ssAtol = 1e-12, ssRtol = 1e-12)
     }
   })

@@ -6,7 +6,6 @@
 #ifndef RX_ADJ_LAG_READ_H
 #define RX_ADJ_LAG_READ_H
 #include <memory>
-extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn);
 
 static inline bool rxAdjIsSs(int wh0) {
   return wh0 == EVID0_SS || wh0 == EVID0_SS2 || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF;
@@ -46,8 +45,9 @@ static inline void rxAdjClockMove(rx_solving_options_ind *ind, int c, double d, 
   if (what & 2) { if (ind->tfirst == ind->tfirstS[c]) ind->tfirst += d; ind->tfirstS[c] += d; }
 }
 
-// one read: the raw record alag() was read at (its covariates, newind and addl parent), its time, its dose history
-struct rxAdjLagRead { int rec = -1, hist = -1; double t = 0.0; };
+// one read: the raw record alag() was read at, newind, the time, the dose history and the covariates.  (These cannot be
+// read again later: a record without a value takes its neighbours', and a lag moves the records)
+struct rxAdjLagRead { int rec = -1, hist = -1, newind = 2; double t = 0.0; std::vector<double> cov; };
 struct rxAdjLagLog {
   std::vector<rxAdjLagRead> of;             // per raw record
   std::vector<std::vector<double> > hist;   // the histories (one for all reads between two doses)
@@ -56,7 +56,9 @@ struct rxAdjLagLog {
   void read(rx_solving_options_ind *ind, double t) {
     last = rxAdjLagRead();
     if (ind->idx < 0 || ind->idx >= ind->n_all_times) return;
-    last.rec = ind->ix[ind->idx]; last.t = t;
+    last.rec = ind->ix[ind->idx]; last.t = t; last.newind = ind->_newind;
+    for (int k = 0; k < op_global.ncov; ++k)
+      last.cov.push_back(op_global.par_cov[k] ? ind->par_ptr[op_global.par_cov[k] - 1] : NA_REAL);
     if (ind->tlastS == NULL) return;
     const int nc = lsAdjNc(ind, &op_global);
     std::vector<double> h((size_t)(4 + 3 * nc));
@@ -91,15 +93,15 @@ struct rxAdjLagLog {
   };
 };
 
-// The subject as alag() was read for the read r, while this lives.  The covariates are read here once, by record; what
-// is evaluated then keeps them, at the time r.t
+// The subject as alag() was read for the read r, while this lives.  What is evaluated then, at the time r.t, keeps the
+// covariates of the read
 struct rxAdjLagAt {
   rx_solving_options_ind *ind;
-  const int nc, idx, ni, par, in;
+  const int nc, idx, ni, in;
   const double shift;
-  std::vector<double> keep;
+  std::vector<double> keep, cov;
   rxAdjLagAt(rx_solving_options_ind *i, const rx_solving_options *op, const rxAdjLagRead &r) :
-    ind(i), nc(lsAdjNc(i, op)), idx(i->idx), ni(i->_newind), par(i->lagParent), in(i->_update_par_ptr_in),
+    ind(i), nc(lsAdjNc(i, op)), idx(i->idx), ni(i->_newind), in(i->_update_par_ptr_in),
     shift(i->curShift) {
     const rxAdjLagLog &L = rxAdjLagLog::tls();
     if (r.hist >= 0) {
@@ -108,17 +110,21 @@ struct rxAdjLagAt {
       lsAdjDoseSet(ind, nc, L.hist[r.hist].data());
     }
     ind->idx = getSortedPosition(ind, r.rec);
-    ind->_newind = getLagNewind(ind);
-    ind->lagParent = getAddlParentPosition(ind) + 1;
+    ind->_newind = r.newind;
     ind->curShift = 0.0;
-    _update_par_ptr(NA_REAL, ind->id, &rx_global, ind->idx);
-    ind->lagParent = 0;
+    cov = r.cov; swapCov();
     ind->_update_par_ptr_in = 1;
+  }
+  void swapCov() {
+    for (size_t k = 0; k < cov.size(); ++k)
+      if (op_global.par_cov[k]) std::swap(cov[k], ind->par_ptr[op_global.par_cov[k] - 1]);
+    ind->cacheME = 0;
   }
   rxAdjLagAt(const rxAdjLagAt &) = delete;
   ~rxAdjLagAt() {
+    swapCov();
     ind->_update_par_ptr_in = in; ind->covSetRd = NULL;
-    ind->idx = idx; ind->_newind = ni; ind->lagParent = par; ind->curShift = shift;
+    ind->idx = idx; ind->_newind = ni; ind->curShift = shift;
     if (!keep.empty()) lsAdjDoseSet(ind, nc, keep.data());
   }
 };

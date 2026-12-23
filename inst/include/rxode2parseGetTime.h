@@ -99,7 +99,6 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
     return time;
   }
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
-  if (ind->lagRead != NULL) ind->lagRead(ind, RX_LAG_READ, ind->idx, time);
   // an addl repeat that does not keep its covariates evaluates its alag()
   // with the nocb covariates of the dose record it repeats, as NONMEM's ALAG1
   // does
@@ -107,6 +106,8 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
   double ret = ind->fns->lag(id, cmt, time, y);
+  // (after it: the covariates are the ones it read)
+  if (ind->lagRead != NULL) ind->lagRead(ind, RX_LAG_READ, ind->idx, time);
   ind->_newind = ni0;
   ind->lagParent = 0;
   if (ISNA(ret)) {
