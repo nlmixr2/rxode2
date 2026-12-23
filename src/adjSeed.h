@@ -605,6 +605,26 @@ static void rk4sRefuse(rx_solving_options *op, rx_solving_options_ind *ind, int 
   rk4sNanSlots(op, ind, nBase, np, sensOff);
 }
 
+// whether the modeled lag of compartment cmt moves with the parameters, at (t, y)
+static bool rk4sLagMoves(rx_solving_options_ind *ind, rx_solving_options *op, int cSub, double t, const double *y, int n,
+                         int cmt) {
+  if (op->adjDlagOff < 0 || cmt < 0 || cmt >= op->adjNbase) return false;
+  std::vector<double> yv(std::max(n, op->neq + op->extraCmt), 0.0);
+  std::copy(y, y + n, yv.begin());
+  calc_lhs(cSub, t, yv.data(), ind->lhs);
+  bool moves = false;
+  for (int p = 0; p < op->adjNp; ++p) moves = moves || ind->lhs[op->adjDlagOff + cmt * op->adjNp + p] != 0.0;
+  return moves;
+}
+
+// A lagged steady-state infusion with a start or stop on the steady-state record itself: the lag is a multiple of ii (lag:
+// what is left of it modulo ii), or, for an infusion longer than ii, the stop at lag + dur (modulo ii) is.  The order of
+// that event and the record is not reversed, so a lag gradient there is refused.
+static bool rk4sSsLagOnRecord(double lag, double dur, double ii, bool longer) {
+  const double eps = 1e-8 * std::max(1.0, ii);
+  return lag < eps || lag > ii - eps || (longer && dur > eps && fabs(lag + dur - ii) < eps);
+}
+
 // The explicit fill's pair state for rk4sSweeps (see there)
 struct rk4sPairCtx {
   double *row = NULL;

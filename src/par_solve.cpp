@@ -595,8 +595,9 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrAdjSsLag,
    "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time (an ss = 2 "
    "infusion; an infusion with a modeled rate, duration or bioavailability; "
-   "or a period that does not close on the record's state); use method = 'liblsodaadj' "
-   "(which does not reverse a modeled bioavailability either) or forward sensitivities"},
+   "a start or stop on the steady-state record itself (a lag that is a multiple of ii, or lag + duration ending on it); "
+   "or a period that does not close on the record's state); use method = 'liblsodaadj' (which reverses neither a modeled "
+   "bioavailability nor such a start or stop) or forward sensitivities"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no

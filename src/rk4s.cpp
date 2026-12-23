@@ -10869,6 +10869,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               calc_lhs(neq[1], xout, _yv.data(), ind->lhs);
               for (int _p = 0; _p < op->adjNp; ++_p) _ok = _ok && ind->lhs[op->adjDfOff + _adjSSinfCmt * op->adjNp + _p] == 0.0;
             }
+            if (_ok && rk4sSsLagOnRecord(_adjSSinfLag, _adjSSinfDur, _ii, _adjSSinfRate2 != 0.0))
+              _ok = !rk4sLagMoves(ind, op, neq[1], xout, yp, eff, _adjSSinfCmt);
             if (!_ok) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
               op->badSolve = 1; }
@@ -11019,8 +11021,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
         }
         if ((ssInfRate2 == 0.0 && ssInfDur <= 0.0) || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB ||
-            _adjSSinfModeled != 0 || fMoves) {
-          // a modeled rate()/dur() or F: no term yet
+            _adjSSinfModeled != 0 || fMoves ||
+            (rk4sSsLagOnRecord(ssInfLag, ssInfDur, ii, ssInfRate2 != 0.0) &&
+             rk4sLagMoves(ind, op, neq[1], ssRec.ssT, ssTrough.data(), eff, ssInfCmt))) {
+          // a modeled rate()/dur() or F, or a start / stop on the record with a moving lag: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
           op->badSolve = 1;

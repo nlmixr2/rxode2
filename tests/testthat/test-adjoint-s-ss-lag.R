@@ -211,6 +211,48 @@ rxTest({
     }
   })
 
+  test_that("a start or stop on the steady-state record itself is refused, beside it exact", {
+    .txt <- paste0("d/dt(depot) <- -k*depot\nd/dt(cen) <- k*depot - k*cen - vm*cen/(5 + cen)\nalag(cen) <- exp(tl)")
+    .obs <- c(1.11, 2.13, 3.17, 4.63, 5.61, 7.13, 8.77, 10.21, 13.3, 16.4)
+    .ev <- function(.d, .reset) {
+      .e <- et(amt = 10 * .d, rate = 10, time = 1, ii = 4, ss = 1, cmt = "cen")
+      if (.reset > 0) .e <- .e |> et(time = .reset, evid = 3) |> et(amt = 20, time = .reset + 0.2, cmt = "depot")
+      .e |> et(.obs)
+    }
+    .run <- function(.ev, .lg, .m) {
+      rxSolveAdjointRk4(.txt, .ev, params = c(k = 0.25, vm = 0.4, tl = log(.lg)), calcSens = c("k", "vm", "tl"), method = .m)
+    }
+    # duration, lag: stop on the record (10/2, 6/2), lag = ii (8, 6 and a short 2 with lag 4)
+    for (.x in list(c(10, 2), c(6, 2), c(8, 4), c(6, 4), c(2, 4))) {
+      for (.r in c(0, 10)) {
+        .e <- .ev(.x[1], .r)
+        expect_warning(.a <- .run(.e, .x[2], "liblsodaadj"), "steady-state record")
+        expect_true(all(is.na(.a$rx__sens_cen_BY_tl__)))
+        utils::capture.output(expect_error(suppressWarnings(.run(.e, .x[2], "dop853s")), "could not solve"))
+        for (.d in c(-1e-6, 1e-6)) {
+          .expectFo(.txt, .e, c(k = 0.25, vm = 0.4, tl = log(.x[2] + .d)), c("liblsodaadj", "dop853s"))
+        }
+      }
+    }
+  })
+
+  test_that("a reset at the lagged start or stop of an infusion is refused by liblsodaadj", {
+    .txt <- paste0("d/dt(depot) <- -k*depot\nd/dt(cen) <- k*depot - k*cen - vm*cen/(5 + cen)\nalag(cen) <- exp(tl)")
+    .p2 <- c(k = 0.25, vm = 0.4, tl = log(0.5))
+    for (.x in list(c(1.5, 1), c(4.5, 0))) {
+      .e <- et(amt = 30, rate = 10, time = 1, cmt = "cen", ii = 4 * .x[2], ss = .x[2]) |>
+        et(time = .x[1], evid = 3) |>
+        et(amt = 20, time = 6, cmt = "depot") |>
+        et(c(2.13, 3.17, 7.13, 8.77))
+      expect_warning(
+        .a <- rxSolveAdjointRk4(.txt, .e, params = .p2, calcSens = names(.p2), method = "liblsodaadj"),
+        "reset at the lagged start or stop"
+      )
+      expect_true(all(is.na(.a$rx__sens_cen_BY_tl__)))
+      .expectFo(.txt, .e, .p2, "dop853s")
+    }
+  })
+
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
     .refused <- function(txt, ev, p) {
       .out <- utils::capture.output(

@@ -1780,6 +1780,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
         double dR = Sg.infRate[c] - prev;
         int _wh, _c, _wh100, _whI, _wh0; getWh(ev, &_wh, &_c, &_wh100, &_whI, &_wh0);
+        // a reset on the start or stop itself zeroes the rate: that change is the reset's, which does not move with the lag
+        bool atReset = false;
+        for (size_t q = 0; q < Sg.ev.size(); ++q) atReset = atReset || Sg.ev[q].type == 3;
+        if (atReset && rk4sLagMoves(ind, op, cSub, Sg.t0, Sg.y0.data(), nBase, c)) {
+          rk4sRefuse(op, ind, nBase, np, sensOff, "a reset at the lagged start or stop of an infusion is not reversed");
+          return;
+        }
         // (a classic ss = 2 infusion's start and stop, flag 20, land at their lagged time as a plain one's do)
         if (op->adjDlagOff >= 0 && (_wh0 == EVID0_REGULAR || _wh0 == EVID0_SS2) && dR != 0.0) {
           if (Sg.lagRate.empty()) { rxAdjAssign(Sg.lagRate, nBase, 0.0); rxAdjAssign(Sg.lagRec, nBase, -1.0); }
@@ -2539,6 +2546,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           _lsSsMdl != 0 || fMoves) {
         rk4sRefuse(op, ind, nBase, np, sensOff,
                    "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet");
+        return false;
+      }
+      if (rk4sSsLagOnRecord(_lsSsInfLag, _lsSsDur, ii, _lsSsRate2 != 0.0) &&
+          rk4sLagMoves(ind, op, cSub, _lsSsT, ssY0, eff, _lsSsCmt)) {
+        rk4sRefuse(op, ind, nBase, np, sensOff,
+                   "a start or stop of a lagged steady-state infusion on the steady-state record is not reversed");
         return false;
       }
       rk4sRecordLagInfPeriod(ind, op, c_dydt, neq2, Tss, neqOde, y0, _lsSsCmt, _lsSsRate, _lsSsRate2, _lsSsDur, ii,
