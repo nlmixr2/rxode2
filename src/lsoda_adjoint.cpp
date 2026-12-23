@@ -2489,6 +2489,31 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::deque<lsSsRecord> lsSsRecs;
   // builds the record R of the regimen now in the _lsSs* handoff (and ss time), the period starting at ssY0;
   // false: refused
+  // every ss bolus of the time t whose record is idx (a split dose's copies: the tangent states' doses too)
+  auto ssBoluses = [&](double t, int idx, std::vector<std::pair<int, double> > &doses) {
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      int ev = getEvid(ind, ind->ix[i]);
+      if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - t) > 1e-8) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20) continue;
+      if (_whI == 0 && _cmt >= 0 && _cmt < nBase) {
+        // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time replaces
+        // the regimen (the last one wins)
+        bool grp = false;
+        if (RX_SPLIT_BOLUS(&rx_global) != NULL && RX_SPLIT_BOLUS_N(&rx_global) >= 2)
+          for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) grp = grp || _cmt + 1 == RX_SPLIT_BOLUS(&rx_global)[k];
+        if (!grp && i > idx && idx >= 0) break;   // (a later dose of that time: its own regimen)
+        if (!grp) doses.clear();
+        bool had = false;   // (the last ss bolus of a compartment at that time sets its dose)
+        const double amt = getDose(ind, ind->ix[i]);
+        for (size_t q = 0; q < doses.size(); ++q) if (doses[q].first == _cmt) { doses[q].second = amt; had = true; }
+        if (!had) doses.push_back(std::make_pair(_cmt, amt));
+      } else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) {   // a later ss infusion start
+        if (i > idx && idx >= 0) break;
+        doses.clear();
+      }
+    }
+  };
   auto buildSsRecord = [&](lsSsRecord &R, const double *ssY0) -> bool {
     rk4sSsIc &lsIc = R.ic; rk4s_rec &lsSsRec = R.rec;
     std::vector<double> &xssP = R.xssP, &xssJ = R.xssJ, &MiS = R.MiS;   // the companion's Jacobian entries
@@ -2530,32 +2555,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
     }
     int ssBCmt = -1; double ssBAmt = 0.0;
-    std::vector<std::pair<int, double> > ssDoses;   // every ss bolus of that time (a split dose's copies: the tangent states' doses too)
-    if (_lsSsBolusIi > 0.0) {
-      for (int i = 0; i < ind->n_all_times; ++i) {
-        int ev = getEvid(ind, ind->ix[i]);
-        if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
-        int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-        if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20) continue;
-        if (_whI == 0 && _cmt >= 0 && _cmt < nBase) {
-          ssBCmt = _cmt; ssBAmt = getDose(ind, ind->ix[i]);
-          // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time replaces
-          // the regimen (the last one wins)
-          bool grp = false;
-          if (RX_SPLIT_BOLUS(&rx_global) != NULL && RX_SPLIT_BOLUS_N(&rx_global) >= 2)
-            for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) grp = grp || _cmt + 1 == RX_SPLIT_BOLUS(&rx_global)[k];
-          if (!grp && i > _lsSsIdx && _lsSsIdx >= 0) break;   // (a later dose of that time: its own regimen)
-          if (!grp) ssDoses.clear();
-          bool had = false;   // (the last ss bolus of a compartment at that time sets its dose)
-          for (size_t q = 0; q < ssDoses.size(); ++q) if (ssDoses[q].first == _cmt) { ssDoses[q].second = ssBAmt; had = true; }
-          if (!had) ssDoses.push_back(std::make_pair(_cmt, ssBAmt));
-        } else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) {   // a later ss infusion start
-          if (i > _lsSsIdx && _lsSsIdx >= 0) break;
-          ssBCmt = -1; ssDoses.clear();
-        }
-      }
-      if (!ssDoses.empty()) { ssBCmt = ssDoses[0].first; ssBAmt = ssDoses[0].second; }
-    }
+    std::vector<std::pair<int, double> > ssDoses;
+    if (_lsSsBolusIi > 0.0) ssBoluses(_lsSsT, _lsSsIdx, ssDoses);
+    if (!ssDoses.empty()) { ssBCmt = ssDoses[0].first; ssBAmt = ssDoses[0].second; }
     std::vector<double> lagFd; size_t lagStep = 0;   // the dose's f jump(s) and step boundary(ies)
     std::vector<size_t> lagHookStep;
     if (_lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0 && ssBCmt >= 0) {
@@ -3947,11 +3949,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         return NULL;
       };
       // D: the regimen's boluses into every state at the end of a period
-      auto ssPairDoses = [&](const lsSsSnap &S, int addCmt, double addAmt, const std::vector<double> &peak,
+      auto ssPairDoses = [&](const lsSsSnap &S, rk4s_rec &rec, int addCmt, double addAmt, const std::vector<double> &peak,
         const std::vector<double> &yEnd, std::vector<double> &D) {
-        lsSsRecord *R = ssRecOf(S);
         if (S.ss2 && addCmt >= 0 && addCmt < nBase) D[addCmt] = addAmt;
-        else if (!S.ss2 && R != NULL) ssDoseEnd(*R, D);
+        else if (!S.ss2) {   // from the data: not every steady state has a record of its own
+          std::vector<std::pair<int, double> > doses;
+          ssBoluses(S.t, S.idx, doses);
+          std::vector<double> y(yEnd);
+          rxMemResize(adjointSweep, y, eff, 0.0);
+          rk4sNewindScope _ni(ind, rec);
+          for (const std::pair<int, double> &d : doses) D[d.first] = getAmt(ind, ind->id, d.first, d.second, S.t, y.data());
+        }
         if (pr.eF1 == pr.eF0) return;
         const std::vector<double> D0 = D;
         auto open = [&](int v, auto self) -> void {
@@ -4161,7 +4169,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // the doses at the end of a period; a bioavailability that reads the directions also doses the tangents of the
         // compartment, by what the period leaves open
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
-        if (!lagged && S.bolusIi > 0.0) ssPairDoses(S, addCmt, addAmt, peak, yEnd, D);
+        if (!lagged && S.bolusIi > 0.0) ssPairDoses(S, Q.rec, addCmt, addAmt, peak, yEnd, D);
         std::vector<double> y1 = yEnd;
         for (int c = 0; c < nBase; ++c) y1[c] += D[c];
         ssPairSort(Q, A, peak.data(), y1.data());

@@ -40,6 +40,15 @@ rxTest({
     expect_identical(.run(.M, .p3, .evM, cores = 4L)$pair, .rM$pair)
   })
 
+  test_that("steady-state boluses at two times of a subject: each steady state has its own dose", {
+    .M <- .mk()
+    .ev <- .mkEv(function(.i) {
+      et(amt = 100, cmt = "depot", ii = 24, ss = 1) |>
+        et(time = c(9, 10, 11)[.i], amt = 100, cmt = "depot", ii = 12, ss = 1)
+    })
+    .expectPairs(.run(.M, .p3, .ev))
+  })
+
   test_that("steady-state doses into a lagged compartment: the period from the state before the dose lands", {
     # an infusion into the lagged compartment: it runs on [lag, lag + dur) of the period (and wraps past ii)
     .Mc <- .mk("alag(central) = 0.8")
