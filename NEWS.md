@@ -684,6 +684,14 @@
 
 ## Bug fixes
 
+- The adjoint methods (`liblsodaadj` and the one-step `s` methods) are now right for a steady state that depends on where its
+  search starts: a constant state (`d/dt(base) = 0; base(0) = exp(tb)`), a total that the equations conserve (free and bound
+  receptor), linear or not.  The sensitivities after the `ss` dose were wrong without a warning; with a continuous infusion
+  all of them were.  Such a subject is now reversed over the periods of the search from its own start (the state before the
+  dose where a state has no initial condition), and declined with a warning when these do not lead to the solved state.
+  A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
+  `d/dt(auc) = central` no longer spoils the other sensitivities of a continuous infusion (its own are `NaN`, it has no
+  steady state), and the adjoint methods take `ss = 3` where they take `ss = 1`.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
