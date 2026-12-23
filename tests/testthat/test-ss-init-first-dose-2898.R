@@ -191,4 +191,67 @@ rxTest({
     .e <- et(time = 4, amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(c(8, 12))
     .fd(.m, .e, c(tl = 1, k = 1), "depot", ssAtDoseTime = FALSE, minSS = 1, maxSS = 1)
   })
+
+  test_that("a linCmt() compartment with an expression x(0) keeps its dose under ssReset", {
+    .solve <- function(x0, ...) {
+      .m <- rxode2(paste0("cl <- 4; v <- 20; ka <- 1; depot(0) <- ", x0, "; cp <- linCmt()"))
+      .e <- et(time = 0, amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(5)
+      rxSolve(.m, .e, c(b = 1), minSS = 2, maxSS = 2, returnType = "data.frame", ...)$cp
+    }
+    for (.reset in c(FALSE, TRUE)) {
+      expect_equal(.solve("50 * b", ssReset = .reset), .solve("50", ssReset = FALSE), tolerance = 1e-7)
+    }
+  })
+
+  test_that("the lag jump of a moving dose starts from x(0), which does not move", {
+    # x(0) reading a parameter, a state, and one that the dose does not go into
+    for (.x0 in c("depot(0) <- 50 * b", "depot(0) <- 5 * b + 0.3 * z", "z(0) <- 5 * b")) {
+      .m <- rxode2(paste0(
+        "alag(depot) <- tl\n", .x0, "\nd/dt(depot) <- 2 - ka * depot + 0 * b\n",
+        "d/dt(z) <- 0.1 * depot - 0.3 * z + 1"
+      ), calcSens = "tl")
+      .e <- et(time = 4, amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(c(8, 17))
+      .fd(
+        .m,
+        .e,
+        c(tl = 1, b = 1, ka = 0.2),
+        c("depot", "z"),
+        ssAtDoseTime = FALSE,
+        minSS = 2,
+        maxSS = 2,
+        ssReset = TRUE
+      )
+    }
+    # ssReset = FALSE, where x(0) sets the only state that depends on the lag
+    .m <- rxode2("alag(depot) <- tl\ndepot(0) <- 50 * b\nd/dt(depot) <- -ka * depot + 0 * b",
+                 calcSens = c("tl", "b"))
+    .e <- et(time = 4, amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(8)
+    .fd(.m, .e, c(tl = 1, b = 1, ka = 0.2), "depot", ssAtDoseTime = FALSE, minSS = 1, maxSS = 1, ssReset = FALSE)
+  })
+
+  test_that("the dose given again after ssReset has no jump from the state before", {
+    # a constant x(0), which gives the reset state a right-hand side
+    .m <- rxode2("alag(depot) <- tl\ndepot(0) <- 50\nd/dt(depot) <- -ka * depot", calcSens = "tl")
+    .e <- et(time = 4, amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(8)
+    .fd(.m, .e, c(tl = 1, ka = 0.2), "depot", ssAtDoseTime = FALSE, minSS = 1, maxSS = 1, ssReset = TRUE)
+  })
+
+  test_that("a dose into a turned-off compartment starts from the reset state", {
+    .m <- rxode2("alag(depot) <- tl\nz(0) <- 5 * k\nd/dt(depot) <- kin - ka * depot\nd/dt(z) <- -z + 0 * k",
+                 calcSens = c("tl", "k"))
+    .e <- et(time = 0, amt = 1, cmt = "depot") |>
+      et(time = 1, cmt = "-depot", evid = 2) |>
+      et(time = 4, amt = 100, cmt = "depot", ss = 1, ii = 12) |>
+      et(8)
+    .fd(
+      .m,
+      .e,
+      c(tl = 1, k = 1, kin = 20, ka = 0.1),
+      "depot",
+      ssAtDoseTime = FALSE,
+      minSS = 1,
+      maxSS = 1,
+      ssReset = TRUE
+    )
+  })
 })

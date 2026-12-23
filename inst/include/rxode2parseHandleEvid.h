@@ -3209,24 +3209,88 @@ static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
   return ind->whI;
 }
 
-// a steady-state dose record (not a steady-state infusion with ii = 0)
-static inline bool _ssDoseStart(int wh0) {
-  return wh0 == EVID0_SS2 || wh0 == EVID0_SS20 || wh0 == EVID0_SS || wh0 == EVID0_SS0;
+// A steady-state bolus record whose x(0) is set before its dose, so that the
+// dose stays (rxode2#2898).  ss = 3 sets no x(0); under ssReset, ss = 1 resets
+// in handleSS(), which gives an ODE compartment its dose again itself.
+static inline bool _ssInisBeforeDose(rx_solving_options *op, int evid) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_NORMAL || _rxIsSs3Evid(evid)) return false;
+  if (wh0 == EVID0_SS2 || wh0 == EVID0_SS20) return true;
+  return (wh0 == EVID0_SS || wh0 == EVID0_SS0) &&
+    (!op->ssReset || (op->numLin > 0 && cmt >= op->linOffset));
+}
+// x(0) of subject id at the record ind->idx (update_inis(), par_solve.cpp)
+extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp);
+// set while handleSS() gives a dose again from the reset state (par_solve.cpp)
+extern "C" int *rxSsRestarted(void);
+
+// whether x(0) writes a state (inis() writes the others back from themselves)
+static inline bool _ssInisWrites(rx_solving_options_ind *ind, int id, int neq,
+                                 void (*inis)(rx_solving_options_ind *, int, double *)) {
+  std::vector<double> set(neq);
+  for (int k = 0; k < neq; ++k) set[k] = 1.2345 + 0.001*k;
+  inis(ind, id, set.data());
+  for (int k = 0; k < _rxEsNState; ++k) if (set[k] != 1.2345 + 0.001*k) return true;
+  return false;
 }
 
-// The deferred event-sensitivity jumps around handle_evid(), for handleSS() to
-// redo the record's own (ssInis()): before it, the earlier records' (solveLast);
-// after it, the record's (solveLast2).  Without the one of _esTlPre().
-static inline void _esMarkBeforeDose(rx_solving_options_ind *ind, int neq) {
-  if (_esOn() && ind->esPendingJump != NULL) {
-    memcpy(ind->solveLast, ind->esPendingJump, neq*sizeof(double));
+// x(0) at the record, and what it adds to the event-time jump of a moving dose:
+// the dose's saltation f(x-) - f(x+) starts from x- = x(0) of the state y before
+// the record, whose derivative in the record time is d x(0)/dy f(y) - f(x-)
+// short of that.  Empty when there is no jump or x(0) writes no state.
+static inline std::vector<double> _ssInisJump(rx_solving_options_ind *ind, int id, double xout,
+                                              double *yp, int neq) {
+  int ns = _rxEsNState;
+  bool jump = _esOn() && _rxEsNParam > 0 && dLagEs != NULL && _esDense(neq) &&
+    _ssInisWrites(ind, id, neq, rxSsInis);
+  std::vector<double> ret, f, fx, up, dn;
+  if (jump) {
+    f.assign(neq, 0.0);
+    jump = _esRhsFull(id, xout, yp, neq, f.data(), ind);
   }
+  if (jump) {
+    // central difference of x(0) along f(y)
+    double h = 1e-6;
+    up.assign(yp, yp + neq);
+    dn = up;
+    for (int k = 0; k < ns; ++k) { up[k] += h*f[k]; dn[k] -= h*f[k]; }
+    rxSsInis(ind, id, up.data());
+    rxSsInis(ind, id, dn.data());
+    ret.resize(ns);
+    for (int k = 0; k < ns; ++k) ret[k] = (up[k] - dn[k])/(2.0*h);
+  }
+  rxSsInis(ind, id, yp);
+  if (jump) {
+    fx.assign(neq, 0.0);
+    if (!_esRhsFull(id, xout, yp, neq, fx.data(), ind)) return std::vector<double>();
+    for (int k = 0; k < ns; ++k) ret[k] -= fx[k];
+  }
+  return ret;
 }
 
-static inline void _esMarkDoseJumps(rx_solving_options_ind *ind, int neq) {
-  if (_esOn() && ind->esPendingJump != NULL) {
-    for (int k = 0; k < neq; ++k) ind->solveLast2[k] = ind->esPendingJump[k] - ind->solveLast[k];
+// _ssInisJump() before the dose of a steady-state bolus record; empty otherwise
+static inline std::vector<double> _ssInisDose(rx_solving_options_ind *ind, rx_solving_options *op,
+                                              int id, int evid, double xout, double *yp, int neq) {
+  if (ind->doSS || !_ssInisBeforeDose(op, evid) || getIiNumber(ind, ind->ixds) <= 0) {
+    return std::vector<double>();
   }
+  return _ssInisJump(ind, id, xout, yp, neq);
+}
+
+// The saltation f(x-) - f(x+) of a dose at a steady-state restart: x(0) does not
+// move with the record (add, from _ssInisJump()), nor does the state ssReset
+// restarts, whose jump is -f(x+)
+static inline void _ssAddSalt(double *salt, const std::vector<double> &add, int id,
+                              double xout, double *yp, int neq, rx_solving_options_ind *ind) {
+  if (salt == NULL) return;
+  if (*rxSsRestarted()) {
+    std::vector<double> f(neq, 0.0);
+    if (_esRhsFull(id, xout, yp, neq, f.data(), ind)) {
+      for (int k = 0; k < _rxEsNState; ++k) salt[k] -= f[k];
+    }
+  }
+  for (size_t k = 0; k < add.size(); ++k) salt[k] += add[k];
 }
 
 static inline int handle_evid(int evid, int neq,
@@ -3344,11 +3408,13 @@ static inline int handle_evid(int evid, int neq,
       ind->on[cmt] = 0;
       return 1;
     }
-    if (!ind->doSS && _ssDoseStart(ind->wh0) && cmt < op->neq) {
-      // The state before the dose: ss = 2 adds it back at the end, and handleSS()
-      // sets x(0) from it (rxode2#2898).  Only for ODE systems
+    if (!ind->doSS && (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) &&
+        cmt < op->neq) {
+      // Save for adding at the end; Only for ODE systems
       memcpy(ind->solveSave, yp, op->neq*sizeof(double));
     }
+    // x(0) of a steady-state bolus comes before the dose and its jumps
+    std::vector<double> _ssSalt = _ssInisDose(ind, op, id, evid, xout, yp, neq);
     // a dose that lands in a compartment that is off is a replace for its jumps
     int _esWhI = _esWhIOff(ind, cmt, neq);
     int _esOffDose = (_esWhI != ind->whI);
@@ -4214,6 +4280,7 @@ static inline int handle_evid(int evid, int neq,
               free(_esSalt);
               _esSalt = NULL;
             }
+            _ssAddSalt(_esSalt, _ssSalt, id, xout, yp, neq, ind);
             if (_esDLagB != NULL && _esSalt != NULL) {
               rxEsLag(dLagEs, id, xout, yp, _esDLagB);
               for (int _p = 0; _p < _np; _p++) {
@@ -4697,11 +4764,9 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
   double *esTlDefer = _esTlPre(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                                yp, effectiveXout, neq[1], ind);
-  _esMarkBeforeDose(ind, neq[0]);
   int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                        ind->BadDose, ind->InfusionRate, ind->dose, yp,
                        effectiveXout, neq[1], ind);
-  if (he) _esMarkDoseJumps(ind, neq[0]);
   if (esTlDefer != NULL) {
     _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
     free(esTlDefer);
