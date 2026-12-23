@@ -1895,7 +1895,8 @@ static std::vector<char> etTransLagInAdded(const List &mv, const CharacterVector
     std::string par = as<std::string>(pars[p]);
     std::transform(par.begin(), par.end(), par.begin(), ::tolower);
     if (par == ".rxadded") {
-      stop(_("'.rxAdded' marks the records etTrans() added; a model that reads lag() of a covariate or of time cannot use it as a covariate, rename it"));
+      stop(_("'.rxAdded' marks the records etTrans() added; a model with lag() of "
+             "a covariate or of time cannot use it as a covariate, rename it"));
     }
   }
   return etTransAddedRows(inData, lName);
