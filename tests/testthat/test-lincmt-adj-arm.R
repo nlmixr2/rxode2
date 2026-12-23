@@ -2,7 +2,7 @@ rxTest({
   # The hook of the linCmt() costate sweep (rxode2LinCmtAdjArm(), pointer slot 149): the C++ side arms it and counts
   # the calls and the tape rows of every subject.
   test_that("the hook of the linCmt() costate sweep has its slot in the pointer table", {
-    expect_identical(names(.rxode2ptrs())[150], "rxode2LinCmtAdjArm")
+    expect_identical(names(.rxode2ptrs())[150:151], c("rxode2LinCmtAdjArm", "rxode2LinCmtDoseRec"))
   })
 
   # the tape's entries come with rxode2lincmt's costate sweep; an older one has nothing to arm
@@ -42,6 +42,47 @@ rxTest({
       expect_identical(length(unique(.r$rows)), 1L)
       expect_identical(.r$sim, .ref)
     }
+  })
+
+  # rxode2LinCmtDoseRec(), read in the callback, so after the subject's last record
+  test_that("the f() of a bolus or multiply record is the one the solve applied, whatever f() reads", {
+    # observations an hour before and after each multiply (elimination 0.1 per hour), and a dose after both: the history
+    # has moved on in the callback
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 5, 6, 6, 7, 8, 9, 12, 20),
+      evid = c(1, 0, 6, 0, 0, 6, 0, 1, 0),
+      amt = c(100, 0, 0.4, 0, 0, 0.7, 0, 60, 0),
+      cmt = 1,
+      w = 1:9
+    )
+    for (.f in c("0.5", "0.5 + 0.02 * t + 0.1 * w", "1 / (1 + 0.3 * dosenum())", "0.5 + 0.1 * podo0(central) / 100")) {
+      .mod <- rxode2(paste0(
+        "f(central) <- ",
+        .f,
+        "; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)"
+      ))
+      .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)
+      .cp <- .r$sim$cp[match(c(5, 7, 9), .r$sim$time)]
+      # the bolus at 0 is seen alone at 5
+      expect_equal(unname(.r$recs[1, "f"]), .cp[1] * 10 * exp(0.5) / 100, tolerance = 1e-10, label = .f)
+      expect_equal(
+        unname(.r$recs[.r$recs[, "time"] %in% c(6, 8), "f"]),
+        exp(0.2) * c(.cp[2] / .cp[1] / 0.4, .cp[3] / .cp[2] / 0.7),
+        tolerance = 1e-10,
+        label = .f
+      )
+    }
+  })
+
+  test_that("the stop of an infusion names the start it belongs to", {
+    .mod <- rxode2("cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
+    # equal rates, the second infusion ends first
+    .d <- data.frame(id = 1, time = c(0, 2, 20), evid = c(1, 1, 0), amt = c(100, 30, 0), rate = c(10, 10, 0), cmt = 1)
+    .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)$recs
+    .r <- .r[.r[, "on"] >= 0, ]
+    expect_equal(unname(.r[, "time"]), c(5, 10))
+    expect_equal(unname(.r[, "start"]), c(2, 0))
   })
 
   test_that("a disarmed hook and a model with ODEs do not run it", {
