@@ -243,6 +243,7 @@ rxTest({
     # index", so -dA/dt is not trustworthy there -- refused (#1236). A
     # steady-state BOLUS is unaffected (never touches InfusionRate) and stays
     # exact -- see the "1cmt IV steady-state bolus" case above.
+    # rxode2lincmt 0.1.1.9002 follows the steady-state rate, so there it is exact.
     m <- rxode2({
       cl <- exp(tcl); v <- exp(tv); lag <- 2 * exp(eta_lag)
       alag(central) <- lag
@@ -257,7 +258,11 @@ rxTest({
     )
     for (.nm in names(.es)) {
       s <- rxSolve(m, .es[[.nm]], params = .p)
-      expect_true(all(is.na(s$dcp)), info = .nm)
+      if (utils::packageVersion("rxode2lincmt") < "0.1.1.9002") {
+        expect_true(all(is.na(s$dcp)), info = .nm)
+      } else {
+        expect_equal(s$dcp, .fdCol(m, .es[[.nm]], "cp"), tolerance = 1e-5, info = .nm)
+      }
       expect_false(any(is.na(s$cp)), info = .nm) # the model itself still solves
     }
   })
@@ -308,7 +313,7 @@ rxTest({
     # ones an individual doses is DATA, so this can only be caught while
     # solving -- report NA rather than the single-delay answer, which is
     # biased by the undelayed dose's contribution (nlmixr2/rxode2#1237).
-    # rxode2lincmt 0.1.1.9001 reads the lagged doses' own state instead, so
+    # rxode2lincmt 0.1.1.9002 reads the lagged doses' own state instead, so
     # there the read is exact.
     .ms <- list(
       # numLin = 2 (depot, central): lagged bit 0, dosed bits 0 and 1
@@ -418,10 +423,15 @@ rxTest({
     expect_false(any(is.na(s$dcp)))
     expect_equal(s$dcp, .fdCol(m, e, "cp"), tolerance = 1e-5)
     # ... while a steady-state infusion into the linCmt() compartment itself
-    # still is refused
+    # is refused before rxode2lincmt 0.1.1.9002
     eLin <- et(amt = 100, rate = 25, ss = 1, ii = 12, cmt = "central") |>
       et(seq(0.1, 12, 0.25))
-    expect_true(all(is.na(rxSolve(m, eLin, params = .p)$dcp)))
+    dcp <- rxSolve(m, eLin, params = .p)$dcp
+    if (utils::packageVersion("rxode2lincmt") < "0.1.1.9002") {
+      expect_true(all(is.na(dcp)))
+    } else {
+      expect_equal(dcp, .fdCol(m, eLin, "cp"), tolerance = 1e-5)
+    }
   })
 
   test_that("linCmtB(-3) accepts dosing a subset of the lagged compartments", {
