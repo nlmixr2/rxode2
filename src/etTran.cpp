@@ -1644,12 +1644,12 @@ static etTransClassicSsOpen* etTransClassicSsOpenOf(etTransClassicSsState& st,
 }
 
 // Does the stop row now repeating (interval ii, nOcc occurrences) repeat with
-// the start row right before it: same ii and addl, and its stop after that
-// start, by its first repeat at the latest?
+// the start row right before it: same ii and addl, and its stop from that
+// start's time (a zero-length series, #2816) to its first repeat?
 static inline bool etTransClassicSsSerFits(const etTransClassicSsOpen& o, double ii,
                                            int nOcc) {
   return o.serState == 2 && o.serIi == ii && o.serN == nOcc && !o.serStarts.empty() &&
-    o.serStop > o.serT0 && o.serStop <= o.serStarts.front().first;
+    o.serStop >= o.serT0 && o.serStop <= o.serStarts.front().first;
 }
 
 // Has subject sub a started ss record of (base, rate) waiting for its stop?
@@ -1763,8 +1763,8 @@ static int etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     ser = 0; // another start or stop came between the rows
   }
   // a stop row right after a start row with addl, still its one open start,
-  // may repeat with it
-  if (amt < 0 && ser == 1 && o.n == 1 && atNow == 0 &&
+  // may repeat with it, even at its own time (#2816)
+  if (amt < 0 && ser == 1 && o.n == 1 &&
       !etTransClassicSsStarted(sub, base, -amt)) {
     o.serState = 2;
     o.serStop = time;
