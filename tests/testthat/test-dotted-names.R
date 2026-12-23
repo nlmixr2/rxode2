@@ -15,6 +15,14 @@ rxTest({
     expect_equal(as.character(symengine::D(.rxSEparse("x.a*x.a.b + 1.5*x"), symengine::Symbol("x.a"))), "x.a.b")
     expect_equal(.f("2.5e1*k"), as.character(symengine::S("2.5e1*k")))
     expect_equal(.f("exp(a_1.b)/a_1"), "exp(a_1.b)/a_1")
+    for (.n in c("cl.", "c..l", ".cl", "..cl.x")) {
+      expect_equal(
+        as.character(symengine::D(.rxSEparse(paste0(.n, "*k + .5*k + 2.*x")), "k")),
+        as.character(
+          symengine::Symbol(.n) + symengine::S("0.5")
+        )
+      )
+    }
     expect_error(.f("my.fun(x)"))
   })
 
@@ -66,6 +74,25 @@ rxTest({
       expect_setequal(names(.a), names(.b))
       expect_equal(.a, .b[names(.a)], tolerance = 1e-10, info = .n)
     }
+  })
+
+  test_that("a switch at the time of a moving mtime() is refused, not counted twice", {
+    .m <- "mtime(tm) <- exp(lt)
+      k <- 0.1
+      if (t >= tm) k <- k + 0.4
+      if (t >= t.on) k <- k + 0.4
+      d/dt(x) <- -k*x
+      x(0) <- 10"
+    .run <- function(on, m = .m, nm = "t.on") {
+      .p <- stats::setNames(c(log(2), on), c("lt", nm))
+      as.data.frame(rxSolve(rxode2(m, calcSens = "lt"), .p, et(3), atol = 1e-10, rtol = 1e-10))$rx__sens_x_BY_lt__
+    }
+    .u <- gsub("t.on", "t_on", .m, fixed = TRUE)
+    # apart from it: 0.8 * x(3)
+    expect_equal(.run(2.5), .run(2.5, .u, "t_on"))
+    .one <- function(...) tryCatch(suppressWarnings(.run(...)), error = function(e) NA_real_)
+    expect_true(all(is.na(.one(2, .u, "t_on"))))
+    expect_true(all(is.na(.one(2))))
   })
 
   test_that("rxSumProdModel(expand = TRUE) and the derivatives of a random-effect distribution", {

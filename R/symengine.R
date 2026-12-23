@@ -5420,12 +5420,15 @@ local({
 #' @author Matthew L. Fidler
 #' @noRd
 .rxSEparse <- function(txt) {
-  .re <- "(?<![A-Za-z0-9_.])[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+(?![A-Za-z0-9_.]|\\s*\\()"
-  .dots <- unique(regmatches(txt, gregexpr(.re, txt, perl = TRUE))[[1L]])
+  # a name starts with a letter, or with dots and then a letter; one before "(" is a function and stays
+  .re <- "(?<![A-Za-z0-9_.])\\.*[A-Za-z][A-Za-z0-9_.]*+(?!\\s*\\()"
+  .at <- gregexpr(.re, txt, perl = TRUE)
+  .names <- regmatches(txt, .at)[[1L]]
+  .dots <- unique(.names[grepl(".", .names, fixed = TRUE)])
   .tmp <- paste0("rxDotTmp", seq_along(.dots), "x")
-  for (.i in seq_along(.dots)) {
-    .one <- paste0("(?<![A-Za-z0-9_.])", gsub(".", "\\.", .dots[.i], fixed = TRUE), "(?![A-Za-z0-9_.])")
-    txt <- gsub(.one, .tmp[.i], txt, perl = TRUE)
+  if (length(.dots)) {
+    .w <- match(.names, .dots)
+    regmatches(txt, .at) <- list(ifelse(is.na(.w), .names, .tmp[.w]))
   }
   .ret <- symengine::S(txt)
   for (.i in seq_along(.dots)) {

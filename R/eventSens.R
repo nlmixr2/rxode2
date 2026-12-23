@@ -2263,7 +2263,7 @@
     }
     tryCatch(
       {
-        .d <- symengine::S(paste0(
+        .d <- .rxSEparse(paste0(
           "(",
           paste(deparse(a), collapse = ""),
           ") - (",
@@ -2310,7 +2310,7 @@
     return(NULL)
   }
   .se <- function(.x) {
-    .s <- symengine::S(.x)
+    .s <- .rxSEparse(.x)
     rxFromSE(.s)
   }
   data.frame(expr = vapply(.out, .se, character(1), USE.NAMES = FALSE), stringsAsFactors = FALSE)
