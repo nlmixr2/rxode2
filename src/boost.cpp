@@ -309,6 +309,8 @@ extern "C" double ibetaInv(double a, double b, double p) {
 // step scaled to the argument, floored so a shape near zero still moves
 static inline double rxShapeStep(double a) {
   double h = 1.0e-4 * (fabs(a) > 1.0 ? fabs(a) : 1.0);
+  // a shape is positive: a - h must stay so
+  if (a > 0.0 && h > 0.5 * a) h = 0.5 * a;
   // make h exactly representable so (a+h)-(a-h) is exactly 2h
   volatile double tmp = a + h;
   h = tmp - a;

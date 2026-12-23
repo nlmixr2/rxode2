@@ -1084,6 +1084,30 @@
   )
 }
 
+#' Refuse the derivative of a function that reads another record
+#'
+#' The derivative table holds 0 for first()/last()/diff() (and there is no rule
+#' for lag()/lead()), so an argument that moves with a parameter would be lost
+#' without a message once rxFromSE() writes the derivative.  symengine still
+#' shows it as `Derivative(first(k), k)`.
+#'
+#' @param d symengine derivative
+#' @return `d`
+#' @noRd
+.rxEventSensNoHist <- function(d) {
+  .re <- "Derivative\\((lag|lead|diff|first|last)0?\\("
+  .txt <- as.character(d)
+  if (grepl(.re, .txt)) {
+    stop(
+      "event sensitivities cannot differentiate ",
+      sub(paste0("^.*?", .re, ".*$"), "\\1()", .txt, perl = TRUE),
+      " in f()/alag()/rate()/dur()/mtime(): it reads another record",
+      call. = FALSE
+    )
+  }
+  d
+}
+
 #' Total derivative of one dosing-parameter expression wrt a parameter
 #'
 #' `d(g)/dp = partial g/partial p + sum_l (partial g/partial x_l) * S^p_l`,
@@ -1102,13 +1126,13 @@
   ## assign symengine results before rxFromSE (NSE capture; see R/dde.R)
   .tot <- NULL
   if (.rxSEres(param) %in% .vars) {
-    .tot <- symengine::D(sym, .rxSEres(param))
+    .tot <- .rxEventSensNoHist(symengine::D(sym, .rxSEres(param)))
   }
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dl <- symengine::D(sym, .rxSEres(.l))
+    .dl <- .rxEventSensNoHist(symengine::D(sym, .rxSEres(.l)))
     .dlTxt <- rxFromSE(.dl)
     if (.dlTxt != "0" && .dlTxt != "0.0") {
       .S <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", param, "__"))
@@ -1208,14 +1232,14 @@
   .tot <- NULL
   ## direct partial wrt q
   if (.rxSEres(q) %in% .vars) {
-    .tot <- symengine::D(.dgp, .rxSEres(q))
+    .tot <- .rxEventSensNoHist(symengine::D(.dgp, .rxSEres(q)))
   }
   ## state-coupling: d/dx_l * S^q_l
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dxl <- symengine::D(.dgp, .rxSEres(.l))
+    .dxl <- .rxEventSensNoHist(symengine::D(.dgp, .rxSEres(.l)))
     if (rxFromSE(.dxl) %in% c("0", "0.0")) {
       next
     }
@@ -1229,7 +1253,7 @@
     if (!(.Spl %in% .vars)) {
       next
     }
-    .dSpl <- symengine::D(.dgp, symengine::Symbol(.Spl))
+    .dSpl <- .rxEventSensNoHist(symengine::D(.dgp, symengine::Symbol(.Spl)))
     if (rxFromSE(.dSpl) %in% c("0", "0.0")) {
       next
     }
@@ -1262,14 +1286,14 @@
   .tot <- NULL
   ## direct partial wrt r
   if (.rxSEres(r) %in% .vars) {
-    .tot <- symengine::D(.dgpq, .rxSEres(r))
+    .tot <- .rxEventSensNoHist(symengine::D(.dgpq, .rxSEres(r)))
   }
   ## state-coupling: d/dx_l * S^r_l
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dxl <- symengine::D(.dgpq, .rxSEres(.l))
+    .dxl <- .rxEventSensNoHist(symengine::D(.dgpq, .rxSEres(.l)))
     if (rxFromSE(.dxl) %in% c("0", "0.0")) {
       next
     }
@@ -1283,7 +1307,7 @@
     if (!(.Spl %in% .vars)) {
       next
     }
-    .dSpl <- symengine::D(.dgpq, symengine::Symbol(.Spl))
+    .dSpl <- .rxEventSensNoHist(symengine::D(.dgpq, symengine::Symbol(.Spl)))
     if (rxFromSE(.dSpl) %in% c("0", "0.0")) {
       next
     }
@@ -1297,7 +1321,7 @@
     if (!(.Sql %in% .vars)) {
       next
     }
-    .dSql <- symengine::D(.dgpq, symengine::Symbol(.Sql))
+    .dSql <- .rxEventSensNoHist(symengine::D(.dgpq, symengine::Symbol(.Sql)))
     if (rxFromSE(.dSql) %in% c("0", "0.0")) {
       next
     }
@@ -1311,7 +1335,7 @@
     if (!(.Spql %in% .vars)) {
       next
     }
-    .dSpql <- symengine::D(.dgpq, symengine::Symbol(.Spql))
+    .dSpql <- .rxEventSensNoHist(symengine::D(.dgpq, symengine::Symbol(.Spql)))
     if (rxFromSE(.dSpql) %in% c("0", "0.0")) {
       next
     }
@@ -2472,8 +2496,11 @@
     .st[stateCmt] <- names(stateCmt)
   }
   .txt <- paste(c(sprintf("d/dt(%s)=0", .st), sprintf("rx__esC%d=%s", seq_along(.u), .u)), collapse = "\n")
-  .file <- tempfile(fileext = ".c")
-  on.exit(unlink(.file))
+  # in an own directory: the parser writes further files beside the C file
+  .dir <- tempfile("rxEs")
+  dir.create(.dir)
+  on.exit(unlink(.dir, recursive = TRUE))
+  .file <- file.path(.dir, "es.c")
   .fail <- function(...) {
     stop("event sensitivities cannot use this in f()/alag()/rate()/dur(): ", ..., call. = FALSE)
   }
@@ -2504,15 +2531,18 @@
     .fail("the R user function '", .udf[1], "()'; give it C code with rxFun()")
   }
   .rec <- "(?<![A-Za-z0-9_.])(lag0?|lead0?|diff0?|first|last)_[A-Za-z0-9_]+"
+  # a variable of the expression is not such a call; the parser writes its dots
+  # as _DoT_
+  .vars <- unlist(regmatches(.u, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*+(?!\\s*\\()", .u, perl = TRUE)))
   .new <- setdiff(
     unlist(regmatches(.ret, gregexpr(.rec, .ret, perl = TRUE))),
-    unlist(regmatches(.u, gregexpr(.rec, .u, perl = TRUE)))
+    gsub(".", "_DoT_", .vars, fixed = TRUE)
   )
   if (length(.new) > 0L) {
     .fail(sub("_.*", "()", .new[1]), ", which reads another record")
   }
   # compartment numbers are defines of the whole model's file
-  .ret <- gsub("__DDT([0-9]+)__", "\\1", .ret)
+  .ret <- gsub("(?<![A-Za-z0-9_.])__DDT([0-9]+)__(?![A-Za-z0-9_.])", "\\1", .ret, perl = TRUE)
   .ret <- gsub("(double)(_solveData->subjects[_cSub].dosenum)", "((double)_ind->dosenum)", .ret, fixed = TRUE)
   for (.i in seq_along(.on)) {
     .fn <- sub("\\(.*", "", .on[.i])
@@ -2691,8 +2721,8 @@
       return(character(0))
     }
     .k <- unique(mt$d1$k)
-    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp)
-    .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
+    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp, .sc)
+    .g <- .rxEventSensCExpr(mt$fix$expr, .pp, .sc)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
         "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
@@ -2711,7 +2741,7 @@
     .o4 <- .o3 + .ns
     .o5 <- .o4 + .np2
     .o6 <- .o5 + .n
-    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp))
+    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp, .sc))
     .linesMt <- c(
       .l(.mt$d1$k * .np + .pIdx[.mt$d1$param], .mt$d1$expr),
       if (!is.null(.mt$d2)) .l(.o2 + .mt$d2$k * .np * .np2 + .pIdx[.mt$d2$p] * .np2 + .qIdx[.mt$d2$q], .mt$d2$expr),

@@ -685,16 +685,22 @@
 
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
-  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions and `lag0()`,
-  `first()`, `last()` there are now refused with a message.
+  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and
+  `lag()`, `lead()`, `first()`, `last()` and `diff()` of a value that depends on a sensitivity parameter, are
+  refused with a message.
 
 - The derivative of `x %% y` to `y` is `-trunc(x/y)`; it was 0, so sensitivities of a model with an estimated
-  divisor were wrong.
+  divisor were wrong.  As for `floor()`, this is the derivative between the jumps of `%%`: a jump that moves
+  with a parameter (`t %% p`) adds no term to the sensitivities.
 
 - `rxFromSE()` keeps the operands of `%%` together (`rxMod(x+1,3)` was written as `x+1%%3`).
 
 - `rxS()` no longer swaps the two arguments of `lowergamma()` and `uppergamma()`, so their sensitivities are
-  those of the model.
+  those of the model.  Their derivatives, and are analytic (`gammapDera()` in the shape, which also
+  works for shapes of `1e-4` and below now), not a finite difference of fixed width.
+
+- `mtime()` sensitivities read `tlast()`, `dose()`, `podo()` and `tfirst()` of a compartment (they did not
+  compile).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

@@ -735,6 +735,25 @@
   "0"
 })
 
+## lowergamma(a, z) = gamma(a)*gammap(a, z) and uppergamma(a, z) =
+## gamma(a)*gammaq(a, z); d/dz is +/- z^(a-1)*exp(-z)
+.rxD$lowergamma <- list(
+  function(a, z) {
+    paste0("(lowergamma(", a, ",", z, ")*digamma(", a, ")+gamma(", a, ")*gammapDera(", a, ",", z, "))")
+  },
+  function(a, z) {
+    paste0("((", z, ")^((", a, ")-1)*exp(-(", z, ")))")
+  }
+)
+.rxD$uppergamma <- list(
+  function(a, z) {
+    paste0("(uppergamma(", a, ",", z, ")*digamma(", a, ")-gamma(", a, ")*gammapDera(", a, ",", z, "))")
+  },
+  function(a, z) {
+    paste0("(-(", z, ")^((", a, ")-1)*exp(-(", z, ")))")
+  }
+)
+
 .rxD$gammap <- list(
   ## d(P(a, z))/da has no elementary closed form; `gammapDera()` supplies
   ## it (see src/boost.cpp).  It used to be NULL, which did NOT error --

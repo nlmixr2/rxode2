@@ -77,6 +77,69 @@ rxTest({
     }
   })
 
+  .bolus <- et(amt = 1) |> et(c(1, 3))
+  .amt <- function(m, par) {
+    as.data.frame(rxSolve(m, par, .bolus, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+  }
+  # sensitivity of the bolus amount of `a` against a central difference
+  .check <- function(mod, par, p, h = 1e-5 * par[[p]]) {
+    .m <- rxode2(mod, calcSens = p)
+    .v <- function(d) {
+      par[p] <- par[p] + d
+      .amt(.m, par)$a[1]
+    }
+    expect_equal(
+      .amt(.m, par)[[paste0("rx__sens_a_BY_", p, "__")]][1],
+      (.v(h) - .v(-h)) / (2 * h),
+      tolerance = 1e-5,
+      info = mod
+    )
+  }
+
+  test_that("the incomplete gamma functions have analytic derivatives in f()", {
+    .m <- "d/dt(a) = 0\nf(a) = %s"
+    for (.f in c("lowergamma", "uppergamma")) {
+      # near 0 a difference of fixed width is far off
+      .check(sprintf(.m, paste0(.f, "(0.5,k)")), c(k = 1e-12), "k")
+      .check(sprintf(.m, paste0(.f, "(2.5,k)")), c(k = 1.3), "k")
+      .check(sprintf(.m, paste0(.f, "(k,2)")), c(k = 1.3), "k")
+    }
+    .check(sprintf(.m, "lowergamma(k,2)"), c(k = 1e-4), "k")
+  })
+
+  test_that("a record history function that a derivative would drop is refused", {
+    for (.f in c("first", "last", "lead", "lag")) {
+      for (.g in c("k*(x%%%%y)+%s(k)", "%s(k)")) {
+        .mod <- paste0("d/dt(a) = 0\nf(a) = ", sprintf(.g, .f))
+        expect_error(rxode2(.mod, calcSens = "k"), paste0("cannot differentiate ", .f, "\\(\\)"), info = .mod)
+      }
+    }
+  })
+
+  test_that("parameter names that look like generated names are left alone", {
+    for (.n in c("lag_dose.wt", "first_dose.wt", "diff_x.y", "lead0_b.c")) {
+      .check(paste0("d/dt(a) = -0.3*a\nf(a) = exp(k)*", .n), setNames(c(0.2, 2), c("k", .n)), "k")
+    }
+    .check("d/dt(a) = -k1*a\nf(a) = p*k__DDT1__", c(k1 = 0.1, k__DDT1__ = 0.8, p = 1), "p")
+  })
+
+  test_that("translating the expressions leaves no file behind", {
+    .n <- function() length(list.files(tempdir(), recursive = TRUE, include.dirs = TRUE))
+    .n0 <- .n()
+    rxode2:::.rxEventSensCExpr("exp(k)", stateCmt = c(a = 1L))
+    expect_equal(.n(), .n0)
+  })
+
+  test_that("mtime() reads the dose history of the model's compartment", {
+    .m <- rxode2("mtime(fast) <- exp(p)\nmtime(t0) <- tlast(depot)+1\nd/dt(cen) = -0.3*cen*(1+(t>=fast))\nd/dt(depot) = -depot")
+    .code <- paste(
+      rxode2:::.rxEventSensCodeStrings(rxode2:::.rxEventSensInfo(rxode2(.m, calcSens = "p"), "jump")),
+      collapse = "\n"
+    )
+    # depot is the second compartment
+    expect_match(.code, "_tlast1(1)", fixed = TRUE)
+  })
+
   test_that("rxFromSE() keeps the operands of a mod together", {
     for (.c in c(TRUE, FALSE)) {
       withr::with_options(list(rxode2.symengineC = .c), {
@@ -85,6 +148,8 @@ rxTest({
         expect_equal(rxFromSE("rxMod(a,b)"), "(a%%b)")
         expect_equal(rxFromSE("rxMod(a,1e-04)"), "(a%%1e-04)")
         expect_equal(rxFromSE("Derivative(rxMod(a,b),b)"), "(-trunc((a)/(b)))")
+        # `%%` as the call head, as R's parser reads the text back
+        expect_equal(rxFromSE("`%%`(x+1,3)"), "((x+1)%%3)")
       })
     }
   })

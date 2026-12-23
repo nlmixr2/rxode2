@@ -4677,7 +4677,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .x1 <- .rxFromSE(x[[1]])
             .a <- .rxFromSE(x[[2]])
             .b <- .rxFromSE(x[[3]])
-            if (.x1 == "rxMod") {
+            if (.xc[2] == "%%") {
               # `%%` binds tighter than the arithmetic around its operands
               .a <- .rxModOperand(.a)
               .b <- .rxModOperand(.b)
