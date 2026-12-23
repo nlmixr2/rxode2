@@ -2196,6 +2196,10 @@
   without a warning.  A classic stop no longer counts as closing a started
   steady-state record at its own time, nor an `addl` repeat stop any start
   at its time (#2782).
+- A reset no longer cancels the `addl` repeat of such a stop row when it keeps
+  the start row's repeat and each start row at that rate is followed by its own
+  stop row, so a later lagged steady-state infusion keeps its own stop and
+  solves, without a warning (#2814).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

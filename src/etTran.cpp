@@ -1725,6 +1725,58 @@ static void etTransClassicSsRep(etTransClassicSsState& st, int cid, int evid,
   o.rep.emplace(time, -1);
 }
 
+// Are the hand-encoded fixed-rate infusion records of a subject, evid (less its
+// flag) and rate written as grouped doses: each start row followed, among them,
+// by its own stop row (same ii and addl, not before it), with a reset cancelling
+// their repeats alike?  Then no other row is a stop of their start repeats.
+struct etTransClassicGroup {
+  bool open = false, bad = false;
+  int row = 0, n = 0;
+  double ii = 0.0;
+};
+typedef std::map<std::tuple<int, int, double>, etTransClassicGroup> etTransClassicGroups;
+static void etTransClassicGrouped(etTransClassicGroups &groups, const IntegerVector &inEvid,
+                                  const IntegerVector &inId, bool hasId,
+                                  const NumericVector &inTime, const NumericVector &inAmt,
+                                  const NumericVector &inIi, bool hasIi,
+                                  const IntegerVector &inAddl,
+                                  const std::vector<double> &cap,
+                                  const std::vector<char> &capStrict) {
+  for (int i = 0; i < inEvid.size(); ++i) {
+    int evid = inEvid[i];
+    double amt = inAmt[i];
+    if (IntegerVector::is_na(evid) || evid < 100 || ISNAN(amt) || amt == 0) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (!_rxIsFixedInf(whI) || _rxRawFlg(evid) != EVID0_REGULAR) continue;
+    double ii = hasIi && !ISNAN(inIi[i]) ? inIi[i] : 0.0;
+    int n = _rxAddlCount(ii, IntegerVector::is_na(inAddl[i]) ? 0 : inAddl[i]);
+    etTransClassicGroup &g =
+      groups[std::make_tuple(hasId ? inId[i] : 1, evid - _rxRawFlg(evid), std::fabs(amt))];
+    if (amt > 0) {
+      g.bad = g.bad || g.open;
+      g.open = true;
+      g.row = i;
+      g.n = n;
+      g.ii = ii;
+    } else {
+      g.bad = g.bad || !g.open || n != g.n || !(inTime[i] >= inTime[g.row]) ||
+        (n > 1 && (ii != g.ii || cap[i] != cap[g.row] || capStrict[i] != capStrict[g.row]));
+      g.open = false;
+    }
+  }
+}
+
+// Is occurrence `rep` of the hand-encoded fixed-rate stop row now repeating
+// (interval ii, nOcc occurrences) the stop of a start repeat its start row
+// emitted?  A reset cancels that start, not its record.
+static bool etTransClassicSsStops(etTransClassicSsState& st, int cid, int evid,
+                                  double amt, double ii, int nOcc, int rep) {
+  etTransClassicSsOpen* op = etTransClassicSsOpenOf(st, cid, evid, amt);
+  return op != nullptr && amt < 0 && etTransClassicSsSerFits(*op, ii, nOcc) &&
+    rep <= (int)op->serStarts.size();
+}
+
 // Count hand-encoded fixed-rate start or stop `evid` at `time` of subject
 // cid; the starts open at it.  An addl repeat (etTransClassicSsRep()) counts
 // from its own time, not from its dose row's place in the data, and a stop
@@ -2964,6 +3016,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<std::pair<int,int>> addlParents;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
   etTransClassicSsState classicSs;          // see etTransClassicSsLink()
+  etTransClassicGroups classicGroups;       // see etTransClassicGrouped()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
@@ -4134,7 +4187,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         if (rep > 0) ctime += cii;
         if (rep > 0 && !addlCap.empty() &&
             (ctime > addlCap[i] || (ctime == addlCap[i] && !addlCapStrict[i]))) {
-          break;
+          // in a grouped table, keep the stop of a start repeat that stayed (#2814)
+          if (!classicEvid ||
+              !etTransClassicSsStops(classicSs, cid, cevid, camt, cii, nOcc, rep)) break;
+          if (classicGroups.empty()) {
+            etTransClassicGrouped(classicGroups, inEvid, inId, idCol != -1, inTime, inAmt,
+                                  inIi, iiCol != -1, inAddl, addlCap, addlCapStrict);
+          }
+          if (classicGroups[std::make_tuple(cid, cevid - _rxRawFlg(cevid),
+                                            std::fabs(camt))].bad) break;
         }
         double occIi = 0.0;
         int occFlg = _rxAddlOccurrence(rep, flg, cii, caddl, addlDropSs, &occIi);
