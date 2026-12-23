@@ -2034,14 +2034,16 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         # bare symbol.  Only the loads that differentiate the model do this
         # (rxS(bindLagged = TRUE), set by .rxLoadPrune() and pkTime): a plain
         # rxS() keeps d/dt() reading the variable by name (#1445).
-        if (isTRUE(envir$..bindLagged) && !.rxIsHistCall(x[[3]])) {
-          if (!is.null(.snap)) {
-            assign(.snap, .val, envir = envir)
+        if (isTRUE(envir$..bindLagged)) {
+          if (!.rxIsHistCall(x[[3]])) {
+            if (!is.null(.snap)) {
+              assign(.snap, .val, envir = envir)
+            }
+            .sym <- .val
           }
-          .sym <- .val
+          # the value lag() reads: the last assignment
+          assign(paste0("..lagVal_", .name), .sym, envir = envir)
         }
-        # the value lag() reads: the last assignment
-        envir$..lagVal[[.name]] <- .sym
         .rxSEassign(.var, .sym, envir)
         return(invisible(NULL))
       }
@@ -5636,7 +5638,6 @@ rxS <- function(
   .env$..laggedVars <- .rxCollectLaggedVars(.expr)
   .env$..laggedAssignN <- .rxCountLaggedAssign(.expr, .env$..laggedVars)
   .env$..laggedAssignSeen <- integer(0)
-  .env$..lagVal <- list()
   .env$..bindLagged <- isTRUE(bindLagged)
   .env$..reassignN <- .rxCountReassign(.expr, .env$..laggedVars)
   .env$..reassignSeen <- integer(0)

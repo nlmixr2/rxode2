@@ -99,7 +99,7 @@
   .state <- rxStateOde(model)
   .lhs <- model$..mv$lhs
   .val <- lapply(.h$var, function(.v) {
-    .e <- model$..lagVal[[.v]]
+    .e <- .get(paste0("..lagVal_", .v))
     # a constant is not recorded: its value is the binding; a parameter or covariate is its own value
     if (!is.null(.e)) {
       .e
