@@ -100,7 +100,7 @@ rxTest({
     .m <- "d/dt(a) = 0\nf(a) = %s"
     for (.f in c("lowergamma", "uppergamma")) {
       # near 0 a difference of fixed width is far off
-      .check(sprintf(.m, paste0(.f, "(0.5,k)")), c(k = 1e-12), "k")
+      .check(sprintf(.m, paste0(.f, "(0.5,k)")), c(k = 1e-12), "k", h = 1e-15)
       .check(sprintf(.m, paste0(.f, "(2.5,k)")), c(k = 1.3), "k")
       .check(sprintf(.m, paste0(.f, "(k,2)")), c(k = 1.3), "k")
     }
