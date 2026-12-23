@@ -77,6 +77,57 @@ rxTest({
     }
   })
 
+  test_that("an infusion longer than ii matches repeated doses", {
+    # each stop ends the oldest infusion still running
+    for (.dur in c(30, 48, 53)) {
+      for (.lag in list(NULL, 2, 22, 24, 30)) {
+        .expectRepeated(.dur, .lag)
+      }
+    }
+    for (.lag in list(NULL, 2, 22)) {
+      .expectRepeated(30, .lag, method = "dop853")
+      .expectRepeated(30, .lag, ss = 2)
+      .expectRepeated(30, .lag, ssMethod = "anderson")
+    }
+  })
+
+  test_that("an unconverged steady state still ends its infusions", {
+    for (.dur in c(3, 30)) {
+      for (.sens in list(NULL, "ka")) {
+        expect_warning(
+          .s <- .solve(.mod(2, .sens), .ss(.dur), minSS = 4L, maxSS = 5L),
+          "maxSS"
+        )
+        expect_equal(.s$depot[length(.obs)], 0, tolerance = 1e-6)
+      }
+    }
+  })
+
+  test_that("sensitivities of an infusion longer than ii match central differences", {
+    .txt <- "
+      f(depot) <- 1 + fc*central/(50 + central)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - central / 10
+    "
+    .p <- c(ka = 0.8, fc = 0.5)
+    .m <- rxode2(.txt)
+    .at <- function(m, p) .solve(m, .ss(30), params = p)
+    .s <- .at(rxode2(.txt, calcSens = names(.p)), .p)
+    for (.n in names(.p)) {
+      .h <- 1e-4 * (names(.p) == .n)
+      .up <- .at(.m, .p + .h)
+      .dn <- .at(.m, .p - .h)
+      for (.v in c("depot", "central")) {
+        expect_equal(
+          .s[[paste0("rx__sens_", .v, "_BY_", .n, "__")]],
+          (.up[[.v]] - .dn[[.v]]) / 2e-4,
+          tolerance = 1e-5,
+          label = paste(.v, .n)
+        )
+      }
+    }
+  })
+
   test_that("linCmt() cycles an infusion whose f() reads a compartment", {
     # its closed form reads f() once
     .m <- rxode2(

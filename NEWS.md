@@ -2179,6 +2179,11 @@
 - Second-order event sensitivities of a classic `ss = 2` fixed-duration record
   longer than `ii`, with an `alag()` and an `f()` that read parameters, no longer
   count the record's own `f()` forcing among the rates before it (#2864).
+- A steady-state fixed-duration infusion longer than `ii` whose `f()` reads a
+  state now reaches the steady state of the same regimen given as repeated
+  doses.  Each stop of the steady-state cycles removed the rate of the newest
+  infusion instead of the oldest, which kept the rates of the first cycles
+  running (#2864).
 - A fixed-duration infusion cancelled by a steady-state dose or an `evid = 3`
   reset no longer hands its rate to the stop of a later steady-state infusion
   into the same compartment; that stop removed the cancelled infusion's rate
