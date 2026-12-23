@@ -3987,18 +3987,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       // the initial values' rows of the states that start the search from an initial value, with the costate nu there;
       // the others' part goes on to the state before the record (ssBf)
-      auto ssPairStart = [&](const XPlan &P, const lsSsP &Q, const lsSsSnap &S, double *nu) {
+      auto ssPairStart = [&](const XPlan &P, const lsSsSnap &S, double *nu) {
         for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i) {
           const int c = xk.st[(q % nBk) * n + i]; const size_t at = (size_t)P.aOf[q] * n + i;
           if (c < 0 || c >= (int)S.search.current.size() || !S.search.current[c]) continue;
           ssBf[at] += nu[at]; nu[at] = 0.0;
         }
-        const std::vector<double> keep = sp.out;
-        const std::vector<double> &y = (int)S.search.start.size() >= nBase ? S.search.start : S.y;
-        const rk4sIniScope at(ind, cSub, 0);   // (inis() reads the covariates of time 0 at a steady-state dose too)
-        sp.eval(at.t, y.data(), true);
-        pairQ(P, nu, 1.0, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, sp.H2());
-        sp.out = keep;
+        // (inis() reads the same covariates there as at the start: set 0)
+        if (!iniH.empty()) pairQ(P, nu, 1.0, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, iniH[0].data());
       };
       // the period's own dose (bioavailability): it is part of the period
       auto ssPairDose = [&](const XPlan &P, const lsSsP &Q, const lsSsSnap &S, const double *z) {
@@ -4048,7 +4044,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (Q.path) {
           if (!ssPairRun(P, Q, S, z)) prBad = true;
           sp.out = outKeep;
-          ssPairStart(P, Q, S, z);
+          ssPairStart(P, S, z);
           return;
         }
         if (S.kind == 2) {
@@ -4066,7 +4062,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           const size_t at = (size_t)a * n + i;
           nu[at] = S.kind == 2 ? -z[at] : z[at]; any = any || nu[at] != 0.0;
         }
-        if (any) ssPairStart(P, Q, S, nu.data());
+        if (any) ssPairStart(P, S, nu.data());
         if (S.kind == 2) return;
         if (Q.lag < 0.0) ssPairDose(P, Q, S, z);
         ssPairPer(P, Q, S, z);
