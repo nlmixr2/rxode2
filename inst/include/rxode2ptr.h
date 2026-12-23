@@ -554,7 +554,7 @@ extern "C" {
   static inline void iniRxodePtrsLcAdj(SEXP p) {
     if (Rf_length(p) > 149) rxode2LinCmtAdjArm = (rxode2LinCmtAdjArm_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
     if (Rf_length(p) > 150) rxode2LinCmtDoseRec = (rxode2LinCmtDoseRec_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 150));
-    if (Rf_length(p) > 153) rxode2LinCmtAdjArmThread = (rxode2LinCmtAdjArm_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 153));
+    if (Rf_length(p) > 154) rxode2LinCmtAdjArmThread = (rxode2LinCmtAdjArm_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 154));
   }
 
   // the adjoint slots, 126 and up (called by iniRxodePtrs0() when the table has them)

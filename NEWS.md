@@ -16,7 +16,7 @@
   the sweep's entry points.  `rxode2LinCmtDoseRec()` (entry 150) gives the sweep the `f()` a bolus, replace or
   multiply record got, the start of the infusion it stops, and whether the solve skipped it.  An armed solve takes a
   steady state in closed form, never from the iterated doses that `ssAtol`/`ssRtol` would accept.
-  `rxode2LinCmtAdjArmThread()` (entry 153) arms it for the solves of the calling thread only.
+  `rxode2LinCmtAdjArmThread()` (entry 154) arms it for the solves of the calling thread only.
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
