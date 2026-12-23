@@ -92,7 +92,7 @@ static inline const double *rxAdjDrateRow(const rx_solving_options *op, const do
 }
 
 // The time rows of an expansion (.rxAdjointTimeRows(), op->adjoint & 32), right after the dlag block of lhs: a header
-// (m, w, mr), w entries per state (kind, distance to a switch, F_t, then F_tt and F_tp with an eta in a modifier), and
+// (m, w, mr), w entries per state (kind, distance to a switch, then rxAdjTimeSet()), and
 // with mr > 0 kind, distance and f_t of the mr model states.  NULL: f() of c (the right-hand sides) does not move
 static inline const double *rxAdjTimeF(const rx_solving_options *op, const double *lhs, int c) {
   if (!(op->adjoint & 32) || op->adjDlagOff < 0) return NULL;
@@ -100,6 +100,12 @@ static inline const double *rxAdjTimeF(const rx_solving_options *op, const doubl
   if (c < 0 || c >= (int)b[0]) return NULL;
   b += 3 + (size_t)c * (size_t)b[1];
   return b[0] != 0.0 ? b : NULL;
+}
+// F_t (and with an eta in a modifier F_tt and F_tp) in row r: along the landing time (land), or of an f() read at the data
+// time of its dose, which moves with the dose times it reads alone (NULL: it reads none)
+static inline const double *rxAdjTimeSet(const rx_solving_options *op, const double *r, bool land) {
+  if (land) return r + 2;
+  return ((int)r[0] & 2) ? r + 2 + ((op->adjoint & 16) ? 2 + op->adjNp : 1) : NULL;
 }
 static inline const double *rxAdjTimeRhs(const rx_solving_options *op, const double *lhs) {
   if (!(op->adjoint & 32) || op->adjDlagOff < 0) return NULL;
@@ -118,10 +124,12 @@ static inline const char *rxAdjTimeWhy(const double *r, double t, bool rhs) {
 extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind, int k);
 double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
 // why the time rows of f() cannot be used for the dose in place i into c, which a parameter moves (NULL: they can): f()
-// jumps at the landing time t with a step covariate, the rows say so, or f() reads the dose history and another dose of
-// the subject moves otherwise.  lhs: the blocks at t
+// jumps at the landing time t with a step covariate, the rows say so, or f() reads the time of another dose of the
+// subject, which moves otherwise.  lhs: the blocks at t.  land: f() is read at the landing time
 const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int c, double t, double *y,
-                          const double *lhs, const double *lagRow);
+                          const double *lhs, const double *lagRow, bool land);
+// why an infusion that no window of rxAdjRecList serves cannot be reversed: a lag moves what its f() reads (NULL: not so)
+const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i);
 
 // Whether a compartment-off record into c at (t, y) carries terms cvodesadj and
 // abs do not reverse: c has a modeled lag time (a lagged dose that lands while

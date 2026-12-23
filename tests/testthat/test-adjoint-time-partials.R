@@ -106,6 +106,33 @@ rxTest({
     )
   })
 
+  test_that("f() of an infusion: read at the landing time (a duration) or at the data time (a rate)", {
+    .e <- list(
+      rate = et(amt = 100, time = 1, cmt = "cent", rate = 40) |> et(amt = 60, time = 7, cmt = "cent", rate = 20),
+      dur = et(amt = 100, time = 1, cmt = "cent", dur = 2.2) |> et(amt = 60, time = 7, cmt = "cent", dur = 3)
+    )
+    for (.k in names(.e)) {
+      .v <- .ev(.e[[.k]] |> et(.obs), .smooth)
+      for (.f in c("0.03*t + 0.1*WT", "0.2*tad()", "0.2*tad0()", "0.03*tlast()", "0.03*tafd0()", "0.03*t*tad0()")) {
+        for (.at in c(FALSE, TRUE)) {
+          .right(
+            paste(.k, .f, .at),
+            .mod(paste0(" - ", .f)),
+            .v,
+            methods = .lsoda,
+            covsInterpolation = "linear",
+            doseAtRecord = .at
+          )
+        }
+      }
+    }
+    # the one-step methods have no such term for an infusion
+    .os <- setdiff(.engines, .lsoda)
+    .declined("dur, time", .mod(" - 0.03*t"), .ev(.e$dur |> et(.obs)), methods = .os)
+    .right("rate, time", .mod(" - 0.03*t"), .ev(.e$rate |> et(.obs)), methods = .os)
+    .declined("rate, tafd0()", .mod(" - 0.03*tafd0()"), .ev(.e$rate |> et(.obs)), methods = .os)
+  })
+
   test_that("the dose reads its covariates at the landing time or at its record", {
     .txt <- .mod(" - 0.03*t - 0.1*WT")
     .right("doseAtRecord", .txt, .ev(.plain, .smooth), covsInterpolation = "linear", doseAtRecord = TRUE)
@@ -141,8 +168,9 @@ rxTest({
       et(amt = 50, time = 13, cmt = "depot") |>
       et(.obs)
     .right("two lags", .two(" - 0.03*t - 0.1*WT"), .ev(.e, .smooth), .p, .c, covsInterpolation = "linear")
-    # the last dose of the subject does not move with this one's lag
-    .declined("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c, methods = .lsoda)
+    # the last dose is the dose itself; another compartment's moves with another lag
+    .right("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c, methods = .lsoda)
+    .declined("tlast(cent)", .two(" - 0.03*tlast(cent)"), .ev(.e), .p, .c, methods = .lsoda)
   })
 
   test_that("a model that does not read the time gets no time rows", {

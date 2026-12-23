@@ -585,6 +585,13 @@ rxTest({
       .r <- suppressWarnings(.tjBoth(.m, .EL, .FL, .ev, fwd2 = FALSE))
       expect_equal(as.integer(.r$ok), 0L)
     }
+    # so is the one of a fixed rate, which is read at the data time
+    .ri <- .tjEv(et(amt = 60, time = 5, cmt = "cent", rate = 35))
+    for (.h in c("tad()", "tad0()", "tlast()")) {
+      .m <- paste0(.tjOne, "\nf(cent) <- exp(tF + eta.F - 0.02 * ", .h, ")", .tjL)
+      .r <- suppressWarnings(.tjBoth(.m, .EL, .FL, .ri, fwd2 = FALSE))
+      expect_equal(as.integer(.r$ok), 0L, info = .h)
+    }
   })
 
   test_that("an eta in alag() with an ODE that reads the dose history is refused, a theta is served", {

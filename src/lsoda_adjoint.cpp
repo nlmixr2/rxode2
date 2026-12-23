@@ -1257,15 +1257,16 @@ static bool rxAdjOneLag(rx_solve *rx, rx_solving_options_ind *ind, const std::ve
   return one;
 }
 const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int c, double t, double *y,
-                          const double *lhs, const double *lagRow) {
+                          const double *lhs, const double *lagRow, bool land) {
   const double *r = rxAdjTimeF(rx->op, lhs, c);
   if (r != NULL) {
     const char *why = rxAdjTimeWhy(r, t, false);
     if (why != NULL) return why;
     const std::vector<double> lag(lagRow, lagRow + rx->op->adjNp);
-    if (((int)r[0] & 2) && !rxAdjOneLag(rx, ind, lag)) return "an f() that reads the dose history (tad(), tlast(), ...) "
-      "of a dose that alag() moves needs the same lag derivatives for every dose of the subject";
+    if (((int)r[0] & 8) && !rxAdjOneLag(rx, ind, lag)) return "an f() that reads the time of another dose (tfirst(), "
+      "tafd(), tlast(cmt), ...) needs the same lag derivatives for every dose of the subject";
   }
+  if (!land) return NULL;
   const int idx0 = ind->idx;
   ind->idx = i;
   const bool jumps = rxAdjFJumps(rx, ind, ni, c, t, y);
@@ -1294,13 +1295,35 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, 
     ind->_newind = ni0;
     const double *r = rxAdjTimeF(op, ind->lhs, cmt);
     if (r != NULL) ret = amt * r[2];
-    const char *w = rxAdjFTimeWhy(rx, ind, i, ni, cmt, t, A.data(), ind->lhs, lag.data());
+    const char *w = rxAdjFTimeWhy(rx, ind, i, ni, cmt, t, A.data(), ind->lhs, lag.data(), true);
     if (w != NULL) *why = w;
   }
   ind->idx = idx0;
   return ret;
 }
 
+
+const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i) {
+  rx_solving_options *op = rx->op;
+  const int raw = ind->ix[i], ev = getEvid(ind, raw), np = op->adjNp, idx0 = ind->idx;
+  if (!(op->adjoint & 32) || isObs(ev) || !isDose(ev) || ev == 3) return NULL;
+  int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+  const bool rate = whI == EVIDF_INF_RATE, land = !rate && !rx->doseAtRecord;
+  if ((!rate && whI != EVIDF_INF_DUR) || c < 0 || c >= op->adjNbase || getDose(ind, raw) <= 0.0) return NULL;
+  std::vector<double> A(rxEffNeq(ind, op), 0.0);
+  ind->idx = i;
+  calc_lhs(ind->id, NA_REAL, A.data(), ind->lhs);
+  const double *l = ind->lhs + op->adjDlagOff + (size_t)c * np;
+  const bool moved = std::any_of(l, l + np, [](double q) { return q != 0.0; });
+  bool bad = false;
+  if (moved) {
+    calc_lhs(ind->id, land ? ind->timeThread[raw] : getAllTimes(ind, raw), A.data(), ind->lhs);
+    const double *r = rxAdjTimeF(op, ind->lhs, c), *s = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
+    bad = s != NULL && (s[0] != 0.0 || ((int)r[0] & 4));
+  }
+  ind->idx = idx0;
+  return bad ? "the f() of an infusion reads the time or the dose history, which alag() moves" : NULL;
+}
 
 // Do two ss doses differ in regimen (dose, interval, compartment, lag, infusion)?
 static bool lsSsKeyDiffers(const lsSsSnap &F, const lsSsSnap &S) {
@@ -2547,6 +2570,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         lsEnv.cur = -1; lsEnter((int)(&S - &LSg[0]));
         E.amtFt = lsAdjDoseAmtFt(rx, ind, E.rec, E.ni, E.cmt, E.amt, S.t0, S.y0.data(), &why);
       }
+    for (int i = 0; why == NULL && i < ind->n_all_times; ++i) if (!jl.takes(i)) why = rxAdjInfTimeWhy(rx, ind, i);
     envBack();
     if (why != NULL) { rk4sRefuse(op, ind, nBase, np, sensOff, why); return; }
   }

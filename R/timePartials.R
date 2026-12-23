@@ -72,6 +72,7 @@
 #'   derivatives, so `tad()`, `tad0()` and `tafd0()` are constant.  `"fixed"`: the dose
 #'   times stay, so `tad0()` and `tafd0()` have slope 1 (from the first dose on: the
 #'   caller sees to it that there is one).
+#'   `"dose"`: only the dose times move, as for an `f()` that is read at the dose's data time (a fixed rate).
 #' @param covs names of covariates that may move in time: the n-th derivative of the i-th is the symbol
 #'   `rx_tpV<i>_<n>_` in the result.
 #' @return list: `d`, the derivatives (symengine expressions; `NULL` when the expression
@@ -79,7 +80,7 @@
 #'   whether the expression reads the dose history, `kink`, the differences of the two sides of the comparisons that
 #'   change in time (0: at the switch), and `covs`, the numbers of the covariates it reads.
 #' @noRd
-.rxTimePartials <- function(sym, order = 1L, history = c("moves", "fixed"), covs = character(0)) {
+.rxTimePartials <- function(sym, order = 1L, history = c("moves", "fixed", "dose"), covs = character(0)) {
   history <- match.arg(history)
   .no <- list(d = NULL, history = FALSE)
   if (!inherits(sym, "Basic")) {
@@ -106,21 +107,22 @@
   }
   .fn <- sub("\\(.*$", "", names(.h))
   # (tlast0() and tfirst0() are 0 before the first dose and a dose time after it)
-  if (history == "moves" && any(.fn %in% c("tlast0", "tfirst0"))) {
+  if (history != "fixed" && any(.fn %in% c("tlast0", "tfirst0"))) {
     return(list(d = NA, history = TRUE))
   }
-  .mv <- c(
-    lapply(.time, symengine::Symbol),
-    .ph[.fn %in% if (history == "moves") c("tlast", "tfirst") else c("tad0", "tafd0")]
-  )
+  # what moves, and how fast
+  .last <- .fn %in% c("tlast", "tfirst")
+  .rate <- switch(history, moves = as.integer(.last), fixed = as.integer(!.last), dose = ifelse(.last, 1L, -1L))
+  .mv <- c(if (history != "dose") lapply(.time, symengine::Symbol), .ph[.rate != 0L])
+  .rate <- c(if (history != "dose") rep(1L, length(.time)), .rate[.rate != 0L])
   .sl <- function(.i, .n) symengine::Symbol(sprintf("rx_tpV%d_%d_", .i, .n))
   # the derivative along the landing time of an expression with the slopes of the covariates up to the n-th
   .dt <- function(.x, .n) {
     .s <- symengine::S(0)
-    for (.v in .mv) {
-      .s <- .s + symengine::D(.x, .v)
+    for (.i in seq_along(.mv)) {
+      .s <- .s + .rate[.i] * symengine::D(.x, .mv[[.i]])
     }
-    for (.i in .iv) {
+    for (.i in if (history != "dose") .iv) {
       .s <- .s + symengine::D(.x, symengine::Symbol(.rxSEres(covs[.i]))) * .sl(.i, 1L)
       for (.k in seq_len(.n)) {
         .s <- .s + symengine::D(.x, .sl(.i, .k)) * .sl(.i, .k + 1L)
@@ -175,8 +177,9 @@
 #'
 #' One flat block (`rxAdjTimeF()`, `rxAdjTimeRhs()` in src/adjRecCtx.h read it): the header `m`, `w`, `mr`; per state
 #' `1..m` the `w` entries kind (0: `f()` does not move; 1: it does; + 2: through the dose history; + 4: its derivative
-#' cannot be written), distance to a switch, `F_t` and, with `nEta`, `F_tt` and `F_tp` for each `calcSens`; then, with
-#' `mr` > 0, kind and distance of the right-hand side and its `f_t` for each of the `mr` model states.
+#' cannot be written; + 8: it reads another dose than the one it is for), distance to a switch, `F_t` and, with `nEta`,
+#' `F_tt` and `F_tp` for each `calcSens`, and these once more for an `f()` read at the data time of the dose, along the
+#' dose history alone (when an `f()` reads it); then, with `mr` > 0, kind and distance of the right-hand side and its `f_t` for each of the `mr` model states.
 #' @param model pruned model environment
 #' @param st base states
 #' @param nEta number of model states (they lead `st`) when an eta is in a dosing modifier, else 0
@@ -206,21 +209,17 @@
     }
   }
   .eta <- nEta > 0L
-  .w <- 3L + if (.eta) 1L + length(calcSens) else 0L
-  .f <- lapply(if (.eta) st[seq_len(nEta)] else st, function(.s) {
-    .e <- .rxAdjointGet(model, "rx_f_", .s, "_")
-    .p <- .rxTimePartials(.e, if (.eta) 2L else 1L, "moves", covs)
-    .no <- identical(.p$d, NA)
-    if (is.null(.p$d) && length(.p$kink) == 0L) {
-      return(NULL)
-    }
-    .kind <- 1L + 2L * .p$history + 4L * .no
-    if (.no || is.null(.p$d)) {
-      return(c(as.character(.kind), if (.no) "1" else .dist(.p, 10L), rep("0", .w - 2L)))
+  .st <- if (.eta) st[seq_len(nEta)] else st
+  .fs <- lapply(.st, function(.s) .rxAdjointGet(model, "rx_f_", .s, "_"))
+  .calls <- lapply(.fs, function(.e) if (inherits(.e, "Basic")) names(.rxSeCalls(.e, .rxTimeHist)))
+  .dir <- c("moves", if (any(lengths(.calls) > 0L)) "dose")
+  .w <- 2L + length(.dir) * if (.eta) 2L + length(calcSens) else 1L
+  # the derivatives along one direction
+  .set <- function(.p) {
+    if (!is.list(.p$d)) {
+      return(rep("0", (.w - 2L) / length(.dir)))
     }
     c(
-      as.character(.kind),
-      .dist(.p, 10L),
       .txt(.p$d[[1L]], 10L),
       if (.eta) {
         c(
@@ -228,6 +227,22 @@
           vapply(calcSens, function(.q) .txt(symengine::D(.p$d[[1L]], .rxSEres(.q)), 10L), "", USE.NAMES = FALSE)
         )
       }
+    )
+  }
+  .f <- lapply(seq_along(.st), function(.k) {
+    .p <- lapply(.dir, function(.h) .rxTimePartials(.fs[[.k]], if (.eta) 2L else 1L, .h, covs))
+    .no <- any(vapply(.p, function(.x) identical(.x$d, NA), NA))
+    .kink <- do.call(c, lapply(.p, `[[`, "kink"))
+    .hist <- length(.calls[[.k]]) > 0L
+    if (!.no && !.hist && !any(vapply(.p, function(.x) is.list(.x$d), NA)) && length(.kink) == 0L) {
+      return(NULL)
+    }
+    # the solve books a dose before it reads its f(): the last dose is the dose itself
+    .own <- grepl(paste0("^(tlast|tad)0?\\((NaN|NA|", .rxSEres(.st[.k]), ")?\\)$"), .calls[[.k]])
+    c(
+      as.character(1L + 2L * .hist + 4L * .no + 8L * !all(.own)),
+      if (.no) "1" else .dist(list(kink = .kink, covs = .p[[1L]]$covs), 10L),
+      unlist(lapply(.p, .set))
     )
   })
   .m <- max(0L, which(lengths(.f) > 0L))

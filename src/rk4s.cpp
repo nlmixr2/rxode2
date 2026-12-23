@@ -11166,6 +11166,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
   const char *ftWhy = NULL;
   for (const rk4s_dose &d : doseRec) if (d.why != NULL) ftWhy = d.why;
+  for (int k = 0; adj && !localBadSolve && ftWhy == NULL && k < ind->n_all_times; ++k) ftWhy = rxAdjInfTimeWhy(rx, ind, k);
   if (adj && !localBadSolve && ind->err == 0 && ftWhy != NULL) {
     rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, ftWhy);
   } else if (adj && !localBadSolve && ind->err == 0) {

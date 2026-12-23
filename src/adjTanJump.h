@@ -307,22 +307,26 @@ struct rxAdjRecList {
     w.stopRows(L, w.kind == rxTanFixDur || (w.kind == rxTanFixRate && !(rx->needSort & needSortF)));
   }
   // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there.  why is
-  // set when it changes in a way that has no derivative
-  template <class E> bool landRows(E &eng, int i, int c, const double *l, std::vector<double> &D) {
+  // set when it changes in a way that has no derivative.  land: f() is read there; else at tRead, the data time of the dose,
+  // and moves with the dose times that it reads alone
+  template <class E> bool landRows(E &eng, int i, int c, const double *l, std::vector<double> &D, bool land, double tRead) {
     if (!(op->adjoint & 32) && op->ncov <= 0) return false;
     const int np = L.np, nT = c < L.ns ? L.nP : 0;
-    const double t = R[i].t, *lc = l + (size_t)c * np, *q = eng.tab(i, -1, t, t), *r = rxAdjTimeF(op, q, c);
+    const double *lc = l + (size_t)c * np, *q = eng.tab(i, -1, R[i].t, tRead), *r = rxAdjTimeF(op, q, c);
+    const double *set = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
+    if (!land && set == NULL) return false;
     std::vector<double> A(ym.begin(), ym.begin() + nBase), row;
-    if (r != NULL) row.assign(r, r + 3 + (nT > 0 ? 1 + np : 0));
-    if (r != NULL && op->adjDfOff >= 0) rxMemAssign(adjointSweep, D, q + op->adjDfOff, q + op->adjDfOff + (size_t)nBase * np);
+    const bool hist = r != NULL && ((int)r[0] & 2);
+    if (set != NULL) row.assign(set, set + (nT > 0 ? 2 + np : 1));
+    if (op->adjDfOff >= 0) rxMemAssign(adjointSweep, D, q + op->adjDfOff, q + op->adjDfOff + (size_t)nBase * np);
     else rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
     A.resize(rxEffNeq(ind, op), 0.0);
-    const char *w = rxAdjFTimeWhy(rx, ind, i, ni(i), c, t, A.data(), q, lc);
-    if (w == NULL && r != NULL && ((int)row[0] & 2) && etaMoves(c, l)) w =
+    const char *w = rxAdjFTimeWhy(rx, ind, i, ni(i), c, tRead, A.data(), q, lc, land);
+    if (w == NULL && hist && etaMoves(c, l)) w =
       "an eta in the alag() of a dose whose f() reads the dose history (tad(), tlast(), ...)";
     if (w != NULL) { why = w; return false; }
-    if (r == NULL || std::all_of(row.begin() + 2, row.end(), [](double x) { return x == 0.0; })) return false;
-    const double Ft = row[2], Ftt = nT > 0 ? row[3] : 0.0, *f1 = row.data() + 4;   // (f1: F_tp)
+    if (std::all_of(row.begin(), row.end(), [](double x) { return x == 0.0; })) return false;
+    const double Ft = row[0], Ftt = nT > 0 ? row[1] : 0.0, *f1 = row.data() + 2;   // (f1: F_tp)
     for (int p = 0; p < np; ++p) D[(size_t)c * np + p] += Ft * lc[p];
     for (int a = 0; a < nT; ++a) {
       const int pa = L.pa(a);
@@ -333,11 +337,12 @@ struct rxAdjRecList {
   }
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {
     std::vector<double> land;
-    if (lagF && w.atLand) {
+    if (lagF && (w.kind == rxTanFixRate || w.kind == rxTanFixDur)) {
       const double *l = eng.tab(w.rec, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lag(l, l + (size_t)nBase * L.np);
       eng.after(w.rec, ym);
-      if (moves(w.c, lag.data()) && !landRows(eng, w.rec, w.c, lag.data(), land)) land.clear();
+      if (moves(w.c, lag.data()) && !landRows(eng, w.rec, w.c, lag.data(), land, w.atLand, w.tRead))
+        land.clear();
     }
     const double *l = eng.tab(w.rec, -1, w.t0, w.tRead);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
@@ -361,7 +366,7 @@ struct rxAdjRecList {
       rhsSmooth(eng, i, lk.data());
       if (!lagF || r.b == 0.0) continue;
       eng.after(i, ym);
-      if (!landRows(eng, i, r.c, lk.data(), r.D)) r.D.clear();
+      if (!landRows(eng, i, r.c, lk.data(), r.D, true, r.t)) r.D.clear();
     }
   }
   // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads it)
