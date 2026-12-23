@@ -46,10 +46,11 @@ rxTest({
 
   # rxode2LinCmtDoseRec(), read in the callback, so after the subject's last record
   test_that("the f() of a bolus or multiply record is the one the solve applied, whatever f() reads", {
-    # an observation before and one behind each multiply, and a dose after both: the history has moved on in the callback
+    # observations an hour before and after each multiply (elimination 0.1 per hour), and a dose after both: the history
+    # has moved on in the callback
     .d <- data.frame(
       id = 1,
-      time = c(0, 6, 6, 6, 8, 8, 8, 12, 20),
+      time = c(0, 5, 6, 6, 7, 8, 9, 12, 20),
       evid = c(1, 0, 6, 0, 0, 6, 0, 1, 0),
       amt = c(100, 0, 0.4, 0, 0, 0.7, 0, 60, 0),
       cmt = 1,
@@ -62,12 +63,12 @@ rxTest({
         "; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)"
       ))
       .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)
-      .cp <- .r$sim$cp
-      # the bolus at 0 is seen alone at 6
-      expect_equal(unname(.r$recs[1, "f"]), .cp[1] * 10 * exp(0.6) / 100, tolerance = 1e-10, label = .f)
+      .cp <- .r$sim$cp[match(c(5, 7, 9), .r$sim$time)]
+      # the bolus at 0 is seen alone at 5
+      expect_equal(unname(.r$recs[1, "f"]), .cp[1] * 10 * exp(0.5) / 100, tolerance = 1e-10, label = .f)
       expect_equal(
         unname(.r$recs[.r$recs[, "time"] %in% c(6, 8), "f"]),
-        c(.cp[2] / .cp[1] / 0.4, .cp[4] / .cp[3] / 0.7),
+        exp(0.2) * c(.cp[2] / .cp[1] / 0.4, .cp[3] / .cp[2] / 0.7),
         tolerance = 1e-10,
         label = .f
       )
