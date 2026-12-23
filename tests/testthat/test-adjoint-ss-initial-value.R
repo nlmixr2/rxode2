@@ -196,7 +196,7 @@ rxTest({
       .a <- suppressWarnings(rxSolveAdjointRk4(txt, ev, p, names(p), .i, atol = 1e-11, rtol = 1e-11, ...))
       for (.n in names(p)) {
         .h <- 1e-4 * abs(p[[.n]])
-        .fd <- (.s(replace(p, .n, p[[.n]] + .h)) - .s(replace(p, .n, p[[.n]] - .h))) / (2 * .h)
+        .fd <- (.s(base::replace(p, .n, p[[.n]] + .h)) - .s(base::replace(p, .n, p[[.n]] - .h))) / (2 * .h)
         .g <- .a[[paste0("rx__sens_central_BY_", .n, "__")]]
         expect_lt(max(abs(.g - .fd)) / max(1, abs(.fd)), tol, label = paste(.i, .n))
       }
@@ -221,7 +221,7 @@ rxTest({
 
   test_that("a classic steady-state record that a modeled lag moves", {
     .txt <- paste0(.rcpt, "\nalag(depot) = exp(tl)")
-    .p <- replace(c(.pRcpt, tl = -0.7), "kon", 0.1)
+    .p <- base::replace(c(.pRcpt, tl = -0.7), "kon", 0.1)
     for (.evid in c(110, 120)) {
       .ev <- data.frame(
         time = c(0, 3, .obs),

@@ -3770,7 +3770,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         auto next = [&](std::vector<double> &y, double len) {
           const std::shared_ptr<lsSsRecord> W = record(y, len);
           if (!W) return false;
-          y.assign(W->yEnd.begin(), W->yEnd.begin() + nBase);
+          rxMemAssign(adjointSweep, y, W->yEnd.begin(), W->yEnd.begin() + nBase);
           used += W->bytes();
           keep = keep && used < ((size_t)64 << 20);
           if (keep) R.W.push_back(W); else R.W.clear();
@@ -4067,7 +4067,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const double *h = hEv.empty() ? NULL : hEv.data();
         lsAdjEv E1 = E, E2 = E;
         E1.type = 8; E2.type = 9;
-        ssDl.assign(dlag + (size_t)E.cmt * np, dlag + (size_t)(E.cmt + 1) * np);
+        rxMemAssign(adjointSweep, ssDl, dlag + (size_t)E.cmt * np, dlag + (size_t)(E.cmt + 1) * np);
         std::vector<double> y1 = yEv, df1;
         bolusJump(sgi, E1, tBack, y1, df1, h, h);     // -f(x+)
         bolusJump(sgi, E2, tBack, yEv, ssFm, h, h);   // f(x-) - f(x+)
