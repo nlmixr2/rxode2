@@ -363,8 +363,31 @@ static void lsAdjSelfCheckFlush(void) {
 // code of the base layout reads are filled from them (fill, dense).
 #include <deque>
 #include <functional>
+#include <mutex>
+#include <atomic>
 #include <type_traits>
+#ifndef _WIN32
+#include <dlfcn.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
+// sweeps that got a block of subject-level values of their own, and those whose companion filled it (a test reads
+// the counts, or switches the block off)
+static std::atomic<int> lsAdjScCount(0);
+static std::atomic<int> lsAdjScFilled(0);
+static std::atomic<bool> lsAdjScOff(false);
+extern "C" SEXP _rxode2_rxAdjScCtl(SEXP off, SEXP reset) {
+  if (TYPEOF(off) == LGLSXP) lsAdjScOff = Rf_asLogical(off) == TRUE;
+  if (Rf_asLogical(reset) == TRUE) { lsAdjScCount = 0; lsAdjScFilled = 0; }
+  SEXP ret = Rf_allocVector(INTSXP, 2);
+  INTEGER(ret)[0] = lsAdjScCount.load();
+  INTEGER(ret)[1] = lsAdjScFilled.load();
+  return ret;
+}
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
   bool on = false;
@@ -437,6 +460,97 @@ struct lsAdjSp {
       rowPtr[i + 1] = (int)rw.size();
     }
   }
+  // The companion's own block of subject-level values (rxode2's per-subject cache of its parameter-only lines, the
+  // exp() of a parameter sum among them): the companion is never the solved model, so nothing enables it or
+  // points the individual at a block of its own.  The block is new for every sweep (parameters do not change in
+  // it); the companion's enable and size functions are found by the name of its dydt().
+  std::vector<double> scD;
+  std::vector<int> scI;
+  int scN = 0;
+  bool scFilled = false;
+  // the enable and size functions of the companion that fn is the dydt() of, found by its symbol name (rx_<md5>__dydt:
+  // a library of the same name is the same code); the last answer is kept, dlopen/dlsym are not for every sweep
+  typedef void (*t_scEn)(int);
+  typedef int (*t_scSz)(void);
+  // the library of f and the prefix of its generated functions (nothing: not a model's dydt())
+  struct ScLib { std::string pre, key, file; void *mod = NULL; };
+  static bool scLocate(t_dydt f, ScLib &L) {
+#ifndef _WIN32
+    Dl_info di;
+    if (!dladdr((void *)f, &di) || di.dli_sname == NULL || di.dli_fname == NULL) return false;
+    const std::string nm = di.dli_sname;
+    if (nm.size() <= 4 || nm.compare(nm.size() - 4, 4, "dydt") != 0) return false;
+    L.pre = nm.substr(0, nm.size() - 4); L.key = nm; L.file = di.dli_fname;
+    return true;
+#else
+    // no symbol name for an address here: the model's library is rx_<md5>_<arch>.dll and its functions are
+    // prefixed rx_<md5>_<arch>_ (rxode2's libname and prefix)
+    HMODULE hm = NULL;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)f, &hm) || hm == NULL) return false;
+    char path[MAX_PATH];
+    if (GetModuleFileNameA(hm, path, MAX_PATH) == 0) return false;
+    std::string base = path;
+    const size_t sl = base.find_last_of("\\/");
+    if (sl != std::string::npos) base = base.substr(sl + 1);
+    const size_t dt = base.find_last_of('.');
+    if (dt != std::string::npos) base = base.substr(0, dt);
+    if (base.compare(0, 3, "rx_") != 0) return false;
+    L.pre = base + "_"; L.key = L.pre; L.mod = (void *)hm;
+    return true;
+#endif
+  }
+  static void scSymbols(const ScLib &L, t_scEn &en, t_scSz &sz) {
+    en = NULL; sz = NULL;
+    const std::string e = L.pre + "subjConstEnable", z = L.pre + "subjConstSize";
+#ifndef _WIN32
+    void *h = dlopen(L.file.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (h == NULL) return;
+    en = (t_scEn)dlsym(h, e.c_str());
+    sz = (t_scSz)dlsym(h, z.c_str());
+    dlclose(h);
+#else
+    en = (t_scEn)GetProcAddress((HMODULE)L.mod, e.c_str());
+    sz = (t_scSz)GetProcAddress((HMODULE)L.mod, z.c_str());
+#endif
+  }
+  // gen: the solve's generation, given to the companion's enable function only when it changes, under the lock
+  // (every sweep of a solve runs this before its first companion call, so no thread reads the companion's
+  // generation while another writes it)
+  static bool scFind(t_dydt f, int gen, t_scEn &en, t_scSz &sz) {
+    en = NULL; sz = NULL;
+    ScLib L;
+    if (!scLocate(f, L)) return false;
+    static std::mutex mtx;
+    static std::string lastNm;
+    static t_dydt lastF = NULL;
+    static t_scEn lastEn = NULL;
+    static t_scSz lastSz = NULL;
+    static int lastGen = -1;
+    std::lock_guard<std::mutex> lk(mtx);
+    if (f != lastF || L.key != lastNm) {
+      lastF = f; lastNm = L.key; lastGen = -1;
+      scSymbols(L, lastEn, lastSz);
+    }
+    if (lastEn != NULL && lastGen != gen) {
+      lastEn(gen);
+      lastGen = gen;
+    }
+    en = lastEn; sz = lastSz;
+    return en != NULL && sz != NULL;
+  }
+  void scSetup() {
+    scN = 0;
+    if (lsAdjScOff.load()) return;
+    t_scEn en = NULL;
+    t_scSz sz = NULL;
+    if (!scFind(fn, getRxSolve_()->subjConstGen, en, sz) || sz() <= 0) return;
+    scN = sz();
+    scFilled = false;
+    lsAdjScCount++;
+    rxMemAssign(adjointSweep, scD, scN, 0.0);
+    rxMemAssign(adjointSweep, scI, RX_SC_IHEAD, 0);
+  }
   bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
     const int *row = NULL, *col = NULL;
     nz = rxAdjJacGet(&fn, &nComp, &row, &col);
@@ -448,6 +562,7 @@ struct lsAdjSp {
     setOwners(rk4sAdj());
     rxMemAssign(adjointSweep, buf, nComp, 0.0); rxMemAssign(adjointSweep, out, nComp, 0.0); rxMemAssign(adjointSweep, ir, nComp, 0.0); rxMemAssign(adjointSweep, onv, nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
+    scSetup();
     return on = true;
   }
   // Without a registered companion: the same tables over an expansion's dense Jacobian lhs, every (i, j) and
@@ -527,7 +642,11 @@ struct lsAdjSp {
     int *onSave = ind->on; double *irSave = ind->InfusionRate; const int evSave = ind->_atEventTime;
     ind->on = onv.data(); ind->InfusionRate = ir.data();
     int neqC[2] = {nComp, cSub};
+    double *scD0 = ind->subjConst; int *scI0 = ind->subjConstI; const int scN0 = ind->subjConstN;
+    if (scN > 0) { ind->subjConst = scD.data(); ind->subjConstI = scI.data(); ind->subjConstN = scN; }
     fn(neqC, t, buf.data(), out.data());
+    ind->subjConst = scD0; ind->subjConstI = scI0; ind->subjConstN = scN0;
+    if (scN > 0 && !scFilled && scI[0] == cSub + 1) { scFilled = true; lsAdjScFilled++; }
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
     if (offCur) scaleOn();
   }
