@@ -6699,6 +6699,22 @@ LogicalVector rxSolveSetup() {
 // to tell a live solve from a freed one.
 extern "C" int rxSolveIsSetup(void) { return _globals.alloc ? 1 : 0; }
 
+// op->linCmtOriginMask from a "which compartments have one of these properties" test.
+// Bit c: compartment c has a modeled f(), alag() or initial amount.  Bits
+// 8 + 4*c + kind (0 f(), 1 alag(), 2 rate(), 3 dur()): each modeled dose
+// parameter, one carried sensitivity of linCmtB(which1 = -16).
+template <class Test> static inline int rxLinCmtKindMask(Test has) {
+  const int kinds[4] = {2, 4, 8, 16};  // propF, propAlag, propRate, propDur
+  int mask = has(1 | 2 | 4) & ((1 << 8) - 1);
+  for (int k = 0; k < 4; ++k) {
+    const int one = has(kinds[k]);
+    for (int c = 0; c < RX_LINCMT_ORIGIN_MAX; ++c) {
+      if ((one & (1 << c)) != 0) mask |= 1 << (8 + 4*c + k);
+    }
+  }
+  return mask;
+}
+
 // rxLinCmtPropMask() from plain R API (no Rcpp conversion may throw from C)
 static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
   if (numLin <= 0 || Rf_length(mv) <= RxMv_stateProp) return 0;
@@ -6716,6 +6732,10 @@ static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
 typedef struct {
   int neq, lin, sens, depot, carry;
 } rxPeerLayout;
+
+static inline int rxPeerOriginMask(SEXP mv, int linOffset, int numLin) {
+  return rxLinCmtKindMask([=](int bits) { return rxPeerPropMask(mv, linOffset, numLin, bits); });
+}
 
 static inline int rxPeerReadLayout(SEXP mv, rxPeerLayout *pl) {
   if (TYPEOF(mv) != VECSXP || Rf_length(mv) <= RxMv_flags) return 0;
@@ -6750,7 +6770,7 @@ static inline int rxPeerLinCmtMatches(SEXP mv, const rxPeerLayout *pl, int neq,
   int pOff = pl->neq - pl->lin - pl->sens - pl->carry;
   if (pOff != op->linOffset) return 0;
   return (rxPeerPropMask(mv, pOff, pl->lin, 4) == op->linCmtLagMask &&
-          rxPeerPropMask(mv, pOff, pl->lin, 1 | 2 | 4) == op->linCmtOriginMask) ? 1 : 0;
+          rxPeerOriginMask(mv, pOff, pl->lin) == op->linCmtOriginMask) ? 1 : 0;
 }
 
 // Can a peer model (its rxModelVars() `mv`) be integrated through ind_solve()
@@ -7637,7 +7657,7 @@ static inline void rxLoadAlagCmt(List mv, int neq, bool ssAtDoseTime) {
 // (cmt(0), prop0, bit 1: linCmtB which1 = -11 reads it off the per-origin
 // decomposition) -- for op->linCmtOriginMask.
 static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
-  return rxLinCmtPropMask(mv, linOffset, numLin, 1 | 2 | 4);
+  return rxLinCmtKindMask([&](int bits) { return rxLinCmtPropMask(mv, linOffset, numLin, bits); });
 }
 
 // LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states

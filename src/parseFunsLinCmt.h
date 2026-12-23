@@ -98,6 +98,8 @@ static inline int handleFunctionLinCmt(transFunctions *tf) {
         if (n > tb.linCmtCarryN) tb.linCmtCarryN = n;
       }
 
+      if (which1 <= -9 && which1 >= -11) addLinCmtBdiff(diffOrigin);
+
       if (which2 == -2 && which1 >= 0 && which1 < tb.ncmt + tb.hasKa) {
         // Amount read for compartment which1 (linCmtBread's fx case): no
         // derivative column is requested, nothing to register.

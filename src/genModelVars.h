@@ -1,6 +1,7 @@
 #ifndef __genModelVars_H__
 #define __genModelVars_H__
 #pragma once
+#include "linCmtDiffConstant.h"
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -49,7 +50,8 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[9] = tb.simflg;
   INTEGER(sLinCmt)[10]= tb.thread;
   INTEGER(sLinCmt)[11]= tb.nLlik;
-  INTEGER(sLinCmt)[12] = tb.ndiff;
+  // 0 means every parameter: diffOrigin alone would turn all of them off
+  INTEGER(sLinCmt)[12] = (tb.ndiff & (diffHess - 1)) == 0 ? (tb.ndiff & ~diffOrigin) : tb.ndiff;
   // An expanded mix() has no mix() call left; its rx_mixsel_<k>_ selectors
   // carry the component count so the model still reads as a mixture (mixest
   // supplied per individual, mixnum reporting the count).
