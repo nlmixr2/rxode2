@@ -34,6 +34,13 @@
   need no dosed copies.  Records these methods refused or got wrong are served for the states' own gradients as well: a
   compartment-off record with a modeled `f()`, `alag()`, `rate()` or `dur()`, and an infusion that a reset cancels.
 
+- The seeded adjoints read each derivative where the solve read the value.  After a time reset (`evid = 3`) the
+  backward pass evaluates the model on the clock of that part of the solve, and `"liblsodaadj"` places the segment
+  after the reset where the reset record is; gradients of models that read time there were wrong.  The `f()`
+  derivative of a dose uses the covariates of its own record, a comparison in `f()`, `alag()`, `rate()` or `dur()` has
+  a derivative of 0 as in the forward event sensitivities, and a lagged dose that lands on a midpoint or tied-record
+  jump of its `f()` is declined.  `"abs"` and `"cvodesadj"` decline a model whose tangent states move at its doses.
+
 - The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
   the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
   engine.
