@@ -1471,8 +1471,8 @@
 #' @param f,lag the modifiers by state (`NULL`: none).
 #' @param known names of the states and directions, which are no covariates.
 #' @return four lists by state, further `mods` of `.rxAdjointHvpText()`: the first to third
-#'   time derivative of `f()`, and its flags: 1 it reads the dose history, 2 a derivative
-#'   cannot be written, 4 it may read a covariate.  `NULL` when no `f()` needs them.
+#'   time derivative of `f()`, and its flags: 8 always, 1 it reads the dose history, 2 a
+#'   derivative cannot be written, 4 it may read a covariate.  `NULL` when no `f()` needs them.
 #' @noRd
 .rxAdjTimeMods <- function(f, lag, known) {
   .r <- lapply(1:4, function(.k) stats::setNames(vector("list", length(f)), names(f)))
@@ -1488,7 +1488,7 @@
         .r[[.k]][[.s]] <- .p$d[[.k]]
       }
     }
-    .r[[4L]][[.s]] <- symengine::S(.p$history + 2L * .bad + 4L * .cov)
+    .r[[4L]][[.s]] <- symengine::S(8L + .p$history + 2L * .bad + 4L * .cov)
   }
   if (all(vapply(.r[[4L]], is.null, NA))) {
     return(NULL)
