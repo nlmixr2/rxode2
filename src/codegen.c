@@ -1243,9 +1243,6 @@ static void cgUseBegin(int show_ode) {
   if (!_cgKeepAll) _cgUse = use;
 }
 
-// The states of a matExp() model: its compartments less a cmt() of an assigned
-// variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
-// the rate matrix and forcing vector.
 // A sensitivity state without an initial condition of its own, of a state that
 // has one: its initial condition is zero and has to be set wherever inis() sets
 // the parent (a steady-state search starts from a state that is not zeroed)
@@ -1274,6 +1271,9 @@ static void inisWriteState(int i) {
   sAppendN(&sbOut,  ");\n", 3);
 }
 
+// The states of a matExp() model: its compartments less a cmt() of an assigned
+// variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
+// the rate matrix and forcing vector.
 static inline int mexpNState(void) {
   int n = 0;
   for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
