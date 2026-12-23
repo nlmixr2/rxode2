@@ -310,4 +310,17 @@ rxTest({
       et(.obs + 3)
     .checkAs(.const, .p, .ev, ssReset = TRUE, ssAtol = 1e-11, ssRtol = 1e-11, meths = .meths)
   })
+
+  test_that("an ss = 1 and an ss = 2 infusion at one time: each is reversed with its own regimen", {
+    .ev <- data.frame(
+      time = c(2.5, 2.5, .obs + 3),
+      evid = c(1, 1, 0, 0, 0, 0),
+      amt = c(40, 40, 0, 0, 0, 0),
+      rate = c(40 / 3, 40 / 3, 0, 0, 0, 0),
+      ii = c(12, 8, 0, 0, 0, 0),
+      ss = c(1, 2, 0, 0, 0, 0),
+      cmt = c("central", "depot", "depot", "depot", "depot", "depot")
+    )
+    .checkAs(.rcpt, .pRcpt, .ev, ssAtol = 1e-11, ssRtol = 1e-11)
+  })
 })

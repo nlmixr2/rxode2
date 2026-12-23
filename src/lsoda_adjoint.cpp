@@ -1438,17 +1438,19 @@ static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *
   rxMemAssign(adjointSweep, R.xssJ, sp.J(), sp.J() + sp.nJ);
   R.cont = xk.invT(R.xssJ.data(), R.MiS, &R.unread);
 }
-// every other ss = 2 regimen gets a record (a repeat shares one)
+// every other ss = 2 regimen gets a record (a repeat shares one), and with ss = 2 doses every ss = 1 one too: the
+// first record can be an ss = 2 regimen's, also next to an ss = 1 dose of its time
 template <class B>
 static bool lsSsBuildMore(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec, int nBase, B build) {
-  bool ok = true;
+  bool ok = true, any2 = false;
+  for (const lsSsSnap &S : _lsSsAll) any2 = any2 || S.ss2;
   for (size_t q = 0; ok && q < _lsSsAll.size(); ++q) {
     const lsSsSnap &S = _lsSsAll[q];
-    if (!S.ss2 || S.reg.kind == 0 || snapRec[q] >= 0 || (int)S.y0.size() < nBase) continue;
+    if (!any2 || S.reg.kind == 0 || snapRec[q] >= 0 || (int)S.y0.size() < nBase) continue;
     for (size_t r = 0; r < q && snapRec[q] < 0; ++r)
-      if (snapRec[r] >= 0 && lsSs2Same(_lsSsAll[r], S, nBase)) snapRec[q] = snapRec[r];
+      if (snapRec[r] >= 0 && _lsSsAll[r].ss2 == S.ss2 && lsSs2Same(_lsSsAll[r], S, nBase)) snapRec[q] = snapRec[r];
     if (snapRec[q] >= 0) continue;
-    lsSsRegLoad(S.reg); _lsSsT = S.t; _lsSsIdx = S.idx; _lsSsNi = S.ni; _lsSsIs2 = 1;
+    lsSsRegLoad(S.reg); _lsSsT = S.t; _lsSsIdx = S.idx; _lsSsNi = S.ni; _lsSsIs2 = S.ss2;
     recs.emplace_back(); recs.back().snap = &_lsSsAll[q];
     ok = build(recs.back(), S.y0.data());
     snapRec[q] = (int)recs.size() - 1;
