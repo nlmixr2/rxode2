@@ -2127,7 +2127,7 @@ static std::vector<char> etTransGuessSplit(const std::vector<int> &id, const std
 // false), and for the doses another split directive marked, the records do
 template <class CopyEvid>
 static std::vector<char> etTransSplitDone(bool known, const std::vector<int> &mark, int splitId,
-                                          const std::vector<int> &idxInput, const std::vector<int> &inEvid,
+                                          const std::vector<int> &idxInput, const IntegerVector &inEvid,
                                           const std::vector<int> &id, const std::vector<double> &time,
                                           const std::vector<int> &evid, const std::vector<double> &amt,
                                           const IntegerVector &cmts, const std::vector<int> &promote,
