@@ -2149,7 +2149,7 @@
 }
 
 ## The methods whose seeded sweep reverses the event jumps of tangent states (src/adjTanJump.h).
-.rxAdjointTanJumpMethods <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
+.rxAdjointTanJumpMethods <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s", "rk4s", "dop853s+ros4s")
 
 ## Stiff (Rosenbrock / implicit-RK) adjoint methods: those needing the analytic
 ## Jacobian, so the expansion must be built with stiff=TRUE.  The dop853s+ros4s
