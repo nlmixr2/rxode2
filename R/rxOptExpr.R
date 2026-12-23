@@ -1580,7 +1580,48 @@ rxOptExpr <- function(
     }
     .cur <- .nxt
   }
-  .cur
+  .rxIniKeepExpr(.cur, x)
+}
+
+.rxIsNumText <- function(txt) {
+  !is.na(suppressWarnings(as.numeric(txt)))
+}
+
+# the right-hand sides of the initial conditions `state(0)=` in the lines of a model text, named by the line's index
+.rxIniRhs <- function(lines) {
+  .w <- grep("^\\s*[A-Za-z.][A-Za-z0-9_.]*\\(0\\)\\s*(=|<-)", lines)
+  .rhs <- trimws(sub(";\\s*$", "", sub("^[^=<]*(=|<-)", "", lines[.w])))
+  data.frame(line = .w, state = trimws(sub("\\(0\\).*$", "", lines[.w])), rhs = .rhs)
+}
+
+# An initial condition written as an expression must stay one when it simplifies to a number (`0*tb` to 0): the
+# generated inis() assigns expressions, and assigns them again when a steady-state dose starts its search, while a
+# numeric x(0) is only the value at the start of the solve.  Folding it would keep the state's old value there.
+.rxIniKeepExpr <- function(txt, orig) {
+  if (!is.character(txt) || length(txt) != 1L) {
+    return(txt)
+  }
+  .l <- strsplit(txt, "\n", fixed = TRUE)[[1]]
+  .new <- .rxIniRhs(.l)
+  .new <- .new[.rxIsNumText(.new$rhs), ]
+  if (nrow(.new) == 0L) {
+    return(txt)
+  }
+  .old <- .rxIniRhs(strsplit(if (is.character(orig)) paste(orig, collapse = "\n") else rxNorm(orig), "\n")[[1]])
+  .old <- .old[.old$state %in% .new$state & !.rxIsNumText(.old$rhs), ]
+  if (nrow(.old) == 0L) {
+    return(txt)
+  }
+  for (.i in which(.new$state %in% .old$state)) {
+    .k <- .new$line[.i]
+    .l[.k] <- paste0(
+      .new$state[.i],
+      "(0)=",
+      .old$rhs[match(.new$state[.i], .old$state)],
+      if (endsWith(.l[.k], ";")) ";"
+    )
+  }
+  paste(.l, collapse = "\n")
 }
 
 # the most common-subexpression passes rxOptExpr() makes

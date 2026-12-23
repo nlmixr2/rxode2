@@ -85,6 +85,13 @@ rxTest({
       num(0)=0"
     .x <- .rxAdjointExpand(.txt, c("ka", "k"))
     expect_match(.x$text, "was\\(0\\)=0\\+0\\*")
+    # in every route a text takes: normalized, optimized (also twice), pruned
+    .routes <- list(
+      norm = rxNorm(rxModelVars(.x$text)),
+      opt = suppressMessages(rxOptExpr(.x$text)),
+      opt2 = suppressMessages(rxOptExpr(suppressMessages(rxOptExpr(.txt)))),
+      prune = rxPrune(.txt)
+    )
     .ev <- et(amt = 1, cmt = "was") |>
       et(amt = 1, cmt = "num") |>
       et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |>
@@ -92,6 +99,11 @@ rxTest({
     .s <- as.data.frame(rxSolve(rxode2(.txt), .ev, params = c(ka = 1.2, k = 0.3)))
     .a <- as.data.frame(rxSolve(rxode2(.x$text), .ev, params = c(ka = 1.2, k = 0.3), method = "liblsodaadj"))
     expect_equal(.s$was, c(1, 0, 0))
+    for (.r in names(.routes)) {
+      .q <- as.data.frame(rxSolve(rxode2(.routes[[.r]]), .ev, params = c(ka = 1.2, k = 0.3)))
+      expect_equal(.q$was, .s$was, info = .r)
+      expect_equal(.q$num, .s$num, info = .r)
+    }
     expect_equal(.s$num, c(1, 1, 1))
     expect_equal(.a$was, .s$was)
     expect_equal(.a$num, .s$num)

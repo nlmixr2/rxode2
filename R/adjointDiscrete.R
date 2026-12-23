@@ -354,7 +354,6 @@
   .isStrP <- names(.prior) %in% names(mv$strAssign)
   .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
   .ini <- character(0)
-  .isNum <- function(.v) !is.na(suppressWarnings(as.numeric(.v)))
   # in the model's order: one initial condition may read another's state
   .iniPos <- vapply(
     st,
@@ -368,10 +367,9 @@
     .iSE <- .rxAdjointGet(model, "rx_", .s, "_ini_0__")
     if (!is.null(.iSE)) {
       .rhs <- rxFromSE(.iSE)
-      # an expression that simplifies to a number stays an expression (`0*tb`): inis() assigns those again at a
-      # steady-state dose, a numeric x(0) not
-      .rhs0 <- if (is.finite(.iniPos[[.s]])) sub("^[^=]*=", "", .norm[.iniPos[[.s]]]) else "0"
-      if (length(mv$params) > 0L && .isNum(.rhs) && !.isNum(sub(";\\s*$", "", .rhs0))) {
+      # an expression that simplifies to a number has to stay an expression (.rxIniKeepExpr())
+      .rhs0 <- if (is.finite(.iniPos[[.s]])) .rxIniRhs(.norm[.iniPos[[.s]]])$rhs else "0"
+      if (length(mv$params) > 0L && .rxIsNumText(.rhs) && !.rxIsNumText(.rhs0)) {
         .rhs <- sprintf("%s+0*%s", .rhs, mv$params[1])
       }
       .ini <- c(.ini, sprintf("%s(0)=%s", .s, .rhs))
