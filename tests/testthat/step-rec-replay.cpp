@@ -17,14 +17,15 @@ static void replayTakes(IntegerVector &out) {
     out[1] = !p.take(d, 0.0, 1.0, y, 2, ys) && y[1] == 9.0; }       // second component differs: refused, y untouched
   out[2] = r.bytes() >= 8 * (r.yStart.capacity() + r.yEnd.capacity()) + sizeof(rxStepSeg);   // segment storage counted
 }
-// refusals and the key: records with a missing segment, short or miscounted storage, or another key
+// the record above with a second step and segment [1, 2]
+static void two(rxStepRec &q) {
+  q.s = 1; q.nq = 1; q.ny = 2; q.t0 = {0.0, 1.0}; q.h = {1.0, 1.0}; q.a = {1.0, 0.5};
+  q.seg.push_back({0.0, 1.0, 0, 1}); q.seg.push_back({1.0, 2.0, 1, 2});
+  q.yStart.assign(ys0, ys0 + 2); q.yStart.insert(q.yStart.end(), ys1, ys1 + 2);
+  q.yEnd.assign(ye, ye + 2); q.yEnd.insert(q.yEnd.end(), ye1, ye1 + 2);
+}
+// refusals: records with a missing segment, or short or miscounted storage
 static void replayRefusals(IntegerVector &out) {
-  auto two = [&](rxStepRec &q) {   // the record above with a second step and segment [1, 2]
-    q.s = 1; q.nq = 1; q.ny = 2; q.t0 = {0.0, 1.0}; q.h = {1.0, 1.0}; q.a = {1.0, 0.5};
-    q.seg.push_back({0.0, 1.0, 0, 1}); q.seg.push_back({1.0, 2.0, 1, 2});
-    q.yStart.assign(ys0, ys0 + 2); q.yStart.insert(q.yStart.end(), ys1, ys1 + 2);
-    q.yEnd.assign(ye, ye + 2); q.yEnd.insert(q.yEnd.end(), ye1, ye1 + 2);
-  };
   // a segment that does not match is skipped and the replay goes on from a later one that does
   { rxStepRec r2; two(r2); Dst d; rxStepReplay p; p.R = &r2; double y[2] = {9, 9};
     bool miss = !p.take(d, 0.5, 1.0, y, 2, ys0);                    // no such segment: a miss
@@ -46,6 +47,8 @@ static void replayRefusals(IntegerVector &out) {
   { rxStepRec r6; two(r6); r6.J = {1.0, 2.0, 3.0}; r6.jc = 3;
     Dst d; rxStepReplay p; p.R = &r6; double y[2] = {9, 9};
     out[7] = !p.take(d, 0.0, 1.0, y, 2, ys0) && p.failed; }
+}
+static void replayKey(IntegerVector &out) {
   // the key: the method, every value and the length must match; a record without one matches nothing
   { rxStepRec r7; const double k1[2] = {1.0, 2.0}, k2[2] = {1.0, 2.5};
     bool none = !r7.keyIs(0, k1, 0);
@@ -59,5 +62,6 @@ IntegerVector stepRecReplayDrive() {
   IntegerVector out(9);
   replayTakes(out);
   replayRefusals(out);
+  replayKey(out);
   return out;
 }

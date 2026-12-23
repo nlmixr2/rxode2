@@ -128,7 +128,15 @@ static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_op
 
 // Thread-local recording state (serial per subject; par is P6).
 // (one thread_local object: each access to a thread_local from a shared library is a call, so a hook takes one reference)
+struct lsAdjTlsT;
+static std::mutex lsAdjThreadsMu;
+static std::vector<lsAdjTlsT *> lsAdjThreads;   // every live thread's: the end of a fit frees their buffers
 struct lsAdjTlsT {
+  lsAdjTlsT() { std::lock_guard<std::mutex> lk(lsAdjThreadsMu); lsAdjThreads.push_back(this); }
+  ~lsAdjTlsT() {
+    std::lock_guard<std::mutex> lk(lsAdjThreadsMu);
+    lsAdjThreads.erase(std::remove(lsAdjThreads.begin(), lsAdjThreads.end(), this), lsAdjThreads.end());
+  }
   bool active = false; int nbase = 0;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
@@ -283,6 +291,11 @@ static void lsKeepSetLay(const int *lay) {
   lsKeepLayOn = lay != NULL;
   if (lay != NULL) std::copy(lay, lay + RXADJ_LAY_N, lsKeepLay);
 }
+static void lsKeepFree() {   // the slots go with their size; each thread's buffers here
+  rxStepKeepCtl(0, 0, NULL);
+  std::lock_guard<std::mutex> lk(lsAdjThreadsMu);
+  for (lsAdjTlsT *T : lsAdjThreads) { lsKeepSlot none; lsKeepSwap(none, *T); }
+}
 // est's control of the kept forward records: what = 0 size to sub subjects (0: the fit is over, all
 // memory of the records is freed), 1 the adjoint layout of the solve (lay,
 // NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub may replay its record (lay
@@ -300,7 +313,7 @@ extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
   if (what == 0) {   // (a new objective: nothing kept earlier is replayed)
     for (lsKeepSlot &K : lsKeepStore) K.valid = false;
     const size_t n = (size_t)std::max(sub, 0);
-    if (n == 0) rxStepKeepCtl(0, 0, NULL);
+    if (n == 0) lsKeepFree();
     rxMemResize(adjointSweep, lsKeepStore, n);
     rxMemAssign(adjointSweep, lsKeepAllow, n, 0);
     rxMemAssign(adjointSweep, lsKeepDone, n, 0);
