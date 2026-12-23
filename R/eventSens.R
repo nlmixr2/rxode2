@@ -78,13 +78,16 @@
   if (length(.as) == 0L || grepl("(^|\n)\\s*(split[A-Za-z]+\\(|(f|alag|lag|rate|dur)\\(\\s*rx_as_)", text)) {
     return(NULL)
   }
-  .st <- setdiff(states, .as)
-  .g <- expand.grid(state = .st, param = params, stringsAsFactors = FALSE)
-  .m <- match(.as, paste0("rx_as_", .g$state, "_", .g$param))
-  if (anyNA(.m)) {
+  # names with "_" read as the C side reads them (sensBaseDe()): the longest state that fits
+  .st <- setdiff(states, c(.as, states[startsWith(states, "rx__sens_")]))
+  .st <- .st[order(nchar(.st), decreasing = TRUE)]
+  .core <- substring(.as, 7L)
+  .state <- vapply(.core, function(.n) .st[startsWith(.n, paste0(.st, "_"))][1L], character(1), USE.NAMES = FALSE)
+  .param <- substring(.core, nchar(.state) + 2L)
+  if (anyNA(.state) || !all(.param %in% params)) {
     return(NULL)
   }
-  data.frame(sens = .as, .g[.m, ], row.names = NULL, stringsAsFactors = FALSE)
+  data.frame(sens = .as, state = .state, param = .param, stringsAsFactors = FALSE)
 }
 
 #' Split a second-order sensitivity state name into (state, p, q)

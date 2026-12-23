@@ -316,7 +316,8 @@
       return(NULL)
     }
     # the solve books a dose before it reads its f(): the last dose is the dose itself
-    .own <- grepl(paste0("^(tlast|tad)0?\\((NaN|NA|", .rxSEres(.st[.k]), ")?\\)$"), .calls[[.k]])
+    .esc <- gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", .rxSEres(.st[.k]))
+    .own <- grepl(paste0("^(tlast|tad)0?\\((NaN|NA|", .esc, ")?\\)$"), .calls[[.k]])
     c(
       as.character(1L + 2L * .hist + 4L * .no + 8L * !all(.own)),
       if (.no) "1" else .dist(list(kink = .kink, covs = .p[[1L]]$covs, covNo = .p[[1L]]$covNo), 10L),
