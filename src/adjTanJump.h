@@ -100,11 +100,13 @@ static bool rxAdjPlainDoses(rx_solving_options_ind *ind) {
 // what a seeded solve does with the eta tangents, known before it starts
 struct rxAdjTanUse {
   // Without a dosing modifier (op->adjoint & 8: the f() rows are zeros) and with plain doses only nothing jumps the
-  // tangents: the solve is one without event sensitivities.  dosMod: the records have a term
+  // tangents: the solve is one without event sensitivities.  dosMod: the records have a term (without a modifier: a
+  // replace, multiply or compartment-off record maps the tangents)
   bool plain, dosMod;
   rxAdjTanUse(const rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind) :
     plain((op->adjoint & 8) != 0 && rx->nMtime == 0 && rxAdjPlainDoses(ind)),
-    dosMod(!plain && (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0)) {}
+    dosMod(!plain && (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0 ||
+                      ((op->adjoint & 4) != 0 && !rxAdjPlainDoses(ind)))) {}
   // why a subject whose model has tangents that no event sensitivity moves cannot be served (NULL: it can)
   const char *noJump(const rx_solving_options *op, rx_solving_options_ind *ind, const rxAdjTanLay &L) const {
     if ((op->adjoint & 4) == 0 || plain || L.on() || !rxAdjHasMult(ind, true)) return NULL;

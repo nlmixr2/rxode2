@@ -5054,7 +5054,9 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
   if (!h->sp.init(ind, cSub, nBase, np, eff) || h->sp.nB != nBase) return NULL;
   const int o6[6] = {op->adjDfOff, op->adjDlagOff, op->adjDrateOff, op->adjDx0Off, op->adjFxOff, op->adjFpOff};
   int mx = std::max(op->nlhs, 0);
-  for (int b = 0; b < 6; ++b) { h->sp.off[b] = o6[b]; mx = std::max(mx, o6[b] + nBase * std::max(nBase, np)); }
+  for (int b = 0; b < 6; ++b) {   // (drate, b = 2: rate() rows, then dur() rows)
+    h->sp.off[b] = o6[b]; mx = std::max(mx, o6[b] + nBase * std::max(nBase, (b == 2 ? 2 : 1) * np));
+  }
   h->sp.nBaseL = nBase;
   h->jpOff = op->adjJpOff; h->jyOff = op->adjJyOff; h->nB = nBase; h->np = np;
   h->snapAlloc(ind);

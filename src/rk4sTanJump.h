@@ -109,7 +109,8 @@ struct rk4sTanEng : rk4sTan {
   }
   // the end of the solve, of nStep steps: makes the list.  Returns why the subject cannot be served (NULL: it can)
   const char *finish(size_t nStep, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
-    if (!on) return NULL;
+    if (!on) return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
+      "a dose pushed by the model during the solve moves the eta tangents";
     log.reset();
     jl.build(eff, rxNewindFirst(ind) == 2);
     if (!jl.winOk && left) return "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
@@ -209,6 +210,10 @@ struct rk4sTanEng : rk4sTan {
       rxMemAssign(adjointSweep, A, eff, 0.0);
       at(cur, rec[cur].post, [&] {
         rk4s_eval_jac(cSub, t, y, nBase, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, &o[0], &o[nx]); });
+      for (int s = 0; s < nBase; ++s) if (isOff(cur, s, true)) {   // (held in the solve)
+        std::fill_n(&o[(size_t)s * nBase], nBase, 0.0);
+        std::fill_n(&o[nx + (size_t)s * np], np, 0.0);
+      }
     });
   }
   template <class Fn> void eachJ(const std::vector<double> &J, int s, Fn &&fn) const {

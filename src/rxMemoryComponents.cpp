@@ -333,10 +333,10 @@ NumericVector rxMemoryAdjCompanion_(SEXP mv, int method) {
   if (rxode2AdjLayout(mv, method, lay) != 0 || lay[0] != 2) return ret;
   const int nb = lay[1], np = lay[2];
   CharacterVector lhs = VECTOR_ELT(mv, RxMv_lhs);
-  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np), dJ/dtheta, dJ/dy
+  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np) (the third, drate: 2 np), dJ/dtheta, dJ/dy
   const int o6[6] = {lay[5], lay[11], lay[12], lay[15], lay[3], lay[4]};
   double mx = (double)lhs.size();
-  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, np));
+  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, (b == 2 ? 2 : 1) * np));
   if (lay[6] >= 0) mx = std::max(mx, (double)lay[6] + (double)nb * nb * np);
   if (lay[7] >= 0) mx = std::max(mx, (double)lay[7] + (double)nb * nb * nb);
   ret[0] = nb; ret[1] = np; ret[2] = mx + 1.0;
