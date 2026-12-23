@@ -1465,12 +1465,14 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
 // (n0 = nu of x_c, n_d = nu of S_d, G_e = n0 S_e + sum_d n_d T_de, Q_e = sum_d n_d m_de), and the costate goes back
 // by nu-_{x_c} = m nu+_{x_c} + sum_d m_d n_d.  The first part is doseX's contraction of the companion's F rows
 // (dosePrep); the rest is rank-structured and formed per pair (multX).  lsMultPrep: 0 the F rows of c are absent (the
-// first-order scaling of mapX is exact), 1 ready, -1 not formed (a tangent the second-order terms need is not
-// carried)
+// first-order scaling of mapX is exact), 1 ready, -1 not formed (a tangent the jump feeds is not carried).  T_de enters
+// only times n_d: a layout that does not carry it (noT) has every term where the costate of S_d is zero
 struct lsMultT {
   int c = -1; double X = 0.0, raw = 0.0;
   std::vector<int> fam, famS;   // the directions whose tangent of c is a base state, and that state
   std::vector<double> m, m2, S, T;   // m_d, m_de, S_d, T_de (T by the family's index)
+  std::vector<char> noT;   // (by the family's index) a T_de of the direction is not carried
+  std::vector<int> deep;   // the T_de that are base states: no term is formed for a costate of theirs
 };
 // the tangent of base-or-recorded state v along direction d (-1: none)
 static inline int lsMultTan(const lsAdjPr &pr, int d, int v) {
@@ -1506,19 +1508,17 @@ static bool lsMultDirs(const lsAdjPr &pr, const std::vector<double> &zp, const s
   }
   return true;
 }
-// T_de of the family, by either order of the directions (false: needs a base tangent of a base tangent, or one that is
-// carried by neither order)
-static bool lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c, lsMultT &mlt) {
+// T_de of the family, by either order of the directions; which of them are not carried and which are base states
+static void lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c, lsMultT &mlt) {
   const int nb = pr.nB, nd = pr.nDir;
   auto zv = [&](int i) { return i >= 0 && i < (int)zp.size() ? zp[i] : 0.0; };
   for (int f = 0; f < (int)mlt.fam.size(); ++f) for (int e = 0; e < nd; ++e) {
     const int t1 = lsMultTan(pr, e, mlt.famS[f]), se = lsMultTan(pr, e, c), t2 = lsMultTan(pr, mlt.fam[f], se);
-    if ((t1 >= 0 && t1 < nb) || (t2 >= 0 && t2 < nb)) return false;   // (fourth derivatives)
-    if (t1 >= 0) mlt.T[(size_t)f * nd + e] = zv(t1);
-    else if (t2 >= 0) mlt.T[(size_t)f * nd + e] = zv(t2);
-    else if (se >= 0) return false;   // (both are carried, neither second-order tangent is)
+    if (t1 >= 0 && t1 < nb) mlt.deep.push_back(t1);
+    if (t2 >= 0 && t2 < nb) mlt.deep.push_back(t2);
+    if (t1 >= 0 || t2 >= 0) mlt.T[(size_t)f * nd + e] = zv(t1 >= 0 ? t1 : t2);
+    else if (se >= 0) mlt.noT[f] = 1;   // (both are carried, neither second-order tangent is)
   }
-  return true;
 }
 // Tp: the recorded states before each record
 static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int rec, const lsAdjTlsT &Tp, int nBase,
@@ -1533,8 +1533,11 @@ static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int
   mlt.c = c; mlt.raw = raw; mlt.X = (*zp)[c];
   rxMemAssign(adjointSweep, mlt.m, nd, 0.0); rxMemAssign(adjointSweep, mlt.m2, (size_t)nd * nd, 0.0);
   rxMemAssign(adjointSweep, mlt.S, nd, 0.0); rxMemAssign(adjointSweep, mlt.T, (size_t)nd * nd, 0.0);
-  mlt.fam.clear(); mlt.famS.clear();
-  return lsMultDirs(pr, *zp, g1, g2, c, mlt) && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
+  mlt.fam.clear(); mlt.famS.clear(); mlt.deep.clear();
+  if (!lsMultDirs(pr, *zp, g1, g2, c, mlt)) return -1;
+  rxMemAssign(adjointSweep, mlt.noT, mlt.fam.size(), 0);
+  lsMultSecond(pr, *zp, c, mlt);
+  return 1;
 }
 
 extern int lsAdjUnver_global;
@@ -2316,7 +2319,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
   std::vector<double *> prK;           // the sets' pair rows of the pass (empty: none)
-  bool prBad = false;
+  bool prBad = false, muBad = false;   // the pass's pair rows / its parameter quadratures lack a term
   std::vector<int> lsUns;
   double lsXexMin = 0.0;   // the most negative h J_cc over the steps transposed as executed (the check's gate)
   if (!lsSeeded && !lsForce) {
@@ -3333,7 +3336,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (blocks && virt) sp.fill(lhs);
       };
       // pair rows of this pass (one per set): a set's step vector on the base layout is read from its vectors
-      prK.clear(); prBad = false;
+      prK.clear(); prBad = muBad = false;
       if (pr.on && lsPc.row != NULL && !infBuilt) infBuild();
       if (pr.on && lsPc.row != NULL) {
         for (int k = 0; k < nSet; ++k) prK.push_back(lsPc.row + (size_t)k * pr.npr);
@@ -3399,11 +3402,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           rxMemAssign(adjointSweep, mxGv, nd, 0.0); rxMemAssign(adjointSweep, mxQv, nd, 0.0);
           const double n0 = valZ(P, V, k, mlt.c);
           double s = n0 * mlt.X;
+          for (int t : mlt.deep) if (valZ(P, V, k, t) != 0.0) prBad = muBad = true;
           for (int e = 0; e < nd; ++e) mxGv[e] = n0 * mlt.S[e];
           for (size_t f = 0; f < mlt.fam.size(); ++f) {
             const int d = mlt.fam[f];
             const double nf = valZ(P, V, k, mlt.famS[f]);
             if (nf == 0.0) continue;
+            if (mlt.noT[f]) prBad = true;
+            muBad = true;   // (the parameter terms of the tangent's jump, nf (m_p S_d + m_dp X), are not formed)
             s += nf * mlt.S[d]; mxPhi[k] += mlt.m[d] * nf;
             if (par[d] >= 0 && par[d] < nh1 - 3) dpW[1 + par[d]] += mlt.raw * nf * mlt.X;
             for (int e = 0; e < nd; ++e) {
@@ -3902,8 +3908,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;
             // (the lag of c reads a direction / a tangent the terms need is not carried)
             if (E.type == 6 && prOn && (mrc < 0 || !multPlain(E.cmt))) prBad = true;
-            // (the first-order parameter terms of the tangents' jump are not formed)
-            if (mrc > 0 && np > 0 && !mlt.fam.empty()) spBad = true;
             // (not formed: the costate of x_c lacks sum_d m_d nu_{S_d} and those parameter terms wherever a recorded
             // tangent of x_c has a costate)
             if (mrc < 0 && np > 0 && E.cmt < (int)lsFam.size())
@@ -4241,7 +4245,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (size_t q = 0; q < nStep; ++q) { if (LSs[q].chord) ++nCh; nIt += LSs[q].nIt; }
           inf[0] = (double)nStep; inf[1] = (double)nCh; inf[2] = (double)(nExec - nExec0); inf[3] = (double)nIt;
           inf[4] = lsXexMin; inf[5] = 0.0; inf[6] = 0.0; inf[7] = 0.0; } }
-      if (spBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
+      if (spBad || muBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
       if (prOn && (prBad || spBad || prEvBad)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
       prK.clear();
     };

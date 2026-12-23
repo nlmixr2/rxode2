@@ -192,7 +192,7 @@ rxTest({
     expect_true(all(is.na(.run(.Mf, .p3[1, ], .evS)$pair[[1]])))
   })
 
-  test_that("a multiply record with parameters in the layout (np > 0): the first-order gradient is exact, pair rows NA where F reads a direction", {
+  test_that("a multiply record with parameters in the layout (np > 0): the first-order gradient is exact, pair rows formed", {
     # (the layout is the plain expansion: z = x and its eta tangents as plain states, the cover on x)
     # (F with and without the parameter in it: raw F_p x is the term of the replayed pre-record state)
     for (.Fd in c("f(depot) = exp(0.5*eka - 0.3*ecl)", "f(depot) = exp(0.5*eka - 0.3*ecl + 0.4*tka)")) {
@@ -250,9 +250,12 @@ rxTest({
       }
       # F reads the directions (the depot): the multiply's first-order term raw F_p x (the replayed pre-record state)
       .evD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
-      expect_true(all(is.na(.chk(.evD)$pairK[[1]][[1]])))
-      # seeds on the depot's tangents: its jump's first-order terms are not formed, so NA rather than a wrong number
-      expect_true(all(is.na(.go(.evD, matrix(rnorm(24), 4, 6))$grad[[1]][[1]])))
+      expect_true(all(is.finite(.chk(.evD)$pairK[[1]][[1]])))
+      # seeds on the depot's tangents: its jump's first-order terms are not formed, and its rows need the second-order
+      # tangents this layout does not carry, so NA rather than a wrong number
+      .rS <- .go(.evD, matrix(rnorm(24), 4, 6))
+      expect_true(all(is.na(.rS$grad[[1]][[1]])))
+      expect_true(all(is.na(.rS$pairK[[1]][[1]])))
       # a second multiply, one before the dose has gone
       .evD2 <- et(amt = 100, cmt = "depot") |>
         et(time = 0.5, evid = 6, amt = 0.7, cmt = "depot") |>
@@ -268,6 +271,198 @@ rxTest({
         et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
         et(c(1, 4, 8, 12))
       expect_true(all(is.na(.chk(.evS)$pairK[[1]][[1]])))
+    }
+  })
+
+  test_that("a multiply record with parameters in the layout (np > 0): the pair rows agree with the forward sensitivities (#2963)", {
+    # z = (x, S) or (x, S, T) as plain states: T, the tangents of S, are what a seed on S needs.  No event sensitivity
+    # reaches a plain state, so the records' jumps of S and T are records of their own (numbers at this parameter set)
+    .p <- .p3[1, ]
+    .z1 <- c(.st, as.vector(outer(.st, .eta, function(.x, .l) paste("rx_as", .x, .l, sep = "_"))))
+    .z2 <- c(.z1, as.vector(outer(.z1[-seq_along(.st)], .eta, paste, sep = "_")))
+    # tan(z state) along an eta: the state's name, or NA past `z`
+    .tn <- function(.v, .d, z) {
+      .t <- paste0(if (.v %in% .st) "rx_as_", .v, "_", .d)
+      if (.t %in% z) .t else NA_character_
+    }
+    .text2 <- function(.F) {
+      .l <- strsplit(.zText(.F), "\n", fixed = TRUE)[[1]]
+      .rhs <- stats::setNames(sub("^[^=]*= ", "", .l[startsWith(.l, "d/dt")]), .z1)
+      .t <- unlist(lapply(.eta, function(.d) {
+        vapply(
+          .z1[-seq_along(.st)],
+          function(.v) {
+            .e <- parse(text = .rhs[[.v]])[[1]]
+            .r <- .dp(D(.e, .d))
+            for (.j in intersect(all.vars(.e), .z1)) {
+              .r <- sprintf("%s + (%s)*%s", .r, .dp(D(.e, .j)), .tn(.j, .d, .z2))
+            }
+            sprintf("d/dt(%s) = %s", .tn(.v, .d, .z2), .r)
+          },
+          ""
+        )
+      }))
+      paste(c(.l[!startsWith(.l, "f(")], .t, .F), collapse = "\n")
+    }
+    .obs <- c(1, 2, 4, 8, 12)
+    .rows <- function(time, evid, amt, cmt) data.frame(time = time, evid = evid, amt = amt, cmt = cmt)
+    # the records `d` with those of the tangents after each: `M$fw` gives x and S before a multiply
+    .jumps <- function(M, .F, d, z) {
+      .fe <- lapply(stats::setNames(.st, .st), function(.c) {
+        .w <- grep(paste0("^f\\(", .c, "\\)"), .F, value = TRUE)
+        parse(text = if (length(.w)) sub("^[^=]*= ", "", .w) else "1")[[1]]
+      })
+      do.call(
+        rbind,
+        lapply(seq_len(nrow(d)), function(.i) {
+          .c <- d$cmt[.i]
+          .v <- function(...) {
+            .e <- .fe[[.c]]
+            for (.w in c(...)) .e <- D(.e, .w)
+            d$amt[.i] * eval(.e, .p)
+          }
+          .mul <- d$evid[.i] == 6
+          .x <- if (.mul) {
+            .s <- as.data.frame(rxSolve(
+              M$fw,
+              .p,
+              rbind(d[seq_len(.i - 1L), ], .rows(d$time[.i], 0, 0, "central")),
+              method = "liblsoda",
+              atol = 1e-13,
+              rtol = 1e-13,
+              atolSens = 1e-13,
+              rtolSens = 1e-13
+            ))
+            .s[nrow(.s), ]
+          }
+          # a multiply: S+ = m S + m_l X, T+ = m T + m_l S_d + m_d S_l + m_ld X; a bolus: S+ = S + b_l, T+ = T + b_ld
+          .one <- function(.n, .add) {
+            if (is.na(.n)) {
+              return(NULL)
+            }
+            rbind(if (.mul) .rows(d$time[.i], 6, .v(), .n), .rows(d$time[.i], 1, .add, .n))
+          }
+          .X <- if (.mul) .x[[.c]] else 1
+          .S <- function(.l) if (.mul) .x[[.sn(.c, .l)]] else 0
+          .r <- d[.i, ]
+          for (.l in .eta) {
+            .r <- rbind(.r, .one(.tn(.c, .l, z), .v(.l) * .X))
+            for (.d in .eta) {
+              .r <- rbind(
+                .r,
+                .one(.tn(.tn(.c, .l, z), .d, z), .v(.l, .d) * .X + .v(.l) * .S(.d) + .v(.d) * .S(.l))
+              )
+            }
+          }
+          .r
+        })
+      )
+    }
+    .go <- function(M, .F, z, d, on) {
+      .x <- .rxAdjointExpand(
+        if (length(z) > length(.z1)) .text2(.F) else .zText(.F),
+        "tka",
+        slots = FALSE,
+        hvp = .eta,
+        outputs = c(o1 = "central"),
+        hess = TRUE
+      )
+      expect_identical(.x$np, 1L)
+      expect_identical(.x$st, z)
+      .mx <- rxode2(.x$text)
+      .jac <- c(list(model = .rxAdjointVjpModel(.mx, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
+      .tan <- t(vapply(
+        .eta,
+        function(.d) match(vapply(z, .tn, "", .d = .d, z = z), z, nomatch = 0L) - 1L,
+        integer(length(z))
+      ))
+      lapply(d, function(.d) {
+        .ev <- .jumps(M, .F, .d, z)
+        .ev <- rbind(.ev, .rows(.obs, 0, 0, "central"))
+        .ev <- .ev[order(.ev$time, .ev$evid == 0), ]
+        lapply(on, function(.on) {
+          .cv <- withr::with_seed(5, matrix(rnorm(length(.obs) * length(z)), length(.obs)))
+          .cv[, !(z %in% .on)] <- 0
+          .r <- .rxAdjointSeeded(
+            .mx,
+            .p,
+            .ev,
+            NULL,
+            1L,
+            method = "liblsodaadj",
+            atol = 1e-11,
+            rtol = 1e-11,
+            passes = list(list(.cv)),
+            jac = .jac,
+            pairs = list(
+              tan = .tan,
+              par = seq_along(.eta) - 1L,
+              all = TRUE,
+              outSeed = list(list(matrix(0, length(.obs), 1)))
+            )
+          )
+          .s <- as.data.frame(rxSolve(
+            M$fw3,
+            .p,
+            {
+              .e <- rbind(.d, .rows(.obs, 0, 0, "central"))
+              .e[order(.e$time, .e$evid == 0), ]
+            },
+            method = "liblsoda",
+            atol = 1e-13,
+            rtol = 1e-13,
+            atolSens = 1e-13,
+            rtolSens = 1e-13
+          ))
+          .ref <- vapply(
+            list(c(1L, 1L), c(1L, 2L), c(2L, 2L)),
+            function(.ab) {
+              sum(vapply(
+                seq_along(.z1),
+                function(.c) sum(.cv[, .c] * .s[[.d2(.c, .eta[.ab[1]], .eta[.ab[2]])]]),
+                0
+              ))
+            },
+            0
+          )
+          list(
+            grad = as.vector(.r$grad[[1]][[1]]),
+            pair = list(matrix(.r$pairK[[1]][[1]], 1)),
+            ref = list(matrix(.ref, 1))
+          )
+        })
+      })
+    }
+    .d1 <- .rows(c(0, 2), c(1, 6), c(100, 0.5), "depot")
+    .d <- list(
+      .d1,
+      # two multiplies, the second with a dose at its time; one on each compartment
+      .rows(c(0, 0.5, 3, 3), c(1, 6, 6, 1), c(100, 0.7, 0.5, 40), "depot"),
+      .rows(c(0, 0.5, 3), c(1, 6, 6), c(100, 0.7, 0.6), c("depot", "depot", "central")),
+      # at the last observation
+      .rows(c(0, 12), c(1, 6), c(100, 0.5), c("depot", "central"))
+    )
+    .Fs <- list(
+      "f(depot) = exp(0.5*eka - 0.3*ecl + 0.1*eka*ecl)",
+      c("f(depot) = exp(0.5*eka - 0.3*ecl + 0.4*tka*eka)", "f(central) = exp(0.2*ecl + 0.1*eka*ecl)")
+    )
+    for (.F in .Fs) {
+      .M <- .mk(.F)
+      # seeds on the model states
+      for (.r in .go(.M, .F, .z1, .d, list(.st))) {
+        .expectPairs(.r[[1]])
+        expect_true(is.finite(.r[[1]]$grad))
+      }
+      # seeds on the tangents too: the rows are formed, the gradient lacks the tangents' first-order terms (NA)
+      for (.r in .go(.M, .F, .z2, .d, list(.st, .z1))) {
+        .expectPairs(.r[[1]])
+        expect_true(is.finite(.r[[1]]$grad))
+        .expectPairs(.r[[2]])
+      }
+      # a seed on a second-order tangent of the multiplied compartment: neither
+      .r <- .go(.M, .F, .z2, list(.d1), list("rx_as_depot_eka_ecl"))[[1]][[1]]
+      expect_true(is.na(.r$grad))
+      expect_true(all(is.na(.r$pair[[1]])))
     }
   })
 
