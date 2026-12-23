@@ -20,6 +20,7 @@ struct rk4sTanEng : rk4sTan {
   int cSub, eff, nBase, np, nSet = 1;
   t_dydt dydt;
   bool on;                          // the records of this solve go through the list
+  bool rows;                        // it has a dosing modifier (without `on`: only the steady states use the list)
   bool left = false;                // (see leave())
   rxAdjRecList jl;
   rxAdjRecCtx cx;
@@ -36,10 +37,11 @@ struct rk4sTanEng : rk4sTan {
   std::vector<double> *lam = NULL; double *muP = NULL; int cur = -1;
 
   rk4sTanEng(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int cSub_, int eff_, t_dydt dydt_,
-             bool on_, const rxAdjTanLay &L) :
-    rx(rx_), op(op_), ind(ind_), cSub(cSub_), eff(eff_), nBase(op_->adjNbase), np(op_->adjNp), dydt(dydt_), on(on_),
+             bool on_, bool rows_, const rxAdjTanLay &L) :
+    rx(rx_), op(op_), ind(ind_), cSub(cSub_), eff(eff_), nBase(op_->adjNbase), np(op_->adjNp), dydt(dydt_), on(on_), rows(rows_),
     jl(rx_, op_, ind_, op_->adjNbase, L) {
-    if (on) { cx.init(ind, op); log.reset(new rxAdjLog::On(hits, ind)); }
+    if (op->adjoint != 0) log.reset(new rxAdjLog::On(hits, ind));
+    if (rows) cx.init(ind, op);
     for (int s = 0; L.on() && s < nBase; ++s) onOf.push_back(L.of(s));
     if (L.on()) rk4sOnOf = onOf.data();
   }
@@ -49,7 +51,7 @@ struct rk4sTanEng : rk4sTan {
   bool leave() override { return left = on; }
 
   // ---- the solve: around the record in place i, or (-1 - j) the pushed dose j ----
-  bool acts(int i) const { return on && (i < 0 || !isObs(getEvid(ind, ind->ix[i]))); }
+  bool acts(int i) const { return rows && (i < 0 || !isObs(getEvid(ind, ind->ix[i]))); }
   void before(int i, const double *y) {
     if (!acts(i)) return;
     std::vector<Rec> &v = i < 0 ? pushed : rec;
@@ -66,9 +68,15 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, r.z, y, y + nBase); rxAdjAddPending(ind, r.z);
     rxMemAssign(adjointSweep, r.ia, ind->InfusionRate, ind->InfusionRate + nBase);
     r.post = cx.snap();
+    if (!on) return;
     marks.push_back({step, t});
     rk4s_dose d; d.step = step; d.cmt = -1; d.amt = 0.0; d.type = 13; d.src = i; d.n0 = n0;
     doses.push_back(d);
+  }
+  // what the steady-state solve of the record in place i did (NULL: it is none, or gave no infusion)
+  const rxAdjHit *ssNow(int i) const {
+    const rxAdjHit *h = hits.hits.empty() ? NULL : &hits.hits.back();
+    return h != NULL && h->raw == ind->ix[i] && h->push1 >= 0 && h->ss.rateOn > 0.0 && h->ss.ii > 0.0 ? h : NULL;
   }
   // the entry of the list that stands for the record or pushed dose of d, whose own entries go away (own = false)
   int entryOf(const rk4s_dose &d, bool &own) const {
@@ -79,7 +87,7 @@ struct rk4sTanEng : rk4sTan {
     int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
     // a reset and a steady state are the engine's; what the latter ends is an entry behind those of the solve
     own = ev == 3 || rxAdjIsSs(wh0);
-    for (int e = n + (int)pushed.size(); own && ev != 3 && e < (int)jl.R.size(); ++e) if (jl.R[e].src == i) return e;
+    for (int e = n + (int)pushed.size(); own && ev != 3 && e < (int)jl.R.size(); ++e) if (jl.R[e].src == i && !jl.R[e].per) return e;
     return i;
   }
   // takes what the list serves, or the solve did not apply, out of the engine's own records
@@ -87,6 +95,10 @@ struct rk4sTanEng : rk4sTan {
     for (rk4s_dose &d : doses) {
       if (d.type != 13) continue;
       bool own; d.src = entryOf(d, own);
+      // (an ss = 1 record that lands later as a whole: the shift of its steady state)
+      const rxAdjPer *Q = jl.winOk ? jl.perAt(d.src) : NULL;
+      for (rk4s_dose *q = &doses[d.n0]; Q != NULL && Q->whole && Q->wh0 != EVID0_SS2 && q != &d; ++q)
+        if (q->type == 8) q->ssLag = false;
       if (!own) for (rk4s_dose *q = &doses[d.n0]; q != &d; ++q) q->type = -1;
       if (!jl.takes(d.src)) d.type = -1;
     }
@@ -114,10 +126,17 @@ struct rk4sTanEng : rk4sTan {
   }
   // the end of the solve, of nStep steps: makes the list.  Returns why the subject cannot be served (NULL: it can)
   const char *finish(size_t nStep, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
-    if (!on) return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
-      "a dose pushed by the model during the solve moves the eta tangents";
     log.reset();
-    jl.build(hits, eff, rxNewindFirst(ind) == 2);
+    if (rows) jl.build(hits, eff, rxNewindFirst(ind) == 2, on); else jl.periods(hits);
+    if (!on) {
+      if (rows && !jl.P.empty()) {
+        if (jl.bad != NULL) return jl.bad;
+        entries();
+        table();
+      }
+      return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
+        "a dose pushed by the model during the solve moves the eta tangents";
+    }
     if (jl.bad != NULL) return jl.bad;
     if (!jl.winOk && left) return
         "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
@@ -125,14 +144,17 @@ struct rk4sTanEng : rk4sTan {
     for (int i : jl.order)   // (after the last one that was applied at a time)
       if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].t, rec[i].ia)) return jl.badRate;
     take(doses, infus);
+    table();
+    windows(nStep);
+    return jl.declined(*this);
+  }
+  void table() {
     if (op->adjDlagOff >= 0) jl.lag.build(ind, op, nBase, np, np - jl.L.nP, [&](double t, int i) -> const double * {
       stateAfter(i);
       calc_lhs(cSub, t, A.data(), ind->lhs);
       return ind->lhs + op->adjDlagOff;
     });
     jl.read(*this);
-    windows(nStep);
-    return jl.declined(*this);
   }
   void windows(size_t nStep) {
     if (jl.live.empty()) return;
@@ -162,6 +184,22 @@ struct rk4sTanEng : rk4sTan {
     std::vector<double> y = rec[i].z;
     jl.reverse(*this, i, jl.R[i].t, y);
   }
+  // the entry i of a steady state's interval (rec: the recorded interval, e: its states)
+  const rk4s_rec *perR = NULL; const rxAdjPerRec::Ev *pe = NULL;
+  void perReverse(const rk4s_rec &r, const rxAdjPerRec::Ev &e, int i, std::vector<double> &lam_,
+                  std::vector<double> &mu_) {
+    lam = &lam_; muP = mu_.data(); cur = i; perR = &r; pe = &e;
+    std::vector<double> y = e.z;
+    jl.reverse(*this, i, e.t, y);
+    pe = NULL;
+  }
+  bool isOff(int) const { return false; }   // (a compartment that is off at a steady state is refused)
+  void jac(double t, const std::vector<double> &y, std::vector<double> &J) {
+    rxMemAssign(adjointSweep, J, (size_t)nBase * (nBase + np), 0.0);
+    std::vector<double> a(eff, 0.0);
+    rk4s_eval_jac(cSub, t, y.data(), nBase, np, op->adjFxOff, op->adjFpOff, a.data(), eff, ind, &J[0],
+                  &J[(size_t)nBase * nBase]);
+  }
   bool forces(size_t n) const override { return n < inWin.size() && inWin[n]; }
   void quad(size_t n, const double *w, std::vector<double> &mu) override {
     if (!forces(n)) return;
@@ -183,9 +221,9 @@ struct rk4sTanEng : rk4sTan {
     for (int a = 0; c < jl.L.ns && a < jl.L.nA; ++a) (*lam)[jl.L.T(a, c)] *= g;
   }
   void addX(const double *d) { for (int j = 0; j < jl.L.ns; ++j) (*lam)[j] += d[j]; }
-  void before(int i, std::vector<double> &y) const { y = rec[i].y; }
+  void before(int i, std::vector<double> &y) const { y = pe != NULL ? pe->y : rec[i].y; }
   void after(int i, std::vector<double> &y) const { y = rec[rec[i].last].z; }
-  bool isOff(int i, int s, bool post) const { return cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s)); }
+  bool isOff(int i, int s, bool post) const { return pe == NULL && cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s)); }
   // runs g with the record of entry i current and snapshot k (on flags, dose history) on the subject
   template <class G> void at(int i, int k, G &&g) {
     const int idx0 = ind->idx, ni0 = ind->_newind, ev0 = ind->_atEventTime;
@@ -205,6 +243,7 @@ struct rk4sTanEng : rk4sTan {
     return memo.back().out;
   }
   void f(int i, bool post, double t, const double *y, double *out) {
+    if (pe != NULL) { std::copy_n(pe->f.begin(), nBase, out); return; }
     const std::vector<double> &r = once(i, post, t, y, [&](std::vector<double> &o) {
       rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(y, y + nBase, A.begin());
       rxMemAssign(adjointSweep, o, eff, 0.0);
@@ -220,6 +259,7 @@ struct rk4sTanEng : rk4sTan {
   // J: the rows f_x of every state, then the rows f_p
   void jac(double t, const double *y, std::vector<double> &J) {
     const size_t nx = (size_t)nBase * nBase;
+    if (pe != NULL) { J = std::equal(y, y + nBase, pe->y.begin()) ? pe->J0 : pe->J1; return; }
     J = once(cur, 2, t, y, [&](std::vector<double> &o) {
       rxMemAssign(adjointSweep, o, nx + (size_t)nBase * np, 0.0);
       rxMemAssign(adjointSweep, A, eff, 0.0);
@@ -249,12 +289,14 @@ struct rk4sTanEng : rk4sTan {
   }
   const double *tabAt(double t, const double *y) {
     rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(y, y + nBase, A.begin());
+    if (pe != NULL) { rk4sNewindScope _ni(ind, *perR); calc_lhs(cSub, t, A.data(), ind->lhs); return ind->lhs; }
     at(cur, rec[cur].post, [&] { calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
   template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
   // the dF block of record i at its landing time, kept; its dlag block as the solve read alag()
   const double *F(int i) {
+    if (jl.R[i].per) return jl.perDF(i);
     std::vector<double> &b = rec[i].F;
     if (op->adjDfOff < 0) return NULL;
     if (b.empty()) {

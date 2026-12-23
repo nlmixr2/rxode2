@@ -210,6 +210,7 @@ typedef struct {
   double ii, lag, dur;    // its interval, the lag of its doses and the infusion's duration
   double rate, rateOn;    // the rate left running in its compartment and that of one infusion
   int full;               // the solve took its infusion as one that lasts the interval
+  const int *more; int nMore;   // the raw records of the boluses given with it (splitBolus())
 } rxSsApplied;
 
 // The list of the doses and resets of one solve, in the order they were applied: this is its head, the owner of the

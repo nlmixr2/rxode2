@@ -2247,7 +2247,8 @@
 #'   moved by a modeled `alag()` has its lag term; both engines),
 #'   `tanJump` (the methods of `.rxAdjointTanJumpMethods`, seeded: tangent states `rx_as_<state>_<eta>` of a model
 #'   built with `eventSens = "jump"` are moved by the event sensitivities and need no
-#'   dosed copies; not at steady state), `tanJumpRateDur` (also with `rate()` and
+#'   dosed copies), `tanJumpSs` (also at steady state, where copies are not
+#'   served: `etaDoseSs`, `etaRateDurSs`, `etaRateDurSs2`), `tanJumpRateDur` (also with `rate()` and
 #'   `dur()` on one compartment), `tanJumpMovingRate` (also a lagged replace or
 #'   multiply during an infusion whose rate a parameter moves, and an eta whose
 #'   derivatives are zero at the current parameters),
@@ -2262,9 +2263,9 @@
     lagAddl = TRUE,
     rateDurSs = TRUE,
     etaRateDur = TRUE,
-    etaDoseSs = TRUE,
+    etaDoseSs = FALSE,
     etaLagInf = TRUE,
-    etaRateDurSs = TRUE,
+    etaRateDurSs = FALSE,
     etaFixedRateF = TRUE,
     etaFRateDur = TRUE,
     lagSsInfOneStep = TRUE,
@@ -2273,13 +2274,14 @@
     tangentCopiesRadau = TRUE,
     etaLagInfRetrans = TRUE,
     etaFRateDurTied = TRUE,
-    etaRateDurSs2 = TRUE,
+    etaRateDurSs2 = FALSE,
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
     rateDurSsStiff = TRUE,
     tanJump = TRUE,
     tanJumpRateDur = TRUE,
     tanJumpMovingRate = TRUE,
+    tanJumpSs = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
     sweepLagPairs = TRUE

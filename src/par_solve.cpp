@@ -6205,7 +6205,10 @@ struct ssAppliedScope {
     ind->applied = applied;
     adjSsOnPut(ind, op, idx);
     if (applied == NULL) return;
-    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, isSameTimeOp(ii, dur)};
+    std::vector<int> more;
+    for (const ssCompRec &c : _ssComp) more.push_back(raw(c.dose));
+    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, isSameTimeOp(ii, dur),
+      more.data(), (int)more.size()};
     applied->add(applied, ind, NA_REAL, &s);
   }
 };
