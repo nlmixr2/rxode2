@@ -9493,7 +9493,8 @@ struct rk4sSsPath {
 };
 // Whether the solved state Y is the steady state, which (I - M)^-1 and J^-1 need; if not, follow the search
 // (rk4sSsPath) or decline.  It is when the Newton step d to the steady state is small against the solve's tolerances
-// (which stops at a small change per period, not at a small distance)
+// (which stops at a small change per period, not at a small distance).  A search that the tolerance ended later than it
+// could have is taken as the steady state without this (adjSsSearch::byTol)
 static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const double *d, int n) {
   for (int i = 0; i < n; ++i) {
     const double rel = std::max(1e-6, 100.0 * std::max(op->ssRtol[i], op->rtol2[i]));
@@ -9820,6 +9821,7 @@ struct rk4sSsIc {
   // whether the constant state of E is the steady state (J: factored by contFactor)
   bool contNear(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E, const double *J,
                 const int *piv, const std::vector<char> &unread) const {
+    if (E.search.byTol) return true;   // (the number of periods is not fixed: the steady state's derivative)
     if (_rxAdjLagDydt == NULL || E.infCmt < 0 || E.infCmt >= nBase || (int)E.y.size() < nBase) return true;
     std::vector<double> f(nBase); rxAdjVec wy, wd;
     {
@@ -9907,7 +9909,7 @@ struct rk4sSsIc {
     const std::vector<char> unread = rk4sSsUnread(A.data(), nBase);
     const bool still = periodEnd(ind, E, Y, end, unread, D);
     if (!still && !rk4sSsSingular(A.data(), nBase, unread)) {
-      const int near = nearRows(op, Y, end, D, A, b, unread, S);
+      const int near = nearRows(op, Y, end, D, A, b, unread, S, E.search.byTol);
       if (near != 0 || E.search.n == 0) return near > 0;
     }
     rxAdjAssign(S, rowsSize(keep), 0.0);
@@ -9928,17 +9930,18 @@ struct rk4sSsIc {
     }
     return still;
   }
-  // S = (I - M)^-1 b (A = I - M) if Y is the steady state: 1; 0: it is not, -1: failed.  end + D: one period after Y
+  // S = (I - M)^-1 b (A = I - M) if Y is the steady state or the tolerance ended the search (byTol: the periods are
+  // not a fixed number, so reversing them gives the slope of one step of a staircase): 1; 0: it is not, -1: failed.  end + D: one period after Y
   int nearRows(rx_solving_options *op, const std::vector<double> &Y, const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
-               const std::vector<char> &unread, rxAdjVec &S) {
+               const std::vector<char> &unread, rxAdjVec &S, bool byTol) {
     std::vector<double> d(nBase, 0.0);   // the Newton step to the steady state
     std::vector<int> piv(nBase);
     for (int i = 0; i < nBase; ++i) if (unread[i]) A[i*nBase+i] = 1.0; else d[i] = end[i] + D[i] - Y[i];
     if (!luFactor(A.data(), nBase, piv.data())) return -1;
     luSolve(A.data(), nBase, piv.data(), d.data());
     for (int i = 0; i < nBase; ++i) if (unread[i]) d[i] = 0.0;
-    if (!rk4sSsNear(op, Y.data(), d.data(), nBase)) return 0;
+    if (!byTol && !rk4sSsNear(op, Y.data(), d.data(), nBase)) return 0;
     rxAdjResize(S, rowsSize(false));   // (nothing of the start is left)
     solveRows(A, piv, b, unread, S);
     return 1;

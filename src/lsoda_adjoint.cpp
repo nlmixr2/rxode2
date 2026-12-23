@@ -3747,7 +3747,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         f[S.cmt] += S.search.rate;
         for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = f[xk.st[i]];
-        R.near = ssNearBy(R, R.MiS.data(), res) ? 1 : -1;
+        R.near = S.search.byTol || ssNearBy(R, R.MiS.data(), res) ? 1 : -1;
         return R.near > 0;
       };
       // The sum over the period at Y_ss does not end: (I - M)^-1 when that exists (rk4sSsIc::exactRows)
@@ -3772,7 +3772,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
         ssDoseEnd(R, D);
         for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - S.y0[xk.st[i]];
-        if (ssNearBy(R, R.Mx.data(), res)) return 1;
+        if (S.search.byTol || ssNearBy(R, R.Mx.data(), res)) return 1;
         return S.search.n > 0 ? 2 : -1;
       };
       auto ssDirect = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu) -> bool {

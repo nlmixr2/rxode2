@@ -4601,6 +4601,8 @@ struct adjSsSearch {
   std::vector<char> current;    // 1: that state has its value from before the dose, not an initial condition
   int n = 0;                    // plain periods from there to the steady state (0: not known, or an accelerated step)
   double time = 0.0, rate = 0.0;   // a continuous infusion: its time from there, and its rate
+  // the tolerance stopped the search later than it could have: how long it ran moves with the parameters
+  bool byTol = false;
 };
 RX_TLS_OBJ(static, adjSsSearch, _adjSSsearch);
 
@@ -4854,6 +4856,7 @@ static inline void handleSSbolusIterate(int *neq,
   for (int nDose = 1; ; nDose++) {
     if (aa.done(nDose, minSS, maxSS, neq, yp, i, op, ind, canBreak)) {
       _adjSSsearch.n = aa.plain() ? nDose : 0;
+      _adjSSsearch.byTol = *canBreak && nDose > minSS;
       break;
     }
     aa.cycleEnd(op, ind, yp, nDose, minSS);
@@ -5383,6 +5386,7 @@ static inline int solveSSinfIterate(int *neq,
       }
       aa.checkSettled(op, canBreak);
       _adjSSsearch.n = aa.plain() ? j + 1 : 0;
+      _adjSSsearch.byTol = *canBreak && j + 1 > minSS;
       if (*canBreak){
         return 0;
       }
@@ -5601,6 +5605,7 @@ extern "C" void solveSSinfLargeDur(int *neq,
       }
       // 7 converged periods, or every one when minSS is smaller
       if (j + 1 >= minSS && (nDup >= 7 || nDup == j + 1)) {
+        _adjSSsearch.byTol = nDup < j + 1 && j + 1 > minSS;
         ranOut = 0;
         break;
       }
@@ -5710,6 +5715,7 @@ extern "C" void handleSSinf8(int *neq,
         ind->solveLast[k] = yp[k];
       }
       if (*canBreak){
+        _adjSSsearch.byTol = j > minSS;
         ind->InfusionRate[ind->cmt] = 0.0;
         ranOut = 0;
         break;
@@ -6159,17 +6165,21 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
 }
 
 // Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
-// unless ssReset: a state they leave alone comes out as it went in, for two values
-static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis) {
+// unless ssReset: a state they leave alone comes out as it went in, for two values. ss = 3 applies neither
+static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis,
+                          rx_solving_options_ind *ind, int ix) {
   const int n = neq[0];
-  _adjSSsearch.n = 0; _adjSSsearch.time = _adjSSsearch.rate = 0.0;
+  _adjSSsearch.n = 0; _adjSSsearch.time = _adjSSsearch.rate = 0.0; _adjSSsearch.byTol = false;
+  reset = reset && !ss3;
   rxMemAssign(adjointSsState, _adjSSsearch.start, yp, yp + n);
   rxMemAssign(adjointSsState, _adjSSsearch.current, n, (char)(reset ? 0 : 1));
   if (ss3 || reset) return;
   const double probe[2] = {1.25, 2.5};
   for (int q = 0; q < 2; ++q) {
     std::vector<double> y(n, probe[q]);
+    rxDrawKeySet(ind, ix, RX_DRAW_INIS);   // (the draws of the call above: the probe takes none of its own)
     u_inis(neq[1], y.data());
+    rxDrawKeyClear(ind);
     for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSSsearch.current[j] = 0;
   }
 }
@@ -6603,7 +6613,7 @@ void handleSS(int *neq,
       u_inis(neq[1], yp); // Update initial conditions @ current time
       rxDrawKeyClear(ind);
     }
-    if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis);
+    if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis, ind, ind->ix[*i]);
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;

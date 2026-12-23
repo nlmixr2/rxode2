@@ -706,7 +706,9 @@
   receptor), linear or not.  The sensitivities after the `ss` dose were wrong without a warning; with a continuous infusion
   all of them were.  Such a subject is now reversed over the periods of the search from its own start (the state before the
   dose where a state has no initial condition), and declined with a warning when these do not lead to the solved state.
-  A solve that stops before the steady state (a state slower than the tolerances see) is reversed over the periods it ran.
+  A solve that stops before the steady state is reversed over the periods it ran when their number is fixed (the fewest
+  periods, or `maxSS`); when the tolerance ends the search later, the number moves with the parameters and the derivative
+  is the one of the steady state.
   A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
   `d/dt(auc) = central` no longer spoils the other sensitivities of a continuous infusion (its own are `NaN`, it has no
   steady state), and the adjoint methods take `ss = 3` where they take `ss = 1`.
