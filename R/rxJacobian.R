@@ -666,8 +666,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # a calcSens parameter through a modeled alag().  Their sensitivities are the
 # dose-time slots `rx__tls_<i>__` the solver sets at each dose (_rxTlS() in
 # rxode2parseHandleEvid.h): slot k = 0-based state, ns for the any-state form,
-# plus ns + 1 for tfirst.  NULL when there is none.
-.rxTlSensInfo <- function(model, state, params) {
+# plus ns + 1 for tfirst.  NULL when there is none.  `exprs`: the expressions
+# to scan (default the d/dt() right-hand sides).
+.rxTlSensInfo <- function(model, state, params, exprs = NULL) {
   .ns <- length(state)
   .lagDep <- vapply(
     state,
@@ -688,8 +689,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     return(NULL)
   }
   .calls <- list()
-  for (.s in state) {
-    .f <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
+  if (is.null(exprs)) {
+    exprs <- lapply(state, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
+  }
+  for (.f in exprs) {
     if (!is.null(.f) && grepl("tlast|tfirst|tad0|tafd0", as.character(.f))) {
       .calls <- .rxTlCalls(.f, .calls)
     }

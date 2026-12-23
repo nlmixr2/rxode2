@@ -1706,6 +1706,11 @@
   `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
   that depends on time, `newind` or a time-varying covariate
   (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
+- With the default (jump) event sensitivities, an `alag()` that reads
+  `tlast()`, `tad()`, `tfirst()` or `tafd()` now carries how the earlier doses'
+  modeled lag moves that dose time in its first- and second-order lag
+  sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
+  now stop with an error instead of leaving that term out (#2537).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
