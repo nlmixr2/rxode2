@@ -3950,7 +3950,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         return NULL;
       };
       // D: the regimen's boluses into every state at the end of a period
-      auto ssPairDoses = [&](const lsSsSnap &S, rk4s_rec &rec, int addCmt, double addAmt, const std::vector<double> &peak,
+      auto ssPairDoses = [&](const lsSsSnap &S, rk4s_rec &rec, int addCmt, double addAmt,
+        const std::vector<double> &peak,
         const std::vector<double> &yEnd, std::vector<double> &D) {
         if (S.ss2 && addCmt >= 0 && addCmt < nBase) D[addCmt] = addAmt;
         else if (!S.ss2) {   // from the data: not every steady state has a record of its own
