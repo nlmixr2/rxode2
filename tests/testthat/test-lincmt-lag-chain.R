@@ -8,12 +8,6 @@ rxTest({
   skip_if_not_installed("symengine")
   skip_if_not_installed("rxode2lincmt")
 
-  # the second-order lag reads (which1 -12, -13, -14) came with rxode2lincmt
-  # PR 58 (version 0.1.1.9001); older installs return other values.  Only the
-  # solves need it, the text tests run everywhere.
-  .needLagReads <- function() {
-    skip_if(utils::packageVersion("rxode2lincmt") < "0.1.1.9001", "needs rxode2lincmt PR 58 (second-order lag reads)")
-  }
   .D <- function(e, v) symengine::D(e, symengine::Symbol(v))
 
   .lagTxt <- function(x) {
@@ -88,7 +82,6 @@ rxTest({
   })
 
   .lagCheck <- function(ev, model = txt, th = theta, cov = NULL) {
-    .needLagReads()
     m <- rxode2(model)
     th <- c(th, eta.cl = 0.1, eta.v = -0.15, cov)
     r0 <- as.data.frame(rxSolve(m, th, ev, returnType = "data.frame"))
@@ -198,7 +191,13 @@ rxTest({
     expect_error(rxSolve(m, p, ev), "WT.*changes within a subject")
     # the same covariate elsewhere in the model is fine
     ok <- rxode2(.lagModel(c("cl <- exp(tcl + eta.cl)*WT/70", pk[-1]), "cp <- linCmt(cl, v, ka)", etas))
-    expect_error(rxSolve(ok, p, ev), NA)
+    r <- rxSolve(ok, p, ev, returnType = "data.frame")
+    expect_equal(r$gl, .lagFd(ok, p, ev, "cp"), tolerance = 1e-6)
+    # the second-order reads do not follow a parameter that changes between
+    # records: NA there, not a wrong value
+    d <- r$hll - .lagFd(ok, p, ev, "gl")
+    expect_true(anyNA(r$hll))
+    expect_lt(max(abs(d), na.rm = TRUE), 1e-6)
     # time, also through another variable
     expect_error(
       rxode2(.lagModel(c(pk[-4], "alag(depot) <- exp(tlag)*(1 + (t > 10))"), "cp <- linCmt(cl, v, ka)", etas)),

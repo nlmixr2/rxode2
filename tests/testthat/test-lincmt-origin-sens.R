@@ -81,12 +81,8 @@ rxTest({
       et(seq(0.1, 30, 0.5))
     .s <- rxSolve(.m, .e, params = .p)
     .f <- .fd(.m, .e, "eta_lag")
-    # rxode2lincmt 0.1.1.9001 reads -3 from the lagged doses' own state
-    if (utils::packageVersion("rxode2lincmt") < "0.1.1.9001") {
-      expect_true(all(is.na(.s$d3)))
-    } else {
-      expect_true(.rel(.s$d3, .f) < 1e-6)
-    }
+    # -3 is read from the lagged doses' own state
+    expect_true(.rel(.s$d3, .f) < 1e-6)
     expect_true(.rel(.s$d9, .f) < 1e-6)
     # The unlagged central's own origin is a real, nonzero derivative too --
     # it is what would be added if THAT dose were delayed.
