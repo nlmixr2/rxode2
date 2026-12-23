@@ -378,9 +378,7 @@ extern "C" {
   // slot 121 belongs to rxode2lincmt (host.c, LC_RXODE2_PTR_IND_LIN_CMT_INI): never reuse it
   typedef double *(*rxode2IndLinCmtIni_t)(rx_solving_options_ind *ind);
   extern rxode2IndLinCmtIni_t rxode2IndLinCmtIni;
-  // slots 149 and 150: rxode2lincmt finds these by name
-  typedef int (*rxode2LinCmtDoseRec_t)(rx_solving_options_ind *ind, int at, double *f);
-  extern rxode2LinCmtDoseRec_t rxode2LinCmtDoseRec;
+  // slot 149: rxode2lincmt finds it by name
   typedef double (*rxode2IndIi_t)(rx_solving_options_ind *ind, int raw);
   extern rxode2IndIi_t rxode2IndIi;
   // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 134 (set) and 122-123): after each subject's forward
@@ -699,8 +697,7 @@ extern "C" {
       rxode2OpNumLinCarry = (rxode2OpNumLinCarry_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
       rxode2IndLinCmtCarryRow = (rxode2IndLinCmtCarryRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
       if (Rf_length(p) > 121) rxode2IndLinCmtIni = (rxode2IndLinCmtIni_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
-      if (Rf_length(p) > 149) rxode2LinCmtDoseRec = (rxode2LinCmtDoseRec_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
-      if (Rf_length(p) > 150) rxode2IndIi = (rxode2IndIi_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 150));
+      if (Rf_length(p) > 149) rxode2IndIi = (rxode2IndIi_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 149));
       if (Rf_length(p) > 123) {
         rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
         rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
@@ -838,7 +835,6 @@ extern "C" {
   rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow = NULL; \
   rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
   rxode2IndLinCmtIni_t rxode2IndLinCmtIni = NULL;       \
-  rxode2LinCmtDoseRec_t rxode2LinCmtDoseRec = NULL;     \
   rxode2IndIi_t rxode2IndIi = NULL;                     \
   rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
