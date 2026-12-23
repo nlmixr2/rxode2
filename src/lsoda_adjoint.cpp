@@ -170,6 +170,8 @@ struct lsKeepSlot {
   rxAdjLog log; rxAdjLagLog lagLog;   // the doses it applied and its reads of alag()
   std::vector<std::vector<double> > ini;   // the covariates its initial conditions read (rxAdjIniKeep())
 };
+// No lock: rxode2AdjKeepCtl() is called between solves, by the thread that starts them; inside a parallel solve a
+// thread only reads and writes its own subject's slot.
 static std::vector<lsKeepSlot> lsKeepStore;
 static std::vector<char> lsKeepAllow;               // the subjects whose next adjoint solve may replay
 static std::vector<char> lsKeepDone;                // the subjects whose last adjoint solve replayed its record
