@@ -1813,7 +1813,7 @@
 
 ## Whether the call `call` reads the tlast() a dose into `nm` itself sets, as one of the functions `funs`; symengine
 ## writes tlast() of any compartment as tlast(NaN)
-.rxEventSensOwnTlast <- function(call, nm, funs = "tlast") {
+.rxEventSensOwnTlast <- function(call, nm, funs = c("tlast", "tlast0")) {
   sub("\\(.*$", "", call) %in%
     funs &&
     .rxEventSensModelName(sub("^[^(]*\\((.*)\\)$", "\\1", call)) %in% c("NaN", nm)
@@ -2017,7 +2017,7 @@
     if (!is.null(.tz)) {
       .sym <- .tz$sym
       .slot <- vapply(.tz$tl$calls, function(.c) as.character(.c$call), "")
-      .own <- vapply(names(.calls), .rxEventSensOwnTlast, NA, nm = nm, funs = c("tlast", "tad0"))
+      .own <- vapply(names(.calls), .rxEventSensOwnTlast, NA, nm = nm, funs = c("tlast", "tlast0", "tad0"))
       .tz$own <- match(vapply(.calls[.own], as.character, ""), .slot)
     }
     if (!(nm %in% names(.fLag))) {

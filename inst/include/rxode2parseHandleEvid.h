@@ -1474,6 +1474,11 @@ static inline std::vector<double>& _esOnHistSaved() {
   RX_TLS_OBJ(static, std::vector<double>, v);
   return v;
 }
+// what a kept start belongs to, with its subject: the epoch restarts with every
+// solve, so the solve's generation too
+static inline double _esOnSetup(rx_solving_options_ind *ind) {
+  return (double)rx_global.subjConstGen * 1048576.0 + (double)ind->subjConstEpoch;
+}
 static inline int _esOnHistNc(rx_solving_options_ind *ind) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   int nc = op->neq + op->extraCmt;
@@ -1503,7 +1508,7 @@ static inline long _esOnHistFind(rx_solving_options_ind *ind, int nc, int rec) {
   const std::vector<double> &v = _esOnHists();
   size_t len = _ES_OH_KEY + _esOnHistLen(ind, nc);
   for (size_t k = 0; k + len <= v.size(); k += len) {
-    if (v[k] == (double)ind->id && v[k + 1] == (double)ind->subjConstEpoch && v[k + 2] == (double)rec) {
+    if (v[k] == (double)ind->id && v[k + 1] == _esOnSetup(ind) && v[k + 2] == (double)rec) {
       return (long)k;
     }
   }
@@ -1518,7 +1523,7 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   std::vector<double> &v = _esOnHists();
   size_t len = _ES_OH_KEY + _esOnHistLen(ind, nc);
   // another subject (or the same one set up again): the kept entries are stale
-  if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id || v[1] != (double)ind->subjConstEpoch))) {
+  if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id || v[1] != _esOnSetup(ind)))) {
     v.clear();
   }
   int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
@@ -1526,13 +1531,13 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   if (k < 0) {
     k = (long)v.size();
     v.insert(v.end(), len, 0.0);
-    v[k] = (double)ind->id; v[k + 1] = (double)ind->subjConstEpoch; v[k + 2] = (double)rec;
+    v[k] = (double)ind->id; v[k + 1] = _esOnSetup(ind); v[k + 2] = (double)rec;
   }
   _esOnHistGet(ind, nc, &v[k + _ES_OH_KEY]);
 }
 // The state y(tau) an infusion's start reads its tables at and its
 // total derivatives d y(tau(p), p) (_esOnYTotal()), kept per thread by its record
-// (subject, epoch, record, length, then the state): the rate()/dur()/f()
+// (subject, _esOnSetup(), record, length, then the state): the rate()/dur()/f()
 // derivatives read the state and its sensitivities, so the stop removes the
 // forcing the start added only when it reads them there (#2641).
 static inline std::vector<double>& _esOnYs() {
@@ -1543,7 +1548,7 @@ static inline std::vector<double>& _esOnYs() {
 static inline int _esOnYValid(rx_solving_options_ind *ind, int neq) {
   const std::vector<double> &v = _esOnYs();
   return !v.empty() && v.size() % (4 + (size_t)neq) == 0 && v[0] == (double)ind->id &&
-    v[1] == (double)ind->subjConstEpoch && v[3] == (double)neq;
+    v[1] == _esOnSetup(ind) && v[3] == (double)neq;
 }
 static inline long _esOnYFind(rx_solving_options_ind *ind, int rec, int neq) {
   const std::vector<double> &v = _esOnYs();
@@ -1567,7 +1572,7 @@ static inline double *_esOnYRemember(rx_solving_options_ind *ind, double *yp, in
   if (k < 0) {
     k = (long)v.size();
     v.insert(v.end(), 4 + (size_t)neq, 0.0);
-    v[k] = (double)ind->id; v[k + 1] = (double)ind->subjConstEpoch;
+    v[k] = (double)ind->id; v[k + 1] = _esOnSetup(ind);
     v[k + 2] = (double)rec; v[k + 3] = (double)neq;
   }
   double *y = &v[k + 4];
@@ -5002,6 +5007,8 @@ static inline int isPassObsEs(int evid) {
 // the pushed (extra) doses alike
 static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, double *InfusionRate,
                                 double *yp, double xout, int id, rx_solving_options_ind *ind) {
+  // a pushed dose arrives at its own time, not at the next record's (as handle_evid())
+  if (ind->idx < 0 && !isObs(evid)) xout = getAllTimes(ind, ind->idx);
   double *defer = _esTlPre(evid, neqTl, yp, xout, id, ind);
   int he = handle_evid(evid, neq, BadDose, InfusionRate, ind->dose, yp, xout, id, ind);
   if (defer != NULL) {

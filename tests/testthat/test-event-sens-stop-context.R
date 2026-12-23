@@ -168,4 +168,50 @@ rxTest({
       (2 * .h)
     expect_equal(.solve(.s3, 0)$rx__sens_cent_BY_tlag_BY_tlag_BY_tlag__, .fd, tolerance = 1e-6)
   })
+
+  test_that("a pushed bolus records its dose time and the dose history at its own time", {
+    .ev <- .cent(et(), amt = 100, time = 24, ii = 6, ss = 1) |> et(c(24.4, 25.5, 26.5, 31.3, 33, 40))
+    for (.f in c("1 + 0.1 * dosenum()", "1 + 0.01 * tfirst0()")) {
+      # .expectFd() also compares the states with those of the model without sensitivities
+      .t <- .txt(paste0("f(cent) <- ", .f, "\n"), lag = "exp(tlag)")
+      .expectFd(.t, c(tlag = log(8), tcl = -1.6), .ev)
+    }
+  })
+
+  test_that("a kept infusion start does not carry over to the next solve", {
+    .ev <- .rate() |> .cent(amt = 50, time = 2) |> et(c(.obs))
+    .a <- rxode2(
+      "d/dt(cent) <- -exp(tcl) * cent\nf(cent) <- exp(tf * (1 + 0.1 * tad0()))",
+      calcSens = c("tcl", "tf"),
+      eventSens = "jump"
+    )
+    .b <- rxode2(
+      "d/dt(cent) <- -2 * exp(tcl) * cent\nalag(cent) <- exp(tlag)",
+      calcSens = c("tcl", "tlag"),
+      eventSens = "jump"
+    )
+    .solve <- function(m, p, cores) {
+      as.data.frame(rxSolve(m, p, .ev, cores = cores, method = "dop853", atol = 1e-12, rtol = 1e-12))
+    }
+    .pa <- data.frame(tcl = c(-1.2, -1), tf = c(-0.1, 0.1))
+    .pb <- data.frame(tcl = c(-1.4, -0.9), tlag = c(-0.7, -0.5))
+    for (.cores in 1:2) {
+      .first <- .solve(.b, .pb, .cores)
+      .a1 <- .solve(.a, .pa, .cores)
+      expect_identical(.solve(.b, .pb, .cores), .first)
+      expect_identical(.solve(.a, .pa, .cores), .a1)
+    }
+  })
+
+  test_that("third order: tlast0() of the dose's own compartment moves with its lag", {
+    .t <- "d/dt(cent) <- -0.2 * cent\nalag(cent) <- exp(tlag)\nf(cent) <- 1 + 0.01 * tlast0()\n"
+    .ev <- .cent(et(), amt = 100, time = 1) |> .cent(amt = 100, time = 13) |> et(c(.obs, 24.3))
+    .m <- rxode2(.t)
+    .s <- rxode2(.t, calcSens = "tlag", calcSens2 = "tlag", calcSens3 = "tlag", eventSens = "jump")
+    .y <- function(d) as.data.frame(do.call(rxSolve, c(list(.m, c(tlag = d), .ev), .ctl)))$cent
+    .h <- 3e-3
+    .fd <- (.y(2 * .h) - 2 * .y(.h) + 2 * .y(-.h) - .y(-2 * .h)) / (2 * .h^3)
+    .g <- as.data.frame(do.call(rxSolve, c(list(.s, c(tlag = 0), .ev), .ctl)))
+    expect_equal(.g$rx__sens_cent_BY_tlag_BY_tlag_BY_tlag__, .fd, tolerance = 1e-4)
+  })
 })

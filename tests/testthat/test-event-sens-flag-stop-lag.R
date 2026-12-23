@@ -29,4 +29,36 @@ rxTest({
       )
     }
   })
+
+  test_that("a fixed-rate stop moved by f(), a covariate in alag() and another dose before it", {
+    skip_on_cran()
+    .obs <- c(0.25, 0.9, 1.3, 2.45, 3.1, 4.7, 6.31, 7.6, 9.1, 12.3)
+    .ev <- as.data.frame(
+      et(amt = 100, cmt = "center") |> et(amt = 80, rate = 35, time = 4, cmt = "center") |> et(.obs)
+    )
+    .ev$WT <- 65 + 3 * .ev$time
+    .txt <- paste0(
+      "f(center) <- exp(lf)\nalag(center) <- exp(lg) * (WT / 70)^0.7\nd/dt(depot) <- -1.3 * depot\n",
+      "d/dt(center) <- 1.3 * depot - kel * center"
+    )
+    .m <- rxode2(.txt)
+    .s <- rxode2(.txt, calcSens = "lg", eventSens = "jump")
+    .p <- c(lf = -0.38, lg = -0.94, kel = 0.09)
+    .h <- 1e-4
+    for (.interp in c("locf", "nocb")) {
+      .solve <- function(model, d) {
+        as.data.frame(rxSolve(
+          model,
+          .p + c(0, d, 0),
+          .ev,
+          method = "dop853",
+          atol = 1e-12,
+          rtol = 1e-12,
+          covsInterpolation = .interp
+        ))
+      }
+      .fd <- (.solve(.m, .h)$center - .solve(.m, -.h)$center) / (2 * .h)
+      expect_equal(.solve(.s, 0)$rx__sens_center_BY_lg__, .fd, tolerance = 1e-6, info = .interp)
+    }
+  })
 })
