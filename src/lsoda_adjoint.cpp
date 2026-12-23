@@ -1780,7 +1780,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
         double dR = Sg.infRate[c] - prev;
         int _wh, _c, _wh100, _whI, _wh0; getWh(ev, &_wh, &_c, &_wh100, &_whI, &_wh0);
-        // a reset on the start or stop itself zeroes the rate: that change is the reset's and does not move with the lag
+        // a reset on the start or stop itself zeroes the rate: that change is the reset's, it does not move with the lag
         bool atReset = false;
         for (size_t q = 0; q < Sg.ev.size(); ++q) atReset = atReset || Sg.ev[q].type == 3;
         if (atReset && rk4sLagMoves(ind, op, cSub, Sg.t0, Sg.y0.data(), nBase, c)) {
