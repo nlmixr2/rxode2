@@ -437,6 +437,35 @@ static inline int rxDfWalkOutRow(rxDfWalkState *w, int evid) {
   return w->evid0 == 1 && evid == 0;
 }
 
+static inline int rxDfWalkFlg(int evid) {
+  if (!isDose(evid)) return 0;
+  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  return wh0;
+}
+
+// Whether record position i only turns a compartment on for an evid 2 record at
+// its time (one input row, two records).  Evaluating the outputs at both would
+// give lag() of a calculated variable at the evid 2 row that row's own value.
+static inline bool rxDfWalkTurnOnOnly(const rx_solving_options_ind *ind, int i) {
+  int raw = ind->ix[i];
+  if (rxDfWalkFlg(getEvid(ind, raw)) != EVID0_ONDOSE) return false;
+  double t = getAllTimes(ind, raw);
+  for (int step = -1; step <= 1; step += 2) {
+    for (int j = i + step; j >= 0 && j < ind->n_all_times; j += step) {
+      int rj = ind->ix[j], evid = getEvid(ind, rj);
+      if (getAllTimes(ind, rj) != t) break;
+      if (evid == 2) return true;
+    }
+  }
+  return false;
+}
+
+// What the caller does with a record that is not an output row
+static inline int rxDfWalkHidden(const rx_solving_options_ind *ind, int i) {
+  return rxDfWalkTurnOnOnly(ind, i) ? RXDF_SKIP : RXDF_LHS;
+}
+
 // Walk record position i (time order) of the subject; positions must be
 // walked in order from 0.  Returns RXDF_SKIP, RXDF_LHS, RXDF_ROW or RXDF_KNOT
 // (or RXDF_BAD) and fills out[0..RXDF_OUT_N-1].  The caller calls calc_lhs()
@@ -461,8 +490,8 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   out[RXDF_OUT_SIMERR] = outRow;
   // a hidden record still advances newind, as in the solve (#1665)
   out[RXDF_OUT_NEWIND] = 1;
-  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
-  if (!outRow) return RXDF_LHS;
+  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return rxDfWalkHidden(ind, i);
+  if (!outRow) return rxDfWalkHidden(ind, i);
   if (w->countOnly) {
     // the dose columns take the dose, so the count keeps the same dose index
     if (w->doDose && isDose(evid)) w->di++;
@@ -911,8 +940,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     double _wo[RXDF_OUT_N];
     for (int _ti = 0; _ti < _sind->n_all_times; _ti++) {
       int _wr = rxDfWalkStep(&_w, _ti, _wo, RXDF_OUT_N);
-      if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (updateErr && _wo[RXDF_OUT_SIMERR] == 1.0) _subKk++;
+      if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (_wr == RXDF_ROW) _subRows++;
     }
     subRowStart[_sid + 1] = subRowStart[_sid] + _subRows;
@@ -1182,7 +1211,11 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
 
       for (int i = 0; i < ntimes_p; i++) {
         int wr_p = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
-        if (wr_p == RXDF_SKIP) continue;
+        if (wr_p == RXDF_SKIP) {
+          // a skipped output record still uses its simulated residuals
+          if (updateErr && o_p[RXDF_OUT_SIMERR] == 1.0) kk = min2(kk + 1, errNrow - 1);
+          continue;
+        }
         double curT = o_p[RXDF_OUT_LHS_TIME];
         if (wr_p == RXDF_KNOT) {
           // a lagged dose's knot is not output, but lag() of an lhs reads it

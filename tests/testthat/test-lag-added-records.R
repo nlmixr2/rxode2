@@ -139,6 +139,39 @@ rxTest({
     expect_equal(r$r1, c(NA, 1, 1))
   })
 
+  test_that("lag() of a calculated variable on an evid = 2 row with a compartment", {
+    m <- rxode2("
+      kw <- wt / 70
+      l1 <- lag(kw)
+      l0 <- lag0(kw)
+      d1 <- diff(kw)
+      n <- lag0(n) + 1
+      ll <- lag(l1)
+      d/dt(central) <- -0.1 * central
+    ")
+    vars <- c("kw", "l1", "l0", "d1", "n", "ll")
+    d <- data.frame(
+      time = 0:5,
+      evid = c(1, 0, 2, 0, 2, 0),
+      amt = c(10, 0, 0, 0, 0, 0),
+      wt = 70 * c(1, 3, 6, 10, 15, 21)
+    )
+    withCmt <- d
+    withCmt$cmt <- 1
+    kw <- d$wt / 70
+    ref <- data.frame(kw, l1 = c(NA, kw[-6]), l0 = c(0, kw[-6]), d1 = c(NA, diff(kw)), n = 1:6, ll = c(NA, NA, kw[1:4]))
+    for (x in list(d, withCmt, as.data.frame(etTrans(withCmt, m)))) {
+      all <- rxSolve(m, NULL, x, addDosing = TRUE, returnType = "data.frame")
+      expect_equal(all[, vars], ref, ignore_attr = TRUE)
+      obs <- rxSolve(m, NULL, x, returnType = "data.frame")
+      expect_equal(obs[, vars], ref[-1, ], ignore_attr = TRUE)
+    }
+    many <- do.call(rbind, lapply(1:20, function(i) transform(withCmt, id = i, wt = wt * i)))
+    one <- rxSolve(m, NULL, many, cores = 1, returnType = "data.frame")
+    expect_equal(one$l1, rep(ref$l1[-1], 20) * rep(1:20, each = 5))
+    expect_equal(rxSolve(m, NULL, many, cores = 2, returnType = "data.frame"), one)
+  })
+
   test_that("a row bound to a translated table is not a data record", {
     m <- rxode2("l1 <- lag(wt, 1)\nd/dt(central) <- -0.1 * central")
     d <- data.frame(id = 1, time = c(1, 2, 4), evid = 0, amt = 0, wt = c(10, 20, 40))
