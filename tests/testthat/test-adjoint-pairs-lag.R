@@ -224,8 +224,8 @@ rxTest({
     for (.x in c(
       "1 - 0.05*floor(t/3) + 0.1*eka",
       "1 - 0.1*(t > 3 && t < 9) - 0.1*(t > 3)",
-      "exp(0.2*eka - 0.05*(t %% 5))",
-      "exp(0.2*eka - 0.05*abs(t - 5))"
+      "1 + 0.1*eka - 0.02*(t %% 5)",
+      "1 + 0.1*eka - 0.02*abs(t - 5)"
     )) {
       .expectPairs(.run(.f(.x), .p3, .ev))
     }
