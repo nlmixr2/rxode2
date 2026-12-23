@@ -2196,6 +2196,9 @@
   without a warning.  A classic stop no longer counts as closing a started
   steady-state record at its own time, nor an `addl` repeat stop any start
   at its time (#2782).
+- A back-to-back grouped classic series whose times are not exact in floating
+  point (such as a start at 0.1, a stop at 0.8 and `ii = 0.7`) now pairs like
+  any other, without a warning (#2815).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
