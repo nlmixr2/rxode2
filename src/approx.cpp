@@ -1628,6 +1628,39 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   ind->recCovPos = oRec;
 }
 
+// Does the dosing record at sorted position at read a covariate that differs from
+// its record's own on the output row where the dose acts?  A lagged dose's row
+// reads them at the landing, and doses at one time may share a read.  rxode2lincmt
+// takes d parameter / d eta of a dose from that row (slot 153).
+extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  if (!op->do_par_cov) return 0;
+  const int oIdx = ind->idx, oRec = ind->recCovPos;
+  const double t = ind->timeThread[ind->ix[at]];
+  std::vector<double> was, row;
+  for (int k = 0; k < op->ncov; ++k)
+    if (op->par_cov[k]) was.push_back(ind->par_ptr[op->par_cov[k] - 1]);
+  ind->idx = at;
+  int moves = 0;
+  for (int own = 0; own < 2; ++own) {
+    ind->recCovPos = own ? at + 1 : 0;
+    _update_par_ptr(t, ind->id, rx, at, NULL, INT_MAX);
+    for (int k = 0, j = 0; k < op->ncov; ++k) {
+      if (!op->par_cov[k]) continue;
+      const double v = ind->par_ptr[op->par_cov[k] - 1];
+      if (!own) row.push_back(v);
+      else { const double r = row[j++]; if (!isSameTimeOp(v, r)) moves = 1; }  // a macro: no ++ in it
+    }
+  }
+  for (int k = 0, j = 0; k < op->ncov; ++k)
+    if (op->par_cov[k]) ind->par_ptr[op->par_cov[k] - 1] = was[j++];
+  ind->cacheME = 0;
+  ind->idx = oIdx;
+  ind->recCovPos = oRec;
+  return moves;
+}
+
 extern "C" int rxNDydtForceG;
 // _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
 // covariates at the dose record it repeats (see getLag()).  For the alag() inside
