@@ -4595,6 +4595,15 @@ static inline int ssBolusDone(int nDose, int minSS, int maxSS, int *neq,
   return *canBreak || nDose >= maxSS;
 }
 
+// How the steady state of the ss dose being handled was found, for the reversal
+struct adjSsSearch {
+  std::vector<double> start;    // the state the search started from
+  std::vector<char> current;    // 1: that state has its value from before the dose, not an initial condition
+  int n = 0;                    // plain periods from there to the steady state (0: not known, or an accelerated step)
+  double time = 0.0, rate = 0.0;   // a continuous infusion: its time from there, and its rate
+};
+RX_TLS_OBJ(static, adjSsSearch, _adjSSsearch);
+
 // rxControl(ssMethod="anderson") for the steady-state bolus loop: the
 // accelerated map is trough -> trough; a fixed dose count (minSS == maxSS) is
 // never accelerated, nor a delay() model, whose recorded history must come
@@ -4631,10 +4640,14 @@ public:
       std::copy(aa.start(), aa.start() + n, yp);
       std::copy(yp, yp + n, ind->solveLast);
       nDose = nDoseAA - 1;
+      jumped = false;
       ret = false;
     }
     return ret;
   }
+
+  // every period since the start was a plain one
+  bool plain() const { return !jumped; }
 
   // yp = P(xin) becomes the next input, which ssBolusDone() compares
   // against; the first output is the first trough, so it starts the history,
@@ -4649,6 +4662,9 @@ public:
         // started, as if it had never run
         std::copy(aa.start(), aa.start() + n, yp);
         nDose = nDoseAA - 1;
+        jumped = false;
+      } else if (aa.mixed) {
+        jumped = true;
       }
       std::copy(yp, yp + n, ind->solveLast);
     }
@@ -4659,6 +4675,7 @@ private:
   rxSsAnderson aa;
   int n;
   std::vector<double> xin;
+  bool jumped = false;
   int nDoseAA = 0;
 };
 
@@ -4836,6 +4853,7 @@ static inline void handleSSbolusIterate(int *neq,
   rxSsBolusAnderson aa(op, ind, neq[0], minSS, maxSS);
   for (int nDose = 1; ; nDose++) {
     if (aa.done(nDose, minSS, maxSS, neq, yp, i, op, ind, canBreak)) {
+      _adjSSsearch.n = aa.plain() ? nDose : 0;
       break;
     }
     aa.cycleEnd(op, ind, yp, nDose, minSS);
@@ -4944,10 +4962,6 @@ static thread_local int _adjSSOverIi = 0;   // a lagged ss dose: how many whole 
 RX_TLS_OBJ(static, std::vector<double>, _adjSS2peak);   // (declared here for the snapshot below; documented at its uses)
 // what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
 RX_TLS_OBJ(static, std::vector<double>, _adjSS2add);
-// the state the search of the ss dose being handled starts from, and which states have there the value from before the
-// dose (1) instead of an initial condition
-RX_TLS_OBJ(static, std::vector<double>, _adjSSstart);
-RX_TLS_OBJ(static, std::vector<char>, _adjSScurrent);
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -5025,11 +5039,13 @@ struct lsSsSnap {
   int kind = 0, cmt = -1, idx = -1, ni = 2, dcmt = -1;
   bool ss2 = false;
   double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0, amt = 0.0, lag = -1.0;
-  std::vector<double> y, y0, start;   // start: the state its search started from
-  std::vector<char> current;          // (_adjSScurrent)
+  std::vector<double> y, y0;
+  adjSsSearch search;
   lsSsReg reg;
 };
 RX_TLS_OBJ(static, std::vector<lsSsSnap>, _lsSsAll);
+// the ss = 1 steady states that a later ss = 1 dose of the same time replaced, in order
+RX_TLS_OBJ(static, std::vector<lsSsSnap>, _lsSsOld);
 // the current infusion steady state's compartment, durations and rates into a snapshot
 static inline void lsSsSnapInf(lsSsSnap &S) {
   S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2;
@@ -5075,7 +5091,10 @@ static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp,
   if (_adjSSbolusIi > 0.0) S.bolusIi = _adjSSbolusIi;
   else lsSsSnapInf(S);
   rxMemAssign(adjointSsState, S.y, yp, yp + n);
-  if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
+  if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) {
+    _lsSsOld.push_back(std::move(_lsSsAll.back()));
+    _lsSsAll.back() = std::move(S);
+  } else _lsSsAll.push_back(std::move(S));
 }
 // the state after an ss dose without what an ss = 2 dose added to: the period's starting state
 static inline void lsSsPeak(std::vector<double> &y, const double *yp, int n) {
@@ -5087,9 +5106,7 @@ static inline void lsSsKeepLast(double t, const double *yp, int n) {
   if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
   lsSsRegSave(_lsSsAll.back().reg);
   lsSsPeak(_lsSsAll.back().y0, yp, n);
-  if ((int)_adjSSstart.size() >= n) rxMemAssign(adjointSsState, _lsSsAll.back().start, _adjSSstart.data(),
-    _adjSSstart.data() + n);
-  _lsSsAll.back().current = _adjSScurrent;
+  _lsSsAll.back().search = _adjSSsearch;
 }
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
                                    double amt = 0.0) {
@@ -5226,14 +5243,20 @@ public:
         std::copy(midAA.begin(), midAA.end(), ind->solveLast);
         if (nDup != NULL) *nDup = nDupAA;
         j = jAA - 1;
+        jumped = false;
+      } else if (aa.mixed) {
+        jumped = true;
       }
       std::copy(yp, yp + n, ind->solveLast2);
     }
     std::copy(yp, yp + n, xin.begin());
   }
+  // every period since the start was a plain one
+  bool plain() const { return !jumped; }
 private:
   rxSsAnderson aa;
   int n;
+  bool jumped = false;
   std::vector<double> xin, midPrev, midAA;
   int jAA = -1, nDupPrev = 0, nDupAA = 0;
 };
@@ -5359,6 +5382,7 @@ static inline int solveSSinfIterate(int *neq,
         ind->solveLast2[k] = yp[k];
       }
       aa.checkSettled(op, canBreak);
+      _adjSSsearch.n = aa.plain() ? j + 1 : 0;
       if (*canBreak){
         return 0;
       }
@@ -5661,6 +5685,7 @@ extern "C" void handleSSinf8(int *neq,
   for (int j = 0; j < maxSS; j++) {
     if (j == 0) *xout2 = *xp2+1.; // the first level drawn one hour after infusion
     else *xout2 = *xp2+infStep;
+    _adjSSsearch.time += *xout2 - *xp2;
     solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                  *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx);
     *canBreak=1;
@@ -6139,14 +6164,15 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
 // unless ssReset: a state they leave alone comes out as it went in, for two values
 static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis) {
   const int n = neq[0];
-  rxMemAssign(adjointSsState, _adjSSstart, yp, yp + n);
-  rxMemAssign(adjointSsState, _adjSScurrent, n, (char)(reset ? 0 : 1));
+  _adjSSsearch.n = 0; _adjSSsearch.time = _adjSSsearch.rate = 0.0;
+  rxMemAssign(adjointSsState, _adjSSsearch.start, yp, yp + n);
+  rxMemAssign(adjointSsState, _adjSSsearch.current, n, (char)(reset ? 0 : 1));
   if (ss3 || reset) return;
   const double probe[2] = {1.25, 2.5};
   for (int q = 0; q < 2; ++q) {
     std::vector<double> y(n, probe[q]);
     u_inis(neq[1], y.data());
-    for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSScurrent[j] = 0;
+    for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSSsearch.current[j] = 0;
   }
 }
 
@@ -6660,7 +6686,7 @@ void handleSS(int *neq,
         // driver adds lambda^T dY_ss_new/dp (via -J^{-1} df/dp) at the ss2 event.
         if (op->adjoint) {
           _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]);
-          _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
+          _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSsearch.rate = rateOn;
           if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
         }
         // Add at the end
@@ -6673,7 +6699,7 @@ void handleSS(int *neq,
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
       // solve, no monodromy).  kind 2 tells the rk4s driver to take that path.
       if (op->adjoint && !doSS2) {
-        _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
+        _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSsearch.rate = rateOn;
         // A MODELED rate/dur continuous ss needs dR/dp in the linear solve (not yet done); flag it so the driver
         // errors instead of returning silently-wrong sensitivities.  One exactly as long as ii is a period.
         if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
