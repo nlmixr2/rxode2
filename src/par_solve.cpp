@@ -6130,7 +6130,11 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
 // those states (rxode2#2898).  The other states keep their first dose, and the
 // deferred event-sensitivity jumps stay counted once.
 static void ssRedoseInis(int *neq, int *BadDose, double *InfusionRate, double *dose, double *yp, double xout,
-                         rx_solving_options_ind *ind, t_update_inis u_inis, int evid) {
+                         rx_solving_options *op, rx_solving_options_ind *ind, t_update_inis u_inis, int evid,
+                         bool rateDose, int doSSinf, int isSsLag, int adjustEvidBolusLag, int doSS2) {
+  // only a bolus that handle_evid() gave: not an infusion, not a lagged modeled
+  // dur() of 0 (still to be given), and not one an ss = 1 reset erased
+  if (rateDose || doSSinf || (isSsLag && adjustEvidBolusLag) || (op->ssReset && !doSS2)) return;
   // inis() writes a state without an x(0) expression back from itself: from NaN it stays NaN
   std::vector<double> set(neq[0], NA_REAL);
   u_inis(neq[1], set.data());
@@ -6572,11 +6576,8 @@ void handleSS(int *neq,
       }
       rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
       u_inis(neq[1], yp); // Update initial conditions @ current time
-      // a bolus (a lagged modeled dur() of 0 has not been given yet)
-      if (!isRateDose && !doSSinf && !(isSsLag && adjustEvidBolusLag) && !(op->ssReset && !doSS2)) {
-        ssRedoseInis(neq, BadDose, InfusionRate, dose, yp, xout, ind, u_inis,
-                     getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag);
-      }
+      ssRedoseInis(neq, BadDose, InfusionRate, dose, yp, xout, op, ind, u_inis,
+                   getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag, isRateDose, doSSinf, isSsLag, adjustEvidBolusLag, doSS2);
       rxDrawKeyClear(ind);
     }
     // the state was reset, so the integrator restarts
