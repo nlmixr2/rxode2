@@ -826,7 +826,15 @@ rxTest({
   test_that("an infusion that stops while another compartment is off", {
     .ev <- .tjEv(et(amt = 100, rate = 20, cmt = "depot") |> et(amt = 0, time = 2, cmt = "-cent", evid = 2))
     .me <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
-    .r <- .tjBoth(paste0(.tjOral, .tjFd), "eta.F", c("tka", "tcl", "tF"), .ev, fd = TRUE, fwd2 = FALSE, me = .me)
+    .r <- .tjBoth(
+      paste0(.tjOral, .tjFd),
+      "eta.F",
+      c("tka", "tcl", "tF", "eta.F"),
+      .ev,
+      fd = TRUE,
+      fwd2 = FALSE,
+      me = .me
+    )
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
   })

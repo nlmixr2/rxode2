@@ -4395,7 +4395,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (cont) _lsSsDur = len;
           W.reset(new lsSsRecord); W->path = true;
           if (!buildSsRecord(*W, y.data()) || !W->mono || (int)W->yEnd.size() < nBase) return false;
-          y.assign(W->yEnd.begin(), W->yEnd.begin() + nBase);
+          rxMemAssign(adjointSweep, y, W->yEnd.begin(), W->yEnd.begin() + nBase);
           return true;
         };
         rk4sSsPath path;
