@@ -688,6 +688,10 @@
   in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
   right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
   so those states can change within the solver tolerance (more with a fixed-step method or `indLin`).
+- The row of a modeled infusion's stop (`dur()` or `rate()`) showed the covariate of its dose's row instead of the one
+  at the time the infusion stops (`locf`, `linear` and `midpoint`; `nocb` was right).  `lag()` of a calculated variable
+  read it at the next record, and so did the `linCmt()` sensitivities of `nlmixr2est` with a covariate that changes
+  during the infusion.  It is now read by time.  The states were right and do not change.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

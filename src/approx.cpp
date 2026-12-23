@@ -1495,8 +1495,17 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           const int *addlI = rxAddlNoValue(ind, op);
           bool naNo = rxNaNoValue(is_locf, ind, op);
           bool pushed = rxSampleNoValue(ind, rx, y, is_locf, &idxSample, addlI, &naNo);
-          if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
-              (pushed || idxSample >= indSample->n_all_times ||
+          bool lagTimes = (rx->needSort & needSortAlag) != 0;
+          // the stop of a modeled infusion has no covariate value of its own
+          // (but for a repeat with addlKeepsCov), and filling it in record
+          // order gives its dose row's: calc_lhs (_rxFlag 11) reads it by time,
+          // on the data records' times, as the interval after it has it.  The
+          // solver has its own rules at a stop (rxStepCovSideStop()).
+          bool modelStop = ind->_rxFlag == 11 && rxModelStopRec(ind, idxSample) &&
+            rxIsNA(rxCovRec(y, ind->ix[idxSample], ind->n_all_times_orig)) &&
+            !(rx->addlKeepsCov && lagTimes);
+          if ((modelStop || (!rx->addlKeepsCov && lagTimes)) &&
+              (pushed || modelStop || idxSample >= indSample->n_all_times ||
                !isSameTimeOp(tc, getAllTimes(indSample, indSample->ix[idxSample])) ||
                !isSameTimeOp(tc, rxRecMatchTime(indSample, idxSample)) ||
                rxIsNA(rxCovRec(y, indSample->ix[idxSample], indSample->n_all_times_orig)))) {
