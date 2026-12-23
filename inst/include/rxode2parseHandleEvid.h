@@ -518,6 +518,20 @@ static inline int popInfDurOn(rx_solving_options_ind *ind, double *rate,
   return 0;
 }
 
+// Rate (and, with `sens`, its _infDurOnNs() sensitivities) the start of the infusion
+// that raw record `rec` stops added, kept; returns 0 when no start recorded one.
+static inline int peekInfDurOn(rx_solving_options_ind *ind, int rec, double *rate, double *sens) {
+  int ns = _infDurOnNs(), w = 2 + ns;
+  for (int j = 0; j < ind->infDurOnN; j++) {
+    double *e = ind->infDurOn + w*j;
+    if (e[0] != (double)rec) continue;
+    *rate = e[1];
+    if (sens != NULL) for (int k = 0; k < ns; k++) sens[k] = e[2+k];
+    return 1;
+  }
+  return 0;
+}
+
 // handleSS ignores the stop record of the steady-state infusion it starts and
 // ends that infusion with a fixed-rate extra stop instead.  At such a stop on
 // `cmt`, take the sensitivities its start recorded (under that ignored stop

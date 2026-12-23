@@ -2171,6 +2171,14 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
+  whose `f()` reads a state now gives the same states with and without
+  `calcSens`, and with an `alag()` those of the same regimen given as repeated
+  doses.  Its later starts and stops used the rate read before the steady-state
+  cycles, so with sensitivities the infusion never ended (#2864).
+- Second-order event sensitivities of a classic `ss = 2` fixed-duration record
+  longer than `ii`, with an `alag()` and an `f()` that read parameters, no longer
+  count the record's own `f()` forcing among the rates before it (#2864).
 - A fixed-duration infusion cancelled by a steady-state dose or an `evid = 3`
   reset no longer hands its rate to the stop of a later steady-state infusion
   into the same compartment; that stop removed the cancelled infusion's rate
