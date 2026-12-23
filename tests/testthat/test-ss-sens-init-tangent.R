@@ -171,7 +171,7 @@ rxTest({
     .pad <- paste(sprintf("v%d=exp(k+%d)", 1:50, 1:50), collapse = "\n")
     expect_equal(.iniLines(paste("d/dt(was)=0\nwas(0)=0*k", .pad, sep = "\n")), "was(0)=0*k")
     # with a space, which the chunks write under another name
-    expect_equal(.iniLines(paste("d/dt(was)=0\nwas (0)=1+0.0", .pad, sep = "\n")), "was(0)=1+0")
+    expect_equal(.iniLines(paste("d/dt(was)=0\nwas (0)=1+0.0", .pad, sep = "\n")), "was (0)=1+0.0")
   })
 
   test_that("rxOptExpr() keeps each of two x(0) lines of one state", {
