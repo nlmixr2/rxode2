@@ -103,6 +103,7 @@ rxTest({
     for (.t0 in c(0, -3)) {
       for (.ss in 1:2) {
         .d <- .dat(.rec(.t0, 1, 10), .rec(.t0 + 1), .rec(.t0 + 3, 1, 20), .rec(.t0 + c(3.5, 5)))
+        .d$cmt <- "d"
         .d$ii <- ifelse(.d$time == .t0 + 3, 12, 0)
         .d$ss <- ifelse(.d$time == .t0 + 3, .ss, 0)
         for (.i in c("locf", "nocb", "linear", "spline")) {
