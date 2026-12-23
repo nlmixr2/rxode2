@@ -1218,8 +1218,8 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' seeded sweep's per-thread state copies and work (0: a downstream caller turns
 #' them on and they do not scale with the solve), and \code{adjointKeep}, the
 #' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
-#' subject, each as long as its solve's steps, so measured, not predicted; 0
-#' before a solve has kept one).
+#' subject, each as long as its solve's steps, and the records each thread works
+#' on, so measured, not predicted; 0 before a liblsoda adjoint solve).
 #'
 #' @param neq Number of ODE states (\code{op->neq}).
 #' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).

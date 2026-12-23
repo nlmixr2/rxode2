@@ -166,16 +166,15 @@ static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_op
 // left in the subject
 struct lsAux : rxStepAux {
   std::vector<lsAdjSeg> segs;
-  bool anyOff = false;                  // a compartment was switched off at some segment's start
-  bool passes = false, keepPre = false; // what is recorded: the corrector passes, the states before the events
   // the state right before each record's events (kept when a lag time reads a direction: lagPair): time, sorted
   // position, state, infusion rates
   std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY, preR;
+  bool anyOff = false;                  // (lsAdjTlsT::anyOff of a kept record)
   std::vector<double> solve;            // the subject's solve table
   // the solver's position and dose-history words of the subject record, the infusion rates and compartment flags
   std::vector<uint64_t> words;
   std::vector<double> infRate, dose; std::vector<int> on;
-  void clear() override { segs.clear(); anyOff = false; preT.clear(); preI.clear(); preY.clear(); preR.clear(); }
+  void clear() override { segs.clear(); preT.clear(); preI.clear(); preY.clear(); preR.clear(); }
   size_t bytes() const override {
     size_t b = (preT.capacity() + solve.capacity() + words.capacity() + infRate.capacity() + dose.capacity()) * 8 +
       (preI.capacity() + on.capacity()) * sizeof(int) + segs.capacity() * sizeof(lsAdjSeg);
@@ -193,6 +192,7 @@ struct lsAdjTlsT {
   rxStepRec *R = NULL; lsAux *A = NULL;  // the record being written or swept, and what liblsoda keeps with it
   size_t kHint = 0;                     // the size of the recent solves' k
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
+  bool anyOff = false;                  // a compartment was switched off at some segment's start
   int curN = 0, curMiter = 0;
   bool passes = false;                  // record the corrector passes (a seeded solve, or the debugging switch)
   // rxode2AdjXComb: the model-state vectors of sets 0 .. xcN - 1 of the next pass are combinations of set xcSrc's block vectors
@@ -315,7 +315,11 @@ extern "C" void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef) 
 // n doubles of the record's k at pos, written in place (no zero fill); k grows when they would not fit
 static inline size_t lsKPos(const rxStepRec &R) { return R.kEnd.empty() ? 0 : R.kEnd.back(); }
 static inline double *lsKAt(rxStepRec &R, size_t pos, size_t n) {
-  if (pos + n > R.k.size()) rxMemResize(adjointSweep, R.k, (pos + n) + (pos + n) / 4);
+  if (pos + n > R.k.size()) {
+    const size_t m = (pos + n) + (pos + n) / 4;
+    rxMemTag(adjointSweep, R.k.reserve(m));   // (exactly: resize() alone may double the buffer)
+    rxMemResize(adjointSweep, R.k, m);
+  }
   return R.k.data() + pos;
 }
 // the corrector's function evaluations of the step being tried (a new corrector, m = 0, drops the last one's)
@@ -391,7 +395,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   if (T.ind != NULL) rxAdjAssign(s.infRate, T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
   if (T.ind != NULL && T.ind->on != NULL) {
     rxAdjAssign(s.onS, (size_t)T.nbase, 1.0);
-    for (int i = 0; i < T.nbase; ++i) if (!T.ind->on[i]) { T.A->anyOff = true; s.onS[i] = 0.0; }
+    for (int i = 0; i < T.nbase; ++i) if (!T.ind->on[i]) { T.anyOff = true; s.onS[i] = 0.0; }
   }
   if (T.ind != NULL && T.ind->tlastS != NULL) {
     const int nc = lsAdjNc(T.ind, &op_global);
@@ -1445,16 +1449,11 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
   return ok;
 }
 
-// the kept record of subject cSub when it is the one this solve would make (same solve, recording form and solve table)
-static rxStepRec *lsKeepReplay(int cSub, lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op,
-                               const rx_solving_options_ind *ind, int nBase) {
-  if (!rxStepKeepAsk(8, cSub)) return NULL;
+// what a kept record must share with the solve that replays it: the solve (rxAdjSolveKey), what is recorded and the sizes
+static void lsKeepKey(lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind,
+                      int nBase) {
   rxAdjSolveKey(T.key, rx, op, ind);
-  rxStepRec *K = rxStepKeepGet(cSub, RX_STEP_REC_LSODA, T.key.data(), T.key.size());
-  if (K == NULL) return NULL;
-  const lsAux *A = static_cast<const lsAux *>(K->aux.get());
-  return A->passes == T.passes && A->keepPre == T.keepPre && A->solve.size() == lsKeepSolveN(op, ind) &&
-    A->infRate.size() == (size_t)nBase ? K : NULL;
+  for (double v : {(double)T.passes, (double)T.keepPre, (double)nBase, (double)lsKeepSolveN(op, ind)}) T.key.push_back(v);
 }
 // an inner solve keeps its record (not a subject lsKeepSimple declines, or one with a dose the forward cancelled:
 // iniSubject clears that list, and replay does not restore it)
@@ -1464,7 +1463,8 @@ static bool lsKeepPut(lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op, 
   if (ind->ignoredDosesN != NULL && ind->ignoredDosesN[0] > 0) return false;
   rxMemAssign(adjointSweep, T.A->solve, ind->solve, ind->solve + lsKeepSolveN(op, ind));
   lsKeepSaveInd(*T.A, op, ind, nBase);
-  rxAdjSolveKey(T.key, rx, op, ind);
+  T.A->anyOff = T.anyOff;
+  lsKeepKey(T, rx, op, ind, nBase);
   rxStepRecKey(T.R, RX_STEP_REC_LSODA, T.key.data(), (int)T.key.size());
   rxMemResize(adjointSweep, T.R->k, lsKPos(*T.R));   // (a dropped corrector's rows)
   return true;
@@ -1482,13 +1482,18 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
                           int nBase) {
   lsAdjTlsT &T = lsAdjTls;
   const bool stash = rxStepRecWant() != 0;
-  rxStepRec *K = stash || rxTteN() != 0 ? NULL : lsKeepReplay(cSub, T, rx, op, ind, nBase);
+  rxStepRec *K = NULL;
+  if (!stash && rxTteN() == 0 && rxStepKeepAsk(8, cSub)) {
+    lsKeepKey(T, rx, op, ind, nBase);
+    K = rxStepKeepGet(cSub, RX_STEP_REC_LSODA, T.key.data(), T.key.size());
+  }
   // (iniSubject: what the forward starts with, pointers, sort, times)
   if (K != NULL && iniSubject(solveid, 0, ind, op, rx, u_inis)) {
     T.R = rxStepRecSweep(K); T.A = static_cast<lsAux *>(T.R->aux.get());
     rxStepKeepSpend(cSub, true);
     std::copy(T.A->solve.begin(), T.A->solve.end(), ind->solve);
     lsKeepLoadInd(*T.A, op, ind, nBase);
+    T.anyOff = T.A->anyOff;
     return false;
   }
   rxStepKeepSpend(cSub, false);   // spent, or about to be redone
@@ -1497,7 +1502,7 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   T.R = (rxStepRec *)rxStepRecHandle();
   if (dynamic_cast<lsAux *>(T.R->aux.get()) == NULL) T.R->aux.reset(new lsAux());
   T.R->auxOn = true;
-  T.A = static_cast<lsAux *>(T.R->aux.get()); T.A->passes = T.passes; T.A->keepPre = T.keepPre;
+  T.A = static_cast<lsAux *>(T.R->aux.get());
   rxMemResize(adjointSweep, T.R->k, T.kHint);   // (its rows are written in place)
   { lsAdjRecording on(T, ind); ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis); }   // (it installs the ctx hooks)
   lsAdjSegClose(T);
@@ -1528,7 +1533,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
 
   // ---- forward: run the ordinary liblsoda solve, with recording hooks on -------
   lsAdjTlsT &T = lsAdjTls;
-  T.curN = 0;
+  T.curN = 0; T.anyOff = false;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear(); _lsSsAll.clear();
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
@@ -2088,7 +2093,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (ind->on != NULL) for (int c = 0; c < nBase; ++c) {
     lsEnv.on0.push_back(ind->on[c]);
     // (an off record at the last time opens no segment: the segments keep their own flags)
-    if (!ind->on[c]) T.A->anyOff = true;
+    if (!ind->on[c]) T.anyOff = true;
   }
   if (ind->tlastS != NULL) {
     rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
@@ -2099,7 +2104,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsEnv.cur = seg;
     const lsAdjSeg &Sg = LSg[seg];
     lsOnV = NULL;
-    if (T.A->anyOff && !Sg.onS.empty()) {
+    if (T.anyOff && !Sg.onS.empty()) {
       bool z = false;
       for (int c = 0; c < nBase; ++c) { ind->on[c] = Sg.onS[c] != 0.0 ? 1 : 0; if (!ind->on[c]) z = true; }
       if (z) lsOnV = Sg.onS.data();
@@ -4500,7 +4505,7 @@ extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dy
 }
 
 extern "C" void par_liblsodaadj(rx_solve *rx) {
-  // Parallel across subjects (P6).  The recording buffers (lsAdjSteps/lsAdjSegs) are
+  // Parallel across subjects (P6).  The records (rxStepRec.cpp) and lsAdjTls are
   // thread_local, and each subject uses its own ind->lhs / getSolve() storage + its
   // own per-thread liblsoda ctx pool, so distinct-subject solves do not alias.  The
   // forward is the exact base liblsoda (ind_liblsoda0), already thread safe.

@@ -64,6 +64,12 @@ rxTest({
       .oral,
       data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = c(40, 25), evid = 1L))
     ),
+    # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix)
+    stiff = list(
+      txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center\nd/dt(eff) <- 2000*(center/v - eff)",
+      par = function(i) c(ka = 1.5 + 0.03 * i, cl = 2.7 + 0.05 * i, v = 31 + 0.4 * i),
+      data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = 0, evid = 1L))
+    ),
     # (a reset is one of the records the keep declines: the same gradient, solved forward)
     reset = c(
       .oral,
@@ -263,23 +269,25 @@ rxTest({
       .ctl(1L, 0L, NULL)
       .ctl(0L, 0L)
     })
-    # an infusion that starts at the landing time, and one that stops there
+    # an infusion that starts at the landing time, and one that stops there.  The records in the order of the data: the
+    # bolus first, so that the rate before it is not the rate after both (by default the infusion goes first)
+    .run <- function() .h$.run(.M, .p, .ev, tieOrder = "data")
     for (.back in c(0, 2)) {
       .ev <- rbind(.ev0, data.frame(id = 1, time = 4.5 - .back, evid = 1, amt = 20, cmt = "depot", rate = 10))
       .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
-      .ref <- suppressWarnings(.h$.run(.M, .p, .ev))
-      expect_true(all(is.finite(unlist(.ref$pair))))
+      .ref <- suppressWarnings(.run())
+      .h$.expectPairs(.ref)
       .ctl(0L, .n)
       .ctl(1L, 0L, .lay)
       # the same solve, asked to keep its record: it has no sweep
       .ctl(2L, 1L)
-      suppressWarnings(.h$.run(.M, .p, .ev))
+      suppressWarnings(.run())
       .ctl(2L, 0L)
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(1L, .n))
       for (.i in seq_len(.n) - 1L) {
         .ctl(3L, .i, 1L)
       }
-      .rep <- suppressWarnings(.h$.run(.M, .p, .ev))
+      .rep <- suppressWarnings(.run())
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
       expect_identical(.rep$pair, .ref$pair, info = paste("infusion", .back, "before"))
     }

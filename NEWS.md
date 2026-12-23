@@ -10,8 +10,9 @@
 
 ## New features
 
-- The liblsoda adjoint's step record is smaller (its coefficients are one shared table, no copy per step) and written with
-  fewer instructions, so a solve that keeps its record costs less.  Results are bit-identical.
+- The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
+  record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
+  fewer instructions.  Results are bit-identical.
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched

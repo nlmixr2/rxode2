@@ -5,7 +5,7 @@
 #include <atomic>
 #include <mutex>
 // The kept records: one slot per subject, filled by est's inner solve (rxode2AdjKeepCtl what = 2 asks for it), taken by
-// the gradient's solve at the same point (what = 3 allows it); the controls are those of the liblsoda records.
+// the gradient's solve at the same point (what = 3 allows it).
 // A subject's inner solve is repeated many times (one per Newton step) and only the last one is replayed.  Each thread
 // therefore keeps the record of its latest solve in a buffer of its own (hot in the cache: a repeat of the same subject
 // overwrites it) and hands it to the subject's slot only when another subject's solve ends on the thread, or when the
