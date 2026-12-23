@@ -225,6 +225,62 @@ rxTest({
     )
   })
 
+  test_that("a lagged replace or multiply during an infusion whose rate a parameter moves", {
+    # the tangents jump by L_a (g - 1) R there, so its derivative has R_p: f() of a fixed duration, rate() and dur()
+    .r5 <- function(e) et(e, amt = 10, time = 2, cmt = "cent", evid = 5)
+    .r6 <- function(e) et(e, amt = 0.5, time = 2, cmt = "cent", evid = 6)
+    .fix <- et(amt = 100, cmt = "cent", dur = 5)
+    .two <- et(.fix, amt = 60, time = 1, cmt = "cent", dur = 4)
+    .p <- .tjP
+    .p["tdur"] <- log(5)
+    .er <- c(.EL, "eta.r")
+    .ed <- c(.EL, "eta.d")
+    .csR <- c(.t0, "tF", "tlag", "trate", .er)
+    .csD <- c(.t0, "tF", "tlag", "tdur", .ed)
+    .mr <- et(amt = 200, cmt = "cent", rate = -1)
+    .md <- et(amt = 100, cmt = "cent", rate = -2)
+    .tjExpect("replace, duration", .m, .EL, .FL, .tjEv(.r5(.fix)), fd = TRUE)
+    .tjExpect("multiply, duration", .m, .EL, .FL, .tjEv(.r6(.fix)), fd = TRUE)
+    .tjExpect("replace, two infusions", .m, .EL, .FL, .tjEv(.r5(.two)), fd = TRUE)
+    .tjExpect("replace, rate()", paste0(.m, .tjR), .er, .csR, .tjEv(.r5(.mr)), fd = TRUE)
+    .tjExpect("multiply, dur()", paste0(.m, .tjD), .ed, .csD, .tjEv(.r6(.md)), p = .p, fd = TRUE)
+    # not an infusion that a reset has ended, nor one that starts or stops later at the same time
+    .cut <- et(.fix, time = 1, evid = 3)
+    .tjExpect("multiply after a reset", .m, .EL, .FL, .tjEv(.r6(et(.cut, amt = 50, time = 1.5, cmt = "cent"))))
+    .tjExpect("start after it", .m, .EL, .FL, .tjEv(et(.r5(.fix), amt = 60, time = 2, cmt = "cent", dur = 3)))
+    # an eta in the lag only, a theta in the rate
+    .b <- paste0(.tjOne, "\nf(cent) <- exp(tF)", .tjL)
+    .tjExpect("theta in f()", .b, "eta.lag", c(.t0, "tF", "tlag", "eta.lag"), .tjEv(.r5(.fix)), fd = TRUE)
+  })
+
+  test_that("an eta whose derivatives are all zero at the current parameters is seen", {
+    .p <- c(.tjP, th = 0)
+    .p[c("eta.F", "eta.lag")] <- 0
+    .f <- paste0(.tjOne, "\nf(cent) <- exp(tF + th * eta.F)")
+    .l <- paste0(.tjOne, "\nalag(cent) <- 0.5 + th * eta.lag")
+    .cs <- c(.t0, "tF", "th", .E)
+    .bol <- .tjEv(et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent"))
+    .ss <- .tjEv(et(amt = 100, cmt = "cent", ii = 12, ss = 1))
+    .tjExpect("f()", .f, .E, .cs, .bol, p = .p, fd = TRUE)
+    # d2 alag / dth deta is 1 while both first derivatives are 0
+    .csL <- c(.t0, "th", "eta.cl", "eta.lag")
+    .tjExpect("alag()", .l, c("eta.cl", "eta.lag"), .csL, .bol, p = .p, fd = TRUE)
+    .inf <- .tjEv(et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
+    .tjExpect("alag() of an infusion", .l, c("eta.cl", "eta.lag"), .csL, .inf, p = .p, fd = TRUE)
+    # a steady state is declined at every value, and served when no modifier has an eta
+    for (.th in c(0, 0.3)) {
+      .p["th"] <- .th
+      .tjDeclined(.f, .E, .cs, .ss, p = .p, fwd2 = FALSE, why = "steady-state")
+    }
+    .tjExpect(
+      "steady state, no eta in f()",
+      paste0(.tjOne, "\nf(cent) <- exp(tF)"),
+      "eta.cl",
+      c(.t0, "tF", "eta.cl"),
+      .ss
+    )
+  })
+
   test_that("a lagged infusion that switches on a compartment with inflow is declined, a bolus is not", {
     .ev <- function(rate) {
       et(amt = 100, cmt = "depot") |>
