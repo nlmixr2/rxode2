@@ -1549,6 +1549,16 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
   return wrap(ret);
 }
 
+// The compartment of an input record.  A classic EVID (101 and up) names its own,
+// whatever the CMT column says (compartment 1 without one): the dose splits and
+// the output CMT read it from here.
+static inline int etTransRecordCmt(bool classicEvid, int cevid, int cmt) {
+  if (!classicEvid || cevid < 100) return cmt;
+  int wh, wCmt, wh100, whI, wh0;
+  getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+  return wCmt + 1;
+}
+
 // The dose row of the k-th record a steady-state dose row i expands to: none
 // (-1) for the dose itself, row i for its companions
 static inline int etTransCompanionDoseRow(int k, int i) {
@@ -3608,6 +3618,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // rateI/flg resets just above are themselves gated on hasEvid.
       classicEvid = hasEvid;
       anyClassicEvid = anyClassicEvid || classicEvid;
+      cmt = etTransRecordCmt(classicEvid, cevid, cmt);
     }
     if (cevid != -1){
       if (rateI == 9){
