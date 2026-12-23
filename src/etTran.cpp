@@ -1902,6 +1902,13 @@ static std::vector<char> etTransLagInAdded(const List &mv, const CharacterVector
   return etTransAddedRows(inData, lName);
 }
 
+// Does the lagged dose of input row `row` stand at its data time: with covariate
+// data there, or as a data record of a model with such a lag()
+static inline bool etTransDataTime(const std::vector<char> &inAdded, int row,
+                                   bool hasCov) {
+  return hasCov || (!inAdded.empty() && !inAdded[row]);
+}
+
 // Does input row `row` replace row `old` as the one a lagged dose's record at
 // its data time stands for?
 static inline bool etTransKnotTakes(const std::vector<char> &inAdded, int row,
@@ -2586,8 +2593,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // knot twice
   std::map<std::pair<int, double>, int> knotRow;
   std::vector<char> inAdded = etTransLagInAdded(mv, pars, inData, lName);
-  // is input row r a data record, for a model that reads such a lag()?
-  auto isLagData = [&](int r) -> bool { return !inAdded.empty() && !inAdded[r]; };
   // does input row r carry time-varying covariate data (a covariate knot)?
   // A translated table's implied records (addl repeats, steady-state
   // companions, infusion stops) carry none.
@@ -3783,7 +3788,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         // lag() of a covariate or of time: a data record at a lagged dose
         // stands at its data time even without covariate data
-        lagCmt = lagged && (rowHasCovData((int)i) || isLagData((int)i));
+        lagCmt = lagged && etTransDataTime(inAdded, (int)i, rowHasCovData((int)i));
         // not a stop (a replacement or multiplication may set 0 or less); an
         // infusion's stop, modeled rate()/dur() included, moves with its start
         lagState = lagged && stateLag &&
