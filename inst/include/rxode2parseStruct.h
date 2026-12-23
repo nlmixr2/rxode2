@@ -220,6 +220,17 @@ typedef struct rxApplied_s {
   int missed;             // an infusion changed without an entry: the list does not describe this solve
 } rxApplied;
 
+// Which read of alag() timed which record: the head of the list, its owner keeps the reads behind it (src/adjLagRead.h,
+// rxAdjLagLog)
+#define RX_LAG_READ 0      // the solve read alag() at the time t
+#define RX_LAG_TIMED 1     // that read gave the record `raw` its time
+#define RX_LAG_FOLLOWS 2   // the record `raw` moves with the record (int)t
+#define RX_LAG_ENTER 3     // puts the subject back as alag() was read for `raw`; returns that time (NA: it was not read)
+#define RX_LAG_LEAVE 4     // undoes RX_LAG_ENTER
+typedef struct rxLagLog_s {
+  double (*call)(struct rxLagLog_s *log, struct rx_solving_options_ind_s *ind, int what, int raw, double t);
+} rxLagLog;
+
 struct rx_solving_options_ind_s {
   double bT;
   int *slvr_counter;
@@ -691,6 +702,8 @@ struct rx_solving_options_ind_s {
   // The list this solve writes the doses and resets it applies to; not a cancelled dose, one into a compartment the
   // model does not have, nor the doses of the steady-state cycles.  NULL: nobody reads one
   rxApplied *applied;
+  // The list this solve writes its reads of alag() to.  NULL: nobody reads one
+  rxLagLog *lagLog;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

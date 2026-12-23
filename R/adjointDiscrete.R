@@ -3328,3 +3328,24 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
   )
 }
+
+#' Do the equations of an adjoint model read the times or amounts of the doses?
+#'
+#' The lines of `alag()` and of its derivatives do not count: they are read once
+#' per dose, with the history the solve read them with.
+#'
+#' @param object The expanded adjoint model.
+#' @return Logical scalar.
+#' @noRd
+.rxAdjointClockReads <- function(object) {
+  .l <- strsplit(rxNorm(object), "\n", fixed = TRUE)[[1]]
+  .l <- .l[!grepl("^(alag\\(|lag\\(|rx__adjDlag_)", .l)]
+  # shared terms that only those lines use
+  .shared <- sub("^(\\.rxh[0-9]+__)~.*$|^.*$", "\\1", .l)
+  for (.i in rev(which(nzchar(.shared)))) {
+    if (!any(grepl(.shared[.i], .l[-.i], fixed = TRUE))) {
+      .l[.i] <- ""
+    }
+  }
+  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|tafd0?|tfirst0?|dose0?|podo0?)\\s*\\(", .l))
+}

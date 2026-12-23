@@ -83,6 +83,13 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
   return ind->_newind;
 }
 
+// The solve has timed the record `raw` with the alag() it just read (from = -1)
+// or by the time of the record `from`
+static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from) {
+  rxLagLog *log = ind->lagLog;
+  if (log != NULL) log->call(log, ind, from < 0 ? RX_LAG_TIMED : RX_LAG_FOLLOWS, raw, from);
+}
+
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
@@ -100,6 +107,8 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
   double ret = ind->fns->lag(id, cmt, time, y);
+  // (after it: the covariates are the ones it read)
+  if (ind->lagLog != NULL) ind->lagLog->call(ind->lagLog, ind, RX_LAG_READ, ind->idx, time);
   ind->_newind = ni0;
   ind->lagParent = 0;
   if (ISNA(ret)) {
@@ -319,6 +328,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   if (dur > 0) {
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
+    lagTimed(ind, idx + 1, started ? idx : -1);
   } else {
     updateDurNonPositive(idx, ind, dur, laggedStart);
   }
@@ -395,6 +405,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
+    lagTimed(ind, idx + 1, started ? idx : -1);
   } else {
     updateRateNonPositive(idx, ind, laggedStart);
   }

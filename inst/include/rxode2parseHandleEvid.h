@@ -1661,6 +1661,16 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
 // its nocb covariates at the dose record it repeats (rxode2parseGetTime.h)
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  rxLagLog *log = ind->lagLog;
+  if (log != NULL && ind->idx >= 0) {   // an adjoint: in the context the solve read this record's alag() in
+    double tRead = log->call(log, ind, RX_LAG_ENTER, ind->ix[ind->idx], t);
+    if (!ISNA(tRead)) {
+      ind->_rxFlag = 15;
+      fn(id, tRead, y, out);
+      log->call(log, ind, RX_LAG_LEAVE, ind->ix[ind->idx], t);
+      return;
+    }
+  }
   int hist = _esLagHistDue(ind, id), c = _esLagHist.cmt, used = ind->esTlUsed;
   _esTlHist h;
   if (hist) {

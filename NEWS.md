@@ -726,6 +726,12 @@
   read it; they were read after it, without a warning.  For an infusion, a steady-state dose or a dose that another
   one overtakes such an `alag()` is declined, as the forward sensitivities do.
 
+- The adjoint methods (`liblsodaadj` and the one-step `s` methods) evaluate the derivative of a modeled `alag()` as the
+  solve read it for each dose and infusion stop: at that record (covariates, `newind`), at that time and with that dose
+  history.  Wrong or refused before: `alag()` that reads `dose()`, `dosenum()`, `tad()` or `t` when doses overtake each
+  other, repeat (`addl`) or share a time; `newind`; `covsInterpolation = "nocb"` with `addl`; for the `s` methods also a
+  covariate that changes between the doses.
+
 - The adjoint methods (`liblsodaadj` and the one-step `s` methods) now add the initial-value term of a steady-state dose: a
   state with `d/dt() = 0` keeps its initial condition through the steady-state search, so with an estimated `base(0)` the
   sensitivities after an `ss` dose were wrong (0) without a warning.  With `ss = 3` that term goes to the state before the dose.
