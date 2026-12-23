@@ -3910,7 +3910,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       limit.push_back(NA_REAL);
       cens.push_back(0);
 
-      idxInput.push_back(-1);
+      idxInput.push_back(i);   // the reset has the record's covariates: cmt(0) reads them (#1587)
       addlCovDose.push_back(-1);
       recImplied.push_back(1);
       doseRow.push_back(-1);

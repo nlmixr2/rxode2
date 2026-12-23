@@ -123,4 +123,30 @@ rxTest({
       tolerance = 1e-5
     )
   })
+
+  test_that("an evid=4 reset re-seeds cmt(0) with its record's covariates (D)", {
+    .t <- c(.t0, 8, 9, 10, 12)
+    .e <- c(.e0, 4, 0, 0, 0)
+    .a <- c(.a0, 100, 0, 0, 0)
+    # A_0 = 10*WT of the evid=4 record, plus its dose; the next record's WT differs
+    .wt <- c(rep(70, 5), 140, rep(200, 3))
+    expect_equal(
+      .resetCovSolve(.resetCovData(.t, .e, .wt, .a)),
+      c(.p0, (1400 + 100) / 50 * exp(-0.1 * c(1, 2, 4))),
+      tolerance = 1e-5
+    )
+    # the same as a reset and a dose on records of their own
+    .two <- .resetCovData(
+      c(.t0, 8, 8, 9, 10, 12),
+      c(.e0, 3, 1, 0, 0, 0),
+      c(rep(70, 5), 140, 140, rep(200, 3)),
+      c(.a0, 0, 100, 0, 0, 0)
+    )
+    for (.interp in c("locf", "nocb", "linear", "midpoint")) {
+      .s <- function(d) {
+        rxSolve(.resetCovMod, d, returnType = "data.frame", covsInterpolation = .interp)$cp
+      }
+      expect_equal(.s(.resetCovData(.t, .e, .wt, .a)), .s(.two), tolerance = 1e-6, label = .interp)
+    }
+  })
 })
