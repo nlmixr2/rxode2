@@ -2,7 +2,7 @@ rxTest({
   # A steady-state infusion reads f() before its own dose is counted, a steady-state bolus after it: the event
   # sensitivities of an f() that reads the dose history against central differences, mixed derivatives included.
   .obs <- c(0.4, 1.13, 2.21, 3.33, 4.71, 6.17, 8.23, 10.41, 13.7, 17.9)
-  .ctl <- list(method = "dop853", atol = 1e-12, rtol = 1e-12)
+  .ctl <- list(method = "dop853", atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12, maxSS = 1000)
   .p <- c(tlag = -0.7, tcl = -1.2, tf = -0.1)
   .cent <- function(ev, ...) et(ev, cmt = "cent", ...)
   .withWT <- function(ev) {
@@ -110,6 +110,22 @@ rxTest({
       .expect3(
         .txt(.f, more = "rate(cent) <- 20\n"),
         list(modRate = .one(rate = -1), ssModRate = .one(rate = -1, ss = 1, ii = 12))
+      )
+    }
+    # the last dose went into another compartment, which has no lag
+    .per <- function(...) {
+      .cent(et(), amt = 100) |> et(amt = 20, cmt = "per", time = 2) |> .cent(amt = 50, time = 4, ...) |> et(.o)
+    }
+    for (.f in c(.tl, .td, "0.02 * tlast0() + 0.03 * tlast0(cent)")) {
+      .expect3(
+        .txt(.f, more = "d/dt(per) <- -0.2 * per\n"),
+        list(
+          perSsRate = .per(rate = 30, ss = 1, ii = 6),
+          perSsDur = .per(dur = 5, ss = 1, ii = 3),
+          perSs2Dur = .per(dur = 2, ss = 2, ii = 12),
+          perRate = .per(rate = 30),
+          perBolus = .per()
+        )
       )
     }
   })
