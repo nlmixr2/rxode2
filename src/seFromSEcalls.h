@@ -31,7 +31,7 @@
 enum {
   SE_K_NONE = 0,
   SE_K_LAG,          /* lag/lead/lag0/lead0 */
-  SE_K_DELAY,        /* delay/rxDelayD/rxDelayD2/rxDelayD3 */
+  SE_K_DELAY,        /* delay/rxDelayD/rxDelayD2/rxDelayD3, rxCovSlope(cov, n) */
   SE_K_POLYGAMMA,
   SE_K_SINGLE,       /* .SEsingle */
   SE_K_DOUBLE,       /* .SEdouble */
@@ -70,6 +70,7 @@ static const seFnInfo seFnTab[] = {
   {"rxDelayD",  SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD2", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD3", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"rxCovSlope", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"polygamma", SE_K_POLYGAMMA, 0, NULL, NULL, NULL, NULL},
   /* .SEsingle */
   {"rxNot",     SE_K_SINGLE, 0, "(!(", "))", NULL, NULL},

@@ -83,6 +83,12 @@ rxTest({
           et(.obs)
       )
     )
+    .right(
+      "multiply, history",
+      .mod(" - 0.1*tad() - 0.03*tlast()"),
+      .ev(.doses |> et(amt = 0.8, time = 19, cmt = "cent", evid = 6) |> et(.obs)),
+      methods = .lsoda
+    )
     .right("ODE", .mod("", " - 0.02*cent*exp(-0.3*tad0())*(1 + 0.1*sin(t))"), .ev(.plain), methods = .lsoda)
   })
 
@@ -181,13 +187,14 @@ rxTest({
       et(amt = 50, time = 13, cmt = "depot") |>
       et(.obs)
     .right("two lags", .two(" - 0.03*t - 0.1*WT"), .ev(.e, .smooth), .p, .c, covsInterpolation = "linear")
-    # the last dose is the dose itself; another compartment's moves with another lag
+    # the last dose is the dose itself; the first one may move with another lag
     .right("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c, methods = .lsoda)
-    .declined("tlast(cent)", .two(" - 0.03*tlast(cent)"), .ev(.e), .p, .c, methods = .lsoda)
+    expect_error(.adj(.two(" - 0.03*tlast(cent)"), .ev(.e), .lsoda, .p, .c), "depends on a state")
+    .declined("tfirst()", .two(" - 0.03*tfirst()"), .ev(.e), .p, .c, methods = .lsoda)
   })
 
   test_that("a model that does not read the time gets no time rows", {
-    .txt <- function(m, ...) .rxAdjointExpand(rxode2(m), .cs, slots = FALSE, ...)$text
+    .txt <- function(m, ...) .rxAdjointExpand(rxode2(m), c("tcl", "tf"), slots = FALSE, ...)$text
     expect_false(grepl("rx__adjT[im]", .txt(.mod(""))))
     expect_false(grepl("rx__adjT[im]", .txt(.mod(" - 0.1*WT"), timeCovs = character(0))))
     expect_false(grepl("rx__adjT[im]", .txt(sub("alag[^\n]*\n", "", .mod(" - 0.03*t")))))

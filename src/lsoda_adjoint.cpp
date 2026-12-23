@@ -2569,6 +2569,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (lsAdjSeg &S : LSg) for (lsAdjEv &E : S.ev)
       if ((E.type == 0 || E.type == 5 || E.type == 6) && E.rec >= 0 && !jl.takes(E.rec)) {
         lsEnv.cur = -1; lsEnter((int)(&S - &LSg[0]));
+        ind->idx = E.rec;
+        if (E.type == 0) E.amtF = lsAdjDoseAmtF(ind, E.ni, E.cmt, E.amt, S.t0, S.y0.data());   // (its own dose history)
         E.amtFt = lsAdjDoseAmtFt(rx, ind, E.rec, E.ni, E.cmt, E.amt, S.t0, S.y0.data(), &why);
       }
     for (int i = 0; why == NULL && i < ind->n_all_times; ++i) if (!jl.takes(i)) why = rxAdjInfTimeWhy(rx, ind, i);

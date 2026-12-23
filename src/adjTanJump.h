@@ -345,6 +345,11 @@ struct rxAdjRecList {
         land.clear();
     }
     const double *l = eng.tab(w.rec, -1, w.t0, w.tRead);
+    if ((rx->needSort & needSortF) != 0) {   // (build() read f() with the dose history of the end of the solve)
+      const int raw = ind->ix[w.rec];
+      w.F = getAmt(ind, ind->id, w.c, 1.0, w.tRead, y.data());
+      setSize(w, raw, stopOf[&w - &W[0]], getDose(ind, raw));
+    }
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
     w.derivs(L, f, op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, w.kind == rxTanModDur) : NULL);
   }
@@ -357,8 +362,13 @@ struct rxAdjRecList {
       if (lag) readLag(eng, W[q]);
       if (W[q].moves()) live.push_back((int)q);
     }
-    for (int i = 0; lag && i < (int)R.size(); ++i) {
+    for (int i = 0; i < (int)R.size(); ++i) {
       rxAdjRec &r = R[i];
+      if (r.c >= 0 && r.timesX && (rx->needSort & needSortF) != 0) {   // (as in readWin())
+        eng.tab(i, -1, r.t, r.t);
+        r.g = getAmt(ind, ind->id, r.c, r.b, r.t, y.data());
+      }
+      if (!lag) continue;
       if (r.c < 0 || !r.lag || (r.sw != 0 && !eng.isOff(i, r.c, false))) continue;
       const double *l = eng.tab(i, rxAdjLagRec(ind, i), r.t, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lk(l, l + (size_t)nBase * L.np);
