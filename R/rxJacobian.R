@@ -456,19 +456,30 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero
 }
 
-# An initial condition that reads another state (`b(0) <- 2*a`) reads that state's own
-# initial condition: put it in before differentiating, as .rxAdjointExpand() does
-.rxSensIniSubs <- function(model, state) {
+# An initial condition that reads another state (`b(0) <- 2*a`) reads what inis() has set by
+# then: put that in before differentiating.  A state inis() does not set (a numeric x(0) or
+# none) stays a symbol, since inits= or a steady-state dose can give it another value; `start`
+# puts in its default value at the start instead.
+.rxSensIniSubs <- function(model, state, start = FALSE) {
   # in the model's order: an initial condition reads only those set before it
   .norm <- strsplit(rxNorm(model$..mv), "\n", fixed = TRUE)[[1]]
   .pos <- vapply(state, function(.s) match(TRUE, startsWith(.norm, paste0(.s, "(0)=")), nomatch = 0L), integer(1))
-  .set <- character(0)
-  for (.s in state[order(.pos)][sort(.pos) > 0L]) {
+  .ord <- state[order(.pos)][sort(.pos) > 0L]
+  .num <- .ord[.rxIsNumText(sub(";\\s*$", "", sub("^[^=]*=", "", .norm[sort(.pos[.pos > 0L])])))]
+  .expr <- setdiff(.ord, .num)
+  .put <- function(ini, p, value) symengine::subs(ini, symengine::Symbol(.rxSEres(p)), value)
+  .set <- if (start) .num else character(0)
+  for (.s in .expr) {
     .nm <- paste0("rx_", .s, "_ini_0__")
     .ini <- get0(.nm, envir = model, inherits = FALSE)
     if (inherits(.ini, "Basic")) {
       for (.p in .set) {
-        .ini <- symengine::subs(.ini, symengine::S(.rxSEres(.p)), get(paste0("rx_", .p, "_ini_0__"), envir = model))
+        .ini <- .put(.ini, .p, get(paste0("rx_", .p, "_ini_0__"), envir = model))
+      }
+      # the state itself and those set after it start at zero; the
+      # sensitivity lines, which come last, would read their final values
+      for (.p in setdiff(if (start) state else .expr, .set)) {
+        .ini <- .put(.ini, .p, symengine::S("0"))
       }
       assign(.nm, .ini, envir = model)
     }
@@ -476,10 +487,34 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
 }
 
+# The states an initial condition still reads after .rxSensIniSubs()
+.rxSensIniReads <- function(ini, state) {
+  if (!inherits(ini, "Basic")) {
+    return(character(0))
+  }
+  state[.rxSEres(state) %in% .rxEventSensFreeSyms(ini)]
+}
+
+# The parameters of a row of the sensitivity grid (rxExpandSens_() order), given
+# its index in the full grid
+.rxSensRowVars <- function(i, ns, vars, vars2, vars3) {
+  .i <- (i - 1L) %/% ns
+  .ret <- vars[.i %% length(vars) + 1L]
+  .i <- .i %/% length(vars)
+  if (!is.null(vars2)) {
+    .ret <- c(.ret, vars2[.i %% length(vars2) + 1L])
+    .i <- .i %/% length(vars2)
+  }
+  if (!is.null(vars3)) {
+    .ret <- c(.ret, vars3[.i + 1L])
+  }
+  .ret
+}
+
 # Structural pattern of the first-order sensitivity states, from the model's
 # expression graph and without differentiating: a logical matrix, states x vars,
 # FALSE where d(state)/d(var) is zero for sure.  An entry is TRUE when the state's
-# initial value or right-hand side reads the variable, or the right-hand side reads
+# initial value or right-hand side reads the variable, or one of them reads
 # a state whose entry is TRUE (closure over the state dependencies).  A superset of
 # the non-zero states (a cancelled term stays TRUE; .rxSensPrune() removes those).
 # Needs only the symengine environment, so it can be computed once per fit.
@@ -498,7 +533,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   .dep <- matrix(FALSE, length(state), length(state))
   for (.k in seq_along(state)) {
-    .dep[, .k] <- .reads(.fs, state[.k], .stSe[.k])
+    .dep[, .k] <- .reads(.fs, state[.k], .stSe[.k]) | .reads(.ic, state[.k], .stSe[.k])
   }
   repeat {
     .new <- .nz | ((.dep %*% .nz) > 0)
@@ -890,6 +925,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## the shared text (not with a delay())
     .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
     .rxSensIniSubs(model, .state)
+    .iniChain <- .state[vapply(
+      .state,
+      function(.s) length(.rxSensIniReads(get0(paste0("rx_", .s, "_ini_0__"), envir = model), .state)) > 0L,
+      logical(1)
+    )]
+    .chain <- character(0)
+    .full <- as.integer(rownames(.grd))
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
     if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
@@ -904,6 +946,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
       if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {
         .l <- eval(parse(text = .x[["s0D"]]))
+        .s <- .state[(.full[.i] - 1L) %% length(.state) + 1L]
+        if (.s %in% .iniChain) {
+          ## it reads a state inis() does not set: chain through that state's sensitivities
+          .v <- .rxSensRowVars(.full[.i], length(.state), vars, .rxSensArgOrNull(vars2), .rxSensArgOrNull(vars3))
+          .l <- .rxIndLinChainD(get(.x[["s0"]], envir = model), .v, .state, .rxSEres(.state), .rxSEres(.v))
+          .l <- .rxSensSubZero(.l, model$..sensZero)
+          assign(paste0("rx_", .x[["ddS2"]], "_ini_0__"), .l, envir = model)
+          .chain <- c(.chain, .x[["ddS2"]])
+        }
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
       rxTick()
@@ -937,6 +988,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .grd <- .dr$grd
     .se <- .dr$se
     .s0se <- .dr$s0se
+    for (.i in which(.grd$ddS2 %in% .chain & !is.na(.s0se))) {
+      ## without the sensitivities just dropped, which are zero
+      .l <- .rxSensSubZero(get(paste0("rx_", .grd$ddS2[.i], "_ini_0__"), envir = model), .dr$zero)
+      .s0se[.i] <- if (paste(.l) == "0") NA_character_ else as.character(.l)
+    }
     ## every row pruned: no lines (paste0() over 0 rows would give a lone "=")
     .ret <- character(0)
     .defs <- character(0)

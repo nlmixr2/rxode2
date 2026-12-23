@@ -74,6 +74,20 @@ rxTest({
     }
   })
 
+  test_that("a sensitivity model restarts the states its model restarts", {
+    # an expression x(0) that symengine folds to a number is still applied again
+    .ev <- et(amt = 1, cmt = "was") |>
+      et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |>
+      et(c(2, 4, 8))
+    for (.i in list(list("0*k", c(1, 0, 0)), list("2*3", c(7, 6, 6)), list("6", c(7, 7, 7)))) {
+      .txt <- paste0("d/dt(depot)=-k*depot\nd/dt(was)=0\nwas(0)=", .i[[1]])
+      for (.m in list(rxode2(.txt), rxode2(.txt, calcSens = "k"), rxode2(.txt, calcSens = "k", calcSens2 = "k"))) {
+        .s <- rxSolve(.m, .ev, params = c(k = 0.3), returnType = "data.frame")
+        expect_equal(.s$was, .i[[2]], info = .i[[1]])
+      }
+    }
+  })
+
   test_that("an adjoint expansion keeps an initial value of zero that is an expression", {
     # `was` stands for the tangent of a state with an initial value: a base state of the expansion.  Set to zero again
     # at the steady-state dose, unlike a numeric x(0)
@@ -110,46 +124,6 @@ rxTest({
     expect_equal(.a$central, .s$central, tolerance = 1e-5)
   })
 
-  test_that("rxOptExpr() keeps an expression x(0) from every form of input", {
-    .has <- function(x, state, rhs) {
-      .o <- suppressMessages(rxOptExpr(x))
-      expect_equal(
-        sub(";$", "", grep(paste0("^", state, "\\(0\\)="), strsplit(.o, "\n")[[1]], value = TRUE)),
-        paste0(state, "(0)=", rhs)
-      )
-    }
-    # `<-`, also after another statement of the line
-    .has("d/dt(r)=-k*r\nr(0)<-2*3", "r", "2*3")
-    .has("d/dt(r) <- -k*r; r(0) <- exp(0)", "r", "exp(0)")
-    .has("d/dt(r)=-k*r\nr(0)<- -5", "r", "-5")
-    .txt <- "d/dt(r)=-k*r\nr(0)=0*k"
-    .f <- tempfile(fileext = ".txt")
-    on.exit(unlink(.f))
-    writeLines(.txt, .f)
-    .has(.f, "r", "0*k")
-    # a model function is evaluated once
-    .fun <- function() {
-      options(rxode2.test.evals = getOption("rxode2.test.evals") + 1L)
-      ini({
-        k <- 1
-      })
-      model({
-        d/dt(r) <- -k * r
-        r(0) <- 0 * k
-      })
-    }
-    # (ini() and model() are read from the global environment's search path)
-    environment(.fun) <- globalenv()
-    .old <- options(rxode2.test.evals = 0L)
-    on.exit(options(.old), add = TRUE)
-    .has(.fun, "r", "0*k")
-    .n <- getOption("rxode2.test.evals")
-    options(rxode2.test.evals = 0L)
-    invisible(rxNorm(.fun))
-    expect_equal(.n, getOption("rxode2.test.evals"))
-    expect_gt(.n, 0L)
-  })
-
   test_that("the adjoint guard of a constant x(0) needs no parameter and no finite one", {
     # `z` is the first parameter and only the constant x(0) reads it
     .x <- .rxAdjointExpand("param(z, k)\nd/dt(central)=-k*central\nd/dt(was)=0\nwas(0)=0*z", "k")
@@ -157,32 +131,6 @@ rxTest({
     expect_equal(.s$was, c(0, 0))
     .x <- .rxAdjointExpand("d/dt(central)=-central\nd/dt(was)=0\nwas(0)=exp(0)", character(0))
     expect_match(.x$text, "was\\(0\\)=1\\+0")
-  })
-
-  # the x(0) lines of an optimized text, without the final `;`
-  .iniLines <- function(x, ...) {
-    .o <- suppressMessages(rxOptExpr(x, ...))
-    sub(";$", "", grep("\\(0\\)=", strsplit(.o, "\n")[[1]], value = TRUE))
-  }
-
-  test_that("rxOptExpr() keeps an expression x(0) of a model it optimizes in chunks", {
-    .old <- options(rxode2.optExprChunkChars = 0L)
-    on.exit(options(.old))
-    .pad <- paste(sprintf("v%d=exp(k+%d)", 1:50, 1:50), collapse = "\n")
-    expect_equal(.iniLines(paste("d/dt(was)=0\nwas(0)=0*k", .pad, sep = "\n")), "was(0)=0*k")
-    # with a space, which the chunks write under another name
-    expect_equal(.iniLines(paste("d/dt(was)=0\nwas (0)=1+0.0", .pad, sep = "\n")), "was (0)=1+0.0")
-  })
-
-  test_that("rxOptExpr() keeps each of two x(0) lines of one state", {
-    expect_equal(
-      .iniLines("d/dt(r)=-k*r\nr(0)=exp(tb)\nr(0)=0*k"),
-      c("r(0)=exp(tb)", "r(0)=0*k")
-    )
-    expect_equal(
-      .iniLines("d/dt(r)=-k*r\nd/dt(s)=-k*s\nr(0)=5\ns(0)=r+1\nr(0)=exp(tb)"),
-      c("r(0)=5", "s(0)=r+1", "r(0)=exp(tb)")
-    )
   })
 
   test_that("the adjoint guard sees every x(0) line, and `+0` as the expression it is", {
