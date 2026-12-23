@@ -2026,7 +2026,8 @@
     .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
     .dl <- .l - symengine::S("rxEsLagZero")
     .d <- symengine::S("rxEsFArrive") * .dl
-    .ownD <- if (slots) symengine::S("rxEsSsRec") * .d else symengine::S("rxEsOwnRec") * .dl
+    .ownRec <- paste0("rxEsOwnRec", map$stateCmt[match(nm, .states)])
+    .ownD <- if (slots) symengine::S("rxEsSsRec") * .d else symengine::S(.ownRec) * .dl
     .sym <- .rxEventSensFHist(.sym, .calls, .tz, nm, .d, .ownD)
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
@@ -2931,16 +2932,20 @@
   .bolus <- "(_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5)"
   # 1 for a steady-state bolus: its own tlast() has no dose-time slot
   expr <- gsub("\\brxEsSsRec\\b", paste0("((", .ss, " && ", .bolus, ") ? 1.0 : 0.0)"), expr)
-  # third order, which has no slots: 1 when the dose's own tlast() moves with its lag;
-  # 0 for a steady-state infusion, which reads f() before its dose is counted
+  # third order, which has no slots: 1 when the tlast() of the dose's compartment moves
+  # with the lag, by the history f() is read with.  A steady-state modeled infusion is
+  # counted at its record time (esFIdx: a window it pushed), which does not move.
+  .modeled <- "(_ind->whI >= 6 && _ind->whI <= 9)"
   expr <- gsub(
-    "\\brxEsOwnRec\\b",
+    "\\brxEsOwnRec([0-9]+)\\b",
     paste0(
       "(",
       .bolus,
-      " ? rxEsFArrive : (((_ind->whI == 1 || _ind->whI == 2) && !(_ind->doSS || ",
+      " ? rxEsFArrive : ((ISNA(_ind->tlastS[\\1 - 1]) || (",
+      .modeled,
+      " && (_ind->doSS || _ind->esFIdx > 0 || ",
       .ss,
-      ")) ? 1.0 : 0.0))"
+      "))) ? 0.0 : 1.0))"
     ),
     expr
   )

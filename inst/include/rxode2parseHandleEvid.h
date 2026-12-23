@@ -2682,21 +2682,22 @@ static inline double _esWinTQ(int K, double tF, double xout) {
 // ind->esFIdx): at the start's record and with the dose history that start left, as
 // the solve read it.  _esFStartOut() puts back what _esFStartIn() returns.  (Not a scope
 // object: its members would be shared between the compiled files, the kept histories
-// are not.)  wh0 is the start's too: a steady-state one reads f() before it is counted.
-typedef struct { int idx, hist, wh0; } _esFStart;
+// are not.)  wh0 and whI are the start's too, as the window may be pushed as a fixed rate.
+typedef struct { int idx, hist, wh0, whI; } _esFStart;
 static inline _esFStart _esFStartIn(rx_solving_options_ind *ind) {
-  _esFStart o = {ind->idx, 0, ind->wh0};
+  _esFStart o = {ind->idx, 0, ind->wh0, ind->whI};
   if (ind->esFIdx > 0) {
-    int wh, cmt, wh100, whI;
+    int wh, cmt, wh100;
     o.hist = _esOnHistIn(ind, ind->esFIdx - 1);
     ind->idx = ind->esFIdx - 1;
-    getWh(getEvid(ind, ind->ix[ind->idx]), &wh, &cmt, &wh100, &whI, &(ind->wh0));
+    getWh(getEvid(ind, ind->ix[ind->idx]), &wh, &cmt, &wh100, &(ind->whI), &(ind->wh0));
   }
   return o;
 }
 static inline void _esFStartOut(rx_solving_options_ind *ind, _esFStart o) {
   ind->idx = o.idx;
   ind->wh0 = o.wh0;
+  ind->whI = o.whI;
   _esOnHistOut(ind, o.hist);
 }
 

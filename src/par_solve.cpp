@@ -1491,10 +1491,14 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
-  // with the dose history the start read f() with: the dose may be counted by now
-  int hist = _esOnHistIn(ind, getSortedPosition(ind, ind->idose[infBixds]));
+  // at the start's record (the cycles may end at the stop's) and with the dose history
+  // it read f() with: the dose may be counted by now
+  int oIdx = ind->idx, pos = getSortedPosition(ind, ind->idose[infBixds]);
+  int hist = _esOnHistIn(ind, pos);
+  ind->idx = pos;
   int ok = esSSFilldF(ind, id, cmt, tF, yF, _esSSdFAllS.p + k * np);
   double f = ok ? getAmt(ind, id, cmt, 1.0, tF, yF) : 0.0;
+  ind->idx = oIdx;
   _esOnHistOut(ind, hist);
   if (!ok) return -1;
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;

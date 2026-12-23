@@ -76,20 +76,41 @@ rxTest({
     .expectFd(.txt(.td, "5 * exp(tlag) * (1 + 0.05 * WT)"), .p, .ev)
   })
 
-  test_that("third order: tlast0() of a data rate and of a steady-state data duration", {
-    .t <- .txt(.tl)
-    .m <- rxode2(.t)
-    .s <- rxode2(.t, calcSens = "tlag", calcSens2 = "tlag", calcSens3 = "tlag", eventSens = "jump")
+  test_that("a covariate in alag() of a steady-state data duration beyond ii", {
+    .t <- .txt("0.05 * t", "exp(tlag) * (1 + 0.05 * WT)")
+    .expectFd(.t, .p, .withWT(.cent(et(), amt = 50, time = 4, dur = 5, ii = 3, ss = 1)))
+  })
+
+  test_that("third order: the dose history of f() moves with the lag as f() reads it", {
     .o <- c(0.2, 2.4, 3, 8.2, 9.3, 14)
     .h <- 3e-3
-    for (.ev in list(
-      .cent(et(), amt = 100, rate = 20, time = 1) |> et(.o),
-      .cent(et(), amt = 100, dur = 5, ii = 12, ss = 1, time = 1) |> et(.o)
-    )) {
-      .y <- function(d) .solve(.m, .p + d * (names(.p) == "tlag"), .ev)
-      .fd <- (.y(2 * .h) - 2 * .y(.h) + 2 * .y(-.h) - .y(-2 * .h)) / (2 * .h^3)
-      .g <- as.data.frame(do.call(rxSolve, c(list(.s, .p, .ev), .ctl)))
-      expect_lt(.err(.g$rx__sens_cent_BY_tlag_BY_tlag_BY_tlag__, .fd), 1e-4)
+    .one <- function(...) .cent(et(), amt = 100, time = 1, ...) |> et(.o)
+    .two <- function(...) .after(...) |> et(.o)
+    .expect3 <- function(txt, evs) {
+      .m <- rxode2(txt)
+      .s <- rxode2(txt, calcSens = "tlag", calcSens2 = "tlag", calcSens3 = "tlag", eventSens = "jump")
+      for (.n in names(evs)) {
+        .y <- function(d) .solve(.m, .p + d * (names(.p) == "tlag"), evs[[.n]])
+        .fd <- (.y(2 * .h) - 2 * .y(.h) + 2 * .y(-.h) - .y(-2 * .h)) / (2 * .h^3)
+        .g <- as.data.frame(do.call(rxSolve, c(list(.s, .p, evs[[.n]]), .ctl)))
+        expect_lt(.err(.g$rx__sens_cent_BY_tlag_BY_tlag_BY_tlag__, .fd), 1e-4, label = .n)
+      }
+    }
+    for (.f in c(.tl, .td)) {
+      .expect3(
+        .txt(.f),
+        list(
+          rate = .one(rate = 20),
+          ssDur = .one(dur = 5, ss = 1, ii = 12),
+          rateAfter = .two(rate = 20),
+          ssRateAfter = .two(rate = 20, ss = 1),
+          ssDurAfter = .two(dur = 2, ss = 1)
+        )
+      )
+      .expect3(
+        .txt(.f, more = "rate(cent) <- 20\n"),
+        list(modRate = .one(rate = -1), ssModRate = .one(rate = -1, ss = 1, ii = 12))
+      )
     }
   })
 })
