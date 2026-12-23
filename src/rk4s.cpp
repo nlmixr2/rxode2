@@ -8641,7 +8641,8 @@ static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, rx_sol
       radau_push_fx0(cSub, rec->t0[n0 + j], y0.data(), op->adjFxOff, op->adjNbase, ind, rec, n0 + j);
     }
   }
-  if (T.rosenbrock) rxMemResize(adjointSweep, rec->ftOn, rec->nStep(), implicit_nonautonomous(ind, op, xp, xout) ? 1 : 0);
+  if (T.rosenbrock)
+    rxMemResize(adjointSweep, rec->ftOn, rec->nStep(), implicit_nonautonomous(ind, op, xp, xout) ? 1 : 0);
   return true;
 }
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
