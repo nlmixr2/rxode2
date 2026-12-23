@@ -489,22 +489,49 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
          s1 * (rec[6 * n + col] + s * rec[7 * n + col]))))));
 }
 
+// n-th (1-3) time-derivative of the pre-history past() at td = t - T:
+// fourth-order one-sided differences, backward, or forward near the start of the
+// history, so only times in [t0 - T, t0], where past() is defined, are read.
+// Exactly 0 for the constant initial-condition history.
+static __attribute__((unused)) double _rxPastD(rx_solving_options_ind *_ind, int i, double td, double T, int n) {
+  static const double w[3][7] = {
+    {25.0, -48.0, 36.0, -16.0, 3.0, 0.0, 0.0},
+    {45.0, -154.0, 214.0, -156.0, 61.0, -10.0, 0.0},
+    {49.0, -232.0, 461.0, -496.0, 307.0, -104.0, 15.0}};
+  static const double den[3] = {12.0, 12.0, 8.0};
+  static const double h0[3] = {1e-3, 3e-3, 1e-2};
+  double h = h0[n - 1] * fmax(1.0, 1e-3 * fabs(td));
+  if (T > 0.0 && h > T / 12.0) h = T / 12.0;  // the stencil fits in half of T
+  if (td - (n + 3) * h < _ind->delayT0 - T) h = -h;
+  int flag = _ind->_rxFlag;  // _rxPast() sets its own
+  double f0 = _rxPast(_ind->id, i, td, (double*)0);
+  double sum = 0.0;
+  // the weights sum to 0: differences from f0 keep a constant history exact
+  for (int k = 1; k < 4 + n; k++) {
+    sum += w[n - 1][k] * (_rxPast(_ind->id, i, td - k * h, (double*)0) - f0);
+  }
+  _ind->_rxFlag = flag;
+  double hn = h;
+  for (int k = 1; k < n; k++) hn *= h;
+  return sum / (den[n - 1] * hn);
+}
+
 // rxDelayD(state, T): time-derivative d/dt'[state(t')] at t' = t - T, i.e. the
 // derivative of the dense history interpolant.  Used by the forward-sensitivity
 // machinery for parameter-dependent delays (delay durations that depend on an
-// estimated parameter).  Before the start of integration the history is the
-// constant initial condition, so the derivative is 0.
+// estimated parameter).  Before the start of integration it is the derivative
+// of past(), 0 for the constant initial condition.
 static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return 0.0;   // constant initial history -> zero time-derivative
+    return _rxPastD(_ind, i, td, T, 1);
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
   if (col < 0) {
-    return 0.0;   // constant initial history -> zero time-derivative defensive fallback
+    return _rxPastD(_ind, i, td, T, 1);
   }
   int lo = 0, hi = _ind->delayHistN - 1;
   while (lo < hi) {
@@ -543,18 +570,18 @@ static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, in
 
 // rxDelayD2(state, T): second time-derivative d^2/dt'^2[state(t')] at t' = t - T,
 // i.e. the second derivative of the dense history interpolant.  Used by the
-// second-order forward sensitivities of parameter-dependent delays.  Constant
-// initial history -> 0.
+// second-order forward sensitivities of parameter-dependent delays.  Before the
+// start of integration, the derivative of past().
 static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return 0.0;
+    return _rxPastD(_ind, i, td, T, 2);
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
-  if (col < 0) return 0.0;
+  if (col < 0) return _rxPastD(_ind, i, td, T, 2);
   int lo = 0, hi = _ind->delayHistN - 1;
   while (lo < hi) {
     int mid = (lo + hi + 1) / 2;
@@ -594,17 +621,18 @@ static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, i
 
 // rxDelayD3(state, T): third time-derivative d^3/dt'^3[state(t')] at t' = t - T.
 // Used by the third-order forward sensitivities of parameter-dependent delays
-// (breaking-point jump terms).  Constant initial history -> 0.
+// (breaking-point jump terms).  Before the start of integration, the derivative
+// of past().
 static __attribute__((unused)) double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return 0.0;
+    return _rxPastD(_ind, i, td, T, 3);
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
   double *hist = _ind->delayHist;
   int col = _solveData->op->delayCol[i];
-  if (col < 0) return 0.0;
+  if (col < 0) return _rxPastD(_ind, i, td, T, 3);
   int lo = 0, hi = _ind->delayHistN - 1;
   while (lo < hi) {
     int mid = (lo + hi + 1) / 2;

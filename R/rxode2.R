@@ -2775,6 +2775,7 @@ rxCompile.rxModelVars <- function(
         .model <- .rxModelVarsLast$model
         .model["indLin"] <- .rxState$meCode
         .rxModelVarsLast$model <- .model
+        .rxModelVarsLast <- .rxEventSensDelayMark(.rxModelVarsLast, eventSensCode)
         if (!is.null(package) && !.newMod) {
           .libname <- c(package, gsub(.Platform$dynlib.ext, "", basename(.cDllFile)))
           .Call(

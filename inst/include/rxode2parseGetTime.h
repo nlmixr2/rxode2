@@ -34,15 +34,6 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind) {
   return getSortedPosition(ind, raw + ind->addlParent[raw]);
 }
 
-// The time of the dose record being handled, which alag() reads as t (the arrival
-// moves with it); `fallback` when the current record is not a dose
-static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
-  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
-  int raw = ind->ix[ind->idx];
-  if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw))) return fallback;
-  return getAllTimes(ind, raw);
-}
-
 static inline int getInfusionStartDose(int idx, rx_solve *rx, rx_solving_options *op,
                                        rx_solving_options_ind *ind);
 
@@ -65,6 +56,28 @@ static inline int getLagNewindRecord(rx_solving_options_ind *ind, int raw) {
   int infBidx = getInfusionStartDose(raw, rx, op, ind);
   ind->wh0 = oWh0;
   return infBidx == -1 ? raw : ind->idose[infBidx];
+}
+
+// The record whose alag() lags record `raw`: the start for a fixed infusion's stop
+// (handleInfusionItem(), getInfusionDurTime()), otherwise `raw`
+static inline int getLagRecord(rx_solving_options_ind *ind, int raw) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  // alag() of a data-duration stop is read at its own record without doseAtRecord
+  if (whI == EVIDF_INF_DUR && !rx->doseAtRecord) return raw;
+  int ret = getLagNewindRecord(ind, raw);
+  return ret < 0 || ret >= ind->n_all_times_orig ? raw : ret;
+}
+
+// The time of the dose record being handled, which alag() reads as t (the arrival
+// moves with it); `fallback` when the current record is not a dose
+static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
+  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
+  int raw = ind->ix[ind->idx];
+  if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw))) return fallback;
+  return getAllTimes(ind, getLagRecord(ind, raw));
 }
 
 // newind of the record alag() is read for (ind->idx): 1 for the subject's
