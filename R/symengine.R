@@ -378,6 +378,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD",
   "rxDelayD2",
   "rxDelayD3",
+  "rxCovSlope",
   "crossDot",
   "crossBefore",
   "tend",
@@ -468,6 +469,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD",
   "rxDelayD2",
   "rxDelayD3",
+  "rxCovSlope",
   "rxTBSi"
 )
 

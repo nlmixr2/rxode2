@@ -503,6 +503,7 @@
   }
   attr(.ret, "tangents") <- !is.null(.tan)
   attr(.ret, "eta") <- .rxAdjointInModifier(model, .tan$state, .tan$param)
+  attr(.ret, "nModel") <- length(unique(.tan$state))
   if (!is.null(.tan)) {
     .rxAdjointHistoryRhs(model, unique(.tan$state), unique(.tan$param))
   }
@@ -635,6 +636,8 @@
 #'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
 #'   integer keeps only the leading `hess` base states and also returns
 #'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
+#' @param timeCovs covariates that the solve may interpolate in time (their slopes enter the terms of a dose that `alag()`
+#'   moves); `NULL`: every parameter that can be one
 #' @param outputs1 further output expressions whose gradients alone (over the base states and `calcSens`) join
 #'   the Jacobian companion (`jacComp`), after those of `outputs`: an engine then forms a seed set's cover and
 #'   explicit terms from output seeds
@@ -655,7 +658,8 @@
   outputs = character(0),
   hess = FALSE,
   jac = TRUE,
-  outputs1 = character(0)
+  outputs1 = character(0),
+  timeCovs = NULL
 ) {
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
@@ -937,6 +941,18 @@
       }
     }
   }
+  # the time terms of a dose that a lag moves (.rxAdjointTimeRows()), right after the dlag block
+  .timeLines <- if (.hasLagAdj) {
+    .tm <- .rxAdjointTimeRows(
+      .model,
+      .st,
+      calcSens,
+      if (is.null(timeCovs)) .rxAdjointTimeCovs(object, calcSens) else timeCovs,
+      if (isTRUE(attr(.mod, "eta"))) attr(.mod, "nModel") else 0L
+    )
+    sprintf("rx__adjTm_%d__=%s", seq_along(.tm) - 1L, .tm)
+  }
+  .timeMark <- if (length(.timeLines)) sprintf("rx__adjTime_%d__=0", length(.timeLines))
   # dR/dtheta of a per-compartment modeled infusion, as lhs (rx__adjDrate_k_p__),
   # for the infusion forcing quadrature and off-boundary transversality duals: d(rate)/dtheta in the first .ns
   # rows, d(1/dur)/dtheta in the next .ns (runtime multiplies by amt).  A dose reads the row of its own kind
@@ -1078,8 +1094,8 @@
   .dose <- NULL
   .spMask <- 0L
   if (.sp) {
-    .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines)
-    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]))
+    .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines, .timeLines)
+    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl[1:4]) > 0L]))
     .dose <- do.call(
       rbind,
       lapply(seq_along(.bl), function(.b) {
@@ -1093,7 +1109,7 @@
         )
       })
     )
-    .dfLines <- .dlagLines <- .drateLines <- .dx0Lines <- character(0)
+    .dfLines <- .dlagLines <- .drateLines <- .dx0Lines <- .timeLines <- character(0)
   }
   .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
@@ -1103,7 +1119,7 @@
   }
   # dlag block is appended last (after the DDE blocks) so it shifts no offset
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
-  .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
+  .dlagLen <- if (.hasLagAdj) .ns * .np + length(.timeLines) else 0L
   .drateLen <- if (.hasRateAdj) 2L * .ns * .np else 0L
   .vjpOn <- isTRUE(vjp) && !.hasDelayAdj
   if (is.numeric(hess) && (length(hess) != 1L || is.na(hess) || hess != round(hess) || hess < 1 || hess > .ns)) {
@@ -1178,8 +1194,10 @@
       .tauLines,
       .dtauLines,
       .dlagLines,
+      .timeLines,
       .drateLines,
       .dx0Lines,
+      .timeMark,
       .tanLine
     ),
     unique(c(rxode2::rxModelVars(object)$params, calcSens))
@@ -2288,10 +2306,15 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
   .jump <- identical(method, "liblsodaadj")
-  .key <- .rxAdjointModelKey(object, paste0("adjSeed", if (.stiff) "S" else "", if (.jump) "J" else ""), calcSens)
+  .cov <- .rxAdjointMovingCovs(object, events, list(...)$covsInterpolation)
+  .key <- .rxAdjointModelKey(
+    object,
+    paste0("adjSeed", if (.stiff) "S" else "", if (.jump) "J" else "", paste(.cov, collapse = ",")),
+    calcSens
+  )
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
-    .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
+    .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE, timeCovs = .cov)
     # (tangent states jump at the doses only where the engine transposes that)
     .m <- if (.jump) .rxAdjointCompile(.ex$text) else .rxAdjointCompile(.ex$text, tanJump = FALSE)
     .hit <- list(model = .m, np = .ex$np)

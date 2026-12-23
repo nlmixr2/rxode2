@@ -1579,6 +1579,52 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
   return rxCovSlopeK(tt, id, rx, idxIn, k, false);
 }
 
+extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
+// Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope (a
+// linear one; pchip: its second derivative).  The record in place itself is no such point: a dose with a lag of 0 is
+// read to its right, as rxCovSlopeOwn() does
+static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_options_ind *ind) {
+  if (interp == 4) return true;
+  if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) return true;
+  rx_solving_options_ind *s = (rx->sample && rx->par_sample[rx->op->par_cov[k]-1] == 1) ? rxCovSampleInd(ind, rx, k) : ind;
+  const int n = s->n_all_times_orig;
+  const double *y = s->cov_ptr + (size_t)n * k, tol = 1e-10 * (1.0 + fabs(t));
+  int l = -1, m0 = -1, m1 = -1, r = -1;   // the last value before t, the first and last at t, the first after it
+  for (int i = 0; i < n && r < 0; ++i) {
+    if (rxIsNA(y[i])) continue;
+    const double d = s->all_times[i] - t;
+    if (d < -tol) l = i; else if (d > tol) r = i; else { m1 = i; if (m0 < 0) m0 = i; }
+  }
+  if (m0 < 0) return true;
+  if (l < 0) l = m0;
+  if (r < 0) r = m1;
+  if (y[m0] != y[m1]) return false;
+  if (interp == 1) return y[l] == y[m0];
+  if (interp == 2) return y[r] == y[m0];
+  if (interp == 3) return y[l] == y[r];
+  const double sl = l == m0 ? 0.0 : (y[m0] - y[l]) / (s->all_times[m0] - s->all_times[l]);
+  const double sr = r == m1 ? 0.0 : (y[r] - y[m0]) / (s->all_times[r] - s->all_times[m1]);
+  return fabs(sl - sr) <= 1e-9 * (fabs(sl) + fabs(sr));
+}
+// 1 when covariate k is smooth at t (rxCovSmooth()) or is not read in time there, else 0
+extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind, int k) {
+  const rx_solving_options *op = rx->op;
+  if (!op->do_par_cov || k >= op->ncov || !op->par_cov[k] || rxIsNA(t) || !rxIsNA(ind->ssTime)) return 1;
+  const int interp = op->par_cov_interp[k] == -1 ? op->is_locf : op->par_cov_interp[k];
+  return rxCovSmooth(t, k, interp, rx, ind);
+}
+
+// The covariate that is parameter p, for the time rows of an adjoint expansion (rxCovSlope(cov, n) in a model): order 0:
+// whether it is smooth at tt (1 or 0); order 11, 12: its first and second derivative and 10: order 0, as a dose's f() reads
+// it (a dose that keeps the covariates of its record does not see them move)
+static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order) {
+  if (order >= 10 && (rx->doseAtRecord || rx->addlKeepsCov)) return order == 10 ? 1.0 : 0.0;
+  if (order > 10) return _rxCovSlopeP(tt, id, rx, idxIn, p, order - 10);
+  for (int k = 0; k < rx->op->ncov; ++k)
+    if (rx->op->par_cov[k] - 1 == p) return rxCovSmoothAt(tt, rx, &(rx->subjects[id]), k);
+  return 1.0;
+}
+
 // d^order/dt^order (order 1, 2, 3) of the covariate that is parameter p (the
 // _PP index of a generated model), as _update_par_ptr(tt, ...) reads it: 0 when
 // p is not a covariate or is read at a record, a step covariate, or order > 1
@@ -1589,6 +1635,7 @@ extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idx
                                int order) {
   if (rx == NULL || rx->op == NULL) return 0.0;
   rx_solving_options *op = rx->op;
+  if (order <= 0 || order >= 10) return rxCovSlopeAdj(tt, id, rx, idxIn, p, order);   // (0 and 10 to 12)
   if (!op->do_par_cov) return 0.0;
   for (int k = 0; k < op->ncov; ++k) {
     if (op->par_cov[k] - 1 != p) continue;

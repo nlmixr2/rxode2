@@ -91,6 +91,38 @@ static inline const double *rxAdjDrateRow(const rx_solving_options *op, const do
   return lhs + op->adjDrateOff + (size_t)(isDur ? nBase + c : c) * np;
 }
 
+// The time rows of an expansion (.rxAdjointTimeRows(), op->adjoint & 32), right after the dlag block of lhs: a header
+// (m, w, mr), w entries per state (kind, distance to a switch, F_t, then F_tt and F_tp with an eta in a modifier), and
+// with mr > 0 kind, distance and f_t of the mr model states.  NULL: f() of c (the right-hand sides) does not move
+static inline const double *rxAdjTimeF(const rx_solving_options *op, const double *lhs, int c) {
+  if (!(op->adjoint & 32) || op->adjDlagOff < 0) return NULL;
+  const double *b = lhs + op->adjDlagOff + (size_t)op->adjNbase * op->adjNp;
+  if (c < 0 || c >= (int)b[0]) return NULL;
+  b += 3 + (size_t)c * (size_t)b[1];
+  return b[0] != 0.0 ? b : NULL;
+}
+static inline const double *rxAdjTimeRhs(const rx_solving_options *op, const double *lhs) {
+  if (!(op->adjoint & 32) || op->adjDlagOff < 0) return NULL;
+  const double *b = lhs + op->adjDlagOff + (size_t)op->adjNbase * op->adjNp;
+  return b[2] > 0.0 ? b + 3 + (size_t)b[0] * (size_t)b[1] : NULL;
+}
+// why the time derivatives in row r of f() (rhs: of a right-hand side) say nothing at the landing time t (NULL: they do)
+static inline const char *rxAdjTimeWhy(const double *r, double t, bool rhs) {
+  if ((int)r[0] & 4) return rhs ? "a right-hand side at a dose that alag() moves has no written derivative in time" :
+    "the f() of a dose that alag() moves has no written derivative in time";
+  if (r[1] <= 1e-10 * (1.0 + fabs(t))) return rhs ?
+    "a dose that alag() moves lands where a right-hand side is not smooth in time (a switch, a covariate's record)" :
+    "a dose that alag() moves lands where its f() is not smooth in time (a switch, a covariate's record)";
+  return NULL;
+}
+extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind, int k);
+double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
+// why the time rows of f() cannot be used for the dose in place i into c, which a parameter moves (NULL: they can): f()
+// jumps at the landing time t with a step covariate, the rows say so, or f() reads the dose history and another dose of
+// the subject moves otherwise.  lhs: the blocks at t
+const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int c, double t, double *y,
+                          const double *lhs, const double *lagRow);
+
 // Whether a compartment-off record into c at (t, y) carries terms cvodesadj and
 // abs do not reverse: c has a modeled lag time (a lagged dose that lands while
 // c is off switches it on at a time that moves with it), or it ends a

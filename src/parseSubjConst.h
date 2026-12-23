@@ -123,7 +123,7 @@ static inline int scIsTimeFun(const char *v) {
     "dose", "dose0", "podo", "podo0", "dosenum", "lag", "lead", "diff",
     "first", "last", "lag0", "lead0", "diff0", "delay", "past", "transit",
     "linCmt", "linCmtA", "linCmtB", "rxord", "mix", "obs", "rxDelayD",
-    "rxDelayD2", "rxDelayD3", "rxTteSim", "rxTteH0", "tteTime", "tteCount",
+    "rxDelayD2", "rxDelayD3", "rxCovSlope", "rxTteSim", "rxTteH0", "tteTime", "tteCount",
     "crossTime", "crossValue", NULL
   };
   for (int i = 0; f[i] != NULL; ++i) {

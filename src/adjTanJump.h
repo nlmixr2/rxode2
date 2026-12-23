@@ -36,7 +36,7 @@
 //         jac(t, y, J) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
 //         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
 //         record (NULL: no such block).  tab(i, hist, tLand, t): all blocks (as lhs) at time t, or as alag() is read
-//         (t = NA_REAL), with record i current and the state it lands on at tLand.
+//         (t = NA_REAL), with record i current and the state it lands on at tLand.  tabAt(t, y): all blocks at (t, y).
 //         hist: with the dose history from before record hist (alag() is read before rxAdjLagRec(i)); -1: after i
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
@@ -171,33 +171,6 @@ struct rxAdjTanWin {
   }
 };
 
-double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
-void lsAdjFtStep(rx_solving_options_ind *ind, double t, double scale, double *hOut, bool *onBreakOut);
-// First and second difference in time of the vector fn(t, out), fourth order and one-sided at a breakpoint of the
-// covariates (lsAdjFtStep()).  false, and nothing more is evaluated: it does not move
-// Used for f() and for the ODE at the landing time of a dose whose lag a parameter moves.  Its limits, all without a
-// message: a switch in time (if (t > a)) in one of them within the step of the landing, a covariate with "nocb" or
-// "midpoint" that changes there, and an f() that reads tad0() (the step is taken with the clock of the dose itself).
-// Not rate() and dur(): they are read at the dose's record, which does not move
-struct rxAdjTimeDiff {
-  std::vector<double> v[5], d1, d2;
-  template <class Fn> bool run(rx_solving_options_ind *ind, double t, Fn &&fn) {
-    static const double at[2][5] = {{0.0, 0.5, -0.5, 1.0, -1.0}, {0.0, 1.0, 2.0, 3.0, 4.0}};
-    static const double w1[2][5] = {{0.0, 16.0, -16.0, -2.0, 2.0}, {-25.0, 48.0, -36.0, 16.0, -3.0}};
-    static const double w2[2][5] = {{-120.0, 64.0, 64.0, -4.0, -4.0}, {35.0, -104.0, 114.0, -56.0, 11.0}};
-    double h; bool brk; lsAdjFtStep(ind, t, 0.2, &h, &brk);
-    for (int q = 0; q < 5; ++q) {
-      v[q].clear(); fn(t + at[brk][q] * h, v[q]);
-      if (q == 2 && v[1] == v[0] && v[2] == v[0]) return false;
-    }
-    rxMemAssign(adjointSweep, d1, v[0].size(), 0.0); d2 = d1;
-    for (int q = 0; q < 5; ++q) for (size_t k = 0; k < d1.size(); ++k) {
-      d1[k] += w1[brk][q] * v[q][k] / (12.0 * h); d2[k] += w2[brk][q] * v[q][k] / (12.0 * h * h);
-    }
-    return true;
-  }
-};
-
 // what one record does (see the top)
 struct rxAdjRec {
   int c = -1;                // the state it acts on (-1: not served here)
@@ -218,7 +191,7 @@ struct rxAdjRecList {
   std::vector<int> live;             // those a parameter moves
   std::vector<int> stopOf, pos;      // per infusion the raw record of its stop (-1: none); raw record -> position
   std::vector<double> y, ym, yp, fm, df, v, G, JM, JP, ft;
-  rxAdjTimeDiff td;
+  const char *why = NULL;            // why an f() or a right-hand side has no derivative at a landing time
   rxAdjRecList(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
                const rxAdjTanLay &L_) :
     rx(rx_), op(op_), ind(ind_), nBase(nBase_), L(L_) {}
@@ -333,20 +306,23 @@ struct rxAdjRecList {
     w.lagRows(L, eng.tab(w.recOff, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff, true);
     w.stopRows(L, w.kind == rxTanFixDur || (w.kind == rxTanFixRate && !(rx->needSort & needSortF)));
   }
-  // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there
+  // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there.  why is
+  // set when it changes in a way that has no derivative
   template <class E> bool landRows(E &eng, int i, int c, const double *l, std::vector<double> &D) {
+    if (!(op->adjoint & 32) && op->ncov <= 0) return false;
     const int np = L.np, nT = c < L.ns ? L.nP : 0;
-    const double t = R[i].t;
-    auto rows = [&](double tt) { return op->adjDfOff < 0 ? NULL : eng.tab(i, -1, t, tt) + op->adjDfOff; };
-    auto F = [&](double tt, std::vector<double> &o) {   // the row of c, then F
-      const double *f = rows(tt);
-      if (f == NULL) o.assign(np, 0.0); else o.assign(f + (size_t)c * np, f + (size_t)(c + 1) * np);
-      o.push_back(lsAdjDoseAmtF(ind, ni(i), c, 1.0, tt, ym.data()));
-    };
-    if (rx->doseAtRecord || !td.run(ind, t, F)) return false;
-    const double *f1 = td.d1.data(), Ft = td.d1.back(), Ftt = td.d2.back(), *lc = l + (size_t)c * np, *f = rows(t);
-    if (f == NULL) rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
-    else rxMemAssign(adjointSweep, D, f, f + (size_t)nBase * np);
+    const double t = R[i].t, *lc = l + (size_t)c * np, *q = eng.tab(i, -1, t, t), *r = rxAdjTimeF(op, q, c);
+    std::vector<double> A(ym.begin(), ym.begin() + nBase), row;
+    if (r != NULL) row.assign(r, r + 3 + (nT > 0 ? 1 + np : 0));
+    if (r != NULL && op->adjDfOff >= 0) rxMemAssign(adjointSweep, D, q + op->adjDfOff, q + op->adjDfOff + (size_t)nBase * np);
+    else rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
+    A.resize(rxEffNeq(ind, op), 0.0);
+    const char *w = rxAdjFTimeWhy(rx, ind, i, ni(i), c, t, A.data(), q, lc);
+    if (w == NULL && r != NULL && ((int)row[0] & 2) && etaMoves(c, l)) w =
+      "an eta in the alag() of a dose whose f() reads the dose history (tad(), tlast(), ...)";
+    if (w != NULL) { why = w; return false; }
+    if (r == NULL || std::all_of(row.begin() + 2, row.end(), [](double x) { return x == 0.0; })) return false;
+    const double Ft = row[2], Ftt = nT > 0 ? row[3] : 0.0, *f1 = row.data() + 4;   // (f1: F_tp)
     for (int p = 0; p < np; ++p) D[(size_t)c * np + p] += Ft * lc[p];
     for (int a = 0; a < nT; ++a) {
       const int pa = L.pa(a);
@@ -360,7 +336,8 @@ struct rxAdjRecList {
     if (lagF && w.atLand) {
       const double *l = eng.tab(w.rec, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lag(l, l + (size_t)nBase * L.np);
-      eng.after(w.rec, ym); landRows(eng, w.rec, w.c, lag.data(), land);
+      eng.after(w.rec, ym);
+      if (moves(w.c, lag.data()) && !landRows(eng, w.rec, w.c, lag.data(), land)) land.clear();
     }
     const double *l = eng.tab(w.rec, -1, w.t0, w.tRead);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
@@ -369,21 +346,30 @@ struct rxAdjRecList {
   template <class E> void read(E &eng) {
     // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
     const bool lag = op->adjDlagOff >= 0, lagF = lag && (op->adjDfOff >= 0 || (rx->needSort & needSortF) != 0);
-    live.clear();
+    live.clear(); why = NULL;
     for (size_t q = 0; q < W.size(); ++q) {
       readWin(eng, W[q], lagF);
       if (lag) readLag(eng, W[q]);
       if (W[q].moves()) live.push_back((int)q);
     }
-    for (int i = 0; lagF && i < (int)R.size(); ++i) {
+    for (int i = 0; lag && i < (int)R.size(); ++i) {
       rxAdjRec &r = R[i];
-      if (r.c < 0 || r.b == 0.0 || !r.lag) continue;
+      if (r.c < 0 || !r.lag || (r.sw != 0 && !eng.isOff(i, r.c, false))) continue;
       const double *l = eng.tab(i, rxAdjLagRec(ind, i), r.t, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lk(l, l + (size_t)nBase * L.np);
       if (!moves(r.c, lk.data())) continue;
+      rhsSmooth(eng, i, lk.data());
+      if (!lagF || r.b == 0.0) continue;
       eng.after(i, ym);
       if (!landRows(eng, i, r.c, lk.data(), r.D)) r.D.clear();
     }
+  }
+  // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads it)
+  template <class E> void rhsSmooth(E &eng, int i, const double *l) {
+    if (!(op->adjoint & 32) || !etaMoves(R[i].c, l)) return;
+    const double *r = rxAdjTimeRhs(op, eng.tab(i, -1, R[i].t, R[i].t));
+    const char *w = r == NULL ? NULL : rxAdjTimeWhy(r, R[i].t, true);
+    if (w != NULL) why = w;
   }
   // an infusion with an eta in its lag that switches on a compartment with inflow: the forward solve's own tangents
   // miss the inflow's part of the jump
@@ -396,6 +382,7 @@ struct rxAdjRecList {
   }
   // why the tangents cannot be served (NULL: they can)
   template <class E> const char *declined(E &eng) {
+    if (why != NULL) return why;
     if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
     if (!winOk) return
       "an eta in a dosing modifier with a steady-state dose or second-order rows needs dosed copies of the "
@@ -478,15 +465,18 @@ struct rxAdjRecList {
   }
   // ft = G f_t(ym) - f_t(yp) on x: the change of the jump with the landing time at fixed states (empty: none)
   template <class E> void rhsTime(E &eng, const rxAdjRec &r, int i, double t) {
-    auto fn = [&](double tt, std::vector<double> &o) {
-      rxMemAssign(adjointSweep, o, nBase, 0.0); rxMemAssign(adjointSweep, v, nBase, 0.0);
-      eng.f(i, false, tt, ym.data(), o.data()); eng.f(i, true, tt, yp.data(), v.data());
-      o.resize(L.ns); o[r.c] *= r.g;
-      o.insert(o.end(), v.begin(), v.begin() + L.ns);   // (both, so that equal changes are seen)
-    };
     ft.clear();
-    if (!td.run(ind, t, fn)) return;
-    for (int s = 0; s < L.ns; ++s) ft.push_back(td.d1[s] - td.d1[L.ns + s]);
+    if (!(op->adjoint & 32)) return;
+    const int idx0 = ind->idx, ni0 = ind->_newind;
+    ind->idx = i; ind->_newind = ni(i);
+    const double *q = rxAdjTimeRhs(op, eng.tabAt(t, ym.data()));
+    if (q != NULL) {
+      ft.assign(q + 2, q + 2 + L.ns);
+      ft[r.c] *= r.g;
+      q = rxAdjTimeRhs(op, eng.tabAt(t, yp.data())) + 2;
+      for (int s = 0; s < L.ns; ++s) ft[s] = (eng.isOff(i, s, false) ? 0.0 : ft[s]) - (eng.isOff(i, s, true) ? 0.0 : q[s]);
+    }
+    ind->idx = idx0; ind->_newind = ni0;
   }
   // whether a parameter moves the landing time of a record into c, or would with an eta (l as above)
   bool moves(int c, const double *l) const {

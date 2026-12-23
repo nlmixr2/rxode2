@@ -568,6 +568,23 @@ rxTest({
       expect_equal(as.integer(.r$ok), 1L)
       expect_lt(.tjErr(.r$grad, .r$fd), 1e-7, label = .i)
     }
+    # f() reads the covariate too, along the eta (its value and slope at the landing time)
+    .fw <- "\nf(cent) <- exp(tF + eta.F * (1 + WT * t / 9))"
+    .ev$WT <- 0.6 + 0.3 * .ev$time + 0.1 * sin(.ev$time)
+    for (.i in c("linear", "spline")) {
+      .r <- .tjBoth(paste0(.cov, .fw, .tjL), .EL, .FL, .ev, fd = TRUE, fwd2 = FALSE, covsInterpolation = .i)
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = paste("f()", .i))
+    }
+    # an ODE that switches where the dose lands, and an f() that reads the dose history: declined
+    .at <- sprintf("%.16g", 5 + exp(.tjP[["tlag"]] + .tjP[["eta.lag"]]))
+    .sw <- sub("(1 + 0.4 * sin(t))", paste0("(1 + 0.4 * (t > ", .at, "))"), .rhs, fixed = TRUE)
+    .hs <- "\nf(cent) <- exp(tF + eta.F - 0.02 * tad())"
+    .ev$WT <- NULL
+    for (.m in c(paste0(.sw, .tjF, .tjL), paste0(.tjOne, .hs, .tjL))) {
+      .r <- suppressWarnings(.tjBoth(.m, .EL, .FL, .ev, fwd2 = FALSE))
+      expect_equal(as.integer(.r$ok), 0L)
+    }
   })
 
   test_that("an eta in alag() with an ODE that reads the dose history is refused, a theta is served", {
