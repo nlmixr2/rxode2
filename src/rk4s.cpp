@@ -414,7 +414,7 @@ static inline void rk4sSsDx0(rx_solving_options *op, rx_solving_options_ind *ind
   std::vector<double> a(eff, 0.0);
   rk4sIniScope at(ind, cSub, -1, &q.par);
   calc_lhs(cSub, at.t, a.data(), ind->lhs);
-  q.dx0.assign(ind->lhs + op->adjDx0Off, ind->lhs + op->adjDx0Off + (size_t)nBase * np);
+  rxMemAssign(adjointSsState, q.dx0, ind->lhs + op->adjDx0Off, ind->lhs + op->adjDx0Off + (size_t)nBase * np);
 }
 
 // the block of the r-th reset (r = 0: the start) in rk4sIniDx0()'s dx0
