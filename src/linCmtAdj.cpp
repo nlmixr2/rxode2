@@ -82,19 +82,21 @@ void rxLcAdjBefore(rx_solving_options_ind *ind) {
   recs.push_back(rxLcRec{raw, isIgnoredDoseRecord(ind, raw) != 0, NA_REAL});
 }
 
+// the records that f() applies to: a bolus, replace or multiply record and the start of an infusion, whose rate or
+// length holds it (the stop of a fixed one has no f() of its own)
+static bool rxLcHasF(rx_solving_options_ind *ind, int raw, int whI) {
+  if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) return getDose(ind, raw) > 0;
+  return whI == EVIDF_NORMAL || whI == EVIDF_REPLACE || whI == EVIDF_MULT || whI == EVIDF_MODEL_RATE_ON ||
+    whI == EVIDF_MODEL_DUR_ON;
+}
+
 // right after it was handled: the dose history that f() may read is still the record's
 void rxLcAdjAfter(rx_solving_options_ind *ind, double t, double *yp) {
   const int raw = ind->ix[ind->idx], evid = getEvid(ind, raw);
   if (adjFn == NULL || evid < 100 || recs.empty() || recs.back().raw != raw || recs.back().skip) return;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  // an infusion's start too: its rate or length holds f() (the stop of a fixed one has no f() of its own)
-  if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
-    if (!(getDose(ind, raw) > 0)) return;
-  } else if (whI != EVIDF_NORMAL && whI != EVIDF_REPLACE && whI != EVIDF_MULT &&
-             whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON) {
-    return;
-  }
+  if (!rxLcHasF(ind, raw, whI)) return;
   const bool hasF = (ind->op ? ind->op : &op_global)->linCmtOriginMask != 0;
   recs.back().f = hasF ? getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp) : 1.0;
 }
