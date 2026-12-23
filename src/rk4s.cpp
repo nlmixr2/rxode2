@@ -12282,6 +12282,10 @@ struct rk4sReplayScope {
   ~rk4sReplayScope() { rk4sReplayCur = NULL; rxStepKeepSpend(sub, r.complete()); }
 };
 
+// a delay() model's reversal has no jump for the eta tangents
+static const char *rk4sDdeTanWhy(const rx_solving_options *op, rx_solving_options_ind *ind) {
+  return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind, op->adjNbase, op->adjNp) : NULL;
+}
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -12301,11 +12305,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   // the dosing records and the eta tangents they move (adjTanJump.h): not with pair rows or delay()
   const bool tanSeed = op->adjoint != 0 && rk4sSeedActive();
-  const bool useTan = op->adjoint != 0 && !(tanSeed && rk4sAdj().pairNDir > 0);
+  const bool useTan = op->adjoint != 0 && !(tanSeed && rk4sAdj().pairNDir > 0) && !op->hasDelay;
   const rxAdjTanUse tanUse(rx, op, ind);
   const rxAdjTanQuiet tanQuiet(useTan && tanSeed && tanUse.plain);
   const rxAdjTanLay tanL(op->adjNbase, useTan ? op->adjNp : 0, (op->adjoint & 16) != 0);
-  const char *tanWhy = useTan ? tanUse.noJump(op, ind, tanL) : NULL;
+  const char *tanWhy = useTan ? tanUse.noJump(op, ind, tanL) : rk4sDdeTanWhy(op, ind);
 
   rxAdjLagLog lagLog;
   const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);

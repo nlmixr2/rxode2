@@ -121,7 +121,7 @@ static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_
   if ((op->adjoint & 4) == 0) return NULL;
   const rxAdjTanLay L(nBase, np, (op->adjoint & 16) != 0);
   if (!(L.on() && L.nP > 0) && !rxAdjHasMult(ind, true)) return NULL;
-  return "the eta tangents move at these dosing records: use liblsodaadj, dop853s, ros4s or radauiia5s";
+  return "the eta tangents move at these dosing records, and this method has no jump for them";
 }
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an
 // output at a lagged dose reads them before it).  y, a state between the records, gets them here

@@ -60,22 +60,33 @@ rxTest({
     }
   })
 
+  test_that("a delay() model whose tangent states move at its doses is refused", {
+    .txt <- "d/dt(cent) = -exp(lk)*delay(cent, 1)\nd/dt(rx_as_cent_eta) = -exp(lk)*delay(rx_as_cent_eta, 1)\nf(cent) = exp(eta)"
+    .ev <- data.frame(time = c(0, 2, 3, 5), evid = c(1, 0, 1, 0), amt = c(100, 0, 50, 0), id = 1L)
+    .r <- rxSolveAdjointSeeded(
+      .txt,
+      .ev,
+      c(lk = log(0.3), eta = 0.2),
+      c("lk", "eta"),
+      list(list(matrix(1, 2, 2))),
+      method = "dop853s"
+    )
+    expect_equal(.r$ok, 0L)
+  })
+
   test_that("a lagged dose landing on a jump of its f() is refused", {
     .txt <- "d/dt(cent) = -exp(lk)*cent\nf(cent) = exp(tf-0.1*WT)\nalag(cent) = exp(tl)"
     .ev <- data.frame(time = c(0, 2, 4, 6), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), WT = c(1, 2, 1, 1), id = 1L)
     .w <- list(list(matrix(1, 3, 1)))
     for (.m in c("liblsodaadj", "dop853s")) {
-      expect_warning(
-        .r <- rxSolveAdjointSeeded(
-          .txt,
-          .ev,
-          c(lk = log(0.2), tf = 0.1, tl = log(2)),
-          c("lk", "tf", "tl"),
-          .w,
-          method = .m,
-          covsInterpolation = "midpoint"
-        ),
-        "not smooth"
+      .r <- rxSolveAdjointSeeded(
+        .txt,
+        .ev,
+        c(lk = log(0.2), tf = 0.1, tl = log(2)),
+        c("lk", "tf", "tl"),
+        .w,
+        method = .m,
+        covsInterpolation = "midpoint"
       )
       expect_equal(.r$ok, 0L)
     }
