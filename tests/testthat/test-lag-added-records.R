@@ -272,3 +272,44 @@ rxTest({
     expect_equal(inf$auc, bolus$auc, tolerance = 1e-6)
   })
 })
+
+rxTest({
+  test_that("a lagged dose stays at its data time when a translated table is translated again", {
+    m <- rxode2("
+      alag(central) <- 0.8
+      tl <- lag(t)
+      d/dt(central) <- -0.1 * central
+    ")
+    mw <- rxode2("
+      alag(central) <- 0.8
+      tl <- lag(t)
+      wl <- lag(wt)
+      d/dt(central) <- -0.1 * central
+    ")
+    d <- data.frame(id = 1, time = c(0.5, 1, 1.3, 2.5), evid = c(0, 1, 0, 0), amt = c(0, 10, 0, 0))
+    # no covariate, a covariate on every row, none on the dose row
+    for (wt in list(NULL, c(10, 20, 30, 40), c(10, NA, 30, 40))) {
+      d$wt <- wt
+      mod <- if (is.null(wt)) m else mw
+      tab <- as.data.frame(etTrans(d, mod))
+      # also with the evid 8 record ahead of its dose
+      i <- which(tab$EVID == 8)
+      swap <- tab
+      swap[c(i - 1L, i), ] <- tab[c(i, i - 1L), ]
+      for (x in list(d, tab, swap)) {
+        r <- rxSolve(mod, NULL, x, returnType = "data.frame")
+        expect_equal(r$tl, c(NA, 1, 1.3))
+        if (!is.null(wt)) expect_equal(r$wl, c(NA, wt[2], wt[3]))
+      }
+    }
+  })
+
+  test_that("a model with lag() cannot use .rxAdded as a covariate", {
+    m <- rxode2("
+      l1 <- lag(wt)
+      d/dt(a) <- -.rxAdded * a
+    ")
+    d <- data.frame(id = 1, time = 1:3, evid = 0, wt = c(10, 20, 30), .rxAdded = c(0.1, 0.2, 0.3))
+    expect_error(etTrans(d, m), "rxAdded")
+  })
+})
