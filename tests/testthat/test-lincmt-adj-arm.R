@@ -7,7 +7,7 @@ rxTest({
 
   # the tape's entries come with rxode2lincmt's costate sweep; an older one has nothing to arm
   testthat::skip_if_not(
-    exists(".lcAdjEig", envir = asNamespace("rxode2lincmt"), inherits = FALSE),
+    exists(".lcAdjObs", envir = asNamespace("rxode2lincmt"), inherits = FALSE),
     "rxode2lincmt without the costate-sweep entries"
   )
   skip_on_cran()
