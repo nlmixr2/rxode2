@@ -356,6 +356,11 @@ rxTest({
         .expectPairs(.run(.M, .p3[1, ], .evR(.c, amt = 0)))
       }
     }
+    # f() reading a covariate interpolated in time: the replaced value is composed along the lag, as a bolus is
+    .ev <- .evR("depot")
+    .ev$WT <- 60 + 3 * .ev$time
+    .Mw <- .mk(c(sprintf(.lag, "depot"), "f(depot) = exp(0.3*eka - 0.2*ecl)*(1+0.05*WT)"))
+    .expectPairs(suppressWarnings(.run(.Mw, .p3[1, ], .ev, covsInterpolation = "linear")))
   })
 
   test_that("steady-state doses in classic EVID form, which land at their lagged time as a whole (#2220)", {
