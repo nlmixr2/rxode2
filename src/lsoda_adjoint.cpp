@@ -1229,7 +1229,7 @@ static void lsAdjFtStep(rx_solving_options_ind *ind, double t, double scale, dou
 // f() as a step covariate leaves it: whether it jumps at t (one that changes there and that f() reads)
 static bool rxAdjFJumps(rx_solve *rx, rx_solving_options_ind *ind, int ni, int c, double t, double *y) {
   bool smooth = true;
-  if (rx->doseAtRecord || rx->addlKeepsCov) return false;   // (it reads the covariates of its record)
+  if (rx->addlKeepsCov) return false;   // (it reads the covariates of its record)
   for (int k = 0; smooth && k < rx->op->ncov; ++k) smooth = rxCovSmoothAt(t, rx, ind, k) != 0;
   if (smooth) return false;
   const double d = 1e-9 * (1.0 + fabs(t));

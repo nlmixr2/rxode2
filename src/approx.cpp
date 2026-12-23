@@ -1618,7 +1618,7 @@ extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind
 // whether it is smooth at tt (1 or 0); order 11, 12: its first and second derivative and 10: order 0, as a dose's f() reads
 // it (a dose that keeps the covariates of its record does not see them move)
 static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order) {
-  if (order >= 10 && (rx->doseAtRecord || rx->addlKeepsCov)) return order == 10 ? 1.0 : 0.0;
+  if (order >= 10 && rx->addlKeepsCov) return order == 10 ? 1.0 : 0.0;
   if (order > 10) return _rxCovSlopeP(tt, id, rx, idxIn, p, order - 10);
   for (int k = 0; k < rx->op->ncov; ++k)
     if (rx->op->par_cov[k] - 1 == p) return rxCovSmoothAt(tt, rx, &(rx->subjects[id]), k);

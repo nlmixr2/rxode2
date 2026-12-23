@@ -7,6 +7,7 @@ rxTest({
   .cs <- c("tcl", "tlag", "tf")
   .land <- 7 + exp(-0.7) # where the second dose lands
   .engines <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
+  .lsoda <- "liblsodaadj"
   .mod <- function(f, rhs = "") {
     paste0(
       "cl <- exp(tcl); v <- exp(tv)\nalag(cent) <- exp(tlag)\nf(cent) <- exp(tf",
@@ -39,7 +40,8 @@ rxTest({
     .m <- rxode2(txt)
     .y <- function(n, d) {
       p[n] <- p[n] + d
-      sum(as.data.frame(do.call(rxSolve, c(list(.m, p, ev), .ctl, list(...))))$cent)
+      .s <- as.data.frame(do.call(rxSolve, c(list(.m, p, ev), .ctl, list(...))))
+      sum(.s$cent[.s$time %in% ev$time[ev$evid == 0]])
     }
     .h <- 1e-3
     .fd <- vapply(cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
@@ -49,8 +51,8 @@ rxTest({
       expect_lt(max(abs(.g$grad - .fd)) / max(abs(.fd)), 1e-6, label = paste(lab, .me))
     }
   }
-  .declined <- function(lab, txt, ev, p = .par, cs = .cs, ...) {
-    for (.me in .engines) {
+  .declined <- function(lab, txt, ev, p = .par, cs = .cs, methods = .engines, ...) {
+    for (.me in methods) {
       .g <- .adj(txt, ev, .me, p, cs, ...)
       expect_equal(.g$ok, 0L, info = paste(lab, .me))
       expect_true(all(is.na(.g$grad)), info = paste(lab, .me))
@@ -62,8 +64,10 @@ rxTest({
 
   test_that("f() that reads the time or the dose history of a lagged dose", {
     .right("time", .mod(" - 0.03*t"), .ev(.plain))
-    for (.f in c("tad0()", "tafd0()", "tad()", "tlast()")) {
-      .right(.f, .mod(paste0(" - 0.03*", .f)), .ev(.plain))
+    .right("tafd0()", .mod(" - 0.03*tafd0()"), .ev(.plain))
+    # (the one-step methods do not run a model that reads these)
+    for (.f in c("tad0()", "tad()", "tlast()")) {
+      .right(.f, .mod(paste0(" - 0.03*", .f)), .ev(.plain), methods = .lsoda)
     }
     .right("switch after the landing", .mod(sprintf(" - 0.2*(t > %.16g)*(t - 7)", .land + 1e-2)), .ev(.plain))
     .sh <- .ev(.plain)
@@ -79,14 +83,20 @@ rxTest({
           et(.obs)
       )
     )
-    .right("ODE", .mod("", " - 0.02*cent*exp(-0.3*tad0())*(1 + 0.1*sin(t))"), .ev(.plain))
+    .right("ODE", .mod("", " - 0.02*cent*exp(-0.3*tad0())*(1 + 0.1*sin(t))"), .ev(.plain), methods = .lsoda)
   })
 
   test_that("f() that reads a covariate interpolated in time", {
     for (.ip in c("locf", "nocb", "midpoint", "linear", "spline", "pchip")) {
       .wt <- if (.ip %in% c("locf", "nocb", "midpoint")) .step else .smooth
       .right(paste(.ip, "WT"), .mod(" - 0.1*WT*WT"), .ev(.plain, .wt), covsInterpolation = .ip)
-      .right(paste(.ip, "WT, tad0()"), .mod(" - 0.1*WT - 0.03*tad0()"), .ev(.plain, .wt), covsInterpolation = .ip)
+      .right(
+        paste(.ip, "WT, tad0()"),
+        .mod(" - 0.1*WT - 0.03*tad0()"),
+        .ev(.plain, .wt),
+        methods = .lsoda,
+        covsInterpolation = .ip
+      )
     }
     .right(
       "switch and WT",
@@ -94,6 +104,12 @@ rxTest({
       .ev(.plain, .smooth),
       covsInterpolation = "linear"
     )
+  })
+
+  test_that("the dose reads its covariates at the landing time or at its record", {
+    .txt <- .mod(" - 0.03*t - 0.1*WT")
+    .right("doseAtRecord", .txt, .ev(.plain, .smooth), covsInterpolation = "linear", doseAtRecord = TRUE)
+    .right("addlKeepsCov", .txt, .ev(.plain, .smooth), covsInterpolation = "linear", addlKeepsCov = TRUE)
   })
 
   test_that("a landing where f() is not smooth is declined, not a number", {
@@ -126,7 +142,7 @@ rxTest({
       et(.obs)
     .right("two lags", .two(" - 0.03*t - 0.1*WT"), .ev(.e, .smooth), .p, .c, covsInterpolation = "linear")
     # the last dose of the subject does not move with this one's lag
-    .declined("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c)
+    .declined("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c, methods = .lsoda)
   })
 
   test_that("a model that does not read the time gets no time rows", {
