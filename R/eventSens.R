@@ -2439,6 +2439,72 @@
   lapply(derivs, .fix)
 }
 
+#' Write rxode2 function names as the model code's C names
+#'
+#' rxFromSE() gives model syntax.  Model lines reach C through the parser, which
+#' renames some functions (src/print_node.h, src/parseFuns*.h); the event
+#' sensitivity lines are pasted into the C file, so the same names are needed:
+#' C's abs() takes an int, its gamma() is lgamma() and it has no `%%`, max() of
+#' several values, logit() and the like.
+#'
+#' @param expr Character vector of expressions in rxode2 syntax.
+#' @return `expr` with the function names of the generated C.
+#' @noRd
+.rxEventSensCFuns <- function(expr) {
+  .re <- paste0(
+    "%%|(?<![A-Za-z0-9_.])(",
+    paste(c(names(.rxEventSensCName), .rxEventSensCByN, "max", "min", "sign", "clamp", "rxMod"), collapse = "|"),
+    ")\\s*\\("
+  )
+  .w <- which(grepl(.re, expr, perl = TRUE))
+  expr[.w] <- vapply(
+    expr[.w],
+    function(.e) {
+      .ret <- paste(deparse(.rxEventSensCWalk(str2lang(.e)), width.cutoff = 500L, control = "digits17"), collapse = " ")
+      # placeholders for what R cannot deparse: a C cast and a leading `_`
+      gsub("rxC__", "_", gsub("rxCdbl(", "(double)(", .ret, fixed = TRUE), fixed = TRUE)
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  expr
+}
+
+# rxode2 name -> C name
+.rxEventSensCName <- c(abs = "fabs", gamma = "gammafn", lfactorial = "lgamma1p", rxMod = "fmod", "%%" = "fmod")
+
+# functions the parser names by their number of arguments (logit(x) -> _logit1(x))
+.rxEventSensCByN <- c("logit", "expit", "invLogit", "logitInv", "probit", "probitInv", "pnorm", "qnorm", "dnorm")
+
+.rxEventSensCWalk <- function(x) {
+  if (!is.call(x)) {
+    return(x)
+  }
+  .args <- lapply(as.list(x)[-1], .rxEventSensCWalk)
+  .fun <- x[[1]]
+  if (is.name(.fun)) {
+    .f <- as.character(.fun)
+    .n <- length(.args)
+    .dbl <- function() lapply(.args, function(.a) call("rxCdbl", .a))
+    if (.f %in% names(.rxEventSensCName)) {
+      .fun <- as.name(.rxEventSensCName[[.f]])
+    } else if (.f %in% .rxEventSensCByN && (.n < 3L || .f %in% c("pnorm", "qnorm", "dnorm"))) {
+      .fun <- as.name(paste0("rxC__", .f, .n))
+    } else if (.f %in% c("max", "min")) {
+      # variadic in C: the count, then doubles
+      .fun <- as.name(paste0("rxC__", .f))
+      .args <- c(list(.n), .dbl())
+    } else if (.f == "sign") {
+      .fun <- as.name("rxC__sign")
+      .args <- c(list(.n), .dbl())
+    } else if (.f == "clamp") {
+      .fun <- as.name("rxC__clamp")
+      .args <- c(.args[1], .dbl()[-1])
+    }
+  }
+  as.call(c(list(.fun), .args))
+}
+
 #' Rewrite indexed nlmixr2 parameters into their codegen locals
 #'
 #' Maps nlmixr2's indexed `THETA[n]`/`ETA[n]` to the codegen locals
@@ -2453,6 +2519,7 @@
 #' @return `expr` with every indexed parameter rewritten.
 #' @noRd
 .rxEventSensCExpr <- function(expr, plainParams = character(0), stateCmt = integer(0)) {
+  expr <- .rxEventSensCFuns(expr) # first: it reads the text as R
   # THETA[n]/ETA[n] map to the codegen locals _THETA_n_/_ETA_n_ unless the
   # model declares the plain name THETA_n_ itself (then use it, no leading _).
   .rw <- function(expr, kind) {

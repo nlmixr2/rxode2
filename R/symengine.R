@@ -394,7 +394,9 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 ## opaque FunctionSymbol -- that would throw the symbolic derivative away.  Every
 ## OTHER .rxSEeq function with a known arity does get one (see .rxSEopaque):
 ## symengine's Math group generic has no method for it, so the assignment would
-## store a non-Basic and the next arithmetic on it fails.  abs() and atan2() are
+## store a non-Basic and the next arithmetic on it fails.  lowergamma() and
+## uppergamma() are shadowed because symengine's R functions swap their two
+## arguments.  abs() and atan2() are
 ## native but are shadowed on purpose, since rxode2parseD() registers their
 ## derivative chain (abs -> dabs -> dabs2 -> 0); polygamma() is bound to
 ## symengine::psigamma() in rxS() itself.
@@ -419,8 +421,6 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "sqrt",
   "tan",
   "tanh",
-  "lowergamma",
-  "uppergamma",
   "polygamma"
 )
 
@@ -4675,13 +4675,14 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (!is.null(.xc)) {
           if (length(x) == 3) {
             .x1 <- .rxFromSE(x[[1]])
-            return(paste0(
-              .xc[1],
-              .rxFromSE(x[[2]]),
-              .xc[2],
-              .rxFromSE(x[[3]]),
-              .xc[3]
-            ))
+            .a <- .rxFromSE(x[[2]])
+            .b <- .rxFromSE(x[[3]])
+            if (.x1 == "rxMod") {
+              # `%%` binds tighter than the arithmetic around its operands
+              .a <- .rxModOperand(.a)
+              .b <- .rxModOperand(.b)
+            }
+            return(paste0(.xc[1], .a, .xc[2], .b, .xc[3]))
           } else {
             stop(sprintf("'%s' only acceps 2 arguments", .x1), call. = FALSE)
           }
