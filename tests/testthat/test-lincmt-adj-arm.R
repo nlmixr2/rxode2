@@ -44,30 +44,44 @@ rxTest({
     }
   })
 
-  # rxode2LinCmtDoseRec(), read for every dosing record in the callback
-  test_that("the f() of a record and the start of a stopped infusion are those of the solve", {
-    .mod <- rxode2("f(central) <- 0.5 + 0.02 * t + 0.1 * w; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
-    # equal rates, the second infusion ends first
+  # rxode2LinCmtDoseRec(), read in the callback, so after the subject's last record
+  test_that("the f() of a bolus or multiply record is the one the solve applied, whatever f() reads", {
+    # an observation before and one behind each multiply, and a dose after both: the history has moved on in the callback
     .d <- data.frame(
       id = 1,
-      time = c(0, 2, 4, 6, 8, 20),
-      evid = c(1, 1, 0, 6, 5, 0),
-      amt = c(120, 30, 0, 0.4, 30, 0),
-      rate = c(10, 10, 0, 0, 0, 0),
+      time = c(0, 6, 6, 6, 8, 8, 8, 12, 20),
+      evid = c(1, 0, 6, 0, 0, 6, 0, 1, 0),
+      amt = c(100, 0, 0.4, 0, 0, 0.7, 0, 60, 0),
       cmt = 1,
-      w = c(1, 2, 3, 4, 5, 6)
+      w = 1:9
     )
+    for (.f in c("0.5", "0.5 + 0.02 * t + 0.1 * w", "1 / (1 + 0.3 * dosenum())", "0.5 + 0.1 * podo0(central) / 100")) {
+      .mod <- rxode2(paste0(
+        "f(central) <- ",
+        .f,
+        "; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)"
+      ))
+      .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)
+      .cp <- .r$sim$cp
+      # the bolus at 0 is seen alone at 6
+      expect_equal(unname(.r$recs[1, "f"]), .cp[1] * 10 * exp(0.6) / 100, tolerance = 1e-10, label = .f)
+      expect_equal(
+        unname(.r$recs[.r$recs[, "time"] %in% c(6, 8), "f"]),
+        c(.cp[2] / .cp[1] / 0.4, .cp[4] / .cp[3] / 0.7),
+        tolerance = 1e-10,
+        label = .f
+      )
+    }
+  })
+
+  test_that("the stop of an infusion names the start it belongs to", {
+    .mod <- rxode2("cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
+    # equal rates, the second infusion ends first
+    .d <- data.frame(id = 1, time = c(0, 2, 20), evid = c(1, 1, 0), amt = c(100, 30, 0), rate = c(10, 10, 0), cmt = 1)
     .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)$recs
-    .t <- .r[, "time"]
-    .value <- .t %in% c(6, 8)
-    expect_equal(.r[.value, "f"], 0.5 + 0.02 * c(6, 8) + 0.1 * c(4, 5))
-    .stop <- .r[, "on"] >= 0
-    expect_equal(sum(.stop), 2)
-    # lengths f() * 12 and f() * 3, f() read at the start of each
-    .f <- 0.5 + c(0.1, 0.04 + 0.2)
-    .start <- c(0, 2)[match(.r[.stop, "start"], c(0, 2))]
-    expect_setequal(.start, c(0, 2))
-    expect_equal(.t[.stop], .start + ifelse(.start == 0, 12 * .f[1], 3 * .f[2]))
+    .r <- .r[.r[, "on"] >= 0, ]
+    expect_equal(unname(.r[, "time"]), c(5, 10))
+    expect_equal(unname(.r[, "start"]), c(2, 0))
   })
 
   test_that("a disarmed hook and a model with ODEs do not run it", {

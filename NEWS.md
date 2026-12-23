@@ -13,7 +13,7 @@
 - The pure `linCmt()` solve can record the tape of rxode2lincmt's costate sweep and hand each solved subject to a
   registered callback after its last record: `rxode2LinCmtAdjArm()` (pointer table entry 149, header
   `rxode2LinCmtAdj.h`) arms it.  Nothing is armed by default and the solve is unchanged.  Needs an rxode2lincmt with
-  the sweep's entry points.  `rxode2LinCmtDoseRec()` (entry 150) gives the sweep the `f()` a dosing record got and
+  the sweep's entry points.  `rxode2LinCmtDoseRec()` (entry 150) gives the sweep the `f()` a bolus, replace or multiply record got and
   the start of the infusion it stops.  An armed solve takes a steady state in closed form, never from the iterated doses that
   `ssAtol`/`ssRtol` would accept.
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
