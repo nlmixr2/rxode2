@@ -770,6 +770,9 @@
   and at a steady-state dose.  `rxSolve()` does not change.  Every adjoint method used the first record's covariates after a reset, and the second-order
   pair rows of `liblsodaadj` those of an observation, without a warning.
 
+- The adjoint methods refuse a dose whose lag time is exactly 0 when `f()` reads a `nocb` or `midpoint` covariate that
+  changes right after the dose's record: the solution has no derivative there.  A number was returned before.
+
 - `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
