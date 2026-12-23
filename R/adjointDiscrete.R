@@ -1546,7 +1546,7 @@
   vapply(
     hvp,
     function(.p) {
-      .ps <- symengine::S(.rxSEres(.p))
+      .ps <- symengine::Symbol(.rxSEres(.p))
       any(vapply(
         .ex,
         function(.e) {
@@ -1602,7 +1602,7 @@
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
-  .sym <- lapply(.rxSEres(.vars), symengine::S)
+  .sym <- lapply(.rxSEres(.vars), symengine::Symbol)
   .symNm <- vapply(.sym, as.character, "")
   .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
@@ -1710,7 +1710,7 @@
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
     .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
     .v1 <- c(st, calcSens)
-    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    .s1 <- lapply(.rxSEres(.v1), symengine::Symbol)
     for (k in seq_along(.g1)) {
       for (u in seq_along(.v1)) {
         .d1se <- symengine::D(.g1[[k]], .s1[[u]])
