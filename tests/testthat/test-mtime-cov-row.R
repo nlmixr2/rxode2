@@ -143,8 +143,7 @@ rxTest({
           covsInterpolation = ci,
           method = method,
           atol = 1e-12,
-          rtol = 1e-12,
-          addDosing = NULL
+          rtol = 1e-12
         )
         expect_equal(s$cen[s$time == 4], rep(end4[[ci]], 3), tolerance = 1e-7)
       }
