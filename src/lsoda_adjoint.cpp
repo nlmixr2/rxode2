@@ -1622,7 +1622,7 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, 
   std::copy(y, y + op->adjNbase, A.begin());
   ind->idx = i;
   const double *l = lsLagBlock(op, ind, i, A.data()) + (size_t)cmt * np;
-  lag.assign(l, l + np);
+  rxMemAssign(adjointSweep, lag, l, l + np);
   double ret = 0.0;
   if (std::any_of(lag.begin(), lag.end(), [](double q) { return q != 0.0; })) {
     if (ni == 1) ind->_newind = 1;

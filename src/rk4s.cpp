@@ -12381,7 +12381,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM) {
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
                 _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind; _d.t = xout;
-                _d.amtF = getAmt(ind, ind->id, _cmtD, _d.amt, xout, yp);
+                _d.amtF = getAmtNoFlag(ind, ind->id, _cmtD, _d.amt, xout, yp);
                 doseRec.push_back(_d);
               }
               // ss=1 reset bolus: mark for one-period monodromy capture (the
@@ -12405,7 +12405,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             } else if (_whI == EVIDF_MULT) {                // multiply -> lambda[c] *= alpha
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
               _d.raw = getDoseIndex(ind, ind->idx);
-              _d.amt = getAmt(ind, ind->id, _cmtD, _d.raw, xout, yp);
+              _d.amt = getAmtNoFlag(ind, ind->id, _cmtD, _d.raw, xout, yp);
               _d.pre = yp[_cmtD];                           // yp is still the pre-event state
               _d.type = 6; _d.ni = ind->_newind; _d.t = xout;
               doseRec.push_back(_d);

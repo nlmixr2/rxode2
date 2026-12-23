@@ -1728,7 +1728,7 @@
   vapply(
     hvp,
     function(.p) {
-      .ps <- symengine::S(.rxSEres(.p))
+      .ps <- symengine::Symbol(.rxSEres(.p))
       any(vapply(
         .ex,
         function(.e) {
@@ -1784,7 +1784,8 @@
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
-  .sym <- lapply(.rxSEres(.vars), symengine::S)
+  # (a name, not an expression: it may have a dot)
+  .sym <- lapply(.rxSEres(.vars), symengine::Symbol)
   .symNm <- vapply(.sym, as.character, "")
   .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
@@ -1892,7 +1893,7 @@
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
     .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
     .v1 <- c(st, calcSens)
-    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    .s1 <- lapply(.rxSEres(.v1), symengine::Symbol)
     for (k in seq_along(.g1)) {
       for (u in seq_along(.v1)) {
         .d1se <- symengine::D(.g1[[k]], .s1[[u]])
@@ -3501,15 +3502,16 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Do the equations of an adjoint model read the times or amounts of the doses?
 #'
-#' The lines of `alag()` and of its derivatives do not count: they are read once
-#' per dose, with the history the solve read them with.
+#' The lines of `alag()`, `f()` and their derivatives do not count: they are read
+#' once per dose, with the history the solve read them with, and have their own
+#' terms for a dose time that moves (`.rxAdjointTimeRows()`).
 #'
 #' @param object The expanded adjoint model.
 #' @return Logical scalar.
 #' @noRd
 .rxAdjointClockReads <- function(object) {
   .l <- strsplit(rxNorm(object), "\n", fixed = TRUE)[[1]]
-  .l <- .l[!grepl("^(alag\\(|lag\\(|rx__adjDlag_)", .l)]
+  .l <- .l[!grepl("^(alag\\(|lag\\(|f\\(|rx__adjDlag_|rx__adjdF_|rx__adjTm_)", .l)]
   # shared terms that only those lines use
   .shared <- sub("^(\\.rxh[0-9]+__)~.*$|^.*$", "\\1", .l)
   for (.i in rev(which(nzchar(.shared)))) {

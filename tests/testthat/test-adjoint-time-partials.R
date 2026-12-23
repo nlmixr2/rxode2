@@ -65,9 +65,8 @@ rxTest({
   test_that("f() that reads the time or the dose history of a lagged dose", {
     .right("time", .mod(" - 0.03*t"), .ev(.plain))
     .right("tafd0()", .mod(" - 0.03*tafd0()"), .ev(.plain))
-    # (the one-step methods do not run a model that reads these)
-    for (.f in c("tad0()", "tad()", "tlast()")) {
-      .right(.f, .mod(paste0(" - 0.03*", .f)), .ev(.plain), methods = .lsoda)
+    for (.f in c("tad0()", "tad()", "tafd()", "tlast()")) {
+      .right(.f, .mod(paste0(" - 0.03*", .f)), .ev(.plain))
     }
     .right("switch after the landing", .mod(sprintf(" - 0.2*(t > %.16g)*(t - 7)", .land + 1e-2)), .ev(.plain))
     .sh <- .ev(.plain)
@@ -86,8 +85,7 @@ rxTest({
     .right(
       "multiply, history",
       .mod(" - 0.1*tad() - 0.03*tlast()"),
-      .ev(.doses |> et(amt = 0.8, time = 19, cmt = "cent", evid = 6) |> et(.obs)),
-      methods = .lsoda
+      .ev(.doses |> et(amt = 0.8, time = 19, cmt = "cent", evid = 6) |> et(.obs))
     )
     .right("ODE", .mod("", " - 0.02*cent*exp(-0.3*tad0())*(1 + 0.1*sin(t))"), .ev(.plain), methods = .lsoda)
   })
@@ -125,7 +123,6 @@ rxTest({
             paste(.k, .f, .at),
             .mod(paste0(" - ", .f)),
             .v,
-            methods = .lsoda,
             covsInterpolation = "linear",
             doseAtRecord = .at
           )
@@ -139,14 +136,9 @@ rxTest({
     )
     .rt <- function(f, r = "") paste0(.mod(f), "\nrate(cent) <- exp(trate", r, ")")
     for (.f in c("0.03*t", "0.2*tad0()", "0.03*tafd0()")) {
-      .right(paste("modeled rate", .f), .rt(paste0(" - ", .f)), .mr, .pm, c(.cs, "trate"), methods = .lsoda)
+      .right(paste("modeled rate", .f), .rt(paste0(" - ", .f)), .mr, .pm, c(.cs, "trate"))
     }
     expect_error(.adj(.rt("", " - 0.1*tad0()"), .mr, .lsoda, .pm, .cs), "reads the dose history")
-    # the one-step methods have no such term for an infusion
-    .os <- setdiff(.engines, .lsoda)
-    .declined("dur, time", .mod(" - 0.03*t"), .ev(.e$dur |> et(.obs)), methods = .os)
-    .right("rate, time", .mod(" - 0.03*t"), .ev(.e$rate |> et(.obs)), methods = .os)
-    .declined("rate, tafd0()", .mod(" - 0.03*tafd0()"), .ev(.e$rate |> et(.obs)), methods = .os)
   })
 
   test_that("the dose reads its covariates at the landing time or at its record", {

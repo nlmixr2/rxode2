@@ -501,10 +501,10 @@ struct rxAdjRecList {
     if (!land && set == NULL) return false;
     std::vector<double> A(ym.begin(), ym.begin() + nBase), row;
     const bool hist = r != NULL && ((int)r[0] & 2);
-    if (set != NULL) row.assign(set, set + (nT > 0 ? 2 + np : 1));
+    if (set != NULL) rxMemAssign(adjointSweep, row, set, set + (nT > 0 ? 2 + np : 1));
     if (op->adjDfOff >= 0) rxMemAssign(adjointSweep, D, q + op->adjDfOff, q + op->adjDfOff + (size_t)nBase * np);
     else rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
-    A.resize(rxEffNeq(ind, op), 0.0);
+    rxMemResize(adjointSweep, A, rxEffNeq(ind, op), 0.0);
     const char *w = NULL;
     eng.during(i, [&] { w = rxAdjFTimeWhy(rx, ind, i, ni(i), c, tRead, A.data(), q, lc, land); });
     if (w == NULL && hist && etaMoves(c, l)) w =
@@ -672,7 +672,7 @@ struct rxAdjRecList {
     ind->idx = srcOf(i); ind->_newind = ni(ind->idx);
     const double *q = rxAdjTimeRhs(op, eng.tabAt(t, ym.data()));
     if (q != NULL) {
-      ft.assign(q + 2, q + 2 + L.ns);
+      rxMemAssign(adjointSweep, ft, q + 2, q + 2 + L.ns);
       ft[r.c] *= r.g;
       q = rxAdjTimeRhs(op, eng.tabAt(t, yp.data())) + 2;
       for (int s = 0; s < L.ns; ++s) ft[s] = (eng.isOff(i, s, false) ? 0.0 : ft[s]) - (eng.isOff(i, s, true) ? 0.0 : q[s]);

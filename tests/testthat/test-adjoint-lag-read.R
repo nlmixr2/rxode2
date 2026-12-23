@@ -92,6 +92,16 @@ rxTest({
     }
   })
 
+  test_that("two steady-state doses at one time", {
+    skip_on_cran()
+    for (.ss in list(c(1, 2), c(2, 2), c(2, 1))) {
+      .ev <- et(amt = 60, time = 6, cmt = "cent", ss = .ss[1], ii = 12) |>
+        et(amt = 30, time = 6, cmt = "cent", ss = .ss[2], ii = 8) |>
+        et(amt = 20, time = 17, cmt = "cent")
+      .expectLag(.mod("exp(tlag)"), .ev, ssAtol = 1e-12, ssRtol = 1e-12)
+    }
+  })
+
   test_that("doses into two compartments at one time", {
     skip_on_cran()
     .txt <- paste0(

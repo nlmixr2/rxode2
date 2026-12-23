@@ -142,17 +142,27 @@ rxTest({
     }
   })
 
-  test_that("the dose history with a parameter in alag() is refused on the companion-only expansion too", {
+  test_that("an f() that reads the dose history, next to a parameter in alag(), on the companion-only expansion", {
     skip_on_cran()
     .ev <- as.data.frame(et(amt = 10, cmt = "x") |> et(amt = 10, time = 4, cmt = "x") |> et(c(2, 6)))
     .ev$id <- 1L
+    .p <- c(k = 0.2, tf = -0.3, L = 0.5)
+    # both doses move with L, so tad0() is 0 at the first and 4 at the second
+    .c <- c(1, 1, 1.4)
+    .dt <- c(2, 6, 2) - .p[["L"]]
+    .x <- 10 * exp(.p[["tf"]] * .c - .p[["k"]] * .dt)
+    .ref <- c(-sum(.dt * .x), sum(.c * .x), .p[["k"]] * sum(.x))
+    for (.g in .coGrad(
+      "d/dt(x) = -k*x\nf(x) = exp(tf*(1 + 0.1*tad0()))\nalag(x) = L\n",
+      .p,
+      .ev,
+      matrix(1, 2, 1)
+    )) {
+      expect_equal(unname(.g), .ref, tolerance = 1e-7)
+    }
+    # equations that read it have no such term
     expect_error(
-      .coGrad(
-        "d/dt(x) = -k*x\nf(x) = exp(tf*(1 + 0.1*tad0()))\nalag(x) = L\n",
-        c(k = 0.2, tf = -0.3, L = 0.5),
-        .ev,
-        matrix(1, 2, 1)
-      ),
+      .coGrad("d/dt(x) = -k*x*(1 + 0.1*tad0())\nalag(x) = L*exp(tf)\n", .p, .ev, matrix(1, 2, 1)),
       "reads the dose history"
     )
   })

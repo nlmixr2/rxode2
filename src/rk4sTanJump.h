@@ -118,8 +118,8 @@ struct rk4sTanEng : rk4sTan {
     if (jl.bad != NULL) return jl.bad;
     if (!jl.winOk && left) return "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
     entries();
-    for (size_t i = 0; jl.winOk && i < rec.size(); ++i)   // (after the last record at a time)
-      if (rec[i].last == (int)i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].t, rec[i].ia)) return jl.badRate;
+    for (int i : jl.order)   // (after the last one that was applied at a time)
+      if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].t, rec[i].ia)) return jl.badRate;
     take(doses, infus);
     if (op->adjDlagOff >= 0) jl.lag.build(ind, op, nBase, np, np - jl.L.nP, [&](double t, int i) -> const double * {
       stateAfter(i);
