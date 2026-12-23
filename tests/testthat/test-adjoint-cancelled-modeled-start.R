@@ -129,6 +129,14 @@ rxTest({
     .expectFd(list(tie = list(txt = .txt, ev = .ev, p = c(.pD, tc = log(3)))), ssAtDoseTime = FALSE)
   })
 
+  test_that("a lagged steady-state modeled infusion replaced by another steady-state dose at its own time", {
+    .ev <- .inf(-2, 0, ii = 12, ss = 1) |>
+      et(amt = 100, cmt = "depot", time = 0, ii = 12, ss = 1) |>
+      et(time = 3, evid = 3) |>
+      .depot(4)
+    .expectFd(list(replaced = list(txt = paste0(.base, .dur, .lag), ev = .ev, p = c(.pD, .tl))))
+  })
+
   test_that("a lagged steady-state modeled infusion stays refused, not wrong", {
     # its lagged start is ignored by its own steady-state solve, not cancelled
     .txt <- paste0(.base, .dur, .lag)
@@ -164,5 +172,11 @@ rxTest({
       et(amt = 100, cmt = "depot", rate = -2, time = 24, ii = 12, ss = 1) |>
       et(c(1, 6.4, 14, 25, 28, 33))
     .expectFd(list(fixed = list(txt = paste0(.base, .lag, "\ndur(depot) <- exp(td)"), ev = .ev, p = c(.pD, .tl))))
+    # lasting exactly ii, with a later ss = 2 modeled infusion longer than its own ii
+    .ev <- et(amt = 60, cmt = "center", rate = 5, time = 0, ii = 12, ss = 1) |>
+      et(amt = 100, cmt = "depot", rate = -2, time = 24, ii = 5, ss = 2) |>
+      et(c(1, 6.4, 14, 25, 30))
+    .txt <- paste0(.base, "\nalag(center) <- 1.3\ndur(depot) <- exp(td)")
+    .expectFd(list(fullIi = list(txt = .txt, ev = .ev, p = c(.p, td = log(8)))))
   })
 })
