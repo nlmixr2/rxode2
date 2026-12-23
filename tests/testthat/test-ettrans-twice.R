@@ -479,6 +479,11 @@ rxTest({
     .d <- .d[order(.d$time), ]
     .x <- rxode2::etTrans(.d, .m, addCmt = TRUE)
     expect_equal(.solveB(.m2, .x[rev(seq_len(nrow(.x))), ]), .solveB(.m, .d), tolerance = 1e-6)
+    # as.data.frame() of the reordered or subset object marks the same rows
+    for (.i in list(rev(seq_len(nrow(.x))), which(.x$TIME < 3))) {
+      .y <- as.data.frame(.x[.i, ])
+      expect_equal(.y$.rxAdded, as.data.frame(.x)$.rxAdded[.i])
+    }
   })
 
   test_that("a text column .rxAdded is the user's own; a table without a split dose has the column too", {

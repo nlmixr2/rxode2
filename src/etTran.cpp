@@ -1995,7 +1995,7 @@ static inline int etTransSplitId(int kind, const IntegerVector &cmts) {
 
 // The attribute "rxSplitRows": by output row, the mark of its record (records
 // added after the split have none).  Only rxEtTransAsDataFrame_() reads it: it
-// does not follow the rows when they are reordered.  A model with a split
+// stays by output row when the rows are reordered.  A model with a split
 // directive sets it also when nothing was split, so that its tables have the
 // same columns.
 static void etTransMarkSplit(List &lstF, const std::vector<int> &splitMark, const std::vector<int> &idxOutput,
@@ -5480,12 +5480,18 @@ List rxEtTransAsDataFrame_(List inData1) {
   SEXP addedRows = Rf_getAttrib(inData, Rf_install("rxAddedRows"));
   SEXP splitRows = Rf_getAttrib(inData, Rf_install("rxSplitRows"));
   if (TYPEOF(addedRows) == INTSXP || TYPEOF(splitRows) == INTSXP) {
+    // the attributes are by row of the etTrans() output; the row names say
+    // which of those a row is, also after subsetting and reordering
     IntegerVector added(Rf_xlength(inData[0]));
-    if (TYPEOF(splitRows) == INTSXP) {
-      for (int k = added.size(); k--;) added[k] = 2 * INTEGER(splitRows)[k];
-    }
-    if (TYPEOF(addedRows) == INTSXP) {
-      for (int k = Rf_length(addedRows); k--;) added[INTEGER(addedRows)[k] - 1] |= 1;
+    SEXP rowNames = Rf_getAttrib(inData, R_RowNamesSymbol);
+    bool byName = TYPEOF(rowNames) == INTSXP && Rf_xlength(rowNames) == added.size();
+    for (int k = added.size(); k--;) {
+      int row = byName ? INTEGER(rowNames)[k] - 1 : k;
+      if (TYPEOF(splitRows) == INTSXP && row >= 0 && row < Rf_length(splitRows)) added[k] = 2 * INTEGER(splitRows)[row];
+      if (TYPEOF(addedRows) == INTSXP &&
+          std::binary_search(INTEGER(addedRows), INTEGER(addedRows) + Rf_length(addedRows), row + 1)) {
+        added[k] |= 1;
+      }
     }
     int n = inData.size();
     List out(n + 1);
