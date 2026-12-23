@@ -173,11 +173,17 @@ static const char *seBinaryText(seCtx *ctx, const char *x2, char op,
 }
 
 static const char *seBinary(seCtx *ctx, D_ParseNode *pn) {
-  const char *x2 = seEmit(ctx, d_get_child(pn, 0));
-  if (ctx->failed) return "";
   D_ParseNode *opNode = d_get_child(pn, 1);
   /* symengine may print '**'; rxode2 always emits '^' */
   char op = seIsPowOp(opNode) ? '^' : seNodeName(opNode)[0];
+  /* R groups a Subs() divisor, power base or exponent */
+  if ((op == '/' || op == '^') &&
+      ((op == '^' && seIsSubsCall(ctx, d_get_child(pn, 0))) ||
+       seIsSubsCall(ctx, d_get_child(pn, 2)))) {
+    return seFailWhy(ctx, SE_WHY_SUBS);
+  }
+  const char *x2 = seEmit(ctx, d_get_child(pn, 0));
+  if (ctx->failed) return "";
   return seBinaryText(ctx, x2, op, d_get_child(pn, 2));
 }
 
