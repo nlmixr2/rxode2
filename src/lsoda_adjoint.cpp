@@ -5686,7 +5686,8 @@ extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dy
                                    t_update_inis u_inis) {
   if (lsKeepStashNow && lsKeepLayOn && !rx->op->lsodaSensBlock) {
     rx_solving_options *op = rx->op;
-    const int neqOde = rxEffNeq(&(rx->subjects[solveid]), op) - op->numLin - op->numLinSens - op->numLinCarry;
+    const int eff = rxEffNeq(&(rx->subjects[solveid]), op);   // (a peer in a larger model's pool has fewer)
+    const int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     int ml, mu;
     // (the layout is that of one model: a model with linCmt() compartments or fewer states is not it)
     if (op->numLin == 0 && lsKeepLay[1] <= neqOde && !rxBandFor(neqOde, &ml, &mu)) {

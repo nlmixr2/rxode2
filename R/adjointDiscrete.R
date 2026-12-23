@@ -912,6 +912,11 @@
     "Eta"
   }
   .tanLine <- if (attr(.mod, "tangents")) paste0("rx__adjTan", .tanKind, "__=0")
+  # the rows of f(), alag() and rate()/dur(): a comparison has a derivative of 0, as in the forward event
+  # sensitivities (.rxEventSensFromSE())
+  .stepOld <- .rxSEstate$stepZeroD
+  on.exit(.rxSEstate$stepZeroD <- .stepOld, add = TRUE)
+  .rxSEstate$stepZeroD <- TRUE
   .dfLines <- character(0)
   for (k in seq_len(.ns)) {
     .fSE <- .mod("f", .st[k])
@@ -1047,6 +1052,7 @@
     }
   }
   .hasDx0Adj <- any(.dx0 != "0")
+  .rxSEstate$stepZeroD <- .stepOld
   .dx0Lines <- if (.hasDx0Adj) {
     sprintf(
       "rx__adjDx0_%d_%d__=%s",
