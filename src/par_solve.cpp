@@ -4620,7 +4620,7 @@ struct adjSsSearch {
 struct rxAdjIniCov { std::vector<std::vector<double> > sets; const void *ind = NULL; };
 RX_TLS_OBJ(static, rxAdjIniCov, _rxAdjIni);
 static void rxAdjCovGet(const rx_solving_options_ind *ind, const rx_solving_options *op, std::vector<double> &v) {
-  v.assign(op->do_par_cov ? op->ncov : 0, 0.0);
+  rxMemAssign(adjointSsState, v, op->do_par_cov ? op->ncov : 0, 0.0);
   for (int k = (int)v.size(); k--;) if (op->par_cov[k]) v[k] = ind->par_ptr[op->par_cov[k] - 1];
 }
 static void rxAdjCovPut(rx_solving_options_ind *ind, const rx_solving_options *op, const std::vector<double> &v) {
