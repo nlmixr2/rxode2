@@ -172,6 +172,42 @@ rxTest({
     expect_equal(rxSolve(m, NULL, many, cores = 2, returnType = "data.frame"), one)
   })
 
+  test_that("d/dt() reads the lag of a lagged variable once per evid = 2 row", {
+    m <- rxode2("
+      kw <- wt / 70
+      l <- lag0(kw)
+      n <- lag0(n) + 1
+      d/dt(a) <- lag0(l)
+      d/dt(b) <- lag0(n)
+      if (t == 2) evid_(t, 1, 5, 1, 0, 0, 0, 0)
+    ")
+    m0 <- rxode2("
+      kw <- wt / 70
+      l <- lag0(kw)
+      n <- lag0(n) + 1
+      d/dt(a) <- lag0(l)
+      d/dt(b) <- lag0(n)
+    ")
+    d <- data.frame(
+      time = 0:5,
+      evid = c(1, 0, 2, 0, 2, 0),
+      amt = c(10, 0, 0, 0, 0, 0),
+      wt = 70 * (1:6)
+    )
+    withCmt <- d
+    withCmt$cmt <- 1
+    for (method in c("liblsoda", "dop853", "rk4")) {
+      for (mod in list(m0, m)) {
+        one <- rxSolve(mod, NULL, d, method = method, returnType = "data.frame")
+        two <- rxSolve(mod, NULL, withCmt, method = method, returnType = "data.frame")
+        expect_equal(two, one, tolerance = 1e-5)
+      }
+      r <- rxSolve(m0, NULL, withCmt, method = method, returnType = "data.frame")
+      expect_equal(r$a, c(10, 11, 13, 16, 20), tolerance = 1e-5)
+      expect_equal(r$b, c(1, 3, 6, 10, 15), tolerance = 1e-5)
+    }
+  })
+
   test_that("a row bound to a translated table is not a data record", {
     m <- rxode2("l1 <- lag(wt, 1)\nd/dt(central) <- -0.1 * central")
     d <- data.frame(id = 1, time = c(1, 2, 4), evid = 0, amt = 0, wt = c(10, 20, 40))

@@ -442,32 +442,21 @@ static inline int rxDfNextErr(bool updateErr, const double *out, int kk, int err
   return (updateErr && out[RXDF_OUT_SIMERR] == 1.0) ? min2(kk + 1, errNrow - 1) : kk;
 }
 
-static inline int rxDfWalkFlg(int evid) {
-  if (!isDose(evid)) return 0;
-  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
-  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  return wh0;
-}
-
-// Whether record position i only turns a compartment on for an evid 2 record at
-// its time (one input row, two records).  Evaluating the outputs at both would
-// give lag() of a calculated variable at the evid 2 row that row's own value.
-static inline bool rxDfWalkTurnOnOnly(const rx_solving_options_ind *ind, int i) {
-  int raw = ind->ix[i];
-  if (rxDfWalkFlg(getEvid(ind, raw)) != EVID0_ONDOSE) return false;
-  double t = getAllTimes(ind, raw);
-  for (int step = -1; step <= 1; step += 2) {
-    for (int j = i + step; j >= 0 && j < ind->n_all_times; j += step) {
-      int rj = ind->ix[j], evid = getEvid(ind, rj);
-      if (getAllTimes(ind, rj) != t) break;
-      if (evid == 2) return true;
-    }
+// Whether record position i only turns a compartment on for an evid 2 record of
+// its row (rxOneRowAsPrev()), at which the outputs are evaluated
+static inline bool rxDfWalkTurnOnOnly(rx_solving_options_ind *ind, int i) {
+  if (rxOneRowKind(getEvid(ind, ind->ix[i])) != 1) return false;
+  for (int j = i; rxOneRowAsPrev(ind, j); --j) {
+    if (getEvid(ind, ind->ix[j - 1]) == 2) return true;
+  }
+  for (int j = i + 1; rxOneRowAsPrev(ind, j); ++j) {
+    if (getEvid(ind, ind->ix[j]) == 2) return true;
   }
   return false;
 }
 
 // What the caller does with a record that is not an output row
-static inline int rxDfWalkHidden(const rx_solving_options_ind *ind, int i) {
+static inline int rxDfWalkHidden(rx_solving_options_ind *ind, int i) {
   return rxDfWalkTurnOnOnly(ind, i) ? RXDF_SKIP : RXDF_LHS;
 }
 
