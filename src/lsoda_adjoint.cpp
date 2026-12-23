@@ -2669,7 +2669,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6, D = lag(p) - lag, of the companion's rows of f() and of its generated time
   // derivatives (kinds 4 .. 6) at the landing time.  Kind 7 is there when f() reads the time or the dose history, with
   // the flags of .rxAdjTimeMods(): 1 the dose history (its times move with the landing: only when every dose has this
-  // lag's derivatives), 2 no written derivative, 4 perhaps a covariate, 8 always (0: no such row).
+  // lag's derivatives), 2 not served, 4 perhaps a covariate, 8 always (0: no such row).
   // fRows: the f() rows H of a dose E landing at (t, y).  0: they hold (fMove() may have changed them); 1: J is the
   // composite; -1: not formed
   auto fFlag = [&](int c, const double *H) -> int { lsJet J; return pr.eM[8] > pr.eM[7] && jetRead(7, c, H, J) ? (int)J.v : 0; };

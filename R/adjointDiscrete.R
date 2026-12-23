@@ -1349,7 +1349,11 @@
     if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+      .t <- if (.n$type %in% c("Constant", "Symbol") && identical(as.character(.e0), "pi")) {
+        "M_PI"
+      } else {
+        rxode2::rxFromSE(.e0)
+      }
     } else {
       .kt <- vapply(.n$kids, .write, "")
       .t <- NULL
@@ -1471,8 +1475,9 @@
 #' @param f,lag the modifiers by state (`NULL`: none).
 #' @param known names of the states and directions, which are no covariates.
 #' @return four lists by state, further `mods` of `.rxAdjointHvpText()`: the first to third
-#'   time derivative of `f()`, and its flags: 8 always, 1 it reads the dose history, 2 a
-#'   derivative cannot be written, 4 it may read a covariate.  `NULL` when no `f()` needs them.
+#'   time derivative of `f()`, and its flags: 8 always, 1 it reads the dose history, 2 not
+#'   served (a derivative cannot be written, or `tad()` / `tlast()`), 4 it may read a covariate.
+#'   `NULL` when no `f()` needs them.
 #' @noRd
 .rxAdjTimeMods <- function(f, lag, known) {
   .r <- lapply(1:4, function(.k) stats::setNames(vector("list", length(f)), names(f)))
@@ -1481,7 +1486,9 @@
     if (is.null(.p$d) && !.p$history) {
       next
     }
-    .bad <- !is.null(.p$d) && !is.list(.p$d)
+    # (the forward sensitivities take t - tlast() along the landing without the dose time: the tangents that the rows
+    # read are wrong there)
+    .bad <- (!is.null(.p$d) && !is.list(.p$d)) || length(.rxSeCalls(f[[.s]], c("tlast", "tfirst"))) > 0L
     .cov <- length(setdiff(.rxEventSensFArriveSyms(f[[.s]], .rxSEres(known)), "t")) > 0L
     if (is.list(.p$d)) {
       for (.k in 1:3) {

@@ -212,8 +212,8 @@ rxTest({
     .r0 <- .run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev)
     .expectPairs(.r0)
     .expectPairs(.run(.f("exp(0.2*eka - 0.05*tafd0())"), .p3, .ev))
-    # (tad() is the same number where the dose lands)
-    expect_equal(.run(.f("exp(0.2*eka - 0.05*tad())"), .p3, .ev)$pair, .r0$pair, tolerance = 1e-9)
+    # (the forward sensitivities of an f() with tad() or tlast() leave out the moving dose time: NA rows, not numbers)
+    expect_true(all(is.na(.run(.f("exp(0.2*eka - 0.05*tad())"), .p3, .ev)$pair[[1]])))
     # a dose into another compartment has another lag time: NA rows, not numbers
     .ev2 <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
     expect_true(all(is.na(.run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev2)$pair[[1]])))
