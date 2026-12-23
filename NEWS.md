@@ -689,7 +689,7 @@
 
 ## Bug fixes
 
-- A steady-state bolus (`ss = 1` or `ss = 2`) into a compartment with a `state(0) <- expression` initial condition no longer loses its first dose, which left a fixed dose count (`minSS == maxSS`) one dose short (#2898).
+- A steady-state bolus (`ss = 1` or `ss = 2`) into a compartment with a `state(0) <- expression` initial condition no longer loses its first dose, which left a fixed dose count (`minSS == maxSS`) one dose short, also with `ssReset = TRUE` (#2898).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
@@ -2152,6 +2152,12 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
+  `ssReset = FALSE`; the reset erased the first one, which changed the result
+  when `minSS == maxSS` or `maxSS` was reached (#2891).
+- A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
+  many doses as a plain lagged bolus; it gave one too few, which changed the
+  result when `minSS == maxSS` or `maxSS` was reached (#2891).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an

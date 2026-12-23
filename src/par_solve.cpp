@@ -4886,16 +4886,21 @@ extern "C" void handleSSbolus(int *neq,
   int minSS = max2(op->minSS - isSsLag, 1);
   int maxSS = max2(op->maxSS - isSsLag, minSS);
   if (giveFirst) {
-    // the record's own dose, so with its event-time jumps (doSS = 0); solveSave
-    // stays the state ss = 2 adds back
+    // the record's own dose, so with its event-time jumps (doSS = 0) and, unless it
+    // moves with alag(), f() at its own time (ssTime); solveSave stays the state
+    // ss = 2 adds back
     std::vector<double> keep;
     rxMemAssign(fixed, keep, ind->solveSave, ind->solveSave + neq[0]);
+    double ssTime = ind->ssTime;
+    if (!isSsLag) ind->ssTime = NA_REAL;
     ind->idx = *i;
     ind->doSS = 0;
     handle_evid(getEvid(ind, ind->ix[*i])-adjustEvidBolusLag, neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
     ind->doSS = 1;
+    ind->ssTime = ssTime;
     std::copy(keep.begin(), keep.end(), ind->solveSave);
     ind->ixds--; // This dose stays in place
   }
@@ -6140,17 +6145,35 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
-// Back to the state before the dose handle_evid() gave this steady-state bolus
-// record, so that x(0) is set first and the dose given once after it (rxode2#2898).
-// Of the deferred event-sensitivity jumps the ones of the dose itself (kept in
-// solveLast2 by handleEvid1()) go with it; the one of _esTlPre() stays.
-static inline bool ssUndoFirstDose(rx_solving_options_ind *ind, int neq, double *yp, bool rateDose, int doSSinf) {
-  if (rateDose || doSSinf) return false;  // only a bolus
-  for (int k = 0; k < neq; ++k) {
-    double pre = 0.0;
-    if (_esOn() && ind->esPendingJump != NULL) pre = ind->esPendingJump[k] -= ind->solveLast2[k];
-    yp[k] = ind->solveSave[k] - pre;
+// Set x(0) at the steady-state record (u_inis()).  When that changes a state that
+// still holds the record's dose, go back to the state before the dose, set x(0)
+// there, and return true: handleSSbolus() then gives the dose once (rxode2#2898).
+// Of the deferred event-sensitivity jumps, handleEvid1() kept the earlier records'
+// in solveLast and the dose's own in solveLast2; those of the dose go with it, and
+// what _esTlPre() deferred is taken out of solveSave again.
+static inline bool ssInis(rx_solving_options_ind *ind, int rec, int *neq, double *yp, bool giveFirst,
+                          bool rateDose, int doSSinf, double dur, int doSS2, rx_solving_options *op,
+                          t_update_inis u_inis) {
+  // the dose handle_evid() gave is still in yp after a bolus (the branch of
+  // dur == 0 in handleSS()) into an ODE compartment (solveSave) without a reset
+  bool inYp = !giveFirst && !rateDose && !doSSinf && dur == 0 && !(op->ssReset && !doSS2) && ind->cmt < op->neq;
+  std::vector<double> dosed;
+  if (inYp) rxMemAssign(fixed, dosed, yp, yp + neq[0]);
+  rxDrawKeySet(ind, rec, RX_DRAW_INIS);
+  u_inis(neq[1], yp); // Update initial conditions @ current time
+  rxDrawKeyClear(ind);
+  if (!inYp || memcmp(dosed.data(), yp, neq[0]*sizeof(double)) == 0) return giveFirst;
+  for (int k = 0; k < neq[0]; ++k) {
+    double tl = 0.0;
+    if (_esOn() && ind->esPendingJump != NULL) {
+      tl = ind->esPendingJump[k] - ind->solveLast2[k] - ind->solveLast[k];
+      ind->esPendingJump[k] -= ind->solveLast2[k];
+    }
+    yp[k] = ind->solveSave[k] - tl;
   }
+  rxDrawKeySet(ind, rec, RX_DRAW_INIS);
+  u_inis(neq[1], yp);
+  rxDrawKeyClear(ind);
   return true;
 }
 
@@ -6572,20 +6595,20 @@ void handleSS(int *neq,
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
-    // whether handleSSbolus() is to give the record's first dose
-    bool giveFirst = false;
+    // whether yp lacks a bolus's first dose: handle_evid() does not give a lagged
+    // modeled start (its dur() is 0 here), the reset below erases one, and so can x(0)
+    bool giveFirst = isSsLag && adjustEvidBolusLag;
     if (!ss3) {
       if (op->ssReset && !doSS2) {
         // NONMEM ss = 1 starts from the initial conditions; the linCmt()
         // compartments solve their own steady state (rxControl(ssReset=))
         int nOde = (op->numLin > 0 && op->linOffset < neq[0]) ? op->linOffset : neq[0];
         std::copy(op->inits, op->inits + nOde, yp);
-      } else {
-        giveFirst = ssUndoFirstDose(ind, neq[0], yp, isRateDose, doSSinf);
+        // with its event-sensitivity jumps still to apply (preSolve())
+        if (ind->esPendingJump != NULL) std::fill(ind->esPendingJump, ind->esPendingJump + nOde, 0.0);
+        if (!isRateDose && ind->cmt < nOde) giveFirst = true;
       }
-      rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-      u_inis(neq[1], yp); // Update initial conditions @ current time
-      rxDrawKeyClear(ind);
+      giveFirst = ssInis(ind, ind->ix[*i], neq, yp, giveFirst, isRateDose, doSSinf, dur, doSS2, op, u_inis);
     }
     // the state was reset, so the integrator restarts
     *istate = 1;

@@ -110,4 +110,85 @@ rxTest({
     }
     expect_identical(.run(1L), .run(4L))
   })
+
+  # event sensitivities against central differences
+  .fd <- function(m, ev, p, sts, ...) {
+    .get <- function(q) {
+      rxSolve(m, ev, q, atol = 1e-12, rtol = 1e-12, returnType = "data.frame", ...)
+    }
+    .s <- .get(p)
+    for (.n in names(p)[paste0("rx__sens_", sts[1], "_BY_", names(p), "__") %in% names(.s)]) {
+      .h <- 1e-5 * p[[.n]]
+      .u <- .d <- p
+      .u[.n] <- .u[.n] + .h
+      .d[.n] <- .d[.n] - .h
+      .u <- .get(.u)
+      .d <- .get(.d)
+      for (.st in sts) {
+        expect_equal(
+          .s[[paste0("rx__sens_", .st, "_BY_", .n, "__")]],
+          (.u[[.st]] - .d[[.st]]) / (2 * .h),
+          tolerance = 2e-5,
+          info = paste(.n, .st)
+        )
+      }
+    }
+    invisible(.s)
+  }
+
+  test_that("redoing the dose keeps the jumps of an earlier record at its time", {
+    .m <- rxode2(
+      "alag(b) <- tl
+       a(0) <- 5 * k
+       d/dt(a) <- -0.1 * a
+       d/dt(b) <- -0.2 * b
+       d/dt(c) <- 0.2 * b",
+      calcSens = c("tl", "k")
+    )
+    # b arrives at 30, before the steady-state record of a
+    .e <- et(time = 29, amt = 50, cmt = "b") |>
+      et(time = 30, amt = 100, cmt = "a", ss = 1, ii = 12) |>
+      et(c(33, 35))
+    .s <- .fd(.m, .e, c(tl = 1, k = 1), c("a", "b"))
+    # all of b's dose ends in c, whenever it arrives before 30 (central
+    # differences cross the tie at tl = 1, so compare with 0)
+    expect_equal(.s$rx__sens_c_BY_tl__, c(0, 0), tolerance = 1e-8)
+  })
+
+  test_that("ssReset = TRUE keeps the first dose with an expression x(0)", {
+    .m <- .mod("depot(0) <- a0")
+    expect_equal(
+      .solve(.m, .ss(1), minSS = 3, maxSS = 3, ssReset = TRUE),
+      .solve(.m, .ss(1), minSS = 3, maxSS = 3, ssReset = FALSE),
+      tolerance = 1e-7
+    )
+  })
+
+  test_that("a modeled dur() keeps its start jumps with an expression x(0)", {
+    .m <- rxode2(
+      "dur(depot) <- r
+       alag(depot) <- tl
+       central(0) <- 5 * b
+       d/dt(depot) <- -ka * depot
+       d/dt(central) <- ka * depot - 0.1 * central",
+      calcSens = c("tl", "b")
+    )
+    .e <- et(time = 30, amt = 100, cmt = "depot", ss = 1, ii = 24, rate = -2) |>
+      et(c(33, 40))
+    .fd(.m, .e, c(tl = 1, b = 1, r = 3, ka = 0.3), c("depot", "central"))
+  })
+
+  test_that("the redone dose reads f() at its time when it moves with alag()", {
+    # z(0) has drifted by the record, so x(0) is set there and the dose redone
+    .m <- rxode2(
+      "f(depot) <- 0.5 + 0.1 * t
+       alag(depot) <- tl
+       z(0) <- 5 * k
+       d/dt(depot) <- -0.1 * depot
+       d/dt(z) <- -z",
+      calcSens = c("tl", "k")
+    )
+    .e <- et(time = 4, amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(c(8, 12))
+    .fd(.m, .e, c(tl = 1, k = 1), "depot", ssAtDoseTime = FALSE, minSS = 1, maxSS = 1)
+  })
 })
