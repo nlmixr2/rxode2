@@ -2045,8 +2045,9 @@
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines),
-#'   `sweepLagSs` (the pair rows of the second-order sweep take the lag into the
-#'   steady-state period: a lagged `ss = 1` / `ss = 3` dose is exact)
+#'   `sweepLagSs` (the `liblsodaadj` pair rows of the second-order sweep take the
+#'   lag into the steady-state period: exact for an `ss = 1` / `ss = 3` bolus or fixed
+#'   infusion when no dosing modifier reads a direction; not an infusion longer than `ii`)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(

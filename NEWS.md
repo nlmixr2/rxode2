@@ -10,8 +10,8 @@
 
 ## New features
 
-- `.rxAdjointDoseFixes()` reports `sweepLagSs` (the sweep's pair rows of a lagged steady-state dose, #2420), so
-  nlmixr2est can tell this build from an older one with the same version number.
+- `.rxAdjointDoseFixes()` reports `sweepLagSs` (the sweep's pair rows of a lagged `ss = 1` or `ss = 3` dose, #2420;
+  not of an infusion longer than `ii`), so nlmixr2est can tell this build from an older one with the same version number.
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
