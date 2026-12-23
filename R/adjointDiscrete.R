@@ -2174,7 +2174,9 @@
 #'   `tanJump` (`liblsodaadj`, seeded: tangent states `rx_as_<state>_<eta>` of a model
 #'   built with `eventSens = "jump"` are moved by the event sensitivities and need no
 #'   dosed copies; not at steady state), `tanJumpRateDur` (also with `rate()` and
-#'   `dur()` on one compartment)
+#'   `dur()` on one compartment), `tanJumpMovingRate` (also a lagged replace or
+#'   multiply during an infusion whose rate a parameter moves, and an eta whose
+#'   derivatives are zero at the current parameters)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2198,6 +2200,7 @@
     cmtOff = TRUE,
     tanJump = TRUE,
     tanJumpRateDur = TRUE,
+    tanJumpMovingRate = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE
   )

@@ -128,6 +128,7 @@ rxTest({
     # a dosed copy: the model moves the tangents itself
     expect_null(.rxEventSensTangents(.mv$state, .mv$params, paste0(rxNorm(.z), "\nf(rx_as_cent_eta.F)=1")))
     expect_true(.rxAdjointDoseFixes()[["tanJump"]])
+    expect_true(.rxAdjointDoseFixes()[["tanJumpMovingRate"]])
   })
 
   test_that("an eta of a tangent state that a modifier reads must be a parameter of the gradient", {
