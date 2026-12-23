@@ -683,10 +683,11 @@
 
 ## Bug fixes
 
+- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.
 - The row of an `mtime()` record showed the covariate of a neighbour in data order (its placeholder sits at time 0)
-  in calculated variables, `addCov` columns, `lag()` of them and `first()` / `last()`.  It is now read by time, as the
+  in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
   right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
-  so those states can change within the solver tolerance (more with a fixed-step method).
+  so those states can change within the solver tolerance (more with a fixed-step method or `indLin`).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

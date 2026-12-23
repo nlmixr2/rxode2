@@ -1832,6 +1832,38 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
   }
 }
 
+// The one record that stands for each input row: the record at its data time
+// when alag() adds one (evid 8), else the first that is not implied (an addl
+// repeat or a record a dose expands to).  seen starts with the input rows that
+// a former translation added (etTransAddedRows()).
+static std::vector<char> etTransDataRecords(const std::vector<int> &idxOutput,
+                                            const std::vector<int> &idxInput,
+                                            const std::vector<char> &recImplied,
+                                            const std::vector<int> &evid,
+                                            std::vector<char> seen) {
+  std::vector<char> isData(idxInput.size(), 0);
+  bool hasImplied = recImplied.size() == idxInput.size();
+  for (int knot = 1; knot >= 0; --knot) {
+    for (int q : idxOutput) {
+      if (q < 0 || (evid[q] == 8) != (knot == 1)) continue;
+      int row = idxInput[q];
+      if (row < 0 || (hasImplied && recImplied[q])) continue;
+      if (!seen[row]) isData[q] = seen[row] = 1;
+    }
+  }
+  return isData;
+}
+
+// By input row, whether the "rxAdded" column of a translated table (see
+// rxEtTransAsDataFrame_()) marks it as added; so is a row bound to it (NA)
+static std::vector<char> etTransAddedRows(const List &inData, int addedCol) {
+  std::vector<char> added(Rf_xlength(inData[0]), 0);
+  if (addedCol == -1) return added;
+  NumericVector col = as<NumericVector>(inData[addedCol]);
+  for (int i = col.size(); i--;) added[i] = !(col[i] == 0.0);
+  return added;
+}
+
 //' Event translation for rxode2
 //'
 //' @param inData Data frame to translate
@@ -2074,7 +2106,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int i, idCol = -1, evidCol=-1, timeCol=-1, amtCol=-1, cmtCol=-1,
     dvCol=-1, ssCol=-1, rateCol=-1, addlCol=-1, iiCol=-1, durCol=-1, j,
     mdvCol=-1, dvidCol=-1, censCol=-1, limitCol=-1, methodCol = -1,
-    idIcovCol = -1;
+    idIcovCol = -1, addedCol = -1;
   bool amtExplicit = false;
   bool hasMixest = false;
   bool hasMixUnif = false;
@@ -2148,6 +2180,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     else if (tmpS == "cens") censCol=i;
     else if (tmpS == "limit") limitCol=i;
     else if (tmpS == "method") methodCol=i;
+    else if (tmpS == "rxadded") addedCol=i;
     else if (nmix > 0 && tmpS == "mixest") {
       // add it to the parameters
       if (hasMixUnif) stop(_("cannot have both 'mixest' and 'mixunif' in the same dataset"));
@@ -4669,9 +4702,18 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                      (mvFlags.size() > RxMvFlag_pkTime && mvFlags[RxMvFlag_pkTime] != 0) ||
                      (mvNeedSort & (needSortRate | needSortDur)) != 0) &&
     recImplied.size() == idxInput.size();
+  // lag()/lead() of a covariate or of time count one record per input row
+  bool needData = mvFlags.size() > RxMvFlag_recLag && mvFlags[RxMvFlag_recLag] != 0;
+  std::vector<char> isData;
+  if (needData) {
+    isData = etTransDataRecords(idxOutput, idxInput, recImplied, evid,
+                                etTransAddedRows(inData, addedCol));
+  }
+  std::vector<int> notDataRows;
   for (i =idxOutput.size(); i--;){
     if (idxOutput[i] != -1) {
       jj--;
+      if (needData && !isData[idxOutput[i]]) notDataRows.push_back(jj + 1);
       if (needPkSkip && recImplied[idxOutput[i]]) {
         pkSkipRows.push_back(jj + 1);
         if (needAddlRep && recImplied[idxOutput[i]] == 2) {
@@ -5102,6 +5144,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (infPairAttr.size() > 0) {
     Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
   }
+  if (needData) {
+    std::reverse(notDataRows.begin(), notDataRows.end());
+    Rf_setAttrib(lstF, Rf_install("rxNotData"), wrap(notDataRows));
+  }
   if (pkSkipRows.size() > 0) {
     std::reverse(pkSkipRows.begin(), pkSkipRows.end());
     Rf_setAttrib(lstF, Rf_install("rxPkSkip"), wrap(pkSkipRows));
@@ -5161,6 +5207,26 @@ List rxEtTransAsDataFrame_(List inData1) {
     time[j] += curShift;
     //lastTime = time[j];
     }
+  }
+  // For a model with lag() of a covariate or of time: the records etTrans()
+  // added, so that translating this table again does not take them for data
+  SEXP notData = Rf_getAttrib(inData, Rf_install("rxNotData"));
+  if (TYPEOF(notData) == INTSXP) {
+    IntegerVector added(Rf_xlength(inData[0]));
+    for (int k = Rf_length(notData); k--;) added[INTEGER(notData)[k] - 1] = 1;
+    int n = inData.size();
+    List out(n + 1);
+    CharacterVector nmIn = inData.names(), nmOut(n + 1);
+    for (int k = n; k--;) {
+      out[k] = inData[k];
+      nmOut[k] = nmIn[k];
+    }
+    out[n] = added;
+    nmOut[n] = "rxAdded";
+    Rf_copyMostAttrib(inData, out); // row.names too
+    out.names() = nmOut;
+    Rf_setAttrib(out, Rf_install("rxNotData"), R_NilValue);
+    inData = out;
   }
   cls = CharacterVector::create("data.frame");
   Rf_setAttrib(inData, R_ClassSymbol, cls);

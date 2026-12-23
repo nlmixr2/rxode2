@@ -123,4 +123,48 @@ rxTest({
       expect_equal(s$cen[s$time == 10], 100 * exp(-0.308), tolerance = 1e-9)
     }
   })
+
+  test_that("of two records at the mtime() time, nocb reads the first and locf the last", {
+    ev2 <- data.frame(
+      id = 1,
+      time = c(0, 2, 4, 4, 6),
+      amt = c(100, 0, 0, 0, 0),
+      evid = c(1, 0, 0, 0, 0),
+      wt = c(10, 20, 30, 300, 40)
+    )
+    m2 <- rxode2("mtime(tm) <- p\nd/dt(cen) <- -0.001 * wt * cen\nw <- wt")
+    end4 <- c(nocb = 100 * exp(-0.1), locf = 100 * exp(-0.06))
+    for (ci in names(end4)) {
+      for (method in c("indLin", "liblsoda", "dop853", "rk4")) {
+        s <- rxSolve(
+          m2,
+          c(p = 4),
+          ev2,
+          covsInterpolation = ci,
+          method = method,
+          atol = 1e-12,
+          rtol = 1e-12,
+          addDosing = NULL
+        )
+        expect_equal(s$cen[s$time == 4], rep(end4[[ci]], 3), tolerance = 1e-7)
+      }
+      s <- rxSolve(m2, c(p = 4), ev2, covsInterpolation = ci)
+      expect_equal(sort(s$w[s$time == 4]), if (ci == "nocb") c(30, 30, 300) else c(30, 300, 300))
+    }
+  })
+
+  test_that("an mtime() at a lagged dose's arrival interpolates a linear covariate", {
+    m3 <- rxode2("mtime(tm) <- p\nd/dt(cen) <- -0.001 * wt * cen\nalag(cen) <- 3\nw <- wt")
+    ev3 <- data.frame(
+      id = 1,
+      time = c(0, 2, 4, 6, 8, 10),
+      amt = c(0, 100, 0, 0, 0, 0),
+      evid = c(0, 1, 0, 0, 0, 0),
+      addl = c(0, 2, 0, 0, 0, 0),
+      ii = c(0, 3, 0, 0, 0, 0),
+      wt = c(5, 11, 22, 33, 44, 55)
+    )
+    s <- rxSolve(m3, c(p = 5), ev3, covsInterpolation = "linear", addlKeepsCov = FALSE)
+    expect_equal(s$w[s$time == 5], 27.5)
+  })
 })

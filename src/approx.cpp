@@ -844,47 +844,50 @@ static inline void rxSetSplineCov(double t, int k, int is_locf, rx_solving_optio
   *p = v;
 }
 
-// Whether sorted record i is an mtime() record (evid 10-99).  Its row holds no
-// covariate value, and its place in data order (time 0) says nothing about
-// when it happens.
-static inline bool rxMtimeRec(rx_solving_options_ind *ind, int i) {
-  if (i < 0 || i >= ind->n_all_times || rxPushedRec(ind->ix, i, ind->n_all_times_orig)) return false;
-  int evid = ind->evid[ind->ix[i]];
-  return evid >= 10 && evid <= 99;
+// Is sorted position i a data record?  etTrans() marks the others
+// (RX_NOT_DATA); records pushed while solving are not data records either.
+static inline bool rxIsDataRec(const rx_solving_options_ind *ind, int i) {
+  int raw = ind->ix[i];
+  return raw >= 0 && raw < ind->n_all_times_orig &&
+    (ind->pkSkip == NULL || !(ind->pkSkip[raw] & RX_NOT_DATA));
 }
 
-// Records _getParCov() steps over: pushed records, and in a model with mtime()
-// its records and the evid 9 start record, none of which has a value
-static inline bool rxParCovSkip(rx_solving_options_ind *ind, int nMtime, int i) {
-  if (rxPushedRec(ind->ix, i, ind->n_all_times_orig)) return true;
-  return nMtime > 0 && (rxMtimeRec(ind, i) || ind->evid[ind->ix[i]] == 9);
+// The k-th data record met from position i (included) in steps of step; -1
+static inline int rxDataRecFrom(const rx_solving_options_ind *ind, int i, int step, int k) {
+  for (; i >= 0 && i < ind->n_all_times; i += step) {
+    if (rxIsDataRec(ind, i) && --k == 0) return i;
+  }
+  return -1;
 }
 
-// getParCov first(parNo, idx=0) last(parNo, idx=ind->n_all_times-1)
+// The position lag()/lead() (idx0 = ind->idx -/+ k), first() (NA_INTEGER) and
+// last() (INT_MAX) read, counting data records only; -1 when there is none.
+// An added record (say an infusion stop) stands for the next data record.
+static inline int rxLagRec(const rx_solving_options_ind *ind, int idx0) {
+  int n = ind->n_all_times;
+  if (idx0 == NA_INTEGER) return rxDataRecFrom(ind, 0, 1, 1);
+  if (idx0 == INT_MAX) return rxDataRecFrom(ind, n - 1, -1, 1);
+  int k = idx0 - ind->idx;
+  int cur = rxDataRecFrom(ind, ind->idx < 0 ? 0 : ind->idx, 1, 1);
+  if (cur < 0) cur = n;
+  if (k == 0) return cur < n ? cur : -1;
+  int step = k > 0 ? 1 : -1;
+  return rxDataRecFrom(ind, cur + step, step, abs(k));
+}
+
+// getParCov first(parNo, idx=NA) last(parNo, idx=INT_MAX); parNo = -1 is time
 extern "C" double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx0){
   rx_solving_options_ind *ind;
   ind = &(rx->subjects[id]);
   rx_solving_options *op = rx->op;
-  int idx=0;
-  if (idx0 == NA_INTEGER){
-    idx=0;
-    if (getEvid(ind, ind->ix[idx]) == 9) idx++;
-  } else if (idx0 >= ind->n_all_times) {
-    return NA_REAL;
-  } else {
-    idx=idx0;
-  }
-  if (idx < 0 || idx > ind->n_all_times) return NA_REAL;
+  int j = rxLagRec(ind, idx0);
+  if (j < 0) return NA_REAL; // before the first or after the last record
+  if (parNo < 0) return getAllTimes(ind, ind->ix[j]);
   if (op->do_par_cov){
     for (int k = op->ncov; k--;){
       if (op->par_cov[k] == parNo+1){
         double *y = ind->cov_ptr + ind->n_all_times_orig*k;
-        // a pushed record has no value; use the nearest data record before it
-        // (or after it, when none is before).  Nor has an mtime() record.
-        int i = idx;
-        while (i > 0 && rxParCovSkip(ind, rx->nMtime, i)) i--;
-        while (i < ind->n_all_times-1 && rxParCovSkip(ind, rx->nMtime, i)) i++;
-        return rxCovRec(y, ind->ix[i], ind->n_all_times_orig);
+        return rxCovRec(y, ind->ix[j], ind->n_all_times_orig);
       }
     }
   }
@@ -906,7 +909,7 @@ extern "C" double _rxPkTime(double t, unsigned int id, rx_solve *rx) {
   for (int j = ind->idx; j < ind->n_all_times; ++j) {
     int raw = ind->ix[j];
     if (raw < 0 || raw >= ind->n_all_times_orig) continue;
-    if (ind->pkSkip != NULL && ind->pkSkip[raw]) continue;
+    if (ind->pkSkip != NULL && rxPkSkipVal(ind, raw)) continue;
     double tj = ind->timeThread[raw];
     if (tj < t0 && !isSameTimeOp(tj, t0)) continue;
     if (isDose(getEvid(ind, raw)) && !isSameTime(tj, ind->all_times[raw])) continue;
@@ -926,7 +929,7 @@ static inline int rxAddlRepDose(rx_solving_options *op, rx_solving_options_ind *
                  ind->ix[ind->idx] : -1, ind->idx};
   for (int k = 0; k < 2; ++k) {
     int c = cand[k];
-    if (c < 0 || c >= n || ind->pkSkip[c] < 2) continue;
+    if (c < 0 || c >= n || rxPkSkipVal(ind, c) < 2) continue;
     if (isSameTimeOp(t0, ind->all_times[c]) ||
         (ind->timeThread != NULL && isSameTimeOp(t0, ind->timeThread[c]))) {
       return c;
@@ -950,7 +953,7 @@ extern "C" double _rxDoseTime(double t, unsigned int id, rx_solve *rx) {
   int j = c;
   while (j > 0 && isSameTimeOp(ind->all_times[j-1], tc)) j--;
   for (; j < ind->n_all_times_orig; ++j) {
-    if (ind->pkSkip[j]) continue;
+    if (rxPkSkipVal(ind, j)) continue;
     double tj = ind->all_times[j];
     if (tj < tc && !isSameTimeOp(tj, tc)) continue;
     return tj + ind->curShift;
@@ -966,8 +969,8 @@ extern "C" double _rxLagTime(double t, unsigned int id, rx_solve *rx) {
   rx_solving_options *op = rx->op;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   int c = rxAddlRepDose(op, ind, t - ind->curShift);
-  if (c < 0 || ind->pkSkip[c] <= 2) return t;
-  return ind->all_times[c - (ind->pkSkip[c] - 2)] + ind->curShift;
+  if (c < 0 || rxPkSkipVal(ind, c) <= 2) return t;
+  return ind->all_times[c - (rxPkSkipVal(ind, c) - 2)] + ind->curShift;
 }
 
 static inline bool rxParRead(int p, const unsigned char *rd, int nrd) {
@@ -1272,16 +1275,26 @@ static void rxCovCachePut(rxCovCacheT *C, rx_solving_options_ind *ind, rx_solvin
   C->lin[s] |= b;
 }
 
+// Whether sorted record i is an mtime() record (evid 10-99).  Its row holds no
+// covariate value, and its place in data order (time 0) says nothing about
+// when it happens.
+static inline bool rxMtimeRec(rx_solving_options_ind *ind, int i) {
+  if (i < 0 || i >= ind->n_all_times || rxPushedRec(ind->ix, i, ind->n_all_times_orig)) return false;
+  int evid = ind->evid[ind->ix[i]];
+  return evid >= 10 && evid <= 99;
+}
+
 // The record with a value of covariate y at the time of the mtime() record at
-// sorted position i, the last one when there are several; -1 when there is
-// none, and the covariate is then read by time, across the mtime() record
-static int rxMtimeTieRec(rx_solving_options_ind *ind, rx_solving_options *op,
-                         const double *y, int i) {
+// sorted position i; of several the last, or with nocb the first, whose value
+// the interval up to that time has.  -1 when there is none, and the covariate
+// is then read by time, across the mtime() record
+static int rxMtimeTieRec(rx_solving_options_ind *ind, const double *y, int is_locf, int i) {
   double ti = rxRecMatchTime(ind, i);
   int lo = i, hi = i;
   while (lo > 0 && isSameTimeOp(rxRecMatchTime(ind, lo - 1), ti)) lo--;
   while (hi < ind->n_all_times - 1 && isSameTimeOp(rxRecMatchTime(ind, hi + 1), ti)) hi++;
-  for (int j = hi; j >= lo; --j) {
+  bool nocb = is_locf == 2;
+  for (int j = nocb ? lo : hi; j >= lo && j <= hi; j += nocb ? 1 : -1) {
     if (!rxIsNA(rxCovRec(const_cast<double*>(y), ind->ix[j], ind->n_all_times_orig))) return j;
   }
   return -1;
@@ -1290,15 +1303,13 @@ static int rxMtimeTieRec(rx_solving_options_ind *ind, rx_solving_options *op,
 // Whether covariate y has no value of its own at sorted record *idx, where
 // _update_par_ptr() reads it (rxNoValueRec()).  An mtime() record reads the
 // data record at its time (*idx moves there), and without one has no value of
-// its own either: *naNo then interpolates across it.
+// its own either.  *naNo interpolates across every record without a value.
 static inline bool rxSampleNoValue(rx_solving_options_ind *ind, rx_solve *rx, const double *y,
-                                   int *idx, const int *addl, bool *naNo) {
+                                   int is_locf, int *idx, const int *addl, bool *naNo) {
   if (rx->nMtime > 0 && rxMtimeRec(ind, *idx)) {
-    int tie = rxMtimeTieRec(ind, rx->op, y, *idx);
-    if (tie < 0) {
-      *naNo = true;
-      return true;
-    }
+    *naNo = true;
+    int tie = rxMtimeTieRec(ind, y, is_locf, *idx);
+    if (tie < 0) return true;
     *idx = tie;
   }
   return rxNoValueRec(y, rxTteDvs(ind), ind->ix, *idx, ind->n_all_times_orig, addl, *naNo);
@@ -1482,7 +1493,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // interpolated across too
           const int *addlI = rxAddlNoValue(ind, op);
           bool naNo = rxNaNoValue(is_locf, ind, op);
-          bool pushed = rxSampleNoValue(ind, rx, y, &idxSample, addlI, &naNo);
+          bool pushed = rxSampleNoValue(ind, rx, y, is_locf, &idxSample, addlI, &naNo);
           if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
               (pushed || idxSample >= indSample->n_all_times ||
                !isSameTimeOp(tc, getAllTimes(indSample, indSample->ix[idxSample])) ||
