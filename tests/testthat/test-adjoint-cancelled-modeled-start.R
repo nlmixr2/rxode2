@@ -120,12 +120,33 @@ rxTest({
     )
   })
 
+  test_that("a cancelled whole steady-state record that would land with the dose cancelling it", {
+    # a fixed lag, so the two times stay equal
+    .txt <- paste0(.base, "\ndur(depot) <- exp(td)\ndur(center) <- exp(tc)\nalag(depot) <- 1.5")
+    .ev <- et(amt = 100, cmt = "depot", rate = -2, time = 2, ii = 12, ss = 1) |>
+      et(amt = 60, cmt = "center", rate = -2, time = 3.5, ii = 12, ss = 1) |>
+      et(c(0.4, 3, 6.4, 9, 10.3, 14))
+    .expectFd(list(tie = list(txt = .txt, ev = .ev, p = c(.pD, tc = log(3)))), ssAtDoseTime = FALSE)
+  })
+
   test_that("a lagged steady-state modeled infusion stays refused, not wrong", {
     # its lagged start is ignored by its own steady-state solve, not cancelled
     .txt <- paste0(.base, .dur, .lag)
     .ev <- .inf(-2, 0, ii = 5, ss = 1) |> et(c(0.4, 3, 6.4, 9))
     for (.m in .methods) {
       expect_error(.grad(.txt, .ev, c(.pD, .tl), .m), "could not solve the system", label = .m)
+    }
+    # also when a reset or a later steady-state dose follows, before or after the start lands
+    .ss <- .inf(-2, 0, ii = 12, ss = 1)
+    .evs <- list(
+      .ss |> et(time = 3, evid = 3) |> .depot(4),
+      .ss |> .depot(3, ii = 12, ss = 1),
+      .ss |> et(time = 0.5, evid = 3) |> et(amt = 100, cmt = "depot", time = 0.7) |> .depot(6, ii = 12, ss = 1)
+    )
+    for (.k in seq_along(.evs)) {
+      for (.m in .methods) {
+        expect_error(.grad(.txt, .evs[[.k]], c(.pD, .tl), .m), "could not solve the system", label = paste(.k, .m))
+      }
     }
   })
 })

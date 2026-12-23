@@ -11598,7 +11598,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   double ssInfLag = -1.0;                       // a lagged window-start ss infusion: the lag modulo ii
   std::vector<size_t> ssLagHook; std::vector<double> ssLagFd;   // the lagged dose's events inside the recorded period
   int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0;
-  double _ssAppliedT = NA_REAL;   // the time of the last steady-state record the solve applied
+  double _ssAppliedT = NA_REAL, _ssAppliedRt = NA_REAL;   // the last steady-state record the solve applied: when it landed, its own time
   bool _ssInfLagPend = false;   // a lagged ss = 1 infusion record (SS0) was just handled
   // steady-state fixed-rate infusion (dur<ii): period is ON for ssInfDur (rate
   // ssInfRate into ssInfCmt) then OFF for ssInfDur2; handed over from handleSS.
@@ -11744,9 +11744,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           const bool _ssRec = rk4sIsSsFlag(_wh0), _ssIgn = _ssRec && rk4sStopIgnored(ind, ind->ix[i]);
-          if (_ssRec && !_ssIgn) { rk4sCutModeledWindows(infusRec, rec.nStep()); _ssAppliedT = xout; }
-          // an ignored one is a member of the regimen applied at its time, or a lagged record cancelled before it landed
-          const bool _ssCancelled = _ssIgn && !(_ssAppliedT == xout);
+          if (_ssRec && !_ssIgn) {
+            rk4sCutModeledWindows(infusRec, rec.nStep());
+            _ssAppliedT = xout; _ssAppliedRt = getAllTimes(ind, ind->ix[i]);
+          }
+          // an ignored one is a member of the regimen just applied (same record time and landing time), or a lagged record
+          // cancelled before it landed
+          const bool _ssCancelled = _ssIgn && !(_ssAppliedT == xout && _ssAppliedRt == getAllTimes(ind, ind->ix[i]));
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
@@ -12136,13 +12140,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
         const int nB = op->adjNbase;
         const double ii = ssInfDur + ssInfDur2, lag = ssInfLag, R = ssInfRate, eps = 1e-12 * std::max(1.0, ii);
+        // this record's own flag: a later steady-state dose resets _adjSSinfModeled
+        const bool mdl = _adjSSinfModeled != 0 || (!ss1Evs.empty() && ss1Steps[0] == 0 && ss1Evs[0].mdl != 0);
         bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
         if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < nB) {
           std::vector<double> yv(eff, 0.0); for (int j = 0; j < nB; ++j) yv[j] = ssTrough[j];
           calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
           for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
         }
-        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
+        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || mdl || fMoves) {
           // overlapping with itself, a modeled rate()/dur() or F: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
