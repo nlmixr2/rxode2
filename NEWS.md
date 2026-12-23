@@ -10,6 +10,10 @@
 
 ## New features
 
+- `linCmt()` models accept records that turn the depot or central compartment off (`EVID = 2`, negative `cmt`);
+  before, this was the error "compartment cannot be turned off".  It needs an rxode2lincmt that holds the amount of
+  such a compartment.
+
 - Pointer-table slot 149, `rxode2IndIi()`, tells rxode2lincmt the dose interval of a record, and the solve tells it
   which of `f()`, `alag()`, `rate()` and `dur()` a `linCmt()` compartment models.  With an rxode2lincmt that uses them,
   and `rxode2LinCmtDoseRec()` (nlmixr2/rxode2#2674), `linCmtB(which1 = -16)` is the sensitivity to each of these.
