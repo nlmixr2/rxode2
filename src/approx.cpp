@@ -1288,7 +1288,8 @@ static inline bool rxMtimeRec(rx_solving_options_ind *ind, int i) {
 // sorted position i; of several the last, or with nocb the first, whose value
 // the interval up to that time has.  -1 when there is none, and the covariate
 // is then read by time, across the mtime() record
-static int rxMtimeTieRec(rx_solving_options_ind *ind, const double *y, int is_locf, int i) {
+static int rxMtimeTieRec(rx_solving_options_ind *ind, rx_solving_options *op,
+                         const double *y, int is_locf, int i) {
   double ti = rxRecMatchTime(ind, i);
   int lo = i, hi = i;
   while (lo > 0 && isSameTimeOp(rxRecMatchTime(ind, lo - 1), ti)) lo--;
@@ -1308,7 +1309,7 @@ static inline bool rxSampleNoValue(rx_solving_options_ind *ind, rx_solve *rx, co
                                    int is_locf, int *idx, const int *addl, bool *naNo) {
   if (rx->nMtime > 0 && rxMtimeRec(ind, *idx)) {
     *naNo = true;
-    int tie = rxMtimeTieRec(ind, y, is_locf, *idx);
+    int tie = rxMtimeTieRec(ind, rx->op, y, is_locf, *idx);
     if (tie < 0) return true;
     *idx = tie;
   }
