@@ -3324,9 +3324,10 @@ static inline int handle_evid(int evid, int neq,
       ind->on[cmt] = 0;
       return 1;
     }
-    if (!ind->doSS && (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) &&
-        cmt < op->neq) {
-      // Save for adding at the end; Only for ODE systems
+    if (!ind->doSS && (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20 ||
+                       ind->wh0 == EVID0_SS || ind->wh0 == EVID0_SS0) && cmt < op->neq) {
+      // The state before the dose: ss = 2 adds it back at the end, and handleSS()
+      // sets x(0) from it (rxode2#2898).  Only for ODE systems
       memcpy(ind->solveSave, yp, op->neq*sizeof(double));
     }
     // a dose that lands in a compartment that is off is a replace for its jumps
@@ -4680,6 +4681,10 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                        ind->BadDose, ind->InfusionRate, ind->dose, yp,
                        effectiveXout, neq[1], ind);
+  // the dose's own deferred jumps, which handleSS() redoes (ssUndoFirstDose())
+  if (he && _esOn() && ind->esPendingJump != NULL) {
+    memcpy(ind->solveLast2, ind->esPendingJump, neq[0]*sizeof(double));
+  }
   if (esTlDefer != NULL) {
     _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
     free(esTlDefer);
