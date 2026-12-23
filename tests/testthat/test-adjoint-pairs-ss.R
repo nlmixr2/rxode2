@@ -326,6 +326,34 @@ rxTest({
     .expectPairs(.runKept(.fr, c(free = "exp(1 + ecl + 0.5*eka)"), .ev), 1e-7)
   })
 
+  test_that("a conserved total whose weights read the directions, and states next to it", {
+    # free is a concentration, bound an amount: free * V + bound keeps its start, V reads both directions
+    .v <- "exp(0.4 + 0.3*eka + 0.2*ecl)"
+    .fw <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = paste0(
+        "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central - 0.01*central*free*",
+        .v,
+        " + 0.2*exp(0.2*ecl)*bound"
+      ),
+      free = paste0("-0.01*central*free + 0.2*exp(0.2*ecl)*bound/(", .v, ")"),
+      bound = paste0("0.01*central*free*", .v, " - 0.2*exp(0.2*ecl)*bound")
+    )
+    .ini <- c(free = "exp(1 + ecl + 0.5*eka)")
+    .obs <- c(1, 4, 8, 12)
+    .bolus <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    .cont <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    .expectPairs(.runKept(.fw, .ini, .bolus), 1e-6)
+    .expectPairs(.runKept(.fw, .ini, .cont), 1e-6)
+    # a constant state under a continuous infusion
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .cont), 1e-6)
+  })
+
   test_that("a state without a steady state gives NA pair rows, not numbers", {
     .fa <- c(.f, auc = "central")
     .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))

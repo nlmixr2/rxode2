@@ -4944,6 +4944,10 @@ static thread_local int _adjSSOverIi = 0;   // a lagged ss dose: how many whole 
 RX_TLS_OBJ(static, std::vector<double>, _adjSS2peak);   // (declared here for the snapshot below; documented at its uses)
 // what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
 RX_TLS_OBJ(static, std::vector<double>, _adjSS2add);
+// the state the search of the ss dose being handled starts from, and which states have there the value from before the
+// dose (1) instead of an initial condition
+RX_TLS_OBJ(static, std::vector<double>, _adjSSstart);
+RX_TLS_OBJ(static, std::vector<char>, _adjSScurrent);
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -5021,7 +5025,8 @@ struct lsSsSnap {
   int kind = 0, cmt = -1, idx = -1, ni = 2, dcmt = -1;
   bool ss2 = false;
   double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0, amt = 0.0, lag = -1.0;
-  std::vector<double> y, y0;
+  std::vector<double> y, y0, start;   // start: the state its search started from
+  std::vector<char> current;          // (_adjSScurrent)
   lsSsReg reg;
 };
 RX_TLS_OBJ(static, std::vector<lsSsSnap>, _lsSsAll);
@@ -5082,6 +5087,9 @@ static inline void lsSsKeepLast(double t, const double *yp, int n) {
   if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
   lsSsRegSave(_lsSsAll.back().reg);
   lsSsPeak(_lsSsAll.back().y0, yp, n);
+  if ((int)_adjSSstart.size() >= n) rxMemAssign(adjointSsState, _lsSsAll.back().start, _adjSSstart.data(),
+    _adjSSstart.data() + n);
+  _lsSsAll.back().current = _adjSScurrent;
 }
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
                                    double amt = 0.0) {
@@ -6125,6 +6133,21 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
+// unless ssReset: a state they leave alone comes out as it went in, for two values
+static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis) {
+  const int n = neq[0];
+  rxMemAssign(adjointSsState, _adjSSstart, yp, yp + n);
+  rxMemAssign(adjointSsState, _adjSScurrent, n, (char)(reset ? 0 : 1));
+  if (ss3 || reset) return;
+  const double probe[2] = {1.25, 2.5};
+  for (int q = 0; q < 2; ++q) {
+    std::vector<double> y(n, probe[q]);
+    u_inis(neq[1], y.data());
+    for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSScurrent[j] = 0;
+  }
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6554,6 +6577,7 @@ void handleSS(int *neq,
       u_inis(neq[1], yp); // Update initial conditions @ current time
       rxDrawKeyClear(ind);
     }
+    if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis);
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;
