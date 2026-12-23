@@ -4424,9 +4424,8 @@ rxSolve.default <- function(
   if (
     .ctl$method >= 200L &&
       !(.ctl$method %in% c(202L, 208L, 221L)) &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
       .rxAdjointClockReads(object) &&
-      "alag()" %in% .rxAdjointDoseDuals(object)
+      .rxAdjointHasLagDual(object)
   ) {
     stop(
       "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
@@ -4463,7 +4462,7 @@ rxSolve.default <- function(
   # primal is exact and they carry no sensitivity columns.
   if (
     .ctl$method >= 200L &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+      (any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") || any(startsWith(rxModelVars(object)$lhs, "rx__adjVjp_")))
   ) {
     .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
     if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
@@ -4490,7 +4489,7 @@ rxSolve.default <- function(
       # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
       # non-composite fill; several ss==1 events in one subject on liblsodaadj;
       # and the abs / cvodesadj drivers (no ss IC term at all).
-      # ss == 3 (ss == 1 from the current state): the engines hand what the search keeps to the state before the dose
+      # ss == 3 (ss == 1 from the current state): the engines know where the search starts
       .evDf$ss[which(.evDf$ss == 3)] <- 1
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii

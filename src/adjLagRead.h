@@ -57,7 +57,7 @@ struct rxAdjLagLog : rxLagLog {
   std::unique_ptr<rxAdjLagAt> at;           // RX_LAG_ENTER
   rxAdjLagLog();
   ~rxAdjLagLog();
-  rxAdjLagLog(const rxAdjLagLog &) = delete;
+  rxAdjLagLog(rxAdjLagLog &&) noexcept;
   static rxAdjLagLog *on(const rx_solving_options_ind *ind) { return static_cast<rxAdjLagLog *>(ind->lagLog); }
   // the read that timed the raw record of ind (NULL: none did, or there is no list)
   static const rxAdjLagRead *get(const rx_solving_options_ind *ind, int raw) {
@@ -77,6 +77,8 @@ struct rxAdjLagLog : rxLagLog {
     if (hist.empty() || memcmp(hist.back().data(), h.data(), h.size() * sizeof(double)) != 0) hist.push_back(h);
     last.hist = (int)hist.size() - 1;
   }
+  void clear() { of.clear(); hist.clear(); last = rxAdjLagRead(); }
+  void swap(rxAdjLagLog &o) { of.swap(o.of); hist.swap(o.hist); }   // (with a kept record of the solve)
   // the read that timed the raw record (NULL: none did)
   const rxAdjLagRead *get(int raw) const {
     return raw >= 0 && raw < (int)of.size() && of[raw].rec >= 0 ? &of[raw] : NULL;
@@ -136,6 +138,7 @@ struct rxAdjLagAt {
 
 inline rxAdjLagLog::rxAdjLagLog() : rxLagLog{hook} {}
 inline rxAdjLagLog::~rxAdjLagLog() {}
+inline rxAdjLagLog::rxAdjLagLog(rxAdjLagLog &&) noexcept = default;
 inline double rxAdjLagLog::hook(rxLagLog *log, rx_solving_options_ind *ind, int what, int raw, double t) {
   rxAdjLagLog &L = *static_cast<rxAdjLagLog *>(log);
   switch (what) {

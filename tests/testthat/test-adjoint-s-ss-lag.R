@@ -170,11 +170,13 @@ rxTest({
       }
       .e <- et(amt = 60, dur = 6, ii = 4, ss = 1, cmt = "cen") |> et(.ot + 0.03)
       .expectFo(.txt, .e, .p2, c("liblsodaadj", .meths))
-      .e <- et(amt = 20, cmt = "cen") |> et(amt = 60, time = 3.3, rate = 10, ii = 4, ss = 1, cmt = "cen") |> et(.ot2 + 0.03)
+      .e <- et(amt = 20, cmt = "cen") |>
+        et(amt = 60, time = 3.3, rate = 10, ii = 4, ss = 1, cmt = "cen") |>
+        et(.ot2 + 0.03)
       .expectFo(.txt, .e, .p2, c("liblsodaadj", .meths))
     }
   })
-  test_that("the lagged steady-state infusions not reversed stop with a named reason", {
+  test_that("a lagged steady-state infusion with a modeled f() stops with a named reason, one with ss = 2 is served", {
     .refused <- function(txt, ev, p) {
       .out <- utils::capture.output(
         expect_error(
@@ -189,7 +191,7 @@ rxTest({
       et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = 50) |> et(.ot),
       c(.p, lg = 1.3, fd = 0.7)
     )
-    .refused(
+    .expectFo(
       .lgT,
       et(amt = 50, cmt = "depot") |>
         et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 2, rate = 50) |>

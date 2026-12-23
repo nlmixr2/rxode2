@@ -53,6 +53,7 @@ extern "C" {
 #include "rxode2_df.h"
 }
 #include "par_solve.h"
+#include "rxStepRec.h"
 #include "tte.h"
 #include "cross.h"
 #include "crossModel.h"
@@ -4953,6 +4954,10 @@ static thread_local int _adjSSOverIi = 0;   // a lagged ss dose: how many whole 
 RX_TLS_OBJ(static, std::vector<double>, _adjSS2peak);   // (declared here for the snapshot below; documented at its uses)
 // what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
 RX_TLS_OBJ(static, std::vector<double>, _adjSS2add);
+// the state the search of the ss dose being handled starts from, and which states have there the value from before the
+// dose (1) instead of an initial condition
+RX_TLS_OBJ(static, std::vector<double>, _adjSSstart);
+RX_TLS_OBJ(static, std::vector<char>, _adjSScurrent);
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -5031,7 +5036,8 @@ struct lsSsSnap {
   int kind = 0, cmt = -1, idx = -1, ni = 2, dcmt = -1;
   bool ss2 = false;
   double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0, amt = 0.0, lag = -1.0;
-  std::vector<double> y, y0;
+  std::vector<double> y, y0, start;   // start: the state its search started from
+  std::vector<char> current;          // (_adjSScurrent)
   lsSsReg reg;
 };
 RX_TLS_OBJ(static, std::vector<lsSsSnap>, _lsSsAll);
@@ -5091,6 +5097,9 @@ static inline void lsSsKeepLast(double t, const double *yp, int n) {
   if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
   lsSsRegSave(_lsSsAll.back().reg);
   lsSsPeak(_lsSsAll.back().y0, yp, n);
+  if ((int)_adjSSstart.size() >= n) rxMemAssign(adjointSsState, _lsSsAll.back().start, _adjSSstart.data(),
+    _adjSSstart.data() + n);
+  _lsSsAll.back().current = _adjSScurrent;
 }
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
                                    double amt = 0.0) {
@@ -6162,6 +6171,21 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
+// unless ssReset: a state they leave alone comes out as it went in, for two values
+static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis) {
+  const int n = neq[0];
+  rxMemAssign(adjointSsState, _adjSSstart, yp, yp + n);
+  rxMemAssign(adjointSsState, _adjSScurrent, n, (char)(reset ? 0 : 1));
+  if (ss3 || reset) return;
+  const double probe[2] = {1.25, 2.5};
+  for (int q = 0; q < 2; ++q) {
+    std::vector<double> y(n, probe[q]);
+    u_inis(neq[1], y.data());
+    for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSScurrent[j] = 0;
+  }
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6598,6 +6622,7 @@ void handleSS(int *neq,
       u_inis(neq[1], yp); // Update initial conditions @ current time
       rxDrawKeyClear(ind);
     }
+    if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis);
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;
@@ -8320,6 +8345,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->solveTime += rxSolveClock() - t0;
 }
 
+// lsoda_adjoint.cpp (#included below): an inner solve that keeps its forward record (rxode2AdjKeepCtl)
+extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
+                                   t_update_inis u_inis);
 extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
                              t_dydt_liblsoda dydt, t_update_inis u_inis){
   rx_solving_options *op = rx->op;
@@ -9775,6 +9803,27 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
                           rxGenericCvodeRhs, (void *)neq, lin);
 }
 
+// the key of a subject's solve: sizes, parameters (no covariates) and tolerances (lsoda_adjoint.cpp)
+void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
+                   const rx_solving_options_ind *ind);
+// est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with a
+// steady-state or a replace / multiply / off / reset dose record keeps none: its reversal solves its own intervals
+static bool rxStepRecDop(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff) {
+  const int nq = rxStepRecWant();
+  if (nq <= 0 || op->stiff != 0 || op->stiff2 > 0 || op->hasDelay ||
+      nq > eff - op->numLin - op->numLinSens - op->numLinCarry) return false;
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (!isDose(ev)) continue;
+    int wh, cmt, wh100, whI, wh0; getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 > EVID0_REGULAR || wh100 != 0) return false;
+  }
+  std::vector<double> key;
+  rxAdjSolveKey(key, rx, op, ind);
+  rxStepRecBegin(nq, 12);
+  rxStepRecKey(rxStepRecHandle(), RX_STEP_REC_DOP853, key.data(), (int)key.size());
+  return true;
+}
 extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                          t_dydt c_dydt,
                          t_update_inis u_inis) {
@@ -9847,6 +9896,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     neq[0] = eff;
     copyLinCmt(neq, ind, op, y);
   };
+  const bool stepRec = rxStepRecDop(rx, op, ind, eff);
   rxStepKeeper keep; // how each segment starts
   // dop853 restarts after a dose: hinit() already starts near the capped
   // kept step, and growing from the cap costs it more steps than hinit()
@@ -9944,6 +9994,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   }
   _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
+  if (stepRec) rxStepRecEnd(solveid, !localBadSolve && ind->rc[0] >= 0 && ind->err == 0);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -11584,7 +11635,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_indLin(rx, cid, u_inis);
         break;
       case 2:
-        ind_liblsoda(rx, cid, dydt_lls, u_inis);
+        ind_liblsodaOrKeep(rx, cid, dydt_lls, c_dydt, u_inis);
         break;
       case 1:
         ind_lsoda(rx,cid, dydt_lsoda, u_inis, jdum, jt);

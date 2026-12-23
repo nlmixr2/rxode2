@@ -108,4 +108,73 @@ rxTest({
       expect_true(all(is.nan(.a[["rx__sens_auc_BY_k__"]])), label = .m)
     }
   })
+
+  .rcpt <- paste0(
+    "d/dt(depot) = -ka*depot\n",
+    "d/dt(central) = ka*depot - k*central - kon*central*r*V + koff*rc\n",
+    "d/dt(r) = -kon*central*r + koff*rc/V\n",
+    "d/dt(rc) = kon*central*r*V - koff*rc\n",
+    "r(0) = exp(tb)"
+  )
+  .pRcpt <- c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5, V = 3)
+  .short <- c("liblsodaadj", "dop853s", "ros4s")
+
+  test_that("a conserved total with a parameter in its weights (r*V + rc), at the start and later", {
+    .check(
+      .rcpt,
+      .pRcpt,
+      list(
+        ss1 = et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+        infusion = et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+        cont = et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs),
+        # the bound receptor has no initial condition: the search starts from its value before the dose
+        interior = .dose(amt = 100, ii = 12, ss = 1),
+        contInterior = .dose(amt = 0, rate = 5, ss = 1),
+        ss2 = .dose(amt = 100, ii = 12, ss = 2),
+        ss3 = .dose(amt = 100, ii = 12, ss = 3)
+      ),
+      meths = .short,
+      tol = 1e-4
+    )
+  })
+
+  test_that("a nonlinear conserved quantity, and a singular Jacobian that rounding hides", {
+    .nl <- paste0(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central*x\n",
+      "d/dt(x) = -kx*x*y\nd/dt(y) = -ky*y\nx(0) = exp(tb)\ny(0) = 1"
+    )
+    .check(
+      .nl,
+      c(ka = 1.2, k = 0.3, tb = 0.3, kx = 0.3, ky = 0.5),
+      list(ss1 = et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)),
+      meths = .short
+    )
+    .two <- paste0(
+      "d/dt(depot) = -ka*depot\n",
+      "d/dt(central) = ka*depot - k*central - kon*central*r + koff*rc - kon2*central*r + koff2*rd\n",
+      "d/dt(r) = -kon*central*r + koff*rc - kon2*central*r + koff2*rd\n",
+      "d/dt(rc) = kon*central*r - koff*rc\nd/dt(rd) = kon2*central*r - koff2*rd\nr(0) = exp(tb)"
+    )
+    .check(
+      .two,
+      c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5, kon2 = 0.01, koff2 = 0.3),
+      list(cont = et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)),
+      meths = .short,
+      tol = 1e-4
+    )
+  })
+
+  test_that("a state slower than maxSS periods is not cut off", {
+    .slow <- paste0(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central*base\n",
+      "d/dt(base) = 0.01*(kin - ks*base)\nbase(0) = 1"
+    )
+    .check(
+      .slow,
+      c(ka = 1.2, k = 0.3, kin = 0.1, ks = 0.1),
+      list(ss1 = et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)),
+      meths = c("liblsodaadj", "dop853s"),
+      maxSS = 200
+    )
+  })
 })
