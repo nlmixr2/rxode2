@@ -2111,6 +2111,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       evalJ(t, LSg[segBy(ind->timeThread[ind->ix[i]])].y0.data(), &fx, &fp);
       return lhs + op->adjDlagOff;
     });
+    if (jl.lag.ssSplit) { rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjLagSsWhy); return; }
   }
   // the lag rows of a dose (no record of its own: the segment's)
   auto lagDual = [&](const lsAdjEv &E) -> const double * {

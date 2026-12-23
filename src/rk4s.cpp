@@ -143,7 +143,7 @@ struct rk4s_doseBlocks {
     if (std::all_of(doses.begin(), doses.end(), [](const rk4s_dose &d) { return d.idx >= 0; })) return;
     ind->_newind = 2;
     const double *l = at(t, -1);
-    dlag.assign(l, l + len);
+    rxMemAssign(adjointSweep, dlag, l, l + len);
   }
   // dF per dose, read at the dose's own time and newind
   void fillDf(int cSub, rx_solving_options_ind *ind, double t, double *A,
@@ -10073,6 +10073,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
+  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10178,6 +10179,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
+  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, n, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10270,6 +10272,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
+  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, n, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
@@ -10420,6 +10423,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // dose-parameter jump and the modeled-alag dose-time jump transposes.
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
+  if (db.lagRows.ssSplit) { rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjLagSsWhy); return; }
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                          // parameter-dependent initial conditions

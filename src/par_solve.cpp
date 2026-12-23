@@ -6548,7 +6548,8 @@ void handleSS(int *neq,
       curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
       if (ind->idx >= 0) {
         lagTimed(ind, ind->ix[ind->idx], -1);
-        lagTimed(ind, ssApplied.raw(ssApplied.start), ind->ix[ind->idx]);
+        // (a bolus has no start: its own record keeps the read that timed it)
+        if (isRateDose) lagTimed(ind, ssApplied.raw(ssApplied.start), ind->ix[ind->idx]);
       }
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
