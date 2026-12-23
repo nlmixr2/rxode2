@@ -701,6 +701,11 @@
 
 ## Bug fixes
 
+- Adjoint sensitivities of an initial condition that reads a time-varying covariate (`central(0) <- exp(tb) * WT`): the
+  derivative is read with the covariates of the record the solve set the initial condition at, the subject's first record or
+  the reset (`evid = 3` / `4`).  Every adjoint method used the first record's covariates after a reset, and the second-order
+  pair rows of `liblsodaadj` those of an observation, without a warning.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment

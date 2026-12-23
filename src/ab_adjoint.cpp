@@ -88,7 +88,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // replace[c] (->0) | 6 multiply[c] (*=factor = F*raw).  A replace or multiply
   // keeps its raw value in raw and a multiply its pre-event y[c] in pre.
   // xm: the base state just before the record (modeled alag() only: the lag term reads f(x-))
-  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp; };
+  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp; int ini = 0; };   // ini: a reset's number (rk4sIniDx0())
   // the events at time t among the first `upTo` records (a reset only when it
   // follows a solved interval, `reset`); yPost is the base state after them
   auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {
@@ -98,7 +98,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       int e = getEvid(ind, ind->ix[i]);
       if (isObs(e)) continue;
       if (fabs(ind->timeThread[ind->ix[i]] - t) > 1e-9) continue;
-      if (e == 3) { if (reset) ev.push_back({3, -1, 1.0}); continue; }
+      if (e == 3) { if (reset) { ev.push_back({3, -1, 1.0}); ev.back().ini = rk4sResetsTo(ind, i + 1); } continue; }
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
@@ -230,8 +230,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   };
 
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, abAdjCalls[0].t0, eff, nBase, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  const int ini0 = rk4sResetsTo(ind, ind->n_all_times, abAdjCalls[0].t0);   // the last reset before the first interval
   // the landing-time term of an event whose time moves with a modeled alag() (abLagTerm)
   auto abLagT = [&](const abJump &E, double t, const double *cost, double *muP) {
     return abLagTerm(E.xm, E.xp, E.type, E.cmt, E.factor, t, cost, muP, nBase, np,
@@ -343,7 +344,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         cost[E.cmt] = 0.0;
       }
       else if (E.type == 3) {
-        rk4sAddIni(dx0P, cost, muP, nBase, np);
+        rk4sAddIni(rk4sIniBlock(dx0P, E.ini, nBase, np), cost, muP, nBase, np);
         for (int b = 0; b < nBase; ++b) cost[b] = 0.0;
       } else if (E.type == 5 || E.type == 6) {
         abLagT(E, t, cost, muP);   // costate of x+, before it is cut or scaled
@@ -424,7 +425,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           abJumpT(callEv[c], call.t0, callY[c], endCostate.data(), mu.data());
         }
         dde.applyDoseJumps(mu, ddeDoses);
-        rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);   // window start t0
+        rk4sAddIni(rk4sIniBlock(dx0P, ini0, nBase, np), endCostate.data(), mu.data(), nBase, np);   // window start t0
       } else {
         // no call ends at ti: the observation is at t0, or at a reset (abs does not
         // integrate up to a reset).  It reads the initial conditions after the
@@ -432,7 +433,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
         cxRec(i);
         abJumpT(obsEv, ti, out, endCostate.data(), mu.data());
-        rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
+        rk4sAddIni(rk4sIniBlock(dx0P, rk4sResetsTo(ind, i), nBase, np), endCostate.data(), mu.data(), nBase, np);
       }
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
     }
