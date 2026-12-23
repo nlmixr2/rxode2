@@ -1549,6 +1549,12 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
   return wrap(ret);
 }
 
+// Is flg (an occurrence's) a steady-state flag?
+static inline bool etTransSsFlg(int flg) {
+  return flg == EVID0_SS0 || flg == EVID0_SS20 || flg == EVID0_SS ||
+    flg == EVID0_SS2 || flg == EVID0_SSINF;
+}
+
 // The dose row of the k-th record a steady-state dose row i expands to: none
 // (-1) for the dose itself, row i for its companions
 static inline int etTransCompanionDoseRow(int k, int i) {
@@ -1713,6 +1719,37 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
     if (to == -1 || to >= r) continue;
     ret.push_back(r + 1);
     ret.push_back(to + 1);
+  }
+  return wrap(ret);
+}
+
+// `attr`, (record, linked) 1-based output-row pairs in record order, with
+// the (record, linked) pre-sort record pairs `links` added where both records
+// are output and the linked one comes first; a record's link in `links`
+// replaces the one `attr` gives it (an addlKeepsCov repeat's promoted stop,
+// linked to the row's first record)
+static IntegerVector etTransAddRecLinks(const IntegerVector& attr,
+                                        const std::vector<std::pair<int,int>>& links,
+                                        const std::vector<int>& idxOutput,
+                                        size_t nPre) {
+  if (links.empty()) return attr;
+  std::vector<int> outRow, outPre;
+  etTransInfOutRows(idxOutput, nPre, outRow, outPre);
+  std::map<int, int> all;
+  for (int k = 0; k + 1 < attr.size(); k += 2) all[attr[k]] = attr[k + 1];
+  bool changed = false;
+  for (const auto& pr : links) {
+    int r = outRow[pr.first], to = outRow[pr.second];
+    if (r < 0 || to < 0 || to >= r) continue;
+    all[r + 1] = to + 1;
+    changed = true;
+  }
+  if (!changed) return attr;
+  std::vector<int> ret;
+  ret.reserve(2 * all.size());
+  for (const auto& pr : all) {
+    ret.push_back(pr.first);
+    ret.push_back(pr.second);
   }
   return wrap(ret);
 }
@@ -2568,6 +2605,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<std::pair<int,int>> infPairs; // see etTransNoteInfPairs()
   // (addl repeat dose, the dose record it repeats) (rxode2#1583)
   std::vector<std::pair<int,int>> addlParents;
+  // (companion, its ss record) of an addl repeat that keeps its ss flag:
+  // records, not input rows, so each repeat links to its own (rxode2#2709)
+  std::vector<std::pair<int,int>> addlSsLinks;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
@@ -3785,6 +3825,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             recImplied.push_back(k == 0 ? 2 : 1);
             doseRow.push_back(-1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
+            if (k > 0 && etTransSsFlg(occFlg)) {
+              addlSsLinks.emplace_back((int)evid.size() - 1, (int)evid.size() - 1 - k);
+            }
           }
           ndose++;
         }
@@ -4056,6 +4099,21 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
     infPairs.swap(infPairs2);
+    // a repeat's companion copy links to its ss record's copy in the same
+    // compartment (a promoted companion has more copies than its ss record)
+    std::vector<std::pair<int,int>> addlSsLinks2;
+    for (const auto& pr : addlSsLinks) {
+      int s0 = newFirst[pr.second], sN = s0 + newCount[pr.second];
+      for (int m = 0; m < newCount[pr.first]; ++m) {
+        int c = newFirst[pr.first] + m;
+        for (int s = s0; s < sN; ++s) {
+          if (cmtF2[s] != cmtF2[c]) continue;
+          addlSsLinks2.emplace_back(c, s);
+          break;
+        }
+      }
+    }
+    addlSsLinks.swap(addlSsLinks2);
     // a split repeat's m-th copy repeats the dose's m-th copy
     std::vector<std::pair<int,int>> addlParents2;
     for (const auto& pr : addlParents) {
@@ -4317,6 +4375,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                                                  id, evid, amt);
   IntegerVector doseRowAttr = etTransRowLinkAttr(doseRow, idxInput, recImplied,
                                                  idxOutput, evid, cmtF);
+  doseRowAttr = etTransAddRecLinks(doseRowAttr, addlSsLinks, idxOutput,
+                                   evid.size());
   // an addl repeat keeps its link to the row's first record
   IntegerVector addlCovDoseAttr = etTransRowLinkAttr(addlCovDose, idxInput,
                                                     recImplied, idxOutput, evid,
