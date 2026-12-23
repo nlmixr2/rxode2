@@ -1078,28 +1078,39 @@ static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA
   lsAdjPascalTab[std::min(nq, 12) - 1](cA, nT, sc);
 }
 
-// w = Mi a for the n x n matrix Mi (row major): the loops of the small n unroll
+// w_v = Mi a_v for nv vectors (n doubles each, back to back) and the n x n matrix Mi (row major).  The rows of one
+// vector run side by side (each row's sum keeps its order: kk = 0 .. n - 1 from 0.0), the loops of the small n unroll
 template <int N>
-static inline void lsAdjMulVecT(int nRun, const double *__restrict__ Mi, const double *__restrict__ a,
-                                double *__restrict__ w) {
-  const int n = N > 0 ? N : nRun;
-  for (int i = 0; i < n; ++i) {
-    const double *mi = Mi + (size_t)i * n; double x = 0.0;
-    if constexpr (N > 0) { for (int kk = 0; kk < n; ++kk) x += mi[kk] * a[kk]; }
-    else {
-      #pragma omp simd reduction(+:x)
-      for (int kk = 0; kk < n; ++kk) x += mi[kk] * a[kk];
+static inline void lsAdjMulVecsT(int nv, const double *__restrict__ Mi, const double *__restrict__ a,
+                                 double *__restrict__ w) {
+  for (int v = 0; v < nv; ++v, a += N, w += N) {
+    double x[N];
+    _Pragma("GCC unroll 8") for (int i = 0; i < N; ++i) x[i] = 0.0;
+    _Pragma("GCC unroll 8") for (int kk = 0; kk < N; ++kk) {
+      const double ak = a[kk];
+      _Pragma("GCC unroll 8") for (int i = 0; i < N; ++i) x[i] += Mi[i * N + kk] * ak;
     }
-    w[i] = x;
+    _Pragma("GCC unroll 8") for (int i = 0; i < N; ++i) w[i] = x[i];
   }
 }
-static inline void lsAdjMulVec(int n, const double *Mi, const double *a, double *w) {
+static inline void lsAdjMulVecsG(int nv, int n, const double *__restrict__ Mi, const double *__restrict__ a,
+                                 double *__restrict__ w) {
+  for (int v = 0; v < nv; ++v, a += n, w += n) {
+    for (int i = 0; i < n; ++i) {
+      const double *mi = Mi + (size_t)i * n; double x = 0.0;
+      #pragma omp simd reduction(+:x)
+      for (int kk = 0; kk < n; ++kk) x += mi[kk] * a[kk];
+      w[i] = x;
+    }
+  }
+}
+static inline void lsAdjMulVecs(int nv, int n, const double *Mi, const double *a, double *w) {
   switch (n) {
-  case 1: lsAdjMulVecT<1>(n, Mi, a, w); break;
-  case 2: lsAdjMulVecT<2>(n, Mi, a, w); break;
-  case 3: lsAdjMulVecT<3>(n, Mi, a, w); break;
-  case 4: lsAdjMulVecT<4>(n, Mi, a, w); break;
-  default: lsAdjMulVecT<0>(n, Mi, a, w);
+  case 1: lsAdjMulVecsT<1>(nv, Mi, a, w); break;
+  case 2: lsAdjMulVecsT<2>(nv, Mi, a, w); break;
+  case 3: lsAdjMulVecsT<3>(nv, Mi, a, w); break;
+  case 4: lsAdjMulVecsT<4>(nv, Mi, a, w); break;
+  default: lsAdjMulVecsG(nv, n, Mi, a, w);
   }
 }
 
@@ -3257,10 +3268,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if ((int)gX.size() < P.T) rxMemAssign(adjointSweep, gX, P.T, 0.0);
         double *gf = gX.data();
         for (int L = 0; L < P.nLev; ++L) {
-          for (int v = P.lvOff[L]; v < P.lvOff[L + 1]; ++v) {
-            const double *av = Av + (size_t)v * n; double *wv = w + (size_t)v * n;
-            if (L > 0) { double *gv = gf + (size_t)v * n; for (int i = 0; i < n; ++i) { rhsX[i] = av[i] + cf * gv[i]; gv[i] = 0.0; } av = rhsX.data(); }
-            lsAdjMulVec(n, Mi, av, wv);
+          const int v0 = P.lvOff[L], nv = P.lvOff[L + 1] - v0;
+          if (L == 0) lsAdjMulVecs(nv, n, Mi, Av + (size_t)v0 * n, w + (size_t)v0 * n);
+          else {   // the level's right-hand sides: A + cf * (the forcing of the levels before), the forcing cleared
+            if ((int)rhsX.size() < nv * n) rxMemAssign(adjointSweep, rhsX, (size_t)nv * n, 0.0);
+            const double *av = Av + (size_t)v0 * n; double *gv = gf + (size_t)v0 * n, *rb = rhsX.data();
+            for (int i = 0; i < nv * n; ++i) { rb[i] = av[i] + cf * gv[i]; gv[i] = 0.0; }
+            lsAdjMulVecs(nv, n, Mi, rb, w + (size_t)v0 * n);
           }
           for (int x = P.mzOff[L]; x < P.mzOff[L + 1]; ++x) w[P.mz[x]] = 0.0;
           for (int q = P.lkOff[L]; q < P.lkOff[L + 1]; ++q) {
@@ -4043,7 +4057,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int i = 0; i < n; ++i) {
           if (xk.dk[i] < 0) continue;
           const double x = h * Jv[xk.dk[i]];
-          if (R_FINITE(aLim) && x < -aLim) lsUns.push_back(i);
+          if (x < -aLim) lsUns.push_back(i);   // (aLim = +Inf: never)
           else if (lsMode == 0 && st.meth == 1 && x < -lsP0 && lsAdjStepRho(st.nq, st.el, x, 10) > lsP1) lsUns.push_back(i);
         }
         double *c0 = cA.data(), *a = aC.data(), *w = W.data();
