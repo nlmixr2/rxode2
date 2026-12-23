@@ -369,8 +369,8 @@
       .rhs <- rxFromSE(.iSE)
       # an expression that simplifies to a number has to stay an expression (.rxIniKeepExpr())
       .rhs0 <- if (is.finite(.iniPos[[.s]])) .rxIniRhs(.norm[.iniPos[[.s]]])$rhs else "0"
-      if (length(mv$params) > 0L && .rxIsNumText(.rhs) && !.rxIsNumText(.rhs0)) {
-        .rhs <- sprintf("%s+0*%s", .rhs, mv$params[1])
+      if (.rxIsNumText(.rhs) && !.rxIsNumText(.rhs0)) {
+        .rhs <- paste0(.rhs, "+0")
       }
       .ini <- c(.ini, sprintf("%s(0)=%s", .s, .rhs))
     }

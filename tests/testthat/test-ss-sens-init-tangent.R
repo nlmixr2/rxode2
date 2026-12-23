@@ -84,7 +84,7 @@ rxTest({
       was(0)=0*k
       num(0)=0"
     .x <- .rxAdjointExpand(.txt, c("ka", "k"))
-    expect_match(.x$text, "was\\(0\\)=0\\+0\\*")
+    expect_match(.x$text, "was\\(0\\)=0\\+0")
     # in every route a text takes: normalized, optimized (also twice), pruned
     .routes <- list(
       norm = rxNorm(rxModelVars(.x$text)),
@@ -108,5 +108,47 @@ rxTest({
     expect_equal(.a$was, .s$was)
     expect_equal(.a$num, .s$num)
     expect_equal(.a$central, .s$central, tolerance = 1e-5)
+  })
+
+  test_that("rxOptExpr() keeps an expression x(0) from every form of input", {
+    .has <- function(x, state, rhs) {
+      .o <- suppressMessages(rxOptExpr(x))
+      expect_equal(
+        sub(";$", "", grep(paste0("^", state, "\\(0\\)="), strsplit(.o, "\n")[[1]], value = TRUE)),
+        paste0(state, "(0)=", rhs)
+      )
+    }
+    # `<-`, also after another statement of the line
+    .has("d/dt(r)=-k*r\nr(0)<-2*3", "r", "2*3")
+    .has("d/dt(r) <- -k*r; r(0) <- exp(0)", "r", "exp(0)")
+    .has("d/dt(r)=-k*r\nr(0)<- -5", "r", "-5")
+    .txt <- "d/dt(r)=-k*r\nr(0)=0*k"
+    .f <- tempfile(fileext = ".txt")
+    on.exit(unlink(.f))
+    writeLines(.txt, .f)
+    .has(.f, "r", "0*k")
+    # a model function is evaluated once
+    .env <- new.env()
+    .env$n <- 0L
+    .fun <- function() {
+      .env$n <- .env$n + 1L
+      model({
+        d/dt(r) <- -k * r
+        r(0) <- 0 * k
+      })
+    }
+    .has(.fun, "r", "0*k")
+    .n <- .env$n
+    .env$n <- 0L
+    invisible(rxNorm(.fun))
+    expect_equal(.n, .env$n)
+  })
+
+  test_that("the adjoint guard of a constant x(0) needs no parameter and no finite one", {
+    .x <- .rxAdjointExpand("d/dt(central)=-k*central\nd/dt(was)=0\nwas(0)=0*k", "k")
+    .s <- as.data.frame(rxSolve(rxode2(.x$text), et(c(0, 1)), params = c(k = Inf), method = "liblsodaadj"))
+    expect_equal(.s$was, c(0, 0))
+    .x <- .rxAdjointExpand("d/dt(central)=-central\nd/dt(was)=0\nwas(0)=exp(0)", character(0))
+    expect_match(.x$text, "was\\(0\\)=1\\+0")
   })
 })
