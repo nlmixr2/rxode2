@@ -462,7 +462,7 @@ static double lsAdjStepRho(int q, const double *el, double x, int nSq) {
 // The real stability limit a of a method and order (stable for -a < x <= 0; infinity
 // when stable on the whole negative axis, as BDF and Adams orders 1-2), once per thread
 // per (order, el1), i.e. per LSODA method and order.
-struct lsAdjLimCache { struct Lim { int q; double el1, a; } c[32]; int n = 0; };
+struct lsAdjLimCache { struct Lim { int q; double el1, a, xu; bool hasXu; } c[32]; int n = 0; };
 static double lsAdjStabLimit(int q, const double *el, lsAdjLimCache &lc) {
   for (int i = 0; i < lc.n; ++i) if (lc.c[i].q == q && lc.c[i].el1 == el[1]) return lc.c[i].a;
   const double rhoMax = 1.0 + 1e-3;
@@ -474,8 +474,33 @@ static double lsAdjStabLimit(int q, const double *el, lsAdjLimCache &lc) {
     a = -xs;
     break;
   }
-  if (lc.n < 32) lc.c[lc.n++] = {q, el[1], a};
+  if (lc.n < 32) lc.c[lc.n++] = {q, el[1], a, 0.0, false};
   return a;
+}
+// The step-rho verdict of an Adams step on a mode with x = h J_ii < -x0 (rho > rhoU: unstable) is monotone in x
+// (scanned for every order), so it is a threshold: the largest x of the unstable side, found once per (order, el1) by
+// bisection down to adjacent doubles, which makes `x <= xu` identical to evaluating lsAdjStepRho(q, el, x, 10) > rhoU.
+static double lsAdjRhoThreshold(int q, const double *el, double x0, double rhoU, lsAdjLimCache &lc) {
+  lsAdjStabLimit(q, el, lc);   // (makes the entry)
+  int k = -1;
+  for (int i = 0; i < lc.n; ++i) if (lc.c[i].q == q && lc.c[i].el1 == el[1]) k = i;
+  if (k >= 0 && lc.c[k].hasXu) return lc.c[k].xu;
+  double xu = -R_PosInf, xs = 0.0;   // xs: last stable point, xu: unstable point (or -Inf: none found)
+  if (lsAdjStepRho(q, el, -x0, 10) > rhoU) xu = -x0;
+  else {
+    xs = -x0;
+    for (double x = -x0 * 1.01; x > -1e9; x *= 1.01) {
+      if (lsAdjStepRho(q, el, x, 10) <= rhoU) { xs = x; continue; }
+      xu = x;
+      break;
+    }
+    while (R_FINITE(xu) && std::nextafter(xs, -R_PosInf) != xu) {
+      const double m = 0.5 * (xs + xu);
+      if (lsAdjStepRho(q, el, m, 10) <= rhoU) xs = m; else xu = m;
+    }
+  }
+  if (k >= 0) { lc.c[k].xu = xu; lc.c[k].hasXu = true; }
+  return xu;
 }
 static lsAdjLimCache &lsAdjLimTls() { static thread_local lsAdjLimCache lc; return lc; }
 static double lsAdjStabLimit(int q, const double *el) { return lsAdjStabLimit(q, el, lsAdjLimTls()); }
@@ -3961,7 +3986,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (xk.dk[i] < 0) continue;
           const double x = h * Jv[xk.dk[i]];
           if (R_FINITE(aLim) && x < -aLim) lsUns.push_back(i);
-          else if (lsMode == 0 && st.meth == 1 && x < -lsP0 && lsAdjStepRho(st.nq, st.el, x, 10) > lsP1) lsUns.push_back(i);
+          else if (lsMode == 0 && st.meth == 1 && x < -lsP0 &&
+                   x <= lsAdjRhoThreshold(st.nq, st.el, lsP0, lsP1, limCache)) lsUns.push_back(i);
         }
         double *c0 = cA.data(), *a = aC.data(), *w = W.data();
         double *__restrict__ p1 = c0 + (size_t)T, *__restrict__ p2 = c0 + (size_t)2 * T;
