@@ -443,8 +443,11 @@ struct rxAdjRecList {
     return true;
   }
   // whether the regimen of h starts an infusion at the time t of the record (a lag of whole intervals) that the solve
-  // did not push but left running
+  // did not push but left running.  (Without the lag flag, a record in classic form lands at its lagged time as a
+  // whole: nothing moves inside the period)
   bool startsNow(const rxAdjHit &h, double t) const {
+    int hw, hc, hw100, hwI, hw0; getWh(getEvid(ind, h.raw), &hw, &hc, &hw100, &hwI, &hw0);
+    if (hw0 != EVID0_SS0 && hw0 != EVID0_SS20) return false;
     const double ii = h.ss.ii, k = ii > 0.0 ? std::round(h.ss.lag / ii) : -1.0;
     if (op->adjDlagOff < 0 || h.ss.rate == 0.0 || k < 0.0 || !isSameTime(t + h.ss.lag, t + k * ii)) return false;
     for (int j = h.push0; j < h.push1; ++j) {
