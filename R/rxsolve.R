@@ -4491,7 +4491,7 @@ rxSolve.default <- function(
       # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
       # non-composite fill; several ss==1 events in one subject on liblsodaadj;
       # and the abs / cvodesadj drivers (no ss IC term at all).
-      # ss == 3 (ss == 1 from the current state): the engines hand what the search keeps to the state before the dose
+      # ss == 3 (ss == 1 from the current state): the engines know where the search starts
       .evDf$ss[which(.evDf$ss == 3)] <- 1
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
