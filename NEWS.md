@@ -2178,6 +2178,14 @@
   stop that follows it when no other start fits, so the profile matches the
   same doses written as data rows when each dose's records are written
   together; a time-sorted table does not say which records are whose (#2732).
+- `etTrans()` now warns, naming the rows, when lagged steady-state
+  infusions written as classic `evid`s in time order do not say which stop is
+  whose and that changes the answer (their stops differ in time, and they
+  are not `ss = 2` doses with one `ii` and start time and no other open
+  infusion at that rate): the same table is written for either regimen, so
+  their durations may not be the ones intended.  An `addl` repeat of
+  a classic infusion record now counts as open from its own time when pairing
+  them (#2751).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
