@@ -76,6 +76,31 @@ rxTest({
     .expectFd(list(mixed = list(txt = paste0(.base, .dur, .lag), ev = .ev, p = c(.pD, .tl))))
   })
 
+  test_that("a phantom modeled infusion: cancelled before it lands, or open at a cancelled one's stop", {
+    .txt <- paste0(.base, .dur, .lag)
+    .expectFd(list(
+      cancelled = list(txt = .txt, ev = .inf(-2, evid = 7) |> et(time = 2.5, evid = 3) |> .depot(2.7), p = c(.pD, .tl)),
+      # a fixed lag: the lag gradient of a phantom infusion is not covered here
+      openLater = list(
+        txt = paste0(.base, .dur, "\nalag(center) <- 1.3"),
+        ev = .inf(-2) |>
+          et(time = 2.5, evid = 3) |>
+          et(amt = 40, cmt = "center", rate = -2, evid = 7, time = 3) |>
+          .depot(2.7),
+        p = .pD
+      )
+    ))
+  })
+
+  test_that("a steady-state modeled infusion cancelled by another steady-state dose at its own time", {
+    .txt <- paste0(.base, .dur)
+    .first <- .inf(-2, ii = 12, ss = 1)
+    .expectFd(list(
+      ss1 = list(txt = .txt, ev = .depot(.first, 2, ii = 12, ss = 1), p = .pD),
+      ss2 = list(txt = .txt, ev = .depot(.first, 2, ii = 12, ss = 2), p = .pD)
+    ))
+  })
+
   test_that("a lagged steady-state modeled infusion stays refused, not wrong", {
     # its lagged start is ignored by its own steady-state solve, not cancelled
     .txt <- paste0(.base, .dur, .lag)
