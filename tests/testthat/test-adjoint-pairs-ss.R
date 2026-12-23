@@ -570,6 +570,25 @@ rxTest({
     }
   })
 
+  test_that("an infusion that is not the steady state's own, in a subject with steady-state infusions", {
+    .M <- .mk(c(
+      "f(central) = exp(-0.1 + 0.3*eka - 0.2*ecl + 0.1*eka*ecl)",
+      "rate(central) = exp(3 + 0.4*eka - 0.2*ecl)"
+    ))
+    # a plain infusion, a steady-state one, a second steady state, a plain one after it
+    .ev <- function(at = c(0, 14, 30, 44), ss = c(0, 1, 1, 0), obs = c(1, 4, 8, 17, 22, 33, 40, 47, 56)) {
+      .d <- data.frame(time = at, evid = 1, amt = 100, cmt = "central", rate = -1, ii = 12 * ss, ss = ss)
+      .o <- data.frame(time = obs, evid = 0, amt = 0, cmt = "central", rate = 0, ii = 0, ss = 0)
+      .d <- rbind(.d, .o)
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .r <- .run(.M, .p3[1, ], .ev())
+    .expectPairs(.r)
+    expect_identical(.run(.M, .p3[1, ], .ev(), cores = 4L)$pair, .r$pair)
+    .expectPairs(.run(.M, .p3[1, ], .ev(ss = c(0, 2, 1, 0))))
+    .expectPairs(.run(.M, .p3[1, ], .ev(ss = c(1, 0, 2, 0))))
+  })
+
   test_that("an initial value that reads a covariate: the value the solve's search starts from", {
     .fb <- c(
       depot = "-exp(tka+eka)*depot",
