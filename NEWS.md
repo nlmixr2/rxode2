@@ -1509,6 +1509,11 @@
 
 ### Symbolic translation
 
+- `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
+  as an operand: the mixed second derivative of `linCmt()` with
+  `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of
+  `B/(exp(eta.v)*tv)`, so every second-order sensitivity, inner Hessian and
+  nlmixr2est analytic outer gradient of such a model was wrong.
 - `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
   longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
   "non-numeric argument to mathematical function".
@@ -1645,6 +1650,11 @@
   lag itself is read, for each infusion stop of the cycle and for the starts,
   stops and boluses pushed after the record; it was read at the stop record or
   the pushed time and was off by several percent (#2476).
+- The `cvodesadj` adjoint now reads an infusion window's `dR/dtheta` and
+  `dF/dtheta` at its dose, where the forward solve reads `rate()`, `dur()` and
+  `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
+  that depends on time, `newind` or a time-varying covariate
+  (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
