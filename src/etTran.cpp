@@ -1882,6 +1882,34 @@ static std::vector<char> etTransAddedRows(const List &inData, const CharacterVec
   return added;
 }
 
+// For a model with lag() of a covariate or of time: by input row, the records a
+// former translation added; empty for any other model
+static std::vector<char> etTransLagInAdded(const List &mv, const CharacterVector &pars,
+                                           const List &inData,
+                                           const CharacterVector &lName) {
+  IntegerVector flags = mv[RxMv_flags];
+  if (flags.size() <= RxMvFlag_recLag || flags[RxMvFlag_recLag] == 0) {
+    return std::vector<char>();
+  }
+  for (int p = pars.size(); p--;) {
+    std::string par = as<std::string>(pars[p]);
+    std::transform(par.begin(), par.end(), par.begin(), ::tolower);
+    if (par == ".rxadded") {
+      stop(_("'.rxAdded' marks the records etTrans() added; a model that reads lag() of a covariate or of time cannot use it as a covariate, rename it"));
+    }
+  }
+  return etTransAddedRows(inData, lName);
+}
+
+// Does input row `row` replace row `old` as the one a lagged dose's record at
+// its data time stands for?
+static inline bool etTransKnotTakes(const std::vector<char> &inAdded, int row,
+                                    int old, bool oldHasCov) {
+  bool oldAdded = !inAdded.empty() && inAdded[old];
+  bool newAdded = !inAdded.empty() && inAdded[row];
+  return oldAdded == newAdded ? !oldHasCov : oldAdded;
+}
+
 // lag()/lead() of a covariate or of time count one record per input row: for a
 // model that reads one, the attribute "rxNotData" lists the other rows of the
 // table.  "rxAddedRows" does so for rxEtTransAsDataFrame_(): there a lagged dose
@@ -2556,22 +2584,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // re-translated table's own knots and its dose records never emit the same
   // knot twice
   std::map<std::pair<int, double>, int> knotRow;
-  // lag() of a covariate or of time: by input row, the records a former
-  // translation added; empty for any other model
-  std::vector<char> inAdded;
-  {
-    IntegerVector flags = mv[RxMv_flags];
-    if (flags.size() > RxMvFlag_recLag && flags[RxMvFlag_recLag] != 0) {
-      for (int p = pars.size(); p--;) {
-        std::string par = as<std::string>(pars[p]);
-        std::transform(par.begin(), par.end(), par.begin(), ::tolower);
-        if (par == ".rxadded") {
-          stop(_("'.rxAdded' marks the records etTrans() added; a model that reads lag() of a covariate or of time cannot use it as a covariate, rename it"));
-        }
-      }
-      inAdded = etTransAddedRows(inData, lName);
-    }
-  }
+  std::vector<char> inAdded = etTransLagInAdded(mv, pars, inData, lName);
+  // is input row r a data record, for a model that reads such a lag()?
+  auto isLagData = [&](int r) -> bool { return !inAdded.empty() && !inAdded[r]; };
   // does input row r carry time-varying covariate data (a covariate knot)?
   // A translated table's implied records (addl repeats, steady-state
   // companions, infusion stops) carry none.
@@ -2642,13 +2657,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (it != knotRow.end()) {
       // a data record replaces an added one, never the other way around
       int old = idxInput[it->second];
-      bool better = old < 0;
-      if (!better && row >= 0) {
-        bool oldAdded = !inAdded.empty() && inAdded[old];
-        bool newAdded = !inAdded.empty() && inAdded[row];
-        better = oldAdded == newAdded ? !rowHasCovData(old) : oldAdded;
-      }
-      if (row >= 0 && better) {
+      if (row >= 0 &&
+          (old < 0 || etTransKnotTakes(inAdded, row, old, rowHasCovData(old)))) {
         idxInput[it->second] = row;
       }
       return;
@@ -3772,8 +3782,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         // lag() of a covariate or of time: a data record at a lagged dose
         // stands at its data time even without covariate data
-        lagCmt = lagged &&
-          (rowHasCovData((int)i) || (!inAdded.empty() && !inAdded[i]));
+        lagCmt = lagged && (rowHasCovData((int)i) || isLagData((int)i));
         // not a stop (a replacement or multiplication may set 0 or less); an
         // infusion's stop, modeled rate()/dur() included, moves with its start
         lagState = lagged && stateLag &&
