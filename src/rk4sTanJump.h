@@ -112,7 +112,7 @@ struct rk4sTanEng : rk4sTan {
     if (!on) return NULL;
     log.reset();
     jl.build(eff, rxNewindFirst(ind) == 2);
-    if (!jl.winOk && left) return "a dose pushed by the model during the solve next to a cancelled infusion";
+    if (!jl.winOk && left) return "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
     entries();
     take(doses, infus);
     jl.read(*this);
