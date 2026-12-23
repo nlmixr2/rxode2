@@ -737,7 +737,15 @@
   if (is.null(.rxEventSensFilterMap(obj, .map))) {
     return("fd")
   }
-  if (.rxEventSensStateLag(obj, .map)) {
+  .lag <- .rxEventSensStateLag(obj, .map)
+  if (.lag) {
+    warning(
+      "event sensitivities: alag(",
+      attr(.lag, "cmt"),
+      ") depends on a state or a delay(); the moving-time jump is not supported, so the sensitivities ",
+      "of this model do not include the effect of alag()/f()/rate()/dur() at the doses",
+      call. = FALSE
+    )
     return("fd")
   }
   mode
@@ -753,7 +761,7 @@
 #'
 #' @param obj rxode2 model (or model variables)
 #' @param map result of `.rxEventSensMap(obj)`
-#' @return `TRUE` when any modeled alag() depends on a state
+#' @return `TRUE` (attribute `cmt`: the lagged state) when any modeled alag() depends on a state
 #' @author Matthew L. Fidler
 #' @noRd
 .rxEventSensStateLag <- function(obj, map) {
@@ -770,7 +778,8 @@
     error = function(e) .rxLoadPrune(obj)
   )
   for (.c in map$lagCmt) {
-    .symName <- paste0("rx_lag_", map$states[match(.c, map$stateCmt)], "_")
+    .cmt <- map$states[match(.c, map$stateCmt)]
+    .symName <- paste0("rx_lag_", .cmt, "_")
     if (!exists(.symName, envir = .model, inherits = FALSE)) {
       next
     }
@@ -780,13 +789,13 @@
       .rxEventSensDelayTauState(.hold$calls, map$states) ||
         (length(.hold$calls) > 0L && !.rxEventSensLagOrderOk(.model, map))
     ) {
-      return(TRUE)
+      return(structure(TRUE, cmt = .cmt))
     }
     .sym <- .hold$sym
     for (.s in map$states) {
       .d <- tryCatch(symengine::D(.sym, .rxSEres(.s)), error = function(e) NULL)
       if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
-        return(TRUE)
+        return(structure(TRUE, cmt = .cmt))
       }
     }
   }
