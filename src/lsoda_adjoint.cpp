@@ -234,10 +234,6 @@ void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_opti
     for (int q = 0; tol != NULL && q < op->neq; ++q) key.push_back(min2(tol[q] * ind->tolFactor, maxAtolRtolFactor));
   }
 }
-void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
-                   const rx_solving_options_ind *ind) {
-  lsKeepKey(key, true, rx, op, ind);
-}
 // the subject's solve table span (the states of every record)
 static size_t lsKeepSolveN(const rx_solving_options *op, const rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
