@@ -359,6 +359,52 @@ rxTest({
     .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .cont), 1e-6)
   })
 
+  test_that("a conserved total whose weights read a parameter without tangents in the layout", {
+    .fw <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central - 0.01*central*free*exp(tv) + 0.2*bound",
+      free = "-0.01*central*free + 0.2*bound/exp(tv)",
+      bound = "0.01*central*free*exp(tv) - 0.2*bound"
+    )
+    .h <- .adjPairsHarness(.fw, c(free = "exp(1 + ecl)"), theta = "tv")
+    .M <- .h$.mk()
+    .obs <- c(1, 4, 8, 12)
+    for (.ev in list(
+      et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+      et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    )) {
+      .r <- suppressWarnings(.h$.run(.M, .p3[1, ], .ev))
+      expect_identical(length(.r$pair[[1]]), 6L)
+      .expectPairs(.r, 1e-6)
+    }
+  })
+
+  test_that("an initial value that reads a covariate: its value at the steady-state record", {
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .fr <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central - 0.01*central*free + 0.2*bound",
+      free = "-0.01*central*free + 0.2*bound",
+      bound = "0.01*central*free - 0.2*bound"
+    )
+    # (no observation before the record at 3: the initial values at the subject's start are not this rule's)
+    .obs <- c(4, 6, 8, 12)
+    for (.t in c(0, 3)) {
+      .ev <- et(time = .t, amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+      if (.t > 0) {
+        .ev <- .ev |> et(amt = 50, cmt = "depot")
+      }
+      .ev <- as.data.frame(.ev)
+      .ev$WT <- 1 + 0.25 * .ev$time
+      .expectPairs(.runKept(.fb, c(base = "WT*exp(0.3 + ecl)"), .ev), 1e-6)
+      .expectPairs(.runKept(.fr, c(free = "WT*exp(1 + ecl)"), .ev), 1e-6)
+    }
+  })
+
   test_that("a state without a steady state gives NA pair rows, not numbers", {
     .fa <- c(.f, auc = "central")
     .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))

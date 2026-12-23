@@ -3420,7 +3420,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       auto ssPairStart = [&](const XPlan &P, const lsSsP &Q, const lsSsSnap &S, double *nu) {
         for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i) {
           const int c = xk.st[(q % nBk) * n + i]; const size_t at = (size_t)P.aOf[q] * n + i;
-          if (c >= 0 && c < (int)S.current.size() && S.current[c] && nu[at] != 0.0) { ssBf[at] += nu[at]; nu[at] = 0.0; }
+          if (c < 0 || c >= (int)S.current.size() || !S.current[c]) continue;
+          ssBf[at] += nu[at]; nu[at] = 0.0;
         }
         const std::vector<double> keep = sp.out;
         {
