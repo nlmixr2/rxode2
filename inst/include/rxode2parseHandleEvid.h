@@ -547,6 +547,26 @@ static inline int popInfDurOnSS(rx_solving_options_ind *ind, int cmt,
   return 0;
 }
 
+// A reset (evid 3/4, ss) cancels the running fixed-duration infusions and
+// ignores their stop records; forget the rates their starts filed under those
+// records, or popInfDurOnSS() would hand one to the stop of a later
+// steady-state infusion (rxode2#2753).  Call after cancelRunningInfusionStops().
+static inline void dropInfDurOn(rx_solving_options_ind *ind) {
+  int w = 2 + _infDurOnNs(), n = 0;
+  for (int j = 0; j < ind->infDurOnN; j++) {
+    double *e = ind->infDurOn + w*j;
+    int rec = (int)e[0], ign = 0;
+    for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
+      int d = ind->ignoredDoses[i];
+      if (d >= 0 && d < ind->ndoses && ind->idose[d] == rec) { ign = 1; break; }
+    }
+    if (ign) continue;
+    if (n != j) memmove(ind->infDurOn + w*n, e, w*sizeof(double));
+    n++;
+  }
+  ind->infDurOnN = n;
+}
+
 static inline int isIgnoredDose(rx_solving_options_ind *ind, int ixds) {
   for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
     if (ind->idx < 0 ) {
