@@ -177,14 +177,9 @@ rxTest({
     expect_identical(.g1, .g(4))
   })
 
-  test_that("an interval-long steady-state infusion whose rate or end moves with f() is refused, not wrong", {
+  test_that("an interval-long steady-state infusion whose rate or end moves with f()", {
     for (.i in .inf) {
-      .ev <- et() |> .i(1, 4, ii = 4, ss = 1) |> et(.obs)
-      .a <- suppressWarnings(try(
-        rxSolveAdjointRk4(.txtF, .ev, params = .pF, calcSens = names(.pF), method = "liblsodaadj"),
-        silent = TRUE
-      ))
-      expect_true(inherits(.a, "try-error") || anyNA(.a$rx__sens_center_BY_tf__))
+      expect_lt(.err(.txtF, et() |> .i(1, 4, ii = 4, ss = 1) |> et(.obs), .pF), 1e-6)
     }
   })
 })

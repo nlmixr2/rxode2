@@ -2,8 +2,8 @@ rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
 
   # Several ss = 2 (superposition) doses of one subject: every dose of another regimen (interval, amount, compartment,
-  # rate or duration, lag) has its own steady-state record, the same regimen again shares one.  A later ss = 1 dose of
-  # another regimen next to an ss = 2 dose is declined (NaN columns, one warning: the caller takes the forward gradient).
+  # rate or duration, lag) has its own steady-state record, the same regimen again shares one.  So has a later
+  # ss = 1 dose of another regimen.
   .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .p <- c(ka = 1.2, k = 0.2)
   .obs <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40, 55)
@@ -86,7 +86,9 @@ rxTest({
       .s2(.s2(.b(), 100, 24, 6, rate = 25), 100, 24, 18, rate = 25) |> et(.obs)
     ),
     list(.txtL, .pL, "lag, amount", .s2(.s2(.b(), 100, 24, 6), 70, 24, 18) |> et(.obs)),
-    list(.txtL, .pL, "lag, interval", .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs))
+    list(.txtL, .pL, "lag, interval", .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs)),
+    list(.txt, .p, "then an ss = 1 dose of another regimen", .s2(.b(), 100, 24, 6) |> .s1(70, 12, 18) |> et(.obs)),
+    list(.txt, .p, "two ss = 1 regimens", .b() |> .s1(100, 24, 6) |> .s1(70, 12, 18) |> et(.obs))
   )
   for (.c in .right) {
     local({
@@ -96,20 +98,6 @@ rxTest({
         .r <- .run(.c[[1]], .c[[4]], .c[[2]])
         expect_false(any(grepl("declined", .r$warn)))
         expect_lt(.err(.r$a, .fd), 1e-7)
-      })
-    })
-  }
-
-  .declined <- list(
-    list("ss = 2 then another ss = 1", .s2(.b(), 100, 24, 6) |> .s1(70, 12, 18) |> et(.obs))
-  )
-  for (.c in .declined) {
-    local({
-      .c <- .c
-      test_that(paste("an ss = 1 dose of another regimen next to an ss = 2 dose is declined:", .c[[1]]), {
-        .r <- .run(.txt, .c[[2]], .p)
-        expect_true(any(grepl("declined", .r$warn)))
-        expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
       })
     })
   }
