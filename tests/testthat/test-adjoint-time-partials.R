@@ -117,7 +117,7 @@ rxTest({
     .declined("floor()", .mod(" - 0.03*t*floor(1.2 + t/9)"), .ev(.plain))
     # a covariate's record where the dose lands, without an observation
     .rec <- .plain |> et(.land, evid = 2)
-    .up <- function(t) 1 + 0.2 * (t > 7.2)
+    .up <- function(t) 1 + 0.1 * (t > 7.4) + 0.1 * (t > 7.6)
     for (.ip in c("locf", "nocb", "midpoint", "linear")) {
       .declined(.ip, .mod(" - 0.1*WT"), .ev(.rec, .up), covsInterpolation = .ip)
       # nothing changes there: right
