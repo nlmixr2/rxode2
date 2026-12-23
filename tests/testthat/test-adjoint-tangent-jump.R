@@ -278,10 +278,12 @@ rxTest({
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
     .inf <- .tjEv(et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 60, time = 5, cmt = "cent", rate = 35))
     .tjExpect("alag() of an infusion", .l, c("eta.cl", "eta.lag"), .csL, .inf, p = .p, fd = TRUE)
-    # a steady state is declined at every value, and served when no modifier has an eta
+    # a steady state too
     for (.th in c(0, 0.3)) {
       .p["th"] <- .th
-      .tjDeclined(.f, .E, .cs, .ss, p = .p, fwd2 = FALSE, why = "steady-state")
+      .r <- .tjBoth(.f, .E, .cs, .ss, p = .p, fd = TRUE, fwd2 = FALSE)
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
     }
     .tjExpect(
       "steady state, no eta in f()",

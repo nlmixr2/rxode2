@@ -10411,9 +10411,10 @@ struct rk4sSsIc {
   void contT(const rk4s_ss1Ev &E, const double *J, const double *FP, const int *piv, const std::vector<char> &unread,
              const double *lam, std::vector<double> &mu) const {
     std::vector<double> w(lam, lam + nBase);
+    perOpen(E, w, mu);
     luSolveT(J, nBase, piv, w.data());
     for (int p = 0; p < np; ++p) { double v = 0; for (int j = 0; j < nBase; ++j) v += w[j]*FP[j*np+p]; mu[p] -= v; }
-    perClear(E);
+    E.te->jl.set0 = 0;
     E.te->jl.quadPer(E.pr.per, -1.0, 1, [&](int, int s) { return w[s]; });
     perClose(E, mu.data());
     for (int j = 0; j < nBase; ++j) if (unread[j] && lam[j] != 0.0) std::fill(mu.begin(), mu.end(), R_NaN);
@@ -12429,11 +12430,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     const rxAdjPer *_q = tan.jl.perAt(_e.rec.ssIdx);
     if (_q != NULL) _e.pr.per = *_q;
     if (_e.kind == 2 && tan.jl.flatMoves(_e.pr.per)) _e.kind = 1;   // (a duration of ii that moves)
-    if (_e.kind != 1) continue;
-    if (!(_e.pr.per.ii > 0.0)) { tanWhy = "the interval of a steady-state dose was not recorded"; break; }
+    if (_e.kind != 1 && _e.pr.per.sh < 0) continue;
+    if (_e.kind == 1 && !(_e.pr.per.ii > 0.0)) { tanWhy = "the interval of a steady-state dose was not recorded"; break; }
     std::vector<double> _y(_e.y.begin(), _e.y.end());
+    if (_e.kind != 1) { _e.pr.per.ev.clear(); _e.pr.per.ii = 0.0; }   // (only the state it leaves, for the lag)
     rk4sSsRecord(ind, op, c_dydt, neq[1], eff, Tss, _e, _y, true);
-    if (!_e.pr.closes(_y)) tanWhy = rxAdjPerRec::open;
+    if (_e.kind == 1 && !_e.pr.closes(_y)) tanWhy = rxAdjPerRec::open;
   }
   // what the list does not take
   for (const rk4s_dose &d : doseRec) if (backward && tanWhy == NULL && d.type >= 0 && d.type != 13) tanWhy = d.why;

@@ -3139,14 +3139,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const lsSsScope _ni(ind, R.rec, sp);
     const bool flat = _lsSsKind == 2 && !jl.flatMoves(R.per);   // (a duration of ii that moves: a period)
     if (flat) lsSsContInit(R, sp, xk, _lsSsT, ssY0, nBase);
-    if (flat || ssY0 == NULL || !op->adjoint || ssFx < 0 || nBase <= 0 || _lsSsKind == 0) return true;
-    if (!(R.per.ii > 0.0)) {
+    if ((flat && R.per.sh < 0) || ssY0 == NULL || !op->adjoint || ssFx < 0 || nBase <= 0 || _lsSsKind == 0) return true;
+    if (!flat && !(R.per.ii > 0.0)) {
       rk4sRefuse(op, ind, nBase, np, sensOff, "the interval of a steady-state dose was not recorded");
       return false;
     }
     R.ic.init(op, ssFx, ssFp, eff, rksGetTableau(200), nBase, np);   // (dop853)
     std::vector<double> y0(ssY0, ssY0 + nBase);
     y0.resize(eff, 0.0);
+    if (flat) R.per.ev.clear(), R.per.ii = 0.0;   // (only the state it leaves, for the lag)
     R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, !R.path, PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
     const int sN = R.ic.Tss.s;
     const size_t N = R.rec.nStep();
@@ -3156,7 +3157,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       sp.eval(R.rec.t0[k] + R.ic.Tss.c[i] * R.rec.h[k], &R.rec.a[(k * sN + i) * nBase]);
       std::copy(sp.J(), sp.J() + sp.nJ, R.xssP.begin() + (k * sN + i) * (size_t)sp.nJ);
     }
-    if (R.path || R.closes(y0)) return true;
+    if (R.path || flat || R.closes(y0)) return true;
     rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjPerRec::open);
     return false;
   };
@@ -4418,7 +4419,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (R0 != NULL && !R.cont && !R.mono && (R.snap == NULL || R.snap->reg.kind != 2)) ssPath(P, V.data(), R, nu);
         else if (R.cont && (R.snap == NULL || ssContNear(R))) {
           rxMemAssign(adjointSweep, ssW, T, 0.0);
-          solveX(P, R.MiS.data(), -1.0, R.xssJ.data(), V.data(), ssW.data());
+          std::vector<double> v(V);
+          ssOpen(P, R, v.data());
+          solveX(P, R.MiS.data(), -1.0, R.xssJ.data(), v.data(), ssW.data());
           quadX(P, -1.0, ssW.data(), R.xssJ.data(), muS);
           jl.quadPer(R.per, -1.0, nSet, [&](int k, int s) { return valZ(P, ssW.data(), k, s); });
           std::vector<char> no(nBx);
@@ -4757,7 +4760,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (E.type == 8) {             // ss = 1: the state becomes Y_ss(p)
             // (one that lands later as a whole: the shift of its steady state, ssOpen())
             const rxAdjPer *Q = jl.perAt(E.rec);
-            if (Q != NULL && Q->whole && (Q->sh >= 0 || (winOn && Q->ii <= 0.0))) { ssDl.clear(); preState(E, yEv); }
+            if (Q != NULL && Q->whole && Q->sh >= 0) { ssDl.clear(); preState(E, yEv); }
             else ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
             if (inner) {
               ssIcX(P, V, true, tBack, false, V, -1, ssLater ? ssOldRec(E.rec) : NULL);

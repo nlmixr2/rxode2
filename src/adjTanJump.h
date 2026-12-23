@@ -313,8 +313,9 @@ struct rxAdjPer {
     lagged = wh0 == EVID0_SS0 || wh0 == EVID0_SS20;
     whole = !lagged;
     if (kind >= 0) { rate = h.ss.rateOn; n0 = 1; }
+    h0 = h.t;
     if (wh0 == EVID0_SSINF) return;
-    ii = h.ss.ii; h0 = h.t;
+    ii = h.ss.ii;
     const double at = at0 = lagged ? phase(h.ss.lag, NULL) : 0.0;
     if (kind >= 0) {
       double off = phase(at + h.ss.dur, &n0);
@@ -438,10 +439,11 @@ struct rxAdjRecList {
       v.e = (int)R.size(); R.push_back(e);
     }
     // (an ss = 2 record that lands as a whole: the engine's own term)
-    const bool ss1 = Q->wh0 == EVID0_SS;
-    if ((!Q->lagged && !ss1) || op->adjDlagOff < 0 || Q->ii <= 0.0) return;
+    // (the solve ends a constant infusion at its record: no rate after it)
+    const bool ss1 = Q->wh0 == EVID0_SS || Q->wh0 == EVID0_SSINF;
+    if ((!Q->lagged && !ss1) || op->adjDlagOff < 0) return;
     // (whole: with the infusion that ends at the record, whose stop is an entry of its own and moves with the lag too)
-    Q->nSh = Q->kind < 0 ? 0 : ss1 ? (int)lround(h.ss.rate / h.ss.rateOn) + (h.ss.full != 0) : Q->n0;
+    Q->nSh = Q->kind < 0 || Q->ii <= 0.0 ? 0 : ss1 ? (int)lround(h.ss.rate / h.ss.rateOn) + (h.ss.full != 0) : Q->n0;
     rxAdjRec e;
     e.per = e.lag = true; e.shift = ss1 ? -1 : 1; e.c = Q->c; e.t = R[i].t; e.src = R[i].src;
     Q->sh = (int)R.size(); R.push_back(e);
@@ -748,7 +750,7 @@ struct rxAdjRecList {
       return "a lagged steady-state infusion as long as its interval whose end moves with a parameter has no term yet";
     if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
     if (!winOk) return "an eta in a dosing modifier with second-order rows needs dosed copies of the tangents";
-    for (const rxAdjPer &Q : P) if (Q.whole && Q.sh < 0 && Q.ii > 0.0 && etaMoves(Q.c, lag.at(Q.rec)))
+    for (const rxAdjPer &Q : P) if (Q.whole && Q.sh < 0 && etaMoves(Q.c, lag.at(Q.rec)))
       return "an eta in the alag() of an ss = 2 record that lands later as a whole has no jump of the tangents yet";
     for (int i = 0; i < (int)R.size(); ++i) if (inflowOn(eng, i))
       return "an eta in the alag() of an infusion that switches on a compartment with inflow has no jump of the "

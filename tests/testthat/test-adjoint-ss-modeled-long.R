@@ -156,7 +156,7 @@ rxTest({
         txt,
         .e,
         c(tcl = 0.7, td = log(d), ed = 0),
-        c("tcl", "td"),
+        c("tcl", "td", "ed"),
         list(list(matrix(1, length(.tobs), 2))),
         method = m
       ))$ok

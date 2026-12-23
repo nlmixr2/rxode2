@@ -242,7 +242,10 @@ rxTest({
           maxSS = 50000
         )
         for (.n in names(p)) {
-          .d <- function(h) replace(p, .n, p[[.n]] + h)
+          .d <- function(h) {
+            p[.n] <- p[.n] + h
+            p
+          }
           .fd <- (8 * (.y(.d(1e-3)) - .y(.d(-1e-3))) - (.y(.d(2e-3)) - .y(.d(-2e-3)))) / 12e-3
           expect_lt(max(abs(.a[[paste0("rx__sens_cen_BY_", .n, "__")]] - .fd)), 1e-5, label = paste(.me, .n))
         }
@@ -267,7 +270,14 @@ rxTest({
         .b
       )
     }
-    # the state is constant: it does not know the lag
+    # a constant infusion, which ends at its record
+    .fo(et(amt = 0, rate = 20, ss = 1, cmt = "cen") |> et(.t), .p)
+    .fo(
+      et(amt = 0, rate = -1, ss = 1, cmt = "cen") |> et(.t),
+      c(.p, rr = 15),
+      "d/dt(cen) <- -kel*cen - vm*cen/(5 + cen)\nalag(cen) <- tlag\nrate(cen) <- rr"
+    )
+    # the state is constant until the infusion ends: it does not know the lag
     .a <- .fo(
       et(amt = 120, rate = 10, ii = 12, ss = 1, cmt = "cen") |> et(5),
       c(kel = 0.2, tlag = 2),
@@ -353,7 +363,10 @@ rxTest({
             maxSS = 50000
           )
           for (.n in names(.p)) {
-            .d <- function(h) replace(.p, .n, .p[[.n]] + h)
+            .d <- function(h) {
+              .p[.n] <- .p[.n] + h
+              .p
+            }
             .fd <- (.y(.d(1e-5)) - .y(.d(-1e-5))) / 2e-5
             expect_lt(max(abs(.a[[paste0("rx__sens_cen_BY_", .n, "__")]] - .fd)), 1e-4, label = paste(.me, .n, .r, .at))
           }
