@@ -822,35 +822,6 @@ static bool rk4sLagMoves(const rk4s_dose &d, int nBase, int np, const double *dl
   }
   return false;
 }
-// g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
-// nBase, NaN row when unavailable), from the states before and after it that the forward pass
-// kept: g' = 1 for a bolus (type 0); the replaced component of g'(x-) f(x-) is 0 for a replace (5) and the factor times
-// it for a multiply (6).  A classic ss = 1 or ss = 2 record (8, 10): - f(x+) here, and f(x-) in the second half of the
-// rows, for the costate of the state before the dose (rk4sLagBefore).
-static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
-                          const std::vector<rk4s_dose> &doses, const rk4s_doseBlocks &db) {
-  rxAdjVec r;
-  if (!db.haveLag || _rxAdjLagDydt == NULL || doses.empty()) return r;
-  const size_t nRow = doses.size() * (size_t)nBase;
-  rxAdjAssign(r, 2 * nRow, R_NaN);
-  rxAdjVec fp(nBase), fm(nBase), y, dy;
-  for (size_t di = 0; di < doses.size(); ++di) {
-    const rk4s_dose &d = doses[di];
-    if (!rk4sLagMoves(d, nBase, np, db.lag(di))) continue;
-    const double *ir = (int)d.ir.size() == nBase ? d.ir.data() : NULL;
-    rk4sModelF(ind, cSub, eff, nBase, d.t, d.xp.data(), fp.data(), y, dy, ir);
-    rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy, ir);
-    if (d.type == 5) fm[d.cmt] = 0.0;
-    else if (d.type == 6) fm[d.cmt] *= d.amt;
-    else if (d.type == 8 || d.type == 10) {
-      std::copy(fm.begin(), fm.end(), r.begin() + nRow + di * nBase);
-      std::fill(fm.begin(), fm.end(), 0.0);
-    }
-    for (int c = 0; c < nBase; ++c) r[di * nBase + c] = fm[c] - fp[c];
-  }
-  return r;
-}
-
 // Butcher tableau for an explicit RK method (the discrete-adjoint transpose is
 // table-driven, so adding a fixed-step OR adaptive explicit method = adding a
 // tableau).  A is s x s row-major, lower-triangular (A[i*s+j], j<i).  For
@@ -9131,6 +9102,42 @@ struct rk4sCtxScope {
   ~rk4sCtxScope() { if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i]; rk4sDoseSet(ind, nc, rec->cxSvD.data()); }
 };
 
+// g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
+// nBase, NaN row when unavailable), from the states before and after it that the forward pass
+// kept: g' = 1 for a bolus (type 0); the replaced component of g'(x-) f(x-) is 0 for a replace (5) and the factor times
+// it for a multiply (6).  A classic ss = 1 or ss = 2 record (8, 10): - f(x+) here, and f(x-) in the second half of the
+// rows, for the costate of the state before the dose (rk4sLagBefore).  Each f with the on flags and dose history of its
+// own side of the record, not those the solve ended with.
+static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, const rk4s_rec &rec, int cSub, int eff, int nBase, int np,
+                          const std::vector<rk4s_dose> &doses, const rk4s_doseBlocks &db) {
+  rxAdjVec r;
+  if (!db.haveLag || _rxAdjLagDydt == NULL || doses.empty()) return r;
+  const size_t nRow = doses.size() * (size_t)nBase;
+  rxAdjAssign(r, 2 * nRow, R_NaN);
+  rxAdjVec fp(nBase), fm(nBase), y, dy;
+  for (size_t di = 0; di < doses.size(); ++di) {
+    const rk4s_dose &d = doses[di];
+    if (!rk4sLagMoves(d, nBase, np, db.lag(di))) continue;
+    const double *ir = (int)d.ir.size() == nBase ? d.ir.data() : NULL;
+    {
+      rk4sCtxScope _cx(&rec, d.step, ind);
+      rk4sModelF(ind, cSub, eff, nBase, d.t, d.xp.data(), fp.data(), y, dy, ir);
+    }
+    {
+      rk4sCtxScope _cx(&rec, d.step > 0 ? d.step - 1 : 0, ind);
+      rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy, ir);
+    }
+    if (d.type == 5) fm[d.cmt] = 0.0;
+    else if (d.type == 6) fm[d.cmt] *= d.amt;
+    else if (d.type == 8 || d.type == 10) {
+      std::copy(fm.begin(), fm.end(), r.begin() + nRow + di * nBase);
+      std::fill(fm.begin(), fm.end(), 0.0);
+    }
+    for (int c = 0; c < nBase; ++c) r[di * nBase + c] = fm[c] - fp[c];
+  }
+  return r;
+}
+
 // Evaluate F_X (nBase x nBase) and F_p (nBase x np) at base-state vector `a` and
 // time `t` via calc_lhs, into fx[nBase*nBase] (row-major i*nBase+j) and
 // fp[nBase*np] (i*np+p).  Ascratch is a full-length (eff) state buffer.
@@ -10898,6 +10905,7 @@ struct rk4sSsIc {
     // continuous / full-interval ss=1: -J^{-1} df/dp at Y_ss
     if (ssContY) {
       FXc.assign(nBase*nBase, 0.0); contFP.assign(nBase*np, 0.0); contPiv.assign(nBase, 0);
+      rk4sNewindScope _ni(ind, (*ss1Evs)[0].rec);   // the window start's own record: its newind, clock and on flags
       rk4s_eval_jac(cSub, rec.t0.empty()?0.0:rec.t0[0], ssContY, nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, FXc.data(), contFP.data());
       contInit(op);
     }
@@ -11025,7 +11033,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
   db.tan = rec.tan;
-  rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db);
+  rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
@@ -11443,7 +11451,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
   db.tan = rec.tan;
-  rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db);
+  rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   // Block form (src/rk4sBlk.h): M^T z = r is block upper triangular in the sensitivity blocks with one
   // diagonal block, built from f_x(u_i) only: factor that (s bn x s bn) once per step for every block and set.
@@ -11703,7 +11711,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
   db.tan = rec.tan;
-  rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, n, np, doses, db);
+  rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
@@ -11943,7 +11951,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
 
   // dF/dtheta and dlag/dtheta blocks (db, filled above), used for the additive-bolus
   // dose-parameter jump and the modeled-alag dose-time jump transposes.
-  rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db);
+  rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                          // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
@@ -12100,6 +12108,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     std::vector<double> &FXc = ssInt.FXc, &ssFP = ssInt.contFP;
     rxMemAssign(adjointSweep, FXc, (size_t)nBase * nBase, 0.0); rxMemAssign(adjointSweep, ssFP, (size_t)nBase * np,
       0.0);
+    rk4sNewindScope _ni(ind, (*ss1Evs)[0].rec);   // the window start's own record: its newind, clock and on flags
     rk4s_eval_jac(cSub, rec.t0.empty() ? 0.0 : rec.t0[0], ssContY, nBase, np,
                   fxOff, fpOff, Ascratch.data(), eff, ind, FXc.data(), ssFP.data());
   }
@@ -12724,8 +12733,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           // Y_ss; the IC sensitivity is a -J^{-1} df/dp linear solve.
           rk4s_ss1Ev _e; _e.step = rec.nStep();
           _e.kind = 2; _e.infCmt = _adjSSinfCmt;
+          _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           if (_e.step == 0 && !ssActive && !ssCont) { ssCont = true; rxAdjAssign(ssContY, yp, yp + eff); }
-          else { rxAdjAssign(_e.y, yp, yp + eff); _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i; }
+          else rxAdjAssign(_e.y, yp, yp + eff);
           addSs1(_e, i);
           _adjSSinfKind = 0;
         }

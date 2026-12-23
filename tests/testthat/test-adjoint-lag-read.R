@@ -116,8 +116,11 @@ rxTest({
         .expectLag(.mod("exp(tlag)"), .ev, ssAtol = 1e-13, ssRtol = 1e-13)
       }
     }
-    .ev <- et(amt = 0, rate = 5, time = 1, cmt = "cent", ss = 1) |> et(time = 11, evid = 2, cmt = "-cent")
-    .expectLag(.mod("exp(tlag)"), .ev, ssAtol = 1e-13, ssRtol = 1e-13)
+    # a constant infusion, also as the first record of the subject
+    for (.t in 0:1) {
+      .ev <- et(amt = 0, rate = 5, time = .t, cmt = "cent", ss = 1) |> et(time = 11, evid = 2, cmt = "-cent")
+      .expectLag(.mod("exp(tlag)"), .ev, ssAtol = 1e-13, ssRtol = 1e-13)
+    }
   })
 
   test_that("two steady-state doses at one time", {

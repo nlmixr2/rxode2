@@ -97,6 +97,26 @@ rxTest({
       i |> bolus(2)
     )
   }
+  test_that("a lagged infusion with f() that has ended before a reset, after lagged boluses", {
+    .txt <- "d/dt(depot) <- -ka*depot
+d/dt(center) <- ka*depot - k*center - kon*center*r*3 + koff*rc
+d/dt(r) <- -kon*center*r + koff*rc/3
+d/dt(rc) <- kon*center*r*3 - koff*rc
+r(0) <- exp(tb)
+alag(depot) <- exp(tl)
+f(depot) <- exp(tf)"
+    .e <- et(amt = 100, cmt = "center") |>
+      et(amt = 100, time = 2.5, cmt = "depot") |>
+      et(amt = 100, time = 7.5, cmt = "depot") |>
+      et(amt = 75, rate = 30, time = 10, cmt = "depot") |>
+      et(time = 23, evid = 3) |>
+      et(c(1.3, 4.1, 7.7, 11.4, 12.2, 14.9, 21.3, 23.6, 26.3))
+    .q <- c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5, tl = -0.5, tf = -0.2)
+    .fd <- .adjFd(.txt, .e, .q)
+    for (.m in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
+      expect_lt(.run(.txt, .e, .q, .m, .fd), 1e-6, label = .m)
+    }
+  })
   test_that("a fixed infusion with an eta in f() that is cancelled, with dosed copies of the tangents", {
     skip_on_cran()
     .mod <- paste(
