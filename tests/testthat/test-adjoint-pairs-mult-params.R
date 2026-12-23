@@ -54,10 +54,7 @@ rxTest({
         .c <- d$cmt[.i]
         .v <- function(...) {
           .e <- .fe[[.c]]
-          for (.w in c(...)) {
-            .e <- D(.e, .w)
-          }
-          d$amt[.i] * eval(.e, .p)
+          d$amt[.i] * eval(Reduce(D, c(...), .e), .p)
         }
         .mul <- d$evid[.i] == 6
         .x <- if (.mul) {
@@ -66,10 +63,8 @@ rxTest({
         }
         # a multiply: S+ = m S + m_l X, T+ = m T + m_l S_d + m_d S_l + m_ld X; a bolus: S+ = S + b_l, T+ = T + b_ld
         .one <- function(.n, .add) {
-          if (is.na(.n)) {
-            return(NULL)
-          }
-          rbind(if (.mul) .rows(d$time[.i], 6, .v(), .n), .rows(d$time[.i], 1, .add, .n))
+          .r <- rbind(if (.mul) .rows(d$time[.i], 6, .v(), .n), .rows(d$time[.i], 1, .add, .n))
+          if (!is.na(.n)) .r
         }
         .X <- if (.mul) .x[[.c]] else 1
         .S <- function(.l) if (.mul) .x[[.sn(.c, .l)]] else 0
@@ -192,8 +187,11 @@ rxTest({
     .r <- .go(.M, .F, .z2, list(.d1), list(.z1, "rx_as_depot_eka_ecl"))[[1]]
     .none(.r[[1]])
     .none(.r[[2]]) # (a seed on a second-order tangent of the multiplied compartment)
-    # the same for a lag time that reads the parameter
-    .F <- c("f(depot) = exp(0.5*eka - 0.3*ecl)", "alag(depot) = 0.2*exp(tka)")
+    # two multiplies at one time: the boluses of the first one's jump of the tangents sort after both
+    .r <- .go(.M, .F, .z1, list(.rows(c(0, 2, 2), c(1, 6, 6), c(100, 0.5, 0.7), "depot")), list(.st))[[1]][[1]]
+    expect_true(all(is.na(.r$pair[[1]])))
+    # the same for a lag time that reads the parameter, on any compartment
+    .F <- c("f(depot) = exp(0.5*eka - 0.3*ecl)", "alag(central) = 0.2*exp(tka)")
     .r <- .go(.mk(.F), .F, .z2, list(.d1), list(.st, .z1))[[1]]
     expect_true(is.finite(.r[[1]]$grad))
     .none(.r[[2]])

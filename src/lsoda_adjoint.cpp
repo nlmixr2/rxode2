@@ -1524,8 +1524,9 @@ static void lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c
   }
 }
 // The tangents fam of c in z as they were before their part of the multiply record rec: a layout whose tangents are
-// base states has records of its own for them, which the event table may sort before c's at the same time.  The k-th
-// multiply or replace record of c goes with a tangent's k-th one then.  false: a tangent moved before rec without one
+// base states has records of its own for them, which the event table may sort before c's at the same time.  A
+// tangent's first multiply (or replace) record then is its part of c's.  false: a tangent moved before rec without
+// one, or c has an earlier multiply or replace then (the boluses of the tangents' jump there sort after both)
 static bool lsMultPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &Tp, int rec, int c, const std::vector<int> &fam,
                          std::vector<double> &z) {
   auto at = [&](int i, int &cmt) -> int {   // the kind of record i when it is at rec's time (-1: it is not)
@@ -1535,21 +1536,22 @@ static bool lsMultPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &Tp, int r
     getWh(getEvid(ind, ind->ix[i]), &_wh, &cmt, &_wh100, &_whI, &_wh0);
     return _whI;
   };
-  int k = 0, cmt = -1;
+  int cmt = -1;
+  bool first = true;
   for (int i = 0; i < rec; ++i) {
     const int kind = at(i, cmt);
-    if ((kind == EVIDF_MULT || kind == EVIDF_REPLACE) && cmt == c) ++k;
+    if ((kind == EVIDF_MULT || kind == EVIDF_REPLACE) && cmt == c) first = false;
   }
   for (int v : fam) {
-    int seen = 0;
-    bool moved = false;
-    for (size_t q = 0; q < Tp.tanI.size() && seen <= k; ++q) {
+    bool seen = false, moved = false;
+    for (size_t q = 0; q < Tp.tanI.size() && !seen; ++q) {
       const int kind = at(Tp.tanI[q], cmt);
       if (kind < 0 || cmt != v) continue;
-      if (kind == EVIDF_MULT || kind == EVIDF_REPLACE) { if (seen++ == k && v < (int)z.size()) z[v] = Tp.tanY[q]; }
+      if (!first) return false;
+      if (kind == EVIDF_MULT || kind == EVIDF_REPLACE) { seen = true; if (v < (int)z.size()) z[v] = Tp.tanY[q]; }
       else if (Tp.tanI[q] < rec) moved = true;
     }
-    if (seen <= k && (moved || seen > 0)) return false;
+    if (moved && !seen) return false;
   }
   return true;
 }
@@ -3438,11 +3440,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const int nd = pr.nDir, nh1 = pr.nVar - pr.nB + 3;
         const std::vector<int> &par = rk4sAdj().pairPar;
         rxMemAssign(adjointSweep, mxPhi, nSet, 0.0);
-        // F or the lag time of the compartment may read a parameter (dose block b: 0 dF, 1 dlag)
+        // F of the compartment, or a lag time (a co-timed event's too), may read a parameter (dose block b: 0 dF, 1 dlag)
         auto reads = [&](int b, int off) {
           if (np <= 0 || off < 0) return false;
           bool any = !virt;
-          for (const auto &q : sp.ds) any = any || (q.b == b && q.i / np == mlt.c);
+          for (const auto &q : sp.ds) any = any || (q.b == b && (b == 1 || q.i / np == mlt.c));
           return any;
         };
         const bool jPar = reads(0, op->adjDfOff) || reads(1, op->adjDlagOff);
