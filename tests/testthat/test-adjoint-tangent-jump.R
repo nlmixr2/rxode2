@@ -663,10 +663,9 @@ rxTest({
     .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .two, fd = TRUE, fwd2 = FALSE)
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
-    # the eta multiplied by a covariate that is 0 throughout: nothing to decline
+    # the model decides, not the values: also with a covariate that is 0 throughout
     .ss$WT <- 0
-    .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fd = TRUE, fwd2 = FALSE)
-    expect_equal(as.integer(.r$ok), 1L)
+    .tjDeclined(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fwd2 = FALSE, why = "steady-state")
   })
 
   test_that("a tangent state left out: declined where a dose moves the tangents, right elsewhere", {
