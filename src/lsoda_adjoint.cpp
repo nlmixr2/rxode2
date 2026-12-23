@@ -2493,11 +2493,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           bool grp = false;
           if (RX_SPLIT_BOLUS(&rx_global) != NULL && RX_SPLIT_BOLUS_N(&rx_global) >= 2)
             for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) grp = grp || _cmt + 1 == RX_SPLIT_BOLUS(&rx_global)[k];
+          if (!grp && i > _lsSsIdx && _lsSsIdx >= 0) break;   // (a later dose of that time: its own regimen)
           if (!grp) ssDoses.clear();
           bool had = false;   // (the last ss bolus of a compartment at that time sets its dose)
           for (size_t q = 0; q < ssDoses.size(); ++q) if (ssDoses[q].first == _cmt) { ssDoses[q].second = ssBAmt; had = true; }
           if (!had) ssDoses.push_back(std::make_pair(_cmt, ssBAmt));
-        } else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) { ssBCmt = -1; ssDoses.clear(); }   // a later ss infusion start
+        } else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) {   // a later ss infusion start
+          if (i > _lsSsIdx && _lsSsIdx >= 0) break;
+          ssBCmt = -1; ssDoses.clear();
+        }
       }
       if (!ssDoses.empty()) { ssBCmt = ssDoses[0].first; ssBAmt = ssDoses[0].second; }
     }
