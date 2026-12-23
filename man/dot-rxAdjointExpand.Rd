@@ -15,8 +15,7 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE,
-  timeCovs = NULL
+  stiffSp = FALSE
 )
 }
 \arguments{
@@ -61,9 +60,6 @@ explicit terms from output seeds}
 companion too (\code{jacComp$h2}, the second derivatives of the equations with respect to a state and a
 state or parameter), like \code{"liblsodaadj"} reads its Jacobian: the expansion then has no derivative
 table as an lhs and no \code{df()/dy()} line.}
-
-\item{timeCovs}{covariates that the solve may interpolate in time (their slopes enter the terms of a dose that \code{alag()}
-moves); \code{NULL}: every parameter that can be one}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
