@@ -1263,6 +1263,17 @@ static int isTangentOfInitState(int i) {
   return 0;
 }
 
+// Write state i back from its local at the end of inis()
+static void inisWriteState(int i) {
+  if (isTangentOfInitState(i)) {
+    sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=0.0;\n", i);
+    return;
+  }
+  sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
+  doDot(&sbOut, tb.ss.line[tb.di[i]]);
+  sAppendN(&sbOut,  ");\n", 3);
+}
+
 static inline int mexpNState(void) {
   int n = 0;
   for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
@@ -1842,14 +1853,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // A cmt()-only compartment (idu == 0) has no state slot; writing it
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
-          buf=tb.ss.line[tb.di[i]];
-          if (isTangentOfInitState(i)) {
-            sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=0.0;\n", i);
-            continue;
-          }
-          sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
-          doDot(&sbOut, buf);
-          sAppendN(&sbOut,  ");\n", 3);
+          inisWriteState(i);
         }
       }
       sAppendN(&sbOut,  "}\n", 2);
