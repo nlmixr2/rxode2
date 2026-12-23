@@ -35,9 +35,19 @@ static inline int calcGpuSafe(void) {
   return (tb.isMexp == 0 && tb.matn == 0 && tb.matnf == 0);
 }
 
+// 1 when the model reads lag(), lead(), diff(), first() or last() of a
+// parameter, covariate or time, which count data records (not of an lhs)
+static inline int calcRecLag(void) {
+  if (tb.lagTime) return 1;
+  for (int i = 0; i < NV; i++) {
+    if (tb.lag[i] != 0 && (tb.lh[i] <= 0 || tb.lh[i] == isLHSparam)) return 1;
+  }
+  return 0;
+}
+
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,25));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,26));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -77,8 +87,9 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[23] = tb.nCross;
   // reads a dose history that changes with every dose (not tafd()/tfirst())
   INTEGER(sLinCmt)[24] = tb.doseHist;
+  INTEGER(sLinCmt)[25] = calcRecLag();
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 25));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 26));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -104,6 +115,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 22, Rf_mkChar("subjConst"));
   SET_STRING_ELT(sLinCmtN, 23, Rf_mkChar("nCross"));
   SET_STRING_ELT(sLinCmtN, 24, Rf_mkChar("doseHist"));
+  SET_STRING_ELT(sLinCmtN, 25, Rf_mkChar("recLag"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);

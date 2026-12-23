@@ -880,18 +880,14 @@ extern "C" double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx0)
   rx_solving_options_ind *ind;
   ind = &(rx->subjects[id]);
   rx_solving_options *op = rx->op;
-  if (parNo < 0) {
-    int j = rxLagRec(ind, idx0);
-    return j < 0 ? NA_REAL : getAllTimes(ind, ind->ix[j]);
-  }
-  // before the first or after the last record
-  if (idx0 != NA_INTEGER && idx0 != INT_MAX && (idx0 < 0 || idx0 >= ind->n_all_times)) return NA_REAL;
+  int j = rxLagRec(ind, idx0);
+  if (j < 0) return NA_REAL; // before the first or after the last record
+  if (parNo < 0) return getAllTimes(ind, ind->ix[j]);
   if (op->do_par_cov){
     for (int k = op->ncov; k--;){
       if (op->par_cov[k] == parNo+1){
         double *y = ind->cov_ptr + ind->n_all_times_orig*k;
-        int j = rxLagRec(ind, idx0);
-        return j < 0 ? NA_REAL : rxCovRec(y, ind->ix[j], ind->n_all_times_orig);
+        return rxCovRec(y, ind->ix[j], ind->n_all_times_orig);
       }
     }
   }

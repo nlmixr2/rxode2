@@ -63,6 +63,78 @@ rxTest({
     expect_equal(run(turnOn = TRUE), ref)
   })
 
+  test_that("a translated table solves to the same values when it is translated again", {
+    # nlmixr2est keeps such a table and translates it for every solve
+    d <- data.frame(
+      id = rep(1:3, each = 6),
+      time = c(0.5, 1, 2.5, 6, 7.7, 9),
+      evid = c(0, 1, 0, 0, 2, 0),
+      amt = c(0, 10, 0, 0, 0, 0),
+      addl = c(0, 1, 0, 0, 0, 0),
+      ii = c(0, 4, 0, 0, 0, 0)
+    )
+    d$wt <- 100 * d$id + d$time
+    d$wt[c(4, 9)] <- NA
+    vars <- c("l1", "l2", "n1", "fi", "la", "tl", "s")
+    for (extra in c("", "mtime(mt) <- 4.5", "alag(central) <- 0.8", "dur(central) <- 1.2")) {
+      m <- rxode2(paste(
+        extra,
+        "
+        l1 <- lag(wt, 1)
+        l2 <- lag(wt, 2)
+        n1 <- lead(wt, 1)
+        fi <- first(wt)
+        la <- last(wt)
+        tl <- lag(t, 1)
+        s <- diff(wt)
+        d/dt(central) <- -0.1 * central
+        "
+      ))
+      for (rate in if (grepl("dur", extra)) -2 else c(0, 10 / 1.2)) {
+        d$rate <- ifelse(d$evid == 1, rate, 0)
+        for (keep in c(FALSE, TRUE)) {
+          tab <- as.data.frame(etTrans(d, m, addlKeepsCov = keep))
+          expect_true("rxAdded" %in% names(tab))
+          tab <- tab[tab$EVID < 10 | tab$EVID > 99, ] # mtime() is added again
+          one <- rxSolve(m, NULL, d, addlKeepsCov = keep, returnType = "data.frame")
+          two <- rxSolve(m, NULL, tab, addlKeepsCov = keep, returnType = "data.frame")
+          expect_equal(two[two$time %in% d$time, vars], one[one$time %in% d$time, vars], ignore_attr = TRUE)
+        }
+      }
+    }
+  })
+
+  test_that("a row bound to a translated table is not a data record", {
+    m <- rxode2("l1 <- lag(wt, 1)\nd/dt(central) <- -0.1 * central")
+    d <- data.frame(id = 1, time = c(1, 2, 4), evid = 0, amt = 0, wt = c(10, 20, 40))
+    tab <- as.data.frame(etTrans(d, m))
+    more <- tab[2, ]
+    more$TIME <- 3
+    more$EVID <- 2
+    more$rxAdded <- NA
+    tab <- rbind(tab, more)
+    r <- rxSolve(m, NULL, tab[order(tab$TIME), ], returnType = "data.frame")
+    expect_equal(r$l1[r$time != 3], c(NA, 10, 20))
+  })
+
+  test_that("only a model that reads another data record marks the records", {
+    d <- data.frame(time = c(0, 1, 6), evid = c(0, 1, 0), amt = c(0, 10, 0), rate = c(0, 5, 0), wt = 1:3)
+    marks <- function(txt) attr(etTrans(d, rxode2(txt)), "rxNotData", exact = TRUE)
+    expect_null(marks("d/dt(central) <- -wt * central"))
+    expect_null(marks("a <- wt\nb <- lag(a)\nd/dt(central) <- -wt * central"))
+    expect_false("rxAdded" %in% names(as.data.frame(etTrans(d, rxode2("d/dt(central) <- -wt * central")))))
+    for (txt in c("lag(wt)", "lead(wt, 2)", "diff(wt)", "first(wt)", "last(wt)", "lag(t)", "lag0(wt)")) {
+      expect_length(marks(paste0("a <- ", txt, "\nd/dt(central) <- -central")), 1L)
+    }
+  })
+
+  test_that("a constant covariate counts data records too", {
+    d <- data.frame(time = c(1, 2, 3), evid = 0, wt = 70)
+    m <- rxode2("mtime(mt) <- 0.5\nl <- lag(wt)\nd/dt(central) <- -0.1 * central")
+    r <- rxSolve(m, NULL, d, returnType = "data.frame")
+    expect_equal(r$l[r$time %in% d$time], c(NA, 70, 70))
+  })
+
   test_that("a data record with a missing covariate still counts", {
     d <- data.frame(time = 0:5, evid = 0, wt = c(70, 71, NA, 73, 74, 75))
     m <- rxode2("
