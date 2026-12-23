@@ -6251,33 +6251,6 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
-// The adjoint hand-off of a modeled rate()/dur() ss infusion as long as ii or longer (#2371): over the period from the dose
-// nOver + 1 infusions of rate R = F*amt/dur run for `on`, then nOver of them for `off`; nNow of the earlier ones end at the
-// dose itself, with no stop pushed.  A lagged one or a grouped regimen is refused.
-static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double amtRaw, double t, double *yp, double dur,
-                             double on, double off, int nOver, int nNow, bool lagged) {
-  _adjSSinfKind = 1; _adjSSinfCmt = c;
-  if (lagged || !_ssInfComp.empty() || nOver < 1 || !(dur > 0.0)) { _adjSSinfModeled = -1; return; }
-  double amt = getAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
-  _adjSSinfDur = on; _adjSSinfRate = (nOver + 1) * R;
-  _adjSSinfDur2 = off; _adjSSinfRate2 = nOver * R;
-  _adjSSinfModeled = (wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
-  _adjSSinfAmt = amt; _adjSSinfAmtRaw = amtRaw;
-  _adjSSinfOver = nOver; _adjSSinfOverNow = nNow;
-}
-
-// A modeled ss infusion exactly as long as ii: its steady state is constant, but its duration moves its stop off the next
-// dose, so the adjoint reverses it as one longer than ii whose earlier infusion ends at the dose (#2371); a continuous
-// one (doSSinf) is refused.
-static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t, double *yp, double dur, double ii,
-                             int doSSinf, bool lagged) {
-  if (doSSinf) { _adjSSinfModeled = -1; return; }
-  int w, c, w100, wI, w0;
-  getWh(getEvid(ind, ind->idose[infBixds]), &w, &c, &w100, &wI, &w0);
-  if (wI != EVIDF_MODEL_RATE_ON && wI != EVIDF_MODEL_DUR_ON) { _adjSSinfModeled = -1; return; }
-  adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
-}
-
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
