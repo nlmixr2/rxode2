@@ -1777,7 +1777,10 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   double tRec = _esSSLagTime(ind, getDoseRecordTime(ind, t));
   // the covariates are those alag() was read with
   int oIdx = ind->idx, pos = _esLagPos(ind);
-  if (pos >= 0) ind->idx = pos;
+  if (pos >= 0) {
+    ind->idx = pos;
+    if (oIdx >= 0) tRec = getAllTimes(ind, ind->ix[pos]);
+  }
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);

@@ -79,7 +79,7 @@ rxTest({
     .expectFd(.txt(.f), .p, .withWT(.dur() |> .cent(amt = 50, time = 2)))
   })
 
-  test_that("the stop of an infusion the model pushes keeps its own alag() read", {
+  test_that("the stop of an infusion the model pushes takes its start's alag() too", {
     .push <- "if (t == 2) evid_(t, 1, 100, 1, 20, 0, 0, 0)\n"
     .expectFd(.txt("f(cent) <- exp(tf)\n", more = .push), .p, .withWT(et(), c(.obs, 2)))
   })
