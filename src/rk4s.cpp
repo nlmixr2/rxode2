@@ -10151,13 +10151,6 @@ static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const doub
   }
   return true;
 }
-// Whether state c gets a copy of a split bolus: its part of the dose is not in the record of the dose itself
-static bool rk4sSsCopy(int c) {
-  const int *t = RX_SPLIT_BOLUS(&rx_global);
-  if (t == NULL) return false;
-  for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) if (t[k] == c + 1) return true;
-  return false;
-}
 // A path runs after the solve: no infusion on, and a failed step is not the subject's
 struct rk4sSsPathScope {
   rx_solving_options_ind *ind; std::vector<double> ir; int rc, err;
