@@ -461,7 +461,19 @@ rxTest({
           doseAtRecord = .rec
         )
         expect_equal(as.integer(.r$ok), 1L, info = .c[[1]])
-        expect_lt(.tjErr(.r$grad, .r$fd), 1e-7, label = paste(.c[[1]], .rec))
+        .fd <- .r$fd
+        if (.c[[1]] == "rate, f()" && !.rec) {
+          # The solve times this stop with its start's lag, as with doseAtRecord: the same solution.  The differences are
+          # those of forward tangents, which move it by the stop's own lag in an ordinary solve
+          .t <- paste0(.tjOne, .c[[2]], .lw)
+          .s <- lapply(c(FALSE, TRUE), function(.d) {
+            .y <- .tjSolve(rxode2(.t), .tjP, .c[[5]], doseAtRecord = .d)
+            .y[, rxModelVars(rxode2(.t))$state]
+          })
+          expect_equal(.s[[1]], .s[[2]], tolerance = 1e-10)
+          .fd <- .tjBoth(.t, .c[[3]], .c[[4]], .c[[5]], fd = TRUE, fwd2 = FALSE, doseAtRecord = TRUE)$fd
+        }
+        expect_lt(.tjErr(.r$grad, .fd), 1e-7, label = paste(.c[[1]], .rec))
       }
     }
     # without an eta in the lag
