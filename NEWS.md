@@ -15,7 +15,12 @@
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
   `options(rxode2.compile.direct = FALSE)` always uses `R CMD SHLIB`.
 - Speed: the liblsoda adjoint sweep multiplies the step-matrix inverse with all vectors of a level in one call, with
-  loops of compile-time size for up to 4 states.  Gradients are bit-identical.
+  loops of compile-time size for up to 8 states.  Gradients are bit-identical for up to 4 states; for 5 and more they
+  may differ in the last digits.
+
+- Speed: the liblsoda adjoint sweep inverts the step matrix in place and stores the inverse by columns, with loops of
+  compile-time size for up to 8 states (an 8-state FOCEi gradient takes about 20 % less time).  Gradients are the same
+  up to rounding (bit-identical for up to 4 states).
 
 - Time-varying covariates: the value a right-hand-side call reads strictly inside a record interval (locf, nocb, midpoint
   constant; linear from the two end records) is kept per thread for the subject's current interval instead of searched
