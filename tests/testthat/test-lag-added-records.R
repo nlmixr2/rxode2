@@ -197,6 +197,21 @@ rxTest({
     }
   })
 
+  test_that("a table translated with allTimeVar = TRUE keeps the marks", {
+    m <- rxode2("l <- lag0(wt, 1)\nd/dt(central) <- -0.1 * central")
+    d <- data.frame(
+      id = 1,
+      time = c(0.5, 1, 1.3, 2.5, 6, 6.3),
+      evid = c(0, 1, 0, 0, 0, 0),
+      amt = c(0, 10, 0, 0, 0, 0),
+      rate = c(0, 10 / 3.212, 0, 0, 0, 0)
+    )
+    d$wt <- 100 + d$time
+    for (x in list(d, etTrans(d, m), etTrans(d, m, allTimeVar = TRUE))) {
+      expect_equal(rxSolve(m, NULL, x)$l, c(0, 101, 101.3, 102.5, 106))
+    }
+  })
+
   test_that("a row bound to a translated table is not a data record", {
     m <- rxode2("l1 <- lag(wt, 1)\nd/dt(central) <- -0.1 * central")
     d <- data.frame(id = 1, time = c(1, 2, 4), evid = 0, amt = 0, wt = c(10, 20, 40))

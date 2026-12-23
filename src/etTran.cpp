@@ -2109,6 +2109,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             j++;
           }
         }
+        Rf_copyMostAttrib(inData, lstF); // the record marks and links
         Rf_setAttrib(lstF, R_NamesSymbol, nmeF);
         Rf_setAttrib(lstF, R_ClassSymbol, cls);
         IntegerVector tmp = lstF[0];
