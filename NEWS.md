@@ -2170,6 +2170,14 @@
   record in the record's own compartment, rather than the time knot carrying
   the same row's covariates (which can sort first with `tieOrder = "data"`) or
   another compartment's copy.
+- Co-timed lagged steady-state infusions written as hand-encoded classic
+  `evid`s with different `ss` flags now keep their own start and stop records
+  under the default `tieOrder`.  `etTrans()` links each INFRM and start to the
+  ss record it follows in the data (so with `doseAtRecord = TRUE` they read
+  that record's covariates, as for data rows), and pairs the start with the
+  stop that follows it when no other start fits, so the profile matches the
+  same doses written as data rows when each dose's records are written
+  together; a time-sorted table does not say which records are whose (#2732).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
