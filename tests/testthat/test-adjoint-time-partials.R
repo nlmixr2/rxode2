@@ -151,7 +151,10 @@ rxTest({
 
   test_that("a landing where f() is not smooth is declined, not a number", {
     .declined("switch", .mod(sprintf(" - 0.2*(t > %.16g)*(t - 7)", .land)), .ev(.plain))
-    .declined("floor()", .mod(" - 0.03*t*floor(1.2 + t/9)"), .ev(.plain))
+    .declined("floor()", .mod(sprintf(" - 0.03*t*floor(1 + (t - %.16g)/9)", .land)), .ev(.plain))
+    .right("floor() elsewhere", .mod(" - 0.03*t*floor(1.2 + t/9)"), .ev(.plain))
+    .right("%% and abs()", .mod(" - 0.02*(t %% 5) - 0.01*abs(t - 9)"), .ev(.plain))
+    .declined("no known derivative", .mod(" - 0.1*atan2(t, 3)"), .ev(.plain))
     # a covariate's record where the dose lands, without an observation
     .rec <- .plain |> et(.land, evid = 2)
     .up <- function(t) 1 + 0.1 * (t > 7.4) + 0.1 * (t > 7.6)
