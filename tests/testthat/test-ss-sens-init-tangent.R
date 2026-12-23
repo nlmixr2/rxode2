@@ -128,25 +128,32 @@ rxTest({
     writeLines(.txt, .f)
     .has(.f, "r", "0*k")
     # a model function is evaluated once
-    .env <- new.env()
-    .env$n <- 0L
     .fun <- function() {
-      .env$n <- .env$n + 1L
+      options(rxode2.test.evals = getOption("rxode2.test.evals") + 1L)
+      ini({
+        k <- 1
+      })
       model({
         d/dt(r) <- -k * r
         r(0) <- 0 * k
       })
     }
+    # (ini() and model() are read from the global environment's search path)
+    environment(.fun) <- globalenv()
+    .old <- options(rxode2.test.evals = 0L)
+    on.exit(options(.old), add = TRUE)
     .has(.fun, "r", "0*k")
-    .n <- .env$n
-    .env$n <- 0L
+    .n <- getOption("rxode2.test.evals")
+    options(rxode2.test.evals = 0L)
     invisible(rxNorm(.fun))
-    expect_equal(.n, .env$n)
+    expect_equal(.n, getOption("rxode2.test.evals"))
+    expect_gt(.n, 0L)
   })
 
   test_that("the adjoint guard of a constant x(0) needs no parameter and no finite one", {
-    .x <- .rxAdjointExpand("d/dt(central)=-k*central\nd/dt(was)=0\nwas(0)=0*k", "k")
-    .s <- as.data.frame(rxSolve(rxode2(.x$text), et(c(0, 1)), params = c(k = Inf), method = "liblsodaadj"))
+    # `z` is the first parameter and only the constant x(0) reads it
+    .x <- .rxAdjointExpand("param(z, k)\nd/dt(central)=-k*central\nd/dt(was)=0\nwas(0)=0*z", "k")
+    .s <- as.data.frame(rxSolve(rxode2(.x$text), et(c(0, 1)), params = c(z = Inf, k = 1), method = "liblsodaadj"))
     expect_equal(.s$was, c(0, 0))
     .x <- .rxAdjointExpand("d/dt(central)=-central\nd/dt(was)=0\nwas(0)=exp(0)", character(0))
     expect_match(.x$text, "was\\(0\\)=1\\+0")
