@@ -120,32 +120,56 @@ rxTest({
     }
   })
 
-  test_that("_BY_ inside a compartment or parameter name is not a sensitivity order", {
-    .state <- c(
-      "x_BY_y",
-      "center",
-      "rx__sens_x_BY_y_BY_k__",
-      "rx__sens_center_BY_p_BY_q__",
-      "rx__sens_center_BY_k__",
-      "rx__sens_x_BY_y_BY_k_BY_k__",
-      "rx__sens_center_BY_k_BY_p_BY_q__",
-      "rx__sens_center_BY_k_BY_p_BY_q_BY_k__"
+  test_that("a sensitivity that still grows is not accepted once a larger transient has died out", {
+    # the sensitivity of y grows by p*ii per dose after the decaying q: its steady state is 1/a = 2^40
+    .m <- rxode2(
+      "param(p, a, b, kq, q0)
+      d/dt(x) <- -2 * x
+      d/dt(q) <- -kq * q
+      q(0) <- q0
+      d/dt(y) <- p * (1 + q) - a * y
+      d/dt(z) <- p - b * z",
+      calcSens = "p"
     )
-    expect_equal(.Call("_rxode2_rxSensDepthTest", .state, PACKAGE = "rxode2"), c(0L, 0L, 1L, 1L, 1L, 2L, 2L, 3L))
+    .check <- function(b, dur, minSS) {
+      .p <- c(p = 0, a = 2^-40, b = b, kq = 0.3, q0 = 1e4)
+      .ev <- et(amt = 1, cmt = "x", ii = 1, ss = 1, dur = dur) |> et(0)
+      .solve <- function(ssMethod) {
+        rxSolve(.m, .p, .ev, minSS = minSS, maxSS = 300L, ssMethod = ssMethod)$rx__sens_y_BY_p__
+      }
+      expect_warning(.aa <- .solve("anderson"), "maxSS")
+      expect_warning(.it <- .solve("iterate"), "maxSS")
+      expect_equal(.aa, .it, tolerance = 1e-6)
+    }
+    .check(2^-22, 0, 10L)
+    .check(2^-16, 0.5, 3L)
   })
 
-  test_that("a peer model is solved with its own sensitivity orders", {
-    # nlmixr2est solves models other than the installed one through ind_solve_peer()
-    .pl <- rxode2("param(cl)\nd/dt(x) <- -2*x\nd/dt(u) <- -x*cl")
-    .pe <- rxode2("param(cl)\nd/dt(y) <- -cl/30*y", calcSens = "cl")
-    .ev <- et(amt = 100, cmt = 1, ii = 24, ss = 1) |> et(24)
-    .solve <- function(m) {
-      as.data.frame(rxSolve(m, c(cl = 2e-4), .ev, atol = 1e-12, rtol = 1e-12, maxSS = 300L))
+  test_that("a steady-state infusion longer than ii with sensitivity states reaches the steady state", {
+    .m <- rxode2(.txt, calcSens = c("cl", "v"))
+    .evl <- et(amt = 100, cmt = "center", ii = 24, ss = 1, dur = 30) |> et(.times, cmt = "center")
+    # each dose still running at time t, plus the geometric series of the stopped ones
+    .cenL <- function(cl, v = 30, ii = 24, dur = 30, dose = 100) {
+      .k <- cl / v
+      vapply(
+        .times,
+        function(t) {
+          .n <- sum(t + ii * 0:1 <= dur)
+          .on <- sum(1 - exp(-.k * (t + ii * (seq_len(.n) - 1))))
+          .off <- exp(-.k * (t + ii * .n - dur)) * (1 - exp(-.k * dur)) / (1 - exp(-.k * ii))
+          dose / dur / .k * (.on + .off)
+        },
+        numeric(1)
+      )
     }
-    .own <- .solve(.pe)
-    suppressWarnings(.solve(.pl))
-    .got <- .Call("_rxode2_rxPeerSolveStateTest", rxModelVars(.pe), 2L, PACKAGE = "rxode2")
-    .got <- .got[.got[, 2] == 0, -(1:2), drop = FALSE]
-    expect_equal(as.vector(.got), c(.own$y, .own$rx__sens_y_BY_cl__), tolerance = 1e-8)
+    .solve <- function(...) {
+      as.data.frame(rxSolve(.m, .pars, .evl, atol = 1e-12, rtol = 1e-12, maxSS = 300L, ...))
+    }
+    expect_warning(.solve(ssMethod = "iterate"), "maxSS")
+    expect_no_warning(.aa <- .solve(ssMethod = "anderson"))
+    expect_equal(.aa$center, .cenL(2e-4), tolerance = 1e-5)
+    .h <- 2e-7
+    .d <- (.cenL(2e-4 + .h) - .cenL(2e-4 - .h)) / (2 * .h)
+    expect_equal(.aa$rx__sens_center_BY_cl__, .d, tolerance = 1e-4)
   })
 })

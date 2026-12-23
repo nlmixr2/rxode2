@@ -47,8 +47,12 @@
 // Those ceilings pass 0.1/ssRtol, so a sensitivity is also accepted only when
 // its cycle residual, in units of the first accelerated cycle's tolerance, is
 // at most one or has fallen to this share of the largest one seen: neither
-// depends on how far the accelerator moved the state
+// is relative to the value the accelerator moved the state to
 #define RXSS_ANDERSON_SHRINK 0.01
+// and, above one unit, differs from the change of the cycle before by more
+// than this share of itself: a sensitivity that converges cuts or flips its
+// change, one that grows repeats it
+#define RXSS_ANDERSON_SAME 0.1
 
 class rxSsAnderson {
 public:
@@ -168,8 +172,13 @@ private:
   bool contracted(const double *x, const double *yp) const {
     for (int j = 0; j < na; j++) {
       if (cls[j] == 0) continue;
-      double r = fabs(yp[idx[j]] - x[idx[j]])*w[j];
-      if (!(r <= 1.0 || r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
+      double f = yp[idx[j]] - x[idx[j]];
+      double r = fabs(f)*w[j];
+      if (r <= 1.0) continue;
+      if (!(r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
+      // the same change as the cycle before is growth left over once a larger
+      // transient has died out, wherever the accelerator moved the state
+      if (havePrev && fabs(f - fPrev[j]) <= RXSS_ANDERSON_SAME*fabs(f)) return false;
     }
     return true;
   }

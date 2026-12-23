@@ -1087,7 +1087,10 @@ static thread_local int rxPeerSplitN = 0;
 // the solve layout of a peer (ind_solve_impl()): {blkN, blkMax} for ros4, an rxLsodaLay for liblsoda (prja.c)
 thread_local const int *rxRos4LayTls = NULL;
 extern "C" __thread const rxLsodaLay *rxLsodaLayTls;
+// the layout of the model this thread solves, for its sensitivity orders (NULL: the installed model)
+static thread_local const void *rxSsLayTls = NULL;
 static void rxDydtSwapReset(void) {
+  rxSsLayTls = NULL;
   rxDydtLlsSwap = NULL;
   rxLsodaLayTls = NULL;
   rxRos4LayTls = NULL;
@@ -1189,8 +1192,6 @@ extern "C" {
   const void *rxSensLayNone(void);
   const int *rxSensLayDepth(const void *lay, int neq);
 }
-// the layout of the model this thread solves, for its sensitivity orders (NULL: the installed model)
-static thread_local const void *rxSsLayTls = NULL;
 static const rxLsodaLay rxLsodaNoLay = {0, 0, NULL, NULL, NULL};
 static const int rxRos4NoLay[2] = {0, 0};
 
