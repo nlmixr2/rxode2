@@ -199,6 +199,6 @@ rxTest({
     expect_false(grepl("rx__adjT[im]", .txt(.mod(" - 0.1*WT"), timeCovs = character(0))))
     expect_false(grepl("rx__adjT[im]", .txt(sub("alag[^\n]*\n", "", .mod(" - 0.03*t")))))
     expect_true(grepl("rx__adjTime_", .txt(.mod(" - 0.03*t"))))
-    expect_true(grepl("rxCovSlope(WT,11)", .txt(.mod(" - 0.1*WT")), fixed = TRUE))
+    expect_true(grepl("rxCovSlope\\(WT, ?11\\)", .txt(.mod(" - 0.1*WT"))))
   })
 })
