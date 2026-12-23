@@ -26,6 +26,8 @@ static inline void addLinCmtBdiffSlot(int slot) {
 // differentiate both parameter slots it names (which2 = [row*49 +] k*7 + l).
 // Returns whether it was one.
 static inline int addLinCmtBhessDiff(int which1, int which2) {
+  // a read of the per-origin rows (which1 = -9 .. -11) passes here too: the solve keeps them for it
+  if (which1 <= -9 && which1 >= -11) addLinCmtBdiff(diffOrigin);
   if (which1 != -20 && which1 != -21) return 0;
   addLinCmtBdiff(diffHess);
   int kl = which1 == -20 ? which2 % 49 : which2;
@@ -97,8 +99,6 @@ static inline int handleFunctionLinCmt(transFunctions *tf) {
         int n = (which2/m + 1)*m;
         if (n > tb.linCmtCarryN) tb.linCmtCarryN = n;
       }
-
-      if (which1 <= -9 && which1 >= -11) addLinCmtBdiff(diffOrigin);
 
       if (which2 == -2 && which1 >= 0 && which1 < tb.ncmt + tb.hasKa) {
         // Amount read for compartment which1 (linCmtBread's fx case): no
