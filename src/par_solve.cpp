@@ -4603,7 +4603,24 @@ struct adjSsSearch {
   double time = 0.0, rate = 0.0;   // a continuous infusion: its time from there, and its rate
   // the tolerance stopped the search later than it could have: how long it ran moves with the parameters
   bool byTol = false;
+  // the covariates the initial conditions of the start read (empty: none applied), and their d x0/dp there
+  std::vector<double> par, dx0;
 };
+// the covariates u_inis() read in the subject's solve: the start, then each reset
+struct rxAdjIniCov { std::vector<std::vector<double> > sets; const void *ind = NULL; };
+RX_TLS_OBJ(static, rxAdjIniCov, _rxAdjIni);
+static void rxAdjCovGet(const rx_solving_options_ind *ind, const rx_solving_options *op, std::vector<double> &v) {
+  v.assign(op->do_par_cov ? op->ncov : 0, 0.0);
+  for (int k = (int)v.size(); k--;) if (op->par_cov[k]) v[k] = ind->par_ptr[op->par_cov[k] - 1];
+}
+static void rxAdjCovPut(rx_solving_options_ind *ind, const rx_solving_options *op, const std::vector<double> &v) {
+  for (int k = (int)v.size(); k--;) if (op->par_cov[k]) ind->par_ptr[op->par_cov[k] - 1] = v[k];
+}
+void rxAdjIniKeep(rx_solving_options_ind *ind, rx_solving_options *op, bool reset) {
+  if (!reset) { _rxAdjIni.sets.clear(); _rxAdjIni.ind = ind; }
+  _rxAdjIni.sets.push_back(std::vector<double>());
+  rxAdjCovGet(ind, op, _rxAdjIni.sets.back());
+}
 RX_TLS_OBJ(static, adjSsSearch, _adjSSsearch);
 // adjSsSearch::byTol of a search that ended at its n-th period; moved: the tolerance, not a fixed rule, ended it
 static inline bool ssByTol(int moved, int n, int minSS) { return moved && n > minSS; }
@@ -6169,18 +6186,22 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
 // Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
 // unless ssReset: a state they leave alone comes out as it went in, for two values. ss = 3 applies neither
 static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis,
-                          rx_solving_options_ind *ind, int ix) {
+                          rx_solving_options_ind *ind, rx_solving_options *op, int ix) {
   const int n = neq[0];
   _adjSSsearch.n = 0; _adjSSsearch.time = _adjSSsearch.rate = 0.0; _adjSSsearch.byTol = false;
   reset = reset && !ss3;
   rxMemAssign(adjointSsState, _adjSSsearch.start, yp, yp + n);
   rxMemAssign(adjointSsState, _adjSSsearch.current, n, (char)(reset ? 0 : 1));
+  _adjSSsearch.par.clear(); _adjSSsearch.dx0.clear();
+  if (!ss3) rxAdjCovGet(ind, op, _adjSSsearch.par);
   if (ss3 || reset) return;
   const double probe[2] = {1.25, 2.5};
   for (int q = 0; q < 2; ++q) {
     std::vector<double> y(n, probe[q]);
     rxDrawKeySet(ind, ix, RX_DRAW_INIS);   // (the draws of the call above: the probe takes none of its own)
-    rxInisStart(ind, &rx_global, u_inis, y.data());
+    ind->_update_par_ptr_in = 1;   // (the covariates of the call above)
+    u_inis(neq[1], y.data());
+    ind->_update_par_ptr_in = 0;
     rxDrawKeyClear(ind);
     for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSSsearch.current[j] = 0;
   }
@@ -6612,10 +6633,10 @@ void handleSS(int *neq,
         std::copy(op->inits, op->inits + nOde, yp);
       }
       rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-      rxInisStart(ind, rx, u_inis, yp);
+      u_inis(neq[1], yp); // Update initial conditions @ current time
       rxDrawKeyClear(ind);
     }
-    if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis, ind, ind->ix[*i]);
+    if (op->adjoint) adjSsStartSet(neq, yp, ss3, op->ssReset && !doSS2, u_inis, ind, op, ind->ix[*i]);
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;

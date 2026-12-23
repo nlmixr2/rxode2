@@ -2395,6 +2395,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rxAdjVec dx0V;                                   // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  for (lsSsSnap &S : _lsSsAll) rk4sSsDx0(op, ind, cSub, eff, nBase, np, S.search);
+  for (lsSsSnap &S : _lsSsOld) rk4sSsDx0(op, ind, cSub, eff, nBase, np, S.search);
   // ss=1 steady-state IC term (built below, before any sweep runs)
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   // The segment the ss=1 steady state opened: 0 when it starts the window; an
@@ -3937,7 +3939,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
         } else if (R.snap != NULL && R.snap->reg.kind == 2) ssPath(P, V.data(), R, nu);   // (singular, or not reached)
         if (before != NULL) ssBefore(P, R, nu, before);
-        for (int k = 0; k < nSet; ++k) for (const XD &d : dx0S) if (d.r == 0) muS[k][d.p] += d.v * valZ(P, nu, k, d.c);
+        const std::vector<double> *own = R.snap == NULL || R.snap->search.dx0.empty() ? NULL : &R.snap->search.dx0;
+        for (int k = 0; own == NULL && k < nSet; ++k) for (const XD &d : dx0S) if (d.r == 0) muS[k][d.p] += d.v * valZ(P, nu, k, d.c);
+        for (size_t q = 0; own != NULL && q < own->size(); ++q) if ((*own)[q] != 0.0)
+          for (int k = 0; k < nSet; ++k) muS[k][q % np] += (*own)[q] * valZ(P, nu, k, (int)(q / np));
         for (size_t k = 0; k < muK.size(); ++k) for (int p = 0; p < np; ++p) muK[k][p] += muS[k][p];
       };
       // The events at one time, last first, on the vectors V (a segment's start, or an observation at an event time): a dose's explicit-parameter terms
