@@ -9931,7 +9931,8 @@ struct rk4sSsIc {
     return still;
   }
   // S = (I - M)^-1 b (A = I - M) if Y is the steady state or the tolerance ended the search (byTol: the periods are
-  // not a fixed number, so reversing them gives the slope of one step of a staircase): 1; 0: it is not, -1: failed.  end + D: one period after Y
+  // not a fixed number, so reversing them gives the slope of one step of a staircase): 1;
+  // 0: it is not, -1: failed.  end + D: one period after Y
   int nearRows(rx_solving_options *op, const std::vector<double> &Y, const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
                const std::vector<char> &unread, rxAdjVec &S, bool byTol) {

@@ -4605,6 +4605,8 @@ struct adjSsSearch {
   bool byTol = false;
 };
 RX_TLS_OBJ(static, adjSsSearch, _adjSSsearch);
+// adjSsSearch::byTol of a search that ended at its n-th period; moved: the tolerance, not a fixed rule, ended it
+static inline bool ssByTol(int moved, int n, int minSS) { return moved && n > minSS; }
 
 // rxControl(ssMethod="anderson") for the steady-state bolus loop: the
 // accelerated map is trough -> trough; a fixed dose count (minSS == maxSS) is
@@ -4856,7 +4858,7 @@ static inline void handleSSbolusIterate(int *neq,
   for (int nDose = 1; ; nDose++) {
     if (aa.done(nDose, minSS, maxSS, neq, yp, i, op, ind, canBreak)) {
       _adjSSsearch.n = aa.plain() ? nDose : 0;
-      _adjSSsearch.byTol = *canBreak && nDose > minSS;
+      _adjSSsearch.byTol = ssByTol(*canBreak, nDose, minSS);
       break;
     }
     aa.cycleEnd(op, ind, yp, nDose, minSS);
@@ -5386,7 +5388,7 @@ static inline int solveSSinfIterate(int *neq,
       }
       aa.checkSettled(op, canBreak);
       _adjSSsearch.n = aa.plain() ? j + 1 : 0;
-      _adjSSsearch.byTol = *canBreak && j + 1 > minSS;
+      _adjSSsearch.byTol = ssByTol(*canBreak, j + 1, minSS);
       if (*canBreak){
         return 0;
       }
@@ -5605,7 +5607,7 @@ extern "C" void solveSSinfLargeDur(int *neq,
       }
       // 7 converged periods, or every one when minSS is smaller
       if (j + 1 >= minSS && (nDup >= 7 || nDup == j + 1)) {
-        _adjSSsearch.byTol = nDup < j + 1 && j + 1 > minSS;
+        _adjSSsearch.byTol = ssByTol(nDup < j + 1, j + 1, minSS);
         ranOut = 0;
         break;
       }
