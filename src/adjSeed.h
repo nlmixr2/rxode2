@@ -337,7 +337,11 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
   A.xBlk.clear(); A.xNBlk = 0;
   if (nDir <= 0 || nBase <= 0 || tan == NULL) return;
-  if (A.pairNDir <= 0) { rk4sPairOff(A); A.pairNBase = nBase; if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; } }
+  if (A.pairNDir <= 0) {
+    // (output seeds set before the blocks, nDir = 0 with hess = 2, are kept)
+    if (!(A.pairSeedCover && A.pairNBase == nBase)) { rk4sPairOff(A); A.pairNBase = nBase; }
+    if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; }
+  }
   else if (A.pairNBase != nBase) return;
   rxMemAssign(adjointSweep, A.xBlk, tan, tan + (size_t)nDir * nBase); A.xNBlk = nDir;
 }
@@ -756,12 +760,18 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
 // The backward over a subject's observations, shared by every fill: with a seed set the one seeded
 // sweep (rk4sSeededSweep), else for each observation record and base state k a reset sweep from the
 // record's step with covector e_k, its gradient written to the rx__sens_ slot out[sensOff + k*np + p].
-template <class StepT, class SeedJ, class Interior, class Fin>
+template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sObsSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep, int nBase,
                           int np, int sensOff, const std::vector<size_t> &boundary, rk4s_dde &dde,
-                          const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin) {
+                          const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin,
+                          StepK stepK = StepK()) {
+  if (rk4sAdj().pairNDir > 0) {
+    // the one-step engines carry no pair state (pc = NULL below): refuse instead of returning NaN pair rows with ok = 1
+    rk4sRefuse(op, ind, nBase, np, sensOff, "pair quadratures are not computed by this adjoint method");
+    return;
+  }
   if (rk4sSeedActive()) {
-    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin);
+    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin, NULL, stepK);
     return;
   }
   std::vector<double> lam(nBase), mu(np);
@@ -888,24 +898,54 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
   pc->oseed = NULL;
   return havePair;
 }
-// What the K-set driver asks for and allocates: pairs, done, all as below; npr pair entries per set, nOut output
-// seeds per observation, kAll sets of them
-struct rk4sSeedKSize {
-  bool pairs, done, all;
-  int npr, nOut, kAll;
-  rk4sSeedKSize(const rk4sAdjSt &A, const rk4sPairCtx *pc) {
-    pairs = A.pairNDir > 0;
-    done = pc != NULL && pc->done;
-    all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
-    npr = pairs ? rk4sPairN(A.pairNDir) : 0;
-    nOut = (pairs || all) ? A.pairNOut : 0;
-    // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
-    kAll = (pairs || all) ? A.seedKMax : 1;
-  }
-};
+// The covers and explicit parameter terms of the K sets' output seeds (nObs x nOut each) at the observations:
+// sum_o seed_o dG_o/d(state, parameter), the companion's output gradients (rk4sSpCover, lsoda_adjoint.cpp).  false when
+// the engine holds no companion.
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu);
+static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const std::vector<int> &obsI,
+                             const rxAdjVec &tObs, const rxAdjVec &zObs, const rxAdjVec &oseed, int nOut,
+                             rxAdjVec &cover, rxAdjVec &exMu) {
+  std::fill(exMu.begin(), exMu.begin() + (size_t)K * np, 0.0);
+  for (int k = 0; k < K; ++k)
+    for (int o = 0; o < nObs; ++o) {
+      if (!rk4sSpCover(obsI[o], tObs[o], &zObs[(size_t)o * neq], &oseed[((size_t)k * nObs + o) * nOut],
+                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np])) return false;
+    }
+  return true;
+}
+// outCov: form the output seeds' covers (rk4sSeedOutCover); false, with a warning, when the engine cannot
+static bool rk4sSeedOutCoverOk(bool outCov, int id, int K, int nObs, int nBase, int np, int neq,
+                               const std::vector<int> &obsI, const rxAdjVec &tObs, const rxAdjVec &zObs,
+                               const rxAdjVec &oseed, int nOut, rxAdjVec &cover, rxAdjVec &exMu) {
+  if (!outCov || rk4sSeedOutCover(K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) return true;
+  rxSolveWarnPush(id,
+    "adjoint sensitivities declined: output seeds need the Jacobian companion with its output gradients");
+  return false;
+}
+// outCov: add the output seeds' explicit parameter terms exMu to the K sets' gradients
+static inline void rk4sSeedAddExMu(bool outCov, std::vector<double> &grad, const rxAdjVec &exMu, int K, int np) {
+  if (!outCov) return;
+  for (size_t q = 0; q < (size_t)K * np; ++q) grad[q] += exMu[q];
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
+// The pair / output-seed mode of one rk4sSeedKSets call
+struct rk4sSeedKMode {
+  bool pairs, done, all, outCov;
+  int npr, nOut;
+};
+static inline rk4sSeedKMode rk4sSeedKModeOf(const rk4sAdjSt &A, const rk4sPairCtx *pc) {
+  rk4sSeedKMode m;
+  m.pairs = A.pairNDir > 0;
+  m.done = pc != NULL && pc->done;
+  m.npr = m.pairs ? rk4sPairN(A.pairNDir) : 0;
+  m.all = (m.pairs || A.pairSeedCover) && pc != NULL && pc->all;
+  // an engine without pair state (the one-step engines) forms the covers of output seeds itself (rk4sSpCover)
+  m.outCov = pc == NULL && A.pairSeedCover && A.pairNOut > 0 && !m.pairs;
+  m.nOut = (m.pairs || m.all || m.outCov) ? A.pairNOut : 0;
+  return m;
+}
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
                           rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
@@ -913,14 +953,17 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
   rk4sAdjSt &A = rk4sAdj();
-  const rk4sSeedKSize sz(A, pc);
-  const bool pairs = sz.pairs, done = sz.done, all = sz.all;
-  const int npr = sz.npr, nOut = sz.nOut, kAll = sz.kAll;
+  const rk4sSeedKMode md = rk4sSeedKModeOf(A, pc);
+  const bool pairs = md.pairs, done = md.done, all = md.all, outCov = md.outCov;
+  const int npr = md.npr, nOut = md.nOut;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
   // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone (also
-  // for output seeds without pairs, rxode2AdjPairSet(nDir = 0, hess = 2))
-  if (A.pairSeedCover && !all) return;
+  // for output seeds without pairs, rxode2AdjPairSet(nDir = 0, hess = 2); outCov: the engine applies those)
+  if (A.pairSeedCover && !all && !outCov) return;
+  // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
+  const int kAll = (pairs || all || outCov) ? kMax : 1;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)kAll * nObs * nOut);
+  rxAdjVec exMu((size_t)(outCov ? kMax : 0) * np);   // the output seeds' explicit parameter terms, per set
   std::vector<double> grad, g(np), prow((size_t)kAll * npr), porow(npr);
   int nPrev = 0;
   bool havePair = false;
@@ -933,8 +976,12 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
+    // declined: the subject stays not ok (the callback is not told)
+    if (!rk4sSeedOutCoverOk(outCov, ind->id, K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover,
+      exMu)) break;
     havePair = rk4sSeedKRunPass(K, pkSet, pairSet, all, merge, nObs, nBase, nOut, pc, obsI, cover, cv, oseed,
                                 g, grad, prow, porow, runSet, runSets);
+    rk4sSeedAddExMu(outCov, grad, exMu, K, np);
     // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
     if (!rk4sAllFinite(grad)) break;
     nPrev = K;
@@ -1290,12 +1337,22 @@ extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS) {
   rxode2AdjPairSet(tan.data(), NULL, NULL, nBlk, nBase, nBase, 0, 0, 3);
   return R_NilValue;
 }
+// The R-level pair hook asks for output seeds only (no pair directions, hess = 2, outputs present)
+static inline bool rxAdjPairSeedsOnly(int nDir, int nsub, SEXP dimS) {
+  return nDir == 0 && nsub > 0 && Rf_length(dimS) == 4 && INTEGER(dimS)[3] == 2 && INTEGER(dimS)[2] > 0;
+}
 // R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based
 // recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess).  The rows start NaN.
 extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP nsubS) {
   const int nDir = Rf_length(parS), nsub = Rf_asInteger(nsubS);
   rk4sAdjSt &A = rk4sAdj();
   rk4sPairOff(A);
+  if (rxAdjPairSeedsOnly(nDir, nsub, dimS)) {
+    // output seeds only: no pair rows, the K sets' covers come from the seeds (rxode2AdjPairSet with nDir = 0, hess =
+    // 2)
+    rxode2AdjPairSet(NULL, NULL, NULL, 0, INTEGER(dimS)[0], INTEGER(dimS)[0], 0, INTEGER(dimS)[2], 2);
+    return R_NilValue;
+  }
   if (nDir <= 0 || nsub <= 0 || Rf_length(tanS) % nDir != 0 || Rf_length(dimS) != 4) return R_NilValue;
   const int nBase = Rf_length(tanS) / nDir;
   const int *t = INTEGER(tanS), *dm = INTEGER(dimS);
