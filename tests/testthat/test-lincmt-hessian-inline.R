@@ -58,6 +58,7 @@ rxTest({
     for (v in list(NULL, 1000L)) {
       attr(ptr, "layoutVersion") <- v
       .Call(`_rxode2_iniRxode2lincmtPtrs`, ptr)
+      expect_false(.Call(`_rxode2_rxode2lincmtLinked`)[10]) # the flag every read asks
       expect_equal(as.data.frame(rxSolve(m, p, ev)), ref)
     }
   })
