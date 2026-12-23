@@ -88,6 +88,7 @@ struct lsAdjWB { int w; double a; };
 typedef std::vector<lsAdjWB, rxAdjAlloc<lsAdjWB, true> > lsAdjWBV;   // the heap kind
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
+  double shift = 0.0;         // the model's clock there (ind->curShift)
   std::vector<double> y0;     // base state at segment start (post-event, yh[1])
   size_t stepBegin, stepEnd;  // [begin,end) range into lsAdjSteps
   // the events at this segment's start time (the interior events that opened it)
@@ -410,6 +411,10 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
   lsAdjSeg s;
   s.t0 = _rxC(tn);
+  // the solver restarts after a reset on the model's clock (handleEvid3()); the segment starts where the reset record
+  // is, on the records' times
+  if (T.ind != NULL) s.shift = T.ind->curShift;
+  s.t0 += (T.segs.empty() ? 0.0 : T.segs.back().shift) - s.shift;
   s.h0 = _rxC(h);
   rxMemAssign(adjointSweep, s.y0, _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
   s.stepBegin = s.stepEnd = T.steps.size();
