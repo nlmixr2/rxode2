@@ -12,7 +12,12 @@ rxTest({
       if (is.list(.d$d)) vapply(.d$d, function(.e) rxFromSE(.e), "") else .d$d
     }
     .val <- function(x, t, history = "moves", eka = 0.3, tlast = function(...) 2, tad0 = function(...) t - 2) {
-      vapply(.tx(x, history), function(.e) as.numeric(eval(str2lang(.e), list(M_PI = pi, Rx_pow_di = `^`, Rx_pow = `^`))), 0, USE.NAMES = FALSE)
+      vapply(
+        .tx(x, history),
+        function(.e) as.numeric(eval(str2lang(.e), list(M_PI = pi, Rx_pow_di = `^`, Rx_pow = `^`))),
+        0,
+        USE.NAMES = FALSE
+      )
     }
     # against the closed form
     expect_equal(.val("exp(eka - 0.05*t)", 7), exp(0.3 - 0.35) * c(-0.05, 0.05^2, -0.05^3))
@@ -28,6 +33,21 @@ rxTest({
     expect_equal(.val("ifelse(t < 3, 1, exp(-0.1*t))", 2), c(0, 0, 0))
     expect_equal(.val("ifelse(t < 3, 1, exp(-0.1*t))", 4), exp(-0.4) * c(-0.1, 0.01, -0.001))
     expect_equal(.val("1 - max(t, 3)*0.01", 4), c(-0.01, 0, 0))
+    # one switch inside another expression's && and alone
+    expect_null(.tx("1 - 0.3*(t > 3 && t < 9) - 0.1*(t > 3)"))
+    # step functions, %% and abs()
+    for (.f in c("1 - 0.05*floor(t/3)", "ceil(t/3)", "round(t/3)", "trunc(t/3)", "sign(t - 3)")) {
+      expect_null(.tx(.f))
+    }
+    expect_equal(.val("exp(-0.1*(t %% 24))", 31), exp(-0.7) * c(-0.1, 0.01, -0.001))
+    expect_equal(.val("abs(t - 3)^2", 1), c(-4, 2, 0))
+    expect_equal(.val("abs(t - 3)", 5), c(1, 0, 0))
+    expect_true(is.na(.tx("exp(atan2(t, 2))")))
+    expect_null(.rxTimeJump(.sym("exp(-0.1*t)")))
+    .j <- .rxTimeJump(.sym("1 - 0.3*(t > 4) + floor(t/3)"))
+    .j <- rxFromSE(.j)
+    .j <- vapply(c(3.5, 3.9, 4.1, 6.1), function(t) as.numeric(eval(str2lang(.j))), 0)
+    expect_equal(length(unique(.j)), 3L)
     # no time in it
     expect_null(.tx("exp(eka)*wt"))
     expect_false(.rxTimePartials(.sym("exp(eka)*wt"))$history)
@@ -39,6 +59,10 @@ rxTest({
     }
     expect_equal(.val("exp(-0.05*tlast())", 7), exp(-0.1) * c(-0.05, 0.05^2, -0.05^3))
     expect_true(is.na(.tx("exp(-0.05*tlast0())")))
+    # read at the dose's record: the dose times move, the time does not
+    expect_equal(.val("exp(-0.05*tad0())", 7, "only"), exp(-0.25) * c(0.05, 0.05^2, 0.05^3))
+    expect_equal(.val("exp(-0.05*tad())", 7, "only"), exp(-0.25) * c(0.05, 0.05^2, 0.05^3))
+    expect_null(.tx("exp(-0.05*t)", "only"))
     # they stay: slope 1
     expect_equal(.val("exp(-0.05*tad())", 7, "fixed"), exp(-0.25) * c(-0.05, 0.05^2, -0.05^3))
     expect_equal(.val("exp(-0.05*tad0())", 7, "fixed"), exp(-0.25) * c(-0.05, 0.05^2, -0.05^3))
