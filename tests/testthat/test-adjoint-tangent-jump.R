@@ -686,9 +686,52 @@ rxTest({
     }
   })
 
-  test_that("steady state: declined with an eta in a modifier, unchanged without one", {
+  test_that("steady state: an eta in each modifier, for every engine", {
+    # (one interval of the regimen is a list of the same entries: boluses, starts, stops, and the infusions that run)
+    .me <- c(.tjM, "ros4s", "radauiia5s")
+    .fd <- function(base, dirs, cs, e, me = .me) {
+      .r <- .tjBoth(
+        base,
+        dirs,
+        cs,
+        .tjEv(e),
+        fd = TRUE,
+        fwd2 = FALSE,
+        me = me,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 20000L
+      )
+      expect_equal(as.integer(.r$ok), 1L, info = base)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = paste(deparse(as.data.frame(e)[1, ]), collapse = ""))
+    }
+    .fl <- paste0(.tjOne, .tjF, .tjL)
+    .ce <- c("tcl", "tF", "tlag", "eta.F", "eta.lag")
+    .pre <- et(amt = 50, cmt = "cent")
+    for (.s in 1:3) {
+      .fd(.fl, c("eta.F", "eta.lag"), .ce, et(.pre, time = 0.6, amt = 30, cmt = "cent", ss = .s, ii = 6))
+      # shorter and longer than the interval, and as long as it
+      for (.d in c(2, 6, 14)) {
+        .fd(.fl, c("eta.F", "eta.lag"), .ce, et(.pre, time = 0.6, amt = 60, dur = .d, cmt = "cent", ss = .s, ii = 6))
+      }
+      .fd(.fl, c("eta.F", "eta.lag"), .ce, et(.pre, time = 0.6, amt = 60, rate = 25, cmt = "cent", ss = .s, ii = 6))
+    }
+    .fd(
+      paste0(.tjOne, .tjR, .tjL),
+      c("eta.r", "eta.lag"),
+      c("tcl", "trate", "tlag", "eta.r", "eta.lag"),
+      et(amt = 60, rate = -1, cmt = "cent", ss = 1, ii = 6)
+    )
+    .fd(
+      paste0(.tjOne, .tjD, .tjL),
+      c("eta.d", "eta.lag"),
+      c("tcl", "tdur", "tlag", "eta.d", "eta.lag"),
+      et(amt = 60, rate = -2, cmt = "cent", ss = 2, ii = 6)
+    )
+  })
+
+  test_that("steady state without an eta in a modifier", {
     .ss <- .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6))
-    .tjDeclined(paste0(.tjOne, .tjF), .E, c(.t0, "tF", .E), .ss, why = "steady-state")
     .tjExpect("theta in f()", paste0(.tjOne, "\nf(cent) <- exp(tF)"), "eta.cl", c(.t0, "tF", "eta.cl"), .ss)
     .tjExpect("no modifier", .tjOne, "eta.cl", c(.t0, "eta.cl"), .ss)
   })
@@ -706,14 +749,12 @@ rxTest({
     .r <- .tjBoth(paste0(.tjOne, .ft), .EL[-1], .FL[-5], .two, fd = TRUE, fwd2 = FALSE)
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
-    .tjDeclined(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fwd2 = FALSE, why = "steady-state")
-    # served, and right, where there is a term
+    .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fd = TRUE, fwd2 = FALSE)
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
     .r <- .tjBoth(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .two, fd = TRUE, fwd2 = FALSE)
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
-    # the model decides, not the values: also with a covariate that is 0 throughout
-    .ss$WT <- 0
-    .tjDeclined(paste0(.tjOne, .f), .E[-1], c(.t0, "tF", "eta.F"), .ss, fwd2 = FALSE, why = "steady-state")
   })
 
   test_that("a tangent state left out: declined where a dose moves the tangents, right elsewhere", {
@@ -744,7 +785,7 @@ rxTest({
     )
   })
 
-  test_that("dosed copies of the tangents: a modeled steady-state infusion as long as ii is declined", {
+  test_that("dosed copies of the tangents: a steady-state infusion is declined", {
     .b <- "cl <- exp(tcl + eta.cl); v <- exp(tv); d/dt(cent) <- -cl / v * cent; dur(cent) <- exp(tdur + eta.d)"
     .z <- .adjDoseZText(.b, "eta.d", "infusion")$txt
     .o <- c(3, 9, 14, 24)
@@ -758,7 +799,7 @@ rxTest({
       utils::capture.output(.g <- do.call(rxSolveAdjointSeeded, c(list(.z, .ev, .p, "tdur", list(list(.C))), .tjCtl)))
       as.integer(.g$ok)
     }
-    expect_equal(.ok(3), 1L)
+    expect_equal(.ok(3), 0L)
     expect_equal(.ok(15), 0L)
   })
 
