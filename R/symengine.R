@@ -5543,7 +5543,9 @@ local({
 #'   with respect to the parameters of the delay exist.  They hold for one
 #'   delay per subject: a model that reads them is refused when the delay
 #'   depends on time or, while solving, on a covariate that changes within a
-#'   subject.  `FALSE` (the default) leaves the delay out; it is right for a
+#'   subject.  Only the lag is covered: a parameter that is also in `rate()` or
+#'   `dur()` of a `linCmt()` dose gets the lag's part of its derivative.
+#'   `FALSE` (the default) leaves the delay out; it is right for a
 #'   caller that adds the derivative of the delay itself.
 #' @param timeSwitch When `TRUE`, a comparison of time with an expression of
 #'   the parameters (`t >= exp(ltsw)`) is loaded as a comparison with an

@@ -205,6 +205,13 @@ rxTest({
     )
   })
 
+  test_that("a lag read behind a comparison, in a suppressed line, is found", {
+    read <- "(OCC==1)*linCmtB(rx__PTR__,t,2,1,1,-3,-3,1,cl,v,0,0,0,0,ka,exp(tlag)*WT);"
+    for (lhs in c("rx_e=", "rx_e~")) {
+      expect_length(.rxLinCmtDoseTimeReads(paste0(lhs, read)), 1L)
+    }
+  })
+
   test_that("rxS() has no delay argument unless it is asked for", {
     base <- rxode2(paste(c(pk, "cp <- linCmt(cl, v, ka)"), collapse = "\n"))
     cpSE <- get("cp", envir = rxS(base, promoteLinSens = TRUE))

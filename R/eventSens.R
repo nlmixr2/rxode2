@@ -919,7 +919,7 @@
   .constEnv <- .rxLinCmtConstEnv(norm)
   .ret <- list()
   for (.line in .lines) {
-    .rhs <- sub("^[^=]*=(.*);$", "\\1", .line)
+    .rhs <- sub("^[^=~]*[=~](.*);$", "\\1", .line)
     .expr <- tryCatch(str2lang(.rhs), error = function(e) NULL)
     if (is.null(.expr)) {
       next
