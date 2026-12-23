@@ -25,6 +25,10 @@
   with a reason: with an eta in a modifier, steady-state doses, second-order rows, an ODE that reads the dose history
   (`tad()`, `tlast()`, ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
 
+- `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval
+  are formed; they were wrong unless the duration was a multiple of the interval.  A lagged steady-state infusion of a
+  fixed duration whose `f()` changes between its record and its landing is declined instead of wrong.
+
 - `method = "dop853s"`, `"ros4s"` and `"radauiia5s"`: a seeded adjoint reverses the dosing records with the same rule as
   `"liblsodaadj"`, so tangent states `rx_as_<state>_<eta>` move at the doses with the event sensitivities there too and
   need no dosed copies.  Records these methods refused or got wrong are served for the states' own gradients as well: a
