@@ -91,7 +91,7 @@ struct rk4sTanEng : rk4sTan {
     return i;
   }
   // takes what the list serves, or the solve did not apply, out of the engine's own records
-  void take(std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) const {
+  void take(std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
     for (rk4s_dose &d : doses) {
       if (d.type != 13) continue;
       bool own; d.src = entryOf(d, own);
