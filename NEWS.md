@@ -2,6 +2,7 @@
 
 ## Deprecations
 
+<<<<<<< HEAD
 - Forward event sensitivities of all orders now follow a modeled `rate()` /
   `dur()` that changes while its infusion runs (a covariate, the time or the
   state), as the plain solve does since #1586; before, a solve with sensitivities
@@ -11,6 +12,8 @@
 
 - `eventSens = "fd"` sensitivities are now reset at replace, multiply and compartment-off records, as with `"jump"`;
   finite differences of the dose parameters do not give these.
+=======
+>>>>>>> ab97f68f6 (NEWS: list the fd record resets under bug fixes)
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -719,6 +722,7 @@
 
 ## Bug fixes
 
+<<<<<<< HEAD
 * Forward event sensitivities (`eventSens = "jump"`) are now right when `alag()`
   depends on a parameter only through `delay()` and `f()` reads the dose times;
   at the stop of a data duration whose `alag()` reads `delay()`; for an infusion
@@ -727,6 +731,10 @@
   `delay()` in the right-hand side and an `f()` that reads a state.  A
   `calcSens2` parameter that is not in `calcSens` gives a message.
 
+=======
+- `eventSens = "fd"` sensitivities are now reset at replace, multiply and compartment-off records, as with `"jump"`;
+  finite differences of the dose parameters do not give these.
+>>>>>>> ab97f68f6 (NEWS: list the fd record resets under bug fixes)
 - Event sensitivities (`eventSens = "jump"`) of an `alag()` that reads the time or `delay()` are now right after a fixed-rate infusion, or a fixed-duration one with `doseAtRecord = TRUE`, stops; the stop read the lag's derivative at its own time instead of its start's (#2780).
 
 - A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).
