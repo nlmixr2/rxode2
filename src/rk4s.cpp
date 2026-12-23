@@ -460,18 +460,66 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
   if (!F.isDur && F.fOn != 0.0) F.dfW = -dR * (t - F.tOn) / F.fOn;
 }
 
-// Model initial conditions y(0) = g(theta): the d g/dtheta block
-// (rx__adjDx0_k_p__, k*np+p) evaluated at the subject's first time t0, or empty
-// when no initial condition depends on a calcSens parameter.  The adjoint adds
-// lambda^T dX0/dp wherever the state takes its initial condition: the window
-// start, and every reset (which restores it).
+// Puts the subject where the forward solve evaluated its initial conditions, for
+// a scope: the covariates of the start (rec < 0: rxIniCovStart()) or of the reset
+// at sorted record rec (handleEvid3()), held against the reload of the function called in
+// it, and at `t` the time 0 that inis() reads.
+struct rk4sIniScope {
+  rx_solving_options_ind *ind; int idx0, in0; double t;
+  rk4sIniScope(rx_solving_options_ind *ind_, int cSub, int rec) :
+    ind(ind_), idx0(ind_->idx), in0(ind_->_update_par_ptr_in), t(-ind_->curShift) {
+    if (rec < 0) {
+      ind->idx = 0;
+      rxIniCovStart(ind, &rx_global);
+    } else {
+      ind->idx = rec;
+      _update_par_ptr(NA_REAL, cSub, &rx_global, rec);
+    }
+    ind->_update_par_ptr_in = 1;
+  }
+  ~rk4sIniScope() { ind->_update_par_ptr_in = in0; ind->idx = idx0; ind->cacheME = 0; }
+};
+
+// f(b, scope) for every set of initial conditions the subject takes: b = 0 the
+// start of the solve, b = r the r-th reset in record order.
+template <class F> static inline void rk4sEachIni(rx_solving_options_ind *ind, int cSub, F f) {
+  int b = 0;
+  { rk4sIniScope at(ind, cSub, -1); f(b++, at); }
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    if (getEvid(ind, ind->ix[i]) != 3) continue;
+    rk4sIniScope at(ind, cSub, i); f(b++, at);
+  }
+}
+
+// Model initial conditions y(0) = g(theta): the d g/dtheta blocks
+// (rx__adjDx0_k_p__, k*np+p), one per set of rk4sEachIni() (a reset reads its own
+// record's covariates), or empty when no initial condition depends on a calcSens
+// parameter.  The adjoint adds lambda^T dX0/dp wherever the state takes its
+// initial condition: the window start, and every reset (which restores it).
 static inline void rk4sIniDx0(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
-                              double t0, int eff, int nBase, int np, rxAdjVec &dx0) {
+                              int eff, int nBase, int np, rxAdjVec &dx0) {
   dx0.clear();
   if (op->adjDx0Off < 0) return;
   std::vector<double> a(eff, 0.0);
-  calc_lhs(cSub, t0, a.data(), ind->lhs);
-  rxAdjAssign(dx0, ind->lhs + op->adjDx0Off, ind->lhs + op->adjDx0Off + nBase * np);
+  const size_t len = (size_t)nBase * np;
+  rk4sEachIni(ind, cSub, [&](int b, const rk4sIniScope &at) {
+    calc_lhs(cSub, at.t, a.data(), ind->lhs);
+    rxAdjResize(dx0, (b + 1) * len);
+    std::copy_n(ind->lhs + op->adjDx0Off, len, dx0.begin() + b * len);
+  });
+}
+
+// the block of the r-th reset (r = 0: the start) in rk4sIniDx0()'s dx0
+static inline const double *rk4sIniBlock(const double *dx0, int r, int nBase, int np) {
+  return dx0 == NULL ? NULL : dx0 + (size_t)r * nBase * np;
+}
+
+// the resets among the subject's first `upTo` sorted records with a time <= t
+static inline int rk4sResetsTo(rx_solving_options_ind *ind, int upTo, double t = R_PosInf) {
+  int r = 0;
+  for (int i = 0; i < upTo; ++i)
+    if (getEvid(ind, ind->ix[i]) == 3 && ind->timeThread[ind->ix[i]] <= t + 1e-9) ++r;
+  return r;
 }
 
 static inline void rk4sAddIni(const double *dx0, const double *lam, double *mu, int nBase, int np) {
@@ -547,13 +595,12 @@ template <class Ev> static inline void rxAdjJumpPre(std::vector<Ev> &ev, const d
 }
 
 // dF/dp at t0 for the dose duals: dF[0] with the integration's newind, dF[1] with
-// newind = 1 (the subject's first record; a modeled f() may read it).  ind->lhs
-// was just evaluated at t0 when dx0 was (lhsStale = dx0 empty).
+// newind = 1 (the subject's first record; a modeled f() may read it).
 static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
-                                 double t0, int nBase, int np, bool lhsStale, rxAdjVec *dF) {
+                                 double t0, int nBase, int np, rxAdjVec *dF) {
   if (op->adjDfOff < 0) return;
   std::vector<double> a(rxEffNeq(ind, op), 0.0);
-  if (lhsStale) calc_lhs(cSub, t0, a.data(), ind->lhs);
+  calc_lhs(cSub, t0, a.data(), ind->lhs);
   rxAdjAssign(dF[0], ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase * np);
   int ni0 = ind->_newind;
   ind->_newind = 1;
@@ -574,11 +621,16 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
   if (rk4sSeedActive()) return;   // (a seeded solve has no output slots; the subject stays declined)
   double t0 = getAllTimes(ind, 0);
   rxAdjVec dx0, dF[2];   // dF[1]: the first record's dF/dp (newind = 1)
-  rk4sIniDx0(op, ind, cSub, t0, rxEffNeq(ind, op), nBase, np, dx0);
-  rk4sIniOnlyDf(op, ind, cSub, t0, nBase, np, dx0.empty(), dF);
+  rk4sIniDx0(op, ind, cSub, rxEffNeq(ind, op), nBase, np, dx0);
+  rk4sIniOnlyDf(op, ind, cSub, t0, nBase, np, dF);
   int first = (rxNewindFirst(ind) == 2);   // slot 0, or 1 after the evid 9 start
   rxAdjVec s(nBase * np, 0.0);
-  if (!dx0.empty()) s = dx0;
+  int nReset = 0;
+  auto restart = [&]() {
+    if (!dx0.empty()) std::copy_n(rk4sIniBlock(dx0.data(), nReset, nBase, np), s.size(), s.begin());
+    else rxAdjAssign(s, s.size(), 0.0);
+  };
+  restart();
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
     if (isObs(ev)) {
@@ -587,8 +639,8 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
       continue;
     }
     if (ev == 3) {
-      if (dx0.empty()) rxAdjAssign(s, s.size(), 0.0);
-      else s = dx0;
+      ++nReset;
+      restart();
       continue;
     }
     if (isDose(ev)) rk4sIniOnlyDose(op, ind, i, ev, t0, dF[i == first], s, nBase, np);
@@ -676,7 +728,8 @@ static bool rk4sApplySsRows(const rk4sSsMats *S, int z, std::vector<double> &lam
 //   additive (dPhi/dy = I): lambda unchanged; mu += amt * dF/dp * lambda[c].
 //   reset    (Phi = inits) : dPhi/dy = 0        -> lambda := 0; a parameter-
 //                            dependent model initial condition first adds
-//                            mu += lambda_n+^T dX0/dp (dx0, k*np+p, or NULL).
+//                            mu += lambda_n+^T dX0/dp (dx0: rk4sIniDx0(), its
+//                            block d.src, the reset's number; or NULL).
 //   replace  (state c := v): row c is 0         -> lambda[c] := 0.
 //   multiply (state c *= a): diag c is a        -> lambda[c] *= a.
 //   rate     (type 9, rate into c changes by amt at a lagged time): lambda
@@ -754,7 +807,7 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       break;
     }
     case 3:
-      rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
+      rk4sAddIni(rk4sIniBlock(dx0, d.src, nBase, np), lamR.data(), muR.data(), nBase, np);
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
@@ -10108,7 +10161,8 @@ struct rk4sSsPath {
 };
 // Whether the solved state Y is the steady state, which (I - M)^-1 and J^-1 need; if not, follow the search
 // (rk4sSsPath) or decline.  It is when the Newton step d to the steady state is small against the solve's tolerances
-// (which stops at a small change per period, not at a small distance)
+// (which stops at a small change per period, not at a small distance).  A search that the tolerance ended later than it
+// could have is taken as the steady state without this (adjSsSearch::byTol)
 static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const double *d, int n) {
   for (int i = 0; i < n; ++i) {
     const double rel = std::max(1e-6, 100.0 * std::max(op->ssRtol[i], op->rtol2[i]));
@@ -10435,6 +10489,7 @@ struct rk4sSsIc {
   // whether the constant state of E is the steady state (J: factored by contFactor)
   bool contNear(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E, const double *J,
                 const int *piv, const std::vector<char> &unread) const {
+    if (E.search.byTol) return true;   // (the number of periods is not fixed: the steady state's derivative)
     if (_rxAdjLagDydt == NULL || E.infCmt < 0 || E.infCmt >= nBase || (int)E.y.size() < nBase) return true;
     std::vector<double> f(nBase); rxAdjVec wy, wd;
     {
@@ -10522,7 +10577,7 @@ struct rk4sSsIc {
     const std::vector<char> unread = rk4sSsUnread(A.data(), nBase);
     const bool still = periodEnd(ind, E, Y, end, unread, D);
     if (!still && !rk4sSsSingular(A.data(), nBase, unread)) {
-      const int near = nearRows(op, Y, end, D, A, b, unread, S);
+      const int near = nearRows(op, Y, end, D, A, b, unread, S, E.search.byTol);
       if (near != 0 || E.search.n == 0) return near > 0;
     }
     rxAdjAssign(S, rowsSize(keep), 0.0);
@@ -10543,17 +10598,19 @@ struct rk4sSsIc {
     }
     return still;
   }
-  // S = (I - M)^-1 b (A = I - M) if Y is the steady state: 1; 0: it is not, -1: failed.  end + D: one period after Y
+  // S = (I - M)^-1 b (A = I - M) if Y is the steady state or the tolerance ended the search (byTol: the periods are
+  // not a fixed number, so reversing them gives the slope of one step of a staircase): 1;
+  // 0: it is not, -1: failed.  end + D: one period after Y
   int nearRows(rx_solving_options *op, const std::vector<double> &Y, const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
-               const std::vector<char> &unread, rxAdjVec &S) {
+               const std::vector<char> &unread, rxAdjVec &S, bool byTol) {
     std::vector<double> d(nBase, 0.0);   // the Newton step to the steady state
     std::vector<int> piv(nBase);
     for (int i = 0; i < nBase; ++i) if (unread[i]) A[i*nBase+i] = 1.0; else d[i] = end[i] + D[i] - Y[i];
     if (!luFactor(A.data(), nBase, piv.data())) return -1;
     luSolve(A.data(), nBase, piv.data(), d.data());
     for (int i = 0; i < nBase; ++i) if (unread[i]) d[i] = 0.0;
-    if (!rk4sSsNear(op, Y.data(), d.data(), nBase)) return 0;
+    if (!byTol && !rk4sSsNear(op, Y.data(), d.data(), nBase)) return 0;
     rxAdjResize(S, rowsSize(false));   // (nothing of the start is left)
     solveRows(A, piv, b, unread, S);
     return 1;
@@ -10876,7 +10933,7 @@ struct rk4sSsIc {
              const rksTableau &Tss_, int nBase_, int np_, size_t nStep,
              std::vector<rk4s_ss1Ev> *ss1Evs = NULL) {
     init(op, fxOff, fpOff, eff, Tss_, nBase_, np_);
-    rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0);
+    rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0);
     haveMono = false; haveCont = false;
     setSolve(cSub, ind, op, ss1Evs, ss1Steps_);
     ssRec = ssRec_; ss1Steps = ss1Steps_; boundarySs1 = boundarySs1_;
@@ -11149,7 +11206,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   }
   }
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
   std::vector<int> cpOff(blk.nb + 1, 0);   // the coupling entries by block (the pattern lists them by row)
@@ -11533,7 +11590,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
     }
   }
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
   std::vector<int> cpOff(blk.nb + 1, 0);
@@ -11710,7 +11767,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, n, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
   int sMax = 1;   // the most stages any step has (a high-order primary has up to 35)
@@ -11950,7 +12007,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                          // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   // Infusion duals: the in-window forcing quadrature and the off-boundary
   // (moving-boundary) transversality, per step and compartment.
@@ -12444,7 +12501,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           }
         }
         if (_evCur == 3) {                                  // reset -> lambda := 0
-          rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = 0; _d.amt = 0.0; _d.type = 3;
+          rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = 0; _d.amt = 0.0; _d.type = 3; _d.src = rk4sResetsTo(ind, i + 1);
           doseRec.push_back(_d);
           rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
         } else if (isDose(_evCur)) {

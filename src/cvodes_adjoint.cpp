@@ -854,7 +854,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   }
 
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, t0, eff, nBase, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   // The backward from observation oi for nk starting costates: seedOf(k, lam) fills the costate of the
   // observed state (e_k, or a seed callback's covector), put(k, g) takes its gradient (np).  false: the
@@ -865,7 +865,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     // A reset processed before the observation zeroes the costate (dy_k(ti)/dp
     // depends only on the post-reset window), so the sweep only needs to reach
     // the most recent such reset; below tReset the costate is 0 and mu is frozen.
-    double tStop = t0; int stopSeq = 0;
+    double tStop = t0; int stopSeq = 0, nReset = 0;   // nReset: that reset's number (0: the start)
+    for (size_t r = 0; r < resetT.size(); ++r) if (resetSeq[r] < si) nReset = (int)r + 1;
+    const double *dx0R = rk4sIniBlock(dx0P, nReset, nBase, np);
     for (size_t r = 0; r < resetT.size(); ++r)
       if (resetSeq[r] < si && resetSeq[r] > stopSeq) {
         tStop = resetT[r]; stopSeq = resetSeq[r];
@@ -992,7 +994,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       // tStop is t0 or a reset; either way the state there is the initial condition
       for (int p = 0; p < np; ++p) {
         double ini = 0.0;
-        if (dx0P) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0P[q * np + p];
+        if (dx0R) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0R[q * np + p];
         gV[p] = NV_Ith_S(B, nBase + p) + ini;
       }
       // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,
