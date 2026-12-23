@@ -20,7 +20,7 @@ static tapeFn_t lcTape = NULL;
 static rxLcAdjCb_t adjFn = NULL;
 static void *adjCtx = NULL;
 // the dosing records of the subject this thread solves, in the order of the solve: the record, whether the solve skipped
-// it, and the f() it applied (NA for an infusion)
+// it, and the f() it applied (NA for the stop of an infusion)
 struct rxLcRec { int raw; bool skip; double f; };
 typedef std::vector<rxLcRec> rxLcRecs;
 RX_TLS_OBJ(static, rxLcRecs, recs);
@@ -88,7 +88,13 @@ void rxLcAdjAfter(rx_solving_options_ind *ind, double t, double *yp) {
   if (adjFn == NULL || evid < 100 || recs.empty() || recs.back().raw != raw || recs.back().skip) return;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  if (whI != EVIDF_NORMAL && whI != EVIDF_REPLACE && whI != EVIDF_MULT) return;
+  // an infusion's start too: its rate or length holds f() (the stop of a fixed one has no f() of its own)
+  if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
+    if (!(getDose(ind, raw) > 0)) return;
+  } else if (whI != EVIDF_NORMAL && whI != EVIDF_REPLACE && whI != EVIDF_MULT &&
+             whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON) {
+    return;
+  }
   const bool hasF = (ind->op ? ind->op : &op_global)->linCmtOriginMask != 0;
   recs.back().f = hasF ? getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp) : 1.0;
 }
