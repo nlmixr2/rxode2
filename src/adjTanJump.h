@@ -2,7 +2,7 @@
 // state z = (x, T), T_a = dx/deta_a, and the reverse of it.  The forward solve moves the eta tangents T with the event
 // sensitivities (eventSens = "jump", rxode2parseHandleEvid.h); this is the transpose of those jumps and of x's own.
 //
-// Which doses take part is not decided here: the solve writes down each dose and reset as it applies it (rxAdjLog, from
+// Which doses take part is not decided here: the solve writes down each dose and reset as it applies it (rxAdjLog, at
 // ind->applied), and what its steady-state solve left running and pushed.  A dose that is not in that list (cancelled
 // by a reset, a steady-state dose or a switched-off compartment) has no term, whatever the event table says of it.
 // rxAdjRecList::build() walks the list once and is the only place that reads event identifiers.
@@ -180,21 +180,23 @@ struct rxAdjTanWin {
   }
 };
 
-// The doses and resets of one solve in the order they were applied (rx_solving_options_ind.applied)
+// The doses and resets of one solve in the order they were applied.  The engine owns the log (with its other records of
+// the solve, so that they are kept or moved together); the subject points at it while it is solved (rxAdjLog::On)
 struct rxAdjHit {
   int raw, c;            // the raw record (negative: a pushed dose, -1 - j) and its compartment
-  double rate, after;    // the rate running there before it, and after it
+  double t, rate, after; // when it was applied, the rate running there before it, and after it
   int push0, push1;      // the doses pushed before it, and at the end of its steady state (-1: it has none)
   rxSsApplied ss;
 };
-struct rxAdjLog {
+struct rxAdjLog : rxApplied {
   std::vector<rxAdjHit> hits;
-  static rxAdjLog &tls() { static thread_local rxAdjLog L; return L; }
+  const rx_solving_options_ind *of = NULL;   // the subject whose solve it holds, once that has ended (NULL: none)
+  rxAdjLog() : rxApplied{hit, 0} {}
   static double rateAt(const rx_solving_options_ind *ind, int c) {
     return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
   }
-  static void add(rx_solving_options_ind *ind, const rxSsApplied *ss) {
-    std::vector<rxAdjHit> &h = tls().hits;
+  static void hit(rxApplied *log, rx_solving_options_ind *ind, double t, const rxSsApplied *ss) {
+    std::vector<rxAdjHit> &h = static_cast<rxAdjLog *>(log)->hits;
     if (ss != NULL) {
       if (!h.empty()) { h.back().push1 = ind->extraDoseN[0]; h.back().ss = *ss; }
       return;
@@ -204,18 +206,21 @@ struct rxAdjLog {
     int wh, c = -1, wh100, whI, wh0;
     if (ev != 3) getWh(ev, &wh, &c, &wh100, &whI, &wh0);
     const double rate = rateAt(ind, c);
-    h.push_back({raw, c, rate, rate, ind->extraDoseN[0], -1, {}});
+    h.push_back({raw, c, t, rate, rate, ind->extraDoseN[0], -1, {}});
   }
-  // on while one subject is solved
+  // on while one subject is solved, or until end(); a solve inside it can have a log of its own
   struct On {
-    rx_solving_options_ind *ind;
-    On(rx_solving_options_ind *i) : ind(i) { tls().hits.clear(); ind->applied = add; }
-    On(const On &) = delete;
-    ~On() {
-      std::vector<rxAdjHit> &h = tls().hits;
-      if (!h.empty()) h.back().after = rateAt(ind, h.back().c);
-      ind->applied = NULL;
+    rxAdjLog &log; rx_solving_options_ind *ind; rxApplied *const prev;
+    On(rxAdjLog &l, rx_solving_options_ind *i) : log(l), ind(i), prev(i->applied) {
+      log.hits.clear(); log.missed = 0; log.of = NULL; ind->applied = &log;
     }
+    On(const On &) = delete;
+    void end() {
+      if (ind == NULL) return;
+      if (!log.hits.empty()) log.hits.back().after = rateAt(ind, log.hits.back().c);
+      log.of = ind; ind->applied = prev; ind = NULL;
+    }
+    ~On() { end(); }
   };
 };
 
@@ -377,7 +382,7 @@ struct rxAdjRecList {
     // One that lasts ii: the one before it ends as it starts.  The solve goes on at the constant rate and pushes no
     // such stop (it does for a longer multiple of ii), but it moves with the duration.  With a lag they meet at the
     // lagged start, where the solve does not stop: nothing moves there with the lag alone
-    const bool full = isSameTime(h.ss.dur, h.ss.ii), ends = full && h.ss.lag == 0.0;
+    const bool full = h.ss.full != 0, ends = full && h.ss.lag == 0.0;
     if (full) flat.push_back((int)W.size());
     for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
       open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
@@ -392,7 +397,7 @@ struct rxAdjRecList {
   bool applied(const rxAdjHit &h, int i) {
     const int raw = h.raw, ev = getEvid(ind, raw);
     const rxAdjHit *s = raw < 0 ? ssOf(raw) : NULL;
-    R[i].t = timeOf(raw); R[i].src = raw >= 0 ? i : s != NULL ? pos[s->raw] : -1;
+    R[i].t = h.t; R[i].src = raw >= 0 ? i : s != NULL ? pos[s->raw] : -1;
     if (R[i].src < 0) return false;
     if (ev == 3) { cut(R[i].t, -1); return true; }
     int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
@@ -406,13 +411,13 @@ struct rxAdjRecList {
       return !in || wh0 != EVID0_REGULAR || jump(i, raw, c, whI);
     return in && (kind >= 0 && getDose(ind, raw) > 0.0 ? start(i, h, c, kind, whI) : stop(i, raw, c));
   }
-  void build(int eff, int first_) {
+  void build(const rxAdjLog &log, int eff, int first_) {
     const int n = ind->n_all_times;
     first = first_; winOk = true; bad = false;
     rxMemAssign(adjointSweep, R, n + ind->extraDoseN[0], rxAdjRec());
     rxMemAssign(adjointSweep, pos, n, -1); rxMemAssign(adjointSweep, y, eff, 0.0);
     for (int i = 0; i < n; ++i) { pos[ind->ix[i]] = i; R[i].src = i; R[i].t = timeOf(ind->ix[i]); }
-    for (const rxAdjHit &h : rxAdjLog::tls().hits) {
+    for (const rxAdjHit &h : log.hits) {
       const int i = h.raw >= 0 ? pos[h.raw] : n - 1 - h.raw;
       order.push_back(i);
       winOk = applied(h, i) && winOk;

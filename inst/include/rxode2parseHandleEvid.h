@@ -3240,7 +3240,6 @@ static inline int handle_evid(int evid, int neq,
     ind->solved = ind->idx;
     return 0;
   }
-  if (ind->applied != NULL) ind->applied(ind, NULL);
   // else if (!ind->doSS) {
   //   rx_solving_options *op = &op_global;
   //   REprintf("handle evid[%d] %d dose at time %f is value %f (ind->ixds: %d; ind->idx: %d; id: %d)\n",
@@ -3249,6 +3248,7 @@ static inline int handle_evid(int evid, int neq,
   // }
   int cmt, foundBad, j;
   double tmp;
+  const double tApplied = xout;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
   if (_esOn() && dLagEs != NULL && ind->cmt >= 0 && ind->cmt < neq) {
     _esTlHist h0 = _esTlHistGet(ind, ind->cmt);
@@ -3260,6 +3260,7 @@ static inline int handle_evid(int evid, int neq,
   // An out-of-range cmt falls through to the bad-dose handling below so
   // handleSS() never indexes InfusionRate[] past its end.
   if (ind->wh0 == EVID0_SSINF && ind->cmt >= 0 && ind->cmt < neq) {
+    if (ind->applied != NULL) ind->applied->add(ind->applied, ind, tApplied, NULL);
     ind->ixds++;
     ind->solved = ind->idx;
     return 1;
@@ -3294,6 +3295,7 @@ static inline int handle_evid(int evid, int neq,
     }
   } else {
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
+    if (ind->applied != NULL) ind->applied->add(ind->applied, ind, tApplied, NULL);
     //if (syncIdx(ind) == 0) return 0;
     if (ind->wh0 == EVID0_OFF) {
       if (ind->idx >= 0) {

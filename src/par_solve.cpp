@@ -6122,21 +6122,22 @@ static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double 
 // Keeps the doses of the steady-state cycles off the list of applied doses, and adds what handleSS() did at its end
 struct ssAppliedScope {
   rx_solving_options_ind *ind;
-  void (*const applied)(rx_solving_options_ind *, const rxSsApplied *);
+  const rx_solving_options *op;
+  rxApplied *const applied;
   const int cmt, &start, &stop;
   const double &ii, &dur, &rateOn;
   double lag = 0.0;
-  ssAppliedScope(rx_solving_options_ind *i, const int &on, const int &off, const double &ii_, const double &dur_,
-                 const double &rate) :
-    ind(i), applied(i->applied), cmt(i->cmt), start(on), stop(off), ii(ii_), dur(dur_), rateOn(rate) {
+  ssAppliedScope(rx_solving_options_ind *i, const rx_solving_options *op_, const int &on, const int &off,
+                 const double &ii_, const double &dur_, const double &rate) :
+    ind(i), op(op_), applied(i->applied), cmt(i->cmt), start(on), stop(off), ii(ii_), dur(dur_), rateOn(rate) {
     ind->applied = NULL;
   }
   int raw(int ixds) const { return ixds >= 0 && ixds < ind->ndoses ? ind->idose[ixds] : -1; }
   ~ssAppliedScope() {
     ind->applied = applied;
     if (applied == NULL) return;
-    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn};
-    applied(ind, &s);
+    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, isSameTimeOp(ii, dur)};
+    applied->add(applied, ind, NA_REAL, &s);
   }
 };
 
@@ -6227,7 +6228,7 @@ void handleSS(int *neq,
       infSixds = 0,
       ei=0, wh, cmt, wh100, whI, wh0, oldI,
       bi = *i, fi = *i;
-    ssAppliedScope ssApplied(ind, infBixds2, infEixds, curIi, dur, rateOn);
+    ssAppliedScope ssApplied(ind, op, infBixds2, infEixds, curIi, dur, rateOn);
     if (doSSinf) {
     } else if (ind->whI == EVIDF_INF_RATE || ind->whI == EVIDF_INF_DUR) {
       if (getDose(ind, ind->idose[ind->ixds]) < 0) return;

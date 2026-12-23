@@ -611,7 +611,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
-    if (ind->applied != NULL) ind->applied(ind, NULL);
+    if (ind->applied != NULL) ind->applied->add(ind->applied, ind, *xout, NULL);
     countExtraDosesBeforeReset(ind, op, *xp, *xout);
     ind->curShift -= rx->maxShift;
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);

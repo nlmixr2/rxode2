@@ -163,6 +163,7 @@ struct lsAdjTlsT {
   std::vector<int> amtI; std::vector<double> amtV;
   std::vector<std::vector<int> > preOn;     // (and the on flags)
   std::vector<std::vector<double> > preD;   // (and the dose history)
+  rxAdjLog log;                             // the doses and resets it applied
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 #include "adjLagHist.h"
@@ -1464,7 +1465,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
   {
-    const rxAdjLog::On applied(ind);
+    const rxAdjLog::On applied(T.log, ind);
     ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis);
   }
   T.active = false;
@@ -1505,7 +1506,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // The doses the solve applied and their reverse (adjTanJump.h); not with pair rows or tangent copies, nor without a
   // dosing modifier: those have the segment terms below
   rxAdjRecList jl(rx, op, ind, nBase, tanL);
-  if (dosMod && np > 0 && !(lsSeeded && rk4sAdj().pairNDir > 0)) jl.build(eff, _first);
+  if (dosMod && np > 0 && !(lsSeeded && rk4sAdj().pairNDir > 0)) jl.build(T.log, eff, _first);
   const bool winOn = jl.winOk;
   // A replace loses the state it overwrote: replay the events forward from the state before them (preState) and keep
   // each replace's / multiply's pre-event y[cmt] in E.pre, when the replay ends at y (else it stays as it was)
