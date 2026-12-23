@@ -1823,31 +1823,31 @@
 #'
 #' The slots give how each tlast()/tfirst() moves (.rxEventSensTlZ()).  Added
 #' here: `tad0()`/`tafd0()` also read `t`, which moves by `d` with the arrival,
-#' and in a steady-state dose, whose cycles set no slots, the dose's own `tlast()`
-#' moves by `d`.
+#' and in a steady-state bolus, whose cycles set no slots, the dose's own `tlast()`
+#' moves by `d`.  A steady-state infusion reads f() before its dose is counted, so
+#' its `tlast()` is the earlier dose's and keeps the slots.
 #'
 #' @param sym symbolic f() expression over the slot stand-ins.
 #' @param calls Its history calls (.rxTlCalls()).
 #' @param tz `.rxEventSensTlZ()` result, or `NULL`.
 #' @param nm Compartment name of the f().
 #' @param d symbolic shift of the arrival.
-#' @param ss 1 in a steady-state dose: a symbol, or 1 without slots.
+#' @param own How much the dose's own `tlast()` moves beyond its slots.
 #' @return `sym` with the shifts added.
 #' @noRd
-.rxEventSensFHist <- function(sym, calls, tz, nm, d, ss) {
+.rxEventSensFHist <- function(sym, calls, tz, nm, d, own) {
   .slot <- if (is.null(tz)) character(0) else vapply(tz$tl$calls, function(.c) as.character(.c$call), "")
   for (.n in names(calls)) {
     .fun <- sub("\\(.*$", "", .n)
     .arg <- .rxEventSensModelName(sub("^[^(]*\\((.*)\\)$", "\\1", .n))
     if (.rxEventSensOwnTlast(.n, nm)) {
-      .add <- ss * d
+      .add <- own
     } else if (.fun %in% c("tad0", "tafd0")) {
       ## 0 until its compartment is dosed: tadOn()/tafdOn(), a symbol here
       ## (.rxEventSensCExpr())
       .on <- symengine::Symbol(paste0("rxEsOn_", sub("0$", "", .fun), "_", if (.arg != "NaN") .arg, "_rxEsOn"))
-      ## in a steady-state dose only its own compartment's does not move
       .own <- .rxEventSensOwnTlast(.n, nm, c("tad0", "tafd0"))
-      .add <- (1 - (if (.own) ss else 0)) * .on * d
+      .add <- .on * (if (.own) d - own else d)
     } else {
       next
     }
@@ -1939,7 +1939,7 @@
 #' @noRd
 .rxEventSensTlBack <- function(e, tz, q2 = character(0)) {
   .tl <- tz$tl
-  ## in a steady-state dose its own tlast() moves by the lag instead, and its tad0() does not (.rxEventSensFHist())
+  ## in a steady-state bolus its own tlast() moves by the lag instead, and its tad0() does not (.rxEventSensFHist())
   .on <- function(j) if (j %in% tz$own) 1 - symengine::S("rxEsSsRec") else 1
   .np2 <- length(q2)
   for (.j in seq_along(tz$z)) {
@@ -2024,9 +2024,10 @@
       return(list(sym = .sym, tz = .tz))
     }
     .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
-    .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
-    .ss <- if (slots) symengine::S("rxEsSsRec") else 1
-    .sym <- .rxEventSensFHist(.sym, .calls, .tz, nm, .d, .ss)
+    .dl <- .l - symengine::S("rxEsLagZero")
+    .d <- symengine::S("rxEsFArrive") * .dl
+    .ownD <- if (slots) symengine::S("rxEsSsRec") * .d else symengine::S("rxEsOwnRec") * .dl
+    .sym <- .rxEventSensFHist(.sym, .calls, .tz, nm, .d, .ownD)
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
     .ph <- function(v) symengine::Symbol(paste0("rxEsPh_", .rxEventSensModelName(v)))
@@ -2922,13 +2923,24 @@
   # rate()/dur() (.rxEventSensDerivs()); also 0 while a steady-state cycle reads f()
   # at its fixed record time (ssTime set, as covariates are: _rxCovSlopeP()) rather
   # than at a lagged start (ssFLag)
-  # 1 for a steady-state dose: its own tlast() has no dose-time slot
+  ## wh0 of the ss doses: EVID0_SS0 to EVID0_SSINF3 (9-13), SS20, SS2, SSINF
+  .ss <- paste0(
+    "(!ISNA(_ind->ssTime) || (_ind->wh0 >= 9 && _ind->wh0 <= 13) || ",
+    "_ind->wh0 == 19 || _ind->wh0 == 20 || _ind->wh0 == 40)"
+  )
+  .bolus <- "(_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5)"
+  # 1 for a steady-state bolus: its own tlast() has no dose-time slot
+  expr <- gsub("\\brxEsSsRec\\b", paste0("((", .ss, " && ", .bolus, ") ? 1.0 : 0.0)"), expr)
+  # third order, which has no slots: 1 when the dose's own tlast() moves with its lag;
+  # 0 for a steady-state infusion, which reads f() before its dose is counted
   expr <- gsub(
-    "\\brxEsSsRec\\b",
+    "\\brxEsOwnRec\\b",
     paste0(
-      ## wh0 of the ss doses: EVID0_SS0 to EVID0_SSINF3 (9-13), SS20, SS2, SSINF
-      "((!ISNA(_ind->ssTime) || (_ind->wh0 >= 9 && _ind->wh0 <= 13) || ",
-      "_ind->wh0 == 19 || _ind->wh0 == 20 || _ind->wh0 == 40) ? 1.0 : 0.0)"
+      "(",
+      .bolus,
+      " ? rxEsFArrive : (((_ind->whI == 1 || _ind->whI == 2) && !(_ind->doSS || ",
+      .ss,
+      ")) ? 1.0 : 0.0))"
     ),
     expr
   )
