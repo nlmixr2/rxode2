@@ -2680,18 +2680,22 @@ static inline double _esWinTQ(int K, double tF, double xout) {
 // ind->esFIdx): at the start's record and with the dose history that start left, as
 // the solve read it.  _esFStartOut() puts back what _esFStartIn() returns.  (Not a scope
 // object: its members would be shared between the compiled files, the kept histories
-// are not.)
-typedef struct { int idx, hist; } _esFStart;
+// are not.)  wh0 and whI are the start's too, as the window may be pushed as a fixed rate.
+typedef struct { int idx, hist, wh0, whI; } _esFStart;
 static inline _esFStart _esFStartIn(rx_solving_options_ind *ind) {
-  _esFStart o = {ind->idx, 0};
+  _esFStart o = {ind->idx, 0, ind->wh0, ind->whI};
   if (ind->esFIdx > 0) {
+    int wh, cmt, wh100;
     o.hist = _esOnHistIn(ind, ind->esFIdx - 1);
     ind->idx = ind->esFIdx - 1;
+    getWh(getEvid(ind, ind->ix[ind->idx]), &wh, &cmt, &wh100, &(ind->whI), &(ind->wh0));
   }
   return o;
 }
 static inline void _esFStartOut(rx_solving_options_ind *ind, _esFStart o) {
   ind->idx = o.idx;
+  ind->wh0 = o.wh0;
+  ind->whI = o.whI;
   _esOnHistOut(ind, o.hist);
 }
 
@@ -4042,8 +4046,9 @@ static inline int handle_evid(int evid, int neq,
       // load the armed ss dose that pushed this record (_esSSStore() below)
       int _esMine = _esOn() ? _esSSSelect(ind) : 0;
       double *_esYSS = _esMine ? _esSSY(ind, yp, neq) : yp;
-      // f() of its data-rate or data-duration window is read at that dose's record, too
-      if (_esMine && _esSSRec >= 0 && (_esSSDDurOffCmt == cmt || _esSSFOffCmt == cmt)) {
+      // f() of its window is read at that dose's record, too
+      if (_esMine && _esSSRec >= 0 && (_esSSDDurOffCmt == cmt || _esSSFOffCmt == cmt ||
+                                       _esSSDurOffCmt == cmt || _esSSRateOffCmt == cmt)) {
         ind->esFIdx = getSortedPosition(ind, _esSSRec) + 1;
       }
       if (tmp < 0.0 && ind->idx < 0 && ind->infDurOnN > 0 && !(_esMine && _esSSDDurOffCmt == cmt)) {

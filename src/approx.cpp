@@ -1637,13 +1637,17 @@ extern "C" double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   // restore the caller's lagParent: rxEsLag() sets it for the lag rows d3F holds
   // after these f() rows, and getLag() (in _rxLagTime()) clears it
-  int lp = ind->lagParent;
+  int lp = ind->lagParent, oIdx = ind->idx;
+  // a dose a steady state pushed: alag() was read at the record of that dose (_esLagPos())
+  int ssRec = oIdx < 0 ? _esSSLagRec(ind) : -1;
+  if (ssRec >= 0) idxIn = ind->idx = getSortedPosition(ind, ssRec);
   ind->lagParent = getAddlParentPosition(ind) + 1;
   _update_par_ptr(NA_REAL, id, rx, idxIn);
   ind->lagParent = lp;
   // the t alag() reads: the dose record's time (the f() rows read the arrival); NA off a dose
   double td = getDoseRecordTime(ind, NA_REAL);
   double ret = ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
+  ind->idx = oIdx;
   ind->lagParent = lp;
   return ret;
 }
