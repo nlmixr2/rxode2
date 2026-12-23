@@ -3623,7 +3623,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // (a translated table of a linCmt() model has the number in model order)
       if (evidCmt != cmt && cmtCol != -1 && inCmt[i] > 0 && !cmtEvidWarned &&
           !(inCmtRaw.size() > 0 && inCmtRaw[i] == evidCmt)) {
-        Rf_warningcall(R_NilValue, _("'cmt' is ignored with classic rxode2 'EVID's, which name their own compartment (first at id: %s row: %d)"),
+        Rf_warningcall(R_NilValue,
+                       _("'cmt' is ignored with classic rxode2 'EVID's, which name their own compartment "
+                         "(first at id: %s row: %d)"),
                        CHAR(idLvl[cid-1]), i+1);
         cmtEvidWarned = true;
       }
@@ -3855,7 +3857,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       bool plain = whI == 0 && (wh0 == EVID0_REGULAR || wh0 == EVID0_PHANTOM);
       if (plain && promote[k]) {
         // the promoted infusion is never phantom, even from a phantom source
-        return _rxEncodeEventCmtInf(wh0 == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(ev, curCmt) : ev, curCmt, promote[k]);
+        int ev1 = wh0 == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(ev, curCmt) : ev;
+        return _rxEncodeEventCmtInf(ev1, curCmt, promote[k]);
       }
       // a split plain bolus into a target that feeds transit() gets a
       // phantom dose; steady-state and infusion records keep their
@@ -3865,7 +3868,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // targets are ordinary boluses
       if (wh0 == EVID0_PHANTOM) return _rxEncodeEventCmtRegular(ev, curCmt);
       if (splitKind == 1 && (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && tangentLagBolus(curCmt - 1)) {
-        // the start / stop of a fixed infusion as a bolus of its rate (a stop: minus the rate) into the tangent state
+        // the start / stop of a fixed infusion as a bolus of its rate (a stop: minus the rate) into the
+        // tangent state
         return _rxEncodeEventCmtInf(ev, curCmt, 0) - _rxRawFlg(ev) + wh0;
       }
       return _rxEncodeEventCmt(ev, curCmt);
@@ -3931,14 +3935,16 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         return row >= 0 && row < (int)inEvid.size() && inEvid[row] >= 100;
       };
       if (splitThis && anyClassicEvid && internalRow(j)) {
-        // a table that is already split (a translated table translated again) has the copies at their source's time (the sort puts
-        // them before or after it): the directive is not applied a second time (it would dose the targets twice).  Only rows of a
-        // translated table can be; in raw data a dose to a target at the source's time is the user's own, not a copy.  A copy has
-        // the evid and the amount the split gives it, and belongs to one source.
+        // a table that is already split (a translated table translated again) has the copies at their source's time
+        // (the sort puts them before or after it): the directive is not applied a second time (it would dose the
+        // targets twice).  Only rows of a translated table can be; in raw data a dose to a target at the source's
+        // time is the user's own, not a copy.  A copy has the evid and the amount the split gives it, and belongs
+        // to one source.
         int evS = evid[j];
         bool ownStop = false;
         if (promoteSelf && whIJ == promoteSelf) {
-          evS = _rxEncodeEventCmtInf(evid[j], splitSrc, 0); // the source's bolus, itself promoted: the others copied the bolus
+          // the source's bolus, itself promoted: the others copied the bolus
+          evS = _rxEncodeEventCmtInf(evid[j], splitSrc, 0);
         } else if (promoteSelf && whIJ == promoteSelfStop) {
           ownStop = j > 0 && splitBefore[j - 1];            // its stop has no copies
         }
