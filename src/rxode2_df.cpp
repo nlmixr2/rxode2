@@ -437,6 +437,11 @@ static inline int rxDfWalkOutRow(rxDfWalkState *w, int evid) {
   return w->evid0 == 1 && evid == 0;
 }
 
+// The row of simulated residuals after this record's
+static inline int rxDfNextErr(bool updateErr, const double *out, int kk, int errNrow) {
+  return (updateErr && out[RXDF_OUT_SIMERR] == 1.0) ? min2(kk + 1, errNrow - 1) : kk;
+}
+
 static inline int rxDfWalkFlg(int evid) {
   if (!isDose(evid)) return 0;
   int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
@@ -1213,7 +1218,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         int wr_p = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
         if (wr_p == RXDF_SKIP) {
           // a skipped output record still uses its simulated residuals
-          if (updateErr && o_p[RXDF_OUT_SIMERR] == 1.0) kk = min2(kk + 1, errNrow - 1);
+          kk = rxDfNextErr(updateErr, o_p, kk, errNrow);
           continue;
         }
         double curT = o_p[RXDF_OUT_LHS_TIME];
@@ -1232,9 +1237,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
           for (j = 0; j < errNcol; j++) {
             par_ptr_p[svar[j]] = errs[errNrow*j + kk];
           }
-          if (o_p[RXDF_OUT_SIMERR] == 1.0) {
-            kk = min2(kk + 1, errNrow - 1);
-          }
+          kk = rxDfNextErr(updateErr, o_p, kk, errNrow);
         }
         if (nlhs) {
           // replays the draws the solve made for this record (rxode2#1812)
