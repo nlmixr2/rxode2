@@ -441,7 +441,7 @@
     paste0("1")
   },
   function(a, b) {
-    paste0("0")
+    paste0("(-trunc((", a, ")/(", b, ")))")
   }
 )
 

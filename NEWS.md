@@ -683,9 +683,13 @@
 
 ## Bug fixes
 
-- Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now written into the C code with the
-  model code's function names.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's
-  log-gamma, which gave silently wrong sensitivities; `%%` and `dnorm()` did not compile.
+- Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
+  parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
+  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions and `lag0()`,
+  `first()`, `last()` there are now refused with a message.
+
+- The derivative of `x %% y` to `y` is `-trunc(x/y)`; it was 0, so sensitivities of a model with an estimated
+  divisor were wrong.
 
 - `rxFromSE()` keeps the operands of `%%` together (`rxMod(x+1,3)` was written as `x+1%%3`).
 

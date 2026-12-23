@@ -711,7 +711,7 @@ rxTest({
     )
     # zero-length and no-token inputs are unchanged
     expect_equal(.rxEventSensCExpr(character(0)), character(0))
-    expect_equal(.rxEventSensCExpr(c("1", "cl/v")), c("1", "cl/v"))
+    expect_equal(.rxEventSensCExpr(c("1", "cl/v")), c("1", "cl/_div0(v)"))
   })
 
   test_that("eventSens='jump' model with state-dependent F compiles and solves", {
@@ -2157,11 +2157,11 @@ rxTest({
   })
 
   test_that(".rxEventSensCExpr: signed exponents and dotted state names", {
-    expect_equal(.rxEventSensCPow("x^1e-3"), "Rx_pow(x, (1e-3))")
-    expect_equal(.rxEventSensCPow("1.5e-3^x"), "Rx_pow((1.5e-3), x)")
+    expect_equal(.rxEventSensCExpr("x^1e-3"), "Rx_pow(x,1e-3)")
+    expect_equal(.rxEventSensCExpr("1.5e-3^x"), "Rx_pow(1.5e-3,x)")
     expect_equal(
       .rxEventSensCExpr("tlast(axb) + tlast(a.b)", character(0), c(a.b = 1L, axb = 2L)),
-      "_tlast1(1) + _tlast1(0)"
+      "_tlast1(1)+_tlast1(0)"
     )
   })
 
@@ -3207,10 +3207,10 @@ rxTest({
     .sc <- c(a.b = 1L, axb = 2L, depot = 3L)
     expect_identical(
       .rxEventSensCExpr(
-        c("tlast(axb) + tad0( a.b ) - tafd()", "pk.tad() * tfirst0(depot) + podo(depot)"),
+        c("tlast(axb) + tad0( a.b ) - tafd()", "pk.tad * tfirst0(depot) + podo(depot)", "tadOn(a.b) + tafdOn()"),
         stateCmt = .sc
       ),
-      c("_tlast1(1) + _tad01(0) - _tafd0()", "pk_DoT_tad() * _tfirst01(2) + _podo1(2)")
+      c("_tlast1(1)+_tad01(0)-_tafd0()", "pk_DoT_tad*_tfirst01(2)+_podo1(2)", "_tadOn1(0)+_tafdOn0()")
     )
   })
 

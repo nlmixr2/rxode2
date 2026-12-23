@@ -955,6 +955,12 @@ static const char *seCallSingle(seCtx *ctx, const seCall *c) {
    anything but a number or a name is parenthesized */
 static inline const char *seModOperand(seCtx *ctx, const char *s) {
   const char *p = s;
+  if (isdigit((unsigned char)*p) || *p == '.') {
+    /* a number, with an exponent and its sign (1e-04) */
+    char *end;
+    (void)strtod(p, &end);
+    if (end != p && *end == '\0') return s;
+  }
   while (isalnum((unsigned char)*p) || *p == '_' || *p == '.') p++;
   if (p != s && *p == '\0') return s;
   return seCat(ctx, "(", s, ")", NULL, NULL, NULL);
