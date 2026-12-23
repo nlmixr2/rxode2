@@ -2101,6 +2101,16 @@
   any(.m %in% .rxAdjointStiffMethods)
 }
 
+#' Refuse a model with linCmt(): the adjoint solvers reverse the steps of d/dt() only
+#' @param object rxode2 model, or its text
+#' @return nothing, called for the error
+#' @noRd
+.rxAdjointRefuseLinCmt <- function(object) {
+  if (.rxLinNcmt(object)[["numLin"]] > 0L || .rxHasUnexpandedLinCmt(rxModelVars(object))) {
+    stop("the adjoint methods do not support a model with linCmt(); write its compartments as d/dt()", call. = FALSE)
+  }
+}
+
 #' Solve a model with an in-engine discrete-adjoint (`s`) method
 #'
 #' Applies the (cached) adjoint expansion, solves with the requested adjoint
@@ -2139,6 +2149,7 @@
 #'                   calcSens = c("ka", "cl"))
 #' }
 rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = "rk4s", ...) {
+  .rxAdjointRefuseLinCmt(object)
   .b <- .rxAdjointModel(object, calcSens, stiff = .rxAdjointMethodStiff(method))
   .df <- as.data.frame(rxode2::rxSolve(.b$model, events, params = params, method = method, ...))
   .drop <- grep("^(rx__adj|rxCaptureId[0-9]+$)", names(.df), value = TRUE)
@@ -2167,6 +2178,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @export
 #' @keywords internal
 rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
+  .rxAdjointRefuseLinCmt(object)
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
   .key <- .rxAdjointModelKey(object, paste0("adjSeed", if (.stiff) "S" else ""), calcSens)

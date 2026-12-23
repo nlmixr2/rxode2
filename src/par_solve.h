@@ -283,6 +283,9 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
+  // Records, for the adjoint, the covariates the call of u_inis() just above read
+  // (reset: the next set; else the first of a new solve).  par_solve.cpp
+  void rxAdjIniKeep(rx_solving_options_ind *ind, rx_solving_options *op, bool reset);
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
 															 t_update_inis u_inis) {
 		ind->_rxFlag=1;
@@ -395,6 +398,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
         if (inLhs == 0) memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
         rxDrawKeySet(ind, -1, RX_DRAW_INIS);
         u_inis(solveid, ind->solve); // Update initial conditions @ current time
+        if (inLhs == 0 && op->adjoint) rxAdjIniKeep(ind, op, false);
         rxDrawKeyClear(ind);
         ind->isIni = 0;
       } else if (rx->nMtime && inLhs == 0 && op->neq > 0) {
@@ -632,6 +636,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->_update_par_ptr_in = 1;
     rxDrawKeySet(ind, ind->ix[ind->idx], RX_DRAW_INIS);
     u_inis(neq[1], yp);
+    if (op->adjoint) rxAdjIniKeep(ind, op, true);
     rxDrawKeyClear(ind);
     ind->_update_par_ptr_in = 0;
     // the state was reset, so the integrator restarts

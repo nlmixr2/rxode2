@@ -261,4 +261,66 @@ rxTest({
     .ev <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
     .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11)
   })
+
+  test_that("a slow state whose search the tolerance stopped: the number of periods is not fixed", {
+    .txt <- paste0(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central*base\n",
+      "d/dt(base) = kin - ks*base\nbase(0) = exp(tb)"
+    )
+    .m <- rxode2(.txt)
+    # the start of base is d above its steady state
+    .p <- function(ks, d) c(ka = 1.2, k = 0.3, kin = ks * exp(0.3) / (1 + d), ks = ks, tb = 0.3)
+    # against the differences of the steady state itself: the solve stops a small distance short of it
+    .cmp <- function(ev, p, ..., meths = c("liblsodaadj", "dop853s"), tol = 0.02) {
+      .s <- function(q) {
+        suppressWarnings(as.data.frame(rxSolve(
+          .m,
+          ev,
+          params = q,
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 60000,
+          ssMethod = "iterate"
+        )))$central
+      }
+      .ref <- lapply(c(kin = "kin", ks = "ks"), function(n) {
+        .h <- 1e-3 * p[[n]]
+        (.s(base::replace(p, n, p[[n]] + .h)) - .s(base::replace(p, n, p[[n]] - .h))) / (2 * .h)
+      })
+      for (.i in meths) {
+        .a <- rxSolveAdjointRk4(.txt, ev, p, names(p), .i, ...)
+        for (.n in names(.ref)) {
+          .g <- .a[[paste0("rx__sens_central_BY_", .n, "__")]]
+          expect_lt(max(abs(.g - .ref[[.n]])) / max(abs(.ref[[.n]])), tol, label = paste(.i, .n))
+        }
+      }
+    }
+    .cont <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    .bolus <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    .cmp(.cont, .p(1e-5, 0.01))
+    .cmp(.bolus, .p(3e-4, 0.001), ssMethod = "iterate", ssRtol = 1e-5, ssAtol = 1e-7)
+    # the accelerated search (the default)
+    .cmp(.bolus, .p(1e-4, 0.01), ssRtol = 1e-5, ssAtol = 1e-7)
+  })
+
+  test_that("ss = 3 with ssReset = TRUE still starts from the state before the dose", {
+    .ev <- et(amt = 50, cmt = "depot") |>
+      et(time = 2, amt = 1.7, cmt = "base", evid = 6) |>
+      et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 3) |>
+      et(.obs + 3)
+    .checkAs(.const, .p, .ev, ssReset = TRUE, ssAtol = 1e-11, ssRtol = 1e-11, meths = .meths)
+  })
+
+  test_that("an ss = 1 and an ss = 2 infusion at one time: each is reversed with its own regimen", {
+    .ev <- data.frame(
+      time = c(2.5, 2.5, .obs + 3),
+      evid = c(1, 1, 0, 0, 0, 0),
+      amt = c(40, 40, 0, 0, 0, 0),
+      rate = c(40 / 3, 40 / 3, 0, 0, 0, 0),
+      ii = c(12, 8, 0, 0, 0, 0),
+      ss = c(1, 2, 0, 0, 0, 0),
+      cmt = c("central", "depot", "depot", "depot", "depot", "depot")
+    )
+    .checkAs(.rcpt, .pRcpt, .ev, ssAtol = 1e-11, ssRtol = 1e-11)
+  })
 })

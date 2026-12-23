@@ -707,14 +707,19 @@
   receptor), linear or not.  The sensitivities after the `ss` dose were wrong without a warning; with a continuous infusion
   all of them were.  Such a subject is now reversed over the periods of the search from its own start (the state before the
   dose where a state has no initial condition), and declined with a warning when these do not lead to the solved state.
-  A solve that stops before the steady state (a state slower than the tolerances see) is reversed over the periods it ran.
+  A solve that stops before the steady state is reversed over the periods it ran when their number is fixed (the fewest
+  periods, or `maxSS`); when the tolerance ends the search later, the number moves with the parameters and the derivative
+  is the one of the steady state.
   A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
   `d/dt(auc) = central` no longer spoils the other sensitivities of a continuous infusion (its own are `NaN`, it has no
   steady state), and the adjoint methods take `ss = 3` where they take `ss = 1`.
+
 - Adjoint sensitivities of an initial condition that reads a time-varying covariate (`central(0) <- exp(tb) * WT`): the
-  derivative is read with the covariates of the record the solve set the initial condition at, the subject's first record or
-  the reset (`evid = 3` / `4`).  Every adjoint method used the first record's covariates after a reset, and the second-order
+  derivative is read with the covariates the solve itself used there: at the start, at every reset (`evid = 3` / `4`)
+  and at a steady-state dose.  `rxSolve()` does not change.  Every adjoint method used the first record's covariates after a reset, and the second-order
   pair rows of `liblsodaadj` those of an observation, without a warning.
+
+- `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

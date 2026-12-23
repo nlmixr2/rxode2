@@ -1438,17 +1438,19 @@ static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *
   rxMemAssign(adjointSweep, R.xssJ, sp.J(), sp.J() + sp.nJ);
   R.cont = xk.invT(R.xssJ.data(), R.MiS, &R.unread);
 }
-// every other ss = 2 regimen gets a record (a repeat shares one)
+// every other ss = 2 regimen gets a record (a repeat shares one), and with ss = 2 doses every ss = 1 one too: the
+// first record can be an ss = 2 regimen's, also next to an ss = 1 dose of its time
 template <class B>
 static bool lsSsBuildMore(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec, int nBase, B build) {
-  bool ok = true;
+  bool ok = true, any2 = false;
+  for (const lsSsSnap &S : _lsSsAll) any2 = any2 || S.ss2;
   for (size_t q = 0; ok && q < _lsSsAll.size(); ++q) {
     const lsSsSnap &S = _lsSsAll[q];
-    if (!S.ss2 || S.reg.kind == 0 || snapRec[q] >= 0 || (int)S.y0.size() < nBase) continue;
+    if (!any2 || S.reg.kind == 0 || snapRec[q] >= 0 || (int)S.y0.size() < nBase) continue;
     for (size_t r = 0; r < q && snapRec[q] < 0; ++r)
-      if (snapRec[r] >= 0 && lsSs2Same(_lsSsAll[r], S, nBase)) snapRec[q] = snapRec[r];
+      if (snapRec[r] >= 0 && _lsSsAll[r].ss2 == S.ss2 && lsSs2Same(_lsSsAll[r], S, nBase)) snapRec[q] = snapRec[r];
     if (snapRec[q] >= 0) continue;
-    lsSsRegLoad(S.reg); _lsSsT = S.t; _lsSsIdx = S.idx; _lsSsNi = S.ni; _lsSsIs2 = 1;
+    lsSsRegLoad(S.reg); _lsSsT = S.t; _lsSsIdx = S.idx; _lsSsNi = S.ni; _lsSsIs2 = S.ss2;
     recs.emplace_back(); recs.back().snap = &_lsSsAll[q];
     ok = build(recs.back(), S.y0.data());
     snapRec[q] = (int)recs.size() - 1;
@@ -2403,6 +2405,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rxAdjVec dx0V;                                   // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  for (lsSsSnap &S : _lsSsAll) rk4sSsDx0(op, ind, cSub, eff, nBase, np, S.search);
+  for (lsSsSnap &S : _lsSsOld) rk4sSsDx0(op, ind, cSub, eff, nBase, np, S.search);
   // ss=1 steady-state IC term (built below, before any sweep runs)
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   // The segment the ss=1 steady state opened: 0 when it starts the window; an
@@ -3804,7 +3808,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         f[S.cmt] += S.search.rate;
         for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = f[xk.st[i]];
-        R.near = ssNearBy(R, R.MiS.data(), res) ? 1 : -1;
+        R.near = S.search.byTol || ssNearBy(R, R.MiS.data(), res) ? 1 : -1;
         return R.near > 0;
       };
       // The sum over the period at Y_ss does not end: (I - M)^-1 when that exists (rk4sSsIc::exactRows)
@@ -3829,7 +3833,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
         ssDoseEnd(R, D);
         for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - S.y0[xk.st[i]];
-        if (ssNearBy(R, R.Mx.data(), res)) return 1;
+        if (S.search.byTol || ssNearBy(R, R.Mx.data(), res)) return 1;
         return S.search.n > 0 ? 2 : -1;
       };
       auto ssDirect = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu) -> bool {
@@ -4305,7 +4309,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
         } else if (R.snap != NULL && R.snap->reg.kind == 2) ssPath(P, V.data(), R, nu);   // (singular, or not reached)
         if (before != NULL) ssBefore(P, R, nu, before);
-        for (int k = 0; k < nSet; ++k) for (const XD &d : dx0S) if (d.r == 0) muS[k][d.p] += d.v * valZ(P, nu, k, d.c);
+        const std::vector<double> *own = R.snap == NULL || R.snap->search.dx0.empty() ? NULL : &R.snap->search.dx0;
+        for (int k = 0; own == NULL && k < nSet; ++k)
+          for (const XD &d : dx0S) if (d.r == 0) muS[k][d.p] += d.v * valZ(P, nu, k, d.c);
+        for (size_t q = 0; own != NULL && q < own->size(); ++q) if ((*own)[q] != 0.0)
+          for (int k = 0; k < nSet; ++k) muS[k][q % np] += (*own)[q] * valZ(P, nu, k, (int)(q / np));
         for (size_t k = 0; k < muK.size(); ++k) for (int p = 0; p < np; ++p) muK[k][p] += muS[k][p];
       };
       // The events at one time, last first, on the vectors V (a segment's start, or an observation at an event time): a dose's explicit-parameter terms
