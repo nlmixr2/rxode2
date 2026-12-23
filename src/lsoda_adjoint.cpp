@@ -663,42 +663,6 @@ struct lsAdjSp {
     }
   }
   static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
-  // closed-form inverse of a 1x1 or 2x2 block
-  static bool invSmall(const double *M, double *Mi, int N) {
-    if (N == 1) { if (M[0] == 0.0) return false; Mi[0] = 1.0 / M[0]; return true; }
-    const double det = M[0] * M[3] - M[1] * M[2];
-    if (det == 0.0) return false;
-    const double d = 1.0 / det;
-    Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
-    return true;
-  }
-  // the row p >= k with the largest |M[p][k]|; mx its magnitude
-  static int pivot(const double *M, int N, int k, double &mx) {
-    int p = k; mx = fabs(M[k * N + k]);
-    for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
-    return p;
-  }
-  static bool inv(double *M, double *Mi, int N) {
-    if (N <= 2) return invSmall(M, Mi, N);
-    for (int i = 0; i < N * N; ++i) Mi[i] = 0.0;
-    for (int i = 0; i < N; ++i) Mi[i * N + i] = 1.0;
-    for (int k = 0; k < N; ++k) {
-      double mx;
-      const int p = pivot(M, N, k, mx);
-      if (!(mx > 0.0)) return false;
-      double *Mk = M + k * N, *Ik = Mi + k * N;
-      if (p != k) for (int j = 0; j < N; ++j) { std::swap(Mk[j], M[p * N + j]); std::swap(Ik[j], Mi[p * N + j]); }
-      const double d = 1.0 / Mk[k];
-      for (int j = 0; j < N; ++j) { Mk[j] *= d; Ik[j] *= d; }
-      for (int i = 0; i < N; ++i) {
-        const double f = M[i * N + k];
-        if (i == k || f == 0.0) continue;
-        double *Mr = M + i * N, *Ir = Mi + i * N;
-        for (int j = 0; j < N; ++j) { Mr[j] -= f * Mk[j]; Ir[j] -= f * Ik[j]; }
-      }
-    }
-    return true;
-  }
 };
 
 // ---- pair quadratures ----------------------------------------------------------
@@ -1078,30 +1042,97 @@ static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA
   lsAdjPascalTab[std::min(nq, 12) - 1](cA, nT, sc);
 }
 
-// w_v = Mi a_v for nv vectors (n doubles each, back to back) and the n x n matrix Mi (row major).  The rows of one
-// vector run side by side (each row's sum keeps its order: kk = 0 .. n - 1 from 0.0), the loops of the small n unroll
+// ---- the step matrix: its inverse by columns, and that inverse times vectors -------
+// n x n matrices; N is n at compile time for the small sizes, 0: n at run time.  Two doubles per register.
+// y -= f * x (x and y do not overlap)
+template <int N>
+static inline void lsAdjRowSub(int nRun, double *y, double f, const double *x) {
+  const int n = N > 0 ? N : nRun;
+  const lsAdjV2 ff = lsAdjV2{} + f;
+  int j = 0;
+  _Pragma("GCC unroll 4") for (; j + 2 <= n; j += 2)
+    lsAdjSt<lsAdjV2>(y + j, lsAdjLd<lsAdjV2>(y + j) - ff * lsAdjLd<lsAdjV2>(x + j));
+  if (j < n) y[j] -= f * x[j];
+}
+// the row p >= k with the largest |M[p][k]|; mx its magnitude
+static inline int lsAdjPivot(const double *M, int n, int k, double &mx) {
+  int p = k; mx = fabs(M[k * n + k]);
+  for (int i = k + 1; i < n; ++i) { const double v = fabs(M[i * n + k]); if (v > mx) { mx = v; p = i; } }
+  return p;
+}
+// M (row major) overwritten by its inverse up to the column order piv (Gauss-Jordan in place, partial pivoting)
+template <int N>
+static bool lsAdjInvInPlace(int nRun, double *M, int *piv) {
+  const int n = N > 0 ? N : nRun;
+  for (int k = 0; k < n; ++k) {
+    double mx, *Mk = M + k * n;
+    const int p = piv[k] = lsAdjPivot(M, n, k, mx);
+    if (!(mx > 0.0)) return false;
+    if (p != k) std::swap_ranges(Mk, Mk + n, M + p * n);
+    const double d = 1.0 / Mk[k];
+    for (int j = 0; j < n; ++j) Mk[j] *= d;
+    Mk[k] = d;   // (column k of the matrix is done: it holds column k of the inverse from here)
+    for (int i = 0; i < n; ++i) {
+      const double f = M[i * n + k];
+      if (i == k || f == 0.0) continue;
+      lsAdjRowSub<N>(n, M + i * n, f, Mk);
+      M[i * n + k] = -f * d;   // (after the row: a store before it would stall the row's paired loads)
+    }
+  }
+  return true;
+}
+// Mi = M^-1 by columns (Mi[j * n + i] is its entry (i, j)); M (row major) is overwritten; false: singular
+static bool lsAdjInv(double *M, double *Mi, int n) {
+  if (n == 1) { if (M[0] == 0.0) return false; Mi[0] = 1.0 / M[0]; return true; }
+  if (n == 2) {
+    const double det = M[0] * M[3] - M[1] * M[2];
+    if (det == 0.0) return false;
+    const double d = 1.0 / det;
+    Mi[0] = M[3] * d; Mi[2] = -M[1] * d; Mi[1] = -M[2] * d; Mi[3] = M[0] * d;
+    return true;
+  }
+  int pivS[16]; std::vector<int> pivL;
+  int *piv = pivS;
+  if (n > 16) { rxMemAssign(adjointSweep, pivL, n, 0); piv = pivL.data(); }
+  bool ok;
+  switch (n) {
+  case 3: ok = lsAdjInvInPlace<3>(n, M, piv); break;
+  case 4: ok = lsAdjInvInPlace<4>(n, M, piv); break;
+  case 5: ok = lsAdjInvInPlace<5>(n, M, piv); break;
+  case 6: ok = lsAdjInvInPlace<6>(n, M, piv); break;
+  case 7: ok = lsAdjInvInPlace<7>(n, M, piv); break;
+  case 8: ok = lsAdjInvInPlace<8>(n, M, piv); break;
+  default: ok = lsAdjInvInPlace<0>(n, M, piv);
+  }
+  if (!ok) return false;
+  for (int k = n; k-- > 0;)   // the row swaps, undone as column swaps
+    if (piv[k] != k) for (int i = 0; i < n; ++i) std::swap(M[i * n + k], M[i * n + piv[k]]);
+  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) Mi[j * n + i] = M[i * n + j];
+  return true;
+}
+// w_v = Mi a_v for nv vectors (n doubles each, back to back), Mi by columns: each entry's sum runs over the columns
+// kk = 0 .. n - 1 from 0.0
 template <int N>
 static inline void lsAdjMulVecsT(int nv, const double *__restrict__ Mi, const double *__restrict__ a,
                                  double *__restrict__ w) {
   for (int v = 0; v < nv; ++v, a += N, w += N) {
-    double x[N];
-    _Pragma("GCC unroll 8") for (int i = 0; i < N; ++i) x[i] = 0.0;
+    lsAdjV2 x[N / 2 + 1]; double xl = 0.0;
+    _Pragma("GCC unroll 8") for (int i = 0; i < N / 2; ++i) x[i] = lsAdjV2{};
     _Pragma("GCC unroll 8") for (int kk = 0; kk < N; ++kk) {
-      const double ak = a[kk];
-      _Pragma("GCC unroll 8") for (int i = 0; i < N; ++i) x[i] += Mi[i * N + kk] * ak;
+      const double *mk = Mi + kk * N;
+      const lsAdjV2 ak = lsAdjV2{} + a[kk];
+      _Pragma("GCC unroll 8") for (int i = 0; i < N / 2; ++i) x[i] += lsAdjLd<lsAdjV2>(mk + 2 * i) * ak;
+      if constexpr (N % 2 == 1) xl += mk[N - 1] * a[kk];
     }
-    _Pragma("GCC unroll 8") for (int i = 0; i < N; ++i) w[i] = x[i];
+    _Pragma("GCC unroll 8") for (int i = 0; i < N / 2; ++i) lsAdjSt<lsAdjV2>(w + 2 * i, x[i]);
+    if constexpr (N % 2 == 1) w[N - 1] = xl;
   }
 }
 static inline void lsAdjMulVecsG(int nv, int n, const double *__restrict__ Mi, const double *__restrict__ a,
                                  double *__restrict__ w) {
   for (int v = 0; v < nv; ++v, a += n, w += n) {
-    for (int i = 0; i < n; ++i) {
-      const double *mi = Mi + (size_t)i * n; double x = 0.0;
-      #pragma omp simd reduction(+:x)
-      for (int kk = 0; kk < n; ++kk) x += mi[kk] * a[kk];
-      w[i] = x;
-    }
+    for (int i = 0; i < n; ++i) w[i] = 0.0;
+    for (int kk = 0; kk < n; ++kk) lsAdjRowSub<0>(n, w, -a[kk], Mi + (size_t)kk * n);
   }
 }
 static inline void lsAdjMulVecs(int nv, int n, const double *Mi, const double *a, double *w) {
@@ -1110,6 +1141,10 @@ static inline void lsAdjMulVecs(int nv, int n, const double *Mi, const double *a
   case 2: lsAdjMulVecsT<2>(nv, Mi, a, w); break;
   case 3: lsAdjMulVecsT<3>(nv, Mi, a, w); break;
   case 4: lsAdjMulVecsT<4>(nv, Mi, a, w); break;
+  case 5: lsAdjMulVecsT<5>(nv, Mi, a, w); break;
+  case 6: lsAdjMulVecsT<6>(nv, Mi, a, w); break;
+  case 7: lsAdjMulVecsT<7>(nv, Mi, a, w); break;
+  case 8: lsAdjMulVecsT<8>(nv, Mi, a, w); break;
   default: lsAdjMulVecsG(nv, n, Mi, a, w);
   }
 }
@@ -1245,7 +1280,7 @@ struct lsAdjX {
     }
     for (const En &e : fx) m[e.j * n + e.i] += Jv[e.k];
     rxMemAssign(adjointSweep, out, (size_t)n * n, 0.0);
-    return lsAdjSp::inv(m, out.data(), n);
+    return lsAdjInv(m, out.data(), n);
   }
   // Mi = (I - hl f_x)^-T; false: singular
   bool factor(const double *Jv, double hl) {
@@ -1253,7 +1288,7 @@ struct lsAdjX {
     for (int i = 0; i < n * n; ++i) m[i] = 0.0;
     for (int i = 0; i < n; ++i) m[i * n + i] = 1.0;
     for (const En &e : fx) m[e.j * n + e.i] -= hl * Jv[e.k];
-    return lsAdjSp::inv(m, Mi.data(), n);
+    return lsAdjInv(m, Mi.data(), n);
   }
 };
 
@@ -3612,11 +3647,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double *mm = xk.M.data();
         for (int i = 0; i < n; ++i) for (int a = 0; a < n; ++a) mm[(size_t)i * n + a] = (i == a ? 1.0 : 0.0) - e[(size_t)a * n + i];
         rxMemAssign(adjointSweep, Q.Mi, (size_t)n * n, 0.0);
-        if (lsAdjSp::inv(mm, Q.Mi.data(), n)) Q.st = 1;
+        if (lsAdjInv(mm, Q.Mi.data(), n)) Q.st = 1;
       };
       // the sets' pair rows of the steady state established at time t (ss2: of the regimen an ss = 2 dose added there)
       std::vector<double> ssZ, ssR;
-      // z = (I - M')^-1 V over the vectors' levels (Mi: of the model states)
+      // z = (I - M')^-1 V over the vectors' levels (Mi: of the model states, by columns)
       auto ssLevX = [&](const XPlan &P, const rk4s_rec &rec, const rksTableau &tab, const double *Jt, size_t strd,
         const double *Mi, const double *V, double *z) {
         for (int L = 0; L < P.nLev; ++L) {
@@ -3628,7 +3663,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int a = P.lvOff[L]; a < P.lvOff[L + 1]; ++a) for (int i = 0; i < n; ++i) {
             double x = 0.0;
             for (int j = 0; j < n; ++j) {
-              x += Mi[(size_t)i * n + j] * (V[(size_t)a * n + j] + (L > 0 ? ssR[(size_t)a * n + j] : 0.0));
+              x += Mi[(size_t)j * n + i] * (V[(size_t)a * n + j] + (L > 0 ? ssR[(size_t)a * n + j] : 0.0));
             }
             z[(size_t)a * n + i] = P.maskOn ? x * P.mask[(size_t)a * n + i] : x;
           }
@@ -3687,13 +3722,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (const std::pair<int, double> &d : R.doses) D[d.first] = getAmt(ind, ind->id, d.first, d.second, S.t,
           y.data());
       };
-      // whether the Newton step inv' res to the steady state is small (inv: the inverse transpose, on the model states)
+      // whether the Newton step inv' res to the steady state is small (inv: the inverse transpose by columns, on the
+      // model states)
       auto ssNearBy = [&](const lsSsRecord &R, const double *inv, const std::vector<double> &res) {
         std::vector<double> Y(nBase, 0.0), d(nBase, 0.0);
         for (int j = 0; j < n; ++j) if (!R.unread[j]) {
           const int c = xk.st[j];
           Y[c] = R.snap->y0[c];
-          for (int i = 0; i < n; ++i) d[c] += inv[(size_t)i * n + j] * res[i];
+          for (int i = 0; i < n; ++i) d[c] += inv[(size_t)j * n + i] * res[i];
         }
         return rk4sSsNear(op, Y.data(), d.data(), nBase);
       };
@@ -3731,7 +3767,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double *mm = xk.M.data();
         for (int a = 0; a < n; ++a) for (int i = 0; i < n; ++i) mm[(size_t)i * n + a] = B[(size_t)a * n + i];
         rxMemAssign(adjointSweep, R.Mx, (size_t)n * n, 0.0);
-        if (!lsAdjSp::inv(mm, R.Mx.data(), n)) return 2;
+        if (!lsAdjInv(mm, R.Mx.data(), n)) return 2;
         // the Newton step to the steady state
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
         ssDoseEnd(R, D);
