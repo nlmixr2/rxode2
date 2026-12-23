@@ -19,9 +19,11 @@ static inline int rxAdjDoseCmt(rx_solving_options_ind *ind, int i) {
   return wh0 == EVID0_OFF ? -1 : c;
 }
 
-// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS, then dosenum
+// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS, then dosenum,
+// then the clock a reset moves (curShift: the model's time is the solve's time plus it)
 static inline void lsAdjDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
   o[3 + 3 * nc] = (double)ind->dosenum;
+  o[4 + 3 * nc] = ind->curShift;
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose;
   for (int i = 0; i < nc; ++i) {
     o[3 + i] = ind->tlastS[i]; o[3 + nc + i] = ind->tfirstS[i]; o[3 + 2 * nc + i] = ind->curDoseS[i];
@@ -29,6 +31,7 @@ static inline void lsAdjDoseGet(const rx_solving_options_ind *ind, int nc, doubl
 }
 static inline void lsAdjDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->dosenum = (int)o[3 + 3 * nc];
+  ind->curShift = o[4 + 3 * nc];
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2];
   for (int i = 0; i < nc; ++i) {
     ind->tlastS[i] = o[3 + i]; ind->tfirstS[i] = o[3 + nc + i]; ind->curDoseS[i] = o[3 + 2 * nc + i];
@@ -47,7 +50,7 @@ static inline void rxAdjClockMove(rx_solving_options_ind *ind, int c, double d, 
 
 // one read: the raw record alag() was read at, newind, the time, the dose history and the covariates.  (These cannot be
 // read again later: a record without a value takes its neighbours', and a lag moves the records)
-struct rxAdjLagRead { int rec = -1, hist = -1, newind = 2; double t = 0.0; std::vector<double> cov; };
+struct rxAdjLagRead { int rec = -1, hist = -1, newind = 2; double t = 0.0, shift = 0.0; std::vector<double> cov; };
 struct rxAdjLagAt;
 // The engine owns it for the length of one subject's solve and sweep; the subject points at it (rxAdjLagLog::On)
 struct rxAdjLagLog : rxLagLog {
@@ -67,11 +70,12 @@ struct rxAdjLagLog : rxLagLog {
     last = rxAdjLagRead();
     if (ind->idx < 0 || ind->idx >= ind->n_all_times) return;
     last.rec = ind->ix[ind->idx]; last.t = t; last.newind = ind->_newind;
+    last.shift = ind->curShift;   // (a reset moves the clock of the model)
     for (int k = 0; k < op_global.ncov; ++k)
       last.cov.push_back(op_global.par_cov[k] ? ind->par_ptr[op_global.par_cov[k] - 1] : NA_REAL);
     if (ind->tlastS == NULL) return;
     const int nc = lsAdjNc(ind, &op_global);
-    std::vector<double> h((size_t)(4 + 3 * nc));
+    std::vector<double> h((size_t)(5 + 3 * nc));
     lsAdjDoseGet(ind, nc, h.data());
     // (by its bytes: NA is a value here)
     if (hist.empty() || memcmp(hist.back().data(), h.data(), h.size() * sizeof(double)) != 0) hist.push_back(h);
@@ -112,13 +116,13 @@ struct rxAdjLagAt {
     ind(i), nc(lsAdjNc(i, op)), idx(i->idx), ni(i->_newind), in(i->_update_par_ptr_in),
     shift(i->curShift) {
     if (r.hist >= 0) {
-      rxMemAssign(adjointSweep, keep, (size_t)(4 + 3 * nc), 0.0);
+      rxMemAssign(adjointSweep, keep, (size_t)(5 + 3 * nc), 0.0);
       lsAdjDoseGet(ind, nc, keep.data());
       lsAdjDoseSet(ind, nc, rxAdjLagLog::on(ind)->hist[r.hist].data());
     }
     ind->idx = getSortedPosition(ind, r.rec);
     ind->_newind = r.newind;
-    ind->curShift = 0.0;
+    ind->curShift = r.shift;
     cov = r.cov; swapCov();
     ind->_update_par_ptr_in = 1;
   }

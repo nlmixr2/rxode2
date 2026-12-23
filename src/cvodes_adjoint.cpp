@@ -374,6 +374,18 @@ static int cvB_bwdTo(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
 }
 
 // Solve one subject: forward primal + record history, then backward per (obs, k).
+// abs and cvodesadj reverse no jump of the eta tangents: refuse (and say so) a subject whose tangents move
+static bool rxAdjTanRefused(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, int sensOff) {
+  const char *why = rxAdjTanNone(op, ind, nBase, np);
+  if (why != NULL) rk4sRefuse(op, ind, nBase, np, sensOff, why);
+  return why != NULL;
+}
+// no backward sweep after a failed forward solve (0) or a refused subject (1); -1: sweep
+static int rxCvAdjStop(int badSolve, rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np,
+                       int sensOff) {
+  if (badSolve) return 0;
+  return rxAdjTanRefused(op, ind, nBase, np, sensOff) ? 1 : -1;
+}
 static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                                  rx_solving_options_ind *ind, int *neq, int istate0,
                                  t_dydt c_dydt, t_update_inis u_inis, SUNContext sunctx) {
@@ -784,7 +796,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   N_VDestroy(y);
 
   // ================= backward sweep -> rx__sens_* output slots =================
-  if (localBadSolve) return 0;
+  const int stop = rxCvAdjStop(localBadSolve, op, ind, nBase, np, sensOff);
+  if (stop >= 0) return stop;
   int nAug = nBase + np;
   cvBwdUser bu;
   bu.hist = &hist; bu.cSub = cSub; bu.nBase = nBase; bu.np = np; bu.eff = eff;

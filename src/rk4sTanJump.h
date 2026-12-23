@@ -299,7 +299,6 @@ struct rk4sTanEng : rk4sTan {
   template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
   // the dF block of record i at its landing time, kept; its dlag block as the solve read alag()
   const double *F(int i) {
-    if (jl.R[i].per) return jl.perDF(i);
     std::vector<double> &b = rec[i].F;
     if (op->adjDfOff < 0) return NULL;
     if (b.empty()) {

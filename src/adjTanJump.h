@@ -121,6 +121,13 @@ struct rxAdjTanUse {
       "every state needs one, in a model built with eventSens = \"jump\"";
   }
 };
+// why an engine that reverses no jump of the eta tangents (abs, cvodesadj) cannot serve the subject (NULL: it can)
+static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np) {
+  if ((op->adjoint & 4) == 0) return NULL;
+  const rxAdjTanLay L(nBase, np, (op->adjoint & 16) != 0);
+  if (!(L.on() && L.nP > 0) && !rxAdjHasMult(ind, true)) return NULL;
+  return "the eta tangents move at these dosing records, and this method has no jump for them";
+}
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an
 // output at a lagged dose reads them before it).  y, a state between the records, gets them here
 static inline void rxAdjAddPending(const rx_solving_options_ind *ind, std::vector<double> &y) {
@@ -355,7 +362,6 @@ struct rxAdjRecList {
   std::vector<rxAdjHit> ss;          // the steady-state doses
   std::vector<rxAdjPer> P;           // ... and the interval of each
   std::vector<double> y, ym, yp, fm, df, v, G, JM, JP, ft;
-  std::vector<std::vector<double> > perF;   // the dF block of each bolus in an interval, as the solve read f(): at the record
   rxAdjLagRows lag;                  // the lag rows of each record, as the solve read them (built by the engine)
   const char *why = NULL;            // why an f() or a right-hand side has no derivative at a landing time
   rxAdjRecList(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
@@ -685,6 +691,12 @@ struct rxAdjRecList {
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
     w.derivs(L, f, op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, w.kind == rxTanModDur) : NULL);
   }
+  // the dF block of entry i, read at its record (its covariates and dose history; the sweep has moved past them)
+  template <class E> void readDf(E &eng, rxAdjRec &r, int i) {
+    if (r.c < 0 || r.b == 0.0 || op->adjDfOff < 0) return;
+    const double *f = eng.F(i);
+    rxMemAssign(adjointSweep, r.D, f, f + (size_t)nBase * L.np);
+  }
   template <class E> void read(E &eng) {
     // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
     const bool lg = op->adjDlagOff >= 0, lagF = lg && (op->adjDfOff >= 0 || (rx->needSort & needSortF) != 0);
@@ -699,6 +711,7 @@ struct rxAdjRecList {
       if (!takes(i)) continue;
       if (r.timesX && (rx->needSort & needSortF) != 0)   // (jump() read f() with the last dose history)
         eng.during(r.src, [&] { r.g = getAmt(ind, ind->id, r.c, r.b, r.t, y.data()); });
+      readDf(eng, r, i);
       if (!lg) continue;
       if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) continue;
       const double *l = lag.at(r.src);
@@ -706,19 +719,10 @@ struct rxAdjRecList {
       if (r.lag) rhsSmooth(eng, i, l);
       if (!lagF || r.b == 0.0) continue;
       eng.after(i, ym);
-      if (!landRows(eng, r.src, r.t, r.c, l, r.D, !r.per, r.t)) r.D.clear();
-    }
-    perBlocks(eng);
-  }
-  template <class E> void perBlocks(E &eng) {
-    rxMemAssign(adjointSweep, perF, R.size(), std::vector<double>());
-    for (int i = 0; op->adjDfOff >= 0 && i < (int)R.size(); ++i) {
-      if (!R[i].per || R[i].b == 0.0) continue;
-      const double *l = eng.tab(R[i].src, R[i].t, R[i].t) + op->adjDfOff;
-      rxMemAssign(adjointSweep, perF[i], l, l + (size_t)nBase * L.np);
+      std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
+      if (landRows(eng, r.src, r.t, r.c, l, atLand, !r.per, r.t)) r.D.swap(atLand);
     }
   }
-  const double *perDF(int i) const { return i >= (int)perF.size() || perF[i].empty() ? NULL : perF[i].data(); }
   // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads
   // it)
   template <class E> void rhsSmooth(E &eng, int i, const double *l) {
@@ -798,7 +802,7 @@ struct rxAdjRecList {
   // then has second-order terms that are not formed (the engines decline it)
   bool wholeEta(const rxAdjPer &Q) const { return Q.whole && Q.sh >= 0 && etaMoves(Q.c, lag.at(Q.rec)); }
   // the interval forward, as the event sensitivities of the solve move the tangents: the input rates while n of its
-  // infusions run, and the jump of the tangents z at the entry i (F: its dF block, NULL: none)
+  // infusions run, and the jump of the tangents z at the entry i
   void perRates(const rxAdjPer &Q, int n, double *rate) const {
     if (Q.kind < 0 || Q.c >= nBase) return;
     rate[Q.c] = n * Q.rate;
@@ -810,9 +814,9 @@ struct rxAdjRecList {
     for (int a = 0; Q.c < L.ns && a < L.nP; ++a)
       for (int s = 0; s < L.ns; ++s) y[L.T(a, s)] += l[(size_t)Q.c * L.np + L.pa(a)] * f[s];
   }
-  void perJump(int i, const double *F, double *z) const {
+  void perJump(int i, double *z) const {
     const rxAdjRec &r = R[i];
-    const double *D = r.D.empty() ? F : r.D.data();
+    const double *D = r.D.empty() ? NULL : r.D.data();
     for (int a = 0; r.c < L.ns && a < L.nP; ++a) {
       const int p = L.pa(a);
       if (r.sw < 0) z[L.T(a, r.c)] += W[r.win].R * W[r.win].D1[p];

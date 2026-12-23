@@ -54,6 +54,10 @@ static bool abLagTerm(const std::vector<double> &xm, const std::vector<double> &
   return true;
 }
 
+// no backward sweep after a failed forward solve or for a refused subject
+static bool rxAbAdjStop(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, int sensOff) {
+  return ind->rc[0] < 0 || ind->err != 0 || rxAdjTanRefused(op, ind, nBase, np, sensOff);
+}
 extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neqUnused,
                              t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -78,7 +82,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   abAdjActive = false; abAdjCx = NULL; abAdjRefuse = false; abAdjDde = NULL;
   rk4sDsRec = prevRec; rk4sDsNq = prevNq;
   // this subject's failure, not op->badSolve, which any subject's sets
-  if (ind->rc[0] < 0 || ind->err != 0) return;
+  if (rxAbAdjStop(op, ind, nBase, np, sensOff)) return;
   if (abAdjCalls.empty()) {             // no step taken: still at the initial conditions
     rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
     return;

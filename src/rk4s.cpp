@@ -9125,13 +9125,15 @@ static inline void rks_step_interval(rx_solving_options_ind *ind, rx_solving_opt
 }
 
 // the dose-history state of ind as one snapshot: tlast, tfirst, curDose, dosenum, then tlastS, tfirstS, curDoseS
-static inline size_t rk4sDoseLen(int nc) { return 4 + 3 * (size_t)nc; }
+static inline size_t rk4sDoseLen(int nc) { return 5 + 3 * (size_t)nc; }
 static inline void rk4sDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
+  o[4 + 3 * nc] = ind->curShift;
   for (int i = 0; i < nc; ++i) { o[4 + i] = ind->tlastS[i]; o[4 + nc + i] = ind->tfirstS[i]; o[4 + 2 * nc + i] = ind->curDoseS[i]; }
 }
 static inline void rk4sDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
+  ind->curShift = o[4 + 3 * nc];
   for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[4 + i]; ind->tfirstS[i] = o[4 + nc + i]; ind->curDoseS[i] = o[4 + 2 * nc + i]; }
 }
 // keep the record state when it changed since the last snapshot (called before the first record and after each one)
@@ -9898,7 +9900,7 @@ struct rxAdjPerRec {
   std::vector<double> y0;     // the state the interval starts from: that one, its tangents without the term of the lag
   std::vector<double> yEnd;   // the state at the end, before the bolus that ends it
   // y: the state at the start in, at the end out; left: it is the one the record left (else one of the search, which no
-  // lag has moved).  E: F(e), the dF block of the entry e (NULL: none); isOff(s): state s is
+  // lag has moved).  E: isOff(s): state s is
   // switched off in this steady state; jac(t, y, J)
   template <class Eng>
   void record(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int cSub, int eff, const rksTableau &T,
@@ -9941,7 +9943,7 @@ struct rxAdjPerRec {
         y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
       rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
       if (v.e >= 0 && eta) {
-        jl.perJump(v.e, E.F(v.e), e.z.data());
+        jl.perJump(v.e, e.z.data());
         std::copy(e.z.begin(), e.z.end(), y.begin());
         if (v.sw != 0) { E.jac(e.t, e.y, e.J0); e.J1 = e.J0; }   // (a bolus needs none)
       }
@@ -11915,6 +11917,10 @@ struct rk4sReplayScope {
   ~rk4sReplayScope() { rk4sReplayCur = NULL; rxStepKeepSpend(sub, r.complete()); }
 };
 
+// a delay() model's reversal has no jump for the eta tangents
+static const char *rk4sDdeTanWhy(const rx_solving_options *op, rx_solving_options_ind *ind) {
+  return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind, op->adjNbase, op->adjNp) : NULL;
+}
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -11938,7 +11944,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   const rxAdjTanUse tanUse(rx, op, ind);
   const rxAdjTanQuiet tanQuiet(useTan && tanSeed && tanUse.plain);
   const rxAdjTanLay tanL(op->adjNbase, op->adjNp, (op->adjoint & 16) != 0, useTan);
-  const char *tanWhy = useTan && tanSeed ? tanUse.noJump(op, ind, tanL) : NULL;
+  const char *tanWhy = useTan ? tanUse.noJump(op, ind, tanL) : rk4sDdeTanWhy(op, ind);
 
   rxAdjLagLog lagLog;
   const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);

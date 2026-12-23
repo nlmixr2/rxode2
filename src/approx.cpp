@@ -1584,6 +1584,15 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
 }
 
 extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
+// the record whose value a dose in place reads: its own, else (no value, or another subject's covariates) the first at
+// its time
+static inline int rxCovOwnRec(rx_solving_options_ind *ind, rx_solving_options_ind *s, const double *y, int m0) {
+  return s == ind && !rxIsNA(y[ind->ix[ind->idx]]) ? ind->ix[ind->idx] : m0;
+}
+// whether the value just to the right of a record is `own`: the last one at its time, and for nocb / midpoint the next
+static inline bool rxCovSameRight(int interp, double own, double last, double next) {
+  return last == own && ((interp != 2 && interp != 3) || next == own);
+}
 // Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope
 // (a
 // linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its right,
@@ -1603,13 +1612,14 @@ static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_op
   if (m0 < 0) return true;
   if (l < 0) l = m0;
   if (r < 0) r = m1;
-  // the record in place: smooth unless a step covariate changes just to its right
-  if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx])))
-    return !(interp == 2 || interp == 3) || (y[r] == y[m0] && y[m0] == y[m1]);
+  // the record in place: smooth unless the value just to its right is not the one it reads (its own)
+  if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) {
+    return rxCovSameRight(interp, y[rxCovOwnRec(ind, s, y, m0)], y[m1], y[r]);
+  }
   if (y[m0] != y[m1]) return false;
   if (interp == 1) return y[l] == y[m0];
   if (interp == 2) return y[r] == y[m0];
-  if (interp == 3) return y[l] == y[r];
+  if (interp == 3) return y[l] == y[m0] && y[r] == y[m0];
   const double sl = l == m0 ? 0.0 : (y[m0] - y[l]) / (s->all_times[m0] - s->all_times[l]);
   const double sr = r == m1 ? 0.0 : (y[r] - y[m0]) / (s->all_times[r] - s->all_times[m1]);
   return fabs(sl - sr) <= 1e-9 * (fabs(sl) + fabs(sr));
@@ -1631,7 +1641,10 @@ static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn,
   if (order >= 10 && rx->addlKeepsCov) return order == 10 ? 1.0 : 0.0;
   if (order > 10) return _rxCovSlopeP(tt, id, rx, idxIn, p, order - 10);
   for (int k = 0; k < rx->op->ncov; ++k)
-    if (rx->op->par_cov[k] - 1 == p) return rxCovSmoothAt(tt, rx, &(rx->subjects[id]), k);
+    if (rx->op->par_cov[k] - 1 == p) {   // (a model's time: the records keep theirs after a reset)
+      rx_solving_options_ind *ind = &(rx->subjects[id]);
+      return rxCovSmoothAt(tt - ind->curShift, rx, ind, k);
+    }
   return 1.0;
 }
 

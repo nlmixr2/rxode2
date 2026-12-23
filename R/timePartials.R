@@ -256,6 +256,10 @@
 #' @return the texts of the entries, none when nothing moves
 #' @noRd
 .rxAdjointTimeRows <- function(model, st, calcSens, covs, nEta = 0L) {
+  # (a comparison has a derivative of 0 here, as in the forward event sensitivities)
+  .old <- .rxSEstate$stepZeroD
+  .rxSEstate$stepZeroD <- TRUE
+  on.exit(.rxSEstate$stepZeroD <- .old)
   .txt <- function(.e, .off) {
     .r <- rxode2::rxFromSE(.e)
     for (.i in seq_along(covs)) {
