@@ -205,6 +205,13 @@ rxTest({
     .expectPairs(.run(.mk(c(.lag, .f, "rate(depot) = 20*exp(0.2*eka - 0.03*t)")), .p3, .ev(-1)))
     .expectPairs(.run(.mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)")), .p3, .ev(-2)))
   })
+  test_that("a replace record under such a lag time with an f() that reads the time", {
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 40, cmt = "depot"))
+    for (.f in c("exp(-0.05*t)", "exp(0.5*eka - 0.3*ecl*ecl - 0.05*t*exp(0.3*ecl))", "exp(0.2*eka - 0.05*tad0())")) {
+      .expectPairs(.run(.mk(c(.lag, paste("f(depot) =", .f))), .p3, .ev))
+    }
+  })
   test_that("f() under such a lag time where a difference in time would be wrong", {
     .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
     .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
