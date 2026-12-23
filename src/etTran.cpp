@@ -1130,8 +1130,8 @@ struct etTransModeledSs {
   }
   void warn() const {
     if (std::includes(starts.begin(), starts.end(), stops.begin(), stops.end())) return;
-    Rf_warningcall(R_NilValue, "%s", 
-                   _("the stop record of a modeled infusion has a steady-state 'EVID' but its start has not; it is not solved as a steady-state dose"));
+    Rf_warningcall(R_NilValue, "%s", _("the stop record of a modeled infusion has a steady-state 'EVID' but "
+                                       "its start has not; it is not solved as a steady-state dose"));
   }
 };
 
@@ -2107,8 +2107,8 @@ static std::vector<char> etTransGuessSplit(const std::vector<int> &id, const std
   std::vector<int> stop = etTransSourceStops(id, evid, amt, usable, src);
   etTransCopies<CopyEvid> copies(id, time, evid, amt, usable, cmts, copyEvid);
   for (int j = 0; j < n; ++j) {
-    int cmt, whI = usable[j] ? etTransInfFlag(evid[j], cmt) : 0, e = stop[j];
-    if (!usable[j] || cmt != src || seen[j]) continue;
+    int cmt = 0, whI = usable[j] ? etTransInfFlag(evid[j], cmt) : 0, e = stop[j]; // cmt 0: not usable
+    if (cmt != src || seen[j]) continue;
     // a bolus of a source that is itself promoted: the others got the bolus
     bool ok = promoteOn != 0 && whI == promoteOn && e != -1 &&
       copies.done(copies.take(j, _rxEncodeEventCmtInf(evid[j], src, 0)));
@@ -2142,7 +2142,7 @@ static std::vector<char> etTransSplitDone(bool known, const std::vector<int> &ma
   if (!guess) return ret;
   // with a column, only marked doses can be copies
   for (int j = n; j--;) {
-    internal[j] = idxInput[j] >= 0 && idxInput[j] < (int)inEvid.size() && inEvid[idxInput[j]] >= 100 &&
+    internal[j] = (size_t)idxInput[j] < (size_t)inEvid.size() && inEvid[idxInput[j]] >= 100 && // (-1: no input row)
       (!known || mark[j] != 0);
   }
   int promoteSelf = 0;
