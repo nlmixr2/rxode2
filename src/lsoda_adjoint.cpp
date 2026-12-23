@@ -3385,8 +3385,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::fill(nu, nu + P.T, 0.0);
         return true;
       };
-      // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start
-      auto ssPathRun = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu) -> bool {
+      // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
+      // back(W, j, nu): the transpose of the period in W, the j-th of the sum (j = 1: the last period), with the
+      // terms it adds (here the first derivatives; another `back` can add the pair rows)
+      auto ssPathRun = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu, auto back) -> bool {
         const lsSsSnap &S = _lsSsAll[R.snap];
         if ((int)S.start.size() < nBase || (int)S.y0.size() < nBase) return false;
         // at the window's start another record before the dose makes the state before it not the initial one
@@ -3433,8 +3435,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (size_t q = path.y.size(); q-- > 0;) {
           std::vector<double> y = path.y[q];
           if (!next(y, path.len[q])) return false;
-          if (q + 1 == path.y.size()) ssAddF(P, *W, 0, nu);
-          ssBack(P, *W, (int)(path.y.size() - q), nu);
+          back(*W, (int)(path.y.size() - q), nu);
         }
         return true;
       };
@@ -3446,7 +3447,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           const std::vector<double> outKeep = sp.out, lhsKeep(lhs, lhs + (virt ? lhsV.size() : (size_t)op->nlhs));
           lsSsReg reg; lsSsRegSave(reg);
           const double t0 = _lsSsT; const int i0 = _lsSsIdx, n0 = _lsSsNi, s0 = _lsSsIs2;
-          { rk4sSsPathScope sc(ind, eff); ok = ssPathRun(P, V, R, nu) && sc.ok(); }
+          auto back = [&](const lsSsRecord &W, int j, double *z) {
+            if (j == 1) ssAddF(P, W, 0, z);
+            ssBack(P, W, j, z);
+          };
+          { rk4sSsPathScope sc(ind, eff); ok = ssPathRun(P, V, R, nu, back) && sc.ok(); }
           lsSsRegLoad(reg); _lsSsT = t0; _lsSsIdx = i0; _lsSsNi = n0; _lsSsIs2 = s0;
           std::copy(lhsKeep.begin(), lhsKeep.end(), lhs); sp.out = outKeep;
         }
