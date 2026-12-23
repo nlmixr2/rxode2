@@ -375,9 +375,9 @@ rxTest({
     .mod <- .ev(et(amt = 100, cmt = "cent", rate = -1))
     .csL <- c(.t0, "tlag", "eta.cl", "eta.lag")
     .cases <- list(
-      # an f() next to a fixed rate: the solve then times the stop with the start's lag, the event sensitivities do not
+      # an f() next to a fixed rate: the solve then times the stop with the start's lag
       list("bolus", .tjF, .EL, .FL, .bol, c(FALSE, TRUE)),
-      list("rate, f()", .tjF, .EL, .FL, .rate, TRUE),
+      list("rate, f()", .tjF, .EL, .FL, .rate, c(FALSE, TRUE)),
       list("rate", "", c("eta.cl", "eta.lag"), .csL, .rate, c(FALSE, TRUE)),
       list("dur, f()", .tjF, .EL, .FL, .dur, c(FALSE, TRUE)),
       list("modeled rate", .tjR, c("eta.cl", "eta.lag"), .csL, .mod, c(FALSE, TRUE))
@@ -397,8 +397,7 @@ rxTest({
         expect_lt(max(abs(.r$grad - .r$fd)) / max(abs(.r$fd)), 1e-7, label = paste(.c[[1]], .rec))
       }
     }
-    .tjDeclined(paste0(.tjOne, .tjF, .lw), .EL, .FL, .rate, fwd2 = FALSE, why = "by another lag than the solve")
-    # without an eta in the lag that infusion is served
+    # without an eta in the lag
     .r <- .tjBoth(
       paste0(.tjOne, .tjF, "\nalag(cent) = exp(tlag)*(1 + 0.05*WT)"),
       .E,
