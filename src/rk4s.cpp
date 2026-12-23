@@ -351,15 +351,20 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
 }
 
 // Puts the subject where the forward solve evaluated its initial conditions, for
-// a scope: the covariates of sorted record rec (0 the start, iniSubject(); a
-// reset's own, handleEvid3()), held against the reload of the function called in
+// a scope: the covariates of the start (rec < 0: rxIniCovStart()) or of the reset
+// at sorted record rec (handleEvid3()), held against the reload of the function called in
 // it, and at `t` the time 0 that inis() reads.
 struct rk4sIniScope {
   rx_solving_options_ind *ind; int idx0, in0; double t;
   rk4sIniScope(rx_solving_options_ind *ind_, int cSub, int rec) :
     ind(ind_), idx0(ind_->idx), in0(ind_->_update_par_ptr_in), t(-ind_->curShift) {
-    ind->idx = rec;
-    _update_par_ptr(NA_REAL, cSub, &rx_global, rec);
+    if (rec < 0) {
+      ind->idx = 0;
+      rxIniCovStart(ind, &rx_global);
+    } else {
+      ind->idx = rec;
+      _update_par_ptr(NA_REAL, cSub, &rx_global, rec);
+    }
     ind->_update_par_ptr_in = 1;
   }
   ~rk4sIniScope() { ind->_update_par_ptr_in = in0; ind->idx = idx0; ind->cacheME = 0; }
@@ -369,7 +374,7 @@ struct rk4sIniScope {
 // start of the solve, b = r the r-th reset in record order.
 template <class F> static inline void rk4sEachIni(rx_solving_options_ind *ind, int cSub, F f) {
   int b = 0;
-  { rk4sIniScope at(ind, cSub, 0); f(b++, at); }
+  { rk4sIniScope at(ind, cSub, -1); f(b++, at); }
   for (int i = 0; i < ind->n_all_times; ++i) {
     if (getEvid(ind, ind->ix[i]) != 3) continue;
     rk4sIniScope at(ind, cSub, i); f(b++, at);

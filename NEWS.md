@@ -706,6 +706,12 @@
   the reset (`evid = 3` / `4`).  Every adjoint method used the first record's covariates after a reset, and the second-order
   pair rows of `liblsodaadj` those of an observation, without a warning.
 
+- The start of a solve evaluates `cmt(0)` with the covariates of the subject's first record in every solve.  With a negative
+  first time only the first solve of a subject did; later ones, as in an estimation, and a later steady-state dose read the covariates at time 0.  Nothing
+  changes for a first time of 0 or later.
+
+- `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
