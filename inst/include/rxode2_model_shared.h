@@ -455,19 +455,19 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
    rxode2lincmt keeps for the individual's record: its first member (hessBlk, see linCmt.cpp)
    points at the record's m amount Hessians (n*n each) then the concentration Hessian, so a
    read is two loads.  The offset is compile-time arithmetic (shape and which2 are literals);
-   NA where the read has no entry, as the call form answers. */
-static inline __attribute__((always_inline)) double _rxLcBsw(linCmtB_p fn, rx_solve *rx, int id,
+   NA where the read has no entry, as the call form answers.  *inl (rxLcInlinePtr) is 0 when
+   the loaded rxode2lincmt has no such block: then the read is a call as well. */
+static inline __attribute__((always_inline)) int _rxLcBswOff(int ncmt, int oral0, int which1, int which2) {
+  const int m = ncmt + oral0, n = 2*ncmt + oral0;
+  const int k = (which2 % 49) / 7, l = which2 % 7;
+  if (which1 == -20) return (which2 >= 0 && which2 / 49 < m && k < n && l < n) ? (which2 / 49)*n*n + k + l*n : -1;
+  return (which2 >= 0 && which2 < 49 && k < n && l < n) ? m*n*n + k + l*n : -1;
+}
+static inline __attribute__((always_inline)) double _rxLcBsw(const int *inl, linCmtB_p fn, rx_solve *rx, int id,
     double _t, int linCmt, int ncmt, int oral0, int which1, int which2, int trans,
     double p1, double v1, double p2, double p3, double p4, double p5, double ka) {
-  if (which1 == -20 || which1 == -21) {
-    const int m = ncmt + oral0, n = 2*ncmt + oral0;
-    const int k = (which2 % 49) / 7, l = which2 % 7;
-    int off = -1;
-    if (which1 == -20) {
-      if (which2 >= 0 && which2 / 49 < m && k < n && l < n) off = (which2 / 49)*n*n + k + l*n;
-    } else if (which2 >= 0 && which2 < 49 && k < n && l < n) {
-      off = m*n*n + k + l*n;
-    }
+  if ((which1 == -20 || which1 == -21) && *inl) {
+    const int off = _rxLcBswOff(ncmt, oral0, which1, which2);
     if (off < 0) return NA_REAL;
     const double *const *h = (const double *const *)rx->subjects[id].linCmtBind;
     return h == NULL ? NA_REAL : (*h)[off];
@@ -480,9 +480,9 @@ static inline __attribute__((always_inline)) double _rxLcBsw(linCmtB_p fn, rx_so
 // and the registered callable keeps its 16 arguments (rx__PTR__ is two
 // arguments, so a call has 16 without the delay, 17 with it).
 #define RXLCB_PICK(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, N, ...) N
-#define RXLCB15(fn, ...) _rxLcBsw(fn, __VA_ARGS__)
+#define RXLCB15(fn, ...) _rxLcBsw(_rxLcInlineP, fn, __VA_ARGS__)
 #define RXLCB16(fn, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17) \
-  ((void)(_17), _rxLcBsw(fn, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16))
+  ((void)(_17), _rxLcBsw(_rxLcInlineP, fn, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16))
 #define RXLCB_CALL(fn, ...) RXLCB_PICK(__VA_ARGS__, RXLCB16, RXLCB15, 0)(fn, __VA_ARGS__)
 
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
@@ -503,6 +503,8 @@ typedef void (*_rxDydtForce_t)(int *neq, double t, double *y, double *dydt);
 /* the number of registered hooks, read by a model at the end of every dydt (rxDydtForceNPtr) */
 typedef const int *_rxConstIntP;
 typedef _rxConstIntP (*_rxDydtForceNPtr_t)(void);
+/* whether second-order linCmtB() reads may be served without a call (_rxLcBsw) */
+typedef _rxConstIntP (*_rxLcInlinePtr_t)(void);
 
 typedef double (*_getParCov_p)(unsigned int id, rx_solve *rx, int parNo, int idx);
 typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
