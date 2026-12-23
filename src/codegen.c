@@ -1246,6 +1246,23 @@ static void cgUseBegin(int show_ode) {
 // The states of a matExp() model: its compartments less a cmt() of an assigned
 // variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
 // the rate matrix and forcing vector.
+// A sensitivity state without an initial condition of its own, of a state that
+// has one: its initial condition is zero and has to be set wherever inis() sets
+// the parent (a steady-state search starts from a state that is not zeroed)
+static int isTangentOfInitState(int i) {
+  if ((tb.dprop[i] & prop0) != 0) return 0;
+  const char *s = tb.ss.line[tb.di[i]];
+  if (strncmp(s, "rx__sens_", 9) != 0) return 0;
+  s += 9;
+  for (int j = 0; j < tb.de.n; j++) {
+    if ((tb.dprop[j] & prop0) == 0) continue;
+    const char *p = tb.ss.line[tb.di[j]];
+    size_t n = strlen(p);
+    if (strncmp(s, p, n) == 0 && strncmp(s + n, "_BY_", 4) == 0) return 1;
+  }
+  return 0;
+}
+
 static inline int mexpNState(void) {
   int n = 0;
   for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
@@ -1826,6 +1843,10 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
+          if (isTangentOfInitState(i)) {
+            sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=0.0;\n", i);
+            continue;
+          }
           sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
           doDot(&sbOut, buf);
           sAppendN(&sbOut,  ");\n", 3);
