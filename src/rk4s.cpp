@@ -194,10 +194,13 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
-// modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
+// modeled windows still open end at that record, at a time that does not move with the parameters.  Only a window another
+// steady-state record opened at t stays open (the other members of a grouped regimen).
 static inline void rk4sCutModeledWindows(std::vector<rk4s_infus> &infus, size_t step, double t) {
   for (size_t w = 0; w < infus.size(); ++w)
-    if (!infus[w].fixed && infus[w].offStep == (size_t)-1 && infus[w].tOn < t) { infus[w].offStep = step; infus[w].cut = true; }
+    if (!infus[w].fixed && infus[w].offStep == (size_t)-1 && (infus[w].tOn < t || !infus[w].own)) {
+      infus[w].offStep = step; infus[w].cut = true;
+    }
 }
 
 // The oldest open window of cmt that a stop the steady-state solve pushed closes (a modeled ss infusion as long as ii or
@@ -340,11 +343,22 @@ static inline int rk4sInfusionCloseIdx(const std::vector<rk4s_infus> &infus, int
   return last;
 }
 
-// whether the solve ignored the dose record `raw` (the stop of an infusion a reset record cancelled)
+// whether the solve ignored the dose record `raw` (the stop, or a start still to land, of an infusion a reset record cancelled)
 static inline bool rk4sStopIgnored(rx_solving_options_ind *ind, int raw) {
   const int dn = getDoseNumberFromIndexAny(ind, raw);
   for (int q = 0; dn >= 0 && q < ind->ignoredDosesN[0]; ++q) if (ind->ignoredDoses[q] == dn) return true;
   return false;
+}
+
+// whether the modeled start at raw record `raw` is a lagged one a reset or steady-state dose cancelled before it landed: it
+// opens no window.  The lagged start of a steady-state regimen (its trigger is the record before) is ignored by that
+// regimen's own solve, and is not one of these.
+static inline bool rk4sStartCancelled(rx_solving_options_ind *ind, int raw, int cmt, int wh0) {
+  if (raw < 0 || wh0 != EVID0_REGULAR || !rk4sStopIgnored(ind, raw)) return false;
+  if (raw == 0 || !isDose(getEvid(ind, raw - 1))) return true;
+  int wh, c, wh100, whI, w0;
+  getWh(getEvid(ind, raw - 1), &wh, &c, &wh100, &whI, &w0);
+  return !(c == cmt && (w0 == EVID0_SS0 || w0 == EVID0_SS20));
 }
 
 // The stop record of a modeled infusion: closes its window and pushes the stop jump.  A stop the solve ignored
@@ -11796,7 +11810,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _d.pre = yp[_cmtD];                           // yp is still the pre-event state
               _d.type = 6; _d.ni = ind->_newind; _d.t = xout;
               doseRec.push_back(_d);
-            } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
+            } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0 &&
+                       !rk4sStartCancelled(ind, ind->ix[i], _cmtD, _wh0)) {
               // modeled rate()/dur() infusion start: R read AFTER handleEvid1.  durMult
               // folds in the runtime factor (1 for rate, amt for dur).  The amount is
               // BIOAVAILABILITY-adjusted (getAmt = F*dose): the effective rate is

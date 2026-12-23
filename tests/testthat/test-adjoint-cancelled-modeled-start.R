@@ -1,0 +1,78 @@
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  # A modeled rate()/dur() infusion that a reset or steady-state dose cancels before it delivers anything (#2962): it starts
+  # at the time of the steady-state dose, or its lagged start is still to land.  The one-step methods serve both.
+  .base <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
+  .dur <- "\ndur(center) <- exp(td)"
+  .rate <- "\nrate(center) <- exp(tr)"
+  .lag <- "\nalag(center) <- exp(tl)"
+  .p <- c(ka = 1.2, k = 0.2)
+  .pD <- c(.p, td = log(5.5))
+  .pR <- c(.p, tr = log(60 / 5.5))
+  .tl <- c(tl = log(1.3))
+  .methods <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")
+  .inf <- function(rate, time = 2, ...) et(amt = 60, cmt = "center", rate = rate, time = time, ...)
+  .depot <- function(ev, time, ...) {
+    et(ev, amt = 100, time = time, cmt = "depot", ...) |>
+      et(c(0.4, 3, 6.4, 9, 10.3, 14, 17.5, 19))
+  }
+  .reset <- function(rate) .inf(rate) |> et(time = 2.5, evid = 3) |> .depot(2.7)
+  .grad <- function(txt, ev, p, method) {
+    suppressWarnings(suppressMessages(rxSolveAdjointRk4(
+      txt,
+      ev,
+      params = p,
+      calcSens = names(p),
+      method = method,
+      atol = 1e-10,
+      rtol = 1e-10,
+      hmin = if (method == "rk4s") 0.001 else 0,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 50000
+    )))
+  }
+  .expectFd <- function(cases) {
+    for (.nm in names(cases)) {
+      .c <- cases[[.nm]]
+      .fd <- .adjFd(.c$txt, .c$ev, .c$p)
+      for (.m in .methods) {
+        .a <- .grad(.c$txt, .c$ev, .c$p, .m)
+        for (.s in names(.fd)) {
+          expect_lt(max(abs(.a[[.s]] - .fd[[.s]])) / max(abs(.fd[[.s]]), 1), 1e-6, label = paste(.nm, .m, .s))
+        }
+      }
+    }
+  }
+
+  test_that("a modeled infusion starting at the time of the ss dose that cancels it", {
+    .expectFd(list(
+      durSs1 = list(txt = paste0(.base, .dur), ev = .depot(.inf(-2), 2, ii = 12, ss = 1), p = .pD),
+      durSs2 = list(txt = paste0(.base, .dur), ev = .depot(.inf(-2), 2, ii = 12, ss = 2), p = .pD),
+      rateSs2 = list(txt = paste0(.base, .rate), ev = .depot(.inf(-1), 2, ii = 12, ss = 2), p = .pR)
+    ))
+  })
+
+  test_that("a lagged modeled infusion cancelled before its start lands", {
+    .expectFd(list(
+      durReset = list(txt = paste0(.base, .dur, .lag), ev = .reset(-2), p = c(.pD, .tl)),
+      rateReset = list(txt = paste0(.base, .rate, .lag), ev = .reset(-1), p = c(.pR, .tl)),
+      durFReset = list(
+        txt = paste0(.base, .dur, .lag, "\nf(center) <- fd"),
+        ev = .reset(-2),
+        p = c(.pD, .tl, fd = 0.7)
+      ),
+      durSs1 = list(txt = paste0(.base, .dur, .lag), ev = .depot(.inf(-2), 2.5, ii = 12, ss = 1), p = c(.pD, .tl))
+    ))
+  })
+
+  test_that("a lagged steady-state modeled infusion stays refused, not wrong", {
+    # its lagged start is ignored by its own steady-state solve, not cancelled
+    .txt <- paste0(.base, .dur, .lag)
+    .ev <- .inf(-2, 0, ii = 5, ss = 1) |> et(c(0.4, 3, 6.4, 9))
+    for (.m in .methods) {
+      expect_error(.grad(.txt, .ev, c(.pD, .tl), .m), "could not solve the system", label = .m)
+    }
+  })
+})
