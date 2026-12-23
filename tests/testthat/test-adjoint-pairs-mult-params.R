@@ -30,7 +30,7 @@ rxTest({
         ""
       )
     }))
-    paste(c(.l[!startsWith(.l, "f(")], .t, .F), collapse = "\n")
+    paste(c(.l[!grepl("^(f|alag)\\(", .l)], .t, .F), collapse = "\n")
   }
   .obs <- c(1, 2, 4, 8, 12)
   .rows <- function(time, evid, amt, cmt) data.frame(time = time, evid = evid, amt = amt, cmt = cmt)
@@ -178,9 +178,7 @@ rxTest({
     # F reads the directions alone: seeds on the model states, on either layout, and on their tangents too
     .F <- "f(depot) = exp(0.5*eka - 0.3*ecl + 0.1*eka*ecl)"
     .M <- .mk(.F)
-    for (.r in .go(.M, .F, .z1, .d, list(.st))) {
-      .ok(.r[[1]])
-    }
+    lapply(.go(.M, .F, .z1, .d, list(.st)), function(.r) .ok(.r[[1]]))
     for (.r in unlist(.go(.M, .F, .z2, .d, list(.st, .z1)), recursive = FALSE)) {
       .ok(.r)
     }
@@ -190,11 +188,14 @@ rxTest({
     # (the tangents' first-order terms are not formed, so only seeds on the model states)
     .F <- c("f(depot) = exp(0.5*eka - 0.3*ecl + 0.4*tka*eka)", "f(central) = exp(0.2*ecl + 0.1*eka*ecl)")
     .M <- .mk(.F)
-    for (.r in .go(.M, .F, .z1, .d, list(.st))) {
-      .ok(.r[[1]])
-    }
+    lapply(.go(.M, .F, .z1, .d, list(.st)), function(.r) .ok(.r[[1]]))
     .r <- .go(.M, .F, .z2, list(.d1), list(.z1, "rx_as_depot_eka_ecl"))[[1]]
     .none(.r[[1]])
     .none(.r[[2]]) # (a seed on a second-order tangent of the multiplied compartment)
+    # the same for a lag time that reads the parameter
+    .F <- c("f(depot) = exp(0.5*eka - 0.3*ecl)", "alag(depot) = 0.2*exp(tka)")
+    .r <- .go(.mk(.F), .F, .z2, list(.d1), list(.st, .z1))[[1]]
+    expect_true(is.finite(.r[[1]]$grad))
+    .none(.r[[2]])
   })
 })

@@ -1477,7 +1477,7 @@ struct lsMultT {
   std::vector<int> fam, famS;   // the directions whose tangent of c is a base state, and that state
   std::vector<double> m, m2, S, T;   // m_d, m_de, S_d, T_de (T by the family's index)
   std::vector<char> noT;   // (by the family's index) a T_de of the direction is not carried
-  std::vector<int> deep;   // the T_de that are base states: no term is formed for a costate of theirs
+  std::vector<int> deep;   // the base states among the tangents of the S_d (and theirs): no term is formed for their costate
 };
 // the tangent of base-or-recorded state v along direction d (-1: none)
 static inline int lsMultTan(const lsAdjPr &pr, int d, int v) {
@@ -1513,22 +1513,19 @@ static bool lsMultDirs(const lsAdjPr &pr, const std::vector<double> &zp, const s
   }
   return true;
 }
-// T_de of the family, by either order of the directions; which of them are not carried and which are base states
+// T_de of the family, by either order of the directions, and which directions lack one
 static void lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c, lsMultT &mlt) {
-  const int nb = pr.nB, nd = pr.nDir;
+  const int nd = pr.nDir;
   auto zv = [&](int i) { return i >= 0 && i < (int)zp.size() ? zp[i] : 0.0; };
   for (int f = 0; f < (int)mlt.fam.size(); ++f) for (int e = 0; e < nd; ++e) {
     const int t1 = lsMultTan(pr, e, mlt.famS[f]), se = lsMultTan(pr, e, c), t2 = lsMultTan(pr, mlt.fam[f], se);
-    if (t1 >= 0 && t1 < nb) mlt.deep.push_back(t1);
-    if (t2 >= 0 && t2 < nb) mlt.deep.push_back(t2);
     if (t1 >= 0 || t2 >= 0) mlt.T[(size_t)f * nd + e] = zv(t1 >= 0 ? t1 : t2);
     else if (se >= 0) mlt.noT[f] = 1;   // (both are carried, neither second-order tangent is)
   }
 }
 // The tangents fam of c in z as they were before their part of the multiply record rec: a layout whose tangents are
 // base states has records of its own for them, which the event table may sort before c's at the same time.  The k-th
-// multiply of c goes with a tangent's k-th multiply (or replace) record then.  false: a tangent moved before rec
-// without one
+// multiply or replace record of c goes with a tangent's k-th one then.  false: a tangent moved before rec without one
 static bool lsMultPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &Tp, int rec, int c, const std::vector<int> &fam,
                          std::vector<double> &z) {
   auto at = [&](int i, int &cmt) -> int {   // the kind of record i when it is at rec's time (-1: it is not)
@@ -1539,7 +1536,10 @@ static bool lsMultPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &Tp, int r
     return _whI;
   };
   int k = 0, cmt = -1;
-  for (int i = 0; i < rec; ++i) if (at(i, cmt) == EVIDF_MULT && cmt == c) ++k;
+  for (int i = 0; i < rec; ++i) {
+    const int kind = at(i, cmt);
+    if ((kind == EVIDF_MULT || kind == EVIDF_REPLACE) && cmt == c) ++k;
+  }
   for (int v : fam) {
     int seen = 0;
     bool moved = false;
@@ -1575,6 +1575,8 @@ static int lsMultPrep(rx_solving_options_ind *ind, const std::vector<int> &fam, 
   if (!lsMultDirs(pr, *zp, g1, g2, c, mlt)) return -1;
   rxMemAssign(adjointSweep, mlt.noT, mlt.fam.size(), 0);
   lsMultSecond(pr, *zp, c, mlt);
+  for (int v : fam)
+    if (v < pr.nB && std::find(mlt.famS.begin(), mlt.famS.end(), v) == mlt.famS.end()) mlt.deep.push_back(v);
   return 1;
 }
 
@@ -3436,8 +3438,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const int nd = pr.nDir, nh1 = pr.nVar - pr.nB + 3;
         const std::vector<int> &par = rk4sAdj().pairPar;
         rxMemAssign(adjointSweep, mxPhi, nSet, 0.0);
-        bool fPar = np > 0 && op->adjDfOff >= 0;   // F of the compartment may read a parameter
-        if (fPar && virt) { fPar = false; for (const auto &q : sp.ds) fPar = fPar || (q.b == 0 && q.i / np == mlt.c); }
+        // F or the lag time of the compartment may read a parameter (dose block b: 0 dF, 1 dlag)
+        auto reads = [&](int b, int off) {
+          if (np <= 0 || off < 0) return false;
+          bool any = !virt;
+          for (const auto &q : sp.ds) any = any || (q.b == b && q.i / np == mlt.c);
+          return any;
+        };
+        const bool jPar = reads(0, op->adjDfOff) || reads(1, op->adjDlagOff);
         for (int k = 0; k < nSet; ++k) {
           rxMemAssign(adjointSweep, dpW, nh1, 0.0);
           rxMemAssign(adjointSweep, mxGv, nd, 0.0); rxMemAssign(adjointSweep, mxQv, nd, 0.0);
@@ -3450,7 +3458,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const double nf = valZ(P, V, k, mlt.famS[f]);
             if (nf == 0.0) continue;
             if (mlt.noT[f]) prBad = true;
-            if (fPar) muBad = true;   // (the parameter terms of the tangent's jump, nf (m_p S_d + m_dp X), are not formed)
+            if (jPar) muBad = true;   // (the parameter terms of the tangent's jump, nf (m_p S_d + m_dp X), and its lag's are not formed)
             s += nf * mlt.S[d]; mxPhi[k] += mlt.m[d] * nf;
             if (par[d] >= 0 && par[d] < nh1 - 3) dpW[1 + par[d]] += mlt.raw * nf * mlt.X;
             for (int e = 0; e < nd; ++e) {
