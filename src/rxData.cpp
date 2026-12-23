@@ -4924,6 +4924,23 @@ static inline void rxHmaxSeg(double *seg, bool hasPrev, double tPrev, double t,
   if (dose && R_FINITE(ii) && ii > *seg) *seg = ii;
 }
 
+// Add RX_NOT_DATA to the records etTrans() lists in "rxNotData" (1-based)
+static inline void rxSolve_markNotData(const RObject &ev1, int nr) {
+  SEXP rowS = Rf_getAttrib(ev1, Rf_install("rxNotData"));
+  if (TYPEOF(rowS) != INTSXP || Rf_length(rowS) == 0) return;
+  if (_globals.gpkSkip == NULL) {
+    _globals.gpkSkip = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
+    if (_globals.gpkSkip == NULL) {
+      rxSolveFree();
+      (Rf_errorcall)(R_NilValue, "%s", _("can not allocate enough memory to load record types"));
+    }
+  }
+  int *ip = INTEGER(rowS);
+  for (int k = 0; k < Rf_length(rowS); ++k) {
+    if (ip[k] >= 1 && ip[k] <= nr) _globals.gpkSkip[ip[k] - 1] |= RX_NOT_DATA;
+  }
+}
+
 // Loads *dst from the event table's `attr` attribute, 1-based (record,
 // linked) row pairs, stored as the offset from the record to its linked row
 static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
@@ -5076,6 +5093,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    rxSolve_markNotData(ev1, evid.size());
     // the records a dose row expands to and that row's own record
     rxSolve_loadRowLink(ev1, evid.size(), "rxDoseRow", &_globals.gdoseRow);
     // addl repeats without their covariates and the dose record each repeats

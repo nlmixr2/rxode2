@@ -844,38 +844,54 @@ static inline void rxSetSplineCov(double t, int k, int is_locf, rx_solving_optio
   *p = v;
 }
 
-// getParCov first(parNo, idx=0) last(parNo, idx=ind->n_all_times-1)
+// Is sorted position i a data record?  etTrans() marks the others
+// (RX_NOT_DATA); records pushed while solving are not data records either.
+static inline bool rxIsDataRec(const rx_solving_options_ind *ind, int i) {
+  int raw = ind->ix[i];
+  return raw >= 0 && raw < ind->n_all_times_orig &&
+    (ind->pkSkip == NULL || !(ind->pkSkip[raw] & RX_NOT_DATA));
+}
+
+// The k-th data record met from position i (included) in steps of step; -1
+static inline int rxDataRecFrom(const rx_solving_options_ind *ind, int i, int step, int k) {
+  for (; i >= 0 && i < ind->n_all_times; i += step) {
+    if (rxIsDataRec(ind, i) && --k == 0) return i;
+  }
+  return -1;
+}
+
+// The position lag()/lead() (idx0 = ind->idx -/+ k), first() (NA_INTEGER) and
+// last() (INT_MAX) read, counting data records only; -1 when there is none.
+// An added record (say an infusion stop) stands for the next data record.
+static inline int rxLagRec(const rx_solving_options_ind *ind, int idx0) {
+  int n = ind->n_all_times;
+  if (idx0 == NA_INTEGER) return rxDataRecFrom(ind, 0, 1, 1);
+  if (idx0 == INT_MAX) return rxDataRecFrom(ind, n - 1, -1, 1);
+  int k = idx0 - ind->idx;
+  int cur = rxDataRecFrom(ind, ind->idx < 0 ? 0 : ind->idx, 1, 1);
+  if (cur < 0) cur = n;
+  if (k == 0) return cur < n ? cur : -1;
+  int step = k > 0 ? 1 : -1;
+  return rxDataRecFrom(ind, cur + step, step, abs(k));
+}
+
+// getParCov first(parNo, idx=NA) last(parNo, idx=INT_MAX); parNo = -1 is time
 extern "C" double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx0){
   rx_solving_options_ind *ind;
   ind = &(rx->subjects[id]);
   rx_solving_options *op = rx->op;
-  int idx=0;
-  if (idx0 == NA_INTEGER){
-    idx=0;
-    if (getEvid(ind, ind->ix[idx]) == 9) idx++;
-  } else if (idx0 == INT_MAX) { // last()
-    idx=ind->n_all_times - 1;
-  } else if (idx0 >= ind->n_all_times) {
-    return NA_REAL;
-  } else {
-    idx=idx0;
+  if (parNo < 0) {
+    int j = rxLagRec(ind, idx0);
+    return j < 0 ? NA_REAL : getAllTimes(ind, ind->ix[j]);
   }
-  if (idx < 0 || idx > ind->n_all_times) return NA_REAL;
+  // before the first or after the last record
+  if (idx0 != NA_INTEGER && idx0 != INT_MAX && (idx0 < 0 || idx0 >= ind->n_all_times)) return NA_REAL;
   if (op->do_par_cov){
     for (int k = op->ncov; k--;){
       if (op->par_cov[k] == parNo+1){
         double *y = ind->cov_ptr + ind->n_all_times_orig*k;
-        // Records rxode2 adds (infusion stops, addl repeats, mtime(), pushed
-        // doses) have no value: lag() and lead() count only records with one;
-        // first() and last() take the nearest one
-        int rel = idx0 != NA_INTEGER && idx0 != INT_MAX && idx != ind->idx;
-        int step = rel ? (idx > ind->idx ? 1 : -1) : (idx0 == INT_MAX ? -1 : 1);
-        int left = rel ? abs(idx - ind->idx) : 1;
-        for (int i = rel ? ind->idx + step : idx; i >= 0 && i < ind->n_all_times; i += step) {
-          double v = rxCovRec(y, ind->ix[i], ind->n_all_times_orig);
-          if (!ISNAN(v) && --left == 0) return v;
-        }
-        return NA_REAL;
+        int j = rxLagRec(ind, idx0);
+        return j < 0 ? NA_REAL : rxCovRec(y, ind->ix[j], ind->n_all_times_orig);
       }
     }
   }
@@ -897,7 +913,7 @@ extern "C" double _rxPkTime(double t, unsigned int id, rx_solve *rx) {
   for (int j = ind->idx; j < ind->n_all_times; ++j) {
     int raw = ind->ix[j];
     if (raw < 0 || raw >= ind->n_all_times_orig) continue;
-    if (ind->pkSkip != NULL && ind->pkSkip[raw]) continue;
+    if (ind->pkSkip != NULL && rxPkSkipVal(ind, raw)) continue;
     double tj = ind->timeThread[raw];
     if (tj < t0 && !isSameTimeOp(tj, t0)) continue;
     if (isDose(getEvid(ind, raw)) && !isSameTime(tj, ind->all_times[raw])) continue;
@@ -917,7 +933,7 @@ static inline int rxAddlRepDose(rx_solving_options *op, rx_solving_options_ind *
                  ind->ix[ind->idx] : -1, ind->idx};
   for (int k = 0; k < 2; ++k) {
     int c = cand[k];
-    if (c < 0 || c >= n || ind->pkSkip[c] < 2) continue;
+    if (c < 0 || c >= n || rxPkSkipVal(ind, c) < 2) continue;
     if (isSameTimeOp(t0, ind->all_times[c]) ||
         (ind->timeThread != NULL && isSameTimeOp(t0, ind->timeThread[c]))) {
       return c;
@@ -941,7 +957,7 @@ extern "C" double _rxDoseTime(double t, unsigned int id, rx_solve *rx) {
   int j = c;
   while (j > 0 && isSameTimeOp(ind->all_times[j-1], tc)) j--;
   for (; j < ind->n_all_times_orig; ++j) {
-    if (ind->pkSkip[j]) continue;
+    if (rxPkSkipVal(ind, j)) continue;
     double tj = ind->all_times[j];
     if (tj < tc && !isSameTimeOp(tj, tc)) continue;
     return tj + ind->curShift;
@@ -957,8 +973,8 @@ extern "C" double _rxLagTime(double t, unsigned int id, rx_solve *rx) {
   rx_solving_options *op = rx->op;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   int c = rxAddlRepDose(op, ind, t - ind->curShift);
-  if (c < 0 || ind->pkSkip[c] <= 2) return t;
-  return ind->all_times[c - (ind->pkSkip[c] - 2)] + ind->curShift;
+  if (c < 0 || rxPkSkipVal(ind, c) <= 2) return t;
+  return ind->all_times[c - (rxPkSkipVal(ind, c) - 2)] + ind->curShift;
 }
 
 static inline bool rxParRead(int p, const unsigned char *rd, int nrd) {

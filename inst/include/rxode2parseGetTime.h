@@ -404,7 +404,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
 // re-reads modeled rates; skips the records _rxPkTime() skips
 static inline int rereadDataRecord(rx_solving_options_ind *ind, int raw) {
   if (raw < 0 || raw >= ind->n_all_times_orig) return 0;
-  if (ind->pkSkip != NULL && ind->pkSkip[raw]) return 0;
+  if (ind->pkSkip != NULL && rxPkSkipVal(ind, raw)) return 0;
   int evid = getEvid(ind, raw);
   return !(isDose(evid) && (isEvidModeledRateStop(evid) || isEvidModeledDurationStop(evid) ||
                             !isSameTime(ind->timeThread[raw], ind->all_times[raw])));

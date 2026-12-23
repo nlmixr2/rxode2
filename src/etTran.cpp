@@ -1832,6 +1832,27 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
   }
 }
 
+// The one record that stands for each input row: the record at its data time
+// when alag() adds one (evid 8), else the first that is not implied (an addl
+// repeat or a record a dose expands to).
+static std::vector<char> etTransDataRecords(const std::vector<int> &idxOutput,
+                                            const std::vector<int> &idxInput,
+                                            const std::vector<char> &recImplied,
+                                            const std::vector<int> &evid) {
+  std::vector<char> isData(idxInput.size(), 0);
+  std::set<int> seen; // input rows that have their record
+  bool hasImplied = recImplied.size() == idxInput.size();
+  for (int knot = 1; knot >= 0; --knot) {
+    for (int q : idxOutput) {
+      if (q < 0 || (evid[q] == 8) != (knot == 1)) continue;
+      int row = idxInput[q];
+      if (row < 0 || (hasImplied && recImplied[q])) continue;
+      if (seen.insert(row).second) isData[q] = 1;
+    }
+  }
+  return isData;
+}
+
 //' Event translation for rxode2
 //'
 //' @param inData Data frame to translate
@@ -4669,9 +4690,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                      (mvFlags.size() > RxMvFlag_pkTime && mvFlags[RxMvFlag_pkTime] != 0) ||
                      (mvNeedSort & (needSortRate | needSortDur)) != 0) &&
     recImplied.size() == idxInput.size();
+  // lag()/lead() count one record per input row
+  std::vector<char> isData = etTransDataRecords(idxOutput, idxInput, recImplied,
+                                                evid);
+  std::vector<int> notDataRows;
   for (i =idxOutput.size(); i--;){
     if (idxOutput[i] != -1) {
       jj--;
+      if (!isData[idxOutput[i]]) notDataRows.push_back(jj + 1);
       if (needPkSkip && recImplied[idxOutput[i]]) {
         pkSkipRows.push_back(jj + 1);
         if (needAddlRep && recImplied[idxOutput[i]] == 2) {
@@ -5101,6 +5127,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   if (infPairAttr.size() > 0) {
     Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
+  }
+  if (notDataRows.size() > 0) {
+    std::reverse(notDataRows.begin(), notDataRows.end());
+    Rf_setAttrib(lstF, Rf_install("rxNotData"), wrap(notDataRows));
   }
   if (pkSkipRows.size() > 0) {
     std::reverse(pkSkipRows.begin(), pkSkipRows.end());
