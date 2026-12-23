@@ -12,8 +12,10 @@
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
+extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
 
 extern "C" rx_solve *getRxSolve_(void);
+extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay);
 
 using namespace Rcpp;
 
@@ -287,23 +289,58 @@ NumericVector rxMemoryComponents_(
 //' \code{adjointSsState}, the per-thread heap copy of the state right after a
 //' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
 //' seeded sweep's per-thread state copies and work (0: a downstream caller turns
-//' them on and they do not scale with the solve).
+//' them on and they do not scale with the solve; a companion-only expansion's stand-in lhs,
+//' \code{sweepDoubles} per thread, is counted), and \code{adjointKeep}, the
+//' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
+//' subject, each as long as its solve's steps, so measured, not predicted; 0
+//' before a solve has kept one).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 //' @param np Number of sensitivity parameters (\code{op->adjNp}).
 //' @param cores Number of parallel OMP threads.
 //' @param maxAllTimes Maximum events for any single subject.
+//' @param sweepDoubles Doubles of the companion's stand-in lhs per thread (\code{rxMemoryAdjCompanion_()}).
 //' @return Named numeric vector with \code{adjointWork},
-//'   \code{adjointSsState} and \code{adjointSweep} bytes.
+//'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 //' @noRd
 // [[Rcpp::export]]
-NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes) {
+NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes,
+                                         double sweepDoubles = 0.0) {
   const double per = (double)rxAdjWorkPerThread(neq, nBase, np, (int)maxAllTimes);
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
-                               Named("adjointSweep") = 0.0);
+                               Named("adjointSweep") = nc * sweepDoubles * sizeof(double),
+                               Named("adjointKeep") = rxAdjKeptBytes());
+}
+
+//' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
+//'
+//' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
+//' \code{rx__adjFX_*} lhs read the derivative blocks from a per-thread stand-in lhs (\code{rk4sSpOpen},
+//' \code{src/lsoda_adjoint.cpp}): its blocks sit past the model's own lhs, the stiff methods' dJ/dy block is
+//' \code{nBase^3} doubles.
+//'
+//' @param mv \code{rxModelVars()} of the model.
+//' @param method Solving method code for the layout, 0: the layout alone (no registered companion needed).
+//' @return Numeric \code{c(nBase, np, doublesPerThread)}; zeros when the model is not a companion-only expansion.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryAdjCompanion_(SEXP mv, int method) {
+  int lay[RXADJ_LAY_N];
+  NumericVector ret = NumericVector::create(0.0, 0.0, 0.0);
+  if (rxode2AdjLayout(mv, method, lay) != 0 || lay[0] != 2) return ret;
+  const int nb = lay[1], np = lay[2];
+  CharacterVector lhs = VECTOR_ELT(mv, RxMv_lhs);
+  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np), dJ/dtheta, dJ/dy
+  const int o6[6] = {lay[5], lay[11], lay[12], lay[15], lay[3], lay[4]};
+  double mx = (double)lhs.size();
+  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, np));
+  if (lay[6] >= 0) mx = std::max(mx, (double)lay[6] + (double)nb * nb * np);
+  if (lay[7] >= 0) mx = std::max(mx, (double)lay[7] + (double)nb * nb * nb);
+  ret[0] = nb; ret[1] = np; ret[2] = mx + 1.0;
+  return ret;
 }
 
 //' Report the bytes of ros4's per-thread stepper scratch
