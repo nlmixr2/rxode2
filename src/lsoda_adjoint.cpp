@@ -2094,7 +2094,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int c = 0; c < nBase; ++c) _y[c] = y[c];
     for (int e = 0, nE = winOn ? (int)jl.order.size() : upTo; e < nE; ++e) {
       const int i = winOn ? jl.order[e] : e;
-      if (i >= upTo && i < ind->n_all_times) continue;
+      // (an entry that a steady state added comes with its record, also when an observation of that time is before it)
+      if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
       const double te = winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], dt = fabs(te - t);
       if (dt > 1e-8 || fabs(te - tPrev) <= dt || fabs(te - tNext) < dt) continue;
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
@@ -3136,7 +3137,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (Q != NULL) R.per = *Q;
     }
     const lsSsScope _ni(ind, R.rec, sp);
-    const bool flat = _lsSsKind == 2 && !(R.per.ii > 0.0 && jl.perMoves(R.per));   // (a duration of ii that moves: a period)
+    const bool flat = _lsSsKind == 2 && !jl.flatMoves(R.per);   // (a duration of ii that moves: a period)
     if (flat) lsSsContInit(R, sp, xk, _lsSsT, ssY0, nBase);
     if (flat || ssY0 == NULL || !op->adjoint || ssFx < 0 || nBase <= 0 || _lsSsKind == 0) return true;
     if (!(R.per.ii > 0.0)) {
@@ -4382,7 +4383,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         bool ok = false;
         const bool told = R.st < 0;
         // (the search of a constant infusion that a duration moves has no entries)
-        if (R.snap != NULL && !told && !(R.snap->reg.kind == 2 && R.per.ii > 0.0 && jl.perMoves(R.per))) {
+        if (R.snap != NULL && !told && !(R.snap->reg.kind == 2 && jl.flatMoves(R.per))) {
           auto back = [&](const lsSsRecord &W, double *z) { ssBack(P, W, z, &muS); };
           ok = ssFrame([&]() { return ssPathRun(P, V, R, nu, back); });
         }

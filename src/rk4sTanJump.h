@@ -94,11 +94,14 @@ struct rk4sTanEng : rk4sTan {
   void take(std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
     for (rk4s_dose &d : doses) {
       if (d.type != 13) continue;
-      bool own; d.src = entryOf(d, own);
-      // (an ss = 1 record that lands later as a whole: the shift of its steady state)
+      // a steady-state record that lands later as a whole: ss = 1 has the shift of its steady state (rxAdjPer); ss = 2
+      // keeps the engine's term, with the rate of the infusion that ends there (its stop is an entry)
       const rxAdjPer *Q = jl.winOk ? jl.perAt(d.src) : NULL;
-      for (rk4s_dose *q = &doses[d.n0]; Q != NULL && Q->whole && Q->wh0 != EVID0_SS2 && q != &d; ++q)
+      for (rk4s_dose *q = &doses[d.n0]; Q != NULL && Q->whole && q != &d; ++q) {
         if (q->type == 8) q->ssLag = false;
+        if (q->type == 10) q->ended = jl.ssEnded(d.src);
+      }
+      bool own; d.src = entryOf(d, own);
       if (!own) for (rk4s_dose *q = &doses[d.n0]; q != &d; ++q) q->type = -1;
       if (!jl.takes(d.src)) d.type = -1;
     }

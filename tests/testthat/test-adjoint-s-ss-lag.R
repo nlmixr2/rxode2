@@ -211,6 +211,97 @@ rxTest({
     )
   })
 
+  test_that("a record that lands later as a whole (ssAtDoseTime = FALSE), its infusion as long as ii and not", {
+    .fo <- function(ev, p, base = "d/dt(cen) <- -kel*cen - vm*cen/(5 + cen)\nalag(cen) <- tlag") {
+      .m <- rxode2(base)
+      .y <- function(p) {
+        as.data.frame(rxSolve(
+          .m,
+          ev,
+          params = p,
+          ssAtDoseTime = FALSE,
+          atol = 1e-12,
+          rtol = 1e-12,
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 50000
+        ))$cen
+      }
+      for (.me in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
+        .a <- rxSolveAdjointRk4(
+          base,
+          ev,
+          params = p,
+          calcSens = names(p),
+          method = .me,
+          ssAtDoseTime = FALSE,
+          atol = 1e-11,
+          rtol = 1e-11,
+          ssAtol = 1e-12,
+          ssRtol = 1e-12,
+          maxSS = 50000
+        )
+        for (.n in names(p)) {
+          .d <- function(h) replace(p, .n, p[[.n]] + h)
+          .fd <- (8 * (.y(.d(1e-3)) - .y(.d(-1e-3))) - (.y(.d(2e-3)) - .y(.d(-2e-3)))) / 12e-3
+          expect_lt(max(abs(.a[[paste0("rx__sens_cen_BY_", .n, "__")]] - .fd)), 1e-5, label = paste(.me, .n))
+        }
+      }
+      .a
+    }
+    .t <- c(1, 3, 5, 9, 13, 14.5, 17, 25)
+    .p <- c(kel = 0.2, tlag = 2, vm = 0.4)
+    for (.s in 1:2) {
+      for (.r in c(10, 30, 7)) {
+        # as long as ii, shorter and longer
+        .e <- if (.s == 2) et(amt = 40, cmt = "cen", time = 0.5) else et()
+        .fo(.e |> et(amt = 120, rate = .r, ii = 12, ss = .s, cmt = "cen") |> et(.t), .p)
+      }
+    }
+    # the state is constant: it does not know the lag
+    .a <- .fo(
+      et(amt = 120, rate = 10, ii = 12, ss = 1, cmt = "cen") |> et(5),
+      c(kel = 0.2, tlag = 2),
+      "d/dt(cen) <- -kel*cen\nalag(cen) <- tlag"
+    )
+    expect_lt(abs(.a$rx__sens_cen_BY_tlag__), 1e-6)
+  })
+
+  test_that("an observation before a lagged steady-state infusion of its time (tieOrder = \"data\") does not see it", {
+    .m <- "d/dt(cen) <- -kel*cen\nalag(cen) <- tlag"
+    .p <- c(kel = 0.2, tlag = 12) # (a lag of whole intervals: an infusion starts at the record)
+    for (.r in c(10, 30, 7)) {
+      .ev <- data.frame(
+        time = c(0, 1, 1, 4, 9),
+        evid = c(1, 0, 1, 0, 0),
+        amt = c(50, 0, 120, 0, 0),
+        rate = c(0, 0, .r, 0, 0),
+        ii = c(0, 0, 12, 0, 0),
+        ss = c(0, 0, 1, 0, 0),
+        cmt = "cen"
+      )
+      .ref <- NULL
+      for (.me in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
+        .a <- rxSolveAdjointRk4(
+          .m,
+          .ev,
+          params = .p,
+          calcSens = names(.p),
+          method = .me,
+          tieOrder = "data",
+          atol = 1e-11,
+          rtol = 1e-11,
+          ssAtol = 1e-12,
+          ssRtol = 1e-12,
+          maxSS = 50000
+        )
+        # the bolus at 0 lands at 12: nothing is there before the steady state
+        expect_equal(.a$rx__sens_cen_BY_tlag__[1], 0, tolerance = 1e-8, label = paste(.me, .r))
+        expect_equal(.a$rx__sens_cen_BY_kel__[1], 0, tolerance = 1e-8, label = paste(.me, .r))
+      }
+    }
+  })
+
   test_that("a lagged steady-state bolus with nonlinear elimination", {
     .expectFo(
       "d/dt(depot) <- -ka*depot\nd/dt(cen) <- ka*depot - vm*cen/(km + cen)\nalag(depot) <- lg",

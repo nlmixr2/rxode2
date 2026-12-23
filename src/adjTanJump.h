@@ -440,7 +440,8 @@ struct rxAdjRecList {
     // (an ss = 2 record that lands as a whole: the engine's own term)
     const bool ss1 = Q->wh0 == EVID0_SS;
     if ((!Q->lagged && !ss1) || op->adjDlagOff < 0 || Q->ii <= 0.0) return;
-    Q->nSh = Q->kind < 0 ? 0 : ss1 ? (int)lround(h.ss.rate / h.ss.rateOn) : Q->n0;
+    // (whole: with the infusion that ends at the record, whose stop is an entry of its own and moves with the lag too)
+    Q->nSh = Q->kind < 0 ? 0 : ss1 ? (int)lround(h.ss.rate / h.ss.rateOn) + (h.ss.full != 0) : Q->n0;
     rxAdjRec e;
     e.per = e.lag = true; e.shift = ss1 ? -1 : 1; e.c = Q->c; e.t = R[i].t; e.src = R[i].src;
     Q->sh = (int)R.size(); R.push_back(e);
@@ -616,8 +617,12 @@ struct rxAdjRecList {
   }
   // the rate right after the steady-state dose in place i, also of its infusions that end at that very time
   double ssRate(int i) const {
-    double r = 0.0;
+    double r = ssEnded(i);
     for (const rxAdjHit &h : ss) if (h.raw == ind->ix[i]) r += h.ss.rate;
+    return r;
+  }
+  double ssEnded(int i) const {
+    double r = 0.0;
     for (const rxAdjTanWin &w : W) if (!w.per && w.rec == i && w.t1 - w.t0 <= 1e-8) r += w.R;
     return r;
   }
@@ -780,6 +785,9 @@ struct rxAdjRecList {
     return (withLag && Q.sh >= 0) || perLive(Q) || std::any_of(Q.ev.begin(), Q.ev.end(), [](const rxAdjPer::Ev &v) {
       return v.e >= 0 && v.sw == 0; });
   }
+  // whether a constant state of an infusion that lasts ii has terms of its interval: its end or its rate moves, or the
+  // record lands later as a whole
+  bool flatMoves(const rxAdjPer &Q) const { return Q.ii > 0.0 && (perMoves(Q) || (Q.whole && Q.sh >= 0)); }
   // the interval forward, as the event sensitivities of the solve move the tangents: the input rates while n of its
   // infusions run, and the jump of the tangents z at the entry i (F: its dF block, NULL: none)
   void perRates(const rxAdjPer &Q, int n, double *rate) const {
