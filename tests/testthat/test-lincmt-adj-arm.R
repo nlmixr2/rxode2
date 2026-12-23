@@ -58,6 +58,24 @@ rxTest({
     expect_identical(rxSolve(.lin, .par, .ev, returnType = "data.frame"), .ref)
   })
 
+  test_that("the start of an infusion reports the f() the solve applied to it", {
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 1, 5, 6, 8),
+      evid = c(1, 0, 1, 0, 0),
+      amt = c(100, 0, 60, 0, 0),
+      rate = c(20, 0, 0, 0, 0),
+      dur = c(0, 0, 4, 0, 0),
+      cmt = 1
+    )
+    .mod <- rxode2("f(central) <- 0.5 + 0.02 * t; cp <- linCmtB(rx__PTR__, t, 1, 1, 0, -1, -1, 1, cl, v, 0, 0, 0, 0, 0)")
+    .r <- .armed(.mod, .d, c(cl = 1, v = 10), 1L)
+    for (.t in c(0, 5)) {
+      .f <- .r$recs[.r$recs[, "time"] == .t, "f"]
+      expect_equal(unname(.f[!is.na(.f)]), 0.5 + 0.02 * .t, tolerance = 1e-12, label = paste(.t))
+    }
+  })
+
   # rxode2LinCmtDoseRec(), read in the callback, so after the subject's last record
   test_that("the f() of a bolus or multiply record is the one the solve applied, whatever f() reads", {
     # observations an hour before and after each multiply (elimination 0.1 per hour), and a dose after both: the history

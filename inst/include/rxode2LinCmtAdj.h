@@ -20,8 +20,9 @@
  *   -2     the solve did not apply the record (a reset or a steady-state dose cancelled it); *f is NA;
  *   >= 0   the record is the stop of an infusion (given or modeled rate or duration): the record that started it;
  *   -1     the record was applied and stops no infusion, or its start is not known.
- * *f is the f() the solve applied to a bolus, replace or multiply record (1 in a model without dose parameters).  It is
- * NA for an infusion record and for a record that was not noted (a dose rxode2 pushed itself): not known, which is not
+ * *f is the f() the solve applied to a bolus, replace or multiply record or to the start of an infusion (1 in a model
+ * without dose parameters).  It is NA for the stop of an infusion and for a record that was not noted (a dose rxode2
+ * pushed itself): not known, which is not
  * the same as not applied.  With no hook armed nothing is noted: *f is then f() read again at the record's time and
  * position (rxode2lincmt's forward sensitivities ask so), and no record is reported as -2.
  * Call it on the thread that solves the subject, during its solve or in cb. */
