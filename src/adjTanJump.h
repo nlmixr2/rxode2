@@ -572,6 +572,12 @@ struct rxAdjRecList {
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
     w.derivs(L, f, op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, w.kind == rxTanModDur) : NULL);
   }
+  // the dF block of entry i, read at its record (its covariates and dose history; the sweep has moved past them)
+  template <class E> void readDf(E &eng, rxAdjRec &r, int i) {
+    if (r.c < 0 || r.b == 0.0 || op->adjDfOff < 0) return;
+    const double *f = eng.F(i);
+    rxMemAssign(adjointSweep, r.D, f, f + (size_t)nBase * L.np);
+  }
   template <class E> void read(E &eng) {
     // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
     const bool lg = op->adjDlagOff >= 0, lagF = lg && (op->adjDfOff >= 0 || (rx->needSort & needSortF) != 0);
@@ -585,11 +591,7 @@ struct rxAdjRecList {
       rxAdjRec &r = R[i];
       if (r.c >= 0 && r.timesX && (rx->needSort & needSortF) != 0)   // (jump() read f() with the last dose history)
         eng.during(r.src, [&] { r.g = getAmt(ind, ind->id, r.c, r.b, r.t, y.data()); });
-      // the dF block, read at this record (its covariates and dose history; the sweep has moved past them)
-      if (r.c >= 0 && r.b != 0.0 && op->adjDfOff >= 0) {
-        const double *f = eng.F(i);
-        rxMemAssign(adjointSweep, r.D, f, f + (size_t)nBase * L.np);
-      }
+      readDf(eng, r, i);
       if (!lg) continue;
       if (r.c < 0 || !r.lag || (r.sw != 0 && !eng.isOff(i, r.c, false))) continue;
       const double *l = lag.at(r.src);

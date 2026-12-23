@@ -1584,6 +1584,15 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
 }
 
 extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
+// the record whose value a dose in place reads: its own, else (no value, or another subject's covariates) the first at
+// its time
+static inline int rxCovOwnRec(rx_solving_options_ind *ind, rx_solving_options_ind *s, const double *y, int m0) {
+  return s == ind && !rxIsNA(y[ind->ix[ind->idx]]) ? ind->ix[ind->idx] : m0;
+}
+// whether the value just to the right of a record is `own`: the last one at its time, and for nocb / midpoint the next
+static inline bool rxCovSameRight(int interp, double own, double last, double next) {
+  return last == own && ((interp != 2 && interp != 3) || next == own);
+}
 // Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope
 // (a
 // linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its right,
@@ -1605,9 +1614,7 @@ static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_op
   if (r < 0) r = m1;
   // the record in place: smooth unless the value just to its right is not the one it reads (its own)
   if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) {
-    const double own = s == ind && !rxIsNA(y[ind->ix[ind->idx]]) ? y[ind->ix[ind->idx]] : y[m0];
-    if (y[m1] != own) return false;
-    return !(interp == 2 || interp == 3) || y[r] == own;
+    return rxCovSameRight(interp, y[rxCovOwnRec(ind, s, y, m0)], y[m1], y[r]);
   }
   if (y[m0] != y[m1]) return false;
   if (interp == 1) return y[l] == y[m0];
