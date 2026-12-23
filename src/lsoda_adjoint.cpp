@@ -168,6 +168,7 @@ struct lsKeepSlot {
   // the model itself is not compared, only its sizes)
   std::vector<double> key;
   rxAdjLog log; rxAdjLagLog lagLog;   // the doses it applied and its reads of alag()
+  std::vector<std::vector<double> > ini;   // the covariates its initial conditions read (rxAdjIniKeep())
 };
 static std::vector<lsKeepSlot> lsKeepStore;
 static std::vector<char> lsKeepAllow;               // the subjects whose next adjoint solve may replay
@@ -1833,6 +1834,7 @@ static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solvin
   K->passes = T.passes; K->keepPre = T.keepPre;
   rxMemAssign(adjointSweep, K->solve, ind->solve, ind->solve + lsKeepSolveN(op, ind));
   lsKeepSaveInd(*K, op, ind, nBase);
+  K->ini = _rxAdjIni.sets;
   lsKeepKey(K->key, true, rx, op, ind);
   K->valid = true;
 }
@@ -1851,6 +1853,7 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
     T.log.of = ind;   // (the record is of this subject at this very point: lsKeepCanReplay())
     std::copy(KS->solve.begin(), KS->solve.end(), ind->solve);
     lsKeepLoadInd(*KS, op, ind, nBase);
+    _rxAdjIni.sets = KS->ini;   // (the replay runs no reset, and its start not from this order of the records)
     lsKeepDone[(size_t)cSub] = 1;
     return false;
   }
