@@ -177,4 +177,88 @@ rxTest({
       maxSS = 200
     )
   })
+
+  # differences of the solve with the same options as the adjoint: a steady state that is not reached depends on them
+  .checkAs <- function(txt, p, ev, ..., meths = c("liblsodaadj", "dop853s"), tol = 1e-4) {
+    .m <- rxode2(txt)
+    .s <- function(q) {
+      suppressWarnings(as.data.frame(rxSolve(
+        .m,
+        ev,
+        params = q,
+        method = "dop853",
+        atol = 1e-11,
+        rtol = 1e-11,
+        ...
+      )))$central
+    }
+    for (.i in meths) {
+      .a <- suppressWarnings(rxSolveAdjointRk4(txt, ev, p, names(p), .i, atol = 1e-11, rtol = 1e-11, ...))
+      for (.n in names(p)) {
+        .h <- 1e-4 * abs(p[[.n]])
+        .fd <- (.s(base::replace(p, .n, p[[.n]] + .h)) - .s(base::replace(p, .n, p[[.n]] - .h))) / (2 * .h)
+        .g <- .a[[paste0("rx__sens_central_BY_", .n, "__")]]
+        expect_lt(max(abs(.g - .fd)) / max(1, abs(.fd)), tol, label = paste(.i, .n))
+      }
+    }
+  }
+  .turn <- paste0(
+    "d/dt(depot) = -ka*depot\n",
+    "d/dt(central) = ka*depot - k*central - kon*central*r + koff*rc\n",
+    "d/dt(r) = ksyn - kdeg*r - kon*central*r + koff*rc\n",
+    "d/dt(rc) = kon*central*r - koff*rc - kdeg*rc\n",
+    "r(0) = exp(tb)"
+  )
+
+  test_that("a solve that stops before the steady state is reversed over the periods it ran", {
+    .p <- c(ka = 1.2, k = 0.3, tb = 2, kon = 0.02, koff = 0.5, kdeg = 1e-7, ksyn = 5e-7)
+    .checkAs(.turn, .p, et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs))
+    .checkAs(.turn, .p, et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs))
+    # cut off at maxSS
+    .p[c("kdeg", "ksyn")] <- c(1e-5, 5e-5)
+    .checkAs(.turn, .p, et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs), ssMethod = "iterate", maxSS = 60)
+  })
+
+  test_that("a classic steady-state record that a modeled lag moves", {
+    .txt <- paste0(.rcpt, "\nalag(depot) = exp(tl)")
+    .p <- base::replace(c(.pRcpt, tl = -0.7), "kon", 0.1)
+    for (.evid in c(110, 120)) {
+      .ev <- data.frame(
+        time = c(0, 3, .obs),
+        evid = c(101, .evid, 0, 0, 0, 0),
+        amt = c(50, 100, 0, 0, 0, 0),
+        ii = c(0, 12, 0, 0, 0, 0),
+        cmt = 1
+      )
+      .checkAs(.txt, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11, meths = .short)
+    }
+  })
+
+  test_that("two ss = 1 doses at one time: each has its own regimen", {
+    .ev <- et(amt = 50, cmt = "depot") |>
+      et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |>
+      et(time = 3, amt = 40, cmt = "central", ii = 24, ss = 1) |>
+      et(.obs)
+    .checkAs(.rcpt, .pRcpt, .ev, ssAtol = 1e-11, ssRtol = 1e-11, meths = .short)
+  })
+
+  test_that("a consumed state next to a bolus settles", {
+    .nl <- paste0(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central*x\n",
+      "d/dt(x) = -kx*x*y*central\nd/dt(y) = -ky*y\nx(0) = exp(tb)\ny(0) = 1"
+    )
+    .p <- c(ka = 1.2, k = 0.3, tb = 0.3, kx = 0.01, ky = 0.2)
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11, meths = .short)
+  })
+
+  test_that("a continuous infusion whose state settles long after the start of the search", {
+    .nl <- paste0(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central*x\n",
+      "d/dt(x) = -kx*x*y\nd/dt(y) = -ky*y\nx(0) = exp(tb)\ny(0) = 1"
+    )
+    .p <- c(ka = 1.2, k = 0.3, tb = 0.3, kx = 0.3, ky = 0.05)
+    .ev <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    .checkAs(.nl, .p, .ev, ssAtol = 1e-11, ssRtol = 1e-11)
+  })
 })

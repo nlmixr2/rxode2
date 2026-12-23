@@ -435,6 +435,22 @@ struct rxAdjRecList {
       order.push_back((int)R.size()); R.push_back(e);
       stopFirst(order.back(), h.c, h.ss.stop);
     }
+    if (!full && startsNow(h, t)) {   // one of them starts at this very time, and moves with the lag
+      rxAdjRec e; e.t = t; e.src = R[i].src; e.c = h.c; e.sw = 1; e.win = (int)W.size() - 1; e.lag = true;
+      e.seq = (int)order.size();
+      order.push_back((int)R.size()); R.push_back(e);
+    }
+    return true;
+  }
+  // whether the regimen of h starts an infusion at the time t of the record (a lag of whole intervals) that the solve
+  // did not push but left running
+  bool startsNow(const rxAdjHit &h, double t) const {
+    const double ii = h.ss.ii, k = ii > 0.0 ? std::round(h.ss.lag / ii) : -1.0;
+    if (op->adjDlagOff < 0 || h.ss.rate == 0.0 || k < 0.0 || !isSameTime(t + h.ss.lag, t + k * ii)) return false;
+    for (int j = h.push0; j < h.push1; ++j) {
+      int wh, c, wh100, whI, wh0; getWh(getEvid(ind, -1 - j), &wh, &c, &wh100, &whI, &wh0);
+      if (c == h.c && getDose(ind, -1 - j) > 0.0 && isSameTime(getAllTimes(ind, -1 - j), t)) return false;
+    }
     return true;
   }
   // the dose or reset h, entry i; false: the infusions cannot be described

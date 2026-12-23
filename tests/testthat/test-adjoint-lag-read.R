@@ -92,6 +92,17 @@ rxTest({
     }
   })
 
+  test_that("a start or a stop of a steady-state regimen at the very time of its record", {
+    skip_on_cran()
+    # ii = 4: a lag of whole intervals starts one there, lag + duration of whole intervals stops one
+    for (.x in list(c(10, 2), c(6, 2), c(2, 2), c(8, 4), c(6, 4), c(2, 4), c(4, 4))) {
+      .ev <- et(amt = 10 * .x[1], rate = 10, time = 1, cmt = "cent", ss = 1, ii = 4)
+      .lag <- .mod(sprintf("%g*exp(tlag + 0.7)", .x[2]))
+      .expectLag(.lag, .ev, ssAtol = 1e-13, ssRtol = 1e-13)
+      .expectLag(.lag, et(.ev, time = 10, evid = 3), ssAtol = 1e-13, ssRtol = 1e-13)
+    }
+  })
+
   test_that("two steady-state doses at one time", {
     skip_on_cran()
     for (.ss in list(c(1, 2), c(2, 2), c(2, 1))) {
