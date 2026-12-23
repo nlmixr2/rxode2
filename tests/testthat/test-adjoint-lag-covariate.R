@@ -40,14 +40,14 @@ rxTest({
     set.seed(2)
     lapply(seq_len(nsub), function(i) matrix(rnorm(n * 2), n, 2))
   }
-  .seeded <- function(S, ev, cv, ...) {
+  .seeded <- function(S, ev, cv, ..., method = "liblsodaadj") {
     .rxAdjointSeeded(
       S$m,
       S$p,
       ev,
       NULL,
       S$x$np,
-      method = "liblsodaadj",
+      method = method,
       atol = 1e-10,
       rtol = 1e-10,
       ssAtol = 1e-10,
@@ -107,6 +107,32 @@ rxTest({
   test_that("a fixed-rate infusion whose lag time reads a covariate that changes before it starts", {
     skip_on_cran()
     .expectGrad(.SW, function(t) ifelse(t < 1, 60, 90), rate = 160)
+  })
+
+  test_that("the one-step adjoints read a changing lag covariate at each dose's record", {
+    skip_on_cran()
+    .wt <- function(t) 1 + t / 12
+    .S <- .mkS("\nalag(depot) = exp(tlag)*WT", c(names(.p0), "tlag"), c(.p0, tlag = log(0.37)))
+    .bolus <- as.data.frame(et(amt = 320, cmt = "depot") |> et(time = 12, amt = 160, cmt = "depot") |> et(.obs))
+    .inf <- .bolus
+    .inf$rate <- ifelse(.inf$evid == 0, 0, 160)
+    .cv <- .cover(length(.obs))
+    # with doseAtRecord an infusion's stop reads alag() at its start's record, otherwise at its own
+    for (.case in list(list(.bolus, FALSE), list(.inf, FALSE), list(.inf, TRUE))) {
+      .ev <- .case[[1]]
+      .ev$WT <- .wt(.ev$time)
+      .ref <- .fd(.S, .ev, .cv[[1]], doseAtRecord = .case[[2]])
+      for (.m in c("liblsodaadj", "dop853s", "rk4s", "ros4s", "ros6s", "ros43s", "radauiia5s", "sdirk43s", "gauss6s")) {
+        .r <- .seeded(.S, .ev, .cv, method = .m, doseAtRecord = .case[[2]])
+        expect_identical(as.integer(.r$ok), 1L)
+        .g <- as.numeric(.r$grad[[1]][[1]])
+        .rel <- abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))
+        # the lag column, the one read at the dose's record
+        expect_lt(.rel[4], 1e-5, label = .m)
+        # ros4s and ros43s take fixed steps here: their own flow is off by up to 1e-3 in the other columns
+        expect_lt(max(.rel), if (.m %in% c("ros4s", "ros43s")) 2e-3 else 1e-4, label = .m)
+      }
+    }
   })
 
   test_that("a modeled lag time reading a covariate, with a bioavailability that reads one too", {

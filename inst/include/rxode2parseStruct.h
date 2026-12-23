@@ -683,7 +683,17 @@ struct rx_solving_options_ind_s {
   // ends; not for a cancelled dose, nor for the doses of the steady-state cycles.  NULL: no reversal needs the list
   // (src/adjTanJump.h, rxAdjLog)
   void  (*applied)(rx_solving_options_ind *ind, const rxSsApplied *ss);
+  // Which read of alag() moves which record (NULL: no reversal needs it, src/adjLagRead.h).  Called when the solve
+  // reads alag() (what = RX_LAG_READ, at the time t), and when it has timed the record `raw`: with that read
+  // (RX_LAG_TIMED), or by the time of the record (int)t (RX_LAG_FOLLOWS).  RX_LAG_ENTER puts the subject back as alag()
+  // was read for `raw` and gives the time it was read at (NA: it was not, nothing is changed), until RX_LAG_LEAVE
+  double (*lagRead)(rx_solving_options_ind *ind, int what, int raw, double t);
 };
+#define RX_LAG_READ 0
+#define RX_LAG_TIMED 1
+#define RX_LAG_FOLLOWS 2
+#define RX_LAG_ENTER 3
+#define RX_LAG_LEAVE 4
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
 // checks in R/rxsolve.R): one finite-difference scale per linCmt() parameter,

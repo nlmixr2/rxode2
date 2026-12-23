@@ -83,6 +83,12 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
   return ind->_newind;
 }
 
+// The solve has timed the record `raw` with the alag() it just read (from = -1)
+// or by the time of the record `from`
+static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from) {
+  if (ind->lagRead != NULL) ind->lagRead(ind, from < 0 ? RX_LAG_TIMED : RX_LAG_FOLLOWS, raw, from);
+}
+
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
@@ -93,6 +99,7 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
     return time;
   }
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
+  if (ind->lagRead != NULL) ind->lagRead(ind, RX_LAG_READ, ind->idx, time);
   // an addl repeat that does not keep its covariates evaluates its alag()
   // with the nocb covariates of the dose record it repeats, as NONMEM's ALAG1
   // does
@@ -319,6 +326,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   if (dur > 0) {
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
+    lagTimed(ind, idx + 1, started ? idx : -1);
   } else {
     updateDurNonPositive(idx, ind, dur, laggedStart);
   }
@@ -395,6 +403,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
+    lagTimed(ind, idx + 1, started ? idx : -1);
   } else {
     updateRateNonPositive(idx, ind, laggedStart);
   }

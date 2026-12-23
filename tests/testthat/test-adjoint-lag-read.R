@@ -1,0 +1,129 @@
+# The adjoint evaluates the derivative of an alag() as the solve read it for each record: which record, newind, time and
+# dose history.  Reference: differences of the solution (the forward sensitivities guess the read in the same way)
+rxTest({
+  .p <- c(tcl = -1, tv = 1, tlag = -0.7)
+  .cs <- c("tcl", "tlag")
+  .obs <- seq(0.13, 24, 1.42)
+  .methods <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
+  .mod <- function(lag, extra = "") {
+    paste0(
+      "cl <- exp(tcl); v <- exp(tv)\nalag(cent) <- ",
+      lag,
+      "\nd/dt(cent) <- -cl/v*cent - cent/(7+cent)",
+      extra
+    )
+  }
+  .doses <- function(amt, time, ...) {
+    et(amt = amt[1], time = time[1], cmt = "cent", ...) |>
+      et(amt = amt[2], time = time[2], cmt = "cent", ...)
+  }
+  .expectLag <- function(txt, ev, methods = .methods, wt = NULL, ...) {
+    .ev <- as.data.frame(et(ev, .obs))
+    .ev$id <- 1L
+    if (!is.null(wt)) {
+      .ev$WT <- wt(.ev$time)
+    }
+    .ctl <- list(atol = 1e-11, rtol = 1e-11, maxsteps = 500000L, ...)
+    .m <- rxode2(txt)
+    .st <- rxModelVars(.m)$state
+    .w <- matrix(0, sum(.ev$evid == 0), length(.st))
+    .w[, match("cent", .st)] <- 1
+    .sum <- function(n, d) {
+      .q <- .p
+      .q[n] <- .q[n] + d
+      sum(as.data.frame(do.call(rxSolve, c(list(.m, .q, .ev), .ctl)))$cent)
+    }
+    .h <- 1e-3
+    .fd <- vapply(
+      .cs,
+      function(n) (.sum(n, -2 * .h) - 8 * .sum(n, -.h) + 8 * .sum(n, .h) - .sum(n, 2 * .h)) / (12 * .h),
+      0
+    )
+    for (.me in methods) {
+      .g <- do.call(rxSolveAdjointSeeded, c(list(txt, .ev, .p, .cs, list(list(.w)), method = .me), .ctl))
+      expect_equal(as.integer(.g$ok), 1L, label = .me)
+      expect_lt(max(abs(.g$grad[[1]][1, ] - .fd)) / max(abs(.fd)), 1e-6, label = .me)
+    }
+  }
+  .wt <- function(t) 1 + t / 12
+
+  test_that("an alag() reading the dose history: the history of the read that timed the dose", {
+    skip_on_cran()
+    for (.x in c("0.002*dose0()", "0.05*dosenum()")) {
+      .lag <- paste0("exp(tlag + ", .x, ")")
+      # the second dose is given before the first lands: both are timed with no dose in the history
+      .expectLag(.mod(.lag), .doses(c(100, 100), c(1, 1.2)))
+      .expectLag(.mod(.lag), .doses(c(100, 60), c(1, 1.2)))
+      .expectLag(.mod(.lag), .doses(c(100, 60), c(1, 7)))
+      # repeats whose data time is no record of the solve keep the lag of the sort
+      .addl <- et(amt = 100, time = 1, cmt = "cent", addl = 2, ii = 6)
+      .expectLag(.mod(.lag), .addl)
+      .expectLag(.mod(.lag), .addl, addlKeepsCov = TRUE)
+      .expectLag(.mod(.lag), .doses(c(100, 60), c(1, 7), rate = 40))
+    }
+  })
+
+  test_that("an alag() reading the time of a dose that has a lag itself", {
+    skip_on_cran()
+    .expectLag(.mod("exp(tlag)*(1 + 0.05*tad0())"), .doses(c(100, 60), c(1, 7)))
+    .expectLag(.mod("exp(tlag)*(1 + 0.02*tafd0())"), .doses(c(100, 60), c(1, 7)))
+  })
+
+  test_that("an alag() reading the dose history next to equations reading the dose clock", {
+    skip_on_cran()
+    .expectLag(
+      .mod("exp(tlag + 0.002*dose0())", " - 0.05*cent*exp(-0.3*tad0())"),
+      .doses(c(100, 60), c(1, 7)),
+      methods = "liblsodaadj"
+    )
+  })
+
+  test_that("a steady-state dose after a dose, alag() reading dosenum()", {
+    skip_on_cran()
+    for (.ss in 1:2) {
+      .ev <- et(amt = 100, time = 1, cmt = "cent") |> et(amt = 60, time = 10, ss = .ss, ii = 12, cmt = "cent")
+      .expectLag(.mod("exp(tlag)*(1 + 0.1*dosenum())"), .ev, ssAtol = 1e-12, ssRtol = 1e-12)
+    }
+  })
+
+  test_that("doses into two compartments at one time", {
+    skip_on_cran()
+    .txt <- paste0(
+      "cl <- exp(tcl); v <- exp(tv)\nalag(depot) <- exp(tlag + 0.002*dose0())\n",
+      "alag(cent) <- 0.8*exp(tlag + 0.002*dose0())\nd/dt(depot) <- -0.9*depot\n",
+      "d/dt(cent) <- 0.9*depot - cl/v*cent - cent/(7+cent)"
+    )
+    .ev <- et(amt = 100, time = 1, cmt = "depot") |>
+      et(amt = 100, time = 1, cmt = "cent") |>
+      et(amt = 70, time = 9, cmt = "depot")
+    .expectLag(.txt, .ev)
+  })
+
+  test_that("an alag() reading newind, the time, or a nocb covariate of an addl dose", {
+    skip_on_cran()
+    .two <- .doses(c(100, 60), c(1, 7))
+    .inf <- .doses(c(100, 60), c(1, 7), rate = 40)
+    .expectLag(.mod("exp(tlag)*(1 + (newind == 2))"), .two)
+    .expectLag(.mod("exp(tlag)*(1 + (newind == 2))"), .inf)
+    .expectLag(.mod("exp(tlag)*(1 + 0.03*t)"), .two)
+    .expectLag(.mod("exp(tlag)*(1 + 0.03*t)"), .inf)
+    .expectLag(paste0("f(cent) <- 0.9\n", .mod("exp(tlag)*(1 + 0.03*t)")), .inf)
+    .addl <- et(amt = 100, time = 1, cmt = "cent", addl = 2, ii = 6)
+    .expectLag(.mod("exp(tlag)*WT"), .addl, wt = .wt, covsInterpolation = "nocb")
+  })
+
+  test_that("an alag() that compares the time, or reads the time and a covariate", {
+    skip_on_cran()
+    .expectLag(.mod("exp(tlag)*(1 + (t < 6))"), et(amt = 100, time = 0, cmt = "cent"))
+    .expectLag(.mod("exp(tlag)*(1 + (t > 6))"), .doses(c(100, 60), c(0, 12)))
+    .lag <- .mod("exp(tlag)*WT*(1 + t/12)")
+    .rate <- .doses(c(100, 60), c(0, 12), rate = 40)
+    .dur <- .doses(c(100, 60), c(0, 12), dur = 2)
+    for (.f in c("", "f(cent) <- 0.9\n")) {
+      for (.at in c(FALSE, TRUE)) {
+        .expectLag(paste0(.f, .lag), .rate, wt = .wt, doseAtRecord = .at)
+        .expectLag(paste0(.f, .lag), .dur, wt = .wt, doseAtRecord = .at)
+      }
+    }
+  })
+})

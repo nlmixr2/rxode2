@@ -3003,6 +3003,7 @@ static inline void _rxPushRetime(rx_solving_options_ind *_ind, int rawStart) {
   for (int rawIdx = rawStart; rawIdx < _ind->n_all_times; rawIdx++) {
     _ind->idx = rawIdx;
     _ind->timeThread[rawIdx] = getTime__(rawIdx, _ind, 1);
+    lagTimed(_ind, rawIdx, -1);
   }
   _ind->idx = savedIdx;
   _ind->wh = savedWh; _ind->cmt = savedCmt; _ind->wh100 = savedWh100;
@@ -3258,10 +3259,14 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
     if (whI == EVIDF_INF_DUR) {
       ind->timeThread[raw] = ind->timeThread[startRaw] + getAllTimes(ind, raw) -
         getAllTimes(ind, startRaw);
+      lagTimed(ind, raw, startRaw);
       return;
     }
     double t = handleInfusionItem(raw, rx, op, ind, yp);
-    if (!ISNA(t)) ind->timeThread[raw] = t;
+    if (!ISNA(t)) {
+      ind->timeThread[raw] = t;
+      lagTimed(ind, raw, -1);
+    }
     return;
   }
 }
@@ -3306,6 +3311,7 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
     int infEidx = getDoseNumberFromIndex(ind, raw);
     if (infEidx < 0) break;
     double t = ind->timeThread[startRaw] + getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, 0);
+    if (!ISNA(t)) lagTimed(ind, raw, startRaw);
     if (!ISNA(t) && t != ind->timeThread[raw]) {
       ind->timeThread[raw] = t;
       changed = 1;
@@ -3390,6 +3396,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     double rawTime = getAllTimes(ind, raw);
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
       getLag(ind, ind->id, cmt, rawTime, yp);
+    if (!ISNA(newTime)) lagTimed(ind, raw, -1);
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;
@@ -3448,12 +3455,14 @@ extern "C" void sortInd(rx_solving_options_ind *ind) {
     ind->idx = i;
     if (!isObs(getEvid(ind, i))) {
       time[i] = getTime__(ind->ix[i], ind, 1);
+      lagTimed(ind, i, -1);
       ind->ixds++;
     } else {
       if (getEvid(ind, i) == 3) {
         ind->curShift -= rx->maxShift;
       }
       time[i] = getTime__(ind->ix[i], ind, 1);
+      lagTimed(ind, i, -1);
     }
     if (op->naTime != 0) {
       doSort=0;
@@ -6537,6 +6546,10 @@ void handleSS(int *neq,
         startTimeD;
       int wh0 = ind->wh0; ind->wh0=1;
       curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
+      if (ind->idx >= 0) {
+        lagTimed(ind, ind->ix[ind->idx], -1);
+        lagTimed(ind, ssApplied.raw(ssApplied.start), ind->ix[ind->idx]);
+      }
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
