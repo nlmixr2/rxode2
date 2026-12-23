@@ -1439,9 +1439,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.nbase = nBase;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
+  rxAdjLagLog lagLog;   // (until the sweep has read it)
+  const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0 || rk4sAdj().h2Dep == 3);
   {
     const rxAdjLog::On applied(ind);
-    const rxAdjLagLog::On lagReads(ind, op->adjDlagOff >= 0 || rk4sAdj().h2Dep == 3);
     ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis);
   }
   T.active = false;
@@ -2726,7 +2727,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const double *HP = lgO[1].data() + nb + sp.nJ;   // at the landing time
     // the lag time's own derivatives were read by the forward solve at the dose's record (its data time, its covariates)
     const double *HL = HP; lgRecOn = false;
-    const rxAdjLagRead *rd = E.rec >= 0 ? rxAdjLagLog::tls().get(ind->ix[E.rec]) : NULL;
+    const rxAdjLagRead *rd = E.rec >= 0 ? rxAdjLagLog::get(ind, ind->ix[E.rec]) : NULL;
     if (rd != NULL) {
       const rxAdjLagAt at(ind, op, *rd);
       sp.eval(rd->t, yP, true); lgRec = sp.out;
@@ -3018,7 +3019,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<double> keep = sp.out;
     // the lag of the record in place i, as the solve read it (kept when it has none)
     auto lagJet = [&](int i, int sg, int c, lsJet &J) {
-      const rxAdjLagRead *r = rxAdjLagLog::tls().get(ind->ix[i]);
+      const rxAdjLagRead *r = rxAdjLagLog::get(ind, ind->ix[i]);
       if (r == NULL) return;
       const rxAdjLagAt at(ind, op, *r);
       sp.eval(r->t, LSg[sg].y0.data(), true);

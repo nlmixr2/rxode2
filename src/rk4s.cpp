@@ -9842,7 +9842,7 @@ struct rk4sSsIc {
       if (doses != NULL && doses->size() > 1) rxMemAssign(adjointSweep, F.dfExtra, doses->begin() + 1, doses->end()); }
     if (op->adjDlagOff >= 0) {
       F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
-      const rxAdjLagRead *rd = rxAdjLagLog::tls().get(raw);
+      const rxAdjLagRead *rd = rxAdjLagLog::get(ind, raw);
       if (rd != NULL) {
         const rxAdjLagAt at(ind, op, *rd);
         calc_lhs(cSub, rd->t, Ascratch.data(), ind->lhs);
@@ -10584,7 +10584,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   double xout;
   int localBadSolve = 0;
 
-  const rxAdjLagLog::On lagReads(ind, op->adjDlagOff >= 0);
+  rxAdjLagLog lagLog;
+  const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
 
   double xp = getAllTimes(ind, 0);

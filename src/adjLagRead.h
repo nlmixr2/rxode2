@@ -1,7 +1,7 @@
 // The alag() that moves each record, for the reverse of its landing time.
 // The solve may read alag() of a record more than once (as it sorts the records, at the record's data time, at a steady
 // state), at another record (an infusion's stop), and with any dose history (tad(), podo(), dose(), dosenum(), ...).
-// Which read gave the time is not decided here: the solve writes it down (rx_solving_options_ind.lagRead) and the
+// Which read gave the time is not decided here: the solve writes it down (rx_solving_options_ind.lagLog) and the
 // derivative rows are evaluated in that context.
 #ifndef RX_ADJ_LAG_READ_H
 #define RX_ADJ_LAG_READ_H
@@ -48,11 +48,21 @@ static inline void rxAdjClockMove(rx_solving_options_ind *ind, int c, double d, 
 // one read: the raw record alag() was read at, newind, the time, the dose history and the covariates.  (These cannot be
 // read again later: a record without a value takes its neighbours', and a lag moves the records)
 struct rxAdjLagRead { int rec = -1, hist = -1, newind = 2; double t = 0.0; std::vector<double> cov; };
-struct rxAdjLagLog {
+struct rxAdjLagAt;
+// The engine owns it for the length of one subject's solve and sweep; the subject points at it (rxAdjLagLog::On)
+struct rxAdjLagLog : rxLagLog {
   std::vector<rxAdjLagRead> of;             // per raw record
   std::vector<std::vector<double> > hist;   // the histories (one for all reads between two doses)
   rxAdjLagRead last;
-  static rxAdjLagLog &tls() { static thread_local rxAdjLagLog L; return L; }
+  std::unique_ptr<rxAdjLagAt> at;           // RX_LAG_ENTER
+  rxAdjLagLog();
+  ~rxAdjLagLog();
+  rxAdjLagLog(const rxAdjLagLog &) = delete;
+  static rxAdjLagLog *on(const rx_solving_options_ind *ind) { return static_cast<rxAdjLagLog *>(ind->lagLog); }
+  // the read that timed the raw record of ind (NULL: none did, or there is no list)
+  static const rxAdjLagRead *get(const rx_solving_options_ind *ind, int raw) {
+    return ind->lagLog == NULL ? NULL : on(ind)->get(raw);
+  }
   void read(rx_solving_options_ind *ind, double t) {
     last = rxAdjLagRead();
     if (ind->idx < 0 || ind->idx >= ind->n_all_times) return;
@@ -79,17 +89,13 @@ struct rxAdjLagLog {
     }
     last = rxAdjLagRead();
   }
-  static double hook(rx_solving_options_ind *ind, int what, int raw, double t);
-  // on while one subject is solved (not without rows of alag())
+  static double hook(rxLagLog *log, rx_solving_options_ind *ind, int what, int raw, double t);
+  // on while one subject is solved and reversed (not without rows of alag())
   struct On {
-    rx_solving_options_ind *ind;
-    On(rx_solving_options_ind *i, bool on) : ind(i) {
-      rxAdjLagLog &L = tls();
-      L.of.clear(); L.hist.clear(); L.last = rxAdjLagRead();
-      if (on) ind->lagRead = hook;
-    }
+    rx_solving_options_ind *ind; rxLagLog *const prev;
+    On(rxAdjLagLog &L, rx_solving_options_ind *i, bool on) : ind(i), prev(i->lagLog) { ind->lagLog = on ? &L : NULL; }
     On(const On &) = delete;
-    ~On() { ind->lagRead = NULL; }
+    ~On() { ind->lagLog = prev; }
   };
 };
 
@@ -103,11 +109,10 @@ struct rxAdjLagAt {
   rxAdjLagAt(rx_solving_options_ind *i, const rx_solving_options *op, const rxAdjLagRead &r) :
     ind(i), nc(lsAdjNc(i, op)), idx(i->idx), ni(i->_newind), in(i->_update_par_ptr_in),
     shift(i->curShift) {
-    const rxAdjLagLog &L = rxAdjLagLog::tls();
     if (r.hist >= 0) {
       rxMemAssign(adjointSweep, keep, (size_t)(4 + 3 * nc), 0.0);
       lsAdjDoseGet(ind, nc, keep.data());
-      lsAdjDoseSet(ind, nc, L.hist[r.hist].data());
+      lsAdjDoseSet(ind, nc, rxAdjLagLog::on(ind)->hist[r.hist].data());
     }
     ind->idx = getSortedPosition(ind, r.rec);
     ind->_newind = r.newind;
@@ -129,9 +134,10 @@ struct rxAdjLagAt {
   }
 };
 
-inline double rxAdjLagLog::hook(rx_solving_options_ind *ind, int what, int raw, double t) {
-  static thread_local std::unique_ptr<rxAdjLagAt> at;
-  rxAdjLagLog &L = tls();
+inline rxAdjLagLog::rxAdjLagLog() : rxLagLog{hook} {}
+inline rxAdjLagLog::~rxAdjLagLog() {}
+inline double rxAdjLagLog::hook(rxLagLog *log, rx_solving_options_ind *ind, int what, int raw, double t) {
+  rxAdjLagLog &L = *static_cast<rxAdjLagLog *>(log);
   switch (what) {
   case RX_LAG_READ: L.read(ind, t); break;
   case RX_LAG_TIMED: L.timed(ind, raw, &L.last); break;
@@ -139,10 +145,10 @@ inline double rxAdjLagLog::hook(rx_solving_options_ind *ind, int what, int raw, 
   case RX_LAG_ENTER: {
     const rxAdjLagRead *r = L.get(raw);
     if (r == NULL) return NA_REAL;
-    at.reset(new rxAdjLagAt(ind, &op_global, *r));
+    L.at.reset(new rxAdjLagAt(ind, &op_global, *r));
     return r->t;
   }
-  default: at.reset();
+  default: L.at.reset();
   }
   return NA_REAL;
 }
@@ -196,7 +202,7 @@ struct rxAdjLagRows {
     rxMemAssign(adjointSweep, none, (size_t)nBase * np, 0.0);
     std::vector<double> y(op->neq + op->extraCmt + 1, 0.0);
     for (int i = 0; i < ind->n_all_times; ++i) {
-      const rxAdjLagRead *r = rxAdjLagLog::tls().get(ind->ix[i]);
+      const rxAdjLagRead *r = rxAdjLagLog::get(ind, ind->ix[i]);
       const int c = rxAdjDoseCmt(ind, i);
       if (r == NULL || c < 0 || c >= nBase) continue;
       const rxAdjLagAt at(ind, op, *r);

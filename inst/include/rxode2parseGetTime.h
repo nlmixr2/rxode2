@@ -86,7 +86,8 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
 // The solve has timed the record `raw` with the alag() it just read (from = -1)
 // or by the time of the record `from`
 static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from) {
-  if (ind->lagRead != NULL) ind->lagRead(ind, from < 0 ? RX_LAG_TIMED : RX_LAG_FOLLOWS, raw, from);
+  rxLagLog *log = ind->lagLog;
+  if (log != NULL) log->call(log, ind, from < 0 ? RX_LAG_TIMED : RX_LAG_FOLLOWS, raw, from);
 }
 
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
@@ -107,7 +108,7 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
   ind->_newind = getLagNewind(ind);
   double ret = ind->fns->lag(id, cmt, time, y);
   // (after it: the covariates are the ones it read)
-  if (ind->lagRead != NULL) ind->lagRead(ind, RX_LAG_READ, ind->idx, time);
+  if (ind->lagLog != NULL) ind->lagLog->call(ind->lagLog, ind, RX_LAG_READ, ind->idx, time);
   ind->_newind = ni0;
   ind->lagParent = 0;
   if (ISNA(ret)) {
