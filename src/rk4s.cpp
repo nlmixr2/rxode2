@@ -9517,6 +9517,10 @@ struct rk4s_dde {
   std::vector<double> doseDlag(const rk4s_dose &d) {
     std::vector<double> r;
     if (dlagOff < 0 || d.type != 0) return r;
+    if (d.idx < 0 || ind->lagLog == NULL) {   // (not recorded: never a silent zero)
+      rxMemAssign(adjointSweep, r, np, R_NaN);
+      return r;
+    }
     if (lagRows.row.empty()) {
       std::vector<double> A(eff, 0.0);
       lagRows.build(ind, &op_global, nBase, np, INT_MAX, [&](double t, int) -> const double * {

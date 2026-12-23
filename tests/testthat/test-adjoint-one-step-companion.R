@@ -147,13 +147,13 @@ rxTest({
     .ev <- as.data.frame(et(amt = 10, cmt = "x") |> et(amt = 10, time = 4, cmt = "x") |> et(c(2, 6)))
     .ev$id <- 1L
     .p <- c(k = 0.2, tf = -0.3, L = 0.5)
-    # both doses move with L, so tad0() is 0 at the first and 4 at the second
+    # both doses move with L, so tafd0() is 0 at the first and 4 at the second
     .c <- c(1, 1, 1.4)
     .dt <- c(2, 6, 2) - .p[["L"]]
     .x <- 10 * exp(.p[["tf"]] * .c - .p[["k"]] * .dt)
     .ref <- c(-sum(.dt * .x), sum(.c * .x), .p[["k"]] * sum(.x))
     for (.g in .coGrad(
-      "d/dt(x) = -k*x\nf(x) = exp(tf*(1 + 0.1*tad0()))\nalag(x) = L\n",
+      "d/dt(x) = -k*x\nf(x) = exp(tf*(1 + 0.1*tafd0()))\nalag(x) = L\n",
       .p,
       .ev,
       matrix(1, 2, 1)

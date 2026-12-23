@@ -72,6 +72,8 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   abAdjActive = true; abAdjCx = &cx; abAdjRefuse = np > 0;
   if (op->hasDelay) { abAdjDde = &drec; rk4sDsRec = &drec; rk4sDsNq = nBase; }
   int neqF[2]; neqF[0] = op->neq; neqF[1] = 0;
+  rxAdjLagLog lagLog;   // (the reads of alag(), for rk4s_dde::doseDlag())
+  const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);
   ind_ab_0(rx, op, solveid, neqF, c_dydt, u_inis);
   abAdjActive = false; abAdjCx = NULL; abAdjRefuse = false; abAdjDde = NULL;
   rk4sDsRec = prevRec; rk4sDsNq = prevNq;
@@ -296,7 +298,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           if (isObs(e) || !isDose(e) || fabs(ind->timeThread[ind->ix[i]] - abAdjCalls[c].t0) > 1e-9) continue;
           int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
           if (_whI != 0 || _wh0 != EVID0_REGULAR || _cmt < 0 || _cmt >= nBase) continue;
-          rk4s_dose d; d.step = abAdjCalls[c].stepBegin; d.cmt = _cmt; d.type = 0;
+          rk4s_dose d; d.step = abAdjCalls[c].stepBegin; d.cmt = _cmt; d.type = 0; d.idx = i;
           d.amt = getDose(ind, ind->ix[i]);
           d.amtF = getAmt(ind, ind->id, _cmt, d.amt, abAdjCalls[c].t0, _y.data());
           ddeDoses.push_back(d);
