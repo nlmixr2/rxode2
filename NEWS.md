@@ -38,6 +38,12 @@
   can cover these models (#2219).  The same holds for a fixed infusion with an
   eta in its lag: the contracted states (named `rx_sg_*`) get a bolus at the
   start and the opposite one at the stop.
+- A very long generated `dydt()`, `calc_lhs()` or subject-level function (240 KB of statements or more) is cut into
+  several smaller C functions, so that the compile time grows with the size of the model instead of faster than it
+  (the forward outer sensitivity model of a large FOCEI fit: 307 to 100 s).  The values are bitwise the same;
+  `options(rxode2.chunk.bytes = 0)` turns it off; the option is part of the model cache key.  With gcc on a build
+  that fuses multiply-add (`__FP_FAST_FMA`, e.g. aarch64) a cut could change the last bit, so there it is only
+  done when `rxode2.chunk.bytes` is set.
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
@@ -1509,6 +1515,11 @@
 
 ### Symbolic translation
 
+- `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
+  as an operand: the mixed second derivative of `linCmt()` with
+  `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of
+  `B/(exp(eta.v)*tv)`, so every second-order sensitivity, inner Hessian and
+  nlmixr2est analytic outer gradient of such a model was wrong.
 - `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
   longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
   "non-numeric argument to mathematical function".
@@ -1639,6 +1650,11 @@
   lag itself is read, for each infusion stop of the cycle and for the starts,
   stops and boluses pushed after the record; it was read at the stop record or
   the pushed time and was off by several percent (#2476).
+- The `cvodesadj` adjoint now reads an infusion window's `dR/dtheta` and
+  `dF/dtheta` at its dose, where the forward solve reads `rate()`, `dur()` and
+  `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
+  that depends on time, `newind` or a time-varying covariate
+  (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

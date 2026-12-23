@@ -80,10 +80,8 @@ rxTest({
     .rf <- suppressWarnings(.run(.Mf, .p3, .evf))
     .expectPairs(.rf)
     expect_identical(suppressWarnings(.run(.Mf, .p3, .evf, cores = 4L))$pair, .rf$pair)
-    # a multiply record is not transposed under such a lag time (anywhere): NA rows, not numbers
-    .r <- .at(.M, time = 4 + .l1, evid = 6, amt = 0.5, cmt = "central", rate = 0)
-    expect_true(all(is.na(.r$pair[[1]][1, ])))
-    expect_true(all(is.finite(.r$pair[[1]][-1, ])))
+    # a multiply record on a compartment without a lag time is served under such a lag time as well
+    .expectPairs(.at(.M, time = 4 + .l1, evid = 6, amt = 0.5, cmt = "central", rate = 0))
   })
 
   test_that("a lag time that reads a direction with a reset (EVID 3) record (#2417)", {
