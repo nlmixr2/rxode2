@@ -9890,12 +9890,14 @@ struct rxAdjPerRec {
   rxAdjPer per;
   std::vector<Ev> ev;
   Ev sh;                      // the state the record leaves, for the entry of the lag
+  std::vector<double> y0;     // the state the interval starts from: that one, its tangents without the term of the lag
   std::vector<double> yEnd;   // the state at the end, before the bolus that ends it
-  // y: the state at the start in, at the end out.  E: F(e), the dF block of the entry e (NULL: none); isOff(s): state s is
+  // y: the state at the start in, at the end out; left: it is the one the record left (else one of the search, which no
+  // lag has moved).  E: F(e), the dF block of the entry e (NULL: none); isOff(s): state s is
   // switched off in this steady state; jac(t, y, J)
   template <class Eng>
   void record(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int cSub, int eff, const rksTableau &T,
-              const rxAdjRecList &jl, rk4s_rec &rec, std::vector<double> &y, Eng &&E) {
+              const rxAdjRecList &jl, rk4s_rec &rec, std::vector<double> &y, bool left, Eng &&E) {
     const int nBase = op->adjNbase;
     int neq[2] = {eff, cSub}, n = per.n0;
     const int nAll = eff - op->numLin - op->numLinSens - op->numLinCarry;
@@ -9911,7 +9913,7 @@ struct rxAdjPerRec {
       t = to;
     };
     const bool eta = jl.L.nP > 0;
-    if (per.sh >= 0) {
+    if (per.sh >= 0 && left) {
       sh.step = 0; sh.t = per.shiftTime();
       rxMemAssign(adjointSweep, sh.y, y.begin(), y.begin() + nBase); sh.z = sh.y;
       rxMemAssign(adjointSweep, sh.f, eff, 0.0);
@@ -9920,8 +9922,9 @@ struct rxAdjPerRec {
       jl.perRates(per, per.nSh, ind->InfusionRate);
       dydt(neq, sh.t, x.data(), sh.f.data());
       for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
-      if (eta) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; }
+      if (eta) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; jl.perUnshift(per, sh.f.data(), y.data()); }
     }
+    rxMemAssign(adjointSweep, y0, y.begin(), y.begin() + nBase);
     ev.clear(); yEnd.clear();
     for (const rxAdjPer::Ev &v : per.ev) {
       flow(v.at);
@@ -9964,9 +9967,9 @@ struct rxAdjPerRec {
   }
   // a lagged interval must close on the state it started from (the periodic solution): a mismatch means that the
   // recorded map is not the solve's own, and its fixed point would be wrong
-  static bool closes(const std::vector<double> &y, const double *y0, int n) {
+  bool closes(const std::vector<double> &y) const {
     double dmax = 0.0, sc = 1e-300;
-    for (int j = 0; j < n; ++j) { dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j])); }
+    for (size_t j = 0; (per.lagged || per.sh >= 0) && j < y0.size(); ++j) { dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j])); }
     return dmax <= 1e-3 * sc;
   }
   static constexpr const char *open = "the steady-state period of a lagged dose does not close on the record's state";
@@ -10004,9 +10007,9 @@ struct rk4s_ss1Ev {
 };
 // the interval of E from the state y (its end out), with the method T
 static void rk4sSsRecord(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int cSub, int eff,
-                         const rksTableau &T, rk4s_ss1Ev &E, std::vector<double> &y) {
+                         const rksTableau &T, rk4s_ss1Ev &E, std::vector<double> &y, bool left) {
   rk4sNewindScope _ni(ind, E.rec);
-  E.pr.record(ind, op, dydt, cSub, eff, T, E.te->jl, E.rec, y, *E.te);
+  E.pr.record(ind, op, dydt, cSub, eff, T, E.te->jl, E.rec, y, left, *E.te);
 }
 
 // ---- dY_ss/dp of a steady state ----
@@ -10431,13 +10434,13 @@ struct rk4sSsIc {
   }
   // E's regimen recorded from the state y; end: the state one period later
   bool recordFrom(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, rk4s_ss1Ev &E,
-    const std::vector<double> &y, std::vector<double> &end) {
+    const std::vector<double> &y, std::vector<double> &end, bool left = false) {
     const int eff = rxEffNeq(ind, op);
     rk4s_rec R; R.s = sN; R.nq = nBase; R.ni = E.rec.ni; R.ssT = E.rec.ssT; R.ssIdx = E.rec.ssIdx;
     E.rec = R;
     std::vector<double> x(y);
     rxMemResize(adjointSweep, x, eff, 0.0);
-    rk4sSsRecord(ind, op, _rxAdjLagDydt, cSub, eff, Tss, E, x);
+    rk4sSsRecord(ind, op, _rxAdjLagDydt, cSub, eff, Tss, E, x, left);
     end = E.pr.yEnd;
     return E.rec.nStep() > 0;
   }
@@ -10454,11 +10457,12 @@ struct rk4sSsIc {
                  const rk4s_ss1Ev &E0, rxAdjVec &S, bool keep) {
     if (_rxAdjLagDydt == NULL || (int)E0.y.size() < nBase) return false;
     rk4s_ss1Ev E = E0;
-    const std::vector<double> Y(E0.y.begin(), E0.y.begin() + nBase);
+    std::vector<double> Y(E0.y.begin(), E0.y.begin() + nBase);
     rxAdjAssign(S, rowsSize(keep), 0.0);
     if (E.kind == 2) return contRows(cSub, ind, op, Ascratch, E, Y, S, keep);
     std::vector<double> A(nfx), b(nfp), D(nBase, 0.0), end;
-    if (!recordFrom(cSub, ind, op, E, Y, end)) return false;
+    if (!recordFrom(cSub, ind, op, E, Y, end, true)) return false;
+    Y = E.pr.y0;
     periodRows(Ascratch, E, A, b);
     const std::vector<char> unread = rk4sSsUnread(A.data(), nBase);
     const bool still = periodEnd(E, Y, end, unread, D);
@@ -12432,8 +12436,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     if (_e.kind != 1) continue;
     if (!(_e.pr.per.ii > 0.0)) { tanWhy = "the interval of a steady-state dose was not recorded"; break; }
     std::vector<double> _y(_e.y.begin(), _e.y.end());
-    rk4sSsRecord(ind, op, c_dydt, neq[1], eff, Tss, _e, _y);
-    if (_e.pr.per.lagged && !rxAdjPerRec::closes(_y, _e.y.data(), op->adjNbase)) tanWhy = rxAdjPerRec::open;
+    rk4sSsRecord(ind, op, c_dydt, neq[1], eff, Tss, _e, _y, true);
+    if (!_e.pr.closes(_y)) tanWhy = rxAdjPerRec::open;
   }
   // what the list does not take
   for (const rk4s_dose &d : doseRec) if (backward && tanWhy == NULL && d.type >= 0 && d.type != 13) tanWhy = d.why;

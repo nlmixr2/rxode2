@@ -787,6 +787,12 @@ struct rxAdjRecList {
     rate[Q.c] = n * Q.rate;
     for (int a = 0; Q.win >= 0 && Q.c < L.ns && a < L.nP; ++a) rate[L.T(a, Q.c)] = n * W[Q.win].R1[L.pa(a)];
   }
+  // takes the term of the lag out of the tangents y of the state that the record leaves (f: the right-hand side there)
+  void perUnshift(const rxAdjPer &Q, const double *f, double *y) const {
+    const double *l = lag.at(R[Q.sh].src);
+    for (int a = 0; Q.c < L.ns && a < L.nP; ++a)
+      for (int s = 0; s < L.ns; ++s) y[L.T(a, s)] += l[(size_t)Q.c * L.np + L.pa(a)] * f[s];
+  }
   void perJump(int i, const double *F, double *z) const {
     const rxAdjRec &r = R[i];
     const double *D = r.D.empty() ? F : r.D.data();

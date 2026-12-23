@@ -3146,7 +3146,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     R.ic.init(op, ssFx, ssFp, eff, rksGetTableau(200), nBase, np);   // (dop853)
     std::vector<double> y0(ssY0, ssY0 + nBase);
     y0.resize(eff, 0.0);
-    R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
+    R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, !R.path, PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
     const int sN = R.ic.Tss.s;
     const size_t N = R.rec.nStep();
     R.mono = N > 0;
@@ -3155,7 +3155,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       sp.eval(R.rec.t0[k] + R.ic.Tss.c[i] * R.rec.h[k], &R.rec.a[(k * sN + i) * nBase]);
       std::copy(sp.J(), sp.J() + sp.nJ, R.xssP.begin() + (k * sN + i) * (size_t)sp.nJ);
     }
-    if (R.path || !R.per.lagged || rxAdjPerRec::closes(y0, ssY0, nBase)) return true;
+    if (R.path || R.closes(y0)) return true;
     rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjPerRec::open);
     return false;
   };
@@ -4271,7 +4271,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int a = 0; a < n * n; ++a) B[a] = (a % (n + 1) == 0 ? 1.0 : 0.0) - e[a];
         R.unread = rk4sSsUnread(B.data(), n);
         for (int c = 0; c < nBx; ++c) {   // an unread state that keeps its value has a sensitivity
-          if (R.unread[xk.posOf[c]] && fabs(R.yEnd[c] - S.y0[c]) <= 1e-12 * fabs(S.y0[c])) return 2;
+          if (R.unread[xk.posOf[c]] && fabs(R.yEnd[c] - R.y0[c]) <= 1e-12 * fabs(R.y0[c])) return 2;
         }
         if (rk4sSsSingular(B.data(), n, R.unread)) return 2;
         for (int a = 0; a < n; ++a) if (R.unread[a]) B[(size_t)a * n + a] = 1.0;
@@ -4282,7 +4282,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // the Newton step to the steady state
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
         R.doseEnd(D);
-        for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - S.y0[xk.st[i]];
+        for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - R.y0[xk.st[i]];
         if (S.search.byTol || ssNearBy(R, R.Mx.data(), res)) return 1;
         return S.search.n > 0 ? 2 : -1;
       };
@@ -4329,7 +4329,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           return true;
         };
         if ((S.reg.kind == 2) != (rate > 0.0)) return false;
-        return R.way.run(S.search, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(S.y0, R.unB);
+        return R.way.run(S.search, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(R.y0.empty() ? S.y0 : R.y0, R.unB);
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
       // back(W, nu): the transpose of the period in W, with the terms it adds (here the first derivatives; another `back`
@@ -4352,7 +4352,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         };
         if (R.way.y.empty() && !ssWay(R, record)) return false;
         std::vector<char> no(nBx);
-        for (int c = 0; c < nBx; ++c) no[c] = R.unB[c] && !R.way.ends(c, S.y0[c]);
+        for (int c = 0; c < nBx; ++c) no[c] = R.unB[c] && !R.way.ends(c, R.y0.empty() ? S.y0[c] : R.y0[c]);
         ssNoSs(P, V, no);
         std::copy(V, V + P.T, nu);
         ssOpen(P, R, nu);
