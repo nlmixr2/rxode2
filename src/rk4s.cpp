@@ -11598,6 +11598,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   double ssInfLag = -1.0;                       // a lagged window-start ss infusion: the lag modulo ii
   std::vector<size_t> ssLagHook; std::vector<double> ssLagFd;   // the lagged dose's events inside the recorded period
   int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0;
+  double _ssAppliedT = NA_REAL;   // the time of the last steady-state record the solve applied
   bool _ssInfLagPend = false;   // a lagged ss = 1 infusion record (SS0) was just handled
   // steady-state fixed-rate infusion (dur<ii): period is ON for ssInfDur (rate
   // ssInfRate into ssInfCmt) then OFF for ssInfDur2; handed over from handleSS.
@@ -11742,7 +11743,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
-          if (rk4sIsSsFlag(_wh0) && !rk4sStopIgnored(ind, ind->ix[i])) rk4sCutModeledWindows(infusRec, rec.nStep());
+          const bool _ssRec = rk4sIsSsFlag(_wh0), _ssIgn = _ssRec && rk4sStopIgnored(ind, ind->ix[i]);
+          if (_ssRec && !_ssIgn) { rk4sCutModeledWindows(infusRec, rec.nStep()); _ssAppliedT = xout; }
+          // an ignored one is a member of the regimen applied at its time, or a lagged record cancelled before it landed
+          const bool _ssCancelled = _ssIgn && !(_ssAppliedT == xout);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
@@ -11755,7 +11759,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (_wh0 == EVID0_SS0 && _whI != 0 && getDose(ind, ind->ix[i]) > 0) _ssInfLagPend = true;
           // an ss = 1 dose (a bolus, or an infusion's start) replaces the state:
           // mark its position among this step's events
-          if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
+          if (!_ssCancelled && (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
             doseRec.push_back(_d);
           }
@@ -11815,7 +11819,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _d.type = 6; _d.ni = ind->_newind; _d.t = xout;
               doseRec.push_back(_d);
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0 &&
-                       !rk4sStartCancelled(ind, ind->ix[i], _cmtD, _wh0)) {
+                       !_ssCancelled && !rk4sStartCancelled(ind, ind->ix[i], _cmtD, _wh0)) {
               // modeled rate()/dur() infusion start: R read AFTER handleEvid1.  durMult
               // folds in the runtime factor (1 for rate, amt for dur).  The amount is
               // BIOAVAILABILITY-adjusted (getAmt = F*dose): the effective rate is

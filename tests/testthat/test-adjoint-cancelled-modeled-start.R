@@ -18,7 +18,7 @@ rxTest({
       et(c(0.4, 3, 6.4, 9, 10.3, 14, 17.5, 19))
   }
   .reset <- function(rate) .inf(rate) |> et(time = 2.5, evid = 3) |> .depot(2.7)
-  .grad <- function(txt, ev, p, method) {
+  .grad <- function(txt, ev, p, method, ...) {
     suppressWarnings(suppressMessages(rxSolveAdjointRk4(
       txt,
       ev,
@@ -30,15 +30,16 @@ rxTest({
       hmin = if (method == "rk4s") 0.001 else 0,
       ssAtol = 1e-13,
       ssRtol = 1e-13,
-      maxSS = 50000
+      maxSS = 50000,
+      ...
     )))
   }
-  .expectFd <- function(cases) {
+  .expectFd <- function(cases, ...) {
     for (.nm in names(cases)) {
       .c <- cases[[.nm]]
-      .fd <- .adjFd(.c$txt, .c$ev, .c$p)
+      .fd <- .adjFd(.c$txt, .c$ev, .c$p, ...)
       for (.m in .methods) {
-        .a <- .grad(.c$txt, .c$ev, .c$p, .m)
+        .a <- .grad(.c$txt, .c$ev, .c$p, .m, ...)
         for (.s in names(.fd)) {
           expect_lt(max(abs(.a[[.s]] - .fd[[.s]])) / max(abs(.fd[[.s]]), 1), 1e-6, label = paste(.nm, .m, .s))
         }
@@ -99,6 +100,24 @@ rxTest({
       ss1 = list(txt = .txt, ev = .depot(.first, 2, ii = 12, ss = 1), p = .pD),
       ss2 = list(txt = .txt, ev = .depot(.first, 2, ii = 12, ss = 2), p = .pD)
     ))
+  })
+
+  test_that("a lagged steady-state record kept whole (ssAtDoseTime = FALSE) and cancelled before it lands", {
+    .pL <- c(.pD, .tl)
+    .txt <- paste0(.base, .dur, .lag)
+    .expectFd(
+      list(
+        durSs1 = list(txt = .txt, ev = .inf(-2, ii = 12, ss = 1) |> et(time = 2.5, evid = 3) |> .depot(2.7), p = .pL),
+        durSs2 = list(txt = .txt, ev = .inf(-2, ii = 12, ss = 2) |> et(time = 2.5, evid = 3) |> .depot(2.7), p = .pL),
+        durBySs = list(txt = .txt, ev = .inf(-2, ii = 12, ss = 1) |> .depot(2.5, ii = 12, ss = 1), p = .pL),
+        bolus = list(
+          txt = paste0(.base, .lag),
+          ev = .inf(0, ii = 12, ss = 1) |> et(time = 2.5, evid = 3) |> .depot(2.7),
+          p = c(.p, .tl)
+        )
+      ),
+      ssAtDoseTime = FALSE
+    )
   })
 
   test_that("a lagged steady-state modeled infusion stays refused, not wrong", {
