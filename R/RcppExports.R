@@ -1217,7 +1217,10 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
 #' seeded sweep's per-thread state copies and work (0: a downstream caller turns
 #' them on and they do not scale with the solve; a companion-only expansion's stand-in lhs,
-#' \code{sweepDoubles} per thread, is counted).
+#' \code{sweepDoubles} per thread, is counted), and \code{adjointKeep}, the
+#' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
+#' subject, each as long as its solve's steps, so measured, not predicted; 0
+#' before a solve has kept one).
 #'
 #' @param neq Number of ODE states (\code{op->neq}).
 #' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
@@ -1226,7 +1229,7 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' @param maxAllTimes Maximum events for any single subject.
 #' @param sweepDoubles Doubles of the companion's stand-in lhs per thread (\code{rxMemoryAdjCompanion_()}).
 #' @return Named numeric vector with \code{adjointWork},
-#'   \code{adjointSsState} and \code{adjointSweep} bytes.
+#'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 #' @noRd
 rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes, sweepDoubles = 0.0) {
     .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes, sweepDoubles)
