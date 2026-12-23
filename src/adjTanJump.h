@@ -327,12 +327,14 @@ struct rxAdjPer {
     ev.push_back({lagged ? at : ii, 0, c, h.raw, !lagged, -1});
     for (int r : h.more) ev.push_back({lagged ? at : ii, 0, -1, r, !lagged, -1});
   }
+  // (absolute: at the start of an interval, or of the solve, a relative tolerance is none)
+  bool near(double a, double b) const { return fabs(a - b) <= 1e-12 * std::max(1.0, std::max(ii, fabs(h0))); }
   double shiftTime() const { return whole ? h0 : ii - at0; }
   double clock(double t) const { return t < at0 ? t + ii - at0 : t - at0; }   // the time since a dose, as the solve has it
   double phase(double t, int *n) const {   // t in [0, ii), and the intervals before it
     const double k = std::floor(t / ii + 1e-9), at = t - k * ii;
     if (n != NULL) *n = (int)k;
-    return isSameTime(h0 + at, h0) ? 0.0 : at;
+    return near(at, 0.0) ? 0.0 : at;
   }
 };
 
@@ -467,9 +469,10 @@ struct rxAdjRecList {
   }
   // whether the steady-state solve of h pushed a start (sg = 1) or a stop (-1) at time t
   bool pushedAt(const rxAdjHit &h, double t, double sg) const {
+    const double tol = 1e-12 * std::max(1.0, std::max(h.ss.ii, fabs(t)));   // (as rxAdjPer::near())
     for (int j = h.push0; j < h.push1; ++j) {
       int wh, c, wh100, whI, wh0; getWh(getEvid(ind, -1 - j), &wh, &c, &wh100, &whI, &wh0);
-      if (c == h.c && sg * getDose(ind, -1 - j) > 0.0 && isSameTime(getAllTimes(ind, -1 - j), t)) return true;
+      if (c == h.c && sg * getDose(ind, -1 - j) > 0.0 && fabs(getAllTimes(ind, -1 - j) - t) <= tol) return true;
     }
     return false;
   }

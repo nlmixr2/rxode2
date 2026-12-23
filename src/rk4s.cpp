@@ -12205,6 +12205,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM) {
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
                 _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind; _d.t = xout;
+                _d.ssLag = _wh0 == EVID0_SS;   // (its dose is in the steady state: no term of its own)
                 _d.amtF = getAmtNoFlag(ind, ind->id, _cmtD, _d.amt, xout, yp);
                 doseRec.push_back(_d);
               }
@@ -12336,7 +12337,6 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (_ssRecWh0 == EVID0_SS || _ssRecWh0 == EVID0_SS2) {
         for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
           rk4s_dose &_dq = doseRec[_q];
-          if (_dq.type == 0 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) { _dq.ssLag = true; continue; }   // (its dose: no term of its own)
           if (!((_dq.type == 8 && _ssRecWh0 == EVID0_SS && _q < _ssRecN0) || (_dq.type == 10 && _ssRecWh0 == EVID0_SS2 && _q >= _ssRecN0))) continue;
           _dq.ssLag = true; _dq.t = xout; _dq.amtFt = 0.0;
           if (_dq.type == 10) _dq.cmt = _ssRecCmt;
