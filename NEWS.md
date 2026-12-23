@@ -726,6 +726,13 @@
   read it; they were read after it, without a warning.  For an infusion, a steady-state dose or a dose that another
   one overtakes such an `alag()` is declined, as the forward sensitivities do.
 
+- The adjoint methods (`liblsodaadj` and the one-step `s` methods) now add the initial-value term of a steady-state dose: a
+  state with `d/dt() = 0` keeps its initial condition through the steady-state search, so with an estimated `base(0)` the
+  sensitivities after an `ss` dose were wrong (0) without a warning.  With `ss = 3` that term goes to the state before the dose.
+  A constant state no longer makes the backward sweep run all `maxSS` periods.  With a continuous steady-state infusion a
+  constant state (also one without a parameter) or an accumulator such as `d/dt(auc) = central` made the Jacobian singular and
+  all sensitivities wrong; both are now served (the accumulator's own sensitivities are `NaN`: it has no steady state).  The
+  adjoint methods now also take `ss = 3` where they take `ss = 1`.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment

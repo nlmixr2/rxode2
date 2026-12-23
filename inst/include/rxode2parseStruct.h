@@ -204,6 +204,22 @@ typedef struct {
 } rx_solving_options;
 
 
+// What handleSS() did at a steady-state dose, for the list of applied doses (rx_solving_options_ind.applied)
+typedef struct {
+  int start, stop;        // the raw records of the regimen's infusion (-1: none)
+  double ii, lag, dur;    // its interval, the lag of its doses and the infusion's duration
+  double rate, rateOn;    // the rate left running in its compartment and that of one infusion
+  int full;               // the solve took its infusion as one that lasts the interval
+} rxSsApplied;
+
+// The list of the doses and resets of one solve, in the order they were applied: this is its head, the owner of the
+// list keeps the entries behind it (src/adjTanJump.h, rxAdjLog)
+typedef struct rxApplied_s {
+  // a dose or reset (at ind->idx) is applied at time t (ss NULL), or handleSS() ended for the last one
+  void (*add)(struct rxApplied_s *log, struct rx_solving_options_ind_s *ind, double t, const rxSsApplied *ss);
+  int missed;             // an infusion changed without an entry: the list does not describe this solve
+} rxApplied;
+
 struct rx_solving_options_ind_s {
   double bT;
   int *slvr_counter;
@@ -672,6 +688,9 @@ struct rx_solving_options_ind_s {
   // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
   // (ind->ssFOff), also for a lag of 0
   int     ssFLag;
+  // The list this solve writes the doses and resets it applies to; not a cancelled dose, one into a compartment the
+  // model does not have, nor the doses of the steady-state cycles.  NULL: nobody reads one
+  rxApplied *applied;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

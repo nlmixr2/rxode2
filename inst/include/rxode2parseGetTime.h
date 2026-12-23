@@ -662,6 +662,7 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
+    if (moved && ind->applied != NULL) ind->applied->missed = 1;
     ret |= moved;
   }
   return ret;

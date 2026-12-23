@@ -536,7 +536,7 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
                                 const double *S2, int nBase, int np) {
   for (int p = 0; p < np; ++p) {
     double v = 0.0;
-    for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p];
+    for (int q = 0; q < nBase; ++q) if (lamR[q] != 0.0) v += lamR[q] * S2[(size_t)q * np + p];   // (NaN: a state with no steady state)
     muR[p] += v;
   }
 }
@@ -9206,6 +9206,7 @@ struct rk4s_ss1Ev {
   size_t step = 0; int kind = 0; rxAdjVec y; rk4s_rec rec;
   int cmt = -1; double amtRaw = 0.0, ii = 0.0;                      // bolus
   bool ss2 = false;   // an ss = 2 bolus: its peak is D(F) + Phi(peak), so dF enters at every power j >= 0, read at the dose's own time
+  bool ss3 = false;   // ss = 3: the search starts from the state before the dose
   bool inf = false; int infCmt = -1; double dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
   int mdl = 0; double mdlAmt = 0.0, mdlAmtRaw = 0.0; size_t onSteps = 0;   // modeled rate()/dur()
   // a modeled one as long as ii or longer: the earlier periods' infusions running at the dose (rate holds over + 1 of them,
@@ -9271,21 +9272,23 @@ static inline bool rk4sLagInfWraps(rx_solving_options *op, double tS, double ii)
   return tS > ii && !(op->stiff == 0 ? isSameTimeDop(tS, ii) : isSameTime(tS, ii));
 }
 
-// The steady-state period of a lagged fixed-rate infusion (rate R for dur < ii) from the record's state y, the periodic one at
-// phase 0: the infusion runs on [lag, lag + dur) of each period (wrapping past ii into [0, lag + dur - ii)).  hook / fd: the
-// boundaries and f jumps (R e_cmt at the start, -R e_cmt at the stop) of the start and stop, whose times move with the lag.
-// Returns false when the period does not close on y.
+// The steady-state period of a lagged fixed-rate infusion from the record's state y, the periodic one at phase 0.  One infusion
+// starts every period at lag and one stops every period at lag + dur (modulo ii).  rate2 / (rate - rate2) = n earlier infusions run
+// through the whole period of the unlagged regimen (rate for dur, then rate2; n > 0 when an infusion lasts longer than ii): at phase 0
+// n of them run, one more when the stop wraps past ii.  hook / fd: the boundaries and f jumps (R e_cmt at the start, -R e_cmt at the
+// stop) of the start and stop, whose times move with the lag.  Returns false when the period does not close on y.
 static bool rk4sRecordLagInfPeriod(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
-                                   const rksTableau &T, int nAll, std::vector<double> &y, int cmt, double R, double dur,
+                                   const rksTableau &T, int nAll, std::vector<double> &y, int cmt, double rate, double rate2, double dur,
                                    double ii, double lag, rk4s_rec *Rr, std::vector<size_t> &hook, std::vector<double> &fd,
                                    std::vector<double> &scratch) {
   int nb = op->adjNbase;
+  const double R = rate - rate2;
   std::vector<double> y0(y.begin(), y.begin() + nb);
   const double eps = 1e-12 * std::max(1.0, ii);
   double tS = lag + dur; bool wrap = rk4sLagInfWraps(op, tS, ii); if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
   double ev[2][2] = {{lag, R}, {tS, -R}};
   if (tS < lag) { std::swap(ev[0][0], ev[1][0]); std::swap(ev[0][1], ev[1][1]); }
-  double saved = ind->InfusionRate[cmt], cur = wrap ? R : 0.0, t = 0.0;
+  double saved = ind->InfusionRate[cmt], cur = wrap ? rate : rate2, t = 0.0;
   hook.clear(); fd.clear();
   for (int e = 0; e < 2; ++e) {
     if (ev[e][0] > t + eps) {
@@ -9316,7 +9319,7 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
   rk4sNewindScope _ni(ind, E.rec);
   std::vector<double> y(E.y.begin(), E.y.end()), scratch;
   if (E.inf && E.lag >= 0.0) {
-    E.closed = rk4sRecordLagInfPeriod(ind, op, dydt, neq, T, nAll, y, E.lagCmt, E.rate, E.dur, E.dur + E.dur2, E.lag, &E.rec,
+    E.closed = rk4sRecordLagInfPeriod(ind, op, dydt, neq, T, nAll, y, E.lagCmt, E.rate, E.rate2, E.dur, E.dur + E.dur2, E.lag, &E.rec,
                                       E.lagHook, E.lagFd, scratch);
   } else if (E.inf && !E.members.empty()) {
     E.onSteps = rk4sRecordGroupPeriod(ind, op, dydt, neq, T, nAll, y, &E.rec, scratch, E.members, E.infCmt, E.dur, E.dur2, E.rate, E.rate2);
@@ -9352,6 +9355,30 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
   }
 }
 
+// What a steady-state search keeps of the state it starts from: the model's initial conditions x0(p) (ss = 3: the current state).
+// The costate left after the periods goes there, for a state with d/dt() = 0 (a zero row of J and df/dp at every stage) and for a
+// conserved sum (the costate repeats itself).  What is left of a state that decays slowly does not: the solve extrapolates to its limit.
+//
+// kept[i] = 0 for each state that moves at the point of J (n x n) and FP (n x np), row-major
+static void rk4sSsMoves(const double *J, const double *FP, int n, int np, std::vector<char> &kept) {
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) if (J[i*n+j] != 0.0) kept[i] = 0;
+    for (int p = 0; p < np; ++p) if (FP[i*np+p] != 0.0) kept[i] = 0;
+  }
+}
+// Whether another period changes the values v (costates, then parameter sums) any more, and which of them repeat themselves
+struct rk4sSsSettle {
+  std::vector<double> last, diff; size_t at = 0; double change = 0.0;
+  void start() { at = 0; change = 0.0; }
+  void add(const double *v, size_t n) {
+    if (last.size() < at + n) { last.resize(at + n, 0.0); diff.resize(at + n, 0.0); }
+    for (size_t i = 0; i < n; ++i, ++at) { diff[at] = fabs(v[i] - last[at]); change += diff[at]; last[at] = v[i]; }
+  }
+  bool repeats(size_t i) const { return diff[i] <= 1e-6 * fabs(last[i]); }
+  bool done() const { return change < 1e-16; }
+};
+static const char *const rk4sSsSingular = "the steady state of a continuous infusion is not determined (singular Jacobian)";
+
 // Shared steady-state IC applicator for the composite (AutoSwitch) backward fill.
 // The explicit rk4s_backward_fill carries its own inline version; this mirrors it
 // so composite ss dosing gets the same monodromy / continuous / ss=2 / interior-
@@ -9359,6 +9386,7 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
 // to RECORD the ss period (for a composite solve that is the primary explicit
 // tableau, e.g. dop853 -- a stiff/implicit primary never reaches this fill).
 struct rk4sSsIc {
+  rxAdjVec dx0;                                                    // d x0/dp (k*np+p), empty without one
   int nBase = 0, np = 0, sN = 0, nfx = 0, nfp = 0, maxGeo = 0;
   const rk4s_rec *ssRec = NULL; rksTableau Tss;
   size_t ssN = 0;
@@ -9390,7 +9418,8 @@ struct rk4sSsIc {
                    std::vector<std::pair<int, double> > dfExtra;   // dfExtra: more doses at the same boundary (their dF terms)
                    std::vector<SsMember> more; };
   SsForce wsFC; bool haveWsFC = false;                             // window-start period forcing
-  bool haveCont = false; std::vector<double> FXc, contFP; std::vector<int> contPiv;  // continuous ss=1
+  bool haveCont = false; std::vector<double> FXc, contFP; std::vector<int> contPiv; std::vector<char> contKept;
+  bool contSingular = false;                                       // a constant steady state with no dY_ss/dp (refused)  // continuous ss=1
   std::vector<double> Ybar, kbar, abar;                            // period-transpose scratch
 
   // --- STIFF (Rosenbrock / implicit-RK) period-transpose data ---------------
@@ -9602,18 +9631,86 @@ struct rk4sSsIc {
     if (fCmt == wsFCmt) for (size_t q = 0; q < extraF.size(); ++q)
       for (int p = 0; p < np; ++p) muAcc[p] += extraF[q].second*dFv[extraF[q].first*np+p]*nu[extraF[q].first];
   }
+  // the geometric series sum_j (M^T)^j nu over the period: its parameter sums into muAcc, nu: the costate of the start
+  template <class Tape>
+  void series(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N, std::vector<double> &nu, std::vector<double> &muAcc,
+              StiffPeriod *SP, const SsForce *FC, int fCmt, double fAmt) {
+    rk4sSsSettle settle;
+    addFTerm(0, fCmt, fAmt, nu, muAcc);
+    for (int git = 0; git < maxGeo; ++git) {
+      periodT(R, FXs, FPs, N, nu, muAcc, SP, FC);
+      addFTerm(git + 1, fCmt, fAmt, nu, muAcc);
+      double n2 = 0.0; for (int j = 0; j < nBase; ++j) n2 += fabs(nu[j]);
+      settle.start(); settle.add(nu.data(), nBase); settle.add(muAcc.data(), np);
+      if (n2 < 1e-14 || settle.done()) break;
+    }
+    if (settle.diff.empty()) return;
+    std::vector<char> kept(nBase, 1);
+    if (SP != NULL) for (size_t q = 0; q < SP->N*sN; ++q) rk4sSsMoves(&SP->FX[q*nfx], &SP->FP[q*nfp], nBase, np, kept);
+    else for (int i = 0; i < sN; ++i) for (size_t n = 0; n < N; ++n) rk4sSsMoves(&FXs[i][n*nfx], &FPs[i][n*nfp], nBase, np, kept);
+    for (int j = 0; j < nBase; ++j) if (!kept[j] && !settle.repeats(j)) nu[j] = 0.0;
+  }
+  // the window start's series, from the costate lam there
+  template <class Tape>
+  void windowSeries(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N, const std::vector<double> &lam, std::vector<double> &mu) {
+    std::vector<double> nu(lam.begin(), lam.begin() + nBase), muAdd(np, 0.0);
+    series(R, FXs, FPs, N, nu, muAdd, stiff() ? &ssStiff : NULL, haveWsFC ? &wsFC : NULL, wsFCmt, wsFAmt);
+    toStart(nu.data(), muAdd.data());
+    for (int p = 0; p < np; ++p) mu[p] += muAdd[p];
+  }
+  // the costate nu at the state the search started from: the model's initial conditions
+  void toStart(const double *nu, double *muAcc) const { rk4sAddIni(dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np); }
+  // row k of a steady state's S = dY_ss/dp from its sums mu and the costate nu left; keep (ss = 3): that costate stays with the
+  // state before the dose, in the nBase x nBase block after S
+  template <class V>
+  void setRow(V &S, int k, std::vector<double> &mu, const std::vector<double> &nu, bool keep) {
+    if (keep) std::copy(nu.begin(), nu.begin() + nBase, S.begin() + (size_t)nBase*np + (size_t)k*nBase);
+    else toStart(nu.data(), mu.data());
+    std::copy(mu.begin(), mu.begin() + np, S.begin() + (size_t)k*np);
+  }
+  size_t rowsSize(bool keep) const { return (size_t)nBase*np + (keep ? (size_t)nBase*nBase : 0); }
+  // LU of J at a constant steady state.  A state with d/dt() = 0 keeps its start (kept[i] = 1), y = start: -1 on the diagonal.
+  // So has a state that no equation reads (an accumulator, kept[i] = 2): it has no steady state, and the others do not need it.
+  // false: singular
+  bool contFactor(double *J, const double *FP, int *piv, std::vector<char> &kept) {
+    kept.assign(nBase, 1);
+    rk4sSsMoves(J, FP, nBase, np, kept);
+    for (int i = 0; i < nBase; ++i) {
+      bool read = false;
+      for (int j = 0; j < nBase; ++j) read = read || J[j*nBase+i] != 0.0;
+      if (!kept[i] && !read) kept[i] = 2;
+    }
+    for (int i = 0; i < nBase; ++i) if (kept[i]) J[i*nBase+i] = -1.0;
+    const bool ok = luFactor(J, nBase, piv);
+    contSingular = contSingular || !ok;
+    return ok;
+  }
+  // the constant steady state's term of the costate lam: -(J^-T lam)' df/dp into mu, and nu: what goes to the start
+  void contT(const double *J, const double *FP, const int *piv, const std::vector<char> &kept, const double *lam,
+             std::vector<double> &mu, std::vector<double> &nu) const {
+    nu.assign(lam, lam + nBase);
+    luSolveT(J, nBase, piv, nu.data());
+    for (int p = 0; p < np; ++p) { double v = 0; for (int j = 0; j < nBase; ++j) v += nu[j]*FP[j*np+p]; mu[p] -= v; }
+    for (int j = 0; j < nBase; ++j) {
+      if (kept[j] == 2 && lam[j] != 0.0) std::fill(mu.begin(), mu.end(), R_NaN);
+      nu[j] = kept[j] == 1 ? -nu[j] : 0.0;
+    }
+  }
+  void contWindow(const double *J, const double *FP, const int *piv, const std::vector<char> &kept, const std::vector<double> &lam,
+                  std::vector<double> &mu) const {
+    std::vector<double> nu;
+    contT(J, FP, piv, kept, lam.data(), mu, nu);
+    toStart(nu.data(), mu.data());
+  }
   // materialize the fixed-point sensitivity (I-M)^{-1}B row-by-row (geometric series).
   template <class Tape, class V>
-  void fillFixedPoint(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N, V &S,
+  void fillFixedPoint(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N, V &S, bool keep,
                       StiffPeriod *SP = NULL, const SsForce *FC = NULL, int fCmt = -1, double fAmt = 0.0) {
-    S.assign((size_t)nBase*np, 0.0);
+    S.assign(rowsSize(keep), 0.0);
     for (int k = 0; k < nBase; ++k) {
-      std::vector<double> nu(nBase, 0.0); nu[k] = 1.0; std::vector<double> muAdd(np, 0.0);
-      addFTerm(0, fCmt, fAmt, nu, muAdd);
-      for (int git = 0; git < maxGeo; ++git) { periodT(R, FXs, FPs, N, nu, muAdd, SP, FC);
-        addFTerm(git + 1, fCmt, fAmt, nu, muAdd);
-        double n2=0; for (int j=0;j<nBase;++j) n2+=fabs(nu[j]); if (n2<1e-14) break; }
-      for (int p = 0; p < np; ++p) S[(size_t)k*np+p] = muAdd[p];
+      std::vector<double> nu(nBase, 0.0), muAdd(np, 0.0); nu[k] = 1.0;
+      series(R, FXs, FPs, N, nu, muAdd, SP, FC, fCmt, fAmt);
+      setRow(S, k, muAdd, nu, keep);
     }
   }
 
@@ -9752,12 +9849,14 @@ struct rk4sSsIc {
     rk4sNewindScope _ni(ind, E.rec);
     std::vector<double> J(nfx), FP(nfp); std::vector<int> piv(nBase);
     rk4s_eval_jac(cSub, 0.0, E.y.data(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, J.data(), FP.data());
-    if (!luFactor(J.data(), nBase, piv.data())) return;
-    rxAdjAssign(S, (size_t)nBase*np, 0.0);
+    std::vector<char> kept;
+    if (!contFactor(J.data(), FP.data(), piv.data(), kept)) return;
+    rxAdjAssign(S, rowsSize(E.ss3), 0.0);
+    std::vector<double> nu;
     for (int k = 0; k < nBase; ++k) {
-      std::vector<double> zz(nBase, 0.0); zz[k] = 1.0;
-      luSolveT(J.data(), nBase, piv.data(), zz.data());
-      for (int p = 0; p < np; ++p) { double v = 0; for (int j = 0; j < nBase; ++j) v += zz[j]*FP[j*np+p]; S[(size_t)k*np+p] = -v; }
+      std::vector<double> e(nBase, 0.0), mu(np, 0.0); e[k] = 1.0;
+      contT(J.data(), FP.data(), piv.data(), kept, e.data(), mu, nu);
+      setRow(S, k, mu, nu, E.ss3);
     }
   }
   // bolus / periodic-infusion steady state: the fixed point of E's own recorded period
@@ -9777,7 +9876,7 @@ struct rk4sSsIc {
     if (stiff()) {
       StiffPeriod P; precomputeStiff(cSub, ind, op, &E.rec, P, Ascratch);
       std::vector<rxAdjVec> noFX, noFP;
-      fillFixedPoint(&E.rec, noFX, noFP, N, S, &P, haveF ? &F : NULL, fCmt, E.amtRaw);
+      fillFixedPoint(&E.rec, noFX, noFP, N, S, E.ss3, &P, haveF ? &F : NULL, fCmt, E.amtRaw);
       fFrom = fFromSave;
       return;
     }
@@ -9786,7 +9885,7 @@ struct rk4sSsIc {
     for (size_t n = 0; n < N; ++n) { double h = E.rec.h[n], t0s = E.rec.t0[n];
       for (int i = 0; i < sN; ++i)
         rk4s_eval_jac(cSub, t0s + Tss.c[i]*h, &E.rec.a[(n*sN+i)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, &FXs[i][n*nfx], &FPs[i][n*nfp]); }
-    fillFixedPoint(&E.rec, FXs, FPs, N, S, NULL, haveF ? &F : NULL, fCmt, E.amtRaw);
+    fillFixedPoint(&E.rec, FXs, FPs, N, S, E.ss3, NULL, haveF ? &F : NULL, fCmt, E.amtRaw);
     fFrom = fFromSave;
   }
   // whether any ss=1 event is interior (after step 0, within the window)
@@ -9834,6 +9933,7 @@ struct rk4sSsIc {
              const rksTableau &Tss_, int nBase_, int np_, size_t nStep,
              std::vector<rk4s_ss1Ev> *ss1Evs = NULL) {
     init(op, fxOff, fpOff, eff, Tss_, nBase_, np_);
+    rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0);
     haveMono = false; haveCont = false;
     ssRec = ssRec_; ss1Steps = ss1Steps_; boundarySs1 = boundarySs1_;
     // ss=1 bolus / periodic-infusion monodromy period Jacobians.  Recorded (and
@@ -9858,7 +9958,7 @@ struct rk4sSsIc {
     if (ssContY) {
       FXc.assign(nBase*nBase, 0.0); contFP.assign(nBase*np, 0.0); contPiv.assign(nBase, 0);
       rk4s_eval_jac(cSub, rec.t0.empty()?0.0:rec.t0[0], ssContY, nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, FXc.data(), contFP.data());
-      haveCont = luFactor(FXc.data(), nBase, contPiv.data());
+      haveCont = contFactor(FXc.data(), contFP.data(), contPiv.data(), contKept);
     }
     // ss=2 superposition: one dY_ss_new/dp per ss=2 event
     buildSs2(cSub, ind, op, Ascratch, ss2Evs);
@@ -9882,8 +9982,13 @@ struct rk4sSsIc {
   }
   // interior ss=1: add lam^T dY_ss/dp, then reset lam (the event wipes the history)
   void applySss(const rxAdjVec &S, std::vector<double> &lam, std::vector<double> &mu) {
-    for (int p=0;p<np;++p){ double s=0; for(int q=0;q<nBase;++q) s+=lam[q]*S[(size_t)q*np+p]; mu[p]+=s; }
-    for (int j=0;j<nBase;++j) lam[j]=0.0;
+    rk4sMuAddSs2(mu, lam, S.data(), nBase, np);
+    std::vector<double> nu(nBase, 0.0);
+    if (S.size() > rowsSize(false)) {   // ss = 3: what the periods keep comes from the state before the dose
+      const double *K = S.data() + rowsSize(false);
+      for (int q=0;q<nBase;++q) for (int j=0;j<nBase;++j) nu[j] += lam[q]*K[(size_t)q*nBase+j];
+    }
+    std::copy(nu.begin(), nu.end(), lam.begin());
   }
   // interior sweep step: interior ss=1 add-then-reset (ss=2 is a jump marker).
   void applyInterior(size_t step, std::vector<double> &lam, std::vector<double> &mu) {
@@ -9903,16 +10008,8 @@ struct rk4sSsIc {
   // the window starts from a steady state (ss=1), not the model initial conditions
   bool fromSteadyState() const { return haveMono || haveCont; }
   void applyWindowIC(std::vector<double> &lam, std::vector<double> &mu) {
-    if (haveMono) { std::vector<double> nu(lam.begin(), lam.begin()+nBase), muAdd(np, 0.0);
-      StiffPeriod *SP = stiff() ? &ssStiff : NULL;
-      addFTerm(0, wsFCmt, wsFAmt, nu, muAdd);
-      for (int git = 0; git < maxGeo; ++git) { periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, SP, haveWsFC ? &wsFC : NULL);
-        addFTerm(git + 1, wsFCmt, wsFAmt, nu, muAdd);
-        double n2=0; for (int j=0;j<nBase;++j) n2+=fabs(nu[j]); if (n2<1e-14) break; }
-      for (int p = 0; p < np; ++p) mu[p] += muAdd[p];
-    } else if (haveCont) { std::vector<double> w(lam.begin(), lam.begin()+nBase);
-      luSolveT(FXc.data(), nBase, contPiv.data(), w.data());
-      for (int p = 0; p < np; ++p) { double s=0; for (int j=0;j<nBase;++j) s+=w[j]*contFP[j*np+p]; mu[p]-=s; } }
+    if (haveMono) windowSeries(ssRec, ssFXs, ssFPs, ssN, lam, mu);
+    else if (haveCont) contWindow(FXc.data(), contFP.data(), contPiv.data(), contKept, lam, mu);
   }
 };
 
@@ -10264,6 +10361,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       ssic.build(cSub, ind, op, rec, fxOff, fpOff, rxEffNeq(ind, op), Asc,
                  ssRec, ssContY, ss2Evs, ss1Steps, boundarySs1,
                  T, nBase, np, nStep, ss1Evs);
+    if (ssic.contSingular) { rk4sRefuse(op, ind, nBase, np, sensOff, rk4sSsSingular); return; }
     composite_backward_fill(rx, op, ind, cSub, rec, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary, doses, infus, boundaryDose, boundaryOff,
                             ssic.active() ? &ssic : NULL);
     return;
@@ -10280,6 +10378,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       ssic.build(cSub, ind, op, rec, fxOff, fpOff, rxEffNeq(ind, op), Asc,
                  ssRec, ssContY, ss2Evs, ss1Steps, boundarySs1,
                  T, nBase, np, nStep, ss1Evs);
+    if (ssic.contSingular) { rk4sRefuse(op, ind, nBase, np, sensOff, rk4sSsSingular); return; }
     rk4sSsIc *sp = ssic.active() ? &ssic : NULL;
     if (T.implicitRK) radau_backward_fill(rx, op, ind, cSub, rec, T, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary, doses, infus, boundaryDose, boundaryOff, sp);
     else              ros_backward_fill(rx, op, ind, cSub, rec, T, nBase, np, fxOff, fpOff, dfOff, sensOff, boundary, doses, infus, boundaryDose, boundaryOff, sp);
@@ -10394,11 +10493,10 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // df/dp per observation, so LU-factor J once (FXc) and keep df/dp (ssFP).
   bool ssContOn = (ssContY != NULL);
   std::vector<double> FXc(ssContOn ? nBase * nBase : 0), ssFP(ssContOn ? nBase * np : 0);
-  std::vector<int> ssPiv(ssContOn ? nBase : 0);
+  std::vector<int> ssPiv(ssContOn ? nBase : 0); std::vector<char> ssKept;
   if (ssContOn) {
     rk4s_eval_jac(cSub, rec.t0.empty() ? 0.0 : rec.t0[0], ssContY, nBase, np,
                   fxOff, fpOff, Ascratch.data(), eff, ind, FXc.data(), ssFP.data());
-    if (!luFactor(FXc.data(), nBase, ssPiv.data())) ssContOn = false;  // singular J
   }
 
   // ss=2 superposition: at an ss2 event Y_after = Y_before + Y_ss_new(p) (dPhi/dY =
@@ -10407,8 +10505,11 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // Interior ss=1 events (each from its own regimen) and the window-start ss
   // bolus's bioavailability term, through the shared steady-state helper.
   ssInt.init(op, fxOff, fpOff, eff, T, nBase, np);
+  ssInt.dx0 = dx0V;
+  if (ssContOn) ssContOn = ssInt.contFactor(FXc.data(), ssFP.data(), ssPiv.data(), ssKept);   // false: singular J
   ssInt.buildSs2(cSub, ind, op, Ascratch, ss2Evs);
   ssInt.buildInterior(cSub, ind, op, Ascratch, ss1Steps, boundarySs1, ss1Evs, nStep);
+  if (ssInt.contSingular) { rk4sRefuse(op, ind, nBase, np, sensOff, rk4sSsSingular); return; }
   if (ssN > 0) {
     rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
     ssInt.ssRec = ssRec;
@@ -10433,19 +10534,9 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // the window-start initial condition
   auto fin = [&](std::vector<double> &lam, std::vector<double> &mu) {
     if (ssN > 0) {                       // monodromy IC term (bolus / periodic infusion)
-      std::vector<double> nu = lam, muAdd(np, 0.0);
-      ssInt.addFTerm(0, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
-      for (int git = 0; git < op->maxSS + 5; ++git) {
-        ssInt.periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, NULL, ssInt.haveWsFC ? &ssInt.wsFC : NULL);
-        ssInt.addFTerm(git + 1, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
-        double nn2 = 0; for (int j = 0; j < nBase; ++j) nn2 += fabs(nu[j]);
-        if (nn2 < 1e-14) break;
-      }
-      for (int p = 0; p < np; ++p) mu[p] += muAdd[p];
+      ssInt.windowSeries(ssRec, ssFXs, ssFPs, ssN, lam, mu);
     } else if (ssContOn) {               // continuous-infusion linear-solve IC term
-      std::vector<double> w(lam.begin(), lam.begin() + nBase);   // w = J^{-T} lam
-      luSolveT(FXc.data(), nBase, ssPiv.data(), w.data());
-      for (int p = 0; p < np; ++p) { double s = 0; for (int j = 0; j < nBase; ++j) s += w[j] * ssFP[j * np + p]; mu[p] -= s; }
+      ssInt.contWindow(FXc.data(), ssFP.data(), ssPiv.data(), ssKept, lam, mu);
     } else {                             // window starts from the model initial conditions
       rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
     }
@@ -10557,6 +10648,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // regimen's steady state, recorded in its ss1Evs entry: the backward sweep adds
   // lambda^T dY_ss/dp there, then resets lambda := 0.
   std::vector<size_t> ss1Steps; std::vector<rk4s_ss1Ev> ss1Evs;
+  auto addSs1 = [&](rk4s_ss1Ev &e, int record) {   // (a record of the solve order)
+    e.ss3 = _rxIsSs3Evid(getEvid(ind, ind->ix[record]));
+    ss1Steps.push_back(e.step); ss1Evs.push_back(std::move(e));
+  };
 
   if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);
   for(i = 0; i < ind->n_all_times; i++) {
@@ -10893,7 +10988,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
             if (_adjSSbolusLag >= 0.0) { _e.lag = _adjSSbolusLag; _e.lagCmt = _ssPendCmt; _e.lagAmtRaw = _ssPendAmt; }   // an interior lagged ss bolus
           }
-          ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
+          addSs1(_e, i);
           _ssPendCmt = -1;
         } else if (_adjSSinfKind == 1) {
           // fixed-rate periodic infusion steady state: yp is the pre-infusion
@@ -10905,10 +11000,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _e.over = _adjSSinfOver; _e.overNow = _adjSSinfOverNow;
           _e.fixed = _adjSSinfFixed; _e.fixW = _adjSSinfFixW; _e.fixW2 = _adjSSinfFixW2;
           if (_ssInfLagPend && !(_e.step == 0 && !ssActive)) {
-            // an interior lagged ss infusion (the window start is recorded below): served for a fixed rate shorter than ii whose F
+            // an interior lagged ss infusion (the window start is recorded below): served for a fixed rate whose F
             // does not depend on the parameters
             const double _ii = _adjSSinfDur + _adjSSinfDur2;
-            bool _ok = _adjSSinfLag >= 0.0 && _adjSSinfRate2 == 0.0 && _adjSSinfDur > 0.0 && _adjSSinfDur < _ii * (1.0 - 1e-12) &&
+            bool _ok = _adjSSinfLag >= 0.0 && (_adjSSinfRate2 != 0.0 || _adjSSinfDur > 0.0) && _adjSSinfDur < _ii * (1.0 - 1e-12) &&
               _adjSSinfModeled == 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase;
             if (_ok && op->adjDfOff >= 0) {
               std::vector<double> _yv(yp, yp + eff);
@@ -10934,7 +11029,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             _e.kind = 1; rxAdjAssign(_e.y, yp, yp + eff);
             _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           }
-          ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
+          addSs1(_e, i);
           _adjSSinfKind = 0;
         } else if (_adjSSinfKind == 2) {
           // continuous / full-interval infusion: yp is the constant steady state
@@ -10942,7 +11037,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rk4s_ss1Ev _e; _e.step = rec.nStep();
           if (_e.step == 0 && !ssActive && !ssCont) { ssCont = true; rxAdjAssign(ssContY, yp, yp + eff); }
           else { _e.kind = 2; rxAdjAssign(_e.y, yp, yp + eff); _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i; }
-          ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
+          addSs1(_e, i);
           _adjSSinfKind = 0;
         }
       }
@@ -11059,33 +11154,21 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // The record's state X0 is the periodic one at phase 0; the infusion runs on [lag, lag + dur) of each period (and, when that
         // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
         const int nB = op->adjNbase;
-        const double ii = ssInfDur + ssInfDur2, lag = ssInfLag, R = ssInfRate, eps = 1e-12 * std::max(1.0, ii);
+        const double ii = ssInfDur + ssInfDur2, eps = 1e-12 * std::max(1.0, ii);
         bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
         if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < nB) {
           std::vector<double> yv(eff, 0.0); for (int j = 0; j < nB; ++j) yv[j] = ssTrough[j];
           calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
           for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
         }
-        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
-          // overlapping with itself, a modeled rate()/dur() or F: no term yet
+        if ((ssInfRate2 == 0.0 && ssInfDur <= 0.0) || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
+          // a modeled rate()/dur() or F: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
           op->badSolve = 1;
         } else {
-          double tS = lag + ssInfDur; bool wrap = rk4sLagInfWraps(op, tS, ii); if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
-          std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
-          evs.push_back(std::make_pair(lag, R)); evs.push_back(std::make_pair(tS, -R));
-          std::stable_sort(evs.begin(), evs.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first < b.first; });
-          double cur = wrap ? R : 0.0; _t = 0.0;
-          for (size_t e = 0; e < evs.size(); ++e) {
-            if (evs[e].first > _t + eps) { ind->InfusionRate[ssInfCmt] = cur;
-              rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, nB, ytmp.data(), _t, evs[e].first, &ssRec, ssScratch); _t = evs[e].first; }
-            ssLagHook.push_back(ssRec.nStep());
-            rxMemResize(adjointSweep, ssLagFd, ssLagFd.size() + nB, 0.0); ssLagFd[ssLagFd.size() - nB + ssInfCmt] = evs[e].second;   // f(after) - f(before) = dR e_c
-            cur += evs[e].second;
-          }
-          if (ii > _t + eps) { ind->InfusionRate[ssInfCmt] = cur;
-            rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, nB, ytmp.data(), _t, ii, &ssRec, ssScratch); }
+          rk4sRecordLagInfPeriod(ind, op, c_dydt, neq, Tss, nAll, ytmp, ssInfCmt, ssInfRate, ssInfRate2, ssInfDur, ii, ssInfLag,
+                                 &ssRec, ssLagHook, ssLagFd, ssScratch);   // (its closing is checked below)
         }
       } else if (!ss1Evs.empty() && ss1Steps[0] == 0 && !ss1Evs[0].members.empty()) {
         ssOnSteps = rk4sRecordGroupPeriod(ind, op, c_dydt, neq, Tss, nAll, ytmp, &ssRec, ssScratch, ss1Evs[0].members, ssInfCmt, ssInfDur, ssInfDur2,

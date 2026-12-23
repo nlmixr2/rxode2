@@ -6119,6 +6119,28 @@ static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double 
   _adjSSinfOver = nOver; _adjSSinfOverNow = nNow;
 }
 
+// Keeps the doses of the steady-state cycles off the list of applied doses, and adds what handleSS() did at its end
+struct ssAppliedScope {
+  rx_solving_options_ind *ind;
+  const rx_solving_options *op;
+  rxApplied *const applied;
+  const int cmt, &start, &stop;
+  const double &ii, &dur, &rateOn;
+  double lag = 0.0;
+  ssAppliedScope(rx_solving_options_ind *i, const rx_solving_options *op_, const int &on, const int &off,
+                 const double &ii_, const double &dur_, const double &rate) :
+    ind(i), op(op_), applied(i->applied), cmt(i->cmt), start(on), stop(off), ii(ii_), dur(dur_), rateOn(rate) {
+    ind->applied = NULL;
+  }
+  int raw(int ixds) const { return ixds >= 0 && ixds < ind->ndoses ? ind->idose[ixds] : -1; }
+  ~ssAppliedScope() {
+    ind->applied = applied;
+    if (applied == NULL) return;
+    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, isSameTimeOp(ii, dur)};
+    applied->add(applied, ind, NA_REAL, &s);
+  }
+};
+
 // A modeled ss infusion exactly as long as ii: its steady state is constant, but its duration moves its stop off the next
 // dose, so the adjoint reverses it as one longer than ii whose earlier infusion ends at the dose (#2371); a continuous
 // one (doSSinf) is refused.
@@ -6206,6 +6228,7 @@ void handleSS(int *neq,
       infSixds = 0,
       ei=0, wh, cmt, wh100, whI, wh0, oldI,
       bi = *i, fi = *i;
+    ssAppliedScope ssApplied(ind, op, infBixds2, infEixds, curIi, dur, rateOn);
     if (doSSinf) {
     } else if (ind->whI == EVIDF_INF_RATE || ind->whI == EVIDF_INF_DUR) {
       if (getDose(ind, ind->idose[ind->ixds]) < 0) return;
@@ -6518,6 +6541,7 @@ void handleSS(int *neq,
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      ssApplied.lag = curLagExtra + overIi*curIi;
       esLagT.arm(lagT);
       durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
@@ -6788,6 +6812,7 @@ void handleSS(int *neq,
             _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? (numDoseInf + 1) * _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
+            _adjSSinfLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
             // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii
@@ -8195,6 +8220,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
             int ixds= ind->ixds;
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1-trueIdx;
+            lsAdjPreEvent(ind->extraDoseNewXout, yp, neq[0], ind->n_all_times + trueIdx);
             handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                         ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
             ctx->state = 1;
