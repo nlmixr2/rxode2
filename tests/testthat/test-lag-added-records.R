@@ -94,7 +94,7 @@ rxTest({
         d$rate <- ifelse(d$evid == 1, rate, 0)
         for (keep in c(FALSE, TRUE)) {
           tab <- as.data.frame(etTrans(d, m, addlKeepsCov = keep))
-          expect_true("rxAdded" %in% names(tab))
+          expect_true(".rxAdded" %in% names(tab))
           tab <- tab[tab$EVID < 10 | tab$EVID > 99, ] # mtime() is added again
           one <- rxSolve(m, NULL, d, addlKeepsCov = keep, returnType = "data.frame")
           two <- rxSolve(m, NULL, tab, addlKeepsCov = keep, returnType = "data.frame")
@@ -115,6 +115,30 @@ rxTest({
     }
   })
 
+  test_that("the evid = 9 record of a table without marks is not a data record", {
+    # translated for a model without lag(), or stored by an older version
+    d <- data.frame(time = c(0.5, 1, 2.5), evid = c(0, 1, 0), amt = c(0, 10, 0), wt = c(100.5, 101, 102.5))
+    et <- etTrans(d, rxode2("d/dt(central) <- -wt * central"))
+    tab <- as.data.frame(et)
+    expect_true(9 %in% tab$EVID)
+    expect_false(".rxAdded" %in% names(tab))
+    m <- rxode2("f <- first(wt)\nl1 <- lag(wt)\ntl <- lag(t)\nd/dt(central) <- -0.1 * central")
+    for (x in list(d, et, tab)) {
+      r <- rxSolve(m, NULL, x, returnType = "data.frame")
+      expect_equal(r$f, c(100.5, 100.5))
+      expect_equal(r$l1, c(NA, 101))
+      expect_equal(r$tl, c(NA, 1))
+    }
+  })
+
+  test_that("a data column named rxAdded is an ordinary column", {
+    d <- data.frame(time = 1:3, evid = 0, wt = c(10, 20, 30), rxAdded = 1)
+    m <- rxode2("l1 <- lag(wt)\nr1 <- lag(rxAdded)\nd/dt(central) <- -0.1 * central")
+    r <- rxSolve(m, NULL, d, returnType = "data.frame")
+    expect_equal(r$l1, c(NA, 10, 20))
+    expect_equal(r$r1, c(NA, 1, 1))
+  })
+
   test_that("a row bound to a translated table is not a data record", {
     m <- rxode2("l1 <- lag(wt, 1)\nd/dt(central) <- -0.1 * central")
     d <- data.frame(id = 1, time = c(1, 2, 4), evid = 0, amt = 0, wt = c(10, 20, 40))
@@ -122,7 +146,7 @@ rxTest({
     more <- tab[2, ]
     more$TIME <- 3
     more$EVID <- 2
-    more$rxAdded <- NA
+    more$.rxAdded <- NA
     tab <- rbind(tab, more)
     r <- rxSolve(m, NULL, tab[order(tab$TIME), ], returnType = "data.frame")
     expect_equal(r$l1[r$time != 3], c(NA, 10, 20))
@@ -133,7 +157,7 @@ rxTest({
     marks <- function(txt) attr(etTrans(d, rxode2(txt)), "rxNotData", exact = TRUE)
     expect_null(marks("d/dt(central) <- -wt * central"))
     expect_null(marks("a <- wt\nb <- lag(a)\nd/dt(central) <- -wt * central"))
-    expect_false("rxAdded" %in% names(as.data.frame(etTrans(d, rxode2("d/dt(central) <- -wt * central")))))
+    expect_false(".rxAdded" %in% names(as.data.frame(etTrans(d, rxode2("d/dt(central) <- -wt * central")))))
     for (txt in c("lag(wt)", "lead(wt, 2)", "diff(wt)", "first(wt)", "last(wt)", "lag(t)", "lag0(wt)")) {
       expect_length(marks(paste0("a <- ", txt, "\nd/dt(central) <- -central")), 1L)
     }

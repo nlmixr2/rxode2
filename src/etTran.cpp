@@ -1832,8 +1832,10 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
   }
 }
 
-// Which record stands for an input row first, see etTransNotDataRows()
+// Which record stands for an input row first, see etTransNotDataRows(); the
+// evid 9 record of a table that is translated again never does (3)
 static inline int etTransRowRank(int evid) {
+  if (evid == 9) return 3;
   return evid == 8 ? 0 : (evid == 2 ? 1 : 2);
 }
 
@@ -1868,12 +1870,12 @@ static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
   return rows;
 }
 
-// By input row, whether the "rxAdded" column of a translated table (see
+// By input row, whether the ".rxAdded" column of a translated table (see
 // rxEtTransAsDataFrame_()) marks it as added; so is a row bound to it (NA)
 static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
   std::vector<char> added(Rf_xlength(inData[0]), 0);
   for (int c = lName.size(); c--;) {
-    if (strcmp(CHAR(STRING_ELT(lName, c)), "rxadded")) continue;
+    if (strcmp(CHAR(STRING_ELT(lName, c)), ".rxadded")) continue;
     NumericVector col = as<NumericVector>(inData[c]);
     for (int i = col.size(); i--;) added[i] = !(col[i] == 0.0);
   }
@@ -5241,7 +5243,7 @@ List rxEtTransAsDataFrame_(List inData1) {
       nmOut[k] = nmIn[k];
     }
     out[n] = added;
-    nmOut[n] = "rxAdded";
+    nmOut[n] = ".rxAdded";
     Rf_copyMostAttrib(inData, out); // row.names too
     out.names() = nmOut;
     Rf_setAttrib(out, Rf_install("rxNotData"), R_NilValue);
