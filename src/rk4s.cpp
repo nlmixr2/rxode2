@@ -8048,15 +8048,22 @@ static inline double rk4sSsDoseT(const rk4s_rec &R) {
 // clock, so the period's covariates are read at its dose record, as the ss solve did.
 struct rk4sNewindScope {
   rx_solving_options_ind *ind; int ni0, idx0 = 0; double ssT0 = 0.0; bool clk = false;
+  std::vector<int> on0;   // (a period: the on flags of its solve are put on the subject)
   rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : ind(ind_), ni0(ind_->_newind) { ind->_newind = ni; }
   rk4sNewindScope(rx_solving_options_ind *ind_, const rk4s_rec &R) : rk4sNewindScope(ind_, R.ni) {
     if (ISNA(R.ssT)) return;
     clk = true; idx0 = ind->idx; ssT0 = ind->ssTime;
     ind->ssTime = R.ssT; ind->idx = R.ssIdx;
+    const double *on = adjSsOnAt(R.ssIdx);
+    if (on == NULL || ind->on == NULL) return;
+    on0 = std::vector<int>(ind->on, ind->on + op_global.neq);
+    for (size_t c = 0; c < on0.size(); ++c) ind->on[c] = on[c] != 0.0;
   }
+  rk4sNewindScope(const rk4sNewindScope &) = delete;
   ~rk4sNewindScope() {
     ind->_newind = ni0;
     if (clk) { ind->idx = idx0; ind->ssTime = ssT0; }
+    std::copy(on0.begin(), on0.end(), ind->on);
   }
 };
 
@@ -12203,6 +12210,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   rxAdjLagLog lagLog;
   const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);
+  _adjSsOn.clear();
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   rk4sTanEng tan(rx, op, ind, neq[1], eff, c_dydt, useTan && tanUse.dosMod, tanL);
   rk4sSpGuard spGuard;

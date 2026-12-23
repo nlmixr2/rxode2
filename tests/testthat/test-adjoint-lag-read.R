@@ -103,6 +103,23 @@ rxTest({
     }
   })
 
+  test_that("a compartment that is switched off after a steady-state dose", {
+    skip_on_cran()
+    # the period is replayed after the solve: with the on flags it was solved with, not those of the end
+    for (.ss in 1:2) {
+      for (.e in list(
+        et(amt = 20, time = 1, cmt = "cent", ss = .ss, ii = 4),
+        et(amt = 10, rate = 5, time = 1, cmt = "cent", ss = .ss, ii = 4),
+        et(amt = 30, rate = 5, time = 1, cmt = "cent", ss = .ss, ii = 4)
+      )) {
+        .ev <- et(.e, time = 11, evid = 2, cmt = "-cent")
+        .expectLag(.mod("exp(tlag)"), .ev, ssAtol = 1e-13, ssRtol = 1e-13)
+      }
+    }
+    .ev <- et(amt = 0, rate = 5, time = 1, cmt = "cent", ss = 1) |> et(time = 11, evid = 2, cmt = "-cent")
+    .expectLag(.mod("exp(tlag)"), .ev, ssAtol = 1e-13, ssRtol = 1e-13)
+  })
+
   test_that("two steady-state doses at one time", {
     skip_on_cran()
     for (.ss in list(c(1, 2), c(2, 2), c(2, 1))) {

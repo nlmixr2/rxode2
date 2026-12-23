@@ -6163,21 +6163,35 @@ static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double 
 }
 
 // Keeps the doses of the steady-state cycles off the list of applied doses, and adds what handleSS() did at its end
+//
+// The on flags with which each steady state of the subject was solved, by the place of its record: the reversal replays
+// the period after the solve, when a later record may have switched a compartment off
+struct adjSsOnT { int idx; std::vector<double> on; };
+RX_TLS_OBJ(static, std::vector<adjSsOnT>, _adjSsOn);
+static const double *adjSsOnAt(int idx) {   // (NULL: not recorded)
+  for (size_t q = _adjSsOn.size(); q-- > 0;) if (_adjSsOn[q].idx == idx) return _adjSsOn[q].on.data();
+  return NULL;
+}
+static void adjSsOnPut(const rx_solving_options_ind *ind, const rx_solving_options *op, int idx) {
+  if (!op->adjoint || ind->on == NULL || idx < 0) return;
+  _adjSsOn.push_back({idx, std::vector<double>(ind->on, ind->on + op->neq)});
+}
 struct ssAppliedScope {
   rx_solving_options_ind *ind;
   const rx_solving_options *op;
   rxApplied *const applied;
-  const int cmt, &start, &stop;
+  const int cmt, idx, &start, &stop;
   const double &ii, &dur, &rateOn;
   double lag = 0.0;
   ssAppliedScope(rx_solving_options_ind *i, const rx_solving_options *op_, const int &on, const int &off,
                  const double &ii_, const double &dur_, const double &rate) :
-    ind(i), op(op_), applied(i->applied), cmt(i->cmt), start(on), stop(off), ii(ii_), dur(dur_), rateOn(rate) {
+    ind(i), op(op_), applied(i->applied), cmt(i->cmt), idx(i->idx), start(on), stop(off), ii(ii_), dur(dur_), rateOn(rate) {
     ind->applied = NULL;
   }
   int raw(int ixds) const { return ixds >= 0 && ixds < ind->ndoses ? ind->idose[ixds] : -1; }
   ~ssAppliedScope() {
     ind->applied = applied;
+    adjSsOnPut(ind, op, idx);
     if (applied == NULL) return;
     const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, isSameTimeOp(ii, dur)};
     applied->add(applied, ind, NA_REAL, &s);

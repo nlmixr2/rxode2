@@ -1660,6 +1660,17 @@ const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   return bad ? "the f() of an infusion reads the time or the dose history, which alag() moves" : NULL;
 }
 
+// The context of a steady-state period (rk4sNewindScope), also for the companion: the on flags its solve had
+struct lsSsScope {
+  const rk4sNewindScope own; lsAdjSp &sp; const std::vector<int> onv; const double *const cur; const bool off;
+  lsSsScope(rx_solving_options_ind *ind, const rk4s_rec &R, lsAdjSp &sp_) :
+    own(ind, R), sp(sp_), onv(sp_.onv), cur(sp_.onCur), off(sp_.offCur) {
+    const double *on = adjSsOnAt(R.ssIdx);
+    if (on != NULL && sp.on) sp.setOn(on);
+  }
+  lsSsScope(const lsSsScope &) = delete;
+  ~lsSsScope() { sp.onv = onv; sp.onCur = cur; sp.offCur = off; }
+};
 // Do two ss doses differ in regimen (dose, interval, compartment, lag, infusion)?
 static bool lsSsKeyDiffers(const lsSsSnap &F, const lsSsSnap &S) {
   return S.kind != F.kind || S.cmt != F.cmt || S.dcmt != F.dcmt || S.bolusIi != F.bolusIi || S.dur != F.dur ||
@@ -1999,7 +2010,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.ps.clear(); T.curN = 0;
   T.yArena.clear(); T.itArena.clear(); T.itCommitted = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
-  _lsSsY.clear(); _lsSsAll.clear(); _lsSsOld.clear();
+  _lsSsY.clear(); _lsSsAll.clear(); _lsSsOld.clear(); _adjSsOn.clear();
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsOver = _lsSsOverNow = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
@@ -3121,7 +3132,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     y0.resize(eff, 0.0);
     bool recorded = false; size_t lsSsOnSteps = 0;
     lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
-    rk4sNewindScope _ni(ind, lsSsRec);
+    const lsSsScope _ni(ind, lsSsRec, sp);
     // the dose of an ss bolus: the last one at that time sets the steady state
     if (_lsSsBolusIi <= 0.0) {
       // an ss infusion: one start per time.  Several (the copies of a split ss infusion, a tangent state's dose) would be ONE grouped
@@ -3239,7 +3250,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       {   // the sweep transposes the period itself: the stages' Jacobian entries, no dense tables
         lsIc.init(op, ssFx, ssFp, eff, Tss, nBase, np);
         lsIc.ssRec = &lsSsRec; lsIc.ssN = lsSsRec.nStep(); lsIc.haveMono = true; lsIc.haveCont = false; lsIc.wsFCmt = -1; lsIc.haveWsFC = false;
-        rk4sNewindScope _niX(ind, lsSsRec);
+        const lsSsScope _niX(ind, lsSsRec, sp);
         const int sN = Tss.s;
         rxMemAssign(adjointSweep, xssP, lsIc.ssN * (size_t)sN * sp.nJ, 0.0);
         for (size_t n = 0; n < lsIc.ssN; ++n) for (int i = 0; i < sN; ++i) {
@@ -4173,6 +4184,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         ssPper = (size_t)(sp.gate >= 0 ? sp.gate : sp.nComp) - nBx;   // the states every call evaluates
         Q.rec.ni = S.ni; Q.rec.ssT = S.t; Q.rec.ssIdx = S.idx;   // the ss solve's newind and clock
         if (S.kind == 2) {
+          const lsSsScope _ni(ind, Q.rec, sp);
           sp.eval(S.t, y0);
           rxMemAssign(adjointSweep, Q.pc, sp.J(), sp.J() + ssPper);
           if (xk.invT(Q.pc.data(), Q.Mi)) Q.st = 1;
@@ -4212,7 +4224,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           std::vector<double> y(y0, y0 + nBase), scr, irSave(ind->InfusionRate, ind->InfusionRate + nBase);
           rxMemResize(adjointSweep, y, eff, 0.0);
           if (S.ss2 && S.bolusIi > 0.0 && addCmt >= 0 && addCmt < nBase) y[addCmt] += addAmt;
-          rk4sNewindScope _ni(ind, Q.rec);
+          const lsSsScope _ni(ind, Q.rec, sp);
           std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
           if (lagged && S.bolusIi > 0.0) {
             Q.lag = S.lag;
@@ -4252,7 +4264,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (N == 0 || s <= 0 || Q.rec.composite || Q.tab.rosenbrock || Q.tab.implicitRK || Q.rec.a.size() < N * s * (size_t)nBase) return;
         rxMemResize(adjointSweep, Q.pc, N * s * ssPper);
         {
-          rk4sNewindScope _ni(ind, Q.rec);
+          const lsSsScope _ni(ind, Q.rec, sp);
           for (size_t q = 0; q < N; ++q) for (int i = 0; i < s; ++i) {
             sp.eval(Q.rec.t0[q] + Q.tab.c[i] * Q.rec.h[q], &Q.rec.a[(q * s + i) * (size_t)nBase]);
             std::copy(sp.J(), sp.J() + ssPper, Q.pc.begin() + (q * s + i) * ssPper);
@@ -4260,7 +4272,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         if (Q.bCmt >= 0 && pr.eM[2] > pr.eM[1]) {   // a lag time that reads a direction moves the period's dose: not formed
           lsJet L; std::vector<double> keep = sp.out;
-          { rk4sNewindScope _ni(ind, Q.rec); sp.eval(S.t, y0, true); }
+          { const lsSsScope _ni(ind, Q.rec, sp); sp.eval(S.t, y0, true); }
           const bool mv = jetRead(1, Q.bCmt, sp.H2(), L) && !jetFlat(L);
           sp.out = keep;
           if (mv) return;
@@ -4314,11 +4326,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // dose's, with the costate where it lands
         if (Q.lag >= 0.0) {
           perT(P, &Q.rec, Q.tab, Q.pc.data(), ssPper, z, NULL, NULL, true, (size_t)-1, Q.lagStep);
-          { rk4sNewindScope _ni(ind, Q.rec); lsAdjEv E{0, Q.bCmt, 1.0, Q.bAmt, 0.0, S.ni}; doseX(P, z, E, S.t + Q.lag, Q.yLag.data()); }
+          { const lsSsScope _ni(ind, Q.rec, sp); lsAdjEv E{0, Q.bCmt, 1.0, Q.bAmt, 0.0, S.ni}; doseX(P, z, E, S.t + Q.lag, Q.yLag.data()); }
           perT(P, &Q.rec, Q.tab, Q.pc.data(), ssPper, z, NULL, NULL, true, Q.lagStep, 0);
           return;
         }
-        if (Q.bCmt >= 0) { rk4sNewindScope _ni(ind, Q.rec); lsAdjEv E{0, Q.bCmt, 1.0, Q.bAmt, 0.0, S.ni}; doseX(P, z, E, S.t, S.y.data()); }
+        if (Q.bCmt >= 0) { const lsSsScope _ni(ind, Q.rec, sp); lsAdjEv E{0, Q.bCmt, 1.0, Q.bAmt, 0.0, S.ni}; doseX(P, z, E, S.t, S.y.data()); }
         perT(P, &Q.rec, Q.tab, Q.pc.data(), ssPper, z, NULL, NULL, true);
       };
       // A record's transposed period as the j-th of the sum, from the costates nu (parameter sums into muS)
@@ -4341,7 +4353,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       auto ssDoseEnd = [&](const lsSsRecord &R, std::vector<double> &D) {
         const lsSsSnap &S = *R.snap;
         if (!(S.reg.bolusIi > 0.0) || S.reg.bolusLag >= 0.0) return;
-        rk4sNewindScope _ni(ind, R.rec);
+        const lsSsScope _ni(ind, R.rec, sp);
         std::vector<double> y(R.yEnd);
         rxMemResize(adjointSweep, y, eff, 0.0);
         for (const std::pair<int, double> &d : R.doses) D[d.first] = getAmt(ind, ind->id, d.first, d.second, S.t,
@@ -4367,7 +4379,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         {
           rk4sSsPathScope sc(ind, eff);
           rk4s_rec at; at.ni = S.ni; at.ssT = S.t; at.ssIdx = S.idx;
-          rk4sNewindScope _ni(ind, at);
+          const lsSsScope _ni(ind, at, sp);
           c_dydt(neq2, 0.0, y.data(), f.data());
         }
         f[S.cmt] += S.search.rate;
