@@ -78,4 +78,82 @@ rxTest({
       "fixed number of doses"
     )
   })
+
+  # the gradient of sum(W * states) on the companion-only expansion, one row per method
+  .coGrad <- function(txt, p, ev, W, ...) {
+    .one <- function(m) {
+      .st <- m %in% c("ros4s", "radauiia5s")
+      .x <- .rxAdjointExpand(txt, names(p), slots = FALSE, jac = FALSE, stiff = .st, stiffSp = .st)
+      .m <- rxode2(.x$text)
+      .jc <- .x$jacComp
+      .jac <- c(list(model = .rxAdjointVjpModel(.m, .jc$text)), .jc[c("row", "col", "val", "h2")])
+      .r <- .rxAdjointSeeded(
+        .m,
+        p,
+        ev,
+        NULL,
+        .x$np,
+        method = m,
+        atol = 1e-11,
+        rtol = 1e-11,
+        passes = list(list(W)),
+        jac = .jac,
+        ...
+      )
+      expect_equal(as.integer(.r$ok), 1L, label = m)
+      .r$grad[[1]][[1]][1, ]
+    }
+    lapply(c(dop853s = "dop853s", ros4s = "ros4s", radauiia5s = "radauiia5s"), .one)
+  }
+
+  test_that("the modifiers of an addl dose read the covariates of its record", {
+    skip_on_cran()
+    .txt <- "d/dt(x) = -k*x\nf(x) = exp(tf*WT)\nalag(x) = L\n"
+    .p <- c(k = 0.2, tf = -0.3, L = 0.45)
+    .obs <- c(0.9, 2.4, 3.2, 4.7, 6.3)
+    .ev <- as.data.frame(et(amt = 86, rate = 24, time = 1.36, ii = 2.48, addl = 1, cmt = "x") |> et(.obs))
+    .ev$WT <- 0.7 + 0.09 * .ev$time + 0.05 * sin(.ev$time)
+    .ev$id <- 1L
+    .W <- matrix(c(1, -0.5, 0.7, 1.2, -0.8), ncol = 1)
+    .m <- rxode2(.txt)
+    .y <- function(n, d) {
+      .p[n] <- .p[n] + d
+      sum(.W * rxSolve(.m, .p, .ev, atol = 1e-12, rtol = 1e-12, covsInterpolation = "linear")$x)
+    }
+    .fd <- vapply(names(.p), function(n) (.y(n, -2e-3) - 8 * .y(n, -1e-3) + 8 * .y(n, 1e-3) - .y(n, 2e-3)) / 0.012, 0)
+    for (.g in .coGrad(.txt, .p, .ev, .W, covsInterpolation = "linear")) {
+      expect_equal(unname(.g), unname(.fd), tolerance = 1e-6)
+    }
+  })
+
+  test_that("a replace moves the eta tangents of a model without a dosing modifier", {
+    skip_on_cran()
+    .txt <- "d/dt(x) = -k*exp(e)*x\nd/dt(rx_as_x_e) = -k*exp(e)*rx_as_x_e - k*exp(e)*x\n"
+    .p <- c(k = 0.3, e = 0.1)
+    .ev <- as.data.frame(et(amt = 100, cmt = "x") |> et(amt = 10, time = 3, evid = 5, cmt = "x") |> et(c(4, 5.5)))
+    .ev$id <- 1L
+    # x = 10 exp(-K s) and its tangent -K s x, K = k exp(e), s the time since the replace
+    .s <- c(1, 2.5)
+    .K <- 0.3 * exp(0.1)
+    .x <- 10 * exp(-.K * .s)
+    .dK <- sum(-.s * .x) + sum(2 * (-.s + .K * .s^2) * .x)
+    for (.g in .coGrad(.txt, .p, .ev, cbind(c(1, 1), c(2, 2)))) {
+      expect_equal(unname(.g), .dK * c(exp(0.1), .K), tolerance = 1e-7)
+    }
+  })
+
+  test_that("the dose history with a parameter in alag() is refused on the companion-only expansion too", {
+    skip_on_cran()
+    .ev <- as.data.frame(et(amt = 10, cmt = "x") |> et(amt = 10, time = 4, cmt = "x") |> et(c(2, 6)))
+    .ev$id <- 1L
+    expect_error(
+      .coGrad(
+        "d/dt(x) = -k*x\nf(x) = exp(tf*(1 + 0.1*tad0()))\nalag(x) = L\n",
+        c(k = 0.2, tf = -0.3, L = 0.5),
+        .ev,
+        matrix(1, 2, 1)
+      ),
+      "reads the dose history"
+    )
+  })
 })

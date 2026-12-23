@@ -227,37 +227,21 @@ d/dt(cen) <- ka*depot - k*cen"
       et(.ot)
     .expectFo(.tx, .ev, .pT, meth = c("rk4s", "dop853s"))
   })
-  test_that("an off record with a modeled lag time is an error, not a wrong value", {
+  test_that("an off record with a modeled lag time", {
     .lg <- paste0(.two, "\nalag(central) <- exp(ll)")
     .ev <- et(amt = 100, cmt = "central") |>
       .rec(3, "-periph") |>
       .rec(6, "periph") |>
       et(.obs)
-    .expectRefused(rxSolveAdjointRk4(
-      .lg,
-      .ev,
-      params = c(.p2, ll = -1),
-      calcSens = c(names(.p2), "ll"),
-      method = "dop853s",
-      atol = 1e-10,
-      rtol = 1e-10
-    ))
+    .expectFo(.lg, .ev, c(.p2, ll = -1), meth = c("dop853s", "ros4s", "radauiia5s", "liblsodaadj"))
   })
-  test_that("an off record into a compartment with a modeled rate infusion is an error, not a wrong value", {
+  test_that("an off record into a compartment with a modeled rate infusion", {
     .ir <- paste0(.two, "\nrate(central) <- exp(lr)")
     .ev <- et(amt = 100, rate = -1, cmt = "central") |>
       .rec(3, "-central") |>
       .rec(7, "central") |>
       et(.obs)
-    .expectRefused(rxSolveAdjointRk4(
-      .ir,
-      .ev,
-      params = c(.p2, lr = 3),
-      calcSens = c(names(.p2), "lr"),
-      method = "dop853s",
-      atol = 1e-10,
-      rtol = 1e-10
-    ))
+    .expectFo(.ir, .ev, c(.p2, lr = 3), meth = c("dop853s", "ros4s", "radauiia5s", "liblsodaadj"))
   })
 
   test_that("cvodesadj, abs and liblsodaadj serve a compartment-off record", {

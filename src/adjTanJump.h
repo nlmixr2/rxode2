@@ -338,7 +338,7 @@ struct rxAdjRecList {
   }
   // entry i is the next one that was applied; here(): its place
   void put(int i) {
-    if ((int)at.size() <= i) at.resize(i + 1, -1);
+    if ((int)at.size() <= i) rxMemResize(adjointSweep, at, i + 1, -1);
     at[i] = (int)order.size(); order.push_back(i);
   }
   int here() const { return (int)order.size() - 1; }
@@ -505,7 +505,8 @@ struct rxAdjRecList {
     auto rows = [&](double tt) { return op->adjDfOff < 0 ? NULL : eng.tab(i, -1, t, tt) + op->adjDfOff; };
     auto F = [&](double tt, std::vector<double> &o) {   // the row of c, then F
       const double *f = rows(tt);
-      if (f == NULL) o.assign(np, 0.0); else o.assign(f + (size_t)c * np, f + (size_t)(c + 1) * np);
+      if (f == NULL) rxMemAssign(adjointSweep, o, np, 0.0);
+      else rxMemAssign(adjointSweep, o, f + (size_t)c * np, f + (size_t)(c + 1) * np);
       o.push_back(lsAdjDoseAmtF(ind, ni(i), c, 1.0, tt, ym.data()));
     };
     if (rx->doseAtRecord || !td.run(ind, t, F)) return false;
@@ -659,7 +660,7 @@ struct rxAdjRecList {
     auto fn = [&](double tt, std::vector<double> &o) {
       rxMemAssign(adjointSweep, o, nBase, 0.0); rxMemAssign(adjointSweep, v, nBase, 0.0);
       eng.f(i, false, tt, ym.data(), o.data()); eng.f(i, true, tt, yp.data(), v.data());
-      o.resize(L.ns); o[r.c] *= r.g;
+      rxMemResize(adjointSweep, o, L.ns); o[r.c] *= r.g;
       o.insert(o.end(), v.begin(), v.begin() + L.ns);   // (both, so that equal changes are seen)
     };
     ft.clear();

@@ -4425,9 +4425,8 @@ rxSolve.default <- function(
   if (
     .ctl$method >= 200L &&
       !(.ctl$method %in% c(202L, 208L, 221L)) &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
       grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
-      "alag()" %in% .rxAdjointDoseDuals(object)
+      .rxAdjointHasLagDual(object)
   ) {
     stop(
       "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",

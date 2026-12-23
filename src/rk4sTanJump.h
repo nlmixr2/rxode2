@@ -51,16 +51,16 @@ struct rk4sTanEng : rk4sTan {
     if (!acts(i)) return;
     std::vector<Rec> &v = i < 0 ? pushed : rec;
     const size_t q = i < 0 ? -1 - i : i;
-    if (v.size() <= q) v.resize(std::max(q + 1, i < 0 ? q + 1 : (size_t)ind->n_all_times));
-    v[q].y.assign(y, y + nBase); rxAdjAddPending(ind, v[q].y);
-    v[q].ir.assign(ind->InfusionRate, ind->InfusionRate + nBase);
+    if (v.size() <= q) rxMemResize(adjointSweep, v, std::max(q + 1, i < 0 ? q + 1 : (size_t)ind->n_all_times));
+    rxMemAssign(adjointSweep, v[q].y, y, y + nBase); rxAdjAddPending(ind, v[q].y);
+    rxMemAssign(adjointSweep, v[q].ir, ind->InfusionRate, ind->InfusionRate + nBase);
     v[q].pre = cx.snap();
   }
   // n0: where the record's own entries in doses begin
   void after(int i, double t, const double *y, std::vector<rk4s_dose> &doses, size_t n0, size_t step) {
     if (!acts(i)) return;
     Rec &r = i < 0 ? pushed[-1 - i] : rec[i];
-    r.z.assign(y, y + nBase); rxAdjAddPending(ind, r.z);
+    rxMemAssign(adjointSweep, r.z, y, y + nBase); rxAdjAddPending(ind, r.z);
     r.post = cx.snap();
     marks.push_back({step, t});
     rk4s_dose d; d.step = step; d.cmt = -1; d.amt = 0.0; d.type = 13; d.src = i; d.n0 = n0;
@@ -91,8 +91,8 @@ struct rk4sTanEng : rk4sTan {
   // the states of the entries, in the order of the list
   void entries() {
     const size_t n = ind->n_all_times;
-    rec.resize(n);
-    pushed.resize(ind->extraDoseN[0]);
+    rxMemResize(adjointSweep, rec, n);
+    rxMemResize(adjointSweep, pushed, ind->extraDoseN[0]);
     std::move(pushed.begin(), pushed.end(), std::back_inserter(rec));
     for (size_t e = rec.size(); e < jl.R.size(); ++e) {   // (the end of an infusion at a steady-state dose: right after it)
       Rec r = rec[jl.R[e].src]; r.y = r.z; r.pre = r.post;
@@ -224,13 +224,14 @@ struct rk4sTanEng : rk4sTan {
   const double *tab(int i, int hist, double, double t) {
     const int r = rec[i].last;
     rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(rec[r].z.begin(), rec[r].z.end(), A.begin());
-    at(i, hist < 0 ? rec[r].post : rec[hist].pre, [&] { calc_lhs(cSub, t, A.data(), ind->lhs); });
+    at(i, hist < 0 ? rec[r].post : rec[hist].pre, [&] {
+      rxAdjCovAtRecord(1); calc_lhs(cSub, t, A.data(), ind->lhs); rxAdjCovAtRecord(0); });
     return ind->lhs;
   }
   // a block of the table of record i, kept: at its landing time, or as alag() is read
   const double *block(int i, std::vector<double> &b, int off, int hist, double t) {
     if (off < 0) return NULL;
-    if (b.empty()) { const double *l = tab(i, hist, t, t) + off; b.assign(l, l + (size_t)nBase * np); }
+    if (b.empty()) { const double *l = tab(i, hist, t, t) + off; rxMemAssign(adjointSweep, b, l, l + (size_t)nBase * np); }
     return b.data();
   }
   const double *F(int i) { return block(i, rec[i].F, op->adjDfOff, -1, jl.R[i].t); }

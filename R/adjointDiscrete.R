@@ -1999,6 +1999,15 @@
   )
 }
 
+## Whether a parameter is in an alag() of an adjoint expansion: from its rows, or, when the Jacobian companion has them,
+## from the marker rx__adjVjp_<np>_<mask>__ (bit 1: the dlag block)
+.rxAdjointHasLagDual <- function(object) {
+  .lhs <- rxModelVars(object)$lhs
+  .mark <- grep("^rx__adjVjp_[0-9]+_[0-9]+__$", .lhs, value = TRUE)
+  .mask <- as.integer(sub("^rx__adjVjp_[0-9]+_([0-9]+)__$", "\\1", .mark))
+  any(bitwAnd(.mask, 2L) != 0L) || (any(.lhs == "rx__adjFX_0_0__") && "alag()" %in% .rxAdjointDoseDuals(object))
+}
+
 #' Compile the vector-Jacobian-product companion of an adjoint model
 #'
 #' @param object compiled adjoint-expanded model (the solve's model)

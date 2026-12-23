@@ -8127,6 +8127,7 @@ static inline double rk4s_hist_cap(rx_solving_options_ind *ind, double dt, int s
 // in scope (rxAdjStepCovTime()): the forward sets a solve interval, the
 // backward each recorded step in it, so both see the value inside the interval.
 extern "C" void rxAdjCovStep(double t0, double t1, double *prev);
+extern "C" void rxAdjCovAtRecord(int on);
 struct rxAdjCovStepScope {
   double prev[2];
   rxAdjCovStepScope(double t0, double h) { rxAdjCovStep(t0, t0 + h, prev); }
@@ -9943,7 +9944,7 @@ struct rk4sSsSettle {
   std::vector<double> last;
   int next(const double *nu, size_t n) {
     double change = 0.0, size = 0.0;
-    if (last.size() != n) last.assign(n, 0.0);
+    if (last.size() != n) rxMemAssign(adjointSweep, last, n, 0.0);
     for (size_t i = 0; i < n; ++i) { change += fabs(nu[i] - last[i]); size += fabs(nu[i]); last[i] = nu[i]; }
     return size < 1e-14 ? 1 : (change <= 1e-13 * size ? -1 : 0);
   }
@@ -10391,9 +10392,9 @@ struct rk4sSsIc {
     rk4s_rec R; R.s = sN; R.nq = nBase; R.ni = E.rec.ni; R.ssT = E.rec.ssT; R.ssIdx = E.rec.ssIdx;
     E.rec = R; E.lagHook.clear(); E.lagFd.clear();
     rxAdjAssign(E.y, y.begin(), y.end()); rxAdjResize(E.y, eff, 0.0);
-    end.assign(E.y.begin(), E.y.end());
+    rxMemAssign(adjointSweep, end, E.y.begin(), E.y.end());
     rk4sRecordSs1Period(ind, op, _rxAdjLagDydt, neq, Tss, eff - op->numLin - op->numLinSens - op->numLinCarry, E, end);
-    end.resize(nBase);
+    rxMemResize(adjointSweep, end, nBase);
     return E.rec.nStep() > 0;
   }
   // S when the sum over the period at Y_ss does not end: (I - M)^-1 when that exists, else over the search's periods.
@@ -10524,7 +10525,7 @@ struct rk4sSsIc {
   template <class Tape, class V>
   bool fillFixedPoint(const rk4s_rec *R, Tape &FXs, Tape &FPs, size_t N, V &S,
                       StiffPeriod *SP = NULL, const SsForce *FC = NULL, int fCmt = -1, double fAmt = 0.0) {
-    S.assign(rowsSize(false), 0.0);
+    rxMemAssign(adjointSweep, S, rowsSize(false), 0.0);
     for (int k = 0; k < nBase; ++k) {
       std::vector<double> nu(nBase, 0.0), muAdd(np, 0.0); nu[k] = 1.0;
       if (!series(R, FXs, FPs, N, nu, muAdd, SP, FC, fCmt, fAmt)) return false;
@@ -10713,7 +10714,7 @@ struct rk4sSsIc {
       if (SssK[z].size() <= rowsSize(false)) continue;
       // the costate goes on through this dose: the event jumps apply it at its place among the records
       // (rk4sApplySsRows)
-      if (S2K.size() < nSs2 + z + 1) S2K.resize(nSs2 + z + 1);
+      if (S2K.size() < nSs2 + z + 1) rxMemResize(adjointSweep, S2K, nSs2 + z + 1);
       S2K[nSs2 + z].swap(SssK[z]);
     }
     dFv = dFsave;
@@ -11976,7 +11977,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   ssInt.dx0 = dx0V;
   ssInt.setSolve(cSub, ind, op, ss1Evs, ss1Steps);
   if (ssContY != NULL) {
-    ssInt.contPiv.assign(nBase, 0);
+    rxMemAssign(adjointSweep, ssInt.contPiv, nBase, 0);
     ssInt.haveCont = true; ssInt.contBad = !ssInt.contFactor(ssInt.FXc.data(), ssInt.contPiv.data(), ssInt.contUnread);
   }
   ssInt.buildSs2(cSub, ind, op, Ascratch, ss2Evs);

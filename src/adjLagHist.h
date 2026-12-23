@@ -43,7 +43,7 @@ static bool rxAdjLagHistUnknown(rx_solving_options_ind *ind, int nBase, int np, 
     const int c = rxAdjDoseCmt(ind, i, &unknown);
     if (c < 0 || c >= nBase || getDose(ind, ind->ix[i]) <= 0.0 || !(unknown || rxAdjLagLate(ind, i))) continue;
     const double *p = rows(i, rxAdjLagRec(ind, i)) + (size_t)c * np;
-    l.assign(p, p + np);
+    rxMemAssign(adjointSweep, l, p, p + np);
     p = rows(i, -1) + (size_t)c * np;
     if (!std::equal(l.begin(), l.end(), p)) return true;
   }

@@ -496,6 +496,10 @@ extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
   rxAdjStepT0 = t0;
   rxAdjStepT1 = t1;
 }
+// An adjoint method reads the derivatives of f(), alag(), rate() and dur() at a dose's record from its Jacobian
+// companion, a right-hand side: the covariates are those of the record, as the solve reads the modifiers themselves
+static thread_local bool rxAdjAtRecord = false;
+extern "C" void rxAdjCovAtRecord(int on) { rxAdjAtRecord = on != 0; }
 static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_ind *ind,
                                        rx_solving_options *op) {
   if (op->stiff < 200 || (is_locf != 1 && is_locf != 2 && is_locf != 3) || rxAdjStepT0 == rxAdjStepT1 ||
@@ -515,7 +519,7 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
 // liblsodaadj (202) and abs (208) mark no step in their backward pass, so they
 // keep reading the repeat in both passes.
 static inline bool rxCovInStep(rx_solving_options_ind *ind, rx_solving_options *op) {
-  if (ind->inLhs || !ISNA(ind->ssTime)) return false;
+  if (ind->inLhs || rxAdjAtRecord || !ISNA(ind->ssTime)) return false;
   if (op->stiff == 202 || op->stiff == 208 || op->stiff == 221) return false;
   return rxIntegratingToRecord(ind) || (op->stiff >= 200 && rxAdjStepT0 != rxAdjStepT1);
 }
