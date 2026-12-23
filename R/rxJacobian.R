@@ -1095,10 +1095,28 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
 }
 
+#' The covariate-interpolation and dose-splitting directives of a model
+#'
+#' A model rebuilt from its symengine expressions has none of them, and then
+#' solves with the default interpolation and the unsplit doses.
+#'
+#' @param mv model variables
+#' @return character vector of the directive lines (`nocb(WT)`,
+#'     `splitBolus(depot, depot, central)`), without the closing semicolon
+#' @noRd
+.rxDirectiveLines <- function(mv) {
+  .re <- paste0(
+    "^(locf|linear|nocb|midpoint|spline|pchip|",
+    "splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]"
+  )
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  sub(";[[:space:]]*$", "", grep(.re, .norm, value = TRUE))
+}
+
 #' Get the state information for the current model
 #'
 #' @param obj rxode2 model that can take rxModelVars
-#' @return character vector of initial preserved states (state),
+#' @return character vector of initial preserved states and directives (state),
 #'     extra states (statef) and dvid translation information
 #'     (dvid). This is used in generating the final rxode2 model.
 #' @author Matthew Fidler
@@ -1129,6 +1147,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     )
   } else {
     .dvidF <- ""
+  }
+  .directive <- .rxDirectiveLines(.mv0)
+  if (length(.directive) > 0) {
+    .state0 <- paste0(.state0, paste0(.directive, ";\n", collapse = ""))
   }
   return(c(state = .state0, statef = .statef, dvid = .dvidF))
 }

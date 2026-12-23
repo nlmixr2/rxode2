@@ -375,15 +375,7 @@
   .lhsNm <- sub("=.*$", "", model$..lhs)
   .outConst <- unname(.lhs0[!.isStr & names(.lhs0) %in% mv$lhs & !(names(.lhs0) %in% .lhsNm)])
   # covariate interpolation and dose-splitting declarations
-  .decl <- sub(
-    ";[[:space:]]*$",
-    "",
-    grep(
-      "^(locf|linear|nocb|midpoint|splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]",
-      .norm,
-      value = TRUE
-    )
-  )
+  .decl <- .rxDirectiveLines(mv)
   .state <- .rxGenFunState(mv)
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
   .mtime <- sub(";[[:space:]]*$", "", grep("^mtime[(]", .norm, value = TRUE))
