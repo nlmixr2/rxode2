@@ -8271,6 +8271,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->solveTime += rxSolveClock() - t0;
 }
 
+// lsoda_adjoint.cpp (#included below): an inner solve that keeps its forward record (rxode2AdjKeepCtl)
+extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
+                                   t_update_inis u_inis);
 extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
                              t_dydt_liblsoda dydt, t_update_inis u_inis){
   rx_solving_options *op = rx->op;
@@ -11535,7 +11538,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_indLin(rx, cid, u_inis);
         break;
       case 2:
-        ind_liblsoda(rx, cid, dydt_lls, u_inis);
+        ind_liblsodaOrKeep(rx, cid, dydt_lls, c_dydt, u_inis);
         break;
       case 1:
         ind_lsoda(rx,cid, dydt_lsoda, u_inis, jdum, jt);
