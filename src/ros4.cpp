@@ -81,6 +81,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
   const bool stepRec = rxStepRecOpen(rx, op, ind, eff, 6, RX_STEP_REC_ROS4);
+  const rxStepRecScope stepRecScope(solveid);
   const ros4Rec srec;
   stepper.stepper().stepRec = srec.h;
   

@@ -220,6 +220,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
     if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
     const bool stepRec = implicit_rec_open<OdeSolver>(rx, op, ind, eff);
+    const rxStepRecScope stepRecScope(solveid);
 
     double xp = getAllTimes(ind, 0);
     ind->solvedIdx = 0;

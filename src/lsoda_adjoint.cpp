@@ -214,8 +214,8 @@ static void lsKeepLoadInd(const lsKeepSlot &K, const rx_solving_options *op, rx_
   if (ind->tlastS != NULL && !K.dose.empty()) lsAdjDoseSet(ind, op->neq + op->extraCmt, K.dose.data());
 }
 // what makes two solves of a subject the same one: the model, the state counts, the step control, the mixture component,
-// the initial values, the subject's time-invariant parameters and its effective tolerances (its data are not compared:
-// a new data set comes with rxode2AdjKeepCtl(0, ..))
+// the initial values, the subject's time-invariant parameters and its effective tolerances (its data and the other
+// rxSolve() options are not compared: they are fixed until the next rxode2AdjKeepCtl(0, ..))
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind) {
   key.clear();

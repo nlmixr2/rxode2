@@ -8684,6 +8684,7 @@ static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *i
         rks_replay_take(*rk4sReplayCur, T, ind, op, neq[1], nAll, nRec, yp, yp, xp, xout, rec)) return;
     rxAdjVec ys(yp, yp + nAll);   // (the plain solve moves yp)
     rxStepRecBegin(nRec, T.s);
+    const rxStepRecScope stepRecScope;
     const bool ok = rks_plain_solve(T, ind, op, dydt, neq, nAll, yp, xp, xout) && ind->err == 0 && ind->rc[0] >= 0;
     rxStepReplay rp; rp.R = rxStepScratchEnd(ok);
     if (rp.R != NULL && rks_replay_take(rp, T, ind, op, neq[1], nAll, nRec, yp, ys.data(), xp, xout, rec)) return;

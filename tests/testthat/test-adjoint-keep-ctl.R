@@ -197,6 +197,41 @@ rxTest({
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(1L, .n), info = .meth)
     }
   })
+  test_that("a solve that throws while its record is open leaves no record behind", {
+    .ready()
+    .S <- .setup(.models$theo, 3L)
+    .n <- length(.S$ids)
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
+    withr::defer({
+      .Call("_rxTestParFail", 0L, PACKAGE = "rxode2")
+      .ctl(1L, 0L, NULL)
+      .ctl(4L, -1L)
+    })
+    # one state (fewer than the record left open), a first interval of many steps
+    .one <- rxode2("d/dt(a) <- sin(5*t) - k*a")
+    .ev <- data.frame(id = rep(1:4, each = 3), time = rep(c(0, 200, 201), 4), amt = rep(c(100, 0, 0), 4))
+    .kept <- function() rxMemoryAdjointComponents_(2L, 2L, .S$x$np, 1L, 20)[["adjointKeep"]]
+    for (.meth in c("dop853", "ros4", "radauiia5")) {
+      .plain <- function(cores) as.data.frame(rxSolve(.one, c(k = 0.1), .ev, method = .meth, cores = cores))
+      .ref <- .plain(1L)
+      for (.cores in 1:2) {
+        .ctl(0L, .n)
+        .ctl(1L, 0L, .lay)
+        .inner(.S, method = .meth)
+        expect_identical(.ctl(5L, 0L), 1L, info = .meth)
+        # mode 6: std::bad_alloc before the solve closes its record
+        .Call("_rxTestParFail", 6L, PACKAGE = "rxode2")
+        try(suppressWarnings(.inner(.S, cores = .cores, method = .meth)), silent = TRUE)
+        .Call("_rxTestParFail", 0L, PACKAGE = "rxode2")
+        # the failed solve replaces that subject's earlier record (the later subjects may not have been solved)
+        expect_lt(sum(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L)), .n)
+        .before <- .kept()
+        expect_identical(.plain(.cores), .ref, info = .meth)
+        # (a record left open would take the plain solve's steps)
+        expect_identical(.kept(), .before, info = .meth)
+      }
+    }
+  })
   test_that("keeping on leaves a linCmt() model's solve alone", {
     .ready()
     withr::local_options(rxode2.useLinCmt = TRUE)

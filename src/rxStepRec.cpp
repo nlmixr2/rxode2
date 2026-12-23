@@ -11,6 +11,8 @@
 // overwrites it) and hands it to the subject's slot only when another subject's solve ends on the thread, or when the
 // gradient asks (flush); a sequence number lets the latest solve of a subject win when two threads held one.
 // valid is read without the slot mutex (rxStepKeepAsk, rxStepKeepGet from several threads): atomic, set after the swap.
+// Those readers take the rest of a slot unlocked too: the swap never meets them, since what = 3 publishes every pending
+// record before a gradient solve reads one (rxFlushAll) and only a later solve of the same subject makes another.
 // failSeq: the sequence number of the latest failed solve of the subject; a record older than it is never published.
 struct rxStepKeepSlot {
   std::atomic<bool> valid{false}; bool allow = false, done = false; unsigned long seq = 0, failSeq = 0; rxStepRec rec;
@@ -31,7 +33,8 @@ static thread_local rxStepThread *rxTh = NULL;
 static thread_local bool rxRecStash = false;
 static int rxRecNq = 0;   // the adjoint layout's base states (est registers it: rxode2AdjKeepCtl what = 1)
 // The memory the kept records' steps may take together, in KB (rxode2AdjKeepCtl what = 10 sets it, < 0: this default);
-// each subject gets an equal share.  A solve that passes its share keeps no record: the reversal solves its intervals
+// each subject's record gets an equal share.  A solve that passes its share keeps no record: the reversal solves its
+// intervals.  Not counted: the per-segment states, and each thread's own buffers (the open and the pending record)
 #define RX_STEP_KEEP_KB (1 << 20)
 static int rxKeepKb = RX_STEP_KEEP_KB;
 static void rxPendToSlot(rxStepThread *t);
@@ -116,6 +119,7 @@ void rxStepRecSegBegin(void *h, double x0, const double *y, int n) {
 }
 void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
   rxStepRec *r = (rxStepRec *)h;
+  if (r->bad) return;   // (not kept: the segments' states stop growing too)
   if (!ok || (r->ny != 0 && r->ny != n) || (int)r->sy0.size() != n) { r->bad = true; return; }
   r->ny = n;
   r->seg.push_back({r->sx0, x1, r->sn0, r->nStep()});

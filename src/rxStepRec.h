@@ -139,8 +139,13 @@ void rxStepKeepCtl(int what, int sub, const int *lay);
 int rxStepKeepAsk(int what, int sub);
 #ifdef __cplusplus
 }
-// closes the thread's record at the end of the scope, also when the solve throws: declared after rxStepRecBegin, it
-// does nothing when rxStepRecEnd was reached
-struct rxStepRecScope { ~rxStepRecScope() { rxStepRecEnd(-1, 0); } };
+// closes the thread's record at the end of the scope, also when the solve throws: declared where the record is opened,
+// it does nothing when the record was closed before.  sub: the subject whose kept records the failed solve replaces
+// (-1: a record nobody keeps)
+struct rxStepRecScope {
+  int sub;
+  explicit rxStepRecScope(int sub_ = -1) : sub(sub_) {}
+  ~rxStepRecScope() { rxStepRecEnd(sub, 0); }
+};
 #endif
 #endif
