@@ -309,6 +309,57 @@ rxTest({
         expect_equal(.a$rx__sens_cen_BY_kel__[1], 0, tolerance = 1e-8, label = paste(.me, .r))
       }
     }
+    # against differences, in both forms of the record; as long as ii (rate 10) and not; a lag next to a whole interval
+    .mr <- rxode2(.m)
+    .p <- c(kel = 0.2, tlag = 4.0001)
+    for (.r in c(10, 16, 7)) {
+      for (.at in c(TRUE, FALSE)) {
+        .ev <- data.frame(
+          time = c(1, 1, 3, 7, 9),
+          evid = c(0, 1, 0, 0, 0),
+          amt = c(0, 40, 0, 0, 0),
+          rate = c(0, .r, 0, 0, 0),
+          ii = c(0, 4, 0, 0, 0),
+          ss = c(0, 1, 0, 0, 0),
+          cmt = "cen"
+        )
+        .y <- function(p) {
+          as.data.frame(rxSolve(
+            .mr,
+            .ev,
+            params = p,
+            tieOrder = "data",
+            ssAtDoseTime = .at,
+            atol = 1e-13,
+            rtol = 1e-13,
+            ssAtol = 1e-13,
+            ssRtol = 1e-13,
+            maxSS = 50000
+          ))$cen
+        }
+        for (.me in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
+          .a <- rxSolveAdjointRk4(
+            .m,
+            .ev,
+            params = .p,
+            calcSens = names(.p),
+            method = .me,
+            tieOrder = "data",
+            ssAtDoseTime = .at,
+            atol = 1e-11,
+            rtol = 1e-11,
+            ssAtol = 1e-12,
+            ssRtol = 1e-12,
+            maxSS = 50000
+          )
+          for (.n in names(.p)) {
+            .d <- function(h) replace(.p, .n, .p[[.n]] + h)
+            .fd <- (.y(.d(1e-5)) - .y(.d(-1e-5))) / 2e-5
+            expect_lt(max(abs(.a[[paste0("rx__sens_cen_BY_", .n, "__")]] - .fd)), 1e-4, label = paste(.me, .n, .r, .at))
+          }
+        }
+      }
+    }
   })
 
   test_that("a lagged steady-state bolus with nonlinear elimination", {
