@@ -582,7 +582,8 @@ rxTest({
       free = "-0.01*central*free + 0.2*bound",
       bound = "0.01*central*free - 0.2*bound"
     )
-    # (no observation before the record at 3: the initial values at the subject's start are not this rule's)
+    # (no observation before the record at 3: the initial values at the subject's start are not this rule's; `free`
+    # reads both directions: a tangent that starts from zero is not the forward solve's own there, #2977)
     .obs <- c(4, 6, 8, 12)
     for (.t in c(0, 3)) {
       .ev <- et(time = .t, amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
@@ -592,7 +593,7 @@ rxTest({
       .ev <- as.data.frame(.ev)
       .ev$WT <- 1 + 0.25 * .ev$time
       .expectPairs(.runKept(.fb, c(base = "WT*exp(0.3 + ecl)"), .ev), 1e-6)
-      .expectPairs(.runKept(.fr, c(free = "WT*exp(1 + ecl)"), .ev), 1e-6)
+      .expectPairs(.runKept(.fr, c(free = "WT*exp(1 + ecl + 0.5*eka)"), .ev), 1e-6)
     }
   })
 
