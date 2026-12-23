@@ -398,14 +398,25 @@
   )
 }
 
-## Stop when `eta`, along which there are tangent states, is in a dosing modifier of one of `states`.
-.rxAdjointEtaInModifier <- function(model, states, eta, need, kinds = c("f", "lag", "rate", "dur")) {
+## Whether a dosing modifier of one of `states` reads one of `pars`: asked of the model, as a derivative that is 0 at the
+## current values (theta = 0, eta = 0) tells nothing.
+.rxAdjointInModifier <- function(model, states, pars, kinds = c("f", "lag", "rate", "dur")) {
   for (.w in kinds) {
     for (.s in unique(states)) {
-      if (.rxAdjointDStr(.rxAdjointGet(model, "rx_", .w, "_", .s, "_"), eta) != "0") {
-        stop(sprintf("the tangent states of '%s', which is in a dosing modifier, %s", eta, need), call. = FALSE)
+      for (.p in unique(pars)) {
+        if (.rxAdjointDStr(.rxAdjointGet(model, "rx_", .w, "_", .s, "_"), .p) != "0") {
+          return(TRUE)
+        }
       }
     }
+  }
+  FALSE
+}
+
+## Stop when `eta`, along which there are tangent states, is in a dosing modifier of one of `states`.
+.rxAdjointEtaInModifier <- function(model, states, eta, need, ...) {
+  if (.rxAdjointInModifier(model, states, eta, ...)) {
+    stop(sprintf("the tangent states of '%s', which is in a dosing modifier, %s", eta, need), call. = FALSE)
   }
 }
 
@@ -491,6 +502,7 @@
     }
   }
   attr(.ret, "tangents") <- !is.null(.tan)
+  attr(.ret, "eta") <- .rxAdjointInModifier(model, .tan$state, .tan$param)
   if (!is.null(.tan)) {
     .rxAdjointHistoryRhs(model, unique(.tan$state), unique(.tan$param))
   }
@@ -889,9 +901,14 @@
   # dF/dtheta of per-compartment bioavailability F, as lhs (rx__adjdF_k_p__), for
   # the adjoint contribution mu += amt*dF/dtheta*lambda[c].
   .mod <- .rxAdjointModifierRows(.model, .st, calcSens, rxode2::rxModelVars(object), pairs = length(hvp) > 0L)
-  # tells the engine that the last parameters are the tangents' etas ("Plain": no f(), alag(), rate() or dur())
+  # tells the engine about the tangent states ("Plain": no f(), alag(), rate() or dur(); "Eta": an eta is in one of them)
   .plain <- bitwAnd(as.integer(rxode2::rxModelVars(object)$needSort), 15L) == 0L
-  .tanLine <- if (attr(.mod, "tangents")) paste0("rx__adjTan", if (.plain) "Plain", "__=0")
+  .tanKind <- if (.plain) {
+    "Plain"
+  } else if (attr(.mod, "eta")) {
+    "Eta"
+  }
+  .tanLine <- if (attr(.mod, "tangents")) paste0("rx__adjTan", .tanKind, "__=0")
   .dfLines <- character(0)
   for (k in seq_len(.ns)) {
     .fSE <- .mod("f", .st[k])

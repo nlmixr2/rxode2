@@ -10817,7 +10817,7 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
-// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8 with tangents, see below), nBase, np,
+// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents, see below), nBase, np,
 // fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
@@ -10843,11 +10843,12 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
   const int rc = rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
-  // the marker of tangent states whose etas are the last parameters (.rxAdjointExpand()): + 4, and + 8 in a model
-  // without f(), alag(), rate() and dur()
+  // the marker of tangent states (.rxAdjointExpand()): + 4, and + 8 in a model without f(), alag(), rate() and dur(),
+  // + 16 in one with an eta in one of those (the etas are the last parameters then)
   for (int i = _adjLhs.size(); rc == 0 && i-- > 0;)
     if (strncmp(CHAR(_adjLhs[i]), "rx__adjTan", 10) == 0) {
-      lay[0] |= strcmp(CHAR(_adjLhs[i]), "rx__adjTanPlain__") == 0 ? 12 : 4;
+      const char *kind = CHAR(_adjLhs[i]) + 10;
+      lay[0] |= strcmp(kind, "Plain__") == 0 ? 12 : strcmp(kind, "Eta__") == 0 ? 20 : 4;
       break;
     }
   return rc;
