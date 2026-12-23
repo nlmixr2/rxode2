@@ -942,7 +942,7 @@
     }
   }
   # the time terms of a dose that a lag moves (.rxAdjointTimeRows()), right after the dlag block
-  .timeLines <- if (.hasLagAdj) {
+  .timeLines <- if (.hasLagAdj && .np > 0L) {
     .rxAdjointHistoryRate(.model, .st)
     .tm <- .rxAdjointTimeRows(
       .model,
