@@ -701,8 +701,9 @@
 
 ## Bug fixes
 
-- Second-order event sensitivities: a bolus with an `alag()` whose first derivatives are both zero at the current values
-  but whose mixed one is not (`0.5 + th * eta` at `th = eta = 0`) no longer gets a second-order sensitivity of 0.
+- Second-order event sensitivities: a dose with an `alag()` whose first derivatives are both zero at the current values
+  but whose mixed one is not (`0.5 + th * eta` at `th = eta = 0`) no longer loses the lag's part.  This was so for a
+  bolus, an `ss = 1` or `ss = 2` dose and a right-hand side that reads `tad()` or `tlast()`.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
