@@ -3209,6 +3209,11 @@ static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
   return ind->whI;
 }
 
+// the dose or reset at ind->idx is applied at time t (rx_solving_options_ind.applied)
+static inline void rxAppliedAdd(rx_solving_options_ind *ind, double t) {
+  if (ind->applied != NULL) ind->applied->add(ind->applied, ind, t, NULL);
+}
+
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -3260,7 +3265,7 @@ static inline int handle_evid(int evid, int neq,
   // An out-of-range cmt falls through to the bad-dose handling below so
   // handleSS() never indexes InfusionRate[] past its end.
   if (ind->wh0 == EVID0_SSINF && ind->cmt >= 0 && ind->cmt < neq) {
-    if (ind->applied != NULL) ind->applied->add(ind->applied, ind, tApplied, NULL);
+    rxAppliedAdd(ind, tApplied);
     ind->ixds++;
     ind->solved = ind->idx;
     return 1;
@@ -3295,7 +3300,7 @@ static inline int handle_evid(int evid, int neq,
     }
   } else {
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
-    if (ind->applied != NULL) ind->applied->add(ind->applied, ind, tApplied, NULL);
+    rxAppliedAdd(ind, tApplied);
     //if (syncIdx(ind) == 0) return 0;
     if (ind->wh0 == EVID0_OFF) {
       if (ind->idx >= 0) {
