@@ -126,6 +126,16 @@ rxTest({
         }
       }
     }
+    # a modeled one reads it at the data time too
+    .pm <- c(.par, trate = log(40), tdur = 0.6)
+    .mr <- .ev(
+      et(amt = 100, time = 1, cmt = "cent", rate = -1) |> et(amt = 60, time = 7, cmt = "cent", rate = -1) |> et(.obs)
+    )
+    .rt <- function(f, r = "") paste0(.mod(f), "\nrate(cent) <- exp(trate", r, ")")
+    for (.f in c("0.03*t", "0.2*tad0()", "0.03*tafd0()")) {
+      .right(paste("modeled rate", .f), .rt(paste0(" - ", .f)), .mr, .pm, c(.cs, "trate"), methods = .lsoda)
+    }
+    expect_error(.adj(.rt("", " - 0.1*tad0()"), .mr, .lsoda, .pm, .cs), "reads the dose history")
     # the one-step methods have no such term for an infusion
     .os <- setdiff(.engines, .lsoda)
     .declined("dur, time", .mod(" - 0.03*t"), .ev(.e$dur |> et(.obs)), methods = .os)

@@ -1308,8 +1308,9 @@ const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   const int raw = ind->ix[i], ev = getEvid(ind, raw), np = op->adjNp, idx0 = ind->idx;
   if (!(op->adjoint & 32) || isObs(ev) || !isDose(ev) || ev == 3) return NULL;
   int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-  const bool rate = whI == EVIDF_INF_RATE, land = !rate && !rx->doseAtRecord;
-  if ((!rate && whI != EVIDF_INF_DUR) || c < 0 || c >= op->adjNbase || getDose(ind, raw) <= 0.0) return NULL;
+  const bool land = whI == EVIDF_INF_DUR && !rx->doseAtRecord;   // (else f() is read at the data time)
+  if (rxAdjRecList::kindOf(whI) < 0 || c < 0 || c >= op->adjNbase || getDose(ind, raw) <= 0.0 ||
+      isIgnoredDoseRecord(ind, raw)) return NULL;
   std::vector<double> A(rxEffNeq(ind, op), 0.0);
   ind->idx = i;
   calc_lhs(ind->id, NA_REAL, A.data(), ind->lhs);

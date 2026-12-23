@@ -337,7 +337,7 @@ struct rxAdjRecList {
   }
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {
     std::vector<double> land;
-    if (lagF && (w.kind == rxTanFixRate || w.kind == rxTanFixDur)) {
+    if (lagF) {
       const double *l = eng.tab(w.rec, rxAdjLagRec(ind, w.rec), w.t0, NA_REAL) + op->adjDlagOff;
       const std::vector<double> lag(l, l + (size_t)nBase * L.np);
       eng.after(w.rec, ym);

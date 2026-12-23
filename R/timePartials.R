@@ -278,3 +278,25 @@
   .own <- stats::setNames(as.character(.mv$interp), names(.mv$interp))[.p]
   .p[(is.na(.own) | .own == "default") & .all | .own %in% c("linear", "spline", "pchip")]
 }
+
+#' Refuse a `rate()` or `dur()` that reads the dose history of a dose that `alag()` moves: it is read at the data time, so
+#' the lag is in it, and no row has that derivative
+#' @noRd
+.rxAdjointHistoryRate <- function(model, st) {
+  for (.s in st) {
+    for (.w in c("rate", "dur")) {
+      .e <- .rxAdjointGet(model, "rx_", .w, "_", .s, "_")
+      if (
+        inherits(.e, "Basic") &&
+          !is.null(.rxAdjointGet(model, "rx_lag_", .s, "_")) &&
+          length(.rxSeCalls(.e, .rxTimeHist)) > 0L
+      ) {
+        stop(
+          sprintf("the discrete adjoint does not support a %s(%s) that reads the dose history (tad0(), ...) ", .w, .s),
+          "together with an alag(); use sensMethod=\"forward\"",
+          call. = FALSE
+        )
+      }
+    }
+  }
+}
