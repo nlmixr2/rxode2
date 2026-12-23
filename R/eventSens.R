@@ -1811,10 +1811,12 @@
   .rxEventSensDelayShift(l, symengine::Symbol("rxEsAtDoseTime") - symengine::Symbol("t"))
 }
 
-## Whether the call `call` is the tlast() a dose into `nm` itself sets; symengine writes tlast() of any compartment
-## as tlast(NaN)
-.rxEventSensOwnTlast <- function(call, nm) {
-  startsWith(call, "tlast(") && .rxEventSensModelName(sub("^[^(]*\\((.*)\\)$", "\\1", call)) %in% c("NaN", nm)
+## Whether the call `call` reads the tlast() a dose into `nm` itself sets, as one of the functions `funs`; symengine
+## writes tlast() of any compartment as tlast(NaN)
+.rxEventSensOwnTlast <- function(call, nm, funs = "tlast") {
+  sub("\\(.*$", "", call) %in%
+    funs &&
+    .rxEventSensModelName(sub("^[^(]*\\((.*)\\)$", "\\1", call)) %in% c("NaN", nm)
 }
 
 #' The shift of the dose-history calls of an f() that the dose-time slots miss
@@ -1935,7 +1937,7 @@
 #' @noRd
 .rxEventSensTlBack <- function(e, tz, q2 = character(0)) {
   .tl <- tz$tl
-  ## in a steady-state dose its own tlast() moves by the lag instead (.rxEventSensFHist())
+  ## in a steady-state dose its own tlast() moves by the lag instead, and its tad0() does not (.rxEventSensFHist())
   .on <- function(j) if (j %in% tz$own) 1 - symengine::S("rxEsSsRec") else 1
   .np2 <- length(q2)
   for (.j in seq_along(tz$z)) {
@@ -2010,7 +2012,7 @@
     if (!is.null(.tz)) {
       .sym <- .tz$sym
       .slot <- vapply(.tz$tl$calls, function(.c) as.character(.c$call), "")
-      .own <- vapply(names(.calls), .rxEventSensOwnTlast, NA, nm = nm)
+      .own <- vapply(names(.calls), .rxEventSensOwnTlast, NA, nm = nm, funs = c("tlast", "tad0"))
       .tz$own <- match(vapply(.calls[.own], as.character, ""), .slot)
     }
     if (!(nm %in% names(.fLag))) {
