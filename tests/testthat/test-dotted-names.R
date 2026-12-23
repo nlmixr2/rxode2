@@ -77,7 +77,8 @@ rxTest({
     .p <- c(tk = -1, eta.k = 0.1, tcl = 0, eta.cl = 0.2, tv = 1)
     .m <- list(
       delay = list("d/dt(y) = -exp(tk + eta.k)*delay(y, 2)*y/(1 + y)\ny(0) = 1", c("tk", "eta.k")),
-      # (set twice: a lagged variable that is set once does not compile with sensitivities, with or without a dot)
+      # (set twice: a lagged variable that is set once does not compile with sensitivities, with or without a dot.
+      # This only checks that the dot makes no difference: the sensitivities through a lagged variable are #2679)
       lag = list(
         "c.p = exp(tk + eta.k)*t\nc.p = c.p + eta.k\nd/dt(y) = -c.p*y/10 - lag(c.p)*y/20",
         c("tk", "eta.k")
@@ -115,6 +116,44 @@ rxTest({
     .one <- function(...) tryCatch(suppressWarnings(.run(...)), error = function(e) NA_real_)
     expect_true(all(is.na(.one(2, .u, "t_on"))))
     expect_true(all(is.na(.one(2))))
+  })
+
+  test_that("a derivative that is zero once its switches are constant is dropped", {
+    .z <- function(nm) {
+      .x <- symengine::D(.rxSEparse(paste0("-rxGeq(t, 2)*exp(", nm, ")*cen")), symengine::Symbol("t"))
+      .rxEventSensFromSE(.x)
+    }
+    expect_equal(.z("eta_f"), "0")
+    expect_equal(.z("eta.f"), "0")
+    # kept, the factor 0 meets the infinite slope of sqrt() at 0
+    .m <- "d/dt(dep) <- -ka*dep
+      d/dt(cen) <- ka*dep - sqrt((t >= 3)*eta_f)*cen
+      alag(dep) <- exp(tl)"
+    .run <- function(nm) {
+      .mod <- rxode2(gsub("eta_f", nm, .m, fixed = TRUE), calcSens = "tl", calcSens2 = "tl")
+      .p <- stats::setNames(c(0.3, 0.4, 1), c("tl", nm, "ka"))
+      .s <- rxSolve(.mod, .p, et(amt = 10, time = 0, cmt = 1) |> et(c(0.5, 2, 3.5, 6)), atol = 1e-10, rtol = 1e-10)
+      as.data.frame(.s)$rx__sens_cen_BY_tl_BY_tl__
+    }
+    .a <- .run("eta.f")
+    expect_true(all(is.finite(.a)))
+    expect_equal(.a, .run("eta_f"), tolerance = 1e-8)
+  })
+
+  test_that("second order at a moving mtime(), with a right-hand side that reads time", {
+    .m <- "mtime(tm) <- exp(lt)
+      r <- k_el
+      if (t >= tm) r <- r*2
+      d/dt(x) <- -r*x*(1 + (t >= 5)*sqrt(k_el)) + t*k_el
+      x(0) <- 10"
+    .run <- function(nm) {
+      .mod <- rxode2(gsub("k_el", nm, .m, fixed = TRUE), calcSens = "lt", calcSens2 = "lt")
+      .p <- stats::setNames(c(0.5, 0.3), c("lt", nm))
+      as.data.frame(rxSolve(.mod, .p, et(c(1, 3, 6)), atol = 1e-10, rtol = 1e-10))$rx__sens_x_BY_lt_BY_lt__
+    }
+    .a <- .run("k.el")
+    expect_true(all(is.finite(.a)) && any(.a != 0))
+    expect_equal(.a, .run("k_el"), tolerance = 1e-8)
   })
 
   test_that("rxSumProdModel(expand = TRUE) and the derivatives of a random-effect distribution", {

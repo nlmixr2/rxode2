@@ -702,8 +702,9 @@
 ## Bug fixes
 
 - A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
-  (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()` or with `lag()` of such a
-  variable, and `rxSumProdModel(expand = TRUE)`.  A switch at a dotted time (`t >= t.on`) that falls on a moving
+  (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()`, and
+  `rxSumProdModel(expand = TRUE)`; a model with `lag()` of such a variable builds with sensitivities as it does without
+  a dot.  Second-order event sensitivities of a switch in a factor with a dotted name no longer give `NaN`.  A switch at a dotted time (`t >= t.on`) that falls on a moving
   `mtime()` is refused again; its forward sensitivity was doubled.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
