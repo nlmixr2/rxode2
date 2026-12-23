@@ -5415,12 +5415,17 @@ local({
 #' @author Matthew L. Fidler
 #' @noRd
 .rxSEparse <- function(txt) {
-  # a name starts with a letter, or with dots and then a letter; one before "(" is a function and stays
-  .re <- "(?<![A-Za-z0-9_.])\\.*[A-Za-z][A-Za-z0-9_.]*+(?!\\s*\\()"
+  # a name starts with a letter, or with dots and then a letter or "_"; one before "(" is a function and stays
+  .re <- "(?<![A-Za-z0-9_.])(?:[A-Za-z]|\\.++[A-Za-z_])[A-Za-z0-9_.]*+(?!\\s*\\()"
   .at <- gregexpr(.re, txt, perl = TRUE)
   .names <- regmatches(txt, .at)[[1L]]
   .dots <- unique(.names[grepl(".", .names, fixed = TRUE)])
-  .tmp <- paste0("rxDotTmp", seq_along(.dots), "x")
+  # the placeholders must not be names of the text
+  .pre <- "rxDotTmp"
+  while (grepl(.pre, txt, fixed = TRUE)) {
+    .pre <- paste0(.pre, "x")
+  }
+  .tmp <- paste0(.pre, seq_along(.dots), "x")
   if (length(.dots)) {
     .w <- match(.names, .dots)
     regmatches(txt, .at) <- list(ifelse(is.na(.w), .names, .tmp[.w]))

@@ -15,15 +15,37 @@ rxTest({
     expect_equal(as.character(symengine::D(.rxSEparse("x.a*x.a.b + 1.5*x"), symengine::Symbol("x.a"))), "x.a.b")
     expect_equal(.f("2.5e1*k"), as.character(symengine::S("2.5e1*k")))
     expect_equal(.f("exp(a_1.b)/a_1"), "exp(a_1.b)/a_1")
-    for (.n in c("cl.", "c..l", ".cl", "..cl.x")) {
-      expect_equal(
-        as.character(symengine::D(.rxSEparse(paste0(.n, "*k + .5*k + 2.*x")), "k")),
-        as.character(
-          symengine::Symbol(.n) + symengine::S("0.5")
-        )
-      )
+    for (.n in c("cl.", "c..l", ".cl", "..cl.x", "._cl", ".._x", "._")) {
+      expect_equal(.f(.n), .n)
+      .d <- symengine::D(.rxSEparse(paste0(.n, "*k + .5*k + 2.*x")), "k")
+      expect_equal(as.numeric(symengine::subs(.d, symengine::Symbol(.n), symengine::S("2"))), 2.5, info = .n)
     }
     expect_error(.f("my.fun(x)"))
+    # a name of the text is not taken as a placeholder
+    .v <- symengine::subs(.rxSEparse("eta.cl + 10*rxDotTmp1x"), symengine::Symbol("eta.cl"), symengine::S("1"))
+    expect_equal(as.numeric(symengine::subs(.v, symengine::Symbol("rxDotTmp1x"), symengine::S("2"))), 21)
+  })
+
+  test_that("switch times named with a leading dot are written into C as the model writes them", {
+    expect_equal(
+      .rxEventSensCExpr(".cl + ._on*.5 + ..a.b + 2.*x + 1.e3"),
+      "_DoT_cl + _DoT__on*.5 + _DoT__DoT_a_DoT_b + 2.*x + 1.e3"
+    )
+    .m <- "mtime(tm) <- exp(lt)
+      k <- 0.1
+      if (t >= tm) k <- k + 0.4
+      if (t >= t_on) k <- k + 0.4
+      d/dt(x) <- -k*x
+      x(0) <- 10"
+    .run <- function(nm, on) {
+      .p <- stats::setNames(c(log(2), on), c("lt", nm))
+      .mod <- rxode2(gsub("t_on", nm, .m, fixed = TRUE), calcSens = "lt")
+      as.data.frame(rxSolve(.mod, .p, et(3), atol = 1e-10, rtol = 1e-10))$rx__sens_x_BY_lt__
+    }
+    for (.n in c(".on", "._on")) {
+      expect_equal(.run(.n, 2.5), .run("t_on", 2.5), info = .n)
+      expect_true(all(is.na(tryCatch(suppressWarnings(.run(.n, 2)), error = function(e) NA_real_))), info = .n)
+    }
   })
 
   test_that("the adjoint companions, with outputs that read a dotted parameter and with delay()", {

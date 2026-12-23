@@ -2500,7 +2500,8 @@
   )
   expr <- .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
   # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
-  .m <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_.]*", expr, perl = TRUE)
+  # (a name may start with dots; a number such as .5 is not one)
+  .m <- gregexpr("(?<![A-Za-z0-9_.])(?:[A-Za-z_]|\\.++[A-Za-z_])[A-Za-z0-9_.]*", expr, perl = TRUE)
   regmatches(expr, .m) <- lapply(regmatches(expr, .m), gsub, pattern = ".", replacement = "_DoT_", fixed = TRUE)
   # rxFromSE() writes powers as Rx_pow(); a derivative template's text can
   # still carry `^` (x^1.5 of a sqrt() switch time), which is XOR in C
