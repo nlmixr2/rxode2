@@ -34,13 +34,13 @@ rxTest({
       ...
     )))
   }
-  .expectFd <- function(cases, ...) {
+  .expectFd <- function(cases, ..., states = "") {
     for (.nm in names(cases)) {
       .c <- cases[[.nm]]
       .fd <- .adjFd(.c$txt, .c$ev, .c$p, ...)
       for (.m in .methods) {
         .a <- .grad(.c$txt, .c$ev, .c$p, .m, ...)
-        for (.s in names(.fd)) {
+        for (.s in grep(paste0("rx__sens_", states), names(.fd), value = TRUE)) {
           expect_lt(max(abs(.a[[.s]] - .fd[[.s]])) / max(abs(.fd[[.s]]), 1), 1e-6, label = paste(.nm, .m, .s))
         }
       }
@@ -127,6 +127,29 @@ rxTest({
       et(amt = 60, cmt = "center", rate = -2, time = 3.5, ii = 12, ss = 1) |>
       et(c(0.4, 3, 6.4, 9, 10.3, 14))
     .expectFd(list(tie = list(txt = .txt, ev = .ev, p = c(.pD, tc = log(3)))), ssAtDoseTime = FALSE)
+  })
+
+  test_that("a cancelled whole steady-state record that lands with an unrelated applied one", {
+    .txt <- paste(
+      "d/dt(a) <- -ka*a",
+      "d/dt(center) <- ka*a - k*center",
+      "d/dt(p3) <- -k*p3",
+      "dur(center) <- exp(tc)",
+      "alag(center) <- 1.5",
+      "dur(p3) <- exp(td)",
+      "alag(p3) <- 1.5",
+      sep = "\n"
+    )
+    .ev <- et(amt = 60, cmt = "p3", rate = -2, time = 2, ii = 12, ss = 1) |>
+      et(amt = 100, cmt = "center", rate = -2, time = 2, ii = 12, ss = 1) |>
+      et(amt = 60, cmt = "a", time = 2, ii = 12, ss = 1) |>
+      et(c(0.4, 3, 6.4, 9.2, 10.3))
+    # only the states the cancelled record reaches: the one that lands (p3) is not served
+    .expectFd(
+      list(third = list(txt = .txt, ev = .ev, p = c(.pD, tc = log(3)))),
+      ssAtDoseTime = FALSE,
+      states = "(a|center)_"
+    )
   })
 
   test_that("a lagged steady-state modeled infusion replaced by another steady-state dose at its own time", {

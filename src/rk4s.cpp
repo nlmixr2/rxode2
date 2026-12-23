@@ -11595,6 +11595,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   std::vector<size_t> ssLagHook; std::vector<double> ssLagFd;   // the lagged dose's events inside the recorded period
   int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0;
   double _ssAppliedT = NA_REAL, _ssAppliedRt = NA_REAL;   // the last steady-state record the solve applied: when it landed, its own time
+  std::vector<int> _ssIgn0;       // ... and the doses ignored before it
   bool _ssInfLagPend = false;   // a lagged ss = 1 infusion record (SS0) is the current record
   // steady-state fixed-rate infusion (dur<ii): period is ON for ssInfDur (rate
   // ssInfRate into ssInfCmt) then OFF for ssInfDur2; handed over from handleSS.
@@ -11741,13 +11742,16 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           const bool _ssRec = rk4sIsSsFlag(_wh0), _ssIgn = _ssRec && rk4sStopIgnored(ind, ind->ix[i]);
-          if (_ssRec && !_ssIgn) {
+          if (_ssRec && !_ssIgn && getDose(ind, ind->ix[i]) >= 0.0) {   // (not an infusion's stop)
             rk4sCutModeledWindows(infusRec, rec.nStep());
             _ssAppliedT = xout; _ssAppliedRt = getAllTimes(ind, ind->ix[i]);
+            rxMemAssign(adjointSweep, _ssIgn0, ind->ignoredDoses, ind->ignoredDoses + ind->ignoredDosesN[0]);
           }
-          // an ignored one is a member of the regimen just applied (same record time and landing time), or a lagged record
-          // cancelled before it landed
-          const bool _ssCancelled = _ssIgn && !(_ssAppliedT == xout && _ssAppliedRt == getAllTimes(ind, ind->ix[i]));
+          // an ignored one is a member of the regimen just applied (same record time and landing time, ignored by its solve), or
+          // a lagged record cancelled before it landed
+          const bool _ssCancelled = _ssIgn &&
+            !(_ssAppliedT == xout && _ssAppliedRt == getAllTimes(ind, ind->ix[i]) &&
+              std::find(_ssIgn0.begin(), _ssIgn0.end(), getDoseNumberFromIndexAny(ind, ind->ix[i])) == _ssIgn0.end());
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
