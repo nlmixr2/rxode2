@@ -398,7 +398,8 @@
   )
 }
 
-## Whether a dosing modifier of one of `states` reads one of `pars`: asked of the model, as a derivative that is 0 at the
+## Whether a dosing modifier of one of `states` reads one of `pars`: asked of the model, as a derivative that
+## is 0 at the
 ## current values (theta = 0, eta = 0) tells nothing.
 .rxAdjointInModifier <- function(model, states, pars, kinds = c("f", "lag", "rate", "dur")) {
   for (.w in kinds) {
@@ -902,7 +903,8 @@
   # dF/dtheta of per-compartment bioavailability F, as lhs (rx__adjdF_k_p__), for
   # the adjoint contribution mu += amt*dF/dtheta*lambda[c].
   .mod <- .rxAdjointModifierRows(.model, .st, calcSens, rxode2::rxModelVars(object), pairs = length(hvp) > 0L)
-  # tells the engine about the tangent states ("Plain": no f(), alag(), rate() or dur(); "Eta": an eta is in one of them)
+  # tells the engine about the tangent states ("Plain": no f(), alag(), rate() or dur(); "Eta": an eta is in
+  # one of them)
   .plain <- bitwAnd(as.integer(rxode2::rxModelVars(object)$needSort), 15L) == 0L
   .tanKind <- if (.plain) {
     "Plain"

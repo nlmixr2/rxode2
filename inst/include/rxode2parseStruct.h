@@ -225,7 +225,8 @@ typedef struct rxApplied_s {
 #define RX_LAG_READ 0      // the solve read alag() at the time t
 #define RX_LAG_TIMED 1     // that read gave the record `raw` its time
 #define RX_LAG_FOLLOWS 2   // the record `raw` moves with the record (int)t
-#define RX_LAG_ENTER 3     // puts the subject back as alag() was read for `raw`; returns that time (NA: it was not read)
+// puts the subject back as alag() was read for `raw`; returns that time (NA: it was not read)
+#define RX_LAG_ENTER 3
 #define RX_LAG_LEAVE 4     // undoes RX_LAG_ENTER
 typedef struct rxLagLog_s {
   double (*call)(struct rxLagLog_s *log, struct rx_solving_options_ind_s *ind, int what, int raw, double t);

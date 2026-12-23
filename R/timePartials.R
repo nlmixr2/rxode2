@@ -135,7 +135,8 @@
 #'   `rx_tpV<i>_<n>_` in the result.
 #' @return list: `d`, the derivatives (symengine expressions; `NULL` when the expression
 #'   does not change in time, `NA` when a derivative cannot be written: a function without
-#'   a known one), `history`, whether the expression reads the dose history, `kink`, the distances to the jumps that move
+#' a known one), `history`, whether the expression reads the dose history, `kink`, the distances to the jumps
+#' that move
 #'   in time (0: at one), `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
 #'   through a function without a known derivative.
 #' @noRd
@@ -247,7 +248,8 @@
 #' `1..m` the `w` entries kind (0: `f()` does not move; 1: it does; + 2: through the dose history; + 4: its derivative
 #' cannot be written; + 8: it reads another dose than the one it is for), distance to a switch, `F_t` and, with `nEta`,
 #' `F_tt` and `F_tp` for each `calcSens`, and these once more for an `f()` read at the data time of the dose, along the
-#' dose history alone (when an `f()` reads it); then, with `mr` > 0, kind and distance of the right-hand side and its `f_t` for each of the `mr` model states.
+#' dose history alone (when an `f()` reads it); then, with `mr` > 0, kind and distance of the right-hand side
+#' and its `f_t` for each of the `mr` model states.
 #' @param model pruned model environment
 #' @param st base states
 #' @param nEta number of model states (they lead `st`) when an eta is in a dosing modifier, else 0
@@ -348,7 +350,8 @@
   c(as.character(c(.m, .w, if (is.null(.r)) 0L else nEta)), unlist(.f[seq_len(.m)]), .r)
 }
 
-#' Refuse a `rate()` or `dur()` that reads the dose history of a dose that `alag()` moves: it is read at the data time, so
+#' Refuse a `rate()` or `dur()` that reads the dose history of a dose that `alag()` moves: it is read at the
+#' data time, so
 #' the lag is in it, and no row has that derivative
 #' @noRd
 .rxAdjointHistoryRate <- function(model, st) {

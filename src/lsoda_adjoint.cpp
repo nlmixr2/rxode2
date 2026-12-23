@@ -2587,11 +2587,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {
     rk4sRefuse(op, ind, nBase, np, sensOff,
         "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous "
-               "steady state, or as long as ii or longer with a lag or with dosed copies of the tangents, is not supported");
+               "steady state, or as long as ii or longer with a lag or with dosed copies of the tangents, is not "
+                   "supported");
     return;
   }
   if (lsSsCoarse(op, nBase)) {
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() steady-state infusion as long as a multiple of ii (or nearly so) starts at an equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step method (such as dop853s)");
+    rk4sRefuse(op, ind, nBase, np, sensOff,
+        "a modeled rate()/dur() steady-state infusion as long as a multiple of ii (or nearly so) starts at an "
+        "equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
+        "method (such as dop853s)");
     return;
   }
   std::vector<double> lhsV;
