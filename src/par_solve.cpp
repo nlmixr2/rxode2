@@ -6577,7 +6577,8 @@ void handleSS(int *neq,
       rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
       u_inis(neq[1], yp); // Update initial conditions @ current time
       ssRedoseInis(neq, BadDose, InfusionRate, dose, yp, xout, op, ind, u_inis,
-                   getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag, isRateDose, doSSinf, isSsLag, adjustEvidBolusLag, doSS2);
+                   getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag, isRateDose, doSSinf, isSsLag,
+                   adjustEvidBolusLag, doSS2);
       rxDrawKeyClear(ind);
     }
     // the state was reset, so the integrator restarts
