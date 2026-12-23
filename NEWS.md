@@ -683,7 +683,7 @@
 
 ## Bug fixes
 
-- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values.
+- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values.
 - The row of an `mtime()` record showed the covariate of a neighbour in data order (its placeholder sits at time 0)
   in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
   right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
