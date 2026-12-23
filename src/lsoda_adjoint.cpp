@@ -2261,7 +2261,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       if ((_lsSsRate2 == 0.0 && _lsSsDur <= 0.0) || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase ||
           _lsSsMdl != 0 || fMoves) {
-        rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet");
+        rk4sRefuse(op, ind, nBase, np, sensOff,
+                   "a lagged steady-state infusion with a modeled rate()/dur() or F, has no term yet");
         return false;
       }
       rk4sRecordLagInfPeriod(ind, op, c_dydt, neq2, Tss, neqOde, y0, _lsSsCmt, _lsSsRate, _lsSsRate2, _lsSsDur, ii,

@@ -9234,12 +9234,12 @@ static inline bool rk4sLagInfWraps(rx_solving_options *op, double tS, double ii)
   return tS > ii && !(op->stiff == 0 ? isSameTimeDop(tS, ii) : isSameTime(tS, ii));
 }
 
-// The steady-state period of a lagged fixed-rate infusion from the record's state y, the periodic one at phase 0.  One
-// infusion starts every period at lag and one stops every period at lag + dur (modulo ii).  rate2 / (rate - rate2) = n
-// earlier infusions run through the whole period of the unlagged regimen (rate for dur, then rate2; n > 0 when an infusion
-// lasts longer than ii): at phase 0 n of them run, one more when the stop wraps past ii.  hook / fd: the boundaries and f
-// jumps (R e_cmt at the start, -R e_cmt at the stop) of the start and stop, whose times move with the lag.  Returns false
-// when the period does not close on y.
+// The steady-state period of a lagged fixed-rate infusion from the record's state y, the periodic one at phase 0.
+// One infusion starts every period at lag and one stops every period at lag + dur (modulo ii).
+// rate2 / (rate - rate2) = n earlier infusions run through the whole period of the unlagged regimen (rate for dur,
+// then rate2; n > 0 when an infusion lasts longer than ii): at phase 0 n of them run, one more when the stop wraps
+// past ii.  hook / fd: the boundaries and f jumps (R e_cmt at the start, -R e_cmt at the stop) of the start and stop,
+// whose times move with the lag.  Returns false when the period does not close on y.
 static bool rk4sRecordLagInfPeriod(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
                                    const rksTableau &T, int nAll, std::vector<double> &y, int cmt, double rate,
                                    double rate2, double dur, double ii, double lag, rk4s_rec *Rr,
