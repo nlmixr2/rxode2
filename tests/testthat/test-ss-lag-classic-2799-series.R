@@ -55,9 +55,9 @@ rxTest({
   })
   # the central amounts of a solve in the occasion after an evid=3 reset
   .reset <- transform(.st, time = 0, amt = 0, evid = 3)
-  .afterReset <- function(d, before = Inf) {
+  .afterReset <- function(d) {
     .r <- suppressMessages(suppressWarnings(rxSolve(.m, d, returnType = "data.frame")))
-    .r[.r$resetno == 2 & .r$time < before, "central"]
+    .r[.r$resetno == 2, "central"]
   }
   .sorted <- function(d) d[order(d$time), ]
   test_that("a dropped pairing before an evid=3 reset leaves the next occasion alone", {
@@ -74,12 +74,10 @@ rxTest({
   })
   test_that("a start left open by an evid=3 reset does not take a later ss stop", {
     .occ2 <- .sorted(rbind(.ss(600, 24, 10, 2, 40, 2), .o))
-    # a plain infusion that ended, and a start left open, before the reset;
-    # only the ss dose's own pairing is checked, as the existing pairing
-    # still gives its later repeats to the open start (rxode2#2820)
-    .got <- .afterReset(rbind(.plain(20, 25), transform(.st, time = 50), .reset, .occ2), 60)
+    # a plain infusion that ended, and a start left open, before the reset
+    .got <- .afterReset(rbind(.plain(20, 25), transform(.st, time = 50), .reset, .occ2))
     expect_true(all(is.finite(.got)))
-    expect_equal(.got, .afterReset(rbind(transform(.o[1, ], time = 50), .reset, .occ2), 60), tolerance = 1e-5)
+    expect_equal(.got, .afterReset(rbind(transform(.o[1, ], time = 50), .reset, .occ2)), tolerance = 1e-5)
   })
   # the classic records of an ss dose row repeating every 12 by addl
   .every12 <- function(d) {
