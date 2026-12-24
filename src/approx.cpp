@@ -785,9 +785,10 @@ static inline double rxSplineCovSlope(double t, int k, int is_locf, rx_solving_o
   return 6.0*s*s1*(Y[j] - Y[i])/h + s1*(1.0 - 3.0*s)*D[i] + s*(3.0*s - 2.0)*D[j];
 }
 
-// d^n/dt^n of rxSplineCov() (n = 2, 3); 0 outside the knots
+// d^n/dt^n of rxSplineCov() (n = 1, 2, 3); 0 outside the knots
 static inline double rxSplineCovDn(double t, int k, int is_locf, int n,
                                    rx_solving_options_ind *ind) {
+  if (n == 1) return rxSplineCovSlope(t, k, is_locf, ind);
   RxSplKey key{ind->cov_ptr, 0};
   auto it = std::lower_bound(_rxSplKey.begin(), _rxSplKey.end(), key);
   if (it == _rxSplKey.end() || it->cov != ind->cov_ptr) return 0.0;
@@ -1634,8 +1635,7 @@ static double rxCovSlopeK(double tt, unsigned int id, rx_solve *rx, int idxIn, i
   const rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, false);
   if (c.given >= 0) return 0.0;
   const rxCovAt at = rxCovWhere(c, k, is_locf);
-  if (!spline) return rxCovSlopeLinear(c, at, k, arrive);
-  return order > 1 ? rxSplineCovDn(at.t, k, is_locf, order, at.of) : rxSplineCovSlope(at.t, k, is_locf, at.of);
+  return spline ? rxSplineCovDn(at.t, k, is_locf, order, at.of) : rxCovSlopeLinear(c, at, k, arrive);
 }
 
 extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k) {
