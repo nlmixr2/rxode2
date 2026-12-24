@@ -55,9 +55,6 @@ using namespace Rcpp;
 //'   \code{gsolve}, whose \code{n0} region then goes unused.
 //' @param sample 1 when \code{rxControl(resample=)} asks for covariate
 //'   resampling, which allocates \code{gSampleCov}; else 0.
-//' @param ownRecords Own dose and time records, guard slots included
-//'   (\code{rxOwnRecordsAlloc()}); -1 for \code{nsim - 1} blocks, 0 with
-//'   \code{indOwnAlloc}.
 //' @param nDelayState Number of ODE states \code{delay()} looks back on
 //'   (\code{op$nDelayState}); 0 for a model without \code{delay()}.  Drives
 //'   the per-individual dense-history bound.
@@ -106,8 +103,7 @@ NumericVector rxMemoryComponents_(
   int    doIndLin,
   int    indOwnAlloc,
   int    sample,
-  int    nDelayState,
-  double ownRecords = -1)
+  int    nDelayState)
 {
   rx_mem_layout _mem;
   rxFillMemLayout(
@@ -143,10 +139,10 @@ NumericVector rxMemoryComponents_(
   double b_gpars       = (double)npars * nsub * nsim * sizeof(double);
   double b_gomega      = (double)(2 * neta + neta * neta) * sizeof(double);
   double b_gsigma      = (double)(2 * neps + neps * neps) * sizeof(double);
-  /* rxOwnRecordsAlloc() (src/rxData.cpp): own dose and time records, a guard
-     slot per subject included */
-  if (ownRecords < 0) ownRecords = indOwnAlloc ? 0 : (nsim - 1) * (nallTotal + nsub);
-  double b_gall_timesS = 2.0 * ownRecords * sizeof(double);
+  /* rxOwnRecordsAlloc() (src/rxData.cpp): a block of records and a guard slot
+     per subject for each simulation after the first; rxMemoryEstimate()
+     replaces this when the data show the doses */
+  double b_gall_timesS = indOwnAlloc ? 0.0 : 2.0 * (nsim - 1) * (nallTotal + nsub) * sizeof(double);
   /* rx->ordId is the solve ORDER over individuals, not over events:
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */

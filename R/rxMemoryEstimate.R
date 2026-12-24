@@ -798,12 +798,15 @@ rxMemoryEstimate <- function(
     doIndLin = as.integer(doIndLin),
     indOwnAlloc = as.integer(indOwnAlloc),
     sample = as.integer(.sample),
-    nDelayState = as.integer(nDelayState),
-    ownRecords = .rxMemOwnRecords(dat, indOwnAlloc, nsim, !is.null(.ci) && .ci$nSub > 1L, .nallTotal + .nsubPerSim)
+    nDelayState = as.integer(nDelayState)
   )
 
   .meta <- c("sizeofInd", "rxLlikSaveSize")
   .sizes <- .raw[!names(.raw) %in% .meta]
+  .own <- .rxMemOwnRecords(dat, indOwnAlloc, nsim, !is.null(.ci) && .ci$nSub > 1L, .nallTotal + .nsubPerSim)
+  if (.own >= 0) {
+    .sizes[["gall_timesS"]] <- 2 * .own * 8
+  }
   # an adjoint expansion's backward-work arena, one slice per thread
   # (a companion-only expansion has no dense rx__adjFX_ lhs: its layout comes from the companion)
   # (method 0: the layout alone, whichever one-step method the solve then registers its companion for)
