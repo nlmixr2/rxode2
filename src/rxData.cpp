@@ -7620,8 +7620,12 @@ static inline void rxLoadAlagCmt(List mv, int neq, bool ssAtDoseTime) {
   }
   _globals.galagCmtN = 0;
   if (neq <= 0) return;
-  _globals.galagCmt = R_Calloc(neq, int);
+  _globals.galagCmt = R_Calloc(2 * neq, int);   // then: 1 with a modeled f() (adjSsLongLagF())
   _globals.galagCmtN = neq;
+  if (mv.size() > RxMv_stateProp) {
+    IntegerVector stateProp = mv[RxMv_stateProp];
+    for (int i = 0; i < stateProp.size() && i < neq; ++i) _globals.galagCmt[neq + i] = (stateProp[i] & 2) != 0;
+  }
   // etTrans() only rewrites a steady-state dose to its unlagged form under
   // ssAtDoseTime, so an all-zero table is the right answer when it is off
   if (!ssAtDoseTime) return;

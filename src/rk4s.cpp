@@ -9965,7 +9965,8 @@ struct rk4sSsSettle {
   }
 };
 // The states that no other equation reads and that have no steady state of their own (accumulators), one after the
-// other: a zero column of A = I - M or J (row-major). The other states do not need them
+// other: a zero column of A = I - M or J (row-major). The other states do not need them. 2: one of them that another
+// reads (an accumulator of an accumulator, whose period's transpose may change from period to period)
 static std::vector<char> rk4sSsUnread(const double *A, int n) {
   std::vector<char> un(n, 0);
   for (bool more = true; more;) {
@@ -9976,6 +9977,7 @@ static std::vector<char> rk4sSsUnread(const double *A, int n) {
       if (!read) { un[c] = 1; more = true; }
     }
   }
+  for (int c = 0; c < n; ++c) for (int j = 0; un[c] && j < n; ++j) if (j != c && un[j] && A[j*n+c] != 0.0) un[c] = 2;
   return un;
 }
 // A (row-major) with every row and then every column divided by its largest entry, where that is not 0
@@ -10036,7 +10038,7 @@ static std::vector<char> rk4sSsRest(double *A, int n, const std::vector<char> &u
   for (int i = 0; i < n; ++i) if (rest[i]) for (int j = 0; j < n; ++j) A[(size_t)i*n+j] = i == j ? 1.0 : 0.0;
   return rest;
 }
-static bool rk4sSsAny(const std::vector<char> &x) { return std::find(x.begin(), x.end(), 1) != x.end(); }
+static bool rk4sSsAny(const std::vector<char> &x) { return std::count(x.begin(), x.end(), 0) != (std::ptrdiff_t)x.size(); }
 // The periods of the search, from its own start: y, the state at the start of each (and len, the lengths of the
 // stretches of a continuous infusion), end: the state after the last.  They are plain ones; their number is the solve's
 // own when it is known (adjSsSearch::n, time), an accelerated search (n = 0) is followed until its periods settle.
@@ -10103,11 +10105,11 @@ struct rk4sSsPath {
     return q.n > 0;
   }
   // run() to the solved state Y; if an unread state does not end there with periods left out, again with all of them.
-  // reset(): before each try (false: failed)
+  // All of them from the start when one unread state reads another (rk4sSsUnread). reset(): before each try (false: failed)
   template <class Next, class Reset>
   bool follow(const rx_solving_options *op, const adjSsSearch &q, const double *D, int n, double rate,
               const std::vector<char> &unread, const std::vector<double> &Y, Next next, Reset reset) {
-    for (bool every = false;; every = true) {
+    for (bool every = std::count(unread.begin(), unread.end(), 2) > 0;; every = true) {
       *this = rk4sSsPath(); all = every; tolerances(op, n);
       if (!reset() || !run(q, D, n, rate, unread, next) || !endsAll(Y, unread)) return false;
       if (every || !left() || !anyLost(Y, unread)) return true;
@@ -10192,6 +10194,30 @@ static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const doub
     const double rel = std::max(1e-6, 100.0 * std::max(op->ssRtol[i], op->rtol2[i]));
     if (!(fabs(d[i]) <= rel * fabs(Y[i]) + 100.0 * std::max(op->ssAtol[i], op->atol2[i]))) return false;
   }
+  return true;
+}
+// A state that starts close to its steady state is near it after any number of periods, but its derivatives are not
+// there.  A search that maxSS cut off (!met) has them only when its periods forgot the start: M^n negligible, with
+// M = I - A of one period (A without the rest states)
+static bool rk4sSsForgot(const rx_solving_options *op, const adjSsSearch &q, const double *A, int n) {
+  if (q.met || q.time > 0.0) return true;
+  std::vector<double> B(A, A + (size_t)n*n), P(B.size()), C(B.size());
+  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
+    B[i*n+j] = (i == j ? 1.0 : 0.0) - B[i*n+j];
+    P[i*n+j] = i == j ? 1.0 : 0.0;
+  }
+  auto times = [&](std::vector<double> &X) {   // X = X B
+    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
+      C[i*n+j] = 0.0;
+      for (int k = 0; k < n; ++k) C[i*n+j] += X[i*n+k] * B[k*n+j];
+    }
+    X = C;
+  };
+  for (int k = q.n > 0 ? q.n : op->maxSS; k > 0; k >>= 1) {   // (accelerated: not more than maxSS)
+    if (k & 1) times(P);
+    if (k > 1) { std::vector<double> S(B); times(S); B.swap(S); }
+  }
+  for (size_t i = 0; i < P.size(); ++i) if (!(fabs(P[i]) <= 1e-6)) return false;
   return true;
 }
 // Whether state c gets a copy of a split bolus: its part of the dose is not in the record of the dose itself
@@ -10602,7 +10628,7 @@ struct rk4sSsIc {
     periodEnd(ind, E, Y, end, D);
     const std::vector<char> rest = rk4sSsRest(A.data(), nBase, unread);
     const bool any = rk4sSsAny(rest);
-    const int near = nearRows(op, Y, end, D, A, b, rest, S, E.search.byTol);
+    const int near = nearRows(op, Y, end, D, A, b, rest, S, E.search);
     if (near < 0) return false;
     if (near > 0 && !any) return true;
     if (near == 0 && !any && E.search.n == 0) return false;
@@ -10622,17 +10648,18 @@ struct rk4sSsIc {
     }
   }
   // S = (I - M)^-1 b (A = I - M, without the rest states) if Y is the steady state on those or the tolerance ended
-  // the search (byTol: the periods are not a fixed number, so reversing them gives the slope of one step of a
+  // the search q (byTol: the periods are not a fixed number, so reversing them gives the slope of one step of a
   // staircase): 1; 0: it is not, -1: failed.  end + D: one period after Y
   int nearRows(rx_solving_options *op, const std::vector<double> &Y, const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
-               const std::vector<char> &rest, rxAdjVec &S, bool byTol) {
+               const std::vector<char> &rest, rxAdjVec &S, const adjSsSearch &q) {
     std::vector<double> d(nBase, 0.0);   // the Newton step to the steady state
     std::vector<int> piv(nBase);
     for (int i = 0; i < nBase; ++i) if (!rest[i]) d[i] = end[i] + D[i] - Y[i];
+    const bool forgot = q.byTol || rk4sSsForgot(op, q, A.data(), nBase);
     if (!luFactor(A.data(), nBase, piv.data())) return -1;
     luSolve(A.data(), nBase, piv.data(), d.data());
-    if (!byTol && !rk4sSsNear(op, Y.data(), d.data(), nBase)) return 0;
+    if (!q.byTol && !(forgot && rk4sSsNear(op, Y.data(), d.data(), nBase))) return 0;
     rxAdjResize(S, rowsSize(false));   // (nothing of the start is left)
     solveRows(A, piv, b, rest, S);
     return 1;

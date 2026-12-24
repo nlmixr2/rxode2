@@ -6396,13 +6396,10 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
-// Hands an infusion into c that lasts longer than ii on with its lag when its f() depends on a parameter the adjoint
-// differentiates: the engines then refuse it by name
-static void adjSsLongLagF(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, int c, double t, double *yp,
-                          bool lagged, double lag) {
-  if (!lagged || !(lag > 0.0) || op->adjDfOff < 0 || c < 0 || c >= op->adjNbase) return;
-  calc_lhs(cSub, t, yp, ind->lhs);
-  for (int p = 0; p < op->adjNp; ++p) if (ind->lhs[op->adjDfOff + c * op->adjNp + p] != 0.0) _adjSSinfLag = lag;
+// Hands an infusion into c that lasts longer than ii on with its lag when the record has a modeled alag() and the model
+// an f() for c (rxLoadAlagCmt()): the engines then refuse it by name.  By structure, not by the values at one time
+static void adjSsLongLagF(int c, bool lagged, double lag) {
+  if (lagged && c >= 0 && c < _globals.galagCmtN && _globals.galagCmt[_globals.galagCmtN + c]) _adjSSinfLag = lag;
 }
 
 // Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
@@ -6986,7 +6983,7 @@ void handleSS(int *neq,
         if (op->adjoint) {
           _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]);
           _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSsearch.rate = rateOn;
-          if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
+          if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag);
         }
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
@@ -7002,7 +6999,7 @@ void handleSS(int *neq,
         _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSsearch.rate = rateOn;
         // A MODELED rate/dur continuous ss needs dR/dp in the linear solve (not yet done); flag it so the driver
         // errors instead of returning silently-wrong sensitivities.  One exactly as long as ii is a period.
-        if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
+        if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag);
       }
       ind->doSS=0;
       if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
@@ -7138,12 +7135,12 @@ void handleSS(int *neq,
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
             // lagged with a modeled f(): the reversal of the unlagged infusion is wrong then.  With its lag the
             // adjoints refuse it by name
-            adjSsLongLagF(neq[1], ind, op, _c, xout, yp, isSsLag, curLagExtra);
+            adjSsLongLagF(_c, isSsLag, curLagExtra);
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
             // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii
             adjSsModeledLong(ind, _c, _wI, getDose(ind, ind->idose[infBixds]), xout, yp, dur, offTime, addTime, numDoseInf, 0,
-                             isSsLag && curLagExtra > 0);
+                             isSsLag);
           }
         }
         skipDosingEvent = true;
