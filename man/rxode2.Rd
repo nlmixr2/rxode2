@@ -438,7 +438,9 @@ and \code{podo} (amount of the last dose; see \code{podo()} and \code{podo0()}
 below).
 \item \code{tend()}, the largest time among the current subject’s records (doses
 and observations, including \code{addl} repeats).
-\item Special constants like \code{pi} or \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{R’s predefined constants}.
+\item Special constants: \code{pi}, and the \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{mathematical constants of R’s C interface}
+like \code{M_PI}, \code{M_E} and \code{M_LN2} (see the reserved names below). Other R
+objects, like \code{LETTERS}, are not available by name.
 \item Model parameters (e.g., \code{ka} rate of absorption, \code{CL} clearance, etc.)
 \item Others, as created by assignments as part of the model specification;
 these are referred as \emph{LHS} (left-hand side) variable.

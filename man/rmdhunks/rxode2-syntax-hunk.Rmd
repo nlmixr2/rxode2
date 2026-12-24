@@ -119,8 +119,10 @@ Identifiers in a model specification can refer to:
     `podo0()` below).
 -   `tend()`, the largest time among the current subject's records
     (doses and observations, including `addl` repeats).
--   Special constants like `pi` or [R's predefined
-    constants](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants).
+-   Special constants: `pi`, and the [mathematical constants of R's C
+    interface](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants)
+    like `M_PI`, `M_E` and `M_LN2` (see the reserved names below).
+    Other R objects, like `LETTERS`, are not available by name.
 -   Model parameters (e.g., `ka` rate of absorption, `CL` clearance,
     etc.)
 -   Others, as created by assignments as part of the model
