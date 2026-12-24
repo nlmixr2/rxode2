@@ -1293,6 +1293,7 @@ static thread_local esSSLagRegT _esSSLagReg[ES_SS_NREG];
 static thread_local int _esSSLagRegN = 0;
 static thread_local int _esSSLagOn = 0;
 static thread_local double _esSSLagT = 0.0;
+static thread_local int _esSSLagLive = -1; // the record it was read at
 
 // the entry of the dose that pushed the current record (NULL: none did)
 static inline esSSLagRegT *esSSLagRegOf(rx_solving_options_ind *ind) {
@@ -1312,10 +1313,10 @@ extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
   return r == NULL ? t : r->t;
 }
 
-// The raw record whose covariates alag() was read with for a record that handleSS()
-// pushed; -1 for any other
+// The raw record whose covariates alag() was read with while handleSS() runs, and for
+// a record it pushed; -1 for any other
 extern "C" int _esSSLagRec(rx_solving_options_ind *ind) {
-  if (_esSSLagOn) return -1;
+  if (_esSSLagOn) return _esSSLagLive;
   esSSLagRegT *r = esSSLagRegOf(ind);
   return r == NULL ? -1 : r->rec;
 }
@@ -1323,12 +1324,12 @@ extern "C" int _esSSLagRec(rx_solving_options_ind *ind) {
 // Arms the live time for the rest of handleSS(); registers the pushed records on exit
 struct esSSLagScope {
   rx_solving_options_ind *ind;
-  int extraN0, rec = -1;
+  int extraN0;
   bool on = false;
   esSSLagScope(rx_solving_options_ind *i, int n0) : ind(i), extraN0(n0) {}
   void arm(double t) {
     on = true;
-    rec = ind->idx >= 0 && ind->idx < ind->n_all_times ? ind->ix[ind->idx] : -1;
+    _esSSLagLive = ind->idx >= 0 && ind->idx < ind->n_all_times ? ind->ix[ind->idx] : -1;
     _esSSLagOn = 1;
     _esSSLagT = t;
   }
@@ -1348,7 +1349,7 @@ struct esSSLagScope {
     r->idx1 = n1;
     r->t0 = ind->extraDoseTime[extraN0];
     r->t = _esSSLagT;
-    r->rec = rec;
+    r->rec = _esSSLagLive;
   }
 };
 
@@ -4472,15 +4473,11 @@ struct ssRecCovScope {
 // Holds that record's covariates and position over one integration: every
 // route runs as at the ss dose record `rec`, so lag()/lead() count records from
 // it, not from a companion or stop record sorted behind later records (#3063)
-struct ssRecHold {
-  rx_solving_options_ind *ind;
-  int oldCov, oldIdx;
-  ssRecHold(rx_solving_options_ind *ind_, int rec) :
-    ind(ind_), oldCov(ind_->recCovPos), oldIdx(ind_->idx) {
-    if (rxSsCovRec >= 0) ind->recCovPos = rxSsCovRec + 1;
+struct ssRecHold : rxReadAt {
+  ssRecHold(rx_solving_options_ind *i, int rec) : rxReadAt(i) {
+    if (rxSsCovRec >= 0) given(rxSsCovRec);
     ind->idx = rec;
   }
-  ~ssRecHold() { ind->recCovPos = oldCov; ind->idx = oldIdx; }
 };
 
 static inline void solveWith1Pt(int *neq,
@@ -6662,23 +6659,8 @@ extern "C" int *rxSsRestarted(void) {
   return &restarted;
 }
 
-// x(0) at a steady-state record reads that record's covariates, as at a reset
-// (handleEvid3()); inis() would reload them at t = 0.  A pushed record has no
-// values of its own and is read at its time.
-static inline void inisAtRecord(rx_solving_options_ind *ind, int id, double *yp,
-                                t_update_inis u_inis) {
-  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-  int old = ind->_update_par_ptr_in;
-  _update_par_ptr(ind->idx >= 0 ? NA_REAL : getAllTimes(ind, ind->idx), id, rx, ind->idx);
-  ind->_update_par_ptr_in = 1;
-  rxDrawKeySet(ind, ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, RX_DRAW_INIS);
-  u_inis(id, yp);
-  rxDrawKeyClear(ind);
-  ind->_update_par_ptr_in = old;
-}
-
 extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp) {
-  inisAtRecord(ind, id, yp, update_inis);
+  inisAtRecord(ind, ind->rx ? ind->rx : &rx_global, id, yp, update_inis);
 }
 
 // x(0) at the steady-state record rec, unless handle_evid() already set it before
@@ -6688,7 +6670,7 @@ static inline void ssInisRecord(rx_solving_options_ind *ind, int rec, int *neq, 
   bool dosed = _ssInisBeforeDose(op, getEvid(ind, rec));
   if (dosed && !(op->ssReset && !doSS2)) return;
   double keep = dosed ? yp[ind->cmt] : 0.0;
-  inisAtRecord(ind, neq[1], yp, u_inis);
+  inisAtRecord(ind, ind->rx ? ind->rx : &rx_global, neq[1], yp, u_inis);
   if (dosed) yp[ind->cmt] = keep;
 }
 

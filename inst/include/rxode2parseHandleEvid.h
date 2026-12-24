@@ -946,16 +946,53 @@ static inline int pushUniqueDosingEvent(double time, double amt, int evid,
   return re;
 }
 
+static inline int getAddlParentPosition(rx_solving_options_ind *ind);
+static inline int getLagNewind(rx_solving_options_ind *ind);
+static inline int getSortedPosition(rx_solving_options_ind *ind, int raw);
+static inline int doseKeepsRecordCov(rx_solving_options_ind *ind);
+
+// Where the model's functions read their covariates, time and dose count
+// (approx.cpp: rxCovCallAt()), set for the reads made while this object lives and
+// put back after.  The solve and the event sensitivities set it here alike.
+struct rxReadAt {
+  rx_solving_options_ind *ind;
+  int idx, recCovPos, lagParent, newind;
+  double ssTime;
+  explicit rxReadAt(rx_solving_options_ind *i) :
+    ind(i), idx(i->idx), recCovPos(i->recCovPos), lagParent(i->lagParent),
+    newind(i->_newind), ssTime(i->ssTime) {}
+  rxReadAt(const rxReadAt &) = delete;
+  rxReadAt &operator=(const rxReadAt &) = delete;
+  ~rxReadAt() {
+    ind->idx = idx;
+    ind->recCovPos = recCovPos;
+    ind->lagParent = lagParent;
+    ind->_newind = newind;
+    ind->ssTime = ssTime;
+  }
+  // alag() of the record at ind->idx: by record, also in a steady-state cycle (#3075);
+  // an addl repeat that does not keep its covariates evaluates it with the nocb
+  // covariates of the dose record it repeats, as NONMEM's ALAG1 does
+  void lag() {
+    ind->lagParent = getAddlParentPosition(ind) + 1;
+    ind->_newind = getLagNewind(ind);
+    ind->ssTime = NA_REAL;
+  }
+  // the covariates of the record at sorted position pos, whatever the time
+  void given(int pos) { ind->recCovPos = pos + 1; }
+  // f() of data record raw: with its covariates when the dose keeps them
+  void dose(int raw) {
+    if (raw >= 0 && doseKeepsRecordCov(ind)) given(getSortedPosition(ind, raw));
+  }
+};
+
 // A lagged steady-state infusion reads f() at its lagged start (ind->ssFOff): while it does, the
 // covariates are read at that time too, not at the cycle's fixed ssTime (the dose record's),
 // also for a lag of 0 (ind->ssFLag), whose time slope the lag column still carries.
-struct ssFAtLag {
-  rx_solving_options_ind *ind;
-  double ssTime;
-  explicit ssFAtLag(rx_solving_options_ind *i) : ind(i), ssTime(i->ssTime) {
+struct ssFAtLag : rxReadAt {
+  explicit ssFAtLag(rx_solving_options_ind *i) : rxReadAt(i) {
     if (ind->ssFLag) ind->ssTime = NA_REAL;
   }
-  ~ssFAtLag() { ind->ssTime = ssTime; }
 };
 
 // Forward declarations: defined in rxode2parseGetTime.h (included after this header)
@@ -1456,7 +1493,6 @@ static inline double _esRm2Move(const _esRm2 *s, int p, int q, int k) {
   return l * tq;
 }
 
-static inline int getAddlParentPosition(rx_solving_options_ind *ind);
 static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback);
 
 // Run `stmt` with ind->idx at the record that started the modeled infusion whose
@@ -1690,8 +1726,7 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
     _esOnHistOut((ind), _esOnHist); \
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
-static inline int getLagNewind(rx_solving_options_ind *ind);
-static inline int _esLagPos(rx_solving_options_ind *ind);   // rxode2parseGetTime.h
+static inline double _esReadLag(rxReadAt *at, double t);   // rxode2parseGetTime.h
 
 // Dose-history values a dose updates (handleTlastInline()), swapped to
 // evaluate the right-hand side before or after it.
@@ -1813,30 +1848,14 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   // the body sets 1 when this compartment's lag reads the dose history
   // (.rxEventSensMarkHist())
   ind->esTlUsed = -1 - ind->cmt;
-  double tRec = _esSSLagTime(ind, getDoseRecordTime(ind, t));
-  // the covariates are those alag() was read with
-  int oIdx = ind->idx, pos = _esLagPos(ind);
-  if (pos >= 0) {
-    ind->idx = pos;
-    if (oIdx >= 0) tRec = getAllTimes(ind, ind->ix[pos]);
+  {
+    rxReadAt at(ind);
+    double tRec = _esReadLag(&at, t);
+    // d3F, which also holds f()'s rows, reads the covariates at the dose record
+    // (_rxFlag 15, see codegen.c)
+    ind->_rxFlag = 15;
+    fn(id, tRec, y, out);
   }
-  ind->lagParent = getAddlParentPosition(ind) + 1;
-  int ni0 = ind->_newind;
-  ind->_newind = getLagNewind(ind);
-  // d3F, which also holds f()'s rows, reads the covariates at the dose record
-  // (_rxFlag 15, see codegen.c)
-  ind->_rxFlag = 15;
-  // as getLag() reads it, by record: handleSS() reads the lag before it sets
-  // the cycle's fixed ssTime, by which _update_par_ptr() would take the
-  // covariates of the last record at that time instead (#3075)
-  double ssTime = ind->ssTime;
-  ind->ssTime = NA_REAL;
-  // a lagged ss dose's records read it where handleSS() read the lag
-  fn(id, tRec, y, out);
-  ind->ssTime = ssTime;
-  ind->_newind = ni0;
-  ind->lagParent = 0;
-  ind->idx = oIdx;
   if (hist) {
     _esTlSwap(ind, c, &h);
     _esTlSlotSwap(ind, tlN);
@@ -2623,15 +2642,14 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
 static inline void esInfDurStartDF(rx_solving_options_ind *ind, int id, int cmt, double xout,
                                    double *yp, double *dFb, int np) {
   int atRec = _esInfDurAtRec(ind);
-  int recSave = ind->recCovPos;
-  if (atRec) ind->recCovPos = ind->idx + 1;
+  rxReadAt at(ind);
+  if (atRec) at.given(ind->idx);
   double tF = _esInfDurStartF(ind, xout);
   {
     ssFAtLag atLag(ind);
     dF(id, tF, yp, dFb);
   }
   esSSRecordDF(ind, id, cmt, tF, yp, dFb + cmt * np, atRec);
-  ind->recCovPos = recSave;
 }
 
 static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, double R,

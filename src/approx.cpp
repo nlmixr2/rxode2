@@ -1463,26 +1463,24 @@ static inline bool rxCovAddedReadsData(const rxCovCall &c, double own) {
   return rxIsNA(own) && rxStopRec(c.ind, c.idx);
 }
 
-// The call reads at time c.t
-static rxCovAt rxCovWhereTime(const rxCovCall &c, int k, int is_locf, bool sampled, rxCovAt at) {
+// The call reads a covariate resampled from another subject at time c.t.  The
+// donor's data times can fall inside an interval, so at the end of an adjoint
+// method's step it is read at t.
+static rxCovAt rxCovWhereSampled(const rxCovCall &c, int k, int is_locf, rxCovAt at) {
+  const bool added = rxLhsAdded(c.lhs, c.ind, c.op, c.idx);
+  int side = added ? 0 : rxStepCovSide(at.t, is_locf, c.idx, c.ind, c.op);
+  if (side != 0 && rxCovWhereSide(c, side, true, &at)) return at;
+  at.addl = rxAddlNoValue(c.ind, c.op, at.of);
+  at.naNo = rxNaNoValue(is_locf, c.ind, c.op);
+  return added ? rxCovWhereAdded(c, k, is_locf, true, at) : at;
+}
+
+// The call reads the subject's own covariate at time c.t: at sorted record pos
+// when that is the record's time (noValue: it has no value of its own)
+static inline rxCovAt rxCovWhereOwnRec(const rxCovCall &c, int pos, bool noValue, double own,
+                                       rxCovAt at) {
   rx_solving_options_ind *ind = c.ind;
   rx_solving_options *op = c.op;
-  // integrating toward the record, a step covariate at an end of the interval
-  // takes the value it has inside it.  A donor's data times can fall inside an
-  // interval, so a resampled one keeps t.
-  if (!sampled) at.t = rxMidStepCovTime(rxAdjStepCovTime(at.t, is_locf, ind, op), is_locf, c.idx, ind, op);
-  const bool added = rxLhsAdded(c.lhs, ind, op, c.idx);
-  int side = added ? 0 : (sampled ? rxStepCovSide(at.t, is_locf, c.idx, ind, op) :
-                          rxStepCovSideStop(at.t, is_locf, c.idx, ind, op));
-  if (side != 0 && rxCovWhereSide(c, side, sampled || c.dataTimes, &at)) return at;
-  at.addl = rxAddlNoValue(ind, op, at.of);
-  at.naNo = rxNaNoValue(is_locf, ind, op);
-  if (sampled) return added ? rxCovWhereAdded(c, k, is_locf, true, at) : at;
-  double *y = ind->cov_ptr + ind->n_all_times_orig*k;
-  int pos = c.idx;
-  bool noValue = rxSampleNoValue(ind, c.rx, y, is_locf, &pos, at.addl, &at.naNo);
-  double own = rxCovRec(y, ind->ix[pos], ind->n_all_times_orig);
-  if (added && rxCovAddedReadsData(c, own)) return rxCovWhereAdded(c, k, is_locf, false, at);
   bool atRec = !noValue && isSameTimeOp(at.t, rxRecMatchTime(ind, pos));
   // a lagged dose sorts at its arrival, so away from a record at its own data
   // time, and at one without a value, impute on the data records (#1584)
@@ -1491,8 +1489,27 @@ static rxCovAt rxCovWhereTime(const rxCovCall &c, int k, int is_locf, bool sampl
   // with addlKeepsCov a lagged dose carries its covariates to its arrival
   // (#1584), so a record's own missing value keeps the sorted fill
   int rec = rxRecCovRow(ind, pos);
-  return rec < 0 || (c.rx->addlKeepsCov && rec == ind->ix[pos]) ?
-    rxCovAtRec(at, rxCovPos, pos) : rxCovAtRec(at, rxCovRow, rec);
+  if (rec < 0 || (c.rx->addlKeepsCov && rec == ind->ix[pos])) return rxCovAtRec(at, rxCovPos, pos);
+  return rxCovAtRec(at, rxCovRow, rec);
+}
+
+static rxCovAt rxCovWhereOwn(const rxCovCall &c, int k, int is_locf, rxCovAt at) {
+  rx_solving_options_ind *ind = c.ind;
+  rx_solving_options *op = c.op;
+  // integrating toward the record, a step covariate at an end of the interval
+  // takes the value it has inside it
+  at.t = rxMidStepCovTime(rxAdjStepCovTime(at.t, is_locf, ind, op), is_locf, c.idx, ind, op);
+  const bool added = rxLhsAdded(c.lhs, ind, op, c.idx);
+  int side = added ? 0 : rxStepCovSideStop(at.t, is_locf, c.idx, ind, op);
+  if (side != 0 && rxCovWhereSide(c, side, c.dataTimes, &at)) return at;
+  at.addl = rxAddlNoValue(ind, op);
+  at.naNo = rxNaNoValue(is_locf, ind, op);
+  double *y = ind->cov_ptr + ind->n_all_times_orig*k;
+  int pos = c.idx;
+  bool noValue = rxSampleNoValue(ind, c.rx, y, is_locf, &pos, at.addl, &at.naNo);
+  double own = rxCovRec(y, ind->ix[pos], ind->n_all_times_orig);
+  if (added && rxCovAddedReadsData(c, own)) return rxCovWhereAdded(c, k, is_locf, false, at);
+  return rxCovWhereOwnRec(c, pos, noValue, own, at);
 }
 
 // Where call c reads covariate k, interpolated by is_locf
@@ -1501,7 +1518,8 @@ static rxCovAt rxCovWhere(const rxCovCall &c, int k, int is_locf) {
   bool spline = rxIsSplineInterp(is_locf);
   rxCovAt at = {rxCovData, sampled ? rxCovSampleInd(c.ind, c.rx, k) : c.ind, c.t, -1, -1, 0.0, NULL, false};
   if (c.given >= 0 || rxIsNA(c.t)) return rxCovWhereRecord(c, k, is_locf, sampled || spline, at);
-  return spline ? at : rxCovWhereTime(c, k, is_locf, sampled, at);
+  if (spline) return at;
+  return sampled ? rxCovWhereSampled(c, k, is_locf, at) : rxCovWhereOwn(c, k, is_locf, at);
 }
 
 static inline double rxCovValue(const rxCovAt &at, int k, int is_locf, rx_solving_options *op) {
@@ -1523,6 +1541,22 @@ static inline double rxCovValue(const rxCovAt &at, int k, int is_locf, rx_solvin
   }
 }
 
+// Reads covariate k for call c; cc: the open interval cache, or NULL
+static inline void rxCovSet(const rxCovCall &c, int k, rxCovCacheT *cc) {
+  rx_solving_options_ind *ind = c.ind;
+  int p = c.op->par_cov[k] - 1, is_locf = rxCovInterp(c.op, k);
+  if (!rxIsSplineInterp(is_locf) && rxCovSame(ind, c.op, c.rx, k)) {
+    rxSetSameCov(ind, k, p);
+    return;
+  }
+  if (rxCovCacheHit(cc, c.op, k, c.t, &(ind->par_ptr[p]))) return;
+  rxCovAt at = rxCovWhere(c, k, is_locf);
+  ind->par_ptr[p] = rxCovValue(at, k, is_locf, c.op);
+  if (cc != NULL && at.how == rxCovLine) {
+    rxCovCachePut(cc, ind, c.op, ind->cov_ptr + ind->n_all_times_orig*k, k, is_locf, ind->par_ptr[p]);
+  }
+}
+
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
@@ -1531,8 +1565,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   // return before anything else for models without covariates
   rx_solving_options *op = rx->op;
-  if (!op->do_par_cov) return;
-  if (ind->_update_par_ptr_in) return;
+  if (!op->do_par_cov || ind->_update_par_ptr_in) return;
   // read before any record time: getTime() of a dose sets _rxFlag
   const bool lhs = ind->_rxFlag == 11;
   RxSaveWh _saveWh(ind);
@@ -1540,21 +1573,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   ind->_update_par_ptr_in = 1;
   // a resampled covariate draws its subject at first use: keep that order
   if (rx->sample) { rd = NULL; nrd = INT_MAX; }
-  rxCovCacheT *cc = rx->sample || c.given >= 0 || rxIsNA(c.t) ? NULL :
-    rxCovCacheOpen(ind, op, rx, c.idx, c.t);
+  rxCovCacheT *cc = NULL;
+  if (!rx->sample && c.given < 0 && !rxIsNA(c.t)) cc = rxCovCacheOpen(ind, op, rx, c.idx, c.t);
   for (int k = op->ncov; k--;) {
-    if (!op->par_cov[k] || !rxParRead(op->par_cov[k] - 1, rd, nrd)) continue;
-    double *p = &(ind->par_ptr[op->par_cov[k]-1]);
-    int is_locf = rxCovInterp(op, k);
-    if (!rxIsSplineInterp(is_locf) && rxCovSame(ind, op, rx, k)) {
-      rxSetSameCov(ind, k, op->par_cov[k]-1);
-    } else if (!rxCovCacheHit(cc, op, k, c.t, p)) {
-      rxCovAt at = rxCovWhere(c, k, is_locf);
-      *p = rxCovValue(at, k, is_locf, op);
-      if (cc != NULL && at.how == rxCovLine) {
-        rxCovCachePut(cc, ind, op, ind->cov_ptr + ind->n_all_times_orig*k, k, is_locf, *p);
-      }
-    }
+    if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) rxCovSet(c, k, cc);
   }
   ind->_update_par_ptr_in = 0;
 }
@@ -1580,13 +1602,25 @@ static inline double rx_approxSlopeP(double v, double *y, int n, int nOrig, cons
   return (vj - vi) / (tj - ti);
 }
 
+// The slope of a linear covariate k where it is read.  `arrive`: the slope at a
+// lagged dose's arrival, which a lag of 0 puts on the dose record; where the
+// records keep their data times, the lag moves the arrival into the interval
+// after it, so take that one-sided (right) slope of the data.
+static inline double rxCovSlopeLinear(const rxCovCall &c, const rxCovAt &at, int k, bool arrive) {
+  rx_solving_options_ind *of = at.of;
+  int nOrig = of->n_all_times_orig;
+  double *y = of->cov_ptr + nOrig*k;
+  if (at.how == rxCovData || (arrive && c.dataTimes)) {
+    return rx_approxSlopeP(at.t, y, nOrig, nOrig, NULL, c.op, [of](int i) { return rxDataTime(of, i); });
+  }
+  if (at.how != rxCovLine) return 0.0; // a record's value
+  return rx_approxSlopeP(at.t, y, of->n_all_times, nOrig, of->ix, c.op, [of](int i) { return rxLineTime(of, i); });
+}
+
 // d^order/dt^order (order 1, 2, 3) of covariate k (op->par_cov[k]) as
 // _update_par_ptr(tt, id, rx, idxIn) reads it: that of the line or spline it
 // interpolates on, 0 where it reads a record's value, a steady-state time or a
-// locf / nocb / midpoint covariate (constant between records).  `arrive`: the
-// slope at a lagged dose's arrival, which a lag of 0 puts on the dose record;
-// where the records keep their data times, the lag moves the arrival into the
-// interval after it, so take that one-sided (right) slope of the data.
+// locf / nocb / midpoint covariate (constant between records)
 static double rxCovSlopeK(double tt, unsigned int id, rx_solve *rx, int idxIn, int k,
                           int order, bool arrive) {
   if (rx == NULL || rx->op == NULL || rxIsNA(tt)) return 0.0;
@@ -1600,17 +1634,8 @@ static double rxCovSlopeK(double tt, unsigned int id, rx_solve *rx, int idxIn, i
   const rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, false);
   if (c.given >= 0) return 0.0;
   const rxCovAt at = rxCovWhere(c, k, is_locf);
-  rx_solving_options_ind *of = at.of;
-  if (spline) {
-    return order > 1 ? rxSplineCovDn(at.t, k, is_locf, order, of) : rxSplineCovSlope(at.t, k, is_locf, of);
-  }
-  int nOrig = of->n_all_times_orig;
-  double *y = of->cov_ptr + nOrig*k;
-  if (at.how == rxCovData || (arrive && c.dataTimes)) {
-    return rx_approxSlopeP(at.t, y, nOrig, nOrig, NULL, op, [of](int i) { return rxDataTime(of, i); });
-  }
-  if (at.how != rxCovLine) return 0.0;
-  return rx_approxSlopeP(at.t, y, of->n_all_times, nOrig, of->ix, op, [of](int i) { return rxLineTime(of, i); });
+  if (!spline) return rxCovSlopeLinear(c, at, k, arrive);
+  return order > 1 ? rxSplineCovDn(at.t, k, is_locf, order, at.of) : rxSplineCovSlope(at.t, k, is_locf, at.of);
 }
 
 extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k) {
@@ -1643,36 +1668,23 @@ extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int id
 // covariates when the dose keeps them (doseKeepsRecordCov())
 extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   rx_solving_options_ind *ind = &(rx->subjects[id]);
-  int oIdx = ind->idx, oRec = ind->recCovPos;
+  rxReadAt at(ind);
   ind->idx = getSortedPosition(ind, raw);
-  if (doseKeepsRecordCov(ind)) ind->recCovPos = ind->idx + 1;
+  at.dose(raw);
   _update_par_ptr(getAllTimes(ind, raw), id, rx, ind->idx);
-  ind->idx = oIdx;
-  ind->recCovPos = oRec;
 }
 
 extern "C" int rxNDydtForceG;
-// _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
-// covariates at the dose record it repeats (see getLag()).  For the alag() inside
-// the event-sensitivity f() rows.
+// _update_par_ptr() as alag() was read for the current record (_esReadLag()), for the
+// alag() inside the event-sensitivity f() rows; returns the t it was read at (the f()
+// rows read the arrival), NA off a dose
 extern "C" double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
   if (rx == NULL) return NA_REAL;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
-  // restore the caller's lagParent: rxEsLag() sets it for the lag rows d3F holds
-  // after these f() rows, and getLag() (in _rxLagTime()) clears it
-  int lp = ind->lagParent, oIdx = ind->idx;
-  // a dose a steady state pushed: alag() was read at the record of that dose (_esLagPos())
-  int ssRec = oIdx < 0 ? _esSSLagRec(ind) : -1;
-  if (ssRec >= 0) idxIn = ind->idx = getSortedPosition(ind, ssRec);
-  ind->lagParent = getAddlParentPosition(ind) + 1;
-  _update_par_ptr(NA_REAL, id, rx, idxIn);
-  ind->lagParent = lp;
-  // the t alag() reads: the dose record's time (the f() rows read the arrival); NA off a dose
-  double td = getDoseRecordTime(ind, NA_REAL);
-  double ret = ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
-  ind->idx = oIdx;
-  ind->lagParent = lp;
-  return ret;
+  rxReadAt at(ind);
+  double td = _esReadLag(&at, NA_REAL);
+  _update_par_ptr(NA_REAL, id, rx, ind->idx == at.idx ? idxIn : ind->idx);
+  return ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
 }
 
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,

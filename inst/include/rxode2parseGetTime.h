@@ -127,15 +127,9 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
     return time;
   }
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
-  // an addl repeat that does not keep its covariates evaluates its alag()
-  // with the nocb covariates of the dose record it repeats, as NONMEM's ALAG1
-  // does
-  ind->lagParent = getAddlParentPosition(ind) + 1;
-  int ni0 = ind->_newind;
-  ind->_newind = getLagNewind(ind);
+  rxReadAt at(ind);
+  at.lag();
   double ret = ind->fns->lag(id, cmt, time, y);
-  ind->_newind = ni0;
-  ind->lagParent = 0;
   if (ISNA(ret)) {
     int newBadSolve = 1;
 #pragma omp atomic write
@@ -247,13 +241,11 @@ static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
 static inline double getAmtAtRecordShiftNA(rx_solving_options_ind *ind, int raw,
                                            double dose, double *yp, double shift,
                                            int flagNA) {
-  int oldRec = ind->recCovPos;
-  if (raw >= 0 && doseKeepsRecordCov(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
+  rxReadAt at(ind);
+  at.dose(raw);
   double t = getAllTimes(ind, raw) + shift;
-  double ret = flagNA ? getAmt(ind, ind->id, ind->cmt, dose, t, yp) :
+  return flagNA ? getAmt(ind, ind->id, ind->cmt, dose, t, yp) :
     getAmtNoFlag(ind, ind->id, ind->cmt, dose, t, yp);
-  ind->recCovPos = oldRec;
-  return ret;
 }
 
 static inline double getAmtAtRecordShift(rx_solving_options_ind *ind, int raw,
@@ -982,18 +974,32 @@ static inline int _esLagPosRecord(rx_solving_options_ind *ind, int raw, int whI)
 // Sorted position of the record whose covariates alag() was read with to time the current
 // record, when that is another one (else -1): the start of a stop that was timed at it, as
 // doseAtRecord does (getLagRecord()) and f() for a data rate, given or pushed
-// (refreshFixedRateStopAtDose()), and the steady-state dose that pushed a record
+// (refreshFixedRateStopAtDose()), and the steady-state dose that is being solved or
+// that pushed the record
 static inline int _esLagPos(rx_solving_options_ind *ind) {
-  if (ind->idx < 0) {
-    int ssRec = _esSSLagRec(ind);
-    return ssRec < 0 ? -1 : getSortedPosition(ind, ssRec);
-  }
+  int ssRec = _esSSLagRec(ind);
+  if (ssRec >= 0) return getSortedPosition(ind, ssRec);
+  if (ind->idx < 0) return -1;
   int raw = ind->idx >= ind->n_all_times ? -1 : ind->ix[ind->idx];
   if (raw < 0 || raw >= ind->n_all_times || !isDose(getEvid(ind, raw))) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
   int rec = _esLagPosRecord(ind, raw, whI);
   return rec == raw ? -1 : getSortedPosition(ind, rec);
+}
+
+// Puts the reads where alag() was read to time the current record and returns the
+// time it was read at (`t` when the record is not a dose)
+static inline double _esReadLag(rxReadAt *at, double t) {
+  rx_solving_options_ind *ind = at->ind;
+  double tRec = _esSSLagTime(ind, getDoseRecordTime(ind, t));
+  int pos = _esLagPos(ind);
+  if (pos >= 0) {
+    if (ind->idx >= 0 && _esSSLagRec(ind) < 0) tRec = getAllTimes(ind, ind->ix[pos]);
+    ind->idx = pos;
+  }
+  at->lag();
+  return tRec;
 }
 
 // F*duration of the fixed-rate infusion that starts at dose number infBidx

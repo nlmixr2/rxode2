@@ -608,6 +608,20 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->whI = whI;
     ind->wh0 = wh0;
   }
+  // x(0) at a reset or steady-state record reads that record's covariates, as NONMEM
+  // re-runs $PK on it (rxode2#1587); _inis() would reload them at t = 0.  A pushed
+  // record has no values of its own and is read at its time.
+  static inline void inisAtRecord(rx_solving_options_ind *ind, rx_solve *rx, int id,
+                                  double *yp, t_update_inis u_inis) {
+    int old = ind->_update_par_ptr_in;
+    _update_par_ptr(ind->idx >= 0 ? NA_REAL : getAllTimes(ind, ind->idx), id, rx, ind->idx);
+    ind->_update_par_ptr_in = 1;
+    rxDrawKeySet(ind, ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, RX_DRAW_INIS);
+    u_inis(id, yp);
+    rxDrawKeyClear(ind);
+    ind->_update_par_ptr_in = old;
+  }
+
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
@@ -627,14 +641,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // a reset record is not integrated up to, so preSolve() never flushed a jump
     // deferred at an earlier lagged landing: it belongs to the replaced state
     esPendingClear(ind, op);
-    // cmt(0) reads the reset record's covariates, as NONMEM re-runs $PK on
-    // it (rxode2#1587); _inis() would otherwise reload them at t = 0
-    _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);
-    ind->_update_par_ptr_in = 1;
-    rxDrawKeySet(ind, ind->ix[ind->idx], RX_DRAW_INIS);
-    u_inis(neq[1], yp);
-    rxDrawKeyClear(ind);
-    ind->_update_par_ptr_in = 0;
+    inisAtRecord(ind, rx, neq[1], yp, u_inis);
     // the state was reset, so the integrator restarts
     *idid = 1;
     *xout -= rx->maxShift;
