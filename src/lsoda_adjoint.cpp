@@ -1301,6 +1301,13 @@ static inline void lsAdjRowSub(int nRun, double *y, double f, const double *x) {
     lsAdjSt<lsAdjV2>(y + j, lsAdjLd<lsAdjV2>(y + j) - ff * lsAdjLd<lsAdjV2>(x + j));
   if (j < n) y[j] -= f * x[j];
 }
+// y += a * x, n at run time (y and x do not overlap)
+static inline void lsAdjAxpy(int n, double *y, double a, const double *x) {
+  const lsAdjV2 aa = lsAdjV2{} + a;
+  int j = 0;
+  for (; j + 2 <= n; j += 2) lsAdjSt<lsAdjV2>(y + j, lsAdjLd<lsAdjV2>(y + j) + aa * lsAdjLd<lsAdjV2>(x + j));
+  if (j < n) y[j] += a * x[j];
+}
 // the row p >= k with the largest |M[p][k]|; mx its magnitude
 static inline int lsAdjPivot(const double *M, int n, int k, double &mx) {
   int p = k; mx = fabs(M[k * n + k]);
@@ -4129,6 +4136,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rxMemAssign(adjointSweep, ssYb, T, 0.0); rxMemAssign(adjointSweep, ssAb, T, 0.0);
         rxMemAssign(adjointSweep, ssKb, (size_t)sN * T, 0.0);
         double *Yb = ssYb.data(), *ab = ssAb.data();
+        const bool input = mq != NULL && Q != NULL && nRun != 0 && jl.perLive(*Q);   // (an infusion that moves runs)
         for (size_t nn = std::min(R->nStep(), sHi); nn >= sLo + 1; --nn) {
           const size_t ns = nn - 1; const double h = R->h[ns];
           for (int c = 0; c < T; ++c) Yb[c] = nu[c];
@@ -4140,14 +4148,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const double *Js = Jt + (ns * sN + i) * strd, *kb = &ssKb[(size_t)i * T];
             jtX(P, kb, Js, ab);
             if (mq != NULL) quadX(P, 1.0, kb, Js, *mq);
-            if (mq != NULL && Q != NULL) jl.quadPer(*Q, nRun, nSet, [&](int k, int s) { return valZ(P, kb, k, s); });
+            if (input) jl.quadPer(*Q, nRun, nSet, [&](int k, int s) { return valZ(P, kb, k, s); });
             if (rows) { pr.setW(&R->a[(ns * sN + i) * (size_t)nBase]); pairQ(P, kb, 1.0, 0, pr.e1, 0, Js + nJ); }
-            for (int c = 0; c < T; ++c) Yb[c] += ab[c];
+            lsAdjAxpy(T, Yb, 1.0, ab);
             for (int js = 0; js < i; ++js) {
               const double aij = Tb.A[i * sN + js];
-              if (aij == 0.0) continue;
-              double *kbj = &ssKb[(size_t)js * T]; const double ha = h * aij;
-              for (int c = 0; c < T; ++c) kbj[c] += ha * ab[c];
+              if (aij != 0.0) lsAdjAxpy(T, &ssKb[(size_t)js * T], h * aij, ab);
             }
           }
           for (int c = 0; c < T; ++c) nu[c] = Yb[c];
