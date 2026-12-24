@@ -10002,11 +10002,11 @@ struct rxAdjPerRec {
     for (size_t e = 0; e < ev.size(); ++e)
       for (size_t c = 0; per.ev[e].end && c < D.size(); ++c) D[c] += ev[e].z[c] - ev[e].y[c];
   }
-  // the boluses at the end of the interval that the start of the search, a state c marked in cur, holds already
+  // the boluses of the interval that the start of the search holds already: those into a state that it did not reset (cur)
   template <class En> void held(const std::vector<char> &cur, En &&entry) const {
     for (size_t e = ev.size(); e-- > 0;) {
       const rxAdjPer::Ev &v = per.ev[e];
-      if (v.end && v.e >= 0 && v.c >= 0 && v.c < (int)cur.size() && cur[v.c]) entry(ev[e], v.e);
+      if (v.sw == 0 && v.e >= 0 && v.c >= 0 && v.c < (int)cur.size() && cur[v.c]) entry(ev[e], v.e);
     }
   }
   // a lagged interval must close on the state it started from (the periodic solution): a mismatch means that the

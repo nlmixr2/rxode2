@@ -749,6 +749,26 @@ rxTest({
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
   })
 
+  test_that("a steady-state bolus whose search stops early, with and without a lag", {
+    # (the search starts from a state that holds the first dose)
+    for (.x in list(.tjF, paste0(.tjF, .tjL))) {
+      .d <- c("eta.F", if (grepl("alag", .x)) "eta.lag")
+      .r <- .tjBoth(
+        paste0(.tjOne, .x),
+        .d,
+        c("tcl", "tF", .d),
+        .tjEv(et(amt = 50, cmt = "cent") |> et(amt = 60, time = 0.6, cmt = "cent", ss = 1, ii = 6)),
+        fd = TRUE,
+        fwd2 = FALSE,
+        me = c(.tjM, "ros4s", "radauiia5s"),
+        minSS = 2L,
+        maxSS = 3L
+      )
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+    }
+  })
+
   test_that("a steady-state dose while a compartment is off", {
     .off <- et(amt = 100, cmt = "depot") |> et(amt = 0, time = 1, cmt = "-depot", evid = 2)
     for (.s in 1:2) {
