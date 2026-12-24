@@ -89,7 +89,8 @@ rxTest({
       .y <- function(n, d) {
         p[n] <- p[n] + d
         .s <- .tjSolve(.m, p, ev, ...)
-        sum(.C * as.matrix(.s[.s$time %in% tobs, .st]))
+        # (after a reset that restarts time the times come back with a rounding error)
+        sum(.C * as.matrix(.s[round(.s$time, 8) %in% tobs, .st]))
       }
       .h <- 2e-3
       .r$fd <- vapply(
