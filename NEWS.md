@@ -2,6 +2,12 @@
 
 ## Deprecations
 
+- The whole steady-state cycle now reads the covariates of the dose's own
+  record, also `cmt(0)` at that record. Before, `cmt(0)` read them as the
+  record before left them, and a record at the dose's time with another value
+  could supply part of a steady-state infusion. An `evid_()` pushed dose,
+  which has no record, reads the values at its own time for the whole cycle.
+
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -2179,6 +2185,7 @@
 - A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
   many doses as a plain lagged bolus; it gave one too few, which changed the
   result when `minSS == maxSS` or `maxSS` was reached (#2891).
+
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated

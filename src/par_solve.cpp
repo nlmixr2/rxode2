@@ -4409,6 +4409,40 @@ static void rxDelaySSSolve(int *neq, double *yp, double xp, double xout,
                            rx_solving_options *op, rx_solving_options_ind *ind,
                            int eff, void *ctx);
 
+// The integration of a steady-state cycle reads the covariates of the dose's own
+// record, as linCmt() and doseAtRecord do; by time alone a record sharing the
+// dose's time supplied them.  f(), rate(), dur() and alag() keep their own read
+// times.  Sorted position of that record while handleSS() runs, else -1.
+static thread_local int rxSsCovRec = -1;
+
+// A pushed (evid_()) dose has no values of its own: the ones at its time are
+// read once and kept for the whole cycle
+struct ssRecCovScope {
+  rx_solving_options_ind *ind;
+  int old, oldIn;
+  ssRecCovScope(rx_solving_options_ind *ind_, int id, int i) :
+    ind(ind_), old(rxSsCovRec), oldIn(ind_->_update_par_ptr_in) {
+    if (ind->idx < 0) return;
+    if (ind->ix[i] < ind->n_all_times_orig) {
+      rxSsCovRec = i;
+    } else {
+      _update_par_ptr(NA_REAL, id, ind->rx ? ind->rx : &rx_global, i);
+      ind->_update_par_ptr_in = 1;
+    }
+  }
+  ~ssRecCovScope() { rxSsCovRec = old; ind->_update_par_ptr_in = oldIn; }
+};
+
+// Holds that record's covariates over one integration
+struct ssCovHold {
+  rx_solving_options_ind *ind;
+  int old;
+  ssCovHold(rx_solving_options_ind *ind_) : ind(ind_), old(ind_->recCovPos) {
+    if (rxSsCovRec >= 0) ind->recCovPos = rxSsCovRec + 1;
+  }
+  ~ssCovHold() { ind->recCovPos = old; }
+};
+
 static inline void solveWith1Pt(int *neq,
                                 int *BadDose,
                                 double *InfusionRate,
@@ -4422,6 +4456,7 @@ static inline void solveWith1Pt(int *neq,
                                 t_update_inis u_inis,
                                 void *ctx){
   int idid = 1;
+  ssCovHold ssCov(ind);
   // Per-individual effective neq under neqOverride; allocations are still
   // sized for op->neq, only stepping uses the smaller stride.
   int eff = rxEffNeq(ind, op);
@@ -6345,10 +6380,23 @@ extern "C" int *rxSsRestarted(void) {
   return &restarted;
 }
 
-extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp) {
+// x(0) at a steady-state record reads that record's covariates, as at a reset
+// (handleEvid3()); inis() would reload them at t = 0.  A pushed record has no
+// values of its own and is read at its time.
+static inline void inisAtRecord(rx_solving_options_ind *ind, int id, double *yp,
+                                t_update_inis u_inis) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int old = ind->_update_par_ptr_in;
+  _update_par_ptr(ind->idx >= 0 ? NA_REAL : getAllTimes(ind, ind->idx), id, rx, ind->idx);
+  ind->_update_par_ptr_in = 1;
   rxDrawKeySet(ind, ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, RX_DRAW_INIS);
-  update_inis(id, yp);
+  u_inis(id, yp);
   rxDrawKeyClear(ind);
+  ind->_update_par_ptr_in = old;
+}
+
+extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp) {
+  inisAtRecord(ind, id, yp, update_inis);
 }
 
 // x(0) at the steady-state record rec, unless handle_evid() already set it before
@@ -6358,9 +6406,7 @@ static inline void ssInisRecord(rx_solving_options_ind *ind, int rec, int *neq, 
   bool dosed = _ssInisBeforeDose(op, getEvid(ind, rec));
   if (dosed && !(op->ssReset && !doSS2)) return;
   double keep = dosed ? yp[ind->cmt] : 0.0;
-  rxDrawKeySet(ind, rec, RX_DRAW_INIS);
-  u_inis(neq[1], yp); // Update initial conditions @ current time
-  rxDrawKeyClear(ind);
+  inisAtRecord(ind, neq[1], yp, u_inis);
   if (dosed) yp[ind->cmt] = keep;
 }
 
@@ -6421,6 +6467,7 @@ void handleSS(int *neq,
   if (((ind->wh0 == EVID0_SS2  || isSsLag ||
         ind->wh0 == EVID0_SS) &&
        curIi > 0) || ind->wh0 == EVID0_SSINF) {
+    ssRecCovScope ssRecCov(ind, neq[1], *i);
     int oldIdx = ind->idx, oldIxds = ind->ixds;
     int ignoreDoses[4];
     ignoreDoses[0] = ignoreDoses[1] = ignoreDoses[2] = ignoreDoses[3] = -1;
