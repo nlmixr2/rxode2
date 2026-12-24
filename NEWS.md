@@ -720,6 +720,10 @@
 
 ## Bug fixes
 
+- The `ros4s`, `ros43s` and `radauiia5s` adjoints read the stages at the two ends of a step
+  inside the step.  With a right-hand side that switches on a data record (`(t > 1)`) the
+  step next to the switch mixed both sides, and the error was of first order in the step.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment
