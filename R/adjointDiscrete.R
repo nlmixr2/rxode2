@@ -513,7 +513,12 @@
 #'   Without `vjp` as well (the expansion liblsodaadj reverses through `jacComp`) no derivative
 #'   block is an lhs: the dose and initial-condition blocks are rows of `jacComp$h2` (nonzero
 #'   entries only, rows `.rxAdjDoseRow` + block), and the one marker lhs is
-#'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3).
+#'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with `stiffSp`).
+#' @param stiffSp with `stiff`, `jac = FALSE`, `slots = FALSE` and no `vjp`: the one-step stiff methods
+#'   (`"ros4s"`, `"radauiia5s"`, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
+#'   companion too (`jacComp$h2`, the second derivatives of the equations with respect to a state and a
+#'   state or parameter), like `"liblsodaadj"` reads its Jacobian: the expansion then has no derivative
+#'   table as an lhs and no `df()/dy()` line.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].
@@ -544,7 +549,8 @@
   outputs = character(0),
   hess = FALSE,
   jac = TRUE,
-  outputs1 = character(0)
+  outputs1 = character(0),
+  stiffSp = FALSE
 ) {
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
@@ -602,7 +608,13 @@
   # df()/dy() lines so codegen fills calc_jac; the sens block is zero (d/dt==0)
   # and the solver zero-inits the Jacobian, so it stays 0.
   .jacLines <- character(0)
-  if (isTRUE(stiff)) {
+  # stiffSp: the Jacobian and its derivatives are rows of the Jacobian companion, not lines of the model
+  .spStiff <- isTRUE(stiffSp) && isTRUE(stiff) && identical(jac, FALSE) && !isTRUE(slots) && !isTRUE(vjp)
+  # (its companion holds dJ/dtheta, dJ/dy and the `outputs1` gradients: no pair block, and so no `hvp` outputs)
+  if (.spStiff && length(hvp)) {
+    stop("`stiffSp` does not take `hvp`; give output gradients with `outputs1`", call. = FALSE)
+  }
+  if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
         .je <- .fromSE(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"))
@@ -911,7 +923,10 @@
   .jpLines <- character(0)
   .jyLines <- character(0)
   .jdLines <- character(0)
-  if (isTRUE(stiff)) {
+  if (.spStiff && .hasDelayAdj) {
+    stop("`stiffSp` does not cover a model with delay()", call. = FALSE)
+  }
+  if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
         .dfx <- .rxAdjointGet(.model, "rx__df_", .st[i], "_dy_", .st[j], "__")
@@ -947,7 +962,7 @@
   # [drate], [dx0]; the carried output columns follow
   # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
   # stages then go through the VJP companion (.rxAdjointVjpModel())
-  .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
+  .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && (!isTRUE(stiff) || .spStiff))
   # companion-only expansion (liblsodaadj's small-block reversal): the dose and initial-condition blocks are
   # rows of the Jacobian companion (their nonzero entries), not lhs; the marker's second number says which exist
   .sp <- !.jac && !isTRUE(vjp)
@@ -955,7 +970,7 @@
   .spMask <- 0L
   if (.sp) {
     .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines)
-    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]))
+    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]) + (if (.spStiff) 16L else 0L))
     .dose <- do.call(
       rbind,
       lapply(seq_along(.bl), function(.b) {
@@ -1072,8 +1087,8 @@
     fxOff = if (.jac) 0L else -1L,
     fpOff = if (.jac) .ns * .ns else -1L,
     dfOff = if (length(.dfLines)) .denseN else -1L,
-    jpOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np else -1L,
-    jyOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
+    jpOff = if (isTRUE(stiff) && !.spStiff) .ns * .ns + 2L * .ns * .np else -1L,
+    jyOff = if (isTRUE(stiff) && !.spStiff) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
     tauOff = if (.hasDelayAdj) .afterStiff + .ns * .ns else -1L,
     dtauOff = if (.hasDelayAdj) .afterStiff + 2L * .ns * .ns else -1L,
@@ -1104,7 +1119,28 @@
         .st,
         .fxE,
         .fpE,
-        if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
+        if (.spStiff) {
+          # dJ/dtheta and dJ/dy: the second derivatives of each equation over (state, state or parameter)
+          .tn <- .rxAdjointHvpText(
+            .model,
+            .st,
+            calcSens,
+            outputs = character(0),
+            hess = .ns,
+            tensor = TRUE,
+            outputs1 = outputs1,
+            calcSens = calcSens
+          )
+          # (the output gradients' rows, 2 ns + nOut + output, are kept whole:
+          # an engine forms the covers of output seeds)
+          .kp <- which(.tn$u < .ns | .tn$row >= 2L * .ns)
+          .tn[c("row", "u", "r", "val")] <- lapply(.tn[c("row", "u", "r", "val")], function(.v) .v[.kp])
+          # (the entries as expressions, when they are shared, are kept with their rows)
+          if (!is.null(.tn$se)) {
+            .tn$se <- .tn$se[.kp]
+          }
+          c(.tn, list(dep = logical(length(calcSens))))
+        } else if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
           c(
             .rxAdjointHvpText(
               .model,
@@ -1262,16 +1298,18 @@
     }
     as.name(.nm)
   }
-  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)=([^=].*)$"
+  # (`name~rhs`, a shared sub-expression's line, too: an exp() of parameters inside a sum with a state is hoisted)
+  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)([=~])([^=].*)$"
   .out <- vapply(
     lines,
     function(.l) {
       .m <- regmatches(.l, regexec(.re, .l))[[1L]]
-      if (length(.m) != 3L) {
+      if (length(.m) != 4L) {
         return(.l)
       }
-      .e <- tryCatch(parse(text = .m[3L], keep.source = FALSE)[[1L]], error = function(e) NULL)
-      if (is.null(.e)) {
+      .e <- tryCatch(parse(text = .m[4L], keep.source = FALSE)[[1L]], error = function(e) NULL)
+      if (is.null(.e) || (.m[3L] == "~" && .isC(.e))) {
+        # (a `~` line of parameters alone is a cached statement of rxode2 itself)
         return(.l)
       }
       .n0 <- length(.defs)
@@ -1279,7 +1317,7 @@
       if (is.name(.e) || length(.defs) == .n0 && identical(.r, .e)) {
         return(.l)
       }
-      paste0(.m[2L], "=", .txt(.r))
+      paste0(.m[2L], .m[3L], .txt(.r))
     },
     character(1),
     USE.NAMES = FALSE
@@ -1886,7 +1924,9 @@
   # long straight-line code: -O1 compiles faster and runs as fast as the default -O3 (debug info stays: never -g0)
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  .m <- rxode2(.txt)
+  # the parser writes the companion's Jacobian and second-derivative slots as plain outputs
+  .Call(`_rxode2_rxAdjCompParseSet`, TRUE, PACKAGE = "rxode2")
+  .m <- tryCatch(rxode2(.txt), finally = .Call(`_rxode2_rxAdjCompParseSet`, FALSE, PACKAGE = "rxode2"))
   .p2 <- rxModelVars(.m)$params
   if (!identical(.p2[seq_along(.par)], .par)) {
     stop("the VJP companion's parameters do not match the model's", call. = FALSE)
@@ -2026,12 +2066,15 @@
 #'   (an ss = 2 bolus with a modeled `alag()`, and with a modeled `f()`,
 #'   one-step methods), `tangentCopiesOneStep` (the tangent copies of a moving
 #'   infusion window: net-zero, stop-only and over the source's window, and
-#'   the grouped ss infusion on `dop853s`; one-step methods), `etaLagInfRetrans`
+#'   the grouped ss infusion on `dop853s`; one-step methods), `tangentCopiesRadau`
+#'   (`radauiia5s` transposes those jumps through df/dy at the start of the step, exact on a
+#'   nonlinear model), `etaLagInfRetrans`
 #'   (an eta in `alag()` of a fixed infusion when the table is translated again by
 #'   a model that declares the split: the bolus copies are not doubled),
 #'   `etaFRateDurTied` (stops of the tangent copies of one window that close within
-#'   rounding are one time), `etaRateDurSs2` (an eta in a modeled `rate()` /
-#'   `dur()` of an `ss = 2` infusion: the tangent states were right already, the
+#'   rounding are one time), `rateDurSsStiff` (a steady-state infusion with a modeled `rate()` / `dur()` on the stiff
+#'   one-step methods `ros4s` and `radauiia5s`, which refused it before), `etaRateDurSs2` (an eta in a modeled
+#'   `rate()` / `dur()` of an `ss = 2` infusion: the tangent states were right already, the
 #'   seeded sweep refused the record; the added regimen's own steady state is
 #'   superposed on the state, so the costate before the dose passes unchanged and
 #'   the added part is transposed as the `ss = 1` window; first-order gradients
@@ -2040,15 +2083,19 @@
 #'   `ssInfusionThreads` (the sensitivities of a steady-state infusion with an eta
 #'   in its rate or duration do not depend on the number of threads), `cmtOff`
 #'   (compartment-off / on and EVID 7 records have first-order and pair rows),
+#'   `sweepMultFdep` (the sweep reverses a multiply record on a compartment whose `f()` reads a direction),
 #'   `lagSsClassic` (an `ss = 1` / `ss = 2` dose in classic EVID form into a
 #'   compartment with a modeled `alag()`: the whole record lands at its lagged
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
-#'   moved by a modeled `alag()` has its lag term; both engines)
+#'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
+#'   only a direction the solve carries: a tangent a pruned layout drops is zero)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
     ss2 = TRUE,
+    sweepMultFdep = TRUE,
     lagSs = TRUE,
     lagAddl = TRUE,
     rateDurSs = TRUE,
@@ -2061,13 +2108,16 @@
     lagSsInfOneStep = TRUE,
     ss2LagOneStep = TRUE,
     tangentCopiesOneStep = TRUE,
+    tangentCopiesRadau = TRUE,
     etaLagInfRetrans = TRUE,
     etaFRateDurTied = TRUE,
     etaRateDurSs2 = TRUE,
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
+    rateDurSsStiff = TRUE,
     lagSsClassic = TRUE,
-    lagSsInf = TRUE
+    lagSsInf = TRUE,
+    sweepLagPairs = TRUE
   )
 }
 
@@ -2602,6 +2652,13 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .undo
 }
 
+## the adjoint methods whose engine is a one-step discrete one (every adjoint code but liblsodaadj and the CVODES ones)
+.rxAdjointOneStepMethods <- function() {
+  .t <- odeMethodToInt(NULL)
+  .a <- names(.t)[.t >= 200L]
+  .a[!(.a == "liblsodaadj" | startsWith(.a, "cvode"))]
+}
+
 #' Seeded scalar adjoint (one reverse sweep per subject)
 #'
 #' Entry of the seeded adjoint: solves an adjoint-expanded model (built by
@@ -2837,7 +2894,26 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .seed <- NULL
   if (!is.null(pairs)) {
-    .tan <- pairs$tan
+    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures:
+    # the pair rows would be NaN
+    .meth <- .dots$method
+    if (
+      is.character(.meth) &&
+        length(.meth) == 1L &&
+        .meth %in% .rxAdjointOneStepMethods() &&
+        length(pairs$par) > 0L # (output seeds without directions: the one-step engines form their covers)
+    ) {
+      stop(
+        sprintf(
+          paste0(
+            "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\""
+          ),
+          .meth
+        ),
+        call. = FALSE
+      )
+    }
+    .tan <- if (is.null(pairs$tan)) integer(0) else pairs$tan
     if (!is.matrix(.tan)) {
       .tan <- matrix(.tan, nrow = length(pairs$par))
     }
@@ -2966,6 +3042,21 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .ret$pair <- .pg$pair
   }
   .ret
+}
+
+#' Select the plain solvers' step control for the one-step 's' methods
+#'
+#' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
+#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
+#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal
+#'   runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover
+#'   sets); `2` also drops dop853s' stability cap (tests only).  `FALSE` (default) keeps every driver and every sum
+#'   as it was (identical results); `NULL` only reports.
+#' @return the previous setting
+#' @keywords internal
+#' @noRd
+.rxOneStepCtl <- function(on = NULL) {
+  .Call(`_rxode2_rxOneStepCtl`, if (is.null(on)) NULL else as.integer(on), PACKAGE = "rxode2")
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
@@ -3164,6 +3255,58 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     )
   }
   invisible(NULL)
+}
+
+#' Do the one-step adjoint engines form the covers of output seeds?
+#'
+#' The one-step engines (`"dop853s"`, `"ros4s"`, `"radauiia5s"`, ...) take the K sets of a seeded sweep as output seeds
+#' (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`) like `"liblsodaadj"`: the cover and the explicit
+#' terms of each set are formed from the Jacobian companion's output gradients.  A caller that seeds outputs
+#' (nlmixr2est's `adjointGrad`) checks for this function.
+#' @return `TRUE`
+#' @keywords internal
+#' @noRd
+.rxAdjointOneStepOutputSeeds <- function() TRUE
+
+#' The one-step and liblsoda adjoint methods next to the plain solvers they reverse
+#'
+#' For the rule that the solver the user chooses is the one that runs forward and backward: an adjoint
+#' solve of `method = "dop853"` is `"dop853s"`, and so on (`"liblsoda"` is `"liblsodaadj"`).  One row per
+#' adjoint method whose plain solver exists.
+#' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
+#'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
+#'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
+#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
+#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
+#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
+#'   predicted step is carried across intervals, not the plain solver's controller;
+#'   `"own"`: liblsoda's own steps)
+#' @keywords internal
+#' @noRd
+.rxAdjointMethodMap <- function() {
+  .t <- odeMethodToInt(NULL)
+  .n <- names(.t)
+  .a <- .n[.t >= 200L]
+  .p <- ifelse(.a == "liblsodaadj", "liblsoda", sub("s$", "", .a))
+  .k <- .p %in% .n[.t < 200L]
+  .a <- .a[.k]
+  .p <- .p[.k]
+  .code <- as.integer(.t[.a])
+  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53", "radauiia5")
+  data.frame(
+    method = .p,
+    adjoint = .a,
+    code = .code,
+    exact = TRUE,
+    stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
+    companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
+    steps = ifelse(
+      .p == "dop853",
+      "plain",
+      ifelse(.p == "ros4", "embedded", ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried")))
+    ),
+    stringsAsFactors = FALSE
+  )
 }
 
 #' How a model uses the dose history, from the flags the parser saved
