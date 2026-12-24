@@ -10047,6 +10047,8 @@ struct rk4s_ss1Ev {
   adjSsSearch search; bool prior = false, skipOk = false;
   int infCmt = -1;                          // the compartment of a constant infusion
   rk4sTanEng *te = NULL;                    // the solve's dosing records
+  // the steady state itself: the state that the record leaves, its tangents without the term of the lag
+  const double *steady() const { return pr.y0.empty() ? y.data() : pr.y0.data(); }
 };
 // the interval of E from the state y (its end out), with the method T
 static void rk4sSsRecord(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int cSub, int eff,
@@ -10489,12 +10491,12 @@ struct rk4sSsIc {
     {
       rk4sSsPathScope sc(ind, effM);
       rk4sNewindScope _ni(ind, E.rec);
-      rk4sModelF(ind, cSub, effM, nBase, 0.0, E.y.data(), f.data(), wy, wd);
+      rk4sModelF(ind, cSub, effM, nBase, 0.0, E.steady(), f.data(), wy, wd);
     }
     f[E.infCmt] += E.search.rate;
     for (int i = 0; i < nBase; ++i) if (rest[i]) f[i] = 0.0;
     luSolve(J, nBase, piv, f.data());
-    return rk4sSsNear(op, E.y.data(), f.data(), nBase);
+    return rk4sSsNear(op, E.steady(), f.data(), nBase);
   }
   // the constant steady state's term of the costate lam (none of it on a rest state): -(J^-T lam)' df/dp into mu
   void contT(const rk4s_ss1Ev &E, const double *J, const double *FP, const int *piv, const double *lam,
@@ -10543,6 +10545,7 @@ struct rk4sSsIc {
     if (_rxAdjLagDydt == NULL || (int)E0.y.size() < nBase) return false;
     rk4s_ss1Ev E = E0;
     std::vector<double> Y(E0.y.begin(), E0.y.begin() + nBase);
+    if (E.kind == 2) std::copy_n(E0.steady(), nBase, Y.begin());
     rxAdjAssign(S, rowsSize(keep), 0.0);
     if (E.kind == 2) return contRows(cSub, ind, op, Ascratch, E, Y, S, keep);
     std::vector<double> A(nfx), b(nfp), D(nBase, 0.0), end;
@@ -10787,13 +10790,13 @@ struct rk4sSsIc {
     fxOffM = fxOff; fpOffM = fpOff; effM = eff;
     jpOffM = op->adjJpOff; jyOffM = op->adjJyOff;
   }
-  // continuous-infusion steady state at E.y: S = -J^{-1} df/dp
+  // continuous-infusion steady state: S = -J^{-1} df/dp
   void interiorContS(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
                      const rk4s_ss1Ev &E, rxAdjVec &S) {
     std::vector<double> J(nfx), FP(nfp); std::vector<int> piv(nBase); std::vector<char> rest;
     {
       rk4sNewindScope _ni(ind, E.rec);
-      rk4s_eval_jac(cSub, 0.0, E.y.data(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, J.data(), FP.data());
+      rk4s_eval_jac(cSub, 0.0, E.steady(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, J.data(), FP.data());
     }
     if (!contFactor(J.data(), piv.data(), rest) || rk4sSsAny(rest) ||
         !contNear(cSub, ind, op, E, J.data(), piv.data(), rest)) {
@@ -10870,7 +10873,7 @@ struct rk4sSsIc {
       rxMemAssign(adjointSweep, contPiv, nBase, 0);
       {
         rk4sNewindScope _ni(ind, E.rec);   // (its newind, clock and on flags)
-        rk4s_eval_jac(cSub, 0.0, E.y.data(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, FXc.data(),
+        rk4s_eval_jac(cSub, 0.0, E.steady(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, FXc.data(),
                       contFP.data());
       }
       contBad = !contFactor(FXc.data(), contPiv.data(), contRest) || rk4sSsAny(contRest) ||

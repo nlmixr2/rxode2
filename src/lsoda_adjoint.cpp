@@ -3202,8 +3202,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     const lsSsScope _ni(ind, R.rec, sp);
     const bool flat = _lsSsKind == 2 && !jl.flatMoves(R.per);   // (a duration of ii that moves: a period)
-    if (flat) lsSsContInit(R, sp, xk, _lsSsT, ssY0, nBase);
-    if ((flat && R.per.sh < 0) || ssY0 == NULL || !op->adjoint || ssFx < 0 || nBase <= 0 || _lsSsKind == 0) return true;
+    if ((flat && R.per.sh < 0) || ssY0 == NULL || !op->adjoint || ssFx < 0 || nBase <= 0 || _lsSsKind == 0) {
+      if (flat) lsSsContInit(R, sp, xk, _lsSsT, ssY0, nBase);
+      return true;
+    }
     if (!flat && !(R.per.ii > 0.0)) {
       rk4sRefuse(op, ind, nBase, np, sensOff, "the interval of a steady-state dose was not recorded");
       return false;
@@ -3214,6 +3216,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (flat) R.per.ev.clear(), R.per.ii = 0.0;   // (only the state it leaves, for the lag)
     R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, !R.path,
              PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
+    if (flat) lsSsContInit(R, sp, xk, _lsSsT, R.y0.data(), nBase);   // (the tangents without the term of the lag)
     const int sN = R.ic.Tss.s;
     const size_t N = R.rec.nStep();
     R.mono = N > 0;
@@ -4321,7 +4324,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       auto ssContNear = [&](lsSsRecord &R) {
         const lsSsSnap &S = *R.snap;
         if (R.near != 0 || S.cmt < 0 || S.cmt >= nBase) return R.near >= 0;
-        std::vector<double> y(S.y0.begin(), S.y0.begin() + nBase), f(eff, 0.0), res(n, 0.0);
+        const std::vector<double> &Y0 = R.y0.empty() ? S.y0 : R.y0;
+        std::vector<double> y(Y0.begin(), Y0.begin() + nBase), f(eff, 0.0), res(n, 0.0);
         rxMemResize(adjointSweep, y, eff, 0.0);
         int neq2[2] = {eff, cSub};
         {
