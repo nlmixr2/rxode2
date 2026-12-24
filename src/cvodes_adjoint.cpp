@@ -118,9 +118,11 @@ struct cvFwdUser {   // forward RHS user data
 // F*amt; durMult is 1 (rate) or F*amt (dur); amtRaw is the dose before F.  A
 // fixed-rate/duration window (fixed) carries only the dF dual, weighted by dfW: the
 // raw rate over a fixed-dur window, the raw amount at a fixed-rate off boundary.
-// offSeq/offY: the off record's seq and evY slot.
+// offSeq/offY: the off record's seq and evY slot.  blk: offset of the window's
+// dR/dtheta and dF/dtheta rows of cmt (np each), read where its dose read them.
 struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
-                 int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; };
+                 int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
+                 double fOn = 1.0; };   // fOn: a fixed window's F at its dose
 
 // Index of the open window into cmt that a stop with start key `key` closes (see
 // rk4sInfusionStartKey()): the window with that key, else the most recent open
@@ -139,6 +141,7 @@ static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bo
 struct cvBwdUser {   // backward RHS user data
   const cvHist *hist; int cSub, nBase, np, eff, fxOff, fpOff, drateOff, dfOff;
   const std::vector<cvInfus> *infus;   // for the in-window forcing quadrature
+  const double *infBlk = NULL;         // the windows' dR/dF rows (cvInfus::blk)
   rxAdjRecCtx *cx = NULL;              // on flags / dose history of each history segment
   std::vector<double> A, yq;
   double *lhs;
@@ -214,15 +217,14 @@ static void cvB_infusForcing(cvBwdUser *u, double t, N_Vector B, N_Vector Bd) {
     const cvInfus &F = (*u->infus)[w];
     if (t < F.tOn - 1e-12 || t > F.tOff + 1e-12) continue;
     double lc = NV_Ith_S(B, F.cmt);
+    const double *blk = &u->infBlk[F.blk];   // read at the dose, not at t
     if (u->drateOff >= 0 && !F.fixed) {   // dR/dtheta = durMult * drate
-      const double *drate = &u->lhs[u->drateOff];
-      for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -F.durMult * drate[F.cmt * np + p] * lc;
+      for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -F.durMult * blk[p] * lc;
     }
     // a dur() or fixed-dur rate also moves with a modeled F
     if (u->dfOff >= 0 && F.isDur && F.tOff < R_PosInf && F.tOff > F.tOn) {
-      const double *dF = &u->lhs[u->dfOff];
       double dfm = F.fixed ? F.dfW : F.amtRaw / (F.tOff - F.tOn);
-      for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -dfm * dF[F.cmt * np + p] * lc;
+      for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -dfm * blk[np + p] * lc;
     }
   }
 }
@@ -447,7 +449,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // an additive bolus (type 0, factor = raw amt) follows it with its
   // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F,
   // or a replace's or multiply's value before F; pre: a multiply's y[cmt]-.
-  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; };
+  // w: a type 7's window in infusRec.
+  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1; };
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
@@ -493,6 +496,20 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // modeled rate, duration or bioavailability windows are not reconstructed
   // past it; offRefused: before the record is applied
   std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
+  // each window's dR/dtheta and dF/dtheta rows of its cmt, read at its dose's time,
+  // newind and state (the forward solve reads rate()/dur()/f() there)
+  rxAdjHeapVec infBlk;
+  auto infusBlk = [&](cvInfus &W, double t, const double *yNow) {
+    W.blk = (int)infBlk.size();
+    rxAdjResize(infBlk, infBlk.size() + 2 * (size_t)np, 0.0);
+    double *A = fu.A.data();
+    for (int q = 0; q < eff; ++q) A[q] = 0.0;
+    for (int q = 0; q < nBase; ++q) A[q] = yNow[q];
+    calc_lhs(cSub, t, A, ind->lhs);
+    double *b = &infBlk[W.blk];
+    if (op->adjDrateOff >= 0) std::copy_n(&ind->lhs[op->adjDrateOff + W.cmt * np], np, b);
+    if (op->adjDfOff >= 0) std::copy_n(&ind->lhs[op->adjDfOff + W.cmt * np], np, b + np);
+  };
   auto offRefused = [&](int c, double t, const double *yNow) {
     bool running = ind->InfusionRate[c] != 0.0;
     for (size_t w = 0; !running && w < infusRec.size(); ++w)
@@ -704,6 +721,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           W.amt = getModeledInfusionAmt(ind, _infusOnRaw, _infusOnCmt, yp);
           if (W.isDur) W.durMult = W.amt;
         }
+        infusBlk(W, xout, yp);   // dR/dF rows read with the dose in the dose history, as rate()/dur() read them
         _infusOnCmt = -1;
       }
       if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
@@ -718,7 +736,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           double _f = getAmt(ind, ind->id, _lagRateCmt, 1.0, xout, yp);
           if (_f != 0.0 && _dR > 0.0) {
             cvInfus _w = {xout, R_PosInf, _lagRateCmt, _dR, 0.0, 0.0, 0.0, _isDur};
-            _w.fixed = true; _w.dfW = _isDur ? getDose(ind, _lagRateRaw) : 0.0; _w.key = _lagRateKey;   // the raw rate
+            _w.fixed = true; _w.dfW = _isDur ? getDose(ind, _lagRateRaw) : 0.0; _w.key = _lagRateKey; _w.fOn = _f;   // dfW: the raw rate
+            infusBlk(_w, xout, yp);
             infusRec.push_back(_w);
           } else if (_f != 0.0) {
             int _wi = cvInfusCloseIdx(infusRec, _lagRateCmt, true, _isDur, _lagRateKey);
@@ -730,7 +749,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               // F stretches the window's data-time length (handleInfusionItem()): t_off moves by it times dF
               if (!_isDur) {
                 double _d0 = rk4sFOnlyD0(ind, _lagRateRaw);
-                F.dfW = -_dR * (_d0 > 0.0 ? _d0 : (xout - F.tOn) / _f);
+                F.dfW = -_dR * (_d0 > 0.0 ? _d0 : (xout - F.tOn) / F.fOn);   // fOn: the F of the window's dose
               }
             }
           }
@@ -771,6 +790,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   bu.hist = &hist; bu.cSub = cSub; bu.nBase = nBase; bu.np = np; bu.eff = eff;
   bu.fxOff = op->adjFxOff; bu.fpOff = op->adjFpOff; bu.lhs = ind->lhs;
   bu.drateOff = op->adjDrateOff; bu.dfOff = op->adjDfOff; bu.infus = &infusRec; bu.cx = &cx;
+  bu.infBlk = infBlk.data();
   // an event's terms read the model with the record state just after it
   auto cxEv = [&](const cvEvent &ev) {
     cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
@@ -788,7 +808,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     const cvInfus &F = infusRec[w];
     if (F.tOff == R_PosInf || F.R == 0.0 || (F.fixed && F.isDur)) continue;
     evJumps.push_back({F.tOff, F.cmt, 7, F.fixed ? 0.0 : -(F.amt / F.R) * F.durMult,
-                       F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw)});
+                       F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw), 0.0, (int)w});
   }
 
   N_Vector B = N_VNew_Serial(nAug, sunctx);
@@ -951,22 +971,16 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -fac * dlag[c * np + p] * lc;
         } else {                                                       // ty==7: infusion off-boundary
           // mu += -(F*amt/R)*durMult * dR/dtheta * lambda_c(t_off) (factor), plus
-          // amtRaw*dF/dtheta*lambda_c for rate(), whose t_off = t_on + F*amt/R (raw).
-          double *yq = bu.yq.data(), *A = bu.A.data();
+          // amtRaw*dF/dtheta*lambda_c for rate(), whose t_off = t_on + F*amt/R (raw);
+          // both blocks as the window's dose read them.
           const cvEvent &ev = evJumps[segEv[s]];
-          if (ev.y >= 0) std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
-          else hist.interp((double)te, yq);
-          for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
-          for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-          calc_lhs(cSub, (double)te, A, ind->lhs);
-          double fac = evJumps[segEv[s]].factor, lc = NV_Ith_S(B, c);
+          const double *blk = &infBlk[infusRec[ev.w].blk];
+          double fac = ev.factor, lc = NV_Ith_S(B, c);
           if (op->adjDrateOff >= 0 && fac != 0.0) {
-            const double *drate = &ind->lhs[op->adjDrateOff];
-            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += fac * drate[c * np + p] * lc;
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += fac * blk[p] * lc;
           }
-          if (op->adjDfOff >= 0 && evJumps[segEv[s]].raw != 0.0) {
-            const double *dF = &ind->lhs[op->adjDfOff]; double raw = evJumps[segEv[s]].raw;
-            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += raw * dF[c * np + p] * lc;
+          if (op->adjDfOff >= 0 && ev.raw != 0.0) {
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += ev.raw * blk[np + p] * lc;
           }
         }
         if (CVodeReInit(bmem, (sunrealtype)te, B) < 0) { bok = 0; break; }
