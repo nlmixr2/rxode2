@@ -6085,7 +6085,9 @@ static inline bool ssModeledStopKept(rx_solve *rx, rx_solving_options_ind *ind, 
 
 // handleEvid1() re-read the running modeled infusions before handleSS() started
 // the kept one at its dose's rate: re-read it after the record at sorted
-// position i again, as a dose that is not steady state is (rxode2#2629)
+// position i again, as a dose that is not steady state is (rxode2#2629).  An
+// event-sensitivity solve with nonmem = TRUE runs it too: the next record's
+// rate() is read here, and esSsReread() stops the solve when it differs
 static inline void ssModeledStopReread(rx_solve *rx, rx_solving_options_ind *ind, int i,
                                        double *yp) {
   if (updateModeledRates(rx, ind, i, yp, ind->InfusionRate)) ind->mainSorted = 0;
@@ -7150,7 +7152,7 @@ void handleSS(int *neq,
       }
       ind->doSS = 0;
       ind->ixds = oldIxds; ind->idx = oldIdx;
-      if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
+      if (keepStop || (_rxEsActive && rx->nonmem)) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
     };
     // a modeled rate() that f() = 0 gives no time is not a bolus either
@@ -7299,7 +7301,7 @@ void handleSS(int *neq,
         if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
       }
       ind->doSS=0;
-      if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
+      if (keepStop || (_rxEsActive && rx->nonmem)) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
       return;
     } else if (dur == 0) {
@@ -7870,7 +7872,7 @@ void handleSS(int *neq,
     // }
     ind->doSS=0;
     ind->ixds=oldIxds; ind->idx=oldIdx;
-    if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
+    if (keepStop || (_rxEsActive && rx->nonmem)) ssModeledStopReread(rx, ind, *i, yp);
   }
   updateExtraDoseGlobals(ind);
 }

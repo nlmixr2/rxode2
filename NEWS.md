@@ -2,13 +2,6 @@
 
 ## Deprecations
 
-- Forward event sensitivities of all orders now follow a modeled `rate()` /
-  `dur()` that changes while its infusion runs (a covariate, the time or the
-  state), as the plain solve does since #1586; before, a solve with sensitivities
-  (and so a fit) kept the rate of the dose.  Where the rate changes in a
-  steady-state regimen, in a `linCmt()` compartment or, with `nonmem = TRUE`,
-  where another infusion stops, the solve stops with an error.
-
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -16,6 +9,13 @@
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
 
 ## New features
+
+- Forward event sensitivities of all orders now follow a modeled `rate()` /
+  `dur()` that changes while its infusion runs (a covariate, the time or the
+  state), as the plain solve does since #1586; before, a solve with sensitivities
+  (and so a fit) kept the rate of the dose.  Where the rate changes in a
+  steady-state regimen, in a `linCmt()` compartment or, with `nonmem = TRUE`,
+  where another infusion stops, the solve stops with an error.
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
@@ -716,6 +716,9 @@
   the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
+
+- Third-order event sensitivities are correct where a `nonmem = TRUE` infusion
+  starts at the time of another compartment's lagged dose.
 
 * Forward event sensitivities (`eventSens = "jump"`) are now right when `alag()`
   depends on a parameter only through `delay()` and `f()` reads the dose times;

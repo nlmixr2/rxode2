@@ -101,6 +101,106 @@ rxTest({
     })
   }
 
+  test_that("a re-read at a lagged dose reads the state with its total derivatives", {
+    sr <- paste("rate(central) <- tr*(30+0.2*central)/X; alag(central) <- tl;", kel)
+    sd <- paste("dur(central) <- td*(3+0.02*central)*X/3; alag(central) <- tl;", kel)
+    bolus <- .ev(
+      c(0, 0.5, 1, 2, 3, 6),
+      c(1, 1, 0, 0, 0, 0),
+      c(50, 100, 0, 0, 0, 0),
+      c(0, -1, 0, 0, 0, 0),
+      c(4, 4, 2, 1, 1.5, 1)
+    )
+    for (nonmem in c(FALSE, TRUE)) {
+      .check(sr, c(tr = 1, tl = 0.4), d1, nonmem = nonmem)
+      .checkHigh(sr, c(tr = 1, tl = 0.4), d1, nonmem = nonmem)
+      .check(sd, c(td = 1, tl = 0.4), d2, nonmem = nonmem)
+      .checkHigh(sd, c(td = 1, tl = 0.4), d2, nonmem = nonmem)
+      .check(sr, c(tr = 1, tl = 0.4), bolus, nonmem = nonmem)
+      .checkHigh(sr, c(tr = 1, tl = 0.4), bolus, nonmem = nonmem)
+    }
+  })
+
+  test_that("a first re-read after another record reads f() as the infusion's start did", {
+    ft <- paste("f(central) <- exp(tf)*(1+0.1*t); alag(central) <- tl;", rate)
+    fx <- paste("f(central) <- exp(tf)*X/4; alag(central) <- tl;", rate)
+    bolus <- .ev(
+      c(0, 0.5, 1, 2, 3, 6),
+      c(1, 1, 0, 0, 0, 0),
+      c(100, 10, 0, 0, 0, 0),
+      c(-1, 0, 0, 0, 0, 0),
+      c(4, 4, 2, 1, 1, 1)
+    )
+    p <- c(tr = 1, tf = 0.1, tl = 0.4)
+    for (nonmem in c(FALSE, TRUE)) {
+      .check(ft, p, bolus, nonmem = nonmem)
+      .checkHigh(ft, p, bolus, nonmem = nonmem)
+      .check(fx, p, bolus, nonmem = nonmem, covsInterpolation = "linear")
+    }
+  })
+
+  test_that("a re-read keeps the deferred jumps of another dose", {
+    two4 <- paste(
+      "d/dt(depot) <- -0.5*depot; d/dt(central) <- 0.5*depot - 0.05*central;",
+      "alag(depot) <- tl; alag(central) <- tl; rate(central) <- tr*50/X;"
+    )
+    d <- .ev(
+      c(0, 0, 1, 2, 6),
+      c(1, 1, 0, 0, 0),
+      c(100, 100, 0, 0, 0),
+      c(0, -1, 0, 0, 0),
+      c(4, 4, 2, 1, 1)
+    )
+    d$CMT <- c("depot", "central", "central", "central", "central")
+    for (nonmem in c(FALSE, TRUE)) {
+      .checkHigh(two4, c(tr = 1, tl = 0.4), d, nonmem = nonmem)
+    }
+  })
+
+  test_that("a re-read at a dose record with alag() = 0 does not move with its lag", {
+    n <- c("tr", "tl", "tz")
+    two4 <- paste(
+      "d/dt(depot) <- -0.5*depot; d/dt(central) <- 0.5*depot - 0.05*central;",
+      "alag(depot) <- tz; alag(central) <- tl; rate(central) <- tr*50/X;"
+    )
+    s <- rxode2(two4, calcSens = n, calcSens2 = n, calcSens3 = n)
+    d <- .ev(
+      c(0, 1, 2, 3, 6),
+      c(1, 1, 0, 0, 0),
+      c(100, 50, 0, 0, 0),
+      c(-1, 0, 0, 0, 0),
+      c(4, 2, 1, 1, 1)
+    )
+    d$CMT <- c("central", "depot", "central", "central", "central")
+    p <- c(tr = 1, tl = 0.4, tz = 0)
+    for (nonmem in c(FALSE, TRUE)) {
+      sens <- .solve(s, p, d, nonmem = nonmem)
+      # tr and tl against central differences at alag(depot) = 0
+      for (v in c("tr", "tl")) {
+        up <- dn <- p
+        up[v] <- p[v] + 1e-5
+        dn[v] <- p[v] - 1e-5
+        fd <- (.solve(s, up, d, nonmem = nonmem)$central - .solve(s, dn, d, nonmem = nonmem)$central) / 2e-5
+        expect_equal(sens[[paste0("rx__sens_central_BY_", v, "__")]], fd, tolerance = 1e-5)
+      }
+      # tz from above: a negative lag does not exist
+      above <- .solve(s, c(tr = 1, tl = 0.4, tz = 1e-7), d, nonmem = nonmem)
+      expect_equal(
+        sens$rx__sens_central_BY_tz__[sens$time > 1.5],
+        above$rx__sens_central_BY_tz__[above$time > 1.5],
+        tolerance = 1e-5
+      )
+    }
+  })
+
+  test_that("a rate() of the time is re-read without any covariate", {
+    d <- d1
+    d$X <- NULL
+    for (r in c("tr*(30+5*t)", "tr*(30+5*time)")) {
+      .check(paste0("rate(central) <- ", r, "; ", kel), c(tr = 1), d)
+    }
+  })
+
   test_that("rateAtDoseTime / durAtDoseTime = TRUE keep the sensitivities of the dose's rate", {
     s <- rxode2(rate, calcSens = "tr")
     d <- d1
@@ -113,18 +213,26 @@ rxTest({
 
   test_that("a steady-state infusion stops the solve only when its rate changes while it runs", {
     s <- rxode2(rate, calcSens = "tr", calcSens2 = "tr")
-    ss <- data.frame(
-      ID = 1,
-      TIME = c(0, 1, 2, 3, 6),
-      EVID = c(1, 0, 0, 0, 0),
-      AMT = c(100, 0, 0, 0, 0),
-      RATE = c(-1, 0, 0, 0, 0),
-      SS = c(1, 0, 0, 0, 0),
-      II = c(24, 0, 0, 0, 0),
-      X = 4
-    )
-    expect_error(rxSolve(s, c(tr = 1), ss), NA)
-    ss$X <- c(4, 2, 1, 1, 1)
-    expect_error(rxSolve(s, c(tr = 1), ss))
+    ss <- .ev(c(0, 1, 2, 3, 6), c(1, 0, 0, 0, 0), c(50, 0, 0, 0, 0), c(-1, 0, 0, 0, 0), 4)
+    ss$SS <- c(1, 0, 0, 0, 0)
+    ss$II <- c(24, 0, 0, 0, 0)
+    change <- ss
+    change$X <- c(4, 2, 1, 1, 1)
+    # the next record, read with nonmem = TRUE, is after the infusion ends
+    late <- .ev(c(0, 8, 12), c(1, 0, 0), c(100, 0, 0), c(-1, 0, 0), c(4, 2, 2))
+    late$SS <- c(1, 0, 0)
+    late$II <- c(24, 0, 0)
+    # a reset ends the infusion before the covariate changes
+    reset <- .ev(c(0, 1, 1, 2, 3), c(1, 3, 1, 0, 0), c(100, 0, 10, 0, 0), c(-1, 0, 0, 0, 0), c(4, 4, 4, 2, 2))
+    reset$SS <- c(1, 0, 0, 0, 0)
+    reset$II <- c(24, 0, 0, 0, 0)
+    for (method in c("liblsoda", "lsoda", "dop853", "dop5", "ros4", "bs")) {
+      expect_error(rxSolve(s, c(tr = 1), ss, method = method), NA)
+      expect_error(rxSolve(s, c(tr = 1), change, method = method))
+      expect_error(rxSolve(s, c(tr = 1), late, method = method, nonmem = TRUE))
+      expect_error(rxSolve(s, c(tr = 1), reset, method = method), NA)
+    }
+    # dense output integrates across observations
+    expect_error(rxSolve(s, c(tr = 1), change, method = "dop853", dense = TRUE))
   })
 })
