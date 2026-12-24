@@ -785,8 +785,9 @@
   interval of a lagged bolus.  A constant state keeps the derivative of its initial value under a continuous infusion,
   and an ignored copy of a split bolus no longer drops the steady state's term.
   A lagged steady-state infusion longer than `ii` into a compartment with a modeled `f()`, a constant one too, or with a
-  modeled `rate()` / `dur()`, is now refused by every adjoint method (it gave wrong values), also at a lag of 0 or of a
-  multiple of `ii`.
+  modeled `rate()` / `dur()`, gave wrong values; `liblsodaadj`, `dop853s`, `ros4s` and `radauiia5s` now reverse it, also
+  at a lag of 0 or of a multiple of `ii`, and with an `f()` that reads the time at a lag longer than `ii`.  A
+  steady-state infusion exactly as long as `ii` with a modeled lag of 0 no longer gets a term of that lag.
 
 - A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
   (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()` or with `lag()` of such a

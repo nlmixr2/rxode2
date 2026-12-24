@@ -196,8 +196,10 @@ rxTest({
     for (.i in meths) {
       .a <- suppressWarnings(rxSolveAdjointRk4(txt, ev, p, names(p), .i, atol = 1e-11, rtol = 1e-11, ...))
       for (.n in names(p)) {
+        .at <- function(h) .s(base::replace(p, .n, p[[.n]] + h))
         .h <- 1e-4 * abs(p[[.n]])
-        .fd <- (.s(base::replace(p, .n, p[[.n]] + .h)) - .s(base::replace(p, .n, p[[.n]] - .h))) / (2 * .h)
+        # (a lag of 0 only moves up)
+        .fd <- if (.h > 0) (.at(.h) - .at(-.h)) / (2 * .h) else (4 * .at(1e-4) - .at(2e-4) - 3 * .at(0)) / 2e-4
         .g <- .a[[paste0("rx__sens_central_BY_", .n, "__")]]
         expect_lt(max(abs(.g - .fd)) / max(1, abs(.fd)), tol, label = paste(.i, .n))
       }
@@ -349,14 +351,7 @@ rxTest({
     )
   })
 
-  # the refusal's text: rxode2 prints a declined subject and a solve error, but not where messages are caught (testthat)
-  .said <- function(expr) {
-    local_mocked_bindings(rxSuppressMsg = function() invisible(NULL), .package = "rxode2")
-    rxode2::rxSetSilentErr(0L)
-    paste(capture.output(try(suppressWarnings(expr), silent = TRUE)), collapse = " ")
-  }
-
-  test_that("a lagged steady-state infusion longer than ii with a modeled f() is refused by name", {
+  test_that("a lagged steady-state infusion longer than ii with a modeled f() follows its interval", {
     .txt <- function(f) {
       paste0(
         "d/dt(depot) = -ka*depot\nf(depot) = ",
@@ -364,7 +359,7 @@ rxTest({
         "\nalag(depot) = al\nd/dt(central) = ka*depot*base - 0.3*central\nd/dt(base) = 0\nbase(0) = exp(tb)"
       )
     }
-    .ev <- et(amt = 100, rate = 6.25, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    .ev <- et(amt = 100, rate = 6.25, cmt = "depot", ii = 12, ss = 1) |> et(.obs + 0.03)
     # an f() that reads nothing too; a lag of 0 and a multiple of ii
     for (f in c("fd", "0.8")) {
       for (al in c(0, 0.7, 12)) {
@@ -372,31 +367,35 @@ rxTest({
         if (f == "0.8") {
           .p <- .p[-2]
         }
-        expect_match(
-          .said(.a <- rxSolveAdjointRk4(.txt(f), .ev, .p, names(.p), "liblsodaadj")),
-          "lagged steady-state infusion that overlaps itself"
-        )
-        expect_true(all(is.na(.a[["rx__sens_central_BY_ka__"]])))
-        for (.m in c("dop853s", "ros4s")) {
-          expect_match(
-            .said(rxSolveAdjointRk4(.txt(f), .ev, .p, names(.p), .m)),
-            "steady-state dose into a compartment with a lag time"
-          )
-        }
+        .checkAs(.txt(f), .p, .ev, meths = c("liblsodaadj", "dop853s", "ros4s"), ssAtol = 1e-12, ssRtol = 1e-12)
       }
     }
   })
 
-  test_that("a lagged steady-state infusion longer than ii with a modeled rate is refused at a lag of ii", {
+  test_that("a lagged steady-state infusion longer than ii with a modeled rate, at a lag of ii", {
     .txt <- "d/dt(depot) = -ka*depot\nrate(depot) = rt\nalag(depot) = al\nd/dt(central) = ka*depot - 0.3*central"
-    .p <- c(ka = 1.2, rt = 6.25, al = 12)
-    .ev <- et(amt = 100, rate = -1, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
-    expect_match(
-      .said(.a <- rxSolveAdjointRk4(.txt, .ev, .p, names(.p), "liblsodaadj")),
-      "adjoint sensitivities declined"
-    )
-    expect_true(all(is.na(.a[["rx__sens_central_BY_ka__"]])))
-    expect_match(.said(rxSolveAdjointRk4(.txt, .ev, .p, names(.p), "dop853s")), "solve error")
+    .ev <- et(amt = 100, rate = -1, cmt = "depot", ii = 12, ss = 1) |> et(.obs + 0.03)
+    .checkAs(.txt, c(ka = 1.2, rt = 6.25, al = 12), .ev, meths = c("liblsodaadj", "dop853s", "ros4s"))
+  })
+
+  test_that("a lagged steady-state infusion whose f() reads the time, with a lag longer than ii", {
+    # (the starts that the solve pushes have the one rate it read where the regimen lands)
+    .txt <- "d/dt(depot) = -ka*depot\nf(depot) = 1 + 0.3*fd*sin(t)\nalag(depot) = al\nd/dt(central) = ka*depot - 0.3*central"
+    .p <- c(ka = 1.2, fd = 0.7, al = 9.6)
+    for (.dur in c(1.6, 10.4)) {
+      .ev <- et(amt = 100, dur = .dur, cmt = "depot", ii = 8, ss = 1) |> et(c(.obs, 20) + 0.03)
+      .checkAs(.txt, .p, .ev, meths = c("liblsodaadj", "dop853s", "ros4s"))
+    }
+  })
+
+  test_that("a steady-state infusion as long as ii with an estimated lag of 0", {
+    # (the infusion before it ends as it starts: the lag moves both)
+    .txt <- "d/dt(depot) = -ka*depot\nf(depot) = fd\nalag(depot) = al\nd/dt(central) = ka*depot - 0.3*central"
+    .p <- c(ka = 1.2, fd = 0.8, al = 0)
+    for (ss in 1:2) {
+      .ev <- et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, dur = 8, cmt = "depot", ii = 8, ss = ss)
+      .checkAs(.txt, .p, .ev |> et(c(4, 7, 9, 13, 20) + 0.03), meths = c("liblsodaadj", "dop853s", "ros4s"))
+    }
   })
 
   test_that("an accumulator of an accumulator: every period of the search is reversed", {

@@ -464,11 +464,11 @@ struct rxAdjRecList {
     }
     W.push_back(w); stopOf.push_back(stop); runs.push_back(1);
   }
-  // one of the infusions that the steady state of h, at time t, left running: a fixed duration's f() is read where the
-  // regimen lands, not at the record
+  // one of the infusions of the steady state of h, from the time t on: all have the one rate that the solve read.  A
+  // fixed duration's f() is read where the regimen lands, not at the record or (a lag longer than ii) at this start
   void openSs(const rxAdjHit &h, int kind, double t) {
     open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur);
-    if (h.ss.lag > 0.0 && W.back().atLand) W.back().tRead = t + h.ss.lag;
+    if (h.ss.lag > 0.0 && W.back().atLand) W.back().tRead = h.t + h.ss.lag;
   }
   // the interval of the steady state of h, entry i, as entries
   void period(const rxAdjHit &h, int i) {
@@ -547,7 +547,8 @@ struct rxAdjRecList {
     }
     if (isCopy(on) || (stop >= 0 && isCopy(stop))) return false;
     R[i].c = c; R[i].sw = 1; R[i].win = (int)W.size(); R[i].lag = true;
-    open(c, kind, on, stop, R[i].t, h.after - h.rate, s != NULL ? s->ss.dur : stop < 0 ? 0.0 : timeOf(stop) - R[i].t);
+    if (s != NULL) openSs(*s, kind, R[i].t);
+    else open(c, kind, on, stop, R[i].t, h.after - h.rate, stop < 0 ? 0.0 : timeOf(stop) - R[i].t);
     return true;
   }
   // entry i is the stop of the first infusion into c that runs to the raw record key
@@ -619,13 +620,14 @@ struct rxAdjRecList {
   void leaves(const rxAdjHit &h, int i, int kind) {
     const double t = R[i].t;
     // One that lasts ii: the one before it ends as it starts.  The solve goes on at the constant rate and pushes no
-    // such stop (it does for a longer multiple of ii), but it moves with the duration.  With a lag they meet at the
-    // lagged start, where the solve does not stop: nothing moves there with the lag alone
+    // such stop (it does for a longer multiple of ii), but it moves with the duration, and with the lag as the next
+    // start does.  With a lag they meet at the lagged start, where the solve does not stop: nothing moves there with
+    // the lag alone
     const bool full = h.ss.full != 0, ends = full && h.ss.lag == 0.0;
     for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
       openSs(h, kind, t);
     if (ends) stopFirst(added(i, -1, 0), h.c, h.ss.stop);
-    if (!full && startsNow(h, t)) added(i, h.c, 1);   // one of them starts at this very time, and moves with the lag
+    if ((ends || !full) && startsNow(h, t)) added(i, h.c, 1);   // one of them starts at this very time, and moves with the lag
   }
   // whether the regimen of h starts an infusion at the time t of the record (a lag of whole intervals) that the solve
   // did not push but left running.  (Without the lag flag, a record in classic form lands at its lagged time as a
