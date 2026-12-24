@@ -2253,7 +2253,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       {
         // the stop of the F-only copy of a modeled-rate infusion (an eta in f()): a bolus f(T) amt at the stop (the start does nothing)
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-        if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase && rxIiFOnly(getIi(ind, ind->ix[i]))) {
+        if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase &&
+            !lsTanCmtIs(lsTanCmt, _cmt) && rxIiFOnly(getIi(ind, ind->ix[i]))) {
           double amt = getDoseM1(ind, ind->ix[i]);
           int ni = 2 - (i == _first);
           evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
