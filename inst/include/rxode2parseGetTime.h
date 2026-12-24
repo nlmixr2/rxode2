@@ -685,8 +685,9 @@ static inline int esSsRunning(rx_solve *rx, rx_solving_options_ind *ind, int on,
   if (wh0 == EVID0_REGULAR || !modeledStopIgnored(ind, on)) return 0;
   double tOn = ind->timeThread[on], tOff = ind->all_times[on + 1];
   if (tOn > tNow || tOff < tNow || isSameTime(tOff, tNow)) return 0;
-  // a longer infusion than ii is pushed by the plain solve, too
-  return tOff - tOn < getIi(ind, on) && -ind->dose[on + 1] > 0;
+  // a longer infusion than ii is pushed by the plain solve, too (one of ii is not)
+  double ii = getIi(ind, on);
+  return (tOff - tOn < ii || isSameTime(tOff - tOn, ii)) && -ind->dose[on + 1] > 0;
 }
 
 // The sensitivities cannot follow a re-read in the periodic steady-state regimen:
