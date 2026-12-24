@@ -10723,7 +10723,7 @@ struct rk4sSsIc {
     for (int k = 0; k < nBase; ++k) nu[k][k] = 1.0;
     if (!backSkip(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (!pathBack(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
-    if (head && !backHead(cSub, ind, op, Ascratch, H, E.lagCmt, E.search.start, nu, mu)) return false;
+    if (head && !backHead(cSub, ind, op, Ascratch, H, E, nu, mu)) return false;
     pathRows(cSub, ind, op, E, Y, unread, path, nu, mu, S);
     return true;
   }
@@ -10817,12 +10817,14 @@ struct rk4sSsIc {
     }
     return true;
   }
-  // the stretch H from y before a lagged bolus's periods, transposed: its end moves against the lag
+  // the stretch H from the start of E's search before a lagged bolus's periods, transposed: its end moves against the
+  // lag.  The start holds the first dose (unless it was reset), and with it that dose's f() term
   bool backHead(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
-    rk4s_ss1Ev &H, int lagCmt, const std::vector<double> &y, std::vector<std::vector<double> > &nu,
+    rk4s_ss1Ev &H, const rk4s_ss1Ev &E, std::vector<std::vector<double> > &nu,
     std::vector<std::vector<double> > &mu) {
     std::vector<double> end, f(nBase); rxAdjVec wy, wd;
-    if (!recordFrom(cSub, ind, op, H, y, end)) return false;
+    const int lagCmt = E.lagCmt;
+    if (!recordFrom(cSub, ind, op, H, E.search.start, end)) return false;
     Period P;
     loadPeriod(cSub, ind, op, Ascratch, H, P);
     rxMemResize(adjointSweep, end, effM, 0.0);
@@ -10833,7 +10835,11 @@ struct rk4sSsIc {
     P.haveF = makeLagForce(cSub, ind, op, H.rec, lagCmt, 0, 0.0, std::vector<size_t>(1, H.rec.nStep()), f, Ascratch,
                            P.F);
     P.fCmt = -1;
-    for (int k = 0; k < nBase; ++k) backPeriod(P, -1, nu[k], mu[k]);
+    const int held = lagCmt >= 0 && lagCmt < nBase && E.search.current[lagCmt] ? lagCmt : -1;
+    for (int k = 0; k < nBase; ++k) {
+      backPeriod(P, -1, nu[k], mu[k]);
+      addFTerm(1, held, E.lagAmtRaw, nu[k], mu[k]);
+    }
     return true;
   }
   // the period recorded in E transposed on every costate, as the j-th of the sum (dosed: it starts after a dose, all

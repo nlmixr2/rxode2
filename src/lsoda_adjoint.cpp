@@ -4073,7 +4073,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           rk4sSsIc &I = R.head->ic;
           I.haveWsFC = lagCmt >= 0 && I.makeLagForce(cSub, ind, op, R.head->rec, lagCmt, 0, 0.0,
             std::vector<size_t>(1, R.head->rec.nStep()), f, scr, I.wsFC);
-          I.wsFCmt = -1;
+          // (the start holds the first dose, unless it was reset, and with it that dose's f() term)
+          if (I.wsFCmt >= 0 && !(I.wsFCmt < (int)S.search.current.size() && S.search.current[I.wsFCmt])) I.wsFCmt = -1;
         }
         auto reset = [&]() { R.W.clear(); used = 0; keep = true; return true; };
         return R.way.follow(op, from, D.data(), nBase, rate, R.unB, S.y0, next, reset);
@@ -4145,7 +4146,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           back(*W, (int)(N - q) + (left ? 1 : 0),
                q > 0 || (c >= 0 && c < (int)S.search.current.size() && S.search.current[c]), nu);
         }
-        if (R.head) back(*R.head, (int)N + 1, false, nu);
+        if (R.head) back(*R.head, (int)N + 1, true, nu);
         return true;
       };
       // f() with the solve's own things put back: the companion's values, the lhs, the regimen handoff and the rates

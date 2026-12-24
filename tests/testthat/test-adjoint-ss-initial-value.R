@@ -362,4 +362,13 @@ rxTest({
       expect_error(suppressWarnings(rxSolveAdjointRk4(.txt, .ev, .p, names(.p), .m)))
     }
   })
+
+  test_that("the first dose of a lagged steady-state bolus's search keeps its f() term", {
+    .txt <- "d/dt(depot) = -ka*depot\nf(depot) = fd\nalag(depot) = al\nd/dt(central) = ka*depot - k*central"
+    .p <- c(ka = 1.2, k = 0.1, fd = 0.74, al = 0.9)
+    .ev <- et(amt = 60, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    # stopped early, and next to an accumulator
+    .checkAs(.txt, .p, .ev, ssMethod = "iterate", minSS = 2, maxSS = 3)
+    .checkAs(paste0(.txt, "\nd/dt(auc) = central"), .p, .ev, ssMethod = "iterate", minSS = 2, maxSS = 3)
+  })
 })
