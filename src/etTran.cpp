@@ -1824,6 +1824,23 @@ static inline std::string etTransModeledCheckList(const std::map<int, int>& m,
   return ret;
 }
 
+// infusionInto(cmt, target): cmt holds nothing, so a replace (evid 5) or multiply
+// (evid 6) record on it would not act on the target; refuse it
+static inline void etTransInfusionIntoCheck(List &mv, std::vector<int> &evid, std::vector<int> &cmtF) {
+  IntegerVector infInto = mvIntByName(mv, "infusionInto");
+  if (infInto.size() < 2) return;
+  for (int j = 0; j < (int)evid.size(); ++j) {
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid[j], &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI != EVIDF_REPLACE && whI != EVIDF_MULT) continue;
+    for (int q = 0; q + 1 < infInto.size(); q += 2) {
+      if (infInto[q] == cmtF[j]) {
+        Rcpp::stop(_("replace (evid=5) and multiply (evid=6) records cannot address an 'infusionInto()' source; address its target"));
+      }
+    }
+  }
+}
+
 // R's warning() rather than Rf_warningcall(): with options(warn=2) the error
 // then unwinds as a C++ exception, so etTrans()'s allocations are freed
 static inline void etTransModeledCheckWarn1(const std::string& w) {
@@ -3812,6 +3829,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
   }
+  etTransInfusionIntoCheck(mv, evid, cmtF);
   // Dose-splitting directives: splitBolus() (bolus records), splitInfusion()
   // (infusion records), splitInfusionBolus() and splitBolusInfusion() (either).
   // Under the two mixed directives, a plain bolus record is split so the

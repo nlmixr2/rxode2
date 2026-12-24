@@ -3564,10 +3564,15 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
               "splitInfusion",
               "splitInfusionBolus",
               "splitBolusInfusion",
+              "infusionInto",
               "matExp",
               "indLin"
             )
         ) {
+          if (.fun == "infusionInto" && isEnv && is.environment(envir)) {
+            # carried with the d/dt() lines into every model built from them
+            assign("..ddt", c(envir$..ddt, paste0(deparse1(x), ";")), envir = envir)
+          }
           return(NULL)
         }
         if (.fun %in% c("printf", "Rprintf", "print")) {
