@@ -65,6 +65,10 @@
   an `infusionInto()` source, and declares `dur()` or `rate()`, its own modeled
   infusion, so one bolus record feeds two zero-order paths with their own
   modeled durations (#2393).
+- `addSecondAbsorption(type = "zero")` now builds a zero-order second path on a
+  model whose first path is zero-order (`addZeroOrderAbs()`), which used to be
+  refused: the second duration (`tk02`) is on an input port `depot2` that
+  `infusionInto()` delivers into the central compartment (#2393).
 - `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
   parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state

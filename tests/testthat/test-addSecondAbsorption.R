@@ -191,6 +191,60 @@ rxTest({
     )
   })
 
+  test_that("addSecondAbsorption adds a zero-order second path to a zero-order first path", {
+    res <- suppressWarnings(addZeroOrderAbs(res0)) |>
+      addSecondAbsorption(type = "zero", delay = "lag")
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    # the second duration is on the input port depot2, delivered into central
+    expect_true("infusionInto(depot2, central)" %in% .lines)
+    expect_true("splitInfusionBolus(central, central, depot2)" %in% .lines)
+    expect_equal(modelExtract(res, "dur(central)"), "dur(central) <- tk0")
+    expect_equal(modelExtract(res, "dur(depot2)"), "dur(depot2) <- tk02")
+    expect_equal(modelExtract(res, "f(central)"), "f(central) <- fCentral")
+    expect_equal(modelExtract(res, "f(depot2)"), "f(depot2) <- 1 - fCentral")
+    expect_equal(modelExtract(res, "lag(depot2)"), "lag(depot2) <- lagDepot2")
+    expect_true(all(c("ltk0", "ltk02", "llagDepot2") %in% res$iniDf$name))
+
+    # F1 of the dose infuses over tk0, 1-F1 over tk02 after the lag
+    e <- rxode2::et(time = 0, amt = 100, cmt = "central") |>
+      rxode2::et(c(1, 3, 4, 8, 24, 48))
+    s <- as.data.frame(expect_no_warning(rxode2::rxSolve(
+      res,
+      e,
+      params = c(
+        lcl = log(0.1),
+        lvc = log(10),
+        ltk0 = log(4),
+        ltk02 = log(6),
+        llagDepot2 = log(2),
+        logitfCentral = logit(0.7),
+        propSd = 0.5
+      )
+    )))
+    kel <- 0.01
+    f1 <- 0.7
+    cZero <- function(t, amt, dur, tlag = 0) {
+      r <- amt / dur
+      tt <- pmax(t - tlag, 0)
+      ifelse(tt <= dur, r / kel * (1 - exp(-kel * tt)), r / kel * (exp(-kel * (tt - dur)) - exp(-kel * tt)))
+    }
+    .t <- c(1, 3, 4, 8, 24, 48)
+    expect_equal(
+      s$central[match(.t, s$time)],
+      cZero(.t, 100 * f1, 4) + cZero(.t, 100 * (1 - f1), 6, 2),
+      tolerance = 1e-6
+    )
+    expect_true(all(s$depot2 == 0))
+    # a user-chosen second duration name is kept
+    res2 <- suppressWarnings(addZeroOrderAbs(res0)) |>
+      addSecondAbsorption(type = "zero", tk0 = "tkSecond")
+    expect_equal(modelExtract(res2, "dur(depot2)"), "dur(depot2) <- tkSecond")
+    # Monolix sequential oral0_oral0: the second path starts when the first ends
+    res3 <- convertAbsSequential(res)
+    expect_equal(modelExtract(res3, "lag(depot2)"), "lag(depot2) <- tk0")
+    expect_false("llagDepot2" %in% res3$iniDf$name)
+  })
+
   test_that("convertAbsForceLongerDelay ties a zero-order second path's central lag", {
     res <- res0 |>
       addLag(depot) |>
@@ -207,12 +261,6 @@ rxTest({
       res0 |> addSecondAbsorption(type = "zero", central = "nonexistent"),
       regexp = "nonexistent"
     )
-    # two modeled durations cannot share central
-    expect_error(
-      suppressWarnings(addZeroOrderAbs(res0)) |>
-        addSecondAbsorption(type = "zero"),
-      regexp = "two zero-order absorption routes"
-    )
     # the analytic transit() input only delays a bolus
     expect_error(
       res0 |> addSecondAbsorption(type = "zero", delay = "transit", transitType = "analytic"),
@@ -227,7 +275,7 @@ rxTest({
     # a model without a depot has no first-order first path to pair with
     expect_error(
       readModelDb("PK_2cmt_no_depot") |> addSecondAbsorption(type = "zero"),
-      regexp = "first-order first path"
+      regexp = "first-order or zero-order first path"
     )
     # dur(central) needs an ODE block, not linCmt()
     expect_error(
