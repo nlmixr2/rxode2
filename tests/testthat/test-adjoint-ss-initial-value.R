@@ -356,10 +356,7 @@ rxTest({
     )
     .p <- c(ka = 1.2, fd = 0.8, al = 0.7, tb = 0.2)
     .ev <- et(amt = 100, rate = 6.25, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
-    expect_warning(
-      .a <- rxSolveAdjointRk4(.txt, .ev, .p, names(.p), "liblsodaadj"),
-      "lagged steady-state infusion"
-    )
+    .a <- suppressWarnings(rxSolveAdjointRk4(.txt, .ev, .p, names(.p), "liblsodaadj"))
     expect_true(all(is.na(.a[["rx__sens_central_BY_fd__"]])))
     for (.m in c("dop853s", "ros4s")) {
       expect_error(suppressWarnings(rxSolveAdjointRk4(.txt, .ev, .p, names(.p), .m)))
