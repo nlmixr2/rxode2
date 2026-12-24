@@ -41,7 +41,18 @@ rxTest({
       .m <- rxode2(.modText(.c$line), calcSens = names(.p), calcSens2 = names(.p))
       .e <- .ev(.c$rate)
       .sv <- function(pp) {
-        .s <- as.data.frame(rxSolve(.m, pp, .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+        .s <- as.data.frame(rxSolve(
+          .m,
+          pp,
+          .e,
+          atol = 1e-12,
+          rtol = 1e-12,
+          atolSens = 1e-12,
+          rtolSens = 1e-12,
+          # higher orders cannot follow a rate that changes while it runs
+          rateAtDoseTime = TRUE,
+          durAtDoseTime = TRUE
+        ))
         .s[.s$time %in% .obs, ]
       }
       .s <- .sv(.p)
@@ -94,7 +105,9 @@ rxTest({
         atol = 1e-12,
         rtol = 1e-12,
         atolSens = 1e-12,
-        rtolSens = 1e-12
+        rtolSens = 1e-12,
+        rateAtDoseTime = TRUE,
+        durAtDoseTime = TRUE
       ))
       .last <- .s[.s$time == 240, ]
       .cols <- grep("^rx__sens_(depot|central)_BY_", names(.s), value = TRUE)

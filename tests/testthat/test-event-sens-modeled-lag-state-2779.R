@@ -39,7 +39,18 @@ rxTest({
     }
     .e <- et(.e, .obs)
     .sv <- function(pp) {
-      .s <- as.data.frame(rxSolve(.m, pp, .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+      .s <- as.data.frame(rxSolve(
+        .m,
+        pp,
+        .e,
+        atol = 1e-12,
+        rtol = 1e-12,
+        atolSens = 1e-12,
+        rtolSens = 1e-12,
+        # higher orders cannot follow a rate that changes while it runs
+        rateAtDoseTime = TRUE,
+        durAtDoseTime = TRUE
+      ))
       .s[.s$time %in% .obs, ]
     }
     .s <- .sv(.p)
