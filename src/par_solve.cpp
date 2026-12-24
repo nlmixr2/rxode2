@@ -6270,7 +6270,8 @@ void handleSS(int *neq,
   rx_solve *rx = &rx_global;
   _ssComp.clear();
   _ssInfComp.clear(); _ssInfLeadNetZero = false;
-  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0;   // reset adjoint ss handoffs
+  // reset adjoint ss handoffs
+  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0;
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0; _adjSSinfOver = 0; _adjSSinfOverNow = 0;
   _adjSSinfFixed = 0;
   int j;

@@ -38,7 +38,8 @@ struct rk4sTanEng : rk4sTan {
 
   rk4sTanEng(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int cSub_, int eff_, t_dydt dydt_,
              bool on_, bool rows_, const rxAdjTanLay &L) :
-    rx(rx_), op(op_), ind(ind_), cSub(cSub_), eff(eff_), nBase(op_->adjNbase), np(op_->adjNp), dydt(dydt_), on(on_), rows(rows_),
+    rx(rx_), op(op_), ind(ind_), cSub(cSub_), eff(eff_), nBase(op_->adjNbase), np(op_->adjNp), dydt(dydt_),
+    on(on_), rows(rows_),
     jl(rx_, op_, ind_, op_->adjNbase, L) {
     if (op->adjoint != 0) log.reset(new rxAdjLog::On(hits, ind));
     if (rows) cx.init(ind, op);
@@ -87,7 +88,8 @@ struct rk4sTanEng : rk4sTan {
     int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
     // a reset and a steady state are the engine's; what the latter ends is an entry behind those of the solve
     own = ev == 3 || rxAdjIsSs(wh0);
-    for (int e = n + (int)pushed.size(); own && ev != 3 && e < (int)jl.R.size(); ++e) if (jl.R[e].src == i && !jl.R[e].per) return e;
+    for (int e = n + (int)pushed.size(); own && ev != 3 && e < (int)jl.R.size(); ++e)
+      if (jl.R[e].src == i && !jl.R[e].per) return e;
     return i;
   }
   // takes what the list serves, or the solve did not apply, out of the engine's own records
@@ -131,15 +133,7 @@ struct rk4sTanEng : rk4sTan {
   const char *finish(size_t nStep, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
     log.reset();
     if (rows) jl.build(hits, eff, rxNewindFirst(ind) == 2, on); else jl.periods(hits);
-    if (!on) {
-      if (rows && !jl.P.empty()) {
-        if (jl.bad != NULL) return jl.bad;
-        entries();
-        table();
-      }
-      return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
-        "a dose pushed by the model during the solve moves the eta tangents";
-    }
+    if (!on) return ssOnly();
     if (jl.bad != NULL) return jl.bad;
     if (!jl.winOk && left) return
         "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
@@ -150,6 +144,16 @@ struct rk4sTanEng : rk4sTan {
     table();
     windows(nStep);
     return jl.declined(*this);
+  }
+  // a solve whose records do not go through the list: only its steady states do
+  const char *ssOnly() {
+    if (rows && !jl.P.empty()) {
+      if (jl.bad != NULL) return jl.bad;
+      entries();
+      table();
+    }
+    return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
+      "a dose pushed by the model during the solve moves the eta tangents";
   }
   void table() {
     if (op->adjDlagOff >= 0) jl.lag.build(ind, op, nBase, np, np - jl.L.nP, [&](double t, int i) -> const double * {
@@ -226,7 +230,9 @@ struct rk4sTanEng : rk4sTan {
   void addX(const double *d) { for (int j = 0; j < jl.L.ns; ++j) (*lam)[j] += d[j]; }
   void before(int i, std::vector<double> &y) const { y = pe != NULL ? pe->y : rec[i].y; }
   void after(int i, std::vector<double> &y) const { y = rec[rec[i].last].z; }
-  bool isOff(int i, int s, bool post) const { return pe == NULL && cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s)); }
+  bool isOff(int i, int s, bool post) const {
+    return pe == NULL && cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s));
+  }
   // runs g with the record of entry i current and snapshot k (on flags, dose history) on the subject
   template <class G> void at(int i, int k, G &&g) {
     const int idx0 = ind->idx, ni0 = ind->_newind, ev0 = ind->_atEventTime;

@@ -106,8 +106,11 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; int src = -1; double wT = 0.0; double t = 0.0;
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
-                   double ended = 0.0;   // type 10: the rate of the regimen's infusion that ends at the record (an entry of the list)
-                   bool shifted = false; // type 8: the state it leaves has the term of the lag (rxAdjPer), only the one before it is left
+                   // type 10: the rate of the regimen's infusion that ends at the record (an entry of the list)
+                   double ended = 0.0;
+                   // type 8: the state it leaves has the term of the lag (rxAdjPer), only that of the one before is
+                   // left
+                   bool shifted = false;
                    bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
                    int idx = -1;   // sorted position of the record whose alag() moves it
                    size_t n0 = 0;        // type 13: where the entries of its record begin
@@ -9888,7 +9891,8 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
 // continuous infusion) at the constant state y.  A window-start entry (step 0)
 // keeps only the bolus cmt/amtRaw, for the bioavailability term.
 #include "adjTanJump.h"
-// One recorded interval of a steady state, for every engine: its steps (rec, by the engine's own method or dop853), and for
+// One recorded interval of a steady state, for every engine: its steps (rec, by the engine's own method or dop853), and
+// for
 // each entry of rxAdjPer the step it comes before, the solve's time t, the state before (y) and after it (z), the
 // right-hand side (f, for the lag) and the Jacobian entries there (as the engine keeps them; only with etas in the
 // modifiers)
@@ -9899,9 +9903,35 @@ struct rxAdjPerRec {
   Ev sh;                      // the state the record leaves, for the entry of the lag
   std::vector<double> y0;     // the state the interval starts from: that one, its tangents without the term of the lag
   std::vector<double> yEnd;   // the state at the end, before the bolus that ends it
+  // the state y that the record leaves, for the entry of the lag; y goes on without the lag's term in its tangents
+  template <class Eng>
+  void leave(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rxAdjRecList &jl, int nBase,
+             std::vector<double> &y, Eng &&E) {
+    sh.step = 0; sh.t = per.shiftTime();
+    rxMemAssign(adjointSweep, sh.y, y.begin(), y.begin() + nBase); sh.z = sh.y;
+    rxMemAssign(adjointSweep, sh.f, neq[0], 0.0);
+    std::vector<double> x(y);
+    rxMemResize(adjointSweep, x, neq[0], 0.0);
+    jl.perRates(per, per.nSh, ind->InfusionRate);
+    dydt(neq, sh.t, x.data(), sh.f.data());
+    for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
+    if (jl.L.nP > 0) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; jl.perUnshift(per, sh.f.data(), y.data()); }
+  }
+  // the entry v at time t (e.step and e.t are set), on y
+  template <class Eng>
+  void pass(rx_solving_options_ind *ind, const rxAdjRecList &jl, const rk4s_rec &rec, int nBase, const rxAdjPer::Ev &v,
+            Ev &e, std::vector<double> &y, Eng &&E) {
+    rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
+    if (v.sw == 0 && v.c >= 0 && v.c < nBase)
+      y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
+    rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
+    if (v.e < 0 || jl.L.nP == 0) return;
+    jl.perJump(v.e, e.z.data());
+    std::copy(e.z.begin(), e.z.end(), y.begin());
+    if (v.sw != 0) { E.jac(e.t, e.y, e.J0); e.J1 = e.J0; }   // (a bolus needs none)
+  }
   // y: the state at the start in, at the end out; left: it is the one the record left (else one of the search, which no
-  // lag has moved).  E: isOff(s): state s is
-  // switched off in this steady state; jac(t, y, J)
+  // lag has moved).  E: isOff(s): state s is switched off in this steady state; jac(t, y, J)
   template <class Eng>
   void record(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int cSub, int eff, const rksTableau &T,
               const rxAdjRecList &jl, rk4s_rec &rec, std::vector<double> &y, bool left, Eng &&E) {
@@ -9919,18 +9949,7 @@ struct rxAdjPerRec {
       rks_step_interval(ind, op, dydt, neq, T, nAll, nBase, y.data(), t0, t0 + (to - t), &rec, scr);
       t = to;
     };
-    const bool eta = jl.L.nP > 0;
-    if (per.sh >= 0 && left) {
-      sh.step = 0; sh.t = per.shiftTime();
-      rxMemAssign(adjointSweep, sh.y, y.begin(), y.begin() + nBase); sh.z = sh.y;
-      rxMemAssign(adjointSweep, sh.f, eff, 0.0);
-      std::vector<double> x(y);
-      rxMemResize(adjointSweep, x, eff, 0.0);
-      jl.perRates(per, per.nSh, ind->InfusionRate);
-      dydt(neq, sh.t, x.data(), sh.f.data());
-      for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
-      if (eta) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; jl.perUnshift(per, sh.f.data(), y.data()); }
-    }
+    if (per.sh >= 0 && left) leave(ind, dydt, neq, jl, nBase, y, E);
     rxMemAssign(adjointSweep, y0, y.begin(), y.begin() + nBase);
     ev.clear(); yEnd.clear();
     for (const rxAdjPer::Ev &v : per.ev) {
@@ -9938,15 +9957,7 @@ struct rxAdjPerRec {
       if (v.end && yEnd.empty()) rxMemAssign(adjointSweep, yEnd, y.begin(), y.begin() + nBase);
       Ev e;
       e.step = rec.nStep(); e.t = per.clock(t);
-      rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
-      if (v.sw == 0 && v.c >= 0 && v.c < nBase)
-        y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
-      rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
-      if (v.e >= 0 && eta) {
-        jl.perJump(v.e, e.z.data());
-        std::copy(e.z.begin(), e.z.end(), y.begin());
-        if (v.sw != 0) { E.jac(e.t, e.y, e.J0); e.J1 = e.J0; }   // (a bolus needs none)
-      }
+      pass(ind, jl, rec, nBase, v, e, y, E);
       ev.push_back(e);
       n += v.sw;
     }
@@ -9976,14 +9987,17 @@ struct rxAdjPerRec {
   // recorded map is not the solve's own, and its fixed point would be wrong
   bool closes(const std::vector<double> &y) const {
     double dmax = 0.0, sc = 1e-300;
-    for (size_t j = 0; (per.lagged || per.sh >= 0) && j < y0.size(); ++j) { dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j])); }
+    for (size_t j = 0; (per.lagged || per.sh >= 0) && j < y0.size(); ++j) {
+      dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j]));
+    }
     return dmax <= 1e-3 * sc;
   }
   static constexpr const char *open = "the steady-state period of a lagged dose does not close on the record's state";
 };
 #include "rk4sTanJump.h"
 
-// A modeled steady-state infusion as long as ii or longer started the window infus.back() at the record at t (h: what its
+// A modeled steady-state infusion as long as ii or longer started the window infus.back() at the record at t (h: what
+// its
 // solve did): that window is one infusion's, and those of the earlier periods run into the window too, each at the rate
 // read at the dose.  The oldest one ends at the dose itself when the infusion lasts ii, the others by the stops the
 // steady-state solve pushed.
@@ -10268,7 +10282,8 @@ struct rk4sSsIc {
 
   // Rosenbrock transpose of one recorded ss period: muAcc += B^T nu, nu := M^T nu.
   // Mirrors ros_backward_fill's per-step stepT (core; no infusion/dose/DDE).
-  void rosPeriodT(const Period &Pr, std::vector<double> &nu, std::vector<double> &muAcc, size_t hi, size_t lo, int nRun) {
+  void rosPeriodT(const Period &Pr, std::vector<double> &nu, std::vector<double> &muAcc, size_t hi, size_t lo,
+                  int nRun) {
     const StiffPeriod &P = Pr.sp;
     std::vector<double> ybar(nBase), ubar(nBase), rhsbar(nBase), kb(sN*nBase), ftr(nBase);
     bool ft = !P.Ftx.empty();
@@ -10320,31 +10335,34 @@ struct rk4sSsIc {
   void stepsT(const Period &P, std::vector<double> &nu, std::vector<double> &muAcc, size_t hi, size_t lo, int nRun) {
     if (P.sp.rosen)      { rosPeriodT(P, nu, muAcc, hi, lo, nRun); return; }
     if (P.sp.implicitRK) { radauPeriodT(P, nu, muAcc, hi, lo, nRun); return; }
-    for (size_t nn = std::min(P.N, hi); nn > lo; --nn) {
-      size_t n = nn - 1; double h = P.E->rec.h[n];
-      for (int j = 0; j < nBase; ++j) Ybar[j] = nu[j];
-      for (int i = 0; i < sN; ++i) for (int j = 0; j < nBase; ++j) kbar[i*nBase+j] = h*Tss.b[i]*nu[j];
-      for (int i = sN-1; i >= 0; --i) {
-        const double *fx = &P.FXs[i][n*nfx], *fp = &P.FPs[i][n*nfp]; const double *kb = &kbar[i*nBase];
-        for (int j = 0; j < nBase; ++j) {
-          double v = 0; for (int q = 0; q < nBase; ++q) v += fx[q*nBase+j]*kb[q];
-          abar[j] = v;
-        }
-        for (int p = 0; p < np; ++p) {
-          double v = 0; for (int q = 0; q < nBase; ++q) v += fp[q*np+p]*kb[q];
-          muAcc[p] += v;
-        }
-        P.force(nRun, kb);
-        for (int j = 0; j < nBase; ++j) Ybar[j]+=abar[j];
-        for (int js = 0; js < i; ++js) {
-          double aij = Tss.A[i*sN+js];
-          if (aij != 0.0) { double *kbj = &kbar[js*nBase]; for (int j = 0; j < nBase; ++j) kbj[j] += h*aij*abar[j]; }
-        }
-      }
-      for (int j = 0; j < nBase; ++j) nu[j] = Ybar[j];
-    }
+    for (size_t nn = std::min(P.N, hi); nn > lo; --nn) explicitT(P, nn - 1, nRun, nu, muAcc);
   }
-  // the period transposed: nu := M^T nu, its parameter sums into muAcc and into those of its infusion (perClear() before,
+  // step n, explicit stages
+  void explicitT(const Period &P, size_t n, int nRun, std::vector<double> &nu, std::vector<double> &muAcc) {
+    double h = P.E->rec.h[n];
+    for (int j = 0; j < nBase; ++j) Ybar[j] = nu[j];
+    for (int i = 0; i < sN; ++i) for (int j = 0; j < nBase; ++j) kbar[i*nBase+j] = h*Tss.b[i]*nu[j];
+    for (int i = sN-1; i >= 0; --i) {
+      const double *fx = &P.FXs[i][n*nfx], *fp = &P.FPs[i][n*nfp]; const double *kb = &kbar[i*nBase];
+      for (int j = 0; j < nBase; ++j) {
+        double v = 0; for (int q = 0; q < nBase; ++q) v += fx[q*nBase+j]*kb[q];
+        abar[j] = v;
+      }
+      for (int p = 0; p < np; ++p) {
+        double v = 0; for (int q = 0; q < nBase; ++q) v += fp[q*np+p]*kb[q];
+        muAcc[p] += v;
+      }
+      P.force(nRun, kb);
+      for (int j = 0; j < nBase; ++j) Ybar[j]+=abar[j];
+      for (int js = 0; js < i; ++js) {
+        double aij = Tss.A[i*sN+js];
+        if (aij != 0.0) { double *kbj = &kbar[js*nBase]; for (int j = 0; j < nBase; ++j) kbj[j] += h*aij*abar[j]; }
+      }
+    }
+    for (int j = 0; j < nBase; ++j) nu[j] = Ybar[j];
+  }
+  // the period transposed: nu := M^T nu, its parameter sums into muAcc and into those of its infusion (perClear()
+  // before,
   // perClose() after all periods)
   void backPeriod(const Period &P, std::vector<double> &nu, std::vector<double> &muAcc) {
     P.jl().set0 = 0;
@@ -10490,7 +10508,8 @@ struct rk4sSsIc {
   // S = (I - M)^-1 b (A = I - M) if Y is the steady state or the tolerance ended the search (byTol: the periods are
   // not a fixed number, so reversing them gives the slope of one step of a staircase): 1;
   // 0: it is not, -1: failed.  end + D: one period after Y
-  int nearRows(rx_solving_options *op, const rk4s_ss1Ev &E, const std::vector<double> &Y, const std::vector<double> &end,
+  int nearRows(rx_solving_options *op, const rk4s_ss1Ev &E, const std::vector<double> &Y,
+               const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
                const std::vector<char> &unread, rxAdjVec &S, bool byTol) {
     std::vector<double> d(nBase, 0.0);   // the Newton step to the steady state
@@ -10513,7 +10532,8 @@ struct rk4sSsIc {
       std::vector<double> nu(nBase, 0.0), mu(np, 0.0);
       nu[k] = 1.0;
       perOpen(E, nu, mu);
-      for (int j = 0; j < nBase; ++j) if (nu[j] != 0.0) for (int p = 0; p < np; ++p) mu[p] += nu[j] * S0[(size_t)j*np + p];
+      for (int j = 0; j < nBase; ++j)
+        if (nu[j] != 0.0) for (int p = 0; p < np; ++p) mu[p] += nu[j] * S0[(size_t)j*np + p];
       std::copy(mu.begin(), mu.end(), S.begin() + (size_t)k*np);
     }
   }
@@ -10531,7 +10551,8 @@ struct rk4sSsIc {
     if (!(rate > 0.0)) return false;
     const int win = E.pr.per.win;
     E.kind = 1; E.pr.per = rxAdjPer();
-    E.pr.per.kind = rxTanFixRate; E.pr.per.c = E.infCmt; E.pr.per.rate = E.search.rate; E.pr.per.n0 = 1; E.pr.per.win = win;
+    E.pr.per.kind = rxTanFixRate; E.pr.per.c = E.infCmt; E.pr.per.rate = E.search.rate;
+    E.pr.per.n0 = 1; E.pr.per.win = win;
     const std::vector<double> D(nBase, 0.0);
     return pathS(cSub, ind, op, Ascratch, E, Y, D, rate, rk4sSsUnread(J.data(), nBase), S, keep);
   }
@@ -12318,7 +12339,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         istate = 1;
         xp = xout;
-        // The steady state handleSS() just solved (its hand-off: _adjSSbolusIi, _adjSSinfKind, _adjSS2).  A later ss = 1
+        // The steady state handleSS() just solved (its hand-off: _adjSSbolusIi, _adjSSinfKind, _adjSS2).  A later ss =
+        // 1
         // dose at the window start replaces the state the earlier ones there set, so it becomes the window's steady
         // state.  An ss = 2 dose: the added regimen's own steady state, the state without what was there before
         if (adj && (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0 || _adjSS2)) {
@@ -12441,7 +12463,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     if (_q != NULL) _e.pr.per = *_q;
     if (_e.kind == 2 && tan.jl.flatMoves(_e.pr.per)) _e.kind = 1;   // (a duration of ii that moves)
     if (_e.kind != 1 && _e.pr.per.sh < 0) continue;
-    if (_e.kind == 1 && !(_e.pr.per.ii > 0.0)) { tanWhy = "the interval of a steady-state dose was not recorded"; break; }
+    if (_e.kind == 1 && !(_e.pr.per.ii > 0.0)) {
+      tanWhy = "the interval of a steady-state dose was not recorded";
+      break;
+    }
     std::vector<double> _y(_e.y.begin(), _e.y.end());
     if (_e.kind != 1) { _e.pr.per.ev.clear(); _e.pr.per.ii = 0.0; }   // (only the state it leaves, for the lag)
     rk4sSsRecord(ind, op, c_dydt, neq[1], eff, Tss, _e, _y, true);
@@ -12458,7 +12483,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     for (rk4s_dose &_d : doseRec) if (_d.type == 8 && _d.ss2 >= 0) _d.ss2 += (int)ss2Evs.size();
     rk4s_backward_fill(rx, op, ind, neq[1], rec, T, op->adjNbase, op->adjNp,
                        op->adjFxOff, op->adjFpOff, op->adjDfOff, op->adjSensOff,
-                       boundary, doseRec, infusRec, boundaryDose, boundaryOff, &ss2Evs, &ss1Steps, &boundarySs1, &ss1Evs, spGuard.h);
+                       boundary, doseRec, infusRec, boundaryDose, boundaryOff, &ss2Evs,
+                       &ss1Steps, &boundarySs1, &ss1Evs, spGuard.h);
     _rxAdjLagDydt = NULL;
   }
 

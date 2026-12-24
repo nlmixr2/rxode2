@@ -1882,9 +1882,11 @@ struct lsAdjEng {
     for (int e = sp->rowPtr[s]; e < sp->rowPtr[s + 1]; ++e) fn(sp->rw[e].a, J[sp->rw[e].k]);
   }
 };
-// An ss infusion lasting (nearly) a multiple of ii, whose end moves with a parameter, starts at an equilibrium: the state
+// An ss infusion lasting (nearly) a multiple of ii, whose end moves with a parameter, starts at an equilibrium: the
+// state
 // barely moves, so nothing limits the forward's steps, and the reverse of those steps misses the transient a parameter
-// change starts.  True when the movement is below 1e3 times the solver's tolerance and hmax does not resolve it (#2388).
+// change starts.  True when the movement is below 1e3 times the solver's tolerance and hmax does not resolve it
+// (#2388).
 static bool lsSsCoarse(rx_solving_options *op, rxAdjRecList &jl, int nBase) {
   for (const lsSsSnap &S : _lsSsAll) {
     const rxAdjPer *Q = jl.perAt(S.idx);
@@ -3101,8 +3103,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (!jl.R.empty() && jl.bad == NULL) jl.read(eng);
     const char *why = jl.declined(eng);
     if (why == NULL && lsSsCoarse(op, jl, nBase)) why =
-      "a steady-state infusion as long as a multiple of ii (or nearly so), whose end moves with a parameter, starts at an "
-      "equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
+      "a steady-state infusion as long as a multiple of ii (or nearly so), whose end moves with a parameter, starts "
+      "at an equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
       "method (such as dop853s)";
     envBack();
     if (why != NULL) { rk4sRefuse(op, ind, nBase, np, sensOff, why); return; }
@@ -3159,7 +3161,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<double> y0(ssY0, ssY0 + nBase);
     y0.resize(eff, 0.0);
     if (flat) R.per.ev.clear(), R.per.ii = 0.0;   // (only the state it leaves, for the lag)
-    R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, !R.path, PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
+    R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, !R.path,
+             PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
     const int sN = R.ic.Tss.s;
     const size_t N = R.rec.nStep();
     R.mono = N > 0;
@@ -4018,9 +4021,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // (bioavailability of the dose, the infusion's forcing and end, the lag hooks) as rk4sSsIc::periodT has them
       std::vector<double> ssW, ssNu, ssYb, ssKb, ssAb;
       std::vector<std::vector<double> > muS;
-      // The steps sLo .. sHi - 1 of a recorded period on the vectors, transposed, last first (explicit stages; all of them
+      // The steps sLo .. sHi - 1 of a recorded period on the vectors, transposed, last first (explicit stages; all of
+      // them
       // by default).  Jt: the companion's Jacobian (and, for pair rows, second-derivative) states of every stage, strd
-      // apart; mq: the parameter quadratures (NULL: none), with that of nRun infusions of Q; rows: the stages' pair terms
+      // apart; mq: the parameter quadratures (NULL: none), with that of nRun infusions of Q; rows: the stages' pair
+      // terms
       // into the sets' rows
       auto perT = [&](const XPlan &P, const rk4s_rec *R, const rksTableau &Tb, const double *Jt, size_t strd, double *nu,
                       std::vector<std::vector<double> > *mq, bool rows, size_t sHi = (size_t)-1, size_t sLo = 0,
@@ -4342,10 +4347,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           return true;
         };
         if ((S.reg.kind == 2) != (rate > 0.0)) return false;
-        return R.way.run(S.search, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(R.y0.empty() ? S.y0 : R.y0, R.unB);
+        return R.way.run(S.search, D.data(), nBase, rate, R.unB, next) &&
+          R.way.endsAll(R.y0.empty() ? S.y0 : R.y0, R.unB);
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
-      // back(W, nu): the transpose of the period in W, with the terms it adds (here the first derivatives; another `back`
+      // back(W, nu): the transpose of the period in W, with the terms it adds (here the first derivatives; another
+      // `back`
       // can add the pair rows)
       auto ssPathRun = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu, auto back) -> bool {
         const lsSsSnap &S = *R.snap;
@@ -4359,7 +4366,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           std::shared_ptr<lsSsRecord> W(new lsSsRecord);
           W->path = true;
           W->per = R.per;
-          if (cont) { W->per.ii = len; W->per.kind = rxTanFixRate; W->per.c = S.cmt; W->per.rate = S.search.rate; W->per.n0 = 1; }
+          if (cont) {
+            W->per.ii = len; W->per.kind = rxTanFixRate; W->per.c = S.cmt; W->per.rate = S.search.rate; W->per.n0 = 1;
+          }
           if (!buildSsRecord(*W, y.data()) || !W->mono || (int)W->yEnd.size() < nBase) W.reset();
           return W;
         };
@@ -4610,8 +4619,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int i = 0; i < nBx; ++i) if (ssFm[i] != 0.0) aJ.push_back({i, ssFm[i]});
         addQ(P, V, aJ, ssDl.data(), 1.0, muK);
       };
-      auto ssLagL = [&](const XPlan &P, const double *V, const lsAdjEv &E, double tBack, const double *yBack, int sgi, bool lagMap,
-                        bool shifted = false) {
+      auto ssLagL = [&](const XPlan &P, const double *V, const lsAdjEv &E, double tBack, const double *yBack, int sgi,
+                        bool lagMap, bool shifted = false) {
         ssDl.clear();
         if (!E.ssLag || op->adjDlagOff < 0 || E.cmt < 0 || E.cmt >= nBase) { preState(E, yEv); return; }
         if (lagMap) prBad = true;
