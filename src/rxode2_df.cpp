@@ -668,6 +668,8 @@ extern "C" SEXP rxDfKeepCols(SEXP vals) {
   return ret;
 }
 
+extern "C" int rxTteN(void);
+
 SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) {
   rx_solve *rx;
   rx = &rx_global;
@@ -922,6 +924,13 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       }
     }
   }
+  // a tte() simulation re-times each simulated subject's own event records
+  bool hasRuntimeEventMutation = rxTteN() > 0;
+  for (int _sid = 0; _sid < nsolve_df && !hasRuntimeEventMutation; _sid++) {
+    rx_solving_options_ind *_sind = &rx->subjects[_sid];
+    if (_sind->nPushedExtra > 0) hasRuntimeEventMutation = true;
+  }
+
   int ncol = ncols+ncols2+nidCols+doseCols+doTBS*4+5*nmevid*doDose+nevid2col;
   List df = List(ncol);
   for (i = nidCols; i--;){
@@ -1354,7 +1363,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   // every simulation is then kept as one repeated block.  Which ones do cannot
   // be told beforehand: mtime(), alag(), modeled rate()/dur() and others move
   // the output times of a simulation, and with them the values read there.
-  if (uniformSimBlocks) {
+  // Records added or moved during the solve: the columns stay materialized.
+  if (uniformSimBlocks && !hasRuntimeEventMutation) {
     for (int _col = nidCols; _col < ncol; ++_col) {
       int _lhs = _col - _lhsColStart;
       int _state = _lhs - nlhs;
