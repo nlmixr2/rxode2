@@ -898,9 +898,8 @@ rxTest({
   test_that("replacement event jump (dp_j -> 0) matches finite differences", {
     # Replace central with a constant (50) at t=5 via an evid=5 event.  The
     # replaced state's value no longer depends on eta_ka, so d(central)/d(eta_ka)
-    # must jump to 0 at the event and rebuild afterwards.  The analytic jump must
-    # match a central difference of the solution; the fd-mode sensitivity ODE
-    # (which never zeroes the sens compartment) must NOT.
+    # must jump to 0 at the event and rebuild afterwards.  The sensitivity of
+    # both "jump" and "fd" models must match a central difference of the solution.
     .mod <- "
       ka <- exp(tka + eta_ka)
       cl <- exp(tcl); v <- exp(tv)
