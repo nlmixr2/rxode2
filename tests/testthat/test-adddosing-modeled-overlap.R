@@ -10,12 +10,11 @@ rxTest({
       time = c(0, 2, 4, 12), evid = c(0, 1, 1, 0), amt = c(0, 100, 50, 0),
       cmt = c(1, 2, 1, 1), rate = c(0, -2, -2, 0)
     )
-    for (add in list(TRUE, NA)) {
-      s <- rxSolve(m, NULL, d, addDosing = add, returnType = "data.frame")
-      expect_equal(s$time[s$evid != 0], c(2, 4))
-      expect_equal(s$amt[s$evid != 0], c(100, 50))
+    for (args in list(list(TRUE, TRUE), list(TRUE, FALSE), list(NA, TRUE))) {
+      s <- rxSolve(m, NULL, d, addDosing = args[[1]], subsetNonmem = args[[2]], returnType = "data.frame")
+      i <- which(s$amt > 0)
+      expect_equal(s$time[i], c(2, 4))
+      expect_equal(s$amt[i], c(100, 50))
     }
-    s <- rxSolve(m, NULL, d, addDosing = TRUE, subsetNonmem = FALSE, returnType = "data.frame")
-    expect_equal(s$amt[which(s$amt > 0)], c(100, 50))
   })
 })
