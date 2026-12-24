@@ -717,9 +717,6 @@
 ## Bug fixes
 
 - A steady-state bolus (`ss = 1` or `ss = 2`) into a compartment with a `state(0) <- expression` initial condition no longer loses its first dose, which left a fixed dose count (`minSS == maxSS`) one dose short, also with `ssReset = TRUE` and in a `linCmt()` compartment; the sensitivity to `alag()` of a dose that moves (`ssAtDoseTime = FALSE`) now starts from the initial condition, which does not move, also for the dose given again after `ssReset = TRUE` (#2898).
-- With `addlKeepsCov = TRUE` (or `nonmem = TRUE`) the stop record of an `addl` repeat's infusion has no covariate
-  value, like the stop of the dose it repeats.  Before, the dose's covariates held from that stop on, so the solution
-  differed from the same doses written out as rows, and the sensitivities to `f()` of a data rate were wrong (#3062).
 - In the run-up of a steady-state infusion `lag()`, `lag0()` and `lead()` of a covariate or of time count from the
   steady-state dose record.  Before, they counted from the infusion's stop, so `lag0()` read a later record (#3063).
 

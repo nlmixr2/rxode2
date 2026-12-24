@@ -3279,23 +3279,23 @@ static inline std::vector<double> _ssInisJump(rx_solving_options_ind *ind, int i
     _ssInisWrites(ind, id, neq, rxSsInis);
   std::vector<double> ret, f, fx, up, dn;
   if (jump) {
-    f.assign(neq, 0.0);
+    rxMemAssign(fixed, f, neq, 0.0);
     jump = _esRhsFull(id, xout, yp, neq, f.data(), ind);
   }
   if (jump) {
     // central difference of x(0) along f(y)
     double h = 1e-6;
-    up.assign(yp, yp + neq);
+    rxMemAssign(fixed, up, yp, yp + neq);
     dn = up;
     for (int k = 0; k < ns; ++k) { up[k] += h*f[k]; dn[k] -= h*f[k]; }
     rxSsInis(ind, id, up.data());
     rxSsInis(ind, id, dn.data());
-    ret.resize(ns);
+    rxMemResize(fixed, ret, ns);
     for (int k = 0; k < ns; ++k) ret[k] = (up[k] - dn[k])/(2.0*h);
   }
   rxSsInis(ind, id, yp);
   if (jump) {
-    fx.assign(neq, 0.0);
+    rxMemAssign(fixed, fx, neq, 0.0);
     if (!_esRhsFull(id, xout, yp, neq, fx.data(), ind)) return std::vector<double>();
     for (int k = 0; k < ns; ++k) ret[k] -= fx[k];
   }
