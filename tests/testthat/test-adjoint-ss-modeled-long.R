@@ -50,7 +50,9 @@ rxTest({
       for (.en in names(.evs)) {
         .e <- .evs[[.en]](.cs$rate)
         .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
-        for (.m in .methods) {
+        # liblsodaadj declines one as long as a multiple of ii, whose oldest infusion ends at the dose
+        .ms <- if (.cn %in% c("durEqIi", "dur2Ii")) .methods else c(.methods, "liblsodaadj")
+        for (.m in .ms) {
           .a <- rxSolveAdjointRk4(
             .cs$txt,
             .e,
@@ -95,6 +97,46 @@ rxTest({
       )
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.m, .n))
+      }
+    }
+  })
+
+  test_that("liblsodaadj declines a modeled ss infusion as long as a multiple of ii", {
+    .cs <- .cases$dur2Ii
+    .e <- .evs$ss1(.cs$rate)
+    .a <- suppressWarnings(rxSolveAdjointRk4(
+      .cs$txt,
+      .e,
+      params = .cs$p,
+      calcSens = names(.cs$p),
+      method = "liblsodaadj"
+    ))
+    expect_true(all(is.na(.a$rx__sens_center_BY_ld__)))
+  })
+
+  test_that("liblsodaadj ends a modeled ss infusion's window at a later reset", {
+    .cs <- .cases$dur15
+    for (.ld in c(15, 8)) {
+      .cs$p["ld"] <- log(.ld)
+      .e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12, rate = -2) |>
+        et(time = 6, evid = 3) |>
+        et(amt = 50, time = 6, cmt = "center") |>
+        et(.obs)
+      .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
+      .a <- rxSolveAdjointRk4(
+        .cs$txt,
+        .e,
+        params = .cs$p,
+        calcSens = names(.cs$p),
+        method = "liblsodaadj",
+        atol = 1e-10,
+        rtol = 1e-10,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 50000
+      )
+      for (.n in names(.ref)) {
+        expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.ld, .n))
       }
     }
   })
