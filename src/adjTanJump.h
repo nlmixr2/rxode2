@@ -627,7 +627,8 @@ struct rxAdjRecList {
     for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
       openSs(h, kind, t);
     if (ends) stopFirst(added(i, -1, 0), h.c, h.ss.stop);
-    if ((ends || !full) && startsNow(h, t)) added(i, h.c, 1);   // one of them starts at this very time, and moves with the lag
+    // one of them starts at this very time, and moves with the lag
+    if ((ends || !full) && startsNow(h, t)) added(i, h.c, 1);
   }
   // whether the regimen of h starts an infusion at the time t of the record (a lag of whole intervals) that the solve
   // did not push but left running.  (Without the lag flag, a record in classic form lands at its lagged time as a
