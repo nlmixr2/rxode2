@@ -836,10 +836,14 @@ struct rxAdjRecList {
   // a step of weight h there; val(k, s): its costate weights
   template <class V> void quad(double h, int nSet, V &&val) { for (int l : run) quadWin(W[l], h, nSet, val); }
   template <class V> void quadWin(rxAdjTanWin &w, double h, int nSet, V &&val) {
+    eachSum(w, nSet, [&](double &q, int k, int s) { q += h * val(k, s); });
+  }
+  // fn(q, k, s): the sum q takes state s of set k
+  template <class Fn> void eachSum(rxAdjTanWin &w, int nSet, Fn &&fn) {
     for (int k = 0; k < nSet; ++k) {
       const size_t i = (size_t)(set0 + k) * (L.nA + 1);
-      w.q[i + L.nA] += h * val(k, w.c);
-      for (int a = 0; w.c < L.ns && a < L.nP; ++a) w.q[i + a] += h * val(k, L.T(a, w.c));
+      fn(w.q[i + L.nA], k, w.c);
+      for (int a = 0; w.c < L.ns && a < L.nP; ++a) fn(w.q[i + a], k, L.T(a, w.c));
     }
   }
   void close(int k, double *mu) const { for (int w : live) if (!W[w].per) W[w].close(L, k, mu); }
