@@ -884,6 +884,14 @@ static bool _rxRestoreStarted = false;
 
 extern "C" void rxCovCacheInvalidate(void);
 
+// only the first nsub subjects are saved
+static void rxRestoreCheckNsim(const rx_solve *rx) {
+  if (rx->nsim > 1) {
+    (Rf_error)("rxRestoreState: a saved state of several simulations (nStud/nSim) "
+               "cannot be restored; solve again from the model, parameters and events");
+  }
+}
+
 static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
   if (TYPEOF(rawSexp) != RAWSXP) {
     (Rf_error)("rxRestoreState_: expected a raw vector");
@@ -1025,11 +1033,7 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
 #define R_RX_BOOL(field) rx->field = (decltype(rx->field))sReadU8(f, #field)
 
   R_RX_U32(nsub); R_RX_U32(nsim);
-  // only the first nsub subjects are saved
-  if (rx->nsim > 1) {
-    (Rf_error)("rxRestoreState: a saved state of several simulations (nStud/nSim) "
-               "cannot be restored; solve again from the model, parameters and events");
-  }
+  rxRestoreCheckNsim(rx);
   R_RX_I32(neta); R_RX_I32(neps); R_RX_I32(nIndSim); R_RX_I32(simflg);
   R_RX_U32(nall); R_RX_I32(nevid9); R_RX_I32(nobs); R_RX_I32(nobs2);
   R_RX_I64(nr);
