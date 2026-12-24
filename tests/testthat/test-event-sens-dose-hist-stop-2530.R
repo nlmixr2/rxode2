@@ -34,7 +34,8 @@ rxTest({
     .mj <- rxode2(.modText(line), calcSens = .p)
     .mfd <- if (is.null(fdModel)) .mj else rxode2(.modText(line), calcSens = .p, eventSens = fdModel)
     .e <- ev(rate)
-    .sv <- function(m, pr) do.call(rxSolve, c(list(m, .e, pr), ctl))
+    # tight: the differences of a re-read infusion's end are lost in the default tolerances
+    .sv <- function(m, pr) do.call(rxSolve, c(list(m, .e, pr, atol = 1e-12, rtol = 1e-12), ctl))
     sj <- .sv(.mj, .th)
     h <- 1e-5
     for (.sp in .p) {
@@ -73,7 +74,6 @@ rxTest({
   })
 
   test_that("the same with the default re-read controls, against the jump model's own solve (rxode2#2530)", {
-    # event sensitivities keep the rate of the dose (rxControl(rateAtDoseTime =))
     for (.c in .cases) {
       .expectFd(.c[[1]], .c[[2]], list())
     }
