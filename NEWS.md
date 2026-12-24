@@ -3,8 +3,10 @@
 ## Deprecations
 
 - The whole steady-state cycle now reads the covariates of the dose's own
-  record. Before, a record at the dose's time with another covariate value
-  could supply them to part of a steady-state infusion.
+  record, also `cmt(0)` at that record. Before, `cmt(0)` read them as the
+  record before left them, and a record at the dose's time with another value
+  could supply part of a steady-state infusion. An `evid_()` pushed dose,
+  which has no record, reads the values at its own time for the whole cycle.
 
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
