@@ -87,7 +87,10 @@ struct lsAdjEv {
 struct lsAdjWB { int w; double a; };
 typedef std::vector<lsAdjWB, rxAdjAlloc<lsAdjWB, true> > lsAdjWBV;   // the heap kind
 struct lsAdjSeg {
-  double t0, h0;              // segment start time and its initial step h0
+  double t0, h0;              // segment start time (that of the reset, if one opened it) and its initial step h0
+  double tS = 0.0;            // the solver's own time there
+  // the place of the record it runs to, and how many doses and resets the solve had applied
+  int rec = 0; size_t nHit = 0;
   double shift = 0.0;         // the model's clock there (ind->curShift)
   std::vector<double> y0;     // base state at segment start (post-event, yh[1])
   size_t stepBegin, stepEnd;  // [begin,end) range into lsAdjSteps
@@ -424,11 +427,14 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
   lsAdjSeg s;
-  s.t0 = _rxC(tn);
-  // the solver restarts after a reset on the model's clock (handleEvid3()); the segment starts where the reset record
-  // is, on the records' times
-  if (T.ind != NULL) s.shift = T.ind->curShift;
-  s.t0 += (T.segs.empty() ? 0.0 : T.segs.back().shift) - s.shift;
+  s.t0 = s.tS = _rxC(tn);
+  if (T.ind != NULL) {
+    s.shift = T.ind->curShift; s.rec = T.ind->idx; s.nHit = T.log.hits.size();
+    // the solver restarts after a reset at an earlier time (handleEvid3()); the segment starts where the reset is
+    const double was = T.segs.empty() ? 0.0 : T.segs.back().shift;
+    if (s.shift != was && s.nHit > 0 && T.log.hits.back().raw >= 0 && getEvid(T.ind, T.log.hits.back().raw) == 3)
+      s.t0 = T.log.hits.back().t;
+  }
   s.h0 = _rxC(h);
   rxMemAssign(adjointSweep, s.y0, _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
   s.stepBegin = s.stepEnd = T.steps.size();
@@ -1768,13 +1774,10 @@ template <class Fn> static bool lsSsEach(const std::vector<lsAdjEv> &evs, Fn fn)
   if (!any) fn(-1, true);
   return false;
 }
-// refuses the subject unless the infusions of the list are the solve's input rates on every segment (one that ends
-// within the tolerance of its start is at a stop a rounding error after its dose)
+// refuses the subject unless the infusions of the list are the solve's input rates on every segment
 static void lsRatesCheck(rxAdjRecList &jl, const std::vector<lsAdjSeg> &segs) {
-  for (size_t s = 0; jl.winOk && s < segs.size(); ++s) {
-    const bool brief = s + 1 < segs.size() && segs[s + 1].t0 <= segs[s].t0 + 1e-8;
-    if (!brief && !jl.ratesAt(segs[s].t0, segs[s].infRate)) jl.bad = rxAdjRecList::badRate;
-  }
+  for (size_t s = 0; jl.winOk && s < segs.size(); ++s)
+    if (!jl.ratesAt(jl.place(segs[s].nHit), segs[s].infRate)) jl.bad = rxAdjRecList::badRate;
 }
 // the record of the ss dose in place rec, or (-1) of that time and kind (the first one's when no other is built)
 static size_t lsSsRecAt(const std::vector<int> &snapRec, bool is2, double t, int rec) {
@@ -2121,11 +2124,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int i = 0; i < nBase; ++i) if (fabs(x[i] - y[i]) > 1e-6 * (1.0 + fabs(y[i]))) return;
     for (size_t k = 0; k < evs.size(); ++k) if (evs[k].type != 0 && evs[k].type < 22) evs[k].pre = pre[k];
   };
-  // tPrev / tNext: the neighboring segments' starts; a record within the tolerance of two segments (a stop the
-  // steady-state
-  // solve pushed a rounding error after its dose opens one) belongs to the nearer, the earlier on a tie (#2388)
-  auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState, double tPrev = R_NegInf,
-                        double tNext = R_PosInf) {
+  // Whether the events at time t of segment sg (-1: of an observation) take the one in place i (from n_all_times on: a
+  // pushed dose) at time te; prev: the segment before them (-1: none).  A record belongs to the first segment that
+  // starts after it; a pushed dose within the tolerance of two (a stop that the steady-state solve pushed a rounding
+  // error after its dose opens one) to the nearer, the earlier on a tie (#2388)
+  auto lsTakes = [&](int i, double te, double t, int sg, int prev) {
+    const double dt = fabs(te - t);
+    if (dt > 1e-8) return false;
+    const bool rec = i < ind->n_all_times;
+    if (prev >= 0 && fabs(te - LSg[prev].t0) <= (rec ? 1e-8 : dt) && (!rec || i < LSg[prev].rec)) return false;
+    if (sg < 0) return true;
+    return rec ? i < LSg[sg].rec : sg + 1 >= (int)LSg.size() || !(fabs(te - LSg[sg + 1].t0) < dt);
+  };
+  auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState, int sg, int prev) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y(eff, 0.0);
     for (int c = 0; c < nBase; ++c) _y[c] = y[c];
@@ -2133,8 +2144,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const int i = winOn ? jl.order[e] : e;
       // (an entry that a steady state added comes with its record, also when an observation of that time is before it)
       if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
-      const double te = winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], dt = fabs(te - t);
-      if (dt > 1e-8 || fabs(te - tPrev) <= dt || fabs(te - tNext) < dt) continue;
+      if (!lsTakes(i, winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], t, sg, prev)) continue;
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
@@ -2224,8 +2234,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       int cur = -1 - j;
       if (isIgnoredExtraDose(ind, j)) continue;
       int ev = getEvid(ind, cur);
-      const double te = getAllTimes(ind, cur), dt = fabs(te - t);
-      if (!isDose(ev) || dt > 1e-8 || fabs(te - tPrev) <= dt || fabs(te - tNext) < dt) continue;
+      if (!isDose(ev) || !lsTakes(ind->n_all_times + j, getAllTimes(ind, cur), t, sg, prev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase || _whI != 0 || _wh0 != EVID0_REGULAR) continue;
       double amt = getDose(ind, cur);
@@ -2240,7 +2249,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // dose or a jump at t0)
   for (size_t sg = 0; sg < LSg.size(); ++sg)
     LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin),
-                            sg > 0 ? LSg[sg - 1].t0 : R_NegInf, sg + 1 < LSg.size() ? LSg[sg + 1].t0 : R_PosInf);
+                            (int)sg, (int)sg - 1);
 
   // Each infusion window's dose: its time, the segment whose start state it reads,
   // newind and cmt.  Its dR/dp and dF/dp rows are read there before the sweep
@@ -3763,7 +3772,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // the state before the events at ti: the end of the step before the next segment opens
       const size_t nBefore = (O.seg + 1 < (int)LSg.size()) ? LSg[O.seg + 1].stepBegin : LSs.size();
       // (a record just before ti that opened the segment is transposed there)
-      O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore), O.seg >= 0 ? LSg[O.seg].t0 : R_NegInf);
+      O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore), -1, O.seg);
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
       if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
@@ -4799,7 +4808,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       jl.clear(nSet);
       auto quadL = [&](const XPlan &P, int seg, double h, const double *w) {   // a step's input quadrature (weights w)
-        jl.quad(LSg[seg].t0, h, nSet, [&](int k, int s) { return valZ(P, w, k, s); });
+        jl.quad(jl.place(LSg[seg].nHit), h, nSet, [&](int k, int s) { return valZ(P, w, k, s); });
       };
       // sgi: the segment of the events; head: they open it (else an observation at an event time inside it)
       auto eventsX = [&](const XPlan &P, double *V, const std::vector<lsAdjEv> &evs, const double *dFb, int sgi, bool head, bool inner, double tBack, const double *yBack) -> bool {
@@ -5146,12 +5155,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const bool blocks = dosB && (!Sg.ev.empty() || !Sg.stopAmt.empty() || !Sg.lagRate.empty()
             || !Sg.moveAmt.empty());
         const double *dFb = blocks ? lsAdjDoseDf(cSub, ind, op, Sg, nBase, np, eff, A.data(), lhs, dF1) : NULL;
-        evalD(Sg.t0, Sg.y0.data(), blocks);
+        evalD(Sg.tS, Sg.y0.data(), blocks);
         const double *Jv = sp.J(), *l1 = cA.data() + (size_t)T, *l2 = cA.data() + (size_t)2 * T;
         const double h0 = Sg.h0;
         double *cr = carry.data();
         quadX(P1, h0, l2, Jv, muK);
-        if (tlagOn(seg)) tlagX(P1, seg, Sg.t0, Sg.y0.data(), l2, h0);
+        if (tlagOn(seg)) tlagX(P1, seg, Sg.tS, Sg.y0.data(), l2, h0);
         if (prOn) { pr.setW(Sg.y0.data()); pairQ(P1, l2, h0, 0, pr.e1, 0, sp.H2()); pairF(P1, l2, h0, seg); }
         jtX(P1, l2, Jv, cr);
         for (int c = 0; c < T; ++c) cr[c] = l1[c] + h0 * cr[c];
@@ -5391,11 +5400,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::fill(YHS.begin(), YHS.end(), 0.0);
       const double *fx0, *fp0;
       const double *dFb = lsAdjDoseDf(cSub, ind, op, Sg, nBase, np, eff, A.data(), lhs, dF1);
-      evalJ(Sg.t0, Sg.y0.data(), &fx0, &fp0);
+      evalJ(Sg.tS, Sg.y0.data(), &fx0, &fp0);
       for (int c = 0; c < nBase; ++c) yhP[SX(1, c)] = Sg.y0[c];
       for (int c = 0; c < eff; ++c) Aw[c] = 0.0;
       for (int c = 0; c < nBase; ++c) Aw[c] = Sg.y0[c];
-      dydt(neqP, Sg.t0, Aw.data(), fEval.data());
+      dydt(neqP, Sg.tS, Aw.data(), fEval.data());
       for (int c = 0; c < nBase; ++c) yhP[SX(2, c)] = Sg.h0 * fEval[c];
       // yh0 sens: row1 = dPhi/dy * Sin (event jump), row2 = h0*(J*row1 + Fp)
       for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] = Sin[(size_t)c * np + p];

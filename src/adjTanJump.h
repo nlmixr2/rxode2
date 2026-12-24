@@ -374,6 +374,7 @@ struct rxAdjRecList {
   int set0 = 0;                      // the set (of the infusions' sums) that the engine's set 0 is
   std::vector<rxAdjRec> R;           // per record, in solve order, then per pushed dose
   std::vector<int> order;            // the entries of R that were applied, in that order
+  std::vector<int> placeOf;          // how many of those are there once the solve applied so many (place())
   std::vector<rxAdjTanWin> W;        // the infusions
   std::vector<int> live;             // those a parameter moves
   std::vector<int> stopOf, pos;      // per infusion the raw record of its stop (-1: none); raw record -> position
@@ -416,11 +417,16 @@ struct rxAdjRecList {
     for (size_t w = 0; w < W.size(); ++w) if (runs[w] && W[w].c == h.c) r += W[w].R;
     return h.c < 0 || h.c >= (L.on() ? L.ns : nBase) || fabs(r - h.rate) <= 1e-6 * (fabs(r) + fabs(h.rate)) + 1e-12;
   }
-  // the infusions of the list that run at time t add up to these rates in every compartment
-  template <class V> bool ratesAt(double t, const V &rate) {
+  // The part of the solve after n doses and resets, as a place in the applied order.  Not a time: the solve goes on
+  // after a reset at an earlier one (handleEvid3()), and a dose of the reset's own time comes after that stretch
+  int place(size_t n) const { return n < placeOf.size() ? placeOf[n] : (int)order.size(); }
+  // whether the infusion w runs there
+  static bool runsAt(const rxAdjTanWin &w, int at) { return !w.per && w.from < at && at <= w.last; }
+  // the infusions of the list that run there add up to these rates in every compartment
+  template <class V> bool ratesAt(int at, const V &rate) {
     const int n = std::min((int)rate.size(), L.on() ? L.ns : nBase);
     rxMemAssign(adjointSweep, fm, n, 0.0);
-    for (const rxAdjTanWin &w : W) if (!w.per && w.c < n && w.t0 <= t + 1e-8 && w.t1 > t + 1e-8) fm[w.c] += w.R;
+    for (const rxAdjTanWin &w : W) if (w.c < n && runsAt(w, at)) fm[w.c] += w.R;
     for (int c = 0; c < n; ++c) if (fabs(fm[c] - rate[c]) > 1e-6 * (fabs(fm[c]) + fabs(rate[c])) + 1e-12) return false;
     return true;
   }
@@ -644,6 +650,7 @@ struct rxAdjRecList {
     for (int i = 0; i < n; ++i) { pos[ind->ix[i]] = i; R[i].src = i; R[i].t = timeOf(ind->ix[i]); }
     for (const rxAdjHit &h : log.hits) {
       const int i = h.raw >= 0 ? pos[h.raw] : n - 1 - h.raw;
+      placeOf.push_back((int)order.size());
       R[i].seq = (int)order.size(); order.push_back(i);
       winOk = applied(h, i) && winOk;
     }
@@ -807,12 +814,9 @@ struct rxAdjRecList {
   void clear(int nSet) { for (int w : live) W[w].clear(L, nSet); }
   // one more set, or an old one again: from zero
   void open(int k) { for (int w : live) if (!W[w].per) W[w].open(L, k); }
-  // a step of weight h in the part of the solve that begins at t0; val(k, s): its costate weights
-  template <class V> void quad(double t0, double h, int nSet, V &&val) {
-    for (int l : live) {
-      const rxAdjTanWin &w = W[l];
-      if (!w.per && t0 >= w.t0 - 1e-8 && t0 < w.t1 - 1e-8) quadWin(W[l], h, nSet, val);
-    }
+  // a step of weight h in that part of the solve; val(k, s): its costate weights
+  template <class V> void quad(int at, double h, int nSet, V &&val) {
+    for (int l : live) if (runsAt(W[l], at)) quadWin(W[l], h, nSet, val);
   }
   template <class V> void quadWin(rxAdjTanWin &w, double h, int nSet, V &&val) {
     for (int k = 0; k < nSet; ++k) {

@@ -27,10 +27,10 @@ struct rk4sTanEng : rk4sTan {
   std::vector<Rec> rec, pushed;     // per entry of the list (jl.R); during the solve the pushed doses apart
   rxAdjLog hits;                    // the doses and resets the solve applied
   std::unique_ptr<rxAdjLog::On> log;
-  // per dosing record or pushed dose: the first step after it, its time
-  std::vector<std::pair<size_t, double> > marks;
+  // per dosing record or pushed dose: the first step after it, and how many of them were applied by then
+  std::vector<std::pair<size_t, size_t> > marks;
   std::vector<int> onOf;            // (rk4sOnOf)
-  std::vector<double> segT;         // per step, the time of the last of those before it
+  std::vector<int> segAt;           // per step, the part of the solve it is in (rxAdjRecList::place())
   std::vector<char> inWin;          // per step, whether an infusion that a parameter moves runs
   std::vector<const double *> slot; // the quadratures that have sums in the list (NULL: free)
   std::vector<double> A;
@@ -63,14 +63,14 @@ struct rk4sTanEng : rk4sTan {
     v[q].pre = cx.snap();
   }
   // n0: where the record's own entries in doses begin
-  void after(int i, double t, const double *y, std::vector<rk4s_dose> &doses, size_t n0, size_t step) {
+  void after(int i, const double *y, std::vector<rk4s_dose> &doses, size_t n0, size_t step) {
     if (!acts(i)) return;
     Rec &r = i < 0 ? pushed[-1 - i] : rec[i];
     rxMemAssign(adjointSweep, r.z, y, y + nBase); rxAdjAddPending(ind, r.z);
     rxMemAssign(adjointSweep, r.ia, ind->InfusionRate, ind->InfusionRate + nBase);
     r.post = cx.snap();
     if (!on) return;
-    marks.push_back({step, t});
+    marks.push_back({step, hits.hits.size()});
     rk4s_dose d; d.step = step; d.cmt = -1; d.amt = 0.0; d.type = 13; d.src = i; d.n0 = n0;
     doses.push_back(d);
   }
@@ -125,7 +125,9 @@ struct rk4sTanEng : rk4sTan {
     for (size_t q = jl.order.size(); q-- > 0;) {
       const int i = jl.order[q];
       if (rec[i].z.empty()) continue;
-      if (l >= 0 && fabs(jl.R[l].t - jl.R[i].t) <= 1e-8) rec[i].last = rec[l].last;
+      // (the solve goes on after a reset, also to a dose of the same time)
+      const bool reset = i < (int)n && getEvid(ind, ind->ix[i]) == 3;
+      if (!reset && l >= 0 && fabs(jl.R[l].t - jl.R[i].t) <= 1e-8) rec[i].last = rec[l].last;
       l = i;
     }
   }
@@ -139,7 +141,7 @@ struct rk4sTanEng : rk4sTan {
         "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
     entries();
     for (int i : jl.order)   // (after the last one that was applied at a time)
-      if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].t, rec[i].ia)) return jl.badRate;
+      if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].seq + 1, rec[i].ia)) return jl.badRate;
     take(doses, infus);
     table();
     windows(nStep);
@@ -165,13 +167,13 @@ struct rk4sTanEng : rk4sTan {
   }
   void windows(size_t nStep) {
     if (jl.live.empty()) return;
-    rxMemAssign(adjointSweep, segT, nStep, R_NegInf);
+    rxMemAssign(adjointSweep, segAt, nStep, 0);
     for (size_t m = 0; m < marks.size(); ++m)
-      for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n) segT[n] =
-          marks[m].second;
+      for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n)
+        segAt[n] = jl.place(marks[m].second);
     rxMemAssign(adjointSweep, inWin, nStep, 0);
     for (size_t n = 0; n < nStep; ++n)
-      for (int w : jl.live) if (segT[n] >= jl.W[w].t0 - 1e-8 && segT[n] < jl.W[w].t1 - 1e-8) inWin[n] = 1;
+      for (int w : jl.live) if (jl.runsAt(jl.W[w], segAt[n])) inWin[n] = 1;
   }
 
   // ---- the sweep of one set ----
@@ -211,7 +213,7 @@ struct rk4sTanEng : rk4sTan {
   void quad(size_t n, const double *w, std::vector<double> &mu) override {
     if (!forces(n)) return;
     select(mu);
-    jl.quad(segT[n], 1.0, 1, [&](int, int s) { return w[s]; });
+    jl.quad(segAt[n], 1.0, 1, [&](int, int s) { return w[s]; });
   }
   void close(std::vector<double> &mu) override {
     const size_t q = std::find(slot.begin(), slot.end(), mu.data()) - slot.begin();

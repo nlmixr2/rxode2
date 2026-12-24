@@ -12274,7 +12274,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 _d.idx = _ssIdx;
                 doseRec.push_back(_d);
               }
-              tan.after(ind->idx, ind->extraDoseNewXout, yp, doseRec, _xN0, rec.nStep());
+              tan.after(ind->idx, yp, doseRec, _xN0, rec.nStep());
               istate = 1;
               ind->ixds = ixds;
               ind->idx = idx;
@@ -12553,7 +12553,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         _lagRateCmt = -1;
       }
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) doseRec[_q].idx = _lagIdx;
-      tan.after(i, xout, yp, doseRec, _lagN0, rec.nStep());
+      tan.after(i, yp, doseRec, _lagN0, rec.nStep());
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
