@@ -36,8 +36,8 @@
 //            lambda_x += (J- - J+)' v,      v = sum_a L_a S_a
 //
 // An engine calls build(); then, knowing the states, read(E) and declined(E) (it refuses when there is a reason); then
-// clear(nSet); in the sweep quad() for each step and reverse(E, i, t, y) for each record i with takes(i), last first;
-// and close() for each set.  An engine that takes its sets one at a time gives each its own sums: open(k), then set0 =
+// clear(nSet); in the sweep enter() for each part, quad() for each of its steps and reverse(E, i, t, y) for each record i
+// with takes(i), last first; and close() for each set.  An engine that takes its sets one at a time gives each its own sums: open(k), then set0 =
 // k before quad() and reverse().  E supplies (lsAdjEng in lsoda_adjoint.cpp; rk4sTanEng in rk4sTanJump.h, the one-step
 // methods):
 //   (i)   the state at a record.  before(i, y): y after record i in, before it out.  after(i, y): the state after all
@@ -379,6 +379,8 @@ struct rxAdjRecList {
   std::vector<int> placeOf;          // how many of those are there once the solve applied so many (place())
   std::vector<rxAdjTanWin> W;        // the infusions
   std::vector<int> live;             // those a parameter moves
+  std::vector<int> run;              // ... and run in the part runAt of the solve (enter())
+  int runAt = -1;
   std::vector<int> stopOf, pos;      // per infusion the raw record of its stop (-1: none); raw record -> position
   std::vector<char> runs;            // per infusion, while the list is walked: it runs
   std::vector<rxAdjHit> ss;          // the steady-state doses
@@ -752,7 +754,7 @@ struct rxAdjRecList {
   template <class E> void read(E &eng) {
     // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
     const bool lg = op->adjDlagOff >= 0, lagF = lg && (op->adjDfOff >= 0 || (rx->needSort & needSortF) != 0);
-    live.clear(); why = NULL;
+    live.clear(); run.clear(); runAt = -1; why = NULL;
     for (size_t q = 0; q < W.size(); ++q) {
       readWin(eng, W[q], lagF);
       if (lg) readLag(W[q]);
@@ -824,10 +826,15 @@ struct rxAdjRecList {
   void clear(int nSet) { for (int w : live) W[w].clear(L, nSet); }
   // one more set, or an old one again: from zero
   void open(int k) { for (int w : live) if (!W[w].per) W[w].open(L, k); }
-  // a step of weight h in that part of the solve; val(k, s): its costate weights
-  template <class V> void quad(int at, double h, int nSet, V &&val) {
-    for (int l : live) if (runsAt(W[l], at)) quadWin(W[l], h, nSet, val);
+  // the sweep enters that part of the solve (place()): whether an infusion that a parameter moves runs there
+  bool enter(int at) {
+    if (at == runAt) return !run.empty();
+    runAt = at; run.clear();
+    for (int l : live) if (runsAt(W[l], at)) run.push_back(l);
+    return !run.empty();
   }
+  // a step of weight h there; val(k, s): its costate weights
+  template <class V> void quad(double h, int nSet, V &&val) { for (int l : run) quadWin(W[l], h, nSet, val); }
   template <class V> void quadWin(rxAdjTanWin &w, double h, int nSet, V &&val) {
     for (int k = 0; k < nSet; ++k) {
       const size_t i = (size_t)(set0 + k) * (L.nA + 1);

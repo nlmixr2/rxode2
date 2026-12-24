@@ -477,7 +477,7 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   if (T.ind != NULL) s.rec = T.ind->idx;
   // el for the USED order from the fixed elco table (el[i] = elco[nq][i]); _rxC(el)
   // has already been reset to the next step's order by resetcoeff.
-  { const double *ec = _rxC(elco)[s.nq]; for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = ec[j]; }
+  std::copy_n(_rxC(elco)[s.nq], 14, s.el);   // (el[1..nq+1] are used)
   s.yOff = T.yArena.size();
   T.yArena.insert(T.yArena.end(), _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
   s.nqNext = _rxC(nq);
@@ -801,15 +801,15 @@ struct lsAdjSp {
   std::function<void(double, const double *, double *)> dfn;
   bool initDense(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, std::function<void(double, const double *, double *)> f) {
     ind = ind_; cSub = cSub_; np = np_; nB = nBase; gate = -1;
-    const int W = nBase + np;
-    nJ = nBase * W; nz = nJ; nComp = nB + nJ;
+    const int nx = nBase * nBase;   // the entries: J by rows, then F_p by rows
+    nJ = nBase * (nBase + np); nz = nJ; nComp = nB + nJ;
     rxMemAssign(adjointSweep, diagK, nB, -1); rxMemAssign(adjointSweep, rowPtr, nB + 1, 0);
     rw.clear(); rowMid.clear(); ds.clear();
     for (int i = 0; i < nB; ++i) {
-      for (int j = 0; j < nBase; ++j) rw.push_back({i * W + j, j, 0});
+      for (int j = 0; j < nBase; ++j) rw.push_back({i * nBase + j, j, 0});
       rowMid.push_back((int)rw.size());
-      for (int q = 0; q < np; ++q) rw.push_back({i * W + nBase + q, nBase + q, 0});
-      rowPtr[i + 1] = (int)rw.size(); diagK[i] = i * W + i;
+      for (int q = 0; q < np; ++q) rw.push_back({nx + i * np + q, nBase + q, 0});
+      rowPtr[i + 1] = (int)rw.size(); diagK[i] = i * nBase + i;
     }
     rxMemAssign(adjointSweep, out, nComp, 0.0); rxMemAssign(adjointSweep, onv, nComp, 1);
     ownRows();
@@ -2150,13 +2150,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState, int sg, int prev) {
     std::vector<lsAdjEv> evs;
-    std::vector<double> _y(eff, 0.0);
-    for (int c = 0; c < nBase; ++c) _y[c] = y[c];
+    std::vector<double> _y;   // (filled at the first event)
     for (int e = 0, nE = winOn ? (int)jl.order.size() : upTo; e < nE; ++e) {
       const int i = winOn ? jl.order[e] : e;
       // (an entry that a steady state added comes with its record, also when an observation of that time is before it)
       if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
       if (!lsTakes(i, winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], t, sg, prev)) continue;
+      if (_y.empty()) { rxMemAssign(adjointSweep, _y, eff, 0.0); std::copy_n(y, nBase, _y.begin()); }
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
@@ -2247,11 +2247,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (isIgnoredExtraDose(ind, j)) continue;
       int ev = getEvid(ind, cur);
       if (!isDose(ev) || !lsTakes(ind->n_all_times + j, getAllTimes(ind, cur), t, sg, prev)) continue;
+      if (_y.empty()) { rxMemAssign(adjointSweep, _y, eff, 0.0); std::copy_n(y, nBase, _y.begin()); }
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase || _whI != 0 || _wh0 != EVID0_REGULAR) continue;
       double amt = getDose(ind, cur);
       evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, 2, _cmt, amt, t, _y.data()), 2});
     }
+    if (evs.empty()) return evs;
     rxAdjJumpPre(evs, y, nBase);
     lsAdjReplayPre(evs, y, preState);
     return evs;
@@ -2679,8 +2681,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     sp.initDense(ind, cSub, nBase, np, [&](double t, const double *y, double *o) {
       const double *fxo, *fpo;
       lsAdjEval(cSub, t, y, nBase, eff, fxOff, fpOff, A.data(), lhs, &fxo, &fpo);
-      const int W = nBase + np;
-      for (int i = 0; i < nBase; ++i) { for (int j = 0; j < nBase; ++j) o[i * W + j] = fxo[i * nBase + j]; for (int q = 0; q < np; ++q) o[i * W + nBase + q] = fpo[i * np + q]; }
+      const size_t nx = (size_t)nBase * nBase, npx = (size_t)nBase * np;
+      if (fpo == fxo + nx) { std::copy_n(fxo, nx + npx, o); return; }
+      std::copy_n(fxo, nx, o);
+      std::copy_n(fpo, npx, o + nx);
     });
   if (!xk.init(sp, rk4sAdj())) {
     if (nBase <= 0) return;   // a plain model (no adjoint expansion): the forward solve is all there is
@@ -4807,27 +4811,31 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (own) sp.out = jacKeep;
       };
       // the engine of the entries of a steady state's interval: the same costates, the interval's own states
-      engP = eng;
-      engP.before = [&](int, std::vector<double> &y) { y = ssE->y; };
-      engP.mu = [&](int k) { return (*ssMq)[k].data(); };
-      engP.isOff = [&](int, int s, bool) {
-        const double *on = adjSsOnAt(ssR1->rec.ssIdx);
-        return on != NULL && on[tanL.of(s)] == 0.0;
-      };
-      engP.f = [&](int, bool, double, const double *, double *out) {
-        std::copy(ssE->f.begin(), ssE->f.begin() + nBase, out);
-      };
-      engP.jac = [&](double, const double *y, std::vector<double> &J) {
-        J = std::equal(y, y + nBase, ssE->y.begin()) ? ssE->J0 : ssE->J1;
-      };
-      engP.L = [&](int i) -> const double * { return op->adjDlagOff < 0 ? NULL : jl.lag.at(jl.srcOf(i)); };
-      engP.tabAt = [&](double t, const double *y) -> const double * {
-        const lsSsScope _ni(ind, ssR1->rec, sp);
-        return eng.tabAt(t, y);
-      };
+      if (!jl.P.empty()) {
+        engP = eng;
+        engP.before = [&](int, std::vector<double> &y) { y = ssE->y; };
+        engP.mu = [&](int k) { return (*ssMq)[k].data(); };
+        engP.isOff = [&](int, int s, bool) {
+          const double *on = adjSsOnAt(ssR1->rec.ssIdx);
+          return on != NULL && on[tanL.of(s)] == 0.0;
+        };
+        engP.f = [&](int, bool, double, const double *, double *out) {
+          std::copy(ssE->f.begin(), ssE->f.begin() + nBase, out);
+        };
+        engP.jac = [&](double, const double *y, std::vector<double> &J) {
+          J = std::equal(y, y + nBase, ssE->y.begin()) ? ssE->J0 : ssE->J1;
+        };
+        engP.L = [&](int i) -> const double * { return op->adjDlagOff < 0 ? NULL : jl.lag.at(jl.srcOf(i)); };
+        engP.tabAt = [&](double t, const double *y) -> const double * {
+          const lsSsScope _ni(ind, ssR1->rec, sp);
+          return eng.tabAt(t, y);
+        };
+      }
       jl.clear(nSet);
-      auto quadL = [&](const XPlan &P, int seg, double h, const double *w) {   // a step's input quadrature (weights w)
-        jl.quad(jl.place(LSg[seg].nHit), h, nSet, [&](int k, int s) { return valZ(P, w, k, s); });
+      // a step's input quadrature (weights w), in a segment that an infusion of the list runs in
+      bool segRuns = false;
+      auto quadL = [&](const XPlan &P, double h, const double *w) {
+        jl.quad(h, nSet, [&](int k, int s) { return valZ(P, w, k, s); });
       };
       // sgi: the segment of the events; head: they open it (else an observation at an event time inside it)
       auto eventsX = [&](const XPlan &P, double *V, const std::vector<lsAdjEv> &evs, const double *dFb, int sgi, bool head, bool inner, double tBack, const double *yBack) -> bool {
@@ -5150,7 +5158,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             else if (k > 0) { for (int c = 0; c < T; ++c) a[c] = el1 * exG[c]; }
           }
           if (inf) infX(Sw, h, exWs.data());
-          if (!jl.live.empty()) quadL(P1, st.seg, h, exWs.data());
+          if (segRuns) quadL(P1, h, exWs.data());
           if (prOn) pairF(P1, exWs.data(), h, st.seg);
           lsAdjRowsOut(st, (ns == Sw.stepBegin) ? Sw.h0 : LSs[ns - 1].hNext, c0, T);
           return;
@@ -5164,7 +5172,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         quadX(P1, h, w, Jv, muK);
         if (prOn) { pr.setW(st.y.data()); pairQ(P1, w, h, 0, pr.e1, 0, sp.H2()); pairF(P1, w, h, st.seg); }
         if (inf) infX(Sw, h, w);
-        if (!jl.live.empty()) quadL(P1, st.seg, h, w);
+        if (segRuns) quadL(P1, h, w);
         if (tlagOn(st.seg)) tlagX(P1, st.seg, st.tn, st.y.data(), w, h);
         lsAdjRowsOut(st, (ns == Sw.stepBegin) ? Sw.h0 : LSs[ns - 1].hNext, c0, T);
       };
@@ -5242,6 +5250,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         while (u0 > 0 && ob[u0 - 1].seg == seg) --u0;
         if (u0 == uHi && !haveCarry) continue;
         lsEnter(seg);
+        segRuns = !jl.live.empty() && jl.enter(jl.place(LSg[seg].nHit));
         std::fill(cA.begin(), cA.end(), 0.0);
         const size_t Sc = haveCarry ? bracketStep(seg, tCarry) : 0;
         long nTop = haveCarry ? (long)Sc : -1;

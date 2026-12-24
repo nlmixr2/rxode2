@@ -212,7 +212,8 @@ struct rk4sTanEng : rk4sTan {
   }
   void quad(size_t n, const double *w, std::vector<double> &mu) override {
     select(mu);
-    jl.quad(segAt[n], 1.0, 1, [&](int, int s) { return w[s]; });
+    jl.enter(segAt[n]);
+    jl.quad(1.0, 1, [&](int, int s) { return w[s]; });
   }
   void close(std::vector<double> &mu) override {
     const size_t q = std::find(slot.begin(), slot.end(), mu.data()) - slot.begin();
