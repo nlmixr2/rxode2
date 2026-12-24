@@ -724,6 +724,8 @@
   values.  Those of the first simulation were repeated whenever every simulation had the same number of rows,
   which put values at the wrong time with `mtime()`, or with `alag()` or a modeled `rate()` / `dur()` under
   `addDosing` (#3067).
+- `addDosing` output of a solve with a reset pushed by `reset()` / `evid_()` no longer shows another dose's `amt` on
+  the reset row, or shifts the amounts of the later doses.
 - `rxRestoreState_()` / `rxLoadState()` refuse a saved state of several simulations with a message.
 - `rxSolve(addDosing = TRUE)` no longer drops the row of a dose (or shows another dose's `amt`, `ii` or `rate`) when a
   modeled `dur()`/`rate()` infusion stops after a later dose starts (#3064).

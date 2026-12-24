@@ -165,6 +165,37 @@ rxTest({
     }
   })
 
+  test_that("a pushed reset has no amount and shifts no other dose (addDosing)", {
+    .ode <- "d/dt(a) = -0.1*a\nd/dt(b) = -0.2*b\n"
+    .ev <- et(amt = 100, cmt = "a") |> et(time = 3, amt = 70, cmt = "b") |> et(c(0.5, 1, 2.5, 4, 6))
+    .d <- as.data.frame(.ev)[, c("time", "evid", "amt", "cmt")]
+    .cases <- list(
+      list("reset()", data.frame(time = 1, evid = 3, amt = NA, cmt = "a")),
+      list("evid_(2, 3, 25, 1, 0, 0, 0, 0)", data.frame(time = 2, evid = 3, amt = NA, cmt = "a")),
+      list("evid_(2, 4, 30, 1, 0, 0, 0, 0)", data.frame(time = 2, evid = 4, amt = 30, cmt = "a")),
+      list("evid_(2, 1, 30, 1, 0, 0, 0, 0)", data.frame(time = 2, evid = 1, amt = 30, cmt = "a"))
+    )
+    .m0 <- rxode2(.ode)
+    for (.c in .cases) {
+      .m <- rxode2(paste0(.ode, "if (t == 1) {\n", .c[[1]], "\n}\n"))
+      .dd <- rbind(.d, .c[[2]])
+      .dd <- .dd[order(.dd$time), ]
+      for (.add in list(TRUE, NA)) {
+        .ref <- as.data.frame(rxSolve(.m0, .dd, addDosing = .add))
+        for (.cores in c(1L, 4L)) {
+          .s <- as.data.frame(rxSolve(.m, data.frame(z = 1:3), .ev, addDosing = .add, cores = .cores))
+          for (.k in 1:3) {
+            .got <- .s[.s$sim.id == .k, ]
+            # a record pushed at a time is after the observation there
+            .o <- function(x) x[order(x$time, is.na(x$amt), x$amt), c("time", "amt")]
+            expect_equal(.o(.got)$amt, .o(.ref)$amt)
+            expect_equal(.o(.got)$time, .o(.ref)$time)
+          }
+        }
+      }
+    }
+  })
+
   test_that("a saved state of several simulations is refused", {
     .m <- rxode2("d/dt(central) = -0.15 * central")
     .ev <- et(amt = 100) |> et(1:5)

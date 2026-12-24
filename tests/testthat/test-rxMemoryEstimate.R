@@ -460,11 +460,36 @@ rxTest({
     expect_equal(as.numeric(.nSub[["gevid"]]), 100 * as.numeric(.b[["gevid"]]))
     expect_equal(as.numeric(.nSub[["gall_timesS"]]), 0)
     # ... while nStud leaves it alone and pays for the replicates in
-    # gall_timesS, which is malloc(2*(nsim-1)*nall) in rxData.cpp
+    # gall_timesS: per replicate, the records and a guard slot per subject
     expect_equal(as.numeric(.nStud[["gall_times"]]), as.numeric(.b[["gall_times"]]))
-    expect_equal(as.numeric(.nStud[["gall_timesS"]]), 2 * 99 * 110 * 8)
+    expect_equal(as.numeric(.nStud[["gall_timesS"]]), 2 * 99 * (110 + 1) * 8)
     # rxControl(nsim=) is just the nStud form spelled differently
     expect_equal(as.numeric(.nsim[["total"]]), as.numeric(.nStud[["total"]]))
+  })
+
+  test_that("gall_timesS counts the own dose records as they are allocated", {
+    .m <- rxode2("d/dt(central) = -0.15 * central
+                  rate(central) = 30")
+    .gs <- function(ev, ...) {
+      as.numeric(rxMemoryEstimate(ev, model = .m, control = rxControl(...))[["gall_timesS"]])
+    }
+    .one <- et(amt = 100, rate = -1, cmt = "central") |> et(1:5)
+    .rows <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        cbind(id = i, as.data.frame(.one))
+      })
+    )
+    # 6 records per subject; own rows: the first simulation needs no block
+    expect_equal(.gs(.rows, nStud = 3L), 2 * 2 * (24 + 4) * 8)
+    expect_equal(.gs(.rows), 0)
+    # subjects of an et(id=) group share, so the first simulation has a block too
+    .grp <- et(.one, id = 1:4)
+    expect_equal(.gs(.grp, nStud = 3L), 2 * 3 * (24 + 4) * 8)
+    expect_equal(.gs(.grp), 2 * 1 * (24 + 4) * 8)
+    # nothing is copied without a modeled dose, or with own arrays per subject
+    expect_equal(.gs(et(et(amt = 100) |> et(1:5), id = 1:4), nStud = 3L), 0)
+    expect_equal(.gs(.grp, nStud = 3L, indOwnAlloc = TRUE), 0)
   })
 
   test_that("nSub and nStud compose", {
