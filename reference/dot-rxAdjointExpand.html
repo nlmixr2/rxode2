@@ -158,7 +158,8 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <span>  outputs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
 <span>  hess <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  jac <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  outputs1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span></span>
+<span>  outputs1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
+<span>  stiffSp <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -217,7 +218,15 @@ needs a companion (<code>vjpText</code> or <code>jacComp</code>).  The returned 
 Without <code>vjp</code> as well (the expansion liblsodaadj reverses through <code>jacComp</code>) no derivative
 block is an lhs: the dose and initial-condition blocks are rows of <code>jacComp$h2</code> (nonzero
 entries only, rows <code>.rxAdjDoseRow</code> + block), and the one marker lhs is
-<code>rx__adjVjp_&lt;np&gt;_&lt;spMask&gt;__</code> (<code>spMask</code>: which of dF, dlag, drate, dx0 exist, bits 0 to 3).</p></dd>
+<code>rx__adjVjp_&lt;np&gt;_&lt;spMask&gt;__</code> (<code>spMask</code>: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with <code>stiffSp</code>).</p></dd>
+
+
+<dt id="arg-stiffsp">stiffSp<a class="anchor" aria-label="anchor" href="#arg-stiffsp"></a></dt>
+<dd><p>with <code>stiff</code>, <code>jac = FALSE</code>, <code>slots = FALSE</code> and no <code>vjp</code>: the one-step stiff methods
+(<code>"ros4s"</code>, <code>"radauiia5s"</code>, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
+companion too (<code>jacComp$h2</code>, the second derivatives of the equations with respect to a state and a
+state or parameter), like <code>"liblsodaadj"</code> reads its Jacobian: the expansion then has no derivative
+table as an lhs and no <code>df()/dy()</code> line.</p></dd>
 
 </dl></div>
     <div class="section level2">
