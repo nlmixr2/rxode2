@@ -778,6 +778,27 @@
   record, as the solve reads `alag()`, also when another record at the dose's time (such as `evid = 2`)
   carries another value (#3075).
 
+- `rxSolve(keep = )`: after the model gave its own doses (`bolus()`, `evid_()`, ...)
+  the kept columns of later rows held the values of other data records and read past the
+  end of the column.  A kept column now belongs to its data record; a record the solve
+  added has `NA`, or with `keepInterpolation = "locf"` / `"nocb"` the value of the record
+  before / after it.
+
+- With more than one core, subjects made with `et(ev, id = 1:n)` (and the simulations `nSub` / `nStud` make of
+  one subject) no longer overwrite each other's infusion stops of a modeled `rate()` / `dur()`, which gave wrong
+  concentrations that differed from run to run (#3059).
+- Simulations with `nStud` / `nSub` of an event table with several such groups and a model with `alag()`, `f()`,
+  `rate()` or `dur()` no longer give errors or `NA`: with a modeled `rate()` / `dur()` each simulation copies each
+  subject's own records, and otherwise the simulations read the records without copies.
+- With more than one simulation, each simulation's rows now have their own `time`, `evid`, `amt` and covariate
+  values.  Those of the first simulation were repeated whenever every simulation had the same number of rows,
+  which put values at the wrong time with `mtime()`, or with `alag()` or a modeled `rate()` / `dur()` under
+  `addDosing` (#3067).
+- `addDosing` output of a solve with a reset pushed by `reset()` / `evid_()` no longer shows another dose's `amt` on
+  the reset row, or shifts the amounts of the later doses.
+- `rxRestoreState_()` / `rxLoadState()` refuse a saved state of several simulations with a message.
+- `rxSolve(addDosing = TRUE)` no longer drops the row of a dose (or shows another dose's `amt`, `ii` or `rate`) when a
+  modeled `dur()`/`rate()` infusion stops after a later dose starts (#3064).
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
