@@ -30,6 +30,26 @@ struct rxLcRec { int raw; bool skip; double f; };
 typedef std::vector<rxLcRec> rxLcRecs;
 RX_TLS_OBJ(static, rxLcRecs, recs);
 
+// Did a reset or a steady-state dose cancel dose record raw, so that it acts on nothing?  From the tape when one was
+// recorded (*f: the f() it applied), else from rxode2's list.  Not for a stop there: rxode2 also lists the stop it
+// replaces in a steady state, which is still paired with its start
+static bool rxLcSkipped(rx_solving_options_ind *ind, int raw, double *f) {
+  if (armed()) {
+    for (size_t k = recs.size(); k-- > 0;) {
+      if (recs[k].raw != raw) continue;
+      if (!recs[k].skip) *f = recs[k].f;
+      return recs[k].skip;
+    }
+    return false;
+  }
+  if (getEvid(ind, raw) < 100) return false;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  const bool isStop = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF ||
+    ((whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && getDose(ind, raw) < 0);
+  return !isStop && isIgnoredDoseRecord(ind, raw);
+}
+
 extern "C" {
 void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx) {
   adjFn = NULL;  // stays off when the entry is missing (R_GetCCallable() raises the error)
@@ -62,19 +82,9 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
     *f = getAmtNoFlag(ind, ind->id, cmt0, 1.0, t, getSolve(at));
     ind->idx = idx;
   }
-  for (size_t k = !armed() ? 0 : recs.size(); k-- > 0;) {
-    if (recs[k].raw != raw) continue;
-    if (recs[k].skip) return -2;
-    *f = recs[k].f;
-    break;
-  }
+  if (rxLcSkipped(ind, raw, f)) return -2;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
-  // a dose a reset or a steady-state dose cancelled acts on nothing (the armed tape said so above).  Not for a stop:
-  // rxode2 also ignores the stop it replaces in a steady state, which is still paired with its start
-  const bool isStop = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF ||
-    ((whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && getDose(ind, raw) < 0);
-  if (!armed() && !isStop && getEvid(ind, raw) >= 100 && isIgnoredDoseRecord(ind, raw)) return -2;
   if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return raw - 1;  // its start is the record before it
   if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return -1;
   ind->wh0 = wh0;
