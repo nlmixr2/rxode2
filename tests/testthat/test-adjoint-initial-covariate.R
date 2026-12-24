@@ -108,6 +108,17 @@ rxTest({
         for (.i in c("locf", "nocb", "linear")) {
           .b <- rxSolve(.m, .d, covsInterpolation = .i)$b
           expect_equal(.b, c(1, .v, .v), tolerance = 1e-8, label = paste(.t0, .ss, .i))
+          for (.meth in c("liblsodaadj", "dop853s", "ros4s")) {
+            .a <- rxSolveAdjointRk4(
+              "d/dt(d) <- -d\nd/dt(b) <- 0\nb(0) <- WT*exp(tb)",
+              .d,
+              params = c(tb = 0),
+              calcSens = "tb",
+              method = .meth,
+              covsInterpolation = .i
+            )
+            expect_equal(.a$b, .b, tolerance = 1e-8, label = paste(.t0, .ss, .i, .meth))
+          }
         }
       }
     }

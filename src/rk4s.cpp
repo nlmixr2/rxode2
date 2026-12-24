@@ -10983,7 +10983,9 @@ struct rk4sSsIc {
   void setSolve(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<rk4s_ss1Ev> *evs,
     const std::vector<size_t> *steps) {
     cxSub = cSub; cxInd = ind; cxOp = op;
-    winE = evs && steps && !evs->empty() && !steps->empty() && (*steps)[0] == 0 ? &(*evs)[0] : NULL;
+    // (of several at the window's start, the last one gives the state)
+    winE = NULL;
+    for (size_t z = 0; evs && steps && z < evs->size() && z < steps->size() && (*steps)[z] == 0; ++z) winE = &(*evs)[z];
   }
   // the window start's constant state (FXc: its J)
   void contInit(rx_solving_options *op) {
@@ -12218,18 +12220,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // regimen's steady state, recorded in its ss1Evs entry: the backward sweep adds
   // lambda^T dY_ss/dp there, then resets lambda := 0.
   std::vector<size_t> ss1Steps; std::vector<rk4s_ss1Ev> ss1Evs;
-  size_t ssMarks = 0;   // doseRec's size before the current record's marker
   auto addSs1 = [&](rk4s_ss1Ev &e, int record) {   // (a record of the solve order)
     e.search = _adjSSsearch;
     // its mark among the event jumps (type 8, recorded before it)
     size_t m = doseRec.size();
-    while (m > ssMarks && doseRec[m - 1].type != 8) --m;
-    if (m <= ssMarks) {   // (a record without one of its own takes none of an earlier record's)
-      rk4s_dose d; d.step = e.step; d.cmt = -1; d.amt = 0.0; d.type = 8;
-      doseRec.push_back(d);
-      m = doseRec.size();
-    }
-    doseRec[m - 1].ss2 = (int)ss1Evs.size();   // (after the ss = 2 events: below)
+    while (m > 0 && !(doseRec[m - 1].type == 8 && doseRec[m - 1].step == e.step)) --m;
+    if (m > 0) doseRec[m - 1].ss2 = (int)ss1Evs.size();   // (after the ss = 2 events: below)
     e.prior = m > 1;
     e.rec.ni = ind->_newind; e.rec.ssT = xout; e.rec.ssIdx = record;
     if (e.y.empty()) rxAdjAssign(e.y, yp, yp + eff);
@@ -12371,7 +12367,6 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (_wh0 == EVID0_SS0 && _whI != 0 && getDose(ind, ind->ix[i]) > 0) _ssInfLagPend = true;
           // an ss = 1 dose (a bolus, or an infusion's start) replaces the state:
           // mark its position among this step's events
-          ssMarks = doseRec.size();
           if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0) &&
               !isIgnoredDoseRecord(ind, ind->ix[i])) {
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
@@ -12818,7 +12813,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // a lagged period must close on the record's state: a mismatch means the recorded map is not the solve's own
       double dmax = 0.0, sc = 1e-300;
       for (int j = 0; j < op->adjNbase; ++j) { dmax = std::max(dmax, fabs(ytmp[j] - ssTrough[j])); sc = std::max(sc, fabs(ssTrough[j])); }
-      if (dmax > 1e-3 * sc) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
+      if (dmax > 1e-3 * sc && (ss1Evs.empty() || ss1Evs[0].search.met)) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
         op->badSolve = 1; }
     }
