@@ -943,6 +943,7 @@ static inline double dabs2(double x) {
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
   extern "C" void _esSSStore(void);
   extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t);
+  extern "C" int _esSSLagRec(rx_solving_options_ind *ind);
 #else
   extern rx_solve rx_global;
   extern rx_solving_options op_global;
@@ -996,6 +997,7 @@ static inline double dabs2(double x) {
   int _esSSSelect(rx_solving_options_ind *ind);
   void _esSSStore(void);
   double _esSSLagTime(rx_solving_options_ind *ind, double t);
+  int _esSSLagRec(rx_solving_options_ind *ind);
 #endif
 
 

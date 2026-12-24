@@ -1289,6 +1289,7 @@ static thread_local esSSLagRegT _esSSLagReg[ES_SS_NREG];
 static thread_local int _esSSLagRegN = 0;
 static thread_local int _esSSLagOn = 0;
 static thread_local double _esSSLagT = 0.0;
+static thread_local int _esSSLagLive = -1;  // the raw record handleSS() read the lag at
 
 extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
   if (_esSSLagOn) return _esSSLagT;
@@ -1303,6 +1304,11 @@ extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
   return t;
 }
 
+// The raw record alag() was read with while handleSS() runs; -1 otherwise
+extern "C" int _esSSLagRec(rx_solving_options_ind *ind) {
+  return _esSSLagOn ? _esSSLagLive : -1;
+}
+
 // Arms the live time for the rest of handleSS(); registers the pushed records on exit
 struct esSSLagScope {
   rx_solving_options_ind *ind;
@@ -1313,6 +1319,7 @@ struct esSSLagScope {
     on = true;
     _esSSLagOn = 1;
     _esSSLagT = t;
+    _esSSLagLive = ind->idx >= 0 && ind->idx < ind->n_all_times ? ind->ix[ind->idx] : -1;
   }
   ~esSSLagScope() {
     if (!on) return;

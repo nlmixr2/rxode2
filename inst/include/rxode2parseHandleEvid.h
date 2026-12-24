@@ -1700,6 +1700,15 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
     h = _esLagHist.h;
     _esTlSwap(ind, c, &h);
   }
+  // while handleSS() runs, its cycle and companion records have the lag it
+  // read at the steady-state dose record: take the covariates of that record
+  // by record, not at the cycle's fixed ssTime or from a companion row (#3075)
+  int rec = _esSSLagRec(ind), oIdx = ind->idx;
+  double ssTime = ind->ssTime;
+  if (rec >= 0) {
+    ind->idx = getSortedPosition(ind, rec);
+    ind->ssTime = NA_REAL;
+  }
   // the body sets 1 when this compartment's lag reads the dose history
   // (.rxEventSensMarkHist())
   ind->esTlUsed = -1 - ind->cmt;
@@ -1709,16 +1718,12 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   // d3F, which also holds f()'s rows, reads the covariates at the dose record
   // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
-  // as getLag() reads it, by record: handleSS() reads the lag before it sets
-  // the cycle's fixed ssTime, by which _update_par_ptr() would take the
-  // covariates of the last record at that time instead (#3075)
-  double ssTime = ind->ssTime;
-  ind->ssTime = NA_REAL;
   // a lagged ss dose's records read it where handleSS() read the lag
   fn(id, _esSSLagTime(ind, getDoseRecordTime(ind, t)), y, out);
-  ind->ssTime = ssTime;
   ind->_newind = ni0;
   ind->lagParent = 0;
+  ind->idx = oIdx;
+  ind->ssTime = ssTime;
   if (hist) {
     _esTlSwap(ind, c, &h);
     if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed == 1) rxErrSetExt(ind, rxExtErrEsLagHist);
