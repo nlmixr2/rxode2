@@ -10619,9 +10619,7 @@ struct rk4sSsIc {
   bool pathS(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
     rk4s_ss1Ev &E, const std::vector<double> &Y,
              const std::vector<double> &D, double rate, const std::vector<char> &unread, rxAdjVec &S, bool keep) {
-    if ((int)E.search.start.size() < nBase || (int)E.search.current.size() < nBase) return false;
-    // (the state before the dose is not the initial one, and the search started from it)
-    if (!keep && E.prior && rk4sSsAny(E.search.current)) return false;
+    if (!pathKnown(E, keep)) return false;
     // a lagged bolus: before its periods (lag, dose, ii - lag) the search ran ii - lag from its start
     rk4s_ss1Ev H = E;
     const bool head = rate == 0.0 && !E.inf && E.ii > 0.0 && E.lag >= 0.0;
@@ -10634,13 +10632,25 @@ struct rk4sSsIc {
     for (int k = 0; k < nBase; ++k) nu[k][k] = 1.0;
     if (!pathBack(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (head && !backHead(cSub, ind, op, Ascratch, H, E.lagCmt, E.search.start, nu, mu)) return false;
+    pathRows(cSub, ind, op, E, Y, unread, path, nu, mu, S);
+    return true;
+  }
+  // whether E's search is one to follow; without the keep block the state before the dose has to be the initial one,
+  // or the search not start from it
+  bool pathKnown(const rk4s_ss1Ev &E, bool keep) const {
+    if ((int)E.search.start.size() < nBase || (int)E.search.current.size() < nBase) return false;
+    return keep || !E.prior || !rk4sSsAny(E.search.current);
+  }
+  // the rows of S from the costates at the start of the search
+  void pathRows(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E,
+    const std::vector<double> &Y, const std::vector<char> &unread, const rk4sSsPath &path,
+    std::vector<std::vector<double> > &nu, std::vector<std::vector<double> > &mu, rxAdjVec &S) {
     adjSsSearch own = E.search;
     rk4sSsDx0(op, ind, cSub, effM, nBase, np, own);
     for (int k = 0; k < nBase; ++k) {
       if (unread[k] && !path.ends(k, Y[k])) std::fill(mu[k].begin(), mu[k].end(), R_NaN);
       setRow(S, k, mu[k], nu[k], E.search.current, own.dx0);
     }
-    return true;
   }
   // y one period (a continuous infusion, rate > 0: a stretch of len) later, recorded in E
   bool stepOn(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, rk4s_ss1Ev &E, double rate,
@@ -11003,7 +11013,7 @@ struct rk4sSsIc {
     for (size_t z = 0; evs && steps && z < evs->size() && z < steps->size() && (*steps)[z] == 0; ++z) winE = &(*evs)[z];
   }
   // the window start's sum over the period holds: its search reached the fixed point
-  bool winMet() const { return winE == NULL || winE->search.met; }
+  bool winSum() const { return winSt < 1 && haveMono && (winE == NULL || winE->search.met); }
   // the window start's constant state (FXc: its J)
   void contInit(rx_solving_options *op) {
     haveCont = true;
@@ -11011,7 +11021,7 @@ struct rk4sSsIc {
       (winE != NULL && !contNear(cxSub, cxInd, op, *winE, FXc.data(), contPiv.data(), contRest));
   }
   void applyWindowIC(std::vector<double> &lam, std::vector<double> &mu) {
-    if (winSt < 1 && haveMono && winMet()) {
+    if (winSum()) {
       std::vector<double> nu(lam.begin(), lam.begin() + nBase), muAdd(np, 0.0);
       if (series(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, stiff() ? &ssStiff : NULL, haveWsFC ? &wsFC : NULL, wsFCmt,
         wsFAmt)) {
@@ -12384,8 +12394,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (_wh0 == EVID0_SS0 && _whI != 0 && getDose(ind, ind->ix[i]) > 0) _ssInfLagPend = true;
           // an ss = 1 dose (a bolus, or an infusion's start) replaces the state:
           // mark its position among this step's events
-          if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0) &&
-              !isIgnoredDoseRecord(ind, ind->ix[i])) {
+          if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) &&
+              (_whI == 0 || getDose(ind, ind->ix[i]) > 0) && !isIgnoredDoseRecord(ind, ind->ix[i])) {
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
             doseRec.push_back(_d);
           }
