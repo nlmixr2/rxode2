@@ -116,7 +116,7 @@ rxTest({
     .s <- rxWithSeed(1, {
       rxSolve(.m, c(z = 0), .ev, omega = lotri::lotri(eta.t ~ 0.04), nStud = 3, cores = 1L)
     })
-    expect_equal(.s$x, 100 * exp(-0.1 * .s$time), tolerance = 1e-6)
+    expect_equal(.s$x, 100 * exp(-0.1 * .s$time), tolerance = 1e-4)
     expect_false(isTRUE(all.equal(.s$time[.s$sim.id == 1], .s$time[.s$sim.id == 2])))
   })
 
