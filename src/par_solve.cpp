@@ -4604,6 +4604,7 @@ struct adjSsSearch {
   double time = 0.0, rate = 0.0;   // a continuous infusion: its time from there, and its rate
   // the tolerance stopped the search later than it could have: how long it ran moves with the parameters
   bool byTol = false;
+  bool met = true;   // the last period met the tolerance: the solved state is the fixed point
   // the covariates the initial conditions of the start read (empty: none applied), and their d x0/dp there
   std::vector<double> par, dx0;
 };
@@ -4877,6 +4878,7 @@ static inline void handleSSbolusIterate(int *neq,
     if (aa.done(nDose, minSS, maxSS, neq, yp, i, op, ind, canBreak)) {
       _adjSSsearch.n = aa.plain() ? nDose : 0;
       _adjSSsearch.byTol = ssByTol(*canBreak, nDose, minSS);
+      _adjSSsearch.met = *canBreak != 0;
       break;
     }
     aa.cycleEnd(op, ind, yp, nDose, minSS);
@@ -5407,6 +5409,7 @@ static inline int solveSSinfIterate(int *neq,
       aa.checkSettled(op, canBreak);
       _adjSSsearch.n = aa.plain() ? j + 1 : 0;
       _adjSSsearch.byTol = ssByTol(*canBreak, j + 1, minSS);
+      _adjSSsearch.met = *canBreak != 0;
       if (*canBreak){
         return 0;
       }
@@ -5687,6 +5690,7 @@ extern "C" void solveSSinfLargeDur(int *neq,
       // 7 converged periods, or every one when minSS is smaller
       if (j + 1 >= minSS && (nDup >= 7 || nDup == j + 1)) {
         _adjSSsearch.byTol = ssByTol(nDup < j + 1, j + 1, minSS);
+        _adjSSsearch.met = true;
         ranOut = 0;
         break;
       }
@@ -5696,7 +5700,10 @@ extern "C" void solveSSinfLargeDur(int *neq,
   }
   // the first period is compared at another point of the cycle, so a short
   // maxSS can run out with converged periods; flag only an unconverged last one
-  if (ranOut && !*canBreak) ssNotConverged(op->minSS, op->maxSS, ind->rc[0]);
+  if (ranOut && !*canBreak) {
+    _adjSSsearch.met = false;
+    ssNotConverged(op->minSS, op->maxSS, ind->rc[0]);
+  }
   ind->ssTime = NA_REAL;
 }
 
@@ -5799,6 +5806,7 @@ extern "C" void handleSSinf8(int *neq,
       }
       if (*canBreak){
         _adjSSsearch.byTol = j > minSS;
+        _adjSSsearch.met = true;
         ind->InfusionRate[ind->cmt] = 0.0;
         ranOut = 0;
         break;
@@ -6394,6 +6402,7 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
                           rx_solving_options_ind *ind, rx_solving_options *op, int ix) {
   const int n = neq[0];
   _adjSSsearch.n = 0; _adjSSsearch.time = _adjSSsearch.rate = 0.0; _adjSSsearch.byTol = false;
+  _adjSSsearch.met = true;
   reset = reset && !ss3;
   rxMemAssign(adjointSsState, _adjSSsearch.start, yp, yp + n);
   rxMemAssign(adjointSsState, _adjSSsearch.current, n, (char)(reset ? 0 : 1));
