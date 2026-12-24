@@ -307,7 +307,7 @@ static inline void rxDfWalkNmAmt(rxDfWalkState *w, int i, double *out) {
   rx_solving_options_ind *ind = w->ind;
   double curIi = getIiNumber(ind, w->di);
   if (curIi != 0) w->dullIi = 0;
-  double curAmt = getDoseNumber(ind, w->di++);
+  double curAmt = getDoseNumber(ind, w->di);
   out[RXDF_OUT_II] = curIi;
   out[RXDF_OUT_AMT] = NA_REAL;
   out[RXDF_OUT_RATE] = NA_REAL;
@@ -328,7 +328,7 @@ static inline void rxDfWalkNmAmt(rxDfWalkState *w, int i, double *out) {
   case EVIDF_INF_RATE:
     if (curAmt >= 0) {
       double curDur = 0.0;
-      int mateRec = rxDfInfusionStop(ind, i, w->di, curAmt, &(w->dullRate));
+      int mateRec = rxDfInfusionStop(ind, i, w->di + 1, curAmt, &(w->dullRate));
       if (mateRec != -1) {
         curDur = getTime_(mateRec, ind) - getTime_(ind->ix[i], ind);
       }
@@ -382,7 +382,6 @@ static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int evid) {
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) {
     w->dullRate = 0;
-    w->di++;
     return true;
   }
   if (whI == EVIDF_INF_RATE || whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) {
@@ -390,11 +389,7 @@ static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int evid) {
   } else if (whI == EVIDF_INF_DUR) {
     w->dullDur = 0;
   }
-  if (getDoseNumber(w->ind, w->di) <= 0) {
-    w->di++;
-    return true;
-  }
-  return false;
+  return getDoseNumber(w->ind, w->di) <= 0;
 }
 
 // The resetno, evid, dose and time columns of the row at position i
@@ -410,7 +405,6 @@ static inline void rxDfWalkRowCols(rxDfWalkState *w, int i, int evid, double *ou
     rxDfWalkNmAmt(w, i, out);
   } else if (w->doDose && !isObs(evid)) {
     out[RXDF_OUT_AMT] = getDoseNumber(ind, w->di);
-    w->di++;
   }
   double t = getTime_(ind->ix[i], ind) + ind->curShift;
   if (evid == 3) {
@@ -451,7 +445,12 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   w->evidPrev = evid;
   if (evid == 9) return RXDF_SKIP;
   double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
-  if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
+  if (evid != 8 && isDose(evid)) {
+    // idose is in the records' order, not the walk's time order: a modeled
+    // stop can sort behind a later dose
+    w->di = getDoseNumberFromIndexScan(ind, ind->ix[i]);
+    if (!w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
+  }
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
     out[RXDF_OUT_NEWIND] = 1;
@@ -463,11 +462,7 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   out[RXDF_OUT_NEWIND] = 1;
   if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
   if (!outRow) return RXDF_LHS;
-  if (w->countOnly) {
-    // the dose columns take the dose, so the count keeps the same dose index
-    if (w->doDose && isDose(evid)) w->di++;
-    return RXDF_ROW;
-  }
+  if (w->countOnly) return RXDF_ROW;
   rxDfWalkRowCols(w, i, evid, out);
   return RXDF_ROW;
 }
@@ -505,7 +500,7 @@ extern int rxEtSensShift;
 
 static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
   rx_solving_options_ind *ind;
-  int ntimes, di, wh, cmt, wh100, whI, wh0, evid;
+  int ntimes, wh, cmt, wh100, whI, wh0, evid;
   int neq[2];
   rx->nr=0;
   for (int csim = 0; csim < nsim; csim++){
@@ -514,21 +509,15 @@ static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
       ind = &(rx->subjects[neq[1]]);
       ind->id = neq[1];
       ntimes = ind->n_all_times;
-      di = 0;
       for (int i = 0; i < ntimes; i++){
         evid = getEvid(ind, ind->ix[i]);
         if (isHiddenEvid(evid)) continue; // not output in NONMEM
         if (isDose(evid)) {
           getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
           if (whI == EVIDF_MODEL_RATE_OFF  || whI == EVIDF_MODEL_DUR_OFF){
-            di++;
             continue;
           }
-          if (getDoseNumber(ind, di) <= 0) {
-            di++;
-            continue;
-          }
-          di++;
+          if (getDoseNumber(ind, getDoseNumberFromIndexScan(ind, ind->ix[i])) <= 0) continue;
           rx->nr++;
         } else if (isObs(evid)) {
           rx->nr++;
@@ -536,7 +525,6 @@ static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
       }
     }
   }
-  di = 0;
 }
 
 extern "C" void setupFkeepCache();
