@@ -31,7 +31,7 @@ rxTest({
     # covariate is not exact yet)
     .ev1 <- .esCovEv(c(1, 2, 2.5, 4, 6.5, 8, 9.5, 12), rate = -1)
     for (.ci in c("locf", "nocb", "linear")) {
-      .w <- .esCovHigher("mrateWT", .ev1, .ev1$time[.ev1$evid == 0], covsInterpolation = .ci, rateAtDoseTime = TRUE)
+      .w <- .esCovHigher("mrateWT", .ev1, .ev1$time[.ev1$evid == 0], covsInterpolation = .ci)
       expect_gt(.w[["n3"]], 0)
       expect_lt(.w[["second"]], 1e-6, label = paste(.ci, "second order"))
       expect_lt(.w[["third"]], 1e-6, label = paste(.ci, "third order"))

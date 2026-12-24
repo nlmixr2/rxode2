@@ -7,6 +7,7 @@
 extern int needSort;
 int rxAlagReadsState(void);
 int rxFReadsState(void);
+int rxModeledVaries(void);
 void updateSyntaxCol(void);
 void trans_syntax_error_report_fn(char *err);
 void parseFree(int last);

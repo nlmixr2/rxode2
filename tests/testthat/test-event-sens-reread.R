@@ -55,12 +55,76 @@ rxTest({
     })
   }
 
-  test_that("an order or dose that cannot follow a re-read rate stops the solve", {
-    s <- rxode2(rate, calcSens = "tr", calcSens2 = "tr")
-    expect_error(rxSolve(s, c(tr = 1), d1))
-    # nothing changes: still solved
+  # second and third order against central differences of the order below
+  .checkHigh <- function(txt, p, d, ...) {
+    n <- names(p)
+    s <- rxode2(txt, calcSens = n, calcSens2 = n, calcSens3 = n)
+    sens <- .solve(s, p, d, ...)
+    for (r in n) {
+      h <- 1e-5
+      up <- dn <- p
+      up[r] <- p[r] + h
+      dn[r] <- p[r] - h
+      u <- .solve(s, up, d, ...)
+      v <- .solve(s, dn, d, ...)
+      for (q in n) {
+        low <- paste0("rx__sens_central_BY_", q, "__")
+        high <- paste0("rx__sens_central_BY_", q, "_BY_", r, "__")
+        expect_equal(sens[[high]], (u[[low]] - v[[low]]) / (2 * h), tolerance = 1e-5)
+        for (q2 in n) {
+          low <- paste0("rx__sens_central_BY_", q2, "_BY_", q, "__")
+          high <- paste0("rx__sens_central_BY_", q2, "_BY_", q, "_BY_", r, "__")
+          expect_equal(sens[[high]], (u[[low]] - v[[low]]) / (2 * h), tolerance = 1e-4)
+        }
+      }
+    }
+  }
+
+  for (nonmem in c(FALSE, TRUE)) {
+    test_that(paste("second and third order follow a re-read modeled rate() / dur(), nonmem =", nonmem), {
+      rate2 <- paste("rate(central) <- tr*tr*50/X;", kel)
+      dur2 <- paste("dur(central) <- td*td*X;", kel)
+      for (x in list(d1$X, c(4, 2, 2, 2, 2), rep(3.1, 5))) {
+        d <- d1
+        d$X <- x
+        .checkHigh(rate2, c(tr = 1), d, nonmem = nonmem)
+        d$RATE <- c(-2, 0, 0, 0, 0)
+        .checkHigh(dur2, c(td = 1.1), d, nonmem = nonmem)
+      }
+      .checkHigh(paste(rate2, fl), c(tr = 1, tf = 0.1, tl = 0.4), d1, nonmem = nonmem)
+      .checkHigh(paste(dur2, fl), c(td = 1.1, tf = 0.1, tl = 0.4), d2, nonmem = nonmem)
+      .checkHigh(rate2, c(tr = 0.8), two, nonmem = nonmem)
+      .checkHigh(dur2, c(td = 1.05), two2, nonmem = nonmem)
+      .checkHigh(paste("rate(central) <- tr*tr*(30+0.2*central);", kel), c(tr = 1), d1, nonmem = nonmem)
+      # only the second derivative changes
+      .checkHigh(paste("rate(central) <- 50+(tr-1)*(tr-1)*X*10;", kel), c(tr = 1), d1, nonmem = nonmem)
+    })
+  }
+
+  test_that("rateAtDoseTime / durAtDoseTime = TRUE keep the sensitivities of the dose's rate", {
+    s <- rxode2(rate, calcSens = "tr")
     d <- d1
-    d$X <- 2
-    expect_error(rxSolve(s, c(tr = 1), d), NA)
+    d$X <- 4
+    expect_equal(
+      .solve(s, c(tr = 1), d1, rateAtDoseTime = TRUE)$rx__sens_central_BY_tr__,
+      .solve(s, c(tr = 1), d, rateAtDoseTime = TRUE)$rx__sens_central_BY_tr__
+    )
+  })
+
+  test_that("a steady-state infusion stops the solve only when its rate changes while it runs", {
+    s <- rxode2(rate, calcSens = "tr", calcSens2 = "tr")
+    ss <- data.frame(
+      ID = 1,
+      TIME = c(0, 1, 2, 3, 6),
+      EVID = c(1, 0, 0, 0, 0),
+      AMT = c(100, 0, 0, 0, 0),
+      RATE = c(-1, 0, 0, 0, 0),
+      SS = c(1, 0, 0, 0, 0),
+      II = c(24, 0, 0, 0, 0),
+      X = 4
+    )
+    expect_error(rxSolve(s, c(tr = 1), ss), NA)
+    ss$X <- c(4, 2, 1, 1, 1)
+    expect_error(rxSolve(s, c(tr = 1), ss))
   })
 })

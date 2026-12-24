@@ -52,16 +52,7 @@ rxTest({
       .evm$rate <- c(if (.k == "mdur") -2 else -1, rep(0, 7))
       for (.dar in c(FALSE, TRUE)) {
         for (.ci in c("locf", "nocb", "linear")) {
-          # mrateWT: the second-order model cannot follow a rate re-read while it runs
-          .e <- .esCovFirst(
-            .k,
-            .evm,
-            .evm$time[.evm$evid == 0],
-            doseAtRecord = .dar,
-            covsInterpolation = .ci,
-            rateAtDoseTime = TRUE,
-            durAtDoseTime = TRUE
-          )
+          .e <- .esCovFirst(.k, .evm, .evm$time[.evm$evid == 0], doseAtRecord = .dar, covsInterpolation = .ci)
           expect_lt(max(.e), 1e-6, label = paste(.k, .dar, .ci))
         }
       }

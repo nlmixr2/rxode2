@@ -1098,6 +1098,9 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   if (foundF && !rx_syntax_error && rxFReadsState()) {
     needSort |= needSortFState;
   }
+  if ((foundRate || foundDur) && !rx_syntax_error && rxModeledVaries()) {
+    needSort |= needSortModeledVary;
+  }
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
     rxUP(1);
