@@ -9198,18 +9198,19 @@ struct rk4sCtxScope {
   }
 };
 
+// what the kind of record d does to f(x+) and f(x-) in rk4sLagDf()
+static void rk4sLagDfOwn(const rk4s_dose &d, rxAdjVec &fp, rxAdjVec &fm) {
+  if (d.type == 10) fp[d.cmt] += d.ended;
+  if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
+  if (d.type == 5) fm[d.cmt] = 0.0;
+  if (d.type == 6) fm[d.cmt] *= d.amt;
+}
 // g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
 // nBase, NaN row when unavailable), from the states before and after it that the forward pass
 // kept: g' = 1 for a bolus (type 0); the replaced component of g'(x-) f(x-) is 0 for a replace (5) and the factor times
 // it for a multiply (6).  A classic ss = 1 or ss = 2 record (8, 10): - f(x+) here, and f(x-) in the second half of the
 // rows, for the costate of the state before the dose (rk4sLagBefore).  Each f with the on flags and dose history of its
 // own side of the record, not those the solve ended with.
-static void rk4sLagDfOwn(const rk4s_dose &d, rxAdjVec &fp, rxAdjVec &fm) {   // (what the kind of record does to them)
-  if (d.type == 10) fp[d.cmt] += d.ended;
-  if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
-  if (d.type == 5) fm[d.cmt] = 0.0;
-  if (d.type == 6) fm[d.cmt] *= d.amt;
-}
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, const rk4s_rec &rec, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const rk4s_doseBlocks &db) {
   rxAdjVec r;
