@@ -735,6 +735,18 @@ struct rxAdjRecList {
     const double *f = eng.F(i);
     rxMemAssign(adjointSweep, r.D, f, f + (size_t)nBase * L.np);
   }
+  // the parts of entry i that move with its lag
+  template <class E> void readLanding(E &eng, int i, bool lagF) {
+    rxAdjRec &r = R[i];
+    if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) return;
+    const double *l = lag.at(r.src);
+    if (!moves(r.c, l)) return;
+    if (r.lag) rhsSmooth(eng, i, l);
+    if (!lagF || r.b == 0.0) return;
+    eng.after(i, ym);
+    std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
+    if (landRows(eng, r.src, r.t, r.c, l, atLand, !r.per, r.t)) r.D.swap(atLand);
+  }
   template <class E> void read(E &eng) {
     // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
     const bool lg = op->adjDlagOff >= 0, lagF = lg && (op->adjDfOff >= 0 || (rx->needSort & needSortF) != 0);
@@ -750,15 +762,7 @@ struct rxAdjRecList {
       if (r.timesX && (rx->needSort & needSortF) != 0)   // (jump() read f() with the last dose history)
         eng.during(r.src, [&] { r.g = getAmt(ind, ind->id, r.c, r.b, r.t, y.data()); });
       readDf(eng, r, i);
-      if (!lg) continue;
-      if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) continue;
-      const double *l = lag.at(r.src);
-      if (!moves(r.c, l)) continue;
-      if (r.lag) rhsSmooth(eng, i, l);
-      if (!lagF || r.b == 0.0) continue;
-      eng.after(i, ym);
-      std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
-      if (landRows(eng, r.src, r.t, r.c, l, atLand, !r.per, r.t)) r.D.swap(atLand);
+      if (lg) readLanding(eng, i, lagF);
     }
   }
   // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads
@@ -790,6 +794,11 @@ struct rxAdjRecList {
     };
     return any(W[Q.win].D1) || any(W[Q.win].D2);
   }
+  // whether an eta moves an ss = 2 record that lands later as a whole
+  bool wholeSs2() const {
+    return std::any_of(P.begin(), P.end(), [&](const rxAdjPer &Q) {
+      return Q.whole && Q.sh < 0 && etaMoves(Q.c, lag.at(Q.rec)); });
+  }
   // why the subject cannot be served (NULL: it can)
   template <class E> const char *declined(E &eng) {
     if (why != NULL) return why;
@@ -800,8 +809,7 @@ struct rxAdjRecList {
       return "a lagged steady-state infusion as long as its interval whose end moves with a parameter has no term yet";
     if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
     if (!winOk) return "an eta in a dosing modifier with second-order rows needs dosed copies of the tangents";
-    if (std::any_of(P.begin(), P.end(), [&](const rxAdjPer &Q) {
-      return Q.whole && Q.sh < 0 && etaMoves(Q.c, lag.at(Q.rec)); }))
+    if (wholeSs2())
       return "an eta in the alag() of an ss = 2 record that lands later as a whole has no jump of the tangents yet";
     for (int i = 0; i < (int)R.size(); ++i) if (inflowOn(eng, i))
       return "an eta in the alag() of an infusion that switches on a compartment with inflow has no jump of the "

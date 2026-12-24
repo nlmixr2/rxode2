@@ -8092,7 +8092,8 @@ struct rk4s_rec {
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); ftOn.clear(); method.clear();
-    to.clear();    aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
+    to.clear();
+    aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
 };
@@ -9203,6 +9204,12 @@ struct rk4sCtxScope {
 // it for a multiply (6).  A classic ss = 1 or ss = 2 record (8, 10): - f(x+) here, and f(x-) in the second half of the
 // rows, for the costate of the state before the dose (rk4sLagBefore).  Each f with the on flags and dose history of its
 // own side of the record, not those the solve ended with.
+static void rk4sLagDfOwn(const rk4s_dose &d, rxAdjVec &fp, rxAdjVec &fm) {   // (what the kind of record does to them)
+  if (d.type == 10) fp[d.cmt] += d.ended;
+  if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
+  if (d.type == 5) fm[d.cmt] = 0.0;
+  if (d.type == 6) fm[d.cmt] *= d.amt;
+}
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, const rk4s_rec &rec, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const rk4s_doseBlocks &db) {
   rxAdjVec r;
@@ -9222,11 +9229,8 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, const rk4s_rec &rec, int 
       rk4sCtxScope _cx(&rec, d.step > 0 ? d.step - 1 : 0, ind);
       rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy, ir);
     }
-    if (d.type == 10) fp[d.cmt] += d.ended;
-    if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
-    if (d.type == 5) fm[d.cmt] = 0.0;
-    else if (d.type == 6) fm[d.cmt] *= d.amt;
-    else if (d.type == 8 || d.type == 10) {
+    rk4sLagDfOwn(d, fp, fm);
+    if (d.type == 8 || d.type == 10) {
       std::copy(fm.begin(), fm.end(), r.begin() + nRow + di * nBase);
       std::fill(fm.begin(), fm.end(), 0.0);
     }
