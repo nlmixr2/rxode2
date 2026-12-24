@@ -4878,13 +4878,23 @@ extern "C" void handleSSbolus(int *neq,
                               double *xp2,
                               double *curIi,
                               int *canBreak,
-                              int adjustEvidBolusLag) {
+                              int adjustEvidBolusLag,
+                              bool giveFirst) {
   ind->ssTime = *xp2;
-  // yp holds the first dose and an ss lag adds one after this, so minSS and
-  // maxSS count every dose before the steady-state one
+  // yp holds the first dose (given below when giveFirst) and an ss lag adds one
+  // after this, so minSS and maxSS count every dose before the steady-state one
   int isSsLag = ind->wh0 == EVID0_SS20 || ind->wh0 == EVID0_SS0;
   int minSS = max2(op->minSS - isSsLag, 1);
   int maxSS = max2(op->maxSS - isSsLag, minSS);
+  if (giveFirst) {
+    ind->idx = *i;
+    handle_evid(getEvid(ind, ind->ix[*i])-adjustEvidBolusLag, neq[0],
+                BadDose, InfusionRate, dose, yp,
+                *xout, neq[1], ind);
+    ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
+    *rxSsRestarted() = 0;
+    ind->ixds--; // This dose stays in place
+  }
   // linCmt() iterates a fixed dose count (minSS == maxSS) and stops at minSS
   // doses when converged there, as the ODE solve does; otherwise its steady
   // state is exact (#1500)
@@ -6330,6 +6340,35 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+extern "C" int *rxSsRestarted(void) {
+  static thread_local int restarted = 0;
+  return &restarted;
+}
+
+extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp) {
+  rxDrawKeySet(ind, ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, RX_DRAW_INIS);
+  update_inis(id, yp);
+  rxDrawKeyClear(ind);
+}
+
+// x(0) at the steady-state record rec, unless handle_evid() already set it before
+// the dose: then only the states ssReset restarted need it, and the dose stays
+static inline void ssInisRecord(rx_solving_options_ind *ind, int rec, int *neq, double *yp,
+                                rx_solving_options *op, int doSS2, t_update_inis u_inis) {
+  bool dosed = _ssInisBeforeDose(op, getEvid(ind, rec));
+  if (dosed && !(op->ssReset && !doSS2)) return;
+  double keep = dosed ? yp[ind->cmt] : 0.0;
+  rxDrawKeySet(ind, rec, RX_DRAW_INIS);
+  u_inis(neq[1], yp); // Update initial conditions @ current time
+  rxDrawKeyClear(ind);
+  if (dosed) yp[ind->cmt] = keep;
+}
+
+// whether the dose handleSSbolus() is to give lands on the state ssReset restarted
+static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *op, int doSS2) {
+  *rxSsRestarted() = giveFirst && !ss3 && op->ssReset && !doSS2;
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6747,16 +6786,20 @@ void handleSS(int *neq,
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
+    // whether yp lacks a bolus's first dose: handle_evid() does not give a lagged
+    // modeled start (its dur() is 0 here), and the reset below erases one
+    bool giveFirst = isSsLag && adjustEvidBolusLag;
     if (!ss3) {
       if (op->ssReset && !doSS2) {
         // NONMEM ss = 1 starts from the initial conditions; the linCmt()
         // compartments solve their own steady state (rxControl(ssReset=))
         int nOde = (op->numLin > 0 && op->linOffset < neq[0]) ? op->linOffset : neq[0];
         std::copy(op->inits, op->inits + nOde, yp);
+        // with its event-sensitivity jumps still to apply (preSolve())
+        if (ind->esPendingJump != NULL) std::fill(ind->esPendingJump, ind->esPendingJump + nOde, 0.0);
+        if (!isRateDose && ind->cmt < nOde) giveFirst = true;
       }
-      rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-      u_inis(neq[1], yp); // Update initial conditions @ current time
-      rxDrawKeyClear(ind);
+      ssInisRecord(ind, ind->ix[*i], neq, yp, op, doSS2, u_inis);
     }
     // the state was reset, so the integrator restarts
     *istate = 1;
@@ -6910,6 +6953,9 @@ void handleSS(int *neq,
     } else if (dur == 0) {
       // Bolus
       ssCompanionsFind(rx, ind, *i, curIi);
+      // the reset state does not move with the record: the jumps of the dose given
+      // again from it are -f(x+)
+      ssFlagRestart(giveFirst, ss3, op, doSS2);
       handleSSbolus(neq,
                     BadDose,
                     InfusionRate,
@@ -6927,7 +6973,8 @@ void handleSS(int *neq,
                     &xp2,
                     &curIi,
                     &canBreak,
-                    adjustEvidBolusLag);
+                    adjustEvidBolusLag,
+                    giveFirst);
       // Adjoint handoff (liblsodaadj): a bolus ss window has period curIi and dose
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
