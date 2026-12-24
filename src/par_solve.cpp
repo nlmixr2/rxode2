@@ -8483,7 +8483,11 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
 // until the timeline changes.
 struct rxLsodaStop {
   int rec = -1, n = -1, pushed = -1;
-  double at(rx_solving_options_ind *ind, int i, double xp, double xout) {
+  double at(rx_solving_options_ind *ind, int i, double xp, double xout, int *state) {
+    // A record pushed since the last stop can lie before the time the solver has
+    // already stepped to: lsoda refuses that tcrit, and what it computed past it
+    // lacks the dose.  It starts again from here
+    if (pushed >= 0 && pushed != ind->nPushedExtra) *state = 1;
     if (rec < i || n != ind->n_all_times || pushed != ind->nPushedExtra) {
       n = ind->n_all_times;
       pushed = ind->nPushedExtra;
@@ -8966,9 +8970,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         }
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
+          const double _stop = lsStop.at(ind, i, xp, xout, &(ctx->state));
           rxLsodaTo(ctx, yp, &xp, xout,
-                    ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) :
-                    lsStop.at(ind, i, xp, xout), ind);
+                    ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) : _stop, ind);
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
           if (*rc < 0) localBadSolve = 1;
@@ -9519,7 +9523,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
-          rwork[0] = lsStop.at(ind, i, xp, xout);
+          rwork[0] = lsStop.at(ind, i, xp, xout, &istate);
           F77_CALL(dlsoda)(dydt_lsoda, neq, yp,
                            &xp, &xout, &itol,
                            &(op->RTOL),
@@ -9742,7 +9746,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
-          rwork[0] = lsStop.at(ind, i, xp, xout);
+          rwork[0] = lsStop.at(ind, i, xp, xout, &istate);
           F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, &xp, &xout,
                            &itol, &(op->RTOL), &(op->ATOL), &itask, &istate, &iopt,
                            rwork, &lrw, iwork, &liw, rxode2_dlsode_JAC, &mf, &rpar, &ipar);
