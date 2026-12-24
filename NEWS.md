@@ -731,8 +731,46 @@
 - A model with sensitivities whose `alag()` reads a state now warns that the moving-time jump is not supported; its
   `alag()`/`f()`/`rate()`/`dur()` event sensitivities were left out (0) without a message.
 - Event sensitivities: a dose pushed by the solve (`evid_()`, or an earlier interval's bolus of a steady state whose lag is longer than `ii`) records its dose time like a data dose.
+- A classic rxode2 `EVID` (101 and up) doses the compartment it names in the event table as well: without a `CMT`
+  column (or with another compartment in it) `splitBolus()`, `splitInfusion()` and the other dose-splitting
+  directives did not see a dose into any compartment but the first, without a message.  A `CMT` that contradicts
+  such an `EVID` is now reported with a warning.
+- `as.data.frame()` of a table translated with `splitBolus()`, `splitInfusion()` or a mixed split directive marks
+  the doses that are split already (column `.rxAdded`), and translating the table again leaves them alone.  Before,
+  they could be given twice (several records at one time, a modeled `dur()` or `rate()` target, `transitDose()`).
+  Doses marked by a directive with another kind or other compartments are now an error.  A table without the mark is
+  treated as before.
+- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values; such a model cannot use `.rxAdded` as a covariate (an error).
+- Solving a table from `etTrans(allTimeVar = TRUE)` keeps the record marks and links of `etTrans()`, which were dropped.
+- An `evid=2` row with a compartment evaluates the calculated variables once instead of twice.  `lag()`, `lag0()` and
+  `diff()` of a calculated variable read that row's own value on its output row, and a `d/dt()` reading a lagged lag
+  or a counter was wrong after it.
+- The row of an `mtime()` record showed the covariate of a neighbour in data order (its placeholder sits at time 0)
+  in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
+  right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
+  so those states can change within the solver tolerance (more with a fixed-step method or `indLin`).
+- The row of a modeled infusion's stop (`dur()` or `rate()`) showed the covariate of its dose's row instead of the one
+  at the time the infusion stops (`locf`, `linear` and `midpoint`; `nocb` was right).  `lag()` of a calculated variable
+  read it at the next record, and so did the `linCmt()` sensitivities of `nlmixr2est` with a covariate that changes
+  during the infusion.  It is now read by time.
+- With `alag()` in the model, an infusion's stop (rate in the data too) or a lagged dose's arrival that falls at a
+  record's time showed that record's covariate, although it comes before it; calculated variables and `lag()` of them
+  now read the covariate of the interval that ends there.  With `addlKeepsCov = TRUE` (`nonmem = TRUE`) an infusion's
+  stop showed its dose's covariate instead.
+- At an `evid = 4` record, `cmt(0)` reads the covariates of that record, as at an `evid = 3` record and in NONMEM.  The reset
+  that the record adds had no covariate values, so `cmt(0)` took those of the record before it (`locf`) (#1587).
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
+- A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
+  steady-state flag and `ii` (`90110` with `70110`, `80110` with `60110`) solved the stop as a steady-state dose of its
+  own: concentrations were far off (large and negative), for ODE models and `linCmt()`.  With an `alag()` record
+  (`90109`, `90101`, `70101`) an `ii` on the stop could not be solved, and `90140` with `70140` gave 0.  The stop now
+  only ends its infusion, as the stop of a fixed infusion (`10110`) already did; a warning tells when only the stop has
+  a steady-state flag.
+- A steady-state dose in classic EVID coding with `addl` (`110` with `ii=12` and `addl=2`) lost its `ii` and was solved
+  as a plain dose without a message.  Its first dose is now at steady state and its repeats are plain doses
+  (`addlDropSs = TRUE`) or steady-state doses (`addlDropSs = FALSE`), as with an `SS` column.
 - The endpoint compartment numbers of a model that combines a multi-compartment
   `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
   compartments included); they used to point at a peripheral or at a compartment

@@ -170,7 +170,7 @@ typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 // for a record and fills `out` with the RXDF_OUT_* fields.  Outside the
 // __RXODE2PTR_H__ guard so downstream packages see them.
 #define RXDF_BAD -2  // the state or `out` buffer was rejected
-#define RXDF_SKIP -1 // no calc_lhs, no row (EVID 9)
+#define RXDF_SKIP -1 // no calc_lhs, no row (EVID 9, or the compartment record of an EVID 2 row)
 #define RXDF_LHS 0   // calc_lhs at RXDF_OUT_LHS_TIME, no row
 #define RXDF_ROW 1   // calc_lhs at RXDF_OUT_LHS_TIME, then a row
 #define RXDF_KNOT 2  // a lagged dose's knot: calc_lhs only

@@ -1065,6 +1065,77 @@ static inline int etTransModeledPairType(int evid, int *cmt) {
   return 0;
 }
 
+static inline bool etTransIsSsFlg(int wh0) {
+  return wh0 == EVID0_SS || wh0 == EVID0_SS0 || wh0 == EVID0_SS2 || wh0 == EVID0_SS20;
+}
+
+// The stop record of a modeled rate or duration only ends the infusion its start
+// record began, steady state or not.  A hand-encoded stop that repeats its
+// start's steady-state flag or ii (90110 with 70110, ii on both) would be solved
+// as a steady-state dose of its own, so it becomes the stop written for a data
+// dose: flag 1, no ii.  A negative ii is not an interval but the mark of a split
+// copy in a table translated before (rxIiNetZero(), rxIiFOnly()): it stays.
+static inline void etTransModeledStopPlain(int *evid, double *ii) {
+  int wh, cmt, wh100, whI, wh0;
+  if (*evid < 100) return;
+  getWh(*evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF) return;
+  if (etTransIsSsFlg(wh0) || wh0 == EVID0_SSINF) {
+    *evid += EVID0_REGULAR - _rxRawFlg(*evid);
+  } else if (wh0 != EVID0_REGULAR) {
+    return;
+  }
+  if (*ii > 0.0) *ii = 0.0;
+}
+
+// The flag the addl series of a record goes by: a classic evid carries its own.
+// The companion that ends a lagged steady-state infusion (flag 8) goes with its
+// steady-state record (flag 9).
+static inline int etTransSeriesFlg(bool classicEvid, int cevid, int flg) {
+  if (!classicEvid) return flg;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(cevid, &wh, &cmt, &wh100, &whI, &wh0);
+  // a modeled stop ends each infusion of its series
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return flg;
+  if (wh0 == EVID0_INFRM) return EVID0_SS0;
+  return etTransIsSsFlg(wh0) ? wh0 : flg;
+}
+
+// A classic lagged steady-state record has its plain dose in a record of its
+// own, whose addl gives the plain repeats: with dropSs it does not repeat.
+static inline int etTransSeriesCount(int nOcc, bool classicEvid, int seriesFlg, bool dropSs) {
+  bool lagged = seriesFlg == EVID0_SS0 || seriesFlg == EVID0_SS20;
+  return (classicEvid && dropSs && lagged) ? 1 : nOcc;
+}
+
+// The classic evid of an occurrence of its addl series whose flag went from
+// seriesFlg to occFlg: a repeat of a steady-state dose is a plain dose (see
+// _rxAddlOccurrence())
+static inline int etTransOccEvid(int cevid, int seriesFlg, int occFlg) {
+  return occFlg == seriesFlg ? cevid : cevid + occFlg - _rxRawFlg(cevid);
+}
+
+// Steady-state flags of hand-encoded modeled infusions: a stop with one whose
+// start has none is solved as a plain dose, which is reported
+struct etTransModeledSs {
+  typedef std::pair<std::pair<int, double>, int> key; // (id, time), start evid with flag 1
+  std::set<key> starts, stops;
+  void note(int id, double time, int evid, double ii) {
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    bool on = whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON;
+    if (!on && whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF) return;
+    if (!(etTransIsSsFlg(wh0) && ii > 0.0) && wh0 != EVID0_SSINF) return;
+    int start = evid - _rxRawFlg(evid) + EVID0_REGULAR + (on ? 0 : 20000);
+    (on ? starts : stops).insert(key(std::make_pair(id, time), start));
+  }
+  void warn() const {
+    if (std::includes(starts.begin(), starts.end(), stops.begin(), stops.end())) return;
+    Rf_warningcall(R_NilValue, "%s", _("the stop record of a modeled infusion has a steady-state 'EVID' but "
+                                       "its start has not; it is not solved as a steady-state dose"));
+  }
+};
+
 // Modeled rate/duration doses are emitted as a start record immediately
 // followed by its stop record sharing one time; the solver pairs the two
 // positionally (handleTurnOn/OffModeled*() in rxode2parseGetTime.h).  The sort
@@ -1549,6 +1620,16 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
   return wrap(ret);
 }
 
+// The compartment of an input record.  A classic EVID (101 and up) names its own,
+// whatever the CMT column says (compartment 1 without one): the dose splits and
+// the output CMT read it from here.
+static inline int etTransRecordCmt(bool classicEvid, int cevid, int cmt) {
+  if (!classicEvid || cevid < 100) return cmt;
+  int wh, wCmt, wh100, whI, wh0;
+  getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+  return wCmt + 1;
+}
+
 // The dose row of the k-th record a steady-state dose row i expands to: none
 // (-1) for the dose itself, row i for its companions
 static inline int etTransCompanionDoseRow(int k, int i) {
@@ -1863,6 +1944,238 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
   }
 }
 
+// Which record stands for an input row first, see etTransNotDataRows(); the
+// evid 9 record of a table that is translated again never does (3)
+static inline int etTransRowRank(int evid) {
+  if (evid == 9) return 3;
+  return evid == 8 ? 0 : (evid == 2 ? 1 : 2);
+}
+
+// The one record that stands for each input row: the record at its data time
+// when alag() adds one (evid 8; knots false ignores these), else its evid 2
+// record (its compartment records are not in the output), else the first that is
+// not implied (an addl repeat or a record a dose expands to).  seen starts
+// with the input rows that a former translation added (etTransAddedRows()).
+// Returns the output rows (1-based) of all other records.
+static std::vector<int> etTransNotDataRows(const std::vector<int> &idxOutput,
+                                           const std::vector<int> &idxInput,
+                                           const std::vector<char> &recImplied,
+                                           const std::vector<int> &evid,
+                                           std::vector<char> seen, bool knots) {
+  std::vector<char> isData(idxInput.size(), 0);
+  bool hasImplied = recImplied.size() == idxInput.size();
+  for (int pass = knots ? 0 : 1; pass < 3; ++pass) {
+    for (int q : idxOutput) {
+      if (q < 0 || etTransRowRank(evid[q]) != pass) continue;
+      int row = idxInput[q];
+      if (row < 0 || (hasImplied && recImplied[q])) continue;
+      if (!seen[row]) isData[q] = seen[row] = 1;
+    }
+  }
+  std::vector<int> rows;
+  int row = 0;
+  for (int q : idxOutput) {
+    if (q == -1) continue;
+    row++;
+    if (!isData[q]) rows.push_back(row);
+  }
+  return rows;
+}
+
+// The ".rxAdded" column of a translated table (see rxEtTransAsDataFrame_()): 1
+// for a record that etTrans() added, plus 2 times the id of the split directive
+// (etTransSplitId()) the row's doses went through.  -1 when there is none.
+// A column of that name that is not numeric is the user's own.
+static inline int etTransAddedCol(const List &inData, const CharacterVector &lName) {
+  for (int c = lName.size(); c--;) {
+    if (strcmp(CHAR(STRING_ELT(lName, c)), ".rxadded")) continue;
+    SEXP col = inData[c];
+    if (TYPEOF(col) == REALSXP || (TYPEOF(col) == INTSXP && !Rf_isFactor(col))) return c;
+  }
+  return -1;
+}
+
+// By input row, whether the column marks it as added; so is a row bound to it (NA)
+static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
+  std::vector<char> added(Rf_xlength(inData[0]), 0);
+  int c = etTransAddedCol(inData, lName);
+  if (c == -1) return added;
+  NumericVector col = as<NumericVector>(inData[c]);
+  for (int i = col.size(); i--;) added[i] = ISNAN(col[i]) || (((int)col[i]) & 1);
+  return added;
+}
+
+// The ".rxAdded" column of as.data.frame(): the attributes are by row of the
+// etTrans() output, and the row names say which of those a row is, also after
+// subsetting ("3.1" is a repeat of row 3) and reordering
+static IntegerVector etTransAddedColumn(const List &inData, SEXP addedRows, SEXP splitRows) {
+  IntegerVector added(Rf_xlength(inData[0]));
+  SEXP rowNames = Rf_getAttrib(inData, R_RowNamesSymbol);
+  for (int k = added.size(); k--;) {
+    int row = k;
+    if (TYPEOF(rowNames) == INTSXP) {
+      row = INTEGER(rowNames)[k] - 1;
+    } else if (TYPEOF(rowNames) == STRSXP) {
+      const char *nm = CHAR(STRING_ELT(rowNames, k));
+      char *end;
+      row = (int)strtol(nm, &end, 10) - 1;
+      if (end == nm || (*end != '\0' && *end != '.')) {
+        Rf_errorcall(R_NilValue, "%s",
+                     _("the row names of this etTrans() table were changed; use as.data.frame() before renaming rows"));
+      }
+    }
+    if (TYPEOF(splitRows) == INTSXP && row >= 0 && row < Rf_length(splitRows)) added[k] = 2 * INTEGER(splitRows)[row];
+    if (TYPEOF(addedRows) == INTSXP &&
+        std::binary_search(INTEGER(addedRows), INTEGER(addedRows) + Rf_length(addedRows), row + 1)) {
+      added[k] |= 1;
+    }
+  }
+  return added;
+}
+
+// By input row, the id of the split directive its doses went through (0: none),
+// read from the column ".rxAdded" or, for an etTrans() object, its attribute.
+// `known` is false for a table without any such mark
+static std::vector<int> etTransSplitRows(const List &inData, const CharacterVector &lName, bool &known) {
+  std::vector<int> ret(Rf_xlength(inData[0]), 0);
+  int c = etTransAddedCol(inData, lName);
+  SEXP splitRows = Rf_getAttrib(inData, Rf_install("rxSplitRows"));
+  known = false;
+  if (c == -1 && TYPEOF(splitRows) != INTSXP) return ret;
+  NumericVector col = c != -1 ? as<NumericVector>(inData[c]) :
+    as<NumericVector>(etTransAddedColumn(inData, R_NilValue, splitRows));
+  for (int i = col.size(); i--;) {
+    ret[i] = ISNAN(col[i]) ? 0 : ((int)col[i]) >> 1;
+    known = known || ret[i] != 0;
+  }
+  return ret;
+}
+
+// An id (1 to 2^29) of a split directive: its kind and its compartments.  For
+// splitBolus() and splitInfusion() the order of the targets does not matter
+static inline int etTransSplitId(int kind, const IntegerVector &cmts) {
+  std::vector<int> c(cmts.begin(), cmts.end());
+  if (kind < 2) std::sort(c.begin() + 1, c.end());
+  unsigned int h = 2166136261u;
+  h = (h ^ (unsigned int)kind) * 16777619u;
+  for (int v : c) h = (h ^ (unsigned int)v) * 16777619u;
+  return (int)((h ^ (h >> 29)) & 0x1FFFFFFF) + 1;
+}
+
+// The attribute "rxSplitRows": by output row, the mark of its record (records
+// added after the split have none).  Only rxEtTransAsDataFrame_() reads it: it
+// stays by output row when the rows are reordered.  A model with a split
+// directive sets it also when nothing was split, so that its tables have the
+// same columns.
+static void etTransMarkSplit(List &lstF, const std::vector<int> &splitMark, const std::vector<int> &idxOutput,
+                             bool splitModel) {
+  if (!splitModel && std::all_of(splitMark.begin(), splitMark.end(), [](int v) { return v == 0; })) return;
+  std::vector<int> ret;
+  for (int q : idxOutput) {
+    if (q != -1) ret.push_back(q >= 0 && q < (int)splitMark.size() ? splitMark[q] : 0);
+  }
+  lstF.attr("rxSplitRows") = ret;
+}
+
+// Whether record q is a row of a translated table: it has a hand-encoded internal evid
+static inline bool etTransInternalRow(int q, const std::vector<int> &idxInput, const IntegerVector &inEvid) {
+  int row = idxInput[q];
+  return row >= 0 && row < (int)inEvid.size() && inEvid[row] >= 100;
+}
+
+// Whether a record within n of record j is its copy into compartment cmt: same
+// subject and time, the infusion flag whI (bolusToo: or a bolus) and flag wh0.
+// The compartment comes from the evid: a translated table without a CMT column
+// has none of its own
+static bool etTransCopyNear(int j, int n, int cmt, int whI, int wh0, bool bolusToo, const std::vector<int> &id,
+                            const std::vector<double> &time, const std::vector<int> &evid,
+                            const std::vector<int> &idxInput, const IntegerVector &inEvid) {
+  for (int q = std::max(0, j - n); q < std::min((int)evid.size(), j + n + 1); ++q) {
+    if (q == j || !etTransInternalRow(q, idxInput, inEvid) || id[q] != id[j] || time[q] != time[j]) continue;
+    int wq, cq, w100q, wIq, w0q;
+    getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
+    if (cq + 1 == cmt && w0q == wh0 && (wIq == whI || (bolusToo && wIq == 0))) return true;
+  }
+  return false;
+}
+
+// For a table without marks: whether dose record j of a translated table has a
+// copy for every target of the split directive next to it (the sort puts them
+// before or after it).  In raw data a dose to a target at the source's time is
+// the user's own
+template <class LagBolus>
+static bool etTransCopiesNearby(int j, int splitKind, const IntegerVector &cmts, const std::vector<int> &id,
+                                const std::vector<double> &time, const std::vector<int> &evid,
+                                const std::vector<int> &idxInput, const IntegerVector &inEvid,
+                                LagBolus tangentLagBolus) {
+  if (!etTransInternalRow(j, idxInput, inEvid)) return false;
+  int splitN = cmts.size(), wh, c, wh100, whI, wh0;
+  getWh(evid[j], &wh, &c, &wh100, &whI, &wh0);
+  bool fixedInf = splitKind == 1 && (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR);
+  int nOther = 0; // (a target equal to the source is the source's own record)
+  for (int k = 1; k < splitN; ++k) {
+    if (cmts[k] == cmts[0]) continue;
+    ++nOther;
+    // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop
+    // are boluses there, at every translation)
+    bool lagBolus = fixedInf && tangentLagBolus(cmts[k] - 1);
+    if (!etTransCopyNear(j, splitN, cmts[k], whI, wh0, lagBolus, id, time, evid, idxInput, inEvid)) return false;
+  }
+  return nOther > 0;
+}
+
+// For a model with lag() of a covariate or of time: by input row, the records a
+// former translation added; empty for any other model
+static std::vector<char> etTransLagInAdded(const List &mv, const CharacterVector &pars,
+                                           const List &inData,
+                                           const CharacterVector &lName) {
+  IntegerVector flags = mv[RxMv_flags];
+  if (flags.size() <= RxMvFlag_recLag || flags[RxMvFlag_recLag] == 0) {
+    return std::vector<char>();
+  }
+  for (int p = pars.size(); p--;) {
+    std::string par = as<std::string>(pars[p]);
+    std::transform(par.begin(), par.end(), par.begin(), ::tolower);
+    if (par == ".rxadded") {
+      stop(_("'.rxAdded' marks the records etTrans() added; a model with lag() of "
+             "a covariate or of time cannot use it as a covariate, rename it"));
+    }
+  }
+  return etTransAddedRows(inData, lName);
+}
+
+// Does the lagged dose of input row `row` stand at its data time: with covariate
+// data there, or as a data record of a model with such a lag()
+static inline bool etTransDataTime(const std::vector<char> &inAdded, int row,
+                                   bool hasCov) {
+  return hasCov || (!inAdded.empty() && !inAdded[row]);
+}
+
+// Does input row `row` replace row `old` as the one a lagged dose's record at
+// its data time stands for?
+static inline bool etTransKnotTakes(const std::vector<char> &inAdded, int row,
+                                    int old, bool oldHasCov) {
+  bool oldAdded = !inAdded.empty() && inAdded[old];
+  bool newAdded = !inAdded.empty() && inAdded[row];
+  return oldAdded == newAdded ? !oldHasCov : oldAdded;
+}
+
+// lag()/lead() of a covariate or of time count one record per input row: for a
+// model that reads one, the attribute "rxNotData" lists the other rows of the
+// table.  "rxAddedRows" does so for rxEtTransAsDataFrame_(): there a lagged dose
+// stands for its row, since translating it again adds its evid 8 record again
+static void etTransMarkNotData(List &lstF, const IntegerVector &mvFlags,
+                               const std::vector<int> &idxOutput,
+                               const std::vector<int> &idxInput,
+                               const std::vector<char> &recImplied,
+                               const std::vector<int> &evid,
+                               const List &inData, const CharacterVector &lName) {
+  if (mvFlags.size() <= RxMvFlag_recLag || mvFlags[RxMvFlag_recLag] == 0) return;
+  std::vector<char> added = etTransAddedRows(inData, lName);
+  lstF.attr("rxNotData") = etTransNotDataRows(idxOutput, idxInput, recImplied, evid, added, true);
+  lstF.attr("rxAddedRows") = etTransNotDataRows(idxOutput, idxInput, recImplied, evid, added, false);
+}
+
 //' Event translation for rxode2
 //'
 //' @param inData Data frame to translate
@@ -2074,6 +2387,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             j++;
           }
         }
+        Rf_copyMostAttrib(inData, lstF); // the record marks and links
         Rf_setAttrib(lstF, R_NamesSymbol, nmeF);
         Rf_setAttrib(lstF, R_ClassSymbol, cls);
         IntegerVector tmp = lstF[0];
@@ -2363,6 +2677,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   CharacterVector covUnitsN(covCol.size());
   NumericVector nvTmp, nvTmp2;
   bool hasCmt = false;
+  bool cmtEvidWarned = false; // a cmt column that contradicts a classic evid
   int cmtI =0;
   List strCmpParams = mv[RxMv_strCmpParams];
   CharacterVector strCmpParamNames = strCmpParams.names();
@@ -2520,6 +2835,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // re-translated table's own knots and its dose records never emit the same
   // knot twice
   std::map<std::pair<int, double>, int> knotRow;
+  std::vector<char> inAdded = etTransLagInAdded(mv, pars, inData, lName);
   // does input row r carry time-varying covariate data (a covariate knot)?
   // A translated table's implied records (addl repeats, steady-state
   // companions, infusion stops) carry none.
@@ -2569,6 +2885,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // (addl repeat dose, the dose record it repeats) (rxode2#1583)
   std::vector<std::pair<int,int>> addlParents;
   std::vector<int> infClassic;               // see etTransNoteInfClassic()
+  etTransModeledSs modeledSs;
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
@@ -2588,7 +2905,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
     if (it != knotRow.end()) {
-      if (row >= 0 && (idxInput[it->second] < 0 || !rowHasCovData(idxInput[it->second]))) {
+      // a data record replaces an added one, never the other way around
+      int old = idxInput[it->second];
+      if (row >= 0 &&
+          (old < 0 || etTransKnotTakes(inAdded, row, old, rowHasCovData(old)))) {
         idxInput[it->second] = row;
       }
       return;
@@ -3590,7 +3910,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       limit.push_back(NA_REAL);
       cens.push_back(0);
 
-      idxInput.push_back(-1);
+      idxInput.push_back(i);   // the reset has the record's covariates: cmt(0) reads them (#1587)
       addlCovDose.push_back(-1);
       recImplied.push_back(1);
       doseRow.push_back(-1);
@@ -3639,6 +3959,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // rateI/flg resets just above are themselves gated on hasEvid.
       classicEvid = hasEvid;
       anyClassicEvid = anyClassicEvid || classicEvid;
+      int evidCmt = etTransRecordCmt(classicEvid, cevid, cmt);
+      // (a translated table of a linCmt() model has the number in model order)
+      if (evidCmt != cmt && cmtCol != -1 && inCmt[i] > 0 && !cmtEvidWarned &&
+          !(inCmtRaw.size() > 0 && inCmtRaw[i] == evidCmt)) {
+        Rf_warningcall(R_NilValue,
+                       _("'cmt' is ignored with classic rxode2 'EVID's, which name their own compartment "
+                         "(first at id: %s row: %d)"),
+                       CHAR(idLvl[cid-1]), i+1);
+        cmtEvidWarned = true;
+      }
+      cmt = evidCmt;
     }
     if (cevid != -1){
       if (rateI == 9){
@@ -3710,7 +4041,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             lagged = (wCmt + 1 == curAlag[jj]);
           }
         }
-        lagCmt = lagged && rowHasCovData((int)i);
+        // lag() of a covariate or of time: a data record at a lagged dose
+        // stands at its data time even without covariate data
+        lagCmt = lagged && etTransDataTime(inAdded, (int)i, rowHasCovData((int)i));
         // not a stop (a replacement or multiplication may set 0 or less); an
         // infusion's stop, modeled rate()/dur() included, moves with its start
         lagState = lagged && stateLag &&
@@ -3728,10 +4061,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         // included, moves with its start
         lagState = lagCmt && stateLag;
       }
-      int nOcc = _rxAddlCount(cii, caddl);
+      const int seriesFlg = etTransSeriesFlg(classicEvid, cevid, flg);
+      int nOcc = etTransSeriesCount(_rxAddlCount(cii, caddl), classicEvid, seriesFlg, addlDropSs);
       int addlParent = (int)evid.size();
       double addlStop = etTransAddlStop(addlLastOut, nOcc, cid, classicEvid,
                                         cevid, cmt, curAlag, knotSplit);
+      if (classicEvid) modeledSs.note(cid, ctime, cevid, cii);
       for (int rep = 0; rep < nOcc; ++rep) {
         if (rep > 0) ctime += cii;
         if (rep > 0 && !addlCap.empty() &&
@@ -3739,14 +4074,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           break;
         }
         double occIi = 0.0;
-        int occFlg = _rxAddlOccurrence(rep, flg, cii, caddl, addlDropSs, &occIi);
+        int occFlg = _rxAddlOccurrence(rep, seriesFlg, cii, caddl, addlDropSs, &occIi);
         rx_translated_event ev;
         if (classicEvid) {
           ev.n = 1;
-          ev.evid[0] = cevid;
+          ev.evid[0] = etTransOccEvid(cevid, seriesFlg, occFlg);
           ev.time[0] = ctime;
           ev.amt[0] = camt;
           ev.ii[0] = occIi;
+          etTransModeledStopPlain(&ev.evid[0], &ev.ii[0]);
           ev.isDose[0] = 1;
         } else {
           ev.n = _rxTranslateDoseInto(&ev, 0, ctime, cmt100, cmt99, rateI,
@@ -3794,7 +4130,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         } else {
           etTransNoteInfPairs(ev, (int)evid.size() - ev.n, infPairs);
         }
-        if (_rxAddlZeroLastIi(rep, flg, cii, caddl) && !ii.empty()) {
+        if (_rxAddlZeroLastIi(rep, seriesFlg, cii, caddl) && !ii.empty()) {
           ii[ii.size() - 1] = 0.0;
         }
         // alag() moves the dose, but its record's time stays a covariate
@@ -3812,6 +4148,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
   }
+  modeledSs.warn();
   // Dose-splitting directives: splitBolus() (bolus records), splitInfusion()
   // (infusion records), splitInfusionBolus() and splitBolusInfusion() (either).
   // Under the two mixed directives, a plain bolus record is split so the
@@ -3824,6 +4161,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // splitInfusion()/splitInfusionBolus()/splitBolusInfusion() do not rewrite
   // doses pushed at solve time with evid_().
   IntegerVector splitCmts;
+  bool splitKnown = false;
+  std::vector<int> splitMark; // by record: the id of the split it went through
+  {
+    std::vector<int> splitRow = etTransSplitRows(inData, lName, splitKnown);
+    splitMark.reserve(idxInput.size());
+    for (int row : idxInput) splitMark.push_back(row < 0 ? 0 : splitRow[row]);
+  }
   int splitKind = -1; // 0 bolus, 1 infusion, 2 infusion-then-bolus, 3 bolus-then-infusion
   if (splitBolusN >= 2) {
     splitKind = 0;
@@ -3870,6 +4214,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::vector<int> idxInput2;
     std::vector<int> addlCovDose2;
     std::vector<char> recImplied2;
+    std::vector<int> splitMark2;
     std::vector<int> doseRow2;
     id2.reserve(id.size());
     evid2.reserve(evid.size());
@@ -3883,6 +4228,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     idxInput2.reserve(idxInput.size());
     addlCovDose2.reserve(addlCovDose.size());
     recImplied2.reserve(recImplied.size());
+    splitMark2.reserve(splitMark.size());
     doseRow2.reserve(doseRow.size());
     // where each record's copies land, to carry infPairs across
     std::vector<int> newFirst(evid.size(), 0), newCount(evid.size(), 0);
@@ -3890,6 +4236,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     nobs = 0;
     mxCmt = 0;
     bool ssPromoteWarned = false;
+    const int splitId = etTransSplitId(splitKind, splitCmts);
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
       if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
@@ -3907,36 +4254,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
-      // a record whose input row carried a hand-encoded internal evid (a row of a translated table)
-      auto internalRow = [&](int r) {
-        int row = idxInput[r];
-        return row >= 0 && row < (int)inEvid.size() && inEvid[row] >= 100;
-      };
-      if (splitThis && anyClassicEvid && internalRow(j)) {
-        // a table that is already split (a translated table translated again) has the copies next to their source (the sort puts
-        // them before or after it): the directive is not applied a second time (it would dose the targets twice).  Only rows of a
-        // translated table can be; in raw data a dose to a target at the source's time is the user's own, not a copy
-        bool done = true;
-        int nOther = 0;   // (a target equal to the source is the source's own record)
-        for (int k = 1; k < splitN && done; ++k) {
-          if (splitCmts[k] == splitSrc) continue;
-          ++nOther;
-          bool found = false;
-          for (int q = std::max(0, j - splitN); q < std::min((int)evid.size(), j + splitN + 1) && !found; ++q) {
-            if (q == j || !internalRow(q)) continue;
-            int wq, cq, w100q, wIq, w0q;
-            getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
-            // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop are
-            // boluses there, at every translation)
-            bool lagBolus = splitKind == 1 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(splitCmts[k] - 1);
-            // (the compartment from the evid: a translated table without a CMT column has none of its own)
-            found = id[q] == id[j] && time[q] == time[j] && cq + 1 == splitCmts[k] && (wIq == whIJ || (lagBolus && wIq == 0)) &&
-              w0q == wh0J;
-          }
-          done = found;
-        }
-        if (done && nOther > 0) splitThis = false;
+      // a translated table says which directive its doses went through: the same
+      // one is not applied again, and another one cannot be applied on top
+      bool splitDone = splitMark[j] == splitId;
+      if (!splitDone && splitThis && splitMark[j] != 0) {
+        Rf_errorcall(R_NilValue, "%s",
+                     _("the table's doses were split by another split directive; use the untranslated data"));
       }
+      if (!splitKnown && splitThis && anyClassicEvid) {
+        splitDone = etTransCopiesNearby(j, splitKind, splitCmts, id, time, evid, idxInput, inEvid, tangentLagBolus);
+      }
+      if (splitDone) splitThis = false;
       // does this record get promoted to modeled infusion pairs, and to how many targets
       // a phantom (transitDose) source bolus promotes like a plain one
       bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);
@@ -3964,6 +4292,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         idxInput2.push_back(idxInput[j]);
         addlCovDose2.push_back(addlCovDose[j]);
         recImplied2.push_back(recImplied[j]);
+        splitMark2.push_back(splitDone ? splitId : splitMark[j]);
         doseRow2.push_back(doseRow[j]);
         mxCmt = max2(mxCmt, cmtF[j]);
         newCount[j] = 1;
@@ -4004,6 +4333,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           idxInput2.push_back(idxInput[j]);
           addlCovDose2.push_back(addlCovDose[j]);
           recImplied2.push_back(recImplied[j]);
+          splitMark2.push_back(splitId);
           doseRow2.push_back(doseRow[j]);
           mxCmt = max2(mxCmt, curCmt);
         };
@@ -4084,6 +4414,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     idxInput.swap(idxInput2);
     addlCovDose.swap(addlCovDose2);
     recImplied.swap(recImplied2);
+    splitMark.swap(splitMark2);
     doseRow.swap(doseRow2);
   }
   // The stop of a modeled infusion into a compartment that declares BOTH rate() and dur() (the infusion copy of an adjoint tangent of a
@@ -5135,6 +5466,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (infPairAttr.size() > 0) {
     Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
   }
+  etTransMarkNotData(lstF, mvFlags, idxOutput, idxInput, recImplied, evid, inData, lName);
+  etTransMarkSplit(lstF, splitMark, idxOutput, splitKind >= 0);
   if (pkSkipRows.size() > 0) {
     std::reverse(pkSkipRows.begin(), pkSkipRows.end());
     Rf_setAttrib(lstF, Rf_install("rxPkSkip"), wrap(pkSkipRows));
@@ -5194,6 +5527,29 @@ List rxEtTransAsDataFrame_(List inData1) {
     time[j] += curShift;
     //lastTime = time[j];
     }
+  }
+  // The records etTrans() added (for a model with lag() of a covariate or of
+  // time) and the doses it split, so that translating this table again does not
+  // take the first for data and does not split the others again
+  SEXP addedRows = Rf_getAttrib(inData, Rf_install("rxAddedRows"));
+  SEXP splitRows = Rf_getAttrib(inData, Rf_install("rxSplitRows"));
+  if (TYPEOF(addedRows) == INTSXP || TYPEOF(splitRows) == INTSXP) {
+    IntegerVector added = etTransAddedColumn(inData, addedRows, splitRows);
+    int n = inData.size();
+    List out(n + 1);
+    CharacterVector nmIn = inData.names(), nmOut(n + 1);
+    for (int k = n; k--;) {
+      out[k] = inData[k];
+      nmOut[k] = nmIn[k];
+    }
+    out[n] = added;
+    nmOut[n] = ".rxAdded";
+    Rf_copyMostAttrib(inData, out); // row.names too
+    out.names() = nmOut;
+    Rf_setAttrib(out, Rf_install("rxNotData"), R_NilValue);
+    Rf_setAttrib(out, Rf_install("rxAddedRows"), R_NilValue);
+    Rf_setAttrib(out, Rf_install("rxSplitRows"), R_NilValue);
+    inData = out;
   }
   cls = CharacterVector::create("data.frame");
   Rf_setAttrib(inData, R_ClassSymbol, cls);

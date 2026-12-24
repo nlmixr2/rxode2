@@ -855,6 +855,29 @@ static inline void preSolve(rx_solving_options *op, rx_solving_options_ind *ind,
 }
 
 
+// An evid 2 row with a compartment becomes two records: one that turns the
+// compartment on (EVID0_ONDOSE) and the evid 2 record.  1 for the first, 2 for
+// the second, 0 for any other record.
+static inline int rxOneRowKind(int evid) {
+  if (evid == 2) return 2;
+  if (!isDose(evid)) return 0;
+  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  return wh0 == EVID0_ONDOSE;
+}
+
+// Whether sorted record i belongs to the same row as record i - 1.  The model's
+// outputs are evaluated once for both: at both, lag() of a calculated variable
+// at the second would read that row's own value.
+static inline bool rxOneRowAsPrev(rx_solving_options_ind *ind, int i) {
+  if (i < 1 || i >= ind->n_all_times) return false;
+  int kind = rxOneRowKind(getEvid(ind, ind->ix[i]));
+  if (kind == 0) return false;
+  int prev = rxOneRowKind(getEvid(ind, ind->ix[i - 1]));
+  return prev != 0 && prev + kind < 4 &&
+    isSameTime(getAllTimes(ind, ind->ix[i]), getAllTimes(ind, ind->ix[i - 1]));
+}
+
 #endif
 
 #endif

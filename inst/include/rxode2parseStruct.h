@@ -545,7 +545,9 @@ struct rx_solving_options_ind_s {
   // rxControl(nonmem = TRUE) (rxode2#1429).  2 marks the dose of an addl
   // repeat, for _rxDoseTime(), and 2 + n one whose dose record is n records
   // back, for _rxLagTime() (rxode2#1583).  Covers the first n_all_times_orig
-  // records.
+  // records.  RX_NOT_DATA is added to every record that lag() does not count.
+#define RX_NOT_DATA 0x40000000
+#define rxPkSkipVal(ind, raw) ((ind)->pkSkip[raw] & ~RX_NOT_DATA)
   int    *pkSkip;
   // delay() pre-history: this subject's evaluated initial state (after the
   // x(0) <- expr assignments, before any dose), captured by iniSubject() for a
