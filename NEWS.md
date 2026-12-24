@@ -1036,6 +1036,10 @@
 
 ### Plotting
 
+- A derivative of order 3 of a function without a derivative rule (`rxD()`) is refused with the function's
+  name.  It was a difference of differences of differences with the step of a first derivative, which is rounding
+  noise (100% wrong); first and second derivatives are unchanged.
+
 - `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
   was drawn over the wrong interval (#3188).
 

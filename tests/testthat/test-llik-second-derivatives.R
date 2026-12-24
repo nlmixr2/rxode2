@@ -115,3 +115,28 @@ rxTest({
     expect_match(rxFromSE(.z), "gammapDera", fixed = TRUE)
   })
 })
+
+rxTest({
+  test_that("an order 3 derivative of a function without a rule is refused by name", {
+    skip_if_not_installed("symengine")
+    withr::local_options(rxode2.suppressSyntaxInfo = TRUE)
+    myUdf <- function(x) exp(x)
+    rxFun(myUdf)
+    on.exit(rxRmFun("myUdf"), add = TRUE)
+    if (exists("myUdf", envir = rxode2::rxode2parseD())) {
+      rm("myUdf", envir = rxode2::rxode2parseD())
+    }
+    .d <- symengine::S(rxToSE("myUdf(x)"))
+    for (k in 1:3) {
+      .d <- symengine::D(.d, symengine::S("x"))
+      for (m in c("forward", "central")) {
+        if (k < 3) {
+          .v <- eval(parse(text = rxFromSE(.d, unknownDerivatives = m)), list(x = 1, myUdf = exp))
+          expect_equal(.v, exp(1), tolerance = 1e-3)
+        } else {
+          expect_error(rxFromSE(.d, unknownDerivatives = m), "order 3 of 'myUdf'")
+        }
+      }
+    }
+  })
+})

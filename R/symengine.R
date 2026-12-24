@@ -5245,6 +5245,28 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## .fun/.args with each step's result
           .fun0 <- .fun
           .args0 <- .args
+          ## Without a derivative rule every order is a difference of the one
+          ## below it, with the same step .rxDelta: two of them still agree to
+          ## about 1e-5, the third is rounding noise.  Refuse it, by name.
+          .rule <- if (exists(.fun0, envir = .rxD)) get(.fun0, envir = .rxD) else list()
+          .noRule <- vapply(
+            .vars,
+            function(.v) {
+              .w <- which(.v == unlist(.args))
+              length(.w) != 1L || length(.rule) < .w || is.null(.rule[[.w]])
+            },
+            logical(1)
+          )
+          if (sum(.noRule) >= 3L) {
+            stop(
+              sprintf(
+                gettext("cannot take a derivative of order %d of '%s': it has no derivative rule, see rxD()"),
+                sum(.noRule),
+                .fun0
+              ),
+              call. = FALSE
+            )
+          }
           .ok <- TRUE
           .res <- NULL
           ## Differentiate an EXPRESSION (in rxode2 syntax) once more, by handing it
