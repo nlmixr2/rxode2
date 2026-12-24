@@ -70,6 +70,11 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   }
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  // a dose a reset or a steady-state dose cancelled acts on nothing (the armed tape said so above).  Not for a stop:
+  // rxode2 also ignores the stop it replaces in a steady state, which is still paired with its start
+  const bool isStop = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF ||
+    ((whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && getDose(ind, raw) < 0);
+  if (!armed() && !isStop && getEvid(ind, raw) >= 100 && isIgnoredDoseRecord(ind, raw)) return -2;
   if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return raw - 1;  // its start is the record before it
   if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return -1;
   ind->wh0 = wh0;
