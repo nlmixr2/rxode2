@@ -2,6 +2,12 @@
 
 ## Deprecations
 
+- The whole steady-state cycle now reads the covariates of the dose's own
+  record, also `cmt(0)` at that record. Before, `cmt(0)` read them as the
+  record before left them, and a record at the dose's time with another value
+  could supply part of a steady-state infusion. An `evid_()` pushed dose,
+  which has no record, reads the values at its own time for the whole cycle.
+
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -759,6 +765,14 @@
   stop showed its dose's covariate instead.
 - At an `evid = 4` record, `cmt(0)` reads the covariates of that record, as at an `evid = 3` record and in NONMEM.  The reset
   that the record adds had no covariate values, so `cmt(0)` took those of the record before it (`locf`) (#1587).
+
+- A steady-state bolus (`ss = 1` or `ss = 2`) into a compartment with a `state(0) <- expression` initial condition no longer loses its first dose, which left a fixed dose count (`minSS == maxSS`) one dose short, also with `ssReset = TRUE` and in a `linCmt()` compartment; the sensitivity to `alag()` of a dose that moves (`ssAtDoseTime = FALSE`) now starts from the initial condition, which does not move, also for the dose given again after `ssReset = TRUE` (#2898).
+- In the run-up of a steady-state infusion `lag()` and `lag0()` of a covariate or of time count from the
+  steady-state dose record, also for a lagged infusion with a modeled `rate()` or `dur()` and in `linCmt()` models.
+  Before, they could count from another of the dose's records and read a later record (#3063).
+- The `alag()` derivatives of a lagged steady-state dose are taken with the covariates of the dose's
+  record, as the solve reads `alag()`, also when another record at the dose's time (such as `evid = 2`)
+  carries another value (#3075).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
@@ -2284,6 +2298,13 @@
   state now stops with the rate its last start adds.  The stop removed the rate
   read before the steady-state cycles, so the difference kept infusing after
   the infusion ended (#2636).
+
+- `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
+  `ssReset = FALSE`; the reset erased the first one, which changed the result
+  when `minSS == maxSS` or `maxSS` was reached (#2891).
+- A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
+  many doses as a plain lagged bolus; it gave one too few, which changed the
+  result when `minSS == maxSS` or `maxSS` was reached (#2891).
 
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without

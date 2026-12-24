@@ -4445,6 +4445,44 @@ static void rxDelaySSSolve(int *neq, double *yp, double xp, double xout,
                            rx_solving_options *op, rx_solving_options_ind *ind,
                            int eff, void *ctx);
 
+// The integration of a steady-state cycle reads the covariates of the dose's own
+// record, as linCmt() and doseAtRecord do; by time alone a record sharing the
+// dose's time supplied them.  f(), rate(), dur() and alag() keep their own read
+// times.  Sorted position of that record while handleSS() runs, else -1.
+static thread_local int rxSsCovRec = -1;
+
+// A pushed (evid_()) dose has no values of its own: the ones at its time are
+// read once and kept for the whole cycle
+struct ssRecCovScope {
+  rx_solving_options_ind *ind;
+  int old, oldIn;
+  ssRecCovScope(rx_solving_options_ind *ind_, int id, int i) :
+    ind(ind_), old(rxSsCovRec), oldIn(ind_->_update_par_ptr_in) {
+    if (ind->idx < 0) return;
+    if (ind->ix[i] < ind->n_all_times_orig) {
+      rxSsCovRec = i;
+    } else {
+      _update_par_ptr(NA_REAL, id, ind->rx ? ind->rx : &rx_global, i);
+      ind->_update_par_ptr_in = 1;
+    }
+  }
+  ~ssRecCovScope() { rxSsCovRec = old; ind->_update_par_ptr_in = oldIn; }
+};
+
+// Holds that record's covariates and position over one integration: every
+// route runs as at the ss dose record `rec`, so lag()/lead() count records from
+// it, not from a companion or stop record sorted behind later records (#3063)
+struct ssRecHold {
+  rx_solving_options_ind *ind;
+  int oldCov, oldIdx;
+  ssRecHold(rx_solving_options_ind *ind_, int rec) :
+    ind(ind_), oldCov(ind_->recCovPos), oldIdx(ind_->idx) {
+    if (rxSsCovRec >= 0) ind->recCovPos = rxSsCovRec + 1;
+    ind->idx = rec;
+  }
+  ~ssRecHold() { ind->recCovPos = oldCov; ind->idx = oldIdx; }
+};
+
 static inline void solveWith1Pt(int *neq,
                                 int *BadDose,
                                 double *InfusionRate,
@@ -4458,6 +4496,7 @@ static inline void solveWith1Pt(int *neq,
                                 t_update_inis u_inis,
                                 void *ctx){
   int idid = 1;
+  ssRecHold ssRec(ind, *i);
   // Per-individual effective neq under neqOverride; allocations are still
   // sized for op->neq, only stepping uses the smaller stride.
   int eff = rxEffNeq(ind, op);
@@ -4922,13 +4961,23 @@ extern "C" void handleSSbolus(int *neq,
                               double *xp2,
                               double *curIi,
                               int *canBreak,
-                              int adjustEvidBolusLag) {
+                              int adjustEvidBolusLag,
+                              bool giveFirst) {
   ind->ssTime = *xp2;
-  // yp holds the first dose and an ss lag adds one after this, so minSS and
-  // maxSS count every dose before the steady-state one
+  // yp holds the first dose (given below when giveFirst) and an ss lag adds one
+  // after this, so minSS and maxSS count every dose before the steady-state one
   int isSsLag = ind->wh0 == EVID0_SS20 || ind->wh0 == EVID0_SS0;
   int minSS = max2(op->minSS - isSsLag, 1);
   int maxSS = max2(op->maxSS - isSsLag, minSS);
+  if (giveFirst) {
+    ind->idx = *i;
+    handle_evid(getEvid(ind, ind->ix[*i])-adjustEvidBolusLag, neq[0],
+                BadDose, InfusionRate, dose, yp,
+                *xout, neq[1], ind);
+    ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
+    *rxSsRestarted() = 0;
+    ind->ixds--; // This dose stays in place
+  }
   // linCmt() iterates a fixed dose count (minSS == maxSS) and stops at minSS
   // doses when converged there, as the ODE solve does; otherwise its steady
   // state is exact (#1500)
@@ -6608,6 +6657,46 @@ static inline bool ssZeroDur(rx_solving_options_ind *ind, int rec, int offIxds) 
   return whI == EVIDF_MODEL_DUR_ON && isEvidModeledDurationStop(getEvid(ind, ind->idose[offIxds]));
 }
 
+extern "C" int *rxSsRestarted(void) {
+  static thread_local int restarted = 0;
+  return &restarted;
+}
+
+// x(0) at a steady-state record reads that record's covariates, as at a reset
+// (handleEvid3()); inis() would reload them at t = 0.  A pushed record has no
+// values of its own and is read at its time.
+static inline void inisAtRecord(rx_solving_options_ind *ind, int id, double *yp,
+                                t_update_inis u_inis) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int old = ind->_update_par_ptr_in;
+  _update_par_ptr(ind->idx >= 0 ? NA_REAL : getAllTimes(ind, ind->idx), id, rx, ind->idx);
+  ind->_update_par_ptr_in = 1;
+  rxDrawKeySet(ind, ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, RX_DRAW_INIS);
+  u_inis(id, yp);
+  rxDrawKeyClear(ind);
+  ind->_update_par_ptr_in = old;
+}
+
+extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp) {
+  inisAtRecord(ind, id, yp, update_inis);
+}
+
+// x(0) at the steady-state record rec, unless handle_evid() already set it before
+// the dose: then only the states ssReset restarted need it, and the dose stays
+static inline void ssInisRecord(rx_solving_options_ind *ind, int rec, int *neq, double *yp,
+                                rx_solving_options *op, int doSS2, t_update_inis u_inis) {
+  bool dosed = _ssInisBeforeDose(op, getEvid(ind, rec));
+  if (dosed && !(op->ssReset && !doSS2)) return;
+  double keep = dosed ? yp[ind->cmt] : 0.0;
+  inisAtRecord(ind, neq[1], yp, u_inis);
+  if (dosed) yp[ind->cmt] = keep;
+}
+
+// whether the dose handleSSbolus() is to give lands on the state ssReset restarted
+static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *op, int doSS2) {
+  *rxSsRestarted() = giveFirst && !ss3 && op->ssReset && !doSS2;
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6660,6 +6749,7 @@ void handleSS(int *neq,
   if (((ind->wh0 == EVID0_SS2  || isSsLag ||
         ind->wh0 == EVID0_SS) &&
        curIi > 0) || ind->wh0 == EVID0_SSINF) {
+    ssRecCovScope ssRecCov(ind, neq[1], *i);
     int oldIdx = ind->idx, oldIxds = ind->ixds;
     int ignoreDoses[4];
     ignoreDoses[0] = ignoreDoses[1] = ignoreDoses[2] = ignoreDoses[3] = -1;
@@ -7026,16 +7116,20 @@ void handleSS(int *neq,
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
     double yDosed = ind->cmt < neq[0] ? yp[ind->cmt] : 0.0;
+    // whether yp lacks a bolus's first dose: handle_evid() does not give a lagged
+    // modeled start (its dur() is 0 here), and the reset below erases one
+    bool giveFirst = isSsLag && adjustEvidBolusLag;
     if (!ss3) {
       if (op->ssReset && !doSS2) {
         // NONMEM ss = 1 starts from the initial conditions; the linCmt()
         // compartments solve their own steady state (rxControl(ssReset=))
         int nOde = (op->numLin > 0 && op->linOffset < neq[0]) ? op->linOffset : neq[0];
         std::copy(op->inits, op->inits + nOde, yp);
+        // with its event-sensitivity jumps still to apply (preSolve())
+        if (ind->esPendingJump != NULL) std::fill(ind->esPendingJump, ind->esPendingJump + nOde, 0.0);
+        if (!isRateDose && ind->cmt < nOde) giveFirst = true;
       }
-      rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-      u_inis(neq[1], yp); // Update initial conditions @ current time
-      rxDrawKeyClear(ind);
+      ssInisRecord(ind, ind->ix[*i], neq, yp, op, doSS2, u_inis);
     }
     // the state was reset, so the integrator restarts
     *istate = 1;
@@ -7306,6 +7400,9 @@ void handleSS(int *neq,
     } else if (dur == 0) {
       // Bolus
       ssCompanionsFind(rx, ind, *i, curIi);
+      // the reset state does not move with the record: the jumps of the dose given
+      // again from it are -f(x+)
+      ssFlagRestart(giveFirst, ss3, op, doSS2);
       handleSSbolus(neq,
                     BadDose,
                     InfusionRate,
@@ -7323,7 +7420,8 @@ void handleSS(int *neq,
                     &xp2,
                     &curIi,
                     &canBreak,
-                    adjustEvidBolusLag);
+                    adjustEvidBolusLag,
+                    giveFirst);
       // Adjoint handoff (liblsodaadj): a bolus ss window has period curIi and dose
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
