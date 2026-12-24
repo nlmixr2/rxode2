@@ -237,9 +237,9 @@ rxTest({
     .ev <- function(...) et(ii = 4, ss = 1, time = 1, cmt = "cen", ...) |> et(c(0.25, 1.25, 3.3))
     .p <- c(k = 0.25, p = 0)
     .grad(.one("2+p*t"), .ev(amt = 60, rate = 10), .p)
-    # the derivative of f() is zero at the record and not where a fixed duration lands: no term, no wrong number
+    # the derivative of f() is zero at the record and not where a fixed duration lands
     .f <- .one("0.5", "\nf(cen) <- 1+p*(t-1)")
-    .grad(.f, .ev(amt = 60, dur = 6), .p, refused = TRUE, doseAtRecord = FALSE)
+    .grad(.f, .ev(amt = 60, dur = 6), .p, doseAtRecord = FALSE)
     .grad(.f, .ev(amt = 60, dur = 6), .p, doseAtRecord = TRUE)
     # a start next to the record, on either side
     for (.l in c(4.00000003, 3.99999999)) {

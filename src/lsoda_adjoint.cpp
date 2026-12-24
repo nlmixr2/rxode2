@@ -1882,20 +1882,19 @@ struct lsAdjEng {
     for (int e = sp->rowPtr[s]; e < sp->rowPtr[s + 1]; ++e) fn(sp->rw[e].a, J[sp->rw[e].k]);
   }
 };
-// A modeled ss infusion lasting (nearly) a multiple of ii starts at an equilibrium: the state barely moves, so nothing
-// limits
-// the forward's steps, and the reverse of those steps misses the transient a parameter change starts.  True when the
-// movement is below 1e3 times the solver's tolerance and hmax does not resolve it (#2388).
-static bool lsSsCoarse(rx_solving_options *op, int nBase) {
+// An ss infusion lasting (nearly) a multiple of ii, whose end moves with a parameter, starts at an equilibrium: the state
+// barely moves, so nothing limits the forward's steps, and the reverse of those steps misses the transient a parameter
+// change starts.  True when the movement is below 1e3 times the solver's tolerance and hmax does not resolve it (#2388).
+static bool lsSsCoarse(rx_solving_options *op, rxAdjRecList &jl, int nBase) {
   for (const lsSsSnap &S : _lsSsAll) {
-    const lsSsReg &G = S.reg;
-    if (G.kind != 1 || G.mdl <= 0 || G.cmt < 0 || G.cmt >= nBase || (int)S.y0.size() <= G.cmt) continue;
-    const double ii = G.dur + G.dur2;
-    if (op->hmax2 > 0.0 && op->hmax2 <= 1.000001e-4 * ii) continue;
+    const rxAdjPer *Q = jl.perAt(S.idx);
+    if (Q == NULL || !(Q->ii > 0.0) || Q->c >= nBase || (int)S.y0.size() <= Q->c || !jl.endMoves(*Q)) continue;
+    if (op->hmax2 > 0.0 && op->hmax2 <= 1.000001e-4 * Q->ii) continue;
     // the infusion's distance from a multiple of ii (one shorter than ii: from ii only)
-    const double dist = (G.over > 0) ? std::min(G.dur, G.dur2) : G.dur2;
-    const double tol = op->atol2[G.cmt] + op->rtol2[G.cmt] * fabs(S.y0[G.cmt]);
-    if (fabs(G.rate) / (G.over + 1) * dist < 1e3 * tol) return true;
+    const double D = jl.W[Q->win].D, past = D - std::floor(D / Q->ii + 1e-9) * Q->ii;
+    const double dist = D >= Q->ii * (1.0 - 1e-9) ? std::min(fabs(past), Q->ii - past) : Q->ii - D;
+    const double tol = op->atol2[Q->c] + op->rtol2[Q->c] * fabs(S.y0[Q->c]);
+    if (fabs(Q->rate) * dist < 1e3 * tol) return true;
   }
   return false;
 }
@@ -2006,8 +2005,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.yArena.clear(); T.itArena.clear(); T.itCommitted = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear(); _lsSsAll.clear(); _lsSsOld.clear(); _adjSsOn.clear();
-  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsOver = _lsSsOverNow = 0;
-      _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
+  _lsSsFixed = 0; _lsSsMdl = 0; _lsSsOver = _lsSsOverNow = 0;
+      _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
   const std::vector<char> lsTanCmt = lsTanSet(nBase);
@@ -2577,13 +2576,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // F_X and F_p) is ind->lhs.
   const bool ssStand = fxOff < 0 && !virt && sp.on && _lsSsKind != 0;
   const int ssFx = virt ? fxV : (ssStand ? op->nlhs : fxOff), ssFp = virt ? fpV : (ssStand ? op->nlhs + nBase * nBase : fpOff);
-  if (lsSsCoarse(op, nBase)) {
-    rk4sRefuse(op, ind, nBase, np, sensOff,
-        "a modeled rate()/dur() steady-state infusion as long as a multiple of ii (or nearly so) starts at an "
-        "equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
-        "method (such as dop853s)");
-    return;
-  }
   std::vector<double> lhsV;
   struct LhsBack { rx_solving_options_ind *i; double *p; ~LhsBack() { i->lhs = p; rxAdjLhsFn = NULL; rxAdjLhsCtx = NULL; } } lhsBack{ind, ind->lhs};
   if (virt && sp.on) {
@@ -3108,6 +3100,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (dosMod && np > 0) {
     if (!jl.R.empty() && jl.bad == NULL) jl.read(eng);
     const char *why = jl.declined(eng);
+    if (why == NULL && lsSsCoarse(op, jl, nBase)) why =
+      "a steady-state infusion as long as a multiple of ii (or nearly so), whose end moves with a parameter, starts at an "
+      "equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
+      "method (such as dop853s)";
     envBack();
     if (why != NULL) { rk4sRefuse(op, ind, nBase, np, sensOff, why); return; }
   }

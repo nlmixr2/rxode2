@@ -743,11 +743,14 @@ struct rxAdjRecList {
   // whether the duration of the infusion of h moves
   bool endMoves(const rxAdjHit &h) {
     const rxAdjPer *Q = perAt(getSortedPosition(ind, h.raw));
-    if (Q == NULL || Q->win < 0) return false;
+    return Q != NULL && endMoves(*Q);
+  }
+  bool endMoves(const rxAdjPer &Q) const {
+    if (Q.win < 0) return false;
     auto any = [](const std::vector<double> &v) {
       return std::any_of(v.begin(), v.end(), [](double x) { return x != 0.0; });
     };
-    return any(W[Q->win].D1) || any(W[Q->win].D2);
+    return any(W[Q.win].D1) || any(W[Q.win].D2);
   }
   // why the subject cannot be served (NULL: it can)
   template <class E> const char *declined(E &eng) {
