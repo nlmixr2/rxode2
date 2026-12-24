@@ -31,7 +31,6 @@ struct rk4sTanEng : rk4sTan {
   std::vector<std::pair<size_t, size_t> > marks;
   std::vector<int> onOf;            // (rk4sOnOf)
   std::vector<int> segAt;           // per step, the part of the solve it is in (rxAdjRecList::place())
-  std::vector<char> inWin;          // per step, whether an infusion that a parameter moves runs
   std::vector<const double *> slot; // the quadratures that have sums in the list (NULL: free)
   std::vector<double> A;
   std::vector<double> *lam = NULL; double *muP = NULL; int cur = -1;
@@ -179,6 +178,7 @@ struct rk4sTanEng : rk4sTan {
 
   // ---- the sweep of one set ----
   void select(const std::vector<double> &mu) {   // its sums in the list
+    if ((size_t)jl.set0 < slot.size() && slot[jl.set0] == mu.data()) return;
     size_t q = std::find(slot.begin(), slot.end(), mu.data()) - slot.begin();
     if (q == slot.size()) {
       q = std::find(slot.begin(), slot.end(), (const double *)NULL) - slot.begin();
@@ -210,9 +210,7 @@ struct rk4sTanEng : rk4sTan {
     rk4s_eval_jac(cSub, t, y.data(), nBase, np, op->adjFxOff, op->adjFpOff, a.data(), eff, ind, &J[0],
                   &J[(size_t)nBase * nBase]);
   }
-  bool forces(size_t n) const override { return n < inWin.size() && inWin[n]; }
   void quad(size_t n, const double *w, std::vector<double> &mu) override {
-    if (!forces(n)) return;
     select(mu);
     jl.quad(segAt[n], 1.0, 1, [&](int, int s) { return w[s]; });
   }

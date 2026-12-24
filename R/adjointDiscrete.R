@@ -2152,6 +2152,7 @@
   if (!is.null(.hit)) {
     return(.hit)
   }
+  .rxAdjointRefuseLinCmt(object)
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
   .ret <- list(model = .rxAdjointCompile(.ex$text), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
@@ -2362,7 +2363,6 @@
 #'                   calcSens = c("ka", "cl"))
 #' }
 rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = "rk4s", ...) {
-  .rxAdjointRefuseLinCmt(object)
   .b <- .rxAdjointModel(object, calcSens, stiff = .rxAdjointMethodStiff(method))
   .df <- as.data.frame(rxode2::rxSolve(.b$model, events, params = params, method = method, ...))
   .drop <- grep("^(rx__adj|rxCaptureId[0-9]+$)", names(.df), value = TRUE)
@@ -2391,7 +2391,6 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @export
 #' @keywords internal
 rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
-  .rxAdjointRefuseLinCmt(object)
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
   .jump <- isTRUE(method %in% .rxAdjointTanJumpMethods)
@@ -2402,6 +2401,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   )
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
+    .rxAdjointRefuseLinCmt(object)
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
     # (tangent states jump at the doses only where the engine transposes that)
     .m <- if (.jump) .rxAdjointCompile(.ex$text) else .rxAdjointCompile(.ex$text, tanJump = FALSE)
