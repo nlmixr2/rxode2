@@ -1339,7 +1339,8 @@ static inline bool rxStopRec(rx_solving_options_ind *ind, int pos) {
 // Whether alag() has moved sorted record pos away from its data time
 static inline bool rxMovedRec(rx_solving_options_ind *ind, rx_solving_options *op,
                               int pos) {
-  if (pos < 0 || pos >= ind->n_all_times || rxMtimeRec(ind, pos)) return false;
+  // only a dose record moves, and the check below may evaluate alag()
+  if (pos < 0 || pos >= ind->n_all_times || !isDose(ind->evid[ind->ix[pos]])) return false;
   return !isSameTimeOp(getAllTimes(ind, ind->ix[pos]), rxRecMatchTime(ind, pos));
 }
 
