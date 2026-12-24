@@ -1,0 +1,125 @@
+rxTest({
+  # Forward sensitivities of a constant steady-state infusion (AMT = 0, SS = 1):
+  # d(rate)/dp of a modeled rate() while the state reaches steady state, and the
+  # end of the infusion moved by alag().  Reference: Richardson differences.
+  .body <- "\nd/dt(depot) <- -ka*depot\nd/dt(central) <- ka*depot - ke*central"
+  .obs <- c(0.5, 2, 4.3, 8, 11.5)
+  .ev <- function(rate, later = FALSE) {
+    .d <- data.frame(id = 1, time = 3, evid = 1, amt = 0, rate = rate, ss = 1, ii = 0, cmt = 1)
+    if (later) {
+      .d <- rbind(.d, data.frame(id = 1, time = 9, evid = 1, amt = 20, rate = rate, ss = 0, ii = 0, cmt = 1))
+    }
+    rbind(.d, data.frame(id = 1, time = 3 + .obs, evid = 0, amt = 0, rate = 0, ss = 0, ii = 0, cmt = 2))
+  }
+  .sv <- function(m, p, e) {
+    as.data.frame(rxSolve(
+      m,
+      p,
+      e,
+      atol = 1e-12,
+      rtol = 1e-12,
+      atolSens = 1e-12,
+      rtolSens = 1e-12,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      ssAtolSens = 1e-13,
+      ssRtolSens = 1e-13,
+      maxSS = 100000,
+      cores = 1
+    ))
+  }
+  # relative error of column v of m against differences of column v0 of m0 in n
+  .err <- function(m, m0, v, v0, n, p, e) {
+    .d <- function(h) {
+      .a <- .b <- p
+      .a[n] <- .a[n] + h
+      .b[n] <- .b[n] - h
+      (.sv(m0, .a, e)[[v0]] - .sv(m0, .b, e)[[v0]]) / (2 * h)
+    }
+    .r <- (4 * .d(5e-4) - .d(1e-3)) / 3
+    max(abs(.sv(m, p, e)[[v]] - .r)) / max(abs(.r), 1e-3) # (some are 0)
+  }
+  .col <- function(...) paste0("rx__sens_central", paste0("_BY_", c(...), collapse = ""), "__")
+  # every column of central of order up to `order` against differences one order lower
+  .check <- function(mod, cs, p, e, order) {
+    .txt <- paste0(mod, .body)
+    .m <- list(
+      rxode2(.txt),
+      rxode2(.txt, calcSens = cs, eventSens = "jump"),
+      rxode2(.txt, calcSens = cs, calcSens2 = cs, eventSens = "jump")
+    )
+    if (order == 3) {
+      .m <- c(.m, list(rxode2(.txt, calcSens = cs, calcSens2 = cs, calcSens3 = cs, eventSens = "jump")))
+    }
+    for (.a in cs) {
+      expect_lt(.err(.m[[2]], .m[[1]], .col(.a), "central", .a, p, e), 1e-6)
+      for (.b in cs) {
+        if (order > 1) {
+          expect_lt(.err(.m[[3]], .m[[2]], .col(.a, .b), .col(.a), .b, p, e), 1e-6)
+        }
+        for (.c in cs) {
+          if (order > 2) {
+            expect_lt(.err(.m[[4]], .m[[3]], .col(.a, .b, .c), .col(.a, .b), .c, p, e), 1e-6)
+          }
+        }
+      }
+    }
+  }
+  .p <- c(trate = 2, ka = 1.3, ke = 0.2, tl = -0.7, b = 0.3)
+
+  test_that("modeled rate(): first and second order", {
+    .check("rate(depot) <- exp(trate + b*ke)", c("trate", "ke", "b"), .p, .ev(-1), 2)
+    .check("rate(depot) <- exp(trate + b*ke)", c("trate", "ke", "b"), .p, .ev(-1, later = TRUE), 2)
+  })
+
+  test_that("modeled rate() with alag(): first to third order", {
+    .check("rate(depot) <- exp(trate)\nalag(depot) <- exp(tl)", c("trate", "tl"), .p, .ev(-1), 3)
+    .check("rate(depot) <- exp(trate + b*ke)\nalag(depot) <- exp(tl)", c("trate", "tl", "ke"), .p, .ev(-1, TRUE), 2)
+  })
+
+  test_that("modeled rate() that reads a state: read before the steady state at both ends", {
+    .rate <- "rate(depot) <- exp(trate)*(1 + b*central)"
+    .cs <- c("trate", "ke", "b")
+    .check(.rate, .cs, .p, .ev(-1), 2)
+    # with drug on board: rate() and its derivatives read the state the ss dose replaces
+    .before <- data.frame(id = 1, time = 0, evid = 1, amt = 20, rate = 0, ss = 0, ii = 0, cmt = 1)
+    .check(.rate, .cs, .p, rbind(.before, .ev(-1)), 2)
+    .check(.rate, "ke", .p, rbind(.before, .ev(-1)), 3)
+    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "tl"), .p, .ev(-1), 3)
+    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "ke"), .p, rbind(.before, .ev(-1)), 3)
+  })
+
+  test_that("data rate with alag(): first to third order", {
+    .check("alag(depot) <- exp(tl)", c("tl", "ke"), .p, .ev(5), 3)
+  })
+
+  # an infusion lasting exactly ii: the state is that of a constant rate, its
+  # sensitivities to what moves the stop are not
+  .full <- function(rate, amt = 30) {
+    data.frame(
+      id = 1,
+      time = c(3, 3 + .obs),
+      evid = c(1, rep(0, 5)),
+      amt = c(amt, rep(0, 5)),
+      rate = c(rate, rep(0, 5)),
+      ss = c(1, rep(0, 5)),
+      ii = c(6, rep(0, 5)),
+      cmt = c(1, rep(2, 5))
+    )
+  }
+  .p2 <- c(.p, tf = 0, tr = log(5), td = log(6))
+
+  test_that("an infusion lasting ii: fixed rate with f(), modeled rate() and dur()", {
+    .check("f(depot) <- exp(tf)", c("tf", "ke"), .p2, .full(5), 2)
+    # no observation next to the lagged start, where the differences would straddle it
+    .check(
+      "f(depot) <- exp(tf)\nalag(depot) <- exp(tl)",
+      c("tf", "tl"),
+      c(.p2[names(.p2) != "tl"], tl = -1.5),
+      .full(5),
+      2
+    )
+    .check("rate(depot) <- exp(tr)", c("tr", "ke"), .p2, .full(-1), 2)
+    .check("dur(depot) <- exp(td)\nf(depot) <- exp(tf)", c("td", "tf"), .p2, .full(-2), 2)
+  })
+})
