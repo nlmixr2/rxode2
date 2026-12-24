@@ -805,6 +805,10 @@ rxSolveSetup <- function() {
     .Call(`_rxode2_rxSolveSetup`)
 }
 
+rxNTimeCopies_ <- function() {
+    .Call(`_rxode2_rxNTimeCopies_`)
+}
+
 rxSolveFromRaw_ <- function(obj, rawObj, solveState, rxControl, specParams, extraArgs, params, events, inits) {
     .Call(`_rxode2_rxSolveFromRaw_`, obj, rawObj, solveState, rxControl, specParams, extraArgs, params, events, inits)
 }
