@@ -9912,7 +9912,7 @@ static bool rk4sRecordRereads(rx_solving_options *op, rx_solving_options_ind *in
     rk4s_reread r; r.step = step; r.s = e.tNow; r.rOld = e.rOld; r.tOffOld = e.tOffOld;
     r.rNew = e.rNew; r.tOffNew = e.tOffNew;
     rk4sRereadRow(op, ind, cSub, ind->timeThread[e.rawJ], e.j, e.ni, yp, lhs, e.cmt, e.kind == MODELED_DUR, r.blk);
-    if (w < 0 || infus[w].win || infus[w].ss || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
+    if (w < 0 || infus[w].win || infus[w].ss || infus[w].own || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
         (e.on + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, e.on + 1)))) {   // a net-zero tangent's mark is on its stop
       if (rk4sRereadMatters(op, ind, cSub, e, r.blk, yp, lhs)) return false;
       continue;
