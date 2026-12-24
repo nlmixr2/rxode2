@@ -3778,12 +3778,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             recImplied.push_back(k == 0 ? 0 : 1);
             doseRow.push_back(etTransCompanionDoseRow(k, (int)i));
           } else {
-            idxInput.push_back(addlKeepsCov ? (int)i : -1);
+            // (its stop record has none, as the stop of the dose it repeats)
+            idxInput.push_back(addlKeepsCov && k == 0 ? (int)i : -1);
             // the dose it repeats, when it does not keep that dose's covariates
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
-            doseRow.push_back(-1);
+            doseRow.push_back(addlKeepsCov ? etTransCompanionDoseRow(k, (int)i) : -1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
           ndose++;
