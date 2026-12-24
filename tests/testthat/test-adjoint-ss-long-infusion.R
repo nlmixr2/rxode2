@@ -165,6 +165,7 @@ rxTest({
   test_that("an ss = 1 fixed-rate infusion lasting a multiple of ii carries its f() term", {
     # the steady state is an equilibrium (constant total rate), so an adaptive
     # step grows far past the transient an F change starts; hmax resolves it
+    # (the moving stop's term is the exact flow's, O(h^p) from the step: ros4s, p = 4, needs the smaller cap)
     .pM <- c(.p0, fd = 0.5)
     .mult <- list(
       D24 = .ss(amt = 192, rate = 4) |> et(c(1, 3, 6, 11, 13, 18, 23)),
@@ -185,7 +186,7 @@ rxTest({
           atol = 1e-10,
           rtol = 1e-10,
           hmin = if (.m == "rk4s") 0.001 else 0,
-          hmax = if (.m == "rk4s") NULL else 0.1,
+          hmax = switch(.m, rk4s = NULL, ros4s = 0.025, 0.1),
           ssAtol = 1e-13,
           ssRtol = 1e-13,
           maxSS = 50000
