@@ -162,7 +162,7 @@ rxTest({
   test_that("pair rows on steps transposed as executed (stiff, loose tolerance) match forward second order", {
     set.seed(6)
     .ps <- list(.zsets(2))
-    .r <- .run(.ps, .evz, .pz, 1e-3, check = FALSE)
+    .r <- .run(.ps, .evz, .pz, 1e-4, check = FALSE)
     expect_true(sum(.r$info[, 3]) > 0)
     for (.i in seq_len(.nz)) {
       for (.k in 1:2) {
