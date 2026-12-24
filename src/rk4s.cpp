@@ -10622,39 +10622,53 @@ struct rk4sSsIc {
     if ((int)E.search.start.size() < nBase || (int)E.search.current.size() < nBase) return false;
     // (the state before the dose is not the initial one, and the search started from it)
     if (!keep && E.prior && rk4sSsAny(E.search.current)) return false;
-    rk4sSsPath path; std::vector<double> end;
-    auto next = [&](std::vector<double> &y, double len) {
-      if (rate > 0.0) E.dur = len;
-      const bool ok = recordFrom(cSub, ind, op, E, y, end);
-      y = end;
-      return ok;
-    };
     // a lagged bolus: before its periods (lag, dose, ii - lag) the search ran ii - lag from its start
     rk4s_ss1Ev H = E;
     const bool head = rate == 0.0 && !E.inf && E.ii > 0.0 && E.lag >= 0.0;
-    adjSsSearch from = E.search;
-    if (head) {
-      H.ii = E.ii - E.lag; H.lag = -1.0;
-      if (!recordFrom(cSub, ind, op, H, from.start, end)) return false;
-      from.start = end;
-    }
-    if (!path.run(from, D.data(), nBase, rate, unread, next) || !path.endsAll(Y, unread)) return false;
+    if (head) { H.ii = E.ii - E.lag; H.lag = -1.0; }
+    rk4sSsPath path;
+    if (!pathForward(cSub, ind, op, E, head ? &H : NULL, D, rate, unread, path) || !path.endsAll(Y, unread))
+      return false;
     std::vector<std::vector<double> > nu(nBase, std::vector<double>(nBase, 0.0));
     std::vector<std::vector<double> > mu(nBase, std::vector<double>(np, 0.0));
     for (int k = 0; k < nBase; ++k) nu[k][k] = 1.0;
-    for (size_t q = path.y.size(); q-- > 0;) {
-      std::vector<double> y = path.y[q];
-      if (!next(y, path.len[q])) return false;
-      // (the first period follows a dose too when the start still holds it)
-      const bool dosed = q > 0 || (E.cmt >= 0 && E.cmt < nBase && E.search.current[E.cmt]);
-      backAll(cSub, ind, op, Ascratch, E, (int)(path.y.size() - q), dosed, nu, mu);
-    }
+    if (!pathBack(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (head && !backHead(cSub, ind, op, Ascratch, H, E.lagCmt, E.search.start, nu, mu)) return false;
     adjSsSearch own = E.search;
     rk4sSsDx0(op, ind, cSub, effM, nBase, np, own);
     for (int k = 0; k < nBase; ++k) {
       if (unread[k] && !path.ends(k, Y[k])) std::fill(mu[k].begin(), mu[k].end(), R_NaN);
       setRow(S, k, mu[k], nu[k], E.search.current, own.dx0);
+    }
+    return true;
+  }
+  // y one period (a continuous infusion, rate > 0: a stretch of len) later, recorded in E
+  bool stepOn(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, rk4s_ss1Ev &E, double rate,
+    std::vector<double> &y, double len) {
+    std::vector<double> end;
+    if (rate > 0.0) E.dur = len;
+    const bool ok = recordFrom(cSub, ind, op, E, y, end);
+    y = end;
+    return ok;
+  }
+  // the states along the search, from its own start (H: after that stretch)
+  bool pathForward(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, rk4s_ss1Ev &E, rk4s_ss1Ev *H,
+    const std::vector<double> &D, double rate, const std::vector<char> &unread, rk4sSsPath &path) {
+    adjSsSearch from = E.search;
+    if (H != NULL && !stepOn(cSub, ind, op, *H, 0.0, from.start, 0.0)) return false;
+    auto next = [&](std::vector<double> &y, double len) { return stepOn(cSub, ind, op, E, rate, y, len); };
+    return path.run(from, D.data(), nBase, rate, unread, next);
+  }
+  // the periods of path transposed on every costate, last first
+  bool pathBack(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
+    rk4s_ss1Ev &E, double rate, const rk4sSsPath &path, std::vector<std::vector<double> > &nu,
+    std::vector<std::vector<double> > &mu) {
+    for (size_t q = path.y.size(); q-- > 0;) {
+      std::vector<double> y = path.y[q];
+      if (!stepOn(cSub, ind, op, E, rate, y, path.len[q])) return false;
+      // (the first period follows a dose too when the start still holds it)
+      const bool dosed = q > 0 || (E.cmt >= 0 && E.cmt < nBase && E.search.current[E.cmt]);
+      backAll(cSub, ind, op, Ascratch, E, (int)(path.y.size() - q), dosed, nu, mu);
     }
     return true;
   }
@@ -10854,7 +10868,8 @@ struct rk4sSsIc {
     {
       Period P; loadPeriod(cSub, ind, op, Ascratch, E, P);
       rk4sNewindScope _ni(ind, E.rec);
-      ok = E.search.met && fillFixedPoint(P.R, P.FXs, P.FPs, P.N, S, stiff() ? &P.sp : NULL, P.haveF ? &P.F : NULL, P.fCmt, P.fAmt);
+      ok = E.search.met &&
+        fillFixedPoint(P.R, P.FXs, P.FPs, P.N, S, stiff() ? &P.sp : NULL, P.haveF ? &P.F : NULL, P.fCmt, P.fAmt);
     }
     fFrom = fFromSave;
     if (!ok) exactS(cSub, ind, op, Ascratch, E, S, true);
@@ -10987,6 +11002,8 @@ struct rk4sSsIc {
     winE = NULL;
     for (size_t z = 0; evs && steps && z < evs->size() && z < steps->size() && (*steps)[z] == 0; ++z) winE = &(*evs)[z];
   }
+  // the window start's sum over the period holds: its search reached the fixed point
+  bool winMet() const { return winE == NULL || winE->search.met; }
   // the window start's constant state (FXc: its J)
   void contInit(rx_solving_options *op) {
     haveCont = true;
@@ -10994,7 +11011,7 @@ struct rk4sSsIc {
       (winE != NULL && !contNear(cxSub, cxInd, op, *winE, FXc.data(), contPiv.data(), contRest));
   }
   void applyWindowIC(std::vector<double> &lam, std::vector<double> &mu) {
-    if (winSt < 1 && haveMono && (winE == NULL || winE->search.met)) {
+    if (winSt < 1 && haveMono && winMet()) {
       std::vector<double> nu(lam.begin(), lam.begin() + nBase), muAdd(np, 0.0);
       if (series(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, stiff() ? &ssStiff : NULL, haveWsFC ? &wsFC : NULL, wsFCmt,
         wsFAmt)) {
@@ -12813,7 +12830,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // a lagged period must close on the record's state: a mismatch means the recorded map is not the solve's own
       double dmax = 0.0, sc = 1e-300;
       for (int j = 0; j < op->adjNbase; ++j) { dmax = std::max(dmax, fabs(ytmp[j] - ssTrough[j])); sc = std::max(sc, fabs(ssTrough[j])); }
-      if (dmax > 1e-3 * sc && (ss1Evs.empty() || ss1Evs[0].search.met)) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
+      if (dmax > 1e-3 * sc && (ss1Evs.empty() || ss1Evs[0].search.met)) {
+        rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
         op->badSolve = 1; }
     }
@@ -12829,7 +12847,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (ss1Evs[_z].kind == 1) {
         rk4sRecordSs1Period(ind, op, c_dydt, neq, Tss, nAll, ss1Evs[_z]);
         // a lagged period that does not close on the record's state: its fixed point would be wrong
-        if (!ss1Evs[_z].closed && ss1Evs[_z].search.met) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+        if (!ss1Evs[_z].closed && ss1Evs[_z].search.met) {
+          rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
           op->badSolve = 1; }
       }
@@ -12841,7 +12860,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (ss2Evs[_z].kind == 1) {
         rk4sRecordSs1Period(ind, op, c_dydt, neq, Tss, nAll, ss2Evs[_z]);
         // a lagged bolus whose period does not close on itself has no periodic state to differentiate: refused
-        if (!ss2Evs[_z].closed && ss2Evs[_z].search.met) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+        if (!ss2Evs[_z].closed && ss2Evs[_z].search.met) {
+          rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
           op->badSolve = 1; }
       }
