@@ -78,4 +78,13 @@ rxTest({
       as.data.frame(.tf1)[, c("id", "time", "intestine", "blood")]
     )
   })
+
+  test_that("every solver solves a loosened subject at its loosened tolerance", {
+    .one <- function(method, ...) {
+      as.data.frame(rxSolve(.mod, c(a = 6, b = 0.4), .et, method = method, atol = 1e-10, rtol = 1e-10, ...))$blood
+    }
+    for (.m in c("liblsoda", "lsoda", "dop853")) {
+      expect_false(identical(.one(.m), .one(.m, tolFactor = 1e8)), info = .m)
+    }
+  })
 })

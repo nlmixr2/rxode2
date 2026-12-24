@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- `dop853`, `lsoda`, `bdf`, `lsode`, the steady-state search and the `dop853s`, `ros4s`, `radauiia5s` methods
+  now use the loosened tolerance of a subject (`tolFactor`).  They read the tolerance of the solve, so solving a
+  failed subject again with a looser one (as `nlmixr2est` does) gave exactly the same solve.  Solves without a
+  loosened subject are unchanged.
+
 - `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
   longer step over a covariate that changes between records. A short change (an
   infusion rate given as a covariate, a dialysis flag, a weight followed closely
