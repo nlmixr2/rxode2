@@ -1628,9 +1628,10 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   ind->recCovPos = oRec;
 }
 
-// a covariate a dose parameter can read: not DV, CENS or LIMIT
+// a covariate a dose parameter can read: not DV, CENS, LIMIT or CMT (the endpoint selector: on the row where a
+// lagged dose acts it names an observation's compartment)
 static inline bool rxCovOfDose(const rx_solving_options *op, int k) {
-  return op->par_cov[k] && std::find(op->obsCov, op->obsCov + 3, k + 1) == op->obsCov + 3;
+  return op->par_cov[k] && k != op->cmtCov && std::find(op->obsCov, op->obsCov + 3, k + 1) == op->obsCov + 3;
 }
 
 // Does the dosing record at sorted position at read a covariate that differs from
