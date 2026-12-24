@@ -1,7 +1,8 @@
 rxTest({
-  # A dose restarts liblsoda with the Adams method.  When the segment before it ended in the stiff method, the restart kept
-  # that method's chord iteration, which hides the stiffness from the method switch: Adams steps far past their stability
-  # limit, whose reversal liblsodaadj cannot trust.  ODEPACK sets MITER = 0 at ISTATE = 1.
+  # A dose restarts liblsoda with the Adams method.  When the segment before it ended in the stiff method, the restart
+  # keeps that method's chord iteration, which hides the stiffness from the method switch: Adams steps far past their
+  # stability limit, whose reversal liblsodaadj cannot trust.  The forward solve liblsodaadj records restarts with the
+  # method and its own corrector; every other liblsoda solve is as before.
   .lrm <- list(
     tmdd = list(
       text = "
@@ -77,44 +78,43 @@ rxTest({
     }
   })
 
-  test_that("a very stiff model solves after a restart that follows a stiff stretch", {
-    # after such a dose the Adams corrector converges at once with its error estimate at roundoff: the method switch
-    # then never saw the stiffness and the solve ran into maxsteps
+  # the states of the forward solve liblsodaadj records
+  .recorded <- function(text, p, ev, ...) {
+    .m <- rxode2(.rxAdjointExpand(text, names(p), stiff = FALSE, slots = FALSE)$text)
+    rxSolve(.m, p, ev, method = "liblsodaadj", cores = 1L, ...)
+  }
+
+  test_that("the recorded solve of a very stiff model passes a restart that follows a stiff stretch", {
+    # with functional iteration alone after such a dose (ODEPACK) the Adams corrector converges at once with its error
+    # estimate at roundoff: the method switch then never sees the stiffness and the solve runs into maxsteps
+    skip_if_not_installed("symengine")
     withr::local_options(rxode2.useLinCmt = FALSE)
-    .m <- rxode2("
+    .txt <- "
       d/dt(S) <- -kon*S*E + koff*C
       d/dt(E) <- -kon*S*E + (koff + kcat)*C
       d/dt(C) <- kon*S*E - (koff + kcat)*C
-      E(0) <- 0.5")
+      E(0) <- 0.5"
     .e <- et(amt = 500, rate = 250, ii = 12, addl = 6) |> et(seq(1, 84, 4))
     for (.kon in c(30, 100, 1e5)) {
       .p <- c(kon = .kon, koff = 1, kcat = 20)
-      .r <- rxSolve(.m, .p, .e, method = "liblsoda", atol = 1e-8, rtol = 1e-8, returnType = "data.frame")
-      .ref <- rxSolve(
-        .m,
-        .p,
-        .e,
-        method = "bdf",
-        atol = 1e-12,
-        rtol = 1e-12,
-        maxsteps = 500000L,
-        returnType = "data.frame"
-      )
+      .r <- .recorded(.txt, .p, .e, atol = 1e-8, rtol = 1e-8)
+      .ref <- rxSolve(rxode2(.txt), .p, .e, method = "bdf", atol = 1e-12, rtol = 1e-12, maxsteps = 500000L)
       expect_equal(.r$S, .ref$S, tolerance = 1e-6, label = paste("kon", .kon))
     }
   })
 
-  test_that("the iterated steady state settles when a dosing interval switches to the stiff method", {
+  test_that("the recorded solve's iterated steady state settles when an interval switches to the stiff method", {
     # restarting each interval in the method of its last step alternated between Adams and BDF, so the steady state
     # iteration never settled
+    skip_if_not_installed("symengine")
     withr::local_options(rxode2.useLinCmt = FALSE)
-    .m <- rxode2("
+    .txt <- "
       d/dt(depot) <- -ka*depot
       d/dt(center) <- ka*depot - (k10 + k12)*center + k21*peri
-      d/dt(peri) <- k12*center - k21*peri")
+      d/dt(peri) <- k12*center - k21*peri"
     .p <- c(ka = 2.083, k10 = 0.4905, k12 = 0.07189, k21 = 0.09532)
     .e <- et(amt = 1.8, ii = 24, ss = 1) |> et(c(1, 6, 12, 30))
-    .r <- rxSolve(.m, .p, .e, method = "liblsoda", atol = 1e-4, rtol = 1e-4)
+    .r <- .recorded(.txt, .p, .e, atol = 1e-4, rtol = 1e-4)
     expect_lt(sum(.r$counts$dadt), 20000)
   })
 })

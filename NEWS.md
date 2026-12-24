@@ -715,15 +715,13 @@
   arguments and read before the array, so the solve could step past such a dose and fail with "could not solve the
   system".
 
-- `method = "liblsoda"` (and `"liblsodaadj"`): a dose restarts the solver at order 1 with the method and corrector that
-  belong together: Adams with functional iteration, or, once the method switch has found the subject's problem stiff, BDF
-  with chord iteration.  Before, it restarted with the Adams method but kept the chord iteration of the stiff method, which
-  hid the stiffness from the method switch: Adams steps far past their stability limit, whose reversal came back not
-  verified (`NA` gradient) or inaccurate.  Results of stiff models with more than one dose change within the solver
-  tolerance and most need fewer right-hand-side calls; models that never switch to the stiff method are bit-identical
-  (#1611).  A user-set `hmin` can now be too large for
-  such a restart in BDF, which needs a smaller first step than Adams: the solve stops with "could not solve the system".
-  Use the default `hmin = 0`.
+- `method = "liblsodaadj"` on a stiff model with more than one dose: the gradient is no longer `NA` or inaccurate.  At
+  a dose `"liblsoda"` restarts with the Adams method but keeps the corrector of the stiff method, which gives steps far
+  past the stability limit of the Adams formula that cannot be reversed.  The forward solve that `"liblsodaadj"` records
+  now restarts with the method and corrector that belong together: Adams with functional iteration, or, once the method
+  switch has found the subject's problem stiff, BDF with chord iteration (#1611).  Its states can differ from
+  `"liblsoda"` within the solver tolerance.  Ordinary `"liblsoda"` solves are unchanged.  A user-set `hmin` can be too
+  large for such a restart in BDF ("could not solve the system"); use the default `hmin = 0`.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

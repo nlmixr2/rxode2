@@ -138,6 +138,7 @@ struct lsAdjTlsT {
     lsAdjThreads.erase(std::remove(lsAdjThreads.begin(), lsAdjThreads.end(), this), lsAdjThreads.end());
   }
   bool active = false; int nbase = 0;
+  bool mainRestart = false;   // a restart after a stiff stretch that did not take opt->stiffRestart
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
   std::vector<double> yArena, itArena;  // the steps' states and corrector iterates (rows of nbase), in step order
@@ -397,6 +398,7 @@ extern "C" void lsAdjSetActive(int a) {
 
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
+  if (_rxC(stiff) && !ctx->opt->stiffRestart) T.mainRestart = true;   // (also when paused: the solve is the same one)
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
   lsAdjSeg s;
@@ -1647,7 +1649,8 @@ static bool lsKeepCanReplay(lsKeepSlot *K, int cSub, lsAdjTlsT &T, rx_solve *rx,
 // an inner solve keeps its record (a subject lsKeepSimple declines keeps none)
 static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op,
                       rx_solving_options_ind *ind, int nBase) {
-  if (K == NULL || T.steps.empty() || T.segs.empty() || !lsKeepSimple(rx, op, ind)) return;
+  // T.mainRestart: not the steps a gradient solve would make (it restarts with opt.stiffRestart)
+  if (K == NULL || T.mainRestart || T.steps.empty() || T.segs.empty() || !lsKeepSimple(rx, op, ind)) return;
   // a dose the forward cancelled (iniSubject clears the list, and replay does not restore it)
   if (ind->ignoredDosesN != NULL && ind->ignoredDosesN[0] > 0) return;
   T.segs.back().stepEnd = T.steps.size();
@@ -1682,6 +1685,10 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
     return false;
   }
   if (KS != NULL && !stash) lsKeepDone[(size_t)cSub] = 0;
+  // the repaired restart is for the recorded solve of a sweep; an inner solve that only keeps its record stays
+  // bit-identical to liblsoda
+  opt.stiffRestart = !stash;
+  T.mainRestart = false;
   { lsAdjRecording on(T, ind); ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis); }   // (it installs the ctx hooks)
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return true;
