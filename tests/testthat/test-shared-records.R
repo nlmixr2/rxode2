@@ -146,6 +146,25 @@ rxTest({
     }
   })
 
+  test_that("overlapping modeled infusions keep each simulation's dose rows (#3064, #3067)", {
+    .m <- rxode2("
+      dur(cen) = 4*exp(eta.a)
+      d/dt(cen) = -0.1*cen
+    ")
+    .d <- data.frame(time = c(0, 2, 4, 12), evid = c(0, 1, 1, 0), amt = c(0, 100, 50, 0), rate = c(0, -2, -2, 0))
+    for (.add in list(NA, TRUE, FALSE, NULL)) {
+      .s <- rxWithSeed(3, {
+        rxSolve(.m, .d, omega = lotri::lotri(eta.a ~ 0.04), nStud = 3, addDosing = .add, cores = 1L)
+      })
+      .expectEachSim(.s, .m, .d, addDosing = .add, cores = 1L)
+      if (isTRUE(.add) || identical(.add, NA)) {
+        for (.k in 1:3) {
+          expect_equal(.s$amt[.s$sim.id == .k & !is.na(.s$amt) & .s$amt > 0], c(100, 50))
+        }
+      }
+    }
+  })
+
   test_that("a saved state of several simulations is refused", {
     .m <- rxode2("d/dt(central) = -0.15 * central")
     .ev <- et(amt = 100) |> et(1:5)
