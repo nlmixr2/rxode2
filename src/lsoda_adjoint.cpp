@@ -1231,6 +1231,13 @@ static inline void lsAdjSumRows(const double *cA, size_t nT, const double *el, d
     }
     lsAdjSt<lsAdjV2>(aC + c, x); lsAdjSt<lsAdjV2>(aC + c + 2, y);
   }
+  if (c + 2 <= nT) {
+    lsAdjV2 x = lsAdjLd<lsAdjV2>(aC + c);
+    _Pragma("GCC unroll 16") for (int j = 1; j <= NQ + 1; ++j)
+      x += (lsAdjV2{} + el[j]) * lsAdjLd<lsAdjV2>(cA + j * nT + c);
+    lsAdjSt<lsAdjV2>(aC + c, x);
+    c += 2;
+  }
   for (; c < nT; ++c) {
     double x = aC[c];
     _Pragma("GCC unroll 16") for (int j = 1; j <= NQ + 1; ++j) x += el[j] * cA[j * nT + c];
@@ -1271,9 +1278,14 @@ static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA
   const size_t nT = nTrun;
   const int nq = st.nq;
   const double rhB = st.h / hPrevEnd;
-  double scl[14] = {0.0}, rp = rhB;
-  for (int j = 2; j <= nq + 1; ++j) { scl[j] = rp; rp *= rhB; }
-  const double *sc = rhB != 1.0 ? scl : NULL;
+  double scl[14];
+  const double *sc = NULL;
+  if (rhB != 1.0) {   // (most steps keep the size of the one before)
+    scl[0] = scl[1] = 1.0;
+    double rp = rhB;
+    for (int j = 2; j <= nq + 1; ++j) { scl[j] = rp; rp *= rhB; }
+    sc = scl;
+  }
   lsAdjPascalTab[std::min(nq, 12) - 1](cA, nT, sc);
 }
 
@@ -1539,8 +1551,8 @@ struct lsAdjX {
 static inline void lsAdjEval(int cSub, double t, const double *yBase, int nBase,
                              int eff, int fxOff, int fpOff, double *A, double *lhs,
                              const double **fx, const double **fp) {
-  for (int i = 0; i < eff; ++i) A[i] = 0.0;
   for (int i = 0; i < nBase; ++i) A[i] = yBase[i];
+  for (int i = nBase; i < eff; ++i) A[i] = 0.0;
   calc_lhs(cSub, t, A, lhs);
   *fx = &lhs[fxOff];
   *fp = &lhs[fpOff];

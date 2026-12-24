@@ -162,17 +162,17 @@ struct rxAdjTanWin {
   bool atLand = false;
   double R = 0.0, D = 0.0, F = 1.0, R0 = 0.0, D0 = 0.0;
   // R, D and the lag (L at the start, M at the stop, whose record alag() may be read at): first and mixed derivatives
-  std::vector<double> q, s0, j0, s1, j1, R1, D1, R2, D2, L1, L2, M1, M2;
+  std::vector<double> R1, D1, R2, D2, L1, L2, M1, M2;
+  std::vector<double> sums;   // per set q, s0, j0, s1, j1 (nA + 1 each)
+  enum { Q = 0, S0, J0, S1, J1, nSum };
+  double *sum(const rxAdjTanLay &L, int k, int what) { return &sums[((size_t)k * nSum + what) * (L.nA + 1)]; }
   void clear(const rxAdjTanLay &L, int nSet) {
-    rxMemAssign(adjointSweep, q, (size_t)nSet * (L.nA + 1), 0.0);
-    s0 = q; j0 = q; s1 = q; j1 = q;
+    rxMemAssign(adjointSweep, sums, (size_t)nSet * nSum * (L.nA + 1), 0.0);
   }
   void open(const rxAdjTanLay &L, int k) {
-    const size_t n = L.nA + 1, i = (size_t)k * n;
-    for (std::vector<double> *v : {&q, &s0, &j0, &s1, &j1}) {
-      if (v->size() < i + n) rxMemResize(adjointSweep, *v, i + n, 0.0);
-      std::fill_n(v->begin() + i, n, 0.0);
-    }
+    const size_t n = (size_t)nSum * (L.nA + 1), i = (size_t)k * n;
+    if (sums.size() < i + n) rxMemResize(adjointSweep, sums, i + n, 0.0);
+    std::fill_n(sums.begin() + i, n, 0.0);
   }
   // first (p) and mixed (eta, p) derivatives of R and D from the rows of F and of rate() or 1/dur() (NULL: no block)
   void derivs(const rxAdjTanLay &L, const double *dF, const double *dW) {
@@ -222,10 +222,12 @@ struct rxAdjTanWin {
     const int np = L.np;
     auto l1 = [&](int p) { return L1.empty() ? 0.0 : L1[p]; };
     auto m1 = [&](int p) { return M1.empty() ? 0.0 : M1[p]; };
-    const size_t i = (size_t)k * (L.nA + 1), x = i + L.nA;
+    const int x = L.nA;
+    const double *q = &sums[(size_t)k * nSum * (x + 1)], *s0 = q + (x + 1), *j0 = s0 + (x + 1), *s1 = j0 + (x + 1),
+      *j1 = s1 + (x + 1);
     for (int p = 0; p < np; ++p) mu[p] += q[x] * R1[p] + R * (s1[x] * (m1(p) + D1[p]) - s0[x] * l1(p));
     for (int a = 0; c < L.ns && a < L.nP; ++a) {
-      const size_t r = (size_t)a * np, ia = i + a;
+      const size_t r = (size_t)a * np, ia = a;
       const double La = l1(L.pa(a)), Ta = m1(L.pa(a)) + D1[L.pa(a)], Ra = R1[L.pa(a)];
       const double c0 = R * La * j0[ia] - Ra * s0[ia], c1 = Ra * s1[ia] - R * Ta * j1[ia];
       for (int p = 0; p < np; ++p) {
@@ -841,9 +843,9 @@ struct rxAdjRecList {
   // fn(q, k, s): the sum q takes state s of set k
   template <class Fn> void eachSum(rxAdjTanWin &w, int nSet, Fn &&fn) {
     for (int k = 0; k < nSet; ++k) {
-      const size_t i = (size_t)(set0 + k) * (L.nA + 1);
-      fn(w.q[i + L.nA], k, w.c);
-      for (int a = 0; w.c < L.ns && a < L.nP; ++a) fn(w.q[i + a], k, L.T(a, w.c));
+      double *q = w.sum(L, set0 + k, rxAdjTanWin::Q);
+      fn(q[L.nA], k, w.c);
+      for (int a = 0; w.c < L.ns && a < L.nP; ++a) fn(q[a], k, L.T(a, w.c));
     }
   }
   void close(int k, double *mu) const { for (int w : live) if (!W[w].per) W[w].close(L, k, mu); }
@@ -904,16 +906,17 @@ struct rxAdjRecList {
   // tangents, in f before and after it)
   template <class E> void switchPart(E &eng, const rxAdjRec &r, double t, bool on) {
     rxAdjTanWin &w = W[r.win];
-    std::vector<double> &S = r.sw > 0 ? w.s0 : w.s1, &SJ = r.sw > 0 ? w.j0 : w.j1;
+    auto S = [&](int k) { return w.sum(L, set0 + k, r.sw > 0 ? rxAdjTanWin::S0 : rxAdjTanWin::S1); };
+    auto SJ = [&](int k) { return w.sum(L, set0 + k, r.sw > 0 ? rxAdjTanWin::J0 : rxAdjTanWin::J1); };
     const int nT = r.c < L.ns ? L.nP : 0;
-    for (int k = 0; k < eng.nSet; ++k) S[(size_t)(set0 + k) * (L.nA + 1) + L.nA] += eng.val(k, r.c);
+    for (int k = 0; k < eng.nSet; ++k) S(k)[L.nA] += eng.val(k, r.c);
     if (nT > 0 && !on) eng.jac(t, ym.data(), JM);
     for (int k = 0; k < eng.nSet; ++k) for (int a = 0; a < nT; ++a) {
-      const size_t q = (size_t)(set0 + k) * (L.nA + 1) + a;
-      S[q] += eng.val(k, L.T(a, r.c));
+      double &sj = SJ(k)[a];
+      S(k)[a] += eng.val(k, L.T(a, r.c));
       for (int s = 0; !on && s < L.ns; ++s) {
         const double x = eng.val(k, L.T(a, s));
-        if (x != 0.0) eng.eachJ(JM, s, [&](int j, double d) { if (j == r.c) SJ[q] += d * x; });
+        if (x != 0.0) eng.eachJ(JM, s, [&](int j, double d) { if (j == r.c) sj += d * x; });
       }
     }
   }
