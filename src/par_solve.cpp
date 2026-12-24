@@ -6369,6 +6369,19 @@ static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *o
   *rxSsRestarted() = giveFirst && !ss3 && op->ssReset && !doSS2;
 }
 
+// Every part of the steady-state cycle reads the covariates of the dose's own
+// record (sorted position i), as linCmt() and doseAtRecord do; by time alone a
+// record sharing the dose's time supplied them
+struct ssRecCovScope {
+  rx_solving_options_ind *ind;
+  int old;
+  ssRecCovScope(rx_solving_options_ind *ind_, int i) : ind(ind_), old(ind_->recCovPos) {
+    // a pushed dose (ind->idx < 0) has no record: it reads by time
+    if (ind->idx >= 0) ind->recCovPos = i + 1;
+  }
+  ~ssRecCovScope() { ind->recCovPos = old; }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6382,6 +6395,7 @@ void handleSS(int *neq,
               t_update_inis u_inis,
               void *ctx) {
   ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
+  ssRecCovScope ssRecCov(ind, *i);
   rx_solve *rx = &rx_global;
   _ssComp.clear();
   _ssInfComp.clear(); _ssInfLeadNetZero = false;

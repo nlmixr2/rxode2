@@ -2,6 +2,10 @@
 
 ## Deprecations
 
+- The whole steady-state cycle now reads the covariates of the dose's own
+  record. Before, a record at the dose's time with another covariate value
+  could supply them to part of a steady-state infusion.
+
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
