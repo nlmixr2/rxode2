@@ -73,6 +73,20 @@ static inline double _div0_(double denom, rx_solve *rx) {
 #define _div0(a) _div0_(a, _solveData)
 #define factorial(a) exp(lgamma1p(a))
 #define sign_exp(sgn, x)(((sgn) > 0.0) ? exp(x) : (((sgn) < 0.0) ? -exp(x) : 0.0))
+// R_pow_di (R's arithmetic.c) for a finite x and a small exponent |n| <= 4, written out: the same multiplications in
+// the same order, so the same bits. R_pow_di is a call into libR; with a constant n (the generated x^2, x^-2)
+// this compiles to a few multiplications at any optimisation level
+static inline double Rx_pow_di_small(double x, int n) {
+  const int m = n < 0 ? -n : n;
+  const double x2 = x * x;
+  const double p = (m == 1) ? x : (m == 2) ? x2 : (m == 3) ? x * x2 : x2 * x2;
+  return n < 0 ? 1.0 / p : p;
+}
+// R_pow_di, with the written-out form for a compile-time constant exponent -4 .. 4 (not 0) and a finite base
+static inline double Rx_pow_di_inl(double x, int n) {
+  if (__builtin_constant_p(n) && n != 0 && n >= -4 && n <= 4 && __builtin_isfinite(x)) return Rx_pow_di_small(x, n);
+  return R_pow_di(x, n);
+}
 static inline double Rx_pow_(double a, double b, rx_solve *rx) {
   double a0 = a;
   if (rx->safePow) {
@@ -85,7 +99,7 @@ static inline double Rx_pow_(double a, double b, rx_solve *rx) {
   } else if (b != 0.0 && b >= -16.0 && b <= 16.0 && b == (double)(int)b) {
     // an integer exponent (the generated code writes x^-2 as Rx_pow(x, -2)): repeated multiplication, not libm's pow;
     // R_pow_di forms x^|n| before 1/x^|n|, so a 0 or non-finite result (overflowed intermediate) goes to R_pow
-    double r = R_pow_di(a0, (int)b);
+    double r = Rx_pow_di_inl(a0, (int)b);
     if (r != 0.0 && R_FINITE(r)) return r;
     return R_pow(a0, b);
   } else {
@@ -103,7 +117,7 @@ static inline double Rx_pow_di_(double a, double b, rx_solve *rx) {
   if (rx->useStdPow) {
     return pow(a0, b);
   } else {
-    return R_pow_di(a0, (int)b);
+    return Rx_pow_di_inl(a0, (int)b);
   }
 }
 #define Rx_pow_di(a, b) Rx_pow_di_(a, b, _solveData)
