@@ -1592,7 +1592,7 @@ static bool lsSs1Differs(int np) {
 struct lsSsRecord {
   rk4sSsIc ic; rk4s_rec rec;
   std::vector<double> xssP, xssJ, MiS; std::vector<char> unread, rest;
-  bool mono = false, cont = false;
+  bool mono = false, cont = false, chain = true;   // chain: rk4sSsChain
   const lsSsSnap *snap = NULL;         // its snapshot (_lsSsAll, _lsSsOld)
   bool path = false;                   // a period of the search from its start (ssPath): it need not close on its state
   std::vector<double> yEnd;            // the state at the end of the period
@@ -4001,6 +4001,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         perT(U, &R.rec, R.ic.Tss, R.xssP.data(), (size_t)nJ, e.data(), NULL, NULL, false);
         for (int a = 0; a < n * n; ++a) B[a] = (a % (n + 1) == 0 ? 1.0 : 0.0) - e[a];
         R.unread = rk4sSsUnread(B.data(), n);
+        R.chain = rk4sSsChain(B.data(), n, R.unread);
         R.rest = rk4sSsRest(B.data(), n, R.unread);
         if (std::find(R.rest.begin(), R.rest.end(), 0) == R.rest.end()) return 2;
         double *mm = xk.M.data();
@@ -4074,6 +4075,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             std::vector<size_t>(1, R.head->rec.nStep()), f, scr, I.wsFC);
           I.wsFCmt = -1;
         }
+        if (S.reg.kind == 2) {
+          R.chain = false;
+          for (const En &e : xk.fx) if (e.i != e.j && R.unread[e.i] && R.unread[e.j] && R.xssJ[e.k] != 0.0) R.chain = true;
+          R.way.skipOk = !R.chain;
+        } else R.way.skipOk = !R.chain && R.rest == R.unread;
         return R.way.run(from, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(S.y0, R.unB);
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
@@ -4103,6 +4109,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         ssNoSs(P, V, no);
         std::copy(V, V + P.T, nu);
         const size_t N = R.way.y.size();
+        if (R.way.skip > 0.0) {   // the periods left out: the last one's increment on the unread states' costates
+          const std::shared_ptr<lsSsRecord> W = record(R.way.y.back(), R.way.len.back());
+          if (!W) return false;
+          std::vector<double> u(P.T, 0.0);
+          for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i)
+            if (R.unread[i]) u[(size_t)P.aOf[q] * n + i] = V[(size_t)P.aOf[q] * n + i];
+          std::vector<double> z(u);
+          back(*W, 2, false, z.data());
+          for (std::vector<double> &m : muS) for (double &v : m) v *= R.way.skip;
+          for (int i = 0; i < P.T; ++i) nu[i] += R.way.skip * (z[i] - u[i]);
+        }
         for (size_t q = N; q-- > 0;) {
           const std::shared_ptr<lsSsRecord> W = R.W.empty() ? record(R.way.y[q], R.way.len[q]) : R.W[q];
           if (!W) return false;
