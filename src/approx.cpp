@@ -1593,6 +1593,16 @@ static inline int rxCovOwnRec(rx_solving_options_ind *ind, rx_solving_options_in
 static inline bool rxCovSameRight(int interp, double own, double last, double next) {
   return last == own && ((interp != 2 && interp != 3) || next == own);
 }
+// whether a covariate with the same value at t's records m0 and m1 is smooth there (l: last before, r: first after)
+static bool rxCovSmoothAround(int interp, const double *y, const double *at, int l, int m0, int m1, int r) {
+  if (y[m0] != y[m1]) return false;
+  if (interp == 1) return y[l] == y[m0];
+  if (interp == 2) return y[r] == y[m0];
+  if (interp == 3) return y[l] == y[m0] && y[r] == y[m0];
+  const double sl = l == m0 ? 0.0 : (y[m0] - y[l]) / (at[m0] - at[l]);
+  const double sr = r == m1 ? 0.0 : (y[r] - y[m0]) / (at[r] - at[m1]);
+  return fabs(sl - sr) <= 1e-9 * (fabs(sl) + fabs(sr));
+}
 // Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope
 // (a
 // linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its right,
@@ -1616,13 +1626,7 @@ static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_op
   if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) {
     return rxCovSameRight(interp, y[rxCovOwnRec(ind, s, y, m0)], y[m1], y[r]);
   }
-  if (y[m0] != y[m1]) return false;
-  if (interp == 1) return y[l] == y[m0];
-  if (interp == 2) return y[r] == y[m0];
-  if (interp == 3) return y[l] == y[m0] && y[r] == y[m0];
-  const double sl = l == m0 ? 0.0 : (y[m0] - y[l]) / (s->all_times[m0] - s->all_times[l]);
-  const double sr = r == m1 ? 0.0 : (y[r] - y[m0]) / (s->all_times[r] - s->all_times[m1]);
-  return fabs(sl - sr) <= 1e-9 * (fabs(sl) + fabs(sr));
+  return rxCovSmoothAround(interp, y, s->all_times, l, m0, m1, r);
 }
 // 1 when covariate k is smooth at t (rxCovSmooth()) or is not read in time there, else 0
 extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind, int k) {
