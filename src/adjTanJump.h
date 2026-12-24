@@ -36,8 +36,9 @@
 //            lambda_x += (J- - J+)' v,      v = sum_a L_a S_a
 //
 // An engine calls build(); then, knowing the states, read(E) and declined(E) (it refuses when there is a reason); then
-// clear(nSet); in the sweep enter() for each part, quad() for each of its steps and reverse(E, i, t, y) for each record i
-// with takes(i), last first; and close() for each set.  An engine that takes its sets one at a time gives each its own sums: open(k), then set0 =
+// clear(nSet); in the sweep enter() for each part, quad() for each of its steps and reverse(E, i, t, y) for each record
+// i with takes(i), last first; and close() for each set.  An engine that takes its sets one at a time gives each its
+// own sums: open(k), then set0 =
 // k before quad() and reverse().  E supplies (lsAdjEng in lsoda_adjoint.cpp; rk4sTanEng in rk4sTanJump.h, the one-step
 // methods):
 //   (i)   the state at a record.  before(i, y): y after record i in, before it out.  after(i, y): the state after all

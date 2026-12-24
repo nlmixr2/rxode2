@@ -9816,8 +9816,12 @@ struct rk4sInfusMaps {
   bool forces(size_t n) const {
     return (!fPtr.empty() && fPtr[n + 1] > fPtr[n]) || (tan != NULL && tan->forces(n));
   }
-  // mu += sum of the terms forcing step n (forces(n)), w the stage's costate weight
-  void forcing(size_t n, const double *w, std::vector<double> &mu) const {
+  // the sweep is at step n
+  bool on = false;                               // ... which a term forces
+  void at(size_t n) { on = forces(n); }
+  // mu += sum of the terms forcing step n, w the stage's costate weight
+  void forcing(size_t n, const double *w, std::vector<double> &mu) const { if (on) addForcing(n, w, mu); }
+  void addForcing(size_t n, const double *w, std::vector<double> &mu) const {
     if (tan != NULL && tan->forces(n)) tan->quad(n, w, mu);
     if (fPtr.empty()) return;
     for (size_t q = fPtr[n]; q < fPtr[n + 1]; ++q) { const rk4sInfusTerm &T = terms[fIdx[q]]; add(T, T.fm, T.fd, w, mu); }
@@ -9835,6 +9839,7 @@ struct rk4sInfusMaps {
   template <class Jumps>
   void offAndJumps(size_t n, std::vector<double> &lam, std::vector<double> &mu, const std::vector<rk4s_infus> &infus,
                    size_t ord, size_t hi, Jumps jumps) const {
+    if (n < ev.size() && !ev[n]) return;
     if (n + 1 < oPtr.size() && oPtr[n] < oPtr[n + 1]) {
       std::vector<size_t> st;
       for (size_t q = oPtr[n]; q < oPtr[n + 1]; ++q) if (infus[terms[oIdx[q]].k].offOrd <= ord) st.push_back(oIdx[q]);
@@ -11166,7 +11171,6 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     return useBlk ? &rec.J[k*nfx] : &FX[k*s*nfx];
   };
   auto postStep = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
-    if (!infM.ev[n]) return;
     // the stops and the dose jumps
     infM.offAndJumps(n, lamR, muR, infus, (size_t)-1, (size_t)-1, [&](size_t lo, size_t hi) {
       return rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, fxStart(n), dx0P, hi, lagDf,
@@ -11247,12 +11251,12 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   auto stepBlk = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
     const int nb = blk.nb;
     double h = rec.h[n]; const double *Mn = &Wf[n*bn*bn]; const int *pn = &pivf[n*bn]; const double *Jn = &rec.J[n*nfx];
-    const bool frc = infM.forces(n);
+    infM.at(n);
     rxMemResize(adjointSweep, bsc.abar, nBase); rxMemResize(adjointSweep, bsc.Ybar, nBase);
       rxMemResize(adjointSweep, bsc.kbar, (size_t)s*nBase + nBase);
     rxMemAssign(adjointSweep, bsc.act, nb, 0);
     std::vector<char> batched(S, 0);
-    if (useSp && S >= 2 && !ftAt(n) && !frc) {
+    if (useSp && S >= 2 && !ftAt(n) && !infM.on) {
       std::vector<std::vector<double> *> bl, bm;
       for (int k = 0; k < S; ++k) {
         const std::vector<double> &lamR = *lamS[k];
@@ -11295,7 +11299,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         if (useSp) rk4sBlkApplyJ(spP, &JV[(n*s+i)*nJ], rhs, ac, ub, muR.data());
         else rk4sBlkApply(bpat, &FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp], rhs, ac, ub, muR.data());
         if (ftn) for (int m = 0; m < nBase; ++m) ftr[m] += h*T.rd[i]*rhs[m];
-        if (frc) infM.forcing(n, rhs, muR);
+        infM.forcing(n, rhs, muR);
         if (jpOff >= 0) { const double *Jpn = useSp ? (Hs.data() + n*nH) : &Jp[n*njp];
           const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhs[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
@@ -11318,7 +11322,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(n, 1, &l, &m); return; }
     dde.endState(n, lamR, muR);
     double h = rec.h[n]; const double *Wn = &Wf[n*nfx]; const int *pn = &pivf[n*nBase];
-    const bool frc = infM.forces(n);
+    infM.at(n);
     for (int m = 0; m < nBase; ++m) ybar[m] = lamR[m];
     for (int i = 0; i < s; ++i) { double mi = T.b[i]; for (int m = 0; m < nBase; ++m) kbar[i*nBase+m] = mi * lamR[m]; }
     const bool ftn = ftAt(n);
@@ -11332,7 +11336,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       for (int p = 0; p < np; ++p) { double v = 0; for (int ii = 0; ii < nBase; ++ii) v += fp[ii*np+p]*rhsbar[ii]; muR[p] += v; }
       dde.stage(n, i, rhsbar.data(), muR);
       dde.jStage(n, rhsbar.data(), &rec.k[(n*s+i)*nBase], muR);
-      if (frc) infM.forcing(n, rhsbar.data(), muR);   // infusion and bioavailability forcing
+      infM.forcing(n, rhsbar.data(), muR);   // infusion and bioavailability forcing
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
         const double *Jpn = &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
@@ -11552,7 +11556,6 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
                 [&](size_t nn, int i){ return (const double *)&rec.a[(nn*s+i)*n]; });
   rk4sBlkScratch bsc;
   auto postStep = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
-    if (!infM.ev[nn]) return;
     // the stops and the dose jumps
     infM.offAndJumps(nn, lamR, muR, infus, (size_t)-1, (size_t)-1, [&](size_t lo, size_t hi) {
       return rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, fxStart(nn), dx0P, hi, lagDf,
@@ -11562,7 +11565,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   auto stepBlk = [&](size_t nn, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
     const int nb = blk.nb;
     double h = rec.h[nn]; const double *Mn = &Mf[nn*sbn*sbn]; const int *pn = &pivf[nn*sbn];
-    const bool frc = infM.forces(nn);
+    infM.at(nn);
     rxMemResize(adjointSweep, bsc.abar, n); rxMemResize(adjointSweep, bsc.Ybar, n);
       rxMemResize(adjointSweep, bsc.kbar, (size_t)s*n + (size_t)nb*sbn);
     rxMemAssign(adjointSweep, bsc.act, nb, 0);
@@ -11611,7 +11614,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
         if (useSp) rk4sBlkApplyJ(spP, &JV[(nn*s+i)*nJ], zi, ac, bsc.abar.data(), muR.data());
         else rk4sBlkApply(bpat, &FC[(nn*s+i)*nfc], &FP[(nn*s+i)*nfp], zi, ac, bsc.abar.data(), muR.data());
         for (int c = 0; c < n; ++c) yb[c] += bsc.abar[c];
-        if (frc) infM.forcing(nn, zi, muR);
+        infM.forcing(nn, zi, muR);
       }
       std::vector<double> &lamW = *lamS[k];
       for (int c = 0; c < n; ++c) lamW[c] = yb[c];
@@ -11621,11 +11624,11 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
     if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(nn, 1, &l, &m); return; }
     dde.endState(nn, lamR, muR);
-    const bool frc = infM.forces(nn);
+    infM.at(nn);
     rksImpTranspose(T, rec.h[nn], n, np, &FX[nn*s*nfx], &FP[nn*s*nfp], &Mf[nn*sn*sn], &pivf[nn*sn], lamR.data(),
       z.data(), ybar.data(), muR.data(), [&](int i, const double *zi) {
         dde.stage(nn, i, zi, muR);
-        if (frc) infM.forcing(nn, zi, muR);   // infusion and bioavailability forcing
+        infM.forcing(nn, zi, muR);   // infusion and bioavailability forcing
       });
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     dde.startState(nn, lamR);
@@ -11698,8 +11701,12 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       for (int i = 0; i < s; ++i) {
         rk4s_eval_jac(at, cSub, rec.t0[nn] + Tm.c[i]*P.h, &rec.a[P.aOff + (size_t)i*n], n, np, fxOff, fpOff,
                       Ascratch.data(), eff, &P.FX[i*nfx], &P.FP[i*nfp]);
-        if (i == 0 && Tm.rosenbrock && jpOff >= 0) { P.Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp); if (jyOff>=0) P.Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
-          rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jp.data(), n, (size_t)n*np); if (jyOff>=0) rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jy.data(), n, (size_t)n*n); }
+        if (i > 0 || !Tm.rosenbrock || jpOff < 0) continue;
+        P.Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff] + njp);
+        rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jp.data(), n, (size_t)n*np);
+        if (jyOff < 0) continue;
+        P.Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff] + njy);
+        rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jy.data(), n, (size_t)n*n);
       }
       if (Tm.rosenbrock && rksHasFt(Tm)) {
         rxAdjResize(P.Ftx, nfx); rxAdjResize(P.Ftp, nfp);
@@ -11747,7 +11754,6 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   // what every step's transpose ends with: the start state's delay() terms, the window ends and the dose jumps
   auto postStep = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
     dde.startState(nn, lamR);
-    if (!infM.ev[nn]) return;
     // the stops and the dose jumps
     infM.offAndJumps(nn, lamR, muR, infus, (size_t)-1, (size_t)-1, [&](size_t lo, size_t hi) {
       return rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, pre[nn].fx0, dx0P, hi, lagDf,
@@ -11756,12 +11762,12 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
     dde.endState(nn, lamR, muR);
     rksStepPre &P = pre[nn]; rksTableau Tm = rksGetTableau(P.method); int s = P.s; double h = P.h;
-    const bool frc = infM.forces(nn);
+    infM.at(nn);
     if (P.imp) {
       rksImpTranspose(Tm, h, n, np, P.FX.data(), P.FP.data(), P.Wlu.data(), P.piv.data(), lamR.data(), kbar.data(),
         ybar.data(), muR.data(), [&](int i, const double *zi) {
           dde.stage(nn, i, zi, muR);
-          if (frc) infM.forcing(nn, zi, muR);
+          infM.forcing(nn, zi, muR);
         });
       lamR = ybar;
       postStep(nn, lamR, muR);
@@ -11781,7 +11787,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*rhsbar[a]; muR[p]+=v; }
         dde.stage(nn, i, rhsbar.data(), muR);
         dde.jStage(nn, rhsbar.data(), &P.kf[i*n], muR);
-        if (frc) infM.forcing(nn, rhsbar.data(), muR);   // infusion and bioavailability forcing
+        infM.forcing(nn, rhsbar.data(), muR);   // infusion and bioavailability forcing
         if (jpOff >= 0) { const double *ki=&P.kf[i*n]; for (int p=0;p<np;++p){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jp[(a*n+b)*np+p]*ki[b]; v+=rhsbar[a]*sb;} muR[p]+=v; } }
         if (jyOff >= 0) { const double *ki=&P.kf[i*n]; for (int c=0;c<n;++c){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jy[(a*n+b)*n+c]*ki[b]; v+=rhsbar[a]*sb;} ybar[c]+=v; } }
         for (int j = 0; j < i; ++j) { double g=Tm.gam[i*s+j]; if (g!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=(g/h)*rhsbar[m]; } }
@@ -11792,7 +11798,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int j = 0; j < n; ++j) { double v=0; for (int a=0;a<n;++a) v += fx[a*n+j]*kb[a]; ubar[j]=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*kb[a]; muR[p]+=v; }
         dde.stage(nn, i, kb, muR);
-        if (frc) infM.forcing(nn, kb, muR);   // infusion and bioavailability forcing
+        infM.forcing(nn, kb, muR);   // infusion and bioavailability forcing
         for (int m = 0; m < n; ++m) ybar[m] += ubar[m];
         for (int j = 0; j < i; ++j) { double aa=Tm.A[i*s+j]; if (aa!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=h*aa*ubar[m]; } }
       }
@@ -12008,7 +12014,6 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   };
   // the post-RK part of a step (infusion off-boundary, event jumps), per set
   auto postStep = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
-    if (!infM.ev[n]) return;
     // the stops and the dose jumps
     infM.offAndJumps(n, lamR, muR, infus, (size_t)-1, (size_t)-1, [&](size_t lo, size_t hi) {
       return rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, fxStart(n), dx0P, hi, lagDf,
@@ -12024,10 +12029,10 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   auto stepSp = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
     for (int i = 0; i < sN; ++i) spJvP[i] = &JVs[i][n * nJ];
     rk4sLaneStep(spP, sN, T.A, T.b, rec.h[n], spJvP.data(), S, lamS, muS, lsc);
-    const bool frc = infM.forces(n);
+    infM.at(n);
     for (int ai = 0; ai < (int)lsc.setOf.size(); ++ai) {
       const int k = lsc.setOf[ai];
-      for (int i = sN - 1; i >= 0 && frc; --i) {
+      for (int i = sN - 1; i >= 0 && infM.on; --i) {
         rk4sLaneStageKb(spP, lsc, i, ai, kbB.data());
         infM.forcing(n, kbB.data(), *muS[k]);
       }
@@ -12038,7 +12043,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     if (useSp) { stepSp(n, S, lamS, muS); return; }
     const int bn = blk.n, nb = blk.nb;
     double h = rec.h[n];
-    const bool frc = infM.forces(n);
+    infM.at(n);
     rxMemResize(adjointSweep, bsc.abar, nBase); rxMemResize(adjointSweep, bsc.Ybar, nBase);
     rxMemResize(adjointSweep, bsc.kbar, (size_t)sN * nBase);
     for (int k = 0; k < S; ++k) {
@@ -12053,7 +12058,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       for (int i = sN - 1; i >= 0; --i) {
         double *kb = kb0 + i * nBase;
         rk4sBlkApply(bpat, &FCs[i][n * nfc], &FPs[i][n * nfp], kb, ac, bsc.abar.data(), muR.data());
-        if (frc) infM.forcing(n, kb, muR);
+        infM.forcing(n, kb, muR);
         rk4sBlkAxpy(Yb, bsc.abar.data(), 1.0, bn, nb, ac, allAct);
         for (int js = 0; js < i; ++js) {
           double aij = T.A[i * sN + js];
@@ -12068,7 +12073,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(n, 1, &l, &m); return; }
     dde.endState(n, lamR, muR);
     double h = rec.h[n];
-    const bool frc = infM.forces(n);
+    infM.at(n);
     for (int j = 0; j < nBase; ++j) Ybar[j] = lamR[j];
     for (int i = 0; i < sN; ++i)
       for (int j = 0; j < nBase; ++j) kbar[i * nBase + j] = h * T.b[i] * lamR[j];
@@ -12079,7 +12084,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       for (int p = 0; p < np; ++p) { double s = 0; for (int ii = 0; ii < nBase; ++ii) s += fp[ii * np + p] * kb[ii]; muR[p] += s; }
       dde.stage(n, i, kb, muR);
       // infusion forcing: in-window steps add F_p[ci] += dR/dtheta to the quadrature.
-      if (frc) infM.forcing(n, kb, muR);   // and the bioavailability forcing
+      infM.forcing(n, kb, muR);   // and the bioavailability forcing
       for (int j = 0; j < nBase; ++j) Ybar[j] += abar[j];
       for (int jstage = 0; jstage < i; ++jstage) {
         double aij = T.A[i * sN + jstage];

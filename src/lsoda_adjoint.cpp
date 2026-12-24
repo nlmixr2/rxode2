@@ -1968,6 +1968,34 @@ struct lsAdjEng {
     for (int e = sp->rowPtr[s]; e < sp->rowPtr[s + 1]; ++e) fn(sp->rw[e].a, J[sp->rw[e].k]);
   }
 };
+// The input quadratures of the list's infusions over a sweep: per infusion the sum over its steps of the entries of the
+// step's vectors that the sets read, each entry once
+struct lsWinSums {
+  struct One { std::vector<int> at; std::vector<double> v; };
+  std::vector<One> w;
+  // T: the length of the vectors; idx(k, c, fn): fn(i, f) for each entry i of them that state c of set k reads
+  template <class Idx> void init(rxAdjRecList &jl, int nSet, int T, Idx &&idx) {
+    if (!jl.live.empty()) w.resize(jl.W.size());
+    for (int l : jl.live) if (!jl.W[l].per) {
+      std::vector<char> on(T, 0);
+      jl.eachSum(jl.W[l], nSet, [&](double &, int k, int c) { idx(k, c, [&](size_t i, double) { on[i] = 1; }); });
+      for (int i = 0; i < T; ++i) if (on[i]) w[l].at.push_back(i);
+      rxMemAssign(adjointSweep, w[l].v, T, 0.0);
+    }
+  }
+  // a step of weight h in the part of the solve the list is in (rxAdjRecList::enter()), x its vectors
+  void add(const rxAdjRecList &jl, double h, const double *x) {
+    for (int l : jl.run) {
+      double *v = w[l].v.data();
+      for (int i : w[l].at) v[i] += h * x[i];
+    }
+  }
+  // into the sums of the sets; val(v, k, c): state c of set k in the vectors v
+  template <class Val> void end(rxAdjRecList &jl, int nSet, Val &&val) {
+    for (size_t l = 0; l < w.size(); ++l) if (!w[l].at.empty())
+      jl.quadWin(jl.W[l], 1.0, nSet, [&](int k, int c) { return val(w[l].v.data(), k, c); });
+  }
+};
 // An ss infusion lasting (nearly) a multiple of ii, whose end moves with a parameter, starts at an equilibrium: the
 // state
 // barely moves, so nothing limits the forward's steps, and the reverse of those steps misses the transient a parameter
@@ -2192,12 +2220,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState, int sg, int prev) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y;   // (filled at the first event)
+    auto fillY = [&]() {
+      if (!_y.empty()) return;
+      rxMemAssign(adjointSweep, _y, eff, 0.0);
+      std::copy_n(y, nBase, _y.begin());
+    };
     for (int e = 0, nE = winOn ? (int)jl.order.size() : upTo; e < nE; ++e) {
       const int i = winOn ? jl.order[e] : e;
       // (an entry that a steady state added comes with its record, also when an observation of that time is before it)
       if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
       if (!lsTakes(i, winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], t, sg, prev)) continue;
-      if (_y.empty()) { rxMemAssign(adjointSweep, _y, eff, 0.0); std::copy_n(y, nBase, _y.begin()); }
+      fillY();
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
@@ -2288,7 +2321,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (isIgnoredExtraDose(ind, j)) continue;
       int ev = getEvid(ind, cur);
       if (!isDose(ev) || !lsTakes(ind->n_all_times + j, getAllTimes(ind, cur), t, sg, prev)) continue;
-      if (_y.empty()) { rxMemAssign(adjointSweep, _y, eff, 0.0); std::copy_n(y, nBase, _y.begin()); }
+      fillY();
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase || _whI != 0 || _wh0 != EVID0_REGULAR) continue;
       double amt = getDose(ind, cur);
@@ -4875,31 +4908,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         };
       }
       jl.clear(nSet);
-      // the input quadratures of the list's infusions: per infusion the sum over its steps of the entries at of the
-      // sweep's vectors that the sets read, each entry once (quadL); the sets get them at the end (quadEnd)
-      struct WinSum { std::vector<int> at; std::vector<double> v; };
-      std::vector<WinSum> winSum;
-      auto quadInit = [&](const XPlan &P) {
-        if (jl.live.empty()) return;
-        winSum.resize(jl.W.size());
-        for (int l : jl.live) if (!jl.W[l].per) {
-          WinSum &S = winSum[l];
-          std::vector<char> on(P.T, 0);
-          jl.eachSum(jl.W[l], nSet, [&](double &, int k, int c) { idxZ(P, k, c, [&](size_t i, double) { on[i] = 1; }); });
-          for (int i = 0; i < P.T; ++i) if (on[i]) S.at.push_back(i);
-          rxMemAssign(adjointSweep, S.v, P.T, 0.0);
-        }
-      };
-      auto quadL = [&](double h, const double *w) {
-        for (int l : jl.run) {
-          WinSum &S = winSum[l];
-          for (int i : S.at) S.v[i] += h * w[i];
-        }
-      };
-      auto quadEnd = [&](const XPlan &P) {
-        for (size_t l = 0; l < winSum.size(); ++l) if (!winSum[l].at.empty())
-          jl.quadWin(jl.W[l], 1.0, nSet, [&](int k, int c) { return valZ(P, winSum[l].v.data(), k, c); });
-      };
+      lsWinSums winSum;   // the input quadratures of the list's infusions
       // sgi: the segment of the events; head: they open it (else an observation at an event time inside it)
       auto eventsX = [&](const XPlan &P, double *V, const std::vector<lsAdjEv> &evs, const double *dFb, int sgi, bool head, bool inner, double tBack, const double *yBack) -> bool {
         const bool lagMap = lsSeeded && pr.on && pr.eL1 > pr.eF1;
@@ -5221,7 +5230,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             else if (k > 0) { for (int c = 0; c < T; ++c) a[c] = el1 * exG[c]; }
           }
           if (inf) infX(Sw, h, exWs.data());
-          quadL(h, exWs.data());
+          winSum.add(jl, h, exWs.data());
           if (prOn) pairF(P1, exWs.data(), h, st.seg);
           lsAdjRowsOut(st, (ns == Sw.stepBegin) ? Sw.h0 : LSs[ns - 1].hNext, c0, T);
           return;
@@ -5235,7 +5244,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         quadX(P1, h, w, Jv, muK);
         if (prOn) { pr.setW(st.y.data()); pairQ(P1, w, h, 0, pr.e1, 0, sp.H2()); pairF(P1, w, h, st.seg); }
         if (inf) infX(Sw, h, w);
-        quadL(h, w);
+        winSum.add(jl, h, w);
         if (tlagOn(st.seg)) tlagX(P1, st.seg, st.tn, st.y.data(), w, h);
         lsAdjRowsOut(st, (ns == Sw.stepBegin) ? Sw.h0 : LSs[ns - 1].hNext, c0, T);
       };
@@ -5308,7 +5317,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       double tCarry = 0.0; bool haveCarry = false;
       size_t uHi = nOb;
-      quadInit(P1);
+      winSum.init(jl, nSet, P1.T, [&](int k, int c, auto &&fn) { idxZ(P1, k, c, fn); });
       for (int seg = (int)LSg.size() - 1; seg >= 0 && m > 0; --seg) {
         size_t u0 = uHi;
         while (u0 > 0 && ob[u0 - 1].seg == seg) --u0;
@@ -5331,7 +5340,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         xHead(seg);
         uHi = u0; tCarry = LSg[seg].t0; haveCarry = true;
       }
-      quadEnd(P1);
+      winSum.end(jl, nSet, [&](const double *V, int k, int c) { return valZ(P1, V, k, c); });
       for (int k = 0; k < nSet; ++k) jl.close(k, muK[k].data());
       for (int k = 0; k < P1.vN; ++k) for (int l = 0; l < xcB; ++l) { const double cf = xcC[(size_t)k * xcB + l]; for (int p = 0; p < np; ++p) muK[k][p] += cf * muK[nSet + l][p]; }
       Tx.xcN = 0;
