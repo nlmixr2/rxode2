@@ -97,4 +97,28 @@ rxTest({
       }
     }
   })
+
+  for (.sw in c("(t > 12)", "(t >= 12)")) {
+    test_that(paste("discrete adjoint: the steps at a switch of the right-hand side read their own side,", .sw), {
+      skip_on_cran()
+      .txt <- paste0(
+        "d/dt(depot) = -(exp(lka) + ",
+        .sw,
+        ")*depot\n",
+        "d/dt(central) = (exp(lka) + ",
+        .sw,
+        ")*depot - exp(lcl)/exp(lv)*central"
+      )
+      .p3 <- .p[c("lka", "lcl", "lv")]
+      # dop853 sizes its steps to the switch, which is on a data record
+      .ref <- .adjFd(.txt, .ev, .p3, method = "dop853")
+      .sc <- max(abs(unlist(.ref)))
+      for (.m in c("ros4s", "ros43s", "radauiia5s")) {
+        .a <- rxSolveAdjointRk4(.txt, .ev, params = .p3, calcSens = names(.p3), method = .m, atol = 1e-10, rtol = 1e-10)
+        for (.s in names(.ref)) {
+          expect_lt(max(abs(.a[[.s]] - .ref[[.s]])) / .sc, 1e-6, label = paste(.m, .s))
+        }
+      }
+    })
+  }
 })
