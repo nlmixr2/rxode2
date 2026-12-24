@@ -8091,8 +8091,8 @@ struct rk4s_rec {
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
-  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); ftOn.clear(); method.clear(); to.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
+  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); ftOn.clear(); method.clear();
+    to.clear();    aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
 };
@@ -9189,7 +9189,12 @@ struct rk4sCtxScope {
     for (int i = 0; i < nb; ++i) { ind->on[i] = on[i] != 0.0; if (on[i] == 0.0) off = on; }
     rk4sDoseSet(ind, nc, &rec->cxDose[k * rk4sDoseLen(nc)]);
   }
-  ~rk4sCtxScope() { ind->idx = idx; if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i]; rk4sDoseSet(ind, nc, rec->cxSvD.data()); }
+  ~rk4sCtxScope() {
+    ind->idx = idx;
+    if (!act) return;
+    for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i];
+    rk4sDoseSet(ind, nc, rec->cxSvD.data());
+  }
 };
 
 // g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
@@ -9230,6 +9235,12 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, const rk4s_rec &rec, int 
   return r;
 }
 
+// whether state i is held at 0 in the evaluation in scope sc (per: none, in a steady state's interval by the flags of
+// its solve, rk4sNewindScope)
+static inline bool rk4sRowOff(const rk4sCtxScope &sc, const rx_solving_options_ind *ind, int i, bool per) {
+  if (per) return !ISNA(ind->ssTime) && !rk4sIsOn(ind, i);
+  return sc.off != NULL && i < sc.nb && sc.off[i] == 0.0;
+}
 // Evaluate F_X (nBase x nBase) and F_p (nBase x np) at base-state vector `a` and
 // time `t` via calc_lhs, into fx[nBase*nBase] (row-major i*nBase+j) and
 // fp[nBase*np] (i*np+p).  Ascratch is a full-length (eff) state buffer.
@@ -9245,10 +9256,8 @@ static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase,
   calc_lhs(cSub, t, Ascratch, ind->lhs);
   for (int i = 0; i < nBase * nBase; ++i) fx[i] = ind->lhs[fxOff + i];
   for (int i = 0; i < nBase * np; ++i)  fp[i] = ind->lhs[fpOff + i];
-  // a switched-off compartment has d/dt = 0 (and is read as 0): its rows are zero (in a steady state's interval: those
-  // of its solve, rk4sNewindScope)
-  const bool per = cx == NULL && !ISNA(ind->ssTime);
-  for (int i = 0; i < nBase; ++i) if (per ? !rk4sIsOn(ind, i) : sc.off != NULL && i < sc.nb && sc.off[i] == 0.0) {
+  // a switched-off compartment has d/dt = 0 (and is read as 0): its rows are zero
+  for (int i = 0; i < nBase; ++i) if (rk4sRowOff(sc, ind, i, cx == NULL)) {
     for (int j = 0; j < nBase; ++j) fx[i * nBase + j] = 0.0;
     for (int p = 0; p < np; ++p) fp[i * np + p] = 0.0;
   }
@@ -10316,7 +10325,8 @@ struct rk4sSsIc {
         rk4s_eval_jac(cSub, R->t0[n] + Tss.c[i]*h, &R->a[(n*sN+i)*nBase], nBase, np,
                       fxOffM, fpOffM, Ascratch.data(), effM, ind, &P.FX[(n*sN+i)*nfx], &P.FP[(n*sN+i)*nfp]);
         auto rows = [&](std::vector<double> &J2, int off, size_t len) {   // (none of a compartment that is off)
-          for (size_t q = 0; q < nBase*len; ++q) J2[n*nBase*len + q] = rk4sIsOn(ind, (int)(q / len)) ? ind->lhs[off+q] : 0.0;
+          for (size_t q = 0; q < nBase*len; ++q)
+            J2[n*nBase*len + q] = rk4sIsOn(ind, (int)(q / len)) ? ind->lhs[off+q] : 0.0;
         };
         if (i == 0 && jpOffM >= 0) rows(P.Jp, jpOffM, (size_t)nBase*np);
         if (i == 0 && jyOffM >= 0) rows(P.Jy, jyOffM, (size_t)nBase*nBase);
@@ -10545,9 +10555,9 @@ struct rk4sSsIc {
     const std::vector<char> rest = rk4sSsRest(A.data(), nBase, unread);
     const bool any = rk4sSsAny(rest);
     const int near = nearRows(op, E, Y, end, D, A, b, rest, S, E.search.byTol);
-    if (near < 0) return false;
-    if (near > 0 && !any) return true;
-    if (near == 0 && !any && E.search.n == 0) return false;
+    if (near < 0 || !any) {
+      if (near != 0 || E.search.n == 0) return near > 0;
+    }
     if (E.search.rate > 0.0) return false;   // (an infusion of ii that moves: its search is a flow)
     const rxAdjVec direct = S;
     const bool have = near > 0 && std::find(rest.begin(), rest.end(), 0) != rest.end();

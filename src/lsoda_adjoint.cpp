@@ -425,6 +425,15 @@ extern "C" void lsAdjPostEvent(int raw, double *y) {
 }
 extern "C" void *lsAdjUserPtr(void) { return &lsAdjTls; }   // the hooks' state (ctx->common->adjUser)
 
+// where in the solve the segment s begins
+static void lsAdjSegPlace(const lsAdjTlsT &T, lsAdjSeg &s) {
+  s.shift = T.ind->curShift; s.rec = T.ind->idx; s.nHit = T.log.hits.size();
+  // the solver restarts after a reset at an earlier time (handleEvid3()); the segment starts where the reset is
+  if (s.nHit == 0 || s.shift == (T.segs.empty() ? 0.0 : T.segs.back().shift)) return;
+  const rxAdjHit &h = T.log.hits.back();
+  if (h.raw >= 0 && getEvid(T.ind, h.raw) == 3) s.t0 = h.t;
+}
+
 // Called at every state==1 init (yh[1]=y0, yh[2]=h0*f(y0)) -- once at t0 and once
 // after each interior event that reset the integrator -- opening a new segment.
 extern "C" void lsAdjSetActive(int a) {
@@ -436,13 +445,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
   lsAdjSeg s;
   s.t0 = s.tS = _rxC(tn);
-  if (T.ind != NULL) {
-    s.shift = T.ind->curShift; s.rec = T.ind->idx; s.nHit = T.log.hits.size();
-    // the solver restarts after a reset at an earlier time (handleEvid3()); the segment starts where the reset is
-    const double was = T.segs.empty() ? 0.0 : T.segs.back().shift;
-    if (s.shift != was && s.nHit > 0 && T.log.hits.back().raw >= 0 && getEvid(T.ind, T.log.hits.back().raw) == 3)
-      s.t0 = T.log.hits.back().t;
-  }
+  if (T.ind != NULL) lsAdjSegPlace(T, s);
   s.h0 = _rxC(h);
   rxMemAssign(adjointSweep, s.y0, _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
   s.stepBegin = s.stepEnd = T.steps.size();
@@ -4455,7 +4458,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (!W) return false;
           back(*W, nu);
           // (the start still holds the dose)
-          if (q == 0) W->held(S.search.current, [&](const rxAdjPerRec::Ev &E, int i) { ssEntry(P, *W, E, i, nu, &muS); });
+          if (q == 0) W->held(S.search.current, [&](const rxAdjPerRec::Ev &E, int i) {
+            ssEntry(P, *W, E, i, nu, &muS); });
         }
         if (R.head) back(*R.head, nu);
         return true;

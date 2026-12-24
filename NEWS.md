@@ -22,8 +22,15 @@
   mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
   records at one time, or at the last observation, are taken in record order.  An `f()` or a right-hand side that
   changes in time (time itself, a covariate) next to a lag is served too.  What the jumps do not cover yet is declined
-  with a reason: with an eta in a modifier, steady-state doses, second-order rows, an ODE that reads the dose history
-  (`tad()`, `tlast()`, ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
+  with a reason: with an eta in a modifier, second-order rows, an ODE that reads the dose history (`tad()`, `tlast()`,
+  ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
+
+- Steady-state doses go through the same rule in every adjoint method: one interval of the regimen is a list of ordinary
+  starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,
+  `rate()` or `dur()` of an `ss = 1`, `2` or `3` dose is served, also for a lagged infusion that overlaps itself, and in
+  the one-step methods for a dose that is given while a compartment is off.  Declined with a reason: an eta in the lag of
+  an `ss = 2` record in classic `EVID` form, a lagged infusion that lasts exactly `ii` and whose duration moves, and with
+  `"liblsodaadj"` an infusion that lasts a multiple of `ii` and whose end moves, unless `hmax` resolves it.
 
 - `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval
   are formed; they were wrong unless the duration was a multiple of the interval.  A lagged steady-state infusion of a
@@ -36,7 +43,9 @@
 
 - The seeded adjoints read each derivative where the solve read the value.  After a time reset (`evid = 3`) the
   backward pass evaluates the model on the clock of that part of the solve, and `"liblsodaadj"` places the segment
-  after the reset where the reset record is; gradients of models that read time there were wrong.  The `f()`
+  after the reset where the reset record is; gradients of models that read time there were wrong, and so were those
+  after two resets in a row, and in the one-step methods those with an infusion before a reset that restarts time.  Two
+  records of one time with different values of a linear covariate are read as the solve read them.  The `f()`
   derivative of a dose uses the covariates of its own record, a comparison in `f()`, `alag()`, `rate()` or `dur()` has
   a derivative of 0 as in the forward event sensitivities, and a lagged dose that lands on a midpoint or tied-record
   jump of its `f()` is declined.  `"abs"` and `"cvodesadj"` decline a model whose tangent states move at its doses.

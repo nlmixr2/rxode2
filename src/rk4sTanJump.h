@@ -141,7 +141,8 @@ struct rk4sTanEng : rk4sTan {
         "a dose pushed by the model during the solve next to a cancelled or lagged steady-state infusion";
     entries();
     for (int i : jl.order)   // (after the last one that was applied at a time)
-      if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].seq + 1, rec[i].ia)) return jl.badRate;
+      if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].seq + 1, rec[i].ia))
+        return jl.badRate;
     take(doses, infus);
     table();
     windows(nStep);

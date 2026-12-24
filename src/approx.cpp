@@ -1639,12 +1639,10 @@ extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind
 // it (a dose that keeps the covariates of its record does not see them move)
 static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order) {
   if (order >= 10 && rx->addlKeepsCov) return order == 10 ? 1.0 : 0.0;
-  if (order > 10) return _rxCovSlopeP(tt, id, rx, idxIn, p, order - 10);
-  for (int k = 0; k < rx->op->ncov; ++k)
-    if (rx->op->par_cov[k] - 1 == p) {   // (a model's time: the records keep theirs after a reset)
-      rx_solving_options_ind *ind = &(rx->subjects[id]);
-      return rxCovSmoothAt(tt - ind->curShift, rx, ind, k);
-    }
+  rx_solving_options_ind *ind = &(rx->subjects[id]);
+  const double t = tt - ind->curShift;   // (tt is a model's time: the records keep theirs after a reset)
+  if (order > 10) return _rxCovSlopeP(t, id, rx, idxIn, p, order - 10);
+  for (int k = 0; k < rx->op->ncov; ++k) if (rx->op->par_cov[k] - 1 == p) return rxCovSmoothAt(t, rx, ind, k);
   return 1.0;
 }
 
