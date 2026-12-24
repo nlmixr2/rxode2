@@ -119,4 +119,42 @@ rxTest({
       )
     }
   })
+
+  test_that("third order of f() reading tafd()/tafd0(), whose first dose a later dose does not move", {
+    .mod <- function(f) {
+      paste0(
+        "d/dt(central) <- -exp(-1.4) * central\n",
+        "alag(central) <- exp(ll)\n",
+        "f(central) <- exp(lf) * (1 + 0.02 * ",
+        f,
+        ")\n"
+      )
+    }
+    .th <- c(lf = -0.25, ll = -0.6)
+    .ev <- et(time = 0.3, amt = 80) |>
+      et(time = 5, amt = 60) |>
+      et(seq(0.71, 16, 1.37))
+    .ctl <- list(method = "dop853", atol = 1e-12, rtol = 1e-12)
+    for (.f in c("tafd()", "tafd0()", "tafd0(central)", "tad0()")) {
+      .m2 <- rxode2(.mod(.f), calcSens = names(.th), calcSens2 = names(.th), eventSens = "jump")
+      .m3 <- rxode2(.mod(.f), calcSens = names(.th), calcSens2 = names(.th), calcSens3 = names(.th), eventSens = "jump")
+      .solve <- function(m, pr) do.call(rxSolve, c(list(m, pr, .ev), .ctl))
+      .s <- .solve(.m3, .th)
+      .h <- 1e-5
+      for (.n in names(.th)) {
+        .d <- .h * (names(.th) == .n)
+        .hi <- .solve(.m2, .th + .d)
+        .lo <- .solve(.m2, .th - .d)
+        for (.w in c("lf_BY_lf", "lf_BY_ll", "ll_BY_ll")) {
+          .col <- paste0("rx__sens_central_BY_", .w)
+          expect_equal(
+            .s[[paste0(.col, "_BY_", .n, "__")]],
+            (.hi[[paste0(.col, "__")]] - .lo[[paste0(.col, "__")]]) / (2 * .h),
+            tolerance = 1e-5,
+            info = paste(.f, .w, .n)
+          )
+        }
+      }
+    }
+  })
 })

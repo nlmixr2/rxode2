@@ -1860,7 +1860,8 @@
       ## 0 until its compartment is dosed: tadOn()/tafdOn(), a symbol here
       ## (.rxEventSensCExpr())
       .on <- symengine::Symbol(paste0("rxEsOn_", sub("0$", "", .fun), "_", if (.arg != "NaN") .arg, "_rxEsOn"))
-      .own <- .rxEventSensOwnTlast(.n, nm, c("tad0", "tafd0"))
+      ## tafd0() starts at tfirst(), which this dose's lag does not move
+      .own <- .rxEventSensOwnTlast(.n, nm, "tad0")
       .add <- .on * (if (.own) d - .ownD else d)
     } else {
       next

@@ -166,19 +166,25 @@ rxTest({
     expect_equal(.s$time[.s$evid != 0], c(7.5, 10))
   })
 
-  test_that("a steady-state dose's stop record is not placed with the initial state's f()", {
-    # negative, infinite and 0.5 at the initial state
-    for (.fun in c("center - 2", "1/center", "0.5 + (center > 1)*0.5")) {
-      .mod <- rxode2(paste0("d/dt(depot) <- -depot\nd/dt(center) <- 0\nf(depot) <- ", .fun))
-      .ev <- et(time = 1, amt = 4, cmt = "center") |>
-        et(time = 24, amt = 100, rate = 10, ss = 1, ii = 24, cmt = "depot") |>
-        et(c(10, 20, 26, 40, 60))
-      .s <- as.data.frame(rxSolve(.mod, .ev, addDosing = NA))
-      .f4 <- switch(.fun, "center - 2" = 2, "1/center" = 0.25, 1)
-      expect_equal(.s$depot[.s$time %in% c(10, 20)], c(0, 0), info = .fun)
-      expect_false(anyNA(.s$depot), info = .fun)
-      expect_equal(.s$time[!is.na(.s$amt) & .s$amt == -10], 24 + 10 * .f4, info = .fun)
-      expect_false(is.unsorted(.s$time), info = .fun)
+  test_that("a steady-state dose with a data rate and an f() that reads a state fails the solve", {
+    # its cycles would keep the duration from before them
+    .txt <- "d/dt(central) <- -exp(lk)*central\nf(central) <- exp(lf)/(1 + central/150)"
+    .p <- c(lk = -1.4, lf = -0.25)
+    .ss <- et(amt = 80, rate = 30, ii = 8, ss = 1, cmt = "central")
+    .ss2 <- et(amt = 80, cmt = "central") |> et(amt = 80, rate = 30, ii = 8, ss = 2, time = 1, cmt = "central")
+    .push <- paste0(
+      "flg(0) <- 0\nif (t > 1 && flg == 0) {\n flg <- 1\n evid_(t + 1, 1, 80, 1, 30, 8, 0, 1)\n}\n",
+      .txt
+    )
+    for (.sens in list(NULL, names(.p))) {
+      .mod <- function(t) rxode2(t, calcSens = .sens, eventSens = "jump")
+      for (.ev in list(.ss, .ss2)) {
+        expect_error(rxSolve(.mod(.txt), .p, et(.ev, c(2.2, 6.7))), "amt\\(central\\)' calculation and maybe")
+      }
+      expect_error(
+        rxSolve(.mod(.push), .p, et(amt = 80, cmt = "central") |> et(c(2.2, 6.7))),
+        "amt\\(central\\)' calculation and maybe"
+      )
     }
   })
 

@@ -1909,7 +1909,8 @@
 - An infusion with its rate in the data (`rate=`) into a compartment whose
   `f()` reads a state now solves: `f()` is read when the infusion starts, as
   for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe
-  more items produce NA" (#2890).
+  more items produce NA" (#2890).  A steady-state (`ss`) dose of this kind still
+  stops with that error.
 
 - The `f()` of an infusion with its rate given by `infuse()` or `evid_()` now
   sees its own dose in `dosenum()`, `podo()` and `tlast()`, as that of an
