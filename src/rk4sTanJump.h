@@ -85,7 +85,8 @@ struct rk4sTanEng : rk4sTan {
     if (!jl.winOk || d.src < 0) { own = own && !jl.winOk; return i; }
     const int ev = getEvid(ind, ind->ix[i]);
     int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-    // a reset and a steady state are the engine's; what the latter ends is an entry behind those of the solve
+    // a reset and a steady state are the engine's; what the latter ends or starts are entries behind those of the
+    // solve (the first one of them stands for all, see reverse())
     own = ev == 3 || rxAdjIsSs(wh0);
     for (int e = n + (int)pushed.size(); own && ev != 3 && e < (int)jl.R.size(); ++e)
       if (jl.R[e].src == i && !jl.R[e].per) return e;
@@ -190,9 +191,16 @@ struct rk4sTanEng : rk4sTan {
   }
   void reverse(int i, std::vector<double> &lam_, std::vector<double> &mu_) override {
     select(mu_);
-    lam = &lam_; muP = mu_.data(); cur = i;
-    std::vector<double> y = rec[i].z;
-    jl.reverse(*this, i, jl.R[i].t, y);
+    lam = &lam_; muP = mu_.data();
+    // (a steady state can add two entries, the end of an infusion and the next start: entryOf() has the first)
+    int e = i;
+    if (i >= ind->n_all_times + ind->extraDoseN[0])
+      while (e + 1 < (int)jl.R.size() && jl.R[e + 1].src == jl.R[i].src && !jl.R[e + 1].per) ++e;
+    for (; e >= i; --e) {
+      cur = e;
+      std::vector<double> y = rec[e].z;
+      jl.reverse(*this, e, jl.R[e].t, y);
+    }
   }
   // the entry i of a steady state's interval (rec: the recorded interval, e: its states)
   const rk4s_rec *perR = NULL; const rxAdjPerRec::Ev *pe = NULL;
