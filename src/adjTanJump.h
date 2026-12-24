@@ -649,8 +649,12 @@ struct rxAdjRecList {
     if (bad == NULL && !ratesOk(h)) bad = badRate;
     if (wh0 == EVID0_OFF) { cut(R[i].t, c); if (in) { R[i].c = c; R[i].g = 0.0; } return true; }
     if (!isDose(ev) || wh0 == EVID0_INFRM) return true;
-    const int kind = kindOf(whI);
     if (!in) return true;   // (not a state of the reversal)
+    return dose(h, i, c, wh0, whI);
+  }
+  // the dose of entry i into state c that applied() has checked, by its kind
+  bool dose(const rxAdjHit &h, int i, int c, int wh0, int whI) {
+    const int kind = kindOf(whI), raw = h.raw;
     if (rxAdjIsSs(wh0)) return steady(h, i, kind, wh0 == EVID0_SSINF);
     if (kind < 0 && whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF)
       return wh0 != EVID0_REGULAR || jump(i, raw, c, whI);
