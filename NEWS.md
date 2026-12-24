@@ -721,7 +721,9 @@
   hid the stiffness from the method switch: Adams steps far past their stability limit, whose reversal came back not
   verified (`NA` gradient) or inaccurate.  Results of stiff models with more than one dose change within the solver
   tolerance and most need fewer right-hand-side calls; models that never switch to the stiff method are bit-identical
-  (#1611).
+  (#1611).  A user-set `hmin` can now be too large for
+  such a restart in BDF, which needs a smaller first step than Adams: the solve stops with "could not solve the system".
+  Use the default `hmin = 0`.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
