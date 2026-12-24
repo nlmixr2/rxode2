@@ -3,7 +3,23 @@ rxTest({
   # of or into it, as in the same model written as ODEs
   skip_on_cran()
 
+  test_that("an rxode2lincmt that does not hold a turned-off compartment refuses the record", {
+    lin <- rxode2({
+      cp <- linCmt(ka, cl, v)
+    })
+    p <- c(ka = 1.2, cl = 0.37, v = 2.7)
+    local_mocked_bindings(.rxLinCmtHoldsOff = function() FALSE)
+    # a negative cmt and the classic event id of the central compartment
+    neg <- et(amt = 100, cmt = "depot") |>
+      et(time = 1.5, cmt = "-central", evid = 2) |>
+      et(c(1, 3))
+    cls <- data.frame(id = 1, time = c(0, 1, 2, 3), evid = c(101, 0, 230, 0), amt = c(100, 0, 0, 0))
+    expect_error(rxSolve(lin, p, neg), "needs a newer 'rxode2lincmt'")
+    expect_error(rxSolve(lin, p, cls), "needs a newer 'rxode2lincmt'")
+  })
+
   test_that("linCmt() with a compartment turned off solves as the ODE model does", {
+    skip_if_not(rxode2:::.rxLinCmtHoldsOff(), "needs an rxode2lincmt that holds a turned-off compartment")
     lin <- rxode2({
       cp <- linCmt(ka, cl, v, q, vp)
     })

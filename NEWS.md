@@ -12,7 +12,8 @@
 
 - `linCmt()` models accept records that turn the depot or central compartment off (`EVID = 2`, negative `cmt`);
   before, this was the error "compartment cannot be turned off".  It needs an rxode2lincmt that holds the amount of
-  such a compartment.
+  such a compartment; with another one such a record, the classic event ids included, is an error (the classic ids
+  were solved as if the compartment stayed on).
 
 - Pointer-table slot 152, `rxode2IndIi()`, tells rxode2lincmt the dose interval of a record, and the solve tells it
   which of `f()`, `alag()`, `rate()` and `dur()` a `linCmt()` compartment models.  With an rxode2lincmt that uses them,

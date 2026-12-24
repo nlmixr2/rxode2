@@ -284,3 +284,11 @@ linCmtBThreadsSeen <- function(reset) {
   }
   unlist(lapply(as.list(e)[-1], .rxLinCmtCallVars))
 }
+
+#' Does the installed rxode2lincmt hold the amount of a turned-off linCmt() compartment?
+#' @return logical
+#' @noRd
+.rxLinCmtHoldsOff <- function() {
+  .ns <- asNamespace("rxode2lincmt")
+  exists(".linCmtCapabilities", envir = .ns, inherits = FALSE) && "compOff" %in% .ns$.linCmtCapabilities()
+}

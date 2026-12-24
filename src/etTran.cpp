@@ -968,6 +968,16 @@ LogicalVector cmtSupportsInfusion_(IntegerVector cmt, List mv) {
   return ret;
 }
 
+// A linCmt() compartment (cmt, numbered from 1) is turned off only with an rxode2lincmt that holds its amount;
+// another one would solve on as if it were on.
+static void etTransLinOff(int cmt, int numLin, int numLinSens, int numCmt, const char *id, int row) {
+  if (numLin <= 0 || cmt <= numCmt - numLin - numLinSens) return;
+  Function holds = as<Function>(Environment::namespace_env("rxode2")[".rxLinCmtHoldsOff"]);
+  if (!as<bool>(holds())) {
+    stop(_("turning off a linCmt() compartment needs a newer 'rxode2lincmt' (id: %s, row: %d)"), id, row);
+  }
+}
+
 /*
  * Determine if actual compartment can be turned off: every compartment that takes a dose can, the linCmt() depot and
  * central ones included (rxode2lincmt holds the amount of one that is off).  Arguments: cmtSupportsInfusion().
@@ -3096,6 +3106,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         if (cmtSupportsOff(-tmpCmt, numLin, numLinSens, depotLin, numCmt, numSens)) {
           flg = 30;
           tmpCmt = -tmpCmt;
+          etTransLinOff(tmpCmt, numLin, numLinSens, numCmt, CHAR(idLvl[cid-1]), i+1);
         } else {
           stop(_("compartment cannot be turned off (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
@@ -3670,7 +3681,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
         bool lagged = false;
-        if (wh0 != EVID0_OFF) {
+        if (wh0 == EVID0_OFF) {
+          etTransLinOff(wCmt + 1, numLin, numLinSens, numCmt, CHAR(idLvl[cid-1]), i+1);
+        } else {
           for (int jj = 0; jj < curAlag.size() && !lagged; ++jj) {
             lagged = (wCmt + 1 == curAlag[jj]);
           }
