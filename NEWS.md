@@ -719,8 +719,11 @@
   periods, or `maxSS`); when the tolerance ends the search later, the number moves with the parameters and the derivative
   is the one of the steady state.
   A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
-  `d/dt(auc) = central` no longer spoils the other sensitivities of a continuous infusion (its own are `NaN`, it has no
-  steady state), and the adjoint methods take `ss = 3` where they take `ss = 1`.
+  `d/dt(auc) = central` no longer spoils the other sensitivities (its own are those of the periods the search ran, as
+  in forward sensitivities), and the adjoint methods take `ss = 3` where they take `ss = 1`.  A search that stops early
+  is reversed as it ran: all its periods, the first dose where the start still holds it, and the last part of an
+  interval of a lagged bolus.  A constant state keeps the derivative of its initial value under a continuous infusion,
+  and an ignored copy of a split bolus no longer drops the steady state's term.
 
 - Adjoint sensitivities of an initial condition that reads a time-varying covariate (`central(0) <- exp(tb) * WT`): the
   derivative is read with the covariates the solve itself used there: at the start, at every reset (`evid = 3` / `4`)
