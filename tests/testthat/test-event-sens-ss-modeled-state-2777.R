@@ -48,6 +48,9 @@ rxTest({
       rtol = 1e-12,
       atolSens = 1e-12,
       rtolSens = 1e-12,
+      # not at steady state and at higher order: a rate re-read while it runs
+      rateAtDoseTime = TRUE,
+      durAtDoseTime = TRUE,
       ssAtol = 1e-11,
       ssRtol = 1e-11,
       ssAtolSens = 1e-11,
