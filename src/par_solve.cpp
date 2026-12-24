@@ -7061,7 +7061,7 @@ void handleSS(int *neq,
         if (op->adjoint) {
           _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]);
           _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSsearch.rate = rateOn;
-          if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
+          if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag);
         }
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
@@ -7077,7 +7077,7 @@ void handleSS(int *neq,
         _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSsearch.rate = rateOn;
         // A MODELED rate/dur continuous ss needs dR/dp in the linear solve (not yet done); flag it so the driver
         // errors instead of returning silently-wrong sensitivities.  One exactly as long as ii is a period.
-        if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
+        if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag);
       }
       ind->doSS=0;
       if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
@@ -7214,7 +7214,7 @@ void handleSS(int *neq,
             // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
             // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii
             adjSsModeledLong(ind, _c, _wI, getDose(ind, ind->idose[infBixds]), xout, yp, dur, offTime, addTime, numDoseInf, 0,
-                             isSsLag && curLagExtra > 0);
+                             isSsLag);
           }
         }
         skipDosingEvent = true;

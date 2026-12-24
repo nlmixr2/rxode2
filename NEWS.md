@@ -775,13 +775,18 @@
   dose where a state has no initial condition), and declined with a warning when these do not lead to the solved state.
   A solve that stops before the steady state is reversed over the periods it ran when their number is fixed (the fewest
   periods, or `maxSS`); when the tolerance ends the search later, the number moves with the parameters and the derivative
-  is the one of the steady state.
+  is the one of the steady state.  A search that `maxSS` cut off gets the steady state's derivative only when its periods
+  have forgotten the start, and an accumulator of an accumulator (`d/dt(a) = x*x` with `d/dt(x) = kin`) is reversed
+  over every period.
   A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
   `d/dt(auc) = central` no longer spoils the other sensitivities (its own are those of the periods the search ran, as
   in forward sensitivities), and the adjoint methods take `ss = 3` where they take `ss = 1`.  A search that stops early
   is reversed as it ran: all its periods, the first dose where the start still holds it, and the last part of an
   interval of a lagged bolus.  A constant state keeps the derivative of its initial value under a continuous infusion,
   and an ignored copy of a split bolus no longer drops the steady state's term.
+  A lagged steady-state infusion longer than `ii` into a compartment with a modeled `f()`, a constant one too, or with a
+  modeled `rate()` / `dur()`, is now refused by every adjoint method (it gave wrong values), also at a lag of 0 or of a
+  multiple of `ii`.
 
 - A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
   (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()` or with `lag()` of such a

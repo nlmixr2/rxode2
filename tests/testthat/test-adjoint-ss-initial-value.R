@@ -324,4 +324,104 @@ rxTest({
     )
     .checkAs(.rcpt, .pRcpt, .ev, ssAtol = 1e-11, ssRtol = 1e-11)
   })
+
+  # A state at its baseline has the same value in every period and a derivative that still moves; the periods of the search
+  # are left out only once the costates say what they add (and an accumulator has its default 10000)
+  .base <- paste0("d/dt(depot) = -5*depot\nd/dt(r) = kin - kout*r\nr(0) = 20\nd/dt(central) = r")
+  .pBase <- c(kin = 1, kout = 0.05)
+
+  test_that("an accumulator of a state at its baseline, with the default and a fixed number of periods", {
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    .checkAs(.base, .pBase, .ev)
+    .checkAs(.base, .pBase, .ev, ssMethod = "iterate", minSS = 39, maxSS = 40)
+    # an infusion whose trough is all but 0
+    .checkAs(.base, .pBase, et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(.obs))
+  })
+
+  test_that("a dose with a modeled f() into an accumulating state keeps its dF term", {
+    .checkAs(
+      "d/dt(central) = kk\nf(central) = fd\nd/dt(x) = -5*x",
+      c(fd = 0.7, kk = 1),
+      et(amt = 10, cmt = "central", ii = 12, ss = 1) |> et(.obs),
+      ssMethod = "iterate",
+      minSS = 39,
+      maxSS = 40
+    )
+  })
+
+  # the refusal's text: rxode2 prints a declined subject and a solve error, but not where messages are caught (testthat)
+  .said <- function(expr) {
+    local_mocked_bindings(rxSuppressMsg = function() invisible(NULL), .package = "rxode2")
+    rxode2::rxSetSilentErr(0L)
+    paste(capture.output(try(suppressWarnings(expr), silent = TRUE)), collapse = " ")
+  }
+
+  test_that("a lagged steady-state infusion longer than ii with a modeled f() is refused by name", {
+    .txt <- function(f) {
+      paste0(
+        "d/dt(depot) = -ka*depot\nf(depot) = ",
+        f,
+        "\nalag(depot) = al\nd/dt(central) = ka*depot*base - 0.3*central\nd/dt(base) = 0\nbase(0) = exp(tb)"
+      )
+    }
+    .ev <- et(amt = 100, rate = 6.25, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    # an f() that reads nothing too; a lag of 0 and a multiple of ii
+    for (f in c("fd", "0.8")) {
+      for (al in c(0, 0.7, 12)) {
+        .p <- c(ka = 1.2, fd = 0.8, al = al, tb = 0.2)
+        if (f == "0.8") {
+          .p <- .p[-2]
+        }
+        expect_match(
+          .said(.a <- rxSolveAdjointRk4(.txt(f), .ev, .p, names(.p), "liblsodaadj")),
+          "lagged steady-state infusion that overlaps itself"
+        )
+        expect_true(all(is.na(.a[["rx__sens_central_BY_ka__"]])))
+        for (.m in c("dop853s", "ros4s")) {
+          expect_match(
+            .said(rxSolveAdjointRk4(.txt(f), .ev, .p, names(.p), .m)),
+            "steady-state dose into a compartment with a lag time"
+          )
+        }
+      }
+    }
+  })
+
+  test_that("a lagged steady-state infusion longer than ii with a modeled rate is refused at a lag of ii", {
+    .txt <- "d/dt(depot) = -ka*depot\nrate(depot) = rt\nalag(depot) = al\nd/dt(central) = ka*depot - 0.3*central"
+    .p <- c(ka = 1.2, rt = 6.25, al = 12)
+    .ev <- et(amt = 100, rate = -1, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    expect_match(
+      .said(.a <- rxSolveAdjointRk4(.txt, .ev, .p, names(.p), "liblsodaadj")),
+      "adjoint sensitivities declined"
+    )
+    expect_true(all(is.na(.a[["rx__sens_central_BY_ka__"]])))
+    expect_match(.said(rxSolveAdjointRk4(.txt, .ev, .p, names(.p), "dop853s")), "solve error")
+  })
+
+  test_that("an accumulator of an accumulator: every period of the search is reversed", {
+    # the large constant hides what a linear extrapolation of the periods left out loses
+    .txt <- "d/dt(x) = -5*x\nd/dt(a2) = kin\nd/dt(central) = 1e9 + a2*a2"
+    .ev <- et(amt = 100, cmt = "x", ii = 12, ss = 1) |> et(.obs)
+    .checkAs(.txt, c(kin = 1), .ev, ssMethod = "iterate", minSS = 39, maxSS = 40, ssAtol = 1e-12, ssRtol = 1e-12)
+  })
+
+  test_that("a search that maxSS cut near the steady state is reversed over its periods", {
+    .txt <- "d/dt(x) = -5*x\nd/dt(central) = kin - kout*central\ncentral(0) = 19.999"
+    .p <- c(kin = 1, kout = 0.05)
+    .ev <- et(amt = 100, cmt = "x", ii = 12, ss = 1) |> et(.obs)
+    .checkAs(.txt, .p, .ev, ssMethod = "iterate", maxSS = 13, ssAtol = 1e-12, ssRtol = 1e-12)
+    # next to an accumulator, with a start at the steady state itself
+    .txt <- "d/dt(x) = -5*x\nd/dt(r) = kin - kout*r\nr(0) = 20\nd/dt(central) = r"
+    .checkAs(.txt, .p, .ev, ssMethod = "iterate", minSS = 2, maxSS = 3, ssAtol = 1e-12, ssRtol = 1e-12)
+  })
+
+  test_that("the first dose of a lagged steady-state bolus's search keeps its f() term", {
+    .txt <- "d/dt(depot) = -ka*depot\nf(depot) = fd\nalag(depot) = al\nd/dt(central) = ka*depot - k*central"
+    .p <- c(ka = 1.2, k = 0.1, fd = 0.74, al = 0.9)
+    .ev <- et(amt = 60, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    # stopped early, and next to an accumulator
+    .checkAs(.txt, .p, .ev, ssMethod = "iterate", minSS = 2, maxSS = 3)
+    .checkAs(paste0(.txt, "\nd/dt(auc) = central"), .p, .ev, ssMethod = "iterate", minSS = 2, maxSS = 3)
+  })
 })

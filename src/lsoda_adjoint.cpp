@@ -1777,19 +1777,13 @@ static bool lsSs2Same(const lsSsSnap &F, const lsSsSnap &S, int nBase) {
   for (int j = 0; !d && j < nBase; ++j) d = fabs(S.y[j] - F.y[j]) > 1e-9 * (1.0 + fabs(F.y[j]));
   return !d;
 }
-// rk4sSsChain over the entries fx (row i, column j, value J[k]) of a Jacobian
-template <class Fx, class Jv>
-static bool lsSsChain(const Fx &fx, const Jv &J, const std::vector<char> &unread) {
-  for (const auto &e : fx) if (e.i != e.j && unread[e.i] && unread[e.j] && J[e.k] != 0.0) return true;
-  return false;
-}
 
 // one record per steady state the reversal applies (the first holds the regimen of the first ss dose; each ss = 2
 // dose of another regimen has its own): the monodromy period, its stages' Jacobian entries and the dose's force terms
 struct lsSsRecord : rxAdjPerRec {
   rk4sSsIc ic; rk4s_rec rec;
   std::vector<double> xssP, xssJ, MiS; std::vector<char> unread, rest;
-  bool mono = false, cont = false, chain = true;   // chain: rk4sSsChain
+  bool mono = false, cont = false;
   const lsSsSnap *snap = NULL;         // its snapshot (_lsSsAll, _lsSsOld)
   bool path = false;                   // a period of the search from its start (ssPath): it need not close on its state
   // when the short way does not hold (0: not tried): 1 (I - M)^-T of the model states in Mx, 2 the periods of the
@@ -4391,8 +4385,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       // a seed on a state without a steady state (an accumulator)
       auto ssNoSs = [&](const XPlan &P, const double *V, const std::vector<char> &no) {
+        bool any = false;
         for (int k = 0; k < nSet; ++k) for (int c = 0; c < nBx; ++c)
-          if (no[c] && valZ(P, V, k, c) != 0.0) std::fill(muS[k].begin(), muS[k].end(), R_NaN);
+          if (no[c] && valZ(P, V, k, c) != 0.0) { std::fill(muS[k].begin(), muS[k].end(), R_NaN); any = true; }
+        return any;
       };
       // whether the Newton step inv' res to the steady state is small (inv: the inverse transpose by columns, on the
       // model states)
@@ -4432,7 +4428,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         perT(U, &R.rec, R.ic.Tss, R.xssP.data(), (size_t)nJ, e.data(), NULL, false);
         for (int a = 0; a < n * n; ++a) B[a] = (a % (n + 1) == 0 ? 1.0 : 0.0) - e[a];
         R.unread = rk4sSsUnread(B.data(), n);
-        R.chain = rk4sSsChain(B.data(), n, R.unread);
         R.rest = rk4sSsRest(B.data(), n, R.unread);
         if (std::find(R.rest.begin(), R.rest.end(), 0) == R.rest.end()) return 2;
         double *mm = xk.M.data();
@@ -4443,7 +4438,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
         R.doseEnd(D);
         for (int i = 0; i < n; ++i) if (!R.rest[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - R.y0[xk.st[i]];
-        if (S.search.byTol || ssNearBy(R, R.Mx.data(), res)) return 1;
+        if (S.search.byTol || rk4sSsSteady(op, S.search, B.data(), n, ssNearBy(R, R.Mx.data(), res))) return 1;
         return S.search.n > 0 || rk4sSsAny(R.rest) ? 2 : -1;
       };
       auto ssDirect = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu) {
@@ -4470,7 +4465,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (S.reg.kind == 2) {
           for (const En &e : xk.fx) if (e.i == e.j) rate = std::max(rate, fabs(R.xssJ[e.k]));
         } else R.doseEnd(D);
-        for (int c = 0; c < nBase; ++c) if (R.unB[c]) D[c] = 0.0;
         size_t used = 0;
         bool keep = true;
         auto next = [&](std::vector<double> &y, double len) {
@@ -4491,10 +4485,38 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (!R.head) return false;
           from.start = R.head->yEnd;
         }
-        if (S.reg.kind == 2) R.chain = lsSsChain(xk.fx, R.xssJ, R.unread);
-        R.way.skipOk = !R.chain && (S.reg.kind == 2 || R.rest == R.unread);
-        return R.way.run(from, D.data(), nBase, rate, R.unB, next) &&
-          R.way.endsAll(R.y0.empty() ? S.y0 : R.y0, R.unB);
+        auto reset = [&]() { R.W.clear(); used = 0; keep = true; return true; };
+        return R.way.follow(op, from, D.data(), nBase, rate, R.unB, R.y0.empty() ? S.y0 : R.y0, next, reset);
+      };
+      // What was left out after R.way, transposed: the stretch rem, then the skip periods, on nu and the sums muS
+      // together (rk4sSsLeft)
+      auto ssPathLeft = [&](const XPlan &P, lsSsRecord &R, double *nu, auto record, auto back) -> bool {
+        const rk4sSsPath &way = R.way;
+        const std::vector<double> at(way.end.begin(), way.end.begin() + nBase);
+        std::shared_ptr<lsSsRecord> W;
+        if (way.rem > 0.0) {
+          W = record(at, way.rem);
+          if (!W) return false;
+          back(*W, nu);
+          ssClose(R);
+        }
+        if (way.skip <= 0) return true;
+        W = record(at, way.skipLen);
+        if (!W) return false;
+        rk4sSsLeft rest;
+        std::vector<double> z(P.T + muS.size() * (size_t)np);
+        for (long long i = 1; i <= way.skip; ++i) {
+          back(*W, nu);
+          ssClose(R);
+          std::copy(nu, nu + P.T, z.begin());
+          for (size_t k = 0; k < muS.size(); ++k) std::copy(muS[k].begin(), muS[k].end(), z.begin() + P.T + k * np);
+          if (!rest.jump(z, P.T, nBase, way.skip - i)) continue;
+          std::copy(z.begin(), z.begin() + P.T, nu);
+          for (size_t k = 0; k < muS.size(); ++k)
+            std::copy(z.begin() + P.T + k * np, z.begin() + P.T + (k + 1) * np, muS[k].begin());
+          break;
+        }
+        return true;
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
       // back(W, nu): the transpose of the period in W, with the terms it adds (here the first derivatives; another
@@ -4522,26 +4544,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (R.way.y.empty() && !ssWay(R, record)) return false;
         std::vector<char> no(nBx);
         for (int c = 0; c < nBx; ++c) no[c] = R.unB[c] && !R.way.ends(c, R.y0.empty() ? S.y0[c] : R.y0[c]);
-        ssNoSs(P, V, no);
+        if (ssNoSs(P, V, no)) rk4sSsPathWarn(ind);
         std::copy(V, V + P.T, nu);
         ssOpen(P, R, nu);
         const size_t N = R.way.y.size();
         std::shared_ptr<lsSsRecord> first;
-        if (R.way.skip > 0.0) {   // the periods left out: the last one's increment on the unread states' costates
-          const std::shared_ptr<lsSsRecord> W = record(R.way.y.back(), R.way.len.back());
-          if (!W) return false;
-          std::vector<double> u(P.T, 0.0);
-          for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i)
-            if (R.unread[i]) u[(size_t)P.aOf[q] * n + i] = nu[(size_t)P.aOf[q] * n + i];
-          std::vector<double> z(u);
-          std::vector<std::vector<double> > mu1(muS.size(), std::vector<double>(np, 0.0));
-          mu1.swap(muS);
-          back(*W, z.data());
-          ssClose(R);
-          mu1.swap(muS);
-          for (size_t k = 0; k < muS.size(); ++k) for (int p = 0; p < np; ++p) muS[k][p] += R.way.skip * mu1[k][p];
-          for (int i = 0; i < P.T; ++i) nu[i] += R.way.skip * (z[i] - u[i]);
-        }
+        if (R.way.left() && !ssPathLeft(P, R, nu, record, back)) return false;
         for (size_t q = N; q-- > 0;) {
           const std::shared_ptr<lsSsRecord> W = R.W.empty() ? record(R.way.y[q], R.way.len[q]) : R.W[q];
           if (!W) return false;
