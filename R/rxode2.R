@@ -1930,6 +1930,22 @@ rxTrans.default <- function(
       )
     }
   }
+  ## the size of the pieces a very long function is cut into changes the C code
+  ## (options(rxode2.chunk.bytes), see codegenChunk.h); an unset option leaves the md5 as it was
+  .chunkBytes <- getOption("rxode2.chunk.bytes")
+  if (
+    is.numeric(.chunkBytes) &&
+      length(.chunkBytes) == 1L &&
+      is.finite(.chunkBytes) &&
+      .chunkBytes >= 0 &&
+      .chunkBytes <= 1e9
+  ) {
+    .parsedMd5 <- digest::digest(
+      c(.parsedMd5, paste0("chunkBytes=", trunc(.chunkBytes))),
+      serialize = TRUE,
+      algo = "md5"
+    )
+  }
   md5 <- c(file_md5 = md5, parsed_md5 = .parsedMd5)
   .rxTimeId(md5["parsed_md5"])
   .ret$md5 <- md5
@@ -2373,6 +2389,77 @@ rxNumLoaded <- function() {
     .rxRConfigCflagsCache$value <- .cflags
   }
   .cflags
+}
+
+#' Is `make` in this session sure to run as under `R CMD SHLIB`?
+#'
+#' `bin/R` exports `R_INCLUDE_DIR` and `R_SHARE_DIR`, which `Makeconf` needs and
+#' an embedded R may lack (without `R_HOME` there is no `R.home()` at all), and
+#' `SHLIB` adds arguments for a non-empty `SHLIB_LIBADD` or a cross build.
+#' @param conf path of R's `Makeconf`
+#' @return logical
+#' @noRd
+.rxShlibSameAsR <- function(conf) {
+  all(nzchar(Sys.getenv(c("R_INCLUDE_DIR", "R_SHARE_DIR")))) &&
+    !nzchar(Sys.getenv("R_CROSS_BUILD")) &&
+    !any(grepl("^SHLIB_LIBADD *= *[^ ]", readLines(conf, warn = FALSE)))
+}
+
+#' Run the makefiles of `R CMD SHLIB` without starting R
+#'
+#' `R CMD SHLIB` starts an R process only to work out which makefiles to give
+#' `make`; that start-up is about 0.2 s of every model's 0.6-0.8 s build.  On
+#' Unix this returns the `make` command it would have run (same makefiles, same
+#' order: `Makevars`, `Makeconf`, `shlib.mk`, the user's Makevars), so the
+#' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
+#' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
+#' specific user Makevars, a relative `MAKE` or `R_MAKEVARS_USER` (resolved in
+#' the build directory, not here), when [.rxShlibSameAsR()] is `FALSE`, or with
+#' `options(rxode2.compile.direct = FALSE)`.  An empty `R_MAKEVARS_USER` means no
+#' user Makevars, as in `R CMD SHLIB`.
+#'
+#' @param dll library file to link
+#' @param cFile C file in the working directory
+#' @return list(cmd, args), or `NULL`
+#' @noRd
+.rxShlibDirect <- function(dll, cFile) {
+  if (.Platform$OS.type != "unix" || !isTRUE(getOption("rxode2.compile.direct", TRUE))) {
+    return(NULL)
+  }
+  .makeEnv <- Sys.getenv("MAKE", "make")
+  .make <- Sys.which(.makeEnv)[[1]]
+  .conf <- file.path(R.home("etc"), "Makeconf")
+  .mk <- file.path(R.home("share"), "make", "shlib.mk")
+  if (
+    !nzchar(.make) ||
+      !file.exists(.conf) ||
+      !file.exists(.mk) ||
+      nzchar(Sys.getenv("R_ARCH")) ||
+      nzchar(Sys.getenv("R_MAKEVARS_SITE")) ||
+      file.exists(file.path(R.home("etc"), "Makevars.site")) ||
+      grepl("^[^/~].*/", .makeEnv) ||
+      !.rxShlibSameAsR(.conf)
+  ) {
+    return(NULL)
+  }
+  .user <- Sys.getenv("R_MAKEVARS_USER", NA_character_)
+  if (is.na(.user)) {
+    if (file.exists(path.expand(paste0("~/.R/Makevars-", Sys.getenv("R_PLATFORM"))))) {
+      return(NULL)
+    }
+    .user <- path.expand("~/.R/Makevars")
+  } else if (grepl("^[^/~]", .user)) {
+    return(NULL)
+  }
+  .files <- c("Makevars", .conf, .mk, if (file.exists(.user)) .user)
+  list(
+    cmd = .make,
+    args = c(
+      as.vector(rbind("-f", .files)),
+      paste0("SHLIB=", dll),
+      paste0("OBJECTS=", sub("\\.c$", ".o", cFile))
+    )
+  )
 }
 
 #' Make `rxode2.compile.O` actually take effect for `R CMD SHLIB`
@@ -2820,6 +2907,16 @@ rxCompile.rxModelVars <- function(
             add = TRUE
           )
         }
+        # after R_MAKEVARS_USER points at the -O Makevars above: the direct
+        # make reads the user Makevars the way R CMD SHLIB would at this point
+        .direct <- .rxShlibDirect(.tmpDll, basename(.cFile))
+        # what to run instead should the direct make fail
+        .fallback <- NULL
+        if (!is.null(.direct)) {
+          .fallback <- list(cmd = .cmd, args = .args)
+          .cmd <- .direct$cmd
+          .args <- .direct$args
+        }
         # swap in the load-time (clean) compiler environment for the build:
         # another package may have leaked PKG_CPPFLAGS/PKG_LIBS/USE_CXX17
         # into the session (rstan::stan_model does, with a forced C++
@@ -2848,6 +2945,7 @@ rxCompile.rxModelVars <- function(
             run = list(
               cmd = .cmd,
               args = .args,
+              fallback = .fallback,
               dir = .dir,
               env = Sys.getenv(c("R_MAKEVARS_USER", "BINPREF"), unset = NA_character_)
             )
@@ -2859,7 +2957,13 @@ rxCompile.rxModelVars <- function(
         } else {
           .rxWithCleanCompileEnv(.rxWithWd(.dir, {
             .out <- sys::exec_internal(cmd = .cmd, args = .args, error = FALSE)
+            if (!is.null(.fallback) && !(.out$status == 0 && file.exists(.tmpDll))) {
+              unlink(c(.tmpDll, sub("\\.c$", ".o", basename(.cFile))))
+              .out <- sys::exec_internal(cmd = .fallback$cmd, args = .fallback$args, error = FALSE)
+              .fallback <- NULL
+            }
           }))
+          .rxCompileEnv$route <- if (is.null(.fallback)) "SHLIB" else "make"
           .stderr <- rawToChar(.out$stderr)
           .rxCompileEnv$lst <- list()
           if (!(all(.stderr == "") && length(.stderr) == 1)) {
