@@ -290,6 +290,19 @@ static D_ParseNode *seCore(seCtx *ctx, D_ParseNode *pn) {
   }
 }
 
+/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call under any
+   unary signs (.rxIsSubsCall()) */
+static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn) {
+  D_ParseNode *c = seCore(ctx, pn);
+  while (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
+    char s = seNodeName(d_get_child(c, 0))[0];
+    if (s != '-' && s != '+') return 0;
+    c = seCore(ctx, d_get_child(c, 1));
+  }
+  return seNiIs(c, function_call) &&
+    strcmp(seNodeText(ctx, d_get_child(c, 0)), "Subs") == 0;
+}
+
 /* collect arg_list left spine into args[], in source order; see seParseNode.h */
 #define seArgs(pn, args, max) seArgsFlattenT(sePt, (pn), (args), (max))
 #define SE_MAX_ARGS 32
@@ -529,6 +542,8 @@ static const char *seM1rmF(seCtx *ctx, D_ParseNode *pn, int *found) {
   }
   if (op == '/') {
     D_ParseNode *l = d_get_child(c, 0), *r = d_get_child(c, 2);
+    /* R groups a Subs() divisor (.rxM1rmDen()) */
+    if (seIsSubsCall(ctx, r)) return seFailWhy(ctx, SE_WHY_SUBS);
     D_ParseNode *lc = seCore(ctx, l);
     int lAtom = seNiIs(lc, symbol) || seNiNumber(lc);
     if (lAtom) {
@@ -793,11 +808,73 @@ static const char *seDerivative(seCtx *ctx, D_ParseNode **args, int nargs) {
 
 /* ------------------------------------------------------------------ Subs -- */
 
+/* The grouping class of a Subs() replacement, as .rxSubsGroupClass(): 0 for
+   a symbol, number or call, 'a' + or -, 'm' * or /, 'p' ^, 'u' a sign, 'o'
+   any other operator. */
+static char seSubClass(seCtx *ctx, D_ParseNode *w) {
+  D_ParseNode *c = seCore(ctx, w);
+  char op = seBinOp(c);
+  if (op == '+' || op == '-') return 'a';
+  if (op == '*' || op == '/') return 'm';
+  if (op == '^') return 'p';
+  if (op != 0) return 'o';
+  if (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
+    char s = seNodeName(d_get_child(c, 0))[0];
+    return (s == '-' || s == '+') ? 'u' : 'o';
+  }
+  return 0;
+}
+
+/* Would R group a class-cls replacement for v somewhere in txt
+   (.rxSubsNeedGroup())?  Read from the operators on either side of each v,
+   so it answers yes whenever R does, and sometimes when R does not: a yes
+   only declines.  txt is emitted text, which writes ** as ^. */
+static int seSubWordChar(char c) {
+  return isalnum((unsigned char) c) || c == '_' || c == '.';
+}
+
+/* a sign (not a binary + or -): nothing, or another operator, before it */
+static int seSubSignAt(const char *txt, const char *b, char pc) {
+  if (pc != '-' && pc != '+') return 0;
+  const char *bb = b - 1;
+  while (bb > txt && bb[-1] == ' ') bb--;
+  return bb == txt || strchr("(,+-*/^=<>!&|", bb[-1]) != NULL;
+}
+
+static int seSubNeedClass(char cls, int sign, char pc, char nc) {
+  switch (cls) {
+  case 'a': return sign || (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc));
+  case 'm': return sign || pc == '/' || pc == '^' || nc == '^';
+  case 'p': return nc == '^' || pc == '^';
+  case 'u': return pc != 0 || nc == '^';
+  default: return pc != 0 || nc != 0;
+  }
+}
+
+static int seSubNeedGroup(const char *txt, const char *v, char cls) {
+  size_t n = strlen(v);
+  const char *p = txt;
+  if (cls == 0) return 0;
+  while ((p = strstr(p, v)) != NULL) {
+    const char *b = p, *q = p + n;
+    int pre = p > txt && seSubWordChar(p[-1]);
+    int post = seSubWordChar(*q);
+    p += n;
+    if (pre || post) continue;
+    while (b > txt && b[-1] == ' ') b--;
+    while (*q == ' ') q++;
+    char pc = (b > txt && strchr("+-*/^", b[-1]) != NULL) ? b[-1] : 0;
+    char nc = (*q != '\0' && strchr("+-*/^", *q) != NULL) ? *q : 0;
+    if (seSubNeedClass(cls, seSubSignAt(txt, b, pc), pc, nc)) return 1;
+  }
+  return 0;
+}
+
 /* Subs(F, v, w): R converts F, parses that text back, splices w's PARSE TREE
-   in for the symbol v and converts the result again.  The splice has no
-   parentheses, so it is reproduced at the tree level: F's text is reparsed
-   and walked with v standing for w's node (seSub), structure checks
-   included. */
+   in for the symbol v and converts the result again.  It is reproduced at
+   the tree level: F's text is reparsed and walked with v standing for w's
+   node (seSub), structure checks included.  Where R would group w (an
+   operator expression as an operand, B/v with v = a*b) it is declined. */
 static const char *seSubs(seCtx *ctx, D_ParseNode **args, int nargs) {
   if (nargs != 3) return seFailWhy(ctx, SE_WHY_SUBS);
   /* a branch derivative of ifelse() holds no placeholder to substitute */
@@ -814,6 +891,7 @@ static const char *seSubs(seCtx *ctx, D_ParseNode **args, int nargs) {
   const char *v = seNodeText(ctx, whatN);
   const char *e = seEmit(ctx, args[0]);
   if (ctx->failed) return "";
+  if (seSubNeedGroup(e, v, seSubClass(ctx, withN))) return seFailWhy(ctx, SE_WHY_SUBS);
   int top = 0;
   const char *txt = seReEmitSub(ctx, e, &top, v, withN);
   if (txt == NULL || ctx->failed) return seFailWhy(ctx, SE_WHY_SUBS);

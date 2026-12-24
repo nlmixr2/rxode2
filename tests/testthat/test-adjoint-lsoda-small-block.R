@@ -5,7 +5,50 @@ rxTest({
   # transpose as the dense one to round-off, the seeded sweep against forward sensitivities, K sets in one
   # pass against K single calls, thread-independence, the recorded corrector kind, and both branches of the
   # step rule (implicit-function form / transposed as executed).
+  # n states: depot, central and n - 2 tissues, each exchanging with central and passing on to the next one
+  .tissues <- function(n) {
+    .k <- seq_len(n - 2L)
+    .prev <- c(n - 2L, .k[-length(.k)])
+    list(
+      txt = paste(
+        c(
+          "d/dt(depot) = -exp(lka)*depot",
+          sprintf(
+            "d/dt(central) = exp(lka)*depot - (exp(lcl-lv) + %s)*central + %s",
+            paste0("exp(lq-lv)*", sum(.k), "/10"),
+            paste(sprintf("exp(lq-lv2)*t%d", .k), collapse = " + ")
+          ),
+          sprintf(
+            "d/dt(t%d) = exp(lq-lv)*%d/10*central - (exp(lq-lv2) + 0.%d)*t%d + 0.%d*t%d",
+            .k,
+            .k,
+            .k,
+            .k,
+            .prev,
+            .prev
+          )
+        ),
+        collapse = "\n"
+      ),
+      cs = c("lka", "lcl", "lv"),
+      p = c(lka = log(1.2), lcl = log(3), lv = log(30), lq = log(2), lv2 = log(40))
+    )
+  }
   .mods <- list(
+    # (the step matrix has loops of compile-time size up to 8 states)
+    eight = .tissues(8L),
+    nine = .tissues(9L),
+    # depot reads the later state periph strongly, so the step matrix needs a row swap when it is inverted
+    swap = list(
+      txt = paste(
+        "d/dt(depot) = -exp(lka)*depot + 50*periph",
+        "d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central",
+        "d/dt(periph) = exp(lq) - exp(lq-lv2)*periph",
+        sep = "\n"
+      ),
+      cs = c("lka", "lcl", "lv"),
+      p = c(lka = log(1.2), lcl = log(3), lv = log(30), lq = log(2), lv2 = log(40))
+    ),
     oral = list(
       txt = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central",
       cs = c("lka", "lcl", "lv"),
@@ -106,7 +149,7 @@ rxTest({
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   .S <- lapply(.mods, .setup)
 
-  test_that("the small-block reversal equals the dense one to round-off (oral, 3 states / 3 etas, infusion, ss)", {
+  test_that("the small-block reversal equals the dense one to round-off (2, 3, 8, 9 states / 3 etas, row swaps, infusion, ss)", {
     for (.mn in names(.mods)) {
       for (.en in names(.evs)) {
         .ev <- .mkev(.evs[[.en]])
@@ -130,6 +173,57 @@ rxTest({
         for (.k in 1:2) {
           .ref <- .ref(.S[[.mn]], .ev, .cv[[.k]])
           expect_lt(.rel(.r$grad[[1]][[.k]], .ref), 1e-6, label = paste(.mn, .en, .k))
+        }
+      }
+    }
+  })
+
+  # z = (x, dx/deta_1, dx/deta_2) as plain states, the tangent blocks declared (jac = list(blk = )): the sweep carries
+  # one n-vector per set and block, in two levels (the tangents' vectors, then the model states' vectors they force)
+  .blockMod <- function(md) {
+    .l <- strsplit(md$txt, "\n", fixed = TRUE)[[1]]
+    .st <- sub("^d/dt\\(([^)]+)\\).*$", "\\1", .l)
+    .rhs <- sub("^[^=]*= *", "", .l)
+    .rhs <- gsub("\\blka\\b", "(lka+e1)", gsub("\\blcl\\b", "(lcl+e2)", .rhs))
+    .dp <- function(.e) paste(deparse(.e, width.cutoff = 500L), collapse = "")
+    .txt <- sprintf("d/dt(%s) = %s", .st, .rhs)
+    for (.e in c("e1", "e2")) {
+      for (.i in seq_along(.st)) {
+        .ex <- str2lang(.rhs[.i])
+        .t <- .dp(D(.ex, .e))
+        for (.j in .st) {
+          .t <- sprintf("%s + (%s)*rx_as_%s_%s", .t, .dp(D(.ex, .j)), .j, .e)
+        }
+        .txt <- c(.txt, sprintf("d/dt(rx_as_%s_%s) = %s", .st[.i], .e, .t))
+      }
+    }
+    .p <- c(md$p, e1 = 0.1, e2 = -0.2)
+    .s <- .setup(list(txt = paste(.txt, collapse = "\n"), cs = md$cs, p = .p))
+    .blk <- matrix(-1L, 2L, .s$x$ns)
+    for (.k in 1:2) {
+      .blk[.k, match(.st, .s$x$st)] <- match(paste0("rx_as_", .st, "_e", .k), .s$x$st) - 1L
+    }
+    .s$jlBlk <- c(.s$jl, list(h2 = .s$x$jacComp$h2, blk = .blk))
+    .s$jl$h2 <- .s$x$jacComp$h2
+    .s
+  }
+
+  test_that("several vectors on several levels in one batch equal the single-set and dense results (3, 6, 9 states)", {
+    for (.md in list(.mods$three, .tissues(6L), .mods$nine)) {
+      .b <- .blockMod(.md)
+      .n <- .b$x$ns / 3
+      .blkS <- .b
+      .blkS$jl <- .b$jlBlk
+      for (.en in c("bolus", "infusion")) {
+        .ev <- .mkev(.evs[[.en]])
+        .cv <- .cov(.b, 3L)
+        .all <- .run(.blkS, .ev, .cv, 1e-8)
+        .dn <- .run(.b, .ev, .cv, 1e-8, dense = TRUE)
+        expect_equal(.all$ok, rep(1L, .nsub), label = paste(.n, .en))
+        for (.k in 1:3) {
+          .one <- .run(.blkS, .ev, .cv[.k], 1e-8)
+          expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-11, label = paste("single", .n, .en, .k))
+          expect_lt(.rel(.all$grad[[1]][[.k]], .dn$grad[[1]][[.k]]), 1e-9, label = paste("dense", .n, .en, .k))
         }
       }
     }
