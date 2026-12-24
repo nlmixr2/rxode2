@@ -280,6 +280,12 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (ncmt) ind->pendingDosesN[0] = 0;
   }
 
+// Every solve of a subject starts here, whatever its method: its number (rxode2IndSolveNo(), never 0)
+static inline void rxSubjectSolveStart(int solveid, rx_solving_options_ind *ind) {
+  rxSolveDiagClear(solveid);
+  if (++ind->solveNo == 0) ind->solveNo = 1;
+}
+
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
@@ -287,10 +293,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 															 t_update_inis u_inis) {
 		ind->_rxFlag=1;
     // a new solve of this subject: drop diagnostics left by an earlier failure
-    if (inLhs == 0) {
-      rxSolveDiagClear(solveid);
-      if (++ind->solveNo == 0) ind->solveNo = 1;   // every solve starts here, whatever its method (rxode2IndSolveNo())
-    }
+    if (inLhs == 0) rxSubjectSolveStart(solveid, ind);
     ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
     ind->op = op;
     ind->rx = rx;

@@ -817,7 +817,8 @@ SEXP _rxode2_rxode2Ptr(void) {
 // slot 146 (RXODE2_PEER_SOLVE_SLOT + 2) is rxPeerSolvable
 // slots 147-148 are rxLhsStoreSet / rxLhsStoreGet
 // slots 149-151 belong to #2674 and #2693; slot 152 is rxode2IndIi
-// slot 153 is rxode2LinCmtDoseCovMoves; slot 154 belongs to #2674; slot 155 is rxode2LinCmtLocf; slot 156 is rxode2IndSolveNo
+// slot 153 is rxode2LinCmtDoseCovMoves; slot 154 belongs to #2674; slot 155 is rxode2LinCmtLocf
+// slot 156 is rxode2IndSolveNo
 #define nVec (RXODE2_PEER_SOLVE_SLOT + 13)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
