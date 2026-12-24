@@ -3823,15 +3823,34 @@ extern "C" void setupFkeepCache() {
 }
 
 
-extern "C" double get_fkeep(int col, int id, rx_solving_options_ind *ind,int fid) {
-  // fid is the first index of the id for keep
+// The data record whose kept values the record at position i has: its own, or for
+// a record the solve added (which has none) the data record before it
+// (keepInterpolation = "locf") or after it ("nocb"), else the one on the other
+// side.  -1 for none ("na")
+static int fkeepRecord(rx_solving_options_ind *ind, int i, int keepInterp) {
+  int raw = ind->ix[i];
+  if (raw < ind->n_all_times_orig) return raw;
+  if (keepInterp == 2) return -1;
+  int dir = (keepInterp == 1) ? -1 : 1;
+  for (int side = 0; side < 2; ++side, dir = -dir) {
+    for (int k = i + dir; k >= 0 && k < ind->n_all_times; k += dir) {
+      if (ind->ix[k] < ind->n_all_times_orig) return ind->ix[k];
+    }
+  }
+  return -1;
+}
+
+extern "C" double get_fkeep(int col, int fid, rx_solving_options_ind *ind, int i) {
+  // fid is the first data record of the id for keep
   int idx = _keepCovIdx[col];
   if (idx == 0) {
     double *vals = _keepCovPtrs[col];
+    rx_solving_options* op = getRxSolve_()->op;
+    int raw = fkeepRecord(ind, i, op->keep_interp);
+    if (raw < 0) return NA_REAL;
+    int id = fid + raw;
     double val = vals[id];
     if (R_IsNA(val) || R_IsNaN(val)) {
-      rx_solve* rx = getRxSolve_();
-      rx_solving_options* op = rx->op;
       if (op->keep_interp == 1) { // locf
         int i = id;
         // find the previous non-NA value
@@ -3842,10 +3861,10 @@ extern "C" double get_fkeep(int col, int id, rx_solving_options_ind *ind,int fid
         // guard the index so we never dereference vals[fid-1] / past the id block
         if (i < fid) {
           i = id;
-          while (i < fid + ind->n_all_times && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
+          while (i < fid + ind->n_all_times_orig && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
             i++;
           }
-          if (i >= fid + ind->n_all_times) {
+          if (i >= fid + ind->n_all_times_orig) {
             return val; // entire id block is NA
           }
         }
@@ -3853,11 +3872,11 @@ extern "C" double get_fkeep(int col, int id, rx_solving_options_ind *ind,int fid
       } else if (op->keep_interp == 0) { // nocb
         int i = id;
         // find the next non-NA value
-        while (i < fid + ind->n_all_times && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
+        while (i < fid + ind->n_all_times_orig && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
           i++;
         }
         // if it can't be found find the previous non-NA value; guard the index
-        if (i >= fid + ind->n_all_times) {
+        if (i >= fid + ind->n_all_times_orig) {
           i = id;
           while (i >= fid && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
             i--;

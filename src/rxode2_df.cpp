@@ -632,10 +632,10 @@ static inline int rxDfKeepStrIdx(double fv, int nLev) {
   return idx;
 }
 
-// The keep values of record position i of a subject whose records start at
+// The keep values of record position i of a subject whose data records start at
 // internal row `fid`
 static inline double rxDfKeepValue(int j, rx_solving_options_ind *ind, int fid, int i) {
-  return get_fkeep(j, fid + ind->ix[i], ind, fid);
+  return get_fkeep(j, fid, ind, i);
 }
 
 // Set up the keep store for reading; returns the number of keep columns
@@ -649,7 +649,7 @@ extern "C" int rxDfKeepFirst(rx_solve *rx, int solveid) {
   int nsub = (int)rx->nsub;
   int first = (solveid / nsub) * nsub;
   int curi = 0;
-  for (int s = first; s < solveid; ++s) curi += rx->subjects[s].n_all_times;
+  for (int s = first; s < solveid; ++s) curi += rx->subjects[s].n_all_times_orig;
   return curi;
 }
 
@@ -923,7 +923,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     for (int _csub = 0; _csub < nsub; _csub++) {
       int _sid = _csim * nsub + _csub;
       subCuriStart[_sid] = _curi;
-      _curi += rx->subjects[_sid].n_all_times;
+      _curi += rx->subjects[_sid].n_all_times_orig;
     }
   }
   for (int _sid = 0; _sid < nsolve_df; _sid++) {
