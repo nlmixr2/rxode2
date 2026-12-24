@@ -720,7 +720,8 @@
   past the stability limit of the Adams formula that cannot be reversed.  The forward solve that `"liblsodaadj"` records
   now restarts with the method and corrector that belong together: Adams with functional iteration, or, once the method
   switch has found the subject's problem stiff, BDF with chord iteration (#1611).  Its states can differ from
-  `"liblsoda"` within the solver tolerance.  Ordinary `"liblsoda"` solves are unchanged.  A user-set `hmin` can be too
+  `"liblsoda"`: by the order of the solver tolerance, but at loose tolerances (`1e-3`, rarely `1e-4`) on a very stiff
+  model by much more and without a message; use `1e-5` or less there.  Ordinary `"liblsoda"` solves are unchanged.  A user-set `hmin` can be too
   large for such a restart in BDF ("could not solve the system"); use the default `hmin = 0`.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
