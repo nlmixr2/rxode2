@@ -172,19 +172,19 @@ rxTest({
     .p <- c(lk = -1.4, lf = -0.25)
     .ss <- et(amt = 80, rate = 30, ii = 8, ss = 1, cmt = "central")
     .ss2 <- et(amt = 80, cmt = "central") |> et(amt = 80, rate = 30, ii = 8, ss = 2, time = 1, cmt = "central")
-    .push <- paste0(
-      "flg(0) <- 0\nif (t > 1 && flg == 0) {\n flg <- 1\n evid_(t + 1, 1, 80, 1, 30, 8, 0, 1)\n}\n",
-      .txt
-    )
+    .push <- paste0(.txt, "\nif (t == 1.5) {\n evid_(2, 1, 80, 1, 30, 8, 0, 1)\n}")
     for (.sens in list(NULL, names(.p))) {
       .mod <- function(t) rxode2(t, calcSens = .sens, eventSens = "jump")
       for (.ev in list(.ss, .ss2)) {
         expect_error(rxSolve(.mod(.txt), .p, et(.ev, c(2.2, 6.7))), "amt\\(central\\)' calculation and maybe")
       }
-      expect_error(
-        rxSolve(.mod(.push), .p, et(amt = 80, cmt = "central") |> et(c(2.2, 6.7))),
-        "amt\\(central\\)' calculation and maybe"
-      )
+      # also with a lag, where the pushed dose's cycles kept a wrong duration silently
+      for (.lag in c("", "\nalag(central) <- exp(-0.6)")) {
+        expect_error(
+          rxSolve(.mod(paste0(.push, .lag)), .p, et(amt = 80, cmt = "central") |> et(c(1.5, 2.2, 6.7))),
+          "amt\\(central\\)' calculation and maybe"
+        )
+      }
     }
   })
 

@@ -941,9 +941,11 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
 }
 
 // Whether a fixed-rate infusion's start of this kind (wh0) has its stop read
-// again once it has run, with the dose counted (refreshFixedRateStopAtDose())
+// again once it has run, with the dose counted (refreshFixedRateStopAtDose()); a
+// steady-state dose's (ignored) stop only when f() reads a state
 static inline int isFixedRateRereadStart(rx_solve *rxp, int wh0) {
-  return wh0 == EVID0_REGULAR;
+  return wh0 == EVID0_REGULAR ||
+    ((rxp->needSort & needSortFState) && (wh0 == EVID0_SS || wh0 == EVID0_SS2));
 }
 
 // Whether the stop of the infusion starting at dose number infBidx is
@@ -1013,11 +1015,7 @@ static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_s
   double iiStop = getIi(ind, idx);
   if (iiStop < 0.0) ind->cmt = (int)(-iiStop + 0.5) - 1;
   int startRaw = ind->idose[infBidx];
-  // a steady-state dose's f() cannot read a state here: its cycles would keep the
-  // duration from before them (#2890), so read NA and stop
-  int whS, cmtS, wh100S, whIS, wh0S;
-  getWh(getEvid(ind, startRaw), &whS, &cmtS, &wh100S, &whIS, &wh0S);
-  int readsState = (rxp->needSort & needSortFState) != 0 && isFixedRateRereadStart(rxp, wh0S);
+  int readsState = (rxp->needSort & needSortFState) != 0;
   double *yF = readsState ? fixedRateFState(startRaw, rxp, op, ind, yp) : rxp->ypNA;
   double f = getAmtAtRecordShiftNA(ind, startRaw, 1.0, yF, 0.0, !provisional);
   if (readsState && ISNAN(f)) f = NA_REAL;  // fails as NA does

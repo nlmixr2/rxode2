@@ -6686,6 +6686,13 @@ void handleSS(int *neq,
       oldI = ind->whI;
       isRateDose=true;
       infBixds = infBixds2 = infFixds = ind->ixds;
+      // a data rate's cycles would keep the duration from before them when f()
+      // reads a state (#2890): read it without one, which fails the solve
+      if (oldI == EVIDF_INF_RATE && (rx->needSort & needSortFState) &&
+          ISNAN(getAmt(ind, ind->id, ind->cmt, 1.0, getAllTimes(ind, ind->idose[ind->ixds]), rx->ypNA))) {
+        badSolveExit(*i);
+        return;
+      }
       // Find the next fixed length infusion that is turned off.
       if (isSsLag) {
         ignoreDoses[nIgnoredDoses++] = infBixds;
