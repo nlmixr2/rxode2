@@ -597,8 +597,12 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		const double * rtol = opt->rtol - 1;
 		const double * atol = opt->atol - 1;
 		if (ctx->state == 1) {
-			_rxC(meth) = 1;
-			_rxC(miter) = 0; /* restart: functional iteration with Adams, as ODEPACK (not the last call's chord) */
+			/* Restart at order 1, with the method and its own corrector: Adams with functional
+			   iteration, or BDF with chord iteration once the method switch has found the problem
+			   stiff.  Not the method of the last step, which can alternate from one restart to the
+			   next and then keeps the iterated steady state from settling. */
+			_rxC(meth) = _rxC(stiff) ? 2 : 1;
+			_rxC(miter) = _rxC(stiff) ? (ctx->opt->band ? 5 : 2) : 0;
 			_rxC(tn) = *t;
 			_rxC(nslast) = _rxC(nst); /* restart: maxsteps counts per call, as ODEPACK */
 			_rxC(tsw) = *t;

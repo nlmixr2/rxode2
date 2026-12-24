@@ -64,6 +64,7 @@ struct lsoda_common_t {
 
 	int      ialth, ipup, nslp;
 	int      icount, irflag;
+	int      stiff; /* the method switch has found this problem stiff: a restart (istate = 1) stays in BDF */
 	int      imxer;
 	int      illin, nhnil, nslast,
 					jcur, meth, mused, nq, nst,

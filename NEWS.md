@@ -715,15 +715,13 @@
   arguments and read before the array, so the solve could step past such a dose and fail with "could not solve the
   system".
 
-- `method = "liblsoda"` (and `"liblsodaadj"`): a dose that restarts the solver after a stiff stretch starts with the Adams
-  method and its own functional iteration, as ODEPACK does (`MITER = 0` at `ISTATE = 1`).  The chord iteration of the
-  stiff method was kept, which hid the stiffness from the method switch, so the solver took Adams steps far past their
-  stability limit and the reversal of such a subject came back not verified (`NA` gradient) or inaccurate.  Results of
-  stiff models with more than one dose change within the solver tolerance; models that never switch to the stiff method
-  are bit-identical (#1611).  With a user-set `hmin` larger than the step the Adams start needs, such a restart now
-  fails as ODEPACK (`method = "lsoda"`) does, where it used to finish with the chord iteration kept: the solve stops
-  with "could not solve the system" (with several subjects, the failed ones are `NA` with a warning).  Use the default
-  `hmin = 0`.
+- `method = "liblsoda"` (and `"liblsodaadj"`): a dose restarts the solver at order 1 with the method and corrector that
+  belong together: Adams with functional iteration, or, once the method switch has found the subject's problem stiff, BDF
+  with chord iteration.  Before, it restarted with the Adams method but kept the chord iteration of the stiff method, which
+  hid the stiffness from the method switch: Adams steps far past their stability limit, whose reversal came back not
+  verified (`NA` gradient) or inaccurate.  Results of stiff models with more than one dose change within the solver
+  tolerance and most need fewer right-hand-side calls; models that never switch to the stiff method are bit-identical
+  (#1611).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
