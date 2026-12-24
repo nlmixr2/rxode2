@@ -846,10 +846,7 @@ static inline double rxSplineCovDn(double t, int k, int is_locf, int n,
 static inline void rxSetSplineCov(double t, int k, int is_locf, rx_solving_options *op,
                                   rx_solving_options_ind *ind,
                                   rx_solving_options_ind *indSample) {
-  double *p = &(ind->par_ptr[op->par_cov[k]-1]);
-  double v = rxSplineCov(t, k, is_locf, op, indSample);
-  if (!isSameTimeOp(v, *p)) ind->cacheME = 0;
-  *p = v;
+  ind->par_ptr[op->par_cov[k]-1] = rxSplineCov(t, k, is_locf, op, indSample);
 }
 
 // Is sorted position i a data record?  etTrans() marks the others
@@ -1078,16 +1075,9 @@ static inline bool rxCovSame(rx_solving_options_ind *ind, rx_solving_options *op
   return (ind->covSame & b) != 0;
 }
 
-// Set covariate k (parameter p) from its one value.  The matrix-exponential
-// cache is dropped where the full read drops it: at the first record, at
-// records without a value of their own, and when the value changes.
-static inline void rxSetSameCov(rx_solving_options_ind *ind, int k, int p, int idx) {
-  double v = ind->cov_ptr[(size_t)ind->n_all_times_orig * k];
-  if (ind->par_ptr[p] != v || idx == 0 || ind->lagParent > 0 || ind->recCovPos > 0 ||
-      _rxNaCovNoValue || rxPushedRec(ind->ix, idx, ind->n_all_times_orig)) {
-    ind->cacheME = 0;
-  }
-  ind->par_ptr[p] = v;
+// Set covariate k (parameter p) from its one value
+static inline void rxSetSameCov(rx_solving_options_ind *ind, int k, int p) {
+  ind->par_ptr[p] = ind->cov_ptr[(size_t)ind->n_all_times_orig * k];
 }
 
 // The number of covariates read, or -1 when one of them needs a search
@@ -1123,7 +1113,7 @@ static inline bool rxUpdateSame(unsigned int id, rx_solve *rx, int idx,
   if (nread == 0) return true;
   for (int k = op->ncov; k--;) {
     if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
-      rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
+      rxSetSameCov(ind, k, op->par_cov[k]-1);
     }
   }
   if (rd != NULL) {
@@ -1133,14 +1123,11 @@ static inline bool rxUpdateSame(unsigned int id, rx_solve *rx, int idx,
   return true;
 }
 
-// The call after rxUpdateSame() set this read set (rd) from one-valued covariates: rxSetSameCov() would write the
-// same values and leave cacheME alone unless the record is the first, pushed, lagged, or without a value of its own
-static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, int idx, const unsigned char *rd, int nrd) {
+// The call after rxUpdateSame() set this read set (rd) from one-valued covariates would write the same values
+static inline bool rxUpdateAgain(unsigned int id, rx_solve *rx, const unsigned char *rd, int nrd) {
   if (rd == NULL || rx == NULL) return false;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
-  return ind->covSetRd == rd && ind->covSetNrd == nrd && idx > 0 && idx < ind->n_all_times &&
-    ind->lagParent <= 0 && ind->recCovPos <= 0 && !_rxNaCovNoValue &&
-    !rxPushedRec(ind->ix, idx, ind->n_all_times_orig);
+  return ind->covSetRd == rd && ind->covSetNrd == nrd;
 }
 
 // The record interval cache of _update_par_ptr(): covariate values read at a
@@ -1489,7 +1476,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             continue;
           }
           if (rxCovSame(ind, op, rx, k)) {
-            rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
+            rxSetSameCov(ind, k, op->par_cov[k]-1);
             continue;
           }
           if (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) {
@@ -1498,7 +1485,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // the sampled subject at the data time of this subject's record idx
             ind->par_ptr[op->par_cov[k]-1] =
               rxApproxCovData(getAllTimes(ind, ind->ix[idx]), k, is_locf, op, indSample);
-            ind->cacheME=0;
             continue;
           } else {
             indSample = ind;
@@ -1512,7 +1498,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           if (rxPushedRec(ind->ix, idxSample, ind->n_all_times_orig)) {
             ind->par_ptr[op->par_cov[k]-1] =
               rxApproxCovData(getAllTimes(ind, ind->ix[idx]), k, is_locf, op, ind);
-            ind->cacheME=0;
             continue;
           }
           if (rxNoValueRec(y, rxTteDvs(ind), ind->ix, idx, ind->n_all_times_orig)) {
@@ -1520,7 +1505,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             double _t = ind->fns && ind->fns->gettime ? ind->fns->gettime(ind->ix[idx], ind) :
               getTime(ind->ix[idx], ind);
             ind->par_ptr[op->par_cov[k]-1] = rxApproxCov(_t, y, is_locf, op, ind);
-            ind->cacheME=0;
             continue;
           }
           // alag(), rate(), dur() and mtime() read at the record's data time,
@@ -1530,12 +1514,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // (#2553)
           double v = rxRecRead(idxSample, y, is_locf, indSample, op, 0);
           ind->par_ptr[op->par_cov[k]-1] = v;
-          // idxSample is the dose record's position for a repeat's alag(),
-          // which can be 0 when idx is not
-          if (idx == 0 || idxSample == 0 ||
-              !isSameTimeOp(v, rxRecRead(idxSample - 1, y, is_locf, indSample, op, 0))) {
-            ind->cacheME=0;
-          }
         }
       }
     }
@@ -1561,7 +1539,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             continue;
           }
           if (rxCovSame(ind, op, rx, k)) {
-            rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
+            rxSetSameCov(ind, k, op->par_cov[k]-1);
             continue;
           }
           if (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) {
@@ -1586,7 +1564,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // order; a record a dose row expands to reads that row
             par_ptr[op->par_cov[k]-1] =
               rxRecValue(rxRecCovRow(ind, ind->recCovPos - 1), y, is_locf, indSample, op);
-            ind->cacheME=0;
             continue;
           }
           double vc;
@@ -1620,7 +1597,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
               double vIn = lagData ?
                 rxApproxCovDataSide(tc, k, is_locf, side, op, indSample) :
                 getValue(j, y, is_locf, indSample, op, 0);
-              if (!isSameTimeOp(vIn, par_ptr[op->par_cov[k]-1])) ind->cacheME = 0;
               par_ptr[op->par_cov[k]-1] = vIn;
               continue;
             }
@@ -1644,7 +1620,6 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             double v = readData ?
               rxStopCov(tc, k, is_locf, idxSample, op, ind, indSample, addlI, naNo) :
               rxApproxCovData(tc, k, is_locf, op, indSample, addlI, naNo);
-            if (!isSameTimeOp(v, par_ptr[op->par_cov[k]-1])) ind->cacheME=0;
             par_ptr[op->par_cov[k]-1] = v;
             continue;
           }
@@ -1652,14 +1627,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
               isSameTimeOp(tc, rxRecMatchTime(indSample, idxSample))) {
             // y is in record order; a lagged dose can move record 0 off sorted slot 0
             par_ptr[op->par_cov[k]-1] = rxRecRead(0, y, is_locf, indSample, op, rx->addlKeepsCov);
-            ind->cacheME=0;
           } else if (!pushed && idxSample > 0 && idxSample < indSample->n_all_times &&
                      isSameTimeOp(tc, rxRecMatchTime(indSample, idxSample))) {
             double v = rxRecRead(idxSample, y, is_locf, indSample, op, rx->addlKeepsCov);
             par_ptr[op->par_cov[k]-1] = v;
-            if (!isSameTimeOp(v, rxRecRead(idxSample - 1, y, is_locf, indSample, op, rx->addlKeepsCov))) {
-              ind->cacheME=0;
-            }
           } else {
             // Use the same methodology as approxfun.
             par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample, addlI,
@@ -1853,7 +1824,7 @@ extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int
                                    const unsigned char *rd, int nrd) {
   // a registered dydt forcing hook may read any covariate
   if (rxNDydtForceG > 0) { rd = NULL; nrd = INT_MAX; }
-  if (rxUpdateAgain(id, rx, idxIn, rd, nrd) || rxUpdateSame(id, rx, idxIn, rd, nrd)) return;
+  if (rxUpdateAgain(id, rx, rd, nrd) || rxUpdateSame(id, rx, idxIn, rd, nrd)) return;
   _update_par_ptr(tt, id, rx, idxIn, rd, nrd);
 }
 
