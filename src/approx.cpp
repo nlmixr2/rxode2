@@ -1324,21 +1324,66 @@ static inline bool rxSampleNoValue(rx_solving_options_ind *ind, rx_solve *rx, co
   return rxNoValueRec(y, rxTteDvs(ind), ind->ix, *idx, ind->n_all_times_orig, addl, *naNo);
 }
 
-// The time calc_lhs reads covariate y at, at sorted record pos and time t: t,
-// but for a modeled infusion's stop (stop).  A linear covariate has one value there.  A
-// locf, nocb or midpoint one has that of the interval the stop ends, read in
-// its middle, also when the data record at the stop's time follows it; after
-// such a record a locf or midpoint stop has that record's value.
-static inline double rxStopCovTime(bool stop, double t, int is_locf, int pos, const double *y,
-                                   rx_solving_options *op, rx_solving_options_ind *ind,
-                                   rx_solving_options_ind *indSample) {
-  if (!stop || is_locf == 0) return t;
-  // nocb has the value at t throughout the interval; reading at t itself would
-  // fill the next record's into a stop that follows its start in data order
-  for (int j = pos - 1; is_locf != 2 && j >= 0 && isSameTimeOp(rxRecMatchTime(ind, j), t); --j) {
-    if (!rxIsNA(rxCovRec(const_cast<double*>(y), ind->ix[j], ind->n_all_times_orig))) return t;
+// Whether calc_lhs (_rxFlag 11, as _update_par_ptr() was called) reads at the
+// stop of a modeled infusion, sorted record pos
+static inline bool rxLhsStop(bool lhs, rx_solving_options_ind *ind, int pos) {
+  return lhs && rxModelStopRec(ind, pos) && rxIsNA(ind->ssTime);
+}
+
+// The sorted position of the data record at time t that runs before the modeled
+// stop at sorted position pos, or -1; with y, a record with a value of it.
+// Only data times are looked at: a record lagged away from t sorts after the
+// stop, and alag() and f() are not evaluated.
+static int rxStopTieRec(rx_solving_options_ind *ind, rx_solving_options *op, int pos, double t,
+                        const double *y) {
+  for (int j = pos - 1; j >= 0; --j) {
+    int raw = ind->ix[j];
+    if (raw >= ind->n_all_times_orig || rxModelStopRec(ind, j) || rxMtimeRec(ind, j)) continue;
+    double tj = getAllTimes(ind, raw);
+    if (isSameTimeOp(tj, t)) {
+      if (y == NULL || !rxIsNA(y[raw])) return j;
+    } else if (tj < t && (ind->evid[raw] == 0 || ind->evid[raw] == 2)) {
+      break; // an observation runs at its own time: all before it ran before t
+    }
   }
-  return 0.5 * (rxCovDataTimeSide(t, -1, op, indSample) + t);
+  return -1;
+}
+
+// Covariate k as calc_lhs reads it at the stop of a modeled infusion, sorted
+// record pos at time t.  A linear covariate has one value there.  After a data
+// record at t a locf or midpoint stop has that record's value; otherwise it, as
+// a nocb one, has that of the interval the stop ends (at a subject's first
+// time, of the first record).  A resampled covariate has the donor's value, at
+// t or in that interval as for the subject's own records.
+static inline double rxStopCov(double t, int k, int is_locf, int pos, rx_solving_options *op,
+                               rx_solving_options_ind *ind, rx_solving_options_ind *indSample,
+                               const int *addl, bool naNo) {
+  if (is_locf != 0) {
+    const double *y = indSample == ind ? ind->cov_ptr + ind->n_all_times_orig*k : NULL;
+    int j = is_locf == 2 ? -1 : rxStopTieRec(ind, op, pos, t, y);
+    if (j >= 0 && y != NULL) return y[ind->ix[j]];
+    if (j < 0) {
+      double prev = rxCovDataTimeSide(t, -1, op, indSample);
+      t = prev < t ? 0.5 * (prev + t) : R_NegInf;
+    }
+  }
+  return rxApproxCovData(t, k, is_locf, op, indSample, addl, naNo);
+}
+
+// Covariate k resampled from subject indSample at sorted record idx and time t.
+// The donor's data times can fall inside an interval, so an adjoint method
+// keeps reading at t (not rxAdjStepCovTime()).
+static inline double rxSampledCov(bool lhs, double t, int k, int is_locf, int idx,
+                                  rx_solving_options *op, rx_solving_options_ind *ind,
+                                  rx_solving_options_ind *indSample) {
+  int side = rxStepCovSide(t, is_locf, idx, ind, op);
+  if (side != 0) return rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
+  const int *addl = rxAddlNoValue(ind, op, indSample);
+  bool naNo = rxNaNoValue(is_locf, ind, op);
+  if (rxLhsStop(lhs, ind, idx)) {
+    return rxStopCov(t, k, is_locf, idx, op, ind, indSample, addl, naNo);
+  }
+  return rxApproxCovData(t, k, is_locf, op, indSample, addl, naNo);
 }
 
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
@@ -1352,6 +1397,8 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   rx_solving_options *op = rx->op;
   if (!op->do_par_cov) return;
   if (ind->_update_par_ptr_in) return;
+  // read before any record time: getTime() of a dose sets _rxFlag
+  const bool lhs = ind->_rxFlag == 11;
   double t = 0.0;
   if (!rxIsNA(ind->ssTime)) {
     t = ind->ssTime;
@@ -1461,18 +1508,9 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // Get or sample id from overall ids
             indSample = rxCovSampleInd(ind, rx, k);
             // Use the same methodology as approxfun.  Don't need to reset ME
-            // because solver doesn't use the times in-between.  The donor's
-            // data times can fall inside an interval, so an adjoint method
-            // keeps reading at t (not rxAdjStepCovTime()).
-            int side = rxStepCovSide(t, is_locf, idx, ind, op);
-            double ts = rxStopCovTime(ind->_rxFlag == 11 && rxModelStopRec(ind, idx), t,
-                                      is_locf, idx, ind->cov_ptr + ind->n_all_times_orig*k,
-                                      op, ind, indSample);
-            ind->par_ptr[op->par_cov[k]-1] = (side == 0) ?
-              rxApproxCovData(ts, k, is_locf, op, indSample,
-                              rxAddlNoValue(ind, op, indSample),
-                              rxNaNoValue(is_locf, ind, op)) :
-              rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
+            // because solver doesn't use the times in-between.
+            ind->par_ptr[op->par_cov[k]-1] =
+              rxSampledCov(lhs, t, k, is_locf, idx, op, ind, indSample);
             continue;
           } else {
             indSample = ind;
@@ -1501,14 +1539,16 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           double tc = rxMidStepCovTime(rxAdjStepCovTime(t, is_locf, ind, op), is_locf, idxSample, ind, op);
           // the stop of a modeled infusion has no covariate value of its own
           // (but for a repeat with addlKeepsCov), and filling it in record
-          // order gives its dose row's: calc_lhs (_rxFlag 11) reads it by time,
-          // on the data records' times (rxStopCovTime()).  The solver has its
-          // own rules at a stop (rxStepCovSideStop()), which are not for it.
+          // order gives its dose row's: calc_lhs reads it from the data records
+          // (rxStopCov()).  The solver has its
+          // own rules at a stop (rxStepCovSideStop()), which are not for it,
+          // also when the stop has a value of its own.
           bool lagTimes = (rx->needSort & needSortAlag) != 0;
-          bool modelStop = ind->_rxFlag == 11 && rxModelStopRec(ind, idxSample) &&
+          bool lhsStop = rxLhsStop(lhs, ind, idxSample);
+          bool modelStop = lhsStop &&
             rxIsNA(rxCovRec(y, ind->ix[idxSample], ind->n_all_times_orig)) &&
             !(rx->addlKeepsCov && lagTimes);
-          int side = (!modelStop && (is_locf == 1 || is_locf == 2)) ?
+          int side = (!lhsStop && (is_locf == 1 || is_locf == 2)) ?
             rxStepCovSideStop(tc, is_locf, idxSample, ind, op) : 0;
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data
@@ -1543,8 +1583,9 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // data time impute on the data records' times (#1584).  A record
             // with no value of its own does too: filling it along the sorted
             // records would read a lagged dose at its arrival.
-            double tv = rxStopCovTime(modelStop, tc, is_locf, idxSample, y, op, ind, indSample);
-            double v = rxApproxCovData(tv, k, is_locf, op, indSample, addlI, naNo);
+            double v = modelStop ?
+              rxStopCov(tc, k, is_locf, idxSample, op, ind, indSample, addlI, naNo) :
+              rxApproxCovData(tc, k, is_locf, op, indSample, addlI, naNo);
             if (!isSameTimeOp(v, par_ptr[op->par_cov[k]-1])) ind->cacheME=0;
             par_ptr[op->par_cov[k]-1] = v;
             continue;

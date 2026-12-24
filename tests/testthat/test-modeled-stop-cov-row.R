@@ -117,18 +117,15 @@ rxTest({
 rxTest({
   test_that("a modeled stop at a data record reads the interval that ends there", {
     b <- "d/dt(cen) <- -0.002 * wt * cen\nw <- wt\nl <- lag0(w)\n"
-    m <- list(dur = rxode2(paste0("dur(cen) <- 2\n", b)),
-              rate = rxode2(paste0("rate(cen) <- 50\n", b)))
+    m <- list(dur = rxode2(paste0("dur(cen) <- 2\n", b)), rate = rxode2(paste0("rate(cen) <- 50\n", b)))
     rate <- c(dur = -2, rate = -1)
     # the infusion from 1 stops at 3, with another record inside it
-    d <- data.frame(time = 0:5, evid = c(0, 1, 0, 0, 0, 0),
-                    amt = c(0, 100, 0, 0, 0, 0), rate = 0, wt = 10 * 1:6)
+    d <- data.frame(time = 0:5, evid = c(0, 1, 0, 0, 0, 0), amt = c(0, 100, 0, 0, 0, 0), rate = 0, wt = 10 * 1:6)
     want <- list(locf = 30, nocb = 40, linear = 40, midpoint = 35)
     for (k in names(m)) {
       d$rate[2] <- rate[[k]]
       for (ci in names(want)) {
-        s <- rxSolve(m[[k]], NULL, d, covsInterpolation = ci,
-                     returnType = "data.frame")
+        s <- rxSolve(m[[k]], NULL, d, covsInterpolation = ci, returnType = "data.frame")
         expect_equal(s$l, c(0, 20, want[[ci]], 40, 50), info = paste(k, ci))
       }
     }
@@ -136,12 +133,131 @@ rxTest({
     # that dose is walked first, and the stop keeps its covariate
     m2 <- rxode2("dur(a) <- 4\ndur(b) <- 3\nd/dt(a) <- -0.1 * a\nd/dt(b) <- -0.1 * b
       w <- wt\nl <- lag0(w)")
-    d <- data.frame(time = c(0, 2, 4, 5, 7, 9), evid = c(0, 1, 0, 1, 0, 0),
-                    amt = c(0, 100, 0, 100, 0, 0), cmt = c(1, 2, 1, 1, 1, 1),
-                    rate = c(0, -2, 0, -2, 0, 0), wt = 10 * 1:6)
+    d <- data.frame(
+      time = c(0, 2, 4, 5, 7, 9),
+      evid = c(0, 1, 0, 1, 0, 0),
+      amt = c(0, 100, 0, 100, 0, 0),
+      cmt = c(1, 2, 1, 1, 1, 1),
+      rate = c(0, -2, 0, -2, 0, 0),
+      wt = 10 * 1:6
+    )
     for (ci in c("locf", "nocb", "linear", "midpoint")) {
       s <- rxSolve(m2, NULL, d, covsInterpolation = ci, returnType = "data.frame")
       expect_equal(s$l[s$time == 7], 40, info = ci)
+    }
+  })
+})
+
+rxTest({
+  stopSolve <- function(m, d, ci, ...) {
+    rxSolve(m, NULL, d, covsInterpolation = ci, returnType = "data.frame", ...)
+  }
+
+  test_that("a modeled stop reads every covariate by its own rule with alag() or f()", {
+    b <- "dur(b) <- 2\nd/dt(a) <- -0.1 * a\nd/dt(b) <- -0.1 * b
+      w1 <- wt1\nw2 <- wt2\nl1 <- lag0(w1)\nl2 <- lag0(w2)"
+    d <- data.frame(
+      time = c(0, 1, 3, 4),
+      evid = c(0, 1, 0, 0),
+      amt = c(0, 100, 0, 0),
+      cmt = c(1, 2, 1, 1),
+      rate = c(0, -2, 0, 0),
+      wt1 = c(10, 20, 40, 50),
+      wt2 = c(100, 200, 400, 500)
+    )
+    for (dose in c("alag(a) <- 0.5\n", "f(b) <- 0.5\n")) {
+      m <- rxode2(paste0(dose, b))
+      for (ci in c("locf", "midpoint")) {
+        s <- stopSolve(m, d, ci)
+        w <- c(locf = 20, midpoint = 30)[[ci]]
+        expect_equal(s$l1, c(0, w, 40), info = paste(dose, ci))
+        expect_equal(s$l2, c(0, 10 * w, 400), info = paste(dose, ci))
+      }
+    }
+  })
+
+  test_that("a zero duration stop at a subject's first record reads that record", {
+    b <- "d/dt(cen) <- -0.002 * wt * cen\nw <- wt\nl <- lag0(w)\n"
+    d <- data.frame(time = 0:2, evid = c(1, 0, 0), amt = c(100, 0, 0), rate = c(-2, 0, 0), wt = c(10, 20, 30))
+    s <- stopSolve(rxode2(paste0("dur(cen) <- 0\n", b)), d, "nocb")
+    expect_equal(s$l, c(10, 20))
+    d$rate[1] <- -1
+    s <- stopSolve(rxode2(paste0("rate(cen) <- 50\nf(cen) <- 0\n", b)), d, "nocb")
+    expect_equal(s$l, c(10, 20))
+  })
+
+  test_that("the stop of an addl repeat is not a data record of another stop", {
+    m <- rxode2("dur(a) <- 2\ndur(b) <- 2\nd/dt(a) <- -0.1 * a\nd/dt(b) <- -0.1 * b
+      w <- wt\nl <- lag0(w)")
+    d <- data.frame(
+      time = 0:4,
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(100, 100, 0, 0, 0),
+      cmt = c(2, 1, 1, 1, 1),
+      rate = c(-2, -2, 0, 0, 0),
+      ii = c(1, 0, 0, 0, 0),
+      addl = c(1, 0, 0, 0, 0),
+      wt = 10 * 1:5
+    )
+    for (keeps in c(TRUE, FALSE)) {
+      expect_equal(stopSolve(m, d, "locf", addlKeepsCov = keeps)$l[2], 30, info = paste(keeps))
+      expect_equal(stopSolve(m, d, "midpoint", addlKeepsCov = keeps)$l[2], 35, info = paste(keeps))
+    }
+  })
+
+  test_that("with addlKeepsCov a nocb repeat stop has its dose's value, as the other interpolations", {
+    m <- rxode2("dur(cen) <- 2\nd/dt(cen) <- -0.1 * cen\nw <- wt\nl <- lag0(w)")
+    d <- data.frame(
+      time = 0:6,
+      evid = c(1, rep(0, 6)),
+      amt = c(100, rep(0, 6)),
+      rate = c(-2, rep(0, 6)),
+      ii = c(3, rep(0, 6)),
+      addl = c(1, rep(0, 6)),
+      wt = 10 * 1:7
+    )
+    for (ci in c("locf", "nocb", "linear", "midpoint")) {
+      expect_equal(stopSolve(m, d, ci, addlKeepsCov = TRUE)$l[5], 10, info = ci)
+    }
+  })
+
+  test_that("a stop has the value of the data record walked before it, not of a later one", {
+    m <- rxode2("dur(a) <- 4\ndur(b) <- 3\nd/dt(a) <- -0.1 * a\nd/dt(b) <- -0.1 * b
+      w <- wt\nl <- lag0(w)")
+    d <- data.frame(
+      time = c(0, 2, 4, 5, 5, 7, 9),
+      evid = c(0, 1, 0, 1, 0, 0, 0),
+      amt = c(0, 100, 0, 100, 0, 0, 0),
+      cmt = c(1, 2, 1, 1, 1, 1, 1),
+      rate = c(0, -2, 0, -2, 0, 0, 0),
+      wt = c(10, 20, 30, 40, 45, 50, 60)
+    )
+    for (ci in c("locf", "nocb", "midpoint")) {
+      expect_equal(stopSolve(m, d, ci)$l[3], 40, info = ci)
+    }
+  })
+
+  test_that("a resampled covariate at a stop does not depend on the recipient's missing values", {
+    m <- rxode2("dur(a) <- 4\ndur(b) <- 3\nd/dt(a) <- -0.1 * a\nd/dt(b) <- -0.1 * b
+      w <- wt\nl <- lag0(w)")
+    d <- data.frame(
+      id = rep(1:2, each = 6),
+      time = c(0, 2, 4, 5, 7, 9),
+      evid = c(0, 1, 0, 1, 0, 0),
+      amt = c(0, 100, 0, 100, 0, 0),
+      cmt = c(1, 2, 1, 1, 1, 1),
+      rate = c(0, -2, 0, -2, 0, 0),
+      wt = c(10 * 1:6, 10 * 1:6 + 100)
+    )
+    d$wt[10] <- NA
+    for (ci in c("locf", "midpoint")) {
+      set.seed(1)
+      rxSetSeed(1)
+      s <- stopSolve(m, d, ci, resample = "wt")
+      # both subjects draw the first one as donor
+      expect_equal(s$w[s$id == 2], s$w[s$id == 1], info = ci)
+      expect_equal(s$l[s$id == 2], s$l[s$id == 1], info = ci)
+      expect_equal(s$l[s$id == 2 & s$time == 7], 40, info = ci)
     }
   })
 })
