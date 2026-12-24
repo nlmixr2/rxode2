@@ -113,3 +113,35 @@ rxTest({
     expect_equal(s$cen, ref$cen, tolerance = 1e-10)
   })
 })
+
+rxTest({
+  test_that("a modeled stop at a data record reads the interval that ends there", {
+    b <- "d/dt(cen) <- -0.002 * wt * cen\nw <- wt\nl <- lag0(w)\n"
+    m <- list(dur = rxode2(paste0("dur(cen) <- 2\n", b)),
+              rate = rxode2(paste0("rate(cen) <- 50\n", b)))
+    rate <- c(dur = -2, rate = -1)
+    # the infusion from 1 stops at 3, with another record inside it
+    d <- data.frame(time = 0:5, evid = c(0, 1, 0, 0, 0, 0),
+                    amt = c(0, 100, 0, 0, 0, 0), rate = 0, wt = 10 * 1:6)
+    want <- list(locf = 30, nocb = 40, linear = 40, midpoint = 35)
+    for (k in names(m)) {
+      d$rate[2] <- rate[[k]]
+      for (ci in names(want)) {
+        s <- rxSolve(m[[k]], NULL, d, covsInterpolation = ci,
+                     returnType = "data.frame")
+        expect_equal(s$l, c(0, 20, want[[ci]], 40, 50), info = paste(k, ci))
+      }
+    }
+    # a second stop at the time the next modeled dose starts: the record of
+    # that dose is walked first, and the stop keeps its covariate
+    m2 <- rxode2("dur(a) <- 4\ndur(b) <- 3\nd/dt(a) <- -0.1 * a\nd/dt(b) <- -0.1 * b
+      w <- wt\nl <- lag0(w)")
+    d <- data.frame(time = c(0, 2, 4, 5, 7, 9), evid = c(0, 1, 0, 1, 0, 0),
+                    amt = c(0, 100, 0, 100, 0, 0), cmt = c(1, 2, 1, 1, 1, 1),
+                    rate = c(0, -2, 0, -2, 0, 0), wt = 10 * 1:6)
+    for (ci in c("locf", "nocb", "linear", "midpoint")) {
+      s <- rxSolve(m2, NULL, d, covsInterpolation = ci, returnType = "data.frame")
+      expect_equal(s$l[s$time == 7], 40, info = ci)
+    }
+  })
+})
