@@ -4433,14 +4433,18 @@ struct ssRecCovScope {
   ~ssRecCovScope() { rxSsCovRec = old; ind->_update_par_ptr_in = oldIn; }
 };
 
-// Holds that record's covariates over one integration
-struct ssCovHold {
+// Holds that record's covariates and position over one integration: every
+// route runs as at the ss dose record `rec`, so lag()/lead() count records from
+// it, not from a companion or stop record sorted behind later records (#3063)
+struct ssRecHold {
   rx_solving_options_ind *ind;
-  int old;
-  ssCovHold(rx_solving_options_ind *ind_) : ind(ind_), old(ind_->recCovPos) {
+  int oldCov, oldIdx;
+  ssRecHold(rx_solving_options_ind *ind_, int rec) :
+    ind(ind_), oldCov(ind_->recCovPos), oldIdx(ind_->idx) {
     if (rxSsCovRec >= 0) ind->recCovPos = rxSsCovRec + 1;
+    ind->idx = rec;
   }
-  ~ssCovHold() { ind->recCovPos = old; }
+  ~ssRecHold() { ind->recCovPos = oldCov; ind->idx = oldIdx; }
 };
 
 static inline void solveWith1Pt(int *neq,
@@ -4456,7 +4460,7 @@ static inline void solveWith1Pt(int *neq,
                                 t_update_inis u_inis,
                                 void *ctx){
   int idid = 1;
-  ssCovHold ssCov(ind);
+  ssRecHold ssRec(ind, *i);
   // Per-individual effective neq under neqOverride; allocations are still
   // sized for op->neq, only stepping uses the smaller stride.
   int eff = rxEffNeq(ind, op);
@@ -4500,17 +4504,12 @@ static inline void solveSSCycle(int *neq,
   bool hasCmt = cmt >= 0 && cmt < op->neq + op->extraCmt;
   double tlast = ind->tlast;
   double tlastS = hasCmt ? ind->tlastS[cmt] : 0.0;
-  // lag()/lead() count records from the ss dose record (*i), also in the part of
-  // the cycle after the infusion's stop, which sorts behind later records (#3063)
-  int idx = ind->idx;
-  ind->idx = *i;
   ind->tlast = ind->curShift;
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
   solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                xout, xp, id, i, nx, istate, op, ind, u_inis, ctx);
   ind->tlast = tlast;
   if (hasCmt) ind->tlastS[cmt] = tlastS;
-  ind->idx = idx;
 }
 
 //' This function is used to check if the steady state can be handled
