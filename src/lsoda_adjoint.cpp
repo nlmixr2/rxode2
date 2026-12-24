@@ -4074,7 +4074,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           I.haveWsFC = lagCmt >= 0 && I.makeLagForce(cSub, ind, op, R.head->rec, lagCmt, 0, 0.0,
             std::vector<size_t>(1, R.head->rec.nStep()), f, scr, I.wsFC);
           // (the start holds the first dose, unless it was reset, and with it that dose's f() term)
-          if (I.wsFCmt >= 0 && !(I.wsFCmt < (int)S.search.current.size() && S.search.current[I.wsFCmt])) I.wsFCmt = -1;
+          I.wsFCmt = rk4sSsHeld(I.wsFCmt, S.search.current);
         }
         auto reset = [&]() { R.W.clear(); used = 0; keep = true; return true; };
         return R.way.follow(op, from, D.data(), nBase, rate, R.unB, S.y0, next, reset);

@@ -10201,6 +10201,10 @@ static bool rk4sSsCopy(int c) {
   for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) if (t[k] == c + 1) return true;
   return false;
 }
+// c when the start of a search holds the first dose into c (cur: the states it did not reset), else -1
+static int rk4sSsHeld(int c, const std::vector<char> &cur) {
+  return c >= 0 && c < (int)cur.size() && cur[c] ? c : -1;
+}
 // A path runs after the solve: no infusion on, and a failed step is not the subject's
 struct rk4sSsPathScope {
   rx_solving_options_ind *ind; std::vector<double> ir; int rc, err;
@@ -10835,7 +10839,7 @@ struct rk4sSsIc {
     P.haveF = makeLagForce(cSub, ind, op, H.rec, lagCmt, 0, 0.0, std::vector<size_t>(1, H.rec.nStep()), f, Ascratch,
                            P.F);
     P.fCmt = -1;
-    const int held = lagCmt >= 0 && lagCmt < nBase && E.search.current[lagCmt] ? lagCmt : -1;
+    const int held = rk4sSsHeld(lagCmt, E.search.current);
     for (int k = 0; k < nBase; ++k) {
       backPeriod(P, -1, nu[k], mu[k]);
       addFTerm(1, held, E.lagAmtRaw, nu[k], mu[k]);
