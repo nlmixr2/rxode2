@@ -1667,10 +1667,11 @@ extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
   return moves;
 }
 
-// covsInterpolation = "locf": an interval is solved with the parameters of the record
-// before it, so rxode2lincmt takes that record's derivatives there (slot 155)
+// The covariates an interval is solved with, for rxode2lincmt, which takes that record's derivatives there (slot
+// 155): 1 those of the record before it (covsInterpolation = "locf"), 0 of the record at its end ("nocb"), 2 between
+// the two ("linear", "midpoint"; the smooth ones)
 extern "C" int rxode2LinCmtLocf(rx_solving_options *op) {
-  return op->is_locf == 1;
+  return op->is_locf == 1 ? 1 : (op->is_locf == 2 ? 0 : 2);
 }
 
 extern "C" int rxNDydtForceG;
