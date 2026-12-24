@@ -19,6 +19,7 @@ rxTest({
     durEqIi = list(txt = .dur, p = c(.p, ld = log(12)), rate = -2),
     dur2Ii = list(txt = .dur, p = c(.p, ld = log(24)), rate = -2),
     rate = list(txt = .rate, p = c(.p, lr = log(6)), rate = -1),
+    rateEqIi = list(txt = .rate, p = c(.p, lr = log(100 / 12)), rate = -1),
     durF = list(txt = paste0(.dur, .f), p = c(.p, ld = log(15), tf = 0.4), rate = -2),
     rateF = list(txt = paste0(.rate, .f), p = c(.p, lr = log(4), tf = 0.4), rate = -1)
   )
@@ -40,19 +41,28 @@ rxTest({
         et(.obs)
     }
   )
-  .methods <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")
+  .methods <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj")
   for (.cn in names(.cases)) {
     test_that(paste("a modeled ss infusion as long as ii or longer:", .cn), {
       .cs <- .cases[[.cn]]
       # the equilibrium of an infusion lasting a multiple of ii: an adaptive step
       # grows past the transient a parameter change starts, hmax resolves it
-      .hmax <- if (.cn %in% c("durEqIi", "dur2Ii")) 0.1 else NULL
-      for (.en in names(.evs)) {
+      # (liblsodaadj reverses the forward's own steps, so it needs smaller ones)
+      .mult <- .cn %in% c("durEqIi", "dur2Ii", "rateEqIi")
+      # (the first infusion of the modeled rate as long as ii ends at the later dose: the reference has a kink there)
+      .evn <- if (.cn == "rateEqIi") "ss1" else names(.evs)
+      for (.en in .evn) {
         .e <- .evs[[.en]](.cs$rate)
         .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
-        # liblsodaadj declines one as long as a multiple of ii, whose oldest infusion ends at the dose
-        .ms <- if (.cn %in% c("durEqIi", "dur2Ii")) .methods else c(.methods, "liblsodaadj")
-        for (.m in .ms) {
+        for (.m in .methods) {
+          .ls <- .m == "liblsodaadj"
+          .hmax <- if (!.mult || .m == "rk4s") {
+            NULL
+          } else if (.ls) {
+            0.001
+          } else {
+            0.1
+          }
           .a <- rxSolveAdjointRk4(
             .cs$txt,
             .e,
@@ -62,13 +72,17 @@ rxTest({
             atol = 1e-10,
             rtol = 1e-10,
             hmin = if (.m == "rk4s") 0.001 else 0,
-            hmax = if (.m == "rk4s") NULL else .hmax,
+            hmax = .hmax,
             ssAtol = 1e-13,
             ssRtol = 1e-13,
             maxSS = 50000
           )
           for (.n in names(.ref)) {
-            expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.cn, .en, .m, .n))
+            expect_lt(
+              max(abs(.a[[.n]] - .ref[[.n]])),
+              if (.ls && .mult) 1e-5 else 1e-6,
+              label = paste(.cn, .en, .m, .n)
+            )
           }
         }
       }
@@ -101,19 +115,6 @@ rxTest({
     }
   })
 
-  test_that("liblsodaadj declines a modeled ss infusion as long as a multiple of ii", {
-    .cs <- .cases$dur2Ii
-    .e <- .evs$ss1(.cs$rate)
-    .a <- suppressWarnings(rxSolveAdjointRk4(
-      .cs$txt,
-      .e,
-      params = .cs$p,
-      calcSens = names(.cs$p),
-      method = "liblsodaadj"
-    ))
-    expect_true(all(is.na(.a$rx__sens_center_BY_ld__)))
-  })
-
   test_that("liblsodaadj ends a modeled ss infusion's window at a later reset", {
     .cs <- .cases$dur15
     for (.ld in c(15, 8)) {
@@ -137,6 +138,35 @@ rxTest({
       )
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.ld, .n))
+      }
+    }
+  })
+
+  test_that("a long modeled ss infusion with dosed copies of the tangents is declined", {
+    # the steady-state solve does not carry the copies of an infusion as long as ii or longer, so their tangents are wrong
+    .b <- "cl <- exp(tcl)\nd/dt(center) <- -cl/10*center\ndur(center) <- exp(td + ed)"
+    .z <- .adjDoseZText(.b, "ed", "infusion")
+    .tobs <- c(6.7, 9, 13.3, 17, 21)
+    .ok <- function(d, ss, m) {
+      .e <- et(amt = 60, cmt = "center", rate = -2) |>
+        et(amt = 100, time = 6, cmt = "center", rate = -2, ii = 12, ss = ss) |>
+        et(.tobs)
+      .e$id <- 1L
+      suppressWarnings(rxSolveAdjointSeeded(
+        .z$txt,
+        .e,
+        c(tcl = 0.7, td = log(d), ed = 0),
+        c("tcl", "td"),
+        list(list(matrix(1, length(.tobs), 2))),
+        method = m
+      ))$ok
+    }
+    for (.ss in 1:2) {
+      expect_equal(.ok(5, .ss, "liblsodaadj"), 1L)
+      for (.d in c(12, 15)) {
+        expect_equal(.ok(.d, .ss, "liblsodaadj"), 0L, label = paste(.d, .ss))
+        # (the one-step methods decline a steady state by failing the solve)
+        expect_error(.ok(.d, .ss, "dop853s"), "could not solve")
       }
     }
   })
