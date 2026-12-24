@@ -1755,6 +1755,42 @@ static inline void _esRrEnd(double *e, int slot, int isRate, double t, double *e
     for (int m = 1; m < 8; m++) end[m] = _esRrJet(e, slot, _ES_RR_TAU)[m] + _esRrJet(e, slot, _ES_RR_Q)[m];
   }
 }
+// the entry of a modeled window's stop (K >= 0), or NULL
+static inline double *_esRrStopOf(rx_solving_options_ind *ind, int stop, int K) {
+  return (stop && K >= 0) ? _esRrStop(ind) : NULL;
+}
+// first order at a re-read infusion's stop: the event time and rate derivatives
+static inline void _esRrStopFirst(double *e, int kind_is_rate, double t, int np, double *tau, double *dr) {
+  for (int p = 0; e != NULL && p < np; p++) {
+    double end[8];
+    _esRrEnd(e, p, kind_is_rate, t, end);
+    tau[p] = end[1];
+    dr[p] = -_esRrJet(e, p, _ES_RR_R)[1];
+  }
+}
+// and second order, of pair slot `slot`
+static inline void _esRrStopPair(double *e, int slot, int isRate, double t, double *tpq, double *rpq) {
+  if (e == NULL) return;
+  double end[8];
+  _esRrEnd(e, slot, isRate, t, end);
+  *tpq = end[3];
+  *rpq = _esRrJet(e, slot, _ES_RR_R)[3];
+}
+// the first-order stop of a re-read modeled rate(): the forcing to remove, and the
+// jump without the alag() row's part
+static inline void _esRrStopRate(double *e, int p, double rate, double t, double *dR, double *jmp) {
+  if (e == NULL) return;
+  double end[8];
+  _esRrEnd(e, p, 1, t, end);
+  *dR = _esRrJet(e, p, _ES_RR_R)[1];
+  *jmp = rate * (end[1] - _esRrJet(e, p, _ES_RR_TAU)[1]);
+}
+// and of a modeled dur()
+static inline void _esRrStopDur(double *e, int p, double *dDur, double *dR) {
+  if (e == NULL) return;
+  *dDur = _esRrJet(e, p, _ES_RR_Q)[1];
+  *dR = _esRrJet(e, p, _ES_RR_R)[1];
+}
 // a modeled start: keep the dose history and forget an earlier solve's re-read
 static inline void _esOnStart(rx_solving_options_ind *ind) {
   _esOnHistRemember(ind);
@@ -2914,7 +2950,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
     double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
     double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
     _esEv3WinTables(kind, K, id, xout, tF, yT, L1, F1, Q1, L2, F2, Q2, onPos);
-    double *re = (stop && K >= 0) ? _esRrStop(ind) : NULL;
+    double *re = _esRrStopOf(ind, stop, K);
     for (int s = 0; s < n3; s++) {
       _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
                     tauS + 8 * s, gS + 8 * s, IR, re, xout);
@@ -3084,13 +3120,8 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   // first order: tau_p and the (unsigned) rate derivative r_p
   _esWin2FirstAll(kind, stop, a, af, Q, sgn, cmt, np, Fp, Lp, Qp, tau, dr);
   // the stop of a re-read infusion (_esReread()) takes its moved end and rate
-  double *re = (stop && _esWinKindK(kind) >= 0) ? _esRrStop(ind) : NULL;
-  for (int p = 0; re != NULL && p < np; p++) {
-    double end[8];
-    _esRrEnd(re, p, kind == _ES_WIN_MRATE, xout, end);
-    tau[p] = end[1];
-    dr[p] = -_esRrJet(re, p, _ES_RR_R)[1];
-  }
+  double *re = _esRrStopOf(ind, stop, _esWinKindK(kind));
+  _esRrStopFirst(re, kind == _ES_WIN_MRATE, xout, np, tau, dr);
   for (int p = 0; p < np; p++) {
     for (int q = 0; q < np2; q++) {
       int qp = _esQToP(map, ns, np, np2, q);
@@ -3100,12 +3131,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
       _esWin2Second(kind, stop, a, af, Q, Fpq[i2], Lpq[i2], Qpq[i2],
                     Fp[cmt * np + p], Fp[cmt * np + qp], Qp[cmt * np + p],
                     Qp[cmt * np + qp], &tpq, &rpq);
-      if (re != NULL) {
-        double end[8];
-        _esRrEnd(re, np + p * np2 + q, kind == _ES_WIN_MRATE, xout, end);
-        tpq = end[3];
-        rpq = _esRrJet(re, np + p * np2 + q, _ES_RR_R)[3];
-      }
+      _esRrStopPair(re, np + p * np2 + q, kind == _ES_WIN_MRATE, xout, &tpq, &rpq);
       // a dropped pair or pruned state (-1) is skipped
       _esWin2Leibniz(yp, np, np2, q, ns, p, cmt, tau[qp], dr[p], jac, post, pre);
       int c2 = _esIdx2(ns, np, np2, p, q, cmt);
@@ -3976,15 +4002,11 @@ static inline int handle_evid(int evid, int neq,
         if (_esB != NULL && _rrate != 0.0) {
           ES_AT_ON(ind, dRateEs(id, _esTOn, _esYOn, _esB));
           for (int _p = 0; _p < _np; _p++) {
-            double _dR = _esRe == NULL ? _esB[cmt * _np + _p] : _esRrJet(_esRe, _p, _ES_RR_R)[1];
-            InfusionRate[_ns + _p * _ns + cmt] -= _dR;                    // forcing removal
+            double _dR = _esB[cmt * _np + _p];
             double _jmp = -(_amtEff / _rrate) * _dR;                      // rate-boundary
             if (_esFB != NULL) _jmp += _amt0 * _esFB[cmt * _np + _p];     // F-boundary
-            if (_esRe != NULL) {   // read again: the alag() row adds the rest of d(end)
-              double _end[8];
-              _esRrEnd(_esRe, _p, 1, xout, _end);
-              _jmp = _rrate * (_end[1] - _esRrJet(_esRe, _p, _ES_RR_TAU)[1]);
-            }
+            _esRrStopRate(_esRe, _p, _rrate, xout, &_dR, &_jmp);
+            InfusionRate[_ns + _p * _ns + cmt] -= _dR;                    // forcing removal
             yp[_ns + _p * _ns + cmt] += _jmp;
           }
         }
@@ -4016,10 +4038,7 @@ static inline int handle_evid(int evid, int neq,
             for (int _p = 0; _p < _np; _p++) {
               double _esDDur = _esB[cmt * _np + _p];
               double _dR = (_esAmt * _esFB[cmt * _np + _p] + tmp * _esDDur) / _esDur;
-              if (_esRe != NULL) {   // read again while running
-                _esDDur = _esRrJet(_esRe, _p, _ES_RR_Q)[1];
-                _dR = _esRrJet(_esRe, _p, _ES_RR_R)[1];
-              }
+              _esRrStopDur(_esRe, _p, &_esDDur, &_dR);
               InfusionRate[_ns + _p * _ns + cmt] -= _dR; // forcing off
               // moving boundary: tau2 = tau1 + dur(p) moves only with the
               // duration's parameters (not F), so d(tau2)/dp = d(dur)/dp = dDur.
@@ -5228,16 +5247,9 @@ static inline void _esRereadKeep(const std::vector<double> &e, long k) {
   v.insert(v.end(), e.begin(), e.end());
 }
 
-// Follow the re-read: 1 when the sensitivities' forcing changed.  A case that
-// cannot be served stops the solve only when the rate or a derivative differs.
-static inline int _esReread(rx_solve *rx, rx_solving_options_ind *ind, const esRereadT &r,
-                            int moved, double *yp, double *InfusionRate) {
-  if (!_esOn() || _rxEsNParam <= 0) return 0;
-  rx_solving_options *op = ind->op ? ind->op : &op_global;
-  if (!_esRereadHasSens(r)) {
-    if (moved) _esMtRefuseBit(ind, op, rxExtErrEsReread);
-    return 0;
-  }
+// read the record at r.j and, when it changes the infusion, apply it
+static inline int _esRereadFollow(rx_solve *rx, rx_solving_options_ind *ind, const esRereadT &r,
+                                  int moved, double *yp, double *InfusionRate) {
   // the tables read the state with the jumps still pending
   int pend = ind->esHasPending && ind->esPendingJump != NULL;
   std::vector<double> y(yp, yp + r.neq);
@@ -5251,7 +5263,7 @@ static inline int _esReread(rx_solve *rx, rx_solving_options_ind *ind, const esR
   _esRrRead(ind, r, t, r.j, ind->timeThread[ind->ix[r.j]], y.data(), 4);
   if (!moved && !_esRereadDiffers(r, t, e.data())) return 0;
   if (!_esRereadServed(rx, ind, r)) {
-    _esMtRefuseBit(ind, op, rxExtErrEsReread);
+    _esMtRefuseBit(ind, ind->op ? ind->op : &op_global, rxExtErrEsReread);
     return 0;
   }
   std::vector<double> now((size_t)8 * t.nslot, 0.0);
@@ -5261,6 +5273,16 @@ static inline int _esReread(rx_solve *rx, rx_solving_options_ind *ind, const esR
   for (int i = _rxEsNState; pend && i < r.neq; i++) yp[i] -= ind->esPendingJump[i];
   _esRereadKeep(e, k);
   return 1;
+}
+
+// Follow the re-read: 1 when the sensitivities' forcing changed.  A case that
+// cannot be served stops the solve only when the rate or a derivative differs.
+static inline int _esReread(rx_solve *rx, rx_solving_options_ind *ind, const esRereadT &r,
+                            int moved, double *yp, double *InfusionRate) {
+  if (!_esOn() || _rxEsNParam <= 0) return 0;
+  if (_esRereadHasSens(r)) return _esRereadFollow(rx, ind, r, moved, yp, InfusionRate);
+  if (moved) _esMtRefuseBit(ind, ind->op ? ind->op : &op_global, rxExtErrEsReread);
+  return 0;
 }
 
 // Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps

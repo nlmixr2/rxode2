@@ -784,12 +784,33 @@ static inline int cslPropReadsState(int t) {
   return ret;
 }
 
-// whether every name and call line i reads is a parameter, a model variable or
-// elementary math; `known` flags the ids of the former two
-static inline int cslLineOfParams(int i, const int *known) {
+// elementary math and the protected forms the translator writes it with
+static inline int cslIsMath(const char *s, int len) {
   static const char *math[] = {"exp", "log", "sqrt", "pow", "fabs", "log1p", "expm1", "log10", "log2",
                                "Rx_pow", "Rx_pow_di", "R_pow", "R_pow_di", "_safe_log", "_safe_sqrt",
                                "_as_zero", "_safe_zero", "_div0", "if", NULL};
+  for (int f = 0; math[f] != NULL; f++) {
+    if ((int)strlen(math[f]) == len && !strncmp(s, math[f], len)) return 1;
+  }
+  return 0;
+}
+
+// the row a rate() / dur() line assigns: _rate[__DDTn__] = ...
+static inline int cslIsDoseRow(const char *s, int len) {
+  return !strncmp(s, "__DDT", 5) || (len == 5 && !strncmp(s, "_rate", 5)) ||
+    (len == 4 && !strncmp(s, "_dur", 4));
+}
+
+// whether the identifier s (len characters; call: followed by `(`) is math, or
+// names a parameter or a model variable (`known`)
+static inline int cslIdOfParams(const char *s, int len, int call, const int *known) {
+  if (call) return cslIsMath(s, len);
+  if (cslIsKeyword(s, len) || cslIsDoseRow(s, len)) return 1;
+  int v = cslId(&_csl.h, s, len, 0);
+  return v >= 0 && known[v];
+}
+
+static inline int cslLineOfParams(int i, const int *known) {
   const char *s = sbPm.line[i];
   int k = 0;
   while (s[k] != '\0') {
@@ -798,30 +819,16 @@ static inline int cslLineOfParams(int i, const int *known) {
     if (!pkTimeIdStart(s[k])) { k++; continue; }
     j = k;
     while (pkTimeIdChar(s[j])) j++;
-    int len = j - k, m = j;
+    int m = j;
     while (s[m] == ' ' || s[m] == '\t') m++;
-    if (s[m] == '(') {
-      int ok = 0;
-      for (int f = 0; math[f] != NULL && !ok; f++) ok = (int)strlen(math[f]) == len && !strncmp(s + k, math[f], len);
-      if (!ok) return 0;
-    } else if (!cslIsKeyword(s + k, len) && strncmp(s + k, "__DDT", 5) && // the assigned row
-               !(len == 5 && !strncmp(s + k, "_rate", 5)) && !(len == 4 && !strncmp(s + k, "_dur", 4))) {
-      int v = cslId(&_csl.h, s + k, len, 0);
-      if (v < 0 || !known[v]) return 0;
-    }
+    if (!cslIdOfParams(s + k, j - k, s[m] == '(', known)) return 0;
     k = j;
   }
   return 1;
 }
 
-// Are the rate() and dur() lines, with what they are computed from, functions of
-// the parameters only?
-static inline int cslModeledOfParams(void) {
-  if (cslPropReadsState(RATE) || cslPropReadsState(DUR)) return 0;
-  cslReset();
-  cslLoadInfo();
-  cslBuild();
-  if (!_csl.ok) return 0;
+// the ids of the parameters and of the variables a model line assigns
+static inline int *cslKnownIds(void) {
   int *known = cslZeros(_csl.h.n);
   for (int i = 0; i < NV; ++i) {
     if (!(tb.lh[i] > 0 && tb.lh[i] != isLHSparam)) known[_csl.nv[i]] = 1;
@@ -829,19 +836,32 @@ static inline int cslModeledOfParams(void) {
   for (int i = 0; i < _csl.n; ++i) {
     if (_csl.def[i] >= 0) known[_csl.def[i]] = 1;
   }
+  return known;
+}
+
+// do the lines of type t, with what they are computed from, read only those?
+static inline int cslTypeOfParams(int t, const int *known) {
   cslWork w;
-  int ret = 1;
-  for (int t = 0; t < 2 && ret; t++) {
-    int type = t == 0 ? RATE : DUR;
-    cslWorkInit(&w, cslOwner(type));
-    for (int i = 0; i < _csl.n; ++i) {
-      if (sbPm.lType[i] == type) cslKeepLine(&w, i);
-    }
-    cslClosure(&w);
-    for (int i = 0; i < _csl.n && ret; ++i) {
-      if (w.keep[i]) ret = cslLineOfParams(i, known);
-    }
+  cslWorkInit(&w, cslOwner(t));
+  for (int i = 0; i < _csl.n; ++i) {
+    if (sbPm.lType[i] == t) cslKeepLine(&w, i);
   }
+  cslClosure(&w);
+  for (int i = 0; i < _csl.n; ++i) {
+    if (w.keep[i] && !cslLineOfParams(i, known)) return 0;
+  }
+  return 1;
+}
+
+// Are the rate() and dur() lines functions of the parameters only?
+static inline int cslModeledOfParams(void) {
+  if (cslPropReadsState(RATE) || cslPropReadsState(DUR)) return 0;
+  cslReset();
+  cslLoadInfo();
+  cslBuild();
+  if (!_csl.ok) return 0;
+  int *known = cslKnownIds();
+  int ret = cslTypeOfParams(RATE, known) && cslTypeOfParams(DUR, known);
   cslReset();
   return ret;
 }
