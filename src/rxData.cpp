@@ -3840,6 +3840,18 @@ static int fkeepRecord(rx_solving_options_ind *ind, int i, int keepInterp) {
   return -1;
 }
 
+// The nearest value of vals[lo, hi) that is not missing, looking from id in the
+// direction dir (-1 for locf, 1 for nocb) and then the other way; vals[id] when
+// all are missing
+static double fkeepFill(const double *vals, int id, int lo, int hi, int dir) {
+  for (int side = 0; side < 2; ++side, dir = -dir) {
+    for (int k = id; k >= lo && k < hi; k += dir) {
+      if (!R_IsNA(vals[k]) && !R_IsNaN(vals[k])) return vals[k];
+    }
+  }
+  return vals[id];
+}
+
 extern "C" double get_fkeep(int col, int fid, rx_solving_options_ind *ind, int i) {
   // fid is the first data record of the id for keep
   int idx = _keepCovIdx[col];
@@ -3850,46 +3862,8 @@ extern "C" double get_fkeep(int col, int fid, rx_solving_options_ind *ind, int i
     if (raw < 0) return NA_REAL;
     int id = fid + raw;
     double val = vals[id];
-    if (R_IsNA(val) || R_IsNaN(val)) {
-      if (op->keep_interp == 1) { // locf
-        int i = id;
-        // find the previous non-NA value
-        while (i >= fid && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-          i--;
-        }
-        // if it can't be found (i < fid) find the next non-NA value;
-        // guard the index so we never dereference vals[fid-1] / past the id block
-        if (i < fid) {
-          i = id;
-          while (i < fid + ind->n_all_times_orig && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-            i++;
-          }
-          if (i >= fid + ind->n_all_times_orig) {
-            return val; // entire id block is NA
-          }
-        }
-        return vals[i];
-      } else if (op->keep_interp == 0) { // nocb
-        int i = id;
-        // find the next non-NA value
-        while (i < fid + ind->n_all_times_orig && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-          i++;
-        }
-        // if it can't be found find the previous non-NA value; guard the index
-        if (i >= fid + ind->n_all_times_orig) {
-          i = id;
-          while (i >= fid && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-            i--;
-          }
-          if (i < fid) {
-            return val; // entire id block is NA
-          }
-        }
-        return vals[i];
-      } else { // should be op->keep_interp == 2
-        // this will return NA
-        return val;
-      }
+    if (op->keep_interp != 2 && (R_IsNA(val) || R_IsNaN(val))) {
+      return fkeepFill(vals, id, fid, fid + ind->n_all_times_orig, op->keep_interp == 1 ? -1 : 1);
     }
     return val;
   }
