@@ -4466,7 +4466,7 @@ rxSolve.default <- function(
   # primal is exact and they carry no sensitivity columns.
   if (
     .ctl$method >= 200L &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+      (any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") || any(startsWith(rxModelVars(object)$lhs, "rx__adjVjp_")))
   ) {
     .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
     if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
