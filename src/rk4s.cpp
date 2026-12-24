@@ -9978,19 +9978,6 @@ static std::vector<char> rk4sSsUnread(const double *A, int n) {
   }
   return un;
 }
-// Every row, then every column of B (m x m) divided by its largest entry; false: one is zero
-static bool rk4sSsScale(std::vector<double> &B, int m) {
-  for (int pass = 0; pass < 2; ++pass) {
-    const int di = pass == 0 ? m : 1, dj = pass == 0 ? 1 : m;
-    for (int i = 0; i < m; ++i) {
-      double mx = 0.0;
-      for (int j = 0; j < m; ++j) mx = std::max(mx, fabs(B[i*di+j*dj]));
-      if (!(mx > 0.0)) return false;
-      for (int j = 0; j < m; ++j) B[i*di+j*dj] /= mx;
-    }
-  }
-  return true;
-}
 // Moves the largest entry of B's lower right block from k on to (k, k) and returns its size
 static double rk4sSsPivot(std::vector<double> &B, int m, int k) {
   int pi = k, pj = k;
@@ -9999,15 +9986,23 @@ static double rk4sSsPivot(std::vector<double> &B, int m, int k) {
   for (int i = 0; i < m; ++i) std::swap(B[i*m+k], B[i*m+pj]);
   return fabs(B[k*m+k]);
 }
-// Whether A without the states `skip` is singular: the smallest pivot, with every row and column scaled to 1 (an
-// exactly singular matrix leaves a pivot of rounding size, not 0)
+// Whether A without the states `skip` is singular: the smallest pivot, with every row and then every column of the
+// WHOLE of A scaled to 1 (an exactly singular matrix leaves a pivot of rounding size, not 0).  Scales of the part
+// itself would blow a rate that has died out (x' = -k x y with y -> 0) back up to 1
 static bool rk4sSsSingular(const double *A, int n, const std::vector<char> &skip) {
   std::vector<int> ix;
   for (int i = 0; i < n; ++i) if (!skip[i]) ix.push_back(i);
   const int m = (int)ix.size();
-  std::vector<double> B((size_t)m*m);
-  for (int i = 0; i < m; ++i) for (int j = 0; j < m; ++j) B[i*m+j] = A[ix[i]*n+ix[j]];
-  if (!rk4sSsScale(B, m)) return true;
+  std::vector<double> F(A, A + (size_t)n*n), B((size_t)m*m);
+  for (int pass = 0; pass < 2; ++pass) {
+    const int di = pass == 0 ? n : 1, dj = pass == 0 ? 1 : n;
+    for (int i = 0; i < n; ++i) {
+      double mx = 0.0;
+      for (int j = 0; j < n; ++j) mx = std::max(mx, fabs(F[i*di+j*dj]));
+      for (int j = 0; mx > 0.0 && j < n; ++j) F[i*di+j*dj] /= mx;
+    }
+  }
+  for (int i = 0; i < m; ++i) for (int j = 0; j < m; ++j) B[i*m+j] = F[ix[i]*n+ix[j]];
   for (int k = 0; k < m; ++k) {
     if (!(rk4sSsPivot(B, m, k) > 1e-10)) return true;
     for (int i = k + 1; i < m; ++i) {
