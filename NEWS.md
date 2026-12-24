@@ -695,7 +695,11 @@
 - The row of a modeled infusion's stop (`dur()` or `rate()`) showed the covariate of its dose's row instead of the one
   at the time the infusion stops (`locf`, `linear` and `midpoint`; `nocb` was right).  `lag()` of a calculated variable
   read it at the next record, and so did the `linCmt()` sensitivities of `nlmixr2est` with a covariate that changes
-  during the infusion.  It is now read by time.  The states were right and do not change.
+  during the infusion.  It is now read by time.
+- With `alag()` in the model, an infusion's stop (rate in the data too) or a lagged dose's arrival that falls at a
+  record's time showed that record's covariate, although it comes before it; calculated variables and `lag()` of them
+  now read the covariate of the interval that ends there.  With `addlKeepsCov = TRUE` (`nonmem = TRUE`) an infusion's
+  stop showed its dose's covariate instead.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
