@@ -1549,20 +1549,26 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
   return wrap(ret);
 }
 
-// Whether a record a dose expands to stops an infusion (not of a steady-state
-// dose, whose restart reads the records it expands to)
-static inline bool etTransIsStop(int evid0, int evid, double amt) {
-  int wh, cmt, wh100, whI, wh0;
-  getWh(evid0, &wh, &cmt, &wh100, &whI, &wh0);
-  if (wh0 != EVID0_REGULAR) return false;
-  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  return amt < 0 || whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
-}
-
 // The dose row of the k-th record a steady-state dose row i expands to: none
 // (-1) for the dose itself, row i for its companions
 static inline int etTransCompanionDoseRow(int k, int i) {
   return k == 0 ? -1 : i;
+}
+
+// The input row and dose row of the k-th record of an addl repeat of row i.
+// Under addlKeepsCov it takes row i's covariates, except an infusion's stop
+// record, which has none, as the stop of the dose it repeats (not for a
+// steady-state dose, whose restart reads the records it expands to)
+static inline void etTransRepeatRow(bool keeps, int k, int evid0, int evid, double amt, int i,
+                                    std::vector<int> &idxInput, std::vector<int> &doseRow) {
+  int wh, cmt, wh100, whI, wh0, whI0;
+  getWh(evid0, &wh, &cmt, &wh100, &whI0, &wh0);
+  bool regular = wh0 == EVID0_REGULAR;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  bool stop = k > 0 && regular &&
+    (amt < 0 || whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF);
+  idxInput.push_back(keeps && !stop ? i : -1);
+  doseRow.push_back(keeps && stop ? i : -1);
 }
 
 // A row that is a dose whatever its other columns hold; evidMode 0 reads
@@ -3788,14 +3794,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             recImplied.push_back(k == 0 ? 0 : 1);
             doseRow.push_back(etTransCompanionDoseRow(k, (int)i));
           } else {
-            // (an infusion's stop record has none, as the stop of the dose it repeats)
-            bool stopRec = k > 0 && etTransIsStop(ev.evid[0], ev.evid[k], ev.amt[k]);
-            idxInput.push_back(addlKeepsCov && !stopRec ? (int)i : -1);
+            etTransRepeatRow(addlKeepsCov, k, ev.evid[0], ev.evid[k], ev.amt[k], (int)i, idxInput, doseRow);
             // the dose it repeats, when it does not keep that dose's covariates
             addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
             // 2: the dose of an addl repeat (rxode2#1583)
             recImplied.push_back(k == 0 ? 2 : 1);
-            doseRow.push_back(addlKeepsCov && stopRec ? (int)i : -1);
             if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
           ndose++;

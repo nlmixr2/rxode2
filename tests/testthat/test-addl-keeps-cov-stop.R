@@ -2,12 +2,22 @@ rxTest({
   test_that("an addl repeat's infusion stop has no covariates, as a written out dose's (#3062)", {
     base <- "d/dt(dep)=-1.1*dep\nd/dt(cen)=1.1*dep-0.2*(wt/70)*cen\nf(dep)=exp(p1+0.5*wt/70)\n"
     d <- data.frame(
-      time = c(0, 5, 8, 11), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), rate = c(55, 0, 0, 0),
-      addl = c(1, 0, 0, 0), ii = c(4.17, 0, 0, 0), cmt = 1, wt = c(50, 70, 70, 60)
+      time = c(0, 5, 8, 11),
+      evid = c(1, 0, 0, 0),
+      amt = c(100, 0, 0, 0),
+      rate = c(55, 0, 0, 0),
+      addl = c(1, 0, 0, 0),
+      ii = c(4.17, 0, 0, 0),
+      cmt = 1,
+      wt = c(50, 70, 70, 60)
     )
     h <- data.frame(
-      time = c(0, 4.17, 5, 8, 11), evid = c(1, 1, 0, 0, 0), amt = c(100, 100, 0, 0, 0),
-      rate = c(55, 55, 0, 0, 0), cmt = 1, wt = c(50, 50, 70, 70, 60)
+      time = c(0, 4.17, 5, 8, 11),
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(100, 100, 0, 0, 0),
+      rate = c(55, 55, 0, 0, 0),
+      cmt = 1,
+      wt = c(50, 50, 70, 70, 60)
     )
     for (case in list(list("", 55), list("rate(dep)=55", -1), list("alag(dep)=0.3", 55))) {
       m <- rxode2(paste0(base, case[[1]]), calcSens = "p1")
