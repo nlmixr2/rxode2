@@ -10038,7 +10038,9 @@ static std::vector<char> rk4sSsRest(double *A, int n, const std::vector<char> &u
   for (int i = 0; i < n; ++i) if (rest[i]) for (int j = 0; j < n; ++j) A[(size_t)i*n+j] = i == j ? 1.0 : 0.0;
   return rest;
 }
-static bool rk4sSsAny(const std::vector<char> &x) { return std::count(x.begin(), x.end(), 0) != (std::ptrdiff_t)x.size(); }
+static bool rk4sSsAny(const std::vector<char> &x) {
+  return std::count(x.begin(), x.end(), 0) != (std::ptrdiff_t)x.size();
+}
 // The periods of the search, from its own start: y, the state at the start of each (and len, the lengths of the
 // stretches of a continuous infusion), end: the state after the last.  They are plain ones; their number is the solve's
 // own when it is known (adjSsSearch::n, time), an accelerated search (n = 0) is followed until its periods settle.
@@ -10105,7 +10107,8 @@ struct rk4sSsPath {
     return q.n > 0;
   }
   // run() to the solved state Y; if an unread state does not end there with periods left out, again with all of them.
-  // All of them from the start when one unread state reads another (rk4sSsUnread). reset(): before each try (false: failed)
+  // All of them from the start when one unread state reads another (rk4sSsUnread).
+  // reset(): before each try (false: failed)
   template <class Next, class Reset>
   bool follow(const rx_solving_options *op, const adjSsSearch &q, const double *D, int n, double rate,
               const std::vector<char> &unread, const std::vector<double> &Y, Next next, Reset reset) {
@@ -10196,29 +10199,25 @@ static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const doub
   }
   return true;
 }
-// A state that starts close to its steady state is near it after any number of periods, but its derivatives are not
-// there.  A search that maxSS cut off (!met) has them only when its periods forgot the start: M^n negligible, with
-// M = I - A of one period (A without the rest states)
-static bool rk4sSsForgot(const rx_solving_options *op, const adjSsSearch &q, const double *A, int n) {
-  if (q.met || q.time > 0.0) return true;
-  std::vector<double> B(A, A + (size_t)n*n), P(B.size()), C(B.size());
-  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
-    B[i*n+j] = (i == j ? 1.0 : 0.0) - B[i*n+j];
-    P[i*n+j] = i == j ? 1.0 : 0.0;
-  }
-  auto times = [&](std::vector<double> &X) {   // X = X B
-    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
-      C[i*n+j] = 0.0;
-      for (int k = 0; k < n; ++k) C[i*n+j] += X[i*n+k] * B[k*n+j];
-    }
-    X = C;
-  };
+// X = X B (n x n, row-major)
+static void rk4sSsTimes(std::vector<double> &X, const std::vector<double> &B, int n) {
+  std::vector<double> C(X.size(), 0.0);
+  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) for (int k = 0; k < n; ++k) C[i*n+j] += X[i*n+k] * B[k*n+j];
+  X.swap(C);
+}
+// near: the solved state is close to the steady state.  A state that starts close to it is so after any number of
+// periods, but its derivatives are not there.  A search that maxSS cut off (!met) has them only when its periods forgot
+// the start: M^n negligible, with M = I - A of one period (A without the rest states)
+static bool rk4sSsSteady(const rx_solving_options *op, const adjSsSearch &q, const double *A, int n, bool near) {
+  if (!near || q.met || q.time > 0.0) return near;
+  std::vector<double> B(A, A + (size_t)n*n), P((size_t)n*n, 0.0);
+  for (double &b : B) b = -b;
+  for (int i = 0; i < n; ++i) { B[i*n+i] += 1.0; P[i*n+i] = 1.0; }
   for (int k = q.n > 0 ? q.n : op->maxSS; k > 0; k >>= 1) {   // (accelerated: not more than maxSS)
-    if (k & 1) times(P);
-    if (k > 1) { std::vector<double> S(B); times(S); B.swap(S); }
+    if (k & 1) rk4sSsTimes(P, B, n);
+    if (k > 1) rk4sSsTimes(B, std::vector<double>(B), n);
   }
-  for (size_t i = 0; i < P.size(); ++i) if (!(fabs(P[i]) <= 1e-6)) return false;
-  return true;
+  return std::all_of(P.begin(), P.end(), [](double v) { return fabs(v) <= 1e-6; });
 }
 // Whether state c gets a copy of a split bolus: its part of the dose is not in the record of the dose itself
 static bool rk4sSsCopy(int c) {
@@ -10656,10 +10655,10 @@ struct rk4sSsIc {
     std::vector<double> d(nBase, 0.0);   // the Newton step to the steady state
     std::vector<int> piv(nBase);
     for (int i = 0; i < nBase; ++i) if (!rest[i]) d[i] = end[i] + D[i] - Y[i];
-    const bool forgot = q.byTol || rk4sSsForgot(op, q, A.data(), nBase);
+    const std::vector<double> A0(A);
     if (!luFactor(A.data(), nBase, piv.data())) return -1;
     luSolve(A.data(), nBase, piv.data(), d.data());
-    if (!q.byTol && !(forgot && rk4sSsNear(op, Y.data(), d.data(), nBase))) return 0;
+    if (!q.byTol && !rk4sSsSteady(op, q, A0.data(), nBase, rk4sSsNear(op, Y.data(), d.data(), nBase))) return 0;
     rxAdjResize(S, rowsSize(false));   // (nothing of the start is left)
     solveRows(A, piv, b, rest, S);
     return 1;
