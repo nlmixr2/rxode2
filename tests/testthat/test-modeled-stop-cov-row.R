@@ -261,3 +261,49 @@ rxTest({
     }
   })
 })
+
+rxTest({
+  # which record's covariates lag0() of a calculated variable reads at a record
+  # rxode2 adds or a lag moves
+  h <- "d/dt(a) <- -0.1*a\nd/dt(b) <- -0.1*b\nw <- wt\nl <- lag0(w)\nd/dt(e) <- l/10"
+  ci <- c("locf", "nocb", "linear", "midpoint")
+  d <- data.frame(
+    time = 0:5,
+    evid = c(0, 1, 0, 0, 0, 0),
+    amt = c(0, 100, 0, 0, 0, 0),
+    rate = c(0, -2, 0, 0, 0, 0),
+    cmt = "a",
+    wt = c(10, 20, 30, 50, 80, 120)
+  )
+  # l at t = 3, the record after the infusion's stop (2.5)
+  lag3 <- function(m, d, how, ...) {
+    r <- rxSolve(m, NULL, d, covsInterpolation = how, returnType = "data.frame", ...)
+    r$l[r$time == 3]
+  }
+
+  test_that("a modeled infusion's stop reads its record with an alag() in the model", {
+    m <- rxode2(paste0("dur(a) <- 1.5\nalag(b) <- 0.5\n", h))
+    want <- c(locf = 30, nocb = 50, linear = 40, midpoint = 40)
+    for (how in ci) {
+      expect_equal(lag3(m, d, how, nonmem = TRUE), want[[how]], info = how)
+      expect_equal(lag3(m, d, how, addlKeepsCov = TRUE, doseAtRecord = TRUE), want[[how]], info = how)
+    }
+  })
+
+  test_that("an infusion's stop or a lagged arrival at a record's time does not read that record", {
+    m <- rxode2(paste0("alag(a) <- 0.5\n", h))
+    d$time <- 0:5
+    d$wt <- c(10, 20, 30, 40, 50, 60)
+    # the bolus of time 1 arrives at time 3
+    bolus <- d
+    bolus$rate <- 0
+    m2 <- rxode2(paste0("alag(a) <- 2\n", h))
+    d$rate[2] <- 100 / 1.5
+    for (how in c("locf", "midpoint")) {
+      want <- if (how == "locf") 30 else 35
+      expect_equal(lag3(m, d, how), want, info = how)
+      expect_equal(lag3(m, d, how, nonmem = TRUE), want, info = how)
+      expect_equal(lag3(m2, bolus, how), want, info = how)
+    }
+  })
+})

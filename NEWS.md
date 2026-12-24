@@ -731,7 +731,11 @@
 - The row of a modeled infusion's stop (`dur()` or `rate()`) showed the covariate of its dose's row instead of the one
   at the time the infusion stops (`locf`, `linear` and `midpoint`; `nocb` was right).  `lag()` of a calculated variable
   read it at the next record, and so did the `linCmt()` sensitivities of `nlmixr2est` with a covariate that changes
-  during the infusion.  It is now read by time.  The states were right and do not change.
+  during the infusion.  It is now read by time.
+- With `alag()` in the model, an infusion's stop (rate in the data too) or a lagged dose's arrival that falls at a
+  record's time showed that record's covariate, although it comes before it; calculated variables and `lag()` of them
+  now read the covariate of the interval that ends there.  With `addlKeepsCov = TRUE` (`nonmem = TRUE`) an infusion's
+  stop showed its dose's covariate instead.
 - At an `evid = 4` record, `cmt(0)` reads the covariates of that record, as at an `evid = 3` record and in NONMEM.  The reset
   that the record adds had no covariate values, so `cmt(0)` took those of the record before it (`locf`) (#1587).
 
