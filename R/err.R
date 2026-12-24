@@ -1386,8 +1386,8 @@ rxErrTypeCombine <- function(oldErrType, newErrType) {
   .dotFree <- gsub("[^A-Za-z0-9]", "_", var)
   c(
     paste0("rxerr.", var),
-    paste0(c("rx.arRes.", "rx.arT.", "rx.arDt.", "rx.arNf.", "rx.arPhi."), var),
-    paste0(c("rx_arE_", "rx_arT_", "rx_arEp_", "rx_arDt_", "rx_arNf_", "rx_arPhi_"), .dotFree)
+    paste0(c("rx.arRes.", "rx.arT.", "rx.arDt.", "rx.arNf.", "rx.arPhi.", "rx.arS."), var),
+    paste0(c("rx_arO_", "rx_arS_", "rx_arE_", "rx_arT_", "rx_arEp_", "rx_arDt_", "rx_arNf_", "rx_arPhi_"), .dotFree)
   )
 }
 

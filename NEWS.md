@@ -803,6 +803,10 @@
 - `rxRestoreState_()` / `rxLoadState()` refuse a saved state of several simulations with a message.
 - `rxSolve(addDosing = TRUE)` no longer drops the row of a dose (or shows another dose's `amt`, `ii` or `rate`) when a
   modeled `dur()`/`rate()` infusion stops after a later dose starts (#3064).
+- `ar()` in a model with two or more endpoints: the previous residual of an endpoint is that of its previous
+  observation.  It was set to 0 by every record of another endpoint and by doses, so the correlation had no effect
+  (in estimation and in simulation), without a message.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
