@@ -1352,6 +1352,15 @@ static inline bool rxLhsAdded(bool lhs, rx_solving_options_ind *ind,
   return lhs && rxIsNA(ind->ssTime) && (rxStopRec(ind, pos) || rxMovedRec(ind, op, pos));
 }
 
+// Whether the added record at sorted position pos reads the data records: one a
+// lag has moved unless addlKeepsCov carries its covariates there, or a stop
+// without a value of covariate y of its own
+static inline bool rxAddedReadsData(rx_solving_options_ind *ind, rx_solving_options *op,
+                                    int pos, double *y) {
+  if (!(ind->rx ? ind->rx : &rx_global)->addlKeepsCov && rxMovedRec(ind, op, pos)) return true;
+  return rxStopRec(ind, pos) && rxIsNA(rxCovRec(y, ind->ix[pos], ind->n_all_times_orig));
+}
+
 // The sorted position of the data record at time t that runs before the added
 // record at sorted position pos, or -1; with y, a record with a value of it.
 // Only data times are looked at: a record lagged away from t sorts after the
@@ -1595,10 +1604,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // when the stop has a value of its own.
           bool lagTimes = (rx->needSort & needSortAlag) != 0;
           bool lhsAdded = rxLhsAdded(lhs, ind, op, idxSample);
-          bool readData = lhsAdded &&
-            ((!rx->addlKeepsCov && rxMovedRec(ind, op, idxSample)) ||
-             (rxStopRec(ind, idxSample) &&
-              rxIsNA(rxCovRec(y, ind->ix[idxSample], ind->n_all_times_orig))));
+          bool readData = lhsAdded && rxAddedReadsData(ind, op, idxSample, y);
           int side = (!lhsAdded && (is_locf == 1 || is_locf == 2)) ?
             rxStepCovSideStop(tc, is_locf, idxSample, ind, op) : 0;
           if (side != 0) {
