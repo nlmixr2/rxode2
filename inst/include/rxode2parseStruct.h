@@ -619,8 +619,9 @@ struct rx_solving_options_ind_s {
   int     subjConstUserN;
   // The number of solves of this subject so far (iniSubject()), by which
   // rxode2lincmt knows a new one from the output pass, a reset or a record
-  // solved again; 0 while the solve only looks at the model's rates.  It takes the padding before the next pointer, so no field
-  // moves and an installed package keeps working.
+  // solved again; 0 while the solve only looks at the model's rates.  It
+  // takes the padding before the next pointer, so no field moves and an
+  // installed package keeps working.
   unsigned int solveNo;
   // The int header of the block (RX_SC_IHEAD ints: the subject it was filled
   // for + 1, 0 = not filled; the step covariates compared per call), from the
