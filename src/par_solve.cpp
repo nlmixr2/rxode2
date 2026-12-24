@@ -4465,12 +4465,17 @@ static inline void solveSSCycle(int *neq,
   bool hasCmt = cmt >= 0 && cmt < op->neq + op->extraCmt;
   double tlast = ind->tlast;
   double tlastS = hasCmt ? ind->tlastS[cmt] : 0.0;
+  // lag()/lead() count records from the ss dose record (*i), also in the part of
+  // the cycle after the infusion's stop, which sorts behind later records (#3063)
+  int idx = ind->idx;
+  ind->idx = *i;
   ind->tlast = ind->curShift;
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
   solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                xout, xp, id, i, nx, istate, op, ind, u_inis, ctx);
   ind->tlast = tlast;
   if (hasCmt) ind->tlastS[cmt] = tlastS;
+  ind->idx = idx;
 }
 
 //' This function is used to check if the steady state can be handled
