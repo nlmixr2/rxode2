@@ -4442,6 +4442,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::copy(V, V + P.T, nu);
         ssOpen(P, R, nu);
         const size_t N = R.way.y.size();
+        std::shared_ptr<lsSsRecord> first;
         if (R.way.skip > 0.0) {   // the periods left out: the last one's increment on the unread states' costates
           const std::shared_ptr<lsSsRecord> W = record(R.way.y.back(), R.way.len.back());
           if (!W) return false;
@@ -4461,11 +4462,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           const std::shared_ptr<lsSsRecord> W = R.W.empty() ? record(R.way.y[q], R.way.len[q]) : R.W[q];
           if (!W) return false;
           back(*W, nu);
-          // (the start still holds the dose)
-          if (q == 0) W->held(S.search.current, [&](const rxAdjPerRec::Ev &E, int i) {
-            ssEntry(P, *W, E, i, nu, &muS); });
+          first = W;
         }
         if (R.head) back(*R.head, nu);
+        // (the start still holds the dose)
+        if (first) first->held(S.search.current, [&](const rxAdjPerRec::Ev &E, int i) {
+          ssEntry(P, *first, E, i, nu, &muS); });
         return true;
       };
       // f() with the solve's own things put back: the companion's values, the lhs, the regimen handoff and the rates

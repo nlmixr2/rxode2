@@ -90,18 +90,6 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
   }
 
   # a refused subject: the solve stops, and the printed reason names the record the adjoint cannot reverse
-  .expectRefused <- function(expr, label = NULL) {
-    .out <- utils::capture.output(
-      .err <- tryCatch(suppressWarnings(expr), error = function(e) e)
-    )
-    expect_s3_class(.err, "error")
-    expect_match(conditionMessage(.err), "could not solve", label = label)
-    expect_true(
-      any(grepl("cannot reverse a record", .out, fixed = TRUE)),
-      label = label
-    )
-  }
-
   test_that("a compartment switched off and on again", {
     .c <- list(
       offPeriph = et(amt = 100, cmt = "central") |>
@@ -163,17 +151,14 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
       meth = c("rk4s", "dop853s")
     )
     # switched off before the steady-state dose and never on again
-    .expectRefused(
-      rxSolveAdjointRk4(
-        .two,
-        et(amt = 50, cmt = "central") |>
-          .rec(1, "-periph") |>
-          et(time = 2, amt = 100, ii = 12, ss = 1, cmt = "central") |>
-          et(.obs),
-        params = .p2,
-        calcSens = names(.p2),
-        method = "rk4s"
-      )
+    .expectFo(
+      .two,
+      et(amt = 50, cmt = "central") |>
+        .rec(1, "-periph") |>
+        et(time = 2, amt = 100, ii = 12, ss = 1, cmt = "central") |>
+        et(.obs),
+      .p2,
+      meth = c("rk4s", "dop853s")
     )
   })
 

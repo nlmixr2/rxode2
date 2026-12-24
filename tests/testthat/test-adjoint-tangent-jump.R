@@ -760,7 +760,7 @@ rxTest({
     .r <- .tjBoth(
       paste0(sub("cl / v * cent", "cl / v * WT * cent", .tjOne, fixed = TRUE), .tjL),
       c("eta.cl", "eta.lag"),
-      c("tcl", "tlag", "eta.lag"),
+      c("tcl", "tlag", "eta.cl", "eta.lag"),
       .ev,
       tobs = .ev$time[.ev$evid == 0],
       fd = TRUE,
@@ -774,18 +774,36 @@ rxTest({
 
   test_that("a steady-state bolus whose search stops early, with and without a lag", {
     # (the search starts from a state that holds the first dose)
-    for (.x in list(.tjF, paste0(.tjF, .tjL))) {
-      .d <- c("eta.F", if (grepl("alag", .x)) "eta.lag")
+    for (.x in list(.tjF, paste0(.tjF, "\nalag(cent) <- exp(tlag)"))) {
       .r <- .tjBoth(
         paste0(.tjOne, .x),
-        .d,
-        c("tcl", "tF", .d),
+        "eta.F",
+        c("tcl", "tF", if (grepl("alag", .x)) "tlag", "eta.F"),
         .tjEv(et(amt = 50, cmt = "cent") |> et(amt = 60, time = 0.6, cmt = "cent", ss = 1, ii = 6)),
         fd = TRUE,
         fwd2 = FALSE,
         me = c(.tjM, "ros4s", "radauiia5s"),
         minSS = 2L,
         maxSS = 3L
+      )
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+    }
+  })
+
+  test_that("an accumulator next to a lagged steady-state dose with f()", {
+    # (it holds every dose of the search, also the first one)
+    for (.x in list(et(amt = 60, cmt = "cent", ss = 1, ii = 6), et(amt = 60, cmt = "cent", dur = 2, ss = 1, ii = 6))) {
+      .r <- .tjBoth(
+        paste0(.tjOne, "\nd/dt(auc) <- cent", .tjF, "\nalag(cent) <- exp(tlag)"),
+        "eta.F",
+        c("tcl", "tF", "tlag", "eta.F"),
+        .tjEv(.x),
+        fd = TRUE,
+        fwd2 = FALSE,
+        me = c(.tjM, "ros4s", "radauiia5s"),
+        minSS = 2L,
+        maxSS = 5L
       )
       expect_equal(as.integer(.r$ok), 1L)
       expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)

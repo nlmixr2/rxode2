@@ -10699,6 +10699,10 @@ struct rk4sSsIc {
       if (!stepOn(cSub, ind, op, H, 0.0, y, 0.0)) return false;
       backAll(H, Ascratch, nu, mu);
     }
+    // (the start still holds the dose)
+    E.pr.held(E.search.current, [&](const rxAdjPerRec::Ev &e, int i) {
+      for (int k = 0; k < nBase; ++k) E.te->perReverse(E.rec, e, i, nu[k], mu[k]);
+    });
     pathRows(cSub, ind, op, E, Y, unread, path, nu, mu, S);
     return true;
   }
@@ -10763,10 +10767,6 @@ struct rk4sSsIc {
       if (!stepOn(cSub, ind, op, E, rate, y, path.len[q])) return false;
       backAll(E, Ascratch, nu, mu);
     }
-    // (the start still holds the dose)
-    E.pr.held(E.search.current, [&](const rxAdjPerRec::Ev &e, int i) {
-      for (int k = 0; k < nBase; ++k) E.te->perReverse(E.rec, e, i, nu[k], mu[k]);
-    });
     return true;
   }
   // the period recorded in E transposed on every costate
