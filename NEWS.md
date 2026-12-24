@@ -718,7 +718,13 @@
   one subject) no longer overwrite each other's infusion stops of a modeled `rate()` / `dur()`, which gave wrong
   concentrations that differed from run to run (#3059).
 - Simulations with `nStud` / `nSub` of an event table with several such groups and a model with `alag()`, `f()`,
-  `rate()` or `dur()` no longer give errors or `NA`: each simulation now copies each subject's own records.
+  `rate()` or `dur()` no longer give errors or `NA`: with a modeled `rate()` / `dur()` each simulation copies each
+  subject's own records, and otherwise the simulations read the records without copies.
+- With more than one simulation, each simulation's rows now have their own `time`, `evid`, `amt` and covariate
+  values.  Those of the first simulation were repeated whenever every simulation had the same number of rows,
+  which put values at the wrong time with `mtime()`, or with `alag()` or a modeled `rate()` / `dur()` under
+  `addDosing` (#3067).
+- `rxRestoreState_()` / `rxLoadState()` refuse a saved state of several simulations with a message.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - The endpoint compartment numbers of a model that combines a multi-compartment

@@ -2489,8 +2489,14 @@ static bool rxModeledDoseRecords(const int *evid, int64_t n) {
   return false;
 }
 
+// Records in one simulation's block of own copies: each subject has a guard
+// element after its records, as rxAllocInd() gives it for the [idx+1] macros
+static inline int64_t rxOwnBlockN(const rx_solve *rx) {
+  return (int64_t)rx->nall + rx->nsub;
+}
+
 // Room for the own dose and time records of the subjects that would share them:
-// one block of rx->nall per simulation after the first, and one for the first
+// one block per simulation after the first, and one for the first
 // when its subjects share too.  false: none needed (rxAllocInd() copies them all
 // when op->indOwnAlloc)
 static bool rxOwnRecordsAlloc(rx_solve *rx, rx_solving_options *op, bool sharedSim0) {
@@ -2499,12 +2505,12 @@ static bool rxOwnRecordsAlloc(rx_solve *rx, rx_solving_options *op, bool sharedS
   int64_t blocks = (int64_t)rx->nsim - 1 + (sharedSim0 ? 1 : 0);
   if (op->indOwnAlloc || blocks <= 0 ||
       !rxModeledDoseRecords(_globals.gevid, _globals.gall_times_n)) return false;
-  _globals.gall_timesS = (double*)malloc(2*blocks*rx->nall*sizeof(double));
+  _globals.gall_timesS = (double*)calloc(2*blocks*rxOwnBlockN(rx), sizeof(double));
   if (_globals.gall_timesS == NULL) {
     rxSolveFree();
     (Rf_error)(_("ran out of memory"));
   }
-  _globals.gamtS = _globals.gall_timesS + blocks*rx->nall;
+  _globals.gamtS = _globals.gall_timesS + blocks*rxOwnBlockN(rx);
   return true;
 }
 
@@ -6599,7 +6605,7 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
       bool sharedSim0 = (int64_t)rx->nall > _globals.gall_times_n;
       bool ownRec = rxOwnRecordsAlloc(rx, op, sharedSim0);
       for (unsigned int simNum = rx->nsim; simNum--;) {
-        unsigned int cIdx2 = rx->nall;
+        int64_t cIdx2 = rxOwnBlockN(rx);
         for (unsigned int id = rx->nsub; id--;) {
           unsigned int cid = id+simNum*rx->nsub;
           ind = &(rx->subjects[cid]);
@@ -6654,8 +6660,8 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           }
           // sim 0 comes last, so the others copy records nothing wrote to yet
           if (ownRec && (simNum || sharedSim0)) {
-            cIdx2 -= ind->n_all_times;
-            rxOwnDoseRecords(ind, (int64_t)(simNum ? simNum - 1 : rx->nsim - 1)*rx->nall + cIdx2);
+            cIdx2 -= ind->n_all_times + 1;
+            rxOwnDoseRecords(ind, (int64_t)(simNum ? simNum - 1 : rx->nsim - 1)*rxOwnBlockN(rx) + cIdx2);
           }
           int64_t eLen = (int64_t)op->neq*ind->n_all_times;
           if (op->indOwnAlloc) {
