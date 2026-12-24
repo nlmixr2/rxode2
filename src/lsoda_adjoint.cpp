@@ -1518,17 +1518,18 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
 
 // the step of a time difference at t that ends short of the next breakpoint of the covariates' interpolation (a record
 // time or a midpoint between two); onBreak: t is one (a one-sided stencil t .. t + k h)
+static void lsAdjBreakCand(double t, double cand, double *dist, bool *onBreak) {
+  double dd = fabs(cand - t);
+  if (dd <= 1e-12 * (1.0 + fabs(t))) *onBreak = true;
+  else if (dd < *dist) *dist = dd;
+}
 static void lsAdjFtStep(rx_solving_options_ind *ind, double t, double scale, double *hOut, bool *onBreakOut) {
   double h = 1e-3 * (1.0 + fabs(t)), dist = R_PosInf, tp = NA_REAL;
   bool onBreak = false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     double ti = getAllTimes(ind, ind->ix[i]);
-    double cand[2] = {ti, ISNA(tp) ? ti : 0.5 * (tp + ti)};
-    for (int c = 0; c < 2; ++c) {
-      double dd = fabs(cand[c] - t);
-      if (dd <= 1e-12 * (1.0 + fabs(t))) onBreak = true;
-      else if (dd < dist) dist = dd;
-    }
+    lsAdjBreakCand(t, ti, &dist, &onBreak);
+    lsAdjBreakCand(t, ISNA(tp) ? ti : 0.5 * (tp + ti), &dist, &onBreak);
     tp = ti;
   }
   *hOut = std::min(h, scale * dist); *onBreakOut = onBreak;
