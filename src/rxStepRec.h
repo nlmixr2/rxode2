@@ -41,10 +41,16 @@ struct rxStepRec {
   std::vector<rxStepSeg> seg;
   std::unique_ptr<rxStepAux> aux;
   bool auxOn = false;                     // this record's solver fills aux (the buffer may hold an earlier solver's)
+  // the point and solver the record was made at (rxStepRecKey); 0 / empty: none given, so it is never handed out
+  int method = 0;
+  std::vector<double> key;
+  bool keyIs(int m, const double *k_, size_t n) const {
+    return method != 0 && method == m && key.size() == n && std::memcmp(key.data(), k_, n * sizeof(double)) == 0;
+  }
   void clear() {
     ac = sn0 = jc = kc = tj = tk = 0; sx0 = 0.0;
     t0.clear(); h.clear(); a.clear(); J.clear(); k.clear(); kEnd.clear(); yEnd.clear(); yStart.clear(); sy0.clear();
-    seg.clear(); bad = auxOn = false; if (aux) aux->clear();
+    seg.clear(); bad = auxOn = false; if (aux) aux->clear(); method = 0; key.clear();
   }
   size_t nStep() const { return kEnd.empty() ? h.size() : kEnd.size(); }
   // every segment has its start and end state (n wide) stored, and the extras are one block per step (jc, kc: the
@@ -63,7 +69,7 @@ struct rxStepRec {
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
                 yStart.capacity() + sy0.capacity()) +
-           kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg) + (aux ? aux->bytes() : 0);
+           key.capacity() * 8 + kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg) + (aux ? aux->bytes() : 0);
   }
 };
 // Replay of a kept record into the backward driver's own record (dst: s, nq, t0, h, a, J, k), a segment per solver call
@@ -107,7 +113,10 @@ struct rxStepReplay {
   bool complete() const { return R != nullptr && !failed && miss == 0 && taken > 0; }
 };
 // the subject's kept record (est's inner solve wrote it, the gradient's solve replays it): null when none may be used
-rxStepRec *rxStepKeepGet(int sub);
+// or it was made by another method or at another point (key: the parameters, tolerances and sizes of the solve)
+rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n);
+// the bytes the kept records hold (memory estimate)
+size_t rxStepKeptBytes(void);
 void rxStepKeepSpend(int sub, bool replayed);
 // the record of a solve opened with rxStepRecBegin that nobody keeps (an adjoint's interval solve), null on failure
 const rxStepRec *rxStepScratchEnd(bool ok);
@@ -120,11 +129,15 @@ void rxStepRecTrialJK(void *h, size_t nJ, size_t nk, double **J, double **k);
 void rxStepRecAccept(void *h, double t, double dt);
 void rxStepRecSegBegin(void *h, double x0, const double *y, int n);   /* y: the n states of the whole state vector */
 void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok);
+void rxStepRecKey(void *h, int method, const double *key, int n);   /* a record without one is never replayed */
 void rxStepRecEnd(int sub, int ok);
 int rxStepRecWant(void);                  /* est asked this thread's solve to keep its record: base states, else 0 */
 void rxStepKeepCtl(int what, int sub, const int *lay);
 int rxStepKeepAsk(int what, int sub);
 #ifdef __cplusplus
 }
+// closes the thread's record at the end of the scope, also when the solve throws: declared after rxStepRecBegin, it
+// does nothing when rxStepRecEnd was reached
+struct rxStepRecScope { ~rxStepRecScope() { rxStepRecEnd(-1, 0); } };
 #endif
 #endif
