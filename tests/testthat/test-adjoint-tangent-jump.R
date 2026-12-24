@@ -749,6 +749,29 @@ rxTest({
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
   })
 
+  test_that("a lag with an eta and a linear covariate, in data whose time starts again", {
+    .ev <- data.frame(
+      time = c(0, 0.9, 5, 0, 0, 0.4, 0.9, 2.45, 6.3),
+      evid = c(1, 0, 0, 3, 1, 0, 0, 0, 0),
+      amt = c(100, 0, 0, 0, 60, 0, 0, 0, 0),
+      cmt = "cent",
+      WT = c(0.7, 0.8, 1.4, 0.9, 0.9, 1, 1.05, 1.3, 1.6)
+    )
+    .r <- .tjBoth(
+      paste0(sub("cl / v * cent", "cl / v * WT * cent", .tjOne, fixed = TRUE), .tjL),
+      c("eta.cl", "eta.lag"),
+      c("tcl", "tlag", "eta.lag"),
+      .ev,
+      tobs = .ev$time[.ev$evid == 0],
+      fd = TRUE,
+      fwd2 = FALSE,
+      me = c(.tjM, "ros4s", "radauiia5s"),
+      covsInterpolation = "linear"
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+  })
+
   test_that("a steady-state bolus whose search stops early, with and without a lag", {
     # (the search starts from a state that holds the first dose)
     for (.x in list(.tjF, paste0(.tjF, .tjL))) {

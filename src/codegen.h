@@ -202,7 +202,8 @@ static inline void printParamLags(char *buf, int *j, int i) {
   doDot(&sbOut, buf);
   sAppendN(&sbOut, "\n#define rxCovSlope_", 20);
   doDot(&sbOut, buf);
-  sAppend(&sbOut, "(n) _rxCovSlopeP(t, _cSub, _solveData, (&_solveData->subjects[_cSub])->idx, %d, (n))\n", *j);
+  sAppend(&sbOut, "(n) _rxCovSlopeP(t - _solveData->subjects[_cSub].curShift, _cSub, _solveData, "
+          "(&_solveData->subjects[_cSub])->idx, %d, (n))\n", *j);
 
   sAppendN(&sbOut, "#undef diff_", 12);
   doDot(&sbOut, buf);
