@@ -11702,10 +11702,10 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         rk4s_eval_jac(at, cSub, rec.t0[nn] + Tm.c[i]*P.h, &rec.a[P.aOff + (size_t)i*n], n, np, fxOff, fpOff,
                       Ascratch.data(), eff, &P.FX[i*nfx], &P.FP[i*nfp]);
         if (i > 0 || !Tm.rosenbrock || jpOff < 0) continue;
-        P.Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff] + njp);
+        rxMemAssign(adjointSweep, P.Jp, &ind->lhs[jpOff], &ind->lhs[jpOff] + njp);
         rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jp.data(), n, (size_t)n*np);
         if (jyOff < 0) continue;
-        P.Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff] + njy);
+        rxMemAssign(adjointSweep, P.Jy, &ind->lhs[jyOff], &ind->lhs[jyOff] + njy);
         rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jy.data(), n, (size_t)n*n);
       }
       if (Tm.rosenbrock && rksHasFt(Tm)) {

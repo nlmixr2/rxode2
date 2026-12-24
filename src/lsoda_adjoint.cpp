@@ -1978,7 +1978,7 @@ struct lsWinSums {
   std::vector<One> w;
   // T: the length of the vectors; idx(k, c, fn): fn(i, f) for each entry i of them that state c of set k reads
   template <class Idx> void init(rxAdjRecList &jl, int nSet, int T, Idx &&idx) {
-    if (!jl.live.empty()) w.resize(jl.W.size());
+    if (!jl.live.empty()) rxMemResize(adjointSweep, w, jl.W.size());
     for (int l : jl.live) if (!jl.W[l].per) {
       std::vector<char> on(T, 0);
       jl.eachSum(jl.W[l], nSet, [&](double &, int k, int c) { idx(k, c, [&](size_t i, double) { on[i] = 1; }); });
