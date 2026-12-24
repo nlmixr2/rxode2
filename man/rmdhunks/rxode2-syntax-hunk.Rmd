@@ -146,16 +146,17 @@ assigned, or used as a state but can be accessed in the rxode2 code:
 -   `amt`
 -   `dur`
 -   `rate`
--   `Rprintf`
--   `print`
--   `printf`
--   `id`
+-   `id` (only in comparisons, like `id == "1"`)
 
 However the following variables are cannot be used in a model
 specification:
 
 -   `evid`
 -   `ii`
+
+The names `print`, `printf` and `Rprintf` are also reserved. They are not
+event table items or variables, but statements that print while the model
+is solved, for example `printf("central: %f\n", central)`.
 
 Sometimes rxode2 generates variables that are fed back to rxode2.
 Similarly, nlmixr2 generates some variables that are used in nlmixr

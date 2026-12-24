@@ -463,10 +463,7 @@ assigned, or used as a state but can be accessed in the rxode2 code:
 \item \code{amt}
 \item \code{dur}
 \item \code{rate}
-\item \code{Rprintf}
-\item \code{print}
-\item \code{printf}
-\item \code{id}
+\item \code{id} (only in comparisons, like \code{id == "1"})
 }
 
 However the following variables are cannot be used in a model
@@ -475,6 +472,10 @@ specification:
 \item \code{evid}
 \item \code{ii}
 }
+
+The names \code{print}, \code{printf} and \code{Rprintf} are also reserved. They are not
+event table items or variables, but statements that print while the model
+is solved, for example \code{printf("central: \%f\\n", central)}.
 
 Sometimes rxode2 generates variables that are fed back to rxode2.
 Similarly, nlmixr2 generates some variables that are used in nlmixr
