@@ -732,6 +732,23 @@ rxTest({
     )
   })
 
+  test_that("a constant steady-state infusion with an eta in its lag", {
+    .r <- .tjBoth(
+      paste0(.tjOne, .tjL),
+      c("eta.cl", "eta.lag"),
+      c("tcl", "tvm", "tlag", "eta.cl", "eta.lag"),
+      .tjEv(et(amt = 0, rate = 20, cmt = "cent", ss = 1)),
+      fd = TRUE,
+      fwd2 = FALSE,
+      me = c(.tjM, "ros4s", "radauiia5s"),
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 20000L
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
+  })
+
   test_that("a steady-state dose while a compartment is off", {
     .off <- et(amt = 100, cmt = "depot") |> et(amt = 0, time = 1, cmt = "-depot", evid = 2)
     for (.s in 1:2) {
