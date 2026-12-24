@@ -710,6 +710,11 @@
 
 ## Bug fixes
 
+- `method = "liblsoda"` with `dense = TRUE` on a `delay()` model: the solver stops at every dose it has scheduled
+  itself (steady state with a lag time), not only the first.  The record index macros had no parentheses around their
+  arguments and read before the array, so the solve could step past such a dose and fail with "could not solve the
+  system".
+
 - `method = "liblsoda"` (and `"liblsodaadj"`): a dose that restarts the solver after a stiff stretch starts with the Adams
   method and its own functional iteration, as ODEPACK does (`MITER = 0` at `ISTATE = 1`).  The chord iteration of the
   stiff method was kept, which hid the stiffness from the method switch, so the solver took Adams steps far past their
