@@ -167,6 +167,7 @@ struct lsAdjTlsT {
   std::vector<std::vector<int> > preOn;     // (and the on flags)
   rxAdjLog log;                             // the doses and resets it applied
   rxAdjLagLog lagLog;                       // its reads of alag()
+  std::unique_ptr<rxAdjRecList> jl;         // the list of them the sweep reverses (kept for its buffers)
   std::vector<double> key;                  // the solve's rxAdjSolveKey (scratch)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
@@ -315,7 +316,7 @@ static void lsKeepSetLay(const int *lay) {
 static void lsKeepFree() {   // the slots go with their size; each thread's buffers here
   rxStepKeepCtl(0, 0, NULL);
   std::lock_guard<std::mutex> lk(lsAdjThreadsMu);
-  for (lsAdjTlsT *T : lsAdjThreads) { lsKeepSlot none; lsKeepSwap(none, *T); }
+  for (lsAdjTlsT *T : lsAdjThreads) { lsKeepSlot none; lsKeepSwap(none, *T); T->jl.reset(); }
 }
 // est's control of the kept forward records: what = 0 size to sub subjects (0: the fit is over, all
 // memory of the records is freed), 1 the adjoint layout of the solve (lay,
@@ -589,6 +590,8 @@ static void lsAdjSelfCheckFlush(void) {
 // seeded sweep on adjoints of the model states alone (lsAdjX) reads its entries; the dense blocks the event
 // code of the base layout reads are filled from them (fill, dense).
 #include <deque>
+#include <list>
+#include <memory>
 #include <functional>
 #include <mutex>
 #include <atomic>
@@ -2181,7 +2184,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // The doses the solve applied and their reverse (adjTanJump.h); not with pair rows or tangent copies, nor without a
   // dosing modifier: those have the segment terms below
-  rxAdjRecList jl(rx, op, ind, nBase, tanL);
+  if (T.jl) T.jl->restart(rx, op, ind, nBase, tanL);
+  else T.jl.reset(new rxAdjRecList(rx, op, ind, nBase, tanL));
+  rxAdjRecList &jl = *T.jl;
   // (with pair rows, the intervals of the steady states only)
   if (dosMod && np > 0) jl.build(T.log, eff, _first, !(lsSeeded && rk4sAdj().pairNDir > 0));
   else jl.periods(T.log);
@@ -4168,26 +4173,24 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const int T = P.T, sN = Tb.s;
         rxMemAssign(adjointSweep, ssYb, T, 0.0); rxMemAssign(adjointSweep, ssAb, T, 0.0);
         rxMemAssign(adjointSweep, ssKb, (size_t)sN * T, 0.0);
-        double *Yb = ssYb.data(), *ab = ssAb.data();
+        double *Yb = ssYb.data(), *ab = ssAb.data(), *K = ssKb.data();
         const bool input = mq != NULL && Q != NULL && nRun != 0 && jl.perLive(*Q);   // (an infusion that moves runs)
         for (size_t nn = std::min(R->nStep(), sHi); nn >= sLo + 1; --nn) {
           const size_t ns = nn - 1; const double h = R->h[ns];
           for (int c = 0; c < T; ++c) Yb[c] = nu[c];
           for (int i = 0; i < sN; ++i) {
-            double *kb = &ssKb[(size_t)i * T]; const double hb = h * Tb.b[i];
+            double *kb = K + (size_t)i * T; const double hb = h * Tb.b[i];
             for (int c = 0; c < T; ++c) kb[c] = hb * nu[c];
           }
           for (int i = sN - 1; i >= 0; --i) {
-            const double *Js = Jt + (ns * sN + i) * strd, *kb = &ssKb[(size_t)i * T];
+            const double *Js = Jt + (ns * sN + i) * strd, *kb = K + (size_t)i * T, *Ai = &Tb.A[i * sN];
             jtX(P, kb, Js, ab);
             if (mq != NULL) quadX(P, 1.0, kb, Js, *mq);
             if (input) jl.quadPer(*Q, nRun, nSet, [&](int k, int s) { return valZ(P, kb, k, s); });
             if (rows) { pr.setW(&R->a[(ns * sN + i) * (size_t)nBase]); pairQ(P, kb, 1.0, 0, pr.e1, 0, Js + nJ); }
             lsAdjAxpy(T, Yb, 1.0, ab);
-            for (int js = 0; js < i; ++js) {
-              const double aij = Tb.A[i * sN + js];
-              if (aij != 0.0) lsAdjAxpy(T, &ssKb[(size_t)js * T], h * aij, ab);
-            }
+            double *kj = K;
+            for (int js = 0; js < i; ++js, kj += T) if (Ai[js] != 0.0) lsAdjAxpy(T, kj, h * Ai[js], ab);
           }
           for (int c = 0; c < T; ++c) nu[c] = Yb[c];
         }
@@ -4839,7 +4842,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       // the record of an ss = 1 dose that another one of the same time replaced (rec: its record in the data); without
       // its snapshot the costates are NaN
-      std::deque<std::pair<int, lsSsRecord> > ssOldRecs;
+      std::list<std::pair<int, lsSsRecord> > ssOldRecs;
       auto ssOldRec = [&](int rec) -> lsSsRecord * {
         for (std::pair<int, lsSsRecord> &o : ssOldRecs) if (o.first == rec) return &o.second;
         ssOldRecs.emplace_back();

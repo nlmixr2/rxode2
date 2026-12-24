@@ -394,6 +394,16 @@ struct rxAdjRecList {
   rxAdjRecList(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
                const rxAdjTanLay &L_) :
     rx(rx_), op(op_), ind(ind_), nBase(nBase_), L(L_) {}
+  // the same for another subject, with the buffers of this one
+  void restart(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
+               const rxAdjTanLay &L_) {
+    rx = rx_; op = op_; ind = ind_; nBase = nBase_; L = L_;
+    winOk = copies = false; bad = why = NULL; first = runAt = -1; set0 = 0;
+    R.clear(); W.clear(); ss.clear(); P.clear(); runs.clear();
+    for (std::vector<int> *v : {&order, &placeOf, &live, &run, &stopOf, &pos}) v->clear();
+    for (std::vector<double> *v : {&y, &ym, &yp, &fm, &df, &this->v, &G, &JM, &JP, &ft, &lag.none}) v->clear();
+    lag.row.clear(); lag.etaClock = false;
+  }
   bool takes(int i) const { return i >= 0 && i < (int)R.size() && R[i].c >= 0 && (winOk || R[i].per); }
   int ni(int i) const { return i == first ? 1 : 2; }
 
