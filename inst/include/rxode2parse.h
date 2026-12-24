@@ -27,7 +27,9 @@
 #define getDoseP1(ind, idx) ((idx) >= 0 ? (ind)->dose[(idx)+1] : (ind)->extraDoseDose[-(idx)])
 #define getDoseM1(ind, idx) ((idx) >= 0 ? (ind)->dose[(idx)-1] : (ind)->extraDoseDose[-2-(idx)])
 
-#define setDoseP1(ind, idx, val) if ((idx) >= 0){(ind)->dose[(idx)+1] = (val);} else {(ind)->extraDoseDose[-(idx)] = (val);}
+#define setDoseP1(ind, idx, val) \
+  if ((idx) >= 0){(ind)->dose[(idx)+1] = (val);} \
+  else {(ind)->extraDoseDose[-(idx)] = (val);}
 
 #define getIi(ind, idx) ((idx) >= 0 ? (ind)->ii[(idx)] : 0.0)
 #define getIiP1(ind, idx) ((idx) >= 0 ? (ind)->ii[(idx)+1] : 0.0)
@@ -45,7 +47,9 @@
 #define getAllTimesP1(ind, idx) ((idx) >= 0 ? (ind)->all_times[(idx)+1] : (ind)->extraDoseTime[-(idx)])
 #define getAllTimesM1(ind, idx) ((idx) >= 0 ? (ind)->all_times[(idx)-1] : (ind)->extraDoseTime[-2-(idx)])
 
-#define setAllTimesP1(ind, idx, val) if ((idx) >= 0) {(ind)->all_times[(idx)+1] = (val);} else {(ind)->extraDoseTime[-(idx)] = (val);}
+#define setAllTimesP1(ind, idx, val) \
+  if ((idx) >= 0) {(ind)->all_times[(idx)+1] = (val);} \
+  else {(ind)->extraDoseTime[-(idx)] = (val);}
 #endif // __RXODE2PTR_H__
 
 #include <R.h>
