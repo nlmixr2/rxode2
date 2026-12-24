@@ -1628,6 +1628,11 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   ind->recCovPos = oRec;
 }
 
+// a covariate a dose parameter can read: not DV, CENS or LIMIT
+static inline bool rxCovOfDose(const rx_solving_options *op, int k) {
+  return op->par_cov[k] && std::find(op->obsCov, op->obsCov + 3, k + 1) == op->obsCov + 3;
+}
+
 // Does the dosing record at sorted position at read a covariate that differs from
 // its record's own on the output row where the dose acts?  A lagged dose's row
 // reads them at the landing, and doses at one time may share a read.  rxode2lincmt
@@ -1648,7 +1653,7 @@ extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
     ind->recCovPos = own ? at + 1 : 0;
     _update_par_ptr(t, ind->id, rx, at, NULL, INT_MAX);
     for (int k = 0, j = 0; k < op->ncov; ++k) {
-      if (!op->par_cov[k] || k + 1 == op->obsCov[0] || k + 1 == op->obsCov[1] || k + 1 == op->obsCov[2]) continue;
+      if (!rxCovOfDose(op, k)) continue;
       const double v = ind->par_ptr[op->par_cov[k] - 1];
       if (!own) row.push_back(v);
       else { const double r = row[j++]; if (!isSameTimeOp(v, r)) moves = 1; }  // a macro: no ++ in it

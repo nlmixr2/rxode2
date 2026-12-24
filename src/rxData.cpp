@@ -4948,6 +4948,13 @@ static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
 // approiate data structure.
 // At the same time calculate hmax per individual as well
 // in the overall population.
+// remembers where the observation's own columns sit among the covariates (op->obsCov)
+static inline void rxNoteObsCov(rx_solving_options *op, const char *name, int len, int ncov) {
+  if (len == 2 && !strncmpci(name, "DV", 2)) op->obsCov[0] = ncov + 1;
+  if (len == 4 && !strncmpci(name, "CENS", 4)) op->obsCov[1] = ncov + 1;
+  if (len == 5 && !strncmpci(name, "LIMIT", 5)) op->obsCov[2] = ncov + 1;
+}
+
 static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxControl,
                                         const Nullable<CharacterVector> &specParams,
                                         const Nullable<List> &extraArgs,
@@ -5187,9 +5194,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           if (op->cmtCov < 0 && curDfN == 3 && !strncmpci(curDf, "CMT", 3)) {
             op->cmtCov = ncov;
           }
-          if (curDfN == 2 && !strncmpci(curDf, "DV", 2)) op->obsCov[0] = ncov + 1;
-          if (curDfN == 4 && !strncmpci(curDf, "CENS", 4)) op->obsCov[1] = ncov + 1;
-          if (curDfN == 5 && !strncmpci(curDf, "LIMIT", 5)) op->obsCov[2] = ncov + 1;
+          rxNoteObsCov(op, curDf, curDfN, ncov);
           _globals.gpar_covInterp[ncov] = interp0[j] - 2;
           // CMT selects the endpoint of each record, so it is never smoothed
           if (op->cmtCov == ncov &&
