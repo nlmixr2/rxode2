@@ -289,7 +289,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // a new solve of this subject: drop diagnostics left by an earlier failure
     if (inLhs == 0) {
       rxSolveDiagClear(solveid);
-      ind->solveNo++;   // every solve starts here, whatever its method, and nothing else does (rxode2IndSolveNo())
+      if (++ind->solveNo == 0) ind->solveNo = 1;   // every solve starts here, whatever its method (rxode2IndSolveNo())
     }
     ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
     ind->op = op;
