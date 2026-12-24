@@ -6218,12 +6218,16 @@ static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
-// that scales its duration (1 for a fixed duration)
+// that scales its duration (1 for a fixed duration).  A data rate's cycles keep
+// that duration, so an f() that reads a state fails the solve: it is also read
+// without one (#2890)
 static inline double ssInfRates(rx_solving_options_ind *ind, int infB, int infE,
                                 double *yp, double *rateOn, double *rateOff) {
   if (ind->whI == EVIDF_INF_RATE) {
     *rateOn = getDose(ind, ind->idose[infB]);
     *rateOff = getDose(ind, ind->idose[infE]);
+    rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+    if (rx->needSort & needSortFState) getAmtAtRecord(ind, ind->idose[infB], 1.0, rx->ypNA);
     return getAmtAtRecord(ind, ind->idose[infB], 1.0, yp);
   }
   ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
@@ -6686,13 +6690,6 @@ void handleSS(int *neq,
       oldI = ind->whI;
       isRateDose=true;
       infBixds = infBixds2 = infFixds = ind->ixds;
-      // a data rate's cycles would keep the duration from before them when f()
-      // reads a state (#2890): read it without one, which fails the solve
-      if (oldI == EVIDF_INF_RATE && (rx->needSort & needSortFState) &&
-          ISNAN(getAmt(ind, ind->id, ind->cmt, 1.0, getAllTimes(ind, ind->idose[ind->ixds]), rx->ypNA))) {
-        badSolveExit(*i);
-        return;
-      }
       // Find the next fixed length infusion that is turned off.
       if (isSsLag) {
         ignoreDoses[nIgnoredDoses++] = infBixds;
