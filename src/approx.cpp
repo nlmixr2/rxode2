@@ -1370,6 +1370,22 @@ static inline double rxStopCov(double t, int k, int is_locf, int pos, rx_solving
   return rxApproxCovData(t, k, is_locf, op, indSample, addl, naNo);
 }
 
+// Covariate k resampled from subject indSample at sorted record idx and time t.
+// The donor's data times can fall inside an interval, so an adjoint method
+// keeps reading at t (not rxAdjStepCovTime()).
+static inline double rxSampledCov(bool lhs, double t, int k, int is_locf, int idx,
+                                  rx_solving_options *op, rx_solving_options_ind *ind,
+                                  rx_solving_options_ind *indSample) {
+  int side = rxStepCovSide(t, is_locf, idx, ind, op);
+  if (side != 0) return rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
+  const int *addl = rxAddlNoValue(ind, op, indSample);
+  bool naNo = rxNaNoValue(is_locf, ind, op);
+  if (rxLhsStop(lhs, ind, idx)) {
+    return rxStopCov(t, k, is_locf, idx, op, ind, indSample, addl, naNo);
+  }
+  return rxApproxCovData(t, k, is_locf, op, indSample, addl, naNo);
+}
+
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
@@ -1492,20 +1508,9 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // Get or sample id from overall ids
             indSample = rxCovSampleInd(ind, rx, k);
             // Use the same methodology as approxfun.  Don't need to reset ME
-            // because solver doesn't use the times in-between.  The donor's
-            // data times can fall inside an interval, so an adjoint method
-            // keeps reading at t (not rxAdjStepCovTime()).
-            int side = rxStepCovSide(t, is_locf, idx, ind, op);
-            const int *addlS = rxAddlNoValue(ind, op, indSample);
-            bool naNoS = rxNaNoValue(is_locf, ind, op);
-            if (side != 0) {
-              ind->par_ptr[op->par_cov[k]-1] =
-                rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
-            } else {
-              ind->par_ptr[op->par_cov[k]-1] = rxLhsStop(lhs, ind, idx) ?
-                rxStopCov(t, k, is_locf, idx, op, ind, indSample, addlS, naNoS) :
-                rxApproxCovData(t, k, is_locf, op, indSample, addlS, naNoS);
-            }
+            // because solver doesn't use the times in-between.
+            ind->par_ptr[op->par_cov[k]-1] =
+              rxSampledCov(lhs, t, k, is_locf, idx, op, ind, indSample);
             continue;
           } else {
             indSample = ind;
