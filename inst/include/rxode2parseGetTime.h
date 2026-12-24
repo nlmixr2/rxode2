@@ -624,8 +624,7 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   if (!modeledRereadKind(rx, MODELED_RATE) && !modeledRereadKind(rx, MODELED_DUR)) return NULL;
   if (ind->idose == NULL || ind->timeThread == NULL) return NULL;
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
-  // the primal re-read, not a jump: kept for every model while a shape is installed, as before scoping (_esOn())
-  if (_rxEsActive || op->adjoint) return NULL;
+  if (op->adjoint) return NULL;
   int raw = ind->ix[i];
   if (raw < 0 || raw >= ind->n_all_times_orig) return NULL;
   return op;
@@ -679,8 +678,8 @@ static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind
 // data record j holds on (t[j-1], t[j]], like NONMEM's R1, and any other
 // record (an addl repeat, a lagged dose) re-reads the infusion it starts from
 // the next data record.  Returns 1 when an infusion changed
-// (the timeline needs a re-sort).  Event sensitivities and the adjoint keep
-// the rate of the dose, which their d(rate)/dp forcing assumes.
+// (the timeline needs a re-sort).  The event sensitivities follow (_esReread());
+// the adjoint keeps the rate of the dose.
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
   int dataRec = 0;
@@ -697,6 +696,10 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
     ret |= moved;
+    if (j >= 0) {
+      esRereadT r = {i, j, on, cmt, kind == MODELED_RATE, ncmt, rOld, tNow};
+      ret |= _esReread(rx, ind, r, moved, yp, InfusionRate);
+    }
   }
   return ret;
 }

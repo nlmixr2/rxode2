@@ -586,6 +586,10 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrEsSsFullIi,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
+  {rxExtErrEsReread,
+   "a modeled rate() or dur() changes while its infusion runs: forward sensitivities support this at first "
+   "order, for ODE compartments and doses that are not steady state (and with nonmem = TRUE, not where "
+   "another infusion stops); keep the rate of the dose with rateAtDoseTime = TRUE / durAtDoseTime = TRUE"},
   {rxExtErrEsLagHist,
    "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) "
    "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged dose's record time and its arrival; "
