@@ -573,24 +573,28 @@ struct rxAdjRecList {
     if (kind >= 0 && !constant && !ssKnown(h.ss)) return false;
     period(h, i);
     if (constant || kind < 0 || h.ss.rate == 0.0) return flatRate(h, t, kind);
+    leaves(h, i, kind);
+    return true;
+  }
+  // an entry at the record i that the steady state adds: into c, a start (sw = 1) of the infusion opened last, or none
+  int added(int i, int c, int sw) {
+    rxAdjRec e; e.t = R[i].t; e.src = R[i].src; e.c = c; e.sw = sw; e.lag = sw > 0;
+    if (sw > 0) e.win = (int)W.size() - 1;
+    e.seq = (int)order.size();
+    order.push_back((int)R.size()); R.push_back(e);
+    return order.back();
+  }
+  // the infusions that the steady-state dose of entry i leaves running
+  void leaves(const rxAdjHit &h, int i, int kind) {
+    const double t = R[i].t;
     // One that lasts ii: the one before it ends as it starts.  The solve goes on at the constant rate and pushes no
     // such stop (it does for a longer multiple of ii), but it moves with the duration.  With a lag they meet at the
     // lagged start, where the solve does not stop: nothing moves there with the lag alone
     const bool full = h.ss.full != 0, ends = full && h.ss.lag == 0.0;
     for (long n = lround(h.ss.rate / h.ss.rateOn) + ends; n > 0; --n)
       openSs(h, kind, t);
-    if (ends) {
-      rxAdjRec e; e.t = t; e.src = R[i].src;
-      e.seq = (int)order.size();
-      order.push_back((int)R.size()); R.push_back(e);
-      stopFirst(order.back(), h.c, h.ss.stop);
-    }
-    if (!full && startsNow(h, t)) {   // one of them starts at this very time, and moves with the lag
-      rxAdjRec e; e.t = t; e.src = R[i].src; e.c = h.c; e.sw = 1; e.win = (int)W.size() - 1; e.lag = true;
-      e.seq = (int)order.size();
-      order.push_back((int)R.size()); R.push_back(e);
-    }
-    return true;
+    if (ends) stopFirst(added(i, -1, 0), h.c, h.ss.stop);
+    if (!full && startsNow(h, t)) added(i, h.c, 1);   // one of them starts at this very time, and moves with the lag
   }
   // whether the regimen of h starts an infusion at the time t of the record (a lag of whole intervals) that the solve
   // did not push but left running.  (Without the lag flag, a record in classic form lands at its lagged time as a
@@ -636,7 +640,10 @@ struct rxAdjRecList {
       winOk = applied(h, i) && winOk;
     }
     if (winOk && !main) { winOk = false; bad = NULL; return; }
-    if (winOk) return;
+    if (!winOk) drop();
+  }
+  // the solve cannot be described: no entry of an infusion or a steady state, and why
+  void drop() {
     if (copies) bad = P.empty() ? NULL : "dosed copies of the tangents have no terms at a steady state";
     else if (bad == NULL) bad = "a dose the solve applied is of a kind the reversal does not know";
     W.clear(); ss.clear();
@@ -773,11 +780,13 @@ struct rxAdjRecList {
     if (why != NULL) return why;
     if (bad != NULL) return bad;
     // (the solve goes on at the constant rate: no step ends where one infusion ends and the next one starts)
-    for (const rxAdjHit &h : ss) if (h.ss.full && h.ss.lag > 0.0 && endMoves(h))
+    if (std::any_of(ss.begin(), ss.end(), [&](const rxAdjHit &h) {
+      return h.ss.full && h.ss.lag > 0.0 && endMoves(h); }))
       return "a lagged steady-state infusion as long as its interval whose end moves with a parameter has no term yet";
     if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
     if (!winOk) return "an eta in a dosing modifier with second-order rows needs dosed copies of the tangents";
-    for (const rxAdjPer &Q : P) if (Q.whole && Q.sh < 0 && etaMoves(Q.c, lag.at(Q.rec)))
+    if (std::any_of(P.begin(), P.end(), [&](const rxAdjPer &Q) {
+      return Q.whole && Q.sh < 0 && etaMoves(Q.c, lag.at(Q.rec)); }))
       return "an eta in the alag() of an ss = 2 record that lands later as a whole has no jump of the tangents yet";
     for (int i = 0; i < (int)R.size(); ++i) if (inflowOn(eng, i))
       return "an eta in the alag() of an infusion that switches on a compartment with inflow has no jump of the "
