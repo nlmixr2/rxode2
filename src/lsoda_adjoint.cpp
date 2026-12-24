@@ -1317,7 +1317,10 @@ static bool lsAdjInvInPlace(int nRun, double *M, int *piv) {
     if (!(mx > 0.0)) return false;
     if (p != k) std::swap_ranges(Mk, Mk + n, M + p * n);
     const double d = 1.0 / Mk[k];
-    for (int j = 0; j < n; ++j) Mk[j] *= d;
+    int j = 0;
+    _Pragma("GCC unroll 4") for (; j + 2 <= n; j += 2)
+      lsAdjSt<lsAdjV2>(Mk + j, lsAdjLd<lsAdjV2>(Mk + j) * (lsAdjV2{} + d));
+    if (j < n) Mk[j] *= d;
     Mk[k] = d;   // (column k of the matrix is done: it holds column k of the inverse from here)
     for (int i = 0; i < n; ++i) {
       const double f = M[i * n + k];
@@ -1326,6 +1329,31 @@ static bool lsAdjInvInPlace(int nRun, double *M, int *piv) {
       M[i * n + k] = -f * d;   // (after the row: a store before it would stall the row's paired loads)
     }
   }
+  return true;
+}
+// Mi = M', in tiles of two by two
+template <int N>
+static inline void lsAdjTranspose(int nRun, const double *__restrict__ M, double *__restrict__ Mi) {
+  const int n = N > 0 ? N : nRun;
+  int i = 0;
+  for (; i + 2 <= n; i += 2) {
+    const double *a = M + i * n, *b = a + n;
+    int j = 0;
+    _Pragma("GCC unroll 4") for (; j + 2 <= n; j += 2) {
+      const lsAdjV2 x = lsAdjLd<lsAdjV2>(a + j), y = lsAdjLd<lsAdjV2>(b + j);
+      lsAdjSt<lsAdjV2>(Mi + j * n + i, lsAdjV2{x[0], y[0]});
+      lsAdjSt<lsAdjV2>(Mi + (j + 1) * n + i, lsAdjV2{x[1], y[1]});
+    }
+    if (j < n) { Mi[j * n + i] = a[j]; Mi[j * n + i + 1] = b[j]; }
+  }
+  if (i < n) for (int j = 0; j < n; ++j) Mi[j * n + i] = M[i * n + j];
+}
+template <int N>
+static bool lsAdjInvBy(int n, double *M, double *Mi, int *piv) {
+  if (!lsAdjInvInPlace<N>(n, M, piv)) return false;
+  for (int k = n; k-- > 0;)   // the row swaps, undone as column swaps
+    if (piv[k] != k) for (int i = 0; i < n; ++i) std::swap(M[i * n + k], M[i * n + piv[k]]);
+  lsAdjTranspose<N>(n, M, Mi);
   return true;
 }
 // Mi = M^-1 by columns (Mi[j * n + i] is its entry (i, j)); M (row major) is overwritten; false: singular
@@ -1341,21 +1369,15 @@ static bool lsAdjInv(double *M, double *Mi, int n) {
   int pivS[16]; std::vector<int> pivL;
   int *piv = pivS;
   if (n > 16) { rxMemAssign(adjointSweep, pivL, n, 0); piv = pivL.data(); }
-  bool ok;
   switch (n) {
-  case 3: ok = lsAdjInvInPlace<3>(n, M, piv); break;
-  case 4: ok = lsAdjInvInPlace<4>(n, M, piv); break;
-  case 5: ok = lsAdjInvInPlace<5>(n, M, piv); break;
-  case 6: ok = lsAdjInvInPlace<6>(n, M, piv); break;
-  case 7: ok = lsAdjInvInPlace<7>(n, M, piv); break;
-  case 8: ok = lsAdjInvInPlace<8>(n, M, piv); break;
-  default: ok = lsAdjInvInPlace<0>(n, M, piv);
+  case 3: return lsAdjInvBy<3>(n, M, Mi, piv);
+  case 4: return lsAdjInvBy<4>(n, M, Mi, piv);
+  case 5: return lsAdjInvBy<5>(n, M, Mi, piv);
+  case 6: return lsAdjInvBy<6>(n, M, Mi, piv);
+  case 7: return lsAdjInvBy<7>(n, M, Mi, piv);
+  case 8: return lsAdjInvBy<8>(n, M, Mi, piv);
+  default: return lsAdjInvBy<0>(n, M, Mi, piv);
   }
-  if (!ok) return false;
-  for (int k = n; k-- > 0;)   // the row swaps, undone as column swaps
-    if (piv[k] != k) for (int i = 0; i < n; ++i) std::swap(M[i * n + k], M[i * n + piv[k]]);
-  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) Mi[j * n + i] = M[i * n + j];
-  return true;
 }
 // w_v = Mi a_v for nv vectors (n doubles each, back to back), Mi by columns: each entry's sum runs over the columns
 // kk = 0 .. n - 1 from 0.0
