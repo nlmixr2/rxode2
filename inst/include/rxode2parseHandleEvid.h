@@ -5247,6 +5247,24 @@ static inline void _esRereadKeep(const std::vector<double> &e, long k) {
   v.insert(v.end(), e.begin(), e.end());
 }
 
+// whether the record at r.j gives other derivatives of rate()/dur() than the
+// dose's record does
+static inline int _esRereadTablesDiffer(rx_solving_options_ind *ind, const esRereadT &r, double *yp) {
+  esRrTab t;
+  _esRrOrders(t, ind->id, r.tNow, yp, r.neq);
+  int posOn = getSortedPosition(ind, r.on);
+  std::vector<double> at((size_t)8 * t.nslot, 0.0);
+  _esRrRead(ind, r, t, posOn, getAllTimes(ind, r.on), _esOnY(ind, posOn, yp, r.neq), 4);
+  for (int s = 0; s < t.nslot; s++) _esRrSlot(r, t, 2, s, r.cmt, &at[(size_t)8 * s]);
+  _esRrRead(ind, r, t, r.j, ind->timeThread[ind->ix[r.j]], yp, 4);
+  double now[8];
+  for (int s = 0; s < t.nslot; s++) {
+    _esRrSlot(r, t, 2, s, r.cmt, now);
+    if (!std::equal(now + 1, now + 8, &at[(size_t)8 * s + 1])) return 1;
+  }
+  return 0;
+}
+
 // read the record at r.j and, when it changes the infusion, apply it
 static inline int _esRereadFollow(rx_solve *rx, rx_solving_options_ind *ind, const esRereadT &r,
                                   int moved, double *yp, double *InfusionRate) {

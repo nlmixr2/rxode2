@@ -2,11 +2,12 @@
 
 ## Deprecations
 
-- Forward event sensitivities (first order) now follow a modeled `rate()` /
+- Forward event sensitivities of all orders now follow a modeled `rate()` /
   `dur()` that changes while its infusion runs (a covariate, the time or the
   state), as the plain solve does since #1586; before, a solve with sensitivities
-  (and so a fit) kept the rate of the dose.  Second and third order, steady-state
-  doses and compartments without sensitivity states stop with an error.
+  (and so a fit) kept the rate of the dose.  Where the rate changes in a
+  steady-state regimen, in a `linCmt()` compartment or, with `nonmem = TRUE`,
+  where another infusion stops, the solve stops with an error.
 
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
