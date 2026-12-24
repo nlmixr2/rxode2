@@ -50,6 +50,7 @@ struct lsAdjStep {
                               // transpose needs no special handling -- kept for the
                               // self-check to confirm switches are actually exercised.
   int seg;                    // segment index (a fresh liblsoda init starts a segment)
+  int rec = 0;                // the place of the record it ran to: of two records at one time, whose covariates it read
   // the corrector as liblsoda executed it: nIt function evaluations at the iterates it[k] (nBase each;
   // it[0] the predicted state); chord: Newton passes through the matrix P of snapshot pIdx (else
   // functional iteration)
@@ -86,6 +87,13 @@ struct lsAdjEv {
 // an infusion window's term on a segment: window w (lsAdjWin) times a
 struct lsAdjWB { int w; double a; };
 typedef std::vector<lsAdjWB, rxAdjAlloc<lsAdjWB, true> > lsAdjWBV;   // the heap kind
+// ind->idx as the solve had it, for a scope
+struct lsAdjIdx {
+  rx_solving_options_ind *ind; const int was;
+  lsAdjIdx(rx_solving_options_ind *i, int rec) : ind(i), was(i->idx) { ind->idx = rec; }
+  lsAdjIdx(const lsAdjIdx &) = delete;
+  ~lsAdjIdx() { ind->idx = was; }
+};
 struct lsAdjSeg {
   double t0, h0;              // segment start time (that of the reset, if one opened it) and its initial step h0
   double tS = 0.0;            // the solver's own time there
@@ -463,6 +471,7 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.tn = _rxC(tn);
   s.h  = _rxC(hu);
   s.nq = _rxC(nqu);
+  if (T.ind != NULL) s.rec = T.ind->idx;
   // el for the USED order from the fixed elco table (el[i] = elco[nq][i]); _rxC(el)
   // has already been reset to the next step's order by resetcoeff.
   { const double *ec = _rxC(elco)[s.nq]; for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = ec[j]; }
@@ -5087,6 +5096,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
         const lsAdjSeg &Sw = LSg[st.seg];
         const bool inf = (op->adjDrateOff >= 0 && !Sw.winR.empty()) || (op->adjDfOff >= 0 && !Sw.winF.empty());
+        const lsAdjIdx toRec(ind, st.rec);
         evalD(st.tn, st.y.data(), false);   // (the window rows are read at the dose: no blocks at the step)
         const double *Jv = sp.J();
         lsUns.clear();
@@ -5155,7 +5165,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const bool blocks = dosB && (!Sg.ev.empty() || !Sg.stopAmt.empty() || !Sg.lagRate.empty()
             || !Sg.moveAmt.empty());
         const double *dFb = blocks ? lsAdjDoseDf(cSub, ind, op, Sg, nBase, np, eff, A.data(), lhs, dF1) : NULL;
-        evalD(Sg.tS, Sg.y0.data(), blocks);
+        {
+          const lsAdjIdx toRec(ind, Sg.rec);
+          evalD(Sg.tS, Sg.y0.data(), blocks);
+        }
         const double *Jv = sp.J(), *l1 = cA.data() + (size_t)T, *l2 = cA.data() + (size_t)2 * T;
         const double h0 = Sg.h0;
         double *cr = carry.data();

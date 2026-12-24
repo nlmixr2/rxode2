@@ -8073,6 +8073,9 @@ struct rk4s_rec {
   size_t fxN = 0;
   std::vector<char> ftOn;    // Rosenbrock only: the step carried the df/dt term (a non-autonomous interval)
   double hNext = 0.0;        // adaptive Rosenbrock: the step the previous interval predicted
+  // the place of the record each step ran to (empty: no covariates): of two records at one time, whose covariates it
+  // read
+  std::vector<int> to;
   // -- composite (AutoSwitch) only: per-step method + offsets (variable s per step) --
   int composite = 0;
   std::vector<int> method;   // per-step method code (rksGetTableau input)
@@ -8088,7 +8091,7 @@ struct rk4s_rec {
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
-  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); ftOn.clear(); method.clear();
+  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); ftOn.clear(); method.clear(); to.clear();
     aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
@@ -9171,7 +9174,9 @@ static inline void rk4sZeroOffRows(const double *on, double *buf, int nBase, siz
 // off: the on flags of that snapshot (NULL: every compartment on)
 struct rk4sCtxScope {
   rx_solving_options_ind *ind; int nb, nc; const rk4s_rec *rec = NULL; const double *off = NULL; bool act = false;
-  rk4sCtxScope(const rk4s_rec *rec_, size_t n, rx_solving_options_ind *ind_) : ind(ind_), nb(0), nc(0) {
+  const int idx;
+  rk4sCtxScope(const rk4s_rec *rec_, size_t n, rx_solving_options_ind *ind_) : ind(ind_), nb(0), nc(0), idx(ind_->idx) {
+    if (rec_ != NULL && n < rec_->to.size()) ind->idx = rec_->to[n];
     if (rec_ == NULL || rec_->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return;
     if (rec_->cxSvOn.size() != (size_t)rec_->cxNb || rec_->cxSvD.size() != rk4sDoseLen(rec_->cxNc)) return;
     size_t k = std::upper_bound(rec_->cxStep.begin(), rec_->cxStep.end(), n) - rec_->cxStep.begin();
@@ -9184,7 +9189,7 @@ struct rk4sCtxScope {
     for (int i = 0; i < nb; ++i) { ind->on[i] = on[i] != 0.0; if (on[i] == 0.0) off = on; }
     rk4sDoseSet(ind, nc, &rec->cxDose[k * rk4sDoseLen(nc)]);
   }
-  ~rk4sCtxScope() { if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i]; rk4sDoseSet(ind, nc, rec->cxSvD.data()); }
+  ~rk4sCtxScope() { ind->idx = idx; if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i]; rk4sDoseSet(ind, nc, rec->cxSvD.data()); }
 };
 
 // g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
@@ -9240,8 +9245,10 @@ static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase,
   calc_lhs(cSub, t, Ascratch, ind->lhs);
   for (int i = 0; i < nBase * nBase; ++i) fx[i] = ind->lhs[fxOff + i];
   for (int i = 0; i < nBase * np; ++i)  fp[i] = ind->lhs[fpOff + i];
-  // a switched-off compartment has d/dt = 0 (and is read as 0): its rows are zero
-  if (sc.off != NULL) for (int i = 0; i < nBase && i < sc.nb; ++i) if (sc.off[i] == 0.0) {
+  // a switched-off compartment has d/dt = 0 (and is read as 0): its rows are zero (in a steady state's interval: those
+  // of its solve, rk4sNewindScope)
+  const bool per = cx == NULL && !ISNA(ind->ssTime);
+  for (int i = 0; i < nBase; ++i) if (per ? !rk4sIsOn(ind, i) : sc.off != NULL && i < sc.nb && sc.off[i] == 0.0) {
     for (int j = 0; j < nBase; ++j) fx[i * nBase + j] = 0.0;
     for (int p = 0; p < np; ++p) fp[i * np + p] = 0.0;
   }
@@ -10308,8 +10315,11 @@ struct rk4sSsIc {
       for (int i = 0; i < sN; ++i) {
         rk4s_eval_jac(cSub, R->t0[n] + Tss.c[i]*h, &R->a[(n*sN+i)*nBase], nBase, np,
                       fxOffM, fpOffM, Ascratch.data(), effM, ind, &P.FX[(n*sN+i)*nfx], &P.FP[(n*sN+i)*nfp]);
-        if (i == 0 && jpOffM >= 0) for (int q = 0; q < nfx*np; ++q) P.Jp[n*nfx*np + q] = ind->lhs[jpOffM+q];
-        if (i == 0 && jyOffM >= 0) for (int q = 0; q < nfx*nBase; ++q) P.Jy[n*nfx*nBase + q] = ind->lhs[jyOffM+q];
+        auto rows = [&](std::vector<double> &J2, int off, size_t len) {   // (none of a compartment that is off)
+          for (size_t q = 0; q < nBase*len; ++q) J2[n*nBase*len + q] = rk4sIsOn(ind, (int)(q / len)) ? ind->lhs[off+q] : 0.0;
+        };
+        if (i == 0 && jpOffM >= 0) rows(P.Jp, jpOffM, (size_t)nBase*np);
+        if (i == 0 && jyOffM >= 0) rows(P.Jy, jyOffM, (size_t)nBase*nBase);
       }
       if (!P.Ftx.empty())
         rksFtJac(cSub, R->t0[n], &R->a[(n*sN)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind,
@@ -12298,6 +12308,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     }
     if (!localBadSolve){
       ind->idx = i;
+      if (adj && op->do_par_cov) rxMemResize(adjointSweep, rec.to, rec.nStep(), i);   // (the steps to this record)
       keep.record(getEvid(ind, ind->ix[i]));
       rk4sObsSnaps(adj, ind, i, op->neq + op->extraCmt, spGuard.h, coverGuard.h);
       // Record forward state-jump events for the adjoint transpose jumps, tagged
@@ -12578,17 +12589,6 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   if (adj && !localBadSolve && ind->err == 0)
     rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);
 
-  // The steady-state periods are recorded and reversed below with the on flags they were solved with (rk4sNewindScope)
-  // and
-  // without zeroing the rows of an off compartment: a steady-state record with a compartment off when it is given is an
-  // error, not a wrong value.
-  if (adj && !localBadSolve && ind->err == 0 && rec.cxOff) {
-    const bool _ssOff = std::any_of(_adjSsOn.begin(), _adjSsOn.end(), [](const adjSsOnT &o) {
-      return std::count(o.on.begin(), o.on.end(), 0.0) > 0; });
-    if (_ssOff) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
-#pragma omp atomic write
-      op->badSolve = 1; }
-  }
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
   const bool backward = adj && !localBadSolve && ind->err == 0;
   if (backward && tanWhy == NULL) tanWhy = tan.finish(rec.nStep(), doseRec, infusRec);

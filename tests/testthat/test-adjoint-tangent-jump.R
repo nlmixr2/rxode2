@@ -732,6 +732,33 @@ rxTest({
     )
   })
 
+  test_that("a steady-state dose while a compartment is off", {
+    .off <- et(amt = 100, cmt = "depot") |> et(amt = 0, time = 1, cmt = "-depot", evid = 2)
+    for (.s in 1:2) {
+      for (.d in c(0, 2)) {
+        .e <- if (.d > 0) {
+          et(.off, amt = 60, time = 2, cmt = "cent", dur = .d, ss = .s, ii = 6)
+        } else {
+          et(.off, amt = 60, time = 2, cmt = "cent", ss = .s, ii = 6)
+        }
+        .r <- .tjBoth(
+          paste0(.tjOral, .tjF),
+          .E,
+          c("tka", "tcl", "tF", .E),
+          .tjEv(.e),
+          fd = TRUE,
+          fwd2 = FALSE,
+          me = c(.tjM, "ros4s", "radauiia5s"),
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 20000L
+        )
+        expect_equal(as.integer(.r$ok), 1L)
+        expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = paste("ss", .s, "dur", .d))
+      }
+    }
+  })
+
   test_that("steady state without an eta in a modifier", {
     .ss <- .tjEv(et(amt = 30, cmt = "cent", ss = 1, ii = 6))
     .tjExpect("theta in f()", paste0(.tjOne, "\nf(cent) <- exp(tF)"), "eta.cl", c(.t0, "tF", "eta.cl"), .ss)

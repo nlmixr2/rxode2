@@ -202,7 +202,7 @@ struct rk4sTanEng : rk4sTan {
     jl.reverse(*this, i, e.t, y);
     pe = NULL;
   }
-  bool isOff(int) const { return false; }   // (a compartment that is off at a steady state is refused)
+  bool isOff(int s) const { return !rk4sIsOn(ind, s); }   // (while an interval is recorded: the flags of its solve)
   void jac(double t, const std::vector<double> &y, std::vector<double> &J) {
     rxMemAssign(adjointSweep, J, (size_t)nBase * (nBase + np), 0.0);
     std::vector<double> a(eff, 0.0);
@@ -233,7 +233,9 @@ struct rk4sTanEng : rk4sTan {
   void before(int i, std::vector<double> &y) const { y = pe != NULL ? pe->y : rec[i].y; }
   void after(int i, std::vector<double> &y) const { y = rec[rec[i].last].z; }
   bool isOff(int i, int s, bool post) const {
-    return pe == NULL && cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s));
+    if (pe == NULL) return cx.off(post ? rec[i].post : rec[i].pre, jl.L.of(s));
+    const double *on = adjSsOnAt(perR->ssIdx);
+    return on != NULL && on[jl.L.of(s)] == 0.0;
   }
   // runs g with the record of entry i current and snapshot k (on flags, dose history) on the subject
   template <class G> void at(int i, int k, G &&g) {

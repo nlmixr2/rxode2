@@ -146,6 +146,40 @@ rxTest({
     })
   }
 
+  # (rows in the order of the data: time starts again at a reset)
+  .rows <- function(...) {
+    .r <- lapply(list(...), function(x) {
+      utils::modifyList(list(time = 0, evid = 0, amt = 0, rate = 0, dur = 0, cmt = "center"), x)
+    })
+    do.call(rbind, lapply(.r, as.data.frame))
+  }
+  local({
+    .o <- function(t) list(time = t)
+    .r <- function(t) list(time = t, evid = 3)
+    .a <- list(evid = 1, amt = 95, dur = 4)
+    .b <- function(t) list(time = t, evid = 1, amt = 80, rate = 13)
+    .restart <- list(
+      "an infusion before a reset that restarts time" = .rows(.a, .o(5), .r(0), .b(2), .o(12.3)),
+      "a dose at the time of the reset" = .rows(.a, .o(5), .r(0), .b(0), .o(3), .o(12.3)),
+      "two resets in a row" = .rows(.a, .o(1), .r(5), .r(0), .b(2), .o(12.3)),
+      "a bolus at the second reset" = .rows(.a, .o(1), .r(5), .r(0), list(evid = 1, amt = 80), .o(12.3)),
+      "two restarts" = .rows(.a, .o(5), .r(0), .b(0), .o(3), .r(0), .b(2), .o(6))
+    )
+    for (.n in names(.restart)) {
+      test_that(.n, {
+        expect_lt(.err(.txtF, .restart[[.n]], .pF), 1e-6)
+        expect_lt(.err(paste0(.txtF, "\ncenter(0) <- exp(tf)"), .restart[[.n]], .pF), 1e-6)
+      })
+    }
+  })
+
+  test_that("two records of one time with different values of a linear covariate", {
+    .txt <- "linear(wt)\nd/dt(depot) <- -ka*wt*depot\nd/dt(center) <- ka*wt*depot - k*center"
+    .ev <- .rows(list(evid = 1, amt = 100, cmt = "depot"), list(time = 1), list(time = 1), list(time = 3))
+    .ev$wt <- c(1, 1.2, 1.5, 1.6)
+    expect_lt(.err(.txt, .ev, c(ka = 0.4, k = 0.2)), 1e-6)
+  })
+
   test_that("a constant infusion is one of the applied doses", {
     .ev <- et(amt = 0, rate = 3, ii = 0, ss = 1, time = 1, cmt = "center") |> .reset(5) |> .inf$dur(6, 2) |> et(.obs)
     expect_lt(.err(.txtF, .ev, .pF), 1e-6)
