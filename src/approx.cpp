@@ -1631,7 +1631,8 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
 // Does the dosing record at sorted position at read a covariate that differs from
 // its record's own on the output row where the dose acts?  A lagged dose's row
 // reads them at the landing, and doses at one time may share a read.  rxode2lincmt
-// takes d parameter / d eta of a dose from that row (slot 153).
+// takes d parameter / d eta of a dose from that row (slot 153).  DV, CENS and LIMIT
+// are an observation's columns: no dose parameter reads them.
 extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
@@ -1647,7 +1648,7 @@ extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
     ind->recCovPos = own ? at + 1 : 0;
     _update_par_ptr(t, ind->id, rx, at, NULL, INT_MAX);
     for (int k = 0, j = 0; k < op->ncov; ++k) {
-      if (!op->par_cov[k]) continue;
+      if (!op->par_cov[k] || k + 1 == op->obsCov[0] || k + 1 == op->obsCov[1] || k + 1 == op->obsCov[2]) continue;
       const double v = ind->par_ptr[op->par_cov[k] - 1];
       if (!own) row.push_back(v);
       else { const double r = row[j++]; if (!isSameTimeOp(v, r)) moves = 1; }  // a macro: no ++ in it
@@ -1659,6 +1660,12 @@ extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
   ind->idx = oIdx;
   ind->recCovPos = oRec;
   return moves;
+}
+
+// covsInterpolation = "locf": an interval is solved with the parameters of the record
+// before it, so rxode2lincmt takes that record's derivatives there (slot 155)
+extern "C" int rxode2LinCmtLocf(rx_solving_options *op) {
+  return op->is_locf == 1;
 }
 
 extern "C" int rxNDydtForceG;

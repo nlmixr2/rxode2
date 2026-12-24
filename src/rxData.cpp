@@ -5172,6 +5172,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     // linear, midpoint, spline and pchip interpolate between values
     bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf >= 3;
     op->cmtCov = -1;   // covariate index of the CMT covariate; -1 = none (single endpoint)
+    op->obsCov[0] = op->obsCov[1] = op->obsCov[2] = 0;
     for (i = dfN; i--;){
       for (j = rx->npars; j--;){
         if (pars[j] == dfNames[i]){
@@ -5186,6 +5187,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           if (op->cmtCov < 0 && curDfN == 3 && !strncmpci(curDf, "CMT", 3)) {
             op->cmtCov = ncov;
           }
+          if (curDfN == 2 && !strncmpci(curDf, "DV", 2)) op->obsCov[0] = ncov + 1;
+          if (curDfN == 4 && !strncmpci(curDf, "CENS", 4)) op->obsCov[1] = ncov + 1;
+          if (curDfN == 5 && !strncmpci(curDf, "LIMIT", 5)) op->obsCov[2] = ncov + 1;
           _globals.gpar_covInterp[ncov] = interp0[j] - 2;
           // CMT selects the endpoint of each record, so it is never smoothed
           if (op->cmtCov == ncov &&

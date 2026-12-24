@@ -198,6 +198,9 @@ typedef struct {
   int    adjDx0Off;
   /* liblsoda block solve for forward-sensitivity models (rxControl(lsodaSensBlock=)); appended last */
   int    lsodaSensBlock;
+  /* covariate index + 1 (0: none) of the DV, CENS and LIMIT covariates: an observation's own
+     columns, which no dose record has.  Appended last. */
+  int    obsCov[3];
   /* rxControl(ssReset=TRUE): an ss = 1 steady state starts from the initial
      conditions (rxode2#1728); appended last */
   int    ssReset;
