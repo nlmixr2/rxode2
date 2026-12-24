@@ -4028,9 +4028,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsSsSnap &S = *R.snap;
         if ((int)S.search.start.size() < nBase || (int)S.y0.size() < nBase) return false;
         // at the window's start another record before the dose makes the state before it not the initial one
-        if (ssAtStart && S.t == LSg[0].t0 && rk4sSsAny(S.search.current)) for (size_t e = 1; e < LSg[0].ev.size(); ++e) {
-          if (LSg[0].ev[e].type == 8 || LSg[0].ev[e].type == 9) return false;
-        }
+        if (ssAtStart && S.t == LSg[0].t0 && rk4sSsAny(S.search.current))
+          for (size_t e = 1; e < LSg[0].ev.size(); ++e)
+            if (LSg[0].ev[e].type == 8 || LSg[0].ev[e].type == 9) return false;
         rxMemAssign(adjointSweep, R.unB, nBase, 0);
         for (int c = 0; c < nBx; ++c) R.unB[c] = R.unread[xk.posOf[c]];
         double rate = 0.0;
