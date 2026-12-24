@@ -4426,7 +4426,9 @@ static inline void solveWith1Pt(int *neq,
   // sized for op->neq, only stepping uses the smaller stride.
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
-  if (neqOde == 0 && eff > 0) {
+  // below 0 for a pure linCmt() model whose override drops the carry states
+  // (indIsPureLinCmt()): no ODEs, and ind_linCmt() brings no solver context
+  if (neqOde <= 0 && eff > 0) {
     if (!isSameTime(xout, xp)) {
       preSolve(op, ind, xp, xout, yp);
       linSolve(neq, ind, yp, &xp, xout);
