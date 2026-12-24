@@ -223,6 +223,7 @@ const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs);
 // slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
 double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
 double rxode2IndIi(rx_solving_options_ind *ind, int raw);
+unsigned int rxode2IndSolveNo(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
 // subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
 // record) and returns 0 (else the subject is refused); the backward sweep then

@@ -817,8 +817,8 @@ SEXP _rxode2_rxode2Ptr(void) {
 // slot 146 (RXODE2_PEER_SOLVE_SLOT + 2) is rxPeerSolvable
 // slots 147-148 are rxLhsStoreSet / rxLhsStoreGet
 // slots 149-151 belong to #2674 and #2693; slot 152 is rxode2IndIi
-// slot 153 is rxode2LinCmtDoseCovMoves; slot 154 belongs to #2674; slot 155 is rxode2LinCmtLocf
-#define nVec (RXODE2_PEER_SOLVE_SLOT + 12)
+// slot 153 is rxode2LinCmtDoseCovMoves; slot 154 belongs to #2674; slot 155 is rxode2LinCmtLocf; slot 156 is rxode2IndSolveNo
+#define nVec (RXODE2_PEER_SOLVE_SLOT + 13)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -981,6 +981,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 153, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtDoseCovMoves, R_NilValue, R_NilValue)));
   SET_VECTOR_ELT(ret, 154, rxP(R_MakeExternalPtrFn((DL_FUNC)NULL, R_NilValue, R_NilValue)));
   SET_VECTOR_ELT(ret, 155, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtLocf, R_NilValue, R_NilValue)));
+  SET_VECTOR_ELT(ret, 156, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndSolveNo, R_NilValue, R_NilValue)));
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
   SET_STRING_ELT(retN, 0, Rf_mkChar("rxode2rxRmvnSEXP"));
   SET_STRING_ELT(retN, 1, Rf_mkChar("rxode2rxParProgress"));
@@ -1151,6 +1152,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 153, Rf_mkChar("rxode2LinCmtDoseCovMoves"));  // rxode2lincmt finds it by name
   SET_STRING_ELT(retN, 154, Rf_mkChar("rxode2Reserved154"));
   SET_STRING_ELT(retN, 155, Rf_mkChar("rxode2LinCmtLocf"));  // rxode2lincmt finds it by name
+  SET_STRING_ELT(retN, 156, Rf_mkChar("rxode2IndSolveNo"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
