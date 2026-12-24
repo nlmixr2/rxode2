@@ -1587,6 +1587,13 @@ static bool lsSs1Differs(int np) {
   return np > 0 && any2 && d;   // (costates and pair rows, np == 0, have one record per dose)
 }
 
+// rk4sSsChain over the entries fx (row i, column j, value J[k]) of a Jacobian
+template <class Fx, class Jv>
+static bool lsSsChain(const Fx &fx, const Jv &J, const std::vector<char> &unread) {
+  for (const auto &e : fx) if (e.i != e.j && unread[e.i] && unread[e.j] && J[e.k] != 0.0) return true;
+  return false;
+}
+
 // one record per steady state the reversal applies (the first holds the regimen of the first ss dose; each ss = 2
 // dose of another regimen has its own): the monodromy period, its stages' Jacobian entries and the dose's force terms
 struct lsSsRecord {
@@ -4075,11 +4082,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             std::vector<size_t>(1, R.head->rec.nStep()), f, scr, I.wsFC);
           I.wsFCmt = -1;
         }
-        if (S.reg.kind == 2) {
-          R.chain = false;
-          for (const En &e : xk.fx) if (e.i != e.j && R.unread[e.i] && R.unread[e.j] && R.xssJ[e.k] != 0.0) R.chain = true;
-          R.way.skipOk = !R.chain;
-        } else R.way.skipOk = !R.chain && R.rest == R.unread;
+        if (S.reg.kind == 2) R.chain = lsSsChain(xk.fx, R.xssJ, R.unread);
+        R.way.skipOk = !R.chain && (S.reg.kind == 2 || R.rest == R.unread);
         return R.way.run(from, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(S.y0, R.unB);
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.

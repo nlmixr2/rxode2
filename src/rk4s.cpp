@@ -9978,6 +9978,19 @@ static std::vector<char> rk4sSsUnread(const double *A, int n) {
   }
   return un;
 }
+// A (row-major) with every row and then every column divided by its largest entry, where that is not 0
+static std::vector<double> rk4sSsScaled(const double *A, int n) {
+  std::vector<double> F(A, A + (size_t)n*n);
+  for (int pass = 0; pass < 2; ++pass) {
+    const int di = pass == 0 ? n : 1, dj = pass == 0 ? 1 : n;
+    for (int i = 0; i < n; ++i) {
+      double mx = 0.0;
+      for (int j = 0; j < n; ++j) mx = std::max(mx, fabs(F[i*di+j*dj]));
+      for (int j = 0; mx > 0.0 && j < n; ++j) F[i*di+j*dj] /= mx;
+    }
+  }
+  return F;
+}
 // Moves the largest entry of B's lower right block from k on to (k, k) and returns its size
 static double rk4sSsPivot(std::vector<double> &B, int m, int k) {
   int pi = k, pj = k;
@@ -9993,15 +10006,8 @@ static bool rk4sSsSingular(const double *A, int n, const std::vector<char> &skip
   std::vector<int> ix;
   for (int i = 0; i < n; ++i) if (!skip[i]) ix.push_back(i);
   const int m = (int)ix.size();
-  std::vector<double> F(A, A + (size_t)n*n), B((size_t)m*m);
-  for (int pass = 0; pass < 2; ++pass) {
-    const int di = pass == 0 ? n : 1, dj = pass == 0 ? 1 : n;
-    for (int i = 0; i < n; ++i) {
-      double mx = 0.0;
-      for (int j = 0; j < n; ++j) mx = std::max(mx, fabs(F[i*di+j*dj]));
-      for (int j = 0; mx > 0.0 && j < n; ++j) F[i*di+j*dj] /= mx;
-    }
-  }
+  const std::vector<double> F = rk4sSsScaled(A, n);
+  std::vector<double> B((size_t)m*m);
   for (int i = 0; i < m; ++i) for (int j = 0; j < m; ++j) B[i*m+j] = F[ix[i]*n+ix[j]];
   for (int k = 0; k < m; ++k) {
     if (!(rk4sSsPivot(B, m, k) > 1e-10)) return true;
@@ -10086,8 +10092,7 @@ struct rk4sSsPath {
       if (take(end, D, unread)) {
         if (!known) return true;
         if (skipOk) {
-          skip = cont ? std::max(q.time - t - dt, 0.0) / dt : (double)(q.n - (k + 1));
-          for (int i = 0; i < n; ++i) if (unread[i]) end[i] += skip * (end[i] - y.back()[i]);
+          leaveOut(q, k, t + dt, dt, unread);
           return true;
         }
       }
@@ -10095,6 +10100,11 @@ struct rk4sSsPath {
       if (cont && t >= q.time * (1.0 - 1e-12)) return true;
     }
     return q.n > 0;
+  }
+  // the periods left out after number k (ending at time t, dt long): each adds to the unread states what it did
+  void leaveOut(const adjSsSearch &q, int k, double t, double dt, const std::vector<char> &unread) {
+    skip = dt > 0.0 ? std::max(q.time - t, 0.0) / dt : (double)(q.n - (k + 1));
+    for (size_t i = 0; i < unread.size(); ++i) if (unread[i]) end[i] += skip * (end[i] - y.back()[i]);
   }
   // whether state i ends where the solve did
   bool ends(int i, double Yi) const { return fabs(end[i] - Yi) <= 1e-4 * std::max(top[i], fabs(Yi)); }
@@ -10644,7 +10654,7 @@ struct rk4sSsIc {
     std::vector<std::vector<double> > nu(nBase, std::vector<double>(nBase, 0.0));
     std::vector<std::vector<double> > mu(nBase, std::vector<double>(np, 0.0));
     for (int k = 0; k < nBase; ++k) nu[k][k] = 1.0;
-    if (path.skip > 0.0 && !backSkip(cSub, ind, op, Ascratch, E, rate, path, unread, nu, mu)) return false;
+    if (!backSkip(cSub, ind, op, Ascratch, E, rate, path, unread, nu, mu)) return false;
     if (!pathBack(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (head && !backHead(cSub, ind, op, Ascratch, H, E.lagCmt, E.search.start, nu, mu)) return false;
     pathRows(cSub, ind, op, E, Y, unread, path, nu, mu, S);
@@ -10688,6 +10698,7 @@ struct rk4sSsIc {
   bool backSkip(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
     rk4s_ss1Ev &E, double rate, const rk4sSsPath &path, const std::vector<char> &unread,
     std::vector<std::vector<double> > &nu, std::vector<std::vector<double> > &mu) {
+    if (!(path.skip > 0.0)) return true;
     std::vector<double> y = path.y.back();
     if (!stepOn(cSub, ind, op, E, rate, y, path.len.back())) return false;
     Period P;
