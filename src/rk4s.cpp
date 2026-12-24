@@ -12843,7 +12843,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         dmax = std::max(dmax, fabs(ytmp[j] - ssTrough[j])); sc = std::max(sc, fabs(ssTrough[j]));
       }
       if (dmax > 1e-3 * sc && (ss1Evs.empty() || ss1Evs[0].search.met)) {
-        rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
+        rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021;
+        localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
         op->badSolve = 1; }
     }
