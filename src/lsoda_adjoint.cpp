@@ -4078,13 +4078,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         auto reset = [&]() { R.W.clear(); used = 0; keep = true; return true; };
         return R.way.follow(op, from, D.data(), nBase, rate, R.unB, S.y0, next, reset);
       };
-        if (!way()) return false;
-        if (R.way.left() && R.way.anyLost(S.y0, R.unB)) {   // the linear rest does not fit: record every period
-          R.way = rk4sSsPath(); R.way.all = true; R.way.tolerances(op, nBase); R.W.clear(); used = 0; keep = true;
-          return way();
-        }
-        return true;
-      };
       // What was left out after R.way, transposed: the period end's own dose term, the stretch rem, then the skip
       // periods, on nu and the sums muS together (rk4sSsLeft)
       auto ssPathLeft = [&](const XPlan &P, lsSsRecord &R, double *nu, auto record, auto back) -> bool {
