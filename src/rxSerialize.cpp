@@ -409,17 +409,9 @@ SEXP rxSaveState_() {
     sWriteIntBlob(f, _globals.govar, ovar_n, "govar");
   }
 
-  // gall_timesS: 2*(nsim-1)*nall doubles (if nsim > 1)
-  {
-    uint64_t gasn = (rx->nsim > 1) ? 2u * (uint64_t)(rx->nsim - 1) * nall : 0u;
-    sWriteDoubleBlob(f, _globals.gall_timesS, gasn, "gall_timesS");
-  }
-
-  // gamtS: (nsim-1)*nall doubles (if nsim > 1)
-  {
-    uint64_t gamsn = (rx->nsim > 1) ? (uint64_t)(rx->nsim - 1) * nall : 0u;
-    sWriteDoubleBlob(f, _globals.gamtS, gamsn, "gamtS");
-  }
+  // gall_timesS and gamtS: empty, a restored subject has its own records
+  sWriteDoubleBlob(f, NULL, 0, "gall_timesS");
+  sWriteDoubleBlob(f, NULL, 0, "gamtS");
 
   // -- Section 8: Per-subject blocks ----------------------------------------
   uint32_t nsub = rx->nsub;
@@ -1378,18 +1370,11 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
     _globals.govar = ovar_buf;
   }
 
-  // gall_timesS and gamtS
-  {
-    uint64_t expected_ts = (rx->nsim > 1) ? 2u * (uint64_t)(rx->nsim - 1) * nall_saved : 0u;
-    double *buf = sReadDoubleBlobExpected(f, expected_ts, "gall_timesS");
-    if (_globals.gall_timesS != NULL) free(_globals.gall_timesS);
-    _globals.gall_timesS = buf;
-
-    uint64_t expected_amts = (rx->nsim > 1) ? (uint64_t)(rx->nsim - 1) * nall_saved : 0u;
-    buf = sReadDoubleBlobExpected(f, expected_amts, "gamtS");
-    if (_globals.gamtS != NULL) free(_globals.gamtS);
-    _globals.gamtS = buf;
-  }
+  // gall_timesS and gamtS: empty (see the writer)
+  free(sReadDoubleBlobExpected(f, 0, "gall_timesS"));
+  free(sReadDoubleBlobExpected(f, 0, "gamtS"));
+  free(_globals.gall_timesS);
+  _globals.gall_timesS = _globals.gamtS = NULL;
 
   // -- Section 9: Per-subject blocks -----------------------------------------
   uint32_t nsub = rx->nsub;
