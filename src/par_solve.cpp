@@ -6396,6 +6396,14 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// Whether f() of compartment c depends on a parameter the adjoint differentiates
+static bool adjSsModeledF(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, int c, double t, double *yp) {
+  if (op->adjDfOff < 0 || c < 0 || c >= op->adjNbase) return false;
+  calc_lhs(cSub, t, yp, ind->lhs);
+  for (int p = 0; p < op->adjNp; ++p) if (ind->lhs[op->adjDfOff + c * op->adjNp + p] != 0.0) return true;
+  return false;
+}
+
 // Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
 // unless ssReset: a state they leave alone comes out as it went in, for two values. ss = 3 applies neither
 static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_update_inis u_inis,
@@ -7127,6 +7135,9 @@ void handleSS(int *neq,
             _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? (numDoseInf + 1) * _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
+            // lagged with a modeled f(): the reversal of the unlagged infusion is wrong then.  With its lag the
+            // adjoints refuse it by name
+            if (isSsLag && curLagExtra > 0 && adjSsModeledF(neq[1], ind, op, _c, xout, yp)) _adjSSinfLag = curLagExtra;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
             // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii

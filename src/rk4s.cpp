@@ -9788,7 +9788,7 @@ struct rk4s_ss1Ev {
   int cmt = -1; double amtRaw = 0.0, ii = 0.0;                      // bolus
   bool ss2 = false;   // an ss = 2 bolus: its peak is D(F) + Phi(peak), so dF enters at every power j >= 0, read at the dose's own time
   // how the steady state was found, and whether another record at the window's start came before the dose
-  adjSsSearch search; bool prior = false, skipOk = false;
+  adjSsSearch search; bool prior = false;
   bool inf = false; int infCmt = -1; double dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
   int mdl = 0; double mdlAmt = 0.0, mdlAmtRaw = 0.0; size_t onSteps = 0;   // modeled rate()/dur()
   // a modeled one as long as ii or longer: the earlier periods' infusions running at the dose (rate holds over + 1 of them,
@@ -10018,12 +10018,6 @@ static bool rk4sSsSingular(const double *A, int n, const std::vector<char> &skip
   }
   return false;
 }
-// whether an unread state reads another unread one (an accumulator of an accumulator)
-static bool rk4sSsChain(const double *A, int n, const std::vector<char> &unread) {
-  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-    if (i != j && unread[i] && unread[j] && A[(size_t)i*n+j] != 0.0) return true;
-  return false;
-}
 // The states whose steady state does not come from (I - M)^-1 or J^-1 of A (row-major): the unread ones, and those
 // that depend on a singular part (their own closure of A's entries is singular).  Their rows of A become the identity,
 // so that A can be inverted: the other rows of the inverse hold, whatever the rest does
@@ -10053,10 +10047,17 @@ static bool rk4sSsAny(const std::vector<char> &x) { return std::find(x.begin(), 
 // the steady state (rk4sSsNear)
 struct rk4sSsPath {
   std::vector<std::vector<double> > y; std::vector<double> len, end, top;
-  // the periods (stretches as long as the last) left out after the values settled: each adds to the unread states what
-  // the last one does.  skipOk: the caller's, false when an unread state reads another one, or a bolus's states have a
-  // singular part
-  double skip = 0.0; bool skipOk = false;
+  // the solve's absolute tolerances, per state: what a value at the trough may differ by (tolerances())
+  std::vector<double> atol;
+  void tolerances(const rx_solving_options *op, int n) {
+    rxMemResize(adjointSweep, atol, n, 0.0);
+    for (int i = 0; i < n; ++i) atol[i] = 100.0 * std::max(op->ssAtol[i], op->atol2[i]);
+  }
+  // all: leave nothing out (an unread state did not end where the solve did with periods left out)
+  bool all = false;
+  // after the values settled: skip periods (of a continuous infusion: stretches of skipLen, and before them one of
+  // rem) are not in y.  One period's transpose serves them all, on the costates (rk4sSsLeft)
+  long long skip = 0; double skipLen = 0.0, rem = 0.0;
   // the state w one period after y.back(), with what the regimen adds at the end of a period (D); true: it settled.
   // unread states need not settle
   bool take(std::vector<double> &w, const double *D, const std::vector<char> &unread) {
@@ -10091,8 +10092,8 @@ struct rk4sSsPath {
       if (!next(end, dt)) return false;
       if (take(end, D, unread)) {
         if (!known) return true;
-        if (skipOk) {
-          leaveOut(q, k, t + dt, dt, unread);
+        if (!all) {
+          leaveOut(q, k, t + dt, rate, unread);
           return true;
         }
       }
@@ -10101,15 +10102,73 @@ struct rk4sSsPath {
     }
     return q.n > 0;
   }
-  // the periods left out after number k (ending at time t, dt long): each adds to the unread states what it did
-  void leaveOut(const adjSsSearch &q, int k, double t, double dt, const std::vector<char> &unread) {
-    skip = dt > 0.0 ? std::max(q.time - t, 0.0) / dt : (double)(q.n - (k + 1));
-    for (size_t i = 0; i < unread.size(); ++i) if (unread[i]) end[i] += skip * (end[i] - y.back()[i]);
+  // what is left after period number k (ending at time t)
+  void leaveOut(const adjSsSearch &q, int k, double t, double rate, const std::vector<char> &unread) {
+    // the unread states go on as in the last period (checked against the solve: endsAll, anyLost)
+    auto go = [&](double times) {
+      for (size_t i = 0; i < unread.size(); ++i) if (unread[i]) end[i] += times * (end[i] - y.back()[i]);
+    };
+    if (!(rate > 0.0)) { skip = q.n - (k + 1); go((double)skip); return; }
+    const double left = q.time - t;
+    if (!(left > 1e-12 * q.time)) return;
+    skipLen = std::min(1000.0 / rate, left);
+    skip = (long long)floor(left / skipLen);
+    rem = left - (double)skip * skipLen;
+    if (!(rem > 1e-12 * q.time)) rem = 0.0;
+    go(left / len.back());
   }
+  bool left() const { return skip > 0 || rem > 0.0; }
   // whether state i ends where the solve did
-  bool ends(int i, double Yi) const { return fabs(end[i] - Yi) <= 1e-4 * std::max(top[i], fabs(Yi)); }
+  bool ends(int i, double Yi) const {
+    return fabs(end[i] - Yi) <= 1e-4 * std::max(top[i], fabs(Yi)) + (i < (int)atol.size() ? atol[i] : 0.0);
+  }
+  bool anyLost(const std::vector<double> &Y, const std::vector<char> &unread) const {
+    for (size_t i = 0; i < unread.size(); ++i) if (unread[i] && !ends((int)i, Y[i])) return true;
+    return false;
+  }
   bool endsAll(const std::vector<double> &Y, const std::vector<char> &unread) const {
     for (size_t i = 0; i < unread.size(); ++i) if (!unread[i] && !ends((int)i, Y[i])) return false;
+    return true;
+  }
+};
+// The periods left out of a search (rk4sSsPath), on the costates.  Their values had settled, so one period's transpose
+// is the same linear map for all of them.  It is applied to z (the costates, then from nNu on the parameter sums) until
+// the rest follows from the last differences: a costate has converged, or repeats its increment, and the sums' with it.
+// A z that never does is taken through every period
+struct rk4sSsLeft {
+  std::vector<double> last, d, dd, top;
+  long long k = 0; int ok = 0;
+  // after a period, with `left` still to go.  true: z has been taken over them
+  bool jump(std::vector<double> &z, size_t nNu, int nState, long long left) {
+    const size_t n = z.size();
+    if (last.size() != n) {
+      rxMemAssign(adjointSweep, last, n, 0.0); rxMemAssign(adjointSweep, d, n, 0.0);
+      rxMemAssign(adjointSweep, dd, n, 0.0); rxMemAssign(adjointSweep, top, n, 0.0);
+    }
+    const double M = (double)left, tol = 1e-10;
+    bool all = ++k > 3;   // (the third difference needs four values)
+    std::vector<double> to(z);
+    for (size_t i = 0; i < n; ++i) {
+      const double d1 = z[i] - last[i], dd1 = d1 - d[i], ddd = dd1 - dd[i];
+      last[i] = z[i]; d[i] = d1; dd[i] = dd1;
+      top[i] = std::max(top[i], fabs(z[i]));
+      if (!all || std::isnan(z[i])) continue;
+      auto small = [&](double err, double at) { return err <= tol * std::max(fabs(at), 1e-3 * top[i]); };
+      const double on = z[i] + M * d1;
+      if (i < nNu) {
+        if (small(M * fabs(d1), z[i])) continue;
+        to[i] = on;
+        all = small(0.5 * M * M * fabs(dd1), on);
+      } else {
+        to[i] = on + 0.5 * M * (M + 1.0) * dd1;
+        if (small(0.5 * M * M * fabs(dd1), on)) to[i] = on;
+        else all = small(M * M * M * fabs(ddd) / 6.0, to[i]);
+      }
+    }
+    ok = all ? ok + 1 : 0;
+    // (a chain of accumulators can stand still for as many periods as there are states)
+    if (ok < nState + 2) return false;
+    z = to;
     return true;
   }
 };
@@ -10526,7 +10585,6 @@ struct rk4sSsIc {
     periodRows(cSub, ind, op, Ascratch, E, A, b, S);
     const std::vector<char> unread = rk4sSsUnread(A.data(), nBase);
     periodEnd(ind, E, Y, end, D);
-    E.skipOk = !rk4sSsChain(A.data(), nBase, unread) && !rk4sSsSingular(A.data(), nBase, unread);
     const std::vector<char> rest = rk4sSsRest(A.data(), nBase, unread);
     const bool any = rk4sSsAny(rest);
     const int near = nearRows(op, Y, end, D, A, b, rest, S, E.search.byTol);
@@ -10601,7 +10659,6 @@ struct rk4sSsIc {
     for (int i = 0; i < nBase; ++i) rate = std::max(rate, fabs(J[i*nBase+i]));
     if (!(rate > 0.0)) return false;
     const std::vector<char> unread = rk4sSsUnread(J.data(), nBase);
-    E.skipOk = !rk4sSsChain(J.data(), nBase, unread);
     std::vector<int> piv(nBase); std::vector<char> rest;
     rxAdjVec direct(rowsSize(false), 0.0);
     const bool have = contFactor(J.data(), piv.data(), rest) &&
@@ -10648,13 +10705,19 @@ struct rk4sSsIc {
     rk4s_ss1Ev H = E;
     const bool head = rate == 0.0 && !E.inf && E.ii > 0.0 && E.lag >= 0.0;
     if (head) { H.ii = E.ii - E.lag; H.lag = -1.0; }
-    rk4sSsPath path; path.skipOk = E.skipOk;
+    rk4sSsPath path; path.tolerances(op, nBase);
     if (!pathForward(cSub, ind, op, E, head ? &H : NULL, D, rate, unread, path) || !path.endsAll(Y, unread))
       return false;
+    if (path.left() && path.anyLost(Y, unread)) {   // the linear rest does not fit: record every period
+      path = rk4sSsPath(); path.all = true; path.tolerances(op, nBase);
+      if (head) { H = E; H.ii = E.ii - E.lag; H.lag = -1.0; }
+      if (!pathForward(cSub, ind, op, E, head ? &H : NULL, D, rate, unread, path) || !path.endsAll(Y, unread))
+        return false;
+    }
     std::vector<std::vector<double> > nu(nBase, std::vector<double>(nBase, 0.0));
     std::vector<std::vector<double> > mu(nBase, std::vector<double>(np, 0.0));
     for (int k = 0; k < nBase; ++k) nu[k][k] = 1.0;
-    if (!backSkip(cSub, ind, op, Ascratch, E, rate, path, unread, nu, mu)) return false;
+    if (!backSkip(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (!pathBack(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (head && !backHead(cSub, ind, op, Ascratch, H, E.lagCmt, E.search.start, nu, mu)) return false;
     pathRows(cSub, ind, op, E, Y, unread, path, nu, mu, S);
@@ -10673,7 +10736,9 @@ struct rk4sSsIc {
     adjSsSearch own = E.search;
     rk4sSsDx0(op, ind, cSub, effM, nBase, np, own);
     for (int k = 0; k < nBase; ++k) {
-      if (unread[k] && !path.ends(k, Y[k])) std::fill(mu[k].begin(), mu[k].end(), R_NaN);
+      if (unread[k] && !path.ends(k, Y[k])) {
+        std::fill(mu[k].begin(), mu[k].end(), R_NaN); rk4sSsPathWarn(ind);
+      }
       setRow(S, k, mu[k], nu[k], E.search.current, own.dx0);
     }
   }
@@ -10694,22 +10759,41 @@ struct rk4sSsIc {
     auto next = [&](std::vector<double> &y, double len) { return stepOn(cSub, ind, op, E, rate, y, len); };
     return path.run(from, D.data(), nBase, rate, unread, next);
   }
-  // the periods left out after path, on the unread states' costates: the last one's increment, path.skip times
+  // what was left out after path, transposed: the period end's own dose term, the stretch rem, then the skip periods
   bool backSkip(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
-    rk4s_ss1Ev &E, double rate, const rk4sSsPath &path, const std::vector<char> &unread,
-    std::vector<std::vector<double> > &nu, std::vector<std::vector<double> > &mu) {
-    if (!(path.skip > 0.0)) return true;
-    std::vector<double> y = path.y.back();
-    if (!stepOn(cSub, ind, op, E, rate, y, path.len.back())) return false;
+    rk4s_ss1Ev &E, double rate, const rk4sSsPath &path, std::vector<std::vector<double> > &nu,
+    std::vector<std::vector<double> > &mu) {
+    if (!path.left()) return true;
+    const std::vector<double> at(path.end.begin(), path.end.begin() + nBase);
+    if (path.rem > 0.0) {
+      std::vector<double> y = at;
+      if (!stepOn(cSub, ind, op, E, rate, y, path.rem)) return false;
+      backAll(cSub, ind, op, Ascratch, E, 1, true, nu, mu);
+    }
+    if (path.skip <= 0) return true;
+    std::vector<double> y = at;
+    if (!stepOn(cSub, ind, op, E, rate, y, path.skipLen)) return false;
     Period P;
     loadPeriod(cSub, ind, op, Ascratch, E, P);
     for (int k = 0; k < nBase; ++k) {
-      if (!unread[k]) continue;
-      backPeriod(P, -1, nu[k], mu[k]);
-      for (int i = 0; i < nBase; ++i) nu[k][i] = (i == k) + path.skip * (nu[k][i] - (i == k));
-      for (double &v : mu[k]) v *= path.skip;
+      if (path.rem <= 0.0) addFTerm(0, P.fCmt, P.fAmt, nu[k], mu[k]);
+      backLeft(P, path.skip, nu[k], mu[k]);
     }
     return true;
+  }
+  // the period P, L times, on one costate and its sums
+  void backLeft(Period &P, long long L, std::vector<double> &nu, std::vector<double> &mu) {
+    rk4sSsLeft rest;
+    std::vector<double> z(nBase + mu.size());
+    for (long long i = 1; i <= L; ++i) {
+      backPeriod(P, 1, nu, mu);
+      std::copy(nu.begin(), nu.end(), z.begin());
+      std::copy(mu.begin(), mu.end(), z.begin() + nBase);
+      if (!rest.jump(z, nBase, nBase, L - i)) continue;
+      std::copy(z.begin(), z.begin() + nBase, nu.begin());
+      std::copy(z.begin() + nBase, z.end(), mu.begin());
+      return;
+    }
   }
   // the periods of path transposed on every costate, last first
   bool pathBack(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,
@@ -10720,7 +10804,8 @@ struct rk4sSsIc {
       if (!stepOn(cSub, ind, op, E, rate, y, path.len[q])) return false;
       // (the first period follows a dose too when the start still holds it)
       const bool dosed = q > 0 || (E.cmt >= 0 && E.cmt < nBase && E.search.current[E.cmt]);
-      backAll(cSub, ind, op, Ascratch, E, (int)(path.y.size() - q), dosed, nu, mu);
+      // (j = 1, the period's end of the search, is backSkip's when something was left out)
+      backAll(cSub, ind, op, Ascratch, E, (int)(path.y.size() - q) + (path.left() ? 1 : 0), dosed, nu, mu);
     }
     return true;
   }

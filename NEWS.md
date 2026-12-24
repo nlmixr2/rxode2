@@ -724,6 +724,8 @@
   is reversed as it ran: all its periods, the first dose where the start still holds it, and the last part of an
   interval of a lagged bolus.  A constant state keeps the derivative of its initial value under a continuous infusion,
   and an ignored copy of a split bolus no longer drops the steady state's term.
+  A lagged steady-state infusion longer than `ii` with a modeled `f()` is now refused by name (it gave wrong
+  values).
 
 - Adjoint sensitivities of an initial condition that reads a time-varying covariate (`central(0) <- exp(tb) * WT`): the
   derivative is read with the covariates the solve itself used there: at the start, at every reset (`evid = 3` / `4`)

@@ -1587,19 +1587,12 @@ static bool lsSs1Differs(int np) {
   return np > 0 && any2 && d;   // (costates and pair rows, np == 0, have one record per dose)
 }
 
-// rk4sSsChain over the entries fx (row i, column j, value J[k]) of a Jacobian
-template <class Fx, class Jv>
-static bool lsSsChain(const Fx &fx, const Jv &J, const std::vector<char> &unread) {
-  for (const auto &e : fx) if (e.i != e.j && unread[e.i] && unread[e.j] && J[e.k] != 0.0) return true;
-  return false;
-}
-
 // one record per steady state the reversal applies (the first holds the regimen of the first ss dose; each ss = 2
 // dose of another regimen has its own): the monodromy period, its stages' Jacobian entries and the dose's force terms
 struct lsSsRecord {
   rk4sSsIc ic; rk4s_rec rec;
   std::vector<double> xssP, xssJ, MiS; std::vector<char> unread, rest;
-  bool mono = false, cont = false, chain = true;   // chain: rk4sSsChain
+  bool mono = false, cont = false;
   const lsSsSnap *snap = NULL;         // its snapshot (_lsSsAll, _lsSsOld)
   bool path = false;                   // a period of the search from its start (ssPath): it need not close on its state
   std::vector<double> yEnd;            // the state at the end of the period
@@ -3958,8 +3951,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       // a seed on a state without a steady state (an accumulator)
       auto ssNoSs = [&](const XPlan &P, const double *V, const std::vector<char> &no) {
+        bool any = false;
         for (int k = 0; k < nSet; ++k) for (int c = 0; c < nBx; ++c)
-          if (no[c] && valZ(P, V, k, c) != 0.0) std::fill(muS[k].begin(), muS[k].end(), R_NaN);
+          if (no[c] && valZ(P, V, k, c) != 0.0) { std::fill(muS[k].begin(), muS[k].end(), R_NaN); any = true; }
+        return any;
       };
       // the boluses at the end of a period
       auto ssDoseEnd = [&](const lsSsRecord &R, std::vector<double> &D) {
@@ -4008,7 +4003,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         perT(U, &R.rec, R.ic.Tss, R.xssP.data(), (size_t)nJ, e.data(), NULL, NULL, false);
         for (int a = 0; a < n * n; ++a) B[a] = (a % (n + 1) == 0 ? 1.0 : 0.0) - e[a];
         R.unread = rk4sSsUnread(B.data(), n);
-        R.chain = rk4sSsChain(B.data(), n, R.unread);
         R.rest = rk4sSsRest(B.data(), n, R.unread);
         if (std::find(R.rest.begin(), R.rest.end(), 0) == R.rest.end()) return 2;
         double *mm = xk.M.data();
@@ -4046,7 +4040,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (S.reg.kind == 2) {
           for (const En &e : xk.fx) if (e.i == e.j) rate = std::max(rate, fabs(R.xssJ[e.k]));
         } else ssDoseEnd(R, D);
-        for (int c = 0; c < nBase; ++c) if (R.unB[c]) D[c] = 0.0;
         size_t used = 0;
         bool keep = true;
         auto next = [&](std::vector<double> &y, double len) {
@@ -4082,9 +4075,45 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             std::vector<size_t>(1, R.head->rec.nStep()), f, scr, I.wsFC);
           I.wsFCmt = -1;
         }
-        if (S.reg.kind == 2) R.chain = lsSsChain(xk.fx, R.xssJ, R.unread);
-        R.way.skipOk = !R.chain && (S.reg.kind == 2 || R.rest == R.unread);
-        return R.way.run(from, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(S.y0, R.unB);
+        R.way.tolerances(op, nBase);
+        auto way = [&]() {
+          return R.way.run(from, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(S.y0, R.unB);
+        };
+        if (!way()) return false;
+        if (R.way.left() && R.way.anyLost(S.y0, R.unB)) {   // the linear rest does not fit: record every period
+          R.way = rk4sSsPath(); R.way.all = true; R.way.tolerances(op, nBase); R.W.clear(); used = 0; keep = true;
+          return way();
+        }
+        return true;
+      };
+      // What was left out after R.way, transposed: the period end's own dose term, the stretch rem, then the skip
+      // periods, on nu and the sums muS together (rk4sSsLeft)
+      auto ssPathLeft = [&](const XPlan &P, lsSsRecord &R, double *nu, auto record, auto back) -> bool {
+        const rk4sSsPath &way = R.way;
+        const std::vector<double> at(way.end.begin(), way.end.begin() + nBase);
+        std::shared_ptr<lsSsRecord> W;
+        if (way.rem > 0.0) {
+          W = record(at, way.rem);
+          if (!W) return false;
+          back(*W, 1, true, nu);
+        }
+        if (way.skip <= 0) return true;
+        W = record(at, way.skipLen);
+        if (!W) return false;
+        if (way.rem <= 0.0) ssAddF(P, *W, 0, nu);
+        rk4sSsLeft rest;
+        std::vector<double> z(P.T + muS.size() * (size_t)np);
+        for (long long i = 1; i <= way.skip; ++i) {
+          back(*W, 2, true, nu);
+          std::copy(nu, nu + P.T, z.begin());
+          for (size_t k = 0; k < muS.size(); ++k) std::copy(muS[k].begin(), muS[k].end(), z.begin() + P.T + k * np);
+          if (!rest.jump(z, P.T, nBase, way.skip - i)) continue;
+          std::copy(z.begin(), z.begin() + P.T, nu);
+          for (size_t k = 0; k < muS.size(); ++k)
+            std::copy(z.begin() + P.T + k * np, z.begin() + P.T + (k + 1) * np, muS[k].begin());
+          break;
+        }
+        return true;
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
       // back(W, j, dosed, nu): the transpose of the period in W, the j-th of the sum (j = 1: the last period; dosed: it
@@ -4110,26 +4139,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (R.way.y.empty() && !ssWay(R, record)) return false;
         std::vector<char> no(nBx);
         for (int c = 0; c < nBx; ++c) no[c] = R.unB[c] && !R.way.ends(c, S.y0[c]);
-        ssNoSs(P, V, no);
+        if (ssNoSs(P, V, no)) rk4sSsPathWarn(ind);
         std::copy(V, V + P.T, nu);
         const size_t N = R.way.y.size();
-        if (R.way.skip > 0.0) {   // the periods left out: the last one's increment on the unread states' costates
-          const std::shared_ptr<lsSsRecord> W = record(R.way.y.back(), R.way.len.back());
-          if (!W) return false;
-          std::vector<double> u(P.T, 0.0);
-          for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i)
-            if (R.unread[i]) u[(size_t)P.aOf[q] * n + i] = V[(size_t)P.aOf[q] * n + i];
-          std::vector<double> z(u);
-          back(*W, 2, false, z.data());
-          for (std::vector<double> &m : muS) for (double &v : m) v *= R.way.skip;
-          for (int i = 0; i < P.T; ++i) nu[i] += R.way.skip * (z[i] - u[i]);
-        }
+        const bool left = R.way.left();
+        if (left && !ssPathLeft(P, R, nu, record, back)) return false;
         for (size_t q = N; q-- > 0;) {
           const std::shared_ptr<lsSsRecord> W = R.W.empty() ? record(R.way.y[q], R.way.len[q]) : R.W[q];
           if (!W) return false;
           // (the first period follows a dose too when the start still holds it)
           const int c = W->ic.wsFCmt;
-          back(*W, (int)(N - q), q > 0 || (c >= 0 && c < (int)S.search.current.size() && S.search.current[c]), nu);
+          // (j = 1, the period's end of the search, is ssPathLeft's when something was left out)
+          back(*W, (int)(N - q) + (left ? 1 : 0),
+               q > 0 || (c >= 0 && c < (int)S.search.current.size() && S.search.current[c]), nu);
         }
         if (R.head) back(*R.head, (int)N + 1, false, nu);
         return true;
