@@ -3499,7 +3499,7 @@ extern "C" void sortInd(rx_solving_options_ind *ind) {
     // this subject's own times only: op->naTime stays set until the next
     // solve set-up, and a caller that solves a subject again (nlmixr2est)
     // needs its records sorted after another solve saw an NA alag()
-    if (ISNAN(time[i])) {
+    if (op->naTime != 0 && ISNAN(time[i])) {
       doSort=0;
       break;
     }
