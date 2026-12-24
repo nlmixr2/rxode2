@@ -518,16 +518,31 @@ static inline int popInfDurOn(rx_solving_options_ind *ind, double *rate,
   return 0;
 }
 
+// Rate (and, with `sens`, its _infDurOnNs() sensitivities) the start of the infusion
+// that raw record `rec` stops added, kept; returns 0 when no start recorded one.
+static inline int peekInfDurOn(rx_solving_options_ind *ind, int rec, double *rate, double *sens) {
+  int ns = _infDurOnNs(), w = 2 + ns;
+  for (int j = 0; j < ind->infDurOnN; j++) {
+    double *e = ind->infDurOn + w*j;
+    if (e[0] != (double)rec) continue;
+    *rate = e[1];
+    if (sens != NULL) for (int k = 0; k < ns; k++) sens[k] = e[2+k];
+    return 1;
+  }
+  return 0;
+}
+
 // handleSS ignores the stop record of the steady-state infusion it starts and
 // ends that infusion with a fixed-rate extra stop instead.  At such a stop on
-// `cmt`, take the sensitivities its start recorded (under that ignored stop
-// record) and the rate it added, so both can be removed; returns 0 when none
-// were recorded.
+// `cmt`, take the sensitivities the start that added `rate` recorded (under that
+// ignored stop record), so they can be removed; the rate tells the regimens into
+// one compartment apart (rxode2#2864).  Returns 0 when none were recorded.
 static inline int popInfDurOnSS(rx_solving_options_ind *ind, int cmt,
-                                double *rate, double *sens, int ns, int keep) {
+                                double rate, double *sens, int ns) {
   int w = 2 + ns;
   for (int j = 0; j < ind->infDurOnN; j++) {
     double *e = ind->infDurOn + w*j;
+    if (e[1] != rate) continue;
     int rec = (int)e[0], ign = 0;
     for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
       int d = ind->ignoredDoses[i];
@@ -537,14 +552,32 @@ static inline int popInfDurOnSS(rx_solving_options_ind *ind, int cmt,
     int wh, c, wh100, whI, wh0;
     getWh(getEvid(ind, rec), &wh, &c, &wh100, &whI, &wh0);
     if (c != cmt || whI != EVIDF_INF_DUR) continue;
-    *rate = e[1];
     if (sens != NULL) for (int k = 0; k < ns; k++) sens[k] = e[2+k];
-    if (keep) return 1; // the overlapping windows share this start record
     ind->infDurOnN--;
     memcpy(e, ind->infDurOn + w*ind->infDurOnN, w*sizeof(double));
     return 1;
   }
   return 0;
+}
+
+// A reset (evid 3/4, ss) cancels the running fixed-duration infusions and
+// ignores their stop records; forget the rates their starts filed under those
+// records, or popInfDurOnSS() would hand one to the stop of a later
+// steady-state infusion (rxode2#2753).  Call after cancelRunningInfusionStops().
+static inline void dropInfDurOn(rx_solving_options_ind *ind) {
+  int w = 2 + _infDurOnNs(), n = 0;
+  for (int j = 0; j < ind->infDurOnN; j++) {
+    double *e = ind->infDurOn + w*j;
+    int rec = (int)e[0], ign = 0;
+    for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
+      int d = ind->ignoredDoses[i];
+      if (d >= 0 && d < ind->ndoses && ind->idose[d] == rec) { ign = 1; break; }
+    }
+    if (ign) continue;
+    if (n != j) memmove(ind->infDurOn + w*n, e, w*sizeof(double));
+    n++;
+  }
+  ind->infDurOnN = n;
 }
 
 static inline int isIgnoredDose(rx_solving_options_ind *ind, int ixds) {
@@ -3691,23 +3724,18 @@ static inline int handle_evid(int evid, int neq,
       // closes its window as that kind (removing its second-order forcing)
       int _esWinK = _ES_WIN_DRATE;
       double _esWinAf = 0.0;
-      // A fixed-rate extra stop ending a steady-state fixed-duration infusion
-      // removes the rate, and the f() sensitivity forcing, that infusion's
-      // start added (rxode2#1568).
       // load the armed ss dose that pushed this record (_esSSStore() below)
       int _esMine = _esOn() ? _esSSSelect(ind) : 0;
-      if (tmp < 0.0 && ind->idx < 0 && ind->infDurOnN > 0 && !(_esMine && _esSSDDurOffCmt == cmt)) {
+      // A fixed-rate extra stop ending a steady-state fixed-duration infusion
+      // carries the rate its start added; when no armed dose claims it, it also
+      // removes the f() sensitivity forcing that start added (rxode2#1568).
+      if (tmp < 0.0 && ind->idx < 0 && ind->infDurOnN > 0 && !_esMine) {
         int _ns = _infDurOnNs();
-        double _rateOn;
         double *_esB = (_ns > 0) ? (double*) calloc((size_t)_ns, sizeof(double)) : NULL;
-        // overlapping windows (dur > ii) pop one start entry: keep it until the last stop
-        if (popInfDurOnSS(ind, cmt, &_rateOn, _esB, _ns, _esMine && _esSSOffN > 1)) {
-          if (_esMine && _esSSOffN > 0) _esSSOffN--;
-          tmp = -_rateOn;
-          if (_esB != NULL && cmt < _rxEsNState && _rxEsNState * (1 + _ns) <= neq) {
-            for (int _p = 0; _p < _ns; _p++) {
-              InfusionRate[_rxEsNState + _p * _rxEsNState + cmt] -= _esB[_p];
-            }
+        if (popInfDurOnSS(ind, cmt, -tmp, _esB, _ns) &&
+            _esB != NULL && cmt < _rxEsNState && _rxEsNState * (1 + _ns) <= neq) {
+          for (int _p = 0; _p < _ns; _p++) {
+            InfusionRate[_rxEsNState + _p * _rxEsNState + cmt] -= _esB[_p];
           }
         }
         if (_esB != NULL) free(_esB);
