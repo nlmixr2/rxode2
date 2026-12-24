@@ -6396,12 +6396,13 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
-// Whether f() of compartment c depends on a parameter the adjoint differentiates
-static bool adjSsModeledF(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, int c, double t, double *yp) {
-  if (op->adjDfOff < 0 || c < 0 || c >= op->adjNbase) return false;
+// Hands an infusion into c that lasts longer than ii on with its lag when its f() depends on a parameter the adjoint
+// differentiates: the engines then refuse it by name
+static void adjSsLongLagF(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, int c, double t, double *yp,
+                          double lag) {
+  if (!(lag > 0.0) || op->adjDfOff < 0 || c < 0 || c >= op->adjNbase) return;
   calc_lhs(cSub, t, yp, ind->lhs);
-  for (int p = 0; p < op->adjNp; ++p) if (ind->lhs[op->adjDfOff + c * op->adjNp + p] != 0.0) return true;
-  return false;
+  for (int p = 0; p < op->adjNp; ++p) if (ind->lhs[op->adjDfOff + c * op->adjNp + p] != 0.0) _adjSSinfLag = lag;
 }
 
 // Publishes the start yp of a steady-state search. The model's initial conditions set only the states that have one,
@@ -7137,7 +7138,7 @@ void handleSS(int *neq,
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
             // lagged with a modeled f(): the reversal of the unlagged infusion is wrong then.  With its lag the
             // adjoints refuse it by name
-            if (isSsLag && curLagExtra > 0 && adjSsModeledF(neq[1], ind, op, _c, xout, yp)) _adjSSinfLag = curLagExtra;
+            adjSsLongLagF(neq[1], ind, op, _c, xout, yp, isSsLag ? curLagExtra : -1.0);
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
             // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii

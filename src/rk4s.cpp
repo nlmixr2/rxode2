@@ -10102,6 +10102,17 @@ struct rk4sSsPath {
     }
     return q.n > 0;
   }
+  // run() to the solved state Y; if an unread state does not end there with periods left out, again with all of them.
+  // reset(): before each try (false: failed)
+  template <class Next, class Reset>
+  bool follow(const rx_solving_options *op, const adjSsSearch &q, const double *D, int n, double rate,
+              const std::vector<char> &unread, const std::vector<double> &Y, Next next, Reset reset) {
+    for (bool every = false;; every = true) {
+      *this = rk4sSsPath(); all = every; tolerances(op, n);
+      if (!reset() || !run(q, D, n, rate, unread, next) || !endsAll(Y, unread)) return false;
+      if (every || !left() || !anyLost(Y, unread)) return true;
+    }
+  }
   // what is left after period number k (ending at time t)
   void leaveOut(const adjSsSearch &q, int k, double t, double rate, const std::vector<char> &unread) {
     // the unread states go on as in the last period (checked against the solve: endsAll, anyLost)
@@ -10705,15 +10716,8 @@ struct rk4sSsIc {
     rk4s_ss1Ev H = E;
     const bool head = rate == 0.0 && !E.inf && E.ii > 0.0 && E.lag >= 0.0;
     if (head) { H.ii = E.ii - E.lag; H.lag = -1.0; }
-    rk4sSsPath path; path.tolerances(op, nBase);
-    if (!pathForward(cSub, ind, op, E, head ? &H : NULL, D, rate, unread, path) || !path.endsAll(Y, unread))
-      return false;
-    if (path.left() && path.anyLost(Y, unread)) {   // the linear rest does not fit: record every period
-      path = rk4sSsPath(); path.all = true; path.tolerances(op, nBase);
-      if (head) { H = E; H.ii = E.ii - E.lag; H.lag = -1.0; }
-      if (!pathForward(cSub, ind, op, E, head ? &H : NULL, D, rate, unread, path) || !path.endsAll(Y, unread))
-        return false;
-    }
+    rk4sSsPath path;
+    if (!pathForward(cSub, ind, op, E, head ? &H : NULL, Y, D, rate, unread, path)) return false;
     std::vector<std::vector<double> > nu(nBase, std::vector<double>(nBase, 0.0));
     std::vector<std::vector<double> > mu(nBase, std::vector<double>(np, 0.0));
     for (int k = 0; k < nBase; ++k) nu[k][k] = 1.0;
@@ -10751,13 +10755,17 @@ struct rk4sSsIc {
     y = end;
     return ok;
   }
-  // the states along the search, from its own start (H: after that stretch)
+  // the states along the search to the solved state Y, from its own start (H: after that stretch)
   bool pathForward(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, rk4s_ss1Ev &E, rk4s_ss1Ev *H,
-    const std::vector<double> &D, double rate, const std::vector<char> &unread, rk4sSsPath &path) {
+    const std::vector<double> &Y, const std::vector<double> &D, double rate, const std::vector<char> &unread,
+    rk4sSsPath &path) {
     adjSsSearch from = E.search;
-    if (H != NULL && !stepOn(cSub, ind, op, *H, 0.0, from.start, 0.0)) return false;
+    auto reset = [&]() {
+      from.start = E.search.start;
+      return H == NULL || stepOn(cSub, ind, op, *H, 0.0, from.start, 0.0);
+    };
     auto next = [&](std::vector<double> &y, double len) { return stepOn(cSub, ind, op, E, rate, y, len); };
-    return path.run(from, D.data(), nBase, rate, unread, next);
+    return path.follow(op, from, D.data(), nBase, rate, unread, Y, next, reset);
   }
   // what was left out after path, transposed: the period end's own dose term, the stretch rem, then the skip periods
   bool backSkip(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,

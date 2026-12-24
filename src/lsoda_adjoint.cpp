@@ -4075,10 +4075,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             std::vector<size_t>(1, R.head->rec.nStep()), f, scr, I.wsFC);
           I.wsFCmt = -1;
         }
-        R.way.tolerances(op, nBase);
-        auto way = [&]() {
-          return R.way.run(from, D.data(), nBase, rate, R.unB, next) && R.way.endsAll(S.y0, R.unB);
-        };
+        auto reset = [&]() { R.W.clear(); used = 0; keep = true; return true; };
+        return R.way.follow(op, from, D.data(), nBase, rate, R.unB, S.y0, next, reset);
+      };
         if (!way()) return false;
         if (R.way.left() && R.way.anyLost(S.y0, R.unB)) {   // the linear rest does not fit: record every period
           R.way = rk4sSsPath(); R.way.all = true; R.way.tolerances(op, nBase); R.W.clear(); used = 0; keep = true;
