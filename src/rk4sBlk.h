@@ -14,8 +14,6 @@
 
 // The stack compiles at -O2, which does not vectorize before gcc 12.  The loops below are plain double loops (no
 // reduction is reordered, no contraction without FMA hardware flags): vectorized they give the scalar results.
-#pragma GCC push_options
-#pragma GCC optimize("O3")
 
 extern int rxAdjBlkN, rxAdjBlkNb;   // set at model load (rxData.cpp); 0 = not a block layout
 
@@ -608,5 +606,4 @@ static inline void rk4sBlkAxpy(double *__restrict dst, const double *__restrict 
   if (all) { const int m = n * nb; for (int j = 0; j < m; ++j) dst[j] += a * src[j]; return; }
   for (int r = 0; r < nb; ++r) if (act[r]) for (int j = r * n; j < (r + 1) * n; ++j) dst[j] += a * src[j];
 }
-#pragma GCC pop_options
 #endif

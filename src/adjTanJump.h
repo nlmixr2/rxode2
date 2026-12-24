@@ -347,6 +347,14 @@ struct rxAdjPer {
   // (absolute: at the start of an interval, or of the solve, a relative tolerance is none)
   bool near(double a, double b) const { return fabs(a - b) <= 1e-12 * std::max(1.0, std::max(ii, fabs(h0))); }
   double shiftTime() const { return whole ? h0 : ii - at0; }
+  // The search for the steady state of a lagged bolus runs from the time of a dose to that of the record before its
+  // first interval: that stretch (false: none)
+  bool head(rxAdjPer &H) const {
+    if (!lagged || kind >= 0) return false;
+    H.wh0 = wh0; H.rec = rec; H.c = c; H.h0 = h0;
+    H.ii = ii - at0;
+    return true;
+  }
   // the time since a dose, as the solve has it
   double clock(double t) const { return t < at0 ? t + ii - at0 : t - at0; }
   double phase(double t, int *n) const {   // t in [0, ii), and the intervals before it

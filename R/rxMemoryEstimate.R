@@ -922,8 +922,8 @@ rxMemoryEstimate <- function(
     "invCdfMemo",
     "adjointWork",
     "adjointSsState",
-    "adjointSweep",
     "adjointKeep",
+    "adjointSweep",
     # per solve
     "gomega",
     "gsigma"

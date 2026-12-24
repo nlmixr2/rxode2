@@ -105,7 +105,8 @@ rxTest({
       for (.cn in names(.ref)) {
         expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 1e-5, label = paste(.m, .cn))
       }
-      expect_true(all(is.nan(.a[["rx__sens_auc_BY_k__"]])), label = .m)
+      # auc never settles; its derivative is that of the search (test-adjoint-ss-replay.R)
+      expect_true(all(is.finite(.a[["rx__sens_auc_BY_k__"]])), label = .m)
     }
   })
 

@@ -128,7 +128,15 @@ static inline void lsAdjAddW(rxAdjHeapVec &v, int nBase, int c, double x) {
 
 // Thread-local recording state (serial per subject; par is P6).
 // (one thread_local object: each access to a thread_local from a shared library is a call, so a hook takes one reference)
+struct lsAdjTlsT;
+static std::mutex lsAdjThreadsMu;
+static std::vector<lsAdjTlsT *> lsAdjThreads;   // every live thread's: the end of a fit frees their buffers
 struct lsAdjTlsT {
+  lsAdjTlsT() { std::lock_guard<std::mutex> lk(lsAdjThreadsMu); lsAdjThreads.push_back(this); }
+  ~lsAdjTlsT() {
+    std::lock_guard<std::mutex> lk(lsAdjThreadsMu);
+    lsAdjThreads.erase(std::remove(lsAdjThreads.begin(), lsAdjThreads.end(), this), lsAdjThreads.end());
+  }
   bool active = false; int nbase = 0;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
@@ -148,6 +156,7 @@ struct lsAdjTlsT {
   std::vector<std::vector<int> > preOn;     // (and the on flags)
   rxAdjLog log;                             // the doses and resets it applied
   rxAdjLagLog lagLog;                       // its reads of alag()
+  std::vector<double> key;                  // the solve's rxAdjSolveKey (scratch)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 #include "rxStepRec.h"   // rxStepKeptBytes()
@@ -164,10 +173,7 @@ struct lsKeepSlot {
   // the subject record, its times and lhs buffer, the infusion rates and compartment flags
   std::vector<uint64_t> words;
   std::vector<double> infRate, dose; std::vector<int> on;
-  // the point the record was solved at: the subject's time-invariant parameters (covariates zeroed), its effective
-  // tolerances and the compartment and integrated state counts (a record of another point or tolerance is not replayed;
-  // the model itself is not compared, only its sizes)
-  std::vector<double> key;
+  std::vector<double> key;   // the solve the record is of (rxAdjSolveKey)
   rxAdjLog log; rxAdjLagLog lagLog;   // the doses it applied and its reads of alag()
   std::vector<std::vector<double> > ini;   // the covariates its initial conditions read (rxAdjIniKeep())
 };
@@ -191,9 +197,10 @@ static void lsKeepSwap(lsKeepSlot &K, lsAdjTlsT &T) {
 // (word 86 is the timeThread pointer, a buffer of this solve: restoring a pointer kept from an earlier solve left the
 // sweep reading freed memory -- a zero or garbage gradient after the next rxSolve moved the buffer)
 static const int lsKeepWordRng[][2] = {{8, 12}, {32, 33}, {43, 56}, {59, 61}, {84, 86}, {87, 90}};
-static_assert(offsetof(rx_solving_options_ind, timeThread) == 86 * 8 &&
-              offsetof(rx_solving_options_ind, idxLow) == 87 * 8 &&
-              offsetof(rx_solving_options_ind, tout) == 89 * 8, "lsKeepWordRng: the kept words hold no pointer");
+static_assert(sizeof(void *) != 8 ||   // (nothing is kept with 4-byte pointers: lsKeepSimple)
+              (offsetof(rx_solving_options_ind, timeThread) == 86 * 8 &&
+               offsetof(rx_solving_options_ind, idxLow) == 87 * 8 &&
+               offsetof(rx_solving_options_ind, tout) == 89 * 8), "lsKeepWordRng: the kept words hold no pointer");
 static void lsKeepSaveInd(lsKeepSlot &K, const rx_solving_options *op, rx_solving_options_ind *ind, int nBase) {
   K.words.clear();
   for (const int *r : lsKeepWordRng)
@@ -216,33 +223,26 @@ static void lsKeepLoadInd(const lsKeepSlot &K, const rx_solving_options *op, rx_
   if (ind->on != NULL) for (int i = 0; i < nBase; ++i) ind->on[i] = K.on[(size_t)i];
   if (ind->tlastS != NULL && !K.dose.empty()) lsAdjDoseSet(ind, op->neq + op->extraCmt, K.dose.data());
 }
-// the key of a subject's solve (lsKeepSlot::key): written into key (put), or compared with it (replay)
-static bool lsKeepKey(std::vector<double> &key, bool write, rx_solve *rx, const rx_solving_options *op,
-                      const rx_solving_options_ind *ind) {
-  const int npar = rx->npars > 0 ? rx->npars : 0;
-  const size_t n = (size_t)(2 + npar + 2 * op->neq);
-  if (write) rxMemAssign(adjointSweep, key, n, 0.0);
-  else if (key.size() != n) return false;
-  bool eq = true;
-  auto at = [&](size_t i, double v) { if (write) key[i] = v; else eq = eq && key[i] == v; };
-  at(0, (double)(op->neq + op->extraCmt));
-  at(1, (double)rxEffNeq(ind, op));   // (a narrower pred-model solve under setIndNeqOverride)
-  for (int j = 0; j < npar; ++j) {
-    bool cov = false;   // (a covariate's value is the last record's: not a key)
-    for (int k = 0; k < op->ncov && !cov; ++k) cov = op->par_cov[k] - 1 == j;
-    at((size_t)(2 + j), cov || ind->par_ptr == NULL ? 0.0 : ind->par_ptr[j]);
-  }
-  // the subject's tolerances as iniSubject makes them (its sticky tolFactor)
-  for (int q = 0; q < op->neq; ++q) {
-    at((size_t)(2 + npar + q), op->rtol2 != NULL ? min2(op->rtol2[q] * ind->tolFactor, maxAtolRtolFactor) : 0.0);
-    at((size_t)(2 + npar + op->neq + q),
-       op->atol2 != NULL ? min2(op->atol2[q] * ind->tolFactor, maxAtolRtolFactor) : 0.0);
-  }
-  return eq;
-}
+// what makes two solves of a subject the same one: the model, the state counts, the step control, the mixture component,
+// the initial values, the subject's time-invariant parameters and its effective tolerances (its data are not compared:
+// a new data set comes with rxode2AdjKeepCtl(0, ..))
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind) {
-  lsKeepKey(key, true, rx, op, ind);
+  key.clear();
+  for (double v : {(double)std::hash<std::string>()(op->modNamePtr), (double)(op->neq + op->extraCmt),
+                   (double)rxEffNeq(ind, op),   // (a narrower pred-model solve under setIndNeqOverride)
+                   op->hmax2, op->HMIN, op->H0, (double)op->MXORDN, (double)op->MXORDS, (double)ind->mixest})
+    key.push_back(v);
+  for (int q = 0; op->inits != NULL && q < op->neq; ++q) key.push_back(op->inits[q]);
+  for (int j = 0; j < rx->npars; ++j) {
+    bool cov = false;   // (a covariate's value is the last record's: not a key)
+    for (int k = 0; k < op->ncov && !cov; ++k) cov = op->par_cov[k] - 1 == j;
+    key.push_back(cov || ind->par_ptr == NULL ? 0.0 : ind->par_ptr[j]);
+  }
+  // the subject's tolerances as iniSubject makes them (its sticky tolFactor)
+  for (const double *tol : {op->rtol2, op->atol2}) {
+    for (int q = 0; tol != NULL && q < op->neq; ++q) key.push_back(min2(tol[q] * ind->tolFactor, maxAtolRtolFactor));
+  }
 }
 // the subject's solve table span (the states of every record)
 static size_t lsKeepSolveN(const rx_solving_options *op, const rx_solving_options_ind *ind) {
@@ -263,6 +263,7 @@ static bool lsKeepDoseOk(rx_solving_options_ind *ind, int i, int needSort) {
 // a subject with steady state, modeled lag / rate / duration, mtime(), a state lag, f() on a fixed-rate infusion or
 // extra doses is not kept (its forward reorders or retimes events; replay keeps the sorted times iniSubject makes)
 static bool lsKeepSimple(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind) {
+  if (sizeof(void *) != 8) return false;
   if (op->adjDlagOff >= 0 || !_lsSsAll.empty() || _lsSsKind != 0 || ind->extraDoseN[0] > 0) return false;
   if ((rx->needSort & needSortAlagState) != 0 || rx->nMtime > 0) return false;
   for (int i = 0; i < ind->n_all_times; ++i) {
@@ -276,6 +277,10 @@ static size_t lsKeepSlotBytes(const lsKeepSlot &K) {
     (K.preI.capacity() + K.on.capacity()) * sizeof(int) + K.steps.capacity() * sizeof(lsAdjStep) +
     K.segs.capacity() * sizeof(lsAdjSeg) + K.ps.capacity() * sizeof(lsAdjP);
   for (const std::vector<double> &y : K.preY) b += y.capacity() * 8;
+  for (const std::vector<double> &y : K.preR) b += y.capacity() * 8;
+  for (const lsAdjP &P : K.ps) b += P.y.capacity() * 8;
+  for (const lsAdjSeg &S : K.segs)
+    b += (S.y0.capacity() + S.infRate.capacity() + S.onS.capacity() + S.doseS.capacity()) * 8;
   return b;
 }
 static int lsKeepBytes(int sub) {
@@ -296,9 +301,17 @@ static void lsKeepSetLay(const int *lay) {
   lsKeepLayOn = lay != NULL;
   if (lay != NULL) std::copy(lay, lay + RXADJ_LAY_N, lsKeepLay);
 }
-// est's control of the kept forward records: what = 0 size to sub subjects, 1 the adjoint layout of the solve (lay,
+static void lsKeepFree() {   // the slots go with their size; each thread's buffers here
+  rxStepKeepCtl(0, 0, NULL);
+  std::lock_guard<std::mutex> lk(lsAdjThreadsMu);
+  for (lsAdjTlsT *T : lsAdjThreads) { lsKeepSlot none; lsKeepSwap(none, *T); }
+}
+// est's control of the kept forward records: what = 0 size to sub subjects (0: the fit is over, all
+// memory of the records is freed), 1 the adjoint layout of the solve (lay,
 // NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub may replay its record (lay
-// non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay
+// non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay.
+// Inside a parallel loop only 2 and 5 may be called (each thread for the subject it solves); the others change or read
+// every subject's record: from the main thread while no solve runs
 static int lsKeepQuery(int what, int sub) {
   const bool inRange = sub >= 0 && sub < (int)lsKeepAllow.size();
   if (what == 5) return inRange && lsKeepStore[(size_t)sub].valid ? 1 : 0;
@@ -312,6 +325,7 @@ extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
   if (what == 0) {   // (a new objective: nothing kept earlier is replayed)
     for (lsKeepSlot &K : lsKeepStore) K.valid = false;
     const size_t n = (size_t)std::max(sub, 0);
+    if (n == 0) lsKeepFree();
     rxMemResize(adjointSweep, lsKeepStore, n);
     rxMemAssign(adjointSweep, lsKeepAllow, n, 0);
     rxMemAssign(adjointSweep, lsKeepDone, n, 0);
@@ -1471,17 +1485,21 @@ struct lsAdjX {
   }
   // out = f_x^-T at the state of the Jacobian entries Jv; false: singular. unread (a constant steady state): the
   // accumulators get -1 on the diagonal, as in rk4sSsIc::contFactor, and singular is a scaled test
-  bool invT(const double *Jv, std::vector<double> &out, std::vector<char> *unread = NULL) {
+  // unread, rest: rk4sSsUnread, rk4sSsRest; out holds the rows of the other states (false: none, or singular)
+  bool invT(const double *Jv, std::vector<double> &out, std::vector<char> *unread = NULL,
+            std::vector<char> *rest = NULL) {
     double *m = M.data();
     for (int i = 0; i < n * n; ++i) m[i] = 0.0;
     if (unread != NULL) {
       for (const En &e : fx) m[e.i * n + e.j] += Jv[e.k];
       *unread = rk4sSsUnread(m, n);
-      if (rk4sSsSingular(m, n, *unread)) return false;
+      std::vector<double> A(m, m + n * n);
+      *rest = rk4sSsRest(A.data(), n, *unread);
+      if (std::find(rest->begin(), rest->end(), 0) == rest->end()) return false;
       for (int i = 0; i < n * n; ++i) m[i] = 0.0;
-      for (int i = 0; i < n; ++i) if ((*unread)[i]) m[i * n + i] = -1.0;
+      for (int i = 0; i < n; ++i) if ((*rest)[i]) m[i * n + i] = -1.0;
     }
-    for (const En &e : fx) m[e.j * n + e.i] += Jv[e.k];
+    for (const En &e : fx) if (unread == NULL || !(*rest)[e.i]) m[e.j * n + e.i] += Jv[e.k];
     rxMemAssign(adjointSweep, out, (size_t)n * n, 0.0);
     return lsAdjInv(m, out.data(), n);
   }
@@ -1697,12 +1715,19 @@ static bool lsSs2Same(const lsSsSnap &F, const lsSsSnap &S, int nBase) {
   for (int j = 0; !d && j < nBase; ++j) d = fabs(S.y[j] - F.y[j]) > 1e-9 * (1.0 + fabs(F.y[j]));
   return !d;
 }
+// rk4sSsChain over the entries fx (row i, column j, value J[k]) of a Jacobian
+template <class Fx, class Jv>
+static bool lsSsChain(const Fx &fx, const Jv &J, const std::vector<char> &unread) {
+  for (const auto &e : fx) if (e.i != e.j && unread[e.i] && unread[e.j] && J[e.k] != 0.0) return true;
+  return false;
+}
+
 // one record per steady state the reversal applies (the first holds the regimen of the first ss dose; each ss = 2
 // dose of another regimen has its own): the monodromy period, its stages' Jacobian entries and the dose's force terms
 struct lsSsRecord : rxAdjPerRec {
   rk4sSsIc ic; rk4s_rec rec;
-  std::vector<double> xssP, xssJ, MiS; std::vector<char> unread;
-  bool mono = false, cont = false;
+  std::vector<double> xssP, xssJ, MiS; std::vector<char> unread, rest;
+  bool mono = false, cont = false, chain = true;   // chain: rk4sSsChain
   const lsSsSnap *snap = NULL;         // its snapshot (_lsSsAll, _lsSsOld)
   bool path = false;                   // a period of the search from its start (ssPath): it need not close on its state
   // when the short way does not hold (0: not tried): 1 (I - M)^-T of the model states in Mx, 2 the periods of the
@@ -1710,7 +1735,8 @@ struct lsSsRecord : rxAdjPerRec {
   // way, their records kept in W while they are small, -1 declined
   int st = 0; std::vector<double> Mx;
   rk4sSsPath way; std::vector<char> unB; std::vector<std::shared_ptr<lsSsRecord> > W;
-  size_t bytes() const { return (rec.a.size() + xssP.size()) * sizeof(double); }
+  std::shared_ptr<lsSsRecord> head;   // a lagged bolus's stretch before them
+  size_t bytes() const { return sizeof(*this) + (rec.a.size() + xssP.size() + yEnd.size()) * sizeof(double); }
   bool told = false;                   // the warning is given
   int near = 0;                        // a constant state: 1 the steady state, -1 not reached
 };
@@ -1766,7 +1792,7 @@ static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *
   if (!R.cont) return;
   sp.eval(t, y);
   rxMemAssign(adjointSweep, R.xssJ, sp.J(), sp.J() + sp.nJ);
-  R.cont = xk.invT(R.xssJ.data(), R.MiS, &R.unread);
+  R.cont = xk.invT(R.xssJ.data(), R.MiS, &R.unread, &R.rest);
 }
 // every other regimen gets a record (a repeat shares one)
 template <class B>
@@ -1805,11 +1831,12 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
 }
 
 // the kept record of subject cSub is the one this solve would make (same recording form and solve table)
-static bool lsKeepCanReplay(lsKeepSlot *K, int cSub, const lsAdjTlsT &T, rx_solve *rx,
+static bool lsKeepCanReplay(lsKeepSlot *K, int cSub, lsAdjTlsT &T, rx_solve *rx,
                             const rx_solving_options *op, const rx_solving_options_ind *ind, int nBase) {
   if (K == NULL || !K->valid || !lsKeepAllow[(size_t)cSub] || K->passes != T.passes || K->keepPre != T.keepPre ||
       K->solve.size() != lsKeepSolveN(op, ind) || K->infRate.size() != (size_t)nBase) return false;
-  return lsKeepKey(K->key, false, rx, op, ind);
+  rxAdjSolveKey(T.key, rx, op, ind);
+  return K->key.size() == T.key.size() && memcmp(K->key.data(), T.key.data(), T.key.size() * sizeof(double)) == 0;
 }
 // an inner solve keeps its record (a subject lsKeepSimple declines keeps none)
 static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op,
@@ -1823,9 +1850,15 @@ static void lsKeepPut(lsKeepSlot *K, lsAdjTlsT &T, rx_solve *rx, const rx_solvin
   rxMemAssign(adjointSweep, K->solve, ind->solve, ind->solve + lsKeepSolveN(op, ind));
   lsKeepSaveInd(*K, op, ind, nBase);
   K->ini = _rxAdjIni.sets;
-  lsKeepKey(K->key, true, rx, op, ind);
+  rxAdjSolveKey(K->key, rx, op, ind);
   K->valid = true;
 }
+// the recording of one forward solve; it ends with it, also when the solve throws (RX_PAR_SUBJECT catches that)
+struct lsAdjRecording {
+  lsAdjTlsT &T;
+  lsAdjRecording(lsAdjTlsT &t, rx_solving_options_ind *ind) : T(t) { T.active = true; T.ind = ind; }
+  ~lsAdjRecording() { T.active = false; T.ind = NULL; }
+};
 // The forward of ind_liblsodaadj_0: the solve, or this very point's kept record.  True: nothing more to do (the solve
 // failed, or it was an inner solve that keeps its record and has no sweep to run).
 static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt, int solveid,
@@ -1846,15 +1879,12 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
     return false;
   }
   if (KS != NULL && !stash) lsKeepDone[(size_t)cSub] = 0;
-  T.active = true;                 // ind_liblsoda0 installs the ctx hooks
-  T.ind = ind;
   {
+    const lsAdjRecording on(T, ind);   // (ind_liblsoda0 installs the ctx hooks)
     const rxAdjLog::On applied(T.log, ind);
     T.lagLog.clear();
     ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis);
   }
-  T.active = false;
-  T.ind = NULL;
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return true;
   if (stash) lsKeepPut(KS, T, rx, op, ind, nBase);
@@ -3171,7 +3201,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       sp.eval(R.rec.t0[k] + R.ic.Tss.c[i] * R.rec.h[k], &R.rec.a[(k * sN + i) * nBase]);
       std::copy(sp.J(), sp.J() + sp.nJ, R.xssP.begin() + (k * sN + i) * (size_t)sp.nJ);
     }
-    if (R.path || flat || R.closes(y0)) return true;
+    if (R.path || flat || (R.snap != NULL && !R.snap->search.met) || R.closes(y0)) return true;
     rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjPerRec::open);
     return false;
   };
@@ -4246,6 +4276,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         jl.perClear(R.per, nSet);
         if (R.per.sh >= 0 && !R.sh.y.empty()) ssEntry(P, R, R.sh, R.per.sh, nu, &muS);
       };
+      // the sums of that infusion so far into muS, and from zero again
+      auto ssClose = [&](const lsSsRecord &R) {
+        for (int k = 0; k < nSet; ++k) jl.perClose(R.per, k, muS[k].data());
+        jl.perClear(R.per, nSet);
+      };
       // a seed on a state without a steady state (an accumulator)
       auto ssNoSs = [&](const XPlan &P, const double *V, const std::vector<char> &no) {
         for (int k = 0; k < nSet; ++k) for (int c = 0; c < nBx; ++c)
@@ -4255,7 +4290,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // model states)
       auto ssNearBy = [&](const lsSsRecord &R, const double *inv, const std::vector<double> &res) {
         std::vector<double> Y(nBase, 0.0), d(nBase, 0.0);
-        for (int j = 0; j < n; ++j) if (!R.unread[j]) {
+        for (int j = 0; j < n; ++j) if (!R.rest[j]) {
           const int c = xk.st[j];
           Y[c] = R.snap->y0[c];
           for (int i = 0; i < n; ++i) d[c] += inv[(size_t)j * n + i] * res[i];
@@ -4275,7 +4310,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           c_dydt(neq2, 0.0, y.data(), f.data());
         }
         f[S.cmt] += S.search.rate;
-        for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = f[xk.st[i]];
+        for (int i = 0; i < n; ++i) if (!R.rest[i]) res[i] = f[xk.st[i]];
         R.near = S.search.byTol || ssNearBy(R, R.MiS.data(), res) ? 1 : -1;
         return R.near > 0;
       };
@@ -4288,11 +4323,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         perT(U, &R.rec, R.ic.Tss, R.xssP.data(), (size_t)nJ, e.data(), NULL, false);
         for (int a = 0; a < n * n; ++a) B[a] = (a % (n + 1) == 0 ? 1.0 : 0.0) - e[a];
         R.unread = rk4sSsUnread(B.data(), n);
-        for (int c = 0; c < nBx; ++c) {   // an unread state that keeps its value has a sensitivity
-          if (R.unread[xk.posOf[c]] && fabs(R.yEnd[c] - R.y0[c]) <= 1e-12 * fabs(R.y0[c])) return 2;
-        }
-        if (rk4sSsSingular(B.data(), n, R.unread)) return 2;
-        for (int a = 0; a < n; ++a) if (R.unread[a]) B[(size_t)a * n + a] = 1.0;
+        R.chain = rk4sSsChain(B.data(), n, R.unread);
+        R.rest = rk4sSsRest(B.data(), n, R.unread);
+        if (std::find(R.rest.begin(), R.rest.end(), 0) == R.rest.end()) return 2;
         double *mm = xk.M.data();
         for (int a = 0; a < n; ++a) for (int i = 0; i < n; ++i) mm[(size_t)i * n + a] = B[(size_t)a * n + i];
         rxMemAssign(adjointSweep, R.Mx, (size_t)n * n, 0.0);
@@ -4300,33 +4333,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // the Newton step to the steady state
         std::vector<double> D(nBase, 0.0), res(n, 0.0);
         R.doseEnd(D);
-        for (int i = 0; i < n; ++i) if (!R.unread[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - R.y0[xk.st[i]];
+        for (int i = 0; i < n; ++i) if (!R.rest[i]) res[i] = R.yEnd[xk.st[i]] + D[xk.st[i]] - R.y0[xk.st[i]];
         if (S.search.byTol || ssNearBy(R, R.Mx.data(), res)) return 1;
-        return S.search.n > 0 ? 2 : -1;
+        return S.search.n > 0 || rk4sSsAny(R.rest) ? 2 : -1;
       };
-      auto ssDirect = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu) -> bool {
-        if (R.st == 0) R.st = ssDirectInit(R);
-        if (R.st != 1) return false;
+      auto ssDirect = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu) {
         std::vector<double> z(P.T, 0.0), v0(V, V + P.T);
         ssOpen(P, R, v0.data());
         ssLevX(P, R.Mx.data(), v0.data(), z.data(), [&](double *v) { ssBack(P, R, v, NULL); });
         jl.perClear(R.per, nSet);
         std::copy(z.begin(), z.end(), nu);
         ssBack(P, R, nu, &muS);
-        std::vector<char> no(nBx);
-        for (int c = 0; c < nBx; ++c) no[c] = R.unread[xk.posOf[c]];
-        ssNoSs(P, V, no);
         std::fill(nu, nu + P.T, 0.0);
-        return true;
       };
       // the periods of the search (R.way), and their records while they take less than 64 MB
       auto ssWay = [&](lsSsRecord &R, auto record) -> bool {
         const lsSsSnap &S = *R.snap;
         if ((int)S.search.start.size() < nBase || (int)S.y0.size() < nBase) return false;
         // at the window's start another record before the dose makes the state before it not the initial one
-        if (ssAtStart && S.t == LSg[0].t0) for (size_t e = 1; e < LSg[0].ev.size(); ++e) {
-          if (LSg[0].ev[e].type == 8 || LSg[0].ev[e].type == 9) return false;
-        }
+        if (ssAtStart && S.t == LSg[0].t0 && rk4sSsAny(S.search.current))
+          for (size_t e = 1; e < LSg[0].ev.size(); ++e)
+            if (LSg[0].ev[e].type == 8 || LSg[0].ev[e].type == 9) return false;
         rxMemAssign(adjointSweep, R.unB, nBase, 0);
         for (int c = 0; c < nBx; ++c) R.unB[c] = R.unread[xk.posOf[c]];
         double rate = 0.0;
@@ -4347,7 +4374,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           return true;
         };
         if ((S.reg.kind == 2) != (rate > 0.0)) return false;
-        return R.way.run(S.search, D.data(), nBase, rate, R.unB, next) &&
+        adjSsSearch from = S.search;
+        R.head.reset();
+        rxAdjPer H;
+        if (R.per.head(H)) {
+          R.head = record(from.start, 0.0, &H);
+          if (!R.head) return false;
+          from.start = R.head->yEnd;
+        }
+        if (S.reg.kind == 2) R.chain = lsSsChain(xk.fx, R.xssJ, R.unread);
+        R.way.skipOk = !R.chain && (S.reg.kind == 2 || R.rest == R.unread);
+        return R.way.run(from, D.data(), nBase, rate, R.unB, next) &&
           R.way.endsAll(R.y0.empty() ? S.y0 : R.y0, R.unB);
       };
       // ... else over the periods of the search from its own start (rk4sSsIc::pathS); nu: the costate at the start.
@@ -4362,10 +4399,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           _lsSsKind = 1;
         }
         const SsStand stand(ind, sp, ssStand, ssFx, ssFp, nBase, np);
-        auto record = [&](const std::vector<double> &y, double len) {   // the period from y
+        // the period from y (H: that stretch before the first one)
+        auto record = [&](const std::vector<double> &y, double len, const rxAdjPer *H = NULL) {
           std::shared_ptr<lsSsRecord> W(new lsSsRecord);
           W->path = true;
-          W->per = R.per;
+          W->per = H != NULL ? *H : R.per;
           if (cont) {
             W->per.ii = len; W->per.kind = rxTanFixRate; W->per.c = S.cmt; W->per.rate = S.search.rate; W->per.n0 = 1;
           }
@@ -4379,11 +4417,29 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::copy(V, V + P.T, nu);
         ssOpen(P, R, nu);
         const size_t N = R.way.y.size();
+        if (R.way.skip > 0.0) {   // the periods left out: the last one's increment on the unread states' costates
+          const std::shared_ptr<lsSsRecord> W = record(R.way.y.back(), R.way.len.back());
+          if (!W) return false;
+          std::vector<double> u(P.T, 0.0);
+          for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i)
+            if (R.unread[i]) u[(size_t)P.aOf[q] * n + i] = nu[(size_t)P.aOf[q] * n + i];
+          std::vector<double> z(u);
+          std::vector<std::vector<double> > mu1(muS.size(), std::vector<double>(np, 0.0));
+          mu1.swap(muS);
+          back(*W, z.data());
+          ssClose(R);
+          mu1.swap(muS);
+          for (size_t k = 0; k < muS.size(); ++k) for (int p = 0; p < np; ++p) muS[k][p] += R.way.skip * mu1[k][p];
+          for (int i = 0; i < P.T; ++i) nu[i] += R.way.skip * (z[i] - u[i]);
+        }
         for (size_t q = N; q-- > 0;) {
           const std::shared_ptr<lsSsRecord> W = R.W.empty() ? record(R.way.y[q], R.way.len[q]) : R.W[q];
           if (!W) return false;
           back(*W, nu);
+          // (the start still holds the dose)
+          if (q == 0) W->held(S.search.current, [&](const rxAdjPerRec::Ev &E, int i) { ssEntry(P, *W, E, i, nu, &muS); });
         }
+        if (R.head) back(*R.head, nu);
         return true;
       };
       // f() with the solve's own things put back: the companion's values, the lhs, the regimen handoff and the rates
@@ -4414,6 +4470,25 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::fill(nu, nu + P.T, 0.0);
         for (std::vector<double> &m : muS) std::fill(m.begin(), m.end(), R_NaN);
       };
+      // direct(V) on the states that have a row from the inverse; the costates on the others (R.rest) go back over the
+      // search's periods.  nu: the costate at the start of the search
+      auto ssMix = [&](const XPlan &P, const double *V, lsSsRecord &R, double *nu, auto direct) {
+        std::vector<double> Vd(V, V + P.T), Vr(P.T, 0.0);
+        bool any = false;
+        for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i) {
+          const size_t at = (size_t)P.aOf[q] * n + i;
+          if (R.rest[i] && Vd[at] != 0.0) { Vr[at] = Vd[at]; Vd[at] = 0.0; any = true; }
+        }
+        std::vector<double> back;
+        if (any) {
+          ssPath(P, Vr.data(), R, nu);
+          ssClose(R);
+          rxMemAssign(adjointSweep, back, nu, nu + P.T);
+        }
+        std::fill(nu, nu + P.T, 0.0);
+        direct(Vd.data());
+        if (any) std::copy(back.begin(), back.end(), nu);
+      };
       // The costate at the start of the search goes to the initial conditions; into `before` for the states that start
       // from their value before the dose (NULL: the window's start, where that is the initial one)
       auto ssBefore = [&](const XPlan &P, const lsSsRecord &R, double *nu, double *before) {
@@ -4438,20 +4513,23 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double *nu = ssNu.data();
         if (R0 != NULL && !R.cont && !R.mono && (R.snap == NULL || R.snap->reg.kind != 2)) ssPath(P, V.data(), R, nu);
         else if (R.cont && (R.snap == NULL || ssContNear(R))) {
-          rxMemAssign(adjointSweep, ssW, T, 0.0);
-          std::vector<double> v(V);
-          ssOpen(P, R, v.data());
-          solveX(P, R.MiS.data(), -1.0, R.xssJ.data(), v.data(), ssW.data());
-          quadX(P, -1.0, ssW.data(), R.xssJ.data(), muS);
-          jl.quadPer(R.per, -1.0, nSet, [&](int k, int s) { return valZ(P, ssW.data(), k, s); });
-          std::vector<char> no(nBx);
-          for (int c = 0; c < nBx; ++c) no[c] = R.unread[xk.posOf[c]];
-          ssNoSs(P, V.data(), no);
+          ssMix(P, V.data(), R, nu, [&](const double *Vd) {
+            rxMemAssign(adjointSweep, ssW, T, 0.0);
+            std::vector<double> v(Vd, Vd + T);
+            ssOpen(P, R, v.data());
+            solveX(P, R.MiS.data(), -1.0, R.xssJ.data(), v.data(), ssW.data());
+            // (the rest states have no row here)
+            for (size_t q = 0; q < P.aOf.size(); ++q) for (int i = 0; P.aOf[q] >= 0 && i < n; ++i)
+              if (R.rest[i]) ssW[(size_t)P.aOf[q] * n + i] = 0.0;
+            quadX(P, -1.0, ssW.data(), R.xssJ.data(), muS);
+            jl.quadPer(R.per, -1.0, nSet, [&](int k, int s) { return valZ(P, ssW.data(), k, s); });
+          });
         } else if (R.mono) {
           std::copy(V.begin(), V.end(), nu);
           ssOpen(P, R, nu);
           rk4sSsSettle settle;
-          int st = 0;   // (the other way holds for every costate: once it is found, only that)
+          // (the sum over the period holds at the fixed point only; once the other way is found, only that)
+          int st = R.snap == NULL || R.snap->search.met ? 0 : -1;
           for (int git = 0; git < R.ic.maxGeo && st == 0 && R.st <= 0; ++git) {
             ssBack(P, R, nu, &muS);
             st = settle.next(nu, T);
@@ -4459,7 +4537,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (st > 0) std::fill(nu, nu + T, 0.0);
           else {
             rxMemAssign(adjointSweep, muS, muK.size(), std::vector<double>(np, 0.0));
-            if (R.snap == NULL || !ssDirect(P, V.data(), R, nu)) ssPath(P, V.data(), R, nu);
+            if (R.snap != NULL && R.st == 0) R.st = ssDirectInit(R);
+            if (R.snap != NULL && R.st == 1)
+              ssMix(P, V.data(), R, nu, [&](const double *Vd) { ssDirect(P, Vd, R, nu); });
+            else ssPath(P, V.data(), R, nu);
           }
         } else if (R.snap != NULL && R.snap->reg.kind == 2) ssPath(P, V.data(), R, nu);   // (singular, or not reached)
         if (before != NULL) ssBefore(P, R, nu, before);
@@ -5519,6 +5600,10 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_
 extern "C" void ind_liblsodaadjKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
                                     t_update_inis u_inis) {
   rx_solving_options o = *rx->op;
+  struct opBack {   // iniSubject points the subject at the local copy
+    rx_solve *rx; int id;
+    ~opBack() { rx->subjects[id].op = rx->op; }
+  } back{rx, solveid};
   rxAdjLaySet(&o, lsKeepLay);
   struct lsoda_opt_t opt = {0};
   opt.ixpr = 0;
@@ -5529,7 +5614,6 @@ extern "C" void ind_liblsodaadjKeep(rx_solve *rx, int solveid, t_dydt_liblsoda d
   opt.h0 = o.H0; opt.hmax = o.hmax2; opt.hmin = o.HMIN; opt.hmxi = o.hmxi;
   opt.blockSens = 0;
   ind_liblsodaadj_0(rx, &o, opt, solveid, dydt_lls, c_dydt, u_inis);
-  rx->subjects[solveid].op = rx->op;   // (iniSubject pointed it at the local copy)
   if (o.badSolve) {
 #pragma omp atomic write
     rx->op->badSolve = 1;
@@ -5541,10 +5625,11 @@ extern "C" void ind_liblsodaadjKeep(rx_solve *rx, int solveid, t_dydt_liblsoda d
 }
 // the liblsoda solve of ind_solve: an inner solve of est keeps its record when asked to (rxode2AdjKeepCtl)
 // (not when the plain solve would differ from the adjoint's forward: a band or block-sensitivity iteration matrix,
-// which the adjoint's forward never uses -- keeping a record must not change the inner solve)
+// which the adjoint's forward never uses -- keeping a record must not change the inner solve; and a model with linCmt(),
+// whose adjoint est does not use)
 extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
                                    t_update_inis u_inis) {
-  if (lsKeepStashNow && lsKeepLayOn && !rx->op->lsodaSensBlock) {
+  if (lsKeepStashNow && lsKeepLayOn && !rx->op->lsodaSensBlock && rx->op->numLin == 0) {
     rx_solving_options *op = rx->op;
     const int eff = rxEffNeq(&(rx->subjects[solveid]), op);   // (a peer in a larger model's pool has fewer)
     const int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
