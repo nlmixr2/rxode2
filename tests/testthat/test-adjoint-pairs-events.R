@@ -182,4 +182,35 @@ rxTest({
       .run(.Ma, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central")))
     ))
   })
+
+  test_that("a lag time that reads a direction some state has no tangent along (a pruned layout): rows, not NA", {
+    # the depot never reads ecl, so its tangent along (ecl, eka) is structurally zero: a pruned layout drops it
+    .lag <- "exp(-0.7 + 0.4*eka)"
+    .drop <- function(M) {
+      M$tan[1L, match("rx__sens_depot_BY_ecl__", M$zn)] <- -1L
+      M
+    }
+    .M <- .drop(.mk(sprintf("alag(depot) = %s", .lag)))
+    expect_equal(sum(.M$tan < 0L), 1L)
+    # a bolus whose landing time moves (lagPrep)
+    .expectPairs(.run(.M, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))))
+    # an infusion whose start and stop move (infPrep)
+    .evI <- do.call(
+      rbind,
+      lapply(1:3, function(.i) {
+        .o <- data.frame(time = c(0.5, 1, 2, 4, 6.2, 8, 12, 16), evid = 0, amt = 0, cmt = "central", rate = 0)
+        .d <- data.frame(time = c(0, 6), evid = 1, amt = c(100, 50), cmt = "depot", rate = 40)
+        .d <- rbind(.o, .d)
+        cbind(id = .i, .d[order(.d$time, -.d$evid), ])
+      })
+    )
+    .expectPairs(.run(.M, .p3, .evI))
+    # a dropped tangent of a state that moves at the landing time: its total derivative there is its rate times the
+    # lag's derivative, not 0, so the rows are NA, not numbers
+    .Mc <- .mk("alag(central) = exp(-0.7 + 0.3*ecl)")
+    .evC <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
+    .expectPairs(.run(.Mc, .p3, .evC))
+    .Mc$tan[2L, match("depot", .Mc$zn)] <- -1L
+    expect_true(all(is.na(.run(.Mc, .p3, .evC)$pair[[1]])))
+  })
 })

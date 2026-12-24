@@ -106,8 +106,7 @@ rxTest({
         data.frame(time = t + c(0, 1), evid = c(1, 3), amt = c(40, 0), cmt = "depot")
       })
     ))
-    # a reset at the landing time of a lagged bolus: served exactly (the forward's convention, which agrees with central
-    # finite differences of its first-order rows to 1e-9); it was NA rows before the reversal handled the tie
+    # a reset at the landing time of a lagged bolus: the reset cancels the bolus (resetCancelsPending), so the rows are exact
     .l <- exp(-0.7 + 0.4 * .p3$eka - 0.2 * .p3$ecl + 0.1 * .p3$eka * .p3$ecl)
     .evL <- do.call(
       rbind,
@@ -121,6 +120,8 @@ rxTest({
     )
     .expectPairs(.run(.Mf, .p3, .evL))
     .expectPairs(.run(.M, .p3, .evL))
+    # the bolus lands with the reset: NA rows, not numbers
+    expect_true(all(is.na(.run(.Mf, .p3, .evL, resetCancelsPending = FALSE)$pair[[1]])))
   })
 
   test_that("a lag time that reads a direction with an EVID 2 record at the dose's time", {
