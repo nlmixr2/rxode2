@@ -328,7 +328,17 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // pass.  _rxPushDose() grows n_all_times during the solve; the LHS output
     // pass (inLhs==1) must see the grown count so that pushed events that
     // interleave with original observations are not silently dropped.
-    if (inLhs == 0) ind->n_all_times = ind->n_all_times_orig;
+    if (inLhs == 0) {
+      // and the pushed doses of the solve before leave idose with them
+      if (ind->n_all_times > ind->n_all_times_orig) {
+        int _k = 0;
+        for (int _j = 0; _j < ind->ndoses; ++_j) {
+          if (ind->idose[_j] < ind->n_all_times_orig) ind->idose[_k++] = ind->idose[_j];
+        }
+        ind->ndoses = _k;
+      }
+      ind->n_all_times = ind->n_all_times_orig;
+    }
 		ind->id=solveid;
     // In-model draws are kept from the solve pass to the output pass; a solve
     // (or an output pass with no solve before it) starts a fresh tape.
