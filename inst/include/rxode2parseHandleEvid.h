@@ -970,13 +970,11 @@ struct rxReadAt {
     ind->_newind = newind;
     ind->ssTime = ssTime;
   }
-  // alag() of the record at ind->idx: by record, also in a steady-state cycle (#3075);
-  // an addl repeat that does not keep its covariates evaluates it with the nocb
+  // alag() of the record at ind->idx: an addl repeat that does not keep its covariates evaluates it with the nocb
   // covariates of the dose record it repeats, as NONMEM's ALAG1 does
   void lag() {
     ind->lagParent = getAddlParentPosition(ind) + 1;
     ind->_newind = getLagNewind(ind);
-    ind->ssTime = NA_REAL;
   }
   // the covariates of the record at sorted position pos, whatever the time
   void given(int pos) { ind->recCovPos = pos + 1; }

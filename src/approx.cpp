@@ -1341,7 +1341,8 @@ struct rxCovCall {
   rx_solving_options *op;
   rx_solving_options_ind *ind;
   int idx;        // sorted position of the record the call is for
-  double t;       // the time; NA reads at record idx (alag(), rate(), dur(), mtime(), a reset's x(0))
+  double t;       // the time (a steady-state cycle's fixed one, ind->ssTime, when it is set); NA reads at record
+                  // idx, also in such a cycle: alag(), rate(), dur(), mtime(), a reset's x(0)
   int given;      // the data record whose values are read whatever t is (ind->recCovPos), or -1
   bool lhs;       // the call is calc_lhs
   bool dataTimes; // a lag moves dose records, but not their covariates (addlKeepsCov = FALSE)
@@ -1349,7 +1350,7 @@ struct rxCovCall {
 
 static inline rxCovCall rxCovCallAt(double tt, rx_solve *rx, rx_solving_options_ind *ind,
                                     int idxIn, bool lhs) {
-  rxCovCall c = {rx, rx->op, ind, 0, rxIsNA(ind->ssTime) ? tt : ind->ssTime, -1, lhs,
+  rxCovCall c = {rx, rx->op, ind, 0, rxIsNA(tt) || rxIsNA(ind->ssTime) ? tt : ind->ssTime, -1, lhs,
                  !rx->addlKeepsCov && (rx->needSort & needSortAlag)};
   c.idx = rxParPtrIdx(ind, c.op, idxIn);
   if (ind->recCovPos > 0 && !rxIsNA(c.t)) c.given = rxRecCovRow(ind, ind->recCovPos - 1);
