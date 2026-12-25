@@ -2170,24 +2170,6 @@ struct lsWinSums {
       jl.quadWin(jl.W[l], 1.0, nSet, [&](int k, int c) { return val(w[l].v.data(), k, c); });
   }
 };
-// An ss infusion lasting (nearly) a multiple of ii, whose end moves with a parameter, starts at an equilibrium: the
-// state
-// barely moves, so nothing limits the forward's steps, and the reverse of those steps misses the transient a parameter
-// change starts.  True when the movement is below 1e3 times the solver's tolerance and hmax does not resolve it
-// (#2388).
-static bool lsSsCoarse(rx_solving_options *op, rxAdjRecList &jl, int nBase) {
-  for (const lsSsSnap &S : _lsSsAll) {
-    const rxAdjPer *Q = jl.perAt(S.idx);
-    if (Q == NULL || !(Q->ii > 0.0) || Q->c >= nBase || (int)S.y0.size() <= Q->c || !jl.endMoves(*Q)) continue;
-    if (op->hmax2 > 0.0 && op->hmax2 <= 1.000001e-4 * Q->ii) continue;
-    // the infusion's distance from a multiple of ii (one shorter than ii: from ii only)
-    const double D = jl.W[Q->win].D, past = D - std::floor(D / Q->ii + 1e-9) * Q->ii;
-    const double dist = D >= Q->ii * (1.0 - 1e-9) ? std::min(fabs(past), Q->ii - past) : Q->ii - D;
-    const double tol = op->atol2[Q->c] + op->rtol2[Q->c] * fabs(S.y0[Q->c]);
-    if (fabs(Q->rate) * dist < 1e3 * tol) return true;
-  }
-  return false;
-}
 // ---- a multiply record whose bioavailability reads a direction (the reversal's multPrep) ---------------------
 // A multiply record x_c+ = m(p) x_c, m = raw F_c(p), whose F reads a direction.  With X = x_c-, S_d the recorded
 // tangent of c along d, T_de the second-order tangent of it (recorded states of the state before the record),
@@ -3398,10 +3380,6 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   if (dosMod && np > 0) {
     if (!jl.R.empty() && jl.bad == NULL) jl.read(eng);
     const char *why = jl.declined();
-    if (why == NULL && lsSsCoarse(op, jl, nBase)) why =
-      "a steady-state infusion as long as a multiple of ii (or nearly so), whose end moves with a parameter, starts "
-      "at an equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
-      "method (such as dop853s)";
     envBack();
     if (why != NULL) { rk4sRefuse(op, ind, nBase, np, sensOff, why); return; }
   }

@@ -33,8 +33,8 @@
   starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,
   `rate()` or `dur()` of an `ss = 1`, `2` or `3` dose is served, also for a lagged infusion that overlaps itself, and in
   the one-step methods for a dose that is given while a compartment is off, for an `ss = 2` record in classic `EVID`
-  form and for an infusion that lasts exactly `ii` and whose end moves.  Declined with a reason: with `"liblsodaadj"` an
-  infusion that lasts a multiple of `ii` and whose end moves, unless `hmax` resolves it.
+  form and for an infusion that lasts exactly `ii` and whose end moves.  Declined with a reason: such an infusion when
+  the equations read the time.
 
 - `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval
   are formed; they were wrong unless the duration was a multiple of the interval.  A lagged steady-state infusion of a
