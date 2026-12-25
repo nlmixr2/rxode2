@@ -73,9 +73,9 @@ rxTest({
   })
 
   test_that("the same with the default re-read controls, against the jump model's own solve (rxode2#2530)", {
-    # event sensitivities keep the rate of the dose (rxControl(rateAtDoseTime =))
+    # the re-read moves the end: tight tolerances keep the difference quotient exact
     for (.c in .cases) {
-      .expectFd(.c[[1]], .c[[2]], list())
+      .expectFd(.c[[1]], .c[[2]], list(atol = 1e-12, rtol = 1e-12))
     }
   })
 

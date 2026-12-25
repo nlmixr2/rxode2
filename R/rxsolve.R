@@ -8755,3 +8755,7 @@ rxUiDeparse.rxControl <- function(object, var) {
 .rxDop853PairsMin <- function(n) {
   .Call(`_rxode2_dop853PairsMin`, as.integer(n))
 }
+
+# sortInd() sorts each subject's records by its own times, so a caller that solves a subject again (nlmixr2est) can
+# keep the record order with the states it saves, also after a solve that saw an NA alag()
+.rxSortsAfterNaAlag <- TRUE

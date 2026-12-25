@@ -586,6 +586,10 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrEsSsFullIi,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
+  {rxExtErrEsReread,
+   "a modeled rate() or dur() changes while its infusion runs: forward sensitivities do not support this for "
+   "a steady-state dose, a compartment of linCmt() or, with nonmem = TRUE, where another infusion stops; "
+   "keep the rate of the dose with rateAtDoseTime = TRUE / durAtDoseTime = TRUE"},
   {rxExtErrEsLagHist,
    "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) "
    "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged dose's record time and its arrival; "
@@ -1213,9 +1217,9 @@ t_dF dF = NULL;
 // Event ("jump") sensitivity runtime dims for the current model (one model
 // solves at a time, so module globals are sufficient -- same pattern as me_code
 // / _es_*Code).  Set from R before a solve via _rxode2_setEventSensDims().
-// _rxEsActive: 1 when jump injection is on; _rxEsNState/_rxEsNParam: the physical
-// state count and first-order sensitivity-parameter count (sens compartment for
-// state k / param p is nState + p*nState + k).
+// _rxEsActive: 1 when jump injection is on, 2 for the record resets of an "fd" model; _rxEsNState/_rxEsNParam: the
+// physical state count and first-order sensitivity-parameter count (sens compartment for state k / param p is
+// nState + p*nState + k).
 int _rxEsActive = 0;
 // Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
 // The shape's owners are _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
@@ -3493,7 +3497,10 @@ extern "C" void sortInd(rx_solving_options_ind *ind) {
       }
       time[i] = getTime__(ind->ix[i], ind, 1);
     }
-    if (op->naTime != 0) {
+    // this subject's own times only: op->naTime stays set until the next
+    // solve set-up, and a caller that solves a subject again (nlmixr2est)
+    // needs its records sorted after another solve saw an NA alag()
+    if (op->naTime != 0 && ISNAN(time[i])) {
       doSort=0;
       break;
     }
@@ -6119,7 +6126,7 @@ static inline void ssInfDurLargeStarted(rx_solving_options_ind *ind, ssInfDurRun
 // nor a grouped regimen (_ssInfComp) is solving it (rxode2#2629)
 static inline bool ssModeledStopKept(rx_solve *rx, rx_solving_options_ind *ind, bool plain,
                                      int offIxds, rx_solving_options *op) {
-  if (!plain || !_ssInfComp.empty() || _rxEsActive || op->adjoint) return false;
+  if (!plain || !_ssInfComp.empty() || _rxEsActive == 1 || op->adjoint) return false;
   if (offIxds < 1 || offIxds >= ind->ndoses) return false;
   int on = ind->idose[offIxds] - 1, cmt = -1;
   if (ind->idose[offIxds - 1] != on) return false;
@@ -6128,9 +6135,12 @@ static inline bool ssModeledStopKept(rx_solve *rx, rx_solving_options_ind *ind, 
 
 // handleEvid1() re-read the running modeled infusions before handleSS() started
 // the kept one at its dose's rate: re-read it after the record at sorted
-// position i again, as a dose that is not steady state is (rxode2#2629)
+// position i again, as a dose that is not steady state is (rxode2#2629).  An
+// event-sensitivity solve with nonmem = TRUE runs it too: the next record's
+// rate() is read here, and esSsReread() stops the solve when it differs
 static inline void ssModeledStopReread(rx_solve *rx, rx_solving_options_ind *ind, int i,
-                                       double *yp) {
+                                       double *yp, int keepStop) {
+  if (!keepStop && !(_rxEsActive == 1 && rx->nonmem)) return;
   if (updateModeledRates(rx, ind, i, yp, ind->InfusionRate)) ind->mainSorted = 0;
 }
 
@@ -7227,7 +7237,7 @@ void handleSS(int *neq,
       }
       ind->doSS = 0;
       ind->ixds = oldIxds; ind->idx = oldIdx;
-      if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
+      ssModeledStopReread(rx, ind, *i, yp, keepStop);
       updateExtraDoseGlobals(ind);
     };
     // a modeled rate() that f() = 0 gives no time is not a bolus either
@@ -7376,7 +7386,7 @@ void handleSS(int *neq,
         if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
       }
       ind->doSS=0;
-      if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
+      ssModeledStopReread(rx, ind, *i, yp, keepStop);
       updateExtraDoseGlobals(ind);
       return;
     } else if (dur == 0) {
@@ -7622,7 +7632,7 @@ void handleSS(int *neq,
         // Infusion
         dur2 = curIi-dur;
         // (the group is per record: a record that forms none must not replay an earlier record's)
-        if (isModeled && !isSsLag && !_rxEsActive) {
+        if (isModeled && !isSsLag && _rxEsActive != 1) {
           ssInfCompFind(ind, infFixds, curIi);
         } else {
           _ssInfComp.clear();
@@ -7951,7 +7961,7 @@ void handleSS(int *neq,
     // }
     ind->doSS=0;
     ind->ixds=oldIxds; ind->idx=oldIdx;
-    if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
+    ssModeledStopReread(rx, ind, *i, yp, keepStop);
   }
   updateExtraDoseGlobals(ind);
 }

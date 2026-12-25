@@ -10,5 +10,9 @@
 // an f() that reads an ODE state (or calls something impure): a fixed-rate
 // infusion's stop is placed provisionally until its start has run
 #define needSortFState 64
+// a rate() or dur() that reads a state, the time, the dose history or something
+// not known to be a function of the parameters: its value can change between
+// records even without a time-varying covariate
+#define needSortModeledVary 128
 #endif // __needSortDefines__
 

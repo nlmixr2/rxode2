@@ -616,8 +616,10 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   if (!modeledRereadKind(rx, MODELED_RATE) && !modeledRereadKind(rx, MODELED_DUR)) return NULL;
   if (ind->idose == NULL || ind->timeThread == NULL) return NULL;
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
-  // the primal re-read, not a jump: kept for every model while a shape is installed, as before scoping (_esOn())
-  if (_rxEsActive || op->adjoint) return NULL;
+  if (op->adjoint) return NULL;
+  // sensitivities: a rate()/dur() of the parameters alone, with no time-varying
+  // covariate, reads the same at every record
+  if (_rxEsActive == 1 && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
   int raw = ind->ix[i];
   if (raw < 0 || raw >= ind->n_all_times_orig) return NULL;
   return op;
@@ -652,6 +654,9 @@ static inline double modeledRereadRunning(rx_solve *rx, rx_solving_options_ind *
 
 // whether updateModeledRates() reads a running modeled infusion again after
 // the record at sorted position i
+static inline int esSsRunning(rx_solve *rx, rx_solving_options_ind *ind, int i, int on,
+                              double tNow, int ncmt, int *kind, int *cmt);
+
 static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   int dataRec = 0;
   rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
@@ -659,8 +664,51 @@ static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind
   int ncmt = op->neq + op->extraCmt, on = -1, kind = 0, cmt = -1;
   for (int d = 0; d < ind->ndoses; ++d) {
     if (modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt) != 0.0) return 1;
+    // a steady-state infusion of a sensitivity solve (esSsReread())
+    if (_esOn() && esSsRunning(rx, ind, i, on, ind->timeThread[ind->ix[i]], ncmt, &kind, &cmt)) {
+      return 1;
+    }
   }
   return 0;
+}
+
+// whether raw record `on` started a steady-state modeled infusion that the
+// sensitivity solve runs as a pushed fixed rate (the plain solve keeps its own
+// stop and reads it again, ssModeledStopKept()), at sorted position i (time
+// tNow); sets kind, cmt
+static inline int esSsRunning(rx_solve *rx, rx_solving_options_ind *ind, int i, int on,
+                              double tNow, int ncmt, int *kind, int *cmt) {
+  int wh, c, wh100, whI, wh0;
+  *kind = modeledInfusionKind(ind, on, cmt);
+  if (!modeledRereadKind(rx, *kind) || *cmt < 0 || *cmt >= ncmt || !ind->on[*cmt]) return 0;
+  getWh(getEvid(ind, on), &wh, &c, &wh100, &whI, &wh0);
+  if (wh0 == EVID0_REGULAR || !modeledStopIgnored(ind, on)) return 0;
+  double tOn = ind->timeThread[on], tOff = ind->all_times[on + 1];
+  if (tOn > tNow || tOff < tNow || isSameTime(tOff, tNow)) return 0;
+  // a longer infusion than ii is pushed by the plain solve, too (one of ii is not)
+  double ii = getIi(ind, on);
+  return (tOff - tOn < ii || isSameTime(tOff - tOn, ii)) && -ind->dose[on + 1] > 0 &&
+    modeledRateStarted(ind, i, on, *cmt);
+}
+
+// The sensitivities cannot follow a re-read in the periodic steady-state regimen:
+// stop the solve when the data record at j gives another rate() or dur(), or
+// another derivative of it, than the dose's record did
+static inline void esSsReread(rx_solve *rx, rx_solving_options_ind *ind, int i, int j, int on,
+                              double *yp, double *InfusionRate) {
+  rx_solving_options *op = ind->op ? ind->op : &op_global;
+  int ncmt = op->neq + op->extraCmt, kind = 0, cmt = -1;
+  double tNow = ind->timeThread[ind->ix[i]];
+  if (j < 0 || ind->ix[j] == on || !esSsRunning(rx, ind, i, on, tNow, ncmt, &kind, &cmt)) return;
+  double dose = ind->dose[on + 1], tOff = ind->all_times[on + 1], rate = InfusionRate[cmt];
+  int moved = modeledReread(ind, kind, j, on, cmt, -dose, tNow, yp, InfusionRate);
+  ind->dose[on + 1] = dose;
+  ind->all_times[on + 1] = tOff;
+  InfusionRate[cmt] = rate;
+  esRereadT r = {i, j, on, cmt, kind == MODELED_RATE, rxEffNeq(ind, op) + op->extraCmt,
+                 -dose, tNow};
+  if (moved == 0 && _esRereadHasSens(r)) moved = _esRereadTablesDiffer(ind, r, yp);
+  if (moved > 0) _esMtRefuseBit(ind, op, rxExtErrEsReread);
 }
 
 // rxode2#1586: a modeled rate or duration is re-read at each data record
@@ -671,8 +719,8 @@ static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind
 // data record j holds on (t[j-1], t[j]], like NONMEM's R1, and any other
 // record (an addl repeat, a lagged dose) re-reads the infusion it starts from
 // the next data record.  Returns 1 when an infusion changed
-// (the timeline needs a re-sort).  Event sensitivities and the adjoint keep
-// the rate of the dose, which their d(rate)/dp forcing assumes.
+// (the timeline needs a re-sort).  The event sensitivities follow (_esReread());
+// the adjoint keeps the rate of the dose.
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
   int dataRec = 0;
@@ -684,11 +732,19 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
   for (int d = 0; d < ind->ndoses; ++d) {
     int on = -1, kind = 0, cmt = -1;
     double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
-    if (rOld == 0.0) continue;
+    if (rOld == 0.0 && !_esOn()) continue;
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
+    if (rOld == 0.0) {
+      esSsReread(rx, ind, i, j, on, yp, InfusionRate);
+      continue;
+    }
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
     ret |= moved;
+    if (j >= 0) {
+      esRereadT r = {i, j, on, cmt, kind == MODELED_RATE, ncmt, rOld, tNow};
+      ret |= _esReread(rx, ind, r, moved, yp, InfusionRate);
+    }
   }
   return ret;
 }
