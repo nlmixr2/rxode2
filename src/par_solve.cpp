@@ -1068,6 +1068,9 @@ static t_dydt_lsoda_dum dydt_lsoda_dum_global = NULL;
 static thread_local t_dydt rxDydtSwap = NULL;
 static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
+// x(0) of the model being solved, which need not be the installed one (ind_solve_peer()): for
+// handle_evid(), which is not passed it
+static thread_local t_update_inis rxInisSwap = NULL;
 static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
 // ind_solve_peer(): the output function and the dosing-modifier table of the model being solved when that
@@ -1103,6 +1106,7 @@ static void rxDydtSwapReset(void) {
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
   rxDydtSwap = NULL;
+  rxInisSwap = NULL;
   rxDydtLsodaSwap = NULL;
 }
 
@@ -6670,7 +6674,7 @@ extern "C" int *rxSsRestarted(void) {
 }
 
 extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp) {
-  inisAtRecord(ind, ind->rx ? ind->rx : &rx_global, id, yp, update_inis);
+  inisAtRecord(ind, ind->rx ? ind->rx : &rx_global, id, yp, rxInisSwap != NULL ? rxInisSwap : update_inis);
 }
 
 // x(0) at the steady-state record rec, unless handle_evid() already set it before
@@ -12630,6 +12634,8 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
   rxDydtLlsSwap = rxPeerLls(dydt_lls);
+  t_update_inis prevInis = rxInisSwap;
+  rxInisSwap = u_inis;
   bool swapD = rxIsPeerDydt(c_dydt);
   bool swapL = rxIsPeerLsoda(dydt_lsoda);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
@@ -12652,6 +12658,7 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   }
   _rxEsForeign = prevForeign;
   rxDydtLlsSwap = prevLls;
+  rxInisSwap = prevInis;
   rxBandSwapMl = prevBand[0];
   rxBandSwapMu = prevBand[1];
   rxBandSwapN = prevBand[2];
