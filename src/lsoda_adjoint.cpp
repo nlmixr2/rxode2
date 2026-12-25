@@ -4959,6 +4959,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               ssIcX(P, V, false, tBack, true, before.data(), E.rec);
               for (int c = 0; c < P.T; ++c) V[c] += before[c];
             }
+            evE = &E; evP = &P; evV = V;   // (those of its interval until here)
             if (half) jl.reverse(eng, E.rec, tBack, yEv); else ssLagB(P, V);
           } else if (E.type == 5 || E.type == 6) {
             const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;

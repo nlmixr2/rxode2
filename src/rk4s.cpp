@@ -10014,7 +10014,7 @@ struct rxAdjPerRec {
       for (int s = 0; s < nBase; ++s) if (E.isOff(s)) y[s] = y1[s];
       t = to;
     };
-    if (per.sh >= 0 && left) leave(ind, dydt, neq, jl, nBase, y, E);
+    if (per.shifts() && left) leave(ind, dydt, neq, jl, nBase, y, E);
     rxMemAssign(adjointSweep, y0, y.begin(), y.begin() + nBase);
     ev.clear(); yEnd.clear();
     for (const rxAdjPer::Ev &v : per.ev) {
@@ -10060,7 +10060,7 @@ struct rxAdjPerRec {
   // recorded map is not the solve's own, and its fixed point would be wrong
   bool closes(const std::vector<double> &y) const {
     double dmax = 0.0, sc = 1e-300;
-    for (size_t j = 0; (per.lagged || per.sh >= 0) && j < y0.size(); ++j) {
+    for (size_t j = 0; (per.lagged || per.shifts()) && j < y0.size(); ++j) {
       dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j]));
     }
     return dmax <= 1e-3 * sc;

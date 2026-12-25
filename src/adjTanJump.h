@@ -365,6 +365,7 @@ struct rxAdjPer {
   }
   // (absolute: at the start of an interval, or of the solve, a relative tolerance is none)
   bool near(double a, double b) const { return fabs(a - b) <= 1e-12 * std::max(1.0, std::max(ii, fabs(h0))); }
+  bool shifts() const { return sh >= 0 || out >= 0; }   // the state it leaves has the term of the lag
   double shiftTime() const { return whole ? h0 : ii - at0; }
   // The search for the steady state of a lagged dose runs from the time of a dose to that of the record before its
   // first interval: that stretch (false: none).  Its infusion starts there; its bolus is in the state it starts from
@@ -923,13 +924,13 @@ struct rxAdjRecList {
   }
   // takes the jump of an infusion that starts at the record out of its tangents y (added() is its entry)
   void perUnstart(const rxAdjPer &Q, double *y) const {
-    const double *l = Q.now ? lag.at(R[Q.sh].src) : NULL;
+    const double *l = Q.now ? lag.at(Q.rec) : NULL;
     for (int a = 0; l != NULL && Q.c < L.ns && a < L.nP; ++a)
       y[L.T(a, Q.c)] += l[(size_t)Q.c * L.np + L.pa(a)] * Q.rate;
   }
   // takes the term of the lag out of the tangents y of the state that the record leaves (f: the right-hand side there)
   void perUnshift(const rxAdjPer &Q, const double *f, double *y) const {
-    const double *l = lag.at(R[Q.sh].src);
+    const double *l = lag.at(Q.rec);
     for (int a = 0; Q.c < L.ns && a < L.nP; ++a)
       for (int s = 0; s < L.ns; ++s) y[L.T(a, s)] += l[(size_t)Q.c * L.np + L.pa(a)] * f[s];
   }
