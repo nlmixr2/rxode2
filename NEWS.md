@@ -1818,6 +1818,11 @@
   `rnorm()`, `runif()`, ...), `simeta()`/`simeps()` or functions registered
   with `rxImpureFun()` into one evaluation, so `rxnorm() + rxnorm()` stays
   the sum of two draws (#1783).
+- `.rxSens(share = TRUE)` and nlmixr2est's shared outer model text write a
+  repeated `linCmtB()` call that only reads the record's state once, as
+  `rxOptExpr()` does (#3076).  A shared second-order `linCmtB()` read is no
+  longer evaluated before the record's concentration, which gave the previous
+  record's value.
 
 ### Compilation
 
