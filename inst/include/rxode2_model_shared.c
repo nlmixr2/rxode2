@@ -24,11 +24,16 @@ _rxPkTime_p _rxPkTime=NULL;
 _rxDoseTime_p _rxDoseTime=NULL;
 _rxLagTime_p _rxLagTime=NULL;
 _getParCov_p _getParCov=NULL;
+_rxCovSlopeP_p _rxCovSlopeP=NULL;
+_rxUpdateAtLag_p _rxUpdateAtLag=NULL;
+_rxEsFAtRec_p _rxEsFAtRec=NULL;
 _setThreadInd_t _setThreadInd=NULL;
 _rxPushDose_t _rxPushDose=NULL;
 _rxTte_t _rxTte=NULL;
 _rxCross_t _rxCross=NULL;
 _rxDydtForce_t _rxDydtForceCb=NULL;
+_rxConstIntP _rxDydtForceNp=NULL;
+_rxConstIntP _rxLcInlineP=NULL;
 linCmtA_p linCmtA;
 linCmtB_p linCmtB;
 _rx_asgn _rxode2_rxAssignPtr =NULL;
@@ -306,7 +311,7 @@ static double _mix(int _cSub, unsigned int n,  ...) {
 }
 
 
-double _rxord(int _cSub, unsigned int n,  ...) {
+static __attribute__((unused)) double _rxord(int _cSub, unsigned int n,  ...) {
   rx_solving_options_ind* ind = &(_solveData->subjects[_cSub]);
   if (!ind->inLhs && ind->drawKey == 0) {
     return 1.0;
@@ -331,7 +336,7 @@ double _rxord(int _cSub, unsigned int n,  ...) {
   return ret;
 }
 
-double _max(unsigned int n, ...) {
+static __attribute__((unused)) double _max(unsigned int n, ...) {
   va_list valist;
   va_start(valist, n);
   double mx = NA_REAL;
@@ -347,7 +352,7 @@ double _max(unsigned int n, ...) {
   return mx;
 }
 
-double _min(unsigned int n, ...){
+static __attribute__((unused)) double _min(unsigned int n, ...){
   va_list valist;
   va_start(valist, n);
   double mn = NA_REAL;
@@ -381,7 +386,7 @@ static void _obs(int _cSub, double _curTime, unsigned int n,  ...) {
   return;
 }
 
-double _transit4P(int cmt, double t, unsigned int id, double n, double mtt, double bio){
+static __attribute__((unused)) double _transit4P(int cmt, double t, unsigned int id, double n, double mtt, double bio){
   double nd = (double) n;
   double ktr = (nd+1)/mtt;
   double lktr = _safe_log(nd+1)-_safe_log(mtt);
@@ -393,7 +398,7 @@ double _transit4P(int cmt, double t, unsigned int id, double n, double mtt, doub
   return exp(_safe_log(bio*dose)+lktr+n*(lktr+_safe_log(tad))-ktr*(tad)-lgamma1p(nd));
 }
 
-double _transit3P(int cmt, double t, unsigned int id, double n, double mtt){
+static __attribute__((unused)) double _transit3P(int cmt, double t, unsigned int id, double n, double mtt){
   double nd = (double) n;
   double ktr = (nd+1)/mtt;
   double lktr = _safe_log(nd+1)-_safe_log(mtt);
@@ -433,8 +438,8 @@ static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T
 }
 // forward declaration of the model's non-constant pre-history (past()); the
 // default (no past()) returns the constant initial condition.
-double _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__);
-double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
+static __attribute__((unused)) double _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__);
+static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
   // also learns the smallest delay so the solver can cap its step size and
   // never step over the delay (keeping the lagged time inside recorded history)
   double td = _rxDelayTd(_ind, t, T);
@@ -490,7 +495,7 @@ double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
 // machinery for parameter-dependent delays (delay durations that depend on an
 // estimated parameter).  Before the start of integration the history is the
 // constant initial condition, so the derivative is 0.
-double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
+static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;   // constant initial history -> zero time-derivative
@@ -541,7 +546,7 @@ double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
 // i.e. the second derivative of the dense history interpolant.  Used by the
 // second-order forward sensitivities of parameter-dependent delays.  Constant
 // initial history -> 0.
-double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
+static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;
@@ -591,7 +596,7 @@ double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
 // rxDelayD3(state, T): third time-derivative d^3/dt'^3[state(t')] at t' = t - T.
 // Used by the third-order forward sensitivities of parameter-dependent delays
 // (breaking-point jump terms).  Constant initial history -> 0.
-double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
+static __attribute__((unused)) double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
   double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;
@@ -655,11 +660,16 @@ void _assignFuns0(void) {
   _rxDoseTime = (_rxDoseTime_p) R_GetCCallable("rxode2","_rxDoseTime");
   _rxLagTime = (_rxLagTime_p) R_GetCCallable("rxode2","_rxLagTime");
   _getParCov = (_getParCov_p) R_GetCCallable("rxode2","_getParCov");
+  _rxCovSlopeP = (_rxCovSlopeP_p) R_GetCCallable("rxode2","_rxCovSlopeP");
+  _rxUpdateAtLag = (_rxUpdateAtLag_p) R_GetCCallable("rxode2","_rxUpdateAtLag");
+  _rxEsFAtRec = (_rxEsFAtRec_p) R_GetCCallable("rxode2","_rxEsFAtRec");
   _setThreadInd = (_setThreadInd_t) R_GetCCallable("rxode2","_setThreadInd");
   _rxPushDose   = (_rxPushDose_t)   R_GetCCallable("rxode2","_rxPushDose");
   _rxTte        = (_rxTte_t)        R_GetCCallable("rxode2","_rxTte");
   _rxCross      = (_rxCross_t)      R_GetCCallable("rxode2","_rxCross");
   _rxDydtForceCb= (_rxDydtForce_t)  R_GetCCallable("rxode2","rxCallDydtForce");
+  _rxDydtForceNp= ((_rxDydtForceNPtr_t) R_GetCCallable("rxode2","rxDydtForceNPtr"))();
+  _rxLcInlineP = ((_rxLcInlinePtr_t) R_GetCCallable("rxode2","rxLcInlinePtr"))();
   // dynamic start
   // Flags, read by inst/tools/workaround.R to build the translation tables
   // (defaults threadSafe=1, gpuSafe=0): a trailing '// gpuSafe' marks a

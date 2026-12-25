@@ -18,7 +18,8 @@ addSecondAbsorption(
   mtt2 = "Mtt2",
   ktr2 = "Ktr2",
   transitType = c("ode", "analytic"),
-  f1 = 0.7
+  f1 = 0.5,
+  libraryNames = FALSE
 )
 }
 \arguments{
@@ -34,7 +35,7 @@ central compartment).}
 
 \item{delay}{second-path delay: \code{"none"}, \code{"lag"} (an \code{alag} on the
 second path), or \code{"transit"} (a transit delay before the second
-path).  \code{"transit"} needs a first-order second path.}
+path).}
 
 \item{n}{number of transit compartments when \code{delay = "transit"}}
 
@@ -63,7 +64,11 @@ from \code{mtt2}/\code{ktr2} and marks \code{depot2} with \code{transitDose()} (
 \code{\link[=addTransitAnalytic]{addTransitAnalytic()}}).  The two forms solve the same profile.}
 
 \item{f1}{initial fraction of the dose entering the first path, in
-(0,1)}
+(0,1); the library's default is 0.5}
+
+\item{libraryNames}{use the library's parameter names for the
+parameters this function adds: the fraction is \code{F1} and the
+zero-order duration is \code{Tk01}}
 }
 \value{
 a model with two parallel absorption paths
@@ -76,10 +81,13 @@ time into two parallel inputs with a logit-parameterized \code{F1}
 apportionment.  The second path can itself be zero-order
 (\code{type = "zero"}, Monolix's \code{Tk02} modeled duration directly on the
 central compartment), first-order (\code{type = "first"}, \code{ka2}, which
-adds \code{depot2}), or a first-order path behind a transit delay
+adds \code{depot2}), or either behind a transit delay
 (\code{delay = "transit"}), with an optional lag.  The transit delay is
 either an explicit compartment chain (\code{transitType = "ode"}) or the
-analytic \code{transit()} input (\code{transitType = "analytic"}).  When the
+analytic \code{transit()} input (\code{transitType = "analytic"}, first-order
+second path only).  A zero-order second path with a transit delay
+infuses over \code{tk0} into \code{depot2}, which empties through the
+\code{transitB1..n} chain into \code{central} at the rate \code{ktrB}.  When the
 first path is zero-order (\code{addZeroOrderAbs()}), only a first-order
 second path is available.
 }
@@ -116,6 +124,10 @@ pk1cmtDes |>
 # Tk02 as dur(central), F1 on the first-order depot)
 pk1cmtDes |>
   addSecondAbsorption(type = "zero", f1 = 0.5)
+
+# zero-order second path behind a transit delay
+pk1cmtDes |>
+  addSecondAbsorption(type = "zero", delay = "transit", n = 3)
 
 }
 \seealso{

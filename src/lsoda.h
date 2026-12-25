@@ -22,6 +22,7 @@ struct lsoda_opt_t {
 	double *rtol;
 	double *atol;
 	int blockSens; /* block iteration matrix for forward-sensitivity layouts (prja.c) */
+	int band, bandMl, bandMu; /* band != 0: banded Jacobian (miter 5) with these bandwidths */
 };
 
 typedef int (*_lsoda_f) (double, double *, double *, void *);

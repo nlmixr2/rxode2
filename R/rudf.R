@@ -7,6 +7,8 @@
 .udfEnv$depth <- 0L
 .udfEnv$envirOuter <- NULL
 .udfEnv$scopeFrame <- NULL
+## the frame number of the scope frame (NA: not known, search the frames)
+.udfEnv$scopePos <- NA_integer_
 ## the R function each user function name resolved to, used at solve time
 .udfEnv$funObj <- list()
 .udfEnv$envList <- list()
@@ -20,6 +22,9 @@
 .udfEnv$bestFunHasDots <- FALSE
 .udfEnv$bestNargs <- NA_integer_
 .udfEnv$bestEqArgs <- FALSE
+## NULL, or the function names .getUdfInfo() could not find while a mirai
+## daemon optimizes a chunk (see .rxOptExprChunk())
+.udfEnv$notFound <- NULL
 ## user functions a model carries itself (see .udfModelLocal()), innermost last
 .udfEnv$modelStack <- list()
 ## closure environment of the model function .rxFunction2ui() is rebuilding
@@ -233,6 +238,10 @@ rxRmFunParse <- function(name) {
 #' @noRd
 .udfSearchListMax <- function() {
   .n <- getOption("rxode2.udfSearchLimit", 20L)
+  # (the common case without the cost of a checkmate call, which is made for every user-function query)
+  if (is.integer(.n) && length(.n) == 1L && !is.na(.n) && .n >= 1L) {
+    return(.n)
+  }
   if (!checkmate::testIntegerish(.n, lower = 1, len = 1, any.missing = FALSE)) {
     return(20L)
   }
@@ -244,9 +253,9 @@ rxRmFunParse <- function(name) {
     return(invisible())
   }
   if (is.list(envir)) {
-    lapply(seq_along(envir), function(i) {
-      .udfAddToSearch(envir[[i]])
-    })
+    for (.e in envir) {
+      .udfAddToSearch(.e)
+    }
     return(invisible())
   }
   .lst <- .udfEnv$searchList
@@ -255,8 +264,8 @@ rxRmFunParse <- function(name) {
   ## `data.table::address()`, which had to mint a new name per environment --
   ## and R interns every name it is given for the life of the session, so the
   ## index leaked too, just more slowly than the list it indexed.
-  for (.i in seq_along(.lst)) {
-    if (identical(.lst[[.i]], envir)) {
+  for (.e in .lst) {
+    if (identical(.e, envir)) {
       return(invisible())
     }
   }
@@ -403,6 +412,8 @@ rxRmFunParse <- function(name) {
     .env <- .udfFirstEnv(env)
     .udfEnv$envirOuter <- .udfEnv$envir
     .udfEnv$scopeFrame <- frame
+    .pos <- sys.parent()
+    .udfEnv$scopePos <- if (.pos > 0L && identical(sys.frame(.pos), frame)) .pos else NA_integer_
     if (is.environment(.env)) {
       .udfEnv$envir <- .env
     }
@@ -410,6 +421,20 @@ rxRmFunParse <- function(name) {
   .udfEnv$depth <- .udfEnv$depth + 1L
   do.call(base::on.exit, list(quote(.udfEnvUnlocal()), add = TRUE), envir = frame)
   invisible(.udfEnv$envir)
+}
+
+#' Is the frame of the outermost `.udfEnvLocal()` scope still on the stack?
+#'
+#' A live frame keeps its number, so one look at that number answers it; the frames are searched only when the number
+#' was not recorded (a search over the whole stack took 0.7 s of a fit's set-up).
+#' @return logical
+#' @noRd
+.udfScopeAlive <- function() {
+  .pos <- .udfEnv$scopePos
+  if (is.na(.pos)) {
+    return(any(vapply(sys.frames(), identical, logical(1), .udfEnv$scopeFrame)))
+  }
+  .pos <= sys.nframe() && identical(sys.frame(.pos), .udfEnv$scopeFrame)
 }
 
 #' End a `.udfEnvLocal()` scope whose frame is gone
@@ -421,10 +446,7 @@ rxRmFunParse <- function(name) {
 #' @noRd
 .udfEnvEndDeadScope <- function() {
   .udfModelPrune()
-  if (
-    .udfEnv$depth > 0L &&
-      !any(vapply(sys.frames(), identical, logical(1), .udfEnv$scopeFrame))
-  ) {
+  if (.udfEnv$depth > 0L && !.udfScopeAlive()) {
     .udfEnv$depth <- 1L
     .udfEnvUnlocal()
   }
@@ -441,6 +463,7 @@ rxRmFunParse <- function(name) {
     .udfEnv$envir <- .udfEnv$envirOuter
     .udfEnv$envirOuter <- NULL
     .udfEnv$scopeFrame <- NULL
+    .udfEnv$scopePos <- NA_integer_
   }
   invisible()
 }
@@ -627,6 +650,10 @@ rxRmFunParse <- function(name) {
       .udfEnv$fun <- .fun
     }
   }
+  if (!.found && !is.null(.udfEnv$notFound) && (.udfEnv$bestFunHasDots || !.udfEnv$bestEqArgs)) {
+    # an rxOptExpr() daemon found only another function of that name
+    .udfEnv$notFound <- c(.udfEnv$notFound, fun)
+  }
   if (.udfEnv$bestFunHasDots) {
     return(list(nargs = NA_integer_, "rxode2 user defined R cannot have '...' arguments"))
   }
@@ -637,6 +664,9 @@ rxRmFunParse <- function(name) {
     ))
   }
   if (!.found) {
+    if (!is.null(.udfEnv$notFound)) {
+      .udfEnv$notFound <- c(.udfEnv$notFound, fun)
+    }
     .msg <- sprintf("function '%s' is not supported; user function not found", fun)
     return(list(nargs = NA_integer_, .msg))
   }

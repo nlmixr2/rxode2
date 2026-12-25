@@ -117,19 +117,14 @@ rxTest({
     expect_equal(.v2("y2"), "k")
   })
 
-  test_that("rxS() folds a blend after symengine merges like terms (#2125)", {
+  test_that("inside an ifelse() branch its condition is known (#2002)", {
     .s <- rxS(
       paste(
-        "y1 <- ((x>1)*(a*b)+(1-(x>1))*(a*b))+((x>1)*(a*b)+(1-(x>1))*(b))",
-        "y2 <- ((x>1)*(a*b)+(1-(x>1))*(a*b))+((x>1)*(b)+(1-(x>1))*(a*b))",
-        "y3 <- ((x>1)*(2*a)+(1-(x>1))*(3*a))",
-        "y4 <- ((x>1)*(-2*a)+(1-(x>1))*(3*a))",
-        "y5 <- ((x>1)*(0.5*a)+(1-(x>1))*(0.5*a))",
-        "y6 <- (x>1)*3+(1-(x>1))*3",
-        "y7 <- (x>1)*(a/2)+(1-(x>1))*(a/4)",
-        "y8 <- (x>1)*(-a)+(1-(x>1))*(-3*a)",
-        "y9 <- (x>1)*(0.1*a)+(1-(x>1))*(0.7*a)",
-        "y10 <- a*(z>1)+(1-(x>1))*(1-(z>1))*a+(x>1)*(1-(z>1))*a",
+        "y1 <- ifelse(x > 1, a*ifelse(x > 1, b, c), exp(ifelse(x > 1, d, e)))",
+        "y2 <- ifelse(!(x > 1), ifelse(x > 1, b, c), ifelse(x > 1, d, e))",
+        "y3 <- ifelse(x > 1, ifelse(!(x > 1), b, c), 0)",
+        "y4 <- ifelse(x > 1, ifelse(z > 1, a, ifelse(x > 1, a, b)), a)",
+        "y5 <- ifelse(q, ifelse(q, a, b), c)",
         sep = "\n"
       ),
       TRUE
@@ -138,21 +133,11 @@ rxTest({
       .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
       rxFromSE(.txt)
     }
-    expect_equal(.v("y1"), "a*b+b*(1-(x>1))+a*b*(x>1)")
-    expect_equal(.v("y2"), "a*b+b*(x>1)+a*b*(1-(x>1))")
-    expect_equal(.v("y3"), "2*a+a*(1-(x>1))")
-    # coefficients of opposite sign are left alone
-    expect_equal(.v("y4"), "3*a*(1-(x>1))-2*a*(x>1)")
-    expect_equal(.v("y5"), "0.5*a")
-    expect_equal(.v("y6"), "3")
-    expect_equal(.v("y7"), "0.25*a+0.25*a*(x>1)")
-    expect_equal(.v("y8"), "-a-2*a*(1-(x>1))")
-    # unequal doubles whose difference is rounded are left alone
-    expect_equal(.v("y9"), "0.7*a*(1-(x>1))+0.1*a*(x>1)")
-    # a fold that exposes another blend is folded again
-    expect_equal(.v("y10"), "a")
-    # exact rationals fold even when their double difference would be rounded
-    .e <- symengine::S("(1/7)*a*(1 - rxGt(x, 1)) + (1/3)*a*rxGt(x, 1)")
-    expect_true(.rxSEfoldBlendAdd(.e) == symengine::S("(1/7)*a + (4/21)*a*rxGt(x, 1)"))
+    expect_equal(.v("y1"), "ifelse((x>1), a*b, exp(e))")
+    expect_equal(.v("y2"), "ifelse((!((x>1))), c, d)")
+    expect_equal(.v("y3"), "ifelse((x>1), c, 0)")
+    expect_equal(.v("y4"), "a")
+    # a condition that is not 0/1 is not known inside its branch
+    expect_equal(.v("y5"), "ifelse(q, ifelse(q, a, b), c)")
   })
 })

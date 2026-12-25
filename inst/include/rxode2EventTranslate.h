@@ -65,6 +65,9 @@ typedef struct {
 // xx =  8, possibly turn off steady state infusion with lag time (needed in case spans dur)
 // xx =  9, steady state event SS=1 with lag time
 // xx = 10, steady state event SS=1 (no lag)
+// xx = 11, steady state event SS=3 (no lag); read as 10 by getWh()
+// xx = 12, steady state event SS=3 with lag time; read as 9 by getWh()
+// xx = 13, steady state constant infusion SS=3; read as 40 by getWh()
 // xx = 19, steady state event at dose time (SS=2) with lag
 // xx = 20, steady state event + last observed info (not lagged)
 // xx = 21, steady state event at dose time (with absorption lag) + last observed info
@@ -78,6 +81,9 @@ typedef struct {
 #define EVID0_INFRM 8
 #define EVID0_SS0 9
 #define EVID0_SS 10
+#define EVID0_SS3 11
+#define EVID0_SS30 12
+#define EVID0_SSINF3 13
 #define EVID0_SS20 19
 #define EVID0_SS2 20
 #define EVID0_OFF 30
@@ -94,6 +100,34 @@ static inline void getWh(int evid, int *wh, int *cmt, int *wh100, int *whI, int 
   *wh0   = (*wh % 10000) / 100;
   *cmt   = *wh0 - 1 + *wh100 * 100;
   *wh0   = evid - *wh100 * 100000 - *whI * 10000 - *wh0 * 100;
+  // ss = 3 (NONMEM) is ss = 1 seeded from the current state: everything but
+  // handleSS() reads it as ss = 1 (rxode2#1728)
+  if (evid >= 100 && *wh0 >= EVID0_SS3 && *wh0 <= EVID0_SSINF3) {
+    *wh0 = (*wh0 == EVID0_SS3) ? EVID0_SS :
+      ((*wh0 == EVID0_SS30) ? EVID0_SS0 : EVID0_SSINF);
+  }
+}
+
+/* The flag of a translated record as written, before getWh() folds ss = 3 into ss = 1. */
+static inline int _rxRawFlg(int evid) {
+  return evid % 100;
+}
+
+/* Is this translated record an ss = 3 steady state? */
+static inline int _rxIsSs3Evid(int evid) {
+  int flg = _rxRawFlg(evid);
+  return evid >= 100 && flg >= EVID0_SS3 && flg <= EVID0_SSINF3;
+}
+
+/* The ss = 3 form of a translated record carrying an ss = 1 flag (10, 9, 40). */
+static inline int _rxSs3Evid(int evid) {
+  if (evid < 100) return evid;
+  int flg = _rxRawFlg(evid);
+  int base = evid - flg;
+  if (flg == EVID0_SS)    return base + EVID0_SS3;
+  if (flg == EVID0_SS0)   return base + EVID0_SS30;
+  if (flg == EVID0_SSINF) return base + EVID0_SSINF3;
+  return evid;
 }
 
 static inline int _rxEncodeEventCmt(int evid, int cmt) {
@@ -102,7 +136,7 @@ static inline int _rxEncodeEventCmt(int evid, int cmt) {
   int cmt0 = cmt - 1;
   int cmt100 = cmt0 / 100;
   int cmt01 = cmt0 % 100 + 1;
-  return cmt100 * 100000 + whI * 10000 + cmt01 * 100 + wh0;
+  return cmt100 * 100000 + whI * 10000 + cmt01 * 100 + _rxRawFlg(evid);
 }
 
 /* Re-encode a translated event to a different compartment as a phantom
@@ -159,7 +193,7 @@ static inline int _rxEncodeEventCmtInf(int evid, int cmt, int whInew) {
   int cmt0 = cmt - 1;
   int cmt100 = cmt0 / 100;
   int cmt01 = cmt0 % 100 + 1;
-  return cmt100 * 100000 + whInew * 10000 + cmt01 * 100 + wh0;
+  return cmt100 * 100000 + whInew * 10000 + cmt01 * 100 + _rxRawFlg(evid);
 }
 
 /* Can this translated record be split as an infusion?  Data-driven
@@ -179,6 +213,8 @@ static inline int _rxShouldSplitTranslatedInfusion(int evid, int cmt, double amt
  * event table (src/etTran.cpp) and the runtime evid_() push
  * (_rxPushDose(), src/par_solve.cpp) cannot derive it differently. */
 static inline int _rxDeriveFlg(int ss, double ii_val, double amt) {
+  /* ss = 3 derives the ss = 1 flag; _rxSs3Evid() marks its records afterwards */
+  if (ss == 3) ss = 1;
   if (ss == 1 && ii_val > 0)                 return EVID0_SS;
   if (ss == 2 && ii_val > 0)                 return EVID0_SS2;
   if (ss == 1 && ii_val == 0 && amt == 0.0)  return EVID0_SSINF;
@@ -592,6 +628,10 @@ _rxTranslateOneEvent(double time, int evid, int cmt, double amt,
 
   default:
     break;
+  }
+  /* ss = 3: the steady-state record (not its lagged companions) is marked */
+  if (ss == 3) {
+    for (int _k = 0; _k < out.n; ++_k) out.evid[_k] = _rxSs3Evid(out.evid[_k]);
   }
   return out;
 }

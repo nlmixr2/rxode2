@@ -35,6 +35,9 @@ static int *_scK = NULL;      // unit -> candidate index, -1 when not one
 static int *_scVal = NULL;    // unit -> first value slot
 static int *_scSame = NULL;   // unit -> its sbPm and sbPmDt lines are the same
 static int _scFetched = 0;    // the function being written fetched _sc
+// Line where a group of cached units is split, so code emitted between
+// scCgLineClose() and scCgLineOpen() there runs on every path (-1: none).
+static int _scGroupBreak = -1;
 
 static inline void scCgFree(void) {
   R_Free(_scKeyPar);
@@ -44,6 +47,7 @@ static inline void scCgFree(void) {
   R_Free(_scSame);
   scInfoFree();
   _scOn = _scSize = _scNKey = _scNCand = _scFetched = 0;
+  _scGroupBreak = -1;
 }
 
 static inline void scCgSetup(void) {
@@ -91,6 +95,7 @@ static inline void scCgHeader(const char *prefix) {
   if (!_scOn) {
     // every model can be enabled; one without values keeps none
     sAppend(&sbOut, "void %ssubjConstEnable(int gen) { (void)gen; }\n", prefix);
+    sAppend(&sbOut, "int %ssubjConstSize(void) { return 0; }\n", prefix);
     return;
   }
   sAppend(&sbOut, "#include <string.h>\n#include <stdint.h>\n");
@@ -98,12 +103,15 @@ static inline void scCgHeader(const char *prefix) {
           "// model is enabled for\n"
           "static int _rxScGen = -1;\n"
           "void %ssubjConstEnable(int gen) {\n  _rxScGen = gen;\n}\n"
+          "// the doubles of a block this model fills (a caller that calls the model's dydt() itself attaches one)\n"
+          "int %ssubjConstSize(void) {\n  return %d;\n}\n"
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch);\n"
           "// the block's first double names the model that filled it (the address of\n"
           "// this model's _rxScGen), at the same place whatever the model's layout;\n"
           "// a block another model filled is neither read nor refilled while it is\n"
           "// current, whoever attached it.  The values follow the tag.\n"
-          "static inline double *_rxScGet(int _cSub, rx_solving_options_ind *_ind, int _lhs) {\n"
+          "static inline __attribute__((always_inline)) double *_rxScGet(int _cSub,\n"
+          "    rx_solving_options_ind *_ind, int _lhs) {\n"
           "  double *_tag = _ind->subjConst;\n"
           "  int *_si = _ind->subjConstI;\n"
           "  if (_tag == NULL || _si == NULL || _rxScGen != _solveData->subjConstGen ||\n"
@@ -123,7 +131,7 @@ static inline void scCgHeader(const char *prefix) {
           "    if (_tag[0] != _me || _si[0] != -_cSub - 1 || _si[3] != _ind->subjConstEpoch) {\n"
           "      _tag[0] = _me;\n      _si[0] = -_cSub - 1;\n      _si[3] = _ind->subjConstEpoch;\n      return NULL;\n    }\n"
           "    _rxSubjConst(_cSub, _sc, _si, NULL);\n  } else if (_tag[0] != _me) {\n    return NULL;\n  }",
-          prefix, _scSize);
+          prefix, prefix, _scSize, _scSize);
   if (_scNKey > 0) {
     // a changed step covariate refills only the units that read it
     sAppend(&sbOut, " else if (_si[1] > 0) {\n"
@@ -223,27 +231,37 @@ static inline void scCgAssignOuts(int u, const char *fmt) {
   }
 }
 
+// whether unit u (wrapped) continues the group of unit u - 1
+static inline int scCgSameGroup(int u, int show_ode) {
+  return u > 0 && u < scInfo.nUnit && scCgWrapUnit(u - 1, show_ode) &&
+    scCgWrapUnit(u, show_ode) && scInfo.uStart[u] != _scGroupBreak;
+}
+
 // Before line i of the model loop: close the unit that ended on line i - 1
 // and open the one that starts on line i.  A run of consecutive cached units
 // is one group: when every unit is usable (_scAll) the group loads all its
 // values under one branch; otherwise each unit checks its own ok flag.
-static inline void scCgLine(int i, int show_ode) {
+static inline void scCgLineClose(int i, int show_ode) {
   if (!_scFetched) return;
   if (i > 0) {
     int u = scInfo.unit[i - 1];
     if (scInfo.uEnd[u] == i - 1 && scCgWrapUnit(u, show_ode)) {
       sAppend(&sbOut, "  }\n");
-      if (u + 1 >= scInfo.nUnit || !scCgWrapUnit(u + 1, show_ode)) {
+      if (!scCgSameGroup(u + 1, show_ode)) {
         sAppend(&sbOut, "  }\n"); // the group
       }
     }
   }
+}
+
+static inline void scCgLineOpen(int i, int show_ode) {
+  if (!_scFetched) return;
   if (i < sbPm.n) {
     int u = scInfo.unit[i];
     if (scInfo.uStart[u] == i && scCgWrapUnit(u, show_ode) &&
-        (u == 0 || !scCgWrapUnit(u - 1, show_ode))) {
+        !scCgSameGroup(u, show_ode)) {
       sAppend(&sbOut, "  if (_scAll) {\n");
-      for (int g = u; g < scInfo.nUnit && scCgWrapUnit(g, show_ode); ++g) {
+      for (int g = u; g == u || scCgSameGroup(g, show_ode); ++g) {
         scCgAssignOuts(g, " = _sc[%d];\n");
       }
       sAppend(&sbOut, "  } else {\n");
@@ -257,9 +275,22 @@ static inline void scCgLine(int i, int show_ode) {
   }
 }
 
+static inline void scCgLine(int i, int show_ode) {
+  scCgLineClose(i, show_ode);
+  scCgLineOpen(i, show_ode);
+}
+
+// Where the key lines may be cut apart (a function that is cut gets a block break there)
+static inline void scCgNoteBreak(cslVec *brk, int u) {
+  if (u % 128 == 127) cslVecPush(brk, sbOut.o);
+}
+
 // _rxSubjConst(): fill the subject's slice.
 static inline void scCgWriteFn(void) {
   if (!_scOn) return;
+  _ckFnAt = sbOut.o;
+  _ckBodyAt = _ckEnd = -1;
+  cslVec brk = {NULL, 0, 0};  // where the key lines may be cut (for ckApply)
   sAppend(&sbOut, "// subject-level model lines (#1726)\n"
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch) {\n"
           "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0.0;\n  (void)t;\n"
@@ -288,6 +319,7 @@ static inline void scCgWriteFn(void) {
   sAppend(&sbOut, "  int _nKey = 0, _all = 1, _kind;\n  (void)_kind;\n  (void)_nKey;\n"
           "  const int *_pk = _solveData->subjConstParKind;\n"
           "  if (_ch == NULL) {\n");
+  _ckBodyAt = sbOut.o - (int)strlen("  if (_ch == NULL) {\n");
   for (int j = 0; j < _scNKey; ++j) {
     sAppend(&sbOut, "    _kind = (_pk == NULL) ? 2 : _pk[%d];\n", _scKeyPar[j]);
     if (!scCovKeyEnabled()) sAppend(&sbOut, "    if (_kind == 1) _kind = 2;\n");
@@ -303,6 +335,7 @@ static inline void scCgWriteFn(void) {
       sAppend(&sbOut, " && _sc[%d] >= 0.0", _scNKey + _scKeyOf[p]);
     }
     sAppend(&sbOut, ") ? 1.0 : 0.0;\n    _all &= (_sc[%d] != 0.0);\n", ok);
+    scCgNoteBreak(&brk, u);
   }
   sAppend(&sbOut, "  }\n");
   // the key values: all of them on a full fill, the changed ones otherwise
@@ -331,9 +364,12 @@ static inline void scCgWriteFn(void) {
     scCgAssignOuts(u, " = _sc[%d];\n");
     sAppend(&sbOut, "    }\n  }\n");
   }
+  _ckEnd = sbOut.o;
+  ckBreakBlocks(&brk);
   sAppend(&sbOut, "  if (_ch != NULL) return;\n"
           "  _si[3] = _ind->subjConstEpoch;\n"
           "  _si[2] = _all;\n  _si[1] = _nKey;\n  _si[0] = _cSub + 1;\n}\n");
+  ckApply("subj", 0);
 }
 
 #endif // __CODEGENSUBJCONST_H__

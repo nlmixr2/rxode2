@@ -1404,7 +1404,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .ret <- paste0("rx_SymPy_Res_", .ret)
       if (isEnv && is.name(x)) {
         if (substr(x, 1, 1) != ".") {
-          if (!exists(.ret, envir = envir)) {
+          if (!exists(.ret, envir = envir, inherits = FALSE)) {
             .rxSEassign(.ret, symengine::Symbol(.ret), envir)
           }
         }
@@ -1420,7 +1420,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (isEnv && is.name(x)) {
           ## message(.ret)
           if (substr(x, 1, 1) != ".") {
-            if (!exists(.ret, envir = envir) && is.name(x)) {
+            ## inherits = FALSE: a global or attached object of this name is not the variable's symbol
+            if (!exists(.ret, envir = envir, inherits = FALSE) && is.name(x)) {
               assign(.ret, symengine::Symbol(.ret), envir = envir)
             }
           }
@@ -1607,17 +1608,17 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     if (any(.v == .cnst)) {
       .v <- paste0("rx_SymPy_Res_", .v)
-      if (!exists(.v, envir = envir)) {
+      if (!exists(.v, envir = envir, inherits = FALSE)) {
         .rxSEassign(.v, symengine::Symbol(.v), envir)
       }
-    } else if (is.na(.rxSEcnt[.v]) && !exists(.v, envir = envir)) {
+    } else if (is.na(.rxSEcnt[.v]) && !exists(.v, envir = envir, inherits = FALSE)) {
       assign(.v, symengine::Symbol(.v), envir = envir)
     }
   }
   ## .rxToSESquareBracket(), once per THETA[]/ETA[] in walk order
   for (.k in seq_along(.r[[3]])) {
     .num <- .r[[3]][.k]
-    .m <- if (exists("..maxTheta", envir = envir)) get("..maxTheta", envir = envir) else 0
+    .m <- if (exists("..maxTheta", envir = envir, inherits = FALSE)) get("..maxTheta", envir = envir) else 0
     .funs <- .r[[5]][.k]
     if (nzchar(.funs)) {
       envir$..extraTheta[[.funs]] <- unique(c(envir$..extraTheta[[.funs]], .num))
@@ -1626,7 +1627,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   for (.k in seq_along(.r[[4]])) {
     .num <- .r[[4]][.k]
-    .m <- if (exists("..maxEta", envir = envir)) get("..maxEta", envir = envir) else 0
+    .m <- if (exists("..maxEta", envir = envir, inherits = FALSE)) get("..maxEta", envir = envir) else 0
     .funs <- .r[[6]][.k]
     if (nzchar(.funs)) {
       envir$..extraEta[[.funs]] <- unique(c(envir$..extraEta[[.funs]], .num))
@@ -1820,249 +1821,64 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (.side == 3L) list(.ta, .f) else list(.f, .tb)
 }
 
-## TRUE when a quoted expression contains `1 - <expr>`, the complement of an
-## indicator blend; only those right-hand sides are searched by .rxSEfoldBlend()
-.rxHasOneMinus <- function(x) {
-  if (!is.call(x)) {
-    return(FALSE)
-  }
-  if (
-    length(x) == 3L &&
-      identical(x[[1]], quote(`-`)) &&
-      is.numeric(x[[2]]) &&
-      length(x[[2]]) == 1L &&
-      isTRUE(x[[2]] == 1)
-  ) {
-    return(TRUE)
-  }
-  for (.i in seq_along(x)[-1]) {
-    if (.rxHasOneMinus(x[[.i]])) {
-      return(TRUE)
-    }
-  }
-  FALSE
-}
-
 .rxSEindicatorFuns <- c("rxGt", "rxGeq", "rxLt", "rxLeq", "rxEq", "rxNeq", "rxAnd", "rxOr", "rxNot")
 
-## TRUE when a symengine expression can only be 0 or 1: a comparison or logical
-## function, its complement 1-c, or a product of these
-.rxSEisIndicator <- function(e) {
-  switch(
-    symengine::get_type(e),
-    FunctionSymbol = symengine::get_name(e) %in% .rxSEindicatorFuns,
-    Mul = {
-      .a <- symengine::get_args(e)
-      all(vapply(seq_along(.a), function(.i) .rxSEisIndicator(.a[[.i]]), logical(1)))
-    },
-    Add = !is.null(.rxSEcomplement(e)) && .rxSEisIndicator(.rxSEcomplement(e)),
-    FALSE
-  )
-}
-
-## X when a symengine expression is 1-X, otherwise NULL
-.rxSEcomplement <- function(e) {
-  if (symengine::get_type(e) != "Add") {
-    return(NULL)
-  }
-  .a <- symengine::get_args(e)
-  if (length(.a) != 2L) {
-    return(NULL)
-  }
-  .one <- vapply(1:2, function(.j) identical(.rxSEconstNum(list(.a[[.j]])), 1), logical(1))
-  if (sum(.one) != 1L) {
-    return(NULL)
-  }
-  -.a[[which(!.one)]]
-}
-
-.rxSEnumTypes <- c("Integer", "Rational", "RealDouble")
-
-## A sum term split into its numeric coefficient k (a symengine number, 1 when
-## there is none) and the product of its other factors, so t is k*rest
-.rxSEcoefRest <- function(t) {
-  if (symengine::get_type(t) == "Mul") {
-    .fs <- symengine::get_args(t)
-    .num <- vapply(seq_along(.fs), function(.k) symengine::get_type(.fs[[.k]]) %in% .rxSEnumTypes, logical(1))
-    if (sum(.num) == 1L) {
-      .rest <- symengine::S(1L)
-      for (.k in which(!.num)) {
-        .rest <- .rest * .fs[[.k]]
-      }
-      return(list(k = .fs[[which(.num)]], rest = .rest))
-    }
-  }
-  list(k = symengine::S(1L), rest = t)
-}
-
-## The factors of a symengine product (the expression itself when it is not one)
-.rxSEfactors <- function(e) {
-  if (symengine::get_type(e) == "Mul") {
-    .a <- symengine::get_args(e)
-    return(lapply(seq_along(.a), function(.i) .a[[.i]]))
-  }
-  list(e)
-}
-
-## TRUE when the double a - b has no rounding error (Knuth's TwoSum)
-.rxExactDiff <- function(a, b) {
-  .s <- a - b
-  .bb <- .s - a
-  (a - (.s - .bb)) + (-b - .bb) == 0
-}
-
-## The pair k1*R*(1-c) + k2*c*R for the indicator c, as m*R plus what is left
-## of the larger, m being the smaller of k1 and k2 in size, or NULL when the
-## coefficients differ in sign or their double difference is rounded
-.rxSEfoldBlendPair <- function(k1, k2, r, t, target) {
-  .n1 <- as.numeric(symengine::evalf(k1))
-  .n2 <- as.numeric(symengine::evalf(k2))
-  if (!is.finite(.n1) || !is.finite(.n2) || sign(.n1) != sign(.n2)) {
-    return(NULL)
-  }
+## The conditions an ifelse() condition fixes, as list(c=, v=) pairs giving
+## the value of each in the `yes` branch; NULL when it is not a comparison or
+## logical function (only those are 0 or 1)
+.rxSEifelseKnown <- function(cond) {
   if (
-    !isTRUE(k1 == k2) &&
-      (symengine::get_type(k1) == "RealDouble" || symengine::get_type(k2) == "RealDouble") &&
-      !.rxExactDiff(.n1, .n2)
+    !inherits(cond, "Basic") ||
+      symengine::get_type(cond) != "FunctionSymbol" ||
+      !(symengine::get_name(cond) %in% .rxSEindicatorFuns)
   ) {
     return(NULL)
   }
-  .m <- if (abs(.n1) <= abs(.n2)) k1 else k2
-  .m * r + (k1 - .m) * t + (k2 - .m) * target
-}
-
-## In one symengine sum, fold each pair of terms k1*R*(1-c) and k2*c*R, for an
-## indicator c and numbers k1, k2 of the same sign, with .rxSEfoldBlendPair():
-## equal k1 and k2 give k1*R; unequal ones come from symengine merging like
-## terms of different blends, so 2*c*a*b + (1-c)*a*b gives a*b + c*a*b (#2125).
-## Repeats until no pair is left, since a fold can expose another.
-.rxSEfoldBlendAdd <- function(e) {
-  repeat {
-    if (symengine::get_type(e) != "Add") {
-      return(e)
-    }
-    .n <- .rxSEfoldBlendAdd1(e)
-    if (isTRUE(.n == e)) {
-      return(e)
-    }
-    e <- .n
-  }
-}
-
-## The partner of sum term .i (k1*t, t holding the factor f = 1-c) among the
-## unused terms, as list(j = its index, new = the folded pair), or NULL
-.rxSEfoldBlendFind <- function(cr, used, i, t, f, c) {
-  .r <- t / f
-  .target <- c * .r
-  for (.j in seq_along(cr)) {
-    if (.j == i || used[.j] || !isTRUE(cr[[.j]]$rest == .target)) {
-      next
-    }
-    .new <- .rxSEfoldBlendPair(cr[[i]]$k, cr[[.j]]$k, .r, t, .target)
-    if (!is.null(.new)) {
-      return(list(j = .j, new = .new))
-    }
-  }
-  NULL
-}
-
-.rxSEfoldBlendAdd1 <- function(e) {
-  .a <- symengine::get_args(e)
-  .n <- length(.a)
-  .used <- logical(.n)
-  .cr <- lapply(seq_len(.n), function(.i) .rxSEcoefRest(.a[[.i]]))
-  .ret <- symengine::S(0L)
-  .changed <- FALSE
-  for (.i in seq_len(.n)) {
-    if (.used[.i]) {
-      next
-    }
-    .t <- .cr[[.i]]$rest
-    .fs <- .rxSEfactors(.t)
-    for (.k in seq_along(.fs)) {
-      .f <- .fs[[.k]]
-      .c <- .rxSEcomplement(.f)
-      # only a 0/1 condition: x*A+(1-x)*A differs from A at x = Inf or NaN
-      if (is.null(.c) || !.rxSEisIndicator(.c)) {
-        next
-      }
-      .p <- .rxSEfoldBlendFind(.cr, .used, .i, .t, .f, .c)
-      if (!is.null(.p)) {
-        .used[c(.i, .p$j)] <- TRUE
-        .ret <- .ret + .p$new
-        .changed <- TRUE
-        break
-      }
-    }
-  }
-  if (!.changed) {
-    return(e)
-  }
-  for (.i in which(!.used)) {
-    .ret <- .ret + .a[[.i]]
+  .ret <- list(list(c = cond, v = 1L))
+  if (symengine::get_name(cond) == "rxNot") {
+    .ret[[2L]] <- list(c = symengine::get_args(cond)[[1L]], v = 0L)
   }
   .ret
 }
 
-## Fold the indicator blends rxPrune() writes for ifelse() and if/else, once
-## loaded into symengine, innermost first: for an indicator c (0 or 1),
-## c*A+(1-c)*A is A, 1-(1-c) is c and c to a positive integer power is c.  Anything that is
-## not a symengine expression is returned unchanged.  `cache` (an environment)
-## remembers folded subexpressions by hash, so the values of earlier lines that
-## a later line reads are not walked again.
-.rxSEfoldBlend <- function(e, cache = new.env(parent = emptyenv())) {
+## `e` with the conditions in `known` replaced by their value (`yes` TRUE for
+## the ifelse() branch the condition selects); every ifelse() or logical
+## function whose arguments change is rebuilt through .rxFunction(), so it
+## folds again
+.rxSEknow <- function(e, known, yes, cache = new.env(parent = emptyenv())) {
   if (!inherits(e, "Basic")) {
     return(e)
   }
-  .key <- symengine::get_hash(e)
-  .orig <- cache[[paste0(.key, "o")]]
-  if (!is.null(.orig) && isTRUE(.orig == e)) {
-    return(cache[[paste0(.key, "r")]])
-  }
-  .ret <- .rxSEfoldBlend0(e, cache)
-  assign(paste0(.key, "o"), e, envir = cache)
-  assign(paste0(.key, "r"), .ret, envir = cache)
-  .key <- symengine::get_hash(.ret)
-  assign(paste0(.key, "o"), .ret, envir = cache)
-  assign(paste0(.key, "r"), .ret, envir = cache)
-  .ret
-}
-
-.rxSEfoldBlend0 <- function(e, cache) {
-  .a <- symengine::get_args(e)
-  .changed <- FALSE
-  for (.i in seq_along(.a)) {
-    .c <- .a[[.i]]
-    .n <- .rxSEfoldBlend(.c, cache)
-    if (!isTRUE(.n == .c)) {
-      e <- symengine::subs(e, .c, .n)
-      .changed <- TRUE
+  for (.k in known) {
+    if (isTRUE(e == .k$c)) {
+      return(symengine::S(if (yes) .k$v else 1L - .k$v))
     }
   }
-  if (.changed) {
-    # a rewritten argument can expose a new pattern, such as c*c
-    return(.rxSEfoldBlend(e, cache))
+  .a <- symengine::get_args(e)
+  if (length(.a) == 0L) {
+    return(e)
   }
-  switch(
-    symengine::get_type(e),
-    Pow = {
-      .p <- .rxSEconstNum(list(.a[[2L]]))
-      if (!is.null(.p) && .p >= 1 && .p == round(.p) && .rxSEisIndicator(.a[[1L]])) {
-        return(.a[[1L]])
+  .key <- symengine::get_hash(e)
+  .hit <- cache[[paste0(.key, "o")]]
+  if (!is.null(.hit) && isTRUE(.hit == e)) {
+    return(cache[[paste0(.key, "r")]])
+  }
+  .a <- lapply(seq_along(.a), function(.i) .a[[.i]])
+  .n <- lapply(.a, .rxSEknow, known = known, yes = yes, cache = cache)
+  .chg <- !vapply(seq_along(.a), function(.i) isTRUE(.n[[.i]] == .a[[.i]]), logical(1))
+  .ret <- e
+  if (any(.chg)) {
+    if (symengine::get_type(e) == "FunctionSymbol") {
+      .ret <- do.call(.rxFunction(symengine::get_name(e)), .n)
+    } else {
+      for (.i in which(.chg)) {
+        .ret <- symengine::subs(.ret, .a[[.i]], .n[[.i]])
       }
-      e
-    },
-    Add = {
-      .c <- .rxSEcomplement(e)
-      .x <- if (is.null(.c)) NULL else .rxSEcomplement(.c)
-      if (!is.null(.x) && .rxSEisIndicator(.x)) {
-        # 1-(1-X), which symengine keeps as written
-        return(.x)
-      }
-      .rxSEfoldBlendAdd(e)
-    },
-    e
-  )
+    }
+  }
+  assign(paste0(.key, "o"), e, envir = cache)
+  assign(paste0(.key, "r"), .ret, envir = cache)
+  .ret
 }
 
 #' Count a `~` assignment of a reassigned lagged variable
@@ -2078,6 +1894,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' @author Matthew Fidler
 #' @noRd
 .rxSElaggedTildeSnap <- function(var, value, envir) {
+  if (!length(envir$..laggedAssignN)) {
+    return(invisible(NULL))
+  }
   .name <- rxFromSE(var)
   .n <- envir$..laggedAssignN[.name]
   if (length(.n) != 1L || is.na(.n)) {
@@ -2169,7 +1988,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     # through the snapshot of its value here (#2144)
     if (
       length(envir$..reassignN) > 0L &&
-        regexpr(rex::rex(or(.regRate, .regDur, .regLag, .regF, regIni0, regDDt, regDfDy, regDfDyTh)), .var) != -1
+        regexpr(.regSEdosing, .var) != -1
     ) {
       envir$..inDdtRhs <- TRUE
       on.exit(envir$..inDdtRhs <- FALSE, add = TRUE)
@@ -2180,14 +1999,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       ")"
     )
     envir$..inDdtRhs <- FALSE
-    if (.rxHasOneMinus(x[[3]])) {
-      # an indicator blend c*A+(1-c)*A, as rxPrune() writes ifelse() and
-      # if/else, is A once loaded (#2110)
-      if (is.null(envir$..foldBlendCache)) {
-        envir$..foldBlendCache <- new.env(parent = emptyenv())
-      }
-      .expr <- paste0(".rxSEfoldBlend(", .expr, ", envir$..foldBlendCache)")
-    }
     # A variable that is referenced inside a history function (lag/lead/diff/...)
     # must be emitted as an lhs and bound as a bare symbol, so downstream uses
     # (including the history reference) stay symbolic and the defining line is not
@@ -2219,24 +2030,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         return(invisible(NULL))
       }
     }
-    if (
-      regexpr(
-        rex::rex(or(
-          .regRate,
-          .regDur,
-          .regLag,
-          .regF,
-          regIni0,
-          regDDt
-        )),
-        .var
-      ) !=
-        -1
-    ) {
+    if (regexpr(.regSEdosingDdt, .var) != -1) {
       ## A d/dt(state) whose state is read by delay() is a genuine ODE, not a
       ## derivable sensitivity -- keep it in ..ddt.. even if its name matches the
       ## sensitivity convention.
-      .ddtState <- if (regexpr(rex::rex(regDDt), .var) != -1) {
+      .ddtState <- if (regexpr(.regSEddt, .var) != -1) {
         sub(rex::rex(start, "rx__d_dt_", capture(anything), "__", end), "\\1", .var)
       } else {
         NA_character_
@@ -2246,11 +2044,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         (.ddtState %in% envir$..delayedStates)
       if (
         !.isDelayedOde &&
-          regexpr(
-            rex::rex(or(regSens, regSensEtaTheta)),
-            .var
-          ) !=
-            -1
+          regexpr(.regSEsens, .var) != -1
       ) {
         .lst <- get("..sens0..", envir = envir)
         .lst[[.var]] <- .expr
@@ -2258,6 +2052,31 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
+        .read <- names(.lst)
+        .read <- .read[vapply(
+          .read,
+          function(.n) grepl(.n, .expr, fixed = TRUE),
+          logical(1),
+          USE.NAMES = FALSE
+        )]
+        if (length(.read) > 0L) {
+          # a deferred d/dt() read here (its own earlier value, as rxPrune()
+          # writes an if/else, or another state's) is bound to its value at
+          # this statement, not to its final value
+          .expr <- paste0(
+            "local({ .envPrev <- new.env(parent = envir); ",
+            paste0(
+              "assign(\"",
+              .read,
+              "\", ",
+              vapply(.read, function(.n) .lst[[.n]], character(1), USE.NAMES = FALSE),
+              ", envir = .envPrev); ",
+              collapse = ""
+            ),
+            gsub("with(envir,", "with(.envPrev,", .expr, fixed = TRUE),
+            " })"
+          )
+        }
         if (is.character(envir$..doConst)) {
           # a caller that re-emits the model (the adjoint expansion) needs the
           # values at the statement's position, not after later reassignments
@@ -2271,16 +2090,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         assign("..ddt..", .lst, envir = envir)
         invisible(NULL)
       }
-    } else if (
-      regexpr(
-        rex::rex(or(
-          regDfDy,
-          regDfDyTh
-        )),
-        .var
-      ) !=
-        -1
-    ) {
+    } else if (regexpr(.regSEjac, .var) != -1) {
       .lst <- get("..jac0..", envir = envir)
       .lst[[.var]] <- .expr
       ## the list is not a value: pasting it per line is quadratic in the model size
@@ -2370,11 +2180,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .rxSEassign(.var, .expr, envir)
       .rxSElaggedTildeSnap(.var, .expr, envir)
       .rxSEreassignSnap(envir, x[[2]], .expr)
-      .rx <- paste0(
-        rxFromSE(.var),
-        "=",
-        rxFromSE(.expr)
-      )
     }
   }
   # every line's result is pasted by .rxToSECurlyBrace() but never used; an
@@ -2392,7 +2197,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (.num > 0) {
           if (isEnv) {
             if (.type == "THETA") {
-              if (exists("..maxTheta", envir = envir)) {
+              if (exists("..maxTheta", envir = envir, inherits = FALSE)) {
                 .m <- get("..maxTheta", envir = envir)
               } else {
                 .m <- 0
@@ -2410,7 +2215,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
               }
               assign("..maxTheta", .m, envir = envir)
             } else {
-              if (exists("..maxEta", envir = envir)) {
+              if (exists("..maxEta", envir = envir, inherits = FALSE)) {
                 .m <- get("..maxEta", envir = envir)
               } else {
                 .m <- 0
@@ -2450,7 +2255,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("tad0(", as.character(x[[2]]), ")"))
+    return(paste0("tad0(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2463,7 +2268,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tlast(", as.character(x[[2]]), "))"))
+    return(paste0("(t-tlast(", .rxSEres(as.character(x[[2]])), "))"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2480,8 +2285,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   # symbol; it round-trips back to the bare name in rxFromSE().
   .vref <- function(v) {
     # .rxSEres(): a variable named like a symengine constant is bound under its
-    # rx_SymPy_Res_* name, and S() would read the plain name as the constant
-    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else v
+    # rx_SymPy_Res_* name, and S() would read the plain name as the constant;
+    # without an environment it must match the bare name's rx_SymPy_Res_*
+    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else .rxSEres(v)
   }
   if (.len == 1L) {
     stop(.fun, "() takes 1-2 arguments")
@@ -2545,7 +2351,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tfirst(", as.character(x[[2]]), "))"))
+    return(paste0("(t-tfirst(", .rxSEres(as.character(x[[2]])), "))"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2558,7 +2364,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("tafd0(", as.character(x[[2]]), ")"))
+    return(paste0("tafd0(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2569,16 +2375,16 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .len <- length(x)
   if (.len == 1L) {
     if (identical(x[[1]], quote(`podo`))) {
-      return(paste0("podo(", .rxSEstate$lastAssignedDdt, ")"))
+      return(paste0("podo(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
     if (identical(x[[1]], quote(`podo0`))) {
-      return(paste0("podo0(", .rxSEstate$lastAssignedDdt, ")"))
+      return(paste0("podo0(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
   } else if (.len == 2L) {
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0(as.character(x[[1]]), "(", as.character(x[[2]]), ")"))
+    return(paste0(as.character(x[[1]]), "(", .rxSEres(as.character(x[[2]])), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
@@ -2600,7 +2406,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .t <- .rxToSE(x[[3]], envir = envir)
   ## also handles rxDelayD() (the delayed time-derivative); keep the function
   ## name so it round-trips and differentiates to 0 like delay().
-  paste0(as.character(x[[1]]), "(", as.character(x[[2]]), ", ", .t, ")")
+  paste0(as.character(x[[1]]), "(", .rxSEres(as.character(x[[2]])), ", ", .t, ")")
 }
 
 .rxToSEPsigamma <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -2914,7 +2720,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "exp(log((",
       .bio,
       ")*(podo0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       ")))+log(",
       .n,
       " + 1)-log(",
@@ -2926,13 +2732,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "+1)-log(",
       .mtt,
       "))+log(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       ")))-((",
       .n,
       "+1)/(",
       .mtt,
       "))*(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       "))-lgamma(1+",
       .n,
       "))"
@@ -2949,7 +2755,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     paste0(
       "exp(log(podo0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       "))+(log(",
       .n,
       "+1)-log(",
@@ -2961,13 +2767,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "+1)-log(",
       .mtt,
       "))+ log(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       ")))-((",
       .n,
       " + 1)/(",
       .mtt,
       "))*(t-tlast0(",
-      .rxSEstate$lastAssignedDdt,
+      .rxSEres(.rxSEstate$lastAssignedDdt),
       "))-lgamma(1+",
       .n,
       "))"
@@ -3849,6 +3655,47 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   isTRUE(getOption("rxode2.symengineC", TRUE)) && !isTRUE(.rxSEstate$stepZeroD)
 }
 
+## Does the symengine text hold a substituted derivative of a comparison / logical function or of
+## ifelse()?  (With a compound argument symengine keeps Subs(Derivative(...)) tuples, and each one
+## carries the whole argument.)  A derivative with respect to a plain variable keeps the tables' bump.
+.rxSEhasStepD <- function(txt) {
+  any(grepl("Subs\\(Derivative\\((rx(Eq|Neq|Geq|Leq|Lt|Gt|And|Or|Not)|ifelse)\\(", txt))
+}
+
+## Remove the zero terms a dropped step derivative leaves: 0*a, a+0, a-0, 0-a, (0), 0/a
+.rxZeroProp <- function(e) {
+  if (!is.call(e)) {
+    return(e)
+  }
+  .z <- function(a) is.numeric(a) && length(a) == 1L && a == 0
+  .f <- as.character(e[[1L]])
+  .f <- if (length(.f) == 1L) .f else ""
+  e[-1L] <- lapply(e[-1L], .rxZeroProp)
+  if (length(e) == 3L) {
+    if (.f == "*" && (.z(e[[2L]]) || .z(e[[3L]])) || .f == "/" && .z(e[[2L]])) {
+      return(0)
+    } else if (.f == "+" || .f == "-") {
+      if (.z(e[[3L]])) {
+        return(e[[2L]])
+      } else if (.z(e[[2L]])) {
+        return(if (.f == "+") e[[3L]] else call("-", e[[3L]]))
+      }
+    }
+  } else if (length(e) == 2L && (.f == "(" || .f == "-" || .f == "+") && .z(e[[2L]])) {
+    return(0)
+  }
+  e
+}
+
+## symengine text with step-function derivatives: they are 0 (a comparison is locally constant, and
+## ifelse(c, a, b) does not change with c), so symengine's Derivative()/Subs() tuples of them go away
+## before any conversion instead of becoming tanh bumps that are expanded and then multiplied
+.rxFromSEstepD <- function(txt) {
+  .x <- .rxSubsTupleExpand(.rxUnXi(txt), TRUE)
+  .l <- .rxZeroProp(eval(parse(text = paste0("quote({", .x, "})"))))
+  .rxFromSE(.l)
+}
+
 #' Translate many symengine expressions at once
 #'
 #' rxFromSE() is called once per emitted line, and most of that call is fixed
@@ -3883,97 +3730,153 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #'
 #' which the existing single-variable `Subs` branch already handles.
 #'
-#' Paren-aware, and a no-op when there is no tuple.
+#' Paren-aware, a no-op when there is no tuple, and one pass over the text: a model with many
+#' if/else branches gives a 300 KB expression with hundreds of tuple Subs, which the earlier
+#' restart-from-the-top loop needed hours to expand.
 #' @param txt one symengine expression string
 #' @return the same string with every tuple `Subs` expanded
 #' @noRd
-.rxSubsTupleExpand <- function(txt) {
+.rxSubsTupleExpand <- function(txt, dropStepD = FALSE) {
   if (length(txt) != 1L || is.na(txt) || !grepl("Subs(", txt, fixed = TRUE)) {
     return(txt)
   }
-  ## top-level comma split of the text INSIDE one balanced paren group
-  .split <- function(.s) {
-    .d <- 0L
-    .out <- character(0)
-    .cur <- ""
-    for (.ch in strsplit(.s, "", fixed = TRUE)[[1]]) {
-      if (.ch == "(") {
-        .d <- .d + 1L
-      } else if (.ch == ")") {
-        .d <- .d - 1L
-      }
-      if (.ch == "," && .d == 0L) {
-        .out <- c(.out, .cur)
-        .cur <- ""
-      } else {
-        .cur <- paste0(.cur, .ch)
-      }
+  .chs <- strsplit(txt, "", fixed = TRUE)[[1]]
+  .n <- length(.chs)
+  ## matching ")" of every "(" in one pass (0 = unmatched)
+  .mt <- integer(.n)
+  .stk <- integer(.n)
+  .sp <- 0L
+  for (.i in which(.chs == "(" | .chs == ")")) {
+    if (.chs[.i] == "(") {
+      .sp <- .sp + 1L
+      .stk[.sp] <- .i
+    } else if (.sp > 0L) {
+      .mt[.stk[.sp]] <- .i
+      .sp <- .sp - 1L
     }
-    c(.out, .cur)
   }
-  ## index of the ")" matching the "(" at position .open
-  .close <- function(.s, .open) {
-    .chs <- strsplit(.s, "", fixed = TRUE)[[1]]
-    .d <- 0L
-    for (.i in seq(.open, length(.chs))) {
+  .sub <- function(.a, .b) if (.b < .a) "" else paste(.chs[.a:.b], collapse = "")
+  ## top-level comma split of [.a, .b]: a list of c(start, end) ranges
+  .split <- function(.a, .b) {
+    .out <- list()
+    .st <- .a
+    .i <- .a
+    while (.i <= .b) {
       if (.chs[.i] == "(") {
-        .d <- .d + 1L
-      } else if (.chs[.i] == ")") {
-        .d <- .d - 1L
-        if (.d == 0L) return(.i)
+        .i <- if (.mt[.i] > 0L && .mt[.i] <= .b) .mt[.i] else .b
+      } else if (.chs[.i] == ",") {
+        .out[[length(.out) + 1L]] <- c(.st, .i - 1L)
+        .st <- .i + 1L
       }
+      .i <- .i + 1L
     }
-    NA_integer_
+    c(.out, list(c(.st, .b)))
   }
-  .strip <- function(.s) {
-    .s <- trimws(.s)
-    if (nchar(.s) > 1L && substr(.s, 1, 1) == "(" && identical(.close(.s, 1L), nchar(.s))) {
-      return(trimws(substr(.s, 2, nchar(.s) - 1L)))
+  ## the pieces of a tuple "(a, b)" (or of a bare "a, b"), each expanded and trimmed
+  .pieces <- function(.r) {
+    .t <- .sub(.r[1], .r[2])
+    .s <- .r[1] + nchar(.t) - nchar(sub("^\\s+", "", .t))
+    .a <- .r[1]
+    .b <- .r[2]
+    if (.s <= .b && .chs[.s] == "(" && .mt[.s] > 0L && trimws(.sub(.mt[.s] + 1L, .b)) == "") {
+      .a <- .s + 1L
+      .b <- .mt[.s] - 1L
     }
-    .s
+    vapply(.split(.a, .b), function(.p) trimws(.rw(.p[1], .p[2])), character(1))
   }
-  repeat {
-    .at <- NA_integer_
-    ## innermost-first: the LAST occurrence whose own args carry no further Subs tuple
-    .locs <- gregexpr("Subs(", txt, fixed = TRUE)[[1]]
-    if (length(.locs) == 1L && .locs[1] == -1L) {
-      break
+  ## Is the Derivative( ... ) text of [.a, .b] one that is 0 almost everywhere: a derivative of a
+  ## comparison / logical function, or of ifelse() with respect to its condition?
+  .stepD <- function(.a, .b) {
+    .t <- trimws(.sub(.a, .b))
+    if (!startsWith(.t, "Derivative(") || !endsWith(.t, ")")) {
+      return(FALSE)
     }
-    .done <- TRUE
-    for (.p in rev(.locs)) {
-      .o <- .p + 4L # the "(" of Subs(
-      .c <- .close(txt, .o)
-      if (is.na(.c)) {
-        next
-      }
-      .args <- .split(substr(txt, .o + 1L, .c - 1L))
-      if (length(.args) != 3L) {
-        next
-      }
-      .v <- .strip(.args[2])
-      .r <- .strip(.args[3])
-      .vs <- .split(.v)
-      .rs <- .split(.r)
-      if (length(.vs) < 2L || length(.vs) != length(.rs)) {
-        next
-      }
-      .inner <- trimws(.args[1])
-      for (.k in seq_along(.vs)) {
-        .inner <- paste0("Subs(", .inner, ",(", trimws(.vs[.k]), "),(", trimws(.rs[.k]), "))")
-      }
-      txt <- paste0(substr(txt, 1L, .p - 1L), .inner, substr(txt, .c + 1L, nchar(txt)))
-      .done <- FALSE
-      break
+    .o <- .a + nchar(.sub(.a, .b)) - nchar(sub("^\\s+", "", .sub(.a, .b))) + 10L
+    .p <- .split(.o + 1L, .mt[.o] - 1L)
+    .f <- trimws(.sub(.p[[1]][1], .p[[1]][2]))
+    .fn <- sub("\\(.*$", "", .f)
+    if (.fn %in% .rxSEstepFun) {
+      return(TRUE)
     }
-    if (.done) break
+    if (.fn != "ifelse") {
+      return(FALSE)
+    }
+    .ia <- regexpr("(", .f, fixed = TRUE)[[1]]
+    .c <- .split(.p[[1]][1] + .ia, .p[[1]][1] + nchar(.f) - 2L)[[1]]
+    .cond <- trimws(.sub(.c[1], .c[2]))
+    .vars <- vapply(.p[-1], function(.q) trimws(.sub(.q[1], .q[2])), character(1))
+    ## ifelse() is linear in its branches: only the first derivative with respect to one is not 0
+    .cond %in% .vars || length(.vars) > 1L
   }
-  txt
+  ## Derivative(ifelse(C, v, B), v) (or ifelse(C, A, v)) of the branch variable v, with C and the
+  ## other branch free of substitution variables: ifelse(C, 1, 0) (ifelse(C, 0, 1)); else NA
+  .ifelseD1 <- function(.a, .b) {
+    .t <- trimws(.sub(.a, .b))
+    if (!startsWith(.t, "Derivative(ifelse(") || !endsWith(.t, ")")) {
+      return(NA_character_)
+    }
+    .o <- .a + nchar(.sub(.a, .b)) - nchar(sub("^\\s+", "", .sub(.a, .b))) + 10L
+    .p <- .split(.o + 1L, .mt[.o] - 1L)
+    if (length(.p) != 2L) {
+      return(NA_character_)
+    }
+    .f <- .p[[1]]
+    .ar <- .split(.f[1] + 7L, .f[2] - 1L)
+    if (length(.ar) != 3L) {
+      return(NA_character_)
+    }
+    .tx <- vapply(.ar, function(.q) trimws(.sub(.q[1], .q[2])), character(1))
+    .v <- trimws(.sub(.p[[2]][1], .p[[2]][2]))
+    .w <- which(.tx[2:3] == .v)
+    if (length(.w) != 1L || grepl("_xi_", paste(.tx[-(.w + 1L)], collapse = " "), fixed = TRUE)) {
+      return(NA_character_)
+    }
+    paste0("ifelse(", .tx[1], if (.w == 1L) ", 1, 0)" else ", 0, 1)")
+  }
+  ## text of [.a, .b] with every tuple Subs expanded
+  .rw <- function(.a, .b) {
+    .out <- character(0)
+    .from <- .a
+    .i <- .a
+    while (.i <= .b - 4L) {
+      if (.chs[.i] == "S" && .chs[.i + 4L] == "(" && .sub(.i, .i + 4L) == "Subs(") {
+        .c <- .mt[.i + 4L]
+        .args <- if (.c > 0L && .c <= .b) .split(.i + 5L, .c - 1L) else list()
+        if (dropStepD && length(.args) == 3L && .stepD(.args[[1]][1], .args[[1]][2])) {
+          .out <- c(.out, .sub(.from, .i - 1L), "0")
+          .from <- .c + 1L
+          .i <- .c
+        } else if (dropStepD && length(.args) == 3L && !is.na(.rep <- .ifelseD1(.args[[1]][1], .args[[1]][2]))) {
+          .out <- c(.out, .sub(.from, .i - 1L), .rep)
+          .from <- .c + 1L
+          .i <- .c
+        } else if (length(.args) == 3L) {
+          .vs <- .pieces(.args[[2]])
+          .rs <- .pieces(.args[[3]])
+          if (length(.vs) >= 2L && length(.vs) == length(.rs)) {
+            .inner <- trimws(.rw(.args[[1]][1], .args[[1]][2]))
+            for (.k in seq_along(.vs)) {
+              .inner <- paste0("Subs(", .inner, ",(", .vs[.k], "),(", .rs[.k], "))")
+            }
+            .out <- c(.out, .sub(.from, .i - 1L), .inner)
+            .from <- .c + 1L
+            .i <- .c
+          }
+        }
+      }
+      .i <- .i + 1L
+    }
+    paste(c(.out, .sub(.from, .b)), collapse = "")
+  }
+  .rw(1L, .n)
 }
 
 .rxFromSEvec <- function(x) {
   .x <- as.character(x)
   if (.rxFromSEuseC()) {
-    .ret <- .rxFromSEC(.x)
+    .step <- vapply(.x, .rxSEhasStepD, logical(1), USE.NAMES = FALSE)
+    .ret <- rep(NA_character_, length(.x))
+    .ret[!.step] <- .rxFromSEC(.x[!.step])
     .na <- which(is.na(.ret))
     if (length(.na) == 0L) {
       return(.ret)
@@ -4003,6 +3906,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## emitter (with the cache) first, then -- only for what it declines -- the
 ## .rxUnXi()/tuple-Subs rewrites and the R walker, whose answer is cached too.
 .rxFromSEtxt <- function(txt) {
+  if (.rxSEhasStepD(txt)) {
+    return(.rxFromSEstepD(txt))
+  }
   ## linCmtB() text goes to the R walker, which hands raw sensitivity-column
   ## reads back as their state names (see .rxLinCmtBrawName)
   .useC <- .rxFromSEuseC() && !grepl("linCmtB(", txt, fixed = TRUE)
@@ -4055,8 +3961,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       return(.rxFromSEtxt(x))
     }
     .x <- .rxUnXi(x)
-    .x <- vapply(.x, .rxSubsTupleExpand, character(1), USE.NAMES = FALSE)
-    return(.rxFromSE(eval(parse(text = paste0("quote({", .x, "})")))))
+    .d <- .rxSEhasStepD(.x)
+    .x <- vapply(.x, .rxSubsTupleExpand, character(1), dropStepD = .d, USE.NAMES = FALSE)
+    .q <- eval(parse(text = paste0("quote({", .x, "})")))
+    return(.rxFromSE(if (.d) .rxZeroProp(.q) else .q))
   } else if (is(substitute(x), "{")) {
     x <- deparse1(substitute(x))
     if (x[1] == "{") {
@@ -4096,8 +4004,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
                 .txt <- .rxUnXi(.txt)
                 ## Before parse(): a tuple-form Subs is not parsable R at all
                 ## (see .rxSubsTupleExpand).
-                .txt <- vapply(.txt, .rxSubsTupleExpand, character(1), USE.NAMES = FALSE)
+                .d <- .rxSEhasStepD(.txt)
+                .txt <- vapply(.txt, .rxSubsTupleExpand, character(1), dropStepD = .d, USE.NAMES = FALSE)
                 .val2 <- eval(parse(text = paste0("quote({", .txt, "})")))
+                if (.d) {
+                  .val2 <- .rxZeroProp(.val2)
+                }
                 .ret <- .rxFromSE(.val2)
                 return(.ret)
               }
@@ -4169,7 +4081,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           return(paste0(
             .f(x[[2]], envir),
             "/",
-            .f(x[[3]], envir)
+            .rxM1rmDen(x[[3]], .f(x[[3]], envir))
           ))
         }
         ## Compound numerator (eg sin(2*(time-a)/period)): recurse into both
@@ -4181,7 +4093,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (!identical(x[[2]][[1]], quote(`(`))) {
           .num <- paste0("(", .num, ")")
         }
-        paste0(.num, "/", .f(x[[3]], envir))
+        paste0(.num, "/", .rxM1rmDen(x[[3]], .f(x[[3]], envir)))
       } else {
         return(.rxFromSE(x))
       }
@@ -4291,6 +4203,155 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   NULL
 }
 
+## ifelse(c, a, 0) * other, other * ifelse(c, a, 0) and ifelse(c, a, 0) / other
+## (and ifelse(c, 0, b), optionally negated): `other` moves into the branch
+## that is not 0, so a NaN/Inf factor or a 0 denominator that belongs to the
+## untaken branch never meets the 0, since d(ifelse(c, y, n))/dx has to be
+## ifelse(c, dy/dx, dn/dx).  Same rule as seIfelseOp() in the C translator.
+## NULL when no operand is an ifelse() with a 0 branch.
+.rxIfelseParts <- function(txt) {
+  .neg <- startsWith(txt, "-")
+  if (.neg) {
+    txt <- substring(txt, 2L)
+  }
+  if (nchar(txt) < 10L || !startsWith(txt, "ifelse(") || !endsWith(txt, ")")) {
+    return(NULL)
+  }
+  .ch <- strsplit(txt, "")[[1]]
+  .n <- length(.ch)
+  .depth <- 1L
+  .pos <- integer(0)
+  for (.i in seq(8L, .n - 1L)) {
+    if (.ch[.i] == "(") {
+      .depth <- .depth + 1L
+    }
+    if (.ch[.i] == ")") {
+      .depth <- .depth - 1L
+    }
+    if (.depth == 0L) {
+      return(NULL)
+    }
+    if (.ch[.i] == "," && .depth == 1L) .pos <- c(.pos, .i)
+  }
+  if (.depth != 1L || length(.pos) != 2L) {
+    return(NULL)
+  }
+  list(
+    parts = trimws(c(
+      substr(txt, 8L, .pos[1] - 1L),
+      substr(txt, .pos[1] + 1L, .pos[2] - 1L),
+      substr(txt, .pos[2] + 1L, .n - 1L)
+    )),
+    neg = .neg
+  )
+}
+
+.rxIfelsePlain <- function(a) {
+  grepl("^[A-Za-z0-9_.]*$", a)
+}
+
+## the branch a combined with other: mode "r" is a*other, "l" other*a, "/"
+## a/other; neg negates the result
+.rxIfelseMulBranch <- function(a, other, mode, neg) {
+  if (a == "1" && mode != "/") {
+    .r <- other
+  } else {
+    if (!.rxIfelsePlain(a)) {
+      a <- paste0("(", a, ")")
+    }
+    .r <- switch(mode, l = paste0(other, "*", a), r = paste0(a, "*", other), paste0(a, "/", other))
+  }
+  if (!neg) {
+    return(.r)
+  }
+  if (.rxIfelsePlain(.r)) paste0("-", .r) else paste0("-(", .r, ")")
+}
+
+.rxIfelseGuard <- function(ind, other, mode) {
+  .p <- .rxIfelseParts(ind)
+  if (is.null(.p)) {
+    return(NULL)
+  }
+  .n <- .p$neg
+  .p <- .p$parts
+  if (.p[3] == "0") {
+    return(paste0("ifelse(", .p[1], ", ", .rxIfelseMulBranch(.p[2], other, mode, .n), ", 0)"))
+  }
+  if (.p[2] == "0") {
+    return(paste0("ifelse(", .p[1], ", 0, ", .rxIfelseMulBranch(.p[3], other, mode, .n), ")"))
+  }
+  NULL
+}
+
+## x2 op x3 for op * or /; only the numerator of a division is rewritten
+.rxIfelseOp <- function(x2, op, x3) {
+  if (op == "/") {
+    return(.rxIfelseGuard(x2, x3, "/"))
+  }
+  .g <- .rxIfelseGuard(x3, x2, "l")
+  if (is.null(.g)) {
+    .g <- .rxIfelseGuard(x2, x3, "r")
+  }
+  .g
+}
+
+## Subs() splices a replacement's parse tree where its symbol stood.  The
+## grouping class of a replacement: "" for a symbol, number or call, "a" a sum
+## or difference, "m" a product or quotient, "p" a power, "u" a sign, "o" any
+## other operator.  seSubs() in src/seFromSEcalls.h mirrors this.
+.rxSubsGroupClass <- function(w) {
+  if (!is.call(w)) {
+    return("")
+  }
+  .h <- as.character(w[[1]])[1]
+  if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", .h) || .h == "(") {
+    return("")
+  }
+  if (.h %in% c("+", "-")) {
+    return(if (length(w) == 2L) "u" else "a")
+  }
+  if (.h %in% c("*", "/")) {
+    return("m")
+  }
+  if (.h %in% c("^", "**")) {
+    return("p")
+  }
+  "o"
+}
+
+## Does a replacement of class cls need parentheses as element i of a call to
+## p of length n (B/v with v = a*b is B/(a*b))?
+.rxSubsNeedGroup <- function(cls, p, i, n) {
+  if (cls == "" || !(p %in% c("+", "-", "*", "/", "^", "**"))) {
+    return(FALSE)
+  }
+  .pow <- p %in% c("^", "**")
+  switch(
+    cls,
+    a = n == 2L || p %in% c("*", "/") || .pow || (p == "-" && i == 3L),
+    # under a sign too: its own parent may be / or ^ (x/-v)
+    m = n == 2L || (p == "/" && i == 3L) || .pow,
+    p = .pow,
+    u = n == 2L || i == 3L || (.pow && i == 2L),
+    TRUE
+  )
+}
+
+#' A `.rxM1rmF()` divisor, grouped when it is a `Subs()` result
+#' @noRd
+.rxM1rmDen <- function(e, txt) {
+  if (.rxIsSubsCall(e)) paste0("(", txt, ")") else txt
+}
+
+#' Is `e` a `Subs()` call, under any unary signs?
+#' @noRd
+.rxIsSubsCall <- function(e) {
+  while (is.call(e) && length(e) == 2L && as.character(e[[1]])[1] %in% c("-", "+")) {
+    e <- e[[2]]
+  }
+  is.call(e) && identical(e[[1]], quote(Subs))
+}
+
 #' @export
 #' @rdname rxToSE
 .rxFromSE <- function(x) {
@@ -4358,6 +4419,15 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (!is.null(.x3v)) {
           .x3 <- .rxFromSEnum(.x3v)
         }
+        ## a Subs() result is grouped only when it is a sum
+        if (.x1 == "/" || .x1 == "^") {
+          if (.x1 == "^" && .rxIsSubsCall(x[[2]])) {
+            .x2 <- paste0("(", .x2, ")")
+          }
+          if (.rxIsSubsCall(x[[3]])) {
+            .x3 <- paste0("(", .x3, ")")
+          }
+        }
         if (.x1 == "^" && .x3 == "1") {
           return(.x2)
         }
@@ -4378,6 +4448,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         }
         if (.x1 == "*" && .x2 == "1") {
           return(.x3)
+        }
+        if (.x1 == "*" || .x1 == "/") {
+          .g <- .rxIfelseOp(.x2, .x1, .x3)
+          if (!is.null(.g)) {
+            return(.g)
+          }
         }
         if (.x1 == "+" && .x3 == "0") {
           return(.x2)
@@ -4968,6 +5044,18 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             if (inherits(.sv, "try-error")) {
               return(NULL)
             }
+            ## symengine::S() cannot read a dotted name such as `eta.cl`:
+            ## stand each one in by a placeholder and put it back afterwards
+            .dots <- unique(regmatches(
+              .se,
+              gregexpr("\\b[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+\\b", .se)
+            )[[1]])
+            .dotTmp <- paste0("rxDotTmp", seq_along(.dots), "x")
+            for (.j in seq_along(.dots)) {
+              .pat <- paste0("\\b", gsub(".", "\\.", .dots[.j], fixed = TRUE), "\\b")
+              .se <- gsub(.pat, .dotTmp[.j], .se)
+              .sv <- gsub(.pat, .dotTmp[.j], .sv)
+            }
             .sy <- try(symengine::S(.se), silent = TRUE)
             if (inherits(.sy, "try-error")) {
               return(NULL)
@@ -4983,6 +5071,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .out <- try(rxFromSE(.d), silent = TRUE)
             if (inherits(.out, "try-error")) {
               return(NULL)
+            }
+            for (.j in seq_along(.dots)) {
+              .out <- gsub(paste0("\\b", .dotTmp[.j], "\\b"), .dots[.j], .out)
             }
             if (.hasSolvedSens && identical(gsub("[ ()]", "", .out), "0")) {
               return(NULL)
@@ -5051,11 +5142,19 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         .fun <- eval(parse(text = paste0("quote(", .rxFromSE(x[[2]]), ")")))
         .what <- .stripP(x[[3]])
         .with <- .stripP(x[[4]])
+        .cls <- .rxSubsGroupClass(.with)
         .subs <- function(x) {
           if (identical(x, .what)) {
             return(.with)
           } else if (is.call(x)) {
-            as.call(lapply(x, .subs))
+            .p <- as.character(x[[1]])[1]
+            as.call(lapply(seq_along(x), function(.i) {
+              if (.i > 1L && identical(x[[.i]], .what) && .rxSubsNeedGroup(.cls, .p, .i, length(x))) {
+                call("(", .with)
+              } else {
+                .subs(x[[.i]])
+              }
+            }))
           } else if (is.pairlist(x)) {
             as.pairlist(lapply(x, .subs))
           } else {
@@ -5076,6 +5175,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         }
       } else if (any(paste(.ret0[[1]]) == .rxCrossFuns)) {
         return(paste0(paste(.ret0[[1]]), "(", paste(unlist(.ret0[-1]), collapse = ","), ")"))
+      } else if (identical(paste(.ret0[[1]]), "ifelse") && length(.ret0) == 4L) {
+        # rxPrune() writes if/else as ifelse(); never resolved as an R function
+        return(paste0("ifelse(", paste(unlist(.ret0[-1]), collapse = ", "), ")"))
       } else if (any(paste(.ret0[[1]]) == c("max", "min", "clamp"))) {
         .x1 <- as.character(.ret0[[1]])
         .ret <- paste0(.x1, "(")
@@ -5200,6 +5302,20 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .ret
 }
 
+## TRUE when two symengine expressions are equal, an Integer and a RealDouble
+## counting as equal only when the integer is exact as a double
+.rxSEsameValue <- function(b, c) {
+  if (isTRUE(b == c)) {
+    return(TRUE)
+  }
+  .t <- c(symengine::get_type(b), symengine::get_type(c))
+  if (!setequal(.t, c("Integer", "RealDouble"))) {
+    return(FALSE)
+  }
+  .n <- as.numeric(symengine::evalf(b))
+  abs(.n) <= 2^53 && .n == as.numeric(symengine::evalf(c))
+}
+
 ## An argument as a symengine Basic (an R number converted exactly), or NULL
 ## for NA/NaN or a non-number
 .rxSEexactBasic <- function(x) {
@@ -5238,12 +5354,19 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         .b <- if (.num != 0) .args[[2L]] else .args[[3L]]
         return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
       }
+      ## Inside a branch its condition is known (1 in `yes`, 0 in `no`), so an
+      ## if/else if/else chain rxPrune() writes as nested ifelse() folds (#2002)
+      .known <- .rxSEifelseKnown(.args[[1L]])
+      if (!is.null(.known)) {
+        .args[[2L]] <- .rxSEknow(.args[[2L]], .known, TRUE)
+        .args[[3L]] <- .rxSEknow(.args[[3L]], .known, FALSE)
+      }
       ## Identical branches: the condition cannot change the result (#2110)
       ## Compare exactly in symengine; a double comparison would equate
       ## distinct large integers or a rational and its rounded value
       .b <- .rxSEexactBasic(.args[[2L]])
       .c <- .rxSEexactBasic(.args[[3L]])
-      if (!is.null(.b) && !is.null(.c) && isTRUE(.b == .c)) {
+      if (!is.null(.b) && !is.null(.c) && .rxSEsameValue(.b, .c)) {
         return(.b)
       }
     }
@@ -5494,6 +5617,11 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .env$polygamma <- function(a, b) {
     ## symengine::subs(symengine::subs(..polygamma, ..a, a), ..b,  b)
     symengine::psigamma(b, a)
+  }
+  # symengine::beta() takes two symengine objects: a number such as
+  # beta(x, 2.5) or lbeta(x, 2.5) (= log(beta(x, 2.5))) otherwise stops
+  .env$beta <- function(a, b) {
+    symengine::beta(symengine::S(a), symengine::S(b))
   }
   # "tlast"
   .pars <- c(
@@ -6834,6 +6962,8 @@ rxSupportedFuns <- function() {
 }
 
 .rxFunEq <- c(
+  # rxPrune() writes if/else as ifelse(); C has it (rxode2_model_shared.h)
+  "ifelse" = 3,
   "Rx_pow_di" = 2,
   "Rx_pow" = 2,
   "R_pow_di" = 2,

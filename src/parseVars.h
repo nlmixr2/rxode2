@@ -221,9 +221,6 @@ static inline int new_or_ith(const char *s) {
     tb.mtime = R_Realloc(tb.mtime, tb.allocNV, int);
     tb.iniv = R_Realloc(tb.iniv, tb.allocNV, double);
     tb.ini0 = R_Realloc(tb.ini0, tb.allocNV, int);
-    tb.df = R_Realloc(tb.df, tb.allocNV, int);
-    tb.dy = R_Realloc(tb.dy, tb.allocNV, int);
-    tb.sdfdy = R_Realloc(tb.sdfdy, tb.allocNV, int);
     // R_Realloc does not zero; the first block is R_Calloc'd and read as 0
     memset(tb.lh + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.lho + oldNV, 0, MXSYM*sizeof(int));
@@ -234,9 +231,18 @@ static inline int new_or_ith(const char *s) {
     memset(tb.mtime + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.iniv + oldNV, 0, MXSYM*sizeof(double));
     memset(tb.ini0 + oldNV, 0, MXSYM*sizeof(int));
-    memset(tb.df + oldNV, 0, MXSYM*sizeof(int));
-    memset(tb.dy + oldNV, 0, MXSYM*sizeof(int));
-    memset(tb.sdfdy + oldNV, 0, MXSYM*sizeof(int));
   }
   return 1;
+}
+
+// Can `name` be a compartment?  A reserved name, or one that new_or_ith()
+// rejects without a symbol slot (id, evid, ...), would make add_de() write
+// outside the symbol tables, so it is refused.
+static inline int cmtNameOk(const char *name) {
+  int reserved = isReservedName(name);
+  if (!reserved && (new_or_ith(name) || tb.ix >= 0)) return 1;
+  updateSyntaxCol();
+  sPrint(&_gbuf, "'%s' is a reserved variable and cannot be a compartment", name);
+  trans_syntax_error_report_fn0(_gbuf.s);
+  return 0;
 }

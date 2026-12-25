@@ -198,6 +198,9 @@ typedef struct {
   int    adjDx0Off;
   /* liblsoda block solve for forward-sensitivity models (rxControl(lsodaSensBlock=)); appended last */
   int    lsodaSensBlock;
+  /* rxControl(ssReset=TRUE): an ss = 1 steady state starts from the initial
+     conditions (rxode2#1728); appended last */
+  int    ssReset;
 } rx_solving_options;
 
 
@@ -567,6 +570,8 @@ struct rx_solving_options_ind_s {
   double *infDurOn;
   int     infDurOnCap; /* allocated doubles in infDurOn */
   int     infDurOnN;   /* entries in use */
+  int     infDurOnKey; /* 1 + the stop record pushInfDurOn() files under (0 = the dose's own mate) */
+  double  ssFOff;      /* handleSS(): how much later than the record f() of a lagged ss infusion is read (its lag) */
   // 1 + the sorted position of the record whose covariates a time-based
   // covariate update reads, whatever time it is at (0 = match by time):
   // getAmtAtRecord() reads f() at a record's data time with its covariates.
@@ -592,6 +597,13 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // While the event sensitivities read a derivative of f(): 1 + the data
+  // record whose f() the solve read with getAmtAtRecord() (a fixed-rate
+  // infusion's start, for its stop); 0 otherwise (_rxEsFAtRec())
+  int    esFRec;
+  // 1 + the sorted index of a data-duration infusion's start, while its stop's
+  // second-order window reads f() at that start (_esFIdxIn()); 0 otherwise
+  int    esFIdx;
   // Values of the model lines computed once per subject (#1726): the solving
   // thread's slice of gsolve, set with the other per-thread pointers; NULL when
   // the model has none.  subjConstN doubles.
@@ -620,6 +632,11 @@ struct rx_solving_options_ind_s {
   // subject initialization: covSeen = scanned, covSame = constant.
   unsigned long long covSeen;
   unsigned long long covSame;
+  // The covariate read set (_rxRd of a compiled dydt/jac) whose constant covariates
+  // are already in par_ptr; _update_par_ptr_rd() then returns without a scan.  NULL
+  // after every subject initialization.
+  const unsigned char *covSetRd;
+  int     covSetNrd;
   // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
   // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
   int    errExt;
@@ -648,6 +665,13 @@ struct rx_solving_options_ind_s {
   // repeats included; pushed doses, modeled infusion stops and mtime records
   // excluded), set in iniSubject() on the solve pass; NA with no records.
   double  tend;
+  // ind_solve_peer(): the compartments (0 .. cmtOwn - 1) the solving model gives its own dosing modifiers; the
+  // others are sensitivity states it integrates by itself, whose records in a table another model built it
+  // does not read (0: every compartment, every ordinary solve).  Set and put back by ind_solve_impl().
+  int     cmtOwn;
+  // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
+  // (ind->ssFOff), also for a lag of 0
+  int     ssFLag;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
@@ -754,7 +778,9 @@ typedef struct rx_solve_s {
   // constant infusion (flg 40) paired with a duration (modeled rate=-2 or fixed
   // dur); checked after the solve completes to emit an error, mirroring the
   // rejection etTran.cpp already applies to the same combination in the event
-  // table (rxode2#1350).
+  // table (rxode2#1350).  Set to 2 for a pushed steady state that would be a
+  // plain dose: an 'ss' other than 0/1/2, or 'ii' 0 off a constant infusion
+  // (rxode2#1728).
   int ssInfDurAbort;
   int *splitBolus;
   int splitBolusN;

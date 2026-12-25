@@ -160,6 +160,9 @@
   ## the negative-time warning fires once per session, so it is not a
   ## stable property of a case
   .w <- .w[!grepl("with negative times", .w, fixed = TRUE)]
+  ## the unsupported 'ss' warnings (#1867) postdate the snapshots and are
+  ## tested in test-ss-unsupported.R
+  .w <- .w[!grepl("solved as an ordinary dose", .w, fixed = TRUE)]
   if (inherits(.res, "etTransGoldenError")) {
     list(error = unclass(.res), warnings = .w)
   } else {

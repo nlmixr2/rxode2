@@ -346,6 +346,9 @@ rxode2 <- # nolint
     }
     .udfEnvLocal(envir)
     .rxState$fullPrint <- fullPrint
+    # the flag is for the messages of this compile only
+    .rxSilentPrev <- .rxGetSilent()
+    on.exit(rxSetSilentErr(.rxSilentPrev), add = TRUE)
     rxSuppressMsg()
     rxParseSuppressMsg()
     # named where it is used, so a `rxModelName()` method sees the model
@@ -486,9 +489,21 @@ rxode2 <- # nolint
     ## `calcSens=` expands a second time (nlmixr2/rxode2#1119).
     .modelBase <- model
     .eventSensKeyAtParse <- .rxState$eventSensCacheKey
-    .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
-                           collapseModel = collapseModel, indLin = indLin,
-                           calcSens2 = calcSens2, calcSens3 = calcSens3)
+    ## A plain model (no linCmt() rewrite, no sensitivities, no Jacobian, no
+    ## indLin) asks the same question as the detection parse above: its model
+    ## variables and the parser state are already those of this text, so
+    ## parse it once.
+    .plainParse <- !.isLinCmt &&
+      is.null(calcSens) &&
+      is.null(calcSens2) &&
+      is.null(calcSens3) &&
+      is.null(calcJac) &&
+      identical(indLin, FALSE)
+    if (!.plainParse) {
+      .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
+                             collapseModel = collapseModel, indLin = indLin,
+                             calcSens2 = calcSens2, calcSens3 = calcSens3)
+    }
     .eventSensEffectiveMode <- .rxEventSensEffectiveMode(.eventSensMode, .env$.mv)
     ## Warn when sensitivities are requested on a linCmt() model whose ODE
     ## compartment name collides with a linCmt reserved name: the ODE state loses
@@ -510,10 +525,17 @@ rxode2 <- # nolint
     ## rather than silently return the single-delay answer for a model that
     ## lags its linCmt() compartments differently (nlmixr2/rxode2#1237).
     .rxLinCmtDoseTimeSensCheck(.env$.mv)
+    if (!is.null(calcSens) && !isFALSE(calcSens)) {
+      .rxLinCmtOdeReadCheck(.env$.mv)
+    }
     .indLinSens <- length(.env$.mv$indLin) > 0L &&
       length(.env$.mv$sens) > 0L
     if (.indLinSens) {
       .eventSensEffectiveMode <- "jump"
+    }
+    ## a fully pruned layout keeps its fingerprint but no sensitivity state
+    if (length(.env$.mv$sens) > 0L || grepl("rx__sensEvFp__", .env$.mv$model["normModel"], fixed = TRUE)) {
+      .rxSensEventFpCheck(.env$.mv)
     }
     .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
@@ -1046,8 +1068,13 @@ rxGetModel <- function(
       ## generated *after* the 1st-order ones and both are emitted into the model.
       ## `..sens2` stays NULL (dropped from the paste) when calcSens2 is absent.
       .sens2 <- NULL
+      ## options(rxode2.sensSymmetric) drops the mirrored 2nd-order pairs; a
+      ## 3rd-order build keeps the dense grid (its event jumps need it)
+      .sym <- isTRUE(getOption("rxode2.sensSymmetric", FALSE)) && is.null(calcSens3)
       if (!is.null(calcSens2)) {
-        .rxSens(.s, calcSens, calcSens2)
+        ## a modeled-dose model keeps the second order its third order reads
+        assign("..sens3Next", !is.null(calcSens3), envir = .s)
+        .rxSens(.s, calcSens, calcSens2, symmetric = .sym)
         .sens2 <- .s$..sens2
       }
       ## Third-order sensitivities (Phase H0): the 3rd-order ODEs reference
@@ -1060,7 +1087,7 @@ rxGetModel <- function(
         if (is.null(calcSens2)) {
           stop("'calcSens3' requires 'calcSens2' to be supplied", call. = FALSE)
         }
-        .rxSens(.s, calcSens, calcSens2, calcSens3)
+        .rxSens(.s, calcSens, calcSens2, calcSens3, symmetric = .sym)
         .sens3 <- .s$..sens3
       }
       .tmp2 <- .s$..lhs
@@ -1675,7 +1702,7 @@ rxMd5 <- function(
     if (is.null(.md5Rx)) {
       .tmp <- getLoadedDLLs()$rxode2
       class(.tmp) <- "list"
-      assignInMyNamespace(".md5Rx", digest::digest(.tmp$path, serialize = TRUE, file = TRUE, algo = "md5"))
+      assignInMyNamespace(".md5Rx", digest::digest(.tmp$path, file = TRUE, algo = "xxhash64"))
     }
     ## new rxode2 DLLs gives different digests.
     .ret <- c(.ret, .md5Rx)
@@ -1902,6 +1929,22 @@ rxTrans.default <- function(
         algo = "md5"
       )
     }
+  }
+  ## the size of the pieces a very long function is cut into changes the C code
+  ## (options(rxode2.chunk.bytes), see codegenChunk.h); an unset option leaves the md5 as it was
+  .chunkBytes <- getOption("rxode2.chunk.bytes")
+  if (
+    is.numeric(.chunkBytes) &&
+      length(.chunkBytes) == 1L &&
+      is.finite(.chunkBytes) &&
+      .chunkBytes >= 0 &&
+      .chunkBytes <= 1e9
+  ) {
+    .parsedMd5 <- digest::digest(
+      c(.parsedMd5, paste0("chunkBytes=", trunc(.chunkBytes))),
+      serialize = TRUE,
+      algo = "md5"
+    )
   }
   md5 <- c(file_md5 = md5, parsed_md5 = .parsedMd5)
   .rxTimeId(md5["parsed_md5"])
@@ -2348,6 +2391,77 @@ rxNumLoaded <- function() {
   .cflags
 }
 
+#' Is `make` in this session sure to run as under `R CMD SHLIB`?
+#'
+#' `bin/R` exports `R_INCLUDE_DIR` and `R_SHARE_DIR`, which `Makeconf` needs and
+#' an embedded R may lack (without `R_HOME` there is no `R.home()` at all), and
+#' `SHLIB` adds arguments for a non-empty `SHLIB_LIBADD` or a cross build.
+#' @param conf path of R's `Makeconf`
+#' @return logical
+#' @noRd
+.rxShlibSameAsR <- function(conf) {
+  all(nzchar(Sys.getenv(c("R_INCLUDE_DIR", "R_SHARE_DIR")))) &&
+    !nzchar(Sys.getenv("R_CROSS_BUILD")) &&
+    !any(grepl("^SHLIB_LIBADD *= *[^ ]", readLines(conf, warn = FALSE)))
+}
+
+#' Run the makefiles of `R CMD SHLIB` without starting R
+#'
+#' `R CMD SHLIB` starts an R process only to work out which makefiles to give
+#' `make`; that start-up is about 0.2 s of every model's 0.6-0.8 s build.  On
+#' Unix this returns the `make` command it would have run (same makefiles, same
+#' order: `Makevars`, `Makeconf`, `shlib.mk`, the user's Makevars), so the
+#' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
+#' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
+#' specific user Makevars, a relative `MAKE` or `R_MAKEVARS_USER` (resolved in
+#' the build directory, not here), when [.rxShlibSameAsR()] is `FALSE`, or with
+#' `options(rxode2.compile.direct = FALSE)`.  An empty `R_MAKEVARS_USER` means no
+#' user Makevars, as in `R CMD SHLIB`.
+#'
+#' @param dll library file to link
+#' @param cFile C file in the working directory
+#' @return list(cmd, args), or `NULL`
+#' @noRd
+.rxShlibDirect <- function(dll, cFile) {
+  if (.Platform$OS.type != "unix" || !isTRUE(getOption("rxode2.compile.direct", TRUE))) {
+    return(NULL)
+  }
+  .makeEnv <- Sys.getenv("MAKE", "make")
+  .make <- Sys.which(.makeEnv)[[1]]
+  .conf <- file.path(R.home("etc"), "Makeconf")
+  .mk <- file.path(R.home("share"), "make", "shlib.mk")
+  if (
+    !nzchar(.make) ||
+      !file.exists(.conf) ||
+      !file.exists(.mk) ||
+      nzchar(Sys.getenv("R_ARCH")) ||
+      nzchar(Sys.getenv("R_MAKEVARS_SITE")) ||
+      file.exists(file.path(R.home("etc"), "Makevars.site")) ||
+      grepl("^[^/~].*/", .makeEnv) ||
+      !.rxShlibSameAsR(.conf)
+  ) {
+    return(NULL)
+  }
+  .user <- Sys.getenv("R_MAKEVARS_USER", NA_character_)
+  if (is.na(.user)) {
+    if (file.exists(path.expand(paste0("~/.R/Makevars-", Sys.getenv("R_PLATFORM"))))) {
+      return(NULL)
+    }
+    .user <- path.expand("~/.R/Makevars")
+  } else if (grepl("^[^/~]", .user)) {
+    return(NULL)
+  }
+  .files <- c("Makevars", .conf, .mk, if (file.exists(.user)) .user)
+  list(
+    cmd = .make,
+    args = c(
+      as.vector(rbind("-f", .files)),
+      paste0("SHLIB=", dll),
+      paste0("OBJECTS=", sub("\\.c$", ".o", cFile))
+    )
+  )
+}
+
 #' Make `rxode2.compile.O` actually take effect for `R CMD SHLIB`
 #'
 #' `R CMD SHLIB` builds `ALL_CFLAGS = $(PKG_CFLAGS) $(CPICFLAGS) $(SHLIB_CFLAGS)
@@ -2499,6 +2613,7 @@ rxCompile.rxModelVars <- function(
           -1 &&
         is.loaded(.modVars)
     ) {
+      .rxBandDropDll(.cDllFile)
       try(dyn.unload(.cDllFile), silent = TRUE)
       unlink(.cFile)
       .tmp <- try(unlink(.cDllFile), silent = TRUE)
@@ -2754,6 +2869,7 @@ rxCompile.rxModelVars <- function(
         }
         cat(.extraCtxt)
         sink()
+        .rxBandDropDll(.cDllFile)
         try(dyn.unload(.cDllFile), silent = TRUE)
         try(unlink(.cDllFile))
         .cmd <- file.path(R.home("bin"), "R")
@@ -2791,6 +2907,16 @@ rxCompile.rxModelVars <- function(
             add = TRUE
           )
         }
+        # after R_MAKEVARS_USER points at the -O Makevars above: the direct
+        # make reads the user Makevars the way R CMD SHLIB would at this point
+        .direct <- .rxShlibDirect(.tmpDll, basename(.cFile))
+        # what to run instead should the direct make fail
+        .fallback <- NULL
+        if (!is.null(.direct)) {
+          .fallback <- list(cmd = .cmd, args = .args)
+          .cmd <- .direct$cmd
+          .args <- .direct$args
+        }
         # swap in the load-time (clean) compiler environment for the build:
         # another package may have leaked PKG_CPPFLAGS/PKG_LIBS/USE_CXX17
         # into the session (rstan::stan_model does, with a forced C++
@@ -2819,6 +2945,7 @@ rxCompile.rxModelVars <- function(
             run = list(
               cmd = .cmd,
               args = .args,
+              fallback = .fallback,
               dir = .dir,
               env = Sys.getenv(c("R_MAKEVARS_USER", "BINPREF"), unset = NA_character_)
             )
@@ -2830,7 +2957,13 @@ rxCompile.rxModelVars <- function(
         } else {
           .rxWithCleanCompileEnv(.rxWithWd(.dir, {
             .out <- sys::exec_internal(cmd = .cmd, args = .args, error = FALSE)
+            if (!is.null(.fallback) && !(.out$status == 0 && file.exists(.tmpDll))) {
+              unlink(c(.tmpDll, sub("\\.c$", ".o", basename(.cFile))))
+              .out <- sys::exec_internal(cmd = .fallback$cmd, args = .fallback$args, error = FALSE)
+              .fallback <- NULL
+            }
           }))
+          .rxCompileEnv$route <- if (is.null(.fallback)) "SHLIB" else "make"
           .stderr <- rawToChar(.out$stderr)
           .rxCompileEnv$lst <- list()
           if (!(all(.stderr == "") && length(.stderr) == 1)) {

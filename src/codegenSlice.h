@@ -34,6 +34,7 @@ typedef struct cslModel {
   int *rd;
   int *slice;    // 1 when line i may be dropped (pure, understood)
   int *impure;   // 1 when line i calls something impure
+  int *indField; // 1 when line i assigns a field of the individual
   int *out;      // 1 when line i assigns a d/dt() value, 2 a Jacobian element
   int *span;     // top-level if/else/while chain of line i, -1 when none
   int *spanFirst;
@@ -145,7 +146,7 @@ static inline int cslIsImpureCall(const char *s, int len) {
 }
 
 // Model variables that are macros for fields of the individual
-// (rxode2_model_shared.h): assigning one is a side effect read after the call
+// (rxode2_model_shared.h): assigning one is a side effect read after lhs()
 static inline int cslIndField(const char *s, int len) {
   return (len == 10 && !strncmp(s, "rx_lambda_", 10)) ||
     (len == 6 && !strncmp(s, "rx_yj_", 6)) ||
@@ -349,9 +350,10 @@ static inline void cslBuildLine(int i, cslVec *rd) {
   _csl.def[i] = (start >= 0) ? cslId(&_csl.h, s + start, len, 1) : -1;
   // a TDDT/TJAC line may also be an ordinary assignment that reads one
   _csl.out[i] = cslLineOut(s, start, len);
-  _csl.slice[i] = cslLineSlice(i, t, impure || (start >= 0 &&
-                                               cslIndField(s + start, len)),
-                               nSemi <= 1 && nBrace == 0);
+  _csl.slice[i] = cslLineSlice(i, t, impure, nSemi <= 1 && nBrace == 0);
+  // an individual-field write is read after the lhs() call only: dydt and
+  // the Jacobian may drop it (they would read CMT for nothing)
+  _csl.indField[i] = start >= 0 && cslIndField(s + start, len);
 }
 
 // Index the lines assigning each identifier
@@ -383,6 +385,7 @@ static inline void cslBuild(void) {
   _csl.slice = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.impure = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.out = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  _csl.indField = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.rdStart = (int*)rxMemRalloc(fixed, n + 1, sizeof(int));
   cslFindSpans(n);
   cslVec rd = {NULL, 0, 0};
@@ -433,10 +436,13 @@ static inline int cslEmittedAssign(int show_ode, int i) {
   return !(show_ode == ode_past && strstr(sbPmDt.line[i], "_rxDelay") != NULL);
 }
 
+// A constant assignment (TINI) is a model statement when the variable is an
+// lhs; otherwise it is a parameter's default value.  isLhsStateExtra: a
+// constant that cmt() declared (cp <- 5; cmt(cp)).
 static inline int cslEmittedIni(int show_ode, int i) {
   if (cslIsMe(show_ode) || sbPm.lProp[i] < 0) return 0;
   int lh = tb.lh[sbPm.lProp[i]];
-  return lh == isLHS || lh == isLHSstr || lh == isLHSparam;
+  return lh == isLHS || lh == isLHSstr || lh == isLHSparam || lh == isLhsStateExtra;
 }
 
 static inline int cslEmittedDdt(int show_ode) {
@@ -479,6 +485,13 @@ static inline int cslEmitted(int show_ode, int i) {
 static inline int cslRootLine(int show_ode, int i) {
   return (show_ode == ode_dydt && _csl.out[i] == 1) ||
     (show_ode == ode_jac && _csl.out[i] == 2);
+}
+
+// An individual-field write stays in every function but dydt and the
+// Jacobian; with no lhs, calc_lhs is empty and never called, so it stays there too
+static inline int cslIndPinned(int show_ode, int i) {
+  return _csl.indField[i] &&
+    ((show_ode != ode_dydt && show_ode != ode_jac) || tb.li == 0);
 }
 
 typedef struct cslWork {
@@ -603,7 +616,8 @@ static inline void cslForFunction(int show_ode) {
   cslWork w;
   cslWorkInit(&w, show_ode);
   for (int i = 0; i < n; ++i) {
-    if (w.emit[i] && (!_csl.slice[i] || cslRootLine(show_ode, i))) {
+    if (w.emit[i] && (!_csl.slice[i] || cslRootLine(show_ode, i) ||
+                      cslIndPinned(show_ode, i))) {
       cslKeepLine(&w, i);
     }
   }
@@ -627,21 +641,11 @@ static inline void cslMarkLine(int i, int *idf) {
 // The model variables C text not from a model line names (event-sensitivity code)
 static inline void cslMarkText(const char *s, int *idf) {
   if (s == NULL) return;
-  int k = 0;
-  while (s[k] != '\0') {
-    int j = pkTimeSkipLiteral(s, k);
-    if (j != k) {
-      k = j;
-    } else if (pkTimeIdStart(s[k])) {
-      j = k;
-      while (pkTimeIdChar(s[j])) j++;
-      if (!cslIsMember(s, k)) {
-        int v = cslId(&_csl.h, s + k, j - k, 0);
-        if (v >= 0) idf[v] = 1;
-      }
-      k = j;
-    } else {
-      k++;
+  int pos = 0, len = 0, k;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (!cslIsMember(s, k)) {
+      int v = cslId(&_csl.h, s + k, len, 0);
+      if (v >= 0) idf[v] = 1;
     }
   }
 }

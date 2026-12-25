@@ -111,10 +111,12 @@ rxTest({
     info <- m$eventSensInfo
     expect_equal(info$mode, "jump")
     expect_equal(nrow(info$map$map), 4L)
-    # constant F (expit(tf)) -> no eta-dependent F derivative; alag depends on
-    # eta_lag -> exactly one lag derivative row.
+    # alag depends on eta_lag -> exactly one lag derivative row.  F (expit(tf))
+    # has one row through the lag: tf may be a covariate, which moves with the
+    # arrival by its slope there (0 at run time when it is not one)
     expect_equal(nrow(info$derivs$lag), 1L)
-    expect_equal(nrow(info$derivs$f), 0L)
+    expect_equal(nrow(info$derivs$f), 1L)
+    expect_equal(info$derivs$f$param, "eta_lag")
   })
 
   test_that("eventSens='jump' on a model without sensitivities is a no-op", {
@@ -2013,6 +2015,37 @@ rxTest({
     expect_lt(max(abs(s2 - fd)) / max(abs(fd)), 1e-8)
   })
 
+  test_that("second-order moving-lag row with delay() in the right-hand side (#1922)", {
+    # f_t takes the delayed-state term d(f)/dx(t - T) * dx(t - T)/dt by a
+    # central difference in time; compare before the lagged dose reaches the
+    # delay() lookup (t = 5.5 + 1.5)
+    ode <- "
+      alag(central) <- exp(tlag)
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - cl / v * central - kd * delay(central, 1.5)
+    "
+    pars <- c(ka = 0.5, cl = 0.2, v = 10, kd = 0.05, tlag = log(0.5))
+    e <- et(amt = 100, time = 0, cmt = "depot") |>
+      et(amt = 100, time = 5, cmt = "central") |>
+      et(seq(5.55, 6.95, by = 0.1))
+    m1 <- rxode2(ode, calcSens = "tlag", eventSens = "jump")
+    m2 <- rxode2(ode, calcSens = "tlag", calcSens2 = "tlag", eventSens = "jump")
+    .s <- function(m, p, v) {
+      rxSolve(m, e, p, atol = 1e-12, rtol = 1e-12)[[v]]
+    }
+    s2 <- .s(m2, pars, "rx__sens_central_BY_tlag_BY_tlag__")
+    .fd <- function(h) {
+      p1 <- pars
+      p1["tlag"] <- pars["tlag"] + h
+      p2 <- pars
+      p2["tlag"] <- pars["tlag"] - h
+      (.s(m1, p1, "rx__sens_central_BY_tlag__") - .s(m1, p2, "rx__sens_central_BY_tlag__")) / (2 * h)
+    }
+    fd <- (4 * .fd(5e-4) - .fd(1e-3)) / 3
+    expect_gt(max(abs(fd)), 0.5)
+    expect_lt(max(abs(s2 - fd)) / max(abs(fd)), 1e-7)
+  })
+
   # second-order moving-lag jumps vs a Richardson difference of the first order
   .lagFd2 <- function(ode, pars, d, s, ci = "locf") {
     m1 <- rxode2(ode, calcSens = s, eventSens = "jump")
@@ -2828,6 +2861,51 @@ rxTest({
     }
   })
 
+  test_that("steady-state infusion longer than ii: second-order jump-sensitivities match FD (#2102)", {
+    # the pushed stops of solveSSinfLargeDur close each window's second-order
+    # terms too: fixed rate, fixed duration and lag-free modeled dur()/rate()
+    p0 <- c(cl = 3.5, v = 25, tf = 0.2, tr = 0)
+    Fv <- 1 / (1 + exp(-0.2))
+    body <- "d/dt(center) <- -cl / v * center"
+    Fth <- "f(center) <- 1 / (1 + exp(-tf))"
+    ts <- c(0.5, 1.7, 3.3, 5, 7.7, 9, 11.5, 13.1, 15.2, 19, 23, 27.3, 31, 37, 45) + 0.037
+    .sol <- function(m, ev, pp) as.data.frame(suppressWarnings(rxSolve(m, ev, params = pp, atol = 1e-12, rtol = 1e-12)))
+    chk2 <- function(mt, cs, p, ev) {
+      m1 <- rxode2(mt, calcSens = cs, eventSens = "jump")
+      f2 <- .sol(rxode2(mt, calcSens = cs, calcSens2 = cs, eventSens = "jump"), ev, p)
+      for (a in cs) {
+        nm <- sprintf("rx__sens_center_BY_%s__", a)
+        for (b in cs) {
+          .d <- function(h) {
+            pp <- pm <- p
+            pp[b] <- pp[b] + h
+            pm[b] <- pm[b] - h
+            (.sol(m1, ev, pp)[[nm]] - .sol(m1, ev, pm)[[nm]]) / (2 * h)
+          }
+          expect_equal(
+            f2[[sprintf("rx__sens_center_BY_%s_BY_%s__", a, b)]],
+            (4 * .d(5e-4) - .d(1e-3)) / 3,
+            tolerance = 1e-5,
+            label = paste(a, b)
+          )
+        }
+      }
+    }
+    for (mult in c(1.5, 3.2)) {
+      dur <- mult * 12
+      r <- Fv * 100 / dur
+      pd <- pr <- p0
+      pd[["tr"]] <- log(dur)
+      pr[["tr"]] <- log(r)
+      ss <- function(...) et(amt = 100, cmt = "center", ss = 1, ii = 12, ...)
+      mt <- paste(Fth, body, sep = "\n")
+      chk2(mt, c("tf", "cl"), p0, ss(rate = r) |> et(ts))
+      chk2(mt, c("tf", "cl"), p0, ss(dur = dur) |> et(ts))
+      chk2(paste(Fth, "dur(center) <- exp(tr)", body, sep = "\n"), c("tf", "tr"), pd, ss(rate = -2) |> et(ts))
+      chk2(paste(Fth, "rate(center) <- exp(tr)", body, sep = "\n"), c("tf", "tr"), pr, ss(rate = -1) |> et(ts))
+    }
+  })
+
   test_that("dose-history functions (tad/tlast/tafd/tfirst) with a modeled alag load and match finite differences", {
     pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0, tcl = log(2), tv = log(10))
     e <- et(amt = 50, cmt = "central") |>
@@ -2922,6 +3000,41 @@ rxTest({
       })(1e-3),
       tolerance = 1e-5
     )
+  })
+
+  test_that("second order is right when one dose time is read through two calls (#2557)", {
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    e <- et(amt = 100, cmt = "depot", ii = 12, addl = 2) |> et(seq(24.1, 48, by = 1.3))
+    .p <- c("eta_ka", "eta_lag")
+    .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-11, rtol = 1e-11)
+    for (.h in list(c("tad0(depot)", "(t - tlast0(depot))"), c("tafd0(depot)", "(t - tfirst0(depot))"))) {
+      .ode <- sprintf(
+        "
+        ka <- exp(tka + eta_ka)
+        alag(depot) <- exp(tlag + eta_lag)
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
+        d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * %s * central",
+        .h[1],
+        .h[2]
+      )
+      m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+      m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+      s2 <- .sol(m2, pars)
+      for (.a in .p) {
+        .nm <- paste0("rx__sens_central_BY_", .a, "__")
+        for (.b in .p) {
+          pp <- pm <- pars
+          pp[.b] <- pp[.b] + 1e-4
+          pm[.b] <- pm[.b] - 1e-4
+          expect_equal(
+            s2[[paste0("rx__sens_central_BY_", .a, "_BY_", .b, "__")]],
+            (.sol(m1, pp)[[.nm]] - .sol(m1, pm)[[.nm]]) / 2e-4,
+            tolerance = 1e-5,
+            label = paste(.h[1], .a, .b)
+          )
+        }
+      }
+    }
   })
 
   test_that("a steady-state dose is refused when the sensitivities read a moving dose time", {

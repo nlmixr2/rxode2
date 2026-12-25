@@ -1408,4 +1408,296 @@ rxTest({
       rxSolve(plain, et, params = c(ka = 0.5, cl = 0.2, v = 10))
     )
   })
+
+  test_that("matExp(): cmt() of an assigned variable is a compartment, not a state, as in an ODE model", {
+    # the ODE twin: cmt(cp) after the states is an extra compartment
+    o <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      cp <- central / v
+      cmt(cp)
+    })
+    expect_identical(rxModelVars(o)$state, c("depot", "central"))
+    expect_identical(rxModelVars(o)$stateExtra, "cp")
+    p <- c(ka = 0.5, cl = 10, v = 50)
+    ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 4, 12))
+    # observations named by the extra compartment are valid too
+    evCp <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 4, 12), cmt = "cp")
+    .ode <- function(e) {
+      as.data.frame(rxSolve(o, p, e, rtol = 1e-10, atol = 1e-12))[, c("time", "cp", "depot", "central")]
+    }
+    ode <- .ode(ev)
+    expect_equal(.ode(evCp), ode)
+    # the cmt(cp) last, first, before its assignment, and with the rate
+    # constants' sink declared before it
+    for (code in c(
+      "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\ncmt(cp)",
+      "matExp()\ncmt(cp)\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v",
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v",
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(output)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\ncmt(cp)"
+    )) {
+      m <- rxode2(code)
+      mv <- rxModelVars(m)
+      expect_setequal(mv$state, c("depot", "central", "output"))
+      expect_identical(mv$stateExtra, "cp")
+      for (e in list(ev, evCp)) {
+        s <- as.data.frame(rxSolve(m, p, e, method = "indLin"))
+        expect_identical(sum(names(s) == "cp"), 1L)
+        # 1e-8: the matrix exponential is exact to rounding, and the ODE twin
+        # is solved to rtol 1e-10
+        expect_equal(s[, c("time", "cp", "depot", "central")], ode, tolerance = 1e-8)
+        expect_equal(s$output, 100 - s$depot - s$central, tolerance = 1e-8)
+      }
+    }
+    # a dose into the extra compartment is ignored, as in the ODE twin
+    evDose <- et(amt = 100, cmt = "depot") |> et(amt = 5, time = 2, cmt = "cp") |> et(c(0, 1, 2, 4, 12))
+    expect_warning(
+      .o <- as.data.frame(rxSolve(o, p, evDose, rtol = 1e-10, atol = 1e-12)),
+      "dose to compartment 3 ignored"
+    )
+    expect_warning(
+      .s <- as.data.frame(rxSolve(
+        rxode2("matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\ncmt(cp)"),
+        p,
+        evDose,
+        method = "indLin"
+      )),
+      "dose to compartment 4 ignored"
+    )
+    expect_equal(.s[, c("time", "cp", "depot", "central")], .o[, c("time", "cp", "depot", "central")], tolerance = 1e-8)
+  })
+
+  test_that("matExp(): an initial condition next to a cmt() of an assigned variable stays in each subject's states", {
+    # Pins that the initial-condition write-back for the extra cp does not
+    # touch depot: cp has no slot among the op->neq states.  Only a
+    # parameter-dependent x(0) (depot(0) = d0) generates the write-back; a
+    # constant one is set another way.  With two subjects on one core, a write
+    # past subject 2's states would show as subject 1's depot at t = 0.
+    p <- c(ka = 0.5, cl = 10, v = 50, d0 = 100)
+    ev <- rbind(
+      data.frame(id = 1L, time = c(0, 1, 2), amt = 0, evid = 0L, cmt = "central"),
+      data.frame(id = 2L, time = 0, amt = 0, evid = 0L, cmt = "central")
+    )
+    m <- rxode2(
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\ndepot(0) = d0"
+    )
+    expect_identical(rxModelVars(m)$stateExtra, "cp")
+    o <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      depot(0) <- d0
+      cp <- central / v
+      cmt(cp)
+    })
+    s <- as.data.frame(rxSolve(m, p, ev, method = "indLin", cores = 1L))
+    .o <- as.data.frame(rxSolve(o, p, ev, cores = 1L, rtol = 1e-10, atol = 1e-12))
+    expect_equal(s$id, c(1L, 1L, 1L, 2L))
+    expect_equal(s$depot, 100 * exp(-0.5 * c(0, 1, 2, 0)), tolerance = 1e-8)
+    # 1e-8: the matrix exponential is exact to rounding, and the ODE twin is
+    # solved to rtol 1e-10
+    expect_equal(
+      s[, c("id", "time", "cp", "depot", "central")],
+      .o[, c("id", "time", "cp", "depot", "central")],
+      tolerance = 1e-8
+    )
+  })
+
+  test_that("matExp(): the ODE parser's refusals of a d/dt() apply to a compartment a rate constant names", {
+    # the parser prints the reason and raises "syntax errors"
+    .err <- function(code, why) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      expect_match(paste(.out, collapse = "\n"), why, fixed = TRUE)
+    }
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    # assigned with `=`, whichever comes first, or a constant value
+    .err("matExp()\ncmt(depot)\ncmt(cp)\nk_depot_cp = ka\ncp = 3", "cannot assign state variable cp;")
+    .err(paste0(.head, "cp = central/v\ncmt(cp)\nk_central_cp = ka"), "cannot assign state variable cp;")
+    .err(paste0(.head, "k_central_cp = ka\ncp = central/v"), "cannot assign state variable cp;")
+    .err(paste0(.head, "cp = 5\nk_central_cp = ka"), "cannot assign state variable cp;")
+    # an indLin() forcing moves amount into it as a rate constant does
+    .err(paste0(.head, "cp = central/v\ncmt(cp)\nindLin(cp) <- 1.5"), "cannot assign state variable cp;")
+    # a string variable, with or without cmt(), and suppressed
+    for (.s in c("s = \"a\"\nk_depot_s = ka", "s = \"a\"\ncmt(s)\nk_depot_s = ka", "s ~ \"a\"\nk_depot_s = ka")) {
+      .err(paste0(.head, .s), "'s' cannot be a derivative and string variable")
+    }
+    # levels() declares a string variable too, before or after its cmt()
+    for (.s in c(
+      "levels(s) <- c(\"a\", \"b\")\nk_depot_s = ka",
+      "levels(s) <- c(\"a\", \"b\")\ncmt(s)\nk_depot_s = ka",
+      "cmt(s)\nlevels(s) <- c(\"a\", \"b\")\nk_depot_s = ka",
+      "levels(s) ~ c(\"a\", \"b\")\nk_depot_s = ka"
+    )) {
+      .err(paste0(.head, .s), "'s' cannot be a derivative and string variable")
+    }
+    # a string variable with cmt() and no rate constant is an extra, as in an
+    # ODE model
+    .ode <- "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot\n"
+    for (.s in c(
+      "s = \"a\"\ncmt(s)",
+      "levels(s) <- c(\"a\", \"b\")\ncmt(s)",
+      "cmt(s)\nlevels(s) <- c(\"a\", \"b\")",
+      "levels(s) ~ c(\"a\", \"b\")\ncmt(s)"
+    )) {
+      expect_identical(rxModelVars(rxode2(paste0(.head, .s)))$stateExtra, "s")
+      if (!startsWith(.s, "s =")) {
+        expect_identical(rxModelVars(rxode2(paste0(.ode, .s)))$stateExtra, "s")
+      }
+    }
+  })
+
+  test_that("matExp(): a suppressed `~` assignment that a rate constant names is refused, in any order", {
+    # later reads of a `~`-assigned compartment would see the assignment, not
+    # the state; the refusal is the one `=` gets, printed once
+    .msg <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      grep("cannot assign state variable cp", .out, value = TRUE)
+    }
+    .why <- ":ERR: cannot assign state variable cp; For initial condition assignment use 'cp(0) = #'.:"
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    for (.s in c(
+      "cp ~ central/v\nk_central_cp = ka",
+      "k_central_cp = ka\ncp ~ central/v",
+      "cp ~ central/v\ncmt(cp)\nk_central_cp = ka",
+      "cmt(cp)\ncp ~ central/v\nk_central_cp = ka",
+      "k_central_cp = ka\ncmt(cp)\ncp ~ central/v",
+      "k_central_cp = ka\ncp ~ central/v\ncmt(cp)",
+      "cp ~ 5\nk_central_cp = ka",
+      "cp ~ 5\ncmt(cp)\nk_central_cp = ka"
+    )) {
+      expect_identical(.msg(paste0(.head, .s)), .why)
+    }
+  })
+
+  test_that("matExp(): a suppressed `~` assignment declared with cmt() and no rate constant is an extra", {
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    p <- c(ka = 0.5, v = 50)
+    ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 2))
+    for (.s in c("cp ~ central/(2*v)\ncmt(cp)\ny <- cp", "cmt(cp)\ncp ~ central/(2*v)\ny <- cp")) {
+      m <- rxode2(paste0(.head, .s))
+      expect_identical(rxModelVars(m)$state, c("depot", "central"))
+      expect_identical(rxModelVars(m)$stateExtra, "cp")
+      s <- as.data.frame(rxSolve(m, p, ev, method = "indLin"))
+      expect_equal(s$y, s$central / 100, tolerance = 1e-12)
+    }
+  })
+
+  test_that("matExp(): a user compartment whose name starts with rx is not exempt", {
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    m <- rxode2(paste0(.head, "rxn = central/v\ncmt(rxn)"))
+    expect_identical(rxModelVars(m)$state, c("depot", "central"))
+    expect_identical(rxModelVars(m)$stateExtra, "rxn")
+    .out <- capture.output(expect_error(
+      rxode2(paste0(.head, "cmt(rxn)\nrxn = central/v\nk_central_rxn = ka")),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "cannot assign state variable rxn;", fixed = TRUE)
+  })
+
+  test_that("matExp(): a rate constant may read a cmt() of a state-free assigned variable", {
+    # the ODE twin accepts it; the extra is not a state, so it does not make the
+    # rate constant state dependent (a literal constant reads NA through cmt()
+    # here, as in an ODE model, until #2278)
+    m <- rxode2("matExp()\ncmt(depot)\ncmt(central)\nscale = 2*v\ncmt(scale)\nk_depot_central = ka*scale")
+    expect_identical(rxModelVars(m)$stateExtra, "scale")
+    s <- as.data.frame(rxSolve(
+      m,
+      c(ka = 0.5, v = 1),
+      et(amt = 100, cmt = "depot") |> et(c(0, 1, 2)),
+      method = "indLin"
+    ))
+    expect_equal(s$depot, 100 * exp(-c(0, 1, 2)), tolerance = 1e-8)
+    expect_equal(s$scale, rep(2, 3))
+    # an extra that reads a state still makes the rate constant state dependent
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(central)\ncp = central/v\ncmt(cp)\nk_depot_central = ka*cp"),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # so does one assigned from a state after the rate constant reads it: the
+    # read sees the last record's value
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka*cp\ncp = central/v"),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # the dependence is followed through a chain of extras
+    .out <- capture.output(expect_error(
+      rxode2(
+        "matExp()\ncmt(depot)\ncmt(central)\ncmt(a)\ncmt(b)\nk_depot_central = ka*a\na = b\nb = central/v"
+      ),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # and an indLin() forcing that reads an extra before its state-dependent
+    # assignment iterates
+    m <- rxode2(
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka\nindLin(central) <- -vmax*cp/(km+cp)\ncp = central/v"
+    )
+    expect_true("central" %in% names(rxModelVars(m)$indLin$wIndLin))
+    # an extra assigned in if/else or to a literal, with no state read, is
+    # state free too, before or after the rate constant reads it
+    for (.s in c(
+      "if (wt > 70) {\n  scale = 2*v\n} else {\n  scale = v\n}\ncmt(scale)\nk_depot_central = ka*scale",
+      "cmt(scale)\nk_depot_central = ka*scale\nif (wt > 70) {\n  scale = 2*v\n} else {\n  scale = v\n}",
+      "scale = 2\ncmt(scale)\nk_depot_central = ka*scale",
+      "cmt(scale)\nk_depot_central = ka*scale\nscale = 2*v"
+    )) {
+      m <- rxode2(paste0("matExp()\ncmt(depot)\ncmt(central)\n", .s))
+      expect_identical(rxModelVars(m)$stateExtra, "scale")
+    }
+  })
+
+  test_that("matExp(): two cmt() of assigned variables are both extras", {
+    m <- rxode2(
+      "matExp()\ncmt(depot)\ncmt(cp)\ncmt(central)\ncmt(ce)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\nce = 2*cp"
+    )
+    expect_setequal(rxModelVars(m)$state, c("depot", "central", "output"))
+    expect_identical(rxModelVars(m)$stateExtra, c("cp", "ce"))
+    p <- c(ka = 0.5, cl = 10, v = 50)
+    s <- as.data.frame(rxSolve(m, p, et(amt = 100, cmt = "depot") |> et(c(0, 1, 4)), method = "indLin"))
+    expect_equal(s$cp, s$central / 50, tolerance = 1e-12)
+    expect_equal(s$ce, 2 * s$cp, tolerance = 1e-12)
+    expect_equal(s$depot, 100 * exp(-0.5 * c(0, 1, 4)), tolerance = 1e-8)
+  })
+
+  test_that("matExp(): a rate constant cannot name a reserved variable", {
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_depot_time = ka"),
+      "syntax errors"
+    ))
+    expect_match(
+      paste(.out, collapse = "\n"),
+      "'time' is a reserved variable and cannot be a compartment",
+      fixed = TRUE
+    )
+    .msg <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      paste(.out, collapse = "\n")
+    }
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    # as the source compartment, through cmt() or indLin(), and in an ODE model
+    for (.code in c(
+      paste0(.head, "k_time_central = ka"),
+      paste0(.head, "cmt(time)"),
+      paste0(.head, "indLin(time) <- 1.5"),
+      "d/dt(depot) = -ka*depot\ncmt(time)",
+      "d/dt(depot) = -ka*depot\ncmt(t)",
+      "d/dt(time) = -ka*time",
+      "d/dt(depot) = -ka*depot\ntime(0) = d0",
+      paste0(.head, "time(0) = d0")
+    )) {
+      expect_match(.msg(.code), "is a reserved variable and cannot be a compartment", fixed = TRUE)
+    }
+    # names new_or_ith() forbids have no symbol slot either
+    for (.v in c("id", "evid", "EVID")) {
+      expect_error(
+        suppressMessages(capture.output(rxode2(paste0(
+          "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_depot_",
+          .v,
+          " = ka"
+        )))),
+        "syntax errors"
+      )
+    }
+  })
 })

@@ -53,8 +53,13 @@ using namespace arma;
 
 #include "rxData.h"
 
+// per-subject loop errors (par_solve.cpp): recorded in the loop, raised after it
+extern "C" void rxParCatch(void);
+extern "C" void rxParErrRaise(void);
+extern "C" void rxParErrClear(void);
+
 extern t_update_inis update_inis;
-extern t_calc_lhs calc_lhs;
+extern void calc_lhs(int cSub, double t, double *A, double *lhs);
 extern "C" uint32_t getRxLastSeed(void);
 extern "C" void setSeedEngLhs(uint32_t seed0, int solveid);
 
@@ -293,6 +298,7 @@ static inline void rxDfWalkNmDose(rxDfWalkState *w, int evid, double curAmt, dou
     out[RXDF_OUT_CMT] = cmt + 1;
   }
   out[RXDF_OUT_SS] = rxDfWalkNmSs(w, wh0);
+  if (_rxIsSs3Evid(evid)) out[RXDF_OUT_SS] = 3;
 }
 
 // The NONMEM amt, rate, dur and ii columns of dose record position i; takes
@@ -368,8 +374,7 @@ static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
 }
 
 // addDosing = TRUE with subsetNonmem: whether the record is left out (an
-// mtime() record, an infusion's modeled stop, a dose of no amount); rxode2_df()
-// leaves these before setting newind
+// mtime() record, an infusion's modeled stop, a dose of no amount)
 static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int evid) {
   if (isObs(evid) && evid >= 10) return true;
   if (!isDose(evid)) return false;
@@ -454,8 +459,9 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   }
   int outRow = rxDfWalkOutRow(w, evid);
   out[RXDF_OUT_SIMERR] = outRow;
-  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
+  // a hidden record still advances newind, as in the solve (#1665)
   out[RXDF_OUT_NEWIND] = 1;
+  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
   if (!outRow) return RXDF_LHS;
   if (w->countOnly) {
     // the dose columns take the dose, so the count keeps the same dose index
@@ -495,6 +501,7 @@ extern "C" SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow) {
 }
 
 extern "C" void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
+extern int rxEtSensShift;
 
 static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
   rx_solving_options_ind *ind;
@@ -558,6 +565,7 @@ static int rxDfRefusal(rx_solve *rx, rx_solving_options *op) {
     if (rx->subjects[solveid].err & rxErrVvNotPairs) return RXDF_REFUSE_VV;
   }
   if (rx->extraPushAbort) return RXDF_REFUSE_EXTRA_PUSH;
+  if (rx->ssInfDurAbort == 2) return RXDF_REFUSE_SS_UNSUPPORTED;
   if (rx->ssInfDurAbort) return RXDF_REFUSE_SS_INF_DUR;
   // without an id, sim.id or resetno column no row could say which failed
   int nidCols = (rx->nsub > 1) + (rx->nsim > 1) + (rx->maxShift != 0.0);
@@ -859,6 +867,10 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     (Rf_errorcall)(R_NilValue, "%s",
       _("specifying duration with a steady state constant infusion makes no sense"));
     break;
+  case RXDF_REFUSE_SS_UNSUPPORTED:
+    (Rf_errorcall)(R_NilValue, "%s",
+      _("evid_() steady state needs 'ss' 1, 2 or 3 with 'ii' > 0, or a constant infusion ('ss' 1 or 3, 'ii' 0, 'amt' 0)"));
+    break;
   case RXDF_REFUSE_INDLIN:
     (Rf_errorcall)(R_NilValue, "%s",
                    _("inductive linearization did not converge; loosen 'atol'/'rtol' or raise 'maxsteps'"));
@@ -1142,10 +1154,14 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   // In-model random draws (rxnorm() etc.) happen here, in calc_lhs(); seed each
   // subject by its position so they do not depend on the thread count (#1376).
   uint32_t seedDf = getRxLastSeed();
+  // anything recorded before this loop was not raised by its own caller (a
+  // parallel ind_solve() driver): only this loop's errors are raised below
+  rxParErrClear();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif
     for (int solveid = 0; solveid < nsolve_df; solveid++) {
+    try {
       setSeedEngLhs(seedDf, solveid);
       int csim     = solveid / nsub;
       int csub_par = solveid % nsub;
@@ -1343,6 +1359,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         }
       }
       ind->inLhs = 0;
+    } catch (...) { rxParCatch(); }  // nothing leaves the OpenMP region
     } // end for (solveid)
 
     // Safely assign strings outside of OpenMP
@@ -1358,6 +1375,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       }
     }
 
+  rxParErrRaise();  // an error a subject recorded in the loop (par_solve.cpp)
   // Emit bad-dose warnings (R API not allowed inside the fill loop).
   for (int _csub = 0; _csub < nsub; _csub++) {
     rx_solving_options_ind *_ind = &(rx->subjects[_csub]); // csim==0 subjects
@@ -1366,7 +1384,9 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     if (nBadDose) {
       for (i = 0; i < nBadDose; i++) {
         if (BadDose[i] > op->extraCmt) {
-          warning(_("dose to compartment %d ignored (not in system; 'id=%d')"), BadDose[i], _csub+1);
+          // a number past the system is the data's own number shifted past the sensitivity compartments
+          const int _shown = BadDose[i] > op->neq ? BadDose[i] - rxEtSensShift : BadDose[i];
+          warning(_("dose to compartment %d ignored (not in system; 'id=%d')"), _shown, _csub+1);
         }
       }
     }

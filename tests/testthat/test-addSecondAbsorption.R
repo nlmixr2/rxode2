@@ -14,11 +14,75 @@ rxTest({
     expect_equal(modelExtract(res, "f(depot2)"), "f(depot2) <- 1 - fDepot")
     expect_equal(modelExtract(res, "fDepot"), "fDepot <- expit(logitfDepot, 0, 1)")
 
-    # one fraction drives both paths
+    # one fraction drives both paths; the default is the library's 0.5
     expect_equal(sum(res$iniDf$name == "logitfDepot"), 1L)
-    expect_equal(res$iniDf$est[res$iniDf$name == "logitfDepot"], logit(0.7))
+    expect_equal(res$iniDf$est[res$iniDf$name == "logitfDepot"], logit(0.5))
 
     expect_null(res$meta$description)
+  })
+
+  test_that("addSecondAbsorption can use the library's parameter names", {
+    res <- addSecondAbsorption(res0, type = "zero", libraryNames = TRUE)
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    # the library names the fraction F1 and the zero-order duration Tk01
+    expect_true("F1 <- expit(logitF1, 0, 1)" %in% .lines)
+    expect_true("f(depot) <- F1" %in% .lines)
+    expect_true("f(central) <- 1 - F1" %in% .lines)
+    expect_true("dur(central) <- Tk01" %in% .lines)
+    expect_true("Tk01 <- exp(lTk01)" %in% .lines)
+    expect_true("logitF1" %in% res$iniDf$name)
+    expect_false("logitfDepot" %in% res$iniDf$name)
+
+    # a first-order second path: F1 on the split, the parent's ka kept
+    res <- addSecondAbsorption(res0, type = "first", libraryNames = TRUE)
+    .lines <- vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true("f(depot2) <- 1 - F1" %in% .lines)
+    expect_true("d/dt(depot) <- -ka * depot" %in% .lines)
+    expect_false(any(grepl("ka1", .lines, fixed = TRUE)))
+
+    # a supplied duration name wins over the library's
+    res <- addSecondAbsorption(res0, type = "zero", tk0 = "myDur", libraryNames = TRUE)
+    expect_true("dur(central) <- myDur" %in% vapply(res$lstExpr, deparse1, character(1)))
+    expect_true("logitF1" %in% res$iniDf$name)
+
+    # the transit paths carry F1 into transit()'s bioavailability
+    res <- addSecondAbsorption(
+      res0,
+      type = "first",
+      delay = "transit",
+      transitType = "analytic",
+      libraryNames = TRUE
+    )
+    .lines <- vapply(res$lstExpr, deparse1, character(1))
+    expect_true(any(grepl("transit(Mtt2 * Ktr2 - 1, Mtt2, 1 - F1)", .lines, fixed = TRUE)))
+    res <- addSecondAbsorption(res0, type = "zero", delay = "transit", n = 2, libraryNames = TRUE)
+    .lines <- vapply(res$lstExpr, deparse1, character(1))
+    expect_true("dur(depot2) <- Tk01" %in% .lines)
+    expect_true("f(depot2) <- 1 - F1" %in% .lines)
+
+    # an existing Tk01 is not shadowed
+    .tk <- addLogEstimates(res0, "Tk01")
+    expect_error(
+      addSecondAbsorption(.tk, type = "zero", libraryNames = TRUE),
+      "'Tk01' is already in the model"
+    )
+  })
+
+  test_that("addBioavailability f1 names the fraction and refuses a clash", {
+    res <- addBioavailability(res0, depot, scale = "logit", f1 = "Fabs")
+    expect_equal(modelExtract(res, "f(depot)"), "f(depot) <- Fabs")
+    expect_true("logitFabs" %in% res$iniDf$name)
+    # an existing variable is not shadowed
+    expect_error(
+      addBioavailability(res0, depot, scale = "logit", f1 = "ka"),
+      "'ka' is already in the model"
+    )
+    expect_error(
+      addBioavailability(addLogEstimates(res0, "logitQ"), depot, scale = "logit", f1 = "Q"),
+      "'logitQ' is already in the model"
+    )
+    # the name only applies to the logit form
+    expect_error(addBioavailability(res0, depot, f1 = "Fabs"), "logit")
   })
 
   test_that("addSecondAbsorption lag and transit delays", {
@@ -149,10 +213,16 @@ rxTest({
         addSecondAbsorption(type = "zero"),
       regexp = "two zero-order absorption routes"
     )
-    # a transit delay needs a first-order second path
+    # the analytic transit() input only delays a bolus
     expect_error(
-      res0 |> addSecondAbsorption(type = "zero", delay = "transit", n = 2),
-      regexp = "transit-compartment delay"
+      res0 |> addSecondAbsorption(type = "zero", delay = "transit", transitType = "analytic"),
+      regexp = "transitType"
+    )
+    # a zero-order first path cannot pair with a zero-order transit second path
+    expect_error(
+      suppressWarnings(addZeroOrderAbs(res0)) |>
+        addSecondAbsorption(type = "zero", delay = "transit", n = 2),
+      regexp = "two zero-order absorption routes"
     )
     # a model without a depot has no first-order first path to pair with
     expect_error(
@@ -164,6 +234,71 @@ rxTest({
       readModelDb("PK_1cmt") |> addSecondAbsorption(type = "zero"),
       regexp = "ODE model"
     )
+  })
+
+  test_that("addSecondAbsorption zero-order second path behind a transit delay (#2374)", {
+    res <- res0 |> addSecondAbsorption(type = "zero", delay = "transit", n = 3)
+    .lines <- vapply(res$lstExpr, deparse1, character(1), USE.NAMES = FALSE)
+    # depot2 takes the modeled-duration infusion, depot the bolus copy
+    expect_true("splitInfusionBolus(depot, depot2, depot)" %in% .lines)
+    expect_equal(modelExtract(res, "dur(depot2)"), "dur(depot2) <- tk0")
+    expect_equal(modelExtract(res, "f(depot2)"), "f(depot2) <- 1 - fDepot")
+    expect_true(all(c("depot2", paste0("transitB", 1:3)) %in% res$state))
+    expect_true(all(c("ltk0", "lktrB") %in% res$iniDf$name))
+    expect_false("lka2" %in% res$iniDf$name)
+    expect_false(any(grepl("^dur\\(central\\)", .lines)))
+
+    # same profile as the hand-written chain dosed with an explicit infusion
+    e <- et(amt = 100, cmt = "depot") |> et(c(0.5, 1, 2, 4, 8, 12, 24, 48))
+    s <- rxSolve(
+      res,
+      e,
+      params = c(
+        lka = log(1.2),
+        lcl = log(0.1),
+        lvc = log(10),
+        ltk0 = log(4),
+        lktrB = log(0.8),
+        logitfDepot = logit(0.7),
+        propSd = 0.5
+      )
+    )
+    ref <- function() {
+      model({
+        ka <- 1.2
+        kel <- 0.01
+        ktrB <- 0.8
+        d / dt(depot) <- -ka * depot
+        d / dt(depot2) <- -ktrB * depot2
+        d / dt(transitB1) <- ktrB * depot2 - ktrB * transitB1
+        d / dt(transitB2) <- ktrB * transitB1 - ktrB * transitB2
+        d / dt(transitB3) <- ktrB * transitB2 - ktrB * transitB3
+        d / dt(central) <- ka * depot + ktrB * transitB3 - kel * central
+      })
+    }
+    e2 <- et(amt = 70, cmt = "depot") |>
+      et(amt = 30, dur = 4, cmt = "depot2") |>
+      et(c(0.5, 1, 2, 4, 8, 12, 24, 48))
+    s2 <- rxSolve(ref(), e2)
+    expect_equal(s$central, s2$central, tolerance = 1e-6)
+
+    # the chain reparameterizes by its mean transit time: ktrB = (3 + 1)/Mtt2
+    res2 <- res |> convertTransitMtt(transit = "transitB", ktr = "ktrB", mtt = "Mtt2")
+    expect_equal(modelExtract(res2, "ktrB"), "ktrB <- (3 + 1)/Mtt2")
+    expect_false("lktrB" %in% res2$iniDf$name)
+  })
+
+  test_that("addZeroOrderAbs refuses to remove a depot that feeds a second path (#2374)", {
+    for (.type in c("first", "zero")) {
+      for (.delay in c("none", "transit")) {
+        expect_error(
+          res0 |>
+            addSecondAbsorption(type = .type, delay = .delay, n = 2, tk0 = "tk02") |>
+            addZeroOrderAbs(),
+          regexp = "before addSecondAbsorption"
+        )
+      }
+    }
   })
 
   test_that("addSecondAbsorption guards", {

@@ -349,38 +349,47 @@ rxTest({
     ex <- rxode2::.rxAdjointExpand(mText, cs)
     madj <- rxode2::rxode2(ex$text)
     evSS <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) %>% et(c(1, 2, 4, 8, 12))
-    # MODELED rate()/dur() ss is covered on the non-composite explicit path (below,
-    # vs FD) but guarded on composite and for large-duration (dur>=ii) regimens.
+    # MODELED rate()/dur() ss is covered on every s method (vs FD below and in
+    # test-adjoint-s-ss-lag.R), including dur>=ii (test-adjoint-ss-modeled-long.R).
     mMdl <- rxode2::rxode2(rxode2::.rxAdjointExpand(
       "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\ndur(center)=9*cl/3.5", c("ka", "cl", "v"))$text)
-    expect_error(
+    expect_no_error(
       rxode2::rxSolve(
         mMdl,
         et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 24) %>% et(c(1, 8, 16)),
         params = p,
         method = "dop853s+ros4s",
         cores = 1
-      ),
-      "steady-state"
-    ) # composite guarded
-    expect_error(rxode2::rxSolve(
-      mMdl,
-      et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 8) %>% et(c(1, 4, 8)),
-      params = p,
-      method = "rk4s",
-      cores = 1
-    )) # large-dur modeled -> errors
-    # liblsodaadj covers single ss==1 (below) but NOT ss==2 or interior/multiple ss==1
-    expect_error(
-      rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(c(1, 2, 4)),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      ),
-      "steady-state"
+      )
     )
+    # a modeled dur longer than ii (#2371): served; checked against central differences, away from the infusion
+    # stops (t = 1 and 9), where the derivative jumps
+    evL <- et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 8) %>% et(c(0.5, 4, 8))
+    sL <- rxode2::rxSolve(mMdl, evL, params = p, method = "rk4s", cores = 1)
+    vL <- function(q) {
+      rxode2::rxSolve(
+        mMdl,
+        evL,
+        params = q,
+        method = "dop853",
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12,
+        maxSS = 100000L
+      )$center
+    }
+    for (n in c("cl", "v")) {
+      dL <- function(h) {
+        a <- p
+        b <- p
+        a[n] <- a[n] + h
+        b[n] <- b[n] - h
+        (vL(a) - vL(b)) / (2 * h)
+      }
+      expect_equal(sL[[paste0("rx__sens_center_BY_", n, "__")]], (4 * dL(1e-4) - dL(2e-4)) / 3, tolerance = 1e-6)
+    }
+    # liblsodaadj covers single ss==1 and ss==2 (below; test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
         madj,
@@ -418,6 +427,73 @@ rxTest({
     chkL(et(amt = 100, rate = 10, cmt = "center", ss = 1, ii = 8) %>% et(smp), 1e-4) # large-dur infusion
     chkL(et(amt = 120, rate = 10, cmt = "center", ss = 1, ii = 12) %>% et(smp), 1e-4) # full-interval infusion
     chkL(et(amt = 0, rate = 8, cmt = "center", ss = 1) %>% et(smp), 1e-4) # continuous infusion
+    # ss==2 superposition: lambda^T S2 at the dose, the state passing through
+    smp2 <- c(1, 4, 8, 12, 16, 20, 24, 30)
+    chkL(et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(smp2), 1e-4) # ss2 bolus at t0
+    chkL(et(amt = 100, cmt = "depot") %>% et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    chkL(
+      et(amt = 100, cmt = "depot") %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24) %>%
+        et(smp2),
+      1e-4
+    ) # the same regimen twice
+    chkL(
+      et(amt = 100, cmt = "center") %>%
+        et(amt = 50, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
+        et(smp2),
+      1e-4
+    )
+    chkL(
+      et(amt = 80, cmt = "center") %>% et(amt = 100, rate = 10, cmt = "center", ss = 2, ii = 8, time = 8) %>% et(smp2),
+      1e-4
+    )
+    chkL(
+      et(amt = 80, cmt = "center") %>%
+        et(amt = 120, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
+        et(smp2),
+      1e-4
+    )
+    # ss==2 against central finite differences of the primal
+    mb <- rxode2::rxode2(mText)
+    chkFdL <- function(ev, tol) {
+      a <- as.data.frame(suppressWarnings(rxode2::rxSolve(
+        madj,
+        ev,
+        params = p,
+        method = "liblsodaadj",
+        cores = 1,
+        atol = 1e-10,
+        rtol = 1e-10
+      )))
+      mx <- 0
+      for (pn in cs) {
+        hh <- abs(p[[pn]]) * 1e-5
+        pp <- p
+        pm <- p
+        pp[pn] <- pp[pn] + hh
+        pm[pn] <- pm[pn] - hh
+        sp <- as.data.frame(rxode2::rxSolve(mb, ev, params = pp, method = "liblsoda", atol = 1e-12, rtol = 1e-12))
+        sm <- as.data.frame(rxode2::rxSolve(mb, ev, params = pm, method = "liblsoda", atol = 1e-12, rtol = 1e-12))
+        for (st in ex$st) {
+          fd <- (sp[[st]] - sm[[st]]) / (2 * hh)
+          mx <- max(mx, max(abs(a[[sprintf("rx__sens_%s_BY_%s__", st, pn)]] - fd) / pmax(1, abs(fd))))
+        }
+      }
+      expect_lt(mx, tol)
+    }
+    chkFdL(et(amt = 100, cmt = "depot") %>% et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    chkFdL(
+      et(amt = 80, cmt = "center") %>% et(amt = 100, rate = 10, cmt = "center", ss = 2, ii = 8, time = 8) %>% et(smp2),
+      1e-4
+    )
+    chkFdL(
+      et(amt = 80, cmt = "center") %>%
+        et(amt = 120, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
+        et(smp2),
+      1e-4
+    )
+    # a second, different regimen is declined (test-adjoint-ss2-regimens.R)
   })
 
   test_that("modeled rate()/dur() steady-state: adjoint sensitivities match FINITE DIFFERENCES", {
@@ -1237,6 +1313,11 @@ rxTest({
 
   test_that("stiff ros4s (Rosenbrock) adjoint is exact for a linear model (dJ/dp term)", {
     skip_on_cran()
+    # a finite difference of the fixed-step solve: with .rxOneStepCtl() the steps are error controlled and move with the parameter
+    if (exists(".rxOneStepCtl")) {
+      .ctl0 <- rxode2::.rxOneStepCtl(0L)
+      on.exit(rxode2::.rxOneStepCtl(.ctl0), add = TRUE)
+    }
     ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
     ex <- rxode2::.rxAdjointExpand(mText, cs, stiff = TRUE)
     expect_true(ex$stiff)
@@ -1348,13 +1429,12 @@ rxTest({
     }
   })
 
-  test_that("DDE delay() adjoint converges to FD for explicit rk4s methods", {
+  test_that("DDE delay() adjoint matches FD for explicit rk4s methods at every step", {
     skip_on_cran()
 
-    # The anticipating costate term (delayed Jacobian F_Xd) makes the backward
-    # sweep account for the delayed-state coupling.  It is a continuous-adjoint
-    # discretization -> converges to FD at the scheme rate (O(h)), not machine
-    # exact, so we assert monotone convergence as the step shrinks.
+    # The delayed Jacobian F_Xd sends each stage's costate back through the
+    # history it read: the exact transpose of the steps, so the adjoint matches
+    # the difference of the same discretization at every step size.
     mTextD <- "d/dt(central) = -k * delay(central, tau)"
     exD <- rxode2::.rxAdjointExpand(mTextD, c("k"))
     expect_true(exD$hasDelay)
@@ -1378,9 +1458,7 @@ rxTest({
     e1 <- errAt(0.05)
     e2 <- errAt(0.02)
     e3 <- errAt(0.005)
-    expect_lt(e2, e1)
-    expect_lt(e3, e2) # converges as h shrinks
-    expect_lt(e3, 0.05) # and is small at the finest step
+    expect_lt(max(e1, e2, e3), 1e-5)
   })
 
   test_that("param-dependent delay tau(p): adjoint d/dtau matches FD incl. dose-induced jump", {
@@ -1617,6 +1695,153 @@ rxTest({
     expect_equal(sc[["rx__sens_central_BY_k__"]], 0)
   })
 
+  test_that("rk4s delay() dose jump uses the actual jump of a nonlinear RHS (#2344)", {
+    skip_on_cran()
+    .one <- function(txt, par, ev, params, method) {
+      ex <- rxode2::.rxAdjointExpand(txt, par)
+      as.data.frame(rxode2::rxSolve(
+        rxode2::rxode2(ex$text),
+        ev,
+        params = params,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        hmax = 0.01,
+        hmin = 0.01,
+        cores = 1
+      ))
+    }
+    for (.meth in c("rk4s", "ros4s", "radauiia5s")) {
+      # z' = delay(y, tau)^2, bolus of 10 into y at t = 1: dz/dtau = -100, not
+      # the one-sided -2 * 10 * 10 (or 0)
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(z) = delay(y, tau)^2",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y") %>% et(c(0.5, 2.5, 3, 4)),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], c(0, -100, -100, -100), tolerance = 1e-4)
+      # two delayed states arriving together keep their own delay sensitivities
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(z) = 0\nd/dt(w) = delay(y, a) + delay(z, b)",
+        c("a", "b"),
+        et(amt = 10, time = 1, cmt = "y") %>% et(amt = 20, time = 1, cmt = "z") %>% et(c(2.5, 4)),
+        c(a = 1, b = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_w_BY_a__"]], c(-10, -10), tolerance = 1e-4)
+      expect_equal(sc[["rx__sens_w_BY_b__"]], c(-20, -20), tolerance = 1e-4)
+      # a replace record jumps the delayed state too, and a coincident one into
+      # a state read at a fixed delay does not move with tau
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(z) = delay(y, tau)",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y", evid = 5) %>% et(3),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], -10, tolerance = 1e-4)
+      sc <- .one(
+        "d/dt(y) = 0\nd/dt(u) = 0\nd/dt(z) = delay(y, tau) + delay(u, 1)",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y") %>% et(amt = 20, time = 1, cmt = "u", evid = 5) %>% et(3),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], -10, tolerance = 1e-4)
+      # the state at the arrival is the one between the records, x = 2 at t = 2,
+      # not a later bolus's
+      sc <- .one(
+        "d/dt(x) = 1\nd/dt(y) = 0\nd/dt(z) = x * delay(y, tau)",
+        "tau",
+        et(amt = 10, time = 1, cmt = "y") %>% et(amt = 10, time = 2.005, cmt = "x") %>% et(3),
+        c(tau = 1),
+        .meth
+      )
+      expect_equal(sc[["rx__sens_z_BY_tau__"]], -20, tolerance = 1e-3)
+    }
+    # an arrival after the observation does not change the shares of the earlier one
+    sc <- .one(
+      "d/dt(y) = 0\nd/dt(z) = 0\nd/dt(w) = delay(y, a) + delay(z, b)^3",
+      c("a", "b"),
+      et(amt = 1, time = 1, cmt = "y") %>% et(amt = 1, time = 1, cmt = "z") %>% et(2 + 1.5e-8),
+      c(a = 1, b = 1 + 3e-8),
+      "rk4s"
+    )
+    expect_equal(sc[["rx__sens_w_BY_a__"]], -1, tolerance = 1e-4)
+    # a dosed nonlinear model with dynamics matches finite differences
+    .txt <- "d/dt(y) = -ka * y\nd/dt(z) = delay(y, tau)^2 / (1 + delay(y, tau)) - k * z"
+    .p <- c(ka = 0.8, k = 0.3, tau = 1.3)
+    .ev <- et(amt = 10, time = 1, cmt = "y") %>% et(amt = 5, time = 4, cmt = "y") %>% et(seq(0.7, 9, by = 1.1))
+    .m <- rxode2::rxode2(.txt)
+    .fd <- vapply(
+      names(.p),
+      function(.par) {
+        .hh <- .p[[.par]] * 1e-5
+        .pu <- .p
+        .pd <- .p
+        .pu[.par] <- .pu[.par] + .hh
+        .pd[.par] <- .pd[.par] - .hh
+        (rxode2::rxSolve(.m, .ev, params = .pu, method = "dop853", atol = 1e-12, rtol = 1e-12)$z -
+          rxode2::rxSolve(.m, .ev, params = .pd, method = "dop853", atol = 1e-12, rtol = 1e-12)$z) /
+          (2 * .hh)
+      },
+      numeric(length(seq(0.7, 9, by = 1.1)))
+    )
+    sc <- .one(.txt, names(.p), .ev, .p, "rk4s")
+    for (.par in names(.p)) {
+      expect_equal(sc[[paste0("rx__sens_z_BY_", .par, "__")]], .fd[, .par], tolerance = 2e-2)
+    }
+  })
+
+  test_that("delay() adjoint: a modeled alag() moves the delayed dose arrival on the s fills (#2369)", {
+    skip_on_cran()
+    # alag(y) = p and delay(y, p): the arrival at 1 + 2p moves by 2 per unit p
+    .ex <- rxode2::.rxAdjointExpand("d/dt(y) = 0\nalag(y) = p\nd/dt(z) = delay(y, p)", "p", stiff = TRUE)
+    .m <- rxode2::rxode2(.ex$text)
+    # a constant delay with a lag sharing k with the dynamics
+    .txt <- "d/dt(y) = -k * y\nalag(y) = lg * k\nd/dt(z) = -0.3 * z + delay(y, 1.2)"
+    .p <- c(k = 0.4, lg = 1.5)
+    .ev <- et(amt = 10, time = 0.5, cmt = "y") %>% et(c(1, 2, 3, 4))
+    .m2 <- rxode2::rxode2(.txt)
+    .fd <- vapply(
+      names(.p),
+      function(.par) {
+        .hh <- .p[[.par]] * 1e-5
+        .pu <- .p
+        .pd <- .p
+        .pu[.par] <- .pu[.par] + .hh
+        .pd[.par] <- .pd[.par] - .hh
+        (rxode2::rxSolve(.m2, .ev, params = .pu, method = "dop853", atol = 1e-12, rtol = 1e-12)$z -
+          rxode2::rxSolve(.m2, .ev, params = .pd, method = "dop853", atol = 1e-12, rtol = 1e-12)$z) /
+          (2 * .hh)
+      },
+      numeric(4)
+    )
+    .m2a <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, names(.p), stiff = TRUE)$text)
+    for (.meth in c("rk4s", "radauiia5s", "abs")) {
+      sc <- as.data.frame(rxode2::rxSolve(
+        .m,
+        et(amt = 10, time = 1, cmt = "y") %>% et(c(0, 3)),
+        params = c(p = 0.5),
+        method = .meth,
+        atol = 1e-10,
+        rtol = 1e-10
+      ))
+      expect_equal(sc[["rx__sens_z_BY_p__"]], c(0, -20), tolerance = 1e-6, label = .meth)
+      sc <- as.data.frame(rxode2::rxSolve(.m2a, .ev, params = .p, method = .meth, atol = 1e-11, rtol = 1e-11))
+      for (.par in names(.p)) {
+        expect_equal(
+          sc[[paste0("rx__sens_z_BY_", .par, "__")]],
+          .fd[, .par],
+          tolerance = 1e-4,
+          label = paste(.meth, .par)
+        )
+      }
+    }
+  })
+
   test_that("cvodesadj delay() adjoint couples states through the delayed Jacobian (#1599)", {
     skip_on_cran()
     exD <- rxode2::.rxAdjointExpand(
@@ -1673,8 +1898,10 @@ rxTest({
       pm["k"] <- pm["k"] - hh
       max(abs(sc[["rx__sens_central_BY_k__"]] - (sb(pp) - sb(pm)) / (2 * hh)))
     }
-    expect_lt(errAt("ros4s", list(hmin = 0.01)), errAt("ros4s", list(hmin = 0.05)))
-    expect_lt(errAt("ros4s", list(hmin = 0.01)), 0.15)
+    # (below hmin = 0.05 the error is at the tolerance's level and no longer falls with hmin)
+    .e01 <- errAt("ros4s", list(hmin = 0.01))
+    expect_lt(.e01, errAt("ros4s", list(hmin = 0.1)) / 2)
+    expect_lt(.e01, 0.15)
     expect_lt(errAt("dop853s+ros4s", list(hmax = 0.02, atol = 1e-9, rtol = 1e-9)), 0.15)
   })
 
@@ -2447,18 +2674,25 @@ rxTest({
         .solve <- function(m) {
           as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
         }
-        # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
+        # (ka = 2000 at 1e-6 is near the threshold: kept here, but a build with other floating-point
+        # rounding (covr's) falls back; either way the sensitivities must be right)
         .fb <- .lka > 1 && .tol < 1e-7
+        .edge <- .lka > 1 && !.fb
         # the fallback is reported, and only when it happens
         if (.fb) {
           expect_warning(.a <- .solve("liblsodaadj"), "liblsodaadj solved 1 subject\\(s\\) with dop853s")
+        } else if (.edge) {
+          .a <- suppressWarnings(.solve("liblsodaadj"), classes = "warning")
         } else {
           expect_no_warning(.a <- .solve("liblsodaadj"), message = "dop853s")
         }
         .d <- .solve("dop853s")
         for (.cn in names(.fd)) {
+          # depot by lcl or lv is exactly 0 and the adjoint gives 0, but the finite-difference
+          # reference of it is rounding noise (6e-10 here, 1.6e-9 on another platform) whatever
+          # the tolerance, so the denominator has a floor of 1e-3 (the other columns are 1e2).
           expect_lt(
-            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4),
+            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-3),
             1e3 * .tol,
             label = paste(.lka, .tol, .cn)
           )
@@ -2466,7 +2700,7 @@ rxTest({
         .sens <- grep("rx__sens", names(.a), value = TRUE)
         if (.fb) {
           expect_identical(.a[, .sens], .d[, .sens])
-        } else {
+        } else if (!.edge) {
           expect_false(identical(.a[, .sens], .d[, .sens]))
         }
       }
@@ -3042,5 +3276,24 @@ rxTest({
         expect_lt(max(abs(as.matrix(.a[, .cols]) - .tr) / .sc), 0.05, label = paste(.meth, .tol))
       }
     }
+  })
+
+  test_that("abs RK4 startup stages see the running infusion rate (#2337)", {
+    .ev <- et(amt = 100, rate = 50, cmt = "a") |> et(c(0.3, 0.7, 1.3, 2.2, 3.1))
+    .txt <- "d/dt(a) <- -k*a\nd/dt(b) <- k*a - kb*b"
+    .sens <- function(meth) {
+      .r <- rxSolveAdjointRk4(
+        .txt,
+        .ev,
+        params = c(k = 0.5, kb = 0.3),
+        calcSens = c("k", "kb"),
+        method = meth,
+        hmin = 0.002
+      )
+      as.matrix(as.data.frame(.r)[, grep("^rx__sens_", names(.r))])
+    }
+    .ref <- .sens("rk4s")
+    .abs <- .sens("abs")
+    expect_lt(max(abs(.abs - .ref) / pmax(abs(.ref), 1e-8)), 1e-6)
   })
 })

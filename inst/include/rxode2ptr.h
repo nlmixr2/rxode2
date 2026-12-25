@@ -150,6 +150,13 @@ extern "C" {
                               t_dydt c_dydt, t_update_inis u_inis, int jt);
   extern ind_solve_t ind_solve;
 
+  // ind_solve() with the model's own dosing-modifier functions and output function (see rx_peer_fns);
+  // NULL `peer` is ind_solve().  Slot RXODE2_PEER_SOLVE_SLOT of the pointer table.
+  typedef void (*ind_solve_peer_t)(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
+                                   t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                                   t_dydt c_dydt, t_update_inis u_inis, int jt, const rx_peer_fns *peer);
+  extern ind_solve_peer_t ind_solve_peer;
+
   typedef double (*getTime_t)(int idx, rx_solving_options_ind *ind);
   extern getTime_t getTime;
 
@@ -423,6 +430,46 @@ extern "C" {
   // the Jacobian companion of the discrete adjoint solve (liblsodaadj, "small-block" reversal): its function, size and entry pattern
   typedef void (*rxode2AdjJacSet_t)(t_dydt fn, int nComp, int nz, const int *row, const int *col);
   extern rxode2AdjJacSet_t rxode2AdjJacSet;
+  // the second-derivative states of the Jacobian companion
+  typedef void (*rxode2AdjJac2Set_t)(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
+  extern rxode2AdjJac2Set_t rxode2AdjJac2Set;
+  // the known rows of a final K set
+  typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
+  extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
+  // (slot 135 is rxode2AdjJacSet, declared above with the Jacobian companion)
+  // the a-posteriori check's tangent map of the seeded solve (tan NULL clears it)
+  typedef void (*rxode2AdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
+  extern rxode2AdjCheckSet_t rxode2AdjCheckSet;
+  // per-subject outcome of the last seeded solve: 0 needed no check, 1 verified, 2 failed, 3 needed it without check information, 4 returned unverified; returns the number that needed it
+  typedef int (*rxode2AdjCheckStat_t)(int nsub, int *status);
+  extern rxode2AdjCheckStat_t rxode2AdjCheckStat;
+  // liblsodaadj, from the K-set callback for the pass it returns: the model-state vectors of seed sets 0 .. nRow - 1 are
+  // not swept; set k's is sum_l coef[k * nBlk + l] (seed set src's vector of declared block l), as under the full
+  // Laplacian (w_k = sum_l H_kl rho_l).  Slot RXODE2_SLOT_ADJXCOMB (140 - 142 are reserved)
+#define RXODE2_SLOT_ADJXCOMB 143
+  typedef void (*rxode2AdjXComb_t)(int nRow, int src, int nBlk, const double *coef);
+  extern rxode2AdjXComb_t rxode2AdjXComb;
+  // records a solve error from any thread; raised on the main thread after the loop (slot 145)
+  typedef void (*rxode2LinCmtSolveErr_t)(const char *msg);
+  extern rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr;
+  // can a peer model (its rxModelVars()) be solved through ind_solve() at neq
+  // states on the current solve: 1 yes, 0 no (a different linCmt() layout).  Slot 146
+  typedef int (*rxPeerSolvable_t)(SEXP mv, int neq);
+  extern rxPeerSolvable_t rxPeerSolvable;
+  // keep every record's lhs row from the next solve on, so it can be read back
+  // without calling calc_lhs() again (on = 0 stops); returns the row width.  Slot 147
+  typedef int (*rxLhsStoreSet_t)(rx_solve *rx, int on);
+  extern rxLhsStoreSet_t rxLhsStoreSet;
+  // the stored rows of a subject (record j at j*nlhs), NULL unless its last
+  // solve stored all of them.  Slot 148
+  typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
+  extern rxLhsStoreGet_t rxLhsStoreGet;
+  // est's control of the kept forward records of liblsodaadj (slot 151): what = 0 size to sub subjects, 1 the adjoint
+  // layout of the solve (lay, NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub
+  // may replay its record (lay non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did
+  // its last gradient solve replay
+  typedef int (*rxode2AdjKeepCtl_t)(int what, int sub, const int *lay);
+  extern rxode2AdjKeepCtl_t rxode2AdjKeepCtl;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -500,6 +547,40 @@ extern "C" {
   extern rxRegisterDydtForce_t rxRegisterDydtForce;
   typedef void (*rxRemoveDydtForce_t)(t_rxDydtForce cb);
   extern rxRemoveDydtForce_t rxRemoveDydtForce;
+
+  // slot 151, the kept-record control of liblsodaadj
+  static inline void iniRxodePtrsKeep(SEXP p) {
+    if (Rf_length(p) > 151) rxode2AdjKeepCtl = (rxode2AdjKeepCtl_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 151));
+  }
+
+  // the adjoint slots, 126 and up (called by iniRxodePtrs0() when the table has them)
+  static inline void iniRxodePtrsAdj(SEXP p) {
+    rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
+    rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
+    rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+    rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
+    rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
+    rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
+    rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
+    if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
+    if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
+    if (Rf_length(p) > 135) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
+    if (Rf_length(p) > 136) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
+    if (Rf_length(p) > 137) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+    if (Rf_length(p) > 138) rxode2AdjCheckSet = (rxode2AdjCheckSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
+    if (Rf_length(p) > 139) rxode2AdjCheckStat = (rxode2AdjCheckStat_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 139));
+    if (Rf_length(p) > 143) rxode2AdjXComb = (rxode2AdjXComb_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 143));   // RXODE2_SLOT_ADJXCOMB
+    // slot 144 == RXODE2_PEER_SOLVE_SLOT (the literal is what test-event-sensitivities-api.R reads)
+    if (Rf_length(p) > 144 && VECTOR_ELT(p, 144) != R_NilValue)
+      ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 144));
+    if (Rf_length(p) > 145) rxode2LinCmtSolveErr = (rxode2LinCmtSolveErr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 145));
+    if (Rf_length(p) > 146) rxPeerSolvable = (rxPeerSolvable_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 146));
+    if (Rf_length(p) > 148) {
+      rxLhsStoreSet = (rxLhsStoreSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 147));
+      rxLhsStoreGet = (rxLhsStoreGet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 148));
+    }
+    iniRxodePtrsKeep(p);
+  }
 
   static inline SEXP iniRxodePtrs0(SEXP p) {
     if (_rxode2_rxRmvnSEXP_ == NULL) {
@@ -633,18 +714,7 @@ extern "C" {
         rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
         rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
       }
-      if (Rf_length(p) > 132) {
-        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
-        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
-        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
-        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
-        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
-        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
-        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
-        if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
-        if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
-        if (Rf_length(p) > 135) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
-      }
+      if (Rf_length(p) > 132) iniRxodePtrsAdj(p);
     }
     return R_NilValue;
   }
@@ -786,6 +856,17 @@ extern "C" {
   rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
   rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
+  rxode2AdjJac2Set_t rxode2AdjJac2Set = NULL;           \
+  rxode2AdjKnownRows_t rxode2AdjKnownRows = NULL;       \
+  rxode2AdjCheckSet_t rxode2AdjCheckSet = NULL;         \
+  rxode2AdjCheckStat_t rxode2AdjCheckStat = NULL;       \
+  rxode2AdjXComb_t rxode2AdjXComb = NULL;       \
+  ind_solve_peer_t ind_solve_peer = NULL;               \
+  rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr = NULL;   \
+  rxPeerSolvable_t rxPeerSolvable = NULL;               \
+  rxLhsStoreSet_t rxLhsStoreSet = NULL;                 \
+  rxLhsStoreGet_t rxLhsStoreGet = NULL;                 \
+  rxode2AdjKeepCtl_t rxode2AdjKeepCtl = NULL;           \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

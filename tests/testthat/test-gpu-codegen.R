@@ -561,7 +561,11 @@ rxTest({
     for (.k in seq_along(.ex)) {
       .h <- unname(.host[.k])
       ## relative to the host value, so a tiny one cannot pass as 0
-      if (is.finite(.h) && .h != 0) {
+      if (.ex[.k] == "gammapInv(1e-300, 0.5)") {
+        ## the root underflows: Boost before BH 1.93 gives about DBL_MIN (as the device does), later 0
+        .u <- c(.h, .dev[.k])
+        expect_true(all(.u >= 0 & .u <= .Machine$double.xmin), label = .ex[.k])
+      } else if (is.finite(.h) && .h != 0) {
         expect_lt(abs(.dev[.k] - .h) / abs(.h), 1e-9, label = .ex[.k])
       } else {
         expect_identical(.dev[.k], .h, label = .ex[.k])
@@ -649,21 +653,7 @@ rxTest({
     on.exit(unlink(.f))
     .cl <- function(float) {
       writeLines(.rxGpuProgramSource(.m, float = float, extra = .k), .f)
-      suppressWarnings(system2(
-        .clang,
-        c(
-          "-x",
-          "cl",
-          "-cl-std=CL1.2",
-          "-Xclang",
-          "-finclude-default-header",
-          if (float) "-cl-single-precision-constant",
-          "-fsyntax-only",
-          .f
-        ),
-        stdout = TRUE,
-        stderr = TRUE
-      ))
+      .clangOpenCl(.clang, .f, float)
     }
     .out <- .cl(FALSE)
     expect_null(attr(.out, "status"), info = paste(.out, collapse = "\n"))

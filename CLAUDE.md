@@ -76,11 +76,9 @@ invisible(lapply(list.files("src", "\\.s?o$", full.names = TRUE), unlink));devto
   libstdc++ assertions on (`-D_GLIBCXX_ASSERTIONS`, the `assertions: true` shards
   of `_tests.yaml`), where an out-of-range `std::vector` subscript aborts as it
   does in a developer's `-O0` build and a plain `-O2` build never notices.
-  `.github/scripts/ci-assertions-gate.R` fails those shards if the one test that
-  reaches the K-fixed seed copy (`adjoint-continuous-pair`) did not run.
 - **full** (nightly when main changed, a `/cifull` PR comment, manual run):
   fast plus R-devel/oldrel checks, every test file on all three OSes,
-  coverage and a pkgdown build.
+  coverage (in 8 shards, one Codecov upload each) and a pkgdown build.
 
 Comments count only from owners/members/collaborators. Stacked PRs,
 documentation-only PRs and draft PRs (until marked ready, or commented `/ci`)
@@ -310,6 +308,10 @@ arguments`. When manipulating symengine objects programmatically:
 - C files use `#define STRICT_R_HEADERS` and `#define USE_FC_LEN_T`
 - C++ files use `#define R_NO_REMAP` to avoid R API name pollution
 - OpenMP support is conditional via `rxomp.h`
+- **No `thread_local` object with a destructor** (a `std::vector`, a struct
+  holding one): declare it `RX_TLS_OBJ(static, T, name)` (`inst/include/rxTls.h`).
+  MinGW frees a thread's TLS before running such destructors, so an exiting
+  OpenMP worker crashed on Windows (#2483).  `test-thread-local-dtor.R` checks.
 - **Every header or `#include`d file in `src/` or `inst/include/` ends in `.h`**
   (Writing R Extensions; CRAN): never `.inc`, `.hpp`, `.hh`, `.ipp` or `.tcc`,
   even for a C++-only file, a body `#include`d into one translation unit, or a
@@ -429,6 +431,13 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
 >   without it).
 > - Compiled models keep binding `linCmtA`/`linCmtB` by name; the forwarders read
 >   the table pointer on every call.
+> - The second-order reads (`which1 = -20/-21`) make no call: `_rxLcBsw`
+>   (`inst/include/rxode2_model_shared.h`) loads the record block through the
+>   FIRST member of rxode2lincmt's per-subject `linCmtBind` (`hessBlk`), laid out
+>   as `m` amount Hessians then the concentration Hessian (`n*n` each,
+>   column-major).  That member's position and the block layout are part of the
+>   ABI: never move them.  `rxLcInlinePtr()` tells a model whether the loaded
+>   rxode2lincmt has that block; without it the reads are calls.
 > - Invariants are asserted in `tests/testthat/test-lincmt-link.R`.
 
 #### `src/init.c` is the MANUAL `.Call` registration table (hardcoded arities)

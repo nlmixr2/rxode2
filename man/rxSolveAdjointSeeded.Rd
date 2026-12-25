@@ -27,7 +27,7 @@ rxSolveAdjointSeeded(
 \item{sets}{list of cover sets, each a list (one matrix per subject) of \verb{nObs x nBase}
 covectors over the model's states at the subject's observation records (\code{evid = 0})}
 
-\item{method}{adjoint solve method (default \code{"liblsodaadj"}).  May be a composite
+\item{method}{adjoint solve method (default \code{"rk4s"}).  May be a composite
 (\code{"dop853s+ros4s"}).}
 
 \item{check}{passed to \code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}: \code{NULL} (default) verifies nothing, so a \code{"liblsodaadj"} subject whose

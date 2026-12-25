@@ -1235,8 +1235,9 @@ d/dt(blood)     = a*intestine - b*blood
     cmtCentral <- which(modIB$state == "central")
     cmtDepot2 <- which(modIB$state == "depot2")
 
-    gotIB <- trans(modIB)
-    gotBI <- trans(modBI)
+    # the other target's dur() is ignored, with a warning (#1668)
+    expect_warning(gotIB <- trans(modIB), "'depot2' \\(dur\\(\\), 1 dose\\)")
+    expect_warning(gotBI <- trans(modBI), "'central' \\(dur\\(\\), 1 dose\\)")
     isStart <- function(d) d$EVID %/% 10000 %% 10 == 8
     isStop <- function(d) d$EVID %/% 10000 %% 10 == 6
     isBolusDose <- function(d) d$EVID %/% 10000 %% 10 == 0 & d$EVID >= 100
@@ -2886,14 +2887,20 @@ cp = central
       expect_identical(capture_warnings(.e <- etTrans(.d, mod)), .etObsDoseMsg("3"))
       expect_identical(.e$EVID[.e$TIME == 2], 201L)
     }
-    # a NaN DV is missing; a NaN AMT is not a dose
+    # a NaN DV is a value, as for EVID 2 (an observation, not a dose); a NaN AMT is not a dose
     .d <- data.frame(ID = 1, TIME = 0:2, EVID = c(1, 0, 0), AMT = c(100, 50, 0), DV = c(NA, NaN, 2), CMT = 2)
-    expect_identical(capture_warnings(.e <- etTrans(.d, mod)), .etObsDoseMsg("2"))
-    expect_identical(.e$EVID[.e$TIME == 1], 201L)
+    expect_identical(capture_warnings(.e <- etTrans(.d, mod)), character(0))
+    expect_identical(.e$EVID[.e$TIME == 1], 0L)
+    expect_true(is.nan(.e$DV[.e$TIME == 1]))
+    .d$AMT[2] <- 0
+    expect_identical(etTrans(.d, mod)$EVID[.e$TIME == 1], 0L)
+    # with a missing DV it is missing as an NA AMT is: no observation (EVID 2)
     .d$AMT[2] <- NaN
     .d$DV[2] <- NA
     expect_identical(capture_warnings(.e <- etTrans(.d, mod)), character(0))
-    expect_identical(.e$EVID[.e$TIME == 1], 0L)
+    expect_identical(.e$EVID[.e$TIME == 1], 2L)
+    .d$AMT[2] <- NA
+    expect_identical(etTrans(.d, mod)$EVID[.e$TIME == 1], 2L)
     # a negative CMT turns the compartment off, with or without a rate
     .d <- data.frame(
       ID = 1,
@@ -3582,10 +3589,11 @@ rxTest({
     }
     expect_error(etTrans(.ev(addl = -3L), .mod), "'addl' cannot be negative \\(id: 1, row: 1\\)")
     expect_error(etTrans(.ev(ss = -1L), .mod), "'ss' cannot be negative \\(id: 1, row: 1\\)")
-    # 99 is the missing-ss placeholder in nlmixr2data and stays a plain dose
-    for (.ss in c(0L, 1L, 2L, 99L, NA_integer_)) {
+    for (.ss in c(0L, 1L, 2L, NA_integer_)) {
       expect_error(etTrans(.ev(ss = .ss), .mod), NA)
     }
+    # 99 (the nlmixr2data placeholder) stays a plain dose, with a warning (#1867)
+    expect_warning(etTrans(.ev(ss = 99L), .mod), "solved as an ordinary dose")
     expect_error(etTrans(.ev(addl = NA_integer_), .mod), NA)
     # a fraction in (-1, 0) is not truncated to 0 before the check
     expect_error(etTrans(.ev(addl = -0.5), .mod), "'addl' cannot be negative")
@@ -3602,4 +3610,25 @@ rxTest({
     expect_error(et(time = 0, rate = 5, ss = -1), "'ss' cannot be negative")
     expect_error(et(time = 0, rate = 5, ss = 1), NA)
   })
+})
+
+test_that("the undefined-compartment error names the row of the observation", {
+  mod <- rxode2({
+    d / dt(depot) <- -ka * depot
+    d / dt(cen) <- ka * depot - kel * cen
+    cp <- cen / v
+    pca <- cp
+    dvid(2, 3)
+  })
+  d <- data.frame(
+    id = 1L,
+    time = c(0, 1, 2, 3),
+    evid = c(1L, 0L, 0L, 0L),
+    amt = c(100, 0, 0, 0),
+    cmt = c(1L, 2L, 3L, 5L),
+    dv = c(NA, 1, 1, 1)
+  )
+  .msg <- tryCatch(suppressMessages(etTrans(d, mod)), error = conditionMessage)
+  expect_match(.msg, "undefined compartment", fixed = TRUE)
+  expect_match(.msg, "id: 1 row: 4", fixed = TRUE)
 })

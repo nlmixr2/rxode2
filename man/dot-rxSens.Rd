@@ -9,8 +9,9 @@
   vars,
   vars2,
   vars3,
-  symmetric = FALSE,
-  prune = getOption("rxode2.sensPrune", FALSE)
+  symmetric = getOption("rxode2.sensSymmetric", FALSE),
+  prune = getOption("rxode2.sensPrune", FALSE),
+  share = FALSE
 )
 }
 \arguments{
@@ -27,7 +28,7 @@ unordered pair of \code{vars2} once (\code{p} before \code{q} in \code{vars2}; a
 \code{vars2} is kept).  The second-order
 sensitivity is symmetric (\code{S_pq == S_qp}), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
-delay models.
+delay models.  Default \code{getOption("rxode2.sensSymmetric", FALSE)}.
 With \code{vars3}, \code{vars2} and \code{vars3} the same parameters (a subset of \code{vars}):
 each unordered triple is built once, for \code{pa} before \code{pb} before \code{pc} among
 \code{vars2} (a \code{pa} outside \code{vars2} is kept with \code{pb} before \code{pc}); it reads
@@ -38,7 +39,13 @@ condition, no direct parameter term, depending only on other zero states);
 their symbols are bound to 0 in \code{model} and their names are added to
 \code{model$..sensZero} (also the \code{"sensZero"} attribute of the result).
 Default \code{getOption("rxode2.sensPrune", FALSE)}.  Skipped for delay models
-and models with mtime() or modeled alag/F/rate/dur.}
+and time switches; with mtime() or modeled alag/F/rate/dur only the second
+order is pruned, keeping every row an event moves.}
+
+\item{share}{write the right-hand sides from the shared expression graph (\code{.rxSeShare()}): each distinct
+sub-expression is written once, as a suppressed temporary (\verb{rx_expr_s<order>_<k>__~...}) placed before the
+first sensitivity line (the lines carry no \code{rxOptExpr()} pass; the values are equal to round-off).  Not used for
+a model with \code{delay()} or a modeled \code{alag()} that moves \code{tad()}; those take the unshared text.}
 }
 \value{
 Sensitivity

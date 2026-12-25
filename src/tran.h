@@ -114,6 +114,7 @@ lhs symbols?
   int hasKa;
   int allocS;
   int allocNV;
+  int allocDfdy;
   int allocSV;
   int allocSC;
   int allocSCV;
@@ -198,6 +199,7 @@ lhs symbols?
   int *spStack; // open blocks, innermost last
   int spStackN;
   int nCross; // crossTime()/crossValue() call sites (threshold crossings)
+  int doseHist; // reads a dose history that changes with every dose (tad(), tlast(), podo(), dosenum(), transit(), ...)
 } symtab;
 
 extern symtab tb;

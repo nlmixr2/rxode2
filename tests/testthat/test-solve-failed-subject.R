@@ -255,6 +255,29 @@ rxTest({
       paste0(
         "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side ",
         "falls at the same time and does not move with it (a kink); move one of the two switch times"
+      ),
+      paste0(
+        "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom ",
+        "(evid = 7) record, or one together with a modeled lag time, an infusion with modeled ",
+        "rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"
+      ),
+      # rxExtErrEsSsLagF: retired, its bit is reserved with no text
+      "extended code 16",
+      # rxExtErrEsRecF: retired, its bit is reserved with no text
+      "extended code 32",
+      paste0(
+        "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time ",
+        "(an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; ",
+        "or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"
+      ),
+      paste0(
+        "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data ",
+        "equal to its interval (ii) are not supported; use first-order sensitivities"
+      ),
+      paste0(
+        "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) ",
+        "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged ",
+        "dose's record time and its arrival; use eventSens = \"fd\""
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -286,7 +309,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 8L)), "[solve error: extended code 8]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 512L)), "[solve error: extended code 512]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),

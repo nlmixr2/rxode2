@@ -114,4 +114,56 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
     .r <- function(blk) as.data.frame(rxSolve(.f, .e, method = "liblsoda", cores = 1, lsodaSensBlock = blk))
     expect_identical(.r(TRUE), .r(FALSE))
   })
+
+  test_that("the chord matrix of the sensitivity states, solved by blocks, gives the solution of another method", {
+    # liblsoda's default: the block lower triangle is factored as f_x and solved block by block; the
+    # states, first- and second-order sensitivities are those of dop853 at a tight tolerance
+    .e <- et(amt = 100, cmt = 1) |> et(amt = 50, cmt = 1, time = 12) |> et(c(0.01, 0.1, 1, 4, 12, 13, 24, 48))
+    .s <- function(f, method) {
+      as.matrix(as.data.frame(rxSolve(
+        f,
+        .e,
+        params = .p,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        atolSens = 1e-10,
+        rtolSens = 1e-10,
+        cores = 1L
+      ))[, -1])
+    }
+    for (.f in list(.f1, .f2)) {
+      .l <- .s(.f, "liblsoda")
+      .d <- .s(.f, "dop853")
+      expect_equal(.l, .d, tolerance = 1e-5)
+      expect_gt(max(abs(.l[, grep("^rx__sens_", colnames(.l))])), 1)
+    }
+  })
+
+  test_that("the block solve pivots: off-diagonal couplings larger than the diagonal", {
+    # I - h el1 f_x has its largest entries off the diagonal once the steps are long, so the LU of f_x
+    # and the block solves through it swap rows
+    .mp <- "k1 <- exp(lk1); k2 <- exp(lk2); k3 <- exp(lk3)
+d/dt(a) <- -k1*a + 1e5*c
+d/dt(b) <- 1e5*a - k2*b
+d/dt(c) <- -k3*c
+cp <- b"
+    .pp <- c(lk1 = log(100), lk2 = log(100), lk3 = log(1000))
+    .fp <- rxode2(.mp, calcSens = names(.pp))
+    .ep <- et(amt = 1e-3, cmt = 3) |> et(c(0.001, 0.01, 0.1, 0.5, 1, 2))
+    .s <- function(method) {
+      as.matrix(as.data.frame(rxSolve(
+        .fp,
+        .ep,
+        params = .pp,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        atolSens = 1e-10,
+        rtolSens = 1e-10,
+        cores = 1L
+      ))[, -1])
+    }
+    expect_equal(.s("liblsoda"), .s("dop853"), tolerance = 1e-5)
+  })
 })

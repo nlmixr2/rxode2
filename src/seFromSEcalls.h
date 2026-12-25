@@ -39,7 +39,8 @@ enum {
   SE_K_SUBS,
   SE_K_MAXMIN,
   SE_K_DOSE,         /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0/tad0/tafd0 */
-  SE_K_CROSS         /* .rxCrossFuns: passed through with their arguments */
+  SE_K_CROSS,        /* .rxCrossFuns: passed through with their arguments */
+  SE_K_IFELSE        /* ifelse(cond, yes, no), as rxPrune() writes if/else */
 };
 
 /* properties that cut across the branches */
@@ -106,6 +107,7 @@ static const seFnInfo seFnTab[] = {
   {"crossValue",  SE_K_CROSS, 0, NULL, NULL, NULL, NULL},
   {"crossDot",    SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"crossBefore", SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"ifelse",    SE_K_IFELSE, 0, NULL, NULL, NULL, NULL},
   {"tlast",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tfirst",    SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dose",      SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
@@ -286,6 +288,19 @@ static D_ParseNode *seCore(seCtx *ctx, D_ParseNode *pn) {
     }
     return pn;
   }
+}
+
+/* 1 when pn (parentheses kept, as R's x[[i]]) is a Subs() call under any
+   unary signs (.rxIsSubsCall()) */
+static int seIsSubsCall(seCtx *ctx, D_ParseNode *pn) {
+  D_ParseNode *c = seCore(ctx, pn);
+  while (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
+    char s = seNodeName(d_get_child(c, 0))[0];
+    if (s != '-' && s != '+') return 0;
+    c = seCore(ctx, d_get_child(c, 1));
+  }
+  return seNiIs(c, function_call) &&
+    strcmp(seNodeText(ctx, d_get_child(c, 0)), "Subs") == 0;
 }
 
 /* collect arg_list left spine into args[], in source order; see seParseNode.h */
@@ -527,6 +542,8 @@ static const char *seM1rmF(seCtx *ctx, D_ParseNode *pn, int *found) {
   }
   if (op == '/') {
     D_ParseNode *l = d_get_child(c, 0), *r = d_get_child(c, 2);
+    /* R groups a Subs() divisor (.rxM1rmDen()) */
+    if (seIsSubsCall(ctx, r)) return seFailWhy(ctx, SE_WHY_SUBS);
     D_ParseNode *lc = seCore(ctx, l);
     int lAtom = seNiIs(lc, symbol) || seNiNumber(lc);
     if (lAtom) {
@@ -732,12 +749,57 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
   return res;
 }
 
+/* 1 when fnNode is a three-argument ifelse() call; its arguments go in fargs */
+static int seIsIfelse3(seCtx *ctx, D_ParseNode *fnNode, D_ParseNode **fargs) {
+  return seNiIs(fnNode, function_call) &&
+    strcmp(seNodeText(ctx, d_get_child(fnNode, 0)), "ifelse") == 0 &&
+    seCallArgs(fnNode, fargs, SE_MAX_ARGS) == 3;
+}
+
+/* the ifelse() branch slot (1 or 2) of the first variable; -1 when any
+   variable is not a branch */
+static int seIfelseBranchSlot(const char **em, const char **vars, int nvars) {
+  int k, slot = -1;
+  for (k = 0; k < nvars; k++) {
+    int w = seDerivWhich(em, 3, vars[k]);
+    if (w < 1) return -1;
+    if (slot < 0) slot = w;
+  }
+  return slot;
+}
+
+/* Derivative(ifelse(c, yes, no), v1, ..., vk) with every v a branch: ifelse()
+   is linear in its branches, so the first derivative is the branch's
+   indicator ifelse(c, 1, 0), built from c's symengine text (rxEq(), ...) and
+   converted once, and any higher one is 0.  NULL when a v is the condition
+   (the registered template applies), when a Subs() is being walked, or when
+   `noXi` and the condition holds a Subs() placeholder. */
+static const char *seDerivIfelse(seCtx *ctx, D_ParseNode **dargs, int dnargs, int noXi) {
+  D_ParseNode *fargs[SE_MAX_ARGS];
+  const char *em[SE_MAX_ARGS], *vars[SE_MAX_ARGS];
+  if (dnargs < 2 || dnargs - 1 > SE_MAX_ARGS || ctx->nsubs > 0) return NULL;
+  if (!seIsIfelse3(ctx, seArgNode(ctx, dargs[0]), fargs)) return NULL;
+  if (!seEmitAll(ctx, fargs, 3, 0, em)) return "";
+  if (!seEmitAll(ctx, dargs + 1, dnargs - 1, 0, vars)) return "";
+  const char *cond = seNodeText(ctx, fargs[0]);
+  if (noXi && strstr(cond, "_xi_") != NULL) return NULL;
+  int slot = seIfelseBranchSlot(em, vars, dnargs - 1);
+  if (slot < 0) return NULL;
+  if (dnargs > 2) return "0";
+  int top = 0;
+  const char *r = seReEmit(ctx, seCat(ctx, "ifelse(", cond, slot == 1 ? ", 1, 0)" : ", 0, 1)",
+                                      NULL, NULL, NULL), &top);
+  return (r == NULL || ctx->failed) ? seFailWhy(ctx, SE_WHY_DERIV) : r;
+}
+
 /* Derivative(f(a1, ..., an), v1, ..., vk) after .ret0 has been converted */
 static const char *seDerivative(seCtx *ctx, D_ParseNode **args, int nargs) {
   const char *vars[SE_MAX_ARGS];
   if (nargs < 2 || nargs - 1 > SE_MAX_ARGS) return seFailWhy(ctx, SE_WHY_DERIV);
   const char *zero = seDerivZero(ctx, args, nargs);
   if (zero != NULL) return zero;
+  const char *ie = seDerivIfelse(ctx, args, nargs, 0);
+  if (ie != NULL) return ie;
   if (!seEmitAll(ctx, args + 1, nargs - 1, 0, vars)) return "";
   D_ParseNode *fnNode = seArgNode(ctx, args[0]);
   if (nargs == 2) return seDerivative1(ctx, fnNode, vars[0]);
@@ -746,19 +808,90 @@ static const char *seDerivative(seCtx *ctx, D_ParseNode **args, int nargs) {
 
 /* ------------------------------------------------------------------ Subs -- */
 
+/* The grouping class of a Subs() replacement, as .rxSubsGroupClass(): 0 for
+   a symbol, number or call, 'a' + or -, 'm' * or /, 'p' ^, 'u' a sign, 'o'
+   any other operator. */
+static char seSubClass(seCtx *ctx, D_ParseNode *w) {
+  D_ParseNode *c = seCore(ctx, w);
+  char op = seBinOp(c);
+  if (op == '+' || op == '-') return 'a';
+  if (op == '*' || op == '/') return 'm';
+  if (op == '^') return 'p';
+  if (op != 0) return 'o';
+  if (d_get_number_of_children(c) == 2 && seNiIs(c, unary_expression)) {
+    char s = seNodeName(d_get_child(c, 0))[0];
+    return (s == '-' || s == '+') ? 'u' : 'o';
+  }
+  return 0;
+}
+
+/* Would R group a class-cls replacement for v somewhere in txt
+   (.rxSubsNeedGroup())?  Read from the operators on either side of each v,
+   so it answers yes whenever R does, and sometimes when R does not: a yes
+   only declines.  txt is emitted text, which writes ** as ^. */
+static int seSubWordChar(char c) {
+  return isalnum((unsigned char) c) || c == '_' || c == '.';
+}
+
+/* a sign (not a binary + or -): nothing, or another operator, before it */
+static int seSubSignAt(const char *txt, const char *b, char pc) {
+  if (pc != '-' && pc != '+') return 0;
+  const char *bb = b - 1;
+  while (bb > txt && bb[-1] == ' ') bb--;
+  return bb == txt || strchr("(,+-*/^=<>!&|", bb[-1]) != NULL;
+}
+
+static int seSubNeedClass(char cls, int sign, char pc, char nc) {
+  switch (cls) {
+  case 'a': return sign || (pc && strchr("*/^-", pc)) || (nc && strchr("*/^", nc));
+  case 'm': return sign || pc == '/' || pc == '^' || nc == '^';
+  case 'p': return nc == '^' || pc == '^';
+  case 'u': return pc != 0 || nc == '^';
+  default: return pc != 0 || nc != 0;
+  }
+}
+
+static int seSubNeedGroup(const char *txt, const char *v, char cls) {
+  size_t n = strlen(v);
+  const char *p = txt;
+  if (cls == 0) return 0;
+  while ((p = strstr(p, v)) != NULL) {
+    const char *b = p, *q = p + n;
+    int pre = p > txt && seSubWordChar(p[-1]);
+    int post = seSubWordChar(*q);
+    p += n;
+    if (pre || post) continue;
+    while (b > txt && b[-1] == ' ') b--;
+    while (*q == ' ') q++;
+    char pc = (b > txt && strchr("+-*/^", b[-1]) != NULL) ? b[-1] : 0;
+    char nc = (*q != '\0' && strchr("+-*/^", *q) != NULL) ? *q : 0;
+    if (seSubNeedClass(cls, seSubSignAt(txt, b, pc), pc, nc)) return 1;
+  }
+  return 0;
+}
+
 /* Subs(F, v, w): R converts F, parses that text back, splices w's PARSE TREE
-   in for the symbol v and converts the result again.  The splice has no
-   parentheses, so it is reproduced at the tree level: F's text is reparsed
-   and walked with v standing for w's node (seSub), structure checks
-   included. */
+   in for the symbol v and converts the result again.  It is reproduced at
+   the tree level: F's text is reparsed and walked with v standing for w's
+   node (seSub), structure checks included.  Where R would group w (an
+   operator expression as an operand, B/v with v = a*b) it is declined. */
 static const char *seSubs(seCtx *ctx, D_ParseNode **args, int nargs) {
   if (nargs != 3) return seFailWhy(ctx, SE_WHY_SUBS);
+  /* a branch derivative of ifelse() holds no placeholder to substitute */
+  D_ParseNode *fN = seArgNode(ctx, args[0]);
+  if (seNiIs(fN, function_call) &&
+      strcmp(seNodeText(ctx, d_get_child(fN, 0)), "Derivative") == 0) {
+    D_ParseNode *dargs[SE_MAX_ARGS];
+    const char *ie = seDerivIfelse(ctx, dargs, seCallArgs(fN, dargs, SE_MAX_ARGS), 1);
+    if (ie != NULL) return ie;
+  }
   D_ParseNode *whatN = seCore(ctx, seStripP(ctx, args[1]));
   D_ParseNode *withN = seStripP(ctx, args[2]);
   if (!seNiIs(whatN, symbol)) return seFailWhy(ctx, SE_WHY_SUBS);
   const char *v = seNodeText(ctx, whatN);
   const char *e = seEmit(ctx, args[0]);
   if (ctx->failed) return "";
+  if (seSubNeedGroup(e, v, seSubClass(ctx, withN))) return seFailWhy(ctx, SE_WHY_SUBS);
   int top = 0;
   const char *txt = seReEmitSub(ctx, e, &top, v, withN);
   if (txt == NULL || ctx->failed) return seFailWhy(ctx, SE_WHY_SUBS);
@@ -906,6 +1039,9 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
   case SE_K_CROSS:
   case SE_K_MAXMIN:
     return seCat(ctx, c->name, "(", seJoin(ctx, c->ret0, c->nargs, ","), ")", NULL, NULL);
+  case SE_K_IFELSE:
+    if (c->nargs != 3) return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
+    return seCat(ctx, "ifelse(", seJoin(ctx, c->ret0, 3, ", "), ")", NULL, NULL, NULL);
   case SE_K_DOSE:
     if (c->nargs == 0) return seCat(ctx, c->name, "()", NULL, NULL, NULL, NULL);
     if (c->nargs == 1) return seCat(ctx, c->name, "(", c->ret0[0], ")", NULL, NULL);

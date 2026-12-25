@@ -8,7 +8,7 @@ extern "C" int getCvodeLinearSolver();
 // rxCurDydtLiblsoda() is the solved model's RHS (par_solve.cpp's TU): ind_solve()'s own, else the installed one.
 // It is accessible here because cvode.cpp is #included inside par_solve.cpp.
 static int cvode_rhs_trampoline(double t, double *y, double *ydot, void *data) {
-  return rxCurDydtLiblsoda()(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 // Called from the handleSS dispatch (case 21), which sets only rc on a
@@ -17,10 +17,11 @@ static int cvode_rhs_trampoline(double t, double *y, double *ydot, void *data) {
 extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double xout,
                                     int *istate, rx_solving_options *op,
                                     rx_solving_options_ind *ind, void *ctx_ptr) {
-  if (!ctx_ptr) { *istate = -1; rxSolverFail(ind); return; }
-  cvode_ctx_t *ctx = (cvode_ctx_t *)ctx_ptr;
+  // no ODE states (eg a zero-state peer): nothing to integrate and no context
   int neqOde = neq[0] - op->numLin - op->numLinSens - op->numLinCarry;
   if (neqOde <= 0) { *xp_ptr = xout; *istate = 1; return; }
+  if (!ctx_ptr) { *istate = -1; rxSolverFail(ind); return; }
+  cvode_ctx_t *ctx = (cvode_ctx_t *)ctx_ptr;
   *istate = cvode_ctx_integrate(ctx, yp, *xp_ptr, xout);
   if (*istate >= 0) {
     *xp_ptr = xout;
@@ -242,18 +243,7 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
         istate = 1;
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted  = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued || ind->mainSorted == 0 || !cvodeCarriesAcross(op, ind, i) ||
           ind->nPushedExtra != cvPushed || ind->extraDoseN[0] != cvExtraN) {
@@ -304,7 +294,7 @@ extern "C" void par_cvode(rx_solve *rx) {
     // rx->ordId walks positions (sortIds); the drivers take subject ids.
     int _id = rx->ordId[solveid] - 1;
     setSeedEng1(seed0 + _id);
-    ind_cvode_0(rx, op, _id, neq, update_inis);
+    RX_PAR_SUBJECT(rx, op, _id, ind_cvode_0(rx, op, _id, neq, update_inis);)
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them

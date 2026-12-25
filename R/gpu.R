@@ -1358,7 +1358,7 @@ rxGpuInfo <- function() {
 #' Does a delay() model's event table ask for steady state?
 #'
 #' Steady state is an ss column, or a classic evid whose last two digits are
-#' a steady-state flag (9, 10, 19, 20, 40).
+#' a steady-state flag (9, 10, 11, 12, 13, 19, 20, 40).
 #'
 #' @param object rxode2 model
 #' @param events rxSolve() events
@@ -1373,8 +1373,8 @@ rxGpuInfo <- function() {
   .w <- which(tolower(names(.e)) == "ss")
   .v <- which(tolower(names(.e)) == "evid")
   .cl <- if (length(.v) > 0L) suppressWarnings(as.numeric(.e[[.v[1]]])) else numeric(0)
-  (length(.w) > 0L && any(.e[[.w[1]]] %in% 1:2)) ||
-    any(!is.na(.cl) & .cl >= 100 & (.cl %% 100) %in% c(9, 10, 19, 20, 40))
+  (length(.w) > 0L && any(.e[[.w[1]]] %in% 1:3)) ||
+    any(!is.na(.cl) & .cl >= 100 & (.cl %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40))
 }
 
 #' Why a GPU method cannot solve this problem (beyond device code)

@@ -101,7 +101,7 @@ omegaListRse <- function(omegaIn) {
 
 #' Set the CVODE linear solver
 #'
-#' @param type Integer: 1=dense (default), 2=band (dense when the bandwidth is unknown),
+#' @param type Integer: 1=dense (default), 2=band (dense when there is no band),
 #'   3=gmres, 4=bicgstab, 5=tfqmr
 #' @return NULL (invisibly)
 #' @export
@@ -1091,6 +1091,9 @@ rxInv <- function(matrix) {
 
 #' Get Omega^-1 and derivatives
 #'
+#' Deprecated: removed after the next nlmixr2est release; the
+#' C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate` stay for ABI until then.
+#'
 #' @param invObjOrMatrix Object for inverse-type calculations.  If
 #'   this is a matrix, setup the object for inversion
 #'   [rxSymInvCholCreate()] with the default arguments and return a
@@ -1213,18 +1216,38 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' \code{adjointSsState}, the per-thread heap copy of the state right after a
 #' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
 #' seeded sweep's per-thread state copies and work (0: a downstream caller turns
-#' them on and they do not scale with the solve).
+#' them on and they do not scale with the solve; a companion-only expansion's stand-in lhs,
+#' \code{sweepDoubles} per thread, is counted), and \code{adjointKeep}, the
+#' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
+#' subject, each as long as its solve's steps, so measured, not predicted; 0
+#' before a solve has kept one).
 #'
 #' @param neq Number of ODE states (\code{op->neq}).
 #' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 #' @param np Number of sensitivity parameters (\code{op->adjNp}).
 #' @param cores Number of parallel OMP threads.
 #' @param maxAllTimes Maximum events for any single subject.
+#' @param sweepDoubles Doubles of the companion's stand-in lhs per thread (\code{rxMemoryAdjCompanion_()}).
 #' @return Named numeric vector with \code{adjointWork},
-#'   \code{adjointSsState} and \code{adjointSweep} bytes.
+#'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 #' @noRd
-rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
-    .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes)
+rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes, sweepDoubles = 0.0) {
+    .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes, sweepDoubles)
+}
+
+#' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
+#'
+#' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
+#' \code{rx__adjFX_*} lhs read the derivative blocks from a per-thread stand-in lhs (\code{rk4sSpOpen},
+#' \code{src/lsoda_adjoint.cpp}): its blocks sit past the model's own lhs, the stiff methods' dJ/dy block is
+#' \code{nBase^3} doubles.
+#'
+#' @param mv \code{rxModelVars()} of the model.
+#' @param method Solving method code for the layout, 0: the layout alone (no registered companion needed).
+#' @return Numeric \code{c(nBase, np, doublesPerThread)}; zeros when the model is not a companion-only expansion.
+#' @noRd
+rxMemoryAdjCompanion_ <- function(mv, method) {
+    .Call(`_rxode2_rxMemoryAdjCompanion_`, mv, method)
 }
 
 #' Report the bytes of ros4's per-thread stepper scratch
@@ -1302,6 +1325,21 @@ rxMemoryCrossComponents_ <- function(nsub, nsim, nCross) {
 #' @noRd
 rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
     .Call(`_rxode2_rxMemoryTteComponents_`, nsub, nsim, nallTotal)
+}
+
+#' Report the bytes of the per-record lhs store
+#'
+#' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
+#' one row of \code{nlhs} doubles per record plus its header
+#' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nallTotal Records of one simulation, all subjects.
+#' @return Named numeric vector with \code{lhsStore} bytes.
+#' @noRd
+rxMemoryLhsStoreComponents_ <- function(nsub, nsim, nallTotal) {
+    .Call(`_rxode2_rxMemoryLhsStoreComponents_`, nsub, nsim, nallTotal)
 }
 
 #' Report the bytes of the subject-level values region of gsolve

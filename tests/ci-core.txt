@@ -8,6 +8,8 @@ basic
 parsing
 rxs
 codegen-md5
+# initial conditions must not write cmt()-only compartments (silent state corruption)
+codegen-inis-extra-cmt
 fullopt-slice
 # solving
 solver-basic
@@ -52,9 +54,10 @@ lincmt-solve
 # sensitivities and symengine
 sens3
 adjoint-sens
-# the continuous adjoint's K-fixed seed copy (the only adjoint file that reaches it)
-adjoint-continuous-pair
+sens-prune-dose
+adjoint-ss2-modeled-f
 event-sensitivities-api
+event-sens-covariate-addl
 df-walk
 df-keep
 df-refused
@@ -63,6 +66,9 @@ symengine-translate-fixture
 dde
 # partial differential equations (method of lines)
 pde
+pde-2d
+pde-solve
+pde-ui
 # simulation and random numbers
 random
 ui-simulation

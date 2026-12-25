@@ -101,7 +101,26 @@ typedef struct csCand {
   size_t len;
 } csCand;
 
-/* is s one call `f(...)` of a function worth computing on its own line
+/* is s one power x^y: a `^` at depth 0 and no other operator there (a sign
+   right after it is the exponent's)?  A power is an expensive call too, but
+   `x^n` for an integer n >= 2 never gets here (expanded to a product) */
+static inline int csIsPowExpr(const char *s) {
+  const char *p;
+  int depth = 0, pw = 0;
+  if (s[0] == '^') return 0;
+  for (p = s; *p != '\0'; p++) {
+    if (*p == '(' || *p == '[') depth++;
+    else if (*p == ')' || *p == ']') depth--;
+    else if (depth == 0) {
+      if (*p == '^') pw++;
+      else if (strchr("+-*/%<>=!&|,", *p) != NULL && !(p > s && p[-1] == '^' && (*p == '-' || *p == '+')))
+        return 0;
+    }
+  }
+  return pw > 0 && depth == 0;
+}
+
+/* is s one call `f(...)` of a function (or a power) worth computing on its own line
    (rxOptExpr(expensive = TRUE))?  Mirrors .rxOptIsExpensiveCall() and
    .rxOptExpensiveFuns in R/rxOptExpr.R */
 static inline int csIsExpensiveCall(const char *s) {
@@ -114,6 +133,7 @@ static inline int csIsExpensiveCall(const char *s) {
   const char *p = strchr(s, '(');
   size_t nl, i;
   int depth = 0, found = 0;
+  if (csIsPowExpr(s)) return strstr(s, "delay(") == NULL;
   if (p == NULL || p == s) return 0;
   nl = (size_t)(p - s);
   for (i = 0; fns[i] != NULL; i++) {

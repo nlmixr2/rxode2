@@ -36,10 +36,15 @@ rxTest({
     for (.method in .tcMethods) {
       for (.tol in list(c(1e-8, 1e-6), c(1e-9, 1e-7), c(1e-10, 1e-8))) {
         .lab <- paste(.method, "atol", .tol[1], "rtol", .tol[2])
+        # The window closes at t = 12.05, where no stop is made, so the solver steps over that
+        # jump and the error is a few tens of rtol that varies with the platform's rounding (lsode at
+        # rtol 1e-6 gave 3e-5 on one platform and 2e-6 on another).  It shrinks in proportion with
+        # the tolerance (1e-6 to 1e-12 checked); a skipped window would be off by 1e-1.
+        .lim <- 100 * .tol[2]
         .s <- rxSolve(.m, .ev, method = .method, atol = .tol[1], rtol = .tol[2], returnType = "data.frame")
-        expect_equal(.s$y[.s$time == 24], .exact, tolerance = 1e-5, label = paste(.lab, "mtime"))
+        expect_equal(.s$y[.s$time == 24], .exact, tolerance = .lim, label = paste(.lab, "mtime"))
         .s2 <- rxSolve(.m2, .ev2, method = .method, atol = .tol[1], rtol = .tol[2], returnType = "data.frame")
-        expect_equal(.s2$y[.s2$time == 24], .exact, tolerance = 1e-5, label = paste(.lab, "evid 2"))
+        expect_equal(.s2$y[.s2$time == 24], .exact, tolerance = .lim, label = paste(.lab, "evid 2"))
       }
     }
   })

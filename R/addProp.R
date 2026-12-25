@@ -136,8 +136,11 @@ addCmtProp <- function(ui, prop = c("f", "lag", "dur", "rate", "ini"), cmt) {
 #'   form (only with `scale = "logit"`)
 #' @param f initial bioavailability fraction, in (0,1), for the logit
 #'   form, or NULL to leave the initial estimate unset
+#' @param f1 name of the fraction variable (only with `scale = "logit"`);
+#'   by default it is derived from the compartment (`f` plus the
+#'   compartment name).  A supplied name must not already be in the model
 #' @export
-addBioavailability <- function(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, f = 0.8) {
+addBioavailability <- function(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, f = 0.8, f1 = NULL) {
   scale <- match.arg(scale)
   # resolve both compartment arguments in this frame: the inner
   # function receives them as the symbols cmt/cmt2, so forwarding
@@ -160,7 +163,10 @@ addBioavailability <- function(ui, cmt, scale = c("log", "logit"), cmt2 = NULL, 
     cmt2 <- .cmt2v
   }
   if (scale == "logit") {
-    return(addBioavailabilityLogit(ui, cmt, cmt2, f))
+    return(addBioavailabilityLogit(ui, cmt, cmt2, f, f1 = f1))
+  }
+  if (!is.null(f1)) {
+    stop("f1 (the fraction's name) needs scale = \"logit\"", call. = FALSE)
   }
   if (!is.null(cmt2)) {
     stop(
@@ -261,12 +267,15 @@ addBioavailabilityLog <- function(ui, cmt, f = 0.8) {
 #'   \code{f<Depot>} while \code{cmt2} receives the remainder
 #' @param cmt2 optional second compartment; when supplied it receives
 #'   the remainder \code{1 - f<Depot>} (dose split)
+#' @param f1 name of the fraction variable; by default it is derived from
+#'   the compartment (`f` plus the compartment name).  A supplied name
+#'   must not already be in the model
 #' @param f initial bioavailability fraction, in (0,1), or NULL to
 #'   leave the initial estimate unset
 #' @return rxode2 ui object with the logit bioavailability applied
 #' @author Matthew L. Fidler
 #' @noRd
-addBioavailabilityLogit <- function(ui, cmt, cmt2 = NULL, f = 0.8) {
+addBioavailabilityLogit <- function(ui, cmt, cmt2 = NULL, f = 0.8, f1 = NULL) {
   # the logit is undefined at the 0/1 boundaries, so only the open
   # interval is accepted (assertNumeric's bounds are inclusive)
   checkmate::assertNumeric(f, len = 1L, any.missing = FALSE, null.ok = TRUE)
@@ -300,8 +309,15 @@ addBioavailabilityLogit <- function(ui, cmt, cmt2 = NULL, f = 0.8) {
     }
   }
   .assertNoBioavailability(.ui, if (.split) c(.cmt1, .cmt2) else .cmt1)
-  .var <- defaultCombine("f", .cmt1)
+  .var <- if (is.null(f1)) defaultCombine("f", .cmt1) else f1
+  assertVariableName(.var)
   .lvar <- paste0("logit", .var)
+  if (!is.null(f1)) {
+    # a chosen name (eg F1) can already be in the model; refuse rather
+    # than shadow it
+    assertVariableNew(.ui, .var)
+    assertVariableNew(.ui, .lvar)
+  }
   .label <- if (.split) {
     paste0("Fraction of dose absorbed from ", .cmt1, " (", .var, ")")
   } else {

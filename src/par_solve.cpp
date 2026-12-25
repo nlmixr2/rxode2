@@ -4,15 +4,20 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include "rxomp.h"
+#include "../inst/include/rxTls.h"
 #include "rxode2lincmtLink.h"
 #include <atomic>
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include <new>
+#include <exception>
+#include <stdarg.h>
 #include "strncmp.h"
 #include "timsort.h"
 #include "../inst/include/rxode2.h"
@@ -136,6 +141,115 @@ extern "C" void freeLsodaCtxPool() {
   }
   __lsodaCtxPool.clear();
 }
+// -----------------------------------------------------------------------------
+
+// -- Errors found inside the per-subject parallel loops -----------------------
+// Rf_error() longjmps; on an OpenMP worker thread that jumps onto the main
+// thread's stack and crashes R, and a C++ exception that leaves an OpenMP
+// region ends in std::terminate().  So code that runs inside the loops never
+// raises: it records the message here with rxParErrSet() (the first one wins),
+// marks the solve bad with op->badSolve, and returns.  par_solve() and
+// ind_solve() raise it with rxParErrRaise() on the main thread once the loop
+// is over -- the same text, and the same cleanup, as the in-loop error had.
+#define RXPE_NILCALL 1   // raise with Rf_errorcall(R_NilValue, ...), not Rf_error()
+#define RXPE_FREE    2   // rxSolveFreeC() first
+#define RXPE_LEN     512
+static char rxParErrMsg[RXPE_LEN];
+static int rxParErrFlags = -1;   // -1: nothing recorded
+
+extern "C" void rxParErrSet(int flags, const char *fmt, ...) R_PRINTF_FORMAT(2, 3);
+extern "C" void rxParErrSet(int flags, const char *fmt, ...) {
+#ifdef _OPENMP
+#pragma omp critical(rxParErr)
+#endif
+  {
+    if (rxParErrFlags < 0) {
+      va_list args;
+      va_start(args, fmt);
+      vsnprintf(rxParErrMsg, RXPE_LEN, fmt, args);
+      va_end(args);
+      rxParErrFlags = flags;
+    }
+  }
+  int bad = 1;
+#pragma omp atomic write
+  op_global.badSolve = bad;
+}
+
+// rxode2lincmt's solve-error recorder (.rxode2ptrs() element
+// "rxode2LinCmtSolveErr", found by name): any thread, raised after the loop.
+extern "C" void rxode2LinCmtSolveErr(const char *msg) {
+  rxParErrSet(RXPE_FREE, "%s", msg);
+}
+
+// Called from a catch (...) in a loop: records what was thrown.
+extern "C" void rxParCatch(void) {
+  try {
+    throw;
+  } catch (const std::bad_alloc &) {
+    rxParErrSet(RXPE_FREE, "%s", "not enough memory while solving (std::bad_alloc)");
+  } catch (const std::exception &e) {
+    rxParErrSet(RXPE_FREE, "the solver stopped with a C++ exception: %s", e.what());
+  } catch (...) {
+    rxParErrSet(RXPE_FREE, "%s", "the solver stopped with an unknown C++ exception");
+  }
+}
+
+// Forget a message nobody raised (a caller that does its own loop).
+extern "C" void rxParErrClear(void) {
+  rxParErrFlags = -1;
+}
+
+// Main thread, outside the loops.
+extern "C" void rxParErrRaise(void) {
+  if (rxParErrFlags < 0) return;
+  int flags = rxParErrFlags;
+  char msg[RXPE_LEN];
+  memcpy(msg, rxParErrMsg, RXPE_LEN);
+  rxParErrFlags = -1;
+  freeLsodaCtxPool();
+  if (flags & RXPE_FREE) rxSolveFreeC();
+  if (flags & RXPE_NILCALL) (Rf_errorcall)(R_NilValue, "%s", msg);
+  (Rf_error)("%s", msg);
+}
+// Outside every parallel region only (a caller's own loop raises after it ends).
+static inline void rxParErrRaiseSerial(void) {
+  if (!omp_in_parallel()) rxParErrRaise();
+}
+// A subject that stopped with a recorded error: its output is NA and it is
+// marked failed, so a caller that does not raise the error itself (a parallel
+// ind_solve() driver) still sees the failure.  ind->solve and ind->rc are the
+// subject's own, set at solve setup.
+static inline void rxParSubjectFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
+  if (ind->solve != NULL) {
+    for (int j = rxEffNeq(ind, op) * (ind->n_all_times); j--;) ind->solve[j] = NA_REAL;
+  }
+  if (ind->rc != NULL) ind->rc[0] = -2019;
+  int bad = 1;
+#pragma omp atomic write
+  op->badSolve = bad;
+}
+// Test hook (rxTestParFail): 1 = every lsoda_prepare() fails, 2 = it throws a
+// std::bad_alloc, 3 = it calls the recorder _rxTestSolveErrHook() bound and the
+// solve goes on, 4 = every subject in RX_PAR_SUBJECT() throws a std::bad_alloc,
+// 5 = as 4, and a GPU timeline launch fails too.
+static int rxTestParFailMode = 0;
+extern "C" SEXP _rxTestParFail(SEXP modeS) {
+  rxTestParFailMode = Rf_asInteger(modeS);
+  return R_NilValue;
+}
+static inline void rxParTestThrow(void) {
+  if (rxTestParFailMode == 4 || rxTestParFailMode == 5) throw std::bad_alloc();
+}
+// Subject `id` of a loop: nothing it throws may leave the OpenMP region.
+#define RX_PAR_SUBJECT(rx_, op_, id_, ...)                       \
+  try {                                                          \
+    rxParTestThrow();                                            \
+    __VA_ARGS__                                                  \
+  } catch (...) {                                                \
+    rxParCatch();                                                \
+    rxParSubjectFailed(&((rx_)->subjects[(id_)]), (op_));        \
+  }
 // -----------------------------------------------------------------------------
 
 // -- Per-thread Fortran LSODA rwork/iwork pool --------------------------------
@@ -469,7 +583,16 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
+  {rxExtErrEsSsFullIi,
+   "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
+   "equal to its interval (ii) are not supported; use first-order sensitivities"},
+  {rxExtErrEsLagHist,
+   "forward sensitivities of an alag() that reads the dose history (tad(), tlast(), podo(), dosenum(), ...) "
+   "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged dose's record time and its arrival; "
+   "use eventSens = \"fd\""},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
+  {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
+  {rxExtErrAdjSsLag, "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time (an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no
@@ -515,6 +638,11 @@ extern int ssNotConv_global;
 extern int lsAdjFallback_global;
 extern int lsAdjFlag_global;
 extern int lsAdjUnver_global;
+// A caller's own full-length copy of the state, which rxDydtState() keeps as is
+// (it cannot tell a full-length temporary from an ODE-length work vector).
+static thread_local const double *rxDydtFullHint = NULL;
+static thread_local int rxDydtFullHintN = 0;
+
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
 void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
@@ -524,7 +652,13 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   rxMemAssign(fixed, out, neq[0], 0.0);
   int doSS = ind->doSS;
   ind->doSS = adv;
+  const double *hint = rxDydtFullHint;
+  int hintN = rxDydtFullHintN;
+  rxDydtFullHint = yc.data();
+  rxDydtFullHintN = neq[0];
   dydt(neq, t, yc.data(), out.data());
+  rxDydtFullHint = hint;
+  rxDydtFullHintN = hintN;
   ind->doSS = doSS;
 }
 
@@ -921,8 +1055,8 @@ extern "C" int compareFactorVal(int val,
 // steady-state / single-interval solvers (solveWith1Pt -> _rxSolveOneInterval
 // and every *_solveWith1Pt) call `dydt` by name, so they integrated the
 // INSTALLED model: wrong states, and when that model has more states than the
-// stride, its dydt wrote past dop853's k-buffers (sized to the stride) and
-// aborted in dop853Next's R_Free(ctx.k10).  So `dydt` is a dispatcher: to the
+// stride, its dydt wrote past dop853's stage block (sized to the stride):
+// into the next stage vector, or past the block's end.  So `dydt` is a dispatcher: to the
 // subject's model while an ind_solve() with a different model runs on this
 // thread, to the installed one otherwise (one relaxed load when none does).
 static t_dydt dydt_global = NULL;
@@ -932,11 +1066,35 @@ static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
 static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
+// ind_solve_peer(): the output function and the dosing-modifier table of the model being solved when that
+// is not the installed one.  rxPeerFnsTls is read by iniSubject() (par_solve.h) for the subject's ind->fns.
+// thread_local, like the dydt switch: another thread's solve of another model is not touched.
+static thread_local t_calc_lhs rxCalcLhsSwap = NULL;
+thread_local rx_fn_pointers *rxPeerFnsTls = NULL;
+// the lhs row of a peer wider than the pool's, read by _setIndPointersByThread() (rxData.cpp)
+thread_local double *rxPeerLhsTls = NULL;
+// the splitBolus() targets of the model being solved (a peer's own: the tangent compartments of an adjoint model are no
+// targets of the model that sized the pool), read where the solve expands a translated dose or finds the companions of a
+// steady-state dose; the solve's own (rx->splitBolus) when no peer is being solved
+static thread_local bool rxPeerSplitOn = false;
+static thread_local const int *rxPeerSplit = NULL;
+static thread_local int rxPeerSplitN = 0;
+#define RX_SPLIT_BOLUS(rx) (rxPeerSplitOn ? rxPeerSplit : (rx)->splitBolus)
+#define RX_SPLIT_BOLUS_N(rx) (rxPeerSplitOn ? rxPeerSplitN : (rx)->splitBolusN)
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
+// the solve layout of a peer (ind_solve_impl()): {blkN, blkMax} for ros4, an rxLsodaLay for liblsoda (prja.c)
+thread_local const int *rxRos4LayTls = NULL;
+extern "C" __thread const rxLsodaLay *rxLsodaLayTls;
 static void rxDydtSwapReset(void) {
   rxDydtLlsSwap = NULL;
+  rxLsodaLayTls = NULL;
+  rxRos4LayTls = NULL;
+  rxCalcLhsSwap = NULL;
+  rxPeerFnsTls = NULL;
+  rxPeerLhsTls = NULL;
+  rxDydtFullHint = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -944,12 +1102,68 @@ static void rxDydtSwapReset(void) {
   rxDydtLsodaSwap = NULL;
 }
 
+// A model with linCmt() compartments AND ODE states (numLin > 0, linOffset ODE
+// states first) reads the whole state vector, linCmt amounts included, whatever
+// the model uses them for.  liblsoda/lsoda integrate in the subject's own
+// full-length row, whose linCmt tail holds the amounts at the start of the
+// interval (ind->linCmtAlast, set by preSolve()).  Every other method steps a
+// work vector of the ODE states only, so the model read past its end: out of
+// bounds (heap-buffer-overflow in dop853's hinit and the boost/rk4s/implicit
+// stages) and, when the model uses such an amount, a wrong or non-reproducible
+// result.  A vector that is not one of the subject's full-length buffers is
+// completed here with the interval-start tail, the values liblsoda reads.
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A,
+                                    int nAll) {
+  if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= nAll) return true;
+  if (ind->solve != NULL && ind->n_all_times > 0) {
+    const double *lo = ind->solve;
+    const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
+    if (A >= lo && A < hi) return true;
+  }
+  return false;
+}
+
+// The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
+// (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
+// full-length copy.  The layout is the solved model's: its rxEffNeq() states,
+// the last op->neq - op->linOffset of them the linCmt tail, the same split the
+// drivers step (neqOde) and preSolve() fills, so an ind_solve() peer model
+// (nlmixr2est's pool) is completed too, and under a neqOverride the ODE part
+// copied is never longer than the work vector.  A peer must share the
+// installed model's linCmt layout (its storage is the installed model's):
+// rxPeerSolvable() tells a pool which peers do.
+static double *rxDydtState(int *neq, double *A) {
+  rx_solving_options *op = &op_global;
+  if (op->numLin <= 0 || op->linOffset <= 0) return A;
+  rx_solve *rx = &rx_global;
+  rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  const int nAll = rxEffNeq(ind, op), nOde = nAll - (op->neq - op->linOffset);
+  if (nOde <= 0 || rxDydtFullVector(rx, ind, A, nAll)) return A;
+  RX_TLS_OBJ(static, std::vector<double>, full);
+  if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
+  std::copy(A, A + nOde, full.begin());
+  if (ind->linCmtAlast != NULL) {
+    std::copy(ind->linCmtAlast, ind->linCmtAlast + (nAll - nOde), full.begin() + nOde);
+  } else {
+    std::fill(full.begin() + nOde, full.begin() + nAll, 0.0);
+  }
+  return full.data();
+}
+
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
-    rxDydtSwap(neq, t, A, DADT);
+    rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
     return;
   }
-  dydt_global(neq, t, A, DADT);
+  dydt_global(neq, t, rxDydtState(neq, A), DADT);
+}
+
+// The peer model's dydt() as ind_solve() hands it to the per-subject drivers,
+// which call it directly rather than through dydt(): completed by rxDydtState()
+// like the installed model's.
+static void rxDydtSwapState(int *neq, double t, double *A, double *DADT) {
+  rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -967,8 +1181,28 @@ t_calc_jac calc_jac = NULL;
 // read by ros4's block solve (ros4block.h)
 int rxRos4BlkN = 0;
 int rxRos4BlkMax = 0;
+// a peer's layout (rx_peer_fns state), built and cached in rxData.cpp; the dense layout of any other model
+extern "C" {
+  const void *rxSensLayPeer(const char *const *state, int nState);
+  const rxLsodaLay *rxSensLayLsoda(const void *lay);
+  const int *rxSensLayRos4(const void *lay);
+}
+static const rxLsodaLay rxLsodaNoLay = {0, 0, NULL, NULL, NULL};
+static const int rxRos4NoLay[2] = {0, 0};
 
-t_calc_lhs calc_lhs = NULL;
+t_calc_lhs calc_lhs_global = NULL;   // the installed model's per-record output function
+
+// The per-record output function (updateSolve's firing point of evid_(), the steady-state, adjoint and
+// dense-output replays all call it by this name).  ind_solve_peer() routes it to the model that is being
+// solved when that is not the installed one; the switch is thread_local, so another thread's solve of
+// another model is not touched.
+void calc_lhs(int cSub, double t, double *A, double *lhs) {
+  if (rxCalcLhsSwap != NULL) {
+    rxCalcLhsSwap(cSub, t, A, lhs);
+    return;
+  }
+  calc_lhs_global(cSub, t, A, lhs);
+}
 
 // Event ("jump") sensitivities: model-generated total-derivative functions for
 // the modeled alag / F fractions (resolved by name from the model lib, like
@@ -983,35 +1217,42 @@ t_dF dF = NULL;
 // state count and first-order sensitivity-parameter count (sens compartment for
 // state k / param p is nState + p*nState + k).
 int _rxEsActive = 0;
+// Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
+// The shape's owners are _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
+// rxSolve() set the dims) and the model whose jump tables are installed (dydtEs); a direct ind_solve() caller solving
+// another model leaves the shape installed, and its dims must not act on that model's compartments.
+thread_local int _rxEsForeign = 0;
 int _rxEsNState = 0;
 int _rxEsNParam = 0;
 int _rxEsNParam2 = 0;
+// The ss markers below, and the table of armed ss doses after them, are per thread: they follow the subject a thread solves,
+// so subjects on different threads (or one after another) do not overwrite each other's armed stops.
 // Marker (cmt of a modeled-dur ss observation-window infusion) for the forward
 // eventSens "jump" fix: solveSSinf re-expresses a modeled dur() ss infusion as a
 // fixed-rate one, whose classic INF_RATE off does NOT remove the sensitivity
 // forcing nor apply the moving-boundary jump.  handleSS sets this (only when
 // _rxEsActive) so handle_evid runs the MODEL_DUR_OFF sens logic at that off; -1
 // = inactive.  Primal-only solves never set it, so they are byte-identical.
-int _esSSDurOffCmt = -1;
+thread_local int _esSSDurOffCmt = -1;
 // Same marker for a modeled RATE() ss infusion (moving boundary tau2=tau1+F*amt/
 // rate(p)); handle_evid runs the MODEL_RATE_OFF sens logic at the re-expressed off.
-int _esSSRateOffCmt = -1;
+thread_local int _esSSRateOffCmt = -1;
 // Same marker for a fixed-RATE ss infusion whose stop F moves (stop = t0 + F*D,
 // D = amt/rate): handleSS arms cmt, the raw duration D and the start t0; the
 // non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
-int _esSSFOffCmt = -1;
-int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
-double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
-double _esSSFDur = 0.0;
-double _esSSFT0 = 0.0;
-int _esSSOffN = 0;   // pushed offs the armed marker still applies to
+thread_local int _esSSFOffCmt = -1;
+thread_local int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
+thread_local double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
+thread_local double _esSSFDur = 0.0;
+thread_local double _esSSFT0 = 0.0;
+thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies to
 // extra-dose indices [_esSSIdx0, _esSSIdx1) handleSS pushed for the armed ss dose;
 // only those records carry its sensitivity forcing and jumps
-int _esSSIdx0 = 0;
-int _esSSIdx1 = 0;
+thread_local int _esSSIdx0 = 0;
+thread_local int _esSSIdx1 = 0;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
-double _esSSF = 0.0;
-double *_esSSdF = NULL;
+thread_local double _esSSF = 0.0;
+thread_local double *_esSSdF = NULL;
 
 // The markers above are the live copy of one armed ss dose.  An ss = 2 dose keeps
 // the previous regimen's pending stops, so each armed dose is kept in this table
@@ -1021,11 +1262,76 @@ typedef struct {
   int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
   double amt, fdur, ft0, f;
 } esSSReg;
-static esSSReg _esSSReg[ES_SS_NREG];
-static int _esSSRegN = 0;
-static int _esSSActive = -1;
-static double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
-static int _esSSdFAllN = 0;
+static thread_local esSSReg _esSSReg[ES_SS_NREG];
+static thread_local int _esSSRegN = 0;
+static thread_local int _esSSActive = -1;
+// ES_SS_NREG rows of _rxEsNParam (p, n of them per row), freed when the thread exits
+// (an OpenMP worker retired by a new thread count would otherwise leak it)
+struct esSSdFAllT {
+  double *p = NULL;
+  int n = 0;
+  ~esSSdFAllT() { free(p); }
+};
+RX_TLS_OBJ(static, esSSdFAllT, _esSSdFAllS);
+// R_unload_rxode2: no thread exiting after the unload runs this library's deleters (rxTls.h)
+extern "C" void rxTlsUnloadC(void) { rxTlsUnload(); }
+
+// A lagged ss dose reads alag() once, at its record (handleSS()): the lag jumps
+// of its cycle and of the records it pushes read d(alag)/dp there too, not at
+// the cycle clock, a stop record or a pushed time (rxode2#2476).  Live while
+// handleSS() runs; then kept per dose for its pushed records [idx0, idx1),
+// keyed by the subject and the first pushed record's time.
+typedef struct {
+  int id, idx0, idx1;
+  double t0, t;
+} esSSLagRegT;
+static thread_local esSSLagRegT _esSSLagReg[ES_SS_NREG];
+static thread_local int _esSSLagRegN = 0;
+static thread_local int _esSSLagOn = 0;
+static thread_local double _esSSLagT = 0.0;
+
+extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t) {
+  if (_esSSLagOn) return _esSSLagT;
+  if (ind->idx >= 0) return t;
+  int i = -1 - ind->idx;
+  if (i >= ind->extraDoseN[0]) return t;
+  for (int j = _esSSLagRegN; j--;) {
+    esSSLagRegT *r = &_esSSLagReg[j];
+    if (r->id == ind->id && i >= r->idx0 && i < r->idx1 &&
+        ind->extraDoseTime[r->idx0] == r->t0) return r->t;
+  }
+  return t;
+}
+
+// Arms the live time for the rest of handleSS(); registers the pushed records on exit
+struct esSSLagScope {
+  rx_solving_options_ind *ind;
+  int extraN0;
+  bool on = false;
+  esSSLagScope(rx_solving_options_ind *i, int n0) : ind(i), extraN0(n0) {}
+  void arm(double t) {
+    on = true;
+    _esSSLagOn = 1;
+    _esSSLagT = t;
+  }
+  ~esSSLagScope() {
+    if (!on) return;
+    _esSSLagOn = 0;
+    int n1 = ind->extraDoseN[0];
+    if (n1 <= extraN0) return;
+    // a full table drops the oldest dose
+    if (_esSSLagRegN == ES_SS_NREG) {
+      memmove(_esSSLagReg, _esSSLagReg + 1, (ES_SS_NREG - 1) * sizeof(esSSLagRegT));
+      _esSSLagRegN--;
+    }
+    esSSLagRegT *r = &_esSSLagReg[_esSSLagRegN++];
+    r->id = ind->id;
+    r->idx0 = extraN0;
+    r->idx1 = n1;
+    r->t0 = ind->extraDoseTime[extraN0];
+    r->t = _esSSLagT;
+  }
+};
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
@@ -1040,14 +1346,15 @@ extern "C" void _esSSClear(int keep) {
       if (_esSSReg[j].offN <= 0) continue;
       if (k != j) {
         _esSSReg[k] = _esSSReg[j];
-        if (_esSSdFAll != NULL && np > 0) {
-          memcpy(_esSSdFAll + k * np, _esSSdFAll + j * np, np * sizeof(double));
+        if (_esSSdFAllS.p != NULL && np > 0) {
+          memcpy(_esSSdFAllS.p + k * np, _esSSdFAllS.p + j * np, np * sizeof(double));
         }
       }
       k++;
     }
   }
   _esSSRegN = k;
+  if (!keep) _esSSLagRegN = 0;
   esSSLiveClear();
 }
 
@@ -1076,7 +1383,7 @@ extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
     _esSSFOffCmt = r->fCmt; _esSSDDurOffCmt = r->ddurCmt;
     _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1;
     _esSSAmt = r->amt; _esSSFDur = r->fdur; _esSSFT0 = r->ft0; _esSSF = r->f;
-    _esSSdF = _esSSdFAll + j * _rxEsNParam;
+    _esSSdF = _esSSdFAllS.p + j * _rxEsNParam;
     _esSSActive = j;
     return 1;
   }
@@ -1104,58 +1411,67 @@ static inline int esSSCountOffs(rx_solving_options_ind *ind, int cmt, int extraN
   for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
     int w, c, w100, wI, w0;
     getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
-    if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
+    // a -0 stop is a window of an f() = 0 fixed duration (ssInfDurRates())
+    if (c == cmt && std::signbit(ind->extraDoseDose[j])) n++;
   }
   return n;
 }
 
 // Make room for one more armed ss dose with np-wide dF rows; 0 on failure.
 static inline int esSSRegReserve(int np) {
-  if (_esSSdFAllN != np) {
+  if (_esSSdFAllS.n != np) {
     // the rows are np wide: a new width starts an empty table
-    double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
+    double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAllS.p,
                                          (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
     if (tmp == NULL) return 0;
-    _esSSdFAll = tmp;
-    _esSSdFAllN = np;
+    _esSSdFAllS.p = tmp;
+    _esSSdFAllS.n = np;
     _esSSRegN = 0;
   }
   // a full table drops the oldest armed dose
   if (_esSSRegN == ES_SS_NREG) {
     memmove(_esSSReg, _esSSReg + 1, (ES_SS_NREG - 1) * sizeof(esSSReg));
-    memmove(_esSSdFAll, _esSSdFAll + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
+    memmove(_esSSdFAllS.p, _esSSdFAllS.p + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
     _esSSRegN--;
   }
   return 1;
 }
 
-// Fill dFr with the cmt row of dF/dp (zero without dF); 0 on failure.
-static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *dFr) {
+// Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
+static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                             double *yp, double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   for (int p = 0; p < np; p++) dFr[p] = 0.0;
   if (dF == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
-  dF(id, xout, yp, fb);
+  {
+    ssFAtLag atLag(ind);
+    dF(id, tF, yp, fb);
+  }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+  esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
   free(fb);
   return 1;
 }
 
-static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
-                             int extraN0, double dur, double t0, double xout,
-                             double *yp) {
-  if (!_rxEsActive) return;
+// Returns the index it registered the dose at, -1 when it registered none.
+static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
+                            int extraN0, double dur, double t0, double xout,
+                            double *yp) {
+  if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
   int n = esSSCountOffs(ind, cmt, extraN0);
-  if (n == 0) return;
+  if (n == 0) return -1;
   int np = _rxEsNParam;
-  if (!esSSRegReserve(np)) return;
+  if (!esSSRegReserve(np)) return -1;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
-  if (!esSSFilldF(id, cmt, xout, yp, _esSSdFAll + k * np)) return;
-  double f = getAmt(ind, id, cmt, 1.0, xout, yp);
+  // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
+  double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
+  double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
@@ -1163,11 +1479,87 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
-  r->amt = ind->curDoseS[cmt];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
+  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
-  r->ft0 = t0;
+  // a lagged fixed duration's windows read f() at its lagged start, as above
+  r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
   _esSSRegN++;
+  return k;
+}
+
+// Whether the cmt row (n values from off) of the derivative table fn, read at tF, is nonzero.
+static inline int esSSFullIiRowMoves(rx_solving_options_ind *ind, t_dF fn, size_t size,
+                                     size_t off, int n, int id, double tF, double *yp) {
+  if (fn == NULL || n <= 0) return 0;
+  double *b = (double*) rxMemCalloc(fixed, size, sizeof(double));
+  if (b == NULL) return 1;
+  {
+    ssFAtLag atLag(ind);
+    fn(id, tF, yp, b);
+  }
+  int ret = 0;
+  for (int k = 0; k < n && !ret; k++) ret = b[off + k] != 0.0;
+  free(b);
+  return ret;
+}
+
+// Whether f() of cmt has a nonzero first (dFr, np values), second or third derivative at tF.
+static inline int esSSFullIiFMoves(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                                   double *yp, const double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, n3 = _rxEsNParam3;
+  if (cmt < 0 || cmt >= ns) return 0;
+  for (int p = 0; p < np; p++) if (dFr[p] != 0.0) return 1;
+  size_t n12 = (size_t)np * np2;
+  return esSSFullIiRowMoves(ind, d2FEs, (size_t)ns * n12, cmt * n12, (int)n12, id, tF, yp) ||
+    esSSFullIiRowMoves(ind, d3FEs, _esEv3Size(ns, np, n3), (size_t)cmt * n3, n3, id, tF, yp);
+}
+
+// A steady-state data-duration infusion whose duration equals its interval runs as a
+// constant rate R (handleSSinf8): turn on its forcing (R/F)*dF/dp, with f() read at tF
+// as armSSOffs() reads it, before it reaches steady state (rxode2#2299); higher orders
+// are refused.  Fills f and dFr (np values); 0 when there is no forcing to add.
+static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt, int neq0,
+                                    double tF, double R, double *yp, double *IR, double *f,
+                                    double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) {
+    rxSolverFail(ind);  // out of memory: fail rather than drop the forcing
+    return 0;
+  }
+  // the constant rate opens no second-order window: refuse, before adding anything,
+  // when this compartment's f() moves with a parameter
+  if (_rxEsNParam2 > 0 && esSSFullIiFMoves(ind, id, cmt, tF, yp, dFr)) {
+    rxErrSetExt(ind, rxExtErrEsSsFullIi);
+    return 0;
+  }
+  *f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  if (*f == 0.0) return 0;
+  for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += (R / *f) * dFr[p];
+  return 1;
+}
+
+// Owns the dF/dp row of a dur = ii infusion for the rest of handleSS()
+struct esSSFullIiBuf {
+  double *p = NULL;
+  ~esSSFullIiBuf() { free(p); }
+};
+
+// Arm the pushed stop of that infusion so it removes the same forcing: the
+// registered row and F are the ones esSSFullIiForceOn() added.  A stop that cannot
+// be armed would leave the forcing on, so the subject fails instead.
+static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
+                                 double dur, double t0, double xout, double *yp, double f,
+                                 const double *dFr) {
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  if (k < 0) {
+    rxSolverFail(ind);
+    return;
+  }
+  _esSSReg[k].f = f;
+  memcpy(_esSSdFAllS.p + k * _rxEsNParam, dFr, _rxEsNParam * sizeof(double));
 }
 
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
@@ -1195,6 +1587,13 @@ int _rxEsUseCalcJac = 0;
 // pairs per state; _rxEsSymTab[p * nParam2 + q] is the kept pair's ordinal (-1 dropped).
 int _rxEsSym = 0;
 const int *_rxEsSymTab = NULL;
+// A pruned second-order block (first order dense): _rxEsI2[o * nState + k] is the
+// compartment of (kept pair o, state k), -1 for a pruned state; _rxEsI2Need is
+// the compartment count through it and _rxEsI2Ns its state count.  NULL: the
+// stride-nState pair layout.
+const int *_rxEsI2 = NULL;
+int _rxEsI2Need = 0;
+int _rxEsI2Ns = 0;
 int _rxEsPrN = 0;
 const int *_rxEsPrOff = NULL;
 const int *_rxEsPrCmt = NULL;
@@ -1203,6 +1602,7 @@ typedef struct rxEsPrEntry {
   std::string prefix;
   int n;
   std::vector<int> sym; // empty: full grid; else the kept-pair count, then the table (see _rxEsSym)
+  std::vector<int> i2;  // empty: stride layout; else the pruned second-order map (see _rxEsI2)
   std::vector<int> off, cmt;
 } rxEsPrEntry;
 static std::vector<rxEsPrEntry*> _rxEsPrReg;
@@ -1214,12 +1614,33 @@ static rxEsPrEntry *_rxEsPrFind(const char *prefix) {
   return NULL;
 }
 
+static void _rxEsI2Install(const rxEsPrEntry *e) {
+  _rxEsI2 = NULL;
+  _rxEsI2Need = 0;
+  _rxEsI2Ns = 0;
+  if (e == NULL || e->i2.empty()) return;
+  _rxEsI2 = e->i2.data();
+  _rxEsI2Ns = (int)(e->i2.size() / e->sym[0]);
+  for (size_t i = 0; i < e->i2.size(); i++) {
+    if (e->i2[i] >= _rxEsI2Need) _rxEsI2Need = e->i2[i] + 1;
+  }
+}
+
 static void _rxEsPrInstall(const rxEsPrEntry *e) {
-  _rxEsPrN = (e == NULL) ? 0 : e->n;
-  _rxEsPrOff = (e == NULL || e->n == 0) ? NULL : e->off.data();
-  _rxEsPrCmt = (e == NULL || e->n == 0) ? NULL : e->cmt.data();
-  _rxEsSym = (e == NULL || e->sym.empty()) ? 0 : e->sym[0];
-  _rxEsSymTab = (e == NULL || e->sym.empty()) ? NULL : e->sym.data() + 1;
+  _rxEsI2Install(e);
+  if (e == NULL) {
+    _rxEsPrN = 0;
+    _rxEsPrOff = NULL;
+    _rxEsPrCmt = NULL;
+    _rxEsSym = 0;
+    _rxEsSymTab = NULL;
+    return;
+  }
+  _rxEsPrN = e->n;
+  _rxEsPrOff = (e->n == 0) ? NULL : e->off.data();
+  _rxEsPrCmt = (e->n == 0) ? NULL : e->cmt.data();
+  _rxEsSym = e->sym.empty() ? 0 : e->sym[0];
+  _rxEsSymTab = e->sym.empty() ? NULL : e->sym.data() + 1;
 }
 
 // off/cmt form a valid layout: off[0] == 0, nondecreasing, off[n] == nc.
@@ -1231,20 +1652,23 @@ static bool _rxEsPrValid(const int *o, int n, int nc) {
   return true;
 }
 
-static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc, const std::vector<int> &sym) {
-  return e != NULL && e->n == n && e->sym == sym && e->off == std::vector<int>(o, o + n + 1) &&
+static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc, const std::vector<int> &sym,
+                        const std::vector<int> &i2) {
+  return e != NULL && e->n == n && e->sym == sym && e->i2 == i2 && e->off == std::vector<int>(o, o + n + 1) &&
     e->cmt == std::vector<int>(c, c + nc);
 }
 
 // Append a new registry entry (n = 0 is dense), built fully before it is
 // published; NULL when out of memory.
-static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc, const std::vector<int> &sym) {
+static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc, const std::vector<int> &sym,
+                               const std::vector<int> &i2) {
   rxEsPrEntry *ne = NULL;
   try {
     ne = new rxEsPrEntry();
     ne->prefix = p;
     ne->n = n;
     rxMemAssign(fixed, ne->sym, sym.begin(), sym.end());
+    rxMemAssign(fixed, ne->i2, i2.begin(), i2.end());
     if (n > 0) {
       rxMemAssign(fixed, ne->off, o, o + n + 1);
       rxMemAssign(fixed, ne->cmt, c, c + nc);
@@ -1257,11 +1681,21 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
 }
 
 // The symmetric-grid table from R (kept-pair count, then the table); empty = full grid.
-// Fills sym; false when out of memory.
-static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym) {
+// A list(table, map) also carries a pruned second-order map (see _rxEsI2).
+// Fills sym and i2; false when out of memory.
+static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym, std::vector<int> &i2) {
+  SEXP mapS = R_NilValue;
+  if (TYPEOF(symS) == VECSXP && Rf_length(symS) == 2) {
+    mapS = VECTOR_ELT(symS, 1);
+    symS = VECTOR_ELT(symS, 0);
+  }
   if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
     try {
       rxMemAssign(fixed, sym, INTEGER(symS), INTEGER(symS) + Rf_length(symS));
+      // one entry per (kept pair, state)
+      if (TYPEOF(mapS) == INTSXP && Rf_length(mapS) > 0 && Rf_length(mapS) % sym[0] == 0) {
+        rxMemAssign(fixed, i2, INTEGER(mapS), INTEGER(mapS) + Rf_length(mapS));
+      }
     } catch (...) {
       return false;
     }
@@ -1271,10 +1705,11 @@ static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym) {
 
 // Install a dense layout; a known pruned or differently-symmetric prefix gets
 // a dense entry so later lookups see it.  false when out of memory.
-static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym) {
-  bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym);
+static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym,
+                                const std::vector<int> &i2) {
+  bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym || e->i2 != i2);
   if (add) {
-    e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
+    e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym, i2);
     if (e == NULL) return false;
   }
   _rxEsPrInstall(e);
@@ -1284,17 +1719,17 @@ static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector
 // Register and install; returns an error message or NULL.  Keeps the vector
 // local so no (Rf_error) long-jumps past its destructor.
 static const char *_rxEsPrSet(const char *p, SEXP off, SEXP cmt, SEXP symS) {
-  std::vector<int> sym;
-  if (!_rxEsSymFromSEXP(symS, sym)) return "[eventSensSetPruned]: out of memory";
+  std::vector<int> sym, i2;
+  if (!_rxEsSymFromSEXP(symS, sym, i2)) return "[eventSensSetPruned]: out of memory";
   rxEsPrEntry *e = _rxEsPrFind(p);
   if (Rf_isNull(off)) {
-    return _rxEsPrInstallDense(p, e, sym) ? NULL : "[eventSensSetPruned]: out of memory";
+    return _rxEsPrInstallDense(p, e, sym, i2) ? NULL : "[eventSensSetPruned]: out of memory";
   }
   int n = Rf_length(off) - 1, nc = Rf_length(cmt);
   const int *o = INTEGER(off), *c = INTEGER(cmt);
   if (!_rxEsPrValid(o, n, nc)) return "[eventSensSetPruned]: bad layout";
-  if (!_rxEsPrSame(e, o, n, c, nc, sym)) {
-    e = _rxEsPrAdd(p, o, n, c, nc, sym);
+  if (!_rxEsPrSame(e, o, n, c, nc, sym, i2)) {
+    e = _rxEsPrAdd(p, o, n, c, nc, sym, i2);
     if (e == NULL) return "[eventSensSetPruned]: out of memory";
   }
   _rxEsPrInstall(e);
@@ -1343,6 +1778,9 @@ t_dDur dDurQEs = NULL;
 t_dLag dMtEs = NULL;
 t_DUR durEsFn = NULL;
 t_dydt dydtEs = NULL;
+// The model the installed shape belongs to, by its dydt (rxode2EventSensLoad()); NULL is the installed model, as
+// rxSolve() sets the dims for the model it solves.  Kept apart from dydtEs, which rxUpdateFuns() rewrites.
+static t_dydt _rxEsOwner = NULL;
 
 extern "C" SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2) {
   _rxEsActive = INTEGER(active)[0];
@@ -1380,6 +1818,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   const char *s_DUR = CHAR(STRING_ELT(trans, 17));
   char nm[300];
   dydtEs = (t_dydt) R_GetCCallable(lib, s_dydt);
+  _rxEsOwner = dydtEs;
   durEsFn = (t_DUR) R_GetCCallable(lib, s_DUR);
   snprintf(nm, 300, "%sdLag", prefix);  dLagEs  = (t_dLag)  R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdF", prefix);    dF      = (t_dF)    R_GetCCallable(lib, nm);
@@ -1443,7 +1882,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455333  /* "rES3" */
+#define RX_ES_SHAPE_MAGIC 0x72455334  /* "rES4" */
 
 typedef struct rxEsShape {
   unsigned int magic;
@@ -1459,6 +1898,9 @@ typedef struct rxEsShape {
   const int *prCmt;
   int sym;
   const int *symTab;
+  const int *i2;
+  int i2Need;
+  int i2Ns;
   t_dydt dydtEs;
   t_DUR durEsFn;
   t_dLag dLagEs;
@@ -1475,6 +1917,7 @@ typedef struct rxEsShape {
   t_dDur d2DurEs;
   t_dDur dDurQEs;
   t_dLag dMtEs;
+  t_dydt owner;
 } rxEsShape;
 
 // Bytes a caller must allocate for one saved shape.
@@ -1502,6 +1945,9 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.prCmt = _rxEsPrCmt;
   s.sym = _rxEsSym;
   s.symTab = _rxEsSymTab;
+  s.i2 = _rxEsI2;
+  s.i2Need = _rxEsI2Need;
+  s.i2Ns = _rxEsI2Ns;
   s.dydtEs = dydtEs;
   s.durEsFn = durEsFn;
   s.dLagEs = dLagEs;
@@ -1518,6 +1964,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.d2DurEs = d2DurEs;
   s.dDurQEs = dDurQEs;
   s.dMtEs = dMtEs;
+  s.owner = _rxEsOwner;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1546,6 +1993,9 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   _rxEsPrCmt = s.prCmt;
   _rxEsSym = s.sym;
   _rxEsSymTab = s.symTab;
+  _rxEsI2 = s.i2;
+  _rxEsI2Need = s.i2Need;
+  _rxEsI2Ns = s.i2Ns;
   dydtEs = s.dydtEs;
   durEsFn = s.durEsFn;
   dLagEs = s.dLagEs;
@@ -1562,6 +2012,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   d2DurEs = s.d2DurEs;
   dDurQEs = s.dDurQEs;
   dMtEs = s.dMtEs;
+  _rxEsOwner = s.owner;
   return 1;
 }
 
@@ -1615,6 +2066,9 @@ extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsUseCalcJac = 0;
   _rxEsSym = 0;
   _rxEsSymTab = NULL;
+  _rxEsI2 = NULL;
+  _rxEsI2Need = 0;
+  _rxEsI2Ns = 0;
 }
 
 // R .Call wrappers around the entry points above, so the R side
@@ -1632,6 +2086,7 @@ extern "C" SEXP _rxode2_eventSensLoadFull(SEXP trans, SEXP active, SEXP nState,
 extern "C" SEXP _rxode2_eventSensSetDims(SEXP active, SEXP nState, SEXP nParam,
                                          SEXP nParam2, SEXP nParam3,
                                          SEXP useCalcJac) {
+  _rxEsOwner = NULL; // rxSolve()'s dims, for the model it installs
   rxode2EventSensSetDims(INTEGER(active)[0], INTEGER(nState)[0],
                          INTEGER(nParam)[0], INTEGER(nParam2)[0],
                          INTEGER(nParam3)[0], INTEGER(useCalcJac)[0]);
@@ -1837,8 +2292,8 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
-  if (c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
-      rxDydtSwap != NULL) {
+  if ((c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
+       rxDydtSwap != NULL) || c_dydt == rxDydtSwapState) {
     c_dydt = rxDydtSwap;
   }
   if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
@@ -1850,6 +2305,160 @@ static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
 static inline int rxLsodaJtFor(void) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtLsodaSwap != NULL) return 2;
   return global_jt;
+}
+
+extern "C" int getRxBandMl();
+extern "C" int getRxBandMu();
+extern "C" int getRxBandN();
+
+// Bands of single models (rxSetModelBand()), keyed by the model's dydt entry
+// point, so a peer that an ind_solve() swap installs on a thread uses its own
+// band; `lib` lets rxDynUnload() drop a model's entry before its address can
+// be reused.  Written from R between solves; lookups take the mutex.
+#define RX_BAND_MODELS 64
+struct rxBandModelEntry {
+  t_dydt dydt;
+  std::string lib;
+  int ml, mu, n;
+};
+static rxBandModelEntry rxBandModels[RX_BAND_MODELS];
+static int rxBandModelsN = 0;
+static std::mutex rxBandModelsMutex;
+static std::atomic<int> rxBandModelsAny(0);
+// the registered band of the installed model (dydt_global), refreshed when
+// either changes; n = -1 when it has none
+static std::atomic<int> rxBandInstMl(-1), rxBandInstMu(-1), rxBandInstN(-1);
+// the registered band of the peer an ind_solve() swap installed on this thread
+static thread_local int rxBandSwapMl = -1, rxBandSwapMu = -1, rxBandSwapN = -1;
+
+static bool rxBandModelFind(t_dydt d, int *ml, int *mu, int *n) {
+  if (d == NULL || rxBandModelsAny.load(std::memory_order_relaxed) == 0) return false;
+  std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+  for (int i = 0; i < rxBandModelsN; i++) {
+    if (rxBandModels[i].dydt == d) {
+      *ml = rxBandModels[i].ml;
+      *mu = rxBandModels[i].mu;
+      *n = rxBandModels[i].n;
+      return true;
+    }
+  }
+  return false;
+}
+
+static void rxBandInstRefresh(void) {
+  int ml = -1, mu = -1, n = -1;
+  if (!rxBandModelFind(dydt_global, &ml, &mu, &n)) n = -1;
+  rxBandInstMl.store(ml, std::memory_order_relaxed);
+  rxBandInstMu.store(mu, std::memory_order_relaxed);
+  rxBandInstN.store(n, std::memory_order_relaxed);
+}
+
+// The peer `d` an ind_solve() installs on this thread (NULL: none) takes its
+// registered band
+static void rxBandSwapSet(t_dydt d) {
+  int ml = -1, mu = -1, n = -1;
+  if (!rxBandModelFind(d, &ml, &mu, &n)) n = -1;
+  rxBandSwapMl = ml;
+  rxBandSwapMu = mu;
+  rxBandSwapN = n;
+}
+
+static void rxBandModelRemove(int i) {
+  rxBandModels[i] = rxBandModels[rxBandModelsN - 1];
+  rxBandModels[rxBandModelsN - 1] = rxBandModelEntry();
+  rxBandModelsN--;
+}
+
+// Drop the bands of the models in `lib` (rxDynUnload())
+extern "C" void rxBandModelDrop(const char *lib) {
+  {
+    std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+    for (int i = rxBandModelsN - 1; i >= 0; i--) {
+      if (rxBandModels[i].lib == lib) rxBandModelRemove(i);
+    }
+    rxBandModelsAny.store(rxBandModelsN, std::memory_order_relaxed);
+  }
+  rxBandInstRefresh();
+}
+
+// rxBandModelDrop() for R's bulk unload of orphan models; returns how many
+// models keep a band
+extern "C" SEXP _rxode2_rxBandModelDropLib(SEXP lib) {
+  rxBandModelDrop(CHAR(STRING_ELT(lib, 0)));
+  return Rf_ScalarInteger(rxBandModelsAny.load(std::memory_order_relaxed));
+}
+
+// Register the band c(ml, mu) of the model `trans` names, for n ODE states;
+// ml < 0 drops it.  Returns whether it is registered.
+extern "C" SEXP _rxode2_rxSetModelBand(SEXP trans, SEXP mlS, SEXP muS, SEXP nS) {
+  const char *lib = CHAR(STRING_ELT(trans, 0));
+  t_dydt d = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
+  int ml = Rf_asInteger(mlS), mu = Rf_asInteger(muS), n = Rf_asInteger(nS);
+  bool ok = true;
+  {
+    std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+    int i = 0;
+    while (i < rxBandModelsN && rxBandModels[i].dydt != d) i++;
+    if (ml < 0 || mu < 0) {
+      if (i < rxBandModelsN) rxBandModelRemove(i);
+      ok = false;
+    } else if (i == rxBandModelsN && rxBandModelsN == RX_BAND_MODELS) {
+      ok = false; // full: the model keeps the dense Jacobian
+    } else {
+      if (i == rxBandModelsN) rxBandModelsN++;
+      rxBandModels[i].dydt = d;
+      rxBandModels[i].lib = lib;
+      rxBandModels[i].ml = ml;
+      rxBandModels[i].mu = mu;
+      rxBandModels[i].n = n;
+    }
+    rxBandModelsAny.store(rxBandModelsN, std::memory_order_relaxed);
+  }
+  rxBandInstRefresh();
+  return Rf_ScalarLogical(ok);
+}
+
+// The band of the model this thread solves, for a system of n ODE states:
+// a peer an ind_solve() swap installed uses its own registered band (none when
+// it has none); the installed model uses the band rxSolve() set, or else its
+// registered one
+static inline bool rxBandOf(int n, int *ml, int *mu) {
+  int bn;
+  if (rxDydtSwap != NULL || rxDydtLsodaSwap != NULL || rxDydtLlsSwap != NULL) {
+    bn = rxBandSwapN;
+    *ml = rxBandSwapMl;
+    *mu = rxBandSwapMu;
+  } else if (getRxBandN() >= 0) {
+    bn = getRxBandN();
+    *ml = getRxBandMl();
+    *mu = getRxBandMu();
+  } else {
+    bn = rxBandInstN.load(std::memory_order_relaxed);
+    *ml = rxBandInstMl.load(std::memory_order_relaxed);
+    *mu = rxBandInstMu.load(std::memory_order_relaxed);
+  }
+  return bn == n && *ml >= 0 && *mu >= 0 && *ml + *mu + 1 < n;
+}
+
+// rxBandOf() for CVODE's band matrix
+extern "C" int rxBandForCvode(int n, int *ml, int *mu) {
+  return rxBandOf(n, ml, mu) ? 1 : 0;
+}
+
+// rxBandOf(), when its LU band storage (2ml + mu + 1 rows) also fits in the
+// dense matrix's
+static inline bool rxBandFor(int n, int *ml, int *mu) {
+  return rxBandOf(n, ml, mu) && 2 * *ml + *mu + 1 <= n;
+}
+
+// DLSODA's jt with the band: 5 (banded finite difference) with iwork(1:2) =
+// ml, mu; otherwise jt unchanged
+static inline int rxLsodaBandJt(int jt, int n, int *iwork) {
+  int ml, mu;
+  if (!rxBandFor(n, &ml, &mu)) return jt;
+  iwork[0] = ml;
+  iwork[1] = mu;
+  return 5;
 }
 
 /* -----------------------------------------------------------------------
@@ -1930,6 +2539,10 @@ void rxUpdateFuns(SEXP trans){
     *s_DUR, *s_mtime, *s_assignFuns,
     *s_ME, *s_IndF;
   rxDydtSwapReset();
+  // (a longjmp out of ind_solve_peer() leaves the peer's own-compartment count in the subjects)
+  if (inds_global != NULL) for (int i = 0; i < inds_globalN; ++i) inds_global[i].cmtOwn = 0;
+  _rxEsForeign = 0;   // (a longjmp out of ind_solve() skips its restore)
+  rxPeerSplitOn = false;
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
   s_calc_jac = CHAR(STRING_ELT(trans, 4));
@@ -1958,8 +2571,9 @@ void rxUpdateFuns(SEXP trans){
     global_jt = 2;
     global_mf = 22;
   }
-  calc_lhs =(t_calc_lhs) R_GetCCallable(lib, s_calc_lhs);
+  calc_lhs_global =(t_calc_lhs) R_GetCCallable(lib, s_calc_lhs);
   dydt_global =(t_dydt) R_GetCCallable(lib, s_dydt);
+  rxBandInstRefresh();
   calc_jac =(t_calc_jac) R_GetCCallable(lib, s_calc_jac);
   // Event ("jump") sensitivity helpers: names are <prefix>dLag / <prefix>dF.
   // Derived from the prefix (trans[2]) rather than carried in the trans vector,
@@ -2054,7 +2668,7 @@ void rxUpdateFuns(SEXP trans){
 }
 
 extern "C" void rxClearFuns(){
-  calc_lhs		= NULL;
+  calc_lhs_global	= NULL;
   dydt_global		= NULL;
   calc_jac		= NULL;
   update_inis		= NULL;
@@ -2121,9 +2735,36 @@ extern "C" double getTime(int idx, rx_solving_options_ind *ind) {
   return getTime__(idx, ind, 0);
 }
 
+// The stops of modeled-rate / modeled-duration infusions that end together: a tangent copy of a window reads its own f(), rate() or
+// dur(), which gives the stop the source's expression gives to within rounding.  Stops that close within rounding are one time (the sort
+// would otherwise order them by the last bit, and a zero-length interval would separate them).
+static inline void snapModeledStops(rx_solving_options_ind *ind, int startI) {
+  std::vector<std::pair<double, int> > st;
+  for (int p = startI; p < ind->n_all_times; ++p) {
+    int raw = ind->ix[p];
+    if (raw < 0) continue;
+    int ev = ind->evid[raw];
+    if (ev < 100) continue;
+    int w, c, w100, wI, w0;
+    getWh(ev, &w, &c, &w100, &wI, &w0);
+    if (wI == EVIDF_MODEL_RATE_OFF || wI == EVIDF_MODEL_DUR_OFF) st.push_back(std::make_pair(ind->timeThread[raw], raw));
+  }
+  if (st.size() < 2) return;
+  std::sort(st.begin(), st.end());
+  double t0 = st[0].first;
+  for (size_t k = 1; k < st.size(); ++k) {
+    if (st[k].first - t0 <= 1e-13 * (fabs(t0) > 1.0 ? fabs(t0) : 1.0)) {
+      ind->timeThread[st[k].second] = t0;
+    } else {
+      t0 = st[k].first;
+    }
+  }
+}
+
 // Re-sorts ind->ix[startI..n_all_times-1] using ind->timeThread for times.
 // timeThread must be current for all raw indices at positions >= startI.
 static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
+  snapModeledStops(ind, startI);
   double *time = ind->timeThread;
   int    *evid = ind->evid;
   if (tieOrderData_global) {
@@ -2230,6 +2871,223 @@ static thread_local int _rxEvidRequeueIdx = -1;
 // the model has a push statement (rxData.cpp; flags["evid_"])
 extern "C" int rxModelEvidPush;
 
+// A deferred abort of the solve from _rxPushDose(): badSolve = bad, and the
+// flag that names the message (NULL: none) once the parallel loop has finished
+// (rxode2_df.cpp).  Returns -1.
+static inline int _rxPushAbort(rx_solving_options *op, int *flag, int bad) {
+  if (flag != NULL) {
+#pragma omp atomic write
+    *flag = bad;
+  }
+#pragma omp atomic write
+  op->badSolve = bad;
+  return -1;
+}
+
+// Grow the individual's event arrays to hold nRec more records; 0 on success, -1
+// on allocation failure.
+// NOTE: ind->solve is intentionally NOT reallocated here.  _rxPushDose can
+// be called from within the dydt callback while an ODE integrator (lsoda/dop)
+// is actively using yp = getSolve(i) = ind->solve + neq*i.  Reallocating
+// ind->solve here would free that buffer under the integrator's feet, causing
+// a use-after-free / heap corruption.  The pushed events all have future
+// times; the current solver loop uses a cached nx = n_all_times and never
+// accesses getSolve(j) for j >= nx.  The solve array is grown to the correct
+// size by rxAllocInd() at the start of the next rxSolve() call.
+static inline int _rxPushGrowEvents(rx_solving_options_ind *_ind, int nRec) {
+  if (_ind->n_all_times + nRec <= _ind->indOwnAllocN) return 0;
+  int newCap = _ind->n_all_times + nRec + EVID_EXTRA_SIZE;
+  // Every event array holds newCap+1 elements, the same invariant
+  // rxAllocInd() sets up: dose, all_times, ii and evid need the guard so the
+  // [idx+1] "plus-one" macros (setDoseP1, getDoseP1, setAllTimesP1,
+  // getAllTimesP1, getEvidP1) stay in bounds when idx == n_all_times-1, and
+  // ix and timeThread carry it so an accidental [n_all_times] read does not
+  // reach adjacent heap metadata.
+  // Each successful realloc is published on _ind straight away.  realloc()
+  // frees the old block when it moves one, so holding the new pointer in a
+  // local until every call has succeeded would leave _ind pointing at freed
+  // memory on a later failure -- and the driver loop keeps reading these
+  // arrays after the abort flag is set.
+  double *a   = (double*)realloc(_ind->all_times,  (newCap+1) * sizeof(double));
+  if (a   != NULL) _ind->all_times  = a;
+  double *d   = (double*)realloc(_ind->dose,       (newCap+1) * sizeof(double));
+  if (d   != NULL) _ind->dose       = d;
+  double *i2  = (double*)realloc(_ind->ii,         (newCap+1) * sizeof(double));
+  if (i2  != NULL) _ind->ii         = i2;
+  int    *ev2 = (int*)   realloc(_ind->evid,       (newCap+1) * sizeof(int));
+  if (ev2 != NULL) _ind->evid       = ev2;
+  int    *ix  = (int*)   realloc(_ind->ix,         (newCap+1) * sizeof(int));
+  if (ix  != NULL) _ind->ix         = ix;
+  double *tt  = (double*)realloc(_ind->timeThread, (newCap+1) * sizeof(double));
+  if (tt  != NULL) _ind->timeThread = tt;
+  if (!a || !d || !i2 || !ev2 || !ix || !tt) return -1;
+  _ind->indOwnAllocN = newCap;
+  // Zero guard elements (solve slots are grown on next rxAllocInd call)
+  memset(a + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  memset(d + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  memset(i2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  memset(ev2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
+  // ix and timeThread carry the same guard slot, so zero it here too --
+  // realloc leaves it holding whatever was in the old block
+  memset(ix + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
+  memset(tt + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
+  return 0;
+}
+
+// Grow idose to hold nDose more doses; 0 on success, -1 on allocation failure
+static inline int _rxPushGrowIdose(rx_solving_options_ind *_ind, int nDose) {
+  if (nDose <= 0 || _ind->ndoses + nDose <= _ind->idoseOwnAllocN) return 0;
+  int newCap = _ind->ndoses + nDose + EVID_EXTRA_SIZE;
+  int *id = (int*)realloc(_ind->idose, (newCap + 1) * sizeof(int));
+  if (!id) return -1;
+  memset(id + _ind->ndoses, 0, (newCap - _ind->ndoses) * sizeof(int));
+  _ind->idose          = id;
+  _ind->idoseOwnAllocN = newCap;
+  return 0;
+}
+
+// Which translated events split as a bolus (splitK), and the records (*nRec) and
+// doses (*nDose) they add.  Every eligible record splits, not just the first: a
+// lagged steady-state bolus translates to TWO splittable records (the flg 9/19
+// steady-state record and its plain flg 1 companion), and etTran.cpp splits each
+// one independently in its own post-pass.  A split bolus expands its one
+// translated event into splitBolusN-1 records, so the RECORD count is not ev.n.
+static inline void _rxPushSplitCounts(rx_solve *rx, const rx_translated_event &ev, int _cmt,
+                                      double _amt, int *splitK, int *nRec, int *nDose) {
+  if (RX_SPLIT_BOLUS(rx) != NULL && RX_SPLIT_BOLUS_N(rx) >= 2 && _cmt == RX_SPLIT_BOLUS(rx)[0]) {
+    for (int _k = 0; _k < ev.n; _k++) {
+      splitK[_k] = _rxShouldSplitTranslatedBolus(ev.evid[_k], _cmt, _amt,
+                                                 RX_SPLIT_BOLUS(rx)[0]);
+    }
+  }
+  *nDose = 0;
+  *nRec = 0;
+  for (int _k = 0; _k < ev.n; _k++) {
+    int nHere = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) - 1 : 1;
+    *nRec += nHere;
+    if (ev.isDose[_k]) *nDose += nHere;
+  }
+}
+
+// Append the translated events (split as splitK says) to the event arrays
+static inline void _rxPushAppend(rx_solving_options_ind *_ind, rx_solve *rx,
+                                 const rx_translated_event &ev, const int *splitK) {
+  for (int _k = 0; _k < ev.n; _k++) {
+    int splitStart = splitK[_k] ? 1 : 0;
+    int splitEnd = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) : 1;
+    for (int _s = splitStart; _s < splitEnd; _s++) {
+      int rawIdx = _ind->n_all_times;
+      int curEvid = ev.evid[_k];
+      if (splitK[_k]) {
+        curEvid = _rxEncodeEventCmt(ev.evid[_k], RX_SPLIT_BOLUS(rx)[_s]);
+      }
+      _ind->all_times[rawIdx]  = ev.time[_k];
+      _ind->dose[rawIdx]       = ev.amt[_k];
+      _ind->ii[rawIdx]         = ev.ii[_k];
+      _ind->evid[rawIdx]       = curEvid;
+      _ind->timeThread[rawIdx] = ev.time[_k];
+      _ind->ix[rawIdx]         = rawIdx;
+      _ind->n_all_times++;
+      if (ev.isDose[_k]) {
+        _ind->idose[_ind->ndoses++] = rawIdx;
+      }
+    }
+  }
+}
+
+// The solve times of records rawStart.. (getTime__() at each), keeping the
+// individual's record state
+static inline void _rxPushRetime(rx_solving_options_ind *_ind, int rawStart) {
+  int savedIdx = _ind->idx;
+  int savedWh = _ind->wh, savedCmt = _ind->cmt, savedWh100 = _ind->wh100,
+    savedWhI = _ind->whI, savedWh0 = _ind->wh0;
+  for (int rawIdx = rawStart; rawIdx < _ind->n_all_times; rawIdx++) {
+    _ind->idx = rawIdx;
+    _ind->timeThread[rawIdx] = getTime__(rawIdx, _ind, 1);
+  }
+  _ind->idx = savedIdx;
+  _ind->wh = savedWh; _ind->cmt = savedCmt; _ind->wh100 = savedWh100;
+  _ind->whI = savedWhI; _ind->wh0 = savedWh0;
+}
+
+// The ix position a push re-sorts from: after the record being evaluated, or
+// the current record outside an evid_() fire
+static inline int _rxPushSortStart(rx_solving_options_ind *_ind) {
+  if (_rxEvidSortStart >= 0) return min2(_rxEvidSortStart, _ind->n_all_times);
+  return (_ind->idx >= 0 && _ind->idx < _ind->n_all_times) ? _ind->idx : 0;
+}
+
+// The ss _rxTranslateOneEvent() needs to re-derive an addl occurrence's flg: it
+// re-derives flg from (ss, ii, amt).  ss = 3 keeps its seed; a linCmt() model
+// solves it as ss = 1, which is the same steady state for a linear system
+// (rxode2#1728)
+static inline int _rxPushOccSs(int _occFlg, int _ss, rx_solving_options *op) {
+  int _doseSs = (_occFlg == EVID0_SS2) ? 2 :
+    ((_occFlg == EVID0_SS || _occFlg == EVID0_SSINF) ? 1 : 0);
+  if (_doseSs == 1 && _ss == 3 && op->numLin == 0) _doseSs = 3;
+  return _doseSs;
+}
+
+// The time an addl occurrence is pushed at: the current time when it is the same
+// time (also marginally before it); NA when it is in the past (counted, skipped)
+static inline double _rxPushDoseTime(double _doseTime, double _curTime,
+                                     rx_solving_options *op) {
+  if (isSameTimeOp(_doseTime, _curTime)) {
+    // Dose at same time as current time, BUT marginally before curTime;
+    // assign to be the same.
+    return _doseTime < _curTime ? _curTime : _doseTime;
+  }
+  if (_doseTime < _curTime) {
+#pragma omp atomic
+    nPastEvid_global++;
+    return NA_REAL;
+  }
+  return _doseTime;
+}
+
+// Whether the dosed compartment carries a modeled alag().  Loaded once per solve
+// by rxLoadAlagCmt() (src/rxData.cpp) from the same mv[RxMv_alag] the event
+// table reads, so a pushed steady-state dose expands identically
+// (rxode2#1349).  A compartment outside the table reads as "no alag".
+static inline int _rxPushHasAlag(int _cmt) {
+  int _alagCmt = (_cmt < 0) ? -_cmt : _cmt;
+  return (_globals.galagCmt != NULL && _alagCmt >= 1 && _alagCmt <= _globals.galagCmtN)
+    ? _globals.galagCmt[_alagCmt - 1] : 0;
+}
+
+// Whether a steady-state dose (ss given) would be a plain dose (flg0 regular)
+static inline bool _rxPushSsIsPlain(int _flg0, int _ss, int _cmt, int _evid) {
+  if (_flg0 != EVID0_REGULAR || _ss == 0 || _ss == NA_INTEGER || _cmt <= 0) return false;
+  return _evid == 1 || _evid == 4 || _evid == 7;
+}
+
+// Push one translated occurrence: check the push limit, grow, append, re-time and
+// re-sort.  Returns 1 when pushed, -1 on abort.
+static inline int _rxPushTranslated(rx_solving_options_ind *_ind, rx_solve *rx,
+                                    rx_solving_options *op, const rx_translated_event &ev,
+                                    int _cmt, double _amt) {
+  int splitK[RX_TRANSLATED_EVENT_MAX] = {0};
+  int nDose = 0, nRec = 0;
+  _rxPushSplitCounts(rx, ev, _cmt, _amt, splitK, &nRec, &nDose);
+  // Check per-individual push limit (maxExtra > 0 enables the guard).
+  _ind->nPushedExtra++;
+  if (rx->maxExtra > 0 && _ind->nPushedExtra > rx->maxExtra) {
+    return _rxPushAbort(op, &rx->extraPushAbort, 1);
+  }
+  if (_rxPushGrowEvents(_ind, nRec) < 0 || _rxPushGrowIdose(_ind, nDose) < 0) {
+    return _rxPushAbort(op, NULL, 1);
+  }
+  int doseSuffix = _ind->ndoses; // idose sort start
+  int rawStart = _ind->n_all_times;
+  _rxPushAppend(_ind, rx, ev, splitK);
+  _rxPushRetime(_ind, rawStart);
+  // Re-sort ix from current event forward so new events land in the right slots
+  reSortMainTimeline(_ind, _rxPushSortStart(_ind));
+  // Re-sort unprocessed idose suffix
+  _rxSortIdoseSuffix(_ind, doseSuffix < _ind->ixds ? _ind->ixds : doseSuffix);
+  return 1;
+}
+
 // Push a current/future event into the individual's own event arrays during ODE solving.
 // _curTime: current ODE model time (for past-time guard with solver tolerance).
 // Returns 1 on success, 0 if ignored (past time or unknown evid), -1 on alloc failure.
@@ -2251,37 +3109,20 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
   // repeats drop steady state, drop ii, drop the lagged expansion, and never
   // reset (rxode2#1351).  An observation/other/reset record is not repeated at
   // all, which is what etTran.cpp does when it warns "'addl' is ignored".
-  // Does the dosed compartment carry a modeled alag()?  Loaded once per solve
-  // by rxLoadAlagCmt() (src/rxData.cpp) from the same mv[RxMv_alag] the event
-  // table reads, so a pushed steady-state dose expands identically
-  // (rxode2#1349).  A compartment outside the table reads as "no alag".
-  int _alagCmt = (_cmt < 0) ? -_cmt : _cmt;
-  int _hasAlag = (_globals.galagCmt != NULL && _alagCmt >= 1 &&
-                  _alagCmt <= _globals.galagCmtN)
-    ? _globals.galagCmt[_alagCmt - 1] : 0;
+  int _hasAlag = _rxPushHasAlag(_cmt);
   int _flg0 = _rxDeriveFlg(_ss, _ii, _amt);
+  if (_rxPushSsIsPlain(_flg0, _ss, _cmt, _evid)) {
+    // a steady state that would be a plain dose; deferred abort (rxode2#1728)
+    return _rxPushAbort(op, &rx->ssInfDurAbort, 2);
+  }
   int nDosesToPush = _rxAddlApplies(_evid) ? _rxAddlCount(_ii, _addl) : 1;
   int anyPushed = 0;
   for (int _rep = 0; _rep < nDosesToPush; _rep++) {
-    double _doseTime = _time + _rep * _ii;
     double _doseIi = 0.0;
     int _occFlg = _rxAddlOccurrence(_rep, _flg0, _ii, _addl, 1, &_doseIi);
-    // _rxTranslateOneEvent() re-derives flg from (ss, ii, amt), so hand it the
-    // ss that reproduces the occurrence's flg
-    int _doseSs = (_occFlg == EVID0_SS2) ? 2 :
-      ((_occFlg == EVID0_SS || _occFlg == EVID0_SSINF) ? 1 : 0);
-
-    if (isSameTimeOp(_doseTime, _curTime)) {
-      if (_doseTime < _curTime) {
-        // Dose at same time as current time, BUT marginally before curTime;
-        // assign to be the same.
-        _doseTime = _curTime;
-      }
-    } else if (_doseTime < _curTime) {
-#pragma omp atomic
-      nPastEvid_global++;
-      continue;
-    }
+    int _doseSs = _rxPushOccSs(_occFlg, _ss, op);
+    double _doseTime = _rxPushDoseTime(_time + _rep * _ii, _curTime, op);
+    if (ISNA(_doseTime)) continue;
 
     // NONMEM (and etTran.cpp's data-table addl expansion, see the case 4:
     // comment there) resets only on the FIRST occurrence of an evid=4
@@ -2297,163 +3138,10 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
       // meaningless since flg 40 never turns off (rxode2#1350).  Abort the
       // same deferred way maxExtra does: the message fires once the parallel
       // solve loop has finished (rxode2_df.cpp), not from inside it.
-      int bad = 1;
-#pragma omp atomic write
-      rx->ssInfDurAbort = bad;
-#pragma omp atomic write
-      op->badSolve = bad;
-      return -1;
+      return _rxPushAbort(op, &rx->ssInfDurAbort, 1);
     }
     if (ev.n == 0) continue;
-
-    // Every eligible record splits, not just the first: a lagged steady-state
-    // bolus translates to TWO splittable records (the flg 9/19 steady-state
-    // record and its plain flg 1 companion), and etTran.cpp splits each one
-    // independently in its own post-pass.
-    int splitK[RX_TRANSLATED_EVENT_MAX] = {0};
-    if (rx->splitBolus != NULL && rx->splitBolusN >= 2 && _cmt == rx->splitBolus[0]) {
-      for (int _k = 0; _k < ev.n; _k++) {
-        splitK[_k] = _rxShouldSplitTranslatedBolus(ev.evid[_k], _cmt, _amt,
-                                                   rx->splitBolus[0]);
-      }
-    }
-
-    // A split bolus expands its one translated event into splitBolusN-1 records,
-    // so the RECORD count is not ev.n; reserve by the same split-aware count the
-    // idose growth below already uses, or the append loop overruns the arrays.
-    int nDose = 0, nRec = 0;
-    for (int _k = 0; _k < ev.n; _k++) {
-      int nHere = splitK[_k] ? rx->splitBolusN - 1 : 1;
-      nRec += nHere;
-      if (ev.isDose[_k]) nDose += nHere;
-    }
-
-    // Check per-individual push limit (maxExtra > 0 enables the guard).
-    _ind->nPushedExtra++;
-    if (rx->maxExtra > 0 && _ind->nPushedExtra > rx->maxExtra) {
-      int bad = 1;
-#pragma omp atomic write
-      rx->extraPushAbort = bad;
-#pragma omp atomic write
-      op->badSolve = bad;
-      return -1;
-    }
-
-    // Grow main event arrays if needed.
-    // NOTE: ind->solve is intentionally NOT reallocated here.  _rxPushDose can
-    // be called from within the dydt callback while an ODE integrator (lsoda/dop)
-    // is actively using yp = getSolve(i) = ind->solve + neq*i.  Reallocating
-    // ind->solve here would free that buffer under the integrator's feet, causing
-    // a use-after-free / heap corruption.  The pushed events all have future
-    // times; the current solver loop uses a cached nx = n_all_times and never
-    // accesses getSolve(j) for j >= nx.  The solve array is grown to the correct
-    // size by rxAllocInd() at the start of the next rxSolve() call.
-    if (_ind->n_all_times + nRec > _ind->indOwnAllocN) {
-      int newCap = _ind->n_all_times + nRec + EVID_EXTRA_SIZE;
-      // Every event array holds newCap+1 elements, the same invariant
-      // rxAllocInd() sets up: dose, all_times, ii and evid need the guard so the
-      // [idx+1] "plus-one" macros (setDoseP1, getDoseP1, setAllTimesP1,
-      // getAllTimesP1, getEvidP1) stay in bounds when idx == n_all_times-1, and
-      // ix and timeThread carry it so an accidental [n_all_times] read does not
-      // reach adjacent heap metadata.
-      // Each successful realloc is published on _ind straight away.  realloc()
-      // frees the old block when it moves one, so holding the new pointer in a
-      // local until every call has succeeded would leave _ind pointing at freed
-      // memory on a later failure -- and the driver loop keeps reading these
-      // arrays after the abort flag is set.
-      double *a   = (double*)realloc(_ind->all_times,  (newCap+1) * sizeof(double));
-      if (a   != NULL) _ind->all_times  = a;
-      double *d   = (double*)realloc(_ind->dose,       (newCap+1) * sizeof(double));
-      if (d   != NULL) _ind->dose       = d;
-      double *i2  = (double*)realloc(_ind->ii,         (newCap+1) * sizeof(double));
-      if (i2  != NULL) _ind->ii         = i2;
-      int    *ev2 = (int*)   realloc(_ind->evid,       (newCap+1) * sizeof(int));
-      if (ev2 != NULL) _ind->evid       = ev2;
-      int    *ix  = (int*)   realloc(_ind->ix,         (newCap+1) * sizeof(int));
-      if (ix  != NULL) _ind->ix         = ix;
-      double *tt  = (double*)realloc(_ind->timeThread, (newCap+1) * sizeof(double));
-      if (tt  != NULL) _ind->timeThread = tt;
-      if (!a || !d || !i2 || !ev2 || !ix || !tt) {
-        int bad = 1;
-#pragma omp atomic write
-        op->badSolve = bad;
-        return -1;
-      }
-      _ind->indOwnAllocN = newCap;
-      // Zero guard elements (solve slots are grown on next rxAllocInd call)
-      memset(a + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-      memset(d + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-      memset(i2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-      memset(ev2 + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
-      // ix and timeThread carry the same guard slot, so zero it here too --
-      // realloc leaves it holding whatever was in the old block
-      memset(ix + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
-      memset(tt + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
-    }
-
-    // Grow idose if needed
-    if (nDose > 0 && _ind->ndoses + nDose > _ind->idoseOwnAllocN) {
-      int newCap = _ind->ndoses + nDose + EVID_EXTRA_SIZE;
-      int *id = (int*)realloc(_ind->idose, (newCap + 1) * sizeof(int));
-      if (!id) {
-        int bad = 1;
-#pragma omp atomic write
-        op->badSolve = bad;
-        return -1;
-      }
-      memset(id + _ind->ndoses, 0, (newCap - _ind->ndoses) * sizeof(int));
-      _ind->idose          = id;
-      _ind->idoseOwnAllocN = newCap;
-    }
-
-    // Append the translated events
-    int doseSuffix = _ind->ndoses; // idose sort start
-    int rawStart = _ind->n_all_times;
-    for (int _k = 0; _k < ev.n; _k++) {
-      int splitStart = splitK[_k] ? 1 : 0;
-      int splitEnd = splitK[_k] ? rx->splitBolusN : 1;
-      for (int _s = splitStart; _s < splitEnd; _s++) {
-        int rawIdx = _ind->n_all_times;
-        int curEvid = ev.evid[_k];
-        if (splitK[_k]) {
-          curEvid = _rxEncodeEventCmt(ev.evid[_k], rx->splitBolus[_s]);
-        }
-        _ind->all_times[rawIdx]  = ev.time[_k];
-        _ind->dose[rawIdx]       = ev.amt[_k];
-        _ind->ii[rawIdx]         = ev.ii[_k];
-        _ind->evid[rawIdx]       = curEvid;
-        _ind->timeThread[rawIdx] = ev.time[_k];
-        _ind->ix[rawIdx]         = rawIdx;
-        _ind->n_all_times++;
-        if (ev.isDose[_k]) {
-          _ind->idose[_ind->ndoses++] = rawIdx;
-        }
-      }
-    }
-
-    int savedIdx = _ind->idx;
-    int savedWh = _ind->wh, savedCmt = _ind->cmt, savedWh100 = _ind->wh100,
-      savedWhI = _ind->whI, savedWh0 = _ind->wh0;
-    for (int rawIdx = rawStart; rawIdx < _ind->n_all_times; rawIdx++) {
-      _ind->idx = rawIdx;
-      _ind->timeThread[rawIdx] = getTime__(rawIdx, _ind, 1);
-    }
-    _ind->idx = savedIdx;
-    _ind->wh = savedWh; _ind->cmt = savedCmt; _ind->wh100 = savedWh100;
-    _ind->whI = savedWhI; _ind->wh0 = savedWh0;
-
-    // Re-sort ix from current event forward so new events land in the right slots
-    int sortStart;
-    if (_rxEvidSortStart >= 0) {
-      sortStart = min2(_rxEvidSortStart, _ind->n_all_times);
-    } else {
-      sortStart = (_ind->idx >= 0 && _ind->idx < _ind->n_all_times)
-        ? _ind->idx : 0;
-    }
-    reSortMainTimeline(_ind, sortStart);
-
-    // Re-sort unprocessed idose suffix
-    _rxSortIdoseSuffix(_ind, doseSuffix < _ind->ixds ? _ind->ixds : doseSuffix);
+    if (_rxPushTranslated(_ind, rx, op, ev, _cmt, _amt) < 0) return -1;
     anyPushed = 1;
   } // end addl loop
 
@@ -2486,6 +3174,32 @@ static inline int _rxRetimeMtimeSlot(rx_solving_options_ind *ind, int k,
   return moved;
 }
 
+// Locks in the re-evaluated newMtime[k] of every slot whose trigger time
+// mtime0[k] is xout, retimes its records and marks it fired.  Returns 1 if any
+// record moved.
+static inline int _rxApplyFiredMtime(rx_solving_options_ind *ind,
+                                     double *newMtime, int nm, int nextI,
+                                     double xout) {
+  int changed = 0;
+  for (int k = 0; k < nm; k++) {
+    if (ind->mtime0[k] == R_NegInf) continue;          // already fired
+    if (!isSameTime(xout, ind->mtime0[k])) continue;   // not yet at trigger time
+    if (newMtime[k] != ind->mtime[k]) {
+      ind->mtime[k] = newMtime[k];
+      if (_rxRetimeMtimeSlot(ind, k, nextI)) changed = 1;
+    }
+    ind->mtime0[k] = R_NegInf; // mark fired; no further re-evaluation
+  }
+  return changed;
+}
+
+// Is the record in sorted slot nextI at time xout?
+static inline int _rxSlotAtTime(rx_solving_options_ind *ind, int nextI,
+                                double xout) {
+  return nextI >= 0 && nextI < ind->n_all_times &&
+    isSameTime(ind->timeThread[ind->ix[nextI]], xout);
+}
+
 // Recomputes ind->mtime[k] with current state yp when the solver is exactly at
 // the original sort-time mtime0[k].  Only fires once per mtime slot (mtime0[k]
 // is set to R_NegInf after firing to prevent double re-evaluation).
@@ -2504,16 +3218,13 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
   rxDrawKeySet(ind, -1, RX_DRAW_MTIME);
   if (ind->fns && ind->fns->mtime) ind->fns->mtime(ind->id, newMtime, yp);
   rxDrawKeyClear(ind);
-  int changed = 0;
-  for (int k = 0; k < nm; k++) {
-    if (ind->mtime0[k] == R_NegInf) continue;          // already fired
-    if (!isSameTime(xout, ind->mtime0[k])) continue;   // not yet at trigger time
-    // Lock in the one-time re-evaluated value and update timeThread.
-    if (newMtime[k] != ind->mtime[k]) {
-      ind->mtime[k] = newMtime[k];
-      if (_rxRetimeMtimeSlot(ind, k, nextI)) changed = 1;
-    }
-    ind->mtime0[k] = R_NegInf; // mark fired; no further re-evaluation
+  int changed = _rxApplyFiredMtime(ind, newMtime, nm, nextI, xout);
+  // The trigger can fire on another record at the same time (a dose sorted
+  // before the mtime record).  That record stays in slot nextI and must not be
+  // run again, so re-sort only the records after it and do not requeue.
+  if (changed && _rxSlotAtTime(ind, nextI, xout)) {
+    rxResortMainTimeline(ind, nextI + 1);
+    return 0;
   }
   // Every driver responds to a change by re-sorting and re-running this slot;
   // tell updateSolve() to sit this pass out (see _rxEvidRequeueId).
@@ -2554,6 +3265,59 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
     if (!ISNA(t)) ind->timeThread[raw] = t;
     return;
   }
+}
+
+// Is data record raw the start of a regular fixed-rate infusion?
+static inline int isRegularFixedRateStart(rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times_orig) return 0;
+  int evid = getEvid(ind, raw);
+  if (!isCmtDose(evid)) return 0;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  return whI == EVIDF_INF_RATE && wh0 == EVID0_REGULAR && getDose(ind, raw) > 0;
+}
+
+// Once the fixed-rate infusion start at sorted position i has run, reads its
+// f() again with the dose counted, as a bolus or fixed-duration infusion reads
+// it (rxode2#2508), and moves its stop to the start's time plus F*duration.
+// Returns 1 when the stop moved (re-sort needed).
+static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_ind *ind,
+                                             int i) {
+  if (!(rx->needSort & needSortF) || i < 0 || i >= ind->n_all_times) return 0;
+  int startRaw = ind->ix[i];
+  if (!isRegularFixedRateStart(ind, startRaw)) return 0;
+  rx_solving_options *op = &op_global;
+  int savedIdx = ind->idx;
+  int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
+    savedWhI = ind->whI, savedWh0 = ind->wh0;
+  double savedCurShift = ind->curShift;
+  ind->curShift = 0.0;
+  int changed = 0;
+  for (int k = i + 1; k < ind->n_all_times; k++) {
+    int raw = ind->ix[k];
+    int evidK = getEvid(ind, raw);
+    if (!isCmtDose(evidK)) continue;
+    int whK, cmtK, wh100K, whIK, wh0K;
+    getWh(evidK, &whK, &cmtK, &wh100K, &whIK, &wh0K);
+    if (whIK != EVIDF_INF_RATE || wh0K == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
+    ind->idx = k;
+    ind->wh = whK; ind->cmt = cmtK; ind->wh100 = wh100K; ind->whI = whIK; ind->wh0 = wh0K;
+    int infBidx = getInfusionStartDose(raw, rx, op, ind);
+    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
+    int infEidx = getDoseNumberFromIndex(ind, raw);
+    if (infEidx < 0) break;
+    double t = ind->timeThread[startRaw] + getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, 0);
+    if (!ISNA(t) && t != ind->timeThread[raw]) {
+      ind->timeThread[raw] = t;
+      changed = 1;
+    }
+    break;
+  }
+  ind->curShift = savedCurShift;
+  ind->idx = savedIdx;
+  ind->wh = savedWh; ind->cmt = savedCmt; ind->wh100 = savedWh100;
+  ind->whI = savedWhI; ind->wh0 = savedWh0;
+  return changed;
 }
 
 // Is the time of dose record raw not its own lagged time?  A modeled stop
@@ -2642,6 +3406,25 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   return changed;
 }
 
+// Every driver's step after running record i: re-times the mtime() and
+// state-dependent lag records that moved with it, flagging the timeline for a
+// re-sort.  Returns 1 when record i must run again (its mtime moved); the
+// driver then decrements i after updateSolve().
+static inline int rxRetimeAfterRecord(rx_solve *rx, rx_solving_options_ind *ind,
+                                      double *yp, int i, double xout) {
+  int requeued = 0;
+  if (rx->nMtime > 0 && recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
+    ind->mainSorted = 0;
+    requeued = 1;
+  }
+  if (refreshFixedRateStopAtDose(rx, ind, i)) ind->mainSorted = 0;
+  if ((rx->needSort & needSortAlag) &&
+      refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
+    ind->mainSorted = 0;
+  }
+  return requeued;
+}
+
 // Adapted from
 extern "C" void sortInd(rx_solving_options_ind *ind) {
 // #ifdef _OPENMP
@@ -2710,43 +3493,6 @@ static const char *err_msg_ls[] =
 //dummy solout fn
 extern "C" void solout(long int nr, double t_old, double t, double *y, int *nptr,
                        dop853_ctx_t *ctx, void *userdata, int *irtrn){}
-
-// continuous seeded adjoint hooks (contadj.h, #included through rk4s.cpp at the end of this file)
-bool rkContModeOn(void);
-bool rkContSeeded(void);
-bool rkContRecOn(void);
-extern std::atomic<int> _rkContModeA;   // the mode flag, tested inline: a plain solve never calls into the hooks
-static inline bool rkContRec(void) { return _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContRecOn(); }
-int rkContNrd(void);
-bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind);
-bool rkContNative(void);
-void rkContAcc(double t, const double *y);
-void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
-void rkContSegEnd(double xout, const double *yp);
-void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
-void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
-void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
-void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
-void rkContDrop(void);
-void rkContDoseState(rx_solving_options_ind *ind, double t);
-// frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
-struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
-// the record loops' hooks, each a no-op when the subject is not recorded
-static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind) {
-  const bool on = rkContBegin(op, ind, kind);
-  if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
-  return on;
-}
-static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
-  if (on) rkContDoseState(ind, t);
-}
-static inline void rkContEndIf(bool on, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
-                               bool failed) {
-  if (on) rkContEnd(rx, op, ind, cSub, failed);
-}
-// dop853's step output: every accepted step end while the continuous adjoint records, else the plain solout
-static inline SolTrait rkContSolout(void) { return rkContRec() ? rkContDopPt : solout; }
-static inline int rkContIout(void) { return rkContRec() ? 1 : 0; }
 
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
@@ -3051,24 +3797,6 @@ static inline void rxStiffSave(const dop853_stiff_t *st,
 // step.  It costs 2n flops on quantities the step has already computed, and the
 // verdict counters (now persistent) supply the hysteresis.
 #define RX_AUTOSWITCH_NSTIFF 1
-
-// A Fortran LSODA / LSODE call over [*xp, xout]; with the continuous adjoint's history on, one accepted step
-// per call (itask 5, tcrit = xout) so that every step end is a history point.  The steps count against the
-// interval's MXSTEP (iwork[5], 500 when 0) as in the plain call; past it istate is -1 (too much work).
-template <class F>
-static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork,
-                                  const int *iwork, int itask) {
-  if (!rkContRec()) { call(&itask); return; }
-  int itk = 5;
-  const int mx = iwork[5] > 0 ? iwork[5] : 500;
-  for (int n = 0;; ++n) {
-    if (n >= mx) { *istate = -1; break; }
-    rwork[0] = xout;
-    call(&itk);
-    if (*istate > 0) rkContAcc(*xp, yp);
-    if (!(*istate > 0 && *xp < xout - 16.0 * DBL_EPSILON * (1.0 + fabs(xout)))) break;
-  }
-}
 
 /* Run one ODE interval with the specified method code.
    On entry:  *xp = interval start time; yp = current state.
@@ -3474,11 +4202,11 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           int _liw = 20 + op->neq;
           int _itol = 1, _itask = 1, _iopt = 1, _mf = 10;
           double _rpar = 0.0; int _ipar = 0;
-          rxFortranSteps([&](int *itk_) { F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
+          F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3496,13 +4224,15 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + 9 * op->neq + 2 * op->neq * op->neq;
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1, _mf = 22;
+          int _itol = 1, _itask = 1, _iopt = 1;
+          // MF 25 (banded finite difference) with iwork(1:2) = ml, mu, as jt 5
+          int _mf = rxLsodaBandJt(2, neq[0], __rworkPool[0].iworkp) == 5 ? 25 : 22;
           double _rpar = 0.0; int _ipar = 0;
-          rxFortranSteps([&](int *itk_) { F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
+          F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3520,11 +4250,12 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + op->neq * max(16, op->neq + 9);
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1, _jt = rxLsodaJtFor();
-          rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
+          int _itol = 1, _itask = 1, _iopt = 1;
+          int _jt = rxLsodaBandJt(rxLsodaJtFor(), neq[0], __rworkPool[0].iworkp);
+          F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &_jt);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3933,6 +4664,142 @@ private:
 };
 
 // iterate steady-state boluses until converged between minSS and maxSS doses
+// An ss bolus of a model with splitBolus(): the copies of the record into the other targets (the dose of an adjoint's tangent
+// states) sit next to it (the table sorts them before or after), one dose each, with the same flag and interval.  They are part of the same steady-state cycle, so
+// every dosing of the record in the cycles applies them too (and, once the steady state is found, the main loop skips them).
+struct ssCompRec { int pos, dose; };
+RX_TLS_OBJ(static, std::vector<ssCompRec>, _ssComp);
+// is the 0-based compartment c one of the splitBolus() targets
+static inline bool ssCompanionIsSplit(rx_solve *rx, int c) {
+  for (int k = 0; k < RX_SPLIT_BOLUS_N(rx); ++k) {
+    if (c + 1 == RX_SPLIT_BOLUS(rx)[k]) return true;
+  }
+  return false;
+}
+// is dose record r a bolus copy with the same steady-state flag and interval
+static inline bool ssCompanionMatches(rx_solve *rx, rx_solving_options_ind *ind, int r, int ev, int w0, double curIi) {
+  if (isObs(ev) || !isDose(ev)) return false;
+  int w2, c2, w1002, wI2, w02;
+  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+  if (wI2 != 0 || w02 != w0 || getIi(ind, r) != curIi) return false;
+  return ssCompanionIsSplit(rx, c2);
+}
+static inline void ssCompanionsFind(rx_solve *rx, rx_solving_options_ind *ind, int i, double curIi) {
+  _ssComp.clear();
+  if (RX_SPLIT_BOLUS(rx) == NULL || RX_SPLIT_BOLUS_N(rx) < 2) return;
+  int w, c, w100, wI, w0;
+  getWh(getEvid(ind, ind->ix[i]), &w, &c, &w100, &wI, &w0);
+  // (the table sorts the copies before or after the source: the first of the group leads)
+  if (wI != 0 || !ssCompanionIsSplit(rx, c)) return;
+  double t0 = getAllTimes(ind, ind->ix[i]);
+  for (int p = i + 1; p < ind->n_all_times; ++p) {
+    int r = ind->ix[p], ev = getEvid(ind, r);
+    if (getAllTimes(ind, r) != t0) break;
+    if (!ssCompanionMatches(rx, ind, r, ev, w0, curIi)) continue;
+    int d = getDoseNumberFromIndex(ind, r);
+    if (d >= 0) _ssComp.push_back(ssCompRec{p, d});
+  }
+}
+// dose the companions as the record itself is dosed
+static inline void ssCompanionsDose(int *neq, int *BadDose, double *InfusionRate, double *dose, double *yp, double xout,
+                                    rx_solving_options_ind *ind, int adjustEvid) {
+  if (_ssComp.empty()) return;
+  int idx0 = ind->idx, ixds0 = ind->ixds, wh = ind->wh, cmt = ind->cmt, wh100 = ind->wh100, whI = ind->whI, wh0 = ind->wh0;
+  for (size_t k = 0; k < _ssComp.size(); ++k) {
+    ind->idx = _ssComp[k].pos; ind->ixds = _ssComp[k].dose;
+    handle_evid(getEvid(ind, ind->ix[_ssComp[k].pos]) - adjustEvid, neq[0], BadDose, InfusionRate, dose, yp, xout, neq[1], ind);
+  }
+  ind->idx = idx0; ind->ixds = ixds0; ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+}
+static inline void ssCompanionsIgnore(rx_solving_options_ind *ind) {
+  for (size_t k = 0; k < _ssComp.size(); ++k) pushIgnoredDose(_ssComp[k].dose, ind);
+}
+
+// An ss modeled-rate / modeled-duration infusion with tangent copies (the adjoint's z = (x, T) model: splitInfusion() copies the record
+// into the tangent states, and the stop of a copy of a moving window is marked ii < 0, a net-zero input).  Every copy is part of the same
+// steady-state cycle as the source infusion: the start and the stop of each member are applied in every cycle with the lead's (the
+// first record of the group leads), and after the steady state the members' stops are pushed like the lead's, a net-zero stop also
+// taking the infused amount back.  The group exists only when a member's stop is marked net-zero.
+struct ssInfCompRec { int pos, ixds, offPos, offIxds, cmt; double rateOff; bool netZero; };
+RX_TLS_OBJ(static, std::vector<ssInfCompRec>, _ssInfComp);
+static thread_local bool _ssInfLeadNetZero = false;
+static inline int ssRawPos(rx_solving_options_ind *ind, int raw) {
+  for (int p = 0; p < ind->n_all_times; ++p) if (ind->ix[p] == raw) return p;
+  return -1;
+}
+// dose k has the lead's kind, time, ii and amount: sets its compartment c2
+static inline bool ssInfCompDoseMatches(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
+                                        double amt0, int &c2) {
+  int raw = ind->idose[k], ev = getEvid(ind, raw);
+  if (isObs(ev) || !isDose(ev)) return false;
+  int w2, w1002, wI2, w02;
+  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+  return !(wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi || getDose(ind, raw) != amt0);
+}
+// the stop offRaw closes compartment c2's window of kind wI at tOff0 (to within rounding)
+static inline bool ssInfCompStopMatches(rx_solving_options_ind *ind, int offRaw, int c2, int wI, double tOff0) {
+  int wo, co, wo100, wIo, wo0;
+  getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
+  if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
+  // (a copy over the source's window, ii <= -2, comes only from a split and closes with the source; its stop is not resolved yet)
+  if (rxIiFOnly(getIi(ind, offRaw))) return true;
+  double tOff = getAllTimes(ind, offRaw);
+  return !(fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0));
+}
+// dose k as a member of the lead's group (same kind, time, ii and amount as a split copy has; its stop follows it and closes the lead's
+// window to within rounding, so an unrelated infusion at the same time is not taken in): fills rec, returns false otherwise
+static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
+                                   double amt0, double tOff0, ssInfCompRec &rec) {
+  int c2;
+  if (!ssInfCompDoseMatches(ind, k, wI, w0, t0, curIi, amt0, c2)) return false;
+  int raw = ind->idose[k], offRaw = ind->idose[k + 1];
+  if (!ssInfCompStopMatches(ind, offRaw, c2, wI, tOff0)) return false;
+  int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
+  if (pos < 0 || offPos < 0) return false;
+  rec = ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), rxIiNetZero(getIi(ind, offRaw))};
+  return true;
+}
+static inline void ssInfCompFind(rx_solving_options_ind *ind, int leadIxds, double curIi) {
+  _ssInfComp.clear();
+  _ssInfLeadNetZero = false;
+  if (leadIxds < 0 || leadIxds + 1 >= ind->ndoses) return;
+  int leadRaw = ind->idose[leadIxds];
+  int w, c, w100, wI, w0;
+  getWh(getEvid(ind, leadRaw), &w, &c, &w100, &wI, &w0);
+  if (wI != EVIDF_MODEL_RATE_ON && wI != EVIDF_MODEL_DUR_ON) return;
+  _ssInfLeadNetZero = rxIiNetZero(getIi(ind, ind->idose[leadIxds + 1]));
+  bool anyNz = _ssInfLeadNetZero;
+  double t0 = getAllTimes(ind, leadRaw), amt0 = getDose(ind, leadRaw), tOff0 = getAllTimes(ind, ind->idose[leadIxds + 1]);
+  ssInfCompRec rec;
+  for (int k = 0; k + 1 < ind->ndoses; ++k) {
+    if (k == leadIxds || !ssInfCompMember(ind, k, wI, w0, t0, curIi, amt0, tOff0, rec)) continue;
+    anyNz = anyNz || rec.netZero;
+    _ssInfComp.push_back(rec);
+  }
+  if (!anyNz) { _ssInfComp.clear(); _ssInfLeadNetZero = false; }
+}
+// apply the members' starts (on) or stops (off) as the record itself is applied
+static inline void ssInfCompApply(bool on, int *neq, int *BadDose, double *InfusionRate, double *dose, double *yp, double xout,
+                                  rx_solving_options_ind *ind) {
+  if (_ssInfComp.empty()) return;
+  int idx0 = ind->idx, ixds0 = ind->ixds, wh = ind->wh, cmt = ind->cmt, wh100 = ind->wh100, whI = ind->whI, wh0 = ind->wh0;
+  for (size_t k = 0; k < _ssInfComp.size(); ++k) {
+    const ssInfCompRec &m = _ssInfComp[k];
+    ind->idx = on ? m.pos : m.offPos; ind->ixds = on ? m.ixds : m.offIxds;
+    handle_evid(getEvid(ind, ind->idose[ind->ixds]), neq[0], BadDose, InfusionRate, dose, yp, xout, neq[1], ind);
+  }
+  ind->idx = idx0; ind->ixds = ixds0; ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+}
+// the stop of a member pushed after the steady state: a rate adjustment, and for a net-zero copy the modeled-stop flag (the stop takes
+// the infused amount back, as the translated stop record does)
+static inline void ssInfPushStop(double time, double rateOff, int cmt0, bool netZero, int adjEvid, rx_solving_options_ind *ind) {
+  if (!netZero) { pushDosingEvent(time, rateOff, adjEvid, ind); return; }
+  rxSsNzStopRemember(ind, time, cmt0, ind->curDoseS[cmt0]);
+  int c1 = cmt0 + 1;
+  int ev = (c1 / 100) * 100000 + EVIDF_MODEL_RATE_OFF * 10000 + (c1 % 100) * 100 + EVID0_RATEADJ;
+  pushDosingEvent(time, rateOff, ev, ind);
+}
+
 static inline void handleSSbolusIterate(int *neq,
                                         int *BadDose,
                                         double *InfusionRate,
@@ -3981,6 +4848,7 @@ static inline void handleSSbolusIterate(int *neq,
     handle_evid(evid, neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
     // restart so lsoda integrates from the dosed yp, not its internal state
     *istate=1;
     // yp is last solve or y0
@@ -4065,6 +4933,18 @@ static thread_local int    _adjSSinfCmt = -1;
 // IC using this interval; the rk4s framework uses its own event-derived _ssPend*).
 // 0 = no bolus ss this window.  Dose Jacobian is I, so only the period is needed.
 static thread_local double _adjSSbolusIi = 0.0;
+// a LAGGED ss bolus (modeled alag): the lag modulo ii (the record's state is the periodic solution before the dose, which arrives
+// that long after the record); -1 without a lag
+static thread_local double _adjSSbolusLag = -1.0;
+// the ss dose being handled is an ss = 2 (superposition) one: the state after it is the state before plus the added regimen's steady
+// state (published in _adjSS2peak), which is what the backward fill differentiates
+static thread_local int _adjSSdo2 = 0;
+// a LAGGED ss infusion: the lag modulo ii (the record's state is the periodic one before the lagged start); -1 without a lag
+static thread_local double _adjSSinfLag = -1.0;
+static thread_local int _adjSSOverIi = 0;   // a lagged ss dose: how many whole intervals the lag exceeds (those doses arrive as pushed events)
+RX_TLS_OBJ(static, std::vector<double>, _adjSS2peak);   // (declared here for the snapshot below; documented at its uses)
+// what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
+RX_TLS_OBJ(static, std::vector<double>, _adjSS2add);
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -4078,12 +4958,19 @@ static thread_local double _adjSSinfDur = 0.0, _adjSSinfDur2 = 0.0, _adjSSinfRat
 static thread_local int    _adjSSinfModeled = 0;
 static thread_local double _adjSSinfAmt = 0.0;      // F-adjusted (F*amt)
 static thread_local double _adjSSinfAmtRaw = 0.0;   // raw (non-F) amt, for the dF dual
+// a modeled infusion as long as ii or longer: the earlier periods' infusions still running at the dose (numDoseInf), and
+// how many of them end at the dose itself with no stop pushed (1 for one exactly as long as ii)
+static thread_local int    _adjSSinfOver = 0, _adjSSinfOverNow = 0;
 // FIXED-rate (1) or fixed-duration (2) ss infusion with a modeled F: F stretches a
 // fixed-rate ON phase (dF weight: the raw amount at the ON->OFF boundary) and
 // scales a fixed-duration rate (dF weight: the raw rate over the ON phase).
 static thread_local int    _adjSSinfFixed = 0;
 static thread_local double _adjSSinfFixW = 0.0;
 static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in the second phase
+// The infusions of a grouped modeled ss infusion (the source's and its net-zero tangent copies', ssInfComp*): compartment, effective rate,
+// F*amt, raw amt, modeled kind (1 rate, 2 dur) and the net-zero stop mark.  Empty: the one infusion above.
+struct ssInfMember { int cmt; double rate, amt, amtRaw; int mdl; bool netZero; };
+RX_TLS_OBJ(static, std::vector<ssInfMember>, _adjSSinfMembers);
 // STICKY snapshot of the ss handoff for the liblsodaadj backward fill: the
 // forward loop calls handleSS again for every addl-expanded dose (even under
 // addlDropSs), and each entry RESETS the live handoff -- so the driver snapshots
@@ -4091,6 +4978,9 @@ static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in
 // the snapshot, not the live (reset) value, in the backward sweep.
 static thread_local int    _lsSsKind = 0;      // 0 none, 1 finite-infusion monodromy, 2 continuous
 static thread_local double _lsSsBolusIi = 0.0;
+static thread_local double _lsSsBolusLag = -1.0;   // _adjSSbolusLag of the snapshot
+static thread_local double _lsSsInfLag = -1.0;     // _adjSSinfLag of the snapshot
+static thread_local int    _lsSsIs2 = 0;           // the snapshot is of an ss = 2 dose: its state is the added regimen's steady state
 static thread_local int    _lsSsCmt = -1;
 static thread_local double _lsSsDur = 0.0, _lsSsDur2 = 0.0, _lsSsRate = 0.0, _lsSsRate2 = 0.0;
 static thread_local double _lsSsT = 0.0;       // time the snapshot's steady state was established
@@ -4099,23 +4989,12 @@ static thread_local int    _lsSsNi = 2;        // ... and the newind the ss solv
 static thread_local int    _lsSsFixed = 0;     // _adjSSinfFixed / _adjSSinfFixW of the snapshot
 static thread_local double _lsSsFixW = 0.0;
 static thread_local double _lsSsFixW2 = 0.0;
+static thread_local int    _lsSsMdl = 0;       // modeled rate (1) / dur (2) ss infusion: _adjSSinfModeled, amounts
+static thread_local double _lsSsMdlAmt = 0.0, _lsSsMdlAmtRaw = 0.0;
+RX_TLS_OBJ(static, std::vector<ssInfMember>, _lsSsMembers);   // _adjSSinfMembers of the snapshot
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
-static thread_local std::vector<double> _lsSsY;
-static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
-  // called right after an ss handleSS while liblsoda recording is active
-  bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
-  if (_lsSsKind == 0 && est) _lsSsT = t;
-  if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
-    rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
-    _lsSsIdx = rec; _lsSsNi = ni;
-  }
-  if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
-  else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
-    _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
-    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; }
-  else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; }
-}
+RX_TLS_OBJ(static, std::vector<double>, _lsSsY);
 // ss==2 (superposition): Y_after = Y_before + Y_ss_new(p).  handleSS publishes
 // the new-regimen steady state Y_ss_new (yp just BEFORE the += solveSave) so the
 // rk4s driver can record that regimen's monodromy and apply lambda^T dY_ss_new/dp
@@ -4125,7 +5004,100 @@ static thread_local int    _adjSS2 = 0;
 // += solveSave).  For a bolus/finite infusion ss2 it is the monodromy period
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
 // in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
-static thread_local std::vector<double> _adjSS2peak;
+// every steady state the solve established, one per ss dose time (the last ss dose at a time), for the reversal's
+// pair rows: kind 1 a period (bolus: bolusIi; infusion: rate over dur, then rate2 over dur2), 2 a constant state;
+// ss2: the added regimen's own steady state of an ss = 2 dose (the state is that plus what was there)
+// the sticky ss handoff of the moment a snapshot was taken (the reversal records that regimen's period from it;
+// the live values above hold the LAST ss dose's regimen only)
+struct lsSsReg {
+  int kind = 0, cmt = -1, fixed = 0, mdl = 0;
+  double bolusIi = 0.0, bolusLag = -1.0, infLag = -1.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
+  double fixW = 0.0, fixW2 = 0.0;
+  double mdlAmt = 0.0, mdlAmtRaw = 0.0;
+  std::vector<ssInfMember> members;
+};
+// dcmt, amt, lag: the dose record's compartment, amount and the lag; y: the state before the dose (an ss = 2 bolus:
+// the added steady state before the dose); y0: the period's starting state, right after the dose
+struct lsSsSnap {
+  int kind = 0, cmt = -1, idx = -1, ni = 2, dcmt = -1;
+  bool ss2 = false;
+  double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0, amt = 0.0, lag = -1.0;
+  std::vector<double> y, y0;
+  lsSsReg reg;
+};
+RX_TLS_OBJ(static, std::vector<lsSsSnap>, _lsSsAll);
+// the current infusion steady state's compartment, durations and rates into a snapshot
+static inline void lsSsSnapInf(lsSsSnap &S) {
+  S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2;
+}
+// the reversal's steady-state kind and period from the ss dose just handled
+static inline void lsAdjSsKindSet() {
+  if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; _lsSsBolusLag = _adjSSbolusLag; }
+  else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
+    _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
+    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; _lsSsInfLag = _adjSSinfLag;
+    // a modeled infusion as long as ii or longer is not yet reversed by liblsodaadj (#2371)
+    _lsSsMdl = (_adjSSinfOver > 0) ? -1 : _adjSSinfModeled; _lsSsMdlAmt = _adjSSinfAmt; _lsSsMdlAmtRaw = _adjSSinfAmtRaw; _lsSsMembers = _adjSSinfMembers; }
+  else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; _lsSsMdl = _adjSSinfModeled; }
+}
+static inline void lsSsRegSave(lsSsReg &R) {
+  R.kind = _lsSsKind; R.cmt = _lsSsCmt; R.fixed = _lsSsFixed; R.mdl = _lsSsMdl;
+  R.bolusIi = _lsSsBolusIi; R.bolusLag = _lsSsBolusLag; R.infLag = _lsSsInfLag;
+  R.dur = _lsSsDur; R.dur2 = _lsSsDur2; R.rate = _lsSsRate; R.rate2 = _lsSsRate2; R.fixW = _lsSsFixW;
+  R.fixW2 = _lsSsFixW2; R.mdlAmt = _lsSsMdlAmt; R.mdlAmtRaw = _lsSsMdlAmtRaw; R.members = _lsSsMembers;
+}
+static inline void lsSsRegLoad(const lsSsReg &R) {
+  _lsSsKind = R.kind; _lsSsCmt = R.cmt; _lsSsFixed = R.fixed; _lsSsMdl = R.mdl;
+  _lsSsBolusIi = R.bolusIi; _lsSsBolusLag = R.bolusLag; _lsSsInfLag = R.infLag;
+  _lsSsDur = R.dur; _lsSsDur2 = R.dur2; _lsSsRate = R.rate; _lsSsRate2 = R.rate2; _lsSsFixW = R.fixW;
+  _lsSsFixW2 = R.fixW2; _lsSsMdlAmt = R.mdlAmt; _lsSsMdlAmtRaw = R.mdlAmtRaw; _lsSsMembers = R.members;
+}
+// ss = 2: the added regimen alone (ii2: a bolus's interval, from its record)
+static inline void lsAdjSnapshotSs2(double t, int rec, int ni, int n, double ii2, int dcmt, double amt) {
+  lsSsSnap S;
+  S.dcmt = dcmt; S.amt = amt; S.lag = _adjSSbolusIi > 0.0 || _adjSSinfKind != 1 ? _adjSSbolusLag : _adjSSinfLag;
+  S.ss2 = true; S.kind = _adjSSinfKind == 2 ? 2 : 1; S.t = t; S.idx = rec; S.ni = ni;
+  if (_adjSSinfKind == 1) lsSsSnapInf(S);
+  else if (_adjSSinfKind == 2) S.cmt = _adjSSinfCmt;
+  else S.bolusIi = ii2;
+  rxMemAssign(adjointSsState, S.y, _adjSS2peak.data(), _adjSS2peak.data() + n);
+  _lsSsAll.push_back(std::move(S));
+}
+// an established steady state; the last ss dose at a time replaces an earlier one
+static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp, int n, int dcmt, double amt) {
+  lsSsSnap S;
+  S.dcmt = dcmt; S.amt = amt; S.lag = _adjSSbolusIi > 0.0 || _adjSSinfKind != 1 ? _adjSSbolusLag : _adjSSinfLag;
+  S.kind = _adjSSbolusIi > 0.0 || _adjSSinfKind == 1 ? 1 : 2; S.t = t; S.idx = rec; S.ni = ni;
+  if (_adjSSbolusIi > 0.0) S.bolusIi = _adjSSbolusIi;
+  else lsSsSnapInf(S);
+  rxMemAssign(adjointSsState, S.y, yp, yp + n);
+  if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
+}
+// the state after an ss dose without what an ss = 2 dose added to: the period's starting state
+static inline void lsSsPeak(std::vector<double> &y, const double *yp, int n) {
+  rxMemAssign(adjointSsState, y, yp, yp + n);
+  if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) y[j] -= _adjSS2add[j];
+}
+// the snapshot just taken keeps its regimen and its period's start
+static inline void lsSsKeepLast(double t, const double *yp, int n) {
+  if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
+  lsSsRegSave(_lsSsAll.back().reg);
+  lsSsPeak(_lsSsAll.back().y0, yp, n);
+}
+static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
+                                   double amt = 0.0) {
+  // called right after an ss handleSS while liblsoda recording is active
+  bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
+  if (_adjSS2 && (int)_adjSS2peak.size() >= n) lsAdjSnapshotSs2(t, rec, ni, n, ii2, dcmt, amt);
+  else if (est) lsAdjSnapshotSs1(t, rec, ni, yp, n, dcmt, amt);
+  if (_lsSsKind == 0 && est) _lsSsT = t;
+  if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
+    lsSsPeak(_lsSsY, yp, n);   // (ss = 2: the added regimen's own state)
+    _lsSsIdx = rec; _lsSsNi = ni; _lsSsIs2 = _adjSSdo2;
+  }
+  lsAdjSsKindSet();
+  if (est) lsSsKeepLast(t, yp, n);
+}
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -4302,6 +5274,7 @@ static inline int solveSSinfIterate(int *neq,
     handle_evid(getEvid(ind, ind->idose[*infBixds]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    ssInfCompApply(true, neq, BadDose, InfusionRate, dose, yp, *xout, ind);
     // yp is last solve or y0
     *istate=1;
     // yp is last solve or y0
@@ -4315,6 +5288,7 @@ static inline int solveSSinfIterate(int *neq,
     handle_evid(getEvid(ind, ind->idose[*infEixds]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout+*dur, neq[1], ind);
+    ssInfCompApply(false, neq, BadDose, InfusionRate, dose, yp, *xout+*dur, ind);
     if (aa.rescue(ind, yp)) break;
     if (j + 1 < minSS){
       if (ind->rc[0]== -2019){
@@ -4388,6 +5362,20 @@ static inline int solveSSinfIterate(int *neq,
   return 1;
 }
 
+static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
+                                 double *yp, double *rateOn, double *rateOff);
+
+// Whether a fixed duration's f() reads another rate at the state y1 than at y0, so a
+// closed form that reads it once is not its steady state (rxode2#2864)
+static inline bool ssInfDurRateMoved(rx_solve *rx, rx_solving_options_ind *ind, bool isFixedDur,
+                                     int infB, int infE, double *y0, double *y1) {
+  if (!isFixedDur || !(rx->needSort & needSortF)) return false;
+  double on0 = 0.0, on1 = 0.0, off = 0.0;
+  ssInfDurRates(ind, infB, infE, y0, &on0, &off);
+  ssInfDurRates(ind, infB, infE, y1, &on1, &off);
+  return on0 != on1;
+}
+
 extern "C" void solveSSinf(int *neq,
                            int *BadDose,
                            double *InfusionRate,
@@ -4411,7 +5399,8 @@ extern "C" void solveSSinf(int *neq,
                            double *dur,
                            double *dur2,
                            int *canBreak,
-                           int nAfter) {
+                           int nAfter,
+                           bool isFixedDur) {
   // every phase of the cycle uses the covariates of the ss dose record
   double ssStart = *xp2;
   // minSS/maxSS count every dose before the steady-state one, including the
@@ -4435,7 +5424,8 @@ extern "C" void solveSSinf(int *neq,
     *xp2 = xp20; *xout2 = xout20;
     if (solveSSinfLinear(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx, istate,
                          op, ind, u_inis, ctx, xout2, xp2, infBixds, bi, infEixds,
-                         ei, curIi, dur, dur2, canBreak, ssStart)) {
+                         ei, curIi, dur, dur2, canBreak, ssStart) &&
+        !ssInfDurRateMoved(rx, ind, isFixedDur, *infBixds, *infEixds, y0.data(), yp)) {
       ind->ssTime = NA_REAL;
       return;
     }
@@ -4450,6 +5440,45 @@ extern "C" void solveSSinf(int *neq,
   }
   ind->ssTime = NA_REAL;
 }
+
+// The infusions of a steady-state fixed duration longer than ii that run at once,
+// oldest first: f() may read a state, so each adds its own rate (and sensitivity
+// forcing), and the stop handled in a cycle ends the oldest, not the start handled
+// last (rxode2#2864).  Off (no effect) for the other kinds.
+struct ssInfDurRunning {
+  bool on;
+  size_t neq;
+  std::vector<double> before, rates;  // rates: neq values per running infusion
+  ssInfDurRunning(bool isFixedDur, int n) : on(isFixedDur), neq(n) {}
+  // before and after handle_evid() of a start
+  void startPre(const double *IR) {
+    if (on) rxMemAssign(fixed, before, IR, IR + neq);
+  }
+  void startPost(const double *IR) {
+    if (!on) return;
+    size_t n0 = rates.size();
+    rxMemResize(fixed, rates, n0 + neq);
+    for (size_t k = 0; k < neq; ++k) rates[n0 + k] = IR[k] - before[k];
+  }
+  // after handle_evid() of a stop
+  void stopPost(double *IR) {
+    if (!on || rates.empty()) return;
+    rates.erase(rates.begin(), rates.begin() + neq);
+    apply(IR);
+  }
+  // the converged cycles' infusions all run at the last start's rate, which the
+  // pushed stops remove
+  void settle(double *IR) {
+    if (!on || rates.empty()) return;
+    for (size_t j = 0; j + neq < rates.size(); ++j) rates[j] = rates[rates.size() - neq + j % neq];
+    apply(IR);
+  }
+private:
+  void apply(double *IR) {
+    std::fill(IR, IR + neq, 0.0);
+    for (size_t j = 0; j < rates.size(); ++j) IR[j % neq] += rates[j];
+  }
+};
 
 extern "C" void solveSSinfLargeDur(int *neq,
                                    int *BadDose,
@@ -4476,7 +5505,8 @@ extern "C" void solveSSinfLargeDur(int *neq,
                                    double *offTime,
                                    double *addTime,
                                    int *canBreak,
-                                   int nAfter) {
+                                   int nAfter,
+                                   ssInfDurRunning *running) {
   *numDoseInf = (int)(*dur / *curIi);
   *offTime = *dur - (*numDoseInf)*(*curIi);
   *addTime = *curIi - *offTime;
@@ -4492,9 +5522,11 @@ extern "C" void solveSSinfLargeDur(int *neq,
     *xp2 = 0.0;
     *xout2 = *curIi;
     // Use "real" xout for handle_evid functions.
+    running->startPre(InfusionRate);
     handle_evid(getEvid(ind, ind->ix[*bi]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    running->startPost(InfusionRate);
     // restart so lsoda integrates each interval from the dosed yp
     *istate=1;
     // yp is last solve or y0
@@ -4520,9 +5552,11 @@ extern "C" void solveSSinfLargeDur(int *neq,
     *xout2    = *offTime;
     ind->idx  = *bi;
     ind->ixds = *infBixds;
+    running->startPre(InfusionRate);
     handle_evid(getEvid(ind, ind->idose[*infBixds]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    running->startPost(InfusionRate);
     // yp is last solve or y0
     *istate=1;
     // yp is last solve or y0
@@ -4537,6 +5571,7 @@ extern "C" void solveSSinfLargeDur(int *neq,
     handle_evid(getEvid(ind, ind->idose[*infEixds]), neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout + *dur, neq[1], ind);
+    running->stopPost(InfusionRate);
     if (aa.rescue(ind, yp)) break;
     if (j + 1 < minSS && ind->rc[0]== -2019){
       badSolveExit(*i);
@@ -4627,7 +5662,9 @@ extern "C" void handleSSinf8(int *neq,
                              double *rateOn,
                              double *xout2,
                              double *xp2,
-                             int *canBreak) {
+                             int *canBreak,
+                             int *notConverged) {
+  *notConverged = 0;
   ind->ssTime = *xp2;
   if (canHandleSSLinear(op, ind, ind->idose[*infBixds])) {
     // only a linear solved, use calculated steady state instead of
@@ -4716,8 +5753,9 @@ extern "C" void handleSSinf8(int *neq,
     *xp2=*xout;
     *istate=1;
   }
-  // the step count actually run, which the user's minSS/maxSS do not fix
-  if (ranOut) ssNotConverged(minSS, maxSS, ind->rc[0]);
+  // the step count actually run, which the user's minSS/maxSS do not fix; the
+  // caller warns when it keeps this solve
+  *notConverged = ranOut && minSS < maxSS;
   ind->ssTime = NA_REAL;
 }
 
@@ -4864,13 +5902,201 @@ static void handleSSDelay(int *neq,
 }
 
 // F*amt of a fixed-duration infusion's start (dose infB) and stop (dose
-// infE): with doseAtRecord both with the start's F, so the stop removes the
-// rate its start added; otherwise each with the F at its own time
+// infE): both with the start's F, so the stop removes the rate its start added
+// (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
-  *rateOn = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp);
-  *rateOff = getAmtAtRecord(ind, ind->idose[doseAtRecord(ind) ? infB : infE],
-                            getDose(ind, ind->idose[infE]), yp);
+  ssFAtLag atLag(ind);
+  *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
+  *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
+  // f() = 0: keep the start a +0 and the stop a -0, so the pushed windows still
+  // tell start from stop for their f() sensitivity forcing (rxode2#2355)
+  if (*rateOn == 0.0) *rateOn = 0.0;
+  if (*rateOff == 0.0) *rateOff = -0.0;
+}
+
+// The rates of a steady-state fixed-duration infusion read again after a start:
+// f() may read a state, so the pushed windows use the rate that start added (filed
+// under its stop, dose infE), not the one read before the cycles (rxode2#2864)
+static inline void ssInfDurRatesReread(rx_solving_options_ind *ind, bool isFixedDur, int infE,
+                                       double *rateOn, double *rateOff) {
+  if (!isFixedDur || infE < 0 || infE >= ind->ndoses) return;
+  if (!peekInfDurOn(ind, ind->idose[infE], rateOn, NULL)) return;
+  *rateOff = -*rateOn;  // -0 for f() = 0, as in ssInfDurRates()
+}
+
+// The rate a steady-state fixed duration lasting ii reads at a state, and with event
+// sensitivities its dF/dp row and whether f() has higher-order ones: when any moves with the state, one constant rate is
+// not the regimen, and each interval's start has to read it (rxode2#2864)
+struct ssInfDurRead {
+  double on = 0.0, off = 0.0;
+  int moves2 = 0;
+  std::vector<double> dFr;
+  ssInfDurRead(rx_solving_options_ind *ind, int id, int infB, int infE, double tF, double *yp) {
+    ssInfDurRates(ind, infB, infE, yp, &on, &off);
+    if (!_esOn() || _rxEsNParam <= 0) return;
+    rxMemAssign(fixed, dFr, _rxEsNParam, 0.0);
+    if (!esSSFilldF(ind, id, ind->cmt, tF, yp, dFr.data())) rxSolverFail(ind);
+    if (_rxEsNParam2 > 0) moves2 = esSSFullIiFMoves(ind, id, ind->cmt, tF, yp, dFr.data());
+  }
+  // f() = 0 with a sensitivity: the constant rate R/F*dF/dp cannot carry it, the cycles do
+  bool zeroF() const {
+    return on == 0.0 && std::any_of(dFr.begin(), dFr.end(), [](double v) { return v != 0.0; });
+  }
+  bool operator!=(const ssInfDurRead &o) const { return on != o.on || moves2 != o.moves2 || dFr != o.dFr; }
+};
+
+// After the start that follows the cycles of a fixed duration longer than ii: the
+// infusions still running and the windows pushed since extraN0 take its rate
+static inline void ssInfDurLargeStarted(rx_solving_options_ind *ind, ssInfDurRunning &running,
+                                        int infE, int extraN0, double *rateOn, double *rateOff) {
+  if (!running.on) return;
+  running.startPost(ind->InfusionRate);
+  running.settle(ind->InfusionRate);
+  ssInfDurRatesReread(ind, true, infE, rateOn, rateOff);
+  for (int j = extraN0; j < ind->extraDoseN[0]; ++j) {
+    ind->extraDoseDose[j] = std::signbit(ind->extraDoseDose[j]) ? *rateOff : *rateOn;
+  }
+}
+
+// whether a steady-state modeled infusion (no lag, one window per interval)
+// ends at its own stop record (dose index offIxds) rather than at a pushed
+// copy: when its rate()/dur() is re-read at each data record (rxode2#1586)
+// and neither event sensitivities nor the adjoint, which keep the dose's rate,
+// nor a grouped regimen (_ssInfComp) is solving it (rxode2#2629)
+static inline bool ssModeledStopKept(rx_solve *rx, rx_solving_options_ind *ind, bool plain,
+                                     int offIxds, rx_solving_options *op) {
+  if (!plain || !_ssInfComp.empty() || _rxEsActive || op->adjoint) return false;
+  if (offIxds < 1 || offIxds >= ind->ndoses) return false;
+  int on = ind->idose[offIxds] - 1, cmt = -1;
+  if (ind->idose[offIxds - 1] != on) return false;
+  return modeledRereadKind(rx, modeledInfusionKindAny(ind, on, &cmt)) != 0;
+}
+
+// handleEvid1() re-read the running modeled infusions before handleSS() started
+// the kept one at its dose's rate: re-read it after the record at sorted
+// position i again, as a dose that is not steady state is (rxode2#2629)
+static inline void ssModeledStopReread(rx_solve *rx, rx_solving_options_ind *ind, int i,
+                                       double *yp) {
+  if (updateModeledRates(rx, ind, i, yp, ind->InfusionRate)) ind->mainSorted = 0;
+}
+
+// Names the stop record the start of a lagged steady-state infusion files its rate
+// under (ind->infDurOnKey, see pushInfDurOn()) for the rest of handleSS(), and
+// the lag its f() is read later than the dose record (ind->ssFOff), as for a
+// lagged dose outside steady state
+struct infDurOnKeyScope {
+  rx_solving_options_ind *ind;
+  infDurOnKeyScope(rx_solving_options_ind *i, bool lagged, int stopIdx) : ind(i) {
+    ind->infDurOnKey = (lagged && ind->whI == EVIDF_INF_DUR && stopIdx < ind->n_all_times) ?
+      ind->ix[stopIdx] + 1 : 0;
+    ind->ssFOff = 0.0;
+    ind->ssFLag = 0;
+  }
+  // the lag is known: read f() at the lagged start, also for the rates of the extra doses
+  void lag(double lagTime, int infB, int infE, double *yp, double *rateOn, double *rateOff);
+  ~infDurOnKeyScope() {
+    ind->infDurOnKey = 0;
+    ind->ssFOff = 0.0;
+    ind->ssFLag = 0;
+  }
+};
+
+void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
+                           double *rateOn, double *rateOff) {
+  // doseAtRecord reads f() at the dose record itself: no lag is added to its time
+  if (ind->infDurOnKey <= 0 || doseAtRecord(ind)) return;
+  ind->ssFOff = lagTime;
+  ind->ssFLag = 1;
+  ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
+}
+
+// Co-timed lagged steady-state records into one compartment with the same
+// amount have companions (start, stop, INFRM) that match each of them, so each
+// takes only its own (#2619): the one etTrans() links back to its dose row's
+// record (rxDoseRow).  1 when dose doseIdx is ssIxds's companion, 0 when it is
+// another record's in the same compartment, -1 when that is not known: no link,
+// or one to a record in another compartment (splitInfusion() copies a row into
+// several compartments and links all their companions to one of the copies).
+static inline int ssLagCompanionOf(rx_solving_options_ind *ind, int doseIdx,
+                                   int ssIxds) {
+  int r = ind->idose[doseIdx];
+  int n = ind->n_all_times_orig;
+  if (ind->doseRow == NULL || r < 0 || r >= n || ind->doseRow[r] == 0) {
+    return -1;
+  }
+  int o = r + ind->doseRow[r], t = ind->idose[ssIxds];
+  if (o == t) return 1;
+  if (o < 0 || o >= n || !isDose(getEvid(ind, o))) return -1;
+  int eo = getEvid(ind, o), et = getEvid(ind, t);
+  return eo - _rxRawFlg(eo) == et - _rxRawFlg(et) ? 0 : -1;
+}
+
+// Is dose j a co-timed twin of ssIxds: a lagged ss record into the same
+// compartment with the same amount (and, when sameIi, the same ii)?
+static inline bool ssLagIsTwin(rx_solving_options_ind *ind, int j, int ssIxds,
+                               bool sameIi) {
+  if (j == ssIxds) return false;
+  int evid = getEvid(ind, ind->idose[ssIxds]), e = getEvid(ind, ind->idose[j]);
+  int wh, cmt, wh100, whI, wh0;
+  getWh(e, &wh, &cmt, &wh100, &whI, &wh0);
+  return (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) &&
+    e - _rxRawFlg(e) == evid - _rxRawFlg(evid) &&
+    getDoseNumber(ind, j) == getDoseNumber(ind, ssIxds) &&
+    getAllTimes(ind, ind->idose[j]) == getAllTimes(ind, ind->idose[ssIxds]) &&
+    (!sameIi || getIiNumber(ind, j) == getIiNumber(ind, ssIxds));
+}
+
+// The number of earlier twins (from t in [from, ssIxds)) that take none of the
+// unlinked matches following ssIxds (#2619)
+template <typename Match>
+static int ssLagEarlierTwinsSkipped(rx_solving_options_ind *ind, int from,
+                                    int ssIxds, bool sameIi, Match match) {
+  int skip = 0;
+  for (int t = from; t < ssIxds; ++t) {
+    // twins with another ss flag sort apart from their companions, which keep
+    // the data order: no rank can tell their records apart, so they do not count
+    if (!ssLagIsTwin(ind, t, ssIxds, sameIi) ||
+        getEvid(ind, ind->idose[t]) != getEvid(ind, ind->idose[ssIxds])) continue;
+    bool linked = false, before = false;
+    for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
+      if (!match(j)) continue;
+      linked = ssLagCompanionOf(ind, j, t) == 1;
+      if (j > t && j < ssIxds && ssLagCompanionOf(ind, j, ssIxds) == -1) before = true;
+    }
+    if (!linked && !before) skip++;
+  }
+  return skip;
+}
+
+// The dose index of ssIxds's companion among the doses `match` accepts, or -1:
+// the one linked to it when there is one; else, without links, companions
+// follow their records in order, so the k-th unlinked twin takes the k-th
+// unlinked match (#2619).  The search starts at the first co-timed twin.
+template <typename Match>
+static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
+                              bool sameIi, Match match) {
+  int from = ssIxds;
+  for (int j = 0; j < ssIxds; ++j) {
+    if (ssLagIsTwin(ind, j, ssIxds, false)) {
+      from = j;
+      break;
+    }
+  }
+  for (int j = from + 1; j < ind->ndoses; ++j) {
+    if (match(j) && ssLagCompanionOf(ind, j, ssIxds) == 1) return j;
+  }
+  // The earlier twins no match is linked to share the unlinked matches that
+  // follow this record (records sorted by evid keep every companion after every
+  // ss record); a twin whose unlinked matches already sit before this record
+  // (tieOrder = "data" keeps each record's companions after it) takes none.
+  int skip = ssLagEarlierTwinsSkipped(ind, from, ssIxds, sameIi, match);
+  for (int j = ssIxds + 1; j < ind->ndoses; ++j) {
+    if (!match(j) || ssLagCompanionOf(ind, j, ssIxds) != -1) continue;
+    if (skip == 0) return j;
+    skip--;
+  }
+  return -1;
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -4887,6 +6113,25 @@ static inline double ssInfRates(rx_solving_options_ind *ind, int infB, int infE,
 }
 
 extern "C" const int *rxSsHoldMask(void);
+
+// Enters dose ixds into the right-hand side's dose history at xout without
+// handling it: the record's own start of a lagged steady-state infusion whose
+// alag() is 0, which handleSS() runs inline and lists as ignored (#2610).
+static inline void ssDoseHistoryNow(rx_solving_options_ind *ind, int ixds, double xout, int neq) {
+  if (ixds < 0 || ixds >= ind->ndoses || ind->inLhs) return;
+  int rec = ind->idose[ixds], pos = 0;
+  while (pos < ind->n_all_times && ind->ix[pos] != rec) pos++;
+  if (pos >= ind->n_all_times) return;
+  int idx = ind->idx, oIxds = ind->ixds, wh = ind->wh, cmt = ind->cmt,
+    wh100 = ind->wh100, whI = ind->whI, wh0 = ind->wh0;
+  ind->idx = pos; ind->ixds = ixds;
+  getWh(getEvid(ind, rec), &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
+  handleTlastInline(&xout, ind);
+  if (ind->dosenum != dn) _esTlUntracked(ind, neq, firstAny);
+  ind->idx = idx; ind->ixds = oIxds; ind->wh = wh; ind->cmt = cmt;
+  ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+}
 
 // The states rxSolve(ssCmt=) leaves out keep their value from before the
 // steady-state dose
@@ -4914,6 +6159,177 @@ struct ssAdvanceScope {
   }
 };
 
+// Forward eventSens, an ss = 2 record that its lag moves as a whole (classic EVID 120, 10220): the added regimen's
+// periodic sensitivity (after its own infusion start) carries -f(x_ss)*dlag, where the exact jump has
+// f0(x-) - f(x- + x_ss), f0 with the rates before the record (the record ends a running infusion); add the
+// difference dlag*D, D = f0(x-) + f(x_ss) - f(x+), which is zero on a linear model without such an infusion (#2428).
+struct esSS2Lag {
+  rx_solving_options_ind *ind;
+  int id, cmt, neq;
+  double t;
+  double *y[3];  // the state before the record, the added regimen's steady state, their sum
+  const double *rate0;  // the infusion rates (all neq) at the record, with its own infusion
+  double own;  // the record's own infusion rate in cmt
+  const std::vector<double> *ownS;  // and its d(rate)/dp, empty for none
+  std::vector<double> dLag;
+};
+
+// The right-hand side at state j (all neq rows when full, else the physical ones); the state before the record takes
+// the rates before it: those at the record less the current ones, and in cmt less only the record's own (a duration
+// over ii has several of its regimen's infusions running at the record)
+static inline int esSS2LagRhs(esSS2Lag &s, int j, bool full, double *out) {
+  int ns = _rxEsNState;
+  std::vector<double> rate;
+  if (j == 0) {
+    rxMemAssign(fixed, rate, s.ind->InfusionRate, s.ind->InfusionRate + s.neq);
+    for (int k = 0; k < s.neq; ++k) s.ind->InfusionRate[k] = s.rate0[k] - rate[k];
+    s.ind->InfusionRate[s.cmt] = s.rate0[s.cmt] - s.own;
+    int ns = _rxEsNState;
+    for (size_t p = 0; p < s.ownS->size(); ++p) {
+      int k = ns + (int)p * ns + s.cmt;
+      s.ind->InfusionRate[k] = s.rate0[k] - (*s.ownS)[p];
+    }
+  }
+  int ok = full ? _esRhsFull(s.id, s.t, s.y[j], s.neq, out, s.ind) : _esRhs(s.id, s.t, s.y[j], ns, s.neq, out, s.ind);
+  if (j == 0) std::copy(rate.begin(), rate.end(), s.ind->InfusionRate);
+  return ok;
+}
+
+// D (n rows: the physical ones, or all neq for the sensitivity rows); the right-hand sides at the three states in f
+static inline int esSS2LagD(esSS2Lag &s, bool full, std::vector<double> *f, std::vector<double> &D) {
+  int n = full ? s.neq : _rxEsNState;
+  rxMemAssign(fixed, D, n, 0.0);
+  for (int j = 0; j < 3; ++j) {
+    rxMemAssign(fixed, f[j], n, 0.0);
+    if (!esSS2LagRhs(s, j, full, f[j].data())) return 0;
+  }
+  for (int k = 0; k < n; ++k) D[k] = f[0][k] + f[1][k] - f[2][k];
+  return 1;
+}
+
+// The moving-time part of the second-order rows, both parameters moving the record:
+// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)), zero when J is constant
+static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<double> &T) {
+  int ns = _rxEsNState;
+  std::vector<double> w, ab;
+  rxMemAssign(fixed, T, ns, 0.0);
+  rxMemAssign(fixed, w, ns, 0.0);
+  rxMemAssign(fixed, ab, ns, 0.0);
+  for (int k = 0; k < ns; ++k) ab[k] = f[0][k] + f[1][k];
+  const double sg[4] = {1.0, 1.0, 1.0, -2.0};
+  const double *vs[4] = {f[0].data(), f[1].data(), f[2].data(), ab.data()};
+  for (int j = 0; j < 4; ++j) {
+    if (!_esJv(s.id, s.t, s.y[j < 3 ? j : 2], ns, s.neq, vs[j], w.data(), NULL, s.ind)) return 0;
+    for (int k = 0; k < ns; ++k) T[k] += sg[j] * w[k];
+  }
+  return 1;
+}
+
+// The lag tables of the second-order rows: d2lag (ns x np x np2) and dlag of the calcSens2 parameters (ns x np2);
+// 1 when a calcSens2 parameter moves the record
+static inline int esSS2LagTables2(esSS2Lag &s, std::vector<double> &d2Lag, std::vector<double> &dLagQ) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  rxMemAssign(fixed, d2Lag, (size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, dLagQ, (size_t)ns * np2, 0.0);
+  rxEsLag(d2LagEs, s.id, s.t, s.y[2], d2Lag.data());
+  if (dLagQEs != NULL) rxEsLag(dLagQEs, s.id, s.t, s.y[2], dLagQ.data());
+  for (int q = 0; q < np2; ++q) {
+    if (dLagQ[s.cmt * np2 + q] != 0.0) return 1;
+  }
+  return 0;
+}
+
+// The second-order rows: d/dq of dlag_p*D, with D's sensitivity rows (R, all neq rows) for dD/dq and dD/dp, d2lag_pq*D
+// and the moving-time part dlag_p*dlag_q*T
+static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  if (np2 <= 0 || d2LagEs == NULL || _esNeed2(ns, np, np2) > s.neq) return;
+  std::vector<double> d2Lag, dLagQ, R, T, f[3];
+  bool anyQ = esSS2LagTables2(s, d2Lag, dLagQ);
+  if (!esSS2LagD(s, true, f, R)) return;
+  if (!anyQ) {
+    rxMemAssign(fixed, T, ns, 0.0);
+  } else if (!esSS2LagT(s, f, T)) {
+    return;
+  }
+  double *G = _esRhsQ(s.id, s.t, s.y[2], ns, np2);
+  if (G == NULL) return;
+  for (int p = 0; p < np; ++p) {
+    double dlp = s.dLag[s.cmt * np + p];
+    for (int q = 0; q < np2; ++q) {
+      double d2 = d2Lag[s.cmt * (np * np2) + p * np2 + q], dlq = dLagQ[s.cmt * np2 + q];
+      int qp = _esQToP(G, ns, np, np2, q);
+      for (int k = 0; k < ns; ++k) {
+        double v = d2 * D[k] + dlq * R[ns + p * ns + k] + dlp * dlq * T[k];
+        if (qp >= 0) v += dlp * R[ns + qp * ns + k];
+        if (v != 0.0) _esAdd2(s.y[2], ns, np, np2, p, q, k, v);
+      }
+    }
+  }
+  free(G);
+}
+
+// yPre: the state before the record, ySs: the added regimen's steady state, yp: their sum (updated); rate0: the
+// infusion rates at the record, with its own infusion, whose rate in cmt is own
+static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int neq0, double t, double *yPre,
+                               double *ySs, double *yp, const double *rate0, double own,
+                               const std::vector<double> &ownS) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return;
+  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, &ownS, {}};
+  rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
+  rxEsLag(dLagEs, id, t, yp, s.dLag.data());
+  if (std::all_of(s.dLag.begin() + cmt * np, s.dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; })) {
+    return;
+  }
+  std::vector<double> D, f[3];
+  if (!esSS2LagD(s, false, f, D)) return;
+  esSS2LagFix2(s, D);  // reads the first-order rows before they change
+  for (int p = 0; p < np; ++p) {
+    for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += s.dLag[cmt * np + p] * D[k];
+  }
+}
+
+// The ss = 2 superposition yp += add, with esSS2LagFix() when the record moves with its lag as a whole (fix); rate0:
+// the infusion rates at the record (NULL without forward event sensitivities), own: the record's own rate in its
+// compartment
+static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, double t, double *yp,
+                              const std::vector<double> &add, const double *rate0, double own,
+                              const std::vector<double> &ownS, bool fix) {
+  std::vector<double> ySs;
+  fix = fix && rate0 != NULL && _esOn() && dLagEs != NULL;
+  if (fix) rxMemAssign(fixed, ySs, yp, yp + neq[0]);
+  for (int j = neq[0]; j--;) yp[j] += add[j];
+  if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own, ownS);
+}
+
+// The adjoint hand-off of a modeled rate()/dur() ss infusion as long as ii or longer (#2371): over the period from the dose
+// nOver + 1 infusions of rate R = F*amt/dur run for `on`, then nOver of them for `off`; nNow of the earlier ones end at the
+// dose itself, with no stop pushed.  A lagged one or a grouped regimen is refused.
+static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double amtRaw, double t, double *yp, double dur,
+                             double on, double off, int nOver, int nNow, bool lagged) {
+  _adjSSinfKind = 1; _adjSSinfCmt = c;
+  if (lagged || !_ssInfComp.empty() || nOver < 1 || !(dur > 0.0)) { _adjSSinfModeled = -1; return; }
+  double amt = getAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
+  _adjSSinfDur = on; _adjSSinfRate = (nOver + 1) * R;
+  _adjSSinfDur2 = off; _adjSSinfRate2 = nOver * R;
+  _adjSSinfModeled = (wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
+  _adjSSinfAmt = amt; _adjSSinfAmtRaw = amtRaw;
+  _adjSSinfOver = nOver; _adjSSinfOverNow = nNow;
+}
+
+// A modeled ss infusion exactly as long as ii: its steady state is constant, but its duration moves its stop off the next
+// dose, so the adjoint reverses it as one longer than ii whose earlier infusion ends at the dose (#2371); a continuous
+// one (doSSinf) is refused.
+static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t, double *yp, double dur, double ii,
+                             int doSSinf, bool lagged) {
+  if (doSSinf) { _adjSSinfModeled = -1; return; }
+  int w, c, w100, wI, w0;
+  getWh(getEvid(ind, ind->idose[infBixds]), &w, &c, &w100, &wI, &w0);
+  if (wI != EVIDF_MODEL_RATE_ON && wI != EVIDF_MODEL_DUR_ON) { _adjSSinfModeled = -1; return; }
+  adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -4928,18 +6344,24 @@ void handleSS(int *neq,
               void *ctx) {
   ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
   rx_solve *rx = &rx_global;
-  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
-  _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
-  _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
+  _ssComp.clear();
+  _ssInfComp.clear(); _ssInfLeadNetZero = false;
+  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0; _adjSSOverIi = 0;   // reset adjoint ss handoffs
+  _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0; _adjSSinfOver = 0; _adjSSinfOverNow = 0;
+  _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0; _adjSSinfMembers.clear();
   int j;
   int doSS2=0;
   int doSSinf=0;
   int maxSS = op->maxSS;
   int minSS = op->minSS;
   int isSsLag = ind->wh0 == EVID0_SS20 || ind->wh0 == EVID0_SS0;
+  // ss = 3 (NONMEM): ss = 1 whose search starts from the current state rather
+  // than the initial conditions (rxode2#1728)
+  bool ss3 = _rxIsSs3Evid(getEvid(ind, ind->ix[*i]));
   bool skipDosingEvent = false, isRateDose = false;
   bool isModeled = ind->whI == EVIDF_MODEL_DUR_ON ||
     ind->whI == EVIDF_MODEL_RATE_ON;
+  bool isFixedDur = ind->whI == EVIDF_INF_DUR;
   int adjustEvidBolusLag = 0;
   // the modeled duration's stop record follows its start in idose (with an ss
   // lag the start follows the ss record); read it by dose index, not record
@@ -4970,12 +6392,12 @@ void handleSS(int *neq,
     ind->doSS=1;
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
-    if (_rxEsActive) {
+    if (_esOn()) {
       _esSSClear((ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) && !rx->ss2cancelAllPending);
     }
     ind->ixds--; // This dose stays in place; Reverse dose
     if (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20){
-      doSS2=1;
+      doSS2=1; _adjSSdo2 = 1;
     } else if (ind->wh0 == EVID0_SSINF) {
       doSSinf=1;
     }
@@ -4995,9 +6417,7 @@ void handleSS(int *neq,
         ignoreDoses[nIgnoredDoses++] = infBixds;
         int bEvid = getEvid(ind, ind->idose[infBixds2]);
         double bIi = getIiNumber(ind, infBixds2);
-        double cIi = bIi;
         double bDose = getDoseNumber(ind,ind->ixds);
-        double cDose = bDose;
         getWh(bEvid, &wh, &cmt, &wh100, &whI, &wh0);
         // This structure is
         // TIME  EVID AMT II
@@ -5015,34 +6435,29 @@ void handleSS(int *neq,
         //    0 10201  10  0
         // ...
         //   10 10201 -10  0
-        int evid8 = bEvid - ind->wh0 + EVID0_INFRM;
-        bool foundEvid8 = false;
-        int evid1 = bEvid - ind->wh0 + EVID0_REGULAR;
-        bool foundEvid1 = false;
-        while (!foundEvid1 && infBixds2 < ind->ndoses) {
-          infBixds2++;
-          if (infBixds2 == ind->ndoses) {
-            infBixds = infBixds2 = infEixds = -1;
-            break;
-          } else {
-            bEvid = getEvid(ind, ind->idose[infBixds2]);
-            cDose = getDoseNumber(ind, infBixds2);
-            cIi = getIiNumber(ind, infBixds2);
-            if (!foundEvid8 && bEvid == evid8 && cDose == -bDose && cIi == bIi) {
-              foundEvid8 = true;
-              ignoreDoses[nIgnoredDoses++] = infBixds2;
-            } else if (!foundEvid1 && bEvid == evid1 && cDose == bDose && cIi == 0.0) {
-              foundEvid1 = true;
-              ignoreDoses[nIgnoredDoses++] = infBixds2;
-              break;
-            }
-          }
+        int evid8 = bEvid - _rxRawFlg(bEvid) + EVID0_INFRM;
+        int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
+        // this record's own INFRM and start among co-timed twins (#2619)
+        int ssIxds = infBixds2;
+        int e8 = ssLagFindCompanion(ind, ssIxds, true, [&](int j) {
+          return getEvid(ind, ind->idose[j]) == evid8 &&
+            getDoseNumber(ind, j) == -bDose && getIiNumber(ind, j) == bIi;
+        });
+        if (e8 != -1) ignoreDoses[nIgnoredDoses++] = e8;
+        infBixds2 = ssLagFindCompanion(ind, ssIxds, false, [&](int j) {
+          return getEvid(ind, ind->idose[j]) == evid1 &&
+            getDoseNumber(ind, j) == bDose && getIiNumber(ind, j) == 0.0;
+        });
+        if (infBixds2 == -1) {
+          infBixds = infEixds = -1;
+        } else {
+          ignoreDoses[nIgnoredDoses++] = infBixds2;
         }
         if (infEixds != -1) {
           handleInfusionGetEndOfInfusionIndex(infBixds2,
                                               &infEixds, rx, op, ind);
         }
-        if (infEixds == -1 && infBixds2 != -1) {
+        if (infEixds == -1 || infBixds2 == -1) {
           ind->wrongSSDur=1;
           // // Bad Solve => NA
           badSolveExit(*i);
@@ -5127,34 +6542,31 @@ void handleSS(int *neq,
         //    0 60201 100  0
         ignoreDoses[nIgnoredDoses++] = infBixds;
         int bEvid = getEvid(ind, ind->idose[infBixds]);
-        double cIi = 0.0;
         double bDose = getDoseNumber(ind,ind->ixds);
-        double cDose = bDose;
-        int evid1 = bEvid - ind->wh0 + EVID0_REGULAR;
-        bool foundEvid1 = false;
-        int evidOff = bEvid - ind->wh0 + EVID0_REGULAR - 2*10000;
-        bool foundEvidOff = false;
-        int curRec = infBixds;
-        while (!foundEvidOff && curRec < ind->ndoses) {
-          curRec++;
-          if (curRec == ind->ndoses) {
-            infBixds = infBixds2 = infEixds = -1;
-            break;
-          } else {
-            bEvid = getEvid(ind, ind->idose[curRec]);
-            cDose = getDoseNumber(ind, curRec);
-            cIi = getIiNumber(ind, curRec);
-            if (!foundEvid1 && bEvid == evid1 && cDose == bDose && cIi == 0.0) {
-              foundEvid1 = true;
-              infBixds = infBixds2 = curRec;
-              ignoreDoses[nIgnoredDoses++] = infBixds;
-            } else if (!foundEvidOff && bEvid == evidOff  && cDose < 0.0 &&cIi == 0.0) {
-              // note that this record stores the calculated infusion rate (in amt) and duration (in time)
-              foundEvidOff = true;
-              infEixds = curRec;
-              ignoreDoses[nIgnoredDoses++] = infEixds;
-              break;
-            }
+        int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
+        int evidOff = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR - 2*10000;
+        // this record's own start among co-timed twins (#2619)
+        int ssIxds = infBixds;
+        infEixds = -1;
+        int curRec = ssLagFindCompanion(ind, ssIxds, false, [&](int j) {
+          return getEvid(ind, ind->idose[j]) == evid1 &&
+            getDoseNumber(ind, j) == bDose && getIiNumber(ind, j) == 0.0;
+        });
+        if (curRec == -1) {
+          infBixds = infBixds2 = -1;
+        } else {
+          infBixds = infBixds2 = curRec;
+          ignoreDoses[nIgnoredDoses++] = infBixds;
+          // its stop is the record right after it, which stores the
+          // calculated infusion rate (in amt) and duration (in time)
+          int sWh, sCmt, sWh100, sWhI, sWh0;
+          getWh(evid1, &sWh, &sCmt, &sWh100, &sWhI, &sWh0);
+          int e = getModeledInfusionStop(ind, ind->idose[curRec], sCmt, sWhI);
+          if (e >= 0 && e < ind->ndoses &&
+              getEvid(ind, ind->idose[e]) == evidOff &&
+              getDoseNumber(ind, e) < 0.0 && getIiNumber(ind, e) == 0.0) {
+            infEixds = e;
+            ignoreDoses[nIgnoredDoses++] = infEixds;
           }
         }
         if (infEixds == -1) {
@@ -5227,7 +6639,7 @@ void handleSS(int *neq,
       if (dur > curIi) {
         infSixds = infFixds;
       }
-      rateOn = -getDose(ind, ind->idose[infBixds2+1]);
+      rateOn = -getDose(ind, ind->idose[infEixds]);
       rateOff = -rateOn;
     }
     if (ind->wh0 == EVID0_SSINF) {
@@ -5265,27 +6677,54 @@ void handleSS(int *neq,
       }
     }
     // REprintf("rateOn: %f rateOff: %f; dur: %f dur2: %f\n", rateOn, rateOff, dur, dur2);
+    // the lagged part starts at the trigger record, which has no mate (its evid
+    // differs from its stop's): its starts file their rate under the stop handled
+    infDurOnKeyScope durKey(ind, isSsLag, ei);
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
+    // the modeled infusion runs to its own stop record (ssModeledStopKept())
+    bool keepStop = false;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
+    esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
-      regEvid = getEvidClassic(ind->cmt+1, rateOn, rateOn, 0.0, 0.0, 1, 0);
+      // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
+      double evRate = (rateOn == 0.0 && ind->whI == EVIDF_INF_DUR) ? 1.0 : rateOn;
+      regEvid = getEvidClassic(ind->cmt+1, evRate, evRate, 0.0, 0.0, 1, 0);
       extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
     } else {
       startTimeD = getTime_(ind->idose[ind->ixds], ind);
     }
     if (isSsLag) {
-      int wh0 = ind->wh0; ind->wh0=1;
-      curLagExtra = getLag(ind, neq[1], ind->cmt, startTimeD, yp) -
+      // alag() is read at the dose record; a modeled start's own time already
+      // carries the lag, so a modeled dose reads it at its unlagged trigger
+      // record (infFixds), as a data rate or duration does (rxode2#2476)
+      double lagT = isModeled ?
+        (ind->fns ? ind->fns->gettime(ind->idose[infFixds], ind) : getTime(ind->idose[infFixds], ind)) :
         startTimeD;
+      int wh0 = ind->wh0; ind->wh0=1;
+      curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      esLagT.arm(lagT);
+      durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
+    // the infusion rates at the record (with its own infusion, already on), for the lag terms of an ss = 2 record
+    // (esSS2LagFix())
+    // rateOwn: the record's own part of them, as its start filed it
+    double rateOwn = rateOn;
+    std::vector<double> sensOwn;
+    if (isFixedDur && !isSsLag && infEixds >= 0 && infEixds < ind->ndoses) {
+      rxMemAssign(fixed, sensOwn, _infDurOnNs(), 0.0);
+      if (!peekInfDurOn(ind, ind->idose[infEixds], &rateOwn, sensOwn.data())) sensOwn.clear();
+    }
+    std::vector<double> esRate0;
+    if (doSS2 && _esOn()) rxMemAssign(fixed, esRate0, ind->InfusionRate, ind->InfusionRate + neq[0]);
     // First Reset
     cancelRunningInfusionStops(ind, rx, op, *i, neq[0], -1);
+    dropInfDurOn(ind);
     if (!rx->ss2cancelAllPending && doSS2) {
       // the pending stops of running steady-state infusions are kept too
       for (j = neq[0]; j--;) cancelRunningExtraInfusionStops(ind, j, startTimeD);
@@ -5299,40 +6738,121 @@ void handleSS(int *neq,
     if (!rx->ss2cancelAllPending && doSS2) {
     } else {
       cancelPendingDoses(ind, neq[1]);
+      // and the lagged doses of earlier records still to arrive (#1588)
+      cancelPendingPriorDoses(ind, rx, op, *i, neq[0]);
+      // and the lagged starts of earlier infusions lasting ii (#2593)
+      dropHistoryDoses(ind);
     }
     ind->cacheME=0;
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
-    rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-    u_inis(neq[1], yp); // Update initial conditions @ current time
-    rxDrawKeyClear(ind);
+    if (!ss3) {
+      if (op->ssReset && !doSS2) {
+        // NONMEM ss = 1 starts from the initial conditions; the linCmt()
+        // compartments solve their own steady state (rxControl(ssReset=))
+        int nOde = (op->numLin > 0 && op->linOffset < neq[0]) ? op->linOffset : neq[0];
+        std::copy(op->inits, op->inits + nOde, yp);
+      }
+      rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
+      u_inis(neq[1], yp); // Update initial conditions @ current time
+      rxDrawKeyClear(ind);
+    }
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;
     double xp2, xout2;
     int canBreak=0;
     xp2 = xp;
-    if (doSSinf || isSameTimeOp(curIi, dur)) {
-      handleSSinf8(neq,
-                   BadDose,
-                   InfusionRate,
-                   dose,
-                   yp,
-                   &xout, xp, id,
-                   i, nx,
-                   istate,
-                   op,
-                   ind,
-                   u_inis,
-                   ctx,
-                   rx,
-                   &infBixds,
-                   &bi,
-                   &rateOn,
-                   &xout2,
-                   &xp2,
-                   &canBreak);
+    bool constRate = doSSinf || isSameTimeOp(curIi, dur), rateMoved = false;
+    // a data duration equal to the interval is a constant rate: its sensitivity
+    // forcing is on while it reaches steady state and its pushed stop removes it
+    double esFullF = 0.0;
+    esSSFullIiBuf esFullBuf;  // frees the row on every exit
+    double *&esFulldF = esFullBuf.p;
+    bool esFull = false;
+    if (constRate) {
+      double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
+      bool readsF = isFixedDur && !doSSinf && !isSameTimeOp(dur, 0.0) && (rx->needSort & needSortF);
+      std::vector<double> yPre;
+      int notConverged = 0;
+      if (readsF) {
+        // one interval at the rate read now, the first cycle: a rate that moves
+        // over it is solved with cycles, not first at a constant rate
+        rxMemAssign(fixed, yPre, yp, yp + neq[0]);
+        ssInfDurRead read0(ind, id, infBixds2, infEixds, tF, yp);
+        // the reset above may have moved the state f() reads
+        rateOn = read0.on;
+        rateOff = read0.off;
+        InfusionRate[ind->cmt] = rateOn;
+        ind->on[ind->cmt] = 1;
+        ind->ssTime = xp;
+        solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
+                     curIi, 0.0, id, i, nx, istate, op, ind, u_inis, ctx);
+        ind->ssTime = NA_REAL;
+        rateMoved = read0.zeroF() || ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) != read0;
+        std::copy(yPre.begin(), yPre.end(), yp);
+        InfusionRate[ind->cmt] = 0.0;
+        *istate = 1;
+      }
+      if (!rateMoved) {
+        esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
+          _esOn() && _rxEsNParam > 0;
+        if (esFull) {
+          esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
+          if (esFulldF == NULL) rxSolverFail(ind);
+          esFull = esFulldF != NULL &&
+            esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
+          if (ind->err) {
+            // higher orders refused or out of memory: stop the subject here, as handleSSinf8's solves do not
+            badSolveExit(*i);
+            ind->doSS = 0;
+            updateExtraDoseGlobals(ind);
+            ind->ixds = oldIxds;
+            ind->idx = oldIdx;
+            return;
+          }
+        }
+        handleSSinf8(neq,
+                     BadDose,
+                     InfusionRate,
+                     dose,
+                     yp,
+                     &xout, xp, id,
+                     i, nx,
+                     istate,
+                     op,
+                     ind,
+                     u_inis,
+                     ctx,
+                     rx,
+                     &infBixds,
+                     &bi,
+                     &rateOn,
+                     &xout2,
+                     &xp2,
+                     &canBreak,
+                     &notConverged);
+        if (readsF && ssInfDurRead(ind, id, infBixds2, infEixds, tF, yp) !=
+            ssInfDurRead(ind, id, infBixds2, infEixds, tF, yPre.data())) {
+          // f() moved only later: start over with cycles
+          rateMoved = true;
+          std::copy(yPre.begin(), yPre.end(), yp);
+          std::fill(InfusionRate, InfusionRate + neq[0], 0.0);
+          *istate = 1;
+        } else if (notConverged) {
+          ssNotConverged(0, 1, ind->rc[0]);
+        }
+      }
+      if (rateMoved) {
+        // solved as an infusion longer than ii
+        xp2 = xp;
+        dur = curIi;
+        dur2 = 0.0;
+        constRate = false;
+      }
+    }
+    if (constRate) {
       if (isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0)) {
         ind->InfusionRate[ind->cmt] = rateOn;
         // the last dose stops one interval after its lagged start; a modeled
@@ -5340,10 +6860,19 @@ void handleSS(int *neq,
         // the unlagged trigger when dur rounds above curIi)
         double lagStart = isModeled ? getTime_(ind->idose[infBixds], ind) :
           startTimeD + overIi*curIi + curLagExtra;
-        pushDosingEvent(lagStart + curIi, rateOff, extraEvid, ind);
+        // a re-read modeled infusion runs to its own stop (rxode2#2629)
+        keepStop = ssModeledStopKept(rx, ind, isModeled && !isSsLag && overIi == 0,
+                                     infEixds, op);
+        if (!keepStop) pushDosingEvent(lagStart + curIi, rateOff, extraEvid, ind);
+        if (esFull) esSSFullIiArm(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp, esFullF, esFulldF);
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
+          if (keepStop && ignoreDoses[ii] == infEixds) continue;
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
+        // the lagged start runs on the rate set above, yet still arrives (#2593);
+        // with alag() > ii the earlier intervals' starts are not doses here, as
+        // the constant rate pushes none
+        if (isSsLag && infBixds2 >= 0) pushHistoryDose(infBixds2, ind);
       } else {
         ind->InfusionRate[ind->cmt] = 0.0;
       }
@@ -5356,27 +6885,31 @@ void handleSS(int *neq,
         if (op->adjoint) {
           _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]);
           _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
-          if (isModeled) _adjSSinfModeled = -1;   // modeled full-interval ss2: not yet supported
+          if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
         }
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
-        for (j = neq[0];j--;) yp[j]+=ssAdd[j];
+        if (op->adjoint) _adjSS2add = ssAdd;
+        // the added regimen is a constant steady state, f(x_ss) = 0: its lag terms are esSS2LagFix()'s too (#2440)
+        ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOwn, sensOwn,
+                   !isSsLag && !doSSinf);
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
       // solve, no monodromy).  kind 2 tells the rk4s driver to take that path.
       if (op->adjoint && !doSS2) {
         _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
-        // A MODELED rate/dur full-interval/continuous ss needs dR/dp in the linear
-        // solve (not yet done); flag it so the driver errors instead of returning
-        // silently-wrong sensitivities.
-        if (isModeled) _adjSSinfModeled = -1;
+        // A MODELED rate/dur continuous ss needs dR/dp in the linear solve (not yet done); flag it so the driver
+        // errors instead of returning silently-wrong sensitivities.  One exactly as long as ii is a period.
+        if (isModeled) adjSsModeledFull(ind, infBixds, xout, yp, dur, curIi, doSSinf, isSsLag && curLagExtra > 0);
       }
       ind->doSS=0;
+      if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
       updateExtraDoseGlobals(ind);
       return;
     } else if (dur == 0) {
       // Bolus
+      ssCompanionsFind(rx, ind, *i, curIi);
       handleSSbolus(neq,
                     BadDose,
                     InfusionRate,
@@ -5398,7 +6931,7 @@ void handleSS(int *neq,
       // Adjoint handoff (liblsodaadj): a bolus ss window has period curIi and dose
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
-      if (op->adjoint && !doSS2) _adjSSbolusIi = curIi;
+      if (op->adjoint) { _adjSSbolusIi = curIi; _adjSSbolusLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi; }
       // the segments placing the lag after steady state use the ss dose record's covariates
       ind->ssTime = xp;
       if (isSsLag) {
@@ -5411,6 +6944,7 @@ void handleSS(int *neq,
         handle_evid(getEvid(ind, ind->ix[bi])-adjustEvidBolusLag, neq[0],
                     BadDose, InfusionRate, dose, yp,
                     xout, neq[1], ind);
+        ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, xout, ind, adjustEvidBolusLag);
         // covariates stay at the dose time, as in the cycles
         ind->ssTime = xp;
         // yp is last solve or y0
@@ -5422,11 +6956,17 @@ void handleSS(int *neq,
           // one, as regular boluses (rateOn/regEvid are only set for infusions)
           int bolusEvid = getEvid(ind, ind->ix[bi]) - adjustEvidBolusLag;
           getWh(bolusEvid, &wh, &cmt, &wh100, &whI, &wh0);
-          bolusEvid = bolusEvid - wh0 + EVID0_REGULAR;
+          bolusEvid = bolusEvid - _rxRawFlg(bolusEvid) + EVID0_REGULAR;
           double bolusAmt = getDoseIndex(ind, bi);
           for (int cur = 0; cur < overIi; ++cur) {
             pushDosingEvent(startTimeD+curLagExtra+cur*curIi,
                             bolusAmt, bolusEvid, ind);
+            for (size_t kc = 0; kc < _ssComp.size(); ++kc) {   // and the companions' (a tangent state's) boluses
+              int rc = ind->ix[_ssComp[kc].pos], wc, cc, w100c, wIc, w0c;
+              int ec = getEvid(ind, rc) - adjustEvidBolusLag;
+              getWh(ec, &wc, &cc, &w100c, &wIc, &w0c);
+              pushDosingEvent(startTimeD+curLagExtra+cur*curIi, getDose(ind, rc), ec - w0c + EVID0_REGULAR, ind);
+            }
           }
         }
         for (k = neq[0]; k--;){
@@ -5440,11 +6980,12 @@ void handleSS(int *neq,
         xp2 = xout2;
       }
     } else {
-      if (dur > curIi) {
+      if (dur > curIi || rateMoved) {
         // in this case, the duration is greater than the inter-dose interval
         // number of doses before infusions turn off:
         int numDoseInf;
         double offTime, addTime;
+        ssInfDurRunning running(isFixedDur, neq[0]);
         solveSSinfLargeDur(neq,
                            BadDose,
                            InfusionRate,
@@ -5470,7 +7011,8 @@ void handleSS(int *neq,
                            &offTime,
                            &addTime,
                            &canBreak,
-                           (isSsLag && curLagExtra > 0) ? 1 + overIi : 0);
+                           (isSsLag && curLagExtra > 0) ? 1 + overIi : 0,
+                           &running);
         // Adjoint handoff: large-duration fixed-rate infusion (dur>=ii) reaches
         // a periodic steady state with numDoseInf overlapping infusions -- the
         // period effective rate is (numDoseInf+1)*R for offTime then numDoseInf*R
@@ -5494,9 +7036,10 @@ void handleSS(int *neq,
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? (numDoseInf + 1) * _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
             _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
-            // modeled large-duration ss (overlapping infusions + moving boundary):
-            // not yet supported -- flag so the driver errors, not silently wrong.
-            _adjSSinfKind = 1; _adjSSinfCmt = _c; _adjSSinfModeled = -1;
+            // modeled rate()/dur() lasting longer than ii: numDoseInf + 1 infusions of rate R = F*amt/dur run for offTime, then
+            // numDoseInf of them; each one's dR/dp forcing and its moving stop (the ON->OFF boundary) as for one shorter than ii
+            adjSsModeledLong(ind, _c, _wI, getDose(ind, ind->idose[infBixds]), xout, yp, dur, offTime, addTime, numDoseInf, 0,
+                             isSsLag && curLagExtra > 0);
           }
         }
         skipDosingEvent = true;
@@ -5525,9 +7068,11 @@ void handleSS(int *neq,
             ind->idx=bi;
             ind->ixds = infBixds;
             // REprintf("Assign ind->ixds to %d (idx: %d) #2\n", ind->ixds, ind->idx);
+            running.startPre(InfusionRate);
             handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                         BadDose, InfusionRate, dose, yp,
                         xout, neq[1], ind);
+            ssInfDurLargeStarted(ind, running, infEixds, extraN0, &rateOn, &rateOff);
             // yp is last solve or y0
             *istate=1;
             // yp is last solve or y0
@@ -5542,6 +7087,7 @@ void handleSS(int *neq,
             handle_evid(getEvid(ind, ind->idose[infEixds]), neq[0],
                         BadDose, InfusionRate, dose, yp,
                         xout+dur, neq[1], ind);
+            running.stopPost(InfusionRate);
             *istate=1;
             solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
                           xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
@@ -5555,9 +7101,11 @@ void handleSS(int *neq,
             ind->ixds = infBixds;
             // REprintf("Assign ind->ixds to %d (idx: %d) #4\n", ind->ixds, ind->idx);
 
+            running.startPre(InfusionRate);
             handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                         BadDose, InfusionRate, dose, yp,
                         xout, neq[1], ind);
+            ssInfDurLargeStarted(ind, running, infEixds, extraN0, &rateOn, &rateOff);
             // yp is last solve or y0
             *istate=1;
             // yp is last solve or y0
@@ -5575,8 +7123,12 @@ void handleSS(int *neq,
           ind->idx = bi;
           ind->ixds = infBixds;
           // REprintf("Assign ind->ixds to %d (idx: %d) #5\n", ind->ixds, ind->idx);
+          running.startPre(InfusionRate);
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0], BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
+          ssInfDurLargeStarted(ind, running, infEixds, extraN0, &rateOn, &rateOff);
+          // alag() = 0: as for an infusion shorter than ii (#2610)
+          if (isSsLag && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
         }
         // REprintf("Assign ind->ixds to %d (idx: %d) #5a\n", ind->ixds, ind->idx);
         // yp is last solve or y0
@@ -5589,6 +7141,13 @@ void handleSS(int *neq,
       } else {
         // Infusion
         dur2 = curIi-dur;
+        // (the group is per record: a record that forms none must not replay an earlier record's)
+        if (isModeled && !isSsLag && !_rxEsActive) {
+          ssInfCompFind(ind, infFixds, curIi);
+        } else {
+          _ssInfComp.clear();
+          _ssInfLeadNetZero = false;
+        }
         if (isModeled && isSsLag) {
           // adjust start time for modeled w/ssLag
           startTimeD = (ind->fns ? ind->fns->gettime(ind->idose[infFixds],ind) : getTime(ind->idose[infFixds],ind));
@@ -5616,7 +7175,8 @@ void handleSS(int *neq,
                    &dur,
                    &dur2,
                    &canBreak,
-                   (curLagExtra > 0 ? 1 : 0) + overIi);
+                   (curLagExtra > 0 ? 1 : 0) + overIi,
+                   isFixedDur);
         // Adjoint handoff: a fixed-rate (whI == EVIDF_INF_RATE) infusion with a
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period
@@ -5635,6 +7195,7 @@ void handleSS(int *neq,
             _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
             _adjSSinfFixW2 = 0.0;
+            _adjSSinfLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur(): the effective ON rate is R = F*amt/D (the
             // bioavailability-adjusted amount, matching the non-ss dual's getAmt);
@@ -5646,7 +7207,16 @@ void handleSS(int *neq,
             _adjSSinfRate = (dur > 0.0) ? _amt / dur : 0.0;
             _adjSSinfRate2 = 0.0;
             _adjSSinfModeled = (_wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
+            _adjSSinfLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi;
             _adjSSinfAmt = _amt; _adjSSinfAmtRaw = _amtRaw;
+            if (!_ssInfComp.empty()) {   // a grouped regimen: the source's and the copies' infusions
+              _adjSSinfMembers.push_back(ssInfMember{_c, (dur > 0.0) ? _amt / dur : 0.0, _amt, _amtRaw, _adjSSinfModeled, _ssInfLeadNetZero});
+              for (size_t kc = 0; kc < _ssInfComp.size(); ++kc) {
+                const ssInfCompRec &m = _ssInfComp[kc];
+                double raw = getDose(ind, ind->idose[m.ixds]), amtM = getAmt(ind, ind->id, m.cmt, raw, xout, yp);
+                _adjSSinfMembers.push_back(ssInfMember{m.cmt, -m.rateOff, amtM, raw, _adjSSinfModeled, m.netZero});
+              }
+            }
           }
         }
         *istate=1;
@@ -5673,6 +7243,7 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = dur;
               // yp is last solve or y0
@@ -5705,6 +7276,7 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = solveExtra;
               // yp is last solve or y0
@@ -5734,6 +7306,7 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               // yp is last solve or y0
               *istate=1;
               // yp is last solve or y0
@@ -5769,17 +7342,33 @@ void handleSS(int *neq,
           doNoLag = true;
         }
         if (doNoLag) {
+          // a modeled infusion re-read at each data record (rxode2#1586) ends
+          // at its own stop record, which the re-read moves, as when it is not
+          // steady state (rxode2#2629)
+          keepStop = ssModeledStopKept(rx, ind, isModeled && !isSsLag && overIi == 0,
+                                       infEixds, op);
           ind->idx=bi;
           ind->ixds=infBixds;
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                       BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
+          ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
+          ssInfCompApply(true, neq, BadDose, InfusionRate, dose, yp, xout, ind);
+          // alag() = 0: the record's own start arrives now, yet it is ignored
+          // when reached; with a lag of overIi*ii it is an earlier interval's (#2610)
+          if (isSsLag && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
           // Forward eventSens fix: this modeled ON set up the sensitivity forcing,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
           // runs the MODEL_DUR_OFF sens logic at that off (modeled dur only).
-          pushDosingEvent(startTimeD+dur,
-                          rateOff, extraEvid, ind);
+          if (!keepStop) {
+            ssInfPushStop(startTimeD+dur, rateOff, ind->cmt, _ssInfLeadNetZero, extraEvid, ind);
+          }
+          for (size_t kc = 0; kc < _ssInfComp.size(); ++kc) {   // and the other members' stops
+            const ssInfCompRec &m = _ssInfComp[kc];
+            int ev1 = getEvidClassic(m.cmt+1, -m.rateOff, -m.rateOff, 0.0, 0.0, 1, 0) - EVID0_REGULAR + EVID0_RATEADJ;
+            ssInfPushStop(startTimeD+dur, m.rateOff, m.cmt, m.netZero, ev1, ind);
+          }
           // lag == overIi*ii: the infusion above is the earliest arriving dose;
           // the later ones, the record's own last, start overIi*ii after it
           for (int cur = 1; cur <= overIi; ++cur) {
@@ -5797,7 +7386,12 @@ void handleSS(int *neq,
         ind->idx=fi;
         ind->ixds = infFixds;
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
+          if (keepStop && ignoreDoses[ii] == infEixds) continue;
           pushIgnoredDose(ignoreDoses[ii], ind);
+        }
+        for (size_t kc = 0; kc < _ssInfComp.size(); ++kc) {
+          pushIgnoredDose(_ssInfComp[kc].ixds, ind);
+          pushIgnoredDose(_ssInfComp[kc].offIxds, ind);
         }
       }
     }
@@ -5809,14 +7403,21 @@ void handleSS(int *neq,
       if (op->adjoint) { _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]); }
       // Add at the end
       std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
-      for (j = neq[0];j--;) yp[j]+=ssAdd[j];
+      if (op->adjoint) _adjSS2add = ssAdd;
+      // a duration longer than ii has several of its regimen's infusions running at the record, the record's own
+      // being one of them (#2440)
+      double esOwn = (skipDosingEvent || isFixedDur) ? rateOwn : ind->InfusionRate[ind->cmt];
+      ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), esOwn, sensOwn,
+                 !isSsLag);
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){
       // REprintf("handleEvid %d %d %d\n", doSSinf, isSsLag, skipDosingEvent);
       handle_evid(getEvid(ind, ind->ix[*i]), neq[0],
                   BadDose, InfusionRate, dose, yp,
                   xout, neq[1], ind);
+      ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, xout, ind, 0);
     }
+    ssCompanionsIgnore(ind);
     // if (isRateDose) {
     //   REprintf("at %f\n", getAllTimes(ind, ind->idose[infFixds]));
     //   REprintf("\tinfFixds(idx:%d/ixds:%d): %d %f %f (ignored: %d)\n",
@@ -5852,6 +7453,7 @@ void handleSS(int *neq,
     // }
     ind->doSS=0;
     ind->ixds=oldIxds; ind->idx=oldIdx;
+    if (keepStop) ssModeledStopReread(rx, ind, *i, yp);
   }
   updateExtraDoseGlobals(ind);
 }
@@ -5932,6 +7534,94 @@ static inline bool _rxFireEvid(rx_solving_options_ind *ind,
                      ind->timeThread[ind->ix[i-1]]);
 }
 
+// Per-record lhs store (rxLhsStoreSet()/rxLhsStoreGet(), slots 147-148): a
+// copy of ind->lhs after updateSolve()'s calc_lhs(), so a caller reading the
+// outputs after the solve need not run the model body again (#1713).
+typedef struct {
+  std::vector<double> v;
+  int n;              // leading records stored in order; -1 after a gap
+  unsigned int gen;   // the par_solve() that stored them
+} rxLhsStoreInd;
+static std::vector<rxLhsStoreInd> _rxLhsStore;
+static t_calc_lhs _rxLhsStoreFn = NULL;
+static rx_solve *_rxLhsStoreRx = NULL; // the solve the store belongs to
+static int _rxLhsStoreNlhs = 0;
+static unsigned int _rxLhsStoreGen = 1;
+
+// Turns the store off; every new rxSolve() setup calls this
+extern "C" void rxLhsStoreReset(void) {
+  _rxLhsStoreFn = NULL;
+  _rxLhsStoreRx = NULL;
+  _rxLhsStoreNlhs = 0;
+  std::vector<rxLhsStoreInd>().swap(_rxLhsStore);
+}
+
+// on != 0 stores every record's lhs row of the current solve's subjects from
+// the next solve on; returns the row width (op->nlhs), 0 when off
+extern "C" int rxLhsStoreSet(rx_solve *rx, int on) {
+  rxLhsStoreReset();
+  if (!on || rx == NULL || rx->op == NULL || calc_lhs_global == NULL ||
+      rx->op->nlhs <= 0) return 0;
+  int n = rx->nsub * rx->nsim;
+  if (n <= 0) return 0;
+  rxMemResize(lhsStore, _rxLhsStore, (size_t)n);
+  for (int k = 0; k < n; ++k) {
+    _rxLhsStore[k].n = -1;
+    _rxLhsStore[k].gen = 0;
+  }
+  _rxLhsStoreNlhs = rx->op->nlhs;
+  _rxLhsStoreFn = calc_lhs_global;
+  _rxLhsStoreRx = rx;
+  return _rxLhsStoreNlhs;
+}
+
+// The row width while the store is on, 0 when off (its memory estimate)
+extern "C" int rxLhsStoreNlhs(void) { return _rxLhsStoreFn == NULL ? 0 : _rxLhsStoreNlhs; }
+
+// The stored rows of subject solveid (row j at j*nlhs), or NULL unless the
+// last par_solve() or ind_solve() of it stored all its records
+extern "C" const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs) {
+  if (nlhs != NULL) *nlhs = _rxLhsStoreNlhs;
+  if (_rxLhsStoreFn == NULL || rx != _rxLhsStoreRx || solveid < 0 ||
+      (size_t)solveid >= _rxLhsStore.size()) return NULL;
+  rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
+  rx_solving_options_ind *ind = &(rx->subjects[solveid]);
+  if (s.gen != _rxLhsStoreGen || s.n <= 0 || s.n != ind->n_all_times) return NULL;
+  return s.v.data();
+}
+
+// A subject solved again on its own: its rows count only once it re-stores
+// them, even when the solve stops before the first record
+static inline void rxLhsStoreDrop(unsigned int cid) {
+  if (_rxLhsStoreFn != NULL && (size_t)cid < _rxLhsStore.size()) _rxLhsStore[cid].n = -1;
+}
+
+static inline void rxLhsStoreRow(rx_solving_options_ind *ind, int solveid, int i) {
+  if (solveid < 0 || (size_t)solveid >= _rxLhsStore.size()) return;
+  rxLhsStoreInd &s = _rxLhsStore[(size_t)solveid];
+  if (rxCalcLhsSwap != NULL || calc_lhs_global != _rxLhsStoreFn) {
+    s.n = -1; // another model's solve: the stored rows are no longer its last
+    return;
+  }
+  if (i == 0) {
+    s.n = 0;
+    s.gen = _rxLhsStoreGen;
+  }
+  // a record skipped (or stored by another solve) leaves the subject unread
+  if (s.gen != _rxLhsStoreGen || s.n < 0 || i > s.n) {
+    s.n = -1;
+    return;
+  }
+  size_t w = (size_t)_rxLhsStoreNlhs;
+  size_t need = (size_t)(i + 1) * w;
+  if (s.v.size() < need) {
+    size_t want = (size_t)ind->n_all_times * w;
+    rxMemResize(lhsStore, s.v, want > need ? want : need);
+  }
+  std::copy(ind->lhs, ind->lhs + w, s.v.begin() + (size_t)i * w);
+  if (i == s.n) s.n++;
+}
+
 // updateSolve()'s calc_lhs() for a solve that can fire evid_() pushes
 static inline void
 updateSolveFire(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
@@ -5981,6 +7671,7 @@ updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
   } else {
     updateSolveFire(ind, op, neq, xout, i);
   }
+  if (_rxLhsStoreFn != NULL) rxLhsStoreRow(ind, neq[1], i);
   // Carry this record's state forward into the next slot.  Done AFTER calc_lhs
   // (which only reads getSolve(i) and writes ind->lhs) so that a slot the push
   // above just created is seeded too, rather than left with whatever the
@@ -6086,18 +7777,7 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
         idid = 1;
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // evid_() fires inside updateSolve(), shared by every method.
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
@@ -6171,7 +7851,7 @@ extern "C" void par_indLin(rx_solve *rx){
       // `ind_indLin0` rather than the `ind_indLin` wrapper: the wrapper binds
       // the model functions, which `assignFuns()` above already did once for
       // the whole team.
-      ind_indLin0(rx, op, _id, update_inis);
+      RX_PAR_SUBJECT(rx, op, _id, ind_indLin0(rx, op, _id, update_inis);)
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -6221,7 +7901,9 @@ extern "C" void par_indLin(rx_solve *rx){
 // #included lsoda_adjoint.cpp; ind_liblsoda0 installs them on the ctx common
 // block when recording is active for this thread.
 extern "C" int  lsAdjIsActive(void);
+extern "C" void *lsAdjUserPtr(void);
 extern "C" void lsAdjSetActive(int a);
+extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m);
@@ -6233,12 +7915,6 @@ static inline double rxDelayStepCap(rx_solving_options_ind *ind);
 
 // Record the step lsoda just accepted into the delay() history: a degree-7
 // record from intdy() on 8 equispaced nodes of [tn - hu, tn].
-static void lsContPushStep(struct lsoda_context_t *ctx) {
-  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh), _rxC(mused));
-}
-static inline void lsContHook(struct lsoda_context_t *ctx, const rx_solving_options_ind *ind, bool on) {
-  if (on && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
-}
 static void lsDelayPushStep(struct lsoda_context_t *ctx) {
   int *neq = (int *)ctx->data;
   rx_solving_options *op = rx_global.op;
@@ -6533,6 +8209,40 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
   };
 }
 
+// lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail).
+// Binds the .rxode2ptrs() element "rxode2LinCmtSolveErr" by name, as
+// rxode2lincmt does; TRUE when found.
+typedef void (*rxTestSolveErr_t)(const char *msg);
+static rxTestSolveErr_t rxTestSolveErrFn = NULL;
+extern "C" SEXP _rxTestSolveErrHook(SEXP p) {
+  rxTestSolveErrFn = NULL;
+  SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
+  if (TYPEOF(p) == VECSXP && TYPEOF(nm) == STRSXP) {
+    for (int i = (int)Rf_length(p) - 1; i >= 0; --i) {
+      if (!strcmp(CHAR(STRING_ELT(nm, i)), "rxode2LinCmtSolveErr")) {
+        SEXP e = VECTOR_ELT(p, i);
+        if (TYPEOF(e) == EXTPTRSXP) rxTestSolveErrFn = (rxTestSolveErr_t)R_ExternalPtrAddrFn(e);
+        break;
+      }
+    }
+  }
+  return Rf_ScalarLogical(rxTestSolveErrFn != NULL);
+}
+// A subject whose lsoda work memory could not be set up.
+static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
+  rxParSubjectFailed(ind, op);
+  rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+}
+static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
+  if (rxTestParFailMode == 2) throw std::bad_alloc();
+  if (rxTestParFailMode == 3 && rxTestSolveErrFn != NULL) {
+    rxTestSolveErrFn("linCmt test: not enough memory for the rate history");
+  }
+  if (rxTestParFailMode == 1) {
+    opt->mxordn = -1; // check_opt() refuses it, as it would an invalid option
+  }
+  return lsoda_prepare(ctx, opt);
+}
 extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt, int solveid,
                               t_dydt_liblsoda dydt_liblsoda, t_update_inis u_inis) {
   double t0 = rxSolveClock();
@@ -6568,8 +8278,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   } else {
     ctx = lsoda_create_ctx();
     if (ctx == NULL) {
-      rxSolveFreeC();
-      (Rf_error)(_("not enough memory for lsoda context"));
+      rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+      return;
     }
   }
   ctx->function = (_lsoda_f)dydt_liblsoda;
@@ -6593,6 +8303,12 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     opt.atol = ind->atol2;
   }
   opt.hmax = rxIndHmax(ind);
+  // rxControl(band=): miter 5 in the stiff method, for the installed model;
+  // the discrete adjoint records the dense matrix, so it keeps miter 2
+  opt.band = (dydt_liblsoda == ::dydt_liblsoda ||
+              (rxDydtLlsSwap != NULL && dydt_liblsoda == rxDydtLlsSwap)) &&
+    !lsAdjIsActive() &&
+    rxBandFor(neqOde, &opt.bandMl, &opt.bandMu);
   if (_usingPool) {
     _pool->opt = opt; // copy opt into pool so ctx->opt stays valid across subjects
     if (_pool->allocated_neq != neqOde) {
@@ -6601,22 +8317,25 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         lsoda_free(ctx);
         ctx->common = NULL;
       }
-      if (!lsoda_prepare(ctx, &_pool->opt)) {
-        freeLsodaCtxPool();
-        rxSolveFreeC();
-        (Rf_error)(_("not enough memory for lsoda context"));
+      if (!rxLsodaPrepare(ctx, &_pool->opt)) {
+        // the pool is freed after the loop (rxParErrRaise), not under the
+        // other threads' feet; a non-zero allocated_neq has it freed then
+        _pool->allocated_neq = neqOde;
+        rxLsodaPrepareFailed(ind, op);
+        return;
       }
       _pool->allocated_neq = neqOde;
     } else {
       // neq changed or reusing pool slot: free and re-prepare to guarantee
       // identical state to a first-subject solve (lsoda_reset is insufficient
       // because check_opt normalises mxordn/mxords on state=1 entry).
-      lsoda_free(ctx);
+      // (common is NULL when the last prepare on this slot threw)
+      if (ctx->common != NULL) lsoda_free(ctx);
       ctx->common = NULL;
-      if (!lsoda_prepare(ctx, &_pool->opt)) {
-        freeLsodaCtxPool();
-        rxSolveFreeC();
-        (Rf_error)(_("not enough memory for lsoda context"));
+      if (!rxLsodaPrepare(ctx, &_pool->opt)) {
+        _pool->allocated_neq = neqOde;
+        rxLsodaPrepareFailed(ind, op);
+        return;
       }
       _pool->allocated_neq = neqOde;
       ctx->function = (_lsoda_f)dydt_liblsoda;
@@ -6627,7 +8346,12 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       ctx->opt = &_pool->opt;
     }
   } else {
-    lsoda_prepare(ctx, &opt);
+    if (!rxLsodaPrepare(ctx, &opt)) {
+      if (ctx->common != NULL) lsoda_free(ctx);
+      free(ctx);
+      rxLsodaPrepareFailed(ind, op);
+      return;
+    }
   }
   /* Record the rxode2 subject id on the LSODA context so intdy.c can
      attribute its warnings to the correct subject. Placed before `memory`
@@ -6643,6 +8367,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     ctx->common->adjPush = lsAdjPushStep;
     ctx->common->adjIter = lsAdjIter;
     ctx->common->adjPrja = lsAdjPrja;
+    ctx->common->adjUser = lsAdjUserPtr();
   } else {
     ctx->common->adjInit = NULL;
     ctx->common->adjPush = NULL;
@@ -6659,9 +8384,6 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
-  rkContScope _contScope{_contRec};
-  lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
     std::vector<double> _ddt((size_t)neq[0]);
@@ -6758,6 +8480,12 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      // (the reversal's pair rows of a moving event time read the state before the event)
+      if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0], i);
+      const double _lsIi = getIi(ind, ind->ix[i]);   // (this record's interval, for the snapshot of an ss = 2 bolus)
+      const double _lsAmt = getDose(ind, ind->ix[i]);   // (and its amount and compartment: the snapshot's regimen)
+      int _lsWh, _lsCmt, _lsWh100, _lsWhI, _lsWh0;
+      getWh(getEvid(ind, ind->ix[i]), &_lsWh, &_lsCmt, &_lsWh100, &_lsWhI, &_lsWh0);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6769,7 +8497,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
+        if (_lsWasActive) {
+          lsAdjSetActive(1);
+          lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0], _lsIi, _lsCmt, _lsAmt);
+        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;
@@ -6782,18 +8513,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
       if (_mtime_requeued) i--;
@@ -6801,10 +8521,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
-    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind, xp, yp);
-  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   // Reset LHS to NA
   if (_usingPool) {
     // Pool: keep the context alive for the next subject; just clean up any error.
@@ -6819,6 +8537,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->solveTime += rxSolveClock() - t0;
 }
 
+// lsoda_adjoint.cpp (#included below): an inner solve that keeps its forward record (rxode2AdjKeepCtl)
+extern "C" void ind_liblsodaOrKeep(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt,
+                                   t_update_inis u_inis);
 extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
                              t_dydt_liblsoda dydt, t_update_inis u_inis){
   rx_solving_options *op = rx->op;
@@ -6883,7 +8604,7 @@ extern "C" void par_linCmt(rx_solve *rx) {
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
 
-        ind_linCmt0(rx, op, _id, neq, dydt, update_inis);
+        RX_PAR_SUBJECT(rx, op, _id, ind_linCmt0(rx, op, _id, neq, dydt, update_inis);)
 
         if (displayProgress && thread == 0) {
 #pragma omp critical
@@ -6975,7 +8696,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
         // loop counts positions; the drivers take subject ids.
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
-        ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);
+        RX_PAR_SUBJECT(rx, op, _id, ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
         if (displayProgress && thread == 0) {
 #pragma omp critical
           cur++;
@@ -7065,7 +8786,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);
+      RX_PAR_SUBJECT(rx, op, _id, ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -7230,6 +8951,11 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   iwork[6] = op->mxhnil; // MXHNIL
   iwork[7] = op->MXORDN; // MXORDN
   iwork[8] = op->MXORDS;  // MXORDS
+  // a banded Jacobian (rxControl(band=)): jt 5 with iwork(1:2) = ml, mu
+  if (dydt_lsoda == dydt_lsoda_dum || dydt_lsoda == dydt_lsoda_dum_global ||
+      (rxDydtLsodaSwap != NULL && dydt_lsoda == rxDydtLsodaSwap)) {
+    jt = rxLsodaBandJt(jt, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork);
+  }
 
   double xp = getAllTimes(ind, 0);
   double xout;
@@ -7328,18 +9054,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // just short of it and can step over a window the record opens
         istate = 1;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // Copy to next solve so when assigned to
       // yp=ind->solve[neq[0]*i]; it will be the prior values
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
@@ -7453,6 +9168,11 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
   rwork[6] = op->HMIN;
   iwork[5] = op->mxstep;
   iwork[6] = op->mxhnil;
+  // a banded Jacobian (rxControl(band=)) for BDF: MF 25 with iwork(1:2) = ml, mu
+  if (mf == 22 &&
+      rxLsodaBandJt(2, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork) == 5) {
+    mf = 25;
+  }
 
   double xp = getAllTimes(ind, 0);
   double xout;
@@ -7553,17 +9273,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
         // just short of it and can step over a window the record opens
         istate = 1;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout))
-          ind->mainSorted = 0;
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
@@ -7597,7 +9307,7 @@ static void par_lsode_bdf(rx_solve *rx, int mf) {
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
       int neq[2]; neq[0] = baseNeq; neq[1] = 0;
-      ind_lsode0(rx, op, _id, neq, rwork, lrw, iwork, liw, mf);
+      RX_PAR_SUBJECT(rx, op, _id, ind_lsode0(rx, op, _id, neq, rwork, lrw, iwork, liw, mf);)
       if (displayProgress) {
         curTick = par_progress(solveid + 1, nsolve, curTick, 1, t0, 0);
       }
@@ -7737,18 +9447,7 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // Geometric mean of all compartments
       double cur0 = 0.0;
       int n0=0;
@@ -7901,10 +9600,11 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   const char **err_msg = NULL;
   int nx;
   int neq[2];
-  neq[0] = op->neq;
   // `solveid` is a subject id, not a position in rx->ordId (see ind_liblsoda0()).
   neq[1] = solveid;
   ind = &(rx->subjects[neq[1]]);
+  // rows are rxEffNeq() wide: an override drops the carry states (ind_solve0())
+  neq[0] = rxEffNeq(ind, op);
 
   // this subject's own failure; op->badSolve is shared by every subject and thread
   int localBadSolve = 0;
@@ -7964,18 +9664,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // evid_() fires inside updateSolve(), shared by every method.
       updateSolve(ind, op, neq, xout, i, nx);
       // Refresh nx after updateSolve: evid_() inside calc_lhs may have pushed
@@ -8161,24 +9850,6 @@ static int rxDelayRecordSegment(rx_solve *rx, rx_solving_options *op,
 
 // h0 is dop853's first step (0 lets dop853 choose it); *hNext gets the step
 // it would take next, or 0 when the stiff secondary solved any of the interval.
-// one interval of plain dop853; while the continuous adjoint records, its accepted steps go to the history:
-// every step end (solver-agnostic) or, for the native source, the dense output of each step
-static int rxSegmentDop853(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                           double xp, double xout, double *yp, int itol, double h0, double *hNext) {
-  if (!rkContRec() || !rkContNative())
-    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
-                      ind->HMAX, h0, op->mxstep, 1, -1,
-                      0, NULL, 0, NULL, ind->id, NULL, hNext);
-  const int nrd = rkContNrd();
-  std::vector<int> ic;
-  if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
-  return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                    rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
-                    ind->HMAX, h0, op->mxstep, 1, -1,
-                    nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
-}
-
 static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
                                rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
                                double xp, double xout, double *yp,
@@ -8187,7 +9858,12 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
   (void) rx;
   *hNext = 0.0;
   // Non-composite: plain dop853.
-  if (op->stiff2 <= 0) return rxSegmentDop853(op, ind, neq, c_dydt, xp, xout, yp, itol, h0, hNext);
+  if (op->stiff2 <= 0) {
+    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
+                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      ind->HMAX, h0, op->mxstep, 1, -1,
+                      0, NULL, 0, NULL, ind->id, NULL, hNext);
+  }
   if (op->stiff != 0) return rxSegmentAutoSwitchGeneric(op, ind, neq, xp, xout, yp,
                                                         istate, eff, iRec);
   int idid;
@@ -8207,7 +9883,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
     dop853_stiff_t st;
     rxStiffLoad(&st, op, ind);
     idid = dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
                       ind->HMAX, h0, op->mxstep, 1, RX_AUTOSWITCH_NSTIFF,
                       0, NULL, 0, NULL, ind->id, &st, hNext);
     rxStiffSave(&st, ind);
@@ -8253,11 +9929,11 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
 // One interval of the generic record loop: records the delay() history when
 // needed, a single non-dop853 method, or dop853 and its AutoSwitch composites.
 // h0/hNext as in rxSegmentAutoSwitch (*hNext is 0 outside dop853).
-static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
-                           rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                           double xp, double xout, double *yp,
-                           int *istate, int itol, int eff, int *iRec, void *ctx,
-                           double h0, double *hNext) {
+static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
+                          rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
+                          double xp, double xout, double *yp,
+                          int *istate, int itol, int eff, int *iRec, void *ctx,
+                          double h0, double *hNext) {
   *hNext = 0.0;
   if (ind->delayHistOn) {
     return rxDelayRecordSegment(rx, op, ind, neq, c_dydt, xp, xout, yp, eff);
@@ -8269,40 +9945,14 @@ static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
                              eff, iRec, h0, hNext);
 }
 
-// continuous seeded adjoint: the one place every solver's interval passes -- the history's start and end
-// points around it (the accepted steps in between come from the solvers' own step hooks)
-static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
-                          rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                          double xp, double xout, double *yp,
-                          int *istate, int itol, int eff, int *iRec, void *ctx,
-                          double h0, double *hNext) {
-  if (!rkContRec() || ind->delayHistOn)
-    return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
-  rkContSegBegin(neq, c_dydt, xp, yp);
-  const int r = rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
-  rkContSegEnd(xout, yp);
-  return r;
-}
-
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return rxCurDydtLiblsoda()(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
   return op->stiff >= 200 ? op->stiff - 200 : op->stiff;
-}
-
-// a seeded solve of the continuous adjoint records the accepted steps of any solver in the generic record
-// loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
-// loop (Nordsieck history)
-static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContSeeded();
-}
-// the generic record loop: a seeded continuous-adjoint solve, or an AutoSwitch composite with a stiff secondary
-static inline bool rxUseGenericLoop(rx_solving_options *op) {
-  return rkContGeneric(op) || (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200);
 }
 
 // Methods whose Fortran solvers share one work array (single threaded)
@@ -8330,7 +9980,8 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
     p.iworkp[8] = op->MXORDS;
     return NULL;
   }
-  int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+  // (the solve's own states: a peer of a larger pool has eff < op->neq)
+  int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens - op->numLinCarry;
   if (rxBaseMethod(op) != 21 || neqOde <= 0) return NULL;
   double rtol = (ind->rtol2 != NULL) ? ind->rtol2[0]
     : (op->rtol2 != NULL) ? op->rtol2[0] : op->RTOL;
@@ -8389,8 +10040,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContStart(op, ind, 0);   // continuous adjoint: record the history
-  rkContScope _contScope{_contRec};
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -8400,7 +10049,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   ind->delayWarmed = 0;
   ctx = rxGenericCtxInit(op, ind, neq, xp);
   if (ctx == NULL && rxBaseMethod(op) == 21 && op->stiff2 <= 0 &&
-      op->neq > op->numLin + op->numLinSens + op->numLinCarry) {
+      eff > op->numLin + op->numLinSens + op->numLinCarry) {
     ind->rc[0] = -2019;
     rxSolverFail(ind);
     return;
@@ -8505,29 +10154,16 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         xp = xout;
       }
       keep.record(getEvid(ind, ind->ix[i]));
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       /* for(j=0; j<neq[0]; j++) ret[neq[0]*i+j] = yp[j]; */
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
-    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
-  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -9276,6 +10912,9 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     }
     if (this_evid == 3) {
       // evid3 (reset): no extraDose, but close any pending obs segment first.
+      // Closing it moves xp to the reset, so the pushed doses since the last
+      // key event are counted now (#2594).
+      countExtraDosesBeforeReset(ind, op, xp, xout);
       if (!isSameTimeDop(xout, xp)) {
         dc.obs_next    = last_key_i + 1;
         dc.segment_end = i - 1;
@@ -9368,18 +11007,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       // Refresh the cached loop bound: evid_() inside calc_lhs may have pushed
       // events past the original end of the timeline, and this driver's `for`
@@ -9454,10 +11082,11 @@ void par_dop(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      if (rxUseDenseLoop(op))
-        ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);
-      else
-        ind_dop0(rx, op, _id, neq, dydt, update_inis);
+      if (rxUseDenseLoop(op)) {
+        RX_PAR_SUBJECT(rx, op, _id, ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);)
+      } else {
+        RX_PAR_SUBJECT(rx, op, _id, ind_dop0(rx, op, _id, neq, dydt, update_inis);)
+      }
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -10107,6 +11736,18 @@ void setupLinH(rx_solve *rx, int solveid,
   ind->linCmtHparIndex = -3;
 }
 
+// Whether the individual's (possibly overridden) state count is pure linCmt().
+// The carry states come last, so in a pure linCmt() model an override that
+// drops exactly them is still pure linCmt() (nlmixr2est's nlm pred solve beside
+// a carrying gradient model); sent to the ODE branch its neqOde is negative.
+static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
+                                   rx_solving_options *op) {
+  const int linStates = op->numLinSens + op->numLin;
+  if (op->neq != linStates + op->numLinCarry) return false;
+  const int eff = rxEffNeq(ind, op);
+  return eff == op->neq || (op->numLinCarry > 0 && eff > 0 && eff == linStates);
+}
+
 // This is used by focei to optimize per individual
 static void ind_solve0(rx_solve *rx, unsigned int cid,
                        t_dydt_liblsoda dydt_lls,
@@ -10128,16 +11769,10 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       // Setup H
       setupLinH(rx, cid, c_dydt, u_inis);
     }
-    // Per-individual neqOverride: when set (e.g. nlmixr2est's predOde from
-    // shi21EtaGeneral / likInner0 doFD path), force dispatch through the
-    // ODE-solver branch.  The pure-linCmt fast path assumes the full
-    // op->neq state layout and shares op->numLin / op->numLinSens with the
-    // rxInner sensitivity model; under override the caller is solving the
-    // smaller predNoLhs ODE model, which by construction has numLin == 0,
-    // so the linCmt fast path is not the right dispatch.
-    rx_solving_options_ind *_ind = &(rx->subjects[cid]);
-    int _eff = rxEffNeq(_ind, op);
-    if (_eff == op->neq && op->neq == op->numLinSens + op->numLin + op->numLinCarry) {
+    // A per-individual neqOverride (nlmixr2est solving a narrower peer model
+    // in this solve) goes to the ODE branch, except when it drops only the
+    // carry states of a pure linCmt() model (indIsPureLinCmt()).
+    if (indIsPureLinCmt(&(rx->subjects[cid]), op)) {
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
@@ -10153,7 +11788,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_dop(rx, cid, c_dydt, u_inis);
       }
       return;
-    } else if (rxUseGenericLoop(op)) {
+    } else if (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200) {
       // AutoSwitch composite whose primary is not dop853.  Its own driver knows
       // nothing about op->stiff2, so it would silently run as the plain
       // primary on the main timeline while the steady-state leg switched --
@@ -10169,7 +11804,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_indLin(rx, cid, u_inis);
         break;
       case 2:
-        ind_liblsoda(rx, cid, dydt_lls, u_inis);
+        ind_liblsodaOrKeep(rx, cid, dydt_lls, c_dydt, u_inis);
         break;
       case 1:
         ind_lsoda(rx,cid, dydt_lsoda, u_inis, jdum, jt);
@@ -10408,10 +12043,56 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
   par_progress_0=0;
 }
 
+// The model a dydt stands for: the by-name dispatcher is the installed model, and the model rxSolve_() replaced with
+// its Jacobian model (same layout, rxJacFor()) is that Jacobian model, the installed one.
+static inline t_dydt rxEsModelOf(t_dydt f) {
+  if (f == dydt) return dydt_global;
+  if (f != NULL && f == rxJacSrcDydt) return dydt_global;
+  return f;
+}
+
+// 1 when the model ind_solve() integrates (c_dydt) is neither the model the installed event-sensitivity shape was
+// loaded for (_rxEsOwner) nor the one whose jump tables are installed (dydtEs, which rxUpdateFuns() sets for a
+// same-layout peer a caller set up after loading the shape)
+static inline int rxEsIsForeign(t_dydt c_dydt) {
+  if (!_rxEsActive) return 0;
+  t_dydt solved = rxEsModelOf(c_dydt);
+  if (solved == NULL) return 0;
+  t_dydt owner = rxEsModelOf(_rxEsOwner != NULL ? _rxEsOwner : dydt);
+  t_dydt tables = rxEsModelOf(dydtEs);
+  if (owner == NULL && tables == NULL) return 0;
+  return (solved != owner && solved != tables) ? 1 : 0;
+}
+
+// ind_solve0() for a caller outside par_solve(): nothing it throws goes further.  On the main thread ind_solve() raises
+// the error itself.  In a caller's own parallel region it stays recorded for the main thread, which raises it when its
+// loop ends (par_solve() or the caller's own rxParErrRaise()).
+static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_lsoda,
+                              t_jdum_lsoda jdum, t_dydt c_dydt, t_update_inis u_inis, int jt) {
+  if (!omp_in_parallel()) rxParErrClear();
+  RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
+}
+
+// True when a caller's callback differs from the installed model's.
+static inline bool rxIsPeerDydt(t_dydt f) {
+  return f != NULL && f != dydt && f != dydt_global;
+}
+static inline bool rxIsPeerLsoda(t_dydt_lsoda_dum f) {
+  return f != NULL && f != dydt_lsoda_dum && f != dydt_lsoda_dum_global;
+}
+static inline t_dydt_liblsoda rxPeerLls(t_dydt_liblsoda f) {
+  return (f != NULL && f != dydt_liblsoda) ? f : NULL;
+}
+
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
-extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
+static void ind_solve_impl(rx_solve *rx, unsigned int cid,
+                           t_dydt_liblsoda dydt_lls,
+                           t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                           t_dydt c_dydt, t_update_inis u_inis,
+                           int jt, const rx_peer_fns *peer);
+static void ind_solve_swap(rx_solve *rx, unsigned int cid,
                           t_dydt_liblsoda dydt_lls,
                           t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
                           t_dydt c_dydt, t_update_inis u_inis,
@@ -10422,29 +12103,168 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   // never inherits the outer call's model.
   t_dydt prevDydt = rxDydtSwap;
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
+  // the installed event-sensitivity shape acts only on the model it belongs to
+  const int prevForeign = _rxEsForeign;
+  _rxEsForeign = rxEsIsForeign(c_dydt);
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
-  rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
-  bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
-  bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
-                dydt_lsoda != dydt_lsoda_dum_global);
+  int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
+  rxDydtLlsSwap = rxPeerLls(dydt_lls);
+  bool swapD = rxIsPeerDydt(c_dydt);
+  bool swapL = rxIsPeerLsoda(dydt_lsoda);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
+  // a peer uses its own registered band (rxSetModelBand())
+  rxBandSwapSet(swapD ? c_dydt : NULL);
   if (swap) {
     rxDydtSwap = swapD ? c_dydt : NULL;
     rxDydtLsodaSwap = swapL ? dydt_lsoda : NULL;
     rxDydtSwapDepth++;
     rxDydtSwapN.fetch_add(1, std::memory_order_relaxed);
   }
-  ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  // a mixed linCmt() + ODE peer reads its linCmt tail: complete the drivers' vector
+  t_dydt c_dydt0 = (swapD && op_global.numLin > 0) ? rxDydtSwapState : c_dydt;
+  ind_solve0_caught(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt0, u_inis, jt);
   if (swap) {
     rxDydtSwapDepth--;
     rxDydtSwapN.fetch_sub(1, std::memory_order_relaxed);
     rxDydtSwap = prevDydt;
     rxDydtLsodaSwap = prevLsoda;
   }
+  _rxEsForeign = prevForeign;
   rxDydtLlsSwap = prevLls;
+  rxBandSwapMl = prevBand[0];
+  rxBandSwapMu = prevBand[1];
+  rxBandSwapN = prevBand[2];
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
+  rxParErrRaiseSerial();
+}
+
+// The lhs row of a peer wider than the pool's: ind_solve_peer() points ind->lhs at a per-thread buffer
+// of the peer's width for the solve.  A buffer is replaced by a larger one, never freed, so a pointer an
+// error exit left in ind->lhs stays valid.
+static double *rxPeerLhsBuf(int n) {
+  static thread_local double *buf = NULL;
+  static thread_local int bufN = 0;
+  if (n > bufN) {
+    buf = (double*) rxMemCalloc(fixed, (size_t)n, sizeof(double));
+    bufN = buf == NULL ? 0 : n;
+  }
+  return buf;
+}
+
+// The solve's function table with the peer's own dosing modifiers and modeled-time function in place.
+static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *peer) {
+  *tab = rx->fns;
+  if (peer->fns.f != NULL) tab->f = peer->fns.f;
+  if (peer->fns.lag != NULL) tab->lag = peer->fns.lag;
+  if (peer->fns.rate != NULL) tab->rate = peer->fns.rate;
+  if (peer->fns.dur != NULL) tab->dur = peer->fns.dur;
+  if (peer->fns.mtime != NULL) tab->mtime = peer->fns.mtime;
+}
+
+// The forward-sensitivity layout of the model solved: the peer's own, the globals for the installed model,
+// else dense.  Both point into the cached layout (never freed), so a longjmp leaves no dangling pointer.
+static void rxSetSolveLayout(const rx_peer_fns *peer, bool other) {
+  if (peer != NULL && peer->state != NULL && peer->nState > 0) {
+    const void *pl = rxSensLayPeer(peer->state, peer->nState);
+    rxLsodaLayTls = rxSensLayLsoda(pl);
+    rxRos4LayTls = rxSensLayRos4(pl);
+  } else if (other) {
+    rxLsodaLayTls = &rxLsodaNoLay;
+    rxRos4LayTls = rxRos4NoLay;
+  } else {
+    // the installed model, also inside a peer's solve: never the outer peer's layout
+    rxLsodaLayTls = NULL;
+    rxRos4LayTls = NULL;
+  }
+}
+
+// another model than the installed one, by any of its right-hand sides (as ind_solve_swap() swaps them)
+static inline bool rxIsPeerRhs(t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_lsoda, t_dydt c_dydt) {
+  return rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL;
+}
+
+// ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
+// Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
+// function are the peer's own for this subject's solve and put back after it; a nested call always
+// sets all of them, so it never inherits the outer call's model.
+static void ind_solve_impl(rx_solve *rx, unsigned int cid,
+                           t_dydt_liblsoda dydt_lls,
+                           t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                           t_dydt c_dydt, t_update_inis u_inis,
+                           int jt, const rx_peer_fns *peer) {
+  rx_solving_options_ind *ind = &(rx->subjects[cid]);
+  rxLhsStoreDrop(cid);
+  rx_fn_pointers *prevTab = rxPeerFnsTls;
+  t_calc_lhs prevLhs = rxCalcLhsSwap;
+  double *prevLhsRow = ind->lhs;
+  double *prevLhsTls = rxPeerLhsTls;
+  const int prevCmtOwn = ind->cmtOwn;
+  const bool prevSplitOn = rxPeerSplitOn;
+  const int *prevSplit = rxPeerSplit;
+  const int prevSplitN = rxPeerSplitN;
+  static thread_local rx_fn_pointers tab;
+  bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
+  const rxLsodaLay *prevLay = rxLsodaLayTls;
+  const int *prevRosLay = rxRos4LayTls;
+  rxSetSolveLayout(peer, rxIsPeerRhs(dydt_lls, dydt_lsoda, c_dydt));
+  bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
+  if (peer != NULL) {
+    rxPeerFnsFill(&tab, rx, peer);
+    rxPeerFnsTls = &tab;
+    rxPeerSplitOn = true;
+    rxPeerSplit = peer->splitBolus;
+    rxPeerSplitN = peer->splitBolus != NULL && peer->splitBolusN > 0 ? peer->splitBolusN : 0;
+    rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
+    if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {
+      double *w = rxPeerLhsBuf(peer->nlhs);
+      if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; lhsSwapped = true; } else noRow = true;
+    } else {
+      rxPeerLhsTls = NULL;
+    }
+  } else {
+    rxPeerSplitOn = false;
+    rxPeerFnsTls = NULL;
+    rxCalcLhsSwap = NULL;
+    rxPeerLhsTls = NULL;
+  }
+  ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
+  ind->cmtOwn = peer != NULL ? peer->cmtOwn : 0;
+  if (noRow) {
+    ind->rc[0] = -2019;
+    rx->op->badSolve = 1;
+  } else {
+    ind_solve_swap(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  }
+  rxPeerFnsTls = prevTab;
+  rxCalcLhsSwap = prevLhs;
+  rxPeerLhsTls = prevLhsTls;
+  // a row the solve set up itself (the current thread's slice) stays: the caller goes on with it
+  if (lhsSwapped) ind->lhs = prevLhsRow;
+  ind->cmtOwn = prevCmtOwn;
+  rxPeerSplitOn = prevSplitOn;
+  rxPeerSplit = prevSplit;
+  rxPeerSplitN = prevSplitN;
+  rxLsodaLayTls = prevLay;
+  rxRos4LayTls = prevRosLay;
+  ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
+}
+
+extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
+                          t_dydt_liblsoda dydt_lls,
+                          t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                          t_dydt c_dydt, t_update_inis u_inis,
+                          int jt) {
+  ind_solve_impl(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt, NULL);
+}
+
+extern "C" void ind_solve_peer(rx_solve *rx, unsigned int cid,
+                               t_dydt_liblsoda dydt_lls,
+                               t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                               t_dydt c_dydt, t_update_inis u_inis,
+                               int jt, const rx_peer_fns *peer) {
+  ind_solve_impl(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt, peer);
 }
 
 extern "C" void setRxThreadId(int id);
@@ -10562,6 +12382,7 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
   // Clear what the drive is about to write, so the checksum below reads this
   // drive's output and never the last one's.
   rxDriveTeamZeroSolve(rx, nsolve);
+  rxParErrClear();  // raise only this drive's errors below
   // Bind the model's functions once, serially, exactly as the external driver's
   // setup does -- `ind_indLin`'s own bind is skipped under a team on purpose.
   assignFuns();
@@ -10582,6 +12403,7 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
               dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
   }
 #endif
+  rxParErrRaise();
   int errN = 0;
   REAL(ret)[0] = (double) nsolve;
   REAL(ret)[1] = rxDriveTeamChecksum(rx, nsolve, &errN);
@@ -10590,10 +12412,13 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 }
 
 // Test hook: solve every subject of the current solve with a PEER model's
-// functions (state count `neqS`, parameters in the same order), the way
-// nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
-// every row.  Nothing but the tests drives this.
-extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
+// functions (its rxModelVars() `mv`, state count `neqS`, parameters in the
+// same order), the way nlmixr2est's odeSwapSolveInd() does, refusing a peer
+// rxPeerSolvable() refuses.  Returns time, evid and the states of every row,
+// with the peer's right-hand-side calls as attribute "dadt".
+// Nothing but the tests drives this.  withState: through ind_solve_peer() with the peer's state names (its own
+// sensitivity layout) and nothing else of the peer's.
+static SEXP rxPeerSolveTest0(SEXP mv, SEXP neqS, bool withState) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
   int pn = Rf_asInteger(neqS);
@@ -10601,6 +12426,10 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
       rxSolveIsSetup() == 0 || pn < 0 || pn > rx->op->neq) {
     return R_NilValue;
   }
+  if (!rxPeerSolvable(mv, pn)) {
+    (Rf_error)("the peer's linCmt() layout differs from the installed model's");
+  }
+  SEXP trans = VECTOR_ELT(mv, RxMv_trans);
   const char *lib = CHAR(STRING_ELT(trans, 0));
   t_dydt p_dydt = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
   t_update_inis p_inis = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));
@@ -10614,11 +12443,27 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   SEXP ret = rx_protect.protect(Rf_allocVector(REALSXP, (R_xlen_t)nrow * (pn + 2)));
   double *out = REAL(ret);
   assignFuns();
+  SEXP st = VECTOR_ELT(mv, RxMv_state);
+  std::vector<const char*> stN((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) stN[(size_t)i] = CHAR(STRING_ELT(st, i));
+  rx_peer_fns peer;
+  memset(&peer, 0, sizeof(peer));
+  peer.state = stN.data();
+  peer.nState = (int)stN.size();
+  peer.splitBolus = rx->splitBolus;
+  peer.splitBolusN = rx->splitBolusN;
   int r = 0;
+  double dadt = 0.0;
   for (int j = 0; j < nsolve; j++) {
     rx_solving_options_ind *ind = &(rx->subjects[j]);
     ind->neqOverride = pn;
-    ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    int dadt0 = ind->dadt_counter[0];
+    if (withState) {
+      ind_solve_peer(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt, &peer);
+    } else {
+      ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    }
+    dadt += ind->dadt_counter[0] - dadt0;
     rx_solving_options *op = rx->op;
     for (int i = 0; i < ind->n_all_times; i++, r++) {
       out[r] = ind->timeThread[ind->ix[i]];
@@ -10632,10 +12477,16 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   INTEGER(dim)[0] = nrow;
   INTEGER(dim)[1] = pn + 2;
   Rf_setAttrib(ret, R_DimSymbol, dim);
+  // the peer's right-hand-side calls
+  Rf_setAttrib(ret, Rf_install("dadt"), rx_protect.protect(Rf_ScalarReal(dadt)));
   return ret;
 }
+extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) { return rxPeerSolveTest0(mv, neqS, false); }
+extern "C" SEXP _rxode2_rxPeerSolveStateTest(SEXP mv, SEXP neqS) { return rxPeerSolveTest0(mv, neqS, true); }
 
 extern "C" void par_solve(rx_solve *rx) {
+  rxParErrClear();
+  _rxLhsStoreGen++; // rows from an earlier solve are not this one's
   _isRstudio = isRstudio();
   setRstudioPrint(_isRstudio);
   par_progress_1=0;
@@ -10688,7 +12539,7 @@ extern "C" void par_solve(rx_solve *rx) {
           par_dop(rx);
         }
         _dispatch = -1;
-      } else if (rxUseGenericLoop(op)) {
+      } else if (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200) {
         par_dop(rx);
         _dispatch = -1;
       }
@@ -10963,6 +12814,9 @@ extern "C" void par_solve(rx_solve *rx) {
   if (inds_threadCur != NULL) {
     for (int _t = inds_threadCurN; _t--;) inds_threadCur[_t] = NULL;
   }
+  // an error a subject recorded inside the loop (rxParErrSet()): raised here,
+  // on the main thread, once every thread is out of the loop
+  rxParErrRaise();
   // Each failed subject's reasons, pushed here on the main thread, so every
   // subject is named whichever thread solved it.
   uint32_t nsubErr = (uint32_t)rx->nsub * rx->nsim;
@@ -10991,6 +12845,11 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
   if (i < op->nlhs){
     return(ind->lhs[i]);
   } else {
+    if (omp_in_parallel()) {
+      rxParErrSet(RXPE_FREE | RXPE_NILCALL,
+                  "Trying to access an equation that isn't calculated. lhs(%d/%d); id: %s\n", i, op->nlhs, getId(id));
+      return NA_REAL;
+    }
     rxSolveFreeC();
     (Rf_errorcall)(R_NilValue, "Trying to access an equation that isn't calculated. lhs(%d/%d); id: %s\n",i, op->nlhs, getId(id));
   }
@@ -11189,4 +13048,46 @@ extern "C" SEXP _rxTestParSolveAfterPush(void) {
   rxSolveWarnPush(-1, "rxTest -- pushed before par_solve()");
   par_solve(rx);
   return R_NilValue;
+}
+
+// Test hook for the lhs store (slots 147-148), called through the pointer table
+// as a downstream package calls it: on the current (setup-only) solve, set the
+// store to `on` (unless NA), solve `nsolve` times and return list(nlhs, rows, evid) with
+// each subject's stored rows (NULL when not stored) and record evids.
+extern "C" SEXP _rxTestLhsStore(SEXP ptrs, SEXP onS, SEXP nsolveS) {
+  int (*set)(rx_solve *, int) = (int (*)(rx_solve *, int)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 147));
+  const double *(*get)(rx_solve *, int, int *) =
+    (const double *(*)(rx_solve *, int, int *)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 148));
+  rx_solve *rx = getRxSolve_();
+  int on = Rf_asInteger(onS), nlhs = -1;
+  if (on != NA_INTEGER) nlhs = set(rx, on); // NA leaves the store as the setup left it
+  for (int k = Rf_asInteger(nsolveS); k-- > 0; ) par_solve(rx);
+  int n = rx->nsub * rx->nsim;
+  rxProtect rx_protect;
+  SEXP rows = rx_protect.protect(Rf_allocVector(VECSXP, n));
+  SEXP evid = rx_protect.protect(Rf_allocVector(VECSXP, n));
+  for (int id = 0; id < n; ++id) {
+    rx_solving_options_ind *ind = &(rx->subjects[id]);
+    int nr = ind->n_all_times, w = 0;
+    SEXP ev = rx_protect.protect(Rf_allocVector(INTSXP, nr));
+    for (int j = 0; j < nr; ++j) INTEGER(ev)[j] = getEvid(ind, ind->ix[j]);
+    SET_VECTOR_ELT(evid, id, ev);
+    const double *s = get(rx, id, &w);
+    if (s == NULL) continue;
+    SEXP m = rx_protect.protect(Rf_allocMatrix(REALSXP, nr, w));
+    for (int j = 0; j < nr; ++j) {
+      for (int c = 0; c < w; ++c) REAL(m)[j + (size_t)c * nr] = s[(size_t)j * w + c];
+    }
+    SET_VECTOR_ELT(rows, id, m);
+  }
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 3));
+  SET_VECTOR_ELT(ret, 0, Rf_ScalarInteger(nlhs));
+  SET_VECTOR_ELT(ret, 1, rows);
+  SET_VECTOR_ELT(ret, 2, evid);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 3));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("nlhs"));
+  SET_STRING_ELT(nm, 1, Rf_mkChar("rows"));
+  SET_STRING_ELT(nm, 2, Rf_mkChar("evid"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
 }

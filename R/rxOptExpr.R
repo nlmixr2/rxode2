@@ -876,13 +876,129 @@
   ))
 }
 
-.rxOptExprChunk <- function(i, chunks, msg, impure = .rxImpureEnv$names, expensive = FALSE) {
-  # a mirai daemon has its own rxImpureFun() registry; use the caller's
+#' Is a chunk result not a single optimized model string?
+#'
+#' @param r what optimizing a chunk returned: a string, or the error (a
+#'   condition, or a mirai error value) it raised
+#' @return TRUE when `r` is not a single non-NA string
+#' @noRd
+.rxOptChunkFailed <- function(r) {
+  inherits(r, "miraiError") ||
+    inherits(r, "errorValue") ||
+    inherits(r, "condition") ||
+    !is.character(r) ||
+    length(r) != 1L ||
+    is.na(r)
+}
+
+#' Why a mirai task's result is a failure, for a message
+#'
+#' A condition, or a `miraiError` (an error raised in the daemon), gives its
+#' message; an `errorValue` (a connection or timeout failure, which carries only
+#' an NNG error code) gives that code; anything else (a result of the wrong
+#' type or length) gives its class and length.
+#'
+#' @param r a failed result from a mirai task, or from an `rxOptExpr()` chunk
+#' @return a single string
+#' @noRd
+.miraiFailWhy <- function(r) {
+  .m <- tryCatch(conditionMessage(r), error = function(e) NULL)
+  if (is.character(.m) && length(.m) == 1L && !is.na(.m)) {
+    return(.m)
+  }
+  if (inherits(r, "errorValue") && is.numeric(r) && length(r) == 1L) {
+    return(sprintf("mirai errorValue %d", as.integer(r)))
+  }
+  paste0(class(r)[1], "[", length(r), "]")
+}
+
+#' The error a chunk raises in a mirai daemon for functions it lacks
+#'
+#' @param fun names of the functions the daemon's parse did not find: R user
+#'   functions of the calling session, or names that are not functions at all
+#' @return a condition of class `rxOptChunkUdfMissing`, carrying `fun`
+#' @noRd
+.rxOptChunkUdfMissing <- function(fun) {
+  structure(
+    class = c("rxOptChunkUdfMissing", "error", "condition"),
+    list(
+      message = sprintf("calls functions this process does not have: %s", paste(fun, collapse = ", ")),
+      call = NULL,
+      fun = fun
+    )
+  )
+}
+
+#' Optimize here the chunks a mirai daemon could not for want of R user functions
+#'
+#' Only a `.rxOptChunkUdfMissing()` result is optimized again.  Any other daemon
+#' failure (an error, a lost connection, a timeout) is left for the caller's
+#' check, which falls back to the whole model.
+#'
+#' @param res the chunk results collected from the daemons
+#' @param chunks,msg,expensive as for `.rxOptExprChunk()`
+#' @return `res`, with each such chunk replaced by its result here (or the error
+#'   it raised here)
+#' @noRd
+.rxOptChunkRedo <- function(res, chunks, msg, expensive = FALSE) {
+  .redo <- which(vapply(res, inherits, logical(1), what = "rxOptChunkUdfMissing"))
+  if (length(.redo) == 0L) {
+    return(res)
+  }
+  .fun <- unique(unlist(lapply(res[.redo], `[[`, "fun"), use.names = FALSE))
+  .malert(sprintf(
+    "%d of %d chunks call functions the daemons do not have (%s) and are optimized in this session",
+    length(.redo),
+    length(res),
+    paste(.fun, collapse = ", ")
+  ))
+  for (.i in .redo) {
+    res[[.i]] <- tryCatch(.rxOptExprChunk(.i, chunks, msg, expensive = expensive), error = function(e) e)
+  }
+  res
+}
+
+.rxOptExprChunk <- function(
+  i,
+  chunks,
+  msg,
+  impure = .rxImpureEnv$names,
+  expensive = FALSE,
+  depth = .rxOptEnv$.depth,
+  udf = NULL
+) {
+  # A mirai daemon has its own rxImpureFun() and rxFun() registries, and starts
+  # at depth 0, where rxOptExpr() makes every pass itself.  Use the caller's
+  # registries and depth, so a chunk gets the one pass it gets serially; the
+  # outer call makes the further passes.  `udf` (from .udfRegPortable()) also
+  # switches on the recording of functions the parse cannot find; NULL keeps
+  # this session's registries and records nothing.
+  if (!is.null(udf)) {
+    .savedUdf <- .udfRegLoad(udf)
+    on.exit(.udfRegRestore(.savedUdf), add = TRUE)
+    # R user functions are not sent: they live in the caller's session.  Note
+    # the ones this parse cannot find, so the caller can tell that failure from
+    # any other.
+    .udfEnv$notFound <- character(0)
+    on.exit(.udfEnv$notFound <- NULL, add = TRUE)
+  }
   .oldImpure <- .rxImpureEnv$names
   .rxImpureEnv$names <- impure
   on.exit(.rxImpureEnv$names <- .oldImpure, add = TRUE)
+  .oldDepth <- .rxOptEnv$.depth
+  .rxOptEnv$.depth <- depth
+  on.exit(.rxOptEnv$.depth <- .oldDepth, add = TRUE)
   .txt <- paste(chunks[[i]], collapse = "\n")
-  .o <- suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive))
+  .o <- tryCatch(
+    suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive)),
+    error = function(e) e
+  )
+  if (inherits(.o, "error")) {
+    if (length(.udfEnv$notFound) > 0L) {
+      stop(.rxOptChunkUdfMissing(unique(.udfEnv$notFound)))
+    }
+    stop(.o)
+  }
   # whole identifiers only; `.` is part of a name, as in .rxOptPrefixUsed()
   .b <- function(re) paste0("(?<![A-Za-z0-9_.])", re, "(?![A-Za-z0-9_.])")
   .re <- .b("rx_expr_(cse_)*[0-9]+")
@@ -901,7 +1017,15 @@
 # produce -- it carries more temporaries -- but it is an equivalent model, with the same
 # states and parameters and the same solution, and a malformed model still raises the same
 # error.  What is optimized changes; what the model *means* does not.
-.rxOptExprChunked <- function(x, msg = "model", chunkLines = 40L, parallel = 0L, expensive = FALSE) {
+.rxOptExprChunked <- function(
+  x,
+  msg = "model",
+  chunkLines = 40L,
+  parallel = 0L,
+  expensive = FALSE,
+  stopIfNone = FALSE,
+  normalized = FALSE
+) {
   # Never rxNorm() the whole model here.  Normalizing (i.e. parsing) is itself strongly
   # superlinear in model size, and is what actually dominates optimizing a large model: on a
   # 275-line augmented model the whole-model call is ~113s, of which the common subexpression
@@ -944,7 +1068,14 @@
     nchar(.txt) < getOption("rxode2.optExprChunkChars", 524288L) ||
       length(.ln) <= chunkLines
   ) {
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
+    return(.rxOptExprOnce(
+      .txt,
+      msg = msg,
+      chunkLines = 0L,
+      expensive = expensive,
+      stopIfNone = stopIfNone,
+      normalized = normalized
+    ))
   }
   # Chunking introduces names of its own into the model's namespace: rx_expr_c<i>_ for the
   # temporaries a chunk contributes, and rx__disg_ while a compartment-scoped line or a
@@ -952,7 +1083,14 @@
   # have it silently captured --
   # renaming or restoring would rewrite the model's own variable -- so do not chunk it.
   if (grepl("rx_expr_c[0-9]", .txt) || grepl("rx__disg_", .txt, fixed = TRUE)) {
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
+    return(.rxOptExprOnce(
+      .txt,
+      msg = msg,
+      chunkLines = 0L,
+      expensive = expensive,
+      stopIfNone = stopIfNone,
+      normalized = normalized
+    ))
   }
 
   # Disguise compartment-scoped left-hand sides so that every chunk parses standalone.
@@ -1016,21 +1154,35 @@
         # environment, so a chunk is optimized by the same code path serially and in parallel.
         .tasks <- mirai::mirai_map(
           seq_len(.nChunks),
-          function(.i, .chunks, .msg, .optOne, .impure, .expensive) {
+          function(.i, .chunks, .msg, .optOne, .impure, .expensive, .depth, .udf) {
             library(rxode2)
-            .optOne(.i, .chunks, .msg, .impure, .expensive)
+            # returned rather than raised, so it keeps its class and its names
+            tryCatch(
+              .optOne(.i, .chunks, .msg, .impure, .expensive, .depth, .udf),
+              rxOptChunkUdfMissing = function(e) e
+            )
           },
           .args = list(
             .chunks = .chunks,
             .msg = msg,
             .optOne = .rxOptExprChunk,
             .impure = .rxImpureEnv$names,
-            .expensive = expensive
+            .expensive = expensive,
+            .depth = .rxOptEnv$.depth,
+            .udf = .udfRegPortable()
           )
         )
         # A chunk that failed in a daemon comes back as an error object rather than
         # throwing, so it reaches the check below as a value like any other.
-        lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][])
+        # An R user function exists only in this session, so a daemon cannot parse a
+        # chunk that calls one; such a chunk is optimized here, as the serial route
+        # does.  Every other daemon failure is left to the check below.
+        .rxOptChunkRedo(
+          lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][]),
+          .chunks,
+          msg,
+          expensive = expensive
+        )
       } else {
         lapply(seq_len(.nChunks), function(.i) {
           tryCatch(.rxOptExprChunk(.i, .chunks, msg, expensive = expensive), error = function(e) e)
@@ -1040,24 +1192,9 @@
         seq_len(.nChunks),
         function(.i) {
           .r <- .res[[.i]]
-          if (
-            inherits(.r, "miraiError") ||
-              inherits(.r, "errorValue") ||
-              inherits(.r, "condition") ||
-              !is.character(.r) ||
-              length(.r) != 1L ||
-              is.na(.r)
-          ) {
-            .what <- tryCatch(conditionMessage(.r), error = function(e) {
-              paste0(class(.r)[1], "[", length(.r), "]")
-            })
+          if (.rxOptChunkFailed(.r)) {
             stop(
-              sprintf(
-                "chunk %d did not optimize to a single model string%s: %s",
-                .i,
-                if (.useMirai) " in a mirai daemon" else "",
-                .what
-              ),
+              sprintf("chunk %d did not optimize to a single model string: %s", .i, .miraiFailWhy(.r)),
               call. = FALSE
             )
           }
@@ -1085,7 +1222,14 @@
     if (.failed) {
       .malert(sprintf("chunked optimization fell back to the whole %s: %s", msg, conditionMessage(.optRes)))
     }
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
+    return(.rxOptExprOnce(
+      .txt,
+      msg = msg,
+      chunkLines = 0L,
+      expensive = expensive,
+      stopIfNone = stopIfNone,
+      normalized = normalized
+    ))
   }
   .out <- .rxRestoreCmt(.rxRestoreDelay(paste(.opt, collapse = "\n"), .delay$map))
   .rxRealignPastTau(.out, .txt)
@@ -1271,6 +1415,27 @@
   "R_pow"
 )
 
+#' Is the key one power `x^y`: a `^` at depth 0 and no other operator there?
+#'
+#' Mirrors csIsPowExpr() in src/rxCseSel.h.
+#'
+#' @param k subexpression text
+#' @return logical
+#' @noRd
+.rxOptIsPowExpr <- function(k) {
+  .ch <- strsplit(k, "", fixed = TRUE)[[1]]
+  if (!length(.ch) || .ch[1] == "^") {
+    return(FALSE)
+  }
+  .d <- cumsum((.ch %in% c("(", "[")) - (.ch %in% c(")", "]")))
+  .o <- .ch %in% c("(", "[", ")", "]") == FALSE & .d == 0L
+  .prev <- c("", .ch[-length(.ch)])
+  .bad <- .o &
+    .ch %in% c("+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", ",") &
+    !(.prev == "^" & .ch %in% c("-", "+"))
+  !any(.bad) && any(.o & .ch == "^") && .d[length(.d)] == 0L
+}
+
 #' Is each key one call `f(...)` of a function in `.rxOptExpensiveFuns`?
 #'
 #' Mirrors csIsExpensiveCall() in src/rxCseSel.h: the function's opening
@@ -1284,6 +1449,9 @@
   vapply(
     keys,
     function(.k) {
+      if (.rxOptIsPowExpr(.k)) {
+        return(!grepl("delay(", .k, fixed = TRUE))
+      }
       .m <- regexpr("^[A-Za-z_.][A-Za-z0-9_.]*[(]", .k)
       if (.m == -1L) {
         return(FALSE)
@@ -1401,7 +1569,9 @@ rxOptExpr <- function(
       msg = msg,
       chunkLines = chunkLines,
       parallel = parallel,
-      expensive = expensive
+      expensive = expensive,
+      stopIfNone = TRUE,
+      normalized = TRUE
     ))
     # keep a pass only when it shared something more; otherwise the text of
     # the last productive pass stands as written
@@ -1422,14 +1592,30 @@ rxOptExpr <- function(
   sum(.m > 0L)
 }
 
-.rxOptExprOnce <- function(x, msg = "model", chunkLines = 40L, parallel = 0L, expensive = FALSE) {
+.rxOptExprOnce <- function(
+  x,
+  msg = "model",
+  chunkLines = 40L,
+  parallel = 0L,
+  expensive = FALSE,
+  stopIfNone = FALSE,
+  normalized = FALSE
+) {
   .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
   .expensive <- isTRUE(expensive)
   .rxOptEnv$.depth <- .depth + 1L
   on.exit(.rxOptEnv$.depth <- .depth)
   .chunkLines <- as.integer(chunkLines)
   if (!is.na(.chunkLines) && .chunkLines > 0L) {
-    return(.rxOptExprChunked(x, msg = msg, chunkLines = .chunkLines, parallel = parallel, expensive = .expensive))
+    return(.rxOptExprChunked(
+      x,
+      msg = msg,
+      chunkLines = .chunkLines,
+      parallel = parallel,
+      expensive = .expensive,
+      stopIfNone = stopIfNone,
+      normalized = normalized
+    ))
   }
   .oldOpts <- options()
   options(digits = 22)
@@ -1440,7 +1626,9 @@ rxOptExpr <- function(
   .rxOptEnv$.added <- NULL
   .rxOptEnv$.exclude <- ""
   .malert(sprintf("finding duplicate expressions in %s...", msg))
-  .norm <- rxNorm(x)
+  # a later pass reads text the previous pass wrote in the normalized form
+  # (no comments, one statement per line): parsing it again changes nothing
+  .norm <- if (normalized && is.character(x)) paste(x, collapse = "\n") else rxNorm(x)
   .rxOptWarnRepeat(.norm)
   ## Version reassigned variables so no temporary outlives one of its inputs (#1782)
   .ssa <- .rxOptSsa(.norm)
@@ -1455,6 +1643,11 @@ rxOptExpr <- function(
   .cse <- .rxOptExprC(.norm, .impure, .expensive)
   if (!is.na(.cse)) {
     return(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(.cse), .ssa))
+  }
+  # nothing left to share and the caller drops a pass that shares nothing:
+  # skip the R walker, which would only reprint the text
+  if (stopIfNone && isTRUE(attr(.cse, "none"))) {
+    return(x)
   }
   .p <- eval(parse(text = paste0("quote({", .norm, "})")))
   .lines <- ..rxOpt(.p, progress = TRUE)

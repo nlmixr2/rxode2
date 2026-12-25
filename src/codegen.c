@@ -474,12 +474,14 @@ static void rdWriteUpdate(const char *tt) {
       j++;
     }
   }
+  // a model without covariates: both calls return at once (approx.cpp), so skip the call
+  const char *g = "if (_solveData->op->do_par_cov) ";
   if (all) {
-    sAppend(&sbOut, "  _update_par_ptr(%s, _cSub, _solveData, _idx);\n", tt);
+    sAppend(&sbOut, "  %s_update_par_ptr(%s, _cSub, _solveData, _idx);\n", g, tt);
     return;
   }
   if (nrd == 0) {
-    sAppend(&sbOut, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", tt);
+    sAppend(&sbOut, "  %s_update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", g, tt);
     return;
   }
   sAppend(&sbOut, "  static const unsigned char _rxRd[%d] = {", nrd);
@@ -489,7 +491,102 @@ static void rdWriteUpdate(const char *tt) {
     sAppend(&sbOut, j ? ",%d" : "%d", rdIsPopulated(i) && _cgRead[i]);
     j++;
   }
-  sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
+  sAppend(&sbOut, "};\n  %s_update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", g, tt, nrd);
+}
+
+// the event-sensitivity derivatives of F()
+static inline int ode_is_es_f(int show_ode) {
+  return show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_d3F || show_ode == ode_dFQ;
+}
+
+// The derivatives of a modeled f() read through a modeled alag() name
+// rxEsAtDose_<par> (the parameter as alag() reads it, at the dose record) and
+// rxEsSlope<n>_<par> (the n-th time derivative at the arrival of the covariate
+// that is parameter par, 0 when it is not one; .rxEventSensDerivs()).
+
+// Whether model variable `line` (dots written _DoT_ in C) is name[0..n)
+static int esVarNameIs(const char *line, const char *name, size_t n) {
+  size_t m = 0;
+  for (const char *q = line; *q; q++) {
+    if (*q == '.') {
+      if (m + 5 > n || strncmp(name + m, "_DoT_", 5)) return 0;
+      m += 5;
+    } else {
+      if (m >= n || name[m] != *q) return 0;
+      m++;
+    }
+  }
+  return m == n;
+}
+
+// The parameter (_PP) index of name[0..n), or -1
+static int esParIndex(const char *name, size_t n) {
+  int j = 0;
+  for (int i = 0; i < NV; i++) {
+    if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+    if (esVarNameIs(tb.ss.line[i], name, n)) return j;
+    j++;
+  }
+  return -1;
+}
+
+static int esIsIdChar(char c) {
+  return isalnum((unsigned char)c) || c == '_';
+}
+
+// Declares every distinct <tok><name> of `code` once: `fmt` gets the name and
+// the parameter index (absent: `fmt0`, with the name only)
+static void esDeclTok(const char *code, const char *tok, const char *fmt, const char *fmt0) {
+  size_t nt = strlen(tok);
+  for (const char *q = code; (q = strstr(q, tok)) != NULL; q += nt) {
+    if (q != code && esIsIdChar(q[-1])) continue;
+    const char *nm = q + nt, *e = nm;
+    while (esIsIdChar(*e)) e++;
+    size_t n = (size_t)(e - nm);
+    if (n == 0) continue;
+    // first appearance only
+    int seen = 0;
+    for (const char *r = code; !seen && (r = strstr(r, tok)) != NULL && r < q; r += nt) {
+      if (r != code && esIsIdChar(r[-1])) continue;
+      const char *re = r + nt;
+      while (esIsIdChar(*re)) re++;
+      seen = (size_t)(re - (r + nt)) == n && !strncmp(r + nt, nm, n);
+    }
+    if (seen) continue;
+    int j = esParIndex(nm, n);
+    if (j < 0) {
+      sAppend(&sbOut, fmt0, (int)n, nm);
+    } else {
+      sAppend(&sbOut, fmt, (int)n, nm, j);
+    }
+  }
+}
+
+// The parameter update of the f() rows of the event-sensitivity code
+static void writeEsFParPtr(int show_ode) {
+  const char *es = esCodeFor(show_ode);
+  if (es != NULL && (strstr(es, "rxEsAtDose_") != NULL || strstr(es, "rxEsAtDoseTime") != NULL)) {
+    // the alag() inside the f() rows reads the parameters as alag() does
+    // (alag() reads t at the dose record too: rxEsAtDoseTime)
+    sAppend(&sbOut, "  double _esAtLagT = _rxUpdateAtLag(_cSub, _solveData, _idx);\n  (void)_esAtLagT;\n");
+    if (strstr(es, "rxEsAtDoseTime") != NULL) {
+      sAppend(&sbOut, "  double rxEsAtDoseTime = ISNA(_esAtLagT) ? t : _esAtLagT;\n");
+    }
+    esDeclTok(es, "rxEsAtDose_", "  double rxEsAtDose_%.*s = _PP[%d];\n",
+              "  double rxEsAtDose_%.*s = 0.0;\n");
+  }
+  // f() of a modeled rate()/dur() infusion, and of a fixed-rate infusion for its
+  // stop, is read at its data record (getAmtAtRecord()): _esFRaw
+  sAppend(&sbOut, "  if (_esFRaw >= 0) _rxEsFAtRec(_cSub, _solveData, _esFRaw);\n"
+          "  else _update_par_ptr(_esAtRec ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
+  if (es != NULL) {
+    esDeclTok(es, "rxEsSlope1_", "  double rxEsSlope1_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 1);\n",
+              "  double rxEsSlope1_%.*s = 0.0;\n");
+    esDeclTok(es, "rxEsSlope2_", "  double rxEsSlope2_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 2);\n",
+              "  double rxEsSlope2_%.*s = 0.0;\n");
+    esDeclTok(es, "rxEsSlope3_", "  double rxEsSlope3_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 3);\n",
+              "  double rxEsSlope3_%.*s = 0.0;\n");
+  }
 }
 
 // The parameter update at the top of each generated function
@@ -505,9 +602,20 @@ static void writeUpdateParPtr(int show_ode) {
     return;
   }
   // dLagJac differentiates the right-hand side, so it reads the covariates
-  // the right-hand side reads at its time; the other event-sensitivity
-  // functions read them at the dose record, as alag()/F() do
-  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) show_ode = ode_lag;
+  // the right-hand side reads at its time; the derivatives of a modeled F()
+  // read them as F() does: at the time the dose arrives, or at the dose record
+  // with doseAtRecord (getAmtAtRecord()) or for a modeled rate()/dur() infusion
+  // (updateRate()/updateDur()), or when rxEsLag()/rxEsRec() ask for d3F's
+  // alag()/rate()/dur() rows (_esAtRec).  The others, and the derivatives of a
+  // model without a modeled F() (nothing in them reads a covariate), read them
+  // at the dose record, as alag()/rate()/dur() do
+  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
+    if (foundF && ode_is_es_f(show_ode)) {
+      writeEsFParPtr(show_ode);
+      return;
+    }
+    show_ode = ode_lag;
+  }
   switch (show_ode) {
   case ode_ini:
     sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
@@ -704,7 +812,388 @@ static void cgUserC(void) {
   }
   rxUPAll();
 }
+#include "codegenChunk.h"
 #include "codegenSubjConst.h"
+
+// A model with linCmt() compartments AND ODE states reads the linCmt amounts
+// (and, with linCmtB(), their sensitivities) as states.  The row solve --
+// linCmtA(), or linCmtB() with which1 = which2 = -1 -- advances them to the
+// time t of this evaluation (into ind->linCmtSave: the amounts depot (oral
+// only), central, peripheral1, peripheral2, then the sensitivities in the
+// order calcLinCmt() declares them); the state vector holds them at the start
+// of the interval.  So the generated dydt re-reads them from linCmtSave right
+// after the row-solve statement, and (hoist) also before the first statement
+// that reads one when that statement is written above the linCmt() line.
+static const char *linCmtNm[4] = {"depot", "central", "peripheral1", "peripheral2"};
+
+// the tb.de index of linCmt() compartment j (of linCmtNm), -1 when linCmt()
+// has no such compartment (no ka, or fewer compartments): an ODE state with
+// that name is then the user's own
+static int linCmtDeIdx(int j) {
+  if ((j == 0 && !tb.hasKa) || (j >= 2 && tb.ncmt < j)) return -1;
+  for (int i = 0; i < tb.de.n; i++) {
+    if (!strcmp(tb.de.line[i], linCmtNm[j])) return i;
+  }
+  return -1;
+}
+
+static inline int linCmtIdCh(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+}
+
+// does `line` contain the identifier `id` as a whole token?
+static int linCmtHasTok(const char *line, const char *id) {
+  size_t n = strlen(id);
+  for (const char *q = line; (q = strstr(q, id)) != NULL; q++) {
+    if ((q == line || !linCmtIdCh(q[-1])) && !linCmtIdCh(q[n])) return 1;
+  }
+  return 0;
+}
+
+// does `line` assign `id` (id = ..., not ==)?
+static int linCmtAssigns(const char *line, const char *id) {
+  while (*line == ' ' || *line == '\t') line++;
+  size_t n = strlen(id);
+  if (strncmp(line, id, n) != 0 || linCmtIdCh(line[n])) return 0;
+  line += n;
+  while (*line == ' ') line++;
+  return line[0] == '=' && line[1] != '=';
+}
+
+// whether state `nm` is a linCmtB() sensitivity, rx__sens_<cmt>_BY_<slot>
+static int linCmtIsSensNm(const char *nm) {
+  static const char *slot[7] = {"p1", "v1", "p2", "p3", "p4", "p5", "ka"};
+  if (!tb.linB || strncmp(nm, "rx__sens_", 9) != 0) return 0;
+  nm += 9;
+  for (int j = 0; j < 4; j++) {
+    size_t n = strlen(linCmtNm[j]);
+    if (strncmp(nm, linCmtNm[j], n) != 0 || strncmp(nm + n, "_BY_", 4) != 0) continue;
+    for (int k = 0; k < 7; k++) {
+      if (!strcmp(nm + n + 4, slot[k])) return 1;
+    }
+  }
+  return 0;
+}
+
+// the linCmtSave slot of state i (tb.de index), -1 when it is not a linCmt()
+// amount or sensitivity
+static int linCmtSlot(int i) {
+  int nLin = 0, k = -1;
+  for (int j = 0; j < 4; j++) {
+    int d = linCmtDeIdx(j);
+    if (d < 0) continue;
+    if (d == i) k = nLin;
+    nLin++;
+  }
+  if (k >= 0 || !linCmtIsSensNm(tb.de.line[i])) return k;
+  k = nLin;
+  for (int d = 0; d < i; d++) {
+    if (linCmtIsSensNm(tb.de.line[d])) k++;
+  }
+  return k;
+}
+
+static int linCmtReadsAmount(const char *line) {
+  for (int i = 0; i < tb.de.n; i++) {
+    if (linCmtSlot(i) >= 0 && linCmtHasTok(line, tb.de.line[i])) return 1;
+  }
+  return 0;
+}
+
+static int linCmtMixedModel(void) {
+  if (!tb.linCmt) return 0;
+  for (int i = 0; i < tb.de.n; i++) {
+    if (linCmtSlot(i) < 0) return 1;
+  }
+  return 0;
+}
+
+// past the n-th top-level comma of the call whose arguments start at q; NULL
+// when the call closes first
+static const char *linCmtSkipArgs(const char *q, int n) {
+  int depth = 1, arg = 0;
+  while (*q && depth > 0 && arg < n) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    if (*q == ',' && depth == 1) arg++;
+    q++;
+  }
+  return arg < n ? NULL : q;
+}
+
+// whether the linCmtB( call at a has which1 = which2 = -1
+static int linCmtIsRowSolveB(const char *a) {
+  const char *q = linCmtSkipArgs(a + 8, 6);
+  if (q == NULL) return 0;
+  char *e;
+  long w1 = strtol(q, &e, 10);
+  while (*e == ' ') e++;
+  if (e == q || *e != ',') return 0;
+  q = e + 1;
+  long w2 = strtol(q, &e, 10);
+  return e != q && w1 == -1 && w2 == -1;
+}
+
+// the row-solve call on `line`: linCmtA(, or linCmtB( with which1 = which2 =
+// -1 (its 7th and 8th arguments); NULL when there is none
+static const char *linCmtSolveCall(const char *line) {
+  if (line == NULL) return NULL;
+  const char *a = strstr(line, "linCmtA(");
+  if (a != NULL) return a;
+  for (a = strstr(line, "linCmtB("); a != NULL; a = strstr(a + 8, "linCmtB(")) {
+    if (linCmtIsRowSolveB(a)) return a;
+  }
+  return NULL;
+}
+
+static inline void linCmtRefreshAmounts(const char *line) {
+  if (!linCmtMixedModel() || linCmtSolveCall(line) == NULL) return;
+  for (int i = 0; i < tb.de.n; i++) {
+    int k = linCmtSlot(i);
+    if (k < 0) continue;
+    sAppendN(&sbOut, "  ", 2);
+    doDot(&sbOut, tb.ss.line[tb.di[i]]);
+    sAppend(&sbOut, " = _ind->linCmtSave[%d]*((double)(_ON[__DDT%d__]));\n", k, i);
+  }
+}
+
+// the statement `(void)linCmtA(...);` for the row-solve call on `line`
+static inline void linCmtEmitCall(const char *line) {
+  const char *a = linCmtSolveCall(line), *q = a + 8;
+  int depth = 1;
+  while (*q && depth > 0) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    q++;
+  }
+  sAppend(&sbOut, "  (void)%.*s;\n", (int)(q - a), a);
+}
+
+// The linCmtA() statement, then the amounts at t.  During a steady-state
+// iteration (doSS) linCmtA() advances the amounts over tout - tprior whatever
+// the time asked for, which freezes them at the end of the cycle for the ODE
+// states; give it the time of this evaluation as tout instead.  The hoisted
+// copy (callOnly) evaluates only the linCmtA(...) call, so the statement's
+// left-hand side keeps its value until the statement itself.
+static inline int linCmtEmitA(const char *line, int callOnly) {
+  if (!tb.linCmt || (!callOnly && !linCmtMixedModel()) || linCmtSolveCall(line) == NULL) return 0;
+  sAppend(&sbOut, "%s", "  { double _lcTo = _ind->tout; if (_ind->doSS) _ind->tout = t;\n");
+  if (callOnly) {
+    linCmtEmitCall(line);
+  } else {
+    sAppend(&sbOut, "  %s", line);
+  }
+  linCmtRefreshAmounts(line);
+  sAppend(&sbOut, "%s", "  _ind->tout = _lcTo; }\n");
+  return 1;
+}
+
+// line i of dydt (sbPm) or calc_jac (sbPmDt) with the amounts at t after its
+// linCmtA(); 0 when show_ode is neither or the line has no linCmtA()
+static int linCmtEmitLine(int show_ode, int i) {
+  if (show_ode == ode_dydt) return linCmtEmitA(sbPm.line[i], 0);
+  if (show_ode == ode_jac) return linCmtEmitA(sbPmDt.line[i], 0);
+  return 0;
+}
+
+// The sbPm line of the linCmtA() statement that is read by the generated dydt
+// ahead of its own position: returns its index T, sets *at to the first
+// top-level statement (a subject-level unit start, so outside any if/else and
+// any cached unit) after the last assignment above T of every argument of
+// linCmtA() (the hoisted copy goes there) and *firstRead to the first line
+// reading an amount; -1 when nothing has to be hoisted.  A read above that
+// point cannot be given the amount at t: it warns and keeps the old read.
+// whether line i starts a top-level statement (a unit of codegenSubjConst.h)
+static int linCmtTopLevel(int i) {
+  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return 1;
+  return scInfo.uStart[scInfo.unit[i]] == i;
+}
+
+// the top-level statement holding line i
+static int linCmtTopStart(int i) {
+  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return i;
+  return scInfo.uStart[scInfo.unit[i]];
+}
+
+// the line after the top-level statement (the whole if/else block is one) that holds the last
+// assignment above line T of the variable `tok`; 0 when it is not a variable assigned there.
+// *same is set when that statement also holds line T: the call then reads a value that is
+// assigned in the branch that makes the call, which no row-level solve can have
+static int linCmtArgDefinedAt(const char *tok, int T, int *same) {
+  int isVar = (tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z');
+  if (!isVar || strcmp(tok, "t") == 0) return 0;
+  for (int j = T; j--;) {
+    if (!linCmtAssigns(sbPm.line[j], tok)) continue;
+    *same = !linCmtTopLevel(T) && linCmtTopStart(j) == linCmtTopStart(T);
+    if (scInfo.unit == NULL || scInfo.nLine != sbPm.n) return j + 1;
+    return scInfo.uEnd[scInfo.unit[j]] + 1;
+  }
+  return 0;
+}
+
+static inline int linCmtDigitDot(char c) {
+  return (c >= '0' && c <= '9') || c == '.';
+}
+
+// copy the identifier at q into tok (at most 255 characters); returns its end
+static const char *linCmtCopyTok(const char *q, char *tok) {
+  int p = 0;
+  while (linCmtIdCh(*q)) {
+    if (p < 255) tok[p++] = *q;
+    q++;
+  }
+  tok[p] = 0;
+  return q;
+}
+
+// the first line before which every variable in the arguments of the
+// linCmtA(...) call on line T is defined; bad gets the name of an argument that is only
+// assigned in the statement that holds line T ("" when there is none)
+static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
+  const char *q = linCmtSolveCall(line) + 8;
+  int depth = 1, at0 = 0;
+  char tok[256];
+  bad[0] = 0;
+  while (*q && depth > 0) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    if (linCmtDigitDot(*q)) {
+      // a number: skip it
+      while (linCmtIdCh(*q)) q++;
+    } else if (!linCmtIdCh(*q)) {
+      q++;
+    } else {
+      q = linCmtCopyTok(q, tok);
+      int same = 0, at1 = linCmtArgDefinedAt(tok, T, &same);
+      if (same && !bad[0]) strcpy(bad, tok);
+      if (at1 > at0) at0 = at1;
+    }
+  }
+  return at0;
+}
+
+// whether function show_ode (dydt or calc_jac) emits line i: neither emits
+// f(), alag(), rate(), dur(), x(0) and past() lines; the df()/dy() lines are
+// calc_jac's only
+static int linCmtDydtLine(int i, int show_ode) {
+  switch (sbPm.lType[i]) {
+  case TLIN: case TF0: case FBIO: case ALAG: case RATE: case DUR: case PAST:
+    return 0;
+  case TJAC:
+    return show_ode == ode_jac;
+  }
+  return 1;
+}
+
+// index of the first line of dydt up to the linCmtA() statement `T` reading an
+// amount (the statement itself reads it before its own refresh)
+static int linCmtFirstAmountRead(int T, int show_ode) {
+  for (int i = 0; i <= T; i++) {
+    if (i < T && !linCmtDydtLine(i, show_ode)) continue;
+    // a line dydt's slice drops (codegenSlice.h) is not evaluated there
+    if (i < T && _cslKeep != NULL && !_cslKeep[i]) continue;
+    if (linCmtReadsAmount(sbPm.line[i])) return i;
+  }
+  return -1;
+}
+
+// a line that dydt (or calc_jac) emits and that calls linCmt(): an assignment,
+// a d/dt(), an if/while condition, a branch of if/else or ifelse()
+static int linCmtCallLine(int i, int show_ode) {
+  if (!(linCmtDydtLine(i, show_ode) || sbPm.lType[i] == TLIN) || linCmtSolveCall(sbPm.line[i]) == NULL) return 0;
+  return _cslKeep == NULL || _cslKeep[i];
+}
+
+// whether `op` occurs in `line` before `end`
+static int linCmtOpBefore(const char *line, const char *op, const char *end) {
+  const char *c = strstr(line, op);
+  return c != NULL && c < end;
+}
+
+// whether the call on line T may be skipped on a row: inside if/else, after a
+// ?: (ifelse()) or a short-circuit && / ||
+static int linCmtCondCall(int T) {
+  const char *a = linCmtSolveCall(sbPm.line[T]);
+  return !linCmtTopLevel(T) || linCmtOpBefore(sbPm.line[T], "?", a) ||
+    linCmtOpBefore(sbPm.line[T], "&&", a) || linCmtOpBefore(sbPm.line[T], "||", a);
+}
+
+static int linCmtFirstCallLine(int show_ode) {
+  for (int i = 0; i < sbPm.n; i++) {
+    if (linCmtCallLine(i, show_ode)) return i;
+  }
+  return -1;
+}
+
+// the first linCmt() argument assigned in the conditional that calls it; raised
+// by linCmtRefuseRaise() once _rxode2_codegen() has closed its file and state
+static char _lcRefuse[256] = "";
+
+// records an argument assigned in the statement of any call at or below line T
+static void linCmtRefuseArgs(int T, int show_ode) {
+  char bad[256];
+  for (int i = T; i < sbPm.n && !_lcRefuse[0]; i++) {
+    if (!linCmtCallLine(i, show_ode)) continue;
+    linCmtArgsDefinedAt(i, sbPm.line[i], bad);
+    if (bad[0]) snprintf(_lcRefuse, sizeof(_lcRefuse), "%s", bad);
+  }
+}
+
+static void linCmtRefuseRaise(void) {
+  if (!_lcRefuse[0]) return;
+  char bad[256];
+  snprintf(bad, sizeof(bad), "%s", _lcRefuse);
+  _lcRefuse[0] = 0;
+  Rf_errorcall(R_NilValue,
+    _("linCmt() is called inside a conditional where its argument '%s' is assigned, so there is no "
+      "point where it is defined on every row for the row solve; assign '%s' above the conditional"), bad, bad);
+}
+
+// the line whose read needs the solve first (-1: none) for a first call on line T
+static int linCmtHoistFirstRead(int T, int mixed, int cond, int show_ode) {
+  int fr = mixed ? linCmtFirstAmountRead(T, show_ode) : -1;
+  // no ODE reads an amount: the solve is only needed first when the call may be skipped
+  if (fr < 0 && cond) fr = T;
+  return fr;
+}
+
+// arguments assigned below the read on line fr: T when a call that may be
+// skipped can still be solved there, else -1 (start-of-interval amounts)
+static int linCmtHoistLate(int T, int fr, int at0, int mixed, int cond, int show_ode) {
+  // keep the amounts at the start of the interval there, as before (calc_jac
+  // repeats dydt's warning)
+  if (mixed && show_ode == ode_dydt) Rf_warningcall(R_NilValue,
+    _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
+      "(its arguments are assigned below it), so it is the "
+      "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
+  // a call that may be skipped still needs the row solve on every row
+  if (!cond || at0 > linCmtTopStart(T)) return -1;
+  return T;
+}
+
+static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
+  *at = *firstRead = -1;
+  if ((show_ode != ode_dydt && show_ode != ode_jac) || !tb.linCmt) return -1;
+  int T = linCmtFirstCallLine(show_ode);
+  if (T < 0) return -1;
+  int mixed = linCmtMixedModel();
+  int cond = linCmtCondCall(T);
+  int fr = linCmtHoistFirstRead(T, mixed, cond, show_ode);
+  if (fr < 0) return -1;
+  char bad[256];
+  int at0 = linCmtArgsDefinedAt(T, sbPm.line[T], bad);
+  // an unconditional first call already solves every row
+  if (cond) linCmtRefuseArgs(T, show_ode);
+  if (_lcRefuse[0]) return -1;
+  while (at0 < T && !linCmtTopLevel(at0)) at0++;
+  if (at0 > linCmtTopStart(fr)) {
+    fr = linCmtHoistLate(T, fr, at0, mixed, cond, show_ode);
+    if (fr < 0) return -1;
+  }
+  *at = at0;
+  *firstRead = fr;
+  return T;
+}
 
 // Before the prologue of function show_ode: _cgRead, the model variables it
 // names (those of the model lines it emits, the slice it keeps; of its
@@ -726,6 +1215,15 @@ static int *cgIdsOf(int show_ode) {
   return idf;
 }
 
+// linCmtRefreshAmounts() assigns every linCmt amount (and sensitivity) after
+// the row solve
+static void cgUseLinCmtAmounts(int *use) {
+  if (!linCmtMixedModel()) return;
+  for (int i = 0; i < tb.de.n; ++i) {
+    if (linCmtSlot(i) >= 0) use[tb.di[i]] = 1;
+  }
+}
+
 static void cgUseBegin(int show_ode) {
   _cgUse = _cgRead = NULL;
   _cgDirect = 1;
@@ -740,11 +1238,41 @@ static void cgUseBegin(int show_ode) {
   if (show_ode == ode_ini) {
     for (int i = 0; i < tb.de.n; ++i) use[tb.di[i]] = 1;
   }
+  if (show_ode == ode_dydt || show_ode == ode_jac) cgUseLinCmtAmounts(use);
   scCgUseOuts(show_ode, use);
   _cgRead = use;
   if (!_cgKeepAll) _cgUse = use;
 }
 
+// The states of a matExp() model: its compartments less a cmt() of an assigned
+// variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
+// the rate matrix and forcing vector.
+static inline int mexpNState(void) {
+  int n = 0;
+  for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
+  return n;
+}
+
+// The #define of a model function's unique name.  Calls of the model's linCmtB go through
+// _rxLcBsw (second-order reads without a call): its unique name is also a function-like macro,
+// while the pointer is still declared and assigned under the name alone (a macro that takes
+// arguments is not expanded without a '(').
+static void cgDefineFun(const char *extra, const char *pMd5, const char *fnNm) {
+  const char *rnd = genRandomChar();
+  sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n", fnNm, extra, pMd5, __timeId, fnNm, rnd);
+  if (!strcmp(fnNm, "linCmtB")) {
+    sAppend(&sbOut, "#define _rx%s%s%ld_%s_%s(...) _rxLcBsw(_rxLcInlineP, _rx%s%s%ld_%s_%s, __VA_ARGS__)\n",
+            extra, pMd5, __timeId, fnNm, rnd, extra, pMd5, __timeId, fnNm, rnd);
+  }
+  __timeId++;
+}
+
+// Cut the long function codegen(show_ode) has just written into smaller ones
+static void ckApplyFn(int show_ode) {
+  if (show_ode == ode_dydt) ckApply("dydt", 1);
+  if (show_ode == ode_jac) ckApply("jac", 0);
+  if (show_ode == ode_lhs) ckApply("lhs", 1);
+}
 
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
@@ -758,6 +1286,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
   } else {
     int i, j;
     char *buf;
+    _ckFnAt = _ckBodyAt = _ckEnd = -1;
     if (rxgDevOpen(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() have no host header
     } else if (show_ode == ode_dydt){
@@ -765,11 +1294,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       if (strncmp("rx_", libname, 3) != 0) extra = libname;
       writeHeader(pMd5, extra);
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
-        sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n",
-                R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                extra, pMd5, __timeId++,
-                R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                genRandomChar());
+        cgDefineFun(extra, pMd5, R_CHAR(STRING_ELT(_rxode2parse_functionName, i)));
       }
       sAppendN(&sbOut,"#include <rxode2_model_shared.h>\n",33);
       int mx = maxSumProdN;
@@ -841,12 +1366,14 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut, "SEXP %smodel_vars(void);\n", prefix);
       sAppendN(&sbOut,"\n", 1);
 
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut, "\n// prj-specific differential eqns\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
               "#endif\nvoid ");
       sAppend(&sbOut, "%sdydt(int *_neq, double __t, double * __restrict__ __zzStateVar__, double * __restrict__ __DDtStateVar__)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = _neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=1;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0;\n  (void)_wasAtEventTime;\n", prefix);
     } else if (show_ode == ode_jac){
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut, "// Jacobian derived vars\nvoid %scalc_jac(int *_neq, double __t, double *__zzStateVar__, double *__PDStateVar__, unsigned int __NROWPD__) {\n  int _itwhile = 0;\n  (void)_itwhile;\n    int _cSub=_neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=2;\n", prefix);
     } else if (show_ode == ode_ini){
       sAppend(&sbOut,  "// Functional based initial conditions.\nvoid %sinis(int _cSub, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  \n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n _ind->_rxFlag=3;\n", prefix);
@@ -1018,9 +1545,27 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
-              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=5;\n  (void)%s;\n",
-              _esDesc, prefix, _esFun, _esBuf, _esBuf);
+              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n%s  _ind->_rxFlag=5;\n  (void)%s;\n",
+              _esDesc, prefix, _esFun,  _esBuf,
+              // read at the dose record when rxEsLag()/rxEsRec() ask (_rxFlag 15) or at the
+              // start/stop of a modeled infusion (whI EVIDF_MODEL_DUR_OFF 6 .. EVIDF_MODEL_RATE_ON 9)
+              ode_is_es_f(show_ode) ?
+              "  int _esAtRec = (_ind->_rxFlag == 15 || (_ind->whI >= 6 && _ind->whI <= 9) ||\n"
+              "    (_solveData->doseAtRecord && _ind->idx >= 0 && (_ind->whI == 1 || _ind->whI == 2)));\n"
+              "  (void)_esAtRec;\n"
+              // the data record f() was read at: given (esFRec), or a modeled infusion's start
+              // record (its stop record follows it, updateDur()/updateRate())
+              "  int _esFRaw = -1;\n"
+              "  if (_ind->_rxFlag != 15) {\n"
+              "    if (_ind->esFRec > 0) _esFRaw = _ind->esFRec - 1;\n"
+              "    else if (_ind->idx >= 0 && _ind->idx < _ind->n_all_times &&\n"
+              "             _ind->whI >= 6 && _ind->whI <= 9)\n"
+              "      _esFRaw = _ind->ix[_ind->idx] - ((_ind->whI == 6 || _ind->whI == 7) ? 1 : 0);\n"
+              "  }\n"
+              "  (void)_esFRaw;\n" : "",
+              _esBuf);
     } else {
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut,  "// prj-specific derived vars\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
@@ -1107,9 +1652,21 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          show_ode != ode_past &&
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
+      _ckBodyAt = sbOut.o;
+      int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
+      _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr, show_ode);
+      _scGroupBreak = (_hoistT >= 0) ? _hoistAt : -1;
       for (i = 0; i < sbPm.n; i++){
         // values computed once per subject (codegenSubjConst.h)
-        scCgLine(i, show_ode);
+        if (_hoistT >= 0 && i == _hoistAt) {
+          // linCmt() amounts at t, before the first statement that reads one,
+          // between the subject-level unit that ends and the one that starts
+          scCgLineClose(i, show_ode);
+          linCmtEmitA(sbPm.line[_hoistT], 1);
+          scCgLineOpen(i, show_ode);
+        } else {
+          scCgLine(i, show_ode);
+        }
         // Event-sensitivity dLag/dF emit no model statements here (preamble
         // only); their body comes from the end switch below.
         if (ode_is_es_dcode(show_ode)) break;
@@ -1128,9 +1685,10 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           if ((tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)) &&
               show_ode != ode_fbio && show_ode != ode_lag &&
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_past){
-            sAppend(&sbOut,"  %s",
-                    (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
-                    sbPm.line[i] : sbPmDt.line[i]);
+            if (!linCmtEmitLine(show_ode, i))
+              sAppend(&sbOut,"  %s",
+                      (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
+                      sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case TMTIME:
@@ -1162,15 +1720,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           }
           break;
         case TINI:
-          // See if this is an ini or a reclaimed expression.
-          if (show_ode != ode_mexp && show_ode != ode_indLinVec){
-            if (sbPm.lProp[i] >= 0 ){
-              tb.ix = sbPm.lProp[i];
-              if (tb.lh[tb.ix] == isLHS || tb.lh[tb.ix] == isLHSstr ||
-                  tb.lh[tb.ix] == isLHSparam){
-                appendModelLine(i, show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
-              }
-            }
+          // a constant assignment, unless it is a parameter's default value
+          if (cslEmittedIni(show_ode, i)) {
+            appendModelLine(i, show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case TF0:
@@ -1202,7 +1754,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_mtime &&
               show_ode != ode_past &&
               show_ode !=10 && show_ode != ode_indLinVec){
-            sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
+            // a d/dt() calling linCmt(): the amounts at t after it, as for TLIN
+            if (!linCmtEmitLine(show_ode, i))
+              sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case PPRN:
@@ -1237,24 +1791,30 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         }
       }
       scCgLine(sbPm.n, show_ode);
+      _scGroupBreak = -1;
       rxgPreLine(sbPm.n, show_ode); // closes a unit left open
+      _ckEnd = sbOut.o;
       _cslKeep = NULL;
       // End statements
       switch (show_ode){
       case ode_dur:
         // RATE
-        sAppendN(&sbOut, "\n  return _dur[_cmt];\n", 22);
+        // (a compartment this model lacks, from an event table translated for a larger model: no modifier)
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_dur)/sizeof(_dur[0]))) ?"
+                " _dur[_cmt] : 0.0;\n");
         break;
       case ode_rate:
         // DUR
-        sAppendN(&sbOut, "\n  return _rate[_cmt];\n", 23);
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_rate)/sizeof(_rate[0]))) ?"
+                " _rate[_cmt] : 0.0;\n");
         break;
       case ode_lag:
         // Alag
-        sAppend(&sbOut, "\n  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
+        sAppend(&sbOut, "\n  if (_cmt < 0 || _cmt >= (int)(sizeof(_alag)/sizeof(_alag[0]))) return __t;\n"
+                "  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
         break;
       case ode_fbio:
-        sAppendN(&sbOut, "\n  return _f[_cmt]*_amt;\n", 25);
+        sAppend(&sbOut, "\n  return (_cmt >= 0 && _cmt < (int)(sizeof(_f)/sizeof(_f[0]))) ? _f[_cmt]*_amt : _amt;\n");
         break;
       case ode_past:
         // when foundPast the header opened the body + declared _past[]; close
@@ -1266,7 +1826,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // event-sensitivity assignment lines (may be empty)
         if (ode_is_es_dcode(show_ode)) {
           const char *es = esCodeFor(show_ode);
-          if (es != NULL && es[0] != '\0') sAppend(&sbOut, "\n%s\n", es);
+          if (es != NULL && es[0] != '\0') {
+            sAppend(&sbOut, "\n%s\n", es);
+          }
         }
         break;
       }
@@ -1274,7 +1836,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     if (rxgDevClose(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() are closed
     } else if (show_ode == ode_dydt){
-      sAppendN(&sbOut,  "  if (_rxDydtForceCb != NULL) _rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 90);
+      sAppendN(&sbOut,  "  if (*_rxDydtForceNp != 0) "
+               "_rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 88);
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
       //sAppendN(&sbOut, "  free(__ld_DDtStateVar__);\n");
@@ -1283,6 +1846,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else if (show_ode == ode_ini){
       if (foundF0){
         for (i = 0; i < tb.de.n; i++) {
+          // A cmt()-only compartment (idu == 0) has no state slot; writing it
+          // overruns into the previous subject's states (same test as the read).
+          if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
           sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
           doDot(&sbOut, buf);
@@ -1307,6 +1873,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         sAppendN(&sbOut,  ";\n", 2);
         j++;
       }
+      _ckEnd = sbOut.o;
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_mtime && nmtime){
       sAppendN(&sbOut,  "\n", 1);
@@ -1320,7 +1887,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       }
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_mexp && tb.isMexp) {
-      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _mat[_i] = 0.0;\n", tb.de.n * tb.de.n);
+      int nState = mexpNState();
+      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _mat[_i] = 0.0;\n", nState * nState);
       for (j = 0; j < NV; j++) {
         char cmt1[100];
         char cmt2[100];
@@ -1332,12 +1900,12 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             if (strcmp(tb.de.line[k], cmt2) == 0) idx2 = k;
           }
           if (idx1 != -1 && idx2 != -1) {
-            sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] += ", idx1, tb.de.n, idx2);
+            sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] += ", idx1, nState, idx2);
             doDot(&sbOut, tb.ss.line[j]);
             sAppendN(&sbOut, ";\n", 2);
 
             if (res != 2) {
-              sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] -= ", idx1, tb.de.n, idx1);
+              sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] -= ", idx1, nState, idx1);
               doDot(&sbOut, tb.ss.line[j]);
               sAppendN(&sbOut, ";\n", 2);
             }
@@ -1346,7 +1914,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       }
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_indLinVec && tb.isMexp) {
-      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", tb.de.n);
+      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", mexpNState());
       for (j = 0; j < NV; j++) {
         if (strncmp(tb.ss.line[j], "rx_indLin_", 10) == 0) {
           const char *cmt = tb.ss.line[j] + 10;
@@ -1368,6 +1936,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else {
       sAppendN(&sbOut,  "}\n", 2);
     }
+    ckApplyFn(show_ode);
   }
   _rxode2parse_unprotect();
 }
@@ -1527,6 +2096,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode) {
   _rxgDev = 0; // host code, even after an error left the device mode set
   rxgPreReset();
+  _lcRefuse[0] = 0;
   // Event ("jump") sensitivities: the dLag/dF/dRate/dDur body lines are passed as
   // arguments (not a module global) so the setter and the codegen always run in
   // the same package instance -- the global channel was unreliable under
@@ -1784,5 +2354,6 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   reset();
   _es_freeCode(); // event-sensitivity code is single-use per model
   cslReset();
+  linCmtRefuseRaise();
   return R_NilValue;
 }

@@ -391,9 +391,9 @@ jobs:
               return;
             }
 
-            // failing jobs, with links
+            // failing jobs, with links (github-script@v7 has no context.runAttempt)
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
-              { ...context.repo, run_id: context.runId, attempt_number: context.runAttempt, per_page: 100 });
+              { ...context.repo, run_id: context.runId, attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT) || 1, per_page: 100 });
             const failed = jobs.filter(j => j.conclusion === 'failure' || j.conclusion === 'cancelled')
               .map(j => `- [${j.name}](${j.html_url}) (${j.conclusion})`);
 

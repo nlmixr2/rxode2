@@ -2,12 +2,13 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cstring>
+#include "../inst/include/rxTls.h"
 #include <string>
 #include <vector>
 #include "../inst/include/rxode2.h"
 #include "crossModel.h"
 
-extern t_calc_lhs calc_lhs;
+extern t_calc_lhs calc_lhs_global;
 void dydt(int *neq, double t, double *A, double *DADT); // par_solve.cpp dispatcher
 extern t_dydt_liblsoda dydt_liblsoda;
 
@@ -100,10 +101,10 @@ int rxCrossBind(DL_FUNC f, int neq) {
   // otherwise only the setup model itself, through rxode2's own functions; each
   // thread binds its own copy
   if (f == NULL || (f != (DL_FUNC)dydt && f != (DL_FUNC)dydt_liblsoda) ||
-      neq != _rxCrossSetup.nState || calc_lhs == NULL) return 0;
-  static thread_local rxCrossModel local;
+      neq != _rxCrossSetup.nState || calc_lhs_global == NULL) return 0;
+  RX_TLS_OBJ(static, rxCrossModel, local);
   local = _rxCrossSetup;
-  local.lhs = calc_lhs;
+  local.lhs = calc_lhs_global;
   local.dydt = (DL_FUNC)dydt;
   local.nlhs = getRxSolve2_()->op->nlhs;
   _rxCrossCur = &local;

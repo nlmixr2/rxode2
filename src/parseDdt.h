@@ -59,7 +59,11 @@ static inline int isCmtLhsStatement(nodeInfo ni, char *name, char *v) {
     new_or_ith(v);
     if (tb.lh[tb.ix] || tb.ini[tb.ix]){
       hasLhs=1;
-      tb.ini[tb.ix]=2;
+      // A variable assigned before its cmt() (cp <- 5; cmt(cp)) is an
+      // assigned variable from here on: a constant is not a parameter with a
+      // default value (ini 2).  A state that d/dt() or x(0) declared keeps its
+      // initial value, written before or after the cmt().
+      if (tb.lh[tb.ix] != isState) tb.ini[tb.ix]=2;
     }
     if (tb.hasDepotCmt != -1 && !strcmp("depot", v)){
       tb.hasDepotCmt = -1;
@@ -87,22 +91,42 @@ static inline int add_deCmtProp(nodeInfo ni, char *name, char *v, int hasLhs, in
   return 0;
 }
 
+// Does the model assign the variable at `ix`, so that it cannot be a state?
+// A constant assignment is a parameter with a default value (ini 1, not an
+// x(0)); isLhsStateExtra is an assigned variable that cmt() declared.  A
+// suppressed `~` assignment counts too (isSuppressedLHS, or 29 once cmt()
+// declared it): later reads of the variable would see the assignment, not
+// the state.  The operator of d/dt(x) ~ ... is not visited, so a suppressed
+// derivative leaves the state's lh alone.
+static inline int isAssignedNotState(int ix) {
+  return (tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+    tb.lh[ix] == isLHS || tb.lh[ix] == isLHSparam || tb.lh[ix] == isLhsStateExtra ||
+    tb.lh[ix] == isSuppressedLHS || tb.lh[ix] == 29;
+}
+
+static inline void errAssignedState(const char *v) {
+  updateSyntaxCol();
+  sPrint(&_gbuf,_("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),v,v);
+  trans_syntax_error_report_fn0(_gbuf.s);
+}
+
 static inline int add_deState(nodeInfo ni, char *name, char *v, int hasLhs, int fromWhere) {
   if (new_or_ith(v)) {
     addSymbolStr(v);
     new_or_ith(v);
   }
-  if (((tb.ini[tb.ix] == 1 && tb.ini0[tb.ix] == 0) ||
-       (tb.lh[tb.ix] == isLHS || tb.lh[tb.ix] == isLHSparam))){
-    updateSyntaxCol();
-    sPrint(&_gbuf,_("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),v,v);
-    trans_syntax_error_report_fn0(_gbuf.s);
-  }
+  if (isAssignedNotState(tb.ix)) errAssignedState(v);
   tb.lh[tb.ix] = isState;
   return 1;
 }
 
 static inline void add_de(nodeInfo ni, char *name, char *v, int hasLhs, int fromWhere) {
+  // A reserved name has no symbol slot to mark as a state; refuse it without
+  // adding it, leaving tb.id on the free slot new_de() made room for.
+  if (!cmtNameOk(v)) {
+    tb.id = tb.de.n;
+    return;
+  }
   tb.statei++;
   tb.id=tb.de.n;
   if (fromWhere == fromCMTprop && !nodeHas(cmt_statement)) {
@@ -156,6 +180,46 @@ static inline int sensBaseDe(const char *v) {
   return best;
 }
 
+// Set (rxAdjCompParseSet) while an adjoint Jacobian companion is translated: only there are the slots below plain
+// outputs.  A user model may name a state rx__jac_1__ and keeps its on / infusion-rate wrapper.
+static int rxAdjCompParse = 0;
+
+SEXP _rxode2_rxAdjCompParseSet(SEXP on) {
+  rxAdjCompParse = Rf_asLogical(on) == TRUE;
+  return R_NilValue;
+}
+
+// A Jacobian (rx__jac_<k>__) or second-derivative (rx__h2_<k>__) slot of a Jacobian companion
+static inline int isAdjCompSlot(const char *v) {
+  return rxAdjCompParse && (strncmp(v, "rx__jac_", 8) == 0 || strncmp(v, "rx__h2_", 7) == 0);
+}
+
+// The left-hand side and opening of the code line of d/dt(v) (the right-hand side follows)
+static inline void appendDdtHead(const char *v) {
+  int sensBase = sensBaseDe(v);
+  if (isAdjCompSlot(v)) {
+    // a Jacobian / second-derivative slot of an adjoint companion is a plain output: the engine evaluates the
+    // companion with every such slot on and no infusion, so the on / infusion-rate wrapper only costs
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = (", tb.id);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = (", tb.id);
+  } else if (sensBase >= 0) {
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(",
+            tb.id, tb.id, sensBase);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(",
+            tb.id, tb.id, sensBase);
+    if (tb.idu[tb.id] == 0) {
+      sAppend(&sb, "_IR[__DDT%d__] ", tb.id);
+      sAppend(&sbDt, "_IR[__DDT%d__] ", tb.id);
+    }
+  } else if (tb.idu[tb.id] == 0){
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
+  } else {
+    sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
+    sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
+  }
+}
+
 static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *pn, D_ParseNode *xpn) {
   if (nodeHas(derivative) && i==2) {
     tb.hasDdt = 1;
@@ -172,6 +236,10 @@ static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *p
     }
     if (new_de(v, fromDDT)) {
       add_de(ni, name, v, 0, fromDDT);
+    } else if (!new_or_ith(v) && isAssignedNotState(tb.ix)) {
+      // a compartment that cmt() declared (cp = central/v; cmt(cp)) reaches
+      // its d/dt() here, past add_deState()
+      errAssignedState(v);
     }
     new_or_ith(v);
     tb.lastDdt = tb.id;
@@ -180,21 +248,7 @@ static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *p
     // A sensitivity state rx__sens_<state>_BY_... is frozen while <state> is
     // switched off (EVID 2, CMT < 0): <state> then stays at its initial value
     // whatever the parameters, so its sensitivities have zero derivative.
-    int sensBase = sensBaseDe(v);
-    if (sensBase >= 0) {
-      sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(", tb.id, tb.id, sensBase);
-      sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))*(", tb.id, tb.id, sensBase);
-      if (tb.idu[tb.id] == 0) {
-        sAppend(&sb, "_IR[__DDT%d__] ", tb.id);
-        sAppend(&sbDt, "_IR[__DDT%d__] ", tb.id);
-      }
-    } else if (tb.idu[tb.id] == 0){
-      sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
-      sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(_IR[__DDT%d__] ", tb.id, tb.id, tb.id);
-    } else {
-      sAppend(&sb, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
-      sAppend(&sbDt, "__DDtStateVar_%d__ = ((double)(_ON[__DDT%d__]))*(", tb.id, tb.id);
-    }
+    appendDdtHead(v);
     tb.idu[tb.id]=1;
     aType(TDDT);
     aProp(tb.id);

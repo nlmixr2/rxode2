@@ -2,7 +2,7 @@ rxTest({
   ## an explicit method solving a narrower peer model in the pool of a wider
   ## one (nlmixr2est's odeSwapSolveInd()) steps only the peer's states (#1757)
   .peerSolve <- function(peer, neq) {
-    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer)$trans, as.integer(neq), PACKAGE = "rxode2")
+    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
   }
   .methods <- c(
     "f78",

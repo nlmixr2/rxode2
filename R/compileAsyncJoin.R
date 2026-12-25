@@ -8,9 +8,11 @@
 #'
 #' All are joined even when one fails; the first failure is then raised.
 #' @param keep library paths left pending
+#' @param tok scope token, or NULL: keeps the first failure across an interrupted
+#'   join, so a later join raises it
 #' @noRd
-.rxCompileJoinAll <- function(keep = character(0)) {
-  .err <- NULL
+.rxCompileJoinAll <- function(keep = character(0), tok = NULL) {
+  .err <- if (is.environment(tok)) tok$err else NULL
   while (length(.d <- setdiff(names(.rxCompileAsyncEnv$pend), keep))) {
     .e <- tryCatch(
       {
@@ -19,7 +21,10 @@
       },
       error = function(e) e
     )
-    if (is.null(.err)) .err <- .e
+    if (is.null(.err)) {
+      .err <- .e
+      if (is.environment(tok)) tok$err <- .e
+    }
   }
   if (!is.null(.err)) {
     stop(.err)
@@ -104,6 +109,17 @@
       .p$status <- .st
     }
   }
+  # a failed direct `make` is built again with `R CMD SHLIB` (`.rxShlibDirect()`)
+  if (!is.null(.p$run$fallback) && !(identical(as.integer(.status), 0L) && file.exists(.p$tmp))) {
+    unlink(c(.p$tmp, sub("\\.c$", ".o", .p$c)))
+    .p$run[c("cmd", "args")] <- .p$run$fallback
+    .p$run$fallback <- NULL
+    .p$pid <- NULL
+    .p$status <- NULL
+    .rxCompileAsyncEnv$pend[[dll]] <- .p
+    return(.rxCompileJoin(dll))
+  }
+  .rxCompileEnv$route <- if (is.null(.p$run$fallback)) "SHLIB" else "make"
   # off the list, and the C-side join hook off while this one loads: loading the
   # library assigns its pointers (rxAssignPtr), which would join all the others
   .rxCompileAsyncEnv$pend[[dll]] <- NULL
@@ -111,11 +127,7 @@
   on.exit(
     {
       .rxCompileAsyncSync()
-      unlink(.p$lock, recursive = TRUE)
-      if (!is.null(.p$mk)) {
-        unlink(.p$mk)
-      }
-      unlink(c(.p$tmp, paste0(.p$tmp, c(".out", ".err"))))
+      .rxCompileAsyncRemoveFiles(.p)
     },
     add = TRUE
   )

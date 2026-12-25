@@ -345,74 +345,299 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
-# models, mtime() (its parameter acts only through the runtime switch jump) and
-# modeled alag/F/rate/dur (dose jumps, fixed sens layout).
+# models, time switches `t >= g` (their parameter acts only through the runtime
+# switch jump) and an mtime() whose value was not loaded.  A modeled
+# alag/F/rate/dur or mtime() is allowed: see .rxSensEventParams().
 .rxSensCanPrune <- function(model, state) {
-  if (
-    length(model$..delayedStates) > 0L ||
-      length(model$..mtimeOrd) > 0L ||
-      length(model$..mtimeVars) > 0L ||
-      length(model$..eventVars) > 0L
-  ) {
-    return(FALSE)
-  }
-  .dose <- paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_")
-  !any(vapply(.dose, exists, logical(1), envir = model, inherits = FALSE))
+  !(length(model$..delayedStates) > 0L ||
+    length(setdiff(model$..mtimeVars, model$..mtimeOrd)) > 0L ||
+    length(model$..tswOrd) > 0L)
 }
 
-# Structurally zero rows of a sensitivity grid: zero IC, no term left once this
-# order's sens symbols are 0, and depending only on zero rows (fixed point).
-# Binds each zero state and its d/dt symbol to 0 in model, substitutes them in
-# the kept RHS, records them in model$..sensZero and returns their names.
-.rxSensPrune <- function(model, grd, s0se) {
-  .n <- grd$ddS2
+# The modeled alag/F/rate/dur (..eventVars, also those of linCmt()) and mtime()
+# expressions of a symengine model, named by their symbols.
+.rxSensEventExprs <- function(model, state) {
+  .nm <- unique(c(
+    model$..eventVars,
+    paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_"),
+    paste0("rx__mtimeRhs_", model$..mtimeOrd, "__")
+  ))
+  .ex <- stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm)
+  .ex[!vapply(.ex, is.null, logical(1))]
+}
+
+# Does a dose or switch jump the sensitivities (a modeled alag/F/rate/dur or
+# mtime())?  Then the first order is kept dense: a row with a zero initial
+# condition and no ODE term can still be seeded by a jump.
+.rxSensHasEvents <- function(model, state) {
+  length(model$..eventVars) > 0L || length(.rxSensEventExprs(model, state)) > 0L
+}
+
+# The parameters of `vars` that move one of the event expressions `ex` (all of
+# them when one reads a state), so that a dose or switch can make their
+# sensitivities jump.
+.rxSensEventParams <- function(ex, state, vars) {
+  .fs <- unique(unlist(lapply(ex, .rxEventSensFreeSyms)))
+  if (any(.rxSEres(state) %in% .fs)) {
+    return(vars)
+  }
+  vars[.rxSEres(vars) %in% .fs]
+}
+
+# Second-order rows for modeled-dose / mtime() models (grid order is q-outer, p,
+# then state): `force`, the rows identically zero because S^p_k or S^q_k is a
+# structural first-order zero `z1` (S^{pq}_k is their derivative), and `seed`,
+# the other rows with p or q in `ev` (.rxSensEventParams()), which a dose or
+# switch can make nonzero.
+.rxSensEventRows2 <- function(grd, state, vars, vars2, ev, z1) {
+  .ns <- length(state)
+  .k <- rep(state, times = length(vars) * length(vars2))
+  .p <- rep(rep(vars, each = .ns), times = length(vars2))
+  .q <- rep(vars2, each = .ns * length(vars))
+  .w <- match(grd$ddS2, paste0("rx__sens_", .k, "_BY_", .p, "_BY_", .q, "__"))
+  .k <- .k[.w]
+  .p <- .p[.w]
+  .q <- .q[.w]
+  .force <- paste0("rx__sens_", .k, "_BY_", .p, "__") %in%
+    z1 |
+    (.q %in% vars & paste0("rx__sens_", .k, "_BY_", .q, "__") %in% z1)
+  list(force = .force, seed = !.force & (.p %in% ev | .q %in% ev))
+}
+
+# Substitute 0 for the symbols `syms` in e.
+.rxSensSubZero <- function(e, syms) {
   .s0 <- symengine::S("0")
+  for (.d in syms) {
+    e <- symengine::subs(e, symengine::Symbol(.d), .s0)
+  }
+  e
+}
+
+# Structurally zero rows of a sensitivity grid: forced, or zero IC, not seeded,
+# no term left once this order's sens symbols are 0, and depending only on zero
+# rows (fixed point).  Returns list(nz, rhs, dep): the nonzero flags, each row's
+# right-hand side and the grid symbols it reads.
+.rxSensNonZero <- function(model, grd, s0se, seed = FALSE, force = FALSE) {
+  .n <- grd$ddS2
   .rhs <- lapply(grd$ddtS, get, envir = model, inherits = FALSE)
   .dep <- lapply(.rhs, function(e) intersect(.rxEventSensFreeSyms(e), .n))
-  .sub <- function(e, syms) {
-    for (.d in syms) {
-      e <- symengine::subs(e, symengine::Symbol(.d), .s0)
-    }
-    e
-  }
-  .nz <- !is.na(s0se) |
-    vapply(seq_along(.rhs), function(i) paste(.sub(.rhs[[i]], .dep[[i]])) != "0", logical(1))
+  .nz <- !force &
+    (seed |
+      !is.na(s0se) |
+      vapply(seq_along(.rhs), function(i) paste(.rxSensSubZero(.rhs[[i]], .dep[[i]])) != "0", logical(1)))
   repeat {
-    .new <- !.nz & vapply(.dep, function(d) any(.nz[match(d, .n)]), logical(1))
+    .new <- !.nz & !force & vapply(.dep, function(d) any(.nz[match(d, .n)]), logical(1))
     if (!any(.new)) {
       break
     }
     .nz <- .nz | .new
   }
+  list(nz = .nz, rhs = .rhs, dep = .dep)
+}
+
+# The structurally zero rows (.rxSensNonZero()): binds each zero state and its
+# d/dt symbol to 0 in model, substitutes them in the kept RHS, records them in
+# model$..sensZero and returns their names.
+.rxSensPrune <- function(model, grd, s0se, seed = FALSE, force = FALSE) {
+  .n <- grd$ddS2
+  .s0 <- symengine::S("0")
+  .r <- .rxSensNonZero(model, grd, s0se, seed, force)
+  .nz <- .r$nz
   .zero <- .n[!.nz]
   for (.i in which(!.nz)) {
     assign(.n[.i], .s0, envir = model)
     assign(grd$ddtS[.i], .s0, envir = model)
   }
   for (.i in which(.nz)) {
-    .z <- intersect(.dep[[.i]], .zero)
-    if (length(.z) > 0L) assign(grd$ddtS[.i], .sub(.rhs[[.i]], .z), envir = model)
+    .z <- intersect(.r$dep[[.i]], .zero)
+    if (length(.z) > 0L) assign(grd$ddtS[.i], .rxSensSubZero(.r$rhs[[.i]], .z), envir = model)
   }
   assign("..sensZero", unique(c(model$..sensZero, .zero)), envir = model)
   .zero
 }
 
+# Structural pattern of the first-order sensitivity states, from the model's
+# expression graph and without differentiating: a logical matrix, states x vars,
+# FALSE where d(state)/d(var) is zero for sure.  An entry is TRUE when the state's
+# initial value or right-hand side reads the variable, or the right-hand side reads
+# a state whose entry is TRUE (closure over the state dependencies).  A superset of
+# the non-zero states (a cancelled term stays TRUE; .rxSensPrune() removes those).
+# Needs only the symengine environment, so it can be computed once per fit.
+.rxSensPattern <- function(model, state, vars) {
+  .stSe <- .rxSEres(state)
+  .vSe <- .rxSEres(vars)
+  .free <- function(e) {
+    if (inherits(e, "Basic")) as.character(symengine::free_symbols(e)) else character(0)
+  }
+  .fs <- lapply(state, function(.s) .free(get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)))
+  .ic <- lapply(state, function(.s) .free(get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)))
+  .reads <- function(l, nm, se) vapply(l, function(.f) nm %in% .f || se %in% .f, NA)
+  .nz <- matrix(FALSE, length(state), length(vars))
+  for (.j in seq_along(vars)) {
+    .nz[, .j] <- .reads(.fs, vars[.j], .vSe[.j]) | .reads(.ic, vars[.j], .vSe[.j])
+  }
+  .dep <- matrix(FALSE, length(state), length(state))
+  for (.k in seq_along(state)) {
+    .dep[, .k] <- .reads(.fs, state[.k], .stSe[.k])
+  }
+  repeat {
+    .new <- .nz | ((.dep %*% .nz) > 0)
+    if (all(.new == .nz)) {
+      break
+    }
+    .nz <- .new
+  }
+  .nz
+}
+
 # Prune the structurally zero rows of a sensitivity grid when `prune` is TRUE
 # (see .rxSensPrune()); returns the grid, rhs and initial conditions to keep.
-.rxSensDrop <- function(model, grd, se, s0se, prune) {
-  .zero <- character(0)
+# With a modeled alag/F/rate/dur or mtime() only the second order is pruned:
+# the first order stays as it is (the event jumps read its right-hand side as
+# J S + f_p), its structurally zero states (..sensZero1) only read as 0 in the
+# second order, and every row an event can make nonzero is kept, with at least
+# one row per second parameter (the jump code reads the calcSens2 order off the
+# kept states).
+.rxSensDrop <- function(model, grd, se, s0se, prune, vars, vars2, vars3) {
   ## the grid symbols were just rebound, so none of them is zero yet
   assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
-  if (isTRUE(prune) && .rxSensCanPrune(model, rxStateOde(model))) {
-    .zero <- .rxSensPrune(model, grd, s0se)
-    if (length(.zero) > 0L) {
-      .k <- !(grd$ddS2 %in% .zero)
-      se <- vapply(grd$ddtS[.k], function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
-      grd <- grd[.k, , drop = FALSE]
-      s0se <- s0se[.k]
-    }
+  .order <- if (is.null(vars2)) {
+    1L
+  } else if (is.null(vars3)) {
+    2L
+  } else {
+    3L
   }
-  list(grd = grd, se = se, s0se = s0se, zero = .zero)
+  if (.order == 3L && isTRUE(model$..sens2Pruned)) {
+    stop(
+      "third-order sensitivities of a model with a modeled alag/F/rate/dur or mtime() ",
+      "need its second order unpruned (build it with prune = FALSE)",
+      call. = FALSE
+    )
+  }
+  assign("..sensEvFp", NULL, envir = model)
+  if (.order == 2L) {
+    assign("..sens2Pruned", FALSE, envir = model)
+  }
+  if (.order == 1L) {
+    assign("..sensZero1", NULL, envir = model)
+    assign("..sensVars1", vars, envir = model)
+  }
+  .ret <- list(grd = grd, se = se, s0se = s0se, zero = character(0))
+  .state <- rxStateOde(model)
+  if (!isTRUE(prune) || !.rxSensCanPrune(model, .state)) {
+    return(.ret)
+  }
+  .ex <- .rxSensEventExprs(model, .state)
+  .event <- length(.ex) > 0L || length(model$..eventVars) > 0L
+  if (!.event) {
+    .ret$zero <- .rxSensPrune(model, grd, s0se)
+    ## a dropped state, even a whole pair, is fingerprinted: no modeled dose quantity
+    if (length(.ret$zero) > 0L) {
+      assign("..sensEvFp", .rxSensEventFp(list(), .state, vars), envir = model)
+    }
+  } else {
+    .r <- .rxSensEventPrune(model, grd, s0se, .ex, .state, vars, vars2, .order)
+    if (is.null(.r)) {
+      return(.ret)
+    }
+    .ret$zero <- .r
+  }
+  ## an event model's second order also read the first-order zeros as 0
+  if (length(.ret$zero) > 0L || .event) {
+    .k <- !(grd$ddS2 %in% .ret$zero)
+    .ret$se <- vapply(grd$ddtS[.k], function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
+    .ret$grd <- grd[.k, , drop = FALSE]
+    .ret$s0se <- s0se[.k]
+  }
+  .ret
+}
+
+# Pruning of a model with modeled alag/F/rate/dur or mtime() (see .rxSensDrop()):
+# the first order records its structural zeros (..sensZero1) and is kept; the
+# second order reads them as 0 and is pruned; a third order is not.  Returns the
+# pruned names, NULL when nothing is pruned.  The third-order event jumps
+# evaluate the second-order equations with nonzero first-order states, so a
+# second order changed here is flagged (..sens2Pruned) for the third order to
+# refuse.
+.rxSensEventPrune <- function(model, grd, s0se, ex, state, vars, vars2, order) {
+  .ev <- .rxSensEventParams(ex, state, unique(c(vars, vars2)))
+  if (order == 1L) {
+    .seed <- grd$ddS2 %in%
+      paste0("rx__sens_", rep(state, length(.ev)), "_BY_", rep(.ev, each = length(state)), "__")
+    .nz <- .rxSensNonZero(model, grd, s0se, .seed)$nz
+    assign("..sensZero1", grd$ddS2[!.nz], envir = model)
+    return(NULL)
+  }
+  if (order == 3L || isTRUE(model$..sens3Next)) {
+    return(NULL)
+  }
+  .z1 <- model$..sensZero1
+  .changed <- FALSE
+  for (.v in grd$ddtS) {
+    .e <- get(.v, envir = model)
+    .n <- .rxSensSubZero(.e, .z1)
+    .changed <- .changed || paste(.n) != paste(.e)
+    assign(.v, .n, envir = model)
+  }
+  .r2 <- .rxSensEventRows2(grd, state, vars, vars2, .ev, .z1)
+  .zero <- .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force)
+  assign("..sens2Pruned", .changed || length(.zero) > 0L, envir = model)
+  if (model$..sens2Pruned) {
+    assign("..sensEvFp", .rxSensEventFp(ex, state, unique(c(model$..sensVars1, vars, vars2))), envir = model)
+  }
+  .rxSensKeepEachPair(model, grd, .zero)
+}
+
+# Fingerprint of the modeled dose quantities / mtime() values `ex` (named
+# symengine expressions, none for a model without them) a pruned layout was
+# built for, each with the
+# parameters of `vars` it reads ("*" when it reads a state of `state`): a hash
+# below 2^44, emitted as `rx__sensEvFp__~<hash>` and checked against the compiled
+# model (.rxSensEventFpCheck()).  Sorted by radix, so it does not depend on the
+# locale.
+.rxSensEventFp <- function(ex, state, vars) {
+  .q <- vapply(
+    names(ex),
+    function(.n) {
+      .fs <- .rxEventSensFreeSyms(ex[[.n]])
+      .p <- if (any(.rxSEres(state) %in% .fs)) "*" else vars[.rxSEres(vars) %in% .fs]
+      paste0(.n, ":", paste(sort(as.character(unique(.p)), method = "radix"), collapse = ","))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  .x <- utf8ToInt(paste(sort(unique(.q), method = "radix"), collapse = " "))
+  .h <- 0
+  for (.c in .x) {
+    .h <- (.h * 257 + .c) %% 17592186044399
+  }
+  sprintf("%.0f", .h)
+}
+
+# The fingerprint line of a pruned second order (character(0) when none).
+.rxSensEventFpLine <- function(model) {
+  .fp <- get0("..sensEvFp", envir = model, inherits = FALSE)
+  if (is.null(.fp)) character(0) else paste0("rx__sensEvFp__~", .fp)
+}
+
+# A (possibly missing) argument passed on, NULL when missing.
+.rxSensArgOrNull <- function(x) {
+  if (missing(x)) NULL else x
+}
+
+# Keep the first row of every pair whose rows were all pruned (it is zero; its
+# symbols stay bound to 0), so every calcSens2 parameter keeps a state (the jump
+# code reads their order off the kept states) and a pruned layout always keeps
+# different pairs for different states (.rxSensMap2Pruned()).  Returns the zero
+# names left.
+.rxSensKeepEachPair <- function(model, grd, zero) {
+  .pair <- sub("^rx__sens_.*?_BY_", "", grd$ddS2, perl = TRUE)
+  .z <- grd$ddS2 %in% zero
+  .all <- tapply(.z, .pair, all)
+  .keep <- grd$ddS2[!duplicated(.pair) & .pair %in% names(.all)[.all]]
+  assign("..sensZero", setdiff(model$..sensZero, .keep), envir = model)
+  setdiff(zero, .keep)
 }
 
 # tlast()/tfirst() calls (tad() and tafd() load as t - tlast() and t -
@@ -529,9 +754,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .q, "____"), envir = model)
     }
     .add <- NULL
+    .seenK <- integer(0)
     for (.c in tl$calls) {
       .t <- .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .p)
-      if (!is.null(vars2)) {
+      ## calls sharing a slot (tad0(x) and tlast0(x)) share tau_q: one term per slot
+      if (!is.null(vars2) && !(.c$k %in% .seenK)) {
+        .seenK <- c(.seenK, .c$k)
         .t <- .t +
           symengine::D(.e, .rxTlSym(tl, .c, match(.q, vars) - 1L)) *
             .rxTlSym(tl, .c, .p, match(.q, vars2) - 1L, length(vars2))
@@ -560,7 +788,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   `vars2` is kept).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
-#'   delay models.
+#'   delay models.  Default `getOption("rxode2.sensSymmetric", FALSE)`.
 #'   With `vars3`, `vars2` and `vars3` the same parameters (a subset of `vars`):
 #'   each unordered triple is built once, for `pa` before `pb` before `pc` among
 #'   `vars2` (a `pa` outside `vars2` is kept with `pb` before `pc`); it reads
@@ -570,12 +798,25 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   their symbols are bound to 0 in `model` and their names are added to
 #'   `model$..sensZero` (also the `"sensZero"` attribute of the result).
 #'   Default `getOption("rxode2.sensPrune", FALSE)`.  Skipped for delay models
-#'   and models with mtime() or modeled alag/F/rate/dur.
+#'   and time switches; with mtime() or modeled alag/F/rate/dur only the second
+#'   order is pruned, keeping every row an event moves.
+#' @param share write the right-hand sides from the shared expression graph (`.rxSeShare()`): each distinct
+#'   sub-expression is written once, as a suppressed temporary (`rx_expr_s<order>_<k>__~...`) placed before the
+#'   first sensitivity line (the lines carry no `rxOptExpr()` pass; the values are equal to round-off).  Not used for
+#'   a model with `delay()` or a modeled `alag()` that moves `tad()`; those take the unshared text.
 #' @return Sensitivity
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE, prune = getOption("rxode2.sensPrune", FALSE)) {
+.rxSens <- function(
+  model,
+  vars,
+  vars2,
+  vars3,
+  symmetric = getOption("rxode2.sensSymmetric", FALSE),
+  prune = getOption("rxode2.sensPrune", FALSE),
+  share = FALSE
+) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -626,10 +867,21 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
-    for (.i in seq_len(nrow(.grd))) {
+    ## the shared text (not with a delay())
+    .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
+    ## a row the model's structure makes zero is never built (see .rxSensPattern())
+    .skip <- rep(FALSE, nrow(.grd))
+    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
+      .skip <- !as.vector(.rxSensPattern(model, .state, vars))
+      for (.i in which(.skip)) {
+        assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
+        .se[.i] <- "0"
+      }
+    }
+    for (.i in which(!.skip)) {
       .x <- .grd[.i, ]
       .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
-      if (exists(.x[["s0"]], envir = model)) {
+      if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {
         .l <- eval(parse(text = .x[["s0D"]]))
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
@@ -638,6 +890,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
     if (!is.null(.tl)) {
+      .share <- FALSE
       if (!missing(vars3)) {
         stop(
           "third-order sensitivities are not supported for a right-hand side using ",
@@ -650,14 +903,44 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
     }
-    .dr <- .rxSensDrop(model, .grd, .se, .s0se, prune)
+    .dr <- .rxSensDrop(
+      model,
+      .grd,
+      .se,
+      .s0se,
+      prune,
+      vars,
+      .rxSensArgOrNull(vars2),
+      .rxSensArgOrNull(vars3)
+    )
     .grd <- .dr$grd
     .se <- .dr$se
     .s0se <- .dr$s0se
     ## every row pruned: no lines (paste0() over 0 rows would give a lone "=")
     .ret <- character(0)
+    .defs <- character(0)
     if (nrow(.grd) > 0L) {
-      .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+      if (.share) {
+        ## read the right-hand sides back from the model: pruning substitutes 0 for the dropped states there
+        .sh <- .rxSeShare(
+          lapply(.grd$ddtS, function(.d) symengine::S(get(.d, envir = model, inherits = FALSE))),
+          prefix = paste0(
+            "rx_expr_s",
+            if (!missing(vars3)) {
+              3L
+            } else if (!missing(vars2)) {
+              2L
+            } else {
+              1L
+            },
+            "_"
+          )
+        )
+        .defs <- .sh$defs
+        .ret <- paste0(.grd$ddt, "=", .sh$text)
+      } else {
+        .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+      }
     }
     ## apply() named its result from the data frame's row names; keep that so
     ## downstream consumers see exactly what they saw before.
@@ -666,10 +949,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (length(.w) > 0L) {
       .ret[.w] <- paste0(.ret[.w], "\n", .grd$s0r[.w], "=", .rxFromSEvec(.s0se[.w]), "+0.0")
     }
+    if (length(.defs) > 0L) {
+      ## the temporaries come first, so every line that reads one follows its definition
+      .ret[[1L]] <- paste0(paste(.defs, collapse = "\n"), "\n", .ret[[1L]])
+    }
     if (!missing(vars3)) {
       ## Delay differential equations: add the third-order delayed (variational)
       ## terms (constant-delay) to each third-order sensitivity ODE.
       .ret <- .rxDelaySensAugment3(model, .ret, union(union(vars, vars2), vars3))
+      .ret <- c(.ret, .rxSensEventFpLine(model))
       assign("..sens3", .ret, envir = model)
     } else if (missing(vars2)) {
       ## Delay differential equations: add the delayed (variational) terms
@@ -677,12 +965,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
       ## ODE.  No-op when the model has no delay() terms.  Placed here so both
       ## rxGetModel(calcSens=) and nlmixr2est's foceiEtaS path are covered.
       .ret <- .rxDelaySensAugment(model, .ret, vars)
+      .ret <- c(.ret, .rxSensEventFpLine(model))
       assign("..sens", .ret, envir = model)
     } else {
       ## Delay differential equations: add the second-order delayed (variational)
       ## terms (constant-delay) to each second-order sensitivity ODE.  No-op
       ## without delay() terms.
       .ret <- .rxDelaySensAugment2(model, .ret, union(vars, vars2))
+      .ret <- c(.ret, .rxSensEventFpLine(model))
       assign("..sens2", .ret, envir = model)
     }
     if (isTRUE(prune)) {
@@ -844,8 +1134,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 .rxFixR <- function(.newmod, addProp) {
-  if (!exists("..fixR", envir = .newmod)) {
-    if (exists("rx_r_", envir = .newmod)) {
+  if (!exists("..fixR", envir = .newmod, inherits = FALSE)) {
+    if (exists("rx_r_", envir = .newmod, inherits = FALSE)) {
       ## Breaks focei for non-trivial examples
       ## if (!.rxErrEnv$hasAdd) {
       ##   ## Convert abs() to abs1()

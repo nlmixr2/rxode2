@@ -1,5 +1,53 @@
 .rxSymInvEnv <- new.env(parent = emptyenv())
 .rxSymInvEnv$blockZeroFree <- NULL
+.rxSymInvEnv$warned <- character()
+
+# Warn once per session that a function of the Omega^-1 handle is deprecated.
+# The omega parameter map now lives in nlmixr2est; the functions are removed
+# after the next nlmixr2est release (the released nlmixr2est still calls them).
+# Silent when nested in another deprecated call or called under nlmixr2est,
+# so only direct use warns (internal callers use .rxBlockZeros and rxSymInvChol_).
+.rxSymInvDeprecatedFns <- c("rxSymInvCholCreate", "rxSymInvChol", "rxSymInvCholN", "rxBlockZeros")
+.rxSymInvDeprecated <- function(fn) {
+  if (fn %in% .rxSymInvEnv$warned) {
+    return(invisible(NULL))
+  }
+  .n <- sys.nframe() - 1L
+  # Any nlmixr2est frame on the stack: its C++ calls through an Rcpp Function
+  # run in the global env, so the immediate caller does not show it.
+  for (.i in seq_len(.n)) {
+    if (identical(environmentName(topenv(sys.frame(.i))), "nlmixr2est")) {
+      return(invisible(NULL))
+    }
+  }
+  .ns <- environment(.rxSymInvDeprecated)
+  .funs <- lapply(.rxSymInvDeprecatedFns, get, envir = .ns)
+  .hit <- 0L
+  for (.i in seq_len(.n)) {
+    .f <- sys.function(.i)
+    for (.g in .funs) {
+      if (identical(.g, .f)) {
+        .hit <- .hit + 1L
+        if (.hit > 1L) {
+          return(invisible(NULL))
+        }
+        break
+      }
+    }
+  }
+  .rxSymInvEnv$warned <- c(.rxSymInvEnv$warned, fn)
+  warning(
+    sprintf(
+      paste0(
+        "'%s()' is deprecated and will be removed after the next nlmixr2est release; ",
+        "nlmixr2est now builds its own omega parameter map (rxInv() stays)"
+      ),
+      fn
+    ),
+    call. = FALSE
+  )
+  invisible(NULL)
+}
 
 #' Register how a non-block Omega zero is parameterized
 #'
@@ -35,6 +83,8 @@
 
 #' Creates a logical matrix for block matrixes.
 #'
+#' Deprecated: removed after the next nlmixr2est release.
+#'
 #' @param mat Matrix
 #' @param i Row/column where block matrix should be setup.
 #'
@@ -44,6 +94,10 @@
 #' @keywords internal
 #' @export
 rxBlockZeros <- function(mat, i) {
+  .rxSymInvDeprecated("rxBlockZeros")
+  .rxBlockZeros(mat, i)
+}
+.rxBlockZeros <- function(mat, i) {
   !((row(mat) > i & col(mat) > i) | (row(mat) <= i & col(mat) <= i))
 }
 rxIsBlock <- function(mat, i) {
@@ -56,7 +110,7 @@ rxIsBlock <- function(mat, i) {
       }
     }
   } else {
-    all(mat[rxBlockZeros(mat, i)] == 0)
+    all(mat[.rxBlockZeros(mat, i)] == 0)
   }
 }
 
@@ -308,12 +362,15 @@ rxSymInvC2 <- function(mat1, diag.xform = c("sqrt", "log", "identity"), allow.ca
 
 #' Return the dimension of the built-in derivatives/inverses
 #'
+#' Deprecated: removed after the next nlmixr2est release.
+#'
 #' @keywords internal
 #'
 #' @return dimension of built-in derivatives/inverses
 #'
 #' @export
 rxSymInvCholN <- function() {
+  .rxSymInvDeprecated("rxSymInvCholN")
   .Call(`_rxCholInv`, 0L, NULL, NULL)
 }
 
@@ -361,7 +418,7 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
   last <- 1
   if (dmat != 0) {
     for (i in 1:dmat) {
-      if (all(mat1[rxBlockZeros(mat1, i)] == 0)) {
+      if (all(mat1[.rxBlockZeros(mat1, i)] == 0)) {
         s <- seq(last, i)
         cur <- matrix(as.double(mat[s, s]), length(s))
         last <- i + 1
@@ -394,6 +451,10 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
     if (.rxSymInvBlockZeroFree()) {
       mat1[row(mat1) != col(mat1)] <- 1
     }
+    ## which thetas are diagonal elements (theta order: upper triangle
+    ## by column, only the cells that are parameters)
+    .up <- upper.tri(mat1, TRUE)
+    .dflag <- (row(mat1) == col(mat1))[.up][mat1[.up] == 1]
     if (diag.xform == "sqrt" && dim(mat1)[1] <= .Call(`_rxCholInv`, 0L, NULL, NULL)) {
       fmat <- mat1
       num <- as.vector(mat1[upper.tri(mat1, TRUE)])
@@ -427,9 +488,7 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
       ## Possible optimization: move these functions to C++.
       fn <- eval(bquote(function(theta, tn) {
         if (is.null(tn)) {
-          .ret <- matrix(rep(TRUE, .(d * d)), nrow = .(d))
-          .ret[lower.tri(.ret)] <- FALSE
-          return(.ret[lower.tri(.ret, TRUE)])
+          return(.(.dflag))
         } else if (is.na(tn)) {
           new.theta <- rep(0.0, .((d + 1) * d / 2))
           new.theta[.(w)] <- theta
@@ -459,7 +518,16 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
       ret <- list(
         fmat = ret[[2]],
         ini = ini,
-        fn = rxSymInvCreate2C(ret[[1]])
+        fn = local({
+          .fn <- rxSymInvCreate2C(ret[[1]])
+          .dflag <- .dflag
+          function(theta, tn) {
+            if (is.null(tn)) {
+              return(.dflag)
+            }
+            .fn(theta, tn)
+          }
+        })
       )
       class(ret) <- "rxSymInvChol"
       ret
@@ -517,32 +585,12 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
         i <- max(theta.part[[.b]]) + 1
       }
     }
-    ## the "which thetas are diagonal elements" vector is positional over
-    ## the theta vector, so it counts the free blocks only
-    theta.partFree <- theta.part[.free]
     fn <- eval(bquote(function(theta, tn) {
       force(matI)
       theta.part <- .(theta.part)
       if (is.null(tn)) {
         if (is.null(theta)) {
-          return(unlist(lapply(
-            .(theta.partFree),
-            function(x) {
-              .j <- .k <- 1
-              .ret <- logical(length(x))
-              for (.i in seq_along(x)) {
-                if (.j == .k) {
-                  .ret[.i] <- TRUE
-                  .k <- .k + 1
-                  .j <- 1
-                } else {
-                  .ret[.i] <- FALSE
-                  .j <- .j + 1
-                }
-              }
-              .ret
-            }
-          )))
+          return(unlist(lapply(matI[.free], function(x) x$fn(NULL, NULL))))
         }
       } else if (!is.na(tn)) {
         if (tn == -2L) {
@@ -610,6 +658,8 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
 
 #' Creates an object for calculating Omega/Omega^-1 and derivatives
 #'
+#' Deprecated: removed after the next nlmixr2est release.
+#'
 #' @param mat Initial Omega matrix
 #' @param diag.xform transformation to diagonal elements of OMEGA. or `chol(Omega^-1)`
 #' @param create.env -- Create an environment to calculate the inverses. (By default TRUE)
@@ -630,6 +680,7 @@ rxSymInvCholCreate <- function(
   envir = parent.frame(),
   same = NULL
 ) {
+  .rxSymInvDeprecated("rxSymInvCholCreate")
   args <- as.list(match.call(expand.dots = TRUE))[-1]
   args <- args[names(args) != "create.env"]
   if (create.env) {

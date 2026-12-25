@@ -55,17 +55,10 @@
   .fStr <- list()
   .dFdpStr <- list()
   for (.c in .st) {
-    .fSE <- get0(paste0("rx_f_", .c, "_"), envir = .model, inherits = FALSE)
+    .fSE <- .rxAdjointGet(.model, "rx_f_", .c, "_")
     if (!is.null(.fSE)) {
       .fStr[[.c]] <- rxode2::rxFromSE(.fSE)
-      .dFdpStr[[.c]] <- vapply(
-        calcSens,
-        function(p) {
-          .d <- symengine::D(.fSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
-        },
-        character(1)
-      )
+      .dFdpStr[[.c]] <- vapply(calcSens, function(p) .rxAdjointDStr(.fSE, p), character(1))
     }
   }
   ## pre-parse every expression once and evaluate the parsed forms against a
@@ -289,6 +282,19 @@
 ## adjoint-expansion model builder for the in-engine discrete-adjoint `rk4s`
 ## method
 
+## a symbolic value the expansion model environment holds under the pasted name (NULL when absent)
+.rxAdjointGet <- function(model, ...) get0(paste0(...), envir = model, inherits = FALSE)
+
+## d(se)/d(wrt) as rxode2 text; "0" when the expression is absent (NB: rxFromSE is NSE, so assign the derivative first;
+## `parent` is the caller's frame so each call does not add a new frame to the bounded UDF search list)
+.rxAdjointDStr <- function(se, wrt, parent = parent.frame()) {
+  if (is.null(se)) {
+    return("0")
+  }
+  .d <- symengine::D(se, .rxSEres(wrt))
+  rxode2::rxFromSE(.d, parent = parent)
+}
+
 ## `levels(name) <- c(...)` for one string-valued output of the original model
 .rxAdjointLevelsLine <- function(name, mv) {
   sprintf(
@@ -358,7 +364,7 @@
     numeric(1)
   )
   for (.s in st[order(.iniPos)]) {
-    .iSE <- get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)
+    .iSE <- .rxAdjointGet(model, "rx_", .s, "_ini_0__")
     if (!is.null(.iSE)) {
       .ini <- c(.ini, sprintf("%s(0)=%s", .s, rxFromSE(.iSE)))
     }
@@ -397,13 +403,12 @@
 .rxAdjointAssertModifiers <- function(model, st) {
   for (.k in st) {
     for (.w in c("f", "lag", "rate", "dur")) {
-      .se <- get0(paste0("rx_", .w, "_", .k, "_"), envir = model, inherits = FALSE)
+      .se <- .rxAdjointGet(model, "rx_", .w, "_", .k, "_")
       if (!inherits(.se, "Basic")) {
         next
       }
       for (.s in st) {
-        .d <- symengine::D(.se, .rxSEres(.s))
-        if (rxode2::rxFromSE(.d) != "0") {
+        if (.rxAdjointDStr(.se, .s) != "0") {
           stop(
             sprintf(
               paste0(
@@ -428,7 +433,7 @@
 .rxAdjointAssertPast <- function(model, st, calcSens) {
   for (.s in st) {
     for (.w in c("Rhs", "Tau")) {
-      .txt <- get0(paste0("rx__past", .w, "_", .s, "__"), envir = model, inherits = FALSE)
+      .txt <- .rxAdjointGet(model, "rx__past", .w, "_", .s, "__")
       if (!is.character(.txt)) {
         next
       }
@@ -502,9 +507,18 @@
 #'   ([.rxAdjointSeeded()]), which needs none.
 #' @param vjp also return `vjpText`, the vector-Jacobian-product companion
 #'   (see [.rxAdjointVjpModel()]); `NULL` for delay models.
-#' @param jac emit the dense `F_X`/`F_p` lhs; `FALSE` (with `vjp = TRUE`,
+#' @param jac emit the dense `F_X`/`F_p` lhs; `FALSE` (with
 #'   `slots = FALSE`, no delay, not stiff) leaves them out, so the seeded solve
-#'   needs the companion.  The returned `jac` says which was built.
+#'   needs a companion (`vjpText` or `jacComp`).  The returned `jac` says which was built.
+#'   Without `vjp` as well (the expansion liblsodaadj reverses through `jacComp`) no derivative
+#'   block is an lhs: the dose and initial-condition blocks are rows of `jacComp$h2` (nonzero
+#'   entries only, rows `.rxAdjDoseRow` + block), and the one marker lhs is
+#'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with `stiffSp`).
+#' @param stiffSp with `stiff`, `jac = FALSE`, `slots = FALSE` and no `vjp`: the one-step stiff methods
+#'   (`"ros4s"`, `"radauiia5s"`, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
+#'   companion too (`jacComp$h2`, the second derivatives of the equations with respect to a state and a
+#'   state or parameter), like `"liblsodaadj"` reads its Jacobian: the expansion then has no derivative
+#'   table as an lhs and no `df()/dy()` line.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].
@@ -515,12 +529,13 @@
 #'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
 #'   integer keeps only the leading `hess` base states and also returns
 #'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
-#' @param vjpCols with `vjp`, an integer above 1 also returns `vjpKText`, the VJP companion
-#'   with that many costate columns (one kernel call transposes a stage for all of them).
+#' @param outputs1 further output expressions whose gradients alone (over the base states and `calcSens`) join
+#'   the Jacobian companion (`jacComp`), after those of `outputs`: an engine then forms a seed set's cover and
+#'   explicit terms from output seeds
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
 #'   `dx0Off` (the initial-condition derivative block, -1 if none), `vjpText`,
-#'   `vjpKText`, `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
+#'   `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
@@ -533,10 +548,18 @@
   hvp = character(0),
   outputs = character(0),
   hess = FALSE,
-  vjpCols = 1L,
-  jac = TRUE
+  jac = TRUE,
+  outputs1 = character(0),
+  stiffSp = FALSE
 ) {
-  calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
+  # (a quadrature parameter may be one only the outputs read)
+  calcSens <- .rxSensVarNames(
+    calcSens,
+    unique(c(
+      .rxParams(object, TRUE),
+      unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))
+    ))
+  )
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
   # lines); the dosing modifiers (f/alag/rate/dur) remain as unconditional
   # assignments, each activated only when the data flags that dose.  A numeric
@@ -569,20 +592,12 @@
   # applies the same dosing as the real model.
   .fLines <- character(0)
   for (k in seq_len(.ns)) {
-    .fSE <- get0(paste0("rx_f_", .st[k], "_"), envir = .model, inherits = FALSE)
-    if (!is.null(.fSE)) {
-      .fLines <- c(.fLines, sprintf("f(%s)=%s", .st[k], rxode2::rxFromSE(.fSE)))
+    for (.w in c("f", "alag", "rate", "dur")) {
+      .se <- .rxAdjointGet(.model, "rx_", sub("alag", "lag", .w), "_", .st[k], "_")
+      if (!is.null(.se)) {
+        .fLines <- c(.fLines, sprintf("%s(%s)=%s", .w, .st[k], rxode2::rxFromSE(.se)))
+      }
     }
-    .lSE <- get0(paste0("rx_lag_", .st[k], "_"), envir = .model, inherits = FALSE)
-    if (!is.null(.lSE)) {
-      .fLines <- c(.fLines, sprintf("alag(%s)=%s", .st[k], rxode2::rxFromSE(.lSE)))
-    }
-    .rSE <- get0(paste0("rx_rate_", .st[k], "_"), envir = .model, inherits = FALSE)
-    if (!is.null(.rSE)) {
-      .fLines <- c(.fLines, sprintf("rate(%s)=%s", .st[k], rxode2::rxFromSE(.rSE)))
-    }
-    .dSE <- get0(paste0("rx_dur_", .st[k], "_"), envir = .model, inherits = FALSE)
-    if (!is.null(.dSE)) .fLines <- c(.fLines, sprintf("dur(%s)=%s", .st[k], rxode2::rxFromSE(.dSE)))
   }
   .rxAdjointAssertModifiers(.model, .st)
   .rxAdjointAssertPast(.model, .st, calcSens)
@@ -593,7 +608,13 @@
   # df()/dy() lines so codegen fills calc_jac; the sens block is zero (d/dt==0)
   # and the solver zero-inits the Jacobian, so it stays 0.
   .jacLines <- character(0)
-  if (isTRUE(stiff)) {
+  # stiffSp: the Jacobian and its derivatives are rows of the Jacobian companion, not lines of the model
+  .spStiff <- isTRUE(stiffSp) && isTRUE(stiff) && identical(jac, FALSE) && !isTRUE(slots) && !isTRUE(vjp)
+  # (its companion holds dJ/dtheta, dJ/dy and the `outputs1` gradients: no pair block, and so no `hvp` outputs)
+  if (.spStiff && length(hvp)) {
+    stop("`stiffSp` does not take `hvp`; give output gradients with `outputs1`", call. = FALSE)
+  }
+  if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
         .je <- .fromSE(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"))
@@ -650,7 +671,7 @@
     e
   }
   for (i in seq_len(.ns)) {
-    .fi <- get0(paste0("rx__d_dt_", .st[i], "__"), envir = .model, inherits = FALSE)
+    .fi <- .rxAdjointGet(.model, "rx__d_dt_", .st[i], "__")
     if (is.null(.fi)) {
       next
     }
@@ -679,6 +700,17 @@
       .modTxt <- deparse1(.rxSEresLang(.substDelay(.fullExpr, .dc, as.name(.gName))))
       .dj <- symengine::D(symengine::S(.modTxt), symengine::S(.gName))
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
+      # one delay per (equation, state): the layout keeps one tau for each pair
+      if (!identical(.tauMat[i, .j], "0") && !identical(.tauMat[i, .j], .tau)) {
+        stop(
+          "the adjoint methods do not support two delay() of '",
+          .stateJ,
+          "' with different delays in d/dt(",
+          .st[i],
+          "); use forward sensitivities",
+          call. = FALSE
+        )
+      }
       .fxdMat[i, .j] <- if (identical(.fxdMat[i, .j], "0")) {
         .djTxt
       } else {
@@ -759,35 +791,38 @@
   # the adjoint contribution mu += amt*dF/dtheta*lambda[c].
   .dfLines <- character(0)
   for (k in seq_len(.ns)) {
-    .fSE <- get0(paste0("rx_f_", .st[k], "_"), envir = .model, inherits = FALSE)
+    .fSE <- .rxAdjointGet(.model, "rx_f_", .st[k], "_")
     for (p in seq_len(.np)) {
-      .expr <- if (is.null(.fSE)) {
-        "0"
-      } else {
-        .d <- symengine::D(.fSE, .rxSEres(calcSens[p]))
-        rxode2::rxFromSE(.d)
-      }
-      .dfLines <- c(.dfLines, sprintf("rx__adjdF_%d_%d__=%s", k - 1L, p - 1L, .expr))
+      .dfLines <- c(.dfLines, sprintf("rx__adjdF_%d_%d__=%s", k - 1L, p - 1L, .rxAdjointDStr(.fSE, calcSens[p])))
     }
+  }
+  # a companion-only expansion without a modeled F has no use for the all-zero block (the stiff and
+  # delay layouts keep it: their offsets assume it)
+  if (
+    identical(jac, FALSE) &&
+      !isTRUE(vjp) &&
+      !isTRUE(slots) &&
+      !isTRUE(stiff) &&
+      !.hasDelayAdj &&
+      all(endsWith(.dfLines, "=0"))
+  ) {
+    .dfLines <- character(0)
   }
   # dlag/dtheta of a per-compartment modeled lag time, as lhs (rx__adjDlag_k_p__),
   # for the dose-time transversality jump mu += -amt*dlag_c/dtheta*(lambda^T F_X[:,c]).
   .dlagLines <- character(0)
   .hasLagAdj <- FALSE
   for (k in seq_len(.ns)) {
-    if (!is.null(get0(paste0("rx_lag_", .st[k], "_"), envir = .model, inherits = FALSE))) .hasLagAdj <- TRUE
+    if (!is.null(.rxAdjointGet(.model, "rx_lag_", .st[k], "_"))) .hasLagAdj <- TRUE
   }
   if (.hasLagAdj) {
     for (k in seq_len(.ns)) {
-      .lSE <- get0(paste0("rx_lag_", .st[k], "_"), envir = .model, inherits = FALSE)
+      .lSE <- .rxAdjointGet(.model, "rx_lag_", .st[k], "_")
       for (p in seq_len(.np)) {
-        .expr <- if (is.null(.lSE)) {
-          "0"
-        } else {
-          .d <- symengine::D(.lSE, .rxSEres(calcSens[p]))
-          rxode2::rxFromSE(.d)
-        }
-        .dlagLines <- c(.dlagLines, sprintf("rx__adjDlag_%d_%d__=%s", k - 1L, p - 1L, .expr))
+        .dlagLines <- c(
+          .dlagLines,
+          sprintf("rx__adjDlag_%d_%d__=%s", k - 1L, p - 1L, .rxAdjointDStr(.lSE, calcSens[p]))
+        )
       }
     }
   }
@@ -799,21 +834,23 @@
   .hasRateAdj <- FALSE
   for (k in seq_len(.ns)) {
     if (
-      !is.null(get0(paste0("rx_rate_", .st[k], "_"), envir = .model, inherits = FALSE)) ||
-        !is.null(get0(paste0("rx_dur_", .st[k], "_"), envir = .model, inherits = FALSE))
+      !is.null(.rxAdjointGet(.model, "rx_rate_", .st[k], "_")) ||
+        !is.null(.rxAdjointGet(.model, "rx_dur_", .st[k], "_"))
     ) {
       .hasRateAdj <- TRUE
     }
   }
   if (.hasRateAdj) {
     for (k in seq_len(.ns)) {
-      .rSE <- get0(paste0("rx_rate_", .st[k], "_"), envir = .model, inherits = FALSE)
-      .dSE <- get0(paste0("rx_dur_", .st[k], "_"), envir = .model, inherits = FALSE)
+      .rSE <- .rxAdjointGet(.model, "rx_rate_", .st[k], "_")
+      .dSE <- .rxAdjointGet(.model, "rx_dur_", .st[k], "_")
       for (p in seq_len(.np)) {
-        .expr <- if (!is.null(.rSE)) {
+        # (an infusion copy of an adjoint tangent declares both: the dummy
+        # rate() = 1 / dur() = 1 marks it, the other is the real one)
+        .useRate <- !is.null(.rSE) && !(!is.null(.dSE) && identical(rxode2::rxFromSE(.rSE), "1"))
+        .expr <- if (.useRate) {
           # rate(): d(rate)/dtheta
-          .d <- symengine::D(.rSE, .rxSEres(calcSens[p]))
-          rxode2::rxFromSE(.d)
+          .rxAdjointDStr(.rSE, calcSens[p])
         } else if (!is.null(.dSE)) {
           # dur(): d(1/dur)/dtheta = -dur'/dur^2
           .d <- -symengine::D(.dSE, .rxSEres(calcSens[p])) / (.dSE * .dSE)
@@ -833,7 +870,7 @@
   .iniEnv <- new.env(parent = emptyenv())
   .hasIni <- logical(.ns)
   for (k in seq_len(.ns)) {
-    .iSE <- get0(paste0("rx_", .st[k], "_ini_0__"), envir = .model, inherits = FALSE)
+    .iSE <- .rxAdjointGet(.model, "rx_", .st[k], "_ini_0__")
     if (is.numeric(.iSE)) {
       .iSE <- symengine::S(format(.iSE, digits = 17))
     }
@@ -866,8 +903,7 @@
   for (k in which(.hasIni)) {
     .iSE <- get0(.st[k], envir = .iniEnv, inherits = FALSE)
     for (p in seq_len(.np)) {
-      .d <- symengine::D(.iSE, .rxSEres(calcSens[p]))
-      .dx0[k, p] <- rxode2::rxFromSE(.d)
+      .dx0[k, p] <- .rxAdjointDStr(.iSE, calcSens[p])
     }
   }
   .hasDx0Adj <- any(.dx0 != "0")
@@ -886,42 +922,75 @@
   # and rx__adjJy_ = dJ/dy (d2f/dy2, zero for state-linear f).
   .jpLines <- character(0)
   .jyLines <- character(0)
-  if (isTRUE(stiff)) {
+  .jdLines <- character(0)
+  if (.spStiff && .hasDelayAdj) {
+    stop("`stiffSp` does not cover a model with delay()", call. = FALSE)
+  }
+  if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
-        .dfx <- get0(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"), envir = .model, inherits = FALSE)
+        .dfx <- .rxAdjointGet(.model, "rx__df_", .st[i], "_dy_", .st[j], "__")
+        # J reads the history too: rx__adjJd_ = dJ/d(delay(y_m, tau)), d2f/dy dy(t - tau)
+        .jd <- if (.hasDelayAdj) .rxAdjJdRow(.dfx, .st, .findDelays, .substDelay) else character(0)
+        .jdLines <- c(.jdLines, sprintf("rx__adjJd_%d_%d_%d__=%s", i - 1L, j - 1L, seq_along(.jd) - 1L, .jd))
         for (p in seq_len(.np)) {
-          .expr <- if (is.null(.dfx)) {
-            "0"
-          } else {
-            .d <- symengine::D(.dfx, .rxSEres(calcSens[p]))
-            rxode2::rxFromSE(.d)
+          .expr <- .rxAdjointDStr(.dfx, calcSens[p])
+          # a parameter delay moves the history J reads: -Jd * rxDelayD * dtau/dp
+          for (m in which(.jd != "0")) {
+            .dt <- if (!is.null(.dtauMat[[i]]) && !is.null(.dtauMat[[i]][[m]])) {
+              .dtauMat[[i]][[m]][[calcSens[p]]]
+            } else {
+              "0"
+            }
+            if (!identical(.dt, "0")) {
+              .expr <- paste0(.expr, "-(", .jd[m], ")*rxDelayD(", .st[m], ",", .tauMat[i, m], ")*(", .dt, ")")
+            }
           }
           .jpLines <- c(.jpLines, sprintf("rx__adjJp_%d_%d_%d__=%s", i - 1L, j - 1L, p - 1L, .expr))
         }
         for (m in seq_len(.ns)) {
-          .expr <- if (is.null(.dfx)) {
-            "0"
-          } else {
-            .d <- symengine::D(.dfx, .rxSEres(.st[m]))
-            rxode2::rxFromSE(.d)
-          }
-          .jyLines <- c(.jyLines, sprintf("rx__adjJy_%d_%d_%d__=%s", i - 1L, j - 1L, m - 1L, .expr))
+          .jyLines <- c(
+            .jyLines,
+            sprintf("rx__adjJy_%d_%d_%d__=%s", i - 1L, j - 1L, m - 1L, .rxAdjointDStr(.dfx, .st[m]))
+          )
         }
       }
     }
   }
-  # lhs layout (contiguous from 0): fx, fp, df, [jp, jy if stiff],
+  # lhs layout (contiguous from 0): fx, fp, df, [jp, jy if stiff, jd if stiff and DDE],
   # [fxd, tau, dtau if DDE]  (dtau is the (i,j,p) dose-jump block), [dlag],
   # [drate], [dx0]; the carried output columns follow
   # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
   # stages then go through the VJP companion (.rxAdjointVjpModel())
-  .jac <- !(identical(jac, FALSE) && isTRUE(vjp) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
+  .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && (!isTRUE(stiff) || .spStiff))
+  # companion-only expansion (liblsodaadj's small-block reversal): the dose and initial-condition blocks are
+  # rows of the Jacobian companion (their nonzero entries), not lhs; the marker's second number says which exist
+  .sp <- !.jac && !isTRUE(vjp)
+  .dose <- NULL
+  .spMask <- 0L
+  if (.sp) {
+    .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines)
+    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]) + (if (.spStiff) 16L else 0L))
+    .dose <- do.call(
+      rbind,
+      lapply(seq_along(.bl), function(.b) {
+        .e <- sub("^[^=]*=", "", .bl[[.b]])
+        .w <- which(!(.e %in% c("0", "0.0", "")))
+        data.frame(
+          row = rep(.rxAdjDoseRow + .b - 1L, length(.w)),
+          u = (.w - 1L) %/% max(.np, 1L),
+          r = .ns + (.w - 1L) %% max(.np, 1L),
+          expr = .e[.w]
+        )
+      })
+    )
+    .dfLines <- .dlagLines <- .drateLines <- .dx0Lines <- character(0)
+  }
   .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
-    .denseN + .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
+    .denseN + .ns * .np + .ns * .ns * .np + (if (.hasDelayAdj) 2L else 1L) * .ns * .ns * .ns
   } else {
-    .denseN + .ns * .np
+    .denseN + length(.dfLines)
   }
   # dlag block is appended last (after the DDE blocks) so it shifts no offset
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
@@ -939,28 +1008,75 @@
     .rxAdjointHvpText(.model, .st, hvp, .rxAdjointHvpDep(.model, .st, .iniEnv, .hasIni, hvp), outputs, hess)
   }
   .vjpText <- if (.vjpOn) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
+  # a parameter only the outputs (or `hvp`, `calcSens`) name is declared, so the solve and the companion carry it
+  # the Jacobian companion's pair block: which `hvp` a dosing modifier reads; `.depBolus`: only bioavailabilities
+  # do, and none of them reads a state, so a bolus's second-order jump term is the companion's rows of it
+  .depHvp <- if (length(hvp) && !isTRUE(vjp) && !.hasDelayAdj) {
+    .rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp)
+  } else {
+    logical(length(hvp))
+  }
+  .depState <- function(.k) any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), .st, kinds = .k))
+  .depBolus <- any(.depHvp) &&
+    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = c("lag", "rate", "dur"))) &&
+    !.depState("f")
+  # `.depMove`: lag times, rates and durations may read a direction too (event times move, rates are forcings):
+  # no modifier reads a state, and the equations do not read time
+  .depMove <- any(.depHvp) &&
+    !.depState(c("f", "lag", "rate", "dur")) &&
+    !any(vapply(
+      mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)),
+      function(.e) {
+        inherits(.e, "Basic") &&
+          any(vapply(symengine::free_symbols(.e), as.character, character(1)) %in% c("t", "time", "rx_time_pk"))
+      },
+      logical(1)
+    ))
+  .depBolus <- .depBolus || .depMove
+  .outPar <- unique(c(
+    hvp,
+    calcSens,
+    unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))
+  ))
+  .mv0 <- rxode2::rxModelVars(object)
+  # (calcSens holds the normalized spelling THETA_1_ of a model's THETA[1])
+  .outPar <- setdiff(
+    .outPar,
+    c(.mv0$params, if (length(.mv0$params)) .rxSensNameSE(.mv0$params), .mv0$lhs, .mv0$state, "t", "time", "pi")
+  )
+  .outPar <- if (length(.outPar)) sprintf("param(%s)", paste(.outPar, collapse = ", "))
+  # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
+  .hz <- .rxAdjointHoist(
+    c(
+      .odeLines,
+      .carry$ode,
+      .fLines,
+      .sensLines,
+      .jacLines,
+      if (.jac) .fxLines,
+      if (.jac) {
+        .fpLines
+      } else if (.sp) {
+        sprintf("rx__adjVjp_%d_%d__=0", .np, .spMask)
+      } else {
+        sprintf("rx__adjVjp_%d__=0", .np)
+      },
+      .dfLines,
+      .jpLines,
+      .jyLines,
+      .jdLines,
+      .fxdLines,
+      .tauLines,
+      .dtauLines,
+      .dlagLines,
+      .drateLines,
+      .dx0Lines
+    ),
+    unique(c(rxode2::rxModelVars(object)$params, calcSens))
+  )
   list(
     text = paste(
-      c(
-        .carry$head,
-        .odeLines,
-        .carry$ode,
-        .fLines,
-        .sensLines,
-        .jacLines,
-        if (.jac) .fxLines,
-        if (.jac) .fpLines else sprintf("rx__adjVjp_%d__=0", .np),
-        .dfLines,
-        .jpLines,
-        .jyLines,
-        .fxdLines,
-        .tauLines,
-        .dtauLines,
-        .dlagLines,
-        .drateLines,
-        .dx0Lines,
-        .carry$tail
-      ),
+      c(.carry$head, .outPar, .hz$defs, .hz$lines, .carry$tail),
       collapse = "\n"
     ),
     st = .st,
@@ -970,23 +1086,103 @@
     stiff = isTRUE(stiff),
     fxOff = if (.jac) 0L else -1L,
     fpOff = if (.jac) .ns * .ns else -1L,
-    dfOff = .denseN,
-    jpOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np else -1L,
-    jyOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
+    dfOff = if (length(.dfLines)) .denseN else -1L,
+    jpOff = if (isTRUE(stiff) && !.spStiff) .ns * .ns + 2L * .ns * .np else -1L,
+    jyOff = if (isTRUE(stiff) && !.spStiff) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
     tauOff = if (.hasDelayAdj) .afterStiff + .ns * .ns else -1L,
     dtauOff = if (.hasDelayAdj) .afterStiff + 2L * .ns * .ns else -1L,
-    dlagOff = if (.hasLagAdj) .afterDelay else -1L,
-    drateOff = if (.hasRateAdj) .afterDelay + .dlagLen else -1L,
-    dx0Off = if (.hasDx0Adj) .afterDelay + .dlagLen + .drateLen else -1L,
+    dlagOff = if (.hasLagAdj && !.sp) .afterDelay else -1L,
+    drateOff = if (.hasRateAdj && !.sp) .afterDelay + .dlagLen else -1L,
+    dx0Off = if (.hasDx0Adj && !.sp) .afterDelay + .dlagLen + .drateLen else -1L,
+    spMask = .spMask,
     hasDelay = .hasDelayAdj,
     nlhsAdj = .denseN,
     sensOff = .ns,
     vjpText = .vjpText,
     # Jacobian companion: every nonzero dF/dy and dF/dp entry, one call (the small-block reversal)
-    jacComp = if (!.hasDelayAdj) .rxAdjointJacText(.st, .fxE, .fpE),
-    # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
-    vjpKText = if (.vjpOn && vjpCols > 1L) .rxAdjointVjpText(.st, .fxE, .fpE, vjpCols),
+    # with `hvp` (and no `vjp`) it also carries the second derivatives the pair quadratures contract
+    jacComp = if (!.hasDelayAdj) {
+      .rxAdjointJacText(
+        fxSE = matrix(
+          lapply(seq_len(.ns * (.ns + .np)), function(.k) {
+            .d <- get0(
+              paste0("rx__df_", .st[(.k - 1L) %% .ns + 1L], "_dy_", c(.st, calcSens)[(.k - 1L) %/% .ns + 1L], "__"),
+              envir = .model,
+              inherits = FALSE
+            )
+            if (is.character(.d)) symengine::S(.d) else .d
+          }),
+          .ns,
+          .ns + .np
+        ),
+        .st,
+        .fxE,
+        .fpE,
+        if (.spStiff) {
+          # dJ/dtheta and dJ/dy: the second derivatives of each equation over (state, state or parameter)
+          .tn <- .rxAdjointHvpText(
+            .model,
+            .st,
+            calcSens,
+            outputs = character(0),
+            hess = .ns,
+            tensor = TRUE,
+            outputs1 = outputs1,
+            calcSens = calcSens
+          )
+          # (the output gradients' rows, 2 ns + nOut + output, are kept whole:
+          # an engine forms the covers of output seeds)
+          .kp <- which(.tn$u < .ns | .tn$row >= 2L * .ns)
+          .tn[c("row", "u", "r", "val")] <- lapply(.tn[c("row", "u", "r", "val")], function(.v) .v[.kp])
+          # (the entries as expressions, when they are shared, are kept with their rows)
+          if (!is.null(.tn$se)) {
+            .tn$se <- .tn$se[.kp]
+          }
+          c(.tn, list(dep = logical(length(calcSens))))
+        } else if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
+          c(
+            .rxAdjointHvpText(
+              .model,
+              .st,
+              hvp,
+              outputs = if (length(hvp)) outputs else character(0),
+              # without `hvp` only the output gradients (no second derivatives)
+              hess = if (!length(hvp)) {
+                0L
+              } else if (is.numeric(hess)) {
+                hess
+              } else {
+                TRUE
+              },
+              tensor = TRUE,
+              ini = mget(.st[.hasIni], .iniEnv),
+              outputs1 = outputs1,
+              calcSens = calcSens,
+              mods = if (.depBolus) {
+                lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
+                  stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
+                })
+              }
+            ),
+            # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
+            # times', rates' and durations' too (the terms of moving event times and of infusions)
+            # depKinds: which kinds (f, lag, rate, dur) read a direction
+            list(
+              dep = .depHvp,
+              depBolus = .depBolus,
+              depMove = .depMove,
+              depKinds = vapply(
+                c(f = "f", lag = "lag", rate = "rate", dur = "dur"),
+                function(.k) any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = .k)),
+                logical(1)
+              )
+            )
+          )
+        },
+        .dose
+      )
+    },
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
     pairXText = if (.pairX) {
       .hx <- seq_len(as.integer(hess))
@@ -1004,9 +1200,237 @@
   )
 }
 
+#' Derivatives of one Jacobian entry with respect to each state's delay() read
+#'
+#' @param dfx the Jacobian entry (a symengine `Basic`, or `NULL` for zero)
+#' @param st the base states
+#' @param findDelays,substDelay the expansion's delay() call walker and substituter
+#' @return character, one derivative per state (`"0"` when the entry reads no delay of it)
+#' @noRd
+.rxAdjJdRow <- function(dfx, st, findDelays, substDelay) {
+  .ret <- rep("0", length(st))
+  if (is.null(dfx)) {
+    return(.ret)
+  }
+  .full <- parse(text = rxode2::rxFromSE(dfx))[[1L]]
+  .gName <- "rx__gdlyJTMP__"
+  for (.dc in unique(findDelays(.full))) {
+    .m <- match(deparse1(.dc[[2L]]), st)
+    if (is.na(.m)) {
+      next
+    }
+    .mod <- deparse1(.rxSEresLang(substDelay(.full, .dc, as.name(.gName))))
+    .d <- symengine::D(symengine::S(.mod), symengine::S(.gName))
+    .d <- rxode2::rxFromSE(.d)
+    if (identical(.d, "0")) {
+      next
+    }
+    .d <- gsub(.gName, deparse1(.dc), .d, fixed = TRUE)
+    .ret[.m] <- if (identical(.ret[.m], "0")) .d else paste0(.ret[.m], "+(", .d, ")")
+  }
+  .ret
+}
+
+#' Hoist the subject-constant transcendental terms of expansion lines into statements
+#'
+#' The expansion inlines every `exp(...)` of the model's parameter lines into the
+#' right-hand sides, so rxode2's per-subject value cache never sees them.  Each
+#' subtree that is a call to `exp`, `log`, `^`, ... of parameters and numbers alone
+#' becomes one statement `.rxhN__~<subtree>` ahead of the lines (equal subtrees share
+#' one statement), which rxode2 then evaluates once per subject.  A `~` statement is not
+#' an lhs column of the solve, so the lhs layout does not move.
+#' @param lines model lines (`name=rhs`, `d/dt(x)=rhs`, `df(x)/dy(y)=rhs`; others are kept)
+#' @param consts names that are constant over a subject (the model's parameters)
+#' @return list: `defs` (statements to emit first), `lines`
+#' @noRd
+.rxAdjointHoist <- function(lines, consts, prefix = ".rxh") {
+  .root <- c(
+    "exp",
+    "log",
+    "log10",
+    "log1p",
+    "expm1",
+    "sqrt",
+    "^",
+    "abs",
+    "sin",
+    "cos",
+    "tan",
+    "tanh",
+    "sinh",
+    "cosh",
+    "atan"
+  )
+  .ari <- c("(", "+", "-", "*", "/")
+  .tab <- new.env(parent = emptyenv())
+  .defs <- character(0)
+  .isC <- function(e) {
+    if (is.numeric(e)) {
+      TRUE
+    } else if (is.name(e)) {
+      as.character(e) %in% consts
+    } else if (is.call(e) && is.name(e[[1L]]) && as.character(e[[1L]]) %in% c(.root, .ari)) {
+      all(vapply(as.list(e)[-1L], .isC, NA))
+    } else {
+      FALSE
+    }
+  }
+  .txt <- function(e) paste(deparse(e, width.cutoff = 500L, control = "digits17"), collapse = "")
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(e)
+    }
+    .top <- is.name(e[[1L]]) && as.character(e[[1L]]) %in% .root && .isC(e)
+    for (.i in seq_along(e)[-1L]) {
+      .a <- .walk(e[[.i]])
+      if (!is.null(.a)) e[[.i]] <- .a
+    }
+    if (!.top) {
+      return(e)
+    }
+    .key <- .txt(e)
+    .tk <- digest::digest(.key) # (an environment's names are limited to 10000 bytes)
+    .nm <- get0(.tk, envir = .tab, inherits = FALSE)
+    if (is.null(.nm)) {
+      .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
+      assign(.tk, .nm, envir = .tab)
+      .defs <<- c(.defs, sprintf("%s~%s", .nm, .key))
+    }
+    as.name(.nm)
+  }
+  # (`name~rhs`, a shared sub-expression's line, too: an exp() of parameters inside a sum with a state is hoisted)
+  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)([=~])([^=].*)$"
+  .out <- vapply(
+    lines,
+    function(.l) {
+      .m <- regmatches(.l, regexec(.re, .l))[[1L]]
+      if (length(.m) != 4L) {
+        return(.l)
+      }
+      .e <- tryCatch(parse(text = .m[4L], keep.source = FALSE)[[1L]], error = function(e) NULL)
+      if (is.null(.e) || (.m[3L] == "~" && .isC(.e))) {
+        # (a `~` line of parameters alone is a cached statement of rxode2 itself)
+        return(.l)
+      }
+      .n0 <- length(.defs)
+      .r <- .walk(.e)
+      if (is.name(.e) || length(.defs) == .n0 && identical(.r, .e)) {
+        return(.l)
+      }
+      paste0(.m[2L], .m[3L], .txt(.r))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  list(defs = .defs, lines = .out)
+}
+
 #' Is a symengine expression the literal 0? (`rxFromSE()` would give "0"; skips its cost)
 #' @noRd
-.rxSEisZero <- function(e) inherits(e, "Basic") && identical(as.character(e), "0")
+.rxSEisZero <- function(e) {
+  # (the type first: the text of a large expression is long to write only to see that it is not "0")
+  inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
+}
+
+#' Write symengine expressions with their common sub-expressions shared
+#'
+#' The entries of a derivative table repeat the same factors (the partial derivatives of the right-hand side, the
+#' products of tangent states): written out one by one their text grows with the expanded size of every entry.
+#' This walks the expression graph once, keyed on symengine's node hash, so each distinct sub-expression is visited
+#' once whatever the expanded size, and writes every node that is used more than once as a temporary
+#' (`<prefix><k>__~...`, in dependency order).  The text needs no pass of `rxOptExpr()` afterwards.
+#' @param exprs list of symengine expressions (`Basic`)
+#' @param prefix prefix of the temporaries (`rx_expr_`: the names `.rxAdjointGate()` moves with their users)
+#' @return list(defs, text): the temporaries' lines and the expressions' text
+#' @noRd
+.rxSeShare <- function(exprs, prefix = "rx_expr_s") {
+  .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, n)
+  .bk <- new.env(hash = TRUE, parent = emptyenv()) # hash -> node ids (symengine's hash is not unique: equality decides)
+  .open <- c("Add", "Mul", "Pow", "Log", "Abs", "Sin", "Cos", "Tan", "Sinh", "Cosh", "Tanh", "ATan", "Erf", "Erfc")
+  # pass 1: the graph and how often each node is used
+  .visit <- function(.e) {
+    .ty <- symengine::get_type(.e)
+    .h <- paste0(.ty, ":", symengine::get_hash(.e))
+    .ids <- .bk[[.h]]
+    for (.k in .ids) {
+      .n <- .nd[[.k]]
+      if (isTRUE(.n$e == .e)) {
+        .n$n <- .n$n + 1L
+        .nd[[.k]] <- .n
+        return(.k)
+      }
+    }
+    .k <- paste0(.h, "#", length(.ids) + 1L)
+    .bk[[.h]] <- c(.ids, .k)
+    .kids <- character(0)
+    # only arithmetic and elementary functions are opened; anything else (a model function, its derivative) is
+    # written whole, as rxFromSE() writes it
+    if (.ty %in% .open) {
+      .a <- symengine::get_args(.e)
+      .kids <- vapply(seq_along(.a), function(.i) .visit(.a[[.i]]), "")
+    }
+    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids, n = 1L)
+    .k
+  }
+  .top <- vapply(exprs, .visit, "")
+  # pass 2: text; a node used more than once becomes a temporary, defined after what it reads
+  .defs <- character(0)
+  .txt <- new.env(hash = TRUE, parent = emptyenv())
+  .par <- function(.t) if (grepl("^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$", .t)) .t else paste0("(", .t, ")")
+  .write <- function(.k) {
+    .t <- .txt[[.k]]
+    if (!is.null(.t)) {
+      return(.t)
+    }
+    .n <- .nd[[.k]]
+    if (!length(.n$kids)) {
+      .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
+      # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
+      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+    } else {
+      .kt <- vapply(.n$kids, .write, "")
+      .t <- NULL
+      if (.n$type == "Add") {
+        .t <- paste(vapply(.kt, .par, ""), collapse = "+")
+      } else if (.n$type == "Mul") {
+        .t <- paste(vapply(.kt, .par, ""), collapse = "*")
+      } else if (.n$type == "Pow") {
+        .b <- .nd[[.n$kids[1L]]]
+        .x <- .nd[[.n$kids[2L]]]
+        if (identical(.kt[[1L]], "M_E")) {
+          .t <- paste0("exp(", .kt[2L], ")")
+        } else if (.x$type == "Integer") {
+          .i <- as.character(.x$e)
+          .t <- if (.i == "-1") paste0("1/", .par(.kt[1L])) else paste0("Rx_pow_di(", .kt[1L], ",", .i, ")")
+        } else if (.x$type == "Rational" && identical(as.character(.x$e), "1/2")) {
+          .t <- paste0("sqrt(", .kt[1L], ")")
+        }
+      }
+      if (is.null(.t)) {
+        # any other node: its own text with placeholders in place of its arguments
+        .a <- symengine::get_args(.n$e)
+        .ph <- sprintf("rxShPh%dq", seq_along(.kt))
+        .sh <- .n$e
+        for (.i in seq_along(.kt)) {
+          .sh <- symengine::subs(.sh, .a[[.i]], symengine::Symbol(.ph[.i]))
+        }
+        .t <- rxode2::rxFromSE(.sh)
+        for (.i in rev(seq_along(.kt))) {
+          .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
+        }
+      }
+      if (.n$n > 1L) {
+        .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
+        .defs <<- c(.defs, paste0(.nm, "~", .t))
+        .t <- .nm
+      }
+    }
+    .txt[[.k]] <- .t
+    .t
+  }
+  .out <- vapply(.top, .write, "")
+  list(defs = .defs, text = unname(.out))
+}
 
 #' Text of the Jacobian companion of an adjoint expansion
 #'
@@ -1015,20 +1439,108 @@
 #' right-hand side's Jacobian at the base states.
 #' @param st base states
 #' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
-#' @return list: `text`, and per entry its 0-based `row` (i) and `col` (j, or
-#'   `length(st) + p` for a parameter)
+#' @param fxSE the entries of `fxE` and `fpE` as symengine expressions (a list matrix), read when `h2` carries its
+#'   entries as expressions (`h2$se`): then the text of both is written with their sub-expressions shared
+#'   (`.rxSeShare()`)
+#' @param h2 second-order block (`.rxAdjointHvpText(tensor = TRUE)`): its expressions follow as
+#'   `rx__h2_<k>__`
+#' @param dose data frame `row`, `u`, `r`, `expr`: the nonzero entries of the dose / initial-condition blocks
+#'   (`row` = `.rxAdjDoseRow` + block, state `u`, parameter `r - length(st)`), which join `h2`
+#' @return list: `text`, and per entry its 0-based `row` (i), `col` (j, or
+#'   `length(st) + p` for a parameter) and `val` (its `rx__jac_` state); `h2`: per second
+#'   derivative `row`, `u`, `r` (variables: the states, then `hvp`), `val`, and `nb`, `nh`, `nOut`.
+#'   The `rx__h2_` states of the rows every step reads (equations, dose blocks) come first; the others (outputs,
+#'   initial values) sit in an `if` block on the buffer value of its first state, so a call computes them on
+#'   request only.
 #' @noRd
-.rxAdjointJacText <- function(st, fxE, fpE) {
+.rxAdjointJacText <- function(st, fxE, fpE, h2 = NULL, dose = NULL, fxSE = NULL) {
   .e <- cbind(fxE, fpE)
   .nz <- which(matrix(!(.e %in% c("0", "0.0", "")), nrow(.e)), arr.ind = TRUE)
+  .defs <- character(0)
+  if (!is.null(h2$se)) {
+    # the second-derivative entries came as expressions: one text for them and the state Jacobian, shared
+    .js <- lapply(seq_len(nrow(.nz)), function(.k) {
+      fxSE[[.nz[.k, 1], .nz[.k, 2]]]
+    })
+    .has <- vapply(.js, inherits, NA, "Basic")
+    .sh <- .rxSeShare(c(.js[.has], h2$se))
+    .et <- .e[.nz]
+    .et[.has] <- .sh$text[seq_len(sum(.has))]
+    .e[.nz] <- .et
+    .ht <- .sh$text[sum(.has) + seq_along(h2$se)]
+    h2$expr <- unique(.ht)
+    h2$val <- match(.ht, h2$expr) - 1L
+    h2$se <- NULL
+    .defs <- .sh$defs
+  }
+  # an expression that occurs several times (the state Jacobian inside every tangent block) is one state
+  .uq <- unique(.e[.nz])
+  .hx <- c(h2$expr[h2$val + 1L], dose$expr)
+  .hr <- as.integer(c(h2$row, dose$row))
+  .ung <- .hr < (if (length(h2$nb)) h2$nb else 0L) | (.hr >= .rxAdjDoseRow & .hr < .rxAdjModRow)
+  .hu <- unique(c(.hx[.ung], .hx[!.ung]))
+  .nu <- length(unique(.hx[.ung]))
+  .hl <- sprintf("d/dt(rx__h2_%d__)=%s", seq_along(.hu) - 1L, .hu)
   list(
     text = c(
       sprintf("d/dt(%s)=0", st),
-      sprintf("d/dt(rx__jac_%d__)=%s", seq_len(nrow(.nz)) - 1L, .e[.nz])
+      .defs,
+      sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
+      .hl[seq_len(.nu)],
+      if (length(.hu) > .nu) c(sprintf("if (rx__h2_%d__>0.5) {", .nu), .hl[seq_along(.hl) > .nu], "}")
     ),
     row = as.integer(.nz[, 1] - 1L),
-    col = as.integer(.nz[, 2] - 1L)
+    col = as.integer(.nz[, 2] - 1L),
+    val = as.integer(match(.e[.nz], .uq) - 1L),
+    h2 = if (!is.null(h2) || length(.hr)) {
+      c(
+        list(row = .hr, u = as.integer(c(h2$u, dose$u)), r = as.integer(c(h2$r, dose$r)), val = match(.hx, .hu) - 1L),
+        h2[setdiff(names(h2), c("expr", "row", "u", "r", "val"))]
+      )
+    }
   )
+}
+
+# first row of the dose / initial-condition blocks in a companion's second table (src/adjSeed.h RXADJ_DROW)
+.rxAdjDoseRow <- 1048576L
+# first row of the dosing modifiers' rows (src/adjSeed.h RXADJ_MROW, RXADJ_MSTEP per kind f, lag, rate, dur): on
+# request, like the outputs' rows
+.rxAdjModRow <- .rxAdjDoseRow + 16L
+.rxAdjModStep <- 262144L
+
+#' Put the on-request rows of a Jacobian companion back in their `if` block
+#'
+#' Their `rx_expr_` definitions that no other line reads move in with them.
+#' @param lines the companion's lines after [rxOptExpr()] (definitions precede their uses)
+#' @param gate the `if (...) {` line
+#' @param gst the states of the on-request rows
+#' @return the lines; unchanged (every row on every call) when a line does not parse
+#' @noRd
+.rxAdjointGate <- function(lines, gate, gst) {
+  .ddt <- startsWith(lines, "d/dt(")
+  .lhs <- ifelse(.ddt, sub("^d/dt\\(([^)]*)\\).*$", "\\1", lines), sub("^([^~=]*)[~=].*$", "\\1", lines))
+  .use <- tryCatch(
+    lapply(sub("^[^~=]*[~=]", "", lines), function(.r) all.names(str2lang(.r), functions = FALSE, unique = TRUE)),
+    error = function(e) NULL
+  )
+  if (is.null(.use)) {
+    return(lines)
+  }
+  .in <- .ddt & .lhs %in% gst
+  .need <- new.env(parent = emptyenv())
+  for (.i in rev(seq_along(lines))) {
+    if (.in[.i]) {
+      next
+    }
+    if (.ddt[.i] || !startsWith(.lhs[.i], "rx_expr_") || exists(.lhs[.i], envir = .need, inherits = FALSE)) {
+      for (.n in .use[[.i]]) {
+        assign(.n, TRUE, envir = .need)
+      }
+    } else {
+      .in[.i] <- TRUE
+    }
+  }
+  c(lines[!.in], gate, lines[.in], "}")
 }
 
 #' Text of the vector-Jacobian-product companion of an adjoint expansion
@@ -1036,47 +1548,36 @@
 #' States: the base states (derivative 0), then `rx__vjpL_<j>__` with
 #' `d/dt = sum_i df_i/dy_j * rx__vjpL_<i>__` and `rx__vjpQ_<p>__` with
 #' `d/dt = sum_i df_i/dp * rx__vjpL_<i>__`, so one `dydt` call is a transposed
-#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.  With `nCol > 1`
-#' the costate lines are repeated for `nCol` costate columns (`rx__vjpL<c>_<j>__`,
-#' `rx__vjpQ<c>_<p>__`, c = 1 ..), laid out as all the L blocks, then all the Q blocks:
-#' one call transposes the stage for every column, the factors of `fxE` / `fpE` shared.
+#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.
 #' @param st base states
 #' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
-#' @param nCol costate columns
 #' @return character vector of model lines
 #' @noRd
-.rxAdjointVjpText <- function(st, fxE, fpE, nCol = 1L) {
-  .ns <- length(st)
-  .nm <- function(.c, .k) if (.c == 0L) sprintf("rx__vjp%s_", .k) else sprintf("rx__vjp%s%d_", .k, .c)
-  .sum <- function(.e, .c) {
+.rxAdjointVjpText <- function(st, fxE, fpE) {
+  .sum <- function(.e) {
     .nz <- which(!(.e %in% c("0", "0.0", "")))
-    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*", .nm(.c, "L"), .nz - 1L, "__", collapse = "+")
+    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*rx__vjpL_", .nz - 1L, "__", collapse = "+")
   }
-  .cols <- seq_len(nCol) - 1L
   c(
     sprintf("d/dt(%s)=0", st),
-    unlist(lapply(.cols, function(.c) {
-      vapply(
-        seq_len(.ns),
-        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)),
-        character(1)
-      )
-    })),
-    unlist(lapply(.cols, function(.c) {
-      vapply(
-        seq_len(ncol(fpE)),
-        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)),
-        character(1)
-      )
-    }))
+    vapply(
+      seq_along(st),
+      function(j) sprintf("d/dt(rx__vjpL_%d__)=%s", j - 1L, .sum(fxE[, j])),
+      character(1)
+    ),
+    vapply(
+      seq_len(ncol(fpE)),
+      function(p) sprintf("d/dt(rx__vjpQ_%d__)=%s", p - 1L, .sum(fpE[, p])),
+      character(1)
+    )
   )
 }
 
 #' Does a base state's dosing modifier or initial value depend on each hvp parameter?
 #' @noRd
-.rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp) {
+.rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp, kinds = c("f", "lag", "rate", "dur")) {
   .ex <- c(
-    mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model, ifnotfound = list(NULL)),
+    mget(paste0("rx_", kinds, "_", rep(st, each = length(kinds)), "_"), model, ifnotfound = list(NULL)),
     mget(st[hasIni], iniEnv, ifnotfound = list(NULL))
   )
   .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
@@ -1095,6 +1596,13 @@
     },
     logical(1)
   )
+}
+
+# symengine::S() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
+# for an unknown function (its derivative would be written as a finite difference by rxFromSE()): loggamma() is the
+# symengine one
+.rxSEfromRx <- function(x) {
+  symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
 }
 
 #' Second-order block of the VJP companion
@@ -1122,7 +1630,12 @@
   dep = logical(length(hvp)),
   outputs = character(0),
   hess = FALSE,
-  hessOnly = FALSE
+  hessOnly = FALSE,
+  tensor = FALSE,
+  ini = list(),
+  outputs1 = character(0),
+  calcSens = character(0),
+  mods = list()
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -1141,29 +1654,47 @@
     0L
   }
   .hs <- vector("list", if (.hb > 0L) .nv * .nv else 0L) # scalar Hessian terms, [u, r] at (u - 1) * nv + r
+  .ten <- list() # tensor mode: the nonzero second derivatives, c(row, u, r) (0-based, u <= r) and expression
+  # tensor mode keeps the expressions and shares their sub-expressions when the text is written
+  .share <- isTRUE(tensor) && isTRUE(getOption("rxode2.adjointShare", TRUE))
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
-  .second <- function(.e, .wt, .rec = FALSE) {
+  .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars)) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
     # only a variable the expression reads has a nonzero first derivative
-    for (u in which(.symNm %in% as.character(symengine::free_symbols(.e)))) {
+    for (u in intersect(.us, which(.symNm %in% as.character(symengine::free_symbols(.e))))) {
       .d1 <- symengine::D(.e, .sym[[u]])
       if (.rxSEisZero(.d1)) {
         next
       }
-      .d1s <- rxode2::rxFromSE(.d1)
-      if (.isZero(.d1s)) {
-        next
+      if (is.na(.row)) {
+        # (the tensor rows read no first-derivative text)
+        .d1s <- rxode2::rxFromSE(.d1)
+        if (.isZero(.d1s)) {
+          next
+        }
+        .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
       }
-      .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
       # only a variable the first derivative reads has a nonzero second one
-      for (r in which(.symNm %in% as.character(symengine::free_symbols(.d1)))) {
+      for (r in intersect(
+        if (is.na(.row)) seq_along(.vars) else .us[.us >= u],
+        which(.symNm %in% as.character(symengine::free_symbols(.d1)))
+      )) {
         .d2 <- symengine::D(.d1, .sym[[r]])
         if (.rxSEisZero(.d2)) {
           next
         }
+        if (!is.na(.row) && .share) {
+          # the expression itself: its text is written once for the whole table (.rxSeShare())
+          .ten[[length(.ten) + 1L]] <<- list(c(.row, u - 1L, r - 1L), NA_character_, .d2)
+          next
+        }
         .d2 <- rxode2::rxFromSE(.d2) # rxFromSE() takes its argument unevaluated
         if (.isZero(.d2)) {
+          next
+        }
+        if (!is.na(.row)) {
+          .ten[[length(.ten) + 1L]] <<- list(c(.row, u - 1L, r - 1L), .d2)
           next
         }
         .hr[[r]] <- c(.hr[[r]], sprintf("(%s)*%s%s", .d2, .w[u], .wt))
@@ -1172,10 +1703,99 @@
     }
     list(jv = .jv, hr = .hr)
   }
+  if (isTRUE(tensor)) {
+    # rows: the leading hb equations, then the outputs, then the initial values (parameters only)
+    for (i in seq_len(.hb)) {
+      .f <- .rxAdjointGet(model, "rx__d_dt_", st[i], "__")
+      if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
+    }
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
+    for (k in seq_along(.g)) {
+      .second(.g[[k]], "", .row = .hb + k - 1L)
+    }
+    for (i in seq_len(.hb)) {
+      if (inherits(ini[[st[i]]], "Basic")) {
+        .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .ns + seq_len(.nh))
+      }
+    }
+    # dosing modifiers (`mods`: per kind f, lag, rate, dur a list by state): rows .rxAdjModRow + kind .rxAdjModStep
+    # + (state) (nh + 3) + m hold the second derivatives over `hvp` of the modifier M (m = 0) and of dM / d hvp[m]
+    # (m = 1 .. nh), its gradient (m = nh + 1, entries (u, u)) and its value (m = nh + 2, one entry)
+    for (kd in seq_along(mods)) {
+      for (i in seq_len(.hb)) {
+        .M <- mods[[kd]][[st[i]]]
+        if (!inherits(.M, "Basic")) {
+          next
+        }
+        .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
+        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M), .M)
+        for (m in 0L:.nh) {
+          .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
+          if (.rxSEisZero(.G)) {
+            next
+          }
+          .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
+          if (m > 0L) {
+            .g1 <- rxode2::rxFromSE(.G)
+            if (!.isZero(.g1)) {
+              .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
+            }
+          }
+        }
+      }
+    }
+    # the gradients of the outputs (then of `outputs1`) over the states and the quadrature parameters `calcSens`:
+    # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
+    .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
+    .v1 <- c(st, calcSens)
+    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    for (k in seq_along(.g1)) {
+      for (u in seq_along(.v1)) {
+        .d1se <- symengine::D(.g1[[k]], .s1[[u]])
+        if (.rxSEisZero(.d1se)) {
+          next
+        }
+        .d1 <- rxode2::rxFromSE(.d1se)
+        if (!.isZero(.d1)) {
+          .ten[[length(.ten) + 1L]] <- list(c(2L * .hb + length(outputs) + k - 1L, u - 1L, u - 1L), .d1, .d1se)
+        }
+      }
+    }
+    .ix <- vapply(.ten, function(.x) as.integer(.x[[1]]), integer(3))
+    .ex <- vapply(.ten, function(.x) .x[[2]], character(1))
+    .o <- order(.ix[1, ])
+    .ix <- .ix[, .o, drop = FALSE]
+    .ex <- .ex[.o]
+    .uq <- unique(.ex)
+    if (.share) {
+      # (.rxAdjointJacText() writes the text of these with the Jacobian's, their sub-expressions shared)
+      return(list(
+        se = lapply(.ten[.o], function(.x) .x[[3]]),
+        row = if (length(.ten)) .ix[1, ] else integer(0),
+        u = if (length(.ten)) .ix[2, ] else integer(0),
+        r = if (length(.ten)) .ix[3, ] else integer(0),
+        nb = .hb,
+        nh = .nh,
+        nOut = length(outputs),
+        nOutAll = length(.g1)
+      ))
+    }
+    return(list(
+      expr = .uq,
+      row = if (length(.ten)) .ix[1, ] else integer(0),
+      u = if (length(.ten)) .ix[2, ] else integer(0),
+      r = if (length(.ten)) .ix[3, ] else integer(0),
+      val = match(.ex, .uq) - 1L,
+      nb = .hb,
+      nh = .nh,
+      nOut = length(outputs),
+      nOutAll = length(.g1)
+    ))
+  }
   .terms <- vector("list", length(.vars))
   .jvp <- rep("0", .ns)
   for (i in seq_len(if (hessOnly) .hb else .ns)) {
-    .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
+    .f <- .rxAdjointGet(model, "rx__d_dt_", st[i], "__")
     if (!inherits(.f, "Basic")) {
       next
     }
@@ -1200,7 +1820,7 @@
   if (.nOut) {
     # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
     # derivatives of an unknown function rxFromSE() writes as finite differences
-    .g <- lapply(outputs, function(.x) symengine::S(rxode2::rxToSE(.x)))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
     .so <- lapply(.g, .second, .wt = "")
     .oj <- vapply(.so, function(.s) .sumT(.s$jv), character(1))
     .oy <- unlist(lapply(.so, function(.s) vapply(.s$hr[seq_len(.ns)], .sumT, character(1))))
@@ -1266,20 +1886,58 @@
 #' @export
 #' @keywords internal
 .rxAdjointVjpModel <- function(object, vjpText, optExpression = TRUE) {
-  .par <- rxModelVars(object)$params
+  .mvO <- rxModelVars(object)
+  .par <- .mvO$params
+  vjpText <- unlist(strsplit(vjpText, "\n", fixed = TRUE))
+  # the on-request rows of a Jacobian companion (.rxAdjointJacText()): optimized with the rest, then gated again
+  .gi <- grep("^if \\(rx__h2_[0-9]+__>0\\.5\\) \\{$", vjpText)
+  .gate <- NULL
+  if (length(.gi) == 1L && identical(vjpText[length(vjpText)], "}")) {
+    .gate <- vjpText[.gi]
+    .gst <- sub("^d/dt\\(([^)]*)\\)=.*$", "\\1", vjpText[seq(.gi + 1L, length(vjpText) - 1L)])
+    vjpText <- vjpText[-c(.gi, length(vjpText))]
+  }
   .body <- paste(vjpText, collapse = "\n")
+  # A solve model with sensitivity states reads CMT less their count (codegen's _CMT: an endpoint's compartment
+  # is numbered after the states); the companion has none, so it is given the same number
+  .so <- sum(startsWith(.mvO$state, "rx__sens_"))
+  if (.so > 0L && grepl("\\bCMT\\b", .body)) {
+    .bs <- length(.mvO$state) + .mvO$extraCmt - .so
+    .body <- paste(
+      c(
+        sprintf("rx__cmt__~CMT-%d*(CMT>%d)+%d*(-CMT>%d)", .so, .bs, .so, .bs),
+        gsub("\\bCMT\\b", "rx__cmt__", unlist(strsplit(.body, "\n", fixed = TRUE)))
+      ),
+      collapse = "\n"
+    )
+  }
   # the expanded derivatives share most of their factors; rxOptExpr() computes each once
-  if (isTRUE(optExpression)) {
+  # (a companion written by .rxSeShare() already computes each sub-expression once)
+  if (isTRUE(optExpression) && !any(startsWith(vjpText, "rx_expr_s"))) {
     .body <- tryCatch(rxOptExpr(.body, "adjoint VJP model"), error = function(e) .body)
   }
-  .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .body), collapse = "\n")
-  # long straight-line code: -O1 compiles faster and runs as fast as the default -O3
+  .hz <- .rxAdjointHoist(strsplit(.body, "\n", fixed = TRUE)[[1L]], .par)
+  if (!is.null(.gate)) {
+    .hz$lines <- .rxAdjointGate(.hz$lines, .gate, .gst)
+  }
+  .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .hz$defs, .hz$lines), collapse = "\n")
+  # long straight-line code: -O1 compiles faster and runs as fast as the default -O3 (debug info stays: never -g0)
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  .m <- rxode2(.txt)
+  # the parser writes the companion's Jacobian and second-derivative slots as plain outputs
+  .Call(`_rxode2_rxAdjCompParseSet`, TRUE, PACKAGE = "rxode2")
+  .m <- tryCatch(rxode2(.txt), finally = .Call(`_rxode2_rxAdjCompParseSet`, FALSE, PACKAGE = "rxode2"))
   .p2 <- rxModelVars(.m)$params
   if (!identical(.p2[seq_along(.par)], .par)) {
     stop("the VJP companion's parameters do not match the model's", call. = FALSE)
+  }
+  # a parameter the model does not declare would be read as 0 by the companion
+  if (length(.p2) > length(.par)) {
+    stop(
+      "the companion reads parameter(s) the model does not declare: ",
+      paste(.p2[-seq_along(.par)], collapse = ", "),
+      call. = FALSE
+    )
   }
   rxDynLoad(.m)
   .m
@@ -1288,6 +1946,29 @@
 ## Cached build + solve convenience for the in-engine discrete adjoint ----------
 
 .rxAdjointModelCache <- new.env(parent = emptyenv())
+
+# Key of a cache entry: rxode2's own model key (the parsed md5 every model carries, which also folds in
+# the options that change the parse), or rxMd5() of a model text; plus the inputs of the expansion and the
+# rxCondition() in force.
+# Fixed length (an environment name is limited to 10000 bytes) and, with no condition set, no rxNorm().
+.rxAdjointModelKey <- function(object, tag, calcSens) {
+  .md5 <- if (is.character(object) && length(object) == 1L) {
+    rxode2::rxMd5(object)$digest
+  } else {
+    rxode2::rxModelVars(object)$md5[["parsed_md5"]]
+  }
+  # rxCondition() changes the text rxPrune() expands; look it up only when one is set (it parses the model)
+  .cnd <- if (length(.rxState$conditionLst) > 0L) digest::digest(rxCondition(object)) else ""
+  paste0(.md5, "##", tag, "##", paste(calcSens, collapse = ","), "##", .cnd)
+}
+
+# The expanded model is one long straight-line C function (megabytes for a model with several random
+# effects); gcc -O3 needs many minutes and GBs on it, -O1 a fraction, and it runs as fast.
+.rxAdjointCompile <- function(text) {
+  .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+  on.exit(options(.op), add = TRUE)
+  rxode2::rxode2(text)
+}
 
 #' Build (and cache) the compiled adjoint-expansion model for rk4s
 #'
@@ -1303,14 +1984,13 @@
 #' @keywords internal
 .rxAdjointModel <- function(object, calcSens, stiff = FALSE) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
-  .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
-  .key <- paste0(.txt, "\n##adj", if (isTRUE(stiff)) "S" else "", "##", paste(calcSens, collapse = ","))
+  .key <- .rxAdjointModelKey(object, paste0("adj", if (isTRUE(stiff)) "S" else ""), calcSens)
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (!is.null(.hit)) {
     return(.hit)
   }
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
-  .ret <- list(model = rxode2::rxode2(.ex$text), info = .ex)
+  .ret <- list(model = .rxAdjointCompile(.ex$text), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
@@ -1361,6 +2041,86 @@
   )
 }
 
+#' Dose cases the adjoint engine handles exactly (not exported)
+#'
+#' nlmixr2est reads this optional function to lift its stop-gap declines: each
+#' element is `TRUE` when the engine's gradient for that case matches the
+#' forward sensitivities (the case is gated in the tests of this package).
+#' @return named logical: `ss2` (an ss = 2 superposition dose), `lagSs` (an ss
+#'   dose into a compartment with a modeled `alag()`), `lagAddl` (`addl` doses
+#'   into a compartment with a modeled `alag()`: no defect was found, the
+#'   engine was right already; TRUE says so), `rateDurSs` (an ss infusion
+#'   with a modeled `rate()` / `dur()`), `etaRateDur` (an eta in a modeled
+#'   `rate()` / `dur()` of the tangent block), `etaDoseSs` (an eta in
+#'   `f()` / `alag()` of a steady-state bolus: the tangent states' copies of
+#'   the ss record are dosed in the same ss cycle), `etaLagInf` (an eta in
+#'   `alag()` of a fixed infusion: the tangent gets the start and the stop
+#'   record as boluses), `etaRateDurSs` (an eta in a modeled `rate()` /
+#'   `dur()` of a steady-state infusion: the tangent copies run in the same ss
+#'   cycle), `etaFixedRateF` (an eta in `f()` of a fixed-rate infusion: the
+#'   tangent gets the bolus `A F_k` at the moving stop; liblsodaadj only),
+#'   `etaFRateDur` (an eta in `f()` of a modeled-rate or modeled-duration
+#'   infusion, alone or together with an eta in the rate or duration;
+#'   liblsodaadj only), `lagSsInfOneStep` (a steady-state infusion into a
+#'   compartment with a modeled `alag()`, one-step methods), `ss2LagOneStep`
+#'   (an ss = 2 bolus with a modeled `alag()`, and with a modeled `f()`,
+#'   one-step methods), `tangentCopiesOneStep` (the tangent copies of a moving
+#'   infusion window: net-zero, stop-only and over the source's window, and
+#'   the grouped ss infusion on `dop853s`; one-step methods), `tangentCopiesRadau`
+#'   (`radauiia5s` transposes those jumps through df/dy at the start of the step, exact on a
+#'   nonlinear model), `etaLagInfRetrans`
+#'   (an eta in `alag()` of a fixed infusion when the table is translated again by
+#'   a model that declares the split: the bolus copies are not doubled),
+#'   `etaFRateDurTied` (stops of the tangent copies of one window that close within
+#'   rounding are one time), `rateDurSsStiff` (a steady-state infusion with a modeled `rate()` / `dur()` on the stiff
+#'   one-step methods `ros4s` and `radauiia5s`, which refused it before), `etaRateDurSs2` (an eta in a modeled
+#'   `rate()` / `dur()` of an `ss = 2` infusion: the tangent states were right already, the
+#'   seeded sweep refused the record; the added regimen's own steady state is
+#'   superposed on the state, so the costate before the dose passes unchanged and
+#'   the added part is transposed as the `ss = 1` window; first-order gradients
+#'   only, the pair rows stay NA as for any `ss = 2` dose with a direction in a
+#'   dosing modifier); `etaRateDurSs` is for `ss = 1`,
+#'   `ssInfusionThreads` (the sensitivities of a steady-state infusion with an eta
+#'   in its rate or duration do not depend on the number of threads), `cmtOff`
+#'   (compartment-off / on and EVID 7 records have first-order and pair rows),
+#'   `sweepMultFdep` (the sweep reverses a multiply record on a compartment whose `f()` reads a direction),
+#'   `lagSsClassic` (an `ss = 1` / `ss = 2` dose in classic EVID form into a
+#'   compartment with a modeled `alag()`: the whole record lands at its lagged
+#'   time and has its lag term; `liblsodaadj` and the one-step methods),
+#'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
+#'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
+#'   only a direction the solve carries: a tangent a pruned layout drops is zero)
+#' @noRd
+.rxAdjointDoseFixes <- function() {
+  c(
+    ss2 = TRUE,
+    sweepMultFdep = TRUE,
+    lagSs = TRUE,
+    lagAddl = TRUE,
+    rateDurSs = TRUE,
+    etaRateDur = TRUE,
+    etaDoseSs = TRUE,
+    etaLagInf = TRUE,
+    etaRateDurSs = TRUE,
+    etaFixedRateF = TRUE,
+    etaFRateDur = TRUE,
+    lagSsInfOneStep = TRUE,
+    ss2LagOneStep = TRUE,
+    tangentCopiesOneStep = TRUE,
+    tangentCopiesRadau = TRUE,
+    etaLagInfRetrans = TRUE,
+    etaFRateDurTied = TRUE,
+    etaRateDurSs2 = TRUE,
+    ssInfusionThreads = TRUE,
+    cmtOff = TRUE,
+    rateDurSsStiff = TRUE,
+    lagSsClassic = TRUE,
+    lagSsInf = TRUE,
+    sweepLagPairs = TRUE
+  )
+}
+
 #' Does an adjoint (`s`) solve method require the stiff analytic Jacobian?
 #'
 #' @param method adjoint method name(s) -- a single name, a composite vector
@@ -1383,10 +2143,9 @@
 #' method, and drops the internal `rx__adj*` lhs, returning the full-trajectory
 #' `rx__sens_<state>_BY_<param>__` columns.  The stiff analytic Jacobian is
 #' emitted into the expansion automatically, inferred from `method`.  For a
-#' model with `delay()`, the delayed-state term of the adjoint is first order
-#' in the step size whatever the method's order, and an adaptive method's
-#' error control does not limit it: cap the step with `hmax` (or use a
-#' fixed-step method with a small `hmin`) for accurate sensitivities.  Where
+#' model with `delay()`, the adjoint is the exact transpose of the steps'
+#' history lookups and the steps land on the delay breakpoints;
+#' `"liblsodaadj"` does not support `delay()`.  Where
 #' the state sits at an equilibrium while its sensitivity does not (eg an
 #' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
 #' error control does not see the sensitivity either: `"liblsodaadj"` then
@@ -1446,12 +2205,11 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
-  .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
-  .key <- paste0(.txt, "\n##adjSeed", if (.stiff) "S" else "", "##", paste(calcSens, collapse = ","))
+  .key <- .rxAdjointModelKey(object, paste0("adjSeed", if (.stiff) "S" else ""), calcSens)
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
-    .hit <- list(model = rxode2::rxode2(.ex$text), np = .ex$np)
+    .hit <- list(model = .rxAdjointCompile(.ex$text), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
   .r <- .rxAdjointSeeded(
@@ -1477,12 +2235,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' and all of them are compiled as host C into one library whose units export
 #' `kset`/`kcall`; the reverse sweep calls these instead of the companions.
 #' @param object the solve's model (its parameters lead)
-#' @param specs named list of `list(text, quad = NULL, full = NULL)`: `text`
-#'   a companion text (`vjpText`, `pairXText`, or the output-only text of role `out`);
+#' @param specs named list of `list(text, quad = NULL)`: `text`
+#'   a companion text (`vjpText` or `pairXText`);
 #'   `quad` (1-based) keeps only those quadratures (a set whose other quadratures are not
-#'   read); `full` (the full companion's state names) marks a compact text whose states are a
-#'   subset of the full layout: the kernel then carries `map`, each of its states' 0-based
-#'   full position
+#'   read)
 #' @return named list of kernels (`fns`, `npar`, `nh`, `n`, `quad`, `hz` the structurally zero
 #'   packed Hessian entries, 0-based; NULL for one that cannot be device code)
 #' @noRd
@@ -1552,8 +2308,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       },
       nh = length(.hn),
       hz = .hz,
-      use = .use,
-      full = .sp$full
+      use = .use
     )
   }
   .sp <- lapply(specs, .split)
@@ -1653,7 +2408,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .b <- list(
     dll = .dll,
     u = .u,
-    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full")]),
+    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use")]),
     qd = lapply(specs, function(.x) if (!is.null(.x$quad)) as.integer(.x$quad))
   )
   assign(.key, .b, envir = .rxAdjointKernelCache)
@@ -1812,11 +2567,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         .sym(.x$ker, "kctx"),
         .sym(.x$ker, "kcallc")
       )
-      # a compact text (`full`: the full companion's states): each kernel state's full position
-      .mp <- if (length(.s$full)) match(.x$ker$st, .s$full) - 1L
-      if (anyNA(.mp)) {
-        .mp <- NULL
-      }
       list(
         fns = .fns,
         npar = length(.par),
@@ -1824,9 +2574,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         n = .x$ker$neq,
         quad = .q,
         hz = .s$hz,
-        use = .s$use,
-        map = .mp,
-        nFull = if (!is.null(.mp)) length(.s$full)
+        use = .s$use
       )
     },
     b$u,
@@ -1855,8 +2603,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' Register the lean adjoint pieces for the solves that follow
 #'
 #' @param vjpPairX x-only pair companion (`.rxAdjointVjpModel()` of `pairXText`), or NULL
-#' @param kernels `list(lean = , pairX = , out = )` (an `out` kernel may carry
-#'   `map`: its compact layout's full companion states, 0-based) from `.rxAdjointKernels()`; NULL
+#' @param kernels `list(lean = , pairX = )` from `.rxAdjointKernels()`; NULL
 #'   entries are left unset
 #' @return a function that unregisters them
 #' @noRd
@@ -1888,9 +2635,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (is.null(.kk)) {
       next
     }
-    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out,
-    # 3 leanK (a lean text with several costate columns)
-    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK")) - 1L
+    # kernel roles (0-based, adjSeed.h rk4sAdjSt::kern): 0 lean, 1 pairX
+    .wi <- match(names(kernels)[.w], c("lean", "pairX")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
     }
@@ -1899,15 +2645,18 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .hz <- c(length(.kk$hz), .kk$hz)
     # then the model parameters it reads (none listed: all)
     .us <- if (!is.null(.kk$use)) c(length(.kk$use), .kk$use)
-    # then optionally (role out) the compact layout: the full companion state of each kernel
-    # state, 0-based, and the full companion's state count (a use segment of -1 when none
-    # precedes it); without the count the map is not used
-    .mp <- if (!is.null(.kk$map) && !is.null(.kk$nFull)) c(if (is.null(.us)) -1L, length(.kk$map), .kk$map, .kk$nFull)
-    .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
+    .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us)))
     .ws <- c(.ws, .wi)
   }
   .ok <- TRUE
   .undo
+}
+
+## the adjoint methods whose engine is a one-step discrete one (every adjoint code but liblsodaadj and the CVODES ones)
+.rxAdjointOneStepMethods <- function() {
+  .t <- odeMethodToInt(NULL)
+  .a <- names(.t)[.t >= 200L]
+  .a[!(.a == "liblsodaadj" | startsWith(.a, "cvode"))]
 }
 
 #' Seeded scalar adjoint (one reverse sweep per subject)
@@ -1944,10 +2693,12 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   (subjects x pairs `a <= b`, row-major upper triangle), the sum over
 #'   reverse stages of `W_a' H W_b`, with `H` the `(y, hvp)` Hessian of the
 #'   stage costate times the right-hand side and `W_d` the tangent along `d`;
-#'   with companion outputs also `pairJdot` and, given `outSeed` (per subject
-#'   `nObs x nOut`), `pairOut`.  A subject whose pairs need event,
-#'   initial-condition, steady-state or `delay()` terms (a dosing modifier or
-#'   initial value reading an `hvp` parameter) gets `NaN`.  `hess = TRUE` takes
+#'   with `passes`, given `outSeed` (per subject `nObs x nOut`), also
+#'   `pairOut`.  With `liblsodaadj` the pair
+#'   terms of doses, dosing modifiers and steady states are included; the caller
+#'   must dose the tangent states as well (a tangent state that should jump and
+#'   does not gives wrong pair rows).  Records and engines without these terms
+#'   give `NaN`.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
 #'   Hessian (one call per stage).
 #' @param passes optional K-set route: a list of backward passes over ONE
@@ -1960,7 +2711,11 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @param vjpPairX companion from `pairXText` (x-only VJP plus scalar
 #'   Hessian over the leading `hess` states): the pair set's stages whose
 #'   costate is zero beyond those states use it.
-#' @param jac list(model, row, col): the Jacobian companion (`jacComp`), the small-block reversal of `"liblsodaadj"`
+#' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
+#'   `"liblsodaadj"`
+#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` with every state (its sensitivity
+#'   states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
+#'   rows whose tangents are the model's own sensitivity states; `np` is then 0 and a cover has one column per state.
 #' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
 #'   integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
 #'   model (-1: none), `par` the 0-based parameter index of each eta.  A subject that has steps transposed as
@@ -1976,7 +2731,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   sweep, or a subject whose records are all at the first time) and `nObs`
 #'   (observations the engine passed to the seed callback, `-1` if none);
 #'   with `vjp` also `vjpUsed` (subjects reversed through the companion), with
-#'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`; with `"liblsodaadj"` also `info`, a matrix
+#'   `pairs` also `pair` and, as available, `pairOut`; with `"liblsodaadj"` also `info`, a matrix
 #'   with one row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most
 #'   negative h J_cc over the executed steps, the check's statistic, its threshold, and 1 when the subject was
 #'   flagged or could not be verified, 2 when `check = FALSE` returned its unverified values.
@@ -2020,8 +2775,13 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   vjpLean = NULL,
   vjpPairX = NULL,
   jac = NULL,
-  check = NULL
+  check = NULL,
+  allBase = FALSE
 ) {
+  if (isTRUE(allBase)) {
+    .Call(`_rxode2_rxAdjAllBaseSet`, TRUE, PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjAllBaseSet`, FALSE, PACKAGE = "rxode2"), add = TRUE)
+  }
   if (isFALSE(check)) {
     .Call(`_rxode2_rxAdjLsCheckSet`, FALSE, NULL, PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjLsCheckSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)
@@ -2032,6 +2792,12 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   # jac: list(model, row, col), the Jacobian companion of `jacComp`: the small-block reversal of liblsodaadj
   if (!is.null(jac)) {
+    # a companion that emits identical Jacobian expressions once has fewer states than entries: `val` maps them
+    # (the second-derivative states, jac$h2, follow the Jacobian ones)
+    .nH2 <- if (length(jac$h2$val)) max(jac$h2$val) + 1L else 0L
+    if (is.null(jac$val) && length(rxModelVars(jac$model)$state) - length(jac$row) - .nH2 <= max(jac$row, 0L)) {
+      stop("`jac` needs `val` (`jacComp$val`): its companion shares identical Jacobian expressions", call. = FALSE)
+    }
     .Call(
       `_rxode2_rxAdjJacSetModel`,
       rxModelVars(jac$model)$trans,
@@ -2041,6 +2807,25 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       PACKAGE = "rxode2"
     )
     on.exit(.Call(`_rxode2_rxAdjJacSetModel`, NULL, 0L, integer(0), integer(0), PACKAGE = "rxode2"), add = TRUE)
+    # its entries' states and second-derivative block (`jacComp$val`, `jacComp$h2`)
+    .h <- jac$h2
+    .Call(
+      `_rxode2_rxAdjJac2SetModel`,
+      as.integer(jac$val),
+      if (length(.h$row)) as.integer(rbind(.h$row, .h$u, .h$r, .h$val)) else integer(0),
+      # 2: the bioavailabilities' rows are in the table (a bolus's term is formed); 3: every dosing modifier's
+      as.integer(c(
+        if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L),
+        if (isTRUE(.h$depMove)) {
+          3L
+        } else if (isTRUE(.h$depBolus)) {
+          2L
+        } else {
+          any(.h$dep)
+        }
+      )),
+      PACKAGE = "rxode2"
+    )
   }
   .one <- function(x) if (is.data.frame(x) || !is.list(x)) list(as.matrix(x)) else lapply(x, as.matrix)
   if (!is.null(passes)) {
@@ -2051,7 +2836,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   # the engine only checks each cover's length: a transposed cover would pass
   .st <- rxModelVars(object)$state
-  .nBase <- sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
   .allCov <- if (is.null(passes)) cover else unlist(unlist(passes, recursive = FALSE), recursive = FALSE)
   if (any(vapply(.allCov, ncol, integer(1)) != .nBase)) {
     stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
@@ -2109,7 +2894,26 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .seed <- NULL
   if (!is.null(pairs)) {
-    .tan <- pairs$tan
+    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures:
+    # the pair rows would be NaN
+    .meth <- .dots$method
+    if (
+      is.character(.meth) &&
+        length(.meth) == 1L &&
+        .meth %in% .rxAdjointOneStepMethods() &&
+        length(pairs$par) > 0L # (output seeds without directions: the one-step engines form their covers)
+    ) {
+      stop(
+        sprintf(
+          paste0(
+            "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\""
+          ),
+          .meth
+        ),
+        call. = FALSE
+      )
+    }
+    .tan <- if (is.null(pairs$tan)) integer(0) else pairs$tan
     if (!is.matrix(.tan)) {
       .tan <- matrix(.tan, nrow = length(pairs$par))
     }
@@ -2121,7 +2925,22 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       sum(startsWith(.vs, "rx__ojvO_")),
       isTRUE(pairs$hess) && any(startsWith(.vs, "rx__hessO_"))
     ))
-    if (!is.null(pairs$outSeed)) {
+    # pairs$all (a Jacobian companion with a second-derivative block): a pair row for every set of every pass;
+    # pairs$outSeed then holds the output seeds like `passes` (per pass, per set, per subject)
+    if (isTRUE(pairs$all)) {
+      # pairs$seedCover: the output seeds also give their cover (added to the set's cover)
+      # (no second-derivative block: no parameters or outputs, not a length-1 vector recycled over all three)
+      .dim[2:4] <- as.integer(c(
+        if (length(jac$h2$nh)) jac$h2$nh else 0L,
+        if (length(jac$h2$nOutAll)) jac$h2$nOutAll else 0L,
+        if (isTRUE(pairs$seedCover)) 2L else 0L
+      ))
+      .seed <- if (!is.null(pairs$outSeed)) {
+        as.double(unlist(lapply(unlist(pairs$outSeed, recursive = FALSE), function(.s) {
+          lapply(.one(.s), function(m) as.vector(t(m)))
+        })))
+      }
+    } else if (!is.null(pairs$outSeed)) {
       .os <- .one(pairs$outSeed)
       if (
         length(.os) != length(cover) ||
@@ -2141,12 +2960,18 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       as.integer(pairs$par),
       .dim,
       length(cover),
-      .nObs,
-      .seed,
       PACKAGE = "rxode2"
     )
     .pairGot <- FALSE
     on.exit(if (!.pairGot) .Call(`_rxode2_rxAdjPairFixedGet`, PACKAGE = "rxode2"), add = TRUE)
+  }
+  # jac$blk (blocks x companion base states, 0-based, -1 none): the base states that repeat the model states' layout
+  # (the eta tangents); the sweep then carries adjoints of the model states alone
+  if (!is.null(jac$blk)) {
+    .blk <- as.matrix(jac$blk)
+    storage.mode(.blk) <- "integer"
+    .Call(`_rxode2_rxAdjBlkSet`, .blk, PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjBlkSet`, NULL, PACKAGE = "rxode2"), add = TRUE)
   }
   .flat <- function(l) as.double(unlist(lapply(l, function(m) as.vector(t(m)))))
   if (!is.null(passes)) {
@@ -2154,6 +2979,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (!is.null(pairs)) {
       .pp <- if (is.null(pairs$set)) c(0L, 0L) else as.integer(pairs$set)
       .ps[.pp[1] + 1L] <- .pp[2]
+      if (isTRUE(pairs$all)) .ps[] <- -2L
     }
     .Call(
       `_rxode2_rxAdjSeedKFixedSet`,
@@ -2179,6 +3005,15 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         t(matrix(.g[(.ko[.p] + .k - 1L) * .sz + seq_len(.sz)], as.integer(np), .nsub))
       })
     })
+    # pairs$all: per pass and set, subjects x pairs (a <= b, row-major upper triangle)
+    .npr <- length(.r$pairK) / (.nsub * sum(lengths(passes)))
+    .r$pairK <- if (isTRUE(pairs$all) && .npr >= 1) {
+      lapply(seq_along(passes), function(.p) {
+        lapply(seq_along(passes[[.p]]), function(.k) {
+          t(matrix(.r$pairK[(.ko[.p] + .k - 1L) * .nsub * .npr + seq_len(.nsub * .npr)], .npr, .nsub))
+        })
+      })
+    }
     if (!is.null(vjp)) {
       .r$vjpUsed <- .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
     }
@@ -2205,55 +3040,23 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .pg <- .Call(`_rxode2_rxAdjPairFixedGet`, PACKAGE = "rxode2")
     .pairGot <- TRUE
     .ret$pair <- .pg$pair
-    if (!is.null(.pg$pairOut)) {
-      .ret$pairOut <- .pg$pairOut
-    }
-    if (!is.null(.pg$jdot)) {
-      .nc <- .dim[3] * length(pairs$par)
-      .ret$pairJdot <- lapply(.pg$jdot, function(.v) matrix(.v, ncol = .nc, byrow = TRUE))
-    }
   }
   .ret
 }
 
-#' Continuous seeded adjoint: switch and tolerance of its backward
+#' Select the plain solvers' step control for the one-step 's' methods
 #'
-#' While on, a seeded solve (`.rxAdjointSeeded()`) of an adjoint expansion runs the
-#' solver the user chose, unchanged, and reverses it with the continuous adjoint
-#' `lambda' = -J(y)^T lambda`, `mu' = -F_p(y)^T lambda`: the solver's accepted steps are
-#' recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-#' interpolation of the accepted step points of every other solver; ros6, iiic6 and
-#' radauiia5 take steps too long for it and decline) and one explicit
-#' backward march walks them.  The gradient is that of the true objective to the
-#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
-#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
-#' a reset time decline the subject with one message.  With the switch off the
-#' expansion is solved forward only, as before.
-#'
-#' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
-#' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
-#' step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.
-#'
-#' @param mode `1` on, `0` off, `NULL` keep
-#' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
-#' @param quadErr `1` controls the backward step size by the parameter quadrature (the
-#'   gradient), `0` by the costate; `NA` keeps
-#' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
-#'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
-#'   forward tolerance); `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`
-#' @author Matthew L. Fidler
-#' @export
+#' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
+#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
+#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal
+#'   runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover
+#'   sets); `2` also drops dop853s' stability cap (tests only).  `FALSE` (default) keeps every driver and every sum
+#'   as it was (identical results); `NULL` only reports.
+#' @return the previous setting
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
-  .Call(
-    `_rxode2_rxContAdj`,
-    if (is.null(mode)) NULL else as.integer(mode),
-    as.double(tolFac),
-    as.integer(quadErr),
-    as.double(decTol),
-    PACKAGE = "rxode2"
-  )
+#' @noRd
+.rxOneStepCtl <- function(on = NULL) {
+  .Call(`_rxode2_rxOneStepCtl`, if (is.null(on)) NULL else as.integer(on), PACKAGE = "rxode2")
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
@@ -2284,8 +3087,22 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   # a time- or dose-relative function (tad0(), dosenum(), lag(), ...) reads the
   # clock or other records, so it counts as reading time
   .timeFuns <- c(.rxToSEDualVarFunction, "lag", "lead", "diff", "lag0", "lead0", "diff0", "first", "last")
+  # a subscripted parameter such as ETA[4] is the model parameter "ETA[4]", not
+  # the unknown name ETA
+  .names <- function(.x) {
+    if (is.name(.x)) {
+      return(if (nzchar(as.character(.x))) as.character(.x) else character(0))
+    }
+    if (!is.call(.x)) {
+      return(character(0))
+    }
+    if (identical(.x[[1L]], as.name("[")) && length(.x) == 3L && is.name(.x[[2L]]) && is.numeric(.x[[3L]])) {
+      return(sprintf("%s[%d]", as.character(.x[[2L]]), as.integer(.x[[3L]])))
+    }
+    unlist(lapply(as.list(.x)[-1L], .names), use.names = FALSE)
+  }
   .vars <- function(.x) {
-    c(all.vars(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
+    c(.names(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
   }
   .def <- new.env(parent = emptyenv()) # name -> variables it reads
   .roots <- list(dur = character(0), rate = character(0))
@@ -2362,26 +3179,24 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   )
 }
 
-#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
-#'
-#' Called for an expanded adjoint model solved with an adjoint method.
+#' The modeled kinds a solve re-reads that can change during an infusion
 #'
 #' @param object the model
 #' @param events the event data
 #' @param ctl the solving control
-#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
-#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
-#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @return the kinds (`"dur"`, `"rate"`) the data request, the solve re-reads
+#'   (`durAtDoseTime = FALSE` / `rateAtDoseTime = FALSE`) and whose value can
+#'   change during an infusion; `character(0)` for none
 #' @noRd
 #' @author Matthew L. Fidler
-.rxAdjointAssertReread <- function(object, events, ctl) {
+.rxRereadBadKinds <- function(object, events, ctl) {
   # all = TRUE keeps the covariates an imported event table hides but solves with
   .evDf <- tryCatch(
     if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events),
     error = function(e) NULL
   )
   if (is.null(.evDf)) {
-    return(invisible(NULL))
+    return(character(0))
   }
   # event columns are matched without case, as etTrans() does
   .col <- function(.nm, .def) {
@@ -2403,9 +3218,25 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (!isTRUE(ctl$rateAtDoseTime) && any(.dose & .rate == -1)) "rate"
   )
   if (length(.kinds) == 0L) {
-    return(invisible(NULL))
+    return(character(0))
   }
-  .bad <- .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+  .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+}
+
+#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
+#'
+#' Called for an expanded adjoint model solved with an adjoint method.
+#'
+#' @param object the model
+#' @param events the event data
+#' @param ctl the solving control
+#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
+#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
+#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @noRd
+#' @author Matthew L. Fidler
+.rxAdjointAssertReread <- function(object, events, ctl) {
+  .bad <- .rxRereadBadKinds(object, events, ctl)
   if (length(.bad) > 0L) {
     stop(
       sprintf(
@@ -2413,9 +3244,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
           "adjoint sensitivities do not support a modeled %s() that can change during ",
           "an infusion (it reads time, a state, newind, a covariate or a statement ",
           "that does) while %s re-reads it at each data record, as the ",
-          "adjoint reads it at the dose; set %s, or for forward sensitivities ",
-          "build the model with rxode2(model, calcSens = <parameters>) and solve it ",
-          "with a non-adjoint method"
+          "adjoint reads it at the dose; set %s (forward sensitivities also keep ",
+          "it at the dose, see rxControl())"
         ),
         paste(.bad, collapse = "() and "),
         paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),
@@ -2425,4 +3255,72 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     )
   }
   invisible(NULL)
+}
+
+#' Do the one-step adjoint engines form the covers of output seeds?
+#'
+#' The one-step engines (`"dop853s"`, `"ros4s"`, `"radauiia5s"`, ...) take the K sets of a seeded sweep as output seeds
+#' (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`) like `"liblsodaadj"`: the cover and the explicit
+#' terms of each set are formed from the Jacobian companion's output gradients.  A caller that seeds outputs
+#' (nlmixr2est's `adjointGrad`) checks for this function.
+#' @return `TRUE`
+#' @keywords internal
+#' @noRd
+.rxAdjointOneStepOutputSeeds <- function() TRUE
+
+#' The one-step and liblsoda adjoint methods next to the plain solvers they reverse
+#'
+#' For the rule that the solver the user chooses is the one that runs forward and backward: an adjoint
+#' solve of `method = "dop853"` is `"dop853s"`, and so on (`"liblsoda"` is `"liblsodaadj"`).  One row per
+#' adjoint method whose plain solver exists.
+#' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
+#'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
+#'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
+#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
+#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
+#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
+#'   predicted step is carried across intervals, not the plain solver's controller;
+#'   `"own"`: liblsoda's own steps)
+#' @keywords internal
+#' @noRd
+.rxAdjointMethodMap <- function() {
+  .t <- odeMethodToInt(NULL)
+  .n <- names(.t)
+  .a <- .n[.t >= 200L]
+  .p <- ifelse(.a == "liblsodaadj", "liblsoda", sub("s$", "", .a))
+  .k <- .p %in% .n[.t < 200L]
+  .a <- .a[.k]
+  .p <- .p[.k]
+  .code <- as.integer(.t[.a])
+  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53", "radauiia5")
+  data.frame(
+    method = .p,
+    adjoint = .a,
+    code = .code,
+    exact = TRUE,
+    stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
+    companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
+    steps = ifelse(
+      .p == "dop853",
+      "plain",
+      ifelse(.p == "ros4", "embedded", ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried")))
+    ),
+    stringsAsFactors = FALSE
+  )
+}
+
+#' How a model uses the dose history, from the flags the parser saved
+#'
+#' `reads`: the `doseHist` flag, a read that moves with every dose (`tad()`, `tlast()`, `podo()`, `dosenum()`,
+#' `transit()`, ...; not `tafd()` or `tfirst()`).  `moves`: the model changes the history itself, pushing doses
+#' (the `evid_` flag) or delaying them with `alag()` (the `propAlag` bit, 4, of `stateProp`).
+#' @param mv the model variables, `rxModelVars()`
+#' @return a list of two logicals, `reads` and `moves`
+#' @noRd
+.rxAdjointDoseHist <- function(mv) {
+  .flag <- function(n) isTRUE(unname(mv$flags[n]) > 0L)
+  list(
+    reads = .flag("doseHist"),
+    moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
+  )
 }

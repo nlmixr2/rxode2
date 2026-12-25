@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 #include <unordered_set>
+#include <mutex>
+#include <map>
 #include <algorithm>  // std::stable_sort in sortIds()
 #include <numeric>    // std::iota in sortIds()
 #include <sys/stat.h>
@@ -45,6 +47,7 @@
 #include "rxode2_altrep.h"
 #include "rxode2_df.h"
 #include "rxProtect.h"
+#include "rxLsodaLay.h"
 #include "../inst/include/rxMemoryCalc.h"
 #include "rxSbufFormat.h"
 #define _(String) (String)
@@ -216,23 +219,22 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
-bool rkContModeOn(void);   // the continuous adjoint (contadj.h)
-bool rkContSeeded(void);
-// a seeded solve on the continuous engine: it reverses an expansion without output slots on whichever
-// solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)
-static inline bool rxAdjContSolve(int method) { return method < 200 && rkContModeOn() && rkContSeeded(); }
+bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
 // the methods whose seeded engine reverses an expansion without output slots
-// (a seeded solve: the continuous engine, and every discrete method but the Adams-Bashforth and CVODES ones)
+// (a seeded solve on every discrete method but the Adams-Bashforth one)
 static inline bool rxAdjEngineSlotless(int method) {
-  return rxAdjContSolve(method) || (method >= 200 && method != 208 && method != 221 && rkContSeeded());
+  return method >= 200 && method != 208 && rxAdjSeedActive();
 }
-// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
-// a seeded continuous-adjoint solve
+// .rxAdjointSeeded(allBase = TRUE): a plain model (its sensitivity states included) solved by liblsodaadj with every
+// state a recorded base state, the layout a caller of rxode2AdjLayoutSwap gives from C
+static bool _rxAdjAllBase = false;
+extern "C" SEXP _rxode2_rxAdjAllBaseSet(SEXP on) { _rxAdjAllBase = Rf_asLogical(on) == TRUE; return R_NilValue; }
+// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods
 static inline bool rxAdjLayoutMethod(int method) {
   static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
-  if (rxAdjContSolve(method)) return true;
   for (int c : codes) if (c == method) return true;
   return false;
 }
@@ -1141,6 +1143,8 @@ List rxModelVars_character(const RObject &obj){
 List rxModelVars_list(const RObject &obj) {
   bool params=false, lhs=false, state=false, trans=false, ini=false, model=false, md5=false, dfdy=false;
   List lobj  = asList(obj, "rxModelVars_list");
+  // An unnamed list (eg list()) has no names to convert; Rcpp aborts on it
+  if (!lobj.hasAttribute("names")) return rxModelVars_lastChance(obj);
   CharacterVector nobj = lobj.names();
   // create a blank and then copy everthing over.  to return a valid
   // object need at least params, lhs, state, trans, ini, model, md5,
@@ -1838,6 +1842,35 @@ extern "C" SEXP _rxTestThreadIdSlots(SEXP ptrs) {
   INTEGER(ret)[1] = b;
   return ret;
 }
+// Test hooks: rxode2AdjCheckSet() and rxode2AdjCheckStat() called through the pointer table's slots 138 and 139, as a
+// package linking to rxode2 calls them.  Set: tan (nE x nB, column-major) and par, or both NULL to clear the check
+// information.  Stat: list(n = the subjects that needed the check, status = the per-subject outcome).
+extern "C" SEXP _rxTestAdjCheckSet(SEXP ptrs, SEXP tan, SEXP par) {
+  void (*set)(const int *, const int *, int, int) = (void (*)(const int *, const int *, int, int)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 138));
+  if (Rf_isNull(tan) || Rf_isNull(par)) {
+    set(NULL, NULL, 0, 0);
+  } else {
+    const int nE = Rf_length(par);
+    set(INTEGER(tan), INTEGER(par), nE, nE > 0 ? Rf_length(tan) / nE : 0);
+  }
+  return R_NilValue;
+}
+extern "C" SEXP _rxTestAdjCheckStat(SEXP ptrs, SEXP nsub) {
+  int (*stat)(int, int *) = (int (*)(int, int *)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 139));
+  const int n = Rf_asInteger(nsub);
+  rxProtect rx_protect;
+  SEXP st = rx_protect.protect(Rf_allocVector(INTSXP, n > 0 ? n : 0));
+  SEXP nn = rx_protect.protect(Rf_allocVector(INTSXP, 1));
+  INTEGER(nn)[0] = stat(n, INTEGER(st));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(ret, 0, nn);
+  SET_VECTOR_ELT(ret, 1, st);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("n"));
+  SET_STRING_ELT(nm, 1, Rf_mkChar("status"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
+}
 // This thread's id: the external driver's override, else OpenMP's.  The
 // override is thread_local in a dlopen()ed library, so each read calls
 // __tls_get_addr, which glibc can send down its slow path for the rest of the
@@ -1988,6 +2021,8 @@ extern "C" double *rxode2IndLinCmtIni(rx_solving_options_ind *ind) {
   return ind->linCmtIni;
 }
 
+extern thread_local double *rxPeerLhsTls;
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
@@ -2060,7 +2095,8 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
     ind->timeThread = _globals.timeThread + rx->maxAllTimes*t;
   }
   ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*t;
-  ind->lhs = _globals.glhs+op->nlhs*t;
+  // a peer wider than the pool is solved on its own lhs row (ind_solve_peer(), par_solve.cpp)
+  ind->lhs = rxPeerLhsTls != NULL ? rxPeerLhsTls : _globals.glhs+op->nlhs*t;
   rxSubjConstPoint(ind, rx->nSubjConst, t);
   // Point the individual's tolerance arrays at the current thread's
   // slice.  iniSubject() will then multiply them by ind->tolFactor to
@@ -2094,6 +2130,7 @@ extern "C" int rxModelTimeDep = 1;
 // the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
 // 1 until a solve sets it, so updateSolve() keeps its push state then
 extern "C" int rxModelEvidPush = 1;
+extern "C" void rxLhsStoreReset(void);
 extern "C" int rxGpuSolveClaim(const char *key);
 extern "C" int rxGpuSolveSlots(void);
 extern "C" void rxGpuSolveOneThread(void);
@@ -2472,6 +2509,9 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->infDurOn = NULL;
   ind->infDurOnCap = 0;
   ind->infDurOnN = 0;
+  ind->infDurOnKey = 0;
+  ind->ssFOff = 0.0;
+  ind->ssFLag = 0;
   free(ind->esTlS);
   ind->esTlS = NULL;
   ind->esTlSCap = 0;
@@ -3385,6 +3425,7 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
     }
     arma::vec in = as<arma::vec>(sigmaLower);
     arma::vec lowerSigmaV = fillVec(in, sigma0.n_rows);
+    in = as<arma::vec>(sigmaUpper);
     arma::vec upperSigmaV = fillVec(in, sigma0.n_rows);
     if (rx->neps > 0) {
       std::copy(&lowerSigmaV[0], &lowerSigmaV[0] + rx->neps, _globals.gsigma);
@@ -4864,6 +4905,26 @@ static inline double rxHmaxMean(double mean, double ss, double n, double hmaxSd)
   return mean + hmaxSd*sqrt(ss/(n-1));
 }
 
+// A computed hmax (hmax=NA or NULL) comes from the observation spacing, which
+// can be far smaller than the longest stretch a solve covers in one call (a
+// record gap or a steady-state interval); keep the cap from spending more than
+// half of maxsteps there (#2494)
+static inline double rxHmaxFloor(double hmax, double maxSeg, int mxstep) {
+  if (hmax > 0.0 && mxstep > 0 && maxSeg > 0.0) {
+    double lo = 2.0*maxSeg/mxstep;
+    if (hmax < lo) return lo;
+  }
+  return hmax;
+}
+
+// The longest stretch one solve call covers: the gap from the record before,
+// or a dose's interval (its steady-state cycles)
+static inline void rxHmaxSeg(double *seg, bool hasPrev, double tPrev, double t,
+                             bool dose, double ii) {
+  if (hasPrev && t - tPrev > *seg) *seg = t - tPrev;
+  if (dose && R_FINITE(ii) && ii > *seg) *seg = ii;
+}
+
 // Loads *dst from the event table's `attr` attribute, 1-based (record,
 // linked) row pairs, stored as the offset from the record to its linked row
 static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
@@ -4902,7 +4963,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   rx_solving_options_ind* ind;
   double tmp, hmax1 = 0.0, hmax1m = 0.0, hmax1mo, hmax1s=0.0,
     hmax1n=0.0, hmax2 = 0.0, hmax2m = 0.0, hmax2mo, hmax2s=0.0,
-    hmax2n=0.0, tlast;
+    hmax2n=0.0, tlast, seg1 = 0.0, seg2 = 0.0;
   int i, j;
   unsigned int nsub = 0;
   unsigned int nobs = 0, ndoses = 0;
@@ -5355,6 +5416,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         } else if (hmax0 == 0.0) {
           curHmax = groupHmax1;
         }
+        if (doMean || hmax0 == 0.0) curHmax = rxHmaxFloor(curHmax, seg1, op->mxstep);
         if (groupNAll > rx->maxAllTimes) rx->maxAllTimes = groupNAll;
         for (int gid = 0; gid < curIds.size(); ++gid) {
           ind = &(rx->subjects[nsub]);
@@ -5414,10 +5476,14 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           groupHmax1s = 0.0;
           groupHmax1n = 0.0;
           groupHmax1 = 0.0;
+          seg1 = 0.0;
           tlast = NA_REAL;
         }
         _globals.gii[i] = datIi[i];
         _globals.gamt[i] = amt[i];
+        rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
+                  isDose(_globals.gevid[i]), datIi[i]);
+        if (seg1 > seg2) seg2 = seg1;
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
           ndoses++;
@@ -5471,7 +5537,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       rx->nevid9 = nevid9;
       rx->nknot = nknot;
       if (doMean || hmax0 == 0.0){
-        op->hmax2 = hmax2;
+        op->hmax2 = rxHmaxFloor(hmax2, seg2, op->mxstep);
       } else {
         op->hmax2 = hmax0;
       }
@@ -5508,6 +5574,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
             } else {
               ind->HMAX = hmax0;
             }
+            if (doMean || hmax0 == 0.0) ind->HMAX = rxHmaxFloor(ind->HMAX, seg1, op->mxstep);
             ind = &(rx->subjects[nsub]);
             setupRxInd(ind, 1);
           }
@@ -5532,6 +5599,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           hmax1s=0.0;
           hmax1n=0.0;
           hmax1 = 0.0;
+          seg1 = 0.0;
           lastId=id[i];
           j=i;
           ind->ndoses=0;
@@ -5543,6 +5611,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         // Create index
         _globals.gii[i] = datIi[i];
         _globals.gamt[i] = amt[i];
+        rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
+                  isDose(_globals.gevid[i]), datIi[i]);
+        if (seg1 > seg2) seg2 = seg1;
 
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
@@ -5608,7 +5679,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         curcovi += ind->n_all_times;
       }
       if (doMean || hmax0 == 0.0){
-        op->hmax2 = hmax2;
+        op->hmax2 = rxHmaxFloor(hmax2, seg2, op->mxstep);
       } else {
         op->hmax2 = hmax0;
       }
@@ -5622,6 +5693,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       } else {
         ind->HMAX = hmax0;
       }
+      if (doMean || hmax0 == 0.0) ind->HMAX = rxHmaxFloor(ind->HMAX, seg1, op->mxstep);
     }
   }
   if (!rxSplineCovSetup(rx, rx->nsub)) {
@@ -5839,7 +5911,8 @@ extern "C" SEXP _rxode2_rxClearActiveParLoader(void) {
 typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 #define RX_MAX_DYDT_FORCE 32
 static t_rxDydtForce _rxDydtForce[RX_MAX_DYDT_FORCE] = {NULL};
-static int _rxNDydtForce = 0;
+extern "C" int rxNDydtForceG = 0; // read directly by approx.cpp; generated models read it through rxDydtForceNPtr()
+#define _rxNDydtForce rxNDydtForceG
 
 extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
   if (cb == NULL) return;
@@ -5851,6 +5924,10 @@ extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
 // methods' device code does not call them)
 extern "C" int rxDydtForceN(void) {
   return _rxNDydtForce;
+}
+
+extern "C" const int *rxDydtForceNPtr(void) {
+  return &_rxNDydtForce;
 }
 
 extern "C" SEXP _rxode2_rxDydtForceN(void) {
@@ -6623,6 +6700,82 @@ LogicalVector rxSolveSetup() {
 // to tell a live solve from a freed one.
 extern "C" int rxSolveIsSetup(void) { return _globals.alloc ? 1 : 0; }
 
+// rxLinCmtPropMask() from plain R API (no Rcpp conversion may throw from C)
+static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
+  if (numLin <= 0 || Rf_length(mv) <= RxMv_stateProp) return 0;
+  SEXP sp = VECTOR_ELT(mv, RxMv_stateProp);
+  if (TYPEOF(sp) != INTSXP) return 0;
+  int n = Rf_length(sp), mask = 0, nLin = numLin < 31 ? numLin : 31;
+  for (int c = 0; c < nLin; ++c) {
+    int i = linOffset + c;
+    if (i >= 0 && i < n && (INTEGER(sp)[i] & bits) != 0) mask |= (1 << c);
+  }
+  return mask;
+}
+
+// A peer's state count and linCmt() layout from its rxModelVars(); 0 if malformed
+typedef struct {
+  int neq, lin, sens, depot, carry;
+} rxPeerLayout;
+
+static inline int rxPeerReadLayout(SEXP mv, rxPeerLayout *pl) {
+  if (TYPEOF(mv) != VECSXP || Rf_length(mv) <= RxMv_flags) return 0;
+  SEXP state = VECTOR_ELT(mv, RxMv_state), flags = VECTOR_ELT(mv, RxMv_flags);
+  if (TYPEOF(state) != STRSXP || TYPEOF(flags) != INTSXP ||
+      Rf_length(flags) <= RxMvFlag_linCmtFlg) return 0;
+  pl->neq = Rf_length(state);
+  int lf = INTEGER(flags)[RxMvFlag_linCmtFlg];  // numSens*100 + numLin*10 + depot
+  pl->sens = lf / 100;
+  pl->lin = (lf - pl->sens * 100) / 10;
+  pl->depot = lf % 10;
+  pl->carry = (Rf_length(flags) > RxMvFlag_linCmtCarry) ? INTEGER(flags)[RxMvFlag_linCmtCarry] : 0;
+  return 1;
+}
+
+// A pure linCmt() installed model with carry states and a pure linCmt() peer that has none: the peer drops
+// exactly the carry states, which ind_solve() takes through the closed-form solve (indIsPureLinCmt(), #2257).
+static inline int rxPeerDropsCarryOnly(const rxPeerLayout *pl, int neq, rx_solving_options *op) {
+  return (op->linOffset == 0 && op->numLinCarry > 0 && pl->carry == 0 &&
+          op->neq == op->numLin + op->numLinSens + op->numLinCarry &&
+          pl->neq == pl->lin + pl->sens && neq == pl->neq) ? 1 : 0;
+}
+
+// Does a peer with linCmt() compartments have the installed model's exact layout?
+// (or, for a pure linCmt() model, its layout without the carry states)
+static inline int rxPeerLinCmtMatches(SEXP mv, const rxPeerLayout *pl, int neq,
+                                      rx_solving_options *op) {
+  const int dropC = rxPeerDropsCarryOnly(pl, neq, op);
+  if (pl->lin != op->numLin || pl->sens != op->numLinSens ||
+      pl->depot != op->depotLin) return 0;
+  if (!dropC && (pl->carry != op->numLinCarry || pl->neq != op->neq || neq != op->neq)) return 0;
+  int pOff = pl->neq - pl->lin - pl->sens - pl->carry;
+  if (pOff != op->linOffset) return 0;
+  return (rxPeerPropMask(mv, pOff, pl->lin, 4) == op->linCmtLagMask &&
+          rxPeerPropMask(mv, pOff, pl->lin, 1 | 2 | 4) == op->linCmtOriginMask) ? 1 : 0;
+}
+
+// Can a peer model (its rxModelVars() `mv`) be integrated through ind_solve()
+// at `neq` states on the current solve?  The per-subject linCmt() storage and
+// the drivers' ODE/linCmt split follow the installed model, so a peer with
+// linCmt() compartments must have its exact layout, and when the installed
+// model has them a pure-ODE peer is refused too (rxode2#2300).  For a solve
+// pool to ask when it registers a model; ind_solve() itself checks nothing.
+extern "C" int rxPeerSolvable(SEXP mv, int neq) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->op == NULL || rxSolveIsSetup() == 0) return 0;
+  rx_solving_options *op = rx->op;
+  rxPeerLayout pl;
+  if (!rxPeerReadLayout(mv, &pl)) return 0;
+  if (op->numLin <= 0 && pl.lin <= 0 && pl.sens <= 0 && pl.carry <= 0) {
+    return (pl.neq <= neq && neq <= op->neq) ? 1 : 0;
+  }
+  return rxPeerLinCmtMatches(mv, &pl, neq, op);
+}
+
+extern "C" SEXP _rxode2_rxPeerSolvable_(SEXP mv, SEXP neq) {
+  return Rf_ScalarLogical(rxPeerSolvable(mv, Rf_asInteger(neq)));
+}
+
 // This creates the final dataset from the currently solved object.
 // Most of this is a direct C call, but some items are done in C++
 List rxSolve_df(const RObject &obj,
@@ -7025,6 +7178,40 @@ static inline int rxSimMaxIndex(const char *mod, const char *fun) {
 
 extern "C" void rxSetSimIdx(int type, const int *idx, int n);
 
+// A chunked solve (R/rxOom.R) supplies the pre-drawn etas through `params` with
+// no `omega`; `.oomOmega` in `.rxModels` hands the chunk the omega (one
+// covariance per study) so simeta() can still redraw (#1866).
+static inline void rxSolveOomOmega(rx_solve *rx, rxSolve_t* rxSolveDat) {
+  getRxModels();
+  if (!_rxModels.exists(".oomOmega")) return;
+  List oo = as<List>(_rxModels[".oomOmega"]);
+  _rxModels.remove(".oomOmega");
+  List oms = as<List>(oo["omega"]);
+  if (oms.size() == 0) return;
+  NumericMatrix om0 = as<NumericMatrix>(oms[0]);
+  int neta = om0.nrow();
+  if (neta == 0) return;
+  if (_globals.gomega != NULL) free(_globals.gomega);
+  _globals.gomega = (double*)rxMemMalloc(gomega, (2 * neta + neta * neta * oms.size()) * sizeof(double));
+  if (_globals.gomega == NULL) {
+    rxSolveFree();
+    stop(_("memory for inter-individual variability could not be allocated"));
+  }
+  rx->neta = neta;
+  for (int i = 0; i < oms.size(); i++) {
+    arma::mat cur = as<arma::mat>(oms[i]);
+    std::copy(&cur[0], &cur[0] + neta * neta, _globals.gomega + 2 * neta + i * neta * neta);
+  }
+  _globals.nOmega = oms.size() > 1 ? 1 : 0;
+  arma::vec in = as<arma::vec>(oo["lower"]);
+  arma::vec lowerV = fillVec(in, neta);
+  in = as<arma::vec>(oo["upper"]);
+  arma::vec upperV = fillVec(in, neta);
+  std::copy(&lowerV[0], &lowerV[0] + neta, _globals.gomega);
+  std::copy(&upperV[0], &upperV[0] + neta, _globals.gomega + neta);
+  rxSolveDat->omegaN = as<CharacterVector>((as<List>(om0.attr("dimnames")))[1]);
+}
+
 // The recorded omega (type 1) or sigma (type 0) names, or R_NilValue.
 static inline SEXP rxSimNamesFor(const List &rxControl, int type) {
   if (Rf_length(rxControl) <= Rxc__simNames) return R_NilValue;
@@ -7317,6 +7504,7 @@ static inline void iniRx(rx_solve* rx) {
   op->adjDrateOff = -1;
   op->adjDx0Off = -1;
   op->lsodaSensBlock = 0;
+  op->ssReset = 0;
   op->adjSensOff = 0;
   op->hasDelay = 0;
   op->ncov = 0;
@@ -7951,6 +8139,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->useDense = (int)asBool(rxControl[Rxc_dense], "dense");
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
+    rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
     // crossTime()/crossValue() call sites (none in models parsed before them)
@@ -8131,11 +8320,18 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       // bare-primal solve).
       int _lay[RXADJ_LAY_N];
       int _why = 0;
-      int _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      int _rc;
+      if (_rxAdjAllBase && method == 202) {   // every state a recorded base state, no parameter of its own
+        const int _n = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_state));
+        const int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, 202, -1};
+        std::copy(_l, _l + RXADJ_LAY_N, _lay);
+        _rc = 0;
+      } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      _rc = rxAdjSecondaryRefuse(rxSolveDat->mv, op->stiff2, _rc, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
-      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
+      if (_rc == 0 && !_rxAdjAllBase && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
         _rc = rxAdjNoExpansion(method, 0, _lay[1], &_why);
       }
       if (_rc == 2) {
@@ -8414,6 +8610,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->MXORDN = maxordn;
     op->MXORDS = maxords;
     op->lsodaSensBlock = (Rf_length(rxControl) > Rxc_lsodaSensBlock) ? (int)asBool(rxControl[Rxc_lsodaSensBlock], "lsodaSensBlock") : 0;
+    op->ssReset = (Rf_length(rxControl) > Rxc_ssReset) ? (int)asBool(rxControl[Rxc_ssReset], "ssReset") : 0;
     // The initial conditions cannot be changed for each individual; If
     // they do they need to be a parameter.
     op->nlhs = lhs.size();
@@ -8492,6 +8689,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     } else if (Rf_isMatrix(rxControl[Rxc_omega]) && Rf_length(rxControl[Rxc_omega]) > 0) {
       _rxModels[".omega"] = rxControl[Rxc_omega];
       rxSolveDat->omegaN= as<CharacterVector>((as<List>((as<NumericMatrix>(rxControl[Rxc_omega])).attr("dimnames")))[1]);
+    }
+    if (!didNesting && rxIsNull(rxControl[Rxc_omega])) {
+      rxSolveOomOmega(getRxSolve_(), rxSolveDat);
     }
 #ifdef rxSolveT
     RSprintf("Time8: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -9453,53 +9653,42 @@ bool rxIsCurrent(RObject obj){
   }
 }
 
+#include "rk4sBlk.h"
 extern int rxRos4BlkN;
 extern int rxRos4BlkMax;
 
-// The leading states that are not sensitivities, then whole blocks of their
-// sensitivities rx__sens_<state>_BY_<p>__ (same <p> within a block)
-static void rxRos4SensLayout(CharacterVector state) {
-  rxRos4BlkN = rxRos4BlkMax = 0;
-  int ns = state.size(), n = 0;
-  while (n < ns && std::string(state[n]).rfind("rx__sens_", 0) != 0) n++;
-  if (n == 0 || n == ns) return;
-  int nb = 1;
-  for (int b0 = n; b0 + n <= ns; b0 += n, nb++) {
-    std::string suf;
-    bool ok = true;
-    for (int i = 0; i < n && ok; i++) {
-      std::string pre = "rx__sens_" + std::string(state[i]) + "_BY_";
-      std::string s = std::string(state[b0 + i]);
-      ok = s.rfind(pre, 0) == 0;
-      if (ok) {
-        if (i == 0) suf = s.substr(pre.size());
-        else ok = s.substr(pre.size()) == suf;
-      }
-    }
-    if (!ok) break;
-  }
-  if (nb < 2) return;
-  rxRos4BlkN = n;
-  rxRos4BlkMax = nb;
+// the z = (x, dx/deta) block layout of the one-step adjoint (src/rk4sBlk.h)
+int rxAdjBlkN = 0, rxAdjBlkNb = 0;
+static void rxAdjBlkLayout(CharacterVector state) {
+  std::vector<std::string> st(state.size());
+  for (int i = 0; i < state.size(); i++) st[i] = std::string(state[i]);
+  rk4sBlkLayoutFromNames(st, rxAdjBlkN, rxAdjBlkNb);
 }
 
-// liblsoda block solve (prja.c): the n plain states, then blocks of forward
-// sensitivities.  A block is a run of states rx__sens_<state>_BY_<suffix>
-// with one suffix and ascending state order; a pruned block (sensPrune) keeps
-// a subset of the n states.  Nothing is set (rxLsodaNb = 0, dense solve)
-// unless every state after the first n parses this way.
 extern "C" {
   extern int rxLsodaN, rxLsodaNb;
-  extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat;
+  extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
+  extern int rxLsodaNcol;
 }
-static std::vector<int> rxLsodaOffV, rxLsodaRowV, rxLsodaPatV;
-// state whose sensitivity prefix (the longest) starts nm, else -1
-static int rxLsodaSensHit(const std::string &nm, const std::vector<std::string> &base) {
-  int hit = -1;
-  for (int i = 0; i < (int)base.size(); i++) {
-    if (nm.rfind(base[i], 0) == 0 && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
-  }
-  return hit;
+
+// The forward-sensitivity layout of a model's states, for ros4's block solve
+// (the leading n states that are not sensitivities, then whole blocks of
+// them) and for liblsoda's (prja.c: a block is a run of states with one
+// suffix and ascending state order; a pruned block (sensPrune) keeps a subset
+// of the n states).  The sensitivity states are named
+// rx__sens_<state>_BY_<suffix>__ (calcSens, calcSens2) or, in nlmixr2est's
+// adjoint and Hessian-sweep models, rx_as_<state>_<suffix>.  Nothing is set
+// (nb = 0, ros4N = 0: dense solve) unless every state after the first n parses
+// this way.
+struct rxSensLay {
+  int ros4N = 0, ros4Max = 0;
+  int ros4[2] = {0, 0};  // {ros4N, ros4Max} for rxRos4LayTls (the cached layouts live for the process)
+  std::vector<int> off, row, pat, dep, col;
+  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
+};
+
+static bool rxSensStart(const std::string &s, const char *pre) {
+  return s.rfind(pre, 0) == 0;
 }
 // first block with the same row set (a full block is block 0)
 static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows, int n) {
@@ -9520,48 +9709,269 @@ static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows
   }
   return pat;
 }
-static void rxLsodaSensLayout(CharacterVector state) {
-  rxLsodaN = rxLsodaNb = 0;
-  const int ns = state.size();
-  int n = 0;
-  while (n < ns && std::string(state[n]).rfind("rx__sens_", 0) != 0) n++;
-  if (n == 0 || n == ns) return;
-  std::vector<std::string> base(n);
-  for (int i = 0; i < n; i++) base[i] = "rx__sens_" + std::string(state[i]) + "_BY_";
-  std::vector<int> off = {0, n}, row(ns);
-  std::vector<std::vector<int>> rows(1);
+// The names of the blocks' parts: a first-order suffix is p, a second-order one p_BY_q, a third-order one
+// p_BY_q_BY_r.  idx maps a block of one or two parts (the parts sorted and joined) to its number; a pair can be
+// named both ways round.  False when a name does not fit, has more than three parts, or a suffix repeats (a block
+// split in two by a state out of order).
+static std::string rxSensKey(std::vector<std::string> v) {
+  std::sort(v.begin(), v.end());
+  std::string k;
+  for (size_t i = 0; i < v.size(); i++) k += v[i] + "\n";
+  return k;
+}
+static bool rxSensParts(const std::vector<std::string> &suf, std::vector<std::vector<std::string>> &part,
+                        std::multimap<std::string, int> &idx) {
+  const int nb = (int)suf.size();  // suf[0] unused (the plain states)
+  std::unordered_set<std::string> seen;
+  for (int b = 1; b < nb; b++) {
+    if (!seen.insert(suf[b]).second) return false;
+    std::string s = suf[b];
+    if (s.size() >= 2 && s.compare(s.size() - 2, 2, "__") == 0) s.erase(s.size() - 2);
+    size_t at = 0, k;
+    while ((k = s.find("_BY_", at)) != std::string::npos) {
+      part[b].push_back(s.substr(at, k - at));
+      at = k + 4;
+    }
+    part[b].push_back(s.substr(at));
+    for (size_t i = 0; i < part[b].size(); i++) if (part[b][i].empty()) return false;
+    if (part[b].size() > 3) return false;
+    if (part[b].size() < 3) idx.insert(std::make_pair(rxSensKey(part[b]), b));
+  }
+  return true;
+}
+// block b reads the block of the parts p when it exists (must: or else it is an error) and comes earlier
+static bool rxSensRead(const std::multimap<std::string, int> &idx, const std::vector<std::string> &p, bool must,
+                       int b, int nb, std::vector<int> &d) {
+  typedef std::multimap<std::string, int>::const_iterator It;
+  std::pair<It, It> r = idx.equal_range(rxSensKey(p));
+  if (r.first == r.second) return !must;
+  for (It it = r.first; it != r.second; ++it) {
+    if (it->second >= b) return false;
+    d[(size_t)b * nb + it->second] = 1;
+  }
+  return true;
+}
+// d[b * nb + c] = 1 when block b reads block c.  A block of two or three parts reads the blocks of its single
+// parts (which must exist) and, for three, those of its pairs that exist; false when one is missing or later
+static bool rxSensReads(const std::vector<std::vector<std::string>> &part, const std::multimap<std::string, int> &idx,
+                        int nb, std::vector<int> &d) {
+  d = std::vector<int>((size_t)nb * nb, 0);
+  for (int b = 1; b < nb; b++) {
+    d[(size_t)b * nb] = 1;
+    const std::vector<std::string> &p = part[b];
+    if (p.size() < 2) continue;
+    for (size_t i = 0; i < p.size(); i++) {
+      if (!rxSensRead(idx, std::vector<std::string>(1, p[i]), true, b, nb, d)) return false;
+      for (size_t j = i + 1; j < p.size() && p.size() == 3; j++) {
+        std::vector<std::string> q(1, p[i]);
+        q.push_back(p[j]);
+        if (!rxSensRead(idx, q, false, b, nb, d)) return false;
+      }
+    }
+  }
+  return true;
+}
+// block c cannot share colour g with an earlier block that it reads, or that is read together with it
+static bool rxSensClash(const std::vector<int> &d, const std::vector<int> &col, int nb, int c, int g) {
+  for (int c2 = 1; c2 < c; c2++) {
+    if (col[c2] != g) continue;
+    if (d[(size_t)c * nb + c2] != 0) return true;
+    for (int b = c + 1; b < nb; b++) if (d[(size_t)b * nb + c] != 0 && d[(size_t)b * nb + c2] != 0) return true;
+  }
+  return false;
+}
+// colours: the blocks that other blocks read, two of them apart when a block reads both or one reads the other
+static void rxSensColours(const std::vector<int> &d, int nb, std::vector<int> &col, int &ncol) {
+  col = std::vector<int>(nb, -1);
+  for (int c = 1; c < nb; c++) {
+    bool read = false;
+    for (int b = c + 1; b < nb && !read; b++) read = d[(size_t)b * nb + c] != 0;
+    if (!read) continue;
+    int g = 0;
+    while (rxSensClash(d, col, nb, c, g)) g++;
+    col[c] = g;
+    if (g + 1 > ncol) ncol = g + 1;
+  }
+}
+// The block lower triangle of the Jacobian from the block names: a first-order block (suffix p) reads
+// block 0 and itself, a second-order block (suffix p_BY_q) also the first-order blocks p and q, a third-order block
+// (p_BY_q_BY_r) also p, q, r and the pair blocks that exist.  Empty (dense) when a name does not fit, a block it reads
+// is missing or comes later, or a suffix repeats.
+static void rxLsodaSensDep(const std::vector<std::string> &suf, std::vector<int> &dep, std::vector<int> &col,
+                           int &ncol) {
+  const int nb = (int)suf.size();
+  dep.clear();
+  col.clear();
+  ncol = 0;
+  std::vector<std::vector<std::string>> part(nb);
+  std::multimap<std::string, int> idx;
+  std::vector<int> d;
+  if (!rxSensParts(suf, part, idx) || !rxSensReads(part, idx, nb, d)) return;
+  rxSensColours(d, nb, col, ncol);
+  dep = d;
+}
+// ros4: whole blocks of n, one suffix per block
+static void rxSensRos4(const std::vector<std::string> &state, const std::vector<std::string> &base, rxSensLay &L) {
+  const int n = (int)base.size(), ns = (int)state.size();
+  int nb = 1;
+  for (int b0 = n; b0 + n <= ns; b0 += n, nb++) {
+    std::string suf;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      const std::string &s = state[b0 + i];
+      ok = rxSensStart(s, base[i].c_str());
+      if (!ok) break;
+      if (i == 0) suf = s.substr(base[i].size());
+      else ok = s.substr(base[i].size()) == suf;
+    }
+    if (!ok) break;
+  }
+  if (nb >= 2) {
+    L.ros4N = n;
+    L.ros4Max = nb;
+  }
+}
+// liblsoda: the blocks of the sensitivity states (their offsets, rows and suffixes); false when a state
+// does not belong to a sensitivity of one of the original states
+static bool rxSensBlocks(const std::vector<std::string> &state, const std::vector<std::string> &base,
+                         std::vector<int> &off, std::vector<int> &row, std::vector<std::vector<int>> &rows,
+                         std::vector<std::string> &sufs) {
+  const int n = (int)base.size(), ns = (int)state.size();
+  off = {0, n};
+  row = std::vector<int>(ns, 0);
+  rows = std::vector<std::vector<int>>(1);
   for (int i = 0; i < n; i++) {
     row[i] = i;
     rows[0].push_back(i);
   }
   std::string suf;
+  sufs = std::vector<std::string>(1);
   int prev = -1;
   for (int s = n; s < ns; s++) {
-    const std::string nm = std::string(state[s]);
-    const int hit = rxLsodaSensHit(nm, base);
-    if (hit < 0) return;
-    const std::string sf = nm.substr(base[hit].size());
+    int hit = -1, nhit = 0;  // the state whose (longest) sensitivity prefix starts this one
+    for (int i = 0; i < n; i++) {
+      if (!rxSensStart(state[s], base[i].c_str())) continue;
+      nhit++;
+      if (hit < 0 || base[i].size() > base[hit].size()) hit = i;
+    }
+    // rx_as_<state>_<suffix> has no separator of its own: a name two states' prefixes start is ambiguous
+    if (hit < 0 || (nhit > 1 && rxSensStart(state[s], "rx_as_"))) return false;
+    const std::string sf = state[s].substr(base[hit].size());
     if (prev < 0 || sf != suf || hit <= prev) {
       if (prev >= 0) off.push_back(s);
       rows.emplace_back();
       suf = sf;
+      sufs.push_back(sf);
     }
     rows.back().push_back(hit);
     row[s] = hit;
     prev = hit;
   }
   off.push_back(ns);
+  return true;
+}
+static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
+  L = rxSensLay();
+  const int ns = (int)state.size();
+  int n = 0;
+  while (n < ns && !rxSensStart(state[n], "rx__sens_") && !rxSensStart(state[n], "rx_as_")) n++;
+  if (n == 0 || n == ns) return;
+  const bool as = rxSensStart(state[n], "rx_as_");
+  // state i's sensitivity prefix
+  std::vector<std::string> base(n);
+  for (int i = 0; i < n; i++) base[i] = as ? "rx_as_" + state[i] + "_" : "rx__sens_" + state[i] + "_BY_";
+  rxSensRos4(state, base, L);
+  std::vector<int> off, row;
+  std::vector<std::vector<int>> rows;
+  std::vector<std::string> sufs;
+  if (!rxSensBlocks(state, base, off, row, rows, sufs)) return;
   const int nb = (int)rows.size();
   if (nb < 2) return;
-  rxLsodaOffV = off;
-  rxLsodaRowV = row;
-  rxLsodaPatV = rxLsodaSensPat(rows, n);
-  rxLsodaOff = rxLsodaOffV.data();
-  rxLsodaRow = rxLsodaRowV.data();
-  rxLsodaPat = rxLsodaPatV.data();
-  rxLsodaN = n;
-  rxLsodaNb = nb;
+  L.off = off;
+  L.row = row;
+  L.pat = rxLsodaSensPat(rows, n);
+  int ncol = 0;
+  rxLsodaSensDep(sufs, L.dep, L.col, ncol);
+  const int *dep = L.dep.empty() ? NULL : L.dep.data();
+  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol};
 }
+static void rxSensLayBuild(CharacterVector state, rxSensLay &L) {
+  std::vector<std::string> st(state.size());
+  for (int i = 0; i < (int)st.size(); i++) st[i] = std::string(state[i]);
+  rxSensLayBuild(st, L);
+}
+// the installed model's layout, in the globals ros4 and liblsoda read
+static rxSensLay rxSensLayGlobal;
+static void rxSensLayInstall(CharacterVector state) {
+  rxSensLayBuild(state, rxSensLayGlobal);
+  rxRos4BlkN = rxSensLayGlobal.ros4N;
+  rxRos4BlkMax = rxSensLayGlobal.ros4Max;
+  rxLsodaN = rxSensLayGlobal.lsoda.n;
+  rxLsodaNb = rxSensLayGlobal.lsoda.nb;
+  rxLsodaOff = (int*)rxSensLayGlobal.lsoda.off;
+  rxLsodaRow = (int*)rxSensLayGlobal.lsoda.row;
+  rxLsodaPat = (int*)rxSensLayGlobal.lsoda.pat;
+  rxLsodaDep = (int*)rxSensLayGlobal.lsoda.dep;
+  rxLsodaCol = (int*)rxSensLayGlobal.lsoda.col;
+  rxLsodaNcol = rxSensLayGlobal.lsoda.ncol;
+}
+// A peer model's layout (ind_solve_peer(): rx_peer_fns state / nState), built on its first solve
+// and kept for the life of the process; a cache keeps one per distinct state vector.  The solves
+// of a fit start on many threads at once, so the lookup is locked.
+extern "C" const void *rxSensLayPeer(const char *const *state, int nState) {
+  static std::mutex mtx;
+  static std::map<std::string, rxSensLay*> cache;
+  std::string key;
+  for (int i = 0; i < nState; i++) {
+    key += state[i];
+    key += '\n';
+  }
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = cache.find(key);
+  if (it == cache.end()) {
+    rxSensLay *L = new rxSensLay();
+    rxSensLayBuild(std::vector<std::string>(state, state + nState), *L);
+    L->ros4[0] = L->ros4N;
+    L->ros4[1] = L->ros4Max;
+    it = cache.insert(std::make_pair(key, L)).first;
+  }
+  return it->second;
+}
+// Test hook: the layout of a character vector of state names: n, nb, ros4 blkN, ros4 blkMax, then off[0..nb]
+extern "C" SEXP _rxode2_rxSensLayTest(SEXP st) {
+  std::vector<std::string> v((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) v[(size_t)i] = CHAR(STRING_ELT(st, i));
+  rxSensLay L;
+  rxSensLayBuild(v, L);
+  const int nb = L.lsoda.nb;
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 4 + (nb > 0 ? nb + 1 : 0)));
+  INTEGER(ret)[0] = L.lsoda.n;
+  INTEGER(ret)[1] = nb;
+  INTEGER(ret)[2] = L.ros4N;
+  INTEGER(ret)[3] = L.ros4Max;
+  for (int b = 0; b <= nb && nb > 0; b++) INTEGER(ret)[4 + b] = L.lsoda.off[b];
+  return ret;
+}
+// Test hook: the block lower triangle of a character vector of state names: integer(0) when the layout is
+// dense, else nb, ncol, the colour of each block, then dep row by row
+extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
+  std::vector<std::string> v((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) v[(size_t)i] = CHAR(STRING_ELT(st, i));
+  rxSensLay L;
+  rxSensLayBuild(v, L);
+  const int nb = L.lsoda.nb;
+  if (nb < 2 || L.lsoda.dep == NULL) return Rf_allocVector(INTSXP, 0);
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 2 + nb + nb * nb));
+  INTEGER(ret)[0] = nb;
+  INTEGER(ret)[1] = L.lsoda.ncol;
+  for (int b = 0; b < nb; b++) INTEGER(ret)[2 + b] = L.lsoda.col[b];
+  for (int i = 0; i < nb * nb; i++) INTEGER(ret)[2 + nb + i] = L.lsoda.dep[i];
+  return ret;
+}
+extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
+extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }
 
 // background model compiles still pending (R/compileAsync.R): loading or binding a
 // model first joins its build, so its library is in place
@@ -9619,8 +10029,8 @@ void rxAssignPtr(SEXP object = R_NilValue){
   rxCompileJoinPending(trans);
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
-  rxRos4SensLayout(mv[RxMv_state]);
-  rxLsodaSensLayout(mv[RxMv_state]);
+  rxAdjBlkLayout(mv[RxMv_state]);
+  rxSensLayInstall(mv[RxMv_state]);
   getRxSolve_();
   // Update rxModels environment.
   getRxModels();
@@ -9933,6 +10343,18 @@ bool rxAllowUnload(bool allow){
   return rxUnload_;
 }
 
+extern "C" void rxBandModelDrop(const char *lib);
+
+// Drop the bands (rxSetModelBand()) of the model in the dll file `file`, named
+// as its file without the extension, before the file is unloaded
+static void rxBandModelDropFile(const std::string &file) {
+  size_t b = file.find_last_of("/\\");
+  std::string name = (b == std::string::npos) ? file : file.substr(b + 1);
+  size_t e = name.find_last_of('.');
+  if (e != std::string::npos) name = name.substr(0, e);
+  rxBandModelDrop(name.c_str());
+}
+
 //[[Rcpp::export]]
 RObject rxUnloadAll_(){
   getRxModels();
@@ -9952,6 +10374,7 @@ RObject rxUnloadAll_(){
         if (val > 1){
         } else if (val == 0 && rxUnload_){
           if (shouldUnloadDll(varC)){
+            rxBandModelDropFile(varC);
             dynUnload(varC);
           }
         }
@@ -9961,6 +10384,7 @@ RObject rxUnloadAll_(){
   // Now get
   return R_NilValue;
 }
+
 
 //' Unload rxode2 object
 //'
@@ -9993,6 +10417,8 @@ bool rxDynUnload(RObject obj){
     std::string file = rxDll(obj);
     rxUnlock(obj);
     if (rxCanUnload(obj)){
+      // its band (rxSetModelBand()) must not outlive the address it is keyed by
+      rxBandModelDrop(CHAR(STRING_ELT(trans, RxMvTrans_lib_name)));
       dynUnload(file);
     } else {
       rxLock(obj);
@@ -10281,7 +10707,7 @@ static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
 // (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
 // adjoints with no seeded sweep
 static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
-  if (method == 208 || method == 221) {
+  if (method == 208) {
     if (why) *why = 3;
     return -1;
   }
@@ -10303,14 +10729,87 @@ static int rxAdjVjpNp(CharacterVector &lhs) {
   }
   return -1;
 }
+// The marker's second number (rx__adjVjp_<np>_<mask>__): every derivative block is a row set of the Jacobian
+// companion instead of lhs; the mask says which dose / initial-condition blocks exist (bit 0 dF, 1 dlag, 2 drate,
+// 3 dx0).  -1: a marker without it
+static int rxAdjSpMask(CharacterVector &lhs) {
+  for (int i = 0; i < lhs.size(); ++i) {
+    const char *s = CHAR(lhs[i]);
+    int k = 0, m = 0;
+    if (strncmp(s, "rx__adjVjp_", 11) == 0 && sscanf(s + 11, "%d_%d", &k, &m) == 2) return m;
+  }
+  return -1;
+}
+extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 static bool rxAdjDenseOnly(int method) {
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 202 || method == 208;
+  if (method == 202) {   // liblsodaadj reverses it through a registered Jacobian companion
+    t_dydt fn; int n; const int *r, *c;
+    return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
+  }
+  // ros4s (213) and radauiia5s (236) read their derivative tables from the companion (mask bit 4); the other
+  // stiff one-step methods still need the dense lhs
+  return method == 221 || (method >= 231 && method <= 238 && method != 236) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
 static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
   if (!rxAdjDenseOnly(method) && nBase > 0 && nSens == 0) return 0;
   if (why) *why = nBase <= 0 ? 1 : (nSens != 0 ? 2 : 3);
   return 1;
+}
+
+// companion-carried blocks: offsets past the lhs; 0 (filled) or 2 (refused)
+static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
+  // liblsodaadj, and the one-step discrete-adjoint methods (src/rk4s.cpp) that read the companion the same way
+  if (method != 202 && method != 0 && !(method >= 200 && !rxAdjDenseOnly(method))) { if (why) *why = 3; return 2; }
+  if (method != 202 && method != 0) {   // a one-step method without a registered Jacobian companion has nothing to read
+    t_dydt _fn; int _n; const int *_r, *_c;
+    if (rxAdjJacGet(&_fn, &_n, &_r, &_c) <= 0) { if (why) *why = 3; return 2; }
+  }
+  static const int _slot[4] = {5, 11, 12, 15};
+  int _o = nLhs;
+  lay[3] = _o; _o += nBase * nBase;
+  lay[4] = _o; _o += nBase * np;
+  for (int b = 0; b < 4; ++b) if (mask & (1 << b)) { lay[_slot[b]] = _o; _o += nBase * np; }
+  // bit 4: the stiff one-step methods' dJ/dtheta (nBase^2 np) and dJ/dy (nBase^3) blocks
+  if (mask & 16) { lay[6] = _o; _o += nBase * nBase * np; lay[7] = _o; _o += nBase * nBase * nBase; }
+  lay[0] = 2;
+  return 0;
+}
+// np of a vjp expansion (no fx/fp blocks); -1 otherwise
+static int rxAdjVjpNpIf(const int *off, CharacterVector &lhs) {
+  if (off[0] >= 0 || off[1] >= 0) return -1;
+  return rxAdjVjpNp(lhs);
+}
+// the parameter count: vjp, forward-sensitivity states or slotless
+static int rxAdjLayoutNp(int npVjp, int nSens, int nBase, int method, CharacterVector &lhs, int *why) {
+  if (npVjp >= 0) return npVjp;
+  if (nSens > 0) return nSens / nBase;
+  return rxAdjSlotlessNp(method, lhs, why);
+}
+// a vjp expansion with companion-carried blocks fills their layout; otherwise 0
+static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nBase, int np, int *lay, int *why) {
+  if (npVjp < 0) return 0;
+  const int mask = rxAdjSpMask(lhs);
+  if ((method == 213 || method == 236) && (mask < 0 || !(mask & 16))) {   // needs dJ/dtheta, dJ/dy
+    if (why) *why = 3;
+    return 2;
+  }
+  if (mask < 0) return 0;
+  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+}
+
+// a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
+// expansion that lacks them: refused (rc 2, why 3), else rc
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
+  if (rc != 0 || (stiff2 != 213 && stiff2 != 236)) return rc;
+  CharacterVector _lhs = VECTOR_ELT(mv, RxMv_lhs);
+  int _off[11];
+  rxAdjBlockOffsets(_lhs, _off);
+  if (rxAdjVjpNpIf(_off, _lhs) < 0) return rc;
+  const int _mask = rxAdjSpMask(_lhs);
+  if (_mask >= 0 && (_mask & 16)) return rc;
+  *why = 3;
+  return 2;
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
@@ -10328,15 +10827,17 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjCountStates(_adjSt, _nBase, _nCarry);
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
-  const int _npVjp = (_off[0] < 0 && _off[1] < 0) ? rxAdjVjpNp(_adjLhs) : -1;
+  const int _npVjp = rxAdjVjpNpIf(_off, _adjLhs);
   if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
   if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
-  const int _np = _npVjp >= 0 ? _npVjp : (_nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why));
+  const int _np = rxAdjLayoutNp(_npVjp, _nSens, _nBase, method, _adjLhs, why);
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
   for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];
   lay[13] = _nBase; lay[15] = _off[10];
-  return 0;
+  // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
+  // method 0: a caller that only asks for the layout), adjoint = 2
+  return rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
 }
 
 // downstream C entry point: no C++ exception crosses it

@@ -119,7 +119,8 @@ likelihood calculations.
 string or factor (the preferred form) is matched by name in the model.
 An integer is matched by the order in which compartments appear in the
 model.  Prefix with `-` (e.g. `cmt="-depot"`) to turn off a
-compartment.
+compartment.  A turn-off or turn-on (`evid=2`) acts at its data time:
+`alag()` moves doses only, as `ALAG` does in NONMEM.
 
 ### `DUR` column
 

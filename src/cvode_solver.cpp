@@ -4,8 +4,7 @@
 
 #include "cvode_solver.h"
 
-extern "C" int getCvodeBandMl();
-extern "C" int getCvodeBandMu();
+extern "C" int rxBandForCvode(int n, int *ml, int *mu);
 
 #include <stdlib.h>
 #include <math.h>
@@ -32,7 +31,6 @@ struct cvode_ctx_t {
   cvode_rhs_fn_t  rhs;
   void           *rhs_data;
   double          tret;   // time at end of last CV_ONE_STEP (dense output)
-  long int        mxstep; // the per-call step limit (CV_ONE_STEP calls do not count against it)
 };
 
 static int cvode_rhs_wrapper(sunrealtype t, N_Vector y, N_Vector ydot,
@@ -54,10 +52,14 @@ static void cvode_ctx_free_internals(cvode_ctx_t *ctx) {
   if (ctx->sunctx) { SUNContext_Free(&ctx->sunctx); ctx->sunctx = NULL; }
 }
 
-// Create and attach the linear solver (and matrix) for lin_type; band uses the
-// bandwidth set by rxSolve() and is dense when that is unknown or as wide as
-// the system.  Returns 0, or -1 on failure.
+// Create and attach the linear solver (and matrix) for lin_type; dense and
+// band use the band of the model this thread solves (rxControl(band=), or a
+// peer's rxSetModelBand()) when it is for a system of this size and narrower
+// than it, otherwise a dense matrix.  Returns 0, or -1 on failure.
 static int cvode_ctx_linsol(cvode_ctx_t *ctx, int lin_type) {
+  int bml = -1, bmu = -1;
+  bool band = rxBandForCvode((int)ctx->neq, &bml, &bmu) != 0;
+  sunindextype ml = bml, mu = bmu;
   switch (lin_type) {
   case 3:
     ctx->LS = SUNLinSol_SPGMR(ctx->y, SUN_PREC_NONE, 0, ctx->sunctx);
@@ -68,21 +70,16 @@ static int cvode_ctx_linsol(cvode_ctx_t *ctx, int lin_type) {
   case 5:
     ctx->LS = SUNLinSol_SPTFQMR(ctx->y, SUN_PREC_NONE, 0, ctx->sunctx);
     break;
-  case 2: {
-    /* band when rxSolve() set the bandwidth, otherwise dense */
-    sunindextype ml = getCvodeBandMl(), mu = getCvodeBandMu();
-    if (ml >= 0 && mu >= 0 && ml + mu < ctx->neq - 1) {
+  default: /* 1: dense, 2: band */
+    if (band) {
       ctx->A  = SUNBandMatrix(ctx->neq, mu, ml, ctx->sunctx);
       if (!ctx->A) return -1;
       ctx->LS = SUNLinSol_Band(ctx->y, ctx->A, ctx->sunctx);
-      break;
+    } else {
+      ctx->A  = SUNDenseMatrix(ctx->neq, ctx->neq, ctx->sunctx);
+      if (!ctx->A) return -1;
+      ctx->LS = SUNLinSol_Dense(ctx->y, ctx->A, ctx->sunctx);
     }
-  }
-    /* fall through */
-  default: /* 1: dense */
-    ctx->A  = SUNDenseMatrix(ctx->neq, ctx->neq, ctx->sunctx);
-    if (!ctx->A) return -1;
-    ctx->LS = SUNLinSol_Dense(ctx->y, ctx->A, ctx->sunctx);
     break;
   }
   if (!ctx->LS) return -1;
@@ -138,8 +135,7 @@ cvode_ctx_t *cvode_ctx_create(int neq, double *yp, double *atol, double rtol,
 
   if (hmin > 0.0) CVodeSetMinStep(ctx->mem, (sunrealtype)hmin);
   if (hmax > 0.0) CVodeSetMaxStep(ctx->mem, (sunrealtype)hmax);
-  ctx->mxstep = (long int)(mxstep > 0 ? mxstep : 5000);
-  CVodeSetMaxNumSteps(ctx->mem, ctx->mxstep);
+  CVodeSetMaxNumSteps(ctx->mem, (long int)(mxstep > 0 ? mxstep : 5000));
 
   if (cvode_ctx_linsol(ctx, lin_type) < 0) {
     cvode_ctx_free_internals(ctx); free(ctx); return NULL;
@@ -164,42 +160,14 @@ void cvode_ctx_destroy(cvode_ctx_t *ctx) {
 // order-1 start goes on, so on CV_ERR_FAILURE or CV_CONV_FAILURE re-initialise
 // from the last accepted state y(tn), which CVode left in ctx->y, and continue.
 // The stop time is kept across the re-initialisation.
-bool rkContRecOn(void);                       // the continuous adjoint's history hooks (contadj.h)
-void rkContAcc(double t, const double *y);
-// CVode(CV_NORMAL) to tout; recording the history, one step at a time with the last one interpolated to tout
-static int cvode_go(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
-  if (!rkContRecOn()) return CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
-  int ret;
-  // a carried context (no restart) may already have stepped past tout: interpolate in its last step
-  sunrealtype tcur;
-  if (CVodeGetCurrentTime(ctx->mem, &tcur) == CV_SUCCESS && tcur > (sunrealtype)tout) {
-    if (CVodeGetDky(ctx->mem, (sunrealtype)tout, 0, ctx->y) == CV_SUCCESS) {
-      *tret = (sunrealtype)tout;
-      rkContAcc((double)*tret, N_VGetArrayPointer(ctx->y));
-      return CV_SUCCESS;
-    }
-  }
-  for (long int nst = 0;; ++nst) {
-    if (nst >= ctx->mxstep) { ret = CV_TOO_MUCH_WORK; break; }   // the plain call's mxstep limit
-    ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_ONE_STEP);
-    if (ret < 0) break;
-    if (*tret >= tout) {
-      if (*tret > tout && CVodeGetDky(ctx->mem, (sunrealtype)tout, 0, ctx->y) < 0) { ret = CV_ILL_INPUT; break; }
-      *tret = (sunrealtype)tout;
-    }
-    rkContAcc((double)*tret, N_VGetArrayPointer(ctx->y));
-    if (*tret >= tout) break;
-  }
-  return ret;
-}
 static int cvode_ctx_run(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
-  int ret = cvode_go(ctx, tout, tret);
+  int ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
   sunrealtype tlast = -INFINITY;
   for (int nr = 0; nr < CVODE_MAX_RESTARTS &&
          (ret == CV_ERR_FAILURE || ret == CV_CONV_FAILURE) && *tret > tlast; nr++) {
     tlast = *tret;
     if (CVodeReInit(ctx->mem, *tret, ctx->y) < 0) break;
-    ret = cvode_go(ctx, tout, tret);
+    ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
   }
   return ret;
 }

@@ -97,8 +97,13 @@ interval after one dose.}
    0 \tab This dose is not a steady state dose \cr
    1 \tab This dose is a steady state dose with the between/inter-dose interval of \code{ii} \cr
    2 \tab Superposition steady state \cr
+   3 \tab As 1, but starting from the current amounts (NONMEM \code{SS=3}) \cr
 }
 
+
+When \code{ss=3} the steady-state search starts from the current
+compartment amounts, not the initial conditions; it differs from
+\code{ss=1} only for nonlinear models.
 
 When \code{ss=2} the steady state dose that uses the super-position
 principle to allow more complex steady states, like 10 mg in the

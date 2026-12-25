@@ -224,7 +224,9 @@
 #'   The `hmaxSd` is a user specified parameter and which defaults to zero.  When
 #'   `hmax=NULL` rxode2 uses the maximum difference in times in
 #'   your sampling and events.  The value 0 is equivalent to infinite
-#'   maximum absolute step size.
+#'   maximum absolute step size.  Either computed value is raised, when
+#'   needed, so the longest gap between records or dosing interval takes at
+#'   most half of `maxsteps`.
 #'
 #'   Note that for dense output methods (`"dop853"`, `"dop5"`, `"bs"`,
 #'   `"ros4"`, `"cvode"`, `"liblsoda"`), `hmax` defaults to `NULL` to allow the solvers to
@@ -977,7 +979,26 @@
 #'   right-hand side calls and a smaller factorization for models with many
 #'   sensitivities, at the price of more corrector work (more steps on small
 #'   stiff systems).  Models that are not in the sensitivity layout, and the
-#'   other methods, ignore it.  Default `FALSE` (the dense iteration matrix).
+#'   other methods, ignore it.  Default `FALSE`: the full iteration matrix,
+#'   factored by its block lower-triangular structure when the sensitivity
+#'   names give it (one LU of the original states' Jacobian, block forward
+#'   substitution), else dense.
+#'
+#' @param band Jacobian band of the stiff solver, for `method = "liblsoda"`,
+#'   `"lsoda"`, `"bdf"` and `"cvode"` (with `cvodeLinSolver = "dense"` or
+#'   `"band"`).  `"auto"` (default) takes the band from which states each
+#'   `d/dt()` depends on and uses it for models of at least 20 states whose
+#'   band is at most a quarter of them wide, such as method-of-lines PDEs
+#'   (see `rxPde()`); `TRUE` uses it whenever it is narrower than the system;
+#'   `FALSE` keeps the dense Jacobian; `c(ml, mu)` gives the lower and upper
+#'   bandwidth directly (too narrow a band gives a wrong Jacobian).
+#'
+#' @param ssReset When `TRUE`, an `ss = 1` dose starts its steady-state search
+#'   from the initial conditions, as NONMEM does; `ss = 3` always starts from
+#'   the current state.  When `FALSE` (default) `ss = 1` also starts from the
+#'   current state.  The two differ only for a nonlinear model whose steady
+#'   state depends on where the search starts.  The ODE states of a `linCmt()`
+#'   model are reset; its linear compartments are not.
 #'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
@@ -1008,7 +1029,11 @@
 #'   `alag()`) takes the time-varying covariates imputed at its actual
 #'   dosing time (`FALSE`) or keeps the covariates at the record of the
 #'   dose (`TRUE`, as NONMEM does).  By default `FALSE`, or `TRUE` with
-#'   `nonmem = TRUE`.
+#'   `nonmem = TRUE`.  With `FALSE` under `nocb`, an `addl` repeat's
+#'   `alag()` reads the dose record it repeats, which schedules the repeat
+#'   (NONMEM's `ALAG1`), while its `f()`, `dur()` and `rate()` read the
+#'   record where it is given, as `F1`, `D1` and `R1` do, so they can read
+#'   different records.
 #'
 #' @param addlCovAtTime Boolean that sets what an `addl` repeat that does
 #'   not keep its covariates (`addlKeepsCov = FALSE`) reads for `alag()` and
@@ -1138,6 +1163,8 @@
 #'   same exact closed-form solution evaluated in a different order, so they
 #'   can differ in the last few digits; use `FALSE` to reproduce earlier
 #'   results digit for digit.
+#'   With 'rxode2lincmt' 0.1.1.9002 or later this has no effect: its one
+#'   kernel needs no transition matrix.
 #'
 #' @param nonmem Boolean that when `TRUE` evaluates statements that do not
 #'   depend on a state (like NONMEM's `$PK`) with `time` set to the time of
@@ -1171,7 +1198,8 @@
 #' @param resetCancelsPending When `TRUE` (default), a reset (`evid` 3 or
 #'   4) cancels the doses of the records processed before it that have not
 #'   yet entered: the remaining `addl` repeats and lagged (`alag()`) doses,
-#'   as NONMEM does.  When `FALSE` they are given after the reset.  A dose
+#'   as NONMEM does; an `ss = 1` dose cancels the lagged doses too.  When
+#'   `FALSE` they are given after the reset.  A dose
 #'   added while solving is cancelled only when it is lagged past the reset,
 #'   a reset added while solving cancels lagged doses but not `addl`
 #'   repeats, and an event table already translated by [etTrans()] keeps the
@@ -1190,8 +1218,10 @@
 #'   `nonmem = TRUE` the rate read with a record applies to the interval it
 #'   ends.  A re-read rate changes the rate and moves the end of the infusion
 #'   so the dose amount is kept.  Steady-state doses, doses added while
-#'   solving and event sensitivities always keep the rate of the dose.  The
-#'   adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+#'   solving and event sensitivities always keep the rate of the dose (a solve
+#'   of a model with forward sensitivities then differs from the same model
+#'   without them when the rate can change during an infusion).  The adjoint
+#'   reads a modeled rate at the dose, so an adjoint solve stops when the
 #'   rate can change (it reads time, a state, `newind`, a covariate or a statement
 #'   that does) and the data request a modeled rate, unless `rateAtDoseTime = TRUE`.
 #'
@@ -1380,11 +1410,12 @@
 #'     Best for small to medium systems (typically fewer than ~50 compartments).
 #'     Requires `O(n^2)` storage and `O(n^3)` work per Newton iteration.
 #'
-#'   * `"band"` -- Banded LU factorization, with the bandwidth taken from
-#'     which states each `d/dt()` depends on (through the model's
-#'     assignments).  Suited to method-of-lines PDE models (see `rxPde()`),
-#'     whose Jacobian is banded; falls back to `"dense"` when the band is as
-#'     wide as the system.
+#'   * `"band"` -- Banded LU factorization, with the bandwidth from `band`
+#'     (by default taken from which states each `d/dt()` depends on, and
+#'     used whenever it is narrower than the system).  Suited to
+#'     method-of-lines PDE models (see `rxPde()`), whose Jacobian is banded;
+#'     falls back to `"dense"` when the band is as wide as the system.  With
+#'     `"dense"` the band is still used when `band` selects it.
 #'
 #'   * `"gmres"` -- Generalized Minimal Residual iterative Krylov solver.
 #'     Avoids explicit Jacobian formation, making it practical for large stiff
@@ -1474,9 +1505,10 @@
 #'
 #' @param file Character string giving a file path prefix for out-of-memory
 #'   chunk solving. When set, `rxSolve()` splits subjects into chunks, writes
-#'   each chunk's result to `<file>_chunk_NNNNN.parquet` (or `.rds` if
-#'   `arrow` is unavailable), and returns an `rxSolveOom` object. The manifest
-#'   is saved to `<file>_manifest.rds`. Set to `NULL` (default) to use the
+#'   each chunk's result to `<file>_chunk_NNNNN.parquet` and its parameters
+#'   to `<file>_params_NNNNN.parquet` (or `.rds` if `arrow` is unavailable),
+#'   and returns an `rxSolveOom` object. The manifest is saved to
+#'   `<file>_manifest.rds`; together they persist after the session ends. Set to `NULL` (default) to use the
 #'   normal in-memory path.
 #'
 #'   A chunked solve draws the parameters once in the parent so that every
@@ -1955,6 +1987,8 @@ rxSolve <- function(
   priorSigmaEl = NULL,
   compileCores = NULL,
   lsodaSensBlock = FALSE,
+  band = "auto",
+  ssReset = FALSE,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2148,6 +2182,8 @@ rxSolve <- function(
       cores <- as.integer(cores)
     }
     checkmate::assertLogical(lsodaSensBlock, any.missing = FALSE, len = 1)
+    band <- .rxBandControl(band)
+    checkmate::assertLogical(ssReset, any.missing = FALSE, len = 1)
     if (!is.null(compileCores)) {
       checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
       compileCores <- as.integer(compileCores)
@@ -2788,7 +2824,9 @@ rxSolve <- function(
       checkModeledRateDur = checkModeledRateDur,
       addlDropPastObs = addlDropPastObs,
       compileCores = compileCores,
-      lsodaSensBlock = lsodaSensBlock
+      lsodaSensBlock = lsodaSensBlock,
+      band = band,
+      ssReset = ssReset
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -3811,6 +3849,43 @@ rxSolveCacheEnv$.order <- character()
   invisible(value)
 }
 
+#' Replace linCmtB() amount reads by the linCmt() compartment names
+#'
+#' Re-parsing a linCmt() model with `calcJac = TRUE` writes a read of a
+#' linCmt() amount in a Jacobian entry as `linCmtB(..., which1, -2, ...)`.  The
+#' solved model calls only `linCmtA()`, which does not build the linCmtB()
+#' state, so that call crashed.  The amounts are already the current ones in
+#' calc_jac()/calc_lhs() (they are refreshed as in dydt()), so the compartment
+#' name stands for the read.
+#'
+#' @param line one Jacobian line
+#' @return the line with every amount read replaced; `NULL` when another
+#'   linCmtB() call (a sensitivity read) remains
+#' @noRd
+.rxJacLinCmtReads <- function(line) {
+  .key <- "linCmtB("
+  while (!is.na(.p <- regexpr(.key, line, fixed = TRUE)) && .p > 0L) {
+    .ch <- strsplit(substring(line, .p), "")[[1]]
+    .depth <- cumsum((.ch == "(") - (.ch == ")"))
+    .end <- which(.depth == 0L & seq_along(.depth) > nchar(.key))[1]
+    .args <- strsplit(substr(line, .p + nchar(.key), .p + .end - 2L), ",", fixed = TRUE)[[1]]
+    .which1 <- suppressWarnings(as.integer(.args[6]))
+    .nc <- suppressWarnings(as.integer(.args[4]))
+    .oral <- suppressWarnings(as.integer(.args[5]))
+    if (
+      length(.args) < 7L || .args[7] != "-2" || anyNA(c(.which1, .nc, .oral)) || .which1 < 0L || .which1 >= .nc + .oral
+    ) {
+      return(NULL)
+    }
+    line <- paste0(
+      substr(line, 1L, .p - 1L),
+      .rxLinCmtBrowName(.which1, .oral),
+      substring(line, .p + .end)
+    )
+  }
+  line
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
@@ -3854,6 +3929,12 @@ rxSolveCacheEnv$.order <- character()
       .parts <- regmatches(.line, regexec("^df\\(([^)]+)\\)/dy\\(([^)]+)\\)", .line))[[1]]
       if (length(.parts) == 3) {
         if (.parts[2] %in% .states && .parts[3] %in% .states) {
+          if (grepl("linCmtB(", .line, fixed = TRUE)) {
+            .line <- .rxJacLinCmtReads(.line)
+            if (is.null(.line)) {
+              stop("the Jacobian reads a linCmt() sensitivity", call. = FALSE)
+            }
+          }
           if (!(.line %in% .origCode) && !(.line %in% .fc)) {
             .fc <- c(.fc, .line)
           }
@@ -3951,6 +4032,34 @@ rxSolveCacheEnv$.order <- character()
   isTRUE(tryCatch(rxIsLoaded(cached$obj), error = function(e) FALSE))
 }
 
+# Does a model have linCmt() compartments and ODE states beside them?  Its
+# linCmt() part reads ss = 3 as ss = 1 (getCmtNum() in src/etTran.cpp).
+.rxLinCmtWithOde <- function(object) {
+  .mv <- rxModelVars(object)
+  .f <- .mv$flags
+  .flg <- .f[["linCmtFlg"]]
+  if (is.null(.flg) || .flg == 0L) {
+    return(FALSE)
+  }
+  .carry <- if ("linCmtCarry" %in% names(.f)) .f[["linCmtCarry"]] else 0L
+  .numLin <- (.flg %/% 10L) %% 10L
+  length(.mv$state) - .numLin - length(.mv$sens) - .carry > 0L
+}
+
+# Does an event table have an ss = 3 dose (an ss column of 3, or a classic
+# rxode2 EVID ending in 11, 12 or 13)?
+.rxEventsHaveSs3 <- function(events) {
+  .d <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.d) || nrow(.d) == 0L) {
+    return(FALSE)
+  }
+  .n <- tolower(names(.d))
+  .ss <- if ("ss" %in% .n) suppressWarnings(as.numeric(.d[[match("ss", .n)]]))
+  .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
+  any(.ss == 3, na.rm = TRUE) ||
+    any(.ev >= 100 & (.ev %% 100) %in% c(11, 12, 13), na.rm = TRUE)
+}
+
 # Does an event table have a steady-state dose (an ss column, or a classic
 # rxode2 EVID whose last two digits code one)?
 .rxEventsHaveSs <- function(events) {
@@ -3964,7 +4073,7 @@ rxSolveCacheEnv$.order <- character()
     return(TRUE)
   }
   .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
-  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
+  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40), na.rm = TRUE)
 }
 
 # Stops a solve whose event table has no rows, with the error the event
@@ -4297,6 +4406,55 @@ rxSolve.default <- function(
       )
     }
   }
+  # cvodesadj and abs reverse the dose history of the event records, not one the
+  # model changes itself (a dose it pushes, or an alag()).
+  if (.ctl$method %in% c(208L, 221L)) {
+    .mvDh <- rxModelVars(object)
+    .dh <- .rxAdjointDoseHist(.mvDh)
+    if (any(.mvDh$lhs == "rx__adjFX_0_0__") && .dh$reads && .dh$moves) {
+      stop(
+        "method='",
+        if (.ctl$method == 208L) "abs" else "cvodesadj",
+        "' cannot calculate sensitivities of a model that reads the dose history (tad(), tlast(), dosenum(), ...) ",
+        "when the model changes it (alag() or a dose from the model); use method='dop853s' or forward sensitivities",
+        call. = FALSE
+      )
+    }
+  }
+  # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
+  # a model that reads that history (tad(), tlast(), podo(), ...) with an alag() that depends on a sensitivity
+  # parameter gets wrong sensitivities.
+  if (
+    .ctl$method >= 200L &&
+      !(.ctl$method %in% c(202L, 208L, 221L)) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
+      "alag()" %in% .rxAdjointDoseDuals(object)
+  ) {
+    stop(
+      "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
+      "(tad(), tlast(), podo(), ...) together with an alag() that depends on a sensitivity parameter; ",
+      "use forward sensitivities",
+      call. = FALSE
+    )
+  }
+  # The ss solve of a delay() model records the steady-state history that
+  # delay() reads after the dose; no adjoint driver carries its sensitivity
+  # (#2386).  An event table given as params is swapped into events later.
+  if (
+    .ctl$method >= 200L &&
+      isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
+  ) {
+    stop(
+      "adjoint sensitivities do not yet support a steady-state (ss) dose ",
+      "into a delay() model; for forward sensitivities build the model with ",
+      "rxode2(model, calcSens = <parameters>) and solve it with a ",
+      "non-adjoint method",
+      call. = FALSE
+    )
+  }
   # The discrete-adjoint forward primal now solves steady-state (ss) dosing
   # correctly (the ss pre-solve reuses the base method's stepper), but the
   # backward sweep does not yet propagate the steady-state initial condition's
@@ -4308,7 +4466,7 @@ rxSolve.default <- function(
   # primal is exact and they carry no sensitivity columns.
   if (
     .ctl$method >= 200L &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+      (any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") || any(startsWith(rxModelVars(object)$lhs, "rx__adjVjp_")))
   ) {
     .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
     if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
@@ -4333,8 +4491,8 @@ rxSolve.default <- function(
       # interior ss==1 resets / multiple ss==2 superposition events.
       # Still guarded (fall back to forward sensitivities): modeled-rate/dur
       # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
-      # non-composite fill; ss==2 and several ss==1 events in one subject on
-      # liblsodaadj; and the abs / cvodesadj drivers (no ss IC term at all).
+      # non-composite fill; several ss==1 events in one subject on liblsodaadj;
+      # and the abs / cvodesadj drivers (no ss IC term at all).
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
       .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
@@ -4360,29 +4518,34 @@ rxSolve.default <- function(
         # primary explicit tableau).  Both cover bolus, any fixed-rate infusion
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
-        # state with a moving period boundary; the non-composite explicit fill
-        # carries the extra dR/dp forcing + transversality B terms (composite/
-        # liblsodaadj modeled ss stay guarded).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+        # state with a moving period boundary; the explicit and composite fills
+        # carry the extra dR/dp forcing + transversality B terms.
+        # A modeled ss=2 infusion records its own period with the same terms (#2330).
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
         # start or later.  Bolus and any fixed-rate infusion with an interval reach
         # a periodic/constant steady state; the multistep driver re-records ONE ss
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # and several ss==1 events in one subject stay guarded (below).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0)))
+        # (superposition: the costate goes on through the state and picks up the added
+        # regimen's steady-state term) is carried for a bolus, a fixed-rate infusion and a
+        # periodic modeled rate()/dur() infusion; several ss==1 events in one subject stay guarded (below).
+        # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
+        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
+        # refused by the engine)
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
         # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # MODELED rate()/dur() ss (moving boundary, dR/dp) is NOT in rk4sSsIc -> the
-        # r<0 term is omitted, so modeled ss stays guarded on the stiff family.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+        # A modeled rate()/dur() ss = 1 or ss = 2 (moving boundary, dR/dp) is carried the same way.
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none
         .supported <- rep(FALSE, nrow(.evDf))
@@ -4497,6 +4660,12 @@ rxSolve.default <- function(
       call. = FALSE
     )
   }
+  if (isTRUE(.ctl$ssReset) && !is.null(.tlEv) && .rxLinCmtWithOde(object) && .rxEventsHaveSs3(.tlEv)) {
+    warning(
+      "'ss' 3 in a linCmt() model with ODEs is solved as 'ss' 1, which 'ssReset' starts from the initial conditions",
+      call. = FALSE
+    )
+  }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
@@ -4566,13 +4735,22 @@ rxSolve.default <- function(
     .stiff2 <- if (is.null(.ctl$stiff2)) 0L else as.integer(.ctl$stiff2)
     if (.ctl$method %in% 110:114) {
       # the device integrators keep each subject's delay() history themselves
+    } else if (.ctl$method == 8L) {
+      # ab records a cubic-Hermite history of each step itself
+    } else if (.ctl$method == 202L) {
+      # liblsodaadj records no delay() history and its backward pass has no
+      # delayed-Jacobian term
+      stop(
+        "'liblsodaadj' does not support delay(); use 'cvodesadj', 'abs' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
+        call. = FALSE
+      )
     } else if (.ctl$method >= 200L) {
       # discrete-adjoint rk4s methods record their own cubic-Hermite dense
       # history per accepted step and carry the backward anticipating term
       # (delayed Jacobian) in every backward fill -- explicit, stiff (ros4s,
-      # radauiia5s) and the dop853s+ros4s composite -- and cvodesadj records
-      # the history from CVODE's interpolant with the same backward term, so
-      # all support delay().
+      # radauiia5s) and the dop853s+ros4s composite -- cvodesadj records
+      # the history from CVODE's interpolant and abs (208) the history of its
+      # own steps, each with the same backward term, so all support delay().
     } else if (.ctl$method == 2L && !isTRUE(.ctl$dense)) {
       # liblsoda is the overall default; switch DDE models to dop853 + ros4
       # (an explicit dense = TRUE keeps liblsoda)
@@ -4592,7 +4770,7 @@ rxSolve.default <- function(
       }
     } else {
       stop(
-        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
+        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'ab', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
         call. = FALSE
       )
     }
@@ -5207,10 +5385,8 @@ rxSolve.default <- function(
     .rxSensSymmetricGuard(object)
     .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
-    .band <- .rxSetCvodeBand(object, .ctl)
-    if (!is.null(.band)) {
-      on.exit(.rxRestoreCvodeBand(.band), add = TRUE)
-    }
+    .band <- .rxSetBand(object, .ctl)
+    on.exit(.rxRestoreBand(.band), add = TRUE)
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {
         .rxReadStateBundle(params)
@@ -6493,7 +6669,7 @@ rxEtDispatchSolve.rxode2et <- function(x, ...) {
 #' * `"ab"` -- Adams-Bashforth multi-step solver with a direct implementation
 #'   (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 #'   then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-#'   method (step size controlled by `hmin`).
+#'   method (step size controlled by `hmin`).  Supports `delay()`.
 #'
 #' * `"abm"` -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 #'

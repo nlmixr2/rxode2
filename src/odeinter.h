@@ -159,7 +159,7 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
                                    rx_solving_options_ind *ind) {
   std::fill(J, J + (size_t)n * (size_t)n, 0.0);
   if (calc_jac != NULL) {
-    calc_jac(neq, t, const_cast<double*>(x), J, (unsigned int)n);
+    calc_jac(neq, t, rxDydtState(neq, const_cast<double*>(x)), J, (unsigned int)n);
   } else if (dydt != NULL) {
     rxFdJac(dydt, neq, t, x, J, n, ind);
   }
@@ -276,8 +276,6 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
   return count;
 }
 
-bool rkContModeOn(void);
-void rkContAccN(double t, const double *y, int n);   // the continuous adjoint's accepted-step hook (contadj.h)
 struct error_checker {
     rx_solving_options_ind *ind_;
     int* rc_;
@@ -293,7 +291,6 @@ struct error_checker {
     template <class State>
     void operator()(const State& x, const double t) {
         steps_++;
-        if (rkContModeOn()) rkContAccN(t, &x[0], (int)std::distance(x.begin(), x.end()));
         bool finite = true;
         for (auto it = x.begin(); it != x.end(); ++it) {
             if (!std::isfinite(*it)) {

@@ -54,7 +54,8 @@
 // where the surrounding loop runs to rxEffNeq() (rxode2#1200; see the shims in
 // src/expm.cpp).
 // NOTE: getAdvan() + neqOverride is unsupported when op->numLin > 0
-// (op->linOffset is computed from the full neq layout).  A linCmt() model
+// (op->linOffset is computed from the full neq layout); rxPeerSolvable()
+// refuses such a peer (rxode2#2300).  A linCmt() model
 // mixed with ODEs does reach nlmixr2est's FOCEi flow with numLin > 0 on the
 // predNoLhs model, so this is NOT covered by the model itself; nlmixr2est
 // translates those models with linToOde() before estimating (its issue #286),
@@ -101,6 +102,29 @@ typedef void (*t_dydt)(int *neq, double t, double *A, double *DADT);
 typedef void (*t_calc_jac)(int *neq, double t, double *A, double *JAC, unsigned int __NROWPD__);
 typedef void (*t_calc_lhs)(int cSub, double t, double *A, double *lhs);
 typedef void (*t_update_inis)(int cSub, double *);
+
+// The per-model functions of a pooled model that is solved on a pool another model sized
+// (ind_solve_peer(), pointer-table slot RXODE2_PEER_SOLVE_SLOT): the dosing modifiers f() / alag() /
+// rate() / dur(), the modeled-time function and the per-record output function of THAT model.  A NULL
+// entry keeps the solve's own.  `nlhs` is the width of this model's lhs row (0: not wider than the
+// pool's).  cmtOwn: the compartments 0 .. cmtOwn - 1 are the model's own; a modeled-rate record into another one
+// (a sensitivity state of the model that built the event table, which the model integrates itself) gets no infusion
+// (0: every compartment is the model's own).
+#define RXODE2_PEER_SOLVE_SLOT 144
+typedef struct {
+  rx_fn_pointers fns;     // f, lag, rate, dur and mtime are used; the rest is the solve's
+  t_calc_lhs calc_lhs;
+  int nlhs;
+  int cmtOwn;
+  // the model's splitBolus() targets (1-based compartments, the first the source; NULL or fewer than 2: none): the companions of
+  // a steady-state dose and the split of a translated dose are the model's own, not those of the model that sized the pool
+  const int *splitBolus;
+  int splitBolusN;
+  // the model's states (names, in solve order): its forward-sensitivity layout for liblsoda's and ros4's block
+  // solves (NULL: the solve's own layout, as long as the model is the installed one; another model's is dense)
+  const char *const *state;
+  int nState;
+} rx_peer_fns;
 typedef void (*t_dydt_lsoda_dum)(int *neq, double *t, double *A, double *DADT);
 typedef void (*t_jdum_lsoda)(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd);
 typedef int (*t_dydt_liblsoda)(double t, double *y, double *ydot, void *data);
@@ -171,6 +195,7 @@ typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 #define RXDF_REFUSE_SS_INF_DUR 4 // duration with a steady-state infusion
 #define RXDF_REFUSE_INDLIN 5     // one subject; indLin did not converge
 #define RXDF_REFUSE_UNSOLVED 6   // one subject; it could not be solved
+#define RXDF_REFUSE_SS_UNSUPPORTED 7 // evid_() steady state read as a plain dose
 
 #ifndef __RXODE2PTR_H__
 int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
@@ -192,6 +217,9 @@ int rxode2IndSolveThread(rx_solving_options_ind *ind);
 int rxode2IndNAllTimes(rx_solving_options_ind *ind);
 int rxode2OpNumLinCarry(rx_solving_options *op);
 int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
+int rxPeerSolvable(SEXP mv, int neq);
+int rxLhsStoreSet(rx_solve *rx, int on);
+const double *rxLhsStoreGet(rx_solve *rx, int solveid, int *nlhs);
 // slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
 double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
@@ -361,6 +389,12 @@ static inline double _powerDi(double x, double lambda, int yj0, double low, doub
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9: // inverse-Box-Cox followed by pnorm
+    yjd = _powerDi(x, lambda, 0, low, high);
+    return (high-low)*Rf_pnorm5(yjd, 0, 1, 1, 0)+low;
+  case 8: // inverse-Box-Cox followed by expit
+    yjd = _powerDi(x, lambda, 0, low, high);
+    return (high-low)/(1+exp(-yjd))+low;
   case 7: // inverse-Yeo Johnson followed by pnorm
     yjd = _powerDi(x, lambda, 1, low, high);
     return (high-low)*Rf_pnorm5(yjd, 0, 1, 1, 0)+low;
@@ -414,6 +448,10 @@ static inline double _powerD(double x, double lambda, int yj0, double low, doubl
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch (yj) {
+  case 9: // probit followed by Box-Cox
+    return _powerD(_powerD(x, lambda, 6, low, high), lambda, 0, low, high);
+  case 8: // logit followed by Box-Cox
+    return _powerD(_powerD(x, lambda, 4, low, high), lambda, 0, low, high);
   case 7:
     p = (x-low)/(high-low);
     if (p >= 1) return R_NaN;
@@ -481,6 +519,10 @@ static inline double _powerDD(double x, double lambda, int yj0, double low, doub
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9: // boxCox'(probit(x))*probit'(x)
+    return _powerDD(_powerD(x, lambda, 6, low, high), lambda, 0, low, high)*_powerDD(x, lambda, 6, low, high);
+  case 8: // boxCox'(logit(x))*logit'(x)
+    return _powerDD(_powerD(x, lambda, 4, low, high), lambda, 0, low, high)*_powerDD(x, lambda, 4, low, high);
   case 7:
     // Subs(Derivative(yeoJohnson(_xi_1), _xi_1), (_xi_1), (logit(x)))*Derivative(logit(x), x)
     return _powerDD(_powerD(x, lambda, 6, low, high), lambda, 1, low, high)*_powerDD(x, lambda, 6, low, high);
@@ -527,6 +569,18 @@ static inline double _powerDDD(double x, double lambda, int yj0, double low, dou
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9:
+    // bc''(probit(x))*probit'(x)^2 + bc'(probit(x))*probit''(x)
+    dL = _powerDD(x, lambda, 6, low, high);
+    t1 = _powerD(x, lambda, 6, low, high);
+    return dL*dL*_powerDDD(t1, lambda, 0, low, high) +
+      _powerDD(t1, lambda, 0, low, high)*_powerDDD(x, lambda, 6, low, high);
+  case 8:
+    // bc''(logit(x))*logit'(x)^2 + bc'(logit(x))*logit''(x)
+    dL = _powerDD(x, lambda, 4, low, high);
+    t1 = _powerD(x, lambda, 4, low, high);
+    return dL*dL*_powerDDD(t1, lambda, 0, low, high) +
+      _powerDD(t1, lambda, 0, low, high)*_powerDDD(x, lambda, 4, low, high);
   case 7:
     // yj''(probit(x))*probit'(x)^2 + yj'(probit(x))*probit''(x)
     dL = _powerDD(x, lambda, 6, low, high);
@@ -631,6 +685,12 @@ static inline double _powerDLambda(double x, double lambda, int yj0, double low,
   case 7: // probit then yeoJohnson
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDL(p, lambda);
+  case 8: // logit then boxCox
+    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    return _bcDL(p, lambda);
+  case 9: // probit then boxCox
+    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    return _bcDL(p, lambda);
   }
   return NA_REAL;
 }
@@ -650,6 +710,12 @@ static inline double _powerDLambda2(double x, double lambda, int yj0, double low
   case 7:
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDL2(p, lambda);
+  case 8:
+    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    return _bcDL2(p, lambda);
+  case 9:
+    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    return _bcDL2(p, lambda);
   }
   return NA_REAL;
 }
@@ -670,6 +736,12 @@ static inline double _powerDLambdaX(double x, double lambda, int yj0, double low
   case 7:
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDLx(p, lambda)*_powerDD(x, lambda, 6, low, high);
+  case 8:
+    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    return _bcDLx(p, lambda)*_powerDD(x, lambda, 4, low, high);
+  case 9:
+    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    return _bcDLx(p, lambda)*_powerDD(x, lambda, 6, low, high);
   }
   return NA_REAL;
 }
@@ -681,6 +753,10 @@ static inline double _powerL(double x, double lambda, int yj0, double low, doubl
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch(yj){
+  case 9:
+    return _powerL(_powerD(x, lambda, 6, low, high), lambda, 0, low, high)+_powerL(x, lambda, 6, low, high);
+  case 8:
+    return _powerL(_powerD(x, lambda, 4, low, high), lambda, 0, low, high)+_powerL(x, lambda, 4, low, high);
   case 7:
     return log(_powerDD(_powerD(x, lambda, 6, low, high), lambda, 1, low, high))+log(_powerDD(x, lambda, 6, low, high));
   case 6:
@@ -738,6 +814,10 @@ static inline double _powerDL(double x, double lambda, int yj0, double low, doub
   int yj, dist;
   _splitYj(&yj0, &dist,  &yj);
   switch (yj){
+  case 9:
+    return _powerDL(_powerD(x, lambda, 6, low, hi), lambda, 0, low, hi);
+  case 8:
+    return _powerDL(_powerD(x, lambda, 4, low, hi), lambda, 0, low, hi);
   case 7:
     return _powerDL(_powerD(x, lambda, 6, low, hi), lambda, 1, low, hi);
   case 6:
@@ -831,7 +911,14 @@ static inline double dabs2(double x) {
   extern "C" int _rxEsUseCalcJac;
   extern "C" int _rxEsSym;
   extern "C" const int *_rxEsSymTab;
+  extern "C" const int *_rxEsI2;
+  extern "C" int _rxEsI2Need;
+  extern "C" int _rxEsI2Ns;
   extern "C" int _rxEsActive;
+  // set (per thread) while ind_solve() integrates a model that is not the one the installed event-sensitivity shape
+  // belongs to; _esOn() is the shape's activity for the solve running on this thread
+  extern thread_local int _rxEsForeign;
+  static inline int _esOn(void) { return _rxEsActive && !_rxEsForeign; }
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;
@@ -839,22 +926,23 @@ static inline double dabs2(double x) {
   extern "C" int _rxEsPrN;
   extern "C" const int *_rxEsPrOff;
   extern "C" const int *_rxEsPrCmt;
-  extern "C" int _esSSDurOffCmt;
-  extern "C" int _esSSRateOffCmt;
-  extern "C" int _esSSFOffCmt;
-  extern "C" int _esSSDDurOffCmt;
-  extern "C" double _esSSAmt;
-  extern "C" double _esSSFDur;
-  extern "C" double _esSSFT0;
-  extern "C" int _esSSOffN;
-  extern "C" int _esSSIdx0;
-  extern "C" int _esSSIdx1;
-  extern "C" double _esSSF;
-  extern "C" double *_esSSdF;
+  extern "C" thread_local int _esSSDurOffCmt;
+  extern "C" thread_local int _esSSRateOffCmt;
+  extern "C" thread_local int _esSSFOffCmt;
+  extern "C" thread_local int _esSSDDurOffCmt;
+  extern "C" thread_local double _esSSAmt;
+  extern "C" thread_local double _esSSFDur;
+  extern "C" thread_local double _esSSFT0;
+  extern "C" thread_local int _esSSOffN;
+  extern "C" thread_local int _esSSIdx0;
+  extern "C" thread_local int _esSSIdx1;
+  extern "C" thread_local double _esSSF;
+  extern "C" thread_local double *_esSSdF;
   extern "C" void _esSSClear(int keep);
   extern "C" void _esSSClearCmt(int cmt);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
   extern "C" void _esSSStore(void);
+  extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t);
 #else
   extern rx_solve rx_global;
   extern rx_solving_options op_global;
@@ -880,6 +968,9 @@ static inline double dabs2(double x) {
   extern int _rxEsUseCalcJac;
   extern int _rxEsSym;
   extern const int *_rxEsSymTab;
+  extern const int *_rxEsI2;
+  extern int _rxEsI2Need;
+  extern int _rxEsI2Ns;
   extern int _rxEsActive;
   extern int _rxEsNState;
   extern int _rxEsNParam;
@@ -888,22 +979,23 @@ static inline double dabs2(double x) {
   extern int _rxEsPrN;
   extern const int *_rxEsPrOff;
   extern const int *_rxEsPrCmt;
-  extern int _esSSDurOffCmt;
-  extern int _esSSRateOffCmt;
-  extern int _esSSFOffCmt;
-  extern int _esSSDDurOffCmt;
-  extern double _esSSAmt;
-  extern double _esSSFDur;
-  extern double _esSSFT0;
-  extern int _esSSOffN;
-  extern int _esSSIdx0;
-  extern int _esSSIdx1;
-  extern double _esSSF;
-  extern double *_esSSdF;
+  extern __thread int _esSSDurOffCmt;
+  extern __thread int _esSSRateOffCmt;
+  extern __thread int _esSSFOffCmt;
+  extern __thread int _esSSDDurOffCmt;
+  extern __thread double _esSSAmt;
+  extern __thread double _esSSFDur;
+  extern __thread double _esSSFT0;
+  extern __thread int _esSSOffN;
+  extern __thread int _esSSIdx0;
+  extern __thread int _esSSIdx1;
+  extern __thread double _esSSF;
+  extern __thread double *_esSSdF;
   void _esSSClear(int keep);
   void _esSSClearCmt(int cmt);
   int _esSSSelect(rx_solving_options_ind *ind);
   void _esSSStore(void);
+  double _esSSLagTime(rx_solving_options_ind *ind, double t);
 #endif
 
 

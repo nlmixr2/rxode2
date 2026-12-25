@@ -114,7 +114,9 @@ rxTest({
       on.exit(suppressMessages(try(.rxi(".rxCompileAsyncEnd")(.tok), silent = TRUE)), add = TRUE)
       .m1 <- rxode2(sprintf("a = 0.4136; d/dt(x) = -a*x + 0*%s", .nonce()))
       .m2 <- rxode2(sprintf("a = 0.4137; d/dt(x) = -a*x + 0*%s", .nonce()))
-      expect_true(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m2)]]$pid))
+      # a fast (ccache) build of .m1 may be done already, so .m2 may have started:
+      # only the limit itself is checked, not whether .m2 is still queued
+      expect_lte(.rxi(".rxCompileAsyncRunning")(), 1L)
       .n <- 0L
       .start <- .rxi(".rxCompileAsyncStart")
       testthat::local_mocked_bindings(

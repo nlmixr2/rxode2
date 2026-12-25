@@ -7,10 +7,13 @@
 #' apportionment.  The second path can itself be zero-order
 #' (`type = "zero"`, Monolix's `Tk02` modeled duration directly on the
 #' central compartment), first-order (`type = "first"`, `ka2`, which
-#' adds `depot2`), or a first-order path behind a transit delay
+#' adds `depot2`), or either behind a transit delay
 #' (`delay = "transit"`), with an optional lag.  The transit delay is
 #' either an explicit compartment chain (`transitType = "ode"`) or the
-#' analytic `transit()` input (`transitType = "analytic"`).  When the
+#' analytic `transit()` input (`transitType = "analytic"`, first-order
+#' second path only).  A zero-order second path with a transit delay
+#' infuses over `tk0` into `depot2`, which empties through the
+#' `transitB1..n` chain into `central` at the rate `ktrB`.  When the
 #' first path is zero-order (`addZeroOrderAbs()`), only a first-order
 #' second path is available.
 #'
@@ -26,7 +29,7 @@
 #'   central compartment).
 #' @param delay second-path delay: `"none"`, `"lag"` (an `alag` on the
 #'   second path), or `"transit"` (a transit delay before the second
-#'   path).  `"transit"` needs a first-order second path.
+#'   path).
 #' @param n number of transit compartments when `delay = "transit"`
 #' @param depot2 name of the second depot compartment
 #' @param ka2 name of the second first-order absorption rate
@@ -41,7 +44,10 @@
 #'   from `mtt2`/`ktr2` and marks `depot2` with `transitDose()` (see
 #'   [addTransitAnalytic()]).  The two forms solve the same profile.
 #' @param f1 initial fraction of the dose entering the first path, in
-#'   (0,1)
+#'   (0,1); the library's default is 0.5
+#' @param libraryNames use the library's parameter names for the
+#'   parameters this function adds: the fraction is `F1` and the
+#'   zero-order duration is `Tk01`
 #' @return a model with two parallel absorption paths
 #' @family Absorption building blocks
 #' @export
@@ -76,6 +82,10 @@
 #' pk1cmtDes |>
 #'   addSecondAbsorption(type = "zero", f1 = 0.5)
 #'
+#' # zero-order second path behind a transit delay
+#' pk1cmtDes |>
+#'   addSecondAbsorption(type = "zero", delay = "transit", n = 3)
+#'
 addSecondAbsorption <- function(
   ui,
   type = c("first", "zero"),
@@ -90,13 +100,23 @@ addSecondAbsorption <- function(
   mtt2 = "Mtt2",
   ktr2 = "Ktr2",
   transitType = c("ode", "analytic"),
-  f1 = 0.7
+  f1 = 0.5,
+  libraryNames = FALSE
 ) {
   .useModelAsUi()
   type <- match.arg(type)
   delay <- match.arg(delay)
   transitType <- match.arg(transitType)
+  checkmate::assertFlag(libraryNames)
   .ui <- assertRxUi(ui)
+  if (libraryNames && identical(tk0, "tk0")) {
+    # the library names the added zero-order duration Tk01 (and the
+    # fraction F1, below); the parent model's ka is left alone
+    tk0 <- "Tk01"
+    # a library-derived model may already define Tk01
+    assertVariableNew(.ui, tk0)
+    assertVariableNew(.ui, paste0("l", tk0))
+  }
   .cmt <- as.character(substitute(depot2))
   depot2 <- try(force(depot2), silent = TRUE)
   if (inherits(depot2, "try-error")) {
@@ -115,19 +135,7 @@ addSecondAbsorption <- function(
   }
   # a split directive means a second path is already present even when
   # it addresses differently-named compartments
-  .hasSplit <- any(vapply(
-    .ui$lstExpr,
-    function(l) {
-      .d <- deparse1(l)
-      grepl("splitInfusionBolus(", .d, fixed = TRUE) ||
-        grepl("splitBolusInfusion(", .d, fixed = TRUE) ||
-        grepl("splitBolus(", .d, fixed = TRUE) ||
-        grepl("splitInfusion(", .d, fixed = TRUE)
-    },
-    logical(1),
-    USE.NAMES = FALSE
-  ))
-  if (.hasSplit) {
+  if (!is.null(.absorptionSplitLine(.ui))) {
     stop("a second absorption path is already present (model has a split directive)", call. = FALSE)
   }
   .path <- .secondAbsorptionPath(.ui, type, delay, n, central, depot, depot2, ka2, tk0, transitType)
@@ -136,7 +144,15 @@ addSecondAbsorption <- function(
   # (Monolix F1 convention); for a zero-order first path there is no
   # depot compartment, so the split is between central (which keeps
   # the modeled-duration input) and the second path
-  .ui <- addBioavailability(.ui, .path$src, .path$secondCmt, scale = "logit", f = f1)
+  .f1name <- if (libraryNames) "F1" else NULL
+  .ui <- addBioavailability(
+    .ui,
+    .path$src,
+    .path$secondCmt,
+    scale = "logit",
+    f = f1,
+    f1 = .f1name
+  )
   # a phantom (transitDose) first path ignores f(), so its fraction moves
   # into transit()'s bioavailability argument
   .ui <- .secondAbsorptionFirstTransitBio(.ui, .path$src)
@@ -165,7 +181,19 @@ addSecondAbsorption <- function(
   rxUiCompress(.ui)
 }
 
-.secondAbsorptionCheckZero <- function(ui, type, delay, zoFirst, central) {
+# the model's split directive call (splitBolus(), splitInfusion(),
+# splitInfusionBolus() or splitBolusInfusion()), or NULL without one
+.absorptionSplitLine <- function(ui) {
+  .split <- c("splitInfusionBolus", "splitBolusInfusion", "splitBolus", "splitInfusion")
+  for (.l in ui$lstExpr) {
+    if (is.call(.l) && is.name(.l[[1L]]) && as.character(.l[[1L]]) %in% .split) {
+      return(.l)
+    }
+  }
+  NULL
+}
+
+.secondAbsorptionCheckZero <- function(ui, type, delay, zoFirst, central, transitType = "ode") {
   if (type != "zero") {
     return(invisible(NULL))
   }
@@ -200,14 +228,18 @@ addSecondAbsorption <- function(
       call. = FALSE
     )
   }
-  if (delay == "transit") {
+  if (delay == "transit" && transitType == "analytic") {
     stop(
-      "a zero-order second path with a transit-compartment delay is not supported; ",
-      "use delay = \"lag\" (Monolix Tk02 + Tlag2) or a first-order second path",
+      "a zero-order second path with a transit delay needs transitType = \"ode\"; ",
+      "the analytic transit() input only delays a bolus dose",
       call. = FALSE
     )
   }
   assertCompartmentExists(ui, central)
+  if (delay == "transit") {
+    # the infusion goes into the second path's own chain, not central
+    return(invisible(NULL))
+  }
   if (.hasDur) {
     stop("modeled duration already present for compartment '", central, "'", call. = FALSE)
   }
@@ -225,8 +257,9 @@ addSecondAbsorption <- function(
   # is only expressible when the first path keeps a depot: when the
   # first path is zero-order the duration is already on central, and
   # the second route then has to be first-order (the depot2 path).
-  .secondAbsorptionCheckZero(ui, type, delay, .zoFirst, central)
-  .zeroDirect <- type == "zero"
+  .secondAbsorptionCheckZero(ui, type, delay, .zoFirst, central, transitType)
+  .zeroTransit <- type == "zero" && delay == "transit"
+  .zeroDirect <- type == "zero" && !.zeroTransit
   if (type == "zero") {
     ui <- addLogEstimates(
       ui,
@@ -238,6 +271,8 @@ addSecondAbsorption <- function(
   }
   if (.zeroDirect) {
     ui <- .addSecondAbsorptionDur(ui, central, tk0)
+  } else if (.zeroTransit) {
+    ui <- .addSecondAbsorptionZeroTransit(ui, n, central, depot2, "transitB", "ktrB", tk0)
   } else {
     ui <- addDepot(ui, central = central, depot = depot2, ka = ka2)
   }
@@ -248,6 +283,8 @@ addSecondAbsorption <- function(
   } else if (.analytic) {
     # the transit input is added after the F1 split, when its fraction is
     # known (see .secondAbsorptionAnalyticTransit)
+  } else if (.zeroTransit) {
+    # the chain was built with the zero-order input above
   } else if (delay == "transit") {
     # the second chain gets a letter-tagged prefix and rate (transitB1..N,
     # ktrB) so it can never collide with the first path's numbered chain
@@ -259,9 +296,64 @@ addSecondAbsorption <- function(
     ui = ui,
     src = .src,
     secondCmt = if (.zeroDirect) central else depot2,
-    splitTargets = if (.zeroDirect) paste0(central, ", ", depot) else paste0(.src, ", ", depot2),
+    # the modeled-duration target goes first so splitInfusionBolus()
+    # promotes it to the infusion
+    splitTargets = if (.zeroDirect) {
+      paste0(central, ", ", depot)
+    } else if (.zeroTransit) {
+      paste0(depot2, ", ", depot)
+    } else {
+      paste0(.src, ", ", depot2)
+    },
     analytic = .analytic
   )
+}
+
+# zero-order input (dur(depot2) <- tk0) into a depot2 -> transitB1..n ->
+# central chain where every step runs at ktrB, so convertTransitMtt()'s
+# ktrB = (n + 1)/Mtt2 is the chain's mean transit time
+.addSecondAbsorptionZeroTransit <- function(ui, n, central, depot2, transit, ktr, tk0) {
+  assertVariableName(ktr)
+  assertVariableNew(ui, ktr)
+  assertVariableNew(ui, paste0("l", ktr))
+  .v <- seq_len(n)
+  .chain <- c(depot2, paste0(transit, .v))
+  for (.c in .chain[-1L]) {
+    if (testCompartmentExists(ui, .c)) {
+      stop("compartment '", .c, "' is already present", call. = FALSE)
+    }
+  }
+  .modelLines <- ui$lstExpr
+  .w <- .whichDdt(.modelLines, central)
+  .newLines <- c(
+    list(
+      str2lang(paste0(ktr, " <- exp(l", ktr, ")")),
+      str2lang(paste0("d/dt(", depot2, ") <- -", ktr, "*", depot2)),
+      str2lang(paste0("dur(", depot2, ") <- ", tk0))
+    ),
+    lapply(.v, function(i) {
+      str2lang(paste0(
+        "d/dt(",
+        .chain[i + 1L],
+        ") <- ",
+        ktr,
+        "*",
+        .chain[i],
+        " - ",
+        ktr,
+        "*",
+        .chain[i + 1L]
+      ))
+    })
+  )
+  .modLine <- str2lang(paste0(deparse1(.modelLines[[.w]]), "+", ktr, "*", .chain[n + 1L]))
+  .before <- if (.w > 1L) .modelLines[seq_len(.w - 1L)] else list()
+  .after <- if (.w < length(.modelLines)) .modelLines[(.w + 1L):length(.modelLines)] else list()
+  .ui <- rxUiDecompress(ui)
+  .absorptionDropDescription(.ui)
+  model(.ui) <- c(.before, .newLines, list(.modLine), .after)
+  .ui <- .iniAddTheta(.ui, paste0("l", ktr), label = paste0("First order transition rate (", ktr, ")"))
+  rxUiCompress(as.rxUi(.ui))
 }
 
 .addSecondAbsorptionDur <- function(ui, cmt, durVar) {

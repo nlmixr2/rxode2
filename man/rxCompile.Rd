@@ -101,22 +101,6 @@ corresponding generated functions.  The default of fourteen empty
 strings produces trivial (no-op) helpers, which is what
 non-sensitivity models and \code{eventSens = "fd"} models use.}
 }
-\details{
-Background compiles are on by default (\code{options(rxode2.compile.async = FALSE)}
-turns them off).  A caller can open a scope with the
-internal \code{.rxCompileAsyncBegin()} and close it with \code{.rxCompileAsyncEnd()};
-inside it a model that needs a C compile is generated as usual but
-\verb{R CMD SHLIB} runs in the background and \code{rxCompile()} returns at once.  The
-library is joined (waited for, loaded, and checked against the model variables
-that were returned) at its first load or bind (a solve, \code{\link[=rxDynLoad]{rxDynLoad()}},
-\code{\link[=rxAssignPtr]{rxAssignPtr()}}), when the same model is compiled again, and at the end of
-the scope.  At most \code{min(3, cores)} builds run at once, \code{cores} being what
-the caller passes from its control (\code{getRxThreads()} when it passes none);
-\code{options(rxode2.compile.jobs = n)} overrides that.  Later ones queue.  The
-libraries are the same files a synchronous build writes.  A failed background build raises the
-same error and messages as a synchronous one, when it is joined.
-}
-
 \value{
 An rxDll object that has the following components
 \itemize{
@@ -132,6 +116,21 @@ using the \code{\link[=.Call]{.Call()}} function.
 \description{
 This is the compilation workhorse creating the rxode2 model DLL
 files.
+}
+\details{
+Background compiles are on by default (\code{options(rxode2.compile.async = FALSE)}
+turns them off).  A caller can open a scope with the
+internal \code{.rxCompileAsyncBegin()} and close it with \code{.rxCompileAsyncEnd()};
+inside it a model that needs a C compile is generated as usual but
+\verb{R CMD SHLIB} runs in the background and \code{rxCompile()} returns at once.  The
+library is joined (waited for, loaded, and checked against the model variables
+that were returned) at its first load or bind (a solve, \code{\link[=rxDynLoad]{rxDynLoad()}},
+\code{\link[=rxAssignPtr]{rxAssignPtr()}}), when the same model is compiled again, and at the end of
+the scope.  At most \code{min(3, cores)} builds run at once, \code{cores} being what
+the caller passes from its control (\code{getRxThreads()} when it passes none);
+\code{options(rxode2.compile.jobs = n)} overrides that.  Later ones queue.  The
+libraries are the same files a synchronous build writes.  A failed background build raises the
+same error and messages as a synchronous one, when it is joined.
 }
 \examples{
 \donttest{

@@ -133,6 +133,21 @@ addZeroOrderAbs <- function(
   assertVariableName(tk0)
   assertVariableNew(.ui, tk0)
   assertVariableNew(.ui, paste0("l", tk0))
+  .split <- .absorptionSplitLine(.ui)
+  if (
+    !is.null(.split) &&
+      testCompartmentExists(.ui, depot) &&
+      depot %in% vapply(as.list(.split)[-1L], deparse1, character(1), USE.NAMES = FALSE)
+  ) {
+    stop(
+      "'",
+      depot,
+      "' feeds a second absorption path (",
+      deparse1(.split),
+      "); use addZeroOrderAbs() before addSecondAbsorption()",
+      call. = FALSE
+    )
+  }
   .cp <- .ui$props$cmtProp
   if (
     !is.null(.cp) &&

@@ -17,7 +17,7 @@
 the approximate comparisons, invisibly
 }
 \description{
-Checks the comparisons \verb{rxS(timeSwitch = )} recorded (\code{..tswRefuse}) against
+Checks the comparisons \code{rxS(timeSwitch = )} recorded (\code{..tswRefuse}) against
 the sensitivity parameters: a comparison reading time in another shape than
 \code{t >= g} (\code{t - tb >= 0}, \code{tad() >= tlag}), a switch time reading a state,
 or, with \code{timeSwitch = "check"} (matExp), any moving switch.  These keep the

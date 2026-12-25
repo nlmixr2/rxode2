@@ -36,8 +36,11 @@ extern "C" void handleTlast(double *time, rx_solving_options_ind *ind) {
 // Linear compartment models/functions
 // Note: Rf_errorcall is not thread-safe and cannot be called from
 // within OpenMP parallel regions.  In parallel regions, return NA_REAL and
-// set badSolve so the error is handled after the parallel region completes.
+// record the message (rxParErrSet(), par_solve.cpp) so par_solve() raises the
+// same error after the parallel region completes.
 // In single-threaded context, call Rf_errorcall for an actionable error message.
+#define RXPE_NILCALL 1
+extern "C" void rxParErrSet(int flags, const char *fmt, ...);
 extern "C" double _getDur(int l, rx_solving_options_ind *ind, int backward, unsigned int *p) {
   // Bounds-check before touching idose: getDoseNumber() dereferences
   // ind->idose[l], and callers can hand over a dose counter that has run past
@@ -46,15 +49,16 @@ extern "C" double _getDur(int l, rx_solving_options_ind *ind, int backward, unsi
   if (l < 0 || l >= ind->ndoses) {
     if (backward==2) return(NA_REAL);
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
+    const char *msg = l < 0 ? "infusion start cannot be found (l <= 0)" :
+      "infusion end cannot be found (l >= ndoses)";
     if (omp_in_parallel()) {
+      rxParErrSet(RXPE_NILCALL, "%s", msg);
       int newBadSolve = 1;
 #pragma omp atomic write
       op->badSolve = newBadSolve;
       return NA_REAL;
     }
-    (Rf_errorcall)(R_NilValue, l < 0 ?
-                   "infusion start cannot be found (l <= 0)" :
-                   "infusion end cannot be found (l >= ndoses)");
+    (Rf_errorcall)(R_NilValue, "%s", msg);
   }
   double dose = getDoseNumber(ind, l);
   // Pair on the event type as well as the amount.  getDoseNumber() returns the
@@ -100,6 +104,7 @@ extern "C" double _getDur(int l, rx_solving_options_ind *ind, int backward, unsi
         getEvid(ind, ind->idose[p[0]]) != curEvid){
       rx_solving_options *op = (ind->op ? ind->op : &op_global);
       if (omp_in_parallel()) {
+        rxParErrSet(RXPE_NILCALL, "%s", "infusion start cannot be found");
         int newBadSolve = 1;
 #pragma omp atomic write
         op->badSolve = newBadSolve;
@@ -123,6 +128,7 @@ extern "C" double _getDur(int l, rx_solving_options_ind *ind, int backward, unsi
       if (backward==2) return(NA_REAL);
       rx_solving_options *op = (ind->op ? ind->op : &op_global);
       if (omp_in_parallel()) {
+        rxParErrSet(RXPE_NILCALL, "%s", "infusion end cannot be found");
         int newBadSolve = 1;
 #pragma omp atomic write
         op->badSolve = newBadSolve;

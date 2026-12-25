@@ -77,7 +77,8 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       tb.dprop[tb.id] += prop0;
     }
     new_or_ith(v);
-    if (tb.lh[tb.ix] == isLHSstr || tb.lh[tb.ix] == isSuppressedLHSstr) {
+    // tb.ix < 0: a reserved name, already refused by add_de()
+    if (tb.ix >= 0 && (tb.lh[tb.ix] == isLHSstr || tb.lh[tb.ix] == isSuppressedLHSstr)) {
       sPrint(&_gbuf,"cannot have initial conditions for string variable '%s'",v);
       updateSyntaxCol();
       trans_syntax_error_report_fn(_gbuf.s);
@@ -103,6 +104,11 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       needSort |= 1;
       aType(TMTIME);
       nmtime++;
+      // mtime() records use event ids 10-99; past 90 they collide with doses
+      if (nmtime > 90) {
+        updateSyntaxCol();
+        trans_syntax_error_report_fn(_("a model can have at most 90 'mtime()' statements"));
+      }
     } else {
       sbt.o=0;
       sAppend(&sbt, "%s", v);

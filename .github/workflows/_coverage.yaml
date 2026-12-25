@@ -1,4 +1,7 @@
-# Test coverage (full tier), called by ci.yaml.
+# Test coverage (full tier), called by ci.yaml.  The test files are split
+# into shards as in _tests.yaml (.github/scripts/ci-shards.R): the whole
+# NOT_CRAN suite on one instrumented runner outgrew its timeout.  Each shard
+# uploads its own report and Codecov merges those of a commit.
 name: _coverage.yaml
 
 on:
@@ -18,7 +21,12 @@ permissions:
 jobs:
   test-coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    name: test-coverage ${{ matrix.index }}/8
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -35,6 +43,12 @@ jobs:
             any::covr
             any::xml2
           needs: coverage
+
+      - name: Pick this shard's test files
+        shell: bash
+        run: |
+          f=$(Rscript .github/scripts/ci-shards.R all ${{ matrix.index }} 8)
+          echo "SHARD_FILTER=$f" >> "$GITHUB_ENV"
 
       - name: Test coverage
         run: |
@@ -61,9 +75,27 @@ jobs:
             },
             "covr"
           )
+          # this shard's test files, set up as tests/testthat.R does; the
+          # output is shown as it runs, so a stalled file is visible
+          .code <- sprintf(
+            paste(
+              "library(testthat)",
+              "library(data.table)",
+              "options(rxode2.useLinCmt = FALSE)",
+              "testthat::test_dir(%s, filter = %s, package = 'rxode2',",
+              "  load_package = 'installed', stop_on_failure = TRUE,",
+              "  reporter = testthat::ProgressReporter$new(show_praise = FALSE))",
+              sep = "\n"
+            ),
+            deparse(normalizePath("tests/testthat")),
+            deparse(Sys.getenv("SHARD_FILTER"))
+          )
           cov <- covr::package_coverage(
+            type = "none",
+            code = .code,
             quiet = FALSE,
             clean = FALSE,
+            show_code_output = TRUE,
             install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package")
           )
           print(cov)
@@ -80,16 +112,9 @@ jobs:
           disable_search: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Show testthat output
-        if: always()
-        run: |
-          ## --------------------------------------------------------------------
-          find '${{ runner.temp }}/package' -name 'testthat.Rout*' -exec cat '{}' \; || true
-        shell: bash
-
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-test-failures
+          name: coverage-test-failures-${{ matrix.index }}
           path: ${{ runner.temp }}/package

@@ -51,7 +51,7 @@ protected:
         // calc_jac fills a flat row-major buffer: JAC[row*NROWPD + col] = df_row/dy_col
         std::vector<double> flat(neq_ * neq_, 0.0);
         unsigned int nrowpd = (unsigned int)neq_;
-        calc_jac_(full_neq_, t_cur_, solin, flat.data(), nrowpd);
+        calc_jac_(full_neq_, t_cur_, rxDydtState(full_neq_, solin), flat.data(), nrowpd);
         for (unsigned long r = 0; r < neq_; r++)
             for (unsigned long c = 0; c < neq_; c++)
                 Jout[r][c] = flat[r * neq_ + c];

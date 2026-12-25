@@ -32,7 +32,7 @@ static void par_implicit_tmpl(rx_solve *rx, const char *err_msg) {
     // rx->ordId walks positions (sortIds); the drivers take subject ids.
     int _id = rx->ordId[solveid] - 1;
     setSeedEng1(seed0 + _id);
-    ind_implicit_0<OdeSolver>(rx, op, _id, neq, dydt, update_inis, err_msg);
+    RX_PAR_SUBJECT(rx, op, _id, ind_implicit_0<OdeSolver>(rx, op, _id, neq, dydt, update_inis, err_msg);)
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them
@@ -64,7 +64,7 @@ extern "C" void ind_ros54p(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_in
 }
 extern "C" void par_ros54p(rx_solve *rx) { par_implicit_tmpl<ode::OdeRODAS5P>(rx, "ros54p failed"); }
 extern "C" void ros54p_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
-  int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens;
+  int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens - op->numLinCarry;
   if (neqOde > 0) { implicit_do_steps<ode::OdeRODAS5P>(ind, op, dydt, rxJacFor(dydt), neq, yp, *xp, xout); if (ind->rc[0] < 0) { *istate = -1; return; } }
   *xp = xout; *istate = 1;
 }

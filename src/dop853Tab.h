@@ -1,5 +1,5 @@
-/* Dormand-Prince 8(5,3) coefficients of dop853 (Hairer, Norsett, Wanner): one copy, read by dopcor in dop853.c
-   and by the continuous adjoint's backward march (contadj.h).  A[s][j]: stage s+1 on stage j+1 (the twelve
+/* Dormand-Prince 8(5,3) coefficients of dop853 (Hairer, Norsett, Wanner): one copy, read by dopcor in dop853.c.
+   A[s][j]: stage s+1 on stage j+1 (the twelve
    stages of the step), C the nodes, B the 8th order weights, E the 5th order error weights, BHH the 3rd order. */
 #ifndef DOP853_TAB_H
 #define DOP853_TAB_H

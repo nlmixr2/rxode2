@@ -67,6 +67,19 @@ rxTest({
     )
   }
 
+  # a model whose every line calls `call` twice, large enough to chunk
+  .chunkCallModel <- function(call, n = 150L) {
+    paste(
+      c(
+        "d/dt(depot)=-exp(THETA[1]+ETA[1])*depot",
+        "d/dt(center)=exp(THETA[1]+ETA[1])*depot-exp(THETA[2])*center",
+        sprintf("v%d=%s*exp(THETA[2]*%d)+%s", seq_len(n), call, seq_len(n), call),
+        "rx_pred_=center*exp(THETA[3])"
+      ),
+      collapse = "\n"
+    )
+  }
+
   test_that("the default chunks a large model; chunkLines=0 optimizes it whole", {
     ## chunking now engages on model SIZE, not line count -- these models are
     ## small in characters, so force it on to test the machinery itself
@@ -439,6 +452,8 @@ rxTest({
   })
 
   test_that("parallel chunking gives the identical model and leaves no daemons behind", {
+    skip_if_not_installed("mirai")
+    skip_if(rxCores() < 2L, "rxOptExpr() sends chunks to mirai daemons only when rxCores() is at least 2")
     ## chunking now engages on model SIZE, not line count -- this model is
     ## small in characters, so force it on to test the machinery itself
     withr::with_options(list(rxode2.optExprChunkChars = 0L), {
@@ -459,6 +474,174 @@ rxTest({
       expect_identical(.def, .seq)
       expect_equal(sum(mirai::status()$connections), 0L)
     })
+  })
+
+  test_that("parallel chunking gives the serial model when the chunks call user functions", {
+    skip_if_not_installed("mirai")
+    skip_if(rxCores() < 2L, "rxOptExpr() sends chunks to mirai daemons only when rxCores() is at least 2")
+    # A daemon parses its chunk, and a function it does not know is a syntax
+    # error there; the call then gave up chunking and optimized the whole model,
+    # a different model from the serial route's.
+    withr::with_options(list(rxode2.optExprChunkChars = 0L), {
+      # a C function registered with rxFun() is registered in the daemons too
+      rxFun("fcpar1887", c("a"), "double fcpar1887(double a) { return 2*a; }")
+      on.exit(rxRmFun("fcpar1887"), add = TRUE)
+      .m <- .chunkCallModel("fcpar1887(exp(THETA[1]+ETA[1]))")
+      .seq <- suppressMessages(rxOptExpr(.m, "model", chunkLines = 40L, parallel = 1L))
+      expect_true(grepl("rx_expr_c[0-9]+_", .seq))
+      suppressMessages(expect_no_message(
+        .par <- rxOptExpr(.m, "model", chunkLines = 40L, parallel = 2L),
+        message = "optimized in this session"
+      ))
+      expect_identical(.par, .seq)
+      # an R user function exists only in this session, so the chunks calling
+      # it are optimized here, as they are serially
+      .e <- new.env()
+      assign("frpar1887", function(x) 2 * x, envir = .e)
+      .oldEnvir <- .udfEnv$envir
+      on.exit(.udfEnv$envir <- .oldEnvir, add = TRUE)
+      .udfEnvSet(.e)
+      .m <- .chunkCallModel("frpar1887(exp(THETA[1]+ETA[1]))")
+      .seq <- suppressMessages(rxOptExpr(.m, "model", chunkLines = 40L, parallel = 1L))
+      expect_true(grepl("rx_expr_c[0-9]+_", .seq))
+      .msgs <- capture_messages(.par <- rxOptExpr(.m, "model", chunkLines = 40L, parallel = 2L))
+      # one message for the call, naming the function; every chunk calls it
+      .redo <- grep("optimized in this session", .msgs, value = TRUE)
+      expect_length(.redo, 1L)
+      expect_match(.redo, "([0-9]+) of \\1 chunks call functions the daemons do not have \\(frpar1887\\)", perl = TRUE)
+      expect_false(any(grepl("fell back", .msgs)))
+      expect_identical(.par, .seq)
+      expect_equal(sum(mirai::status()$connections), 0L)
+    })
+  })
+
+  test_that("a caller's mirai pool keeps no user function registration between calls", {
+    skip_if_not_installed("mirai")
+    skip_if(rxCores() < 2L, "rxOptExpr() sends chunks to mirai daemons only when rxCores() is at least 2")
+    withr::with_options(list(rxode2.optExprChunkChars = 0L), {
+      mirai::daemons(2)
+      withr::defer(mirai::daemons(0))
+      # every daemon connected, with rxode2 loaded, before rxOptExpr() looks for a pool
+      invisible(mirai::everywhere(library(rxode2), .min = 2L)[])
+      # whether each daemon has `name` in any registry .udfRegActivate() sets: the
+      # C code, the symengine equivalent, the symengine Function, the derivatives
+      .poolHas <- function(name) {
+        .r <- mirai::everywhere(
+          !all(vapply(get(".udfRegGet", envir = asNamespace("rxode2"))(name), is.null, logical(1))),
+          .args = list(name = name),
+          .min = 2L
+        )[]
+        unname(vapply(.r, isTRUE, logical(1)))
+      }
+      .opt <- function(m, parallel) {
+        .msgs <- capture_messages(.o <- rxOptExpr(m, "model", chunkLines = 40L, parallel = parallel))
+        expect_false(any(grepl("optimized in this session|fell back", .msgs)))
+        # the parallel call did send its chunks to the pool
+        expect_identical(any(grepl("chunks, 2 daemons)", .msgs, fixed = TRUE)), parallel > 1L)
+        .o
+      }
+      rxFun("fcreuse1887", c("a"), "double fcreuse1887(double a) { return 2*a; }")
+      withr::defer(suppressWarnings(rxRmFun("fcreuse1887")))
+      # .poolHas() sees a registration the daemons hold, and not once it is restored
+      invisible(mirai::everywhere(
+        assign(".saved1887", get(".udfRegLoad", envir = asNamespace("rxode2"))(reg), envir = globalenv()),
+        .args = list(reg = .udfRegPortable()),
+        .min = 2L
+      )[])
+      expect_identical(.poolHas("fcreuse1887"), c(TRUE, TRUE))
+      invisible(mirai::everywhere(
+        get(".udfRegRestore", envir = asNamespace("rxode2"))(get(".saved1887", envir = globalenv())),
+        .min = 2L
+      )[])
+      expect_identical(.poolHas("fcreuse1887"), c(FALSE, FALSE))
+      .m <- .chunkCallModel("fcreuse1887(exp(THETA[1]+ETA[1]))")
+      expect_identical(.opt(.m, 2L), .opt(.m, 1L))
+      # the daemons took the registration for the call only
+      expect_identical(.poolHas("fcreuse1887"), c(FALSE, FALSE))
+      # a model without it, in the same pool
+      .m <- .chunkModel(150L)
+      expect_identical(.opt(.m, 2L), .opt(.m, 1L))
+      # the same name registered again, with another argument count: the
+      # daemons follow the new registration
+      rxRmFun("fcreuse1887")
+      rxFun("fcreuse1887", c("a", "b"), "double fcreuse1887(double a, double b) { return a*b; }")
+      .m <- .chunkCallModel("fcreuse1887(exp(THETA[1]+ETA[1]), THETA[4])")
+      .par <- .opt(.m, 2L)
+      expect_identical(.par, .opt(.m, 1L))
+      expect_match(.par, "fcreuse1887\\([^,()]+, THETA\\[4\\]\\)")
+      expect_identical(.poolHas("fcreuse1887"), c(FALSE, FALSE))
+      # the caller's pool is left running
+      expect_equal(sum(mirai::status()$connections), 2L)
+    })
+  })
+
+  test_that("a chunk raises a classed error only for the user functions a daemon lacks", {
+    # udf = (a registry) is what a mirai daemon is given; it turns the recording on
+    .unknown <- list("a=frnope1887(THETA[1])\nd/dt(x)=-a*x")
+    capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .unknown, "model", udf = list()), error = function(e) e))
+    expect_s3_class(.e, "rxOptChunkUdfMissing")
+    expect_identical(.e$fun, "frnope1887")
+    expect_null(.udfEnv$notFound)
+    # as is a name the daemon has only as another function, with '...' or
+    # another argument count
+    for (.call in c("paste0(THETA[1])", "seq_len(THETA[1], THETA[2])")) {
+      .other <- list(paste0("a=", .call, "\nd/dt(x)=-a*x"))
+      capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .other, "model", udf = list()), error = function(e) e))
+      expect_s3_class(.e, "rxOptChunkUdfMissing")
+      expect_identical(.e$fun, sub("[(].*", "", .call))
+      expect_null(.udfEnv$notFound)
+    }
+    # any other parse error is raised as it is
+    .bad <- list("d/dt(x)=-k*x\ny = = 3 +")
+    capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .bad, "model", udf = list()), error = function(e) e))
+    expect_s3_class(.e, "error")
+    expect_false(inherits(.e, "rxOptChunkUdfMissing"))
+    expect_null(.udfEnv$notFound)
+    # in this session (udf = NULL) nothing is recorded or reclassed
+    capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .unknown, "model"), error = function(e) e))
+    expect_false(inherits(.e, "rxOptChunkUdfMissing"))
+    expect_null(.udfEnv$notFound)
+  })
+
+  test_that("only chunks that lacked R user functions are optimized again in this session", {
+    .m <- .chunkModel(150L)
+    .ch <- .rxBalancedChunks(
+      strsplit(.rxDisguiseCmt(.m), "\n", fixed = TRUE)[[1]],
+      mean(nchar(strsplit(.m, "\n", fixed = TRUE)[[1]])) * 40L
+    )[1:3]
+    # an error raised in the daemon, and a lost connection (mirai errorValue 19)
+    .err <- structure("boom", class = c("miraiError", "errorValue", "try-error"))
+    .lost <- structure(19L, class = "errorValue")
+    .msgs <- capture_messages(
+      .out <- .rxOptChunkRedo(list(.rxOptChunkUdfMissing("frx1887"), .err, .lost), .ch, "model")
+    )
+    expect_identical(.out[[1]], .rxOptExprChunk(1L, .ch, "model"))
+    expect_identical(.out[[2]], .err)
+    expect_identical(.out[[3]], .lost)
+    expect_length(.msgs, 1L)
+    expect_match(
+      .msgs,
+      "1 of 3 chunks call functions the daemons do not have (frx1887) and are optimized in this session",
+      fixed = TRUE
+    )
+    # with nothing to redo there is no message and no change
+    expect_no_message(.out <- .rxOptChunkRedo(list("x=1", .err), .ch, "model"))
+    expect_identical(.out, list("x=1", .err))
+  })
+
+  test_that("a failed mirai result is described by its message, its error code, or its type", {
+    skip_if_not_installed("mirai")
+    # conditionMessage() of a miraiError is a method mirai registers
+    loadNamespace("mirai")
+    expect_identical(.miraiFailWhy(simpleError("boom")), "boom")
+    .err <- structure("Error: boom", message = "boom", class = c("miraiError", "errorValue", "try-error"))
+    expect_identical(.miraiFailWhy(.err), "boom")
+    expect_identical(.miraiFailWhy(structure(19L, class = "errorValue")), "mirai errorValue 19")
+    # chunk results of the wrong type or length
+    expect_identical(.miraiFailWhy(c("x=1", "y=2")), "character[2]")
+    expect_identical(.miraiFailWhy(NA_character_), "character[1]")
+    expect_identical(.miraiFailWhy(list(id = 1L)), "list[1]")
+    expect_identical(.miraiFailWhy(NULL), "NULL[0]")
   })
 
   test_that("too few chunks do not pay for a daemon pool", {
@@ -775,5 +958,23 @@ rxTest({
     set.seed(1)
     .s1 <- rxSolve(rxode2(.o), et(0:2000), c(k = 0.1), returnType = "data.frame")
     expect_equal(.s0$a, .s1$a)
+  })
+
+  test_that("a chunk is optimized at the caller's depth (a mirai daemon starts at depth 0)", {
+    # Serially a chunk runs inside the outer call (depth 1) and gets one pass;
+    # at depth 0 rxOptExpr() would pass again and share more than that.
+    .m <- .chunkModel(150L)
+    .ch <- .rxBalancedChunks(
+      strsplit(.rxDisguiseCmt(.m), "\n", fixed = TRUE)[[1]],
+      mean(nchar(strsplit(.m, "\n", fixed = TRUE)[[1]])) * 40L
+    )
+    .oldDepth <- .rxOptEnv$.depth
+    withr::defer(.rxOptEnv$.depth <- .oldDepth)
+    .rxOptEnv$.depth <- 1L
+    .serial <- .rxOptExprChunk(1L, .ch, "model")
+    .rxOptEnv$.depth <- .oldDepth
+    expect_identical(.rxOptExprChunk(1L, .ch, "model", depth = 1L), .serial)
+    # a second pass shares exp(THETA[2]) in this chunk, so depth 0 differs
+    expect_false(identical(.rxOptExprChunk(1L, .ch, "model", depth = 0L), .serial))
   })
 })

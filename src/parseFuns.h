@@ -43,15 +43,25 @@ static inline int isAtFunctionArg(const char *name) {
     !strcmp(",", name);
 }
 
+// depth FN_ARG_WRAP: each argument is cast as (double)(arg), since a bare
+// (double) a==2 casts only `a` and passes an int to a variadic double reader
+#define FN_ARG_WRAP 2
+
 static inline void handleFunctionArguments(char *name, int depth) {
   if (isAtFunctionArg(name)) {
+    int isComma = !strcmp(",", name);
+    if (isComma && depth == FN_ARG_WRAP) {
+      aAppendN(")", 1);
+    }
     sPut(&sb, name[0]);
     sPut(&sbDt, name[0]);
-    if (!(strcmp(",", name)) && depth == 1) {
+    if (isComma && depth >= 1) {
       // lag(x, n)'s own comma takes no cast, and only that one comma: left
       // set, every later call in the session lost its argument casts
       if (skipDouble) {
         skipDouble = 0;
+      } else if (depth == FN_ARG_WRAP) {
+        aAppendN("(double)(", 9);
       } else {
         aAppendN("(double)", 8);
       }
@@ -135,8 +145,8 @@ static inline int handleObsStatement(nodeInfo ni, char *name, int *i, int nch,
     }
     D_ParseNode *xpn0 = d_get_child(fPn, 2);
     char *v0 = (char*)rc_dup_str(xpn0->start_loc.s, xpn0->end);
-    sAppend(&sb, "_obs(_cSub, t, %d, (double) %s", ii, v0);
-    sAppend(&sbDt, "_obs(_cSub, t, %d, (double) %s", ii, v0);
+    sAppend(&sb, "_obs(_cSub, t, %d, (double)(%s)", ii, v0);
+    sAppend(&sbDt, "_obs(_cSub, t, %d, (double)(%s)", ii, v0);
     sAppend(&sbt, "obs(%s", v0);
     rxPushDoseNoteArg("obs", "value", v0);
     D_ParseNode *rest = d_get_child(fPn, 3);
@@ -146,8 +156,8 @@ static inline int handleObsStatement(nodeInfo ni, char *name, int *i, int nch,
       char *arg = cur + 1;
       while (*arg == ' ' || *arg == '\t') arg++;
       rxPushDoseNoteArg("obs", "value", arg);
-      sAppend(&sb, ", (double) %s", arg);
-      sAppend(&sbDt, ", (double) %s", arg);
+      sAppend(&sb, ", (double)(%s)", arg);
+      sAppend(&sbDt, ", (double)(%s)", arg);
       sAppend(&sbt, ", %s", arg);
     }
     sAppendN(&sb, ");", 2);
@@ -491,24 +501,24 @@ static inline int handleFunctionSum(transFunctions *tf) {
       trans_syntax_error_report_fn(_gbuf.s);
     }
     if (!strcmp("prod", tf->v)) {
-      sAppend(&sb, "_prod(_p, _input, _solveData->prodType, %d, (double) ", ii);
-      sAppend(&sbDt, "_prod(_p, _input, _solveData->prodType, %d, (double) ", ii);
+      sAppend(&sb, "_prod(_p, _input, _solveData->prodType, %d, (double)(", ii);
+      sAppend(&sbDt, "_prod(_p, _input, _solveData->prodType, %d, (double)(", ii);
       if (maxSumProdN < ii){
         maxSumProdN = ii;
       }
     } else if (!strcmp("sum", tf->v)) {
-      sAppend(&sb, "_sum(_p, _pld, -__MAX_PROD__, _solveData->sumType, %d, (double) ", ii);
-      sAppend(&sbDt, "_sum(_p, _pld, -__MAX_PROD__, _solveData->sumType, %d, (double) ", ii);
+      sAppend(&sb, "_sum(_p, _pld, -__MAX_PROD__, _solveData->sumType, %d, (double)(", ii);
+      sAppend(&sbDt, "_sum(_p, _pld, -__MAX_PROD__, _solveData->sumType, %d, (double)(", ii);
       if (SumProdLD < ii) {
         SumProdLD = ii;
       }
     } else if (!strcmp("rxord", tf->v)) {
-      sAppend(&sb, "_rxord(_cSub, %d, (double) ", ii);
-      sAppend(&sbDt, "_rxord(_cSub, %d, (double) ", ii);
+      sAppend(&sb, "_rxord(_cSub, %d, (double)(", ii);
+      sAppend(&sbDt, "_rxord(_cSub, %d, (double)(", ii);
       tb.rng = 1; scMarkTime(); // _rxord() draws with rxunif()
     } else if (!strcmp("mix", tf->v)) {
-      sAppend(&sb, "_mix(_cSub, %d, (double) ", ii);
-      sAppend(&sbDt, "_mix(_cSub, %d, (double) ", ii);
+      sAppend(&sb, "_mix(_cSub, %d, (double)(", ii);
+      sAppend(&sbDt, "_mix(_cSub, %d, (double)(", ii);
       if (ii != 0 && (ii % 2 == 0 || ii < 3)) {
         sPrint(&_gbuf,
                _("'mix' takes an odd number of arguments (and at least 3) supplied %d"),
@@ -532,17 +542,17 @@ static inline int handleFunctionSum(transFunctions *tf) {
         trans_syntax_error_report_fn(_gbuf.s);
       }
     } else if (!strcmp("obs", tf->v)) {
-      sAppend(&sb, "_obs(_cSub, t, %d, (double) ", ii);
-      sAppend(&sbDt, "_obs(_cSub, t, %d, (double) ", ii);
+      sAppend(&sb, "_obs(_cSub, t, %d, (double)(", ii);
+      sAppend(&sbDt, "_obs(_cSub, t, %d, (double)(", ii);
       tb.evid_ = 1;
     } else {
-      sAppend(&sb, "_%s(%d, (double) ", tf->v, ii);
-      sAppend(&sbDt, "_%s(%d, (double) ", tf->v, ii);
+      sAppend(&sb, "_%s(%d, (double)(", tf->v, ii);
+      sAppend(&sbDt, "_%s(%d, (double)(", tf->v, ii);
     }
     sAppend(&sbt, "%s(", tf->v);
     /* Free(tf->v); */
     tf->i[0] = 1;// Parse next arguments
-    tf->depth[0]=1;
+    tf->depth[0]=FN_ARG_WRAP;
     return 1;
   }
   return 0;
@@ -802,13 +812,13 @@ static inline int handleBadFunctions(transFunctions *tf) {
       trans_syntax_error_report_fn(_gbuf.s);
     } else {
       if (udf == -42) {
-        sAppendN(&sb, "_udf(\".rxUiUdfNone\", (double *) NULL, -42, (double) ", 52);
-        sAppendN(&sbDt, "_udf(\".rxUiUdfNone\",(double *) NULL, -42, (double) ", 51);
+        sAppendN(&sb, "_udf(\".rxUiUdfNone\", (double *) NULL, -42, (double)(", 52);
+        sAppendN(&sbDt, "_udf(\".rxUiUdfNone\",(double *) NULL, -42, (double)(", 51);
         sAppend(&sbt, "%s(", tf->v);
         tb.thread = notThreadSafe;
         tb.rng = 1; scMarkTime();
         tf->i[0] = 1;// Parse next arguments
-        tf->depth[0]=1;
+        tf->depth[0]=FN_ARG_WRAP;
         return 1;
       } else if (udf != ii) {
         sPrint(&_gbuf, _("user function '%s' takes %d arguments, supplied %d"),
@@ -819,15 +829,15 @@ static inline int handleBadFunctions(transFunctions *tf) {
         if (maxUdf < ii){
           maxUdf = ii;
         }
-        sAppend(&sb, "_udf(\"%s\", __udf, %d, (double) ", tf->v, ii);
-        sAppend(&sbDt, "_udf(\"%s\", __udf, %d, (double) ", tf->v, ii);
+        sAppend(&sb, "_udf(\"%s\", __udf, %d, (double)(", tf->v, ii);
+        sAppend(&sbDt, "_udf(\"%s\", __udf, %d, (double)(", tf->v, ii);
         sAppend(&sbt, "%s(", tf->v);
         tb.thread = notThreadSafe;
         // an R user function is pure unless registered with rxImpureFun()
         tb.rng = 1;
         if (scIsImpureFun(tf->v)) scMarkTime();
         tf->i[0] = 1;// Parse next arguments
-        tf->depth[0]=1;
+        tf->depth[0]=FN_ARG_WRAP;
         return 1;
       }
     }

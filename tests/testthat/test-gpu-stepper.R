@@ -568,23 +568,7 @@ rxTest({
     .m <- .lorenz()
     .f <- tempfile(fileext = ".cl")
     on.exit(unlink(.f))
-    .clang1 <- function(.float) {
-      suppressWarnings(system2(
-        .clang,
-        c(
-          "-x",
-          "cl",
-          "-cl-std=CL1.2",
-          "-Xclang",
-          "-finclude-default-header",
-          if (.float) "-cl-single-precision-constant",
-          "-fsyntax-only",
-          .f
-        ),
-        stdout = TRUE,
-        stderr = TRUE
-      ))
-    }
+    .clang1 <- function(.float) .clangOpenCl(.clang, .f, .float)
     .md <- .dde()
     for (.meth in c(.methods, "rkt54+ros54p")) {
       for (.float in c(FALSE, TRUE)) {

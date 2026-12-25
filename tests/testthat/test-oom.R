@@ -94,7 +94,7 @@ test_that("rxSolve with file refuses an unwritable manifest before solving any c
       d/dt(A) <- -k * A
     })
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
-    # chunks are written to tempdir(); none may appear when the solve is refused
+    # nothing may appear in tempdir() when the solve is refused
     .refused <- function(prefix, msg) {
       .before <- list.files(tempdir())
       expect_error(
@@ -148,7 +148,7 @@ test_that("rxSolve with file refuses an unwritable manifest before solving any c
   })
 })
 
-test_that("rxSolve with file overwrites a writable manifest in a read-only directory (#1969)", {
+test_that("rxSolve with file refuses a read-only directory the chunks cannot be written to (#1968)", {
   skip_on_os("windows")
   rxTest({
     mod <- rxode2({
@@ -169,10 +169,150 @@ test_that("rxSolve with file overwrites a writable manifest in a read-only direc
     saveRDS(list(), paste0(.prefix, "_manifest.rds"))
     Sys.chmod(.ro, "0555")
     skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
-    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
-    expect_s3_class(out, "rxSolveOom")
+    expect_error(
+      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L),
+      "cannot write the chunk files"
+    )
     expect_identical(list.files(.ro), "pk_manifest.rds")
-    expect_equal(readRDS(paste0(.prefix, "_manifest.rds"))$prefix, .prefix)
+    expect_identical(readRDS(paste0(.prefix, "_manifest.rds")), list())
+  })
+})
+
+test_that("a failed chunked solve leaves the earlier solve at its prefix intact (#1968)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    .dir <- tempfile("oomrerun")
+    withr::defer(unlink(.dir, recursive = TRUE))
+    .prefix <- file.path(.dir, "pk")
+    .first <- as.data.frame(rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L))
+    .files <- sort(list.files(.dir))
+    .n <- 0L
+    local_mocked_bindings(.rxOomChunkDf = function(result, ids) {
+      .n <<- .n + 1L
+      if (.n == 2L) {
+        stop("chunk two failed")
+      }
+      as.data.frame(result)
+    })
+    expect_error(
+      rxSolve(mod, c(k = 0.5), et_pop, file = .prefix, chunkSize = 5L),
+      "chunk two failed"
+    )
+    # no staged file left, and the first solve's chunks are not overwritten
+    expect_identical(sort(list.files(.dir, all.files = TRUE, no.. = TRUE)), .files)
+    .m <- readRDS(paste0(.prefix, "_manifest.rds"))
+    expect_equal(as.data.frame(.rxSolveOomFromManifest(.m)), .first)
+  })
+})
+
+test_that("chunk files replace a symlink and refuse a directory in their place (#1968)", {
+  .dir <- tempfile("oomdest")
+  dir.create(.dir)
+  withr::defer(unlink(.dir, recursive = TRUE))
+  .base <- file.path(.dir, "pk")
+  dir.create(paste0(.base, "_params_00002.rds"))
+  .man <- paste0(.base, "_manifest.rds")
+  expect_error(.rxOomChunkDestCheck(.base, 2L, "rds", .man), "pk_params_00002.rds' is a directory")
+  expect_null(.rxOomChunkDestCheck(.base, 1L, "rds", .man))
+  skip_on_os("windows")
+  .target <- file.path(.dir, "other.rds")
+  writeLines("keep", .target)
+  file.symlink(.target, paste0(.base, "_chunk_00001.rds"))
+  .staged <- .rxOomWriteChunk(data.frame(a = 1), FALSE, paste0(.base, "_chunk_00001.rxStage"))
+  .st <- list(chunk = c(.staged, NA))
+  .fin <- .rxOomChunkFinal(.st, .base)
+  expect_identical(.fin, list(chunk = c(paste0(.base, "_chunk_00001.rds"), NA)))
+  .rxOomChunkPublish(.st, .fin, .base, "rxStage", function() NULL)
+  expect_identical(readLines(.target), "keep")
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+  expect_identical(sort(list.files(.dir)), c("other.rds", "pk_chunk_00001.rds", "pk_params_00002.rds"))
+
+  # a manifest linked to a chunk file would overwrite it when saved last
+  file.symlink(paste0(.base, "_chunk_00001.rds"), .man)
+  expect_error(.rxOomChunkDestCheck(.base, 1L, "rds", .man), "is the chunk file")
+
+  # all or none: a rename that fails puts back the files already replaced
+  .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS2"))
+  .s2 <- .rxOomWriteChunk(data.frame(a = 3), FALSE, paste0(.base, "_chunk_00002.rxS2"))
+  unlink(.s2)
+  unlink(.man)
+  .st <- list(chunk = c(.s1, .s2))
+  expect_error(
+    .rxOomChunkPublish(.st, .rxOomChunkFinal(.st, .base), .base, "rxS2", function() NULL),
+    "cannot write the chunk file"
+  )
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+  expect_false(any(grepl("\\.old$", list.files(.dir))))
+  # and so does a manifest that cannot be saved; an earlier solve's extra
+  # chunk files are moved aside with the rest, and removed on success
+  .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS4"))
+  saveRDS(data.frame(a = 9), paste0(.base, "_chunk_00002.rds"))
+  .st <- list(chunk = .s1)
+  expect_error(
+    .rxOomChunkPublish(.st, .rxOomChunkFinal(.st, .base), .base, "rxS4", function() stop("no manifest")),
+    "no manifest"
+  )
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 1))
+  expect_identical(readRDS(paste0(.base, "_chunk_00002.rds")), data.frame(a = 9))
+  .s1 <- .rxOomWriteChunk(data.frame(a = 2), FALSE, paste0(.base, "_chunk_00001.rxS4"))
+  .rxOomChunkPublish(.st, .rxOomChunkFinal(.st, .base), .base, "rxS4", function() NULL)
+  expect_identical(readRDS(paste0(.base, "_chunk_00001.rds")), data.frame(a = 2))
+  expect_false(file.exists(paste0(.base, "_chunk_00002.rds")))
+  expect_identical(sort(list.files(.dir)), c("other.rds", "pk_chunk_00001.rds", "pk_params_00002.rds"))
+
+  # a "dir/" prefix stages and cleans up inside dir
+  .slash <- paste0(file.path(.dir, "slash"), "/")
+  dir.create(.slash)
+  .rxOomWriteChunk(data.frame(a = 1), FALSE, paste0(.slash, "_chunk_00001.rxS3"))
+  .rxOomChunkUnstage(.slash, "rxS3")
+  expect_identical(list.files(.slash), character(0))
+})
+
+test_that("DuckDB is not used for chunk paths it would read as a glob (#1968)", {
+  withr::local_options(rxode2.oom.backend = "auto")
+  expect_false(.rxOomDuckOk(character(0)))
+  expect_false(.rxOomDuckOk("/a/study[1]/pk_chunk_00001.parquet"))
+  expect_false(.rxOomDuckOk("/a/b*/pk_chunk_00001.parquet"))
+  expect_identical(.rxOomDuckOk("/a/study1/pk_chunk_00001.parquet"), .rxOomHasDuckdb())
+})
+
+test_that("rxSolve with file writes the chunks beside the prefix, not in tempdir() (#1968)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    .dir <- tempfile("oompersist")
+    withr::defer(unlink(.dir, recursive = TRUE))
+    # a relative prefix, as in the article
+    .solve <- function(...) {
+      withr::with_dir(
+        tempdir(),
+        rxSolve(mod, c(k = 0.1), et_pop, file = file.path(basename(.dir), "pk"), chunkSize = 5L, ...)
+      )
+    }
+    .check <- function(out) {
+      force(out)
+      .ext <- if (.rxOomHasArrow()) "parquet" else "rds"
+      .want <- c(
+        sprintf("pk_chunk_%05d.%s", 1:2, .ext),
+        "pk_manifest.rds",
+        sprintf("pk_params_%05d.%s", 1:2, .ext)
+      )
+      expect_identical(sort(list.files(.dir)), sort(.want))
+      .m <- readRDS(file.path(.dir, "pk_manifest.rds"))
+      .abs <- normalizePath(.dir)
+      expect_identical(.m$chunks, file.path(.abs, sprintf("pk_chunk_%05d.%s", 1:2, .ext)))
+      expect_identical(.m$paramChunks, file.path(.abs, sprintf("pk_params_%05d.%s", 1:2, .ext)))
+      expect_equal(nrow(as.data.frame(out)), 10L * 25L)
+    }
+    .check(.solve())
+    skip_if_not_installed("mirai")
+    unlink(.dir, recursive = TRUE)
+    .check(.solve(parallel = 2))
   })
 })
 
@@ -257,6 +397,57 @@ test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
   file.symlink("target3.rds", file.path(.link, "ok_manifest.rds"))
   .rxOomPrefixDir(file.path(.link, "ok"))
   expect_identical(readLines(file.path(.link, "target3.rds")), "x")
+})
+
+test_that("the manifest check opens an existing manifest as it is written, unchanged (#2000)", {
+  .root <- tempfile("oomtrunc")
+  dir.create(.root)
+  on.exit(unlink(.root, recursive = TRUE), add = TRUE)
+
+  # an existing manifest (binary, and empty) keeps its bytes
+  .pk <- file.path(.root, "pk")
+  saveRDS(list(a = 1:3, b = "x"), paste0(.pk, "_manifest.rds"))
+  .bytes <- readBin(paste0(.pk, "_manifest.rds"), "raw", n = 1e5)
+  .rxOomPrefixDir(.pk)
+  expect_identical(readBin(paste0(.pk, "_manifest.rds"), "raw", n = 1e5), .bytes)
+  .empty <- file.path(.root, "empty")
+  file.create(paste0(.empty, "_manifest.rds"))
+  .rxOomPrefixDir(.empty)
+  expect_identical(file.size(paste0(.empty, "_manifest.rds")), 0)
+  # the backup taken during the check is removed again
+  expect_identical(
+    sort(list.files(.root)),
+    c("empty_manifest.rds", "pk_manifest.rds")
+  )
+
+  skip_on_os("windows")
+  # writable but unreadable: checked by appending, still unchanged
+  .wo <- file.path(.root, "wo")
+  writeLines("x", paste0(.wo, "_manifest.rds"))
+  Sys.chmod(paste0(.wo, "_manifest.rds"), "0200")
+  .rxOomPrefixDir(.wo)
+  Sys.chmod(paste0(.wo, "_manifest.rds"), "0600")
+  expect_identical(readLines(paste0(.wo, "_manifest.rds")), "x")
+
+  # append-only (chattr +a) opens for append but not truncated; needs root
+  .ao <- file.path(.root, "ao")
+  writeLines("x", paste0(.ao, "_manifest.rds"))
+  .chattr <- Sys.which("chattr")
+  skip_if(!nzchar(.chattr), "no chattr")
+  .set <- suppressWarnings(system2(
+    .chattr,
+    c("+a", shQuote(paste0(.ao, "_manifest.rds"))),
+    stdout = FALSE,
+    stderr = FALSE
+  ))
+  skip_if(.set != 0L, "cannot set the append-only attribute")
+  on.exit(
+    system2(.chattr, c("-a", shQuote(paste0(.ao, "_manifest.rds")))),
+    add = TRUE,
+    after = FALSE
+  )
+  expect_error(.rxOomPrefixDir(.ao), "cannot write the manifest")
+  expect_identical(readLines(paste0(.ao, "_manifest.rds")), "x")
 })
 
 test_that("$.rxSolveOom extracts a column across all chunks", {
@@ -446,6 +637,295 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
     expect_equal(sort(unique(par_df$id)), 1:6)
     # parallel chunking must not change the eta draws -> identical solve
     expect_equal(par_df$cp, ser_df$cp, tolerance = 1e-8)
+  })
+})
+
+test_that("the mirai path solves a model that calls an R user function", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # The compiled model names the environment of its R user functions by
+    # address, which means nothing in a daemon; the functions the serial solve
+    # calls are registered in each daemon once, not sent with every chunk.
+    froom1887 <- function(x) 3 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- froom1887(x)
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    .st <- new.env()
+    .st$udf <- list()
+    .st$sent <- list()
+    .udfReal <- .rxOomMiraiUdf
+    .submitReal <- .rxOomMiraiSubmit
+    local_mocked_bindings(
+      .rxOomMiraiUdf = function(udf, nDaemons, cfun = NULL) {
+        .st$udf[[length(.st$udf) + 1L]] <- udf
+        .udfReal(udf, nDaemons, cfun)
+      },
+      .rxOomMiraiSubmit = function(.args) {
+        .st$sent[[length(.st$sent) + 1L]] <- .args
+        .submitReal(.args)
+      }
+    )
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+    # registered once for the pool, as the very function the serial solve calls
+    expect_length(.st$udf, 1L)
+    expect_length(.st$udf[[1]]$env, 1L)
+    expect_identical(.st$udf[[1]]$env[[1]]$froom1887, froom1887)
+    # and not sent with any chunk
+    expect_length(.st$sent, 3L)
+    for (.a in .st$sent) {
+      expect_setequal(
+        names(.a),
+        c(
+          ".modelObj",
+          ".inits",
+          ".fwdCtlArgs",
+          ".simetaOmega",
+          ".chunkFiles",
+          ".backendOpt",
+          ".useArrowWrite",
+          ".h",
+          ".chunkEv",
+          ".chunkIds",
+          ".chunkParams",
+          ".chunkSigma"
+        )
+      )
+    }
+  })
+})
+
+test_that("an OOM solve stops before starting daemons when an R user function is missing", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    .e <- new.env()
+    assign("fmiss1887", function(x) 3 * x, envir = .e)
+    mod <- eval(
+      quote(rxode2({
+      d/dt(x) <- -k * x
+      y <- fmiss1887(x)
+    })),
+      .e
+    )
+    rm("fmiss1887", envir = .e)
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .st <- new.env()
+    .st$forwarded <- FALSE
+    .st$started <- FALSE
+    .fwdReal <- .rxOomUdfForward
+    local_mocked_bindings(
+      .rxOomUdfForward = function(modelObj, envir) {
+        .st$forwarded <- TRUE
+        .fwdReal(modelObj, envir)
+      },
+      .rxOomMiraiRun = function(...) {
+        .st$started <- TRUE
+        stop("daemons started")
+      }
+    )
+    expect_error(
+      suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, file = tempfile("rxMiss"), parallel = 2)),
+      "fmiss1887"
+    )
+    # the solve took the mirai route and stopped in it, before the daemons
+    expect_true(.st$forwarded)
+    expect_false(.st$started)
+  })
+})
+
+test_that("the user functions sent to the daemons are all the model calls, or it stops", {
+  rxTest({
+    fnoset1887 <- function(x) 2 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fnoset1887(x)
+    })
+    # .setupUdf() pins the function; a gap in what it pinned is an error, not
+    # a shorter list
+    .fwd <- .rxOomUdfForward(mod, environment())
+    expect_identical(ls(.fwd$env[[1]]), "fnoset1887")
+    local_mocked_bindings(.setupUdf = function(iv) FALSE)
+    .old <- .udfEnv$funObj
+    withr::defer(.udfEnv$funObj <- .old)
+    .udfEnv$funObj <- .udfEnv$funObj[names(.udfEnv$funObj) != "fnoset1887"]
+    expect_error(
+      .rxOomUdfForward(mod, environment()),
+      "not set up for the mirai daemons: fnoset1887",
+      fixed = TRUE
+    )
+  })
+})
+
+test_that("an R user function defined globally takes the globals it names to the daemons", {
+  rxTest({
+    # the global environment serializes by reference, so a daemon would see
+    # neither the function's global variable nor the global function it calls
+    .ge <- globalenv()
+    assign("rxScale1887", 3, envir = .ge)
+    assign("rxHelp1887", eval(quote(function(x) rxScale1887 * x), .ge), envir = .ge)
+    assign("fglob1887", eval(quote(function(x) rxHelp1887(x) + 1), .ge), envir = .ge)
+    withr::defer(suppressWarnings(rm(list = c("rxScale1887", "rxHelp1887", "fglob1887"), envir = .ge)))
+    .e <- .rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge)))
+    expect_identical(ls(.e), "fglob1887")
+    .g <- parent.env(.e)
+    expect_setequal(ls(.g), c("rxHelp1887", "rxScale1887"))
+    expect_identical(environment(.e$fglob1887), .g)
+    expect_identical(environment(.g$rxHelp1887), .g)
+    # the caller's functions are untouched
+    expect_identical(environment(get("fglob1887", envir = .ge)), .ge)
+    # an argument shadows a global of its name, which is not sent
+    assign("x", 1, envir = .ge)
+    withr::defer(suppressWarnings(rm(list = "x", envir = .ge)))
+    expect_false("x" %in% ls(parent.env(.rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge))))))
+    .d <- unserialize(serialize(.e, NULL))
+    rm(list = c("rxScale1887", "rxHelp1887"), envir = .ge)
+    expect_equal(.d$fglob1887(2), 7)
+    # a closure keeps its own enclosure, which serializes with it
+    .f <- local({
+      k <- 5
+      function(x) k * x
+    })
+    .e <- .rxOomUdfEnv(list(fclos1887 = .f))
+    expect_identical(ls(.e), "fclos1887")
+    expect_identical(ls(parent.env(.e)), character(0))
+    expect_identical(environment(.e$fclos1887), environment(.f))
+    # a global function sees the global of a name, not the model's function
+    assign("rxHelp1887", 2, envir = .ge)
+    assign("fglob1887", eval(quote(function(x) rxHelp1887 * x), .ge), envir = .ge)
+    .e <- .rxOomUdfEnv(list(
+      fglob1887 = get("fglob1887", envir = .ge),
+      rxHelp1887 = function(x) 10 * x
+    ))
+    .d <- unserialize(serialize(.e, NULL))
+    rm(list = "rxHelp1887", envir = .ge)
+    expect_equal(.d$fglob1887(3), 6)
+    expect_equal(.d$rxHelp1887(3), 30)
+  })
+})
+
+test_that("the mirai path solves a model whose global R user function uses a global", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    .ge <- globalenv()
+    assign("rxScale1887b", 3, envir = .ge)
+    assign("fglobb1887", eval(quote(function(x) rxScale1887b * x), .ge), envir = .ge)
+    withr::defer(rm(list = c("rxScale1887b", "fglobb1887"), envir = .ge))
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fglobb1887(x)
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
+test_that("the mirai path solves a model with its own R user function", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # registered under the model's key, not an environment's address
+    .f <- function() {
+      floc1887 <- function(x) sum(c(x, x, x))
+      ini({
+        k <- 0.1
+      })
+      model({
+        d/dt(x) <- -k * x
+        y <- floc1887(x)
+      })
+    }
+    mod <- .f()
+    expect_true(any(startsWith(names(rxModelVars(mod)$udf), "model:")))
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
+test_that("the mirai path calls the R user function the serial solve calls", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(mod, ...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    # a user function named like a base one is found before the base one
+    rev <- function(x) 3 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- rev(x)
+    })
+    par <- .solve(mod, file = tempfile("rxPar"), parallel = 2)
+    expect_equal(par$y, 3 * par$x)
+    # a C user function registered since the model was compiled replaces the
+    # R one, as it does serially
+    fsup1887 <- function(x) 2 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fsup1887(x)
+    })
+    rxFun("fsup1887", "x", "double fsup1887(double x) { return 10 * x; }")
+    withr::defer(suppressWarnings(rxRmFun("fsup1887")))
+    ser <- suppressMessages(.solve(mod, file = tempfile("rxSer")))
+    expect_equal(ser$y, 10 * ser$x)
+    par <- suppressMessages(.solve(mod, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(par$y, ser$y)
+  })
+})
+
+test_that("a daemon that compiles the model again knows its C user functions (#2511)", {
+  rxTest({
+    rxFun("fcfun2511", "x", "double fcfun2511(double x) { return 7 * x; }")
+    withr::defer(suppressWarnings(rxRmFun("fcfun2511")))
+    rxD("fcfun2511", list(function(x) "7"))
+    .cfun <- .udfRegPortable()
+    expect_true("fcfun2511" %in% names(.cfun))
+    .reg <- .udfRegGet("fcfun2511")
+    # a daemon starts without the parent's rxFun() registrations
+    rxRmFun("fcfun2511")
+    expect_error(rxode2("d/dt(x) <- -k * x\ny <- fcfun2511(x)"))
+    .rxOomDaemonUdfSet(NULL, .cfun)
+    # the same registration, derivatives included
+    .now <- .udfRegGet("fcfun2511")
+    expect_identical(.now$code, .reg$code)
+    expect_identical(.now$eq, .reg$eq)
+    expect_equal(.now$d, .reg$d, ignore_function_env = TRUE)
+    mod <- rxode2("d/dt(x) <- -k * x\ny <- fcfun2511(x)")
+    .s <- rxSolve(mod, c(k = 0.1), et(amt = 100) |> et(1:3))
+    expect_equal(.s$y, 7 * .s$x)
+    # and it reaches the daemons of a real pool
+    skip_if_not_installed("mirai")
+    mirai::daemons(1)
+    withr::defer(mirai::daemons(0))
+    .rxOomMiraiUdf(NULL, 1L, .cfun)
+    .in <- mirai::everywhere(
+      list(code = rxode2::.rxC("fcfun2511"), d = exists("fcfun2511", envir = rxode2::rxode2parseD()))
+    )[]
+    expect_identical(.in[[1]]$code, .reg$code)
+    expect_true(.in[[1]]$d)
   })
 })
 
@@ -1566,5 +2046,36 @@ test_that("a chunked GPU solve installs per chunk, not for the whole dataset (#1
     .full <- .solve()
     .d <- as.data.frame(.chunk)
     expect_equal(.d$A, .full$A, tolerance = 1e-8)
+  })
+})
+
+test_that("simeta() redraws in a chunked solve (#1866)", {
+  rxTest({
+    mod <- rxode2({
+      wt <- 70 * exp(eta.wt)
+      i <- 0
+      while (wt < 60 | wt > 80) {
+        simeta()
+        wt <- 70 * exp(eta.wt)
+        i <- i + 1
+        if (i > 100) break
+      }
+      d / dt(A) <- -0.1 * A
+    })
+    ev <- et(amt = 100) |> et(0:2) |> et(id = 1:20)
+    om <- lotri::lotri(eta.wt ~ 0.1)
+    full <- rxSolve(mod, ev, omega = om, seed = 42)
+    expect_true(all(full$wt >= 60 & full$wt <= 80))
+    chnk <- rxSolve(mod, ev, omega = om, seed = 42, chunkSize = 5, file = tempfile("rxChunk"))
+    expect_s3_class(chnk, "rxSolveOom")
+    chnk <- as.data.frame(chnk)
+    expect_equal(nrow(chnk), nrow(as.data.frame(full)))
+    expect_true(all(chnk$wt >= 60 & chnk$wt <= 80))
+    # per study omegas (nStud > 1 with dfSub)
+    chnk <- rxSolve(mod, ev, omega = om, seed = 42, nStud = 2, dfSub = 20, chunkSize = 5, file = tempfile("rxChunk"))
+    chnk <- as.data.frame(chnk)
+    expect_true(all(chnk$wt >= 60 & chnk$wt <= 80))
+    # nothing is left behind for the next solve
+    expect_false(exists(".oomOmega", envir = rxModels_(), inherits = FALSE))
   })
 })

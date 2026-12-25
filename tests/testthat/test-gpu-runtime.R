@@ -419,21 +419,7 @@ rxTest({
           extra = "#include \"rxode2gpu/rxg_round.h\""
         )
         writeLines(c(if (!.float) "#pragma OPENCL EXTENSION cl_khr_fp64 : enable", .src), .f)
-        .out <- suppressWarnings(system2(
-          .clang,
-          c(
-            "-x",
-            "cl",
-            "-cl-std=CL1.2",
-            "-Xclang",
-            "-finclude-default-header",
-            if (.float) "-cl-single-precision-constant",
-            "-fsyntax-only",
-            .f
-          ),
-          stdout = TRUE,
-          stderr = TRUE
-        ))
+        .out <- .clangOpenCl(.clang, .f, .float)
         expect_null(attr(.out, "status"), label = paste(.out, collapse = "\n"))
       }
     }

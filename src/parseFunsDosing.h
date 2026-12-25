@@ -6,6 +6,7 @@ static inline int handleFunctionDosenum(transFunctions *tf) {
       D_ParseNode *xpn = d_get_child(tf->pn, 2);
       char *v2 = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
       if (allSpaces(v2)){
+				tb.doseHist = 1;
 				aAppendN("(double)(_solveData->subjects[_cSub].dosenum)", 45);
 				sAppendN(&sbt, "dosenum()", 9);
       } else {
@@ -203,6 +204,8 @@ static inline int handleFunctionDelay(transFunctions *tf) {
 
 static inline int handleFunctionTad(transFunctions *tf) {
   if (isFunctionTadType(tf)) {
+    // tafd() and tfirst() stay put after the first dose; the rest move with every dose
+    if (!(tf->isTafd || tf->isTafd0 || tf->isTfirst || tf->isTfirst0)) tb.doseHist = 1;
     int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
     if (ii == 1) {
       D_ParseNode *xpn = d_get_child(tf->pn, 2);

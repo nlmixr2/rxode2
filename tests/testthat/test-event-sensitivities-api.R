@@ -67,8 +67,10 @@ rxTest({
     # a slot read behind a length guard (`if (Rf_length(p) > N) name = ...`) is the same slot
     var <- trimws(sub("^\\s*(if \\(.*\\)\\s*)?([A-Za-z0-9_]+)\\s*=.*", "\\2", lines))
     p <- .rxode2ptrs()
-    # every slot is read exactly once, and none is out of range
-    expect_equal(sort(idx), seq_along(p) - 1L)
+    # every slot is read exactly once, and none is out of range (the slots other draft branches reserve
+    # hold an external pointer with a NULL address here)
+    .rxReserved <- c(140:142, 149:150)
+    expect_equal(sort(idx), setdiff(seq_along(p) - 1L, .rxReserved))
     # names carry an inconsistent rxode2/rx prefix, so compare on the normalized stem
     .stem <- function(x) {
       sub("^rx", "", tolower(gsub("[^A-Za-z0-9]", "", gsub("rxode2", "", x))))
@@ -113,6 +115,14 @@ rxTest({
     )
   })
 
+  test_that("ind_solve_peer() occupies slot 144 and the slots between the table's end and it are reserved (NULL address)", {
+    .p <- .rxode2ptrs()
+    expect_identical(names(.p)[145L], "rxode2IndSolvePeer")
+    expect_false(is.null(.p[[145L]]))
+    expect_identical(names(.p)[141:143], sprintf("rxode2Reserved%d", 140:142))
+    expect_identical(names(.p)[c(139L, 140L, 144L)], c("rxode2AdjCheckSet", "rxode2AdjCheckStat", "rxode2AdjXComb"))
+  })
+
   test_that("setIndNewind() occupies slot 104", {
     expect_identical(names(.rxode2ptrs())[105], "rxode2setIndNewind")
   })
@@ -120,6 +130,21 @@ rxTest({
   test_that("the output-record walk occupies slots 105-107", {
     .n <- names(.rxode2ptrs())
     expect_identical(.n[106:108], c("rxode2rxDfWalkInit", "rxode2rxDfWalkStep", "rxode2rxDfWalkDull"))
+  })
+
+  test_that("the seeded-adjoint entry points keep slots 133-135; pair entries append after", {
+    expect_identical(
+      names(.rxode2ptrs())[134:138],
+      c("rxode2AdjKeep", "rxode2AdjSeedSet", "rxode2AdjJacSet", "rxode2AdjJac2Set", "rxode2AdjKnownRows")
+    )
+  })
+
+  test_that("rxPeerSolvable() occupies slot 146", {
+    expect_identical(names(.rxode2ptrs())[147], "rxPeerSolvable")
+  })
+
+  test_that("the lhs store occupies slots 147-148", {
+    expect_identical(names(.rxode2ptrs())[148:149], c("rxLhsStoreSet", "rxLhsStoreGet"))
   })
 
   test_that("linCmt entry points never occupy a slot in this table", {

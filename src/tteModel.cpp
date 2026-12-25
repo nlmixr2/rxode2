@@ -2,6 +2,7 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxTls.h"
 #include "tte.h"
 #include "tteState.h"
 #include <algorithm>
@@ -64,7 +65,7 @@ static bool rxTteDataIsEndpoint(rx_solving_options *op, rx_solving_options_ind *
 // first record, or the subject's first record for origin=TRUE
 static const rxTteDataCache &rxTteDataEvents(rx_solving_options_ind *ind, int cmtBase,
                                              int cmtSens, double code) {
-  static thread_local rxTteDataCache c;
+  RX_TLS_OBJ(static, rxTteDataCache, c);
   if (c.gen == _rxTteDataGen && c.ind == ind && c.code == code) return c;
   int k, cmt, origin;
   rxTteDecode(code, &k, &cmt, &origin);

@@ -99,7 +99,9 @@ extern "C" void rxSolveDiagDydt(int id, int n, double t, const double *y,
 }
 
 extern "C" void rxSolveDiagCapture(int id, int n, int named, double tAcc,
-                                   const double *yAcc, const double *yFail) {
+                                   const double *yAcc, const double *yFail) try {
+  // best effort: out of memory drops the diagnostics, and nothing is thrown out
+  // of the OpenMP region this runs in
   if (n <= 0) return;
   std::vector<double> acc;
   if (yAcc != NULL) rxMemAssign(fixed, acc, yAcc, yAcc + n);
@@ -113,16 +115,20 @@ extern "C" void rxSolveDiagCapture(int id, int n, int named, double tAcc,
 #pragma omp critical(rxSolveDiag)
 #endif
   {
-    DiagRec &r = g_diag[id];
-    if (!r.hasCapture) {
-      r.hasCapture = true;
-      r.named = named != 0;
-      r.tAcc = tAcc;
-      r.yAcc.swap(acc);
-      r.failBad.swap(failBad);
+    try {
+      DiagRec &r = g_diag[id];
+      if (!r.hasCapture) {
+        r.hasCapture = true;
+        r.named = named != 0;
+        r.tAcc = tAcc;
+        r.yAcc.swap(acc);
+        r.failBad.swap(failBad);
+      }
+      g_diagN.store((int)g_diag.size());
+    } catch (...) {
     }
-    g_diagN.store((int)g_diag.size());
   }
+} catch (...) {
 }
 
 static std::string diagName(const DiagRec &r, int i) {

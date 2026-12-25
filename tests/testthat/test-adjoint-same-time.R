@@ -310,7 +310,13 @@ rxTest({
           et(time = 5, amt = 50, cmt = "center") |>
           et(.o)
       ),
-      # liblsodaadj does not carry ss = 2
+      ss2Plain5 = list(
+        txt = .base,
+        p = .p0,
+        ev = et(amt = 100, cmt = "depot") |>
+          et(time = 5, amt = 100, ii = 12, ss = 2, cmt = "depot") |>
+          et(.o)
+      ),
       ss2Multiply5 = list(
         txt = .base,
         p = .p0,
@@ -347,7 +353,8 @@ rxTest({
       .c <- .k[[.nm]]
       .ref <- .adjFd(.c$txt, .c$ev, .c$p)
       .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s")
-      if (!grepl("^ss2", .nm)) {
+      # liblsodaadj carries a plain ss = 2 dose, not one next to a same-time jump or another regimen
+      if (!grepl("^ss2", .nm) || .nm == "ss2Plain5") {
         .meths <- c(.meths, "liblsodaadj")
       }
       for (.m in .meths) {

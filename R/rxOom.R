@@ -158,6 +158,49 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   invisible()
 }
 
+# Put (or, for NULL, drop) one draw for the next `rxSolve()` in `.rxModels`.
+.rxOomSetDrawn <- function(what, x) {
+  if (is.null(x)) {
+    return(.rxOomClearDrawn(what))
+  }
+  .e <- .rxModels
+  if (is.environment(.e)) {
+    assign(what, x, envir = .e)
+  }
+  invisible()
+}
+
+# The omega a chunk needs for in-model simeta()/simeta(n) redraws (#1866): the
+# chunks get their etas through `params` with no `omega`, so it is handed over
+# in `.rxModels$.oomOmega` (one covariance per study).  NULL when the model
+# never calls simeta(), so other chunked solves draw exactly as before.
+.rxOomSimetaOmega <- function(object, ctl, omegaL) {
+  .obj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object)
+  if (!grepl("simeta(", rxNorm(.obj), fixed = TRUE)) {
+    return(NULL)
+  }
+  .om <- ctl$omega
+  if (!is.matrix(.om)) {
+    return(NULL)
+  }
+  if (isTRUE(ctl$omegaIsChol)) {
+    .om <- structure(.om %*% t(.om), dimnames = dimnames(.om))
+  }
+  .oms <- if (length(omegaL) > 0L) {
+    lapply(omegaL, function(.o) .o[dimnames(.om)[[2]], dimnames(.om)[[2]], drop = FALSE])
+  } else {
+    list(.om)
+  }
+  list(
+    omega = lapply(.oms, function(.o) {
+      storage.mode(.o) <- "double"
+      .o
+    }),
+    lower = as.double(if (is.null(ctl$omegaLower)) -Inf else ctl$omegaLower),
+    upper = as.double(if (is.null(ctl$omegaUpper)) Inf else ctl$omegaUpper)
+  )
+}
+
 # Records each subject contributes to the residual draw, in the order the solve
 # lays the subjects out.  The residual draw is sized by the same count
 # `rxSolve()` computes (`curObs` in `src/rxData.cpp`), which is taken from the
@@ -203,8 +246,79 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (anyNA(.n)) NULL else .n
 }
 
-# Create the directory the 'file=' manifest is written to, and fail before
-# solving any chunk if the manifest cannot be written there.
+# Whether an existing manifest can be opened the way saveRDS() writes it
+# (truncated), which an append-only (chattr +a) file refuses; its bytes are
+# written back so the check leaves it unchanged (#2000).
+.rxOomManifestTruncOk <- function(manifest) {
+  .size <- file.size(manifest)
+  .bytes <- if (is.na(.size)) {
+    NULL
+  } else {
+    suppressWarnings(tryCatch(
+      readBin(manifest, "raw", n = .size),
+      error = function(e) NULL
+    ))
+  }
+  # appending checks it is writable without truncating, but misses chattr +a
+  .appendOk <- function() {
+    suppressWarnings(tryCatch(
+      {
+        close(file(manifest, open = "ab"))
+        TRUE
+      },
+      error = function(e) FALSE
+    ))
+  }
+  if (is.null(.bytes) || length(.bytes) != .size) {
+    return(.appendOk())
+  }
+  # kept until the bytes are back, so a failed write-back loses nothing
+  .backup <- tempfile("manifest", tmpdir = dirname(manifest), fileext = ".bak")
+  if (!isTRUE(suppressWarnings(file.copy(manifest, .backup)))) {
+    # a partial copy (disk full) is removed, not left behind
+    unlink(.backup, expand = FALSE)
+    .backup <- tempfile("manifest", fileext = ".bak")
+    if (!isTRUE(suppressWarnings(file.copy(manifest, .backup)))) {
+      unlink(.backup, expand = FALSE)
+      return(.appendOk())
+    }
+  }
+  .con <- suppressWarnings(tryCatch(
+    file(manifest, open = "wb"),
+    error = function(e) NULL
+  ))
+  if (is.null(.con)) {
+    unlink(.backup, expand = FALSE)
+    return(FALSE)
+  }
+  .ok <- suppressWarnings(tryCatch(
+    {
+      writeBin(.bytes, .con)
+      close(.con)
+      TRUE
+    },
+    error = function(e) {
+      try(close(.con), silent = TRUE)
+      FALSE
+    }
+  ))
+  if (.ok && identical(unname(file.size(manifest)), .size)) {
+    unlink(.backup, expand = FALSE)
+    return(TRUE)
+  }
+  stop(
+    "the chunked solve's check of the manifest '",
+    manifest,
+    "' could not restore it; its previous contents are in '",
+    .backup,
+    "'",
+    call. = FALSE
+  )
+}
+
+# Create the directory the 'file=' manifest and chunks are written to, fail
+# before solving any chunk if they cannot be written there, and return the
+# absolute path the chunk file names start with.
 .rxOomPrefixDir <- function(prefix) {
   # expanded, so unlink(expand = FALSE) below sees the file file.create() made
   .manifest <- path.expand(paste0(prefix, "_manifest.rds"))
@@ -249,14 +363,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   }
   # open the manifest path itself: a sibling probe misses its name or a lock
   if (file.exists(.manifest)) {
-    # append, so an existing manifest is not truncated
-    .ok <- suppressWarnings(tryCatch(
-      {
-        close(file(.manifest, open = "ab"))
-        TRUE
-      },
-      error = function(e) FALSE
-    ))
+    .ok <- .rxOomManifestTruncOk(.manifest)
   } else if (basename(.manifest) %in% list.files(.dir, all.files = TRUE, no.. = TRUE)) {
     # listed but not there: a symlink with no target (dangling, chained or
     # looped), which cannot be probed without creating or removing files
@@ -270,14 +377,24 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (!isTRUE(.ok)) {
     .fail(paste0("cannot write the manifest '", .manifest, "'"))
   }
-  invisible(.dir)
+  # the chunks are new files beside the manifest
+  .probe <- tempfile("rxChunkProbe", tmpdir = .dir)
+  if (!isTRUE(suppressWarnings(file.create(.probe, showWarnings = FALSE)))) {
+    .fail(paste0("cannot write the chunk files in '", .dir, "'"))
+  }
+  unlink(.probe, expand = FALSE)
+  # absolute, so a mirai daemon writes to the same place
+  file.path(
+    normalizePath(.dir, mustWork = TRUE),
+    sub("_manifest\\.rds$", "", basename(.manifest))
+  )
 }
 
 # -- Main OOM solve loop -------------------------------------------------------
 
 .rxSolveOom <- function(object, params, events, inits, .ctl, .envir = parent.frame()) {
   .prefix <- .ctl$file
-  .rxOomPrefixDir(.prefix)
+  .chunkBase <- .rxOomPrefixDir(.prefix)
   .nDaemons <- if (is.null(.ctl$parallel)) 0L else as.integer(.ctl$parallel)
   .useMirai <- .nDaemons > 0L && requireNamespace("mirai", quietly = TRUE)
 
@@ -344,6 +461,22 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   }
   .nChunks <- ceiling(.nSub / .chunkSize)
   .chunkList <- split(.allIds, ceiling(seq_len(.nSub) / .chunkSize))
+  .rxOomChunkDestCheck(
+    .chunkBase,
+    .nChunks,
+    if (.rxOomHasArrow()) "parquet" else "rds",
+    path.expand(paste0(.prefix, "_manifest.rds"))
+  )
+  # chunks are written under names unique to this solve and renamed into place
+  # once all are solved, so a failed solve leaves an earlier one's files intact
+  .stage <- basename(tempfile("rx"))
+  on.exit(.rxOomChunkUnstage(.chunkBase, .stage), add = TRUE)
+  .stagedFiles <- function(.i) {
+    c(
+      chunk = paste0(.rxOomChunkFile(.chunkBase, "chunk", .i), ".", .stage),
+      params = paste0(.rxOomChunkFile(.chunkBase, "params", .i), ".", .stage)
+    )
+  }
 
   # `nSub` replicates a single subject event table into that many subjects.
   # The chunking cannot express it: chunks are cut by the ids the event table
@@ -403,6 +536,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 
   .preDrawnParams <- NULL
   .preDrawnOmegaL <- NULL
+  .simetaOmega <- NULL
   .preDrawnSigmaL <- NULL
   .preDrawnTheta <- NULL
   .preDrawnSigma <- NULL
@@ -658,6 +792,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       }
     }
     if (!is.null(.ctl$omega)) {
+      .simetaOmega <- .rxOomSimetaOmega(object, .ctl, .preDrawnOmegaL)
+      # a chunk that stops before its solve reads it must not leave it behind
+      on.exit(.rxOomClearDrawn(".oomOmega"), add = TRUE)
       # Strip omega from forwarded args -- etas are now baked into per-chunk params
       .fwdCtlArgs$omega <- NULL
       .fwdCtlArgs$omegaDf <- NULL
@@ -718,22 +855,42 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     # Resolve the backend in the parent (where the rxode2.oom.backend option
     # lives) and forward it to the daemons: the option for faithful propagation,
     # and the already-resolved write decision.
+    .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object, envir = .envir)
+    .udf <- .rxOomUdfForward(.modelObj, .envir)
+    if (isTRUE(attr(.udf, "recompile"))) {
+      # a C user function now replaces an R one, which a serial solve
+      # recompiles for
+      .modelObj <- rxode2(.modelObj)
+      .udf <- .rxOomUdfForward(.modelObj, .envir)
+    }
     .common <- list(
-      .modelObj = if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object),
+      .modelObj = .modelObj,
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
-      .mainTmp = tempdir(),
+      .simetaOmega = .simetaOmega,
       .backendOpt = .rxOomBackendOpt(),
       .useArrowWrite = .rxOomHasArrow(),
       .h = .rxOomDaemonHelpers()
     )
-    .res <- .rxOomMiraiRun(.nChunks, .nDaemons, function(.i) {
-      .in <- .chunkInputs(.i)
-      c(
-        .common,
-        list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
-      )
-    })
+    .res <- .rxOomMiraiRun(
+      .nChunks,
+      .nDaemons,
+      function(.i) {
+        .in <- .chunkInputs(.i)
+        c(
+          .common,
+          list(
+            .chunkEv = .in$events,
+            .chunkIds = .in$ids,
+            .chunkParams = .in$params,
+            .chunkSigma = .in$sigma,
+            .chunkFiles = .stagedFiles(.i)
+          )
+        )
+      },
+      udf = .udf,
+      cfun = .udfRegPortable()
+    )
     .outFiles <- vapply(.res, function(.r) .r$file, character(1))
     .paramFiles <- vapply(
       .res,
@@ -755,6 +912,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       if (!is.null(.in$sigma)) {
         .rxOomSetDrawnSigma(.in$sigma)
       }
+      .rxOomSetDrawn(".oomOmega", .simetaOmega)
       .result <- do.call(
         rxSolve,
         c(
@@ -762,11 +920,12 @@ rxMemSummary.rxEtFile <- function(x, ...) {
           .fwdCtlArgs
         )
       )
-      .outFiles[.i] <- .rxOomWriteChunk(.rxOomChunkDf(.result, .in$ids), .useArrow, tempdir())
+      .staged <- .stagedFiles(.i)
+      .outFiles[.i] <- .rxOomWriteChunk(.rxOomChunkDf(.result, .in$ids), .useArrow, .staged[["chunk"]])
       .paramFiles[.i] <- .rxOomWriteChunk(
         .rxOomChunkParams(.result, .in$ids, .rxOomParamsIds),
         .useArrow,
-        tempdir()
+        .staged[["params"]]
       )
       .manifest$nrows[.i] <- nrow(.result)
       if (is.null(.manifest$inits)) {
@@ -775,6 +934,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     }
   }
 
+  .staged <- list(chunk = .outFiles, params = .paramFiles)
+  .final <- .rxOomChunkFinal(.staged, .chunkBase)
+  .outFiles <- .final$chunk
+  .paramFiles <- .final$params
   for (.i in seq_len(.nChunks)) {
     .manifest$chunks[.i] <- .outFiles[.i]
   }
@@ -790,7 +953,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   # plain solve reports
   .manifest$thetaMat <- .preDrawnTheta
 
-  saveRDS(.manifest, paste0(.prefix, "_manifest.rds"))
+  .rxOomChunkPublish(.staged, .final, .chunkBase, .stage, function() {
+    saveRDS(.manifest, paste0(.prefix, "_manifest.rds"))
+  })
   .rxSolveOomFromManifest(.manifest)
 }
 
@@ -822,6 +987,11 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 
 .rxOomBackendOpt <- function() {
   match.arg(getOption("rxode2.oom.backend", "auto"), c("auto", "duckdb", "arrow", "rds"))
+}
+
+# DuckDB only for paths without glob characters, which read_parquet() expands.
+.rxOomDuckOk <- function(files) {
+  length(files) > 0L && !any(grepl("[*?[]", files)) && .rxOomHasDuckdb()
 }
 
 .rxOomHasDuckdb <- function() {
@@ -858,7 +1028,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 .rxOomDuckQuery <- function(files, sql) {
   con <- DBI::dbConnect(duckdb::duckdb())
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-  .tbl <- paste0("read_parquet(", .rxOomDuckFileList(files), ")")
+  # no hive partition columns from a "key=value" directory in the path
+  .tbl <- paste0("read_parquet(", .rxOomDuckFileList(files), ", hive_partitioning = false)")
   DBI::dbGetQuery(con, gsub("{tbl}", .tbl, sql, fixed = TRUE))
 }
 
@@ -881,10 +1052,11 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .chunkSigma,
   .inits,
   .fwdCtlArgs,
-  .mainTmp,
+  .chunkFiles,
   .backendOpt,
   .useArrowWrite,
-  .h
+  .h,
+  .simetaOmega = NULL
 ) {
   # attach rxode2 too, as user code in the model may expect it on the path
   if (!("package:rxode2" %in% search())) {
@@ -895,17 +1067,31 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     .h$setSigma(.chunkSigma)
     on.exit(.h$clearSigma(), add = TRUE)
   }
+  if (!is.null(.simetaOmega)) {
+    assign(".oomOmega", .simetaOmega, envir = rxModels_())
+    on.exit(.h$clearOmega(), add = TRUE)
+  }
   .ctl <- .h$daemonCtl(.fwdCtlArgs)
+  # look R user functions up first where the parent registered them, as the
+  # serial solve does from the caller, not from this frame's search path
+  .udfEnvir <- .h$udfEnvir(.modelObj)
   .result <- do.call(
     rxSolve,
-    c(list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits), .ctl$args)
+    c(
+      list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits),
+      if (is.environment(.udfEnvir)) list(envir = .udfEnvir),
+      .ctl$args
+    )
   )
   .df <- .h$chunkDf(.result, .chunkIds)
-  # written to the parent's tempdir: a daemon's own is removed when it shuts down
   list(
-    file = .h$write(.df, .useArrowWrite, .mainTmp),
+    file = .h$write(.df, .useArrowWrite, .chunkFiles[["chunk"]]),
     nrows = nrow(.df),
-    paramFile = .h$write(.h$chunkParams(.result, .chunkIds, .h$paramsIds), .useArrowWrite, .mainTmp),
+    paramFile = .h$write(
+      .h$chunkParams(.result, .chunkIds, .h$paramsIds),
+      .useArrowWrite,
+      .chunkFiles[["params"]]
+    ),
     dropped = .ctl$dropped,
     rxVersion = as.character(utils::packageVersion("rxode2")),
     inits = tryCatch(.result$inits, error = function(e) NULL)
@@ -917,12 +1103,169 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   list(
     setSigma = .rxOomDaemonSetSigma,
     clearSigma = .rxOomDaemonClearSigma,
+    clearOmega = .rxOomDaemonClearOmega,
     daemonCtl = .rxOomDaemonCtl,
     chunkDf = .rxOomChunkDf,
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
-    write = .rxOomWriteChunk
+    write = .rxOomWriteChunk,
+    udfEnvir = .rxOomDaemonUdfEnvir
   )
+}
+
+# A model's R user functions, to register in each daemon: the functions a
+# serial solve calls, found the way it finds them (.udfEnvSetUdf() then
+# .setupUdf(), in the solve's scope -- which also stops here, as a serial solve
+# would, when one is missing).  The compiled model names the environments they
+# are looked up in by address or model key (its `udf`), which mean nothing in
+# another process, and the global environment serializes as a reference rather
+# than its contents, so every key gets one new environment holding just these
+# functions.  Each function still carries its own enclosing environment.  NULL
+# for a model without R user functions.
+.rxOomUdfForward <- function(modelObj, envir) {
+  .udf <- rxModelVars(modelObj)$udf
+  if (length(.udf) == 0L || !anyNA(.udf)) {
+    return(NULL)
+  }
+  .udfEnvLocal(envir)
+  .udfEnvSetUdf(.udf)
+  if (isTRUE(.setupUdf(.udf))) {
+    return(structure(list(), recompile = TRUE))
+  }
+  .funs <- names(.udf)[!is.na(.udf)]
+  # .setupUdf() pins every one of them or stops, so a gap here is a bug, and
+  # sending fewer functions would only move the failure into a daemon
+  .missing <- setdiff(.funs, names(.udfEnv$funObj))
+  if (length(.missing) > 0L) {
+    stop(
+      sprintf("R user functions were not set up for the mirai daemons: %s", paste(.missing, collapse = ", ")),
+      call. = FALSE
+    )
+  }
+  .found <- .rxOomUdfEnv(.udfEnv$funObj[.funs])
+  .addr <- names(.udf)[is.na(.udf)]
+  .isModel <- startsWith(.addr, "model:")
+  list(
+    env = stats::setNames(rep(list(.found), sum(!.isModel)), .addr[!.isModel]),
+    model = stats::setNames(rep(list(.found), sum(.isModel)), .addr[.isModel])
+  )
+}
+
+# The environment .rxOomUdfForward() sends: the functions, over a copy of
+# each global object a function defined in the global environment names (and
+# so on, for the global functions among them), since the global environment
+# serializes by reference and a daemon's is empty.  Those functions are
+# enclosed in the copy, so they see the globals, not the model's functions.
+.rxOomUdfEnv <- function(funs) {
+  .ge <- globalenv()
+  .glob <- new.env(parent = .ge)
+  .ret <- new.env(parent = .glob)
+  .isGlobalFun <- function(f) {
+    is.function(f) && !is.primitive(f) && identical(environment(f), .ge)
+  }
+  # the names a function uses, less its arguments, which shadow any global
+  .names <- function(f) {
+    setdiff(
+      unique(c(all.names(body(f)), unlist(lapply(formals(f), all.names), use.names = FALSE))),
+      names(formals(f))
+    )
+  }
+  .todo <- character(0)
+  for (.n in names(funs)) {
+    .f <- funs[[.n]]
+    if (.isGlobalFun(.f)) {
+      .todo <- c(.todo, .names(.f))
+      environment(.f) <- .glob
+    }
+    assign(.n, .f, envir = .ret)
+  }
+  .seen <- character(0)
+  while (length(.todo) > 0L) {
+    .n <- .todo[1L]
+    .todo <- .todo[-1L]
+    if (.n %in% .seen) {
+      next
+    }
+    .seen <- c(.seen, .n)
+    if (!exists(.n, envir = .ge, inherits = FALSE)) {
+      next
+    }
+    .v <- get(.n, envir = .ge, inherits = FALSE)
+    if (.isGlobalFun(.v)) {
+      .todo <- c(.todo, .names(.v))
+      environment(.v) <- .glob
+    }
+    assign(.n, .v, envir = .glob)
+  }
+  .ret
+}
+
+# Register .rxOomUdfForward()'s R functions and the session's C user functions
+# (`cfun`, from .udfRegPortable()) in every daemon of the pool, once, before any
+# chunk runs: everywhere() is a synchronization point, and waits for all
+# `nDaemons` to connect.
+.rxOomMiraiUdf <- function(udf, nDaemons, cfun = NULL) {
+  .expr <- quote(.f(.u, .c))
+  .res <- mirai::everywhere(
+    .expr,
+    .args = list(.f = .rxOomDaemonUdfSet, .u = udf, .c = cfun),
+    .min = nDaemons
+  )[]
+  for (.r in .res) {
+    if (inherits(.r, "miraiError") || inherits(.r, "errorValue")) {
+      stop(
+        sprintf(
+          "registering the model's user functions in a mirai daemon failed: %s",
+          .miraiFailWhy(.r)
+        ),
+        call. = FALSE
+      )
+    }
+  }
+  invisible()
+}
+
+# Register what .rxOomUdfForward() sent under the keys the compiled model names,
+# where the daemon's solve looks them up, and the C user functions `cfun`, which
+# a daemon that compiles the model again needs to parse it.  This body runs in
+# the daemon's rxode2, which may be older, so it calls only rxFun(), rxRmFun()
+# and rxD().  Every name is removed before any is added, since removing one
+# also removes its derivative functions.  The pool is the solve's own and is
+# shut down after it, so nothing outlives the solve.
+.rxOomDaemonUdfSet <- function(udf, cfun = NULL) {
+  .ok <- vapply(cfun, function(.c) is.character(.c$code) && length(.c$eq) == 1L, logical(1))
+  cfun <- cfun[.ok]
+  for (.n in names(cfun)) {
+    suppressWarnings(rxRmFun(.n))
+  }
+  for (.n in names(cfun)) {
+    rxFun(.n, paste0("x", seq_len(cfun[[.n]]$eq)), cfun[[.n]]$code)
+  }
+  for (.n in names(cfun)) {
+    if (is.list(cfun[[.n]]$d) && length(cfun[[.n]]$d) > 0L) {
+      suppressWarnings(rxD(.n, cfun[[.n]]$d))
+    }
+  }
+  for (.a in names(udf$env)) {
+    if (is.environment(udf$env[[.a]])) .udfEnv$envList[[.a]] <- udf$env[[.a]]
+  }
+  for (.k in names(udf$model)) {
+    if (is.environment(udf$model[[.k]])) .udfEnv$modelList[[.k]] <- udf$model[[.k]]
+  }
+  invisible()
+}
+
+# The environment .rxOomDaemonUdfSet() registered for one of the model's R
+# user functions, or NULL for a model without any.
+.rxOomDaemonUdfEnvir <- function(modelObj) {
+  .udf <- rxModelVars(modelObj)$udf
+  for (.a in names(.udf)[is.na(.udf)]) {
+    .e <- .udfEnv$envList[[.a]]
+    if (is.environment(.e)) {
+      return(.e)
+    }
+  }
+  NULL
 }
 
 # The parent drew the residuals for the whole solve; hand a daemon its chunk's
@@ -938,6 +1281,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .me <- rxModels_()
   if (exists(".sigma", envir = .me, inherits = FALSE)) {
     rm(list = ".sigma", envir = .me)
+  }
+}
+
+# `rxSolve()` removes `.oomOmega` when it reads it; one that errors first must not
+# leave it for the next chunk run there.
+.rxOomDaemonClearOmega <- function() {
+  .me <- rxModels_()
+  if (exists(".oomOmega", envir = .me, inherits = FALSE)) {
+    rm(list = ".oomOmega", envir = .me)
   }
 }
 
@@ -974,17 +1326,123 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   paramsIds(.pars, ids)
 }
 
-# Write one chunk table to a temporary parquet (or rds) file under `tmpdir`;
-# NA for no table.
-.rxOomWriteChunk <- function(x, useArrow, tmpdir) {
+# `<base>_<kind>_NNNNN`, chunk i's file name without its extension.
+.rxOomChunkFile <- function(base, kind, i) {
+  sprintf("%s_%s_%05d", base, kind, as.integer(i))
+}
+
+# Refuse, before any chunk is solved, a chunk file name taken by a directory.
+.rxOomChunkDestCheck <- function(base, nChunks, ext, manifest) {
+  .f <- paste0(
+    .rxOomChunkFile(base, rep(c("chunk", "params"), each = nChunks), rep(seq_len(nChunks), 2L)),
+    ".",
+    ext
+  )
+  .d <- .f[dir.exists(.f)]
+  if (length(.d) > 0L) {
+    stop("the chunk file '", .d[1L], "' is a directory", call. = FALSE)
+  }
+  # nor may the manifest, written last, be (a link to) one of them
+  .e <- .f[file.exists(.f)]
+  if (length(.e) > 0L && file.exists(manifest)) {
+    .same <- .e[normalizePath(.e) == normalizePath(manifest)]
+    if (length(.same) > 0L) {
+      stop("the manifest '", manifest, "' is the chunk file '", .same[1L], "'", call. = FALSE)
+    }
+  }
+  invisible(NULL)
+}
+
+# The directory the chunk files are in (`base` ends in "/" for a "dir/" prefix).
+.rxOomChunkDir <- function(base) dirname(paste0(base, "_"))
+
+# Whether `f` is there, a symlink with no target included.
+.rxOomPathThere <- function(f) {
+  .l <- Sys.readlink(f)
+  file.exists(f) | (!is.na(.l) & nzchar(.l))
+}
+
+# The names the staged chunk files (a named list of vectors, one per kind, NA
+# for no file) are published under, `<base>_<kind>_NNNNN.<ext>`.
+.rxOomChunkFinal <- function(staged, base) {
+  .final <- lapply(names(staged), function(.kind) {
+    .s <- staged[[.kind]]
+    .ok <- !is.na(.s)
+    .r <- rep(NA_character_, length(.s))
+    .r[.ok] <- paste0(.rxOomChunkFile(base, .kind, which(.ok)), ".", tools::file_ext(.s[.ok]))
+    .r
+  })
+  names(.final) <- names(staged)
+  .final
+}
+
+# The chunk files of an earlier solve at `base`.
+.rxOomChunkOld <- function(base) {
+  .dir <- .rxOomChunkDir(base)
+  .bn <- sub(".*/", "", base)
+  .f <- list.files(.dir, all.files = TRUE)
+  .f <- .f[startsWith(.f, paste0(.bn, "_"))]
+  .f <- .f[grepl("^(chunk|params)_[0-9]{5}\\.(parquet|rds)$", substring(.f, nchar(.bn) + 2L))]
+  .f <- file.path(.dir, .f)
+  .f[!dir.exists(.f)]
+}
+
+# Rename the staged chunk files to their `final` names and run `commit()`
+# (saving the manifest), all or none: the earlier solve's chunk files are moved
+# aside first, and moved back if a rename or `commit()` fails.  A rename
+# replaces a symlink rather than writing through it.
+.rxOomChunkPublish <- function(staged, final, base, stage, commit) {
+  .from <- unlist(staged, use.names = FALSE)
+  .to <- unlist(final, use.names = FALSE)
+  .keep <- !is.na(.from)
+  .from <- .from[.keep]
+  .to <- .to[.keep]
+  .old <- unique(c(.to[.rxOomPathThere(.to)], .rxOomChunkOld(base)))
+  .bak <- paste0(.old, ".", stage, ".old")
+  .moved <- 0L
+  .placed <- 0L
+  .undo <- function(what) {
+    unlink(.to[seq_len(.placed)], expand = FALSE)
+    for (.j in rev(seq_len(.moved))) {
+      file.rename(.bak[.j], .old[.j])
+    }
+    stop(what, call. = FALSE)
+  }
+  for (.j in seq_along(.old)) {
+    if (!isTRUE(suppressWarnings(file.rename(.old[.j], .bak[.j])))) {
+      .undo(paste0("cannot replace the chunk file '", .old[.j], "'"))
+    }
+    .moved <- .j
+  }
+  for (.j in seq_along(.to)) {
+    if (!isTRUE(suppressWarnings(file.rename(.from[.j], .to[.j])))) {
+      .undo(paste0("cannot write the chunk file '", .to[.j], "'"))
+    }
+    .placed <- .j
+  }
+  tryCatch(commit(), error = function(e) .undo(conditionMessage(e)))
+  unlink(.bak, expand = FALSE)
+  invisible(NULL)
+}
+
+# Remove the staged chunk files a solve left behind.
+.rxOomChunkUnstage <- function(base, stage) {
+  .dir <- .rxOomChunkDir(base)
+  .f <- list.files(.dir, pattern = paste0("\\.", stage, "\\.(parquet|rds)$"), all.files = TRUE)
+  unlink(file.path(.dir, .f), expand = FALSE)
+}
+
+# Write one chunk table to `file` plus ".parquet" (or ".rds") and return that
+# path; NA for no table.
+.rxOomWriteChunk <- function(x, useArrow, file) {
   if (is.null(x)) {
     return(NA_character_)
   }
   if (useArrow) {
-    .f <- tempfile(fileext = ".parquet", tmpdir = tmpdir)
+    .f <- paste0(file, ".parquet")
     arrow::write_parquet(x, .f)
   } else {
-    .f <- tempfile(fileext = ".rds", tmpdir = tmpdir)
+    .f <- paste0(file, ".rds")
     saveRDS(x, .f)
   }
   .f
@@ -1007,7 +1465,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       sprintf(
         "parallel chunk %d failed in a mirai daemon: %s",
         i,
-        tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
+        .miraiFailWhy(.r)
       ),
       call. = FALSE
     )
@@ -1018,10 +1476,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Solve `nChunks` chunks on `nDaemons` mirai daemons and return their results in
 # chunk order.  `chunkArgs(i)` builds chunk i's task arguments when it is
 # submitted, and at most two tasks per daemon are in flight, so neither a daemon
-# nor the parent holds every chunk's inputs.
-.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs) {
+# nor the parent holds every chunk's inputs.  `udf`, from .rxOomUdfForward(), is
+# registered in each daemon once rather than sent with every chunk, as are the
+# C user functions `cfun` (from .udfRegPortable()).
+.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs, udf = NULL, cfun = NULL) {
   mirai::daemons(nDaemons)
   on.exit(mirai::daemons(0), add = TRUE)
+  if (!is.null(udf) || length(cfun) > 0L) {
+    .rxOomMiraiUdf(udf, nDaemons, cfun)
+  }
   .window <- 2L * nDaemons
   .tasks <- vector("list", nChunks)
   .results <- vector("list", nChunks)
@@ -1088,7 +1551,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 .rxOomParams <- function(manifest) {
   .pc <- manifest$paramChunks
   .pq <- .rxOomParquetFiles(.pc)
-  .ret <- if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  .ret <- if (.rxOomDuckOk(.pq)) {
     .rxOomDuckQuery(.pq, "SELECT * FROM {tbl}")
   } else if (length(.pq) > 0L && .rxOomHasArrow()) {
     do.call(rbind, lapply(.pq, function(.f) as.data.frame(arrow::read_parquet(.f))))
@@ -1123,7 +1586,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Backend label for the print footer.
 .rxOomBackend <- function(manifest) {
   if (.rxOomHasParquet(manifest)) {
-    if (.rxOomHasDuckdb()) {
+    if (.rxOomDuckOk(.rxOomParquetFiles(manifest$chunks))) {
       return(" [DuckDB/Arrow-backed]")
     }
     if (.rxOomHasArrow()) return(" [Arrow-backed]")
@@ -1300,7 +1763,7 @@ as.data.table.rxSolveOom <- function(x, keep.rownames = FALSE, ...) {
 head.rxSolveOom <- function(x, n = 6L, ...) {
   .m <- attr(x, "manifest")
   .pq <- .rxOomParquetFiles(.m$chunks)
-  if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  if (.rxOomDuckOk(.pq)) {
     return(.rxOomDuckQuery(.pq, sprintf("SELECT * FROM {tbl} LIMIT %d", as.integer(n))))
   }
   if (length(.pq) > 0L && .rxOomHasArrow()) {
@@ -1347,7 +1810,7 @@ head.rxSolveOom <- function(x, n = 6L, ...) {
     return(.m$thetaMat)
   }
   .pq <- .rxOomParquetFiles(.m$chunks)
-  if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  if (.rxOomDuckOk(.pq)) {
     .r <- .rxOomDuckQuery(.pq, sprintf('SELECT "%s" FROM {tbl}', gsub('"', '""', name)))
     return(.r[[1L]])
   }
@@ -1363,7 +1826,7 @@ head.rxSolveOom <- function(x, n = 6L, ...) {
 # Column count from the first chunk's schema (cheap: header-only for parquet).
 .rxOomNcol <- function(manifest) {
   .pq <- .rxOomParquetFiles(manifest$chunks)
-  if (length(.pq) > 0L && .rxOomHasDuckdb()) {
+  if (.rxOomDuckOk(.pq)) {
     return(nrow(.rxOomDuckQuery(.pq[1L], "DESCRIBE SELECT * FROM {tbl}")))
   }
   if (length(.pq) > 0L && .rxOomHasArrow()) {

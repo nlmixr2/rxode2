@@ -1208,8 +1208,9 @@ rxTest({
       for (.o in setdiff(c("splitBolus", "splitInfusion", "splitInfusionBolus", "splitBolusInfusion"), .name)) {
         expect_length(rxModelVars(ui$simulationModel)[[.o]], 0L)
       }
-      withErr <- rxSolve(ui, e, addDosing = TRUE)
-      noErr <- suppressMessages(rxSolve(ui |> model(-Cc ~ .), e, addDosing = TRUE))
+      # splitBolus()/splitInfusionBolus() leave dur(depot2) unused (#1668)
+      withErr <- rxSolve(ui, e, addDosing = TRUE, checkModeledRateDur = FALSE)
+      noErr <- suppressMessages(rxSolve(ui |> model(-Cc ~ .), e, addDosing = TRUE, checkModeledRateDur = FALSE))
       expect_equal(withErr$depot2, noErr$depot2, tolerance = 1e-5, label = .name)
       expect_equal(withErr$central, noErr$central, tolerance = 1e-5, label = .name)
       expect_equal(sum(withErr$evid != 0), sum(noErr$evid != 0), label = .name)

@@ -37,6 +37,7 @@
 #define STRICT_R_HEADERS
 // Include boost and R
 #include <boost/math/special_functions/gamma.hpp>
+#include "../inst/include/rxTls.h"
 #include <boost/math/special_functions/beta.hpp>
 #include <boost/math/policies/error_handling.hpp>
 #include <stdarg.h>
@@ -104,7 +105,7 @@ typedef struct {
 } rxInvMemo_t;
 
 static std::atomic<int> _rxInvMemoWant(RX_INVMEMO_DEFAULT);
-static thread_local std::vector<rxInvMemo_t> _rxInvMemo;
+RX_TLS_OBJ(static, std::vector<rxInvMemo_t>, _rxInvMemo);
 static thread_local int _rxInvHave = 0;
 static thread_local uint32_t _rxInvMask = 0;
 

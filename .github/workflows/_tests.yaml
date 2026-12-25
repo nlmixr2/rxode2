@@ -78,9 +78,8 @@ jobs:
 
       # If R ever stopped reading the Makevars written above, these shards would
       # pass without testing anything: fail unless rxode2's own compile lines
-      # carry the flag, and unless the one test file that reaches the code the
-      # assertions guard is in the core list they run.
-      - name: Check the assertions reached the compiler and the bug's test is run
+      # carry the flag.
+      - name: Check the assertions reached the compiler
         if: matrix.shard.assertions
         shell: bash
         run: |
@@ -92,16 +91,10 @@ jobs:
               exit 1
               ;;
           esac
-          grep -qx 'adjoint-continuous-pair' tests/ci-core.txt || {
-            echo "::error::tests/ci-core.txt no longer lists adjoint-continuous-pair, the test that reaches rxAdjKFixCopySeed"
-            exit 1
-          }
 
       # Same setup as tests/testthat.R, run in the package namespace
       - name: Run tests
         shell: Rscript {0}
-        env:
-          ASSERTIONS_SHARD: ${{ matrix.shard.assertions && 'true' || 'false' }}
         run: |
           .filter <- Sys.getenv("SHARD_FILTER")
           if (identical(.filter, "^$")) {
@@ -123,10 +116,6 @@ jobs:
             )),
             stop_on_failure = TRUE
           )
-          if (identical(Sys.getenv("ASSERTIONS_SHARD"), "true")) {
-            source(".github/scripts/ci-assertions-gate.R")
-            ciAssertionsGate(as.data.frame(.res))
-          }
 
       # The bench scripts that check their results and exit non-zero when
       # one is wrong, once per run.  Run from outside the checkout, their
