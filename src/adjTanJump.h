@@ -540,6 +540,8 @@ struct rxAdjRecList {
     rxAdjPer *Q = &Q0;
     // (the solve ends a constant infusion at its record: no rate after it)
     if (op->adjDlagOff < 0) return;
+    // (one that the solve ran as a constant rate leaves a state that no lag moves, also when the equations read the time)
+    if (h.ss.full && Q->lagged) return;
     // (whole: with the infusion that ends at the record, whose stop is an entry of its own and moves with the lag too)
     Q->nSh = Q->kind < 0 || Q->ii <= 0.0 ? 0 :
       Q->whole ? (int)lround(h.ss.rate / h.ss.rateOn) + (h.ss.full != 0) : Q->n0;
