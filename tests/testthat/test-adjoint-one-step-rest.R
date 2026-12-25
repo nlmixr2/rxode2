@@ -74,6 +74,73 @@ rxTest({
     }
   })
 
+  test_that("the derivative to f() at f() = 0 into a compartment that is nearly empty, not empty", {
+    .t <- c(24, 36)
+    .txt <- "d/dt(c) <- -0.3*c*(1 + cos(2*3.14159265358979*t/24))\nc(0) <- y0\nf(c) <- tF"
+    .H <- function(t) 0.3 * (t + 12 / pi * sin(2 * pi * t / 24))
+    for (.m in .methods) {
+      for (.y0 in c(0, 1e-14, 1e-9, 1e-6, 1e-3)) {
+        .a <- rxSolveAdjointRk4(
+          .txt,
+          et(amt = 100, cmt = "c", time = 12) |> et(.t),
+          params = c(tF = 0, y0 = .y0),
+          calcSens = "tF",
+          method = .m,
+          atol = 1e-6,
+          rtol = 1e-6
+        )
+        expect_equal(.a$rx__sens_c_BY_tF__, 100 * exp(.H(12) - .H(.t)), tolerance = 2e-5, label = paste(.m, .y0))
+      }
+    }
+  })
+
+  test_that("a model in other units takes the same steps", {
+    # target-mediated disposition; s = 1e-9 is mol/L for nmol/L
+    .p <- c(lka = -1, lkel = -2, lkoff = -1)
+    .one <- function(s, method) {
+      .txt <- sprintf(
+        paste(
+          "d/dt(a) <- -exp(lka)*a",
+          "d/dt(d) <- exp(lka)*a/3 - exp(lkel)*d - d*r/%1$g + exp(lkoff)*rc",
+          "d/dt(r) <- 0.1*%1$g - 0.1*r - d*r/%1$g + exp(lkoff)*rc",
+          "d/dt(rc) <- d*r/%1$g - (exp(lkoff) + 0.1)*rc",
+          "r(0) <- %1$g",
+          sep = "\n"
+        ),
+        s
+      )
+      .a <- rxSolveAdjointRk4(
+        .txt,
+        et(amt = 10 * s, cmt = "a") |> et(c(0.5, 2, 6, 12, 24)),
+        params = .p,
+        calcSens = names(.p),
+        method = method,
+        atol = 1e-8 * s,
+        rtol = 1e-8
+      )
+      as.matrix(as.data.frame(.a)[, c("d", "r", "rx__sens_d_BY_lkel__", "rx__sens_r_BY_lkoff__")]) / s
+    }
+    for (.m in .methods) {
+      .r <- .one(1, .m)
+      # (1e-10: far below the error of the steps themselves)
+      for (.s in c(1e-9, 1e-4, 1e6)) {
+        expect_equal(.one(.s, .m), .r, tolerance = 1e-10, label = paste(.m, .s))
+      }
+    }
+  })
+
+  test_that("a state at the edge of what its equation is defined for", {
+    .txt <- "d/dt(d) <- -exp(lk)*d\nd/dt(x) <- exp(ls)*sqrt(1 - x)*(d + 1)*0.1 - 0.1*x\nx(0) <- 0.9999999"
+    .p <- c(lk = -1, ls = -2)
+    .e <- et(amt = 1, cmt = "d") |> et(c(0.5, 2, 6, 12))
+    .m0 <- rxode2(.txt)
+    .x <- function(ls) rxSolve(.m0, c(lk = -1, ls = ls), .e, method = "dop853", atol = 1e-13, rtol = 1e-13)$x
+    .fd <- (.x(-2 + 1e-4) - .x(-2 - 1e-4)) / 2e-4
+    for (.m in .methods) {
+      expect_equal(.solve(.txt, .e, .p, 1e-8, .m)$rx__sens_x_BY_ls__, .fd, tolerance = 1e-6, label = .m)
+    }
+  })
+
   test_that("resting and moving subjects of one data set, 1 and 2 threads", {
     .e <- rbind(
       data.frame(id = 1, time = c(0, 12, 48), amt = 0, evid = c(1, 0, 0), cmt = "c"),

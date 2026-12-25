@@ -258,35 +258,39 @@ extern "C" void par_ros4(rx_solve *rx){
 }
 
 // ros4 with the adjoint's sensitivity (rxAdjComp.h) in its error test: the system of z = (y, d), its Jacobian
-// ((J(y), 0), (J(y + e) (I + W) - J(y), J(y))), e = d + W y the displacement, and the stepper.  J(y) stands for
-// J(y + e) on the diagonal, so that one factorization of J(y)'s own blocks serves both
+// ((J(y), 0), (J'(y)[v] + J(y) W, J(y))), v = d + W y, and the stepper.  J'(y)[v] is a directional difference: an error
+// in it, or none where J(y + eps v) does not exist, costs d some of its order, never the states anything.  One
+// factorization of J(y)'s own blocks serves both
 struct ros4CompRhs {
   rxode2_system sys; rxAdjComp *C; int nAll; double xout_ = 0.0; int sign_ = 1;
   template <class State, class Deriv> void operator()(const State &x, Deriv &dx, const double t) {
     if (sys.ind_->err != 0) { std::fill(dx.begin(), dx.end(), 0.0); return; }
-    C->rhs([&](double *y, double *dy) { sys.dydt_(sys.neq_, t, y, dy); }, nAll, &x[0], &x[nAll], &dx[0], &dx[nAll]);
+    double *y = const_cast<double *>(&x[0]);
+    C->rhs(t, y, &x[nAll], &dx[nAll]);
+    sys.dydt_(sys.neq_, t, y, &dx[0]);
   }
 };
 struct ros4CompJac {
   rxode2_system_ros4_second sys; rxAdjComp *C; int nAll;
   rx_solving_options_ind *ind; int blkN = 0, blkMax = 0; bool nonAuto = true;
-  std::vector<double> J;
+  std::vector<double> J, y;
   template <class State, class Matrix, class Dfdt> void operator()(const State &x, Matrix &jac, const double t,
                                                                    Dfdt &dfdt) {
     const int n = C->n, N = nAll + n;
     rxMemResize(ros4Work, J, (size_t)nAll * nAll);
     double *A = &jac.data()[0];
     std::fill(A, A + (size_t)N * N, 0.0);
-    std::copy(&x[0], &x[0] + nAll, C->y.begin());
-    for (int i = 0; i < n; ++i) C->y[i] += x[nAll + i] + C->w[i] * x[i];
-    rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, C->y.data(), J.data(), nAll, ind);
-    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-      A[(size_t)(nAll + i) * N + j] = J[(size_t)i * nAll + j] * (1.0 + C->w[j]);
-    rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, &x[0], J.data(), nAll, ind);
+    rxMemResize(ros4Work, y, nAll);
+    std::copy(&x[0], &x[0] + nAll, y.begin());
+    rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, y.data(), J.data(), nAll, ind);
+    const double eps = C->eps(&x[0], &x[nAll]);
+    for (int i = 0; i < n; ++i) y[i] += eps * (x[nAll + i] + C->w[i] * x[i]);
+    const double *Je = eps > 0.0 ? C->jac(C->cSub, t, y.data()) : NULL;
     for (int i = 0; i < nAll; ++i) std::copy(&J[(size_t)i * nAll], &J[(size_t)i * nAll] + nAll, A + (size_t)i * N);
     for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
-      A[(size_t)(nAll + i) * N + j] -= J[(size_t)i * nAll + j];
-      A[(size_t)(nAll + i) * N + nAll + j] = J[(size_t)i * nAll + j];
+      const double a = J[(size_t)i * nAll + j], h = Je != NULL ? (Je[(size_t)i * n + j] - a) / eps : 0.0;
+      A[(size_t)(nAll + i) * N + j] = (R_FINITE(h) ? h : 0.0) + a * C->w[j];
+      A[(size_t)(nAll + i) * N + nAll + j] = a;
     }
     std::fill(dfdt.begin(), dfdt.end(), 0.0);
   }
@@ -302,8 +306,7 @@ struct ros4CompStepper : rxRosenbrock4 {
     for (int i = 0; i < C->n; ++i) {
       const int q = nAll + i;
       const double m = std::max(std::fabs(x[q]), std::fabs(xout[q]));
-      const double my = std::max(std::fabs(x[i]), std::fabs(xout[i]));
-      xerr[q] *= sd * (atol + rtol * m) / C->scale(rtol, m, my);
+      xerr[q] *= sd * (atol + rtol * m) / C->scale(m);
     }
   }
 };
@@ -352,7 +355,6 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
               J.nonAuto = sys.second.nonAuto;
               J.blkN = sys.second.blkN > 0 ? sys.second.blkN : comp->n;
               J.blkMax = (neqOde + comp->n) / J.blkN;
-              rxMemResize(adjointSweep, comp->y, neqOde);
               run(st, std::make_pair(ros4CompRhs{sys.first, comp, neqOde}, J), comp->open(yp, neqOde),
                   (size_t)neqOde + comp->n);
           }

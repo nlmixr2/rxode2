@@ -8159,8 +8159,8 @@ struct rksStepSys {
   t_dydt dydt; int *neq; int nAll; rxAdjComp *comp; const rx_solving_options_ind *ind;
   int size() const { return nAll + (comp != NULL ? comp->n : 0); }
   void operator()(double t, double *z, double *dz) const {
-    if (comp == NULL) dydt(neq, t, z, dz);
-    else comp->rhs([&](double *y, double *dy) { dydt(neq, t, y, dy); }, nAll, z, z + nAll, dz, dz + nAll);
+    if (comp != NULL) comp->rhs(t, z, z + nAll, dz + nAll);
+    dydt(neq, t, z, dz);   // (last: what the model leaves in the subject is the right-hand side's)
   }
   // the scaled error of the step y -> yhigh: of the states, and of the sensitivity
   double err(const double *y, const double *yhigh, const double *ylow, double atol, double rtol) const {
@@ -8172,8 +8172,7 @@ struct rksStepSys {
     if (comp == NULL) return sqrt(e2);
     for (int m = 0; m < comp->n; ++m) {
       const int q = nAll + m;
-      const double e = (yhigh[q] - ylow[q]) /
-        comp->scale(rtol, fmax(fabs(y[q]), fabs(yhigh[q])), fmax(fabs(y[m]), fabs(yhigh[m])));
+      const double e = (yhigh[q] - ylow[q]) / comp->scale(fmax(fabs(y[q]), fabs(yhigh[q])));
       d2 += e * e;
     }
     return sqrt(fmax(e2, d2 / comp->n));
@@ -8647,12 +8646,16 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
                     int *istate, rx_solving_options *op, rx_solving_options_ind *ind,
                     rxAdjComp *comp);
+static const double *rk4sCompJac(int cSub, double t, double *y) {
+  return rk4sLhsJac(cSub, t, y, op_global.adjFxOff, op_global.adjNbase, &rx_global.subjects[cSub]);
+}
 // The sensitivity of rec's steps for its next interval, from the state y: afresh at the start and where an event may
 // have changed the state.  NULL: nothing is recorded, or a delay() / linCmt() model (d does not hold what they add)
 static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec,
-                                  const double *y, double atol) {
+                                  const double *y, double atol, double rtol) {
   if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
-  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) rec->comp.restart(ind, nRec, y, atol);
+  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) 
+    rec->comp.restart(ind, nRec, y, atol, rtol, rk4sCompJac);
   return &rec->comp;
 }
 // The interval's steps are ros4's, with the sensitivity in its error test; ros4 writes them (rxStepRec.h).  The step
@@ -8667,7 +8670,7 @@ static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *i
   int istate = 1;
   double dt0 = keep.first(0.0, op, ind, neq, nAll, dydt, xp, yp), x = xp;
   rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &x, xout, &dt0, &istate, op, ind,
-                 rk4sComp(rec, ind, op, nRec, yp, ind->atol2[0]));
+                 rk4sComp(rec, ind, op, nRec, yp, ind->atol2[0], ind->rtol2[0]));
   const bool ok = istate > 0 && ind->err == 0 && ind->rc[0] >= 0;
   const rxStepRec *S = rec != NULL ? rxStepScratchEnd(ok) : NULL;
   if (!ok || (rec != NULL && S == NULL)) {
@@ -8700,7 +8703,8 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.adaptive) {
     rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch,
-                          rk4sComp(rec, ind, op, nRec, yp, op->ATOL > 0 ? op->ATOL : 1e-8));
+                          rk4sComp(rec, ind, op, nRec, yp, op->ATOL > 0 ? op->ATOL : 1e-8,
+                                   op->RTOL > 0 ? op->RTOL : 1e-6));
     if (rk4sKeep != NULL) rk4sKeep->mode = 1;   // (the next interval follows this one: d goes on)
   }
   else                   rk4s_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
