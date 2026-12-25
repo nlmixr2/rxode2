@@ -106,7 +106,7 @@ rxTest({
         .e$WT <- c(1.268, 1.268, 1.168, 1.1, 1.1, 1.1)
         .e$cmt <- "cent"
         .e <- .e[order(.e$time), ]
-        .p <- c(tcl = -1, tF = -0.3)
+        .p <- c(tcl = 0.5, tF = -0.3)
         .adjExpect(.txt, .e, .p, fwd = TRUE, covsInterpolation = "nocb")
         .adjExpect(
           paste0(.txt, "alag(cent) <- exp(tlag)"),
@@ -137,7 +137,7 @@ rxTest({
     .mu <- et(time = 3, amt = 1.57, evid = 6, cmt = "cent")
     for (.l in list(list(.ss, .mu), list(.mu, .ss))) {
       .e <- do.call(rbind, c(list(et(amt = 40, cmt = "cent")), .l)) |> et(c(1, 3, 4.5, 7))
-      suppressWarnings(.adjExpect(.txt, .e, c(tcl = -1, tF = -0.3)))
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = 0.5, tF = -0.3)))
     }
   })
 
