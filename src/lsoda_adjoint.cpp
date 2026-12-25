@@ -3647,6 +3647,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         };
         if ((S.reg.kind == 2) != (rate > 0.0)) return false;
         adjSsSearch from = S.search;
+        jl.held(R.y0.empty() ? S.y0 : R.y0, from.start);
         R.head.reset();
         rxAdjPer H;
         if (R.per.head(H)) {
@@ -5253,6 +5254,7 @@ struct rk4sPairRows : rk4sPairs {
     return row;
   }
   bool on(int i) const override { return rule.on(i); }
+  bool carries(int s) const override { return rule.carries(s); }
   void rates(const rxAdjPer &P, int k, double *rate) const override { rule.rates(P, k, rate); }
   void forward(int i, const Off &off, const Row &row, std::vector<double> &y) const override {
     rule.forward(i, off, row, y);

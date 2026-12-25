@@ -10033,6 +10033,7 @@ struct rxAdjPerRec {
       const double t0 = per.clock(t);
       jl.perRates(per, n, ind->InfusionRate);
       rks_step_interval(ind, op, dydt, neq, T, nAll, nBase, y.data(), t0, t0 + (to - t), &rec, scr);
+      jl.held(y0, y);
       t = to;
     };
     if (per.sh >= 0 && left) leave(ind, dydt, neq, jl, nBase, y, E);
@@ -10916,6 +10917,7 @@ struct rk4sSsIc {
     adjSsSearch from = E.search;
     auto reset = [&]() {
       from.start = E.search.start;
+      E.te->jl.held(Y, from.start);
       return H == NULL || stepOn(cSub, ind, op, *H, 0.0, from.start, 0.0);
     };
     auto next = [&](std::vector<double> &y, double len) { return stepOn(cSub, ind, op, E, rate, y, len); };

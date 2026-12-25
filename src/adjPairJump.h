@@ -234,6 +234,9 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int d = 0; d < nd; ++d) if (tan(d, r.c) < 0 && (g(x.B, d) != 0.0 || g(x.m, d) != 0.0))
       bad = "a direction in the f() of a dose whose tangent the solve does not carry";
   }
+  bool carries(int s) const override {
+    return s < nb || std::find(pr.tan, pr.tan + (size_t)nd * nb, s) != pr.tan + (size_t)nd * nb;
+  }
   bool on(int i) const override { return i >= 0 && i < (int)R.size() && R[i].on; }
 
   // ---- one record ----

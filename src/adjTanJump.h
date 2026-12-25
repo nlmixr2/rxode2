@@ -378,6 +378,7 @@ struct rxAdjPairs {
   typedef std::function<void(int, const std::function<void(int, double)> &)> Row;  // the entries of a row of J
   virtual ~rxAdjPairs() {}
   virtual bool on(int i) const = 0;   // a direction moves entry i
+  virtual bool carries(int s) const = 0;   // a direction reads the solve's state s (else nothing does)
   virtual void rates(const rxAdjPer &P, int k, double *rate) const = 0;
   virtual void forward(int i, const Off &off, const Row &row, std::vector<double> &y) const = 0;
   virtual void unshift(int i, const double *F, const Off &off, const Row &row, std::vector<double> &y) const = 0;
@@ -907,6 +908,10 @@ struct rxAdjRecList {
   // dose
   // then has second-order terms that are not formed (the engines decline it)
   bool wholeEta(const rxAdjPer &Q) const { return Q.whole && Q.sh >= 0 && etaMoves(Q.c, lag.at(Q.rec)); }
+  // the states that no direction reads (a solve can carry tangents of more pairs) have no jumps here: at Y instead
+  void held(const std::vector<double> &Y, std::vector<double> &y) const {
+    for (int s = 0; pairs != NULL && s < nBase; ++s) if (!pairs->carries(s)) y[s] = Y[s];
+  }
   // the interval forward, as the event sensitivities of the solve move the tangents: the input rates while n of its
   // infusions run, and the jump of the tangents z at the entry i
   void perRates(const rxAdjPer &Q, int n, double *rate) const {
