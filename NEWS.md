@@ -2,7 +2,7 @@
 
 ## Deprecations
 
-- The one-step adjoints with `.rxOneStepCtl()` on (`dop853s`, ...) reverse a
+- The one-step adjoints (`dop853s`, ...) reverse a
   step on the model's own small Jacobian also when some eta tangents were left
   out of the model because they are zero; the blocks are declared with
   `rxode2AdjPairSet(hess = 3)`, as for `liblsodaadj`. Steps of a modeled
@@ -169,11 +169,20 @@
   step's start state, a moving stop at the last record has its own Jacobian column, and an ignored modeled stop with an
   open window fails with `rc = -2020`.
 
-- `.rxOneStepCtl(TRUE)` (off by default; with it off the drivers and step control are as before): the one-step methods follow the plain solvers' step control (`dop853s`, `ros4s`, `radauiia5s`: dop853, ros4 or radauiia5 itself solves each interval and writes its accepted steps, and the reversal takes exactly those; a step record kept from the objective's own solve is reversed without solving again) and the reversal runs on the small blocks of `z = (x, dx/deta)`: one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped.
+- `ros4s` reverses the accepted steps of `ros4` itself instead of fixed steps of 0.01 (`hmin`): its gradients follow
+  `atol` and `rtol`, a stiff lagged bolus is right, and a solve whose first record is late (time 1000) takes as long as
+  one that starts at 0.  `delay()` models keep the fixed step.
+- `.rxOneStepCtl(TRUE)` (off by default): `dop853s` and `radauiia5s` reverse the steps of `dop853` and `radauiia5` too,
+  and the other adaptive one-step methods carry the predicted step across intervals.  Off, `dop853s` keeps its stability
+  cap, which dop853's own steps do not have: on a stiff model their reversal can be far off.  A step record kept from
+  the objective's own solve is reversed without solving again.
+- The reversal of the one-step methods always runs on the small blocks of `z = (x, dx/deta)` where the model has them:
+  one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped
+  (results equal to rounding).
 - The one-step discrete-adjoint methods (`dop853s`, `ros4s`, `radauiia5s`, ...) take the K sets of a seeded sweep as output seeds, as `liblsodaadj` does (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`): the cover and the explicit parameter terms of each set come from the Jacobian companion's output gradients at the observations (an expansion that carries its dense lhs, e.g. the stiff ones, reads only those rows from the companion).  `.rxAdjointSeeded(pairs = list(all = TRUE, seedCover = TRUE, outSeed = ))` without directions runs it; `.rxAdjointOneStepOutputSeeds()` reports the capability.  This lets nlmixr2est's `adjointGrad = TRUE` run the solver the user chose (dop853, ros4, radauiia5) forward and backward.
 - A modeled `alag()` alone (no modeled `f()`) now reaches the gradient of the one-step methods on a companion-only expansion: the bolus was recorded for the reversal only when the expansion had a bioavailability block, so the lag term of `dop853s`, `ros4s` and `radauiia5s` was silently zero (the dense expansion and `liblsodaadj` were right).
-- Faster seeded reversal of the one-step methods on a companion-only expansion with `.rxOneStepCtl(TRUE)` (results unchanged to round-off, bit-identical from three states up; the option off keeps the earlier drivers).  The stage Jacobians, dJ/dtheta and dJ/dy are the companion's value vectors read through its sparse entry lists: no dense `n(q+1) x n(q+1)` fill and no per-step block check (the block structure is checked once per subject from the entry list), a step's cover sets share one pass per stage (the explicit step reads each stage's Jacobian once for all sets, the Rosenbrock step solves the blocks of all sets together), a Rosenbrock step takes its df/dt transpose only where the forward carried the term, and the small block solves run inline instead of through four-by-four BLAS calls.  The seeded call on 20 subjects (tolerance 1e-6, one thread, CPU time) takes `dop853s` 34 / 54 / 56 ms (oral / warfarin / 5 states, 4 etas; it was 40 / 80 / 108) and `ros4s` 88 / 188 / 257 ms (168 / 682 / 1026), against 20 / 26 / 30 ms and 43 / 83 / 116 ms for one forward solve of the z model with the same plain method (about 20 ms of each of those is the `rxSolve` call itself).
-- With `.rxOneStepCtl(TRUE)` the small-block reversal of the one-step methods also covers an infusion whose stop moves with a parameter (an eta in `f()` or `rate()`), which used the dense reversal before (#2734).
+- Faster seeded reversal of the one-step methods on a companion-only expansion (results unchanged to round-off).  The stage Jacobians, dJ/dtheta and dJ/dy are the companion's value vectors read through its sparse entry lists: no dense `n(q+1) x n(q+1)` fill and no per-step block check (the block structure is checked once per subject from the entry list), a step's cover sets share one pass per stage (the explicit step reads each stage's Jacobian once for all sets, the Rosenbrock step solves the blocks of all sets together), a Rosenbrock step takes its df/dt transpose only where the forward carried the term, and the small block solves run inline instead of through four-by-four BLAS calls.  The seeded call on 20 subjects (tolerance 1e-6, one thread, CPU time) takes `dop853s` 34 / 54 / 56 ms (oral / warfarin / 5 states, 4 etas; it was 40 / 80 / 108) and `ros4s` 88 / 188 / 257 ms (168 / 682 / 1026), against 20 / 26 / 30 ms and 43 / 83 / 116 ms for one forward solve of the z model with the same plain method (about 20 ms of each of those is the `rxSolve` call itself).
+- The small-block reversal of the one-step methods also covers an infusion whose stop moves with a parameter (an eta in `f()` or `rate()`), which used the dense reversal before (#2734).
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
