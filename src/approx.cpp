@@ -496,6 +496,12 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
   return t;
 }
 
+// An adjoint evaluates the right-hand side or its Jacobian at a record (rxAdjRhsAt): an added record (the stop of an
+// infusion, a dose that a lag moved) has the covariates that the steps next to it have, as calc_lhs reads them there,
+// not those of a row.  -1: it reads a dosing modifier there, as the solve does
+static thread_local int rxAdjRhsOn = 0;
+extern "C" int rxAdjCovRhs(int on) { const int was = rxAdjRhsOn; rxAdjRhsOn = on; return was; }
+
 // The addl repeats (ind->addlParent) that have no covariate values of their own
 // while the model is evaluated inside a step: the solver integrating toward a
 // record, or an adjoint method's step (both passes).  At the record itself,
@@ -506,6 +512,7 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
 // keep reading the repeat in both passes.
 static inline bool rxCovInStep(rx_solving_options_ind *ind, rx_solving_options *op) {
   if (ind->inLhs || !ISNA(ind->ssTime)) return false;
+  if (rxAdjRhsOn != 0) return rxAdjRhsOn > 0;
   if (op->stiff == 202 || op->stiff == 208 || op->stiff == 221) return false;
   return rxIntegratingToRecord(ind) || (op->stiff >= 200 && rxAdjStepT0 != rxAdjStepT1);
 }
@@ -520,7 +527,10 @@ static inline const int *rxAddlNoValue(rx_solving_options_ind *ind, rx_solving_o
 // one on either side of it rather than a fill from the previous record.
 static inline bool rxNaNoValue(int is_locf, rx_solving_options_ind *ind,
                                rx_solving_options *op) {
-  return is_locf == 0 && rxCovInStep(ind, op);
+  if (is_locf != 0) return false;
+  // (liblsodaadj: both its passes take a right-hand side at such a record as its own steps next to it do)
+  if (op->stiff == 202 && op->adjoint && rxAdjRhsOn == 0 && ind->_rxFlag == 1) return !ind->inLhs && ISNA(ind->ssTime);
+  return rxCovInStep(ind, op);
 }
 
 // The subject's last data time before (side < 0) or first one after
@@ -1563,11 +1573,13 @@ static inline void rxCovSet(const rxCovCall &c, int k, rxCovCacheT *cc) {
 
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
-// An adjoint evaluates the right-hand side or its Jacobian at a record (rxAdjRhsAt): an added record (the stop of an
-// infusion, a dose that a lag moved) has the covariates that the steps next to it have, as calc_lhs reads them there,
-// not those of a row
-static thread_local int rxAdjRhsOn = 0;
-extern "C" int rxAdjCovRhs(int on) { const int was = rxAdjRhsOn; rxAdjRhsOn = on; return was; }
+// the stop at time t among the sorted records (that of the infusion whose end a steady state pushed; else idx)
+static inline int rxAdjRhsRec(rx_solving_options_ind *ind, int idx, double t) {
+  if (rxAdjRhsOn <= 0 || rxIsNA(t) || !rxIsNA(ind->ssTime)) return idx;
+  for (int j = 0; j < ind->n_all_times; ++j)
+    if (rxStopRec(ind, j) && isSameTime(ind->timeThread[ind->ix[j]], t)) return j;
+  return idx;
+}
 
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
                             const unsigned char *rd, int nrd) {
@@ -1578,9 +1590,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   if (!op->do_par_cov || ind->_update_par_ptr_in) return;
   // read before any record time: getTime() of a dose sets _rxFlag
   // (an adjoint evaluates its derivative rows with calc_lhs in the solve, at the reads of the solve)
-  const bool lhs = rxAdjRhsOn || (ind->_rxFlag == 11 && (!op->adjoint || ind->inLhs));
+  const bool lhs = rxAdjRhsOn > 0 || (ind->_rxFlag == 11 && (!op->adjoint || ind->inLhs));
   RxSaveWh _saveWh(ind);
-  const rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, lhs);
+  rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, lhs);
+  c.idx = rxAdjRhsRec(ind, c.idx, c.t);
   ind->_update_par_ptr_in = 1;
   // a resampled covariate draws its subject at first use: keep that order
   if (rx->sample) { rd = NULL; nrd = INT_MAX; }
@@ -1642,7 +1655,8 @@ static double rxCovSlopeK(double tt, unsigned int id, rx_solve *rx, int idxIn, i
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   if (!rxIsNA(ind->ssTime) || (!spline && (is_locf != 0 || order > 1))) return 0.0;
   RxSaveWh _saveWh(ind);
-  const rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, false);
+  rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, rxAdjRhsOn > 0);
+  c.idx = rxAdjRhsRec(ind, c.idx, c.t);
   if (c.given >= 0) return 0.0;
   const rxCovAt at = rxCovWhere(c, k, is_locf);
   return spline ? rxSplineCovDn(at.t, k, is_locf, order, at.of) : rxCovSlopeLinear(c, at, k, arrive);

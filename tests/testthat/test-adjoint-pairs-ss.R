@@ -714,7 +714,7 @@ rxTest({
       .e$cmt <- "central"
       .e$WT <- c(0.7, 1.1, 0.8, 1.2, 0.9, 1)
       for (.i in c("linear", "locf")) {
-        for (.m in c("liblsodaadj", "dop853s")) {
+        for (.m in c("liblsodaadj", "dop853s", "radauiia5s")) {
           .r <- suppressWarnings(.h$.run(.M, .p3[1, ], .e, fd = TRUE, method = .m, covsInterpolation = .i))
           .expectPairs(.r, 1e-6)
         }

@@ -8263,10 +8263,11 @@ struct rxAdjCovStepScope {
   ~rxAdjCovStepScope() { rxAdjCovStep(prev[0], prev[1], NULL); }
 };
 
-// The right-hand side or its Jacobian at a record at time t (the subject is there), not inside a step
+// The right-hand side or its Jacobian at a record at time t (the subject is there), not inside a step; what = -1: a
+// dosing modifier's derivatives, from the companion's right-hand side
 struct rxAdjRhsAt {
   const rxAdjCovStepScope none; const int was;
-  explicit rxAdjRhsAt(double t) : none(t, 0.0), was(rxAdjCovRhs(1)) {}
+  explicit rxAdjRhsAt(double t, int what = 1) : none(t, 0.0), was(rxAdjCovRhs(what)) {}
   rxAdjRhsAt(const rxAdjRhsAt &) = delete;
   ~rxAdjRhsAt() { rxAdjCovRhs(was); }
 };

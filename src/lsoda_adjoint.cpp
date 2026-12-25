@@ -2833,12 +2833,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const rxReadAt at(ind, i);
     const rxAdjHistAt hs(ind, h);
     const rxDoseReadAt rd(ind, i);
+    const rxAdjRhsAt dose(t, -1);
     return hessAt(t, LSg[sg].y0.data());
   };
   eng.lagMods = [&](int i) -> const double * {
     const rxAdjLagRead *r = rxAdjLagLog::get(ind, ind->ix[i]);
     if (r == NULL) return NULL;
     const rxAdjLagAt at(ind, *r);
+    const rxAdjRhsAt dose(r->t, -1);
     return hessAt(r->t, LSg[segBy(ind->timeThread[ind->ix[i]])].y0.data());
   };
   std::vector<double> hessKeep;

@@ -289,8 +289,9 @@ struct rk4sTanEng : rk4sTan {
   // the subject as in step n of r: a step of the solve, or of a steady state's interval (its clock and on flags)
   struct StepAt {
     std::unique_ptr<rk4sNewindScope> ss; const rk4sStepScope at;
+    const rxAdjCovStepScope in;   // (a step covariate at an end of the step has the value inside it)
     StepAt(const rk4sTanEng &E, const rk4s_rec &r, size_t n, double t) :
-      ss(&r != E.recM ? new rk4sNewindScope(E.ind, r) : NULL), at(&r, n, E.ind, t) {}
+      ss(&r != E.recM ? new rk4sNewindScope(E.ind, r) : NULL), at(&r, n, E.ind, t), in(r.t0[n], r.h[n]) {}
   };
   void stagePair(const rk4s_rec &r, size_t n, int i, const double *w, std::vector<double> &mu) {
     const rksTableau &T = tableau(r, n);
@@ -509,7 +510,7 @@ struct rk4sTanEng : rk4sTan {
     stateAfter(i);
     const std::vector<double> y(A.begin(), A.begin() + nBase);
     at(i, rec[rec[i].last].post, [&] {
-      const rxAdjCovStepScope none(t, 0.0);   // (as tab())
+      const rxAdjRhsAt dose(t, -1);
       const rxAdjHistAt hs(ind, h);
       const rxDoseReadAt rd(ind, jl.srcOf(i));
       keepH(t, y.data());
@@ -522,6 +523,7 @@ struct rk4sTanEng : rk4sTan {
     stateAfter(i);
     const std::vector<double> y(A.begin(), A.begin() + nBase);
     const rxAdjLagAt at(ind, *r);
+    const rxAdjRhsAt dose(r->t, -1);
     keepH(r->t, y.data());
     return Hm.data();
   }
