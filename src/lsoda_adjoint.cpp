@@ -230,8 +230,8 @@ static void lsKeyCov(std::vector<double> &key, const rx_solving_options *op, con
   for (int k = 0; k < op->ncov; ++k) key.push_back((double)op->par_cov_interp[k]);
 }
 // what makes two solves of a subject the same one: the model, the state counts, the step control, the mixture component,
-// the initial values, the subject's parameters, its covariates and its effective tolerances (its records and the other rxSolve() options are not compared: they are
-// fixed until the next rxode2AdjKeepCtl(0, ..))
+// the initial values, the subject's parameters, its covariates and its effective tolerances (its records and the other
+// rxSolve() options are not compared: they are fixed until the next rxode2AdjKeepCtl(0, ..))
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind) {
   key.clear();
@@ -5156,14 +5156,17 @@ bool rk4sSpLay(void *p, rk4sBlkLay &l) {
   l.n = X.n; l.nb = X.nBk; l.at = X.st;
   return true;
 }
+// how many of the states that row a of block 0 reads (m0: its x-x slots) block r has
+static int rk4sSpBlkReads(int r, int a, const std::vector<int> &m0, const rk4sSpPat &P) {
+  int n0 = 0;
+  for (int b = 0; b < P.n; ++b) n0 += m0[(size_t)a * P.n + b] >= 0 && P.at[(size_t)r * P.n + b] >= 0;
+  return n0;
+}
 // row a of block r into the pattern P (m0: block 0's x-x slots), or false when it is not block structured
 static bool rk4sSpBlkRow(const lsAdjSp &sp, int r, int a, const std::vector<int> &m0, rk4sSpPat &P) {
   const int n = P.n, i = r * n + a, row = P.at[i];
-  if (row < 0) {
-    // a missing tangent is structurally zero only when its state reads no state the block has
-    for (int b = 0; b < n; ++b) if (m0[(size_t)a * n + b] >= 0 && P.at[(size_t)r * n + b] >= 0) return false;
-    return true;
-  }
+  // a missing tangent is structurally zero only when its state reads no state the block has
+  if (row < 0) return rk4sSpBlkReads(r, a, m0, P) == 0;
   int nd = 0;
   for (int e = sp.rowPtr[row]; e < sp.rowPtr[row + 1]; ++e) {
     const int t = sp.rw[e].a, k = sp.rw[e].k;
@@ -5180,10 +5183,7 @@ static bool rk4sSpBlkRow(const lsAdjSp &sp, int r, int a, const std::vector<int>
       ++nd;
     } else return false;
   }
-  if (r == 0) return true;
-  int n0 = 0;
-  for (int b = 0; b < n; ++b) n0 += m0[(size_t)a * n + b] >= 0 && P.at[(size_t)r * n + b] >= 0;
-  return nd == n0;
+  return r == 0 || nd == rk4sSpBlkReads(r, a, m0, P);
 }
 // F_p by block and parameter (rows ascending).  Parameters with the same column in the same value slots (a theta and
 // the eta it is added to) are one: fpSame names the first of them, the others have no entries.
@@ -5209,6 +5209,13 @@ static void rk4sSpRowPtr(rk4sSpPat &P, size_t nB) {
   for (size_t a = 0; a < nB; ++a) P.cpRS[a + 1] += P.cpRS[a];
   rk4sSpFpCols(P);
 }
+// the layout's places: at (place -> state, -1: left out) and its inverse pos
+static void rk4sSpPlaces(rk4sSpPat &P, const rk4sBlkLay &l, int nB) {
+  const int nP = l.n * l.nb;
+  P.at = l.at; P.pos = std::vector<int>((size_t)nB, -1); P.ordered = l.at.empty();
+  if (P.ordered) { P.at = std::vector<int>((size_t)nP); std::iota(P.at.begin(), P.at.end(), 0); }
+  for (int j = 0; j < nP; ++j) if (P.at[j] >= 0) P.pos[P.at[j]] = j;
+}
 // the block pattern of a companion-only z = (x, dx/deta) model in the layout l from the companion's rows, or false when
 // the entries are not block structured.  Rows and columns of the pattern are the layout's places (l.n * l.nb).
 bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P) {
@@ -5217,9 +5224,7 @@ bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P) {
   const int n = l.n, nP = l.n * l.nb;
   if ((l.at.empty() && sp.nB != nP) || sp.np != np || sp.rowPtr.size() != (size_t)sp.nB + 1) return false;
   P = rk4sSpPat(); P.n = n; P.nb = l.nb; P.np = np; P.nJ = sp.nJ;
-  P.at = l.at; P.pos = std::vector<int>((size_t)sp.nB, -1); P.ordered = l.at.empty();
-  if (P.ordered) { P.at = std::vector<int>((size_t)nP); std::iota(P.at.begin(), P.at.end(), 0); }
-  for (int j = 0; j < nP; ++j) if (P.at[j] >= 0) P.pos[P.at[j]] = j;
+  rk4sSpPlaces(P, l, sp.nB);
   // block 0's x-x entries (a, b) -> slot; every other block's diagonal entries must be the same set
   std::vector<int> m0((size_t)n * n, -1);
   for (int i = 0; i < n; ++i) for (int e = sp.rowPtr[P.at[i]]; e < sp.rowPtr[P.at[i] + 1]; ++e) {
