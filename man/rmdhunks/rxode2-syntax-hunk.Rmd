@@ -119,9 +119,10 @@ Identifiers in a model specification can refer to:
     `podo0()` below).
 -   `tend()`, the largest time among the current subject's records
     (doses and observations, including `addl` repeats).
--   Special constants: `pi`, and the [mathematical constants of R's C
+-   Special constants like `pi`, `NA`, `NaN` and `Inf`, and the `M_`
+    [mathematical constants of the R C
     interface](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants)
-    like `M_PI`, `M_E` and `M_LN2` (see the reserved names below).
+    listed in the reserved names below, like `M_PI`, `M_E` and `M_LN2`.
     Other R objects, like `LETTERS`, are not available by name.
 -   Model parameters (e.g., `ka` rate of absorption, `CL` clearance,
     etc.)
@@ -146,7 +147,7 @@ assigned, or used as a state but can be accessed in the rxode2 code:
 -   `amt`
 -   `dur`
 -   `rate`
--   `id` (only in comparisons, like `id == "1"`)
+-   `id` (only in string comparisons, like `id == "1"`)
 
 However the following variables are cannot be used in a model
 specification:
@@ -156,7 +157,9 @@ specification:
 
 The names `print`, `printf` and `Rprintf` are also reserved. They are not
 event table items or variables, but statements that print while the model
-is solved, for example `printf("central: %f\n", central)`.
+is solved. Each takes a format string first, for example
+`printf("central: %f\n", central)`. By default they print only when the
+`d/dt()` is calculated (see the `fullPrint` argument of `rxode2()`).
 
 Sometimes rxode2 generates variables that are fed back to rxode2.
 Similarly, nlmixr2 generates some variables that are used in nlmixr
