@@ -2,12 +2,16 @@ rxTest({
   # ss = 3 and ss = 1 records of one time keep the data order, so the later one
   # gives the steady state (#3095)
   .ode <- "cl <- 0.35; v <- 3.3; d/dt(central) <- -cl / v * central; cp <- central / v"
-  .models <- list(
-    plain = rxode2(.ode),
-    lagged = rxode2(paste0("alag(central) <- 0.5; ", .ode)),
-    # mtime() re-sorts the records while solving
-    mtime = rxode2(paste0("mtime(m1) <- 0.5; ", .ode))
-  )
+  .variants <- function(ode) {
+    list(
+      plain = rxode2(ode),
+      lagged = rxode2(paste0("alag(central) <- 0.5; ", ode)),
+      # mtime() re-sorts the records while solving
+      mtime = rxode2(paste0("mtime(m1) <- 0.5; ", ode))
+    )
+  }
+  .models <- .variants(.ode)
+  .modeled <- .variants(paste("rate(central) <- 20; dur(central) <- 3;", .ode))
   .dose <- function(ss, amt, rate = 0, ii = 12) {
     data.frame(
       time = c(0, 1, 6),
@@ -33,13 +37,16 @@ rxTest({
   .regimens <- list(
     bolus = list(amt = c(100, 50), rate = c(0, 0), ii = 12),
     infusion = list(amt = c(100, 50), rate = c(20, 20), ii = 12),
-    constant = list(amt = c(0, 0), rate = c(20, 10), ii = 0)
+    constant = list(amt = c(0, 0), rate = c(20, 10), ii = 0),
+    modeledRate = list(amt = c(100, 50), rate = c(-1, -1), ii = 12),
+    modeledDur = list(amt = c(100, 50), rate = c(-2, -2), ii = 12)
   )
 
   for (.n in names(.models)) {
     for (.r in names(.regimens)) {
       test_that(paste("co-timed ss = 3 records order as ss = 1:", .n, .r), {
-        .m <- .models[[.n]]
+        .set <- if (startsWith(.r, "modeled")) .modeled else .models
+        .m <- .set[[.n]]
         .g <- .regimens[[.r]]
         .ss1 <- .cp(.m, .two(c(1, 1), .g$amt, .g$rate, .g$ii))
         # a lagged bolus also keeps the first record's lagged arrival (#2726)
@@ -76,6 +83,31 @@ rxTest({
       ))
       .s <- rxSolve(.push, data.frame(time = c(0, 11, 16), amt = 0, evid = 0), returnType = "data.frame")
       expect_equal(.s$cp[-1], .last, tolerance = 1e-5, info = paste(.ss, collapse = ","))
+    }
+  })
+
+  # classic evids with no rxDoseRow link: twins that sort together are ranked
+  # together, whichever of them is ss = 3
+  test_that("hand-encoded lagged ss = 1/3 twins keep their own infusion stops", {
+    .row <- function(time, evid, amt, ii = 0) {
+      data.frame(time = time, evid = evid, amt = amt, ii = ii, cmt = "central")
+    }
+    # a rate of 20 for stop hours behind the ss record with code ss
+    .h <- function(ss, stop) {
+      rbind(
+        .row(0, 10100 + ss, 20, 24),
+        .row(0, 10108, -20, 24),
+        .row(0, 10101, 20),
+        .row(stop, 10101, -20)
+      )
+    }
+    .solve <- function(a, b) {
+      .d <- rbind(.h(a, 2), .h(b, 5), .row(c(1, 6, 12), 0, 0))
+      .cp(.models$lagged, .d[order(.d$time > 0), ])
+    }
+    .ss1 <- .solve(9, 9)
+    for (.ss in list(c(9, 12), c(12, 9), c(12, 12))) {
+      expect_equal(.solve(.ss[1], .ss[2]), .ss1, tolerance = 1e-5, info = paste(.ss, collapse = ","))
     }
   })
 })

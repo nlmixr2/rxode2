@@ -6054,10 +6054,11 @@ static int ssLagEarlierTwinsSkipped(rx_solving_options_ind *ind, int from,
                                     int ssIxds, bool sameIi, Match match) {
   int skip = 0;
   for (int t = from; t < ssIxds; ++t) {
-    // twins with another ss flag sort apart from their companions, which keep
-    // the data order: no rank can tell their records apart, so they do not count
+    // ss = 2 and ss = 1/3 twins sort apart from their companions, which keep the
+    // data order: no rank can tell their records apart, so they do not count
     if (!ssLagIsTwin(ind, t, ssIxds, sameIi) ||
-        getEvid(ind, ind->idose[t]) != getEvid(ind, ind->idose[ssIxds])) continue;
+        _rxSortEvid(getEvid(ind, ind->idose[t])) !=
+        _rxSortEvid(getEvid(ind, ind->idose[ssIxds]))) continue;
     bool linked = false, before = false;
     for (int j = from + 1; j < ind->ndoses && !linked; ++j) {
       if (!match(j)) continue;
