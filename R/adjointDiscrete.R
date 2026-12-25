@@ -2902,7 +2902,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   `pairOut`.  With `liblsodaadj`, and the one-step methods when `all` and `allBase` are `TRUE`, the pair
 #'   terms of doses, dosing modifiers and steady states are included; the caller
 #'   must dose the tangent states as well (a tangent state that should jump and
-#'   does not gives wrong pair rows).  Rows that cannot be formed are `NaN`, with a warning that says why.  `hess = TRUE` takes
+#'   does not gives wrong pair rows).  Rows that cannot be formed are `NaN`,
+#'   with a warning that says why.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
 #'   Hessian (one call per stage).
 #' @param passes optional K-set route: a list of backward passes over ONE
@@ -2917,7 +2918,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   costate is zero beyond those states use it.
 #' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
 #'   `"liblsodaadj"`
-#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` or a one-step method with every state (its sensitivity
+#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` or a one-step method with
+#'   every state (its sensitivity
 #'   states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
 #'   rows whose tangents are the model's own sensitivity states; `np` is then 0 and a cover has one column per state.
 #' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
