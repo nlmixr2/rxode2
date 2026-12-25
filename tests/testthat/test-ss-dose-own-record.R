@@ -83,4 +83,37 @@ rxTest({
       .check(.f, "lr", .data(-1, .ii), rateAtDoseTime = TRUE)
     }
   })
+
+  test_that("an adjoint method's steady state has the f() of the dose's record", {
+    .txt <- "f(a) <- exp(tf + b * wt)\nd/dt(a) <- -exp(tcl) * a / (1 + a / 50)"
+    .p <- c(tf = -0.7, b = 0.01, tcl = log(0.3))
+    .d <- data.frame(
+      time = c(0, 0, 4, 9),
+      evid = c(1, 0, 0, 0),
+      amt = c(100, 0, 0, 0),
+      ii = c(12, 0, 0, 0),
+      ss = c(1, 0, 0, 0),
+      wt = c(70, 90, 90, 90)
+    )
+    for (.dur in c(2, 18)) {
+      for (.modeled in c(FALSE, TRUE)) {
+        .e <- .d
+        .e[[if (.modeled) "rate" else "dur"]] <- c(if (.modeled) -2 else .dur, 0, 0, 0)
+        .t <- if (.modeled) paste0(.txt, "\ndur(a) <- ", .dur) else .txt
+        .m <- rxode2(.t)
+        .f <- function(q, h) {
+          .q <- .p
+          .q[q] <- .q[q] + h
+          rxSolve(.m, .q, .e, atol = 1e-11, rtol = 1e-11, ssAtol = 1e-11, ssRtol = 1e-11, returnType = "data.frame")$a
+        }
+        .a <- rxSolveAdjointRk4(.t, .e, .p, names(.p), atol = 1e-9, rtol = 1e-9, ssAtol = 1e-10, ssRtol = 1e-10)
+        for (.q in names(.p)) {
+          .fd <- (.f(.q, 1e-4) - .f(.q, -1e-4)) / 2e-4
+          # the f() of the dose's own window, after the steady state, is #2502
+          .i <- if (.q == "tcl") 1:3 else 1L
+          expect_equal(.a[[paste0("rx__sens_a_BY_", .q, "__")]][.i], .fd[.i], tolerance = 1e-3)
+        }
+      }
+    }
+  })
 })

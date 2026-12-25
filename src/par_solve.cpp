@@ -1102,11 +1102,11 @@ static void rxDydtSwapReset(void) {
   rxPeerFnsTls = NULL;
   rxPeerLhsTls = NULL;
   rxDydtFullHint = NULL;
+  rxInisSwap = NULL; // also set by a solve of the installed model, which has no depth
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
   rxDydtSwap = NULL;
-  rxInisSwap = NULL;
   rxDydtLsodaSwap = NULL;
 }
 
@@ -1479,10 +1479,11 @@ struct ssFRead : ssFAtLag {
   }
 };
 
-// f() of that dose at time tF, read where esSSFilldF() reads its derivatives
-static inline double esSSReadF(rx_solving_options_ind *ind, int id, int cmt, double tF, double *yp) {
+// amt times f() of that dose at time tF, read where esSSFilldF() reads its derivatives
+static inline double ssReadAmt(rx_solving_options_ind *ind, int id, int cmt, double amt, double tF,
+                               double *yp) {
   ssFRead atRec(ind);
-  return getAmt(ind, id, cmt, 1.0, tF, yp);
+  return getAmt(ind, id, cmt, amt, tF, yp);
 }
 
 // Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
@@ -1526,7 +1527,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   int hist = _esOnHistIn(ind, pos);
   ind->idx = pos;
   int ok = esSSFilldF(ind, id, cmt, tF, yF, _esSSdFAllS.p + k * np);
-  double f = ok ? esSSReadF(ind, id, cmt, tF, yF) : 0.0;
+  double f = ok ? ssReadAmt(ind, id, cmt, 1.0, tF, yF) : 0.0;
   ind->idx = oIdx;
   _esOnHistOut(ind, hist);
   if (!ok) return -1;
@@ -1594,7 +1595,7 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
     rxErrSetExt(ind, rxExtErrEsSsFullIi);
     return 0;
   }
-  *f = esSSReadF(ind, id, cmt, tF, yp);
+  *f = ssReadAmt(ind, id, cmt, 1.0, tF, yp);
   if (*f == 0.0) return 0;
   for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += (R / *f) * dFr[p];
   return 1;
@@ -6506,7 +6507,7 @@ static void adjSsModeledLong(rx_solving_options_ind *ind, int c, int wI, double 
                              double on, double off, int nOver, int nNow, bool lagged) {
   _adjSSinfKind = 1; _adjSSinfCmt = c;
   if (lagged || !_ssInfComp.empty() || nOver < 1 || !(dur > 0.0)) { _adjSSinfModeled = -1; return; }
-  double amt = getAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
+  double amt = ssReadAmt(ind, ind->id, c, amtRaw, t, yp), R = amt / dur;
   _adjSSinfDur = on; _adjSSinfRate = (nOver + 1) * R;
   _adjSSinfDur2 = off; _adjSSinfRate2 = nOver * R;
   _adjSSinfModeled = (wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
@@ -7532,7 +7533,7 @@ void handleSS(int *neq,
           if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
             // a fixed duration's rate is F-scaled
             double _rawR = getDose(ind, ind->idose[infBixds]), _R = _rawR;
-            double _f = getAmt(ind, ind->id, _c, 1.0, xout, yp);
+            double _f = ssReadAmt(ind, ind->id, _c, 1.0, xout, yp);
             if (_wI == EVIDF_INF_DUR) _R *= _f;
             _adjSSinfKind = 1; _adjSSinfCmt = _c;
             _adjSSinfDur  = offTime; _adjSSinfRate  = (numDoseInf + 1) * _R;
@@ -7701,7 +7702,7 @@ void handleSS(int *neq,
           if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
             // a fixed duration's rate is F-scaled; a fixed rate's duration is
             double _rawR = getDose(ind, ind->idose[infBixds]);
-            double _f = getAmt(ind, ind->id, _c, 1.0, xout, yp);
+            double _f = ssReadAmt(ind, ind->id, _c, 1.0, xout, yp);
             _adjSSinfKind = 1; _adjSSinfCmt = _c;
             _adjSSinfDur = dur; _adjSSinfDur2 = dur2;
             _adjSSinfRate = (_wI == EVIDF_INF_DUR) ? _f * _rawR : _rawR;
@@ -7715,7 +7716,7 @@ void handleSS(int *neq,
             // bioavailability-adjusted amount, matching the non-ss dual's getAmt);
             // the moving boundary D(p) is handled by the B augmentation.
             double _amtRaw = getDose(ind, ind->idose[infBixds]);
-            double _amt = getAmt(ind, ind->id, _c, _amtRaw, xout, yp);
+            double _amt = ssReadAmt(ind, ind->id, _c, _amtRaw, xout, yp);
             _adjSSinfKind = 1; _adjSSinfCmt = _c;
             _adjSSinfDur = dur; _adjSSinfDur2 = dur2;
             _adjSSinfRate = (dur > 0.0) ? _amt / dur : 0.0;
@@ -7727,7 +7728,7 @@ void handleSS(int *neq,
               _adjSSinfMembers.push_back(ssInfMember{_c, (dur > 0.0) ? _amt / dur : 0.0, _amt, _amtRaw, _adjSSinfModeled, _ssInfLeadNetZero});
               for (size_t kc = 0; kc < _ssInfComp.size(); ++kc) {
                 const ssInfCompRec &m = _ssInfComp[kc];
-                double raw = getDose(ind, ind->idose[m.ixds]), amtM = getAmt(ind, ind->id, m.cmt, raw, xout, yp);
+                double raw = getDose(ind, ind->idose[m.ixds]), amtM = ssReadAmt(ind, ind->id, m.cmt, raw, xout, yp);
                 _adjSSinfMembers.push_back(ssInfMember{m.cmt, -m.rateOff, amtM, raw, _adjSSinfModeled, m.netZero});
               }
             }

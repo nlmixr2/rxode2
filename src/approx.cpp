@@ -1298,12 +1298,14 @@ static inline bool rxMovedRec(rx_solving_options_ind *ind, rx_solving_options *o
   return !isSameTimeOp(getAllTimes(ind, ind->ix[pos]), rxRecMatchTime(ind, pos));
 }
 
-// Whether calc_lhs (_rxFlag 11, as _update_par_ptr() was called) reads at a
-// record that does not stand at a data time of its own: the stop of an
-// infusion, or a record alag() has moved (a dose's arrival): rxCovWhereAdded()
-static inline bool rxLhsAdded(bool lhs, rx_solving_options_ind *ind,
+// Whether calc_lhs (_rxFlag 11, as _update_par_ptr() was called) at time t reads at
+// a record that does not stand at a data time of its own: the stop of an infusion,
+// or a record alag() has moved (a dose's arrival): rxCovWhereAdded().  The sweep of
+// an adjoint method calls it at its steps' times, away from the record.
+static inline bool rxLhsAdded(bool lhs, double t, rx_solving_options_ind *ind,
                               rx_solving_options *op, int pos) {
-  return lhs && rxIsNA(ind->ssTime) && (rxStopRec(ind, pos) || rxMovedRec(ind, op, pos));
+  return lhs && rxIsNA(ind->ssTime) && (rxStopRec(ind, pos) || rxMovedRec(ind, op, pos)) &&
+    (rxIsNA(t) || isSameTimeOp(t, rxRecMatchTime(ind, pos)));
 }
 
 // The sorted position of the data record at time t that runs before the added
@@ -1469,7 +1471,7 @@ static inline bool rxCovAddedReadsData(const rxCovCall &c, double own) {
 // donor's data times can fall inside an interval, so at the end of an adjoint
 // method's step it is read at t.
 static rxCovAt rxCovWhereSampled(const rxCovCall &c, int k, int is_locf, rxCovAt at) {
-  const bool added = rxLhsAdded(c.lhs, c.ind, c.op, c.idx);
+  const bool added = rxLhsAdded(c.lhs, c.t, c.ind, c.op, c.idx);
   int side = added ? 0 : rxStepCovSide(at.t, is_locf, c.idx, c.ind, c.op);
   if (side != 0 && rxCovWhereSide(c, side, true, &at)) return at;
   at.addl = rxAddlNoValue(c.ind, c.op, at.of);
@@ -1501,7 +1503,7 @@ static rxCovAt rxCovWhereOwn(const rxCovCall &c, int k, int is_locf, rxCovAt at)
   // integrating toward the record, a step covariate at an end of the interval
   // takes the value it has inside it
   at.t = rxMidStepCovTime(rxAdjStepCovTime(at.t, is_locf, ind, op), is_locf, c.idx, ind, op);
-  const bool added = rxLhsAdded(c.lhs, ind, op, c.idx);
+  const bool added = rxLhsAdded(c.lhs, c.t, ind, op, c.idx);
   int side = added ? 0 : rxStepCovSideStop(at.t, is_locf, c.idx, ind, op);
   if (side != 0 && rxCovWhereSide(c, side, c.dataTimes, &at)) return at;
   at.addl = rxAddlNoValue(ind, op);

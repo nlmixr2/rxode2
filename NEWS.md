@@ -765,7 +765,8 @@
   the doses that are split already (column `.rxAdded`), and translating the table again leaves them alone.  Before,
   they could be given twice (several records at one time, a modeled `dur()` or `rate()` target, `transitDose()`).
   Doses marked by a directive with another kind or other compartments are now an error.  A table without the mark is
-  treated as before.
+  treated as before.  An `etTrans()` table given to another model keeps the mark of its added records too, so `lag()`
+  and `lead()` still count data records only.
 - `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values; such a model cannot use `.rxAdded` as a covariate (an error).
 - Solving a table from `etTrans(allTimeVar = TRUE)` keeps the record marks and links of `etTrans()`, which were dropped.
 - An `evid=2` row with a compartment evaluates the calculated variables once instead of twice.  `lag()`, `lag0()` and
@@ -792,7 +793,7 @@
   differed from the same doses written out as rows, and the sensitivities to `f()` of a data rate were wrong (#3062).
 - The sensitivities and the restart of a steady-state dose read its `f()`, `rate()` and `dur()` with the covariates of
   the dose's record, as the solve does, also when another record has the dose's time.
-  So does the `f()` that moves the end of its modeled `rate()` infusion.
+  So do the `f()` that moves the end of its modeled `rate()` infusion and the steady state of the adjoint methods.
 - In the run-up of a steady-state infusion `lag()` and `lag0()` of a covariate or of time count from the
   steady-state dose record, also for a lagged infusion with a modeled `rate()` or `dur()` and in `linCmt()` models.
   Before, they could count from another of the dose's records and read a later record (#3063).
@@ -807,7 +808,7 @@
   the kept columns of later rows held the values of other data records and read past the
   end of the column.  A kept column now belongs to its data record; a record the solve
   added has `NA`, or with `keepInterpolation = "locf"` / `"nocb"` the value of the record
-  before / after it.
+  before / after it, by time.
 
 - A dose the model gives just after the current time (`evid_()`, `bolus()` with
   `alag()`) no longer makes `lsoda` / `liblsoda` fail with `tcrit behind tcur`: the
