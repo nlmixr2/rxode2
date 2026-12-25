@@ -8809,6 +8809,17 @@ struct rxLsodaStop {
   int rec = -1, n = -1, pushed = -1;
   rxCovSteps cov;
 
+  // The first change after xp; a jump at xp restarts the solver
+  size_t after(double xp, int *state) const {
+    size_t j = std::lower_bound(cov.jumps.begin(), cov.jumps.end(), xp) - cov.jumps.begin();
+    if (j > 0 && isSameTime(cov.jumps[j - 1], xp) && cov.how[j - 1] == 2) *state = 1;
+    if (j < cov.jumps.size() && isSameTime(cov.jumps[j], xp)) {
+      if (cov.how[j] == 2) *state = 1;
+      ++j;
+    }
+    return j;
+  }
+
   // Calls solve(to, tcrit) from xp to xout.  Such a solver reads the right-hand
   // side at its step ends only, so a change in between is stepped over: it stops
   // at each change, and restarts after a jump, as at a dose
@@ -8817,19 +8828,11 @@ struct rxLsodaStop {
           double tcrit, int *state, Solve solve) {
     cov.update(rx, ind);
     const std::vector<double> &jumps = cov.jumps, &times = cov.times;
-    // a kink (linear, spline) only has to be stepped to; a jump restarts
-    auto restart = [&](size_t k) { return cov.how[k] == 2; };
     if (jumps.empty()) {
       solve(xout, tcrit);
       return;
     }
-    size_t j = std::lower_bound(jumps.begin(), jumps.end(), xp) - jumps.begin();
-    if (j > 0 && isSameTime(jumps[j - 1], xp) && restart(j - 1)) *state = 1;
-    if (j < jumps.size() && isSameTime(jumps[j], xp)) {
-      if (restart(j)) *state = 1;
-      ++j;
-    }
-    for (;; ++j) {
+    for (size_t j = after(xp, state);; ++j) {
       double tj = j < jumps.size() ? jumps[j] : R_PosInf;
       const bool before = tj < xout && !isSameTime(tj, xout);
       const double to = before ? tj : xout;
@@ -8841,7 +8844,8 @@ struct rxLsodaStop {
       }
       solve(to, stop);
       if (!before || *state < 0) break;
-      if (restart(j)) *state = 1;
+      // a kink (linear, spline) only has to be stepped to; a jump restarts
+      if (cov.how[j] == 2) *state = 1;
     }
     rxCovStretch(0.0, 0.0, 0.0);
   }

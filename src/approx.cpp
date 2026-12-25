@@ -1917,10 +1917,23 @@ static void rxCovDonorTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vect
   }
 }
 
-// times: the distinct times the subject's covariates are read on (data times
-// where a lag moves doses but not their covariates, and a resampled
-// covariate's donor's); jumps: those where one
-// changes course, with how (rxCovTurns()).  Empty when no covariate varies.
+// The distinct times the subject's covariates are read on: data times where a
+// lag moves doses but not their covariates, and a resampled covariate's donor's
+static void rxCovReadTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times) {
+  const bool dataTimes = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
+  int n = dataTimes ? ind->n_all_times_orig : ind->n_all_times;
+  for (int i = 0; i < n; ++i) {
+    double t = dataTimes ? rxDataTime(ind, i) : rxRecMatchTime(ind, i);
+    if (R_FINITE(t)) times.push_back(t);
+  }
+  rxCovDonorTimes(rx, ind, times);
+  std::sort(times.begin(), times.end());
+  times.erase(std::unique(times.begin(), times.end(),
+                          [](double a, double b) { return isSameTime(a, b); }), times.end());
+}
+
+// times: rxCovReadTimes(); jumps: those where a covariate the solve reads
+// changes course, with how (rxCovTurns()).  Empty when none varies.
 void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times,
                     std::vector<double> &jumps, std::vector<char> &how) {
   rx_solving_options *op = rx->op;
@@ -1935,16 +1948,7 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<doubl
   }
   if (vary.empty()) return;
   RxSaveWh _saveWh(ind);
-  const bool dataTimes = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
-  int n = dataTimes ? ind->n_all_times_orig : ind->n_all_times;
-  for (int i = 0; i < n; ++i) {
-    double t = dataTimes ? rxDataTime(ind, i) : rxRecMatchTime(ind, i);
-    if (R_FINITE(t)) times.push_back(t);
-  }
-  rxCovDonorTimes(rx, ind, times);
-  std::sort(times.begin(), times.end());
-  times.erase(std::unique(times.begin(), times.end(),
-                          [](double a, double b) { return isSameTime(a, b); }), times.end());
+  rxCovReadTimes(rx, ind, times);
   const int flag = ind->_rxFlag;
   ind->_rxFlag = 1; // read as inside a step (rxCovInStep())
   for (size_t j = 1; j + 1 < times.size(); ++j) {
