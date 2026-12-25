@@ -2011,16 +2011,6 @@ static inline int etTransAddedCol(const List &inData, const CharacterVector &lNa
   return -1;
 }
 
-// By input row, whether the column marks it as added; so is a row bound to it (NA)
-static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
-  std::vector<char> added(Rf_xlength(inData[0]), 0);
-  int c = etTransAddedCol(inData, lName);
-  if (c == -1) return added;
-  NumericVector col = as<NumericVector>(inData[c]);
-  for (int i = col.size(); i--;) added[i] = ISNAN(col[i]) || (((int)col[i]) & 1);
-  return added;
-}
-
 // The ".rxAdded" column of as.data.frame(): the attributes are by row of the
 // etTrans() output, and the row names say which of those a row is, also after
 // subsetting ("3.1" is a repeat of row 3) and reordering
@@ -2046,6 +2036,19 @@ static IntegerVector etTransAddedColumn(const List &inData, SEXP addedRows, SEXP
       added[k] |= 1;
     }
   }
+  return added;
+}
+
+// By input row, whether the column marks it as added (so is a row bound to it, NA)
+// or, for an etTrans() object, its attribute does
+static std::vector<char> etTransAddedRows(const List &inData, const CharacterVector &lName) {
+  std::vector<char> added(Rf_xlength(inData[0]), 0);
+  int c = etTransAddedCol(inData, lName);
+  SEXP addedRows = Rf_getAttrib(inData, Rf_install("rxAddedRows"));
+  if (c == -1 && TYPEOF(addedRows) != INTSXP) return added;
+  NumericVector col = c != -1 ? as<NumericVector>(inData[c]) :
+    as<NumericVector>(etTransAddedColumn(inData, addedRows, R_NilValue));
+  for (int i = col.size(); i--;) added[i] = ISNAN(col[i]) || (((int)col[i]) & 1);
   return added;
 }
 

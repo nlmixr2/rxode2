@@ -874,14 +874,13 @@
 
 - Event sensitivities (`eventSens = "jump"`) of an `alag()` that reads the time or `delay()` are now right after a fixed-rate infusion, or a fixed-duration one with `doseAtRecord = TRUE`, stops; the stop read the lag's derivative at its own time instead of its start's (#2780).
 
-- A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).
+- A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).  That jump repeats the dose's `f()` as it was read at the dose, also when `f()` reads a state, `delay()` or, when no other dose falls within the delay, the dose history of a named compartment (`tad(depot)`).
 
 - Sensitivities to a parameter-dependent delay time read the slope of a non-constant `past()` pre-history, which was taken as 0, and third-order sensitivities (`calcSens3`) read the third derivative of `past()` (#2780).
 
 - Event sensitivities (`eventSens = "jump"`) of a model whose `f()`, `alag()`, `rate()` or `dur()` reads `delay()` now compile; the derivative called `delay()` directly instead of the generated `_rxDelay()` (#2765).  The derivative carries the sensitivity of the delayed state, a parameter-dependent delay time and the arrival time a modeled `alag()` moves, up to third order; an `alag()` that reads `delay()` no longer falls back to `eventSens = "fd"` (#2780).
 
 - Event sensitivities (`eventSens = "jump"`) of an `f()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `tafd()` and their `0` forms, of any compartment) with a modeled `alag()`: each dose time the `f()` reads now moves with that dose's lag (first and second order were silently wrong). A steady-state bolus moves its own `tlast()`; a steady-state infusion reads `f()` before it is counted, so there the earlier dose's time moves. The `tad0()`/`tafd0()` of another compartment moves too, also at third order. At third order only the dose times of the dose's own compartment move.  An `alag()` that itself reads the dose history leaves these dose times as they were.
-- Event sensitivities (`eventSens = "jump"`) of an `f()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `tafd()` and their `0` forms, of any compartment) with a modeled `alag()`: each dose time the `f()` reads now moves with that dose's lag (first and second order were silently wrong). Steady-state doses move only their own `tlast()` (the `tad0()`/`tafd0()` of another compartment still moves, also at third order).  An `alag()` that itself reads the dose history leaves these dose times as they were.
 - A model with sensitivities whose `alag()` reads a state now warns that the moving-time jump is not supported; its
   `alag()`/`f()`/`rate()`/`dur()` event sensitivities were left out (0) without a message.
 - Event sensitivities: a dose pushed by the solve (`evid_()`, or an earlier interval's bolus of a steady state whose lag is longer than `ii`) records its dose time like a data dose.
@@ -893,7 +892,8 @@
   the doses that are split already (column `.rxAdded`), and translating the table again leaves them alone.  Before,
   they could be given twice (several records at one time, a modeled `dur()` or `rate()` target, `transitDose()`).
   Doses marked by a directive with another kind or other compartments are now an error.  A table without the mark is
-  treated as before.
+  treated as before.  An `etTrans()` table given to another model keeps the mark of its added records too, so `lag()`
+  and `lead()` still count data records only.
 - `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values; such a model cannot use `.rxAdded` as a covariate (an error).
 - Solving a table from `etTrans(allTimeVar = TRUE)` keeps the record marks and links of `etTrans()`, which were dropped.
 - An `evid=2` row with a compartment evaluates the calculated variables once instead of twice.  `lag()`, `lag0()` and
@@ -920,6 +920,8 @@
   differed from the same doses written out as rows, and the sensitivities to `f()` of a data rate were wrong (#3062).
 - The sensitivities and the restart of a steady-state dose read its `f()`, `rate()` and `dur()` with the covariates of
   the dose's record, as the solve does, also when another record has the dose's time.
+  So do the `f()` that moves the end of its modeled `rate()` infusion, the steady state of the adjoint methods, and
+  the right-hand side by which a lag moves the state `f()` reads.
 - In the run-up of a steady-state infusion `lag()` and `lag0()` of a covariate or of time count from the
   steady-state dose record, also for a lagged infusion with a modeled `rate()` or `dur()` and in `linCmt()` models.
   Before, they could count from another of the dose's records and read a later record (#3063).
@@ -934,7 +936,7 @@
   the kept columns of later rows held the values of other data records and read past the
   end of the column.  A kept column now belongs to its data record; a record the solve
   added has `NA`, or with `keepInterpolation = "locf"` / `"nocb"` the value of the record
-  before / after it.
+  before / after it, by time.
 
 - A dose the model gives just after the current time (`evid_()`, `bolus()` with
   `alag()`) no longer makes `lsoda` / `liblsoda` fail with `tcrit behind tcur`: the

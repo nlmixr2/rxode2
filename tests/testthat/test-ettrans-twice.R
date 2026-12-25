@@ -472,4 +472,20 @@ rxTest({
     .t0 <- as.data.frame(rxode2::etTrans(.d0, .m, addCmt = TRUE))
     expect_identical(names(.t0), names(.t))
   })
+
+  test_that("an etTrans() table given to another model keeps its added records out of lag()", {
+    .txt <- "d/dt(central) <- -k * central\nlt <- lag(time)\nld <- lead(time)"
+    .ev <- list(
+      et(amt = 100, rate = 20) |> et(c(0, 1, 10)),
+      et(amt = 100, ii = 3, addl = 2, time = 0.5) |> et(c(0, 1, 4, 10))
+    )
+    for (.lag in c("", "\nalag(central) <- 0.7")) {
+      .m1 <- rxode2(paste0(.txt, .lag))
+      .m2 <- rxode2(paste0(.txt, .lag, "\nzz <- 1"))
+      for (.e in .ev) {
+        .s <- function(e) rxSolve(.m2, e, c(k = 0.1), returnType = "data.frame")[, c("time", "lt", "ld", "central")]
+        expect_equal(.s(etTrans(.e, .m1)), .s(.e), tolerance = 1e-5)
+      }
+    }
+  })
 })
