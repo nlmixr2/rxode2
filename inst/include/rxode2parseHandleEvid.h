@@ -3242,10 +3242,10 @@ static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
   return ind->whI;
 }
 
-// A replace or multiply record sets or scales a linCmt() compartment's amount,
+// A replace, multiply or switch-off sets or scales a linCmt() compartment's amount,
 // so its row of the carried linCmt() sensitivities (the derivatives in the PK
 // parameters, held in the states after the amounts) takes the same factor: 0
-// for a replace (f()'s derivative is the dose decomposition's, linCmtB()), the
+// for a replace or switch-off (f()'s derivative is the dose decomposition's, linCmtB()), the
 // multiplier for a multiply.
 static inline void _linCmtSensKeep(double *yp, rx_solving_options *op,
                                    rx_solving_options_ind *ind, int cmt, double keep) {
@@ -3354,6 +3354,7 @@ static inline int handle_evid(int evid, int neq,
       }
       cancelRunningExtraInfusionStops(ind, cmt, xout);
       if (_esOn()) _esSSClearCmt(cmt);
+      _linCmtSensKeep(yp, op, ind, cmt, 0.0);
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
       // and its event sensitivities, whose forcing the ignored stop no longer
