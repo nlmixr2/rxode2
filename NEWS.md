@@ -55,6 +55,7 @@
   and a multiply record with `"liblsodaadj"` were wrong), an `evid = 7` record with a modeled lag that switches on a
   compartment has the jump of its landing, and a lagged steady-state infusion reads an `f()` with `tad()` as the solve
   does.  In a model with `delay()` the lag of a replace or multiply also moves its delayed arrival.
+  `"liblsodaadj"` no longer returns 0 for an observation at a steady-state dose that a reset follows directly.
 
 - Forward sensitivities of a lagged steady-state infusion with a modeled `rate()`, `dur()` or `f()` are right after its
   compartment was switched off between the steady-state record and the start of the infusion; those along `rate()`,
