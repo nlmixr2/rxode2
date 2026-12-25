@@ -201,4 +201,38 @@ rxTest({
         et(.obsR)
     )
   })
+
+  test_that("records at the time of an ss = 2 dose that opens the solve", {
+    # (the reversal takes the dose at its place: a multiply before it scales the state before it, not the added one)
+    for (.r in c(0, 55)) {
+      for (.x in list(c(6, 1.78), c(5, 3))) {
+        .e <- data.frame(
+          time = c(0, 0, 0, 5, 12),
+          evid = c(1, .x[1], 1, 0, 0),
+          amt = c(20, .x[2], 55, 0, 0),
+          rate = c(0, 0, .r, 0, 0),
+          ss = c(0, 0, 2, 0, 0),
+          ii = c(0, 0, 4, 0, 0),
+          cmt = "center"
+        )
+        .adjExpect(.txt, .e, .p, fwd = TRUE)
+        .adjExpect(.txt, .e[-1, ], .p, fwd = TRUE)
+      }
+    }
+  })
+
+  test_that("a steady state does not bring back the initial value of a compartment that is off", {
+    .txt <- "d/dt(cent) <- -exp(lk)*cent - 0.5*cent + 0.25*per\nd/dt(per) <- 0.5*cent - 0.25*per\nper(0) <- 2*exp(lv)"
+    for (.ss in 1:2) {
+      .e <- data.frame(
+        time = c(0, 1, 2, 2, 3, 5),
+        amt = c(50, 0, 0, 44, 0, 0),
+        evid = c(1, 0, 2, 1, 0, 0),
+        cmt = c("cent", "cent", "-per", "cent", "cent", "cent"),
+        ii = c(0, 0, 0, 4, 0, 0),
+        ss = c(0, 0, 0, .ss, 0, 0)
+      )
+      .adjExpect(.txt, .e, c(lk = -1, lv = 1), fwd = TRUE)
+    }
+  })
 })

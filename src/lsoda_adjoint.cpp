@@ -1990,16 +1990,16 @@ static int lsSsSnapAt(double t, bool ss2, int rec) {
     if (own ? _lsSsAll[i].idx == rec : fabs(_lsSsAll[i].t - t) < 1e-8 && _lsSsAll[i].ss2 == ss2) q = (int)i;
   return q;
 }
-// The steady states of the first time, last first: fn(record, ss2) for each ss = 2 dose, down to an ss = 1 dose,
-// which replaces what was there (true); fn(-1, true) when none is among the events
-template <class Fn> static bool lsSsEach(const std::vector<lsAdjEv> &evs, Fn fn) {
-  bool any = false;
-  for (size_t e = evs.size(); e-- > 0;) {
-    if (evs[e].type == 8) { fn(evs[e].rec, false); return true; }
-    if (evs[e].type == 9) { fn(evs[e].rec, true); any = true; }
-  }
-  if (!any) fn(-1, true);
-  return false;
+// The steady-state dose of the first time that the sweep of its events ends at: the last ss = 1 dose (8), which replaces
+// what was there, else 9 (ss = 2 ones only), else 0 (none is among the events); its record
+static int lsSsFirst(const std::vector<lsAdjEv> &evs) {
+  int first = 0;
+  for (const lsAdjEv &E : evs) if (E.type == 8 || (E.type == 9 && first == 0)) first = E.type;
+  return first;
+}
+static int lsSsRecOf(const std::vector<lsAdjEv> &evs) {
+  for (size_t e = evs.size(); e-- > 0;) if (evs[e].type == 8) return evs[e].rec;
+  return -1;
 }
 // refuses the subject unless the infusions of the list are the solve's input rates on every segment
 static void lsRatesCheck(rxAdjRecList &jl, const std::vector<lsAdjSeg> &segs) {
@@ -5177,9 +5177,10 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
             engHb = engHa = hEv.empty() ? NULL : hEv.data();
             std::vector<double> yAft(yEv);
             if (half) jl.reverse(eng, Qs->out, tBack, yAft); else ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
-            if (inner) {
+            // (also at the window's start, where the costate goes on to the records before it and the initial conditions)
+            if (inner || (seg == 0 && ssAtStart)) {
               std::vector<double> before(P.T, 0.0);
-              ssIcX(P, V, false, tBack, true, before.data(), E.rec);
+              ssIcX(P, V, !inner, tBack, true, before.data(), E.rec);
               for (int c = 0; c < P.T; ++c) V[c] += before[c];
             }
             evE = &E; evP = &P; evV = V;   // (those of its interval until here)
@@ -5503,9 +5504,11 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         if (!infSt.empty()) eventsX(P1, cr, infSt, dFb, seg, true, seg > 0, Sg.t0, Sg.y0.data());   // (an infusion's start sets the dose history as a bolus does)
         eventsX(P1, cr, Sg.ev, dFb, seg, true, seg > 0, Sg.t0, Sg.y0.data());
         if (seg != 0) return;
-        if (ssAtStart && _lsSsIs2) {   // every ss = 2 dose at the start adds its own
-          const bool gone = lsSsEach(Sg.ev, [&](int rec, bool is2) { ssIcX(P1, cr, true, Sg.t0, is2, NULL, rec); });
-          if (!gone) iniX(P1, cr, ini0);
+        if (ssAtStart && _lsSsIs2) {
+          // (its ss = 2 doses are done, at their places; an ss = 1 dose before them replaces the state)
+          const int first = lsSsFirst(Sg.ev);
+          if (first != 9) ssIcX(P1, cr, true, Sg.t0, first == 0, NULL, lsSsRecOf(Sg.ev));
+          if (first != 8) iniX(P1, cr, ini0);
         } else if (ssAtStart) ssIcX(P1, cr, true, Sg.t0, false);
         else iniX(P1, cr, ini0);
       };

@@ -6679,6 +6679,8 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
     inisAtRecord(ind, ind->rx ? ind->rx : &rx_global, neq[1], y.data(), u_inis);
     for (int j = 0; j < n; ++j) if (!(y[j] == probe[q])) _adjSSsearch.current[j] = 0;
   }
+  // (a switched-off compartment stays at 0: no initial condition reaches it)
+  for (int j = 0; ind->on != NULL && j < n; ++j) if (!ind->on[j]) _adjSSsearch.current[j] = 1;
   rxAdjCovGet(ind, op, _adjSSsearch.par);   // (those x(0) was just read with)
 }
 

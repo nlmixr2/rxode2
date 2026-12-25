@@ -65,6 +65,9 @@
   with such a variable and a steady-state dose were wrong without a message.  `"liblsodaadj"` gave a record before the
   first dose the gradient of a later steady-state dose (#3091).  A multiply at the time of an `ss = 2` dose, and a
   lagged steady-state infusion at the time of an observation with another covariate, had wrong `f()` gradients.
+  So had a multiply or replace at the time of an `ss = 2` dose when that is the first time of the solve
+  (`"liblsodaadj"`).  Sensitivities (all methods, forward too) of a compartment that is switched off stay 0 at a
+  steady-state dose; they took the derivative of its initial value.
   The tangents of an eta in the `alag()` of a steady-state infusion are right when a covariate that it reads changes
   before the infusion lands (up to 1.5 % off).
 
