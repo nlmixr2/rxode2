@@ -302,10 +302,10 @@ static inline double ros4FirstStep(double dt0, const rx_solving_options *op, con
   return ind->autoHcur > 0.0 ? ind->autoHcur : op->HMIN > 0.0 ? op->HMIN : 1e-4;
 }
 // One ros4 solve of [xp, xout] from the step *dt0 (0: the default start); *dt0 becomes the step to take next.
-// R != NULL: the states `rest` are at rest and take a displaced companion along
+// The states `rest` (none: a plain solve) take a displaced companion along, on the scale of a dose doseMax
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
                     int *istate, rx_solving_options *op, rx_solving_options_ind *ind,
-                    const lsAdjRest *R, const std::vector<int> *rest) {
+                    const std::vector<int> &rest, double doseMax) {
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   typedef boost::numeric::ublas::vector<double> state_type;
@@ -332,11 +332,11 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
           if (!ind->err) std::copy(state.begin(), state.begin() + neqOde, yp);
       };
       try {
-          if (R == NULL) run(rxRosenbrock4(), sys, yp, (size_t)neqOde);
+          if (rest.empty()) run(rxRosenbrock4(), sys, yp, (size_t)neqOde);
           else {
               lsAdjPair P;
               const std::vector<double> rt(neqOde, rtol), at(neqOde, atol);
-              P.start(*R, neqOde, yp, rt.data(), at.data(), *rest);
+              P.start(doseMax, neqOde, yp, rt.data(), at.data(), rest);
               ros4PairStepper st; st.P = &P; st.atol = atol; st.rtol = rtol;
               ros4PairJac J = {sys.second, &P, ind}; J.nonAuto = sys.second.nonAuto;
               run(st, std::make_pair(ros4PairRhs{sys.first, &P}, J), P.z.data(), (size_t)2 * neqOde);
@@ -360,7 +360,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
 extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate,
                                   rx_solving_options *op, rx_solving_options_ind *ind) {
   double dt0 = 0.0;
-  rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, istate, op, ind, NULL, NULL);
+  rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, istate, op, ind, {}, 1.0);
 }
 
 // Solve one dense segment [xp, xout] with ros4 (see rxOdeintDenseSegment).

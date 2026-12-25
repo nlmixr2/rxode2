@@ -23,8 +23,8 @@ struct lsAdjPair {
   int n = 0;
   std::vector<double> z, zs, rtol, atol;
   double atolD = 0.0, sc = 1.0;            // sc: z holds sc * d
-  // the start: the states `rest` of y displaced; rt, at: the n tolerances of y
-  void start(const lsAdjRest &R, int n_, const double *y, const double *rt, const double *at,
+  // the start: the states `rest` of y displaced; rt, at: the n tolerances of y; doseMax: lsAdjRest's
+  void start(double doseMax, int n_, const double *y, const double *rt, const double *at,
              const std::vector<int> &rest) {
     n = n_;
     rxMemAssign(adjointSweep, z, (size_t)2 * n, 0.0);
@@ -44,7 +44,7 @@ struct lsAdjPair {
     }
     // the tolerances of a sensitivity of the size of the dose, scaled to d
     for (int c : rest) aMin = std::min(aMin, atol[c]);
-    atolD = std::max(aMin * dMax / R.doseMax, DBL_MIN / DBL_EPSILON);
+    atolD = std::max(aMin * dMax / doseMax, DBL_MIN / DBL_EPSILON);
     for (int i = 0; i < n; ++i) {
       rtol[(size_t)n + i] = std::max(rtol[i], 100.0 * DBL_EPSILON);
       floorAt(i, y[i]);

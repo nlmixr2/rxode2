@@ -8622,16 +8622,27 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
 }
 
 // a subject with states at rest (rxAdjRest.h) is solved a second time: what was found, and the main record whose
-// intervals (rk4s_rec::iv) its segments are; the periods of a steady state, in records of their own, displace every
-// state
-struct rk4sRestRun { const lsAdjRest *P; const rk4s_rec *main; std::vector<int> all; };
+// intervals (rk4s_rec::iv) its segments are
+struct rk4sRestRun { const lsAdjRest *P; const rk4s_rec *main; };
 static thread_local rk4sRestRun *rk4sRestCur = NULL;
-// the resting states of the interval rec is about to take (NULL: none)
-static inline const std::vector<int> *rk4sRestOf(const rk4s_rec *rec) {
-  if (rk4sRestCur == NULL || rec == NULL) return NULL;
-  const std::vector<int> &r = rec == rk4sRestCur->main ? rk4sRestCur->P->rest[rec->iv.size()] : rk4sRestCur->all;
-  return r.empty() ? NULL : &r;
-}
+// The states the interval rec is about to take displaces, and the scale of their sensitivities.  The period of a steady
+// state (a record of its own) displaces every state: any of them may rest, whatever the subject's state does.
+struct rk4sRestSel {
+  std::vector<int> rest; double doseMax = 1.0;
+  rk4sRestSel(const rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int n) {
+    if (rec == NULL || ind->delayHistOn || op->numLin > 0) return;
+    if (!ISNA(rec->ssT)) {
+      rxMemResize(adjointSweep, rest, n);
+      std::iota(rest.begin(), rest.end(), 0);
+      for (int i = 0; i < ind->n_all_times; ++i) {
+        const double a = isDose(getEvid(ind, ind->ix[i])) ? fabs(getDose(ind, ind->ix[i])) : 0.0;
+        if (R_FINITE(a)) doseMax = std::max(doseMax, a);
+      }
+    } else if (rk4sRestCur != NULL && rec == rk4sRestCur->main) {
+      rest = rk4sRestCur->P->rest[rec->iv.size()]; doseMax = rk4sRestCur->P->doseMax;
+    }
+  }
+};
 // an adaptive explicit method over an interval with resting states: the companion is part of the state it steps
 struct rk4sPairSys { lsAdjPair P; t_dydt f; };
 static thread_local rk4sPairSys *rk4sPairCur = NULL;
@@ -8641,10 +8652,10 @@ static void rk4sPairDydt(int *neq, double t, double *z, double *dz) {
 }
 static void rks_do_steps_pair(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
                               const rksTableau &T, int nAll, int nRec, double *yp, double xp, double xout,
-                              rk4s_rec *rec, const std::vector<int> &rest) {
+                              rk4s_rec *rec, const rk4sRestSel &sel) {
   rk4sPairSys S; S.f = dydt;
   const std::vector<double> rt(nAll, op->RTOL > 0 ? op->RTOL : 1e-6), at(nAll, op->ATOL > 0 ? op->ATOL : 1e-8);
-  S.P.start(*rk4sRestCur->P, nAll, yp, rt.data(), at.data(), rest);
+  S.P.start(sel.doseMax, nAll, yp, rt.data(), at.data(), sel.rest);
   S.P.oneTol();
   struct on { on(rk4sPairSys *s) { rk4sPairCur = s; } ~on() { rk4sPairCur = NULL; } } _on(&S);
   std::vector<double> scratch;
@@ -8653,7 +8664,7 @@ static void rks_do_steps_pair(rx_solving_options_ind *ind, rx_solving_options *o
 }
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
                     int *istate, rx_solving_options *op, rx_solving_options_ind *ind,
-                    const lsAdjRest *R, const std::vector<int> *rest);
+                    const std::vector<int> &rest, double doseMax);
 // The interval's steps are those of ros4's own solve of it, which writes them (rxStepRec.h).  The step the previous
 // interval ended on starts the next one, as in ros4's own loop.
 static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt,
@@ -8661,13 +8672,13 @@ static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *i
   rxStepKeeper one;   // (outside ind_rk4s_0(): a steady-state period of the liblsoda adjoint)
   rxStepKeeper &keep = rk4sKeep != NULL ? *rk4sKeep : one;
   keep.scalarTol = true;
-  const std::vector<int> *rest = rk4sRestOf(rec);
+  const rk4sRestSel sel(rec, ind, op, nRec);
   if (rec != NULL) rxStepRecBegin(nRec, T.s);
   const rxStepRecScope stepRecScope;
   int istate = 1;
   double dt0 = keep.first(0.0, op, ind, neq, nAll, dydt, xp, yp), x = xp;
-  rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &x, xout, &dt0, &istate, op, ind,
-                 rest != NULL ? rk4sRestCur->P : NULL, rest);
+  rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &x, xout, &dt0, &istate, op, ind, sel.rest,
+                 sel.doseMax);
   const bool ok = istate > 0 && ind->err == 0 && ind->rc[0] >= 0;
   const rxStepRec *S = rec != NULL ? rxStepScratchEnd(ok) : NULL;
   if (!ok || (rec != NULL && S == NULL)) {
@@ -8698,9 +8709,11 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
     rks_plain_take(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec);
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
-  else if (T.adaptive && rk4sRestOf(rec) != NULL)
-    rks_do_steps_pair(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, *rk4sRestOf(rec));
-  else if (T.adaptive)   rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
+  else if (T.adaptive) {
+    const rk4sRestSel sel(rec, ind, op, nRec);
+    if (sel.rest.empty()) rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
+    else rks_do_steps_pair(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, sel);
+  }
   else                   rk4s_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
 }
 
@@ -12075,8 +12088,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   lsAdjRest found;
   rk4sSubject(rx, op, solveid, neq, c_dydt, u_inis, found);
   if (!found.found) return;
-  rk4sRestRun run = {&found, NULL, std::vector<int>(op->adjNbase)};
-  std::iota(run.all.begin(), run.all.end(), 0);
+  rk4sRestRun run = {&found, NULL};
   struct runOn { runOn(rk4sRestRun *r) { rk4sRestCur = r; } ~runOn() { rk4sRestCur = NULL; } } on(&run);
   rk4sSubject(rx, op, solveid, neq, c_dydt, u_inis, found);
 }

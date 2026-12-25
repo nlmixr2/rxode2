@@ -495,7 +495,7 @@ static int lsAdjProbeRhs(double t, double *z, double *dz, void *data) {
 // the start (state 1) of a segment with resting states
 static bool lsAdjProbeStart(lsAdjProbe &P, struct lsoda_context_t *ctx, const double *y, const std::vector<int> &rest) {
   P.f = ctx->function; P.data = ctx->data;
-  P.z.start(P, ctx->neq, y, ctx->opt->rtol, ctx->opt->atol, rest);
+  P.z.start(P.doseMax, ctx->neq, y, ctx->opt->rtol, ctx->opt->atol, rest);
   if (P.ctx.common != NULL) { lsoda_free(&P.ctx); P.ctx.common = NULL; }
   P.ctx.function = lsAdjProbeRhs; P.ctx.data = &P; P.ctx.neq = 2 * P.z.n; P.ctx.state = 1; P.ctx.error = NULL;
   P.opt = *ctx->opt; P.opt.rtol = P.z.rtol.data(); P.opt.atol = P.z.atol.data();
@@ -2786,14 +2786,6 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     bool recorded = false; size_t lsSsOnSteps = 0;
     lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
     rk4sNewindScope _ni(ind, lsSsRec);
-    // (a period at rest is no more controlled than the window's steps are: its steps are capped, within a step count)
-    struct HmaxBack { rx_solving_options_ind *i; double h; ~HmaxBack() { i->HMAX = h; } } hmaxBack{ind, ind->HMAX};
-    if (T.probe != NULL) {
-      const double lip = *std::max_element(T.probe->lip.begin(), T.probe->lip.end());
-      const double ii = _lsSsBolusIi > 0.0 ? _lsSsBolusIi : _lsSsDur + _lsSsDur2;
-      const double cap = lip > 0.0 ? std::max(0.5 / lip, ii / 10000.0) : 0.0;
-      if (cap > 0.0 && !(ind->HMAX > 0.0 && ind->HMAX < cap)) ind->HMAX = cap;
-    }
     // the dose of an ss bolus: the last one at that time sets the steady state
     if (_lsSsBolusIi <= 0.0) {
       // an ss infusion: one start per time.  Several (the copies of a split ss infusion, a tangent state's dose) would be ONE grouped
