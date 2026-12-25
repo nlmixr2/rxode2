@@ -105,8 +105,7 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; int src = -1; double wT = 0.0; double t = 0.0;
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
-                   // type 10: the rate of the regimen's infusion that ends at the record (an entry of the list)
-                   double ended = 0.0;
+                   int out = -1;   // type 10: the entry of the state it leaves (rxAdjPer::out; src: its other side)
                    // type 8: the state it leaves has the term of the lag (rxAdjPer), only that of the one before is
                    // left
                    bool shifted = false;
@@ -867,7 +866,9 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       break;
     case 10:
       if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
+      if (d.out >= 0) db.tan->reverse(d.out, lamR, muR);
       rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, np, false);
+      if (d.out >= 0) db.tan->reverse(d.src, lamR, muR);
       rk4sLagBefore(di, doses.size(), d, lamR, muR, nBase, np, dlag, lagDf);
       break;
     case 13:
@@ -9211,7 +9212,6 @@ struct rk4sStepScope {
 
 // what the kind of record d does to f(x+) and f(x-) in rk4sLagDf()
 static void rk4sLagDfOwn(const rk4s_dose &d, rxAdjVec &fp, rxAdjVec &fm) {
-  if (d.type == 10) fp[d.cmt] += d.ended;
   if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
   if (d.type == 5) fm[d.cmt] = 0.0;
   if (d.type == 6) fm[d.cmt] *= d.amt;
@@ -9975,7 +9975,7 @@ struct rxAdjPerRec {
     rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
     if (v.sw == 0 && v.c >= 0 && v.c < nBase) {
       const rxAdjHistAt hs(ind, jl.history(per.hist));
-      const rxDoseReadAt rd(ind, ind->idx);
+      const rxReadAt rd(ind, ind->idx);
       y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
     }
     rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
@@ -10064,10 +10064,9 @@ struct rxAdjPerRec {
 // A modeled steady-state infusion as long as ii or longer started the window infus.back() at the record at t (h: what
 // its
 // solve did): that window is one infusion's, and those of the earlier periods run into the window too, each at the rate
-// read at the dose.  The oldest one ends at the dose itself when the infusion lasts ii, the others by the stops the
-// steady-state solve pushed.
+// read at the dose.  They end by the stops the steady-state solve pushed.
 static void rk4sSsModeledLongWindows(std::vector<rk4s_infus> &infus, const rxAdjHit &h, double t) {
-  const int now = h.ss.full != 0, over = (int)lround(h.ss.rate / h.ss.rateOn) - 1 + now;
+  const int over = (int)lround(h.ss.rate / h.ss.rateOn) - 1;
   if (over <= 0) return;
   rk4s_infus &own = infus.back();
   own.R = h.ss.rateOn; own.ssPush = true; own.ss = true;
@@ -10075,7 +10074,6 @@ static void rk4sSsModeledLongWindows(std::vector<rk4s_infus> &infus, const rxAdj
   F.key = -1; F.win = false;
   for (int k = over; k >= 1; --k) {
     F.tOn = t - k * h.ss.ii;
-    F.offStep = (k > over - now) ? F.onStep : (size_t)-1;
     infus.push_back(F);
   }
   // keep the record's own window last, the newest, so the pushed stops close the earlier ones first

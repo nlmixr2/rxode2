@@ -209,7 +209,7 @@ typedef struct {
   int start, stop;        // the raw records of the regimen's infusion (-1: none)
   double ii, lag, dur;    // its interval, the lag of its doses and the infusion's duration
   double rate, rateOn;    // the rate left running in its compartment and that of one infusion
-  int full;               // the solve took its infusion as one that lasts the interval
+  int full;               // its infusion lasts the interval, and the solve ran it as a constant rate
   const int *more; int nMore;   // the raw records of the boluses given with it (splitBolus())
 } rxSsApplied;
 

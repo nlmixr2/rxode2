@@ -72,19 +72,26 @@ rxTest({
     )
   })
 
-  test_that("a lagged infusion that switches on a compartment with inflow is declined, a bolus is not", {
-    .ev <- function(rate) {
+  test_that("a lagged record that switches on a compartment with inflow", {
+    .ev <- function(...) {
       et(amt = 100, cmt = "depot") |>
+        et(amt = 80, cmt = "cent") |>
         et(amt = 0, time = 0.5, cmt = "-cent", evid = 2) |>
-        et(amt = 60, time = 3, cmt = "cent", rate = rate) |>
+        et(time = 3, cmt = "cent", ...) |>
         .tjEv()
     }
     .b <- paste0(.tjOral, .tjL)
     .cs <- c("tka", .t0, "tlag", "eta.lag")
-    .tjDeclined(.b, "eta.lag", .cs, .ev(20), why = "with inflow")
-    .r <- .tjBoth(.b, "eta.lag", .cs, .ev(0))
-    expect_equal(as.integer(.r$ok), 1L)
-    expect_lt(.tjErr(.r$grad, .r$ref), 1e-8)
+    .L <- list(
+      infusion = .ev(amt = 60, rate = 20),
+      bolus = .ev(amt = 60),
+      replace = .ev(amt = 60, evid = 5),
+      multiply = .ev(amt = 1.3, evid = 6),
+      `evid 7` = .ev(amt = 60, evid = 7)
+    )
+    for (.n in names(.L)) {
+      .tjExpect(.n, .b, "eta.lag", .cs, .L[[.n]])
+    }
   })
 
   test_that("ties: stops, doses and resets at one time and at the first and last observation", {

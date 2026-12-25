@@ -2189,7 +2189,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
       }
-      if (winOn && jl.takes(i) && jl.R[i].g == 1.0 && !jl.R[i].timesX) {   // a bolus
+      if (winOn && jl.takes(i) && jl.R[i].g == 1.0 && !jl.R[i].timesX && !jl.R[i].half) {   // a bolus
         const rxAdjRec &r = jl.R[i];
         evs.push_back({0, r.c, 1.0, r.b, getAmt(ind, ind->id, r.c, r.b, t, _y.data()), ind->_newind, 0.0, false,
             i});
@@ -2842,6 +2842,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   eng.f = [&](int i, bool post, double t, const double *y, double *out) {
     lsRhs(engSeg, t, y, out, -1, 0.0, post ? engHa : engHb);
     ownF(engSeg, i, jl.R[i].c, out, post);
+    const auto &ir = LSg[engSeg].infRate;
+    if (!jl.R[i].per || (int)ir.size() != nBase) return;   // (what an ss = 2 record leaves: its own infusions run)
+    std::vector<double> own(nBase, 0.0);
+    jl.perRates(*jl.perAt(jl.srcOf(i)), jl.perAt(jl.srcOf(i))->nSh, own.data());
+    for (int s = 0; s < nBase; ++s) out[s] += own[s] - ir[s];
   };
   eng.after = [&](int i, std::vector<double> &y) {
     engSeg = segBy(jl.R[i].t);
@@ -3181,7 +3186,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   }
   if (dosMod && np > 0) {
     if (!jl.R.empty() && jl.bad == NULL) jl.read(eng);
-    const char *why = jl.declined(eng);
+    const char *why = jl.declined();
     if (why == NULL && lsSsCoarse(op, jl, nBase)) why =
       "a steady-state infusion as long as a multiple of ii (or nearly so), whose end moves with a parameter, starts "
       "at an equilibrium, where the solver's steps do not resolve the sensitivity; use hmax <= 1e-4*ii or a one-step "
@@ -4883,12 +4888,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (seg > 0 && !lsSegTl.empty() && !lsSegTl[seg].empty() && LSg[seg - 1].doseS.size() == LSg[seg].doseS.size()) rxMemAssign(adjointSweep, hEv, LSg[seg].doseS.begin(), LSg[seg].doseS.end());
         for (size_t e = evs.size(); e-- > 0;) {
           const lsAdjEv &E = evs[e];
-          if (jl.takes(E.rec)) {
+          const rxAdjPer *Qs = E.type == 9 && winOn ? jl.perAt(E.rec) : NULL;
+          const bool half = Qs != NULL && Qs->out >= 0;
+          evE = &E; evP = &P; evV = V; evT = tBack; evY = yBack; engSeg = sgi;
+          if (jl.takes(E.rec) && !half) {
             // (a start inside a segment that switches nothing on: the history there is not the segment's)
             const bool hist = E.type == 0 || (E.type == 22 && (head || eng.isOff(E.rec, E.cmt, false)));
             if (hist) histBefore(evs, e, sgi); else hBef = hEv;
-            engSeg = sgi; engHb = hBef.empty() ? NULL : hBef.data(); engHa = hEv.empty() ? NULL : hEv.data();
-            evE = &E; evP = &P; evV = V; evT = tBack; evY = yBack;
+            engHb = hBef.empty() ? NULL : hBef.data(); engHa = hEv.empty() ? NULL : hEv.data();
             jl.reverse(eng, E.rec, tBack, yEv);
             hEv = hBef;
             continue;
@@ -4944,13 +4951,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             break;
           } else if (E.type == 9) {             // ss = 2: the state gains Y_ss_new(p), the costate goes on through it
             if (seg >= 0) prBad = true;         // (no pair terms for it on a layout with parameters)
-            ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
+            engHb = engHa = hEv.empty() ? NULL : hEv.data();
+            std::vector<double> yAft(yEv);
+            if (half) jl.reverse(eng, Qs->out, tBack, yAft); else ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
             if (inner) {
               std::vector<double> before(P.T, 0.0);
               ssIcX(P, V, false, tBack, true, before.data(), E.rec);
               for (int c = 0; c < P.T; ++c) V[c] += before[c];
             }
-            ssLagB(P, V);
+            if (half) jl.reverse(eng, E.rec, tBack, yEv); else ssLagB(P, V);
           } else if (E.type == 5 || E.type == 6) {
             const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;
             // (the lag of c reads a direction / a tangent the terms need is not carried)

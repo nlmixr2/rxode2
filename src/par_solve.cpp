@@ -6005,9 +6005,12 @@ extern "C" void handleSSinf8(int *neq,
 // Whether a steady-state infusion lasting exactly ii has a stop that a parameter
 // moves (a modeled rate() or dur(), or a fixed rate in a model with f()): the state
 // is then that of a constant rate, but its event sensitivities are not.
+// An adjoint reverses the solve it runs, so it needs that stop as well.
 static inline bool ssFullIiStopMoves(rx_solving_options_ind *ind) {
-  if (!_esOn() || _rxEsNParam <= 0) return false;
-  if (ind->whI == EVIDF_INF_RATE) return dF != NULL && (ind->rx->needSort & needSortF);
+  const rx_solving_options *op = ind->op ? ind->op : &op_global;
+  const bool es = _esOn() && _rxEsNParam > 0, adj = op->adjoint && (op->adjDfOff >= 0 || op->adjDrateOff >= 0);
+  if (!es && !adj) return false;
+  if (ind->whI == EVIDF_INF_RATE) return ((es && dF != NULL) || (adj && op->adjDfOff >= 0)) && (ind->rx->needSort & needSortF);
   return ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
 }
 
@@ -6614,6 +6617,7 @@ struct ssAppliedScope {
   const int cmt, idx, &start, &stop;
   const double &ii, &dur, &rateOn;
   double lag = 0.0;
+  int full = 0;   // (rxSsApplied::full)
   ssAppliedScope(rx_solving_options_ind *i, const rx_solving_options *op_, const int &on, const int &off,
                  const double &ii_, const double &dur_, const double &rate) :
     ind(i), op(op_), applied(i->applied), cmt(i->cmt), idx(i->idx), start(on), stop(off), ii(ii_), dur(dur_),
@@ -6627,7 +6631,7 @@ struct ssAppliedScope {
     if (applied == NULL) return;
     std::vector<int> more;
     for (const ssCompRec &c : _ssComp) more.push_back(raw(c.dose));
-    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, isSameTimeOp(ii, dur),
+    const rxSsApplied s = {raw(start), raw(stop), ii, lag, dur, ind->InfusionRate[cmt], rateOn, full,
       more.data(), (int)more.size()};
     applied->add(applied, ind, NA_REAL, &s);
   }
@@ -7522,6 +7526,7 @@ void handleSS(int *neq,
       }
     }
     if (constRate) {
+      ssApplied.full = isSameTimeOp(curIi, dur);
       if (isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0)) {
         ind->InfusionRate[ind->cmt] = rateOn;
         // the last dose stops one interval after its lagged start; a modeled

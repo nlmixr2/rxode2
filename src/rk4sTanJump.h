@@ -98,15 +98,15 @@ struct rk4sTanEng : rk4sTan {
     for (rk4s_dose &d : doses) {
       if (d.type != 13) continue;
       // a steady-state record that lands later as a whole: ss = 1 has the shift of its steady state (rxAdjPer); ss = 2
-      // keeps the engine's term, with the rate of the infusion that ends there (its stop is an entry)
+      // has an entry for each of its two sides
       const rxAdjPer *Q = jl.winOk ? jl.perAt(d.src) : NULL;
       for (rk4s_dose *q = &doses[d.n0]; Q != NULL && Q->whole && q != &d; ++q) {
         if (q->type == 8) q->shifted = Q->sh >= 0;
-        if (q->type == 10) q->ended = jl.ssEnded(d.src);
+        if (q->type == 10 && Q->out >= 0) { q->out = Q->out; q->src = d.src; q->ssLag = false; }
       }
       bool own; d.src = entryOf(d, own);
       if (!own) for (rk4s_dose *q = &doses[d.n0]; q != &d; ++q) q->type = -1;
-      if (!jl.takes(d.src)) d.type = -1;
+      if (!jl.takes(d.src) || jl.R[d.src].half) d.type = -1;
     }
     if (jl.winOk) infus.clear();
   }
@@ -147,7 +147,7 @@ struct rk4sTanEng : rk4sTan {
     take(doses, infus);
     table();
     windows(nStep);
-    return jl.declined(*this);
+    return jl.declined();
   }
   // a solve whose records do not go through the list: only its steady states do
   const char *ssOnly() {
@@ -194,7 +194,7 @@ struct rk4sTanEng : rk4sTan {
     lam = &lam_; muP = mu_.data();
     // (a steady state can add two entries, the end of an infusion and the next start: entryOf() has the first)
     int e = i;
-    if (i >= ind->n_all_times + ind->extraDoseN[0])
+    if (i >= ind->n_all_times + ind->extraDoseN[0] && !jl.R[i].per)
       while (e + 1 < (int)jl.R.size() && jl.R[e + 1].src == jl.R[i].src && !jl.R[e + 1].per) ++e;
     for (; e >= i; --e) {
       cur = e;
@@ -270,6 +270,10 @@ struct rk4sTanEng : rk4sTan {
       rxMemAssign(adjointSweep, o, eff, 0.0);
       std::vector<double> ir(ind->InfusionRate, ind->InfusionRate + nBase);
       std::copy(rec[i].ir.begin(), rec[i].ir.end(), ind->InfusionRate);
+      if (const rxAdjPer *Q = jl.R[i].per ? jl.perAt(jl.R[i].src) : NULL) {   // (what an ss = 2 record leaves)
+        std::fill_n(ind->InfusionRate, nBase, 0.0);
+        jl.perRates(*Q, Q->nSh, ind->InfusionRate);
+      }
       int neq[2] = {eff, cSub};
       at(i, post ? rec[i].post : rec[i].pre, [&] { dydt(neq, t, A.data(), o.data()); });
       std::copy(ir.begin(), ir.end(), ind->InfusionRate);
@@ -309,7 +313,7 @@ struct rk4sTanEng : rk4sTan {
       const rxAdjCovStepScope none(t, 0.0);   // (at the record, not inside the step being reversed)
       const rxAdjHistAt hs(ind, h);
       if (rhs) { calc_lhs(cSub, t, A.data(), ind->lhs); return; }
-      const rxDoseReadAt rd(ind, i);
+      const rxDoseReadAt rd(ind, jl.srcOf(i));
       calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
