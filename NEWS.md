@@ -733,9 +733,10 @@
   inside the step, not on the branch before the switch (#3090).
 - `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
   syntax error (#3092).
-- The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times of
-  `rk4`, ...) read the stages at the two ends of a step inside the step.  With a right-hand side that switches on a data record or an `mtime()` (`(t > m1)`) the step next to the
-  switch mixed both sides, and the error was of first order in the step.
+- The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times
+  of `rk4`, ...) read the stages at the two ends of a step inside the step. With a right-hand side that switches on a
+  data record or an `mtime()` (`(t > m1)`) the step next to the switch mixed both sides, and the error was of first
+  order in the step.
 
 - `method = "indLin"` (and so `matExp()` models) now holds a switched-off compartment (`evid = 2`
   with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
