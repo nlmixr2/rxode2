@@ -3197,9 +3197,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       sp.eval(R.rec.t0[k] + R.ic.Tss.c[i] * R.rec.h[k], &R.rec.a[(k * sN + i) * nBase]);
       std::copy(sp.J(), sp.J() + ssPer, R.xssP.begin() + (k * sN + i) * ssPer);
     }
-    if (R.path || flat || (R.snap != NULL && !R.snap->search.met) || R.closes(y0)) return true;
-    rk4sRefuse(op, ind, nBase, np, sensOff, rxAdjPerRec::open);
-    return false;
+    const char *why = R.path || flat ? NULL : R.why(y0, R.snap == NULL || R.snap->search.met);
+    if (why != NULL) rk4sRefuse(op, ind, nBase, np, sensOff, why);
+    return why == NULL;
   };
   std::vector<int> snapRec(_lsSsAll.size(), -1);   // each snapshot's record (ss = 1 ones, and what is not built: -1)
   {

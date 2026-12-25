@@ -9972,11 +9972,14 @@ struct rxAdjPerRec {
   Ev sh;                      // the state the record leaves, for the entry of the lag
   std::vector<double> y0;     // the state the interval starts from: that one, its tangents without the term of the lag
   std::vector<double> yEnd;   // the state at the end, before the bolus that ends it
+  // a record that lands as a whole, at a time that an eta moves: whether the right-hand side after it is not that of its
+  // interval (the event sensitivities take that one)
+  bool moved = false;
   // the state y that the record leaves, for the entry of the lag; y goes on without the lag's term in its tangents
   template <class Eng>
   void leave(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rxAdjRecList &jl, int nBase,
              std::vector<double> &y, Eng &&E) {
-    sh.step = 0; sh.t = per.shiftTime();
+    sh.step = 0; sh.t = per.shiftTime(); moved = false;
     const rxAdjPairs::Off off = [&](int s) { return E.isOff(s); };
     if (jl.pairs == NULL) jl.perUnstart(per, y.data());
     else if (per.now) {
@@ -9990,8 +9993,15 @@ struct rxAdjPerRec {
     rxMemResize(adjointSweep, x, neq[0], 0.0);
     jl.perRates(per, per.nSh, ind->InfusionRate);
     const rxReadAt rd(ind);
+    std::vector<double> f0;
+    if (per.whole && jl.shiftEta(per)) {
+      rxMemAssign(adjointSweep, f0, neq[0], 0.0);
+      dydt(neq, sh.t, x.data(), f0.data());
+    }
     if (per.whole) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }   // (it has landed: the covariates move on)
     dydt(neq, sh.t, x.data(), sh.f.data());
+    for (int s = 0; s < std::min(nBase, (int)f0.size()); ++s)
+      moved = moved || fabs(f0[s] - sh.f[s]) > 1e-10 * (fabs(f0[s]) + fabs(sh.f[s]));
     for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
     if (jl.pairs == NULL && jl.L.nP == 0) return;
     E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0;
@@ -10090,6 +10100,11 @@ struct rxAdjPerRec {
       const rxAdjPer::Ev &v = per.ev[e];
       if (v.sw == 0 && v.e >= 0 && v.c >= 0 && v.c < (int)cur.size() && cur[v.c]) entry(ev[e], v.e);
     }
+  }
+  // why the interval, which ends at y, does not serve (NULL: it does; met: the search for the steady state ended)
+  const char *why(const std::vector<double> &y, bool met) const {
+    if (moved) return "an eta in the alag() of a steady-state dose in classic form, before which a covariate changes";
+    return met && !closes(y) ? open : NULL;
   }
   // a lagged interval must close on the state it started from (the periodic solution): a mismatch means that the
   // recorded map is not the solve's own, and its fixed point would be wrong
@@ -12904,7 +12919,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     std::vector<double> _y(_e.y.begin(), _e.y.end());
     if (_e.kind != 1) { _e.pr.per.ev.clear(); _e.pr.per.ii = 0.0; }   // (only the state it leaves, for the lag)
     rk4sSsRecord(ind, op, c_dydt, neq[1], eff, Tss, _e, _y, true);
-    if (_e.kind == 1 && _e.search.met && !_e.pr.closes(_y)) tanWhy = rxAdjPerRec::open;
+    if (_e.kind == 1 && tanWhy == NULL) tanWhy = _e.pr.why(_y, _e.search.met);
   }
   // what the list does not take
   for (const rk4s_dose &d : doseRec) if (backward && tanWhy == NULL && d.type >= 0 && d.type != 13) tanWhy = d.why;

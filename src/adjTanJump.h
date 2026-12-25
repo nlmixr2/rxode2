@@ -1071,6 +1071,11 @@ struct rxAdjRecList {
   // dose
   // then has second-order terms that are not formed (the engines decline it)
   bool wholeEta(const rxAdjPer &Q) const { return Q.whole && Q.sh >= 0 && etaMoves(Q.c, lag.at(Q.rec)); }
+  // whether an eta or a direction moves the lag entry of Q
+  bool shiftEta(const rxAdjPer &Q) const {
+    if (pairs != NULL) return pairs->on(Q.sh >= 0 ? Q.sh : Q.out);
+    return Q.shifts() && lag.has(Q.rec) && etaMoves(Q.c, lag.at(Q.rec));
+  }
   // the states that no direction reads (a solve can carry tangents of more pairs) have no jumps here: at Y instead
   void held(const std::vector<double> &Y, std::vector<double> &y) const {
     for (int s = 0; pairs != NULL && s < nBase; ++s) if (!pairs->carries(s)) y[s] = Y[s];
