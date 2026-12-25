@@ -75,7 +75,8 @@ struct rxAdjJet {
 // A right-hand side that reads the time adds f_t to z'' and the derivatives along (state, time) to f_ab.
 // The engine E has, next to what rxAdjRecList asks for (before(), f(), isOff(), val(), eachJ()),
 //   hess(t, y, J, H)   the companion's Jacobian and second-derivative entries at (t, y) in the context of the record
-//   mods(i, tLand, t)  its second-derivative entries at time t with record i current, the state where it lands
+//   mods(i, tLand, t, h)  its second-derivative entries at time t with record i current, the state where it lands and
+//                      the dose history h (NULL: the one after it)
 //   lagMods(i)         ... as the solve read alag() for record i (NULL: it did not)
 //   row(k)             the pair row of set k; addZ(d) adds d (nSet x nB) to the costates of the base states
 template <class Pr> struct rxAdjPairRule : rxAdjPairs {
@@ -161,7 +162,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // the rate of an infusion of the list and its duration
   template <class E> void window(E &eng, const rxAdjTanWin &w, rxAdjJet &Rt, rxAdjJet &D) {
     const rxAdjJet L = lagOf(eng, w.rec, w.c);   // (also in a steady state: its f() is read where the regimen lands)
-    const double *H = eng.mods(w.rec, w.t0, w.tRead);   // (of the last evaluation)
+    const double *H = eng.mods(w.rec, w.t0, w.tRead, jl.history(w.hist));   // (of the last evaluation)
     const rxAdjJet M = mod(w.kind == rxTanModRate ? 2 : 3, w.c, H, w.kind == rxTanModRate ? w.R : w.D);
     const rxAdjJet F = fOf(eng, w.c, H, L, w.atLand, w.t0);
     const double amt = w.R0 * w.D0;
@@ -191,6 +192,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (jl.R[i].c >= 0 && jl.R[i].c < nb) term(eng, (int)i, D);
     }
     wholes(eng);
+    for (const rxAdjPer &P : jl.P) if (P.now && on(P.sh))
+      bad = "a lag of whole intervals of a steady-state infusion reads a direction";
   }
   // (an ss = 2 record that lands later as a whole: x+ = x- + Y, Y the state that its regimen adds)
   template <class E> void wholes(E &eng) {
@@ -227,7 +230,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (!w.per) x.tau.add(1.0, lagOf(eng, w.rec, r.c, w.recOff));
     } else x.tau = lands(r) ? lagOf(eng, r.src, r.c) : rxAdjJet(n, 0.0);
     if (r.sw == 0 && r.b != 0.0) {
-      const rxAdjJet F = fOf(eng, r.c, eng.mods(r.src, r.t, r.t), x.tau, !r.per, r.t);
+      const rxAdjJet F = fOf(eng, r.c, eng.mods(r.src, r.t, r.t, jl.historyOf(i)), x.tau, !r.per, r.t);
       if (r.timesX) { x.m = F.times(r.b); x.mult = !x.m.flat(); x.m.v = r.g; } else x.B = F.times(r.b);
     }
     x.on = !(x.tau.flat() && x.B.flat() && !x.mult);
@@ -255,9 +258,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       for (const rxAdjPer &P : jl.P) if (P.sh == i && P.win >= 0) fn(P.win, P.nSh);
       return;
     }
-    // (in the part of the solve right before or after the record: rxAdjRecList::runsAt())
-    for (size_t q = 0; q < jl.W.size(); ++q)
-      if (jl.W[q].c < nb && jl.runsAt(jl.W[q], r.seq + post)) fn((int)q, 1);
+    // (in the part of the solve right before or after the record: rxAdjRecList::eachRun())
+    jl.eachRun(r.seq + post, [&](int q) { if (jl.W[q].c < nb) fn(q, 1); });
   }
   // the entries of the second derivatives of the base equations along the vectors V (nd x nb, and the parameters)
   void second(const std::vector<double> &V, Side &S) {

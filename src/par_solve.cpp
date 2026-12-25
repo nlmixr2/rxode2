@@ -1359,14 +1359,17 @@ extern "C" void _esSSClear(int keep) {
   esSSLiveClear();
 }
 
-// Disarm the armed ss doses into cmt (the compartment was turned off).
-extern "C" void _esSSClearCmt(int cmt) {
-  for (int j = 0; j < _esSSRegN; j++) {
-    esSSReg *r = &_esSSReg[j];
-    if (r->durCmt == cmt) r->durCmt = -1;
-    if (r->rateCmt == cmt) r->rateCmt = -1;
-    if (r->fCmt == cmt) r->fCmt = -1;
-    if (r->ddurCmt == cmt) r->ddurCmt = -1;
+// The pushed stops ignored from place n0 of ind->ignoredDoses on (a compartment was turned off) are not to come: an
+// armed ss dose has that many fewer.  Its infusions that start later keep their sensitivities.
+extern "C" void _esSSCancelled(rx_solving_options_ind *ind, int n0) {
+  for (int k = n0; k < ind->ignoredDosesN[0]; ++k) {
+    const int i = -1 - ind->ignoredDoses[k];
+    for (int j = _esSSRegN; j--;) {
+      esSSReg *r = &_esSSReg[j];
+      if (i < r->idx0 || i >= r->idx1) continue;
+      r->offN--;
+      break;
+    }
   }
   esSSLiveClear();
 }

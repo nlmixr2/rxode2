@@ -3442,8 +3442,9 @@ static inline int handle_evid(int evid, int neq,
         rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
         cancelRunningInfusionStops(ind, rx, op, ind->idx, neq, cmt);
       }
+      const int nIgnored = ind->ignoredDosesN[0];
       cancelRunningExtraInfusionStops(ind, cmt, xout);
-      if (_esOn()) _esSSClearCmt(cmt);
+      if (_esOn()) _esSSCancelled(ind, nIgnored);
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
       // and its event sensitivities, whose forcing the ignored stop no longer

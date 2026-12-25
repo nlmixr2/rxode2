@@ -1955,7 +1955,7 @@ struct lsAdjEng {
   std::function<bool(int, int, bool)> isOff;
   std::function<void(double, const double *, std::vector<double> &)> jac;
   std::function<const double *(int)> F, L;
-  std::function<const double *(int, double, double)> tab;
+  std::function<const double *(int, double, double, const double *)> tab;
   std::function<const double *(double, const double *)> tabAt;
   std::function<void(int, const std::function<void()> &)> during;
   std::function<double(int, int)> val;
@@ -1964,7 +1964,7 @@ struct lsAdjEng {
   std::function<void(const double *)> addX;
   // the second-order rows (adjPairJump.h)
   std::function<void(double, const double *, std::vector<double> &, std::vector<double> &)> hess;
-  std::function<const double *(int, double, double)> mods;
+  std::function<const double *(int, double, double, const double *)> mods;
   std::function<const double *(int)> lagMods;
   std::function<double *(int)> row;
   std::function<void(const double *)> addZ;
@@ -2150,6 +2150,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
       if (!lsTakes(i, winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], t, sg, prev)) continue;
       fillY();
+      const rxAdjReadAt rd(ind, jl.srcOf(i));   // (f() is read for this record)
+      const rxAdjHistAt hs(ind, jl.historyOf(i));
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
@@ -2815,14 +2817,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // the second-order rows (adjPairJump.h); values: the companion's second derivatives at (t, y) with those on request
   auto hessAt = [&](double t, const double *y) -> const double * { sp.eval(t, y, true); return sp.H2(); };
-  eng.mods = [&](int i, double tLand, double t) -> const double * {
+  eng.mods = [&](int i, double tLand, double t, const double *h) -> const double * {
     const int sg = segBy(tLand);
     lsEnv.cur = -1; lsEnter(sg);
     ind->_newind = jl.ni(i); ind->idx = i;
-    rxAdjCovAtRecord(1);
-    const double *q = hessAt(t, LSg[sg].y0.data());
-    rxAdjCovAtRecord(0);
-    return q;
+    const rxAdjReadAt rd(ind, i);
+    const rxAdjHistAt hs(ind, h);
+    return hessAt(t, LSg[sg].y0.data());
   };
   eng.lagMods = [&](int i) -> const double * {
     const rxAdjLagRead *r = rxAdjLagLog::get(ind, ind->ix[i]);
@@ -2843,20 +2844,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     ind->_newind = jl.ni(i); ind->idx = i;
     fn();
   };
-  eng.tab = [&](int i, double tLand, double t) -> const double * {
+  eng.tab = [&](int i, double tLand, double t, const double *h) -> const double * {
     const int sg = segBy(tLand);
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
     ind->_newind = jl.ni(i); ind->idx = i;
-    rxAdjCovAtRecord(1);
-    const double *q = eng.tabAt(t, y0);
-    rxAdjCovAtRecord(0);
-    return q;
+    const rxAdjReadAt rd(ind, i);
+    const rxAdjHistAt hs(ind, h);
+    return eng.tabAt(t, y0);
   };
   std::vector<double> dfRec;
   eng.F = [&](int i) -> const double * {   // (of an entry of the record list: rxAdjRecList::read())
     if (op->adjDfOff < 0) return NULL;
-    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t) + op->adjDfOff;
+    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t, jl.historyOf(i)) + op->adjDfOff;
     rxMemAssign(adjointSweep, dfRec, q, q + (size_t)nBase * np);
     return dfRec.data();
   };
@@ -2990,16 +2990,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (_lsSsKind != 0)
     for (size_t sg = 0; sg < LSg.size(); ++sg)
       if (fabs(LSg[sg].t0 - _lsSsT) < 1e-8) { lsSsSeg = (int)sg; break; }
+  const bool ssOpens = lsSsSeg >= 0;   // (no segment opens after the last record, or when a reset is the next one)
   bool ssAtStart = (lsSsSeg == 0);
   // The steady state's starting state: the state right after the (last) ss dose,
   // before later same-time events; the snapshot needs an ss segment, or (an ss
-  // dose at the last record time, after which no segment opens) an observation
+  // dose that opens no segment) an observation
   // there.  All stay put through the sweep, so this points at nBase values.
   const double *ssY0 = NULL;
   bool ssAtLast = false;
   if (lsSsSeg >= 0) {
     ssY0 = LSg[lsSsSeg].y0.data();
-  } else if (_lsSsKind != 0 && _lsSsT > LSg.back().t0 + 1e-9) {
+  } else if (_lsSsKind != 0 && !ssOpens) {
     for (int i = 0; i < ind->n_all_times; ++i) {
       if (!isObs(getEvid(ind, ind->ix[i])) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
       ssY0 = getSolve(i);

@@ -100,6 +100,7 @@ struct rk4sTanEng : rk4sTan {
   // n0: where the record's own entries in doses begin
   void after(int i, const double *y, std::vector<rk4s_dose> &doses, size_t n0, size_t step) {
     if (!acts(i)) return;
+    for (size_t q = n0; q < doses.size(); ++q) doses[q].rec = i < 0 ? ind->n_all_times - 1 - i : i;
     Rec &r = i < 0 ? pushed[-1 - i] : rec[i];
     rxMemAssign(adjointSweep, r.z, y, y + nBase); rxAdjAddPending(ind, r.z);
     rxMemAssign(adjointSweep, r.ia, ind->InfusionRate, ind->InfusionRate + nBase);
@@ -190,10 +191,10 @@ struct rk4sTanEng : rk4sTan {
   }
   // a solve whose records do not go through the list: only its steady states do
   const char *ssOnly() {
-    if (rows && !jl.P.empty()) {
-      if (jl.bad != NULL) return jl.bad;
+    if (rows) {
+      if (!jl.P.empty() && jl.bad != NULL) return jl.bad;
       entries();
-      table();
+      if (!jl.P.empty()) table();
     }
     return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
       "a dose pushed by the model during the solve moves the eta tangents";
@@ -212,9 +213,8 @@ struct rk4sTanEng : rk4sTan {
     for (size_t m = 0; m < marks.size(); ++m)
       for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n)
         segAt[n] = jl.place(marks[m].second);
-    rxMemAssign(adjointSweep, inWin, nStep, pairs != NULL);
-    for (size_t n = 0; n < nStep; ++n)
-      for (int w : jl.live) if (jl.runsAt(jl.W[w], segAt[n])) inWin[n] = 1;
+    rxMemAssign(adjointSweep, inWin, nStep, 0);
+    for (size_t n = 0; n < nStep; ++n) inWin[n] = jl.enter(segAt[n]) || pairs != NULL;
   }
 
   // ---- the sweep of one set ----
@@ -313,8 +313,7 @@ struct rk4sTanEng : rk4sTan {
     dydt(neq, t, A.data(), F.data());
     std::copy(ir.begin(), ir.end(), ind->InfusionRate);
     if (Q != NULL && Q->win >= 0) pairs->addInput(Q->win, nRun, F.data());
-    for (int q = 0; Q == NULL && q < (int)jl.W.size(); ++q)
-      if (jl.runsAt(jl.W[q], segAt[n])) pairs->addInput(q, 1, F.data());
+    if (Q == NULL) jl.eachRun(segAt[n], [&](int q) { pairs->addInput(q, 1, F.data()); });
     for (int s = 0; s < nBase; ++s) if (!rk4sIsOn(ind, s)) F[s] = 0.0;
   }
   // A Rosenbrock step has the derivative of J in its stages, which for the pair rows would be a third derivative of the
@@ -451,10 +450,13 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, A, eff, 0.0);
     std::copy(rec[rec[i].last].z.begin(), rec[rec[i].last].z.end(), A.begin());
   }
-  const double *tab(int i, double, double t) {
+  const double *histOf(int i) const override { return jl.historyOf(i); }
+  const double *tab(int i, double, double t, const double *h) override {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
-      rxAdjCovAtRecord(1); calc_lhs(cSub, t, A.data(), ind->lhs); rxAdjCovAtRecord(0); });
+      const rxAdjReadAt rd(ind, ind->idx);
+      const rxAdjHistAt hs(ind, h);
+      calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
   const double *tabAt(double t, const double *y) {
@@ -465,11 +467,11 @@ struct rk4sTanEng : rk4sTan {
   }
   template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
   // the dF block of record i at its landing time, kept; its dlag block as the solve read alag()
-  const double *F(int i) {
+  const double *F(int i) override {
     std::vector<double> &b = rec[i].F;
     if (op->adjDfOff < 0) return NULL;
     if (b.empty()) {
-      const double *l = tab(i, jl.R[i].t, jl.R[i].t) + op->adjDfOff;
+      const double *l = tab(i, jl.R[i].t, jl.R[i].t, histOf(i)) + op->adjDfOff;
       rxMemAssign(adjointSweep, b, l, l + (size_t)nBase * np);
     }
     return b.data();
@@ -488,10 +490,14 @@ struct rk4sTanEng : rk4sTan {
     } else { jac(t, y, J); at(cur, rec[cur].post, [&] { keepH(t, y); }); }
     H = Hm;
   }
-  const double *mods(int i, double, double t) {
+  const double *mods(int i, double, double t, const double *h) {
     stateAfter(i);
     const std::vector<double> y(A.begin(), A.begin() + nBase);
-    at(i, rec[rec[i].last].post, [&] { rxAdjCovAtRecord(1); keepH(t, y.data()); rxAdjCovAtRecord(0); });
+    at(i, rec[rec[i].last].post, [&] {
+      const rxAdjReadAt rd(ind, ind->idx);
+      const rxAdjHistAt hs(ind, h);
+      keepH(t, y.data());
+    });
     return Hm.data();
   }
   const double *lagMods(int i) {

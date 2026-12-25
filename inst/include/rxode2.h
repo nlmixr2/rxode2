@@ -939,7 +939,7 @@ static inline double dabs2(double x) {
   extern "C" thread_local double _esSSF;
   extern "C" thread_local double *_esSSdF;
   extern "C" void _esSSClear(int keep);
-  extern "C" void _esSSClearCmt(int cmt);
+  extern "C" void _esSSCancelled(rx_solving_options_ind *ind, int n0);
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
   extern "C" void _esSSStore(void);
   extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t);
@@ -992,7 +992,7 @@ static inline double dabs2(double x) {
   extern __thread double _esSSF;
   extern __thread double *_esSSdF;
   void _esSSClear(int keep);
-  void _esSSClearCmt(int cmt);
+  void _esSSCancelled(rx_solving_options_ind *ind, int n0);
   int _esSSSelect(rx_solving_options_ind *ind);
   void _esSSStore(void);
   double _esSSLagTime(rx_solving_options_ind *ind, double t);
