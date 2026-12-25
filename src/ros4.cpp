@@ -71,9 +71,6 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   keep.acrossDoses = false;
 
   auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
-  rxStepRecOpen(rx, op, ind, eff, RX_STEP_REC_ROS4);
-  const rxStepRecScope stepRecScope(solveid);
-  void *rec = stepper.stepper().stepRec = rxStepRecHandle();
   
   double *yp;
   
@@ -108,12 +105,9 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                   sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, ind->extraDoseNewXout);
                   try {
                       std::copy(yp, yp + neqOde, state.begin());
-                      rxStepRecSegBegin(rec, xp, yp, neqOde);
                       rxIntegrateAdaptive(
 
-                          stepper, sys, state, xp, ind->extraDoseNewXout, dt, error_checker(ind, ind->rc, op->mxstep),
-                          rec);
-                      rxStepRecSegEnd(rec, ind->extraDoseNewXout, &state[0], neqOde, !ind->err);
+                          stepper, sys, state, xp, ind->extraDoseNewXout, dt, error_checker(ind, ind->rc, op->mxstep));
                       stepper_initialized = false;
                       keep.solved(fabs(dt));
                       if (!ind->err) std::copy(state.begin(), state.end(), yp);
@@ -178,11 +172,9 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
                   } else {
                       std::copy(yp, yp + neqOde, state.begin());
-                      rxStepRecSegBegin(rec, xp, yp, neqOde);
                       rxIntegrateAdaptive(
 
-                          stepper, sys, state, xp, xout, dt, error_checker(ind, ind->rc, op->mxstep), rec);
-                      rxStepRecSegEnd(rec, xout, &state[0], neqOde, !ind->err);
+                          stepper, sys, state, xp, xout, dt, error_checker(ind, ind->rc, op->mxstep));
                       stepper_initialized = false;
                       keep.solved(fabs(dt));
                       if (!ind->err) std::copy(state.begin(), state.end(), yp);
@@ -225,7 +217,6 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // after the solve (rxode2_df), so an lhs reading delay() still needs to
   // interpolate it.  rxFreeInd() releases it with the other per-subject
   // buffers; the next solve resets delayHistN and reuses the allocation.
-  rxStepRecClose(solveid, ind, localBadSolve);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -266,39 +257,87 @@ extern "C" void par_ros4(rx_solve *rx){
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
 
-// One ros4 solve of [xp, xout] from the step *dt0 (0: the default start); *dt0 becomes the step to take next;
-// hmax > 0 limits the steps (plain ros4 has no limit)
+// ros4 with the displaced companion of the states at rest (rxAdjRest.h): the system of z = (y, d), its Jacobian
+// ((J(y), 0), (J(y + d) - J(y), J(y + d))), and the stepper, whose error of d is measured by d's own tolerances
+struct ros4PairRhs {
+  rxode2_system sys; lsAdjPair *P; double xout_ = 0.0; int sign_ = 1;
+  template <class State, class Deriv> void operator()(const State &x, Deriv &dx, const double t) {
+    if (sys.ind_->err != 0) { std::fill(dx.begin(), dx.end(), 0.0); return; }
+    P->rhs([&](double *y, double *dy) { sys.dydt_(sys.neq_, t, y, dy); }, const_cast<double *>(&x[0]), &dx[0]);
+  }
+};
+struct ros4PairJac {
+  rxode2_system_ros4_second sys; lsAdjPair *P; rx_solving_options_ind *ind; int blkN = 0, blkMax = 0;
+  bool nonAuto = true; std::vector<double> J, Jd;
+  template <class State, class Matrix, class Dfdt> void operator()(const State &x, Matrix &jac, const double t,
+                                                                   Dfdt &dfdt) {
+    const int n = P->n, N = 2 * n;
+    rxMemResize(ros4Work, J, (size_t)n * n); rxMemResize(ros4Work, Jd, (size_t)n * n);
+    for (int i = 0; i < n; ++i) P->zs[i] = x[i] + x[n + i];
+    rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, P->zs.data(), Jd.data(), n, ind);
+    rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, &x[0], J.data(), n, ind);
+    double *A = &jac.data()[0];
+    std::fill(A, A + (size_t)N * N, 0.0);
+    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
+      const double a = J[(size_t)i * n + j], b = Jd[(size_t)i * n + j];
+      A[(size_t)i * N + j] = a; A[(size_t)(n + i) * N + j] = b - a; A[(size_t)(n + i) * N + n + j] = b;
+    }
+    std::fill(dfdt.begin(), dfdt.end(), 0.0);
+  }
+};
+struct ros4PairStepper : rxRosenbrock4 {
+  const lsAdjPair *P = NULL; double atol = 0.0, rtol = 0.0;   // the controller's tolerances
+  template <class System> void do_step(System sys, const state_type &x, double t, state_type &xout, double dt,
+                                       state_type &xerr) {
+    rxRosenbrock4::do_step(sys, x, t, xout, dt, xerr);
+    for (size_t i = (size_t)P->n; i < x.size(); ++i) {
+      const double m = std::max(std::fabs(x[i]), std::fabs(xout[i]));
+      xerr[i] *= (atol + rtol * m) / (P->atol[i] + P->rtol[i] * m);
+    }
+  }
+};
+
+// One ros4 solve of [xp, xout] from the step *dt0 (0: the default start); *dt0 becomes the step to take next.
+// R != NULL: the states `rest` are at rest and take a displaced companion along
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
-                    double hmax, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
+                    int *istate, rx_solving_options *op, rx_solving_options_ind *ind,
+                    const lsAdjRest *R, const std::vector<int> *rest) {
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
-
-  
-
   typedef boost::numeric::ublas::vector<double> state_type;
-  typedef boost::numeric::ublas::matrix<double> matrix_type;
-  typedef rxRosenbrock4 stepper_base_type;
-  typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
-  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], hmax, stepper_base_type());
-  
+  using boost::numeric::odeint::rosenbrock4_controller;
+
   auto sys = rxRos4System(ind, c_dydt, jac, neq, neqOde);
-  
-  
   if (neqOde > 0) {
-      state_type state(neqOde);
+      const double atol = ind->atol2[0], rtol = ind->rtol2[0];
       double dt = (*dt0 > 0.0) ? *dt0 : (ind->autoHcur > 0.0) ? ind->autoHcur
                   : (op->HMIN > 0.0) ? op->HMIN : 1e-4;
       if (xout < *xp) dt = -dt;
       sys.first.xout_ = xout;
       sys.first.sign_ = (dt > 0) ? 1 : -1;
       sys.second.nonAuto = implicit_nonautonomous(ind, op, *xp, xout);
-      void *rec = stepper.stepper().stepRec = rxStepRecHandle();
+      void *rec = rxStepRecHandle();
+      // `stepper` over the interval from the state z0 (of which the first neqOde values are yp's)
+      auto run = [&](auto stepper, auto system, const double *z0, size_t n) {
+          state_type state(n);
+          std::copy(z0, z0 + n, state.begin());
+          if (rec != NULL) rxStepRecSegBegin(rec, *xp, yp, neqOde);
+          rosenbrock4_controller<decltype(stepper)> ctl(atol, rtol, stepper);
+          ctl.stepper().stepRec = rec;
+          rxIntegrateAdaptive(ctl, system, state, *xp, xout, dt, error_checker(ind, ind->rc, op->mxstep), rec);
+          if (rec != NULL) rxStepRecSegEnd(rec, xout, &state[0], neqOde, !ind->err);
+          if (!ind->err) std::copy(state.begin(), state.begin() + neqOde, yp);
+      };
       try {
-          std::copy(yp, yp + neqOde, state.begin());
-          rxStepRecSegBegin(rec, *xp, yp, neqOde);
-          rxIntegrateAdaptive(stepper, sys, state, *xp, xout, dt, error_checker(ind, ind->rc, op->mxstep), rec);
-          rxStepRecSegEnd(rec, xout, &state[0], neqOde, !ind->err);
-          if (!ind->err) std::copy(state.begin(), state.end(), yp);
+          if (R == NULL) run(rxRosenbrock4(), sys, yp, (size_t)neqOde);
+          else {
+              lsAdjPair P;
+              const std::vector<double> rt(neqOde, rtol), at(neqOde, atol);
+              P.start(*R, neqOde, yp, rt.data(), at.data(), *rest);
+              ros4PairStepper st; st.P = &P; st.atol = atol; st.rtol = rtol;
+              ros4PairJac J = {sys.second, &P, ind}; J.nonAuto = sys.second.nonAuto;
+              run(st, std::make_pair(ros4PairRhs{sys.first, &P}, J), P.z.data(), (size_t)2 * neqOde);
+          }
       } catch(const std::exception& e) {
           if (ind->rc[0] == 0) ind->rc[0] = -2019;
           rxSolverFail(ind);
@@ -318,7 +357,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
 extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate,
                                   rx_solving_options *op, rx_solving_options_ind *ind) {
   double dt0 = 0.0;
-  rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, 0.0, istate, op, ind);
+  rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, istate, op, ind, NULL, NULL);
 }
 
 // Solve one dense segment [xp, xout] with ros4 (see rxOdeintDenseSegment).

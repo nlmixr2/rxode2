@@ -126,8 +126,6 @@ rxTest({
 rxTest({
   test_that("dop853s reads the nodes dop853 evaluates at: a switch at a model event time", {
     skip_on_cran()
-    .old <- .rxOneStepCtl(TRUE)
-    on.exit(.rxOneStepCtl(.old))
     .txt <- "d/dt(cent) = -exp(lke)*cent\nmtime(m1) = 1.7\nd/dt(ce) = (t > m1)*cent - 0.3*ce"
     .ev <- et(amt = 100, cmt = "cent") |> et(c(0.93, 2.44, 4.71, 9.1))
     .r <- rxSolveAdjointRk4(

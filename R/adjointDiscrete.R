@@ -388,7 +388,15 @@
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
   .mtime <- sub(";[[:space:]]*$", "", grep("^mtime[(]", .norm, value = TRUE))
   list(
-    head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr])),
+    # (the ODEs read a model time's variable: assigned ahead of them too, without an output of its own.  Its
+    # output, set after them, is not there yet for the first record's solve, a steady state)
+    head = c(
+      .param,
+      .decl,
+      unname(.prior[!.isStrP]),
+      unname(.lhs0[!.isStr]),
+      sub("^mtime[(]([^)]*)[)][[:space:]]*=", "\\1 ~ ", .mtime)
+    ),
     ode = c(.ini, .rxPastBaseLinesFromEnv(model)),
     tail = c(
       .rxAdjointOutputLines(c(.mtime, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
@@ -2149,9 +2157,9 @@
 #' the state sits at an equilibrium while its sensitivity does not (eg a dose
 #' with `f() = 0`, or an `ss = 1` infusion whose duration is a multiple of `ii`,
 #' with `f()`), the error control does not see the sensitivity either:
-#' `"liblsodaadj"` solves such a subject a second time with steps that a small
-#' displacement of the state controls, and `"dop853s"` needs a finite `hmax`;
-#' `"ros4s"` and `"radauiia5s"` are not affected.
+#' `"liblsodaadj"` and `"ros4s"` solve such a subject a second time with steps
+#' that a small displacement of the state controls, and `"dop853s"` needs a
+#' finite `hmax`; `"radauiia5s"` is not affected.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
 #' @param events an rxode2 event table / data set.
@@ -3045,19 +3053,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .ret
 }
 
-#' Select the plain solvers' step control for the one-step 's' methods
-#'
-#' ros4s always reverses the accepted steps of a plain ros4 solve.
-#' @param on `TRUE`: dop853s and radauiia5s do the same with dop853's and radauiia5's steps, and the other adaptive
-#'   methods carry the predicted step across intervals.  `FALSE` (default): dop853s keeps its stability cap (dop853's
-#'   own steps can amplify the stiff mode of the reversal) and radauiia5s its own fixed step; `NULL` only reports.
-#' @return the previous setting
-#' @keywords internal
-#' @noRd
-.rxOneStepCtl <- function(on = NULL) {
-  .Call(`_rxode2_rxOneStepCtl`, if (is.null(on)) NULL else as.integer(on), PACKAGE = "rxode2")
-}
-
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
 #'
 #' The solve re-reads a modeled `dur()`/`rate()` at each later data record
@@ -3275,11 +3270,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
-#'   ones), and `steps` (`"plain"`: the forward steps are the plain solver's, for dop853 and
-#'   radauiia5 with `.rxOneStepCtl(TRUE)`;
-#'   `"fixed"`: a fixed-step method; `"carried"`: the
-#'   predicted step is carried across intervals, not the plain solver's controller;
-#'   `"own"`: liblsoda's own steps)
+#'   ones), and `steps` (`"plain"`: the forward steps are the plain solver's own;
+#'   `"fixed"`: a fixed-step method; `"capped"`: the adjoint's own error control, whose steps also stay
+#'   inside the stability region)
 #' @keywords internal
 #' @noRd
 .rxAdjointMethodMap <- function() {
@@ -3291,7 +3284,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .a <- .a[.k]
   .p <- .p[.k]
   .code <- as.integer(.t[.a])
-  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53")
+  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53", "radauiia5")
   data.frame(
     method = .p,
     adjoint = .a,
@@ -3299,11 +3292,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     exact = TRUE,
     stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
     companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
-    steps = ifelse(
-      .p %in% c("dop853", "ros4", "radauiia5"),
-      "plain",
-      ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried"))
-    ),
+    steps = ifelse(.p %in% c("ros4", "liblsoda"), "plain", ifelse(.p %in% .fixed, "fixed", "capped")),
     stringsAsFactors = FALSE
   )
 }

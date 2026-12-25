@@ -13,14 +13,8 @@
 #include <cmath>
 #include <type_traits>
 #include "ode/ode_rodas5p.h"
-#include "ode/ode_radau_iia_5.h"
 
 #include "ode_nonautonomous.h"
-#include "rxStepRec.h"
-
-// the solvers that write their accepted steps for the adjoint (rxStepRec.h)
-template <class OdeSolver>
-inline constexpr bool rxImplicitRec = std::is_same<OdeSolver, ode::OdeRadauIIA5>::value;
 
 template <class OdeSolver>
 class RxImplicit : public OdeSolver {
@@ -34,7 +28,7 @@ class RxImplicit : public OdeSolver {
     double                  jac_eval_time_;
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
-    void                   *rec_ = nullptr;   // the step record open on this thread (rxStepRec.h), if any
+    double                  t_end_ = R_PosInf;
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -51,19 +45,17 @@ public:
         this->set_sol(yp);
     }
 
-    // the accepted steps of this call go to the open step record, if there is one, as one segment
-    void rec_begin(double x0, const double *y) {
-        if (rxImplicitRec<OdeSolver>) rec_ = rxStepRecHandle();
-        rxStepRecSegBegin(rec_, x0, y, (int)this->neq_);
-    }
-    void rec_end(double x1, const double *y) {
-        rxStepRecSegEnd(rec_, x1, y, (int)this->neq_, ind_->err == 0 && ind_->rc[0] >= 0);
-    }
-
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
     // OdeBase::step() sets dt_ only AFTER step_() returns, but Newton reads
     // *dt_ = &integrator_->dt_ DURING step_() -- so dt_=0 on step 1 without this.
     void prime_dt(double dt) { this->dt_ = dt; }
+
+    // The end of the interval.  The last step's t + h can pass it by a rounding error; a right-hand side that switches
+    // there (an mtime(), a covariate) is read on this side.
+    void set_t_end(double t) { t_end_ = t; }
+    double in_interval(double t) const {
+        return t > t_end_ && t - t_end_ <= 8.0 * DBL_EPSILON * std::fmax(1.0, std::fabs(t_end_)) ? t_end_ : t;
+    }
 
     // Override step_() to pre-set dt_ before the solver's step_() runs.
     // OdeBase::step() sets dt_ only AFTER step_() returns, but the Newton
@@ -73,26 +65,12 @@ public:
     // concrete solver's step logic runs with dt_ correctly primed.
     void step_(double dt) override {
         this->dt_ = dt;
-        if constexpr (rxImplicitRec<OdeSolver>) {
-            if (rec_ != nullptr) { step_recorded(dt); return; }
-        }
         OdeSolver::step_(dt);
-    }
-
-    // a step (the solver takes every step it tries) and its stage states, as the Newton solve left them
-    void step_recorded(double dt) {
-        const double t0 = this->t_;
-        int nq = 0;
-        double *stages = rxStepRecTrial(rec_, &nq);
-        std::copy(this->sol_, this->sol_ + nq, stages);
-        OdeSolver::step_(dt);
-        this->stage_states(dt, nq, stages);
-        rxStepRecAccept(rec_, t0, dt);
     }
 
 protected:
     void ode_fun(double * __restrict__ solin, double * __restrict__ fout) override {
-        double eval_time = has_ode_eval_time_ ? ode_eval_time_ : this->t_;
+        double eval_time = in_interval(has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         if (ind_->err != 0) {
             for (unsigned long i = 0; i < this->neq_; i++) fout[i] = 0.0;
             return;
@@ -113,8 +91,8 @@ protected:
             OdeSolver::ode_jac(solin, Jout);
             return;
         }
-        double eval_time = has_jac_eval_time_ ? jac_eval_time_ :
-            (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
+        double eval_time = in_interval(has_jac_eval_time_ ? jac_eval_time_ :
+            (has_ode_eval_time_ ? ode_eval_time_ : this->t_));
         std::fill(jac_flat_.begin(), jac_flat_.end(), 0.0);
         unsigned int nrowpd = (unsigned int)this->neq_;
         calc_jac_(full_neq_, eval_time, rxDydtState(full_neq_, solin), jac_flat_.data(), nrowpd);
@@ -170,13 +148,13 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
     solver.set_t(xp);
+    solver.set_t_end(xout);
     solver.prime_dt(std::fabs(dt));
     solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
     solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
     if constexpr (std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value) {
         solver.set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
     }
-    solver.rec_begin(xp, yp);
     try {
         solver.solve_adaptive(std::fabs(tint), std::fabs(dt), true);
     } catch (...) {
@@ -187,7 +165,6 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     // set_sol_external to avoid Newton bridge cache staleness).
     double *result = solver.get_sol();
     for (int i = 0; i < neqOde; i++) yp[i] = result[i];
-    solver.rec_end(xout, yp);
 }
 
 template <class OdeSolver>
@@ -207,8 +184,6 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     int localBadSolve = 0;
 
     if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
-    if (rxImplicitRec<OdeSolver>) rxStepRecOpen(rx, op, ind, eff, RX_STEP_REC_RADAU5);
-    const rxStepRecScope stepRecScope(solveid);
 
     double xp = getAllTimes(ind, 0);
     ind->solvedIdx = 0;
@@ -276,7 +251,6 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         rxNewindAfterRecord(ind, i);
         ind->solvedIdx = i;
     }
-    rxStepRecClose(solveid, ind, localBadSolve);
     ind->solveTime += rxSolveClock() - t0;
 }
 

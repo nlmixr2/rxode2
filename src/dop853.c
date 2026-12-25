@@ -12,7 +12,6 @@
 /* #include <malloc.h> */
 #include "dop853.h"
 #include "dop853Tab.h"
-#include "rxStepRec.h"
 #include <R.h>
 #include <Rinternals.h>
 
@@ -342,21 +341,6 @@ static inline void dopStageSol(int n, double *restrict k4, double *restrict k5,
 }
 
 /* core integrator */
-/* The adjoint asked for this solve's steps (rxStepRec.h): dopRecAt() is where the next stage of a trial is computed --
-   straight into the record's stages rs when it holds all n states (no copy), else in yy1 -- and dopRecPut(), called
-   when that stage is evaluated, copies the nq recorded states and returns the stage.  rs is NULL when nobody asked. */
-typedef struct { double *rs, *yy1, *ys; int nq, n; } dopRec;
-static inline double *dopRecAt(dopRec *r)
-{
-  if (r->rs) r->rs += r->nq;
-  return r->ys = r->rs && r->nq == r->n ? r->rs : r->yy1;
-}
-static inline double *dopRecPut(const dopRec *r)
-{
-  if (r->rs && r->ys != r->rs) memcpy (r->rs, r->ys, (size_t)r->nq * sizeof(double));
-  return r->ys;
-}
-
 static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
                    double hmax, double h, double* rtoler, double* atoler,
                    int itoler, FILE* fileout, SolTrait solout, int iout,
@@ -365,7 +349,6 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
                    dop853_stiff_t *st)
 {
   int n = nptr[0];
-  void *rec = rxStepRecHandle ();   /* NULL: nobody keeps this solve's steps */
   double   facold, expo1, fac, facc1, facc2, fac11, posneg, xph;
   double   atoli, rtoli, hlamb, err, sk, hnew, ydiff, bspl;
   double   stnum, stden, sqr, err2, erri, deno;
@@ -657,35 +640,32 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
       ctx->nstep++;
 
       /* the twelve stages */
-      dopRec R = {NULL, yy1, y, 0, n};
-      if (rec) R.rs = rxStepRecTrial (rec, &R.nq);
-      dopRecPut (&R);   /* the first stage is y */
-      dopStage1(n, dopRecAt(&R), y, h, a21, k1);
-      fcn (nptr, x+c2*h, dopRecPut(&R), k2);
-      dopStage2(n, dopRecAt(&R), y, h, a31, k1, a32, k2);
-      fcn (nptr, x+c3*h, dopRecPut(&R), k3);
-      dopStage2(n, dopRecAt(&R), y, h, a41, k1, a43, k3);
-      fcn (nptr, x+c4*h, dopRecPut(&R), k4);
-      dopStage3(n, dopRecAt(&R), y, h, a51, k1, a53, k3, a54, k4);
-      fcn (nptr, x+c5*h, dopRecPut(&R), k5);
-      dopStage3(n, dopRecAt(&R), y, h, a61, k1, a64, k4, a65, k5);
-      fcn (nptr, x+c6*h, dopRecPut(&R), k6);
-      dopStage4(n, dopRecAt(&R), y, h, a71, k1, a74, k4, a75, k5, a76, k6);
-      fcn (nptr, x+c7*h, dopRecPut(&R), k7);
-      dopStage5(n, dopRecAt(&R), y, h, a81, k1, a84, k4, a85, k5, a86, k6, a87, k7);
-      fcn (nptr, x+c8*h, dopRecPut(&R), k8);
-      dopStage6(n, dopRecAt(&R), y, h, a91, k1, a94, k4, a95, k5, a96, k6, a97, k7, a98, k8);
-      fcn (nptr, x+c9*h, dopRecPut(&R), k9);
-      dopStage7(n, dopRecAt(&R), y, h, a101, k1, a104, k4, a105, k5, a106, k6, a107, k7,
+      dopStage1(n, yy1, y, h, a21, k1);
+      fcn (nptr, x+c2*h, yy1, k2);
+      dopStage2(n, yy1, y, h, a31, k1, a32, k2);
+      fcn (nptr, x+c3*h, yy1, k3);
+      dopStage2(n, yy1, y, h, a41, k1, a43, k3);
+      fcn (nptr, x+c4*h, yy1, k4);
+      dopStage3(n, yy1, y, h, a51, k1, a53, k3, a54, k4);
+      fcn (nptr, x+c5*h, yy1, k5);
+      dopStage3(n, yy1, y, h, a61, k1, a64, k4, a65, k5);
+      fcn (nptr, x+c6*h, yy1, k6);
+      dopStage4(n, yy1, y, h, a71, k1, a74, k4, a75, k5, a76, k6);
+      fcn (nptr, x+c7*h, yy1, k7);
+      dopStage5(n, yy1, y, h, a81, k1, a84, k4, a85, k5, a86, k6, a87, k7);
+      fcn (nptr, x+c8*h, yy1, k8);
+      dopStage6(n, yy1, y, h, a91, k1, a94, k4, a95, k5, a96, k6, a97, k7, a98, k8);
+      fcn (nptr, x+c9*h, yy1, k9);
+      dopStage7(n, yy1, y, h, a101, k1, a104, k4, a105, k5, a106, k6, a107, k7,
                 a108, k8, a109, k9);
-      fcn (nptr, x+c10*h, dopRecPut(&R), k10);
-      dopStage8(n, dopRecAt(&R), y, h, a111, k1, a114, k4, a115, k5, a116, k6, a117, k7,
+      fcn (nptr, x+c10*h, yy1, k10);
+      dopStage8(n, yy1, y, h, a111, k1, a114, k4, a115, k5, a116, k6, a117, k7,
                 a118, k8, a119, k9, a1110, k10);
-      fcn (nptr, x+c11*h, dopRecPut(&R), k2);
+      fcn (nptr, x+c11*h, yy1, k2);
       xph = x + h;
-      dopStage9(n, dopRecAt(&R), y, h, a121, k1, a124, k4, a125, k5, a126, k6, a127, k7,
+      dopStage9(n, yy1, y, h, a121, k1, a124, k4, a125, k5, a126, k6, a127, k7,
                 a128, k8, a129, k9, a1210, k10, a1211, k2);
-      fcn (nptr, xph, dopRecPut(&R), k3);
+      fcn (nptr, xph, yy1, k3);
       ctx->nfcn += 11;
       dopStageSol(n, k4, k5, y, h, b1, k1, b6, k6, b7, k7, b8, k8, b9, k9,
                   b10, k10, b11, k2, b12, k3);
@@ -735,7 +715,6 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
       if (err <= 1.0)
         {
           /* step accepted */
-          if (rec) rxStepRecAccept (rec, x, h);
 
           facold = max_d (err, 1.0E-4);
           ctx->naccpt++;
@@ -753,7 +732,7 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
                 {
                   sqr = k4[i] - k3[i];
                   stnum += sqr*sqr;
-                  sqr = k5[i] - R.ys[i];
+                  sqr = k5[i] - yy1[i];
                   stden += sqr*sqr;
                 }
               if (stden > 0.0)
@@ -1179,12 +1158,9 @@ int dop853Next
     }
   else
     {
-      void *rec = rxStepRecHandle ();
-      rxStepRecSegBegin (rec, x, y, n);
       idid = dopcor (&ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout,
                      solout, iout, nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont,
                      stiffState);
-      rxStepRecSegEnd (rec, xend, y, n, idid > 0);
       if (hNext != NULL && idid > 0) *hNext = fmax(fabs(ctx.hout), fabs(ctx.hcut));
       R_Free (ctx.yy1);
       if (ctx.indir)

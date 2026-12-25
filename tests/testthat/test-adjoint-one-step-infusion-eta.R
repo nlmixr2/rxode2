@@ -4,8 +4,6 @@ rxTest({
   test_that("an eta in alag() or f() of an infusion, alone or next to one in the rate or duration: the one-step engines equal Richardson differences of a tight liblsoda solve", {
     skip_on_cran()
     withr::local_options(rxode2.useLinCmt = FALSE)
-    .old <- .rxOneStepCtl(NULL)
-    withr::defer(.rxOneStepCtl(.old))
     .lin <- "cl <- exp(tcl); v <- exp(tv)\n d/dt(cent) <- -cl / v * cent\n"
     .nl <- "d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)\n"
     .p0 <- c(
@@ -68,7 +66,6 @@ rxTest({
       )
     )
     for (.m in c("dop853s", "ros4s", "radauiia5s")) {
-      .rxOneStepCtl(1L)
       for (.n in names(.cases)) {
         .c <- .cases[[.n]]
         .ev <- (if (.c[[6]] == "single") {

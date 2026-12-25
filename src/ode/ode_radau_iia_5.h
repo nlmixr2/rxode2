@@ -49,14 +49,6 @@ class OdeRadauIIA5 : public OdeAdaptive, private OdeIRK {
         //!returns a pointer to the solver's Newton system object
         NewtonRadauIIA5 *get_newton () { return(newton_); }
 
-        //!the first nq states of the stage arguments of the step just taken (stage i: y0 + dt sum_j a_ij k_j); y0 comes
-        //!in the first nq values of out, so the first stage is written last
-        void stage_states (double dt, int nq, double *out) const {
-            for (int i=nk_-1; i>=0; i--)
-                for (int m=0; m<nq; m++)
-                    out[i*nq+m] = out[m] + dt*(a[i][0]*k_[0][m] + a[i][1]*k_[1][m] + a[i][2]*k_[2][m]);
-        }
-
     protected:
         double **a;
         double *b;

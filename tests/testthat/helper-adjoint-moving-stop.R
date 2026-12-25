@@ -48,8 +48,6 @@
 }
 # the seeded gradients (cover sets x parameters) of one sweep with the small-block reversal on
 .movingStopGrad <- function(x, ev, p0, covs, method) {
-  .old <- .rxOneStepCtl(1L)
-  on.exit(.rxOneStepCtl(.old))
   .r <- .rxAdjointSeeded(
     x$model,
     p0,

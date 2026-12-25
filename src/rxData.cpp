@@ -4905,7 +4905,6 @@ static inline double rxHmaxMean(double mean, double ss, double n, double hmaxSd)
   return mean + hmaxSd*sqrt(ss/(n-1));
 }
 
-double rxHmaxUserG = 0.0;   // the hmax the user gave, 0 when it is taken from the data (ros4s, rk4s.cpp)
 // A computed hmax (hmax=NA or NULL) comes from the observation spacing, which
 // can be far smaller than the longest stretch a solve covers in one call (a
 // record gap or a steady-state interval); keep the cap from spending more than
@@ -4991,7 +4990,6 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
-    rxHmaxUserG = hmax0;
     DataFrame dataf = as<DataFrame>(ev1);
     CharacterVector dfNames = dataf.names();
     int dfN = dfNames.size();

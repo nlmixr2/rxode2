@@ -53,7 +53,6 @@ extern "C" {
 #include "rxode2_df.h"
 }
 #include "par_solve.h"
-#include "rxStepRec.h"
 #include "tte.h"
 #include "cross.h"
 #include "crossModel.h"
@@ -233,7 +232,7 @@ static inline void rxParSubjectFailed(rx_solving_options_ind *ind, rx_solving_op
 // Test hook (rxTestParFail): 1 = every lsoda_prepare() fails, 2 = it throws a
 // std::bad_alloc, 3 = it calls the recorder _rxTestSolveErrHook() bound and the
 // solve goes on, 4 = every subject in RX_PAR_SUBJECT() throws a std::bad_alloc,
-// 5 = as 4, and a GPU timeline launch fails too, 6 = rxStepRecClose() throws.
+// 5 = as 4, and a GPU timeline launch fails too.
 static int rxTestParFailMode = 0;
 extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
@@ -9998,41 +9997,6 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
                           rxGenericCvodeRhs, (void *)neq, lin);
 }
 
-// the key of a subject's solve: sizes, parameters (no covariates) and tolerances (lsoda_adjoint.cpp)
-void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
-                   const rx_solving_options_ind *ind);
-// est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with
-// a steady-state, reset or compartment-off record keeps none: its reversal solves its own intervals.  Replace and
-// multiply records are kept (the replay compares each interval's start state)
-extern double rxHmaxUserG;   // (rxData.cpp)
-static bool rxStepRecEvents(rx_solving_options_ind *ind) {
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    const int ev = getEvid(ind, ind->ix[i]);
-    if (!isDose(ev)) continue;
-    int wh, cmt, wh100, whI, wh0; getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
-    if (wh0 > EVID0_REGULAR || wh100 != 0) return false;
-  }
-  return true;
-}
-static void rxStepRecOpen(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff,
-                          int method) {
-  const int nq = rxStepRecWant();
-  if (method == RX_STEP_REC_DOP853 && op->stiff != 0) return;   // (ind_dop0() also runs other methods)
-  // (dense steps do not end at the observations; ros4 has no hmax, which the reversal's own solve respects)
-  if (method == RX_STEP_REC_ROS4 && (op->useDense || rxHmaxUserG > 0.0)) return;
-  if (nq <= 0 || op->stiff2 > 0 || op->hasDelay || rxTteN() + rxCrossN() > 0 ||   // (rewound sub-intervals)
-      nq > eff - op->numLin - op->numLinSens - op->numLinCarry || !rxStepRecEvents(ind)) return;
-  std::vector<double> key;
-  rxAdjSolveKey(key, rx, op, ind);
-  rxStepRecBegin(nq, method == RX_STEP_REC_DOP853 ? 12 : method == RX_STEP_REC_ROS4 ? 6 : 3);
-  rxStepRecKey(rxStepRecHandle(), method, key.data(), (int)key.size());
-}
-// ... the subject's solve is over: its record is kept when the solve succeeded
-static void rxStepRecClose(int solveid, const rx_solving_options_ind *ind, int badSolve) {
-  // (test hook: a throw with the record open)
-  if (rxTestParFailMode == 6 && rxStepRecHandle() != NULL) throw std::bad_alloc();
-  rxStepRecEnd(solveid, !badSolve && ind->rc[0] >= 0 && ind->err == 0);
-}
 extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                          t_dydt c_dydt,
                          t_update_inis u_inis) {
@@ -10105,8 +10069,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     neq[0] = eff;
     copyLinCmt(neq, ind, op, y);
   };
-  rxStepRecOpen(rx, op, ind, eff, RX_STEP_REC_DOP853);
-  const rxStepRecScope stepRecScope(solveid);
   rxStepKeeper keep; // how each segment starts
   // dop853 restarts after a dose: hinit() already starts near the capped
   // kept step, and growing from the cap costs it more steps than hinit()
@@ -10204,7 +10166,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   }
   _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
-  rxStepRecClose(solveid, ind, localBadSolve);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -12903,6 +12864,7 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
 #define IN_PAR_SOLVE
 #include "rkf78.cpp"
 #include "rk4.cpp"
+#include "rxAdjRest.h"
 #include "rk4s.cpp"
 #include "cvodes_adjoint.cpp"   // CVODES ASA adjoint-sensitivity driver
 #include "lsoda_adjoint.cpp"    // exact discrete-adjoint of liblsoda's multistep map

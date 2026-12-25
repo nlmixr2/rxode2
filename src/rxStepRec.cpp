@@ -11,8 +11,6 @@
 // overwrites it) and hands it to the subject's slot only when another subject's solve ends on the thread, or when the
 // gradient asks (flush); a sequence number lets the latest solve of a subject win when two threads held one.
 // valid is read without the slot mutex (rxStepKeepAsk, rxStepKeepGet from several threads): atomic, set after the swap.
-// Those readers take the rest of a slot unlocked too: the swap never meets them, since what = 3 publishes every pending
-// record before a gradient solve reads one (rxFlushAll) and only a later solve of the same subject makes another.
 // failSeq: the sequence number of the latest failed solve of the subject; a record older than it is never published.
 struct rxStepKeepSlot {
   std::atomic<bool> valid{false}; bool allow = false, done = false; unsigned long seq = 0, failSeq = 0; rxStepRec rec;
@@ -32,11 +30,6 @@ static std::atomic<unsigned long> rxSeq(0);
 static thread_local rxStepThread *rxTh = NULL;
 static thread_local bool rxRecStash = false;
 static int rxRecNq = 0;   // the adjoint layout's base states (est registers it: rxode2AdjKeepCtl what = 1)
-// The memory the kept records' steps may take together, in KB (rxode2AdjKeepCtl what = 10 sets it, < 0: this default);
-// each subject's record gets an equal share.  A solve that passes its share keeps no record: the reversal solves its
-// intervals.  Not counted: the per-segment states, and each thread's own buffers (the open and the pending record)
-#define RX_STEP_KEEP_KB (1 << 20)
-static int rxKeepKb = RX_STEP_KEEP_KB;
 static void rxPendToSlot(rxStepThread *t);
 // a thread that ends hands its pending record to the subject's slot and frees its buffers (the thread list is not left
 // with a record per worker ever created); a thread's own object with a destructor: RX_TLS_OBJ, and the destructor reads
@@ -103,24 +96,16 @@ void rxStepRecTrialJK(void *h, size_t nJ, size_t nk, double **J, double **k) {
 }
 void rxStepRecAccept(void *h, double t, double dt) {
   rxStepRec *r = (rxStepRec *)h;
-  const size_t sq = (size_t)r->s * (size_t)r->nq;
-  if (r->bad) return;   // (the next trial overwrites this one: the buffers stop growing)
-  if (r->cap != 0 && sizeof(double) * (r->ac + sq + r->jc + r->tj + r->kc + r->tk + 2 * (r->t0.size() + 1)) > r->cap) {
-    r->bad = true;
-    return;
-  }
-  r->ac += sq;
+  r->ac += (size_t)r->s * (size_t)r->nq;
   r->jc += r->tj; r->kc += r->tk; r->tj = r->tk = 0;
   r->t0.push_back(t); r->h.push_back(dt);
 }
 void rxStepRecSegBegin(void *h, double x0, const double *y, int n) {
-  if (h == NULL) return;
   rxStepRec *r = (rxStepRec *)h; r->sx0 = x0; r->sn0 = r->nStep();
   rxMemAssign(adjointSweep, r->sy0, y, y + n);
 }
 void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
   rxStepRec *r = (rxStepRec *)h;
-  if (r == NULL || r->bad) return;   // (not kept: the segments' states stop growing too)
   if (!ok || (r->ny != 0 && r->ny != n) || (int)r->sy0.size() != n) { r->bad = true; return; }
   r->ny = n;
   r->seg.push_back({r->sx0, x1, r->sn0, r->nStep()});
@@ -130,8 +115,6 @@ void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
 void rxStepRecKey(void *h, int method, const double *key, int n) {
   rxStepRec *r = (rxStepRec *)h;
   r->method = method;
-  // (only a solve that keeps its record is given a key)
-  r->cap = std::max<size_t>((size_t)rxKeepKb * 1024 / std::max<size_t>(rxKeepSlots.size(), 1), 1);
   rxMemAssign(adjointSweep, r->key, key, key + n);
 }
 // the subject's solve is over: its record stays on the thread (a failed or empty one is dropped)
@@ -187,7 +170,6 @@ void rxStepKeepCtl(int what, int sub, const int *lay) {
     if (sub >= 0 && sub < (int)rxKeepSlots.size()) rxKeepSlots[(size_t)sub].allow = lay != NULL;
   }
   else if (what == 4) rxKeepDrop(sub);
-  else if (what == 10) rxKeepKb = sub < 0 ? RX_STEP_KEEP_KB : sub;
 }
 // 5 kept, 6 bytes, 7 did the last gradient solve replay
 // (5: asked by the thread that ran the solve; 6: the main thread),
