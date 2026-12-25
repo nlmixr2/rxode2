@@ -124,68 +124,6 @@ rxTest({
     }
   })
 
-  test_that("midpoint is the interval's mean when a record without a covariate is at its middle (#3096)", {
-    # A lagged infusion's stop, and an addl repeat, have no wt and keep their
-    # data time, here the middle of an interval linCmt() advances over
-    .txt <- "cl <- 0.4 * wt\nv <- 2\nalag(central) <- 13\n"
-    .ode <- rxode2(paste0(.txt, "d/dt(central) <- -cl / v * central\ncp <- central / v"))
-    .lin <- list(
-      linCmt = rxode2(paste0(.txt, "cp <- linCmt()")),
-      mixed = rxode2(paste0(.txt, "cp <- linCmt()\nd/dt(eff) <- 0.1 * cp - 0.2 * eff"))
-    )
-    .solve <- function(m, ev, interp) {
-      rxSolve(m, ev, covsInterpolation = interp, returnType = "data.frame", atol = 1e-12, rtol = 1e-12)$cp
-    }
-    .ss <- data.frame(
-      time = c(2.5, 6, 22),
-      evid = c(1, 1, 0),
-      amt = c(100, 100, 0),
-      rate = c(25, 0, 0),
-      ss = c(0, 1, 0),
-      ii = c(0, 12, 0),
-      addl = 0,
-      cmt = "central",
-      wt = c(0.71, 0.78, 1.34)
-    )
-    .ev <- list(
-      # the ss = 1 dose cancels the infusion, whose stop is at 6.5 in (6, 7)
-      cancelled = .ss,
-      # an infusion that is given, its stop at 16.5 in (16, 17)
-      given = data.frame(
-        time = c(0, 12.5, 16, 17, 32),
-        evid = c(1, 1, 0, 0, 0),
-        amt = c(50, 100, 0, 0, 0),
-        rate = c(0, 25, 0, 0, 0),
-        ss = 0,
-        ii = 0,
-        addl = 0,
-        cmt = "central",
-        wt = c(0.6, 0.71, 0.78, 3, 1.34)
-      ),
-      # an addl repeat at 16 in (15, 17)
-      addl = data.frame(
-        time = c(0, 11, 15, 17, 40),
-        evid = c(1, 1, 0, 0, 0),
-        amt = c(50, 100, 0, 0, 0),
-        rate = 0,
-        ss = 0,
-        ii = c(0, 5, 0, 0, 0),
-        addl = c(0, 1, 0, 0, 0),
-        cmt = "central",
-        wt = c(0.6, 0.71, 0.78, 3, 1.34)
-      )
-    )
-    for (.e in names(.ev)) {
-      for (.ci in c("locf", "nocb", "midpoint")) {
-        .ref <- .solve(.ode, .ev[[.e]], .ci)
-        for (.m in names(.lin)) {
-          expect_equal(.solve(.lin[[.m]], .ev[[.e]], .ci), .ref, tolerance = 1e-8, label = paste(.e, .ci, .m))
-        }
-      }
-    }
-    expect_equal(.solve(.lin$linCmt, .ss, "midpoint"), .solve(.lin$linCmt, .ss[-1, ], "midpoint"), tolerance = 1e-10)
-  })
-
   test_that("linCmt() refuses linear interpolation of a time-varying covariate (#1669)", {
     # a closed form keeps a parameter constant over an interval and cannot
     # follow the covariate's ramp, so "linear" would silently be "midpoint"

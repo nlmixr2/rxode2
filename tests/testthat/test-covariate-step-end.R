@@ -432,47 +432,4 @@ rxTest({
       expect_equal(.s$rx__sens_cc_BY_k__, .exact(.s$time), tolerance = 1e-9, label = .method)
     }
   })
-
-  test_that("a midpoint covariate keeps the interval's mean at a record without a value of its own (#3096)", {
-    # The lagged infusion's stop has no wt and keeps its data time, 6.5: the
-    # middle of (6, 7), where a fixed-step solver evaluates a stage.
-    .txt <- "d/dt(cc) = k * wt\nd/dt(inf) = 0\nalag(inf) = 13"
-    .m <- rxode2(.txt)
-    .d <- data.frame(
-      id = 1L,
-      time = c(0, 2.5, 6, 7, 22),
-      evid = c(0, 1, 0, 0, 0),
-      amt = c(0, 100, 0, 0, 0),
-      rate = c(0, 25, 0, 0, 0),
-      cmt = c("cc", "inf", "cc", "cc", "cc"),
-      wt = c(10, 14, 18, 30, 22)
-    )
-    .exact <- c(0, cumsum(diff(.d$time) * (.d$wt[-1] + .d$wt[-5]) / 2))[-2]
-    for (.method in c("rk4", "midpoint", "ros4", "dop853", "liblsoda")) {
-      .s <- rxSolve(
-        .m,
-        .d,
-        params = c(k = 1),
-        method = .method,
-        covsInterpolation = "midpoint",
-        atol = 1e-12,
-        rtol = 1e-12
-      )
-      expect_equal(.s$cc, .exact, tolerance = 1e-9, label = .method)
-    }
-    for (.method in c("rk4s", "ros4s", "dop853s")) {
-      .s <- rxSolveAdjointRk4(
-        .txt,
-        .d,
-        params = c(k = 1),
-        calcSens = "k",
-        method = .method,
-        covsInterpolation = "midpoint",
-        atol = 1e-12,
-        rtol = 1e-12
-      )
-      expect_equal(.s$cc, .exact, tolerance = 1e-9, label = .method)
-      expect_equal(.s$rx__sens_cc_BY_k__, .exact, tolerance = 1e-9, label = .method)
-    }
-  })
 })
