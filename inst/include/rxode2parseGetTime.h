@@ -127,12 +127,7 @@ static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from) {
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
-  // a compartment turn-off or turn-on (evid=2) stays at its data time, as in
-  // NONMEM, where ALAG moves doses only
-  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20 ||
-      ind->wh0 == EVID0_OFF || ind->wh0 == EVID0_ONDOSE) {
-    return time;
-  }
+  if (!isLaggedRecord(ind)) return time;
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
   rxReadAt at(ind);
   at.lag();
@@ -239,13 +234,16 @@ static inline int rxSsDoseRec(rx_solving_options_ind *ind, int raw) {
   return (wh0 >= EVID0_SS0 && wh0 <= EVID0_SS2) || wh0 == EVID0_SSINF ? raw : -1;
 }
 
-// Whether that dose (its record: rec) is an infusion with a duration, whose f() is read at its lagged start
-static inline int rxSsInfAtLag(rx_solving_options_ind *ind, int raw, int rec) {
-  int wh, cmt, wh100, whI, wh0, whIr;
+// 0: raw is no infusion; 2: one with a duration of a lagged steady-state dose, whose f() is read at its lagged start
+// (ind->ssFLag); 1: another one
+static inline int rxInfReadKind(rx_solving_options_ind *ind, int raw) {
+  int wh, cmt, wh100, whI, wh0, rec = rxSsDoseRec(ind, raw);
+  if (!isDose(getEvid(ind, raw))) return 0;
   getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
-  getWh(getEvid(ind, rec), &wh, &cmt, &wh100, &whIr, &wh0);
-  return whI == EVIDF_INF_DUR && (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) &&
-    !(ind->rx ? ind->rx : &rx_global)->doseAtRecord;
+  if (whI == EVIDF_NORMAL || whI == EVIDF_REPLACE || whI == EVIDF_MULT) return 0;
+  if (whI != EVIDF_INF_DUR || rec < 0 || (ind->rx ? ind->rx : &rx_global)->doseAtRecord) return 1;
+  getWh(getEvid(ind, rec), &wh, &cmt, &wh100, &whI, &wh0);
+  return wh0 == EVID0_SS0 || wh0 == EVID0_SS20 ? 2 : 1;
 }
 
 // The ind->idx a read at dose record `raw` uses: its sorted position, since a
