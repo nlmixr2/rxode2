@@ -87,13 +87,12 @@ struct rxAdjRecCtx {
 };
 
 extern "C" void rxAdjCovAtRecord(int on);
-// Reads the derivatives of f(), alag(), rate() and dur() as the solve reads these for the record in place i (newind
-// ni), while it lives: every adjoint uses this one, so that a dose has its own covariates also next to another record
-// of its time
+// Reads the derivatives of f(), alag(), rate() and dur() as the solve reads these for the record in place i, while
+// it lives: every adjoint uses this one, so that a dose has its own covariates also next to another record of its time
 struct rxAdjReadAt {
   rx_solving_options_ind *ind; const int idx, newind;
-  rxAdjReadAt(rx_solving_options_ind *ind_, int i, int ni) : ind(ind_), idx(ind_->idx), newind(ind_->_newind) {
-    ind->idx = i; ind->_newind = ni; rxAdjCovAtRecord(1);
+  rxAdjReadAt(rx_solving_options_ind *ind_, int i) : ind(ind_), idx(ind_->idx), newind(ind_->_newind) {
+    ind->idx = i; ind->_newind = i == (rxNewindFirst(ind) == 2) ? 1 : 2; rxAdjCovAtRecord(1);
   }
   rxAdjReadAt(const rxAdjReadAt &) = delete;
   ~rxAdjReadAt() { rxAdjCovAtRecord(0); ind->idx = idx; ind->_newind = newind; }

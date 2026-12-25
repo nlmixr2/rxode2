@@ -302,11 +302,11 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, A, eff, 0.0);
     std::copy(rec[rec[i].last].z.begin(), rec[rec[i].last].z.end(), A.begin());
   }
-  const double *histOf(int i) const override { return jl.history(jl.R[i].hist); }
+  const double *histOf(int i) const override { return jl.historyOf(i); }
   const double *tab(int i, double, double t, const double *h) override {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
-      const rxAdjReadAt rd(ind, ind->idx, ind->_newind);
+      const rxAdjReadAt rd(ind, ind->idx);
       const rxAdjHistAt hs(ind, h);
       calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;

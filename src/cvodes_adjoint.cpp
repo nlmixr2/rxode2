@@ -374,6 +374,17 @@ static int cvB_bwdTo(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
 }
 
 // Solve one subject: forward primal + record history, then backward per (obs, k).
+// The factor of a multiply just applied at t (among the events ev from n0 on), as the solve read it: with this record in
+// the dose history.  fm: the right-hand side before a replace (factor 0) or multiply, times it (NULL: not kept)
+template <class Ev> static void cvMultFactor(rx_solving_options_ind *ind, std::vector<Ev> &ev, size_t n0, double *fm,
+                                             double t, double *y) {
+  for (size_t e = n0; e < ev.size(); ++e) {
+    Ev &E = ev[e];
+    if (E.type != 5 && E.type != 6) continue;
+    if (E.type == 6) E.factor = getAmt(ind, ind->id, E.cmt, E.raw, t, y);
+    if (fm != NULL) fm[E.cmt] *= E.factor;
+  }
+}
 // abs and cvodesadj reverse no jump of the eta tangents: refuse (and say so) a subject whose tangents move
 static bool rxAdjTanRefused(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, int sensOff) {
   const char *why = rxAdjTanNone(op, ind, nBase, np);
@@ -462,7 +473,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F,
   // or a replace's or multiply's value before F; pre: a multiply's y[cmt]-.
   // w: a type 7's window in infusRec.
-  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1; int rec = -1; };   // (rec: its raw record)
+  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1;
+    int rec = -1; };   // (its raw record)
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
@@ -658,7 +670,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                 cvB_rhs(&fu, xout, yp, fu.DADT.data());
                 std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
               }
-              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, 0.0, seq, _yOff, _raw, yp[_cmt]});
+              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, 0.0, seq, _yOff, _raw, yp[_cmt], -1,
+                                 ind->ix[i]});
             } else if (_whI == 0 && _wh0 != EVID0_PHANTOM && bolusDuals) {   // a phantom dose is not applied
               // additive bolus: record the (lagged) dose time and raw amount so the
               // backward can add the modeled-F dual mu += amt*dF/dtheta*lambda_c and
@@ -667,7 +680,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               rxAdjResize(evY, evY.size() + 2 * nBase);
               cvB_rhs(&fu, xout, yp, fu.DADT.data());   // F(y-), differenced below
               std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
-              evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff});
+              evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff, 0.0, 0.0, -1, ind->ix[i]});
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
               // F*amt (amt, and durMult for dur()) is re-read with R after handleEvid1;
               // a copy over its source's window keeps this read of its own f()
@@ -721,12 +734,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq,
                                !_rxIsInfusionFlg(_whI) && c == _cmt && op->adjDlagOff >= 0});
       }
-      for (size_t e = _ev0; e < evJumps.size(); ++e) {
-        cvEvent &E = evJumps[e];
-        // a multiply's factor as the solve read it, with this record in the dose history (0: a replace)
-        if (E.type == 6) E.factor = getAmt(ind, ind->id, E.cmt, E.raw, xout, yp);
-        if (_dfOff >= 0 && E.type != 0) evY[_dfOff + E.cmt] *= E.factor;
-      }
+      cvMultFactor(ind, evJumps, _ev0, _dfOff < 0 ? NULL : &evY[_dfOff], xout, yp);
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
@@ -745,7 +753,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
         if (_dR != 0.0 && op->adjDlagOff >= 0) {
           if (_yOff < 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
-          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff});
+          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff, 0.0, 0.0, -1, ind->ix[i]});
         }
         if (_dR != 0.0 && op->adjDfOff >= 0 && (_lagRateWhI == EVIDF_INF_RATE || _lagRateWhI == EVIDF_INF_DUR)) {
           // fixed rate/dur: F scales a fixed-dur rate and stretches a fixed-rate window
@@ -784,7 +792,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         CVodeReInit(mem, (sunrealtype)xout, y);
         hist.newSeg(); cvB_record(&hist, &fu, xout, yp);
       }
-      for (size_t e = _ev0; e < evJumps.size(); ++e) evJumps[e].rec = ind->ix[i];
       cxSync(xout, yp);
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
@@ -814,10 +821,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   auto cxEv = [&](const cvEvent &ev) {
     cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
   };
-  const int _first = rxNewindFirst(ind) == 2;
   auto lhsAt = [&](const cvEvent &ev, double t, double *A) {   // the blocks of the modifiers, for its record
-    const int i = ev.rec >= 0 ? getSortedPosition(ind, ev.rec) : ind->idx;
-    const rxAdjReadAt rd(ind, i, i == _first ? 1 : 2);
+    const rxAdjReadAt rd(ind, getSortedPosition(ind, ev.rec));
     calc_lhs(cSub, t, A, ind->lhs);
   };
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);

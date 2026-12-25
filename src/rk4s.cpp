@@ -133,7 +133,8 @@ struct rk4sTan {
   virtual void close(std::vector<double> &mu) = 0;   // the end of the sweep that fills mu
   // an infusion the engine's own records cannot describe is left to the list (false: it has none)
   virtual bool leave() = 0;
-  // the dF block of entry i of the list, as the solve read f() for it, and all blocks (as lhs) at time t: tLand not used
+  // the dF block of entry i of the list, as the solve read f() for it, and all blocks (as lhs) at time t (tLand:
+  // not used)
   virtual const double *F(int i) = 0;
   virtual const double *tab(int i, double tLand, double t, const double *h) = 0;
   virtual const double *histOf(int i) const = 0;   // the dose history it was read with
@@ -597,7 +598,7 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
     rk4sIniOnlyReplace(row, dF, c, np, getDoseIndex(ind, i));
   } else if (whI == EVIDF_MULT) {
     double raw = getDoseIndex(ind, i);
-    const rxAdjReadAt rd(ind, i, ind->_newind);
+    const rxAdjReadAt rd(ind, i);
     double a = getAmt(ind, ind->id, c, raw, t0, getSolve(i));
     rk4sIniOnlyMult(row, dF, c, np, raw, a, (getSolve(i))[c]);
   }
@@ -625,12 +626,12 @@ template <class Ev> static inline void rxAdjJumpPre(std::vector<Ev> &ev, const d
   }
 }
 
-// dF/dp at t0 for the dose duals, as the solve read f() for the record in place i (newind ni)
-static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int i, int ni,
-                                 double t0, int nBase, int np, rxAdjVec &dF) {
+// dF/dp at t0 for the dose duals, as the solve read f() for the record in place i
+static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int i, double t0,
+                                 int nBase, int np, rxAdjVec &dF) {
   if (op->adjDfOff < 0) return;
   std::vector<double> a(rxEffNeq(ind, op), 0.0);
-  const rxAdjReadAt rd(ind, i, ni);
+  const rxAdjReadAt rd(ind, i);
   calc_lhs(cSub, t0, a.data(), ind->lhs);
   rxAdjAssign(dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase * np);
 }
@@ -648,7 +649,6 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
   double t0 = getAllTimes(ind, 0);
   rxAdjVec dx0, dF;
   rk4sIniDx0(op, ind, cSub, rxEffNeq(ind, op), nBase, np, dx0);
-  int first = (rxNewindFirst(ind) == 2);   // slot 0, or 1 after the evid 9 start
   rxAdjVec s(nBase * np, 0.0);
   int nReset = 0;
   auto restart = [&]() {
@@ -669,9 +669,19 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
       continue;
     }
     if (!isDose(ev)) continue;
-    rk4sIniOnlyDf(op, ind, cSub, i, i == first ? 1 : 2, t0, nBase, np, dF);
+    rk4sIniOnlyDf(op, ind, cSub, i, t0, nBase, np, dF);
     rk4sIniOnlyDose(op, ind, i, ev, t0, dF, s, nBase, np);
   }
+}
+
+// F amt of a bolus or multiply applied at t, as the solve read its f(): with this dose in the dose history
+static void rk4sDoseAmt(rx_solving_options_ind *ind, rk4s_dose &d, double t, double *y) {
+  if (d.type == 0) d.amtF = getAmtNoFlag(ind, ind->id, d.cmt, d.amt, t, y);
+  if (d.type == 6) d.amt = getAmtNoFlag(ind, ind->id, d.cmt, d.raw, t, y);
+}
+// the windows opened from n0 on are of the record in place i
+static void rk4sInfusRec(std::vector<rk4s_infus> &infus, size_t n0, int i) {
+  for (size_t w = n0; w < infus.size(); ++w) infus[w].rec = i;
 }
 
 // d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads time or a covariate.
@@ -12672,9 +12682,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
         rk4s_dose &_dq = doseRec[_q];
         if (!ISNA(_dq.jy)) _dq.jy = yp[_dq.cmt] - _dq.jy;
-        // (f() as the solve read it, with this dose in the dose history)
-        if (_dq.type == 0) _dq.amtF = getAmtNoFlag(ind, ind->id, _dq.cmt, _dq.amt, xout, yp);
-        if (_dq.type == 6) _dq.amt = getAmtNoFlag(ind, ind->id, _dq.cmt, _dq.raw, xout, yp);
+        rk4sDoseAmt(ind, _dq, xout, yp);
       }
       if (_lagRec) {
         for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
@@ -12780,7 +12788,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         _lagRateCmt = -1;
       }
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) doseRec[_q].idx = _lagIdx;
-      for (size_t _q = _infN0; _q < infusRec.size(); ++_q) infusRec[_q].rec = _lagIdx;
+      rk4sInfusRec(infusRec, _infN0, _lagIdx);
       tan.after(i, yp, doseRec, _lagN0, rec.nStep());
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);

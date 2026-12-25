@@ -97,7 +97,6 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // ini: a reset's number (rk4sIniDx0())
   struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp;
       int ini = 0, rec = -1; };   // (rec: the place of its record)
-  const int _first = rxNewindFirst(ind) == 2;
   // the events at time t among the first `upTo` records (a reset only when it
   // follows a solved interval, `reset`); yPost is the base state after them
   auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {
@@ -111,7 +110,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
-      const rxAdjReadAt rd(ind, i, i == _first ? 1 : 2);
+      const rxAdjReadAt rd(ind, i);
       if (_wh0 == EVID0_OFF) {
         ev.push_back({11, _cmt, 0.0});
       } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
@@ -131,8 +130,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         _j.amtF = getAmt(ind, ind->id, _cmt, _amt, t, _y.data());
         ev.push_back(_j);
       }
-      if (ev.size() > nev) ev.back().rec = i;
-      if (ev.size() > nev && i < (int)abAdjPre.size()) ev.back().xm = abAdjPre[i];
+      if (ev.size() == nev) continue;
+      ev.back().rec = i;
+      if (i < (int)abAdjPre.size()) ev.back().xm = abAdjPre[i];
     }
     abLinkPost(ev, yPost, nBase);
     rxAdjJumpPre(ev, yPost, nBase);
@@ -246,7 +246,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   const int ini0 = rk4sResetsTo(ind, ind->n_all_times, abAdjCalls[0].t0);   // the last reset before the first interval
   // the dF or dlag block (at off) as the solve read f() or alag() for the record of E
   auto abAt = [&](const abJump &E, double t, const double *yb, int off) -> const double * {
-    const rxAdjReadAt rd(ind, E.rec, E.rec == _first ? 1 : 2);
+    const rxAdjReadAt rd(ind, E.rec);
     const double *fx, *fp; abEval(t, yb, &fx, &fp);
     return &lhs[off];
   };

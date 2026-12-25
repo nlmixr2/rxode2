@@ -352,7 +352,7 @@ struct rxAdjPer {
   double at0 = 0.0;                            // the time in the interval at which a dose lands
   int sh = -1;                                 // the entry of the lag (-1: none)
   bool whole = false, lagged = false;          // the record itself lands later: nothing moves inside; else a dose in it
-  bool now = false;                            // an infusion starts at the record, and its jump is in the state it leaves
+  bool now = false;                            // an infusion starts at the record: its jump is in the state it leaves
   std::vector<Ev> ev;
   rxAdjPer() {}
   // h: a steady-state dose into c in place i, of this kind (-1: a bolus).  stopNow: when an infusion of the regimen
@@ -440,6 +440,7 @@ struct rxAdjRecList {
   bool takes(int i) const { return i >= 0 && i < (int)R.size() && R[i].c >= 0 && (winOk || R[i].per); }
   int ni(int i) const { return i == first ? 1 : 2; }
   const double *history(int h) const { return h < 0 ? NULL : log->hist[h].data(); }
+  const double *historyOf(int i) const { return i < (int)R.size() ? history(R[i].hist) : NULL; }   // (of entry i)
 
   // ---- the records ----
   static int kindOf(int whI) {
@@ -631,7 +632,7 @@ struct rxAdjRecList {
   bool jump(int i, int raw, int c, int whI, bool none = false) {
     if ((whI != 0 && whI != EVIDF_REPLACE && whI != EVIDF_MULT) || (raw >= 0 && getIi(ind, raw) < 0.0)) return true;
     rxAdjRec &r = R[i];
-    const rxAdjReadAt rd(ind, r.src, ni(r.src));
+    const rxAdjReadAt rd(ind, r.src);
     const rxAdjHistAt hs(ind, history(r.hist));
     r.c = c; r.b = none ? 0.0 : getDose(ind, raw); r.lag = true; r.timesX = whI == EVIDF_MULT;
     r.g = whI == 0 ? 1.0 : whI == EVIDF_REPLACE ? 0.0 : getAmt(ind, ind->id, c, r.b, r.t, y.data());
