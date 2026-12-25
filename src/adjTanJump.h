@@ -765,7 +765,8 @@ struct rxAdjRecList {
   }
   // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there.  why
   // is set when it changes in a way that has no derivative.  land: f() is read there; else at tRead, the data time of
-  // the dose, and moves with the dose times that it reads alone; own: it reads that of its own record, which no lag moves
+  // the dose, and moves with the dose times that it reads alone; own: it reads that of its own record, which no lag
+  // moves
   // (i: the record its modifiers are read at, hist: the dose history, t: when the dose lands)
   template <class E> bool landRows(E &eng, int i, int hist, double t, int c, const double *l, std::vector<double> &D,
                                    bool land, double tRead, bool own = false) {
