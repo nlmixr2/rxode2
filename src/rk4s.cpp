@@ -10365,6 +10365,9 @@ static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const doub
   }
   return true;
 }
+// A constant state is a steady state at every time: one of equations that read the time is only what the solve reached.
+// The other time (the first: 0) at which its right-hand side is looked at, for an interval ii
+static inline double rk4sSsOther(double ii) { return 0.61803398874989 * (ii > 0.0 ? ii : 1.0); }
 // X = X B (n x n, row-major)
 static void rk4sSsTimes(std::vector<double> &X, const std::vector<double> &B, int n) {
   std::vector<double> C(X.size(), 0.0);
@@ -10630,14 +10633,18 @@ struct rk4sSsIc {
   // whether the constant state of E is the steady state (J: factored by contFactor)
   bool contNear(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E, const double *J,
                 const int *piv, const std::vector<char> &rest) const {
-    if (E.search.byTol) return true;   // (the number of periods is not fixed: the steady state's derivative)
     if (_rxAdjLagDydt == NULL || E.infCmt < 0 || E.infCmt >= nBase || (int)E.y.size() < nBase) return true;
-    std::vector<double> f(nBase); rxAdjVec wy, wd;
+    std::vector<double> f(nBase), f2(nBase); rxAdjVec wy, wd;
     {
       rk4sSsPathScope sc(ind, effM);
       rk4sNewindScope _ni(ind, E.rec);
       rk4sModelF(ind, cSub, effM, nBase, 0.0, E.steady(), f.data(), wy, wd);
+      rk4sModelF(ind, cSub, effM, nBase, rk4sSsOther(E.pr.per.ii), E.steady(), f2.data(), wy, wd);
     }
+    for (int i = 0; i < nBase; ++i) f2[i] = rest[i] ? 0.0 : f2[i] - f[i];
+    luSolve(J, nBase, piv, f2.data());
+    if (!rk4sSsNear(op, E.steady(), f2.data(), nBase)) return false;
+    if (E.search.byTol) return true;   // (the number of periods is not fixed: the steady state's derivative)
     f[E.infCmt] += E.search.rate;
     for (int i = 0; i < nBase; ++i) if (rest[i]) f[i] = 0.0;
     luSolve(J, nBase, piv, f.data());

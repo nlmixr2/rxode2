@@ -4356,7 +4356,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsSsSnap &S = *R.snap;
         if (R.near != 0 || S.cmt < 0 || S.cmt >= nBase) return R.near >= 0;
         const std::vector<double> &Y0 = R.y0.empty() ? S.y0 : R.y0;
-        std::vector<double> y(Y0.begin(), Y0.begin() + nBase), f(eff, 0.0), res(n, 0.0);
+        std::vector<double> y(Y0.begin(), Y0.begin() + nBase), f(eff, 0.0), f2(eff, 0.0), res(n, 0.0);
         rxMemResize(adjointSweep, y, eff, 0.0);
         int neq2[2] = {eff, cSub};
         {
@@ -4364,10 +4364,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           rk4s_rec at; at.ni = S.ni; at.ssT = S.t; at.ssIdx = S.idx;
           const lsSsScope _ni(ind, at, sp);
           c_dydt(neq2, 0.0, y.data(), f.data());
+          c_dydt(neq2, rk4sSsOther(R.per.ii), y.data(), f2.data());
         }
+        for (int i = 0; i < n; ++i) if (!R.rest[i]) res[i] = f2[xk.st[i]] - f[xk.st[i]];
+        const bool still = ssNearBy(R, R.MiS.data(), res);   // (at that time too)
         f[S.cmt] += S.search.rate;
         for (int i = 0; i < n; ++i) if (!R.rest[i]) res[i] = f[xk.st[i]];
-        R.near = S.search.byTol || ssNearBy(R, R.MiS.data(), res) ? 1 : -1;
+        R.near = still && (S.search.byTol || ssNearBy(R, R.MiS.data(), res)) ? 1 : -1;
         return R.near > 0;
       };
       // The sum over the period at Y_ss does not end: (I - M)^-1 when that exists (rk4sSsIc::exactRows)
