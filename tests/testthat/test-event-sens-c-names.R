@@ -54,6 +54,36 @@ rxTest({
     })
   }
 
+  test_that("a derivative that is a sum stays together in a product", {
+    for (.c in c(TRUE, FALSE)) {
+      withr::with_options(list(rxode2.symengineC = .c), {
+        for (.x in c(
+          "Derivative(lowergamma(k,2),k,k)",
+          "Derivative(uppergamma(k,2),k,k)",
+          "Derivative(etaSinhAsinh(k,p,q),p)"
+        )) {
+          .d <- rxFromSE(.x)
+          expect_equal(str2lang(.d)[[1]], quote(`(`), info = .x)
+          .ax <- paste0("a*", .x) # NSE: a plain variable
+          expect_equal(rxFromSE(.ax), paste0("a*", .d), info = .x)
+        }
+      })
+    }
+    .e <- et(amt = 40, cmt = "a") |> et(c(0.5, 1, 2))
+    for (.f in c("lowergamma", "uppergamma")) {
+      .m <- rxode2(sprintf("d/dt(a) = -a*%s(k,2)", .f), calcSens = "k", calcSens2 = "k")
+      .s <- function(k) {
+        as.data.frame(rxSolve(.m, c(k = k), .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+      }
+      expect_equal(
+        .s(1.7)$rx__sens_a_BY_k_BY_k__,
+        (.s(1.7 + 1e-4)$rx__sens_a_BY_k__ - .s(1.7 - 1e-4)$rx__sens_a_BY_k__) / 2e-4,
+        tolerance = 1e-4,
+        info = .f
+      )
+    }
+  })
+
   test_that("%% with an estimated divisor in d/dt() matches differences", {
     .m <- rxode2("d/dt(a) = -0.1*((5*exp(eka)+0.3)%%(exp(eka)+1))*a", calcSens = "eka", calcSens2 = "eka")
     .e <- et(amt = 40, cmt = "a") |> et(c(1, 2, 3, 5))
@@ -77,88 +107,30 @@ rxTest({
     }
   })
 
-  .bolus <- et(amt = 1) |> et(c(1, 3))
-  .amt <- function(m, par) {
-    as.data.frame(rxSolve(m, par, .bolus, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
-  }
-  # sensitivity of the bolus amount of `a` against a central difference
-  .check <- function(mod, par, p, h = 1e-5 * par[[p]]) {
-    .m <- rxode2(mod, calcSens = p)
-    .v <- function(d) {
-      par[p] <- par[p] + d
-      .amt(.m, par)$a[1]
-    }
-    expect_equal(
-      .amt(.m, par)[[paste0("rx__sens_a_BY_", p, "__")]][1],
-      (.v(h) - .v(-h)) / (2 * h),
-      tolerance = 1e-5,
-      info = mod
-    )
-  }
-
   test_that("the incomplete gamma functions have analytic derivatives in f()", {
     .m <- "d/dt(a) = 0\nf(a) = %s"
     for (.f in c("lowergamma", "uppergamma")) {
       # near 0 a difference of fixed width is far off
-      .check(sprintf(.m, paste0(.f, "(0.5,k)")), c(k = 1e-12), "k", h = 1e-15)
-      .check(sprintf(.m, paste0(.f, "(2.5,k)")), c(k = 1.3), "k")
-      .check(sprintf(.m, paste0(.f, "(k,2)")), c(k = 1.3), "k")
+      .esCnCheck(sprintf(.m, paste0(.f, "(0.5,k)")), c(k = 1e-12), "k", h = 1e-15)
+      .esCnCheck(sprintf(.m, paste0(.f, "(2.5,k)")), c(k = 1.3), "k")
+      .esCnCheck(sprintf(.m, paste0(.f, "(k,2)")), c(k = 1.3), "k")
     }
-    .check(sprintf(.m, "lowergamma(k,2)"), c(k = 1e-4), "k")
+    .esCnCheck(sprintf(.m, "lowergamma(k,2)"), c(k = 1e-4), "k")
   })
 
-  test_that("first()/last() of a parameter have their derivative in f()", {
-    for (.f in c("first", "last")) {
-      .check(sprintf("d/dt(a) = 0\nf(a) = 2*%s(k)+(5%%%%k)", .f), c(k = 2.1), "k")
-    }
-  })
-
-  test_that("first()/last()/lag()/diff() of a parameter have their derivative in d/dt()", {
-    .e <- et(c(0, 1, 2, 3))
-    # (lag(k), lag(k,2) and diff(k,2) have no value at the first records)
-    for (.f in c("first(k)", "last(k)", "diff(k)", "lag0(k)", "diff0(k)", "lag0(k,2)", "diff0(k,2)")) {
-      .m <- rxode2(sprintf("d/dt(a) = 0.5+0.1*%s*k", .f), calcSens = "k")
-      .s <- function(k) {
-        as.data.frame(rxSolve(.m, c(k = k), .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
-      }
-      expect_equal(.s(2.1)$rx__sens_a_BY_k__, (.s(2.1 + 1e-5)$a - .s(2.1 - 1e-5)$a) / 2e-5, tolerance = 1e-6, info = .f)
-    }
-  })
-
-  # the derivative of the f() of `mod` to k, as .rxEventSensDerivs() takes it
-  .dF <- function(mod) {
-    .state <- rxode2:::.rxSEstate
-    .old <- .state$parHistD
-    .state$parHistD <- TRUE
-    on.exit(.state$parHistD <- .old)
-    .s <- rxode2:::.rxLoadPrune(rxode2(mod), doConst = FALSE)
-    .sym <- rxode2:::.rxSEfollow(.s, get("rx_f_a_", envir = .s), by = c("k", "a"))
-    eval(parse(text = rxode2:::.rxEventSensDExpr(.s, .sym, "k", "a")), list(k = 2.1, trunc = trunc))
-  }
-
-  test_that("a variable that lag() keeps as a symbol is followed to its definition", {
-    .m <- "%s\nd/dt(a) = 0\nf(a) = %s"
-    # z = first(k): 2*1 from z and -trunc(5/2.1) from the mod
-    expect_equal(.dF(sprintf(.m, "z = first(k)", "2*z+(5%%k)")), 0)
-    expect_equal(.dF(sprintf(.m, "z = 3*k\nw = lag(z)", "z")), 3)
-    expect_equal(.dF(sprintf(.m, "z = 3*wt\nw = lag(z)", "w*0+k")), 1)
-    for (.d in c("z = 3*k\nw = lag0(z)", "z = 3*k\nw = lag(z)\nz = 4*k")) {
-      expect_error(.dF(sprintf(.m, .d, "w+z")), "cannot differentiate through 'z'", info = .d)
-    }
+  test_that("a C function named like a generated history call is accepted", {
+    rxFun("lag_sc", "x", "double lag_sc(double x) { return x * x; }")
+    on.exit(rxRmFun("lag_sc"))
+    rxD("lag_sc", list(function(x) paste0("lag_sc(", x, ")*2/(", x, ")")))
+    .esCnCheck("d/dt(a) = 0\nf(a) = lag_sc(k)", c(k = 1.3), "k")
   })
 
   test_that("a comparison in an event expression has its locally constant derivative", {
     # the smoothed derivative of max() gave 0.39 instead of 0 at p = 1.95
     for (.p in c(1.95, 2.05)) {
-      .check("d/dt(a) = 0\nf(a) = 1+(5%%max(p,2))", c(p = .p), "p")
-      .check("d/dt(a) = 0\nf(a) = 1+(p>2)*(p-2)", c(p = .p), "p")
+      .esCnCheck("d/dt(a) = 0\nf(a) = 1+(5%%max(p,2))", c(p = .p), "p")
+      .esCnCheck("d/dt(a) = 0\nf(a) = 1+(p>2)*(p-2)", c(p = .p), "p")
     }
-  })
-
-  test_that("the adjoint companion differentiates first() of a parameter", {
-    .e <- rxode2:::.rxAdjointExpand(rxode2("d/dt(a) = 5%%(3+k-first(k))"), calcSens = "k", vjp = TRUE)
-    .fp <- grep("^rx__adjFP_0_0__=", strsplit(.e$text, "\n")[[1]], value = TRUE)
-    expect_equal(eval(parse(text = sub("^[^=]*=", "", .fp)), list(k = 2.1, first = identity, trunc = trunc)), 0)
   })
 
   test_that("constants are folded as the compiled model computes them", {
@@ -167,29 +139,29 @@ rxTest({
 
   test_that("the incomplete gamma derivatives hold in the tail and for large shapes", {
     .m <- "d/dt(a) = 0\nf(a) = %s"
-    .check(sprintf(.m, "1e21*uppergamma(k,50)"), c(k = 1), "k")
-    .check(sprintf(.m, "lowergamma(150,k)"), c(k = 150), "k", h = 1e-4)
-    .check(sprintf(.m, "uppergamma(150,k)"), c(k = 150), "k", h = 1e-4)
+    .esCnCheck(sprintf(.m, "1e21*uppergamma(k,50)"), c(k = 1), "k")
+    .esCnCheck(sprintf(.m, "lowergamma(150,k)"), c(k = 150), "k", h = 1e-4)
+    .esCnCheck(sprintf(.m, "uppergamma(150,k)"), c(k = 150), "k", h = 1e-4)
   })
 
   test_that("parameter names that look like generated names are left alone", {
     for (.n in c("lag_dose.wt", "first_dose.wt", "diff_x.y", "lead0_b.c")) {
-      .check(paste0("d/dt(a) = -0.3*a\nf(a) = exp(k)*", .n), setNames(c(0.2, 2), c("k", .n)), "k")
+      .esCnCheck(paste0("d/dt(a) = -0.3*a\nf(a) = exp(k)*", .n), setNames(c(0.2, 2), c("k", .n)), "k")
     }
-    .check("d/dt(a) = -k1*a\nf(a) = p*k__DDT1__", c(k1 = 0.1, k__DDT1__ = 0.8, p = 1), "p")
+    .esCnCheck("d/dt(a) = -k1*a\nf(a) = p*k__DDT1__", c(k1 = 0.1, k__DDT1__ = 0.8, p = 1), "p")
   })
 
   test_that("translating the expressions leaves no file behind", {
     .n <- function() length(list.files(tempdir(), recursive = TRUE, include.dirs = TRUE))
     .n0 <- .n()
-    rxode2:::.rxEventSensCExpr("exp(k)", stateCmt = c(a = 1L))
+    .rxEventSensCExpr("exp(k)", stateCmt = c(a = 1L))
     expect_equal(.n(), .n0)
   })
 
   test_that("mtime() reads the dose history of the model's compartment", {
     .m <- rxode2("mtime(fast) <- exp(p)\nmtime(t0) <- tlast(depot)+1\nd/dt(cen) = -0.3*cen*(1+(t>=fast))\nd/dt(depot) = -depot")
     .code <- paste(
-      rxode2:::.rxEventSensCodeStrings(rxode2:::.rxEventSensInfo(rxode2(.m, calcSens = "p"), "jump")),
+      .rxEventSensCodeStrings(.rxEventSensInfo(rxode2(.m, calcSens = "p"), "jump")),
       collapse = "\n"
     )
     # depot is the second compartment

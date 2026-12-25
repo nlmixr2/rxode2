@@ -1112,15 +1112,19 @@
       call. = FALSE
     )
   }
-  .moves <- function(v) {
+  # rx_lagv1_z, rx_diffv1_z: an earlier value of z, or the diff() of one
+  .snapRe <- "^rx_(lag|lead|diff)0?v[0-9]+_"
+  .moves <- function(v, seen = character(0)) {
+    .seen <- c(seen, v)
     any(vapply(
       .def[names(.def) == v],
       function(d) {
-        .free <- .rxEventSensFreeSyms(symengine::S(d))
+        .basic <- get0(d, envir = model, inherits = FALSE)
+        .free <- .rxEventSensFreeSyms(.basic)
         # a definition through other kept variables moves with what they move with
-        .kept <- setdiff(intersect(.free, names(.def)), v)
+        .kept <- setdiff(intersect(sub(.snapRe, "", .free), names(.def)), .seen)
         length(if (is.null(by)) setdiff(.free, "t") else intersect(.free, by)) > 0L ||
-          any(vapply(.kept, .moves, logical(1)))
+          any(vapply(.kept, .moves, logical(1), seen = .seen))
       },
       logical(1)
     ))
@@ -1130,31 +1134,52 @@
   .checkHist <- function(sym) {
     .txt <- as.character(sym)
     for (.v in unique(sub(".*\\(", "", unlist(regmatches(.txt, gregexpr(.re, .txt, perl = TRUE)))))) {
+      .v <- sub(.snapRe, "", .v)
       if (.v %in% names(.def) && .moves(.v)) .no(.v)
     }
   }
-  for (.i in seq_len(length(.def) + 1L)) {
+  # lag(z) reads z by name: such calls are set aside while z is replaced
+  .hist <- character(0)
+  .histCall <- function(txt) {
+    .fn <- symengine::Function(sub("\\(.*", "", txt))
+    .arg <- trimws(strsplit(sub("^[^(]*\\((.*)\\)$", "\\1", txt), ",", fixed = TRUE)[[1]])
+    if (length(.arg) == 1L) {
+      return(.fn(symengine::Symbol(.arg)))
+    }
+    .fn(symengine::Symbol(.arg[1]), symengine::S(.arg[2]))
+  }
+  .hideHist <- function(sym) {
+    .txt <- as.character(sym)
+    .calls <- unique(unlist(regmatches(.txt, gregexpr(paste0(.re, "(, *-?[0-9.]+)?\\)"), .txt, perl = TRUE))))
+    .hist <<- unique(c(.hist, .calls))
+    for (.c in .calls) {
+      sym <- symengine::subs(sym, .histCall(.c), symengine::Symbol(paste0("rx__hist", match(.c, .hist), "__")))
+    }
+    sym
+  }
+  # the last definition first: it reads only earlier ones, so each is replaced once
+  .done <- character(0)
+  repeat {
     .checkHist(sym)
+    sym <- .hideHist(sym)
     .free <- .rxEventSensFreeSyms(sym)
-    .z <- intersect(.free, names(.def))
-    .snap <- grep("^rx_(lag|lead|diff)0?v[0-9]+_", .free, value = TRUE)
-    if (length(.snap) > 0L) {
-      .v <- sub("^rx_(lag|lead|diff)0?v[0-9]+_", "", .snap[1])
+    for (.v in c(sub(.snapRe, "", grep(.snapRe, .free, value = TRUE)), intersect(.free, .done))) {
       if (.moves(.v)) .no(.v)
     }
+    .z <- setdiff(names(.def)[names(.def) %in% .free], .done)
     if (length(.z) == 0L) {
       break
     }
-    .z <- .z[1]
-    if (sum(names(.def) == .z) > 1L || .i > length(.def)) {
-      if (.moves(.z)) {
-        .no(.z)
-      }
-      break
+    .z <- .z[length(.z)]
+    .done <- c(.done, .z)
+    if (sum(names(.def) == .z) == 1L) {
+      .basic <- get0(.def[[.z]], envir = model, inherits = FALSE)
+      sym <- symengine::subs(sym, symengine::Symbol(.z), .basic)
     }
-    sym <- symengine::subs(sym, symengine::Symbol(.z), symengine::S(.def[[.z]]))
   }
-  .checkHist(sym)
+  for (.i in seq_along(.hist)) {
+    sym <- symengine::subs(sym, symengine::Symbol(paste0("rx__hist", .i, "__")), .histCall(.hist[.i]))
+  }
   sym
 }
 
@@ -2600,9 +2625,9 @@
     .fail("the R user function '", .udf[1], "()'; give it C code with rxFun()")
   }
   .rec <- "(?<![A-Za-z0-9_.])(lag0?|lead0?|diff0?|first|last)_[A-Za-z0-9_]+"
-  # a variable of the expression is not such a call; the parser writes its dots
-  # as _DoT_
-  .vars <- unlist(regmatches(.u, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*+(?!\\s*\\()", .u, perl = TRUE)))
+  # a name in the expression itself (a variable, a rxFun() function) is not such a
+  # call; the parser writes its dots as _DoT_
+  .vars <- unlist(regmatches(.u, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .u)))
   .new <- setdiff(
     unlist(regmatches(.ret, gregexpr(.rec, .ret, perl = TRUE))),
     gsub(".", "_DoT_", .vars, fixed = TRUE)

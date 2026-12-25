@@ -384,6 +384,16 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   .rxSElocallyConstant
 )
 
+## Parenthesize a sum or difference: a derivative's text is pasted into the
+## product (chain rule) around its Derivative() call
+.rxSEgroupSum <- function(txt) {
+  .e <- try(str2lang(txt), silent = TRUE)
+  if (is.call(.e) && length(.e) == 3L && as.character(.e[[1L]])[1] %in% c("+", "-")) {
+    return(paste0("(", txt, ")"))
+  }
+  txt
+}
+
 ## Derivative of lag()/lead()/first()/last()/diff() with respect to their own
 ## argument.  rxFromSE() takes that argument for the current value (which the
 ## other records do not read, so 0); with .rxSEstate$parHistD set (the
@@ -2044,7 +2054,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         # still reads the variable itself, which holds the final value.
         .name <- rxFromSE(.var)
         .rx <- paste0(.name, "=", rxFromSE(.val))
-        .sym <- symengine::S(.var)
+        .sym <- symengine::Symbol(.var)
         .n <- envir$..laggedAssignN[.name]
         if (length(.n) == 1L && !is.na(.n)) {
           .seen <- envir$..laggedAssignSeen
@@ -2054,11 +2064,14 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           if (.i < .n) {
             .snap <- paste0("rx_lagv", .i, "_", .name)
             .rx <- c(.rx, paste0(.snap, "=", .name))
-            .sym <- symengine::S(.snap)
+            .sym <- symengine::Symbol(.snap)
           }
         }
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
-        assign("..laggedDef", c(envir$..laggedDef, stats::setNames(as.character(.val), .var)), envir = envir)
+        # kept as symengine objects: symengine::S() cannot read a dotted name back
+        .defName <- paste0("..laggedDef", length(envir$..laggedDef) + 1L)
+        assign(.defName, if (inherits(.val, "Basic")) .val else symengine::S(.val), envir = envir)
+        assign("..laggedDef", c(envir$..laggedDef, stats::setNames(.defName, .var)), envir = envir)
         .rxSEassign(.var, .sym, envir)
         return(invisible(NULL))
       }
@@ -2314,13 +2327,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   # lag()/lead() reference the previous/next record value of a *variable*, so the
   # variable must stay a symbol.  In a symengine environment the assignment eval
   # (`with(envir, ...)`) would otherwise inline an lhs variable's definition and
-  # break the call, so wrap the variable in symengine::S("var") to keep it a raw
+  # break the call, so wrap the variable in symengine::Symbol("var") to keep it a raw
   # symbol; it round-trips back to the bare name in rxFromSE().
   .vref <- function(v) {
     # .rxSEres(): a variable named like a symengine constant is bound under its
     # rx_SymPy_Res_* name, and S() would read the plain name as the constant;
     # without an environment it must match the bare name's rx_SymPy_Res_*
-    if (isEnv) paste0("symengine::S(\"", .rxSEres(v), "\")") else .rxSEres(v)
+    if (isEnv) paste0("symengine::Symbol(\"", .rxSEres(v), "\")") else .rxSEres(v)
   }
   if (.len == 1L) {
     stop(.fun, "() takes 1-2 arguments")
@@ -5194,7 +5207,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             }
           }
           if (.ok && !is.null(.res)) {
-            return(.res)
+            return(.rxSEgroupSum(.res))
           }
           stop("'Derivative' conversion only takes one function and one argument", call. = FALSE)
         } else {

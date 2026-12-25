@@ -1188,7 +1188,7 @@
     )
   },
   function(eta, eps, delta) {
-    paste0("cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, "))")
+    paste0("(cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, ")))")
   },
   function(eta, eps, delta) {
     paste0("cosh((", delta, ")*asinh(", eta, ")-(", eps, "))*asinh(", eta, ")")

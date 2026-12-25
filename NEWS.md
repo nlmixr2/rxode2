@@ -723,14 +723,19 @@
   (1, and 0 for `diff()`); it was 0, or the model did not build.  A variable that `lag()` keeps as a symbol
   is followed to its definition before an `f()`, `alag()`, `rate()`, `dur()` or `mtime()` expression is
   differentiated; where that has no derivative it is an error.
+- `rxS()` loads `lag()`, `lead()`, `first()`, `last()` and `diff()` of a variable with a dotted name (`lag(z.a)`);
+  it was a parse error.
 - Sensitivities: comparisons in an event expression (also inside `max()`) have their locally constant
   derivative, constants are folded with the model's `round()` and `%%`, the incomplete gamma derivatives
   are right in the upper tail and for large shapes, and the GPU keeps a small shape positive.
 - `rxFromSE()` keeps the operands of `%%` together (`rxMod(x+1,3)` was written as `x+1%%3`).
 
 - `rxS()` no longer swaps the two arguments of `lowergamma()` and `uppergamma()`, so their sensitivities are
-  those of the model.  Their derivatives, and are analytic (`gammapDera()` in the shape, which also
-  works for shapes of `1e-4` and below now), not a finite difference of fixed width.
+  those of the model.  Their derivatives are analytic (`gammapDera()` in the shape, which now also
+  works for shapes of `1e-4` and below), not a finite difference of fixed width.
+
+- `rxFromSE()` parenthesizes a second or higher derivative that is a sum (`lowergamma()` in its shape), and the
+  derivative of `etaSinhAsinh()` to its `eps`; in a product only the first term was multiplied.
 
 - `mtime()` sensitivities read `tlast()`, `dose()`, `podo()` and `tfirst()` of a compartment (they did not
   compile).
