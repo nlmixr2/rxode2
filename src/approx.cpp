@@ -376,8 +376,8 @@ static inline double rxApproxCov(double t, double *y, int is_locf,
 // The time of data record i: a modeled rate/duration stop's is set while solving,
 // so its start's
 static inline double rxDataTime(const rx_solving_options_ind *ind, int i) {
-  return (i > 0 && (isEvidModeledRateStop(ind->evid[i]) || isEvidModeledDurationStop(ind->evid[i]))) ?
-    ind->all_times[i-1] : ind->all_times[i];
+  if (i == 0 || ind->evid[i] < 100) return ind->all_times[i];
+  return ind->all_times[isEvidModeledRateStop(ind->evid[i]) || isEvidModeledDurationStop(ind->evid[i]) ? i-1 : i];
 }
 
 // Covariate k of a subject at time t from its data records in record order and
@@ -1388,8 +1388,8 @@ static inline rxCovAt rxCovAtRec(rxCovAt at, rxCovHow how, int rec) {
 // record).
 static rxCovAt rxCovWhereRecord(const rxCovCall &c, int k, int is_locf, bool timed, rxCovAt at) {
   rx_solving_options_ind *ind = c.ind;
-  int pos = c.idx, rec = c.given;
-  at.t = getAllTimes(ind, rec >= 0 ? rec : ind->ix[pos]);
+  int pos = c.idx, rec = c.given, raw = rec >= 0 ? rec : ind->ix[pos];
+  at.t = getAllTimes(ind, raw);
   if (rec < 0) {
     // an addl repeat's alag() reads a nocb covariate at the dose record it
     // repeats, as NONMEM's ALAG1 does (see getLag())
