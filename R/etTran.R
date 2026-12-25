@@ -218,7 +218,7 @@
     if (tieOrder == "data") {
       d <- d[order(d$ID, d$DATE.TIME), ]
     } else {
-      d <- d[order(d$ID, d$DATE.TIME, -d$EVID), ]
+      d <- d[order(d$ID, d$DATE.TIME, -.etSortEvid(d$EVID)), ]
     }
     d$TIME <- as.vector(unlist(sapply(unique(d$ID), function(id) {
       d0 <- d[d$ID == id, ]

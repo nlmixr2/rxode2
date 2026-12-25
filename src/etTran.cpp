@@ -1270,8 +1270,8 @@ static void etTransRestoreEvidOrder(std::vector<int>& idxOutput, int start, int 
                                     const std::vector<int>& evid,
                                     const IntegerVector& key) {
   auto oldKey = [&](int r) {
-    int m = etTransModeledStopKey(evid[r]);
-    return (m != evid[r] && key[r] == -m) ? -evid[r] : key[r];
+    int s = _rxSortEvid(evid[r]), m = etTransModeledStopKey(s);
+    return (m != s && key[r] == -m) ? -s : key[r];
   };
   std::stable_sort(idxOutput.begin() + start, idxOutput.begin() + end,
                    [&](int a, int b) { return oldKey(a) < oldKey(b); });
@@ -4251,7 +4251,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     } else if (amt[j] == 0){                    \
       ivEvid[j] = NA_INTEGER+2;                 \
     } else {                                    \
-      ivEvid[j] = -etTransModeledStopKey(ivEvid[j]); \
+      ivEvid[j] = -etTransModeledStopKey(_rxSortEvid(ivEvid[j])); \
     }
     for (int j = ivId.size(); j--; ){
       if (!(doseIdSet.find(ivId[j]) == doseIdSet.end())){

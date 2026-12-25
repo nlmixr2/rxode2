@@ -1406,6 +1406,9 @@
   second time (#2551).
 
 ### Event tables
+- `ss = 3` and `ss = 1` records of one time keep their data (or `evid_()` push)
+  order, so the later one gives the steady state.  ODE compartments used to
+  solve the `ss = 1` dose last whatever the order (#3095).
 - `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads
   them everywhere else, which is also how nlmixr2est 7.2.1's `.nmObsRows()` reads
   them: a `NaN` DV is a value, so a record with one and a nonzero AMT stays an
