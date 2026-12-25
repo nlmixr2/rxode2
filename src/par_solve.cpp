@@ -2912,19 +2912,19 @@ struct rxCovSteps {
     pushed = ind->nPushedExtra;
     rxCovJumpTimes(rx, ind, times, jumps, how);
   }
-  bool changes(rx_solve *rx, rx_solving_options_ind *ind, double t) {
+  bool any(rx_solve *rx, rx_solving_options_ind *ind) {
     update(rx, ind);
-    auto j = std::lower_bound(jumps.begin(), jumps.end(), t);
-    return (j != jumps.end() && isSameTime(*j, t)) || (j != jumps.begin() && isSameTime(*(j - 1), t));
+    return !jumps.empty();
   }
 };
 
 // An observation record a solver may step past and interpolate over
 // (isPassObsEs()): not where the right-hand side changes, as it does at every
-// record when d/dt() reads lag()/diff()/..., and where a covariate changes
+// record when d/dt() reads lag()/diff()/....  Such a step also reads past the
+// record, so none is passed when a covariate changes anywhere in the timeline
 static inline bool rxPassObs(rx_solve *rx, rx_solving_options_ind *ind, int i, rxCovSteps &cov) {
   return !rxModelHistRec && isPassObsEs(getEvid(ind, ind->ix[i])) &&
-    !cov.changes(rx, ind, ind->timeThread[ind->ix[i]]);
+    !cov.any(rx, ind);
 }
 
 // A deferred abort of the solve from _rxPushDose(): badSolve = bad, and the

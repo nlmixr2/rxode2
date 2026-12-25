@@ -14,6 +14,7 @@
   directly or through other variables and `if` blocks, stop the solver; one used
   only in the output does not.  A covariate resampled from another subject also
   stops the lsoda family at that subject's data times.
+  With `dense = TRUE`, a subject with such a change is solved record to record.
 
 ## Deprecations
 
