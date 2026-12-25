@@ -285,7 +285,7 @@ struct ros4CompJac {
     rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, y.data(), J.data(), nAll, ind);
     const double eps = C->eps(&x[0], &x[nAll]);
     for (int i = 0; i < n; ++i) y[i] += eps * (x[nAll + i] + C->w[i] * x[i]);
-    const double *Je = eps > 0.0 ? C->jac(C->cSub, t, y.data()) : NULL;
+    const double *Je = eps > 0.0 ? C->jac(t, y.data()) : NULL;
     for (int i = 0; i < nAll; ++i) std::copy(&J[(size_t)i * nAll], &J[(size_t)i * nAll] + nAll, A + (size_t)i * N);
     for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
       const double a = J[(size_t)i * nAll + j], h = Je != NULL ? (Je[(size_t)i * n + j] - a) / eps : 0.0;

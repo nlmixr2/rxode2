@@ -7918,7 +7918,7 @@ struct rk4s_rec {
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear();
     ftOn.clear(); method.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0;
+    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr;
     cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
@@ -8649,16 +8649,17 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
                     int *istate, rx_solving_options *op, rx_solving_options_ind *ind,
                     rxAdjComp *comp);
-static const double *rk4sCompJac(int cSub, double t, double *y) {
-  return rk4sLhsJac(cSub, t, y, op_global.adjFxOff, op_global.adjNbase, &rx_global.subjects[cSub]);
-}
 // The sensitivity of rec's steps for its next interval, from the state y: afresh at the start and where an event may
 // have changed the state.  NULL: nothing is recorded, or a delay() / linCmt() model (d does not hold what they add)
 static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec,
                                   const double *y, double atol, double rtol) {
   if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
-  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) 
-    rec->comp.restart(ind, nRec, y, atol, rtol, rk4sCompJac);
+  if (!rec->comp.jac) {   // (liblsodaadj's periods bring their own)
+    if (op->adjFxOff < 0) return NULL;
+    rec->comp.jac = [ind, nRec](double t, double *u) {
+      return rk4sLhsJac(ind->id, t, u, op_global.adjFxOff, nRec, ind); };
+  }
+  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) rec->comp.restart(ind, nRec, y, atol, rtol);
   return &rec->comp;
 }
 // The interval's steps are ros4's, with the sensitivity in its error test; ros4 writes them (rxStepRec.h).  The step

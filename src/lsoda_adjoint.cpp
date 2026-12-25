@@ -1042,6 +1042,14 @@ struct lsAdjSp {
   }
   static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
 };
+// J for the step control of a recorded steady-state period (rxAdjComp.h), of the companion
+static std::function<const double *(double, double *)> lsCompJac(lsAdjSp &sp, int nBase) {
+  return [&sp, nBase, J = std::vector<double>(), P = std::vector<double>()](double t, double *y) mutable {
+    sp.eval(t, y);
+    sp.dense(J, P, nBase);
+    return (const double *)J.data();
+  };
+}
 
 // ---- pair quadratures ----------------------------------------------------------
 // The second-order tangent of the solve along directions (a, b) obeys the step recursion of a parameter tangent
@@ -2889,6 +2897,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     std::vector<double> y0(ssY0, ssY0 + nBase), ssScr;
     y0.resize(eff, 0.0);
     bool recorded = false; size_t lsSsOnSteps = 0;
+    if (sp.on) lsSsRec.comp.jac = lsCompJac(sp, nBase);
     lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
     rk4sNewindScope _ni(ind, lsSsRec);
     // (a period at rest is no more controlled than the window's steps are: its steps are capped, within a step count)
@@ -3949,6 +3958,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         if ((int)S.y.size() < nBase || prEvBad) return;
         const double *y0 = S.y.data();
         ssPper = (size_t)(sp.gate >= 0 ? sp.gate : sp.nComp) - nBx;   // the states every call evaluates
+        if (sp.on) Q.rec.comp.jac = lsCompJac(sp, nBase);
         Q.rec.ni = S.ni; Q.rec.ssT = S.t; Q.rec.ssIdx = S.idx;   // the ss solve's newind and clock
         if (S.kind == 2) {
           sp.eval(S.t, y0);
