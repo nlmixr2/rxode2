@@ -745,6 +745,23 @@ static inline void esSsReread(rx_solve *rx, rx_solving_options_ind *ind, int i, 
   if (moved > 0) _esMtRefuseBit(ind, op, rxExtErrEsReread);
 }
 
+// whether the record at sorted position j gives the infusion of dose d, running at the record at position i, another
+// rate (the subject stays as it is)
+static inline int modeledRereadDiffers(rx_solve *rx, rx_solving_options_ind *ind, int i, int j, int d, int dataRec,
+                                       int ncmt, double *yp, double *InfusionRate) {
+  const double tNow = ind->timeThread[ind->ix[i]];
+  int on = -1, kind = 0, cmt = -1;
+  double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
+  if (rOld == 0.0 && ind->ix[i] != on && esSsRunning(rx, ind, i, on, tNow, ncmt, &kind, &cmt)) {
+    rOld = -ind->dose[on + 1];
+  }
+  if (rOld == 0.0) return 0;
+  const double dose = ind->dose[on + 1], tOff = ind->all_times[on + 1], rate = InfusionRate[cmt];
+  const int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
+  ind->dose[on + 1] = dose; ind->all_times[on + 1] = tOff; InfusionRate[cmt] = rate;
+  return moved > 0;
+}
+
 // The adjoint keeps the rate of the dose: says so in the list of applied doses when the plain solve would have another
 // one from the record at sorted position i on (the gradient would be that of another solve)
 static inline void adjRereadCheck(rx_solve *rx, rx_solving_options_ind *ind, int i, double *yp, double *InfusionRate) {
@@ -752,19 +769,9 @@ static inline void adjRereadCheck(rx_solve *rx, rx_solving_options_ind *ind, int
   rx_solving_options *op = ind->op ? ind->op : &op_global;
   const int dataRec = rereadDataRecord(ind, ind->ix[i]), ncmt = op->neq + op->extraCmt;
   if (!op->adjoint || (!dataRec && !rx->nonmem)) return;
-  const double tNow = ind->timeThread[ind->ix[i]];
   const int j = rx->nonmem ? rereadNextRecord(ind, i) : i;
-  for (int d = 0; d < ind->ndoses && !ind->applied->missed; ++d) {
-    int on = -1, kind = 0, cmt = -1;
-    double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
-    if (rOld == 0.0 && ind->ix[i] != on && esSsRunning(rx, ind, i, on, tNow, ncmt, &kind, &cmt)) {
-      rOld = -ind->dose[on + 1];
-    }
-    if (rOld == 0.0) continue;
-    const double dose = ind->dose[on + 1], tOff = ind->all_times[on + 1], rate = InfusionRate[cmt];
-    if (modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate) > 0) ind->applied->missed = 2;
-    ind->dose[on + 1] = dose; ind->all_times[on + 1] = tOff; InfusionRate[cmt] = rate;
-  }
+  for (int d = 0; d < ind->ndoses && !ind->applied->missed; ++d)
+    if (modeledRereadDiffers(rx, ind, i, j, d, dataRec, ncmt, yp, InfusionRate)) ind->applied->missed = 2;
 }
 
 // rxode2#1586: a modeled rate or duration is re-read at each data record

@@ -1772,7 +1772,7 @@ static bool lsSs2Same(const lsSsSnap &F, const lsSsSnap &S, int nBase) {
 struct lsSsRecord : rxAdjPerRec {
   rk4sSsIc ic; rk4s_rec rec;
   std::vector<double> xssP, xssJ, MiS; std::vector<char> unread, rest;
-  std::vector<double> iniH;            // the second derivatives of the initial values it starts from (empty: the start's)
+  std::vector<double> iniH;            // the second derivatives of its search's initial values (empty: the start's)
   bool mono = false, cont = false;
   const lsSsSnap *snap = NULL;         // its snapshot (_lsSsAll, _lsSsOld)
   bool path = false;                   // a period of the search from its start (ssPath): it need not close on its state

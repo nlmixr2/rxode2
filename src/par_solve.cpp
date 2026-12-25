@@ -5234,11 +5234,15 @@ static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp,
     _lsSsAll.back() = std::move(S);
   } else _lsSsAll.push_back(std::move(S));
 }
+// the state yp with the jumps of the tangents that are held back until the next step
+static void adjWithPending(const rx_solving_options_ind *ind, const double *yp, int n, std::vector<double> &y) {
+  rxMemAssign(adjointSsState, y, yp, yp + n);
+  if (ind->esHasPending && ind->esPendingJump != NULL) for (int j = 0; j < n; ++j) y[j] += ind->esPendingJump[j];
+}
 // the state after an ss dose without what an ss = 2 dose added to: the period's starting state, with the jumps of the
 // tangents that the solve holds back until its next step
 static inline void lsSsPeak(const rx_solving_options_ind *ind, std::vector<double> &y, const double *yp, int n) {
-  rxMemAssign(adjointSsState, y, yp, yp + n);
-  if (ind->esHasPending && ind->esPendingJump != NULL) for (int j = 0; j < n; ++j) y[j] += ind->esPendingJump[j];
+  adjWithPending(ind, yp, n, y);
   if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) y[j] -= _adjSS2add[j];
 }
 // the snapshot just taken keeps its regimen and its period's start
@@ -6585,9 +6589,8 @@ static void adjSs2AddLag(rx_solving_options_ind *ind, int id, int cmt, int *neq,
                          const std::vector<double> &rate0, double own, const std::vector<double> &ownS, bool fix) {
   if (!fix || rate0.empty() || !_esOn() || dLagEs == NULL || (int)_adjSS2add.size() < neq[0]) return;
   const int n = neq[0], n1 = _rxEsNState * (1 + _rxEsNParam);
-  std::vector<double> y0(yp, yp + n), y, ySs(n);
-  if (ind->esHasPending && ind->esPendingJump != NULL)   // (jumps held back until the next step)
-    for (int j = 0; j < n; ++j) y0[j] += ind->esPendingJump[j];
+  std::vector<double> y0, y, ySs(n);
+  adjWithPending(ind, yp, n, y0);
   // (the second-order terms read the first-order ones of the sum without the lag's: a second pass)
   for (int pass = 0; pass < (n > n1 ? 2 : 1); ++pass) {
     for (int j = 0; pass > 0 && j < n1; ++j) y0[j] -= y[j] - y0[j];
