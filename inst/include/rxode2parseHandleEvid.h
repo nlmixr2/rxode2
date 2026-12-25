@@ -1462,11 +1462,16 @@ static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallb
 // stop is being handled: a rate or duration kept at the dose reads the covariates
 // of the dose record (the stop record's own, filled from its neighbours, can
 // differ with nocb interpolation).  A pushed (extra) dose's start is the extra
-// record before its stop; _ES_NO_POS when there is none.
+// record before its stop, or the armed steady-state dose's own record when
+// handleSS() pushed no start for it; _ES_NO_POS when there is none.
 #define _ES_NO_POS INT_MIN
 static inline int getSortedPosition(rx_solving_options_ind *ind, int raw);
 static inline int _esOnRec(rx_solving_options_ind *ind) {
   if (ind->idx < 0) {
+    if (_esSSRec != INT_MIN) {
+      int start = -2 - ind->idx;  // the extra dose before the stop
+      if (start < _esSSIdx0 || std::signbit(ind->extraDoseDose[start])) return _esSSRec;
+    }
     return (ind->idx < -1 && -1 - ind->idx < ind->extraDoseN[0]) ? ind->idx + 1 : _ES_NO_POS;
   }
   if (ind->idx >= ind->n_all_times) return _ES_NO_POS;
@@ -3896,11 +3901,11 @@ static inline int handle_evid(int evid, int neq,
         _esTF = _esSSFT0;
         _esSSOffDone(&_esSSRateOffCmt);
       }
-      if (_esMine) _esSSStore();
       // second order at the switch (alag, and f() moving the stop)
       // a -0 stop (f() = 0 fixed duration) closes its window too
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
+      if (_esMine) _esSSStore();  // after the window: its stop reads the armed dose's record
       ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }

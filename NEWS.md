@@ -1786,6 +1786,11 @@
   reads `t` or a covariate those of the `alag()` parameters were off (#2299).
   Second and third order of such a dose stop with a solve error that names the
   reason.
+- Second- and third-order forward sensitivities of a steady-state infusion with a
+  modeled `rate()` or `dur()` that follows another steady-state dose now read the
+  covariates of its own dose record.  They read those at the end of the earlier
+  dose's infusion, so they were wrong when a covariate in `rate()`, `dur()` or
+  `f()` changed in between (nlmixr2/nlmixr2est#2590).
 
 ### Expression optimization
 - `rxPrune()`/`.rxPrune()` now parenthesize an operand when operator
