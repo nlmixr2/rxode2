@@ -82,7 +82,7 @@ rxTest({
     .cs <- c("ka", "cl", "v")
     .x <- .rxAdjointExpand(s$txt, .cs, slots = FALSE)
     .m <- rxode2(.x$text)
-    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt"), names(.d))]
+    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt", "wt"), names(.d))]
     if (is.null(.ev$cmt)) {
       .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
     }

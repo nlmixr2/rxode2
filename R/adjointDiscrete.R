@@ -2157,9 +2157,9 @@
 #' the state sits at an equilibrium while its sensitivity does not (eg a dose
 #' with `f() = 0`, or an `ss = 1` infusion whose duration is a multiple of `ii`,
 #' with `f()`), the error control does not see the sensitivity either:
-#' `"liblsodaadj"` and `"ros4s"` solve such a subject a second time with steps
-#' that a small displacement of the state controls, and `"dop853s"` needs a
-#' finite `hmax`; `"radauiia5s"` is not affected.
+#' the methods with an error test (`"liblsodaadj"`, `"ros4s"`, `"dop853s"`, ...)
+#' solve such a subject a second time with steps that a small displacement of
+#' the state controls.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
 #' @param events an rxode2 event table / data set.

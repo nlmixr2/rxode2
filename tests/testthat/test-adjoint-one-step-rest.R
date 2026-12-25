@@ -73,7 +73,14 @@ rxTest({
     )
     .e <- et(amt = 100, cmt = "d", ss = 1, ii = 12) |> et(c(1, 5, 11))
     .p <- c(lka = log(1.35), lcl = log(0.135))
-    .s <- as.data.frame(rxSolve(rxode2(.txt, calcSens = names(.p)), .p, .e, method = "dop853", atol = 1e-11, rtol = 1e-11))
+    .s <- as.data.frame(rxSolve(
+      rxode2(.txt, calcSens = names(.p)),
+      .p,
+      .e,
+      method = "dop853",
+      atol = 1e-11,
+      rtol = 1e-11
+    ))
     for (.m in c("dop853s", "ros4s", "liblsodaadj")) {
       .a <- .solve(.txt, .e, .p, 1e-9, .m)
       expect_equal(.a$c, .s$c, tolerance = 1e-7, label = .m)

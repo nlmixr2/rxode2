@@ -1312,7 +1312,8 @@ static void cgMexpOffRows(int nCol) {
     if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
     if (nCol) {
       sAppend(&sbOut, ") for (int _c = 0; _c < %d; _c++) _mat[_c * %d + __DDT%d__] = 0.0;\n", nCol, nCol, i);
-      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n", i, nCol, i, nCol);
+      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n",
+              i, nCol, i, nCol);
     } else {
       sAppend(&sbOut, ") _matf[__DDT%d__] = 0.0;\n", i);
     }

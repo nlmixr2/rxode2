@@ -297,6 +297,10 @@ struct ros4PairStepper : rxRosenbrock4 {
   }
 };
 
+static inline double ros4FirstStep(double dt0, const rx_solving_options *op, const rx_solving_options_ind *ind) {
+  if (dt0 > 0.0) return dt0;
+  return ind->autoHcur > 0.0 ? ind->autoHcur : op->HMIN > 0.0 ? op->HMIN : 1e-4;
+}
 // One ros4 solve of [xp, xout] from the step *dt0 (0: the default start); *dt0 becomes the step to take next.
 // R != NULL: the states `rest` are at rest and take a displaced companion along
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
@@ -310,8 +314,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
   auto sys = rxRos4System(ind, c_dydt, jac, neq, neqOde);
   if (neqOde > 0) {
       const double atol = ind->atol2[0], rtol = ind->rtol2[0];
-      double dt = (*dt0 > 0.0) ? *dt0 : (ind->autoHcur > 0.0) ? ind->autoHcur
-                  : (op->HMIN > 0.0) ? op->HMIN : 1e-4;
+      double dt = ros4FirstStep(*dt0, op, ind);
       if (xout < *xp) dt = -dt;
       sys.first.xout_ = xout;
       sys.first.sign_ = (dt > 0) ? 1 : -1;

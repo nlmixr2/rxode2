@@ -216,9 +216,21 @@ static void lsKeepLoadInd(const lsKeepSlot &K, const rx_solving_options *op, rx_
   if (ind->on != NULL) for (int i = 0; i < nBase; ++i) ind->on[i] = K.on[(size_t)i];
   if (ind->tlastS != NULL && !K.dose.empty()) lsAdjDoseSet(ind, op->neq + op->extraCmt, K.dose.data());
 }
+// a subject's covariates in a solve's key: a hash (FNV-1a, in two halves, each exact in a double) of every record's
+// values, and how they are interpolated
+static void lsKeyCov(std::vector<double> &key, const rx_solving_options *op, const rx_solving_options_ind *ind) {
+  if (!op->do_par_cov || op->ncov <= 0 || ind->cov_ptr == NULL) return;
+  uint64_t h = 14695981039346656037ULL;
+  for (size_t q = 0; q < (size_t)op->ncov * (size_t)ind->n_all_times_orig; ++q) {
+    uint64_t b; std::memcpy(&b, &ind->cov_ptr[q], sizeof(b));
+    h = (h ^ b) * 1099511628211ULL; h ^= h >> 32;
+  }
+  for (double v : {(double)(h >> 32), (double)(h & 0xffffffffULL), (double)op->is_locf, (double)op->instant_backward})
+    key.push_back(v);
+  for (int k = 0; k < op->ncov; ++k) key.push_back((double)op->par_cov_interp[k]);
+}
 // what makes two solves of a subject the same one: the model, the state counts, the step control, the mixture component,
-// the initial values, the subject's parameters, its covariates (a hash of every record's value, and how they are
-// interpolated) and its effective tolerances (its records and the other rxSolve() options are not compared: they are
+// the initial values, the subject's parameters, its covariates and its effective tolerances (its records and the other rxSolve() options are not compared: they are
 // fixed until the next rxode2AdjKeepCtl(0, ..))
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind) {
@@ -233,17 +245,7 @@ void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_opti
     for (int k = 0; k < op->ncov && !cov; ++k) cov = op->par_cov[k] - 1 == j;
     key.push_back(cov || ind->par_ptr == NULL ? 0.0 : ind->par_ptr[j]);
   }
-  if (op->do_par_cov && op->ncov > 0 && ind->cov_ptr != NULL) {
-    // FNV-1a over the values' bits, in two halves (each exact in a double)
-    uint64_t hc = 14695981039346656037ULL;
-    for (size_t q = 0; q < (size_t)op->ncov * (size_t)ind->n_all_times_orig; ++q) {
-      uint64_t b; std::memcpy(&b, &ind->cov_ptr[q], sizeof(b));
-      hc = (hc ^ b) * 1099511628211ULL; hc ^= hc >> 32;
-    }
-    key.push_back((double)(hc >> 32)); key.push_back((double)(hc & 0xffffffffULL));
-    key.push_back((double)op->is_locf); key.push_back((double)op->instant_backward);
-    for (int k = 0; k < op->ncov; ++k) key.push_back((double)op->par_cov_interp[k]);
-  }
+  lsKeyCov(key, op, ind);
   // the subject's tolerances as iniSubject makes them (its sticky tolFactor)
   for (const double *tol : {op->rtol2, op->atol2}) {
     for (int q = 0; tol != NULL && q < op->neq; ++q) key.push_back(min2(tol[q] * ind->tolFactor, maxAtolRtolFactor));
@@ -2644,7 +2646,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   if (T.probe == NULL && !lsForce && np > 0 && op->numLin == 0 && !op->hasDelay && rxTteN() == 0) {
     const std::vector<int> onv0 = sp.onv;
-    lsAdjRestFind(lsAdjRestRec{T}, ind, nBase, np, ind->rtol2 != NULL ? ind->rtol2 : opt.rtol, dx0P, evalJ, lsEnter, probe);
+    lsAdjRestFind(lsAdjRestRec{T}, ind, nBase, np, ind->rtol2 != NULL ? ind->rtol2 : opt.rtol, dx0P, evalJ, lsEnter,
+                  probe);
     if (probe.found) return;
     // the subject as the solve left it, no segment's
     lsEnv.back(); lsOnV = NULL; sp.setOn(NULL); sp.onv = onv0;

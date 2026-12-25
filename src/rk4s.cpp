@@ -7911,8 +7911,8 @@ struct rk4s_rec {
   std::vector<double> yEnd;  // delay() models: each step's end state (nq), before the next record's events
   std::vector<double> yStart;  // ... and its start state, after them
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
-  // the intervals of the record (one per rks_step_interval() call), for lsAdjRestFind(); yEnd: nq states each.  Only kept
-  // when a method of the record controls its error (ivOn)
+  // the intervals of the record (one per rks_step_interval() call), for lsAdjRestFind(); ivEnd: nq states each.  Only
+  // kept when a method of the record controls its error (ivOn)
   struct interv { double t0; size_t n0, n1; bool ctl; };
   bool ivOn = false; std::vector<interv> iv; std::vector<double> ivEnd;
   void interval(bool ctl, size_t n0, double t, const double *y) {
@@ -7924,7 +7924,8 @@ struct rk4s_rec {
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear();
     ftOn.clear(); method.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); iv.clear(); ivEnd.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
+    aOff.clear(); JOff.clear(); kOff.clear(); iv.clear(); ivEnd.clear();
+    cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
   // df/dy at the start of step n, NULL when not kept
@@ -8621,7 +8622,8 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
 }
 
 // a subject with states at rest (rxAdjRest.h) is solved a second time: what was found, and the main record whose
-// intervals (rk4s_rec::iv) its segments are; the periods of a steady state, in records of their own, displace every state
+// intervals (rk4s_rec::iv) its segments are; the periods of a steady state, in records of their own, displace every
+// state
 struct rk4sRestRun { const lsAdjRest *P; const rk4s_rec *main; std::vector<int> all; };
 static thread_local rk4sRestRun *rk4sRestCur = NULL;
 // the resting states of the interval rec is about to take (NULL: none)
@@ -8638,8 +8640,8 @@ static void rk4sPairDydt(int *neq, double t, double *z, double *dz) {
   S.P.rhs([&](double *y, double *dy) { S.f(neq, t, y, dy); }, z, dz);
 }
 static void rks_do_steps_pair(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
-                              const rksTableau &T, int nAll, int nRec, double *yp, double xp, double xout, rk4s_rec *rec,
-                              const std::vector<int> &rest) {
+                              const rksTableau &T, int nAll, int nRec, double *yp, double xp, double xout,
+                              rk4s_rec *rec, const std::vector<int> &rest) {
   rk4sPairSys S; S.f = dydt;
   const std::vector<double> rt(nAll, op->RTOL > 0 ? op->RTOL : 1e-6), at(nAll, op->ATOL > 0 ? op->ATOL : 1e-8);
   S.P.start(*rk4sRestCur->P, nAll, yp, rt.data(), at.data(), rest);

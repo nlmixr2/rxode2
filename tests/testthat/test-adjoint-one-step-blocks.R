@@ -166,4 +166,3 @@ test_that("one-step adjoint: companion-only text, small blocks", {
     c(1L, 1L)
   )
 })
-

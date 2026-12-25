@@ -90,7 +90,8 @@ static void lsAdjRestFind(const REC &V, rx_solving_options_ind *ind, int nBase, 
     }
   }
   if (nSeg == 0) return;
-  auto jacMax = [&](size_t sg, std::vector<double> &J, std::vector<char> *live) {   // |J| at the segment's start and end
+  // |J| at the segment's start and end
+  auto jacMax = [&](size_t sg, std::vector<double> &J, std::vector<char> *live) {
     const size_t kE = V.end(sg) - 1;
     enter((int)sg);
     std::fill(J.begin(), J.end(), 0.0);
