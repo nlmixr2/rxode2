@@ -1192,18 +1192,27 @@ static void indLinForcingJacFd(int cSub, rx_solving_options *op,
   }
 }
 
+// Whether a state is switched off: calc_jac (codegen.c cgJacOffRows), ME() and
+// IndF() then zero its row, and ME() also its column, which calc_jac does not,
+// so calc_jac - A is not f'
+static inline bool indLinAnyOff(const rx_solving_options_ind *ind, int neq) {
+  if (ind == NULL || ind->on == NULL) return false;
+  for (int i = 0; i < neq; ++i) if (ind->on[i] == 0) return true;
+  return false;
+}
+
 // One entry point for the forcing Jacobian, so the source is chosen in exactly
 // one place.  Callers pass their own scratch; the symbolic path needs two extra
 // n-by-n matrices and the finite-difference path three n-vectors, and neither
 // allocates when it is not the one taken.
-static void indLinForcingJac(int cSub, rx_solving_options *op,
+static void indLinForcingJac(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                              int neq, double tcov, double tEval,
                              const double *y, t_IndF IndF, t_ME ME,
                              arma::mat &Jf, arma::vec &yPert,
                              arma::vec &fPlus, arma::vec &fMinus,
                              arma::mat &Jfull, arma::mat &Amat) {
   if (IndF == NULL) { Jf.zeros(neq, neq); return; }
-  if (indLinUseSymJac(op)) {
+  if (indLinUseSymJac(op) && !indLinAnyOff(ind, neq)) {
     indLinForcingJacSym(cSub, op, neq, tcov, tEval, y, ME, Jf, Jfull, Amat);
     return;
   }
@@ -1552,7 +1561,7 @@ static int indLinExprb2(int cSub, rx_solving_options *op, rx_solving_options_ind
   arma::vec f0(neq);
   if (u != NULL) {
     indLinIndF(IndF, cSub, tcov, tEval, f0.memptr(), y0.memptr(), neq, op);
-    indLinForcingJac(cSub, op, neq, tcov, tEval, y0.memptr(), IndF, ME,
+    indLinForcingJac(cSub, op, ind, neq, tcov, tEval, y0.memptr(), IndF, ME,
                      Jf, yPert, fPlus, fMinus, Jfull, Amat);
   } else {
     std::copy(InfusionRate_, InfusionRate_ + neq, f0.memptr());
@@ -1640,7 +1649,7 @@ static int indLinExprb32(int cSub, rx_solving_options *op, rx_solving_options_in
   arma::vec f0(neq);
   if (u != NULL) {
     indLinIndF(IndF, cSub, tcov, tEval, f0.memptr(), y0.memptr(), neq, op);
-    indLinForcingJac(cSub, op, neq, tcov, tEval, y0.memptr(), IndF, ME,
+    indLinForcingJac(cSub, op, ind, neq, tcov, tEval, y0.memptr(), IndF, ME,
                      Jf, yPert, fPlus, fMinus, Jfull, Amat);
   } else {
     std::copy(InfusionRate_, InfusionRate_ + neq, f0.memptr());
@@ -1872,7 +1881,7 @@ static inline bool indLinNewtonRefresh(int cSub, rx_solving_options *op,
   }
   if (*refreshed) return haveFact;
   *refreshed = true;
-  indLinForcingJac(cSub, op, neq, tcov, subTf, gw.memptr(), IndF, ME,
+  indLinForcingJac(cSub, op, ind, neq, tcov, subTf, gw.memptr(), IndF, ME,
                    Jf, yPert, fPlus, fMinus, JfullS, AmatS);
   G = -Ph*Jf;
   G.diag() += 1.0;
@@ -1905,7 +1914,7 @@ static int indLinNewton(int cSub, rx_solving_options *op, rx_solving_options_ind
   const indLinRamp_t *rmpP = ramp ? &rmp : NULL;
 
   // Chord Jacobian, formed once at the pass-0 iterate.
-  indLinForcingJac(cSub, op, neq, tcov, subTf, w.memptr(), IndF, ME,
+  indLinForcingJac(cSub, op, ind, neq, tcov, subTf, w.memptr(), IndF, ME,
                    Jf, yPert, fPlus, fMinus, JfullS, AmatS);
   const double h = subTf - subTp;
   arma::mat Ph(neq, neq);
