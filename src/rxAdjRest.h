@@ -1,5 +1,6 @@
 // States at rest in a recorded forward solve (#3082), one answer for every adjoint that reverses the solver's own steps
-// (liblsodaadj, ros4s).  #included into par_solve.cpp.
+// (liblsodaadj, ros4s) or
+// takes error-controlled steps of its own (dop853s, ...).  #included into par_solve.cpp.
 //
 // The error test sees a state's own changes only: at an equilibrium (a dose with f() = 0, a baseline) every step and
 // order passes, and the reversal of those steps is not accurate for the state's sensitivities.  A subject with such a
@@ -21,7 +22,7 @@ static const double lsAdjProbeRel = 1e-4;   // the displacement, relative to the
 struct lsAdjPair {
   int n = 0;
   std::vector<double> z, zs, rtol, atol;
-  double atolD = 0.0;
+  double atolD = 0.0, sc = 1.0;            // sc: z holds sc * d
   // the start: the states `rest` of y displaced; rt, at: the n tolerances of y
   void start(const lsAdjRest &R, int n_, const double *y, const double *rt, const double *at,
              const std::vector<int> &rest) {
@@ -49,15 +50,20 @@ struct lsAdjPair {
       floorAt(i, y[i]);
     }
   }
+  // z = (y, sc d) instead, sc such that the tolerance of y, the same for every state, serves d as well
+  void oneTol() {
+    sc = atol[0] / atolD;
+    for (int i = n; i < 2 * n; ++i) z[i] *= sc;
+  }
   // (a difference is not resolved below the rounding error of what it is the difference of)
   void floorAt(int i, double y) { atol[(size_t)n + i] = std::max(atolD, 16.0 * DBL_EPSILON * fabs(y)); }
   // d/dt z from the model's f(y, dy)
   template <class F> void rhs(F f, double *x, double *dx) {
-    for (int i = 0; i < n; ++i) zs[i] = x[i] + x[n + i];
+    for (int i = 0; i < n; ++i) zs[i] = x[i] + x[n + i] / sc;
     f(zs.data(), dx + n);
     f(x, dx);   // (last: what the model leaves in the subject is of the solution)
     for (int i = 0; i < n; ++i) {
-      dx[n + i] -= dx[i];
+      dx[n + i] = (dx[n + i] - dx[i]) * sc;
       if (!R_FINITE(dx[n + i])) dx[n + i] = 0.0;
       floorAt(i, x[i]);
     }

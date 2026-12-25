@@ -140,6 +140,49 @@ rxTest({
       expect_identical(.rep$grad, .ref$grad)
     }
   })
+  test_that("a record made at other covariate values, or interpolated otherwise, is not replayed", {
+    .ready()
+    .data <- function(wt) {
+      function() {
+        .d <- .made(function(i) data.frame(time = 0, amt = 100, rate = 0, evid = 1L))()
+        .d$wt <- wt + 5 * sin(.d$time)
+        .d
+      }
+    }
+    .S <- lapply(c(70, 95), function(wt) {
+      .setup(
+        list(
+          txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*(wt/70)*center",
+          data = .data(wt),
+          par = .oral$par
+        ),
+        3L
+      )
+    })
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S[[1]]$m), 202L, PACKAGE = "rxode2")$lay
+    withr::defer({
+      .ctl(1L, 0L, NULL)
+      .ctl(4L, -1L)
+    })
+    .cases <- list(
+      same = list(1L, list(), 1L),
+      values = list(2L, list(), 0L),
+      interpolation = list(1L, list(covsInterpolation = "nocb"), 0L)
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .g <- function() do.call(.grad, c(list(.S[[.c[[1]]]]), .c[[2]]))$grad
+      .ref <- .g()
+      .ctl(0L, 3L)
+      .ctl(1L, 0L, .lay)
+      .inner(.S[[1]])
+      for (.i in 0:2) {
+        .ctl(3L, .i, 1L)
+      }
+      expect_identical(.g(), .ref, info = .nm)
+      expect_identical(vapply(0:2, function(i) .ctl(7L, i), 0L), rep(.c[[3]], 3L), info = .nm)
+    }
+  })
   test_that("keeping on leaves a linCmt() model's solve alone", {
     .ready()
     withr::local_options(rxode2.useLinCmt = TRUE)
