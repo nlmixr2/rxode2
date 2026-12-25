@@ -2980,6 +2980,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
      * cid == NA_INTEGER causes idLvl[cid-1] to overflow and read
      * out-of-bounds memory in every error-message path below.        */
     if (cid == NA_INTEGER) stop(_("'id' cannot be 'NA'"));
+    // an mtime() record etTrans() added itself: this model adds its own below
+    if (hasEvid && !evidIsMDV && amtCol != -1 && inEvid[i] >= 10 &&
+        inEvid[i] <= 99 && inTime[i] == 0 && ISNAN(inAmt[i])) continue;
     if (dvCol == -1) cdv = NA_REAL;
     else cdv = inDv[i];
     if (censCol == -1) ccens = NA_INTEGER;
@@ -2987,7 +2990,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (ccens != 0 && ccens != 1 &&
         ccens != -1 && !IntegerVector::is_na(ccens))
       stop(_("censoring column can only be -1, 0 or 1 (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
-    if (ISNA(cdv) && ccens != 0) {
+    // without a DV column (its own output, DV dropped) CENS and LIMIT are kept
+    if (dvCol != -1 && ISNA(cdv) && ccens != 0) {
       if (!IntegerVector::is_na(ccens)) {
         warnCensNA=true;
         ccens=0;
