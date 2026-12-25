@@ -45,7 +45,14 @@ rxTest({
     exact <- 50 * exp(-.4558 / 3 * cumsum(c(.85, 1.28 * .01)))
     for (m in meth) {
       s <- rxSolve(one, NULL, d, method = m, covsInterpolation = "locf", returnType = "data.frame")
-      expect_equal(s$central[2:3], exact, tolerance = 1e-5, info = m)
+      expect_equal(s$central, exact, tolerance = 1e-5, info = m)
+    }
+  })
+
+  test_that("dense output does not interpolate over a covariate change", {
+    for (m in c("liblsoda", "dop853", "bs", "dop5", "ros4", "cvode")) {
+      s <- rxSolve(mod, par, data, method = m, dense = TRUE, returnType = "data.frame")
+      expect_equal(s$cp[s$time == 12], exact("locf"), tolerance = 1e-4, info = m)
     }
   })
 

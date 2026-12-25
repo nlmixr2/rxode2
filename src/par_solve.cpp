@@ -8811,15 +8811,14 @@ struct rxLsodaStop {
 
   // Calls solve(to, tcrit) from xp to xout.  Such a solver reads the right-hand
   // side at its step ends only, so a change in between is stepped over: it stops
-  // at each change and restarts there, as at a dose
+  // at each change, and restarts after a jump, as at a dose
   template <class Solve>
   void go(rx_solve *rx, rx_solving_options_ind *ind, const double &xp, double xout,
           double tcrit, int *state, Solve solve) {
     cov.update(rx, ind);
     const std::vector<double> &jumps = cov.jumps, &times = cov.times;
-    const char *mode = getenv("RXV");
-    const int v = mode == NULL ? 0 : atoi(mode);
-    auto restart = [&](size_t k) { return v == 0 || (v == 2 && cov.how[k] == 2); };
+    // a kink (linear, spline) only has to be stepped to; a jump restarts
+    auto restart = [&](size_t k) { return cov.how[k] == 2; };
     if (jumps.empty()) {
       solve(xout, tcrit);
       return;

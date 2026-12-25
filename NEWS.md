@@ -2,13 +2,14 @@
 
 ## Bug fixes
 
-- `liblsoda` (the default), `lsoda`, `bdf` and `liblsodaadj` no longer step over
-  a covariate that changes between records. They read the right-hand side at
-  their step ends only, so a short change (an infusion rate given as a
-  covariate, a dialysis flag, a weight followed closely by another record) was
-  missed or taken from the next record. They now stop and restart where a
-  covariate changes, as at a dose; solutions with such covariates change within
-  the tolerances or, where a change was missed, by the size of that error.
+- `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
+  longer step over a covariate that changes between records. A short change (an
+  infusion rate given as a covariate, a dialysis flag, a weight followed closely
+  by another record) was missed or taken from the next record. These solvers now
+  stop where a covariate changes course, and restart after a jump, as at a dose.
+  Solutions of models with such covariates change within the tolerances or, where
+  a change was missed, by the size of that error. With a `"linear"` covariate
+  that changes at every record `liblsoda` takes about 20% more steps.
 
 ## Deprecations
 
