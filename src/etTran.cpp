@@ -914,72 +914,81 @@ static IntegerVector etRecordCmt(SEXP cmt) {
   return ret;
 }
 
+// The first of `names` that `data` has a column for, or -1
+static int etRecordColAny(const List &data, const CharacterVector &nm,
+                          std::initializer_list<const char *> names, const char *msg) {
+  for (const char *name : names) {
+    int j = etRecordCol(data, nm, name, msg);
+    if (j != -1) return j;
+  }
+  return -1;
+}
+
+// Read a numeric column into `val`; false when `data` has none
+template <class V>
+static bool etRecordRead(const List &data, const CharacterVector &nm,
+                         std::initializer_list<const char *> names, const char *msg, V &val) {
+  int j = etRecordColAny(data, nm, names, msg);
+  if (j == -1) return false;
+  val = as<V>(data[j]);
+  return true;
+}
+
+// The EVID, or the MDV or METHOD standing in for it
+static void etRecordEvid(const List &data, const CharacterVector &nm, etRecordCols &recs) {
+  if (etRecordRead(data, nm, {"evid"}, _("event id ('evid') needs to be an integer"), recs.evid)) {
+    recs.hasEvid = true;
+    recs.hasMdv = etRecordRead(data, nm, {"mdv"},
+                               _("missing dependent variable ('mdv') needs to be an integer"), recs.mdv);
+    return;
+  }
+  if (etRecordRead(data, nm, {"mdv"}, _("missing DV ('mdv') needs to be an integer"), recs.evid)) {
+    recs.hasEvid = recs.evidIsMDV = true;
+    return;
+  }
+  int j = etRecordCol(data, nm, "method", NULL);
+  if (j == -1) return;
+  recs.hasMethod = true;
+  recs.evid = convertMethod(data[j]);
+}
+
+// Records without a TIME, which etTrans() drops.  A clock time is not
+// converted here, only checked for being there.
+static LogicalVector etRecordNoTime(const List &data, const CharacterVector &nm, int n) {
+  int j = etRecordCol(data, nm, "time", NULL);
+  if (j == -1) return LogicalVector(n);
+  if (rxIsChar(data[j])) return is_na(as<CharacterVector>(data[j]));
+  NumericVector time = as<NumericVector>(data[j]);
+  LogicalVector ret(n);
+  for (int i = 0; i < n; ++i) ret[i] = (bool)ISNA(time[i]);
+  return ret;
+}
+
 //[[Rcpp::export]]
 IntegerVector etTransEvid_(List data) {
   CharacterVector nm = Rf_isNull(data.names()) ? CharacterVector(0) : CharacterVector(data.names());
   int n = data.size() == 0 ? 0 : Rf_length(data[0]);
   etRecordCols recs;
-  int j = etRecordCol(data, nm, "mdv", NULL);
-  int e = etRecordCol(data, nm, "evid", _("event id ('evid') needs to be an integer"));
-  if (e != -1) {
-    recs.hasEvid = true;
-    recs.evid = as<IntegerVector>(data[e]);
-    if (j != -1) {
-      if (!rxIsNumIntLgl(data[j])) stop(_("missing dependent variable ('mdv') needs to be an integer"));
-      recs.hasMdv = true;
-      recs.mdv = as<IntegerVector>(data[j]);
-    }
-  } else if (j != -1) {
-    if (!rxIsNumIntLgl(data[j])) stop(_("missing DV ('mdv') needs to be an integer"));
-    recs.hasEvid = recs.evidIsMDV = true;
-    recs.evid = as<IntegerVector>(data[j]);
-  } else if ((j = etRecordCol(data, nm, "method", NULL)) != -1) {
-    recs.hasMethod = true;
-    recs.evid = convertMethod(data[j]);
-  }
-  // the other names etTrans() takes for 'amt' and 'cmt' when there is no such column
-  const char *amtMsg = _("amount ('amt') needs to be a number");
-  j = etRecordCol(data, nm, "amt", amtMsg);
-  if (j == -1) j = etRecordCol(data, nm, "value", amtMsg);
-  if (j == -1) j = etRecordCol(data, nm, "dose", amtMsg);
+  etRecordEvid(data, nm, recs);
+  // etTrans() takes the other names of 'amt' and 'cmt' when there is no such column
+  recs.hasAmt = etRecordRead(data, nm, {"amt", "value", "dose"},
+                             _("amount ('amt') needs to be a number"), recs.amt);
+  recs.hasRate = etRecordRead(data, nm, {"rate"}, _("'rate' needs to be a number"), recs.rate);
+  recs.hasDur = etRecordRead(data, nm, {"dur"}, _("'dur' needs to be a number"), recs.dur);
+  recs.hasSs = etRecordRead(data, nm, {"ss"},
+                            _("steady state column ('ss') needs to be an integer"), recs.ss);
+  recs.hasIi = etRecordRead(data, nm, {"ii"},
+                            _("inter-dose interval ('ii') needs to be a number"), recs.ii);
+  recs.hasDv = etRecordRead(data, nm, {"dv"},
+                            _("dependent variable ('dv') needs to be a number"), recs.dv);
+  int j = etRecordColAny(data, nm, {"cmt", "ytype", "state", "var"}, NULL);
   if (j != -1) {
-    recs.hasAmt = true; recs.amt = as<NumericVector>(data[j]);
+    recs.hasCmt = true;
+    recs.cmt = etRecordCmt(data[j]);
   }
-  if ((j = etRecordCol(data, nm, "rate", _("'rate' needs to be a number"))) != -1) {
-    recs.hasRate = true; recs.rate = as<NumericVector>(data[j]);
-  }
-  if ((j = etRecordCol(data, nm, "dur", _("'dur' needs to be a number"))) != -1) {
-    recs.hasDur = true; recs.dur = as<NumericVector>(data[j]);
-  }
-  if ((j = etRecordCol(data, nm, "ss", _("steady state column ('ss') needs to be an integer"))) != -1) {
-    recs.hasSs = true; recs.ss = as<IntegerVector>(data[j]);
-  }
-  if ((j = etRecordCol(data, nm, "ii", _("inter-dose interval ('ii') needs to be a number"))) != -1) {
-    recs.hasIi = true; recs.ii = as<NumericVector>(data[j]);
-  }
-  if ((j = etRecordCol(data, nm, "dv", _("dependent variable ('dv') needs to be a number"))) != -1) {
-    recs.hasDv = true; recs.dv = as<NumericVector>(data[j]);
-  }
-  j = etRecordCol(data, nm, "cmt", NULL);
-  if (j == -1) j = etRecordCol(data, nm, "ytype", NULL);
-  if (j == -1) j = etRecordCol(data, nm, "state", NULL);
-  if (j == -1) j = etRecordCol(data, nm, "var", NULL);
-  if (j != -1) {
-    recs.hasCmt = true; recs.cmt = etRecordCmt(data[j]);
-  }
-  // a clock time is not converted here, only checked for being there
-  int t = etRecordCol(data, nm, "time", NULL);
-  bool timeChar = t != -1 && rxIsChar(data[t]);
-  CharacterVector timeC;
-  NumericVector time;
-  if (timeChar) timeC = as<CharacterVector>(data[t]);
-  else if (t != -1) time = as<NumericVector>(data[t]);
+  LogicalVector noTime = etRecordNoTime(data, nm, n);
   IntegerVector ret(n);
-  for (int i = 0; i < n; ++i) {
-    // a record without a TIME is dropped
-    bool noTime = t != -1 && (timeChar ? timeC[i] == NA_STRING : (bool)ISNA(time[i]));
-    ret[i] = noTime ? NA_INTEGER : recs.read(i);
-  }
+  for (int i = 0; i < n; ++i) ret[i] = noTime[i] ? NA_INTEGER : recs.read(i);
   return ret;
 }
 
