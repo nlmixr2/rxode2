@@ -175,6 +175,16 @@ rxTest({
       sprintf("alag(depot) = %s", sprintf(.mod, "-0.7"))
     ))
     .expectPairs(.run(.Ma, .p3, .evI("depot", rate = -2)))
+    # a layout that carries each mixed second-order tangent once
+    .Ms <- .mk(
+      c(
+        sprintf("dur(depot) = %s", sprintf(.mod, "0.5")),
+        "f(depot) = exp(0.3*eka - 0.2*ecl)",
+        sprintf("alag(depot) = %s", sprintf(.mod, "-0.7"))
+      ),
+      sym = TRUE
+    )
+    .expectPairs(.run(.Ms, .p3, .evI("depot", rate = -2)))
     # with a parameter that is a direction of the pairs but has no tangents among the base states
     .h <- .adjPairsHarness(theta = "tv")
     .Mt <- .h$.mk(

@@ -84,6 +84,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   int n = 0, nb = 0, nd = 0, npr = 0;
   struct Tan { int l, v, m; };   // the base state m is the tangent of the base state v along l
   std::vector<Tan> tans;
+  struct Tan2 { int a, q; Tan u; };   // the solve's state q is the tangent along a of the base state u.m
+  std::vector<Tan2> tan2;        // (once, also when the tangent of S_l along a and that of S_a along l are one state)
   std::vector<int> own;          // per base state: the state it is a tangent of (itself: none)
   struct Term { bool on = false, mult = false; int c = -1; rxAdjJet tau, m, B; };
   std::vector<Term> R;           // per entry of the list
@@ -105,16 +107,15 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // ---- the modifiers ----
   // the derivatives of the modifier of this kind (0 f, 1 lag, 2 rate, 3 dur, then the time rows of f) of c in H
   // (none: v0)
-  rxAdjJet mod(int kind, int c, const double *H, double v0, bool *have = NULL) const {
+  rxAdjJet mod(int kind, int c, const double *H, double v0) const {
     rxAdjJet J(n, v0);
     const int st = n + 3;
-    if (have != NULL) *have = false;
     for (int e = pr.eM[kind]; H != NULL && e < pr.eM[kind + 1]; ++e) {
       const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - kind * RXADJ_MSTEP;
       if (j / st != c) continue;
       const int m = j % st, u = q[1] - nb, r = q[2] - nb;
       const double v = H[q[3]];
-      if (m == n + 2) { J.v = v; if (have != NULL) *have = true; }
+      if (m == n + 2) J.v = v;
       else if (m == n + 1) J.g[u] = v;
       else if (m == 0) J.H[(size_t)u * n + r] = J.H[(size_t)r * n + u] = v;
       else J.T[((size_t)(m - 1) * n + u) * n + r] = J.T[((size_t)(m - 1) * n + r) * n + u] = v;
@@ -135,12 +136,12 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     }
     return true;
   }
-  // f() of c, of a dose that moves with the lag jet L and reads it where it lands:
-  // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6
+  // whether what the distance rows of this kind are of jumps at the time t
   bool jumps(int kind, int c, const double *H, double t) const {
     return fabs(mod(kind, c, H, 1.0).v) <= 1e-12 * (1.0 + fabs(t));
   }
-  // (t: that time)
+  // f() of c, of a dose that moves with the lag jet L and reads it where it lands (land), at t:
+  // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6
   template <class E> rxAdjJet fOf(E &eng, int c, const double *H, const rxAdjJet &L, bool land, double t) {
     rxAdjJet F = mod(0, c, H, 1.0);
     if (L.flat()) return F;
@@ -206,6 +207,12 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int l = 0; l < nd; ++l) for (int v = 0; pm(l) >= 0 && v < nb; ++v) {
       const int m = tan(l, v);
       if (m >= 0 && m < nb) { tans.push_back({l, v, m}); own[m] = v; }
+    }
+    tan2.clear();
+    for (const Tan &u : tans) for (int a = 0; a < nd; ++a) {
+      const int q = tan(a, u.m);
+      if (q >= 0 && std::none_of(tan2.begin(), tan2.end(), [q](const Tan2 &z) { return z.q == q; }))
+        tan2.push_back({a, q, u});
     }
   }
   // whether the time of the entry moves with the lag
@@ -361,8 +368,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   void inputTo(const rxAdjJet &A, double sc, int c, double *F) const {
     F[c] += sc * A.v;
     for (int a = 0; a < nd; ++a) if (tan(a, c) >= 0) F[tan(a, c)] += sc * g(A, a);
-    for (const Tan &x : tans) if (x.v == c) for (int a = 0; a < nd; ++a)
-      if (tan(a, x.m) >= 0) F[tan(a, x.m)] += sc * h(A, x.l, a);
+    for (const Tan2 &x : tan2) if (x.u.v == c) F[x.q] += sc * h(A, x.u.l, x.a);
   }
   // Q of entry i at time t between the states ym and yp
   template <class E> void jump(E &eng, int i, double t, const std::vector<double> &ym, const std::vector<double> &yp) {
@@ -443,11 +449,10 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     side(eng, i, 1, t, yp, Y); side(eng, i, 0, t, ym, U);
     for (size_t j = 0; j < sd[0].F.size(); ++j) df.push_back(sd[0].F[j] - sd[1].F[j]);
     auto dz1 = [&](int a, int v) { return sd[0].z1[(size_t)a * nb + v] - sd[1].z1[(size_t)a * nb + v]; };
-    for (int a = 0; a < nd; ++a) {
-      for (int v = 0; v < nb; ++v) if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] -= df[v] * g(L, a);
-      for (const Tan &u : tans) if (tan(a, u.m) >= 0)
-        y[tan(a, u.m)] -= df[u.m] * g(L, a) + dz1(a, u.v) * g(L, u.l) + df[u.v] * h(L, u.l, a);
-    }
+    for (int a = 0; a < nd; ++a) for (int v = 0; v < nb; ++v)
+      if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] -= df[v] * g(L, a);
+    for (const Tan2 &z : tan2)
+      y[z.q] -= df[z.u.m] * g(L, z.a) + dz1(z.a, z.u.v) * g(L, z.u.l) + df[z.u.v] * h(L, z.u.l, z.a);
   }
   // Entry i at time t, before the list reverses it: the pair rows.  dz: what the costates of the base states gain once
   // they have been through G, dy: those that Y of an ss = 2 record meets; y: the state after it
@@ -501,15 +506,13 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if (!x.on) return;
     const rxAdjJet in = jl.R[i].sw != 0 ? W[jl.R[i].win].times(jl.R[i].sw) : rxAdjJet(n, 0.0);
     const double dI = in.v;
-    auto add = [&](int q, double d) { if (q >= 0) y[q] += d; };
-    for (int a = 0; a < nd; ++a) add(tan(a, c), g(x.B, a) - dI * g(x.tau, a));
-    for (const Tan &u : tans) for (int a = 0; a < nd; ++a) {
-      const int q = tan(a, u.m);
-      if (q < 0) continue;
-      const double tt = dI * g(x.tau, u.l) * g(x.tau, a);
-      if (tt != 0.0 && !off(own[u.v])) eachJ(u.v, [&](int j, double d) { if (j == c) add(q, d * tt); });
+    for (int a = 0; a < nd; ++a) if (tan(a, c) >= 0) y[tan(a, c)] += g(x.B, a) - dI * g(x.tau, a);
+    for (const Tan2 &z : tan2) {
+      const Tan &u = z.u;
+      const double tt = dI * g(x.tau, u.l) * g(x.tau, z.a);
+      if (tt != 0.0 && !off(own[u.v])) eachJ(u.v, [&](int j, double d) { if (j == c) y[z.q] += d * tt; });
       if (u.v == c)
-        add(q, h(x.B, u.l, a) - g(in, u.l) * g(x.tau, a) - g(in, a) * g(x.tau, u.l) - dI * h(x.tau, u.l, a));
+        y[z.q] += h(x.B, u.l, z.a) - g(in, u.l) * g(x.tau, z.a) - g(in, z.a) * g(x.tau, u.l) - dI * h(x.tau, u.l, z.a);
     }
   }
   // the state y that the record leaves without the term of the lag, F and J there
@@ -519,11 +522,12 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     std::vector<double> z2(nb, 0.0);
     for (int v = 0; v < nb; ++v) if (!off(own[own[v]]))
       eachJ(v, [&](int j, double d) { if (j < nb) z2[v] += d * F[j]; });
-    for (int a = 0; a < nd; ++a) {
-      for (int v = 0; v < nb; ++v) if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] += F[v] * g(L, a);
-      for (const Tan &u : tans) if (tan(a, u.m) >= 0)
-        y[tan(a, u.m)] += F[u.m] * g(L, a) + h(L, u.l, a) * F[u.v] +
-          g(L, u.l) * ((tan(a, u.v) >= 0 ? F[tan(a, u.v)] : 0.0) + z2[u.v] * g(L, a));
+    for (int a = 0; a < nd; ++a) for (int v = 0; v < nb; ++v)
+      if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] += F[v] * g(L, a);
+    for (const Tan2 &z : tan2) {
+      const int v = z.u.v, q = tan(z.a, v);
+      y[z.q] += F[z.u.m] * g(L, z.a) + h(L, z.u.l, z.a) * F[v] +
+        g(L, z.u.l) * ((q >= 0 ? F[q] : 0.0) + z2[v] * g(L, z.a));
     }
   }
 };

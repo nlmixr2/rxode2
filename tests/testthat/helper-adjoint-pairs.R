@@ -59,8 +59,8 @@
     paste(c(.l, extra), collapse = "\n")
   }
   # zIni: the initial values of the tangents of x (the solve's own come from `extra`); third: with the third-order
-  # model of the reference (else `.run(fd = TRUE)`)
-  .mk <- function(extra = character(0), cs = character(0), zIni = character(0), third = TRUE) {
+  # model of the reference (else `.run(fd = TRUE)`); sym: the tangents of S_l along k and of S_k along l are one state
+  .mk <- function(extra = character(0), cs = character(0), zIni = character(0), third = TRUE, sym = FALSE) {
     .fw <- rxode2(.base(extra), calcSens = .dir, calcSens2 = .dir)
     .fw3 <- if (third) rxode2(.base(extra), calcSens = .dir, calcSens2 = .dir, calcSens3 = .dir)
     .x <- .rxAdjointExpand(
@@ -80,7 +80,8 @@
     for (.d in seq_along(.dir)) {
       .tan[.d, seq_along(.st)] <- match(.sn(.st, .dir[.d]), .fs) - 1L
       for (.l in seq_along(.eta)) {
-        .tan[.d, length(.st) * .l + seq_along(.st)] <- match(.sn(.st, .eta[.l], .dir[.d]), .fs) - 1L
+        .o <- if (sym && .d < .l) c(.d, .l) else c(.l, .d)
+        .tan[.d, length(.st) * .l + seq_along(.st)] <- match(.sn(.st, .dir[.o[1]], .dir[.o[2]]), .fs) - 1L
       }
     }
     stopifnot(all(.tan >= 0L))

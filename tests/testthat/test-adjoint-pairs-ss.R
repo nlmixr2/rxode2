@@ -689,4 +689,23 @@ rxTest({
     .evK <- et(amt = 1, cmt = "base", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
     .expectPairs(.runKept(c(.f, base = "0"), c(base = "exp(ecl)"), .evK, maxSS = 100L), 1e-7)
   })
+
+  test_that("steady states on a layout that carries each mixed second-order tangent once", {
+    .M <- .mk(
+      c(
+        "alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)",
+        "f(central) = exp(0.5*eka - 0.3*ecl*ecl + 0.2*eka*ecl)"
+      ),
+      sym = TRUE
+    )
+    for (.a in list(list(rate = 20), list(dur = 2), list())) {
+      for (.ss in 1:2) {
+        .ev <- do.call(et, c(list(amt = 50, cmt = "central", ii = 8, ss = .ss, time = 3), .a)) |>
+          et(amt = 100, cmt = "depot") |>
+          et(c(1, 4, 6, 8, 12))
+        .expectPairs(.run(.M, .p3[1, ], .ev))
+        .expectPairs(.run(.M, .p3[1, ], .ev, method = "dop853s"), 1e-7)
+      }
+    }
+  })
 })
