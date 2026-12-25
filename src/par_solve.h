@@ -394,7 +394,17 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
         // start of slot 1 (which sits at offset predNeq, not op->neq).
         if (inLhs == 0) memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
         rxDrawKeySet(ind, -1, RX_DRAW_INIS);
+        // x(0) at the start reads the covariates of the first record.  (_inis() asks for t = 0, which was that record in
+        // a subject's first solve only: with the record order of an earlier solve, and a start before 0, a later one)
+        const int parIn = ind->_update_par_ptr_in;
+        if (!rx->sample && ind->n_all_times > 0) {
+          int first = 0;
+          while (first < ind->n_all_times - 1 && ind->ix[first] != 0) ++first;
+          _update_par_ptr(NA_REAL, solveid, rx, ind->ix[first] == 0 ? first : 0);
+          ind->_update_par_ptr_in = 1;
+        }
         u_inis(solveid, ind->solve); // Update initial conditions @ current time
+        ind->_update_par_ptr_in = parIn;
         rxDrawKeyClear(ind);
         ind->isIni = 0;
       } else if (rx->nMtime && inLhs == 0 && op->neq > 0) {
