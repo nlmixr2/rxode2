@@ -447,7 +447,8 @@ rxTest({
     # a lag time that reads a direction moves the record
     .Md <- .mk("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
     .expectPairs(.run(.Md, .p3[1, ], .d110))
-    .expectPairs(.run(.Md, .p3[1, ], .d120))
+    # (the forward third order of an ss = 2 record is not that of its second: differences)
+    .expectPairs(.run(.Md, .p3[1, ], .d120, fd = TRUE), 1e-7)
     # a layout with a parameter the lag reads: the record's lag term in the gradient, the pair rows against differences
     .ex <- "alag(depot) = exp(tka)"
     .x <- .rxAdjointExpand(.zText(.ex), "tka", slots = FALSE, hvp = .eta, outputs = c(o1 = "central"), hess = TRUE)

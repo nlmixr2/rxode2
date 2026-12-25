@@ -12364,7 +12364,8 @@ static const char *rk4sCompanion(rx_solving_options *op, rx_solving_options_ind 
     sp.h = rk4sSpOpen(op, ind, cSub, op->adjNbase, op->adjNp, eff);
     if (sp.h == NULL && rxAdjLhsFn == NULL) return "the expansion has no Jacobian companion registered (jac =)";
   }
-  return pairs && !tan.setPairs(rk4sPairsOpen(sp.h, tan.jl), &rec, T) ? "no second-derivative rows for the pairs" : NULL;
+  if (!pairs || tan.setPairs(rk4sPairsOpen(sp.h, tan.jl), &rec, T)) return NULL;
+  return "no second-derivative rows for the pairs";
 }
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {

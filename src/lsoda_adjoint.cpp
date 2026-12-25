@@ -387,8 +387,10 @@ extern "C" int lsAdjIsActive(void) { return lsAdjTls.active ? 1 : 0; }
 // into one (the adjoint's copy of a tangent's dose in the same event table) is no event of the sweep
 static std::vector<char> lsTanSet(int nBase) {
   std::vector<char> tan((size_t)(nBase > 0 ? nBase : 1), 0);
-  if (rk4sSeedActive() && rk4sAdj().pairNDir > 0)
-    for (int t : rk4sAdj().pairTan) if (t >= 0 && t < nBase) tan[(size_t)t] = 1;
+  if (!rk4sSeedActive() || rk4sAdj().pairNDir <= 0) return tan;
+  for (int t : rk4sAdj().pairTan) if (t >= 0 && t < nBase) tan[(size_t)t] = 1;
+  // (behind the base states the solve carries tangents only, also some that no direction reads)
+  for (int t = rk4sAdj().pairNBase; t < nBase; ++t) tan[(size_t)t] = 1;
   return tan;
 }
 static bool lsTanCmtIs(const std::vector<char> &tan, int c) {

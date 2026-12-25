@@ -22,8 +22,16 @@
   mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
   records at one time, or at the last observation, are taken in record order.  An `f()` or a right-hand side that
   changes in time (time itself, a covariate) next to a lag is served too.  What the jumps do not cover yet is declined
-  with a reason: with an eta in a modifier, second-order rows, an ODE that reads the dose history (`tad()`, `tlast()`,
+  with a reason: with an eta in a modifier, an ODE that reads the dose history (`tad()`, `tlast()`,
   ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
+
+- The second-order rows of the seeded adjoint (`pairs` of `.rxAdjointSeeded()`, the sweep Hessian of nlmixr2est) take
+  the dosing records from the same list as the gradient and have one rule for all of them, the derivative of the
+  first-order jump.  New are rows for steady-state doses (`ss = 1`, `2`, `3`, bolus or infusion) and for multiply
+  records whose `f()`, `alag()`, `rate()` or `dur()` reads a direction, for any mix of records at one time, for
+  equations and an `f()` that read the time or an interpolated covariate under such a lag (written derivatives, no
+  differences in time), and with parameters in the layout.  The one-step methods (`"dop853s"`, `"radauiia5s"`,
+  `"ros4s"`, ...) form the rows too.  Rows that cannot be formed are `NA` with a warning that says why.
 
 - Steady-state doses go through the same rule in every adjoint method: one interval of the regimen is a list of ordinary
   starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,

@@ -259,7 +259,7 @@ rxTest({
     .evL <- .ev
     .evL$time <- .evL$time + 5000
     .expectPairs(.run(.f("0.7 + 0.3*sin(2*pi*t/24 + eka)"), .p3, .evL))
-    # a covariate that jumps at the record a dose lands on, with and without the time in f()
+    # a covariate that jumps at the record a dose lands on: no derivative there, NA rows as the gradient is declined
     .p0 <- .p3
     .p0$eka <- .p0$ecl <- 0
     .evW <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(3.5, 3.5, 3.5))
@@ -267,7 +267,7 @@ rxTest({
     for (.x in c("exp(0.5*eka*WT/70 - 0.1*WT/70)", "exp(0.5*eka*WT/70 - 0.05*t)")) {
       .M <- .mk(c("alag(depot) = 0.5*exp(0.4*eka - 0.2*ecl)", paste("f(depot) =", .x)))
       for (.i in c("locf", "nocb", "midpoint")) {
-        .expectPairs(.run(.M, .p0, .evW, covsInterpolation = .i))
+        expect_true(all(is.na(suppressWarnings(.run(.M, .p0, .evW, covsInterpolation = .i))$pair[[1]])))
       }
     }
   })

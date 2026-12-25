@@ -175,6 +175,13 @@ rxTest({
       sprintf("alag(depot) = %s", sprintf(.mod, "-0.7"))
     ))
     .expectPairs(.run(.Ma, .p3, .evI("depot", rate = -2)))
+    # with a parameter that is a direction of the pairs but has no tangents among the base states
+    .h <- .adjPairsHarness(theta = "tv")
+    .Mt <- .h$.mk(
+      c("dur(depot) = exp(0.5*eka + 0.1*tv)", "f(depot) = exp(0.2*ecl)", "alag(depot) = exp(-1 + 0.3*eka + 0.1*tv)"),
+      third = FALSE
+    )
+    .expectPairs(.h$.run(.Mt, .p3, .evI("depot", rate = -2), fd = TRUE), 1e-7)
     # and boluses under the same model (a bolus into the depot does not read its dur(): rxode2 says so)
     .expectPairs(suppressWarnings(
       .run(.Ma, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central")))

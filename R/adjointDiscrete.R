@@ -2899,11 +2899,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   reverse stages of `W_a' H W_b`, with `H` the `(y, hvp)` Hessian of the
 #'   stage costate times the right-hand side and `W_d` the tangent along `d`;
 #'   with `passes`, given `outSeed` (per subject `nObs x nOut`), also
-#'   `pairOut`.  With `liblsodaadj` the pair
+#'   `pairOut`.  With `liblsodaadj`, and the one-step methods when `all` and `allBase` are `TRUE`, the pair
 #'   terms of doses, dosing modifiers and steady states are included; the caller
 #'   must dose the tangent states as well (a tangent state that should jump and
-#'   does not gives wrong pair rows).  Records and engines without these terms
-#'   give `NaN`.  `hess = TRUE` takes
+#'   does not gives wrong pair rows).  Rows that cannot be formed are `NaN`, with a warning that says why.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
 #'   Hessian (one call per stage).
 #' @param passes optional K-set route: a list of backward passes over ONE
@@ -2918,7 +2917,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   costate is zero beyond those states use it.
 #' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
 #'   `"liblsodaadj"`
-#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` with every state (its sensitivity
+#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` or a one-step method with every state (its sensitivity
 #'   states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
 #'   rows whose tangents are the model's own sensitivity states; `np` is then 0 and a cover has one column per state.
 #' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
@@ -3099,15 +3098,15 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .seed <- NULL
   if (!is.null(pairs)) {
-    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures:
-    # the pair rows would be NaN
+    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) form the pair rows with the second derivatives of
+    # the Jacobian companion, over a solve whose tangents are states of the model; abs has none
     .meth <- .dots$method
     if (
       is.character(.meth) &&
         length(.meth) == 1L &&
         .meth %in% .rxAdjointOneStepMethods() &&
         length(pairs$par) > 0L && # (output seeds without directions: the one-step engines form their covers)
-        !(isTRUE(pairs$all) && isTRUE(allBase))
+        (.meth == "abs" || !(isTRUE(pairs$all) && isTRUE(allBase)))
     ) {
       stop(
         sprintf(

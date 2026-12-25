@@ -253,7 +253,11 @@ struct rk4sTanEng : rk4sTan {
     const bool pr = pairs != NULL && pairs->on(i);
     if (pr) pairs->reverse(*this, i, t, y);
     jl.reverse(*this, i, t, y);
-    if (pr) pairs->feed(*lam);
+    if (!pr) return;
+    pairs->feed(*lam);
+    if (pairs->why() == NULL) return;   // (found at the states of this record)
+    rxSolveWarnPush(ind->id, "second-order adjoint rows not formed: %s", pairs->why());
+    std::fill_n(muP + np, pairs->npr, R_NaN);
   }
   // ---- the pair rows of the steps ----
   const rksTableau &tableau(const rk4s_rec &r, size_t n) {

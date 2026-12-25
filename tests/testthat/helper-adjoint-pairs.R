@@ -111,6 +111,7 @@
     np = 0L,
     maxSS = 100000L,
     method = "liblsodaadj",
+    fd = FALSE,
     ...
   ) {
     .e <- as.data.frame(ev)
