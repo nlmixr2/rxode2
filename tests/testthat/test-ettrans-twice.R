@@ -221,4 +221,120 @@ rxTest({
     # b: the copy of the first dose, then the copy of the second plus its own 30
     expect_equal(.s$b, c(100 * exp(-0.2), 100 * exp(-0.2 * c(5, 6)) + 130 * exp(-0.2 * c(1, 2))), tolerance = 1e-6)
   })
+
+  # mtime() records are the model's, so a translated table's own are replaced
+  .mt <- rxode2::rxode2({
+    mtime(t1) <- 2.5
+    mtime(t2) <- 5 + lag2
+    k <- 0.1
+    if (t >= t1) {
+      k <- 0.3
+    }
+    if (t >= t2) {
+      k <- 0.05
+    }
+    d / dt(a) <- -k * a
+    cp <- a * wt
+  })
+  .mtData <- function() {
+    .one <- function(i) {
+      data.frame(
+        id = i,
+        time = c(0, 0:8, 9),
+        evid = c(1, rep(0, 9), 1),
+        amt = c(100, rep(0, 9), 50),
+        dv = c(NA, rep(1, 9), NA),
+        cmt = 1,
+        wt = 1 + i * c(0, 0:8, 9)
+      )
+    }
+    rbind(.one(1), .one(2), data.frame(id = 2, time = 12, evid = 0, amt = 0, dv = 1, cmt = 1, wt = 3))
+  }
+  .plainTrans <- function(d, m) as.data.frame(lapply(as.data.frame(rxode2::etTrans(d, m)), as.vector))
+
+  test_that("a translated table with mtime() records can be translated again", {
+    .t1 <- .plainTrans(.mtData(), .mt)
+    expect_equal(sum(.t1$EVID %in% 10:99), 4)
+    expect_no_warning(.t2 <- .plainTrans(.t1, .mt))
+    expect_equal(.t2, .t1)
+    # a translated table's id is a factor, so compare its labels
+    .s <- function(d) {
+      .r <- rxode2::rxSolve(.mt, c(lag2 = 0.5), d, returnType = "data.frame")
+      .r$id <- as.integer(as.character(.r$id))
+      .r
+    }
+    .r0 <- .s(.mtData())
+    expect_true(all(c(2.5, 5.5) %in% .r0$time))
+    expect_equal(.s(.t1), .r0)
+    expect_equal(.s(.t2), .r0)
+  })
+
+  test_that("the mtime() records are those of the model that solves", {
+    .t1 <- .plainTrans(.mtData(), .mt)
+    .none <- rxode2::rxode2({
+      d / dt(a) <- -0.1 * a
+      cp <- a * wt
+    })
+    expect_equal(.plainTrans(.t1, .none), .plainTrans(.mtData(), .none))
+  })
+
+  test_that("censoring is kept when a translated table has lost its DV", {
+    .d <- data.frame(
+      id = 1,
+      time = 0:4,
+      evid = c(1, 0, 0, 0, 0),
+      amt = c(100, 0, 0, 0, 0),
+      dv = c(NA, 3, 3, 3, 3),
+      cens = c(0, 0, 1, 1, -1),
+      limit = c(NA, NA, 1, 0, 9),
+      wt = 1
+    )
+    .t1 <- .plainTrans(.d, .mt)
+    .noDv <- .t1[, names(.t1) != "DV"]
+    expect_no_warning(.t2 <- .plainTrans(.noDv, .mt))
+    expect_equal(.t2[, c("TIME", "EVID", "CENS", "LIMIT")], .t1[, c("TIME", "EVID", "CENS", "LIMIT")])
+    # a missing DV in a DV column still cannot be censored
+    .d$dv[3] <- NA
+    expect_warning(.t3 <- .plainTrans(.d, .mt), "censoring missing 'DV'")
+    expect_equal(.t3$CENS[.t3$TIME == 2], 0)
+  })
+
+  test_that("dropping the constant covariates of a table keeps its infusion pairs", {
+    .m <- rxode2::rxode2({
+      d / dt(a) <- -0.1 * a * wt
+      f(a) <- 0.5
+      cp <- a
+    })
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 2, 0:20),
+      evid = c(1, 1, rep(0, 21)),
+      amt = c(100, 30, rep(0, 21)),
+      rate = c(10, 10, rep(0, 21)),
+      dv = 0,
+      wt = 1
+    )
+    .d <- .d[order(.d$time, -.d$evid), ]
+    .all <- rxode2::etTrans(.d, .m, allTimeVar = TRUE)
+    .one <- rxode2::etTrans(.d, .m)
+    .drop <- rxode2::etTrans(.all, .m)
+    expect_false(is.null(attr(.one, "rxInfPair")))
+    expect_equal(names(.drop), names(.one))
+    for (.a in setdiff(names(attributes(.one)), "class")) {
+      expect_equal(attr(.drop, .a), attr(.one, .a), info = .a)
+    }
+    .cp <- function(ev) as.data.frame(rxode2::rxSolve(.m, ev))$cp
+    expect_equal(.cp(.all), .cp(.d))
+  })
+
+  test_that("a dose with a missing amount is still an error", {
+    .d <- .mtData()
+    .d$amt[1] <- NA
+    expect_error(rxode2::etTrans(.d, .mt), "'amt' value NA")
+    # and so is another event with an mtime() record's number: those are at time 0
+    .d <- .mtData()
+    .d$evid[11] <- 99
+    .d$amt[11] <- NA
+    expect_error(rxode2::etTrans(.d, .mt), "'amt' value NA")
+  })
 })
