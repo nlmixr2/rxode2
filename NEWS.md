@@ -774,6 +774,9 @@
 - In the run-up of a steady-state infusion `lag()` and `lag0()` of a covariate or of time count from the
   steady-state dose record, also for a lagged infusion with a modeled `rate()` or `dur()` and in `linCmt()` models.
   Before, they could count from another of the dose's records and read a later record (#3063).
+- A modeled `rate()` or `dur()` of a lagged steady-state dose reads the covariates of the dose's record in every
+  cycle; another record at the dose's time with another value supplied them, so the infusions ran at a rate that did
+  not match their duration.
 - The `alag()` derivatives of a lagged steady-state dose are taken with the covariates of the dose's
   record, as the solve reads `alag()`, also when another record at the dose's time (such as `evid = 2`)
   carries another value (#3075).
