@@ -1171,17 +1171,8 @@
     !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = c("lag", "rate", "dur"))) &&
     !.depState("f")
   # `.depMove`: lag times, rates and durations may read a direction too (event times move, rates are forcings):
-  # no modifier reads a state, and the equations do not read time
-  .depMove <- any(.depHvp) &&
-    !.depState(c("f", "lag", "rate", "dur")) &&
-    !any(vapply(
-      mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)),
-      function(.e) {
-        inherits(.e, "Basic") &&
-          any(vapply(symengine::free_symbols(.e), as.character, character(1)) %in% c("t", "time", "rx_time_pk"))
-      },
-      logical(1)
-    ))
+  # no modifier reads a state
+  .depMove <- any(.depHvp) && !.depState(c("f", "lag", "rate", "dur"))
   .depBolus <- .depBolus || .depMove
   .outPar <- unique(c(
     hvp,
@@ -1313,15 +1304,18 @@
               outputs1 = outputs1,
               calcSens = calcSens,
               mods = if (.depBolus) {
-                lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
+                .mods <- lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
                 })
+                .rhs <- stats::setNames(mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)), .st)
+                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, .rhs, .rxAdjointTimeCovs(object, c(hvp, calcSens))))
               }
             ),
             # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
             # times', rates' and durations' too (the terms of moving event times and of infusions)
             # depKinds: which kinds (f, lag, rate, dur) read a direction
             list(
+              covs = if (.depMove) .rxAdjointTimeCovs(object, c(hvp, calcSens)),
               dep = .depHvp,
               depBolus = .depBolus,
               depMove = .depMove,
@@ -1635,12 +1629,15 @@
   .nu <- length(unique(.hx[.ung]))
   .hl <- sprintf("d/dt(rx__h2_%d__)=%s", seq_along(.hu) - 1L, .hu)
   list(
-    text = c(
-      sprintf("d/dt(%s)=0", st),
-      .defs,
-      sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
-      .hl[seq_len(.nu)],
-      if (length(.hu) > .nu) c(sprintf("if (rx__h2_%d__>0.5) {", .nu), .hl[seq_along(.hl) > .nu], "}")
+    text = .rxTimeSlopes(
+      c(
+        sprintf("d/dt(%s)=0", st),
+        .defs,
+        sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
+        .hl[seq_len(.nu)],
+        if (length(.hu) > .nu) c(sprintf("if (rx__h2_%d__>0.5) {", .nu), .hl[seq_along(.hl) > .nu], "}")
+      ),
+      h2$covs
     ),
     row = as.integer(.nz[, 1] - 1L),
     col = as.integer(.nz[, 2] - 1L),
@@ -1648,7 +1645,7 @@
     h2 = if (!is.null(h2) || length(.hr)) {
       c(
         list(row = .hr, u = as.integer(c(h2$u, dose$u)), r = as.integer(c(h2$r, dose$r)), val = match(.hx, .hu) - 1L),
-        h2[setdiff(names(h2), c("expr", "row", "u", "r", "val"))]
+        h2[setdiff(names(h2), c("expr", "row", "u", "r", "val", "covs"))]
       )
     }
   )
@@ -1874,7 +1871,10 @@
     # dosing modifiers (`mods`: per kind f, lag, rate, dur a list by state): rows .rxAdjModRow + kind .rxAdjModStep
     # + (state) (nh + 3) + m hold the second derivatives over `hvp` of the modifier M (m = 0) and of dM / d hvp[m]
     # (m = 1 .. nh), its gradient (m = nh + 1, entries (u, u)) and its value (m = nh + 2, one entry)
+    # The time derivatives of f() (.rxAdjTimeMods()) have what a third-order composite along the lag reads: `.ord`
+    # derivatives; that of an equation (kind 9) its gradient over the states too
     for (kd in seq_along(mods)) {
+      .ord <- c(3L, 3L, 3L, 3L, 2L, 1L, 0L, 0L, 0L, 1L, 0L, 0L)[kd]
       for (i in seq_len(.hb)) {
         .M <- mods[[kd]][[st[i]]]
         if (!inherits(.M, "Basic")) {
@@ -1882,13 +1882,15 @@
         }
         .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
         .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M), .M)
-        for (m in 0L:.nh) {
-          .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
+        for (m in if (.ord > 0L) (if (kd == 10L) 1L - .ns else 0L):.nh) {
+          .G <- if (m == 0L && kd < 10L) .M else symengine::D(.M, .sym[[.ns + m]])
           if (.rxSEisZero(.G)) {
             next
           }
-          .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
-          if (m > 0L) {
+          if (.ord > 2L || (.ord == 2L && m == 0L)) {
+            .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
+          }
+          if (m > 0L || kd == 10L) {
             .g1 <- rxode2::rxFromSE(.G)
             if (!.isZero(.g1)) {
               .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
@@ -2264,7 +2266,9 @@
 #'   multiply during an infusion whose rate a parameter moves, and an eta whose
 #'   derivatives are zero at the current parameters),
 #'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
-#'   only a direction the solve carries: a tangent a pruned layout drops is zero)
+#'   only a direction the solve carries: a tangent a pruned layout drops is zero),
+#'   `sweepJumpRule` (the pair rows follow the dosing records by the rule of the first order: every kind of record,
+#'   also lagged and at steady state)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2295,7 +2299,8 @@
     tanJumpSs = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
-    sweepLagPairs = TRUE
+    sweepLagPairs = TRUE,
+    sweepJumpRule = TRUE
   )
 }
 

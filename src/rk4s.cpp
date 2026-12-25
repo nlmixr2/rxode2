@@ -9956,7 +9956,7 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
 // right-hand side (f, for the lag) and the Jacobian entries there (as the engine keeps them; only with etas in the
 // modifiers)
 struct rxAdjPerRec {
-  struct Ev { size_t step; double t; std::vector<double> y, z, f, J0, J1; };
+  struct Ev { size_t step; double t; std::vector<double> y, z, f, J0, J1, f1; };   // (f, f1: at y and z)
   rxAdjPer per;
   std::vector<Ev> ev;
   Ev sh;                      // the state the record leaves, for the entry of the lag
@@ -9974,18 +9974,26 @@ struct rxAdjPerRec {
     jl.perRates(per, per.nSh, ind->InfusionRate);
     dydt(neq, sh.t, x.data(), sh.f.data());
     for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
-    if (jl.L.nP > 0) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; jl.perUnshift(per, sh.f.data(), y.data()); }
+    if (jl.pairs == NULL && jl.L.nP == 0) return;
+    E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0;
+    if (jl.pairs != NULL) jl.pairs->unshift(per.sh, sh.f.data(), [&](int s) { return E.isOff(s); }, E.rowsOf(sh.J0), y);
+    else jl.perUnshift(per, sh.f.data(), y.data());
   }
-  // the entry v at time t (e.step and e.t are set), on y
-  template <class Eng>
+  // the entry v at time t (e.step and e.t are set), on y; rhs(y, f): the right-hand side with the rates before it
+  template <class Rhs, class Eng>
   void pass(rx_solving_options_ind *ind, const rxAdjRecList &jl, const rk4s_rec &rec, int nBase, const rxAdjPer::Ev &v,
-            Ev &e, std::vector<double> &y, Eng &&E) {
+            Ev &e, std::vector<double> &y, Rhs &&rhs, Eng &&E) {
     rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
     if (v.sw == 0 && v.c >= 0 && v.c < nBase)
       y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
     rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
-    if (v.e < 0 || jl.L.nP == 0) return;
-    jl.perJump(v.e, e.z.data());
+    if (v.e < 0 || (jl.pairs == NULL && jl.L.nP == 0)) return;
+    if (jl.pairs != NULL) {
+      if (!jl.pairs->on(v.e)) return;
+      if (v.sw != 0) E.jac(e.t, e.y, e.J0);
+      jl.pairs->forward(v.e, [&](int s) { return E.isOff(s); }, E.rowsOf(e.J0), e.z);
+      if (v.sw != 0) { rhs(e.y, e.f); rhs(e.z, e.f1); }
+    } else jl.perJump(v.e, e.z.data());
     std::copy(e.z.begin(), e.z.end(), y.begin());
     if (v.sw != 0) { E.jac(e.t, e.y, e.J0); e.J1 = e.J0; }   // (a bolus needs none)
   }
@@ -10001,6 +10009,13 @@ struct rxAdjPerRec {
     const double eps = 1e-12 * std::max(1.0, per.ii);
     double t = 0.0;
     std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
+    auto rhs = [&](const std::vector<double> &x0, std::vector<double> &f) {
+      std::vector<double> x(x0);
+      rxMemResize(adjointSweep, x, eff, 0.0); rxMemAssign(adjointSweep, f, eff, 0.0);
+      jl.perRates(per, n, ind->InfusionRate);
+      dydt(neq, per.clock(t), x.data(), f.data());
+      for (int s = 0; s < nBase; ++s) if (E.isOff(s)) f[s] = 0.0;
+    };
     auto flow = [&](double to) {   // (at the landing of a dose the solve's clock starts again)
       if (to <= t + eps) return;
       const double t0 = per.clock(t);
@@ -10016,7 +10031,7 @@ struct rxAdjPerRec {
       if (v.end && yEnd.empty()) rxMemAssign(adjointSweep, yEnd, y.begin(), y.begin() + nBase);
       Ev e;
       e.step = rec.nStep(); e.t = per.clock(t);
-      pass(ind, jl, rec, nBase, v, e, y, E);
+      pass(ind, jl, rec, nBase, v, e, y, rhs, E);
       ev.push_back(e);
       n += v.sw;
     }

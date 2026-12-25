@@ -1,0 +1,483 @@
+// The second-order (pair) rows at the dosing records of rxAdjRecList (adjTanJump.h), for every engine.
+// The sweep's base states z are the model states x, tangents S_l = dx/dh_l of some of the directions h, and others; the
+// solve carries their tangents z_a along every direction.  At a record that lands at tau(h) the solve maps
+//   x+ = G x- + B e_c     (G: 1 but for row c, there m; bolus m = 1, replace m = 0, multiply m = raw F, off m = 0)
+// and S_l+ is the derivative of that along l at a fixed time, S_l+ = G S_l- + (B_l + m_l X) e_c + g tau_l with X = x-_c
+// and g = G f- - f+.  The second derivative is z_ab+ = K_z z_ab- + Q_ab.  A sweep adds nu+' Q_ab to the pair rows and
+// goes on with nu- = K_z' nu+.  With F the rates of z on a side, U_a = z_a- + F- tau_a, z'_a the rate of z_a,
+// z'' = (dF/dz) F and P_ab = z'_a tau_b + z'_b tau_a + z'' tau_a tau_b + F tau_ab:
+//   Q_ab  = G P-_ab - P+_ab,  on x_c also  m_a U_b + m_b U_a + m_ab X + B_ab
+//   on S_l also   tau_lab g + tau_la g_b + tau_lb g_a + tau_l (g_ab + J- P-_ab ..),  g_a the total derivative of g,
+//                 and the derivatives along a, b of (B_l + m_l X) e_c
+// These are the terms of the forward second-order event sensitivities (eventSens = "jump").  A start or stop of an
+// infusion changes the input by dI(h): it is in f+.  In between, an input R(h) into c adds int nu_c R_ab and
+// int nu_{S_l,c} R_lab.  The lag of a steady state (rxAdjRec::shift) has the + side alone.
+// tau, m, B and R come from the derivatives of the dosing modifiers (rows RXADJ_MROW of the Jacobian companion).
+#ifndef RX_ADJ_PAIR_JUMP_H
+#define RX_ADJ_PAIR_JUMP_H
+
+// a function of the n parameters that the directions move: value, first to third derivatives
+struct rxAdjJet {
+  int n = 0; double v = 0.0;
+  std::vector<double> g, H, T;
+  rxAdjJet() {}
+  rxAdjJet(int n_, double v_) : n(n_), v(v_) {
+    rxMemAssign(adjointSweep, g, n, 0.0); rxMemAssign(adjointSweep, H, (size_t)n * n, 0.0);
+    rxMemAssign(adjointSweep, T, (size_t)n * n * n, 0.0);
+  }
+  double h(int a, int b) const { return H[(size_t)a * n + b]; }
+  double t(int a, int b, int c) const { return T[((size_t)a * n + b) * n + c]; }
+  bool flat() const {
+    for (const std::vector<double> *x : {&g, &H, &T}) for (double d : *x) if (d != 0.0) return false;
+    return true;
+  }
+  rxAdjJet &add(double sc, const rxAdjJet &A) {
+    v += sc * A.v;
+    for (size_t i = 0; i < g.size(); ++i) g[i] += sc * A.g[i];
+    for (size_t i = 0; i < H.size(); ++i) H[i] += sc * A.H[i];
+    for (size_t i = 0; i < T.size(); ++i) T[i] += sc * A.T[i];
+    return *this;
+  }
+  rxAdjJet times(double sc) const { return rxAdjJet(n, 0.0).add(sc, *this); }
+  // phi(A), with the derivatives d[0 .. 3] of phi at A.v
+  static rxAdjJet of(const rxAdjJet &A, const double *d) {
+    const int n = A.n;
+    rxAdjJet C(n, d[0]);
+    for (int a = 0; a < n; ++a) {
+      C.g[a] = d[1] * A.g[a];
+      for (int b = 0; b < n; ++b) {
+        C.H[(size_t)a * n + b] = d[1] * A.h(a, b) + d[2] * A.g[a] * A.g[b];
+        for (int c = 0; c < n; ++c)
+          C.T[((size_t)a * n + b) * n + c] = d[1] * A.t(a, b, c) + d[3] * A.g[a] * A.g[b] * A.g[c] +
+            d[2] * (A.h(a, b) * A.g[c] + A.h(a, c) * A.g[b] + A.h(b, c) * A.g[a]);
+      }
+    }
+    return C;
+  }
+  rxAdjJet inv() const {
+    const double u = 1.0 / v, d[4] = {u, -u * u, 2.0 * u * u * u, -6.0 * u * u * u * u};
+    return of(*this, d);
+  }
+  rxAdjJet operator*(const rxAdjJet &B) const {   // ((A + B)^2 - (A - B)^2) / 4
+    rxAdjJet C(n, 0.0);
+    for (double s : {1.0, -1.0}) {
+      rxAdjJet S(*this);
+      S.add(s, B);
+      const double d[4] = {S.v * S.v, 2.0 * S.v, 2.0, 0.0};
+      C.add(0.25 * s, of(S, d));
+    }
+    return C;
+  }
+};
+
+// Pr: the tables of the pairs (lsAdjPr: nB base states, nDir directions, tan[d nB + v] the solve's state that holds the
+// tangent of v along d, h2 the rows of the companion's second derivatives, eM those of the modifiers).
+// A right-hand side that reads the time adds f_t to z'' and the derivatives along (state, time) to f_ab.
+// The engine E has, next to what rxAdjRecList asks for (before(), f(), isOff(), val(), eachJ()),
+//   hess(t, y, J, H)   the companion's Jacobian and second-derivative entries at (t, y) in the context of the record
+//   mods(i, tLand, t)  its second-derivative entries at time t with record i current, the state where it lands
+//   lagMods(i)         ... as the solve read alag() for record i (NULL: it did not)
+//   row(k)             the pair row of set k; addZ(d) adds d (nSet x nB) to the costates of the base states
+template <class Pr> struct rxAdjPairRule : rxAdjPairs {
+  const Pr &pr; rxAdjRecList &jl;
+  const std::vector<int> &par;
+  int n = 0, nb = 0, nd = 0, npr = 0;
+  struct Tan { int l, v, m; };   // the base state m is the tangent of the base state v along l
+  std::vector<Tan> tans;
+  std::vector<int> own;          // per base state: the state it is a tangent of (itself: none)
+  struct Term { bool on = false, mult = false; rxAdjJet tau, m, B, in; };
+  std::vector<Term> R;           // per entry of the list
+  std::vector<rxAdjJet> W;       // per infusion: its rate
+  const char *bad = NULL;        // why there are no pair rows
+  rxAdjPairRule(const Pr &p, rxAdjRecList &l, const std::vector<int> &par_) : pr(p), jl(l), par(par_) {}
+
+  int tan(int d, int v) const { return v >= 0 && v < nb ? pr.tan[(size_t)d * nb + v] : -1; }
+  int pm(int d) const { return par[d] >= 0 && par[d] < n ? par[d] : -1; }
+  double g(const rxAdjJet &A, int a) const { return pm(a) < 0 ? 0.0 : A.g[pm(a)]; }
+  double h(const rxAdjJet &A, int a, int b) const { return pm(a) < 0 || pm(b) < 0 ? 0.0 : A.h(pm(a), pm(b)); }
+  double t(const rxAdjJet &A, int a, int b, int c) const {
+    return pm(a) < 0 || pm(b) < 0 || pm(c) < 0 ? 0.0 : A.t(pm(a), pm(b), pm(c));
+  }
+  template <class Fn> void pairs(Fn &&fn) const {
+    for (int a = 0, k = 0; a < nd; ++a) for (int b = a; b < nd; ++b, ++k) fn(a, b, k);
+  }
+
+  // ---- the modifiers ----
+  // the derivatives of the modifier of this kind (0 f, 1 lag, 2 rate, 3 dur, then the time rows of f) of c in H (none: v0)
+  rxAdjJet mod(int kind, int c, const double *H, double v0, bool *have = NULL) const {
+    rxAdjJet J(n, v0);
+    const int st = n + 3;
+    if (have != NULL) *have = false;
+    for (int e = pr.eM[kind]; H != NULL && e < pr.eM[kind + 1]; ++e) {
+      const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - kind * RXADJ_MSTEP;
+      if (j / st != c) continue;
+      const int m = j % st, u = q[1] - nb, r = q[2] - nb;
+      const double v = H[q[3]];
+      if (m == n + 2) { J.v = v; if (have != NULL) *have = true; }
+      else if (m == n + 1) J.g[u] = v;
+      else if (m == 0) J.H[(size_t)u * n + r] = J.H[(size_t)r * n + u] = v;
+      else J.T[((size_t)(m - 1) * n + u) * n + r] = J.T[((size_t)(m - 1) * n + r) * n + u] = v;
+    }
+    return J;
+  }
+  template <class E> rxAdjJet lagOf(E &eng, int i, int c) {
+    return i < 0 || pr.eM[2] == pr.eM[1] ? rxAdjJet(n, 0.0) : mod(1, c, eng.lagMods(i), 0.0);
+  }
+  // every dose goes into c and moves with L
+  template <class E> bool oneLag(E &eng, int c, const rxAdjJet &L) {
+    for (const rxAdjRec &r : jl.R) if (r.lag && r.sw >= 0 && !r.per) {
+      const rxAdjJet K = lagOf(eng, r.src, r.c);
+      if (r.c != c || K.g != L.g || K.H != L.H || K.T != L.T) return false;
+    }
+    return true;
+  }
+  // f() of c, of a dose that moves with the lag jet L and reads it where it lands: F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6
+  bool jumps(int kind, int c, const double *H, double t) const {
+    return fabs(mod(kind, c, H, 1.0).v) <= 1e-12 * (1.0 + fabs(t));
+  }
+  // (t: that time)
+  template <class E> rxAdjJet fOf(E &eng, int c, const double *H, const rxAdjJet &L, bool land, double t) {
+    rxAdjJet F = mod(0, c, H, 1.0);
+    if (L.flat()) return F;
+    const int flag = (int)mod(7, c, H, 0.0).v;
+    if ((flag & 4) || (!land && (flag & 1))) bad = "a modifier at the dose's record reads the time of a dose that moves";
+    if (!land) return F;
+    if (flag & 2) bad = "an f() whose derivative in time is not written";
+    if (jumps(8, c, H, t)) bad = "a dose that a direction moves lands where its f() is not smooth in time";
+    rxAdjJet D(L), P(n, 1.0);
+    D.v = 0.0;
+    double fac = 1.0;
+    for (int k = 1; k <= 3; ++k) { P = P * D; fac /= k; F.add(fac, mod(3 + k, c, H, 0.0) * P); }
+    if ((flag & 1) && !oneLag(eng, c, L)) { bad = "an f() that reads the time of a dose that moves otherwise"; return F; }
+    return F;
+  }
+  // the rate of an infusion of the list and its duration
+  template <class E> void window(E &eng, const rxAdjTanWin &w, rxAdjJet &Rt, rxAdjJet &D) {
+    const rxAdjJet L = w.per ? rxAdjJet(n, 0.0) : lagOf(eng, w.rec, w.c);
+    const double *H = eng.mods(w.rec, w.t0, w.tRead);   // (of the last evaluation)
+    const rxAdjJet M = mod(w.kind == rxTanModRate ? 2 : 3, w.c, H, w.kind == rxTanModRate ? w.R : w.D);
+    const rxAdjJet F = fOf(eng, w.c, H, L, w.atLand, w.t0);
+    const double amt = w.R0 * w.D0;
+    switch (w.kind) {
+    case rxTanFixRate: Rt = rxAdjJet(n, w.R); D = F.times(w.D0); return;
+    case rxTanFixDur: Rt = F.times(w.R0); D = rxAdjJet(n, w.D); return;
+    default: break;
+    }
+    // (R and D have the product amt F; a constant infusion has no duration)
+    const rxAdjJet O = w.D > 0.0 ? (F * M.inv()).times(amt) : rxAdjJet(n, 0.0);
+    Rt = w.kind == rxTanModRate ? M : O; D = w.kind == rxTanModRate ? O : M;
+  }
+  // before the list reads its own rows: it adds up the quadratures of the infusions with `more`
+  template <class E> void read(E &eng) {
+    n = pr.nVar - pr.nB; nb = pr.nB; nd = pr.nDir; npr = pr.npr;
+    tans.clear(); own.clear(); R.clear(); W.clear();
+    for (int v = 0; v < nb; ++v) own.push_back(v);
+    for (int l = 0; l < nd; ++l) if (pm(l) >= 0) for (int v = 0; v < nb; ++v) {
+      const int m = tan(l, v);
+      if (m >= 0 && m < nb) { tans.push_back({l, v, m}); own[m] = v; }
+    }
+    if (pr.eM[4] == pr.eM[0]) { R.resize(jl.R.size()); W.resize(jl.W.size()); return; }   // (no modifier)
+    std::vector<rxAdjJet> D(jl.W.size());
+    for (size_t q = 0; q < jl.W.size(); ++q) {
+      rxAdjTanWin &w = jl.W[q];
+      W.emplace_back();
+      if (w.c >= nb) continue;
+      window(eng, w, W[q], D[q]);
+      const rxAdjJet &Rq = W[q];
+      w.pair = !Rq.flat();
+      if (getenv("PRDBG")) fprintf(stderr, "read q %d kind %d c %d R0 %g D0 %g R %g D %g pair %d g %g %g winOk %d\n", (int)q, w.kind, w.c, w.R0, w.D0, w.R, w.D, w.pair, Rq.g[0], Rq.g[1], jl.winOk);
+      if (w.pair) for (const Tan &x : tans) if (x.v == w.c) w.more.push_back(x.m);
+    }
+    for (size_t i = 0; i < jl.R.size(); ++i) { R.emplace_back(); if (jl.R[i].c >= 0 && jl.R[i].c < nb) term(eng, (int)i, D); }
+    for (const rxAdjPer &P : jl.P) if (P.whole && P.sh < 0 && P.c < nb && !lagOf(eng, P.rec, P.c).flat())
+      bad = "a direction in the alag() of an ss = 2 record that lands later as a whole";
+  }
+  template <class E> void term(E &eng, int i, const std::vector<rxAdjJet> &D) {
+    const rxAdjRec &r = jl.R[i];
+    Term &x = R[i];
+    const rxAdjJet none(n, 0.0);
+    x.tau = r.lag && !(r.per && r.shift == 0) ? lagOf(eng, r.src, r.c) : none;
+    x.m = rxAdjJet(n, r.g); x.B = x.in = none;
+    if (r.sw != 0) {
+      x.in = W[r.win].times(r.sw);
+      if (r.sw < 0) {
+        const rxAdjTanWin &w = jl.W[r.win];
+        x.tau = D[r.win];
+        if (!w.per) x.tau.add(1.0, lagOf(eng, jl.lag.has(w.recOff) ? w.recOff : w.rec, r.c));
+      }
+    } else if (r.b != 0.0) {
+      const rxAdjJet F = fOf(eng, r.c, eng.mods(r.src, r.t, r.t), x.tau, !r.per, r.t);
+      if (r.timesX) { x.m = F.times(r.b); x.mult = !x.m.flat(); x.m.v = r.g; } else x.B = F.times(r.b);
+    }
+    x.on = !(x.tau.flat() && x.B.flat() && !x.mult);
+  }
+  bool on(int i) const override { return i >= 0 && i < (int)R.size() && R[i].on; }
+
+  // ---- one record ----
+  struct Side {
+    std::vector<double> ft, ftg;                  // f_t and its gradient (nb x nVar), when there are any
+    std::vector<double> F, J, H, z1, z2, P, f2;   // rates; companion; F_a (nd x nb), z'', P_ab and f_ab (nb x npr)
+    std::vector<char> off;
+  } sd[2];
+  bool seeded = false;           // reverse() met a costate on a tangent that the record moves
+  std::vector<double> U, Y, WV, Q, g0, g1, y0, y1, dz;
+  // the second derivative of the input into c along (a, b) that runs before and after entry i
+  double input(int i, int a, int b) const {
+    const rxAdjRec &r = jl.R[i];
+    double x = 0.0;
+    if (r.per) {
+      for (const rxAdjPer &P : jl.P) if (P.sh == i && P.win >= 0) x += P.nSh * h(W[P.win], a, b);
+      return x;
+    }
+    for (size_t q = 0; q < jl.W.size(); ++q) {
+      const rxAdjTanWin &w = jl.W[q];
+      if (!w.per && w.c == r.c && w.from < r.seq && r.seq <= w.last) x += h(W[q], a, b);
+    }
+    return x;
+  }
+  // the entries of the second derivatives of the base equations along the vectors V (nd x nb, and the parameters)
+  void second(const std::vector<double> &V, Side &S) {
+    const int nV = pr.nVar;
+    rxMemAssign(adjointSweep, WV, (size_t)nd * nV, 0.0);
+    for (int d = 0; d < nd; ++d) {
+      std::copy_n(V.begin() + (size_t)d * nb, nb, WV.begin() + (size_t)d * nV);
+      if (pm(d) >= 0) WV[(size_t)d * nV + nb + pm(d)] = 1.0;
+    }
+    for (int e = 0; e < pr.e1; ++e) {
+      const int *q = pr.h2 + 4 * e, i = q[0], u = q[1], r = q[2];
+      const double v = S.H[q[3]];
+      if (v == 0.0 || S.off[i]) continue;
+      pairs([&](int a, int b, int k) {
+        const double *A = &WV[(size_t)a * nV], *B = &WV[(size_t)b * nV];
+        S.f2[(size_t)i * npr + k] += v * (A[u] * B[r] + (u != r ? A[r] * B[u] : 0.0));
+      });
+    }
+  }
+  // f_t of the base states (it adds to z''), and its terms of the second derivative along the landing time
+  void timeRows(Side &S, double t, bool shift) {
+    const int nV = pr.nVar, st = n + 3;
+    S.ft.clear(); S.ftg.clear();
+    for (int e = pr.eM[9]; e < pr.eM[12]; ++e) {
+      const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - 9 * RXADJ_MSTEP, k = j / RXADJ_MSTEP;
+      const int s = (j % RXADJ_MSTEP) / st, m = (j % RXADJ_MSTEP) % st;
+      const double v = S.H[q[3]];
+      if (S.off[s]) continue;
+      if (k == 2) {
+        if (fabs(v) <= 1e-12 * (1.0 + fabs(t)) || shift) bad = "a dose that a direction moves lands where a right-hand "
+          "side has no derivative in time";
+        continue;
+      }
+      if (S.ft.empty()) {
+        rxMemAssign(adjointSweep, S.ft, 2 * (size_t)nb, 0.0); rxMemAssign(adjointSweep, S.ftg, (size_t)nb * nV, 0.0);
+      }
+      if (m == n + 2) S.ft[(size_t)k * nb + s] = v;
+      else if (k == 0) S.ftg[(size_t)s * nV + q[1]] = v;
+    }
+    if (shift && !S.ft.empty() && std::any_of(S.ft.begin(), S.ft.end(), [](double d) { return d != 0.0; }))
+      bad = "a direction in the alag() of a steady state of equations that read the time";
+    for (int s = 0; !S.ft.empty() && s < nb; ++s) S.z2[s] += S.ft[s];
+  }
+  void timePart(const Term &x, Side &S) {   // (after second(): WV)
+    const int nV = pr.nVar;
+    if (S.ft.empty()) return;
+    std::vector<double> d(nd);
+    for (int s = 0; s < nb; ++s) {
+      for (int a = 0; a < nd; ++a) {
+        d[a] = 0.0;
+        for (int u = 0; u < nV; ++u) d[a] += S.ftg[(size_t)s * nV + u] * WV[(size_t)a * nV + u];
+      }
+      pairs([&](int a, int b, int k) {
+        const double ta = g(x.tau, a), tb = g(x.tau, b);
+        S.f2[(size_t)s * npr + k] += ta * d[b] + tb * d[a] + S.ft[(size_t)nb + s] * ta * tb + S.ft[s] * h(x.tau, a, b);
+      });
+    }
+  }
+  // J v on the base states (rows that are off: 0)
+  template <class E> void times(E &eng, const Side &S, const double *v, double *out, int inc = 1) {
+    for (int s = 0; s < nb; ++s) if (!S.off[s])
+      eng.eachJ(S.J, s, [&](int j, double d) { if (j < nb) out[(size_t)s * inc] += d * v[(size_t)j * inc]; });
+  }
+  template <class E> void side(E &eng, int i, int post, double t, const std::vector<double> &y, std::vector<double> &V) {
+    Side &S = sd[post];
+    const Term &x = R[i];
+    const int c = jl.R[i].c;
+    const size_t nz = y.size();
+    rxMemAssign(adjointSweep, S.F, nz, 0.0); rxMemAssign(adjointSweep, S.z1, (size_t)nd * nb, 0.0);
+    rxMemAssign(adjointSweep, S.z2, nb, 0.0); rxMemAssign(adjointSweep, S.P, (size_t)nb * npr, 0.0);
+    rxMemAssign(adjointSweep, S.f2, (size_t)nb * npr, 0.0); rxMemAssign(adjointSweep, S.off, nb, 1);
+    if (post || !jl.R[i].shift) {
+      for (int s = 0; s < nb; ++s) S.off[s] = eng.isOff(i, own[own[s]], post != 0);
+      eng.f(i, post != 0, t, y.data(), S.F.data());
+      if (post && !S.off[c] && jl.R[i].sw != 0) inputTo(x.in, 1.0, c, S.F.data());
+      eng.hess(t, y.data(), S.J, S.H);
+      times(eng, S, S.F.data(), S.z2.data());
+      timeRows(S, t, jl.R[i].shift != 0);
+    } else rxMemAssign(adjointSweep, S.J, sd[1].J.size(), 0.0);
+    rxMemAssign(adjointSweep, V, (size_t)nd * nb, 0.0);
+    for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
+      const int q = tan(d, v);
+      const size_t at = (size_t)d * nb + v;
+      S.z1[at] = (q >= 0 ? S.F[q] : 0.0) + S.z2[v] * g(x.tau, d);
+      V[at] = (q >= 0 ? y[q] : 0.0) + S.F[v] * g(x.tau, d);
+    }
+    if (post || !jl.R[i].shift) { second(V, S); timePart(x, S); }
+    pairs([&](int a, int b, int k) {
+      const double ta = g(x.tau, a), tb = g(x.tau, b), tab = h(x.tau, a, b);
+      for (int v = 0; v < nb; ++v)
+        S.P[(size_t)v * npr + k] = S.z1[(size_t)a * nb + v] * tb + S.z1[(size_t)b * nb + v] * ta - S.z2[v] * ta * tb +
+          S.F[v] * tab;
+      if (S.off[c]) return;
+      S.f2[(size_t)c * npr + k] += input(i, a, b) + (post ? h(x.in, a, b) : 0.0);
+    });
+  }
+  // sc times the input A into c, on the rates of c and of its tangents
+  void inputTo(const rxAdjJet &A, double sc, int c, double *F) const {
+    F[c] += sc * A.v;
+    for (int a = 0; a < nd; ++a) if (tan(a, c) >= 0) F[tan(a, c)] += sc * g(A, a);
+    for (const Tan &x : tans) if (x.v == c) for (int a = 0; a < nd; ++a)
+      if (tan(a, x.m) >= 0) F[tan(a, x.m)] += sc * h(A, x.l, a);
+  }
+  // Q of entry i at time t between the states ym and yp
+  template <class E> void jump(E &eng, int i, double t, const std::vector<double> &ym, const std::vector<double> &yp) {
+    const Term &x = R[i];
+    const int c = jl.R[i].c;
+    const bool mv = !x.tau.flat(), sh = jl.R[i].shift != 0;
+    const double X = ym[c], m = x.m.v;
+    auto G = [&](int v) { return own[v] == c || v == c ? m : 1.0; };
+    rxMemAssign(adjointSweep, Q, (size_t)nb * npr, 0.0);
+    if (mv) { side(eng, i, 1, t, yp, Y); side(eng, i, 0, t, ym, U); }
+    else {
+      rxMemAssign(adjointSweep, U, (size_t)nd * nb, 0.0);
+      for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) if (tan(d, v) >= 0) U[(size_t)d * nb + v] = ym[tan(d, v)];
+    }
+    auto Ua = [&](int a, int v) { return U[(size_t)a * nb + v]; };
+    // the derivatives of m x_v along a, b (of a base state v that m scales)
+    auto mU = [&](int a, int b, int v) { return !x.mult ? 0.0 : g(x.m, a) * Ua(b, v) + g(x.m, b) * Ua(a, v) + h(x.m, a, b) * ym[v]; };
+    pairs([&](int a, int b, int k) {
+      double *q = &Q[k];
+      if (mv) for (int v = 0; v < nb; ++v) q[(size_t)v * npr] = G(v) * sd[0].P[(size_t)v * npr + k] - sd[1].P[(size_t)v * npr + k];
+      q[(size_t)c * npr] += mU(a, b, c) + h(x.B, a, b);
+      for (const Tan &y : tans) if (y.v == c) {
+        double &o = q[(size_t)y.m * npr];
+        o += t3(x, y.l, a, b, X, Ua(a, c), Ua(b, c)) + mU(a, b, y.m);
+      }
+    });
+    if (mv) moving(eng, x, c, X, sh);
+  }
+  // the derivatives along a, b of B_l + m_l X (Xa, Xb: of X)
+  double t3(const Term &x, int l, int a, int b, double X, double Xa, double Xb) const {
+    return t(x.B, l, a, b) + (!x.mult ? 0.0 : t(x.m, l, a, b) * X + h(x.m, l, a) * Xb + h(x.m, l, b) * Xa);
+  }
+  // the terms of g tau_l on the tangents
+  template <class E> void moving(E &eng, const Term &x, int c, double X, bool sh) {
+    const Side &A = sd[0], &B = sd[1];
+    const double m = x.m.v;
+    auto G = [&](int v) { return v == c ? m : 1.0; };
+    rxMemAssign(adjointSweep, g0, nb, 0.0); rxMemAssign(adjointSweep, g1, (size_t)nd * nb, 0.0);
+    for (int v = 0; v < nb; ++v) {
+      g0[v] = G(v) * A.F[v] - B.F[v];
+      for (int a = 0; a < nd; ++a)
+        g1[(size_t)a * nb + v] = G(v) * A.z1[(size_t)a * nb + v] - B.z1[(size_t)a * nb + v] + (v == c ? g(x.m, a) * A.F[c] : 0.0);
+    }
+    // J- P- and J+ (G P- + the second derivatives of the map of x), on x
+    std::vector<double> jm((size_t)nb * npr, 0.0), jp((size_t)nb * npr, 0.0), w(A.P);
+    pairs([&](int a, int b, int k) {
+      double &o = w[(size_t)c * npr + k];
+      o = m * o + h(x.B, a, b);
+      if (x.mult) o += g(x.m, a) * U[(size_t)b * nb + c] + g(x.m, b) * U[(size_t)a * nb + c] + h(x.m, a, b) * X;
+    });
+    for (int k = 0; k < npr; ++k) {
+      if (!sh) times(eng, A, &A.P[k], &jm[k], npr);
+      times(eng, B, &w[k], &jp[k], npr);
+    }
+    for (const Tan &y : tans) {
+      const double tl = g(x.tau, y.l), ml = y.v == c ? g(x.m, y.l) : 0.0;
+      pairs([&](int a, int b, int k) {
+        const size_t at = (size_t)y.v * npr + k;
+        double g2 = G(y.v) * (A.f2[at] + jm[at]) - B.f2[at] - jp[at];
+        if (y.v == c && x.mult)
+          g2 += h(x.m, a, b) * A.F[c] + g(x.m, a) * A.z1[(size_t)b * nb + c] + g(x.m, b) * A.z1[(size_t)a * nb + c];
+        Q[(size_t)y.m * npr + k] += g0[y.v] * t(x.tau, y.l, a, b) + g1[(size_t)a * nb + y.v] * h(x.tau, y.l, b) +
+          g1[(size_t)b * nb + y.v] * h(x.tau, y.l, a) + tl * g2 + ml * A.P[(size_t)c * npr + k];
+      });
+    }
+  }
+  // Entry i at time t, before the list reverses it: the pair rows.  dz: what the costates of the base states gain once
+  // they have been through G (feed()); y: the state after it
+  template <class E> void reverse(E &eng, int i, double t, const std::vector<double> &y) {
+    const Term &x = R[i];
+    y1 = y; y0 = y; eng.before(i, y0);
+    jump(eng, i, t, y0, y1);
+    for (int k = 0; k < eng.nSet; ++k) {
+      double *row = eng.row(k);
+      for (int v = 0; row != NULL && v < nb; ++v) {
+        const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
+        if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
+      }
+    }
+    const int c = jl.R[i].c;
+    rxMemAssign(adjointSweep, dz, (size_t)eng.nSet * nb, 0.0);
+    seeded = false;
+    for (int k = 0; k < eng.nSet; ++k) {
+      double *d = &dz[(size_t)k * nb];
+      for (const Tan &u : tans) {
+        const double z = eng.val(k, u.m), w = z * g(x.tau, u.l);
+        if (z == 0.0) continue;
+        seeded = seeded || u.v == c || !x.tau.flat();
+        if (u.v == c && x.mult) d[c] += z * g(x.m, u.l);
+        if (w == 0.0) continue;
+        const double gv = u.v == c ? x.m.v : 1.0;
+        if (!sd[0].off[u.v]) eng.eachJ(sd[0].J, u.v, [&](int j, double q) { if (j < nb) d[j] += w * gv * q; });
+        if (!sd[1].off[u.v]) eng.eachJ(sd[1].J, u.v, [&](int j, double q) { if (j < nb) d[j] -= w * q * (j == c ? x.m.v : 1.0); });
+      }
+    }
+  }
+  bool feeds() const { return std::any_of(dz.begin(), dz.end(), [](double d) { return d != 0.0; }); }
+
+  // ---- the infusions ----
+  void close(int q, int k, double *row) const {
+    rxAdjTanWin &w = jl.W[q];
+    if (getenv("PRDBG")) fprintf(stderr, "close q %d k %d pair %d kind %d R0 %g H %g %g %g sum %g more %d\n", q, k, w.pair, w.kind, w.R0, h(W[q],0,0), h(W[q],0,1), h(W[q],1,1), w.sum(jl.L, k, 0)[jl.L.nA], (int)w.more.size());
+    if (!w.pair || row == NULL) return;
+    const double *s = w.sum(jl.L, k, rxAdjTanWin::Q), *more = w.sum(jl.L, k, rxAdjTanWin::nSum);
+    pairs([&](int a, int b, int p) {
+      row[p] += s[jl.L.nA] * h(W[q], a, b);
+      size_t j = 0;
+      for (const Tan &x : tans) if (x.v == w.c) row[p] += more[j++] * t(W[q], x.l, a, b);
+    });
+  }
+  // ---- the interval of a steady state, forward ----
+  void rates(const rxAdjPer &P, int k, double *rate) const override {   // (they are 0 but for P.c)
+    if (P.win >= 0 && jl.W[P.win].pair) { rate[P.c] = 0.0; inputTo(W[P.win], k, P.c, rate); }
+  }
+  // the jump of the tangents at entry i of an interval, whose time only a duration moves; J at y
+  void forward(int i, const Off &off, const Row &eachJ, std::vector<double> &y) const override {
+    const Term &x = R[i];
+    const int c = jl.R[i].c;
+    if (!x.on) return;
+    const double dI = x.in.v;
+    auto add = [&](int q, double d) { if (q >= 0) y[q] += d; };
+    for (int a = 0; a < nd; ++a) add(tan(a, c), g(x.B, a) - dI * g(x.tau, a));
+    for (const Tan &u : tans) for (int a = 0; a < nd; ++a) {
+      const int q = tan(a, u.m);
+      if (q < 0) continue;
+      const double tt = dI * g(x.tau, u.l) * g(x.tau, a);
+      if (tt != 0.0 && !off(own[u.v])) eachJ(u.v, [&](int j, double d) { if (j == c) add(q, d * tt); });
+      if (u.v == c) add(q, h(x.B, u.l, a) - g(x.in, u.l) * g(x.tau, a) - g(x.in, a) * g(x.tau, u.l) - dI * h(x.tau, u.l, a));
+    }
+  }
+  // the state y that the record leaves without the term of the lag, F and J there
+  void unshift(int i, const double *F, const Off &off, const Row &eachJ, std::vector<double> &y) const override {
+    if (!on(i)) return;
+    const rxAdjJet &L = R[i].tau;
+    std::vector<double> z2(nb, 0.0);
+    for (int v = 0; v < nb; ++v) if (!off(own[own[v]])) eachJ(v, [&](int j, double d) { if (j < nb) z2[v] += d * F[j]; });
+    for (int a = 0; a < nd; ++a) {
+      for (int v = 0; v < nb; ++v) if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] += F[v] * g(L, a);
+      for (const Tan &u : tans) if (tan(a, u.m) >= 0)
+        y[tan(a, u.m)] += F[u.m] * g(L, a) + h(L, u.l, a) * F[u.v] +
+          g(L, u.l) * ((tan(a, u.v) >= 0 ? F[tan(a, u.v)] : 0.0) + z2[u.v] * g(L, a));
+    }
+  }
+};
+#endif

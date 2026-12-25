@@ -28,8 +28,9 @@ struct rk4sKern {
 // modeled rate, modeled duration of state c: the second derivatives over the h2Nh parameters of the modifier (m = 0)
 // and of its derivative along parameter m - 1 (m = 1 .. h2Nh), its gradient (m = h2Nh + 1, entries (u, u)) and its
 // value (m = h2Nh + 2).  h2Dep = 2: only bioavailabilities read a direction and none reads a state (a bolus's term);
-// h2Dep = 3: the four kinds are there, none reads a state and the equations do not read time (moving event times,
-// infusions)
+// h2Dep = 3: the four kinds are there and none reads a state (moving event times, infusions).
+// Kinds 4 .. 11 (.rxAdjTimeMods()): F_t, F_tt, F_ttt of a bioavailability F, its flags, a number that is 0 where it
+// jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that jumps
 #define RXADJ_MROW (RXADJ_DROW + 16)
 #define RXADJ_MSTEP 262144
 struct rk4sAdjSt {

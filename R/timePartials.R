@@ -234,6 +234,75 @@
   .s
 }
 
+#' The slopes of interpolated covariates in the text of time derivatives (`.rxTimePartials()`)
+#' @param off offset of the order in `rxCovSlope()`: 10 at a dosing record
+#' @noRd
+.rxTimeSlopes <- function(text, covs, off = 10L) {
+  for (.i in seq_along(covs)) {
+    for (.n in 1:4) {
+      text <- gsub(
+        sprintf("rx_tpV%d_%d_", .i, .n),
+        sprintf("rxCovSlope(%s,%d)", covs[.i], .n + off),
+        text,
+        fixed = TRUE
+      )
+    }
+  }
+  text
+}
+
+#' The time rows of the dosing modifiers and of the equations for the Jacobian companion's pair block
+#'
+#' Only where an `alag()` can move a dose.  Further `mods` of `.rxAdjointHvpText()`, each a list by state.
+#' @param mods the modifiers `f`, `lag`, `rate`, `dur`.
+#' @param rhs the right-hand sides.
+#' @param covs the parameters that may be covariates interpolated in time.
+#' @return `NULL` without an `alag()`, else the first to third time derivative of `f()`; its flags (1: it reads the dose
+#'   history, 2: a derivative cannot be written, 4: `rate()` or `dur()` reads the dose history); a number that is 0
+#'   where it jumps; for an equation its first and second time derivative; and a number that is 0 where it jumps (or its
+#'   derivative cannot be written, or it reads the dose history).
+#' @noRd
+.rxAdjTimeMods <- function(mods, rhs, covs) {
+  .r <- lapply(1:8, function(.k) stats::setNames(vector("list", length(rhs)), names(rhs)))
+  if (!any(vapply(mods[[2L]], inherits, NA, "Basic"))) {
+    return(NULL)
+  }
+  .old <- .rxSEstate$stepZeroD
+  .rxSEstate$stepZeroD <- TRUE
+  on.exit(.rxSEstate$stepZeroD <- .old)
+  .dist <- function(.p) {
+    .d <- NULL
+    for (.x in .p$kink) {
+      .d <- if (is.null(.d)) .x else .d * .x
+    }
+    for (.i in .p$covs) {
+      .x <- symengine::Symbol(sprintf("rx_tpV%d_0_", .i))
+      .d <- if (is.null(.d)) .x else .d * .x
+    }
+    .d
+  }
+  for (.s in names(rhs)) {
+    .hist <- any(vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA))
+    .p <- .rxTimePartials(mods[[1L]][[.s]], 3L, "moves", covs)
+    .no <- identical(.p$d, NA) || length(.p$covNo) > 0L
+    if (is.list(.p$d) && !.no) {
+      .r[1:3] <- Map(function(.x, .d) replace(.x, .s, list(.d)), .r[1:3], .p$d)
+    }
+    if (.p$history || .no || .hist) {
+      .r[[4L]][[.s]] <- symengine::S(1L * .p$history + 2L * .no + 4L * .hist)
+    }
+    .r[[5L]][.s] <- list(.dist(.p))
+    .p <- .rxTimePartials(rhs[[.s]], 2L, "fixed", covs)
+    if (.p$history || identical(.p$d, NA) || length(.p$covNo) > 0L) {
+      .r[[8L]][[.s]] <- symengine::S(0)
+    } else if (is.list(.p$d)) {
+      .r[6:7] <- Map(function(.x, .d) replace(.x, .s, list(.d)), .r[6:7], .p$d)
+      .r[[8L]][.s] <- list(.dist(.p))
+    }
+  }
+  .r
+}
+
 #' Interpolated covariates an adjoint expansion takes along in time: every parameter of the model that is not in
 #' `calcSens` nor a `THETA[]` / `ETA[]` (whether it is one, and moves, is known at run time)
 #' @noRd
@@ -262,12 +331,7 @@
   on.exit(.rxSEstate$stepZeroD <- .old)
   .txt <- function(.e, .off) {
     .r <- rxode2::rxFromSE(.e)
-    for (.i in seq_along(covs)) {
-      for (.n in 1:3) {
-        .r <- gsub(sprintf("rx_tpV%d_%d_", .i, .n), sprintf("rxCovSlope(%s,%d)", covs[.i], .n + .off), .r, fixed = TRUE)
-      }
-    }
-    .r
+    .rxTimeSlopes(.r, covs, .off)
   }
   .dist <- function(.p, .off) {
     .k <- c(
