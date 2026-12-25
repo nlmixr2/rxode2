@@ -122,3 +122,28 @@ rxTest({
     })
   }
 })
+
+rxTest({
+  test_that("dop853s reads the nodes dop853 evaluates at: a switch at a model event time", {
+    skip_on_cran()
+    .old <- .rxOneStepCtl(TRUE)
+    on.exit(.rxOneStepCtl(.old))
+    .txt <- "d/dt(cent) = -exp(lke)*cent\nmtime(m1) = 1.7\nd/dt(ce) = (t > m1)*cent - 0.3*ce"
+    .ev <- et(amt = 100, cmt = "cent") |> et(c(0.93, 2.44, 4.71, 9.1))
+    .r <- rxSolveAdjointRk4(
+      .txt,
+      .ev,
+      params = c(lke = -1),
+      calcSens = "lke",
+      method = "dop853s",
+      atol = 1e-10,
+      rtol = 1e-10
+    )
+    # ce(t) = int_m1^t exp(-0.3 (t - u)) 100 exp(-k u) du
+    .ce <- function(k, t) {
+      ifelse(t > 1.7, 100 * exp(-0.3 * t) * (exp((0.3 - k) * t) - exp((0.3 - k) * 1.7)) / (0.3 - k), 0)
+    }
+    .fd <- (.ce(exp(-1 + 1e-5), .r$time) - .ce(exp(-1 - 1e-5), .r$time)) / 2e-5
+    expect_lt(max(abs(.r$rx__sens_ce_BY_lke__ - .fd)) / max(abs(.fd)), 1e-6)
+  })
+})
