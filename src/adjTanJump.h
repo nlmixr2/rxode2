@@ -799,18 +799,94 @@ struct rxAdjRecList {
     landAdd(D, row, c, l);
     return true;
   }
+  // the record whose dose into c set the time tl in the dose history, also one that a steady state pushed (-1: unknown)
+  int setBy(int c, double tl) const {
+    int j = rxAdjLagRows::setter(ind, c, tl);
+    for (size_t q = 0; j < 0 && q < log->hits.size(); ++q) {
+      const rxAdjHit &h = log->hits[q];
+      if (h.raw < 0 && h.c == c && isSameTime(getAllTimes(ind, h.raw), tl)) j = srcOf(ind->n_all_times - 1 - h.raw);
+    }
+    return j;
+  }
+  // whether a parameter moves some dose into c
+  bool anyMoves(int c) const {
+    for (int i = 0; i < (int)lag.row.size(); ++i) if (lag.has(i) && moves(c, lag.at(i))) return true;
+    return false;
+  }
+  // The derivative rows D of a modifier of entry i into c along the times of the other doses that it reads (tfirst(),
+  // tafd(), ...), which move with their own lags: D gets the block with them (as it was when none does).  value():
+  // the modifier, block(lhs): its rows; both are read again with the dose time moved, as alag() is (rxAdjLagRows)
+  template <class E, class V, class B>
+  void clock(E &eng, int i, int hist, double tLand, double tRead, int c, V &&value, B &&block, std::vector<double> &D) {
+    if (op->adjDlagOff < 0 || c < 0 || c >= nBase || history(hist) == NULL) return;
+    const std::vector<double> h0(history(hist), history(hist) + lsAdjDoseLen(lsAdjNc(ind, op)));
+    const int np = L.np, nT = c < L.ns ? L.nP : 0, nc = lsAdjNc(ind, op);
+    const double d = 1e-6 * std::max(1.0, fabs(tRead));
+    for (int q = 0; q < 2 * nc; ++q) {   // (the times of the last doses, then of the first ones)
+      const int c2 = q % nc, at = 4 + q, any = q < nc ? 0 : 1;
+      if (c2 >= nBase || ISNA(h0[at]) || !R_FINITE(h0[at])) continue;
+      const int j = setBy(c2, h0[at]);
+      const double *l = lag.at(j) + (size_t)c2 * np;
+      if (j >= 0 ? !moves(c2, lag.at(j)) : !anyMoves(c2)) continue;
+      std::vector<double> h[2] = {h0, h0}, f1[2];
+      double v[2] = {0.0, 0.0};
+      for (int s = 0; s < 2; ++s) {
+        if (h0[any] == h0[at]) h[s][any] += s ? -d : d;
+        h[s][at] += s ? -d : d;
+        const double *b = block(eng.tab(i, tLand, tRead, h[s].data(), false));
+        rxMemAssign(adjointSweep, f1[s], np, 0.0);
+        if (b != NULL) std::copy_n(b + (size_t)c * np, np, f1[s].begin());
+        eng.during(i, [&] {
+          const rxDoseReadAt rd(ind, i);
+          const rxAdjHistAt hs(ind, h[s].data());
+          v[s] = value();
+        });
+      }
+      if (v[0] == v[1]) continue;
+      if (j < 0 || etaMoves(c2, lag.at(j))) {
+        why = "a dose whose f(), rate() or dur() reads the time of another dose, which an eta or an unknown lag moves";
+        return;
+      }
+      if (D.empty()) {
+        const double *b = block(eng.tab(i, tLand, tRead, h0.data(), false));
+        rxMemAssign(adjointSweep, D, (size_t)nBase * np, 0.0);
+        if (b != NULL) std::copy_n(b, (size_t)nBase * np, D.begin());
+      }
+      for (int a = -1; a < nT; ++a) {
+        const double g = (a < 0 ? v[0] - v[1] : f1[0][L.pa(a)] - f1[1][L.pa(a)]) / (2.0 * d);
+        for (int p = 0; p < np; ++p) D[(size_t)(a < 0 ? c : L.T(a, c)) * np + p] += g * l[p];
+      }
+    }
+  }
+  template <class E> void clockF(E &eng, int i, int hist, double tLand, double tRead, int c, std::vector<double> &D) {
+    if ((rx->needSort & needSortF) == 0) return;
+    std::vector<double> y(rxEffNeq(ind, op), 0.0);
+    clock(eng, i, hist, tLand, tRead, c, [&] { return getAmt(ind, ind->id, c, 1.0, tRead, y.data()); },
+          [&](const double *b) { return op->adjDfOff >= 0 ? b + op->adjDfOff : NULL; }, D);
+  }
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {
-    std::vector<double> land;
+    std::vector<double> land, turn;
     if (lagF) {
       const double *l = lag.at(w.rec);
       eng.after(w.rec, ym);
       if (moves(w.c, l) && !landRows(eng, w.rec, w.hist, w.t0, w.c, l, land, w.atLand, w.tRead))
         land.clear();
+      if (!moves(w.c, l)) clockF(eng, w.rec, w.hist, w.t0, w.tRead, w.c, land);
+    }
+    const bool isDur = w.kind == rxTanModDur;
+    if (isDur || w.kind == rxTanModRate) {
+      std::vector<double> y(rxEffNeq(ind, op), 0.0);
+      clock(eng, w.rec, w.hist, w.t0, w.tRead, w.c, [&] {
+        return isDur ? 1.0 / getDur(ind, ind->id, w.c, 1.0, w.tRead, y.data()) :
+          getRate(ind, ind->id, w.c, 1.0, w.tRead, y.data()); },
+        [&](const double *b) {
+          return op->adjDrateOff >= 0 ? rxAdjDrateRow(op, b, nBase, L.np, 0, isDur) : NULL; }, turn);
     }
     // (R and D are as the solve ran them: open())
     const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), false);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
-    w.derivs(L, f, op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, w.kind == rxTanModDur) : NULL);
+    w.derivs(L, f, !turn.empty() ? turn.data() :
+             op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, isDur) : NULL);
   }
   // the dF block of entry i, read at its record (its covariates and dose history; the sweep has moved past them)
   template <class E> void readDf(E &eng, rxAdjRec &r, int i) {
@@ -821,8 +897,9 @@ struct rxAdjRecList {
   // the parts of entry i that move with its lag
   template <class E> void readLanding(E &eng, int i, bool lagF) {
     rxAdjRec &r = R[i];
-    if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) return;
     const double *l = lag.at(r.src);
+    if (lagF && r.b != 0.0 && r.sw == 0 && !moves(r.c, l)) clockF(eng, r.src, r.hist, r.t, r.t, r.c, r.D);
+    if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) return;
     if (!moves(r.c, l)) return;
     if (r.lag) rhsSmooth(eng, i, l);
     if (!lagF || r.b == 0.0) return;

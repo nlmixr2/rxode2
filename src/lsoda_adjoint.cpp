@@ -2893,11 +2893,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // the lag row of the dose into c that set the time tl (NULL: no parameter moves it)
     auto rowOf = [&](int c, double tl) -> const double * {
       if (ISNA(tl) || !R_FINITE(tl)) return NULL;
-      int i = rxAdjLagRows::setter(ind, c, tl);
-      for (const rxAdjHit &h : T.log.hits)   // (a dose that a steady state pushed: its lag)
-        if (i < 0 && h.raw < 0 && h.c == c && isSameTime(getAllTimes(ind, h.raw), tl))
-          i = jl.srcOf(ind->n_all_times - 1 - h.raw);
-      const double *l = jl.lag.at(i) + (size_t)c * np;
+      const double *l = jl.lag.at(jl.setBy(c, tl)) + (size_t)c * np;
       return std::count(l, l + np, 0.0) == np ? NULL : l;
     };
     const int nc = std::min(nBase, lsEnv.nc);

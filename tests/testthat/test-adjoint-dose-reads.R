@@ -131,6 +131,21 @@ rxTest({
     }
   })
 
+  test_that("a modifier that reads the time of another dose moves with that dose's lag", {
+    .b <- "d/dt(depot) <- -exp(tka)*depot
+      d/dt(cent) <- exp(tka)*depot - exp(tcl)*cent
+      alag(depot) <- exp(tlag)\n"
+    .e <- et(amt = 50, cmt = "depot") |>
+      et(amt = 60, time = 3, cmt = "cent") |>
+      et(amt = 40, time = 5, cmt = "cent", rate = 20) |>
+      et(.drObs + 0.1)
+    .p <- c(tka = 0.2, tcl = -1, tF = -0.3, tlag = -0.7)
+    .adjExpect(paste0(.b, "f(cent) <- exp(tF - 0.02*tfirst())"), .e, .p, fwd = TRUE)
+    .adjExpect(paste0(.b, "f(cent) <- exp(tF)*(1 + 0.05*tafd())"), .e, .p, fwd = TRUE)
+    .e <- et(amt = 50, cmt = "depot") |> et(amt = 60, time = 3, cmt = "cent", rate = -1) |> et(.drObs + 0.1)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst())"), .e, .p, fwd = TRUE)
+  })
+
   test_that("a multiply at the time of an ss = 2 dose takes the state of the solve", {
     .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)"
     .ss <- et(time = 3, amt = 95, cmt = "cent", ii = 3, ss = 2)
