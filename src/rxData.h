@@ -9,7 +9,7 @@
 #if defined(__cplusplus)
 extern "C" {
 #endif
-  double get_fkeep(int col, int id, rx_solving_options_ind *ind, int fid);
+  double get_fkeep(int col, int fid, rx_solving_options_ind *ind, int i);
   int get_fkeepType(int col);
   SEXP get_fkeepLevels(int col);
   SEXP assign_fkeepAttr(int col, SEXP in);
