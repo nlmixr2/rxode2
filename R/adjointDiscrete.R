@@ -1533,7 +1533,11 @@
     if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+      .t <- if (.n$type %in% c("Constant", "Symbol") && identical(as.character(.e0), "pi")) {
+        "M_PI"
+      } else {
+        rxode2::rxFromSE(.e0)
+      }
     } else {
       .kt <- vapply(.n$kids, .write, "")
       .t <- NULL
@@ -3102,12 +3106,14 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       is.character(.meth) &&
         length(.meth) == 1L &&
         .meth %in% .rxAdjointOneStepMethods() &&
-        length(pairs$par) > 0L # (output seeds without directions: the one-step engines form their covers)
+        length(pairs$par) > 0L && # (output seeds without directions: the one-step engines form their covers)
+        !(isTRUE(pairs$all) && isTRUE(allBase))
     ) {
       stop(
         sprintf(
           paste0(
-            "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\""
+            "method = \"%s\" computes pair quadratures ('pairs') with `all = TRUE` and `allBase = TRUE` only; ",
+            "use \"liblsodaadj\""
           ),
           .meth
         ),

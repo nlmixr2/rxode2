@@ -235,17 +235,20 @@
 }
 
 #' The slopes of interpolated covariates in the text of time derivatives (`.rxTimePartials()`)
-#' @param off offset of the order in `rxCovSlope()`: 10 at a dosing record
+#' @param off offset of the order in `rxCovSlope()`: 10 as the `f()` of a dose reads them
+#' @param rhs offset of the symbols `rx_tpW<i>_<n>_`: 0 as a right-hand side reads them
 #' @noRd
-.rxTimeSlopes <- function(text, covs, off = 10L) {
+.rxTimeSlopes <- function(text, covs, off = 10L, rhs = 0L) {
   for (.i in seq_along(covs)) {
-    for (.n in 1:4) {
-      text <- gsub(
-        sprintf("rx_tpV%d_%d_", .i, .n),
-        sprintf("rxCovSlope(%s,%d)", covs[.i], .n + off),
-        text,
-        fixed = TRUE
-      )
+    for (.n in 0:4) {
+      for (.w in c("V", "W")) {
+        text <- gsub(
+          sprintf("rx_tp%s%d_%d_", .w, .i, .n),
+          sprintf("rxCovSlope(%s,%d)", covs[.i], .n + if (.w == "V") off else rhs),
+          text,
+          fixed = TRUE
+        )
+      }
     }
   }
   text
@@ -270,6 +273,13 @@
   .old <- .rxSEstate$stepZeroD
   .rxSEstate$stepZeroD <- TRUE
   on.exit(.rxSEstate$stepZeroD <- .old)
+  # the slopes as a right-hand side reads them
+  .own <- function(.e) {
+    for (.v in grep("^rx_tpV", .rxEventSensFreeSyms(.e), value = TRUE)) {
+      .e <- symengine::subs(.e, symengine::Symbol(.v), symengine::Symbol(sub("V", "W", .v, fixed = TRUE)))
+    }
+    .e
+  }
   .dist <- function(.p) {
     .d <- NULL
     for (.x in .p$kink) {
@@ -284,9 +294,15 @@
   for (.s in names(rhs)) {
     .hist <- any(vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA))
     .p <- .rxTimePartials(mods[[1L]][[.s]], 3L, "moves", covs)
-    .no <- identical(.p$d, NA) || length(.p$covNo) > 0L
+    # (the forward sensitivities take t - tlast() along the landing without the dose time: the tangents that the rows
+    # read are not right there)
+    .no <- identical(.p$d, NA) || length(.p$covNo) > 0L ||
+      (inherits(mods[[1L]][[.s]], "Basic") &&
+        length(.rxSeCalls(mods[[1L]][[.s]], c("tlast", "tfirst"))) > 0L)
     if (is.list(.p$d) && !.no) {
-      .r[1:3] <- Map(function(.x, .d) replace(.x, .s, list(.d)), .r[1:3], .p$d)
+      for (.k in 1:3) {
+        .r[[.k]][[.s]] <- .p$d[[.k]]
+      }
     }
     if (.p$history || .no || .hist) {
       .r[[4L]][[.s]] <- symengine::S(1L * .p$history + 2L * .no + 4L * .hist)
@@ -296,8 +312,13 @@
     if (.p$history || identical(.p$d, NA) || length(.p$covNo) > 0L) {
       .r[[8L]][[.s]] <- symengine::S(0)
     } else if (is.list(.p$d)) {
-      .r[6:7] <- Map(function(.x, .d) replace(.x, .s, list(.d)), .r[6:7], .p$d)
-      .r[[8L]][.s] <- list(.dist(.p))
+      for (.k in 1:2) {
+        .r[[5L + .k]][[.s]] <- .own(.p$d[[.k]])
+      }
+      .d <- .dist(.p)
+      if (!is.null(.d)) {
+        .r[[8L]][[.s]] <- .own(.d)
+      }
     }
   }
   .r

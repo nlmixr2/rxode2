@@ -5122,31 +5122,33 @@ static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp,
     _lsSsAll.back() = std::move(S);
   } else _lsSsAll.push_back(std::move(S));
 }
-// the state after an ss dose without what an ss = 2 dose added to: the period's starting state
-static inline void lsSsPeak(std::vector<double> &y, const double *yp, int n) {
+// the state after an ss dose without what an ss = 2 dose added to: the period's starting state, with the jumps of the
+// tangents that the solve holds back until its next step
+static inline void lsSsPeak(const rx_solving_options_ind *ind, std::vector<double> &y, const double *yp, int n) {
   rxMemAssign(adjointSsState, y, yp, yp + n);
+  if (ind->esHasPending && ind->esPendingJump != NULL) for (int j = 0; j < n; ++j) y[j] += ind->esPendingJump[j];
   if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) y[j] -= _adjSS2add[j];
 }
 // the snapshot just taken keeps its regimen and its period's start
-static inline void lsSsKeepLast(double t, const double *yp, int n) {
+static inline void lsSsKeepLast(const rx_solving_options_ind *ind, double t, const double *yp, int n) {
   if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
   lsSsRegSave(_lsSsAll.back().reg);
-  lsSsPeak(_lsSsAll.back().y0, yp, n);
+  lsSsPeak(ind, _lsSsAll.back().y0, yp, n);
   _lsSsAll.back().search = _adjSSsearch;
 }
-static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
-                                   double amt = 0.0) {
+static inline void lsAdjSnapshotSs(const rx_solving_options_ind *ind, double t, int rec, int ni, const double *yp,
+                                   int n, double ii2 = 0.0, int dcmt = -1, double amt = 0.0) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
   if (_adjSS2 && (int)_adjSS2peak.size() >= n) lsAdjSnapshotSs2(t, rec, ni, n, ii2, dcmt, amt);
   else if (est) lsAdjSnapshotSs1(t, rec, ni, yp, n, dcmt, amt);
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
-    lsSsPeak(_lsSsY, yp, n);   // (ss = 2: the added regimen's own state)
+    lsSsPeak(ind, _lsSsY, yp, n);   // (ss = 2: the added regimen's own state)
     _lsSsIdx = rec; _lsSsNi = ni; _lsSsIs2 = _adjSSdo2;
   }
   lsAdjSsKindSet();
-  if (est) lsSsKeepLast(t, yp, n);
+  if (est) lsSsKeepLast(ind, t, yp, n);
 }
 
 // steady-state infusion from the linear solution; returns 1 when it applies
@@ -8667,7 +8669,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
         if (_lsWasActive) {
           lsAdjSetActive(1);
-          lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0], _lsIi, _lsCmt, _lsAmt);
+          lsAdjSnapshotSs(ind, xout, i, ind->_newind, yp, neq[0], _lsIi, _lsCmt, _lsAmt);
         }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here

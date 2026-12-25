@@ -66,8 +66,7 @@ rxTest({
     .evP <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 30, cmt = "depot"))
     .expectPairs(.run(.M, .p3, .evP))
     # a multiply record on a compartment whose F and lag read no direction (central) is the costate's scaling: rows
-    # formed.  On the depot its factor is the bioavailability's too (multPrep): rows formed.  Not so infusions at
-    # steady state
+    # formed.  On the depot its factor is the bioavailability's too (multPrep): rows formed
     .evR <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "central") |> et(c(1, 4, 8, 12))
     .expectPairs(.run(.M, .p3[1, ], .evR))
     .evRD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
@@ -114,12 +113,11 @@ rxTest({
     .evRB <- .ev3(function(t) data.frame(time = t, evid = 6, amt = c(0.6, 1.4), cmt = c("depot", "central")))
     .expectPairs(.run(.M2, .p3, .evRB))
     .evS <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
+    .expectPairs(.run(.M, .p3[1, ], .evS))
     # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
     .evB <- et(amt = 100, cmt = "depot", ii = 12, ss = 1, addl = 1) |> et(c(0, 1, 4, 8, 12, 13, 20))
     .expectPairs(.run(.M, .p3[2, ], .evB))
-    # a duration that reads a direction with equations that read time: no pair rows at all (the engine is not
-    # asked: `dep` without `depBolus`)
+    # a duration that reads a direction with equations that read time is covered
     .xl <- .rxAdjointExpand(
       rxModelVars(paste0(.zText("dur(depot) = exp(eka)"), "\nd/dt(tm) = t*exp(eka)")),
       character(0),
@@ -130,7 +128,7 @@ rxTest({
       hess = TRUE
     )
     expect_true(any(.xl$jacComp$h2$dep))
-    expect_false(isTRUE(.xl$jacComp$h2$depBolus))
+    expect_true(isTRUE(.xl$jacComp$h2$depMove))
   })
 
   test_that("infusions whose rate, duration, bioavailability or lag time reads the directions", {
@@ -206,11 +204,11 @@ rxTest({
     )
     .expectPairs(.run(.M, .p3, .evI))
     # a dropped tangent of a state that moves at the landing time: its total derivative there is its rate times the
-    # lag's derivative, not 0, so the rows are NA, not numbers
+    # lag's derivative
     .Mc <- .mk("alag(central) = exp(-0.7 + 0.3*ecl)")
     .evC <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
     .expectPairs(.run(.Mc, .p3, .evC))
     .Mc$tan[2L, match("depot", .Mc$zn)] <- -1L
-    expect_true(all(is.na(.run(.Mc, .p3, .evC)$pair[[1]])))
+    .expectPairs(.run(.Mc, .p3, .evC))
   })
 })

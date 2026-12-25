@@ -638,7 +638,7 @@ static void rk4sSeedMerged(size_t nStep, int nBase, int np, const std::vector<si
   std::vector<double> seed(nBase);
   for (int k = 0; k < nSet; ++k) {
     std::fill(lam[k].begin(), lam[k].begin() + nBase, 0.0);
-    std::fill(mu[k].begin(), mu[k].begin() + np, 0.0);
+    std::fill(mu[k].begin(), mu[k].end(), 0.0);
   }
   // (no costate above the latest observation's step)
   int at = 0;
@@ -722,6 +722,11 @@ static inline void rk4sSweepFrom(size_t from, int i, std::vector<double> &lam, s
   fin(lam, mu);
 }
 struct rk4sNoBatch {};   // the engine transposes one set per call
+// the output seeds os (per set, observation and output; NULL: none) of a sweep with pair rows: their covers join the
+// covers cv (cvP, cvO), their explicit terms and second derivatives go into the sums mu
+static void rk4sPairOut(const std::vector<int> &obsI, const std::vector<const double *> &cv, const double *os, bool rows,
+                        std::vector<std::vector<double> > &cvO, std::vector<const double *> &cvP,
+                        std::vector<std::vector<double> > &mu);
 template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
                             int nBase, int np, const std::vector<size_t> &boundary,
@@ -740,9 +745,18 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
   // cover sets cv[k] (nObs x nBase) through one sweep (no delay()): their gradients into g (np each)
   auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cv, double *g) {
     const size_t nSet = cv.size();
-    std::vector<std::vector<double> > lamK(nSet, std::vector<double>(nBase)), muK(nSet, std::vector<double>(np));
-    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, cv, lamK, muK, stepKf, seedJ, interior);
-    for (size_t k = 0; k < nSet; ++k) { fin(lamK[k], muK[k]); std::copy(muK[k].begin(), muK[k].end(), g + k * np); }
+    const int npr = pc != NULL && pc->row != NULL ? rk4sPairLen() : 0;
+    std::vector<std::vector<double> > lamK(nSet, std::vector<double>(nBase)),
+      muK(nSet, std::vector<double>(np + rk4sPairLen()));
+    std::vector<std::vector<double> > cvO, muO(nSet, std::vector<double>(np + npr, 0.0));
+    std::vector<const double *> cvP(cv);
+    if (npr > 0 || (pc != NULL && pc->oseed != NULL)) rk4sPairOut(obsI, cv, pc->oseed, npr > 0, cvO, cvP, muO);
+    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, cvP, lamK, muK, stepKf, seedJ, interior);
+    for (size_t k = 0; k < nSet; ++k) {
+      fin(lamK[k], muK[k]);
+      for (int p = 0; p < np; ++p) g[k * np + p] = muK[k][p] + muO[k][p];
+      for (int p = 0; p < npr; ++p) pc->row[k * npr + p] += muK[k][np + p] + muO[k][np + p];
+    }
   };
   // one cover set into g (np)
   auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
@@ -768,13 +782,15 @@ static void rk4sObsSweeps(rx_solving_options *op, rx_solving_options_ind *ind, i
                           int np, int sensOff, const std::vector<size_t> &boundary, rk4s_dde &dde,
                           const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin,
                           StepK stepK = StepK()) {
-  if (rk4sAdj().pairNDir > 0) {
-    // the one-step engines carry no pair state (pc = NULL below): refuse instead of returning NaN pair rows with ok = 1
+  if (rk4sAdj().pairNDir > 0 && rk4sPairLen() == 0) {   // (a model with delay())
     rk4sRefuse(op, ind, nBase, np, sensOff, "pair quadratures are not computed by this adjoint method");
     return;
   }
   if (rk4sSeedActive()) {
-    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin, NULL, stepK);
+    rk4sPairCtx pc;
+    pc.done = pc.all = true;
+    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin,
+                    rk4sPairLen() > 0 ? &pc : NULL, stepK);
     return;
   }
   std::vector<double> lam(nBase), mu(np);

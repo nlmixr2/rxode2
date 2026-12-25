@@ -40,6 +40,15 @@ rxTest({
     expect_identical(.run(.M, .p3, .evM, cores = 4L)$pair, .rM$pair)
   })
 
+  test_that("steady-state boluses at two times of a subject: each steady state has its own dose", {
+    .M <- .mk()
+    .ev <- .mkEv(function(.i) {
+      et(amt = 100, cmt = "depot", ii = 24, ss = 1) |>
+        et(time = c(9, 10, 11)[.i], amt = 100, cmt = "depot", ii = 12, ss = 1)
+    })
+    .expectPairs(.run(.M, .p3, .ev))
+  })
+
   test_that("steady-state doses into a lagged compartment: the period from the state before the dose lands", {
     # an infusion into the lagged compartment: it runs on [lag, lag + dur) of the period (and wraps past ii)
     .Mc <- .mk("alag(central) = 0.8")
@@ -105,25 +114,81 @@ rxTest({
     .expectPairs(.run(.M, .p3, .evI))
   })
 
-  test_that("records the reversal does not transpose give NA pair rows, not numbers", {
-    .M <- .mk()
-    # (a compartment switched off is transposed: test-adjoint-off-evid7.R)
-    # ss = 2 with a bioavailability that reads a direction
+  test_that("an ss = 2 dose under a bioavailability that reads the directions", {
     .Mf <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl)")
     .ev2 <- et(amt = 100, cmt = "depot") |>
       et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
       et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.run(.Mf, .p3[1, ], .ev2)$pair[[1]])))
+    .expectPairs(.run(.Mf, .p3[1, ], .ev2))
   })
-  test_that("ss = 2 infusion with an eta in a modeled rate or duration: first-order served elsewhere, pair rows NA", {
-    for (.ex in c("rate(central) = 20*exp(0.2*eka)", "dur(central) = 2*exp(0.2*eka)")) {
-      .Mr <- .mk(.ex)
-      .evr <- et(amt = 100, cmt = "central", rate = if (startsWith(.ex, "rate")) -1 else -2, ii = 12, ss = 2) |>
-        et(c(1, 4, 8, 11))
-      expect_true(all(is.na(.run(.Mr, .p3[1, ], .evr)$pair[[1]])))
+  test_that("steady-state infusions whose rate or duration reads the directions: the stop inside the period moves", {
+    .ff <- "f(central) = exp(-0.1 + 0.3*eka - 0.2*ecl + 0.1*eka*ecl + 0.2*eka*eka)"
+    .mod <- "exp(%s + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .obs <- c(0.5, 1, 2.7, 4, 6.1, 8, 12, 13, 16, 22)
+    .M <- .mk(.ff)
+    .Mr <- .mk(c(.ff, sprintf("rate(central) = %s", sprintf(.mod, "3"))))
+    .Md <- .mk(c(.ff, sprintf("dur(central) = %s", sprintf(.mod, "0.7"))))
+    for (.ss in 1:2) {
+      # (ss = 2: on the remains of a first bolus)
+      .ev <- function(rate = 0, dur = 0, ii = 12) {
+        .d <- data.frame(
+          time = 3 * (.ss - 1),
+          evid = 1,
+          amt = 100,
+          cmt = "central",
+          rate = rate,
+          dur = dur,
+          ii = ii,
+          ss = .ss
+        )
+        .b <- data.frame(time = 0, evid = 1, amt = 40, cmt = "central", rate = 0, dur = 0, ii = 0, ss = 0)
+        .o <- data.frame(time = .obs, evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0, ii = 0, ss = 0)
+        .d <- rbind(if (.ss == 2) .b, .d, .o)
+        cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+      }
+      # a fixed rate (the duration scales with f), a fixed duration (the rate does), modeled rate() and dur() with f()
+      .r <- .run(.M, .p3[1, ], .ev(rate = 40))
+      .expectPairs(.r)
+      expect_identical(.run(.M, .p3[1, ], .ev(rate = 40), cores = 4L)$pair, .r$pair)
+      .expectPairs(.run(.M, .p3[1, ], .ev(dur = 3)))
+      .expectPairs(.run(.Mr, .p3[1, ], .ev(rate = -1)))
+      .expectPairs(.run(.Md, .p3[1, ], .ev(rate = -2)))
+      # longer than ii: earlier infusions still run at the dose and stop after it
+      .expectPairs(.run(.M, .p3[1, ], .ev(rate = 20, ii = 1.9)))
     }
   })
-  test_that("an ss = 2 dose with parameters in the layout (np > 0) gives NA pair rows: its first-order parameter term is not formed", {
+  test_that("lagged steady-state infusions: the start and the stop move inside the period", {
+    .ff <- "f(central) = exp(-0.1 + 0.3*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .obs <- c(0.5, 1, 2.7, 4, 6.1, 8, 12, 13, 16, 22)
+    .ev <- function(ss, ii, rate) {
+      .d <- data.frame(time = c(0, 3), evid = 1, amt = c(40, 100), cmt = "central")
+      .d <- cbind(.d, rate = c(0, rate), ii = c(0, ii), ss = c(0, ss))
+      .o <- data.frame(time = .obs, evid = 0, amt = 0, cmt = "central", rate = 0, ii = 0, ss = 0)
+      .d <- rbind(.d, .o)
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .M <- .mk(c(.ff, "alag(central) = exp(-0.4 + 0.2*eka + 0.1*eka*ecl)"))
+    # a lag of more than one interval, a modeled duration
+    .Md <- .mk(c(.ff, "alag(central) = 4.3*exp(0.2*eka)", "dur(central) = exp(0.7 + 0.4*eka - 0.2*ecl)"))
+    # a modeled duration longer than ii
+    .Ml <- .mk(c(.ff, "alag(central) = 0.7*exp(0.2*eka)", "dur(central) = exp(1.5 + 0.3*eka - 0.2*ecl)"))
+    # a constant lag time
+    .Mc <- .mk(c(.ff, "alag(central) = 0.7"))
+    for (.ss in 1:3) {
+      .expectPairs(.run(.M, .p3[1, ], .ev(.ss, 12, 40)))
+      .expectPairs(.run(.Md, .p3[1, ], .ev(.ss, 3.5, -2)))
+      .expectPairs(.run(.Mc, .p3[1, ], .ev(.ss, 12, 40)))
+      .expectPairs(.run(.Ml, .p3[1, ], .ev(.ss, 3.5, -2)))
+    }
+  })
+  test_that("a steady-state infusion that lasts exactly ii gives NA pair rows when its duration moves, not numbers", {
+    .M <- .mk("f(central) = exp(0.3*eka)")
+    .ev <- et(amt = 100, rate = 100 * exp(-0.03) / 6, cmt = "central", ii = 6, ss = 1) |> et(c(1, 4, 8, 11))
+    .p <- .p3[1, ]
+    .p$eka <- -0.1
+    expect_true(all(is.na(.run(.M, .p, .ev)$pair[[1]])))
+  })
+  test_that("an ss = 2 dose with parameters in the layout (np > 0): gradient and pair rows", {
     # (the harness solves a layout of its own without parameters and refuses np > 0: here z is the expansion itself,
     # its tangents plain states)
     .x <- .rxAdjointExpand(.zText(), "tka", slots = FALSE, hvp = .eta, outputs = c(o1 = "central"), hess = TRUE)
@@ -178,7 +243,7 @@ rxTest({
     .r <- .go(.evS)
     expect_equal(as.integer(.r$ok), 1L)
     expect_equal(as.vector(.r$grad[[1]][[1]]), .fd(.evS), tolerance = 1e-7)
-    expect_true(all(is.na(.r$pairK[[1]][[1]])))
+    expect_equal(as.vector(.r$pairK[[1]][[1]]), .xPairs(.cv[, 1:2], .evS), tolerance = 1e-8)
     # an ss = 1 dose on the same layout has both
     .ev1 <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
     .r1 <- .go(.ev1)
@@ -187,12 +252,12 @@ rxTest({
     # the same data with no parameter in the layout (np = 0) has its rows
     .r0 <- .run(.mk(), .p3[1, ], .evS)
     .expectPairs(.r0)
-    # a second-order dependence of the dosing (a bioavailability that reads a direction) also gives NA
+    # also with a bioavailability that reads a direction
     .Mf <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl)")
-    expect_true(all(is.na(.run(.Mf, .p3[1, ], .evS)$pair[[1]])))
+    .expectPairs(.run(.Mf, .p3[1, ], .evS))
   })
 
-  test_that("a multiply record with parameters in the layout (np > 0): the first-order gradient is exact, pair rows NA where F reads a direction", {
+  test_that("a multiply record with parameters in the layout (np > 0): gradient and pair rows", {
     # (the layout is the plain expansion: z = x and its eta tangents as plain states, the cover on x)
     # (F with and without the parameter in it: raw F_p x is the term of the replayed pre-record state)
     for (.Fd in c("f(depot) = exp(0.5*eka - 0.3*ecl)", "f(depot) = exp(0.5*eka - 0.3*ecl + 0.4*tka)")) {
@@ -250,7 +315,12 @@ rxTest({
       }
       # F reads the directions (the depot): the multiply's first-order term raw F_p x (the replayed pre-record state)
       .evD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
-      expect_true(all(is.na(.chk(.evD)$pairK[[1]][[1]])))
+      expect_equal(as.vector(.chk(.evD)$pairK[[1]][[1]]), .xPairs(.cv[, 1:2], .evD, .Fd), tolerance = 1e-8)
+      # seeds on the tangents too: their costates feed x_c at the record, and the jump's parameter terms are not
+      # formed: NA, not a number missing them
+      .cvT <- .cv
+      .cvT[, 3:6] <- rnorm(16)
+      expect_true(all(is.na(.go(.evD, .cvT)$grad[[1]][[1]])))
       # seeds on the depot's tangents: its jump's first-order terms are not formed, so NA rather than a wrong number
       expect_true(all(is.na(.go(.evD, matrix(rnorm(24), 4, 6))$grad[[1]][[1]])))
       # a second multiply, one before the dose has gone
@@ -267,11 +337,11 @@ rxTest({
         et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |>
         et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
         et(c(1, 4, 8, 12))
-      expect_true(all(is.na(.chk(.evS)$pairK[[1]][[1]])))
+      expect_equal(as.vector(.chk(.evS)$pairK[[1]][[1]]), .xPairs(.cv[, 1:2], .evS, .Fd), tolerance = 1e-8)
     }
   })
 
-  test_that("a multiply record together with a modeled rate, duration or bioavailability of the infusions: rows formed; a lag time on its compartment: NA", {
+  test_that("a multiply record together with a modeled rate, duration or bioavailability of the infusions: rows formed; a lag time on its compartment: served", {
     .mod <- "exp(%s + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
     .evM <- function(cmt, rate = 0, dur = 0, mcmt = cmt, tm = 2.5) {
       .d <- rbind(
@@ -299,9 +369,61 @@ rxTest({
     .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, mcmt = "depot")))
     .Mld <- .mk(sprintf("alag(depot) = %s", sprintf(.mod, "-0.7")))
     .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, mcmt = "central")))
-    # the lag time of the record's own compartment moves the record: its second-order terms are not formed
-    expect_true(all(is.na(.run(.Ml, .p3[1, ], .evM("central", rate = 40))$pair[[1]])))
-    expect_true(all(is.na(.run(.Mld, .p3[1, ], .evM("depot", rate = 40))$pair[[1]])))
+    # the lag time of the record's own compartment moves the record: its moving-time terms (K-mapped lag rows)
+    .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, tm = 1.5)))
+    .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, tm = 1.5)))
+    .expectPairs(.run(.Mld, .p3[1, ], .evM("depot", rate = 40, tm = 4)))
+    .expectPairs(.run(.Ml, .p3[1, ], .evM("central", rate = 40, tm = 4)))
+  })
+
+  test_that("a multiply record on a lagged compartment whose lag gradient is 0 at the record (no lag rows formed), and one with a bioavailability as well", {
+    .evM <- function(cmt, mcmt = cmt, tm = 2.5) {
+      .d <- rbind(
+        data.frame(time = c(0.5, 1, 2, 4, 6.2, 8, 12, 16), evid = 0, amt = 0, cmt = "central"),
+        data.frame(time = 0, evid = 1, amt = 100, cmt = cmt),
+        data.frame(time = tm, evid = 6, amt = 0.6, cmt = mcmt)
+      )
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    # the lag reads eka structurally, but its gradient is 0 at tv = 3 (the correction of the record is nothing, not stale memory)
+    .M0 <- .mk("alag(depot) = 0.5 + eka*(tv - 3)")
+    .expectPairs(.run(.M0, .p3[1, ], .evM("depot", tm = 1.5)))
+    .expectPairs(.run(.M0, .p3[1, ], .evM("depot", tm = 4)))
+    # two such records one after the other
+    .ev2 <- rbind(.evM("depot", tm = 1.5), data.frame(id = 1, time = 3, evid = 6, amt = 0.8, cmt = "depot"))
+    .expectPairs(.run(.M0, .p3[1, ], .ev2[order(.ev2$time, -.ev2$evid), ]))
+    # a multiply record whose compartment has both a bioavailability and a lag time that read a direction
+    .Mfl <- .mk(c("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl)", "f(depot) = exp(0.3*eka - 0.2*ecl)"))
+    .expectPairs(.run(.Mfl, .p3[1, ], .evM("depot", tm = 4)))
+    .Ml <- .mk("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl)")
+    .expectPairs(.run(.Ml, .p3[1, ], .evM("depot", tm = 4)))
+  })
+
+  test_that("a replace record on a compartment whose lag time (and bioavailability) reads a direction moves with it", {
+    .evR <- function(cmt, rate = 0, tm = 4, amt = 30) {
+      .d <- rbind(
+        data.frame(time = c(0.5, 1, 2, 4.1, 6.2, 8, 12, 16), evid = 0, amt = 0, cmt = "central", rate = 0),
+        data.frame(time = 0, evid = 1, amt = 100, cmt = cmt, rate = rate),
+        data.frame(time = tm, evid = 5, amt = amt, cmt = cmt, rate = 0)
+      )
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .lag <- "alag(%s) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .bio <- "f(%s) = exp(0.3*eka - 0.2*ecl + 0.1*eka*ecl)"
+    for (.c in c("depot", "central")) {
+      for (.M in list(.mk(sprintf(.lag, .c)), .mk(c(sprintf(.lag, .c), sprintf(.bio, .c))))) {
+        # after a bolus, inside an infusion and after it; a replace with 0
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c)))
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c, rate = 20)))
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c, rate = 60)))
+        .expectPairs(.run(.M, .p3[1, ], .evR(.c, amt = 0)))
+      }
+    }
+    # f() reading a covariate interpolated in time: the replaced value is composed along the lag, as a bolus is
+    .ev <- .evR("depot")
+    .ev$WT <- 60 + 3 * .ev$time
+    .Mw <- .mk(c(sprintf(.lag, "depot"), "f(depot) = exp(0.3*eka - 0.2*ecl)*(1+0.05*WT)"))
+    .expectPairs(suppressWarnings(.run(.Mw, .p3[1, ], .ev, covsInterpolation = "linear")))
   })
 
   test_that("steady-state doses in classic EVID form, which land at their lagged time as a whole (#2220)", {
@@ -322,10 +444,10 @@ rxTest({
       .expectPairs(.run(.Mc, .p3[1, ], .dInf))
       .expectPairs(.run(.Mc, .p3[1, ], .dInf2))
     }
-    # a lag time that reads a direction moves the record: no second-order moving-time term, NA rows
+    # a lag time that reads a direction moves the record
     .Md <- .mk("alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
-    expect_true(all(is.na(.run(.Md, .p3[1, ], .d110)$pair[[1]])))
-    expect_true(all(is.na(.run(.Md, .p3[1, ], .d120)$pair[[1]])))
+    .expectPairs(.run(.Md, .p3[1, ], .d110))
+    .expectPairs(.run(.Md, .p3[1, ], .d120))
     # a layout with a parameter the lag reads: the record's lag term in the gradient, the pair rows against differences
     .ex <- "alag(depot) = exp(tka)"
     .x <- .rxAdjointExpand(.zText(.ex), "tka", slots = FALSE, hvp = .eta, outputs = c(o1 = "central"), hess = TRUE)
@@ -383,5 +505,206 @@ rxTest({
       )
       expect_equal(as.vector(.r$pairK[[1]][[1]]), .ref, tolerance = 1e-5)
     }
+  })
+
+  # pair rows of a model whose period keeps a combination of its states
+  .runKept <- function(f, ini, ev, p = .p3[1, ], ...) {
+    .h <- .adjPairsHarness(f, ini)
+    suppressWarnings(.h$.run(.h$.mk(), p, ev, ...))
+  }
+
+  test_that("a state that keeps its parameter-dependent initial value at a steady state: its second derivatives count", {
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .obs <- c(1, 4, 8, 12)
+    .evs <- list(
+      et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+      et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+      et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = 2) |> et(.obs),
+      et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    )
+    for (.ini in c("exp(0.3 + ecl)", "exp(0.3 + ecl*eka + 0.5*eka)")) {
+      for (.ev in .evs) {
+        .expectPairs(.runKept(.fb, c(base = .ini), .ev))
+      }
+    }
+    # ss = 3 starts from the state it finds: the kept value is the one before the record
+    .ev3s <- data.frame(time = c(0, 3, .obs), evid = c(1, 1, 0, 0, 0, 0), amt = c(50, 100, 0, 0, 0, 0))
+    .ev3s <- cbind(
+      .ev3s,
+      cmt = c("depot", "depot", rep("central", 4)),
+      ii = c(0, 12, 0, 0, 0, 0),
+      ss = c(0, 3, 0, 0, 0, 0)
+    )
+    .ev3s <- .ev3s[order(.ev3s$time), ]
+    .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .ev3s))
+    .ev3s <- rbind(.ev3s, data.frame(time = 2, evid = 6, amt = 1.7, cmt = "base", ii = 0, ss = 0))
+    .ev3s <- .ev3s[order(.ev3s$time), ]
+    .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .ev3s))
+    # a constant initial value has no term
+    .expectPairs(.runKept(.fb, c(base = "1.3"), .evs[[1]]))
+  })
+
+  test_that("a closed pair of states keeps its total at a steady state", {
+    # (the total is the initial value of one of them; the period's I - M is singular, with no zero row or column)
+    .fr <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + 0.02*free)",
+      free = "-0.01*exp(0.3*eka)*central*free + 0.2*exp(0.2*ecl)*bound",
+      bound = "0.01*exp(0.3*eka)*central*free - 0.2*exp(0.2*ecl)*bound"
+    )
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    .expectPairs(.runKept(.fr, c(free = "exp(1 + ecl + 0.5*eka)"), .ev), 1e-7)
+  })
+
+  test_that("a constant state next to a steady-state infusion whose modifiers read the directions", {
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .ev <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4.3, 8, 11))
+    .h <- .adjPairsHarness(.fb, c(base = "exp(0.3 + ecl)"))
+    for (.x in list(
+      "f(depot) = exp(0.3*eka - 0.2*ecl)",
+      c("f(depot) = exp(0.3*eka)", "alag(depot) = exp(-0.4 + 0.2*ecl)")
+    )) {
+      .expectPairs(suppressWarnings(.h$.run(.h$.mk(.x), .p3[1, ], .ev)))
+    }
+  })
+
+  test_that("a conserved total whose weights read the directions, and states next to it", {
+    # free is a concentration, bound an amount: free * V + bound keeps its start, V reads both directions
+    .v <- "exp(0.4 + 0.3*eka + 0.2*ecl)"
+    .fw <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = paste0(
+        "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central - 0.01*central*free*",
+        .v,
+        " + 0.2*exp(0.2*ecl)*bound"
+      ),
+      free = paste0("-0.01*central*free + 0.2*exp(0.2*ecl)*bound/(", .v, ")"),
+      bound = paste0("0.01*central*free*", .v, " - 0.2*exp(0.2*ecl)*bound")
+    )
+    .ini <- c(free = "exp(1 + ecl + 0.5*eka)")
+    .obs <- c(1, 4, 8, 12)
+    .bolus <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+    .cont <- et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    .expectPairs(.runKept(.fw, .ini, .bolus), 1e-6)
+    .expectPairs(.runKept(.fw, .ini, .cont), 1e-6)
+    # an infusion whose stop moves inside every period of the search
+    .inf <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4.3, 8, 11))
+    .h <- .adjPairsHarness(.fw, .ini)
+    .expectPairs(suppressWarnings(.h$.run(.h$.mk("f(depot) = exp(0.3*eka - 0.2*ecl)"), .p3[1, ], .inf)), 1e-6)
+    # after a first dose: the bound part starts the search from its value before the record
+    for (.ss in 1:2) {
+      .later <- et(amt = 50, cmt = "depot") |> et(time = 3, amt = 100, cmt = "depot", ii = 12, ss = .ss) |> et(.obs)
+      .expectPairs(.runKept(.fw, .ini, .later), 1e-6)
+    }
+    # a constant state under a continuous infusion
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .expectPairs(.runKept(.fb, c(base = "exp(0.3 + ecl)"), .cont), 1e-6)
+  })
+
+  test_that("a conserved total whose weights read a parameter without tangents in the layout", {
+    .fw <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central - 0.01*central*free*exp(tv) + 0.2*bound",
+      free = "-0.01*central*free + 0.2*bound/exp(tv)",
+      bound = "0.01*central*free*exp(tv) - 0.2*bound"
+    )
+    .h <- .adjPairsHarness(.fw, c(free = "exp(1 + ecl)"), theta = "tv")
+    .M <- .h$.mk()
+    .obs <- c(1, 4, 8, 12)
+    for (.ev in list(
+      et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs),
+      et(amt = 0, rate = 5, cmt = "depot", ss = 1) |> et(.obs)
+    )) {
+      .r <- suppressWarnings(.h$.run(.M, .p3[1, ], .ev))
+      expect_identical(length(.r$pair[[1]]), 6L)
+      .expectPairs(.r, 1e-6)
+    }
+  })
+
+  test_that("an infusion that is not the steady state's own, in a subject with steady-state infusions", {
+    .M <- .mk(c(
+      "f(central) = exp(-0.1 + 0.3*eka - 0.2*ecl + 0.1*eka*ecl)",
+      "rate(central) = exp(3 + 0.4*eka - 0.2*ecl)"
+    ))
+    # a plain infusion, a steady-state one, a second steady state, a plain one after it
+    .ev <- function(at = c(0, 14, 30, 44), ss = c(0, 1, 1, 0), obs = c(1, 4, 8, 17, 22, 33, 40, 47, 56)) {
+      .d <- data.frame(time = at, evid = 1, amt = 100, cmt = "central", rate = -1, ii = 12 * ss, ss = ss)
+      .o <- data.frame(time = obs, evid = 0, amt = 0, cmt = "central", rate = 0, ii = 0, ss = 0)
+      .d <- rbind(.d, .o)
+      cbind(id = 1, .d[order(.d$time, -.d$evid), ])
+    }
+    .r <- .run(.M, .p3[1, ], .ev())
+    .expectPairs(.r)
+    expect_identical(.run(.M, .p3[1, ], .ev(), cores = 4L)$pair, .r$pair)
+    .expectPairs(.run(.M, .p3[1, ], .ev(ss = c(0, 2, 1, 0))))
+    .expectPairs(.run(.M, .p3[1, ], .ev(ss = c(1, 0, 2, 0))))
+  })
+
+  test_that("an initial value that reads a covariate: the value the solve's search starts from", {
+    .fb <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*base - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))",
+      base = "0"
+    )
+    .fr <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central - 0.01*central*free + 0.2*bound",
+      free = "-0.01*central*free + 0.2*bound",
+      bound = "0.01*central*free - 0.2*bound"
+    )
+    # (no observation before the record at 3: the initial values at the subject's start are not this rule's; `free`
+    # reads both directions: a tangent that starts from zero is not the forward solve's own there, #2977)
+    .obs <- c(4, 6, 8, 12)
+    for (.t in c(0, 3)) {
+      .ev <- et(time = .t, amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+      if (.t > 0) {
+        .ev <- .ev |> et(amt = 50, cmt = "depot")
+      }
+      .ev <- as.data.frame(.ev)
+      .ev$WT <- 1 + 0.25 * .ev$time
+      .expectPairs(.runKept(.fb, c(base = "WT*exp(0.3 + ecl)"), .ev), 1e-6)
+      .expectPairs(.runKept(.fr, c(free = "WT*exp(1 + ecl + 0.5*eka)"), .ev), 1e-6)
+    }
+  })
+
+  test_that("a state without a steady state gives NA pair rows, not numbers", {
+    .fa <- c(.f, auc = "central")
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    # inflow from a state, from parameters, from neither; a dose into a state that keeps its value
+    expect_true(all(is.na(.runKept(.fa, character(0), .ev, maxSS = 100L)$pair[[1]])))
+    for (.in in c("exp(0.1 + ecl)", "0.5")) {
+      expect_true(all(is.na(.runKept(c(.f, clk = .in), character(0), .ev, maxSS = 100L)$pair[[1]])))
+    }
+    .evK <- et(amt = 1, cmt = "base", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.runKept(c(.f, base = "0"), c(base = "exp(ecl)"), .evK, maxSS = 100L)$pair[[1]])))
+  })
+
+  test_that("a steady state with an accumulator state (inflow, no outflow) has none: NA pair rows, not numbers", {
+    # the harness's model with d/dt(auc) = central: I - M of the period is singular on auc
+    .f <- c(.f, auc = "central")
+    .st <- names(.f)
+    .ex <- lapply(.f, function(.r) parse(text = .r)[[1]])
+    .e <- environment()
+    for (.n in c(".base", ".zText", ".mk", ".d2", ".run")) {
+      .fn <- get(.n)
+      environment(.fn) <- .e
+      assign(.n, .fn, envir = .e)
+    }
+    .Ma <- .mk()
+    .eva <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    .ra <- suppressWarnings(.run(.Ma, .p3[1, ], .eva, maxSS = 100L))
+    expect_true(all(is.na(.ra$pair[[1]])))
   })
 })
