@@ -1928,7 +1928,7 @@ struct lsAdjEng {
   std::function<bool(int, int, bool)> isOff;
   std::function<void(double, const double *, std::vector<double> &)> jac;
   std::function<const double *(int)> F, L;
-  std::function<const double *(int, double, double, const double *, bool)> tab;
+  std::function<const double *(int, double, double, const double *, int)> tab;
   std::function<const double *(double, const double *)> tabAt;
   std::function<void(int, const std::function<void()> &)> during;
   std::function<double(int, int)> val;
@@ -2864,12 +2864,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const rxReadAt rd(ind, i);
     fn();
   };
-  eng.tab = [&](int i, double tLand, double t, const double *h, bool rhs) -> const double * {
+  eng.tab = [&](int i, double tLand, double t, const double *h, int rhs) -> const double * {
     const int sg = segBy(tLand);
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
     const rxReadAt at(ind, i);
     const rxAdjHistAt hs(ind, h);
+    if (rhs == 2) ind->recCovPos = i + 1;
     if (rhs) return eng.tabAt(t, y0);
     const rxDoseReadAt rd(ind, i);
     return eng.tabAt(t, y0);
@@ -2877,7 +2878,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<double> dfRec;
   eng.F = [&](int i) -> const double * {   // (of an entry of the record list: rxAdjRecList::read())
     if (op->adjDfOff < 0) return NULL;
-    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t, jl.historyOf(i), false) + op->adjDfOff;
+    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t, jl.historyOf(i), 0) + op->adjDfOff;
     rxMemAssign(adjointSweep, dfRec, q, q + (size_t)nBase * np);
     return dfRec.data();
   };
@@ -4870,6 +4871,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         engP.L = [&](int i) -> const double * { return op->adjDlagOff < 0 ? NULL : jl.lag.at(jl.srcOf(i)); };
         engP.tabAt = [&](double t, const double *y) -> const double * {
           const lsSsScope _ni(ind, ssR1->rec, sp);
+          if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
           return eng.tabAt(t, y);
         };
       }

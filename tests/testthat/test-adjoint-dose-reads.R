@@ -144,7 +144,21 @@ rxTest({
     .adjExpect(paste0(.b, "f(cent) <- exp(tF - 0.02*tfirst())"), .e, .p, .drM[1:2], fwd = TRUE)
     .adjExpect(paste0(.b, "f(cent) <- exp(tF)*(1 + 0.05*tafd())"), .e, .p, .drM[1:2], fwd = TRUE)
     .e <- et(amt = 50, cmt = "depot") |> et(amt = 60, time = 3, cmt = "cent", rate = -1) |> et(.drObs + 0.1)
-    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst())"), .e, .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst0())"), .e, .p, .drM[1:2], fwd = TRUE, rateAtDoseTime = TRUE)
+  })
+
+  test_that("equations that read the time have no constant steady state: refused, not wrong", {
+    # an infusion as long as its interval; one that is longer has a periodic state and is served
+    .b <- "d/dt(cent) <- -exp(tcl)*(1 + 0.3*sin(t))*cent - 0.5*cent + 0.2*per
+      d/dt(per) <- 0.5*cent - 0.2*per
+      alag(cent) <- exp(tlag)"
+    .p <- c(tcl = 0.2, tlag = -0.5)
+    .r <- lapply(c(38, 57), function(a) {
+      .e <- et(time = 1, amt = a, cmt = "cent", rate = 9.5, ii = 4, ss = 1) |> et(c(1.2, 3, 7))
+      suppressWarnings(rxSolveAdjointRk4(.b, .e, params = .p, calcSens = names(.p), method = "dop853s"))
+    })
+    expect_true(all(is.nan(.r[[1]]$rx__sens_cent_BY_tcl__)))
+    expect_false(anyNA(.r[[2]]$rx__sens_cent_BY_tcl__))
   })
 
   test_that("a multiply at the time of an ss = 2 dose takes the state of the solve", {

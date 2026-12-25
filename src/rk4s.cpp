@@ -135,7 +135,7 @@ struct rk4sTan {
   // the dF block of entry i of the list, as the solve read f() for it, and all blocks (as lhs) at time t (tLand:
   // not used)
   virtual const double *F(int i) = 0;
-  virtual const double *tab(int i, double tLand, double t, const double *h, bool rhs) = 0;
+  virtual const double *tab(int i, double tLand, double t, const double *h, int rhs) = 0;
   virtual const double *histOf(int i) const = 0;   // the dose history it was read with
 };
 // type 12: a compartment switched off (x_c := its initial value, a constant): lambda[c] := 0.
@@ -9862,7 +9862,7 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     if (M.tan != NULL && infus[w].rec >= 0) {
-      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec), false);
+      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec), 0);
     } else {
       ind->_newind = infus[w].ni;
       calc_lhs(cSub, infus[w].tF, A, ind->lhs);

@@ -52,7 +52,8 @@
 // tabAt(t, y): the same at (t, y), as record i of the last tab()
 // or
 // reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
-//         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side, not for the dose's modifiers
+//         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side (2: with the covariates of record i, as a steady state is), not for
+//         the dose's modifiers
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
 //   (iii) the input quadrature: val on the weights of a step, handed to quad()
@@ -393,6 +394,7 @@ struct rxAdjRecList {
   bool copies = false;               // there are tangent copies: the engine's own terms serve them, not this list
   const rxAdjLog *log = NULL;        // what the solve applied
   const char *bad = NULL;            // why the subject cannot be served (NULL: no reason known)
+  bool landed = false;               // tabAt() of a steady state's entry: that state has landed, the covariates move on
   int set0 = 0;                      // the set (of the infusions' sums) that the engine's set 0 is
   std::vector<rxAdjRec> R;           // per record, in solve order, then per pushed dose
   std::vector<int> order;            // the entries of R that were applied, in that order
@@ -779,7 +781,7 @@ struct rxAdjRecList {
                                    bool land, double tRead, bool own = false) {
     if (!(op->adjoint & 32) && op->ncov <= 0) return false;
     const int np = L.np, nT = c < L.ns ? L.nP : 0;
-    const double *lc = l + (size_t)c * np, *q = eng.tab(i, t, tRead, history(hist), false), *r = rxAdjTimeF(op, q, c);
+    const double *lc = l + (size_t)c * np, *q = eng.tab(i, t, tRead, history(hist), 0), *r = rxAdjTimeF(op, q, c);
     const double *set = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
     if (!land && set == NULL) return false;
     if (own) {
@@ -826,7 +828,7 @@ struct rxAdjRecList {
   template <class E, class V, class B>
   Clock clockAt(E &eng, int i, double tLand, double tRead, int c, const std::vector<double> &h, V &&value, B &&block) {
     Clock k;
-    const double *b = block(eng.tab(i, tLand, tRead, h.data(), false));
+    const double *b = block(eng.tab(i, tLand, tRead, h.data(), 0));
     rxMemAssign(adjointSweep, k.f, L.np, 0.0);
     if (b != NULL) std::copy_n(b + (size_t)c * L.np, L.np, k.f.begin());
     eng.during(i, [&] {
@@ -868,7 +870,7 @@ struct rxAdjRecList {
         return;
       }
       if (D.empty()) {
-        const double *b = block(eng.tab(i, tLand, tRead, h0.data(), false));
+        const double *b = block(eng.tab(i, tLand, tRead, h0.data(), 0));
         rxMemAssign(adjointSweep, D, (size_t)nBase * L.np, 0.0);
         if (b != NULL) std::copy_n(b, (size_t)nBase * L.np, D.begin());
       }
@@ -900,7 +902,7 @@ struct rxAdjRecList {
           return op->adjDrateOff >= 0 ? rxAdjDrateRow(op, b, nBase, L.np, 0, isDur) : NULL; }, turn);
     }
     // (R and D are as the solve ran them: open())
-    const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), false);
+    const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), 0);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
     w.derivs(L, f, !turn.empty() ? turn.data() :
              op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, isDur) : NULL);
@@ -922,6 +924,7 @@ struct rxAdjRecList {
     if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) return;
     if (!moves(r.c, l)) return;
     if (r.lag) rhsSmooth(eng, i, l);
+    if (r.lag && r.shift > 0 && etaMoves(r.c, l)) ssInTime(eng, i);
     if (!lagF || r.b == 0.0) return;
     eng.after(i, ym);
     std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
@@ -945,11 +948,18 @@ struct rxAdjRecList {
       if (lg) readLanding(eng, i, lagF);
     }
   }
+  // The solve runs a lagged steady state on the time since the dose, but the event sensitivities move the tangents with
+  // the lag at each dose of the search: not the same when the equations read the time
+  template <class E> void ssInTime(E &eng, int i) {
+    const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t, NULL, 2));
+    if (r != NULL && std::any_of(r + 2, r + 2 + L.ns, [](double x) { return x != 0.0; }))
+      why = "an eta in the alag() of a steady-state dose when the equations read the time";
+  }
   // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads
   // it)
   template <class E> void rhsSmooth(E &eng, int i, const double *l) {
     if (!(op->adjoint & 32) || !etaMoves(R[i].c, l)) return;
-    const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t, NULL, true));
+    const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t, NULL, 1));
     const char *w = r == NULL ? NULL : rxAdjTimeWhy(r, R[i].t, true);
     if (w != NULL) why = w;
   }
@@ -1103,6 +1113,7 @@ struct rxAdjRecList {
     ft.clear();
     if (!(op->adjoint & 32)) return;
     const rxReadAt rd(ind, srcOf(i));
+    landed = r.shift < 0;
     const double *q = rxAdjTimeRhs(op, eng.tabAt(t, ym.data()));
     if (q != NULL) {
       rxMemAssign(adjointSweep, ft, q + 2, q + 2 + L.ns);

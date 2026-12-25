@@ -311,11 +311,12 @@ struct rk4sTanEng : rk4sTan {
     std::copy(rec[rec[i].last].z.begin(), rec[rec[i].last].z.end(), A.begin());
   }
   const double *histOf(int i) const override { return jl.historyOf(i); }
-  const double *tab(int i, double, double t, const double *h, bool rhs) override {
+  const double *tab(int i, double, double t, const double *h, int rhs) override {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
       const rxAdjCovStepScope none(t, 0.0);   // (at the record, not inside the step being reversed)
       const rxAdjHistAt hs(ind, h);
+      if (rhs == 2) ind->recCovPos = jl.srcOf(i) + 1;
       if (rhs) { calc_lhs(cSub, t, A.data(), ind->lhs); return; }
       const rxDoseReadAt rd(ind, jl.srcOf(i));
       calc_lhs(cSub, t, A.data(), ind->lhs); });
@@ -323,7 +324,12 @@ struct rk4sTanEng : rk4sTan {
   }
   const double *tabAt(double t, const double *y) {
     rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(y, y + nBase, A.begin());
-    if (pe != NULL) { rk4sNewindScope _ni(ind, *perR); calc_lhs(cSub, t, A.data(), ind->lhs); return ind->lhs; }
+    if (pe != NULL) {
+      rk4sNewindScope _ni(ind, *perR);
+      if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
+      calc_lhs(cSub, t, A.data(), ind->lhs);
+      return ind->lhs;
+    }
     at(cur, rec[cur].post, [&] { calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
@@ -333,7 +339,7 @@ struct rk4sTanEng : rk4sTan {
     std::vector<double> &b = rec[i].F;
     if (op->adjDfOff < 0) return NULL;
     if (b.empty()) {
-      const double *l = tab(i, jl.R[i].t, jl.R[i].t, histOf(i), false) + op->adjDfOff;
+      const double *l = tab(i, jl.R[i].t, jl.R[i].t, histOf(i), 0) + op->adjDfOff;
       rxMemAssign(adjointSweep, b, l, l + (size_t)nBase * np);
     }
     return b.data();
