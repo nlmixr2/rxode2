@@ -153,4 +153,30 @@ rxTest({
     .ref <- 100 * exp(-exp(-1) * .t)
     expect_lt(max(abs(.a$rx__sens_cent_BY_tF__ - rep(.ref, 4))), 1e-7)
   })
+
+  test_that("a start before time 0: the second forward reads x(0) as the first does", {
+    # (the constant state is at rest, so the subject is solved twice)
+    .txt <- "d/dt(d) <- -ka*d\nd/dt(c) <- ka*d*b - k*c\nd/dt(b) <- 0\nb(0) <- exp(tb)*WT"
+    .d <- data.frame(
+      time = c(-3, -1, 3, 9),
+      amt = c(20, 0, 0, 0),
+      evid = c(1, 0, 0, 0),
+      cmt = "d",
+      WT = c(1, 1.2, 1.6, 2)
+    )
+    .p <- c(ka = 1.2, k = 0.2, tb = 0.3)
+    .ref <- .adjFd(.txt, .d, .p)
+    .a <- rxSolveAdjointRk4(
+      .txt,
+      .d,
+      params = .p,
+      calcSens = names(.p),
+      method = "liblsodaadj",
+      atol = 1e-10,
+      rtol = 1e-10
+    )
+    for (.n in names(.ref)) {
+      expect_equal(.a[[.n]], .ref[[.n]], tolerance = 1e-6, label = .n)
+    }
+  })
 })
