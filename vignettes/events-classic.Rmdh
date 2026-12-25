@@ -97,6 +97,45 @@ Bolus infusion with rate 50 to compartment 1 for 1.5 hr (modeled
 | 1    | 0     | 0   |
 | 1.5  | 20101 | -50 |
 
+Overlapping infusions with the same rate to the same compartment
+
+When infusions to one compartment have the same `evid` and the same
+rate, the records alone do not say which `-amt` record stops which
+infusion.  The `ii` of the `-amt` record, otherwise `0`, can say it: it
+is the number of starts to count back to reach the start of that
+infusion, where `1` is the latest start before the stop.  Only starts of
+the same subject, `evid` and rate are counted.
+
+*A rate 10 infusion to compartment 1 from time 0 to 10, and a second one
+from time 2 to 5*
+
+| time | evid  | amt | ii |
+|------|-------|-----|----|
+| 0    | 10101 | 10  | 0  |
+| 2    | 10101 | 10  | 0  |
+| 5    | 10101 | -10 | 1  |
+| 10   | 10101 | -10 | 2  |
+
+The stop at time 5 counts back 1 start, to the infusion that started at
+time 2.  The stop at time 10 counts back 2 starts, to the infusion that
+started at time 0.
+
+With an `ii` of `0` on the stops, the first infusion to start is the
+first to stop, so the same records are an infusion from time 0 to 5 and
+one from time 2 to 10.  The two readings give the same total rate at
+every time, but they differ once `f()` changes the duration of each
+infusion.
+
+The count has to be on every stop of that subject, `evid` and rate; if
+one of them has none, the counts are not used.  Counts that point to a
+start that is not there, or two stops that point to the same start, give
+a warning, and the stops are then paired in time order.
+
+`etTrans()` writes these counts where the infusions would otherwise be
+paired incorrectly, so translated data can be saved as a data frame and
+translated again.  If you remove or move infusions in translated data,
+update the counts, or set the `ii` of the stops to `0`.
+
 Modeled rate with amount of 50
 
 
