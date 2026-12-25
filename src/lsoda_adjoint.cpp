@@ -582,18 +582,29 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
   std::vector<char> live((size_t)nBase, 0);
   for (int q = 0; dx0 != NULL && q < nBase * np; ++q) if (dx0[q] != 0.0) live[(size_t)(q / np)] = 1;
   std::vector<double> J((size_t)nBase * nBase);
-  int rec = 0;
+  auto dosed = [&](int raw) {   // a dose record (raw < 0: one the model pushed)
+    const int ev = getEvid(ind, raw);
+    if (isObs(ev) || !isDose(ev)) return;
+    int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+    if (_cmt < 0 || _cmt >= nBase) return;
+    live[(size_t)_cmt] = 1;
+    const double a = fabs(getDose(ind, raw));
+    if (R_FINITE(a)) P.doseMax = std::max(P.doseMax, a);
+  };
+  double upTo = R_NegInf;
   for (size_t sg = 0; sg < nSeg; ++sg) {
     const lsAdjSeg &S = T.segs[sg];
-    for (; rec < ind->n_all_times && ind->timeThread[ind->ix[rec]] <= S.t0 + 1e-8; ++rec) {
-      const int ev = getEvid(ind, ind->ix[rec]);
-      if (isObs(ev) || !isDose(ev)) continue;
-      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-      if (_cmt < 0 || _cmt >= nBase) continue;
-      live[(size_t)_cmt] = 1;
-      const double a = fabs(getDose(ind, ind->ix[rec]));
-      if (R_FINITE(a)) P.doseMax = std::max(P.doseMax, a);
+    // (data whose time restarts at a reset: every dose counts from there on)
+    const double tEnd = sg > 0 && S.t0 < T.segs[sg - 1].t0 ? R_PosInf : std::max(upTo, S.t0 + 1e-8);
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      const double ti = ind->timeThread[ind->ix[i]];
+      if (ti > upTo && ti <= tEnd) dosed(ind->ix[i]);
     }
+    for (int k = 0; k < ind->extraDoseN[0]; ++k) {
+      const double ti = getAllTimes(ind, -1 - k);
+      if (ti > upTo && ti <= tEnd) dosed(-1 - k);
+    }
+    upTo = tEnd;
     if (S.stepBegin >= S.stepEnd) continue;
     jacMax(sg, J, &live);
     const double span = fabs(T.steps[S.stepEnd - 1].tn - S.t0);

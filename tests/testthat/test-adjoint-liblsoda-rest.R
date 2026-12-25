@@ -31,6 +31,19 @@ rxTest({
     }
   })
 
+  test_that("a resting dose after a reset that restarts the time", {
+    .e <- rbind(
+      data.frame(time = 0, amt = 50, evid = 1, cmt = "o"),
+      data.frame(time = c(5, 20), amt = 0, evid = 0, cmt = "o"),
+      data.frame(time = 0, amt = 0, evid = 3, cmt = "o"),
+      data.frame(time = 0, amt = 100, evid = 1, cmt = "cent"),
+      data.frame(time = .t, amt = 0, evid = 0, cmt = "o")
+    )
+    .txt <- paste0("d/dt(o) <- -ko*o\n", .cent)
+    .a <- .solve(.txt, .e, c(ko = 0.05, tcl = -1, tF = 0), 1e-10)
+    expect_equal(tail(.a$rx__sens_cent_BY_tF__, 5), 100 * exp(-exp(-1) * .t), tolerance = 1e-7)
+  })
+
   test_that("a turnover state at its baseline has accurate sensitivities", {
     .a <- .solve("R(0) <- 10\nd/dt(R) <- kin - kout*R", et(.t), c(kin = 5, kout = 0.5), 1e-10)
     .ref <- (1 - exp(-0.5 * .t)) / 0.5
