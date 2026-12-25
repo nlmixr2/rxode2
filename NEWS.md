@@ -65,6 +65,8 @@
   with such a variable and a steady-state dose were wrong without a message.  `"liblsodaadj"` gave a record before the
   first dose the gradient of a later steady-state dose (#3091).  A multiply at the time of an `ss = 2` dose, and a
   lagged steady-state infusion at the time of an observation with another covariate, had wrong `f()` gradients.
+  The tangents of an eta in the `alag()` of a steady-state infusion are right when a covariate that it reads changes
+  before the infusion lands (up to 1.5 % off).
 
 - The second-order sensitivities to the lag of a constant steady-state infusion are right when the equations move in time.
   A dosed tangent copy (`splitInfusion()`) of a fixed-rate infusion that a reset or a steady-state dose cancels no
