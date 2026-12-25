@@ -10935,23 +10935,27 @@ static rk4sBlkLay rk4sBlkLayOf(int nBase, void *spH) {
   return rk4sBlkDetect(nBase, spH != NULL);
 }
 // The stage Jacobians of every step as the companion's value vectors, JV[(n * s + i) * nJ ..] (no dense fill, no block
-// check of a matrix); at(n, i) reads what else the companion holds then.  false when a stage's values break the block
+// check of a matrix); each(n, i) reads what else the companion holds then.  false when a stage's values break the block
 // structure (the caller then takes the dense path).
 template <class At>
 static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, const rksTableau &T, void *spH,
-                          const rk4sSpPat &spP, int nBase, std::vector<double> &JV, At at) {
+                          const rk4sSpPat &spP, int nBase, std::vector<double> &JV, At each) {
   const int s = T.s, nJ = spP.nJ;
   rxMemResize(adjointSweep, JV, rec.nStep() * s * nJ);
+  rk4sStepScope at(&rec, 0, ind);   // the on flags and dose history step n was integrated with
   for (size_t n = 0; n < rec.nStep(); ++n) {
     const double h = rec.h[n], t0 = rec.t0[n];
     rxAdjCovStepScope _cs(t0, h);
-    rk4sCtxScope _cx(&rec, n, ind);   // the dose history step n was integrated with
+    at.move(n);
     for (int i = 0; i < s; ++i) {
-      rk4sSpEval(spH, rksStageT(T, ind, t0, T.c[i], h), &rec.a[(n * s + i) * nBase]);
+      const double t = rksStageT(T, ind, t0, T.c[i], h), side = rk4sDelaySide(t);
+      if (side != 0.0) ind->delayTOff += side;
+      rk4sSpEval(spH, t, &rec.a[(n * s + i) * nBase]);
+      if (side != 0.0) ind->delayTOff -= side;
       const double *Jv = rk4sSpJv(spH);
       if (!rk4sSpDiagEq(spP, Jv)) return false;
       std::copy(Jv, Jv + nJ, &JV[(n * s + i) * nJ]);
-      at(n, i);
+      each(n, i);
     }
   }
   return true;
@@ -11062,10 +11066,14 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       }
     }
   }
-  for (size_t n = 0; n < nStep; ++n) if (ftAt(n)) {
-    rxAdjCovStepScope _cs(rec.t0[n], rec.h[n]);
-    rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, &Ftx[n*nfx],
-             &Ftp[n*nfp], ftWork, &rec, n);
+  {
+    rk4sStepScope at(&rec, 0, ind);
+    for (size_t n = 0; n < nStep; ++n) if (ftAt(n)) {
+      rxAdjCovStepScope _cs(rec.t0[n], rec.h[n]);
+      at.move(n);
+      rksFtJac(at, cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, &Ftx[n*nfx],
+               &Ftp[n*nfp], ftWork);
+    }
   }
   // dJ/dtheta and dJ/dy are mostly literal zeros in the generated model (all of dJ/dy for a model linear in
   // its states): keep the entries that are nonzero at some step (zero at every step contributes exactly 0)
