@@ -462,7 +462,8 @@ struct rxAdjRecList {
     const int n = std::min((int)rate.size(), L.on() ? L.ns : nBase);
     rxMemAssign(adjointSweep, fm, n, 0.0);
     for (const rxAdjTanWin &w : W) if (w.c < n && runsAt(w, at)) fm[w.c] += w.R;
-    for (int c = 0; c < n; ++c) if (!skips(c) && fabs(fm[c] - rate[c]) > 1e-6 * (fabs(fm[c]) + fabs(rate[c])) + 1e-12) return false;
+    for (int c = 0; c < n; ++c)
+      if (!skips(c) && fabs(fm[c] - rate[c]) > 1e-6 * (fabs(fm[c]) + fabs(rate[c])) + 1e-12) return false;
     return true;
   }
   // Opens an infusion of this kind into c at time t, given by the raw records on and stop.  rate, dur: as the solve ran

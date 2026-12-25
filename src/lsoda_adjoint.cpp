@@ -635,7 +635,9 @@ struct lsAdjSp {
   // a dosing modifier's row (lsAdjPr reads them) out of range
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
-    return j / RXADJ_MSTEP > 11 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < (j / RXADJ_MSTEP == 9 ? 0 : nB) || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
+    const int kind = j / RXADJ_MSTEP;
+    return kind > 11 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < (kind == 9 ? 0 : nB) || q[2] < q[1] ||
+      q[2] >= nB + As.h2Nh || q[3] < 0;
   }
   // a dose / initial-condition row out of range
   bool badDoseRow(const int *q) const {
@@ -2199,7 +2201,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         continue;
       }
-      if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SS2) continue;   // an ss record into a lagged compartment (SS0) is not itself a dose: its plain record carries the lag
+      // an ss record into a lagged compartment (SS0) is not itself a dose: its plain record carries the lag
+      if (rxAdjIsSs(_wh0)) continue;
       if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0) {
         // the stop-only copy of a fixed-rate window: a bolus of rate * D0 at the stop (the start does nothing)
         double dose = getDose(ind, ind->ix[i]);
@@ -3178,7 +3181,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (flat) R.per.ev.clear(), R.per.ii = 0.0;   // (only the state it leaves, for the lag)
     R.record(ind, op, c_dydt, cSub, eff, R.ic.Tss, jl, R.rec, y0, !R.path,
              PerEng{jl, sp, tanL, adjSsOnAt(R.rec.ssIdx)});
-    if (flat) lsSsContInit(R, sp, xk, _lsSsT, R.y0.data(), nBase, ssPer);   // (the tangents without the term of the lag)
+    // (the tangents without the term of the lag)
+    if (flat) lsSsContInit(R, sp, xk, _lsSsT, R.y0.data(), nBase, ssPer);
     const int sN = R.ic.Tss.s;
     const size_t N = R.rec.nStep();
     R.mono = N > 0;
@@ -3231,7 +3235,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore), -1, O.seg);
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
-      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
+      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8)
+        O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
     }
     return O;
   };
@@ -4093,7 +4098,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               bool on = false;   // (the search keeps something of the state before the dose)
               for (int c = 0; c < P.T; ++c) on = on || V[c] != 0.0;
               if (!on) return false;
-              if (Q != NULL && Q->whole && prj.on(Q->sh)) prBad = "a state that keeps its value from before a lagged steady state";
+              if (Q != NULL && Q->whole && prj.on(Q->sh))
+                prBad = "a state that keeps its value from before a lagged steady state";
               if (Q != NULL && jl.wholeEta(*Q)) {
                 rk4sSsPathWarn(ind);
                 for (std::vector<double> &m : muK) std::fill(m.begin(), m.end(), R_NaN);
@@ -4466,7 +4472,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           inf[4] = lsXexMin; inf[5] = 0.0; inf[6] = 0.0; inf[7] = 0.0; } }
       if (spBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
       if (prOn && prBad != NULL) rxSolveWarnPush(ind->id, "second-order adjoint rows not formed: %s", prBad);
-      if (prOn && (prBad != NULL || spBad)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
+      if (prOn && (prBad != NULL || spBad)) for (int k = 0; k < nSet; ++k)
+        for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
       prK.clear();
     };
     // The a-posteriori check (run when `check` is given to .rxAdjointSeeded()).  A subject with steps transposed as executed (past the formula's
@@ -5245,7 +5252,9 @@ struct rk4sPairRows : rk4sPairs {
   }
   bool on(int i) const override { return rule.on(i); }
   void rates(const rxAdjPer &P, int k, double *rate) const override { rule.rates(P, k, rate); }
-  void forward(int i, const Off &off, const Row &row, std::vector<double> &y) const override { rule.forward(i, off, row, y); }
+  void forward(int i, const Off &off, const Row &row, std::vector<double> &y) const override {
+    rule.forward(i, off, row, y);
+  }
   void unshift(int i, const double *F, const Off &off, const Row &row, std::vector<double> &y) const override {
     rule.unshift(i, F, off, row, y);
   }
@@ -5268,7 +5277,9 @@ struct rk4sPairRows : rk4sPairs {
     for (int i = 0; i < sp.nB; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
       if (sp.rw[e].a < sp.nB) out[sp.rw[e].a] += J[sp.rw[e].k] * w[i];
   }
-  void addInput(int q, int k, double *F) const override { if (q < (int)rule.W.size() && rule.jl.W[q].c < pr.nB) rule.inputTo(rule.W[q], k, rule.jl.W[q].c, F); }
+  void addInput(int q, int k, double *F) const override {
+    if (rule.jl.W[q].c < pr.nB) rule.inputTo(rule.W[q], k, rule.jl.W[q].c, F);
+  }
   void out(const double *y, const double *H, const double *sd, double *row) override {
     pr.setW(y); pr.quad(row, 1.0, [sd](int r) { return sd[r]; }, pr.e1, pr.e2, rk4sAdj().h2Nb, H);
   }
@@ -5301,7 +5312,8 @@ void rk4sPairOut::seeds(const std::vector<int> &obsI) {
   rx_solving_options_ind *ind = E.ind;
   const size_t nObs = obsI.size(), nB = (size_t)E.nBase, nSet = cover.size();
   rxMemAssign(adjointSweep, mu, nSet, std::vector<double>(np + E.pairs->npr, 0.0));
-  for (size_t k = 0; As.pairSeedCover && k < nSet; ++k) own.push_back(std::vector<double>(cover[k], cover[k] + nObs * nB));
+  for (size_t k = 0; As.pairSeedCover && k < nSet; ++k)
+    own.push_back(std::vector<double>(cover[k], cover[k] + nObs * nB));
   for (size_t k = 0; k < own.size(); ++k) cover[k] = own[k].data();
   const int idx0 = ind->idx;
   for (size_t o = 0; o < nObs; ++o) {

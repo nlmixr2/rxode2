@@ -556,8 +556,8 @@ static inline int rk4sResetsTo(rx_solving_options_ind *ind, int upTo, double t =
   return r;
 }
 
-// the pair rows of a one-step sweep (rk4sTanJump.h): their number, which the sums of a sweep hold after the gradient (0:
-// none), and those of the initial values that reset r (-1: the start) puts in place, whose costate is lam
+// the pair rows of a one-step sweep (rk4sTanJump.h): their number, which the sums of a sweep hold after the gradient
+// (0: none), and those of the initial values that reset r (-1: the start) puts in place, whose costate is lam
 static int rk4sPairLen(void);
 static void rk4sPairIni(int r, const double *lam, double *mu);
 static inline void rk4sAddIni(const double *dx0, const double *lam, double *mu, int nBase, int np) {
@@ -12357,6 +12357,15 @@ static bool rk4sPairsAsked(const rx_solving_options *op) {
 static bool rk4sLagRows(const rx_solving_options *op, bool pairs) {
   return op->adjDlagOff >= 0 || (pairs && rk4sAdj().h2Dep == 3);
 }
+// the companion of a companion-only expansion, and the pair rows that it has; returns why there is none (NULL)
+static const char *rk4sCompanion(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff, bool pairs,
+                                 rk4sSpGuard &sp, rk4sTanEng &tan, const rk4s_rec &rec, const rksTableau &T) {
+  if ((op->adjoint & 3) == 2) {
+    sp.h = rk4sSpOpen(op, ind, cSub, op->adjNbase, op->adjNp, eff);
+    if (sp.h == NULL && rxAdjLhsFn == NULL) return "the expansion has no Jacobian companion registered (jac =)";
+  }
+  return pairs && !tan.setPairs(rk4sPairsOpen(sp.h, tan.jl), &rec, T) ? "no second-derivative rows for the pairs" : NULL;
+}
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -12392,18 +12401,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   rk4s_rec rec;
   rksTableau T = rksGetTableau(op->stiff);    // tableau for this method (primary if composite)
   rk4sSpGuard spGuard;
-  if ((op->adjoint & 3) == 2) {
-    spGuard.h = rk4sSpOpen(op, ind, neq[1], op->adjNbase, op->adjNp, eff);
-    if (spGuard.h == NULL && rxAdjLhsFn == NULL) {
-      rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff,
-        "the expansion has no Jacobian companion registered (jac =)");
-      return;
-    }
-  }
-  if (usePair && !tan.setPairs(rk4sPairsOpen(spGuard.h, tan.jl), &rec, T)) {
-    rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, "no second-derivative rows for the pairs");
-    return;
-  }
+  const char *noComp = rk4sCompanion(op, ind, neq[1], eff, usePair, spGuard, tan, rec, T);
+  if (noComp != NULL) { rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, noComp); return; }
   rk4sSpGuard coverGuard;   // output seeds on an expansion with its dense lhs: the companion only forms their covers
   if ((op->adjoint & 3) == 1 && rk4sAdj().pairSeedCover) coverGuard.h =
       rk4sSpCoverOpen(ind, neq[1], op->adjNbase, op->adjNp,

@@ -7,7 +7,8 @@
 #define RK4S_TAN_JUMP_H
 
 // The pair rows of a one-step sweep: the rule of the records (rxAdjPairRule) and the companion's second derivatives.
-// Every sum of a sweep has its pair row behind the gradient (rk4sPairLen()).  H: the second-derivative entries at (t, y)
+// Every sum of a sweep has its pair row behind the gradient (rk4sPairLen()).  H: the second-derivative entries at
+// (t, y)
 struct rk4sTanEng;
 struct rk4sPairs : rxAdjPairs {
   int npr = 0;
@@ -472,7 +473,10 @@ struct rk4sTanEng : rk4sTan {
   // the members that the second-order rows ask for (adjPairJump.h)
   double *row(int) const { return muP + np; }
   std::vector<double> Hm;
-  void keepH(double t, const double *y) { const double *H = pairs->eval(t, y); rxMemAssign(adjointSweep, Hm, H, H + pairs->nH); }
+  void keepH(double t, const double *y) {
+    const double *H = pairs->eval(t, y);
+    rxMemAssign(adjointSweep, Hm, H, H + pairs->nH);
+  }
   void hess(double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
     if (pe != NULL) {
       const rk4sNewindScope _ni(ind, *perR);

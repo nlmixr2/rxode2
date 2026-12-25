@@ -30,7 +30,8 @@ struct rk4sKern {
 // value (m = h2Nh + 2).  h2Dep = 2: only bioavailabilities read a direction and none reads a state (a bolus's term);
 // h2Dep = 3: the four kinds are there and none reads a state (moving event times, infusions).
 // Kinds 4 .. 11 (.rxAdjTimeMods()): F_t, F_tt, F_ttt of a bioavailability F, its flags, a number that is 0 where it
-// jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that jumps
+// jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that
+// jumps
 #define RXADJ_MROW (RXADJ_DROW + 16)
 #define RXADJ_MSTEP 262144
 struct rk4sAdjSt {
@@ -722,8 +723,8 @@ static inline void rk4sSweepFrom(size_t from, int i, std::vector<double> &lam, s
   fin(lam, mu);
 }
 struct rk4sNoBatch {};   // the engine transposes one set per call
-// The output seeds pc->oseed (per set, observation and output; none without pair rows) of a sweep: their covers join the
-// covers cv (cover), their explicit terms and second derivatives are sums of their own (mu)
+// The output seeds pc->oseed (per set, observation and output; none without pair rows) of a sweep: their covers join
+// the covers cv (cover), their explicit terms and second derivatives are sums of their own (mu)
 struct rk4sPairOut {
   std::vector<std::vector<double> > own, mu;
   std::vector<const double *> cover;

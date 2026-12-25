@@ -103,7 +103,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   }
 
   // ---- the modifiers ----
-  // the derivatives of the modifier of this kind (0 f, 1 lag, 2 rate, 3 dur, then the time rows of f) of c in H (none: v0)
+  // the derivatives of the modifier of this kind (0 f, 1 lag, 2 rate, 3 dur, then the time rows of f) of c in H
+  // (none: v0)
   rxAdjJet mod(int kind, int c, const double *H, double v0, bool *have = NULL) const {
     rxAdjJet J(n, v0);
     const int st = n + 3;
@@ -134,7 +135,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     }
     return true;
   }
-  // f() of c, of a dose that moves with the lag jet L and reads it where it lands: F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6
+  // f() of c, of a dose that moves with the lag jet L and reads it where it lands:
+  // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6
   bool jumps(int kind, int c, const double *H, double t) const {
     return fabs(mod(kind, c, H, 1.0).v) <= 1e-12 * (1.0 + fabs(t));
   }
@@ -143,7 +145,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     rxAdjJet F = mod(0, c, H, 1.0);
     if (L.flat()) return F;
     const int flag = (int)mod(7, c, H, 0.0).v;
-    if ((flag & 4) || (!land && (flag & 1))) bad = "a modifier at the dose's record reads the time of a dose that moves";
+    if ((flag & 4) || (!land && (flag & 1)))
+      bad = "a modifier at the dose's record reads the time of a dose that moves";
     if (!land) return F;
     if (flag & 2) bad = "an f() whose derivative in time is not written";
     if (jumps(8, c, H, t)) bad = "a dose that a direction moves lands where its f() is not smooth in time";
@@ -151,7 +154,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     D.v = 0.0;
     double fac = 1.0;
     for (int k = 1; k <= 3; ++k) { P = P * D; fac /= k; F.add(fac, mod(3 + k, c, H, 0.0) * P); }
-    if ((flag & 1) && !oneLag(eng, c, L)) { bad = "an f() that reads the time of a dose that moves otherwise"; return F; }
+    if ((flag & 1) && !oneLag(eng, c, L)) bad = "an f() that reads the time of a dose that moves otherwise";
     return F;
   }
   // the rate of an infusion of the list and its duration
@@ -186,7 +189,10 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       R.emplace_back();
       if (jl.R[i].c >= 0 && jl.R[i].c < nb) term(eng, (int)i, D);
     }
-    // (an ss = 2 record that lands later as a whole: x+ = x- + Y, Y the state that its regimen adds)
+    wholes(eng);
+  }
+  // (an ss = 2 record that lands later as a whole: x+ = x- + Y, Y the state that its regimen adds)
+  template <class E> void wholes(E &eng) {
     for (const rxAdjPer &P : jl.P) if (P.whole && P.sh < 0 && P.c < nb) {
       Term &x = R[P.rec];
       x.tau = lagOf(eng, P.rec, P.c); x.B = rxAdjJet(n, 0.0); x.m = rxAdjJet(n, 1.0);
@@ -202,6 +208,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (m >= 0 && m < nb) { tans.push_back({l, v, m}); own[m] = v; }
     }
   }
+  // whether the time of the entry moves with the lag
+  static bool lands(const rxAdjRec &r) { return r.lag && !(r.per && r.shift == 0); }
   template <class E> void term(E &eng, int i, const std::vector<rxAdjJet> &D) {
     const rxAdjRec &r = jl.R[i];
     Term &x = R[i];
@@ -210,7 +218,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       const rxAdjTanWin &w = jl.W[r.win];
       x.tau = D[r.win];
       if (!w.per) x.tau.add(1.0, lagOf(eng, w.rec, r.c, w.recOff));
-    } else x.tau = r.lag && !(r.per && r.shift == 0) ? lagOf(eng, r.src, r.c) : rxAdjJet(n, 0.0);
+    } else x.tau = lands(r) ? lagOf(eng, r.src, r.c) : rxAdjJet(n, 0.0);
     if (r.sw == 0 && r.b != 0.0) {
       const rxAdjJet F = fOf(eng, r.c, eng.mods(r.src, r.t, r.t), x.tau, !r.per, r.t);
       if (r.timesX) { x.m = F.times(r.b); x.mult = !x.m.flat(); x.m.v = r.g; } else x.B = F.times(r.b);
@@ -269,8 +277,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       const double v = S.H[q[3]];
       if (S.off[s]) continue;
       if (k == 2) {
-        if (!shift && fabs(v) <= 1e-12 * (1.0 + fabs(t))) bad = "a dose that a direction moves lands where a right-hand "
-          "side has no derivative in time";
+        if (!shift && fabs(v) <= 1e-12 * (1.0 + fabs(t)))
+          bad = "a dose that a direction moves lands where a right-hand side has no derivative in time";
         continue;
       }
       if (S.ft.empty()) {
@@ -303,7 +311,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int s = 0; s < nb; ++s) if (!S.off[s])
       eng.eachJ(S.J, s, [&](int j, double d) { if (j < nb) out[(size_t)s * inc] += d * v[(size_t)j * inc]; });
   }
-  template <class E> void side(E &eng, int i, int post, double t, const std::vector<double> &y, std::vector<double> &V) {
+  template <class E>
+  void side(E &eng, int i, int post, double t, const std::vector<double> &y, std::vector<double> &V) {
     Side &S = sd[post];
     const rxAdjJet &L = R[i].tau;
     const bool none = !post && jl.R[i].shift != 0;
@@ -327,7 +336,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       });
     }
     pairs([&](int a, int b, int k) {
-      const double ta = g(L, a), tb = g(L, b), tab = h(L, a, b), *za = &S.z1[(size_t)a * nb], *zb = &S.z1[(size_t)b * nb];
+      const double ta = g(L, a), tb = g(L, b), tab = h(L, a, b);
+      const double *za = &S.z1[(size_t)a * nb], *zb = &S.z1[(size_t)b * nb];
       for (int v = 0; v < nb; ++v)
         S.P[(size_t)v * npr + k] = za[v] * tb + zb[v] * ta - S.z2[v] * ta * tb + S.F[v] * tab;
     });
@@ -365,14 +375,18 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if (mv) { side(eng, i, 1, t, yp, Y); side(eng, i, 0, t, ym, U); }
     else {
       rxMemAssign(adjointSweep, U, (size_t)nd * nb, 0.0);
-      for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) if (tan(d, v) >= 0) U[(size_t)d * nb + v] = ym[tan(d, v)];
+      for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v)
+        if (tan(d, v) >= 0) U[(size_t)d * nb + v] = ym[tan(d, v)];
     }
     auto Ua = [&](int a, int v) { return U[(size_t)a * nb + v]; };
     // the derivatives of m x_v along a, b (of a base state v that m scales)
-    auto mU = [&](int a, int b, int v) { return !x.mult ? 0.0 : g(x.m, a) * Ua(b, v) + g(x.m, b) * Ua(a, v) + h(x.m, a, b) * ym[v]; };
+    auto mU = [&](int a, int b, int v) {
+      return !x.mult ? 0.0 : g(x.m, a) * Ua(b, v) + g(x.m, b) * Ua(a, v) + h(x.m, a, b) * ym[v];
+    };
     pairs([&](int a, int b, int k) {
       double *q = &Q[k];
-      if (mv) for (int v = 0; v < nb; ++v) q[(size_t)v * npr] = G(v) * sd[0].P[(size_t)v * npr + k] - sd[1].P[(size_t)v * npr + k];
+      if (mv) for (size_t v = 0; v < (size_t)nb; ++v)
+        q[v * npr] = G((int)v) * sd[0].P[v * npr + k] - sd[1].P[v * npr + k];
       q[(size_t)c * npr] += mU(a, b, c) + h(x.B, a, b);
       for (const Tan &y : tans) if (y.v == c) {
         double &o = q[(size_t)y.m * npr];
@@ -394,7 +408,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int v = 0; v < nb; ++v) {
       g0[v] = G(v) * A.F[v] - B.F[v];
       for (int a = 0; a < nd; ++a)
-        g1[(size_t)a * nb + v] = G(v) * A.z1[(size_t)a * nb + v] - B.z1[(size_t)a * nb + v] + (v == c ? g(x.m, a) * A.F[c] : 0.0);
+        g1[(size_t)a * nb + v] = G(v) * A.z1[(size_t)a * nb + v] - B.z1[(size_t)a * nb + v] +
+          (v == c ? g(x.m, a) * A.F[c] : 0.0);
     }
     // J- P- and J+ (G P- + the second derivatives of the map of x), on x
     std::vector<double> jm((size_t)nb * npr, 0.0), jp((size_t)nb * npr, 0.0), w(A.P);
@@ -493,7 +508,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (q < 0) continue;
       const double tt = dI * g(x.tau, u.l) * g(x.tau, a);
       if (tt != 0.0 && !off(own[u.v])) eachJ(u.v, [&](int j, double d) { if (j == c) add(q, d * tt); });
-      if (u.v == c) add(q, h(x.B, u.l, a) - g(in, u.l) * g(x.tau, a) - g(in, a) * g(x.tau, u.l) - dI * h(x.tau, u.l, a));
+      if (u.v == c)
+        add(q, h(x.B, u.l, a) - g(in, u.l) * g(x.tau, a) - g(in, a) * g(x.tau, u.l) - dI * h(x.tau, u.l, a));
     }
   }
   // the state y that the record leaves without the term of the lag, F and J there
@@ -501,7 +517,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if (!on(i)) return;
     const rxAdjJet &L = R[i].tau;
     std::vector<double> z2(nb, 0.0);
-    for (int v = 0; v < nb; ++v) if (!off(own[own[v]])) eachJ(v, [&](int j, double d) { if (j < nb) z2[v] += d * F[j]; });
+    for (int v = 0; v < nb; ++v) if (!off(own[own[v]]))
+      eachJ(v, [&](int j, double d) { if (j < nb) z2[v] += d * F[j]; });
     for (int a = 0; a < nd; ++a) {
       for (int v = 0; v < nb; ++v) if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] += F[v] * g(L, a);
       for (const Tan &u : tans) if (tan(a, u.m) >= 0)
