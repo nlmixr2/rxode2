@@ -11488,10 +11488,17 @@ static inline void rk4sObsSnaps(bool adj, rx_solving_options_ind *ind, int rec, 
 }
 struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 
-// a steady-state dose into a compartment past the ODE states: a linCmt() one
-static inline bool rk4sSsIntoLinCmt(int wh0, int cmt, int nBase) {
-  if (cmt < nBase) return false;
-  return wh0 == EVID0_SS || wh0 == EVID0_SS2 || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF;
+// A steady-state dose into a compartment past the ODE states is a linCmt() one:
+// handleSS() takes the ODE states to their steady state too, which is not recorded
+static inline void rk4sRefuseSsIntoLinCmt(bool adj, int wh0, int cmt, rx_solving_options *op,
+                                          rx_solving_options_ind *ind, int &localBadSolve) {
+  if (!adj || cmt < op->adjNbase) return;
+  if (wh0 != EVID0_SS && wh0 != EVID0_SS2 && wh0 != EVID0_SS0 && wh0 != EVID0_SS20 && wh0 != EVID0_SSINF) return;
+  rxErrSetExt(ind, rxExtErrAdjRecord);
+  if (ind->rc[0] == 0) ind->rc[0] = -2021;
+  localBadSolve = 1;
+#pragma omp atomic write
+  op->badSolve = 1;
 }
 
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
@@ -11731,12 +11738,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if (_wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF)
             rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
-          if (adj && rk4sSsIntoLinCmt(_wh0, _cmtD, op->adjNbase)) {
-            // handleSS() takes the ODE states to their steady state too, which is not recorded
-            rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
-#pragma omp atomic write
-            op->badSolve = 1;
-          }
+          rk4sRefuseSsIntoLinCmt(adj, _wh0, _cmtD, op, ind, localBadSolve);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
