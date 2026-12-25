@@ -10487,7 +10487,8 @@ struct rk4sSsIc {
     P.FXs = rxAdjTape(sN); P.FPs = rxAdjTape(sN);    // sized by the period's steps: heap
     for (int i = 0; i < sN; ++i) { rxAdjResize(P.FXs[i], P.N*nfx); rxAdjResize(P.FPs[i], P.N*nfp); }
     for (size_t n = 0; n < P.N; ++n) for (int i = 0; i < sN; ++i)
-      rk4s_eval_jac(cxSub, rksStageT(Tss, cxInd, E.rec.t0[n], Tss.c[i], E.rec.h[n]), &E.rec.a[(n*sN+i)*nBase], nBase, np, fxOffM, fpOffM,
+      rk4s_eval_jac(cxSub, rksStageT(Tss, cxInd, E.rec.t0[n], Tss.c[i], E.rec.h[n]), &E.rec.a[(n*sN+i)*nBase],
+                      nBase, np, fxOffM, fpOffM,
                     Ascratch.data(), effM, cxInd, &P.FXs[i][n*nfx], &P.FPs[i][n*nfp]);
   }
   // E's regimen recorded from the state y; end: the state one period later
@@ -11037,7 +11038,8 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       rxAdjCovStepScope _cs(rec.t0[n], h);
       at.move(n);
       for (int i = 0; i < s; ++i) {
-        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[n], T.c[i], h), &rec.a[(n*s+i)*nBase], nBase, np, fxOff, fpOff,
+        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[n], T.c[i], h), &rec.a[(n*s+i)*nBase],
+                      nBase, np, fxOff, fpOff,
                       Ascratch.data(), eff, FXtmp.data(), &FP[(n*s+i)*nfp]);
         if (!rk4sBlkCheck(blk, nBase, FXtmp.data())) { useBlk = false; break; }
         if (i == 0 && jpOff >= 0) for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q];
@@ -11060,7 +11062,8 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       rxAdjCovStepScope _cs(rec.t0[n], h);
       at.move(n);
       for (int i = 0; i < s; ++i) {
-        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[n], T.c[i], h), &rec.a[(n*s+i)*nBase], nBase, np, fxOff, fpOff,
+        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[n], T.c[i], h), &rec.a[(n*s+i)*nBase],
+                      nBase, np, fxOff, fpOff,
                       Ascratch.data(), eff, &FX[(n*s+i)*nfx], &FP[(n*s+i)*nfp]);
         if (i == 0 && jpOff >= 0) { for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q];
           rk4sZeroOffRows(rk4sCtxOn(rec, n), &Jp[n*njp], nBase, (size_t)nBase*np); }
@@ -11415,7 +11418,8 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
       rxAdjCovStepScope _cs(rec.t0[nn], h);
       at.move(nn);
       for (int i = 0; i < s; ++i) {
-        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[nn], T.c[i], h), &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff,
+        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[nn], T.c[i], h), &rec.a[(nn*s+i)*n],
+                      n, np, fxOff, fpOff, Ascratch.data(), eff,
           FXtmp.data(), &FP[(nn*s+i)*nfp]);
         if (!rk4sBlkCheck(blk, n, FXtmp.data())) { useBlk = false; break; }
         for (int r = 0; r < n; ++r) for (int j = 0; j < bn; ++j) FC[(nn*s+i)*nfc + r*bn + j] = FXtmp[r*n + j];
@@ -11450,7 +11454,8 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
       rxAdjCovStepScope _cs(rec.t0[nn], h);
       at.move(nn);
       for (int i = 0; i < s; ++i)
-        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[nn], T.c[i], h), &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff,
+        rk4s_eval_jac(at, cSub, rksStageT(T, ind, rec.t0[nn], T.c[i], h), &rec.a[(nn*s+i)*n],
+                      n, np, fxOff, fpOff, Ascratch.data(), eff,
           &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp]);
       rksImpFactor(T, h, n, &FX[nn*s*nfx], nfx, &Mf[nn*sn*sn], &pivf[nn*sn]);
     }
@@ -11609,7 +11614,8 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       P.FX.resize(s*nfx); P.FP.resize(s*nfp);
       rxAdjCovStepScope _cs(rec.t0[nn], P.h);
       for (int i = 0; i < s; ++i) {
-        rk4s_eval_jac(at, cSub, rksStageT(Tm, ind, rec.t0[nn], Tm.c[i], P.h), &rec.a[P.aOff + (size_t)i*n], n, np, fxOff, fpOff,
+        rk4s_eval_jac(at, cSub, rksStageT(Tm, ind, rec.t0[nn], Tm.c[i], P.h), &rec.a[P.aOff + (size_t)i*n],
+                      n, np, fxOff, fpOff,
                       Ascratch.data(), eff, &P.FX[i*nfx], &P.FP[i*nfp]);
         if (i > 0 || !Tm.rosenbrock || jpOff < 0) continue;
         rxMemAssign(adjointSweep, P.Jp, &ind->lhs[jpOff], &ind->lhs[jpOff] + njp);
