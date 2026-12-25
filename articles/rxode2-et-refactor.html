@@ -160,7 +160,7 @@
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.png" class="logo" alt=""><h1>Event table architecture</h1>
             
-            <h4 data-toc-skip class="date">2026-12-24</h4>
+            <h4 data-toc-skip class="date">2026-12-25</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/nlmixr2/rxode2/blob/main/vignettes/articles/rxode2-et-refactor.Rmd" class="external-link"><code>vignettes/articles/rxode2-et-refactor.Rmd</code></a></small>
       <div class="d-none name"><code>rxode2-et-refactor.Rmd</code></div>
@@ -365,13 +365,13 @@ system.</p>
 <span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span><span class="va">main_functions</span>, col.names <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Current branch function"</span>, <span class="st">"Role"</span>, <span class="st">"Rough equivalent on `main`"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Current branch function
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Role
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Rough equivalent on <code>main</code>
 </th>
 </tr></thead>
@@ -550,13 +550,13 @@ fixes in the event-table layer without changing the public tests.</p>
 <span><span class="fu">knitr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/knitr/man/kable.html" class="external-link">kable</a></span><span class="op">(</span><span class="va">strengths</span>, col.names <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Aspect"</span>, <span class="st">"new"</span>, <span class="st">"old"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Aspect
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 new
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 old
 </th>
 </tr></thead>
@@ -724,19 +724,19 @@ absolute promises for every machine or every regimen.</p>
 <span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Scenario
 </th>
-<th style="text-align:right;">
+<th scope="col" style="text-align:right;">
 <code>refactor-et</code> median (s)
 </th>
-<th style="text-align:right;">
+<th scope="col" style="text-align:right;">
 <code>main</code> median (s)
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Winner
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Relative result
 </th>
 </tr></thead>
@@ -954,10 +954,10 @@ time rose rapidly with subject count:</p>
 <span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr>
-<th style="text-align:right;">
+<th scope="col" style="text-align:right;">
 Subjects per dose group
 </th>
-<th style="text-align:right;">
+<th scope="col" style="text-align:right;">
 <code>main</code> elapsed (s)
 </th>
 </tr></thead>
@@ -1052,16 +1052,16 @@ new event table code reported:</p>
 <span><span class="op">)</span></span></code></pre></div>
 <table class="table">
 <thead><tr>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Branch
 </th>
-<th style="text-align:right;">
+<th scope="col" style="text-align:right;">
 Elapsed (s)
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Source
 </th>
-<th style="text-align:left;">
+<th scope="col" style="text-align:left;">
 Relative result
 </th>
 </tr></thead>
@@ -1148,7 +1148,7 @@ construction/composition workloads that fit its lazy design.</p>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; loaded via a namespace (and not attached):</span></span>
 <span><span class="co">#&gt;  [1] digest_0.6.39     desc_1.4.3        R6_2.6.1          fastmap_1.2.0    </span></span>
-<span><span class="co">#&gt;  [5] xfun_0.64         cachem_1.1.0      knitr_1.52        htmltools_0.5.9  </span></span>
+<span><span class="co">#&gt;  [5] xfun_0.64         cachem_1.1.0      knitr_1.53        htmltools_0.5.9  </span></span>
 <span><span class="co">#&gt;  [9] rmarkdown_2.33    lifecycle_1.0.5   cli_3.6.6         sass_0.5.0       </span></span>
 <span><span class="co">#&gt; [13] pkgdown_2.2.1     textshaping_1.1.0 jquerylib_0.1.4   systemfonts_1.3.6</span></span>
 <span><span class="co">#&gt; [17] compiler_4.6.2    tools_4.6.2       ragg_1.6.0        bslib_0.12.0     </span></span>
