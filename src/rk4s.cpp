@@ -8065,11 +8065,12 @@ struct rxAdjCovStepScope {
 
 // Stage time of a step [t0, t0 + h]: a stage at either end is read just inside the step (within rounding of the end:
 // two units in the last place before it, t0 + h may pass the interval's end by one), so a right-hand side that switches at a step boundary
-// ((t > 1)) is read from the step's side.  Not for the plain solvers' recorded steps (they keep their times) or delay()
-// histories (rk4sDydtSided)
+// ((t > 1)) is read from the step's side.  Not where the plain solver takes the same steps (ros4's recorded ones, the
+// fixed-step explicit methods: they keep its times) or for delay() histories (rk4sDydtSided)
 static inline double rksStageT(const rksTableau &T, const rx_solving_options_ind *ind, double t0, double c, double h) {
   const double t = t0 + c*h, t1 = t0 + h;
-  if (ind->delayHistOn || T.plain) return t;
+  const bool own = T.adaptive || T.rosenbrock || T.implicitRK;   // the adjoint's own steps
+  if (ind->delayHistOn || T.plain || !own) return t;
   if (c == 0.0) return std::nextafter(t0, t1);
   const bool end = std::fabs(t - t1) <= 4.0 * DBL_EPSILON * std::fabs(t1);
   return end ? std::nextafter(std::nextafter(t1, t0), t0) : t;
