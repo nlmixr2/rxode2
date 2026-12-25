@@ -76,4 +76,11 @@ rxTest({
       )
     }
   })
+
+  test_that("the end of a lagged steady-state modeled rate() moves with the f() of the dose's record", {
+    .f <- "alag(a) <- 0.5\nf(a) <- exp(lf)*wt/50\nrate(a) <- 25*exp(lr)\nd/dt(a) <- -exp(lk)*a"
+    for (.ii in c(7, 2)) {
+      .check(.f, "lr", .data(-1, .ii), rateAtDoseTime = TRUE)
+    }
+  })
 })

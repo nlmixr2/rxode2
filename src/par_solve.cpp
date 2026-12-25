@@ -1479,6 +1479,12 @@ struct ssFRead : ssFAtLag {
   }
 };
 
+// f() of that dose at time tF, read where esSSFilldF() reads its derivatives
+static inline double esSSReadF(rx_solving_options_ind *ind, int id, int cmt, double tF, double *yp) {
+  ssFRead atRec(ind);
+  return getAmt(ind, id, cmt, 1.0, tF, yp);
+}
+
 // Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
 static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, double tF,
                              double *yp, double *dFr) {
@@ -1520,7 +1526,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   int hist = _esOnHistIn(ind, pos);
   ind->idx = pos;
   int ok = esSSFilldF(ind, id, cmt, tF, yF, _esSSdFAllS.p + k * np);
-  double f = ok ? getAmt(ind, id, cmt, 1.0, tF, yF) : 0.0;
+  double f = ok ? esSSReadF(ind, id, cmt, tF, yF) : 0.0;
   ind->idx = oIdx;
   _esOnHistOut(ind, hist);
   if (!ok) return -1;
@@ -1588,7 +1594,7 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
     rxErrSetExt(ind, rxExtErrEsSsFullIi);
     return 0;
   }
-  *f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  *f = esSSReadF(ind, id, cmt, tF, yp);
   if (*f == 0.0) return 0;
   for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += (R / *f) * dFr[p];
   return 1;
