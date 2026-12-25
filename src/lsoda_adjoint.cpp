@@ -67,8 +67,8 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   0 additive bolus (dPhi/dy=I) | 3 reset (y:=inits, dPhi/dy=0) | 8 ss=1 (y:=Y_ss(p),
 //   dPhi/dy=0, adds lambda^T dY_ss/dp) | 5 replace (y[cmt]:=val, row cmt 0) |
 //   6 multiply (y[cmt]*=factor) | 9 ss=2 (y += Y_ss_new) | 20 compartment off (y[cmt]:=its initial value, a constant) | 21 phantom (no map).  amt is the raw dose or value (modeled-F mu), amtF =
-//   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
-//   y[cmt] (rxAdjJumpPre).
+//   F*amt, the amount that lands (modeled-alag mu); pre is y[cmt] before a multiply, as the
+//   solve kept it.
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
 //   rec: a bolus's own data record (its sorted position): the forward solve read the modeled alag() with that record's
 //   covariates, whatever time the dose lands at.  amtFt: d(F*amt)/dt at the landing time through the covariates F reads
@@ -2109,10 +2109,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const bool dosMod = tanUse.dosMod;
   const rxAdjTanQuiet tanQuiet(lsSeeded && tanUse.plain);
   const rxAdjTanLay tanL(nBase, np, (op->adjoint & 16) != 0);
-  // (the state before each record: kept for a lag time that reads a direction, a multiply record whose F reads one, and
-  // for a lagged dose that switches a compartment on)
+  // (the state before each record: kept for a lag time that reads a direction, a multiply record whose F reads a
+  // parameter, and for a lagged dose that switches a compartment on)
   T.keepPre = (lsSeeded && (rk4sAdj().h2Dep == 3 || rk4sAdj().h2Dep == 2)) || op->adjDlagOff >= 0 ||
-    (op->adjDfOff >= 0 && tanL.on() && rxAdjHasMult(ind));
+    (op->adjDfOff >= 0 && rxAdjHasMult(ind));
   T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear(); T.preOn.clear();
   T.amtI.clear(); T.amtV.clear();
   T.nbase = nBase;
@@ -2141,13 +2141,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (const lsSsSnap &S : _lsSsAll) if (fabs(S.t - t) < 1e-8) { if (S.ss2) a2 = true; else a1 = true; }
     return lsSs2Ev && a2 && !a1;
   };
-  // the state at the end of the step before index `nStepBefore`, when that step ends at time t (the state the events at t
-  // act on)
-  auto preAt = [&](double t, size_t nStepBefore) -> const double * {
-    if (nStepBefore == 0 || nStepBefore > LSs.size()) return NULL;
-    const lsAdjStep &st = LSs[nStepBefore - 1];
-    return fabs(st.tn - t) <= 1e-8 * std::max(1.0, fabs(t)) ? st.y.data() : NULL;
-  };
   // The doses the solve applied and their reverse (adjTanJump.h); not with pair rows or tangent copies, nor without a
   // dosing modifier: those have the segment terms below
   if (T.jl) T.jl->restart(rx, op, ind, nBase, tanL);
@@ -2158,23 +2151,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   else jl.periods(T.log);
   lsRatesCheck(jl, LSg);
   const bool winOn = jl.winOk;
-  // A replace loses the state it overwrote: replay the events forward from the state before them (preState) and keep
-  // each replace's / multiply's pre-event y[cmt] in E.pre, when the replay ends at y (else it stays as it was)
-  auto lsAdjReplayPre = [&](std::vector<lsAdjEv> &evs, const double *y, const double *preState) {
-    if (preState == NULL) return;
-    std::vector<double> x(preState, preState + nBase), pre(evs.size(), 0.0);
-    for (size_t k = 0; k < evs.size(); ++k) {
-      const lsAdjEv &E = evs[k];
-      if (E.type >= 22) continue;
-      if (E.type != 0 && E.type != 5 && E.type != 6) return;
-      if (E.cmt < 0 || E.cmt >= nBase) return;
-      pre[k] = x[E.cmt];
-      if (E.type == 0) x[E.cmt] += E.amtF;
-      else if (E.type == 5) x[E.cmt] = E.amtF;
-      else x[E.cmt] *= E.factor;
-    }
-    for (int i = 0; i < nBase; ++i) if (fabs(x[i] - y[i]) > 1e-6 * (1.0 + fabs(y[i]))) return;
-    for (size_t k = 0; k < evs.size(); ++k) if (evs[k].type != 0 && evs[k].type < 22) evs[k].pre = pre[k];
+  // the state before record i as the solve reached it (NULL: not kept)
+  auto preOfRec = [&](int i) -> const double * {
+    for (size_t q = 0; q < T.preI.size() && i >= 0; ++q)
+      if (T.preI[q] == i && (int)T.preY[q].size() >= nBase) return T.preY[q].data();
+    return NULL;
   };
   // Whether the events at time t of segment sg (-1: of an observation) take the one in place i (from n_all_times on: a
   // pushed dose) at time te; prev: the segment before them (-1: none).  A record belongs to the first segment that
@@ -2188,7 +2169,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (sg < 0) return true;
     return rec ? i < LSg[sg].rec : sg + 1 >= (int)LSg.size() || !(fabs(te - LSg[sg + 1].t0) < dt);
   };
-  auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState, int sg, int prev) {
+  auto lsEventsAt = [&](double t, int upTo, const double *y, int sg, int prev) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y;   // (filled at the first event)
     auto fillY = [&]() {
@@ -2299,17 +2280,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const rxReadAt rd(ind, cur);
       evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data()), 2});
     }
-    if (evs.empty()) return evs;
-    rxAdjJumpPre(evs, y, nBase);
-    lsAdjReplayPre(evs, y, preState);
+    for (lsAdjEv &E : evs) if (E.type == 6 && preOfRec(E.rec) != NULL) E.pre = preOfRec(E.rec)[E.cmt];
     return evs;
   };
   std::vector<std::vector<int> > lsFam;   // lsFam[c]: the pair tangents of c among the solve's states (filled with the pair rows)
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
   for (size_t sg = 0; sg < LSg.size(); ++sg)
-    LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin),
-                            (int)sg, (int)sg - 1);
+    LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), (int)sg, (int)sg - 1);
 
   // Each infusion window's dose: its time, the segment whose start state it reads,
   // and cmt.  Its dR/dp and dF/dp rows are read there before the sweep
@@ -2808,7 +2786,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     return E.rec < 0 ? lhs + op->adjDlagOff : jl.lag.at(E.rec);
   };
   auto preState = [&](const lsAdjEv &E, std::vector<double> &y) {
-    if (E.rec >= 0) for (size_t i = 0; i < T.preI.size(); ++i) if (T.preI[i] == E.rec && (int)T.preY[i].size() >= nBase) { std::copy(T.preY[i].begin(), T.preY[i].begin() + nBase, y.begin()); return; }
+    if (const double *x = preOfRec(E.rec)) { std::copy(x, x + nBase, y.begin()); return; }
     if (E.cmt < 0 || E.cmt >= nBase) return;
     if (E.type == 0) y[E.cmt] -= E.amtF; else if (E.type == 5 || E.type == 6) y[E.cmt] = E.pre;
   };
@@ -3832,10 +3810,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // No segment opens after the events at the last record time, so an observation there (or
     // before the segment opened at its time) transposes the events recorded before it itself.
     if (O.seg < 0 || LSg[O.seg].t0 < ti - 1e-9) {
-      // the state before the events at ti: the end of the step before the next segment opens
-      const size_t nBefore = (O.seg + 1 < (int)LSg.size()) ? LSg[O.seg + 1].stepBegin : LSs.size();
       // (a record just before ti that opened the segment is transposed there)
-      O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore), -1, O.seg);
+      O.evAt = lsEventsAt(ti, i, out, -1, O.seg);
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
       if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
