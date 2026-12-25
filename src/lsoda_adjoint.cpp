@@ -554,8 +554,8 @@ template <class EV, class EN>
 static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, int np, const double *rtol,
                           const double *dx0, EV evalJ, EN enter, lsAdjProbe &P) {
   size_t nSeg = 0;   // the segments up to the last one with a still state
-  P.rest.assign(T.segs.size(), std::vector<int>());
-  P.lip.assign(T.segs.size(), 0.0);
+  rxMemAssign(adjointSweep, P.rest, T.segs.size(), std::vector<int>());
+  rxMemAssign(adjointSweep, P.lip, T.segs.size(), 0.0);
   for (size_t sg = 0; sg < T.segs.size(); ++sg) {
     const lsAdjSeg &S = T.segs[sg];
     for (int c = 0; c < nBase && S.stepBegin < S.stepEnd; ++c) {
