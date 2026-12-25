@@ -236,13 +236,11 @@ rxTest({
     expect_equal(s$dcp, fd, tolerance = 1e-5)
   })
 
-  test_that("linCmtB(-3) reports NA for a steady-state infusion", {
+  test_that("linCmtB(-3) is exact for a steady-state infusion", {
     # A steady-state infusion establishes its amounts analytically
-    # (handleSSinf8()/solveSSinf()); ind->InfusionRate afterward reflects
-    # solve-order happenstance rather than a well-defined "rate at this
-    # index", so -dA/dt is not trustworthy there -- refused (#1236). A
-    # steady-state BOLUS is unaffected (never touches InfusionRate) and stays
-    # exact -- see the "1cmt IV steady-state bolus" case above.
+    # (handleSSinf8()/solveSSinf()), so ind->InfusionRate afterward is not the
+    # rate at this index: refused (#1236) until rxode2lincmt followed the rate
+    # of the steady state itself.
     m <- rxode2({
       cl <- exp(tcl); v <- exp(tv); lag <- 2 * exp(eta_lag)
       alag(central) <- lag
@@ -257,7 +255,7 @@ rxTest({
     )
     for (.nm in names(.es)) {
       s <- rxSolve(m, .es[[.nm]], params = .p)
-      expect_true(all(is.na(s$dcp)), info = .nm)
+      expect_equal(s$dcp, .fdCol(m, .es[[.nm]], "cp"), tolerance = 1e-5, info = .nm)
       expect_false(any(is.na(s$cp)), info = .nm) # the model itself still solves
     }
   })
@@ -301,13 +299,10 @@ rxTest({
     expect_equal(.fdCol(m, e, "cp", inits = c(central = 100)), rep(0, nrow(s)), tolerance = 1e-8)
   })
 
-  test_that("linCmtB(-3) refuses a regimen mixing lagged and unlagged doses", {
-    # A lagged depot plus an unlagged bolus into central is out of scope for
-    # which1 = -3 (an unlagged dose is a lag of 0, still a different delay).
-    # Which compartments the model lags is build-time information, but which
-    # ones an individual doses is DATA, so this can only be caught while
-    # solving -- report NA rather than the single-delay answer, which is
-    # biased by the undelayed dose's contribution (nlmixr2/rxode2#1237).
+  test_that("linCmtB(-3) is exact for a regimen mixing lagged and unlagged doses", {
+    # A lagged depot plus an unlagged bolus into central: the read holds the
+    # lagged doses only (an unlagged dose does not move with the lag,
+    # nlmixr2/rxode2#1237).
     .ms <- list(
       # numLin = 2 (depot, central): lagged bit 0, dosed bits 0 and 1
       "1cmt oral" = rxode2({
@@ -328,7 +323,7 @@ rxTest({
     e <- et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "central", time = 0) |> et(seq(0.1, 24, 0.25))
     for (.nm in names(.ms)) {
       s <- rxSolve(.ms[[.nm]], e, params = .p)
-      expect_true(all(is.na(s$dcp)), info = .nm)
+      expect_equal(s$dcp, .fdCol(.ms[[.nm]], e, "cp"), tolerance = 1e-5, info = .nm)
       expect_false(any(is.na(s$cp)), info = .nm) # the model itself still solves
       # and the lagged-only regimen of the same model is still exact
       eL <- et(amt = 100, cmt = "depot") |> et(seq(0.1, 24, 0.25))
@@ -386,7 +381,7 @@ rxTest({
     e <- et(amt = 100, cmt = "depot") |>
       et(amt = 0, rate = 10, cmt = "central", time = 2) |>
       et(seq(0.1, 24, 0.25))
-    expect_true(all(is.na(rxSolve(m, e, params = .p)$dcp)))
+    expect_equal(rxSolve(m, e, params = .p)$dcp, .fdCol(m, e, "cp"), tolerance = 1e-5)
   })
 
   test_that("a steady-state infusion into an ODE compartment does not refuse linCmtB(-3)", {
@@ -407,11 +402,11 @@ rxTest({
     s <- rxSolve(m, e, params = .p)
     expect_false(any(is.na(s$dcp)))
     expect_equal(s$dcp, .fdCol(m, e, "cp"), tolerance = 1e-5)
-    # ... while a steady-state infusion into the linCmt() compartment itself
-    # still is refused
+    # ... and so has a steady-state infusion into the linCmt() compartment itself
     eLin <- et(amt = 100, rate = 25, ss = 1, ii = 12, cmt = "central") |>
       et(seq(0.1, 12, 0.25))
-    expect_true(all(is.na(rxSolve(m, eLin, params = .p)$dcp)))
+    dcp <- rxSolve(m, eLin, params = .p)$dcp
+    expect_equal(dcp, .fdCol(m, eLin, "cp"), tolerance = 1e-5)
   })
 
   test_that("linCmtB(-3) accepts dosing a subset of the lagged compartments", {

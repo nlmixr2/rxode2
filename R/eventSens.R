@@ -900,25 +900,26 @@
   .env
 }
 
-#' Does the model call `linCmtB(which1 = -3)` (the dose-time sensitivity)?
+#' The `linCmtB()` dose-time sensitivity reads (`which1` -3, -12, -13, -14)
 #'
 #' `which1` is the 6th argument to `linCmtB()`
 #' (`rx__PTR__, t, linCmt, ncmt, oral0, which1, which2, trans, ...`); only a
-#' (possibly indirect, via `.rxLinCmtConstEnv()`) `-3` there triggers
-#' `linCmtBdoseTime()` (`src/linCmt.cpp`).
+#' (possibly indirect, via `.rxLinCmtConstEnv()`) `-3` (or a second-order
+#' `-12`/`-13`/`-14`) there reads the single-delay sensitivity
+#' (`src/linCmt.cpp`).
 #'
-#' @param mv Model vars (or normalized model text, one line per element).
-#' @return `TRUE`/`FALSE`.
+#' @param norm Normalized model text, one line per element.
+#' @return list of calls, each as the list of its arguments
 #' @noRd
-.rxLinCmtDoseTimeSensUsed <- function(mv) {
-  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
-  .lines <- grep("linCmtB(", .norm, fixed = TRUE, value = TRUE)
+.rxLinCmtDoseTimeReads <- function(norm) {
+  .lines <- grep("linCmtB(", norm, fixed = TRUE, value = TRUE)
   if (length(.lines) == 0L) {
-    return(FALSE)
+    return(list())
   }
-  .constEnv <- .rxLinCmtConstEnv(.norm)
+  .constEnv <- .rxLinCmtConstEnv(norm)
+  .ret <- list()
   for (.line in .lines) {
-    .rhs <- sub("^[^=]*=(.*);$", "\\1", .line)
+    .rhs <- sub("^[^=~]*[=~](.*);$", "\\1", .line)
     .expr <- tryCatch(str2lang(.rhs), error = function(e) NULL)
     if (is.null(.expr)) {
       next
@@ -929,10 +930,74 @@
         next
       }
       .which1 <- tryCatch(eval(.args[[6]], envir = .constEnv), error = function(e) NA_real_)
-      if (isTRUE(.which1 == -3)) return(TRUE)
+      # -12/-13/-14 are the second-order reads of the same one delay
+      if (isTRUE(.which1 %in% c(-3, -12, -13, -14))) {
+        .ret[[length(.ret) + 1L]] <- .args
+      }
     }
   }
-  FALSE
+  .ret
+}
+
+#' Does the model call a `linCmtB()` dose-time sensitivity?
+#'
+#' @param mv Model vars (or normalized model text, one line per element).
+#' @return `TRUE`/`FALSE`.
+#' @noRd
+.rxLinCmtDoseTimeSensUsed <- function(mv) {
+  length(.rxLinCmtDoseTimeReads(strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]])) > 0L
+}
+
+#' What the differentiated delay of the `linCmt()` doses depends on
+#'
+#' A dose-time read written by `rxS(linCmtLag = TRUE)` carries the delay as its
+#' 16th argument.  Its chain rule multiplies one read, which holds every lagged
+#' dose, by the derivative of the delay at the observation: right only when
+#' the delay is the same for all doses of a subject.
+#'
+#' @param mv Model vars.
+#' @return names (variables and functions) the delay reads, directly or through
+#'   other assignments; `character(0)` without such a read
+#' @noRd
+.rxLinCmtDelayNames <- function(mv) {
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  .reads <- .rxLinCmtDoseTimeReads(.norm)
+  .need <- unique(unlist(lapply(.reads, function(a) if (length(a) == 16L) all.names(a[[16]]))))
+  if (length(.need) == 0L) {
+    return(character(0))
+  }
+  .re <- "^([A-Za-z._][A-Za-z0-9._]*)[=~](.*);$"
+  .asg <- grep(.re, .norm, value = TRUE)
+  .rhs <- split(sub(.re, "\\2", .asg), sub(.re, "\\1", .asg))
+  .todo <- .need
+  while (length(.todo) > 0L) {
+    .new <- unlist(lapply(unlist(.rhs[intersect(.todo, names(.rhs))]), function(e) {
+      tryCatch(all.names(str2lang(e)), error = function(e) NULL)
+    }))
+    .todo <- setdiff(.new, .need)
+    .need <- c(.need, .todo)
+  }
+  .need
+}
+
+#' Refuse the delay derivatives when the delay changes within a subject
+#'
+#' Called when a model is built (time and the states) and, from `rxSolve_()`,
+#' with the covariates that change within a subject.
+#'
+#' @param mv Model vars.
+#' @param vary names that change within a subject
+#' @return the error message, or `NULL` when the delay does not change
+#' @noRd
+.rxLinCmtDelayVaryMsg <- function(mv, vary) {
+  .bad <- intersect(.rxLinCmtDelayNames(mv), vary)
+  if (length(.bad) > 0L) {
+    paste0(
+      "the derivatives of a linCmt() alag() need one delay per subject, but it depends on '",
+      paste(.bad, collapse = "', '"),
+      "', which changes within a subject; use the ODE form of the model (linToOde())"
+    )
+  }
 }
 
 #' The modeled `alag()` expression on each linCmt() physical compartment
@@ -995,6 +1060,13 @@
 .rxLinCmtDoseTimeSensCheck <- function(mv) {
   if (!.rxLinCmtDoseTimeSensUsed(mv)) {
     return(invisible(NULL))
+  }
+  .msg <- .rxLinCmtDelayVaryMsg(
+    mv,
+    c("t", "time", "tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0", "dosenum", rxState(mv))
+  )
+  if (!is.null(.msg)) {
+    stop(.msg, call. = FALSE)
   }
   .lag <- .rxLinCmtDoseTimeLagExprs(mv)
   if (length(.lag) == 0L) {

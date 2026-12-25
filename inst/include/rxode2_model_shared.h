@@ -489,6 +489,16 @@ static inline __attribute__((always_inline)) double _rxLcBsw(const int *inl, lin
   return fn(rx, id, _t, linCmt, ncmt, oral0, which1, which2, trans, p1, v1, p2, p3, p4, p5, ka);
 }
 
+// A linCmtB() call may carry one more argument, the delay shared by every
+// linCmt() dose: only the symbolic derivatives read it, so it is dropped here
+// and the registered callable keeps its 16 arguments (rx__PTR__ is two
+// arguments, so a call has 16 without the delay, 17 with it).
+#define RXLCB_PICK(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, N, ...) N
+#define RXLCB15(fn, ...) _rxLcBsw(_rxLcInlineP, fn, __VA_ARGS__)
+#define RXLCB16(fn, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17) \
+  ((void)(_17), _rxLcBsw(_rxLcInlineP, fn, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16))
+#define RXLCB_CALL(fn, ...) RXLCB_PICK(__VA_ARGS__, RXLCB16, RXLCB15, 0)(fn, __VA_ARGS__)
+
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
 // covariates only at the parameter positions p < nrd with rd[p] != 0
 typedef void (*_update_par_ptr_rd_p)(double t, unsigned int id, rx_solve *rx, int idx,
