@@ -9999,9 +9999,9 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
 // the key of a subject's solve: sizes, parameters (no covariates) and tolerances (lsoda_adjoint.cpp)
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind);
-// est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with a
-// steady-state, reset or compartment-off record keeps none: its reversal solves its own intervals.  Replace and multiply
-// records are kept (the replay compares each interval's start state)
+// est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with
+// a steady-state, reset or compartment-off record keeps none: its reversal solves its own intervals.  Replace and
+// multiply records are kept (the replay compares each interval's start state)
 static void rxStepRecOpen(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff,
                           int method) {
   const int nq = rxStepRecWant();

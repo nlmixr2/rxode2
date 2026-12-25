@@ -343,8 +343,8 @@ static inline void dopStageSol(int n, double *restrict k4, double *restrict k5,
 
 /* core integrator */
 /* The adjoint asked for this solve's steps (rxStepRec.h): dopRecAt() is where the next stage of a trial is computed --
-   straight into the record's stages rs when it holds all n states (no copy), else in yy1 -- and dopRecPut(), called when
-   that stage is evaluated, copies the nq recorded states and returns the stage.  rs is NULL when nobody asked. */
+   straight into the record's stages rs when it holds all n states (no copy), else in yy1 -- and dopRecPut(), called
+   when that stage is evaluated, copies the nq recorded states and returns the stage.  rs is NULL when nobody asked. */
 typedef struct { double *rs, *yy1, *ys; int nq, n; } dopRec;
 static inline double *dopRecAt(dopRec *r)
 {
