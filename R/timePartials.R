@@ -260,10 +260,10 @@
 #' @param mods the modifiers `f`, `lag`, `rate`, `dur`.
 #' @param rhs the right-hand sides.
 #' @param covs the parameters that may be covariates interpolated in time.
-#' @return `NULL` without a modifier, else the first to third time derivative of `f()`; its flags (1: it reads the dose
-#'   history, 2: a derivative cannot be written, 4: `rate()` or `dur()` reads the dose history); a number that is 0
-#'   where it jumps (all these with an `alag()` only); for an equation its first and second time derivative; and a number that is 0 where it jumps (or its
-#'   derivative cannot be written, or it reads the dose history).
+#' @return `NULL` without a modifier, else the first to third time derivative of `f()`; its flags (1: it reads the
+#'   dose history, 2: a derivative cannot be written, 4: `rate()` or `dur()` reads the dose history); a number that
+#'   is 0 where it jumps (all these with an `alag()` only); for an equation its first and second time derivative; and
+#'   a number that is 0 where it jumps (or its derivative cannot be written, or it reads the dose history).
 #' @noRd
 .rxAdjTimeMods <- function(mods, rhs, covs) {
   .r <- lapply(1:8, function(.k) stats::setNames(vector("list", length(rhs)), names(rhs)))
