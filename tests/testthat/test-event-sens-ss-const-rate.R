@@ -86,6 +86,7 @@ rxTest({
     .check(.rate, .cs, .p, rbind(.before, .ev(-1)), 2)
     .check(.rate, "ke", .p, rbind(.before, .ev(-1)), 3)
     .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "tl"), .p, .ev(-1), 3)
+    # not tl: the lag also moves the time rate() reads the state, a term still missing (needs #2811)
     .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "ke"), .p, rbind(.before, .ev(-1)), 3)
   })
 
