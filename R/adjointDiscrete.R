@@ -398,6 +398,23 @@
   )
 }
 
+## The mtime() variables follow the rx__adj* blocks (.rxAdjointCarryLines()), so the lines before them that read one
+## would take its value of the call before: they read a hidden copy, set ahead of them.  Returns those lines with it.
+.rxAdjointMtimeFirst <- function(model, lines) {
+  .set <- character(0)
+  for (.v in model$..mtimeOrd) {
+    .n <- rxFromSE(.v)
+    .re <- paste0("(?<![A-Za-z0-9_.])", gsub(".", "\\.", .n, fixed = TRUE), "(?![A-Za-z0-9_.(])")
+    if (any(grepl(.re, lines, perl = TRUE))) {
+      .new <- paste0("rx__adjMt_", .n, "__")
+      lines <- gsub(.re, .new, lines, perl = TRUE)
+      .rhs <- .rxAdjointGet(model, "rx__mtimeRhs_", .v, "__")
+      .set <- c(.set, paste0(.new, "~", rxFromSE(.rhs)))
+    }
+  }
+  c(.set, lines)
+}
+
 ## Whether a dosing modifier of one of `states` reads one of `pars`: asked of the model, as a derivative that
 ## is 0 at the
 ## current values (theta = 0, eta = 0) tells nothing.
@@ -1229,7 +1246,7 @@
   )
   list(
     text = paste(
-      c(.carry$head, .outPar, .hz$defs, .hz$lines, .carry$tail),
+      c(.carry$head, .outPar, .rxAdjointMtimeFirst(.model, c(.hz$defs, .hz$lines)), .carry$tail),
       collapse = "\n"
     ),
     st = .st,

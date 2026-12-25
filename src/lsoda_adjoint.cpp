@@ -3804,11 +3804,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // initial conditions), and the events at its time that no segment start carries (evAt).
   struct lsObs { int seg; double t; std::vector<lsAdjEv> evAt; };
   auto obsAt = [&](int i, double ti, const double *out) {
-    lsObs O{0, ti, {}};
+    lsObs O{-1, ti, {}};   // (-1: before the solve's first segment, as a model time before the first dose is)
     for (int sgi = (int)LSg.size() - 1; sgi >= 0; --sgi) { if (LSg[sgi].t0 <= ti + 1e-9) { O.seg = sgi; break; } }
     // A segment opens after all the events at its time; an observation recorded before one of
     // them (tieOrder = "data") reads the state before that segment, as the previous one ends.
-    if (fabs(LSg[O.seg].t0 - ti) <= 1e-9) {
+    if (O.seg >= 0 && fabs(LSg[O.seg].t0 - ti) <= 1e-9) {
       for (int j = i + 1; j < ind->n_all_times; ++j) {
         if (fabs(ind->timeThread[ind->ix[j]] - ti) > 1e-8) break;
         const int ej = getEvid(ind, ind->ix[j]);

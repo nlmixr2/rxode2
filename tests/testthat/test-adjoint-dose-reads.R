@@ -119,6 +119,18 @@ rxTest({
     }
   })
 
+  test_that("a model time read by the equations of a steady state, also one before its dose (#3091)", {
+    .b <- "\nd/dt(depot) <- -exp(tka)*depot
+      d/dt(cent) <- exp(tka)*depot*(1 + (t > m1)) - exp(tcl)*cent"
+    .p <- c(tka = 0.3, tcl = -2)
+    for (.m in c("mtime(m1) <- -1", "mtime(m1) <- 1.7", "tl <- 1.7\nmtime(m1) <- tl")) {
+      for (.s in 1:2) {
+        .e <- et(amt = 100, cmt = "depot", ss = .s, ii = 12) |> et(c(1, 3, 5, 11))
+        .adjExpect(paste0(.m, .b), .e, .p, .drM[1:2], fwd = TRUE)
+      }
+    }
+  })
+
   test_that("a multiply at the time of an ss = 2 dose takes the state of the solve", {
     .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)"
     .ss <- et(time = 3, amt = 95, cmt = "cent", ii = 3, ss = 2)

@@ -38,9 +38,9 @@
 - Steady-state doses go through the same rule in every adjoint method: one interval of the regimen is a list of ordinary
   starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,
   `rate()` or `dur()` of an `ss = 1`, `2` or `3` dose is served, also for a lagged infusion that overlaps itself, and in
-  the one-step methods for a dose that is given while a compartment is off.  Declined with a reason: an eta in the lag of
-  an `ss = 2` record in classic `EVID` form, a lagged infusion that lasts exactly `ii` and whose duration moves, and with
-  `"liblsodaadj"` an infusion that lasts a multiple of `ii` and whose end moves, unless `hmax` resolves it.
+  the one-step methods for a dose that is given while a compartment is off, for an `ss = 2` record in classic `EVID`
+  form and for an infusion that lasts exactly `ii` and whose end moves.  Declined with a reason: with `"liblsodaadj"` an
+  infusion that lasts a multiple of `ii` and whose end moves, unless `hmax` resolves it.
 
 - `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval
   are formed; they were wrong unless the duration was a multiple of the interval.  A lagged steady-state infusion of a
@@ -66,6 +66,15 @@
   compartment has the jump of its landing, and a lagged steady-state dose reads an `f()` with `tad()` as the solve
   does.  In a model with `delay()` the lag of a replace or multiply also moves its delayed arrival.
   `"liblsodaadj"` no longer returns 0 for an observation at a steady-state dose that a reset follows directly.
+
+- Every adjoint method read an `mtime()` variable in the equations as it was at the call before; the gradients of a model
+  with such a variable and a steady-state dose were wrong without a message.  `"liblsodaadj"` gave a record before the
+  first dose the gradient of a later steady-state dose (#3091).  A multiply at the time of an `ss = 2` dose, and a
+  lagged steady-state infusion at the time of an observation with another covariate, had wrong `f()` gradients.
+
+- The second-order sensitivities to the lag of a constant steady-state infusion are right when the equations move in time.
+  A dosed tangent copy (`splitInfusion()`) of a fixed-rate infusion that a reset or a steady-state dose cancels no
+  longer gives its amount at the cancelled stop.
 
 - Forward sensitivities of a lagged steady-state infusion with a modeled `rate()`, `dur()` or `f()` are right after its
   compartment was switched off between the steady-state record and the start of the infusion; those along `rate()`,
