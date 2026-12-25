@@ -235,6 +235,21 @@ int rxDdtReadsHist(void) {
   return cslDdtReadsHist();
 }
 
+// The variables whose change between records changes the solve (flags
+// attribute "solveVars")
+SEXP rxSolveVars(void) {
+  int *use = (int*)R_alloc(NV > 0 ? NV : 1, sizeof(int));
+  cslSolveUses(use);
+  int n = 0;
+  for (int i = 0; i < NV; ++i) n += use[i] != 0;
+  SEXP ret = PROTECT(Rf_allocVector(STRSXP, n));
+  for (int i = 0, j = 0; i < NV; ++i) {
+    if (use[i]) SET_STRING_ELT(ret, j++, Rf_mkChar(tb.ss.line[i]));
+  }
+  UNPROTECT(1);
+  return ret;
+}
+
 // Device units computed by rxg_pre() (#1901): the subject-level units of
 // subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
 // stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in

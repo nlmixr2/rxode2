@@ -1870,6 +1870,8 @@ extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int
 /* void doSort(rx_solving_options_ind *ind); */
 extern "C" void sortInd(rx_solving_options_ind *ind);
 
+extern "C" int rxParChangesSolve(int p);
+
 // Covariate k at time t of the sorted timeline, as a step there reads it
 static double rxCovInside(double t, int k, rx_solve *rx, rx_solving_options_ind *ind) {
   int lo = 0, hi = ind->n_all_times - 1;
@@ -1899,8 +1901,25 @@ static int rxCovTurns(const std::vector<double> &times, size_t j, int k, rx_solv
     rxCovInside(times[j] + 0.25 * dr, k, rx, ind) != right;
 }
 
+// The data times of the subjects a resampled covariate is read from.  The
+// donors are drawn here in the order of _update_par_ptr()'s first call
+static void rxCovDonorTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times) {
+  rx_solving_options *op = rx->op;
+  if (!rx->sample) return;
+  for (int k = op->ncov; k--;) {
+    if (!op->par_cov[k] || rx->par_sample[op->par_cov[k] - 1] != 1) continue;
+    rx_solving_options_ind *of = rxCovSampleInd(ind, rx, k);
+    if (!rxParChangesSolve(op->par_cov[k] - 1)) continue;
+    for (int i = 0; i < of->n_all_times_orig; ++i) {
+      const double t = rxDataTime(of, i);
+      if (R_FINITE(t)) times.push_back(t);
+    }
+  }
+}
+
 // times: the distinct times the subject's covariates are read on (data times
-// where a lag moves doses but not their covariates); jumps: those where one
+// where a lag moves doses but not their covariates, and a resampled
+// covariate's donor's); jumps: those where one
 // changes course, with how (rxCovTurns()).  Empty when no covariate varies.
 void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times,
                     std::vector<double> &jumps, std::vector<char> &how) {
@@ -1911,7 +1930,8 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<doubl
   if (!op->do_par_cov) return;
   std::vector<int> vary;
   for (int k = 0; k < op->ncov; ++k) {
-    if (op->par_cov[k] && k != op->cmtCov && !rxCovSame(ind, op, rx, k)) vary.push_back(k);
+    if (op->par_cov[k] && k != op->cmtCov && rxParChangesSolve(op->par_cov[k] - 1) &&
+        !rxCovSame(ind, op, rx, k)) vary.push_back(k);
   }
   if (vary.empty()) return;
   RxSaveWh _saveWh(ind);
@@ -1921,6 +1941,7 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<doubl
     double t = dataTimes ? rxDataTime(ind, i) : rxRecMatchTime(ind, i);
     if (R_FINITE(t)) times.push_back(t);
   }
+  rxCovDonorTimes(rx, ind, times);
   std::sort(times.begin(), times.end());
   times.erase(std::unique(times.begin(), times.end(),
                           [](double a, double b) { return isSameTime(a, b); }), times.end());

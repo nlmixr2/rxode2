@@ -125,6 +125,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 26, Rf_mkChar("clockDep"));
   SET_STRING_ELT(sLinCmtN, 27, Rf_mkChar("histRec"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
+  Rf_setAttrib(sLinCmt, Rf_install("solveVars"), rxP(rxSolveVars()));
   rxUPAll();
   return(sLinCmt);
 }

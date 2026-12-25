@@ -32,3 +32,37 @@
   }
   .ret
 }
+
+# flags attribute "solveVars" of reparsed old models, by parsed md5
+.rxSolveVarsCache <- new.env(parent = emptyenv())
+
+#' Variables whose change between records changes the solve
+#'
+#' Called from C at solve setup for model variables parsed before the parser
+#' kept them.  Reparses the normalized model; nothing is compiled.
+#'
+#' @param mv model variables
+#' @return the variable names; all parameters when the reparse fails
+#' @noRd
+#' @author Matthew L. Fidler
+.rxSolveVarsOld <- function(mv) {
+  if (length(mv$state) == 0L) {
+    return(character(0))
+  }
+  .key <- unname(mv$md5["parsed_md5"])
+  .ret <- .rxSolveVarsCache[[.key]]
+  if (is.null(.ret)) {
+    # stopping at a change no d/dt() reads is only slower
+    utils::capture.output(
+      .ret <- tryCatch(
+        attr(rxModelVars(unname(mv$model["normModel"]))$flags, "solveVars"),
+        error = function(e) NULL
+      )
+    )
+    if (is.null(.ret)) {
+      .ret <- mv$params
+    }
+    assign(.key, .ret, envir = .rxSolveVarsCache)
+  }
+  .ret
+}

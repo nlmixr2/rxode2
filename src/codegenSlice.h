@@ -911,33 +911,59 @@ static inline int cslLineReadsHist(const char *s) {
   return 0;
 }
 
-// Does a line d/dt() depends on read a record-history function?  Its value
-// then steps at every record.  1 when the model or the impure names cannot be
-// read.
-static inline int cslDdtReadsHist(void) {
+// The closure of the lines d/dt() depends on.  0 when the model or the impure
+// names cannot be read.  cslReset() frees it
+static inline int cslDdtWork(cslWork *w) {
   cslReset();
   cslLoadInfo();
-  if (_cslImpure.cap == 0) {
-    cslReset();
-    return 1;
-  }
+  if (_cslImpure.cap == 0) return 0;
   cslBuild();
-  if (!_csl.ok) {
-    cslReset();
-    return 1;
-  }
-  cslWork w;
-  cslWorkInit(&w, ode_dydt);
+  if (!_csl.ok) return 0;
+  cslWorkInit(w, ode_dydt);
   for (int i = 0; i < _csl.n; ++i) {
-    if (w.emit[i] && (!_csl.slice[i] || cslRootLine(ode_dydt, i))) cslKeepLine(&w, i);
+    if (w->emit[i] && (!_csl.slice[i] || cslRootLine(ode_dydt, i))) cslKeepLine(w, i);
   }
-  cslClosure(&w);
-  int ret = 0;
-  for (int i = 0; i < _csl.n && !ret; ++i) {
+  cslClosure(w);
+  return 1;
+}
+
+// Does a line d/dt() depends on read a record-history function?  Its value
+// then steps at every record.  1 when the model cannot be read.
+static inline int cslDdtReadsHist(void) {
+  cslWork w;
+  int ret = !cslDdtWork(&w);
+  for (int i = 0; !ret && i < _csl.n; ++i) {
     ret = w.keep[i] && cslLineReadsHist(sbPm.line[i]);
   }
   cslReset();
   return ret;
+}
+
+// Add the reads of the dose modifiers that act during an infusion: rate(),
+// dur(), f(), each in its own function, and of past()
+static inline void cslDoseUses(int *needed) {
+  static const int types[] = {RATE, DUR, FBIO, PAST};
+  for (int k = 0; k < 4; ++k) {
+    cslWork w;
+    cslWorkInit(&w, cslOwner(types[k]));
+    for (int i = 0; i < _csl.n; ++i) {
+      if (sbPm.lType[i] == types[k]) cslKeepLine(&w, i);
+    }
+    cslClosure(&w);
+    for (int v = 0; v < _csl.h.n; ++v) needed[v] |= w.needed[v];
+  }
+}
+
+// use[i]: does variable i change the solve between records?  All of them when
+// the model cannot be read or locates threshold crossings, none without d/dt()
+static inline void cslSolveUses(int *use) {
+  cslWork w;
+  const int ok = tb.de.n > 0 && tb.nCross == 0 && cslDdtWork(&w);
+  if (ok) cslDoseUses(w.needed);
+  for (int i = 0; i < NV; ++i) {
+    use[i] = ok ? w.needed[_csl.nv[i]] : tb.de.n > 0;
+  }
+  cslReset();
 }
 
 #endif // __CODEGENSLICE_H__

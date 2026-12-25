@@ -64,4 +64,38 @@ rxTest({
       expect_equal(s$cp[s$time == 12], exact("locf"), tolerance = 1e-4, info = m)
     }
   })
+
+  test_that("only covariates the solve reads stop the solver", {
+    vars <- function(m) attr(rxModelVars(m)$flags, "solveVars")
+    used <- vars(rxode2("
+      cl2 <- cl * (1 + x)
+      if (flag > 0) k <- cl2 else k <- 1
+      d/dt(a) <- -k * a
+      rate(a) <- r
+      f(a) <- fa
+      y <- a * out
+    "))
+    expect_true(all(c("cl", "x", "flag", "r", "fa") %in% used))
+    expect_false("out" %in% used)
+    # an output-only covariate changes neither the steps nor the states
+    out <- rxode2("d/dt(central) <- -0.1 * central; y <- central * wt")
+    d <- data.frame(time = c(0, 1, 2.5, 7, 24), evid = c(1, 0, 0, 0, 0), amt = c(100, 0, 0, 0, 0), wt = 1:5)
+    for (m in meth) {
+      s <- rxSolve(out, NULL, d, method = m, covsInterpolation = "locf", returnType = "data.frame")
+      d$wt <- 1
+      ref <- rxSolve(out, NULL, d, method = m, covsInterpolation = "locf", returnType = "data.frame")
+      d$wt <- 1:5
+      expect_identical(s$central, ref$central, info = m)
+    }
+  })
+
+  test_that("a model parsed before the solveVars attribute still stops", {
+    old <- rxode2("d/dt(central) = R - cl / v * central; cp = central / v")
+    mv <- old$rxDll$modVars
+    attr(mv$flags, "solveVars") <- NULL
+    old$rxDll$modVars <- mv
+    expect_null(attr(rxModelVars(old)$flags, "solveVars"))
+    s <- rxSolve(old, par, data, covsInterpolation = "locf", returnType = "data.frame")
+    expect_equal(s$cp[s$time == 12], exact("locf"), tolerance = 1e-4)
+  })
 })
