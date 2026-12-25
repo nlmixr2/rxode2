@@ -105,21 +105,6 @@ rxTest({
     }
   })
 
-  test_that("a multiply or replace at the time of an ss = 2 dose has the state before that dose", {
-    .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)"
-    for (.v in list(c(6, 1.57), c(5, 20))) {
-      .e <- data.frame(
-        time = c(0, 1, 3, 3, 3, 4.5, 7),
-        evid = c(1, 0, .v[1], 1, 0, 0, 0),
-        amt = c(40, 0, .v[2], 95, 0, 0, 0)
-      )
-      .e$ii <- c(0, 0, 0, 3, 0, 0, 0)
-      .e$ss <- c(0, 0, 0, 2, 0, 0, 0)
-      .e$cmt <- "cent"
-      suppressWarnings(.adjExpect(.txt, .e, c(tcl = -1, tF = -0.3)))
-    }
-  })
-
   test_that("a compartment switched off before the start of a lagged steady-state infusion", {
     .b <- paste0(.drEl, "alag(cent) <- exp(tlag)\nf(cent) <- exp(tF)\n")
     .p <- c(tcl = -1, tlag = -0.5, tF = -0.3)

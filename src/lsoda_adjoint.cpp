@@ -4972,7 +4972,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               for (int c = 0; c < P.T; ++c) V[c] += before[c];
             }
             ssLagB(P, V);
-            preState(E, yEv);
           } else if (E.type == 5 || E.type == 6) {
             const int mrc = E.type == 6 && pr.on ? multPrep(E, tBack, yBack) : 0;
             // (the lag of c reads a direction / a tangent the terms need is not carried)
