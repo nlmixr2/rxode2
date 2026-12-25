@@ -4949,6 +4949,13 @@ static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
 // approiate data structure.
 // At the same time calculate hmax per individual as well
 // in the overall population.
+// remembers where the observation's own columns sit among the covariates (op->obsCov)
+static inline void rxNoteObsCov(rx_solving_options *op, const char *name, int len, int ncov) {
+  if (len == 2 && !strncmpci(name, "DV", 2)) op->obsCov[0] = ncov + 1;
+  if (len == 4 && !strncmpci(name, "CENS", 4)) op->obsCov[1] = ncov + 1;
+  if (len == 5 && !strncmpci(name, "LIMIT", 5)) op->obsCov[2] = ncov + 1;
+}
+
 static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxControl,
                                         const Nullable<CharacterVector> &specParams,
                                         const Nullable<List> &extraArgs,
@@ -5173,6 +5180,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     // linear, midpoint, spline and pchip interpolate between values
     bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf >= 3;
     op->cmtCov = -1;   // covariate index of the CMT covariate; -1 = none (single endpoint)
+    op->obsCov[0] = op->obsCov[1] = op->obsCov[2] = 0;
     for (i = dfN; i--;){
       for (j = rx->npars; j--;){
         if (pars[j] == dfNames[i]){
@@ -5187,6 +5195,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           if (op->cmtCov < 0 && curDfN == 3 && !strncmpci(curDf, "CMT", 3)) {
             op->cmtCov = ncov;
           }
+          rxNoteObsCov(op, curDf, curDfN, ncov);
           _globals.gpar_covInterp[ncov] = interp0[j] - 2;
           // CMT selects the endpoint of each record, so it is never smoothed
           if (op->cmtCov == ncov &&
@@ -6700,6 +6709,22 @@ LogicalVector rxSolveSetup() {
 // to tell a live solve from a freed one.
 extern "C" int rxSolveIsSetup(void) { return _globals.alloc ? 1 : 0; }
 
+// op->linCmtOriginMask from a "which compartments have one of these properties" test.
+// Bit c: compartment c has a modeled f(), alag() or initial amount.  Bits
+// 8 + 4*c + kind (0 f(), 1 alag(), 2 rate(), 3 dur()): each modeled dose
+// parameter, one carried sensitivity of linCmtB(which1 = -16).
+template <class Test> static inline int rxLinCmtKindMask(Test has) {
+  const int kinds[4] = {2, 4, 8, 16};  // propF, propAlag, propRate, propDur
+  int mask = has(1 | 2 | 4) & ((1 << 8) - 1);
+  for (int k = 0; k < 4; ++k) {
+    const int one = has(kinds[k]);
+    for (int c = 0; c < RX_LINCMT_ORIGIN_MAX; ++c) {
+      if ((one & (1 << c)) != 0) mask |= 1 << (8 + 4*c + k);
+    }
+  }
+  return mask;
+}
+
 // rxLinCmtPropMask() from plain R API (no Rcpp conversion may throw from C)
 static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
   if (numLin <= 0 || Rf_length(mv) <= RxMv_stateProp) return 0;
@@ -6717,6 +6742,10 @@ static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
 typedef struct {
   int neq, lin, sens, depot, carry;
 } rxPeerLayout;
+
+static inline int rxPeerOriginMask(SEXP mv, int linOffset, int numLin) {
+  return rxLinCmtKindMask([=](int bits) { return rxPeerPropMask(mv, linOffset, numLin, bits); });
+}
 
 static inline int rxPeerReadLayout(SEXP mv, rxPeerLayout *pl) {
   if (TYPEOF(mv) != VECSXP || Rf_length(mv) <= RxMv_flags) return 0;
@@ -6751,7 +6780,7 @@ static inline int rxPeerLinCmtMatches(SEXP mv, const rxPeerLayout *pl, int neq,
   int pOff = pl->neq - pl->lin - pl->sens - pl->carry;
   if (pOff != op->linOffset) return 0;
   return (rxPeerPropMask(mv, pOff, pl->lin, 4) == op->linCmtLagMask &&
-          rxPeerPropMask(mv, pOff, pl->lin, 1 | 2 | 4) == op->linCmtOriginMask) ? 1 : 0;
+          rxPeerOriginMask(mv, pOff, pl->lin) == op->linCmtOriginMask) ? 1 : 0;
 }
 
 // Can a peer model (its rxModelVars() `mv`) be integrated through ind_solve()
@@ -7638,7 +7667,7 @@ static inline void rxLoadAlagCmt(List mv, int neq, bool ssAtDoseTime) {
 // (cmt(0), prop0, bit 1: linCmtB which1 = -11 reads it off the per-origin
 // decomposition) -- for op->linCmtOriginMask.
 static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
-  return rxLinCmtPropMask(mv, linOffset, numLin, 1 | 2 | 4);
+  return rxLinCmtKindMask([&](int bits) { return rxLinCmtPropMask(mv, linOffset, numLin, bits); });
 }
 
 // LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states

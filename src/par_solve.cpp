@@ -653,6 +653,8 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   rxMemAssign(fixed, out, neq[0], 0.0);
   int doSS = ind->doSS;
   ind->doSS = adv;
+  const unsigned int solveNo = ind->solveNo;
+  ind->solveNo = 0;   // a look at the rates, no step of the solve (rxode2IndSolveNo())
   const double *hint = rxDydtFullHint;
   int hintN = rxDydtFullHintN;
   rxDydtFullHint = yc.data();
@@ -660,6 +662,7 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   dydt(neq, t, yc.data(), out.data());
   rxDydtFullHint = hint;
   rxDydtFullHintN = hintN;
+  ind->solveNo = solveNo;
   ind->doSS = doSS;
 }
 

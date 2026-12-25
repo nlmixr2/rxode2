@@ -1942,7 +1942,7 @@ rxTest({
 
     testInf(rx, c(depot = TRUE, central = TRUE, ce = TRUE))
 
-    testOff(rx, c(depot = FALSE, central = FALSE, ce = TRUE))
+    testOff(rx, c(depot = TRUE, central = TRUE, ce = TRUE))
 
     expect_equal(rx$state, c("ce", "depot", "central"))
 
@@ -2017,8 +2017,8 @@ rxTest({
     testOff(
       rx,
       c(
-        depot = FALSE,
-        central = FALSE,
+        depot = TRUE,
+        central = TRUE,
         ce = TRUE,
         rx__sens_central_BY_p1 = FALSE,
         rx__sens_central_BY_v1 = FALSE,
@@ -2084,7 +2084,7 @@ rxTest({
 
     testInf(rx, c(central = TRUE, ce = TRUE))
 
-    testOff(rx, c(central = FALSE, ce = TRUE))
+    testOff(rx, c(central = TRUE, ce = TRUE))
 
     expect_equal(rx$state, c("ce", "central"))
 
@@ -2132,7 +2132,7 @@ rxTest({
 
     testInf(rx, c(central = TRUE, ce = TRUE, rx__sens_central_BY_p1 = FALSE, rx__sens_central_BY_v1 = FALSE))
 
-    testOff(rx, c(central = FALSE, ce = TRUE, rx__sens_central_BY_p1 = FALSE, rx__sens_central_BY_v1 = FALSE))
+    testOff(rx, c(central = TRUE, ce = TRUE, rx__sens_central_BY_p1 = FALSE, rx__sens_central_BY_v1 = FALSE))
 
     expect_equal(rx$state, c("ce", "central", "rx__sens_central_BY_p1", "rx__sens_central_BY_v1"))
 
@@ -2186,7 +2186,7 @@ rxTest({
 
     testInf(rx, c("central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE))
 
-    testOff(rx, c("central" = FALSE, "ce" = TRUE, "peripheral1" = FALSE))
+    testOff(rx, c("central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE))
 
     expect_equal(rx$state, c("ce", "central", "peripheral1"))
 
@@ -2275,7 +2275,7 @@ rxTest({
     testOff(
       rx,
       c(
-        "central" = FALSE,
+        "central" = TRUE,
         "ce" = TRUE,
         "peripheral1" = FALSE,
         "rx__sens_central_BY_p1" = FALSE,
@@ -2364,7 +2364,7 @@ rxTest({
 
     testInf(rx, c("depot" = TRUE, "central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE))
 
-    testOff(rx, c("depot" = FALSE, "central" = FALSE, "ce" = TRUE, "peripheral1" = FALSE))
+    testOff(rx, c("depot" = TRUE, "central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE))
 
     expect_equal(rx$state, c("ce", "depot", "central", "peripheral1"))
 
@@ -2468,8 +2468,8 @@ rxTest({
     testOff(
       rx,
       c(
-        "depot" = FALSE,
-        "central" = FALSE,
+        "depot" = TRUE,
+        "central" = TRUE,
         "ce" = TRUE,
         "peripheral1" = FALSE,
         "rx__sens_central_BY_p1" = FALSE,
@@ -2567,7 +2567,7 @@ rxTest({
 
     testInf(rx, c("central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE, "peripheral2" = FALSE))
 
-    testOff(rx, c("central" = FALSE, "ce" = TRUE, "peripheral1" = FALSE, "peripheral2" = FALSE))
+    testOff(rx, c("central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE, "peripheral2" = FALSE))
 
     expect_equal(rx$state, c("ce", "central", "peripheral1", "peripheral2"))
 
@@ -2684,7 +2684,7 @@ rxTest({
     testOff(
       rx,
       c(
-        "central" = FALSE,
+        "central" = TRUE,
         "ce" = TRUE,
         "peripheral1" = FALSE,
         "peripheral2" = FALSE,
@@ -2801,7 +2801,7 @@ rxTest({
 
     testInf(rx, c("depot" = TRUE, "central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE, "peripheral2" = FALSE))
 
-    testOff(rx, c("depot" = FALSE, "central" = FALSE, "ce" = TRUE, "peripheral1" = FALSE, "peripheral2" = FALSE))
+    testOff(rx, c("depot" = TRUE, "central" = TRUE, "ce" = TRUE, "peripheral1" = FALSE, "peripheral2" = FALSE))
 
     expect_equal(rx$state, c("ce", "depot", "central", "peripheral1", "peripheral2"))
 
@@ -2932,8 +2932,8 @@ rxTest({
     testOff(
       rx,
       c(
-        "depot" = FALSE,
-        "central" = FALSE,
+        "depot" = TRUE,
+        "central" = TRUE,
         "ce" = TRUE,
         "peripheral1" = FALSE,
         "peripheral2" = FALSE,

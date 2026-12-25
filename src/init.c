@@ -655,6 +655,10 @@ SEXP _rxTestDfRefusedSlot(SEXP ptrs);
 SEXP _rxTestEtTranForModel(SEXP inData, SEXP obj);
 SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS, SEXP ncmtS,
                                SEXP oralS, SEXP ndiffS, SEXP fmtS);
+struct rx_solving_options_ind_s;
+int rxode2LinCmtDoseCovMoves(struct rx_solving_options_ind_s *ind, int at);
+int rxode2LinCmtLocf(rx_solving_options *op);
+
 SEXP _rxode2_rxode2Ptr(void) {
   rxProtectGuard;
   // Create an external pointer for _lotriLstToMat
@@ -821,9 +825,10 @@ SEXP _rxode2_rxode2Ptr(void) {
 // slot 145 (RXODE2_PEER_SOLVE_SLOT + 1) is rxode2LinCmtSolveErr
 // slot 146 (RXODE2_PEER_SOLVE_SLOT + 2) is rxPeerSolvable
 // slots 147-148 are rxLhsStoreSet / rxLhsStoreGet
-// slot 149 is rxode2LinCmtAdjArm, slot 150 rxode2LinCmtDoseRec, slot 151 rxode2AdjKeepCtl, slot 154
-// rxode2LinCmtAdjArmThread; 152 and 153 belong to #2927
-#define nVec (RXODE2_PEER_SOLVE_SLOT + 11)
+// slot 149 is rxode2LinCmtAdjArm, slot 150 rxode2LinCmtDoseRec, slot 151 rxode2AdjKeepCtl (main); slot 152
+// is rxode2IndIi, slot 153 rxode2LinCmtDoseCovMoves, slot 154 rxode2LinCmtAdjArmThread, slot 155
+// rxode2LinCmtLocf, slot 156 rxode2IndSolveNo
+#define nVec (RXODE2_PEER_SOLVE_SLOT + 13)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -985,13 +990,13 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 148, rxLhsStoreGetPtr);
   SET_VECTOR_ELT(ret, 149, rxLcAdjSetPtr);
   SET_VECTOR_ELT(ret, 150, rxLcDoseRecPtr);
-  // slots 152 and 153 belong to another open branch: reserved, with a NULL address
-  for (int _r = 152; _r < 154; ++_r) {
-    SET_VECTOR_ELT(ret, _r, rxP(R_MakeExternalPtrFn((DL_FUNC)NULL, R_NilValue, R_NilValue)));
-  }
+  SET_VECTOR_ELT(ret, 152, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndIi, R_NilValue, R_NilValue)));
+
+
+  SET_VECTOR_ELT(ret, 153, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtDoseCovMoves, R_NilValue, R_NilValue)));
   SET_VECTOR_ELT(ret, 154, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtAdjArmThread, R_NilValue, R_NilValue)));
-
-
+  SET_VECTOR_ELT(ret, 155, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtLocf, R_NilValue, R_NilValue)));
+  SET_VECTOR_ELT(ret, 156, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndSolveNo, R_NilValue, R_NilValue)));
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
   SET_STRING_ELT(retN, 0, Rf_mkChar("rxode2rxRmvnSEXP"));
   SET_STRING_ELT(retN, 1, Rf_mkChar("rxode2rxParProgress"));
@@ -1162,9 +1167,11 @@ SEXP _rxode2_rxode2Ptr(void) {
     SET_STRING_ELT(retN, _r, Rf_mkChar(_nm));
   }
   SET_STRING_ELT(retN, RXODE2_SLOT_ADJKEEPCTL, Rf_mkChar("rxode2AdjKeepCtl"));
-  SET_STRING_ELT(retN, 152, Rf_mkChar("rxode2Reserved152"));
-  SET_STRING_ELT(retN, 153, Rf_mkChar("rxode2Reserved153"));
+  SET_STRING_ELT(retN, 152, Rf_mkChar("rxode2IndIi"));  // rxode2lincmt finds it by name
+  SET_STRING_ELT(retN, 153, Rf_mkChar("rxode2LinCmtDoseCovMoves"));  // rxode2lincmt finds it by name
   SET_STRING_ELT(retN, 154, Rf_mkChar("rxode2LinCmtAdjArmThread"));
+  SET_STRING_ELT(retN, 155, Rf_mkChar("rxode2LinCmtLocf"));  // rxode2lincmt finds it by name
+  SET_STRING_ELT(retN, 156, Rf_mkChar("rxode2IndSolveNo"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
