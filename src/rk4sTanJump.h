@@ -302,7 +302,7 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, A, eff, 0.0);
     std::copy(rec[rec[i].last].z.begin(), rec[rec[i].last].z.end(), A.begin());
   }
-  const double *tab(int i, double, double t) {
+  const double *tab(int i, double, double t) override {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
       const rxAdjReadAt rd(ind, ind->idx, ind->_newind);

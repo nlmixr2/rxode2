@@ -649,7 +649,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal
               double _raw = getDoseIndex(ind, ind->idx);
-              double _a = (_whI == EVIDF_MULT) ? getAmt(ind, ind->id, _cmt, _raw, xout, yp) : 0.0;
               if (op->adjDfOff >= 0 || op->adjDlagOff >= 0) {
                 _yOff = (int)evY.size();
                 rxAdjResize(evY, evY.size() + (op->adjDlagOff >= 0 ? 2 : 1) * nBase);
@@ -658,9 +657,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                 _dfOff = _yOff + nBase;
                 cvB_rhs(&fu, xout, yp, fu.DADT.data());
                 std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
-                evY[_dfOff + _cmt] *= _a;
               }
-              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, _a, seq, _yOff, _raw, yp[_cmt]});
+              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, 0.0, seq, _yOff, _raw, yp[_cmt]});
             } else if (_whI == 0 && _wh0 != EVID0_PHANTOM && bolusDuals) {   // a phantom dose is not applied
               // additive bolus: record the (lagged) dose time and raw amount so the
               // backward can add the modeled-F dual mu += amt*dF/dtheta*lambda_c and
@@ -722,6 +720,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           if (yp[c] != yPre[c])
             jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq,
                                _whI == 0 && c == _cmt && op->adjDlagOff >= 0});
+      }
+      for (size_t e = _ev0; e < evJumps.size(); ++e) {
+        cvEvent &E = evJumps[e];
+        // a multiply's factor as the solve read it, with this record in the dose history (0: a replace)
+        if (E.type == 6) E.factor = getAmt(ind, ind->id, E.cmt, E.raw, xout, yp);
+        if (_dfOff >= 0 && E.type != 0) evY[_dfOff + E.cmt] *= E.factor;
       }
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
