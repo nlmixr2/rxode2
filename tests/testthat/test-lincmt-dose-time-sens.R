@@ -366,8 +366,8 @@ rxTest({
   test_that("linCmtB(-3) still counts a zero-amount replace/multiply record", {
     # Only a PLAIN zero bolus contributes nothing.  `evid = 5`/`evid = 6` with
     # `amt = 0` set the compartment to zero at a FIXED time that no alag()
-    # shifts, so A(t; L) = A(t - L; 0) genuinely fails and the regimen has to
-    # be refused rather than answered from the lagged doses alone.
+    # shifts, so A(t; L) = A(t - L; 0) genuinely fails: the read is NA or (the
+    # jump rule of rxode2lincmt) right, never that of the lagged doses alone.
     m <- rxode2({
       cl <- exp(tcl); v <- exp(tv); ka <- exp(tka); lag <- 2 * exp(eta_lag)
       alag(depot) <- lag
@@ -378,8 +378,7 @@ rxTest({
       e <- et(amt = 100, cmt = "depot") |>
         et(amt = 0, cmt = "central", time = 2, evid = .evid) |>
         et(seq(0.1, 24, 0.25))
-      s <- rxSolve(m, e, params = .p)
-      expect_true(all(is.na(s$dcp)), info = paste0("evid ", .evid))
+      .naOrFd(m, e, rxSolve(m, e, params = .p)$dcp, paste0("evid ", .evid))
     }
   })
 

@@ -115,13 +115,24 @@ rxTest({
     .etaCarryCheck(m, "locf", pairs, data = .etaCarryEvents(6, 0.5, "central"))
   })
 
-  test_that("eta-space carry: a multiply into a compartment with a modeled F reads NA from it on", {
+  test_that("eta-space carry: a multiply into a compartment with a modeled F reads NA from it on, or is exact", {
     m <- .etaCarryModel(TRUE)
     p <- c(tcl = log(2), tv = log(20), tka = log(0.8), eta.cl = 0.1, eta.f = -0.1)
     d <- .etaCarryEvents(6, 0.5, "depot")
     r <- as.data.frame(rxSolve(m, p, d, covsInterpolation = "locf", addDosing = FALSE))
     expect_false(anyNA(r$e1[r$time < 10]))
-    expect_true(all(is.na(r$e1[r$time >= 10])))
-    expect_true(all(is.na(r$e11[r$time >= 10])))
+    if (anyNA(r$e1)) {
+      expect_true(all(is.na(r$e1[r$time >= 10])))
+      expect_true(all(is.na(r$e11[r$time >= 10])))
+    } else {
+      pairs <- list(
+        c("e1", "cp", "1"),
+        c("e2", "cp", "2"),
+        c("e11", "e1", "1"),
+        c("e12", "e1", "2"),
+        c("e22", "e2", "2")
+      )
+      .etaCarryCheck(m, "locf", pairs, data = d)
+    }
   })
 })
