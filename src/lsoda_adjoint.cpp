@@ -1090,6 +1090,14 @@ struct lsAdjSp {
   }
   static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
 };
+// J for the step control of a recorded steady-state period (rxAdjComp.h), of the companion
+static std::function<const double *(double, double *)> lsCompJac(lsAdjSp &sp, int nBase) {
+  return [&sp, nBase, J = std::vector<double>(), P = std::vector<double>()](double t, double *y) mutable {
+    sp.eval(t, y);
+    sp.dense(J, P, nBase);
+    return (const double *)J.data();
+  };
+}
 
 // ---- pair quadratures ----------------------------------------------------------
 // The second-order tangent of the solve along directions (a, b) obeys the step recursion of a parameter tangent
@@ -3432,6 +3440,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   // refused.  A constant infusion has the term -J^-T at its state, else the steady state is the fixed point of one
   // recorded period.  R.path: R.per is given (a stretch of the search)
   auto buildSsRecord = [&](lsSsRecord &R, const double *ssY0) -> bool {
+    if (sp.on) R.rec.comp.jac = lsCompJac(sp, nBase);
     R.rec.ni = _lsSsNi; R.rec.ssT = _lsSsT; R.rec.ssIdx = _lsSsIdx;   // the ss solve's newind, clock and on flags
     if (!R.path) {
       const rxAdjPer *Q = jl.perAt(_lsSsIdx);

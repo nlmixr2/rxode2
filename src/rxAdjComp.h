@@ -10,20 +10,20 @@
 // evaluated away from the solution.  The states keep the method's own step formula.
 #ifndef RX_ADJ_COMP_H
 #define RX_ADJ_COMP_H
+#include <functional>
 // d is tested against this many times the tolerances: a gradient's error then stays near the one of the states, for
 // about 1.5 times the work of the states' own steps (1: three times more accurate, twice the work)
 static const double rxAdjCompTol = 4.0;
 struct rxAdjComp {
-  typedef const double *(*jac_t)(int cSub, double t, double *y);   // J(y), row-major n x n
-  int n = 0, cSub = 0;                // the recorded states (0: no interval solved yet), the subject
+  int n = 0;                          // the recorded states (0: no interval solved yet)
   double atol = 0.0, rtol = 0.0;      // the solve's
-  jac_t jac = NULL;
+  std::function<const double *(double t, double *y)> jac;   // J(y), row-major n x n, of the engine that records
   std::vector<double> d, w, s, z;     // d, the weights, the states' scales, a solver's (y, d)
   // The displacement of a state is what the subject brings into it: its value, its largest dose (an f() of 0 leaves it
   // empty while the sensitivity to f() is the dose), and the size from which on the solver resolves it relatively
-  void restart(const rx_solving_options_ind *ind, int n_, const double *y0, double atol_, double rtol_, jac_t jac_) {
+  void restart(const rx_solving_options_ind *ind, int n_, const double *y0, double atol_, double rtol_) {
     if (n == 0) {
-      n = n_; cSub = ind->id; atol = atol_; rtol = rtol_; jac = jac_;
+      n = n_; atol = atol_; rtol = rtol_;
       rxMemResize(adjointSweep, w, n);
       rxMemResize(adjointSweep, s, n);
       // (unequal weights: an equal displacement of coupled states can itself be at rest)
@@ -50,7 +50,7 @@ struct rxAdjComp {
   }
   // dd = d' at (y, d0)
   void rhs(double t, double *y, const double *d0, double *dd) const {
-    const double *J = jac(cSub, t, y);
+    const double *J = jac(t, y);
     for (int i = 0; i < n; ++i, J += n) {
       double a = 0.0;
       for (int j = 0; j < n; ++j) a += J[j] * (d0[j] + w[j] * y[j]);
