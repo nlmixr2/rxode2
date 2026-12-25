@@ -12857,7 +12857,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         _lagRateCmt = -1;
       }
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) doseRec[_q].idx = _lagIdx;
-      rk4sInfusRec(infusRec, _infN0, _lagIdx);
+      if (tan.rows) rk4sInfusRec(infusRec, _infN0, _lagIdx);   // (else the list keeps no states)
       tan.after(i, yp, doseRec, _lagN0, rec.nStep());
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);

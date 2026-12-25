@@ -388,6 +388,7 @@ struct rk4sTanEng : rk4sTan {
   void addX(const double *d) { for (int j = 0; j < jl.L.ns; ++j) (*lam)[j] += d[j]; }
   void before(int i, std::vector<double> &y) const { y = pe != NULL ? pe->y : rec[i].y; }
   void after(int i, std::vector<double> &y) const { y = rec[rec[i].last].z; }
+  static bool preTan(int, bool, const std::vector<double> &) { return true; }   // (no records of their own)
   bool isOff(int i, int s, bool post) const {
     if (pe == NULL) return cx.off(post ? rec[i].post : rec[i].pre, of(s));
     const double *on = adjSsOnAt(perR->ssIdx);

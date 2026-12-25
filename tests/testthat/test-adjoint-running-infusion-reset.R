@@ -189,12 +189,9 @@ f(depot) <- exp(tf)"
     for (.r in c(7, 12)) {
       .i <- et(amt = 100, cmt = "depot") |> et(amt = 60, cmt = "central", time = 0.1, rate = .r)
       .e <- .routes(.i, .bolus)
-      for (.k in c(1, 2, 4)) {
+      for (.k in 1:4) {
         .H$.expectPairs(.H$.run(.M, .H$.p3, .H$.mkEv(function(j) .e[[.k]], .ob)))
       }
-      # an ss = 2 dose has no pair rows: refused, not wrong
-      .x <- .H$.run(.M, .H$.p3, .H$.mkEv(function(j) .e[[3]], .ob))
-      expect_true(all(vapply(.x$pair, function(z) anyNA(z), NA)))
     }
   })
 })

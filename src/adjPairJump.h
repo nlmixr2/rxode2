@@ -77,6 +77,7 @@ struct rxAdjJet {
 //   hess(t, y, J, H)   the companion's Jacobian and second-derivative entries at (t, y) in the context of the record
 //   mods(i, tLand, t, h)  its second-derivative entries at time t with record i current, the state where it lands and
 //                      the dose history h (NULL: the one after it)
+//   preTan(i, moves, y)  the tangents in y, the state before record i, before their own records of it (false: unknown)
 //   lagMods(i)         ... as the solve read alag() for record i (NULL: it did not)
 //   row(k)             the pair row of set k; addZ(d) adds d (nSet x nB) to the costates of the base states
 template <class Pr> struct rxAdjPairRule : rxAdjPairs {
@@ -463,6 +464,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // they have been through G, dy: those that Y of an ss = 2 record meets; y: the state after it
   template <class E> void reverse(E &eng, int i, double t, const std::vector<double> &y) {
     y1 = y; y0 = y; eng.before(i, y0);
+    if ((R[i].mult || moves(i)) && !eng.preTan(i, moves(i), y0))
+      bad = "a record of a state whose tangents have records of their own at that time";
     jump(eng, i, t, y0, y1);
     rxMemAssign(adjointSweep, dz, (size_t)eng.nSet * nb, 0.0); dy = dz;
     seeded = false;
@@ -472,6 +475,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
         const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
         if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
       }
+      for (const Tan &u : tans) if (own[u.v] != u.v && (own[u.v] == R[i].c || moves(i)) && eng.val(k, u.m) != 0.0)
+        bad = "a costate on a second-order tangent of a dose that a direction moves";   // (fourth derivatives)
       for (const Tan &u : tans) feedOf(eng, R[i], u, eng.val(k, u.m), &dz[(size_t)k * nb], &dy[(size_t)k * nb]);
     }
   }
@@ -487,6 +492,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if (!sd[1].off[u.v]) eng.eachJ(sd[1].J, u.v, [&](int j, double q) {
       if (j < nb) { d[j] -= w * q * (j == x.c ? x.m.v : 1.0); p[j] -= w * q; } });
   }
+  bool moves(int i) const { return !R[i].tau.flat(); }   // a direction moves its time
   bool feeds() const { return std::any_of(dz.begin(), dz.end(), [](double d) { return d != 0.0; }); }
 
   // ---- the infusions ----

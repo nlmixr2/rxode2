@@ -161,6 +161,7 @@ struct lsAdjTlsT {
   int xcN = 0, xcSrc = -1, xcBlk = 0; std::vector<double> xcCoef;
   // the state right before each record's events (kept when a lag time reads a direction: lagPair)
   std::vector<char> tanCmt;   // the pair sweep's tangent states (see lsTanSet): no state kept before a record into one
+  std::vector<int> tanI; std::vector<double> tanY;   // the tangents' own records: sorted position, the tangent before it
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
   std::vector<std::vector<double> > preR;   // (and the infusion rates then)
   // each modeled rate()/dur() start's F*amt as the forward solve read it (raw record, value)
@@ -179,6 +180,7 @@ struct lsKeepSlot {
   bool valid = false, passes = false, keepPre = false;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   std::vector<double> yArena, itArena; size_t itCommitted = 0; bool anyOff = false;
+  std::vector<int> tanI; std::vector<double> tanY;
   std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY, preR;
   std::vector<std::vector<int> > preOn; std::vector<int> amtI; std::vector<double> amtV;
   std::vector<double> solve;
@@ -201,7 +203,7 @@ static thread_local bool lsKeepStashNow = false;    // the inner solve now runni
 static void lsKeepSwap(lsKeepSlot &K, lsAdjTlsT &T) {
   K.steps.swap(T.steps); K.segs.swap(T.segs); K.ps.swap(T.ps);
   K.yArena.swap(T.yArena); K.itArena.swap(T.itArena); std::swap(K.itCommitted, T.itCommitted);
-  std::swap(K.anyOff, T.anyOff); K.preT.swap(T.preT); K.preI.swap(T.preI); K.preY.swap(T.preY);
+  std::swap(K.anyOff, T.anyOff); K.preT.swap(T.preT); K.preI.swap(T.preI); K.preY.swap(T.preY); K.tanI.swap(T.tanI); K.tanY.swap(T.tanY);
   K.preR.swap(T.preR); K.preOn.swap(T.preOn); K.amtI.swap(T.amtI); K.amtV.swap(T.amtV);
   std::swap(K.log, T.log); K.lagLog.swap(T.lagLog);
 }
@@ -407,7 +409,11 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active || !T.keepPre) return;
   if (T.ind != NULL && rec >= 0 && rec < T.ind->n_all_times &&
-      lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) return;
+      lsTanRec(T.tanCmt, getEvid(T.ind, T.ind->ix[rec]))) {
+    int _wh, _cmt, _wh100, _whI, _wh0; getWh(getEvid(T.ind, T.ind->ix[rec]), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+    if (_cmt < n) { T.tanI.push_back(rec); T.tanY.push_back(y[_cmt]); }
+    return;
+  }
   T.preT.push_back(t); T.preI.push_back(rec); T.preY.emplace_back(y, y + n);
   if (T.ind != NULL) rxAdjAddPending(T.ind, T.preY.back());
   if (T.ind != NULL) T.preR.emplace_back(T.ind->InfusionRate, T.ind->InfusionRate + T.nbase);
@@ -1947,6 +1953,35 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
 
 // What the reverse of the records asks of this engine (adjTanJump.h, which describes each member); the solve and the
 // sweep of ind_liblsodaadj_0 fill it in
+// A layout with parameters has the tangents as plain states with records of their own, which the event table may sort
+// before the record rec of c.  y: the state before rec; the tangents fam of c in it become those before their part of
+// it, the first multiply record of each at that time.  false: that cannot be told, or (moves: a direction moves the
+// time of rec) all tangents have a part, whose terms are not formed
+static bool lsPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &T, int rec, int c, const std::vector<int> &fam,
+                     bool moves, std::vector<double> &y) {
+  if (T.tanI.empty() || rec < 0 || rec >= ind->n_all_times) return true;
+  int cmt = -1;
+  auto kind = [&](int i) {   // of record i, into cmt (-1: at another time)
+    int wh, wh100, whI, wh0, ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || fabs(ind->timeThread[ind->ix[i]] - ind->timeThread[ind->ix[rec]]) > 1e-8) return -1;
+    getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+    return whI;
+  };
+  std::vector<char> seen(y.size(), 0), moved(y.size(), 0);
+  bool first = true;
+  for (int i = 0; i < rec; ++i) if (const int k = kind(i); k == EVIDF_MULT || k == EVIDF_REPLACE) first = first && cmt != c;
+  for (size_t q = 0; q < T.tanI.size(); ++q) {
+    const int k = kind(T.tanI[q]);
+    if (k < 0) continue;
+    if (moves) return false;
+    if (std::find(fam.begin(), fam.end(), cmt) == fam.end() || seen[cmt]) continue;
+    if (k != EVIDF_MULT && k != EVIDF_REPLACE) { if (T.tanI[q] < rec) moved[cmt] = 1; continue; }
+    if (!first) return false;
+    seen[cmt] = 1; y[cmt] = T.tanY[q];
+  }
+  for (size_t s = 0; s < y.size(); ++s) if (moved[s] && !seen[s]) return false;
+  return true;
+}
 struct lsAdjEng {
   const lsAdjSp *sp;
   int nSet = 0;
@@ -1966,6 +2001,7 @@ struct lsAdjEng {
   std::function<void(double, const double *, std::vector<double> &, std::vector<double> &)> hess;
   std::function<const double *(int, double, double, const double *)> mods;
   std::function<const double *(int)> lagMods;
+  std::function<bool(int, bool, std::vector<double> &)> preTan;
   std::function<double *(int)> row;
   std::function<void(const double *)> addZ;
   template <class Fn> void eachJ(const std::vector<double> &J, int s, Fn &&fn) const {
@@ -2066,7 +2102,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // for a lagged dose that switches a compartment on)
   T.keepPre = (lsSeeded && (rk4sAdj().h2Dep == 3 || rk4sAdj().h2Dep == 2)) || op->adjDlagOff >= 0 ||
     (op->adjDfOff >= 0 && tanL.on() && rxAdjHasMult(ind));
-  T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear(); T.preOn.clear();
+  T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear(); T.preOn.clear(); T.tanI.clear(); T.tanY.clear();
   T.amtI.clear(); T.amtV.clear();
   T.nbase = nBase;
   // (until the sweep has read it)
@@ -3511,11 +3547,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const XPlan *evP = NULL; double *evV = NULL;
       const lsSsRecord *ssR1 = NULL; const rxAdjPerRec::Ev *ssE = NULL;
       lsAdjEng engP;
+      // whether f() of c, or a lag time, may read a parameter (the dose blocks: 0 dF, 1 dlag)
+      auto jumpReads = [&](int c) {
+        if (op->adjDlagOff < 0 && op->adjDfOff < 0) return false;
+        return !virt || std::any_of(sp.ds.begin(), sp.ds.end(), [&](const auto &q) { return q.b == 1 || (q.b == 0 && q.i / np == c); });
+      };
       auto pairX = [&](lsAdjEng &E, int i, double t, const std::vector<double> &y) {   // its pair rows, before it
         prj.reverse(E, i, t, y);
         if (prj.bad != NULL) prBad = prj.bad;
         // (on a layout with parameters: their own terms of the jumps of the tangents are not formed)
-        if (np > 0 && prj.seeded) spBad = true;
+        if (np > 0 && prj.seeded && (prj.moves(i) || jumpReads(jl.R[i].c))) spBad = true;
       };
       // entry i of the list at time t, y: the state after it in, before it out
       auto recX = [&](lsAdjEng &E, int i, double t, std::vector<double> &y) {
@@ -3996,6 +4037,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double *evY = NULL; double evT = 0.0;
       eng.nSet = nSet;
       eng.before = [&](int, std::vector<double> &y) { preState(*evE, y); };
+      eng.preTan = [&](int i, bool moves, std::vector<double> &y) {
+        return lsPreTan(ind, lsAdjTls, evE->rec, jl.R[i].c, lsFam[jl.R[i].c], moves, y);
+      };
       eng.val = [&](int k, int s) { return valZ(*evP, evV, k, s); };
       eng.mu = [&](int k) { return muK[k].data(); };
       eng.mapX = [&](int c, double g) { mapX(*evP, evV, c, g); };
@@ -4041,6 +4085,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (!jl.P.empty()) {
         engP = eng;
         engP.before = [&](int, std::vector<double> &y) { y = ssE->y; };
+        engP.preTan = [](int, bool, std::vector<double> &) { return true; };
         engP.mu = [&](int k) { return (*ssMq)[k].data(); };
         engP.isOff = [&](int, int s, bool) {
           const double *on = adjSsOnAt(ssR1->rec.ssIdx);
