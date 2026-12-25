@@ -14,6 +14,9 @@
 
 ## New features
 
+- New `etTransEvid()` gives the `EVID` that `etTrans()` reads each record of a data set as, so which records are
+  observations and which are doses can be asked instead of copied.  `etTrans()` decides with the same code.
+
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.

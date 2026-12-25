@@ -89,6 +89,78 @@ static inline bool etRateDurIsDose(double x) {
   return x > 0.0 || x == -1.0 || x == -2.0;
 }
 
+// The columns that say what a record is, and how etTrans() reads them.  Shared
+// by etTrans() and etTransEvid(), so the two cannot disagree.
+struct etRecordCols {
+  // hasEvid: an EVID column, or an MDV one standing in for it (evidIsMDV)
+  bool hasEvid = false, evidIsMDV = false, hasMdv = false, hasDv = false,
+    hasAmt = false, hasRate = false, hasDur = false, hasSs = false,
+    hasIi = false, hasCmt = false;
+  IntegerVector evid, mdv, ss, cmt;
+  NumericVector dv, amt, rate, dur, ii;
+
+  double amount(int i) const { return hasAmt ? amt[i] : 0.0; }
+  // a negative CMT turns a compartment off
+  bool cmtOff(int i) const {
+    return hasCmt && !IntegerVector::is_na(cmt[i]) && cmt[i] < 0;
+  }
+  bool rateDose(int i) const { return hasRate && etRateDurIsDose(rate[i]); }
+  bool durDose(int i) const { return hasDur && etRateDurIsDose(dur[i]); }
+
+  // An observation with no DV but a dose amount is read as that dose; its MDV,
+  // if any, describes the observation it is not.  A NaN DV is a value, a NaN
+  // AMT is missing.
+  bool obsAmtDose(int i) const {
+    double a = amount(i);
+    return hasEvid && evid[i] == 0 && hasDv && ISNA(dv[i]) && !ISNAN(a) &&
+      a != 0.0 && !(hasMdv && mdv[i] == 1) && !cmtOff(i);
+  }
+  // A missing MDV standing in for the EVID is a dose, unless it has a zero
+  // amount and no rate or duration: then there is nothing to dose and it is
+  // EVID 2.  A negative CMT is left alone.
+  bool mdvMissing(int i) const {
+    return evidIsMDV && IntegerVector::is_na(evid[i]) && !cmtOff(i);
+  }
+  bool mdvNaNoDose(int i) const {
+    return mdvMissing(i) && hasAmt && amount(i) == 0.0 && !rateDose(i) && !durDose(i);
+  }
+  // Read as EVID 1 (so its rate or duration is read) with a nonzero amount or
+  // as a steady-state constant infusion; other doses keep the missing-EVID
+  // reading.
+  bool mdvNaDose(int i) const {
+    if (!mdvMissing(i) || mdvNaNoDose(i)) return false;
+    double a = amount(i), cii = hasIi && !ISNA(ii[i]) ? ii[i] : 0.0;
+    return (hasAmt && !ISNAN(a) && a != 0.0) ||
+      (a == 0.0 && rateDose(i) && hasSs && ss[i] == 1 && cii == 0);
+  }
+  // MDV 1 with a zero amount is not a dose
+  bool mdvNoDose(int i, int evidRow) const {
+    return evidIsMDV && evidRow == 1 && amount(i) == 0 && !mdvNaDose(i);
+  }
+  // an observation record without an observation: MDV 1, or no DV and no amount
+  bool obsMissing(int i) const {
+    if (hasMdv && mdv[i] == 1) return true;
+    return hasDv && ISNA(dv[i]) && (!hasAmt || ISNAN(amt[i]) || amt[i] == 0);
+  }
+  // without an EVID, a record is a dose when it has an amount, rate or duration
+  bool plainObs(int i) const {
+    double a = amount(i);
+    return !rateDose(i) && !durDose(i) && (ISNA(a) || a == 0.0);
+  }
+  // the EVID a record is read as: 0 only for an observation, 1 for a dose
+  int read(int i) const {
+    int ev;
+    if (!hasEvid) {
+      ev = plainObs(i) ? 0 : 1;
+    } else {
+      ev = (obsAmtDose(i) || mdvNaDose(i)) ? 1 : (mdvNaNoDose(i) ? 2 : evid[i]);
+      if (mdvNoDose(i, ev)) ev = 2;
+      if (IntegerVector::is_na(ev)) ev = evidIsMDV ? 1 : 0;
+    }
+    return (ev == 0 && (cmtOff(i) || obsMissing(i))) ? 2 : ev;
+  }
+};
+
 // as<IntegerVector>() maps a value in (-1, 0) to 0 and one below INT_MIN to
 // NA; keep it negative so the row loop rejects it like any negative 'addl'/'ss'.
 static inline void etKeepNegative(IntegerVector &out, SEXP in) {
@@ -800,6 +872,104 @@ bool evid2isObs=true;
 RObject etTransEvidIsObs(SEXP isObsSexp) {
   evid2isObs=INTEGER(isObsSexp)[0];
   return R_NilValue;
+}
+
+// The numeric column `name` (any case) of `data`, or -1 when it has none
+static int etRecordCol(const List &data, const CharacterVector &nm, const char *name,
+                       const char *msg) {
+  for (int j = 0; j < nm.size(); ++j) {
+    std::string cur = as<std::string>(nm[j]);
+    std::transform(cur.begin(), cur.end(), cur.begin(), ::tolower);
+    if (cur != name) continue;
+    if (msg != NULL && !rxIsNumIntLgl(data[j])) stop("%s", msg);
+    return j;
+  }
+  return -1;
+}
+
+// 1 for a compartment, -1 for one turned off (a negative or "-name" CMT)
+static IntegerVector etRecordCmt(SEXP cmt) {
+  bool num = !Rf_isFactor(cmt) && !rxIsChar(cmt);
+  NumericVector v;
+  CharacterVector c;
+  if (num) {
+    v = as<NumericVector>(cmt);
+  } else {
+    c = as<CharacterVector>(Rf_isFactor(cmt) ? Rf_asCharacterFactor(cmt) : cmt);
+  }
+  int n = num ? v.size() : c.size();
+  IntegerVector ret(n);
+  for (int i = 0; i < n; ++i) {
+    bool off = num ? v[i] <= -1.0 : (c[i] != NA_STRING && CHAR(c[i])[0] == '-');
+    ret[i] = off ? -1 : 1;
+  }
+  return ret;
+}
+
+//[[Rcpp::export]]
+IntegerVector etTransEvid_(List data) {
+  CharacterVector nm = Rf_isNull(data.names()) ? CharacterVector(0) : CharacterVector(data.names());
+  int n = data.size() == 0 ? 0 : Rf_length(data[0]);
+  etRecordCols recs;
+  int j = etRecordCol(data, nm, "mdv", NULL);
+  int e = etRecordCol(data, nm, "evid", _("event id ('evid') needs to be an integer"));
+  if (e != -1) {
+    recs.hasEvid = true;
+    recs.evid = as<IntegerVector>(data[e]);
+    if (j != -1) {
+      if (!rxIsNumIntLgl(data[j])) stop(_("missing dependent variable ('mdv') needs to be an integer"));
+      recs.hasMdv = true;
+      recs.mdv = as<IntegerVector>(data[j]);
+    }
+  } else if (j != -1) {
+    if (!rxIsNumIntLgl(data[j])) stop(_("missing DV ('mdv') needs to be an integer"));
+    recs.hasEvid = recs.evidIsMDV = true;
+    recs.evid = as<IntegerVector>(data[j]);
+  }
+  // the other names etTrans() takes for 'amt' and 'cmt' when there is no such column
+  const char *amtMsg = _("amount ('amt') needs to be a number");
+  j = etRecordCol(data, nm, "amt", amtMsg);
+  if (j == -1) j = etRecordCol(data, nm, "value", amtMsg);
+  if (j == -1) j = etRecordCol(data, nm, "dose", amtMsg);
+  if (j != -1) {
+    recs.hasAmt = true; recs.amt = as<NumericVector>(data[j]);
+  }
+  if ((j = etRecordCol(data, nm, "rate", _("'rate' needs to be a number"))) != -1) {
+    recs.hasRate = true; recs.rate = as<NumericVector>(data[j]);
+  }
+  if ((j = etRecordCol(data, nm, "dur", _("'dur' needs to be a number"))) != -1) {
+    recs.hasDur = true; recs.dur = as<NumericVector>(data[j]);
+  }
+  if ((j = etRecordCol(data, nm, "ss", _("steady state column ('ss') needs to be an integer"))) != -1) {
+    recs.hasSs = true; recs.ss = as<IntegerVector>(data[j]);
+  }
+  if ((j = etRecordCol(data, nm, "ii", _("inter-dose interval ('ii') needs to be a number"))) != -1) {
+    recs.hasIi = true; recs.ii = as<NumericVector>(data[j]);
+  }
+  if ((j = etRecordCol(data, nm, "dv", _("dependent variable ('dv') needs to be a number"))) != -1) {
+    recs.hasDv = true; recs.dv = as<NumericVector>(data[j]);
+  }
+  j = etRecordCol(data, nm, "cmt", NULL);
+  if (j == -1) j = etRecordCol(data, nm, "ytype", NULL);
+  if (j == -1) j = etRecordCol(data, nm, "state", NULL);
+  if (j == -1) j = etRecordCol(data, nm, "var", NULL);
+  if (j != -1) {
+    recs.hasCmt = true; recs.cmt = etRecordCmt(data[j]);
+  }
+  // a clock time is not converted here, only checked for being there
+  int t = etRecordCol(data, nm, "time", NULL);
+  bool timeChar = t != -1 && rxIsChar(data[t]);
+  CharacterVector timeC;
+  NumericVector time;
+  if (timeChar) timeC = as<CharacterVector>(data[t]);
+  else if (t != -1) time = as<NumericVector>(data[t]);
+  IntegerVector ret(n);
+  for (int i = 0; i < n; ++i) {
+    // a record without a TIME is dropped
+    bool noTime = t != -1 && (timeChar ? timeC[i] == NA_STRING : (bool)ISNA(time[i]));
+    ret[i] = noTime ? NA_INTEGER : recs.read(i);
+  }
+  return ret;
 }
 
 // Test hook: run the shared single-event translator
@@ -2802,6 +2972,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
   }
 
+  etRecordCols recs;
+  recs.hasEvid = hasEvid; recs.evidIsMDV = evidIsMDV; recs.evid = inEvid;
+  recs.hasMdv = mdvCol != -1; recs.mdv = inMdv;
+  recs.hasDv = dvCol != -1; recs.dv = inDv;
+  recs.hasAmt = amtCol != -1; recs.amt = inAmt;
+  recs.hasRate = rateCol != -1; recs.rate = inRate;
+  recs.hasDur = durCol != -1; recs.dur = inDur;
+  recs.hasSs = ssCol != -1; recs.ss = inSs;
+  recs.hasIi = iiCol != -1; recs.ii = inIi;
+  recs.hasCmt = cmtCol != -1; recs.cmt = inCmt;
+
   int flg = 0;
   int cid = 0;
   int nMtime = as<int>(mv[RxMv_nMtime]);
@@ -3052,33 +3233,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     // Amt
     if (amtCol == -1) camt = 0.0;
     else camt = inAmt[i];
-    // An observation with no DV but a dose amount is read as that dose; its
-    // MDV, if any, describes the observation it is not.  Decided here, as
-    // the rate and duration below are read as a dose's only on a dose record;
-    // evidRow is the record's EVID as read, 1 for such a record.  A NaN DV is
-    // a value (as for EVID 2 below and nlmixr2est's .nmObsRows()), a NaN AMT
-    // is missing; a negative CMT turns a compartment off.
-    bool obsAmtDose = hasEvid && inEvid[i] == 0 && dvCol != -1 && ISNA(inDv[i]) &&
-      !ISNAN(camt) && camt != 0.0 && !(mdvCol != -1 && inMdv[i] == 1) &&
-      !(cmtCol != -1 && !IntegerVector::is_na(inCmt[i]) && inCmt[i] < 0);
-    // A missing MDV standing in for the EVID is a dose, unless it has a zero
-    // amount and no rate or duration: then there is nothing to dose and it
-    // is EVID 2.  It is read as EVID 1 (so its rate or duration is read) when
-    // it has a nonzero amount or is a steady-state constant infusion; other
-    // doses keep the missing-EVID reading below.  A negative CMT is left alone.
-    bool mdvNaDose = false, mdvNaNoDose = false;
-    if (evidIsMDV && IntegerVector::is_na(inEvid[i]) &&
-        !(cmtCol != -1 && !IntegerVector::is_na(inCmt[i]) && inCmt[i] < 0)) {
-      bool rateDose = rateCol != -1 && etRateDurIsDose(inRate[i]);
-      if (amtCol != -1 && camt == 0.0 && !rateDose &&
-          !(durCol != -1 && etRateDurIsDose(inDur[i]))) {
-        mdvNaNoDose = true;
-        mdvNaNoDoseRows.push_back(i + 1);
-      } else if ((amtCol != -1 && !ISNAN(camt) && camt != 0.0) ||
-                 (camt == 0.0 && rateDose && ssCol != -1 && inSs[i] == 1 && cii == 0)) {
-        mdvNaDose = true;
-      }
-    }
+    // Decided here, as the rate and duration below are read as a dose's only on
+    // a dose record; evidRow is the record's EVID as read.
+    bool obsAmtDose = recs.obsAmtDose(i);
+    bool mdvNaDose = recs.mdvNaDose(i), mdvNaNoDose = recs.mdvNaNoDose(i);
+    if (mdvNaNoDose) mdvNaNoDoseRows.push_back(i + 1);
     int evidRow = evidCol == -1 ? NA_INTEGER :
       ((obsAmtDose || mdvNaDose) ? 1 :
        (mdvNaNoDose ? 2 : inEvid[i]));
@@ -3279,7 +3438,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     } else {
       cevid = evidRow;
     }
-    if (evidIsMDV && cevid == 1 && camt == 0 && !mdvNaDose) {
+    if (recs.mdvNoDose(i, cevid)) {
       cevid=2;
     }
     if (IntegerVector::is_na(cevid)) {
@@ -3292,8 +3451,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         // or duration etRateDurIsDose() takes, as a constant infusion has
         if (hasEvid &&
             ((!ISNA(camt) && camt != 0.0) ||
-             (rateCol != -1 && etRateDurIsDose(inRate[i])) ||
-             (durCol != -1 && etRateDurIsDose(inDur[i])))) {
+             recs.rateDose(i) || recs.durDose(i))) {
           stop(_("'evid' is missing on a record with dose information ('amt', 'rate' or 'dur'); use 1 for a dose or 0 for an observation (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
         cevid=0;
@@ -3332,16 +3490,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // Observation
       nobs++;
       cevid = 0;
-      if (mdvCol != -1 && inMdv[i] == 1) {
-        cevid = 2;
-      }
-      if (dvCol != -1 && ISNA(inDv[i])) {
-        if (amtCol==-1) {
-          cevid=2;
-        } else if (ISNAN(inAmt[i]) || inAmt[i] == 0) {  // a NaN AMT is missing, as above
-          cevid=2;
-        }
-      }
+      if (recs.obsMissing(i)) cevid = 2;
       if ((cevid == 0 || (cevid == 2 && evid2isObs)) &&
           obsIdSet.find(cid) == obsIdSet.end()) {
         obsId.push_back(cid);

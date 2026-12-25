@@ -160,6 +160,10 @@ etTransEvidIsObs <- function(isObsSexp) {
     .Call(`_rxode2_etTransEvidIsObs`, isObsSexp)
 }
 
+etTransEvid_ <- function(data) {
+    .Call(`_rxode2_etTransEvid_`, data)
+}
+
 rxTranslateOneEvent_ <- function(time, evid, cmt, amt, ii, ss, rate, isDur, hasAlag) {
     .Call(`_rxode2_rxTranslateOneEvent_`, time, evid, cmt, amt, ii, ss, rate, isDur, hasAlag)
 }
