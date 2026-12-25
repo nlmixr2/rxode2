@@ -8835,7 +8835,10 @@ struct rxLsodaStop {
       const double to = before ? tj : xout;
       const double stop = min2(tcrit, max2(tj, to));
       auto next = std::upper_bound(times.begin(), times.end(), xp);
-      rxCovStretch(xp, stop, 0.5 * (xp + (next == times.end() ? stop : min2(*next, stop))));
+      // the backward sweep of liblsodaadj reads by time, so its forward solve does
+      if (rx->op->stiff < 200) {
+        rxCovStretch(xp, stop, 0.5 * (xp + (next == times.end() ? stop : min2(*next, stop))));
+      }
       solve(to, stop);
       if (!before || *state < 0) break;
       if (restart(j)) *state = 1;
