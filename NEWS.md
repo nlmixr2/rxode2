@@ -50,6 +50,16 @@
   a derivative of 0 as in the forward event sensitivities, and a lagged dose that lands on a midpoint or tied-record
   jump of its `f()` is declined.  `"abs"` and `"cvodesadj"` decline a model whose tangent states move at its doses.
 
+- Adjoint gradients: doses of one time, or a dose at the time of an observation, with different covariates each read
+  their own record in `f()` (`"abs"`, `"cvodesadj"`, models with `delay()`, a subject whose records are all at one time,
+  and a multiply record with `"liblsodaadj"` were wrong), an `evid = 7` record with a modeled lag that switches on a
+  compartment has the jump of its landing, and a lagged steady-state infusion reads an `f()` with `tad()` as the solve
+  does.  In a model with `delay()` the lag of a replace or multiply also moves its delayed arrival.
+
+- Forward sensitivities of a lagged steady-state infusion with a modeled `rate()`, `dur()` or `f()` are right after its
+  compartment was switched off between the steady-state record and the start of the infusion; those along `rate()`,
+  `dur()` and `f()` were 0 from there on.
+
 - The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
   the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
   engine.

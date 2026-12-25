@@ -302,10 +302,12 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, A, eff, 0.0);
     std::copy(rec[rec[i].last].z.begin(), rec[rec[i].last].z.end(), A.begin());
   }
-  const double *tab(int i, double, double t) override {
+  const double *histOf(int i) const override { return jl.history(jl.R[i].hist); }
+  const double *tab(int i, double, double t, const double *h) override {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
       const rxAdjReadAt rd(ind, ind->idx, ind->_newind);
+      const rxAdjHistAt hs(ind, h);
       calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
@@ -321,7 +323,7 @@ struct rk4sTanEng : rk4sTan {
     std::vector<double> &b = rec[i].F;
     if (op->adjDfOff < 0) return NULL;
     if (b.empty()) {
-      const double *l = tab(i, jl.R[i].t, jl.R[i].t) + op->adjDfOff;
+      const double *l = tab(i, jl.R[i].t, jl.R[i].t, histOf(i)) + op->adjDfOff;
       rxMemAssign(adjointSweep, b, l, l + (size_t)nBase * np);
     }
     return b.data();

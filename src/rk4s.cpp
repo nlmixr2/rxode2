@@ -135,7 +135,8 @@ struct rk4sTan {
   virtual bool leave() = 0;
   // the dF block of entry i of the list, as the solve read f() for it, and all blocks (as lhs) at time t: tLand not used
   virtual const double *F(int i) = 0;
-  virtual const double *tab(int i, double tLand, double t) = 0;
+  virtual const double *tab(int i, double tLand, double t, const double *h) = 0;
+  virtual const double *histOf(int i) const = 0;   // the dose history it was read with
 };
 // type 12: a compartment switched off (x_c := its initial value, a constant): lambda[c] := 0.
 // type 11: the stop of a tangent copy of a moving infusion window (an adjoint tangent for an eta in a dosing modifier).  The state jumps by amtF
@@ -9670,12 +9671,12 @@ struct rk4s_dde {
     double w = (th > tl) ? (t - tl) / (th - tl) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }
-  // dlag_j/dp of a bolus d into j, as the solve read alag() for it (adjLagRead.h); empty when there is no modeled
+  // dlag_j/dp of a dose d into j, as the solve read alag() for it (adjLagRead.h); empty when there is no modeled
   // alag() or it does not move with the parameters
   rxAdjLagRows lagRows;
   std::vector<double> doseDlag(const rk4s_dose &d) {
     std::vector<double> r;
-    if (dlagOff < 0 || d.type != 0) return r;
+    if (dlagOff < 0) return r;
     if (d.idx < 0 || ind->lagLog == NULL) {   // (not recorded: never a silent zero)
       rxMemAssign(adjointSweep, r, np, R_NaN);
       return r;
@@ -9867,7 +9868,7 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     if (M.tan != NULL && infus[w].rec >= 0) {
-      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF);
+      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec));
     } else {
       ind->_newind = infus[w].ni;
       calc_lhs(cSub, infus[w].tF, A, ind->lhs);
@@ -9969,6 +9970,7 @@ struct rxAdjPerRec {
   void leave(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rxAdjRecList &jl, int nBase,
              std::vector<double> &y, Eng &&E) {
     sh.step = 0; sh.t = per.shiftTime();
+    jl.perUnstart(per, y.data());
     rxMemAssign(adjointSweep, sh.y, y.begin(), y.begin() + nBase); sh.z = sh.y;
     rxMemAssign(adjointSweep, sh.f, neq[0], 0.0);
     std::vector<double> x(y);

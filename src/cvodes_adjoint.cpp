@@ -468,7 +468,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   std::vector<cvEvent> evJumps;
   // state jumps (bolus, replace, multiply) for the dose jump of a
   // parameter-dependent delay
-  // lag: a bolus whose modeled alag() also moves its arrival
+  // lag: a dose whose modeled alag() also moves its arrival
   struct cvJump { double t; int cmt; double dy; int seq; bool lag; };
   std::vector<cvJump> jumpRec;
   bool recJumps = op->hasDelay && op->adjDtauOff >= 0;
@@ -719,7 +719,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         for (int c = 0; c < nBase; ++c)
           if (yp[c] != yPre[c])
             jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq,
-                               _whI == 0 && c == _cmt && op->adjDlagOff >= 0});
+                               !_rxIsInfusionFlg(_whI) && c == _cmt && op->adjDlagOff >= 0});
       }
       for (size_t e = _ev0; e < evJumps.size(); ++e) {
         cvEvent &E = evJumps[e];
