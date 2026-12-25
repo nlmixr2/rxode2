@@ -7911,20 +7911,12 @@ struct rk4s_rec {
   std::vector<double> yEnd;  // delay() models: each step's end state (nq), before the next record's events
   std::vector<double> yStart;  // ... and its start state, after them
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
-  // the intervals of the record (one per rks_step_interval() call), for lsAdjRestFind(); ivEnd: nq states each.  Only
-  // kept when a method of the record controls its error (ivOn)
-  struct interv { double t0; size_t n0, n1; bool ctl; };
-  bool ivOn = false; std::vector<interv> iv; std::vector<double> ivEnd;
-  void interval(bool ctl, size_t n0, double t, const double *y) {
-    if (!ivOn) return;
-    iv.push_back({t, n0, nStep(), ctl});
-    ivEnd.insert(ivEnd.end(), y, y + nq);
-  }
+  rxAdjComp comp;            // an adaptive method's: the sensitivity its step control sees
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear();
     ftOn.clear(); method.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); iv.clear(); ivEnd.clear();
+    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0;
     cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
@@ -8149,35 +8141,56 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
 
 static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step keeper of this subject's solve
 
+// The system an adaptive explicit method steps: the nAll states and, for a recorded solve, comp's sensitivity after them
+struct rksStepSys {
+  t_dydt dydt; int *neq; int nAll; rxAdjComp *comp;
+  int size() const { return nAll + (comp != NULL ? comp->n : 0); }
+  void operator()(double t, double *z, double *dz) const {
+    if (comp == NULL) dydt(neq, t, z, dz);
+    else comp->rhs([&](double *y, double *dy) { dydt(neq, t, y, dy); }, nAll, z, z + nAll, dz, dz + nAll);
+  }
+  // the scaled error of the step y -> yhigh: of the states, and of the sensitivity
+  double err(const double *y, const double *yhigh, const double *ylow, double atol, double rtol) const {
+    double e2 = 0.0, d2 = 0.0;
+    for (int m = 0; m < nAll; ++m) {
+      const double e = (yhigh[m] - ylow[m]) / (atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]))); e2 += e * e;
+    }
+    e2 /= nAll > 0 ? nAll : 1;
+    if (comp == NULL) return sqrt(e2);
+    for (int m = 0; m < comp->n; ++m) {
+      const int q = nAll + m;
+      const double e = (yhigh[q] - ylow[q]) /
+        comp->scale(rtol, fmax(fabs(y[q]), fabs(yhigh[q])), fmax(fabs(y[m]), fabs(yhigh[m])));
+      d2 += e * e;
+    }
+    return sqrt(fmax(e2, d2 / comp->n));
+  }
+};
+
 // One trial step of an adaptive embedded pair: compute all stages a_i (into
 // `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
 // solutions, and return the scaled error norm.  Does NOT advance y.
-static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, int nAll,
+static inline double rks_try_step(const rksStepSys &sys, const rksTableau &T,
                                   double t, double dt, const double *y, double *stages,
                                   double *kbuf, double *yhigh, double *ylow,
                                   double atol, double rtol, bool k0Ready = false) {
-  int s = T.s;
+  const int s = T.s, N = sys.size();
   for (int i = 0; i < s; ++i) {
-    double *ai = stages + i * nAll;
-    for (int m = 0; m < nAll; ++m) ai[m] = y[m];
+    double *ai = stages + i * N;
+    for (int m = 0; m < N; ++m) ai[m] = y[m];
     if (i == 0 && k0Ready) continue;   // kbuf[0] already holds f(t, y) (c[0] = 0)
     for (int j = 0; j < i; ++j) {
       double aij = T.A[i * s + j];
-      if (aij != 0.0) { const double *kj = kbuf + j * nAll; for (int m = 0; m < nAll; ++m) ai[m] += dt * aij * kj[m]; }
+      if (aij != 0.0) { const double *kj = kbuf + j * N; for (int m = 0; m < N; ++m) ai[m] += dt * aij * kj[m]; }
     }
-    dydt(neq, t + T.c[i] * dt, ai, kbuf + i * nAll);
+    sys(t + T.c[i] * dt, ai, kbuf + i * N);
   }
-  for (int m = 0; m < nAll; ++m) { yhigh[m] = y[m]; ylow[m] = y[m]; }
+  for (int m = 0; m < N; ++m) { yhigh[m] = y[m]; ylow[m] = y[m]; }
   for (int i = 0; i < s; ++i) {
-    double bi = T.b[i], bh = T.bhat[i]; const double *ki = kbuf + i * nAll;
-    for (int m = 0; m < nAll; ++m) { yhigh[m] += dt * bi * ki[m]; ylow[m] += dt * bh * ki[m]; }
+    double bi = T.b[i], bh = T.bhat[i]; const double *ki = kbuf + i * N;
+    for (int m = 0; m < N; ++m) { yhigh[m] += dt * bi * ki[m]; ylow[m] += dt * bh * ki[m]; }
   }
-  double err = 0.0;
-  for (int m = 0; m < nAll; ++m) {
-    double sc = atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]));
-    double e = (yhigh[m] - ylow[m]) / sc; err += e * e;
-  }
-  return sqrt(err / (nAll > 0 ? nAll : 1));
+  return sys.err(y, yhigh, ylow, atol, rtol);
 }
 
 // lam = lr + i li from the Ritz values of span{v, u}: q1 = v, q2 = (u - c v) / nu;
@@ -8292,10 +8305,13 @@ static inline double rksHermiteErr(rx_solving_options_ind *ind, rx_solving_optio
 
 static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op,
                                          t_dydt dydt, int *neq, const rksTableau &T,
-                                         int nAll, int nRec, double *yp,
+                                         int nAll, int nRec, double *y0,
                                          double xp, double xout, rk4s_rec *rec,
-                                         std::vector<double> &scratch) {
+                                         std::vector<double> &scratch, rxAdjComp *comp) {
   int s = T.s;
+  const rksStepSys sys = {dydt, neq, nAll, comp};
+  const int N = sys.size();
+  double *yp = comp != NULL ? comp->open(y0, nAll) : y0;   // the states, then the sensitivity
   double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
   double t = xp; int sign = (xout > xp) ? 1 : -1;
   double span = fabs(xout - xp); if (span == 0.0) return;
@@ -8306,10 +8322,10 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   const double hcap = T.stabRe > 0.0 ? STABSAFE * T.stabRe : 0.0;
   // persistent prefix: magic, |lam|, arg, pr, v, u
   const size_t P = 4 + 2 * (size_t)nAll;
-  if (scratch.size() < P + (size_t)(2 * s + 4) * nAll) scratch.resize(P + (size_t)(2 * s + 4) * nAll);
+  if (scratch.size() < P + (size_t)(2 * s + 4) * N) scratch.resize(P + (size_t)(2 * s + 4) * N);
   double *pre = scratch.data(), *v = pre + 4, *u = v + nAll;
-  double *stages = pre + P, *kbuf = stages + s * nAll,
-         *yhigh = kbuf + s * nAll, *ylow = yhigh + nAll, *ytmp = ylow + nAll, *f1 = ytmp + nAll;
+  double *stages = pre + P, *kbuf = stages + s * N,
+         *yhigh = kbuf + s * N, *ylow = yhigh + N, *ytmp = ylow + N, *f1 = ytmp + N;
   const int nE = nAll;
   bool vOk = pre[0] == MAGIC && pre[1] >= 0.0 && R_FINITE(pre[1]) && pre[2] >= 0.0 && pre[2] <= 180.0
     && pre[3] >= 0.0 && R_FINITE(pre[3]);
@@ -8345,8 +8361,8 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         rk4sDelayStep _d0(ind, t, dt);   // stage 0 of every trial from yp reads the history from the right
         // f(t, yp) (stage 0 of every trial from yp), then rho at yp, then the cap
         if (!k0Ready) {
-          for (int m = 0; m < nAll; ++m) stages[m] = yp[m];
-          dydt(neq, t, stages, kbuf); k0Ready = true;
+          for (int m = 0; m < N; ++m) stages[m] = yp[m];
+          sys(t, stages, kbuf); k0Ready = true;
         }
         if (!haveRho && (rho <= 0.0 || sinceEst >= 16 || fabs(dt) * rho > 0.04 * hcapA)) {
           double ang = 90.0;
@@ -8361,7 +8377,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
       dt = rk4s_hist_cap(ind, dt, sign);
       dt = rk4sDdeCap(ind, t, dt, &land, &bp);
       rk4sDelayStep _ds(ind, t, dt);
-      err = rks_try_step(dydt, neq, T, nAll, t, dt, yp, stages, kbuf, yhigh, ylow, atol, rtol, k0Ready);
+      err = rks_try_step(sys, T, t, dt, yp, stages, kbuf, yhigh, ylow, atol, rtol, k0Ready);
       if (ind->delayHistOn && op->nDelayState > 0 && err <= 1.0)
         errI = rksHermiteErr(ind, op, dydt, neq, nAll, t, dt, yp, kbuf, yhigh, atol, rtol);
     }
@@ -8371,11 +8387,11 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
     if (err <= 1.0 && errI <= 1.0) {
       if (rec) {
-        for (int i = 0; i < s; ++i) rec->a.insert(rec->a.end(), stages + i * nAll, stages + i * nAll + nRec);
+        for (int i = 0; i < s; ++i) rec->a.insert(rec->a.end(), stages + i * N, stages + i * N + nRec);
         rec->t0.push_back(t); rec->h.push_back(dt);
       }
       rk4s_hist_push(ind, op, dydt, neq, nAll, t, dt, yp, yhigh);
-      for (int m = 0; m < nAll; ++m) yp[m] = yhigh[m];
+      for (int m = 0; m < N; ++m) yp[m] = yhigh[m];
       t = land ? bp : t + dt; check(chk, t); if (ind->err != 0) break;
       dt *= fac;
       dt = rk4s_hist_cap(ind, dt, sign); nrej = 0; haveRho = false; k0Ready = false; ++sinceEst;
@@ -8384,6 +8400,9 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
       if (++nrej > 50) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
     }
   }
+  if (comp == NULL) return;
+  std::copy(yp, yp + nAll, y0);
+  std::copy(yp + nAll, yp + N, comp->d.begin());
 }
 
 // Dispatch a solve interval to the fixed-step or adaptive driver by the tableau.
@@ -8621,64 +8640,30 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
   }
 }
 
-// a subject with states at rest (rxAdjRest.h) is solved a second time: what was found, and the main record whose
-// intervals (rk4s_rec::iv) its segments are
-struct rk4sRestRun { const lsAdjRest *P; const rk4s_rec *main; };
-static thread_local rk4sRestRun *rk4sRestCur = NULL;
-// The states the interval rec is about to take displaces, and the scale of their sensitivities.  The period of a steady
-// state (a record of its own) displaces every state: any of them may rest, whatever the subject's state does.
-struct rk4sRestSel {
-  std::vector<int> rest; double doseMax = 1.0;
-  rk4sRestSel(const rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int n) {
-    if (rec == NULL || ind->delayHistOn || op->numLin > 0) return;
-    if (!ISNA(rec->ssT)) {
-      rxMemResize(adjointSweep, rest, n);
-      std::iota(rest.begin(), rest.end(), 0);
-      for (int i = 0; i < ind->n_all_times; ++i) {
-        const double a = isDose(getEvid(ind, ind->ix[i])) ? fabs(getDose(ind, ind->ix[i])) : 0.0;
-        if (R_FINITE(a)) doseMax = std::max(doseMax, a);
-      }
-    } else if (rk4sRestCur != NULL && rec == rk4sRestCur->main) {
-      rest = rk4sRestCur->P->rest[rec->iv.size()]; doseMax = rk4sRestCur->P->doseMax;
-    }
-  }
-};
-// an adaptive explicit method over an interval with resting states: the companion is part of the state it steps
-struct rk4sPairSys { lsAdjPair P; t_dydt f; };
-static thread_local rk4sPairSys *rk4sPairCur = NULL;
-static void rk4sPairDydt(int *neq, double t, double *z, double *dz) {
-  rk4sPairSys &S = *rk4sPairCur;
-  S.P.rhs([&](double *y, double *dy) { S.f(neq, t, y, dy); }, z, dz);
-}
-static void rks_do_steps_pair(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
-                              const rksTableau &T, int nAll, int nRec, double *yp, double xp, double xout,
-                              rk4s_rec *rec, const rk4sRestSel &sel) {
-  rk4sPairSys S; S.f = dydt;
-  const std::vector<double> rt(nAll, op->RTOL > 0 ? op->RTOL : 1e-6), at(nAll, op->ATOL > 0 ? op->ATOL : 1e-8);
-  S.P.start(sel.doseMax, nAll, yp, rt.data(), at.data(), sel.rest);
-  S.P.oneTol();
-  struct on { on(rk4sPairSys *s) { rk4sPairCur = s; } ~on() { rk4sPairCur = NULL; } } _on(&S);
-  std::vector<double> scratch;
-  rks_do_steps_adaptive(ind, op, rk4sPairDydt, neq, T, 2 * nAll, nRec, S.P.z.data(), xp, xout, rec, scratch);
-  std::copy(S.P.z.begin(), S.P.z.begin() + nAll, yp);
-}
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
                     int *istate, rx_solving_options *op, rx_solving_options_ind *ind,
-                    const std::vector<int> &rest, double doseMax);
-// The interval's steps are those of ros4's own solve of it, which writes them (rxStepRec.h).  The step the previous
-// interval ended on starts the next one, as in ros4's own loop.
+                    rxAdjComp *comp);
+// The sensitivity of rec's steps for its next interval, from the state y: afresh at the start and where an event may
+// have changed the state.  NULL: nothing is recorded, or a delay() / linCmt() model (d does not hold what they add)
+static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec,
+                                  const double *y, double atol) {
+  if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
+  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) rec->comp.restart(ind, nRec, y, atol);
+  return &rec->comp;
+}
+// The interval's steps are ros4's, with the sensitivity in its error test; ros4 writes them (rxStepRec.h).  The step
+// the previous interval ended on starts the next one, as in ros4's own loop.
 static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt,
                                   int *neq, int nAll, int nRec, double *yp, double xp, double xout, rk4s_rec *rec) {
   rxStepKeeper one;   // (outside ind_rk4s_0(): a steady-state period of the liblsoda adjoint)
   rxStepKeeper &keep = rk4sKeep != NULL ? *rk4sKeep : one;
   keep.scalarTol = true;
-  const rk4sRestSel sel(rec, ind, op, nRec);
   if (rec != NULL) rxStepRecBegin(nRec, T.s);
   const rxStepRecScope stepRecScope;
   int istate = 1;
   double dt0 = keep.first(0.0, op, ind, neq, nAll, dydt, xp, yp), x = xp;
-  rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &x, xout, &dt0, &istate, op, ind, sel.rest,
-                 sel.doseMax);
+  rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &x, xout, &dt0, &istate, op, ind,
+                 rk4sComp(rec, ind, op, nRec, yp, ind->atol2[0]));
   const bool ok = istate > 0 && ind->err == 0 && ind->rc[0] >= 0;
   const rxStepRec *S = rec != NULL ? rxStepScratchEnd(ok) : NULL;
   if (!ok || (rec != NULL && S == NULL)) {
@@ -8710,9 +8695,9 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.adaptive) {
-    const rk4sRestSel sel(rec, ind, op, nRec);
-    if (sel.rest.empty()) rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
-    else rks_do_steps_pair(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, sel);
+    rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch,
+                          rk4sComp(rec, ind, op, nRec, yp, op->ATOL > 0 ? op->ATOL : 1e-8));
+    if (rk4sKeep != NULL) rk4sKeep->mode = 1;   // (the next interval follows this one: d goes on)
   }
   else                   rk4s_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
 }
@@ -8754,9 +8739,7 @@ static inline void rks_step_interval(rx_solving_options_ind *ind, rx_solving_opt
     return;
   }
   if (!rec->composite) {
-    const size_t n0 = rec->nStep();
     rks_run_method(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec, scratch);
-    rec->interval(T.errCtl(), n0, xp, yp);
     return;
   }
   // AutoSwitch composite: pick non-stiff (op->stiff) or stiff (op->stiff2) for
@@ -8772,7 +8755,6 @@ static inline void rks_step_interval(rx_solving_options_ind *ind, rx_solving_opt
     if (Tm.rosenbrock) { rec->JOff.push_back(JS + (nn - nStart) * (size_t)(nb*nb)); rec->kOff.push_back(kS + (nn - nStart) * (size_t)(sm*nb)); }
     else { rec->JOff.push_back((size_t)-1); rec->kOff.push_back((size_t)-1); }
   }
-  rec->interval(Tm.errCtl(), nStart, xp, yp);
 }
 
 // the dose-history state of ind as one snapshot: tlast, tfirst, curDose, dosenum, then tlastS, tfirstS, curDoseS
@@ -8865,35 +8847,6 @@ static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase,
     for (int j = 0; j < nBase; ++j) fx[i * nBase + j] = 0.0;
     for (int p = 0; p < np; ++p) fp[i * np + p] = 0.0;
   }
-}
-
-// the record as lsAdjRestFind() reads it: a step ends where the next one of its interval starts (stage 0)
-struct rk4sRestRec {
-  const rk4s_rec &R;
-  size_t nSeg() const { return R.iv.size(); }
-  double t0(size_t sg) const { return R.iv[sg].t0; }
-  const double *start(size_t k) const { return &R.a[R.composite ? R.aOff[k] : k * (size_t)R.s * R.nq]; }
-  const double *y0(size_t sg) const { return start(R.iv[sg].n0); }
-  size_t begin(size_t sg) const { return R.iv[sg].n0; }
-  size_t end(size_t sg) const { return R.iv[sg].n1; }
-  double tn(size_t k) const { return R.t0[k] + R.h[k]; }
-  const double *y(size_t sg, size_t k) const { return k + 1 < end(sg) ? start(k + 1) : &R.ivEnd[sg * (size_t)R.nq]; }
-};
-// The states at rest in an interval whose steps an error test chose (P.found: there is one a sensitivity can reach)
-static void rk4sRestFind(rx_solving_options_ind *ind, const rx_solving_options *op, int cSub, int eff,
-                         const rk4s_rec &rec, const double *dx0, lsAdjRest &P) {
-  const int nb = op->adjNbase, np = op->adjNp;
-  std::vector<double> A(eff), fx((size_t)nb * nb), fp((size_t)nb * np), rtol(nb, ind->rtol2[0]);
-  size_t n = 0;
-  auto evalJ = [&](double t, const double *y, const double **FX, const double **FP) {
-    rxAdjCovStepScope _cs(rec.t0[n], rec.h[n]);
-    rk4s_eval_jac(cSub, t, y, nb, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, fx.data(), fp.data(), &rec, n);
-    *FX = fx.data(); *FP = fp.data();
-  };
-  lsAdjRestFind(rk4sRestRec{rec}, ind, nb, np, rtol.data(), dx0, evalJ, [&](int sg) { n = rec.iv[sg].n0; }, P);
-  P.found = false;
-  for (size_t sg = 0; sg < rec.iv.size() && !P.rest.empty(); ++sg)
-    P.found = P.found || (rec.iv[sg].ctl && !P.rest[sg].empty());
 }
 
 // The df/dt term of a non-autonomous Rosenbrock step, h rd_i f_t(t0, y0), for the transpose: f_t's
@@ -11332,9 +11285,8 @@ static inline void rk4sObsSnaps(bool adj, rx_solving_options_ind *ind, int rec, 
 }
 struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 
-// (found on return: nothing reversed yet, the subject is to be solved again with rk4sRestCur set to it)
-static void rk4sSubject(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
-                        t_dydt c_dydt, t_update_inis u_inis, lsAdjRest &found) {
+extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
+                           t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
   rxAdjCovStep(0.0, 0.0, NULL);  // drop a step left by an earlier solve that errored out
   double t0 = rxSolveClock();
@@ -11404,9 +11356,6 @@ static void rk4sSubject(rx_solve *rx, rx_solving_options *op, int solveid, int *
   rec.s = T.s;
   rec.nq = nRec;
   rec.composite = (op->stiff2 > 0) ? 1 : 0;   // AutoSwitch composite (dop853s+ros4s)
-  rec.ivOn = adj && op->adjNp > 0 && op->numLin == 0 && !op->hasDelay && rxTteN() == 0 &&
-    (T.errCtl() || (rec.composite && rksGetTableau(op->stiff2).errCtl()));
-  if (rk4sRestCur != NULL) rk4sRestCur->main = &rec;
   std::vector<double> scratch;
   std::vector<size_t> boundary(ind->n_all_times, 0);  // cumulative steps at each stored time
   std::vector<size_t> boundaryDose(ind->n_all_times, 0); // # doses recorded when each time was stored
@@ -11929,12 +11878,6 @@ static void rk4sSubject(rx_solve *rx, rx_solving_options *op, int solveid, int *
   if (adj && !localBadSolve && ind->err == 0)
     rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);
 
-  if (rec.ivOn && rk4sRestCur == NULL && !localBadSolve && ind->err == 0 && rec.nStep() > 0) {
-    rxAdjVec dx0;
-    rk4sIniDx0(op, ind, neq[1], rec.t0[0], eff, op->adjNbase, op->adjNp, dx0);
-    rk4sRestFind(ind, op, neq[1], eff, rec, dx0.empty() ? NULL : dx0.data(), found);
-    if (found.found) return;
-  }
 
   // The steady-state periods are recorded and reversed below with the on flags the solve ended with and without zeroing the
   // rows of an off compartment: a steady-state record with a compartment off when it is given or at the end of the solve is
@@ -12081,16 +12024,6 @@ static void rk4sSubject(rx_solve *rx, rx_solving_options *op, int solveid, int *
   }
 
   ind->solveTime += rxSolveClock() - t0;
-}
-
-extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
-                           t_dydt c_dydt, t_update_inis u_inis) {
-  lsAdjRest found;
-  rk4sSubject(rx, op, solveid, neq, c_dydt, u_inis, found);
-  if (!found.found) return;
-  rk4sRestRun run = {&found, NULL};
-  struct runOn { runOn(rk4sRestRun *r) { rk4sRestCur = r; } ~runOn() { rk4sRestCur = NULL; } } on(&run);
-  rk4sSubject(rx, op, solveid, neq, c_dydt, u_inis, found);
 }
 
 extern "C" void ind_rk4s(rx_solve *rx, int solveid,

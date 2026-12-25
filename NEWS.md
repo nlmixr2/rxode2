@@ -2,9 +2,6 @@
 
 ## Deprecations
 
-- `method = "ros6"` is no longer off (by percents) after a model time: a
-  Rosenbrock step that starts on an `mtime()` switch evaluates its start just
-  inside the step, not on the branch before the switch.
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -173,7 +170,7 @@
   step's start state, a moving stop at the last record has its own Jacobian column, and an ignored modeled stop with an
   open window fails with `rc = -2020`.
 
-- `ros4s` reverses the accepted steps of `ros4` itself instead of fixed steps of 0.01 (`hmin`): its gradients follow
+- `ros4s` reverses error-controlled steps of `ros4` instead of fixed steps of 0.01 (`hmin`): its gradients follow
   `atol` and `rtol`, a stiff lagged bolus is right, and a solve whose first record is late (time 1000) takes as long as
   one that starts at 0.  `delay()` models keep the fixed step.
 - `.rxOneStepCtl()` is removed: each one-step method has one step control.  `dop853s` keeps its stability cap, which
@@ -731,6 +728,11 @@
 
 ## Bug fixes
 
+- `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
+  Rosenbrock step that starts on an `mtime()` switch evaluates its start just
+  inside the step, not on the branch before the switch (#3090).
+- `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
+  syntax error (#3092).
 - The `ros43s` and `radauiia5s` adjoints read the stages at the two ends of a step
   inside the step.  With a right-hand side that switches on a data record (`(t > 1)`) the
   step next to the switch mixed both sides, and the error was of first order in the step.
@@ -2824,13 +2826,17 @@
 
 ### Adjoint sensitivities
 
-- The adjoint methods that control their error (`liblsodaadj`, `ros4s`, `dop853s`, ...) give accurate sensitivities where a
-  state sits at an equilibrium, such as the derivative to a bioavailability of 0, a turnover state at its baseline, or a
-  steady-state infusion lasting a multiple of `ii`; before, they were wrong without a warning, because the error control
-  did not limit the steps.  A subject with such a state is solved a second time with steps that a small displacement of
-  the state controls; a finite `hmax` is no longer needed (#3082).
-- The adjoint methods keep a switch at an `mtime()` inside a steady state (`ss = 1`), which they ignored: the model time
-  was assigned after the equations that read it.
+- `method = "liblsodaadj"` gives accurate sensitivities where a state sits at an equilibrium, such as the
+  derivative to a bioavailability of 0, a turnover state at its baseline, or a steady-state infusion lasting a
+  multiple of `ii`; before, they were wrong without a warning, because the error control did not limit the steps.
+  A subject with such a state is solved a second time with steps that a small displacement of the state controls;
+  a finite `hmax` is no longer needed (#3082).
+- The one-step adjoint methods with an error test (`ros4s`, `dop853s`, ...) always have a sensitivity in it, so their
+  error follows `atol` and `rtol` where a state sits at an equilibrium and its sensitivities move (a dose with `f() = 0`,
+  a turnover state at or near its baseline, a rate that is zero for a while, a steady-state infusion lasting a multiple
+  of `ii`); before, they were wrong without a warning.  A finite `hmax` is no longer needed.
+- The adjoint methods keep a switch at an `mtime()` inside a steady state (`ss = 1`), which they ignored: a model time now
+  keeps its place among the equations, its value written in the parameters and covariates.
 - The implicit methods (`radauiia5`, ...) read the end of an interval on its own side: a step that passed it by a rounding
   error took the right-hand side after an `mtime()` switch there.
 - A forward solve kept for the `liblsodaadj` gradient (`rxode2AdjKeepCtl()`) is not reused at other covariate values.

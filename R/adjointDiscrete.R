@@ -2162,13 +2162,13 @@
 #' emitted into the expansion automatically, inferred from `method`.  For a
 #' model with `delay()`, the adjoint is the exact transpose of the steps'
 #' history lookups and the steps land on the delay breakpoints;
-#' `"liblsodaadj"` does not support `delay()`.  Where
-#' the state sits at an equilibrium while its sensitivity does not (eg a dose
-#' with `f() = 0`, or an `ss = 1` infusion whose duration is a multiple of `ii`,
-#' with `f()`), the error control does not see the sensitivity either:
-#' the methods with an error test (`"liblsodaadj"`, `"ros4s"`, `"dop853s"`, ...)
-#' solve such a subject a second time with steps that a small displacement of
-#' the state controls.
+#' `"liblsodaadj"` does not support `delay()`.  The one-step methods with an
+#' error test (`"ros4s"`, `"dop853s"`, ...) always have a sensitivity in it, so
+#' the error of the result follows `atol` and `rtol` also where the state sits
+#' at an equilibrium while its sensitivity does not (eg a dose with
+#' `f() = 0`, a state at its baseline).  `"liblsodaadj"` solves a subject with
+#' such a state a second time, with steps that a small displacement of the state
+#' controls.  With `delay()` or `linCmt()` the error test sees the states only.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
 #' @param events an rxode2 event table / data set.
@@ -3280,8 +3280,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
 #'   ones), and `steps` (`"plain"`: the forward steps are the plain solver's own;
-#'   `"fixed"`: a fixed-step method; `"capped"`: the adjoint's own error control, whose steps also stay
-#'   inside the stability region)
+#'   `"fixed"`: a fixed-step method; `"controlled"`: the method's own error control with a
+#'   sensitivity in its error test and steps inside the stability region)
 #' @keywords internal
 #' @noRd
 .rxAdjointMethodMap <- function() {
@@ -3301,7 +3301,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     exact = TRUE,
     stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
     companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
-    steps = ifelse(.p %in% c("ros4", "liblsoda"), "plain", ifelse(.p %in% .fixed, "fixed", "capped")),
+    steps = ifelse(.p == "liblsoda", "plain", ifelse(.p %in% .fixed, "fixed", "controlled")),
     stringsAsFactors = FALSE
   )
 }

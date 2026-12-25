@@ -12864,7 +12864,7 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
 #define IN_PAR_SOLVE
 #include "rkf78.cpp"
 #include "rk4.cpp"
-#include "rxAdjRest.h"
+#include "rxAdjComp.h"
 #include "rk4s.cpp"
 #include "cvodes_adjoint.cpp"   // CVODES ASA adjoint-sensitivity driver
 #include "lsoda_adjoint.cpp"    // exact discrete-adjoint of liblsoda's multistep map

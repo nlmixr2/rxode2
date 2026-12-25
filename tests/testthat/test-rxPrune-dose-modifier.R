@@ -69,4 +69,26 @@ rxTest({
       )
     }
   })
+
+  test_that("an mtime() set inside if/else is pruned, also for sensitivities and adjoints (#3092)", {
+    .p <- c(lka = 0.3, lcl = -2)
+    .ode <- "d/dt(d) <- -exp(lka)*d\nd/dt(c) <- exp(lka)*d*(1 + (t > m1)) - exp(lcl)*c"
+    for (.mt in c(
+      "if (WT > 30) {\n  mtime(m1) <- 2\n} else {\n  mtime(m1) <- 5\n}",
+      "mtime(m1) <- 5\nif (WT > 30) {\n  mtime(m1) <- 2\n}"
+    )) {
+      .m <- paste(.mt, .ode, sep = "\n")
+      for (.wt in c(20, 40)) {
+        .e <- data.frame(time = c(0, 1, 3, 6), amt = c(100, 0, 0, 0), evid = c(1, 0, 0, 0), cmt = c("d", "c", "c", "c"))
+        .e$WT <- .wt
+        .c <- rxSolve(rxode2(.m), .p, .e, atol = 1e-10, rtol = 1e-10)$c
+        .s <- rxSolve(rxode2(.m, calcSens = names(.p)), .p, .e, atol = 1e-10, rtol = 1e-10)
+        expect_equal(rxSolve(rxode2(rxPrune(.m)), .p, .e, atol = 1e-10, rtol = 1e-10)$c, .c, tolerance = 1e-7)
+        expect_equal(.s$c, .c, tolerance = 1e-7)
+        .a <- rxSolveAdjointRk4(.m, .e, params = .p, calcSens = names(.p), method = "ros4s", atol = 1e-9, rtol = 1e-9)
+        expect_equal(.a$c, .c, tolerance = 1e-6)
+        expect_equal(.a$rx__sens_c_BY_lcl__, .s$rx__sens_c_BY_lcl__, tolerance = 1e-6)
+      }
+    }
+  })
 })

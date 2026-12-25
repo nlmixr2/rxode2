@@ -1,6 +1,5 @@
-# Where a state sits at an equilibrium the error test of the forward solve sees nothing, while the state's sensitivities
-# move: the methods with an error test (ros4s: ros4's own; dop853s, ...: theirs) solve such a subject with a displaced
-# companion that has a say in the steps (rxAdjRest.h, as liblsodaadj, #3082).
+# Where a state sits at an equilibrium the error test of the states sees nothing, while the state's sensitivities move:
+# the one-step methods with an error test (ros4s, dop853s, ...) always have a sensitivity in it (rxAdjComp.h).
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
   .solve <- function(txt, ev, p, tol, method, ...) {
@@ -19,6 +18,29 @@ rxTest({
         expect_equal(.a$r, c(50, 50), tolerance = 1e-12)
         expect_lt(max(abs(.a$rx__sens_r_BY_lkin__ / .ref - 1)), 10 * .tol, label = paste(.m, .tol))
         expect_lt(max(abs(.a$rx__sens_r_BY_lkout__ / .ref + 1)), 10 * .tol, label = paste(.m, .tol))
+      }
+    }
+  })
+
+  test_that("the rate is zero at the records: a window between two model times, a diurnal rate", {
+    .rate <- function(w) paste0("d/dt(r) <- (exp(lkin) - exp(lkout)*r)*", w, "\nr(0) <- 50")
+    .win <- paste0("mtime(a1) <- 5\nmtime(a2) <- 8\n", .rate("(t > a1)*(t < a2)"))
+    .day <- .rate("(1 - cos(2*3.14159265358979*t/24))")
+    for (.m in .methods) {
+      for (.tol in c(1e-6, 1e-9)) {
+        .a <- .solve(.win, et(c(4, 24)), .pT, .tol, .m)
+        expect_equal(tail(.a$rx__sens_r_BY_lkin__, 1), 50 * (1 - exp(-0.6)), tolerance = 10 * .tol, label = .m)
+        .a <- .solve(.day, et(24), .pT, .tol, .m)
+        expect_equal(.a$rx__sens_r_BY_lkin__, 50 * (1 - exp(-4.8)), tolerance = 10 * .tol, label = .m)
+      }
+    }
+  })
+
+  test_that("a start slightly off the baseline is as good as one on it", {
+    for (.m in .methods) {
+      for (.r0 in c(50.00005, 50.0005, 50.05)) {
+        .a <- .solve(sub("<- 50", paste("<-", .r0), .turn), et(24), .pT, 1e-6, .m)
+        expect_equal(.a$rx__sens_r_BY_lkin__, 50 * (1 - exp(-4.8)), tolerance = 1e-5, label = paste(.m, .r0))
       }
     }
   })
@@ -85,6 +107,47 @@ rxTest({
       .a <- .solve(.txt, .e, .p, 1e-9, .m)
       expect_equal(.a$c, .s$c, tolerance = 1e-7, label = .m)
       expect_equal(.a$rx__sens_c_BY_lcl__, .s$rx__sens_c_BY_lcl__, tolerance = 1e-6, label = .m)
+    }
+  })
+
+  test_that("a model time reads variables that are assigned more than once", {
+    .p <- c(lka = 0.3, lcl = -2)
+    .ode <- "mtime(m1) <- tl\nd/dt(d) <- -exp(lka)*d\nd/dt(c) <- exp(lka)*d*(1 + (t > m1)) - exp(lcl)*c"
+    for (.ss in 0:1) {
+      .e <- data.frame(
+        time = c(0, 1, 3, 5, 11),
+        amt = c(100, 0, 0, 0, 0),
+        evid = c(1, 0, 0, 0, 0),
+        cmt = c("d", "c", "c", "c", "c"),
+        ii = c(12 * .ss, 0, 0, 0, 0),
+        ss = c(.ss, 0, 0, 0, 0),
+        wt = 140
+      )
+      for (.tl in c(
+        "tl <- 2\ntl <- tl*wt/70",
+        "tl <- 1.1\nif (wt > 30) {\n  tl <- tl*2\n}",
+        "tl <- wt/70",
+        "if (wt > 30) {\n  tl <- 2\n} else {\n  tl <- 5\n}"
+      )) {
+        .txt <- paste(.tl, .ode, sep = "\n")
+        .s <- as.data.frame(rxSolve(
+          rxode2(.txt, calcSens = names(.p)),
+          .p,
+          .e,
+          method = "dop853",
+          atol = 1e-11,
+          rtol = 1e-11
+        ))
+        for (.m in c("dop853s", "ros4s", "liblsodaadj")) {
+          .a <- .solve(.txt, .e, .p, 1e-9, .m)
+          expect_equal(.a$c, .s$c, tolerance = 1e-7, label = paste(.m, .tl))
+          expect_equal(.a$rx__sens_c_BY_lcl__, .s$rx__sens_c_BY_lcl__, tolerance = 1e-6, label = paste(.m, .tl))
+        }
+      }
+      # below the equations, which then read the value of the previous record, as in a plain solve
+      .txt <- "d/dt(d) <- -exp(lka)*d\nd/dt(c) <- exp(lka)*d*(1 + (t > m1)) - exp(lcl)*c\nmtime(m1) <- 1.7"
+      .s <- rxSolve(rxode2(.txt), .p, .e, method = "dop853", atol = 1e-11, rtol = 1e-11)
+      expect_equal(.solve(.txt, .e, .p, 1e-9, "ros4s")$c, .s$c, tolerance = 1e-7)
     }
   })
 
