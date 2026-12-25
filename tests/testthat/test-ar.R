@@ -195,7 +195,7 @@ rxTest({
     # first-record indicator via 1 - is.na(lag(...)))
     expect_true(grepl("rx.arRes.cp", .all, fixed = TRUE))
     expect_true(grepl("lag0(rx.arRes.cp, 1)", .all, fixed = TRUE))
-    expect_true(grepl("is.na(lag(rx.arT.cp, 1))", .all, fixed = TRUE))
+    expect_true(grepl("lag0(rx.arS.cp, 1)", .all, fixed = TRUE))
   })
 
   test_that("ar() simulation reproduces the target autocorrelation and stationary variance", {
@@ -490,4 +490,29 @@ rxTest({
       expect_lt(abs(cor(.z, .prev[.ok])), 0.03)
     }
   })
+})
+
+test_that("a dose record does not reuse the next observation's residual draw", {
+  .m <- function() {
+    ini({
+      add.sd <- 1
+      rho <- c(0, 0.7, 1)
+    })
+    model({
+      d/dt(depot) <- -depot
+      cp <- 10 + 0 * depot
+      cp ~ add(add.sd) + ar(rho)
+    })
+  }
+  .n <- 4000
+  .ev <- data.frame(
+    id = rep(seq_len(.n), each = 4), time = rep(c(0, 1, 2, 3), .n),
+    evid = rep(c(1, 0, 0, 0), .n), amt = rep(c(100, 0, 0, 0), .n)
+  )
+  rxSetSeed(42)
+  set.seed(42)
+  .r <- suppressWarnings(suppressMessages(rxSolve(.m, .ev, returnType = "data.frame")))
+  .w <- matrix(.r$sim - 10, ncol = 3, byrow = TRUE)
+  expect_equal(apply(.w, 2, sd), c(1, 1, 1), tolerance = 0.04)
+  expect_equal(cor(.w)[cbind(c(1, 1), c(2, 3))], c(0.7, 0.49), tolerance = 0.04)
 })

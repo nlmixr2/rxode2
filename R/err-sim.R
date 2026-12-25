@@ -221,53 +221,41 @@ rxGetDistributionSimulationLines <- function(line) {
 #' Implements a stationary continuous-time AR(1) (Ornstein-Uhlenbeck)
 #' process on the residual: the innovation is the endpoint's usual unit
 #' draw, scaled so the marginal variance stays rx_r_ for any correlation.
-#' The lag-1 correlation decays as cor^(time difference).  State is carried
-#' across observation records with the same lag()/lag0() form the estimation
-#' likelihood uses: rx.arT.<var> carries the previous time, lag0() reads the
-#' previous residual for the self-referential recurrence, and
-#' `1 - is.na(lag(...))` is the NaN-safe first-record indicator (0 on the first
-#' record so phi=0 -> the marginal draw, 1 after).
+#' The lag-1 correlation decays as cor^(time difference).  The state (the
+#' previous time, residual and seen flag) advances on the endpoint's
+#' observation records only (`rx__isObs__`, as the estimation likelihood):
+#' a dose or `evid=2` record draws from it without becoming the previous
+#' record.  It is carried across the other records with `lag0()`, which reads
+#' the previous record's value even after the current assignment.
 #'
 #' @param cor quoted correlation (name or number)
 #' @param var endpoint variable suffix (e.g. "cp")
 #' @param innovation quoted unit residual draw (rxerr.<var> or an r*() call)
-#' @return list of quoted model lines; the final residual is left in
-#'   rx.arRes.<var> and the sim line back-transforms rx_pred_ + that residual
+#' @return list of quoted model lines; the record's residual is left in
+#'   rx.arNew.<var> and the sim line back-transforms rx_pred_ + that residual
 #' @author Matthew Fidler
 #' @noRd
-.rxArSimLines <- function(cor, var, innovation, several = FALSE) {
+.rxArSimLines <- function(cor, var, innovation) {
   .res <- str2lang(paste0("rx.arRes.", var))
+  .new <- str2lang(paste0("rx.arNew.", var))
   .t <- str2lang(paste0("rx.arT.", var))
   .dt <- str2lang(paste0("rx.arDt.", var))
   .nf <- str2lang(paste0("rx.arNf.", var))
   .phi <- str2lang(paste0("rx.arPhi.", var))
-  .state <- list(
-    bquote(.(.phi) <- .(.nf) * .(cor)^.(.dt)),
-    bquote(.(.res) <- .(.phi) * lag0(.(.res), 1) + sqrt(rx_r_ * (1 - .(.phi)^2)) * .(innovation)),
-    bquote(sim <- rxTBSi(rx_pred_ + .(.res), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
-  )
-  if (!several) {
-    return(c(
-      list(
-        bquote(.(.t) <- time),
-        bquote(.(.dt) <- time - lag0(.(.t), 1)),
-        bquote(.(.nf) <- 1 - is.na(lag(.(.t), 1)))
-      ),
-      .state
-    ))
-  }
-  # several endpoints: the state is that of the endpoint's previous record,
-  # kept over the records of the others (see .rxBranchErrLines())
   .seen <- str2lang(paste0("rx.arS.", var))
   c(
+    # kept outside the branch of an endpoint (see .rxBranchErrLines())
     lapply(list(.t, .res, .seen), function(.v) bquote(.(.v) <- lag0(.(.v), 1))),
     list(
       bquote(.(.dt) <- time - lag0(.(.t), 1)),
       bquote(.(.nf) <- lag0(.(.seen), 1)),
-      bquote(.(.t) <- time),
-      bquote(.(.seen) <- 1)
-    ),
-    .state
+      bquote(.(.phi) <- .(.nf) * .(cor)^.(.dt)),
+      bquote(.(.new) <- .(.phi) * lag0(.(.res), 1) + sqrt(rx_r_ * (1 - .(.phi)^2)) * .(innovation)),
+      bquote(.(.t) <- .(.t) + rx__isObs__ * (time - .(.t))),
+      bquote(.(.seen) <- .(.seen) + rx__isObs__ * (1 - .(.seen))),
+      bquote(.(.res) <- .(.res) + rx__isObs__ * (.(.new) - .(.res))),
+      bquote(sim <- rxTBSi(rx_pred_ + .(.new), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+    )
   )
 }
 
@@ -286,7 +274,7 @@ rxGetDistributionSimulationLines.norm <- function(line) {
   } else {
     .ret <- c(
       list(bquote(ipredSim <- rxTBSi(rx_pred_, rx_lambda_, rx_yj_, rx_low_, rx_hi_))),
-      .rxArSimLines(.arCor, pred1$var, .err, length(env$predDf$line) > 1L)
+      .rxArSimLines(.arCor, pred1$var, .err)
     )
   }
   c(.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = FALSE), .ret)
@@ -311,7 +299,7 @@ rxGetDistributionSimulationLines.t <- function(line) {
   } else {
     .ret <- c(
       list(bquote(ipredSim <- rxTBSi(rx_pred_, rx_lambda_, rx_yj_, rx_low_, rx_hi_))),
-      .rxArSimLines(.arCor, pred1$var, .draw, length(env$predDf$line) > 1L)
+      .rxArSimLines(.arCor, pred1$var, .draw)
     )
   }
   c(.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = FALSE), .ret)
@@ -332,7 +320,7 @@ rxGetDistributionSimulationLines.cauchy <- function(line) {
   } else {
     .ret <- c(
       list(bquote(ipredSim <- rxTBSi(rx_pred_, rx_lambda_, rx_yj_, rx_low_, rx_hi_))),
-      .rxArSimLines(.arCor, pred1$var, .draw, length(env$predDf$line) > 1L)
+      .rxArSimLines(.arCor, pred1$var, .draw)
     )
   }
   c(.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = FALSE), .ret)
