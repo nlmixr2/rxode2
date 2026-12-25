@@ -7,6 +7,7 @@
 #define RK4S_BLK_H
 #include <vector>
 #include <algorithm>
+#include <type_traits>
 #include <string>
 #include <cmath>
 #include <cstddef>
@@ -81,18 +82,17 @@ static inline bool rk4sBlkCheck(const rk4sBlkLay &l, int nBase, const double *j)
   }
   return true;
 }
-// whether any / every one of the nb flags is set
-static inline bool rk4sBlkAny(const char *act, int nb) {
-  for (int b = 0; b < nb; ++b) if (act[b]) return true;
-  return false;
-}
-// the blocks of the costate lam with a nonzero entry in act, block 0 on when any is; false: lam is zero
+// act: the blocks of the costate lam with a nonzero entry, block 0 on when any is; false: lam is zero
 static inline bool rk4sBlkActive(int n, int nb, const double *lam, char *act) {
-  for (int b = 0; b < nb; ++b) for (int j = 0; j < n; ++j) if (lam[b * n + j] != 0.0) { act[b] = 1; break; }
-  if (!rk4sBlkAny(act, nb)) return false;
-  act[0] = 1;
-  return true;
+  bool any = false;
+  for (int b = 0; b < nb; ++b) {
+    act[b] = std::any_of(lam + b * n, lam + (b + 1) * n, [](double v) { return v != 0.0; });
+    any = any || act[b];
+  }
+  if (any) act[0] = 1;
+  return any;
 }
+// whether every one of the nb flags is set
 static inline bool rk4sBlkAll(const char *act, int nb) {
   for (int b = 0; b < nb; ++b) if (!act[b]) return false;
   return true;
@@ -100,9 +100,6 @@ static inline bool rk4sBlkAll(const char *act, int nb) {
 // scratch + the batched explicit-RK transpose of one step for S sets
 struct rk4sBlkScratch {
   std::vector<double> abar, Ybar, kbar;
-  std::vector<double> cY, cKB, cAB;   // compact active-block work of rk4sBlkStepAct
-  std::vector<int> cIdx;
-  std::vector<const double *> cJv;
   std::vector<char> act;
 };
 // abar (nBase) = J^T kb, blocks flagged in act; fc = first n columns of J (nBase x n row-major)
@@ -189,7 +186,8 @@ static inline void rk4sBlkApply(const rk4sBlkPat &P, const double *fc, const dou
 // built and no block check runs per step: rk4sSpBlkPattern (end of lsoda_adjoint.cpp) checks the structure once.
 struct rk4sSpPat {
   int n = 0, nb = 0, np = 0, nJ = 0;
-  std::vector<int> at, pos;   // the layout's base states (empty: in order) and each base state's place in it
+  std::vector<int> at, pos;   // the layout's base states (-1: none) and each base state's place in it
+  bool ordered = true;        // ... they are the base states in their own order
   std::vector<int> fxA, fxJ, fxK, cpRow, cpJ, cpK, cpB, fpRow, fpP, fpK, fpB;
   // row a's entries are cpRS[a] .. cpRS[a + 1] of the cp lists; rows ascend
   std::vector<int> cpRS;
@@ -234,25 +232,13 @@ struct rk4sFx0 {
       for (int i = 0; i < nBase; ++i) sc += lam[i] * fx[i * nBase + c];
       return sc;
     }
-    if (sp != NULL && !sp->pos.empty()) return colDotAt(lam, c);
-    const int r = c / bn, j = c % bn;
-    const double *lr = lam + r * bn;
     if (fc != NULL) {
-      const int nRow = r == 0 ? nBase : bn;
-      for (int i = 0; i < nRow; ++i) sc += lr[i] * fc[i * bn + j];
+      const int r = c / bn, j = c % bn, nRow = r == 0 ? nBase : bn;
+      for (int i = 0; i < nRow; ++i) sc += lam[r * bn + i] * fc[i * bn + j];
       return sc;
     }
-    for (size_t e = 0; e < sp->fxA.size(); ++e) if (sp->fxJ[e] == j) sc += lr[sp->fxA[e]] * jv[sp->fxK[e]];
-    if (r == 0) {
-      for (size_t e = 0; e < sp->cpRow.size(); ++e) if (sp->cpJ[e] == j) sc += lam[sp->cpRow[e]] * jv[sp->cpK[e]];
-    }
-    return sc;
-  }
-  // the same through a layout of its own order
-  double colDotAt(const double *lam, int c) const {
     if (c >= (int)sp->pos.size()) return 0.0;   // (a state past the companion's: a recorded tangent)
     const int r = sp->pos[c] / bn, j = sp->pos[c] % bn;
-    double sc = 0.0;
     for (size_t e = 0; e < sp->fxA.size(); ++e) if (sp->fxJ[e] == j) {
       const int i = sp->at[(size_t)r * bn + sp->fxA[e]];
       if (i >= 0) sc += lam[i] * jv[sp->fxK[e]];
@@ -367,6 +353,13 @@ static inline void rk4sLaneKb(int sN, int i, const double *A, const double *b, d
   }
   if (nt > 0 || y0 != NULL) rk4sAddTerms(KB, m, nt, c, p, y0, hb);
 }
+// f(K), K the compile-time constant n when 1 <= n <= MAX, else 0 (any count): the innermost loops' lengths
+template <int MAX, int K = 1, class F>
+static inline void rk4sWithCount(int n, F f) {
+  if constexpr (K > MAX) f(std::integral_constant<int, 0>());
+  else if (n == K) f(std::integral_constant<int, K>());
+  else rk4sWithCount<MAX, K + 1>(n, f);
+}
 // ab[row rj(t)][0..cnt) += jv[rk(t)] * kb[row ra(t)][0..cnt) for the nt entries, rows of kb at stride sk and of ab at
 // sa (LT > 0: cnt is a compile-time constant)
 template <int LT>
@@ -380,23 +373,15 @@ static inline void rk4sLaneRun(int nt, const int *ra, const int *rj, const int *
     for (int q = 0; q < L; ++q) d[q] += v * sr[q];
   }
 }
-typedef void (*rk4sLaneRunFn)(int, const int *, const int *, const int *, const double *, const double *, int,
-                              double *, int, int);
-#define RK4S_LR(L) rk4sLaneRun<L>
-static inline void rk4sLaneRunAny(int nt, const int *ra, const int *rj, const int *rk, const double *jv,
-                                  const double *kb, int sk, double *ab, int sa, int cnt) {
-  static const rk4sLaneRunFn fn[33] = {
-    RK4S_LR(0), RK4S_LR(1), RK4S_LR(2), RK4S_LR(3), RK4S_LR(4), RK4S_LR(5), RK4S_LR(6), RK4S_LR(7), RK4S_LR(8),
-    RK4S_LR(9), RK4S_LR(10), RK4S_LR(11), RK4S_LR(12), RK4S_LR(13), RK4S_LR(14), RK4S_LR(15), RK4S_LR(16),
-    RK4S_LR(17), RK4S_LR(18), RK4S_LR(19), RK4S_LR(20), RK4S_LR(21), RK4S_LR(22), RK4S_LR(23), RK4S_LR(24),
-    RK4S_LR(25), RK4S_LR(26), RK4S_LR(27), RK4S_LR(28), RK4S_LR(29), RK4S_LR(30), RK4S_LR(31), RK4S_LR(32)};
-  fn[cnt >= 1 && cnt <= 32 ? cnt : 0](nt, ra, rj, rk, jv, kb, sk, ab, sa, cnt);
-}
-#undef RK4S_LR
 // the entries of J_x and the coupling of one stage over all lanes: ab += J_x^T kb.  The coupling goes by entry for
 // each block: a member's class lane (kb at lane A2 + class) times C_r, with the member's factor, into the block-0 lane
 // of the member's set
-// the members of one block, up to NU at a time: NU > 0 a compile-time count
+// f(NU, u0, n) for a block's nm members, n of them from u0 on: all when nm <= 3 (NU = nm), else 8 at a time (NU = 0)
+template <class F>
+static inline void rk4sLaneMembers(int nm, F f) {
+  if (nm > 3) for (int u0 = 0; u0 < nm; u0 += 8) f(std::integral_constant<int, 0>(), u0, std::min(nm - u0, 8));
+  else if (nm > 0) rk4sWithCount<3>(nm, [&](auto NU) { f(NU, 0, nm); });
+}
 template <int NU>
 static inline void rk4sLaneCpl(const rk4sSpPat &P, int L2, int A2, int r, const double *jv, const rk4sLaneScr::Mem *mb,
                                int nm, const double *__restrict kb, double *__restrict ab) {
@@ -413,19 +398,13 @@ static inline void rk4sLaneCpl(const rk4sSpPat &P, int L2, int A2, int r, const 
 }
 static inline void rk4sLaneJx(const rk4sSpPat &P, int L2, int A2, const double *jv, const rk4sLaneScr &w,
                               const double *__restrict kb, double *__restrict ab) {
-  rk4sLaneRunAny((int)P.fxA.size(), P.fxA.data(), P.fxJ.data(), P.fxK.data(), jv, kb, L2, ab, L2, L2);
-  for (int r = 1; r < P.nb; ++r) {
-    const rk4sLaneScr::Mem *mb = w.mem.data() + w.gOff[r];
-    const int nm = w.gOff[r + 1] - w.gOff[r];
-    switch (nm) {
-    case 0: break;
-    case 1: rk4sLaneCpl<1>(P, L2, A2, r, jv, mb, nm, kb, ab); break;
-    case 2: rk4sLaneCpl<2>(P, L2, A2, r, jv, mb, nm, kb, ab); break;
-    case 3: rk4sLaneCpl<3>(P, L2, A2, r, jv, mb, nm, kb, ab); break;
-    default:
-      for (int u0 = 0; u0 < nm; u0 += 8) rk4sLaneCpl<0>(P, L2, A2, r, jv, mb + u0, nm - u0 < 8 ? nm - u0 : 8, kb, ab);
-    }
-  }
+  rk4sWithCount<32>(L2, [&](auto L) {
+    rk4sLaneRun<L>((int)P.fxA.size(), P.fxA.data(), P.fxJ.data(), P.fxK.data(), jv, kb, L2, ab, L2, L2);
+  });
+  for (int r = 1; r < P.nb; ++r)
+    rk4sLaneMembers(w.gOff[r + 1] - w.gOff[r], [&](auto NU, int u0, int nm) {
+      rk4sLaneCpl<NU>(P, L2, A2, r, jv, &w.mem[w.gOff[r] + u0], nm, kb, ab);
+    });
 }
 // mu += F_p^T kb of every stage of a step (KBA: stage i's kb at i * m; Jv[i]: its companion values).  F_p only
 // feeds mu, so it is formed after the stage recursion: each entry's indices are read once for all stages and
@@ -446,8 +425,6 @@ static inline void rk4sLaneFp0(const rk4sSpPat &P, int sN, int L2, int A2, int m
     }
   }
 }
-typedef void (*rk4sLaneFp0Fn)(const rk4sSpPat &, int, int, int, int, const double *const *, const double *, double *);
-#define RK4S_F0(L) rk4sLaneFp0<L>
 template <int NU>
 static inline void rk4sLaneFpMem(const rk4sSpPat &P, int sN, int L2, int A2, int m, const double *const *Jv,
                                  const rk4sLaneScr::Mem *mb, int nm, int r, const double *KBA, double *mu) {
@@ -469,28 +446,14 @@ static inline void rk4sLaneFpMem(const rk4sSpPat &P, int sN, int L2, int A2, int
     for (int u = 0; u < NN; ++u) mu[(size_t)p * A2 + ai[u]] += cc[u] * f[u];
   }
 }
-static inline void rk4sLaneFpBlk(const rk4sSpPat &P, int sN, int L2, int A2, int m, const double *const *Jv,
-                                 const rk4sLaneScr::Mem *mb, int nm, int r, const double *KBA, double *mu) {
-  switch (nm) {
-  case 1: rk4sLaneFpMem<1>(P, sN, L2, A2, m, Jv, mb, nm, r, KBA, mu); break;
-  case 2: rk4sLaneFpMem<2>(P, sN, L2, A2, m, Jv, mb, nm, r, KBA, mu); break;
-  case 3: rk4sLaneFpMem<3>(P, sN, L2, A2, m, Jv, mb, nm, r, KBA, mu); break;
-  default:
-    for (int u0 = 0; u0 < nm; u0 += 8)
-      rk4sLaneFpMem<0>(P, sN, L2, A2, m, Jv, mb + u0, nm - u0 < 8 ? nm - u0 : 8, r, KBA, mu);
-  }
-}
 static inline void rk4sLaneFp(const rk4sSpPat &P, int sN, int L2, int A2, int m, const double *const *Jv,
                               const rk4sLaneScr &w, const double *KBA, double *mu) {
-  static const rk4sLaneFp0Fn fn[17] = {
-    RK4S_F0(0), RK4S_F0(1), RK4S_F0(2), RK4S_F0(3), RK4S_F0(4), RK4S_F0(5), RK4S_F0(6), RK4S_F0(7), RK4S_F0(8),
-    RK4S_F0(9), RK4S_F0(10), RK4S_F0(11), RK4S_F0(12), RK4S_F0(13), RK4S_F0(14), RK4S_F0(15), RK4S_F0(16)};
-  fn[A2 >= 1 && A2 <= 16 ? A2 : 0](P, sN, L2, A2, m, Jv, KBA, mu);
+  rk4sWithCount<16>(A2, [&](auto L) { rk4sLaneFp0<L>(P, sN, L2, A2, m, Jv, KBA, mu); });
   for (int r = 1; r < P.nb; ++r)
-    if (w.gOff[r + 1] > w.gOff[r])
-      rk4sLaneFpBlk(P, sN, L2, A2, m, Jv, w.mem.data() + w.gOff[r], w.gOff[r + 1] - w.gOff[r], r, KBA, mu);
+    rk4sLaneMembers(w.gOff[r + 1] - w.gOff[r], [&](auto NU, int u0, int nm) {
+      rk4sLaneFpMem<NU>(P, sN, L2, A2, m, Jv, &w.mem[w.gOff[r] + u0], nm, r, KBA, mu);
+    });
 }
-#undef RK4S_F0
 // the costates lam (one per set, in the layout's order) of the lanes into Y
 static inline void rk4sLaneIn(const rk4sSpPat &P, int L2, int A2, const rk4sLaneScr &w, const double *const *lam,
                               double *Y) {
@@ -505,7 +468,7 @@ static inline void rk4sLaneOut(const rk4sSpPat &P, int L2, int A2, const rk4sLan
   const int n = P.n;
   auto put = [&](int r, int q, double c) {
     for (int j = 0; j < n; ++j) {
-      const int i = P.at.empty() ? r * n + j : P.at[(size_t)r * n + j];
+      const int i = P.at[(size_t)r * n + j];
       if (i >= 0) out[i] = c == 0.0 ? 0.0 : c * Y[(size_t)j * L2 + q];
     }
   };
@@ -523,13 +486,13 @@ static inline void rk4sLaneStageKb(const rk4sSpPat &P, const rk4sLaneScr &w, int
 // the sets' costates in the layout's order (w.lamQ; a missing state has none) and their active blocks (w.act)
 static inline void rk4sLaneGather(const rk4sSpPat &P, int S, std::vector<double> *const *lamS, rk4sLaneScr &w) {
   const int nP = P.n * P.nb;
-  rxMemAssign(adjointSweep, w.act, (size_t)S * P.nb, 0);
+  rxMemResize(adjointSweep, w.act, (size_t)S * P.nb);
   rxMemResize(adjointSweep, w.lamQ, (size_t)S);
-  if (!P.at.empty()) rxMemAssign(adjointSweep, w.lamP, (size_t)S * nP, 0.0);
+  if (!P.ordered) rxMemAssign(adjointSweep, w.lamP, (size_t)S * nP, 0.0);
   for (int k = 0; k < S; ++k) {
     const double *lam = lamS[k]->data();
     w.lamQ[k] = lam;
-    if (!P.at.empty()) {
+    if (!P.ordered) {
       double *q = &w.lamP[(size_t)k * nP];
       for (int j = 0; j < nP; ++j) if (P.at[j] >= 0) q[j] = lam[P.at[j]];
       w.lamQ[k] = q;

@@ -119,8 +119,6 @@ rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n);
 // the bytes the kept records hold (memory estimate)
 size_t rxStepKeptBytes(void);
 void rxStepKeepSpend(int sub, bool replayed);
-// the solvers that write a record (rxStepRecKey's method)
-enum { RX_STEP_REC_DOP853 = 1 };
 // the record of a solve opened with rxStepRecBegin that nobody keeps (an adjoint's interval solve), null on failure
 const rxStepRec *rxStepScratchEnd(bool ok);
 extern "C" {
