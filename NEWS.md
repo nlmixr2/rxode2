@@ -1,5 +1,15 @@
 # rxode2 (development version)
 
+## Bug fixes
+
+- `liblsoda` (the default), `lsoda`, `bdf` and `liblsodaadj` no longer step over
+  a covariate that changes between records. They read the right-hand side at
+  their step ends only, so a short change (an infusion rate given as a
+  covariate, a dialysis flag, a weight followed closely by another record) was
+  missed or taken from the next record. They now stop and restart where a
+  covariate changes, as at a dose; solutions with such covariates change within
+  the tolerances or, where a change was missed, by the size of that error.
+
 ## Deprecations
 
 - The whole steady-state cycle now reads the covariates of the dose's own
