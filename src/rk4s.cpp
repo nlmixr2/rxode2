@@ -12839,7 +12839,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     if (!tan.on || !tan.jl.takes(k)) tanWhy = rxAdjInfTimeWhy(rx, ind, k);
   if (backward && tanWhy != NULL) rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, tanWhy);
   else if (backward) {
-    rec.tan = &tan;
+    if (tan.rows) rec.tan = &tan;   // (without a dosing modifier no record is kept)
     _rxAdjLagDydt = c_dydt;
     for (rk4s_dose &_d : doseRec) if (_d.type == 8 && _d.ss2 >= 0) _d.ss2 += (int)ss2Evs.size();
     rk4s_backward_fill(rx, op, ind, neq[1], rec, T, op->adjNbase, op->adjNp,

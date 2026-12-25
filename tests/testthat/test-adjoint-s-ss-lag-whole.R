@@ -15,11 +15,11 @@ rxTest({
           rtol = 1e-12,
           ssAtol = 1e-13,
           ssRtol = 1e-13,
-          maxSS = 50000
+          maxSS = 500
         ))$cen
       }
       for (.me in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
-        # (the lower orders take very many steps below this)
+        # (the lower orders take very many steps below this; the state is steady well before 500 doses)
         .tol <- if (.me %in% c("ros4s", "radauiia5s")) 1e-8 else 1e-11
         .a <- rxSolveAdjointRk4(
           base,
@@ -32,7 +32,7 @@ rxTest({
           rtol = .tol,
           ssAtol = 1e-12,
           ssRtol = 1e-12,
-          maxSS = 50000
+          maxSS = 500
         )
         for (.n in names(p)) {
           .d <- function(h) {

@@ -137,9 +137,13 @@ rxTest({
     .txt <- "d/dt(cent) <- -exp(tcl)*cent - 0.2*delay(cent, 1.3)
       alag(cent) <- exp(tlag)"
     for (.v in list(c(5, 30), c(6, 0.5))) {
-      .e <- et(amt = 100, cmt = "cent") |>
-        et(time = 3, evid = .v[1], amt = .v[2], cmt = "cent") |>
-        et(.drObs)
+      .e <- data.frame(
+        time = c(0, 3, .drObs),
+        evid = c(1, .v[1], rep(0, 5)),
+        amt = c(100, .v[2], rep(0, 5)),
+        cmt = "cent"
+      )
+      .e <- .e[order(.e$time), ]
       .drExpect(.txt, .e, c(tcl = -1, tlag = -0.7), c("dop853s", "ros4s", "abs", "cvodesadj"))
     }
   })
