@@ -47,6 +47,21 @@ rxTest({
     .sh <- .rxSeShare(.es)
     expect_true(.isValue(sub("^[^~]*~", "", .sh$defs[1])))
     expect_equal(.solve(.es, .sh), .solve(.es), tolerance = 1e-12)
+    # also when the read is inside another symengine function
+    .es <- list(.ex("rx_pred_"), log((gamma(.h + 3) + 1)^2 + 1), exp(gamma(.h + 3) + 1))
+    .sh <- .rxSeShare(.es)
+    expect_true(.isValue(sub("^[^~]*~", "", .sh$defs[1])))
+    expect_equal(.solve(.es, .sh), .solve(.es), tolerance = 1e-12)
+  })
+
+  test_that(".rxAdjointGate() leaves a linCmtB() call outside the on-request block", {
+    .l <- c(
+      "rx_expr_s1__~linCmtB(rx__PTR__,t,2,2,0,-1,-1,1,cl,v,q,v2,0,0,0)",
+      "rx_expr_s2__~a*b",
+      "d/dt(x)=linCmtB(rx__PTR__,t,2,2,0,-20,0,1,cl,v,q,v2,0,0,0)",
+      "d/dt(y)=rx_expr_s1__*rx_expr_s2__"
+    )
+    expect_equal(.rxAdjointGate(.l, "if (g > 0.5) {", "y"), c(.l[c(1, 3)], "if (g > 0.5) {", .l[c(2, 4)], "}"))
   })
 
   test_that("which linCmtB() calls are shared", {
@@ -62,7 +77,10 @@ rxTest({
     expect_equal(.rxSeLinCmtShared(.c(-33L, 0L), 2L), .c(-33L, 0L))
     # a state-changing call anywhere keeps every call where it is
     expect_equal(.rxSeLinCmtShared(c(.v, .c(-3L, 0L)), c(2L, 2L)), character(0))
-    # an argument that reads the history is not moved
+    # a random draw next to a read does not matter
+    expect_equal(.rxSeLinCmtShared(c(paste0("(", .v, "<rxnorm())"), .c(-20L, 0L)), c(1L, 1L)), .v)
+    # an argument that reads the history or draws at random is not moved
+    expect_equal(.rxSeLinCmtShared(.c(-1L, -1L, "rxnorm()"), 2L), character(0))
     expect_equal(.rxSeLinCmtShared(.c(-1L, -1L, "lag(cl,1)"), 2L), character(0))
   })
 })

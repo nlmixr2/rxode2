@@ -1367,7 +1367,7 @@
 #' @noRd
 .rxSeLinCmtShared <- function(txt, n) {
   .mark <- .rxOptLinCmtMarkStateReads(paste(txt, collapse = "\n"))
-  if (length(.rxOptImpureCalls(.mark)) > 0L) {
+  if (grepl("linCmtB(", .mark, fixed = TRUE)) {
     return(character(0))
   }
   .calls <- lapply(txt, .rxSeLinCmtCalls)
@@ -1375,10 +1375,12 @@
   .cnt <- tapply(rep(n, lengths(.calls)), factor(.all, unique(.all)), sum)
   .val <- .rxSeLinCmtValue(names(.cnt))
   .ret <- unique(c(.val[!is.na(.val)], names(.cnt)[.cnt > 1L]))
-  .ret[!grepl(.rxOptHistRe, .ret, perl = TRUE)]
+  # (a call whose arguments read the history or draw at random is not moved)
+  .imp <- .rxOptCallRe(setdiff(c(.rxOptImpureBuiltin, .rxImpureFunNames()), "linCmtB"))
+  .ret[!grepl(.rxOptHistRe, .ret, perl = TRUE) & !grepl(.imp, .ret, perl = TRUE)]
 }
 
-#' Text of the function nodes of `.rxSeShare()`'s graph, which are written whole
+#' Text of the nodes of `.rxSeShare()`'s graph that are written whole (all but symbols and constants)
 #' @param nd environment, node id -> list(e, type, kids, n)
 #' @return list: `txt` (named by node id), `calls` (the `linCmtB()` calls to define, `.rxSeLinCmtShared()`)
 #' @noRd
@@ -1387,7 +1389,7 @@
   .n <- integer(0)
   for (.k in ls(nd, all.names = TRUE)) {
     .node <- nd[[.k]]
-    if (.node$type %in% c("FunctionSymbol", "Subs", "Derivative")) {
+    if (length(.node$kids) == 0L && !(.node$type %in% c("Symbol", "Constant"))) {
       .e <- .node$e # (rxFromSE() takes its argument unevaluated)
       .txt[[.k]] <- rxode2::rxFromSE(.e)
       .n <- c(.n, .node$n)
@@ -1585,7 +1587,8 @@
 
 #' Put the on-request rows of a Jacobian companion back in their `if` block
 #'
-#' Their `rx_expr_` definitions that no other line reads move in with them.
+#' Their `rx_expr_` definitions that no other line reads move in with them, except a `linCmtB()` call: the reads of
+#' the other lines depend on the value call without naming it.
 #' @param lines the companion's lines after [rxOptExpr()] (definitions precede their uses)
 #' @param gate the `if (...) {` line
 #' @param gst the states of the on-request rows
@@ -1602,12 +1605,13 @@
     return(lines)
   }
   .in <- .ddt & .lhs %in% gst
+  .keep <- .ddt | !startsWith(.lhs, "rx_expr_") | grepl("^[^~=]*[~=]linCmtB[(]", lines)
   .need <- new.env(parent = emptyenv())
   for (.i in rev(seq_along(lines))) {
     if (.in[.i]) {
       next
     }
-    if (.ddt[.i] || !startsWith(.lhs[.i], "rx_expr_") || exists(.lhs[.i], envir = .need, inherits = FALSE)) {
+    if (.keep[.i] || exists(.lhs[.i], envir = .need, inherits = FALSE)) {
       for (.n in .use[[.i]]) {
         assign(.n, TRUE, envir = .need)
       }
