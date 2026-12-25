@@ -6586,6 +6586,8 @@ static void adjSs2AddLag(rx_solving_options_ind *ind, int id, int cmt, int *neq,
   if (!fix || rate0.empty() || !_esOn() || dLagEs == NULL || (int)_adjSS2add.size() < neq[0]) return;
   const int n = neq[0], n1 = _rxEsNState * (1 + _rxEsNParam);
   std::vector<double> y0(yp, yp + n), y, ySs(n);
+  if (ind->esHasPending && ind->esPendingJump != NULL)   // (jumps held back until the next step)
+    for (int j = 0; j < n; ++j) y0[j] += ind->esPendingJump[j];
   // (the second-order terms read the first-order ones of the sum without the lag's: a second pass)
   for (int pass = 0; pass < (n > n1 ? 2 : 1); ++pass) {
     for (int j = 0; pass > 0 && j < n1; ++j) y0[j] -= y[j] - y0[j];

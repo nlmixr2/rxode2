@@ -755,7 +755,9 @@ struct rxAdjRecList {
     lagRows = lagRows || op->adjDlagOff >= 0;
     periods(log_);
     winOk = log->of == ind && !log->missed; copies = false;
-    bad = winOk ? NULL : "the doses this solve applied were not recorded";
+    bad = winOk ? NULL : log->missed == 2 ?
+      "a rate() or dur() that changes during its infusion, which the solve reads again (rateAtDoseTime, durAtDoseTime)" :
+      "the doses this solve applied were not recorded";
     rxMemAssign(adjointSweep, R, n + ind->extraDoseN[0], rxAdjRec());
     rxMemAssign(adjointSweep, pos, n, -1); rxMemAssign(adjointSweep, y, eff, 0.0);
     for (int i = 0; i < n; ++i) { pos[ind->ix[i]] = i; R[i].src = i; R[i].t = timeOf(ind->ix[i]); }

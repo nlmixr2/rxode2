@@ -527,15 +527,17 @@ struct rk4sTanEng : rk4sTan {
   const double *L(int i) const { return op->adjDlagOff < 0 ? NULL : jl.lag.at(jl.srcOf(i)); }
 };
 static int rk4sPairLen(void) { return rk4sPairCur != NULL ? rk4sPairCur->pairs->npr : 0; }
-static void rk4sPairIni(int r, const double *lam, double *mu) {
+static void rk4sPairIni(int r, const double *lam, double *mu, const std::vector<double> *cov) {
   if (rk4sPairCur == NULL) return;
   rk4sTanEng &E = *rk4sPairCur;
   rx_solving_options_ind *ind = E.ind;
   const int want = r >= 0 ? r : rk4sResetsTo(ind, ind->n_all_times, getAllTimes(ind, 0));
-  rk4sEachIni(ind, E.cSub, [&](int k, const rk4sIniScope &at) {
+  auto add = [&](int k, const rk4sIniScope &at) {
     if (k != want) return;
     const std::vector<double> y(E.rec.empty() || E.rec[0].y.empty() ? std::vector<double>(E.nBase, 0.0) : E.rec[0].y);
     E.pairs->ini(y.data(), E.pairs->eval(at.t, y.data()), lam, mu + E.np);
-  });
+  };
+  if (cov != NULL) add(want, rk4sIniScope(ind, E.cSub, -1, cov));
+  else rk4sEachIni(ind, E.cSub, add);
 }
 #endif

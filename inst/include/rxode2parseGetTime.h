@@ -644,15 +644,16 @@ static inline int modeledRereadKind(rx_solve *rx, int kind) {
 // the solving options when modeled rates are re-read after the record at
 // sorted position i; NULL when neither modeled rates nor durations are
 // (rxControl(rateAtDoseTime =, durAtDoseTime =), or a model without them)
+// (adj: for an adjoint solve, which reads none again: adjRereadCheck())
 static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_options_ind *ind,
-                                                 int i) {
+                                                 int i, int adj) {
   if (!modeledRereadKind(rx, MODELED_RATE) && !modeledRereadKind(rx, MODELED_DUR)) return NULL;
   if (ind->idose == NULL || ind->timeThread == NULL) return NULL;
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
-  if (op->adjoint) return NULL;
+  if (op->adjoint && !adj) return NULL;
   // sensitivities: a rate()/dur() of the parameters alone, with no time-varying
   // covariate, reads the same at every record
-  if (_rxEsActive == 1 && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
+  if ((_rxEsActive == 1 || adj) && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
   int raw = ind->ix[i];
   if (raw < 0 || raw >= ind->n_all_times_orig) return NULL;
   return op;
@@ -663,7 +664,7 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
 // rereadDataRecord() gives it; NULL when it reads none there
 static inline rx_solving_options *modeledRereadStart(rx_solve *rx, rx_solving_options_ind *ind,
                                                      int i, int *dataRec) {
-  rx_solving_options *op = modeledRereadOp(rx, ind, i);
+  rx_solving_options *op = modeledRereadOp(rx, ind, i, 0);
   if (op == NULL) return NULL;
   *dataRec = rereadDataRecord(ind, ind->ix[i]);
   if (!*dataRec && !rx->nonmem) return NULL;
@@ -744,6 +745,28 @@ static inline void esSsReread(rx_solve *rx, rx_solving_options_ind *ind, int i, 
   if (moved > 0) _esMtRefuseBit(ind, op, rxExtErrEsReread);
 }
 
+// The adjoint keeps the rate of the dose: says so in the list of applied doses when the plain solve would have another
+// one from the record at sorted position i on (the gradient would be that of another solve)
+static inline void adjRereadCheck(rx_solve *rx, rx_solving_options_ind *ind, int i, double *yp, double *InfusionRate) {
+  if (ind->applied == NULL || ind->applied->missed || modeledRereadOp(rx, ind, i, 1) == NULL) return;
+  rx_solving_options *op = ind->op ? ind->op : &op_global;
+  const int dataRec = rereadDataRecord(ind, ind->ix[i]), ncmt = op->neq + op->extraCmt;
+  if (!op->adjoint || (!dataRec && !rx->nonmem)) return;
+  const double tNow = ind->timeThread[ind->ix[i]];
+  const int j = rx->nonmem ? rereadNextRecord(ind, i) : i;
+  for (int d = 0; d < ind->ndoses && !ind->applied->missed; ++d) {
+    int on = -1, kind = 0, cmt = -1;
+    double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
+    if (rOld == 0.0 && ind->ix[i] != on && esSsRunning(rx, ind, i, on, tNow, ncmt, &kind, &cmt)) {
+      rOld = -ind->dose[on + 1];
+    }
+    if (rOld == 0.0) continue;
+    const double dose = ind->dose[on + 1], tOff = ind->all_times[on + 1], rate = InfusionRate[cmt];
+    if (modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate) > 0) ind->applied->missed = 2;
+    ind->dose[on + 1] = dose; ind->all_times[on + 1] = tOff; InfusionRate[cmt] = rate;
+  }
+}
+
 // rxode2#1586: a modeled rate or duration is re-read at each data record
 // until its amount is delivered; a new rate moves the end, a new duration
 // moves the end to start + duration.  Called after the record at sorted
@@ -758,7 +781,10 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
   int dataRec = 0;
   rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
-  if (op == NULL) return 0;
+  if (op == NULL) {
+    adjRereadCheck(rx, ind, i, yp, InfusionRate);
+    return 0;
+  }
   double tNow = ind->timeThread[ind->ix[i]];
   int ncmt = op->neq + op->extraCmt;
   int j = -2, ret = 0;

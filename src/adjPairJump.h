@@ -191,7 +191,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
       const int j = jl.setBy(c, h[q]);
       const rxAdjJet M = lagOf(eng, j, c);
-      if (j < 0 && !jl.still(c, h[q])) bad = "a dosing modifier that reads the time of a dose whose record is not known";
+      if (j < 0 && !jl.still(c, h[q])) bad = "a dosing modifier that reads the time of a dose without a record";
       if (M.same(L)) continue;
       auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });
       if (k == K.end()) { K.push_back({M, {}}); k = K.end() - 1; }

@@ -200,8 +200,13 @@ rxTest({
     # infusions: a data duration, a fixed rate, a modeled rate and a modeled duration
     .expectPairs(.run(.M, .p3, .ev(1.5, "dur")))
     .expectPairs(.run(.M, .p3, .ev(20)))
-    .expectPairs(.run(.mk(c(.lag, .f, "rate(depot) = 20*exp(0.2*eka - 0.03*t)")), .p3, .ev(-1)))
-    .expectPairs(.run(.mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)")), .p3, .ev(-2)))
+    .Mr <- .mk(c(.lag, .f, "rate(depot) = 20*exp(0.2*eka - 0.03*t)"))
+    .expectPairs(.run(.Mr, .p3, .ev(-1), rateAtDoseTime = TRUE))
+    .Md <- .mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)"))
+    .expectPairs(.run(.Md, .p3, .ev(-2), durAtDoseTime = TRUE))
+    # (without these the solve reads them again at each record, which the rows do not follow)
+    expect_true(all(is.na(suppressWarnings(.run(.Mr, .p3, .ev(-1)))$pair[[1]])))
+    expect_true(all(is.na(suppressWarnings(.run(.Md, .p3, .ev(-2)))$pair[[1]])))
   })
   test_that("a replace record under such a lag time with an f() that reads the time", {
     .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"

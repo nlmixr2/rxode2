@@ -218,7 +218,9 @@ typedef struct {
 typedef struct rxApplied_s {
   // a dose or reset (at ind->idx) is applied at time t (ss NULL), or handleSS() ended for the last one
   void (*add)(struct rxApplied_s *log, struct rx_solving_options_ind_s *ind, double t, const rxSsApplied *ss);
-  int missed;             // an infusion changed without an entry: the list does not describe this solve
+  // an infusion changed without an entry: the list does not describe this solve (2: it would have changed in a plain
+  // solve, adjRereadCheck())
+  int missed;
 } rxApplied;
 
 // Which read of alag() timed which record: the head of the list, its owner keeps the reads behind it (src/adjLagRead.h,

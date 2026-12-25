@@ -555,7 +555,8 @@ static inline int rk4sResetsTo(rx_solving_options_ind *ind, int upTo, double t =
 // the pair rows of a one-step sweep (rk4sTanJump.h): their number, which the sums of a sweep hold after the gradient
 // (0: none), and those of the initial values that reset r (-1: the start) puts in place, whose costate is lam
 static int rk4sPairLen(void);
-static void rk4sPairIni(int r, const double *lam, double *mu);
+// (cov: the covariates they were read with, of a steady-state search; else NULL)
+static void rk4sPairIni(int r, const double *lam, double *mu, const std::vector<double> *cov = NULL);
 static inline void rk4sAddIni(const double *dx0, const double *lam, double *mu, int nBase, int np) {
   if (dx0 == NULL) return;
   for (int p = 0; p < np; ++p) {
@@ -10656,19 +10657,18 @@ struct rk4sSsIc {
     return st > 0;
   }
   // the costate nu at the state the search started from: the model's initial conditions
-  void toStart(const double *nu, double *muAcc, const std::vector<double> &own) const {
-    rk4sAddIni(!own.empty() ? own.data() : dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np);
-    rk4sPairIni(0, nu, muAcc);
+  void toStart(const double *nu, double *muAcc, const adjSsSearch &q) const {
+    rk4sAddIni(!q.dx0.empty() ? q.dx0.data() : dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np);
+    rk4sPairIni(0, nu, muAcc, q.par.empty() ? NULL : &q.par);
   }
   // row k of a steady state's S = dY_ss/dp from its sums mu and the costate nu at the start of the search: for the
-  // states `current` it goes on to the state before the dose, in the nBase x nBase block after S
+  // states q.current it goes on to the state before the dose, in the nBase x nBase block after S
   template <class V>
-  void setRow(V &S, int k, std::vector<double> &mu, std::vector<double> &nu, const std::vector<char> &current,
-              const std::vector<double> &own) {
-    if (S.size() > rowsSize(false)) for (int j = 0; j < nBase; ++j) if (current[j]) {
+  void setRow(V &S, int k, std::vector<double> &mu, std::vector<double> &nu, const adjSsSearch &q) {
+    if (S.size() > rowsSize(false)) for (int j = 0; j < nBase; ++j) if (q.current[j]) {
       S[rowsSize(false) + (size_t)k*nBase + j] = nu[j]; nu[j] = 0.0;
     }
-    toStart(nu.data(), mu.data(), own);
+    toStart(nu.data(), mu.data(), q);
     std::copy(mu.begin(), mu.begin() + nMu, S.begin() + (size_t)k*nMu);
   }
   size_t rowsSize(bool keep) const { return (size_t)nBase*nMu + (keep ? (size_t)nBase*nBase : 0); }
@@ -10916,7 +10916,7 @@ struct rk4sSsIc {
       if (unread[k] && !path.ends(k, Y[k])) {
         std::fill(mu[k].begin(), mu[k].end(), R_NaN); rk4sSsPathWarn(ind);
       }
-      setRow(S, k, mu[k], nu[k], E.search.current, own.dx0);
+      setRow(S, k, mu[k], nu[k], own);
     }
   }
   // y one period (a continuous infusion, rate > 0: a stretch of len) later, recorded in E

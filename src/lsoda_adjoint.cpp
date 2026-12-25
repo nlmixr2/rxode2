@@ -1772,6 +1772,7 @@ static bool lsSs2Same(const lsSsSnap &F, const lsSsSnap &S, int nBase) {
 struct lsSsRecord : rxAdjPerRec {
   rk4sSsIc ic; rk4s_rec rec;
   std::vector<double> xssP, xssJ, MiS; std::vector<char> unread, rest;
+  std::vector<double> iniH;            // the second derivatives of the initial values it starts from (empty: the start's)
   bool mono = false, cont = false;
   const lsSsSnap *snap = NULL;         // its snapshot (_lsSsAll, _lsSsOld)
   bool path = false;                   // a period of the search from its start (ssPath): it need not close on its state
@@ -3410,14 +3411,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // pair rows of this pass (one per set): a set's step vector on the base layout is read from its vectors
       // the initial values' rows, per set of initial conditions (rk4sEachIni())
       std::vector<std::vector<double> > iniH;
+      auto iniRows = [&](int, const rk4sIniScope &at) {
+        sp.eval(at.t, LSg[0].y0.data(), true);
+        iniH.push_back(std::vector<double>(sp.H2(), sp.H2() + (sp.out.size() - nBx - nJ)));
+      };
       prK.clear();
       if (pr.on && lsPc.row != NULL) {
         for (int k = 0; k < nSet; ++k) prK.push_back(lsPc.row + (size_t)k * pr.npr);
         lsEnter(0);
-        if (pr.e3 > pr.e2) rk4sEachIni(ind, cSub, [&](int, const rk4sIniScope &at) {
-          sp.eval(at.t, LSg[0].y0.data(), true);
-          iniH.push_back(std::vector<double>(sp.H2(), sp.H2() + (sp.out.size() - nBx - nJ)));
-        });
+        if (pr.e3 > pr.e2) rk4sEachIni(ind, cSub, iniRows);
       }
       const bool prOn = !prK.empty();
       // (rows: per set, where they are added up)
@@ -3846,7 +3848,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (prOn) {
           std::vector<double *> to;
           for (int k = 0; k < nSet; ++k) to.push_back(muS[k].data() + np);
-          if (!iniH.empty()) pairQ(P, nu, 1.0, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, iniH[0].data(), &to);
+          const std::vector<double> *cov = R.snap == NULL || R.snap->search.par.empty() ? NULL : &R.snap->search.par;
+          if (!iniH.empty() && cov != NULL && R.iniH.empty()) {   // (its own covariates)
+            const std::vector<double> keep(sp.out);
+            iniRows(0, rk4sIniScope(ind, cSub, -1, cov));
+            R.iniH.swap(iniH.back()); iniH.pop_back(); sp.out = keep;
+          }
+          if (!iniH.empty()) pairQ(P, nu, 1.0, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut,
+                                   cov != NULL ? R.iniH.data() : iniH[0].data(), &to);
         }
         const std::vector<double> *own = R.snap == NULL || R.snap->search.dx0.empty() ? NULL : &R.snap->search.dx0;
         for (int k = 0; own == NULL && k < nSet; ++k)
