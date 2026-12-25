@@ -5888,14 +5888,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
                                   t_update_inis u_inis) {
   lsAdjProbe probe;
-  // (x(0) reads its covariates with the record times and order it finds: the second forward finds those of the first)
-  rx_solving_options_ind *ind = &(rx->subjects[solveid]);
-  const std::vector<double> time(ind->timeThread, ind->timeThread + ind->n_all_times_orig);
-  const std::vector<int> order(ind->ix, ind->ix + ind->n_all_times_orig);
   lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, u_inis, probe);
   if (!probe.found) return;
-  std::copy(time.begin(), time.end(), ind->timeThread);
-  std::copy(order.begin(), order.end(), ind->ix);
   struct probeOn {
     lsAdjTlsT &T;
     ~probeOn() { T.probe = NULL; T.lip = 0.0; }
