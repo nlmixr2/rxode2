@@ -134,4 +134,31 @@ rxTest({
     s <- rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame")
     expect_equal(s$a, 0:6, tolerance = 1e-5)
   })
+
+  test_that("no observation is stepped over in 400 subjects with close observations", {
+    set.seed(3093)
+    d <- do.call(
+      rbind,
+      lapply(1:400, function(i) {
+        time <- c(0, cumsum(runif(100, 0.1, 0.3)))
+        rin <- numeric(101)
+        rin[sample(20:90, 1)] <- 200
+        data.frame(id = i, time = time, evid = 0, rin = rin)
+      })
+    )
+    # exact: rin holds from its record to the next one (locf)
+    exact <- unlist(lapply(unname(split(d, d$id)), function(s) {
+      h <- diff(s$time)
+      a <- Reduce(
+        function(a, j) a * exp(-0.1 * h[j]) + s$rin[j] / 0.1 * (1 - exp(-0.1 * h[j])),
+        seq_along(h),
+        0,
+        accumulate = TRUE
+      )
+      as.numeric(a)
+    }))
+    m <- rxode2("d/dt(central) <- rin - 0.1 * central")
+    s <- rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame")
+    expect_equal(s$central, unname(exact), tolerance = 1e-5)
+  })
 })
