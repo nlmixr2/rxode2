@@ -136,7 +136,7 @@ struct rk4sTan {
   // the dF block of entry i of the list, as the solve read f() for it, and all blocks (as lhs) at time t (tLand:
   // not used)
   virtual const double *F(int i) = 0;
-  virtual const double *tab(int i, double tLand, double t, const double *h) = 0;
+  virtual const double *tab(int i, double tLand, double t, const double *h, bool rhs) = 0;
   virtual const double *histOf(int i) const = 0;   // the dose history it was read with
 };
 // type 12: a compartment switched off (x_c := its initial value, a constant): lambda[c] := 0.
@@ -337,6 +337,7 @@ static bool rk4sStopJumpNetZero(rk4s_dose &d, const rk4s_infus &F, int cmt) {
 
 static void rk4sPushStopJump(std::vector<rk4s_dose> &doseRec, const std::vector<rk4s_infus> &infus, int w, rx_solving_options_ind *ind,
                              int cmt, int whI, int raw, double xout, double *yp, size_t step) {
+  if (isIgnoredDoseRecord(ind, raw)) return;   // (cancelled with its infusion)
   double ii = getIi(ind, raw);
   rk4s_dose d; d.step = step; d.cmt = cmt; d.type = 11; d.ni = ind->_newind;
   bool ok;
@@ -423,13 +424,6 @@ static inline int rk4sInfusionCloseIdx(const std::vector<rk4s_infus> &infus, int
   return last;
 }
 
-// whether the solve ignored the dose record `raw` (the stop of an infusion a reset record cancelled)
-static inline bool rk4sStopIgnored(rx_solving_options_ind *ind, int raw) {
-  const int dn = getDoseNumberFromIndexAny(ind, raw);
-  for (int q = 0; dn >= 0 && q < ind->ignoredDosesN[0]; ++q) if (ind->ignoredDoses[q] == dn) return true;
-  return false;
-}
-
 // The stop record of a modeled infusion: closes its window and pushes the stop jump.  A stop the solve ignored
 // (its infusion was cancelled by a reset record, see rk4sCutModeledWindows) has neither; a window still open then
 // is one the sweep cannot end correctly: the solve fails instead of returning a wrong gradient, unless the
@@ -439,7 +433,7 @@ static void rk4sModeledStop(std::vector<rk4s_dose> &doseRec, std::vector<rk4s_in
                             size_t step, int &bad, rk4sTan &tan) {
   const int key = rk4sInfusionStartKey(ind, raw);
   int w = rk4sInfusionCloseIdx(infus, cmt, false, key);
-  if (rk4sStopIgnored(ind, raw) && !(w >= 0 && infus[w].own)) {
+  if (isIgnoredDoseRecord(ind, raw) && !(w >= 0 && infus[w].own)) {
     if (w >= 0 && infus[w].key == key && !tan.leave()) {
       rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; bad = 1;
     }
@@ -598,7 +592,7 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
     rk4sIniOnlyReplace(row, dF, c, np, getDoseIndex(ind, i));
   } else if (whI == EVIDF_MULT) {
     double raw = getDoseIndex(ind, i);
-    const rxReadAt rd(ind, i);
+    const rxDoseReadAt rd(ind, i);
     double a = getAmt(ind, ind->id, c, raw, t0, getSolve(i));
     rk4sIniOnlyMult(row, dF, c, np, raw, a, (getSolve(i))[c]);
   }
@@ -631,7 +625,7 @@ static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind 
                                  int nBase, int np, rxAdjVec &dF) {
   if (op->adjDfOff < 0) return;
   std::vector<double> a(rxEffNeq(ind, op), 0.0);
-  const rxReadAt rd(ind, i);
+  const rxDoseReadAt rd(ind, i);
   calc_lhs(cSub, t0, a.data(), ind->lhs);
   rxAdjAssign(dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase * np);
 }
@@ -9860,7 +9854,7 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     if (M.tan != NULL && infus[w].rec >= 0) {
-      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec));
+      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec), false);
     } else {
       ind->_newind = infus[w].ni;
       calc_lhs(cSub, infus[w].tF, A, ind->lhs);
@@ -9981,7 +9975,7 @@ struct rxAdjPerRec {
     rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
     if (v.sw == 0 && v.c >= 0 && v.c < nBase) {
       const rxAdjHistAt hs(ind, jl.history(per.hist));
-      const rxReadAt rd(ind, ind->idx);
+      const rxDoseReadAt rd(ind, ind->idx);
       y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
     }
     rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);

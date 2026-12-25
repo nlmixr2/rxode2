@@ -1677,7 +1677,7 @@ const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int 
       "tafd(), tlast(cmt), ...) needs the same lag derivatives for every dose of the subject";
   }
   if (!land) return NULL;
-  const rxReadAt rd(ind, i);
+  const rxDoseReadAt rd(ind, i);
   return !rxAdjFJumps(rx, ind, c, t, y) ? NULL :
     "a dose that alag() moves lands where its f() is not smooth in time (a switch, a covariate's record)";
 }
@@ -1693,7 +1693,7 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int cmt,
   if (!(op->adjoint & 32) && (op->ncov <= 0 || !(rx->needSort & needSortF))) return 0.0;
   std::vector<double> A(rxEffNeq(ind, op), 0.0), lag;
   std::copy(y, y + op->adjNbase, A.begin());
-  const rxReadAt rd(ind, i);
+  const rxDoseReadAt rd(ind, i);
   const double *l = lsLagBlock(op, ind, i, A.data()) + (size_t)cmt * np;
   rxMemAssign(adjointSweep, lag, l, l + np);
   double ret = 0.0;
@@ -1717,7 +1717,7 @@ const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   if (rxAdjRecList::kindOf(whI) < 0 || c < 0 || c >= op->adjNbase || getDose(ind, raw) <= 0.0 ||
       isIgnoredDoseRecord(ind, raw)) return NULL;
   std::vector<double> A(rxEffNeq(ind, op), 0.0);
-  const rxReadAt rd(ind, i);
+  const rxDoseReadAt rd(ind, i);
   const double *l = lsLagBlock(op, ind, i, A.data()) + (size_t)c * np;
   const bool moved = std::any_of(l, l + np, [](double q) { return q != 0.0; });
   bool bad = false;
@@ -1928,7 +1928,7 @@ struct lsAdjEng {
   std::function<bool(int, int, bool)> isOff;
   std::function<void(double, const double *, std::vector<double> &)> jac;
   std::function<const double *(int)> F, L;
-  std::function<const double *(int, double, double, const double *)> tab;
+  std::function<const double *(int, double, double, const double *, bool)> tab;
   std::function<const double *(double, const double *)> tabAt;
   std::function<void(int, const std::function<void()> &)> during;
   std::function<double(int, int)> val;
@@ -2183,7 +2183,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
       if (!lsTakes(i, winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], t, sg, prev)) continue;
       fillY();
-      const rxReadAt rd(ind, jl.srcOf(i));   // (f() is read for this record)
+      const rxDoseReadAt rd(ind, jl.srcOf(i));   // (f() is read for this record)
       const rxAdjHistAt hs(ind, jl.historyOf(i));
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
@@ -2203,7 +2203,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // the stop of the F-only copy of a modeled-rate infusion (an eta in f()): a bolus f(T) amt at the stop (the start does nothing)
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase &&
-            !lsTanCmtIs(lsTanCmt, _cmt) && rxIiFOnly(getIi(ind, ind->ix[i]))) {
+            !lsTanCmtIs(lsTanCmt, _cmt) && rxIiFOnly(getIi(ind, ind->ix[i])) &&
+            !isIgnoredDoseRecord(ind, ind->ix[i])) {   // (cancelled with its infusion)
           double amt = getDoseM1(ind, ind->ix[i]);
           evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data()), ind->_newind});
           continue;
@@ -2242,7 +2243,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0) {
         // the stop-only copy of a fixed-rate window: a bolus of rate * D0 at the stop (the start does nothing)
         double dose = getDose(ind, ind->ix[i]);
-        if (dose < 0.0) {
+        if (dose < 0.0 && !isIgnoredDoseRecord(ind, ind->ix[i])) {
           double amt = -dose * rk4sFOnlyD0(ind, ind->ix[i]);
           evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data()), ind->_newind});
         }
@@ -2277,7 +2278,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase || _whI != 0 || _wh0 != EVID0_REGULAR) continue;
       double amt = getDose(ind, cur);
-      const rxReadAt rd(ind, cur);
+      const rxDoseReadAt rd(ind, cur);
       evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data()), 2});
     }
     for (lsAdjEv &E : evs) if (E.type == 6 && preOfRec(E.rec) != NULL) E.pre = preOfRec(E.rec)[E.cmt];
@@ -2577,7 +2578,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // the stop-only copies of fixed-rate windows (an eta in f()): the bolus at each stop moves with the stop, t_stop = t_on + F_src D0
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
-    if (isObs(ev) || !lsSsRec(lsTanCmt, ev)) continue;
+    if (isObs(ev) || !lsSsRec(lsTanCmt, ev) || isIgnoredDoseRecord(ind, ind->ix[i])) continue;
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     double ii = getIi(ind, ind->ix[i]);
     if (_cmt < 0 || _cmt >= nBase) continue;
@@ -2858,18 +2859,20 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const rxReadAt rd(ind, i);
     fn();
   };
-  eng.tab = [&](int i, double tLand, double t, const double *h) -> const double * {
+  eng.tab = [&](int i, double tLand, double t, const double *h, bool rhs) -> const double * {
     const int sg = segBy(tLand);
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
-    const rxReadAt rd(ind, i);
+    const rxReadAt at(ind, i);
     const rxAdjHistAt hs(ind, h);
+    if (rhs) return eng.tabAt(t, y0);
+    const rxDoseReadAt rd(ind, i);
     return eng.tabAt(t, y0);
   };
   std::vector<double> dfRec;
   eng.F = [&](int i) -> const double * {   // (of an entry of the record list: rxAdjRecList::read())
     if (op->adjDfOff < 0) return NULL;
-    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t, jl.historyOf(i)) + op->adjDfOff;
+    const double *q = eng.tab(jl.srcOf(i), jl.R[i].t, jl.R[i].t, jl.historyOf(i), false) + op->adjDfOff;
     rxMemAssign(adjointSweep, dfRec, q, q + (size_t)nBase * np);
     return dfRec.data();
   };
@@ -3141,7 +3144,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const lsAdjWin &W = lsWin[w];
       const double *y0 = LSg[W.seg].y0.data();
       lsEnv.cur = -1; lsEnter(W.seg);   // its segment's on flags and dose history
-      const rxReadAt rd(ind, W.rec);
+      const rxDoseReadAt rd(ind, W.rec);
       if (virt) { sp.eval(W.t, y0); sp.fill(lhs); }
       else {
         for (int q = 0; q < eff; ++q) A[q] = 0.0;
@@ -3168,7 +3171,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (lsAdjSeg &S : LSg) for (lsAdjEv &E : S.ev)
       if ((E.type == 0 || E.type == 5 || E.type == 6) && E.rec >= 0 && !jl.takes(E.rec)) {
         lsEnv.cur = -1; lsEnter((int)(&S - &LSg[0]));
-        const rxReadAt rd(ind, E.rec);
+        const rxDoseReadAt rd(ind, E.rec);
         if (E.type == 0) E.amtF = getAmt(ind, ind->id, E.cmt, E.amt, S.t0, S.y0.data());   // (its own dose history)
         E.amtFt = lsAdjDoseAmtFt(rx, ind, E.rec, E.cmt, E.amt, S.t0, S.y0.data(), &why);
       }
@@ -3666,7 +3669,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const int c = W.cmt, sOn = segAt(W.tOn), sOff = R_FINITE(W.tOff) ? segAt(W.tOff) : -1;
       if (sOn < 0) continue;   // it starts at the last record time: nothing after it
       lsJet F, L, M, Fa, Mi, R, d, tOn, tOff;
-      { const rxReadAt rd(ind, W.rec); sp.eval(W.tOn, LSg[sOn].y0.data(), true); }
+      { const rxDoseReadAt rd(ind, W.rec); sp.eval(W.tOn, LSg[sOn].y0.data(), true); }
       const double *H = sp.H2();
       if (!jetRead(0, c, H, F)) jetC(F, 1.0);
       if (!jetRead(1, c, H, L)) jetC(L, 0.0);

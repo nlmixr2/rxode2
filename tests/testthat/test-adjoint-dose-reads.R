@@ -94,6 +94,41 @@ rxTest({
     }
   })
 
+  test_that("a steady-state infusion reads f() with its record's covariate beside an observation of its time", {
+    .txt <- paste0(.drEl, "f(cent) <- exp(tF*WT)\n")
+    for (.s in 1:2) {
+      for (.d in c(0, 1)) {
+        .e <- data.frame(time = c(0, 1, 1, 0.4, 2, 4.5), evid = c(1, 1, 0, 0, 0, 0), amt = c(40, 27, 0, 0, 0, 0))
+        .e$rate <- c(0, if (.d == 0) 27 else 0, 0, 0, 0, 0)
+        .e$dur <- c(0, .d, 0, 0, 0, 0)
+        .e$ss <- c(0, .s, 0, 0, 0, 0)
+        .e$ii <- c(0, 3, 0, 0, 0, 0)
+        .e$WT <- c(1.268, 1.268, 1.168, 1.1, 1.1, 1.1)
+        .e$cmt <- "cent"
+        .e <- .e[order(.e$time), ]
+        .p <- c(tcl = -1, tF = -0.3)
+        .adjExpect(.txt, .e, .p, fwd = TRUE, covsInterpolation = "nocb")
+        .adjExpect(
+          paste0(.txt, "alag(cent) <- exp(tlag)"),
+          .e,
+          c(.p, tlag = -0.7),
+          fwd = TRUE,
+          covsInterpolation = "nocb"
+        )
+      }
+    }
+  })
+
+  test_that("a multiply at the time of an ss = 2 dose takes the state of the solve", {
+    .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)"
+    .ss <- et(time = 3, amt = 95, cmt = "cent", ii = 3, ss = 2)
+    .mu <- et(time = 3, amt = 1.57, evid = 6, cmt = "cent")
+    for (.l in list(list(.ss, .mu), list(.mu, .ss))) {
+      .e <- do.call(rbind, c(list(et(amt = 40, cmt = "cent")), .l)) |> et(c(1, 3, 4.5, 7))
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = -1, tF = -0.3)))
+    }
+  })
+
   test_that("a constant steady-state infusion lands with another covariate than that of its record", {
     .txt <- "d/dt(cent) <- -exp(tcl)*WT*cent\nalag(cent) <- exp(tlag)*WT"
     .e <- data.frame(time = c(0, 0.2, 1, 2.5, 4), evid = c(1, 0, 0, 0, 0), amt = 0, rate = c(25, 0, 0, 0, 0))

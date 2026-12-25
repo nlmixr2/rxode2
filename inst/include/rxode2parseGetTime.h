@@ -239,6 +239,15 @@ static inline int rxSsDoseRec(rx_solving_options_ind *ind, int raw) {
   return (wh0 >= EVID0_SS0 && wh0 <= EVID0_SS2) || wh0 == EVID0_SSINF ? raw : -1;
 }
 
+// Whether that dose (its record: rec) is an infusion with a duration, whose f() is read at its lagged start
+static inline int rxSsInfAtLag(rx_solving_options_ind *ind, int raw, int rec) {
+  int wh, cmt, wh100, whI, wh0, whIr;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  getWh(getEvid(ind, rec), &wh, &cmt, &wh100, &whIr, &wh0);
+  return whI == EVIDF_INF_DUR && (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) &&
+    !(ind->rx ? ind->rx : &rx_global)->doseAtRecord;
+}
+
 // The ind->idx a read at dose record `raw` uses: its sorted position, since a
 // covariate update reads ind->idx as one.  `raw` itself is that position only
 // while the records are in data order (at sort time); during the solve a lag

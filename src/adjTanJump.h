@@ -47,12 +47,12 @@
 //         switched off then.
 //         jac(t, y, J) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
 //         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
-//         record (NULL: no such block).  tab(i, tLand, t, h): all blocks (as lhs) at time t, with
+//         record (NULL: no such block).  tab(i, tLand, t, h, rhs): all blocks (as lhs) at time t, with
 // record i current, the state it lands on at tLand and the dose history h (NULL: the one after it).
 // tabAt(t, y): the same at (t, y), as record i of the last tab()
 // or
 // reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
-//         `lag`, adjLagRead.h.)
+//         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side, not for the dose's modifiers
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
 //   (iii) the input quadrature: val on the weights of a step, handed to quad()
@@ -613,7 +613,7 @@ struct rxAdjRecList {
   bool jump(int i, int raw, int c, int whI, bool none = false) {
     if ((whI != 0 && whI != EVIDF_REPLACE && whI != EVIDF_MULT) || (raw >= 0 && getIi(ind, raw) < 0.0)) return true;
     rxAdjRec &r = R[i];
-    const rxReadAt rd(ind, r.src);
+    const rxDoseReadAt rd(ind, r.src);
     const rxAdjHistAt hs(ind, history(r.hist));
     r.c = c; r.b = none ? 0.0 : getDose(ind, raw); r.lag = true; r.timesX = whI == EVIDF_MULT;
     r.g = whI == 0 ? 1.0 : whI == EVIDF_REPLACE ? 0.0 : getAmt(ind, ind->id, c, r.b, r.t, y.data());
@@ -772,7 +772,7 @@ struct rxAdjRecList {
                                    bool land, double tRead, bool own = false) {
     if (!(op->adjoint & 32) && op->ncov <= 0) return false;
     const int np = L.np, nT = c < L.ns ? L.nP : 0;
-    const double *lc = l + (size_t)c * np, *q = eng.tab(i, t, tRead, history(hist)), *r = rxAdjTimeF(op, q, c);
+    const double *lc = l + (size_t)c * np, *q = eng.tab(i, t, tRead, history(hist), false), *r = rxAdjTimeF(op, q, c);
     const double *set = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
     if (!land && set == NULL) return false;
     if (own) {
@@ -805,7 +805,8 @@ struct rxAdjRecList {
       if (moves(w.c, l) && !landRows(eng, w.rec, w.hist, w.t0, w.c, l, land, w.atLand, w.tRead))
         land.clear();
     }
-    const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist));   // (R and D are as the solve ran them: open())
+    // (R and D are as the solve ran them: open())
+    const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), false);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
     w.derivs(L, f, op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, w.kind == rxTanModDur) : NULL);
   }
@@ -848,7 +849,7 @@ struct rxAdjRecList {
   // it)
   template <class E> void rhsSmooth(E &eng, int i, const double *l) {
     if (!(op->adjoint & 32) || !etaMoves(R[i].c, l)) return;
-    const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t, NULL));
+    const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t, NULL, true));
     const char *w = r == NULL ? NULL : rxAdjTimeWhy(r, R[i].t, true);
     if (w != NULL) why = w;
   }

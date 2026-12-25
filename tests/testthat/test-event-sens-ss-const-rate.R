@@ -126,4 +126,40 @@ rxTest({
     .check("rate(depot) <- exp(tr)", c("tr", "ke"), .p2, .full(-1), 2)
     .check("dur(depot) <- exp(td)\nf(depot) <- exp(tf)", c("td", "tf"), .p2, .full(-2), 2)
   })
+
+  test_that("a constant steady-state infusion lands while its right-hand side moves in time: second order", {
+    .txt <- "cl <- exp(tcl + 0.3*WT)\nd/dt(cent) <- -cl*cent*(1 + cent/90)\nalag(cent) <- exp(tlag)"
+    .e <- data.frame(time = c(0, 2, 2.3, 2.9, 4, 6), evid = c(1, 1, 0, 0, 0, 0), amt = c(40, 0, 0, 0, 0, 0))
+    .e$rate <- c(0, 20, 0, 0, 0, 0)
+    .e$ss <- c(0, 1, 0, 0, 0, 0)
+    .e$WT <- c(0.5, 1, 1.4, 0.6, 1.8, 1)
+    .e$cmt <- "cent"
+    .q <- c(tcl = -1, tlag = -0.3)
+    .cs <- names(.q)
+    .m <- rxode2(.txt, calcSens = .cs, calcSens2 = .cs)
+    .s <- function(p) {
+      as.data.frame(rxSolve(
+        .m,
+        p,
+        .e,
+        covsInterpolation = "linear",
+        method = "dop853",
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12,
+        maxSS = 5000
+      ))
+    }
+    .s0 <- .s(.q)
+    for (.a in .cs) {
+      for (.b in .cs) {
+        .d <- .q * 0
+        .d[.b] <- 1e-3
+        .n <- paste0("rx__sens_cent_BY_", .a, "__")
+        .fd <- (8 * (.s(.q + .d)[[.n]] - .s(.q - .d)[[.n]]) - (.s(.q + 2 * .d)[[.n]] - .s(.q - 2 * .d)[[.n]])) / 0.012
+        expect_equal(.s0[[paste0("rx__sens_cent_BY_", .a, "_BY_", .b, "__")]], .fd, tolerance = 1e-7)
+      }
+    }
+  })
 })
