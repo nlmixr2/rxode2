@@ -1853,6 +1853,13 @@
 
 ### Solving
 
+- With `covsInterpolation = "midpoint"`, a record without a covariate value of
+  its own (an infusion's stop, an `addl` repeat) no longer changes the value at
+  its time inside an interval.  When a lagged dose's record fell at the middle
+  of an interval, `linCmt()` used a neighboring record's covariate for the
+  whole interval instead of the mean, and so did a fixed-step ODE method in the
+  stages at that time (#3096).
+
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,

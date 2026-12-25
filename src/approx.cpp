@@ -181,8 +181,9 @@ static inline const double *rxTteDvs(rx_solving_options_ind *ind) {
 static inline bool rxNoValueRec(const double *y, const double *dv, const int *ix, int i,
                                 int nOrig, const int *addl = NULL, bool naNoValue = false) {
   if (rxPushedRec(ix, i, nOrig)) return true;
-  // inside a step a linear covariate interpolates across any record without a
-  // value of its own (an infusion's stop, a row with NA), see rxNaNoValue()
+  // inside a step a linear or midpoint covariate interpolates across any record
+  // without a value of its own (an infusion's stop, a row with NA), see
+  // rxNaNoValue()
   if (naNoValue && rxIsNA(y[ix == NULL ? i : ix[i]])) return true;
   // an addl repeat (addl: ind->addlParent) whose covariates were not given has
   // no value of its own either: between records it is interpolated across
@@ -506,16 +507,25 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
   return t;
 }
 
+// The subject whose linCmt() interval is being advanced on this thread (NULL:
+// none), set with ind->ssTime, which then holds the interval's middle and not a
+// steady-state dose's time
+static thread_local const rx_solving_options_ind *rxLinCmtCovInd = NULL;
+extern "C" void rxLinCmtCovInterval(const rx_solving_options_ind *ind) {
+  rxLinCmtCovInd = ind;
+}
+
 // The addl repeats (ind->addlParent) that have no covariate values of their own
 // while the model is evaluated inside a step: the solver integrating toward a
-// record, or an adjoint method's step (both passes).  At the record itself,
-// f(), alag() and the dose read a repeat as addlCovAtTime says (NULL), as do
-// the output walk and a steady-state solve.  of: the subject whose records are
+// record, a linCmt() interval, or an adjoint method's step (both passes).  At
+// the record itself, f(), alag() and the dose read a repeat as addlCovAtTime
+// says (NULL), as do the output walk and a steady-state solve.  of: the subject whose records are
 // read (a resampled covariate's donor), ind by default.  cvodesadj (221),
 // liblsodaadj (202) and abs (208) mark no step in their backward pass, so they
 // keep reading the repeat in both passes.
 static inline bool rxCovInStep(rx_solving_options_ind *ind, rx_solving_options *op) {
-  if (ind->inLhs || !ISNA(ind->ssTime)) return false;
+  if (ind->inLhs) return false;
+  if (!ISNA(ind->ssTime)) return rxLinCmtCovInd == ind;
   if (op->stiff == 202 || op->stiff == 208 || op->stiff == 221) return false;
   return rxIntegratingToRecord(ind) || (op->stiff >= 200 && rxAdjStepT0 != rxAdjStepT1);
 }
@@ -524,13 +534,15 @@ static inline const int *rxAddlNoValue(rx_solving_options_ind *ind, rx_solving_o
   return rxCovInStep(ind, op) ? (of == NULL ? ind : of)->addlParent : NULL;
 }
 
-// Whether a linear covariate interpolates across every record without a value
-// of its own (NA, eg an infusion's stop): inside a step (rxCovInStep()), as it
-// already does between records, so the value at such a record's time is the
-// one on either side of it rather than a fill from the previous record.
+// Whether a linear or midpoint covariate interpolates across every record
+// without a value of its own (NA, eg an infusion's stop): inside a step
+// (rxCovInStep()), as it already does between records, so the value at such a
+// record's time is the one on either side of it rather than a fill from a
+// neighboring record.  A lagged dose's stop keeps its data time, which can
+// fall inside an interval, even at its middle (#3096).
 static inline bool rxNaNoValue(int is_locf, rx_solving_options_ind *ind,
                                rx_solving_options *op) {
-  return is_locf == 0 && rxCovInStep(ind, op);
+  return (is_locf == 0 || is_locf == 3) && rxCovInStep(ind, op);
 }
 
 // Covariate k of a sampled subject just before (side < 0) or just after
