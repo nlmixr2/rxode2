@@ -1312,6 +1312,8 @@ static void rksTableauT54(rksTableau &T) {
   T.A[3*s+0]=a41;
   T.A[4*s+0]=a51;
   T.A[5*s+0]=a61;
+  // stage 7, of the error estimate only: f at the step's end
+  T.A[6*s+0]=b1; T.A[6*s+1]=b2; T.A[6*s+2]=b3; T.A[6*s+3]=b4; T.A[6*s+4]=b5; T.A[6*s+5]=b6;
   for (int i=0;i<s;++i){double cs=0;for(int j=0;j<i;++j)cs+=T.A[i*s+j];T.c[i]=cs;}
   T.b[0]=b1;
   T.b[1]=b2;
