@@ -114,12 +114,13 @@ void rxStepRecAccept(void *h, double t, double dt) {
   r->t0.push_back(t); r->h.push_back(dt);
 }
 void rxStepRecSegBegin(void *h, double x0, const double *y, int n) {
+  if (h == NULL) return;
   rxStepRec *r = (rxStepRec *)h; r->sx0 = x0; r->sn0 = r->nStep();
   rxMemAssign(adjointSweep, r->sy0, y, y + n);
 }
 void rxStepRecSegEnd(void *h, double x1, const double *y, int n, int ok) {
   rxStepRec *r = (rxStepRec *)h;
-  if (r->bad) return;   // (not kept: the segments' states stop growing too)
+  if (r == NULL || r->bad) return;   // (not kept: the segments' states stop growing too)
   if (!ok || (r->ny != 0 && r->ny != n) || (int)r->sy0.size() != n) { r->bad = true; return; }
   r->ny = n;
   r->seg.push_back({r->sx0, x1, r->sn0, r->nStep()});

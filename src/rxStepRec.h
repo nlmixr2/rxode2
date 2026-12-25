@@ -9,7 +9,8 @@
    The solve is cut in segments, one per call of the solver over [x0, x1] (events lie between them): seg[j] says which
    steps (n0 .. n1 - 1) it took and yEnd[j * ny ..] is the state at x1.  A solver hook is: rxStepRecHandle() once
    per call, rxStepRecTrial(h) for the stage buffer of a trial, rxStepRecAccept(h, t, h) when the step is accepted (a
-   rejected trial writes nothing that survives), rxStepRecSegBegin / rxStepRecSegEnd around each call. */
+   rejected trial writes nothing that survives), rxStepRecSegBegin / rxStepRecSegEnd around each call (a NULL handle, no
+   record is open: nothing). */
 #ifndef RX_STEP_REC_H
 #define RX_STEP_REC_H
 #include <stddef.h>

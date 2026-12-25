@@ -17,7 +17,6 @@
 
 #include "ode_nonautonomous.h"
 #include "rxStepRec.h"
-#include "../inst/include/rxMemAlloc.h"
 
 // the solvers that write their accepted steps for the adjoint (rxStepRec.h)
 template <class OdeSolver>
@@ -36,7 +35,6 @@ class RxImplicit : public OdeSolver {
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
     void                   *rec_ = nullptr;   // the step record open on this thread (rxStepRec.h), if any
-    std::vector<double>     y0_;              // ... and the recorded states at the start of a step
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -53,17 +51,13 @@ public:
         this->set_sol(yp);
     }
 
-    // the accepted steps of this call go to the open step record as one segment; no record is open: nothing happens
+    // the accepted steps of this call go to the open step record, if there is one, as one segment
     void rec_begin(double x0, const double *y) {
-        rec_ = rxImplicitRec<OdeSolver> ? rxStepRecHandle() : nullptr;
-        if (rec_ == nullptr) return;
-        int nq = 0;
-        rxStepRecTrial(rec_, &nq);
-        rxMemResize(adjointSweep, y0_, (size_t)nq);
+        if (rxImplicitRec<OdeSolver>) rec_ = rxStepRecHandle();
         rxStepRecSegBegin(rec_, x0, y, (int)this->neq_);
     }
     void rec_end(double x1, const double *y) {
-        if (rec_ != nullptr) rxStepRecSegEnd(rec_, x1, y, (int)this->neq_, ind_->err == 0 && ind_->rc[0] >= 0);
+        rxStepRecSegEnd(rec_, x1, y, (int)this->neq_, ind_->err == 0 && ind_->rc[0] >= 0);
     }
 
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
@@ -88,11 +82,11 @@ public:
     // a step (the solver takes every step it tries) and its stage states, as the Newton solve left them
     void step_recorded(double dt) {
         const double t0 = this->t_;
-        std::copy(this->sol_, this->sol_ + y0_.size(), y0_.begin());
-        OdeSolver::step_(dt);
         int nq = 0;
         double *stages = rxStepRecTrial(rec_, &nq);
-        this->stage_states(y0_.data(), dt, y0_.size(), stages);
+        std::copy(this->sol_, this->sol_ + nq, stages);
+        OdeSolver::step_(dt);
+        this->stage_states(dt, nq, stages);
         rxStepRecAccept(rec_, t0, dt);
     }
 
@@ -196,12 +190,6 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     solver.rec_end(xout, yp);
 }
 
-// the kept step record of this subject's solve, for a solver that writes one
-template <class OdeSolver>
-static inline bool implicit_rec_open(rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind, int eff) {
-    return rxImplicitRec<OdeSolver> && rxStepRecOpen(rx, op, ind, eff, 3, RX_STEP_REC_RADAU5);
-}
-
 template <class OdeSolver>
 static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                              t_dydt c_dydt, t_update_inis u_inis, const char *err_msg) {
@@ -219,7 +207,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     int localBadSolve = 0;
 
     if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
-    const bool stepRec = implicit_rec_open<OdeSolver>(rx, op, ind, eff);
+    if (rxImplicitRec<OdeSolver>) rxStepRecOpen(rx, op, ind, eff, RX_STEP_REC_RADAU5);
     const rxStepRecScope stepRecScope(solveid);
 
     double xp = getAllTimes(ind, 0);
@@ -288,7 +276,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         rxNewindAfterRecord(ind, i);
         ind->solvedIdx = i;
     }
-    rxStepRecClose(stepRec, solveid, ind, localBadSolve);
+    rxStepRecClose(solveid, ind, localBadSolve);
     ind->solveTime += rxSolveClock() - t0;
 }
 
