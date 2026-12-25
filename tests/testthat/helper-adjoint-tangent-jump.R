@@ -104,8 +104,9 @@
 }
 # ok = 0 and the reason is printed, never a value
 .tjDeclined <- function(..., why) {
+  .silent <- .rxGetSilent()
   rxSetSilentErr(0L)
-  on.exit(rxSetSilentErr(1L))
+  on.exit(rxSetSilentErr(.silent))
   .o <- utils::capture.output(.r <- .tjBoth(...))
   expect_equal(as.integer(.r$ok), 0L)
   expect_true(all(is.na(.r$grad)))
