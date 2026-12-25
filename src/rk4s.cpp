@@ -8141,7 +8141,7 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
 
 static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step keeper of this subject's solve
 
-// The system an adaptive explicit method steps: the nAll states and, for a recorded solve, comp's sensitivity after them
+// The system an adaptive explicit method steps: the nAll states and, for a recorded solve, comp's sensitivity
 struct rksStepSys {
   t_dydt dydt; int *neq; int nAll; rxAdjComp *comp;
   int size() const { return nAll + (comp != NULL ? comp->n : 0); }

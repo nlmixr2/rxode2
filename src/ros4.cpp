@@ -301,7 +301,8 @@ struct ros4CompStepper : rxRosenbrock4 {
     for (int i = 0; i < nAll; ++i) xerr[i] *= sy;
     for (int i = 0; i < C->n; ++i) {
       const int q = nAll + i;
-      const double m = std::max(std::fabs(x[q]), std::fabs(xout[q])), my = std::max(std::fabs(x[i]), std::fabs(xout[i]));
+      const double m = std::max(std::fabs(x[q]), std::fabs(xout[q]));
+      const double my = std::max(std::fabs(x[i]), std::fabs(xout[i]));
       xerr[q] *= sd * (atol + rtol * m) / C->scale(rtol, m, my);
     }
   }
