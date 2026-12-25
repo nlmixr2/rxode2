@@ -462,6 +462,7 @@ struct lsAdjProbe {
   double doseMax = 1.0;                     // the subject's largest dose: the scale of a sensitivity to f()
   int n = 0; _lsoda_f f = NULL; void *data = NULL;
   std::vector<double> z, zs, rtol, atol;
+  double atolD = 0.0;
   struct lsoda_context_t ctx = {}; struct lsoda_opt_t opt = {};
   lsAdjProbe() {}
   lsAdjProbe(const lsAdjProbe &) = delete;
@@ -476,7 +477,12 @@ static int lsAdjProbeRhs(double t, double *z, double *dz, void *data) {
   for (int i = 0; i < n; ++i) P.zs[i] = z[i] + z[n + i];
   P.f(t, P.zs.data(), dz + n, P.data);
   P.f(t, z, dz, P.data);   // (last: what the model leaves in the subject is of the solution)
-  for (int i = 0; i < n; ++i) { dz[n + i] -= dz[i]; if (!R_FINITE(dz[n + i])) dz[n + i] = 0.0; }
+  for (int i = 0; i < n; ++i) {
+    dz[n + i] -= dz[i];
+    if (!R_FINITE(dz[n + i])) dz[n + i] = 0.0;
+    // (a difference is not resolved below the rounding error of what it is the difference of)
+    P.atol[(size_t)n + i] = std::max(P.atolD, 16.0 * DBL_EPSILON * fabs(z[i]));
+  }
   return 0;
 }
 
@@ -490,8 +496,7 @@ static bool lsAdjProbeStart(lsAdjProbe &P, struct lsoda_context_t *ctx, const do
   rxMemAssign(adjointSweep, P.atol, ctx->opt->atol, ctx->opt->atol + n);
   rxMemResize(adjointSweep, P.rtol, (size_t)2 * n);
   rxMemResize(adjointSweep, P.atol, (size_t)2 * n);
-  double dMax = 0.0, yMax = 0.0;
-  for (int i = 0; i < n; ++i) yMax = std::max(yMax, fabs(y[i]));
+  double dMax = 0.0, aMin = R_PosInf;
   for (int c : rest) {
     // (unequal displacements: an equal one of coupled states can itself be at rest)
     const double w = 1.0 + 0.3 * fmod(0.618 * (c + 1), 1.0);
@@ -499,11 +504,12 @@ static bool lsAdjProbeStart(lsAdjProbe &P, struct lsoda_context_t *ctx, const do
     P.z[(size_t)n + c] = d;
     dMax = std::max(dMax, d);
   }
-  // d is a difference of right-hand sides: not resolved below their rounding error
-  const double noise = 16.0 * DBL_EPSILON * yMax;
+  // the tolerances of a sensitivity of the size of the dose, scaled to d
+  for (int c : rest) aMin = std::min(aMin, P.atol[c]);
+  P.atolD = std::max(aMin * dMax / P.doseMax, DBL_MIN / DBL_EPSILON);
   for (int i = 0; i < n; ++i) {
     P.rtol[(size_t)n + i] = std::max(P.rtol[i], 100.0 * DBL_EPSILON);
-    P.atol[(size_t)n + i] = std::max(P.atol[i] * dMax / P.doseMax, noise);
+    P.atol[(size_t)n + i] = std::max(P.atolD, 16.0 * DBL_EPSILON * fabs(y[i]));
   }
   if (P.ctx.common != NULL) { lsoda_free(&P.ctx); P.ctx.common = NULL; }
   P.ctx.function = lsAdjProbeRhs; P.ctx.data = &P; P.ctx.neq = 2 * n; P.ctx.state = 1; P.ctx.error = NULL;
@@ -2695,6 +2701,13 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   bool prBad = false;
   std::vector<int> lsUns;
   double lsXexMin = 0.0;   // the most negative h J_cc over the steps transposed as executed (the check's gate)
+  rxAdjVec dx0V;                                   // parameter-dependent initial conditions
+  rk4sIniDx0(op, ind, cSub, LSg[0].t0, eff, nBase, np, dx0V);
+  const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  if (T.probe == NULL && !lsForce && np > 0 && op->numLin == 0 && !op->hasDelay && rxTteN() == 0) {
+    lsAdjRestFind(T, ind, nBase, np, ind->rtol2 != NULL ? ind->rtol2 : opt.rtol, dx0P, evalJ, lsEnter, probe);
+    if (probe.found) return;
+  }
   if (!lsSeeded && !lsForce) {
     std::vector<double> grow(nBase, 0.0);
     bool unstable = false;
@@ -2744,13 +2757,6 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   };
   rxAdjVec dF1;                                     // first-record bolus dF/dp (newind = 1)
   rxAdjVec dlE;                                     // a bolus's dlag/dp at its own record
-  rxAdjVec dx0V;                                   // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, LSg[0].t0, eff, nBase, np, dx0V);
-  const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
-  if (T.probe == NULL && !lsForce && np > 0 && op->numLin == 0 && !op->hasDelay && rxTteN() == 0) {
-    lsAdjRestFind(T, ind, nBase, np, ind->rtol2 != NULL ? ind->rtol2 : opt.rtol, dx0P, evalJ, lsEnter, probe);
-    if (probe.found) return;
-  }
   // ss=1 steady-state IC term (built below, before any sweep runs)
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   // The segment the ss=1 steady state opened: 0 when it starts the window; an
