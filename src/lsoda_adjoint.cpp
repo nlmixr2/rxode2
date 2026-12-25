@@ -350,7 +350,11 @@ extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m) {
   if (!T.active) return;
   // An Adams step is limited to its stability region by at least this estimate (and the stiff method starts by it):
   // lsoda's own comes from the passes' differences and is lost near an equilibrium
-  if (T.lip > 0.0 && _rxC(meth) == 1 && _rxC(pdest) < T.lip) _rxC(pdest) = T.lip;
+  // (both: a pass that converges at rounding level leaves pdlast, which the limits read, as it was)
+  if (T.lip > 0.0 && _rxC(meth) == 1) {
+    if (_rxC(pdest) < T.lip) _rxC(pdest) = T.lip;
+    if (_rxC(pdlast) < T.lip) _rxC(pdlast) = T.lip;
+  }
   if (!T.passes) return;   // only a seeded solve (or the debugging switch) reverses the executed passes
   if (m == 0) { T.curN = 0; T.curMiter = _rxC(miter); rxMemResize(adjointSweep, T.itArena, T.itCommitted); }
   T.itArena.insert(T.itArena.end(), y + 1, y + 1 + T.nbase);
@@ -2521,10 +2525,12 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   // on return.  A subject with no switched-off compartment keeps the on flags as the solve ended.
   struct LsEnv {
     rx_solving_options_ind *i; int nb, nc; std::vector<int> on0; std::vector<double> d0; int cur = -1;
-    ~LsEnv() {
+    void back() {
       for (int c = 0; c < nb && !on0.empty(); ++c) i->on[c] = on0[c];
       if (!d0.empty()) lsAdjDoseSet(i, nc, d0.data());
+      cur = -1;
     }
+    ~LsEnv() { back(); }
   } lsEnv;
   lsEnv.i = ind; lsEnv.nb = nBase;
   lsEnv.nc = lsAdjNc(ind, op);
@@ -2729,8 +2735,11 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   rk4sIniDx0(op, ind, cSub, LSg[0].t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   if (T.probe == NULL && !lsForce && np > 0 && op->numLin == 0 && !op->hasDelay && rxTteN() == 0) {
+    const std::vector<int> onv0 = sp.onv;
     lsAdjRestFind(T, ind, nBase, np, ind->rtol2 != NULL ? ind->rtol2 : opt.rtol, dx0P, evalJ, lsEnter, probe);
     if (probe.found) return;
+    // the subject as the solve left it, no segment's
+    lsEnv.back(); lsOnV = NULL; sp.setOn(NULL); sp.onv = onv0;
   }
   if (!lsSeeded && !lsForce) {
     std::vector<double> grow(nBase, 0.0);
