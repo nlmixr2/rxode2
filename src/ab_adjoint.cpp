@@ -260,7 +260,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // delay(): the stages of each step (an RK4 step's four, recomputed as the forward ran them; an AB step's one,
   // its history point), for rk4s_dde's exact transpose through the recorded history
   std::vector<double> ddeA(eff, 0.0);
-  std::vector<rk4s_dose> ddeDoses;   // the boluses, for a parameter-dependent delay's dose jump
+  std::vector<rk4s_dose> ddeDoses;   // the doses, for a parameter-dependent delay's dose jump
   std::vector<double> rkY;           // the stage states of the RK4 steps, 4 per step
   std::vector<size_t> rkOff;         // step -> its stages in rkY (SIZE_MAX: an AB step)
   if (op->hasDelay && drec.nStep() == abAdjSteps.size()) {
@@ -303,23 +303,12 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
                   [&](size_t n) { return rkOff[n] == SIZE_MAX ? 1 : 4; },
                   [&](size_t n, int i) { return rkOff[n] == SIZE_MAX ? 0.0 : rkC[i]; },
                   [&](size_t n, int i) { return (const double *)&drec.a[drec.aOff[n] + (size_t)i * nBase]; });
-    if (dde.hasDtau || dde.dlagOff >= 0) {   // each bolus that opens a call, its F*amt read after the call's events
-      std::vector<double> _y(eff, 0.0);
-      for (size_t c = 0; c < nCalls; ++c) {
-        cx.apply(abAdjCalls[c].cx);
-        for (int b = 0; b < nBase; ++b) _y[b] = callY[c][b];
-        for (int i = 0; i < ind->n_all_times; ++i) {
-          int e = getEvid(ind, ind->ix[i]);
-          if (isObs(e) || !isDose(e) || fabs(ind->timeThread[ind->ix[i]] - abAdjCalls[c].t0) > 1e-9) continue;
-          int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI != 0 || _wh0 != EVID0_REGULAR || _cmt < 0 || _cmt >= nBase) continue;
-          rk4s_dose d; d.step = abAdjCalls[c].stepBegin; d.cmt = _cmt; d.type = 0; d.idx = i;
-          d.amt = getDose(ind, ind->ix[i]);
-          d.amtF = getAmt(ind, ind->id, _cmt, d.amt, abAdjCalls[c].t0, _y.data());
-          ddeDoses.push_back(d);
-        }
-      }
-      cx.restore();
+    // the jump of each bolus, replace and multiply that opens a call, for its delayed arrival
+    for (size_t c = 0; (dde.hasDtau || dde.dlagOff >= 0) && c < nCalls; ++c) for (const abJump &E : callEv[c]) {
+      if (E.type != 0 && E.type != 5 && E.type != 6) continue;
+      rk4s_dose d; d.step = abAdjCalls[c].stepBegin; d.cmt = E.cmt; d.type = E.type; d.idx = E.rec;
+      d.jy = E.xp.empty() ? E.amtF : E.xp[E.cmt] - E.xm[E.cmt];
+      ddeDoses.push_back(d);
     }
   }
   std::vector<double> ddeV(nBase), ddeW(nBase);
