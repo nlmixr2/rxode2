@@ -41,9 +41,9 @@ history lookups and the steps land on the delay breakpoints;
 the state sits at an equilibrium while its sensitivity does not (eg a dose
 with \code{f() = 0}, or an \code{ss = 1} infusion whose duration is a multiple of \code{ii},
 with \code{f()}), the error control does not see the sensitivity either:
-\code{"liblsodaadj"} solves such a subject a second time with steps that a small
-displacement of the state controls, and \code{"dop853s"} needs a finite \code{hmax};
-\code{"ros4s"} and \code{"radauiia5s"} are not affected.
+the methods with an error test (\code{"liblsodaadj"}, \code{"ros4s"}, \code{"dop853s"}, ...)
+solve such a subject a second time with steps that a small displacement of
+the state controls.
 }
 \examples{
 \donttest{
