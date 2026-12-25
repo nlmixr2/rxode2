@@ -684,6 +684,22 @@ rxTest({
     }
   })
 
+  test_that("a classic record under equations that read the time", {
+    .h <- .adjPairsHarness(c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))*(1 + 0.2*cos(0.5*t)*exp(ecl))"
+    ))
+    .M <- .h$.mk("alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl)", third = FALSE)
+    .o <- c(1, 4, 6, 8)
+    for (.s in c(210, 220)) {
+      .e <- data.frame(time = c(3, .o), evid = c(.s, rep(0, 4)), amt = c(40, rep(0, 4)), ii = c(5, rep(0, 4)))
+      .e <- .e[order(.e$time), ]
+      .e$cmt <- "central"
+      .expectPairs(.h$.run(.M, .p3[1, ], .e, fd = TRUE), 1e-7)
+      .expectPairs(.h$.run(.M, .p3[1, ], .e, fd = TRUE, method = "dop853s"), 1e-7)
+    }
+  })
+
   test_that("an initial value that reads a covariate: the value the solve's search starts from", {
     .fb <- c(
       depot = "-exp(tka+eka)*depot",

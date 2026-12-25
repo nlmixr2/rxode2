@@ -598,12 +598,17 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     }
   }
   // the state y that the record leaves without the term of the lag, F and J there
-  void unshift(int i, const double *F, const Off &off, const Row &eachJ, std::vector<double> &y) const override {
+  void unshift(int i, const double *F, const double *H, const Off &off, const Row &eachJ,
+               std::vector<double> &y) const override {
     if (!on(i)) return;
     const rxAdjJet &L = R[i].tau;
     std::vector<double> z2(nb, 0.0);
     for (int v = 0; v < nb; ++v) if (!off(own[own[v]]))
       eachJ(v, [&](int j, double d) { if (j < nb) z2[v] += d * F[j]; });
+    for (int e = pr.eM[9]; e < pr.eM[10]; ++e) {   // (f_t: timeRows())
+      const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - 9 * RXADJ_MSTEP;
+      if (j % (n + 3) == n + 2 && !off(own[own[j / (n + 3)]])) z2[j / (n + 3)] += H[q[3]];
+    }
     for (int a = 0; a < nd; ++a) for (int v = 0; v < nb; ++v)
       if (own[v] == v && tan(a, v) >= 0) y[tan(a, v)] += F[v] * g(L, a);
     for (const Tan2 &z : tan2) {

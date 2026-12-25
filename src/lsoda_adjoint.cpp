@@ -3161,6 +3161,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       sp.eval(t, y.data());
       rxMemAssign(adjointSweep, J, sp.J(), sp.J() + sp.nJ);
     }
+    const double *hessAt(double t, const std::vector<double> &y) { sp.eval(t, y.data(), true); return sp.H2(); }
   };
   // builds the record R of the steady state in the _lsSs* handoff (and ss time), the period starting at ssY0; false:
   // refused.  A constant infusion has the term -J^-T at its state, else the steady state is the fixed point of one
@@ -5273,8 +5274,9 @@ struct rk4sPairRows : rk4sPairs {
   void forward(int i, const Off &off, const Row &row, std::vector<double> &y, double sc) const override {
     rule.forward(i, off, row, y, sc);
   }
-  void unshift(int i, const double *F, const Off &off, const Row &row, std::vector<double> &y) const override {
-    rule.unshift(i, F, off, row, y);
+  void unshift(int i, const double *F, const double *H, const Off &off, const Row &row,
+               std::vector<double> &y) const override {
+    rule.unshift(i, F, H, off, row, y);
   }
   void start(rk4sTanEng &E) override { rule.read(E); }
   const char *why() const override { return rule.bad; }

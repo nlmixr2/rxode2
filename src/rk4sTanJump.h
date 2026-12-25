@@ -362,6 +362,7 @@ struct rk4sTanEng : rk4sTan {
     rk4s_eval_jac(cSub, t, y.data(), nBase, np, op->adjFxOff, op->adjFpOff, a.data(), eff, ind, &J[0],
                   &J[(size_t)nBase * nBase]);
   }
+  const double *hessAt(double t, const std::vector<double> &y) { return pairs->eval(t, y.data()); }
   rxAdjPairs::Row rowsOf(const std::vector<double> &J) const {
     return [this, &J](int s, const std::function<void(int, double)> &fn) { eachJ(J, s, fn); };
   }

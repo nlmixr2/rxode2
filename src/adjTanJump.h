@@ -402,7 +402,9 @@ struct rxAdjPairs {
   virtual void rates(const rxAdjPer &P, int k, double *rate) const = 0;
   virtual void input(int q, int k, double *rate) const = 0;   // k times the infusion q
   virtual void forward(int i, const Off &off, const Row &row, std::vector<double> &y, double sc = 1.0) const = 0;
-  virtual void unshift(int i, const double *F, const Off &off, const Row &row, std::vector<double> &y) const = 0;
+  // (H: the companion's second derivatives there, for the change of the right-hand side in time)
+  virtual void unshift(int i, const double *F, const double *H, const Off &off, const Row &row,
+                       std::vector<double> &y) const = 0;
 };
 
 struct rxAdjRecList {

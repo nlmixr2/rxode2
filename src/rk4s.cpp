@@ -10010,7 +10010,8 @@ struct rxAdjPerRec {
     for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
     if (jl.pairs == NULL && jl.L.nP == 0) return;
     E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0;
-    if (jl.pairs != NULL) jl.pairs->unshift(per.sh >= 0 ? per.sh : per.out, sh.f.data(), off, E.rowsOf(sh.J0), y);
+    if (jl.pairs != NULL) jl.pairs->unshift(per.sh >= 0 ? per.sh : per.out, sh.f.data(), E.hessAt(sh.t, sh.y), off,
+                                            E.rowsOf(sh.J0), y);
     else jl.perUnshift(per, sh.f.data(), y.data());
   }
   // the entry v at time t (e.step and e.t are set), on y; rhs(y, f): the right-hand side with the rates before it
