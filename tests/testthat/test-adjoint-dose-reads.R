@@ -107,11 +107,12 @@ rxTest({
         .e$cmt <- "cent"
         .e <- .e[order(.e$time), ]
         .p <- c(tcl = 0.5, tF = -0.3)
-        .adjExpect(.txt, .e, .p, fwd = TRUE, covsInterpolation = "nocb")
+        .adjExpect(.txt, .e, .p, .drM[1:2], fwd = TRUE, covsInterpolation = "nocb")
         .adjExpect(
           paste0(.txt, "alag(cent) <- exp(tlag)"),
           .e,
           c(.p, tlag = -0.7),
+          .drM[1:2],
           fwd = TRUE,
           covsInterpolation = "nocb"
         )
@@ -140,10 +141,10 @@ rxTest({
       et(amt = 40, time = 5, cmt = "cent", rate = 20) |>
       et(.drObs + 0.1)
     .p <- c(tka = 0.2, tcl = -1, tF = -0.3, tlag = -0.7)
-    .adjExpect(paste0(.b, "f(cent) <- exp(tF - 0.02*tfirst())"), .e, .p, fwd = TRUE)
-    .adjExpect(paste0(.b, "f(cent) <- exp(tF)*(1 + 0.05*tafd())"), .e, .p, fwd = TRUE)
+    .adjExpect(paste0(.b, "f(cent) <- exp(tF - 0.02*tfirst())"), .e, .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "f(cent) <- exp(tF)*(1 + 0.05*tafd())"), .e, .p, .drM[1:2], fwd = TRUE)
     .e <- et(amt = 50, cmt = "depot") |> et(amt = 60, time = 3, cmt = "cent", rate = -1) |> et(.drObs + 0.1)
-    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst())"), .e, .p, fwd = TRUE)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst())"), .e, .p, .drM[1:2], fwd = TRUE)
   })
 
   test_that("a multiply at the time of an ss = 2 dose takes the state of the solve", {
@@ -152,7 +153,7 @@ rxTest({
     .mu <- et(time = 3, amt = 1.57, evid = 6, cmt = "cent")
     for (.l in list(list(.ss, .mu), list(.mu, .ss))) {
       .e <- do.call(rbind, c(list(et(amt = 40, cmt = "cent")), .l)) |> et(c(1, 3, 4.5, 7))
-      suppressWarnings(.adjExpect(.txt, .e, c(tcl = 0.5, tF = -0.3)))
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = 0.5, tF = -0.3), .drM[1:2]))
     }
   })
 
