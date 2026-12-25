@@ -410,8 +410,8 @@ rxSparseRich <- function(x, sparse = 4) {
 #'
 #' @param data data frame, event table or list of columns. The columns `EVID`, `MDV`,
 #'   `TIME`, `DV`, `AMT`, `RATE`, `DUR`, `SS`, `II` and `CMT` are read, in any
-#'   case and whichever are present.  As in `etTrans()`, `MDV` stands in for a
-#'   missing `EVID` column.
+#'   case and whichever are present.  As in `etTrans()`, `MDV`, or else a
+#'   deSolve-style `METHOD`, stands in for a missing `EVID` column.
 #' @return integer vector, one per record: 0 only for a record `etTrans()`
 #'   keeps as an observation (one with `MDV` 1, a negative `CMT`, or neither a
 #'   `DV` nor an amount is 2), 1 for a dose, `NA` for a record without a

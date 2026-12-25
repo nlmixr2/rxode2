@@ -93,7 +93,8 @@ static inline bool etRateDurIsDose(double x) {
 // by etTrans() and etTransEvid(), so the two cannot disagree.
 struct etRecordCols {
   // hasEvid: an EVID column, or an MDV one standing in for it (evidIsMDV)
-  bool hasEvid = false, evidIsMDV = false, hasMdv = false, hasDv = false,
+  // hasMethod: the EVID of a deSolve-style METHOD column, used without either
+  bool hasEvid = false, evidIsMDV = false, hasMethod = false, hasMdv = false, hasDv = false,
     hasAmt = false, hasRate = false, hasDur = false, hasSs = false,
     hasIi = false, hasCmt = false;
   IntegerVector evid, mdv, ss, cmt;
@@ -150,7 +151,9 @@ struct etRecordCols {
   // the EVID a record is read as: 0 only for an observation, 1 for a dose
   int read(int i) const {
     int ev;
-    if (!hasEvid) {
+    if (hasMethod) {
+      ev = IntegerVector::is_na(evid[i]) ? 0 : evid[i];
+    } else if (!hasEvid) {
       ev = plainObs(i) ? 0 : 1;
     } else {
       ev = (obsAmtDose(i) || mdvNaDose(i)) ? 1 : (mdvNaNoDose(i) ? 2 : evid[i]);
@@ -874,17 +877,22 @@ RObject etTransEvidIsObs(SEXP isObsSexp) {
   return R_NilValue;
 }
 
-// The numeric column `name` (any case) of `data`, or -1 when it has none
+// The numeric column `name` of `data`, in any case but the exact name first, or
+// -1 when it has none
 static int etRecordCol(const List &data, const CharacterVector &nm, const char *name,
                        const char *msg) {
-  for (int j = 0; j < nm.size(); ++j) {
+  int ret = -1;
+  for (int j = nm.size(); j--;) {
     std::string cur = as<std::string>(nm[j]);
+    if (cur == name) {
+      ret = j;
+      break;
+    }
     std::transform(cur.begin(), cur.end(), cur.begin(), ::tolower);
-    if (cur != name) continue;
-    if (msg != NULL && !rxIsNumIntLgl(data[j])) stop("%s", msg);
-    return j;
+    if (cur == name) ret = j;
   }
-  return -1;
+  if (ret != -1 && msg != NULL && !rxIsNumIntLgl(data[ret])) stop("%s", msg);
+  return ret;
 }
 
 // 1 for a compartment, -1 for one turned off (a negative or "-name" CMT)
@@ -925,6 +933,9 @@ IntegerVector etTransEvid_(List data) {
     if (!rxIsNumIntLgl(data[j])) stop(_("missing DV ('mdv') needs to be an integer"));
     recs.hasEvid = recs.evidIsMDV = true;
     recs.evid = as<IntegerVector>(data[j]);
+  } else if ((j = etRecordCol(data, nm, "method", NULL)) != -1) {
+    recs.hasMethod = true;
+    recs.evid = convertMethod(data[j]);
   }
   // the other names etTrans() takes for 'amt' and 'cmt' when there is no such column
   const char *amtMsg = _("amount ('amt') needs to be a number");

@@ -88,6 +88,12 @@ rxTest({
     expect_identical(etTransEvid(list(DOSE = c(100, 0), DV = c(NA, 1))), c(1L, 0L))
     expect_identical(etTransEvid(list(EVID = 0, STATE = "-center")), 2L)
     expect_identical(etTransEvid(list(EVID = c(0, 0), TIME = c("08:30", NA))), c(0L, NA))
+    # an exact 'cmt' comes before other cases
+    expect_identical(etTransEvid(list(CMT = 2, cmt = -2, EVID = 0)), 2L)
+    expect_identical(etTransEvid(list(cmt = 2, CMT = -2, EVID = 0)), 0L)
+    # deSolve events
+    .ds <- data.frame(var = "center", time = 1:3, value = c(0, 2, 0), method = c("rep", "mult", "add"))
+    expect_identical(etTransEvid(.ds), c(5L, 6L, 1L))
     # an event table, also one too long to keep its columns in the data frame
     .et <- rxode2::et(rxode2::et(amt = 100), seq(0, 2000))
     expect_identical(table(etTransEvid(.et)), table(rep(0:1, c(2001, 1))))
