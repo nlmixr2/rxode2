@@ -8115,28 +8115,22 @@ static inline double rk4sSsDoseT(const rk4s_rec &R) {
   return ISNA(R.ssT) ? (R.t0.empty() ? 0.0 : R.t0[0]) : R.ssT;
 }
 
-// Sets newind for a scope, as the forward pass saw it for the evaluation, and
-// restores it on exit; for a steady-state period record also the forward's ss
-// clock, so the period's covariates are read at its dose record, as the ss solve did.
-struct rk4sNewindScope {
-  rx_solving_options_ind *ind; int ni0, idx0 = 0; double ssT0 = 0.0; bool clk = false;
+// Sets newind for a scope, as the forward pass saw it for the evaluation; for a
+// steady-state period record also the forward's ss clock and the covariates of
+// its dose record, which the ss solve holds (ssRecHold, par_solve.cpp).
+struct rk4sNewindScope : rxReadAt {
   std::vector<int> on0;   // (a period: the on flags of its solve are put on the subject)
-  rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : ind(ind_), ni0(ind_->_newind) { ind->_newind = ni; }
+  rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : rxReadAt(ind_) { ind->_newind = ni; }
   rk4sNewindScope(rx_solving_options_ind *ind_, const rk4s_rec &R) : rk4sNewindScope(ind_, R.ni) {
     if (ISNA(R.ssT)) return;
-    clk = true; idx0 = ind->idx; ssT0 = ind->ssTime;
+    given(R.ssIdx);
     ind->ssTime = R.ssT; ind->idx = R.ssIdx;
     const double *on = adjSsOnAt(R.ssIdx);
     if (on == NULL || ind->on == NULL) return;
     on0 = std::vector<int>(ind->on, ind->on + op_global.neq);
     for (size_t c = 0; c < on0.size(); ++c) ind->on[c] = on[c] != 0.0;
   }
-  rk4sNewindScope(const rk4sNewindScope &) = delete;
-  ~rk4sNewindScope() {
-    ind->_newind = ni0;
-    if (clk) { ind->idx = idx0; ind->ssTime = ssT0; }
-    std::copy(on0.begin(), on0.end(), ind->on);
-  }
+  ~rk4sNewindScope() { std::copy(on0.begin(), on0.end(), ind->on); }
 };
 
 // DDE history: record one accepted step [t0, t0+dt] as a cubic-Hermite dense
@@ -9974,6 +9968,8 @@ struct rxAdjPerRec {
     std::vector<double> x(y);
     rxMemResize(adjointSweep, x, neq[0], 0.0);
     jl.perRates(per, per.nSh, ind->InfusionRate);
+    const rxReadAt rd(ind);
+    if (per.whole) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }   // (it has landed: the covariates move on)
     dydt(neq, sh.t, x.data(), sh.f.data());
     for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
     if (jl.L.nP > 0) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; jl.perUnshift(per, sh.f.data(), y.data()); }
@@ -9985,6 +9981,7 @@ struct rxAdjPerRec {
     rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
     if (v.sw == 0 && v.c >= 0 && v.c < nBase) {
       const rxAdjHistAt hs(ind, jl.history(per.hist));
+      const rxReadAt rd(ind, ind->idx);
       y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
     }
     rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);

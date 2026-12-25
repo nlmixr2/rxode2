@@ -972,6 +972,7 @@ struct rxReadAt {
   rxReadAt(rx_solving_options_ind *i, int pos) : rxReadAt(i) {
     ind->idx = pos;
     ind->_newind = rxNewindAt(ind, pos);
+    ind->recCovPos = 0; ind->ssTime = NA_REAL;   // (not as in a steady-state cycle)
   }
   rxReadAt(const rxReadAt &) = delete;
   rxReadAt &operator=(const rxReadAt &) = delete;
@@ -3311,6 +3312,9 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
   return _pre;
 }
 
+static inline void _esOnYTotal(int id, double xout, double tR, double *y, double *IR, int cmt,
+                               int neq, int on, rx_solving_options_ind *ind, double sgn = 1.0);
+
 // The end of that constant infusion (rate R) at its lagged record time tau: the
 // state leaves steady state there, so alag() moves it as it moves a stop, S += R *
 // d(alag)/dp in cmt, with the second and third order of a window's stop.  Called
@@ -3320,6 +3324,8 @@ static inline void _esSSInfStop(rx_solving_options_ind *ind, int id, int cmt, do
                                 double *yp, double *yR, double *IR, int neq, int modeled, double R) {
   int ns = _rxEsNState, np = _rxEsNParam;
   IR[cmt] = R;  // handleSSinf8() has already turned the state's rate off
+  // the steady state is that of the record's covariates; with those at tau it would move, and tau with alag()
+  if (_esSSInfOn(cmt, neq)) _esOnYTotal(id, tau, tR, yp, IR, cmt, neq, ind->on[cmt], ind, -1.0);
   double *pre = _esInfusionDydtPre(id, tau, yp, neq, IR, ind), *L = NULL;
   IR[cmt] = 0.0;
   if (_esSSInfOn(cmt, neq) && dLagEs != NULL) L = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
@@ -3757,7 +3763,7 @@ static inline void _esOnYTotal2(int id, double xout, double *y0, double *y, int 
 // third order of _esOnYTotal(): the ev3 totals u_A = x_A + T_A before the event
 static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, double *y,
                                 double *IR, int cmt, int neq, const double *L1,
-                                const double *L2, rx_solving_options_ind *ind) {
+                                const double *L2, rx_solving_options_ind *ind, double sgn) {
   _esEv3Tr tr;
   if (!_esEv3Load(&tr, id, tR, y0, neq)) return;
   int ns = tr.ns;
@@ -3772,6 +3778,7 @@ static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, doub
         double tau[8];
         _esEv3Q(&tr, sl, s, cmt, L1, L2, tr.bufL, 1, tau);
         tau[0] = 0.0;
+        tau[7] *= sgn;
         for (int k = 0; k < ns; k++) {
           int c7 = _esEv3C(&tr, sl, 7, k);
           y[c7] = y0[c7] + _esEv3T(&tr, &sd, sl, 7, k, tau);
@@ -3800,9 +3807,11 @@ static inline int _esLagMoves(const double *L1, const double *L2, int cmt,
 // f() at y(tau(p), p): turn the sensitivities in y (the state just before the
 // event) into the total derivatives of y(tau(p), p), e.g. S^p + f*tau_p at first
 // order (#2779).  Call it before the start changes InfusionRate (IR).  `on`:
-// whether the compartment was on before the event.
+// whether the compartment was on before the event.  sgn = -1: back, from those totals
+// to the sensitivities (exact but for a right-hand side that moves in time, order 2 on)
 static inline void _esOnYTotal(int id, double xout, double tR, double *y, double *IR,
-                               int cmt, int neq, int on, rx_solving_options_ind *ind) {
+                               int cmt, int neq, int on, rx_solving_options_ind *ind,
+                               double sgn) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (dLagEs == NULL) return;
   int o2 = np2 > 0 && d2LagEs != NULL && dLagJacEs != NULL && _esNeed2(ns, np, np2) <= neq;
@@ -3813,6 +3822,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   rxEsLag(dLagEs, id, tR, y, L1);
   if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
   if (_esLagMoves(L1, L2, cmt, np, np2, o2)) {
+    for (size_t i = 0; i < n1 + n2; i++) L1[i] *= sgn;   // (L2 follows L1)
     memcpy(y0, y, (size_t)neq * sizeof(double));
     int onSave = ind->on[cmt];
     ind->on[cmt] = on;
@@ -3821,7 +3831,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
         for (int k = 0; k < ns; k++) y[ns + p * ns + k] += E0[k] * L1[cmt * np + p];
       }
       if (o2) _esOnYTotal2(id, xout, y0, y, cmt, neq, E0, L1, L2, ind);
-      if (o2 && _esEv3On()) _esOnYTotal3(id, xout, tR, y0, y, IR, cmt, neq, L1, L2, ind);
+      if (o2 && _esEv3On()) _esOnYTotal3(id, xout, tR, y0, y, IR, cmt, neq, L1, L2, ind, sgn);
     }
     ind->on[cmt] = onSave;
   }

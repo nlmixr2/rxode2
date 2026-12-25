@@ -91,6 +91,10 @@ rxTest({
 
   test_that("data rate with alag(): first to third order", {
     .check("alag(depot) <- exp(tl)", c("tl", "ke"), .p, .ev(5), 3)
+    # another covariate where the dose lands than at its record, whose steady state it starts from
+    .e <- .ev(5)
+    .e$WT <- seq(0.7, 1.2, 0.1)
+    .check("ka <- exp(lka)*WT\nalag(depot) <- exp(tl)*WT", c("tl", "lka"), c(lka = 0.2, .p[c("ke", "tl")]), .e, 3)
   })
 
   # an infusion lasting exactly ii: the state is that of a constant rate, its

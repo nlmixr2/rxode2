@@ -94,6 +94,32 @@ rxTest({
     }
   })
 
+  test_that("a constant steady-state infusion lands with another covariate than that of its record", {
+    .txt <- "d/dt(cent) <- -exp(tcl)*WT*cent\nalag(cent) <- exp(tlag)*WT"
+    .e <- data.frame(time = c(0, 0.2, 1, 2.5, 4), evid = c(1, 0, 0, 0, 0), amt = 0, rate = c(25, 0, 0, 0, 0))
+    .e$ss <- c(1, 0, 0, 0, 0)
+    .e$WT <- c(0.7, 0.75, 0.9, 1.1, 1.3)
+    .e$cmt <- "cent"
+    for (.i in c("locf", "linear")) {
+      .adjExpect(.txt, .e, c(tcl = -1, tlag = -0.5), fwd = TRUE, covsInterpolation = .i)
+    }
+  })
+
+  test_that("a multiply or replace at the time of an ss = 2 dose has the state before that dose", {
+    .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)"
+    for (.v in list(c(6, 1.57), c(5, 20))) {
+      .e <- data.frame(
+        time = c(0, 1, 3, 3, 3, 4.5, 7),
+        evid = c(1, 0, .v[1], 1, 0, 0, 0),
+        amt = c(40, 0, .v[2], 95, 0, 0, 0)
+      )
+      .e$ii <- c(0, 0, 0, 3, 0, 0, 0)
+      .e$ss <- c(0, 0, 0, 2, 0, 0, 0)
+      .e$cmt <- "cent"
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = -1, tF = -0.3)))
+    }
+  })
+
   test_that("a compartment switched off before the start of a lagged steady-state infusion", {
     .b <- paste0(.drEl, "alag(cent) <- exp(tlag)\nf(cent) <- exp(tF)\n")
     .p <- c(tcl = -1, tlag = -0.5, tF = -0.3)
