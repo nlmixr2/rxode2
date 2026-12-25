@@ -429,10 +429,9 @@ extern "C" void *lsAdjUserPtr(void) { return &lsAdjTls; }   // the hooks' state 
 // where in the solve the segment s begins
 static void lsAdjSegPlace(const lsAdjTlsT &T, lsAdjSeg &s) {
   s.shift = T.ind->curShift; s.rec = T.ind->idx; s.nHit = T.log.hits.size();
-  // the solver restarts after a reset at an earlier time (handleEvid3()); the segment starts where the reset is
-  if (s.nHit == 0 || s.shift == (T.segs.empty() ? 0.0 : T.segs.back().shift)) return;
-  const rxAdjHit &h = T.log.hits.back();
-  if (h.raw >= 0 && getEvid(T.ind, h.raw) == 3) s.t0 = h.t;
+  // the solver restarts after a reset at an earlier time (handleEvid3()); the segment starts where the reset, or the
+  // last dose of its time, is
+  if (s.nHit > 0 && s.shift != (T.segs.empty() ? 0.0 : T.segs.back().shift)) s.t0 = T.log.hits.back().t;
 }
 
 // Called at every state==1 init (yh[1]=y0, yh[2]=h0*f(y0)) -- once at t0 and once
