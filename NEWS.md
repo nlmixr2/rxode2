@@ -175,7 +175,7 @@
 
 - `ros4s` reverses the accepted steps of `ros4` itself instead of fixed steps of 0.01 (`hmin`): its gradients follow
   `atol` and `rtol`, a stiff lagged bolus is right, and a solve whose first record is late (time 1000) takes as long as
-  one that starts at 0.  `delay()` models keep the fixed step.
+  one that starts at 0.  `hmax` limits its steps; `delay()` models keep the fixed step.
 - `.rxOneStepCtl(TRUE)` (off by default): `dop853s` and `radauiia5s` reverse the steps of `dop853` and `radauiia5` too,
   and the other adaptive one-step methods carry the predicted step across intervals.  Off, `dop853s` keeps its stability
   cap, which dop853's own steps do not have: on a stiff model their reversal can be far off.  A step record kept from

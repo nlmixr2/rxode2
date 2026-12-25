@@ -8664,7 +8664,7 @@ static inline bool rks_replay_take(rxStepReplay &rp, const rksTableau &T, rx_sol
   return true;
 }
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
-                    int *istate, rx_solving_options *op, rx_solving_options_ind *ind);
+                    double hmax, int *istate, rx_solving_options *op, rx_solving_options_ind *ind);
 void rxRadau5Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double xp, double xout,
                       rx_solving_options *op, rx_solving_options_ind *ind);
 // one plain solve of [xp, xout] by the method the reversal belongs to, true when it succeeded.  dop853, ros4: the
@@ -8681,7 +8681,7 @@ static inline bool rks_plain_solve(const rksTableau &T, rx_solving_options_ind *
   if (T.plainRec == RX_STEP_REC_ROS4) {
     int istate = 1;
     double dt0 = keep.first(0.0, op, ind, neq, nAll, dydt, xp, yp);
-    rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &xp, xout, &dt0, &istate, op, ind);
+    rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &xp, xout, &dt0, rxIndHmax(ind), &istate, op, ind);
     if (istate > 0) keep.solved(dt0);
     return istate > 0;
   }

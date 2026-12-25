@@ -1869,34 +1869,22 @@ rxTest({
     pC <- c(ka = 80, ke = 0.3)
     exC <- rxode2::.rxAdjointExpand(mTextC, csC, stiff = TRUE)
     madjC <- rxode2::rxode2(exC$text)
+    # (ros4s takes ros4's error-controlled steps: compared with the differences of a tight solve)
     chk <- function(times) {
       ev <- et(amt = 100, cmt = "depot") %>% et(times)
-      sc <- as.data.frame(rxode2::rxSolve(madjC, ev, params = pC, method = "dop853s+ros4s", hmin = 0.002, cores = 1))
+      sc <- as.data.frame(rxode2::rxSolve(
+        madjC,
+        ev,
+        params = pC,
+        method = "dop853s+ros4s",
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = 1
+      ))
       sl <- as.data.frame(rxode2::rxSolve(madjC, ev, params = pC, method = "liblsoda", cores = 1))
       expect_lt(max(abs(sc$center - sl$center), abs(sc$depot - sl$depot)), 1e-3) # primal
-      solveB <- function(pp) {
-        as.matrix(as.data.frame(rxode2::rxSolve(
-          madjC,
-          ev,
-          params = pp,
-          method = "dop853s+ros4s",
-          hmin = 0.002,
-          cores = 1
-        ))[, c("depot", "center")])
-      }
-      fdmax <- 0
-      for (pn in csC) {
-        hh <- pC[[pn]] * 1e-6
-        pp <- pC
-        pm <- pC
-        pp[pn] <- pp[pn] + hh
-        pm[pn] <- pm[pn] - hh
-        fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-        for (k in seq_along(exC$st)) {
-          fdmax <- max(fdmax, max(abs(sc[[sprintf("rx__sens_%s_BY_%s__", exC$st[k], pn)]] - fd[, k])))
-        }
-      }
-      expect_lt(fdmax, 1e-4)
+      fd <- .adjFd(mTextC, ev, pC)
+      expect_lt(max(vapply(names(fd), function(.n) max(abs(sc[[.n]] - fd[[.n]])), 0)), 1e-4)
     }
     chk(seq(3, 24, length.out = 6)) # all intervals stiff  -> all ros4s steps
     chk(c(0.02, 0.04, 0.06)) # all intervals nonstiff -> all dop853s steps

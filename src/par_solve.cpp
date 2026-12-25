@@ -10006,7 +10006,8 @@ static void rxStepRecOpen(rx_solve *rx, const rx_solving_options *op, rx_solving
                           int method) {
   const int nq = rxStepRecWant();
   if (method == RX_STEP_REC_DOP853 && op->stiff != 0) return;   // (ind_dop0() also runs other methods)
-  if (method == RX_STEP_REC_ROS4 && op->useDense) return;   // (its steps do not end at the observations)
+  // (dense steps do not end at the observations; ros4 has no hmax, which the reversal's own solve respects)
+  if (method == RX_STEP_REC_ROS4 && (op->useDense || rxIndHmax(ind) > 0.0)) return;
   if (nq <= 0 || op->stiff2 > 0 || op->hasDelay || rxTteN() + rxCrossN() > 0 ||   // (rewound sub-intervals)
       nq > eff - op->numLin - op->numLinSens - op->numLinCarry) return;
   for (int i = 0; i < ind->n_all_times; ++i) {

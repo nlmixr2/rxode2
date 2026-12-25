@@ -266,9 +266,10 @@ extern "C" void par_ros4(rx_solve *rx){
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
 
-// One ros4 solve of [xp, xout] from the step *dt0 (0: the default start); *dt0 becomes the step to take next
+// One ros4 solve of [xp, xout] from the step *dt0 (0: the default start); *dt0 becomes the step to take next;
+// hmax > 0 limits the steps (plain ros4 has no limit)
 void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double *xp, double xout, double *dt0,
-                    int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
+                    double hmax, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
 
@@ -278,7 +279,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
   typedef boost::numeric::ublas::matrix<double> matrix_type;
   typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
-  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], stepper_base_type());
+  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], hmax, stepper_base_type());
   
   auto sys = rxRos4System(ind, c_dydt, jac, neq, neqOde);
   
@@ -317,7 +318,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
 extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate,
                                   rx_solving_options *op, rx_solving_options_ind *ind) {
   double dt0 = 0.0;
-  rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, istate, op, ind);
+  rxRos4Interval(neq, dydt, rxJacFor(dydt), yp, xp, xout, &dt0, 0.0, istate, op, ind);
 }
 
 // Solve one dense segment [xp, xout] with ros4 (see rxOdeintDenseSegment).
