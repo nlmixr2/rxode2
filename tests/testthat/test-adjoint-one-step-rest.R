@@ -141,6 +141,13 @@ rxTest({
     }
   })
 
+  test_that("t54s has the error estimate of its method: a tight tolerance is no matter of tiny steps", {
+    .a <- .solve("d/dt(c) <- -exp(lk)*c\nc(0) <- 100", et(c(1, 12)), c(lk = -1), 1e-12, "t54s", maxsteps = 5000)
+    .k <- exp(-1)
+    expect_equal(.a$c, 100 * exp(-.k * c(1, 12)), tolerance = 1e-10)
+    expect_equal(.a$rx__sens_c_BY_lk__, -100 * .k * c(1, 12) * exp(-.k * c(1, 12)), tolerance = 1e-10)
+  })
+
   test_that("resting and moving subjects of one data set, 1 and 2 threads", {
     .e <- rbind(
       data.frame(id = 1, time = c(0, 12, 48), amt = 0, evid = c(1, 0, 0), cmt = "c"),

@@ -807,6 +807,7 @@
 
 ## Bug fixes
 
+<<<<<<< HEAD
 - The adjoint methods (`liblsodaadj` and the one-step `s` methods) evaluate the derivative of a modeled `alag()` as the
   solve read it for each dose and infusion stop: at that record (covariates, `newind`), at that time and with that dose
   history.  Wrong or refused before: `alag()` that reads `dose()`, `dosenum()`, `tad()` or `t` when doses overtake each
@@ -960,6 +961,11 @@
   second order).  A bolus into a compartment that is off is no longer solved as a replacement in a
   `matExp()` model with `eventSens = "jump"`.
 
+||||||| 257dc3a34d
+=======
+- `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
+  stage of its error estimate was evaluated at the start of the step.
+>>>>>>> ad4fa465db1dd8820005ff17bb417df0de0afe0a
 - `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
   Rosenbrock step that starts on an `mtime()` switch evaluates its start just
   inside the step, not on the branch before the switch (#3090).
