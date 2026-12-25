@@ -668,7 +668,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
-      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);   // lamR: costate of x+
+      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
       return;
     case 10:
       if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
@@ -10075,7 +10075,8 @@ struct rk4sSsIc {
     for (int i = 0; i < sN; ++i) { rxAdjResize(FXs[i], N*nfx); rxAdjResize(FPs[i], N*nfp); }
     for (size_t n = 0; n < N; ++n) { double h = E.rec.h[n], t0s = E.rec.t0[n];
       for (int i = 0; i < sN; ++i)
-        rk4s_eval_jac(cSub, rksStageT(Tss, ind, t0s, Tss.c[i], h), &E.rec.a[(n*sN+i)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, &FXs[i][n*nfx], &FPs[i][n*nfp]); }
+        rk4s_eval_jac(cSub, rksStageT(Tss, ind, t0s, Tss.c[i], h), &E.rec.a[(n*sN+i)*nBase], nBase, np, fxOffM, fpOffM,
+          Ascratch.data(), effM, ind, &FXs[i][n*nfx], &FPs[i][n*nfp]); }
     fillFixedPoint(&E.rec, FXs, FPs, N, S, NULL, haveF ? &F : NULL, fCmt, E.amtRaw);
     fFrom = fFromSave;
   }
@@ -10140,7 +10141,8 @@ struct rk4sSsIc {
         for (int i = 0; i < sN; ++i) { ssFXs[i].resize(ssN*nfx); ssFPs[i].resize(ssN*nfp); }
         for (size_t n = 0; n < ssN; ++n) { double h = ssRec->h[n], t0s = ssRec->t0[n];
           for (int i = 0; i < sN; ++i)
-            rk4s_eval_jac(cSub, rksStageT(Tss, ind, t0s, Tss.c[i], h), &ssRec->a[(n*sN+i)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, &ssFXs[i][n*nfx], &ssFPs[i][n*nfp]); }
+            rk4s_eval_jac(cSub, rksStageT(Tss, ind, t0s, Tss.c[i], h), &ssRec->a[(n*sN+i)*nBase], nBase, np, fxOff,
+              fpOff, Ascratch.data(), eff, ind, &ssFXs[i][n*nfx], &ssFPs[i][n*nfp]); }
       }
       haveMono = true;
     }
@@ -10853,7 +10855,8 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     P.FX.resize(s*nfx); P.FP.resize(s*nfp);
     rxAdjCovStepScope _cs(rec.t0[nn], P.h);
     for (int i = 0; i < s; ++i) {
-      rk4s_eval_jac(cSub, rksStageT(Tm, ind, rec.t0[nn], Tm.c[i], P.h), &rec.a[P.aOff + (size_t)i*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &P.FX[i*nfx], &P.FP[i*nfp], &rec, nn);
+      rk4s_eval_jac(cSub, rksStageT(Tm, ind, rec.t0[nn], Tm.c[i], P.h), &rec.a[P.aOff + (size_t)i*n], n, np, fxOff,
+        fpOff, Ascratch.data(), eff, ind, &P.FX[i*nfx], &P.FP[i*nfp], &rec, nn);
       if (i == 0 && Tm.rosenbrock && jpOff >= 0) { P.Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp); if (jyOff>=0) P.Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
         rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jp.data(), n, (size_t)n*np); if (jyOff>=0) rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jy.data(), n, (size_t)n*n); }
     }
@@ -10949,7 +10952,8 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     postStep(nn, lamR, muR);
   };
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, pre[from < nStep ? from : nStep - 1].fx0, dx0P,
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np,
+      pre[from < nStep ? from : nStep - 1].fx0, dx0P,
       boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
