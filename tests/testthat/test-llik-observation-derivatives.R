@@ -43,27 +43,35 @@ rxTest({
     expect_equal(.llikEval(.txt, c(x = 2, n = 9.7, a = 0.4)), .llikEval(.txt, c(x = 2, n = 9, a = 0.4)))
   })
 
+  # one variable each: C leaves a chain of them to the R walker
+  .expectSameTranslation <- function(z, mode) {
+    # NA when C declines, which rxFromSE() hides
+    .cTxt <- .rxFromSEC(z, c(error = 0L, forward = 1L, central = 2L)[[mode]])
+    withr::local_options(rxode2.symengineC = FALSE, rxode2.symengineCache = FALSE)
+    expect_identical(.cTxt, rxFromSE(z, unknownDerivatives = mode), info = z)
+  }
+
   test_that("the C translator and the R walker write the same llik*() derivatives", {
     for (.c in .llikCases) {
-      .p <- .c[[2]][length(.c[[2]])]
       for (.pre in c("llik", "llikX")) {
         .call <- .llikCall(.c, .pre)
-        # one variable each: C leaves a chain of them to the R walker
-        .z <- c(
-          paste0("Derivative(", .call, ", x)"),
-          paste0("Derivative(", sub("(", paste0("D", .p, "("), .call, fixed = TRUE), ", ", .p, ")")
-        )
-        for (.zi in .z) {
-          # NA when C declines, which rxFromSE() hides
-          .cTxt <- .rxFromSEC(.zi, 0L)
-          .rTxt <- withr::with_options(
-            list(rxode2.symengineC = FALSE, rxode2.symengineCache = FALSE),
-            rxFromSE(.zi, unknownDerivatives = "error")
-          )
-          expect_identical(.cTxt, .rTxt, info = .zi)
+        for (.v in c("x", .c[[2]])) {
+          .expectSameTranslation(paste0("Derivative(", .call, ", ", .v, ")"), "error")
+        }
+        for (.p in setdiff(.c[[2]], "size")) {
+          .first <- sub("(", paste0("D", .p, "("), .call, fixed = TRUE)
+          for (.v in c("x", .c[[2]])) {
+            .expectSameTranslation(paste0("Derivative(", .first, ", ", .v, ")"), "error")
+          }
         }
       }
     }
+  })
+
+  test_that("the central difference has the sign of the derivative in C and in R", {
+    .z <- "Derivative(gammapDera(a, z), a)"
+    .expectSameTranslation(.z, "central")
+    expect_match(rxFromSE(.z, unknownDerivatives = "central"), "^\\(gammapDera\\(a\\+")
   })
 
   test_that("the derivatives of every density compile to the value of their text", {
