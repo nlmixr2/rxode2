@@ -4941,7 +4941,6 @@ struct rk4sSpHold {
   struct Ten { int k, jp, jy; };
   std::vector<Ten> ten;
   std::vector<double> lhsV;
-  bool skipFill = false;   // the caller reads sp.J() itself: no dense scatter
   // output seed o, target (a state, or nBase + parameter), the companion state of the gradient entry
   struct Cov { int o, to, k; };
   std::vector<Cov> cov;
@@ -4970,7 +4969,6 @@ struct rk4sSpHold {
   static void hook(void *c, double t, const double *y, double *lhs) {
     rk4sSpHold *h = (rk4sSpHold *)c;
     h->sp.eval(t, y);
-    if (h->skipFill) return;
     h->sp.fill(lhs);
     if (!h->ten.empty()) {
       const double *H = h->sp.H2();
@@ -5098,8 +5096,8 @@ bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P) {
   const int n = l.n, nP = l.n * l.nb;
   if ((l.at.empty() && sp.nB != nP) || sp.np != np || sp.rowPtr.size() != (size_t)sp.nB + 1) return false;
   P = rk4sSpPat(); P.n = n; P.nb = l.nb; P.np = np; P.nJ = sp.nJ;
-  P.at = l.at; P.pos = std::vector<int>((size_t)sp.nB, -1);
-  if (l.at.empty()) { P.at = std::vector<int>((size_t)nP); std::iota(P.at.begin(), P.at.end(), 0); }
+  P.at = l.at; P.pos = std::vector<int>((size_t)sp.nB, -1); P.ordered = l.at.empty();
+  if (P.ordered) { P.at = std::vector<int>((size_t)nP); std::iota(P.at.begin(), P.at.end(), 0); }
   for (int j = 0; j < nP; ++j) if (P.at[j] >= 0) P.pos[P.at[j]] = j;
   // block 0's x-x entries (a, b) -> slot; every other block's diagonal entries must be the same set
   std::vector<int> m0((size_t)n * n, -1);
@@ -5112,7 +5110,6 @@ bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P) {
   for (int r = 0; r < l.nb; ++r) for (int a = 0; a < n; ++a) {
     if (!rk4sSpBlkRow(sp, r, a, m0, P)) return false;
   }
-  if (l.at.empty()) { P.at.clear(); P.pos.clear(); }   // (the states' own order)
   rk4sSpRowPtr(P, (size_t)nP);
   return true;
 }
@@ -5127,10 +5124,9 @@ void rk4sSpTenGet(void *p, rk4sSpTen &T) {
   }
 }
 const double *rk4sSpHv(void *p) { return ((rk4sSpHold *)p)->sp.H2(); }
-// the stage Jacobian values (nJ) of the last companion call; the dense scatter off / on
+// the stage Jacobian values (nJ) of the last companion call
 const double *rk4sSpJv(void *p) { return ((rk4sSpHold *)p)->sp.J(); }
-void rk4sSpSkipFill(void *p, bool on) { ((rk4sSpHold *)p)->skipFill = on; }
-// the companion's values at (t, y) alone (no model lhs, no dense fill): what rxAdjCalcLhs's hook does with skipFill on
+// the companion's values at (t, y) alone: rxAdjCalcLhs's hook without the dense fill
 void rk4sSpEval(void *p, double t, const double *y) { ((rk4sSpHold *)p)->sp.eval(t, y); }
 // The cover and explicit terms of one observation's output seeds: cov[state] += sum_o seed_o dG_o/d state,
 // mu[p] += sum_o seed_o dG_o/d p at the record's state z (the record's covariates are read); 0 without a companion
