@@ -6012,7 +6012,10 @@ extern "C" void handleSSinf8(int *neq,
 // moves (a modeled rate() or dur(), or a fixed rate in a model with f()): the state
 // is then that of a constant rate, but its event sensitivities are not.
 // An adjoint reverses the solve it runs, so it needs that stop as well.
+// Not when the equations read the time: the constant rate's state is found at the
+// record's time, the cycles' is another one, and a derivative never changes the solution
 static inline bool ssFullIiStopMoves(rx_solving_options_ind *ind) {
+  if (rxModelTimeDep || rxDydtForceN() > 0) return false;
   const rx_solving_options *op = ind->op ? ind->op : &op_global;
   const bool es = _esOn() && _rxEsNParam > 0, adj = op->adjoint && (op->adjDfOff >= 0 || op->adjDrateOff >= 0);
   if (!es && !adj) return false;

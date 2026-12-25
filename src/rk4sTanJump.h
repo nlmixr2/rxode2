@@ -159,6 +159,7 @@ struct rk4sTanEng : rk4sTan {
       if (!jl.P.empty() && jl.bad != NULL) return jl.bad;
       entries();
       if (!jl.P.empty()) table();
+      if (const char *why = jl.flatTime()) return why;
     }
     return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
       "a dose pushed by the model during the solve moves the eta tangents";

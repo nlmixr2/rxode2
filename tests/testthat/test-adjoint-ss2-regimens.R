@@ -235,4 +235,26 @@ rxTest({
       .adjExpect(.txt, .e, c(lk = -1, lv = 1), fwd = TRUE)
     }
   })
+
+  test_that("sensitivities leave the solution of an infusion as long as ii alone, also when the equations read the time", {
+    .txt <- paste(
+      "d/dt(cent) <- -exp(lk)*cent*(1 + 0.3*sin(t)) - 0.6*cent + 0.3*per",
+      "d/dt(per) <- 0.6*cent - 0.3*per",
+      sep = "\n"
+    )
+    .e <- et(time = 7, amt = 90, rate = 30, ii = 3, ss = 1, cmt = "per") |> et(c(9, 12))
+    for (.f in c("f(cent) <- 0.7*exp(tf)", "f(per) <- exp(tf)")) {
+      .m <- paste(.txt, .f, sep = "\n")
+      .p <- c(lk = -2, tf = 0)
+      .s <- .adjFdSolve(rxode2(.m, calcSens = names(.p)), .e, .p)
+      expect_equal(.s$per, .adjFdSolve(rxode2(.m), .e, .p)$per, tolerance = 1e-9)
+      .fd <- .adjFd(.m, .e, .p, cs = "lk")
+      expect_equal(.s$rx__sens_per_BY_lk__, .fd$rx__sens_per_BY_lk__, tolerance = 1e-6)
+      for (.me in c("liblsodaadj", "dop853s")) {
+        # no value: an error, or NA with the reason
+        .a <- tryCatch(suppressWarnings(.run(.m, .e, .p, .me)$a$rx__sens_per_BY_lk__), error = function(e) NA)
+        expect_true(all(is.na(.a)), label = paste(.f, .me))
+      }
+    }
+  })
 })
