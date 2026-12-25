@@ -2146,11 +2146,12 @@
 #' model with `delay()`, the adjoint is the exact transpose of the steps'
 #' history lookups and the steps land on the delay breakpoints;
 #' `"liblsodaadj"` does not support `delay()`.  Where
-#' the state sits at an equilibrium while its sensitivity does not (eg an
-#' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
-#' error control does not see the sensitivity either: `"liblsodaadj"` then
-#' runs at order 2, so its error falls only as `hmax^2`, and `"dop853s"` needs
-#' a finite `hmax`; `"ros4s"` and `"radauiia5s"` are not affected.
+#' the state sits at an equilibrium while its sensitivity does not (eg a dose
+#' with `f() = 0`, or an `ss = 1` infusion whose duration is a multiple of `ii`,
+#' with `f()`), the error control does not see the sensitivity either:
+#' `"liblsodaadj"` solves such a subject a second time with steps that a small
+#' displacement of the state controls, and `"dop853s"` needs a finite `hmax`;
+#' `"ros4s"` and `"radauiia5s"` are not affected.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
 #' @param events an rxode2 event table / data set.
