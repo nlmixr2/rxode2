@@ -1664,7 +1664,6 @@ static bool rxCovSmoothAround(int interp, const double *y, const double *at, int
 // slope (a linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its
 // right, as rxCovSlopeLinear() does: there only a value that jumps just after the record is not smooth
 static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_options_ind *ind) {
-  if (interp == 4) return true;
   RxSaveWh _saveWh(ind);
   const rxCovAt at = rxCovWhere(rxCovCallAt(t, rx, ind, ind->idx, true), k, interp);   // (as a dose reads it at t)
   rx_solving_options_ind *s = at.of;
@@ -1690,7 +1689,7 @@ extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind
   rx_solving_options *op = rx->op;
   if (!op->do_par_cov || k >= op->ncov || !op->par_cov[k] || rxIsNA(t) || !rxIsNA(ind->ssTime)) return 1;
   const int interp = rxCovInterp(op, k);
-  return rxCovSmooth(t, k, interp, rx, ind);
+  return interp == 4 || rxCovSmooth(t, k, interp, rx, ind);
 }
 
 // The covariate that is parameter p, for the time rows of an adjoint expansion (rxCovSlope(cov, n) in a model): order

@@ -751,11 +751,21 @@ struct rxAdjRecList {
     w.lagRows(L, lag.at(w.rec), false);
     w.lagRows(L, lag.at(lag.has(w.recOff) ? w.recOff : w.rec), true);   // (a stop may read alag() at its own record)
   }
+  // adds to the dF block D the change of f() of c with its landing time: row: F_t, F_tt, F_tp; l: the lag rows
+  void landAdd(std::vector<double> &D, const std::vector<double> &row, int c, const double *l) const {
+    const int np = L.np, nT = c < L.ns ? L.nP : 0;
+    const double *lc = l + (size_t)c * np;
+    const double Ft = row[0], Ftt = nT > 0 ? row[1] : 0.0, *f1 = row.data() + 2;   // (f1: F_tp)
+    for (int p = 0; p < np; ++p) D[(size_t)c * np + p] += Ft * lc[p];
+    for (int a = 0; a < nT; ++a) {
+      const int pa = L.pa(a);
+      const size_t s = (size_t)L.T(a, c) * np;
+      for (int p = 0; p < np; ++p) D[s + p] += f1[pa] * lc[p] + f1[p] * lc[pa] + Ftt * lc[pa] * lc[p] + Ft * l[s + p];
+    }
+  }
   // the dF block D of record i (into c) along its landing time, l its lag rows; false: f() does not change there.  why
-  // is
-  // set when it changes in a way that has no derivative.  land: f() is read there; else at tRead, the data time of the
-  // dose,
-  // and moves with the dose times that it reads alone
+  // is set when it changes in a way that has no derivative.  land: f() is read there; else at tRead, the data time of
+  // the dose, and moves with the dose times that it reads alone; own: it reads that of its own record, which no lag moves
   // (i: the record its modifiers are read at, hist: the dose history, t: when the dose lands)
   template <class E> bool landRows(E &eng, int i, int hist, double t, int c, const double *l, std::vector<double> &D,
                                    bool land, double tRead, bool own = false) {
@@ -764,7 +774,7 @@ struct rxAdjRecList {
     const double *lc = l + (size_t)c * np, *q = eng.tab(i, t, tRead, history(hist)), *r = rxAdjTimeF(op, q, c);
     const double *set = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
     if (!land && set == NULL) return false;
-    if (own) {   // (it reads the time of its own record, which no lag moves)
+    if (own) {
       if ((int)r[0] & 8) why = "a steady-state bolus whose f() reads the time of another dose, which alag() moves";
       return false;
     }
@@ -783,13 +793,7 @@ struct rxAdjRecList {
       "an eta in the alag() of a dose whose f() reads the dose history (tad(), tlast(), ...)";
     if (w != NULL) { why = w; return false; }
     if (std::all_of(row.begin(), row.end(), [](double x) { return x == 0.0; })) return false;
-    const double Ft = row[0], Ftt = nT > 0 ? row[1] : 0.0, *f1 = row.data() + 2;   // (f1: F_tp)
-    for (int p = 0; p < np; ++p) D[(size_t)c * np + p] += Ft * lc[p];
-    for (int a = 0; a < nT; ++a) {
-      const int pa = L.pa(a);
-      const size_t s = (size_t)L.T(a, c) * np;
-      for (int p = 0; p < np; ++p) D[s + p] += f1[pa] * lc[p] + f1[p] * lc[pa] + Ftt * lc[pa] * lc[p] + Ft * l[s + p];
-    }
+    landAdd(D, row, c, l);
     return true;
   }
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {

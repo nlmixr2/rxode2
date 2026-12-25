@@ -63,7 +63,7 @@
 - Adjoint gradients: doses of one time, or a dose at the time of an observation, with different covariates each read
   their own record in `f()` (`"abs"`, `"cvodesadj"`, models with `delay()`, a subject whose records are all at one time,
   and a multiply record with `"liblsodaadj"` were wrong), an `evid = 7` record with a modeled lag that switches on a
-  compartment has the jump of its landing, and a lagged steady-state infusion reads an `f()` with `tad()` as the solve
+  compartment has the jump of its landing, and a lagged steady-state dose reads an `f()` with `tad()` as the solve
   does.  In a model with `delay()` the lag of a replace or multiply also moves its delayed arrival.
   `"liblsodaadj"` no longer returns 0 for an observation at a steady-state dose that a reset follows directly.
 

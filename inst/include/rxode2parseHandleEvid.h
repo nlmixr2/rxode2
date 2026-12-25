@@ -1688,9 +1688,10 @@ static inline double *_esSSY(rx_solving_options_ind *ind, double *y, int neq) {
 // the state the tables of an infusion window's switch are read at: its start's (onPos
 // at a modeled (K >= 0) stop, ind->esFRec at a fixed rate's, ind->esFIdx at a fixed
 // duration's, the current record at the start, _esSSY() for a pushed steady-state
-// window).
+// window), or yR when the caller has it.
 static inline double *_esWinY(rx_solving_options_ind *ind, int K, int stop, int onPos,
-                              double *y, int neq) {
+                              double *y, int neq, double *yR) {
+  if (yR != NULL) return yR;
   if (_esSSRec != INT_MIN) return _esSSY(ind, y, neq);
   if (K >= 0) return _esOnY(ind, stop ? onPos : ind->idx, y, neq);
   if (ind->whI == EVIDF_INF_RATE && stop && ind->esFRec > 0) {
@@ -3019,7 +3020,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   int K = _esWinKindK(kind);
   // the dosing tables read the state at the start (#2641, #2779)
-  double *yT = yR != NULL ? yR : _esWinY(ind, K, stop, onPos, y0, neq);
+  double *yT = _esWinY(ind, K, stop, onPos, y0, neq, yR);
   if (tF != xout || _esWinFWhI(ind, kind) != ind->whI || yT != y0) {
     // f() is read when the infusion started (as _esWindow2 reads it), and so are
     // a modeled rate()/dur() and its alag(), with the state the start read them at
@@ -3154,7 +3155,7 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
   double tQ = _esWinTQ(K, tF, xout);
   // the tables at onPos (see _esEv3WinTables()); the right-hand side below at the event
   // with the state at the start (#2641, #2779)
-  double *yT = yR != NULL ? yR : _esWinY(ind, K, stop, onPos, yp, neq);
+  double *yT = _esWinY(ind, K, stop, onPos, yp, neq, yR);
   ES_AT_POS(ind, onPos,
             _esFStart fStart = _esFStartIn(ind);
             {

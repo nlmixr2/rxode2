@@ -1678,8 +1678,8 @@ const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int 
   }
   if (!land) return NULL;
   const rxReadAt rd(ind, i);
-  return rxAdjFJumps(rx, ind, c, t, y) ? "a dose that alag() moves lands where its f() is not smooth in time (a switch, a covariate's record)"
-      : NULL;
+  return !rxAdjFJumps(rx, ind, c, t, y) ? NULL :
+    "a dose that alag() moves lands where its f() is not smooth in time (a switch, a covariate's record)";
 }
 
 // d(F*amt)/dt at the landing time t of the dose in place i, through the time and the covariates that f() reads: a
@@ -3627,7 +3627,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (!pr.on || rk4sAdj().h2Dep != 3 || pr.eM[4] == pr.eM[0] || prEvBad) return;
     const int nb = pr.nB, n = jN, nd = pr.nDir;
     const std::vector<int> &par = rk4sAdj().pairPar;
-    struct Win { int cmt, kind, key; double tOn, tOff, raw; int rec; int recOff = -1; bool cut = false; };   // rec: the start's record (its alag() is read there); recOff: the stop's
+    // rec: the start's record (its alag() is read there); recOff: the stop's
+    struct Win { int cmt, kind, key; double tOn, tOff, raw; int rec; int recOff = -1; bool cut = false; };
     std::vector<Win> wins, open;
     for (int i = 0; i < ind->n_all_times; ++i) {
       const int ix = ind->ix[i], ev = getEvid(ind, ix);
