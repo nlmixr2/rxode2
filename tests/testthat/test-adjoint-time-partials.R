@@ -179,7 +179,7 @@ rxTest({
     .right("two lags", .two(" - 0.03*t - 0.1*WT"), .ev(.e, .smooth), .p, .c, covsInterpolation = "linear")
     # the last dose is the dose itself; the first one may move with another lag
     .right("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c, methods = .lsoda)
-    expect_error(.adj(.two(" - 0.03*tlast(cent)"), .ev(.e), .lsoda, .p, .c), "depends on a state")
+    .declined("tlast(cent)", .two(" - 0.03*tlast(cent)"), .ev(.e), .p, .c, methods = .lsoda)
     .declined("tfirst()", .two(" - 0.03*tfirst()"), .ev(.e), .p, .c, methods = .lsoda)
   })
 

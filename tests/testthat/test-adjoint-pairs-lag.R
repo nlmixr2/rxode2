@@ -225,9 +225,11 @@ rxTest({
     .evO <- rbind(data.frame(id = 1:3, time = 0.1, evid = 1, amt = 30, cmt = "central"), .ev[.ev$time > 0.1, ])
     .evO <- .evO[order(.evO$id, .evO$time), ]
     for (.o in list(character(0), "alag(central) = exp(-1 - 0.3*eka + 0.2*ecl)")) {
-      .Mo <- .mk(c(.lag, .o, "f(depot) = exp(0.2*eka - 0.05*tafd()*exp(ecl))"))
-      .expectPairs(.run(.Mo, .p3, .evO))
-      .expectPairs(.run(.Mo, .p3[1, ], .evO[.evO$id == 1, ], method = "dop853s"), 1e-7)
+      for (.x in c("tafd()", "tad(central)")) {
+        .Mo <- .mk(c(.lag, .o, sprintf("f(depot) = exp(0.2*eka - 0.05*%s*exp(ecl))", .x)))
+        .expectPairs(.run(.Mo, .p3, .evO))
+        .expectPairs(.run(.Mo, .p3[1, ], .evO[.evO$id == 1, ], method = "dop853s"), 1e-7)
+      }
     }
     # a switch in time right after a landing
     .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])

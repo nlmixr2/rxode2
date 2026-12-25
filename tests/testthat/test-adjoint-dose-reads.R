@@ -193,6 +193,19 @@ rxTest({
     .adjExpect(.b, .e(dur = 6), .p, .drM[1:2], fwd = TRUE)
   })
 
+  test_that("an f() with tad(<compartment>) reads the time of a dose, not the state", {
+    .txt <- "d/dt(depot) <- -0.5*depot
+      d/dt(cent) <- 0.5*depot - exp(tcl)*cent*(1 + cent/90)
+      f(cent) <- exp(tF)*(1 + 0.05*tad(depot))
+      alag(depot) <- exp(tlag)"
+    .e <- et(amt = 60, cmt = "depot") |>
+      et(time = 2, amt = 50, cmt = "cent") |>
+      et(time = 4, amt = 40, cmt = "depot") |>
+      et(time = 6, amt = 50, cmt = "cent") |>
+      et(c(1, 3, 5, 7, 10))
+    .adjExpect(.txt, .e, c(tcl = -1, tF = -0.3, tlag = -0.7), fwd = TRUE)
+  })
+
   test_that("the f() of a lagged steady-state dose is read with the dose history of the solve", {
     .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)
       f(cent) <- exp(tF)*(1 + 0.1*tad())

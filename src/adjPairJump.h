@@ -187,7 +187,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     };
     for (int q = 4; q < 4 + 2 * nc; ++q) {
       const int c = (q - 4) % nc;
-      if (c >= nb || !R_FINITE(h[q]) || at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
+      if (c >= nb || !R_FINITE(h[q])) continue;
+      if (at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
       const int j = jl.setBy(c, h[q]);
       const rxAdjJet M = lagOf(eng, j, c);
       if (j < 0 && !jl.still(c, h[q])) bad = "a dosing modifier that reads the time of a dose whose record is not known";
@@ -223,7 +224,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     const double *h0 = jl.history(hist), *H = eng.mods(i, tLand, t, h0);
     if (h0 == NULL || !((int)mod(7, c, H, 0.0).v & 1)) return fRows(c, H, L, land, t);
     std::vector<double> y(rxEffNeq(jl.ind, jl.op), 0.0);
-    const std::vector<Clock> K = clocks(eng, i, hist, ref, [&] { return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); });
+    const std::vector<Clock> K = clocks(eng, i, hist, ref, [&] {
+      return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); });
     const std::vector<double> h(h0, h0 + lsAdjDoseLen(lsAdjNc(jl.ind, jl.op)));
     return clocked([&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
                    K, 0, h, ref);

@@ -1251,11 +1251,14 @@
   if (.rxSEres(param) %in% .vars) {
     .tot <- symengine::D(sym, .rxSEres(param))
   }
+  # (tad(depot) reads the time of a dose, not the state)
+  .held <- .rxTimeHold(sym, .rxTimeHist, "rx_tpH")
+  .vars <- .rxEventSensFreeSyms(.held$e)
   for (.l in states) {
     if (!(.rxSEres(.l) %in% .vars)) {
       next
     }
-    .dl <- symengine::D(sym, .rxSEres(.l))
+    .dl <- .rxTimeRelease(symengine::D(.held$e, .rxSEres(.l)), .held)
     .dlTxt <- rxFromSE(.dl)
     if (.dlTxt != "0" && .dlTxt != "0.0") {
       .S <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", param, "__"))

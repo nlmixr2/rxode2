@@ -537,6 +537,8 @@
       if (!inherits(.se, "Basic")) {
         next
       }
+      # (tad(depot) reads the time of a dose, not the state)
+      .se <- .rxTimeHold(.se, .rxTimeHist, "rx_tpH")$e
       for (.s in st) {
         if (.rxAdjointDStr(.se, .s) != "0") {
           stop(
@@ -1752,6 +1754,8 @@
     mget(st[hasIni], iniEnv, ifnotfound = list(NULL))
   )
   .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
+  # (tad(depot) reads the time of a dose, not the state)
+  .ex <- lapply(.ex, function(.e) .rxTimeHold(.e, .rxTimeHist, "rx_tpH")$e)
   vapply(
     hvp,
     function(.p) {

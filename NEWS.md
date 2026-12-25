@@ -40,8 +40,15 @@
   first-order jump.  New are rows for steady-state doses (`ss = 1`, `2`, `3`, bolus or infusion) and for multiply
   records whose `f()`, `alag()`, `rate()` or `dur()` reads a direction, for any mix of records at one time, for
   equations and an `f()` that read the time or an interpolated covariate under such a lag (written derivatives, no
-  differences in time), and with parameters in the layout.  The one-step methods (`"dop853s"`, `"radauiia5s"`,
+  differences in time), for an `f()` that reads the times of other doses (`tad()`, `tafd()`, `tlast()`, `tfirst()`,
+  also of a named compartment), for a lagged dose that switches on a compartment with inflow, and with parameters in
+  the layout.  The one-step methods (`"dop853s"`, `"radauiia5s"`,
   `"ros4s"`, ...) form the rows too.  Rows that cannot be formed are `NA` with a warning that says why.
+
+- An `f()`, `alag()`, `rate()` or `dur()` with `tad(<compartment>)` and the like is no longer taken for one that depends
+  on that compartment's state: the adjoints refused it, and a model with tangent states did not compile.
+- The adjoint methods solved a lagged steady-state infusion in classic form with a modeled `rate()` or `dur()`
+  (`evid` 90210 or 80210) with a duration that was too long by the lag; the period did not close and was refused.
 
 - Steady-state doses go through the same rule in every adjoint method: one interval of the regimen is a list of ordinary
   starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,
