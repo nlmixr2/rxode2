@@ -2,6 +2,11 @@
 
 ## Deprecations
 
+- The discrete adjoint of a model with ODE states beside `linCmt()` returns the
+  sensitivities of the ODE states; before it returned zeros (or garbage) without a
+  message, because the `linCmt()` compartments were counted as states of the ODE
+  system.  An ODE system that reads `linCmt()`, and (with the one-step methods) a
+  steady-state dose into a `linCmt()` compartment, stop with an error.
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,

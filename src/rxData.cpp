@@ -219,6 +219,7 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static void rxAdjCountStates(SEXP mv, int &nBase, int &nSens, int &nLin);
 static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
@@ -8351,7 +8352,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       int _why = 0;
       int _rc;
       if (_rxAdjAllBase && method == 202) {   // every state a recorded base state, no parameter of its own
-        const int _n = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_state));
+        int _nBase, _nSens, _nLin;
+        rxAdjCountStates(rxSolveDat->mv, _nBase, _nSens, _nLin);
+        const int _n = _nBase + _nSens;
         const int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, 202, -1};
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
@@ -10697,16 +10700,21 @@ bool rxSetSilentErr(int silent){
 #undef MV
 
 // ---- adjoint layout (rxSolve's setup; downstream pooled solves) ----
-// base and linCmt() carry states of a model (the rest are sensitivity states)
-static void rxAdjCountStates(CharacterVector &st, int &nBase, int &nCarry) {
-  nBase = 0; nCarry = 0;
-  for (int i = 0; i < st.size(); ++i) {
-    if (strncmp(CHAR(st[i]), "rx__carry_", 10) == 0) {
-      nCarry++;
-    } else if (strncmp(CHAR(st[i]), "rx__sens_", 9) != 0) {
-      nBase++;
-    }
-  }
+// base and sensitivity states of a model's ODE system.  The state list ends with
+// the linCmt() block (nLin compartments and sensitivities, solved in closed
+// form and not swept), then the block's carry states
+static void rxAdjCountStates(SEXP mv, int &nBase, int &nSens, int &nLin) {
+  CharacterVector st = VECTOR_ELT(mv, RxMv_state);
+  int numLinSens, numLin, depotLin, nCarry = 0;
+  getLinInfo(mv, numLinSens, numLin, depotLin);
+  nLin = numLin + numLinSens;
+  for (int i = 0; i < st.size(); ++i)
+    if (strncmp(CHAR(st[i]), "rx__carry_", 10) == 0) nCarry++;
+  const int nOde = st.size() - nLin - nCarry;
+  nBase = 0;
+  for (int i = 0; i < nOde; ++i)
+    if (strncmp(CHAR(st[i]), "rx__sens_", 9) != 0) nBase++;
+  nSens = nOde - nBase;
 }
 
 // lhs index of the first lhs of each block: fx, fp, df, jp, jy, DDE
@@ -10848,17 +10856,15 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 // 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
 // expansion or cannot run this one).
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
-  CharacterVector _adjSt = VECTOR_ELT(mv, RxMv_state);
   CharacterVector _adjLhs = VECTOR_ELT(mv, RxMv_lhs);
   for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = -1;
   lay[0] = 0; lay[14] = method;
-  int _nBase, _nCarry, _off[11];
-  rxAdjCountStates(_adjSt, _nBase, _nCarry);
+  int _nBase, _nSens, _nLin, _off[11];
+  rxAdjCountStates(mv, _nBase, _nSens, _nLin);
   rxAdjBlockOffsets(_adjLhs, _off);
-  const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
   const int _npVjp = rxAdjVjpNpIf(_off, _adjLhs);
   if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
-  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
+  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase + _nLin, why);
   const int _np = rxAdjLayoutNp(_npVjp, _nSens, _nBase, method, _adjLhs, why);
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
