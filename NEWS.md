@@ -1411,6 +1411,9 @@
   missing `AMT`), and a plain data frame of its output was then refused with "'amt' value NA for dose event".  These
   records are now replaced by those of the model being solved (nlmixr2/nlmixr2est#1066).
 
+- A table made by `etTrans(allTimeVar = TRUE)` kept no record of which infusion stop belongs to which start (and of the
+  other row links) when it was solved, so overlapping infusions of one rate could run for the wrong time with `f()`.
+
 - `etTrans()` keeps `CENS` and `LIMIT` of data without a `DV` column, such as its own output with `DV` dropped.  Every
   `DV` was read as missing, so the censoring was discarded with a warning (nlmixr2/nlmixr2est#1908).
 

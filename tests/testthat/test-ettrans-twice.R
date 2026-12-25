@@ -299,6 +299,34 @@ rxTest({
     expect_equal(.t3$CENS[.t3$TIME == 2], 0)
   })
 
+  test_that("dropping the constant covariates of a table keeps its infusion pairs", {
+    .m <- rxode2::rxode2({
+      d / dt(a) <- -0.1 * a * wt
+      f(a) <- 0.5
+      cp <- a
+    })
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 2, 0:20),
+      evid = c(1, 1, rep(0, 21)),
+      amt = c(100, 30, rep(0, 21)),
+      rate = c(10, 10, rep(0, 21)),
+      dv = 0,
+      wt = 1
+    )
+    .d <- .d[order(.d$time, -.d$evid), ]
+    .all <- rxode2::etTrans(.d, .m, allTimeVar = TRUE)
+    .one <- rxode2::etTrans(.d, .m)
+    .drop <- rxode2::etTrans(.all, .m)
+    expect_false(is.null(attr(.one, "rxInfPair")))
+    expect_equal(names(.drop), names(.one))
+    for (.a in setdiff(names(attributes(.one)), "class")) {
+      expect_equal(attr(.drop, .a), attr(.one, .a), info = .a)
+    }
+    .cp <- function(ev) as.data.frame(rxode2::rxSolve(.m, ev))$cp
+    expect_equal(.cp(.all), .cp(.d))
+  })
+
   test_that("a dose with a missing amount is still an error", {
     .d <- .mtData()
     .d$amt[1] <- NA

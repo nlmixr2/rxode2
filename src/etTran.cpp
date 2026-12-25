@@ -2074,6 +2074,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             j++;
           }
         }
+        // the rows do not change, so what is recorded about them stays
+        // (rxInfPair, rxDoseRow and so on)
+        Rf_copyMostAttrib(inData, lstF);
         Rf_setAttrib(lstF, R_NamesSymbol, nmeF);
         Rf_setAttrib(lstF, R_ClassSymbol, cls);
         IntegerVector tmp = lstF[0];
