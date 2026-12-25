@@ -46,7 +46,9 @@ rxTest({
       .cs <- .cases[[.cn]]
       # the equilibrium of an infusion lasting a multiple of ii: an adaptive step
       # grows past the transient a parameter change starts, hmax resolves it
+      # (ros4s, order 4, needs the smaller cap)
       .hmax <- if (.cn %in% c("durEqIi", "dur2Ii")) 0.1 else NULL
+      .hmax4 <- if (is.null(.hmax)) NULL else 0.025
       for (.en in names(.evs)) {
         .e <- .evs[[.en]](.cs$rate)
         .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
@@ -60,7 +62,7 @@ rxTest({
             atol = 1e-10,
             rtol = 1e-10,
             hmin = if (.m == "rk4s") 0.001 else 0,
-            hmax = if (.m == "rk4s") NULL else .hmax,
+            hmax = switch(.m, rk4s = NULL, ros4s = .hmax4, .hmax),
             ssAtol = 1e-13,
             ssRtol = 1e-13,
             maxSS = 50000
