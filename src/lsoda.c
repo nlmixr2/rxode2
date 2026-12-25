@@ -591,7 +591,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		const int itask = opt->itask;
 
 		/*
-		   If ctx->state = 1, _rxC(meth) is initialized to 1.
+		   If ctx->state = 1, _rxC(meth) is initialized by restartMethod().
 
 		 */
 		/*

@@ -308,7 +308,7 @@ rxTest({
 
   test_that("the recorded corrector kind (miter) is the one liblsoda executed", {
     # replaying the recorded passes reproduces liblsoda's states and the reversal is the exact transpose of the same
-    # steps; a dose restarts liblsoda with the Adams method and functional iteration, so no Adams step has chord passes
+    # steps; the recorded solve restarts with the method's own corrector, so no Adams step has chord passes
     for (.id in 1:2) {
       .r <- .selfchk("executed", .id)
       expect_equal(.r$chordAdams, 0L)

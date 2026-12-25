@@ -2658,8 +2658,8 @@ rxTest({
 
   # A fast absorption (ka = 2000): the depot falls below atol.  After the second dose liblsoda used to keep the stiff
   # method's corrector with the Adams method and took Adams steps with h ka ~ 10, outside the stability interval; their
-  # exact transpose amplifies the depot's costate without bound, so the subject was solved with dop853s instead.  A
-  # restart now starts with functional iteration (as ODEPACK), and liblsodaadj reverses its own steps at every tolerance.
+  # exact transpose amplifies the depot's costate without bound, so the subject was solved with dop853s instead.  The
+  # recorded solve now restarts with the method's own corrector, and liblsodaadj reverses its own steps.
   test_that("liblsodaadj: a fast absorption with a second dose is reversed on its own steps, not solved with dop853s", {
     skip_on_cran()
     .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
@@ -2721,6 +2721,42 @@ rxTest({
         expect_equal(.aP[.aP$id == .idP, .sens], .a1[, .sens], ignore_attr = TRUE, tolerance = 1e-12)
       }
     }
+  })
+
+  # The depot is exactly 0 until its dose at 24 while central is smooth: neither the error test nor the method switch sees
+  # the depot, so the Adams steps go far past its stability limit (ka = 2000) at a high order and dop853s takes over.
+  test_that("liblsodaadj: Adams steps outside their stability interval fall back to dop853s", {
+    skip_on_cran()
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
+    .madj <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, c("lka", "lcl", "lv"))$text)
+    .ev <- et(amt = 320, cmt = "central", time = 0) |>
+      et(amt = 320, cmt = "depot", time = 24) |>
+      et(c(1, 2, 4, 8, 12, 23, 24.5, 26, 30, 36))
+    .p <- c(lka = log(2000), lcl = log(3), lv = log(30))
+    .solve <- function(object, method, ...) {
+      as.data.frame(rxode2::rxSolve(
+        object,
+        .ev,
+        params = .p,
+        method = method,
+        cores = 1,
+        atol = 1e-8,
+        rtol = 1e-8,
+        ...
+      ))
+    }
+    # the fallback is reported, and gives the numbers of dop853s
+    expect_warning(.a <- .solve(.madj, "liblsodaadj"), "liblsodaadj solved 1 subject\\(s\\) with dop853s")
+    .d <- .solve(.madj, "dop853s")
+    .sens <- grep("rx__sens", names(.a), value = TRUE)
+    expect_identical(.a[, .sens], .d[, .sens])
+    .fd <- .adjFd(.txt, .ev, .p)
+    for (.cn in names(.fd)) {
+      expect_lt(max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-3), 1e-5, label = .cn)
+    }
+    # a fallback that fails (dop853s exceeds maxsteps, liblsoda does not) fails the solve, not NA rows
+    expect_no_error(.solve(rxode2::rxode2(.txt), "liblsoda", maxsteps = 500))
+    expect_error(suppressWarnings(.solve(.madj, "liblsodaadj", maxsteps = 500)), "could not solve")
   })
 
   test_that("in-engine dop54s / dp54s / vern98s (explicit-RK tableau additions)", {
