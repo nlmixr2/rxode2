@@ -259,7 +259,8 @@ rxTest({
       paste0(
         "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom ",
         "(evid = 7) record, or one together with a modeled lag time, an infusion with modeled ",
-        "rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"
+        "rate/duration/bioavailability or a steady-state dose), or a steady-state dose into a linCmt() ",
+        "compartment; use another adjoint method or forward sensitivities"
       ),
       # rxExtErrEsSsLagF: retired, its bit is reserved with no text
       "extended code 16",
