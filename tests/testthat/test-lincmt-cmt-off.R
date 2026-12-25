@@ -14,8 +14,8 @@ rxTest({
       et(time = 1.5, cmt = "-central", evid = 2) |>
       et(c(1, 3))
     cls <- data.frame(id = 1, time = c(0, 1, 2, 3), evid = c(101, 0, 230, 0), amt = c(100, 0, 0, 0))
-    expect_error(rxSolve(lin, p, neg), "needs a newer 'rxode2lincmt'")
-    expect_error(rxSolve(lin, p, cls), "needs a newer 'rxode2lincmt'")
+    expect_error(rxSolve(lin, p, neg), "compartment cannot be turned off")
+    expect_error(rxSolve(lin, p, cls), "compartment cannot be turned off")
   })
 
   test_that("linCmt() with a compartment turned off solves as the ODE model does", {

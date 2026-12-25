@@ -974,7 +974,7 @@ static void etTransLinOff(int cmt, int numLin, int numLinSens, int numCmt, const
   if (numLin <= 0 || cmt <= numCmt - numLin - numLinSens) return;
   Function holds = as<Function>(Environment::namespace_env("rxode2")[".rxLinCmtHoldsOff"]);
   if (!as<bool>(holds())) {
-    stop(_("turning off a linCmt() compartment needs a newer 'rxode2lincmt' (id: %s, row: %d)"), id, row);
+    stop(_("compartment cannot be turned off (id: %s, row: %d)"), id, row);
   }
 }
 
