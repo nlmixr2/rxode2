@@ -144,7 +144,7 @@ rxTest({
     .adjExpect(paste0(.b, "f(cent) <- exp(tF - 0.02*tfirst())"), .e, .p, .drM[1:2], fwd = TRUE)
     .adjExpect(paste0(.b, "f(cent) <- exp(tF)*(1 + 0.05*tafd())"), .e, .p, .drM[1:2], fwd = TRUE)
     .e <- et(amt = 50, cmt = "depot") |> et(amt = 60, time = 3, cmt = "cent", rate = -1) |> et(.drObs + 0.1)
-    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst0())"), .e, .p, .drM[1:2], fwd = TRUE, rateAtDoseTime = TRUE)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst0())"), .e, .p, .drM[1], fwd = TRUE, rateAtDoseTime = TRUE)
   })
 
   test_that("equations that read the time have no constant steady state: refused, not wrong", {

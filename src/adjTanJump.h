@@ -52,8 +52,8 @@
 // tabAt(t, y): the same at (t, y), as record i of the last tab()
 // or
 // reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
-//         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side (2: with the covariates of record i, as a steady state is), not for
-//         the dose's modifiers
+//         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side (2: with the covariates of record i,
+//         as a steady state is), not for the dose's modifiers
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
 //   (iii) the input quadrature: val on the weights of a step, handed to quad()
@@ -547,7 +547,7 @@ struct rxAdjRecList {
       Q->whole ? (int)lround(h.ss.rate / h.ss.rateOn) + (h.ss.full != 0) : Q->n0;
     rxAdjRec e;
     e.per = true; e.shift = Q->whole ? -1 : 1; e.c = Q->c; e.t = R[i].t; e.src = R[i].src;
-    // (one that the solve ran as a constant rate leaves a state that no lag moves, also when the equations read the time)
+    // (one that the solve ran as a constant rate leaves a state that no lag moves)
     e.lag = Q->whole || h.ss.full == 0;
     const bool ss2 = Q->wh0 == EVID0_SS2;
     (ss2 ? Q->out : Q->sh) = (int)R.size();
