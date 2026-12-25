@@ -168,9 +168,10 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return g;
   }
   static constexpr double clockStep = 4e-3;
-  // value(): the modifier, of record i, with the history on the subject
+  // value(): the modifier, of record i, with the history on the subject; own: the times that this record set stand
+  // still (its steady state reads f() at the record, with its own doses)
   template <class E, class V>
-  std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value) {
+  std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value, bool own = false) {
     std::vector<Clock> K;
     const double *h0 = jl.history(hist);
     if (h0 == NULL) return K;
@@ -190,7 +191,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (c >= nb || !R_FINITE(h[q])) continue;
       if (at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
       const int j = jl.setBy(c, h[q]);
-      const rxAdjJet M = lagOf(eng, j, c);
+      const rxAdjJet M = own && j == i ? rxAdjJet(n, 0.0) : lagOf(eng, j, c);
       if (j < 0 && !jl.still(c, h[q])) bad = "a dosing modifier that reads the time of a dose without a record";
       if (M.same(L)) continue;
       auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });
@@ -218,14 +219,14 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return along(F, r, rxAdjJet(K[k].L).add(-1.0, L));
   }
   // f() of the dose of record i into c that lands at tLand (land: it is read there), read at t with the history hist,
-  // whose times move with ref unless they have a lag of their own
+  // whose times move with ref unless they have a lag of their own.  own: as for clocks()
   template <class E> rxAdjJet fOf(E &eng, int i, int hist, int c, const rxAdjJet &L, bool land, const rxAdjJet &ref,
-                                  double tLand, double t) {
+                                  double tLand, double t, bool own = false) {
     const double *h0 = jl.history(hist), *H = eng.mods(i, tLand, t, h0);
     if (h0 == NULL || !((int)mod(7, c, H, 0.0).v & 1)) return fRows(c, H, L, land, t);
     std::vector<double> y(rxEffNeq(jl.ind, jl.op), 0.0);
     const std::vector<Clock> K = clocks(eng, i, hist, ref, [&] {
-      return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); });
+      return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); }, own);
     const std::vector<double> h(h0, h0 + lsAdjDoseLen(lsAdjNc(jl.ind, jl.op)));
     return clocked([&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
                    K, 0, h, ref);
@@ -298,8 +299,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (!w.per) x.tau.add(1.0, lagOf(eng, w.rec, r.c, w.recOff));
     } else x.tau = lands(r) ? lagOf(eng, r.src, r.c) : rxAdjJet(n, 0.0);
     if (r.sw == 0 && r.b != 0.0) {
-      // (an interval of a steady state moves as a whole, with its own doses)
-      const rxAdjJet F = fOf(eng, r.src, r.hist, r.c, x.tau, !r.per, r.per ? lagOf(eng, r.src, r.c) : x.tau, r.t, r.t);
+      const rxAdjJet F = fOf(eng, r.src, r.hist, r.c, x.tau, !r.per, x.tau, r.t, r.t, r.per);
       if (r.timesX) { x.m = F.times(r.b); x.mult = !x.m.flat(); x.m.v = r.g; } else x.B = F.times(r.b);
     }
     x.on = !(x.tau.flat() && x.B.flat() && !x.mult);

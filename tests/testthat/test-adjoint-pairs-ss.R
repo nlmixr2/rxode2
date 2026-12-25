@@ -684,6 +684,22 @@ rxTest({
     }
   })
 
+  test_that("a steady-state bolus whose f() reads the time of an earlier dose", {
+    .o <- c(1, 4, 6, 8)
+    .e <- data.frame(time = c(0, 3, .o), evid = c(1, 1, rep(0, 4)), amt = c(26, 34, rep(0, 4)), cmt = "central")
+    .e$ii <- ifelse(.e$amt == 34, 5.9, 0)
+    .e$ss <- as.numeric(.e$ii > 0)
+    .e <- .e[order(.e$time, .e$evid == 0), ]
+    for (.x in c("tfirst()", "tafd()", "tad()")) {
+      .M <- .mk(c(
+        "alag(central) = exp(-0.7 + 0.4*eka)",
+        sprintf("f(central) = exp(0.5*eka)*(1 + 0.03*%s*exp(ecl))", .x)
+      ))
+      .expectPairs(.run(.M, .p3[1, ], .e))
+      .expectPairs(.run(.M, .p3[1, ], .e, method = "dop853s"), 1e-7)
+    }
+  })
+
   test_that("a classic record under equations that read the time", {
     .h <- .adjPairsHarness(c(
       depot = "-exp(tka+eka)*depot",
