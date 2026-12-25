@@ -1571,7 +1571,8 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   rx_solving_options *op = rx->op;
   if (!op->do_par_cov || ind->_update_par_ptr_in) return;
   // read before any record time: getTime() of a dose sets _rxFlag
-  const bool lhs = ind->_rxFlag == 11;
+  // (an adjoint evaluates its derivative rows with calc_lhs in the solve, at the reads of the solve)
+  const bool lhs = ind->_rxFlag == 11 && (!op->adjoint || ind->inLhs);
   RxSaveWh _saveWh(ind);
   const rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, lhs);
   ind->_update_par_ptr_in = 1;
@@ -1665,7 +1666,7 @@ static bool rxCovSmoothAround(int interp, const double *y, const double *at, int
 // right, as rxCovSlopeLinear() does: there only a value that jumps just after the record is not smooth
 static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_options_ind *ind) {
   RxSaveWh _saveWh(ind);
-  const rxCovAt at = rxCovWhere(rxCovCallAt(t, rx, ind, ind->idx, true), k, interp);   // (as a dose reads it at t)
+  const rxCovAt at = rxCovWhere(rxCovCallAt(t, rx, ind, ind->idx, false), k, interp);   // (as a dose reads it at t)
   rx_solving_options_ind *s = at.of;
   const int n = s->n_all_times_orig;
   const double *y = s->cov_ptr + (size_t)n * k, tol = 1e-10 * (1.0 + fabs(t));

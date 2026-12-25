@@ -77,6 +77,23 @@ rxTest({
     .adjExpect(paste0(.de, "f(cent) <- exp(tF*WT)"), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
   })
 
+  test_that("a lagged dose that lands at the time of another record reads the covariate of the solve", {
+    .txt <- paste0(.drEl, "f(cent) <- exp(tF*WT)\nalag(cent) <- 0.5\n")
+    .e <- data.frame(
+      time = c(0, 1, 1.5, 2, 2.25, 3, 4, 4.5, 6),
+      evid = c(1, 0, 5, 0, 0, 1, 0, 0, 0),
+      amt = c(28, 0, 8, 0, 0, 40, 0, 0, 0),
+      rate = c(14, 0, 0, 0, 0, 20, 0, 0, 0),
+      WT = c(1, 1.1, 1.2, 1.18, 1.26, 1.03, 0.85, 0.9, 0.94)
+    )
+    .e$cmt <- "cent"
+    .e <- rbind(.e, data.frame(time = 5.5, evid = 1, amt = 30, rate = 0, WT = 1.3, cmt = "cent"))
+    .e <- .e[order(.e$time), ]
+    for (.i in c("locf", "nocb", "linear", "midpoint")) {
+      .adjExpect(.txt, .e, c(tcl = -1, tF = -0.1), covsInterpolation = .i)
+    }
+  })
+
   test_that("a compartment switched off before the start of a lagged steady-state infusion", {
     .b <- paste0(.drEl, "alag(cent) <- exp(tlag)\nf(cent) <- exp(tF)\n")
     .p <- c(tcl = -1, tlag = -0.5, tF = -0.3)
