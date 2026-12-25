@@ -5,6 +5,7 @@
   .env <- list2env(as.list(at), parent = baseenv())
   .env$Rx_pow_di <- .env$Rx_pow <- function(x, y) x^y
   .env$tetragamma <- function(x) psigamma(x, 2)
+  .env$pentagamma <- function(x) psigamma(x, 3)
   eval(str2lang(txt), .env)
 }
 

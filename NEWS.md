@@ -723,7 +723,7 @@
   derivative stopped with "'tetragamma' not supported", so nlmixr2est fell back to finite differences.
 - `rxFromSE(unknownDerivatives = "error")` holds for second and higher derivatives too; they used to turn into a
   finite difference.
-- `rxFromSE()` finds the caller's user functions after a higher-order derivative in the same expression; a function
+- `rxFromSE()` finds the caller's user functions after and inside a higher-order derivative; a function
   named like an attached one (for example `mad()`) stopped with a wrong number of arguments.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

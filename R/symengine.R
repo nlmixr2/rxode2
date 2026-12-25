@@ -5036,7 +5036,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## second-order reads (rxode2lincmt#17) instead of treating them as
             ## constants.
             .txt <- .rxLinCmtBstatesToReads(.txt, .args0, .fun0)
-            .se <- try(rxToSE(.txt), silent = TRUE)
+            .se <- try(rxToSE(.txt, parent = .rxFromSE.envir$parent), silent = TRUE)
             if (inherits(.se, "try-error")) {
               return(NULL)
             }
@@ -5045,7 +5045,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## which is not a symengine symbol at all (`S("ETA[1]")` throws).
             ## Converting only the expression and not the variable is what made
             ## `Derivative(phiU(ETA_1_), ETA_1_, ETA_1_)` still fail.
-            .sv <- try(rxToSE(.var), silent = TRUE)
+            .sv <- try(rxToSE(.var, parent = .rxFromSE.envir$parent), silent = TRUE)
             if (inherits(.sv, "try-error")) {
               return(NULL)
             }
