@@ -4981,16 +4981,17 @@ static thread_local rk4sSpHold *rk4sSpCur = NULL;   // this thread's open compan
 // the second-derivative entries (dJ/dy at jyOff, dJ/dtheta at jpOff) the companion fills
 static void rk4sSpTenList(rk4sSpHold *h, int nBase, int np) {
   const rk4sAdjSt &As = rk4sAdj();
+  const int nS = h->sp.nB;   // (the states of the table; the parameters follow)
   for (size_t e = 0; e < As.h2.size() / 4; ++e) {
     const int *q = &As.h2[4 * e];
-    if (q[0] < 0 || q[0] >= nBase || q[0] >= As.h2Nb || q[1] >= nBase) continue;
+    if (q[0] < 0 || q[0] >= nBase || q[0] >= As.h2Nb || q[1] >= nS) continue;
     const int i = q[0], u = q[1], r = q[2];
-    if (r < nBase) {
+    if (r < nS) {
       if (h->jyOff < 0) continue;
       h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + u) * nBase + r});
       if (u != r) h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + r) * nBase + u});
-    } else if (r < nBase + np && h->jpOff >= 0) {
-      h->ten.push_back({q[3], h->jpOff + (i * nBase + u) * np + (r - nBase), -1});
+    } else if (r < nS + np && h->jpOff >= 0) {
+      h->ten.push_back({q[3], h->jpOff + (i * nBase + u) * np + (r - nS), -1});
     }
   }
 }
@@ -5211,18 +5212,8 @@ struct rk4sPairRows : rk4sPairs {
   // equation times that tangent on the base states
   void tangents(const double *y, double *fx) const {
     const int nB = pr.nB, n = sp.nBaseL;
-    const double *J = sp.J(), *H = sp.H2();
-    std::vector<char> done((size_t)n, 0);
-    std::vector<int> row((size_t)pr.nDir * nB, -1);
-    for (int d = 0; d < pr.nDir; ++d) for (int v = 0; v < nB; ++v) {
-      const int q = pr.tan[(size_t)d * nB + v];
-      if (q < nB || done[q]) continue;
-      done[q] = 1; row[(size_t)d * nB + v] = q;
-      for (int e = sp.rowPtr[v]; e < sp.rowPtr[v + 1]; ++e) {
-        const int c = sp.rw[e].a < nB ? pr.tan[(size_t)d * nB + sp.rw[e].a] : -1;
-        if (c >= 0) fx[(size_t)q * n + c] += J[sp.rw[e].k];
-      }
-    }
+    const double *H = sp.H2();
+    const std::vector<int> row = tangentRows(fx);
     auto W = [&](int d, int u) {   // the tangent along d of the state or parameter u
       if (u >= nB) return rule.par[d] == u - nB ? 1.0 : 0.0;
       const int q = pr.tan[(size_t)d * nB + u];
@@ -5234,6 +5225,23 @@ struct rk4sPairRows : rk4sPairs {
       if (q[1] < nB) fx[(size_t)r * n + q[1]] += H[q[3]] * W(d, q[2]);
       if (q[2] < nB && q[2] != q[1]) fx[(size_t)r * n + q[2]] += H[q[3]] * W(d, q[1]);
     }
+  }
+  // ... on the tangents; returns the row of the tangent of v along d (-1: none, or the row of an earlier one)
+  std::vector<int> tangentRows(double *fx) const {
+    const int nB = pr.nB, n = sp.nBaseL;
+    const double *J = sp.J();
+    std::vector<char> done((size_t)n, 0);
+    std::vector<int> row((size_t)pr.nDir * nB, -1);
+    for (int d = 0; d < pr.nDir; ++d) for (int v = 0; v < nB; ++v) {
+      const int *tan = pr.tan + (size_t)d * nB, q = tan[v];
+      if (q < nB || done[q]) continue;
+      done[q] = 1; row[(size_t)d * nB + v] = q;
+      for (int e = sp.rowPtr[v]; e < sp.rowPtr[v + 1]; ++e) {
+        const int c = sp.rw[e].a < nB ? tan[sp.rw[e].a] : -1;
+        if (c >= 0) fx[(size_t)q * n + c] += J[sp.rw[e].k];
+      }
+    }
+    return row;
   }
   bool on(int i) const override { return rule.on(i); }
   void rates(const rxAdjPer &P, int k, double *rate) const override { rule.rates(P, k, rate); }
@@ -5284,30 +5292,27 @@ rk4sPairs *rk4sPairsOpen(void *h, rxAdjRecList &jl) {
   jl.skip = lsTanSet(jl.nBase);
   return P.release();
 }
-static void rk4sPairOut(const std::vector<int> &obsI, const std::vector<const double *> &cv, const double *os, bool rows,
-                        std::vector<std::vector<double> > &cvO, std::vector<const double *> &cvP,
-                        std::vector<std::vector<double> > &mu) {
+void rk4sPairOut::seeds(const std::vector<int> &obsI) {
   const rk4sAdjSt &As = rk4sAdj();
   const int nOut = As.pairNOut;
-  if (os == NULL || nOut == 0 || rk4sPairCur == NULL) return;
+  if (nOut == 0) return;
   rk4sTanEng &E = *rk4sPairCur;
   rx_solving_options *op = E.op;
   rx_solving_options_ind *ind = E.ind;
-  const size_t nObs = obsI.size(), nB = (size_t)E.nBase;
-  for (size_t k = 0; k < cv.size() && As.pairSeedCover; ++k) {
-    cvO.push_back(std::vector<double>(cv[k], cv[k] + nObs * nB));
-    cvP[k] = cvO[k].data();
-  }
+  const size_t nObs = obsI.size(), nB = (size_t)E.nBase, nSet = cover.size();
+  rxMemAssign(adjointSweep, mu, nSet, std::vector<double>(np + E.pairs->npr, 0.0));
+  for (size_t k = 0; As.pairSeedCover && k < nSet; ++k) own.push_back(std::vector<double>(cover[k], cover[k] + nObs * nB));
+  for (size_t k = 0; k < own.size(); ++k) cover[k] = own[k].data();
   const int idx0 = ind->idx;
   for (size_t o = 0; o < nObs; ++o) {
     const int i = obsI[o];
     const double t = ind->timeThread[ind->ix[i]], *z = getSolve(i);
     ind->idx = i;
-    for (size_t k = 0; k < cv.size() && As.pairSeedCover; ++k)
-      rk4sSpCover(i, t, z, os + (k * nObs + o) * nOut, &cvO[k][o * nB], mu[k].data(), k == 0);
-    if (!rows || As.h2NOut == 0) continue;
-    const double *H = E.pairs->eval(t, z);
-    for (size_t k = 0; k < cv.size(); ++k) E.pairs->out(z, H, os + (k * nObs + o) * nOut, mu[k].data() + E.np);
+    for (size_t k = 0; k < own.size(); ++k)
+      rk4sSpCover(i, t, z, pc->oseed + (k * nObs + o) * nOut, &own[k][o * nB], mu[k].data(), k == 0);
+    const double *H = pc->row != NULL && As.h2NOut > 0 ? E.pairs->eval(t, z) : NULL;
+    for (size_t k = 0; H != NULL && k < nSet; ++k)
+      E.pairs->out(z, H, pc->oseed + (k * nObs + o) * nOut, mu[k].data() + np);
   }
   ind->idx = idx0;
 }

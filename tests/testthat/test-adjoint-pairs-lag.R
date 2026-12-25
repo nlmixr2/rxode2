@@ -373,13 +373,13 @@ rxTest({
       )
     ))
     .lag <- "alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
-    .M <- .h$.mk(c(.lag, "f(central) = exp(0.5*eka - 0.3*ecl*ecl)"))
+    .M <- .h$.mk(c(.lag, "f(central) = exp(0.5*eka - 0.3*ecl*ecl)"), third = FALSE)
     for (.rec in list(c(1, 0), c(1, 20), c(5, 0), c(6, 0))) {
       .ev <- .ev3(function(t) {
         data.frame(time = t, evid = .rec[1], amt = if (.rec[1] == 6) 0.6 else 40, cmt = "central")
       })
       .ev$rate <- ifelse(.ev$amt == 40 & .ev$evid == 1, .rec[2], 0)
-      .expectPairs(.h$.run(.M, .p3, .ev))
+      .expectPairs(.h$.run(.M, .p3, .ev, fd = TRUE), 1e-7)
     }
     .h <- .adjPairsHarness(c(
       depot = "-exp(tka+eka)*depot",
@@ -387,9 +387,9 @@ rxTest({
     ))
     .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
     .ev$WT <- 6 + 3 * .ev$time
-    .M <- .h$.mk(.lag)
+    .M <- .h$.mk(.lag, third = FALSE)
     for (.i in c("linear", "locf")) {
-      .expectPairs(suppressWarnings(.h$.run(.M, .p3, .ev, covsInterpolation = .i)))
+      .expectPairs(suppressWarnings(.h$.run(.M, .p3, .ev, covsInterpolation = .i, fd = TRUE)), 1e-7)
     }
   })
 })

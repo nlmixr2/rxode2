@@ -58,10 +58,11 @@
     }
     paste(c(.l, extra), collapse = "\n")
   }
-  # zIni: the initial values of the tangents of x (the solve's own come from `extra`)
-  .mk <- function(extra = character(0), cs = character(0), zIni = character(0)) {
+  # zIni: the initial values of the tangents of x (the solve's own come from `extra`); third: with the third-order
+  # model of the reference (else `.run(fd = TRUE)`)
+  .mk <- function(extra = character(0), cs = character(0), zIni = character(0), third = TRUE) {
     .fw <- rxode2(.base(extra), calcSens = .dir, calcSens2 = .dir)
-    .fw3 <- rxode2(.base(extra), calcSens = .dir, calcSens2 = .dir, calcSens3 = .dir)
+    .fw3 <- if (third) rxode2(.base(extra), calcSens = .dir, calcSens2 = .dir, calcSens3 = .dir)
     .x <- .rxAdjointExpand(
       rxModelVars(.zText(c(extra, zIni))),
       cs,
@@ -99,7 +100,19 @@
     if (.i == 0L) .sn(.xs, a, b) else .sn(.xs, .eta[.i], a, b)
   }
   # pair rows of every subject for K random cover sets; `ref`: the same contraction of the third-order forward solve
-  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L, np = 0L, maxSS = 100000L, method = "liblsodaadj", ...) {
+  .run <- function(
+    M,
+    p,
+    ev,
+    tol = 1e-11,
+    cores = 1L,
+    K = 2L,
+    seed = 7L,
+    np = 0L,
+    maxSS = 100000L,
+    method = "liblsodaadj",
+    ...
+  ) {
     .e <- as.data.frame(ev)
     .ids <- if ("id" %in% names(.e)) .e$id else rep(1L, nrow(.e))
     .ob <- split(.e$evid == 0, .ids)
@@ -134,22 +147,44 @@
       allBase = TRUE,
       ...
     )
-    .s <- as.data.frame(rxSolve(
-      M$fw3,
-      p,
-      ev,
-      method = "liblsoda",
-      atol = 1e-13,
-      rtol = 1e-13,
-      atolSens = 1e-13,
-      rtolSens = 1e-13,
-      ssAtol = 1e-13,
-      ssRtol = 1e-13,
-      ssAtolSens = 1e-13,
-      ssRtolSens = 1e-13,
-      maxSS = maxSS,
-      ...
-    ))
+    .solve <- function(model, p) {
+      as.data.frame(rxSolve(
+        model,
+        p,
+        ev,
+        method = "liblsoda",
+        atol = 1e-13,
+        rtol = 1e-13,
+        atolSens = 1e-13,
+        rtolSens = 1e-13,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        ssAtolSens = 1e-13,
+        ssRtolSens = 1e-13,
+        maxSS = maxSS,
+        ...
+      ))
+    }
+    .s <- .solve(if (fd) M$fw else M$fw3, p)
+    if (fd) {
+      # the third order as central differences (two steps) of the second
+      for (.b in .dir) {
+        .at <- lapply(c(1, -1, 2, -2) * 2e-3, function(.h) {
+          .q <- p
+          .q[[.b]] <- .q[[.b]] + .h
+          .solve(M$fw, .q)
+        })
+        for (.n in unlist(lapply(.eta, function(.l) .sn(.st, .l, .b)))) {
+          for (.a in .dir) {
+            .k <- sub("__$", paste0("_BY_", .a, "__"), .n)
+            .m <- sub(paste0("_BY_", .b, "__$"), paste0("_BY_", .a, "__"), .n)
+            .g <- lapply(.at, `[[`, .m)
+            .s[[sub(paste0("_BY_", .b, "_BY_", .a, "__$"), paste0("_BY_", .a, "_BY_", .b, "__"), .k)]] <-
+              (8 * (.g[[1]] - .g[[2]]) - (.g[[3]] - .g[[4]])) / (12 * 2e-3)
+          }
+        }
+      }
+    }
     .sid <- if ("id" %in% names(.s)) .s$id else rep(1L, nrow(.s))
     .pr <- do.call(c, lapply(seq_along(.dir), function(.a) lapply(.a:length(.dir), function(.b) c(.a, .b))))
     .ref <- lapply(seq_len(K), function(k) {
@@ -194,9 +229,13 @@
       ssRtolSens = 1e-13,
       maxSS = 100000L
     ))
-    vapply(list(c(1, 1), c(1, 2), c(2, 2)), function(.ab) {
-      sum(cover * as.matrix(.s[, .sn(.st, .eta[.ab[1]], .eta[.ab[2]])]))
-    }, 0)
+    vapply(
+      list(c(1, 1), c(1, 2), c(2, 2)),
+      function(.ab) {
+        sum(cover * as.matrix(.s[, .sn(.st, .eta[.ab[1]], .eta[.ab[2]])]))
+      },
+      0
+    )
   }
   .expectPairs <- function(r, tolerance = 1e-8) {
     for (k in seq_along(r$pair)) {

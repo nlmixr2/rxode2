@@ -172,25 +172,20 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   }
   // before the list reads its own rows: it adds up the quadratures of the infusions with `more`
   template <class E> void read(E &eng) {
-    n = pr.nVar - pr.nB; nb = pr.nB; nd = pr.nDir; npr = pr.npr;
-    tans.clear(); own.clear(); R.clear(); W.clear();
-    for (int v = 0; v < nb; ++v) own.push_back(v);
-    for (int l = 0; l < nd; ++l) if (pm(l) >= 0) for (int v = 0; v < nb; ++v) {
-      const int m = tan(l, v);
-      if (m >= 0 && m < nb) { tans.push_back({l, v, m}); own[m] = v; }
-    }
+    layout();
     for (const rxAdjTanWin &w : jl.W) W.push_back(rxAdjJet(n, w.R));
     if (pr.eM[4] == pr.eM[0]) { R.resize(jl.R.size()); return; }   // (no modifier)
     std::vector<rxAdjJet> D(jl.W.size());
-    for (size_t q = 0; q < jl.W.size(); ++q) {
+    for (size_t q = 0; q < jl.W.size(); ++q) if (jl.W[q].c < nb) {
       rxAdjTanWin &w = jl.W[q];
-      if (w.c >= nb) continue;
       window(eng, w, W[q], D[q]);
-      const rxAdjJet &Rq = W[q];
-      w.pair = !Rq.flat();
-      if (w.pair) for (const Tan &x : tans) if (x.v == w.c) w.more.push_back(x.m);
+      w.pair = !W[q].flat();
+      for (const Tan &x : tans) if (w.pair && x.v == w.c) w.more.push_back(x.m);
     }
-    for (size_t i = 0; i < jl.R.size(); ++i) { R.emplace_back(); if (jl.R[i].c >= 0 && jl.R[i].c < nb) term(eng, (int)i, D); }
+    for (size_t i = 0; i < jl.R.size(); ++i) {
+      R.emplace_back();
+      if (jl.R[i].c >= 0 && jl.R[i].c < nb) term(eng, (int)i, D);
+    }
     // (an ss = 2 record that lands later as a whole: x+ = x- + Y, Y the state that its regimen adds)
     for (const rxAdjPer &P : jl.P) if (P.whole && P.sh < 0 && P.c < nb) {
       Term &x = R[P.rec];
@@ -198,24 +193,30 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       x.c = P.c; x.on = !x.tau.flat();
     }
   }
+  void layout() {
+    n = pr.nVar - pr.nB; nb = pr.nB; nd = pr.nDir; npr = pr.npr;
+    tans.clear(); own.clear(); R.clear(); W.clear();
+    for (int v = 0; v < nb; ++v) own.push_back(v);
+    for (int l = 0; l < nd; ++l) for (int v = 0; pm(l) >= 0 && v < nb; ++v) {
+      const int m = tan(l, v);
+      if (m >= 0 && m < nb) { tans.push_back({l, v, m}); own[m] = v; }
+    }
+  }
   template <class E> void term(E &eng, int i, const std::vector<rxAdjJet> &D) {
     const rxAdjRec &r = jl.R[i];
     Term &x = R[i];
-    const rxAdjJet none(n, 0.0);
-    x.tau = r.lag && !(r.per && r.shift == 0) ? lagOf(eng, r.src, r.c) : none;
-    x.c = r.c; x.m = rxAdjJet(n, r.g); x.B = none;
-    if (r.sw != 0) {
-      if (r.sw < 0) {
-        const rxAdjTanWin &w = jl.W[r.win];
-        x.tau = D[r.win];
-        if (!w.per) x.tau.add(1.0, lagOf(eng, w.rec, r.c, w.recOff));
-      }
-    } else if (r.b != 0.0) {
+    x.c = r.c; x.m = rxAdjJet(n, r.g); x.B = rxAdjJet(n, 0.0);
+    if (r.sw < 0) {
+      const rxAdjTanWin &w = jl.W[r.win];
+      x.tau = D[r.win];
+      if (!w.per) x.tau.add(1.0, lagOf(eng, w.rec, r.c, w.recOff));
+    } else x.tau = r.lag && !(r.per && r.shift == 0) ? lagOf(eng, r.src, r.c) : rxAdjJet(n, 0.0);
+    if (r.sw == 0 && r.b != 0.0) {
       const rxAdjJet F = fOf(eng, r.c, eng.mods(r.src, r.t, r.t), x.tau, !r.per, r.t);
       if (r.timesX) { x.m = F.times(r.b); x.mult = !x.m.flat(); x.m.v = r.g; } else x.B = F.times(r.b);
     }
     x.on = !(x.tau.flat() && x.B.flat() && !x.mult);
-    for (int d = 0; d < nd; ++d) if (tan(d, r.c) < 0 && (g(x.B, d) != 0.0 || (x.mult && g(x.m, d) != 0.0)))
+    for (int d = 0; d < nd; ++d) if (tan(d, r.c) < 0 && (g(x.B, d) != 0.0 || g(x.m, d) != 0.0))
       bad = "a direction in the f() of a dose whose tangent the solve does not carry";
   }
   bool on(int i) const override { return i >= 0 && i < (int)R.size() && R[i].on; }
@@ -231,12 +232,14 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // fn(q, k): the infusions q that run before (post = 0) or after entry i, k of each
   template <class Fn> void running(int i, int post, Fn &&fn) const {
     const rxAdjRec &r = jl.R[i];
-    if (r.per && r.shift == 0) { if (post) fn(r.win, r.sw); return; }   // (the others: the same on both sides)
-    for (const rxAdjPer &P : jl.P) if (P.sh == i && P.win >= 0) fn(P.win, P.nSh);
-    for (size_t q = 0; !r.per && q < jl.W.size(); ++q) {
-      const rxAdjTanWin &w = jl.W[q];
-      if (!w.per && w.c < nb && (post ? w.from <= r.seq && r.seq < w.last : w.from < r.seq && r.seq <= w.last)) fn((int)q, 1);
+    if (r.per) {
+      if (r.shift == 0) { if (post) fn(r.win, r.sw); return; }   // (the others: the same on both sides)
+      for (const rxAdjPer &P : jl.P) if (P.sh == i && P.win >= 0) fn(P.win, P.nSh);
+      return;
     }
+    // (in the part of the solve right before or after the record: rxAdjRecList::runsAt())
+    for (size_t q = 0; q < jl.W.size(); ++q)
+      if (jl.W[q].c < nb && jl.runsAt(jl.W[q], r.seq + post)) fn((int)q, 1);
   }
   // the entries of the second derivatives of the base equations along the vectors V (nd x nb, and the parameters)
   void second(const std::vector<double> &V, Side &S) {
@@ -302,44 +305,47 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   }
   template <class E> void side(E &eng, int i, int post, double t, const std::vector<double> &y, std::vector<double> &V) {
     Side &S = sd[post];
-    const Term &x = R[i];
-    const bool sh = jl.R[i].shift != 0;
-    const size_t nz = y.size();
-    rxMemAssign(adjointSweep, S.F, nz, 0.0); rxMemAssign(adjointSweep, S.z1, (size_t)nd * nb, 0.0);
+    const rxAdjJet &L = R[i].tau;
+    const bool none = !post && jl.R[i].shift != 0;
+    rxMemAssign(adjointSweep, S.F, y.size(), 0.0); rxMemAssign(adjointSweep, S.z1, (size_t)nd * nb, 0.0);
     rxMemAssign(adjointSweep, S.z2, nb, 0.0); rxMemAssign(adjointSweep, S.P, (size_t)nb * npr, 0.0);
     rxMemAssign(adjointSweep, S.f2, (size_t)nb * npr, 0.0); rxMemAssign(adjointSweep, S.off, nb, 1);
-    if (post || !sh) {
-      for (int s = 0; s < nb; ++s) S.off[s] = eng.isOff(i, own[own[s]], post != 0);
-      eng.f(i, post != 0, t, y.data(), S.F.data());
-      if (post && jl.R[i].sw > 0 && sd[1].F[x.c] != 0.0 && eng.isOff(i, x.c, false))
-        bad = "a direction in the alag() of an infusion that switches on a compartment with inflow";
-      // (f has the inputs from before the record)
-      for (int side = 0; post && !sh && side < 2; ++side) running(i, side, [&](int q, int k) {
-        if (!S.off[jl.W[q].c]) inputTo(W[q], side ? k : -k, jl.W[q].c, S.F.data()); });
-      eng.hess(t, y.data(), S.J, S.H);
-      times(eng, S, S.F.data(), S.z2.data());
-      timeRows(S, t, sh);
-    } else rxMemAssign(adjointSweep, S.J, sd[1].J.size(), 0.0);
+    if (none) rxMemAssign(adjointSweep, S.J, sd[1].J.size(), 0.0);
+    else rhs(eng, i, post, t, y);
     rxMemAssign(adjointSweep, V, (size_t)nd * nb, 0.0);
     for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
       const int q = tan(d, v);
       const size_t at = (size_t)d * nb + v;
-      S.z1[at] = (q >= 0 ? S.F[q] : 0.0) + S.z2[v] * g(x.tau, d);
-      V[at] = (q >= 0 ? y[q] : 0.0) + S.F[v] * g(x.tau, d);
+      S.z1[at] = (q >= 0 ? S.F[q] : 0.0) + S.z2[v] * g(L, d);
+      V[at] = (q >= 0 ? y[q] : 0.0) + S.F[v] * g(L, d);
     }
-    if (post || !sh) {
-      second(V, S); timePart(x, S);
+    if (!none) {
+      second(V, S); timePart(R[i], S);
       running(i, post, [&](int q, int k) {
         const int c = jl.W[q].c;
         if (!S.off[c]) pairs([&](int a, int b, int p) { S.f2[(size_t)c * npr + p] += k * h(W[q], a, b); });
       });
     }
     pairs([&](int a, int b, int k) {
-      const double ta = g(x.tau, a), tb = g(x.tau, b), tab = h(x.tau, a, b);
+      const double ta = g(L, a), tb = g(L, b), tab = h(L, a, b), *za = &S.z1[(size_t)a * nb], *zb = &S.z1[(size_t)b * nb];
       for (int v = 0; v < nb; ++v)
-        S.P[(size_t)v * npr + k] = S.z1[(size_t)a * nb + v] * tb + S.z1[(size_t)b * nb + v] * ta - S.z2[v] * ta * tb +
-          S.F[v] * tab;
+        S.P[(size_t)v * npr + k] = za[v] * tb + zb[v] * ta - S.z2[v] * ta * tb + S.F[v] * tab;
     });
+  }
+  // the rates and their derivatives at y
+  template <class E> void rhs(E &eng, int i, int post, double t, const std::vector<double> &y) {
+    Side &S = sd[post];
+    const int c = R[i].c;
+    for (int s = 0; s < nb; ++s) S.off[s] = eng.isOff(i, own[own[s]], post != 0);
+    eng.f(i, post != 0, t, y.data(), S.F.data());
+    if (post && jl.R[i].sw > 0 && S.F[c] != 0.0 && eng.isOff(i, c, false))
+      bad = "a direction in the alag() of an infusion that switches on a compartment with inflow";
+    // (f has the inputs from before the record; a shift: those that run)
+    for (int q = 0; post && jl.R[i].shift == 0 && q < 2; ++q) running(i, q, [&](int w, int k) {
+      if (!S.off[jl.W[w].c]) inputTo(W[w], q ? k : -k, jl.W[w].c, S.F.data()); });
+    eng.hess(t, y.data(), S.J, S.H);
+    times(eng, S, S.F.data(), S.z2.data());
+    timeRows(S, t, jl.R[i].shift != 0);
   }
   // sc times the input A into c, on the rates of c and of its tangents
   void inputTo(const rxAdjJet &A, double sc, int c, double *F) const {
@@ -431,33 +437,30 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // Entry i at time t, before the list reverses it: the pair rows.  dz: what the costates of the base states gain once
   // they have been through G, dy: those that Y of an ss = 2 record meets; y: the state after it
   template <class E> void reverse(E &eng, int i, double t, const std::vector<double> &y) {
-    const Term &x = R[i];
     y1 = y; y0 = y; eng.before(i, y0);
     jump(eng, i, t, y0, y1);
+    rxMemAssign(adjointSweep, dz, (size_t)eng.nSet * nb, 0.0); dy = dz;
+    seeded = false;
     for (int k = 0; k < eng.nSet; ++k) {
       double *row = eng.row(k);
       for (int v = 0; row != NULL && v < nb; ++v) {
         const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
         if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
       }
+      for (const Tan &u : tans) feedOf(eng, R[i], u, eng.val(k, u.m), &dz[(size_t)k * nb], &dy[(size_t)k * nb]);
     }
-    const int c = x.c;
-    rxMemAssign(adjointSweep, dz, (size_t)eng.nSet * nb, 0.0); dy = dz;
-    seeded = false;
-    for (int k = 0; k < eng.nSet; ++k) {
-      double *d = &dz[(size_t)k * nb], *p = &dy[(size_t)k * nb];
-      for (const Tan &u : tans) {
-        const double z = eng.val(k, u.m), w = z * g(x.tau, u.l);
-        if (z == 0.0) continue;
-        seeded = seeded || u.v == c || !x.tau.flat();
-        if (u.v == c && x.mult) d[c] += z * g(x.m, u.l);
-        if (w == 0.0) continue;
-        const double gv = u.v == c ? x.m.v : 1.0;
-        if (!sd[0].off[u.v]) eng.eachJ(sd[0].J, u.v, [&](int j, double q) { if (j < nb) d[j] += w * gv * q; });
-        if (!sd[1].off[u.v]) eng.eachJ(sd[1].J, u.v, [&](int j, double q) {
-          if (j < nb) { d[j] -= w * q * (j == c ? x.m.v : 1.0); p[j] -= w * q; } });
-      }
-    }
+  }
+  // what the costate z of the tangent u gives those of x (d, p: a set's part of dz and dy)
+  template <class E> void feedOf(E &eng, const Term &x, const Tan &u, double z, double *d, double *p) {
+    const bool at = u.v == x.c;
+    const double w = z * g(x.tau, u.l), gv = at ? x.m.v : 1.0;
+    if (z == 0.0 || (!at && x.tau.flat())) return;
+    seeded = true;
+    if (at) d[x.c] += z * g(x.m, u.l);
+    if (w == 0.0) return;
+    if (!sd[0].off[u.v]) eng.eachJ(sd[0].J, u.v, [&](int j, double q) { if (j < nb) d[j] += w * gv * q; });
+    if (!sd[1].off[u.v]) eng.eachJ(sd[1].J, u.v, [&](int j, double q) {
+      if (j < nb) { d[j] -= w * q * (j == x.c ? x.m.v : 1.0); p[j] -= w * q; } });
   }
   bool feeds() const { return std::any_of(dz.begin(), dz.end(), [](double d) { return d != 0.0; }); }
 

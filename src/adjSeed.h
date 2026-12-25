@@ -722,11 +722,24 @@ static inline void rk4sSweepFrom(size_t from, int i, std::vector<double> &lam, s
   fin(lam, mu);
 }
 struct rk4sNoBatch {};   // the engine transposes one set per call
-// the output seeds os (per set, observation and output; NULL: none) of a sweep with pair rows: their covers join the
-// covers cv (cvP, cvO), their explicit terms and second derivatives go into the sums mu
-static void rk4sPairOut(const std::vector<int> &obsI, const std::vector<const double *> &cv, const double *os, bool rows,
-                        std::vector<std::vector<double> > &cvO, std::vector<const double *> &cvP,
-                        std::vector<std::vector<double> > &mu);
+// The output seeds pc->oseed (per set, observation and output; none without pair rows) of a sweep: their covers join the
+// covers cv (cover), their explicit terms and second derivatives are sums of their own (mu)
+struct rk4sPairOut {
+  std::vector<std::vector<double> > own, mu;
+  std::vector<const double *> cover;
+  rk4sPairCtx *pc; const int np;
+  rk4sPairOut(const std::vector<int> &obsI, const std::vector<const double *> &cv, rk4sPairCtx *pc_, int np_) :
+    cover(cv), pc(pc_), np(np_) { if (pc != NULL && pc->oseed != NULL) seeds(obsI); }
+  void seeds(const std::vector<int> &obsI);   // (lsoda_adjoint.cpp)
+  // the sums m of set k: its gradient into g, its pair row to the others of the pass
+  void take(size_t k, const std::vector<double> &m, double *g) const {
+    const double *o = mu.empty() ? NULL : mu[k].data();
+    for (int p = 0; p < np; ++p) g[p] = m[p] + (o != NULL ? o[p] : 0.0);
+    const size_t npr = m.size() - np;
+    if (pc == NULL || pc->row == NULL) return;
+    for (size_t p = 0; p < npr; ++p) pc->row[k * npr + p] += m[np + p] + (o != NULL ? o[np + p] : 0.0);
+  }
+};
 template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
                             int nBase, int np, const std::vector<size_t> &boundary,
@@ -745,18 +758,12 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
   // cover sets cv[k] (nObs x nBase) through one sweep (no delay()): their gradients into g (np each)
   auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cv, double *g) {
     const size_t nSet = cv.size();
-    const int npr = pc != NULL && pc->row != NULL ? rk4sPairLen() : 0;
+    // (the sums of a set: its gradient, then its pair row, rk4sPairLen())
     std::vector<std::vector<double> > lamK(nSet, std::vector<double>(nBase)),
       muK(nSet, std::vector<double>(np + rk4sPairLen()));
-    std::vector<std::vector<double> > cvO, muO(nSet, std::vector<double>(np + npr, 0.0));
-    std::vector<const double *> cvP(cv);
-    if (npr > 0 || (pc != NULL && pc->oseed != NULL)) rk4sPairOut(obsI, cv, pc->oseed, npr > 0, cvO, cvP, muO);
-    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, cvP, lamK, muK, stepKf, seedJ, interior);
-    for (size_t k = 0; k < nSet; ++k) {
-      fin(lamK[k], muK[k]);
-      for (int p = 0; p < np; ++p) g[k * np + p] = muK[k][p] + muO[k][p];
-      for (int p = 0; p < npr; ++p) pc->row[k * npr + p] += muK[k][np + p] + muO[k][np + p];
-    }
+    const rk4sPairOut out(obsI, cv, pc, np);
+    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, out.cover, lamK, muK, stepKf, seedJ, interior);
+    for (size_t k = 0; k < nSet; ++k) { fin(lamK[k], muK[k]); out.take(k, muK[k], g + k * np); }
   };
   // one cover set into g (np)
   auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {

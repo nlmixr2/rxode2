@@ -296,7 +296,8 @@
     .p <- .rxTimePartials(mods[[1L]][[.s]], 3L, "moves", covs)
     # (the forward sensitivities take t - tlast() along the landing without the dose time: the tangents that the rows
     # read are not right there)
-    .no <- identical(.p$d, NA) || length(.p$covNo) > 0L ||
+    .no <- identical(.p$d, NA) ||
+      length(.p$covNo) > 0L ||
       (inherits(mods[[1L]][[.s]], "Basic") &&
         length(.rxSeCalls(mods[[1L]][[.s]], c("tlast", "tfirst"))) > 0L)
     if (is.list(.p$d) && !.no) {
@@ -329,7 +330,11 @@
 #' @noRd
 .rxAdjointTimeCovs <- function(object, calcSens) {
   .p <- rxode2::rxModelVars(object)$params
-  .p[!grepl("^(THETA|ETA)(\\[[0-9]+\\]|_[0-9]+_)$", .p) & !(.p %in% calcSens) & !(.rxSensNameSE(.p) %in% calcSens)]
+  .p[
+    !grepl("^(THETA|ETA)(\\[[0-9]+\\]|_[0-9]+_)$", .p) &
+      !(.p %in% c(calcSens, "pi")) &
+      !(.rxSensNameSE(.p) %in% calcSens)
+  ]
 }
 
 #' Rows of an adjoint expansion for a dose that `alag()` moves in time

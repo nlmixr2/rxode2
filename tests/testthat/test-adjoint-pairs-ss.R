@@ -679,32 +679,13 @@ rxTest({
     }
   })
 
-  test_that("a state without a steady state gives NA pair rows, not numbers", {
-    .fa <- c(.f, auc = "central")
+  test_that("a state without a steady state: the pair rows of the periods that the solve took", {
     .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
     # inflow from a state, from parameters, from neither; a dose into a state that keeps its value
-    expect_true(all(is.na(.runKept(.fa, character(0), .ev, maxSS = 100L)$pair[[1]])))
-    for (.in in c("exp(0.1 + ecl)", "0.5")) {
-      expect_true(all(is.na(.runKept(c(.f, clk = .in), character(0), .ev, maxSS = 100L)$pair[[1]])))
+    for (.in in list(c(auc = "central"), c(clk = "exp(0.1 + ecl)"), c(clk = "0.5"))) {
+      .expectPairs(.runKept(c(.f, .in), character(0), .ev, maxSS = 100L), 1e-7)
     }
     .evK <- et(amt = 1, cmt = "base", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.runKept(c(.f, base = "0"), c(base = "exp(ecl)"), .evK, maxSS = 100L)$pair[[1]])))
-  })
-
-  test_that("a steady state with an accumulator state (inflow, no outflow) has none: NA pair rows, not numbers", {
-    # the harness's model with d/dt(auc) = central: I - M of the period is singular on auc
-    .f <- c(.f, auc = "central")
-    .st <- names(.f)
-    .ex <- lapply(.f, function(.r) parse(text = .r)[[1]])
-    .e <- environment()
-    for (.n in c(".base", ".zText", ".mk", ".d2", ".run")) {
-      .fn <- get(.n)
-      environment(.fn) <- .e
-      assign(.n, .fn, envir = .e)
-    }
-    .Ma <- .mk()
-    .eva <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
-    .ra <- suppressWarnings(.run(.Ma, .p3[1, ], .eva, maxSS = 100L))
-    expect_true(all(is.na(.ra$pair[[1]])))
+    .expectPairs(.runKept(c(.f, base = "0"), c(base = "exp(ecl)"), .evK, maxSS = 100L), 1e-7)
   })
 })

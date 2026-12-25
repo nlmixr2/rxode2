@@ -61,9 +61,9 @@ struct rk4sTanEng : rk4sTan {
   std::vector<std::pair<int, rksTableau> > tabs;   // the methods they were taken with (the first one: the solve's)
 
   rk4sTanEng(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int cSub_, int eff_, t_dydt dydt_,
-             bool on_, bool rows_, const rxAdjTanLay &L) :
+             bool on_, bool rows_, const rxAdjTanLay &L, bool pair) :
     rx(rx_), op(op_), ind(ind_), cSub(cSub_), eff(eff_), nBase(op_->adjNbase), np(op_->adjNp), dydt(dydt_),
-    on(on_), rows(rows_),
+    on(on_ || pair), rows(rows_ || pair),   // (the pair rows need every record)
     jl(rx_, op_, ind_, op_->adjNbase, L) {
     if (op->adjoint != 0) log.reset(new rxAdjLog::On(hits, ind));
     if (rows) cx.init(ind, op);
@@ -72,12 +72,14 @@ struct rk4sTanEng : rk4sTan {
   }
   rk4sTanEng(const rk4sTanEng &) = delete;
   ~rk4sTanEng() { rk4sOnOf = NULL; rk4sPairCur = NULL; }
-  void setPairs(rk4sPairs *p, const rk4s_rec *r, const rksTableau &T) {
+  // false: there are none
+  bool setPairs(rk4sPairs *p, const rk4s_rec *r, const rksTableau &T) {
     pairs.reset(p); recM = r;
-    if (p == NULL) return;
+    if (p == NULL) return false;
     tabs.push_back({-1, T});
     for (int s = 0; s < nBase; ++s) onOf.push_back(p->own(s));
     rk4sOnOf = onOf.data(); rk4sPairCur = this;
+    return true;
   }
   int of(int s) const { return onOf.empty() ? s : onOf[s]; }
   // (whether the list is complete is known at the end of the solve only, see finish())
@@ -277,11 +279,17 @@ struct rk4sTanEng : rk4sTan {
     }
     return Hk[at].data();
   }
+  // the subject as in step n of r: a step of the solve, or of a steady state's interval (its clock and on flags)
+  struct StepAt {
+    std::unique_ptr<rk4sNewindScope> ss; const rk4sStepScope at;
+    StepAt(const rk4sTanEng &E, const rk4s_rec &r, size_t n, double t) :
+      ss(&r != E.recM ? new rk4sNewindScope(E.ind, r) : NULL), at(&r, n, E.ind, t) {}
+  };
   void stagePair(const rk4s_rec &r, size_t n, int i, const double *w, std::vector<double> &mu) {
     const rksTableau &T = tableau(r, n);
     if (T.rosenbrock) return;         // (rosPair)
     const double t = r.t0[n] + T.c[i] * r.h[n], *y = stageState(r, n, i, T.s, nBase);
-    const rk4sStepScope at(&r, n, ind, t);
+    const StepAt at(*this, r, n, t);
     pairs->quad(y, stageH(r, n, i, t, y), masked(w), 1.0, mu.data() + np);
   }
   std::vector<double> wM;
@@ -289,6 +297,20 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, wM, w, w + nBase);
     for (int s = 0; s < nBase; ++s) if (!rk4sIsOn(ind, s)) wM[s] = 0.0;
     return wM.data();
+  }
+  // the rates F of the states z at time t of step n, with the infusions that run there (Q: nRun of that interval's)
+  void rates(size_t n, double t, const std::vector<double> &z, const rxAdjPer *Q, int nRun, std::vector<double> &F) {
+    std::vector<double> ir(ind->InfusionRate, ind->InfusionRate + nBase);
+    std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
+    rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(z.begin(), z.end(), A.begin());
+    rxMemAssign(adjointSweep, F, eff, 0.0);
+    int neq[2] = {eff, cSub};
+    dydt(neq, t, A.data(), F.data());
+    std::copy(ir.begin(), ir.end(), ind->InfusionRate);
+    if (Q != NULL && Q->win >= 0) pairs->addInput(Q->win, nRun, F.data());
+    for (int q = 0; Q == NULL && q < (int)jl.W.size(); ++q)
+      if (jl.runsAt(jl.W[q], segAt[n])) pairs->addInput(q, 1, F.data());
+    for (int s = 0; s < nBase; ++s) if (!rk4sIsOn(ind, s)) F[s] = 0.0;
   }
   // A Rosenbrock step has the derivative of J in its stages, which for the pair rows would be a third derivative of the
   // model: int lam' D2f[W_a, W_b] dt over the step by Simpson's rule on the Hermite interpolants of the costate (l1 at
@@ -298,29 +320,20 @@ struct rk4sTanEng : rk4sTan {
                const rxAdjPer *Q = NULL, int nRun = 0) {
     const rksTableau &T = tableau(r, n);
     if (!T.rosenbrock) return;
-    const double h = r.h[n], t0 = r.t0[n], *k = r.composite ? &r.k[r.aOff[n]] : &r.k[(n * T.s) * (size_t)nBase];
-    const rk4sStepScope at(&r, n, ind, t0);
+    const double h = r.h[n], t0 = r.t0[n], *k = r.composite ? &r.k[r.kOff[n]] : &r.k[(n * T.s) * (size_t)nBase];
+    const StepAt at(*this, r, n, t0);
     std::vector<double> z[3], f[2], g[2], l(nBase);
     const double *y0 = stageState(r, n, 0, T.s, nBase);
     rxMemAssign(adjointSweep, z[0], y0, y0 + nBase); z[1] = z[0]; z[2] = z[0];
     for (int i = 0; i < T.s; ++i) for (int s = 0; s < nBase; ++s) z[1][s] += T.b[i] * k[(size_t)i * nBase + s];
-    std::vector<double> ir(ind->InfusionRate, ind->InfusionRate + nBase);
     for (int e = 0; e < 2; ++e) {
-      const double t = t0 + e * h, *w = e == 0 ? l0 : l1;
-      std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
-      rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(z[e].begin(), z[e].end(), A.begin());
-      rxMemAssign(adjointSweep, f[e], eff, 0.0);
-      int neq[2] = {eff, cSub};
-      dydt(neq, t, A.data(), f[e].data());
-      for (int q = 0; Q == NULL && q < (int)jl.W.size(); ++q) if (jl.runsAt(jl.W[q], segAt[n])) pairs->addInput(q, 1, f[e].data());
-      if (Q != NULL && Q->win >= 0) pairs->addInput(Q->win, nRun, f[e].data());
-      for (int s = 0; s < nBase; ++s) if (!rk4sIsOn(ind, s)) f[e][s] = 0.0;
-      const double *H = pairs->eval(t, z[e].data()), *m = masked(w);
+      const double t = t0 + e * h;
+      rates(n, t, z[e], Q, nRun, f[e]);
+      const double *H = pairs->eval(t, z[e].data()), *m = masked(e == 0 ? l0 : l1);
       pairs->quad(z[e].data(), H, m, h / 6.0, mu.data() + np);
       rxMemAssign(adjointSweep, g[e], nBase, 0.0);
       pairs->jt(m, g[e].data());
     }
-    std::copy(ir.begin(), ir.end(), ind->InfusionRate);
     for (int s = 0; s < nBase; ++s) {   // (lam' = -J'lam)
       z[2][s] = 0.5 * (z[0][s] + z[1][s]) + h / 8.0 * (f[0][s] - f[1][s]);
       l[s] = 0.5 * (l0[s] + l1[s]) - h / 8.0 * (g[0][s] - g[1][s]);

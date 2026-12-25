@@ -132,6 +132,9 @@ struct rk4sTan {
   virtual void quad(size_t n, const double *w, std::vector<double> &mu, int i) = 0;
   // the pair rows of a Rosenbrock step, l1 and l0 the costates at its end and start
   virtual void ros(size_t n, const double *l1, const double *l0, std::vector<double> &mu) = 0;
+  static void ros(rk4sTan *t, size_t n, const double *l1, const double *l0, std::vector<double> &mu) {
+    if (t != NULL) t->ros(n, l1, l0, mu);
+  }
   virtual void close(std::vector<double> &mu) = 0;   // the end of the sweep that fills mu
   // an infusion the engine's own records cannot describe is left to the list (false: it has none)
   virtual bool leave() = 0;
@@ -958,7 +961,7 @@ static int rk4sCtlOn = 0;
 // the small-block reversal: switched on, no modeled lag, no switched-off compartment, no F_X offset
 static inline bool rk4sBlkOk(const rk4sBlkLay &blk, const rk4s_doseBlocks &db, bool cxOff,
                              const rx_solving_options *op) {
-  return rk4sCtlOn && blk.on() && !db.haveLag && !cxOff && op->adjFxdOff < 0;
+  return rk4sPairLen() == 0 && rk4sCtlOn && blk.on() && !db.haveLag && !cxOff && op->adjFxdOff < 0;
 }
 
 // -- LU for the Rosenbrock stage matrix W (n x n, n = nBase, small) via LAPACK
@@ -11184,7 +11187,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
-  bool useBlk = rk4sPairLen() == 0 && !rec.J.empty() && rk4sBlkOk(blk, db, rec.cxOff, op);
+  bool useBlk = !rec.J.empty() && rk4sBlkOk(blk, db, rec.cxOff, op);
   const int bn = blk.n, nfc = nBase * bn;
   std::vector<double> Wf, FX, FC, FP, JV, Hs; std::vector<int> pivf;
   rk4sBlkPat bpat;
@@ -11517,7 +11520,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     }
     if (ftn) { rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muR.data());
       dde.ftStep(n, ftr.data(), muR); }
-    if (rec.tan != NULL) rec.tan->ros(n, lamR.data(), ybar.data(), muR);
+    rk4sTan::ros(rec.tan, n, lamR.data(), ybar.data(), muR);
     for (int m = 0; m < nBase; ++m) lamR[m] = ybar[m];
     dde.startState(n, lamR);
     postStep(n, lamR, muR);
@@ -11613,7 +11616,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   // diagonal block, built from f_x(u_i) only: factor that (s bn x s bn) once per step for every block and set.
   const rk4sBlkLay blk = rk4sBlkDetect(n, spH != NULL);
   // (a compartment switched off in the record, or delay() terms: the dense path)
-  bool useBlk = rk4sPairLen() == 0 && rk4sBlkOk(blk, db, rec.cxOff, op);
+  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op);
   rk4sSpPat spP;
   bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk, np, spP);
   if (!useSp && blk.n < 3) useBlk = false;
@@ -11965,7 +11968,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       }
     }
     if (ft) { rksFtT(P.Ftx.data(), P.Ftp.data(), ftr.data(), n, np, ybar.data(), muR.data()); dde.ftStep(nn, ftr.data(), muR); }
-    if (P.rosen && rec.tan != NULL) rec.tan->ros(nn, lamR.data(), ybar.data(), muR);
+    rk4sTan::ros(rec.tan, nn, lamR.data(), ybar.data(), muR);
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     postStep(nn, lamR, muR);
   };
@@ -12080,7 +12083,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   const rk4sBlkLay blk = rk4sBlkLayOf(nBase, spH);
   // a modeled lag reads the dense F_X at the jump; a compartment switched off in the record takes the dense path,
   // which zeroes its rows; so do the delay() terms (rk4s_dde)
-  bool useBlk = rk4sPairLen() == 0 && rk4sBlkOk(blk, db, rec.cxOff, op);
+  bool useBlk = rk4sBlkOk(blk, db, rec.cxOff, op);
   const int nfc = nBase * blk.n;
   // companion-only text: the stage Jacobians are the companion's value vectors (nJ per stage), read through the
   // sparse pattern (no dense fill, no per-step block check)
@@ -12347,6 +12350,13 @@ struct rk4sReplayScope {
 static const char *rk4sDdeTanWhy(const rx_solving_options *op, rx_solving_options_ind *ind) {
   return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind, op->adjNbase, op->adjNp) : NULL;
 }
+// whether the sweep of the solve has pair rows, and whether alag() has rows that read what it was called with
+static bool rk4sPairsAsked(const rx_solving_options *op) {
+  return op->adjoint != 0 && !op->hasDelay && rk4sSeedActive() && rk4sAdj().pairNDir > 0;
+}
+static bool rk4sLagRows(const rx_solving_options *op, bool pairs) {
+  return op->adjDlagOff >= 0 || (pairs && rk4sAdj().h2Dep == 3);
+}
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -12367,18 +12377,18 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // the dosing records and the eta tangents they move (adjTanJump.h): not with delay()
   const bool tanSeed = op->adjoint != 0 && rk4sSeedActive();
   const bool useTan = op->adjoint != 0 && !op->hasDelay;
-  const bool usePair = tanSeed && useTan && rk4sAdj().pairNDir > 0;
+  const bool usePair = rk4sPairsAsked(op);
   const rxAdjTanUse tanUse(rx, op, ind);
   const rxAdjTanQuiet tanQuiet(useTan && tanSeed && tanUse.plain);
   const rxAdjTanLay tanL(op->adjNbase, op->adjNp, (op->adjoint & 16) != 0, useTan);
   const char *tanWhy = useTan ? tanUse.noJump(op, ind, tanL) : rk4sDdeTanWhy(op, ind);
 
   rxAdjLagLog lagLog;
-  const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0 || (usePair && rk4sAdj().h2Dep == 3));
+  const rxAdjLagLog::On lagReads(lagLog, ind, rk4sLagRows(op, usePair));
   _adjSsOn.clear();
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
-  rk4sTanEng tan(rx, op, ind, neq[1], eff, c_dydt, usePair || (useTan && tanUse.dosMod),
-                 usePair || (op->adjoint != 0 && tanUse.dosMod), tanL);
+  rk4sTanEng tan(rx, op, ind, neq[1], eff, c_dydt, useTan && tanUse.dosMod,
+                 op->adjoint != 0 && tanUse.dosMod, tanL, usePair);
   rk4s_rec rec;
   rksTableau T = rksGetTableau(op->stiff);    // tableau for this method (primary if composite)
   rk4sSpGuard spGuard;
@@ -12390,12 +12400,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       return;
     }
   }
-  if (usePair) {
-    tan.setPairs(rk4sPairsOpen(spGuard.h, tan.jl), &rec, T);
-    if (tan.pairs == NULL) {
-      rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, "no second-derivative rows for the pairs");
-      return;
-    }
+  if (usePair && !tan.setPairs(rk4sPairsOpen(spGuard.h, tan.jl), &rec, T)) {
+    rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, "no second-derivative rows for the pairs");
+    return;
   }
   rk4sSpGuard coverGuard;   // output seeds on an expansion with its dense lhs: the companion only forms their covers
   if ((op->adjoint & 3) == 1 && rk4sAdj().pairSeedCover) coverGuard.h =
