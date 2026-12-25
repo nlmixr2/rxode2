@@ -8254,7 +8254,8 @@ struct rxAdjCovStepScope {
 };
 
 // Stage time of a step [t0, t0 + h]: a stage at either end is read just inside the step (within rounding of the end:
-// two units in the last place before it, t0 + h may pass the interval's end by one), so a right-hand side that switches at a step boundary
+// two units in the last place before it, t0 + h may pass the interval's end by one), so a right-hand side that
+// switches at a step boundary
 // ((t > 1)) is read from the step's side.  Not where the plain solver takes the same steps (ros4's recorded ones, the
 // fixed-step explicit methods: they keep its times) or for delay() histories (rk4sDydtSided)
 static inline double rksStageT(const rksTableau &T, const rx_solving_options_ind *ind, double t0, double c, double h) {
