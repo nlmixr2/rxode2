@@ -380,6 +380,14 @@ static int rxgDevOpen(int show_ode) {
   return 0;
 }
 
+// State i of the initial conditions, up to its value: a sensitivity is off with its state, as in d/dt() (parseDdt.h)
+static void cgIniState(int i) {
+  int base = sensBaseDe(tb.de.line[i]);
+  sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*", i, i);
+  if (base >= 0) sAppend(&sbOut, "((double)(_ON[__DDT%d__]))*", base);
+  sAppendN(&sbOut, "(", 1);
+}
+
 static void cgJacOffRows(void);
 // Device code: closes rxg_pre()/rxg_dydt()/rxg_jac(); 1 when it did
 static int rxgDevClose(int show_ode) {
@@ -1926,11 +1934,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
-          sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*",i,i);
-          // a sensitivity is off with its state, as in d/dt() (parseDdt.h)
-          int base = sensBaseDe(tb.de.line[i]);
-          if (base >= 0) sAppend(&sbOut, "((double)(_ON[__DDT%d__]))*", base);
-          sAppendN(&sbOut, "(", 1);
+          cgIniState(i);
           doDot(&sbOut, buf);
           sAppendN(&sbOut,  ");\n", 3);
         }

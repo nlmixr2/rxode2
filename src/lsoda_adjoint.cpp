@@ -30,7 +30,8 @@ struct lsAdjElcoT {
     cx.common = cm.get();
     for (int m = 0; m < 2; ++m) {
       cfode(&cx, m + 1);
-      for (int q = 0; q < 13; ++q) for (int j = 0; j < 14; ++j) c[m][q][j] = q <= (m == 0 ? 12 : 5) ? cm->elco[q][j] : 0.0;
+      for (int q = 0; q < 13; ++q) for (int j = 0; j < 14; ++j)
+        c[m][q][j] = q <= (m == 0 ? 12 : 5) ? cm->elco[q][j] : 0.0;
     }
   }
 };
@@ -2067,11 +2068,12 @@ static bool lsSsBuildAll(std::deque<lsSsRecord> &recs, std::vector<int> &snapRec
   return ok;
 }
 
-// what a kept record must share with the solve that replays it: the solve (rxAdjSolveKey), what is recorded and the sizes
+// what a kept record must share with the solve that replays it: the solve (rxAdjSolveKey), what is recorded, the sizes
 static void lsKeepKey(lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind,
                       int nBase) {
   rxAdjSolveKey(T.key, rx, op, ind);
-  for (double v : {(double)T.passes, (double)T.keepPre, (double)nBase, (double)lsKeepSolveN(op, ind)}) T.key.push_back(v);
+  for (double v : {(double)T.passes, (double)T.keepPre, (double)nBase, (double)lsKeepSolveN(op, ind)})
+    T.key.push_back(v);
 }
 // an inner solve keeps its record (not a subject lsKeepSimple declines, or one with a dose the forward cancelled:
 // iniSubject clears that list, and replay does not restore it)
