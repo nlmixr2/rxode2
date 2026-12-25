@@ -110,4 +110,49 @@ rxTest({
       expect_equal(.solve(.ss[1], .ss[2]), .ss1, tolerance = 1e-5, info = paste(.ss, collapse = ","))
     }
   })
+
+  # classic codes reach the sorts of et(), date/time data and the modeled-stop
+  # re-pairing without an 'ss' column
+  test_that("et() keeps the order of co-timed classic ss = 3 and ss = 1 codes", {
+    for (.evid in list(c(110, 111), c(111, 110))) {
+      .first <- .evid[1]
+      .second <- .evid[2]
+      .e <- et(time = 0, evid = .first, amt = 100, ii = 12) |>
+        et(time = 0, evid = .second, amt = 50, ii = 12) |>
+        et(c(1, 6))
+      expect_equal(.e$amt[!is.na(.e$amt)], c(100, 50))
+    }
+  })
+
+  test_that("date/time data keeps the order of co-timed classic ss = 3 and ss = 1 codes", {
+    for (.evid in list(c(110, 111), c(111, 110))) {
+      .d <- data.frame(
+        ID = 1,
+        DATE = "01-01-2020",
+        TIME = c("08:00", "08:00", "09:00"),
+        EVID = c(.evid, 0),
+        AMT = c(100, 50, 0),
+        II = c(12, 12, 0),
+        CMT = 1
+      )
+      expect_equal(.convertExtra(.d, tieOrder = "evid")$AMT, c(100, 50, 0))
+    }
+  })
+
+  test_that("hand-encoded modeled stops pair with their own ss = 3 start", {
+    .pairs <- function(ss) {
+      .d <- data.frame(
+        time = 0,
+        evid = c(90100 + ss[1], 90100 + ss[2], 70100 + ss[1], 70100 + ss[2], 0),
+        amt = c(100, 50, 100, 50, 0),
+        ii = c(12, 12, 12, 12, 0),
+        cmt = 1
+      )
+      .t <- etTrans(.d, .modeled$plain)
+      .t$AMT[!is.na(.t$AMT)]
+    }
+    for (.ss in list(c(10, 11), c(11, 10), c(11, 11))) {
+      expect_equal(.pairs(.ss), .pairs(c(10, 10)), info = paste(.ss, collapse = ","))
+    }
+  })
 })

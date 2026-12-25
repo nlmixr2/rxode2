@@ -786,8 +786,16 @@
   df$addl[df$evid != 0L] <- 0L
   df$ii[df$evid != 0L] <- 0.0
   .combined <- do.call(rbind, c(list(df), .extras))
-  .evidSort <- ifelse(.combined$evid == 3L, -1L, as.integer(.combined$evid))
+  .evidSort <- ifelse(.combined$evid == 3L, -1L, .etSortEvid(as.integer(.combined$evid)))
   .combined[.order3(.combined$id, .combined$time, .evidSort), ] # nolint
+}
+
+# R form of _rxSortEvid(): classic ss = 3 codes sort as their ss = 1 codes (#3095)
+.etSortEvid <- function(evid) {
+  .flg <- evid %% 100L
+  .w <- which(evid >= 100L & .flg %in% 11:13)
+  evid[.w] <- evid[.w] - .flg[.w] + c(10L, 9L, 40L)[.flg[.w] - 10L]
+  evid
 }
 
 # Canonical column order matching C++ etEmpty()
@@ -877,7 +885,7 @@
   }
   if ("time" %in% names(.out) && "id" %in% names(.out)) {
     .evidSort <- if ("evid" %in% names(.out)) {
-      ifelse(!is.na(.out$evid) & .out$evid == 3L, -1L, as.integer(.out$evid))
+      ifelse(!is.na(.out$evid) & .out$evid == 3L, -1L, .etSortEvid(as.integer(.out$evid)))
     } else {
       rep(0L, nrow(.out))
     }
@@ -1245,7 +1253,7 @@
   }
 
   # Sort: id ASC, time ASC, evid=3 sorts before others at same (id, time)
-  .evidSort <- ifelse(.dt$evid == 3L, -1L, as.integer(.dt$evid))
+  .evidSort <- ifelse(.dt$evid == 3L, -1L, .etSortEvid(as.integer(.dt$evid)))
   .ord <- .order3(.dt$id, .dt$time, .evidSort) # nolint
   .dt <- .dt[.ord, ]
 

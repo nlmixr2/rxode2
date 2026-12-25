@@ -1270,8 +1270,8 @@ static void etTransRestoreEvidOrder(std::vector<int>& idxOutput, int start, int 
                                     const std::vector<int>& evid,
                                     const IntegerVector& key) {
   auto oldKey = [&](int r) {
-    int m = etTransModeledStopKey(evid[r]);
-    return (m != evid[r] && key[r] == -m) ? -evid[r] : key[r];
+    int s = _rxSortEvid(evid[r]), m = etTransModeledStopKey(s);
+    return (m != s && key[r] == -m) ? -s : key[r];
   };
   std::stable_sort(idxOutput.begin() + start, idxOutput.begin() + end,
                    [&](int a, int b) { return oldKey(a) < oldKey(b); });
