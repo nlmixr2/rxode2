@@ -342,10 +342,10 @@
 
 ## Statements of the original model (`mv`) that the expansion does not rebuild
 ## from the symengine derivatives of the pruned load (`model`): `head` precedes
-## the ODEs (param() in the original order, numeric defaults), `ode` follows
-## them (initial conditions, past() histories), and `tail` follows the rx__adj*
-## lhs blocks so they keep starting at lhs index 0 (mtime(), output columns,
-## adaptive dosing, dvid(), extra compartments).
+## the ODEs (param() in the original order, numeric defaults), `mtime` stands
+## among them (`mtAt`), `ode` follows them (initial conditions, past()
+## histories), and `tail` follows the rx__adj* lhs blocks so they keep starting
+## at lhs index 0 (output columns, adaptive dosing, dvid(), extra compartments).
 .rxAdjointCarryLines <- function(model, mv, st) {
   .lhs0 <- model$..lhs0
   .isStr <- names(.lhs0) %in% names(mv$strAssign)
@@ -386,20 +386,29 @@
   )
   .state <- .rxGenFunState(mv)
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
-  .mtime <- sub(";[[:space:]]*$", "", grep("^mtime[(]", .norm, value = TRUE))
+  # a model time keeps its place among the ODEs (`mtAt`: how many of them precede it), its value written in the
+  # parameters and covariates; its output column, if it has one, follows the derivative lines.  Below every ODE:
+  # with the outputs, so an equation reads the value of the previous record, as in the model itself
+  .lines <- gsub("[[:space:]]", "", .norm)
+  .last <- function(.pre) max(0L, which(startsWith(.lines, .pre)))
+  .ddt <- vapply(sprintf("d/dt(%s)=", st), .last, 0L)
+  .mtAt <- vapply(
+    sprintf("mtime(%s)", vapply(model$..mtimeOrd, function(.v) rxFromSE(.v), "")),
+    function(.v) sum(.ddt < .last(.v)),
+    0L
+  )
+  .mtime <- model$..mtimeLines
+  .mtOde <- .mtAt < length(st)
+  .mtOut <- .mtime
+  .mtOut[.mtOde] <- sub("^mtime[(]([^)]*)[)]=.*$", "\\1=\\1", .mtime[.mtOde])
+  .mtOut <- .mtOut[!.mtOde | !grepl("^mtime[(][^)]*[)]~", .mtime)]
   list(
-    # (the ODEs read a model time's variable: assigned ahead of them too, without an output of its own.  Its
-    # output, set after them, is not there yet for the first record's solve, a steady state)
-    head = c(
-      .param,
-      .decl,
-      unname(.prior[!.isStrP]),
-      unname(.lhs0[!.isStr]),
-      sub("^mtime[(]([^)]*)[)][[:space:]]*=", "\\1 ~ ", .mtime)
-    ),
+    head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr])),
+    mtime = sub("^(mtime[(][^)]*[)])=", "\\1~", .mtime[.mtOde]),
+    mtAt = unname(.mtAt[.mtOde]),
     ode = c(.ini, .rxPastBaseLinesFromEnv(model)),
     tail = c(
-      .rxAdjointOutputLines(c(.mtime, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
+      .rxAdjointOutputLines(c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
       model$..restoreLines,
       .state[c("statef", "dvid")]
     )
@@ -1056,7 +1065,7 @@
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
-      .odeLines,
+      c(.carry$mtime, .odeLines)[order(c(.carry$mtAt, seq_along(.odeLines) - 0.5))],
       .carry$ode,
       .fLines,
       .sensLines,
