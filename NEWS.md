@@ -747,7 +747,7 @@
 
 - Event sensitivities (`eventSens = "jump"`) of an `alag()` that reads the time or `delay()` are now right after a fixed-rate infusion, or a fixed-duration one with `doseAtRecord = TRUE`, stops; the stop read the lag's derivative at its own time instead of its start's (#2780).
 
-- A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).
+- A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).  That jump repeats the dose's `f()` as it was read at the dose, also when `f()` reads a state, `delay()` or, when no other dose falls within the delay, the dose history of a named compartment (`tad(depot)`).
 
 - Sensitivities to a parameter-dependent delay time read the slope of a non-constant `past()` pre-history, which was taken as 0, and third-order sensitivities (`calcSens3`) read the third derivative of `past()` (#2780).
 
@@ -793,7 +793,8 @@
   differed from the same doses written out as rows, and the sensitivities to `f()` of a data rate were wrong (#3062).
 - The sensitivities and the restart of a steady-state dose read its `f()`, `rate()` and `dur()` with the covariates of
   the dose's record, as the solve does, also when another record has the dose's time.
-  So do the `f()` that moves the end of its modeled `rate()` infusion and the steady state of the adjoint methods.
+  So do the `f()` that moves the end of its modeled `rate()` infusion, the steady state of the adjoint methods, and
+  the right-hand side by which a lag moves the state `f()` reads.
 - In the run-up of a steady-state infusion `lag()` and `lag0()` of a covariate or of time count from the
   steady-state dose record, also for a lagged infusion with a modeled `rate()` or `dur()` and in `linCmt()` models.
   Before, they could count from another of the dose's records and read a later record (#3063).

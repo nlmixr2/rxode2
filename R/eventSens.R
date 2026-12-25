@@ -3902,8 +3902,9 @@
 #' function-pointer table, for callers that need the swap from C++.
 #'
 #' @param model A built jump-sensitivity model (carrying `eventSensInfo`).
-#' @return invisibly `TRUE` when the jumps were activated, `FALSE` otherwise
-#'   (fd model / no sensitivities).
+#' @return invisibly `TRUE` when the runtime was bound to `model`: its jumps, or
+#'   for an fd model the resets of its sensitivities at replace, multiply and
+#'   turn-off records; `FALSE` otherwise (no sensitivities).
 #' @export
 #' @keywords internal
 rxEventSensLoadModel <- function(model) {

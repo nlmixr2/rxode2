@@ -3694,6 +3694,20 @@ static inline int _esLagMoves(const double *L1, const double *L2, int cmt,
   return 0;
 }
 
+// The right-hand side that moves the state f() reads in the steady-state cycles
+// (handleSS()) of a lagged dose whose record stays at its data time: as at that record,
+// like the cycle's integrations (ssRecHold).  A classic record (evid 110, 120) moves
+// with its lag and reads by time.
+struct esSSCycleRead : rxReadAt {
+  explicit esSSCycleRead(rx_solving_options_ind *i) : rxReadAt(i) {
+    if (!ind->doSS || ind->idx < 0 || !ssDose(ind->ix[ind->idx])) return;
+    int pos = ind->recCovPos - 1, wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, ind->ix[pos]), &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) ind->idx = pos;
+    else ind->recCovPos = recCovPos;
+  }
+};
+
 // A modeled rate()/dur() start at tau(p) = t0 + alag(p) reads rate(), dur() and
 // f() at y(tau(p), p): turn the sensitivities in y (the state just before the
 // event) into the total derivatives of y(tau(p), p), e.g. S^p + f*tau_p at first
@@ -3714,6 +3728,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
     memcpy(y0, y, (size_t)neq * sizeof(double));
     int onSave = ind->on[cmt];
     ind->on[cmt] = on;
+    esSSCycleRead atDose(ind);
     if (_esRhsFull(id, xout, y0, neq, E0, ind)) {
       for (int p = 0; p < np; p++) {
         for (int k = 0; k < ns; k++) y[ns + p * ns + k] += E0[k] * L1[cmt * np + p];

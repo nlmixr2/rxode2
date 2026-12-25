@@ -84,6 +84,36 @@ rxTest({
     }
   })
 
+  test_that("the state a lagged steady-state infusion's f() reads moves by the right-hand side at the dose's record", {
+    .txt <- "alag(a) <- 0.5*exp(ll)\ndur(a) <- 2\nf(a) <- exp(lf)/(1+0.01*a)\nd/dt(a) <- -exp(lk)*wt/50*a"
+    .m <- rxode2(.txt)
+    .s <- rxode2(.txt, calcSens = "ll", eventSens = "jump")
+    .p <- function(h) c(lk = -1.5, lf = -0.2, ll = 0.1 + h)
+    # the record at the dose's time sorts after it
+    .d <- .data(-2, 7)[c(1, 3, 2, 4:6), ]
+    .fd <- (.solve(.m, .p(1e-4), .d)$a - .solve(.m, .p(-1e-4), .d)$a) / 2e-4
+    expect_equal(.solve(.s, .p(0), .d)$rx__sens_a_BY_ll__, .fd, tolerance = 1e-5)
+  })
+
+  test_that("the lag of a classic steady-state bolus moves it by the right-hand side at its arrival", {
+    .txt <- "alag(a) <- 0.9*exp(ll)\nd/dt(a) <- -0.2*(wt/70)*a/(1 + 0.02*a)"
+    .m <- rxode2(.txt)
+    .s <- rxode2(.txt, calcSens = "ll", eventSens = "jump")
+    for (.evid in c(110, 120)) {
+      # wt changes between the record and the arrival
+      .d <- data.frame(
+        time = c(0, 6, 6.1, 8, 12),
+        evid = c(101, .evid, 0, 0, 0),
+        amt = c(100, 50, 0, 0, 0),
+        ii = c(0, 12, 0, 0, 0),
+        wt = c(70, 70, 90, 90, 90)
+      )
+      .f <- function(h) .solve(.m, c(ll = h), .d, covsInterpolation = "locf")$a
+      .r <- .solve(.s, c(ll = 0), .d, covsInterpolation = "locf")
+      expect_equal(.r$rx__sens_a_BY_ll__, (.f(1e-4) - .f(-1e-4)) / 2e-4, tolerance = 1e-5)
+    }
+  })
+
   test_that("an adjoint method's steady state has the f() of the dose's record", {
     .txt <- "f(a) <- exp(tf + b * wt)\nd/dt(a) <- -exp(tcl) * a / (1 + a / 50)"
     .p <- c(tf = -0.7, b = 0.01, tcl = log(0.3))
