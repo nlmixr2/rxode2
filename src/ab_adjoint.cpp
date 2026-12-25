@@ -110,7 +110,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
-      const rxAdjReadAt rd(ind, i);
+      const rxReadAt rd(ind, i);
       if (_wh0 == EVID0_OFF) {
         ev.push_back({11, _cmt, 0.0});
       } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
@@ -246,7 +246,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   const int ini0 = rk4sResetsTo(ind, ind->n_all_times, abAdjCalls[0].t0);   // the last reset before the first interval
   // the dF or dlag block (at off) as the solve read f() or alag() for the record of E
   auto abAt = [&](const abJump &E, double t, const double *yb, int off) -> const double * {
-    const rxAdjReadAt rd(ind, E.rec);
+    const rxReadAt rd(ind, E.rec);
     const double *fx, *fp; abEval(t, yb, &fx, &fp);
     return &lhs[off];
   };

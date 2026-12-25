@@ -160,12 +160,9 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linCmtOriginSS = 0;
   }
 
-  // newind during the solve: 1 for the subject's first record (its dose
-  // functions and evid_() pushes included), 2 after it, as the output table
-  // has it.  The hidden evid 9 start record, which the table skips, is not
-  // that first record: it sees 2 and the record after it sees 1.
+  // newind during the solve (its dose functions and evid_() pushes included), as the output table has it
   static inline int rxNewindFirst(rx_solving_options_ind *ind) {
-    return (ind->n_all_times > 0 && getEvid(ind, ind->ix[0]) == 9) ? 2 : 1;
+    return rxNewindAt(ind, 0);
   }
   // The same, for the order an mtime() requeue of slot 0 re-sorts into at the
   // top of the next iteration (reSortMainTimeline(); mtime records take their
@@ -189,7 +186,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
   // runs slot 0 again.
   static inline void rxNewindAfterRecord(rx_solving_options_ind *ind, int i) {
     if (i < 0) ind->_newind = rxNewindFirstResort(ind);
-    else ind->_newind = (i == 0 && getEvid(ind, ind->ix[0]) == 9) ? 1 : 2;
+    else ind->_newind = rxNewindAt(ind, i + 1);
   }
   // Is record `r` a dose whose record comes before the reset record `reset`?
   // (rxSolve(resetCancelsPending=TRUE), see cancelPendingPriorDoses())

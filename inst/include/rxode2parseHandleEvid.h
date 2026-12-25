@@ -951,6 +951,13 @@ static inline int getLagNewind(rx_solving_options_ind *ind);
 static inline int getSortedPosition(rx_solving_options_ind *ind, int raw);
 static inline int doseKeepsRecordCov(rx_solving_options_ind *ind);
 
+// newind for the sorted position pos: 1 for the subject's first record, 2 after it.  The hidden evid 9 start record,
+// which the output table skips, is not that first record: it sees 2 and the record after it sees 1.
+static inline int rxNewindAt(rx_solving_options_ind *ind, int pos) {
+  int first = ind->n_all_times > 0 && getEvid(ind, ind->ix[0]) == 9;
+  return pos == first ? 1 : 2;
+}
+
 // Where the model's functions read their covariates, time and dose count
 // (approx.cpp: rxCovCallAt()), set for the reads made while this object lives and
 // put back after.  The solve and the event sensitivities set it here alike.
@@ -961,6 +968,11 @@ struct rxReadAt {
   explicit rxReadAt(rx_solving_options_ind *i) :
     ind(i), idx(i->idx), recCovPos(i->recCovPos), lagParent(i->lagParent),
     newind(i->_newind), ssTime(i->ssTime) {}
+  // f(), rate() or dur() of the record at sorted position pos, outside the solve's pass over it (an adjoint)
+  rxReadAt(rx_solving_options_ind *i, int pos) : rxReadAt(i) {
+    ind->idx = pos;
+    ind->_newind = rxNewindAt(ind, pos);
+  }
   rxReadAt(const rxReadAt &) = delete;
   rxReadAt &operator=(const rxReadAt &) = delete;
   ~rxReadAt() {
@@ -1556,18 +1568,24 @@ static inline int _esOnHistNc(rx_solving_options_ind *ind) {
 static inline size_t _esOnHistLen(rx_solving_options_ind *ind, int nc) {
   return 4 + 3 * (size_t)nc + (ind->esTlS == NULL ? 0 : (size_t)ind->esTlSCap / 2);
 }
-static inline void _esOnHistGet(rx_solving_options_ind *ind, int nc, double *o) {
+static inline void rxDoseHistGet(const rx_solving_options_ind *ind, int nc, double *o) {
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
   std::copy(ind->tlastS, ind->tlastS + nc, o + 4);
   std::copy(ind->tfirstS, ind->tfirstS + nc, o + 4 + nc);
   std::copy(ind->curDoseS, ind->curDoseS + nc, o + 4 + 2 * nc);
-  if (ind->esTlS != NULL) std::copy(ind->esTlS, ind->esTlS + ind->esTlSCap / 2, o + 4 + 3 * nc);
 }
-static inline void _esOnHistSet(rx_solving_options_ind *ind, int nc, const double *o) {
+static inline void rxDoseHistSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
   std::copy(o + 4, o + 4 + nc, ind->tlastS);
   std::copy(o + 4 + nc, o + 4 + 2 * nc, ind->tfirstS);
   std::copy(o + 4 + 2 * nc, o + 4 + 3 * nc, ind->curDoseS);
+}
+static inline void _esOnHistGet(rx_solving_options_ind *ind, int nc, double *o) {
+  rxDoseHistGet(ind, nc, o);
+  if (ind->esTlS != NULL) std::copy(ind->esTlS, ind->esTlS + ind->esTlSCap / 2, o + 4 + 3 * nc);
+}
+static inline void _esOnHistSet(rx_solving_options_ind *ind, int nc, const double *o) {
+  rxDoseHistSet(ind, nc, o);
   if (ind->esTlS != NULL) std::copy(o + 4 + 3 * nc, o + 4 + 3 * nc + ind->esTlSCap / 2, ind->esTlS);
 }
 // the entry of start record rec (-1: none)

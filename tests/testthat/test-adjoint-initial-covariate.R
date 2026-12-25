@@ -95,7 +95,7 @@ rxTest({
 
   test_that("an adjoint method does not change which covariates a steady-state dose's cmt(0) reads", {
     # b keeps its initial value; the search of the dose at t0 + 3 adds (ss = 2) or restores it (ss = 1) with the
-    # covariate at time 0: that of the first record (t0 = 0) or of the dose (t0 = -3)
+    # covariate of the dose's record
     .m <- rxode2("d/dt(d) <- -d\nd/dt(b) <- 0\nb(0) <- WT")
     for (.t0 in c(0, -3)) {
       for (.ss in 1:2) {
@@ -103,8 +103,7 @@ rxTest({
         .d$cmt <- "d"
         .d$ii <- ifelse(.d$time == .t0 + 3, 12, 0)
         .d$ss <- ifelse(.d$time == .t0 + 3, .ss, 0)
-        .at0 <- if (.t0 == 0) 1 else 2
-        .v <- if (.ss == 1) .at0 else 1 + .at0
+        .v <- .ss + 1
         for (.i in c("locf", "nocb", "linear")) {
           .b <- rxSolve(.m, .d, covsInterpolation = .i)$b
           expect_equal(.b, c(1, .v, .v), tolerance = 1e-8, label = paste(.t0, .ss, .i))

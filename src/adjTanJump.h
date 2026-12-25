@@ -255,20 +255,14 @@ struct rxAdjHit {
 };
 struct rxAdjLog : rxApplied {
   std::vector<rxAdjHit> hits;
-  std::vector<std::vector<double> > hist;    // (one for all hits between two changes)
+  rxAdjHists hist;
   const rx_solving_options_ind *of = NULL;   // the subject whose solve it holds, once that has ended (NULL: none)
   rxAdjLog() : rxApplied{hit, 0} {}
   static double rateAt(const rx_solving_options_ind *ind, int c) {
     return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
   }
   int keep(const rx_solving_options_ind *ind) {
-    if (ind->tlastS == NULL || (op_global.adjDfOff < 0 && op_global.adjDrateOff < 0)) return -1;
-    const int nc = lsAdjNc(ind, &op_global);
-    std::vector<double> h((size_t)(5 + 3 * nc));
-    lsAdjDoseGet(ind, nc, h.data());
-    // (by its bytes: NA is a value here)
-    if (hist.empty() || memcmp(hist.back().data(), h.data(), h.size() * sizeof(double)) != 0) hist.push_back(h);
-    return (int)hist.size() - 1;
+    return op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 ? -1 : hist.keep(ind);
   }
   static void hit(rxApplied *log, rx_solving_options_ind *ind, double t, const rxSsApplied *ss) {
     std::vector<rxAdjHit> &h = static_cast<rxAdjLog *>(log)->hits;
@@ -289,7 +283,7 @@ struct rxAdjLog : rxApplied {
   struct On {
     rxAdjLog &log; rx_solving_options_ind *ind; rxApplied *const prev;
     On(rxAdjLog &l, rx_solving_options_ind *i) : log(l), ind(i), prev(i->applied) {
-      log.hits.clear(); log.hist.clear(); log.missed = 0; log.of = NULL; ind->applied = &log;
+      log.hits.clear(); log.hist.v.clear(); log.missed = 0; log.of = NULL; ind->applied = &log;
     }
     On(const On &) = delete;
     void end() {
@@ -300,21 +294,6 @@ struct rxAdjLog : rxApplied {
     ~On() { end(); }
   };
 };
-
-// The subject with the dose history h, while this lives (NULL: its own)
-struct rxAdjHistAt {
-  rx_solving_options_ind *ind; const int nc; std::vector<double> was;
-  rxAdjHistAt(rx_solving_options_ind *i, const double *h) : ind(i), nc(lsAdjNc(i, &op_global)) {
-    if (h == NULL) return;
-    rxMemAssign(adjointSweep, was, (size_t)(5 + 3 * nc), 0.0);
-    lsAdjDoseGet(ind, nc, was.data());
-    lsAdjDoseSet(ind, nc, h);
-  }
-  rxAdjHistAt(const rxAdjHistAt &) = delete;
-  ~rxAdjHistAt() { if (!was.empty()) lsAdjDoseSet(ind, nc, was.data()); }
-};
-
-double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
 
 // what one record does (see the top)
 struct rxAdjRec {
@@ -405,7 +384,6 @@ struct rxAdjRecList {
   bool copies = false;               // there are tangent copies: the engine's own terms serve them, not this list
   const rxAdjLog *log = NULL;        // what the solve applied
   const char *bad = NULL;            // why the subject cannot be served (NULL: no reason known)
-  int first = -1;                    // the first record (newind = 1)
   int set0 = 0;                      // the set (of the infusions' sums) that the engine's set 0 is
   std::vector<rxAdjRec> R;           // per record, in solve order, then per pushed dose
   std::vector<int> order;            // the entries of R that were applied, in that order
@@ -431,15 +409,14 @@ struct rxAdjRecList {
   void restart(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
                const rxAdjTanLay &L_) {
     rx = rx_; op = op_; ind = ind_; nBase = nBase_; L = L_;
-    winOk = copies = false; bad = why = NULL; first = runAt = -1; set0 = 0;
+    winOk = copies = false; bad = why = NULL; runAt = -1; set0 = 0;
     R.clear(); W.clear(); ss.clear(); P.clear(); size.clear();
     for (std::vector<int> *v : {&order, &placeOf, &going, &runOff, &runW, &live, &run, &stopOf, &pos}) v->clear();
     for (std::vector<double> *v : {&y, &ym, &yp, &fm, &df, &this->v, &G, &JM, &JP, &ft, &lag.none}) v->clear();
     lag.row.clear(); lag.etaClock = false;
   }
   bool takes(int i) const { return i >= 0 && i < (int)R.size() && R[i].c >= 0 && (winOk || R[i].per); }
-  int ni(int i) const { return i == first ? 1 : 2; }
-  const double *history(int h) const { return h < 0 ? NULL : log->hist[h].data(); }
+  const double *history(int h) const { return log->hist.at(h); }
   const double *historyOf(int i) const { return i < (int)R.size() ? history(R[i].hist) : NULL; }   // (of entry i)
 
   // ---- the records ----
@@ -632,7 +609,7 @@ struct rxAdjRecList {
   bool jump(int i, int raw, int c, int whI, bool none = false) {
     if ((whI != 0 && whI != EVIDF_REPLACE && whI != EVIDF_MULT) || (raw >= 0 && getIi(ind, raw) < 0.0)) return true;
     rxAdjRec &r = R[i];
-    const rxAdjReadAt rd(ind, r.src);
+    const rxReadAt rd(ind, r.src);
     const rxAdjHistAt hs(ind, history(r.hist));
     r.c = c; r.b = none ? 0.0 : getDose(ind, raw); r.lag = true; r.timesX = whI == EVIDF_MULT;
     r.g = whI == 0 ? 1.0 : whI == EVIDF_REPLACE ? 0.0 : getAmt(ind, ind->id, c, r.b, r.t, y.data());
@@ -725,11 +702,11 @@ struct rxAdjRecList {
     return (kind >= 0 && getDose(ind, raw) > 0.0 ? start(i, h, c, kind, whI) : stop(i, raw, c));
   }
   // main = false: only the intervals of the steady states are entries, the engine has its own terms for the records
-  void build(const rxAdjLog &log_, int eff, int first_, bool main = true) {
+  void build(const rxAdjLog &log_, int eff, bool main = true) {
     const int n = ind->n_all_times;
     log = &log_;
     periods(*log);
-    first = first_; winOk = log->of == ind && !log->missed; copies = false;
+    winOk = log->of == ind && !log->missed; copies = false;
     bad = winOk ? NULL : "the doses this solve applied were not recorded";
     rxMemAssign(adjointSweep, R, n + ind->extraDoseN[0], rxAdjRec());
     rxMemAssign(adjointSweep, pos, n, -1); rxMemAssign(adjointSweep, y, eff, 0.0);
@@ -793,7 +770,7 @@ struct rxAdjRecList {
     const char *w = NULL;
     eng.during(i, [&] {
       const rxAdjHistAt hs(ind, history(hist));
-      w = rxAdjFTimeWhy(rx, ind, i, ni(i), c, tRead, A.data(), q, lc, land);
+      w = rxAdjFTimeWhy(rx, ind, i, c, tRead, A.data(), q, lc, land);
     });
     if (w == NULL && past && etaMoves(c, l)) w =
       "an eta in the alag() of a dose whose f() reads the dose history (tad(), tlast(), ...)";
@@ -1038,8 +1015,7 @@ struct rxAdjRecList {
   template <class E> void rhsTime(E &eng, const rxAdjRec &r, int i, double t) {
     ft.clear();
     if (!(op->adjoint & 32)) return;
-    const int idx0 = ind->idx, ni0 = ind->_newind;
-    ind->idx = srcOf(i); ind->_newind = ni(ind->idx);
+    const rxReadAt rd(ind, srcOf(i));
     const double *q = rxAdjTimeRhs(op, eng.tabAt(t, ym.data()));
     if (q != NULL) {
       rxMemAssign(adjointSweep, ft, q + 2, q + 2 + L.ns);
@@ -1049,7 +1025,6 @@ struct rxAdjRecList {
           - (eng.isOff(i, s, true) ? 0.0 : q[s]);
       for (int s = 0; r.shift != 0 && s < L.ns; ++s) ft[s] = eng.isOff(i, s, true) ? 0.0 : r.shift * q[s];
     }
-    ind->idx = idx0; ind->_newind = ni0;
   }
   // whether a parameter moves the landing time of a record into c, or would with an eta (l as above)
   bool moves(int c, const double *l) const {

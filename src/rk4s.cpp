@@ -145,7 +145,7 @@ struct rk4sTan {
 // with the parameters by dt_p = raw dF[src] + pre dRate[src]: mu += amt dF[cmt] lam[cmt]  (amt: the raw amount of the jump),
 // mu -= (lam^T J[:,cmt]) amtF dt_p, and mu -= wT dRate[cmt] lam[cmt] (a copy's own infusion over the window, W per unit).
 // d(F amt)/dt of a dose landing at t (lsoda_adjoint.cpp), the same term liblsodaadj adds to the lag
-double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int cmt, double amt, double t,
+double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int cmt, double amt, double t,
     double *y,
                       const char **why);
 
@@ -598,7 +598,7 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
     rk4sIniOnlyReplace(row, dF, c, np, getDoseIndex(ind, i));
   } else if (whI == EVIDF_MULT) {
     double raw = getDoseIndex(ind, i);
-    const rxAdjReadAt rd(ind, i);
+    const rxReadAt rd(ind, i);
     double a = getAmt(ind, ind->id, c, raw, t0, getSolve(i));
     rk4sIniOnlyMult(row, dF, c, np, raw, a, (getSolve(i))[c]);
   }
@@ -631,7 +631,7 @@ static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind 
                                  int nBase, int np, rxAdjVec &dF) {
   if (op->adjDfOff < 0) return;
   std::vector<double> a(rxEffNeq(ind, op), 0.0);
-  const rxAdjReadAt rd(ind, i);
+  const rxReadAt rd(ind, i);
   calc_lhs(cSub, t0, a.data(), ind->lhs);
   rxAdjAssign(dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase * np);
 }
@@ -688,7 +688,7 @@ static void rk4sInfusRec(std::vector<rk4s_infus> &infus, size_t n0, int i) {
 static void rk4sDoseAmtFt(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, rk4s_dose &d,
                           double t, double *y) {
   if (d.type != 0 && d.type != 5 && d.type != 6) return;
-  d.amtFt = lsAdjDoseAmtFt(rx, ind, ind->idx, d.ni, d.cmt, d.type == 0 ? d.amt : d.raw, t, y, &d.why);
+  d.amtFt = lsAdjDoseAmtFt(rx, ind, ind->idx, d.cmt, d.type == 0 ? d.amt : d.raw, t, y, &d.why);
 }
 
 // Modeled-lag transversality of dose-like record di (see rk4sApplyEventJumps).
@@ -8093,7 +8093,7 @@ struct rk4s_rec {
   std::vector<size_t> aOff, JOff, kOff;  // per-step offsets into a/J/k (SIZE_MAX if none)
   // The record state the right-hand side reads (the compartments' on flags; the dose history tad() / podo() /
   // tlast() ... read), snapshotted whenever a record changes it: snapshot j holds from step cxStep[j] on, cxNb on
-  // flags and rk4sDoseLen(cxNc) dose-history values each.  The backward sweep evaluates every step with the snapshot
+  // flags and lsAdjDoseLen(cxNc) dose-history values each.  The backward sweep evaluates every step with the snapshot
   // that step was integrated with, not the end-of-solve state.
   std::vector<size_t> cxStep; std::vector<double> cxOn, cxDose; int cxNb = 0, cxNc = 0; bool cxOff = false;
   mutable std::vector<int> cxSvOn; mutable std::vector<double> cxSvD;   // the end state a snapshot scope puts back (sized once)
@@ -9140,26 +9140,14 @@ static inline void rks_step_interval(rx_solving_options_ind *ind, rx_solving_opt
   }
 }
 
-// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, dosenum, then tlastS, tfirstS, curDoseS
-static inline size_t rk4sDoseLen(int nc) { return 5 + 3 * (size_t)nc; }
-static inline void rk4sDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
-  o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
-  o[4 + 3 * nc] = ind->curShift;
-  for (int i = 0; i < nc; ++i) { o[4 + i] = ind->tlastS[i]; o[4 + nc + i] = ind->tfirstS[i]; o[4 + 2 * nc + i] = ind->curDoseS[i]; }
-}
-static inline void rk4sDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
-  ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
-  ind->curShift = o[4 + 3 * nc];
-  for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[4 + i]; ind->tfirstS[i] = o[4 + nc + i]; ind->curDoseS[i] = o[4 + 2 * nc + i]; }
-}
 // keep the record state when it changed since the last snapshot (called before the first record and after each one)
 static inline void rk4sCtxSnap(rk4s_rec &rec, rx_solving_options_ind *ind, int nBase, int nc) {
   if (ind->on == NULL || ind->tlastS == NULL) return;
   if (rec.cxSvOn.size() != (size_t)nBase) rxMemResize(fixed, rec.cxSvOn, nBase);
-  if (rec.cxSvD.size() != rk4sDoseLen(nc)) rxMemResize(fixed, rec.cxSvD, rk4sDoseLen(nc));
-  std::vector<double> on(nBase), ds(rk4sDoseLen(nc));
+  if (rec.cxSvD.size() != lsAdjDoseLen(nc)) rxMemResize(fixed, rec.cxSvD, lsAdjDoseLen(nc));
+  std::vector<double> on(nBase), ds(lsAdjDoseLen(nc));
   for (int i = 0; i < nBase; ++i) on[i] = rk4sIsOn(ind, i) ? 1.0 : 0.0;
-  rk4sDoseGet(ind, nc, ds.data());
+  lsAdjDoseGet(ind, nc, ds.data());
   const size_t k = rec.cxStep.size();
   if (k > 0 && std::equal(on.begin(), on.end(), rec.cxOn.begin() + (k - 1) * nBase) &&
       std::equal(ds.begin(), ds.end(), rec.cxDose.begin() + (k - 1) * ds.size(),
@@ -9194,10 +9182,10 @@ struct rk4sCtxScope {
     if (rec == NULL) return;
     if (n < rec->to.size()) ind->idx = rec->to[n];
     if (rec->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return;
-    if (rec->cxSvOn.size() != (size_t)rec->cxNb || rec->cxSvD.size() != rk4sDoseLen(rec->cxNc)) return;
+    if (rec->cxSvOn.size() != (size_t)rec->cxNb || rec->cxSvD.size() != lsAdjDoseLen(rec->cxNc)) return;
     act = true; nb = rec->cxNb; nc = rec->cxNc;
     for (int i = 0; i < nb; ++i) rec->cxSvOn[i] = ind->on[i];
-    rk4sDoseGet(ind, nc, rec->cxSvD.data());
+    lsAdjDoseGet(ind, nc, rec->cxSvD.data());
     put(n);
   }
   rk4sCtxScope(const rk4sCtxScope &) = delete;
@@ -9212,7 +9200,7 @@ struct rk4sCtxScope {
     ind->idx = idx;
     if (!act) return;
     for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i];
-    rk4sDoseSet(ind, nc, rec->cxSvD.data());
+    lsAdjDoseSet(ind, nc, rec->cxSvD.data());
   }
 private:
   void put(size_t n) {
@@ -9221,7 +9209,7 @@ private:
     const double *on = &rec->cxOn[cur * nb];
     off = NULL;
     for (int i = 0; i < nb; ++i) { ind->on[i] = on[i] != 0.0; if (on[i] == 0.0) off = on; }
-    rk4sDoseSet(ind, nc, &rec->cxDose[cur * rk4sDoseLen(nc)]);
+    lsAdjDoseSet(ind, nc, &rec->cxDose[cur * lsAdjDoseLen(nc)]);
   }
 };
 // ... and the side of the step's ends its stages read delay() at

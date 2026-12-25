@@ -135,7 +135,7 @@ struct rk4sTanEng : rk4sTan {
   // the end of the solve, of nStep steps: makes the list.  Returns why the subject cannot be served (NULL: it can)
   const char *finish(size_t nStep, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
     log.reset();
-    if (rows) jl.build(hits, eff, rxNewindFirst(ind) == 2, on); else jl.periods(hits);
+    if (rows) jl.build(hits, eff, on); else jl.periods(hits);
     if (!on) return ssOnly();
     if (jl.bad != NULL) return jl.bad;
     if (!jl.winOk && left) return
@@ -247,12 +247,12 @@ struct rk4sTanEng : rk4sTan {
   }
   // runs g with the record of entry i current and snapshot k (on flags, dose history) on the subject
   template <class G> void at(int i, int k, G &&g) {
-    const int idx0 = ind->idx, ni0 = ind->_newind, ev0 = ind->_atEventTime;
-    ind->idx = jl.srcOf(i); ind->_newind = jl.ni(ind->idx);
+    const rxReadAt rd(ind, jl.srcOf(i));
+    const int ev0 = ind->_atEventTime;
     cx.apply(k);
     g();
     cx.restore();
-    ind->idx = idx0; ind->_newind = ni0; ind->_atEventTime = ev0;
+    ind->_atEventTime = ev0;
   }
   // the evaluation what of record i at (t, y) that eval(out) makes, once
   template <class G> const std::vector<double> &once(int i, int what, double t, const double *y, G &&eval) {
@@ -306,7 +306,7 @@ struct rk4sTanEng : rk4sTan {
   const double *tab(int i, double, double t, const double *h) override {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
-      const rxAdjReadAt rd(ind, ind->idx);
+      const rxAdjCovStepScope none(t, 0.0);   // (at the record, not inside the step being reversed)
       const rxAdjHistAt hs(ind, h);
       calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;

@@ -8,11 +8,12 @@
 // #included into par_solve.cpp (through cvodes_adjoint.cpp / ab_adjoint.cpp).
 #ifndef RXODE2_ADJRECCTX_H
 #define RXODE2_ADJRECCTX_H
+#include "adjLagRead.h"
 
 struct rxAdjRecCtx {
   int nc = 0;                       // compartments (on flags, per-compartment history)
   size_t len = 0;                   // doubles per snapshot
-  std::vector<double> v;            // snapshot k: nc on flags, tlast, tfirst, curDose, dosenum, tlastS, tfirstS, curDoseS
+  std::vector<double> v;            // snapshot k: nc on flags, then the dose history (lsAdjDoseGet())
   std::vector<double> end;          // the end-of-solve state, put back by restore()
   std::vector<double> scr;          // snap()'s scratch
   int cur = -1;                     // the snapshot on the subject (-1: its own state)
@@ -23,27 +24,17 @@ struct rxAdjRecCtx {
   void init(rx_solving_options_ind *ind_, rx_solving_options *op) {
     v.clear(); end.clear(); cur = -1; anyOff = false; ind = NULL;
     nc = op->neq + op->extraCmt;
-    if (nc <= 0 || ind_->on == NULL || ind_->tlastS == NULL) return;
+    if (nc <= 0 || ind_->on == NULL) return;
     ind = ind_;
-    len = (size_t)nc + 5 + 3 * (size_t)nc;
+    len = (size_t)nc + lsAdjDoseLen(nc);
   }
   void get(double *o) const {
     for (int i = 0; i < nc; ++i) o[i] = ind->on[i] ? 1.0 : 0.0;
-    double *d = o + nc;
-    d[0] = ind->tlast; d[1] = ind->tfirst; d[2] = ind->curDose; d[3] = (double)ind->dosenum;
-    std::copy(ind->tlastS, ind->tlastS + nc, d + 4);
-    std::copy(ind->tfirstS, ind->tfirstS + nc, d + 4 + nc);
-    std::copy(ind->curDoseS, ind->curDoseS + nc, d + 4 + 2 * nc);
-    d[4 + 3 * nc] = ind->curShift;
+    lsAdjDoseGet(ind, nc, o + nc);
   }
   void set(const double *o) {
     for (int i = 0; i < nc; ++i) ind->on[i] = o[i] != 0.0;
-    const double *d = o + nc;
-    ind->tlast = d[0]; ind->tfirst = d[1]; ind->curDose = d[2]; ind->dosenum = (int)d[3];
-    std::copy(d + 4, d + 4 + nc, ind->tlastS);
-    std::copy(d + 4 + nc, d + 4 + 2 * nc, ind->tfirstS);
-    std::copy(d + 4 + 2 * nc, d + 4 + 3 * nc, ind->curDoseS);
-    ind->curShift = d[4 + 3 * nc];
+    lsAdjDoseSet(ind, nc, o + nc);
   }
   // the snapshot of the subject's current state: the last one when nothing changed since
   int snap() {
@@ -86,18 +77,6 @@ struct rxAdjRecCtx {
   ~rxAdjRecCtx() { restore(); }
 };
 
-extern "C" void rxAdjCovAtRecord(int on);
-// Reads the derivatives of f(), alag(), rate() and dur() as the solve reads these for the record in place i, while
-// it lives: every adjoint uses this one, so that a dose has its own covariates also next to another record of its time
-struct rxAdjReadAt {
-  rx_solving_options_ind *ind; const int idx, newind;
-  rxAdjReadAt(rx_solving_options_ind *ind_, int i) : ind(ind_), idx(ind_->idx), newind(ind_->_newind) {
-    ind->idx = i; ind->_newind = i == (rxNewindFirst(ind) == 2) ? 1 : 2; rxAdjCovAtRecord(1);
-  }
-  rxAdjReadAt(const rxAdjReadAt &) = delete;
-  ~rxAdjReadAt() { rxAdjCovAtRecord(0); ind->idx = idx; ind->_newind = newind; }
-};
-
 // The derivative row of compartment c's modeled infusions in the lhs: d rate(c)/dp, or d(1/dur(c))/dp for a dose of
 // modeled duration.  A compartment may have both, each dose reads its own (.rxAdjointExpand()).
 static inline const double *rxAdjDrateRow(const rx_solving_options *op, const double *lhs, int nBase, int np, int c,
@@ -138,11 +117,10 @@ static inline const char *rxAdjTimeWhy(const double *r, double t, bool rhs) {
   return NULL;
 }
 extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind, int k);
-double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
 // why the time rows of f() cannot be used for the dose in place i into c, which a parameter moves (NULL: they can): f()
 // jumps at the landing time t with a step covariate, the rows say so, or f() reads the time of another dose of the
 // subject, which moves otherwise.  lhs: the blocks at t.  land: f() is read at the landing time
-const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int ni, int c, double t, double *y,
+const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int c, double t, double *y,
                           const double *lhs, const double *lagRow, bool land);
 // why an infusion that no window of rxAdjRecList serves cannot be reversed: a lag moves what its f() reads (NULL: not
 // so)
