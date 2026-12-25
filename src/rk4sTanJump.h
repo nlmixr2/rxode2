@@ -237,9 +237,7 @@ struct rk4sTanEng : rk4sTan {
     lam = &lam_; muP = mu_.data();
     // (a steady state can add two entries, the end of an infusion and the next start: entryOf() has the first)
     int e = i;
-    // (a caller that reads the outputs before the sweep has cleared the subject's own count of pushed doses)
-    if (i >= (int)ind->n_all_times + (int)pushed.size() && !jl.R[i].per)
-      while (e + 1 < (int)jl.R.size() && jl.R[e + 1].src == jl.R[i].src && !jl.R[e + 1].per) ++e;
+    while (jl.adds(i) && jl.adds(e + 1) && jl.R[e + 1].src == jl.R[i].src) ++e;
     for (; e >= i; --e) {
       cur = e;
       one(e, jl.R[e].t, rec[e].z);

@@ -415,6 +415,8 @@ struct rxAdjRecList {
   bool landed = false;               // tabAt() of a steady state's entry: that state has landed, the covariates move on
   int set0 = 0;                      // the set (of the infusions' sums) that the engine's set 0 is
   std::vector<rxAdjRec> R;           // per record, in solve order, then per pushed dose
+  // the number of those (kept: nlmixr2est clears the subject's count of pushed doses before the sweep)
+  int nDose = INT_MAX;
   std::vector<int> order;            // the entries of R that were applied, in that order
   std::vector<int> placeOf;          // how many of those are there once the solve applied so many (place())
   std::vector<rxAdjTanWin> W;        // the infusions
@@ -441,7 +443,8 @@ struct rxAdjRecList {
   void restart(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
                const rxAdjTanLay &L_) {
     rx = rx_; op = op_; ind = ind_; nBase = nBase_; L = L_;
-    winOk = copies = lagRows = false; bad = why = NULL; runAt = -1; set0 = 0; pairs = NULL; skip.clear();
+    winOk = copies = lagRows = false; bad = why = NULL; runAt = -1; nDose = INT_MAX;
+    set0 = 0; pairs = NULL; skip.clear();
     R.clear(); W.clear(); ss.clear(); P.clear(); size.clear();
     for (std::vector<int> *v : {&order, &placeOf, &going, &runOff, &runW, &live, &run, &stopOf, &pos}) v->clear();
     for (std::vector<double> *v : {&y, &ym, &yp, &fm, &df, &this->v, &G, &JM, &JP, &ft, &lag.none}) v->clear();
@@ -691,7 +694,7 @@ struct rxAdjRecList {
     return order.back();
   }
   // whether entry i is one of those
-  bool adds(int i) const { return i >= ind->n_all_times + ind->extraDoseN[0] && i < (int)R.size() && !R[i].per; }
+  bool adds(int i) const { return i >= nDose && i < (int)R.size() && !R[i].per; }
   // the input rates before an entry that has no record of its own (false: it has)
   bool ownRates(int i, double *rate) {
     if (!R[i].per && !adds(i)) return false;
@@ -756,9 +759,10 @@ struct rxAdjRecList {
     periods(log_);
     winOk = log->of == ind && !log->missed; copies = false;
     bad = winOk ? NULL : log->missed == 2 ?
-      "a rate() or dur() that changes during its infusion, which the solve reads again (rateAtDoseTime, durAtDoseTime)" :
+      "a rate() or dur() that changes during its infusion: the solve reads it again (rateAtDoseTime, durAtDoseTime)" :
       "the doses this solve applied were not recorded";
-    rxMemAssign(adjointSweep, R, n + ind->extraDoseN[0], rxAdjRec());
+    nDose = n + ind->extraDoseN[0];
+    rxMemAssign(adjointSweep, R, nDose, rxAdjRec());
     rxMemAssign(adjointSweep, pos, n, -1); rxMemAssign(adjointSweep, y, eff, 0.0);
     for (int i = 0; i < n; ++i) { pos[ind->ix[i]] = i; R[i].src = i; R[i].t = timeOf(ind->ix[i]); }
     for (const rxAdjHit &h : log->hits) {
