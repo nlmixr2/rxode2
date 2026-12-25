@@ -79,12 +79,14 @@ rxTest({
   })
 
   test_that("a lagged steady-state infusion that lasts ii and whose end moves", {
+    .p <- .tjP
+    .p["tdur"] <- log(4) + 0.1
     .r <- .tjBoth(
       paste0(.tjOne, .tjD, .tjL),
       c("eta.d", "eta.lag"),
       c("tcl", "tdur", "tlag", "eta.d", "eta.lag"),
       .tjEv(et(time = 0.6, amt = 60, rate = -2, cmt = "cent", ss = 1, ii = 4)),
-      p = replace(.tjP, "tdur", log(4) + 0.1),
+      p = .p,
       fd = TRUE,
       fwd2 = FALSE,
       me = c("dop853s", "ros4s", "radauiia5s"),
