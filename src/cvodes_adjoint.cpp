@@ -462,7 +462,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F,
   // or a replace's or multiply's value before F; pre: a multiply's y[cmt]-.
   // w: a type 7's window in infusRec.
-  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1; };
+  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1; int rec = -1; };   // (rec: its raw record)
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
@@ -621,6 +621,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     if (!localBadSolve) {
       ind->idx = i;
       ++seq;
+      const size_t _ev0 = evJumps.size();
       int _yOff = -1;   // evY slot to fill with this record's post-jump primal
       int _dfOff = -1;  // evY slot for an alag bolus's F(y+)-F(y-)
       double _tEv = xout;
@@ -779,6 +780,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         CVodeReInit(mem, (sunrealtype)xout, y);
         hist.newSeg(); cvB_record(&hist, &fu, xout, yp);
       }
+      for (size_t e = _ev0; e < evJumps.size(); ++e) evJumps[e].rec = ind->ix[i];
       cxSync(xout, yp);
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
@@ -807,6 +809,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // an event's terms read the model with the record state just after it
   auto cxEv = [&](const cvEvent &ev) {
     cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
+  };
+  const int _first = rxNewindFirst(ind) == 2;
+  auto lhsAt = [&](const cvEvent &ev, double t, double *A) {   // the blocks of the modifiers, for its record
+    const int i = ev.rec >= 0 ? getSortedPosition(ind, ev.rec) : ind->idx;
+    const rxAdjReadAt rd(ind, i, i == _first ? 1 : 2);
+    calc_lhs(cSub, t, A, ind->lhs);
   };
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);
   // a record whose landing time moves with a modeled alag() of c:
@@ -946,7 +954,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
             for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
             for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-            calc_lhs(cSub, (double)te, A, ind->lhs);
+            lhsAt(ev, (double)te, A);
             if (op->adjDfOff >= 0) {
               const double *dFp = &ind->lhs[op->adjDfOff];
               double sc = (ty == 6 ? ev.pre : 1.0) * ev.raw * NV_Ith_S(B, c);
@@ -965,7 +973,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           else hist.interp((double)te, yq);
           for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
           for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-          calc_lhs(cSub, (double)te, A, ind->lhs);
+          lhsAt(ev, (double)te, A);
           if (op->adjDfOff >= 0) {                                     // mu += amt*dF/dtheta*lambda_c
             const double *dFp = &ind->lhs[op->adjDfOff];
             double lc = NV_Ith_S(B, c);
@@ -980,7 +988,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           else hist.interp((double)te, yq);
           for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
           for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-          calc_lhs(cSub, (double)te, A, ind->lhs);
+          lhsAt(ev, (double)te, A);
           const double *dlag = &ind->lhs[op->adjDlagOff];
           double fac = evJumps[segEv[s]].factor, lc = NV_Ith_S(B, c);
           for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -fac * dlag[c * np + p] * lc;

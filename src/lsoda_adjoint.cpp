@@ -2230,6 +2230,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if ((i < ind->n_all_times ? i : jl.srcOf(i)) >= upTo) continue;
       if (!lsTakes(i, winOn ? jl.R[i].t : ind->timeThread[ind->ix[i]], t, sg, prev)) continue;
       fillY();
+      const rxAdjReadAt rd(ind, jl.srcOf(i), jl.ni(jl.srcOf(i)));   // (f() is read for this record)
       if (winOn && jl.takes(i) && jl.R[i].sw != 0) {
         evs.push_back({jl.R[i].sw > 0 ? 22 : 23, jl.R[i].c, 1.0, 0.0, 0.0}); evs.back().rec = i;
         continue;
@@ -2913,10 +2914,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const double *y0 = LSg[sg].y0.data();
     lsEnv.cur = -1; lsEnter(sg);   // its segment's on flags and dose history
     ind->_newind = jl.ni(i); ind->idx = i;
-    rxAdjCovAtRecord(1);
-    const double *q = eng.tabAt(t, y0);
-    rxAdjCovAtRecord(0);
-    return q;
+    const rxAdjReadAt rd(ind, i, jl.ni(i));
+    return eng.tabAt(t, y0);
   };
   std::vector<double> dfRec;
   eng.F = [&](int i) -> const double * {   // (of an entry of the record list: rxAdjRecList::read())

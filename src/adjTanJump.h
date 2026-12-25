@@ -157,6 +157,7 @@ struct rxAdjTanWin {
   int from = -1, last = INT_MAX;
   double t0 = 0.0, t1 = R_PosInf;   // the times the input runs between (t1: also a record that cancels it)
   bool per = false;   // the infusion of a steady state's interval (rxAdjPer)
+  bool live = false;  // a parameter moves it (read())
   // the time f(), rate() and dur() are read at: the landing time for f() of a fixed duration (atLand), which moves with
   // the lag, else the dose's data time
   double tRead = 0.0;
@@ -381,11 +382,14 @@ struct rxAdjRecList {
   std::vector<int> order;            // the entries of R that were applied, in that order
   std::vector<int> placeOf;          // how many of those are there once the solve applied so many (place())
   std::vector<rxAdjTanWin> W;        // the infusions
+  // the infusions that run: while the list is walked (going, the oldest first), then in each part of the solve
+  // (place()): those of part q are runW[runOff[q]] to runW[runOff[q + 1]]
+  std::vector<int> going, runOff, runW;
+  std::vector<double> size;          // per state, the sum of the rates started there: what the solve's rate is rounded to
   std::vector<int> live;             // those a parameter moves
   std::vector<int> run;              // ... and run in the part runAt of the solve (enter())
   int runAt = -1;
   std::vector<int> stopOf, pos;      // per infusion the raw record of its stop (-1: none); raw record -> position
-  std::vector<char> runs;            // per infusion, while the list is walked: it runs
   std::vector<rxAdjHit> ss;          // the steady-state doses
   std::vector<rxAdjPer> P;           // ... and the interval of each
   std::vector<double> y, ym, yp, fm, df, v, G, JM, JP, ft;
@@ -399,8 +403,8 @@ struct rxAdjRecList {
                const rxAdjTanLay &L_) {
     rx = rx_; op = op_; ind = ind_; nBase = nBase_; L = L_;
     winOk = copies = false; bad = why = NULL; first = runAt = -1; set0 = 0;
-    R.clear(); W.clear(); ss.clear(); P.clear(); runs.clear();
-    for (std::vector<int> *v : {&order, &placeOf, &live, &run, &stopOf, &pos}) v->clear();
+    R.clear(); W.clear(); ss.clear(); P.clear(); size.clear();
+    for (std::vector<int> *v : {&order, &placeOf, &going, &runOff, &runW, &live, &run, &stopOf, &pos}) v->clear();
     for (std::vector<double> *v : {&y, &ym, &yp, &fm, &df, &this->v, &G, &JM, &JP, &ft, &lag.none}) v->clear();
     lag.row.clear(); lag.etaClock = false;
   }
@@ -424,27 +428,49 @@ struct rxAdjRecList {
   double timeOf(int raw) const { return raw >= 0 ? ind->timeThread[raw] : getAllTimes(ind, raw); }
   // a reset, a steady-state dose (c < 0) or the switching off of c at time t: what runs ends there
   void cut(double t, int c) {
-    for (size_t w = 0; w < W.size(); ++w) if (runs[w] && (c < 0 || W[w].c == c)) {
-      W[w].t1 = t; W[w].last = (int)order.size() - 1; runs[w] = 0;
-    }
+    going.erase(std::remove_if(going.begin(), going.end(), [&](int w) {
+      if (c >= 0 && W[w].c != c) return false;
+      W[w].t1 = t; W[w].last = (int)order.size() - 1;
+      return true;
+    }), going.end());
+  }
+  // whether the rates r of the list's infusions into c are the rate of the solve there.  The solve adds the rates and
+  // takes them out again: what is left of that is a rounding of the rates started, however small this one is
+  bool sameRate(int c, double r, double rate) const {
+    return fabs(r - rate) <= 1e-6 * (fabs(r) + fabs(rate)) + 1e-12 * (c < (int)size.size() ? size[c] : 0.0);
   }
   // the infusions running in c add up to the solve's own rate there
   bool ratesOk(const rxAdjHit &h) const {
     double r = 0.0;
-    for (size_t w = 0; w < W.size(); ++w) if (runs[w] && W[w].c == h.c) r += W[w].R;
-    return h.c < 0 || h.c >= (L.on() ? L.ns : nBase) || fabs(r - h.rate) <= 1e-6 * (fabs(r) + fabs(h.rate)) + 1e-12;
+    for (int w : going) if (W[w].c == h.c) r += W[w].R;
+    return h.c < 0 || h.c >= (L.on() ? L.ns : nBase) || sameRate(h.c, r, h.rate);
   }
   // The part of the solve after n doses and resets, as a place in the applied order.  Not a time: the solve goes on
   // after a reset at an earlier one (handleEvid3()), and a dose of the reset's own time comes after that stretch
   int place(size_t n) const { return n < placeOf.size() ? placeOf[n] : (int)order.size(); }
-  // whether the infusion w runs there
-  static bool runsAt(const rxAdjTanWin &w, int at) { return !w.per && w.from < at && at <= w.last; }
+  // fn(w) for each infusion that runs there
+  template <class Fn> void eachRun(int at, Fn &&fn) const {
+    if (at >= 0 && at + 1 < (int)runOff.size()) for (int q = runOff[at]; q < runOff[at + 1]; ++q) fn(runW[q]);
+  }
+  // these lists, once the ends are known
+  void parts() {
+    const int n = (int)order.size();
+    auto each = [&](const rxAdjTanWin &w, auto &&fn) {
+      for (int at = w.from + 1; !w.per && at <= std::min(w.last, n); ++at) fn(at);
+    };
+    rxMemAssign(adjointSweep, runOff, n + 2, 0);
+    for (const rxAdjTanWin &w : W) each(w, [&](int at) { ++runOff[at + 1]; });
+    for (int at = 0; at <= n; ++at) runOff[at + 1] += runOff[at];
+    rxMemAssign(adjointSweep, runW, runOff[n + 1], 0);
+    std::vector<int> to(runOff.begin(), runOff.end());
+    for (size_t w = 0; w < W.size(); ++w) each(W[w], [&](int at) { runW[to[at]++] = (int)w; });
+  }
   // the infusions of the list that run there add up to these rates in every compartment
   template <class V> bool ratesAt(int at, const V &rate) {
     const int n = std::min((int)rate.size(), L.on() ? L.ns : nBase);
     rxMemAssign(adjointSweep, fm, n, 0.0);
-    for (const rxAdjTanWin &w : W) if (w.c < n && runsAt(w, at)) fm[w.c] += w.R;
-    for (int c = 0; c < n; ++c) if (fabs(fm[c] - rate[c]) > 1e-6 * (fabs(fm[c]) + fabs(rate[c])) + 1e-12) return false;
+    eachRun(at, [&](int w) { if (W[w].c < n) fm[W[w].c] += W[w].R; });
+    for (int c = 0; c < n; ++c) if (!sameRate(c, fm[c], rate[c])) return false;
     return true;
   }
   // Opens an infusion of this kind into c at time t, given by the raw records on and stop.  rate, dur: as the solve ran
@@ -462,7 +488,9 @@ struct rxAdjRecList {
     case rxTanModRate: w.R0 = rate; w.D0 = d / rate; w.F = d == 0.0 ? 1.0 : dur / w.D0; break;   // (0: constant)
     default: w.D0 = dur; w.R0 = d / dur; w.F = rate / w.R0;
     }
-    W.push_back(w); stopOf.push_back(stop); runs.push_back(1);
+    if (size.size() <= (size_t)c) rxMemResize(adjointSweep, size, (size_t)c + 1, 0.0);
+    size[c] += fabs(rate);
+    going.push_back((int)W.size()); W.push_back(w); stopOf.push_back(stop);
   }
   // one of the infusions of the steady state of h, from the time t on: all have the one rate that the solve read.  A
   // fixed duration's f() is read where the regimen lands, not at the record or (a lag longer than ii) at this start
@@ -479,7 +507,7 @@ struct rxAdjRecList {
       Q->win = (int)W.size();
       open(Q->c, Q->kind, con ? h.raw : h.ss.start, con ? -1 : h.ss.stop, R[i].t + (Q->whole ? 0.0 : h.ss.lag), Q->rate,
            h.ss.dur);
-      W.back().per = true; runs.back() = 0;
+      W.back().per = true; going.pop_back();
     }
     for (rxAdjPer::Ev &v : Q->ev) {
       rxAdjRec e;
@@ -553,13 +581,12 @@ struct rxAdjRecList {
   }
   // entry i is the stop of the first infusion into c that runs to the raw record key
   bool stopFirst(int i, int c, int key) {
-    for (size_t w = 0; w < W.size(); ++w) {
-      if (!runs[w] || W[w].c != c || stopOf[w] != key) continue;
-      runs[w] = 0; W[w].t1 = R[i].t; W[w].last = R[i].seq;
-      R[i].c = c; R[i].sw = -1; R[i].win = (int)w;
-      return true;
-    }
-    return false;
+    const auto q = std::find_if(going.begin(), going.end(), [&](int w) { return W[w].c == c && stopOf[w] == key; });
+    if (q == going.end()) return false;
+    W[*q].t1 = R[i].t; W[*q].last = R[i].seq;
+    R[i].c = c; R[i].sw = -1; R[i].win = *q;
+    going.erase(q);
+    return true;
   }
   // entry i, the stop at the raw record or pushed dose raw
   bool stop(int i, int raw, int c) {
@@ -570,11 +597,12 @@ struct rxAdjRecList {
     if (getDose(ind, raw) != 0.0) bad = badRate;
     return true;
   }
-  // entry i, not an infusion's: a bolus, replace or multiply
-  bool jump(int i, int raw, int c, int whI) {
+  // entry i, not an infusion's: a bolus, replace or multiply; none: an evid = 7 record, a bolus of nothing
+  bool jump(int i, int raw, int c, int whI, bool none = false) {
     if ((whI != 0 && whI != EVIDF_REPLACE && whI != EVIDF_MULT) || (raw >= 0 && getIi(ind, raw) < 0.0)) return true;
     rxAdjRec &r = R[i];
-    r.c = c; r.b = getDose(ind, raw); r.lag = true; r.timesX = whI == EVIDF_MULT;
+    const rxAdjReadAt rd(ind, r.src, ni(r.src));
+    r.c = c; r.b = none ? 0.0 : getDose(ind, raw); r.lag = true; r.timesX = whI == EVIDF_MULT;
     r.g = whI == 0 ? 1.0 : whI == EVIDF_REPLACE ? 0.0 : getAmt(ind, ind->id, c, r.b, r.t, y.data());
     return true;
   }
@@ -660,7 +688,8 @@ struct rxAdjRecList {
     const int kind = kindOf(whI), raw = h.raw;
     if (rxAdjIsSs(wh0)) return steady(h, i, kind, wh0 == EVID0_SSINF);
     if (kind < 0 && whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF)
-      return wh0 != EVID0_REGULAR || jump(i, raw, c, whI);
+      return (wh0 != EVID0_REGULAR && wh0 != EVID0_PHANTOM) ||
+        jump(i, raw, c, whI, wh0 == EVID0_PHANTOM && whI == EVIDF_NORMAL);
     return (kind >= 0 && getDose(ind, raw) > 0.0 ? start(i, h, c, kind, whI) : stop(i, raw, c));
   }
   // main = false: only the intervals of the steady states are entries, the engine has its own terms for the records
@@ -680,12 +709,13 @@ struct rxAdjRecList {
     }
     if (winOk && !main) { winOk = false; bad = NULL; return; }
     if (!winOk) drop();
+    parts();
   }
   // the solve cannot be described: no entry of an infusion or a steady state, and why
   void drop() {
     if (copies) bad = P.empty() ? NULL : "dosed copies of the tangents have no terms at a steady state";
     else if (bad == NULL) bad = "a dose the solve applied is of a kind the reversal does not know";
-    W.clear(); ss.clear();
+    W.clear(); going.clear(); ss.clear();
     for (rxAdjPer &Q : P) { Q.win = -1; Q.sh = -1; for (rxAdjPer::Ev &v : Q.ev) v.e = -1; }
     for (int i = 0; i < (int)R.size(); ++i) if (R[i].sw != 0) { R[i].c = R[i].win = -1; R[i].sw = 0; }
   }
@@ -778,7 +808,8 @@ struct rxAdjRecList {
     for (size_t q = 0; q < W.size(); ++q) {
       readWin(eng, W[q], lagF);
       if (lg) readLag(W[q]);
-      if (W[q].moves() && (winOk || W[q].per)) live.push_back((int)q);
+      W[q].live = W[q].moves() && (winOk || W[q].per);
+      if (W[q].live) live.push_back((int)q);
     }
     for (int i = 0; i < (int)R.size(); ++i) {
       rxAdjRec &r = R[i];
@@ -850,7 +881,7 @@ struct rxAdjRecList {
   bool enter(int at) {
     if (at == runAt) return !run.empty();
     runAt = at; run.clear();
-    for (int l : live) if (runsAt(W[l], at)) run.push_back(l);
+    eachRun(at, [&](int w) { if (W[w].live) run.push_back(w); });
     return !run.empty();
   }
   // a step of weight h there; val(k, s): its costate weights
@@ -868,7 +899,7 @@ struct rxAdjRecList {
   }
   void close(int k, double *mu) const { for (int w : live) if (!W[w].per) W[w].close(L, k, mu); }
   // the same of a steady state's interval: n of its infusions run
-  bool perLive(const rxAdjPer &Q) const { return std::find(live.begin(), live.end(), Q.win) != live.end(); }
+  bool perLive(const rxAdjPer &Q) const { return Q.win >= 0 && W[Q.win].live; }
   template <class V> void quadPer(const rxAdjPer &Q, double n, int nSet, V &&val) {
     if (n != 0.0 && perLive(Q)) quadWin(W[Q.win], n, nSet, val);
   }
@@ -991,11 +1022,11 @@ struct rxAdjRecList {
         for (int p = 0; p < L.np; ++p) mu[p] += x * Q.nSh * W[Q.win].R1[p];
       return;
     }
-    for (int q : live) {
+    eachRun(R[i].seq, [&](int q) {
       const rxAdjTanWin &w = W[q];
-      if (w.per || w.c != c || w.from >= R[i].seq || R[i].seq >= w.last) continue;
+      if (!w.live || w.c != c || R[i].seq >= w.last) return;
       for (int p = 0; p < L.np; ++p) mu[p] += x * w.R1[p];
-    }
+    });
   }
   // v'(f_x-, f_p-) G_x - v'(f_x+, f_p+) G_x of one set into g and mu; returns (v'J+)[c]
   template <class E> double rowsPart(E &eng, const rxAdjRec &r, int i, double *g, double *mu) {
@@ -1074,7 +1105,7 @@ struct rxAdjRecList {
     const rxAdjRec &r = R[i];
     yp = y; eng.before(i, y); ym = y;
     const bool on = r.sw > 0 && eng.isOff(i, r.c, false);
-    if (r.sw != 0 && std::find(live.begin(), live.end(), r.win) != live.end()) switchPart(eng, r, t, on);
+    if (r.sw != 0 && W[r.win].live) switchPart(eng, r, t, on);
     const double *D = r.b == 0.0 ? NULL : r.D.empty() ? eng.F(i) : r.D.data(), *l = lagOf(eng, r, i);
     if (l != NULL) {
       const bool hist = r.sw > 0 && !on;   // (a start that leaves c on: only the dose history f reads moves with it)

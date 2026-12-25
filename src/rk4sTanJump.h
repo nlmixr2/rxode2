@@ -64,6 +64,7 @@ struct rk4sTanEng : rk4sTan {
   // n0: where the record's own entries in doses begin
   void after(int i, const double *y, std::vector<rk4s_dose> &doses, size_t n0, size_t step) {
     if (!acts(i)) return;
+    for (size_t q = n0; q < doses.size(); ++q) doses[q].rec = i < 0 ? ind->n_all_times - 1 - i : i;
     Rec &r = i < 0 ? pushed[-1 - i] : rec[i];
     rxMemAssign(adjointSweep, r.z, y, y + nBase); rxAdjAddPending(ind, r.z);
     rxMemAssign(adjointSweep, r.ia, ind->InfusionRate, ind->InfusionRate + nBase);
@@ -150,10 +151,10 @@ struct rk4sTanEng : rk4sTan {
   }
   // a solve whose records do not go through the list: only its steady states do
   const char *ssOnly() {
-    if (rows && !jl.P.empty()) {
-      if (jl.bad != NULL) return jl.bad;
+    if (rows) {
+      if (!jl.P.empty() && jl.bad != NULL) return jl.bad;
       entries();
-      table();
+      if (!jl.P.empty()) table();
     }
     return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
       "a dose pushed by the model during the solve moves the eta tangents";
@@ -173,8 +174,7 @@ struct rk4sTanEng : rk4sTan {
       for (size_t n = marks[m].first; n < (m + 1 < marks.size() ? marks[m + 1].first : nStep); ++n)
         segAt[n] = jl.place(marks[m].second);
     rxMemAssign(adjointSweep, inWin, nStep, 0);
-    for (size_t n = 0; n < nStep; ++n)
-      for (int w : jl.live) if (jl.runsAt(jl.W[w], segAt[n])) inWin[n] = 1;
+    for (size_t n = 0; n < nStep; ++n) inWin[n] = jl.enter(segAt[n]);
   }
 
   // ---- the sweep of one set ----
@@ -305,7 +305,8 @@ struct rk4sTanEng : rk4sTan {
   const double *tab(int i, double, double t) {
     stateAfter(i);
     at(i, rec[rec[i].last].post, [&] {
-      rxAdjCovAtRecord(1); calc_lhs(cSub, t, A.data(), ind->lhs); rxAdjCovAtRecord(0); });
+      const rxAdjReadAt rd(ind, ind->idx, ind->_newind);
+      calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
   const double *tabAt(double t, const double *y) {
@@ -316,7 +317,7 @@ struct rk4sTanEng : rk4sTan {
   }
   template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
   // the dF block of record i at its landing time, kept; its dlag block as the solve read alag()
-  const double *F(int i) {
+  const double *F(int i) override {
     std::vector<double> &b = rec[i].F;
     if (op->adjDfOff < 0) return NULL;
     if (b.empty()) {
