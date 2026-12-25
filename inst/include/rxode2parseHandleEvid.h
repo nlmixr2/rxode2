@@ -1462,16 +1462,11 @@ static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallb
 // stop is being handled: a rate or duration kept at the dose reads the covariates
 // of the dose record (the stop record's own, filled from its neighbours, can
 // differ with nocb interpolation).  A pushed (extra) dose's start is the extra
-// record before its stop, or the armed steady-state dose's own record when
-// handleSS() pushed no start for it; _ES_NO_POS when there is none.
+// record before its stop; _ES_NO_POS when there is none.
 #define _ES_NO_POS INT_MIN
 static inline int getSortedPosition(rx_solving_options_ind *ind, int raw);
 static inline int _esOnRec(rx_solving_options_ind *ind) {
   if (ind->idx < 0) {
-    if (_esSSRec != INT_MIN) {
-      int start = -2 - ind->idx;  // the extra dose before the stop
-      if (start < _esSSIdx0 || std::signbit(ind->extraDoseDose[start])) return _esSSRec;
-    }
     return (ind->idx < -1 && -1 - ind->idx < ind->extraDoseN[0]) ? ind->idx + 1 : _ES_NO_POS;
   }
   if (ind->idx >= ind->n_all_times) return _ES_NO_POS;
@@ -2833,6 +2828,15 @@ static inline void _esWin2FirstAll(int kind, int stop, double a, double af, doub
   }
 }
 
+// Where a window switch reads its tables (_esWin2Tables()): a modeled infusion's
+// stop at its start record, as at first order; the starts and stops handleSS()
+// pushed for a steady-state dose at that dose's record, whose rate()/dur() they run with
+static inline int _esWin2Pos(rx_solving_options_ind *ind, int kind, int stop) {
+  if (kind != _ES_WIN_MRATE && kind != _ES_WIN_MDUR) return _ES_NO_POS;
+  if (_esSSRec != INT_MIN) return getSortedPosition(ind, _esSSRec);
+  return stop ? _esOnIdx(ind) : _ES_NO_POS;
+}
+
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
                               double a, double af, double *pre, double tF,
@@ -2850,8 +2854,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *Fp = buf, *Lp = Fp + n1, *Qp = Lp + n1;
   double *Fpq = Qp + n1, *Lpq = Fpq + n2, *Qpq = Lpq + n2;
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
-  // the stop of a modeled infusion reads its tables at the start record, as at first order
-  int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : _ES_NO_POS;
+  int onPos = _esWin2Pos(ind, kind, stop);
   _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac, onPos);
   double sgn = stop ? -1.0 : 1.0, Q = _esWin2Q(kind, R, af);
   // first order: tau_p and the (unsigned) rate derivative r_p
@@ -3905,7 +3908,7 @@ static inline int handle_evid(int evid, int neq,
       // a -0 stop (f() = 0 fixed duration) closes its window too
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
-      if (_esMine) _esSSStore();  // after the window: its stop reads the armed dose's record
+      if (_esMine) _esSSStore();  // after the window, which reads the armed dose's record
       ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
