@@ -205,8 +205,12 @@ rxTest({
     .Md <- .mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)"))
     .expectPairs(.run(.Md, .p3, .ev(-2), durAtDoseTime = TRUE))
     # (without these the solve reads them again at each record, which the rows do not follow)
-    expect_true(all(is.na(suppressWarnings(.run(.Mr, .p3, .ev(-1)))$pair[[1]])))
-    expect_true(all(is.na(suppressWarnings(.run(.Md, .p3, .ev(-2)))$pair[[1]])))
+    # (a subject without a record during an infusion is served)
+    for (.r in suppressWarnings(list(.run(.Mr, .p3, .ev(-1)), .run(.Md, .p3, .ev(-2))))) {
+      .na <- is.na(.r$pair[[1]][, 1])
+      expect_true(any(.na))
+      expect_lt(max(0, abs(.r$pair[[1]] - .r$ref[[1]])[!.na, ]), 1e-6 * max(abs(.r$ref[[1]])))
+    }
   })
   test_that("a replace record under such a lag time with an f() that reads the time", {
     .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"

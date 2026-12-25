@@ -700,6 +700,28 @@ rxTest({
     }
   })
 
+  test_that("a stop that moves without a lag, under equations that read a covariate in time", {
+    .h <- .adjPairsHarness(c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*WT*central*(1 + central/(50 + central))"
+    ))
+    .M <- .h$.mk("f(central) = exp(0.5*eka)*(0.8 + 0.2*WT*exp(ecl))", third = FALSE)
+    .o <- c(0.7, 2.44, 4.71, 6.33, 9.1)
+    for (.ss in 0:1) {
+      .e <- data.frame(time = c(0.5, .o), evid = c(1, rep(0, 5)), amt = c(99, rep(0, 5)), rate = c(27, rep(0, 5)))
+      .e$ii <- c(3.5 * .ss, rep(0, 5))
+      .e$ss <- c(.ss, rep(0, 5))
+      .e$cmt <- "central"
+      .e$WT <- c(0.7, 1.1, 0.8, 1.2, 0.9, 1)
+      for (.i in c("linear", "locf")) {
+        for (.m in c("liblsodaadj", "dop853s")) {
+          .r <- suppressWarnings(.h$.run(.M, .p3[1, ], .e, fd = TRUE, method = .m, covsInterpolation = .i))
+          .expectPairs(.r, 1e-6)
+        }
+      }
+    }
+  })
+
   test_that("a classic record under equations that read the time", {
     .h <- .adjPairsHarness(c(
       depot = "-exp(tka+eka)*depot",

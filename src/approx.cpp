@@ -1563,6 +1563,12 @@ static inline void rxCovSet(const rxCovCall &c, int k, rxCovCacheT *cc) {
 
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
+// An adjoint evaluates the right-hand side or its Jacobian at a record (rxAdjRhsAt): an added record (the stop of an
+// infusion, a dose that a lag moved) has the covariates that the steps next to it have, as calc_lhs reads them there,
+// not those of a row
+static thread_local int rxAdjRhsOn = 0;
+extern "C" int rxAdjCovRhs(int on) { const int was = rxAdjRhsOn; rxAdjRhsOn = on; return was; }
+
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
                             const unsigned char *rd, int nrd) {
   if (rx == NULL) (Rf_errorcall)(R_NilValue, _("solve data is not loaded"));
@@ -1572,7 +1578,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   if (!op->do_par_cov || ind->_update_par_ptr_in) return;
   // read before any record time: getTime() of a dose sets _rxFlag
   // (an adjoint evaluates its derivative rows with calc_lhs in the solve, at the reads of the solve)
-  const bool lhs = ind->_rxFlag == 11 && (!op->adjoint || ind->inLhs);
+  const bool lhs = rxAdjRhsOn || (ind->_rxFlag == 11 && (!op->adjoint || ind->inLhs));
   RxSaveWh _saveWh(ind);
   const rxCovCall c = rxCovCallAt(tt, rx, ind, idxIn, lhs);
   ind->_update_par_ptr_in = 1;

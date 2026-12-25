@@ -424,7 +424,7 @@ struct rk4sTanEng : rk4sTan {
       std::copy(rec[i].ir.begin(), rec[i].ir.end(), ind->InfusionRate);
       jl.ownRates(i, ind->InfusionRate);
       int neq[2] = {eff, cSub};
-      at(i, post ? rec[i].post : rec[i].pre, [&] { dydt(neq, t, A.data(), o.data()); });
+      at(i, post ? rec[i].post : rec[i].pre, [&] { const rxAdjRhsAt rhs(t); dydt(neq, t, A.data(), o.data()); });
       std::copy(ir.begin(), ir.end(), ind->InfusionRate);
       for (int s = 0; s < nBase; ++s) if (isOff(i, s, post)) o[s] = 0.0;
     });
@@ -438,6 +438,7 @@ struct rk4sTanEng : rk4sTan {
       rxMemAssign(adjointSweep, o, nx + (size_t)nBase * np, 0.0);
       rxMemAssign(adjointSweep, A, eff, 0.0);
       at(cur, rec[cur].post, [&] {
+        const rxAdjRhsAt rhs(t);
         rk4s_eval_jac(cSub, t, y, nBase, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, &o[0], &o[nx]); });
       for (int s = 0; s < nBase; ++s) if (isOff(cur, s, true)) {   // (held in the solve)
         std::fill_n(&o[(size_t)s * nBase], nBase, 0.0);
@@ -475,7 +476,7 @@ struct rk4sTanEng : rk4sTan {
       calc_lhs(cSub, t, A.data(), ind->lhs);
       return ind->lhs;
     }
-    at(cur, rec[cur].post, [&] { calc_lhs(cSub, t, A.data(), ind->lhs); });
+    at(cur, rec[cur].post, [&] { const rxAdjRhsAt rhs(t); calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
   template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
@@ -501,7 +502,7 @@ struct rk4sTanEng : rk4sTan {
       const rk4sNewindScope _ni(ind, *perR);
       if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
       jac(t, std::vector<double>(y, y + nBase), J); keepH(t, y);
-    } else { jac(t, y, J); at(cur, rec[cur].post, [&] { keepH(t, y); }); }
+    } else { jac(t, y, J); at(cur, rec[cur].post, [&] { const rxAdjRhsAt rhs(t); keepH(t, y); }); }
     H = Hm;
   }
   const double *mods(int i, double, double t, const double *h) {

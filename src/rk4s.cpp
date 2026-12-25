@@ -8256,11 +8256,19 @@ static inline double rk4s_hist_cap(rx_solving_options_ind *ind, double dt, int s
 // in scope (rxAdjStepCovTime()): the forward sets a solve interval, the
 // backward each recorded step in it, so both see the value inside the interval.
 extern "C" void rxAdjCovStep(double t0, double t1, double *prev);
-extern "C" void rxAdjCovAtRecord(int on);
+extern "C" int rxAdjCovRhs(int on);
 struct rxAdjCovStepScope {
   double prev[2];
   rxAdjCovStepScope(double t0, double h) { rxAdjCovStep(t0, t0 + h, prev); }
   ~rxAdjCovStepScope() { rxAdjCovStep(prev[0], prev[1], NULL); }
+};
+
+// The right-hand side or its Jacobian at a record at time t (the subject is there), not inside a step
+struct rxAdjRhsAt {
+  const rxAdjCovStepScope none; const int was;
+  explicit rxAdjRhsAt(double t) : none(t, 0.0), was(rxAdjCovRhs(1)) {}
+  rxAdjRhsAt(const rxAdjRhsAt &) = delete;
+  ~rxAdjRhsAt() { rxAdjCovRhs(was); }
 };
 
 // One explicit-RK step over [t, t+dt] for the tableau `T`.  dydt READS/WRITES

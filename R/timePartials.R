@@ -256,18 +256,20 @@
 
 #' The time rows of the dosing modifiers and of the equations for the Jacobian companion's pair block
 #'
-#' Only where an `alag()` can move a dose.  Further `mods` of `.rxAdjointHvpText()`, each a list by state.
+#' Only where a modifier can move a dose or a stop.  Further `mods` of `.rxAdjointHvpText()`, each a list by state.
 #' @param mods the modifiers `f`, `lag`, `rate`, `dur`.
 #' @param rhs the right-hand sides.
 #' @param covs the parameters that may be covariates interpolated in time.
-#' @return `NULL` without an `alag()`, else the first to third time derivative of `f()`; its flags (1: it reads the dose
+#' @return `NULL` without a modifier, else the first to third time derivative of `f()`; its flags (1: it reads the dose
 #'   history, 2: a derivative cannot be written, 4: `rate()` or `dur()` reads the dose history); a number that is 0
-#'   where it jumps; for an equation its first and second time derivative; and a number that is 0 where it jumps (or its
+#'   where it jumps (all these with an `alag()` only); for an equation its first and second time derivative; and a number that is 0 where it jumps (or its
 #'   derivative cannot be written, or it reads the dose history).
 #' @noRd
 .rxAdjTimeMods <- function(mods, rhs, covs) {
   .r <- lapply(1:8, function(.k) stats::setNames(vector("list", length(rhs)), names(rhs)))
-  if (!any(vapply(mods[[2L]], inherits, NA, "Basic"))) {
+  # (without an alag() a stop can move still, with the f(), rate() or dur() of its infusion: the equations' rows only)
+  .lag <- any(vapply(mods[[2L]], inherits, NA, "Basic"))
+  if (!.lag && !any(vapply(unlist(mods, recursive = FALSE), inherits, NA, "Basic"))) {
     return(NULL)
   }
   .old <- .rxSEstate$stepZeroD
@@ -292,18 +294,20 @@
     .d
   }
   for (.s in names(rhs)) {
-    .hist <- any(vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA))
-    .p <- .rxTimePartials(mods[[1L]][[.s]], 3L, "moves", covs)
-    .no <- identical(.p$d, NA) || length(.p$covNo) > 0L
-    if (is.list(.p$d) && !.no) {
-      for (.k in 1:3) {
-        .r[[.k]][[.s]] <- .p$d[[.k]]
+    if (.lag) {
+      .hist <- any(vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA))
+      .p <- .rxTimePartials(mods[[1L]][[.s]], 3L, "moves", covs)
+      .no <- identical(.p$d, NA) || length(.p$covNo) > 0L
+      if (is.list(.p$d) && !.no) {
+        for (.k in 1:3) {
+          .r[[.k]][[.s]] <- .p$d[[.k]]
+        }
       }
+      if (.p$history || .no || .hist) {
+        .r[[4L]][[.s]] <- symengine::S(1L * .p$history + 2L * .no + 4L * .hist)
+      }
+      .r[[5L]][.s] <- list(.dist(.p))
     }
-    if (.p$history || .no || .hist) {
-      .r[[4L]][[.s]] <- symengine::S(1L * .p$history + 2L * .no + 4L * .hist)
-    }
-    .r[[5L]][.s] <- list(.dist(.p))
     .p <- .rxTimePartials(rhs[[.s]], 2L, "fixed", covs)
     if (.p$history || identical(.p$d, NA) || length(.p$covNo) > 0L) {
       .r[[8L]][[.s]] <- symengine::S(0)

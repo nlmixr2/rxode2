@@ -606,7 +606,6 @@ static void lsAdjSelfCheckFlush(void) {
 #include <windows.h>
 #endif
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
-extern "C" void rxAdjCovAtRecord(int on);
 // sweeps that got a block of subject-level values of their own, and those whose companion filled it (a test reads
 // the counts, or switches the block off)
 static std::atomic<int> lsAdjScCount(0);
@@ -2806,6 +2805,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   for (int i = tanL.ns; i < tanL.T(tanL.nA, 0) && !sp.rowBase.empty(); ++i) sp.rowBase[i] = tanL.of(i);
   eng.isOff = [&](int i, int s, bool post) { return offAt(preOf(i), jl.R[i].c, s, post); };
   eng.f = [&](int i, bool post, double t, const double *y, double *out) {
+    const rxReadAt rd(ind, jl.srcOf(i));
+    const rxAdjRhsAt rhs(t);
     lsRhs(engSeg, t, y, out, -1, 0.0, post ? engHa : engHb);
     ownF(engSeg, i, jl.R[i].c, out, post);
     const auto &ir = LSg[engSeg].infRate;
@@ -2841,7 +2842,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     return hessAt(r->t, LSg[segBy(ind->timeThread[ind->ix[i]])].y0.data());
   };
   std::vector<double> hessKeep;
-  eng.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
+  auto hessAll = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
     hessKeep = sp.out;
     sp.eval(t, y, true);
     rxMemAssign(adjointSweep, J, sp.J(), sp.J() + sp.nJ);
@@ -4008,6 +4009,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double *evY = NULL; double evT = 0.0;
       eng.nSet = nSet;
       eng.before = [&](int, std::vector<double> &y) { preState(*evE, y); };
+      eng.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
+        const rxReadAt rd(ind, jl.srcOf(evE->rec));
+        const rxAdjRhsAt rhs(t);
+        hessAll(t, y, J, H);
+      };
       eng.preTan = [&](int i, bool moves, std::vector<double> &y) {
         return lsPreTan{ind, lsAdjTls, evE->rec}(jl.R[i].c, lsFam[jl.R[i].c], moves, y);
       };
@@ -4046,11 +4052,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         return lagDual(E);
       };
       std::vector<double> jacKeep;
-      eng.jac = [&](double t, const double *y, std::vector<double> &J) {   // (the last evaluation is that at evY)
-        const bool own = !std::equal(y, y + nBx, evY);
-        if (own) { jacKeep = sp.out; sp.eval(t, y); }
+      eng.jac = [&](double t, const double *y, std::vector<double> &J) {   // (at the record of evE)
+        const rxReadAt rd(ind, jl.srcOf(evE->rec));
+        const rxAdjRhsAt rhs(t);
+        jacKeep = sp.out; sp.eval(t, y);
         rxMemAssign(adjointSweep, J, sp.J(), sp.J() + nJ);
-        if (own) sp.out = jacKeep;
+        sp.out = jacKeep;
       };
       // the engine of the entries of a steady state's interval: the same costates, the interval's own states
       if (!jl.P.empty()) {
@@ -4070,7 +4077,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         engP.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
           const lsSsScope _ni(ind, ssR1->rec, sp);
           if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
-          eng.hess(t, y, J, H);
+          hessAll(t, y, J, H);
         };
         engP.jac = [&](double, const double *y, std::vector<double> &J) {
           J = std::equal(y, y + nBase, ssE->y.begin()) ? ssE->J0 : ssE->J1;
