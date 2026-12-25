@@ -10009,7 +10009,10 @@ struct rxAdjPerRec {
       if (to <= t + eps) return;
       const double t0 = per.clock(t);
       jl.perRates(per, n, ind->InfusionRate);
+      const std::vector<double> y1(y);
       rks_step_interval(ind, op, dydt, neq, T, nAll, nBase, y.data(), t0, t0 + (to - t), &rec, scr);
+      // (an implicit step leaves rounding on a state that is held)
+      for (int s = 0; s < nBase; ++s) if (E.isOff(s)) y[s] = y1[s];
       t = to;
     };
     if (per.sh >= 0 && left) leave(ind, dydt, neq, jl, nBase, y, E);
