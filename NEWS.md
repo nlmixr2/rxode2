@@ -727,6 +727,9 @@
 
 ## Bug fixes
 
+- A translated event table without the `.rxAdded` column no longer splits the doses of `splitBolus()` or
+  `splitInfusion()` a second time when many doses fall at the same time.
+
 - `eventSens = "fd"` sensitivities are now reset at replace, multiply and compartment-off records, as with `"jump"`;
   finite differences of the dose parameters do not give these.
 - After a solve in which an `alag()` was `NA`, a subject solved again had its records left unsorted until the next

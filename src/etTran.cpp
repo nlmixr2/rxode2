@@ -2083,15 +2083,24 @@ static inline bool etTransInternalRow(int q, const std::vector<int> &idxInput, c
   return row >= 0 && row < (int)inEvid.size() && inEvid[row] >= 100;
 }
 
-// Whether a record within n of record j is its copy into compartment cmt: same
-// subject and time, the infusion flag whI (bolusToo: or a bolus) and flag wh0.
-// The compartment comes from the evid: a translated table without a CMT column
-// has none of its own
-static bool etTransCopyNear(int j, int n, int cmt, int whI, int wh0, bool bolusToo, const std::vector<int> &id,
+// The records [first, second) at record j's id and time, next to each other however many doses are among them
+static std::pair<int, int> etCoTimedRun(const std::vector<int> &id, const std::vector<double> &time, int j) {
+  int first = j, last = j + 1;
+  while (first > 0 && id[first - 1] == id[j] && time[first - 1] == time[j]) --first;
+  while (last < (int)id.size() && id[last] == id[j] && time[last] == time[j]) ++last;
+  return std::make_pair(first, last);
+}
+
+// Whether a record at record j's subject and time is its copy into compartment
+// cmt, with the infusion flag whI (bolusToo: or a bolus) and flag wh0.  The
+// compartment comes from the evid: a translated table without a CMT column has
+// none of its own
+static bool etTransCopyNear(int j, int cmt, int whI, int wh0, bool bolusToo, const std::vector<int> &id,
                             const std::vector<double> &time, const std::vector<int> &evid,
                             const std::vector<int> &idxInput, const IntegerVector &inEvid) {
-  for (int q = std::max(0, j - n); q < std::min((int)evid.size(), j + n + 1); ++q) {
-    if (q == j || !etTransInternalRow(q, idxInput, inEvid) || id[q] != id[j] || time[q] != time[j]) continue;
+  std::pair<int, int> run = etCoTimedRun(id, time, j);
+  for (int q = run.first; q < run.second; ++q) {
+    if (q == j || !etTransInternalRow(q, idxInput, inEvid)) continue;
     int wq, cq, w100q, wIq, w0q;
     getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
     if (cq + 1 == cmt && w0q == wh0 && (wIq == whI || (bolusToo && wIq == 0))) return true;
@@ -2100,7 +2109,7 @@ static bool etTransCopyNear(int j, int n, int cmt, int whI, int wh0, bool bolusT
 }
 
 // For a table without marks: whether dose record j of a translated table has a
-// copy for every target of the split directive next to it (the sort puts them
+// copy for every target of the split directive at its time (the sort puts them
 // before or after it).  In raw data a dose to a target at the source's time is
 // the user's own
 template <class LagBolus>
@@ -2119,7 +2128,7 @@ static bool etTransCopiesNearby(int j, int splitKind, const IntegerVector &cmts,
     // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop
     // are boluses there, at every translation)
     bool lagBolus = fixedInf && tangentLagBolus(cmts[k] - 1);
-    if (!etTransCopyNear(j, splitN, cmts[k], whI, wh0, lagBolus, id, time, evid, idxInput, inEvid)) return false;
+    if (!etTransCopyNear(j, cmts[k], whI, wh0, lagBolus, id, time, evid, idxInput, inEvid)) return false;
   }
   return nOther > 0;
 }
