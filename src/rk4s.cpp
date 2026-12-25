@@ -819,6 +819,18 @@ static void rk4sTerminalStopJ(std::vector<rk4s_dose> &doses, size_t nStep, int c
   ind->_newind = ni0;
 }
 
+// an ss = 2 dose.  One that lands later as a whole has an entry of the record list for each side of the steady state it
+// adds (d.out, d.src)
+static inline void rk4sSs2Jump(size_t di, size_t nDose, const rk4s_dose &d, std::vector<double> &lamR,
+                               std::vector<double> &muR, const rk4s_doseBlocks &db, const rk4sSsMats *S2K, int nBase,
+                               int np, const double *dlag, const double *lagDf) {
+  if (d.out >= 0) db.tan->reverse(d.out, lamR, muR);
+  if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
+  rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, np, false);
+  rk4sLagBefore(di, nDose, d, lamR, muR, nBase, np, dlag, lagDf);
+  if (d.out >= 0) db.tan->reverse(d.src, lamR, muR);
+}
+
 // Transposes the jumps at step n recorded in [minIdx, maxIdx), latest first; true at a steady-state dose, which ends
 // them
 static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
@@ -865,11 +877,7 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       rk4sLagBefore(di, doses.size(), d, lamR, muR, nBase, np, dlag, lagDf);
       break;
     case 10:
-      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
-      if (d.out >= 0) db.tan->reverse(d.out, lamR, muR);
-      rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, np, false);
-      if (d.out >= 0) db.tan->reverse(d.src, lamR, muR);
-      rk4sLagBefore(di, doses.size(), d, lamR, muR, nBase, np, dlag, lagDf);
+      rk4sSs2Jump(di, doses.size(), d, lamR, muR, db, S2K, nBase, np, dlag, lagDf);
       break;
     case 13:
       db.tan->reverse(d.src, lamR, muR);

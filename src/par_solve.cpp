@@ -6010,7 +6010,9 @@ static inline bool ssFullIiStopMoves(rx_solving_options_ind *ind) {
   const rx_solving_options *op = ind->op ? ind->op : &op_global;
   const bool es = _esOn() && _rxEsNParam > 0, adj = op->adjoint && (op->adjDfOff >= 0 || op->adjDrateOff >= 0);
   if (!es && !adj) return false;
-  if (ind->whI == EVIDF_INF_RATE) return ((es && dF != NULL) || (adj && op->adjDfOff >= 0)) && (ind->rx->needSort & needSortF);
+  if (ind->whI == EVIDF_INF_RATE) {
+    return ((es && dF != NULL) || (adj && op->adjDfOff >= 0)) && (ind->rx->needSort & needSortF);
+  }
   return ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
 }
 

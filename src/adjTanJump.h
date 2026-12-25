@@ -734,7 +734,7 @@ struct rxAdjRecList {
     else if (bad == NULL) bad = "a dose the solve applied is of a kind the reversal does not know";
     W.clear(); going.clear(); ss.clear();
     for (rxAdjPer &Q : P) { Q.win = Q.sh = Q.out = -1; for (rxAdjPer::Ev &v : Q.ev) v.e = -1; }
-    for (int i = 0; i < (int)R.size(); ++i) if (R[i].sw != 0 || R[i].half) { R[i].c = R[i].win = -1; R[i].sw = 0; R[i].half = false; }
+    for (rxAdjRec &r : R) if (r.sw != 0 || r.half) { r.c = r.win = -1; r.sw = 0; r.half = false; }
   }
   // the rate right after the steady-state dose in place i, also of its infusions that end at that very time
   double ssRate(int i) const {
@@ -1035,13 +1035,17 @@ struct rxAdjRecList {
       for (int p = 0; p < L.np; ++p) mu[p] += x * w.R1[p];
     });
   }
+  // whether entry i has no right-hand side of state s after it (post) or before it
+  template <class E> bool none(E &eng, const rxAdjRec &r, int i, int s, bool post) const {
+    return (post ? r.half : r.shift != 0) || eng.isOff(i, s, post);
+  }
   // v'(f_x-, f_p-) G_x - v'(f_x+, f_p+) G_x of one set into g and mu; returns (v'J+)[c]
   template <class E> double rowsPart(E &eng, const rxAdjRec &r, int i, double *g, double *mu) {
     double vJ = 0.0;
     for (int s = 0; s < L.ns; ++s) {
       if (v[s] == 0.0) continue;
-      const double vm = r.shift || eng.isOff(i, s, false) ? 0.0 : s == r.c ? r.g * v[s] : v[s];
-      const double vp = r.half || eng.isOff(i, s, true) ? 0.0 : v[s];
+      const double vm = none(eng, r, i, s, false) ? 0.0 : s == r.c ? r.g * v[s] : v[s];
+      const double vp = none(eng, r, i, s, true) ? 0.0 : v[s];
       if (vm != vp) inputs(i, s, vm - vp, mu);
       eng.eachJ(JM, s, [&](int j, double d) {
         if (j >= nBase) mu[j - nBase] += vm * d; else if (j < L.ns) g[j] += vm * d; });

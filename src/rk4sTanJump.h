@@ -93,17 +93,20 @@ struct rk4sTanEng : rk4sTan {
       if (jl.R[e].src == i && !jl.R[e].per) return e;
     return i;
   }
+  // the entries q to d of a steady-state record that lands later as a whole: ss = 1 has the shift of its steady state
+  // (rxAdjPer); ss = 2 has an entry of the list for each of its two sides
+  void whole(rk4s_dose *q, const rk4s_dose *d) {
+    const rxAdjPer *Q = jl.perAt(d->src);
+    for (; Q != NULL && Q->whole && q != d; ++q) {
+      if (q->type == 8) q->shifted = Q->sh >= 0;
+      if (q->type == 10 && Q->out >= 0) { q->out = Q->out; q->src = d->src; q->ssLag = false; }
+    }
+  }
   // takes what the list serves, or the solve did not apply, out of the engine's own records
   void take(std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
     for (rk4s_dose &d : doses) {
       if (d.type != 13) continue;
-      // a steady-state record that lands later as a whole: ss = 1 has the shift of its steady state (rxAdjPer); ss = 2
-      // has an entry for each of its two sides
-      const rxAdjPer *Q = jl.winOk ? jl.perAt(d.src) : NULL;
-      for (rk4s_dose *q = &doses[d.n0]; Q != NULL && Q->whole && q != &d; ++q) {
-        if (q->type == 8) q->shifted = Q->sh >= 0;
-        if (q->type == 10 && Q->out >= 0) { q->out = Q->out; q->src = d.src; q->ssLag = false; }
-      }
+      if (jl.winOk) whole(&doses[d.n0], &d);
       bool own; d.src = entryOf(d, own);
       if (!own) for (rk4s_dose *q = &doses[d.n0]; q != &d; ++q) q->type = -1;
       if (!jl.takes(d.src) || jl.R[d.src].half) d.type = -1;
