@@ -8005,7 +8005,7 @@ static void rxSetSolvePar(const List &mv, const CharacterVector &vars) {
   CharacterVector pars = mv[RxMv_params];
   std::unordered_set<std::string> used;
   for (int i = 0; i < vars.size(); ++i) used.insert(as<std::string>(vars[i]));
-  rxSolvePar.assign(pars.size(), 0);
+  rxMemAssign(fixed, rxSolvePar, pars.size(), 0);
   for (int i = 0; i < pars.size(); ++i) rxSolvePar[i] = used.count(as<std::string>(pars[i])) != 0;
 }
 
