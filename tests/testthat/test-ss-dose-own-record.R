@@ -1,0 +1,79 @@
+# A steady-state dose's f(), rate() and dur(), and their derivatives, are read
+# with its own record, whatever another record holds at its time or after it
+rxTest({
+  .data <- function(rate, ii, amt = 80, tie = TRUE) {
+    .d <- data.frame(
+      time = c(0, 5, 5, 6, 8, 11),
+      evid = c(0, 0, 1, 0, 0, 0),
+      amt = c(0, 0, amt, 0, 0, 0),
+      rate = c(0, 0, rate, 0, 0, 0),
+      ii = c(0, 0, ii, 0, 0, 0),
+      ss = c(0, 0, 1, 0, 0, 0),
+      wt = c(45, 70, 50, 60, 40, 65)
+    )
+    if (tie) .d else .d[-2, ]
+  }
+  .solve <- function(m, p, d, ...) {
+    as.data.frame(suppressWarnings(rxSolve(
+      m,
+      p,
+      d,
+      method = "dop853",
+      atol = 1e-11,
+      rtol = 1e-11,
+      atolSens = 1e-11,
+      rtolSens = 1e-11,
+      ssAtol = 1e-11,
+      ssRtol = 1e-11,
+      maxSS = 2000,
+      ...
+    )))
+  }
+  .check <- function(txt, q, d, ...) {
+    .m <- rxode2(txt)
+    .s <- rxode2(txt, calcSens = q, eventSens = "jump")
+    .p <- c(lk = -1.5, lf = -0.2, lr = 0.1)
+    .h <- .p
+    .l <- .p
+    .h[q] <- .h[q] + 1e-4
+    .l[q] <- .l[q] - 1e-4
+    .fd <- (.solve(.m, .h, d, ...)$a - .solve(.m, .l, d, ...)$a) / 2e-4
+    .r <- .solve(.s, .p, d, ...)
+    .k <- .r$time > 5
+    expect_equal(.r[[paste0("rx__sens_a_BY_", q, "__")]][.k], .fd[.k], tolerance = 1e-5)
+  }
+
+  test_that("d/dp of a lagged steady-state infusion's f() reads the dose's record", {
+    .f <- "alag(a) <- 0.5\nf(a) <- exp(lf)*wt/50\nd/dt(a) <- -exp(lk)*a"
+    .check(.f, "lf", .data(30, 7))
+    .check(paste0("dur(a) <- 2.4*exp(lr)*wt/50\n", .f), "lf", .data(-2, 7), durAtDoseTime = TRUE)
+  })
+
+  test_that("the f() of a lagged steady-state modeled infusion reads the dose's record", {
+    for (.in in list(list("dur(a) <- 2\n", -2), list("rate(a) <- 40\n", -1))) {
+      .m <- rxode2(paste0("alag(a) <- 0.5\nf(a) <- wt/50\n", .in[[1]], "d/dt(a) <- -0.2*a"))
+      expect_equal(
+        .solve(.m, NULL, .data(.in[[2]], 8, 100))$a,
+        .solve(.m, NULL, .data(.in[[2]], 8, 100), doseAtRecord = TRUE)$a
+      )
+      expect_equal(
+        .solve(.m, NULL, .data(.in[[2]], 8, 100))$a[4:6],
+        .solve(.m, NULL, .data(.in[[2]], 8, 100, tie = FALSE))$a[3:5]
+      )
+    }
+  })
+
+  test_that("the stop of a steady-state modeled rate() removes what its start added", {
+    .r <- "f(a) <- exp(lf)\nrate(a) <- 25*exp(lr)*wt/50\nd/dt(a) <- -exp(lk)*a"
+    for (.tie in c(TRUE, FALSE)) {
+      .check(.r, "lr", .data(-1, 7, tie = .tie), covsInterpolation = "nocb", rateAtDoseTime = TRUE)
+      .check(
+        sub("rate\\(a\\) <- 25", "dur(a) <- 2", .r),
+        "lr",
+        .data(-2, 7, tie = .tie),
+        covsInterpolation = "nocb",
+        durAtDoseTime = TRUE
+      )
+    }
+  })
+})

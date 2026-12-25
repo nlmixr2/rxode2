@@ -1465,6 +1465,20 @@ static inline int esSSRegReserve(int np) {
   return 1;
 }
 
+// The integration of a steady-state cycle reads the covariates of the dose's own
+// record, as linCmt() and doseAtRecord do; by time alone a record sharing the
+// dose's time supplied them.  f(), rate(), dur() and alag() keep their own read
+// times.  Sorted position of that record while handleSS() runs, else -1.
+static thread_local int rxSsCovRec = -1;
+
+// f() and its derivatives of the steady-state dose handleSS() runs, read as the
+// solve reads that dose's f() (rxReadAt::dose())
+struct ssFRead : ssFAtLag {
+  explicit ssFRead(rx_solving_options_ind *i) : ssFAtLag(i) {
+    if (rxSsCovRec >= 0) dose(ind->ix[rxSsCovRec]);
+  }
+};
+
 // Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
 static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, double tF,
                              double *yp, double *dFr) {
@@ -1474,7 +1488,7 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
   {
-    ssFAtLag atLag(ind);
+    ssFRead atRec(ind);
     dF(id, tF, yp, fb);
   }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
@@ -1535,7 +1549,7 @@ static inline int esSSFullIiRowMoves(rx_solving_options_ind *ind, t_dF fn, size_
   double *b = (double*) rxMemCalloc(fixed, size, sizeof(double));
   if (b == NULL) return 1;
   {
-    ssFAtLag atLag(ind);
+    ssFRead atRec(ind);
     fn(id, tF, yp, b);
   }
   int ret = 0;
@@ -4456,12 +4470,6 @@ static inline void solveWith1PtComposite(int *neq, double *yp, double xout, doub
 static void rxDelaySSSolve(int *neq, double *yp, double xp, double xout,
                            rx_solving_options *op, rx_solving_options_ind *ind,
                            int eff, void *ctx);
-
-// The integration of a steady-state cycle reads the covariates of the dose's own
-// record, as linCmt() and doseAtRecord do; by time alone a record sharing the
-// dose's time supplied them.  f(), rate(), dur() and alag() keep their own read
-// times.  Sorted position of that record while handleSS() runs, else -1.
-static thread_local int rxSsCovRec = -1;
 
 // A pushed (evid_()) dose has no values of its own: the ones at its time are
 // read once and kept for the whole cycle

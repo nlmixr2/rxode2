@@ -950,6 +950,7 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind);
 static inline int getLagNewind(rx_solving_options_ind *ind);
 static inline int getSortedPosition(rx_solving_options_ind *ind, int raw);
 static inline int doseKeepsRecordCov(rx_solving_options_ind *ind);
+static inline int rxSsDoseRec(rx_solving_options_ind *ind, int raw);
 
 // Where the model's functions read their covariates, time and dose count
 // (approx.cpp: rxCovCallAt()), set for the reads made while this object lives and
@@ -978,9 +979,18 @@ struct rxReadAt {
   }
   // the covariates of the record at sorted position pos, whatever the time
   void given(int pos) { ind->recCovPos = pos + 1; }
-  // f() of data record raw: with its covariates when the dose keeps them
+  // the covariates of the steady-state dose whose record raw is (rxSsDoseRec()),
+  // whatever the time: its whole cycle reads its record.  False for another record
+  bool ssDose(int raw) {
+    int rec = rxSsDoseRec(ind, raw);
+    if (rec >= 0) given(getSortedPosition(ind, rec));
+    return rec >= 0;
+  }
+  // f() of data record raw: with its covariates when the dose keeps them, and a
+  // steady-state dose's always unless f() is read at its lagged start (ind->ssFLag)
   void dose(int raw) {
-    if (raw >= 0 && doseKeepsRecordCov(ind)) given(getSortedPosition(ind, raw));
+    if (raw < 0 || (!ind->ssFLag && ssDose(raw))) return;
+    if (doseKeepsRecordCov(ind)) given(getSortedPosition(ind, raw));
   }
 };
 
@@ -1719,6 +1729,8 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
       (ind)->idx = _esOnPos; \
       if (_esOnPos >= 0 && _esOnPos < (ind)->n_all_times) (ind)->esFRec = (ind)->ix[_esOnPos] + 1; \
     } \
+    /* a steady-state dose's rate(), dur() and f() are read at its record */ \
+    _esOnAt.ssDose(_esOnPos >= 0 && _esOnPos < (ind)->n_all_times ? (ind)->ix[_esOnPos] : _esSSRec); \
     __VA_ARGS__; \
     (ind)->esFRec = _esRecSave; \
     _esOnHistOut((ind), _esOnHist); \
@@ -2698,6 +2710,15 @@ static inline void _esSSLoadFB(int cmt, double *FB) {
   if (_esSSdF == NULL) return;
   for (int p = 0; p < _rxEsNParam; p++) FB[cmt * _rxEsNParam + p] = _esSSdF[p];
 }
+// The reads of the armed steady-state dose's rate() and dur() at the records it
+// pushed: with its record, as its cycle read them
+struct esSSArmedRead : rxReadAt {
+  explicit esSSArmedRead(rx_solving_options_ind *i) : rxReadAt(i) {
+    // rate(), dur() and their derivatives read by record (ind->idx), not by time
+    if (ssDose(_esSSRec)) ind->idx = ind->recCovPos - 1;
+  }
+};
+
 // _esSSForce() of a modeled dur() or rate() window, with B and FB ns*np scratch
 static inline void _esSSForceModeled(int id, int cmt, double R, double xout, double *yp,
                                      double *IR, double sgn, double *B, double *FB) {
@@ -2769,7 +2790,10 @@ static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, doub
   }
   double *B = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   double *FB = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
-  if (B != NULL && FB != NULL) _esSSForceModeled(id, cmt, R, xout, yp, IR, sgn, B, FB);
+  if (B != NULL && FB != NULL) {
+    esSSArmedRead armed(ind);
+    _esSSForceModeled(id, cmt, R, xout, yp, IR, sgn, B, FB);
+  }
   free(B); free(FB);
 }
 
@@ -4438,6 +4462,7 @@ static inline int handle_evid(int evid, int neq,
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _esAmt = _esSSAmt;
+        esSSArmedRead armed(ind);
         double _esDur = durEsFn(id, cmt, _esAmt, _esSSFT0, _esYSS);
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -4474,6 +4499,7 @@ static inline int handle_evid(int evid, int neq,
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) _esSSLoadFB(cmt, _esFB);
         if (_esB != NULL && _rrate != 0.0) {
+          esSSArmedRead armed(ind);
           dRateEs(id, _esSSFT0, _esYSS, _esB);
           for (int _p = 0; _p < _np; _p++) {
             InfusionRate[_ns + _p * _ns + cmt] -= _esB[cmt * _np + _p];
