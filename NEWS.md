@@ -2,12 +2,6 @@
 
 ## Deprecations
 
-- The one-step adjoints (`dop853s`, ...) reverse a
-  step on the model's own small Jacobian also when some eta tangents were left
-  out of the model because they are zero; the blocks are declared with
-  `rxode2AdjPairSet(hess = 3)`, as for `liblsodaadj`. Steps of a modeled
-  infusion stay in that form too. Results agree to rounding.
-
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -15,6 +9,12 @@
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
 
 ## New features
+
+- The one-step adjoints (`dop853s`, ...) reverse a
+  step on the model's own small Jacobian also when some eta tangents were left
+  out of the model because they are zero; the blocks are declared with
+  `rxode2AdjPairSet(hess = 3)`, as for `liblsodaadj`. Steps of a modeled
+  infusion stay in that form too. Results agree to rounding.
 
 - The step records kept for the `dop853s`, `ros4s` and `radauiia5s` gradients are limited to 1 GB over all subjects; a
   solve that passes its share keeps none and the reversal solves its intervals again.
