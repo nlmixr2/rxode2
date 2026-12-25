@@ -60,7 +60,7 @@ rxTest({
       et(c(0.3, 0.6, 5, 6.5, 6.8, 7, 12, 12.2))
     .txt <- paste0(.csBase, "alag(central) = L\n")
     .p <- c(k = 0.2, vm = 3, ke0 = 30, L = 0.25)
-    for (.ctl in c(0L, 1L, 3L)) {
+    for (.ctl in 0:1) {
       .rxOneStepCtl(.ctl)
       for (.m in c("dop853s+ros4s", "dop853s+radauiia5s")) {
         expect_lt(.csErr(.txt, .ev, .p, .m), 1e-5, label = paste(.ctl, .m))

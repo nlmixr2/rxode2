@@ -3046,10 +3046,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Select the plain solvers' step control for the one-step 's' methods
 #'
-#' @param on `TRUE`: dop853s, ros4s and radauiia5s reverse the accepted steps of a plain dop853, ros4 or radauiia5
-#'   solve, the other adaptive methods carry the predicted step across intervals, and the reversal runs on the small
-#'   blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets).  `FALSE` (default)
-#'   keeps every driver and every sum as it was (identical results); `NULL` only reports.
+#' ros4s always reverses the accepted steps of a plain ros4 solve.
+#' @param on `TRUE`: dop853s and radauiia5s do the same with dop853's and radauiia5's steps, and the other adaptive
+#'   methods carry the predicted step across intervals.  `FALSE` (default): dop853s keeps its stability cap (dop853's
+#'   own steps can amplify the stiff mode of the reversal) and radauiia5s its own fixed step; `NULL` only reports.
 #' @return the previous setting
 #' @keywords internal
 #' @noRd
@@ -3274,7 +3274,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
-#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
+#'   ones), and `steps` (`"plain"`: the forward steps are the plain solver's, for dop853 and
+#'   radauiia5 with `.rxOneStepCtl(TRUE)`;
 #'   `"fixed"`: a fixed-step method; `"carried"`: the
 #'   predicted step is carried across intervals, not the plain solver's controller;
 #'   `"own"`: liblsoda's own steps)
