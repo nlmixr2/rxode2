@@ -53,6 +53,7 @@ extern "C" {
 #include "rxode2_df.h"
 }
 #include "par_solve.h"
+#include "ode_nonautonomous.h"
 #include "tte.h"
 #include "cross.h"
 #include "crossModel.h"

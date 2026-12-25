@@ -1990,8 +1990,8 @@ static int lsSsSnapAt(double t, bool ss2, int rec) {
     if (own ? _lsSsAll[i].idx == rec : fabs(_lsSsAll[i].t - t) < 1e-8 && _lsSsAll[i].ss2 == ss2) q = (int)i;
   return q;
 }
-// The steady-state dose of the first time that the sweep of its events ends at: the last ss = 1 dose (8), which replaces
-// what was there, else 9 (ss = 2 ones only), else 0 (none is among the events); its record
+// The steady-state dose of the first time that the sweep of its events ends at: the last ss = 1 dose (8), which
+// replaces what was there, else 9 (ss = 2 ones only), else 0 (none is among the events); its record
 static int lsSsFirst(const std::vector<lsAdjEv> &evs) {
   int first = 0;
   for (const lsAdjEv &E : evs) if (E.type == 8 || (E.type == 9 && first == 0)) first = E.type;
@@ -5177,7 +5177,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
             engHb = engHa = hEv.empty() ? NULL : hEv.data();
             std::vector<double> yAft(yEv);
             if (half) jl.reverse(eng, Qs->out, tBack, yAft); else ssLagL(P, V, E, tBack, yBack, sgi, lagMap);
-            // (also at the window's start, where the costate goes on to the records before it and the initial conditions)
+            // (also at the window's start: the costate goes on to the records before it and the initial conditions)
             if (inner || (seg == 0 && ssAtStart)) {
               std::vector<double> before(P.T, 0.0);
               ssIcX(P, V, !inner, tBack, true, before.data(), E.rec);
