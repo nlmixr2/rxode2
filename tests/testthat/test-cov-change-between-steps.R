@@ -98,4 +98,40 @@ rxTest({
     s <- rxSolve(old, par, data, covsInterpolation = "locf", returnType = "data.frame")
     expect_equal(s$cp[s$time == 12], exact("locf"), tolerance = 1e-4)
   })
+
+  test_that("THETA[n], ETA[n] and CMT columns stop the solver", {
+    d <- data.frame(time = c(0, 6, 6.25, 12), evid = 0, x = c(0, 200, 0, 0))
+    exact <- 2000 * (1 - exp(-0.025))
+    for (n in c("THETA[1]", "ETA[1]")) {
+      m <- rxode2(paste0("d/dt(a) <- ", n, " - 0.1 * a"))
+      s <- rxSolve(m, NULL, setNames(d, c("time", "evid", n)), covsInterpolation = "locf", returnType = "data.frame")
+      expect_equal(s$a[3], exact, tolerance = 1e-5, info = n)
+    }
+    m <- rxode2("
+      k <- 0
+      if (CMT == 2) k <- 200
+      d/dt(a) <- k - 0.1 * a
+      d/dt(b) <- 0
+    ")
+    s <- rxSolve(
+      m,
+      NULL,
+      data.frame(time = d$time, evid = 0, CMT = c(1, 2, 1, 1)),
+      covsInterpolation = "locf",
+      returnType = "data.frame"
+    )
+    expect_equal(s$a[3], exact, tolerance = 1e-5)
+  })
+
+  test_that("past() reads a covariate at the time of the history", {
+    m <- rxode2("
+      d/dt(b) <- -0.5 * b
+      d/dt(a) <- delay(b, 8)
+      b(0) <- 1
+      past(b, 8) <- cl
+    ")
+    d <- data.frame(time = 0:6, evid = 0, cl = 1:7)
+    s <- rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame")
+    expect_equal(s$a, 0:6, tolerance = 1e-5)
+  })
 })
