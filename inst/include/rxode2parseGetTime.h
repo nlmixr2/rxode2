@@ -539,11 +539,12 @@ static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int 
 static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, int cmt,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
-  int oldIdx = ind->idx;
-  ind->idx = j;
-  double rNew = getRate(ind, ind->id, cmt, ind->dose[on],
-                        ind->timeThread[ind->ix[j]], yp);
-  ind->idx = oldIdx;
+  double rNew;
+  {
+    rxReadAt at(ind);
+    ind->idx = j;
+    rNew = getRate(ind, ind->id, cmt, ind->dose[on], ind->timeThread[ind->ix[j]], yp);
+  }
   if (!(rNew > 0)) {
     if (!(ind->err & rxErrRate0)) ind->err += rxErrRate0;
     return -1;
@@ -563,11 +564,12 @@ static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, 
 static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, int cmt,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
-  int oldIdx = ind->idx;
-  ind->idx = j;
-  double dNew = getDur(ind, ind->id, cmt, ind->dose[on],
-                       ind->timeThread[ind->ix[j]], yp);
-  ind->idx = oldIdx;
+  double dNew;
+  {
+    rxReadAt at(ind);
+    ind->idx = j;
+    dNew = getDur(ind, ind->id, cmt, ind->dose[on], ind->timeThread[ind->ix[j]], yp);
+  }
   if (ISNA(dNew)) return -1;
   if (dNew < 0) {
     if (!(ind->err & rxErrDurNeg0)) ind->err += rxErrDurNeg0;

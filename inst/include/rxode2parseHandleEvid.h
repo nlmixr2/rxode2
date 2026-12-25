@@ -1712,14 +1712,14 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
 // generated code would otherwise step back from a stop record that is not there)
 // and the dose history that start left (_esOnHistRemember())
 #define ES_AT_POS(ind, pos, ...) do { \
-    int _esOnSave = (ind)->idx, _esOnPos = (pos), _esRecSave = (ind)->esFRec; \
+    rxReadAt _esOnAt(ind); /* puts the read record back */ \
+    int _esOnPos = (pos), _esRecSave = (ind)->esFRec; \
     int _esOnHist = _esOnHistIn((ind), _esOnPos); \
     if (_esOnPos != _ES_NO_POS) { \
       (ind)->idx = _esOnPos; \
       if (_esOnPos >= 0 && _esOnPos < (ind)->n_all_times) (ind)->esFRec = (ind)->ix[_esOnPos] + 1; \
     } \
     __VA_ARGS__; \
-    (ind)->idx = _esOnSave; \
     (ind)->esFRec = _esRecSave; \
     _esOnHistOut((ind), _esOnHist); \
   } while (0)
@@ -5142,7 +5142,9 @@ static inline void _esRrRead(rx_solving_options_ind *ind, const esRereadT &r, es
     ES_AT_POS(ind, pos, rxEsLag(dLagEs, id, tm, y, t.first(0)));
     if (t.np2 > 0 && d2LagEs != NULL) { ES_AT_POS(ind, pos, rxEsLag(d2LagEs, id, tm, y, t.second(0))); }
   }
-  if (kinds & 2) {
+  if (kinds & 2) {   // f() at the record the solve reads it (getAmtAtRecord())
+    rxReadAt at(ind);
+    at.dose(ind->ix[pos]);
     if (dF != NULL) { ES_AT_POS(ind, pos, dF(id, tm, y, t.first(1))); }
     if (t.np2 > 0 && d2FEs != NULL) { ES_AT_POS(ind, pos, d2FEs(id, tm, y, t.second(1))); }
   }
