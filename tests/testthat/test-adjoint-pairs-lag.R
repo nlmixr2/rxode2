@@ -218,11 +218,17 @@ rxTest({
     .r0 <- .run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev)
     .expectPairs(.r0)
     .expectPairs(.run(.f("exp(0.2*eka - 0.05*tafd0())"), .p3, .ev))
-    # (the forward sensitivities of an f() with tad() or tlast() leave out the moving dose time: NA rows, not numbers)
-    expect_true(all(is.na(.run(.f("exp(0.2*eka - 0.05*tad())"), .p3, .ev)$pair[[1]])))
-    # a dose into another compartment has another lag time: NA rows, not numbers
-    .ev2 <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
-    expect_true(all(is.na(.run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev2)$pair[[1]])))
+    for (.x in c("tad()", "tlast()", "tfirst()")) {
+      .expectPairs(.run(.f(sprintf("exp(0.2*eka - 0.05*%s)", .x)), .p3, .ev))
+    }
+    # the first dose is one into another compartment, whose lag time is another one (none, or one with directions)
+    .evO <- rbind(data.frame(id = 1:3, time = 0.1, evid = 1, amt = 30, cmt = "central"), .ev[.ev$time > 0.1, ])
+    .evO <- .evO[order(.evO$id, .evO$time), ]
+    for (.o in list(character(0), "alag(central) = exp(-1 - 0.3*eka + 0.2*ecl)")) {
+      .Mo <- .mk(c(.lag, .o, "f(depot) = exp(0.2*eka - 0.05*tafd()*exp(ecl))"))
+      .expectPairs(.run(.Mo, .p3, .evO))
+      .expectPairs(.run(.Mo, .p3[1, ], .evO[.evO$id == 1, ], method = "dop853s"), 1e-7)
+    }
     # a switch in time right after a landing
     .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
     .expectPairs(.run(.f(sprintf("1 - 0.3*(t > %.17g)", 4 + .l1 + 0.003)), .p3, .ev))
@@ -235,15 +241,15 @@ rxTest({
     )) {
       .expectPairs(.run(.f(.x), .p3, .ev))
     }
-    # read at the dose's record the time stands still, but the dose times move: NA rows, not numbers (the forward
-    # sensitivities leave that out)
+    # read at the dose's record the time stands still, but the dose times move: NA rows for a rate() or dur(), not
+    # numbers (the forward sensitivities are not right there)
     .evR <- function(rate) {
       .e <- .ev
       .e$rate <- ifelse(.e$amt == 40, rate, 0)
       .e
     }
     .na <- function(M, ev, ...) expect_true(all(is.na(suppressWarnings(.run(M, .p3, ev, ...))$pair[[1]])))
-    .na(.f("exp(0.2*eka - 0.05*tad0())"), .evR(20))
+    .expectPairs(.run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .evR(20)))
     .na(.mk(c(.lag, "rate(depot) = 20*exp(0.1*ecl - 0.03*tad0())")), .evR(-1))
     .na(.mk(c(.lag, "dur(depot) = 1.5*exp(0.1*ecl - 0.03*tad0())")), .evR(-2))
     # a switch right after a landing, next to an interpolated covariate

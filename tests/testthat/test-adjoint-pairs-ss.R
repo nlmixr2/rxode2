@@ -181,12 +181,13 @@ rxTest({
       .expectPairs(.run(.Ml, .p3[1, ], .ev(.ss, 3.5, -2)))
     }
   })
-  test_that("a steady-state infusion that lasts exactly ii gives NA pair rows when its duration moves, not numbers", {
+  test_that("a steady-state infusion that lasts exactly ii has its pair rows when its duration moves", {
     .M <- .mk("f(central) = exp(0.3*eka)")
     .ev <- et(amt = 100, rate = 100 * exp(-0.03) / 6, cmt = "central", ii = 6, ss = 1) |> et(c(1, 4, 8, 11))
     .p <- .p3[1, ]
     .p$eka <- -0.1
-    expect_true(all(is.na(.run(.M, .p, .ev)$pair[[1]])))
+    .expectPairs(.run(.M, .p, .ev), 1e-6)
+    .expectPairs(.run(.M, .p, .ev, method = "dop853s"), 1e-7)
   })
   test_that("an ss = 2 dose with parameters in the layout (np > 0): gradient and pair rows", {
     # (the harness solves a layout of its own without parameters and refuses np > 0: here z is the expansion itself,
@@ -449,6 +450,17 @@ rxTest({
     .expectPairs(.run(.Md, .p3[1, ], .d110))
     # (the forward third order of an ss = 2 record is not that of its second: differences)
     .expectPairs(.run(.Md, .p3[1, ], .d120, fd = TRUE), 1e-7)
+    .expectPairs(.run(.Md, .p3[1, ], .d120, fd = TRUE, method = "dop853s"), 1e-7)
+    # a modeled rate and duration
+    for (.k in list(c("rate", 90000, "30*exp(0.2*eka)"), c("dur", 80000, "2.5*exp(0.2*ecl)"))) {
+      .Mm <- .mk(c("alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl)", sprintf("%s(central) = %s", .k[1], .k[3])))
+      .w <- as.numeric(.k[2])
+      for (.s in c(10, 20)) {
+        .e <- .cl(rbind(.rec(101, 40, ii = 0), .rec(.w + 200 + .s, 80, 3, 7), .rec(.w - 20000 + 201, 80, 3, 0)))
+        .expectPairs(.run(.Mm, .p3[1, ], .e, fd = TRUE), 1e-7)
+        .expectPairs(.run(.Mm, .p3[1, ], .e, fd = TRUE, method = "dop853s"), 1e-7)
+      }
+    }
     # a layout with a parameter the lag reads: the record's lag term in the gradient, the pair rows against differences
     .ex <- "alag(depot) = exp(tka)"
     .x <- .rxAdjointExpand(.zText(.ex), "tka", slots = FALSE, hvp = .eta, outputs = c(o1 = "central"), hess = TRUE)

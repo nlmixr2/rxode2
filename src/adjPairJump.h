@@ -14,6 +14,7 @@
 // int nu_{S_l,c} R_lab.  The lag of a steady state (rxAdjRec::shift) has the + side alone, the state before one that is
 // added (rxAdjRec::half) the - side alone.
 // tau, m, B and R come from the derivatives of the dosing modifiers (rows RXADJ_MROW of the Jacobian companion).
+// An f() that reads the times of other doses (tad(), tfirst(), ...) moves with the lag of each of them (clocks()).
 #ifndef RX_ADJ_PAIR_JUMP_H
 #define RX_ADJ_PAIR_JUMP_H
 
@@ -32,6 +33,7 @@ struct rxAdjJet {
     for (const std::vector<double> *x : {&g, &H, &T}) for (double d : *x) if (d != 0.0) return false;
     return true;
   }
+  bool same(const rxAdjJet &A) const { return g == A.g && H == A.H && T == A.T; }
   rxAdjJet &add(double sc, const rxAdjJet &A) {
     v += sc * A.v;
     for (size_t i = 0; i < g.size(); ++i) g[i] += sc * A.g[i];
@@ -131,42 +133,115 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     const double *H = own >= 0 ? eng.lagMods(own) : NULL;
     return mod(1, c, H != NULL ? H : eng.lagMods(i), 0.0);
   }
-  // every dose goes into c and moves with L
-  template <class E> bool oneLag(E &eng, int c, const rxAdjJet &L) {
-    for (const rxAdjRec &r : jl.R) if (r.lag && r.sw >= 0 && !r.per) {
-      const rxAdjJet K = lagOf(eng, r.src, r.c);
-      if (r.c != c || K.g != L.g || K.H != L.H || K.T != L.T) return false;
-    }
-    return true;
-  }
   // whether what the distance rows of this kind are of jumps at the time t
   bool jumps(int kind, int c, const double *H, double t) const {
     return fabs(mod(kind, c, H, 1.0).v) <= 1e-12 * (1.0 + fabs(t));
   }
-  // f() of c, of a dose that moves with the lag jet L and reads it where it lands (land), at t:
-  // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6
-  template <class E> rxAdjJet fOf(E &eng, int c, const double *H, const rxAdjJet &L, bool land, double t) {
+  // f() of c, of a dose that moves with the lag jet L and reads it where it lands (land), at t, from its rows H:
+  // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6, along which the dose history moves too
+  rxAdjJet fRows(int c, const double *H, const rxAdjJet &L, bool land, double t) {
     rxAdjJet F = mod(0, c, H, 1.0);
-    if (L.flat()) return F;
-    const int flag = (int)mod(7, c, H, 0.0).v;
-    if ((flag & 4) || (!land && (flag & 1)))
-      bad = "a modifier at the dose's record reads the time of a dose that moves";
-    if (!land) return F;
-    if (flag & 2) bad = "an f() whose derivative in time is not written";
+    if (L.flat() || !land) return F;
+    if ((int)mod(7, c, H, 0.0).v & 2) bad = "an f() whose derivative in time is not written";
     if (jumps(8, c, H, t)) bad = "a dose that a direction moves lands where its f() is not smooth in time";
+    const rxAdjJet r[3] = {mod(4, c, H, 0.0), mod(5, c, H, 0.0), mod(6, c, H, 0.0)};
+    return along(F, r, L);
+  }
+  // F + r_1 D + r_2 D^2 / 2 + r_3 D^3 / 6, D = L - L(now)
+  rxAdjJet along(rxAdjJet F, const rxAdjJet *r, const rxAdjJet &L) const {
     rxAdjJet D(L), P(n, 1.0);
     D.v = 0.0;
     double fac = 1.0;
-    for (int k = 1; k <= 3; ++k) { P = P * D; fac /= k; F.add(fac, mod(3 + k, c, H, 0.0) * P); }
-    if ((flag & 1) && !oneLag(eng, c, L)) bad = "an f() that reads the time of a dose that moves otherwise";
+    for (int k = 1; k <= 3; ++k) { P = P * D; fac /= k; F.add(fac, r[k - 1] * P); }
     return F;
+  }
+  // the times of the dose history h that a modifier reads and that do not move with L, by their lag jet
+  struct Clock { rxAdjJet L; std::vector<int> at; };
+  // h with those times moved by d
+  static std::vector<double> moved(const std::vector<double> &h, const std::vector<int> &at, int nc, double d) {
+    std::vector<double> g(h);
+    for (int q : at) {
+      const int any = q < 4 + nc ? 0 : 1;   // (the time of the last dose, of the first one)
+      if (h[any] == h[q]) g[any] = h[any] + d;
+      g[q] = h[q] + d;
+    }
+    return g;
+  }
+  static constexpr double clockStep = 4e-3;
+  // value(): the modifier, of record i, with the history on the subject
+  template <class E, class V>
+  std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value) {
+    std::vector<Clock> K;
+    const double *h0 = jl.history(hist);
+    if (h0 == NULL) return K;
+    const int nc = lsAdjNc(jl.ind, jl.op);
+    const std::vector<double> h(h0, h0 + lsAdjDoseLen(nc));
+    auto at = [&](const std::vector<double> &g) {
+      double v = 0.0;
+      eng.during(i, [&] {
+        const rxDoseReadAt rd(jl.ind, i);
+        const rxAdjHistAt hs(jl.ind, g.data());
+        v = value();
+      });
+      return v;
+    };
+    for (int q = 4; q < 4 + 2 * nc; ++q) {
+      const int c = (q - 4) % nc;
+      if (c >= nb || !R_FINITE(h[q]) || at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
+      const int j = jl.setBy(c, h[q]);
+      const rxAdjJet M = lagOf(eng, j, c);
+      if (j < 0 && !jl.still(c, h[q])) bad = "a dosing modifier that reads the time of a dose whose record is not known";
+      if (M.same(L)) continue;
+      auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });
+      if (k == K.end()) { K.push_back({M, {}}); k = K.end() - 1; }
+      k->at.push_back(q);
+    }
+    return K;
+  }
+  // rows(h): the jet of a modifier with the history h, which moves with L; the times K[k ..] move with their own lags
+  // (central differences of its rows, of order 6: it is an expression, not a solve)
+  template <class Fn>
+  rxAdjJet clocked(Fn &&rows, const std::vector<Clock> &K, size_t k, const std::vector<double> &h, const rxAdjJet &L) {
+    if (k == K.size()) return rows(h);
+    static const double w[3][4] = {{0.0, 45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0},
+      {-490.0 / 180.0, 270.0 / 180.0, -27.0 / 180.0, 2.0 / 180.0}, {0.0, -13.0 / 8.0, 1.0, -1.0 / 8.0}};
+    const int nc = lsAdjNc(jl.ind, jl.op);
+    const rxAdjJet F = clocked(rows, K, k + 1, h, L);
+    rxAdjJet r[3] = {F.times(0.0), F.times(w[1][0]), F.times(0.0)};
+    for (int m = 1; m <= 3; ++m) for (double s : {1.0, -1.0}) {
+      const rxAdjJet G = clocked(rows, K, k + 1, moved(h, K[k].at, nc, s * m * clockStep), L);
+      r[0].add(s * w[0][m], G); r[1].add(w[1][m], G); r[2].add(s * w[2][m], G);
+    }
+    double u = 1.0;
+    for (rxAdjJet &x : r) { u /= clockStep; x = x.times(u); }
+    return along(F, r, rxAdjJet(K[k].L).add(-1.0, L));
+  }
+  // f() of the dose of record i into c that lands at tLand (land: it is read there), read at t with the history hist,
+  // whose times move with ref unless they have a lag of their own
+  template <class E> rxAdjJet fOf(E &eng, int i, int hist, int c, const rxAdjJet &L, bool land, const rxAdjJet &ref,
+                                  double tLand, double t) {
+    const double *h0 = jl.history(hist), *H = eng.mods(i, tLand, t, h0);
+    if (h0 == NULL || !((int)mod(7, c, H, 0.0).v & 1)) return fRows(c, H, L, land, t);
+    std::vector<double> y(rxEffNeq(jl.ind, jl.op), 0.0);
+    const std::vector<Clock> K = clocks(eng, i, hist, ref, [&] { return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); });
+    const std::vector<double> h(h0, h0 + lsAdjDoseLen(lsAdjNc(jl.ind, jl.op)));
+    return clocked([&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
+                   K, 0, h, ref);
   }
   // the rate of an infusion of the list and its duration
   template <class E> void window(E &eng, const rxAdjTanWin &w, rxAdjJet &Rt, rxAdjJet &D) {
-    const rxAdjJet L = lagOf(eng, w.rec, w.c);   // (also in a steady state: its f() is read where the regimen lands)
+    const rxAdjJet L = lagOf(eng, w.rec, w.c), O0(n, 0.0);   // (also in a steady state: its f() is read where it lands)
+    const rxAdjJet F = fOf(eng, w.rec, w.hist, w.c, L, w.atLand, w.atLand ? L : O0, w.t0, w.tRead);
     const double *H = eng.mods(w.rec, w.t0, w.tRead, jl.history(w.hist));   // (of the last evaluation)
-    const rxAdjJet M = mod(w.kind == rxTanModRate ? 2 : 3, w.c, H, w.kind == rxTanModRate ? w.R : w.D);
-    const rxAdjJet F = fOf(eng, w.c, H, L, w.atLand, w.t0);
+    const bool isRate = w.kind == rxTanModRate, mdl = isRate || w.kind == rxTanModDur;
+    const rxAdjJet M = mod(isRate ? 2 : 3, w.c, H, isRate ? w.R : w.D);
+    if (mdl && ((int)mod(7, w.c, H, 0.0).v & 4)) {
+      std::vector<double> y(rxEffNeq(jl.ind, jl.op), 0.0);
+      const int id = jl.ind->id;
+      if (!clocks(eng, w.rec, w.hist, O0, [&] { return isRate ? getRate(jl.ind, id, w.c, 1.0, w.tRead, y.data()) :
+              getDur(jl.ind, id, w.c, 1.0, w.tRead, y.data()); }).empty())
+        bad = "a rate() or dur() that reads the time of a dose that a direction moves";
+    }
     const double amt = w.R0 * w.D0;
     switch (w.kind) {
     case rxTanFixRate: Rt = rxAdjJet(n, w.R); D = F.times(w.D0); return;
@@ -174,8 +249,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     default: break;
     }
     // (R and D have the product amt F; a constant infusion has no duration)
-    const rxAdjJet O = w.D > 0.0 ? (F * M.inv()).times(amt) : rxAdjJet(n, 0.0);
-    Rt = w.kind == rxTanModRate ? M : O; D = w.kind == rxTanModRate ? O : M;
+    const rxAdjJet O = w.D > 0.0 ? (F * M.inv()).times(amt) : O0;
+    Rt = isRate ? M : O; D = isRate ? O : M;
   }
   // before the list reads its own rows: it adds up the quadratures of the infusions with `more`
   template <class E> void read(E &eng) {
@@ -221,7 +296,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (!w.per) x.tau.add(1.0, lagOf(eng, w.rec, r.c, w.recOff));
     } else x.tau = lands(r) ? lagOf(eng, r.src, r.c) : rxAdjJet(n, 0.0);
     if (r.sw == 0 && r.b != 0.0) {
-      const rxAdjJet F = fOf(eng, r.c, eng.mods(r.src, r.t, r.t, jl.historyOf(i)), x.tau, !r.per, r.t);
+      // (an interval of a steady state moves as a whole, with its own doses)
+      const rxAdjJet F = fOf(eng, r.src, r.hist, r.c, x.tau, !r.per, r.per ? lagOf(eng, r.src, r.c) : x.tau, r.t, r.t);
       if (r.timesX) { x.m = F.times(r.b); x.mult = !x.m.flat(); x.m.v = r.g; } else x.B = F.times(r.b);
     }
     x.on = !(x.tau.flat() && x.B.flat() && !x.mult);

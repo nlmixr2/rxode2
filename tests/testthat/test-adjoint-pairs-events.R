@@ -198,6 +198,22 @@ rxTest({
     ))
   })
 
+  test_that("a lagged dose that switches on a compartment with inflow", {
+    .M <- .mk("alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)")
+    for (.dur in c(0, 2)) {
+      .e <- data.frame(
+        id = 1,
+        time = c(0, 1, 2, 3, 3.2, 4, 6, 9),
+        evid = c(1, 0, 2, 1, 0, 0, 0, 0),
+        amt = c(80, 0, 0, 50, 0, 0, 0, 0),
+        cmt = c("depot", "central", "-central", rep("central", 5)),
+        dur = c(0, 0, 0, .dur, 0, 0, 0, 0)
+      )
+      .expectPairs(.run(.M, .p3[1, ], .e))
+      .expectPairs(.run(.M, .p3[1, ], .e, method = "dop853s"), 1e-7)
+    }
+  })
+
   test_that("a lag time that reads a direction some state has no tangent along (a pruned layout): rows, not NA", {
     # the depot never reads ecl, so its tangent along (ecl, eka) is structurally zero: a pruned layout drops it
     .lag <- "exp(-0.7 + 0.4*eka)"

@@ -6584,10 +6584,16 @@ static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, dou
 static void adjSs2AddLag(rx_solving_options_ind *ind, int id, int cmt, int *neq, double t, const double *yp,
                          const std::vector<double> &rate0, double own, const std::vector<double> &ownS, bool fix) {
   if (!fix || rate0.empty() || !_esOn() || dLagEs == NULL || (int)_adjSS2add.size() < neq[0]) return;
-  std::vector<double> y(yp, yp + neq[0]), ySs(y);
-  for (int j = 0; j < neq[0]; ++j) ySs[j] -= _adjSS2add[j];
-  esSS2LagFix(ind, id, cmt, neq[0], t, ind->solveSave, ySs.data(), y.data(), rate0.data(), own, ownS);
-  for (int j = 0; j < neq[0]; ++j) _adjSS2add[j] += y[j] - yp[j];
+  const int n = neq[0], n1 = _rxEsNState * (1 + _rxEsNParam);
+  std::vector<double> y0(yp, yp + n), y, ySs(n);
+  // (the second-order terms read the first-order ones of the sum without the lag's: a second pass)
+  for (int pass = 0; pass < (n > n1 ? 2 : 1); ++pass) {
+    for (int j = 0; pass > 0 && j < n1; ++j) y0[j] -= y[j] - y0[j];
+    y = y0;
+    for (int j = 0; j < n; ++j) ySs[j] = y0[j] - _adjSS2add[j];
+    esSS2LagFix(ind, id, cmt, n, t, ind->solveSave, ySs.data(), y.data(), rate0.data(), own, ownS);
+  }
+  for (int j = 0; j < n; ++j) _adjSS2add[j] += y[j] - y0[j];
 }
 
 // dosed copies of the adjoint's tangents among the records (a copy's stop is marked with ii < 0)
@@ -7169,9 +7175,8 @@ void handleSS(int *neq,
         infEixds = infBixds+1;
         ignoreDoses[nIgnoredDoses++] = infBixds;
         ignoreDoses[nIgnoredDoses++] = infEixds;
-        dur = getAllTimes(ind, ind->idose[infBixds]);
-        dur2 = getAllTimes(ind, ind->idose[infBixds+1]);
-        dur = dur2-dur;
+        // (the stop's time is that of the start with its lag)
+        dur = getAllTimes(ind, ind->idose[infEixds]) - ind->timeThread[ind->idose[infBixds]];
         dur2 = curIi - dur;
         infSixds = infBixds;
       }

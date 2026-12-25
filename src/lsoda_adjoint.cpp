@@ -2762,8 +2762,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (T.preI[q] == rec && (int)T.preOn[q].size() == nBase) return (int)q;
     return -1;
   };
+  std::vector<int> pairOf;   // (with pair rows: the state that each tangent belongs to)
   auto offAt = [&](int q, int c, int s, bool post) {
-    const int b = tanL.of(s);   // (a tangent goes with its state)
+    const int b = pairOf.empty() ? tanL.of(s) : pairOf[s];   // (a tangent goes with its state)
     return q >= 0 && !T.preOn[q][b] && !(post && b == c);
   };
   auto ownF = [&](int sg, int rec, int c, double *f, bool post) {
@@ -2927,7 +2928,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
     }
     // a switched-off compartment's tangents are held with it: the rows of the equations of every tangent of c
-    for (int c = 0; c < pr.nB; ++c) for (int m : lsFam[c]) if (m < sp.nB) sp.rowBase[m] = c;
+    for (int s = 0; s < nBase; ++s) pairOf.push_back(s);
+    for (int c = 0; c < pr.nB; ++c) for (int m : lsFam[c]) {
+      if (m < sp.nB) sp.rowBase[m] = c;
+      if (pairOf[c] == c) pairOf[m] = c;
+    }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
   std::vector<double *> prK;           // the sets' pair rows of the pass (empty: none)

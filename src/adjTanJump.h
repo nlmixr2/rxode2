@@ -267,7 +267,9 @@ struct rxAdjLog : rxApplied {
     return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
   }
   int keep(const rx_solving_options_ind *ind) {
-    return op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 ? -1 : hist.keep(ind);
+    const bool none = op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 &&   // (the pair rows have no blocks)
+      (rx_global.needSort & (needSortF | needSortRate | needSortDur)) == 0;
+    return none ? -1 : hist.keep(ind);
   }
   static void hit(rxApplied *log, rx_solving_options_ind *ind, double t, const rxSsApplied *ss) {
     std::vector<rxAdjHit> &h = static_cast<rxAdjLog *>(log)->hits;
@@ -692,9 +694,9 @@ struct rxAdjRecList {
   bool adds(int i) const { return i >= ind->n_all_times + ind->extraDoseN[0] && i < (int)R.size() && !R[i].per; }
   // the input rates before an entry that has no record of its own (false: it has)
   bool ownRates(int i, double *rate) {
-    if (R[i].per) { const rxAdjPer *Q = perAt(srcOf(i)); perRates(*Q, Q->nSh, rate); return true; }
-    if (!adds(i)) return false;
+    if (!R[i].per && !adds(i)) return false;
     std::fill_n(rate, nBase, 0.0);
+    if (R[i].per) { const rxAdjPer *Q = perAt(srcOf(i)); perRates(*Q, Q->nSh, rate); return true; }
     eachRun(R[i].seq, [&](int q) {
       if (W[q].c >= nBase) return;
       if (pairs != NULL) pairs->input(q, 1, rate); else rate[W[q].c] += W[q].R;
@@ -847,6 +849,8 @@ struct rxAdjRecList {
     }
     return j;
   }
+  // whether an evid = 2 record into c set it: no lag moves that
+  bool still(int c, double tl) const { return rxAdjLagRows::setter(ind, c, tl, true) >= 0; }
   // whether a parameter moves some dose into c
   bool anyMoves(int c) const {
     for (int i = 0; i < (int)lag.row.size(); ++i) if (lag.has(i) && moves(c, lag.at(i))) return true;
@@ -856,6 +860,7 @@ struct rxAdjRecList {
   int clockOf(int c, double tl) const {
     if (c >= nBase || !R_FINITE(tl)) return -2;
     const int j = setBy(c, tl);
+    if (j < 0 && still(c, tl)) return -2;
     return (j >= 0 ? moves(c, lag.at(j)) : anyMoves(c)) ? j : -2;
   }
   // A modifier of a dose into c and its derivatives (f: the row of c), read with the dose history h
