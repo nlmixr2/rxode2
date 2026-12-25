@@ -5074,8 +5074,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
               return(NULL)
             }
             ## with the caller's unknownDerivatives=: its "error" must reach a
-            ## higher-order derivative too, not turn into a difference here
-            .out <- try(rxFromSE(.d, unknownDerivatives = .numDer), silent = TRUE)
+            ## higher-order derivative too, not turn into a difference here; and
+            ## its parent=, where the rest of the expression finds user functions
+            .out <- try(
+              rxFromSE(.d, unknownDerivatives = .numDer, parent = .rxFromSE.envir$parent),
+              silent = TRUE
+            )
             if (inherits(.out, "try-error")) {
               return(NULL)
             }
