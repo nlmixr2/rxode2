@@ -1581,6 +1581,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
+  infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
+  steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
+  `rate()` or `dur()`, were 0 for the parameters of those modifiers; they now
+  match finite differences (#2884).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
