@@ -2896,13 +2896,15 @@ static thread_local int _rxEvidRequeueIdx = -1;
 // the model has a push statement (rxData.cpp; flags["evid_"])
 extern "C" int rxModelEvidPush;
 extern "C" int rxModelHistRec;
-void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times,
-                    std::vector<double> &jumps, std::vector<char> &how);
+void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> &has, std::vector<double> &rec,
+                    std::vector<double> &times, std::vector<double> &jumps, std::vector<char> &how);
 void rxCovStretch(double t0, double t1, double tm);
 
-// Where the subject's covariates change course, found once per timeline
+// Where the subject's covariates change course, found once per solve and again
+// only when a record with covariate values has moved
 struct rxCovSteps {
-  std::vector<double> times, jumps;
+  std::vector<int> has;
+  std::vector<double> rec, times, jumps;
   std::vector<char> how;
   int n = -1, pushed = -1;
   void reset() { n = -1; }
@@ -2910,7 +2912,7 @@ struct rxCovSteps {
     if (n == ind->n_all_times && pushed == ind->nPushedExtra) return;
     n = ind->n_all_times;
     pushed = ind->nPushedExtra;
-    rxCovJumpTimes(rx, ind, times, jumps, how);
+    rxCovJumpTimes(rx, ind, has, rec, times, jumps, how);
   }
   bool any(rx_solve *rx, rx_solving_options_ind *ind) {
     update(rx, ind);

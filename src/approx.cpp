@@ -1917,38 +1917,63 @@ static void rxCovDonorTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vect
   }
 }
 
-// The distinct times the subject's covariates are read on: data times where a
-// lag moves doses but not their covariates, and a resampled covariate's donor's
-static void rxCovReadTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times) {
+// The time covariate values of data record i are read on: its data time where a
+// lag moves doses but not their covariates, else the time the solve gave it
+static inline double rxCovRecTime(rx_solving_options_ind *ind, int i, bool dataTimes, const double *solved) {
+  if (dataTimes) return rxDataTime(ind, i);
+  if (solved != NULL) return solved[i];
+  return (ind->fns && ind->fns->gettime) ? ind->fns->gettime(i, ind) : getTime(i, ind);
+}
+
+// The times of the records that carry covariate values, in record order.  A
+// modeled rate()/dur() stop and a pushed record have no values of their own, so
+// what a re-sort does to them changes nothing.  has: those records, listed once;
+// false when none of them has moved since rec was filled
+static bool rxCovRecTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> &has,
+                          std::vector<double> &rec) {
   const bool dataTimes = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
-  int n = dataTimes ? ind->n_all_times_orig : ind->n_all_times;
-  for (int i = 0; i < n; ++i) {
-    double t = dataTimes ? rxDataTime(ind, i) : rxRecMatchTime(ind, i);
+  const double *solved = (ind->inLhs == 0 && ind->isIni == 0) ? ind->timeThread : NULL;
+  const bool first = has.empty();
+  if (first) {
+    for (int i = 0; i < ind->n_all_times_orig; ++i) {
+      if (!isEvidModeledRateStop(ind->evid[i]) && !isEvidModeledDurationStop(ind->evid[i])) has.push_back(i);
+    }
+    rec.resize(has.size());
+  }
+  size_t j = 0;
+  while (!first && j < has.size() && rxCovRecTime(ind, has[j], dataTimes, solved) == rec[j]) ++j;
+  if (!first && j == has.size()) return false;
+  for (; j < has.size(); ++j) rec[j] = rxCovRecTime(ind, has[j], dataTimes, solved);
+  return true;
+}
+
+// has, rec: rxCovRecTimes(), and where no record has moved the rest is kept;
+// times: the distinct times, with a resampled covariate's donor's; jumps:
+// those where a covariate the solve reads changes course, with how
+// (rxCovTurns()).  All empty when none varies.
+void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> &has, std::vector<double> &rec,
+                    std::vector<double> &times, std::vector<double> &jumps, std::vector<char> &how) {
+  rx_solving_options *op = rx->op;
+  if (!op->do_par_cov) return;
+  std::vector<int> vary;
+  for (int k = 0; k < op->ncov; ++k) {
+    if (op->par_cov[k] && rxParChangesSolve(op->par_cov[k] - 1) && !rxCovSame(ind, op, rx, k)) {
+      vary.push_back(k);
+    }
+  }
+  if (vary.empty()) return;
+  RxSaveWh _saveWh(ind);
+  if (!rxCovRecTimes(rx, ind, has, rec)) return;
+  times.clear();
+  for (double t : rec) {
     if (R_FINITE(t)) times.push_back(t);
   }
   rxCovDonorTimes(rx, ind, times);
   std::sort(times.begin(), times.end());
   times.erase(std::unique(times.begin(), times.end(),
                           [](double a, double b) { return isSameTime(a, b); }), times.end());
-}
-
-// times: rxCovReadTimes(); jumps: those where a covariate the solve reads
-// changes course, with how (rxCovTurns()).  Empty when none varies.
-void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times,
-                    std::vector<double> &jumps, std::vector<char> &how) {
-  rx_solving_options *op = rx->op;
-  times.clear();
   jumps.clear();
   how.clear();
-  if (!op->do_par_cov) return;
-  std::vector<int> vary;
-  for (int k = 0; k < op->ncov; ++k) {
-    if (op->par_cov[k] && k != op->cmtCov && rxParChangesSolve(op->par_cov[k] - 1) &&
-        !rxCovSame(ind, op, rx, k)) vary.push_back(k);
-  }
-  if (vary.empty()) return;
-  RxSaveWh _saveWh(ind);
-  rxCovReadTimes(rx, ind, times);
   const int flag = ind->_rxFlag;
   ind->_rxFlag = 1; // read as inside a step (rxCovInStep())
   for (size_t j = 1; j + 1 < times.size(); ++j) {

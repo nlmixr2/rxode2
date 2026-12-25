@@ -662,8 +662,7 @@ static void writeUpdateParPtr(int show_ode) {
   case ode_rate:
   case ode_dur:
   case ode_mtime:
-  case ode_past:
-    // functional lag, rate, duration, mtime, past-history, event-sensitivity dLag/dF
+    // functional lag, rate, duration, mtime, event-sensitivity dLag/dF
     sAppendN(&sbOut, "  _update_par_ptr(NA_REAL, _cSub, _solveData, _idx);\n", 53);
     break;
   case ode_indLinVec:

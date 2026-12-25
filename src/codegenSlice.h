@@ -960,8 +960,10 @@ static inline void cslSolveUses(int *use) {
   cslWork w;
   const int ok = tb.de.n > 0 && tb.nCross == 0 && cslDdtWork(&w);
   if (ok) cslDoseUses(w.needed);
+  // as for the loads of a function, with what the header macros name (_CMT)
+  const int *read = ok ? cslUseOfIds(w.needed) : NULL;
   for (int i = 0; i < NV; ++i) {
-    use[i] = ok ? w.needed[_csl.nv[i]] : tb.de.n > 0;
+    use[i] = ok ? read[i] : tb.de.n > 0;
   }
   cslReset();
 }
