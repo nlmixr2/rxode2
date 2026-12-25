@@ -2154,9 +2154,6 @@ t_get_solve get_solve = NULL;
 
 t_assignFuns assignFuns=NULL;
 
-// approx.cpp: ind->ssTime is the middle of this subject's linCmt() interval
-extern "C" void rxLinCmtCovInterval(const rx_solving_options_ind *ind);
-
 // The call of the model that advances the linear compartments over
 // (start, end] reads that interval's covariates, as an ODE solver
 // integrating through it does: they are interpolated at its middle (locf

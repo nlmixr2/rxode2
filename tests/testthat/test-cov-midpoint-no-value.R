@@ -106,4 +106,31 @@ rxTest({
       expect_equal(.s$rx__sens_cc_BY_k__, .exact, tolerance = 1e-9, label = .method)
     }
   })
+
+  test_that("an R error inside a linCmt() interval does not change the next solve's steady state (#3096)", {
+    # fails at the mean of the first interval's wt, read only inside it
+    rxT3096 <- function(x) {
+      if (isTRUE(all.equal(x, 2))) {
+        stop("boom")
+      }
+      x
+    }
+    .lin <- rxode2("cl <- rxT3096(wt)\nv <- 2\ncp <- linCmt()")
+    .ode <- rxode2("d/dt(central) <- -0.2 * wt * central")
+    .solve <- function(m, ev) {
+      rxSolve(m, ev, covsInterpolation = "midpoint", returnType = "data.frame", cores = 1L)
+    }
+    .err <- data.frame(time = 0:2, evid = c(1, 0, 0), amt = c(100, 0, 0), wt = c(1, 3, 5))
+    .ss <- data.frame(
+      time = 0:2,
+      evid = c(0, 1, 0),
+      amt = c(0, 100, 0),
+      ii = c(0, 12, 0),
+      ss = c(0, 1, 0),
+      wt = c(1, NA, 3)
+    )
+    .ref <- .solve(.ode, .ss)
+    expect_error(suppressMessages(suppressWarnings(.solve(.lin, .err))))
+    expect_equal(.solve(.ode, .ss), .ref)
+  })
 })
