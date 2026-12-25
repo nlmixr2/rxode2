@@ -475,10 +475,14 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
         const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
         if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
       }
-      for (const Tan &u : tans) if (own[u.v] != u.v && (own[u.v] == R[i].c || moves(i)) && eng.val(k, u.m) != 0.0)
-        bad = "a costate on a second-order tangent of a dose that a direction moves";   // (fourth derivatives)
+      deep(eng, i, k);
       for (const Tan &u : tans) feedOf(eng, R[i], u, eng.val(k, u.m), &dz[(size_t)k * nb], &dy[(size_t)k * nb]);
     }
+  }
+  // a costate of set k on the tangent of a tangent that entry i moves: its terms have fourth derivatives
+  template <class E> void deep(E &eng, int i, int k) {
+    for (const Tan &u : tans) if (own[u.v] != u.v && (own[u.v] == R[i].c || moves(i)) && eng.val(k, u.m) != 0.0)
+      bad = "a costate on a second-order tangent of a dose that a direction moves";
   }
   // what the costate z of the tangent u gives those of x (d, p: a set's part of dz and dy)
   template <class E> void feedOf(E &eng, const Term &x, const Tan &u, double z, double *d, double *p) {
