@@ -540,13 +540,13 @@ struct rxAdjRecList {
     rxAdjPer *Q = &Q0;
     // (the solve ends a constant infusion at its record: no rate after it)
     if (op->adjDlagOff < 0) return;
-    // (one that the solve ran as a constant rate leaves a state that no lag moves, also when the equations read the time)
-    if (h.ss.full && Q->lagged) return;
     // (whole: with the infusion that ends at the record, whose stop is an entry of its own and moves with the lag too)
     Q->nSh = Q->kind < 0 || Q->ii <= 0.0 ? 0 :
       Q->whole ? (int)lround(h.ss.rate / h.ss.rateOn) + (h.ss.full != 0) : Q->n0;
     rxAdjRec e;
-    e.per = e.lag = true; e.shift = Q->whole ? -1 : 1; e.c = Q->c; e.t = R[i].t; e.src = R[i].src;
+    e.per = true; e.shift = Q->whole ? -1 : 1; e.c = Q->c; e.t = R[i].t; e.src = R[i].src;
+    // (one that the solve ran as a constant rate leaves a state that no lag moves, also when the equations read the time)
+    e.lag = Q->whole || h.ss.full == 0;
     const bool ss2 = Q->wh0 == EVID0_SS2;
     (ss2 ? Q->out : Q->sh) = (int)R.size();
     if (ss2) { R[i].c = Q->c; R[i].lag = R[i].half = true; }
@@ -1029,6 +1029,7 @@ struct rxAdjRecList {
   // takes the term of the lag out of the tangents y of the state that the record leaves (f: the right-hand side there)
   void perUnshift(const rxAdjPer &Q, const double *f, double *y) const {
     const double *l = lag.at(Q.rec);
+    if (!R[Q.sh >= 0 ? Q.sh : Q.out].lag) return;
     for (int a = 0; Q.c < L.ns && a < L.nP; ++a)
       for (int s = 0; s < L.ns; ++s) y[L.T(a, s)] += l[(size_t)Q.c * L.np + L.pa(a)] * f[s];
   }
