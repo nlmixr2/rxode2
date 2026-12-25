@@ -689,9 +689,9 @@ static void rk4sDoseAmt(rx_solving_options_ind *ind, rk4s_dose &d, double t, dou
   if (d.type == 0) d.amtF = getAmtNoFlag(ind, ind->id, d.cmt, d.amt, t, y);
   if (d.type == 6) d.amt = getAmtNoFlag(ind, ind->id, d.cmt, d.raw, t, y);
 }
-// the windows opened from n0 on are of the record in place i
-static void rk4sInfusRec(std::vector<rk4s_infus> &infus, size_t n0, int i) {
-  for (size_t w = n0; w < infus.size(); ++w) infus[w].rec = i;
+// the windows opened from n0 on are of the record in place i (kept: the record list has its states)
+static void rk4sInfusRec(std::vector<rk4s_infus> &infus, size_t n0, int i, bool kept) {
+  for (size_t w = n0; kept && w < infus.size(); ++w) infus[w].rec = i;
 }
 
 // d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads time or a covariate.
@@ -12857,7 +12857,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         _lagRateCmt = -1;
       }
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) doseRec[_q].idx = _lagIdx;
-      if (tan.rows) rk4sInfusRec(infusRec, _infN0, _lagIdx);   // (else the list keeps no states)
+      rk4sInfusRec(infusRec, _infN0, _lagIdx, tan.rows);
       tan.after(i, yp, doseRec, _lagN0, rec.nStep());
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
