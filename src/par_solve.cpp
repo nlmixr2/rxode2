@@ -6577,6 +6577,17 @@ static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, dou
   if (fix) esSS2LagFix(ind, id, ind->cmt, neq[0], t, ind->solveSave, ySs.data(), yp, rate0, own, ownS);
 }
 
+// _adjSS2add once the whole ss = 2 dose is given (yp): with the terms of the lag that the sum's tangents have and the
+// added regimen's own state has not, so that taking it away leaves that state (fix, rate0, own: as above)
+static void adjSs2AddLag(rx_solving_options_ind *ind, int id, int cmt, int *neq, double t, const double *yp,
+                         const std::vector<double> &rate0, double own, const std::vector<double> &ownS, bool fix) {
+  if (!fix || rate0.empty() || !_esOn() || dLagEs == NULL || (int)_adjSS2add.size() < neq[0]) return;
+  std::vector<double> y(yp, yp + neq[0]), ySs(y);
+  for (int j = 0; j < neq[0]; ++j) ySs[j] -= _adjSS2add[j];
+  esSS2LagFix(ind, id, cmt, neq[0], t, ind->solveSave, ySs.data(), y.data(), rate0.data(), own, ownS);
+  for (int j = 0; j < neq[0]; ++j) _adjSS2add[j] += y[j] - yp[j];
+}
+
 // dosed copies of the adjoint's tangents among the records (a copy's stop is marked with ii < 0)
 static bool ssInfHasCopies(rx_solving_options_ind *ind) {
   for (int k = 0; k < ind->ndoses; ++k) if (getIi(ind, ind->idose[k]) < 0.0) return true;
@@ -7569,6 +7580,9 @@ void handleSS(int *neq,
         // the added regimen is a constant steady state, f(x_ss) = 0: its lag terms are esSS2LagFix()'s too (#2440)
         ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), rateOwn, sensOwn,
                    !isSsLag && !doSSinf);
+        if (op->adjoint) {
+          adjSs2AddLag(ind, id, ind->cmt, neq, xout, yp, esRate0, rateOwn, sensOwn, !isSsLag && !doSSinf);
+        }
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
@@ -8088,6 +8102,8 @@ void handleSS(int *neq,
       armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp,
                 _esOnY(ind, bi, yp, neq[0]));
     }
+    const int ss2Cmt = ind->cmt;
+    double esOwn = 0.0;
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.
@@ -8097,7 +8113,7 @@ void handleSS(int *neq,
       if (op->adjoint) _adjSS2add = ssAdd;
       // a duration longer than ii has several of its regimen's infusions running at the record, the record's own
       // being one of them (#2440)
-      double esOwn = (skipDosingEvent || isFixedDur) ? rateOwn : ind->InfusionRate[ind->cmt];
+      esOwn = (skipDosingEvent || isFixedDur) ? rateOwn : ind->InfusionRate[ind->cmt];
       ssAddSaved(ind, id, neq, xout, yp, ssAdd, esRate0.empty() ? NULL : esRate0.data(), esOwn, sensOwn,
                  !isSsLag);
     }
@@ -8108,6 +8124,7 @@ void handleSS(int *neq,
                   xout, neq[1], ind);
       ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, xout, ind, 0);
     }
+    if (doSS2 && op->adjoint) adjSs2AddLag(ind, id, ss2Cmt, neq, xout, yp, esRate0, esOwn, sensOwn, !isSsLag);
     ssCompanionsIgnore(ind);
     // if (isRateDose) {
     //   REprintf("at %f\n", getAllTimes(ind, ind->idose[infFixds]));

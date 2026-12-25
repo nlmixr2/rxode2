@@ -100,6 +100,7 @@ struct rk4sTanEng : rk4sTan {
     for (; Q != NULL && Q->whole && q != d; ++q) {
       if (q->type == 8) q->shifted = Q->sh >= 0;
       if (q->type == 10 && Q->out >= 0) { q->out = Q->out; q->src = d->src; q->ssLag = false; }
+      if (q->type == 9 && Q->out >= 0) q->type = -1;   // (the start of its infusion: in those two)
     }
   }
   // takes what the list serves, or the solve did not apply, out of the engine's own records

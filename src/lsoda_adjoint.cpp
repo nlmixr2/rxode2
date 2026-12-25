@@ -3068,11 +3068,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // ss=1 steady-state IC term (built below, before any sweep runs)
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   // The segment the ss=1 steady state opened: 0 when it starts the window; an
-  // interior one (any ss=1 kind) replaces the state there with Y_ss(p).
+  // interior one (any ss=1 kind) replaces the state there with Y_ss(p).  (Not an earlier one of the same time: with a
+  // model time before the first dose the solver goes back to it first)
   int lsSsSeg = -1;
   if (_lsSsKind != 0)
     for (size_t sg = 0; sg < LSg.size(); ++sg)
-      if (fabs(LSg[sg].t0 - _lsSsT) < 1e-8) { lsSsSeg = (int)sg; break; }
+      if (fabs(LSg[sg].t0 - _lsSsT) < 1e-8 && LSg[sg].rec > _lsSsIdx) { lsSsSeg = (int)sg; break; }
   const bool ssOpens = lsSsSeg >= 0;   // (no segment opens after the last record, or when a reset is the next one)
   if (lsSsSeg >= 0 && ss2Only(LSg[lsSsSeg].t0)) lsSsSeg = -1;   // (an ss = 2 infusion: the state is not replaced there)
   bool ssAtStart = (lsSsSeg == 0);
