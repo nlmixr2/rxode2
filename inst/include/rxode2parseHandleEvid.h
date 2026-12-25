@@ -1729,8 +1729,6 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
       (ind)->idx = _esOnPos; \
       if (_esOnPos >= 0 && _esOnPos < (ind)->n_all_times) (ind)->esFRec = (ind)->ix[_esOnPos] + 1; \
     } \
-    /* a steady-state dose's rate(), dur() and f() are read at its record */ \
-    _esOnAt.ssDose(_esOnPos >= 0 && _esOnPos < (ind)->n_all_times ? (ind)->ix[_esOnPos] : _esSSRec); \
     __VA_ARGS__; \
     (ind)->esFRec = _esRecSave; \
     _esOnHistOut((ind), _esOnHist); \
