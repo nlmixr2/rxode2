@@ -10864,7 +10864,9 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _npVjp = rxAdjVjpNpIf(_off, _adjLhs);
   if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
-  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase + _nLin, why);
+  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) {
+    return rxAdjNoExpansion(method, _nSens, _nBase + _nLin, why);
+  }
   const int _np = rxAdjLayoutNp(_npVjp, _nSens, _nBase, method, _adjLhs, why);
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;

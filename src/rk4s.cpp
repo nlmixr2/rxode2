@@ -11488,6 +11488,12 @@ static inline void rk4sObsSnaps(bool adj, rx_solving_options_ind *ind, int rec, 
 }
 struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 
+// a steady-state dose into a compartment past the ODE states: a linCmt() one
+static inline bool rk4sSsIntoLinCmt(int wh0, int cmt, int nBase) {
+  if (cmt < nBase) return false;
+  return wh0 == EVID0_SS || wh0 == EVID0_SS2 || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF;
+}
+
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -11725,9 +11731,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if (_wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF)
             rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
-          if (adj && _cmtD >= op->adjNbase &&
-              (_wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF)) {
-            // a linCmt() compartment: handleSS() takes the ODE states to their steady state too, which is not recorded
+          if (adj && rk4sSsIntoLinCmt(_wh0, _cmtD, op->adjNbase)) {
+            // handleSS() takes the ODE states to their steady state too, which is not recorded
             rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
             op->badSolve = 1;
