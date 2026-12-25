@@ -5165,6 +5165,13 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     } else {
       std::fill_n(datIi.begin(), datIi.size(), 0.0);
     }
+    // a paired stop's ii holds etTrans()'s count back to its start, not an
+    // interval; the solve has the pair itself
+    auto recordIi = [&](int i) {
+      bool counted = _globals.ginfPair != NULL && _globals.ginfPair[i] < 0 &&
+        _globals.ginfPair[i] != RX_INF_UNPAIRED && datIi[i] > 0.0;
+      return counted ? 0.0 : datIi[i];
+    };
     ncov = 0;
     std::vector<int> covPos(dfN);
     curcovi=0;
@@ -5479,10 +5486,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           seg1 = 0.0;
           tlast = NA_REAL;
         }
-        _globals.gii[i] = datIi[i];
+        _globals.gii[i] = recordIi(i);
         _globals.gamt[i] = amt[i];
         rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
-                  isDose(_globals.gevid[i]), datIi[i]);
+                  isDose(_globals.gevid[i]), _globals.gii[i]);
         if (seg1 > seg2) seg2 = seg1;
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
@@ -5609,10 +5616,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           tlast = NA_REAL;
         }
         // Create index
-        _globals.gii[i] = datIi[i];
+        _globals.gii[i] = recordIi(i);
         _globals.gamt[i] = amt[i];
         rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
-                  isDose(_globals.gevid[i]), datIi[i]);
+                  isDose(_globals.gevid[i]), _globals.gii[i]);
         if (seg1 > seg2) seg2 = seg1;
 
         if (isDose(_globals.gevid[i])){
