@@ -79,7 +79,7 @@ static inline int setDiffLag(transFunctions *tf, char **v2, int lagNo) {
     addSymbolStr(*v2);
     tb.lag[NV-1] = lagNo;
   } else if (tb.ix >= 0) {
-    tb.lag[tb.ix] = lagNo;
+    if (lagNo != RX_LAG_SLOPE || tb.lag[tb.ix] == 0) tb.lag[tb.ix] = lagNo;
   } else {
     updateSyntaxCol();
     sPrint(&_gbuf, _("'%s()' cannot be applied to '%s'"), tf->v, *v2);
@@ -107,7 +107,7 @@ static inline int handleFunctionCovSlope(transFunctions *tf) {
   D_ParseNode *xpn = d_get_child(tf->pn, 2);
   char *v2 = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
   tb.fn = 0;
-  const int bad = setDiffLag(tf, &v2, 1);
+  const int bad = setDiffLag(tf, &v2, RX_LAG_SLOPE);
   tb.fn = 1;
   if (bad) return 1;
   sAppendN(&sb, "rxCovSlope_", 11); sAppendN(&sbDt, "rxCovSlope_", 11);

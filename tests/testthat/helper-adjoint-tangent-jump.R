@@ -86,21 +86,12 @@
   }
   if (fd) {
     .m <- rxode2(.rxAdjointExpand(.txt, cs, slots = FALSE)$text)
-    .y <- function(n, d) {
-      p[n] <- p[n] + d
+    .y <- function(p) {
       .s <- .tjSolve(.m, p, ev, ...)
       # (after a reset that restarts time the times come back with a rounding error)
       sum(.C * as.matrix(.s[round(.s$time, 8) %in% tobs, .st]))
     }
-    .h <- 2e-3
-    .r$fd <- vapply(
-      cs,
-      function(n) {
-        (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h)
-      },
-      0,
-      USE.NAMES = FALSE
-    )
+    .r$fd <- unname(.adjFdOf(.y, p, cs, 2e-3))
   }
   .r
 }

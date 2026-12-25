@@ -37,21 +37,19 @@ rxTest({
       expect_equal(as.integer(.r$ok), 1L)
       expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = paste("f()", .i))
     }
-    # an ODE that switches where the dose lands, and an f() that reads the dose history: declined
+    # an ODE that switches where the dose lands: declined
     .at <- sprintf("%.16g", 5 + exp(.tjP[["tlag"]] + .tjP[["eta.lag"]]))
     .sw <- sub("(1 + 0.4 * sin(t))", paste0("(1 + 0.4 * (t > ", .at, "))"), .rhs, fixed = TRUE)
-    .hs <- "\nf(cent) <- exp(tF + eta.F - 0.02 * tad())"
     .ev$WT <- NULL
-    for (.m in c(paste0(.sw, .tjF, .tjL), paste0(.tjOne, .hs, .tjL))) {
-      .r <- suppressWarnings(.tjBoth(.m, .EL, .FL, .ev, fwd2 = FALSE))
-      expect_equal(as.integer(.r$ok), 0L)
-    }
-    # so is the one of a fixed rate, which is read at the data time
-    .ri <- .tjEv(et(amt = 60, time = 5, cmt = "cent", rate = 35))
-    for (.h in c("tad()", "tad0()", "tlast()")) {
-      .m <- paste0(.tjOne, "\nf(cent) <- exp(tF + eta.F - 0.02 * ", .h, ")", .tjL)
-      .r <- suppressWarnings(.tjBoth(.m, .EL, .FL, .ri, fwd2 = FALSE))
-      expect_equal(as.integer(.r$ok), 0L, info = .h)
+    .r <- suppressWarnings(.tjBoth(paste0(.sw, .tjF, .tjL), .EL, .FL, .ev, fwd2 = FALSE))
+    expect_equal(as.integer(.r$ok), 0L)
+    # an f() that reads the dose history: at the landing, and of a fixed rate at the data time
+    .ri <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent", rate = 35)
+    for (.e in list(.ev, .tjEv(et(.ri, amt = 30, time = 7, cmt = "cent")))) {
+      for (.h in c("tad()", "tafd0()")) {
+        .m <- paste0(.tjOne, "\nf(cent) <- exp(tF + eta.F - 0.02 * ", .h, ")", .tjL)
+        .tjExpect(.h, .m, .EL, .FL, .e, fd = TRUE)
+      }
     }
   })
 

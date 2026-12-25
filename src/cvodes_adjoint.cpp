@@ -822,7 +822,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
   };
   auto lhsAt = [&](const cvEvent &ev, double t, double *A) {   // the blocks of the modifiers, for its record
-    const rxAdjReadAt rd(ind, getSortedPosition(ind, ev.rec));
+    const rxDoseReadAt rd(ind, getSortedPosition(ind, ev.rec));
     calc_lhs(cSub, t, A, ind->lhs);
   };
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);

@@ -174,8 +174,7 @@ f(depot) <- exp(tf)"
     for (.i in list(et(amt = 60, cmt = "cent", rate = 7), et(amt = 60, cmt = "cent", dur = 5.5))) {
       for (.e in .routes(.i, .bolus)) {
         for (.m in c("liblsodaadj", "dop853s")) {
-          # (the gradient is that of the copies' own forward solve, whose tangents of a fixed rate go on after the cancellation)
-          .adjDoseCheck(.mod, "eta.F", et(.e, .to), .pc, names(.pc), .to, "infusion", fwdTan = FALSE, method = .m)
+          .adjDoseCheck(.mod, "eta.F", et(.e, .to), .pc, names(.pc), .to, "infusion", method = .m)
         }
       }
     }

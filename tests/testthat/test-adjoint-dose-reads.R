@@ -3,38 +3,6 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
   .drM <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
-  # adjoint (and `fwd`: forward) sensitivities against differences of the solve
-  .drExpect <- function(txt, ev, p, me = .drM, fwd = FALSE, tol = 1e-6, ...) {
-    .ref <- .adjFd(txt, ev, p, ...)
-    .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    .chk <- function(a, nm) {
-      for (.n in names(.ref)) {
-        expect_lt(max(abs(a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(nm, .n))
-      }
-    }
-    for (.m in me) {
-      .chk(
-        rxSolveAdjointRk4(
-          txt,
-          ev,
-          params = p,
-          calcSens = names(p),
-          method = .m,
-          atol = 1e-10 * max(1, .sc / 100),
-          rtol = 1e-10,
-          ssAtol = 1e-12,
-          ssRtol = 1e-12,
-          maxSS = 5000,
-          maxsteps = 500000L,
-          ...
-        ),
-        .m
-      )
-    }
-    if (fwd) {
-      .chk(.adjFdSolve(rxode2(txt, calcSens = names(p)), ev, p, ...), "forward")
-    }
-  }
   .drObs <- c(1, 2.5, 3.4, 5, 8)
   .drEl <- "d/dt(cent) <- -exp(tcl)*cent\n"
 
@@ -69,7 +37,7 @@ rxTest({
       et(time = 1, evid = 2, cmt = "-cent") |>
       et(time = 1.5, amt = 30, evid = 7, cmt = "cent") |>
       et(c(1.2, 2.5, 4, 6))
-    .drExpect(.txt, .e, c(tka = 0.2, tcl = -1, tlag = -0.7))
+    .adjExpect(.txt, .e, c(tka = 0.2, tcl = -1, tlag = -0.7))
   })
 
   test_that("doses and observations of one time read their own covariates and dose history", {
@@ -97,16 +65,121 @@ rxTest({
     .p <- c(tcl = -1, tF = -0.3)
     for (.e in .L) {
       .f <- "f(cent) <- exp(tF*WT)"
-      .drExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
-      .drExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+      .adjExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
+      .adjExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
       .f <- "f(cent) <- exp(tF)*(1 + 0.1*tad())"
-      .drExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
-      .drExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+      .adjExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
+      .adjExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
     }
     # an infusion next to a bolus, with delay()
     .e <- .L[[1]]
     .e$dur <- ifelse(.e$amt == 40, 1, 0)
-    .drExpect(paste0(.de, "f(cent) <- exp(tF*WT)"), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+    .adjExpect(paste0(.de, "f(cent) <- exp(tF*WT)"), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+  })
+
+  test_that("a lagged dose that lands at the time of another record reads the covariate of the solve", {
+    .txt <- paste0(.drEl, "f(cent) <- exp(tF*WT)\nalag(cent) <- 0.5\n")
+    .e <- data.frame(
+      time = c(0, 1, 1.5, 2, 2.25, 3, 4, 4.5, 6),
+      evid = c(1, 0, 5, 0, 0, 1, 0, 0, 0),
+      amt = c(28, 0, 8, 0, 0, 40, 0, 0, 0),
+      rate = c(14, 0, 0, 0, 0, 20, 0, 0, 0),
+      WT = c(1, 1.1, 1.2, 1.18, 1.26, 1.03, 0.85, 0.9, 0.94)
+    )
+    .e$cmt <- "cent"
+    .e <- rbind(.e, data.frame(time = 5.5, evid = 1, amt = 30, rate = 0, WT = 1.3, cmt = "cent"))
+    .e <- .e[order(.e$time), ]
+    for (.i in c("locf", "nocb", "linear", "midpoint")) {
+      .adjExpect(.txt, .e, c(tcl = -1, tF = -0.1), covsInterpolation = .i)
+    }
+  })
+
+  test_that("a steady-state infusion reads f() with its record's covariate beside an observation of its time", {
+    .txt <- paste0(.drEl, "f(cent) <- exp(tF*WT)\n")
+    for (.s in 1:2) {
+      for (.d in c(0, 1)) {
+        .e <- data.frame(time = c(0, 1, 1, 0.4, 2, 4.5), evid = c(1, 1, 0, 0, 0, 0), amt = c(40, 27, 0, 0, 0, 0))
+        .e$rate <- c(0, if (.d == 0) 27 else 0, 0, 0, 0, 0)
+        .e$dur <- c(0, .d, 0, 0, 0, 0)
+        .e$ss <- c(0, .s, 0, 0, 0, 0)
+        .e$ii <- c(0, 3, 0, 0, 0, 0)
+        .e$WT <- c(1.268, 1.268, 1.168, 1.1, 1.1, 1.1)
+        .e$cmt <- "cent"
+        .e <- .e[order(.e$time), ]
+        .p <- c(tcl = 0.5, tF = -0.3)
+        .adjExpect(.txt, .e, .p, .drM[1:2], fwd = TRUE, covsInterpolation = "nocb")
+        .adjExpect(
+          paste0(.txt, "alag(cent) <- exp(tlag)"),
+          .e,
+          c(.p, tlag = -0.7),
+          .drM[1:2],
+          fwd = TRUE,
+          covsInterpolation = "nocb"
+        )
+      }
+    }
+  })
+
+  test_that("a model time read by the equations of a steady state, also one before its dose (#3091)", {
+    .b <- "\nd/dt(depot) <- -exp(tka)*depot
+      d/dt(cent) <- exp(tka)*depot*(1 + (t > m1)) - exp(tcl)*cent"
+    .p <- c(tka = 0.3, tcl = -2)
+    for (.m in c("mtime(m1) <- -1", "mtime(m1) <- 1.7", "tl <- 1.7\nmtime(m1) <- tl")) {
+      for (.s in 1:2) {
+        .e <- et(amt = 100, cmt = "depot", ss = .s, ii = 12) |> et(c(1, 3, 5, 11))
+        .adjExpect(paste0(.m, .b), .e, .p, .drM[1:2], fwd = TRUE)
+      }
+    }
+  })
+
+  test_that("a modifier that reads the time of another dose moves with that dose's lag", {
+    .b <- "d/dt(depot) <- -exp(tka)*depot
+      d/dt(cent) <- exp(tka)*depot - exp(tcl)*cent
+      alag(depot) <- exp(tlag)\n"
+    .e <- et(amt = 50, cmt = "depot") |>
+      et(amt = 60, time = 3, cmt = "cent") |>
+      et(amt = 40, time = 5, cmt = "cent", rate = 20) |>
+      et(.drObs + 0.1)
+    .p <- c(tka = 0.2, tcl = -1, tF = -0.3, tlag = -0.7)
+    .adjExpect(paste0(.b, "f(cent) <- exp(tF - 0.02*tfirst())"), .e, .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "f(cent) <- exp(tF)*(1 + 0.05*tafd())"), .e, .p, .drM[1:2], fwd = TRUE)
+    .e <- et(amt = 50, cmt = "depot") |> et(amt = 60, time = 3, cmt = "cent", rate = -1) |> et(.drObs + 0.1)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(3 + tF*tfirst0())"), .e, .p, .drM[1], rateAtDoseTime = TRUE)
+  })
+
+  test_that("equations that read the time have no constant steady state: refused, not wrong", {
+    # an infusion as long as its interval; one that is longer has a periodic state and is served
+    .b <- "d/dt(cent) <- -exp(tcl)*(1 + 0.3*sin(t))*cent - 0.5*cent + 0.2*per
+      d/dt(per) <- 0.5*cent - 0.2*per
+      alag(cent) <- exp(tlag)"
+    .p <- c(tcl = 0.2, tlag = -0.5)
+    .r <- lapply(c(38, 57), function(a) {
+      .e <- et(time = 1, amt = a, cmt = "cent", rate = 9.5, ii = 4, ss = 1) |> et(c(1.2, 3, 7))
+      suppressWarnings(rxSolveAdjointRk4(.b, .e, params = .p, calcSens = names(.p), method = "dop853s"))
+    })
+    expect_true(all(is.nan(.r[[1]]$rx__sens_cent_BY_tcl__)))
+    expect_false(anyNA(.r[[2]]$rx__sens_cent_BY_tcl__))
+  })
+
+  test_that("a multiply at the time of an ss = 2 dose takes the state of the solve", {
+    .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)"
+    .ss <- et(time = 3, amt = 95, cmt = "cent", ii = 3, ss = 2)
+    .mu <- et(time = 3, amt = 1.57, evid = 6, cmt = "cent")
+    for (.l in list(list(.ss, .mu), list(.mu, .ss))) {
+      .e <- do.call(rbind, c(list(et(amt = 40, cmt = "cent")), .l)) |> et(c(1, 3, 4.5, 7))
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = 0.5, tF = -0.3), .drM[1:2]))
+    }
+  })
+
+  test_that("a constant steady-state infusion lands with another covariate than that of its record", {
+    .txt <- "d/dt(cent) <- -exp(tcl)*WT*cent\nalag(cent) <- exp(tlag)*WT"
+    .e <- data.frame(time = c(0, 0.2, 1, 2.5, 4), evid = c(1, 0, 0, 0, 0), amt = 0, rate = c(25, 0, 0, 0, 0))
+    .e$ss <- c(1, 0, 0, 0, 0)
+    .e$WT <- c(0.7, 0.75, 0.9, 1.1, 1.3)
+    .e$cmt <- "cent"
+    for (.i in c("locf", "linear")) {
+      .adjExpect(.txt, .e, c(tcl = -1, tlag = -0.5), fwd = TRUE, covsInterpolation = .i)
+    }
   })
 
   test_that("a compartment switched off before the start of a lagged steady-state infusion", {
@@ -114,22 +187,24 @@ rxTest({
     .p <- c(tcl = -1, tlag = -0.5, tF = -0.3)
     .o <- function(e) e |> et(time = 5.2, evid = 2, cmt = "-cent") |> et(c(1, 5.1, 5.7, 6.33, 7, 8.2, 9.1, 12.3))
     .e <- function(...) .o(et(time = 5, amt = 81, cmt = "cent", ii = 4, ss = 1, ...))
-    .drExpect(paste0(.b, "rate(cent) <- exp(trate)"), .e(rate = -1), c(.p, trate = 3.4), .drM[1:2], fwd = TRUE)
-    .drExpect(paste0(.b, "dur(cent) <- exp(tdur)"), .e(rate = -2), c(.p, tdur = 1.8), .drM[1:2], fwd = TRUE)
-    .drExpect(.b, .e(rate = 30), .p, .drM[1:2], fwd = TRUE)
-    .drExpect(.b, .e(dur = 6), .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(trate)"), .e(rate = -1), c(.p, trate = 3.4), .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "dur(cent) <- exp(tdur)"), .e(rate = -2), c(.p, tdur = 1.8), .drM[1:2], fwd = TRUE)
+    .adjExpect(.b, .e(rate = 30), .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(.b, .e(dur = 6), .p, .drM[1:2], fwd = TRUE)
   })
 
-  test_that("the f() of a lagged steady-state infusion is read with the dose history before it", {
+  test_that("the f() of a lagged steady-state dose is read with the dose history of the solve", {
     .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)
       f(cent) <- exp(tF)*(1 + 0.1*tad())
       alag(cent) <- exp(tlag)"
-    for (.a in list(list(dur = 2), list(dur = 6), list(dur = 4), list(rate = 11))) {
+    # (the bolus after the first one has itself in the history)
+    for (.a in list(list(dur = 2), list(dur = 6), list(dur = 4), list(rate = 11), list(), list(ss = 2))) {
+      .a <- modifyList(list(ss = 1), .a)
       .e <- et(time = 3, amt = 78, cmt = "cent") |>
-        (\(e) do.call(et, c(list(e, time = 4, amt = 22, cmt = "cent", ii = 4, ss = 1), .a)))() |>
+        (\(e) do.call(et, c(list(e, time = 4, amt = 22, cmt = "cent", ii = 4), .a)))() |>
         et(c(1, 3.4, 4.3, 5.1, 6.33, 7.2, 8.2, 9.1, 12.3))
       # (the solve warns that the steady state did not converge)
-      suppressWarnings(.drExpect(.txt, .e, c(tcl = -1, tF = -0.3, tlag = -0.7)))
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = -1, tF = -0.3, tlag = -0.7)))
     }
   })
 
@@ -137,11 +212,14 @@ rxTest({
     .txt <- "d/dt(cent) <- -exp(tcl)*cent - 0.2*delay(cent, 1.3)
       alag(cent) <- exp(tlag)"
     for (.v in list(c(5, 30), c(6, 0.5))) {
-      .id <- .v[1]
-      .e <- et(amt = 100, cmt = "cent") |>
-        et(time = 3, evid = .id, amt = .v[2], cmt = "cent") |>
-        et(.drObs)
-      .drExpect(.txt, .e, c(tcl = -1, tlag = -0.7), c("dop853s", "ros4s", "abs", "cvodesadj"))
+      .e <- data.frame(
+        time = c(0, 3, .drObs),
+        evid = c(1, .v[1], rep(0, 5)),
+        amt = c(100, .v[2], rep(0, 5)),
+        cmt = "cent"
+      )
+      .e <- .e[order(.e$time), ]
+      .adjExpect(.txt, .e, c(tcl = -1, tlag = -0.7), c("dop853s", "ros4s", "abs", "cvodesadj"))
     }
   })
 
@@ -152,7 +230,7 @@ rxTest({
       et(time = 7, evid = 3) |>
       et(9)
     suppressWarnings(
-      .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
+      .adjExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
     )
     # a reset right after a steady-state dose: nothing is integrated in between
     .e <- et(1) |>
@@ -160,7 +238,7 @@ rxTest({
       et(time = 1.5, evid = 3) |>
       et(3)
     suppressWarnings(
-      .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
+      .adjExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
     )
   })
 })

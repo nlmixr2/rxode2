@@ -38,13 +38,11 @@ rxTest({
   }
   .right <- function(lab, txt, ev, p = .par, cs = .cs, methods = .engines, ...) {
     .m <- rxode2(txt)
-    .y <- function(n, d) {
-      p[n] <- p[n] + d
+    .y <- function(p) {
       .s <- as.data.frame(do.call(rxSolve, c(list(.m, p, ev), .ctl, list(...))))
       sum(.s$cent[.s$time %in% ev$time[ev$evid == 0]])
     }
-    .h <- 1e-3
-    .fd <- vapply(cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
+    .fd <- .adjFdOf(.y, p, cs)
     for (.me in methods) {
       .g <- .adj(txt, ev, .me, p, cs, ...)
       expect_equal(.g$ok, 1L, info = paste(lab, .me))

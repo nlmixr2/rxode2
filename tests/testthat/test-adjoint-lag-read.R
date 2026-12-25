@@ -28,17 +28,7 @@ rxTest({
     .st <- rxModelVars(.m)$state
     .w <- matrix(0, sum(.ev$evid == 0), length(.st))
     .w[, match("cent", .st)] <- 1
-    .sum <- function(n, d) {
-      .q <- .p
-      .q[n] <- .q[n] + d
-      sum(as.data.frame(do.call(rxSolve, c(list(.m, .q, .ev), .ctl)))$cent)
-    }
-    .h <- 1e-3
-    .fd <- vapply(
-      .cs,
-      function(n) (.sum(n, -2 * .h) - 8 * .sum(n, -.h) + 8 * .sum(n, .h) - .sum(n, 2 * .h)) / (12 * .h),
-      0
-    )
+    .fd <- .adjFdOf(function(q) sum(as.data.frame(do.call(rxSolve, c(list(.m, q, .ev), .ctl)))$cent), .p, .cs)
     for (.me in methods) {
       .g <- do.call(rxSolveAdjointSeeded, c(list(txt, .ev, .p, .cs, list(list(.w)), method = .me), .ctl))
       expect_equal(as.integer(.g$ok), 1L, label = .me)
@@ -185,16 +175,8 @@ rxTest({
     .m <- rxode2(txt)
     .st <- rxModelVars(.m)$state
     .w <- withr::with_seed(3, matrix(rnorm(sum(.ev$evid == 0) * length(.st)), ncol = length(.st)))
-    .y <- function(n, d) {
-      .q <- p
-      .q[n] <- .q[n] + d
-      sum(.w * as.matrix(as.data.frame(do.call(rxSolve, c(list(.m, .q, .ev), .ctl)))[, .st]))
-    }
-    .fd <- vapply(
-      names(p),
-      function(n) (.y(n, -2e-3) - 8 * .y(n, -1e-3) + 8 * .y(n, 1e-3) - .y(n, 2e-3)) / 12e-3,
-      0
-    )
+    .y <- function(q) sum(.w * as.matrix(as.data.frame(do.call(rxSolve, c(list(.m, q, .ev), .ctl)))[, .st]))
+    .fd <- .adjFdOf(.y, p)
     for (.me in .methods) {
       .g <- suppressWarnings(try(
         do.call(rxSolveAdjointSeeded, c(list(txt, .ev, p, names(p), list(list(.w)), method = .me), .ctl)),

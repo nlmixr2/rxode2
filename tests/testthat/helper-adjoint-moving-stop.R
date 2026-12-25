@@ -13,11 +13,10 @@
 .movingStopFd <- function(txt, ev, p0, cs, tt, covs) {
   .m <- rxode2(txt)
   .st <- rxModelVars(.m)$state
-  .w <- function(k, d) {
-    p0[k] <- p0[k] + d
+  .w <- function(p) {
     .s <- as.data.frame(rxSolve(
       .m,
-      p0,
+      p,
       ev,
       method = "liblsoda",
       atol = 1e-13,
@@ -27,11 +26,7 @@
     .y <- as.matrix(.s[.s$time %in% tt, .st])
     vapply(covs, function(.c) sum(.c * .y), 0)
   }
-  vapply(
-    cs,
-    function(k) (-.w(k, 2e-3) + 8 * .w(k, 1e-3) - 8 * .w(k, -1e-3) + .w(k, -2e-3)) / 12e-3,
-    numeric(length(covs))
-  )
+  .adjFdOf(.w, p0, cs)
 }
 # the dense or the companion-only expansion of `txt`: list(model, np, jac), jac = NULL for the dense text
 .movingStopExpand <- function(txt, cs, stiff, companion) {

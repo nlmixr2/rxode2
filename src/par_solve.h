@@ -160,12 +160,9 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linCmtOriginSS = 0;
   }
 
-  // newind during the solve: 1 for the subject's first record (its dose
-  // functions and evid_() pushes included), 2 after it, as the output table
-  // has it.  The hidden evid 9 start record, which the table skips, is not
-  // that first record: it sees 2 and the record after it sees 1.
+  // newind during the solve (its dose functions and evid_() pushes included), as the output table has it
   static inline int rxNewindFirst(rx_solving_options_ind *ind) {
-    return (ind->n_all_times > 0 && getEvid(ind, ind->ix[0]) == 9) ? 2 : 1;
+    return rxNewindAt(ind, 0);
   }
   // The same, for the order an mtime() requeue of slot 0 re-sorts into at the
   // top of the next iteration (reSortMainTimeline(); mtime records take their
@@ -189,7 +186,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
   // runs slot 0 again.
   static inline void rxNewindAfterRecord(rx_solving_options_ind *ind, int i) {
     if (i < 0) ind->_newind = rxNewindFirstResort(ind);
-    else ind->_newind = (i == 0 && getEvid(ind, ind->ix[0]) == 9) ? 1 : 2;
+    else ind->_newind = rxNewindAt(ind, i + 1);
   }
   // Is record `r` a dose whose record comes before the reset record `reset`?
   // (rxSolve(resetCancelsPending=TRUE), see cancelPendingPriorDoses())
@@ -331,7 +328,17 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // pass.  _rxPushDose() grows n_all_times during the solve; the LHS output
     // pass (inLhs==1) must see the grown count so that pushed events that
     // interleave with original observations are not silently dropped.
-    if (inLhs == 0) ind->n_all_times = ind->n_all_times_orig;
+    if (inLhs == 0) {
+      // and the pushed doses of the solve before leave idose with them
+      if (ind->n_all_times > ind->n_all_times_orig) {
+        int _k = 0;
+        for (int _j = 0; _j < ind->ndoses; ++_j) {
+          if (ind->idose[_j] < ind->n_all_times_orig) ind->idose[_k++] = ind->idose[_j];
+        }
+        ind->ndoses = _k;
+      }
+      ind->n_all_times = ind->n_all_times_orig;
+    }
 		ind->id=solveid;
     // In-model draws are kept from the solve pass to the output pass; a solve
     // (or an output pass with no solve before it) starts a fresh tape.
@@ -612,6 +619,20 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->whI = whI;
     ind->wh0 = wh0;
   }
+  // x(0) at a reset or steady-state record reads that record's covariates, as NONMEM
+  // re-runs $PK on it (rxode2#1587); _inis() would reload them at t = 0.  A pushed
+  // record has no values of its own and is read at its time.
+  static inline void inisAtRecord(rx_solving_options_ind *ind, rx_solve *rx, int id,
+                                  double *yp, t_update_inis u_inis) {
+    int old = ind->_update_par_ptr_in;
+    _update_par_ptr(ind->idx >= 0 ? NA_REAL : getAllTimes(ind, ind->idx), id, rx, ind->idx);
+    ind->_update_par_ptr_in = 1;
+    rxDrawKeySet(ind, ind->idx >= 0 ? ind->ix[ind->idx] : ind->idx, RX_DRAW_INIS);
+    u_inis(id, yp);
+    rxDrawKeyClear(ind);
+    ind->_update_par_ptr_in = old;
+  }
+
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
@@ -632,15 +653,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // a reset record is not integrated up to, so preSolve() never flushed a jump
     // deferred at an earlier lagged landing: it belongs to the replaced state
     esPendingClear(ind, op);
-    // cmt(0) reads the reset record's covariates, as NONMEM re-runs $PK on
-    // it (rxode2#1587); _inis() would otherwise reload them at t = 0
-    _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);
-    ind->_update_par_ptr_in = 1;
-    rxDrawKeySet(ind, ind->ix[ind->idx], RX_DRAW_INIS);
-    u_inis(neq[1], yp);
-    if (op->adjoint) rxAdjIniKeep(ind, op, true);
-    rxDrawKeyClear(ind);
-    ind->_update_par_ptr_in = 0;
+    inisAtRecord(ind, rx, neq[1], yp, u_inis);
+    if (op->adjoint) rxAdjIniKeep(ind, op, true);   // (its covariates are still on the subject)
     // the state was reset, so the integrator restarts
     *idid = 1;
     *xout -= rx->maxShift;
@@ -860,6 +874,29 @@ static inline void preSolve(rx_solving_options *op, rx_solving_options_ind *ind,
   // already been asked to integrate past the pushed event's own time.
 }
 
+
+// An evid 2 row with a compartment becomes two records: one that turns the
+// compartment on (EVID0_ONDOSE) and the evid 2 record.  1 for the first, 2 for
+// the second, 0 for any other record.
+static inline int rxOneRowKind(int evid) {
+  if (evid == 2) return 2;
+  if (!isDose(evid)) return 0;
+  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  return wh0 == EVID0_ONDOSE;
+}
+
+// Whether sorted record i belongs to the same row as record i - 1.  The model's
+// outputs are evaluated once for both: at both, lag() of a calculated variable
+// at the second would read that row's own value.
+static inline bool rxOneRowAsPrev(rx_solving_options_ind *ind, int i) {
+  if (i < 1 || i >= ind->n_all_times) return false;
+  int kind = rxOneRowKind(getEvid(ind, ind->ix[i]));
+  if (kind == 0) return false;
+  int prev = rxOneRowKind(getEvid(ind, ind->ix[i - 1]));
+  return prev != 0 && prev + kind < 4 &&
+    isSameTime(getAllTimes(ind, ind->ix[i]), getAllTimes(ind, ind->ix[i - 1]));
+}
 
 #endif
 

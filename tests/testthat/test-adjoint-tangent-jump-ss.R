@@ -44,6 +44,92 @@ rxTest({
     )
   })
 
+  test_that("an ss = 2 record in classic form, which its lag moves as a whole", {
+    # (evid 120, 10120: ss = 2, a bolus and an infusion)
+    .ev <- function(...) {
+      .d <- rbind(
+        data.frame(time = 0, evid = 101, amt = 100, ii = 0),
+        ...,
+        data.frame(time = .tjObs, evid = 0, amt = 0, ii = 0)
+      )
+      .d[order(.d$time), ]
+    }
+    .bol <- data.frame(time = 3, evid = 120, amt = 60, ii = 4)
+    .L <- list(
+      bolus = .ev(.bol),
+      infusion = .ev(data.frame(time = c(3, 4.5), evid = 10120, amt = c(30, -30), ii = 4)),
+      `into an infusion` = .ev(data.frame(time = c(2.6, 6), evid = 10101, amt = c(20, -20), ii = 0), .bol)
+    )
+    for (.n in names(.L)) {
+      .r <- .tjBoth(
+        paste0(.tjOne, .tjL),
+        c("eta.cl", "eta.lag"),
+        c("tcl", "tvm", "tlag", "eta.cl", "eta.lag"),
+        .L[[.n]],
+        fd = TRUE,
+        fwd2 = FALSE,
+        me = c(.tjM, "ros4s", "radauiia5s"),
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 20000L
+      )
+      expect_equal(as.integer(.r$ok), 1L, info = .n)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = .n)
+    }
+  })
+
+  test_that("a lagged steady-state infusion that lasts ii and whose end moves", {
+    .p <- .tjP
+    .p["tdur"] <- log(4) + 0.1
+    .r <- .tjBoth(
+      paste0(.tjOne, .tjD, .tjL),
+      c("eta.d", "eta.lag"),
+      c("tcl", "tdur", "tlag", "eta.d", "eta.lag"),
+      .tjEv(et(time = 0.6, amt = 60, rate = -2, cmt = "cent", ss = 1, ii = 4)),
+      p = .p,
+      fd = TRUE,
+      fwd2 = FALSE,
+      me = c("dop853s", "ros4s", "radauiia5s"),
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 20000L
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-5) # (the differences step over the change from one to two infusions)
+  })
+
+  test_that("a constant steady-state infusion with an eta in its lag lands on a covariate that moves", {
+    .e <- as.data.frame(.tjEv(et(time = 0.4, amt = 0, rate = 23, cmt = "cent", ss = 1)))
+    .e$WT <- 0.7 + 0.09 * .e$time
+    .r <- .tjBoth(
+      paste0(sub("cl / v * cent", "cl / v * WT * cent", .tjOne, fixed = TRUE), .tjL),
+      c("eta.cl", "eta.lag"),
+      c("tcl", "tlag", "eta.cl", "eta.lag"),
+      .e,
+      fd = TRUE,
+      fwd2 = FALSE,
+      covsInterpolation = "linear",
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 20000L
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
+  })
+
+  test_that("an eta in the lag of a steady-state dose is refused when the equations read the time", {
+    .m <- paste0(sub("cl / v * cent", "cl / v * (1 + 0.3 * sin(t)) * cent", .tjOne, fixed = TRUE), .tjL)
+    .e <- .tjEv(et(amt = 50, cmt = "cent", ss = 1, ii = 6))
+    .tjDeclined(
+      .m,
+      c("eta.cl", "eta.lag"),
+      c("tcl", "tlag", "eta.cl", "eta.lag"),
+      .e,
+      fwd2 = FALSE,
+      why = "read the time"
+    )
+  })
+
   test_that("a constant steady-state infusion with an eta in its lag", {
     .r <- .tjBoth(
       paste0(.tjOne, .tjL),

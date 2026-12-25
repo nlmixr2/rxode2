@@ -170,7 +170,7 @@ typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 // for a record and fills `out` with the RXDF_OUT_* fields.  Outside the
 // __RXODE2PTR_H__ guard so downstream packages see them.
 #define RXDF_BAD -2  // the state or `out` buffer was rejected
-#define RXDF_SKIP -1 // no calc_lhs, no row (EVID 9)
+#define RXDF_SKIP -1 // no calc_lhs, no row (EVID 9, or the compartment record of an EVID 2 row)
 #define RXDF_LHS 0   // calc_lhs at RXDF_OUT_LHS_TIME, no row
 #define RXDF_ROW 1   // calc_lhs at RXDF_OUT_LHS_TIME, then a row
 #define RXDF_KNOT 2  // a lagged dose's knot: calc_lhs only
@@ -918,7 +918,9 @@ static inline double dabs2(double x) {
   // set (per thread) while ind_solve() integrates a model that is not the one the installed event-sensitivity shape
   // belongs to; _esOn() is the shape's activity for the solve running on this thread
   extern thread_local int _rxEsForeign;
-  static inline int _esOn(void) { return _rxEsActive && !_rxEsForeign; }
+  // _rxEsActive 2 is the reset-only layout of an eventSens = "fd" model (.rxEventSensReset()): replace, multiply and
+  // turn-off records act on its sensitivities, and no jump does
+  static inline int _esOn(void) { return _rxEsActive == 1 && !_rxEsForeign; }
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;
@@ -936,6 +938,7 @@ static inline double dabs2(double x) {
   extern "C" thread_local int _esSSOffN;
   extern "C" thread_local int _esSSIdx0;
   extern "C" thread_local int _esSSIdx1;
+  extern "C" thread_local int _esSSRec;
   extern "C" thread_local double _esSSF;
   extern "C" thread_local double *_esSSdF;
   extern "C" void _esSSClear(int keep);
@@ -943,6 +946,7 @@ static inline double dabs2(double x) {
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
   extern "C" void _esSSStore(void);
   extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t);
+  extern "C" int _esSSLagRec(rx_solving_options_ind *ind);
 #else
   extern rx_solve rx_global;
   extern rx_solving_options op_global;
@@ -989,6 +993,7 @@ static inline double dabs2(double x) {
   extern __thread int _esSSOffN;
   extern __thread int _esSSIdx0;
   extern __thread int _esSSIdx1;
+  extern __thread int _esSSRec;
   extern __thread double _esSSF;
   extern __thread double *_esSSdF;
   void _esSSClear(int keep);
@@ -996,6 +1001,7 @@ static inline double dabs2(double x) {
   int _esSSSelect(rx_solving_options_ind *ind);
   void _esSSStore(void);
   double _esSSLagTime(rx_solving_options_ind *ind, double t);
+  int _esSSLagRec(rx_solving_options_ind *ind);
 #endif
 
 
