@@ -129,6 +129,7 @@ static inline int lsAdjNc(const rx_solving_options_ind *ind, const rx_solving_op
 // Thread-local recording state (serial per subject; par is P6).
 // (one thread_local object: each access to a thread_local from a shared library is a call, so a hook takes one reference)
 struct lsAdjTlsT;
+struct lsAdjProbe;
 static std::mutex lsAdjThreadsMu;
 static std::vector<lsAdjTlsT *> lsAdjThreads;   // every live thread's: the end of a fit frees their buffers
 struct lsAdjTlsT {
@@ -152,6 +153,7 @@ struct lsAdjTlsT {
   bool keepPre = false; std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY;   // (time, sorted position, state)
   std::vector<std::vector<double> > preR;   // (and the infusion rates then)
   std::vector<double> key;                  // the solve's rxAdjSolveKey (scratch)
+  lsAdjProbe *probe = NULL;                 // the resting states to displace (the second forward of a subject)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 
@@ -445,6 +447,152 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.itOff = T.itCommitted; s.it.n = (size_t)T.curN * T.nbase;
   T.itCommitted = T.itArena.size();
   T.steps.push_back(std::move(s));
+}
+
+// ---- states at rest --------------------------------------------------------------
+// The error test sees a state's own changes only: at an equilibrium (a dose with f() = 0, a baseline) every step and
+// order passes, and the reversal of those steps is not accurate for the state's sensitivities.  A subject with such a
+// state is solved again; in each segment where a state rests, a second lsoda context integrates (y, d), d the
+// difference between the solution from a slightly displaced start and y, so that d (to first order the propagation of
+// a sensitivity) has a say in step, order and method.  y itself follows the same step formula as before.
+struct lsAdjProbe {
+  std::vector<std::vector<int> > rest;      // per segment, in the order they open: its resting states
+  bool found = false;                       // some segment has one
+  size_t seg = 0; bool on = false;          // segments opened so far; the current one is displaced
+  double doseMax = 1.0;                     // the subject's largest dose: the scale of a sensitivity to f()
+  int n = 0; _lsoda_f f = NULL; void *data = NULL;
+  std::vector<double> z, zs, rtol, atol;
+  struct lsoda_context_t ctx = {}; struct lsoda_opt_t opt = {};
+  lsAdjProbe() {}
+  lsAdjProbe(const lsAdjProbe &) = delete;
+  lsAdjProbe &operator=(const lsAdjProbe &) = delete;
+  ~lsAdjProbe() { if (ctx.common != NULL) lsoda_free(&ctx); }
+};
+static const double lsAdjProbeRel = 1e-4;   // the displacement, relative to the state (of a zero state: itself)
+
+static int lsAdjProbeRhs(double t, double *z, double *dz, void *data) {
+  lsAdjProbe &P = *(lsAdjProbe *)data;
+  const int n = P.n;
+  for (int i = 0; i < n; ++i) P.zs[i] = z[i] + z[n + i];
+  P.f(t, P.zs.data(), dz + n, P.data);
+  P.f(t, z, dz, P.data);   // (last: what the model leaves in the subject is of the solution)
+  for (int i = 0; i < n; ++i) { dz[n + i] -= dz[i]; if (!R_FINITE(dz[n + i])) dz[n + i] = 0.0; }
+  return 0;
+}
+
+// the start (state 1) of a segment with resting states: the displaced start and its tolerances
+static bool lsAdjProbeStart(lsAdjProbe &P, struct lsoda_context_t *ctx, const double *y, const std::vector<int> &rest) {
+  const int n = P.n = ctx->neq;
+  P.f = ctx->function; P.data = ctx->data;
+  rxMemAssign(adjointSweep, P.z, (size_t)2 * n, 0.0);
+  rxMemAssign(adjointSweep, P.zs, (size_t)n, 0.0);
+  rxMemAssign(adjointSweep, P.rtol, ctx->opt->rtol, ctx->opt->rtol + n);
+  rxMemAssign(adjointSweep, P.atol, ctx->opt->atol, ctx->opt->atol + n);
+  rxMemResize(adjointSweep, P.rtol, (size_t)2 * n);
+  rxMemResize(adjointSweep, P.atol, (size_t)2 * n);
+  double dMax = 0.0, yMax = 0.0;
+  for (int i = 0; i < n; ++i) yMax = std::max(yMax, fabs(y[i]));
+  for (int c : rest) {
+    // (unequal displacements: an equal one of coupled states can itself be at rest)
+    const double w = 1.0 + 0.3 * fmod(0.618 * (c + 1), 1.0);
+    const double d = lsAdjProbeRel * w * (y[c] != 0.0 ? fabs(y[c]) : 1.0);
+    P.z[(size_t)n + c] = d;
+    dMax = std::max(dMax, d);
+  }
+  // d is a difference of right-hand sides: not resolved below their rounding error
+  const double noise = 16.0 * DBL_EPSILON * yMax;
+  for (int i = 0; i < n; ++i) {
+    P.rtol[(size_t)n + i] = std::max(P.rtol[i], 100.0 * DBL_EPSILON);
+    P.atol[(size_t)n + i] = std::max(P.atol[i] * dMax / P.doseMax, noise);
+  }
+  if (P.ctx.common != NULL) { lsoda_free(&P.ctx); P.ctx.common = NULL; }
+  P.ctx.function = lsAdjProbeRhs; P.ctx.data = &P; P.ctx.neq = 2 * n; P.ctx.state = 1; P.ctx.error = NULL;
+  P.opt = *ctx->opt; P.opt.rtol = P.rtol.data(); P.opt.atol = P.atol.data();
+  if (!lsoda_prepare(&P.ctx, &P.opt)) return false;
+  struct lsoda_common_t *c2 = P.ctx.common; const struct lsoda_common_t *c1 = ctx->common;
+  c2->id = c1->id; c2->adjUser = c1->adjUser;
+  c2->adjInit = c1->adjInit; c2->adjPush = c1->adjPush; c2->adjIter = c1->adjIter; c2->adjPrja = c1->adjPrja;
+  return true;
+}
+
+// lsoda() of a recorded forward toward tout when the current segment is displaced (0: it is not, nothing done)
+extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout) {
+  lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
+  if (!T.active || T.probe == NULL) return 0;
+  lsAdjProbe &P = *T.probe;
+  if (ctx->state == 1) {
+    const size_t s = P.seg++;
+    P.on = s < P.rest.size() && !P.rest[s].empty() && lsAdjProbeStart(P, ctx, y, P.rest[s]);
+  }
+  if (!P.on) return 0;
+  P.opt.itask = ctx->opt->itask; P.opt.tcrit = ctx->opt->tcrit;
+  std::copy(y, y + P.n, P.z.begin());
+  lsoda(&P.ctx, P.z.data(), t, tout);
+  std::copy(P.z.begin(), P.z.begin() + P.n, y);
+  ctx->state = P.ctx.state;
+  if (P.ctx.error != NULL) { if (ctx->error != NULL) free(ctx->error); ctx->error = P.ctx.error; P.ctx.error = NULL; }
+  return 1;
+}
+
+// The resting states of each segment that a sensitivity can reach: a state whose recorded changes stay within its
+// relative tolerance while the right-hand side would answer a displacement of it.  live: the states with a nonzero
+// sensitivity so far, from the initial conditions, dose records, F_p and, through J, from each other.
+template <class EV, class EN>
+static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, int np, const double *rtol,
+                          const double *dx0, EV evalJ, EN enter, lsAdjProbe &P) {
+  size_t nSeg = 0;   // the segments up to the last one with a still state
+  P.rest.assign(T.segs.size(), std::vector<int>());
+  for (size_t sg = 0; sg < T.segs.size(); ++sg) {
+    const lsAdjSeg &S = T.segs[sg];
+    for (int c = 0; c < nBase && S.stepBegin < S.stepEnd; ++c) {
+      bool still = true;
+      const double y0 = S.y0[c], tol = rtol[c] * fabs(y0);
+      for (size_t k = S.stepBegin; still && k < S.stepEnd; ++k) still = fabs(T.steps[k].y[c] - y0) <= tol;
+      if (still) { P.rest[sg].push_back(c); nSeg = sg + 1; }
+    }
+  }
+  if (nSeg == 0) return;
+  std::vector<char> live((size_t)nBase, 0);
+  auto forced = [&](const double *g) {   // nBase x np
+    for (int q = 0; q < nBase * np; ++q) if (g[q] != 0.0) live[(size_t)(q / np)] = 1;
+  };
+  if (dx0 != NULL) forced(dx0);
+  std::vector<double> J((size_t)nBase * nBase);
+  int rec = 0;
+  for (size_t sg = 0; sg < nSeg; ++sg) {
+    const lsAdjSeg &S = T.segs[sg];
+    for (; rec < ind->n_all_times && ind->timeThread[ind->ix[rec]] <= S.t0 + 1e-8; ++rec) {
+      const int ev = getEvid(ind, ind->ix[rec]);
+      if (isObs(ev) || !isDose(ev)) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_cmt < 0 || _cmt >= nBase) continue;
+      live[(size_t)_cmt] = 1;
+      const double a = fabs(getDose(ind, ind->ix[rec]));
+      if (R_FINITE(a)) P.doseMax = std::max(P.doseMax, a);
+    }
+    if (S.stepBegin >= S.stepEnd) continue;
+    enter((int)sg);
+    const lsAdjStep &L = T.steps[S.stepEnd - 1];
+    std::fill(J.begin(), J.end(), 0.0);
+    for (int e = 0; e < 2; ++e) {   // at the segment's start and end
+      const double *fx, *fp;
+      evalJ(e ? L.tn : S.t0, e ? L.y.data() : S.y0.data(), &fx, &fp);
+      for (size_t q = 0; q < J.size(); ++q) J[q] = std::max(J[q], fabs(fx[q]));
+      forced(fp);
+    }
+    for (bool more = true; more;) {
+      more = false;
+      for (int i = 0; i < nBase; ++i) for (int j = 0; j < nBase && !live[i]; ++j)
+        if (live[j] && J[(size_t)i * nBase + j] != 0.0) { live[i] = 1; more = true; }
+    }
+    std::vector<int> &R = P.rest[sg];
+    R.erase(std::remove_if(R.begin(), R.end(), [&](int c) {
+      double r = 0.0;   // the response to a displacement of c
+      for (int i = 0; i < nBase; ++i) r = std::max(r, J[(size_t)i * nBase + c]);
+      return !live[c] || !(r * fabs(L.tn - S.t0) > 1e-3);
+    }), R.end());
+    P.found = P.found || !R.empty();
+  }
 }
 
 // ---- stability of the transpose -------------------------------------------------
@@ -1771,9 +1919,10 @@ static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int
 }
 
 extern int lsAdjUnver_global;
-extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
-                                  int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
-                                  t_update_inis u_inis) {
+// (probe.found on return: nothing reversed yet, the subject is to be solved again with `probe` in T.probe)
+static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
+                         int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
+                         t_update_inis u_inis, lsAdjProbe &probe) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
   int cSub = solveid; // subject id, not an rx->ordId position
   rx_solving_options_ind *ind = &(rx->subjects[cSub]);
@@ -2598,6 +2747,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rxAdjVec dx0V;                                   // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, LSg[0].t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  if (T.probe == NULL && !lsForce && np > 0 && op->numLin == 0 && !op->hasDelay && rxTteN() == 0) {
+    lsAdjRestFind(T, ind, nBase, np, ind->rtol2 != NULL ? ind->rtol2 : opt.rtol, dx0P, evalJ, lsEnter, probe);
+    if (probe.found) return;
+  }
   // ss=1 steady-state IC term (built below, before any sweep runs)
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   // The segment the ss=1 steady state opened: 0 when it starts the window; an
@@ -4799,6 +4952,20 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                nA, nAc, xA, nBd, nBf, xB, it1, it2, it3, sensMax, worstGrow, LSp.size());
     }
   }
+}
+
+extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
+                                  int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
+                                  t_update_inis u_inis) {
+  lsAdjProbe probe;
+  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, u_inis, probe);
+  if (!probe.found) return;
+  struct probeOn {
+    lsAdjTlsT &T;
+    ~probeOn() { T.probe = NULL; }
+  } on{lsAdjTls};
+  on.T.probe = &probe;
+  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, u_inis, probe);
 }
 
 static struct lsoda_opt_t lsAdjOpt(const rx_solving_options *op) {
