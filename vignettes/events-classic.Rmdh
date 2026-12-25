@@ -129,7 +129,8 @@ infusion.
 The count has to be on every stop of that subject, `evid` and rate; if
 one of them has none, the counts are not used.  Counts that point to a
 start that is not there, or two stops that point to the same start, give
-a warning, and the stops are then paired in time order.
+a warning, and the stops are then paired in time order.  An `ii` that
+only repeats the dosing interval on every record is not a count.
 
 `etTrans()` writes these counts where the infusions would otherwise be
 paired incorrectly, so translated data can be saved as a data frame and

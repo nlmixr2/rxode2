@@ -151,6 +151,47 @@ rxTest({
     expect_equal(attr(.t, "rxInfPair"), attr(etTrans(.d, .ode), "rxInfPair"))
   })
 
+  test_that("an interval that would fit as a count is not one", {
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 1, 1.5, 2, 2.5, 3),
+      amt = c(10, 10, -10, 10, -10, NA),
+      evid = c(10101, 10101, 10101, 10101, 10101, 0),
+      ii = c(1, 1, 1, 1, 1, 0)
+    )
+    .d0 <- .d
+    .d0$ii <- 0
+    expect_silent(.t <- etTrans(.d, .ode))
+    expect_equal(attr(.t, "rxInfPair"), attr(etTrans(.d0, .ode), "rxInfPair"))
+    expect_equal(.cp(.ode, .d), .cp(.ode, .d0))
+  })
+
+  test_that("one stop that matches another dose's interval does not hide the warning", {
+    .m <- rxode2({
+      d/dt(a) <- -0.1 * a
+      d/dt(b) <- -0.1 * b
+      f(a) <- 0.5
+      cp <- a
+    })
+    .bolus <- .inf(5, 0, "b", ii = 1, ss = 1)
+    .bolus$rate <- 0
+    .d <- .plain(.rows(.bolus, .inf(200, 0), .inf(100, 2), .inf(50, 4), .obs), .m)
+    expect_equal(.stops(.d)$II, c(1, 2, 3))
+    .d <- .d[!(.d$EVID == 10101 & .d$TIME %in% c(2, 12)), ]
+    expect_warning(etTrans(.d, .m), "removed or moved")
+  })
+
+  test_that("a count that is no longer needed is cleared", {
+    .d <- .plain(.rows(.events("a")$nested, .obs), .ode)
+    .inner <- .d[!(.d$EVID > 100 & .d$TIME %in% c(0, 10)), ]
+    expect_equal(.stops(.inner)$II, 1)
+    expect_equal(.stops(.plain(.inner, .ode))$II, 0)
+    expect_equal(.cp(.ode, .inner), .cp(.ode, .rows(.inf(30, 2), .obs)), tolerance = 1e-6)
+    .outer <- .d[!(.d$EVID > 100 & .d$TIME %in% c(2, 5)), ]
+    expect_warning(.t <- .plain(.outer, .ode), "removed or moved")
+    expect_equal(.stops(.t)$II, 0)
+  })
+
   test_that("the counts do not reach the solve's output", {
     .ev <- .rows(.events("a")$nested, .obs)
     .s <- as.data.frame(rxSolve(.ode, .plain(.ev, .ode), addDosing = TRUE))

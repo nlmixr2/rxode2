@@ -1554,7 +1554,20 @@ static int etTransSubjFirstRow(int r, const std::vector<int>& outPre,
   return r;
 }
 
-// Hand-written stops may repeat the dosing interval in ii; that is no count.
+// Hand-written records may all repeat the dosing interval in ii; that is no
+// count, even where it would fit as one.
+static bool etTransInfIiRepeated(const std::vector<int>& rows,
+                                 const std::vector<int>& outPre,
+                                 const std::vector<int>& evid,
+                                 const std::vector<double>& ii) {
+  double first = ii[outPre[rows[0]]];
+  if (evid[outPre[rows[0]]] % 100 != 1 || !(first > 0.0)) return false;
+  return std::all_of(rows.begin(), rows.end(), [&](int r) {
+    return ii[outPre[r]] == first;
+  });
+}
+
+// Counts that do not fit are intervals when every stop repeats one.
 static bool etTransInfCountIsInterval(const std::vector<int>& rows, int nOut,
                                       const std::vector<int>& outPre,
                                       const std::vector<int>& id,
@@ -1567,9 +1580,9 @@ static bool etTransInfCountIsInterval(const std::vector<int>& rows, int nOut,
     if (amt[outPre[r]] > 0) intervals.insert(ii[outPre[r]]);
   }
   for (int r : rows) {
-    if (amt[outPre[r]] < 0 && intervals.count(ii[outPre[r]])) return true;
+    if (amt[outPre[r]] < 0 && !intervals.count(ii[outPre[r]])) return false;
   }
-  return false;
+  return true;
 }
 
 // The source compartment of a group of tangent copies of a fixed infusion
@@ -1655,8 +1668,8 @@ static void etTransInfWriteCounts(const std::vector<int>& rows,
 }
 
 // Pair a group by the counts its stops carry, or as the infusions it was
-// copied from.  True when it has counts that do not fit.
-static bool etTransInfPairCounted(const std::vector<int>& rows, int nOut,
+// copied from.  infCountBad when it has counts that do not fit.
+static etTransInfCountState etTransInfPairCounted(const std::vector<int>& rows, int nOut,
                                   const std::vector<int>& isClassic,
                                   const std::vector<int>& outPre,
                                   const std::vector<int>& id,
@@ -1666,19 +1679,31 @@ static bool etTransInfPairCounted(const std::vector<int>& rows, int nOut,
                                   std::vector<int>& mate,
                                   std::vector<int>& known) {
   std::vector<std::pair<int,int>> found;
+  if (etTransInfIiRepeated(rows, outPre, evid, ii)) return infCountNone;
   etTransInfCountState state = etTransInfReadCounts(rows, isClassic, outPre, amt, ii, found);
   if (state == infCountBad) {
-    return !etTransInfCountIsInterval(rows, nOut, outPre, id, amt, ii);
+    return etTransInfCountIsInterval(rows, nOut, outPre, id, amt, ii) ? infCountNone : infCountBad;
   }
   if (state == infCountNone &&
       !etTransInfPairLikeSource(rows, nOut, isClassic, outPre, id, evid, amt, ii, found)) {
-    return false;
+    return infCountNone;
   }
   for (const auto& pr : found) {
     mate[pr.first] = pr.second; mate[pr.second] = pr.first;
     known[pr.first] = known[pr.second] = 1;
   }
-  return false;
+  return state;
+}
+
+// Clear the counts of a group that no longer needs its pairs recorded
+static void etTransInfClearCounts(const std::vector<int>& rows,
+                                  const std::vector<int>& outPre,
+                                  const std::vector<double>& amt,
+                                  const std::vector<double>& ii,
+                                  std::vector<std::pair<int,double>>& newIi) {
+  for (int r : rows) {
+    if (amt[outPre[r]] < 0 && ii[outPre[r]] > 0.0) newIi.emplace_back(outPre[r], 0.0);
+  }
 }
 
 // Append a group's known pairs, as 1-based output rows
@@ -1727,13 +1752,15 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
     size_t gEnd = g + 1;
     while (gEnd < seed.size() && key(seed[gEnd]) == key(seed[g])) gEnd++;
     etTransInfGroupRows(rows, seed[g], nOut, outPre, id, evid, amt);
-    if (etTransInfPairCounted(rows, nOut, isClassic, outPre, id, evid, amt, ii, mate, known)) {
-      badCount = true;
-    }
+    etTransInfCountState counted =
+      etTransInfPairCounted(rows, nOut, isClassic, outPre, id, evid, amt, ii, mate, known);
+    if (counted == infCountBad) badCount = true;
     etTransInfPairClassic(rows, isClassic, outPre, amt, mate, known);
     if (etTransInfGroupMispaired(rows, mate, known, outPre, amt)) {
       etTransInfWriteCounts(rows, mate, outPre, amt, ii, newIi);
       etTransInfRecordPairs(rows, mate, known, outPre, amt, ret);
+    } else if (counted != infCountNone) {
+      etTransInfClearCounts(rows, outPre, amt, ii, newIi);
     }
     for (int r : rows) { mate[r] = -1; known[r] = 0; }
     g = gEnd;
