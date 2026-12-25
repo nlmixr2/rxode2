@@ -121,4 +121,23 @@ rxTest({
       expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
     }
   })
+
+  test_that("an eta in a lag of exactly one interval: an infusion starts at the steady-state record itself", {
+    .b <- paste0(.tjOne, .tjF, "\nalag(cent) <- 6 * exp(eta.lag - 0.1)")
+    .e <- .tjEv(
+      et(amt = 50, cmt = "cent") |> et(time = 8, amt = 50, rate = 15, cmt = "cent", ii = 6, ss = 1),
+      8 + .tjObs
+    )
+    .r <- .tjBoth(
+      .b,
+      c("eta.cl", "eta.lag"),
+      c("tcl", "tF", "eta.cl", "eta.lag"),
+      .e,
+      8 + .tjObs,
+      fd = TRUE,
+      fwd2 = FALSE
+    )
+    expect_equal(as.integer(.r$ok), 1L)
+    expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+  })
 })

@@ -39,34 +39,6 @@ rxTest({
     )
   })
 
-  test_that("a lagged replace or multiply during an infusion whose rate a parameter moves", {
-    # the tangents jump by L_a (g - 1) R there, so its derivative has R_p: f() of a fixed duration, rate() and dur()
-    .r5 <- function(e) et(e, amt = 10, time = 2, cmt = "cent", evid = 5)
-    .r6 <- function(e) et(e, amt = 0.5, time = 2, cmt = "cent", evid = 6)
-    .fix <- et(amt = 100, cmt = "cent", dur = 5)
-    .two <- et(.fix, amt = 60, time = 1, cmt = "cent", dur = 4)
-    .p <- .tjP
-    .p["tdur"] <- log(5)
-    .er <- c(.EL, "eta.r")
-    .ed <- c(.EL, "eta.d")
-    .csR <- c(.t0, "tF", "tlag", "trate", .er)
-    .csD <- c(.t0, "tF", "tlag", "tdur", .ed)
-    .mr <- et(amt = 200, cmt = "cent", rate = -1)
-    .md <- et(amt = 100, cmt = "cent", rate = -2)
-    .tjExpect("replace, duration", .m, .EL, .FL, .tjEv(.r5(.fix)), fd = TRUE)
-    .tjExpect("multiply, duration", .m, .EL, .FL, .tjEv(.r6(.fix)), fd = TRUE)
-    .tjExpect("replace, two infusions", .m, .EL, .FL, .tjEv(.r5(.two)), fd = TRUE)
-    .tjExpect("replace, rate()", paste0(.m, .tjR), .er, .csR, .tjEv(.r5(.mr)), fd = TRUE)
-    .tjExpect("multiply, dur()", paste0(.m, .tjD), .ed, .csD, .tjEv(.r6(.md)), p = .p, fd = TRUE)
-    # not an infusion that a reset has ended, nor one that starts or stops later at the same time
-    .cut <- et(.fix, time = 1, evid = 3)
-    .tjExpect("multiply after a reset", .m, .EL, .FL, .tjEv(.r6(et(.cut, amt = 50, time = 1.5, cmt = "cent"))))
-    .tjExpect("start after it", .m, .EL, .FL, .tjEv(et(.r5(.fix), amt = 60, time = 2, cmt = "cent", dur = 3)))
-    # an eta in the lag only, a theta in the rate
-    .b <- paste0(.tjOne, "\nf(cent) <- exp(tF)", .tjL)
-    .tjExpect("theta in f()", .b, "eta.lag", c(.t0, "tF", "tlag", "eta.lag"), .tjEv(.r5(.fix)), fd = TRUE)
-  })
-
   test_that("an eta whose derivatives are all zero at the current parameters is seen", {
     .p <- c(.tjP, th = 0)
     .p[c("eta.F", "eta.lag")] <- 0

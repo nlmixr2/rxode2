@@ -132,4 +132,24 @@ rxTest({
       suppressWarnings(.drExpect(.txt, .e, c(tcl = -1, tF = -0.3, tlag = -0.7)))
     }
   })
+
+  test_that("the delayed arrival of a lagged replace or multiply moves with its lag", {
+    .txt <- "d/dt(cent) <- -exp(tcl)*cent - 0.2*delay(cent, 1.3)
+      alag(cent) <- exp(tlag)"
+    for (.v in list(c(5, 30), c(6, 0.5))) {
+      .e <- et(amt = 100, cmt = "cent") |>
+        et(time = 3, evid = .v[1], amt = .v[2], cmt = "cent") |>
+        et(.drObs)
+      .drExpect(.txt, .e, c(tcl = -1, tlag = -0.7), c("dop853s", "ros4s", "abs", "cvodesadj"))
+    }
+  })
+
+  test_that("an observation before a dose and a reset of one later time", {
+    .e <- et(6) |>
+      et(time = 6, amt = 92, cmt = "cent", rate = 40, ii = 4, ss = 1) |>
+      et(time = 7, amt = 27, cmt = "cent") |>
+      et(time = 7, evid = 3) |>
+      et(9)
+    .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
+  })
 })
