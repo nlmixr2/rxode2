@@ -40,7 +40,7 @@ static inline int calcGpuSafe(void) {
 static inline int calcRecLag(void) {
   if (tb.lagTime) return 1;
   for (int i = 0; i < NV; i++) {
-    if (tb.lag[i] != 0 && (tb.lh[i] <= 0 || tb.lh[i] == isLHSparam)) return 1;
+    if (tb.lag[i] != 0 && tb.lag[i] != RX_LAG_SLOPE && (tb.lh[i] <= 0 || tb.lh[i] == isLHSparam)) return 1;
   }
   return 0;
 }
