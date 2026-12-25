@@ -42,14 +42,11 @@ rxTest({
     .tjExpect("no lag", paste0(.tjOne, .ft), .E, c(.t0, "tF", .E), .mix, fd = TRUE)
     .cs <- c("tcl", "tF", "tlag")
     .m1 <- rxode2(paste0(.tjOne, .ft, .tjL))
-    .y <- function(n, d) {
-      .p <- .tjP
-      .p[n] <- .p[n] + d
-      .s <- .tjSolve(.m1, .p, .mix)
+    .y <- function(p) {
+      .s <- .tjSolve(.m1, p, .mix)
       sum(.s$cent[.s$time %in% .tjObs])
     }
-    .h <- 2e-3
-    .fd <- vapply(.cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
+    .fd <- .adjFdOf(.y, .tjP, .cs, 2e-3)
     .ev <- .mix
     .ev$id <- 1L
     for (.me in c("liblsodaadj", "dop853s")) {

@@ -1646,11 +1646,6 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
 }
 
 extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
-// the record whose value a dose in place reads: its own, else (no value, or another subject's covariates) the first at
-// its time
-static inline int rxCovOwnRec(rx_solving_options_ind *ind, rx_solving_options_ind *s, const double *y, int m0) {
-  return s == ind && !rxIsNA(y[ind->ix[ind->idx]]) ? ind->ix[ind->idx] : m0;
-}
 // whether the value just to the right of a record is `own`: the last one at its time, and for nocb / midpoint the next
 static inline bool rxCovSameRight(int interp, double own, double last, double next) {
   return last == own && ((interp != 2 && interp != 3) || next == own);
@@ -1665,14 +1660,14 @@ static bool rxCovSmoothAround(int interp, const double *y, const double *at, int
   const double sr = r == m1 ? 0.0 : (y[r] - y[m0]) / (at[r] - at[m1]);
   return fabs(sl - sr) <= 1e-9 * (fabs(sl) + fabs(sr));
 }
-// Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its slope
-// (a
-// linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its right,
-// as rxCovSlopeOwn() does: there only a value that jumps just after the record (nocb, midpoint) is not smooth
+// Whether covariate k is smooth in time at t: false at a record that changes its value (a step covariate) or its
+// slope (a linear one; pchip: its second derivative).  A dose with a lag of 0 sits at its own record and is read to its
+// right, as rxCovSlopeLinear() does: there only a value that jumps just after the record is not smooth
 static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_options_ind *ind) {
   if (interp == 4) return true;
-  rx_solving_options_ind *s = (rx->sample && rx->par_sample[rx->op->par_cov[k]-1] == 1) ? rxCovSampleInd(ind, rx, k)
-      : ind;
+  RxSaveWh _saveWh(ind);
+  const rxCovAt at = rxCovWhere(rxCovCallAt(t, rx, ind, ind->idx, true), k, interp);   // (as a dose reads it at t)
+  rx_solving_options_ind *s = at.of;
   const int n = s->n_all_times_orig;
   const double *y = s->cov_ptr + (size_t)n * k, tol = 1e-10 * (1.0 + fabs(t));
   int l = -1, m0 = -1, m1 = -1, r = -1;   // the last value before t, the first and last at t, the first after it
@@ -1686,7 +1681,7 @@ static bool rxCovSmooth(double t, int k, int interp, rx_solve *rx, rx_solving_op
   if (r < 0) r = m1;
   // the record in place: smooth unless the value just to its right is not the one it reads (its own)
   if (ind->idx >= 0 && ind->idx < ind->n_all_times && isSameTime(t, getAllTimes(ind, ind->ix[ind->idx]))) {
-    return rxCovSameRight(interp, y[rxCovOwnRec(ind, s, y, m0)], y[m1], y[r]);
+    return rxIsSplineInterp(interp) || rxCovSameRight(interp, rxCovValue(at, k, interp, rx->op), y[m1], y[r]);
   }
   return rxCovSmoothAround(interp, y, s->all_times, l, m0, m1, r);
 }

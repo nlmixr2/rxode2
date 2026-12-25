@@ -16,13 +16,7 @@ rxTest({
     .ev$id <- 1L
     .g <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .p, .cs, list(list(matrix(1, length(.o), 1)))), .ctl))
     .m <- rxode2(.txt)
-    .y <- function(n, d) {
-      .q <- .p
-      .q[n] <- .q[n] + d
-      sum(as.data.frame(do.call(rxSolve, c(list(.m, .q, .ev), .ctl)))$cent)
-    }
-    .h <- 1e-3
-    .fd <- vapply(.cs, function(n) (.y(n, -2 * .h) - 8 * .y(n, -.h) + 8 * .y(n, .h) - .y(n, 2 * .h)) / (12 * .h), 0)
+    .fd <- .adjFdOf(function(q) sum(as.data.frame(do.call(rxSolve, c(list(.m, q, .ev), .ctl)))$cent), .p, .cs)
     list(ok = as.integer(.g$ok), err = max(abs(.g$grad[[1]][1, ] - .fd)) / max(abs(.fd)))
   }
 

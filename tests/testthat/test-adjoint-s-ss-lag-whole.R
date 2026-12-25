@@ -35,11 +35,7 @@ rxTest({
           maxSS = 500
         )
         for (.n in names(p)) {
-          .d <- function(h) {
-            p[.n] <- p[.n] + h
-            p
-          }
-          .fd <- (8 * (.y(.d(1e-3)) - .y(.d(-1e-3))) - (.y(.d(2e-3)) - .y(.d(-2e-3)))) / 12e-3
+          .fd <- .adjFdOf(.y, p, .n)
           expect_lt(max(abs(.a[[paste0("rx__sens_cen_BY_", .n, "__")]] - .fd)), 1e-5, label = paste(.me, .n))
         }
       }

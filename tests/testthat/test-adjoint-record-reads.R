@@ -11,18 +11,7 @@ rxTest({
     }
     set.seed(11)
     .w <- matrix(stats::rnorm(length(.y(p))), nrow(.y(p)))
-    .fd <- vapply(
-      names(p),
-      function(n) {
-        .f <- function(d) {
-          q <- p
-          q[n] <- q[n] + d
-          sum(.w * .y(q))
-        }
-        (-.f(2 * h) + 8 * .f(h) - 8 * .f(-h) + .f(-2 * h)) / (12 * h)
-      },
-      numeric(1)
-    )
+    .fd <- .adjFdOf(function(q) sum(.w * .y(q)), p, h = h)
     .r <- do.call(rxSolveAdjointSeeded, c(list(txt, ev, p, names(p), list(list(.w)), method = method), .tol, list(...)))
     expect_equal(.r$ok, 1L)
     expect_equal(unname(.r$grad[[1]][1, ]), unname(.fd), tolerance = 1e-5, info = paste(method, txt))

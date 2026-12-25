@@ -46,3 +46,54 @@
   }
   .a
 }
+
+# The central difference (order h^4) of y(p), a number or vector, for each parameter in `cs`
+.adjFdOf <- function(y, p, cs = names(p), h = 1e-3) {
+  .at <- function(n, d) {
+    p[n] <- p[n] + d
+    y(p)
+  }
+  sapply(cs, function(n) (8 * (.at(n, h) - .at(n, -h)) - (.at(n, 2 * h) - .at(n, -2 * h))) / (12 * h))
+}
+
+# adjoint (and `fwd`: forward) sensitivities against differences of the solve
+.adjExpect <- function(
+  txt,
+  ev,
+  p,
+  me = c("liblsodaadj", "dop853s", "ros4s", "radauiia5s"),
+  fwd = FALSE,
+  tol = 1e-6,
+  ...
+) {
+  .ref <- .adjFd(txt, ev, p, ...)
+  .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
+  .chk <- function(a, nm) {
+    for (.n in names(.ref)) {
+      expect_lt(max(abs(a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(nm, .n))
+    }
+  }
+  for (.m in me) {
+    .chk(
+      rxSolveAdjointRk4(
+        txt,
+        ev,
+        params = p,
+        calcSens = names(p),
+        method = .m,
+        atol = 1e-10 * max(1, .sc / 100),
+        rtol = 1e-10,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12,
+        maxSS = 50000,
+        maxsteps = 500000L,
+        hmin = if (.m == "rk4s") 0.001 else 0,
+        ...
+      ),
+      .m
+    )
+  }
+  if (fwd) {
+    .chk(.adjFdSolve(rxode2(txt, calcSens = names(p)), ev, p, ...), "forward")
+  }
+}

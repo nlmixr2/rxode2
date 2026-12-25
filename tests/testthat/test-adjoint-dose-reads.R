@@ -3,38 +3,6 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
   .drM <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")
-  # adjoint (and `fwd`: forward) sensitivities against differences of the solve
-  .drExpect <- function(txt, ev, p, me = .drM, fwd = FALSE, tol = 1e-6, ...) {
-    .ref <- .adjFd(txt, ev, p, ...)
-    .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    .chk <- function(a, nm) {
-      for (.n in names(.ref)) {
-        expect_lt(max(abs(a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(nm, .n))
-      }
-    }
-    for (.m in me) {
-      .chk(
-        rxSolveAdjointRk4(
-          txt,
-          ev,
-          params = p,
-          calcSens = names(p),
-          method = .m,
-          atol = 1e-10 * max(1, .sc / 100),
-          rtol = 1e-10,
-          ssAtol = 1e-12,
-          ssRtol = 1e-12,
-          maxSS = 5000,
-          maxsteps = 500000L,
-          ...
-        ),
-        .m
-      )
-    }
-    if (fwd) {
-      .chk(.adjFdSolve(rxode2(txt, calcSens = names(p)), ev, p, ...), "forward")
-    }
-  }
   .drObs <- c(1, 2.5, 3.4, 5, 8)
   .drEl <- "d/dt(cent) <- -exp(tcl)*cent\n"
 
@@ -69,7 +37,7 @@ rxTest({
       et(time = 1, evid = 2, cmt = "-cent") |>
       et(time = 1.5, amt = 30, evid = 7, cmt = "cent") |>
       et(c(1.2, 2.5, 4, 6))
-    .drExpect(.txt, .e, c(tka = 0.2, tcl = -1, tlag = -0.7))
+    .adjExpect(.txt, .e, c(tka = 0.2, tcl = -1, tlag = -0.7))
   })
 
   test_that("doses and observations of one time read their own covariates and dose history", {
@@ -97,16 +65,16 @@ rxTest({
     .p <- c(tcl = -1, tF = -0.3)
     for (.e in .L) {
       .f <- "f(cent) <- exp(tF*WT)"
-      .drExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
-      .drExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+      .adjExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
+      .adjExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
       .f <- "f(cent) <- exp(tF)*(1 + 0.1*tad())"
-      .drExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
-      .drExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+      .adjExpect(paste0(.drEl, .f), .e, .p, c(.drM, "abs", "cvodesadj"), covsInterpolation = "locf")
+      .adjExpect(paste0(.de, .f), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
     }
     # an infusion next to a bolus, with delay()
     .e <- .L[[1]]
     .e$dur <- ifelse(.e$amt == 40, 1, 0)
-    .drExpect(paste0(.de, "f(cent) <- exp(tF*WT)"), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
+    .adjExpect(paste0(.de, "f(cent) <- exp(tF*WT)"), .e, .p, c("dop853s", "ros4s"), covsInterpolation = "locf")
   })
 
   test_that("a compartment switched off before the start of a lagged steady-state infusion", {
@@ -114,22 +82,24 @@ rxTest({
     .p <- c(tcl = -1, tlag = -0.5, tF = -0.3)
     .o <- function(e) e |> et(time = 5.2, evid = 2, cmt = "-cent") |> et(c(1, 5.1, 5.7, 6.33, 7, 8.2, 9.1, 12.3))
     .e <- function(...) .o(et(time = 5, amt = 81, cmt = "cent", ii = 4, ss = 1, ...))
-    .drExpect(paste0(.b, "rate(cent) <- exp(trate)"), .e(rate = -1), c(.p, trate = 3.4), .drM[1:2], fwd = TRUE)
-    .drExpect(paste0(.b, "dur(cent) <- exp(tdur)"), .e(rate = -2), c(.p, tdur = 1.8), .drM[1:2], fwd = TRUE)
-    .drExpect(.b, .e(rate = 30), .p, .drM[1:2], fwd = TRUE)
-    .drExpect(.b, .e(dur = 6), .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "rate(cent) <- exp(trate)"), .e(rate = -1), c(.p, trate = 3.4), .drM[1:2], fwd = TRUE)
+    .adjExpect(paste0(.b, "dur(cent) <- exp(tdur)"), .e(rate = -2), c(.p, tdur = 1.8), .drM[1:2], fwd = TRUE)
+    .adjExpect(.b, .e(rate = 30), .p, .drM[1:2], fwd = TRUE)
+    .adjExpect(.b, .e(dur = 6), .p, .drM[1:2], fwd = TRUE)
   })
 
-  test_that("the f() of a lagged steady-state infusion is read with the dose history before it", {
+  test_that("the f() of a lagged steady-state dose is read with the dose history of the solve", {
     .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)
       f(cent) <- exp(tF)*(1 + 0.1*tad())
       alag(cent) <- exp(tlag)"
-    for (.a in list(list(dur = 2), list(dur = 6), list(dur = 4), list(rate = 11))) {
+    # (the bolus after the first one has itself in the history)
+    for (.a in list(list(dur = 2), list(dur = 6), list(dur = 4), list(rate = 11), list(), list(ss = 2))) {
+      .a <- modifyList(list(ss = 1), .a)
       .e <- et(time = 3, amt = 78, cmt = "cent") |>
-        (\(e) do.call(et, c(list(e, time = 4, amt = 22, cmt = "cent", ii = 4, ss = 1), .a)))() |>
+        (\(e) do.call(et, c(list(e, time = 4, amt = 22, cmt = "cent", ii = 4), .a)))() |>
         et(c(1, 3.4, 4.3, 5.1, 6.33, 7.2, 8.2, 9.1, 12.3))
       # (the solve warns that the steady state did not converge)
-      suppressWarnings(.drExpect(.txt, .e, c(tcl = -1, tF = -0.3, tlag = -0.7)))
+      suppressWarnings(.adjExpect(.txt, .e, c(tcl = -1, tF = -0.3, tlag = -0.7)))
     }
   })
 
@@ -144,7 +114,7 @@ rxTest({
         cmt = "cent"
       )
       .e <- .e[order(.e$time), ]
-      .drExpect(.txt, .e, c(tcl = -1, tlag = -0.7), c("dop853s", "ros4s", "abs", "cvodesadj"))
+      .adjExpect(.txt, .e, c(tcl = -1, tlag = -0.7), c("dop853s", "ros4s", "abs", "cvodesadj"))
     }
   })
 
@@ -155,7 +125,7 @@ rxTest({
       et(time = 7, evid = 3) |>
       et(9)
     suppressWarnings(
-      .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
+      .adjExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
     )
     # a reset right after a steady-state dose: nothing is integrated in between
     .e <- et(1) |>
@@ -163,7 +133,7 @@ rxTest({
       et(time = 1.5, evid = 3) |>
       et(3)
     suppressWarnings(
-      .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
+      .adjExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
     )
   })
 })

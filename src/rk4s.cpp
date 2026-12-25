@@ -9983,8 +9983,10 @@ struct rxAdjPerRec {
   void pass(rx_solving_options_ind *ind, const rxAdjRecList &jl, const rk4s_rec &rec, int nBase, const rxAdjPer::Ev &v,
             Ev &e, std::vector<double> &y, Eng &&E) {
     rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
-    if (v.sw == 0 && v.c >= 0 && v.c < nBase)
+    if (v.sw == 0 && v.c >= 0 && v.c < nBase) {
+      const rxAdjHistAt hs(ind, jl.history(per.hist));
       y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
+    }
     rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
     if (v.e < 0 || jl.L.nP == 0) return;
     jl.perJump(v.e, e.z.data());

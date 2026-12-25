@@ -250,6 +250,7 @@ struct rxAdjHit {
   double t, rate, after; // when it was applied, the rate running there before it, and after it
   int push0, push1;      // the doses pushed before it, and at the end of its steady state (-1: it has none)
   int hist;              // the dose history its f(), rate() and dur() are read with (rxAdjLog::hist, -1: not kept)
+  int ssHist;            // the same of the boluses of its steady state, which have themselves in it (-1: none)
   rxSsApplied ss;
   std::vector<int> more; // the raw records of the boluses that a steady state gives with it (splitBolus())
 };
@@ -269,6 +270,7 @@ struct rxAdjLog : rxApplied {
     if (ss != NULL) {
       if (h.empty()) return;
       h.back().push1 = ind->extraDoseN[0]; h.back().ss = *ss;
+      h.back().ssHist = static_cast<rxAdjLog *>(log)->hist.keep(ind);
       rxMemAssign(adjointSweep, h.back().more, ss->more, ss->more + ss->nMore);
       return;
     }
@@ -277,7 +279,7 @@ struct rxAdjLog : rxApplied {
     int wh, c = -1, wh100, whI, wh0;
     if (ev != 3) getWh(ev, &wh, &c, &wh100, &whI, &wh0);
     const double rate = rateAt(ind, c);
-    h.push_back({raw, c, t, rate, rate, ind->extraDoseN[0], -1, static_cast<rxAdjLog *>(log)->keep(ind), {}, {}});
+    h.push_back({raw, c, t, rate, rate, ind->extraDoseN[0], -1, static_cast<rxAdjLog *>(log)->keep(ind), -1, {}, {}});
   }
   // on while one subject is solved, or until end(); a solve inside it can have a log of its own
   struct On {
@@ -326,6 +328,7 @@ struct rxAdjPer {
   struct Ev { double at; int sw, c, raw; bool end; int e; };   // (e: its entry in rxAdjRecList::R, -1: none)
   // the flag of its record, the place of that, the compartment, the infusion (win: in W)
   int wh0 = 0, rec = -1, c = -1, kind = -1, win = -1;
+  int hist = -1;                               // the dose history that its boluses are read with (rxAdjHit::ssHist)
   double ii = 0.0, rate = 0.0, h0 = 0.0;       // the interval; the rate of one infusion; the time of the record
   int n0 = 0, nSh = 0;                         // the infusions that run at its start and at its end; in f of the shift
   double at0 = 0.0;                            // the time in the interval at which a dose lands
@@ -337,7 +340,8 @@ struct rxAdjPer {
   // h: a steady-state dose into c in place i, of this kind (-1: a bolus).  stopNow: when an infusion of the regimen
   // ends
   // at the time of the record, the solve does that after it (else that end is in the state the record leaves)
-  rxAdjPer(const rxAdjHit &h, int i, int c_, int kind_, int w, bool stopNow) : wh0(w), rec(i), c(c_), kind(kind_) {
+  rxAdjPer(const rxAdjHit &h, int i, int c_, int kind_, int w, bool stopNow) : wh0(w), rec(i), c(c_), kind(kind_),
+    hist(h.ssHist) {
     lagged = wh0 == EVID0_SS0 || wh0 == EVID0_SS20;
     whole = !lagged;
     if (kind >= 0) { rate = h.ss.rateOn; n0 = 1; }
@@ -416,7 +420,7 @@ struct rxAdjRecList {
     lag.row.clear(); lag.etaClock = false;
   }
   bool takes(int i) const { return i >= 0 && i < (int)R.size() && R[i].c >= 0 && (winOk || R[i].per); }
-  const double *history(int h) const { return log->hist.at(h); }
+  const double *history(int h) const { return h < 0 ? NULL : log->hist.at(h); }
   const double *historyOf(int i) const { return i < (int)R.size() ? history(R[i].hist) : NULL; }   // (of entry i)
 
   // ---- the records ----
@@ -519,9 +523,9 @@ struct rxAdjRecList {
     }
     for (rxAdjPer::Ev &v : Q->ev) {
       rxAdjRec e;
-      e.per = true; e.c = v.c; e.t = R[i].t; e.src = R[i].src; e.sw = v.sw;   // (a bolus: with itself in the history)
+      e.per = true; e.c = v.c; e.t = R[i].t; e.src = R[i].src; e.sw = v.sw;
       if (v.sw != 0) e.win = Q->win;
-      else e.b = getDose(ind, v.raw);
+      else { e.b = getDose(ind, v.raw); e.hist = Q->hist; }
       v.e = (int)R.size(); R.push_back(e);
     }
     shiftOf(h, i, *Q);
@@ -545,7 +549,7 @@ struct rxAdjRecList {
   }
   // the intervals of the steady states of a solve (also of one without a modifier)
   void periods(const rxAdjLog &log) {
-    P.clear();
+    P.clear(); this->log = &log;
     if (log.of != ind) return;
     for (const rxAdjHit &h : log.hits) {
       if (h.push1 < 0 || h.raw < 0 || h.c < 0) continue;
@@ -704,8 +708,7 @@ struct rxAdjRecList {
   // main = false: only the intervals of the steady states are entries, the engine has its own terms for the records
   void build(const rxAdjLog &log_, int eff, bool main = true) {
     const int n = ind->n_all_times;
-    log = &log_;
-    periods(*log);
+    periods(log_);
     winOk = log->of == ind && !log->missed; copies = false;
     bad = winOk ? NULL : "the doses this solve applied were not recorded";
     rxMemAssign(adjointSweep, R, n + ind->extraDoseN[0], rxAdjRec());
@@ -755,12 +758,16 @@ struct rxAdjRecList {
   // and moves with the dose times that it reads alone
   // (i: the record its modifiers are read at, hist: the dose history, t: when the dose lands)
   template <class E> bool landRows(E &eng, int i, int hist, double t, int c, const double *l, std::vector<double> &D,
-                                   bool land, double tRead) {
+                                   bool land, double tRead, bool own = false) {
     if (!(op->adjoint & 32) && op->ncov <= 0) return false;
     const int np = L.np, nT = c < L.ns ? L.nP : 0;
     const double *lc = l + (size_t)c * np, *q = eng.tab(i, t, tRead, history(hist)), *r = rxAdjTimeF(op, q, c);
     const double *set = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
     if (!land && set == NULL) return false;
+    if (own) {   // (it reads the time of its own record, which no lag moves)
+      if ((int)r[0] & 8) why = "a steady-state bolus whose f() reads the time of another dose, which alag() moves";
+      return false;
+    }
     std::vector<double> A(ym.begin(), ym.begin() + nBase), row;
     const bool past = r != NULL && ((int)r[0] & 2);
     if (set != NULL) rxMemAssign(adjointSweep, row, set, set + (nT > 0 ? 2 + np : 1));
@@ -813,7 +820,7 @@ struct rxAdjRecList {
     if (!lagF || r.b == 0.0) return;
     eng.after(i, ym);
     std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
-    if (landRows(eng, r.src, r.hist, r.t, r.c, l, atLand, !r.per, r.t)) r.D.swap(atLand);
+    if (landRows(eng, r.src, r.hist, r.t, r.c, l, atLand, !r.per, r.t, r.per && r.sw == 0)) r.D.swap(atLand);
   }
   template <class E> void read(E &eng) {
     // (a companion has the f() rows only when a parameter is in f(); one that reads time moves with a lag without them)
