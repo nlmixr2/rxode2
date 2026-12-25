@@ -10002,6 +10002,7 @@ void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_opti
 // est's inner solve asks for this solve's accepted steps when the adjoint's gradient will reverse them.  A subject with
 // a steady-state, reset or compartment-off record keeps none: its reversal solves its own intervals.  Replace and
 // multiply records are kept (the replay compares each interval's start state)
+extern double rxHmaxUserG;   // (rxData.cpp)
 static bool rxStepRecEvents(rx_solving_options_ind *ind) {
   for (int i = 0; i < ind->n_all_times; ++i) {
     const int ev = getEvid(ind, ind->ix[i]);
@@ -10016,7 +10017,7 @@ static void rxStepRecOpen(rx_solve *rx, const rx_solving_options *op, rx_solving
   const int nq = rxStepRecWant();
   if (method == RX_STEP_REC_DOP853 && op->stiff != 0) return;   // (ind_dop0() also runs other methods)
   // (dense steps do not end at the observations; ros4 has no hmax, which the reversal's own solve respects)
-  if (method == RX_STEP_REC_ROS4 && (op->useDense || rxIndHmax(ind) > 0.0)) return;
+  if (method == RX_STEP_REC_ROS4 && (op->useDense || rxHmaxUserG > 0.0)) return;
   if (nq <= 0 || op->stiff2 > 0 || op->hasDelay || rxTteN() + rxCrossN() > 0 ||   // (rewound sub-intervals)
       nq > eff - op->numLin - op->numLinSens - op->numLinCarry || !rxStepRecEvents(ind)) return;
   std::vector<double> key;

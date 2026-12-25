@@ -8681,7 +8681,7 @@ static inline bool rks_plain_solve(const rksTableau &T, rx_solving_options_ind *
   if (T.plainRec == RX_STEP_REC_ROS4) {
     int istate = 1;
     double dt0 = keep.first(0.0, op, ind, neq, nAll, dydt, xp, yp);
-    rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &xp, xout, &dt0, rxIndHmax(ind), &istate, op, ind);
+    rxRos4Interval(neq, dydt, rk4sPlainJacFor(dydt, op, nAll), yp, &xp, xout, &dt0, rxHmaxUserG, &istate, op, ind);
     if (istate > 0) keep.solved(dt0);
     return istate > 0;
   }
