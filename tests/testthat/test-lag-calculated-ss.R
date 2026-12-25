@@ -22,11 +22,25 @@ rxTest({
           CMT = 1,
           WT = c(70, 75, 80, 85)
         )
-        r <- rxSolve(m, d, returnType = "data.frame", covsInterpolation = "locf")
-        r0 <- rxSolve(m, transform(d, II = 0, SS = 0), returnType = "data.frame", covsInterpolation = "locf")
+        # the dose rows are kept: the interval after the dose is the one a
+        # cleared previous value changes; dop853 restarts at each record
+        solve <- function(d) {
+          r <- rxSolve(
+            m,
+            d,
+            returnType = "data.frame",
+            covsInterpolation = "locf",
+            addDosing = TRUE,
+            method = "dop853"
+          )
+          r[match(d$TIME, r$time), ]
+        }
+        r <- solve(d)
+        r0 <- solve(transform(d, II = 0, SS = 0))
         expect_equal(r$l2, r0$l2)
         # b has no dose: what it gains between records is l2 only
         expect_equal(diff(r$b), diff(r0$b), tolerance = 1e-6)
+        expect_equal(r$b[3] - r$b[2], 70, tolerance = 1e-6)
       }
     }
   })
