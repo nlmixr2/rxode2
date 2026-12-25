@@ -374,7 +374,7 @@ static int cvB_bwdTo(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
 }
 
 // Solve one subject: forward primal + record history, then backward per (obs, k).
-// The factor of a multiply just applied at t (among the events ev from n0 on), as the solve read it: with this record in
+// The factor of a multiply just applied at t (among the events ev from n0 on), as the solve read it: with this record
 // in the dose history.  fm: the right-hand side before a replace (factor 0) or multiply, times it (NULL: not kept)
 template <class Ev> static void cvMultFactor(rx_solving_options_ind *ind, std::vector<Ev> &ev, size_t n0, double *fm,
                                              double t, double *y) {
