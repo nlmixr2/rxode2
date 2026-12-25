@@ -3027,7 +3027,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         const int sN = Tss.s;
         rxMemAssign(adjointSweep, xssP, lsIc.ssN * (size_t)sN * sp.nJ, 0.0);
         for (size_t n = 0; n < lsIc.ssN; ++n) for (int i = 0; i < sN; ++i) {
-          sp.eval(lsSsRec.t0[n] + Tss.c[i] * lsSsRec.h[n], &lsSsRec.a[(n * sN + i) * nBase]);
+          sp.eval(rksStageT(Tss, ind, lsSsRec.t0[n], Tss.c[i], lsSsRec.h[n]), &lsSsRec.a[(n * sN + i) * nBase]);
           std::copy(sp.J(), sp.J() + sp.nJ, xssP.begin() + (n * sN + i) * (size_t)sp.nJ);
         }
       }
@@ -4032,7 +4032,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         {
           rk4sNewindScope _ni(ind, Q.rec);
           for (size_t q = 0; q < N; ++q) for (int i = 0; i < s; ++i) {
-            sp.eval(Q.rec.t0[q] + Q.tab.c[i] * Q.rec.h[q], &Q.rec.a[(q * s + i) * (size_t)nBase]);
+            sp.eval(rksStageT(Q.tab, ind, Q.rec.t0[q], Q.tab.c[i], Q.rec.h[q]), &Q.rec.a[(q * s + i) * (size_t)nBase]);
             std::copy(sp.J(), sp.J() + ssPper, Q.pc.begin() + (q * s + i) * ssPper);
           }
         }

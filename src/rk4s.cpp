@@ -8063,13 +8063,25 @@ struct rxAdjCovStepScope {
   ~rxAdjCovStepScope() { rxAdjCovStep(prev[0], prev[1], NULL); }
 };
 
+// Stage time of a step [t0, t0 + h]: a stage at either end is read just inside the step (within rounding of the end:
+// two units in the last place before it, t0 + h may pass the interval's end by one), so a right-hand side that switches at a step boundary
+// ((t > 1)) is read from the step's side.  Not for the plain solvers' recorded steps (they keep their times) or delay()
+// histories (rk4sDydtSided)
+static inline double rksStageT(const rksTableau &T, const rx_solving_options_ind *ind, double t0, double c, double h) {
+  const double t = t0 + c*h, t1 = t0 + h;
+  if (ind->delayHistOn || T.plain) return t;
+  if (c == 0.0) return std::nextafter(t0, t1);
+  const bool end = std::fabs(t - t1) <= 4.0 * DBL_EPSILON * std::fabs(t1);
+  return end ? std::nextafter(std::nextafter(t1, t0), t0) : t;
+}
+
 // One explicit-RK step over [t, t+dt] for the tableau `T`.  dydt READS/WRITES
 // the FULL state (all `nAll` = neqOde entries), so the stage/derivative buffers
 // MUST be nAll wide; we only RECORD the first `nRec` (base) states of each stage.
 // In adjoint mode the rx__sens_* compartments have d/dt=0, so advancing them is
 // a no-op that keeps them at 0 -- exactly what the backward sweep expects.
 // scratch layout: k[0..s-1] (each nAll) then atmp (nAll) -> (s+1)*nAll.
-static inline void rk4s_step_record(t_dydt dydt, int *neq, const rksTableau &T,
+static inline void rk4s_step_record(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rksTableau &T,
                                     int nAll, int nRec, double t, double dt, double *y,
                                     double *scratch, rk4s_rec *rec) {
   int s = T.s;
@@ -8082,7 +8094,7 @@ static inline void rk4s_step_record(t_dydt dydt, int *neq, const rksTableau &T,
       if (aij != 0.0) { const double *kj = scratch + j * nAll; for (int m = 0; m < nAll; ++m) atmp[m] += dt * aij * kj[m]; }
     }
     if (rec) rec->a.insert(rec->a.end(), atmp, atmp + nRec);
-    dydt(neq, t + T.c[i] * dt, atmp, scratch + i * nAll);
+    dydt(neq, rksStageT(T, ind, t, T.c[i], dt), atmp, scratch + i * nAll);
   }
   // y_next = y + dt * sum_i b_i k_i
   for (int i = 0; i < s; ++i) {
@@ -8126,7 +8138,7 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
     if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
     try {
       rk4sDelayStep _ds(ind, t, current_dt);
-      rk4s_step_record(dydt, neq, T, nAll, nRec, t, current_dt, yp, scratch.data(), rec);
+      rk4s_step_record(ind, dydt, neq, T, nAll, nRec, t, current_dt, yp, scratch.data(), rec);
     } catch (const std::exception &e) {
       if (ind->rc[0] == 0) ind->rc[0] = -2019;
       rxSolverFail(ind);
@@ -8143,7 +8155,7 @@ static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step 
 
 // The system an adaptive explicit method steps: the nAll states and, for a recorded solve, comp's sensitivity
 struct rksStepSys {
-  t_dydt dydt; int *neq; int nAll; rxAdjComp *comp;
+  t_dydt dydt; int *neq; int nAll; rxAdjComp *comp; const rx_solving_options_ind *ind;
   int size() const { return nAll + (comp != NULL ? comp->n : 0); }
   void operator()(double t, double *z, double *dz) const {
     if (comp == NULL) dydt(neq, t, z, dz);
@@ -8183,7 +8195,7 @@ static inline double rks_try_step(const rksStepSys &sys, const rksTableau &T,
       double aij = T.A[i * s + j];
       if (aij != 0.0) { const double *kj = kbuf + j * N; for (int m = 0; m < N; ++m) ai[m] += dt * aij * kj[m]; }
     }
-    sys(t + T.c[i] * dt, ai, kbuf + i * N);
+    sys(rksStageT(T, sys.ind, t, T.c[i], dt), ai, kbuf + i * N);
   }
   for (int m = 0; m < N; ++m) { yhigh[m] = y[m]; ylow[m] = y[m]; }
   for (int i = 0; i < s; ++i) {
@@ -8309,7 +8321,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
                                          double xp, double xout, rk4s_rec *rec,
                                          std::vector<double> &scratch, rxAdjComp *comp) {
   int s = T.s;
-  const rksStepSys sys = {dydt, neq, nAll, comp};
+  const rksStepSys sys = {dydt, neq, nAll, comp, ind};
   const int N = sys.size();
   double *yp = comp != NULL ? comp->open(y0, nAll) : y0;   // the states, then the sensitivity
   double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
@@ -8362,11 +8374,11 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         // f(t, yp) (stage 0 of every trial from yp), then rho at yp, then the cap
         if (!k0Ready) {
           for (int m = 0; m < N; ++m) stages[m] = yp[m];
-          sys(t, stages, kbuf); k0Ready = true;
+          sys(rksStageT(T, ind, t, 0.0, dt), stages, kbuf); k0Ready = true;
         }
         if (!haveRho && (rho <= 0.0 || sinceEst >= 16 || fabs(dt) * rho > 0.04 * hcapA)) {
           double ang = 90.0;
-          double r = rks_rho_est(dydt, neq, nAll, nE, t, yp, kbuf, v, u, pre + 3, ytmp, f1,
+          double r = rks_rho_est(dydt, neq, nAll, nE, rksStageT(T, ind, t, 0.0, dt), yp, kbuf, v, u, pre + 3, ytmp, f1,
                                  (rho > 0.0 && pre[3] > 0.0) ? 1 : 3, &ang);
           if (r > 0.0) { rho = r; pre[1] = rho; pre[2] = ang; hcapA = capOf(ang); }
           haveRho = true; sinceEst = 0;
@@ -8417,15 +8429,6 @@ static inline void rksFtTimes(double t, double *t1, double *t2) {
   double d = std::sqrt(DBL_EPSILON) * (std::fabs(t) > 1.0 ? std::fabs(t) : 1.0);
   volatile double a = t + d, b = t + 2.0 * d;
   *t1 = a; *t2 = b;
-}
-// Stage time of a Rosenbrock or Radau step [t0, t0 + h]: a stage at either end is read just inside the step, like
-// df/dt, so a right-hand side that switches at a step boundary ((t > 1)) is read from the step's side.  Not for the
-// plain solvers' recorded steps (they keep their times) or delay() histories (rk4sDydtSided)
-static inline double rksStageT(const rksTableau &T, const rx_solving_options_ind *ind, double t0, double c, double h) {
-  const double t = t0 + c*h, t1 = t0 + h;
-  if (!(T.rosenbrock || T.implicitRK) || ind->delayHistOn || T.plain) return t;
-  if (c == 0.0) return std::nextafter(t0, t1);
-  return t == t1 ? std::nextafter(t1, t0) : t;
 }
 static inline bool rksHasFt(const rksTableau &T) {
   for (int i = 0; i < T.s; ++i) if (T.rd[i] != 0.0) return true;
@@ -11027,7 +11030,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     double h = rec.h[n], t0 = rec.t0[n];
     rxAdjCovStepScope _cs(t0, h);
     for (int i = 0; i < sN; ++i) {
-      rk4s_eval_jac(cSub, t0 + T.c[i] * h, &rec.a[(n * sN + i) * nBase], nBase, np,
+      rk4s_eval_jac(cSub, rksStageT(T, ind, t0, T.c[i], h), &rec.a[(n * sN + i) * nBase], nBase, np,
                     fxOff, fpOff, Ascratch.data(), eff, ind, FXtmp.data(), &FPs[i][n * nfp], &rec, n);
       if (!rk4sBlkCheck(blk, nBase, FXtmp.data())) { useBlk = false; break; }
       for (int r = 0; r < nBase; ++r) for (int j = 0; j < blk.n; ++j)
@@ -11048,7 +11051,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       double h = rec.h[n], t0 = rec.t0[n];
       rxAdjCovStepScope _cs(t0, h);
       for (int i = 0; i < sN; ++i)
-        rk4s_eval_jac(cSub, t0 + T.c[i] * h, &rec.a[(n * sN + i) * nBase], nBase, np,
+        rk4s_eval_jac(cSub, rksStageT(T, ind, t0, T.c[i], h), &rec.a[(n * sN + i) * nBase], nBase, np,
                       fxOff, fpOff, Ascratch.data(), eff, ind,
                       &FXs[i][n * nfx], &FPs[i][n * nfp], &rec, n);
     }
@@ -11201,7 +11204,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     for (size_t n = 0; n < ssN; ++n) {
       double h = ssRec->h[n], t0s = ssRec->t0[n];
       for (int i = 0; i < sN; ++i)
-        rk4s_eval_jac(cSub, t0s + T.c[i] * h, &ssRec->a[(n * sN + i) * nBase], nBase, np,
+        rk4s_eval_jac(cSub, rksStageT(T, ind, t0s, T.c[i], h), &ssRec->a[(n * sN + i) * nBase], nBase, np,
                       fxOff, fpOff, Ascratch.data(), eff, ind, &ssFXs[i][n * nfx], &ssFPs[i][n * nfp]);
     }
   }
