@@ -1028,7 +1028,8 @@
 #'   than its record's (an additional dosing item or a dose moved by
 #'   `alag()`) takes the time-varying covariates imputed at its actual
 #'   dosing time (`FALSE`) or keeps the covariates at the record of the
-#'   dose (`TRUE`, as NONMEM does).  By default `FALSE`, or `TRUE` with
+#'   dose (`TRUE`, as NONMEM does); the stop record of a repeated infusion
+#'   has none, like the stop of a dose written as a row.  By default `FALSE`, or `TRUE` with
 #'   `nonmem = TRUE`.  With `FALSE` under `nocb`, an `addl` repeat's
 #'   `alag()` reads the dose record it repeats, which schedules the repeat
 #'   (NONMEM's `ALAG1`), while its `f()`, `dur()` and `rate()` read the

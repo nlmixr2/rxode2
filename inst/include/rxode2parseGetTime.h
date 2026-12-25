@@ -226,6 +226,19 @@ static inline int doseKeepsRecordCov(rx_solving_options_ind *ind) {
   return rx->doseAtRecord || rx->addlKeepsCov;
 }
 
+// The record of the steady-state dose whose f() data record `raw` reads: itself,
+// or the row it was expanded from (a lagged dose's arrival copy, ind->doseRow);
+// -1 for another record and for an addl repeat
+static inline int rxSsDoseRec(rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times_orig) return -1;
+  if (ind->addlParent != NULL && ind->addlParent[raw] != 0) return -1;
+  if (ind->doseRow != NULL) raw += ind->doseRow[raw];
+  if (!isDose(getEvid(ind, raw))) return -1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  return (wh0 >= EVID0_SS0 && wh0 <= EVID0_SS2) || wh0 == EVID0_SSINF ? raw : -1;
+}
+
 // The ind->idx a read at dose record `raw` uses: its sorted position, since a
 // covariate update reads ind->idx as one.  `raw` itself is that position only
 // while the records are in data order (at sort time); during the solve a lag

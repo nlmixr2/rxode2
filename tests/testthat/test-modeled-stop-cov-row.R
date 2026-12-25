@@ -205,19 +205,41 @@ rxTest({
     }
   })
 
-  test_that("with addlKeepsCov a nocb repeat stop has its dose's value, as the other interpolations", {
-    m <- rxode2("dur(cen) <- 2\nd/dt(cen) <- -0.1 * cen\nw <- wt\nl <- lag0(w)")
-    d <- data.frame(
-      time = 0:6,
-      evid = c(1, rep(0, 6)),
-      amt = c(100, rep(0, 6)),
-      rate = c(-2, rep(0, 6)),
-      ii = c(3, rep(0, 6)),
-      addl = c(1, rep(0, 6)),
-      wt = 10 * 1:7
-    )
-    for (ci in c("locf", "nocb", "linear", "midpoint")) {
-      expect_equal(stopSolve(m, d, ci, addlKeepsCov = TRUE)$l[5], 10, info = ci)
+  test_that("with addlKeepsCov a repeat is the dose written as a row, its stop with no covariate", {
+    # f(), alag() and dur()/rate() of the repeat read its dose's covariate (wtd, kept at
+    # the dose: a plain model otherwise reads a modeled rate() again at later records)
+    solveKept <- function(m, d, ci) {
+      stopSolve(m, d, ci, addlKeepsCov = TRUE, durAtDoseTime = TRUE, rateAtDoseTime = TRUE, atol = 1e-12, rtol = 1e-12)
+    }
+    for (mod in list(
+      list("dur(cen) <- 2\nf(cen) <- wtd/10\n", -2),
+      list("dur(cen) <- wtd/5\n", -2),
+      list("rate(cen) <- 5*wtd\n", -1),
+      list("alag(cen) <- wtd/40\ndur(cen) <- 2\n", -2)
+    )) {
+      m <- rxode2(paste0(mod[[1]], "d/dt(cen) <- -0.1 * cen\nw <- wt\nl <- lag0(w)"))
+      d <- data.frame(
+        time = 0:6,
+        evid = c(1, rep(0, 6)),
+        amt = c(100, rep(0, 6)),
+        rate = c(mod[[2]], rep(0, 6)),
+        ii = c(3, rep(0, 6)),
+        addl = c(1, rep(0, 6)),
+        wt = 10 * 1:7,
+        wtd = c(10, rep(50, 6))
+      )
+      # the repeat as a row, with its dose's covariates, before the record at its time
+      h <- d[c(1:3, 1, 4:7), ]
+      h$time[4] <- 3
+      h$ii <- h$addl <- 0
+      for (ci in c("locf", "nocb", "linear", "midpoint")) {
+        info <- paste(mod[[1]], ci)
+        a <- solveKept(m, d, ci)
+        b <- solveKept(m, h, ci)
+        expect_equal(a$time, b$time, info = info)
+        expect_equal(a$cen, b$cen, tolerance = 1e-8, info = info)
+        expect_equal(a$l, b$l, info = info)
+      }
     }
   })
 
