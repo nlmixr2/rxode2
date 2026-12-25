@@ -151,5 +151,11 @@ rxTest({
       et(time = 7, evid = 3) |>
       et(9)
     .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
+    # a reset right after a steady-state dose: nothing is integrated in between
+    .e <- et(1) |>
+      et(time = 1, amt = 24, cmt = "cent", rate = 12, ii = 6, ss = 1) |>
+      et(time = 1.5, evid = 3) |>
+      et(3)
+    .drExpect("d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)\nf(cent) <- exp(tF)", .e, c(tcl = -1, tF = -0.3))
   })
 })

@@ -3117,17 +3117,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (_lsSsKind != 0)
     for (size_t sg = 0; sg < LSg.size(); ++sg)
       if (fabs(LSg[sg].t0 - _lsSsT) < 1e-8) { lsSsSeg = (int)sg; break; }
+  const bool ssOpens = lsSsSeg >= 0;   // (no segment opens after the last record, or when a reset is the next one)
   if (lsSsSeg >= 0 && ss2Only(LSg[lsSsSeg].t0)) lsSsSeg = -1;   // (an ss = 2 infusion: the state is not replaced there)
   bool ssAtStart = (lsSsSeg == 0);
   // The steady state's starting state: the state right after the (last) ss dose,
   // before later same-time events; the snapshot needs an ss segment, or (an ss
-  // dose at the last record time, after which no segment opens) an observation
+  // dose that opens no segment) an observation
   // there.  All stay put through the sweep, so this points at nBase values.
   const double *ssY0 = NULL;
   bool ssAtLast = false;
   if (lsSsSeg >= 0) {
     ssY0 = LSg[lsSsSeg].y0.data();
-  } else if (_lsSsKind != 0 && _lsSsT > LSg.back().t0 + 1e-9) {
+  } else if (_lsSsKind != 0 && !ssOpens) {
     for (int i = 0; i < ind->n_all_times; ++i) {
       if (!isObs(getEvid(ind, ind->ix[i])) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
       ssY0 = getSolve(i);
