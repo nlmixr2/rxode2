@@ -4251,7 +4251,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     } else if (amt[j] == 0){                    \
       ivEvid[j] = NA_INTEGER+2;                 \
     } else {                                    \
-      ivEvid[j] = -etTransModeledStopKey(ivEvid[j]); \
+      ivEvid[j] = -etTransModeledStopKey(_rxSortEvid(ivEvid[j])); \
     }
     for (int j = ivId.size(); j--; ){
       if (!(doseIdSet.find(ivId[j]) == doseIdSet.end())){

@@ -130,6 +130,15 @@ static inline int _rxSs3Evid(int evid) {
   return evid;
 }
 
+/* The evid that orders records of one time: ss = 3 sorts as ss = 1, so the two
+ * keep the order they came in (rxode2#3095). */
+static inline int _rxSortEvid(int evid) {
+  if (!_rxIsSs3Evid(evid)) return evid;
+  int flg = _rxRawFlg(evid);
+  return evid - flg + ((flg == EVID0_SS3) ? EVID0_SS :
+                       ((flg == EVID0_SS30) ? EVID0_SS0 : EVID0_SSINF));
+}
+
 static inline int _rxEncodeEventCmt(int evid, int cmt) {
   int wh, oldCmt, wh100, whI, wh0;
   getWh(evid, &wh, &oldCmt, &wh100, &whI, &wh0);

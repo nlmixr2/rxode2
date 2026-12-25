@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxode2EventTranslate.h"
 #include "rxThreadData.h"
 #include "rxode2lincmtLink.h"
 #include "solveDiag.h"
@@ -566,8 +567,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
            double timea = ind->extraDoseTime[a],
              timeb = ind->extraDoseTime[b];
            if (timea == timeb) {
-             int evida = ind->extraDoseEvid[a],
-               evidb = ind->extraDoseEvid[b];
+             int evida = _rxSortEvid(ind->extraDoseEvid[a]),
+               evidb = _rxSortEvid(ind->extraDoseEvid[b]);
              if (evida == evidb){
                return a < b;
              }

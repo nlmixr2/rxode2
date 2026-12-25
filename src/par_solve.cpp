@@ -2785,7 +2785,7 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
          // Match etTrans() ordering: higher evid (doses) sort before lower evid (obs)
          // etTran() negates evid so that larger evid values become more negative;
          // sort first
-         int ea = evid[a], eb = evid[b];
+         int ea = _rxSortEvid(evid[a]), eb = _rxSortEvid(evid[b]);
          // Reset events (evid==3) must sort BEFORE dose events at the same time
          // to preserve evid=4 (reset+dose) semantics: reset zeroes compartments,
          // then dose is applied -- not the other way around.
