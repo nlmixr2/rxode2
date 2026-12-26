@@ -168,8 +168,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return g;
   }
   static constexpr double clockStep = 4e-3;
-  // value(): the modifier, of record i, with the history on the subject; own: the times that this record set stand still
-  // (its steady state reads f() at the record, right after its own doses)
+  // value(): the modifier, of record i, with the history on the subject; own: the times that this record set stand
+  // still (its steady state reads f() at the record, right after its own doses)
   template <class E, class V>
   std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value, bool own = false) {
     std::vector<Clock> K;
