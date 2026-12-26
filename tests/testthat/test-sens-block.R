@@ -98,7 +98,7 @@ rxTest({
       "d/dt(d) = -ka*d
        d/dt(c) = ka*d - vm*c^g/(km^g + c^g)
        d/dt(e) = c^1.5 - ke*e/(1 + e)
-       d/dt(u) = ke*log(1 + e) - a*u^2.5
+       d/dt(u) = ke + log(1 + e) - a*u^2.5
        d(0) = 10",
       calcSens = c("vm", "g", "a")
     )
@@ -122,7 +122,7 @@ rxTest({
     .r <- .f(method = "dop853", atol = 1e-20, rtol = 1e-12)
     for (.me in c("ros4", "ros43", "ros54p")) {
       .d <- abs(.f(method = .me, atol = 1e-18, rtol = 1e-9) - .r)
-      expect_lt(max(t(.d) / apply(abs(.r), 2, max)), 1e-7)
+      expect_lt(max(t(.d) / (apply(abs(.r), 2, max) + 1e-30)), 1e-7)
     }
     # the step is long against the time constant: h f is much larger than the state
     .m <- rxode2("d/dt(x) = -k*x/(1 + x); x(0) = 1", calcSens = "k")
