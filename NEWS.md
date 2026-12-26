@@ -2175,6 +2175,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- Two or more lagged steady-state doses with a modeled `dur()` of 0, given at
+  the same time into one compartment, now solve as boluses; each read the
+  other regimen's records and the solve failed (#2635).
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated
