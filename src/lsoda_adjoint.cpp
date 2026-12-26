@@ -1976,6 +1976,27 @@ static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int
   return lsMultDirs(pr, *zp, g1, g2, c, mlt) && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
 }
 
+// x(0) of a subject that is solved twice: _inis() reads its covariates at t = 0 in the record order that the solve before
+// left, so another forward (also the one-step one, when lsoda's steps are unstable) is given those of the first
+struct lsAdjIni { t_update_inis f = NULL; bool start = false, again = false; std::vector<double> cov; };
+RX_TLS_OBJ(static, lsAdjIni, lsAdjIniOf);
+static void lsAdjIniRead(int id, double *y) {
+  lsAdjIni &I = lsAdjIniOf;
+  const rx_solving_options *op = rx_global.op;
+  rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  if (!I.start) { I.f(id, y); return; }   // (a reset: at its record)
+  I.start = false;
+  const int n = op->do_par_cov ? op->ncov : 0;
+  if (!I.again) I.cov.clear();
+  for (int k = 0; I.again && k < n; ++k) if (op->par_cov[k]) ind->par_ptr[op->par_cov[k] - 1] = I.cov[k];
+  ind->cacheME = 0;
+  const int in = ind->_update_par_ptr_in;
+  if (I.again) ind->_update_par_ptr_in = 1;
+  I.f(id, y);
+  ind->_update_par_ptr_in = in;
+  for (int k = 0; !I.again && k < n; ++k) I.cov.push_back(op->par_cov[k] ? ind->par_ptr[op->par_cov[k] - 1] : NA_REAL);
+}
+
 extern int lsAdjUnver_global;
 // (probe.found on return: nothing reversed yet, the subject is to be solved again with `probe` in T.probe)
 static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
@@ -2784,6 +2805,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       rx_solving_options opS = *op;
       opS.stiff = 200;   // dop853s
       int neqS[2] = {op->neq, 0};
+      lsAdjIniOf.start = lsAdjIniOf.again = true;
       ind_rk4s_0(rx, &opS, cSub, neqS, c_dydt, u_inis);
       ind->op = op;      // (iniSubject pointed it at the local copy)
 #pragma omp atomic
@@ -5031,14 +5053,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
                                   t_update_inis u_inis) {
   lsAdjProbe probe;
-  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, u_inis, probe);
+  lsAdjIni &I = lsAdjIniOf;
+  I.f = u_inis; I.start = true; I.again = false;
+  const t_update_inis inis = u_inis != NULL ? lsAdjIniRead : NULL;
+  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, inis, probe);
   if (!probe.found) return;
   struct probeOn {
     lsAdjTlsT &T;
     ~probeOn() { T.probe = NULL; T.lip = 0.0; }
   } on{lsAdjTls};
   on.T.probe = &probe;
-  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, u_inis, probe);
+  I.start = I.again = true;
+  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, inis, probe);
 }
 
 static struct lsoda_opt_t lsAdjOpt(const rx_solving_options *op) {
