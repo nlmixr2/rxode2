@@ -66,6 +66,8 @@ static const seFnInfo seFnTab[] = {
   {"lead",      SE_K_LAG,   SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"lag0",      SE_K_LAG,   0, NULL, NULL, NULL, NULL},
   {"lead0",     SE_K_LAG,   0, NULL, NULL, NULL, NULL},
+  {"diff",      SE_K_NONE,  SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"diff0",     SE_K_NONE,  SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"delay",     SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD",  SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD2", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
@@ -1083,6 +1085,8 @@ static const char *seFunctionCall(seCtx *ctx, D_ParseNode *pn) {
   if (strcmp(en, c.name) != 0) return seFailWhy(ctx, SE_WHY_OTHER);
 
   int eqN = seEqNargs(ctx, c.name);
+  /* diff(x, k) */
+  if (c.nargs == 2 && (!strcmp(c.name, "diff") || !strcmp(c.name, "diff0"))) eqN = 2;
   if (eqN >= 0) return seCallSEeq(ctx, &c, eqN);
   return seCallLate(ctx, &c);
 }

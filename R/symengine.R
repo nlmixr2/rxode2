@@ -374,6 +374,8 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 .rxSEzeroD <- c(
   "lead",
   "lag",
+  "diff",
+  "diff0",
   "delay",
   "rxDelayD",
   "rxDelayD2",
@@ -4710,6 +4712,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       .ret0 <- lapply(lapply(x, .stripP), .rxFromSE)
       .SEeq <- c(.rxSEeq, .rxSEeqUsr())
       .nargs <- .SEeq[paste(.ret0[[1]])]
+      if (length(.ret0) == 3L && paste(.ret0[[1]]) %in% c("diff", "diff0")) {
+        # diff(x, k)
+        .nargs <- 2
+      }
       if (!is.na(.nargs)) {
         if (.nargs == length(.ret0) - 1) {
           .x1 <- as.character(.ret0[[1]])
