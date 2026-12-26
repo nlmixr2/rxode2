@@ -1623,6 +1623,8 @@
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
   stop for the bolus it gets there, while the infusion reads `f()` at its dose.  With an `f()` that reads `t` or a
   time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
+  window's start record (#2523).  The `rk4s`-family adjoint (`rk4s`, `dop853s`, ...) reads the copy's `f()` and
+  `dF/dtheta` there as well, so its seeded gradient agrees with differences of the tangent model.
   window's start record (#2523).
 - On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record or a
   classic ss = 2 infusion (`10220`, duration shorter than `ii`) whose `alag()` reads a parameter now use the exact
