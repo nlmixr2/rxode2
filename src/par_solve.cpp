@@ -1250,6 +1250,9 @@ thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies 
 // only those records carry its sensitivity forcing and jumps
 thread_local int _esSSIdx0 = 0;
 thread_local int _esSSIdx1 = 0;
+// the data record of the armed ss dose's start, whose kept state its pushed
+// windows read their tables at (_esSSY()); INT_MIN for none
+thread_local int _esSSRec = INT_MIN;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
 thread_local double _esSSF = 0.0;
 thread_local double *_esSSdF = NULL;
@@ -1259,7 +1262,7 @@ thread_local double *_esSSdF = NULL;
 // and handle_evid loads the one that pushed the record it handles.
 #define ES_SS_NREG 8
 typedef struct {
-  int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
+  int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1, rec;
   double amt, fdur, ft0, f;
 } esSSReg;
 static thread_local esSSReg _esSSReg[ES_SS_NREG];
@@ -1335,7 +1338,7 @@ struct esSSLagScope {
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
-  _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
+  _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1; _esSSRec = INT_MIN;
 }
 
 // Disarm every armed ss dose (keep = 0), or only those with no stop left (keep = 1).
@@ -1381,7 +1384,7 @@ extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
     if (i < r->idx0 || i >= r->idx1 || r->offN <= 0) continue;
     _esSSDurOffCmt = r->durCmt; _esSSRateOffCmt = r->rateCmt;
     _esSSFOffCmt = r->fCmt; _esSSDDurOffCmt = r->ddurCmt;
-    _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1;
+    _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1; _esSSRec = r->rec;
     _esSSAmt = r->amt; _esSSFDur = r->fdur; _esSSFT0 = r->ft0; _esSSF = r->f;
     _esSSdF = _esSSdFAllS.p + j * _rxEsNParam;
     _esSSActive = j;
@@ -1455,10 +1458,12 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
-// Returns the index it registered the dose at, -1 when it registered none.
+// Returns the index it registered the dose at, -1 when it registered none.  yF:
+// the state the dose's start read f() and dF/dp at (yp for a fixed rate, which keeps
+// none), so its stop removes the forcing the start added (#2810, #2777).
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                             int extraN0, double dur, double t0, double xout,
-                            double *yp) {
+                            double *yp, double *yF) {
   if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
@@ -1470,8 +1475,8 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
-  double f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  if (!esSSFilldF(ind, id, cmt, tF, yF, _esSSdFAllS.p + k * np)) return -1;
+  double f = getAmt(ind, id, cmt, 1.0, tF, yF);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
@@ -1479,6 +1484,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
+  r->rec = ind->idose[infBixds];
   // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
   r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
   r->f = f;
@@ -1553,7 +1559,7 @@ struct esSSFullIiBuf {
 static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
                                  double dur, double t0, double xout, double *yp, double f,
                                  const double *dFr) {
-  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp, yp);
   if (k < 0) {
     rxSolverFail(ind);
     return;
@@ -4800,6 +4806,14 @@ static inline void ssInfPushStop(double time, double rateOff, int cmt0, bool net
   pushDosingEvent(time, rateOff, ev, ind);
 }
 
+// the members' stop rates read again from their stop records, which each
+// member's start re-reads a state-dependent rate() into (rxode2#2636)
+static inline void ssInfCompRatesReread(rx_solving_options_ind *ind) {
+  for (size_t k = 0; k < _ssInfComp.size(); ++k) {
+    _ssInfComp[k].rateOff = getDose(ind, ind->idose[_ssInfComp[k].offIxds]);
+  }
+}
+
 static inline void handleSSbolusIterate(int *neq,
                                         int *BadDose,
                                         double *InfusionRate,
@@ -5913,6 +5927,17 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   // tell start from stop for their f() sensitivity forcing (rxode2#2355)
   if (*rateOn == 0.0) *rateOn = 0.0;
   if (*rateOff == 0.0) *rateOff = -0.0;
+}
+
+// The rates of a steady-state modeled infusion read again once its cycles are
+// solved: each cycle's start re-reads a state-dependent rate()/dur() into its
+// stop record, so the pushed starts and stops use the steady-state rate, not
+// the one read before the cycles (rxode2#2636)
+static inline void ssModeledRatesReread(rx_solving_options_ind *ind, bool isModeled,
+                                        int infB, double *rateOn, double *rateOff) {
+  if (!isModeled || infB < 0 || infB + 1 >= ind->ndoses) return;
+  *rateOn = -getDose(ind, ind->idose[infB + 1]);
+  *rateOff = -*rateOn;
 }
 
 // The rates of a steady-state fixed-duration infusion read again after a start:
@@ -7177,6 +7202,8 @@ void handleSS(int *neq,
                    &canBreak,
                    (curLagExtra > 0 ? 1 : 0) + overIi,
                    isFixedDur);
+        ssModeledRatesReread(ind, isModeled, infBixds2, &rateOn, &rateOff);
+        ssInfCompRatesReread(ind);
         // Adjoint handoff: a fixed-rate (whI == EVIDF_INF_RATE) infusion with a
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period
@@ -7243,6 +7270,8 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              // the post-steady-state start re-read its rate (rxode2#2636)
+              ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
               ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = dur;
@@ -7276,6 +7305,8 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              // the post-steady-state start re-read its rate (rxode2#2636)
+              ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
               ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               xp2   = 0.0; // the 0..ii cycle clock (#1585)
               xout2 = solveExtra;
@@ -7306,6 +7337,8 @@ void handleSS(int *neq,
               handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0],
                           BadDose, InfusionRate, dose, yp,
                           xout, neq[1], ind);
+              // the post-steady-state start re-read its rate (rxode2#2636)
+              ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
               ssInfDurRatesReread(ind, isFixedDur, infEixds, &rateOn, &rateOff);
               // yp is last solve or y0
               *istate=1;
@@ -7357,6 +7390,9 @@ void handleSS(int *neq,
           // alag() = 0: the record's own start arrives now, yet it is ignored
           // when reached; with a lag of overIi*ii it is an earlier interval's (#2610)
           if (isSsLag && overIi == 0) ssDoseHistoryNow(ind, infBixds2, xout, neq[0]);
+          // the stops remove the rates these starts re-read (rxode2#2636)
+          ssModeledRatesReread(ind, isModeled, infBixds, &rateOn, &rateOff);
+          ssInfCompRatesReread(ind);
           // Forward eventSens fix: this modeled ON set up the sensitivity forcing,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
@@ -7396,7 +7432,10 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
-    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
+    if (isRateDose && !doSSinf) {
+      armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp,
+                _esOnY(ind, bi, yp, neq[0]));
+    }
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.
