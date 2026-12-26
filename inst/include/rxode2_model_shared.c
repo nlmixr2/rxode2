@@ -679,7 +679,8 @@ void _assignFuns0(void) {
   // builtin gpuSafe: round beta digamma trigamma logspace_add logspace_sub
   // builtin gpuSafe: fmax2 fmin2 fsign fprec fround ftrunc erfinv dabs dabs2
   // builtin gpuSafe: abs1 dabs1 phiU probit probitInv rxTBS rxTBSi rxTBSd
-  // builtin gpuSafe: rxTBSd2 rxTBSdL rxTBSdL2 rxTBSdLx gammap gammaq gammapDer
+  // builtin gpuSafe: rxTBSd2 rxTBSd3 rxTBSd4 rxTBSdL rxTBSdL2
+  // builtin gpuSafe: rxTBSdLx gammap gammaq gammapDer
   // builtin gpuSafe: gammapInv gammapInva gammaqInv gammaqInva lowergamma
   // builtin gpuSafe: uppergamma gammapDera ibeta ibetaDer ibetaInv ibetaDera
   // builtin gpuSafe: ibetaDerb studentTDen studentTCdf studentTCdfDnu

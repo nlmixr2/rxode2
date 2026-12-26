@@ -423,6 +423,18 @@
   }
 )
 
+.rxD$rxTBSd2 <- list(
+  function(a, lambda, yj, hi, low) {
+    paste0("rxTBSd3(", a, ",", lambda, ",", yj, ",", hi, ",", low, ")")
+  }
+)
+
+.rxD$rxTBSd3 <- list(
+  function(a, lambda, yj, hi, low) {
+    paste0("rxTBSd4(", a, ",", lambda, ",", yj, ",", hi, ",", low, ")")
+  }
+)
+
 .rxD$rxTBSdL <- list(
   function(a, lambda, yj, hi, low) {
     paste0("rxTBSdLx(", a, ",", lambda, ",", yj, ",", hi, ",", low, ")")

@@ -14,6 +14,10 @@
 
 ## New features
 
+- `rxTBSd3()` and `rxTBSd4()` are the third and fourth derivatives of the transform-both-sides function `rxTBS()` in the
+  prediction, for every transform.  `rxFromSE()` now writes them for the derivative of `rxTBSd2()`, which was a forward
+  difference with a fixed step of about 6e-6 and so lost its precision when a prediction was close to a `logit()` /
+  `probit()` bound or, for `boxCox()`, to 0 (nlmixr2/nlmixr2est#2337).
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.

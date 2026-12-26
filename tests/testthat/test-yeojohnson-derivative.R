@@ -206,6 +206,73 @@ rxTest({
     expect_equal(r$d2[1], r$d2[2], tolerance = 1e-6)
   })
 
+  .tbs34 <- function(x, lambda, yjc, lo = 0, hi = 1) {
+    .m <- function() {
+      model({
+        d2 <- rxTBSd2(xv, lam, yjc, lo, hi)
+        d3 <- rxTBSd3(xv, lam, yjc, lo, hi)
+        d4 <- rxTBSd4(xv, lam, yjc, lo, hi)
+      })
+    }
+    .et <- et(seq_along(x))
+    .et$xv <- x
+    .et$lam <- lambda
+    .et$yjc <- yjc
+    .et$lo <- lo
+    .et$hi <- hi
+    as.data.frame(rxSolve(.m, .et, cores = 1L))[, c("d2", "d3", "d4")]
+  }
+
+  test_that("rxTBSd3()/rxTBSd4() are the derivatives of rxTBSd2()/rxTBSd3() for every transform", {
+    h <- 1e-5
+    for (yjc in 0:9) {
+      x <- if (yjc %in% 0:3) c(0.4, 2) else c(0.6, 0.9)
+      if (yjc == 1) {
+        x <- c(-3, -0.5, x)
+      }
+      # (for codes 8 and 9 the inner value at 0.3 is negative, so the Box-Cox part is clamped)
+      if (yjc %in% 4:9) {
+        x <- c(0.3, x)
+      }
+      for (lambda in c(2, 1, 0.5, 0)) {
+        r <- .tbs34(x, lambda, yjc)
+        fp <- .tbs34(x + h, lambda, yjc)
+        fm <- .tbs34(x - h, lambda, yjc)
+        .info <- paste("yj", yjc, "lambda", lambda)
+        expect_equal(r$d3, (fp$d2 - fm$d2) / (2 * h), tolerance = 1e-6, info = .info)
+        expect_equal(r$d4, (fp$d3 - fm$d3) / (2 * h), tolerance = 1e-6, info = .info)
+      }
+    }
+  })
+
+  test_that("rxTBSd3()/rxTBSd4() keep their precision next to a bound", {
+    for (d in c(1e-3, 1e-5, 1e-7)) {
+      # logit on (0, 1); the upper bound mirrors the lower one
+      d3 <- 2 / d^3 + 2 / (1 - d)^3
+      d4 <- -6 / d^4 + 6 / (1 - d)^4
+      r <- .tbs34(c(d, 1 - d), 1, 4)
+      expect_equal(r$d3 / d3, c(1, 1), tolerance = 1e-7)
+      expect_equal(r$d4 / d4, c(1, -1), tolerance = 1e-7)
+      # probit: z = qnorm(d), z' = 1 / dnorm(z)
+      z <- qnorm(d)
+      g <- 1 / dnorm(z)
+      r <- .tbs34(c(d, 1 - d), 1, 6)
+      expect_equal(r$d3 / ((1 + 2 * z^2) * g^3), c(1, 1), tolerance = 1e-7)
+      expect_equal(r$d4 / (z * (7 + 6 * z^2) * g^4), c(1, -1), tolerance = 1e-7)
+      # Box-Cox and log next to 0
+      expect_equal(.tbs34(d, 0.5, 0)$d3 / (0.75 * d^-2.5), 1, tolerance = 1e-12)
+      expect_equal(.tbs34(d, 1, 3)$d4 / (-6 / d^4), 1, tolerance = 1e-12)
+    }
+  })
+
+  test_that("rxTBSd3()/rxTBSd4() are 0 where rxTBSd2() is clamped", {
+    for (yjc in c(0, 3)) {
+      r <- .tbs34(c(-1, 0), 0.5, yjc)
+      expect_equal(r$d3, c(0, 0))
+      expect_equal(r$d4, c(0, 0))
+    }
+  })
+
   # powerL (log-Jacobian) and powerDL (its lambda gradient) are only shared
   # via R_RegisterCCallable (nlmixr2est), so they are pinned through the
   # internal .rxTransformL() test hook.
