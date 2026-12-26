@@ -2819,7 +2819,9 @@ static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
   if (pre == NULL || !_esOn() || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
       _esNeed2(ns, np, np2) > neq || dLagJacEs == NULL) return 0;
   if (_rxEsUseCalcJac ? (calc_jac == NULL) : (dydtEs == NULL)) return 0;
-  return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
+  // a modeled duration is read back as af/R; f() = 0 still moves the stop of a modeled rate
+  if (kind == _ES_WIN_MDUR) return R != 0.0 && af != 0.0;
+  return kind != _ES_WIN_MRATE || R != 0.0;
 }
 
 static inline double _esWin2Q(int kind, double R, double af) {

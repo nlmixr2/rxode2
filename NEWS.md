@@ -1597,6 +1597,8 @@
   side at a dose with a modeled `alag()`: the moving-lag row takes the time
   partial, with its delayed-state term, by a central difference in time instead
   of refusing the model (#1922).
+- The second- and third-order event sensitivities of a modeled `rate()` keep
+  the terms of the stop that `f()` moves when `f()` is 0; they were 0 (#2899).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
