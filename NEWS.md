@@ -1821,6 +1821,11 @@
 
 ### Compilation
 
+- rxode2 now requires rxode2lincmt 0.1.1.9001 or later. An older build has
+  the same 0.1.1.9000 version but lacks the `linCmt()` initial-amount support
+  (rxode2lincmt#26). rxode2 used to install against it and then gave wrong
+  values for `linCmt()` models with initial amounts. Installation now refuses
+  it (#2448).
 - After a model using `lag(x, n)` was parsed, every model parsed later in the
   session lost the `(double)` cast on the second and later arguments of its
   calls, so a user function such as `udf(x, 2)` received an integer where it
