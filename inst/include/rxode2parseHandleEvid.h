@@ -1351,6 +1351,11 @@ static inline int _esNPar(void) {
   return rx_global.npars > 0 ? rx_global.npars : 0;
 }
 
+// The steady state of a lagged dose (esSSLagShift, par_solve.cpp): 1 while its cycles run, whose doses do not move
+// with alag(), so rxEsLag() leaves its (zeroed) output; 2 while the one shift after them is applied, with the
+// covariates held at the dose's record
+static thread_local int _rxEsSSLag = 0;
+
 // Covariate part of f_t: the dLagJac table holds, after the explicit time
 // partials, a slot with the parameter count (0: no block) and then
 // d(f_k)/dp_j (ns x npar, k major) for every parameter the right-hand side
@@ -1361,7 +1366,7 @@ static inline void _esFtCov(int id, double xout, int ns, const double *gPre,
                             rx_solving_options_ind *ind) {
   int np2 = _rxEsNParam2, npar = _esNPar();
   size_t _esTc = (size_t)ns * ns * np2 + np2 + 2 + ns;
-  if (npar <= 0 || gPre[_esTc] != (double)npar) return;
+  if (npar <= 0 || gPre[_esTc] != (double)npar || _rxEsSSLag == 2) return;
   rx_solve *_esRx = (ind != NULL && ind->rx) ? ind->rx : &rx_global;
   rx_solving_options *op = _esRx->op;
   if (op == NULL || !op->do_par_cov) return;
@@ -2006,6 +2011,7 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
 // its nocb covariates at the dose record it repeats (rxode2parseGetTime.h)
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
+  if (_rxEsSSLag == 1) return;
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   rxLagLog *log = ind->lagLog;
   if (log != NULL && ind->idx >= 0) {   // an adjoint: in the context the solve read this record's alag() in
@@ -2826,7 +2832,10 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
   double eps = 6e-6 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
   double dFt = (getAmt(ind, id, cmt, 1.0, t + eps, yp) -
                 getAmt(ind, id, cmt, 1.0, t - eps, yp)) / (2.0 * eps);
+  int cycles = _rxEsSSLag;
+  _rxEsSSLag = 0;  // (a time slope of f(), not the time of a dose)
   rxEsLag(dLagEs, id, t, yp, lb);
+  _rxEsSSLag = cycles;
   for (int p = 0; p < np; p++) dFrow[p] -= dFt * lb[cmt * np + p];
   free(lb);
 }
@@ -3893,7 +3902,7 @@ static inline void _esOnYTotal2(int id, double xout, double *y0, double *y, int 
 // third order of _esOnYTotal(): the ev3 totals u_A = x_A + T_A before the event
 static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, double *y,
                                 double *IR, int cmt, int neq, const double *L1,
-                                const double *L2, rx_solving_options_ind *ind) {
+                                const double *L2, double sg, rx_solving_options_ind *ind) {
   _esEv3Tr tr;
   if (!_esEv3Load(&tr, id, tR, y0, neq)) return;
   int ns = tr.ns;
@@ -3908,6 +3917,7 @@ static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, doub
         double tau[8];
         _esEv3Q(&tr, sl, s, cmt, L1, L2, tr.bufL, 1, tau);
         tau[0] = 0.0;
+        tau[7] *= sg;  // (L1 and L2 have the sign already)
         for (int k = 0; k < ns; k++) {
           int c7 = _esEv3C(&tr, sl, 7, k);
           y[c7] = y0[c7] + _esEv3T(&tr, &sd, sl, 7, k, tau);
@@ -3950,9 +3960,10 @@ struct esSSCycleRead : rxReadAt {
 // f() at y(tau(p), p): turn the sensitivities in y (the state just before the
 // event) into the total derivatives of y(tau(p), p), e.g. S^p + f*tau_p at first
 // order (#2779).  Call it before the start changes InfusionRate (IR), once the
-// record has switched its compartment on (_esTurnOn()).
+// record has switched its compartment on (_esTurnOn()).  sg = -1: tau(p) = t0 - alag(p), the time at which a
+// lagged steady state leaves its cycle
 static inline void _esOnYTotal(int id, double xout, double tR, double *y, double *IR,
-                               int cmt, int neq, rx_solving_options_ind *ind) {
+                               int cmt, int neq, rx_solving_options_ind *ind, double sg = 1.0) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (dLagEs == NULL) return;
   int o2 = np2 > 0 && d2LagEs != NULL && dLagJacEs != NULL && _esNeed2(ns, np, np2) <= neq;
@@ -3963,6 +3974,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   rxEsLag(dLagEs, id, tR, y, L1);
   if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
   if (_esLagMoves(L1, L2, cmt, np, np2, o2)) {
+    for (size_t i = 0; i < n1 + n2; i++) L1[i] *= sg;  // (L2 follows L1)
     memcpy(y0, y, (size_t)neq * sizeof(double));
     esSSCycleRead atDose(ind);
     if (_esRhsFull(id, xout, y0, neq, E0, ind)) {
@@ -3970,7 +3982,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
         for (int k = 0; k < ns; k++) y[ns + p * ns + k] += E0[k] * L1[cmt * np + p];
       }
       if (o2) _esOnYTotal2(id, xout, y0, y, cmt, neq, E0, L1, L2, ind);
-      if (o2 && _esEv3On()) _esOnYTotal3(id, xout, tR, y0, y, IR, cmt, neq, L1, L2, ind);
+      if (o2 && _esEv3On()) _esOnYTotal3(id, xout, tR, y0, y, IR, cmt, neq, L1, L2, sg, ind);
     }
   }
   free(L1);

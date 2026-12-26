@@ -104,4 +104,123 @@ rxTest({
       }
     }
   })
+
+  # The right-hand side reads t: the cycles of the steady state run on the time
+  # since the dose, so the lag column is one shift of the state that the record
+  # leaves, not a lag jump at each dose of the cycles (rxode2#3104).
+  .tight <- list(
+    method = "dop853",
+    atol = 1e-12,
+    rtol = 1e-12,
+    ssAtol = 1e-11,
+    ssRtol = 1e-11,
+    maxSS = 1000L,
+    checkModeledRateDur = FALSE
+  ) # (ss = 2: the first dose)
+  .solve <- function(m, p, e) do.call(rxSolve, c(list(m, p, e), .tight))
+  # central difference of the columns of `cols` of model m in p[[v]]
+  .fd <- function(m, p, e, v, cols) {
+    .f <- function(h) {
+      p[v] <- p[v] + h
+      as.matrix(as.data.frame(.solve(m, p, e))[, cols, drop = FALSE])
+    }
+    (8 * (.f(5e-4) - .f(-5e-4)) - (.f(1e-3) - .f(-1e-3))) / 6e-3
+  }
+  .dose <- function(kind, cmt, ss) {
+    .a <- c(
+      list(amt = 48, cmt = cmt, time = 5, ii = 4, ss = ss),
+      switch(
+        kind,
+        bolus = list(),
+        rate = list(rate = 20),
+        dur = list(dur = 2),
+        long = list(dur = 6),
+        mrate = list(rate = -1),
+        mdur = list(rate = -2)
+      )
+    )
+    .e <- if (ss == 2) et(amt = 30, cmt = cmt, time = 0) else et()
+    as.data.frame(do.call(et, c(list(.e), .a)) |> et(c(5.2, 6.7, 9, 12, 14.3)))
+  }
+  .rhs <- "d/dt(central) <- -exp(tcl) * (1 + 0.3 * sin(t)) * central"
+  .two <- paste0(
+    "d/dt(depot) <- -exp(tcl + 1) * (1 + 0.3 * sin(t)) * depot\n",
+    "d/dt(central) <- exp(tcl + 1) * (1 + 0.3 * sin(t)) * depot - ",
+    "exp(tcl) * (1 + 0.2 * cos(t)) * central"
+  )
+  .cases <- list(
+    one = list(body = paste0(.rhs, "\nalag(central) <- exp(tlag)"), cmt = "central", p = NULL),
+    long = list(body = paste0(.rhs, "\nalag(central) <- exp(tlag + 2.5)"), cmt = "central", p = NULL),
+    f = list(
+      body = paste0(.rhs, "\nalag(central) <- exp(tlag + 0.5 * eta)\nf(central) <- exp(tf)"),
+      cmt = "central",
+      p = c(tf = -0.2, eta = 0.3)
+    ),
+    two = list(body = paste0(.two, "\nalag(depot) <- exp(tlag)"), cmt = "depot", p = NULL)
+  )
+
+  test_that("lag column of a steady-state dose when the right-hand side reads t (rxode2#3104)", {
+    for (.n in names(.cases)) {
+      for (.kind in c("bolus", "rate", "dur", "long", "mrate", "mdur")) {
+        .c <- .cases[[.n]]
+        .body <- .c$body
+        .p <- c(tcl = -1, tlag = -0.7, .c$p)
+        if (.kind == "mrate") {
+          .body <- paste0(.body, "\nrate(", .c$cmt, ") <- exp(tr)")
+          .p <- c(.p, tr = 3)
+        }
+        if (.kind == "mdur") {
+          .body <- paste0(.body, "\ndur(", .c$cmt, ") <- exp(td)")
+          .p <- c(.p, td = 0.6)
+        }
+        .m0 <- rxode2(.body)
+        .m1 <- rxode2(.body, calcSens = names(.p))
+        for (.ss in 1:2) {
+          .e <- .dose(.kind, .c$cmt, .ss)
+          .s <- .solve(.m1, .p, .e)
+          for (.v in names(.p)) {
+            .r <- .fd(.m0, .p, .e, .v, "central")
+            expect_lt(
+              max(abs(.s[[paste0("rx__sens_central_BY_", .v, "__")]] - .r)) / (max(abs(.r)) + 1e-3),
+              1e-6,
+              label = paste(.n, .kind, "ss", .ss, .v)
+            )
+          }
+        }
+      }
+    }
+  })
+
+  test_that("second and third order lag columns of a steady-state dose (rxode2#3104)", {
+    .p <- c(tcl = -1, tlag = -0.7)
+    .cs <- names(.p)
+    # the right-hand side reads t: second order (third order is refused); it does not: third order too
+    for (.o in 2:3) {
+      .body <- if (.o == 2) .rhs else "d/dt(central) <- -exp(tcl) * central"
+      .body <- paste0(.body, "\nalag(central) <- exp(tlag)")
+      .lo <- if (.o == 2) rxode2(.body, calcSens = .cs) else rxode2(.body, calcSens = .cs, calcSens2 = .cs)
+      .hi <- if (.o == 2) {
+        rxode2(.body, calcSens = .cs, calcSens2 = .cs)
+      } else {
+        rxode2(.body, calcSens = .cs, calcSens2 = .cs, calcSens3 = .cs)
+      }
+      .mid <- if (.o == 2) "tlag" else "tlag_BY_tlag"
+      for (.kind in c("bolus", "rate", "dur", "long")) {
+        for (.ss in 1:2) {
+          .e <- .dose(.kind, "central", .ss)
+          .s <- .solve(.hi, .p, .e)
+          for (.v in .cs) {
+            .col <- paste0("rx__sens_central_BY_", .mid, "__")
+            .r <- .fd(.lo, .p, .e, .v, .col)
+            .an <- .s[[paste0("rx__sens_central_BY_", .mid, "_BY_", .v, "__")]]
+            expect_lt(
+              max(abs(.an - .r)) / (max(abs(.r)) + 1e-3),
+              1e-6,
+              label = paste("order", .o, .kind, "ss", .ss, .v)
+            )
+          }
+        }
+      }
+    }
+  })
 })

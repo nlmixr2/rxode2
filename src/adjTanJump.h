@@ -977,7 +977,6 @@ struct rxAdjRecList {
     if (!(r.lag || r.per) || (r.sw != 0 && !eng.isOff(i, r.c, false))) return;
     if (!moves(r.c, l)) return;
     if (r.lag) rhsSmooth(eng, i, l);
-    if (r.lag && r.shift > 0 && etaMoves(r.c, l)) ssInTime(eng, i);
     if (!lagF || r.b == 0.0) return;
     eng.after(i, ym);
     std::vector<double> atLand;   // (f() changes where the dose lands: the block along the landing time)
@@ -1000,13 +999,6 @@ struct rxAdjRecList {
       if (lagF) readClock(eng, r);
       if (lg) readLanding(eng, i, lagF);
     }
-  }
-  // The solve runs a lagged steady state on the time since the dose, but the event sensitivities move the tangents with
-  // the lag at each dose of the search: not the same when the equations read the time
-  template <class E> void ssInTime(E &eng, int i) {
-    const double *r = rxAdjTimeRhs(op, eng.tab(srcOf(i), R[i].t, R[i].t, NULL, 2));
-    if (r != NULL && std::any_of(r + 2, r + 2 + L.ns, [](double x) { return x != 0.0; }))
-      why = "an eta in the alag() of a steady-state dose when the equations read the time";
   }
   // whether the right-hand sides have a derivative in time where record i lands, if an eta moves it (rhsTime() reads
   // it)

@@ -849,6 +849,11 @@
 
 ## Bug fixes
 
+- Forward sensitivities of the lag time of a steady-state dose (bolus, `rate`, `dur`, modeled rate or duration,
+  `ss = 1` and `2`) are now right when the right-hand side reads `t`.  They were off, without a message, by up to
+  40 %, as were the second-order columns with the lag.  The adjoint methods now serve an eta in such a lag instead of
+  declining it (#3104).
+
 - The adjoint methods (`liblsodaadj` and the one-step `s` methods) evaluate the derivative of a modeled `alag()` as the
   solve read it for each dose and infusion stop: at that record (covariates, `newind`), at that time and with that dose
   history.  Wrong or refused before: `alag()` that reads `dose()`, `dosenum()`, `tad()` or `t` when doses overtake each
