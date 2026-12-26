@@ -191,7 +191,8 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool ssPush = false;   // a modeled ss infusion's window whose stop is one the ss solve pushed (#2371)
                     bool cut = false;   // ended by a reset or steady-state dose that cancelled it: its end does not move
-                    bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
+                    bool own = false;      // own: started by a steady-state record (its stop is ignored by design)
+                    int raw = -1; };       // the start's record (raw index), whose covariates rate()/dur() read with doseAtRecord
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
@@ -9595,7 +9596,11 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
+    // with doseAtRecord dR/dtheta reads its dose record's covariates, as updateRate()/updateDur() read rate()/dur() (#2727)
+    int oRec = ind->recCovPos;
+    if (infus[w].raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, infus[w].raw) + 1;
     calc_lhs(cSub, infus[w].tF, A, ind->lhs);
+    ind->recCovPos = oRec;
     if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
     if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
   }
@@ -11817,6 +11822,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
               _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
+              _f.raw = ind->ix[i];
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it

@@ -1597,6 +1597,12 @@
   side at a dose with a modeled `alag()`: the moving-lag row takes the time
   partial, with its delayed-state term, by a central difference in time instead
   of refusing the model (#1922).
+- With `doseAtRecord = TRUE`, the jump event sensitivities of a modeled
+  `rate()` or `dur()` and the one-step adjoints' `d(rate)/dp` now read the dose
+  record's covariates, as the forward `rate()`/`dur()` does (#2718).  They read
+  them at the lagged start or at a window a steady state pushes, so a per-row
+  covariate in `dur()` (such as `dur(central) <- tdur*D`) gave wrong
+  sensitivities, also for a single regimen (#2727).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
@@ -2236,6 +2242,19 @@
   record in the record's own compartment, rather than the time knot carrying
   the same row's covariates (which can sort first with `tieOrder = "data"`) or
   another compartment's copy.
+- Two or more lagged steady-state doses with a modeled `dur()` of 0, given at
+  the same time into one compartment, now solve as boluses; each read the
+  other regimen's records and the solve failed (#2635).
+- With `doseAtRecord = TRUE`, a modeled `rate()` or `dur()` is now read with
+  its dose record's covariates also when a lagged steady state reads its
+  start again in each cycle.  Co-timed regimens with their own covariate
+  (such as `dur(central) <- D`) read the covariate at the start's time
+  instead, so each took the same duration (#2718).
+- Co-timed lagged steady-state doses into one compartment whose modeled
+  `dur()` is 0 for one regimen and not for the other now each solve as their
+  own regimen.  The zero-duration check paired the records by amount and rank,
+  which cannot tell equal amounts with different `ss` flags apart; it now
+  finds the record's own start through its dose-row link (#2718).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

@@ -232,6 +232,20 @@ static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
   return getAmtAtRecordShift(ind, raw, dose, yp, 0.0);
 }
 
+// rate() (isDur = 0) or dur() of the modeled start at record raw, with ind->idx
+// at its record.  With doseAtRecord it reads the dose record's covariates, as
+// getAmtAtRecord() reads f(), so co-timed records with their own covariates
+// keep them when the start is read again after a lag moved it (#2718)
+static inline double getModeledAtRecord(rx_solving_options_ind *ind, int raw, int isDur,
+                                        double amt, double t, double *yp) {
+  int oldRec = ind->recCovPos;
+  if (raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
+  double ret = isDur ? getDur(ind, ind->id, ind->cmt, amt, t, yp) :
+    getRate(ind, ind->id, ind->cmt, amt, t, yp);
+  ind->recCovPos = oldRec;
+  return ret;
+}
+
 // The lagged start of a modeled infusion whose start is at data time t, with
 // ind->idx at its record: alag() read there with doseAtRecord, otherwise at
 // oldIdx; restores ind->idx to oldIdx
@@ -255,11 +269,25 @@ static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, in
   return getLaggedStartAtRecord(ind, oldIdx, t, yp);
 }
 
+// rate() of compartment cmt for amount amt at record idx, read as the window's
+// own rate()/dur() is (getModeledAtRecord()): at the record, with its covariates
+// under doseAtRecord (#2727).  Restores ind->idx and ind->cmt.
+static inline double getWinRateAtRecord(rx_solving_options_ind *ind, int idx, int cmt,
+                                        double amt, double t, double *yp) {
+  int oIdx = ind->idx, oCmt = ind->cmt;
+  ind->idx = getDoseRecordIdx(ind, idx);
+  ind->cmt = cmt;
+  double r = getModeledAtRecord(ind, idx, 0, amt, t, yp);
+  ind->idx = oIdx;
+  ind->cmt = oCmt;
+  return r;
+}
+
 // Rate of the F-only / window-of-the-source copy at record idx (see updateRate()):
 // its own rate() per unit raw amount, 0 when it has none.  A tangent rate may be negative.
 static inline double updateDurWinRate(rx_solving_options_ind *ind, int idx, int cmt,
                                       double iiS, double t, double *yp) {
-  double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, cmt, getDose(ind, idx), t, yp) : 0.0;
+  double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getWinRateAtRecord(ind, idx, cmt, getDose(ind, idx), t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
 }
 
@@ -312,7 +340,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   bool win = rxIiFOnly(iiS);
   if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
-  dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
+  dur  = getModeledAtRecord(ind, idx, 1, amt, t, yp);
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
   double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
@@ -346,9 +374,9 @@ static inline void updateRateNonPositive(int idx, rx_solving_options_ind *ind, d
 
 // Rate of the F-only copy at record idx (see updateRate()): its own rate(), 0
 // when it has none.  A tangent rate may be negative.
-static inline double updateRateWinRate(rx_solving_options_ind *ind, int cmt, double iiS,
+static inline double updateRateWinRate(rx_solving_options_ind *ind, int idx, int cmt, double iiS,
                                        double amt, double t, double *yp) {
-  double r = rxIiHasRate(iiS) ? getRate(ind, ind->id, cmt, amt, t, yp) : 0.0;
+  double r = rxIiHasRate(iiS) ? getWinRateAtRecord(ind, idx, cmt, amt, t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
 }
 
@@ -382,13 +410,13 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   bool win = rxIiFOnly(iiS);
   if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind,idx), yp);
-  rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
+  rate  = getModeledAtRecord(ind, idx, 0, amt, t, yp);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
   // the infusion rate of the record: the copy's own rate() over the source's window
-  double rateT = win ? updateRateWinRate(ind, oCmt, iiS, amt, t, yp) : rate;
+  double rateT = win ? updateRateWinRate(ind, idx, oCmt, iiS, amt, t, yp) : rate;
   // the infusion copy of an adjoint tangent (its stop marked net-zero) infuses R_k, which may be negative; so is its amount F A R_k / R
   bool signedRate = rate < 0.0 && amt < 0.0 && idx + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, idx + 1));
   if (rate > 0 || signedRate){
