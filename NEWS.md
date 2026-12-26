@@ -1585,6 +1585,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Jump event sensitivities of two co-timed steady-state doses into one
+  compartment with a modeled `rate()` or `dur()` now agree with finite
+  differences.  The second regimen's window took the first dose's amount, so
+  its stop jumped by the wrong amount (#2738).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
