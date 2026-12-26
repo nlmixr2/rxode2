@@ -587,7 +587,7 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
   // no callback registered (a plain solve that reached the seeded sweep): the subject is declined, the
   // pointer is never called
   if (A.seedFn == NULL) {
-    rxSolveWarnPush(ind->id, "adjoint sensitivities declined: no seed callback is registered");
+    rxSolveWarnPushReason(ind->id, "adjoint sensitivities declined: no seed callback is registered");
     return false;
   }
   return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
@@ -605,7 +605,7 @@ static void rk4sNanSlots(rx_solving_options *op, rx_solving_options_ind *ind, in
 // Refuse the subject's adjoint: a seeded ok stays 0 (no callback), the slots are NaN
 static void rk4sRefuse(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np,
                        int sensOff, const char *why) {
-  rxSolveWarnPush(ind->id, "adjoint sensitivities declined: %s", why);
+  rxSolveWarnPushReason(ind->id, "adjoint sensitivities declined: %s", why);
   rk4sNanSlots(op, ind, nBase, np, sensOff);
 }
 
