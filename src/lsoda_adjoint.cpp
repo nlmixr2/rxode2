@@ -586,16 +586,20 @@ extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, d
   return 1;
 }
 
-// Whether the steps of segment S are too long for a displacement of state c, which decays at the rate r, while c
-// itself says nothing about it: it has moved by less than 1 / few of what the displacement would have.  The error of
-// a step of order q for the displacement, exp(-r t) (r h)^(q + 1) / (q + 1), is compared with few times the tolerance
-static bool lsAdjRestBlind(const lsAdjRec &ST, const lsAdjSeg &S, int c, double r, double rtol) {
+// Whether the steps of segment S are too long for a displacement of state c while c itself says nothing about it: it
+// has moved by less than 1 / few of what the displacement would have.  The displacement decays at a rate up to r (what
+// is coupled to c has slower modes); tJump is the last time it got a new one, so that a fast mode is gone long after
+// it.  The error of a step of order q for the worst mode, max_l exp(-l tau) (l h)^(q + 1) / (q + 1), is compared with
+// few times the tolerance
+static bool lsAdjRestBlind(const lsAdjRec &ST, const lsAdjSeg &S, int c, double r, double tJump, double rtol) {
   const double few = 100.0, top = fabs(S.y0[c]) / few;
   for (size_t k = S.stepBegin; r > 0.0 && k < S.stepEnd; ++k) {
     const lsAdjStep &st = ST[k];
-    const double dy = fabs(st.y[c] - S.y0[c]), u = r * fabs(st.tn - S.t0), x = r * fabs(st.h);
+    const double dy = fabs(st.y[c] - S.y0[c]), h = fabs(st.h), q1 = st.nq + 1, tau = std::max(st.tn - h - tJump, 0.0);
     if (dy > top) return false;
-    if (dy <= top * std::min(u, 1.0) && exp(x - u) * pow(x, st.nq + 1) / (st.nq + 1) > few * rtol) return true;
+    const double l = r * tau > q1 ? q1 / tau : r;
+    const bool still = dy <= top * std::min(l * fabs(st.tn - S.t0), 1.0);
+    if (still && exp(-l * tau) * pow(l * h, q1) / q1 > few * rtol) return true;
   }
   return false;
 }
@@ -612,7 +616,8 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
   rxMemAssign(adjointSweep, P.lip, SG.size(), 0.0);
   std::vector<char> live((size_t)nBase, 0);
   for (int q = 0; dx0 != NULL && q < nBase * np; ++q) if (dx0[q] != 0.0) live[(size_t)(q / np)] = 1;
-  std::vector<double> J((size_t)nBase * nBase);
+  // the last time a state's sensitivities may have jumped without the state (its doses, the start, a reset)
+  std::vector<double> J((size_t)nBase * nBase), tJump((size_t)nBase, SG.empty() ? 0.0 : SG[0].t0);
   auto jacMax = [&](size_t sg) {   // |J| at the segment's start and end
     const lsAdjSeg &S = SG[sg];
     const lsAdjStep &L = ST[S.stepEnd - 1];
@@ -626,12 +631,13 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     }
     for (int c = 0; c < nBase; ++c) P.lip[sg] = std::max(P.lip[sg], J[(size_t)c * nBase + c]);
   };
-  auto dosed = [&](int raw) {   // a dose record (raw < 0: one the model pushed)
+  auto dosed = [&](int raw, double t0) {   // a dose record (raw < 0: one the model pushed) before the segment from t0
     const int ev = getEvid(ind, raw);
     if (isObs(ev) || !isDose(ev)) return;
+    if (ev == 3) { std::fill(tJump.begin(), tJump.end(), t0); return; }
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     if (_cmt < 0 || _cmt >= nBase) return;
-    live[(size_t)_cmt] = 1;
+    live[(size_t)_cmt] = 1; tJump[(size_t)_cmt] = t0;
     const double a = fabs(getDose(ind, raw));
     if (R_FINITE(a)) P.doseMax = std::max(P.doseMax, a);
   };
@@ -642,11 +648,11 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     const double tEnd = sg > 0 && S.t0 < SG[sg - 1].t0 ? R_PosInf : std::max(upTo, S.t0 + 1e-8);
     for (int i = 0; i < ind->n_all_times; ++i) {
       const double ti = ind->timeThread[ind->ix[i]];
-      if (ti > upTo && ti <= tEnd) dosed(ind->ix[i]);
+      if (ti > upTo && ti <= tEnd) dosed(ind->ix[i], S.t0);
     }
     for (int k = 0; k < ind->extraDoseN[0]; ++k) {
       const double ti = getAllTimes(ind, -1 - k);
-      if (ti > upTo && ti <= tEnd) dosed(-1 - k);
+      if (ti > upTo && ti <= tEnd) dosed(-1 - k, S.t0);
     }
     upTo = tEnd;
     if (S.stepBegin >= S.stepEnd) continue;
@@ -659,8 +665,11 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     for (int c = 0; c < nBase; ++c) {
       double r = 0.0;   // the response to a displacement of c
       for (int i = 0; i < nBase; ++i) r = std::max(r, J[(size_t)i * nBase + c]);
-      if (live[c] && lsAdjRestBlind(ST, S, c, r, rtol[c])) P.rest[sg].push_back(c);
+      if (live[c] && lsAdjRestBlind(ST, S, c, r, tJump[c], rtol[c])) P.rest[sg].push_back(c);
     }
+    // (what a resting state feeds is moved by its sensitivities only)
+    for (int c : P.rest[sg]) for (int i = 0; i < nBase; ++i)
+      if (J[(size_t)i * nBase + c] != 0.0) tJump[(size_t)i] = std::max(tJump[(size_t)i], S.t0);
     P.found = P.found || !P.rest[sg].empty();
   }
 }
