@@ -893,7 +893,8 @@
     if (!.hasIni[k]) {
       next
     }
-    .iSE <- get0(.st[k], envir = .iniEnv, inherits = FALSE)
+    # the substitution has to reach a guard comparison too
+    .iSE <- .rxSEunHardBasic(get0(.st[k], envir = .iniEnv, inherits = FALSE))
     for (j in which(.hasIni & .iniPos < .iniPos[k])) {
       .iSE <- symengine::subs(.iSE, .rxSEres(.st[j]), get0(.st[j], envir = .iniEnv, inherits = FALSE))
     }
@@ -1028,7 +1029,10 @@
       mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)),
       function(.e) {
         inherits(.e, "Basic") &&
-          any(vapply(symengine::free_symbols(.e), as.character, character(1)) %in% c("t", "time", "rx_time_pk"))
+          any(
+            vapply(symengine::free_symbols(.rxSEunHardBasic(.e)), as.character, character(1)) %in%
+              c("t", "time", "rx_time_pk")
+          )
       },
       logical(1)
     ))

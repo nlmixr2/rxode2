@@ -1079,7 +1079,8 @@
     return(character(0))
   }
   tryCatch(
-    vapply(symengine::free_symbols(sym), as.character, character(1)),
+    # a hard-switch placeholder hides the symbols of its comparison
+    vapply(symengine::free_symbols(.rxSEunHardBasic(sym)), as.character, character(1)),
     error = function(e) character(0)
   )
 }
@@ -1537,6 +1538,8 @@
 #' @return the expression with those parameters renamed.
 #' @noRd
 .rxEventSensLagAtDose <- function(l, exclude = character(0)) {
+  # the renames have to reach a guard comparison too
+  l <- .rxSEunHardBasic(l)
   for (.v in setdiff(.rxEventSensFArriveSyms(l, exclude), "t")) {
     l <- symengine::subs(
       l,
@@ -2275,7 +2278,8 @@
     if (!exists(.fn, envir = model, inherits = FALSE)) {
       next
     }
-    .e <- tryCatch(str2lang(as.character(get(.fn, envir = model))), error = function(e) NULL)
+    # a guard's comparison is restored, so its time switch is seen too
+    .e <- tryCatch(str2lang(.rxSEunHard(as.character(get(.fn, envir = model)))), error = function(e) NULL)
     .walk(.e)
   }
   .out <- unique(.out)
