@@ -90,6 +90,22 @@ rxTest({
     }
   }
 
+  test_that("a right-hand side that is zero at the switch still has higher-order jumps", {
+    .o <- "d/dt(cent) <- th - 0.3*cent; alag(cent) <- exp(tlag)"
+    .q <- c(th = 0, tlag = -0.7)
+    .n <- names(.q)
+    .j0 <- rxode2(.o, calcSens = .n, calcSens2 = .n, calcSens3 = .n, eventSens = "jump")
+    .m0 <- rxode2(.o)
+    .e0 <- function(...) {
+      et(amt = 1, cmt = "cent") |>
+        et(amt = 0, time = 0.5, cmt = "-cent", evid = 2) |>
+        et(time = 3, cmt = "cent", ...) |>
+        et(.tb)
+    }
+    .check(.j0, .m0, .q, .e0(amt = 5), states = "cent")
+    .check(.j0, .m0, .q, .e0(amt = 5, rate = 2), states = "cent")
+  })
+
   test_that("an ss = 2 record switches the compartment on where the record is", {
     .e <- .ev(amt = 60, ss = 2, ii = 8)
     .ini <- c(cent = 10)
