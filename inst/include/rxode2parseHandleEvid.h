@@ -3956,6 +3956,10 @@ struct esSSCycleRead : rxReadAt {
   }
 };
 
+static inline void _esScale(double *x, size_t n, double a) {
+  for (size_t i = 0; i < n; i++) x[i] *= a;
+}
+
 // A modeled rate()/dur() start at tau(p) = t0 + alag(p) reads rate(), dur() and
 // f() at y(tau(p), p): turn the sensitivities in y (the state just before the
 // event) into the total derivatives of y(tau(p), p), e.g. S^p + f*tau_p at first
@@ -3974,7 +3978,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   rxEsLag(dLagEs, id, tR, y, L1);
   if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
   if (_esLagMoves(L1, L2, cmt, np, np2, o2)) {
-    for (size_t i = 0; i < n1 + n2; i++) L1[i] *= sg;  // (L2 follows L1)
+    _esScale(L1, n1 + n2, sg);  // (L2 follows L1)
     memcpy(y0, y, (size_t)neq * sizeof(double));
     esSSCycleRead atDose(ind);
     if (_esRhsFull(id, xout, y0, neq, E0, ind)) {

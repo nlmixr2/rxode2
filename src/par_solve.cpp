@@ -6714,8 +6714,8 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
 }
 
 // The cycles of a steady state run on the time since the dose, and the record of a lagged dose leaves them at ii - lag
-// of that clock.  So its doses do not move with alag() (rxEsLag()), and the sensitivities get one shift where the cycles
-// end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order
+// of that clock.  So its doses do not move with alag() (rxEsLag()), and the sensitivities get one shift where the
+// cycles end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order
 struct esSSLagShift {
   rx_solving_options_ind *ind;
   int *neq;
@@ -8112,7 +8112,7 @@ void handleSS(int *neq,
           } else {
             doNoLag = true;
           }
-          if (!doNoLag) lagShift.apply(yp, InfusionRate, curIi - curLagExtra);
+          lagShift.apply(yp, InfusionRate, curIi - curLagExtra);
           ind->ssTime = NA_REAL;
         } else {
           doNoLag = true;
