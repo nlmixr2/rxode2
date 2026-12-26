@@ -3037,31 +3037,133 @@ rxTest({
     }
   })
 
-  test_that("a steady-state dose is refused when the sensitivities read a moving dose time", {
+  test_that("steady-state doses carry the moving dose time of tad()/tlast() (#1920)", {
+    # every dose of the steady state moves with the lag: its cycles' doses, the
+    # doses it pushes (lag past ii, a lagged infusion) and the record's own
+    .p <- c("eta_ka", "eta_lag")
+    obs <- seq(24.1, 48, by = 1.3)
+    for (.dur in c(0, 2)) {
+      .h <- if (.dur == 0) "tad0(depot)" else "(t - tlast0(depot))"
+      .ode <- sprintf(
+        "
+        ka <- exp(tka + eta_ka)
+        alag(depot) <- exp(tlag + eta_lag)
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
+        d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * %s * central",
+        .h,
+        .h
+      )
+      m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+      m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+      for (.lag in c(0.4, 13)) {
+        for (.ss in 1:2) {
+          pars <- c(tka = log(1.1), tlag = log(.lag), eta_ka = 0, eta_lag = 0)
+          .d <- function(...) if (.dur > 0) et(..., dur = .dur) else et(...)
+          e <- .d(amt = 100, cmt = "depot", ss = 1, ii = 12, time = 24)
+          if (.ss == 2) {
+            e <- etRbind(e, .d(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 29))
+          }
+          e <- et(e, obs)
+          .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-11, rtol = 1e-11, minSS = 50, maxSS = 200)
+          s2 <- .sol(m2, pars)
+          .fd <- function(nm, a, h = 1e-4) {
+            pp <- pm <- pars
+            pp[a] <- pp[a] + h
+            pm[a] <- pm[a] - h
+            (.sol(m1, pp)[[nm]] - .sol(m1, pm)[[nm]]) / (2 * h)
+          }
+          .lab <- paste("lag", .lag, "dur", .dur, "ss", .ss)
+          for (.a in .p) {
+            .nm <- paste0("rx__sens_central_BY_", .a, "__")
+            expect_equal(s2[[.nm]], .fd("central", .a), tolerance = 1e-6, label = paste(.lab, .a))
+            for (.b in .p) {
+              expect_equal(
+                s2[[paste0("rx__sens_central_BY_", .a, "_BY_", .b, "__")]],
+                .fd(.nm, .b),
+                tolerance = 1e-5,
+                label = paste(.lab, .a, .b)
+              )
+            }
+          }
+        }
+      }
+    }
+  })
+
+  test_that("steady-state dose times: a modeled rate, and an ss = 2 record keeping another dose (#1920)", {
+    # a modeled rate's cycles dose through its companion record; an ss = 2
+    # record whose tlast() stays at a later dose into another compartment leaves
+    # that dose's (unmoving) time to it
+    .p <- c("eta_ka", "eta_lag")
+    .cases <- list(
+      list(
+        rate = "rate(depot) <- 50\n",
+        h = "tad0(depot)",
+        e = et(amt = 100, cmt = "depot", ss = 1, ii = 12, time = 24, rate = -1)
+      ),
+      list(
+        rate = "",
+        h = "(t - tlast0())",
+        e = et(amt = 100, cmt = "central", time = 20) |>
+          et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24)
+      )
+    )
+    for (.c in .cases) {
+      .ode <- sprintf(
+        "
+        ka <- exp(tka + eta_ka)
+        alag(depot) <- exp(tlag + eta_lag)
+        %s
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
+        d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * %s * central",
+        .c$rate,
+        .c$h,
+        .c$h
+      )
+      m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+      m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+      pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+      e <- et(.c$e, seq(24.1, 40, by = 0.9))
+      .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-11, rtol = 1e-11, minSS = 50, maxSS = 200)
+      s2 <- .sol(m2, pars)
+      .fd <- function(nm, a, h = 1e-4) {
+        pp <- pm <- pars
+        pp[a] <- pp[a] + h
+        pm[a] <- pm[a] - h
+        (.sol(m1, pp)[[nm]] - .sol(m1, pm)[[nm]]) / (2 * h)
+      }
+      for (.a in .p) {
+        .nm <- paste0("rx__sens_central_BY_", .a, "__")
+        expect_equal(s2[[.nm]], .fd("central", .a), tolerance = 1e-6, label = paste(.c$h, .a))
+        expect_equal(
+          s2[[paste0("rx__sens_central_BY_", .a, "_BY_eta_lag__")]],
+          .fd(.nm, "eta_lag"),
+          tolerance = 1e-5,
+          label = paste(.c$h, .a, "eta_lag")
+        )
+      }
+    }
+  })
+
+  test_that("tafd()/tfirst() of a moving dose time are refused with a steady-state dose (#1920)", {
+    # a steady state has no first dose
     .ode <- "
       ka <- exp(tka + eta_ka)
       alag(depot) <- exp(tlag + eta_lag)
       d/dt(depot)   <- -ka * depot
-      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * tafd0(depot) * central"
     pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
     m1 <- rxode2(.ode, calcSens = c("eta_ka", "eta_lag"), eventSens = "jump")
     e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
-    expect_error(rxSolve(m1, e, pars), "do not support steady-state doses")
-    # an event data frame in the params position (parameters from the model)
-    m1d <- rxode2(
-      paste("tka <- log(1.1); tlag <- log(0.4); eta_ka <- 0; eta_lag <- 0", .ode, sep = "\n"),
-      calcSens = c("eta_ka", "eta_lag"),
-      eventSens = "jump"
+    expect_error(
+      rxSolve(m1, e, pars),
+      "tafd\\(\\)/tfirst\\(\\) of a dose with a modeled alag\\(\\) do not support steady-state doses"
     )
-    expect_error(rxSolve(m1d, as.data.frame(e)), "do not support steady-state doses")
-    # without the dose-time terms a steady-state dose still solves
-    m0 <- rxode2(sub(" - 0.02 * (t - tlast0(depot)) * central", "", .ode, fixed = TRUE),
-      calcSens = c("eta_ka", "eta_lag"), eventSens = "jump"
-    )
-    expect_false(any(is.na(rxSolve(m0, e, pars)$rx__sens_central_BY_eta_lag__)))
-    # the solver's own check, for callers that do not come through rxSolve()
+    expect_false(anyNA(rxSolve(m1, et(amt = 100, cmt = "depot") |> et(1:12), pars)$rx__sens_central_BY_eta_lag__))
+    # the solver's own check fails the subject, for callers that do not come
+    # through rxSolve()
     local_mocked_bindings(.rxEventsHaveSs = function(events) FALSE, .package = "rxode2")
-    expect_output(expect_error(rxSolve(m1, e, pars)), "do not support steady-state doses")
+    expect_error(suppressWarnings(rxSolve(m1, e, pars)))
   })
 
   test_that("a temporary reading a dose-time slot is not cached as subject-level", {

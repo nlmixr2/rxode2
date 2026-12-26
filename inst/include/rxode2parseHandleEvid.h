@@ -381,11 +381,13 @@ static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) 
   rx_solving_options *op = &op_global;
   double _time = *time + ind->curShift;
   int evid = handleTlastInlineEvid(ind);
-  // a lagged steady-state record's last dose arrived before it (#1920)
+  // a lagged steady-state record's last dose arrived before it (#1920); its
+  // steady-state cycles keep the history they run on (_esTlDose)
   int ssLag = ind->idx >= 0 && isDose(evid) &&
     (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20);
   // tfirst()/tafd() still count from the record: a steady state has no first dose
   double _first = _time;
+  if (ssLag && ind->doSS) return;
   if (ssLag) _time = rxSsLagPrevDoseTime(ind, *time) + ind->curShift;
   // a lagged record replaces an earlier dose even at its time, once: a
   // forward-sensitivity solve handles it twice (_esTlPre(), handle_evid())
@@ -3049,6 +3051,40 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
   }
 }
 
+// The dose histories a steady state's cycles replace (with the cycle dose's,
+// so its infusion stop reads it) and handleSS() gives back: per compartment
+// (at most ES_TL_NKEEP) its number and dosenum, then the six times and amounts
+// of _esTlHist (#1920)
+#define ES_TL_NKEEP 8
+extern thread_local int _esTlSsKeptN;
+extern thread_local int _esTlSsKeptI[2 * ES_TL_NKEEP];
+extern thread_local double _esTlSsKeptD[6 * ES_TL_NKEEP];
+
+// Keep compartment c's history h before the steady state replaced it (the
+// first time only); fails the subject past ES_TL_NKEEP compartments
+static inline void _esTlSsKeep(rx_solving_options_ind *ind, int c, const _esTlHist *h) {
+  for (int j = 0; j < _esTlSsKeptN; j++) {
+    if (_esTlSsKeptI[2 * j] == c) return;
+  }
+  if (_esTlSsKeptN == ES_TL_NKEEP) {
+    rxErrSetExt(ind, rxExtErrEsTlSsMany);
+    return;
+  }
+  int j = _esTlSsKeptN++;
+  double *d = _esTlSsKeptD + 6 * j;
+  _esTlSsKeptI[2 * j] = c;
+  _esTlSsKeptI[2 * j + 1] = h->dosenum;
+  d[0] = h->tlast; d[1] = h->tlastS; d[2] = h->tfirst; d[3] = h->tfirstS;
+  d[4] = h->curDose; d[5] = h->curDoseS;
+}
+
+// Give back the j-th kept history
+static inline void _esTlSsKeptBack(rx_solving_options_ind *ind, int j) {
+  double *d = _esTlSsKeptD + 6 * j;
+  _esTlHist h = {d[0], d[1], d[2], d[3], d[4], d[5], _esTlSsKeptI[2 * j + 1]};
+  _esTlSwap(ind, _esTlSsKeptI[2 * j], &h);
+}
+
 // A dose whose time is not tracked (eg into a compartment past the
 // sensitivity states) becomes the last dose into any state: zero the
 // any-state slots it now owns (and tfirst()'s, when it was the first).
@@ -3166,9 +3202,8 @@ static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
   return 1;
 }
 
-// alag() derivatives of this dose and, when they move it, the full
-// right-hand side before it; 1 when the dose time moves.
-static inline int _esTlLag(_esTl *s) {
+// alag() derivatives of this dose; 1 when they move it.
+static inline int _esTlLagD(_esTl *s) {
   int c = s->c, np = s->np, np2 = s->np2, moves = 0;
   rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
   for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
@@ -3178,7 +3213,21 @@ static inline int _esTlLag(_esTl *s) {
     for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
   }
   s->ind->esTlUsed = 0;
-  return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
+  return moves && !_rxEsUseCalcJac;
+}
+
+// A steady-state record switches the dose history at its own time, which does
+// not move (its doses move: _esTlDose)
+static inline int _esTlSsRecord(rx_solving_options_ind *ind) {
+  int w = ind->wh0;
+  return w == EVID0_SS0 || w == EVID0_SS || w == EVID0_SS20 || w == EVID0_SS2 ||
+    w == EVID0_SSINF;
+}
+
+// alag() derivatives of this dose and, when they move it, the full
+// right-hand side before it; 1 when the dose time moves.
+static inline int _esTlLag(_esTl *s) {
+  return _esTlLagD(s) && !s->ind->doSS && !_esTlSsRecord(s->ind) &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
 
@@ -3190,12 +3239,19 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 }
 
 // Record the dose-time sensitivities of the dose just handled (slots of its
-// compartment and of any compartment; tfirst too when it was the first).
+// compartment and of any compartment; tfirst too when it was the first).  An
+// ss = 2 record that keeps a later dose of the earlier regimen in tlast() (or
+// its compartment's) leaves that slot to it (handleTlastInline()).
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
+  rx_solving_options_ind *ind = s->ind;
+  double pa = (ind->wh0 == EVID0_SS20 && !ind->doSS) ?
+    rxSsLagPrevDoseTime(ind, s->xout) + ind->curShift : NA_REAL;
+  int keptC = !ISNA(pa) && !ISNA(ind->tlastS[c]) && ind->tlastS[c] > pa;
+  int keptAny = !ISNA(pa) && !ISNA(ind->tlast) && ind->tlast > pa;
+  if (!keptC) _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
+  if (!keptAny) _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
   if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
   if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
 }
@@ -3245,28 +3301,92 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   free(s.L);
 }
 
-// Steady-state doses (their cycles and the doses handleSS() pushes) do not
-// carry the dose-time sensitivities: fail the subject when the right-hand side
-// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).  Skipped for
-// matExp()/indLin() (_rxEsUseCalcJac): rxSensMatExp() emits no _rxTlS() (it
-// refuses tad()/tlast() of a modeled alag() instead), so the models it builds
-// never read the slots a history-only arrival clears.  Emitting them in
-// rxSensMatExp() would need this check on that path too (#2612).
-static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
-                                rx_solving_options_ind *ind) {
-  int w = ind->wh0;
-  if (ind->inLhs || dydtEs == NULL || dLagEs == NULL || _rxEsUseCalcJac ||
-      !(w == EVID0_SS0 || w == EVID0_SS || w == EVID0_SS20 || w == EVID0_SS2 ||
-        w == EVID0_SSINF)) {
-    return;
+// The dose-time sensitivities of a dose a steady state of a moving alag()
+// gives, around handle_evid() (#1920).
+//
+// A dose of a steady-state cycle (or of its lag tail): the cycle runs on its own
+// clock with its dose at the start, so the history is that dose's after it
+// (tad() = 0) and the previous cycle's before it; every cycle's dose moves with
+// the lag, so the sensitivities jump as at an ordinary moving dose.  The cycle
+// keeps the history after the dose; handleSS() restores the one it replaced.
+//
+// A dose the lagged steady state pushed (an arrival past the record): handled
+// as handleEvid1() handles a record (_esTlEvent()).
+struct _esTlDose {
+  rx_solving_options_ind *ind;
+  int c, id;
+  double xout, *yp, *defer;
+  _esTlDose(int evid, int neq, double *yp_, double xout_, int id_,
+            rx_solving_options_ind *ind_) : ind(ind_), c(ind_->cmt), id(id_),
+                                             xout(xout_), yp(yp_), defer(NULL) {
+    if (!isDose(evid) || !_esTlOn(ind, neq)) return;
+    if (!ind->doSS) {
+      if (ind->idx < 0 && _esTlSsPushed(-1 - ind->idx)) {
+        _esTlEvent(id, xout, yp, neq, ind, &defer);
+      }
+      return;
+    }
+    if (!(_esTlSsIi > 0.0) || ind->idx < 0 || ind->whI == EVIDF_MODEL_RATE_OFF ||
+        ind->whI == EVIDF_MODEL_DUR_OFF || !(getDoseIndex(ind, ind->idx) > 0.0)) return;
+    _esTl s = {id, neq, c, _rxEsNState, _rxEsNParam, 0, xout, yp,
+               NULL, NULL, NULL, NULL, {0}, ind};
+    int ns = s.ns, np = s.np;
+    s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+    if (!_esTlBuf(ind, 2 * (ns + 1) * np * (1 + s.np2))) return;
+    s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
+    if (s.L == NULL) return;
+    s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
+    int moves = _esTlLagD(&s);
+    double T = xout + ind->curShift;
+    _esTlHist post = {T, T, ind->tfirst, ind->tfirstS[c], ind->curDose,
+                      ind->curDoseS[c], ind->dosenum};
+    _esTlHist h = post;
+    _esTlSwap(ind, c, &h);  // the history after the dose
+    _esTlSsKeep(ind, c, &h);
+    _esTlRecord(&s, 0, 0);
+    s.h = post;
+    s.h.tlast = s.h.tlastS = T - _esTlSsIi;
+    if (moves) {
+      _esTlSwap(ind, c, &(s.h));
+      int ok = _esRhsFull(id, xout, yp, neq, s.rPre, ind);
+      _esTlSwap(ind, c, &(s.h));
+      if (ok) _esTlJump(&s, NULL);
+    }
+    free(s.L);
   }
-  double *f = (double*) rxMemCalloc(fixed, (size_t)neq, sizeof(double));
-  if (f == NULL) return;
+  ~_esTlDose() {
+    if (defer != NULL) {
+      _esMoveDeferredToPending(ind, yp, defer, _rxEsNState, _rxEsNParam, xout);
+      free(defer);
+    }
+  }
+};
+
+// tafd()/tfirst() have no steady state (its doses have no first one): fail the
+// subject of a steady-state record when the sensitivities read their dose-time
+// slots, which then turn NaN (#1920)
+static inline void _esTlSsFirstCheck(double xout, double *yp, int neq, int id,
+                                     rx_solving_options_ind *ind) {
+  if (!_esTlSsRecord(ind) || ind->inLhs || dydtEs == NULL || dLagEs == NULL ||
+      _rxEsUseCalcJac || _rxEsNParam <= 0) return;
+  int ns = _rxEsNState, np = _rxEsNParam;
+  int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+  int n1 = 2 * (ns + 1) * np, n = n1 * (1 + np2);
+  if (!_esTlBuf(ind, n)) return;
+  double *sv = (double*) rxMemCalloc(fixed, (size_t)n + 2 * (size_t)neq, sizeof(double));
+  if (sv == NULL) return;
+  double *f0 = sv + n, *f1 = f0 + neq;
   int nj[2] = {neq, id};
-  ind->esTlUsed = 0;
-  dydtEs(nj, xout, yp, f);
-  free(f);
-  if (ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsTlSs);
+  memcpy(sv, ind->esTlS, (size_t)n * sizeof(double));
+  dydtEs(nj, xout, yp, f0);
+  for (int i = (ns + 1) * np; i < n1; i++) ind->esTlS[i] = R_NaN;
+  for (int i = n1 + (ns + 1) * np * np2; i < n; i++) ind->esTlS[i] = R_NaN;
+  dydtEs(nj, xout, yp, f1);
+  memcpy(ind->esTlS, sv, (size_t)n * sizeof(double));
+  int bad = 0;
+  for (int k = 0; k < neq; k++) bad |= !ISNAN(f0[k]) && ISNAN(f1[k]);
+  free(sv);
+  if (bad) rxErrSetExt(ind, rxExtErrEsTlSs);
 }
 
 // The dose-time part of handle_evid() for a forward-sensitivity solve, run
@@ -3276,7 +3396,7 @@ static inline double *_esTlPre(int evid, int neq, double *yp, double xout, int i
                                rx_solving_options_ind *ind) {
   if (!_esOn() || isObs(evid) || isIgnoredDose(ind, ind->ixds)) return NULL;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
-  _esTlSsCheck(xout, yp, neq, id, ind);
+  _esTlSsFirstCheck(xout, yp, neq, id, ind);
   double *defer = NULL;
   _esTlEvent(id, xout, yp, neq, ind, &defer);
   return defer;
@@ -3335,6 +3455,7 @@ static inline int handle_evid(int evid, int neq,
   int cmt, foundBad, j;
   double tmp;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  _esTlDose esTlDose(evid, neq, yp, xout, id, ind);
   if (_esOn() && dLagEs != NULL && ind->cmt >= 0 && ind->cmt < neq) {
     _esTlHist h0 = _esTlHistGet(ind, ind->cmt);
     handleTlastInline(&xout, ind);

@@ -582,7 +582,10 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 // err), as {rxExtErr*, text}
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
-  {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
+  {rxExtErrEsTlSs, "forward sensitivities of tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
+  {rxExtErrEsTlSsMany,
+   "forward sensitivities of tad()/tlast() of a dose with a modeled alag() support at most 16 lagged steady-state "
+   "records whose doses are still to arrive, and 8 compartments dosed by one steady state"},
   {rxExtErrEsSsFullIi,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
@@ -1234,6 +1237,52 @@ int _rxEsNParam2 = 0;
 // _rxEsActive) so handle_evid runs the MODEL_DUR_OFF sens logic at that off; -1
 // = inactive.  Primal-only solves never set it, so they are byte-identical.
 thread_local int _esSSDurOffCmt = -1;
+// The interval of the steady state handleSS() is solving, 0 outside it: its
+// cycles' doses move with a modeled alag() (_esTlDose)
+thread_local double _esTlSsIi = 0.0;
+// The extra doses lagged steady states pushed (index ranges [a, b), at most
+// ES_TL_NPUSH with doses still to arrive): they arrive at lagged times, so they
+// move with the lag too.  Cleared for each subject.
+#define ES_TL_NPUSH 16
+static thread_local int _esTlSsPushR[2 * ES_TL_NPUSH];
+static thread_local int _esTlSsPushN = 0;
+extern "C" int _esTlSsPushed(int k) {
+  for (int j = 0; j < _esTlSsPushN; j++) {
+    if (k >= _esTlSsPushR[2 * j] && k < _esTlSsPushR[2 * j + 1]) return 1;
+  }
+  return 0;
+}
+thread_local int _esTlSsKeptN = 0;
+thread_local int _esTlSsKeptI[2 * ES_TL_NKEEP];
+thread_local double _esTlSsKeptD[6 * ES_TL_NKEEP];
+extern "C" void _esTlSsPushClear(void) {
+  _esTlSsPushN = 0;
+  _esTlSsKeptN = 0;
+}
+// Add the range [a, b) pushed by the steady state at xout, after dropping the
+// ranges whose doses all arrived before it; fails the subject when it is full
+static inline void esTlSsPushAdd(rx_solving_options_ind *ind, int a, int b, double xout) {
+  if (b <= a) return;
+  int m = 0;
+  for (int j = 0; j < _esTlSsPushN; j++) {
+    int done = 1;
+    for (int k = _esTlSsPushR[2 * j]; done && k < _esTlSsPushR[2 * j + 1]; k++) {
+      done = ind->extraDoseTime[k] < xout && !isSameTime(ind->extraDoseTime[k], xout);
+    }
+    if (done) continue;
+    _esTlSsPushR[2 * m] = _esTlSsPushR[2 * j];
+    _esTlSsPushR[2 * m + 1] = _esTlSsPushR[2 * j + 1];
+    m++;
+  }
+  _esTlSsPushN = m;
+  if (_esTlSsPushN == ES_TL_NPUSH) {
+    rxErrSetExt(ind, rxExtErrEsTlSsMany);
+    return;
+  }
+  _esTlSsPushR[2 * _esTlSsPushN] = a;
+  _esTlSsPushR[2 * _esTlSsPushN + 1] = b;
+  _esTlSsPushN++;
+}
 // Same marker for a modeled RATE() ss infusion (moving boundary tau2=tau1+F*amt/
 // rate(p)); handle_evid runs the MODEL_RATE_OFF sens logic at the re-expressed off.
 thread_local int _esSSRateOffCmt = -1;
@@ -6365,6 +6414,59 @@ struct ssLagHistScope {
   }
 };
 
+// The steady state's interval, for the doses of its cycles (_esTlDose), and,
+// in a forward-sensitivity solve, the extra doses a lagged one pushes.  It gives back the dose history of every
+// compartment its cycles dosed and, when the record's tlast() is not the
+// regimen's previous lagged dose (an ss = 2 record keeps a later one), the
+// dose-time slots that dose left.
+struct esTlSsIiScope {
+  rx_solving_options_ind *ind;
+  int n0, lag, c, keep, nSv;
+  double xout, *sv;
+  esTlSsIiScope(double ii, rx_solving_options_ind *ind_, int lag_, double xout_,
+                int keepPending) :
+    ind(ind_), n0(ind_->extraDoseN[0]), lag(lag_ && _esOn() && _rxEsNParam > 0),
+    c(ind_->cmt), keep(0), nSv(0), xout(xout_), sv(NULL) {
+    _esTlSsIi = ii;
+    _esTlSsKeptN = 0;
+    // the doses earlier steady states pushed are canceled unless ss = 2 keeps them
+    if (!keepPending) _esTlSsPushN = 0;
+    if (!lag || c < 0 || c >= _rxEsNState) return;
+    double pa = rxSsLagPrevDoseTime(ind, xout) + ind->curShift;
+    if (!isSameTime(ind->tlast, pa)) keep |= 1;
+    if (!isSameTime(ind->tlastS[c], pa)) keep |= 2;
+    if (keep == 0 || ind->esTlS == NULL) return;
+    sv = (double*) rxMemMalloc(fixed, (size_t)ind->esTlSCap * sizeof(double));
+    if (sv == NULL) return;
+    nSv = ind->esTlSCap;
+    memcpy(sv, ind->esTlS, (size_t)nSv * sizeof(double));
+  }
+  // slot k back to its value before the steady state (0 when it had none)
+  void slotBack(int k, int ns, int np, int np2) {
+    int n1 = 2 * (ns + 1) * np;
+    int o[2] = {k * np, n1 + k * np * np2}, len[2] = {np, np * np2};
+    for (int j = 0; j < 2; j++) {
+      for (int i = o[j]; i < o[j] + len[j] && i < ind->esTlSCap; i++) {
+        ind->esTlS[i] = i < nSv ? sv[i] : 0.0;
+      }
+    }
+  }
+  ~esTlSsIiScope() {
+    _esTlSsIi = 0.0;
+    for (int j = _esTlSsKeptN; j--;) _esTlSsKeptBack(ind, j);
+    _esTlSsKeptN = 0;
+    if (keep && ind->esTlS != NULL) {
+      int ns = _rxEsNState, np = _rxEsNParam, n1 = 2 * (ns + 1) * np;
+      int np2 = ind->esTlSCap / n1 - 1;
+      if (np2 < 0) np2 = 0;
+      if (keep & 1) slotBack(ns, ns, np, np2);
+      if (keep & 2) slotBack(c, ns, np, np2);
+    }
+    if (sv != NULL) free(sv);
+    if (lag) esTlSsPushAdd(ind, n0, ind->extraDoseN[0], xout);
+  }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6426,6 +6528,9 @@ void handleSS(int *neq,
     }
     ind->doSS=1;
     ssLagHistScope ssLagHist(ind, isSsLag);
+    esTlSsIiScope esTlIi(curIi, ind, isSsLag, xout,
+                         (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) &&
+                         !rx->ss2cancelAllPending);
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
     if (_esOn()) {

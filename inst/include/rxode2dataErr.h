@@ -65,6 +65,10 @@
 // infusion, a steady-state dose or when another dose arrived between the lagged dose's record time
 // and its arrival (rxEsLag())
 #define rxExtErrEsLagHist     256
+// too many lagged steady-state doses at once for the dose-time sensitivities
+// of a modeled alag() (more than 16 records whose doses are still to arrive, or
+// more than 8 compartments dosed by one steady state; _esTlDose)
+#define rxExtErrEsTlSsMany    512
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

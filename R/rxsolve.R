@@ -4076,6 +4076,27 @@ rxSolveCacheEnv$.order <- character()
   length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40), na.rm = TRUE)
 }
 
+# Does a forward-sensitivity model read the dose-time slot of a tfirst() or
+# tafd() call (rx__tls_<i>__, .rxTlSym(): slot k > nState)?
+.rxReadsTfirstSlot <- function(object) {
+  .txt <- rxNorm(object)
+  .m <- regmatches(.txt, gregexpr("rx__tls_[0-9]+__", .txt))[[1]]
+  if (length(.m) == 0L) {
+    return(FALSE)
+  }
+  .map <- tryCatch(object$eventSensInfo$map, error = function(e) NULL)
+  if (is.null(.map)) {
+    return(TRUE)
+  }
+  .ns <- .map$nState
+  .np <- length(.map$sensParams)
+  .np2 <- if (is.null(.map$map2)) 0L else length(unique(.map$map2$q))
+  .i <- as.integer(gsub("[^0-9]", "", .m))
+  .n1 <- 2L * (.ns + 1L) * .np
+  .k <- ifelse(.i < .n1, .i %/% .np, (.i - .n1) %/% max(.np * .np2, 1L))
+  any(.k > .ns)
+}
+
 # Stops a solve whose event table has no rows, with the error the event
 # translation gives, before the memory estimate (the max() of no subjects) and
 # the nesting expansion (a model with no levels for an occasion) read it.
@@ -4643,19 +4664,19 @@ rxSolve.default <- function(
       .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
     }
   }
-  # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
-  # carried through a steady-state dose (the solver also fails such a subject,
-  # for callers that do not come through here)
+  # tafd()/tfirst() have no steady state (its doses have no first one): their
+  # moving dose time (rx__tls_*) is refused with one (the solver also fails
+  # such a subject, for callers that do not come through here) (#1920)
   # an event data frame given as params is swapped into events later
   .tlEv <- if (is.null(events) && rxIs(params, "event.data.frame")) params else events
   if (
     !is.null(.tlEv) &&
       any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
-      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      .rxReadsTfirstSlot(object) &&
       .rxEventsHaveSs(.tlEv)
   ) {
     stop(
-      "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "forward sensitivities of tafd()/tfirst() of a dose with a modeled alag() ",
       "do not support steady-state doses",
       call. = FALSE
     )
