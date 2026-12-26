@@ -159,13 +159,15 @@ rxTest({
     }
   })
 
-  test_that("a resting state in a subject that is solved with dop853s instead", {
-    # (the fast absorption makes the Adams steps unstable for the adjoint, #3110)
+  test_that("a resting state next to an absorption whose Adams steps are unstable for the adjoint", {
+    # (without the resting state the subject goes to dop853s; dop853s itself has a sensitivity in its error test, #3110)
     .txt <- "d/dt(d) <- -ka*d\nd/dt(c) <- ka*d - 0.1*c\nR(0) <- 10\nd/dt(R) <- kin - kout*R"
     .e <- et(amt = 320, cmt = "d", ii = 6, addl = 1) |> et(.t)
     .p <- c(ka = 2000, kin = 5, kout = 0.5)
-    expect_warning(.a <- .solve(.txt, .e, .p, 1e-8), "with dop853s")
-    expect_equal(.a$rx__sens_R_BY_kin__, (1 - exp(-0.5 * .t)) / 0.5, tolerance = 1e-6)
+    for (.me in c("liblsodaadj", "dop853s")) {
+      .a <- rxSolveAdjointRk4(.txt, .e, params = .p, calcSens = names(.p), method = .me, atol = 1e-8, rtol = 1e-8)
+      expect_equal(.a$rx__sens_R_BY_kin__, (1 - exp(-0.5 * .t)) / 0.5, tolerance = 1e-6, label = .me)
+    }
   })
 
   test_that("the seeded adjoint is accurate for a resting state", {
