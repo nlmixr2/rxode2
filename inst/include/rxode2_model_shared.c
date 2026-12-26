@@ -23,6 +23,7 @@ _update_par_ptr_rd_p _update_par_ptr_rd=NULL;
 _rxPkTime_p _rxPkTime=NULL;
 _rxDoseTime_p _rxDoseTime=NULL;
 _rxLagTime_p _rxLagTime=NULL;
+_rxDelayBeforeReset_p _rxDelayBeforeReset=NULL;
 _getParCov_p _getParCov=NULL;
 _rxCovSlopeP_p _rxCovSlopeP=NULL;
 _rxUpdateAtLag_p _rxUpdateAtLag=NULL;
@@ -426,13 +427,20 @@ static inline double _rxDelayIni(rx_solving_options_ind *_ind, int i) {
 // (delayTOff) and a delay longer than the dosing interval reads the previous
 // interval (the periodic orbit) rather than the start-up transient; for a
 // constant steady state (ii = 0) any recent interval (half the smallest delay).
-static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T) {
+// The history is on the records' clock, t on the model's.  *tp is the time for
+// the pre-history; the returned time differs from it only before a reset
+// (rxode2#2821).
+static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T, double *tp) {
   if (T > 0.0 && T < _ind->delayMinT) _ind->delayMinT = T;
   if (T > _ind->delayMaxT) _ind->delayMaxT = T;
-  double td = t + _ind->delayTOff - T;
+  double td = t - _ind->curShift + _ind->delayTOff - T;
   if (_ind->delaySS) {
     double ii = _ind->delaySSii > 0.0 ? _ind->delaySSii : 0.5 * _ind->delayMinT;
     if (ii > 0.0 && isfinite(ii) && T > ii) td += ii * (floor(T / ii) - 1.0);
+  }
+  *tp = td;
+  if (td <= _ind->delaySegT && td <= _ind->delaySsT && !_ind->delaySS) {
+    return _rxDelayBeforeReset(_ind, td);
   }
   return td;
 }
@@ -442,9 +450,9 @@ static __attribute__((unused)) double _rxPast(int _cSub, int _cmt, double __t, d
 static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
   // also learns the smallest delay so the solver can cap its step size and
   // never step over the delay (keeping the lagged time inside recorded history)
-  double td = _rxDelayTd(_ind, t, T);
+  double tp, td = _rxDelayTd(_ind, t, T, &tp);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
-    return _rxPast(_ind->id, i, td, (double*)0);   // pre-history: user past() or constant IC
+    return _rxPast(_ind->id, i, tp, (double*)0);   // pre-history: user past() or constant IC
   }
   int n = _ind->delayHistNeq;
   int stride = _ind->delayHistStride;
@@ -453,7 +461,7 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
   // index to its compact history column.
   int col = _solveData->op->delayCol[i];
   if (col < 0) {
-    return _rxPast(_ind->id, i, td, (double*)0);   // defensive: past() or constant IC
+    return _rxPast(_ind->id, i, tp, (double*)0);   // defensive: past() or constant IC
   }
   // Records are sorted by increasing step start time (xold) and cover
   // contiguous intervals [xold, xold+h].  Find the largest xold <= td; that
@@ -496,7 +504,7 @@ static __attribute__((unused)) double _rxDelay(rx_solving_options_ind *_ind, int
 // estimated parameter).  Before the start of integration the history is the
 // constant initial condition, so the derivative is 0.
 static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = _rxDelayTd(_ind, t, T);
+  double tp, td = _rxDelayTd(_ind, t, T, &tp);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;   // constant initial history -> zero time-derivative
   }
@@ -547,7 +555,7 @@ static __attribute__((unused)) double _rxDelayD(rx_solving_options_ind *_ind, in
 // second-order forward sensitivities of parameter-dependent delays.  Constant
 // initial history -> 0.
 static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = _rxDelayTd(_ind, t, T);
+  double tp, td = _rxDelayTd(_ind, t, T, &tp);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;
   }
@@ -597,7 +605,7 @@ static __attribute__((unused)) double _rxDelayD2(rx_solving_options_ind *_ind, i
 // Used by the third-order forward sensitivities of parameter-dependent delays
 // (breaking-point jump terms).  Constant initial history -> 0.
 static __attribute__((unused)) double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = _rxDelayTd(_ind, t, T);
+  double tp, td = _rxDelayTd(_ind, t, T, &tp);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;
   }
@@ -659,6 +667,7 @@ void _assignFuns0(void) {
   _rxPkTime = (_rxPkTime_p) R_GetCCallable("rxode2","_rxPkTime");
   _rxDoseTime = (_rxDoseTime_p) R_GetCCallable("rxode2","_rxDoseTime");
   _rxLagTime = (_rxLagTime_p) R_GetCCallable("rxode2","_rxLagTime");
+  _rxDelayBeforeReset = (_rxDelayBeforeReset_p) R_GetCCallable("rxode2","_rxDelayBeforeReset");
   _getParCov = (_getParCov_p) R_GetCCallable("rxode2","_getParCov");
   _rxCovSlopeP = (_rxCovSlopeP_p) R_GetCCallable("rxode2","_rxCovSlopeP");
   _rxUpdateAtLag = (_rxUpdateAtLag_p) R_GetCCallable("rxode2","_rxUpdateAtLag");

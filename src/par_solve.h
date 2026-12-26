@@ -283,6 +283,45 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
+  // delay()'s pre-history after reset delayIniK (rxode2#2821): the n states y it
+  // starts from become the ones in use (NULL: they stay as they are).  In data where a reset restarts time
+  // each reset's are kept, with its delaySsT, for the passes after the solve.
+  static inline void rxDelayIniStore(rx_solve *rx, rx_solving_options_ind *ind, const double *y, int n) {
+    int k = (rx->maxShift != 0.0) ? ind->delayIniK + 1 : 0;
+    int need = n + k * (n + 1);
+    if (ind->delayIniCap < need) {
+      double *_p = (double*)realloc(ind->delayIni, need * sizeof(double));
+      if (_p == NULL) {
+        ind->delayIniN = 0;
+        return;
+      }
+      ind->delayIni = _p;
+      ind->delayIniCap = need;
+    }
+    if (y != NULL) memcpy(ind->delayIni, y, n * sizeof(double));
+    ind->delayIniN = n;
+    if (k == 0) return;
+    double *slot = ind->delayIni + n + (size_t)(k - 1) * (n + 1);
+    memcpy(slot, ind->delayIni, n * sizeof(double));
+    slot[n] = ind->delaySsT;
+  }
+  static inline double *rxDelayIniSlot(rx_solve *rx, rx_solving_options_ind *ind) {
+    int n = ind->delayIniN, k = ind->delayIniK;
+    if (rx->maxShift == 0.0 || n <= 0 || ind->delayIniCap < n + (k + 1) * (n + 1)) return NULL;
+    return ind->delayIni + n + (size_t)k * (n + 1);
+  }
+  static inline void rxDelayIniLoad(rx_solve *rx, rx_solving_options_ind *ind) {
+    double *slot = rxDelayIniSlot(rx, ind);
+    if (slot == NULL) return;
+    memcpy(ind->delayIni, slot, ind->delayIniN * sizeof(double));
+    ind->delaySsT = slot[ind->delayIniN];
+  }
+  static inline void rxDelaySsTSet(rx_solve *rx, rx_solving_options_ind *ind, double t) {
+    ind->delaySsT = t;
+    double *slot = rxDelayIniSlot(rx, ind);
+    if (slot != NULL) slot[ind->delayIniN] = t;
+  }
+
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
 															 t_update_inis u_inis) {
 		ind->_rxFlag=1;
@@ -357,6 +396,11 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     }
 		ind->cacheME=0;
 		ind->curShift=0.0;
+    ind->delaySegT = R_NegInf;
+    ind->delaySegNew = 0;
+    ind->delayIniK = 0;
+    if (inLhs == 1) rxDelayIniLoad(rx, ind);
+    if (inLhs == 0) ind->delaySsT = R_PosInf; // the output pass reads the solve's history
 		rxSubjConstReset(ind);
 		ind->lastIsSs2 = false;
     ind->idxLow=0;
@@ -414,17 +458,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
       ind->delayIniN = 0;
       int _nIni = rxEffNeq(ind, op);
       if (op->hasDelay && u_inis != NULL && _nIni > 0) {
-        if (ind->delayIniCap < _nIni) {
-          double *_p = (double*)realloc(ind->delayIni, _nIni*sizeof(double));
-          if (_p != NULL) {
-            ind->delayIni = _p;
-            ind->delayIniCap = _nIni;
-          }
-        }
-        if (ind->delayIniCap >= _nIni) {
-          memcpy(ind->delayIni, ind->solve, _nIni*sizeof(double));
-          ind->delayIniN = _nIni;
-        }
+        rxDelayIniStore(rx, ind, ind->solve, _nIni);
       }
     }
     // Reset ind->linCmtSave -- the PER-THREAD linCmt() inter-event amount
@@ -613,11 +647,41 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
   static inline double rxResetShift(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
     return raw < ind->n_all_times_orig ? rx->maxShift : 0.0;
   }
+  // Is raw a record given at its time, not one that only marks where an infusion
+  // stops (which can be past the reset that cancels it)?
+  static inline bool rxIsGivenRecord(rx_solving_options_ind *ind, int raw) {
+    int evid = getEvid(ind, raw);
+    if (!isDose(evid)) return evid == 0 || evid == 2;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI == EVIDF_MODEL_DUR_OFF || whI == EVIDF_MODEL_RATE_OFF) return false;
+    return !((whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) && getDose(ind, raw) < 0);
+  }
+  // Does the event-table reset raw restart time, that is come before a record
+  // that precedes it?  All of them shift the records' clock when any does.
+  static inline int rxResetRestarts(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
+    double t = getAllTimes(ind, raw) - rx->maxShift;
+    for (int j = raw; j-- > 0;) {
+      if (getEvid(ind, j) == 3) return t < getAllTimes(ind, j) && !isSameTime(t, getAllTimes(ind, j));
+      if (!rxIsGivenRecord(ind, j)) continue;
+      return t < getAllTimes(ind, j) && !isSameTime(t, getAllTimes(ind, j));
+    }
+    return 0;
+  }
+  // The delay() lookups change at reset raw (_rxDelayBeforeReset())
+  static inline void rxDelaySegStart(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
+    if (!rx->op->hasDelay || rxResetShift(rx, ind, raw) == 0.0) return;
+    ind->delaySegT = getAllTimes(ind, raw);
+    ind->delaySegRaw = raw;
+    ind->delaySegNew = rxResetRestarts(rx, ind, raw);
+  }
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
     countExtraDosesBeforeReset(ind, op, *xp, *xout);
     ind->curShift -= rxResetShift(rx, ind, ind->ix[ind->idx]);
+    rxDelaySegStart(rx, ind, ind->ix[ind->idx]);
+    ind->delaySsT = R_PosInf;
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     dropInfDurOn(ind);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
@@ -646,6 +710,10 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // curShift moves the model's time back (rxode2#2821)
     *xp = *xout;
     ind->linCmtAlast = yp ;
+    if (op->hasDelay && ind->delayIniN > 0 && rxResetShift(rx, ind, ind->ix[ind->idx]) != 0.0) {
+      ind->delayIniK++;
+      rxDelayIniStore(rx, ind, ind->delaySegNew ? yp : NULL, ind->delayIniN);
+    }
     linCmtIniSet(ind, op, yp);
     linCmtOriginReset(ind);
     ind->ixds++;

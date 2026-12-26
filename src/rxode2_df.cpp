@@ -350,7 +350,14 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
   rx_solving_options_ind *ind = w->ind;
   if (!w->countOnly) ind->idx = i;
   if (w->evidPrev != 3) return;
-  if (!w->countOnly) ind->curShift -= rxResetShift(w->rx, ind, ind->ix[i - 1]);
+  if (!w->countOnly) {
+    ind->curShift -= rxResetShift(w->rx, ind, ind->ix[i - 1]);
+    rxDelaySegStart(w->rx, ind, ind->ix[i - 1]);
+    if (rxResetShift(w->rx, ind, ind->ix[i - 1]) != 0.0) {
+      ind->delayIniK++;
+      rxDelayIniLoad(w->rx, ind);
+    }
+  }
   w->resetno++;
 }
 
