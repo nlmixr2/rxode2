@@ -3061,6 +3061,12 @@
     return(invisible(NULL))
   }
   .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  ## the layout the solve's jumps address: only the ODE states of a linCmt() model.
+  ## Without active jumps ("fd") the whole map is checked, which refuses such a model
+  .info <- tryCatch(object$eventSensInfo, error = function(e) NULL)
+  if (!is.null(.info$map) && !identical(.info$mode, "fd")) {
+    .map <- .info$map
+  }
   .map2 <- .map$map2
   if (is.null(.map2) || nrow(.map2) == 0L) {
     return(invisible(NULL))
