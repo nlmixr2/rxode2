@@ -1291,10 +1291,10 @@
     .term <- .dSpl * .Spr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
-  ## q-chain coupling: d/d(S^q_l) * S^{qr}_l
+  ## q-chain coupling: d/d(S^q_l) * S^{qr}_l (p == q: the p-chain holds it, #2778)
   for (.l in states) {
     .Sql <- paste0("rx__sens_", .l, "_BY_", q, "__")
-    if (!(.Sql %in% .vars)) {
+    if (p == q || !(.Sql %in% .vars)) {
       next
     }
     .dSql <- symengine::D(.dgpq, symengine::Symbol(.Sql))
