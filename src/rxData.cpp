@@ -224,9 +224,9 @@ static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
 // the methods whose seeded engine reverses an expansion without output slots
-// (a seeded solve on every discrete method but the Adams-Bashforth one)
+// (a seeded solve on every discrete method)
 static inline bool rxAdjEngineSlotless(int method) {
-  return method >= 200 && method != 208 && rxAdjSeedActive();
+  return method >= 200 && rxAdjSeedActive();
 }
 // .rxAdjointSeeded(allBase = TRUE): a plain model (its sensitivity states included) solved by liblsodaadj with every
 // state a recorded base state, the layout a caller of rxode2AdjLayoutSwap gives from C
@@ -10704,13 +10704,9 @@ static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
 }
 
 // No output slots (.rxAdjointExpand(slots = FALSE)): only the seeded sweep
-// (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
-// adjoints with no seeded sweep
+// (.rxAdjointSeeded()) reads it; np from the F_p block
 static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
-  if (method == 208) {
-    if (why) *why = 3;
-    return -1;
-  }
+  (void)method; (void)why;
   int np = 0;
   for (int i = 0; i < lhs.size(); ++i)
     if (strncmp(CHAR(lhs[i]), "rx__adjFP_0_", 12) == 0) np++;
