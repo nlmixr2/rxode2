@@ -1680,6 +1680,9 @@
   `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
   that depends on time, `newind` or a time-varying covariate
   (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
+- The same holds for a steady-state (`ss = 1`, `ss = 2`) modeled `rate()` or
+  `dur()` infusion, whose stop is a pushed record: it read the dose history of a
+  dose given while the infusion ran (#2550).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
