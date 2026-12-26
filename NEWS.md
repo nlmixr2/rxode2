@@ -1585,6 +1585,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The parser now refuses the internal dose-time sensitivity name
+  `rx__tls_<n>__` outside an ODE sensitivity model (one with a
+  `d/dt(rx__sens_*)` state) and in any `matExp()` model, where it read slots
+  that were never set up; `indLin()` (and `method = "indLin"`) of a built
+  sensitivity model that reads them now stops with a clear message (#2623).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history

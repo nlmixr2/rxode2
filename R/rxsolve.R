@@ -3912,6 +3912,12 @@ rxSolveCacheEnv$.order <- character()
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
+  # and the dose-time slots, which parse only beside a d/dt(rx__sens_*)
+  .tlBase <- "rxJacTlSlot"
+  while (grepl(.tlBase, .origText, fixed = TRUE)) {
+    .tlBase <- paste0(.tlBase, "X")
+  }
+  .jacText <- gsub(.rxTlSlotRe, paste0(.tlBase, "\\1"), .jacText, perl = TRUE)
   .mv <- suppressMessages({
     rxModelVars(rxode2::rxode2(.jacText, calcJac = TRUE))
   })
@@ -3920,6 +3926,7 @@ rxSolveCacheEnv$.order <- character()
   for (.i in rev(seq_along(.sens))) {
     .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
   }
+  .normCode <- gsub(paste0("\\b", .tlBase, "([0-9]+)\\b"), "rx__tls_\\1__", .normCode, perl = TRUE)
   .origCode <- strsplit(.origText, "\n")[[1]]
   # the Jacobian may read the PK record time (rx_time_pk~t)
   .fc <- c(.origCode, setdiff(grep("^rx_time_pk~", .normCode, value = TRUE), .origCode))
@@ -4651,7 +4658,7 @@ rxSolve.default <- function(
   if (
     !is.null(.tlEv) &&
       any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
-      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      grepl(.rxTlSlotRe, rxNorm(object), perl = TRUE) &&
       .rxEventsHaveSs(.tlEv)
   ) {
     stop(

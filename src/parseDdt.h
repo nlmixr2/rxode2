@@ -242,6 +242,7 @@ static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *p
       errAssignedState(v);
     }
     new_or_ith(v);
+    if (!strncmp(v, "rx__sens_", 9)) tb.hasSensDdt = 1;
     tb.lastDdt = tb.id;
     /* printf("de[%d]->%s[%d]\n",tb.id,v,tb.ix); */
     sb.o =0; sbDt.o =0;

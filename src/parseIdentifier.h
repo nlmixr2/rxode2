@@ -59,6 +59,7 @@ static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
   // sensitivity slot is not a symbol; it changes at each dose, so its line is
   // never subject-level).
   if (isIdentifier(ni, name) && rxIsTlSlot(value)) {
+    tb.hasTlS = 1;
     scMarkTime();
     return;
   }

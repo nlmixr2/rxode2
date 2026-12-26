@@ -760,10 +760,13 @@
   }
   ## Only the model without its sensitivity lines can feed an alag(): loading
   ## the full expanded model into symengine is the dominant cost at third order.
+  ## A line reading a dose-time slot (rx__tls_*) feeds only those lines, and
+  ## the parser refuses the slot in a model without them.
   .model <- tryCatch(
     {
       .lines <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
-      .rxLoadPrune(paste(.lines[!grepl("rx__sens_", .lines, fixed = TRUE)], collapse = "\n"))
+      .lines <- .lines[!grepl("rx__sens_", .lines, fixed = TRUE) & !grepl(.rxTlSlotRe, .lines, perl = TRUE)]
+      .rxLoadPrune(paste(.lines, collapse = "\n"))
     },
     error = function(e) .rxLoadPrune(obj)
   )
@@ -2481,7 +2484,7 @@
   }
   # dosenum() is no C function: codegen reads the subject's dose count
   expr <- gsub("(?<![A-Za-z0-9_.])dosenum\\(\\s*\\)", "((double)_ind->dosenum)", expr, perl = TRUE)
-  expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
+  expr <- gsub(.rxTlSlotRe, "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
   # infusion (f() at the raw dose time), a data-duration infusion of a record

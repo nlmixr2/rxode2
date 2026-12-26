@@ -869,6 +869,29 @@ rxode <- rxode2
   setdiff(.sens, .delayed)
 }
 
+# Normalized model text without the d/dt() of the sensitivity states `strip`.
+# Once no d/dt(rx__sens_*) is left, a line still reading a dose-time slot (a
+# temporary rxOptExpr() hoisted out of them) goes too: it feeds only those
+# lines, and the parser refuses the slot without them.
+.rxSensStripText <- function(txt, strip) {
+  .new <- setNames(
+    gsub(
+      rex::rex("d/dt(", or(strip), ")=", zero_or_more(none_of("\n")), "\n"),
+      "",
+      txt
+    ),
+    NULL
+  )
+  .ln <- strsplit(.new, "\n", fixed = TRUE)[[1]]
+  if (!any(startsWith(.ln, "d/dt(rx__sens_"))) {
+    .drop <- grepl(.rxTlSlotRe, .ln, perl = TRUE)
+    if (any(.drop)) {
+      .new <- paste0(paste(.ln[!.drop], collapse = "\n"), "\n")
+    }
+  }
+  .new
+}
+
 ## symengine rewrites a literal `THETA_1_`/`ETA_1_` parameter to the reserved
 ## indexed form `THETA[1]`/`ETA[1]` inside expressions, but the Jacobian dy()
 ## targets and the original param() declaration keep the literal form.  In a
@@ -1173,15 +1196,7 @@ rxGetModel <- function(
       .s$..stateInfo <- .stateInfo
       .sensStrip <- .rxSensStrippable(.ret)
       if (length(.sensStrip) != 0) {
-        .new <- setNames(
-          gsub(
-            rex::rex("d/dt(", or(.sensStrip), ")=", zero_or_more(none_of("\n")), "\n"),
-            "",
-            .ret$model["normModel"]
-          ),
-          NULL
-        )
-        .ret <- rxModelVars(.new)
+        .ret <- rxModelVars(.rxSensStripText(.ret$model["normModel"], .sensStrip))
       }
       .calcJac <- FALSE
       if (!is.null(calcJac)) {
@@ -1223,15 +1238,7 @@ rxGetModel <- function(
   } else if (!is.null(calcJac)) {
     .sensStrip <- .rxSensStrippable(.ret)
     if (length(.sensStrip) != 0) {
-      .new <- setNames(
-        gsub(
-          rex::rex("d/dt(", or(.sensStrip), ")=", zero_or_more(none_of("\n")), "\n"),
-          "",
-          .ret$model["normModel"]
-        ),
-        NULL
-      )
-      .ret <- rxModelVars(.new)
+      .ret <- rxModelVars(.rxSensStripText(.ret$model["normModel"], .sensStrip))
     }
     .calcJac <- TRUE
     if (is(calcJac, "logical")) {

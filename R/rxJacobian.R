@@ -721,6 +721,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
   symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
 }
 
+# A dose-time slot name as the parser reads it (rxIsTlSlot() in src/tran.h):
+# rx__tls_<n>__ with no leading zero; use with perl = TRUE.
+.rxTlSlotRe <- "(?<![A-Za-z0-9_.])rx__tls_(0|[1-9][0-9]*)__(?![A-Za-z0-9_.])"
+
 # First-order slot symbol of call `.c` for parameter index p (0-based); with
 # q (calcSens2 index, `np2` of them) the second-order one.
 .rxTlSym <- function(tl, c, p, q = NULL, np2 = 0L) {

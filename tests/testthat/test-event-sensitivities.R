@@ -3089,6 +3089,123 @@ rxTest({
     )
   })
 
+  test_that("a hand-written dose-time slot is refused outside a sensitivity model (#2623)", {
+    # the parser prints the reason and raises "syntax errors"
+    .err <- function(f, code) {
+      .out <- capture.output(expect_error(f(code), "syntax errors"))
+      expect_match(paste(.out, collapse = "\n"), "internal dose-time sensitivity name", fixed = TRUE)
+    }
+    # no sensitivity state
+    .err(rxode2, "d/dt(depot) <- -ka * depot + rx__tls_0__")
+    .err(rxode2, "b <- 2 * rx__tls_3__")
+    .err(rxNorm, "b <- 2 * rx__tls_3__")
+    # a sensitivity-named compartment without its d/dt()
+    .err(rxode2, "d/dt(depot) <- -ka * depot\nb <- tlast(rx__sens_q__) + rx__tls_0__")
+    .err(rxode2, "d/dt(depot) <- -ka * depot\ncmt(rx__sens_q__)\nb <- rx__tls_0__")
+    # matExp() models never read the slots, sensitivity states or not
+    .mexp <- "k_depot_central <- ka\nk_central_cl <- 0.2\nmatExp()\n"
+    .err(rxode2, paste0(.mexp, "b <- rx__tls_0__"))
+    .err(rxode2, paste0(.mexp, "d/dt(rx__sens_central_BY_ka__) <- rx__tls_0__"))
+    # names that only look like a slot stay ordinary symbols, in the jump tables too
+    expect_identical(
+      .rxEventSensCExpr("rx__tls_01__ + rx__tls_2__ + a.rx__tls_3__", character(0), c(depot = 1L)),
+      "rx__tls_01__ + _rxTlS(2) + a_DoT_rx__tls_3__"
+    )
+    expect_error(rxode2("b <- rx__tls_a__ + rx__tls_1_ + rx__tls___ + rx__tls_01__"), NA)
+    # the generated sensitivity model keeps them
+    m1 <- rxode2(
+      "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central",
+      calcSens = c("eta_ka", "eta_lag"),
+      eventSens = "jump"
+    )
+    expect_true(grepl("rx__tls_", rxNorm(m1), fixed = TRUE))
+    expect_error(rxode2(rxNorm(m1)), NA)
+    # indLin() of the built sensitivity model says why, not a parse error
+    expect_error(indLin(rxode2(rxNorm(m1))), "matrix-exponential sensitivities do not support")
+    expect_error(
+      rxSolve(
+        rxode2(rxNorm(m1)),
+        et(amt = 100, cmt = "depot") |> et(1:5),
+        c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0),
+        method = "indLin"
+      ),
+      "matrix-exponential sensitivities do not support"
+    )
+    # a name that only looks like a slot still converts
+    expect_error(indLin("b <- 2 * rx__tls_a__ + rx__tls_01__\nd/dt(depot) <- -ka * depot * b"), NA)
+    # a temporary reading a slot is dropped with the sensitivity lines when
+    # the state-dependent lag check loads the model: no full-model fallback
+    .txt <- sub(
+      "d/dt(rx__sens_central_BY_eta_lag__)=0.02*central*rx__tls_1__",
+      "rx_tmp_=0.02*rx__tls_1__;\nd/dt(rx__sens_central_BY_eta_lag__)=central*rx_tmp_",
+      rxNorm(m1),
+      fixed = TRUE
+    )
+    expect_true(grepl("rx_tmp_=", .txt, fixed = TRUE))
+    m2 <- rxode2(.txt)
+    .args <- character(0)
+    .prune <- .rxLoadPrune
+    local_mocked_bindings(
+      .rxLoadPrune = function(x, ...) {
+        .args <<- c(.args, class(x)[1])
+        .prune(x, ...)
+      }
+    )
+    expect_false(.rxEventSensStateLag(m2, .rxEventSensMap(m2)))
+    expect_identical(.args, "character")
+    # a name that only looks like a slot is a model line like any other
+    .m3 <- rxode2(
+      "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag) + 0.001 * central
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central",
+      calcSens = c("eta_ka", "eta_lag")
+    )
+    .txt <- sub(
+      "alag(depot)=0.001*central+exp(eta_lag+tlag);",
+      "rx__tls_lag=0.001*central+exp(eta_lag+tlag);\nalag(depot)=rx__tls_lag;",
+      rxNorm(.m3),
+      fixed = TRUE
+    )
+    expect_true(grepl("rx__tls_lag=", .txt, fixed = TRUE))
+    .m3 <- rxode2(.txt)
+    expect_true(.rxEventSensStateLag(.m3, .rxEventSensMap(.m3)))
+  })
+
+  test_that("an implicit method keeps the analytic Jacobian of a model reading dose-time slots (#2623)", {
+    m <- rxode2(
+      "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central",
+      calcSens = c("eta_ka", "eta_lag")
+    )
+    expect_true(grepl("rx__tls_", rxNorm(m), fixed = TRUE))
+    e <- et(amt = 100, cmt = "depot") |> et(1:12)
+    p <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    # dropping the sensitivities drops a temporary reading a slot with them
+    .txt <- sub(
+      "d/dt(rx__sens_central_BY_eta_lag__)=0.02*central*rx__tls_1__",
+      "rx_tmp_=0.02*rx__tls_1__;\nd/dt(rx__sens_central_BY_eta_lag__)=central*rx_tmp_",
+      rxNorm(m),
+      fixed = TRUE
+    )
+    expect_true(grepl("rx_tmp_=", .txt, fixed = TRUE))
+    for (.m in list(rxode2(.txt, calcSens = FALSE), rxode2(.txt, calcJac = TRUE))) {
+      expect_false(any(startsWith(rxModelVars(.m)$state, "rx__sens_")))
+      expect_false(grepl("rx__tls_", rxNorm(.m), fixed = TRUE))
+    }
+    expect_no_warning(a <- rxSolve(m, e, p, method = "ros4"))
+    b <- rxSolve(m, e, p, method = "liblsoda", atol = 1e-10, rtol = 1e-10)
+    expect_equal(a$rx__sens_central_BY_eta_lag__, b$rx__sens_central_BY_eta_lag__, tolerance = 1e-4)
+  })
+
   test_that("an alag() parameter named like a symengine constant still moves the dose time", {
     .ode <- "
       ka <- exp(tka)
