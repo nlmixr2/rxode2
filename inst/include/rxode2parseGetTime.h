@@ -232,14 +232,31 @@ static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
   return getAmtAtRecordShift(ind, raw, dose, yp, 0.0);
 }
 
+// The recCovPos a modeled rate()/dur() of record raw reads its covariates
+// with: its own record with doseAtRecord (a record a dose row expands to then
+// reads that row, rxRecCovRow()); with addlKeepsCov alone the dose row itself,
+// since the expanded record's missing covariate would be filled from a
+// neighbour, such as a co-timed twin (#2727); otherwise 0, none.
+static inline int getModeledCovPos(rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times) return 0;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  if (rx->doseAtRecord) return getSortedPosition(ind, raw) + 1;
+  if (!rx->addlKeepsCov) return 0;
+  if (raw < ind->n_all_times_orig && ind->doseRow != NULL && ind->doseRow[raw] != 0) {
+    raw += ind->doseRow[raw];
+  }
+  return getSortedPosition(ind, raw) + 1;
+}
+
 // rate() (isDur = 0) or dur() of the modeled start at record raw, with ind->idx
-// at its record.  With doseAtRecord it reads the dose record's covariates, as
-// getAmtAtRecord() reads f(), so co-timed records with their own covariates
-// keep them when the start is read again after a lag moved it (#2718)
+// at its record.  With doseAtRecord or addlKeepsCov it reads the dose record's
+// covariates, as getAmtAtRecord() reads f(), so co-timed records with their
+// own covariates keep them when the start is read again after a lag moved it
+// (#2718, #2727)
 static inline double getModeledAtRecord(rx_solving_options_ind *ind, int raw, int isDur,
                                         double amt, double t, double *yp) {
-  int oldRec = ind->recCovPos;
-  if (raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
+  int oldRec = ind->recCovPos, pos = getModeledCovPos(ind, raw);
+  if (pos > 0) ind->recCovPos = pos;
   double ret = isDur ? getDur(ind, ind->id, ind->cmt, amt, t, yp) :
     getRate(ind, ind->id, ind->cmt, amt, t, yp);
   ind->recCovPos = oldRec;

@@ -9596,13 +9596,24 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
-    // with doseAtRecord dR/dtheta reads its dose record's covariates, as updateRate()/updateDur() read rate()/dur() (#2727)
-    int oRec = ind->recCovPos;
-    if (infus[w].raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, infus[w].raw) + 1;
-    calc_lhs(cSub, infus[w].tF, A, ind->lhs);
+    // dR/dtheta reads the covariates updateRate()/updateDur() read rate()/dur() with, dF/dtheta those
+    // getAmtAtRecord() reads f() with (the expanded record itself under addlKeepsCov alone) (#2727)
+    int raw = infus[w].raw, oRec = ind->recCovPos;
+    int posR = getModeledCovPos(ind, raw);
+    int posF = (raw >= 0 && doseKeepsRecordCov(ind)) ? getSortedPosition(ind, raw) + 1 : 0;
+    if (haveRate || posF == posR) {
+      ind->recCovPos = posR > 0 ? posR : oRec;
+      calc_lhs(cSub, infus[w].tF, A, ind->lhs);
+      if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
+    }
+    if (haveDf) {
+      if (posF != posR) {
+        ind->recCovPos = posF > 0 ? posF : oRec;
+        calc_lhs(cSub, infus[w].tF, A, ind->lhs);
+      }
+      std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
+    }
     ind->recCovPos = oRec;
-    if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
-    if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
   }
   ind->_newind = ni0;
   M.nBlk = (int)nw;
