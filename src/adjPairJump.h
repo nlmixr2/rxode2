@@ -369,7 +369,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       else if (k == 0) S.ftg[(size_t)s * nV + q[1]] = v;
     }
     if (shift && !S.ft.empty() && std::any_of(S.ft.begin(), S.ft.end(), [](double d) { return d != 0.0; }))
-      bad = "a direction in the alag() of a steady state of equations that read the time";
+      bad = "a direction moves the lag or a stop of a steady state whose equations read the time";
     for (int s = 0; !S.ft.empty() && s < nb; ++s) S.z2[s] += S.ft[s];
   }
   void timePart(const Term &x, Side &S) {   // (after second(): WV)
@@ -422,6 +422,11 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
         S.P[(size_t)v * npr + k] = za[v] * tb + zb[v] * ta - S.z2[v] * ta * tb + S.F[v] * tab;
     });
   }
+  // whether entry i of a steady state moves something inside its interval (else only the time at which a bolus lands)
+  bool inRegimen(int i) const {
+    return jl.R[i].shift >= 0 || std::any_of(jl.P.begin(), jl.P.end(), [i](const rxAdjPer &P) {
+      return (P.sh == i || P.out == i) && P.win >= 0; });
+  }
   // the rates and their derivatives at y
   template <class E> void rhs(E &eng, int i, int post, double t, const std::vector<double> &y) {
     Side &S = sd[post];
@@ -432,7 +437,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (!S.off[jl.W[w].c]) inputTo(W[w], q ? k : -k, jl.W[w].c, S.F.data()); });
     eng.hess(t, y.data(), S.J, S.H);
     times(eng, S, S.F.data(), S.z2.data());
-    timeRows(S, t, jl.R[i].shift > 0);
+    timeRows(S, t, jl.R[i].per && inRegimen(i));
   }
   // sc times the input A into c, on the rates of c and of its tangents
   void inputTo(const rxAdjJet &A, double sc, int c, double *F) const {
