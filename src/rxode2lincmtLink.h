@@ -20,6 +20,7 @@ double rxode2LinCmtBFwd(struct rx_solve_s *rx, int id, double _t, int linCmt, in
                         double v1, double p2, double p3, double p4, double p5,
                         double ka);
 int rxode2LinCmtThread(int mx);
+const int *rxLcInlinePtr(void);
 
 #if defined(__cplusplus)
 }
