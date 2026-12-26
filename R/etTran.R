@@ -403,7 +403,7 @@ rxSparseRich <- function(x, sparse = 4) {
   )
 }
 
-#' The EVID `etTrans()` reads each record as
+#' Record EVIDs as `etTrans()` reads them
 #'
 #' Which records are observations and which are doses, decided by the code
 #' `etTrans()` itself uses, for data that has not been through it.
