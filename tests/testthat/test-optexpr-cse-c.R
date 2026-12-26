@@ -257,6 +257,27 @@ rxTest({
   })
 })
 
+test_that("a literal of 15 digits that ends in 1 or 9 does not make the C pass decline", {
+  # 15 digits give such a value back exactly, so R prints them: no guess is needed
+  .m <- paste(
+    "a = 0.892198252055701*exp(k)*x + exp(k)",
+    "b = 8.92198252055709e-05*exp(k)*x + exp(k)",
+    "c = 98219825205570.1*x + 0.00040273521553489*x",
+    # log10() of the second one rounds up to the next integer
+    "d = 9.99999999999999*exp(k)*x + 999999.999999999*exp(k)",
+    sep = "\n"
+  )
+  .c <- .rxOptExprC(rxNorm(.m))
+  expect_false(is.na(.c))
+  withr::with_options(list(rxode2.optExprC = FALSE), {
+    .r <- suppressMessages(rxOptExpr(.m, "model", chunkLines = 0L))
+  })
+  expect_identical(.c, .r)
+  expect_match(.c, "0.892198252055701", fixed = TRUE)
+  expect_match(.c, "9.99999999999999", fixed = TRUE)
+  expect_match(.c, "999999.999999999", fixed = TRUE)
+})
+
 test_that('CSE reserves temporary names across repeated passes', {
   evaluate <- function(txt) {
     env <- list2env(list(a = 2, b = 3, c = 7, d = 11))

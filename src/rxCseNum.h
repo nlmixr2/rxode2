@@ -66,6 +66,34 @@ static inline int csNumSigDigits(double v) {
   return 15;
 }
 
+/* 1 in the band where R may print one digit fewer than 15 (see csNumFormat) */
+static inline int csNumDeclines15(double v) {
+  char d15[64];
+  int kp;
+  double alpha, p14, a14;
+  snprintf(d15, sizeof(d15), "%.14e", v);
+  if (strtod(d15, NULL) == v) return 0;
+  kp = (int)floor(log10(fabs(v)));
+  alpha = v / pow(10.0, (double)kp);
+  p14 = pow(10.0, 13.0);
+  a14 = round(alpha * p14) / p14;
+  return fabs(alpha - a14) < 1e-15 * fabs(alpha);
+}
+
+/* decimal places of the fixed text, or -1 if the 15 digit text has no exponent.
+   Uses the exponent of the 15 digit text: log10() of 999999.999999999 rounds
+   up to 6, one decimal too few. */
+static inline int csNumDecimals(double v, int sig) {
+  char e15[64];
+  const char *ep;
+  int dec;
+  snprintf(e15, sizeof(e15), "%.14e", v);
+  ep = strchr(e15, 'e');
+  if (ep == NULL) return -1;
+  dec = sig - 1 - atoi(ep + 1);
+  return dec < 0 ? 0 : dec;
+}
+
 /* as.character(double); returns 0 (and leaves out empty) if it will not fit */
 static inline int csNumFormat(char *out, size_t n, double v) {
   char fixed[512], sci[64];
@@ -76,24 +104,16 @@ static inline int csNumFormat(char *out, size_t n, double v) {
   if (v == -1.0/0.0) { snprintf(out, n, "-Inf"); return 1; }
   if (v == 0.0) { snprintf(out, n, "0"); return 1; }   /* also -0 -> "0" in R */
   sig = csNumSigDigits(v);
-  /* R caps as.character() at 15 significant digits, and when 15 still does not
-     round trip it decides how many to print with a relative-tolerance rule in
-     scientific() (format.c) that computes in long double.  That rule cannot be
-     reproduced from here with confidence -- fitting a tolerance to 34099
-     doubles never got below 6 disagreements -- so instead of guessing, this
-     DECLINES in exactly the band where R might print one digit fewer than the
-     round-trip rule wants, and the R walker renders that model.
-     Measured: 8 declines and 0 wrong answers in 34099. */
-  if (sig >= 15) {
-    int kp = (int)floor(log10(fabs(v)));
-    double alpha = v / pow(10.0, (double)kp);
-    double p14 = pow(10.0, 13.0);
-    double a14 = round(alpha * p14) / p14;
-    if (fabs(alpha - a14) < 1e-15 * fabs(alpha)) return 0;
-  }
-  dec = sig - 1 - (int)floor(log10(fabs(v)));
-  if (dec < 0) dec = 0;
-  if (dec > 350) return 0;
+  /* R caps as.character() at 15 significant digits.  A value 15 digits give back
+     exactly (every literal of up to 15 digits) is printed with them.  One they do
+     not give back is rounded in scientific() (format.c), in long double, by a
+     rule that cannot be reproduced from here with confidence -- fitting a
+     tolerance to 34099 doubles never got below 6 disagreements -- so instead of
+     guessing, this DECLINES in exactly the band where R might print one digit
+     fewer, and the R walker renders that model. */
+  if (sig >= 15 && csNumDeclines15(v)) return 0;
+  dec = csNumDecimals(v, sig);
+  if (dec < 0 || dec > 350) return 0;
   snprintf(fixed, sizeof(fixed), "%.*f", dec, v);
   csNumTrimFixed(fixed);
   csNumSci(sci, sizeof(sci), v, sig);

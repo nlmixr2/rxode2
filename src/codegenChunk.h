@@ -823,32 +823,6 @@ static void ckSetTarget(void) {
   _ckMin = 2 * _ckTarget;
 }
 
-// A function that is going to be cut: close the block of the key lines at each of the
-// offsets `brk` and open a new one, so that the pieces can be moved apart.  A function that
-// stays whole keeps the exact text it always had.
-static void ckBreakBlocks(cslVec *brk) {
-  if (_ckFnAt < 0 || _ckBodyAt < _ckFnAt || _ckEnd < _ckBodyAt || _ckEnd > sbOut.o) return;
-  if (_cgKeepAll || _rxgDev || brk->n == 0) return;
-  ckSetTarget();
-  if (_ckTarget <= 0 || _ckEnd - _ckBodyAt < _ckMin) return;
-  static const char brkTxt[] = "  }\n  if (_ch == NULL) {\n";
-  sbuf nb;
-  sNull(&nb);
-  sIni(&nb);
-  int cur = _ckFnAt;
-  for (int i = 0; i < brk->n; ++i) {
-    sAppendN(&nb, sbOut.s + cur, brk->v[i] - cur);
-    sAppendN(&nb, brkTxt, (int)sizeof(brkTxt) - 1);
-    cur = brk->v[i];
-  }
-  sAppendN(&nb, sbOut.s + cur, sbOut.o - cur);
-  _ckEnd += brk->n * ((int)sizeof(brkTxt) - 1);
-  sbOut.o = _ckFnAt;
-  sbOut.s[_ckFnAt] = '\0';
-  sAppendN(&sbOut, nb.s, nb.o);
-  sFree(&nb);
-}
-
 // Cut the function written to sbOut since _ckFnAt into chunk functions
 static void ckApply(const char *kind, int hot) {
   int fnAt = _ckFnAt, bodyAt = _ckBodyAt, endAt = _ckEnd;
