@@ -300,20 +300,7 @@ etTrans <- function(
 ) {
   tieOrder <- match.arg(tieOrder)
   checkmate::assertLogical(addlDropPastObs, any.missing = FALSE, len = 1)
-  if (is.rxEt(inData)) {
-    .env <- .rxEtEnv(inData)
-    .chunks <- Filter(Negate(is.null), .env$chunks)
-    if (length(.chunks) > 0L) {
-      .raw <- as.data.frame(data.table::rbindlist(.chunks, fill = TRUE, use.names = TRUE))
-      # deSolve-style: 'value' present but no 'amt' -> drop auto-added 'evid' so C++ uses method/var
-      if (!is.null(.raw[["value"]]) && is.null(.raw[["amt"]])) {
-        .raw[["evid"]] <- NULL
-      }
-      inData <- .raw
-    } else {
-      inData <- as.data.frame(inData, all = TRUE)
-    }
-  }
+  inData <- .etTransInData(inData)
   .Call(
     `_rxode2_etTrans`,
     inData,
@@ -333,6 +320,25 @@ etTrans <- function(
     checkModeledRateDur,
     addlDropPastObs
   )
+}
+
+# The columns of an event table for C++; other data are returned as they are
+.etTransInData <- function(inData) {
+  if (is.rxEt(inData)) {
+    .env <- .rxEtEnv(inData)
+    .chunks <- Filter(Negate(is.null), .env$chunks)
+    if (length(.chunks) > 0L) {
+      .raw <- as.data.frame(data.table::rbindlist(.chunks, fill = TRUE, use.names = TRUE))
+      # deSolve-style: 'value' present but no 'amt' -> drop auto-added 'evid' so C++ uses method/var
+      if (!is.null(.raw[["value"]]) && is.null(.raw[["amt"]])) {
+        .raw[["evid"]] <- NULL
+      }
+      inData <- .raw
+    } else {
+      inData <- as.data.frame(inData, all = TRUE)
+    }
+  }
+  inData
 }
 
 # "sparse", "mixed" or "rich" from the mean and sd of observations per subject
@@ -395,4 +401,28 @@ rxSparseRich <- function(x, sparse = 4) {
     type = .rxSparseRichType(.mean, .sd, sparse),
     endpoint = .endpoint
   )
+}
+
+#' Record EVIDs as `etTrans()` reads them
+#'
+#' Which records are observations and which are doses, decided by the code
+#' `etTrans()` itself uses, for data that has not been through it.
+#'
+#' @param data data frame, event table or list of columns. The columns `EVID`, `MDV`,
+#'   `TIME`, `DV`, `AMT`, `RATE`, `DUR`, `SS`, `II` and `CMT` are read, in any
+#'   case and whichever are present.  As in `etTrans()`, `MDV`, or else a
+#'   deSolve-style `METHOD`, stands in for a missing `EVID` column.
+#' @return integer vector, one per record: 0 only for a record `etTrans()`
+#'   keeps as an observation (one with `MDV` 1, a negative `CMT`, or neither a
+#'   `DV` nor an amount is 2), 1 for a dose, `NA` for a record without a
+#'   `TIME`, which `etTrans()` drops, and otherwise the `EVID` as given.  It
+#'   does not check the records: one `etTrans()` stops on is returned as read.
+#' @export
+#' @author Matthew L. Fidler
+#' @family Developer API
+#' @keywords internal
+#' @examples
+#' etTransEvid(data.frame(TIME = 0:3, EVID = 0, AMT = c(100, 0, 0, 0), DV = c(NA, 1, NA, 2)))
+etTransEvid <- function(data) {
+  etTransEvid_(as.list(.etTransInData(data)))
 }

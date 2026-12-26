@@ -230,6 +230,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// etTransEvid_
+IntegerVector etTransEvid_(List data);
+RcppExport SEXP _rxode2_etTransEvid_(SEXP dataSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    rcpp_result_gen = Rcpp::wrap(etTransEvid_(data));
+    return rcpp_result_gen;
+END_RCPP
+}
 // rxTranslateOneEvent_
 List rxTranslateOneEvent_(NumericVector time, IntegerVector evid, IntegerVector cmt, NumericVector amt, NumericVector ii, IntegerVector ss, NumericVector rate, IntegerVector isDur, IntegerVector hasAlag);
 RcppExport SEXP _rxode2_rxTranslateOneEvent_(SEXP timeSEXP, SEXP evidSEXP, SEXP cmtSEXP, SEXP amtSEXP, SEXP iiSEXP, SEXP ssSEXP, SEXP rateSEXP, SEXP isDurSEXP, SEXP hasAlagSEXP) {
