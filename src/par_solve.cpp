@@ -3354,14 +3354,65 @@ static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xou
   return isSameTime(getAllTimes(ind, raw), xout);
 }
 
-// Whether refreshLagTimesIfNeeded() would re-evaluate any lag at xout
+// The record fields refreshLagTimesIfNeeded() sets to evaluate a dose's lag
+typedef struct {
+  int idx, wh, cmt, wh100, whI, wh0;
+  double curShift;
+} lagRefreshSaved;
+
+static inline lagRefreshSaved lagRefreshSave(rx_solving_options_ind *ind) {
+  lagRefreshSaved s = {ind->idx, ind->wh, ind->cmt, ind->wh100, ind->whI, ind->wh0,
+                       ind->curShift};
+  // Zero curShift so getLag matches the sort-time convention (sortInd uses curShift=0).
+  ind->curShift = 0.0;
+  return s;
+}
+
+static inline void lagRefreshRestore(rx_solving_options_ind *ind, lagRefreshSaved *s) {
+  ind->curShift = s->curShift;
+  ind->idx = s->idx;
+  ind->wh = s->wh; ind->cmt = s->cmt; ind->wh100 = s->wh100;
+  ind->whI = s->whI; ind->wh0 = s->wh0;
+}
+
+// The time refreshLagTimesIfNeeded() gives record raw, at ix[] position j, from
+// the state yp; *whI is the record's infusion kind
+static inline double lagRefreshTime(rx_solve *rx, rx_solving_options *op,
+                                    rx_solving_options_ind *ind, int j, int raw,
+                                    double *yp, int *whI) {
+  int wh, cmt, wh100, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, whI, &wh0);
+  // Set ind->idx to j (ix[] position) so _update_par_ptr reads covariates at the
+  // correct event position (getValue uses y[ind->ix[ind->idx]] = y[raw]).
+  ind->idx = j;
+  ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = *whI; ind->wh0 = wh0;
+  return (*whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
+    getLag(ind, ind->id, cmt, getAllTimes(ind, raw), yp);
+}
+
+// Whether refreshLagTimesIfNeeded() would move a dose at xout.  A marked lag
+// (needSortAlagState) can move with the state the segment has not reached yet;
+// any other lag reads no state, so it is evaluated here from yp, a solved state
+// (a covariate filled from the records around the dose's arrival, under
+// addlKeepsCov = TRUE, can still differ from the one read at the sort).
 static inline int lagRefreshPending(rx_solve *rx, rx_solving_options_ind *ind,
-                                    int nextI, double xout) {
+                                    int nextI, double xout, double *yp) {
   if (!(rx->needSort & needSortAlag)) return 0;
-  for (int j = nextI; j < ind->n_all_times; j++) {
-    if (lagRefreshDue(ind, ind->ix[j], xout)) return 1;
+  int stateLag = (rx->needSort & needSortAlagState) != 0;
+  int moves = 0;
+  for (int j = nextI; j < ind->n_all_times && !moves; j++) {
+    int raw = ind->ix[j];
+    if (!lagRefreshDue(ind, raw, xout)) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+    // a modeled rate's start is left to the refresh itself
+    if (stateLag || whI == EVIDF_INF_RATE) return 1;
+    lagRefreshSaved saved = lagRefreshSave(ind);
+    double newTime = lagRefreshTime(rx, &op_global, ind, j, raw, yp, &whI);
+    lagRefreshRestore(ind, &saved);
+    moves = !ISNA(newTime) && newTime != ind->timeThread[raw];
   }
-  return 0;
+  return moves;
 }
 
 static inline int refreshLagTimesIfNeeded(rx_solve *rx,
@@ -3372,25 +3423,13 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   rx_solving_options *op = &op_global;
   double *time = ind->timeThread;
   int changed = 0;
-  int savedIdx = ind->idx;
-  int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
-      savedWhI = ind->whI, savedWh0 = ind->wh0;
-  // Zero curShift so getLag matches the sort-time convention (sortInd uses curShift=0).
-  double savedCurShift = ind->curShift;
-  ind->curShift = 0.0;
+  lagRefreshSaved saved = lagRefreshSave(ind);
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
     // an infusion's stop moves with its start (refreshInfusionStop())
     if (!lagRefreshDue(ind, raw, xout)) continue;
-    int wh, cmt, wh100, whI, wh0;
-    getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
-    // Set ind->idx to j (ix[] position) so _update_par_ptr reads covariates at the
-    // correct event position (getValue uses y[ind->ix[ind->idx]] = y[raw]).
-    ind->idx = j;
-    ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
-    double rawTime = getAllTimes(ind, raw);
-    double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
-      getLag(ind, ind->id, cmt, rawTime, yp);
+    int whI;
+    double newTime = lagRefreshTime(rx, op, ind, j, raw, yp, &whI);
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;
@@ -3399,10 +3438,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
       }
     }
   }
-  ind->curShift = savedCurShift;
-  ind->idx = savedIdx;
-  ind->wh = savedWh; ind->cmt = savedCmt; ind->wh100 = savedWh100;
-  ind->whI = savedWhI; ind->wh0 = savedWh0;
+  lagRefreshRestore(ind, &saved);
   return changed;
 }
 
@@ -10878,7 +10914,8 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // duration again, or where a dose's alag() is evaluated again, so that both
     // run there as they do in ind_dop0.
     bool refresh = is_obs && (modeledRereadPending(rx, ind, i) ||
-                              lagRefreshPending(rx, ind, i + 1, xout));
+                              lagRefreshPending(rx, ind, i + 1, xout,
+                                                getSolve(last_key_i >= 0 ? last_key_i : 0)));
     bool need_seg = is_obs && (is_last || is_first || refresh || !isPassObsEs(this_evid));
 
     if (is_obs && !need_seg) {
