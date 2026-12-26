@@ -225,3 +225,35 @@ rxTest({
     expect_equal(.s$dF1, rep(0, nrow(.s)))
   })
 })
+
+# A lag can make the first record of a subject later than the start of its
+# solve (with addlKeepsCov=TRUE no record stays at the dose time).
+rxTest({
+  test_that("initial amounts are kept when a lag moves the first record", {
+    .skipIfNoLinCmtInits()
+    .p <- "ke <- 0.1; v <- 5; ka <- 1; alag(depot) <- 2.5; alag(central) <- 2.5; central(0) <- 7\n"
+    .o <- "d/dt(depot) <- -ka*depot; d/dt(central) <- ka*depot - ke*central; cp <- central/v\n"
+    .e <- "d/dt(eff) <- cp - eff"
+    .lin <- rxode2(paste0(.p, "cp <- linCmt()"))
+    .ode <- rxode2(paste0(.p, .o))
+    .linE <- rxode2(paste0(.p, "cp <- linCmt()\n", .e))
+    .odeE <- rxode2(paste0(.p, .o, .e))
+    .solve <- function(m, ev, ...) {
+      rxSolve(m, ev, addlKeepsCov = TRUE, method = "dop853", atol = 1e-12, rtol = 1e-12, ...)
+    }
+    .dose <- data.frame(
+      time = c(0, 4.5, 8),
+      evid = c(1, 0, 0),
+      amt = c(100, 0, 0),
+      cmt = c("depot", "central", "central")
+    )
+    .mult <- .dose
+    .mult$evid[1] <- 6
+    .mult$amt[1] <- 2
+    .mult$cmt[1] <- "central"
+    for (.ev in list(.dose, .mult)) {
+      expect_equal(.solve(.lin, .ev)$cp, .solve(.ode, .ev)$cp, tolerance = 1e-8)
+      expect_equal(.solve(.linE, .ev)$eff, .solve(.odeE, .ev)$eff, tolerance = 1e-8)
+    }
+  })
+})

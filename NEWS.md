@@ -737,6 +737,9 @@
 
 ## Bug fixes
 
+- A `linCmt()` model kept none of its initial amounts, such as `central(0)`, when a lag moved the first record
+  of a subject past the start of the solve and no observation came before it.
+
 - `linCmt()` models: a replace (`evid=5`) or multiply (`evid=6`) record now
   acts on the sensitivities the solve carries as it does on the amounts.
   Before, `d(pred)/d(eta)` was silently wrong from such a record on, and with

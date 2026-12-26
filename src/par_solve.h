@@ -844,6 +844,12 @@ static inline void preSolve(rx_solving_options *op, rx_solving_options_ind *ind,
   }
   // First set the last values of time and compartment values
   if (op->numLin > 0) {
+    // Every solve starts with solvedIdx = 0.  A first record later than the
+    // start (a lag moved it) is advanced to like any other row; left at 0,
+    // linCmt() would take row 0 as solved and lose its initial amounts.
+    if (!ind->doSS && ind->idx == 0 && ind->solvedIdx == 0 && !isSameTime(xout, xp)) {
+      ind->solvedIdx = -1;
+    }
     ind->linCmtAlast = yp + op->linOffset;
     ind->tprior = xp + ind->curShift; // Set the time to the time to solve to.
     ind->tout   = xout + ind->curShift;
