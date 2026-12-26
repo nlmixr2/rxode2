@@ -223,6 +223,10 @@ int rxAlagReadsState(void) {
   return cslAlagReadsState();
 }
 
+int rxDdtReadsHist(void) {
+  return cslDdtReadsHist();
+}
+
 // Device units computed by rxg_pre() (#1901): the subject-level units of
 // subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
 // stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in
@@ -766,6 +770,16 @@ static void printCrossReg(const char *prefix) {
           prefix, prefix, prefix, _rxCrossNlhs, n);
 }
 
+// A model whose d/dt() reads lag()/diff()/... tells rxode2 its dydt()s when it
+// loads (on = 1) and unloads (on = 0), so a solve that swaps it in as a peer
+// restarts at every record (_rxHistRecRegister(), src/par_solve.cpp)
+static void printHistRecReg(const char *prefix) {
+  sAppend(&sbOut, "\nstatic void _rxHistRecReg(int on) {\n  typedef void (*_rxHistRecReg_t)(int, DL_FUNC);\n");
+  sAppend(&sbOut, "  _rxHistRecReg_t f = (_rxHistRecReg_t) R_GetCCallable(\"rxode2\", \"_rxHistRecRegister\");\n");
+  sAppend(&sbOut, "  f(on, (DL_FUNC) %sdydt);\n  f(on, (DL_FUNC) %sdydt_lsoda);\n  f(on, (DL_FUNC) %sdydt_liblsoda);\n}\n",
+          prefix, prefix, prefix);
+}
+
 void print_aux_info(const char *prefix, const char *libname,
                     const char *libname2){
   sbuf bufw;
@@ -782,7 +796,8 @@ void print_aux_info(const char *prefix, const char *libname,
           prefix, prefix);
 
   if (tb.nCross > 0) printCrossReg(prefix);
-  printRInit(libname, libname2, prefix, tb.nCross > 0);
+  if (tb.histRec) printHistRecReg(prefix);
+  printRInit(libname, libname2, prefix, tb.nCross > 0, tb.histRec);
 
   sFree(&bufw);
 }
