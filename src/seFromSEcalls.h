@@ -951,6 +951,21 @@ static const char *seCallSingle(seCtx *ctx, const seCall *c) {
   return seCat(ctx, c->fi->a, a, c->fi->b, NULL, NULL, NULL);
 }
 
+/* .rxModOperand(): `%%` binds tighter than the arithmetic around its operands, so
+   anything but a number or a name is parenthesized */
+static inline const char *seModOperand(seCtx *ctx, const char *s) {
+  const char *p = s;
+  if (isdigit((unsigned char)*p) || *p == '.') {
+    /* a number, with an exponent and its sign (1e-04) */
+    char *end;
+    (void)strtod(p, &end);
+    if (end != p && *end == '\0') return s;
+  }
+  while (isalnum((unsigned char)*p) || *p == '_' || *p == '.') p++;
+  if (p != s && *p == '\0') return s;
+  return seCat(ctx, "(", s, ")", NULL, NULL, NULL);
+}
+
 /* 1. the branches .rxFromSE() takes on the name alone, before anything
    else; NULL when the name has none */
 static const char *seCallEarly(seCtx *ctx, const seCall *c) {
@@ -969,6 +984,10 @@ static const char *seCallEarly(seCtx *ctx, const seCall *c) {
   case SE_K_DOUBLE:
     if (c->nargs != 2) return seFailWhy(ctx, SE_WHY_ARITY);
     if (!seEmitAll(ctx, c->args, 2, 0, ab)) return "";
+    if (strcmp(c->fi->b, "%%") == 0) {
+      ab[0] = seModOperand(ctx, ab[0]);
+      ab[1] = seModOperand(ctx, ab[1]);
+    }
     return seCat(ctx, c->fi->a, ab[0], c->fi->b, ab[1], c->fi->c, NULL);
   default:
     return NULL;

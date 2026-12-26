@@ -1084,6 +1084,105 @@
   )
 }
 
+#' Follow the variables that lag() keeps as symbols
+#'
+#' A variable that lag()/first()/... read, or that is assigned from them
+#' (`z = first(k)`), stays a symbol in the symengine model, so a derivative
+#' taken through it would be 0 without a message.  Its definition is put in its
+#' place.  Refused: a reassigned one, and the history of a variable that is not
+#' constant (`lag(z)` with `z = 2 * k`), which has no derivative here.
+#'
+#' @param model symengine model environment
+#' @param sym symengine expression that is going to be differentiated
+#' @param by symbols it is differentiated by (`t` is never one); by default
+#'   `model$..followBy`, or else every symbol
+#' @return `sym` with those symbols replaced by their definitions
+#' @noRd
+.rxSEfollow <- function(model, sym, by = get0("..followBy", envir = model, inherits = FALSE)) {
+  .def <- get0("..laggedDef", envir = model, inherits = FALSE)
+  if (length(.def) == 0L || !inherits(sym, "Basic")) {
+    return(sym)
+  }
+  .no <- function(v) {
+    stop(
+      "sensitivities cannot differentiate through '",
+      v,
+      "', which lag()/first()/diff() read: ",
+      "it is reassigned, or the history of a variable that is not constant",
+      call. = FALSE
+    )
+  }
+  # rx_lagv1_z, rx_diffv1_z: an earlier value of z, or the diff() of one
+  .snapRe <- "^rx_(lag|lead|diff)0?v[0-9]+_"
+  .moves <- function(v, seen = character(0)) {
+    .seen <- c(seen, v)
+    any(vapply(
+      .def[names(.def) == v],
+      function(d) {
+        .basic <- get0(d, envir = model, inherits = FALSE)
+        .free <- .rxEventSensFreeSyms(.basic)
+        # a definition through other kept variables moves with what they move with
+        .kept <- setdiff(intersect(sub(.snapRe, "", .free), names(.def)), .seen)
+        length(if (is.null(by)) setdiff(.free, "t") else intersect(.free, by)) > 0L ||
+          any(vapply(.kept, .moves, logical(1), seen = .seen))
+      },
+      logical(1)
+    ))
+  }
+  # asked before every replacement: it reaches into the history calls too
+  .re <- "(?<![A-Za-z0-9_.])(lag|lead|diff|first|last)0?\\(([A-Za-z0-9_.]+)"
+  .checkHist <- function(sym) {
+    .txt <- as.character(sym)
+    for (.v in unique(sub(".*\\(", "", unlist(regmatches(.txt, gregexpr(.re, .txt, perl = TRUE)))))) {
+      .v <- sub(.snapRe, "", .v)
+      if (.v %in% names(.def) && .moves(.v)) .no(.v)
+    }
+  }
+  # lag(z) reads z by name: such calls are set aside while z is replaced
+  .hist <- character(0)
+  .histCall <- function(txt) {
+    .fn <- symengine::Function(sub("\\(.*", "", txt))
+    .arg <- trimws(strsplit(sub("^[^(]*\\((.*)\\)$", "\\1", txt), ",", fixed = TRUE)[[1]])
+    if (length(.arg) == 1L) {
+      return(.fn(symengine::Symbol(.arg)))
+    }
+    .fn(symengine::Symbol(.arg[1]), symengine::S(.arg[2]))
+  }
+  .hideHist <- function(sym) {
+    .txt <- as.character(sym)
+    .calls <- unique(unlist(regmatches(.txt, gregexpr(paste0(.re, "(, *-?[0-9.]+)?\\)"), .txt, perl = TRUE))))
+    .hist <<- unique(c(.hist, .calls))
+    for (.c in .calls) {
+      sym <- symengine::subs(sym, .histCall(.c), symengine::Symbol(paste0("rx__hist", match(.c, .hist), "__")))
+    }
+    sym
+  }
+  # the last definition first: it reads only earlier ones, so each is replaced once
+  .done <- character(0)
+  repeat {
+    .checkHist(sym)
+    sym <- .hideHist(sym)
+    .free <- .rxEventSensFreeSyms(sym)
+    for (.v in c(sub(.snapRe, "", grep(.snapRe, .free, value = TRUE)), intersect(.free, .done))) {
+      if (.moves(.v)) .no(.v)
+    }
+    .z <- setdiff(names(.def)[names(.def) %in% .free], .done)
+    if (length(.z) == 0L) {
+      break
+    }
+    .z <- .z[length(.z)]
+    .done <- c(.done, .z)
+    if (sum(names(.def) == .z) == 1L) {
+      .basic <- get0(.def[[.z]], envir = model, inherits = FALSE)
+      sym <- symengine::subs(sym, symengine::Symbol(.z), .basic)
+    }
+  }
+  for (.i in seq_along(.hist)) {
+    sym <- symengine::subs(sym, symengine::Symbol(paste0("rx__hist", .i, "__")), .histCall(.hist[.i]))
+  }
+  sym
+}
+
 #' Total derivative of one dosing-parameter expression wrt a parameter
 #'
 #' `d(g)/dp = partial g/partial p + sum_l (partial g/partial x_l) * S^p_l`,
@@ -1337,8 +1436,13 @@
 #' @noRd
 .rxEventSensFromSE <- function(x) {
   .old <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
   .rxSEstate$stepZeroD <- TRUE
-  on.exit(.rxSEstate$stepZeroD <- .old)
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .old
+    .rxSEstate$parHistD <- .oldHist
+  })
   .x <- rxFromSE(x) # NSE: a plain variable
   if (.x == "0" || .x == "0.0") {
     return("0")
@@ -1607,6 +1711,17 @@
   if (is.null(map)) {
     return(NULL)
   }
+  # these are read at events: every comparison (also inside max() or abs()) has
+  # its locally constant derivative, not the smoothed one
+  # history functions of a parameter have its derivative (.rxSEparHistD())
+  .oldStep <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$stepZeroD <- TRUE
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .oldStep
+    .rxSEstate$parHistD <- .oldHist
+  })
   # numeric defaults (`lg <- 0.3`) stay symbolic so their derivatives survive
   # lazy: the costly symbolic load runs only if a modeled alag/F/rate/dur reads it
   delayedAssign(".model", .rxLoadPrune(obj, doConst = FALSE))
@@ -1624,6 +1739,7 @@
   ## a parameter) up to the model's highest sensitivity order.  The alag() in D
   ## reads its parameters as alag() does (rxEsAtDose_v)
   .fExclude <- .rxSEres(c(.states, .params))
+  .follow <- function(sym) .rxSEfollow(.model, sym, by = .fExclude)
   .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)), .fExclude)
   .fOrd <- if (!is.null(map$map3)) {
     3L
@@ -1633,11 +1749,11 @@
     1L
   }
   .symOf <- function(symName, nm, kind) {
-    .sym <- get(symName, envir = .model)
+    .sym <- .follow(get(symName, envir = .model))
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
-    .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
+    .l <- .rxEventSensLagAtDose(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)), .fExclude)
     .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
@@ -1898,7 +2014,7 @@
         # Inf*0 before the first dose
         .call <- .tc[[.nm]]
         .on <- sub("^(tad|tafd)0", "\\1On", rxFromSE(.call)) # NSE: a plain variable
-        .x <- paste0(.x, " + (", .on, " != 0.0 ? (", .d, ") : 0.0)")
+        .x <- paste0(.x, " + ifelse(", .on, " != 0.0, ", .d, ", 0.0)")
       }
       if (.x != "0") {
         .k <- c(.k, .kIdx - 1L)
@@ -2077,7 +2193,9 @@
   .states <- map$states
   .params <- map$sensParams
   .q2 <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
-  .rhs <- lapply(.vars, function(.v) get(paste0("rx__mtimeRhs_", .v, "__"), envir = model))
+  .rhs <- lapply(.vars, function(.v) {
+    .rxSEfollow(model, get(paste0("rx__mtimeRhs_", .v, "__"), envir = model), by = .rxSEres(c(.states, .params)))
+  })
   .d1 <- .d2 <- .val <- NULL
   .mtUsed <- character(0)
   for (.k in seq_along(.vars)) {
@@ -2439,49 +2557,116 @@
   lapply(derivs, .fix)
 }
 
-#' Rewrite indexed nlmixr2 parameters into their codegen locals
+#' Translate expressions in rxode2 syntax to C with the model parser
 #'
-#' Maps nlmixr2's indexed `THETA[n]`/`ETA[n]` to the codegen locals
-#' `_THETA_n_`/`_ETA_n_`, or to the plain `THETA_n_`/`ETA_n_` when the model
-#' declares that name itself.
+#' The event sensitivity lines are pasted into the model's C file, so they need
+#' the C that the parser writes for model lines (C's abs() takes an int, its
+#' gamma() is lgamma(), it has no `%%` or `^`, and the dose history functions,
+#' max() of several values and the like are renamed).  Each expression is parsed
+#' as one model line and its C read back, so there is no second list of names.
 #'
-#' @param expr Character vector of C expressions, one per assignment line.
+#' @param expr Character vector of expressions in rxode2 syntax.
+#' @param stateCmt Named 1-based compartment numbers of the model states.
+#' @return Character vector of C expressions.
+#' @noRd
+.rxEventSensCParse <- function(expr, stateCmt = integer(0)) {
+  if (length(expr) == 0L) {
+    return(expr)
+  }
+  # the parser takes blanks around tad( state ) as part of the name
+  expr <- gsub("\\s+\\)", ")", gsub("\\(\\s+", "(", expr))
+  # tadOn()/tafdOn() are no model functions (.buildRhsT() writes them for the C
+  # macros): parse them as names and put the macro call back
+  .re <- "(?<![A-Za-z0-9_.])(tadOn|tafdOn)\\(\\s*[^()]*\\)"
+  .on <- unique(unlist(regmatches(expr, gregexpr(.re, expr, perl = TRUE))))
+  for (.i in seq_along(.on)) {
+    expr <- gsub(.on[.i], paste0("rx__on", .i, "__"), expr, fixed = TRUE)
+  }
+  .u <- unique(expr)
+  # the states in compartment order, so tad(state) gets the model's number
+  .st <- character(0)
+  if (length(stateCmt) > 0L) {
+    .st <- paste0("rx__gap", seq_len(max(stateCmt)))
+    .st[stateCmt] <- names(stateCmt)
+  }
+  .txt <- paste(c(sprintf("d/dt(%s)=0", .st), sprintf("rx__esC%d=%s", seq_along(.u), .u)), collapse = "\n")
+  # in an own directory: the parser writes further files beside the C file
+  .dir <- tempfile("rxEs")
+  dir.create(.dir)
+  on.exit(unlink(.dir, recursive = TRUE))
+  .file <- file.path(.dir, "es.c")
+  .fail <- function(...) {
+    stop("event sensitivities cannot use this in f()/alag()/rate()/dur(): ", ..., call. = FALSE)
+  }
+  .envir <- if (is.environment(.udfEnv$envir)) .udfEnv$envir else globalenv()
+  # no suppressMessages() here: it would leave the C printing silenced
+  # (rxParseSuppressMsg())
+  tryCatch(
+    rxode2parse(.txt, code = .file, envir = .envir),
+    error = function(e) .fail(conditionMessage(e), "\n", paste(.u, collapse = "\n"))
+  )
+  .code <- readLines(.file)
+  .ret <- vapply(
+    seq_along(.u),
+    function(.i) {
+      .re <- sprintf("^\\s*rx__esC%d=(.*);\\s*$", .i)
+      .l <- unique(sub(.re, "\\1", grep(.re, .code, value = TRUE)))
+      if (length(.l) != 1L) {
+        .fail(.u[.i])
+      }
+      .l
+    },
+    character(1)
+  )
+  # what only the model's own functions have: R user functions and the values
+  # of other records
+  .udf <- regmatches(.ret, regexpr('(?<=_udf\\(")[^"]+', .ret, perl = TRUE))
+  if (length(.udf) > 0L) {
+    .fail("the R user function '", .udf[1], "()'; give it C code with rxFun()")
+  }
+  .rec <- "(?<![A-Za-z0-9_.])(lag0?|lead0?|diff0?|first|last)_[A-Za-z0-9_]+"
+  # a name in the expression itself (a variable, a rxFun() function) is not such a
+  # call; the parser writes its dots as _DoT_
+  .vars <- unlist(regmatches(.u, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .u)))
+  .new <- setdiff(
+    unlist(regmatches(.ret, gregexpr(.rec, .ret, perl = TRUE))),
+    gsub(".", "_DoT_", .vars, fixed = TRUE)
+  )
+  if (length(.new) > 0L) {
+    .fail(sub("_.*", "()", .new[1]), ", which reads another record")
+  }
+  # compartment numbers are defines of the whole model's file
+  .ret <- gsub("(?<![A-Za-z0-9_.])__DDT([0-9]+)__(?![A-Za-z0-9_.])", "\\1", .ret, perl = TRUE)
+  .ret <- gsub("(double)(_solveData->subjects[_cSub].dosenum)", "((double)_ind->dosenum)", .ret, fixed = TRUE)
+  for (.i in seq_along(.on)) {
+    .fn <- sub("\\(.*", "", .on[.i])
+    .arg <- trimws(sub("^[^(]*\\((.*)\\)$", "\\1", .on[.i]))
+    .c <- if (nzchar(.arg)) paste0("_", .fn, "1(", stateCmt[[.arg]] - 1L, ")") else paste0("_", .fn, "0()")
+    .ret <- gsub(paste0("rx__on", .i, "__"), .c, .ret, fixed = TRUE)
+  }
+  .ret[match(expr, .u)]
+}
+
+#' Rewrite derivative expressions into the event sensitivity C
+#'
+#' .rxEventSensCParse(), then nlmixr2's indexed `THETA[n]`/`ETA[n]` to the plain
+#' `THETA_n_`/`ETA_n_` when the model declares that name itself, and
+#' `rxEsFArrive` to its C condition.
+#'
+#' @param expr Character vector of expressions, one per assignment line.
 #' @param plainParams Parameter names the model declares plainly (no leading
 #'   underscore).
 #' @param stateCmt Named 1-based compartment numbers of the model states, used
 #'   to map `tlast(state)` etc. to the C helper `_tlast1(cmt0)`.
-#' @return `expr` with every indexed parameter rewritten.
+#' @return `expr` in C.
 #' @noRd
 .rxEventSensCExpr <- function(expr, plainParams = character(0), stateCmt = integer(0)) {
-  # THETA[n]/ETA[n] map to the codegen locals _THETA_n_/_ETA_n_ unless the
-  # model declares the plain name THETA_n_ itself (then use it, no leading _).
-  .rw <- function(expr, kind) {
-    # expr is a vector of assignment lines; collect tokens from every element
-    # (not just the first) or indices unique to later lines leak into the C.
-    .toks <- unique(unlist(regmatches(expr, gregexpr(paste0(kind, "\\[[0-9]+\\]"), expr))))
-    for (.tok in .toks) {
-      .n <- sub(paste0(kind, "\\[([0-9]+)\\]"), "\\1", .tok)
-      .plain <- paste0(kind, "_", .n, "_")
-      .repl <- if (.plain %in% plainParams) .plain else paste0("_", .plain)
-      expr <- gsub(.tok, .repl, expr, fixed = TRUE)
-    }
-    expr
+  expr <- .rxEventSensCParse(expr, stateCmt)
+  # the parser writes THETA[n]/ETA[n] as _THETA_n_/_ETA_n_; a model that declares
+  # the plain name THETA_n_ itself has no leading _
+  for (.plain in grep("^(THETA|ETA)_[0-9]+_$", plainParams, value = TRUE)) {
+    expr <- gsub(paste0("(?<![A-Za-z0-9_.])_", .plain), .plain, expr, perl = TRUE)
   }
-  # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
-  # the lookbehind keeps a user function such as pk.tad() intact
-  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tadOn|tafdOn|tlast0?|tfirst0?|dose0?|podo0?)"
-  expr <- gsub(paste0(.fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
-  for (.st in names(stateCmt)) {
-    expr <- gsub(
-      paste0(.fns, "\\(\\s*\\Q", .st, "\\E\\s*\\)"),
-      paste0("_\\11(", stateCmt[[.st]] - 1L, ")"),
-      expr,
-      perl = TRUE
-    )
-  }
-  # dosenum() is no C function: codegen reads the subject's dose count
-  expr <- gsub("(?<![A-Za-z0-9_.])dosenum\\(\\s*\\)", "((double)_ind->dosenum)", expr, perl = TRUE)
-  expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
   # infusion (f() at the raw dose time), a data-duration infusion of a record
@@ -2498,106 +2683,7 @@
     expr,
     perl = TRUE
   )
-  expr <- .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
-  # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
-  .m <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_.]*", expr, perl = TRUE)
-  regmatches(expr, .m) <- lapply(regmatches(expr, .m), gsub, pattern = ".", replacement = "_DoT_", fixed = TRUE)
-  # rxFromSE() writes powers as Rx_pow(); a derivative template's text can
-  # still carry `^` (x^1.5 of a sqrt() switch time), which is XOR in C
-  .w <- grepl("^", expr, fixed = TRUE)
-  expr[.w] <- vapply(expr[.w], .rxEventSensCPow, character(1), USE.NAMES = FALSE)
   expr
-}
-
-#' Rewrite every `a^b` in a C expression as `Rx_pow(a, b)`
-#'
-#' Right to left, so `a^b^c` is `Rx_pow(a, Rx_pow(b, c))` as R parses it; the
-#' operands are an identifier or number, a parenthesized group, or a call
-#' (an exponent may carry a sign).
-#'
-#' @param x One C expression.
-#' @return `x` without `^`.
-#' @noRd
-.rxEventSensCPow <- function(x) {
-  # a signed exponent (1e-3) is one operand
-  x <- gsub("(?<![A-Za-z0-9_.])([0-9]*\\.?[0-9]+[eE][-+][0-9]+)", "(\\1)", x, perl = TRUE)
-  .id <- function(ch) grepl("[A-Za-z0-9_.]", ch)
-  repeat {
-    .ch <- strsplit(x, "", fixed = TRUE)[[1]]
-    .p <- rev(which(.ch == "^"))
-    if (length(.p) == 0L) {
-      return(x)
-    }
-    .p <- .p[1]
-    .n <- length(.ch)
-    # left operand: (...) or a token, a call's name in front of its (...)
-    .a <- .p - 1L
-    while (.a >= 1L && .ch[.a] == " ") {
-      .a <- .a - 1L
-    }
-    .le <- .a
-    if (.a >= 1L && .ch[.a] == ")") {
-      .d <- 0L
-      repeat {
-        if (.ch[.a] == ")") {
-          .d <- .d + 1L
-        }
-        if (.ch[.a] == "(") {
-          .d <- .d - 1L
-        }
-        if (.d == 0L) {
-          break
-        }
-        .a <- .a - 1L
-      }
-      .a <- .a - 1L
-    }
-    while (.a >= 1L && .id(.ch[.a])) {
-      .a <- .a - 1L
-    }
-    .ls <- .a + 1L
-    # right operand: an optional sign, then a token and/or (...)
-    .b <- .p + 1L
-    while (.b <= .n && .ch[.b] == " ") {
-      .b <- .b + 1L
-    }
-    .rs <- .b
-    if (.b <= .n && .ch[.b] %in% c("-", "+")) {
-      .b <- .b + 1L
-    }
-    while (.b <= .n && .id(.ch[.b])) {
-      .b <- .b + 1L
-    }
-    if (.b <= .n && .ch[.b] == "(") {
-      .d <- 0L
-      repeat {
-        if (.ch[.b] == "(") {
-          .d <- .d + 1L
-        }
-        if (.ch[.b] == ")") {
-          .d <- .d - 1L
-        }
-        if (.d == 0L) {
-          break
-        }
-        .b <- .b + 1L
-      }
-      .b <- .b + 1L
-    }
-    .re <- .b - 1L
-    if (.ls > .le || .rs > .re) {
-      stop("cannot translate '^' in: ", x, call. = FALSE)
-    }
-    x <- paste0(
-      substr(x, 1L, .ls - 1L),
-      "Rx_pow(",
-      substr(x, .ls, .le),
-      ", ",
-      substr(x, .rs, .re),
-      ")",
-      substr(x, .re + 1L, nchar(x))
-    )
-  }
 }
 
 #' Mark C body lines of an alag() derivative that read the dose history
@@ -2729,8 +2815,8 @@
       return(character(0))
     }
     .k <- unique(mt$d1$k)
-    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp)
-    .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
+    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp, .sc)
+    .g <- .rxEventSensCExpr(mt$fix$expr, .pp, .sc)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
         "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
@@ -2749,7 +2835,7 @@
     .o4 <- .o3 + .ns
     .o5 <- .o4 + .np2
     .o6 <- .o5 + .n
-    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp))
+    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp, .sc))
     .linesMt <- c(
       .l(.mt$d1$k * .np + .pIdx[.mt$d1$param], .mt$d1$expr),
       if (!is.null(.mt$d2)) .l(.o2 + .mt$d2$k * .np * .np2 + .pIdx[.mt$d2$p] * .np2 + .qIdx[.mt$d2$q], .mt$d2$expr),
