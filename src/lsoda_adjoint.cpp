@@ -1874,7 +1874,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         // the stop of the F-only copy of a modeled-rate infusion (an eta in f()): a bolus f(T) amt at the stop (the start does nothing)
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase && rxIiFOnly(getIi(ind, ind->ix[i]))) {
-          double amt = getDoseM1(ind, ind->ix[i]);
+          double amt = rxIiStopAmt(getIi(ind, ind->ix[i]), getDoseM1(ind, ind->ix[i]));
           int ni = 2 - (i == _first);
           evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
           continue;
@@ -2214,7 +2214,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (fabs(LSg[sg].t0 - tS) > 1e-8) continue;
       std::vector<double> _y(eff, 0.0);
       for (int b = 0; b < nBase; ++b) _y[b] = LSg[sg].y0[b];
-      double amtF = getAmt(ind, ind->id, _cmt, bolusRaw, tS, _y.data()) - RT * (tS - ((_whI == EVIDF_INF_RATE) ? tS : ind->timeThread[ind->ix[i] - 1]));
+      // (the copy's own bolus amount: A^2 for a contracted copy of a modeled rate, the source's window keeps A)
+      double bolusF = (_whI == EVIDF_INF_RATE) ? bolusRaw : rxIiStopAmt(ii, bolusRaw);
+      double amtF = getAmt(ind, ind->id, _cmt, bolusF, tS, _y.data()) - RT * (tS - ((_whI == EVIDF_INF_RATE) ? tS : ind->timeThread[ind->ix[i] - 1]));
       lsAdjAddW(LSg[sg].moveAmt, nBase, _cmt, amtF);
       if (moveW != 0.0) lsAdjAddW(LSg[sg].moveW, nBase, _cmt, moveW);
       lsAdjAddW(LSg[sg].moveD0, nBase, _cmt, D0);

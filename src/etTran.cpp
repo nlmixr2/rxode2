@@ -2035,7 +2035,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // an adjoint tangent copy of a MODELED infusion for an eta in the bioavailability: rx_as_*, declares f() and no alag() or dur() (rate() optional).
   // Its window is the source's (the stop moves with the source's f, rate or dur); at the stop it gets the bolus f(T) A less what its own rate()
   // infused (rate() per unit amount for a modeled duration).  The mark is ii = -(source + 1), minus another 1000 when it declares rate().
-  auto tangentWinMark = [&](int cmt0, int src1) {
+  // (a contracted copy rx_sg_* of a modeled RATE, srcRate, gets the stop bolus f(T) A^2: its stop term is quadratic in A, #2219)
+  auto tangentWinMark = [&](int cmt0, int src1, bool srcRate = false) {
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return 0.0;
     if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 16))) return 0.0;
     if (!statePropSplit.hasAttribute("names")) return 0.0;
@@ -2044,7 +2045,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::string nm = std::string(CHAR(STRING_ELT(nmS, cmt0)));
     // (or a contracted second-order state rx_sg_* of the seeded adjoint, for an eta in a modeled duration, #2219)
     if (nm.compare(0, 6, "rx_as_") != 0 && nm.compare(0, 6, "rx_sg_") != 0) return 0.0;
-    return -(double)(src1 + 1 + ((statePropSplit[cmt0] & 8) ? 1000 : 0));
+    bool sq = srcRate && nm.compare(0, 6, "rx_sg_") == 0;
+    return -(double)(src1 + 1 + ((statePropSplit[cmt0] & 8) ? 1000 : 0) + (sq ? 2000 : 0));
   };
   CharacterVector trans = mv[RxMv_trans];
   if (Rf_inherits(inData,"rxEtTran")){
@@ -3999,7 +4001,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           bool fOnlyStop = splitKind == 1 && whIJ == EVIDF_INF_RATE && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
           bool mdlRow = splitKind == 1 && wh0J == EVID0_REGULAR && (whIJ == EVIDF_MODEL_RATE_ON || whIJ == EVIDF_MODEL_RATE_OFF ||
                                                                         whIJ == EVIDF_MODEL_DUR_ON || whIJ == EVIDF_MODEL_DUR_OFF);
-          double winMark = mdlRow ? tangentWinMark(curCmt - 1, splitSrc) : 0.0;
+          double winMark = mdlRow ? tangentWinMark(curCmt - 1, splitSrc, whIJ == EVIDF_MODEL_RATE_ON || whIJ == EVIDF_MODEL_RATE_OFF) : 0.0;
           ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : winMark != 0.0 ? winMark : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
@@ -4115,8 +4117,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                      _("a steady-state fixed-rate infusion with an eta in the bioavailability has no tangent copy (the stop-only bolus is not built for steady-state records)"));
       if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF || wIq == EVIDF_MODEL_DUR_ON || wIq == EVIDF_MODEL_DUR_OFF) &&
           w0q == EVID0_REGULAR) {
-        double wm = tangentWinMark(cq, splitInfusion[0]);
+        double wm = tangentWinMark(cq, splitInfusion[0], wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF);
         if (wm != 0.0) ii[j] = wm;
+      } else if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF || wIq == EVIDF_MODEL_DUR_ON || wIq == EVIDF_MODEL_DUR_OFF) &&
+                 (w0q == EVID0_SS || w0q == EVID0_SS0 || w0q == EVID0_SS2 || w0q == EVID0_SS20 || w0q == EVID0_SSINF) &&
+                 tangentWinMark(cq, splitInfusion[0], true) != 0.0 && statePropSplit.hasAttribute("names") &&
+                 std::string(CHAR(STRING_ELT(as<CharacterVector>(statePropSplit.attr("names")), cq))).compare(0, 6, "rx_sg_") == 0) {
+        // (a contracted copy would run as an infusion of its own: a wrong sigma)
+        Rf_errorcall(R_NilValue, "%s",
+                     _("a steady-state modeled-rate or modeled-duration infusion with an eta in its rate or duration has no contracted copy (the second-order window is not built for steady-state records)"));
       }
     }
   }

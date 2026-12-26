@@ -3495,7 +3495,8 @@ static inline int handle_evid(int evid, int neq,
         if (ind->cmtOwn > 0 && cmt >= ind->cmtOwn) break;
         double _win = xout - ind->timeThread[ind->ix[ind->idx] - 1];
         InfusionRate[cmt] += tmp;
-        yp[cmt] += _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), 1, _esOnTime(ind, xout), yp) + tmp * _win;
+        double _wA = rxIiStopAmt(getIi(ind, ind->ix[ind->idx]), _esModeledStopAmt(ind, cmt));
+        yp[cmt] += _esModeledFAmt(ind, id, cmt, _wA, 1, _esOnTime(ind, xout), yp) + tmp * _win;
         ind->cacheME = 0;
         break;
       }

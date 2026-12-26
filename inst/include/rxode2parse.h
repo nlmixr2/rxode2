@@ -37,9 +37,13 @@
 // less what its own rate() (if declared) infused over the source's window
 #define rxIiNetZero(ii) ((ii) < 0.0 && (ii) > -1.5)
 #define rxIiFOnly(ii) ((ii) <= -1.5)
-// ... the mark is -(source + 1), minus another 1000 when the copy also declares rate() (an infusion of its own over the source's window)
+// ... the mark is -(source + 1), minus another 1000 when the copy also declares rate() (an infusion of its own over the source's window),
+// minus another 2000 when its stop bolus is f(T) A^2 (a contracted second-order copy of a modeled rate: its stop term is quadratic in A)
 #define rxIiSrc(ii) (((int)(-(ii) + 0.5) % 1000) - 2)
-#define rxIiHasRate(ii) (-(ii) >= 999.5)
+#define rxIiHasRate(ii) ((((int)(-(ii) + 0.5) / 1000) & 1) != 0)
+#define rxIiAmtSq(ii) ((((int)(-(ii) + 0.5) / 1000) & 2) != 0)
+// the raw amount whose f() is the stop bolus of a copy over its source's window
+#define rxIiStopAmt(ii, a) (rxIiAmtSq(ii) ? (a) * (a) : (a))
 
 #define getDoseM1(ind, idx) (idx >= 0 ? ind->dose[idx-1] : ind->extraDoseDose[-2-idx])
 

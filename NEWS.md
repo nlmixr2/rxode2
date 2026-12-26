@@ -56,8 +56,16 @@
   start and the opposite one at the stop.
   An eta in a modeled `dur()` is covered too: the contracted states run on the
   source's window with the second derivative of its rate, and the moving stop
-  adds the Jacobian term.  An eta in a modeled `rate()` stays declined, since
-  its stop term grows with the squared amount (nlmixr2/nlmixr2est#1844).  A
+  adds the Jacobian term (nlmixr2/nlmixr2est#1844).  So is an eta in a modeled
+  `rate()`: its stop term grows with the squared amount, so etTrans marks a
+  contracted copy of a modeled rate and its stop bolus is `f()` times the
+  squared amount (nlmixr2/nlmixr2est#2258).  A compartment that declares
+  both `rate()` and `dur()` is declined at second order: its duration copies
+  ran on a modeled-rate record's window and gave a wrong sigma.  The rk4s-family seeded sweeps
+  scaled a modeled duration copy's window forcing by its `f()` and gave a wrong
+  gradient; `cvodesadj`, which has no dual for any copy over its source's
+  window (a modeled rate or duration, first or second order), now refuses the
+  subject instead of returning a wrong gradient.  A
   model that solves a table built by another one no longer gives such a
   window copy into a compartment it does not own (one of its own
   sensitivity states) the copy's infusion or its stop bolus.  An eta in a

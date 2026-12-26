@@ -238,7 +238,9 @@ static bool rk4sStopJumpSourceWindow(rk4s_dose &d, const rk4s_infus &F, rx_solvi
   if (src < 0 || src >= (ind->op ? ind->op : &op_global)->adjNbase || !(W > 0.0)) return false;
   double Rs = getAmt(ind, ind->id, src, A, F.tOn, yp) / W;
   if (Rs == 0.0) return false;
-  d.amt = A; d.amtF = getAmt(ind, ind->id, cmt, A, xout, yp) - RT * W; d.src = src;
+  // (the copy's own bolus amount: A^2 for a contracted copy of a modeled rate, the source's window keeps A)
+  double Ab = rxIiStopAmt(ii, A);
+  d.amt = Ab; d.amtF = getAmt(ind, ind->id, cmt, Ab, xout, yp) - RT * W; d.src = src;
   if (F.isDur) { d.raw = 0.0; d.pre = -W * W; } else { d.raw = A / Rs; d.pre = -W / Rs; }
   d.wT = (RT != 0.0) ? (F.isDur ? A : 1.0) * W : 0.0;
   return true;
@@ -11810,7 +11812,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               ind->cmt = _cmt0;
               rk4s_infus _f; _f.onStep = rec.nStep(); _f.offStep = (size_t)-1;
               _f.cmt = _cmtD; _f.R = 0.0; _f.amt = _amt; _f.amtRaw = _amtRaw;
-              _f.durMult = (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0;
+              // (a copy over its source's window infuses its rate() per unit RAW amount: f() is its stop bolus only)
+              _f.durMult = (_whI == EVIDF_MODEL_DUR_ON) ? (rxIiFOnly(getIi(ind, ind->ix[i])) ? _amtRaw : _amt) : 1.0;
               _f.ni = ind->_newind;
               _f.isDur = (_whI == EVIDF_MODEL_DUR_ON);
               _f.own = _wh0 != EVID0_REGULAR;

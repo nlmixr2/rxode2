@@ -15,7 +15,7 @@
 ## With `contracted` and `weight`, the contracted second-order states
 ## sigma_j = sum_kl W_kl d2x_j/deta_k deta_l (W symmetric) get the dose of the
 ## second derivative of the jump map along the tangents in the same way (a
-## bolus, the lag of a fixed infusion or a modeled duration, see
+## bolus, the lag of a fixed infusion or a modeled duration or rate, see
 ## .rxAdjointDoseContracted*()); `covs` names the model's covariates, which
 ## such a jump may not read.
 ##

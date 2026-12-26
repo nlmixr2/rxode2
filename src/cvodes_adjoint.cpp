@@ -658,6 +658,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
               evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff});
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
+              // a copy over its source's window (an adjoint tangent's stop bolus) has no dual here: refused, not a wrong adjoint
+              if (rxIiFOnly(getIi(ind, ind->ix[i]))) adjRecRefuse();
               // F*amt (amt, and durMult for dur()) is re-read with R after handleEvid1;
               // a copy over its source's window keeps this read of its own f()
               double _raw = getDose(ind, ind->ix[i]);
