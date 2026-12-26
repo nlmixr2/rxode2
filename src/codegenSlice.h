@@ -744,6 +744,15 @@ static inline int cslReadsDoseHist(const char *s) {
   return 0;
 }
 
+// Does line i of function type t make it read a state: something impure,
+// linCmt() (which reads the states of the linear compartments), or the dose
+// history in an alag(), which is then read again at the dose's data time too:
+// the doses before it have only then arrived
+static inline int cslLineReadsState(int t, int i) {
+  return _csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL ||
+    (t == ALAG && cslReadsDoseHist(sbPmDt.line[i]));
+}
+
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
 // state, or on a line that calls linCmt() or something impure, which may read
 // one?  States reach the generated functions through their preludes, so a
@@ -758,11 +767,7 @@ static inline int cslTypeReadsState(int t) {
   }
   cslClosure(&w);
   for (int i = 0; i < _csl.n; ++i) {
-    // linCmt() reads the states of the linear compartments
-    if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
-    // an alag() of the dose history is read again at the dose's data time too:
-    // the doses before it have only then arrived
-    if (w.keep[i] && t == ALAG && cslReadsDoseHist(sbPmDt.line[i])) return 1;
+    if (w.keep[i] && cslLineReadsState(t, i)) return 1;
   }
   sbuf buf;
   sNull(&buf);
