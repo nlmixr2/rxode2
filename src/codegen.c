@@ -911,7 +911,9 @@ static int linCmtSlot(int i) {
   return k;
 }
 
-static int linCmtReadsAmount(const char *line) {
+// whether `line` reads a linCmt() amount or sensitivity
+int linCmtReadsAmount(const char *line) {
+  if (!tb.linCmt) return 0;
   for (int i = 0; i < tb.de.n; i++) {
     if (linCmtSlot(i) >= 0 && linCmtHasTok(line, tb.de.line[i])) return 1;
   }
