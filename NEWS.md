@@ -1623,7 +1623,8 @@
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
   stop for the bolus it gets there, while the infusion reads `f()` at its dose.  With an `f()` that reads `t` or a
   time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
-  window's start record (#2523).
+  window's start record (#2523).  The `rk4s`-family adjoint (`rk4s`, `dop853s`, ...) reads the copy's `f()` and
+  `dF/dtheta` there as well, so its seeded gradient agrees with differences of the tangent model.
 - On a nonlinear model, the forward event sensitivities after a classic EVID `120` (ss = 2) bolus record or a
   classic ss = 2 infusion (`10220`, duration shorter than `ii`) whose `alag()` reads a parameter now use the exact
   jump at first and second order; they were off after the record. The lag term now also counts an infusion that
@@ -1683,6 +1684,9 @@
 - `liblsodaadj` now also reads the stop terms of a tangent copy (an eta in `f()`
   of an infusion) at the window's dose, so a modeled `rate()` that depends on time
   no longer gives a wrong gradient there (#2510).
+- `liblsodaadj` now reads a tangent copy's stop bolus `f()` and `dF/dtheta` at the window's dose as well,
+  so with an `f()` that reads `t` or a time-varying covariate its seeded gradient agrees with differences of the
+  tangent model (#2532).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
