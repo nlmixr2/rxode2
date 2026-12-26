@@ -122,9 +122,17 @@ rxTest({
     )
     for (.x in .deep) {
       expect_null(.cDrop(.x))
+      expect_null(.Call(`_rxode2_rxSEstepDropText`, .x))
     }
     .x <- "Subs(Derivative(rxLt(rx_xi_1, 0), rx_xi_1), (rx_xi_1), (a)) + a %% b"
     expect_identical(.rxStepDropLang(.x), .rDrop(.x))
+    # the text form parses to the same tree, but 0 - b*c keeps its parentheses
+    for (.x in .in) {
+      .t <- .Call(`_rxode2_rxSEstepDropText`, .x)
+      .e <- if (.x == "0 - b*c + a") str2lang("{-(b*c) + a}") else .rDrop(.x)
+      expect_identical(eval(parse(text = paste0("quote({", .t, "})"))), .e, info = .x)
+    }
+    expect_null(.Call(`_rxode2_rxSEstepDropText`, "f((a, b))"))
   })
 
   test_that("floored derivatives translate the same through the C rewrite", {
@@ -140,10 +148,17 @@ rxTest({
       as.character(with(.s, D(D(D(r, eta), eta), a)))
     )
     expect_true(all(vapply(.d, .rxSEhasStepD, logical(1))))
+    Rx_pow_di <- function(x, n) x^n
+    .env <- list(a = 0.3, b = 0.2, eta = 0.1, f = 2)
     for (.x in .d) {
       .u <- .rxUnXi(.x)
       expect_identical(.rxStepDropLang(.u), .rDrop(.u))
-      expect_identical(rxFromSE(.x), .rxFromSE(.rDrop(.u)))
+      # the C translator takes the rewritten text; the walker gives the same value
+      expect_false(is.na(.rxFromSEC(.Call(`_rxode2_rxSEstepDropText`, .u))))
+      .w <- .rxFromSE(.rDrop(.u))
+      .c <- rxFromSE(.x)
+      expect_equal(eval(str2lang(.c), .env), eval(str2lang(.w), .env))
+      withr::with_options(list(rxode2.symengineC = FALSE), expect_identical(rxFromSE(.x), .w))
     }
   })
 })
