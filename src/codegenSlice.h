@@ -911,19 +911,111 @@ static inline int cslLineReadsHist(const char *s) {
   return 0;
 }
 
+static const char *linCmtSolveCall(const char *line);
+
+// just past the call whose name starts at s
+static inline const char *cslCallEnd(const char *s) {
+  int depth = 0;
+  for (; *s != '\0'; ++s) {
+    if (*s == '(') depth++;
+    else if (*s == ')' && --depth == 0) return s + 1;
+  }
+  return s;
+}
+
+// Do all row solves of the model make the same linCmt() call?
+static inline int cslLinCmtOneCall(void) {
+  const char *first = NULL;
+  size_t n = 0;
+  for (int i = 0; i < _csl.n; ++i) {
+    for (const char *c = linCmtSolveCall(sbPm.line[i]); c != NULL; c = linCmtSolveCall(cslCallEnd(c))) {
+      if (first == NULL) {
+        first = c;
+        n = cslCallEnd(c) - c;
+      } else if ((size_t)(cslCallEnd(c) - c) != n || strncmp(c, first, n)) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+// does s call something impure other than linCmt()?
+static inline int cslImpureBesidesLinCmt(const char *s) {
+  int pos = 0, len = 0, k;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    int m = k + len;
+    while (s[m] == ' ' || s[m] == '\t') m++;
+    if (s[m] != '(' || strncmp(s + k, "linCmt", 6) == 0) continue;
+    if (cslIsImpureCall(s + k, len) || cslIsImpureUdf(s, k, len, m)) return 1;
+  }
+  return 0;
+}
+
+// The variable line i assigns, also when its type is not sliced (def is -1
+// there, as for the lines calling linCmt()); -1 when it assigns none
+static inline int cslAssigned(int i) {
+  int start = -1;
+  int len = pkTimeLhs(sbPmDt.line[i], &start);
+  return len > 0 ? cslId(&_csl.h, sbPmDt.line[i] + start, len, 0) : -1;
+}
+
+// A line that is kept only because it calls linCmt(), when every row solve is
+// the same call: the hoisted copy (codegen.c) makes it on every row, so the
+// condition around this one does not change the amounts and only the call's
+// arguments are read.  Returns 0 for any other line
+static inline int cslLinCmtArgsOnly(cslWork *w, int i) {
+  const char *s = sbPm.line[i];
+  int start = -1;
+  int len0 = pkTimeLhs(sbPmDt.line[i], &start);
+  if (s == NULL || cslLineOut(sbPmDt.line[i], start, len0) || cslImpureBesidesLinCmt(s)) return 0;
+  const char *c = strstr(s, "linCmt");
+  if (c == NULL) return 0;
+  for (; c != NULL; c = strstr(cslCallEnd(c), "linCmt")) {
+    const char *end = cslCallEnd(c);
+    int pos = 0, len = 0, k;
+    while ((k = pkTimeNextId(c, &pos, &len)) >= 0 && c + k < end) {
+      cslNeedVar(w, cslId(&_csl.h, c + k, len, 0));
+    }
+  }
+  return 1;
+}
+
+// Keep in full each line taken for its arguments only whose assigned variable
+// the closure needs
+static inline void cslLinCmtAssignedUses(cslWork *w, const int *argsOnly) {
+  int again = 1;
+  while (again) {
+    cslClosure(w);
+    again = 0;
+    for (int i = 0; i < _csl.n; ++i) {
+      int v = argsOnly[i] && !w->keep[i] ? cslAssigned(i) : -1;
+      if (v >= 0 && w->needed[v]) {
+        cslKeepLine(w, i);
+        again = 1;
+      }
+    }
+  }
+}
+
 // The closure of the lines d/dt() depends on.  0 when the model or the impure
-// names cannot be read.  cslReset() frees it
-static inline int cslDdtWork(cslWork *w) {
+// names cannot be read.  cslReset() frees it.  solveUses: of what changes the
+// solve between records
+static inline int cslDdtWork(cslWork *w, int solveUses) {
   cslReset();
   cslLoadInfo();
   if (_cslImpure.cap == 0) return 0;
   cslBuild();
   if (!_csl.ok) return 0;
   cslWorkInit(w, ode_dydt);
+  const int oneCall = solveUses && cslLinCmtOneCall();
+  int *argsOnly = cslZeros(_csl.n);
   for (int i = 0; i < _csl.n; ++i) {
-    if (w->emit[i] && (!_csl.slice[i] || cslRootLine(ode_dydt, i))) cslKeepLine(w, i);
+    if (!w->emit[i] || (_csl.slice[i] && !cslRootLine(ode_dydt, i))) continue;
+    if (oneCall && cslLinCmtArgsOnly(w, i)) argsOnly[i] = 1;
+    else cslKeepLine(w, i);
   }
-  cslClosure(w);
+  cslLinCmtAssignedUses(w, argsOnly);
   return 1;
 }
 
@@ -931,7 +1023,7 @@ static inline int cslDdtWork(cslWork *w) {
 // then steps at every record.  1 when the model cannot be read.
 static inline int cslDdtReadsHist(void) {
   cslWork w;
-  int ret = !cslDdtWork(&w);
+  int ret = !cslDdtWork(&w, 0);
   for (int i = 0; !ret && i < _csl.n; ++i) {
     ret = w.keep[i] && cslLineReadsHist(sbPm.line[i]);
   }
@@ -958,7 +1050,7 @@ static inline void cslDoseUses(int *needed) {
 // the model cannot be read or locates threshold crossings, none without d/dt()
 static inline void cslSolveUses(int *use) {
   cslWork w;
-  const int ok = tb.de.n > 0 && tb.nCross == 0 && cslDdtWork(&w);
+  const int ok = tb.de.n > 0 && tb.nCross == 0 && cslDdtWork(&w, 1);
   if (ok) cslDoseUses(w.needed);
   // as for the loads of a function, with what the header macros name (_CMT)
   const int *read = ok ? cslUseOfIds(w.needed) : NULL;

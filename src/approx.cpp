@@ -1938,7 +1938,7 @@ static bool rxCovRecTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector
     for (int i = 0; i < ind->n_all_times_orig; ++i) {
       if (!isEvidModeledRateStop(ind->evid[i]) && !isEvidModeledDurationStop(ind->evid[i])) has.push_back(i);
     }
-    rec.resize(has.size());
+    rxMemResize(fixed, rec, has.size());
   }
   size_t j = 0;
   while (!first && j < has.size() && rxCovRecTime(ind, has[j], dataTimes, solved) == rec[j]) ++j;
