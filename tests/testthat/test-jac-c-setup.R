@@ -138,7 +138,7 @@ rxTest({
       d/dt(rx__sens_central_BY_eta) <- -ke * central * exp(rxJacShare * central / v) / (20 + central / v)
     })
     .j <- .rxJacStateModel(.m)
-    expect_true(any(grepl("^rxJacShareX_[0-9]+~", strsplit(.j$code, "\n")[[1]])))
+    expect_true(any(grepl("^rx_expr_rxJacShareX_[0-9]+~", strsplit(.j$code, "\n")[[1]])))
     .obj <- rxModelVars(.j$obj)
     for (.n in c("params", "state", "lhs")) {
       expect_identical(.obj[[.n]], rxModelVars(.m)[[.n]], label = .n)
