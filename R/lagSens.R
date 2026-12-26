@@ -109,6 +109,14 @@
       symengine::Symbol(.rxSEres(.v))
     }
   })
+  # a linCmt() amount read above the linCmt() line is a bare name; the read of the amount has the derivatives
+  .lin <- .rxLinAmtReads(model)
+  .val <- lapply(.val, function(.e) {
+    for (.n in intersect(names(.lin), .rxEventSensFreeSyms(.e))) {
+      .e <- symengine::subs(.e, symengine::Symbol(.n), eval(parse(text = .lin[[.n]]), envir = model))
+    }
+    .e
+  })
   .fs <- lapply(.val, .rxEventSensFreeSyms)
   .own <- startsWith(.h$name, "rx__hist")
   .nz <- vapply(
@@ -164,9 +172,64 @@
     return(NULL)
   }
   if (any(.rxSEres(setdiff(rxState(model), .state)) %in% unlist(.fs[.w]))) {
-    .rxHistStop(.h$var[.w][1L], "when it reads a linCmt() compartment")
+    .rxHistStop(.h$var[.w][1L], "when it reads the sensitivity of a linCmt() compartment")
+  }
+  if (any(grepl("linCmtB(", vapply(.val[.w], as.character, ""), fixed = TRUE)) && .rxLinArgsMove(model, .h$name)) {
+    .rxHistStop(.h$var[.w][1L], "when it reads a linCmt() whose parameters change with time", .rxLinToOdeHint)
   }
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE])
+}
+
+#' The reads of the linCmt() amounts of a loaded model
+#'
+#' @param model symengine environment
+#' @return named list, amount -> the text of its `linCmtB()` read in symengine syntax; empty without a linCmt()
+#' @noRd
+.rxLinAmtReads <- function(model) {
+  if (!exists("..linCmtCtx", envir = model, inherits = FALSE)) {
+    return(list())
+  }
+  .rxSErestoreLinCmt(model)
+  .amt <- setdiff(rxState(model), rxStateOde(model))
+  .amt <- intersect(c("depot", "central", "peripheral1", "peripheral2"), .amt)
+  Filter(Negate(is.null), sapply(.amt, .rxToSEtoLinCmt, simplify = FALSE))
+}
+
+#' Do the linCmt() parameters read the time, a state or a history value?
+#'
+#' The linCmt() sensitivities are those of parameters that are the same at every record.  A covariate that changes looks
+#' like a parameter in the model text, so it is not found here.
+#'
+#' @param model symengine environment with a linCmt()
+#' @param hist names of the history values
+#' @return logical
+#' @noRd
+.rxLinArgsMove <- function(model, hist) {
+  .rxSErestoreLinCmt(model)
+  .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
+  .fs <- lapply(.arg, function(.a) .rxEventSensFreeSyms(symengine::S(eval(parse(text = .a), envir = model))))
+  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% unlist(.fs))
+}
+
+#' Name the linCmt() amounts in lines that lag() reads
+#'
+#' At a dose record a `linCmtB()` read answers with the amount before the dose; the state is the amount after it, which
+#' is the value `lag()` gives at the next record.
+#'
+#' @param model symengine environment
+#' @param lines rxode2 lines
+#' @return `lines` with each read of an amount written as the state
+#' @noRd
+.rxLinAmtNames <- function(model, lines) {
+  if (!any(grepl("linCmtB(", lines, fixed = TRUE))) {
+    return(lines)
+  }
+  .lin <- .rxLinAmtReads(model)
+  for (.n in names(.lin)) {
+    .read <- eval(parse(text = .lin[[.n]]), envir = model)
+    lines <- gsub(rxFromSE(.read), .n, lines, fixed = TRUE)
+  }
+  lines
 }
 
 # The names that the expressions read outside the arguments of a comparison, whose derivative is 0.
@@ -184,13 +247,20 @@
   }))
 }
 
-.rxHistStop <- function(var, what) {
+.rxLinToOdeHint <- "convert the model with linToOde() first"
+
+.rxHistStop <- function(
+  var,
+  what,
+  hint = "name in 'calcSens' only the parameters you need (TRUE takes the covariates too)"
+) {
   stop(
     "sensitivities do not support the history (lag(), diff(), lead(), first() or last()) of '",
     var,
     "' ",
     what,
-    "; name in 'calcSens' only the parameters you need (TRUE takes the covariates too)",
+    "; ",
+    hint,
     call. = FALSE
   )
 }
@@ -340,7 +410,12 @@
           .rxEventSensDSym(.v, .p, .state),
           .rxEventSensD2Sym(.v, .p[1L], .p[2L], .state)
         )
-        .post[.vs] <- paste0(.vs, "=", if (is.null(.d)) "0" else .resolve(.d))
+        .d <- if (is.null(.d)) "0" else .rxLinAmtNames(model, .resolve(.d))
+        if (grepl("linCmtB\\(rx__PTR__,[^()]*,-2[01],", .d)) {
+          # the kernel keeps no second derivatives next to an ODE: these reads are 0 there
+          .rxHistStop(.h$var[.i], "in the second order (calcSens2) when it reads linCmt()", .rxLinToOdeHint)
+        }
+        .post[.vs] <- paste0(.vs, "=", .d)
         .pre <- c(.pre, paste0(.vs, "=0*t"))
       }
       .pre <- c(.pre, paste0(.hs, "=lag0(", .vs, ",1)"))

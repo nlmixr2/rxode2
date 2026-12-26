@@ -1309,7 +1309,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 .rxLhsPre <- function(s, collapse) {
-  .lhs <- s$..lhs
+  .lhs <- .rxLinAmtNames(s, s$..lhs)
   .lhs[seq_len(.rxLhsLagCut(s, collapse))]
 }
 

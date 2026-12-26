@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- `rxode2(model, calcSens = )` gives the sensitivities through `lag()` of a variable that reads a `linCmt()` amount
+  (`central`, ...) above the `linCmt()` line; it stopped before (#3127).  They are those of `linCmt()` parameters that
+  are the same at every record: with a covariate that changes over time, convert the model with `linToOde()` first.
+  A second-order sensitivity through `linCmt()` stops and points to `linToOde()`.
 - `rxode2(model, calcSens = )`, `calcJac = ` and `calcSens = FALSE` keep the model's `locf()`, `linear()`, `nocb()`,
   `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
