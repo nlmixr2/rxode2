@@ -127,4 +127,59 @@ rxTest({
     .dense <- .rxSensTangent(.m, c("a", "b", "c"), prune = FALSE)$model
     expect_false(grepl("rx__sensEvFp__", .dense, fixed = TRUE))
   })
+
+  test_that("a pruned layout refuses a hand edit to an expression that keeps its parameters (#2512)", {
+    skip_if_not_installed("symengine")
+    .msg <- "built for other modeled"
+    .m <- "ka <- exp(a)\n x(0) <- c\n f(y) <- exp(a)\n d/dt(x) <- -c*x\n d/dt(y) <- -b*y*ka"
+    .txt <- .rxSensTangent(.m, c("a", "b", "c"))$model
+    expect_error(rxode2(.txt), NA)
+    expect_error(rxode2(sub("d/dt(x)=-c*x", "d/dt(x)=-2*c*x", .txt, fixed = TRUE)), .msg)
+    expect_error(rxode2(sub("f(y)=exp(a)", "f(y)=2*exp(a)", .txt, fixed = TRUE)), .msg)
+    expect_error(rxode2(sub("x(0)=c", "x(0)=2*c", .txt, fixed = TRUE)), .msg)
+    ## a lag() expression
+    .m2 <- "f(y) <- exp(a)\n alag(x) <- exp(k)\n d/dt(x) <- -c*x\n d/dt(y) <- -b*y"
+    .t2 <- .rxSensTangent(.m2, c("a", "b", "c"), "k")$model
+    expect_error(rxode2(.t2), NA)
+    expect_error(rxode2(sub("alag(x)=exp(k)", "alag(x)=2*exp(k)", .t2, fixed = TRUE)), .msg)
+    ## a pruned layout without dose quantities
+    .np <- withr::with_options(
+      list(rxode2.sensPrune = TRUE, rxode2.sensSymmetric = TRUE),
+      rxNorm(rxode2("d/dt(x) <- a^2 + a*b", calcSens = c("b", "a"), calcSens2 = c("b", "a")))
+    )
+    expect_error(rxode2(.np), NA)
+    expect_error(rxode2(sub("d/dt(x)=a*b+", "d/dt(x)=2*a*b+", .np, fixed = TRUE)), .msg)
+    ## an equivalent rewrite of an expression is not an edit
+    expect_error(rxode2(sub("d/dt(x)=-c*x", "d/dt(x)=-x*c", .txt, fixed = TRUE)), NA)
+    ## time, a time switch and mtime() in a right-hand side or dose quantity
+    ## (loaded as rx_time_pk by the build) are not edits
+    .e <- c("eta.ka", "eta.cl", "eta.f")
+    for (.t in c(
+      "ka <- exp(tka + eta.ka); f(depot) <- exp(eta.f)*(1 + 0*t)\n d/dt(depot) <- -ka*depot*exp(-0.01*t)\n d/dt(center) <- ka*depot - exp(eta.cl)*center",
+      "ka <- exp(tka + eta.ka)\n if (t > 5) { kk <- 2*exp(eta.cl) } else { kk <- exp(eta.cl) }\n f(depot) <- exp(eta.f)\n d/dt(depot) <- -ka*depot\n d/dt(center) <- ka*depot - kk*center",
+      "ka <- exp(tka + eta.ka); mtime(tsw) <- exp(eta.f)\n kk <- exp(eta.cl)*(1 + (t >= tsw))\n d/dt(depot) <- -ka*depot\n d/dt(center) <- ka*depot - kk*center"
+    )) {
+      .tm <- rxNorm(withr::with_options(list(rxode2.sensPrune = TRUE), rxode2(.t, calcSens = .e, calcSens2 = .e)))
+      expect_true(grepl("rx__sensEvFp__", .tm, fixed = TRUE))
+      expect_error(rxode2(.tm), NA)
+      expect_error(rxode2(sub("d/dt(depot)=", "d/dt(depot)=0.5*depot+", .tm, fixed = TRUE)), .msg)
+    }
+  })
+
+  test_that("a pruned layout without a fingerprint refuses a model given dose quantities after pruning (#2479)", {
+    skip_if_not_installed("symengine")
+    .msg <- "built without the modeled"
+    ## the per-state jump list of a pruned first order, built without a fingerprint
+    .txt <- sub("rx__sensEvFp__~[0-9]+;?", "", rxNorm(.build(.warf, .warfE, TRUE)))
+    expect_error(rxode2(.txt), NA)
+    expect_error(rxode2(paste0(.txt, "\nf(depot) <- exp(eta.cl)")), .msg)
+    expect_error(rxode2(paste0(.txt, "\nalag(center) <- 0.5")), .msg)
+    expect_error(rxode2(paste0("mtime(tsw) <- 2\n", .txt)), .msg)
+    ## a pruned second order whose fingerprint was dropped
+    .m <- "f(y) <- exp(a)\n d/dt(x) <- -c*x\n d/dt(y) <- -b*y"
+    .tg <- sub("rx__sensEvFp__~[0-9]+;?", "", .rxSensTangent(.m, c("a", "b", "c"))$model)
+    expect_error(rxode2(.tg), .msg)
+    ## a dense layout is not refused
+    expect_error(rxode2(paste0(rxNorm(.build(.warf, .warfE, FALSE)), "\nf(depot) <- exp(eta.cl)")), NA)
+  })
 })

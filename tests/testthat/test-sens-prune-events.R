@@ -123,6 +123,67 @@ rxTest({
     expect_false(.rxSensLooksPruned(.full))
   })
 
+  test_that("pruned detector: contracted rx_sg_/rx_as_ copies are not compared, a real pruned state still is", {
+    local_mocked_bindings(.rxLinCmt = function(mv) character(0))
+    ## a Hessian sweep layout: the model states have the full second-order grid, the contracted copy
+    ## only the first order
+    .first <- c("a", "b", "rx_sg_a", "rx_as_b_e1")
+    .sweep <- list(
+      state = c(
+        "a",
+        "b",
+        "rx_sg_a",
+        "rx_as_b_e1",
+        .sn(.first, "t1"),
+        .sn(.first, "e1"),
+        .sn(c("a", "b"), "t1", "e1"),
+        .sn(c("a", "b"), "e1", "e1")
+      )
+    )
+    expect_false(.rxSensLooksPruned(.sweep))
+    ## the same layout with one real state missing a row is still a pruned layout
+    .bad <- .sweep
+    .bad$state <- setdiff(.bad$state, .sn("b", "t1", "e1"))
+    expect_true(.rxSensLooksPruned(.bad))
+    ## so is one where a copy lacks a first-order row, or only the copies keep a parameter's row
+    .bad$state <- setdiff(.sweep$state, .sn("rx_sg_a", "t1"))
+    expect_true(.rxSensLooksPruned(.bad))
+    .bad$state <- setdiff(
+      .sweep$state,
+      c(.sn(c("a", "b"), "e1"), .sn(c("a", "b"), "t1", "e1"), .sn(c("a", "b"), "e1", "e1"))
+    )
+    expect_true(.rxSensLooksPruned(.bad))
+    ## or where a copy keeps only part of a second order
+    .bad$state <- c(.sweep$state, .sn("rx_sg_a", "t1", "e1"))
+    expect_true(.rxSensLooksPruned(.bad))
+  })
+
+  test_that("pruned detector: the rx_sg_/rx_as_ prefix alone does not make a state a copy", {
+    local_mocked_bindings(.rxLinCmt = function(mv) character(0))
+    ## no state "own" here, so these are states of the model and their missing second order counts
+    for (.nm in c("rx_sg_own", "rx_as_own_1")) {
+      .mv <- list(state = c("a", .nm, .sn(c("a", .nm), "t1"), .sn(c("a", .nm), "e1"), .sn("a", "t1", "e1")))
+      expect_true(.rxSensLooksPruned(.mv))
+    }
+  })
+
+  test_that("a pruned layout without its fingerprint is refused once the model has a modeled f()", {
+    .txt <- "
+    ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center
+    f(depot) <- 1/(1 + exp(-tf))
+    cp <- center/v"
+    .fpCheck <- utils::getFromNamespace(".rxSensEventFpCheck", "rxode2")
+    .mv <- rxModelVars(.build(.txt, c("eta.cl", "eta.ka", "tf"), TRUE, c("eta.cl", "eta.ka")))
+    expect_true(.rxSensLooksPruned(.mv))
+    expect_error(.fpCheck(.mv), NA)
+    .l <- strsplit(.mv$model["normModel"], "\n")[[1]]
+    expect_true(any(grepl("^rx__sensEvFp__", .l)))
+    .mv$model["normModel"] <- paste(grep("^rx__sensEvFp__", .l, value = TRUE, invert = TRUE), collapse = "\n")
+    expect_error(.fpCheck(.mv), "built without the modeled")
+  })
+
   test_that("mixed ODE + linCmt(): a fully pruned ODE state keeps the jump list", {
     .txt <- "
     ka <- exp(tka); cl <- exp(tcl); v <- exp(tv); k1 <- exp(tk1); ke <- exp(tke + eta.ke)
