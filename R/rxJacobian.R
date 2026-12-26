@@ -867,11 +867,26 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
+    ## lag()/diff() of a calculated variable that moves with a parameter
+    .vars <- c(list(vars), if (!missing(vars2)) list(vars2), if (!missing(vars3)) list(vars3))
+    .hist <- .rxHistSensInfo(model, unique(unlist(.vars)))
+    if (!is.null(.hist) && length(.vars) > 2L) {
+      .rxHistStop(.hist$hist$var[1L], "in the third order (calcSens3)")
+    }
+    if (!is.null(.hist) && length(.vars) > 1L && isTRUE(model$..mv$flags[["hasDelay"]] == 1L)) {
+      .rxHistStop(.hist$hist$var[1L], "together with delay() beyond the first order")
+    }
     ## the shared text (not with a delay())
     .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
-    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
+    if (
+      isTRUE(prune) &&
+        missing(vars2) &&
+        is.null(.hist) &&
+        .rxSensCanPrune(model, .state) &&
+        !.rxSensHasEvents(model, .state)
+    ) {
       .skip <- !as.vector(.rxSensPattern(model, .state, vars))
       for (.i in which(.skip)) {
         assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
@@ -886,6 +901,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
       rxTick()
+    }
+    if (!is.null(.hist)) {
+      .se <- .rxHistSensAugment(model, .grd, .se, .hist, .state, .vars)
     }
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
@@ -1095,10 +1113,28 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
 }
 
+#' The covariate-interpolation and dose-splitting directives of a model
+#'
+#' A model rebuilt from its symengine expressions has none of them, and then
+#' solves with the default interpolation and the unsplit doses.
+#'
+#' @param mv model variables
+#' @return character vector of the directive lines (`nocb(WT)`,
+#'     `splitBolus(depot, depot, central)`), without the closing semicolon
+#' @noRd
+.rxDirectiveLines <- function(mv) {
+  .re <- paste0(
+    "^(locf|linear|nocb|midpoint|spline|pchip|",
+    "splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]"
+  )
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  sub(";[[:space:]]*$", "", grep(.re, .norm, value = TRUE))
+}
+
 #' Get the state information for the current model
 #'
 #' @param obj rxode2 model that can take rxModelVars
-#' @return character vector of initial preserved states (state),
+#' @return character vector of initial preserved states and directives (state),
 #'     extra states (statef) and dvid translation information
 #'     (dvid). This is used in generating the final rxode2 model.
 #' @author Matthew Fidler
@@ -1129,6 +1165,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     )
   } else {
     .dvidF <- ""
+  }
+  .directive <- .rxDirectiveLines(.mv0)
+  if (length(.directive) > 0) {
+    .state0 <- paste0(.state0, paste0(.directive, ";\n", collapse = ""))
   }
   return(c(state = .state0, statef = .statef, dvid = .dvidF))
 }
@@ -1175,7 +1215,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
   fullModel = FALSE,
   addProp = c("combined2", "combined1"),
   pkTime = FALSE,
-  timeSwitch = FALSE
+  timeSwitch = FALSE,
+  histName = NULL
 ) {
   addProp <- match.arg(addProp)
   ## if (fullModel) {
@@ -1186,6 +1227,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .pruned <- rxPrune(mod)
   .captures <- attr(.pruned, "capturedEvid")
   .newmod <- rxGetModel(.pruned)
+  .hist <- NULL
+  if (!is.null(histName)) {
+    .hist <- .rxHistName(.newmod, histName)
+    .newmod <- .hist$mv
+  }
   ## .msuccess("done")
   ## message("Loading into symengine environment...", appendLF=FALSE)
   ## if (fullModel) {
@@ -1193,7 +1239,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
   ## } else {
   ##   .malert("loading into {.pkg symengine} environment...")
   ## }
-  .newmod <- rxS(.newmod, doConst, promoteLinSens = promoteLinSens, pkTime = pkTime, timeSwitch = timeSwitch)
+  .newmod <- rxS(
+    .newmod,
+    doConst,
+    promoteLinSens = promoteLinSens,
+    pkTime = pkTime,
+    timeSwitch = timeSwitch,
+    bindLagged = TRUE
+  )
+  .newmod$..hist <- .hist$hist
   if (length(.captures) > 0L) {
     .newmod$..capturedEvid <- .captures
     .newmod$..restoreLines <- .restoreAdaptiveDosing(.captures)
@@ -1230,3 +1284,39 @@ rxExpandGrid <- function(x, y, type = 0L) {
 ## ## mu
 ## mu = 1 ## nonstiff; 10 moderately stiff; 1000 stiff
 ## ")
+
+#' The `..lhs` lines that must come before the ODE lines
+#'
+#' A variable that lag(), lead() or diff() reads stays a symbol in the
+#' differentiated expressions, so the d/dt(), f(), alag(), rate() and dur()
+#' lines read it by name.  Its definition (and every line before it) is then
+#' written ahead of them; written after them it is a parameter there and a
+#' redefinition at its definition, which rxode2 refuses for a lagged variable.
+#'
+#' @param s symengine environment of the model
+#' @param collapse is the model collapsed (the lhs lines are dropped)
+#' @return `..lhs` lines up to the last definition of a lagged variable
+#' @noRd
+.rxLhsLagCut <- function(s, collapse) {
+  .lhs <- s$..lhs
+  .v <- s$..laggedVars
+  if (isTRUE(collapse) || length(.lhs) == 0L || length(.v) == 0L) {
+    return(0L)
+  }
+  .nm <- sub("=.*$", "", .lhs)
+  .w <- which(.nm %in% .v | startsWith(.nm, "rx_lagv"))
+  if (length(.w) == 0L) 0L else max(.w)
+}
+
+.rxLhsPre <- function(s, collapse) {
+  .lhs <- s$..lhs
+  .lhs[seq_len(.rxLhsLagCut(s, collapse))]
+}
+
+.rxLhsPost <- function(s, collapse) {
+  if (isTRUE(collapse)) {
+    return("")
+  }
+  .lhs <- s$..lhs
+  .lhs[seq_along(.lhs) > .rxLhsLagCut(s, collapse)]
+}
