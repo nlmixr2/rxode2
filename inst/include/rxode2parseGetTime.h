@@ -86,12 +86,7 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
-  // a compartment turn-off or turn-on (evid=2) stays at its data time, as in
-  // NONMEM, where ALAG moves doses only
-  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20 ||
-      ind->wh0 == EVID0_OFF || ind->wh0 == EVID0_ONDOSE) {
-    return time;
-  }
+  if (!isLaggedRecord(ind)) return time;
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
   // an addl repeat that does not keep its covariates evaluates its alag()
   // with the nocb covariates of the dose record it repeats, as NONMEM's ALAG1
