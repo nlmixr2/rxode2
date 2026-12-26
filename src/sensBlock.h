@@ -110,6 +110,7 @@ public:
 private:
   rxLsodaLay lay;
   std::vector<double> work, unit;
+  bool haveF0 = false;  // dydt() at x is in work (diff())
 
   // row r (of block b, whose pairs start at p) of the couplings times z
   double coupled(int r, int p, int b, const double *z) const {
@@ -128,51 +129,56 @@ private:
   }
 
   // C by differences of dydt(), good to second order in the step d: a first-order one shows in the second-order
-  // sensitivities at tolerances of 1e-10.  d is cbrt(eps) of the state, and at least its absolute tolerance, below
-  // which the solve does not see it (a state at rest at zero).  Two points are central, or both on one side of x:
-  // for a state that a central step would take through zero (x^1.5, log(x)), and where dydt() has no finite value
-  // on one side.
+  // sensitivities at tolerances of 1e-10.  The two points of a state are central, or both on one side of x: where a
+  // central step would take it through zero (x^1.5, log(x)), and where dydt() has no finite value on one side.
   template <class Dydt>
   void diff(Dydt dydt, int *neq, double t, const double *x, rx_solving_options_ind *ind) {
     rxCrossUnwatch unwatch;  // these are no evaluations along the solution
-    const int err = ind->err;
     double *y = &work[0];
     std::copy(x, x + N, y);
-    bool haveF0 = false;
-    // column j from y_j + a d and y_j + b d, with the weights of f there and at y_j; false: not finite
-    auto column = [&](int j, double d, double a, double b) {
-      double *f0 = &work[(size_t)3 * N], *f1 = &work[N], *f2 = &work[(size_t)2 * N];
-      const bool central = a == -b;
-      if (!central && !haveF0) {
-        dydt(neq, t, y, f0);
-        haveF0 = true;
-      }
-      const double yj = y[j];
-      volatile double y1 = yj + a * d, y2 = yj + b * d;
-      const double h1 = y1 - yj, h2 = y2 - yj;
-      y[j] = y1;
-      dydt(neq, t, y, f1);
-      y[j] = y2;
-      dydt(neq, t, y, f2);
-      y[j] = yj;
-      bool ok = ind->err == err;
-      ind->err = err;
-      for (int r = n; r < N; r++) {
-        const double v = central ? (f1[r] - f2[r]) / (h1 - h2) :
-          ((f1[r] - f0[r]) * h2 / h1 - (f2[r] - f0[r]) * h1 / h2) / (h2 - h1);
-        C[(size_t)r * n + j] = v;
-        ok = ok && std::isfinite(v);
-      }
-      return ok;
-    };
+    haveF0 = false;
     for (int j = 0; j < n; j++) {
-      const double yj = y[j], s = yj < 0.0 ? -1.0 : 1.0;
-      double d = std::max(std::cbrt(DBL_EPSILON) * std::fabs(yj), ind->atol2 != NULL ? ind->atol2[j] : 0.0);
-      if (!(d > 0.0) || !std::isfinite(d)) d = std::cbrt(DBL_EPSILON);
-      const bool central = std::fabs(yj) > d && column(j, d, 1.0, -1.0);
-      if (central || column(j, d, s, 2.0 * s) || column(j, d, -s, -2.0 * s)) continue;
+      const double d = stepOf(y[j], ind->atol2 != NULL ? ind->atol2[j] : 0.0), s = y[j] < 0.0 ? -d : d;
+      if ((std::fabs(y[j]) > d && column(dydt, neq, t, j, d, -d, ind)) || column(dydt, neq, t, j, s, 2.0 * s, ind) ||
+          column(dydt, neq, t, j, -s, -2.0 * s, ind)) continue;
       for (int r = n; r < N; r++) C[(size_t)r * n + j] = 0.0;
     }
+  }
+
+  // cbrt(eps) of the state, and at least its absolute tolerance, below which the solve does not see it (a state at
+  // rest at zero)
+  static double stepOf(double y, double atol) {
+    const double c = std::cbrt(DBL_EPSILON), d = std::max(c * std::fabs(y), atol);
+    return d > 0.0 && std::isfinite(d) ? d : c;
+  }
+
+  // column j of C from dydt() at y_j + a and y_j + b, and at y_j unless a = -b; false when it is not finite
+  template <class Dydt>
+  bool column(Dydt dydt, int *neq, double t, int j, double a, double b, rx_solving_options_ind *ind) {
+    double *y = &work[0], *f1 = &work[N], *f2 = &work[(size_t)2 * N], *f0 = &work[(size_t)3 * N];
+    const int err = ind->err;
+    const double yj = y[j];
+    const bool central = a == -b;
+    if (!central && !haveF0) {
+      dydt(neq, t, y, f0);
+      haveF0 = true;
+    }
+    volatile double y1 = yj + a, y2 = yj + b;
+    y[j] = y1;
+    dydt(neq, t, y, f1);
+    y[j] = y2;
+    dydt(neq, t, y, f2);
+    y[j] = yj;
+    bool ok = ind->err == err;
+    ind->err = err;
+    const double h1 = y1 - yj, h2 = y2 - yj;
+    for (int r = n; r < N; r++) {
+      const double v = central ? (f1[r] - f2[r]) / (h1 - h2) :
+        ((f1[r] - f0[r]) * h2 / h1 - (f2[r] - f0[r]) * h1 / h2) / (h2 - h1);
+      C[(size_t)r * n + j] = v;
+      ok = ok && std::isfinite(v);
+    }
+    return ok;
   }
 };
 #endif
