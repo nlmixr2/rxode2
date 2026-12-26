@@ -74,21 +74,24 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   (not zero for an interpolated one): the landing time moves with a modeled lag, and F is read there.
 struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; double amtFt = 0.0; bool ssLag = false; };   // ss2: an ss = 2 bolus (read as the bolus it is here); ssLag: an ss record (type 8 / 9) the lag moves as a whole
 
+// an infusion window's term on a segment: window w (lsAdjWin) times a
+struct lsAdjWB { int w; double a; };
+typedef std::vector<lsAdjWB, rxAdjAlloc<lsAdjWB, true> > lsAdjWBV;   // the heap kind
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
   std::vector<double> y0;     // base state at segment start (post-event, yh[1])
   size_t stepBegin, stepEnd;  // [begin,end) range into lsAdjSteps
   // the events at this segment's start time (the interior events that opened it)
   std::vector<lsAdjEv> ev;   // those events in forward order (empty for seg 0 without one)
-  // Infusion duals per cmt (empty = none), summed over overlapping windows:
-  //   infDurMult  in-window forcing mu += h*durMult*dR/dp[cmt]*w[cmt] per step
-  //               (1 for rate(), F*amt for dur());
-  //   infDfMult   dF forcing weight (raw amt/dur for dur() or a fixed dur);
-  //   offFac      this segment STARTS at an infusion OFF boundary: transversality
-  //               mu += offFac*dR/dp[cmt]*lam[cmt], offFac = -F*amt/R*durMult;
-  //   offDfFac    dF off-boundary weight (raw amt for rate() or a fixed rate).
-  // (per step, in a thread_local container: the arena's heap kind)
-  rxAdjHeapVec infDurMult, infDfMult, offFac, offDfFac;
+  // Infusion duals, one term per window, with the window's dR/dp and dF/dp rows of
+  // its cmt as its dose read them (lsAdjWin):
+  //   winR   in-window forcing mu += h*durMult*dR/dp*w[cmt] per step
+  //          (1 for rate(), F*amt for dur());
+  //   winF   dF forcing weight (raw amt/dur for dur() or a fixed dur);
+  //   offWR  this segment STARTS at an infusion OFF boundary: transversality
+  //          mu += offFac*dR/dp*lam[cmt], offFac = -F*amt/R*durMult;
+  //   offWF  dF off-boundary weight (raw amt for rate() or a fixed rate).
+  lsAdjWBV winR, winF, offWR, offWF;
   rxAdjHeapVec infRate;  // InfusionRate[0..nBase) at segment start
   rxAdjHeapVec stopAmt, stopRaw, offR;   // a net-zero tangent infusion stops here: the state jump -F*amt and -amt per cmt, the window's rate
   rxAdjHeapVec lagRec;   // per cmt: the sorted position of the record whose alag() moved that start/stop (-1: unknown)
@@ -102,6 +105,11 @@ struct lsAdjSeg {
   // of the solve's
   rxAdjHeapVec onS, doseS;
 };
+// window w's term on a segment: v[w] += a
+static inline void lsAdjAddB(lsAdjWBV &v, int w, double a) {
+  for (lsAdjWB &e : v) if (e.w == w) { e.a += a; return; }
+  v.push_back({w, a});
+}
 // v[c] += x on a per-cmt infusion weight, allocated on first use
 static inline void lsAdjAddW(rxAdjHeapVec &v, int nBase, int c, double x) {
   if (v.empty()) rxAdjAssign(v, nBase, 0.0);
@@ -1966,13 +1974,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   for (size_t sg = 0; sg < LSg.size(); ++sg)
     LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin));
 
+  // Each infusion window's dose: its time, the segment whose start state it reads,
+  // newind and cmt.  Its dR/dp and dF/dp rows are read there before the sweep
+  // (lsWinRows), as the forward solve read rate()/dur()/f(), not at the step (#2475).
+  // rec: its record's sorted position (-1: none), whose covariates a tied time reads
+  struct lsAdjWin { double t; int seg, ni, cmt, rec; };
+  std::vector<lsAdjWin, rxAdjAlloc<lsAdjWin, true> > lsWin;   // the heap kind
+  auto lsWinAdd = [&](double t, int seg, int ni, int cmt, int rec) -> int {   // seg < 0: the last segment starting by t
+    int s0 = seg;
+    if (s0 < 0) { s0 = 0; for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= t + 1e-8; ++sg) s0 = (int)sg; }
+    lsWin.push_back({t, s0, ni, cmt, rec});
+    return (int)lsWin.size() - 1;
+  };
+
   // An infusion start/stop opening a segment changes the rate into its cmt by the
   // jump in InfusionRate across the segment boundary.  A modeled alag() moves that
   // time; a modeled F scales a fixed-dur rate (forcing rawRate*dF over the window) or
   // stretches a fixed-rate window (amtRaw*dF at its off boundary).
   if (op->adjDlagOff >= 0 || op->adjDfOff >= 0) {
     // open fixed windows: cmt, start key, first segment, raw rate, fixed dur or rate
-    struct lsFxWin { int cmt, key; size_t seg; double raw; bool isDur; };
+    // win: its lsWin entry; f: its F at the start
+    struct lsFxWin { int cmt, key; size_t seg; double raw; bool isDur; int win; double f; };
     std::vector<lsFxWin> fxOpen;
     std::vector<std::pair<int, int> > lagKeyRec;   // an infusion's start key and the record that starts it: a stop moves with its start's lag
     for (size_t sg = 0; sg < LSg.size(); ++sg) {
@@ -1986,7 +2008,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (_wo0 == EVID0_OFF) {
             for (size_t w = fxOpen.size(); w-- > 0;) {
               if (fxOpen[w].cmt != _co) continue;
-              if (fxOpen[w].isDur) for (size_t s2 = fxOpen[w].seg; s2 < sg; ++s2) lsAdjAddW(LSg[s2].infDfMult, nBase, _co, fxOpen[w].raw);
+              if (fxOpen[w].isDur) for (size_t s2 = fxOpen[w].seg; s2 < sg; ++s2) lsAdjAddB(LSg[s2].winF, fxOpen[w].win, fxOpen[w].raw);
               fxOpen.erase(fxOpen.begin() + w);
             }
             continue;
@@ -2023,7 +2045,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (f == 0.0) continue;
         double raw = getDose(ind, ind->ix[i]);   // the record's raw rate (negative at a stop)
         int key = rk4sInfusionStartKey(ind, ind->ix[i]);
-        if (raw > 0.0) { fxOpen.push_back({c, key, sg, raw, _whI == EVIDF_INF_DUR}); continue; }
+        if (raw > 0.0) { fxOpen.push_back({c, key, sg, raw, _whI == EVIDF_INF_DUR, lsWinAdd(Sg.t0, (int)sg, 2 - (i == _first), c, i), f}); continue; }
         // the window this stop closes: its own start, else the most recent one
         int wi = -1;
         for (size_t w = fxOpen.size(); w-- > 0;) {
@@ -2035,9 +2057,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsFxWin W = fxOpen[wi];
         fxOpen.erase(fxOpen.begin() + wi);
         if (_whI == EVIDF_INF_DUR) {
-          for (size_t s2 = W.seg; s2 < sg; ++s2) lsAdjAddW(LSg[s2].infDfMult, nBase, c, W.raw);
-        } else {
-          lsAdjAddW(Sg.offDfFac, nBase, c, W.raw * (Sg.t0 - LSg[W.seg].t0) / f);
+          for (size_t s2 = W.seg; s2 < sg; ++s2) lsAdjAddB(LSg[s2].winF, W.win, W.raw);
+        } else {   // (the F that set the window's length)
+          lsAdjAddB(Sg.offWF, W.win, W.raw * (Sg.t0 - LSg[W.seg].t0) / W.f);
         }
       }
     }
@@ -2064,7 +2086,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // last record solved) forces every remaining segment
     for (size_t w = 0; w < fxOpen.size(); ++w)
       if (fxOpen[w].isDur)
-        for (size_t s2 = fxOpen[w].seg; s2 < LSg.size(); ++s2) lsAdjAddW(LSg[s2].infDfMult, nBase, fxOpen[w].cmt, fxOpen[w].raw);
+        for (size_t s2 = fxOpen[w].seg; s2 < LSg.size(); ++s2) lsAdjAddB(LSg[s2].winF, fxOpen[w].win, fxOpen[w].raw);
   }
 
   // Reconstruct modeled rate()/dur() infusion windows for the dR/dp dual: pair each
@@ -2108,8 +2130,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (rxIiHasRate(getIi(ind, ind->ix[i])) && ind->ix[i] + 1 < ind->n_all_times) {
         double tOn = ind->timeThread[ind->ix[i]], tOff = ind->timeThread[ind->ix[i] + 1];
         double durMult = (_whI == EVIDF_MODEL_DUR_ON) ? getDose(ind, ind->ix[i]) : 1.0;
+        const int win = lsWinAdd(tOn, -1, 2 - (i == _first), _cmt, i);
         for (size_t sg = 0; sg < LSg.size(); ++sg)
-          if (LSg[sg].t0 >= tOn - 1e-8 && LSg[sg].t0 < tOff - 1e-8) lsAdjAddW(LSg[sg].infDurMult, nBase, _cmt, durMult);
+          if (LSg[sg].t0 >= tOn - 1e-8 && LSg[sg].t0 < tOff - 1e-8) lsAdjAddB(LSg[sg].winR, win, durMult);
       }
       continue;
     }
@@ -2159,14 +2182,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       double amt = getAmt(ind, ind->id, _cmt, amtRaw, tOn, _y.data());
       double R = amt / dur0;
       double durMult = isDur ? amt : 1.0;
+      const int win = lsWinAdd(tOn, -1, 2 - (i == _first), _cmt, i);
       for (size_t sg = 0; sg < LSg.size(); ++sg) {
         double t0s = LSg[sg].t0;
         if (t0s >= tOn - 1e-8 && t0s < tOff - 1e-8) {
-          lsAdjAddW(LSg[sg].infDurMult, nBase, _cmt, durMult);
-          if (isDur) lsAdjAddW(LSg[sg].infDfMult, nBase, _cmt, amtRaw / dur0);
+          lsAdjAddB(LSg[sg].winR, win, durMult);
+          if (isDur) lsAdjAddB(LSg[sg].winF, win, amtRaw / dur0);
         } else if (!cutOff && fabs(t0s - tOff) < 1e-8) {
-          lsAdjAddW(LSg[sg].offFac, nBase, _cmt, -(amt / R) * durMult);
-          if (!isDur) lsAdjAddW(LSg[sg].offDfFac, nBase, _cmt, amtRaw);
+          lsAdjAddB(LSg[sg].offWR, win, -(amt / R) * durMult);
+          if (!isDur) lsAdjAddB(LSg[sg].offWF, win, amtRaw);
           if (offRow >= 0 && rxIiNetZero(getIi(ind, offRow))) {   // the stop of a net-zero tangent infusion: it takes -F*amt back
             lsAdjAddW(LSg[sg].stopAmt, nBase, _cmt, -amt);
             lsAdjAddW(LSg[sg].stopRaw, nBase, _cmt, -amtRaw);
@@ -2645,19 +2669,54 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<double> _y(eff, 0.0);
     for (int b = 0; b < nBase; ++b) _y[b] = LSg[lsSsSeg].y0[b];
     double f = getAmt(ind, ind->id, c, 1.0, _lsSsT, _y.data());
+    const int win = f != 0.0 ? lsWinAdd(_lsSsT, lsSsSeg, _lsSsNi, c, _lsSsIdx) : -1;
     if (f != 0.0)
       for (int k = 1; k <= n; ++k) {
         double tEnd = _lsSsT + _lsSsDur + (k - 1) * ii;
         for (size_t sg = (size_t)lsSsSeg; sg < LSg.size(); ++sg) {
           if (LSg[sg].t0 >= tEnd - 1e-8) {
             if (_lsSsFixed == 1 && fabs(LSg[sg].t0 - tEnd) < 1e-8)
-              lsAdjAddW(LSg[sg].offDfFac, nBase, c, r1 * full / f);
+              lsAdjAddB(LSg[sg].offWF, win, r1 * full / f);
             break;
           }
-          if (_lsSsFixed == 2) lsAdjAddW(LSg[sg].infDfMult, nBase, c, r1 / f);
+          if (_lsSsFixed == 2) lsAdjAddB(LSg[sg].winF, win, r1 / f);
         }
       }
   }
+  // each infusion window's dR/dp and dF/dp rows of its cmt (np each), read at its dose (after
+  // the last window is registered)
+  rxAdjHeapVec lsWinRows;
+  if (!lsWin.empty() && np > 0 && (op->adjDrateOff >= 0 || op->adjDfOff >= 0)) {
+    rxAdjAssign(lsWinRows, lsWin.size() * 2 * (size_t)np, 0.0);
+    const int ni0 = ind->_newind, idx0 = ind->idx, cur0 = lsEnv.cur;
+    for (size_t w = 0; w < lsWin.size(); ++w) {
+      const lsAdjWin &W = lsWin[w];
+      const double *y0 = LSg[W.seg].y0.data();
+      lsEnv.cur = -1; lsEnter(W.seg);   // its segment's on flags and dose history
+      ind->_newind = W.ni;
+      if (W.rec >= 0) ind->idx = W.rec;
+      if (virt) { sp.eval(W.t, y0); sp.fill(lhs); }
+      else {
+        for (int q = 0; q < eff; ++q) A[q] = 0.0;
+        for (int q = 0; q < nBase; ++q) A[q] = y0[q];
+        calc_lhs(cSub, W.t, A.data(), lhs);
+      }
+      double *r = &lsWinRows[w * 2 * (size_t)np];
+      if (op->adjDrateOff >= 0) std::copy(lhs + op->adjDrateOff + (size_t)W.cmt * np, lhs + op->adjDrateOff + (size_t)(W.cmt + 1) * np, r);
+      if (op->adjDfOff >= 0) std::copy(lhs + op->adjDfOff + (size_t)W.cmt * np, lhs + op->adjDfOff + (size_t)(W.cmt + 1) * np, r + np);
+    }
+    ind->_newind = ni0; ind->idx = idx0;
+    lsEnv.cur = -1;
+    if (cur0 >= 0) lsEnter(cur0);
+    else {   // no segment was entered: the solve's end state
+      for (int c = 0; c < nBase && !lsEnv.on0.empty(); ++c) ind->on[c] = lsEnv.on0[c];
+      if (!lsEnv.d0.empty()) lsAdjDoseSet(ind, lsEnv.nc, lsEnv.d0.data());
+      lsOnV = NULL;
+      if (sp.on && T.anyOff) sp.setOn(NULL);
+    }
+  }
+  // window w's dR/dp (k = 0) or dF/dp (k = 1) row
+  auto winRow = [&](int w, int k) -> const double * { return &lsWinRows[((size_t)w * 2 + k) * np]; };
   std::deque<lsSsRecord> lsSsRecs;
   // builds the record R of the regimen now in the _lsSs* handoff (and ss time), the period starting at ssY0;
   // false: refused
@@ -3512,6 +3571,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (sc == 0.0) return;
         for (int k = 0; k < nSet; ++k) { const double x = sc * valZ(P, V, k, c); if (x != 0.0) { double *mk = mq[k].data(); for (int p = 0; p < np; ++p) mk[p] += x * D[(size_t)c * np + p]; } }
       };
+      auto addR = [&](const XPlan &P, const double *V, int c, const double *r, double sc, std::vector<std::vector<double> > &mq) {   // a row r (np) of state c
+        if (sc == 0.0) return;
+        for (int k = 0; k < nSet; ++k) { const double x = sc * valZ(P, V, k, c); if (x != 0.0) { double *mk = mq[k].data(); for (int p = 0; p < np; ++p) mk[p] += x * r[p]; } }
+      };
+      // the window terms of a list (k = 0: dR rows, 1: dF rows) on V, scaled by sc
+      auto addWin = [&](const XPlan &P, const double *V, const lsAdjWBV &L, int k, double sc, std::vector<std::vector<double> > &mq) {
+        if (lsWinRows.empty() || (k == 0 ? op->adjDrateOff : op->adjDfOff) < 0) return;
+        for (const lsAdjWB &e : L) addR(P, V, lsWin[e.w].cmt, winRow(e.w, k), sc * e.a, mq);
+      };
       auto colJ = [&](int c) -> const std::vector<XA> & {   // column c of the Jacobian last evaluated
         aJ.clear();
         if (c < nBx) for (const std::pair<int, int> &q : lsCol(c)) aJ.push_back({q.second, sp.J()[q.first]});
@@ -4311,16 +4379,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       };
       // a modeled rate / duration, a fixed infusion with a modeled F: the in-window forcing of the step vectors wv
       auto infX = [&](const lsAdjSeg &Sw, double h, const double *wv) {
-        if (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) for (int c = 0; c < nBase; ++c) addC(P1, wv, c, &lhs[op->adjDrateOff], h * Sw.infDurMult[c], muK);
-        if (op->adjDfOff >= 0 && !Sw.infDfMult.empty()) for (int c = 0; c < nBase; ++c) addC(P1, wv, c, &lhs[op->adjDfOff], h * Sw.infDfMult[c], muK);
+        addWin(P1, wv, Sw.winR, 0, h, muK);
+        addWin(P1, wv, Sw.winF, 1, h, muK);
       };
       lsAdjLimCache &limCache = lsAdjLimTls();   // the thread's stability limits per (order, el1), looked up once per sweep
       auto xStep = [&](size_t ns) {
         const lsAdjStep &st = LSs[ns];
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
         const lsAdjSeg &Sw = LSg[st.seg];
-        const bool inf = (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) || (op->adjDfOff >= 0 && !Sw.infDfMult.empty());
-        evalD(st.tn, st.y.data(), inf);
+        const bool inf = (op->adjDrateOff >= 0 && !Sw.winR.empty()) || (op->adjDfOff >= 0 && !Sw.winF.empty());
+        evalD(st.tn, st.y.data(), false);   // (the window rows are read at the dose: no blocks at the step)
         const double *Jv = sp.J();
         lsUns.clear();
         const double aLim = lsAdjStabLimit(st.nq, st.el, limCache);
@@ -4351,7 +4419,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             MiP = xk.Mi; curPx = st.pIdx;
           }
           for (int k = st.nIt - 1; k >= 0; --k) {
-            evalD(st.tn, &st.it[(size_t)k * nBase], inf);
+            evalD(st.tn, &st.it[(size_t)k * nBase], false);
             const double *r = a;
             if (st.chord) { solveX(P1, MiP.data(), LSp[st.pIdx].hl0, JvP.data(), a, exR.data()); r = exR.data(); }
             jtX(P1, r, Jv, exG.data());
@@ -4383,7 +4451,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // and the terms of the events there; at the window start the steady-state or initial-condition term
       auto xHead = [&](int seg) {
         const lsAdjSeg &Sg = LSg[seg];
-        const bool blocks = dosB && (!Sg.ev.empty() || !Sg.offFac.empty() || !Sg.offDfFac.empty() || !Sg.lagRate.empty() || !Sg.moveAmt.empty());
+        const bool blocks = dosB && (!Sg.ev.empty() || !Sg.stopAmt.empty() || !Sg.lagRate.empty() || !Sg.moveAmt.empty());
         const double *dFb = blocks ? lsAdjDoseDf(cSub, ind, op, Sg, nBase, np, eff, A.data(), lhs, dF1) : NULL;
         evalD(Sg.t0, Sg.y0.data(), blocks);
         const double *Jv = sp.J(), *l1 = cA.data() + (size_t)T, *l2 = cA.data() + (size_t)2 * T;
@@ -4398,19 +4466,20 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (!infPrep(seg)) prBad = true;
           else if (!infG.empty()) for (int k = 0; k < nSet; ++k) pairG(P1, cr, infG, k);
         }
-        const double *dR = op->adjDrateOff >= 0 && !Sg.offFac.empty() ? &lhs[op->adjDrateOff] : NULL;
-        const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL, *dFo = Sg.offDfFac.empty() ? NULL : dF;
+        const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL;
+        addWin(P1, cr, Sg.offWR, 0, 1.0, muK);
+        addWin(P1, cr, Sg.offWF, 1, 1.0, muK);
         for (int c = 0; c < nBase; ++c) {
-          if (dR != NULL) addC(P1, cr, c, dR, Sg.offFac[c], muK);
-          if (dFo != NULL) addC(P1, cr, c, dFo, Sg.offDfFac[c], muK);
           // a net-zero tangent infusion stops here (a state jump -F amt, a bolus at the window's stop): its amount moves with
           // F (mu += -amt dF/dp nu_c), its time with the stop, dt_stop/dp = (offFac dR/dp + offDfFac dF/dp) / R:
           // mu -= (nu' J[:,c]) jump dt_stop/dp
           if (!Sg.stopAmt.empty() && Sg.stopAmt[c] != 0.0) {
             if (dF != NULL) addC(P1, cr, c, dF, Sg.stopRaw[c], muK);
             const std::vector<XA> &jc = colJ(c); const double sc = -Sg.stopAmt[c] / Sg.offR[c];
-            if (dR != NULL) addQ(P1, cr, jc, dR + (size_t)c * np, sc * Sg.offFac[c], muK);
-            if (dFo != NULL) addQ(P1, cr, jc, dFo + (size_t)c * np, sc * Sg.offDfFac[c], muK);
+            if (!lsWinRows.empty()) {
+              if (op->adjDrateOff >= 0) for (const lsAdjWB &e : Sg.offWR) if (lsWin[e.w].cmt == c) addQ(P1, cr, jc, winRow(e.w, 0), sc * e.a, muK);
+              if (op->adjDfOff >= 0) for (const lsAdjWB &e : Sg.offWF) if (lsWin[e.w].cmt == c) addQ(P1, cr, jc, winRow(e.w, 1), sc * e.a, muK);
+            }
           }
           // the bolus a tangent copy gets at the stop of its source's window: less what the copy infused itself (W dr_T/dp), and it
           // moves with the stop: mu -= (nu' J[:,c]) bolus (D0 dF[src]/dp + CR dR[src]/dp)
