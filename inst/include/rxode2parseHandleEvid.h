@@ -3491,6 +3491,8 @@ static inline int handle_evid(int evid, int neq,
         // the copy of a modeled infusion that stops with the source's window (an adjoint tangent for an eta in f(); etTran marks it ii <= -2): its
         // own infusion (tmp, if it declares rate()) ends, and the stop gives the bolus f amt less what that infusion gave over the window;
         // f() is read at the copy's start record, as the source's is at its dose (#2523)
+        // (not into a compartment the solving model does not own: a sensitivity state it integrates itself)
+        if (ind->cmtOwn > 0 && cmt >= ind->cmtOwn) break;
         double _win = xout - ind->timeThread[ind->ix[ind->idx] - 1];
         InfusionRate[cmt] += tmp;
         yp[cmt] += _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), 1, _esOnTime(ind, xout), yp) + tmp * _win;

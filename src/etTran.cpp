@@ -2040,7 +2040,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 16))) return 0.0;
     if (!statePropSplit.hasAttribute("names")) return 0.0;
     CharacterVector nmS = statePropSplit.attr("names");
-    if (!(cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0)) return 0.0;
+    if (cmt0 >= nmS.size()) return 0.0;
+    std::string nm = std::string(CHAR(STRING_ELT(nmS, cmt0)));
+    // (or a contracted second-order state rx_sg_* of the seeded adjoint, for an eta in a modeled duration, #2219)
+    if (nm.compare(0, 6, "rx_as_") != 0 && nm.compare(0, 6, "rx_sg_") != 0) return 0.0;
     return -(double)(src1 + 1 + ((statePropSplit[cmt0] & 8) ? 1000 : 0));
   };
   CharacterVector trans = mv[RxMv_trans];
@@ -4008,7 +4011,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           mxCmt = max2(mxCmt, curCmt);
         };
         int promotion = canPromote ? promote[k] : 0;
-        if (checkModeledRateDur && promotion == 0 && isDose(evid[j])) {
+        // (a copy on the source's window, tangentWinMark(), has the source's modeled rate or duration)
+        if (checkModeledRateDur && promotion == 0 && isDose(evid[j]) && tangentWinMark(curCmt - 1, splitSrc) == 0.0) {
           // a source that is its own infusion target just keeps its dose
           bool infTarget = canPromote && k == ((splitKind == 2) ? 1 : splitN - 1) &&
             curCmt != splitSrc;

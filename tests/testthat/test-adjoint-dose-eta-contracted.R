@@ -155,4 +155,42 @@ rxTest({
     .ev2 <- et(amt = 100, cmt = "depot", rate = 40, ii = 8, addl = 1) |> et(.t)
     .check(.base, "eta.lag", .ev2, .p, c("tka", "tlag", "eta.lag"), .t, kind = "infusion")
   })
+
+  test_that("an eta in a modeled duration: sigma gets the window's rate change and the moving stop's Jacobian term", {
+    .base <- paste0(.oral, "\ndur(depot) <- exp(tdur + eta.dur)")
+    .pd <- c(.p, tdur = 0.4, eta.dur = 0.15, eta.cl = 0.1)
+    .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
+    .ev <- et(amt = 100, cmt = "depot", rate = -2) |> et(amt = 50, time = 6, cmt = "depot", rate = -2) |> et(.t)
+    .check(.base, c("eta.dur", "eta.ka"), .ev, .pd, c("tka", "tcl", "tdur", "eta.dur", "eta.ka"), .t, kind = "infusion")
+    # into the central compartment of a one-compartment model, with a modeled f() without an eta, repeated doses
+    .base <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      f(cent) <- expit(tF)
+      dur(cent) <- exp(tdur + eta.dur)
+    "
+    .ev <- et(amt = 100, cmt = "cent", rate = -2, ii = 6, addl = 1) |> et(.t)
+    .check(
+      .base,
+      c("eta.dur", "eta.cl"),
+      .ev,
+      .pd,
+      c("tcl", "tv", "tF", "tdur", "eta.dur", "eta.cl"),
+      .t,
+      kind = "infusion"
+    )
+    # two etas in the duration: the off-diagonal weight and the D_kl cross term
+    .base <- sub("exp(tdur + eta.dur)", "exp(tdur + eta.dur + 0.5 * eta.cl * eta.dur)", .base, fixed = TRUE)
+    .z <- .ctModel(.base, c("eta.dur", "eta.cl"), "infusion")
+    expect_true(any(grepl("rx_lw_1_2_", .z$h$lines, fixed = TRUE)))
+    .check(
+      .base,
+      c("eta.dur", "eta.cl"),
+      .ev,
+      .pd,
+      c("tcl", "tv", "tF", "tdur", "eta.dur", "eta.cl"),
+      .t,
+      kind = "infusion"
+    )
+  })
 })

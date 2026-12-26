@@ -259,6 +259,8 @@ static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, in
 // its own rate() per unit raw amount, 0 when it has none.  A tangent rate may be negative.
 static inline double updateDurWinRate(rx_solving_options_ind *ind, int idx, int cmt,
                                       double iiS, double t, double *yp) {
+  // a compartment the solving model does not own (a sensitivity state of the model that built the table): no infusion
+  if (ind->cmtOwn > 0 && cmt >= ind->cmtOwn) return 0.0;
   double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, cmt, getDose(ind, idx), t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
 }
@@ -348,6 +350,8 @@ static inline void updateRateNonPositive(int idx, rx_solving_options_ind *ind, d
 // when it has none.  A tangent rate may be negative.
 static inline double updateRateWinRate(rx_solving_options_ind *ind, int cmt, double iiS,
                                        double amt, double t, double *yp) {
+  // a compartment the solving model does not own (a sensitivity state of the model that built the table): no infusion
+  if (ind->cmtOwn > 0 && cmt >= ind->cmtOwn) return 0.0;
   double r = rxIiHasRate(iiS) ? getRate(ind, ind->id, cmt, amt, t, yp) : 0.0;
   return ISNA(r) ? 0.0 : r;
 }
