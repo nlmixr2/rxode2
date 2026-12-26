@@ -1242,7 +1242,7 @@ thread_local int _esSSRateOffCmt = -1;
 // non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
 thread_local int _esSSFOffCmt = -1;
 thread_local int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
-thread_local double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
+thread_local double _esSSAmt = 0.0;      // amt of a modeled ss infusion, the raw rate of a fixed-rate one
 thread_local double _esSSFDur = 0.0;
 thread_local double _esSSFT0 = 0.0;
 thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies to
@@ -1455,6 +1455,14 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
+// Sets which compartment carries each modeled dur()/rate()/infusion-duration/f() term.
+static inline void armSSKind(esSSReg *r, int whI, int cmt, double f) {
+  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
+  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
+  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+}
+
 // Returns the index it registered the dose at, -1 when it registered none.
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                             int extraN0, double dur, double t0, double xout,
@@ -1472,15 +1480,14 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
   if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAllS.p + k * np)) return -1;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
-  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
-  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
-  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
-  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  armSSKind(r, whI, cmt, f);
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
-  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
-  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f();
+  // a fixed rate keeps its raw rate too (dose() holds the amount, #2592)
+  r->amt = (whI == EVIDF_INF_DUR || whI == EVIDF_INF_RATE) ? getDose(ind, ind->idose[infBixds]) :
+    ind->curDoseS[cmt];
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
   // a lagged fixed duration's windows read f() at its lagged start, as above
