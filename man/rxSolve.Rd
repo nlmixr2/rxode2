@@ -1438,7 +1438,8 @@ solved ODE (otherwise stopping can crash R)
 than its record's (an additional dosing item or a dose moved by
 \code{alag()}) takes the time-varying covariates imputed at its actual
 dosing time (\code{FALSE}) or keeps the covariates at the record of the
-dose (\code{TRUE}, as NONMEM does).  By default \code{FALSE}, or \code{TRUE} with
+dose (\code{TRUE}, as NONMEM does); the stop record of a repeated infusion
+has none, like the stop of a dose written as a row.  By default \code{FALSE}, or \code{TRUE} with
 \code{nonmem = TRUE}.  With \code{FALSE} under \code{nocb}, an \code{addl} repeat's
 \code{alag()} reads the dose record it repeats, which schedules the repeat
 (NONMEM's \code{ALAG1}), while its \code{f()}, \code{dur()} and \code{rate()} read the

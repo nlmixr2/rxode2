@@ -34,15 +34,6 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind) {
   return getSortedPosition(ind, raw + ind->addlParent[raw]);
 }
 
-// The time of the dose record being handled, which alag() reads as t (the arrival
-// moves with it); `fallback` when the current record is not a dose
-static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
-  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
-  int raw = ind->ix[ind->idx];
-  if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw))) return fallback;
-  return getAllTimes(ind, raw);
-}
-
 static inline int getInfusionStartDose(int idx, rx_solve *rx, rx_solving_options *op,
                                        rx_solving_options_ind *ind);
 
@@ -65,6 +56,49 @@ static inline int getLagNewindRecord(rx_solving_options_ind *ind, int raw) {
   int infBidx = getInfusionStartDose(raw, rx, op, ind);
   ind->wh0 = oWh0;
   return infBidx == -1 ? raw : ind->idose[infBidx];
+}
+
+// The record whose alag() lags record `raw`: the start for a fixed infusion's stop
+// (handleInfusionItem(), getInfusionDurTime()), otherwise `raw`
+static inline int getLagRecord(rx_solving_options_ind *ind, int raw) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  // alag() of a data-duration stop is read at its own record without doseAtRecord
+  if (whI == EVIDF_INF_DUR && !rx->doseAtRecord) return raw;
+  int ret = getLagNewindRecord(ind, raw);
+  return ret < 0 || ret >= ind->n_all_times_orig ? raw : ret;
+}
+
+// getLagRecord() as the solve ended up timing record `raw`, for the event
+// sensitivities: a pushed stop has a pushed start, and a data-duration stop that
+// refreshInfusionStop() moved with its start (an alag() reading a state or delay())
+// was timed by the start's alag()
+static inline int _esLagRecord(rx_solving_options_ind *ind, int raw) {
+  int rec = getLagRecord(ind, raw);
+  if (rec != raw) return rec;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int moved = whI == EVIDF_INF_DUR && !rx->doseAtRecord;
+  if (moved && !(rx->needSort & needSortAlag)) return raw;
+  int st = getLagNewindRecord(ind, raw);
+  if (st < 0 || st >= ind->n_all_times || st == raw) return raw;
+  if (moved && ind->timeThread[raw] !=
+      ind->timeThread[st] + getAllTimes(ind, raw) - getAllTimes(ind, st)) return raw;
+  return st;
+}
+
+// The time of the dose record being handled, which alag() reads as t (the arrival
+// moves with it); `fallback` when the current record is not a dose
+static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
+  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
+  int raw = ind->ix[ind->idx];
+  // a record the model pushed keeps the time it was pushed with (_rxPushRetime())
+  if (raw < 0 || raw >= ind->n_all_times || !isDose(getEvid(ind, raw))) return fallback;
+  return getAllTimes(ind, _esLagRecord(ind, raw));
 }
 
 // newind of the record alag() is read for (ind->idx): 1 for the subject's
@@ -93,15 +127,9 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
     return time;
   }
   if (ind->fns == NULL || ind->fns->lag == NULL) return time;
-  // an addl repeat that does not keep its covariates evaluates its alag()
-  // with the nocb covariates of the dose record it repeats, as NONMEM's ALAG1
-  // does
-  ind->lagParent = getAddlParentPosition(ind) + 1;
-  int ni0 = ind->_newind;
-  ind->_newind = getLagNewind(ind);
+  rxReadAt at(ind);
+  at.lag();
   double ret = ind->fns->lag(id, cmt, time, y);
-  ind->_newind = ni0;
-  ind->lagParent = 0;
   if (ISNA(ret)) {
     int newBadSolve = 1;
 #pragma omp atomic write
@@ -189,6 +217,19 @@ static inline int doseKeepsRecordCov(rx_solving_options_ind *ind) {
   return rx->doseAtRecord || rx->addlKeepsCov;
 }
 
+// The record of the steady-state dose whose f() data record `raw` reads: itself,
+// or the row it was expanded from (a lagged dose's arrival copy, ind->doseRow);
+// -1 for another record and for an addl repeat
+static inline int rxSsDoseRec(rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times_orig) return -1;
+  if (ind->addlParent != NULL && ind->addlParent[raw] != 0) return -1;
+  if (ind->doseRow != NULL) raw += ind->doseRow[raw];
+  if (!isDose(getEvid(ind, raw))) return -1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  return (wh0 >= EVID0_SS0 && wh0 <= EVID0_SS2) || wh0 == EVID0_SSINF ? raw : -1;
+}
+
 // The ind->idx a read at dose record `raw` uses: its sorted position, since a
 // covariate update reads ind->idx as one.  `raw` itself is that position only
 // while the records are in data order (at sort time); during the solve a lag
@@ -213,13 +254,11 @@ static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
 static inline double getAmtAtRecordShiftNA(rx_solving_options_ind *ind, int raw,
                                            double dose, double *yp, double shift,
                                            int flagNA) {
-  int oldRec = ind->recCovPos;
-  if (raw >= 0 && doseKeepsRecordCov(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
+  rxReadAt at(ind);
+  at.dose(raw);
   double t = getAllTimes(ind, raw) + shift;
-  double ret = flagNA ? getAmt(ind, ind->id, ind->cmt, dose, t, yp) :
+  return flagNA ? getAmt(ind, ind->id, ind->cmt, dose, t, yp) :
     getAmtNoFlag(ind, ind->id, ind->cmt, dose, t, yp);
-  ind->recCovPos = oldRec;
-  return ret;
 }
 
 static inline double getAmtAtRecordShift(rx_solving_options_ind *ind, int raw,
@@ -404,7 +443,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
 // re-reads modeled rates; skips the records _rxPkTime() skips
 static inline int rereadDataRecord(rx_solving_options_ind *ind, int raw) {
   if (raw < 0 || raw >= ind->n_all_times_orig) return 0;
-  if (ind->pkSkip != NULL && ind->pkSkip[raw]) return 0;
+  if (ind->pkSkip != NULL && rxPkSkipVal(ind, raw)) return 0;
   int evid = getEvid(ind, raw);
   return !(isDose(evid) && (isEvidModeledRateStop(evid) || isEvidModeledDurationStop(evid) ||
                             !isSameTime(ind->timeThread[raw], ind->all_times[raw])));
@@ -513,11 +552,12 @@ static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int 
 static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, int cmt,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
-  int oldIdx = ind->idx;
-  ind->idx = j;
-  double rNew = getRate(ind, ind->id, cmt, ind->dose[on],
-                        ind->timeThread[ind->ix[j]], yp);
-  ind->idx = oldIdx;
+  double rNew;
+  {
+    rxReadAt at(ind);
+    ind->idx = j;
+    rNew = getRate(ind, ind->id, cmt, ind->dose[on], ind->timeThread[ind->ix[j]], yp);
+  }
   if (!(rNew > 0)) {
     if (!(ind->err & rxErrRate0)) ind->err += rxErrRate0;
     return -1;
@@ -537,11 +577,12 @@ static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, 
 static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, int cmt,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
-  int oldIdx = ind->idx;
-  ind->idx = j;
-  double dNew = getDur(ind, ind->id, cmt, ind->dose[on],
-                       ind->timeThread[ind->ix[j]], yp);
-  ind->idx = oldIdx;
+  double dNew;
+  {
+    rxReadAt at(ind);
+    ind->idx = j;
+    dNew = getDur(ind, ind->id, cmt, ind->dose[on], ind->timeThread[ind->ix[j]], yp);
+  }
   if (ISNA(dNew)) return -1;
   if (dNew < 0) {
     if (!(ind->err & rxErrDurNeg0)) ind->err += rxErrDurNeg0;
@@ -590,8 +631,10 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   if (!modeledRereadKind(rx, MODELED_RATE) && !modeledRereadKind(rx, MODELED_DUR)) return NULL;
   if (ind->idose == NULL || ind->timeThread == NULL) return NULL;
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
-  // the primal re-read, not a jump: kept for every model while a shape is installed, as before scoping (_esOn())
-  if (_rxEsActive || op->adjoint) return NULL;
+  if (op->adjoint) return NULL;
+  // sensitivities: a rate()/dur() of the parameters alone, with no time-varying
+  // covariate, reads the same at every record
+  if (_rxEsActive == 1 && !(rx->needSort & needSortModeledVary) && op->ncov == 0) return NULL;
   int raw = ind->ix[i];
   if (raw < 0 || raw >= ind->n_all_times_orig) return NULL;
   return op;
@@ -626,6 +669,9 @@ static inline double modeledRereadRunning(rx_solve *rx, rx_solving_options_ind *
 
 // whether updateModeledRates() reads a running modeled infusion again after
 // the record at sorted position i
+static inline int esSsRunning(rx_solve *rx, rx_solving_options_ind *ind, int i, int on,
+                              double tNow, int ncmt, int *kind, int *cmt);
+
 static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   int dataRec = 0;
   rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
@@ -633,8 +679,51 @@ static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind
   int ncmt = op->neq + op->extraCmt, on = -1, kind = 0, cmt = -1;
   for (int d = 0; d < ind->ndoses; ++d) {
     if (modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt) != 0.0) return 1;
+    // a steady-state infusion of a sensitivity solve (esSsReread())
+    if (_esOn() && esSsRunning(rx, ind, i, on, ind->timeThread[ind->ix[i]], ncmt, &kind, &cmt)) {
+      return 1;
+    }
   }
   return 0;
+}
+
+// whether raw record `on` started a steady-state modeled infusion that the
+// sensitivity solve runs as a pushed fixed rate (the plain solve keeps its own
+// stop and reads it again, ssModeledStopKept()), at sorted position i (time
+// tNow); sets kind, cmt
+static inline int esSsRunning(rx_solve *rx, rx_solving_options_ind *ind, int i, int on,
+                              double tNow, int ncmt, int *kind, int *cmt) {
+  int wh, c, wh100, whI, wh0;
+  *kind = modeledInfusionKind(ind, on, cmt);
+  if (!modeledRereadKind(rx, *kind) || *cmt < 0 || *cmt >= ncmt || !ind->on[*cmt]) return 0;
+  getWh(getEvid(ind, on), &wh, &c, &wh100, &whI, &wh0);
+  if (wh0 == EVID0_REGULAR || !modeledStopIgnored(ind, on)) return 0;
+  double tOn = ind->timeThread[on], tOff = ind->all_times[on + 1];
+  if (tOn > tNow || tOff < tNow || isSameTime(tOff, tNow)) return 0;
+  // a longer infusion than ii is pushed by the plain solve, too (one of ii is not)
+  double ii = getIi(ind, on);
+  return (tOff - tOn < ii || isSameTime(tOff - tOn, ii)) && -ind->dose[on + 1] > 0 &&
+    modeledRateStarted(ind, i, on, *cmt);
+}
+
+// The sensitivities cannot follow a re-read in the periodic steady-state regimen:
+// stop the solve when the data record at j gives another rate() or dur(), or
+// another derivative of it, than the dose's record did
+static inline void esSsReread(rx_solve *rx, rx_solving_options_ind *ind, int i, int j, int on,
+                              double *yp, double *InfusionRate) {
+  rx_solving_options *op = ind->op ? ind->op : &op_global;
+  int ncmt = op->neq + op->extraCmt, kind = 0, cmt = -1;
+  double tNow = ind->timeThread[ind->ix[i]];
+  if (j < 0 || ind->ix[j] == on || !esSsRunning(rx, ind, i, on, tNow, ncmt, &kind, &cmt)) return;
+  double dose = ind->dose[on + 1], tOff = ind->all_times[on + 1], rate = InfusionRate[cmt];
+  int moved = modeledReread(ind, kind, j, on, cmt, -dose, tNow, yp, InfusionRate);
+  ind->dose[on + 1] = dose;
+  ind->all_times[on + 1] = tOff;
+  InfusionRate[cmt] = rate;
+  esRereadT r = {i, j, on, cmt, kind == MODELED_RATE, rxEffNeq(ind, op) + op->extraCmt,
+                 -dose, tNow};
+  if (moved == 0 && _esRereadHasSens(r)) moved = _esRereadTablesDiffer(ind, r, yp);
+  if (moved > 0) _esMtRefuseBit(ind, op, rxExtErrEsReread);
 }
 
 // rxode2#1586: a modeled rate or duration is re-read at each data record
@@ -645,8 +734,8 @@ static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind
 // data record j holds on (t[j-1], t[j]], like NONMEM's R1, and any other
 // record (an addl repeat, a lagged dose) re-reads the infusion it starts from
 // the next data record.  Returns 1 when an infusion changed
-// (the timeline needs a re-sort).  Event sensitivities and the adjoint keep
-// the rate of the dose, which their d(rate)/dp forcing assumes.
+// (the timeline needs a re-sort).  The event sensitivities follow (_esReread());
+// the adjoint keeps the rate of the dose.
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
   int dataRec = 0;
@@ -658,11 +747,19 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
   for (int d = 0; d < ind->ndoses; ++d) {
     int on = -1, kind = 0, cmt = -1;
     double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
-    if (rOld == 0.0) continue;
+    if (rOld == 0.0 && !_esOn()) continue;
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
+    if (rOld == 0.0) {
+      esSsReread(rx, ind, i, j, on, yp, InfusionRate);
+      continue;
+    }
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
     ret |= moved;
+    if (j >= 0) {
+      esRereadT r = {i, j, on, cmt, kind == MODELED_RATE, ncmt, rOld, tNow};
+      ret |= _esReread(rx, ind, r, moved, yp, InfusionRate);
+    }
   }
   return ret;
 }
@@ -906,53 +1003,119 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
   return getAmt(ind, id, cmt, amt, xout + ind->ssFOff, yp);
 }
 
-// Whether the stop of the fixed-rate infusion starting at dose number infBidx
-// is read again once its start has run, with the dose counted
-// (refreshFixedRateStopAtDose()): a regular start of a model with f()
+// Whether a fixed-rate infusion's start of this kind (wh0) has its stop read
+// again once it has run, with the dose counted (refreshFixedRateStopAtDose()); a
+// steady-state dose's (ignored) stop only when f() reads a state
+static inline int isFixedRateRereadStart(rx_solve *rxp, int wh0) {
+  return wh0 == EVID0_REGULAR ||
+    ((rxp->needSort & needSortFState) && (wh0 == EVID0_SS || wh0 == EVID0_SS2));
+}
+
+// Whether the stop of the infusion starting at dose number infBidx is
+// provisional until that start has run, in a model with f()
 static inline int isFixedRateStopReread(int infBidx, rx_solve *rxp,
                                         rx_solving_options_ind *ind) {
   if (!(rxp->needSort & needSortF)) return 0;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBidx]), &wh, &cmt, &wh100, &whI, &wh0);
-  return wh0 == EVID0_REGULAR;
+  return isFixedRateRereadStart(rxp, wh0);
+}
+
+// The state the f() of the fixed-rate infusion started by record startRaw reads:
+// yp in the solve, and the start's own solved row in the output pass, which has
+// no other record of when the stop was
+static inline double *fixedRateFState(int startRaw, rx_solve *rx, rx_solving_options *op,
+                                      rx_solving_options_ind *ind, double *yp) {
+  if (op->neq <= 0) return rx->ypNA;
+  if (!ind->inLhs) return yp;
+  return ind->solve + rxEffNeq(ind, op) * getSortedPosition(ind, startRaw);
+}
+
+// The record _esLagPos() takes the covariates of: a fixed rate's stop without
+// doseAtRecord moves to its start only when it was timed again
+static inline int _esLagPosRecord(rx_solving_options_ind *ind, int raw, int whI) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  if (rx->doseAtRecord || whI == EVIDF_INF_DUR) return _esLagRecord(ind, raw);
+  if (whI != EVIDF_INF_RATE) return raw;
+  int rec = getLagNewindRecord(ind, raw);
+  int st = rec == raw ? -1 : getDoseNumberFromIndexAny(ind, rec);
+  return st >= 0 && isFixedRateStopReread(st, rx, ind) ? rec : raw;
+}
+
+// Sorted position of the record whose covariates alag() was read with to time the current
+// record, when that is another one (else -1): the start of a stop that was timed at it, as
+// doseAtRecord does (getLagRecord()) and f() for a data rate, given or pushed
+// (refreshFixedRateStopAtDose()), and the steady-state dose that is being solved or
+// that pushed the record
+static inline int _esLagPos(rx_solving_options_ind *ind) {
+  int ssRec = _esSSLagRec(ind);
+  if (ssRec >= 0) return getSortedPosition(ind, ssRec);
+  if (ind->idx < 0) return -1;
+  int raw = ind->idx >= ind->n_all_times ? -1 : ind->ix[ind->idx];
+  if (raw < 0 || raw >= ind->n_all_times || !isDose(getEvid(ind, raw))) return -1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
+  int rec = _esLagPosRecord(ind, raw, whI);
+  return rec == raw ? -1 : getSortedPosition(ind, rec);
+}
+
+// Puts the reads where alag() was read to time the current record and returns the
+// time it was read at (`t` when the record is not a dose)
+static inline double _esReadLag(rxReadAt *at, double t) {
+  rx_solving_options_ind *ind = at->ind;
+  double tRec = _esSSLagTime(ind, getDoseRecordTime(ind, t));
+  int pos = _esLagPos(ind);
+  if (pos >= 0) {
+    if (ind->idx >= 0 && _esSSLagRec(ind) < 0) tRec = getAllTimes(ind, ind->ix[pos]);
+    ind->idx = pos;
+  }
+  at->lag();
+  return tRec;
 }
 
 // F*duration of the fixed-rate infusion that starts at dose number infBidx
 // and stops at dose number infEidx (stop record idx): f() read at the start's
-// record, with the dose history as it stands (reset while sorting, the start
-// counted once it has run, see refreshFixedRateStopAtDose()).  With
-// provisional (a read the start's run replaces), an NA f() keeps the
-// duration instead of failing the solve.
+// record with the state yp (fixedRateFState()), with the dose history as it
+// stands (reset while sorting, the start counted once it has run, see
+// refreshFixedRateStopAtDose()).  With provisional (a read the start's run
+// replaces) an NA f() keeps the duration instead of failing the solve; while
+// sorting, so does an f() that reads a state and puts the stop before the start
+// or at infinity.
 static inline double getInfusionRateFDur(int idx, int infBidx, int infEidx, rx_solve *rxp,
-                                         rx_solving_options_ind *ind, int provisional) {
+                                         rx_solving_options_ind *ind, double *yp,
+                                         int provisional) {
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
   int oIdx = ind->idx;
   ind->idx = getDoseRecordIdx(ind, ind->idose[infBidx]);
   // the stop of an adjoint tangent copy of a fixed-rate window (ii = -(source compartment + 1)) moves with the SOURCE's f()
   int oCmt = ind->cmt;
   double iiStop = getIi(ind, idx);
   if (iiStop < 0.0) ind->cmt = (int)(-iiStop + 0.5) - 1;
-  double f = getAmtAtRecordShiftNA(ind, ind->idose[infBidx], 1.0, rxp->ypNA, 0.0,
-                                   !provisional);
+  int startRaw = ind->idose[infBidx];
+  int readsState = (rxp->needSort & needSortFState) != 0;
+  double *yF = readsState ? fixedRateFState(startRaw, rxp, op, ind, yp) : rxp->ypNA;
+  double f = getAmtAtRecordShiftNA(ind, startRaw, 1.0, yF, 0.0, !provisional);
+  if (readsState && ISNAN(f)) f = NA_REAL;  // fails as NA does
+  if (provisional && readsState && !ind->inLhs && !(R_FINITE(f) && f >= 0)) f = 1.0;
   ind->cmt = oCmt;
   ind->idx = oIdx;
   if (ISNA(f) && provisional) {
     f = 1.0;
   } else if (ISNA(f)){
-    rx_solving_options *opp = ind->op;
     int newBadSolve = 1;
 #pragma omp atomic write
-    opp->badSolve = newBadSolve;
+    op->badSolve = newBadSolve;
     int newNaTime = 4 + 10*ind->cmt;
 #pragma omp critical
-    { if (opp->naTime == 0) opp->naTime = newNaTime; }
+    { if (op->naTime == 0) op->naTime = newNaTime; }
   }
   double durOld = (getAllTimes(ind, ind->idose[infEidx]) -
                    getAllTimes(ind, ind->idose[infBidx]));
   return f*durOld;
 }
 
-// The lagged time of fixed-rate infusion record idx, alag() reading the state
-// yp: a start's own lag, a stop its start's lagged time plus F*duration
+// The lagged time of fixed-rate infusion record idx, alag() and f() reading the
+// state yp: a start's own lag, a stop its start's lagged time plus F*duration
 static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_options *op,
                                         rx_solving_options_ind *ind, double *yp) {
   if (ind->wh0 == EVID0_RATEADJ) {
@@ -977,8 +1140,14 @@ static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_option
     // the stop is the start's lagged time plus F*duration, with f() read at
     // the start's record, and alag() too with doseAtRecord
     double tB = getInfusionStartLag(infBidx, rx, op, ind, yp);
-    return tB + getInfusionRateFDur(idx, infBidx, infEidx, rxp, ind,
-                                    isFixedRateStopReread(infBidx, rxp, ind));
+    int reread = isFixedRateStopReread(infBidx, rxp, ind);
+    double dur = getInfusionRateFDur(idx, infBidx, infEidx, rxp, ind, yp, reread);
+    if (reread && (rxp->needSort & needSortFState) && !ind->inLhs) {
+      // tB reads the stop's alag(): keep the stop after its start, whose run moves it
+      double tOn = ind->timeThread[ind->idose[infBidx]];
+      if (tB + dur < tOn) return tOn;
+    }
+    return tB + dur;
   } else {
     /* Rf_errorcall(R_NilValue, "Corrupted events."); */
     if (!(ind->err & rxErrCorruptET2)){

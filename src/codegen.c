@@ -220,7 +220,15 @@ void _rxode2parse_unprotect(void) {
 #include "../inst/include/rxMemAlloc.h"
 
 int rxAlagReadsState(void) {
-  return cslAlagReadsState();
+  return cslPropReadsState(ALAG);
+}
+
+int rxFReadsState(void) {
+  return cslPropReadsState(FBIO);
+}
+
+int rxModeledVaries(void) {
+  return !cslModeledOfParams();
 }
 
 // Device units computed by rxg_pre() (#1901): the subject-level units of

@@ -732,6 +732,27 @@ static inline void cslSetup(void) {
   if (_csl.ok && level >= 1) _cslLevel = level;
 }
 
+// Does a line of generated C read the dose history: tad(), tafd(), tlast(),
+// tfirst(), dose(), podo() and their other forms, or dosenum()
+static inline int cslReadsDoseHist(const char *s) {
+  static const char *hist[] = {"_tad", "_tafd", "_tlast", "_tfirst", "_dose", "_podo", "dosenum", NULL};
+  for (int k = 0; hist[k] != NULL; ++k) {
+    for (const char *p = strstr(s, hist[k]); p != NULL; p = strstr(p + 1, hist[k])) {
+      if (p == s || !(isalnum((unsigned char)p[-1]) || p[-1] == '_')) return 1;
+    }
+  }
+  return 0;
+}
+
+// Does line i of function type t make it read a state: something impure,
+// linCmt() (which reads the states of the linear compartments), or the dose
+// history in an alag(), which is then read again at the dose's data time too:
+// the doses before it have only then arrived
+static inline int cslLineReadsState(int t, int i) {
+  return _csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL ||
+    (t == ALAG && cslReadsDoseHist(sbPmDt.line[i]));
+}
+
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
 // state, or on a line that calls linCmt() or something impure, which may read
 // one?  States reach the generated functions through their preludes, so a
@@ -746,8 +767,7 @@ static inline int cslTypeReadsState(int t) {
   }
   cslClosure(&w);
   for (int i = 0; i < _csl.n; ++i) {
-    // linCmt() reads the states of the linear compartments
-    if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
+    if (w.keep[i] && cslLineReadsState(t, i)) return 1;
   }
   sbuf buf;
   sNull(&buf);
@@ -759,19 +779,109 @@ static inline int cslTypeReadsState(int t) {
     int v = cslIdStr(&_csl.h, buf.s);
     ret = v >= 0 && w.needed[v];
   }
+  if (t == FBIO && tb.linCmt) {
+    // the compartments of linCmt() are not in tb.de yet
+    static const char *lin[] = {"depot", "central", "peripheral1", "peripheral2"};
+    for (int i = 0; i < 4 && !ret; i++) {
+      int v = cslIdStr(&_csl.h, lin[i]);
+      ret = v >= 0 && w.needed[v];
+    }
+  }
   sFree(&buf);
   return ret;
 }
 
-// Does the parsed model's alag() read an ODE state (or call something impure)?
-// 1 when the model or the impure names cannot be read.
-static inline int cslAlagReadsState(void) {
+// Do the parsed model's lines of type t (ALAG, FBIO) read an ODE state (or call
+// something impure)?  1 when the model or the impure names cannot be read.
+static inline int cslPropReadsState(int t) {
   cslReset();
   cslLoadInfo();
   // without the impure names a random draw or linCmt() would look pure
   if (_cslImpure.cap == 0) return 1;
   cslBuild();
-  int ret = _csl.ok ? cslTypeReadsState(ALAG) : 1;
+  int ret = _csl.ok ? cslTypeReadsState(t) : 1;
+  cslReset();
+  return ret;
+}
+
+// elementary math and the protected forms the translator writes it with
+static inline int cslIsMath(const char *s, int len) {
+  static const char *math[] = {"exp", "log", "sqrt", "pow", "fabs", "log1p", "expm1", "log10", "log2",
+                               "Rx_pow", "Rx_pow_di", "R_pow", "R_pow_di", "_safe_log", "_safe_sqrt",
+                               "_as_zero", "_safe_zero", "_div0", "if", NULL};
+  for (int f = 0; math[f] != NULL; f++) {
+    if ((int)strlen(math[f]) == len && !strncmp(s, math[f], len)) return 1;
+  }
+  return 0;
+}
+
+// the row a rate() / dur() line assigns: _rate[__DDTn__] = ...
+static inline int cslIsDoseRow(const char *s, int len) {
+  return !strncmp(s, "__DDT", 5) || (len == 5 && !strncmp(s, "_rate", 5)) ||
+    (len == 4 && !strncmp(s, "_dur", 4));
+}
+
+// whether the identifier s (len characters; call: followed by `(`) is math, or
+// names a parameter or a model variable (`known`)
+static inline int cslIdOfParams(const char *s, int len, int call, const int *known) {
+  if (call) return cslIsMath(s, len);
+  if (cslIsKeyword(s, len) || cslIsDoseRow(s, len)) return 1;
+  int v = cslId(&_csl.h, s, len, 0);
+  return v >= 0 && known[v];
+}
+
+static inline int cslLineOfParams(int i, const int *known) {
+  const char *s = sbPm.line[i];
+  int k = 0;
+  while (s[k] != '\0') {
+    int j = pkTimeSkipLiteral(s, k);
+    if (j != k) { k = j; continue; }
+    if (!pkTimeIdStart(s[k])) { k++; continue; }
+    j = k;
+    while (pkTimeIdChar(s[j])) j++;
+    int m = j;
+    while (s[m] == ' ' || s[m] == '\t') m++;
+    if (!cslIdOfParams(s + k, j - k, s[m] == '(', known)) return 0;
+    k = j;
+  }
+  return 1;
+}
+
+// the ids of the parameters and of the variables a model line assigns
+static inline int *cslKnownIds(void) {
+  int *known = cslZeros(_csl.h.n);
+  for (int i = 0; i < NV; ++i) {
+    if (!(tb.lh[i] > 0 && tb.lh[i] != isLHSparam)) known[_csl.nv[i]] = 1;
+  }
+  for (int i = 0; i < _csl.n; ++i) {
+    if (_csl.def[i] >= 0) known[_csl.def[i]] = 1;
+  }
+  return known;
+}
+
+// do the lines of type t, with what they are computed from, read only those?
+static inline int cslTypeOfParams(int t, const int *known) {
+  cslWork w;
+  cslWorkInit(&w, cslOwner(t));
+  for (int i = 0; i < _csl.n; ++i) {
+    if (sbPm.lType[i] == t) cslKeepLine(&w, i);
+  }
+  cslClosure(&w);
+  for (int i = 0; i < _csl.n; ++i) {
+    if (w.keep[i] && !cslLineOfParams(i, known)) return 0;
+  }
+  return 1;
+}
+
+// Are the rate() and dur() lines functions of the parameters only?
+static inline int cslModeledOfParams(void) {
+  if (cslPropReadsState(RATE) || cslPropReadsState(DUR)) return 0;
+  cslReset();
+  cslLoadInfo();
+  cslBuild();
+  if (!_csl.ok) return 0;
+  int *known = cslKnownIds();
+  int ret = cslTypeOfParams(RATE, known) && cslTypeOfParams(DUR, known);
   cslReset();
   return ret;
 }

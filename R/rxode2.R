@@ -596,6 +596,8 @@ rxode2 <- # nolint
     ## Phase-A event-sensitivity metadata (index map + dosing-parameter total
     ## derivatives); NULL for mode "fd" or models without sensitivities.
     .env$eventSensInfo <- if (.eventSensActive) .rxEventSensInfo(.env$.mv, .eventSensEffectiveMode) else NULL
+    ## "fd" still resets the sensitivities at replace / multiply / turn-off records
+    .env$eventSensReset <- if (identical(.eventSensEffectiveMode, "fd")) .rxEventSensReset(.env$.mv) else NULL
     .env$collapseModel <- collapseModel
 
     .env$wd <- wd
@@ -1044,6 +1046,15 @@ rxGetModel <- function(
       }
       if (!is.null(calcSens3)) {
         calcSens3 <- .rxSensVarNames(calcSens3, .sensPars)
+      }
+      ## the 2nd-order equations read the 1st-order sensitivities of both parameters
+      if (length(.miss <- setdiff(calcSens2, calcSens))) {
+        stop(
+          "'calcSens2' must be a subset of 'calcSens' (every second-order parameter needs its own ",
+          "first-order sensitivity); not in 'calcSens': ",
+          paste(.miss, collapse = ", "),
+          call. = FALSE
+        )
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
@@ -2775,6 +2786,7 @@ rxCompile.rxModelVars <- function(
         .model <- .rxModelVarsLast$model
         .model["indLin"] <- .rxState$meCode
         .rxModelVarsLast$model <- .model
+        .rxModelVarsLast <- .rxEventSensDelayMark(.rxModelVarsLast, eventSensCode)
         if (!is.null(package) && !.newMod) {
           .libname <- c(package, gsub(.Platform$dynlib.ext, "", basename(.cDllFile)))
           .Call(
