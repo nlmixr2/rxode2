@@ -4580,6 +4580,7 @@ static inline void solveSSCycle(int *neq,
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
   solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                xout, xp, id, i, nx, istate, op, ind, u_inis, ctx);
+  _rxEsSSClock = xout;
   ind->tlast = tlast;
   if (hasCmt) ind->tlastS[cmt] = tlastS;
 }
@@ -6728,9 +6729,10 @@ struct esSSLagShift {
     armed(lagged && _esOn() && dLagEs != NULL && _rxEsNParam > 0 && _esDense(n[0]) && cmt >= 0 && cmt < _rxEsNState) {
     _rxEsSSLag = armed;
   }
-  ~esSSLagShift() { _rxEsSSLag = 0; }
-  // yp is the state the cycles left at `clock` of theirs, and IR the rates there
+  ~esSSLagShift() { _rxEsSSLag = 0; _rxEsSSClock = NAN; }
+  // the cycles end here: yp is the state they left at `clock` of theirs, and IR the rates there
   void apply(double *yp, double *IR, double clock) {
+    _rxEsSSClock = NAN;
     if (!armed) return;
     armed = false;
     _rxEsSSLag = 2;

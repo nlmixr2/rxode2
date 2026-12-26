@@ -1355,6 +1355,13 @@ static inline int _esNPar(void) {
 // with alag(), so rxEsLag() leaves its (zeroed) output; 2 while the one shift after them is applied, with the
 // covariates held at the dose's record
 static thread_local int _rxEsSSLag = 0;
+// The time a steady-state cycle has reached (its clock, the time since the dose); NAN outside the cycles.  The events
+// inside them are handled at the record's time, but the equations run on this clock
+static thread_local double _rxEsSSClock = NAN;
+// the time at which the right-hand side is read at an event handled at xout
+static inline double _esRhsT(double xout) {
+  return std::isnan(_rxEsSSClock) ? xout : _rxEsSSClock;
+}
 // The record of a lagged steady-state dose (evid): its own dose, given ahead of handleSS(), is the first of the cycles.
 // _rxEsSSLag is as it was again at scope exit
 struct _esSSLagKeep {
@@ -3141,7 +3148,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
       _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
                     tauS + 8 * s, gS + 8 * s, IR, re, xout);
     }
-    _esEv3Jump(&tr, id, xout, yp, y0, pre + 2 * neq, y1, IR, neq, cmt, _ES_EV3_NONE,
+    _esEv3Jump(&tr, id, _esRhsT(xout), yp, y0, pre + 2 * neq, y1, IR, neq, cmt, _ES_EV3_NONE,
                tauS, gS, -1, -1, ind);
   }
   if (b != NULL) free(b);
@@ -3253,9 +3260,9 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
             _esEv3WinQTables(K, id, tQ, yT, Qp, Qpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
-    calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
+    calc_jac(nj, _esRhsT(xout), yp, jac, (unsigned int) _rxEsNState);
   } else {
-    _esDydt(nj, xout, yp, post);
+    _esDydt(nj, _esRhsT(xout), yp, post);
   }
 }
 
@@ -3298,7 +3305,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   size_t n1 = (size_t)ns * np, n2 = (size_t)ns * np * np2;
   double *buf = (double*) calloc(3 * n1 + 3 * n2 + (size_t)np * 2 + (size_t)neq + (size_t)ns * ns,
                                  sizeof(double));
-  double *map = _esRhsQ(id, xout, yp, ns, np2);
+  double *map = _esRhsQ(id, _esRhsT(xout), yp, ns, np2);
   if (buf == NULL || map == NULL) {
     free(buf); free(map);
     return;
@@ -3382,7 +3389,7 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
   double *_pre = (double*) rxMemCalloc(fixed, (size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
   if (_pre != NULL) {
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
-    _esDydt(_esNj, xout, yp, _pre);
+    _esDydt(_esNj, _esRhsT(xout), yp, _pre);
     if (_ev3) {
       // the true state, as the post side's (_esEv3Copy()): with the deferred
       // jumps of another dose arriving at this time

@@ -849,6 +849,11 @@
 
 ## Bug fixes
 
+- The second-order sensitivity to the `f()`, `rate()` or `dur()` parameter of a steady-state dose (and its mixed
+  terms) is now right when the right-hand side reads `t`.  It was off, without a message, by 7 to 16 % in the example of
+  the issue and by more than 40 % in others; the derivatives of the right-hand side were read at the record's time
+  instead of the time of the steady-state cycle (#3135).
+
 - Forward sensitivities of the lag time of a steady-state dose (bolus, `rate`, `dur`, modeled rate or duration,
   `ss = 1` and `2`, default `ssAtDoseTime`) are now right when the right-hand side reads `t`.  They were off, without a message, by up to
   40 %, as were the second-order columns with the lag.  The adjoint methods now serve an eta in such a lag instead of

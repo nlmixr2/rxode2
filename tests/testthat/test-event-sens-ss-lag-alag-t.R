@@ -245,4 +245,44 @@ rxTest({
       }
     }
   })
+
+  test_that("second order of f(), rate() and dur() of a steady-state dose whose equations read t (rxode2#3135)", {
+    .kinds <- list(
+      bolus = list(line = "", p = NULL, dose = list()),
+      rate = list(line = "", p = NULL, dose = list(rate = 20)),
+      long = list(line = "", p = NULL, dose = list(dur = 6)),
+      mrate = list(line = "\nrate(central) <- exp(tr)", p = c(tr = 3), dose = list(rate = -1)),
+      mdur = list(line = "\ndur(central) <- exp(td)", p = c(td = 0.5), dose = list(rate = -2)),
+      longMrate = list(line = "\nrate(central) <- exp(tr)", p = c(tr = 1.9), dose = list(rate = -1)),
+      longMdur = list(line = "\ndur(central) <- exp(td)", p = c(td = 1.8), dose = list(rate = -2))
+    )
+    for (.k in names(.kinds)) {
+      .p <- c(tcl = -1, tf = 0.2, .kinds[[.k]]$p)
+      .body <- paste0(.rhs, "\nf(central) <- exp(tf)", .kinds[[.k]]$line)
+      .lo <- rxode2(.body, calcSens = names(.p))
+      .hi <- rxode2(.body, calcSens = names(.p), calcSens2 = names(.p))
+      for (.ss in 1:2) {
+        .a <- c(list(amt = 48, cmt = "central", time = 5, ii = 4, ss = .ss), .kinds[[.k]]$dose)
+        .e <- if (.ss == 2) et(amt = 30, cmt = "central", time = 0) else et()
+        .e <- as.data.frame(do.call(et, c(list(.e), .a)) |> et(c(5.2, 6.7, 9, 12)))
+        .s <- .solve(.hi, .p, .e)
+        for (.b in names(.p)) {
+          .first <- paste0("rx__sens_central_BY_", names(.p), "__")
+          .r <- .fd(.lo, .p, .e, .b, .first)
+          for (.i in seq_along(.p)) {
+            .v <- names(.p)[c(.i, match(.b, names(.p)))]
+            .an <- .s[[paste0("rx__sens_central_BY_", .v[1], "_BY_", .v[2], "__")]]
+            if (is.null(.an)) {
+              .an <- .s[[paste0("rx__sens_central_BY_", .v[2], "_BY_", .v[1], "__")]]
+            }
+            expect_lt(
+              max(abs(.an - .r[, .i])) / (max(abs(.r[, .i])) + 1),
+              1e-6,
+              label = paste(.k, "ss", .ss, .v[1], .v[2])
+            )
+          }
+        }
+      }
+    }
+  })
 })
