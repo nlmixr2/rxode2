@@ -35,7 +35,28 @@
 // AA falls back once its iterate moves farther than this many first
 // residuals.  It is lowered to 0.1/ssRtol: a state that only grows passes
 // the relative test once it has moved 1/ssRtol of its (constant) residual.
+// (Sensitivity states have higher ceilings and their own check, below.)
 #define RXSS_ANDERSON_MAXRATIO 1e4
+// A forward-sensitivity state of order d is a derivative of the order d-1
+// steady state, so its distance to the fixed point can reach the order d+1
+// power of a model state's (a double pole of the carryover for a first
+// derivative: dose/(k^2 ii) against dose/(k ii)).  Its ceiling is
+// RXSS_ANDERSON_MAXRATIO^(1 + d), d up to RXSS_ANDERSON_NCLASS - 1; the
+// states of the model keep RXSS_ANDERSON_MAXRATIO.
+#define RXSS_ANDERSON_NCLASS 4
+// Those ceilings pass 0.1/ssRtol, so a sensitivity is also accepted only when
+// its cycle residual, in units of the first accelerated cycle's tolerance, is
+// at most one or has fallen to this share of the largest one seen: neither
+// is relative to the value the accelerator moved the state to
+#define RXSS_ANDERSON_SHRINK 0.01
+// and, above RXSS_ANDERSON_FLOOR units, differs from the change of the cycle
+// before by more than RXSS_ANDERSON_SAME of itself: a sensitivity that
+// converges cuts or flips its change, one that grows repeats it.  Both hold
+// for RXSS_ANDERSON_NSETTLED cycles in a row, as the last of a transient can
+// hide the growth in one
+#define RXSS_ANDERSON_SAME 0.9
+#define RXSS_ANDERSON_FLOOR 0.1
+#define RXSS_ANDERSON_NSETTLED 2
 
 class rxSsAnderson {
 public:
@@ -45,22 +66,34 @@ public:
   // AA gave up: the caller restarts plain iteration from start()
   bool fellBack = false;
 
-  void init(int neq, const double *ssAtol, const double *ssRtol) {
+  void init(int neq, const double *ssAtol, const double *ssRtol,
+            const int *depth = NULL) {
     on = false;
     mixed = false;
     fellBack = false;
+    hasSens = false;
+    nStep = 0; settledAt = -2; nSettled = 0;
     idx.clear();
+    cls.clear();
     for (int k = 0; k < neq; k++) {
-      if (std::isfinite(ssAtol[k]) && std::isfinite(ssRtol[k])) idx.push_back(k);
+      if (std::isfinite(ssAtol[k]) && std::isfinite(ssRtol[k])) {
+        idx.push_back(k);
+        int dk = depth == NULL || depth[k] < 0 ? 0 : depth[k];
+        if (dk > 0) hasSens = true;
+        cls.push_back(dk < RXSS_ANDERSON_NCLASS ? dk : RXSS_ANDERSON_NCLASS - 1);
+      }
     }
     na = (int)idx.size();
     if (na == 0) return;
+    rxMemAssign(fixed, fMax, na, 0.0);
     maxRatio = RXSS_ANDERSON_MAXRATIO;
     for (int j = 0; j < na; j++) {
       if (ssRtol[idx[j]] > 0.0 && 0.1/ssRtol[idx[j]] < maxRatio) {
         maxRatio = 0.1/ssRtol[idx[j]];
       }
     }
+    ceilRatio[0] = maxRatio;
+    for (int c = 1; c < RXSS_ANDERSON_NCLASS; c++) ceilRatio[c] = ceilRatio[c - 1]*maxRatio;
     m = RXSS_ANDERSON_DEPTH;
     dF.assign((size_t)m*na, 0.0);
     dG.assign((size_t)m*na, 0.0);
@@ -80,12 +113,17 @@ public:
   // steady-state tolerance from the previous cycle's input.  Before the first
   // accelerated step the inputs are plain iterates, which the residual test
   // alone judges, as with ssMethod = "iterate"
-  bool settled(const double *x, const double *ssAtol, const double *ssRtol) {
+  bool settled(const double *x, const double *yp,
+               const double *ssAtol, const double *ssRtol) {
     if (!haveX) return true;
+    if (!contracted(x, yp)) return false;
     for (int k = nAll; k--;) {
       if (ssRtol[k]*fabs(x[k]) + ssAtol[k] <= fabs(x[k] - xPrev[k])) return false;
     }
-    return true;
+    if (!hasSens) return true;
+    nSettled = settledAt == nStep - 1 ? nSettled + 1 : 1;
+    settledAt = nStep;
+    return nSettled >= RXSS_ANDERSON_NSETTLED;
   }
 
   // the last true cycle output P(x)
@@ -109,6 +147,7 @@ public:
   bool step(double *yp, const double *x,
             const double *ssAtol, const double *ssRtol) {
     if (!on) return false;
+    nStep++;
     if (!haveX) std::copy(x, x + nAll, x0.begin());
     std::copy(x, x + nAll, xPrev.begin());
     haveX = true;
@@ -118,8 +157,8 @@ public:
     double r = 0.0;
     if (!residual(yp, x, ssAtol, ssRtol, f, g, r)) return fallBack();
     if (!havePrev) {
-      r0 = r;
-    } else if (!(travel(x) <= maxRatio*r0)) {
+      for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) r0c[c] = rc[c];
+    } else if (!travelOk(x)) {
       // total travel ceiling
       return fallBack();
     }
@@ -132,12 +171,28 @@ public:
     std::vector<double> xn;
     if (!extrapolate(f, g, xn)) return true;
     // past the divergence ceiling: take the plain step instead
-    if (!(wdist(xn, g) <= maxRatio*r)) return restart();
+    if (!stepOk(xn, g)) return restart();
     applyStep(yp, g, xn);
     return true;
   }
 
 private:
+  // a sensitivity's one-cycle change |P(x) - x| has really shrunk: it is not
+  // only small beside a value the accelerator extrapolated to
+  // (RXSS_ANDERSON_SHRINK)
+  bool contracted(const double *x, const double *yp) const {
+    for (int j = 0; j < na; j++) {
+      if (cls[j] == 0) continue;
+      double f = yp[idx[j]] - x[idx[j]];
+      double r = fabs(f)*w[j];
+      if (r <= RXSS_ANDERSON_FLOOR) continue;
+      if (!(r <= 1.0 || r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
+      // (growth left over once a larger transient has died out)
+      if (havePrev && fabs(f - fPrev[j]) <= RXSS_ANDERSON_SAME*fabs(f)) return false;
+    }
+    return true;
+  }
+
   bool fallBack() {
     on = false;
     mixed = false;
@@ -158,6 +213,7 @@ private:
                 const double *ssAtol, const double *ssRtol,
                 std::vector<double> &f, std::vector<double> &g, double &r) {
     r = 0.0;
+    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) rc[c] = 0.0;
     for (int j = 0; j < na; j++) {
       int k = idx[j];
       g[j] = yp[k];
@@ -166,30 +222,51 @@ private:
       // weights are fixed at the first step, so a state that only grows
       // (no steady state) cannot shrink its own residual
       if (!havePrev) w[j] = 1.0/(ssRtol[k]*fabs(g[j]) + ssAtol[k]);
-      r += f[j]*w[j]*f[j]*w[j];
+      double d = f[j]*w[j];
+      if (fabs(d) > fMax[j]) fMax[j] = fabs(d);
+      r += d*d;
+      rc[cls[j]] += d*d;
     }
     r = sqrt(r);
+    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) rc[c] = sqrt(rc[c]);
     return true;
   }
 
-  // weighted distance of x from the first accelerated input
-  double travel(const double *x) const {
-    double t = 0.0;
+  // the weighted distance of x from the first accelerated input is within
+  // the ceiling of each class of states
+  bool travelOk(const double *x) const {
+    double t[RXSS_ANDERSON_NCLASS] = {0.0};
     for (int j = 0; j < na; j++) {
       double d = (x[idx[j]] - x0[idx[j]])*w[j];
-      t += d*d;
+      t[cls[j]] += d*d;
     }
-    return sqrt(t);
+    return withinCeilings(t, r0c);
   }
 
-  // weighted distance between two accelerated-state vectors
-  double wdist(const std::vector<double> &a, const std::vector<double> &b) const {
-    double t = 0.0;
+  // the accelerated step xn - g is within the ceiling of each class of
+  // states, in units of the class's residual
+  bool stepOk(const std::vector<double> &a, const std::vector<double> &b) const {
+    double t[RXSS_ANDERSON_NCLASS] = {0.0};
     for (int j = 0; j < na; j++) {
       double d = (a[j] - b[j])*w[j];
-      t += d*d;
+      t[cls[j]] += d*d;
     }
-    return sqrt(t);
+    return withinCeilings(t, rc);
+  }
+
+  // class c is bounded by the residual of the classes up to c (a derivative
+  // is driven by the lower orders, so its own residual may cross zero while
+  // the model states are still far from the fixed point), and by at least
+  // one tolerance unit (orders above 0 only)
+  bool withinCeilings(const double *t, const double *res) const {
+    double s = 0.0;
+    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) {
+      s += res[c]*res[c];
+      double lim = ceilRatio[c]*sqrt(s);
+      if (c > 0 && lim < 1.0) lim = 1.0;
+      if (!(sqrt(t[c]) <= lim)) return false;
+    }
+    return true;
   }
 
   void pushHistory(const std::vector<double> &f, const std::vector<double> &g) {
@@ -297,15 +374,21 @@ private:
     mixed = true;
   }
 
-  std::vector<int> idx;
+  std::vector<int> idx, cls;
+  // per class of states: residual norm, first residual norm, ceiling ratio
+  double rc[RXSS_ANDERSON_NCLASS] = {0.0}, r0c[RXSS_ANDERSON_NCLASS] = {0.0};
+  double ceilRatio[RXSS_ANDERSON_NCLASS] = {1e4, 1e8, 1e12, 1e16};
   int na = 0, nAll = 0, m = RXSS_ANDERSON_DEPTH;
   // ring buffers of the residual and output differences (column-major)
   std::vector<double> dF, dG;
-  std::vector<double> fPrev, gPrev, gLast, xPrev, x0, w;
+  std::vector<double> fPrev, gPrev, gLast, xPrev, x0, w, fMax;
   int nHist = 0, head = 0;
   bool havePrev = false, haveX = false;
-  double best = INFINITY, r0 = 0.0, maxRatio = RXSS_ANDERSON_MAXRATIO;
+  double best = INFINITY, maxRatio = RXSS_ANDERSON_MAXRATIO;
   int stall = 0, restarts = 0;
+  // cycles stepped, and the run of settled ones up to cycle settledAt
+  bool hasSens = false;
+  int nStep = 0, settledAt = -2, nSettled = 0;
 };
 
 #endif // __RXODE2_SS_ANDERSON_H__

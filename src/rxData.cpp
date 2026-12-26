@@ -9685,10 +9685,35 @@ struct rxSensLay {
   int ros4[2] = {0, 0};  // {ros4N, ros4Max} for rxRos4LayTls (the cached layouts live for the process)
   std::vector<int> off, row, pat, dep, col;
   rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
+  // per state, the order of its forward sensitivity (ssAnderson.h); empty when there is none
+  std::vector<int> depth;
 };
 
 static bool rxSensStart(const std::string &s, const char *pre) {
   return s.rfind(pre, 0) == 0;
+}
+// The order of each forward-sensitivity state: 0 for a model state, 1 for rx__sens_<cmt>_BY_<p>__, and one more
+// for each lower-order state the name extends (rx__sens_<cmt>_BY_<p>__ for ..._BY_<p>_BY_<q>__).  A _BY_ that is
+// part of a compartment or parameter name is not an order.  Empty when the model has no sensitivities.
+static std::vector<int> rxSensDepth(const std::vector<std::string> &state) {
+  std::vector<std::string> base;
+  std::unordered_set<std::string> all(state.begin(), state.end());
+  for (const std::string &s : state) {
+    if (!rxSensStart(s, "rx__sens_")) base.push_back(s);
+  }
+  std::vector<int> depth;
+  if (base.size() == state.size()) return depth;
+  rxMemResize(fixed, depth, state.size(), 0);
+  for (size_t k = 0; k < state.size(); k++) {
+    const std::string &cur = state[k];
+    if (!rxSensStart(cur, "rx__sens_")) continue;
+    depth[k] = 1;
+    const std::string cmt = rxSsHoldCmt(cur, base, all);
+    for (size_t pos = cur.find("_BY_", cmt.size() + 13); pos != std::string::npos; pos = cur.find("_BY_", pos + 4)) {
+      depth[k] += all.count(cur.substr(0, pos) + "__") > 0;
+    }
+  }
+  return depth;
 }
 // first block with the same row set (a full block is block 0)
 static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows, int n) {
@@ -9872,6 +9897,7 @@ static bool rxSensBlocks(const std::vector<std::string> &state, const std::vecto
 }
 static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
   L = rxSensLay();
+  L.depth = rxSensDepth(state);
   const int ns = (int)state.size();
   int n = 0;
   while (n < ns && !rxSensStart(state[n], "rx__sens_") && !rxSensStart(state[n], "rx_as_")) n++;
@@ -9972,6 +9998,26 @@ extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
 extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }
+// Test hook: the sensitivity orders of a character vector of state names (0 when it has no sensitivities)
+extern "C" SEXP _rxode2_rxSensDepthTest(SEXP st) {
+  std::vector<std::string> v((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) v[(size_t)i] = CHAR(STRING_ELT(st, i));
+  const std::vector<int> depth = rxSensDepth(v);
+  SEXP ret = Rf_allocVector(INTSXP, (R_xlen_t)v.size());
+  for (size_t i = 0; i < v.size(); i++) INTEGER(ret)[i] = depth.empty() ? 0 : depth[i];
+  return ret;
+}
+// a layout without sensitivities
+extern "C" const void *rxSensLayNone(void) {
+  static const rxSensLay none;
+  return &none;
+}
+// The sensitivity orders of the neq states of `lay` (NULL: the installed model); NULL when there are no
+// sensitivities, or the layout is of another width
+extern "C" const int *rxSensLayDepth(const void *lay, int neq) {
+  const rxSensLay *L = lay == NULL ? &rxSensLayGlobal : (const rxSensLay*)lay;
+  return (int)L->depth.size() == neq && neq > 0 ? L->depth.data() : NULL;
+}
 
 // background model compiles still pending (R/compileAsync.R): loading or binding a
 // model first joins its build, so its library is in place
