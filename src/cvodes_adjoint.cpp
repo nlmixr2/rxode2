@@ -689,8 +689,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         } }
       if (getEvid(ind, ind->ix[i]) == 3) {
         // A reset wipes the state to its initial conditions, so dPhi/dy = 0
-        // and the backward costate zeroes here.  Record before handleEvid3 mutates
-        // xout.
+        // and the backward costate zeroes here.
         resetT.push_back(xout); resetSeq.push_back(seq);
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
         didEvent = 1;
