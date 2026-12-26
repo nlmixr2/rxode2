@@ -6715,17 +6715,17 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
 
 // The cycles of a steady state run on the time since the dose, and the record of a lagged dose leaves them at ii - lag
 // of that clock.  So its doses do not move with alag() (rxEsLag()), and the sensitivities get one shift where the
-// cycles end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order.  A classic
-// record (evid 110, 120) is instead moved as a whole with its lag, and its state is shifted at the time it lands
+// cycles end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order.  A record that
+// moves as a whole with its lag (evid 110, 120, ssAtDoseTime=FALSE) leaves no such state and keeps its jumps
 struct esSSLagShift {
   rx_solving_options_ind *ind;
   int *neq;
   int rec, cmt;
   double tLag, ssTime;  // the record's time, where alag() is read, and that of its covariates
-  bool lagged, armed;
-  esSSLagShift(rx_solving_options_ind *i, int *n, int r, double t, double xp, bool lg) :
-    ind(i), neq(n), rec(r), cmt(i->cmt), tLag(t), ssTime(xp), lagged(lg),
-    armed(_esOn() && dLagEs != NULL && _rxEsNParam > 0 && _esDense(n[0]) && cmt >= 0 && cmt < _rxEsNState) {
+  bool armed;
+  esSSLagShift(rx_solving_options_ind *i, int *n, int r, double t, double xp, bool lagged) :
+    ind(i), neq(n), rec(r), cmt(i->cmt), tLag(t), ssTime(xp),
+    armed(lagged && _esOn() && dLagEs != NULL && _rxEsNParam > 0 && _esDense(n[0]) && cmt >= 0 && cmt < _rxEsNState) {
     _rxEsSSLag = armed;
   }
   ~esSSLagShift() { _rxEsSSLag = 0; }
@@ -6733,13 +6733,13 @@ struct esSSLagShift {
   void apply(double *yp, double *IR, double clock) {
     if (!armed) return;
     armed = false;
-    _rxEsSSLag = lagged ? 2 : 0;
+    _rxEsSSLag = 2;
     int idx = ind->idx;
     double tlast = ind->tlast, tlastS = ind->tlastS[cmt], time = ind->ssTime;
     ind->idx = rec;
-    if (lagged) ind->tlast = ind->tlastS[cmt] = ind->curShift;  // as solveSSCycle()
+    ind->tlast = ind->tlastS[cmt] = ind->curShift;  // as solveSSCycle()
     ind->ssTime = ssTime;
-    _esOnYTotal(neq[1], lagged ? clock : tLag, tLag, yp, IR, cmt, neq[0], ind, -1.0);
+    _esOnYTotal(neq[1], clock, tLag, yp, IR, cmt, neq[0], ind, -1.0);
     ind->idx = idx;
     ind->tlast = tlast;
     ind->tlastS[cmt] = tlastS;
