@@ -21,9 +21,8 @@ rxRos4System(rx_solving_options *op, rx_solving_options_ind *ind, t_dydt c_dydt,
              int neqOde, rxSensBlk &blk) {
   t_calc_jac jac = rxJacFor(c_dydt);
   auto sys = make_rxode2_system_ros4(ind, c_dydt, jac, neq, neqOde);
-  if (rxSensBlkSetup(blk, op, neqOde)) {
-    sys.second.blk = &blk;
-  } else if (jac != NULL) {
+  sys.second.blk = rxSensBlkFor(blk, op, neqOde);
+  if (sys.second.blk == NULL && jac != NULL) {
     const int *pl = rxRos4LayTls;  // a peer's own layout (ind_solve_peer())
     sys.second.blkN = pl != NULL ? pl[0] : rxRos4BlkN;
     sys.second.blkMax = pl != NULL ? pl[1] : rxRos4BlkMax;

@@ -96,7 +96,7 @@ rxTest({
       d/dt(rx__sens_a_BY_ETA_1___) <- -2 * k * a * rx__sens_a_BY_ETA_1___
       d/dt(b) <- -b * a
     })
-    .j <- .rxJacStateModel(.m)
+    .j <- .rxJacStateModel(.m, full = TRUE)
     .df <- grep("^df\\(", strsplit(.j$code, "\n")[[1]], value = TRUE)
     .st <- rxModelVars(.m)$state
     for (.r in .st) {

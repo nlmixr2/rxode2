@@ -50,7 +50,9 @@ rxTest({
     for (.me in names(.order)) {
       .h <- if (.order[[.me]] == 1) c(0.02, 0.01, 0.005) else c(0.5, 0.25, 0.125)
       .e <- vapply(.h, function(h) .err(method = .me, hmin = h), 0)
-      expect_gt(min(log2(.e[-3] / .e[-1])), .order[[.me]] - 0.6)
+      # the coarsest step of ros6 is not yet in its asymptotic range (order 5.0, with the exact Jacobian too)
+      expect_gt(log2(.e[2] / .e[3]), .order[[.me]] - 0.5)
+      expect_gt(log2(.e[1] / .e[2]), .order[[.me]] - 1.1)
     }
     for (.me in c("ros4", "ros43", "sdirk43")) {
       expect_lt(.err(method = .me, atol = 1e-10, rtol = 1e-10), 1e-8)

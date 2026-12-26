@@ -175,6 +175,10 @@ static inline bool rxSensBlkSetup(rxSensBlk &blk, const rx_solving_options *op, 
   return blk.setup(L, neqOde);
 }
 
+static inline rxSensBlk *rxSensBlkFor(rxSensBlk &blk, const rx_solving_options *op, int neqOde) {
+  return rxSensBlkSetup(blk, op, neqOde) ? &blk : NULL;
+}
+
 struct rxode2_system_jac_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;

@@ -77,24 +77,7 @@ public:
     auto &jacobi_func = sys.second;
     const size_t n = x.size();
     resize(n);
-    deriv_func(x, m_dxdt, t);
-    m_blk = jacobi_func.blk;
-    if (m_blk != NULL) {
-      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t, dt,
-                  const_cast<double*>(&x[0]), &m_dxdt[0], true);
-      for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
-    } else {
-      jacobi_func(x, m_jac, t, m_dfdt);
-    }
-    if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
-    if (m_blk != NULL) {
-      m_bn = (size_t)m_blk->n;
-      blockFactor(m_blk->J.data(), n, m_bn, dt);
-    } else if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
-      // one dense block
-      m_bn = n;
-      blockFactor(&m_jac.data()[0], n, n, dt);
-    }
+    prepare(deriv_func, jacobi_func, x, t, dt, n);
     for (size_t i = 0; i < n; ++i)
       m_g1[i] = m_dxdt[i] + dt * m_coef.d1 * m_dfdt[i];
     solve(m_g1);
@@ -174,6 +157,30 @@ public:
   }
 
 private:
+  // f(t, x), df/dt, the Jacobian and the factorization of the step's matrix
+  template <class DerivFunc, class JacobiFunc>
+  void prepare(DerivFunc &deriv_func, JacobiFunc &jacobi_func, const state_type &x, time_type t,
+               time_type dt, size_t n) {
+    deriv_func(x, m_dxdt, t);
+    m_blk = jacobi_func.blk;
+    if (m_blk != NULL) {
+      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t, dt,
+                  const_cast<double*>(&x[0]), &m_dxdt[0], true);
+      for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
+    } else {
+      jacobi_func(x, m_jac, t, m_dfdt);
+    }
+    if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
+    if (m_blk != NULL) {
+      m_bn = (size_t)m_blk->n;
+      blockFactor(m_blk->J.data(), n, m_bn, dt);
+    } else if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
+      // one dense block
+      m_bn = n;
+      blockFactor(&m_jac.data()[0], n, n, dt);
+    }
+  }
+
   // df/dt for a model whose d/dt() can depend on time: a forward difference
   // in t from f(t, x), already in m_dxdt, using m_dxdtnew as scratch; the
   // step in t is libode's ode_dfdt_() one, sqrt(DBL_EPSILON)*max(|t|, 1)

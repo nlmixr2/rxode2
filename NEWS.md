@@ -14,6 +14,11 @@
 
 ## New features
 
+- Fits with `ros4`, `ros43`, `ros6`, `radauiia5` and the other implicit methods are set up about as fast as with
+  `liblsoda` (#3134), and models with hundreds of sensitivity states now work.  The symbolic Jacobian of a model with
+  sensitivities has the lines of the model's own states only; every sensitivity block has that same diagonal block, so
+  one small factorization per step solves them all, and the couplings between the blocks come from differences of the
+  right-hand side.  Models without sensitivities solve as before, bit for bit.
 - Shorter C compile of generated models: the subject-level constants function tests its lines' parameters in one loop over
   a table instead of one written-out condition per line.  The values are the same.
 - `rxOptExpr()`: a model with a number of 15 significant digits that ends in 1 or 9 (`0.892198252055701`, common after a

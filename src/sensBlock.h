@@ -97,7 +97,8 @@ public:
         while (p < lay.npair && lay.pair[4 * p] < b) p++;
         const bool diag = c >= lay.off[b] && c < lay.off[b + 1];
         for (int r = lay.off[b]; r < std::min(lay.off[b + 1], N); r++)
-          out[(size_t)r * N + c] = diag ? J[(size_t)lay.row[r] * N + lay.row[c]] : b == 0 ? 0.0 : coupled(r, p, b, u.data());
+          out[(size_t)r * N + c] = diag ? J[(size_t)lay.row[r] * N + lay.row[c]] :
+            b == 0 ? 0.0 : coupled(r, p, b, u.data());
       }
       u[c] = 0.0;
     }

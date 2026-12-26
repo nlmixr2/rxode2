@@ -37,7 +37,7 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   auto sys = make_rxode2_system_iem(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
   rxSensBlk blk;
-  if (rxSensBlkSetup(blk, op, neqOde)) sys.second.blk = &blk;
+  sys.second.blk = rxSensBlkFor(blk, op, neqOde);
   state_type state(neqOde > 0 ? (size_t)neqOde : (size_t)1);
   double *yp;
 
@@ -194,7 +194,7 @@ extern "C" void iem_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
 
   auto sys = make_rxode2_system_iem(ind, dydt, rxJacFor(dydt), neq, neqOde);
   rxSensBlk blk;
-  if (rxSensBlkSetup(blk, op, neqOde)) sys.second.blk = &blk;
+  sys.second.blk = rxSensBlkFor(blk, op, neqOde);
 
   if (neqOde > 0) {
       state_type state(neqOde);

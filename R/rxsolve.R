@@ -3928,15 +3928,17 @@ rxSolveCacheEnv$.order <- character()
     .Call(`_rxode2_rxSensBlockJac`, mv$state)
 }
 
-#' Text of a model without the statements that set a sensitivity state
+#' Text of a model without the lines that read or set a sensitivity state
+#'
+#' The plain states' equations do not depend on them.
 #'
 #' @param text normalized model text, one statement per line
-#' @return the text; the sensitivity states it still reads become parameters
+#' @return the text; the openings of `if` blocks stay
 #' @noRd
 .rxJacDropSens <- function(text) {
   .line <- strsplit(text, "\n", fixed = TRUE)[[1]]
-  .set <- "^\\s*((d/dt|f|F|alag|lag|rate|dur)\\(rx__sens_|rx__sens_[^=~<]*\\(0\\)\\s*[=~<])"
-  paste0(paste(.line[!grepl(.set, .line)], collapse = "\n"), "\n")
+  .drop <- grepl("rx__sens_", .line, fixed = TRUE) & !grepl("[{}]", .line)
+  paste0(paste(.line[!.drop], collapse = "\n"), "\n")
 }
 
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)

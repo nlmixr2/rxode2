@@ -9899,6 +9899,13 @@ static bool rxSensBlocks(const std::vector<std::string> &state, const std::vecto
   off.push_back(ns);
   return true;
 }
+// rxLsodaLay.pos
+static std::vector<int> rxSensPos(const std::vector<int> &off, const std::vector<int> &row, int nb, int n) {
+  std::vector<int> pos((size_t)nb * n, -1);
+  for (int b = 0; b < nb; b++)
+    for (int s = off[b]; s < off[b + 1]; s++) pos[(size_t)b * n + row[s]] = s;
+  return pos;
+}
 static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
   L = rxSensLay();
   const int ns = (int)state.size();
@@ -9922,9 +9929,7 @@ static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) 
   int ncol = 0;
   rxLsodaSensDep(sufs, L.dep, L.col, ncol);
   const int *dep = L.dep.empty() ? NULL : L.dep.data();
-  L.pos.assign((size_t)nb * n, -1);
-  for (int b = 0; b < nb; b++)
-    for (int s = off[b]; s < off[b + 1]; s++) L.pos[(size_t)b * n + row[s]] = s;
+  L.pos = rxSensPos(off, row, nb, n);
   // rx_as_ states are not named by parameter
   const int npair = dep && !as && rxSensPairs(sufs, L.pair) ? (int)L.pair.size() / 4 : -1;
   L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol,
