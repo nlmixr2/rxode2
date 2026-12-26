@@ -7576,7 +7576,7 @@ void handleSS(int *neq,
       }
     }
     if (constRate) {
-      ssApplied.full = isSameTimeOp(curIi, dur) * std::max(fullIi, 1);
+      ssApplied.full = isSameTimeOp(curIi, dur) * max2(fullIi, 1);
       if (isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0)) {
         ind->InfusionRate[ind->cmt] = rateOn;
         // the last dose stops one interval after its lagged start; a modeled
