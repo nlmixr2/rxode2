@@ -6390,6 +6390,8 @@ void handleSS(int *neq,
       maxSS--; minSS--;
     }
     ind->doSS=1;
+    // the earlier infusions an ss = 1 dose cancels are no longer re-read
+    if (ind->wh0 != EVID0_SS2 && ind->wh0 != EVID0_SS20) ind->ssMdlX0 = ind->ssMdlX1 = 0;
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
     if (_esOn()) {
@@ -7050,9 +7052,20 @@ void handleSS(int *neq,
           pushDosingEvent(startTimeD + (cur+1)*curIi + curLagExtra,
                           rateOn, extraEvid, ind);
         }
+        // a re-read modeled infusion runs to its own stop, and the earlier ones
+        // it leaves running are re-read with it (rxode2#2629)
+        keepStop = ssModeledStopKept(rx, ind, isModeled && !isSsLag && overIi == 0,
+                                     infEixds, op);
+        int ssMdlX0 = ind->extraDoseN[0];
         for (int cur = 0; cur < numDoseInf+1; ++cur) {
+          if (keepStop && cur == numDoseInf) break;
           pushDosingEvent(startTimeD + offTime + (overIi+cur)*curIi + curLagExtra,
                           rateOff, extraEvid, ind);
+        }
+        if (keepStop) {
+          ind->ssMdlOn = ind->idose[infBixds];
+          ind->ssMdlX0 = ssMdlX0;
+          ind->ssMdlX1 = ind->extraDoseN[0];
         }
         // the segments placing the lag after steady state use the ss dose record's covariates
         ind->ssTime = xp;
@@ -7134,6 +7147,7 @@ void handleSS(int *neq,
         // yp is last solve or y0
         *istate=1;
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
+          if (keepStop && ignoreDoses[ii] == infEixds) continue;
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
       } else if (ind->err) {

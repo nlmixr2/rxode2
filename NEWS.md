@@ -2205,6 +2205,10 @@
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
   `alag()` line; `dosenum()` there stayed 0 (#2610).
 - An unlagged steady-state infusion with a modeled `rate()` or `dur()` that
+  reads `tad0()` or `t` is now re-read at each data record after its dose, as
+  the same regimen given as repeated doses is; it kept the rate read at the
+  dose (#2629).  An infusion longer than `ii` re-reads the earlier infusions
+  it leaves running with it.
   reads `tad0()` or `t`, and lasts at most `ii`, is now re-read at each data
   record after its dose, as the same regimen given as repeated doses is; it
   kept the rate read at the dose (#2629).

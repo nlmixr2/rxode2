@@ -506,13 +506,11 @@ static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int 
   return rate;
 }
 
-// re-reads the rate of the infusion started by raw
-// record `on` from the data record at sorted position j and moves its end so
-// the remaining amount is kept.  Returns 1 when moved, 0 when unchanged, -1 on
-// a non-positive rate.
-static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, int cmt,
-                                   double rOld, double tNow, double *yp,
-                                   double *InfusionRate) {
+// the rate a modeled rate infusion started by raw record `on` reads at the
+// data record at sorted position j; flags the error and returns 0 when it is
+// not positive
+static inline double modeledRereadRateAt(rx_solving_options_ind *ind, int j, int on, int cmt,
+                                         double *yp) {
   int oldIdx = ind->idx;
   ind->idx = j;
   double rNew = getRate(ind, ind->id, cmt, ind->dose[on],
@@ -520,13 +518,71 @@ static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, 
   ind->idx = oldIdx;
   if (!(rNew > 0)) {
     if (!(ind->err & rxErrRate0)) ind->err += rxErrRate0;
-    return -1;
+    return 0.0;
   }
-  if (rNew == rOld) return 0;
-  double tOff = ind->all_times[on + 1];
+  return rNew;
+}
+
+// the duration a modeled duration infusion started by raw record `on` reads at
+// the data record at sorted position j; flags the error and returns -1 when it
+// is NA or negative
+static inline double modeledRereadDurAt(rx_solving_options_ind *ind, int j, int on, int cmt,
+                                        double *yp) {
+  int oldIdx = ind->idx;
+  ind->idx = j;
+  double dNew = getDur(ind, ind->id, cmt, ind->dose[on],
+                       ind->timeThread[ind->ix[j]], yp);
+  ind->idx = oldIdx;
+  if (ISNA(dNew)) return -1.0;
+  if (dNew < 0) {
+    if (!(ind->err & rxErrDurNeg0)) ind->err += rxErrDurNeg0;
+    return -1.0;
+  }
+  return dNew;
+}
+
+// a running infusion into cmt at rate rOld, ending at *tOff with stop amount
+// *stopAmt, now runs at rNew from tNow, keeping the amount it has left
+static inline void modeledRereadRateApply(double rOld, double rNew, double tNow, int cmt,
+                                          double *tOff, double *stopAmt,
+                                          double *InfusionRate) {
   InfusionRate[cmt] += rNew - rOld;
-  ind->dose[on + 1] = -rNew;
-  ind->all_times[on + 1] = tNow + rOld*(tOff - tNow)/rNew;
+  *stopAmt = -rNew;
+  *tOff = tNow + rOld*(*tOff - tNow)/rNew;
+}
+
+// a running infusion into cmt at rate rOld, ending at *tOff with stop amount
+// *stopAmt, now ends at tEnd, delivering what is left evenly, or stops now,
+// delivering no more, when tEnd is not after tNow.  Returns 1 when moved.
+static inline int modeledRereadDurApply(double rOld, double tEnd, double tNow, int cmt,
+                                        double *tOff, double *stopAmt,
+                                        double *InfusionRate) {
+  if (isSameTime(tEnd, *tOff)) return 0;
+  if (tEnd < tNow || isSameTime(tEnd, tNow)) {
+    // the stop at tOff now removes nothing
+    InfusionRate[cmt] -= rOld;
+    *stopAmt = 0.0;
+    return 1;
+  }
+  double rNew = rOld*(*tOff - tNow)/(tEnd - tNow);
+  InfusionRate[cmt] += rNew - rOld;
+  *stopAmt = -rNew;
+  *tOff = tEnd;
+  return 1;
+}
+
+// re-reads the rate of the infusion started by raw
+// record `on` from the data record at sorted position j and moves its end so
+// the remaining amount is kept.  Returns 1 when moved, 0 when unchanged, -1 on
+// a non-positive rate.
+static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, int cmt,
+                                   double rOld, double tNow, double *yp,
+                                   double *InfusionRate) {
+  double rNew = modeledRereadRateAt(ind, j, on, cmt, yp);
+  if (rNew == 0.0) return -1;
+  if (rNew == rOld) return 0;
+  modeledRereadRateApply(rOld, rNew, tNow, cmt, &(ind->all_times[on + 1]),
+                         &(ind->dose[on + 1]), InfusionRate);
   return 1;
 }
 
@@ -537,30 +593,74 @@ static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, 
 static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, int cmt,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
-  int oldIdx = ind->idx;
-  ind->idx = j;
-  double dNew = getDur(ind, ind->id, cmt, ind->dose[on],
-                       ind->timeThread[ind->ix[j]], yp);
-  ind->idx = oldIdx;
-  if (ISNA(dNew)) return -1;
-  if (dNew < 0) {
-    if (!(ind->err & rxErrDurNeg0)) ind->err += rxErrDurNeg0;
-    return -1;
+  double dNew = modeledRereadDurAt(ind, j, on, cmt, yp);
+  if (dNew < 0) return -1;
+  return modeledRereadDurApply(rOld, ind->timeThread[on] + dNew, tNow, cmt,
+                               &(ind->all_times[on + 1]), &(ind->dose[on + 1]),
+                               InfusionRate);
+}
+
+// puts the pushed doses not yet handled ([idxExtra, extraDoseN)) back in time
+// order, as sortExtraDoses() does, after a re-read moved some of them.  Unlike
+// a full re-sort (extraSorted = 0) it keeps idxExtra, so a dose already
+// handled at the current time is not handled again.
+static inline void modeledResortExtraTail(rx_solving_options_ind *ind) {
+  if (!ind->extraSorted) return;  // a full sort is pending anyway
+  int *a = ind->extraDoseTimeIdx;
+  for (int k = ind->idxExtra + 1; k < ind->extraDoseN[0]; ++k) {
+    int v = a[k], m = k;
+    double tv = ind->extraDoseTime[v];
+    int ev = ind->extraDoseEvid[v];
+    while (m > ind->idxExtra) {
+      int u = a[m - 1];
+      double tu = ind->extraDoseTime[u];
+      int eu = ind->extraDoseEvid[u];
+      if (tu < tv || (tu == tv && (eu < ev || (eu == ev && u < v)))) break;
+      a[m] = u;
+      --m;
+    }
+    a[m] = v;
   }
-  double tOff = ind->all_times[on + 1];
-  double tEnd = ind->timeThread[on] + dNew;
-  if (isSameTime(tEnd, tOff)) return 0;
-  if (tEnd < tNow || isSameTime(tEnd, tNow)) {
-    // the stop at tOff now removes nothing
-    InfusionRate[cmt] -= rOld;
-    ind->dose[on + 1] = 0.0;
+}
+
+// re-reads the earlier infusion pushed as extra dose x to the rate or dur v
+// (the same stop as the one it is re-read from); returns 1 when it moved
+static inline int modeledRereadSSEarlierOne(rx_solving_options_ind *ind, int kind, int x,
+                                            double v, double d, double tNow, int cmt,
+                                            double *InfusionRate) {
+  double *tOff = &(ind->extraDoseTime[x]), *amt = &(ind->extraDoseDose[x]);
+  double rOld = -*amt;
+  if (!(rOld > 0) || *tOff < tNow || isSameTime(*tOff, tNow)) return 0;
+  if (kind == MODELED_RATE) {
+    if (v == rOld) return 0;
+    modeledRereadRateApply(rOld, v, tNow, cmt, tOff, amt, InfusionRate);
     return 1;
   }
-  double rNew = rOld*(tOff - tNow)/(tEnd - tNow);
-  InfusionRate[cmt] += rNew - rOld;
-  ind->dose[on + 1] = -rNew;
-  ind->all_times[on + 1] = tEnd;
-  return 1;
+  return modeledRereadDurApply(rOld, *tOff - d + v, tNow, cmt, tOff, amt, InfusionRate);
+}
+
+// re-reads the earlier infusions a steady-state modeled infusion longer than
+// ii started by raw record `on` (rate rOld) leaves running, whose stops
+// handleSS() pushed (ind->ssMdlX0 .. ssMdlX1), from the data record at sorted
+// position j, as modeledReread() reads `on` itself; call it before `on` is
+// re-read.  Every one lasts as long as `on` and reads the same rate() or dur()
+// at j (rxode2#2629).  Returns 1 when one moved.
+static inline int modeledRereadSSEarlier(rx_solving_options_ind *ind, int kind, int j, int on,
+                                         int cmt, double tNow, double *yp,
+                                         double *InfusionRate) {
+  if (ind->ssMdlX1 <= ind->ssMdlX0 || ind->ssMdlOn != on || j < 0) return 0;
+  // as long as `on` runs now
+  double d = ind->all_times[on + 1] - ind->timeThread[on];
+  double v = kind == MODELED_RATE ? modeledRereadRateAt(ind, j, on, cmt, yp) :
+    modeledRereadDurAt(ind, j, on, cmt, yp);
+  if (kind == MODELED_RATE ? v == 0.0 : v < 0) return 0;
+  int ret = 0;
+  for (int x = ind->ssMdlX0; x < ind->ssMdlX1 && x < ind->extraDoseN[0]; ++x) {
+    if (isIgnoredExtraDose(ind, x)) continue;
+    ret |= modeledRereadSSEarlierOne(ind, kind, x, v, d, tNow, cmt, InfusionRate);
+  }
+  if (ret) modeledResortExtraTail(ind);
+  return ret;
 }
 
 // re-reads the modeled infusion of the given kind from the data record at
@@ -660,6 +760,7 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
     double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
     if (rOld == 0.0) continue;
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
+    ret |= modeledRereadSSEarlier(ind, kind, j, on, cmt, tNow, yp, InfusionRate);
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
     if (moved < 0) return ret;
     ret |= moved;
