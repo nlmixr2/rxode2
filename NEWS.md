@@ -1540,6 +1540,8 @@
 
 ### Symbolic translation
 
+- `.rxSens(share = TRUE)` wrote `pi` in shared right-hand sides as an
+  undeclared model parameter; it now writes the constant `M_PI` (#2834).
 - `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
   as an operand: the mixed second derivative of `linCmt()` with
   `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of
