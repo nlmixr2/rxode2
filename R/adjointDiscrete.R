@@ -698,7 +698,7 @@
       # differentiate w.r.t. it.
       .gName <- "rx__gdlyATMP__"
       .modTxt <- deparse1(.rxSEresLang(.substDelay(.fullExpr, .dc, as.name(.gName))))
-      .dj <- symengine::D(symengine::S(.modTxt), symengine::S(.gName))
+      .dj <- symengine::D(.rxSEparse(.modTxt), symengine::Symbol(.gName))
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
       # one delay per (equation, state): the layout keeps one tau for each pair
       if (!identical(.tauMat[i, .j], "0") && !identical(.tauMat[i, .j], .tau)) {
@@ -1111,7 +1111,7 @@
               envir = .model,
               inherits = FALSE
             )
-            if (is.character(.d)) symengine::S(.d) else .d
+            if (is.character(.d)) .rxSEparse(.d) else .d
           }),
           .ns,
           .ns + .np
@@ -1220,7 +1220,7 @@
       next
     }
     .mod <- deparse1(.rxSEresLang(substDelay(.full, .dc, as.name(.gName))))
-    .d <- symengine::D(symengine::S(.mod), symengine::S(.gName))
+    .d <- symengine::D(.rxSEparse(.mod), symengine::Symbol(.gName))
     .d <- rxode2::rxFromSE(.d)
     if (identical(.d, "0")) {
       next
@@ -1584,7 +1584,7 @@
   vapply(
     hvp,
     function(.p) {
-      .ps <- symengine::S(.rxSEres(.p))
+      .ps <- symengine::Symbol(.rxSEres(.p))
       any(vapply(
         .ex,
         function(.e) {
@@ -1598,11 +1598,11 @@
   )
 }
 
-# symengine::S() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
+# .rxSEparse() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
 # for an unknown function (its derivative would be written as a finite difference by rxFromSE()): loggamma() is the
 # symengine one
 .rxSEfromRx <- function(x) {
-  symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+  .rxSEparse(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
 }
 
 #' Second-order block of the VJP companion
@@ -1640,7 +1640,7 @@
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
-  .sym <- lapply(.rxSEres(.vars), symengine::S)
+  .sym <- lapply(.rxSEres(.vars), symengine::Symbol)
   .symNm <- vapply(.sym, as.character, "")
   .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
@@ -1748,7 +1748,7 @@
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
     .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
     .v1 <- c(st, calcSens)
-    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    .s1 <- lapply(.rxSEres(.v1), symengine::Symbol)
     for (k in seq_along(.g1)) {
       for (u in seq_along(.v1)) {
         .d1se <- symengine::D(.g1[[k]], .s1[[u]])
