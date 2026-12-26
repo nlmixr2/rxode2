@@ -96,7 +96,7 @@ rxTest({
       d/dt(rx__sens_a_BY_ETA_1___) <- -2 * k * a * rx__sens_a_BY_ETA_1___
       d/dt(b) <- -b * a
     })
-    .j <- .rxJacStateModel(.m, full = TRUE)
+    .j <- .rxJacStateModel(.m)
     .df <- grep("^df\\(", strsplit(.j$code, "\n")[[1]], value = TRUE)
     .st <- rxModelVars(.m)$state
     for (.r in .st) {
@@ -120,7 +120,7 @@ rxTest({
       d/dt(a) <- rxJacSensState1
       d/dt(rx__sens_a_BY_ETA_1___) <- -rx__sens_a_BY_ETA_1___
     })
-    .j <- .rxJacStateModel(.m)
+    .j <- .rxJacStateModel(.m, full = TRUE)
     .df <- grep("^df\\(", strsplit(.j$code, "\n")[[1]], value = TRUE)
     expect_true("df(a)/dy(rx__sens_a_BY_ETA_1___)=0;" %in% .df)
     expect_true("df(rx__sens_a_BY_ETA_1___)/dy(rx__sens_a_BY_ETA_1___)=-1;" %in% .df)
