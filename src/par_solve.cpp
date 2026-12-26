@@ -6715,30 +6715,31 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
 
 // The cycles of a steady state run on the time since the dose, and the record of a lagged dose leaves them at ii - lag
 // of that clock.  So its doses do not move with alag() (rxEsLag()), and the sensitivities get one shift where the
-// cycles end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order
+// cycles end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order.  A classic
+// record (evid 110, 120) is instead moved as a whole with its lag, and its state is shifted at the time it lands
 struct esSSLagShift {
   rx_solving_options_ind *ind;
   int *neq;
   int rec, cmt;
   double tLag, ssTime;  // the record's time, where alag() is read, and that of its covariates
-  bool armed;
-  esSSLagShift(rx_solving_options_ind *i, int *n, int r, double t, double xp) :
-    ind(i), neq(n), rec(r), cmt(i->cmt), tLag(t), ssTime(xp),
+  bool lagged, armed;
+  esSSLagShift(rx_solving_options_ind *i, int *n, int r, double t, double xp, bool lg) :
+    ind(i), neq(n), rec(r), cmt(i->cmt), tLag(t), ssTime(xp), lagged(lg),
     armed(_esOn() && dLagEs != NULL && _rxEsNParam > 0 && _esDense(n[0]) && cmt >= 0 && cmt < _rxEsNState) {
     _rxEsSSLag = armed;
   }
   ~esSSLagShift() { _rxEsSSLag = 0; }
-  // yp is the state the cycles left at `clock`, and IR the rates there
+  // yp is the state the cycles left at `clock` of theirs, and IR the rates there
   void apply(double *yp, double *IR, double clock) {
     if (!armed) return;
     armed = false;
-    _rxEsSSLag = 2;
+    _rxEsSSLag = lagged ? 2 : 0;
     int idx = ind->idx;
     double tlast = ind->tlast, tlastS = ind->tlastS[cmt], time = ind->ssTime;
     ind->idx = rec;
-    ind->tlast = ind->tlastS[cmt] = ind->curShift;  // as solveSSCycle()
+    if (lagged) ind->tlast = ind->tlastS[cmt] = ind->curShift;  // as solveSSCycle()
     ind->ssTime = ssTime;
-    _esOnYTotal(neq[1], clock, tLag, yp, IR, cmt, neq[0], ind, -1.0);
+    _esOnYTotal(neq[1], lagged ? clock : tLag, tLag, yp, IR, cmt, neq[0], ind, -1.0);
     ind->idx = idx;
     ind->tlast = tlast;
     ind->tlastS[cmt] = tlastS;
@@ -7293,7 +7294,7 @@ void handleSS(int *neq,
     bool keepStop = false;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     esSSLagScope esLagT(ind, extraN0);
-    esSSLagShift lagShift(ind, neq, *i, xout, xp);
+    esSSLagShift lagShift(ind, neq, *i, xout, xp, isSsLag);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
       // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)

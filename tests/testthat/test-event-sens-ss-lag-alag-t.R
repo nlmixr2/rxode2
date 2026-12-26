@@ -191,6 +191,28 @@ rxTest({
     }
   })
 
+  test_that("lag column of a classic steady-state record that lands as a whole when the equations read t", {
+    .p <- c(tcl = -1, tlag = -0.7)
+    .body <- paste0(.rhs, "\nalag(central) <- exp(tlag)")
+    .m0 <- rxode2(.body)
+    .m1 <- rxode2(.body, calcSens = names(.p))
+    for (.evid in c(110, 120)) {
+      .e <- data.frame(
+        time = c(0, 3, 4, 6, 8, 12),
+        evid = c(101, .evid, 0, 0, 0, 0),
+        amt = c(30, 40, 0, 0, 0, 0),
+        ii = c(0, 5, 0, 0, 0, 0),
+        cmt = "central"
+      )
+      .r <- .fd(.m0, .p, .e, "tlag", "central")
+      expect_lt(
+        max(abs(.solve(.m1, .p, .e)$rx__sens_central_BY_tlag__ - .r)) / max(abs(.r)),
+        1e-6,
+        label = paste("evid", .evid)
+      )
+    }
+  })
+
   test_that("second and third order lag columns of a steady-state dose (rxode2#3104)", {
     .p <- c(tcl = -1, tlag = -0.7)
     .cs <- names(.p)

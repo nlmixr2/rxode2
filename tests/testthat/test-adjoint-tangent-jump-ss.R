@@ -156,8 +156,8 @@ rxTest({
         ssRtol = 1e-13,
         maxSS = 20000L
       )
-      expect_equal(as.integer(.r$ok), 1L, info = .s)
-      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = .s)
+      expect_equal(as.integer(.r$ok), 1L, info = paste("ss", .s))
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = paste("ss", .s))
     }
   })
 
