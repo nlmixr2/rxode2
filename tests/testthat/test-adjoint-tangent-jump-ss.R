@@ -250,4 +250,30 @@ rxTest({
     expect_equal(as.integer(.r$ok), 1L)
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
   })
+
+  test_that("a lagged dose switches a compartment on whose right-hand side is zero there", {
+    # (the jump of the state is zero with th = 0, those of its tangents are not)
+    .b <- "k <- 0.3 * exp(eta.cl)
+      d/dt(cent) <- th + eta.b - k * cent
+      f(cent) <- exp(tF)
+      alag(cent) <- exp(tlag + eta.lag)"
+    .p <- c(th = 0, tF = -0.1, tlag = -0.6, eta.cl = 0.1, eta.b = 0, eta.lag = 0.1)
+    .d <- c("eta.b", "eta.lag", "eta.cl")
+    for (.x in list(list(), list(rate = 40), list(dur = 2))) {
+      .e <- do.call(et, c(list(time = 1.5, amt = 100, cmt = "cent"), .x)) |>
+        et(time = 1, evid = 2, cmt = "-cent")
+      .r <- .tjBoth(
+        .b,
+        .d,
+        c("th", "tlag", "tF", .d),
+        .tjEv(.e),
+        p = .p,
+        fd = TRUE,
+        me = c(.tjM, "ros4s", "radauiia5s")
+      )
+      expect_equal(as.integer(.r$ok), 1L)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-7)
+      expect_lt(.tjErr(.r$ref, .r$fd), 1e-7)
+    }
+  })
 })
