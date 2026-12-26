@@ -2175,6 +2175,10 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- With `tieOrder = "evid"`, a co-timed `ss = 1` dose now cancels the lagged
+  arrival of an `ss = 2` bolus (or `dur() = 0` dose) given at the same time,
+  as `tieOrder = "data"` and infusions already did; that arrival was left on
+  top of the `ss = 1` regimen (#2726).
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated
