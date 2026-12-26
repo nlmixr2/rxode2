@@ -14,7 +14,7 @@ struct rk4sPairs : rxAdjPairs {
   int npr = 0;
   size_t nH = 0;
   virtual void start(rk4sTanEng &E) = 0;                              // the terms of the list
-  virtual const char *why() const = 0;                                // why there are none (NULL)
+  virtual void finish(double *row) = 0;                               // the end of a sweep
   virtual void reverse(rk4sTanEng &E, int i, double t, const std::vector<double> &y) = 0;   // entry i, before the list
   virtual void feed(std::vector<double> &lam) const = 0;              // ... and after it
   virtual void close(int q, int k, double *row) const = 0;            // the infusion q
@@ -46,6 +46,7 @@ struct rk4sTanEng : rk4sTan {
   bool left = false;                // (see leave())
   rxAdjRecList jl;
   rxAdjRecCtx cx;
+  rxAdjTanRecs tan;                 // (with pair rows)
   std::vector<Rec> rec, pushed;     // per entry of the list (jl.R); during the solve the pushed doses apart
   rxAdjLog hits;                    // the doses and resets the solve applied
   std::unique_ptr<rxAdjLog::On> log;
@@ -171,6 +172,15 @@ struct rk4sTanEng : rk4sTan {
       l = i;
     }
   }
+  // the records of the tangents themselves
+  void ownRecs() {
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      const int ev = getEvid(ind, ind->ix[i]);
+      int wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+      if (!isDose(ev) || !jl.skips(c) || c >= nBase || rec[i].y.empty()) continue;
+      tan.i.push_back(i); tan.y.push_back(rec[i].y[c]);
+    }
+  }
   // the end of the solve, of nStep steps: makes the list.  Returns why the subject cannot be served (NULL: it can)
   const char *finish(size_t nStep, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus) {
     log.reset();
@@ -182,7 +192,7 @@ struct rk4sTanEng : rk4sTan {
     entries();
     if (pairs != NULL) {
       pairs->start(*this); jl.pairs = pairs.get();
-      if (pairs->why() != NULL) return pairs->why();
+      ownRecs();
     }
     for (int i : jl.order)   // (after the last one that was applied at a time)
       if (jl.winOk && rec[i].last == i && !rec[i].ia.empty() && !jl.ratesAt(jl.R[i].seq + 1, rec[i].ia))
@@ -256,11 +266,7 @@ struct rk4sTanEng : rk4sTan {
     const bool pr = pairs != NULL && pairs->on(i);
     if (pr) pairs->reverse(*this, i, t, y);
     jl.reverse(*this, i, t, y);
-    if (!pr) return;
-    pairs->feed(*lam);
-    if (pairs->why() == NULL) return;   // (found at the states of this record)
-    rxSolveWarnPush(ind->id, "second-order adjoint rows not formed: %s", pairs->why());
-    std::fill_n(muP + np, pairs->npr, R_NaN);
+    if (pr) pairs->feed(*lam);
   }
   // ---- the pair rows of the steps ----
   const rksTableau &tableau(const rk4s_rec &r, size_t n) {
@@ -280,7 +286,7 @@ struct rk4sTanEng : rk4sTan {
     if (Hr != &r || (all ? Ht.empty() || Ht[0] != r.t0[0] || Hk.size() != N * s || HrN != r.nStep() : HrN != n)) {
       Hk.clear(); Hr = &r; HrN = all ? r.nStep() : n; rxMemAssign(adjointSweep, Ht, 1, r.t0[0]);
     }
-    if (Hk.size() <= at) Hk.resize(std::max(N * s, at + 1));
+    if (Hk.size() <= at) rxMemResize(adjointSweep, Hk, std::max(N * s, at + 1));
     if (Hk[at].empty()) {
       const double *H = pairs->eval(t, y);
       rxMemAssign(adjointSweep, Hk[at], H, H + pairs->nH);
@@ -379,6 +385,7 @@ struct rk4sTanEng : rk4sTan {
     if (q == slot.size()) return;
     jl.set0 = 0; jl.close((int)q, mu.data());
     for (int l : jl.live) if (pairs != NULL && !jl.W[l].per) pairs->close(l, (int)q, mu.data() + np);
+    if (pairs != NULL) pairs->finish(mu.data() + np);
     slot[q] = NULL;
   }
 
@@ -393,7 +400,7 @@ struct rk4sTanEng : rk4sTan {
   void addX(const double *d) { for (int j = 0; j < jl.L.ns; ++j) (*lam)[j] += d[j]; }
   void before(int i, std::vector<double> &y) const { y = pe != NULL ? pe->y : rec[i].y; }
   void after(int i, std::vector<double> &y) const { y = rec[rec[i].last].z; }
-  static bool preTan(int, bool, const std::vector<double> &) { return true; }   // (no records of their own)
+  const rxAdjTanRecs *tanRecs() const { return pe != NULL ? NULL : &tan; }
   bool isOff(int i, int s, bool post) const {
     if (pe == NULL) return cx.off(post ? rec[i].post : rec[i].pre, of(s));
     const double *on = adjSsOnAt(perR->ssIdx);

@@ -196,4 +196,72 @@ rxTest({
     expect_true(is.finite(.r[[1]]$grad))
     .none(.r[[2]])
   })
+
+  test_that("the gradient of a record before one that has no pair rows", {
+    .F <- "f(depot) = exp(0.5*eka)"
+    # (the pair rows end at the two multiplies at 5; both feed the costates of the model states)
+    .d2 <- .rows(c(0, 2, 5, 5), c(1, 6, 6, 6), c(100, 0.5, 0.7, 0.6), "depot")
+    .r <- .go(.mk(.F), .F, .z2, list(.d2), list(.z1, "rx_as_depot_eka_ecl"))[[1]]
+    expect_true(all(is.na(.r[[1]]$pair[[1]])))
+    expect_equal(.r[[1]]$grad, .r[[1]]$fd, tolerance = 1e-5)
+    # a costate on a second-order tangent: what it gives the others is not formed
+    .none(.r[[2]])
+  })
+
+  test_that("a set without a pair row leaves the others theirs (every state a base state)", {
+    .F <- "f(depot) = exp(0.5*eka)"
+    .M <- .mk(.F)
+    .mx <- rxode2(.text2(.F))
+    .x <- .rxAdjointExpand(
+      .text2(.F),
+      character(0),
+      slots = FALSE,
+      jac = FALSE,
+      hvp = .eta,
+      outputs = c(o1 = "central"),
+      hess = TRUE
+    )
+    .jac <- c(list(model = .rxAdjointVjpModel(.mx, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
+    .tan <- t(vapply(
+      .eta,
+      function(.d) match(vapply(.z2, .tn, "", .d = .d, z = .z2), .z2, nomatch = 0L) - 1L,
+      integer(length(.z2))
+    ))
+    .one <- function(.s) list(outer(rep(1, length(.obs)), as.numeric(.z2 == .s)))
+    .a <- .one("rx_as_depot_eka_ecl")
+    .b <- .one("central")
+    .s <- .fwd(.M$fw, .p, .withObs(.d1))
+    .ref <- vapply(
+      list(c("eka", "eka"), c("eka", "ecl"), c("ecl", "ecl")),
+      function(.ab) sum(.s[[.sn("central", .ab[1], .ab[2])]]),
+      0
+    )
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .pair <- function(passes) {
+        suppressWarnings(.rxAdjointSeeded(
+          .mx,
+          .p,
+          .withObs(.jumps(.M, .F, .d1, .z2)),
+          NULL,
+          0L,
+          method = .m,
+          atol = 1e-11,
+          rtol = 1e-11,
+          passes = passes,
+          jac = .jac,
+          pairs = list(
+            tan = .tan,
+            par = seq_along(.eta) - 1L,
+            all = TRUE,
+            outSeed = lapply(passes, lapply, function(.q) list(matrix(0, length(.obs), 1)))
+          ),
+          allBase = TRUE
+        ))$pairK
+      }
+      .r <- .pair(list(list(.a, .b)))[[1]]
+      expect_true(all(is.na(.r[[1]])))
+      expect_equal(as.vector(.r[[2]]), .ref, tolerance = 1e-7)
+      expect_equal(as.vector(.pair(list(list(.a), list(.b)))[[2]][[1]]), .ref, tolerance = 1e-7)
+    }
+  })
 })

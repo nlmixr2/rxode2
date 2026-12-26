@@ -9232,7 +9232,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     if (!localBadSolve){
       ind->idx = i;
       // (the reversal's pair rows of a moving event time read the state before the event)
-      if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0], i);
+      lsAdjPreEvent(xout, yp, neq[0], i);
       const int _lsRaw = ind->ix[i];   // (the record, for lsAdjPostEvent())
       const double _lsIi = getIi(ind, ind->ix[i]);   // (this record's interval, for the snapshot of an ss = 2 bolus)
       const double _lsAmt = getDose(ind, ind->ix[i]);   // (and its amount and compartment: the snapshot's regimen)

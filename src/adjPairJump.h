@@ -34,6 +34,10 @@ struct rxAdjJet {
     return true;
   }
   bool same(const rxAdjJet &A) const { return g == A.g && H == A.H && T == A.T; }
+  bool finite() const {
+    for (const std::vector<double> *x : {&g, &H, &T}) for (double d : *x) if (!R_FINITE(d)) return false;
+    return R_FINITE(v);
+  }
   rxAdjJet &add(double sc, const rxAdjJet &A) {
     v += sc * A.v;
     for (size_t i = 0; i < g.size(); ++i) g[i] += sc * A.g[i];
@@ -73,6 +77,56 @@ struct rxAdjJet {
   }
 };
 
+// The state that each of the nBase states of the solve is a tangent of, first or second order (itself: of none).  A
+// compartment that is switched off holds its tangents too
+template <class Pr> std::vector<int> rxAdjPairOwner(const Pr &pr, int nBase) {
+  std::vector<int> of;
+  for (int i = 0; i < nBase; ++i) of.push_back(i);
+  for (int q = 0; q < pr.nDir * pr.nB; ++q) if (pr.tan[q] >= 0) of[pr.tan[q]] = q % pr.nB;
+  for (int i = 0; i < nBase; ++i) of[i] = of[of[i]];
+  return of;
+}
+
+// y: the state before the record rec of c; the tangents of c (own: the state each belongs to) in it become those before
+// their part of it, the first multiply record of each at that time.  false: that cannot be told, or (moves: a direction
+// moves the time of rec) all tangents have a part, whose terms are not formed
+struct rxAdjPreTan {
+  rx_solving_options_ind *ind; const rxAdjTanRecs &T; const int rec;
+  int cmt = -1, whI = 0;   // of the last same()
+  // record i is a dose at the time of rec
+  bool same(int i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || fabs(ind->timeThread[ind->ix[i]] - ind->timeThread[ind->ix[rec]]) > 1e-8) return false;
+    int wh, wh100, wh0;
+    getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+    return true;
+  }
+  bool maps(int i) { return same(i) && (whI == EVIDF_MULT || whI == EVIDF_REPLACE); }
+  bool first(int c) {
+    for (int i = 0; i < rec; ++i) if (maps(i) && cmt == c) return false;
+    return true;
+  }
+  bool any() { return std::any_of(T.i.begin(), T.i.end(), [&](int i) { return same(i); }); }
+  // the tangent v
+  bool one(int v, bool ok, double &y) {
+    bool moved = false;
+    for (size_t q = 0; q < T.i.size(); ++q) {
+      if (!same(T.i[q]) || cmt != v) continue;
+      if (maps(T.i[q])) { y = T.y[q]; return ok; }
+      moved = moved || T.i[q] < rec;
+    }
+    return !moved;
+  }
+  bool operator()(int c, const std::vector<int> &own, bool moves, std::vector<double> &y) {
+    if (T.i.empty() || rec < 0 || rec >= ind->n_all_times) return true;
+    if (moves) return !any();
+    const bool ok = first(c);
+    for (int v = 0; v < (int)std::min(own.size(), y.size()); ++v)
+      if (v != c && own[own[v]] == c && !one(v, ok, y[v])) return false;
+    return true;
+  }
+};
+
 // Pr: the tables of the pairs (lsAdjPr: nB base states, nDir directions, tan[d nB + v] the solve's state that holds the
 // tangent of v along d, h2 the rows of the companion's second derivatives, eM those of the modifiers).
 // A right-hand side that reads the time adds f_t to z'' and the derivatives along (state, time) to f_ab.
@@ -80,7 +134,7 @@ struct rxAdjJet {
 //   hess(t, y, J, H, post)  the companion's Jacobian and second-derivative entries at (t, y), just before / after it
 //   mods(i, tLand, t, h)  its second-derivative entries at time t with record i current, the state where it lands and
 //                      the dose history h (NULL: the one after it)
-//   preTan(i, moves, y)  the tangents in y, the state before record i, before their own records of it (false: unknown)
+//   tanRecs()          the tangents' own records (NULL: none)
 //   lagMods(i)         ... as the solve read alag() for record i (NULL: it did not)
 //   row(k)             the pair row of set k; addZ(d) adds d (nSet x nB) to the costates of the base states
 template <class Pr> struct rxAdjPairRule : rxAdjPairs {
@@ -95,7 +149,9 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   struct Term { bool on = false, mult = false; int c = -1; rxAdjJet tau, m, B; };
   std::vector<Term> R;           // per entry of the list
   std::vector<rxAdjJet> W;       // per infusion: its rate
-  const char *bad = NULL;        // why there are no pair rows
+  const char *none = NULL;       // why the subject has no pair rows (read())
+  const char *bad = NULL;        // ... or those of the sweep that reverses this record have none
+  const char *said = NULL;       // the last one that was warned of
   rxAdjPairRule(const Pr &p, rxAdjRecList &l, const std::vector<int> &par_) : pr(p), jl(l), par(par_) {}
 
   int tan(int d, int v) const { return v >= 0 && v < nb ? pr.tan[(size_t)d * nb + v] : -1; }
@@ -161,6 +217,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   static std::vector<double> moved(const std::vector<double> &h, const std::vector<int> &at, int nc, double d) {
     std::vector<double> g(h);
     for (int q : at) {
+      if (q < 4) { g[q] = h[q] + d; continue; }
       const int any = q < 4 + nc ? 0 : 1;   // (the time of the last dose, of the first one)
       if (h[any] == h[q]) g[any] = h[any] + d;
       g[q] = h[q] + d;
@@ -168,6 +225,19 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return g;
   }
   static constexpr double clockStep = 4e-3;
+  // the step for the times `at`, read at t: well inside what is left to t, where sqrt(tad()) has a singularity
+  static double stepOf(const std::vector<double> &h, const std::vector<int> &at, double t) {
+    double d = clockStep;
+    for (int q : at) if (fabs(t - h[q]) > 1e-9) d = std::min(d, std::max(fabs(t - h[q]) / 40.0, clockStep / 8.0));
+    return d;
+  }
+  // the lag jet of the dose into c that set the time tl (0: that of record none)
+  template <class E> rxAdjJet lagAt(E &eng, int c, double tl, int none) {
+    const int j = jl.setBy(c, tl);
+    if (jl.still(c, tl) || (j >= 0 && j == none)) return rxAdjJet(n, 0.0);
+    if (j < 0) bad = "a dosing modifier that reads the time of a dose without a record";
+    return lagOf(eng, j, c);
+  }
   // value(): the modifier, of record i, with the history on the subject; own: the times that this record set stand
   // still (its steady state reads f() at the record, right after its own doses)
   template <class E, class V>
@@ -186,14 +256,19 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       });
       return v;
     };
+    const double v0 = at(h);
+    auto reads = [&](const std::vector<int> &q) {   // (both sides: it can be at an extremum or at a kink)
+      return at(moved(h, q, nc, clockStep)) != v0 || at(moved(h, q, nc, -clockStep)) != v0; };
+    std::vector<rxAdjJet> last[2];   // of the dose that is the last, the first of all
     for (int q = 4; q < 4 + 2 * nc; ++q) {
       const int c = (q - 4) % nc;
       if (c >= nb || !R_FINITE(h[q])) continue;
-      if (at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
-      const int j = jl.setBy(c, h[q]);
-      const bool still = jl.still(c, h[q]);
-      const rxAdjJet M = still || (own && j == i) ? rxAdjJet(n, 0.0) : lagOf(eng, j, c);
-      if (j < 0 && !still) bad = "a dosing modifier that reads the time of a dose without a record";
+      if (!reads({q})) continue;
+      const rxAdjJet M = lagAt(eng, c, h[q], own ? i : -1);
+      const int any = (q - 4) / nc;
+      if (h[any] == h[q]) last[any].push_back(M);
+      if (h[any] == h[q] && !last[any][0].same(M) && reads({any}))
+        bad = "a dosing modifier that reads the time of the last or first dose, where two doses land that move apart";
       if (M.same(L)) continue;
       auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });
       if (k == K.end()) { K.push_back({M, {}}); k = K.end() - 1; }
@@ -204,19 +279,21 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // rows(h): the jet of a modifier with the history h, which moves with L; the times K[k ..] move with their own lags
   // (central differences of its rows, of order 6: it is an expression, not a solve)
   template <class Fn>
-  rxAdjJet clocked(Fn &&rows, const std::vector<Clock> &K, size_t k, const std::vector<double> &h, const rxAdjJet &L) {
+  rxAdjJet clocked(Fn &&rows, const std::vector<Clock> &K, size_t k, const std::vector<double> &h, const rxAdjJet &L,
+                   double t) {
     if (k == K.size()) return rows(h);
     static const double w[3][4] = {{0.0, 45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0},
       {-490.0 / 180.0, 270.0 / 180.0, -27.0 / 180.0, 2.0 / 180.0}, {0.0, -13.0 / 8.0, 1.0, -1.0 / 8.0}};
     const int nc = lsAdjNc(jl.ind, jl.op);
-    const rxAdjJet F = clocked(rows, K, k + 1, h, L);
+    const double step = stepOf(h, K[k].at, t);
+    const rxAdjJet F = clocked(rows, K, k + 1, h, L, t);
     rxAdjJet r[3] = {F.times(0.0), F.times(w[1][0]), F.times(0.0)};
     for (int m = 1; m <= 3; ++m) for (double s : {1.0, -1.0}) {
-      const rxAdjJet G = clocked(rows, K, k + 1, moved(h, K[k].at, nc, s * m * clockStep), L);
+      const rxAdjJet G = clocked(rows, K, k + 1, moved(h, K[k].at, nc, s * m * step), L, t);
       r[0].add(s * w[0][m], G); r[1].add(w[1][m], G); r[2].add(s * w[2][m], G);
     }
     double u = 1.0;
-    for (rxAdjJet &x : r) { u /= clockStep; x = x.times(u); }
+    for (rxAdjJet &x : r) { u /= step; x = x.times(u); }
     return along(F, r, rxAdjJet(K[k].L).add(-1.0, L));
   }
   // f() of the dose of record i into c that lands at tLand (land: it is read there), read at t with the history hist,
@@ -229,8 +306,11 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     const std::vector<Clock> K = clocks(eng, i, hist, ref, [&] {
       return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); }, own);
     const std::vector<double> h(h0, h0 + lsAdjDoseLen(lsAdjNc(jl.ind, jl.op)));
-    return clocked([&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
-                   K, 0, h, ref);
+    const rxAdjJet F = clocked(
+      [&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
+      K, 0, h, ref, t);
+    if (!F.finite()) bad = "an f() that has no derivative in the time of a dose just before it";
+    return F;
   }
   // the rate of an infusion of the list and its duration
   template <class E> void window(E &eng, const rxAdjTanWin &w, rxAdjJet &Rt, rxAdjJet &D) {
@@ -258,9 +338,13 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   }
   // before the list reads its own rows: it adds up the quadratures of the infusions with `more`
   template <class E> void read(E &eng) {
+    rows(eng);
+    none = bad;
+  }
+  template <class E> void rows(E &eng) {
     layout();
     for (const rxAdjTanWin &w : jl.W) W.push_back(rxAdjJet(n, w.R));
-    if (pr.eM[4] == pr.eM[0]) { R.resize(jl.R.size()); return; }   // (no modifier)
+    if (pr.eM[4] == pr.eM[0]) { rxMemResize(adjointSweep, R, jl.R.size()); return; }   // (no modifier)
     std::vector<rxAdjJet> D(jl.W.size());
     for (size_t q = 0; q < jl.W.size(); ++q) if (jl.W[q].c < nb) {
       rxAdjTanWin &w = jl.W[q];
@@ -318,7 +402,9 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     std::vector<double> F, J, H, z1, z2, P, f2;   // rates; companion; F_a (nd x nb), z'', P_ab and f_ab (nb x npr)
     std::vector<char> off;
   } sd[2];
-  bool seeded = false;           // reverse() met a costate on a tangent that the record moves
+  // per set, whether reverse() met a costate on a tangent that the record moves (2: whose part of the others' is not
+  // formed)
+  std::vector<char> seeded;
   std::vector<double> U, Y, WV, Q, g0, g1, y0, y1, dz;
   // fn(q, k): the infusions q that run before (post = 0) or after entry i, k of each
   template <class Fn> void running(int i, int post, Fn &&fn) const {
@@ -531,40 +617,56 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     forward(i, off, row, y0, -1.0);
   }
   template <class E> void reverse(E &eng, int i, double t, const std::vector<double> &y) {
-    y1 = y; y0 = y; eng.before(i, y0);
+    y1 = y; y0 = y; eng.before(i, y0); bad = none;
     jl.landed = jl.R[i].shift < 0;
     if (jl.adds(i)) sides(eng, i, t);
-    else if (jl.R[i].shift == 0 && (R[i].mult || moves(i)) && !eng.preTan(i, moves(i), y0))
+    else if (jl.R[i].shift == 0 && (R[i].mult || moves(i)) && !preTan(eng.tanRecs(), i, y0))
       bad = "a record of a state whose tangents have records of their own at that time";
     jump(eng, i, t, y0, y1);
     rxMemAssign(adjointSweep, dz, (size_t)eng.nSet * nb, 0.0);
-    seeded = false;
-    for (int k = 0; k < eng.nSet; ++k) {
-      double *row = eng.row(k);
-      for (int v = 0; row != NULL && v < nb; ++v) {
-        const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
-        if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
-      }
-      deep(eng, i, k);
-      for (const Tan &u : tans) feedOf(eng, R[i], u, eng.val(k, u.m), &dz[(size_t)k * nb]);
+    rxMemAssign(adjointSweep, seeded, eng.nSet, 0);
+    for (int k = 0; k < eng.nSet; ++k) reverseSet(eng, i, k);
+  }
+  template <class E> void reverseSet(E &eng, int i, int k) {
+    double *row = eng.row(k);
+    for (int v = 0; row != NULL && v < nb; ++v) {
+      const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
+      if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
     }
+    for (const Tan &u : tans) if (feedOf(eng, R[i], u, eng.val(k, u.m), &dz[(size_t)k * nb])) seeded[k] = 1;
+    if (deep(eng, i, k)) seeded[k] = 2;
+    fail(bad != NULL || seeded[k] < 2 ? bad :
+         "a costate on a second-order tangent of a dose that a direction moves", row);
   }
-  // a costate of set k on the tangent of a tangent that entry i moves: its terms have fourth derivatives
-  template <class E> void deep(E &eng, int i, int k) {
-    for (const Tan &u : tans) if (own[u.v] != u.v && (own[u.v] == R[i].c || moves(i)) && eng.val(k, u.m) != 0.0)
-      bad = "a costate on a second-order tangent of a dose that a direction moves";
+  // no pair row for this reason (NULL: there is one)
+  void fail(const char *why, double *row) {
+    if (why == NULL || row == NULL) return;
+    if (why != said) rxSolveWarnPush(jl.ind->id, "second-order adjoint rows not formed: %s", why);
+    said = why;
+    std::fill_n(row, npr, NA_REAL);
   }
-  // what the costate z of the tangent u gives those of x (d: a set's part of dz)
-  template <class E> void feedOf(E &eng, const Term &x, const Tan &u, double z, double *d) {
+  // the end of a sweep: the pair row of a subject that has none
+  void finish(double *row) { fail(none, row); }
+  // y, the state before record i: its tangents become those before their own part of the record
+  bool preTan(const rxAdjTanRecs *T, int i, std::vector<double> &y) const {
+    return T == NULL || rxAdjPreTan{jl.ind, *T, jl.srcOf(i)}(R[i].c, own, moves(i), y);
+  }
+  // whether set k has a costate on the tangent of a tangent that entry i moves: its terms have fourth derivatives
+  template <class E> bool deep(E &eng, int i, int k) const {
+    return std::any_of(tans.begin(), tans.end(), [&](const Tan &u) {
+      return own[u.v] != u.v && (own[u.v] == R[i].c || moves(i)) && eng.val(k, u.m) != 0.0; });
+  }
+  // what the costate z of the tangent u gives those of x (d: a set's part of dz); false: nothing
+  template <class E> bool feedOf(E &eng, const Term &x, const Tan &u, double z, double *d) {
     const bool at = u.v == x.c;
     const double w = z * g(x.tau, u.l), gv = at ? x.m.v : 1.0;
-    if (z == 0.0 || (!at && x.tau.flat())) return;
-    seeded = true;
+    if (z == 0.0 || (!at && x.tau.flat())) return false;
     if (at) d[x.c] += z * g(x.m, u.l);
-    if (w == 0.0) return;
+    if (w == 0.0) return true;
     if (!sd[0].off[u.v]) eng.eachJ(sd[0].J, u.v, [&](int j, double q) { if (j < nb) d[j] += w * gv * q; });
     if (!sd[1].off[u.v]) eng.eachJ(sd[1].J, u.v, [&](int j, double q) {
       if (j < nb) d[j] -= w * q * (j == x.c ? x.m.v : 1.0); });
+    return true;
   }
   bool moves(int i) const { return !R[i].tau.flat(); }   // a direction moves its time
   bool feeds() const { return std::any_of(dz.begin(), dz.end(), [](double d) { return d != 0.0; }); }

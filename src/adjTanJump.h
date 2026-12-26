@@ -45,9 +45,9 @@
 //         records at its time.  f(i, post, t, y, out): the right-hand side of z with the input rates from before record
 //         i and the on flags and dose history in force just before / after (post) it.  isOff(i, s, post): state s is
 //         switched off then.
-//         jac(t, y, J, post) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
-//         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
-//         record (NULL: no such block).  tab(i, tLand, t, h, rhs): all blocks (as lhs) at time t, with
+//         jac(t, y, J, post) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else
+//         the parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for
+//         the record (NULL: no such block).  tab(i, tLand, t, h, rhs): all blocks (as lhs) at time t, with
 // record i current, the state it lands on at tLand and the dose history h (NULL: the one after it).
 // tabAt(t, y, post): the same at (t, y), as record i of the last tab()
 // or
@@ -393,6 +393,9 @@ struct rxAdjPer {
   }
 };
 
+// The tangents as plain states with records of their own, which the event table may sort before the record of their
+// compartment: per such record its position and the tangent before it
+struct rxAdjTanRecs { std::vector<int> i; std::vector<double> y; };
 // The second-order rows of the entries (rxAdjPairRule), as the forward pass over an interval needs them
 struct rxAdjPairs {
   typedef std::function<bool(int)> Off;                                            // state s is switched off

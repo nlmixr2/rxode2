@@ -620,6 +620,11 @@ struct rk4sPairCtx {
   // all: the engine's runSets fills a pair row for every set of a pass the callback marks with pairSet = -2
   // (row then holds K rows, output terms included); oseed: that pass's output seeds (K x nObs x nOut)
   bool all = false; const double *oseed = NULL;
+  const int *setOf = NULL;   // the set of the pass that each set of the sweep is (NULL: they are the same)
+  // those of set k of the sweep at observation o
+  const double *seeds(int k, int o, size_t nObs, int nOut) const {
+    return oseed + ((setOf != NULL ? setOf[k] : k) * nObs + o) * nOut;
+  }
   std::function<void(const double *, double *)> outPairs;
 };
 // Seeded: every term is linear in the costate, so one sweep sums the observations'
@@ -834,11 +839,12 @@ static bool rk4sSeedKPass(int K, int pkSet, int pairSet, rk4sPairCtx *pc, int nO
   const size_t len = cv.size(), np = g.size();
   for (int k = 0; k < K; ++k) {
     rk4sSeedKPairRow(pc, k == pkSet, k != pairSet, nOut, prow, porow, oseed);
+    if (pc != NULL) pc->setOf = &k;
     std::copy(cover.begin() + (size_t)k * len, cover.begin() + (size_t)(k + 1) * len, cv.begin());
     runSet(obsI, cv, g);
     std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
   }
-  if (pc != NULL) { pc->row = NULL; pc->lean = false; }
+  if (pc != NULL) { pc->row = NULL; pc->lean = false; pc->setOf = NULL; }
   return pkSet >= 0 && pkSet < K;
 }
 // K-set driver without delay(): the set that carries the pairs (pkSet, -1: none) runs alone
@@ -853,6 +859,7 @@ static bool rk4sSeedKPassMerged(int K, int pkSet, int pairSet, rk4sPairCtx *pc, 
   const bool havePair = pkSet >= 0 && pkSet < K;
   if (havePair) {
     rk4sSeedKPairRow(pc, true, pkSet != pairSet, nOut, prow, porow, oseed);
+    if (pc != NULL) pc->setOf = &pkSet;
     std::copy(cover.begin() + (size_t)pkSet * len, cover.begin() + (size_t)(pkSet + 1) * len, cv.begin());
     runSet(obsI, cv, g);
     std::copy(g.begin(), g.end(), grad.begin() + (size_t)pkSet * np);
@@ -865,14 +872,14 @@ static bool rk4sSeedKPassMerged(int K, int pkSet, int pairSet, rk4sPairCtx *pc, 
     cvs.push_back(cover.data() + (size_t)k * len);
   }
   if (!rest.empty()) {
-    if (pc != NULL) { pc->row = NULL; pc->lean = true; }
+    if (pc != NULL) { pc->row = NULL; pc->lean = true; pc->setOf = rest.data(); }
     std::vector<double> gs(rest.size() * np);
     runSets(obsI, cvs, gs.data());
     for (size_t r = 0; r < rest.size(); ++r) {
       std::copy(gs.begin() + r * np, gs.begin() + (r + 1) * np, grad.begin() + (size_t)rest[r] * np);
     }
   }
-  if (pc != NULL) { pc->row = NULL; pc->lean = false; }
+  if (pc != NULL) { pc->row = NULL; pc->lean = false; pc->setOf = NULL; }
   return havePair;
 }
 static inline bool rk4sAllFinite(const std::vector<double> &x) {

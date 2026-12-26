@@ -409,4 +409,98 @@ rxTest({
       .expectPairs(suppressWarnings(.h$.run(.M, .p3, .ev, covsInterpolation = .i, fd = TRUE)), 1e-7)
     }
   })
+
+  test_that("more sets in one pass than a byte counts", {
+    # (a multiply that moves gives the model states' costates more than one term)
+    .h <- .adjPairsHarness(c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*(1 + 0.01*central) - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+    ))
+    .M <- .h$.mk("alag(central) = exp(-0.7 + 0.4*eka)")
+    .e <- et(amt = 100, cmt = "depot") |> et(time = 3, amt = 1.6, evid = 6, cmt = "central") |> et(c(1, 2, 5, 9))
+    .e <- as.data.frame(.e)
+    .e$cmt <- ifelse(.e$evid == 0, "central", as.character(.e$cmt))
+    .expectPairs(.h$.run(.M, .p3[1, ], .e, K = 131L))
+  })
+
+  test_that("a right-hand side that counts the doses: each side of a moving dose has its own dose history", {
+    .h <- .adjPairsHarness(
+      c(
+        depot = "-exp(tka+eka)*depot",
+        central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*(1 + 0.2*NDOSE)*central"
+      ),
+      calls = c(NDOSE = "dosenum()")
+    )
+    .M <- .h$.mk("alag(depot) = 0.5*exp(0.4*eka)", third = FALSE)
+    .p <- .p3[1, ]
+    .d <- data.frame(time = c(0, 4, 4, 6), evid = c(1, 1, 5, 6), amt = c(100, 60, 30, 0.5), cmt = "depot")
+    .d$cmt[3] <- "central"
+    for (.i in list(1:2, 1:4)) {
+      .e <- rbind(.d[.i, ], data.frame(time = c(1, 2, 5, 7, 9), evid = 0, amt = 0, cmt = "central"))
+      .e <- .e[order(.e$time, .e$evid == 0), ]
+      for (.m in c("liblsodaadj", "dop853s", "ros4s")) {
+        .expectPairs(.h$.run(.M, .p, .e, fd = TRUE, method = .m), 1e-7)
+      }
+    }
+  })
+
+  test_that("an f() or rate() at an extremum in the time since another dose", {
+    .lag <- "alag(depot) = 0.5*exp(0.4*eka)"
+    .e <- data.frame(time = c(0, 2.5, 1, 3, 4, 8), evid = c(1, 1, 0, 0, 0, 0), amt = c(100, 50, 0, 0, 0, 0))
+    .e$cmt <- c("depot", rep("central", 5))
+    .e$rate <- 0
+    .e <- .e[order(.e$time), ]
+    .p <- transform(.p3[1, ], eka = 0) # (tad0(depot) is 2 at the second dose)
+    .M <- .mk(c(.lag, "f(central) = 1 + 0.1*(tad0(depot) - 2)^2"), third = FALSE)
+    .Mr <- .mk(c(.lag, "rate(central) = 20*(1 + 0.1*(tad0(depot) - 2)^2)"), third = FALSE)
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .expectPairs(.run(.M, .p, .e, fd = TRUE, method = .m), 1e-6)
+      .r <- suppressWarnings(.run(
+        .Mr,
+        .p,
+        transform(.e, rate = ifelse(time == 2.5, -1, 0)),
+        fd = TRUE,
+        method = .m,
+        rateAtDoseTime = TRUE
+      ))
+      expect_true(all(is.na(.r$pair[[1]])))
+      expect_true(all(.r$ok == 1L)) # (the rest of the subject is served)
+    }
+  })
+
+  test_that("an f() that reads the time of a dose just before it, or the first of two that land together", {
+    .p <- transform(.p3[1, ], eka = 0)
+    .e <- function(time, cmt) {
+      .d <- rbind(
+        data.frame(time = time, evid = 1, amt = 60, cmt = cmt),
+        data.frame(time = c(0.2, 3, 5, 9), evid = 0, amt = 0, cmt = "central")
+      )
+      .d[order(.d$time, .d$evid == 0), ]
+    }
+    # sqrt() has a singularity at 0: the reference is the same f() of a time that is written out
+    .lag <- "alag(depot) = 0.5*exp(0.4*eka)"
+    .M <- .mk(c(.lag, "f(central) = exp(0.1*sqrt(tad0(depot)))"), third = FALSE)
+    .R <- .mk(c(.lag, "f(central) = exp(0.1*sqrt(0.51 - 0.5*exp(0.4*eka)))"))
+    .M1 <- .mk(c(.lag, "f(central) = exp(-0.05*tafd())"), third = FALSE)
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .r <- .run(.M, .p, .e(c(0, 0.51), c("depot", "central")), fd = TRUE, method = .m)
+      .r$ref <- .run(.R, .p, .e(c(0, 0.51), c("depot", "central")), method = .m)$ref
+      .expectPairs(.r, 1e-4)
+      .t <- .e(c(0.5, 1, 4), c("depot", "central", "central"))
+      .r <- suppressWarnings(.run(.M1, .p, .t, fd = TRUE, method = .m))
+      expect_true(all(is.na(.r$pair[[1]])))
+      .t$time[.t$time == 0.5] <- 0.4
+      .expectPairs(.run(.M1, .p, .t, fd = TRUE, method = .m), 1e-6)
+    }
+  })
+
+  test_that("an observation where the last dose lands: the solve holds jumps of the tangents back there", {
+    .M <- .mk("alag(depot) = 0.5*exp(0.4*eka)")
+    .e <- data.frame(time = c(0, 4, 1, 2, 4.5), evid = c(1, 1, 0, 0, 0), amt = c(100, 60, 0, 0, 0))
+    .e$cmt <- ifelse(.e$evid == 1, "depot", "central")
+    .e <- .e[order(.e$time), ]
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .expectPairs(.run(.M, transform(.p3[1, ], eka = 0), .e, method = .m))
+    }
+  })
 })

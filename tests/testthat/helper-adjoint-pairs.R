@@ -6,15 +6,23 @@
 # sensitivity states, which the forward's event sensitivities carry across every record.  The reference is
 # sum_o cover_o . d2 z(t_o) / da db from the third-order forward model.
 # f: the equations; ini: the initial values that are not zero (expressions named by their states); theta: parameters
-# that are directions of the pairs but have no tangents in z, as nlmixr2est's thetas
+# that are directions of the pairs but have no tangents in z, as nlmixr2est's thetas; calls: names in f that stand for
+# calls that D() does not know
 .adjPairsHarness <- function(
   f = c(
     depot = "-exp(tka+eka)*depot",
     central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
   ),
   ini = character(0),
-  theta = character(0)
+  theta = character(0),
+  calls = character(0)
 ) {
+  .full <- function(text) {
+    for (.n in names(calls)) {
+      text <- gsub(paste0("\\b", .n, "\\b"), calls[[.n]], text)
+    }
+    text
+  }
   .f <- f
   .st <- names(.f)
   .eta <- c("eka", "ecl")
@@ -28,7 +36,7 @@
     paste(
       c(
         sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta), collapse = ", ")),
-        sprintf("d/dt(%s) = %s", .st, .f),
+        .full(sprintf("d/dt(%s) = %s", .st, .f)),
         sprintf("%s(0) = %s", names(ini), ini),
         extra
       ),
@@ -56,7 +64,7 @@
         .l <- c(.l, sprintf("rx_as_%s_%s(0) = %s", .c, .e, .dp(D(.iniEx[[.c]], .e))))
       }
     }
-    paste(c(.l, extra), collapse = "\n")
+    paste(c(.full(.l), extra), collapse = "\n")
   }
   # zIni: the initial values of the tangents of x (the solve's own come from `extra`); third: with the third-order
   # model of the reference (else `.run(fd = TRUE)`); sym: the tangents of S_l along k and of S_k along l are one state

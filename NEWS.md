@@ -37,7 +37,12 @@
   differences in time), for an `f()` that reads the times of other doses (`tad()`, `tafd()`, `tlast()`, `tfirst()`,
   also of a named compartment), for a lagged dose that switches on a compartment with inflow, and with parameters in
   the layout.  The one-step methods (`"dop853s"`, `"radauiia5s"`,
-  `"ros4s"`, ...) form the rows too.  Rows that cannot be formed are `NA` with a warning that says why.
+  `"ros4s"`, ...) form the rows too.  A set whose rows cannot be formed has `NA`
+  with a warning that says why; the other sets and the gradient keep theirs.
+
+- The one-step adjoints give the gradient at a classic steady-state record (`evid` 110, 210) that lands later as a
+  whole when a state keeps its value from before it (`d/dt(x) = 0`, a conserved total) and an eta is in the lag; they
+  returned `NaN`.
 
 - An `f()`, `alag()`, `rate()` or `dur()` with `tad(<compartment>)` and the like is no longer taken for one that depends
   on that compartment's state: the adjoints refused it, and a model with tangent states did not compile.

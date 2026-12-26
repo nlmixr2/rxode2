@@ -813,4 +813,32 @@ rxTest({
       }
     }
   })
+
+  test_that("a state that keeps its value from before a steady state that lands later as a whole", {
+    .f <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+    )
+    .e <- data.frame(time = c(0, 3, 1, 4, 6, 9), evid = c(1, 110, 0, 0, 0, 0), amt = c(100, 60, 0, 0, 0, 0))
+    .e$ii <- c(0, 6, 0, 0, 0, 0)
+    .e$cmt <- ifelse(.e$evid == 0, "central", "depot")
+    .e <- .e[order(.e$time), ]
+    .run1 <- function(h, extra, ev, tolerance) {
+      .M <- h$.mk(extra, third = FALSE)
+      for (.m in c("liblsodaadj", "dop853s", "radauiia5s")) {
+        .expectPairs(h$.run(.M, .p3[1, ], ev, fd = TRUE, method = .m), tolerance)
+      }
+    }
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka)"
+    .run1(.adjPairsHarness(c(.f, base = "0"), c(base = "exp(0.3 + ecl)")), .lag, .e, 1e-6)
+    # a pair of states that keeps its total and moves until the record lands
+    .f <- c(.f, a = "-exp(ecl)*a + 0.3*exp(eka)*b", b = "exp(ecl)*a - 0.3*exp(eka)*b")
+    .run1(.adjPairsHarness(.f, c(a = "exp(1 + ecl + 0.5*eka)", b = "exp(0.5*eka - 0.3*ecl)")), .lag, .e, 1e-6)
+    # a compartment that is switched off
+    .o <- .e[c(1, 3, 3:6), ]
+    .o[2, ] <- list(2, 2, 0, 0, "-depot")
+    .o$evid[.o$evid == 110] <- 210
+    .o$cmt[.o$evid == 210] <- "central"
+    .run1(.harness, "alag(central) = exp(-0.7 + 0.4*eka)", .o[order(.o$time), ], 1e-6)
+  })
 })
