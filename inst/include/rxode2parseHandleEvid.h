@@ -1355,11 +1355,15 @@ static inline int _esNPar(void) {
 // with alag(), so rxEsLag() leaves its (zeroed) output; 2 while the one shift after them is applied, with the
 // covariates held at the dose's record
 static thread_local int _rxEsSSLag = 0;
-// The record of a lagged steady-state dose (wh0): its own dose, given ahead of handleSS(), is the first of the cycles.
+// The record of a lagged steady-state dose (evid): its own dose, given ahead of handleSS(), is the first of the cycles.
 // _rxEsSSLag is as it was again at scope exit
 struct _esSSLagKeep {
   int was = _rxEsSSLag;
-  _esSSLagKeep(int wh0) { if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) _rxEsSSLag = 1; }
+  _esSSLagKeep(int evid) {
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) _rxEsSSLag = 1;
+  }
   ~_esSSLagKeep() { _rxEsSSLag = was; }
 };
 
@@ -4150,7 +4154,6 @@ static inline int handle_evid(int evid, int neq,
   double tmp;
   const double tApplied = xout;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
-  _esSSLagKeep keepSSLag(ind->wh0);
   if (_esOn() && dLagEs != NULL && ind->cmt >= 0 && ind->cmt < neq) {
     _esTlHist h0 = _esTlHistGet(ind, ind->cmt);
     handleTlastInline(&xout, ind);
@@ -6011,6 +6014,7 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
+  _esSSLagKeep keepSSLag(getEvid(ind, ind->ix[ind->idx]));
   int he = _esHandleEvid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                          neq[0] + op->extraCmt, ind->BadDose, ind->InfusionRate,
                          yp, effectiveXout, neq[1], ind);
