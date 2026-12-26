@@ -2241,8 +2241,11 @@
   history (`podo0()`, `tlast0()`, ...) with its dose in that history, as the
   same regimen given as repeated doses does.  It kept the value read before
   the solve, with no dose, so its steady state was wrong (with a zero lag the
-  amounts could go negative), and a duration of 0 there made it a bolus
-  (#2576).
+  amounts could go negative), a duration of 0 there made it a bolus, and its
+  jump event sensitivities disagreed with finite differences.  The second-
+  and third-order sensitivities of a lagged steady-state infusion with a rate
+  or duration from the data now also read an `f()` that reads the dose
+  history as the solve does (#2576).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
