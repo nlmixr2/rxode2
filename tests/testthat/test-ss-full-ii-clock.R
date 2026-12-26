@@ -33,7 +33,7 @@ rxTest({
     .L <- list(
       # a switch before the dose, one in the last minutes of the cycle, and the time since the dose
       .txt("1 + 0.5*(t >= 48)"),
-      .txt("1 + 2*(t > 95.9)*(t < 96)"),
+      .txt("1 + 2*(t > 95.9)"),
       .txt("1 + 0.5*(tad(cent) > 23.9)"),
       .txt("1 + 0.01*tlast0(cent)"),
       # through a variable
