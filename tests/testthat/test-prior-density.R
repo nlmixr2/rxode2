@@ -821,10 +821,54 @@ rxTest({
     expect_error(rxPriorBuildSpec(u, method = "tnpri"), "TNPRI")
   })
 
-  test_that("an explicit invWishart scale-matrix argument is refused for now", {
+  test_that("an explicit invWishart scale is used in place of the block (#2847)", {
     skipIfOldLotri()
-    u <- .withPrior(.base(), "eta.ka", "invWishart(4, lotri(eta.ka ~ 0.6))")
-    expect_error(rxPriorLogDensity(u), "scale matrix")
+    .blk <- c("eta.cl", "eta.v")
+    .base <- .base()
+    .om <- .base$omega
+    .om["eta.ka", "eta.ka"] <- 0.8
+    .om[.blk, .blk] <- c(0.35, 0.02, 0.02, 0.12)
+    ## the same model after a fit has updated its omega estimates
+    .fit <- suppressMessages(ini(.base, eta.cl + eta.v ~ c(0.5, 0.05, 0.2), eta.ka ~ 0.1))
+
+    .same <- function(name, prior, plain, method) {
+      .ref <- rxPriorLogDensity(.withPrior(.base, name, plain), omega = .om, method = method)
+      expect_equal(rxPriorLogDensity(.withPrior(.base, name, prior), omega = .om, method = method), .ref)
+      expect_equal(rxPriorLogDensity(.withPrior(.fit, name, prior), omega = .om, method = method), .ref)
+      ## without the scale the prior does follow the estimates
+      .moved <- rxPriorLogDensity(.withPrior(.fit, name, plain), omega = .om, method = method)
+      expect_false(isTRUE(all.equal(.moved$value, .ref$value)))
+    }
+    for (.method in c("general", "nwpri")) {
+      .same("eta.ka", "invWishart(4, 0.6)", "invWishart(4)", .method)
+      .same("eta.ka", "invWishart(4, lotri(eta.ka ~ 0.6))", "invWishart(4)", .method)
+      for (.scale in c(
+        "matrix(c(0.3, 0.01, 0.01, 0.1), 2)",
+        "lotri(eta.cl + eta.v ~ c(0.3, 0.01, 0.1))",
+        ## a named scale is matched by name, not by position
+        "lotri(eta.v + eta.cl ~ c(0.1, 0.01, 0.3))"
+      )) {
+        .same("eta.cl", paste0("invWishart(20, ", .scale, ")"), "invWishart(20)", .method)
+      }
+    }
+  })
+
+  test_that("an explicit invWishart scale that does not fit the block is refused", {
+    skipIfOldLotri()
+    .base <- .base()
+    .err <- function(scale, msg) {
+      .u <- .withPrior(.base, "eta.cl", paste0("invWishart(20, ", scale, ")"))
+      expect_error(rxPriorBuildSpec(.u), msg)
+      expect_error(rxPriorBuildSpec(.u, method = "nwpri"), msg)
+    }
+    .err("0.3", "1x1, but the omega block is 2x2")
+    .err("diag(3)", "3x3, but the omega block is 2x2")
+    .err("c(0.3, 0.01, 0.1)", "has to be a number, a matrix")
+    .err("notDefined", "has to be a number, a matrix")
+    .err("matrix(c(1, 2, 2, 1), 2)", "positive definite")
+    .err("matrix(c(1, 0.1, 0.2, 1), 2)", "positive definite")
+    .err("matrix(c(1, NA, NA, 1), 2)", "positive definite")
+    .err("lotri(eta.cl + eta.ka ~ c(0.3, 0.01, 0.1))", "names of the scale matrix")
   })
 
   test_that("a missing theta value for a prior-carrying parameter is an error", {

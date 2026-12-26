@@ -14,6 +14,12 @@
 
 ## New features
 
+- `rxPriorLogDensity()`, `rxPriorBuildSpec()` and `rxSolve()`'s prior
+  simulation now use an explicit inverse-Wishart scale, e.g.
+  `prior(eta.cl) ~ invWishart(10, 0.3)` or a matrix/`lotri()` for a block, so
+  updating the omega estimates does not change the prior.  The density used to
+  refuse it and the simulation ignored it; `invWishart(nu)` still uses the
+  block's own values (#2847).
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
