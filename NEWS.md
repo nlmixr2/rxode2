@@ -714,6 +714,8 @@
 
 ## Bug fixes
 
+- Event sensitivities (`eventSens = "jump"`) of an `alag()` that reads the time or `delay()` are now right after a fixed-rate infusion, or a fixed-duration one with `doseAtRecord = TRUE`, stops; the stop read the lag's derivative at its own time instead of its start's (#2780).
+
 - A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).
 
 - Sensitivities to a parameter-dependent delay time read the slope of a non-constant `past()` pre-history, which was taken as 0, and third-order sensitivities (`calcSens3`) read the third derivative of `past()` (#2780).
