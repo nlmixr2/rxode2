@@ -6330,6 +6330,156 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// Forward eventSens, a bolus steady state its lag moves as a whole (classic EVID 110/120): the cycles read the
+// covariates at the record time T = tau (ssTime) and t on a 0..ii clock, and their in-cycle lag rows
+// j = f(x-) - f(x+) leave the lag part P = (I - M)^-1 M j at the trough.  The exact lag part there is
+// -f(x_tr, tau) + dx_tr/dT, so add dlag * C, C = D - f(x_tr, tau), with D = dx_tr/dT - P the derivative of the
+// trough when the covariates are read at T + d and every cycle's dose is kicked by -d*j (#2461).
+struct esSSLagT {
+  int *neq, *BadDose, *i, *istate, nx, id, evid, adj, ns;
+  double *InfusionRate, *dose, xout, ii;
+  rx_solving_options *op;
+  rx_solving_options_ind *ind;
+  t_update_inis u_inis;
+  void *ctx;
+};
+
+// The physical right-hand side at time t with the covariates read at the record time
+static inline int esSSLagTRhs(esSSLagT &s, double t, double *y, double *out) {
+  double ssTime = s.ind->ssTime;
+  s.ind->ssTime = s.xout;
+  int ok = _esRhs(s.id, t, y, s.ns, s.neq[0], out, s.ind);
+  s.ind->ssTime = ssTime;
+  return ok;
+}
+
+// Whether the steady state can depend on T, or its cycle clock on t: a covariate with a slope at the record, or
+// a right-hand side that reads t
+static inline bool esSSLagTNeeded(esSSLagT &s, double *ytr) {
+  rx_solving_options *op = s.op;
+  rx_solve *rx = s.ind->rx != NULL ? s.ind->rx : &rx_global;
+  if (op->do_par_cov) {
+    for (int c = 0; c < op->ncov; ++c) {
+      if (_rxCovSlope(s.xout, (unsigned int)s.id, rx, s.ind->idx, c) != 0.0) return true;
+    }
+  }
+  // (also a third time, for a right-hand side periodic in ii)
+  std::vector<double> f0, f1, f2;
+  rxMemAssign(fixed, f0, s.ns, 0.0);
+  rxMemAssign(fixed, f1, s.ns, 0.0);
+  rxMemAssign(fixed, f2, s.ns, 0.0);
+  if (!esSSLagTRhs(s, s.xout, ytr, f0.data()) || !esSSLagTRhs(s, s.xout + s.ii, ytr, f1.data()) ||
+      !esSSLagTRhs(s, s.xout + 0.3819660113 * s.ii, ytr, f2.data())) {
+    return false;
+  }
+  return f0 != f1 || f0 != f2;
+}
+
+// max |a_k - b_k| / (1 + |b_k|) over the physical states
+static inline double esSSLagTDiff(const double *a, const double *b, int ns) {
+  double d = 0.0;
+  for (int k = 0; k < ns; ++k) {
+    double e = fabs(a[k] - b[k]) / (1.0 + fabs(b[k]));
+    if (e > d) d = e;
+  }
+  return d;
+}
+
+// One dose and cycle from the trough y (covariates at the current ssTime); kick (ns, or NULL) is added after the
+// dose, and j (ns, or NULL) takes f(x-) - f(x+) of the dose at the record time
+static inline void esSSLagTCycle(esSSLagT &s, double *y, const double *kick, double *j) {
+  rx_solving_options_ind *ind = s.ind;
+  std::vector<double> fm;
+  if (j != NULL) {
+    rxMemAssign(fixed, fm, s.ns, 0.0);
+    if (!esSSLagTRhs(s, s.xout, y, fm.data())) j = NULL;
+  }
+  ind->idx = *s.i;
+  handle_evid(s.evid, s.neq[0], s.BadDose, s.InfusionRate, s.dose, y, s.xout, s.neq[1], ind);
+  ssCompanionsDose(s.neq, s.BadDose, s.InfusionRate, s.dose, y, s.xout, ind, s.adj);
+  if (j != NULL && esSSLagTRhs(s, s.xout, y, j)) {
+    for (int k = 0; k < s.ns; ++k) j[k] = fm[k] - j[k];
+  }
+  if (kick != NULL) {
+    for (int k = 0; k < s.ns; ++k) y[k] += kick[k];
+  }
+  *s.istate = 1;  // restart: the solver integrates from y
+  solveSSCycle(s.neq, s.BadDose, s.InfusionRate, s.dose, y, s.ii, 0.0, s.id, s.i, s.nx, s.istate, s.op, ind,
+               s.u_inis, s.ctx);
+  ind->ixds--;  // this dose stays in place
+}
+
+// Iterate the cycles from the trough y with the covariates read at T until the trough settles
+static inline void esSSLagTRun(esSSLagT &s, double T, std::vector<double> &y, const double *kick, double *j) {
+  std::vector<double> prev;
+  double last = R_PosInf;
+  s.ind->ssTime = T;
+  for (int n = 0; n < s.op->maxSS; ++n) {
+    rxMemAssign(fixed, prev, y.begin(), y.begin() + s.ns);
+    esSSLagTCycle(s, y.data(), kick, j);
+    double d = esSSLagTDiff(y.data(), prev.data(), s.ns);
+    if (d < 1e-14 || (n > 4 && d >= last)) break;
+    last = d;
+  }
+  s.ind->ssTime = NA_REAL;
+}
+
+// The trough after the perturbation d (y, from the unperturbed trough), j as esSSLagTRun() gives it
+static inline void esSSLagTAt(esSSLagT &s, double d, const std::vector<double> &y0, const std::vector<double> &j,
+                              std::vector<double> &y) {
+  std::vector<double> kick;
+  rxMemAssign(fixed, kick, s.ns, 0.0);
+  for (int k = 0; k < s.ns; ++k) kick[k] = -d * j[k];
+  rxMemAssign(fixed, y, y0.begin(), y0.end());
+  esSSLagTRun(s, s.xout + d, y, kick.data(), NULL);
+}
+
+// C (ns) for the trough ytr; returns 0 when it cannot be formed.  D is a forward difference (a covariate takes the
+// slope to its right), extrapolated to second order.
+static inline int esSSLagTC(esSSLagT &s, double *ytr, double *C) {
+  int ns = s.ns, neq0 = s.neq[0];
+  double h = 1e-4 * (fabs(s.xout) > 1.0 ? fabs(s.xout) : 1.0);
+  std::vector<double> y0, y1, y2, j;
+  rxMemAssign(fixed, y0, ytr, ytr + neq0);
+  rxMemAssign(fixed, j, ns, 0.0);
+  esSSLagTRun(s, s.xout, y0, NULL, j.data());
+  esSSLagTAt(s, h, y0, j, y1);
+  esSSLagTAt(s, 0.5 * h, y0, j, y2);
+  if (!esSSLagTRhs(s, s.xout, ytr, C)) return 0;
+  for (int k = 0; k < ns; ++k) C[k] = (4.0 * y2[k] - y1[k] - 3.0 * y0[k]) / h - C[k];
+  return 1;
+}
+
+// yp: the trough the bolus steady state left before the record's own dose (updated); ok0: the record moves as a
+// whole and its steady state converged
+static inline void esSSLagTFix(esSSLagT &s, bool ok0, double *yp) {
+  rx_solving_options_ind *ind = s.ind;
+  int ns = _rxEsNState, np = _rxEsNParam, cmt = ind->cmt;
+  s.ns = ns;
+  // (a delay() model's cycles would record history)
+  if (!ok0 || ind->delaySS || !_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
+    return;
+  }
+  std::vector<double> dLag;
+  rxMemAssign(fixed, dLag, (size_t)ns * np, 0.0);
+  rxEsLag(dLagEs, s.id, s.xout, yp, dLag.data());
+  if (std::all_of(dLag.begin() + cmt * np, dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; }) ||
+      !esSSLagTNeeded(s, yp)) {
+    return;
+  }
+  int idx = ind->idx, ixds = ind->ixds;
+  std::vector<double> C;
+  rxMemAssign(fixed, C, ns, 0.0);
+  int ok = esSSLagTC(s, yp, C.data());
+  *s.istate = 1;
+  ind->idx = idx;
+  ind->ixds = ixds;
+  if (!ok) return;
+  for (int p = 0; p < np; ++p) {
+    for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += dLag[cmt * np + p] * C[k];
+  }
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6932,6 +7082,9 @@ void handleSS(int *neq,
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
       if (op->adjoint) { _adjSSbolusIi = curIi; _adjSSbolusLag = isSsLag ? curLagExtra : -1.0; _adjSSOverIi = overIi; }
+      esSSLagT esT = {neq, BadDose, i, istate, nx, id, getEvid(ind, ind->ix[*i]) - adjustEvidBolusLag,
+                      adjustEvidBolusLag, 0, InfusionRate, dose, xout, curIi, op, ind, u_inis, ctx};
+      esSSLagTFix(esT, !isSsLag && canBreak, yp);
       // the segments placing the lag after steady state use the ss dose record's covariates
       ind->ssTime = xp;
       if (isSsLag) {
