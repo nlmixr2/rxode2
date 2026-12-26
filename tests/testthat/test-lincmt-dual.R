@@ -9,59 +9,8 @@ rxTest({
   # -march, clang does by default), so AD vs ADm is held to round-off, with
   # the observed distance reported.  Reverse mode ("ADr", an independent code
   # path) is the outer anchor.
-  .cols <- function(a) grep("^(cp|d[0-9]+)$", names(a), value = TRUE)
-  # both outputs carry the same non-empty value/sensitivity columns and rows
-  .sameShape <- function(a, b) {
-    cols <- .cols(a)
-    length(cols) > 0L && identical(cols, .cols(b)) && nrow(a) > 0L && nrow(a) == nrow(b)
-  }
-  # bitwise: only where one instantiation computes both sides
-  .sameBits <- function(a, b) {
-    .sameShape(a, b) &&
-      all(vapply(
-        .cols(a),
-        function(cc) all(is.finite(a[[cc]])) && identical(a[[cc]], b[[cc]]),
-        TRUE
-      ))
-  }
-  # largest elementwise relative distance; a non-finite, empty or misshapen
-  # input fails (Inf)
-  .relMax <- function(x, y) {
-    if (!identical(dim(x), dim(y))) {
-      return(Inf)
-    }
-    x <- as.numeric(x)
-    y <- as.numeric(y)
-    if (
-      length(x) == 0L ||
-        !identical(length(x), length(y)) ||
-        !all(is.finite(x)) ||
-        !all(is.finite(y))
-    ) {
-      return(Inf)
-    }
-    sc <- pmax(abs(x), abs(y))
-    d <- abs(x - y)
-    max(ifelse(sc > 0, d / sc, d))
-  }
   # largest absolute distance relative to the largest entry of y
   .relScaled <- function(x, y) max(abs(as.numeric(x) - as.numeric(y))) / max(abs(as.numeric(y)))
-  # ... over the value and every sensitivity column
-  .relCols <- function(a, b) {
-    if (!.sameShape(a, b)) {
-      return(Inf)
-    }
-    max(vapply(.cols(a), function(cc) .relMax(a[[cc]], b[[cc]]), 0))
-  }
-  .relDiff <- function(a, b) {
-    max(vapply(
-      .cols(a),
-      function(cc) {
-        max(abs(a[[cc]] - b[[cc]]) / pmax(1e-8, abs(b[[cc]])))
-      },
-      0
-    ))
-  }
   # linCmtSensPhi = 0 by default here; the one kernel gives the same answer for any setting.
   .solve <- function(m, ncmt, oral0, ev, phi = 0L, ...) {
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", linCmtSensPhi = phi, ...)
@@ -80,7 +29,7 @@ rxTest({
         invisible(.linCmtTestStats())
         adm <- .solve(m, ncmt, oral0, ev, linCmtSensType = "ADm")
         st <- .linCmtTestStats()
-        expect_lt(.relCols(adm, ad), 1e-10)
+        expect_lt(.linCmtTestRelCols(adm, ad), 1e-10)
         expect_true(st[["dualRows"]] > 0L)
       }
     }
@@ -94,7 +43,7 @@ rxTest({
       ev <- .linCmtTestEvDoseThenObs()
       ref <- .solve(m, ncmt, oral0, ev, linCmtSensType = "ADr")
       adm <- .solve(m, ncmt, oral0, ev, linCmtSensType = "ADm")
-      expect_true(.relDiff(adm, ref) < 1e-6)
+      expect_true(.linCmtTestRelDiff(adm, ref) < 1e-6)
     }
   })
 
@@ -106,8 +55,8 @@ rxTest({
     invisible(.linCmtTestStats())
     adm <- .solve(m, 2L, 0L, ev, linCmtSensType = "ADm")
     st <- .linCmtTestStats()
-    expect_lt(.relCols(adm, ad), 1e-10)
-    expect_true(.relDiff(adm, ref) < 1e-6)
+    expect_lt(.linCmtTestRelCols(adm, ad), 1e-10)
+    expect_true(.linCmtTestRelDiff(adm, ref) < 1e-6)
     # the one kernel takes every row, steady-state rows included, with all directions in one pass
     expect_true(st[["dualRows"]] > 0L)
   })
@@ -117,18 +66,18 @@ rxTest({
     ev <- .linCmtTestEvDoseThenObs()
     off <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", phi = 0L)
     ad <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = 0L)
-    expect_lt(.relCols(off, ad), 1e-10)
+    expect_lt(.linCmtTestRelCols(off, ad), 1e-10)
     for (phi in c(1L, 2L)) {
       on <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", phi = phi)
       adPhi <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = phi)
       if (phi == 2L) {
         # every row assembles in doubles, so the scalar type never runs
-        expect_true(.sameBits(on, adPhi))
+        expect_true(.linCmtTestSameBits(on, adPhi))
       } else {
         # rows without a reusable matrix fall back to the dual/fvar tail
-        expect_lt(.relCols(on, adPhi), 1e-10)
+        expect_lt(.linCmtTestRelCols(on, adPhi), 1e-10)
       }
-      expect_true(.relDiff(on, off) < 1e-9)
+      expect_true(.linCmtTestRelDiff(on, off) < 1e-9)
     }
   })
 
@@ -138,10 +87,10 @@ rxTest({
     ev <- .linCmtTestEvDoseThenObs(nSub = 60L, nObs = 15L)
     s1 <- .solve(m, 2L, 1L, ev, linCmtSensType = "ADm", cores = 1L)
     s2 <- .solve(m, 2L, 1L, ev, linCmtSensType = "ADm", cores = 2L)
-    expect_true(.sameBits(s1, s2))
+    expect_true(.linCmtTestSameBits(s1, s2))
     s1 <- .solve(m, 2L, 1L, ev, linCmtSensType = "ADm", phi = 2L, cores = 1L)
     s2 <- .solve(m, 2L, 1L, ev, linCmtSensType = "ADm", phi = 2L, cores = 2L)
-    expect_true(.sameBits(s1, s2))
+    expect_true(.linCmtTestSameBits(s1, s2))
   })
 
   # The FULL evaluator, not the row tail: this entry point runs
@@ -207,8 +156,8 @@ rxTest({
         on <- .solve(m, ncmt, oral0, ev, linCmtSensType = st, phi = 1L)
         s <- .linCmtTestStats()
         expect_true(s[["dualRows"]] > 0L)
-        expect_true(.relDiff(on, off) < 1e-9)
-        expect_true(.relDiff(on, ref) < 1e-6)
+        expect_true(.linCmtTestRelDiff(on, off) < 1e-9)
+        expect_true(.linCmtTestRelDiff(on, ref) < 1e-6)
       }
     }
   })
