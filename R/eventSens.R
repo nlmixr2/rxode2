@@ -1366,7 +1366,10 @@
       if (!exists(.n, envir = model, inherits = FALSE)) {
         return(FALSE)
       }
-      !any(.rxEventSensFreeSyms(get(.n, envir = model)) %in% .t)
+      .e <- get(.n, envir = model)
+      # tad0()/tafd0() stay calls, which free_symbols() does not list
+      !any(.rxEventSensFreeSyms(.e) %in% .t) &&
+        !grepl("\\b(tad|tafd|tad0|tafd0)\\(", paste(.e))
     },
     logical(1)
   ))
@@ -1384,7 +1387,8 @@
 #' @param auto `derivs$auto3`.
 #' @return `NULL` without third-order compartments, else list(n3, flag, vals):
 #'   flag bit 1 = fixed-time jumps, 2 = moving-time jumps too, 4 = the
-#'   fixed-time fallback on each slot's own compartment only; vals the trailer.
+#'   fixed-time fallback on each slot's own compartment only, 8 = the moving
+#'   rows by differences (the right-hand side reads the time); vals the trailer.
 #' @noRd
 .rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE) {
   .m2 <- map$map2
@@ -1474,9 +1478,10 @@
       }
     }
   }
-  # without c1 the moving rows use the (c0, c0) row (stored as c0's helper block)
+  # without c1 the moving rows use the (c0, c0) row (stored as c0's helper block);
+  # a right-hand side that reads the time takes them by differences instead
   .diag <- !is.na(.c0) && .c2e(.c0, .c0)[1] >= 0L
-  .move <- .ok && auto && (!is.na(.c1) || .diag)
+  .move <- .ok && (!auto || !is.na(.c1) || .diag)
   .hc <- unlist(lapply(.sp, function(.a) {
     if (is.na(.c0)) {
       return(rep(-1L, 2L * .ns))
@@ -1486,7 +1491,7 @@
     }
     c(.c2(.a, .c0), .c2(.c0, .a))
   }))
-  .flag <- as.integer(.ok) + 2L * as.integer(.move) + 4L * as.integer(.fix)
+  .flag <- as.integer(.ok) + 2L * as.integer(.move) + 4L * as.integer(.fix) + 8L * as.integer(.move && !auto)
   list(
     n3 = .n3,
     flag = .flag,
@@ -3351,16 +3356,21 @@ rxEventSensDeactivate <- function() {
   .d <- .rxEventSensDerivs(obj, map = .map)
   .ev3 <- .rxEventSensEv3Tab(.map, .rxEventSensUseCalcJac(obj), isTRUE(.d$auto3))
   # the third-order jump of a moving event needs the ev3 tables with moving rows
-  if (!is.null(.map$map3) && (is.null(.ev3) || bitwAnd(.ev3$flag, 2L) == 0L)) {
+  # (by differences, when the right-hand side reads the time, for alag() only)
+  .num <- !is.null(.ev3) && bitwAnd(.ev3$flag, 8L) != 0L
+  if (!is.null(.map$map3) && (is.null(.ev3) || bitwAnd(.ev3$flag, 2L) == 0L || .num)) {
     .kinds <- c(lag = "alag()", rate = "rate()", dur = "dur()")
+    if (.num) {
+      .kinds <- .kinds[-1L]
+    }
     .bad <- .kinds[vapply(names(.kinds), function(.k) nrow(.d[[.k]]) > 0L, logical(1))]
     if (length(.bad) > 0L) {
       stop(
         "third-order sensitivities (calcSens3) are not supported with a modeled ",
         paste(.bad, collapse = "/"),
         " that depends on a sensitivity parameter in this model (the exact moving-event ",
-        "jump needs the dense layout without matExp()/indLin(), a right-hand side that ",
-        "does not read the time, and second-order sensitivities of the parameter); use ",
+        "jump needs the dense layout without matExp()/indLin(), second-order sensitivities ",
+        "of the parameter and, for rate()/dur(), a right-hand side that does not read the time); use ",
         "calcSens/calcSens2 only, or fix the alag()/rate()/dur() to constants",
         call. = FALSE
       )
