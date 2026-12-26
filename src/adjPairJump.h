@@ -168,8 +168,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return g;
   }
   static constexpr double clockStep = 4e-3;
-  // value(): the modifier, of record i, with the history on the subject; own: the times that this record set stand
-  // still (its steady state reads f() at the record, with its own doses)
+  // value(): the modifier, of record i, with the history on the subject; own: the time of the last dose stands still
+  // when this record set it (its steady state reads f() at the record, right after its own doses)
   template <class E, class V>
   std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value, bool own = false) {
     std::vector<Clock> K;
@@ -191,7 +191,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (c >= nb || !R_FINITE(h[q])) continue;
       if (at(moved(h, {q}, nc, clockStep)) == at(moved(h, {q}, nc, -clockStep))) continue;
       const int j = jl.setBy(c, h[q]);
-      const rxAdjJet M = own && j == i ? rxAdjJet(n, 0.0) : lagOf(eng, j, c);
+      const rxAdjJet M = own && j == i && q < 4 + nc ? rxAdjJet(n, 0.0) : lagOf(eng, j, c);
       if (j < 0 && !jl.still(c, h[q])) bad = "a dosing modifier that reads the time of a dose without a record";
       if (M.same(L)) continue;
       auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });

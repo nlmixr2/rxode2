@@ -179,7 +179,9 @@ rxTest({
     .right("two lags", .two(" - 0.03*t - 0.1*WT"), .ev(.e, .smooth), .p, .c, covsInterpolation = "linear")
     # the last dose is the dose itself; the first one may move with another lag
     .right("tlast()", .two(" - 0.03*tlast()"), .ev(.e), .p, .c, methods = .lsoda)
-    .declined("tlast(cent)", .two(" - 0.03*tlast(cent)"), .ev(.e), .p, .c, methods = .lsoda)
+    # (after a dose into the other compartment: before it there is no such time)
+    .e2 <- et(amt = 60, time = 0.5, cmt = "cent") |> et(amt = 100, time = 3, cmt = "depot") |> et(.obs[.obs > 0.5])
+    .declined("tlast(cent)", .two(" - 0.03*tlast(cent)"), .ev(.e2), .p, .c, methods = .lsoda)
     .declined("tfirst()", .two(" - 0.03*tfirst()"), .ev(.e), .p, .c, methods = .lsoda)
   })
 

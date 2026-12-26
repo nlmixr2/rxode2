@@ -697,6 +697,10 @@ rxTest({
       ))
       .expectPairs(.run(.M, .p3[1, ], .e))
       .expectPairs(.run(.M, .p3[1, ], .e, method = "dop853s"), 1e-7)
+      # (before that dose has landed: the steady state has the first one)
+      .e1 <- .e
+      .e1$time[.e1$amt == 34] <- 0.4
+      .expectPairs(.run(.M, .p3[1, ], .e1))
     }
   })
 
