@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- With `rxControl(nonmem = TRUE)`, `rxOptExpr()` could change the solution of a model that reads `time` in a
+  `d/dt()` line: the expression it moved into a temporary was read with the record time.  A temporary now gives
+  each line that reads it that line's own time (#3132).
+
 - A steady-state dose applies initial conditions that are expressions (such
   as `x(0) = exp(tb)`) again; the sensitivities of those states are now
   restarted with them.  Before, a sensitivity whose initial condition is zero
