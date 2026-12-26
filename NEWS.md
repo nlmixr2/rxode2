@@ -2236,6 +2236,14 @@
   record in the record's own compartment, rather than the time knot carrying
   the same row's covariates (which can sort first with `tieOrder = "data"`) or
   another compartment's copy.
+- Two or more lagged steady-state doses with a modeled `dur()` of 0, given at
+  the same time into one compartment, now solve as boluses; each read the
+  other regimen's records and the solve failed (#2635).
+- With `doseAtRecord = TRUE`, a modeled `rate()` or `dur()` is now read with
+  its dose record's covariates also when a lagged steady state reads its
+  start again in each cycle.  Co-timed regimens with their own covariate
+  (such as `dur(central) <- D`) read the covariate at the start's time
+  instead, so each took the same duration (#2718).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
