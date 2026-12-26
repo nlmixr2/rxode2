@@ -103,7 +103,6 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       sAppend(&sbt, "mtime(%s)", v);
       needSort |= 1;
       aType(TMTIME);
-      nmtime++;
       // mtime() records use event ids 10-99; past 90 they collide with doses
       if (nmtime > 90) {
         updateSyntaxCol();

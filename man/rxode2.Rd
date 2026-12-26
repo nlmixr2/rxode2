@@ -614,7 +614,7 @@ table:\tabular{lll}{
    max(…) \tab maximum of a group of numbers \tab  \cr
    min(…) \tab Min of a group of numbers \tab  \cr
    clamp(x, lo, hi) \tab Bound x into [lo, hi]: lo when x <= lo, hi when x >= hi, otherwise x; the same as min(max(x, lo), hi), and differentiable in the same way \tab  \cr
-   lag(parameter, number=1) \tab Get the lag of an input parameter; You can specify a number of lagged observations \tab  \cr
+   lag(parameter, number=1) \tab Get the lag of an input parameter (covariate or time); You can specify a number of lagged observations.  Only data records are counted, not records rxode2 adds (infusion stops, addl repeats, mtime(), alag() and pushed records); lead(), diff(), first() and last() count the same way.  A calculated variable is lagged over every record it is calculated at \tab  \cr
    lead(parameter, number=2) \tab Get the lead of an input parameter; You can specify a number of lead observation \tab  \cr
    diff(par, number=1) \tab Get the difference between the current parameter and the last parameter; Can change the parameter number \tab  \cr
    lag0(parameter, number=1) \tab Like lag() but returns 0 instead of NA when there is no prior value (the first record) \tab  \cr

@@ -389,17 +389,38 @@ rxTest({
       }
       expect_equal(sL[[paste0("rx__sens_center_BY_", n, "__")]], (4 * dL(1e-4) - dL(2e-4)) / 3, tolerance = 1e-6)
     }
-    # liblsodaadj covers single ss==1 and ss==2 (below; test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
+    # several ss = 1 doses, on liblsodaadj too
+    evT <- et(amt = 100, cmt = "depot", ss = 1, ii = 24) %>%
+      et(amt = 70, cmt = "depot", ss = 1, ii = 12, time = 24) %>%
+      et(c(1, 12, 30))
+    aT <- rxode2::rxSolve(
+      madj,
+      evT,
+      params = p,
+      method = "liblsodaadj",
+      cores = 1,
+      atol = 1e-11,
+      rtol = 1e-11,
+      ssAtol = 1e-12,
+      ssRtol = 1e-12
+    )
+    bT <- rxode2::rxSolve(
+      madj,
+      evT,
+      params = p,
+      method = "dop853s",
+      cores = 1,
+      atol = 1e-11,
+      rtol = 1e-11,
+      ssAtol = 1e-12,
+      ssRtol = 1e-12
+    )
+    for (n in grep("^rx__sens_", names(aT), value = TRUE)) {
+      expect_equal(aT[[n]], bT[[n]], tolerance = 1e-6)
+    }
+    # no steady-state term: an error
     expect_error(
-      rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot", ss = 1, ii = 24) %>%
-          et(amt = 100, cmt = "depot", ss = 1, ii = 24, time = 24) %>%
-          et(c(1, 12, 30)),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      ),
+      rxode2::rxSolve(madj, evSS, params = p, method = "cvodesadj", cores = 1),
       "steady-state"
     )
   })
@@ -1311,77 +1332,31 @@ rxTest({
     chk("geng5s", 0.05) # Geng5 3-stage 5th order (same b/c as Radau5, different A)
   })
 
-  test_that("stiff ros4s (Rosenbrock) adjoint is exact for a linear model (dJ/dp term)", {
+  test_that("stiff ros4s (Rosenbrock) adjoint is exact: linear (dJ/dp) and Michaelis-Menten (f'')", {
     skip_on_cran()
-    # a finite difference of the fixed-step solve: with .rxOneStepCtl() the steps are error controlled and move with the parameter
-    if (exists(".rxOneStepCtl")) {
-      .ctl0 <- rxode2::.rxOneStepCtl(0L)
-      on.exit(rxode2::.rxOneStepCtl(.ctl0), add = TRUE)
-    }
-    ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
-    ex <- rxode2::.rxAdjointExpand(mText, cs, stiff = TRUE)
-    expect_true(ex$stiff)
-    expect_gt(ex$jpOff, 0)
-    madj <- rxode2::rxode2(ex$text)
-    sd <- as.data.frame(rxode2::rxSolve(madj, ev, params = p, method = "ros4s", hmin = 0.01, cores = 1))
-    solveB <- function(pp) {
-      as.matrix(as.data.frame(rxode2::rxSolve(
-        madj,
-        ev,
-        params = pp,
+    # ros4s reverses ros4's error-controlled steps, which move with the parameters: compared with the differences of a
+    # tight solve
+    .ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
+    .mm <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot - vmax*center/(km+center)"
+    for (.c in list(list(mText, p[cs]), list(.mm, c(ka = 1.0, vmax = 8, km = 15)))) {
+      .ex <- rxode2::.rxAdjointExpand(.c[[1]], names(.c[[2]]), stiff = TRUE)
+      expect_true(.ex$stiff)
+      expect_gt(.ex$jpOff, 0)
+      expect_gt(.ex$jyOff, .ex$jpOff)
+      .sd <- as.data.frame(rxode2::rxSolve(
+        rxode2::rxode2(.ex$text),
+        .ev,
+        params = .c[[2]],
         method = "ros4s",
-        hmin = 0.01,
+        atol = 1e-11,
+        rtol = 1e-11,
         cores = 1
-      ))[, c("depot", "center")])
-    }
-    fdmax <- 0
-    for (pn in cs) {
-      hh <- p[[pn]] * 1e-6
-      pp <- p
-      pm <- p
-      pp[pn] <- pp[pn] + hh
-      pm[pn] <- pm[pn] - hh
-      fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-      for (k in seq_along(ex$st)) {
-        fdmax <- max(fdmax, max(abs(sd[[sprintf("rx__sens_%s_BY_%s__", ex$st[k], pn)]] - fd[, k])))
+      ))
+      .fd <- .adjFd(.c[[1]], .ev, .c[[2]])
+      for (.n in names(.fd)) {
+        expect_lt(max(abs(.sd[[.n]] - .fd[[.n]])), 1e-5, label = .n)
       }
     }
-    expect_lt(fdmax, 1e-5)
-  })
-
-  test_that("stiff ros4s adjoint is exact for a NONLINEAR (Michaelis-Menten) model (f'' term)", {
-    skip_on_cran()
-    nlText <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot - vmax*center/(km+center)"
-    ncs <- c("ka", "vmax", "km")
-    np9 <- c(ka = 1.0, vmax = 8, km = 15)
-    ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
-    ex <- rxode2::.rxAdjointExpand(nlText, ncs, stiff = TRUE)
-    expect_gt(ex$jyOff, ex$jpOff)
-    madj <- rxode2::rxode2(ex$text)
-    sd <- as.data.frame(rxode2::rxSolve(madj, ev, params = np9, method = "ros4s", hmin = 0.005, cores = 1))
-    solveB <- function(pp) {
-      as.matrix(as.data.frame(rxode2::rxSolve(
-        madj,
-        ev,
-        params = pp,
-        method = "ros4s",
-        hmin = 0.005,
-        cores = 1
-      ))[, c("depot", "center")])
-    }
-    fdmax <- 0
-    for (pn in ncs) {
-      hh <- np9[[pn]] * 1e-6
-      pp <- np9
-      pm <- np9
-      pp[pn] <- pp[pn] + hh
-      pm[pn] <- pm[pn] - hh
-      fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-      for (k in seq_along(ex$st)) {
-        fdmax <- max(fdmax, max(abs(sd[[sprintf("rx__sens_%s_BY_%s__", ex$st[k], pn)]] - fd[, k])))
-      }
-    }
-    expect_lt(fdmax, 1e-5)
   })
 
   test_that("stiff ros43s (GRK4A) + ros6s (ROW6A) adjoints are exact (linear + nonlinear)", {
@@ -1915,34 +1890,22 @@ rxTest({
     pC <- c(ka = 80, ke = 0.3)
     exC <- rxode2::.rxAdjointExpand(mTextC, csC, stiff = TRUE)
     madjC <- rxode2::rxode2(exC$text)
+    # (ros4s takes ros4's error-controlled steps: compared with the differences of a tight solve)
     chk <- function(times) {
       ev <- et(amt = 100, cmt = "depot") %>% et(times)
-      sc <- as.data.frame(rxode2::rxSolve(madjC, ev, params = pC, method = "dop853s+ros4s", hmin = 0.002, cores = 1))
+      sc <- as.data.frame(rxode2::rxSolve(
+        madjC,
+        ev,
+        params = pC,
+        method = "dop853s+ros4s",
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = 1
+      ))
       sl <- as.data.frame(rxode2::rxSolve(madjC, ev, params = pC, method = "liblsoda", cores = 1))
       expect_lt(max(abs(sc$center - sl$center), abs(sc$depot - sl$depot)), 1e-3) # primal
-      solveB <- function(pp) {
-        as.matrix(as.data.frame(rxode2::rxSolve(
-          madjC,
-          ev,
-          params = pp,
-          method = "dop853s+ros4s",
-          hmin = 0.002,
-          cores = 1
-        ))[, c("depot", "center")])
-      }
-      fdmax <- 0
-      for (pn in csC) {
-        hh <- pC[[pn]] * 1e-6
-        pp <- pC
-        pm <- pC
-        pp[pn] <- pp[pn] + hh
-        pm[pn] <- pm[pn] - hh
-        fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-        for (k in seq_along(exC$st)) {
-          fdmax <- max(fdmax, max(abs(sc[[sprintf("rx__sens_%s_BY_%s__", exC$st[k], pn)]] - fd[, k])))
-        }
-      }
-      expect_lt(fdmax, 1e-4)
+      fd <- .adjFd(mTextC, ev, pC)
+      expect_lt(max(vapply(names(fd), function(.n) max(abs(sc[[.n]] - fd[[.n]])), 0)), 1e-4)
     }
     chk(seq(3, 24, length.out = 6)) # all intervals stiff  -> all ros4s steps
     chk(c(0.02, 0.04, 0.06)) # all intervals nonstiff -> all dop853s steps

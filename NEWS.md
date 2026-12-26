@@ -2,6 +2,12 @@
 
 ## Deprecations
 
+- The whole steady-state cycle now reads the covariates of the dose's own
+  record, also `cmt(0)` at that record. Before, `cmt(0)` read them as the
+  record before left them, and a record at the dose's time with another value
+  could supply part of a steady-state infusion. An `evid_()` pushed dose,
+  which has no record, reads the values at its own time for the whole cycle.
+
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -13,6 +19,116 @@
 - `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9002); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  With an rxode2lincmt of another layout these reads are calls, as before.  `rxSolve(linCmtSensPhi=)` has no effect with it.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
 
 ## New features
+
+- `method = "liblsodaadj"`: tangent states `rx_as_<state>_<eta>` of a seeded adjoint's model are now moved at the dosing
+  records by the event sensitivities (`eventSens = "jump"`), as `rx__sens_` states are, and the backward sweep transposes
+  those jumps.  A model with etas in `f()`, `alag()`, `rate()` or `dur()` then needs no dosed copies of its tangents, any
+  mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
+  records at one time, or at the last observation, are taken in record order.  An `f()` or a right-hand side that
+  changes in time (time itself, a covariate) next to a lag is served too.  What the jumps do not cover yet is declined
+  with a reason: with an eta in a modifier, an ODE that reads the dose history (`tad()`, `tlast()`,
+  ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
+
+- The second-order rows of the seeded adjoint (`pairs` of `.rxAdjointSeeded()`, the sweep Hessian of nlmixr2est) take
+  the dosing records from the same list as the gradient and have one rule for all of them, the derivative of the
+  first-order jump.  New are rows for steady-state doses (`ss = 1`, `2`, `3`, bolus or infusion) and for multiply
+  records whose `f()`, `alag()`, `rate()` or `dur()` reads a direction, for any mix of records at one time, for
+  equations and an `f()` that read the time or an interpolated covariate under such a lag (written derivatives, no
+  differences in time), for an `f()` that reads the times of other doses (`tad()`, `tafd()`, `tlast()`, `tfirst()`,
+  also of a named compartment), for a lagged dose that switches on a compartment with inflow, and with parameters in
+  the layout.  The one-step methods (`"dop853s"`, `"radauiia5s"`,
+  `"ros4s"`, ...) form the rows too.  Rows that cannot be formed are `NA` with a warning that says why.
+
+- An `f()`, `alag()`, `rate()` or `dur()` with `tad(<compartment>)` and the like is no longer taken for one that depends
+  on that compartment's state: the adjoints refused it, and a model with tangent states did not compile.
+- The adjoint methods solved a lagged steady-state infusion in classic form with a modeled `rate()` or `dur()`
+  (`evid` 90210 or 80210) with a duration that was too long by the lag; the period did not close and was refused.
+
+- Steady-state doses go through the same rule in every adjoint method: one interval of the regimen is a list of ordinary
+  starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,
+  `rate()` or `dur()` of an `ss = 1`, `2` or `3` dose is served, also for a lagged infusion that overlaps itself, and in
+  the one-step methods for a dose that is given while a compartment is off, for an `ss = 2` record in classic `EVID`
+  form and for an infusion that lasts exactly `ii` and whose end moves.  Declined with a reason: such an infusion when
+  the equations read the time.
+
+- A solve with sensitivities no longer changes the solution of a steady-state infusion that lasts exactly `ii` when the
+  equations read the time.  Whether they do is taken from the model (`rxModelVars()$flags["timeDep"]` and, new,
+  `"clockDep"`): the `d/dt()` lines and the variables they read count, an output line or a dosing modifier does not.
+
+- Adjoint gradients with a covariate that changes while an infusion runs whose stop a parameter moves: the terms of the
+  stop have the covariates of the steps next to it, not those of the stop's own row (up to 18 % off).
+
+- `method = "liblsodaadj"`: a state that is at an equilibrium for the first part of an interval only (until a covariate
+  or a switch in time moves it), or that starts close to one, has accurate sensitivities too (up to 26 % off).
+
+- A `delay()` model solved with `"liblsoda"` read the times of the second and later pushed doses outside their buffer.
+
+- `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval
+  are formed; they were wrong unless the duration was a multiple of the interval.  A lagged steady-state infusion of a
+  fixed duration whose `f()` changes between its record and its landing is declined instead of wrong.
+
+- `method = "dop853s"`, `"ros4s"` and `"radauiia5s"`: a seeded adjoint reverses the dosing records with the same rule as
+  `"liblsodaadj"`, so tangent states `rx_as_<state>_<eta>` move at the doses with the event sensitivities there too and
+  need no dosed copies.  Records these methods refused or got wrong are served for the states' own gradients as well: a
+  compartment-off record with a modeled `f()`, `alag()`, `rate()` or `dur()`, and an infusion that a reset cancels.
+
+- The seeded adjoints read each derivative where the solve read the value.  After a time reset (`evid = 3`) the
+  backward pass evaluates the model on the clock of that part of the solve, and `"liblsodaadj"` places the segment
+  after the reset where the reset record is; gradients of models that read time there were wrong, and so were those
+  after two resets in a row, and in the one-step methods those with an infusion before a reset that restarts time.  Two
+  records of one time with different values of a linear covariate are read as the solve read them.  The `f()`
+  derivative of a dose uses the covariates of its own record, a comparison in `f()`, `alag()`, `rate()` or `dur()` has
+  a derivative of 0 as in the forward event sensitivities, and a lagged dose that lands on a midpoint or tied-record
+  jump of its `f()` is declined.  `"abs"` and `"cvodesadj"` decline a model whose tangent states move at its doses.
+
+- Adjoint gradients: doses of one time, or a dose at the time of an observation, with different covariates each read
+  their own record in `f()` (`"abs"`, `"cvodesadj"`, models with `delay()`, a subject whose records are all at one time,
+  and a multiply record with `"liblsodaadj"` were wrong), an `evid = 7` record with a modeled lag that switches on a
+  compartment has the jump of its landing, and a lagged steady-state dose reads an `f()` with `tad()` as the solve
+  does.  In a model with `delay()` the lag of a replace or multiply also moves its delayed arrival.
+  `"liblsodaadj"` no longer returns 0 for an observation at a steady-state dose that a reset follows directly.
+
+- Every adjoint method read an `mtime()` variable in the equations as it was at the call before; the gradients of a model
+  with such a variable and a steady-state dose were wrong without a message.  `"liblsodaadj"` gave a record before the
+  first dose the gradient of a later steady-state dose (#3091).  A multiply at the time of an `ss = 2` dose, and a
+  lagged steady-state infusion at the time of an observation with another covariate, had wrong `f()` gradients.
+  So had a multiply or replace at the time of an `ss = 2` dose when that is the first time of the solve
+  (`"liblsodaadj"`).  Sensitivities (all methods, forward too) of a compartment that is switched off stay 0 at a
+  steady-state dose; they took the derivative of its initial value.
+  The tangents of an eta in the `alag()` of a steady-state infusion are right when a covariate that it reads changes
+  before the infusion lands (up to 1.5 % off).
+
+- The second-order sensitivities to the lag of a constant steady-state infusion are right when the equations move in time.
+  A dosed tangent copy (`splitInfusion()`) of a fixed-rate infusion that a reset or a steady-state dose cancels no
+  longer gives its amount at the cancelled stop.
+
+- Forward sensitivities of a lagged steady-state infusion with a modeled `rate()`, `dur()` or `f()` are right after its
+  compartment was switched off between the steady-state record and the start of the infusion; those along `rate()`,
+  `dur()` and `f()` were 0 from there on.
+
+- The adjoint gradients of a compartment with both a modeled `rate()` and a modeled `dur()` are right: every dose reads
+  the derivatives of its own kind.  The expansion kept one of the two, and the other kind's gradient was wrong in every
+  engine.
+
+- A lagged dose whose `f()` reads time has its `alag()` gradient include the change of `f()` at the landing time.
+
+- Forward event sensitivities of all orders now follow a modeled `rate()` /
+  `dur()` that changes while its infusion runs (a covariate, the time or the
+  state), as the plain solve does since #1586; before, a solve with sensitivities
+  (and so a fit) kept the rate of the dose.  Where the rate changes in a
+  steady-state regimen, in a `linCmt()` compartment or, with `nonmem = TRUE`,
+  where another infusion stops, the solve stops with an error.
+
+- The one-step adjoints (`dop853s`, ...) reverse a
+  step on the model's own small Jacobian also when some eta tangents were left
+  out of the model because they are zero; the blocks are declared with
+  `rxode2AdjPairSet(hess = 3)`, as for `liblsodaadj`. Steps of a modeled
+  infusion stay in that form too. Results agree to rounding.
+
+- The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
+  record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
+  fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
+  which makes the gradient of a stiff model faster.  Results are bit-identical.
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
@@ -80,7 +196,13 @@
   modeled (`rate()`/`dur()`) and that lasts as long as `ii` or longer: the
   earlier periods' infusions still running at the dose each carry their
   `dR/dp` forcing and moving stop.  It used to stop with an unsupported
-  steady-state error (#2371).
+  steady-state error.  `liblsodaadj` supports it too; one lasting (nearly)
+  a multiple of `ii` starts at an equilibrium its steps do not resolve, so it
+  is declined unless `hmax` is at most `1e-4*ii` (#2371, #2388).  It also
+  ends a modeled `rate()`/`dur()` ss infusion's window at a later reset (`evid =
+  3`) that cancels it, which it used to keep forcing until the infusion's end.
+  Dosed copies of the adjoint's tangents (an eta in `rate()`/`dur()`) are
+  declined for such an infusion.
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -160,14 +282,22 @@
 - `liblsodaadj` pair quadratures: a bolus whose lag time reads a direction now has its pair rows when an event of another kind lands at the same time (a bolus or replace record into another compartment, an infusion that starts or stops there); the moving-time term reads the states right before and after the bolus among the records at that time (nlmixr2/rxode2#2224).  Another event that moves at the same time, a multiply record and a reset still give `NA` pair rows.  A bolus whose bioavailability reads a covariate interpolated in time (linear, spline) under such a lag time also has its pair rows: the amount's derivatives are composed along the moving landing time from the time derivatives of its rows.  A steady-state dose into a compartment with a lag time has its pair rows from the period the first-order reversal records: from the state before the dose lands, the bolus at its landing time and the infusion on `[lag, lag + dur)` of the period; they were wrong for a lagged steady-state bolus or infusion (`ss = 1`), and a lagged `ss = 2` dose stays `NA`.
 - Minimal text of the `liblsodaadj` adjoint model: an expansion without `vjp` (`.rxAdjointExpand(jac = FALSE)`, reversed through the Jacobian companion) no longer carries the derivative tables (`F_X`, `F_p`, the dose, lag, rate and initial-condition blocks) as output lines.  They are rows of the companion (`jacComp$h2`, nonzero entries only), the one marker line is `rx__adjVjp_<np>_<spMask>__`, the rows only the observations read (outputs, initial values) sit in an `if` block of the companion that is switched on by the engine at the observations, and the engine fills the dense blocks its readers expect into a local buffer after each evaluation (a new layout, `adjoint = 2`, which only `liblsodaadj` accepts), so steady-state doses run on the same text.  Output seeds without pairs form a set's cover from the companion's output gradients (`rxode2AdjPairSet(nDir = 0, hess = 2)`).  Results are unchanged; the generated C is smaller and compiles faster.
 - One-step discrete-adjoint methods (`dop853s`, `dop5s`, `rk4s`, ... and the stiff `ros4s`, `radauiia5s`) take the same minimal text: `.rxAdjointExpand(jac = FALSE)` (stiff methods: `stiffSp = TRUE`) reversed through the Jacobian companion (layout `adjoint = 2`).  The derivative tables are rows of the companion (for the stiff methods the second-derivative rows dJ/dtheta and dJ/dy) and the engine fills the dense blocks its readers expect into a local buffer, with the reader `liblsodaadj` uses; the output lines of a 3-state / 2-eta stiff expansion drop from 1107 to 1, and a 5-state / 4-eta one from 19625 to 1 (about 67 MB of C is no longer generated).  Results are unchanged.
-- Also with `.rxOneStepCtl()` off: `radauiia5s` reads df/dy for a moving infusion stop at stage 1 instead of at the
+- `radauiia5s` reads df/dy for a moving infusion stop at stage 1 instead of at the
   step's start state, a moving stop at the last record has its own Jacobian column, and an ignored modeled stop with an
   open window fails with `rc = -2020`.
 
-- `.rxOneStepCtl(TRUE)` (off by default; with it off the drivers and step control are as before): the one-step methods follow the plain solvers' step control (`dop853s`: dop853's error combination, step limits, initial step and step keeper, so its trajectory equals `method = "dop853"` to round-off; `ros4s`: error-controlled steps instead of the fixed step; `radauiia5s` keeps the fixed step of `radauiia5`, `.rxOneStepCtl(3)` selects the error-controlled Radau estimate instead) and the reversal runs on the small blocks of `z = (x, dx/deta)`: one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped.
+- `ros4s` reverses error-controlled steps of `ros4` instead of fixed steps of 0.01 (`hmin`): its gradients follow
+  `atol` and `rtol`, a stiff lagged bolus is right, and a solve whose first record is late (time 1000) takes as long as
+  one that starts at 0.  `delay()` models keep the fixed step.
+- `.rxOneStepCtl()` is removed: each one-step method has one step control.  `dop853s` keeps its stability cap, which
+  dop853's own steps do not have and a reversal needs.
+- The reversal of the one-step methods always runs on the small blocks of `z = (x, dx/deta)` where the model has them:
+  one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped
+  (results equal to rounding).
 - The one-step discrete-adjoint methods (`dop853s`, `ros4s`, `radauiia5s`, ...) take the K sets of a seeded sweep as output seeds, as `liblsodaadj` does (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`): the cover and the explicit parameter terms of each set come from the Jacobian companion's output gradients at the observations (an expansion that carries its dense lhs, e.g. the stiff ones, reads only those rows from the companion).  `.rxAdjointSeeded(pairs = list(all = TRUE, seedCover = TRUE, outSeed = ))` without directions runs it; `.rxAdjointOneStepOutputSeeds()` reports the capability.  This lets nlmixr2est's `adjointGrad = TRUE` run the solver the user chose (dop853, ros4, radauiia5) forward and backward.
 - A modeled `alag()` alone (no modeled `f()`) now reaches the gradient of the one-step methods on a companion-only expansion: the bolus was recorded for the reversal only when the expansion had a bioavailability block, so the lag term of `dop853s`, `ros4s` and `radauiia5s` was silently zero (the dense expansion and `liblsodaadj` were right).
-- Faster seeded reversal of the one-step methods on a companion-only expansion with `.rxOneStepCtl(TRUE)` (results unchanged to round-off, bit-identical from three states up; the option off keeps the earlier drivers).  The stage Jacobians, dJ/dtheta and dJ/dy are the companion's value vectors read through its sparse entry lists: no dense `n(q+1) x n(q+1)` fill and no per-step block check (the block structure is checked once per subject from the entry list), a step's cover sets share one pass per stage (the explicit step reads each stage's Jacobian once for all sets, the Rosenbrock step solves the blocks of all sets together), a Rosenbrock step takes its df/dt transpose only where the forward carried the term, and the small block solves run inline instead of through four-by-four BLAS calls.  The seeded call on 20 subjects (tolerance 1e-6, one thread, CPU time) takes `dop853s` 34 / 54 / 56 ms (oral / warfarin / 5 states, 4 etas; it was 40 / 80 / 108) and `ros4s` 88 / 188 / 257 ms (168 / 682 / 1026), against 20 / 26 / 30 ms and 43 / 83 / 116 ms for one forward solve of the z model with the same plain method (about 20 ms of each of those is the `rxSolve` call itself).
+- Faster seeded reversal of the one-step methods on a companion-only expansion (results unchanged to round-off).  The stage Jacobians, dJ/dtheta and dJ/dy are the companion's value vectors read through its sparse entry lists: no dense `n(q+1) x n(q+1)` fill and no per-step block check (the block structure is checked once per subject from the entry list), a step's cover sets share one pass per stage (the explicit step reads each stage's Jacobian once for all sets, the Rosenbrock step solves the blocks of all sets together), a Rosenbrock step takes its df/dt transpose only where the forward carried the term, and the small block solves run inline instead of through four-by-four BLAS calls.  The seeded call on 20 subjects (tolerance 1e-6, one thread, CPU time) takes `dop853s` 34 / 54 / 56 ms (oral / warfarin / 5 states, 4 etas; it was 40 / 80 / 108) and `ros4s` 88 / 188 / 257 ms (168 / 682 / 1026), against 20 / 26 / 30 ms and 43 / 83 / 116 ms for one forward solve of the z model with the same plain method (about 20 ms of each of those is the `rxSolve` call itself).
+- The small-block reversal of the one-step methods also covers an infusion whose stop moves with a parameter (an eta in `f()` or `rate()`), which used the dense reversal before (#2734).
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -714,8 +844,195 @@
 
 ## Bug fixes
 
+- The adjoint methods (`liblsodaadj` and the one-step `s` methods) evaluate the derivative of a modeled `alag()` as the
+  solve read it for each dose and infusion stop: at that record (covariates, `newind`), at that time and with that dose
+  history.  Wrong or refused before: `alag()` that reads `dose()`, `dosenum()`, `tad()` or `t` when doses overtake each
+  other, repeat (`addl`) or share a time; `newind`; `covsInterpolation = "nocb"` with `addl`; for the `s` methods also a
+  covariate that changes between the doses.
+
+- The adjoint methods (`liblsodaadj` and the one-step `s` methods) are now right for a steady state that depends on where its
+  search starts: a constant state (`d/dt(base) = 0; base(0) = exp(tb)`), a total that the equations conserve (free and bound
+  receptor), linear or not.  The sensitivities after the `ss` dose were wrong without a warning; with a continuous infusion
+  all of them were.  Such a subject is now reversed over the periods of the search from its own start (the state before the
+  dose where a state has no initial condition), and declined with a warning when these do not lead to the solved state.
+  A solve that stops before the steady state is reversed over the periods it ran when their number is fixed (the fewest
+  periods, or `maxSS`); when the tolerance ends the search later, the number moves with the parameters and the derivative
+  is the one of the steady state.  A search that `maxSS` cut off gets the steady state's derivative only when its periods
+  have forgotten the start, and an accumulator of an accumulator (`d/dt(a) = x*x` with `d/dt(x) = kin`) is reversed
+  over every period.
+  A state that needs more than `maxSS` periods is solved directly instead of cut off, an accumulator such as
+  `d/dt(auc) = central` no longer spoils the other sensitivities (its own are those of the periods the search ran, as
+  in forward sensitivities), and the adjoint methods take `ss = 3` where they take `ss = 1`.  A search that stops early
+  is reversed as it ran: all its periods, the first dose where the start still holds it, and the last part of an
+  interval of a lagged bolus.  A constant state keeps the derivative of its initial value under a continuous infusion,
+  and an ignored copy of a split bolus no longer drops the steady state's term.
+  A lagged steady-state infusion longer than `ii` into a compartment with a modeled `f()`, a constant one too, or with a
+  modeled `rate()` / `dur()`, gave wrong values; `liblsodaadj`, `dop853s`, `ros4s` and `radauiia5s` now reverse it, also
+  at a lag of 0 or of a multiple of `ii`, and with an `f()` that reads the time at a lag longer than `ii`.  A
+  steady-state infusion exactly as long as `ii` with a modeled lag of 0 no longer gets a term of that lag.
+
+- A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
+  (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()` or with `lag()` of such a
+  variable, and `rxSumProdModel(expand = TRUE)`.  A switch at a dotted time (`t >= t.on`) that falls on a moving
+  `mtime()` is refused again; its forward sensitivity was doubled.
+
+- Adjoint sensitivities of an initial condition that reads a time-varying covariate (`central(0) <- exp(tb) * WT`): the
+  derivative is read with the covariates the solve itself used there: at the start, at every reset (`evid = 3` / `4`)
+  and at a steady-state dose.  `rxSolve()` does not change.  Every adjoint method used the first record's covariates after a reset, and the second-order
+  pair rows of `liblsodaadj` those of an observation, without a warning.
+
+- The adjoint methods refuse a dose whose lag time is exactly 0 when `f()` reads a `nocb` or `midpoint` covariate that
+  changes right after the dose's record: the solution has no derivative there.  A number was returned before.
+
+- `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
+
+- An `alag()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `dose()`, `podo()`, `dosenum()`) is now read
+  again at each lagged dose's data time, so an `addl` repeat is timed with the doses before it, as the same dose written
+  as a row is; it used to depend on whether a record fell at that time.
+
+- A translated event table without the `.rxAdded` column no longer splits the doses of `splitBolus()` or
+  `splitInfusion()` a second time when many doses fall at the same time.
+
+- `eventSens = "fd"` sensitivities are now reset at replace, multiply and compartment-off records, as with `"jump"`;
+  finite differences of the dose parameters do not give these.
+- After a solve in which an `alag()` was `NA`, a subject solved again had its records left unsorted until the next
+  solve set-up, so a fit (nlmixr2est) could fail from then on.  Each subject is now sorted by its own times.
+- Third-order event sensitivities are correct where a `nonmem = TRUE` infusion
+  starts at the time of another compartment's lagged dose.
+
+* Forward event sensitivities (`eventSens = "jump"`) are now right when `alag()`
+  depends on a parameter only through `delay()` and `f()` reads the dose times;
+  at the stop of a data duration whose `alag()` reads `delay()`; for an infusion
+  pushed by `evid_()` whose `alag()` reads `t`; at third order for an `f()` that
+  reads the time of the first dose or of another compartment's dose; and with
+  `delay()` in the right-hand side and an `f()` that reads a state.  A
+  `calcSens2` parameter that is not in `calcSens` gives a message.
+
+- Event sensitivities (`eventSens = "jump"`) of an `alag()` that reads the time or `delay()` are now right after a fixed-rate infusion, or a fixed-duration one with `doseAtRecord = TRUE`, stops; the stop read the lag's derivative at its own time instead of its start's (#2780).
+
+- A `delay()` time written with `THETA[n]`/`ETA[n]` in a right-hand side now carries its sensitivity, including the jump a dose causes when it reaches the delayed state; it was silently 0 (#2780).  That jump repeats the dose's `f()` as it was read at the dose, also when `f()` reads a state, `delay()` or, when no other dose falls within the delay, the dose history of a named compartment (`tad(depot)`).
+
+- Sensitivities to a parameter-dependent delay time read the slope of a non-constant `past()` pre-history, which was taken as 0, and third-order sensitivities (`calcSens3`) read the third derivative of `past()` (#2780).
+
+- Event sensitivities (`eventSens = "jump"`) of a model whose `f()`, `alag()`, `rate()` or `dur()` reads `delay()` now compile; the derivative called `delay()` directly instead of the generated `_rxDelay()` (#2765).  The derivative carries the sensitivity of the delayed state, a parameter-dependent delay time and the arrival time a modeled `alag()` moves, up to third order; an `alag()` that reads `delay()` no longer falls back to `eventSens = "fd"` (#2780).
+
+- Event sensitivities (`eventSens = "jump"`) of an `f()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `tafd()` and their `0` forms, of any compartment) with a modeled `alag()`: each dose time the `f()` reads now moves with that dose's lag (first and second order were silently wrong). A steady-state bolus moves its own `tlast()`; a steady-state infusion reads `f()` before it is counted, so there the earlier dose's time moves. The `tad0()`/`tafd0()` of another compartment moves too, also at third order. At third order only the dose times of the dose's own compartment move.  An `alag()` that itself reads the dose history leaves these dose times as they were.
+- A model with sensitivities whose `alag()` reads a state now warns that the moving-time jump is not supported; its
+  `alag()`/`f()`/`rate()`/`dur()` event sensitivities were left out (0) without a message.
+- Event sensitivities: a dose pushed by the solve (`evid_()`, or an earlier interval's bolus of a steady state whose lag is longer than `ii`) records its dose time like a data dose.
+- A classic rxode2 `EVID` (101 and up) doses the compartment it names in the event table as well: without a `CMT`
+  column (or with another compartment in it) `splitBolus()`, `splitInfusion()` and the other dose-splitting
+  directives did not see a dose into any compartment but the first, without a message.  A `CMT` that contradicts
+  such an `EVID` is now reported with a warning.
+- `as.data.frame()` of a table translated with `splitBolus()`, `splitInfusion()` or a mixed split directive marks
+  the doses that are split already (column `.rxAdded`), and translating the table again leaves them alone.  Before,
+  they could be given twice (several records at one time, a modeled `dur()` or `rate()` target, `transitDose()`).
+  Doses marked by a directive with another kind or other compartments are now an error.  A table without the mark is
+  treated as before.  An `etTrans()` table given to another model keeps the mark of its added records too, so `lag()`
+  and `lead()` still count data records only.
+- `lag()`, `lead()`, `diff()`, `first()` and `last()` of a covariate or of time count data records only, not the records `rxode2` adds (infusion stops, `addl` repeats, `mtime()`, `alag()`, `evid=2` compartment and pushed records).  Calculated variables are unchanged.  For such a model `as.data.frame(etTrans())` has a column `.rxAdded` that marks these records, so a stored table (`nlmixr2est`) solves to the same values; such a model cannot use `.rxAdded` as a covariate (an error).
+- Solving a table from `etTrans(allTimeVar = TRUE)` keeps the record marks and links of `etTrans()`, which were dropped.
+- An `evid=2` row with a compartment evaluates the calculated variables once instead of twice.  `lag()`, `lag0()` and
+  `diff()` of a calculated variable read that row's own value on its output row, and a `d/dt()` reading a lagged lag
+  or a counter was wrong after it.
+- The row of an `mtime()` record showed the covariate of a neighbour in data order (its placeholder sits at time 0)
+  in calculated variables, `addCov` columns and `lag()` of calculated variables.  It is now read by time, as the
+  right-hand side reads it.  With `nocb` covariates a solver evaluation at the `mtime()` time read the same wrong value,
+  so those states can change within the solver tolerance (more with a fixed-step method or `indLin`).
+- The row of a modeled infusion's stop (`dur()` or `rate()`) showed the covariate of its dose's row instead of the one
+  at the time the infusion stops (`locf`, `linear` and `midpoint`; `nocb` was right).  `lag()` of a calculated variable
+  read it at the next record, and so did the `linCmt()` sensitivities of `nlmixr2est` with a covariate that changes
+  during the infusion.  It is now read by time.
+- With `alag()` in the model, an infusion's stop (rate in the data too) or a lagged dose's arrival that falls at a
+  record's time showed that record's covariate, although it comes before it; calculated variables and `lag()` of them
+  now read the covariate of the interval that ends there.  With `addlKeepsCov = TRUE` (`nonmem = TRUE`) an infusion's
+  stop showed its dose's covariate instead.
+- At an `evid = 4` record, `cmt(0)` reads the covariates of that record, as at an `evid = 3` record and in NONMEM.  The reset
+  that the record adds had no covariate values, so `cmt(0)` took those of the record before it (`locf`) (#1587).
+
+- A steady-state bolus (`ss = 1` or `ss = 2`) into a compartment with a `state(0) <- expression` initial condition no longer loses its first dose, which left a fixed dose count (`minSS == maxSS`) one dose short, also with `ssReset = TRUE` and in a `linCmt()` compartment; the sensitivity to `alag()` of a dose that moves (`ssAtDoseTime = FALSE`) now starts from the initial condition, which does not move, also for the dose given again after `ssReset = TRUE` (#2898).
+- With `addlKeepsCov = TRUE` (or `nonmem = TRUE`) the stop record of an `addl` repeat's infusion has no covariate
+  value, like the stop of the dose it repeats.  Before, the dose's covariates held from that stop on, so the solution
+  differed from the same doses written out as rows, and the sensitivities to `f()` of a data rate were wrong (#3062).
+- The sensitivities and the restart of a steady-state dose read its `f()`, `rate()` and `dur()` with the covariates of
+  the dose's record, as the solve does, also when another record has the dose's time.
+  So do the `f()` that moves the end of its modeled `rate()` infusion, the steady state of the adjoint methods, and
+  the right-hand side by which a lag moves the state `f()` reads.
+- In the run-up of a steady-state infusion `lag()` and `lag0()` of a covariate or of time count from the
+  steady-state dose record, also for a lagged infusion with a modeled `rate()` or `dur()` and in `linCmt()` models.
+  Before, they could count from another of the dose's records and read a later record (#3063).
+- A modeled `rate()` or `dur()` of a lagged steady-state dose reads the covariates of the dose's record in every
+  cycle; another record at the dose's time with another value supplied them, so the infusions ran at a rate that did
+  not match their duration.
+- The `alag()` derivatives of a lagged steady-state dose are taken with the covariates of the dose's
+  record, as the solve reads `alag()`, also when another record at the dose's time (such as `evid = 2`)
+  carries another value (#3075).
+
+- `rxSolve(keep = )`: after the model gave its own doses (`bolus()`, `evid_()`, ...)
+  the kept columns of later rows held the values of other data records and read past the
+  end of the column.  A kept column now belongs to its data record; a record the solve
+  added has `NA`, or with `keepInterpolation = "locf"` / `"nocb"` the value of the record
+  before / after it, by time.
+
+- A dose the model gives just after the current time (`evid_()`, `bolus()` with
+  `alag()`) no longer makes `lsoda` / `liblsoda` fail with `tcrit behind tcur`: the
+  solver restarts at the record that gave the dose.
+
+- With more than one core, subjects made with `et(ev, id = 1:n)` (and the simulations `nSub` / `nStud` make of
+  one subject) no longer overwrite each other's infusion stops of a modeled `rate()` / `dur()`, which gave wrong
+  concentrations that differed from run to run (#3059).
+- Simulations with `nStud` / `nSub` of an event table with several such groups and a model with `alag()`, `f()`,
+  `rate()` or `dur()` no longer give errors or `NA`: with a modeled `rate()` / `dur()` each simulation copies each
+  subject's own records, and otherwise the simulations read the records without copies.
+- With more than one simulation, each simulation's rows now have their own `time`, `evid`, `amt` and covariate
+  values.  Those of the first simulation were repeated whenever every simulation had the same number of rows,
+  which put values at the wrong time with `mtime()`, or with `alag()` or a modeled `rate()` / `dur()` under
+  `addDosing` (#3067).
+- `addDosing` output of a solve with a reset pushed by `reset()` / `evid_()` no longer shows another dose's `amt` on
+  the reset row, or shifts the amounts of the later doses.
+- `rxRestoreState_()` / `rxLoadState()` refuse a saved state of several simulations with a message.
+- `rxSolve(addDosing = TRUE)` no longer drops the row of a dose (or shows another dose's `amt`, `ii` or `rate`) when a
+  modeled `dur()`/`rate()` infusion stops after a later dose starts (#3064).
+- `ar()` in a model with two or more endpoints: the previous residual of an endpoint is that of its previous
+  observation.  It was set to 0 by every record of another endpoint and by doses, so the correlation had no effect
+  (in estimation and in simulation), without a message.
+- Event sensitivities with a modeled lag time: an infusion, `replace` or `multiply` record that switches a
+  compartment back on now has the sensitivity of the right-hand side that starts with it, at the state the
+  compartment has (drug flowing into it, a nonzero `inits=` value that other compartments read), at first,
+  second and third order; so do `evid = 7` records and `ss = 2` records with `ssAtDoseTime = FALSE` (first and
+  second order).  A bolus into a compartment that is off is no longer solved as a replacement in a
+  `matExp()` model with `eventSens = "jump"`.
+
+- A variable that is declared twice with `mtime()` is one model time.  The second one was never set, and a solve could
+  stop, in some sessions only, with "could not solve the system".
+- `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
+  stage of its error estimate was evaluated at the start of the step.
+- `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
+  Rosenbrock step that starts on an `mtime()` switch evaluates its start just
+  inside the step, not on the branch before the switch (#3090).
+- `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
+  syntax error (#3092).
+- The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times
+  of `rk4`, ...) read the stages at the two ends of a step inside the step. With a right-hand side that switches on a
+  data record or an `mtime()` (`(t > m1)`) the step next to the switch mixed both sides, and the error was of first
+  order in the step.
+
+- `method = "indLin"` (and so `matExp()` models) now holds a switched-off compartment (`evid = 2`
+  with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
+  solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
+  moving into other compartments, which made the solution wrong.
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
+- A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
+  steady-state flag and `ii` (`90110` with `70110`, `80110` with `60110`) solved the stop as a steady-state dose of its
+  own: concentrations were far off (large and negative), for ODE models and `linCmt()`.  With an `alag()` record
+  (`90109`, `90101`, `70101`) an `ii` on the stop could not be solved, and `90140` with `70140` gave 0.  The stop now
+  only ends its infusion, as the stop of a fixed infusion (`10110`) already did; a warning tells when only the stop has
+  a steady-state flag.
+- A steady-state dose in classic EVID coding with `addl` (`110` with `ii=12` and `addl=2`) lost its `ii` and was solved
+  as a plain dose without a message.  Its first dose is now at steady state and its repeats are plain doses
+  (`addlDropSs = TRUE`) or steady-state doses (`addlDropSs = FALSE`), as with an `SS` column.
 - The endpoint compartment numbers of a model that combines a multi-compartment
   `linCmt()` with ODEs now start after every `linCmt()` compartment (peripheral
   compartments included); they used to point at a peripheral or at a compartment
@@ -1387,6 +1704,14 @@
   side of it, so the delay sensitivity is right when the right-hand side is
   nonlinear in the delayed state.  A replace or multiply record now jumps the
   delayed state there too, as it does in `cvodesadj` (#2344).
+- A composite adjoint method (`"dop853s+radauiia5s"`, ...) now transposes the
+  steps of a fully implicit secondary as implicit Runge-Kutta steps; it treated
+  them as explicit steps, so stiff gradients were wrong or `NaN`.  The stiff
+  steps of a Rosenbrock secondary (`"dop853s+ros4s"`) now include the forcing
+  of a modeled `rate()`, `dur()` or `f()` of an infusion, and a primary with
+  more than 16 stages (`"c108s+ros4s"`) no longer writes past its work array
+  (#2735).
+
 - The Radau adjoint fills (`radauiia5s` and the Radau steps of the composite
   methods) now read the state at a delayed dose arrival, and the delayed
   Jacobian of the anticipating term, at the step's start state `y_n`
@@ -1597,6 +1922,37 @@
   side at a dose with a modeled `alag()`: the moving-lag row takes the time
   partial, with its delayed-state term, by a central difference in time instead
   of refusing the model (#1922).
+- The event sensitivities (first to third order) of an infusion with its rate
+  in the data now read the derivatives of an `f()` that reads a state at the
+  state its start saw, not the one at its stop (#2890).
+- The second-order event sensitivities of a bolus whose `f()` reads a state are
+  now right; the second derivatives of `f()` were read after the dose had already
+  changed the first-order sensitivities (#2810).
+- The event sensitivities of a bolus, replace or multiply dose whose `f()` reads a
+  state are now right in the direction of a parameter-dependent `alag()`; they
+  missed how the state at the dose changes with the lag (#2810).
+- The first- and second-order event sensitivities of a fixed-duration infusion
+  (not at steady state) whose `f()` reads a state are now right: its stop reads `f()`'s derivatives at
+  the state its start read them at, and both include how that state changes with a
+  parameter-dependent `alag()` (#2810).
+- The stop of a steady-state fixed-duration infusion (no longer than `ii`) whose
+  `f()` reads a state now removes the first-order sensitivity forcing its start
+  added, also with a lag that runs the infusion over `ii` (#2810).
+- The second-order event sensitivities of a bolus now keep the second derivative
+  of an `alag()` whose first derivatives are all 0 (#2810).
+- The first- and second-order event sensitivities of a modeled infusion whose
+  `rate()`, `dur()` or `f()` reads a state are now right when a
+  parameter-dependent `alag()` moves its start; they missed how the state at the
+  start changes with the lag (#2779).
+- The event sensitivities of a modeled `rate()` or `dur()` that reads a state
+  now read the state and its sensitivities at the infusion's stop where its
+  start read them.  Before, the stop removed a different forcing than the start
+  added, so the dosed compartment's sensitivity stayed off 0 after the infusion
+  (#2641).
+- The pushed infusions of a steady-state modeled `rate()`/`dur()`, or of a steady-state
+  fixed duration whose `f()` reads a state, read their event-sensitivity tables at the state
+  their start read them at.  The stops read their own state, which left a residual sensitivity
+  after the infusion (#2777).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
@@ -1615,9 +1971,10 @@
 - A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
   the default (jump) event sensitivities; the event-sensitivity code called
   `dosenum()` as an undeclared C function (#2522).
-- `cvodesadj` weights an infusion window by the `F*amt` the forward solve read:
-  after the dose is counted, at the dose's record.  An `f()` that reads
-  `dosenum()`, `tlast()` or `podo()` gave a wrong gradient for a modeled
+- `cvodesadj` and `liblsodaadj` weight an infusion window by the `F*amt` the
+  forward solve read: after the dose is counted, at the dose's record.  An `f()`
+  that reads `dosenum()`, `tlast()`, `podo()`, `newind` or a covariate changing
+  at a record tied with the dose gave a wrong gradient for a modeled
   `rate()`/`dur()` infusion, and for the `f()` parameter of a fixed-rate one
   (#2505).
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
@@ -1675,11 +2032,28 @@
   lag itself is read, for each infusion stop of the cycle and for the starts,
   stops and boluses pushed after the record; it was read at the stop record or
   the pushed time and was off by several percent (#2476).
-- The `cvodesadj` adjoint now reads an infusion window's `dR/dtheta` and
+- The `cvodesadj` and `liblsodaadj` adjoints now read an infusion window's `dR/dtheta` and
   `dF/dtheta` at its dose, where the forward solve reads `rate()`, `dur()` and
-  `f()`, instead of at the backward time; a modeled `rate()`/`dur()` or `f()`
+  `f()`, instead of at the backward time or step; a modeled `rate()`/`dur()` or `f()`
   that depends on time, `newind` or a time-varying covariate
   (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
+- The one-step adjoints now give an observation at the time of an infusion stop
+  that moves with the parameters (a fixed rate stretched by `f()`, a modeled
+  `rate()`/`dur()`) the sensitivity after the stop, as the forward event
+  sensitivities and `liblsodaadj` do; it read the one before the stop.  A
+  reset, replace or multiply at the time of such a stop is now transposed in
+  record order with it, and `liblsodaadj` no longer carries a stop's
+  sensitivity through a reset or `ss = 1` dose at its time (#2388).
+- `liblsodaadj` gave a steady-state dose's record to two segments when the
+  forward pushed an infusion stop a rounding error after it (a modeled
+  infusion lasting exactly twice `ii` or more), so its steady state was applied
+  in the wrong place and every sensitivity after it was wrong (#2388).
+
+- With the default (jump) event sensitivities, an `alag()` that reads
+  `tlast()`, `tad()`, `tfirst()` or `tafd()` now carries how the earlier doses'
+  modeled lag moves that dose time in its first- and second-order lag
+  sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
+  now stop with an error instead of leaving that term out (#2537).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
@@ -1853,6 +2227,20 @@
 
 ### Solving
 
+- An infusion with its rate in the data (`rate=`) into a compartment whose
+  `f()` reads a state now solves: `f()` is read when the infusion starts, as
+  for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe
+  more items produce NA" (#2890).  A steady-state (`ss`) dose of this kind still
+  stops with that error.
+
+- The `f()` of an infusion with its rate given by `infuse()` or `evid_()` now
+  sees its own dose in `dosenum()`, `podo()` and `tlast()`, as that of an
+  infusion in the data does (#2890).
+
+- The generated Jacobian now zeroes the rows of a compartment switched off
+  (`evid = 2`, negative `cmt`) and of its sensitivities, as the model's
+  `d/dt()` already does, so `method = "ros4"` keeps its accuracy while a
+  compartment is off.
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
@@ -2175,6 +2563,22 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- A steady-state infusion with a modeled `rate()` or `dur()`, where that or `f()`
+  reads a state, now reaches the steady state of the same regimen given as repeated
+  doses.  Every cycle kept the duration read before the cycles, and an infusion
+  longer than `ii` never ended after the dose (#2638).
+- A steady-state infusion shorter than `ii` with a modeled `rate()` reading a
+  state now stops with the rate its last start adds.  The stop removed the rate
+  read before the steady-state cycles, so the difference kept infusing after
+  the infusion ended (#2636).
+
+- `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
+  `ssReset = FALSE`; the reset erased the first one, which changed the result
+  when `minSS == maxSS` or `maxSS` was reached (#2891).
+- A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
+  many doses as a plain lagged bolus; it gave one too few, which changed the
+  result when `minSS == maxSS` or `maxSS` was reached (#2891).
+
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated
@@ -2785,6 +3189,21 @@
   initial state at every time (#1469).
 
 ### Adjoint sensitivities
+
+- `method = "liblsodaadj"` gives accurate sensitivities where a state sits at an equilibrium, such as the
+  derivative to a bioavailability of 0, a turnover state at its baseline, or a steady-state infusion lasting a
+  multiple of `ii`; before, they were wrong without a warning, because the error control did not limit the steps.
+  A subject with such a state is solved a second time with steps that a small displacement of the state controls;
+  a finite `hmax` is no longer needed (#3082).
+- The one-step adjoint methods with an error test (`ros4s`, `dop853s`, ...) always have a sensitivity in it, so their
+  error follows `atol` and `rtol` where a state sits at an equilibrium and its sensitivities move (a dose with `f() = 0`,
+  a turnover state at or near its baseline, a rate that is zero for a while, a steady-state infusion lasting a multiple
+  of `ii`); before, they were wrong without a warning.  A finite `hmax` is no longer needed.
+- The adjoint methods keep a switch at an `mtime()` inside a steady state (`ss = 1`), which they ignored: a model time now
+  keeps its place among the equations, its value written in the parameters and covariates.
+- The implicit methods (`radauiia5`, ...) read the end of an interval on its own side: a step that passed it by a rounding
+  error took the right-hand side after an `mtime()` switch there.
+- A forward solve kept for the `liblsodaadj` gradient (`rxode2AdjKeepCtl()`) is not reused at other covariate values.
 
 - The one-step `s` adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverse a steady-state dose into a compartment with a lag time, constant or modeled, shorter or longer than `ii` (#2218): an `ss = 1` or `ss = 2` bolus, and an `ss = 1` fixed-rate infusion shorter than `ii`.  Such a subject failed with a generic solver error and an `amt()` NA message; the doses a lag longer than `ii` brings after the record now also carry their bioavailability and lag terms.  The lagged infusions these methods do not reverse (`ss = 2`, a modeled rate, duration or bioavailability, or one as long as `ii`) stop the solve with an error that names the reason.  A modeled `rate()`/`dur()` `ss = 1` infusion is now reversed by `ros4s`, `radauiia5s` and the composite too, which refused it.
 - The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them); `cvodesadj`, `abs` and `liblsodaadj` reverse such records (#2252). A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.

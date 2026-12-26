@@ -210,7 +210,9 @@ rxTest({
       # the capture/past lines the expansion emits are classified differently;
       # subjConst sizes the generated code's subject-level cache, which the
       # expansion's own parameter-only lines add to (#1726)
-      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst"))
+      # gpuSafe: the companion's time rows call rxCovSlope(), which only the
+      # host has; the expansion is solved by the CPU adjoint engines only
+      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst", "gpuSafe"))
       expect_identical(.e$flags[.fl], .o$flags[.fl], label = paste(.nm, "flags"))
     }
   })
@@ -593,5 +595,13 @@ rxTest({
     # no initial condition depends on a calcSens parameter: no extra lhs block
     expect_identical(.rxAdjointExpand("y(0) <- 2\nd/dt(y) <- -k*y", "k")$dx0Off, -1L)
     expect_gt(.rxAdjointExpand("y(0) <- y0\nd/dt(y) <- -k*y", "y0")$dx0Off, 0L)
+  })
+
+  test_that("rxSolveAdjointRk4() and rxSolveAdjointSeeded() refuse a model with linCmt()", {
+    .txt <- "cl <- tcl\nv <- 10\ncp <- linCmt()\nd/dt(c) <- -k*c\nc(0) <- 5"
+    .p <- c(tcl = 1, k = 0.2)
+    .ev <- et(amt = 100, cmt = 1) |> et(1:3)
+    expect_error(rxSolveAdjointRk4(.txt, .ev, .p, "k", method = "dop853s"), "linCmt")
+    expect_error(rxSolveAdjointSeeded(.txt, .ev, .p, "k", list()), "linCmt")
   })
 })

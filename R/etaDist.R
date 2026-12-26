@@ -534,11 +534,11 @@ assertRxUiNoEtaDist <- function(ui, extra = "") {
   if (inherits(.sv, "try-error")) {
     return(NULL)
   }
-  .sy <- try(symengine::S(.se), silent = TRUE)
+  .sy <- try(.rxSEparse(.se), silent = TRUE)
   if (inherits(.sy, "try-error")) {
     return(NULL)
   }
-  .sd <- try(symengine::S(.sv), silent = TRUE)
+  .sd <- try(.rxSEparse(.sv), silent = TRUE)
   if (inherits(.sd, "try-error")) {
     return(NULL)
   }

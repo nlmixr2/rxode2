@@ -12,7 +12,7 @@
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
-extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
+#include "rxStepRec.h"   // rxStepKeptBytes()
 
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay);
@@ -292,8 +292,8 @@ NumericVector rxMemoryComponents_(
 //' them on and they do not scale with the solve; a companion-only expansion's stand-in lhs,
 //' \code{sweepDoubles} per thread, is counted), and \code{adjointKeep}, the
 //' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
-//' subject, each as long as its solve's steps, so measured, not predicted; 0
-//' before a solve has kept one).
+//' subject, each as long as its solve's steps, and the records each thread works
+//' on, so measured, not predicted; 0 before a liblsoda adjoint solve).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
@@ -312,7 +312,7 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
                                Named("adjointSweep") = nc * sweepDoubles * sizeof(double),
-                               Named("adjointKeep") = rxAdjKeptBytes());
+                               Named("adjointKeep") = (double)rxStepKeptBytes());
 }
 
 //' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
@@ -333,10 +333,10 @@ NumericVector rxMemoryAdjCompanion_(SEXP mv, int method) {
   if (rxode2AdjLayout(mv, method, lay) != 0 || lay[0] != 2) return ret;
   const int nb = lay[1], np = lay[2];
   CharacterVector lhs = VECTOR_ELT(mv, RxMv_lhs);
-  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np), dJ/dtheta, dJ/dy
+  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np) (the third, drate: 2 np), dJ/dtheta, dJ/dy
   const int o6[6] = {lay[5], lay[11], lay[12], lay[15], lay[3], lay[4]};
   double mx = (double)lhs.size();
-  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, np));
+  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, (b == 2 ? 2 : 1) * np));
   if (lay[6] >= 0) mx = std::max(mx, (double)lay[6] + (double)nb * nb * np);
   if (lay[7] >= 0) mx = std::max(mx, (double)lay[7] + (double)nb * nb * nb);
   ret[0] = nb; ret[1] = np; ret[2] = mx + 1.0;

@@ -28,8 +28,10 @@ struct rk4sKern {
 // modeled rate, modeled duration of state c: the second derivatives over the h2Nh parameters of the modifier (m = 0)
 // and of its derivative along parameter m - 1 (m = 1 .. h2Nh), its gradient (m = h2Nh + 1, entries (u, u)) and its
 // value (m = h2Nh + 2).  h2Dep = 2: only bioavailabilities read a direction and none reads a state (a bolus's term);
-// h2Dep = 3: the four kinds are there, none reads a state and the equations do not read time (moving event times,
-// infusions)
+// h2Dep = 3: the four kinds are there and none reads a state (moving event times, infusions).
+// Kinds 4 .. 11 (.rxAdjTimeMods()): F_t, F_tt, F_ttt of a bioavailability F, its flags, a number that is 0 where it
+// jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that
+// jumps
 #define RXADJ_MROW (RXADJ_DROW + 16)
 #define RXADJ_MSTEP 262144
 struct rk4sAdjSt {
@@ -56,7 +58,9 @@ struct rk4sAdjSt {
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
   // over (base states, h2Nh parameters); h2Dep: a dosing modifier reads one of those parameters
-  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate, dx0)
+  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate,
+  // dx0; 4: the time
+  // rows, flat, .rxAdjointTimeRows())
   std::vector<int> jacVal, h2;
   int h2Nb = 0, h2Nh = 0, h2NOut = 0, h2Dep = 0;
   bool on = false;      // slot copy in use
@@ -635,7 +639,7 @@ static void rk4sSeedMerged(size_t nStep, int nBase, int np, const std::vector<si
   std::vector<double> seed(nBase);
   for (int k = 0; k < nSet; ++k) {
     std::fill(lam[k].begin(), lam[k].begin() + nBase, 0.0);
-    std::fill(mu[k].begin(), mu[k].begin() + np, 0.0);
+    std::fill(mu[k].begin(), mu[k].end(), 0.0);
   }
   // (no costate above the latest observation's step)
   int at = 0;
@@ -719,6 +723,24 @@ static inline void rk4sSweepFrom(size_t from, int i, std::vector<double> &lam, s
   fin(lam, mu);
 }
 struct rk4sNoBatch {};   // the engine transposes one set per call
+// The output seeds pc->oseed (per set, observation and output; none without pair rows) of a sweep: their covers join
+// the covers cv (cover), their explicit terms and second derivatives are sums of their own (mu)
+struct rk4sPairOut {
+  std::vector<std::vector<double> > own, mu;
+  std::vector<const double *> cover;
+  rk4sPairCtx *pc; const int np;
+  rk4sPairOut(const std::vector<int> &obsI, const std::vector<const double *> &cv, rk4sPairCtx *pc_, int np_) :
+    cover(cv), pc(pc_), np(np_) { if (pc != NULL && pc->oseed != NULL) seeds(obsI); }
+  void seeds(const std::vector<int> &obsI);   // (lsoda_adjoint.cpp)
+  // the sums m of set k: its gradient into g, its pair row to the others of the pass
+  void take(size_t k, const std::vector<double> &m, double *g) const {
+    const double *o = mu.empty() ? NULL : mu[k].data();
+    for (int p = 0; p < np; ++p) g[p] = m[p] + (o != NULL ? o[p] : 0.0);
+    const size_t npr = m.size() - np;
+    if (pc == NULL || pc->row == NULL) return;
+    for (size_t p = 0; p < npr; ++p) pc->row[k * npr + p] += m[np + p] + (o != NULL ? o[np + p] : 0.0);
+  }
+};
 template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
                             int nBase, int np, const std::vector<size_t> &boundary,
@@ -737,9 +759,12 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
   // cover sets cv[k] (nObs x nBase) through one sweep (no delay()): their gradients into g (np each)
   auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cv, double *g) {
     const size_t nSet = cv.size();
-    std::vector<std::vector<double> > lamK(nSet, std::vector<double>(nBase)), muK(nSet, std::vector<double>(np));
-    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, cv, lamK, muK, stepKf, seedJ, interior);
-    for (size_t k = 0; k < nSet; ++k) { fin(lamK[k], muK[k]); std::copy(muK[k].begin(), muK[k].end(), g + k * np); }
+    // (the sums of a set: its gradient, then its pair row, rk4sPairLen())
+    std::vector<std::vector<double> > lamK(nSet, std::vector<double>(nBase)),
+      muK(nSet, std::vector<double>(np + rk4sPairLen()));
+    const rk4sPairOut out(obsI, cv, pc, np);
+    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, out.cover, lamK, muK, stepKf, seedJ, interior);
+    for (size_t k = 0; k < nSet; ++k) { fin(lamK[k], muK[k]); out.take(k, muK[k], g + k * np); }
   };
   // one cover set into g (np)
   auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
@@ -765,13 +790,15 @@ static void rk4sObsSweeps(rx_solving_options *op, rx_solving_options_ind *ind, i
                           int np, int sensOff, const std::vector<size_t> &boundary, rk4s_dde &dde,
                           const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin,
                           StepK stepK = StepK()) {
-  if (rk4sAdj().pairNDir > 0) {
-    // the one-step engines carry no pair state (pc = NULL below): refuse instead of returning NaN pair rows with ok = 1
+  if (rk4sAdj().pairNDir > 0 && rk4sPairLen() == 0) {   // (a model with delay())
     rk4sRefuse(op, ind, nBase, np, sensOff, "pair quadratures are not computed by this adjoint method");
     return;
   }
   if (rk4sSeedActive()) {
-    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin, NULL, stepK);
+    rk4sPairCtx pc;
+    pc.done = pc.all = true;
+    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin,
+                    rk4sPairLen() > 0 ? &pc : NULL, stepK);
     return;
   }
   std::vector<double> lam(nBase), mu(np);
@@ -901,15 +928,15 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
 // The covers and explicit parameter terms of the K sets' output seeds (nObs x nOut each) at the observations:
 // sum_o seed_o dG_o/d(state, parameter), the companion's output gradients (rk4sSpCover, lsoda_adjoint.cpp).  false when
 // the engine holds no companion.
-extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu);
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu, int fresh);
 static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const std::vector<int> &obsI,
                              const rxAdjVec &tObs, const rxAdjVec &zObs, const rxAdjVec &oseed, int nOut,
                              rxAdjVec &cover, rxAdjVec &exMu) {
   std::fill(exMu.begin(), exMu.begin() + (size_t)K * np, 0.0);
-  for (int k = 0; k < K; ++k)
-    for (int o = 0; o < nObs; ++o) {
+  for (int o = 0; o < nObs; ++o)   // (the companion is evaluated once per observation, for the first set)
+    for (int k = 0; k < K; ++k) {
       if (!rk4sSpCover(obsI[o], tObs[o], &zObs[(size_t)o * neq], &oseed[((size_t)k * nObs + o) * nOut],
-                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np])) return false;
+                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np], k == 0)) return false;
     }
   return true;
 }

@@ -1,0 +1,104 @@
+# A name with a dot (eta.cl) is one symbol in every text that symengine parses: each form gives what it gives with
+# underscores.
+rxTest({
+  .dots <- c("eta.cl", "eta.km", "eta.k", "tf.x", "c.p", "t.lag")
+  .plain <- function(x) {
+    for (.d in .dots) {
+      x <- gsub(.d, sub(".", "_", .d, fixed = TRUE), x, fixed = TRUE)
+    }
+    x
+  }
+
+  test_that(".rxSEparse() keeps dotted names, numbers and functions", {
+    .f <- function(x) as.character(.rxSEparse(x))
+    expect_equal(.f("eta.cl"), "eta.cl")
+    expect_equal(as.character(symengine::D(.rxSEparse("x.a*x.a.b + 1.5*x"), symengine::Symbol("x.a"))), "x.a.b")
+    expect_equal(.f("2.5e1*k"), as.character(symengine::S("2.5e1*k")))
+    expect_equal(.f("exp(a_1.b)/a_1"), "exp(a_1.b)/a_1")
+    for (.n in c("cl.", "c..l", ".cl", "..cl.x")) {
+      expect_equal(
+        as.character(symengine::D(.rxSEparse(paste0(.n, "*k + .5*k + 2.*x")), "k")),
+        as.character(
+          symengine::Symbol(.n) + symengine::S("0.5")
+        )
+      )
+    }
+    expect_error(.f("my.fun(x)"))
+  })
+
+  test_that("the adjoint companions, with outputs that read a dotted parameter and with delay()", {
+    .pk <- "d/dt(depot) = -exp(tka)*depot
+      d/dt(cent) = exp(tka)*depot - exp(tcl + eta.cl)*cent - exp(tvm)*cent/(exp(eta.km) + cent)
+      f(depot) = exp(tf.x)"
+    .dde <- "d/dt(y) = -exp(tk + eta.k)*delay(y, 2)*y\ny(0) = 1"
+    .cs <- c("tka", "tcl", "tvm", "tf.x", "eta.cl", "eta.km")
+    .dd <- c("tk", "eta.k")
+    .get <- function(m, cs, hvp = character(0), outputs = character(0), ...) {
+      .x <- .rxAdjointExpand(m, cs, slots = FALSE, hvp = hvp, outputs = outputs, ...)
+      c(.x[c("text", "vjpText")], .x$jacComp[c("text", "row", "col", "val")])
+    }
+    .same <- function(m, cs, hvp = character(0), outputs = character(0), ...) {
+      .a <- .get(m, cs, hvp, outputs, ...)
+      .b <- .get(.plain(m), .plain(cs), .plain(hvp), .plain(outputs), ...)
+      expect_equal(rapply(.a, .plain, classes = "character", how = "replace"), .b)
+      expect_true(any(grepl("eta.k", unlist(.a), fixed = TRUE)))
+    }
+    .same(.pk, .cs, .cs[5:6], "cent", jac = FALSE)
+    .same(.pk, .cs, .cs[5:6], c("cent/exp(eta.cl)", "lgamma(eta.km)*cent"), jac = FALSE)
+    .same(.pk, .cs, .cs[5:6], vjp = TRUE)
+    .same(.dde, .dd)
+    .same(.dde, .dd, stiff = TRUE)
+  })
+
+  test_that("forward sensitivities: delay(), lag() of a dotted variable, linCmt() into one", {
+    .ev <- et(amt = 10, time = 1, cmt = 1) |> et(c(0.5, 2, 3.5, 6))
+    .p <- c(tk = -1, eta.k = 0.1, tcl = 0, eta.cl = 0.2, tv = 1)
+    .m <- list(
+      delay = list("d/dt(y) = -exp(tk + eta.k)*delay(y, 2)*y/(1 + y)\ny(0) = 1", c("tk", "eta.k")),
+      # (set twice: a lagged variable that is set once does not compile with sensitivities, with or without a dot)
+      lag = list(
+        "c.p = exp(tk + eta.k)*t\nc.p = c.p + eta.k\nd/dt(y) = -c.p*y/10 - lag(c.p)*y/20",
+        c("tk", "eta.k")
+      ),
+      linCmt = list("cl = exp(tcl + eta.cl)\nv = exp(tv)\nc.p = linCmt()\nz = c.p*2", c("tcl", "eta.cl"))
+    )
+    .solve <- function(m, cs, p) {
+      .s <- as.data.frame(rxSolve(rxode2(m, calcSens = cs), p, .ev, atol = 1e-10, rtol = 1e-10))
+      names(.s) <- .plain(names(.s))
+      .s
+    }
+    for (.n in names(.m)) {
+      .x <- .m[[.n]]
+      .a <- .solve(.x[[1]], .x[[2]], .p)
+      .b <- .solve(.plain(.x[[1]]), .plain(.x[[2]]), stats::setNames(.p, .plain(names(.p))))
+      expect_setequal(names(.a), names(.b))
+      expect_equal(.a, .b[names(.a)], tolerance = 1e-10, info = .n)
+    }
+  })
+
+  test_that("a switch at the time of a moving mtime() is refused, not counted twice", {
+    .m <- "mtime(tm) <- exp(lt)
+      k <- 0.1
+      if (t >= tm) k <- k + 0.4
+      if (t >= t.on) k <- k + 0.4
+      d/dt(x) <- -k*x
+      x(0) <- 10"
+    .run <- function(on, m = .m, nm = "t.on") {
+      .p <- stats::setNames(c(log(2), on), c("lt", nm))
+      as.data.frame(rxSolve(rxode2(m, calcSens = "lt"), .p, et(3), atol = 1e-10, rtol = 1e-10))$rx__sens_x_BY_lt__
+    }
+    .u <- gsub("t.on", "t_on", .m, fixed = TRUE)
+    # apart from it: 0.8 * x(3)
+    expect_equal(.run(2.5), .run(2.5, .u, "t_on"))
+    .one <- function(...) tryCatch(suppressWarnings(.run(...)), error = function(e) NA_real_)
+    expect_true(all(is.na(.one(2, .u, "t_on"))))
+    expect_true(all(is.na(.one(2))))
+  })
+
+  test_that("rxSumProdModel(expand = TRUE) and the derivatives of a random-effect distribution", {
+    .m <- "y = (eta.cl + 1)*(tcl + eta.k)\nd/dt(x) = -y*x"
+    expect_equal(.plain(rxSumProdModel(.m, expand = TRUE)), rxSumProdModel(.plain(.m), expand = TRUE))
+    .d <- .rxEtaDistD("exp(tf.x)*z + eta.k", "tf.x")
+    expect_equal(.plain(.d), .rxEtaDistD("exp(tf_x)*z + eta_k", "tf_x"))
+  })
+})

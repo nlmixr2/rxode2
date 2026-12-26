@@ -43,9 +43,9 @@
 
 #define getDoseM1(ind, idx) (idx >= 0 ? ind->dose[idx-1] : ind->extraDoseDose[-2-idx])
 
-#define getAllTimes(ind, idx) (idx >= 0 ? ind->all_times[idx] : ind->extraDoseTime[-1-idx])
-#define getAllTimesP1(ind, idx) (idx >= 0 ? ind->all_times[idx+1] : ind->extraDoseTime[-idx])
-#define getAllTimesM1(ind, idx) (idx >= 0 ? ind->all_times[idx-1] : ind->extraDoseTime[-2-idx])
+#define getAllTimes(ind, idx) ((idx) >= 0 ? (ind)->all_times[(idx)] : (ind)->extraDoseTime[-1-(idx)])
+#define getAllTimesP1(ind, idx) ((idx) >= 0 ? (ind)->all_times[(idx)+1] : (ind)->extraDoseTime[-(idx)])
+#define getAllTimesM1(ind, idx) ((idx) >= 0 ? (ind)->all_times[(idx)-1] : (ind)->extraDoseTime[-2-(idx)])
 
 #define setAllTimesP1(ind, idx, val) if (idx>= 0) {ind->all_times[idx+1] = val;} else {ind->extraDoseTime[-idx] = val;}
 #endif // __RXODE2PTR_H__

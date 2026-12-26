@@ -244,11 +244,11 @@
   paste0("(", .ret, ")!=0")
 }
 
-## A dose modifier (alag(), f(), rate(), dur()) is assigned, never read, so
+## A dose modifier (alag(), f(), rate(), dur()) or mtime() is assigned, never read, so
 ## one set inside if/else is carried by a hidden helper variable (a normal
 ## variable for the pruner) that starts at the modifier's default (f() 1, the
 ## others 0) and is copied to the modifier after each assignment.
-.rxPruneModRe <- "^(alag|lag|f|F|rate|dur)[(]"
+.rxPruneModRe <- "^(alag|lag|f|F|rate|dur|mtime)[(]"
 
 .rxPruneModHelper <- function(lhs) {
   paste0("rx_", gsub("[^A-Za-z0-9]+", "_", sub("[)]$", "", lhs)))

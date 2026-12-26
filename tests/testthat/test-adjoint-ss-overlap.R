@@ -1,17 +1,16 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
-  # A second infusion that starts while a steady-state infusion with an eta in dur() is still running: the net-zero stop of the
-  # steady-state copy took back the second infusion's amount (curDoseS holds only the latest start).  The seeded gradient equals
+  # A second infusion that starts while a steady-state infusion with an eta in dur() is still running (the event
+  # sensitivities move the tangents, no dosed copies).  The seeded gradient equals
   # the central differences of the expanded model (dur = 6 exp(eta.R) = 6.97 h, so a second start before 6.97 overlaps).
   .p0 <- c(tcl = -1, tv = 1, tF = -0.3, tdur = log(6), eta.F = 0.2, eta.R = 0.15, eta.cl = 0.1)
   .obs <- c(0.35, 3.1, 7.7, 13.1, 21.3, 26.9, 33, 41)
   .grad <- function(base, dirs, cs, ev, method) {
-    .h <- .rxAdjointDoseTangents(base, dirs, function(j, k) paste0("rx_as_", j, "_", k), "infusion")
     .mj <- rxode2(base, calcSens = dirs)
     .l <- strsplit(rxNorm(.mj), "\n", fixed = TRUE)[[1]]
     .l <- .l[startsWith(.l, "d/dt(rx__sens_")]
     .l <- gsub("rx__sens_(.+?)_BY_(.+?)__", "rx_as_\\1_\\2", .l, perl = TRUE)
-    .txt <- paste(c(.h$lines, base, .l), collapse = "\n")
+    .txt <- paste(c(base, .l), collapse = "\n")
     .nst <- length(rxModelVars(rxode2(.txt))$state)
     set.seed(11)
     .cv <- matrix(stats::rnorm(length(.obs) * .nst), length(.obs), .nst)
@@ -89,9 +88,9 @@ rxTest({
       })
     }
   }
-  test_that("the same on the one-step solver dop853s", {
-    .r <- .run(3, "modeled", "exp(tF+eta.F)", c("eta.F", "eta.R"), c("tcl", "tF", "tdur", "eta.F", "eta.R"), "dop853s")
-    # (a solver that declines the case says so: ok is FALSE and no number is given)
-    if (as.logical(.r$ok)) .chk(.r) else expect_true(all(is.na(.r$adj)))
+  test_that("the same on the one-step solvers", {
+    for (.me in c("dop853s", "ros4s", "radauiia5s")) {
+      .chk(.run(3, "modeled", "exp(tF+eta.F)", c("eta.F", "eta.R"), c("tcl", "tF", "tdur", "eta.F", "eta.R"), .me))
+    }
   })
 })

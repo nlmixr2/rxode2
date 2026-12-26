@@ -189,7 +189,7 @@ rxTest({
     )
   })
 
-  test_that("several ss = 1 doses each use their own regimen in the rk4s family", {
+  test_that("several ss = 1 doses each use their own regimen", {
     .obs <- c(1, 3, 4.5, 6, 8, 12, 19, 21, 24, 30)
     .scen <- list(
       diffAmt = list(
@@ -223,18 +223,7 @@ rxTest({
           et(.obs)
       )
     )
-    .check(.scen, .rk4sFamily)
-    expect_error(
-      rxSolveAdjointRk4(.txt, .scen$diffAmt$ev, params = .p, calcSens = names(.p), method = "liblsodaadj"),
-      "adjoint sensitivities do not yet support this steady-state (ss) case",
-      fixed = TRUE
-    )
-    # the advice names the real forward-sensitivity route
-    expect_error(
-      rxSolveAdjointRk4(.txt, .scen$diffAmt$ev, params = .p, calcSens = names(.p), method = "liblsodaadj"),
-      "build the model with rxode2(model, calcSens = <parameters>) and solve it with a non-adjoint method",
-      fixed = TRUE
-    )
+    .check(.scen, .all)
   })
 
   test_that("a modeled rate() ss dose after the first record uses its own regimen on the explicit fill", {

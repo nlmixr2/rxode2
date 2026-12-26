@@ -714,3 +714,9 @@ rxUdfUi.obs <- function(fun) {
     }
   }
 }
+
+# Marker for estimation packages: a subject solved again starts without the doses
+# the solve before pushed (par_solve.h).  Without it they stay counted in ndoses.
+.rxPushedDoseResolve <- function() {
+  TRUE
+}
