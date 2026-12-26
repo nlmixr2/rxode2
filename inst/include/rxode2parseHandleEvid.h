@@ -3773,12 +3773,13 @@ static inline void _ssSaveState(rx_solving_options_ind *ind, rx_solving_options 
 }
 
 // Saltation f(on = 0) - f(on = 1) of switching cmt on (its flag is on here), at
-// the state it has; 1 when it is not zero.  A right-hand side that does not read
-// the flag (matExp()) has none.
+// the state it has; 1 when there is a jump to apply.  A right-hand side that does
+// not read the flag (matExp()) has none; one that does can have a zero saltation
+// with nonzero derivatives, which the higher orders need.
 static inline int _esSwitchOnRow(int id, double xout, double *yp, int cmt, int ns, int neq,
                                  double *row, double *fOn, rx_solving_options_ind *ind) {
   int on = _esPreFlag(ind, cmt, 1);
-  int ok = _esRhs(id, xout, yp, ns, neq, row, ind), any = 0;
+  int ok = _esRhs(id, xout, yp, ns, neq, row, ind), any = !_rxEsUseCalcJac;
   ind->on[cmt] = on;
   if (!ok || !_esRhs(id, xout, yp, ns, neq, fOn, ind)) return 0;
   for (int k = 0; k < ns; k++) {

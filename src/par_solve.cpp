@@ -6015,28 +6015,12 @@ extern "C" void handleSSinf8(int *neq,
 }
 
 
-// Whether the equations read the time in the interval ii after t (a model can read it elsewhere only: tad() in f()):
-// their values at one state differ.  An infusion of exactly ii then has two states, the constant rate's, found at its
-// record's time, and the one of cycles, and a derivative never changes the solution
-static bool ssReadsTime(int id, int neq, double t, double ii, const double *yp) {
-  if (!rxModelTimeDep && rxDydtForceN() <= 0) return false;
-  std::vector<double> y(yp, yp + neq), f0(neq, 0.0), f(neq, 0.0);
-  for (int j = 0; j < neq; ++j) y[j] += 1.0 + 0.1 * j;
-  const int nT = 16;
-  int neqs[2] = {neq, id};
-  for (int k = 0; k < nT; ++k) {
-    dydt(neqs, t + ii * (k + 0.38) / nT, y.data(), f.data());
-    if (k == 0) f0 = f;
-    for (int j = 0; j < neq; ++j) if (f[j] != f0[j] && !(ISNAN(f[j]) && ISNAN(f0[j]))) return true;
-  }
-  return false;
-}
-
-// Whether a steady-state infusion lasts exactly ii: 0 no, 1 yes, 2 yes and the equations read the time (asked for
-// derivatives only)
-static int ssFullIi(const rx_solving_options *op, int id, int neq, double t, double ii, double dur, const double *yp) {
+// Whether a steady-state infusion lasts exactly ii: 0 no, 1 yes, 2 yes and the equations read the clock (asked for
+// derivatives only).  With such equations it has two states, the constant rate's and the one of cycles, and a
+// derivative never changes the solution
+static int ssFullIi(const rx_solving_options *op, double ii, double dur) {
   if (!isSameTimeOp(ii, dur) || isSameTimeOp(dur, 0.0)) return 0;
-  return (op->adjoint || _esOn()) && ssReadsTime(id, neq, t, ii, yp) ? 2 : 1;
+  return (op->adjoint || _esOn()) && (rxModelClockDep || rxDydtForceN() > 0) ? 2 : 1;
 }
 
 // Whether a steady-state infusion lasting exactly ii has a stop that a parameter
@@ -7482,7 +7466,7 @@ void handleSS(int *neq,
       return;
     }
     // an infusion lasting ii whose stop a parameter moves is solved with cycles
-    const int fullIi = doSSinf ? 0 : ssFullIi(op, id, neq[0], xp, curIi, dur, yp);
+    const int fullIi = doSSinf ? 0 : ssFullIi(op, curIi, dur);
     bool movingStop = fullIi == 1 && ssFullIiStopMoves(ind);
     if (movingStop) {
       dur = curIi;

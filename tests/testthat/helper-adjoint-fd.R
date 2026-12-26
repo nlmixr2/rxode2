@@ -36,11 +36,14 @@
 }
 
 # The finite-difference reference for the adjoint tests: Richardson-extrapolated
-# from relative steps of 1e-4 and 5e-5, which removes the O(h^2) error.
+# from relative steps of 1e-4 and 5e-5, which removes the O(h^2) error.  With
+# delay() a solve at 1e-13 is still only good to 1e-10 or so of its size, which a
+# difference divides by the step: the steps are 50 times longer there.
 .adjFd <- function(txt, ev, p, cs = names(p), ...) {
   .m <- rxode2(txt)
-  .a <- .adjFdStep(.m, ev, p, cs, 1e-4, ...)
-  .b <- .adjFdStep(.m, ev, p, cs, 5e-5, ...)
+  .h <- if (grepl("delay(", txt, fixed = TRUE)) 5e-3 else 1e-4
+  .a <- .adjFdStep(.m, ev, p, cs, .h, ...)
+  .b <- .adjFdStep(.m, ev, p, cs, .h / 2, ...)
   for (.n in names(.a)) {
     .a[[.n]] <- (4 * .b[[.n]] - .a[[.n]]) / 3
   }

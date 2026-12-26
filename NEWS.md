@@ -51,6 +51,18 @@
   form and for an infusion that lasts exactly `ii` and whose end moves.  Declined with a reason: such an infusion when
   the equations read the time.
 
+- A solve with sensitivities no longer changes the solution of a steady-state infusion that lasts exactly `ii` when the
+  equations read the time.  Whether they do is taken from the model (`rxModelVars()$flags["timeDep"]` and, new,
+  `"clockDep"`): the `d/dt()` lines and the variables they read count, an output line or a dosing modifier does not.
+
+- Adjoint gradients with a covariate that changes while an infusion runs whose stop a parameter moves: the terms of the
+  stop have the covariates of the steps next to it, not those of the stop's own row (up to 18 % off).
+
+- `method = "liblsodaadj"`: a state that is at an equilibrium for the first part of an interval only (until a covariate
+  or a switch in time moves it), or that starts close to one, has accurate sensitivities too (up to 26 % off).
+
+- A `delay()` model solved with `"liblsoda"` read the times of the second and later pushed doses outside their buffer.
+
 - `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval
   are formed; they were wrong unless the duration was a multiple of the interval.  A lagged steady-state infusion of a
   fixed duration whose `f()` changes between its record and its landing is declined instead of wrong.
@@ -873,6 +885,10 @@
   changes right after the dose's record: the solution has no derivative there.  A number was returned before.
 
 - `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
+
+- An `alag()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `dose()`, `podo()`, `dosenum()`) is now read
+  again at each lagged dose's data time, so an `addl` repeat is timed with the doses before it, as the same dose written
+  as a row is; it used to depend on whether a record fell at that time.
 
 - A translated event table without the `.rxAdded` column no longer splits the doses of `splitBolus()` or
   `splitInfusion()` a second time when many doses fall at the same time.

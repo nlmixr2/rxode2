@@ -400,6 +400,22 @@ rxTest({
     expect_equal(.f(rxode2("d/dt(x) <- -k * x + time")), 1L)
     expect_equal(.f(rxode2("d/dt(x) <- -k * x + tad()")), 1L)
     expect_equal(.f(rxode2("d/dt(x) <- -k * x + delay(x, 1)")), 1L)
+    # through the variables that d/dt() reads, in the order of the lines
+    expect_equal(.f(rxode2("a <- t\nb <- 2 * a\nd/dt(x) <- -b * x")), 1L)
+    expect_equal(.f(rxode2("if (t > 3) {\n b <- 2\n} else {\n b <- 1\n}\nd/dt(x) <- -b * x")), 1L)
+    expect_equal(.f(rxode2("b <- 1\nif (k > 1) {\n if (t > 3) {\n b <- 2\n }\n}\nd/dt(x) <- -b * x")), 1L)
+    expect_equal(.f(rxode2("if (t > 3) {\n b <- 2\n d/dt(x) <- -x\n} else {\n d/dt(x) <- -2 * x\n}")), 1L)
+    expect_equal(.f(rxode2("a = t\na = k\nd/dt(x) = -a * x")), 0L)
+    # what only an output or a dosing modifier reads does not count
+    expect_equal(.f(rxode2("d/dt(x) <- -k * x\ny <- x * t")), 0L)
+    expect_equal(.f(rxode2("d/dt(x) <- -k * x\nif (t > 3) {\n y <- x\n} else {\n y <- 0\n}")), 0L)
+    expect_equal(.f(rxode2("d/dt(x) <- -k * x\nf(x) <- 1 + 0.1 * tad()")), 0L)
+    # the clock: not the history of delay(), nor the amount of a dose
+    .c <- function(m) rxModelVars(m)$flags[["clockDep"]]
+    expect_equal(.c(rxode2("d/dt(x) <- -k * x + delay(x, 1)")), 0L)
+    expect_equal(.c(rxode2("d/dt(x) <- -k * x * dose0(x)")), 0L)
+    expect_equal(.c(rxode2("d/dt(x) <- -k * x * tlast0(x)")), 1L)
+    expect_equal(.c(rxode2("a <- t\nd/dt(x) <- -k * x * a")), 1L)
   })
 
   test_that("ros54p takes df/dt for time and changing covariates only", {
