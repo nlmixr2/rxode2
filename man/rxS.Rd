@@ -10,7 +10,8 @@ rxS(
   promoteLinSens = FALSE,
   envir = parent.frame(),
   pkTime = FALSE,
-  timeSwitch = FALSE
+  timeSwitch = FALSE,
+  bindLagged = isTRUE(pkTime)
 )
 }
 \arguments{
@@ -37,6 +38,11 @@ internal variable \verb{rx_tsw_<k>_} holding that expression, so a sensitivity
 model can declare it \code{mtime()} and add the exact jump at the switch (see
 \code{.rxTimeSwitchLines()}).  \code{"check"} only records such comparisons.  Only
 for callers that write those declarations into the model they build.}
+
+\item{bindLagged}{When \code{TRUE}, a variable read by \code{lag()}, \code{lead()} or
+\code{diff()} is bound to its defining expression (so a derivative through it
+is not lost) instead of a bare symbol.  For loads that differentiate the
+model; defaults to \code{pkTime}, which those loads set.}
 }
 \value{
 rxode2/symengine environment
