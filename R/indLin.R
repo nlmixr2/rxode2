@@ -935,7 +935,38 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
     }
   }
 
+  # 7. The derivatives of the initial conditions, after the x(0) lines they go with.
+  .code <- c(.code, .rxSensMatExpIni(.env, calcSens, calcSens2, calcSens3, .states, .statesSe, .parSe))
+
   return(paste(.code, collapse = "\n"))
+}
+
+# The nonzero initial conditions of the sensitivity compartments of rxSensMatExp(),
+# written as expressions so that a steady-state dose applies them again.
+.rxSensMatExpIni <- function(env, calcSens, calcSens2, calcSens3, states, statesSe, parSe) {
+  .by <- as.list(calcSens)
+  if (!is.null(calcSens2)) {
+    .by2 <- unlist(lapply(calcSens, function(.p) lapply(calcSens2, function(.q) c(.p, .q))), recursive = FALSE)
+    .by <- c(.by, .by2)
+    if (!is.null(calcSens3)) {
+      .by <- c(.by, unlist(lapply(.by2, function(.pq) lapply(calcSens3, function(.r) c(.pq, .r))), recursive = FALSE))
+    }
+  }
+  .rxSensIniSubs(env, states, asWritten = TRUE)
+  .ret <- character(0)
+  for (.s in states) {
+    .ini <- get0(paste0("rx_", .s, "_ini_0__"), envir = env, inherits = FALSE)
+    if (!inherits(.ini, "Basic")) {
+      next
+    }
+    for (.v in .by) {
+      .d <- .rxIndLinChainD(.ini, .v, states, statesSe, unname(parSe[.v]))
+      if (!.rxIndLinIsZero(.d)) {
+        .ret <- c(.ret, paste0("rx__sens_", .s, "_BY_", paste(.v, collapse = "_BY_"), "__(0) = ", rxFromSE(.d), "+0.0"))
+      }
+    }
+  }
+  .ret
 }
 
 #' @rdname indLin

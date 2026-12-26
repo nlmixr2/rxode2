@@ -929,6 +929,7 @@ rxSolveAdjoint <- function(
 ## d(initial condition)/dtheta for each state whose initial condition depends
 ## on a calcSens parameter: named list (by state) of derivative strings.
 .rxAdjIniDerivs <- function(model, st, calcSens) {
+  .rxSensIniSubs(model, st, start = TRUE)
   .ret <- list()
   for (.s in st) {
     .iSE <- get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)

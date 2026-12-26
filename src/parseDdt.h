@@ -40,6 +40,7 @@ static inline int new_de(const char *s, int fromWhere) {
     tb.dprop = R_Realloc(tb.dprop, tb.allocD, int);
     tb.idi=R_Realloc(tb.idi, tb.allocD, int);
     tb.idu=R_Realloc(tb.idu, tb.allocD, int);
+    tb.if0=rxMemTag(fixed, R_Realloc(tb.if0, tb.allocD, int));
     tb.dvid=R_Realloc(tb.dvid, tb.allocD, int);
     // R_Realloc does not zero; the first block is R_Calloc'd and read as 0
     int oldD = tb.allocD - MXDER;
@@ -48,6 +49,7 @@ static inline int new_de(const char *s, int fromWhere) {
     memset(tb.dprop + oldD, 0, MXDER*sizeof(int));
     memset(tb.idi + oldD, 0, MXDER*sizeof(int));
     memset(tb.idu + oldD, 0, MXDER*sizeof(int));
+    memset(tb.if0 + oldD, 0, MXDER*sizeof(int));
     memset(tb.dvid + oldD, 0, MXDER*sizeof(int));
   }
   return 1;
@@ -159,25 +161,6 @@ static inline void add_de(nodeInfo ni, char *name, char *v, int hasLhs, int from
     }
   }
   addLine(&(tb.de),"%s",v);
-}
-
-// The state (de index) whose sensitivity `v` is (rx__sens_<state>_BY_...,
-// first or second order), or -1.  The longest declared state name wins.
-static inline int sensBaseDe(const char *v) {
-  if (strncmp(v, "rx__sens_", 9) != 0) return -1;
-  const char *r = v + 9;
-  int best = -1;
-  size_t bestN = 0;
-  for (int j = 0; j < tb.de.n; j++) {
-    const char *s = tb.de.line[j];
-    size_t n = strlen(s);
-    if (n > bestN && strncmp(s, "rx__sens_", 9) != 0 && strncmp(r, s, n) == 0 &&
-        strncmp(r + n, "_BY_", 4) == 0) {
-      best = j;
-      bestN = n;
-    }
-  }
-  return best;
 }
 
 // Set (rxAdjCompParseSet) while an adjoint Jacobian companion is translated: only there are the slots below plain

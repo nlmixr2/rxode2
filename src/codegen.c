@@ -1244,6 +1244,27 @@ static void cgUseBegin(int show_ode) {
   if (!_cgKeepAll) _cgUse = use;
 }
 
+// A sensitivity state without an initial condition of its own, of a state that
+// inis() assigns (tb.if0: it has a TF0 line, unlike a numeric x(0)): its
+// initial condition is zero and has to be set wherever inis() sets the parent (a
+// steady-state search starts from a state that is not zeroed)
+static int isTangentOfInitState(int i) {
+  if ((tb.dprop[i] & prop0) != 0) return 0;
+  int j = sensBaseDe(tb.de.line[i]);
+  return j >= 0 && tb.if0[j];
+}
+
+// Write state i back from its local at the end of inis()
+static void inisWriteState(int i) {
+  if (isTangentOfInitState(i)) {
+    sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=0.0;\n", i);
+    return;
+  }
+  sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
+  doDot(&sbOut, tb.ss.line[tb.di[i]]);
+  sAppendN(&sbOut,  ");\n", 3);
+}
+
 // The states of a matExp() model: its compartments less a cmt() of an assigned
 // variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
 // the rate matrix and forcing vector.
@@ -1849,10 +1870,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // A cmt()-only compartment (idu == 0) has no state slot; writing it
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
-          buf=tb.ss.line[tb.di[i]];
-          sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
-          doDot(&sbOut, buf);
-          sAppendN(&sbOut,  ");\n", 3);
+          inisWriteState(i);
         }
       }
       sAppendN(&sbOut,  "}\n", 2);
