@@ -6026,6 +6026,13 @@ static bool ssReadsTime(int id, int neq, double t, double ii, const double *yp) 
   return false;
 }
 
+// Whether a steady-state infusion lasts exactly ii: 0 no, 1 yes, 2 yes and the equations read the time (asked for
+// derivatives only)
+static int ssFullIi(const rx_solving_options *op, int id, int neq, double t, double ii, double dur, const double *yp) {
+  if (!isSameTimeOp(ii, dur) || isSameTimeOp(dur, 0.0)) return 0;
+  return (op->adjoint || _esOn()) && ssReadsTime(id, neq, t, ii, yp) ? 2 : 1;
+}
+
 // Whether a steady-state infusion lasting exactly ii has a stop that a parameter
 // moves (a modeled rate() or dur(), or a fixed rate in a model with f()): the state
 // is then that of a constant rate, but its event sensitivities are not.
@@ -7463,9 +7470,8 @@ void handleSS(int *neq,
       return;
     }
     // an infusion lasting ii whose stop a parameter moves is solved with cycles
-    const bool fullIi = !doSSinf && isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0);
-    const bool fullTime = fullIi && (op->adjoint || _esOn()) && ssReadsTime(id, neq[0], xp, curIi, yp);
-    bool movingStop = fullIi && !fullTime && ssFullIiStopMoves(ind);
+    const int fullIi = doSSinf ? 0 : ssFullIi(op, id, neq[0], xp, curIi, dur, yp);
+    bool movingStop = fullIi == 1 && ssFullIiStopMoves(ind);
     if (movingStop) {
       dur = curIi;
       dur2 = 0.0;
@@ -7570,7 +7576,7 @@ void handleSS(int *neq,
       }
     }
     if (constRate) {
-      ssApplied.full = !isSameTimeOp(curIi, dur) ? 0 : fullTime ? 2 : 1;
+      ssApplied.full = isSameTimeOp(curIi, dur) * std::max(fullIi, 1);
       if (isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0)) {
         ind->InfusionRate[ind->cmt] = rateOn;
         // the last dose stops one interval after its lagged start; a modeled
