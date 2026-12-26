@@ -274,6 +274,70 @@
 
 .rxState$lastIni <- NULL
 .rxState$lastIniQ <- NULL
+# token of the stashed ini(), so an error exit of its caller drops only it
+.rxState$lastIniToken <- NULL
+# what returnValue() gives in an on.exit() of a function exiting by error
+.rxIniNoReturn <- new.env(parent = emptyenv())
+
+#' Drop the stashed ini() when a function on its call chain errors
+#'
+#' Without this a model function that errors between `ini({})` and
+#' `model({})` leaves its ini for the next model without one (#2703).  A
+#' caller that returns with the ini still unclaimed hands the check on to
+#' its own caller.
+#'
+#' @param value `returnValue()` of the exiting caller
+#' @param token the token of the ini() the caller stashed
+#' @param callers the frames above the exiting caller, innermost first
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropOnError <- function(value, token, callers) {
+  if (!identical(.rxState$lastIniToken, token)) {
+    # superseded or claimed: no handler is left to restore it later
+    token$dead <- TRUE
+    return(invisible())
+  }
+  if (identical(value, .rxIniNoReturn)) {
+    # restore the newest ini() this one replaced that still has a handler
+    .prev <- token$prev
+    while (!is.null(.prev) && isTRUE(.prev$dead)) {
+      .prev <- .prev$prev
+    }
+    .rxState$lastIni <- .prev$ini
+    .rxState$lastIniQ <- .prev$iniQ
+    .rxState$lastIniToken <- .prev
+  } else if (length(callers) > 0L) {
+    .rxIniOnExit(callers, token)
+  }
+  invisible()
+}
+
+#' Register `.rxIniDropOnError()` on the exit of the first of `callers`
+#'
+#' @param callers the frames of the call chain, innermost first
+#' @param token the token of the stashed ini()
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniOnExit <- function(callers, token) {
+  do.call(
+    base::on.exit,
+    list(
+      as.call(list(
+        .rxIniDropOnError,
+        as.call(list(base::returnValue, .rxIniNoReturn)),
+        token,
+        callers[-1L]
+      )),
+      add = TRUE,
+      # unwind the stashes of several ini() calls last in, first out
+      after = FALSE
+    ),
+    envir = callers[[1L]]
+  )
+  invisible()
+}
 
 #' Ini block for rxode2/nlmixr models
 #'
@@ -411,8 +475,26 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
       bquote(lotri::lotri(.(substitute(x)), cov = TRUE, rcm = TRUE)),
       envir = envir
     )
+    .token <- new.env(parent = emptyenv())
+    .token$ini <- .ini
+    .token$iniQ <- bquote(.(substitute(x)))
+    .token$prev <- .rxState$lastIniToken
     .rxState$lastIni <- .ini
-    .rxState$lastIniQ <- bquote(.(substitute(x)))
+    .rxState$lastIniQ <- .token$iniQ
+    .rxState$lastIniToken <- .token
+    # the frames calling ini(), innermost first
+    .parents <- sys.parents()
+    .callers <- list()
+    .p <- .parents[sys.nframe()]
+    while (.p > 0L) {
+      .callers[[length(.callers) + 1L]] <- sys.frame(.p)
+      # a function called through a pipe can list itself as its parent: step to
+      # the frame below so the walk ends
+      .p <- min(.parents[.p], .p - 1L)
+    }
+    if (length(.callers) > 0L) {
+      .rxIniOnExit(.callers, .token)
+    }
     return(invisible(.ini))
   }
   UseMethod("ini")
@@ -532,6 +614,7 @@ model <- function(
     }
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
+    .rxState$lastIniToken <- NULL
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
     # (#1416)
