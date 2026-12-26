@@ -7894,6 +7894,9 @@ static rksTableau rksGetTableau(int method) {
   if (T.adaptive && !T.rosenbrock && !T.implicitRK) { T.stabRe = rksStabRe(method, T); rksStabArg(method, T, T.stabArg); }
   return T;
 }
+// does the method's transpose read dJ/dtheta and dJ/dy?  Only a Rosenbrock method's (its W holds J); an implicit RK
+// method's needs J at the stages alone
+extern "C" int rk4sNeedsDJ(int method) { return rksGetTableau(method).rosenbrock; }
 
 struct rk4s_rec {
   int s = 0;                 // stages per step (homogeneous methods); composite uses per-step

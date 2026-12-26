@@ -163,7 +163,13 @@
 - Also with `.rxOneStepCtl()` off: `radauiia5s` reads df/dy for a moving infusion stop at stage 1 instead of at the
   step's start state, a moving stop at the last record has its own Jacobian column, and an ignored modeled stop with an
   open window fails with `rc = -2020`.
-
+- Composite adjoint methods run on companion-only text too: a fully implicit
+  secondary (`"dop853s+radauiia5s"`), like `radauiia5s` alone, takes any
+  `.rxAdjointExpand(jac = FALSE)` text built without `vjp`, and a Rosenbrock
+  secondary (`"dop853s+ros4s"`) the text built with `stiffSp = TRUE`.  Without
+  the rows they need, `ros4s` and the Rosenbrock secondaries now stop with an
+  error that names them; `"dop853s+ros43s"` and `"dop853s+ros6s"` ran and
+  dropped those terms (#2735).
 - `.rxOneStepCtl(TRUE)` (off by default; with it off the drivers and step control are as before): the one-step methods follow the plain solvers' step control (`dop853s`: dop853's error combination, step limits, initial step and step keeper, so its trajectory equals `method = "dop853"` to round-off; `ros4s`: error-controlled steps instead of the fixed step; `radauiia5s` keeps the fixed step of `radauiia5`, `.rxOneStepCtl(3)` selects the error-controlled Radau estimate instead) and the reversal runs on the small blocks of `z = (x, dx/deta)`: one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped.
 - The one-step discrete-adjoint methods (`dop853s`, `ros4s`, `radauiia5s`, ...) take the K sets of a seeded sweep as output seeds, as `liblsodaadj` does (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`): the cover and the explicit parameter terms of each set come from the Jacobian companion's output gradients at the observations (an expansion that carries its dense lhs, e.g. the stiff ones, reads only those rows from the companion).  `.rxAdjointSeeded(pairs = list(all = TRUE, seedCover = TRUE, outSeed = ))` without directions runs it; `.rxAdjointOneStepOutputSeeds()` reports the capability.  This lets nlmixr2est's `adjointGrad = TRUE` run the solver the user chose (dop853, ros4, radauiia5) forward and backward.
 - A modeled `alag()` alone (no modeled `f()`) now reaches the gradient of the one-step methods on a companion-only expansion: the bolus was recorded for the reversal only when the expansion had a bioavailability block, so the lag term of `dop853s`, `ros4s` and `radauiia5s` was silently zero (the dense expansion and `liblsodaadj` were right).
