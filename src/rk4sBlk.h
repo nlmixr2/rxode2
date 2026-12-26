@@ -178,6 +178,38 @@ static inline void rk4sBlkApplyJ(const rk4sSpPat &P, const double *Jv, const dou
                 kb, act, abar, mu);
 }
 
+// df/dy at a step's start state as the transposed dose jumps read it: the dense matrix (row-major, NULL: not kept), the
+// first bn columns of the block form, or a companion's values through the sparse pattern
+struct rk4sFx0 {
+  const double *fx = NULL, *fc = NULL, *jv = NULL;
+  const rk4sSpPat *sp = NULL;
+  int bn = 0;
+  rk4sFx0(const double *dense) : fx(dense) {}
+  rk4sFx0(const double *cols, int n) : fc(cols), bn(n) {}
+  rk4sFx0(const rk4sSpPat &P, const double *Jv) : jv(Jv), sp(&P), bn(P.n) {}
+  bool on() const { return fx != NULL || fc != NULL || jv != NULL; }
+  // lam^T F_X[:, c]; in the block forms a column of block r >= 1 has only the rows of f_x's copy in that block
+  double colDot(const double *lam, int nBase, int c) const {
+    double sc = 0.0;
+    if (fx != NULL) {
+      for (int i = 0; i < nBase; ++i) sc += lam[i] * fx[i * nBase + c];
+      return sc;
+    }
+    const int r = c / bn, j = c % bn;
+    const double *lr = lam + r * bn;
+    if (fc != NULL) {
+      const int nRow = r == 0 ? nBase : bn;
+      for (int i = 0; i < nRow; ++i) sc += lr[i] * fc[i * bn + j];
+      return sc;
+    }
+    for (size_t e = 0; e < sp->fxA.size(); ++e) if (sp->fxJ[e] == j) sc += lr[sp->fxA[e]] * jv[sp->fxK[e]];
+    if (r == 0) {
+      for (size_t e = 0; e < sp->cpRow.size(); ++e) if (sp->cpJ[e] == j) sc += lam[sp->cpRow[e]] * jv[sp->cpK[e]];
+    }
+    return sc;
+  }
+};
+
 // One explicit-RK step transposed for F sets at once on the companion's value vectors (sets innermost,
 // interleaved: entry j of set k at j*F + k).  Y: in the costates lambda, out the costates of the step's start;
 // MU (np x F) accumulates F_p^T kb; stage i's kb is formed when stage i is reached
