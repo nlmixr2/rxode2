@@ -8371,7 +8371,9 @@ struct rksStepSys {
     double e2 = 0.0, d2 = 0.0;
     if (comp != NULL && T.dopErr) {
       e2 = dopErr(0, nAll, y, yhigh, ylow, dt, kbuf, [&](double a) { return atol + rtol * a; });
-      return fmax(e2, dopErr(nAll, comp->n, y, yhigh, ylow, dt, kbuf, [&](double a) { return comp->scale(a); }));
+      // (at the solve's own tolerances: rxAdjCompTol goes with the stricter estimate below)
+      return fmax(e2, dopErr(nAll, comp->n, y, yhigh, ylow, dt, kbuf,
+                             [&](double a) { return comp->atol + comp->rtol * a; }));
     }
     for (int m = 0; m < nAll; ++m) {
       const double e = (yhigh[m] - ylow[m]) / (atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]))); e2 += e * e;

@@ -87,7 +87,7 @@ struct rxAdjComp {
     for (int i = 0; i < n; ++i) m = std::max(m, fabs(d0[i] + w[i] * y[i]) / (fabs(y[i]) + atol / rtol));
     return m > 0.0 && R_FINITE(m) ? sqrt(DBL_EPSILON) / m : 0.0;
   }
-  // what an error of d_i is measured by; dMax: the largest |d_i| of the step
+  // what an error of d_i is measured by (dop853's own norm: the tolerances themselves); dMax: the largest |d_i| of the step
   double scale(double dMax) const { return rxAdjCompTol * (atol + rtol * dMax); }
 };
 #endif
