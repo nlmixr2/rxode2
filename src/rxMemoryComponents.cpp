@@ -442,13 +442,16 @@ NumericVector rxMemoryTteComponents_(int nsub, int nsim, double nallTotal) {
   return NumericVector::create(Named("tteRecords") = b);
 }
 
-extern "C" int rxLhsStoreNlhs(void);
+extern "C" int rxLhsStoreRecordDoubles(void);
+extern "C" int rxLhsStoreIndBytes(void);
 
 //' Report the bytes of the per-record lhs store
 //'
 //' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
 //' one row of \code{nlhs} doubles per record plus its header
-//' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+//' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Asked with 2, a row
+//' is as wide as the widest model that stored one and 4 transform values follow.
+//' Zero while off.
 //'
 //' @param nsub Subjects of one simulation.
 //' @param nsim Simulations.
@@ -458,11 +461,11 @@ extern "C" int rxLhsStoreNlhs(void);
 // [[Rcpp::export]]
 NumericVector rxMemoryLhsStoreComponents_(int nsub, int nsim, double nallTotal) {
   double ns = nsim > 0 ? nsim : 1;
-  int nlhs = rxLhsStoreNlhs();
+  int nlhs = rxLhsStoreRecordDoubles();
   double b = 0.0;
   if (nlhs > 0) {
     b = ns * (nallTotal * nlhs * sizeof(double) +
-              (double)nsub * (sizeof(std::vector<double>) + 2.0 * sizeof(int)));
+              (double)nsub * rxLhsStoreIndBytes());
   }
   return NumericVector::create(Named("lhsStore") = b);
 }

@@ -1331,7 +1331,9 @@ rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
 #'
 #' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
 #' one row of \code{nlhs} doubles per record plus its header
-#' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+#' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Asked with 2, a row
+#' is as wide as the widest model that stored one and 4 transform values follow.
+#' Zero while off.
 #'
 #' @param nsub Subjects of one simulation.
 #' @param nsim Simulations.
