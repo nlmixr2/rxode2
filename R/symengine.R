@@ -3670,7 +3670,14 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .z <- function(a) is.numeric(a) && length(a) == 1L && a == 0
   .f <- as.character(e[[1L]])
   .f <- if (length(.f) == 1L) .f else ""
-  e[-1L] <- lapply(e[-1L], .rxZeroProp)
+  # (a branch is put back only when it changed: most of a long sum has no zero term)
+  for (.k in seq_len(length(e) - 1L) + 1L) {
+    .a <- e[[.k]]
+    if (is.call(.a)) {
+      .b <- .rxZeroProp(.a)
+      if (!identical(.b, .a)) e[[.k]] <- .b
+    }
+  }
   if (length(e) == 3L) {
     if (.f == "*" && (.z(e[[2L]]) || .z(e[[3L]])) || .f == "/" && .z(e[[2L]])) {
       return(0)
@@ -3742,6 +3749,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   .chs <- strsplit(txt, "", fixed = TRUE)[[1]]
   .n <- length(.chs)
+  .subsAt <- as.integer(gregexpr("Subs(", txt, fixed = TRUE)[[1]])
+  .isPC <- .chs == "(" | .chs == ","
+  .done <- new.env(hash = TRUE, parent = emptyenv())
   ## matching ")" of every "(" in one pass (0 = unmatched)
   .mt <- integer(.n)
   .stk <- integer(.n)
@@ -3755,20 +3765,24 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .sp <- .sp - 1L
     }
   }
-  .sub <- function(.a, .b) if (.b < .a) "" else paste(.chs[.a:.b], collapse = "")
+  .sub <- function(.a, .b) if (.b < .a) "" else substr(txt, .a, .b)
   ## top-level comma split of [.a, .b]: a list of c(start, end) ranges
   .split <- function(.a, .b) {
     .out <- list()
     .st <- .a
-    .i <- .a
-    while (.i <= .b) {
+    # (only the "(" and "," need a look: the others are skipped as a vector)
+    .cand <- if (.b >= .a) .a - 1L + which(.isPC[.a:.b]) else integer(0)
+    .nc <- length(.cand)
+    .j <- 1L
+    while (.j <= .nc) {
+      .i <- .cand[.j]
       if (.chs[.i] == "(") {
-        .i <- if (.mt[.i] > 0L && .mt[.i] <= .b) .mt[.i] else .b
-      } else if (.chs[.i] == ",") {
+        .j <- findInterval(if (.mt[.i] > 0L && .mt[.i] <= .b) .mt[.i] else .b, .cand) + 1L
+      } else {
         .out[[length(.out) + 1L]] <- c(.st, .i - 1L)
         .st <- .i + 1L
+        .j <- .j + 1L
       }
-      .i <- .i + 1L
     }
     c(.out, list(c(.st, .b)))
   }
@@ -3784,23 +3798,38 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     vapply(.split(.a, .b), function(.p) trimws(.rw(.p[1], .p[2])), character(1))
   }
+  ## the first position of the text of [.a, .b] after its leading white space when the text, trimmed, starts with
+  ## `what` and ends with ")", else NA
+  .trimHead <- function(.a, .b, what) {
+    .ws <- c(" ", "\t", "\r", "\n")
+    while (.a <= .b && .chs[.a] %in% .ws) {
+      .a <- .a + 1L
+    }
+    while (.b >= .a && .chs[.b] %in% .ws) {
+      .b <- .b - 1L
+    }
+    if (.b - .a + 1L < nchar(what) || .chs[.b] != ")" || substr(txt, .a, .a + nchar(what) - 1L) != what) {
+      return(NA_integer_)
+    }
+    .a
+  }
   ## Is the Derivative( ... ) text of [.a, .b] one that is 0 almost everywhere: a derivative of a
   ## comparison / logical function, or of ifelse() with respect to its condition?
   .stepD <- function(.a, .b) {
-    .t <- trimws(.sub(.a, .b))
-    if (!startsWith(.t, "Derivative(") || !endsWith(.t, ")")) {
+    .h <- .trimHead(.a, .b, "Derivative(")
+    if (is.na(.h)) {
       return(FALSE)
     }
-    .o <- .a + nchar(.sub(.a, .b)) - nchar(sub("^\\s+", "", .sub(.a, .b))) + 10L
+    .o <- .h + 10L
     .p <- .split(.o + 1L, .mt[.o] - 1L)
-    .f <- trimws(.sub(.p[[1]][1], .p[[1]][2]))
-    .fn <- sub("\\(.*$", "", .f)
+    .fn <- sub("\\(.*$", "", trimws(.sub(.p[[1]][1], min(.p[[1]][2], .p[[1]][1] + 400L))))
     if (.fn %in% .rxSEstepFun) {
       return(TRUE)
     }
     if (.fn != "ifelse") {
       return(FALSE)
     }
+    .f <- trimws(.sub(.p[[1]][1], .p[[1]][2]))
     .ia <- regexpr("(", .f, fixed = TRUE)[[1]]
     .c <- .split(.p[[1]][1] + .ia, .p[[1]][1] + nchar(.f) - 2L)[[1]]
     .cond <- trimws(.sub(.c[1], .c[2]))
@@ -3811,11 +3840,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   ## Derivative(ifelse(C, v, B), v) (or ifelse(C, A, v)) of the branch variable v, with C and the
   ## other branch free of substitution variables: ifelse(C, 1, 0) (ifelse(C, 0, 1)); else NA
   .ifelseD1 <- function(.a, .b) {
-    .t <- trimws(.sub(.a, .b))
-    if (!startsWith(.t, "Derivative(ifelse(") || !endsWith(.t, ")")) {
+    .h <- .trimHead(.a, .b, "Derivative(ifelse(")
+    if (is.na(.h)) {
       return(NA_character_)
     }
-    .o <- .a + nchar(.sub(.a, .b)) - nchar(sub("^\\s+", "", .sub(.a, .b))) + 10L
+    .o <- .h + 10L
     .p <- .split(.o + 1L, .mt[.o] - 1L)
     if (length(.p) != 2L) {
       return(NA_character_)
@@ -3834,35 +3863,54 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     paste0("ifelse(", .tx[1], if (.w == 1L) ", 1, 0)" else ", 0, 1)")
   }
   ## text of [.a, .b] with every tuple Subs expanded
+  ## the text a "Subs(" at .i with its ")" at .c is rewritten to, or NULL (it stays as it is); the text of a Subs
+  ## alone decides it, and one text comes back thousands of times in a sum of derivatives (kept in .done)
+  .one <- function(.i, .c) {
+    # (an environment's names are limited to 10000 bytes: a longer Subs is not kept)
+    .keep <- .c - .i < 5000L
+    .key <- if (.keep) substr(txt, .i, .c)
+    .hit <- if (.keep) .done[[.key]]
+    if (!is.null(.hit)) {
+      return(if (is.na(.hit)) NULL else .hit)
+    }
+    .args <- .split(.i + 5L, .c - 1L)
+    .ret <- NULL
+    if (dropStepD && length(.args) == 3L && .stepD(.args[[1]][1], .args[[1]][2])) {
+      .ret <- "0"
+    } else if (dropStepD && length(.args) == 3L && !is.na(.rep <- .ifelseD1(.args[[1]][1], .args[[1]][2]))) {
+      .ret <- .rep
+    } else if (length(.args) == 3L) {
+      .vs <- .pieces(.args[[2]])
+      .rs <- .pieces(.args[[3]])
+      if (length(.vs) >= 2L && length(.vs) == length(.rs)) {
+        .ret <- trimws(.rw(.args[[1]][1], .args[[1]][2]))
+        for (.k in seq_along(.vs)) {
+          .ret <- paste0("Subs(", .ret, ",(", .vs[.k], "),(", .rs[.k], "))")
+        }
+      }
+    }
+    if (.keep) {
+      .done[[.key]] <- if (is.null(.ret)) NA_character_ else .ret
+    }
+    .ret
+  }
   .rw <- function(.a, .b) {
     .out <- character(0)
     .from <- .a
     .i <- .a
     while (.i <= .b - 4L) {
-      if (.chs[.i] == "S" && .chs[.i + 4L] == "(" && .sub(.i, .i + 4L) == "Subs(") {
-        .c <- .mt[.i + 4L]
-        .args <- if (.c > 0L && .c <= .b) .split(.i + 5L, .c - 1L) else list()
-        if (dropStepD && length(.args) == 3L && .stepD(.args[[1]][1], .args[[1]][2])) {
-          .out <- c(.out, .sub(.from, .i - 1L), "0")
-          .from <- .c + 1L
-          .i <- .c
-        } else if (dropStepD && length(.args) == 3L && !is.na(.rep <- .ifelseD1(.args[[1]][1], .args[[1]][2]))) {
-          .out <- c(.out, .sub(.from, .i - 1L), .rep)
-          .from <- .c + 1L
-          .i <- .c
-        } else if (length(.args) == 3L) {
-          .vs <- .pieces(.args[[2]])
-          .rs <- .pieces(.args[[3]])
-          if (length(.vs) >= 2L && length(.vs) == length(.rs)) {
-            .inner <- trimws(.rw(.args[[1]][1], .args[[1]][2]))
-            for (.k in seq_along(.vs)) {
-              .inner <- paste0("Subs(", .inner, ",(", .vs[.k], "),(", .rs[.k], "))")
-            }
-            .out <- c(.out, .sub(.from, .i - 1L), .inner)
-            .from <- .c + 1L
-            .i <- .c
-          }
-        }
+      # (the next "Subs(" at or after .i, instead of a look at every character)
+      .k <- findInterval(.i - 1L, .subsAt) + 1L
+      if (.k > length(.subsAt) || .subsAt[.k] > .b - 4L) {
+        break
+      }
+      .i <- .subsAt[.k]
+      .c <- .mt[.i + 4L]
+      .rep <- if (.c > 0L && .c <= .b) .one(.i, .c)
+      if (!is.null(.rep)) {
+        .out <- c(.out, .sub(.from, .i - 1L), .rep)
+        .from <- .c + 1L
+        .i <- .c
       }
       .i <- .i + 1L
     }
