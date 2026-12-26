@@ -1853,6 +1853,11 @@
 
 ### Solving
 
+- `podo()`, `podo0()`, `dose()` and `dose0()` now add up boluses (or phantom
+  doses), other than steady-state doses, given at the same time into the same
+  compartment; they kept only the first amount, so `transit()` and right-hand
+  sides reading them saw part of the dose (#2755).  With no compartment, they
+  give the sum of the compartment dosed last.
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
