@@ -770,6 +770,13 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       cxSync(xout, yp);
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
+      if (!didEvent && rxModelHistRec) {
+        // a d/dt() reading lag()/diff()/... steps here, once updateSolve() has
+        // moved the lag on
+        for (int k = 0; k < nBase; ++k) NV_Ith_S(y, k) = yp[k];
+        CVodeReInit(mem, (sunrealtype)xout, y);
+        hist.newSeg(); cvB_record(&hist, &fu, xout, yp);
+      }
       if (isObs(getEvid(ind, ind->ix[i]))) { obsT.push_back(xout); obsIx.push_back(i); obsSeq.push_back(seq); }
       if (_mtime_requeued) i--;
     }
