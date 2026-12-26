@@ -1468,7 +1468,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             nnn+=1;
           }
         }
-        sAppend(&sbOut,  "// Non-constant delay() pre-history\ndouble _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _past[%d];\n  (void)_past;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=11;\n",
+        sAppend(&sbOut,  "// Non-constant delay() pre-history\ndouble _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _past[%d];\n  (void)_past;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  int _rxFlagCaller = _ind->_rxFlag;\n  _ind->_rxFlag=11;\n",
                 nnn);
         // default: the constant initial condition (states with no past() keep
         // the previous constant-history behavior)
@@ -1820,7 +1820,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // when foundPast the header opened the body + declared _past[]; close
         // with the selected compartment's history value.  When !foundPast the
         // header already emitted a complete self-contained function.
-        if (foundPast) sAppendN(&sbOut, "\n  return _past[_cmt];\n", 22);
+        // restore the caller's flag (dydt/calc_jac/F/Lag/...) after the pre-history read
+        if (foundPast) sAppend(&sbOut, "\n  _ind->_rxFlag = _rxFlagCaller;\n  return _past[_cmt];\n");
         break;
       default:
         // event-sensitivity assignment lines (may be empty)

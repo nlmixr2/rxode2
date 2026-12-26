@@ -1356,6 +1356,7 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
+- A `delay()` read that fell before the history start with `past()` defined left `rxFlag` at 11 for the rest of `dydt`/`calc_jac`; it now restores the caller's flag (#2768).
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
