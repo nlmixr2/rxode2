@@ -198,6 +198,7 @@ struct rk4sTanEng : rk4sTan {
       if (!jl.P.empty() && jl.bad != NULL) return jl.bad;
       entries();
       if (!jl.P.empty()) table();
+      if (const char *why = jl.flatTime()) return why;
     }
     return !jl.L.on() || rxAdjPlainDoses(ind) ? NULL :
       "a dose pushed by the model during the solve moves the eta tangents";
@@ -296,7 +297,7 @@ struct rk4sTanEng : rk4sTan {
   void stagePair(const rk4s_rec &r, size_t n, int i, const double *w, std::vector<double> &mu) {
     const rksTableau &T = tableau(r, n);
     if (T.rosenbrock) return;         // (rosPair)
-    const double t = r.t0[n] + T.c[i] * r.h[n], *y = stageState(r, n, i, T.s, nBase);
+    const double t = rksStageT(T, ind, r.t0[n], T.c[i], r.h[n]), *y = stageState(r, n, i, T.s, nBase);
     const StepAt at(*this, r, n, t);
     pairs->quad(y, stageH(r, n, i, t, y), masked(w), 1.0, mu.data() + np);
   }
@@ -334,7 +335,7 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, z[0], y0, y0 + nBase); z[1] = z[0]; z[2] = z[0];
     for (int i = 0; i < T.s; ++i) for (int s = 0; s < nBase; ++s) z[1][s] += T.b[i] * k[(size_t)i * nBase + s];
     for (int e = 0; e < 2; ++e) {
-      const double t = t0 + e * h;
+      const double t = rksStageT(T, ind, t0, e, h);
       rates(n, t, z[e], Q, nRun, f[e]);
       const double *H = pairs->eval(t, z[e].data()), *m = masked(e == 0 ? l0 : l1);
       pairs->quad(z[e].data(), H, m, h / 6.0, mu.data() + np);

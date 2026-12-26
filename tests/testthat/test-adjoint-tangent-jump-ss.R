@@ -44,6 +44,30 @@ rxTest({
     )
   })
 
+  test_that("the lag of a steady-state infusion reads a covariate that changes before it lands", {
+    # (nothing between the landing, at 1.15, and the stop: the stop's own record would read the other value)
+    .t <- c(0.25, 0.9, 4.7, 6.3)
+    for (.s in 1:3) {
+      .e <- as.data.frame(et(time = 0.6, amt = 60, rate = 25, cmt = "cent", ss = .s, ii = 6) |> et(.t))
+      .e$WT <- ifelse(.e$time == 0.9, 60, 80)
+      .r <- .tjBoth(
+        paste0(.tjOne, "\nalag(cent) <- exp(tlag + eta.lag)*(WT/70)^0.4"),
+        c("eta.cl", "eta.lag"),
+        c("tcl", "tlag", "eta.cl", "eta.lag"),
+        .e,
+        tobs = .t,
+        fd = TRUE,
+        fwd2 = FALSE,
+        me = c(.tjM, "ros4s", "radauiia5s"),
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 20000L
+      )
+      expect_equal(as.integer(.r$ok), 1L, info = .s)
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = .s)
+    }
+  })
+
   test_that("an ss = 2 record in classic form, which its lag moves as a whole", {
     # (evid 120, 10120: ss = 2, a bolus and an infusion)
     .ev <- function(...) {

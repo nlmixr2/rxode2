@@ -45,9 +45,7 @@ rxTest({
   for (.cn in names(.cases)) {
     test_that(paste("a modeled ss infusion as long as ii or longer:", .cn), {
       .cs <- .cases[[.cn]]
-      # the equilibrium of an infusion lasting a multiple of ii: an adaptive step
-      # grows past the transient a parameter change starts, hmax resolves it
-      # (liblsodaadj reverses the forward's own steps, so it needs smaller ones)
+      # (an infusion lasting a multiple of ii starts at an equilibrium)
       .mult <- .cn %in% c("durEqIi", "dur2Ii", "rateEqIi")
       # (the first infusion of the modeled rate as long as ii ends at the later dose: the reference has a kink there)
       .evn <- if (.cn == "rateEqIi") "ss1" else names(.evs)
@@ -55,14 +53,6 @@ rxTest({
         .e <- .evs[[.en]](.cs$rate)
         .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
         for (.m in .methods) {
-          .ls <- .m == "liblsodaadj"
-          .hmax <- if (!.mult || .m == "rk4s") {
-            NULL
-          } else if (.ls) {
-            0.001
-          } else {
-            0.1
-          }
           .a <- rxSolveAdjointRk4(
             .cs$txt,
             .e,
@@ -72,7 +62,6 @@ rxTest({
             atol = 1e-10,
             rtol = 1e-10,
             hmin = if (.m == "rk4s") 0.001 else 0,
-            hmax = .hmax,
             ssAtol = 1e-13,
             ssRtol = 1e-13,
             maxSS = 50000
@@ -80,7 +69,7 @@ rxTest({
           for (.n in names(.ref)) {
             expect_lt(
               max(abs(.a[[.n]] - .ref[[.n]])),
-              if (.ls && .mult) 1e-5 else 1e-6,
+              if (.m == "liblsodaadj" && .mult) 1e-5 else 1e-6,
               label = paste(.cn, .en, .m, .n)
             )
           }

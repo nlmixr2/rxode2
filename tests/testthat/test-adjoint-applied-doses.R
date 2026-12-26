@@ -214,7 +214,7 @@ rxTest({
   test_that("an interval-long steady-state infusion whose rate or end moves with f()", {
     .ev <- function(i) et() |> .inf[[i]](1, 4, ii = 4, ss = 1) |> et(.obs)
     expect_lt(.err(.txtF, .ev("dur"), .pF), 1e-6)
-    # an end that moves: the state is at an equilibrium, and liblsodaadj's steps do not see the sensitivity
+    # an end that moves (the state is at an equilibrium)
     .run <- function(me) {
       suppressWarnings(rxSolveAdjointRk4(
         .txtF,
@@ -230,9 +230,8 @@ rxTest({
       ))$rx__sens_center_BY_tf__
     }
     .fd <- .diffs(.txtF, .ev("rate"), .pF)[["tf"]]
-    for (.me in c("dop853s", "ros4s", "radauiia5s")) {
+    for (.me in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
       expect_lt(max(abs(.run(.me) - .fd[, "center"])) / max(abs(.fd)), 1e-6, label = .me)
     }
-    expect_true(anyNA(.run("liblsodaadj")))
   })
 })

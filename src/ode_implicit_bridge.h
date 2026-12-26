@@ -28,6 +28,7 @@ class RxImplicit : public OdeSolver {
     double                  jac_eval_time_;
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
+    double                  t_end_ = R_PosInf;
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -49,6 +50,13 @@ public:
     // *dt_ = &integrator_->dt_ DURING step_() -- so dt_=0 on step 1 without this.
     void prime_dt(double dt) { this->dt_ = dt; }
 
+    // The end of the interval.  The last step's t + h can pass it by a rounding error; a right-hand side that switches
+    // there (an mtime(), a covariate) is read on this side.
+    void set_t_end(double t) { t_end_ = t; }
+    double in_interval(double t) const {
+        return t > t_end_ && t - t_end_ <= 8.0 * DBL_EPSILON * std::fmax(1.0, std::fabs(t_end_)) ? t_end_ : t;
+    }
+
     // Override step_() to pre-set dt_ before the solver's step_() runs.
     // OdeBase::step() sets dt_ only AFTER step_() returns, but the Newton
     // bridge reads *dt_ during step_().  For adaptive methods (SDIRK43) dt
@@ -62,7 +70,7 @@ public:
 
 protected:
     void ode_fun(double * __restrict__ solin, double * __restrict__ fout) override {
-        double eval_time = has_ode_eval_time_ ? ode_eval_time_ : this->t_;
+        double eval_time = in_interval(has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         if (ind_->err != 0) {
             for (unsigned long i = 0; i < this->neq_; i++) fout[i] = 0.0;
             return;
@@ -83,8 +91,8 @@ protected:
             OdeSolver::ode_jac(solin, Jout);
             return;
         }
-        double eval_time = has_jac_eval_time_ ? jac_eval_time_ :
-            (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
+        double eval_time = in_interval(has_jac_eval_time_ ? jac_eval_time_ :
+            (has_ode_eval_time_ ? ode_eval_time_ : this->t_));
         std::fill(jac_flat_.begin(), jac_flat_.end(), 0.0);
         unsigned int nrowpd = (unsigned int)this->neq_;
         calc_jac_(full_neq_, eval_time, rxDydtState(full_neq_, solin), jac_flat_.data(), nrowpd);
@@ -140,6 +148,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
     solver.set_t(xp);
+    solver.set_t_end(xout);
     solver.prime_dt(std::fabs(dt));
     solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
     solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);

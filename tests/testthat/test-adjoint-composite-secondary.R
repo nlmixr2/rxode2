@@ -50,21 +50,16 @@ rxTest({
     }
   })
 
-  test_that("explicit and stiff steps in one solve, under every step control", {
+  test_that("explicit and stiff steps in one solve", {
     withr::local_options(rxode2.useLinCmt = FALSE)
-    .old <- .rxOneStepCtl()
-    withr::defer(.rxOneStepCtl(.old))
     # short intervals run the explicit primary, long ones the stiff secondary
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 50, time = 6, cmt = "central") |>
       et(c(0.3, 0.6, 5, 6.5, 6.8, 7, 12, 12.2))
     .txt <- paste0(.csBase, "alag(central) = L\n")
     .p <- c(k = 0.2, vm = 3, ke0 = 30, L = 0.25)
-    for (.ctl in c(0L, 1L, 3L)) {
-      .rxOneStepCtl(.ctl)
-      for (.m in c("dop853s+ros4s", "dop853s+radauiia5s")) {
-        expect_lt(.csErr(.txt, .ev, .p, .m), 1e-5, label = paste(.ctl, .m))
-      }
+    for (.m in c("dop853s+ros4s", "dop853s+radauiia5s")) {
+      expect_lt(.csErr(.txt, .ev, .p, .m), 1e-5, label = .m)
     }
   })
 

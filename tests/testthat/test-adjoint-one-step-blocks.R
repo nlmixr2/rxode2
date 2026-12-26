@@ -1,15 +1,9 @@
 # One-step discrete-adjoint methods (dop853s, ros4s, radauiia5s) on the final stack: the model text without derivative
-# tables as lhs (rows of the Jacobian companion, adjoint = 2), the small-block reversal and the plain solvers' step
-# control (.rxOneStepCtl), both off by default.
-test_that("one-step adjoint: companion-only text, small blocks and step control", {
+# tables as lhs (rows of the Jacobian companion, adjoint = 2) and the small-block reversal.
+test_that("one-step adjoint: companion-only text, small blocks", {
   skip_on_cran()
-  skip_if_not(exists(".rxOneStepCtl"))
   .old <- options(rxode2.useLinCmt = FALSE)
-  .ctl0 <- .rxOneStepCtl()
-  on.exit({
-    .rxOneStepCtl(.ctl0)
-    options(.old)
-  })
+  on.exit(options(.old))
   .sn <- function(s, e) sprintf("rx_as_%s_%s", s, e)
   # z = (x, dx/deta): 3 states, 2 etas
   .st <- c("depot", "central", "eff")
@@ -114,8 +108,6 @@ test_that("one-step adjoint: companion-only text, small blocks and step control"
     numeric(length(.cs))
   ))
   for (.m in c("dop853s", "ros4s", "radauiia5s")) {
-    .ctlOpt <- if (.m == "dop853s") 0L else 1L
-    .rxOneStepCtl(.ctlOpt)
     .tol <- 1e-8
     .d <- .run(.m, FALSE, .tol)
     .s <- .run(.m, TRUE, .tol)
@@ -132,13 +124,6 @@ test_that("one-step adjoint: companion-only text, small blocks and step control"
     .s4 <- .run(.m, TRUE, .tol, cores = 2L)
     expect_identical(.s4$r$grad, .s$r$grad)
   }
-  # with the option off the stiff methods keep their fixed step and the dense sums: the result does not depend on a
-  # previous option value
-  .rxOneStepCtl(0L)
-  .a <- .run("ros4s", TRUE, 1e-6)$r$grad
-  .rxOneStepCtl(1L)
-  .rxOneStepCtl(0L)
-  expect_identical(.run("ros4s", TRUE, 1e-6)$r$grad, .a)
   # a companion-only text built for a non-stiff method has no dJ/dtheta, dJ/dy rows (mask bit 4): a stiff method, as
   # primary or as the secondary of a composite, refuses it for that reason; the Jacobian companion is registered, so
   # the refusal is not the missing-companion one
@@ -180,17 +165,4 @@ test_that("one-step adjoint: companion-only text, small blocks and step control"
     ))$ok,
     c(1L, 1L)
   )
-})
-
-test_that(".rxOneStepCtl returns the previous mode, so save and restore keeps modes 2 and 3", {
-  skip_if_not(exists(".rxOneStepCtl"))
-  .ctl0 <- .rxOneStepCtl()
-  on.exit(.rxOneStepCtl(.ctl0))
-  for (.m in 0:3) {
-    .rxOneStepCtl(.m)
-    .old <- .rxOneStepCtl(0L)
-    expect_identical(.old, .m)
-    .rxOneStepCtl(.old)
-    expect_identical(.rxOneStepCtl(), .m)
-  }
 })

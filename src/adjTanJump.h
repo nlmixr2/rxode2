@@ -345,6 +345,7 @@ struct rxAdjPer {
   int out = -1;                                // of an ss = 2 record that lands later as a whole (rxAdjRec::half)
   bool whole = false, lagged = false;          // the record itself lands later: nothing moves inside; else a dose in it
   bool now = false;                            // an infusion starts at the record: its jump is in the state it leaves
+  bool timed = false;                          // an infusion of exactly ii with equations that read the time
   std::vector<Ev> ev;
   rxAdjPer() {}
   // h: a steady-state dose into c in place i, of this kind (-1: a bolus).  stopNow: when an infusion of the regimen
@@ -353,7 +354,7 @@ struct rxAdjPer {
   rxAdjPer(const rxAdjHit &h, int i, int c_, int kind_, int w, bool stopNow) : wh0(w), rec(i), c(c_), kind(kind_),
     hist(h.ssHist) {
     lagged = wh0 == EVID0_SS0 || wh0 == EVID0_SS20;
-    whole = !lagged;
+    whole = !lagged; timed = kind >= 0 && h.ss.full == 2;
     if (kind >= 0) { rate = h.ss.rateOn; n0 = 1; }
     h0 = h.t;
     if (wh0 == EVID0_SSINF) return;
@@ -1023,6 +1024,7 @@ struct rxAdjRecList {
   const char *declined() {
     if (why != NULL) return why;
     if (bad != NULL) return bad;
+    if (const char *w = flatTime()) return w;
     if (L.nP == 0 || (winOk && op->adjDlagOff < 0)) return NULL;
     if (!winOk) return "an eta in a dosing modifier with second-order rows needs dosed copies of the tangents";
     if (lag.etaClock) return "an eta moves a dose whose time (tad(), tlast(), ...) a later alag() reads";
@@ -1069,6 +1071,13 @@ struct rxAdjRecList {
   // whether a constant state of an infusion that lasts ii has terms of its interval: its end or its rate moves, or the
   // record lands later as a whole
   bool flatMoves(const rxAdjPer &Q) const { return Q.ii > 0.0 && (perMoves(Q) || (Q.whole && Q.sh >= 0)); }
+  // why the state of an infusion of exactly ii has no derivative: at a constant rate the equations that read the time
+  // have no steady state, the solve's is the one at its record's time, and one with an end that moves is another
+  const char *flatTime() const {
+    return std::any_of(P.begin(), P.end(), [&](const rxAdjPer &Q) { return Q.timed && flatMoves(Q); }) ?
+      "equations that read the time, with a steady-state infusion as long as ii whose rate or end a parameter moves" :
+      NULL;
+  }
   // whether an eta moves an ss = 1 record that lands later as a whole: a state that keeps its value from before the
   // dose
   // then has second-order terms that are not formed (the engines decline it)

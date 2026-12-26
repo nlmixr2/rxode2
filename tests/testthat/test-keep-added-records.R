@@ -74,4 +74,21 @@ rxTest({
       expect_equal(.r$num, rep(c(11, 12, 13, 13), 3) + rep(c(0, 10, 20), each = 4), info = .i)
     }
   })
+
+  test_that("the kept value of a pushed record is that of the nearest record in time", {
+    # the stop of the modeled dur() is at 4, but its row follows the dose at 0
+    .m <- rxode2("d/dt(central) <- -k * central\ndur(central) <- 4\nif (t == 0) obs(3, 5)")
+    .d <- data.frame(
+      time = c(0, 2, 6),
+      evid = c(1, 0, 0),
+      amt = c(100, 0, 0),
+      rate = c(-2, 0, 0),
+      tag = c(10, 20, 60)
+    )
+    for (.i in list(list("locf", c(20, 20, 20, 60)), list("nocb", c(20, 60, 60, 60)))) {
+      .r <- rxSolve(.m, .d, c(k = 0.1), keep = "tag", keepInterpolation = .i[[1]], returnType = "data.frame")
+      expect_equal(.r$time, c(2, 3, 5, 6))
+      expect_equal(.r$tag, .i[[2]])
+    }
+  })
 })

@@ -2,6 +2,7 @@
 #define ODEINTER_H
 
 #include "odeint_bsd.h"
+#include "rxStepRec.h"
 #include <boost/numeric/odeint.hpp>
 #include <vector>
 #include <cmath>
@@ -163,6 +164,8 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
   } else if (dydt != NULL) {
     rxFdJac(dydt, neq, t, x, J, n, ind);
   }
+  // a switched-off compartment's rows are zero: calc_jac gates them on the rhs's own _ON factors (codegen.c
+  // cgJacOffRows), and the finite difference sees the zero rhs
 }
 
 struct rxode2_system_jac_second {
@@ -248,9 +251,10 @@ make_rxode2_system_iem(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac
 // proposed before that step was cut to end at t1 (unless the cut step was
 // rejected).  The stepper is taken by
 // value, as integrate_adaptive() takes it, so each call starts it afresh.
+// Each accepted step goes to rec, the adjoint's open step record (rxStepRec.h), if there is one.
 template <class Stepper, class System, class State, class Observer>
 inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
-                                  double t, double t1, double &dt, Observer obs) {
+                                  double t, double t1, double &dt, Observer obs, void *rec = NULL) {
   using boost::numeric::odeint::detail::less_with_sign;
   boost::numeric::odeint::failed_step_checker failChecker;
   size_t count = 0;
@@ -263,7 +267,9 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
     }
     boost::numeric::odeint::controlled_step_result res;
     do {
+      const double tTry = t, dtTry = dt;
       res = stepper.try_step(sys, x, t, dt);
+      if (rec != NULL && res != boost::numeric::odeint::fail) rxStepRecAccept(rec, tTry, dtTry);
       // a rejected step: the step it was cut from was too large
       if (res == boost::numeric::odeint::fail) dtCut = 0.0;
       failChecker();

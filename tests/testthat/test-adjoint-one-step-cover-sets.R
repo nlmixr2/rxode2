@@ -1,13 +1,8 @@
-# One-step adjoint with .rxOneStepCtl() on: several cover sets reversed in one pass per stage.
-test_that("one-step adjoint: several cover sets share one pass per stage (option on, n = 2 and n = 3)", {
+# One-step adjoint: several cover sets reversed in one pass per stage.
+test_that("one-step adjoint: several cover sets share one pass per stage (n = 2 and n = 3)", {
   skip_on_cran()
-  skip_if_not(exists(".rxOneStepCtl"))
   .old <- options(rxode2.useLinCmt = FALSE)
-  .ctl0 <- .rxOneStepCtl()
-  on.exit({
-    .rxOneStepCtl(.ctl0)
-    options(.old)
-  })
+  on.exit(options(.old))
   .sn <- function(s, e) sprintf("rx_as_%s_%s", s, e)
   .zModel <- function(st, rhs, et, pars) {
     .ex <- lapply(rhs, function(r) parse(text = r)[[1]])
@@ -105,7 +100,6 @@ test_that("one-step adjoint: several cover sets share one pass per stage (option
     }
     .ref <- lapply(1:3, .refSet)
     for (.m in c("dop853s", "ros4s", "radauiia5s")) {
-      .rxOneStepCtl(1L)
       .stf <- .rxAdjointMethodStiff(.m)
       .x <- .rxAdjointExpand(.txt, .cs, stiff = .stf, slots = FALSE, jac = FALSE, stiffSp = .stf)
       .mod <- rxode2(.x$text)

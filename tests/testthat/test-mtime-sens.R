@@ -138,6 +138,8 @@ rxTest({
       gsub("\\btsw\\b", "e", .base, perl = TRUE)
     )) {
       .m0 <- rxode2(.code)
+      # (one time, not one that nothing ever sets)
+      expect_equal(rxModelVars(.m0)$nMtime, 1L)
       .m1 <- rxode2(.code, calcSens = .ps)
       # 1e-12 sits at the limit of what LSODA accepts: on macOS CI this solve stopped with
       # "could not solve the system" once the generated C changed in an unrelated way

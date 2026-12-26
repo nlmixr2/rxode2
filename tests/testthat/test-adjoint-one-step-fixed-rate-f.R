@@ -1,14 +1,9 @@
-# One-step adjoint with .rxOneStepCtl() on: a modeled bioavailability on a fixed-rate infusion, companion-only text
+# One-step adjoint: a modeled bioavailability on a fixed-rate infusion, companion-only text
 # against the dense text.
-test_that("one-step adjoint: a modeled bioavailability on a fixed-rate infusion, companion-only text against the dense text (option on)", {
+test_that("one-step adjoint: a modeled bioavailability on a fixed-rate infusion, companion-only text against the dense text", {
   skip_on_cran()
-  skip_if_not(exists(".rxOneStepCtl"))
   .old <- options(rxode2.useLinCmt = FALSE)
-  .ctl0 <- .rxOneStepCtl(1L)
-  on.exit({
-    .rxOneStepCtl(.ctl0)
-    options(.old)
-  })
+  on.exit(options(.old))
   .sn <- function(s, e) sprintf("rx_as_%s_%s", s, e)
   .st <- c("depot", "central", "eff")
   .et <- c("etaka", "etacl")
