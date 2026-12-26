@@ -811,59 +811,46 @@ bool rxSetIni0(bool ini0 = true) {
   return _ini0;
 }
 
-IntegerVector convertMethod(RObject method) {
-  IntegerVector oldEvid;
-  if (rxIsChar(method)){
-    CharacterVector tmp = asCv(method, "method");
-    oldEvid = IntegerVector(tmp.size());
-    for (int jj = tmp.size(); jj--;){
-      std::string cur = (as<std::string>(tmp[jj])).substr(0,1);
-      // (1 = replace, 2 = add, 3 = multiply)
-      if (cur == "A" || cur == "a" || cur == "2"){
-        oldEvid[jj] = 1;
-      } else if (cur == "m" || cur == "M" || cur == "3"){
-        oldEvid[jj] = 6;
-      } else if (cur == "r" || cur == "R" || cur == "1"){
-        oldEvid[jj] = 5;
-      } else {
-        stop(_("unknown method: '%s'"), (as<std::string>(tmp[jj])).c_str());
-      }
-    }
-  } else if (Rf_inherits(method, "factor")){
-    IntegerVector tmp = asIv(method, "method");
-    oldEvid = IntegerVector(tmp.size());
-    CharacterVector lvl = tmp.attr("levels");
-    IntegerVector trans(lvl.size());
-    for (int jj = lvl.size(); jj--;){
-      std::string cur = (as<std::string>(lvl[jj])).substr(0,1);
-      if (cur == "A" || cur == "a" || cur == "2"){
-        trans[jj] = 1;
-      } else if (cur == "m" || cur == "M" || cur == "3"){
-        trans[jj] = 6;
-      } else if (cur == "r" || cur == "R" || cur == "1"){
-        trans[jj] = 5;
-      } else {
-        stop(_("unknown method: '%s'"), (as<std::string>(lvl[jj])).c_str());
-      }
-    }
-    for (int jj = tmp.size(); jj--;){
-      oldEvid[jj] = trans[tmp[jj]-1];
-    }
-  } else if (rxIsNumInt(method)){
-    IntegerVector tmp = as<IntegerVector>(method);
-    oldEvid = IntegerVector(tmp.size());
-    for (int jj = tmp.size(); jj--;){
-      // (1 = replace, 2 = add, 3 = multiply)
-      if (tmp[jj] == 1.){
-        oldEvid[jj] = 5;
-      } else if (tmp[jj] == 2.){
-        oldEvid[jj] = 1;
-      } else if (tmp[jj] == 3.){
-        oldEvid[jj] = 6;
-      }
-    }
+// EVID of a deSolve event method (1 = replace, 2 = add, 3 = multiply)
+static int etMethodEvid(const std::string &method) {
+  char c = method.empty() ? ' ' : method[0];
+  if (c == 'A' || c == 'a' || c == '2') return 1;
+  if (c == 'M' || c == 'm' || c == '3') return 6;
+  if (c == 'R' || c == 'r' || c == '1') return 5;
+  stop(_("unknown method: '%s'"), method.c_str());
+}
+
+static IntegerVector etMethodEvids(const CharacterVector &method) {
+  IntegerVector ret(method.size());
+  for (int j = ret.size(); j--;) ret[j] = etMethodEvid(as<std::string>(method[j]));
+  return ret;
+}
+
+static IntegerVector etMethodFactor(const IntegerVector &method) {
+  IntegerVector trans = etMethodEvids(as<CharacterVector>(method.attr("levels")));
+  IntegerVector ret(method.size());
+  for (int j = ret.size(); j--;) {
+    if (method[j] == NA_INTEGER) stop(_("unknown method: '%s'"), "NA");
+    ret[j] = trans[method[j] - 1];
   }
-  return oldEvid;
+  return ret;
+}
+
+// Any other number is EVID 0
+static IntegerVector etMethodNumber(const IntegerVector &method) {
+  const int evid[] = {0, 5, 1, 6};
+  IntegerVector ret(method.size());
+  for (int j = ret.size(); j--;) {
+    if (method[j] >= 1 && method[j] <= 3) ret[j] = evid[method[j]];
+  }
+  return ret;
+}
+
+IntegerVector convertMethod(RObject method) {
+  if (rxIsChar(method)) return etMethodEvids(asCv(method, "method"));
+  if (Rf_inherits(method, "factor")) return etMethodFactor(asIv(method, "method"));
+  if (rxIsNumInt(method)) return etMethodNumber(as<IntegerVector>(method));
+  stop(_("'method' needs to be a character, factor or integer"));
 }
 
 extern "C" SEXP _rxode2parse_convertId_(SEXP id);
@@ -877,21 +864,26 @@ RObject etTransEvidIsObs(SEXP isObsSexp) {
   return R_NilValue;
 }
 
-// The numeric column `name` of `data`, in any case but the exact name first, or
-// -1 when it has none
+// The numeric column `name` of `data`, in any case, or -1 when it has none.  Of
+// several, etTrans() reads the first, but an exact 'cmt' before the other cases.
 static int etRecordCol(const List &data, const CharacterVector &nm, const char *name,
                        const char *msg) {
   int ret = -1;
+  bool exactFirst = strcmp(name, "cmt") == 0;
   for (int j = nm.size(); j--;) {
     std::string cur = as<std::string>(nm[j]);
-    if (cur == name) {
+    if (exactFirst && cur == name) {
       ret = j;
       break;
     }
     std::transform(cur.begin(), cur.end(), cur.begin(), ::tolower);
     if (cur == name) ret = j;
   }
-  if (ret != -1 && msg != NULL && !rxIsNumIntLgl(data[ret])) stop("%s", msg);
+  if (ret == -1) return ret;
+  if (msg != NULL && !rxIsNumIntLgl(data[ret])) stop("%s", msg);
+  if (Rf_length(data[ret]) != Rf_length(data[0])) {
+    stop(_("the '%s' column does not have the same length as the first column"), name);
+  }
   return ret;
 }
 

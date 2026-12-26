@@ -94,6 +94,10 @@ rxTest({
     # deSolve events
     .ds <- data.frame(var = "center", time = 1:3, value = c(0, 2, 0), method = c("rep", "mult", "add"))
     expect_identical(etTransEvid(.ds), c(5L, 6L, 1L))
+    .ds$method <- factor(.ds$method)
+    expect_identical(etTransEvid(.ds), c(5L, 6L, 1L))
+    .ds$method <- c(1, 3, 2)
+    expect_identical(etTransEvid(.ds), c(5L, 6L, 1L))
     # an event table, also one too long to keep its columns in the data frame
     .et <- rxode2::et(rxode2::et(amt = 100), seq(0, 2000))
     expect_identical(table(etTransEvid(.et)), table(rep(0:1, c(2001, 1))))
@@ -105,5 +109,31 @@ rxTest({
     expect_error(etTransEvid(list(EVID = "0")), "event id ('evid') needs to be an integer", fixed = TRUE)
     expect_error(etTransEvid(list(EVID = 0, MDV = "0")), "('mdv') needs to be an integer", fixed = TRUE)
     expect_error(etTransEvid(list(EVID = 0, AMT = "0")), "amount ('amt') needs to be a number", fixed = TRUE)
+  })
+
+  test_that("etTransEvid() stops for columns of different lengths", {
+    expect_error(etTransEvid(list(TIME = 1:3, EVID = 0)), "'evid' column does not have the same length")
+    expect_error(etTransEvid(list(EVID = 0, TIME = 1:3)), "'time' column does not have the same length")
+    expect_error(etTransEvid(list(x = NULL, EVID = c(1, 0))), "'evid' column does not have the same length")
+  })
+
+  test_that("a missing 'method' is an error, not a read outside the column", {
+    .d <- data.frame(var = "center", time = 1:2, value = c(10, 0))
+    for (.method in list(factor(c("add", NA)), c("add", NA))) {
+      .d$method <- .method
+      expect_error(etTransEvid(.d), "unknown method: 'NA'")
+      expect_error(rxode2::etTrans(.d, .m), "unknown method: 'NA'")
+    }
+    .d$method <- NA
+    expect_error(etTransEvid(.d), "'method' needs to be")
+    expect_error(rxode2::etTrans(.d, .m), "'method' needs to be")
+  })
+
+  test_that("etTransEvid() reads the same one of two columns that differ in case as etTrans()", {
+    .d <- data.frame(TIME = 0:1, EVID = c(1, 0), evid = c(0, 1), AMT = c(100, 0), DV = c(NA, 1))
+    expect_identical(etTransEvid(.d), c(1L, 0L))
+    .e <- suppressWarnings(rxode2::etTrans(.d, .m))
+    expect_identical(.e$EVID[.e$TIME == 0 & .e$EVID > 100], 101L)
+    expect_identical(.e$EVID[.e$TIME == 1], 0L)
   })
 })
