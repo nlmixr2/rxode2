@@ -357,6 +357,8 @@ static inline int pkTimeDoseT(void) {
   return anyT;
 }
 
+int linCmtReadsAmount(const char *line); // codegen.c
+
 // Does identifier s[0..len) of the generated C move with the clock at a fixed state: the time, the time of the last
 // dose, linCmt(), transit(), a time-to-event value or crossing (not the amount or number of the doses)?  hist: delay()
 // too, whose value moves with the history, not with the clock
@@ -382,6 +384,8 @@ typedef struct pkTimeClock {
 static inline int pkTimeClockReads(pkTimeClock *k, const char *s) {
   int pos = 0, len = 0, b, skip = 0;
   if ((b = pkTimeLhs(s, &pos)) > 0) pos += b;
+  // a linCmt() amount follows its own solution, not the state vector
+  if (linCmtReadsAmount(s + pos)) return 1;
   while ((b = pkTimeNextId(s, &pos, &len)) >= 0) {
     if (skip > 0) {
       skip--;

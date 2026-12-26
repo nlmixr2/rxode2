@@ -416,6 +416,9 @@ rxTest({
     expect_equal(.c(rxode2("d/dt(x) <- -k * x * dose0(x)")), 0L)
     expect_equal(.c(rxode2("d/dt(x) <- -k * x * tlast0(x)")), 1L)
     expect_equal(.c(rxode2("a <- t\nd/dt(x) <- -k * x * a")), 1L)
+    # a linCmt() amount follows its own solution
+    .m <- rxode2("cp <- linCmt(cl, v)\nd/dt(x) <- central - k * x")
+    expect_equal(c(.f(.m), .c(.m)), c(1L, 1L))
   })
 
   test_that("ros54p takes df/dt for time and changing covariates only", {
