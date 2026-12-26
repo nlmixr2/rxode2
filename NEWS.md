@@ -1585,6 +1585,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- With jump event sensitivities, a dose into the same compartment while a
+  modeled `rate()`/`dur()` infusion runs is now tested against central
+  differences for data, `evid_()` and steady-state starts; the stop reads its
+  own infusion's amount.  The net-zero stop a steady-state solve pushes for an
+  adjoint tangent copy now reads its kept amount wherever the stop reads one
+  (#2549).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history

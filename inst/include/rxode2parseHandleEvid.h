@@ -968,22 +968,6 @@ static inline void handleInfusionGetStartOfInfusionIndex(int *startIdx, int *end
                                                          rx_solve *rx, rx_solving_options *op,
                                                          rx_solving_options_ind *ind);
 
-// Raw dose amount of the modeled-rate/dur infusion whose stop is the current
-// record.  curDoseS[cmt] holds only the LATEST start, so with two running
-// infusions in one compartment it is the wrong amount for the earlier one.
-static inline double _esModeledStopAmt(rx_solving_options_ind *ind, int cmt) {
-  // a modeled start is the record right before its stop
-  int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
-  if (rec != 0) {
-    int wh, c, wh100, whI, wh0;
-    getWh(getEvidM1(ind, rec), &wh, &c, &wh100, &whI, &wh0);
-    int on = (ind->whI == EVIDF_MODEL_RATE_OFF) ? EVIDF_MODEL_RATE_ON : EVIDF_MODEL_DUR_ON;
-    double a = getDoseM1(ind, rec);
-    if (whI == on && a > 0.0) return a;
-  }
-  return ind->curDoseS[cmt];
-}
-
 // The net-zero stop of a tangent copy that a steady-state solve pushed takes back the amount its own start
 // gave.  curDoseS[cmt] holds only the latest start, which is another infusion's when it started while the
 // steady-state infusion was still running, so the raw amount is kept with the pushed record (its index in
@@ -1004,6 +988,24 @@ static inline double rxSsNzStopRaw(rx_solving_options_ind *ind, int cmt, double 
   int idx = -1 - ind->idx;
   for (size_t k = v.size(); k--;)
     if (v[k].idx == idx && v[k].cmt == cmt && v[k].time == time) return v[k].amt;
+  return ind->curDoseS[cmt];
+}
+
+// Raw dose amount of the modeled-rate/dur infusion whose stop is the current record (at time xout).  A data or
+// evid_() modeled start is the record right before its stop (etTrans and _rxPushDose() emit the pair together).
+// The one stop without its start before it is the net-zero stop a steady-state solve pushes, whose amount is kept
+// with it (rxSsNzStopRaw()).  curDoseS[cmt] holds only the LATEST start, so it is the last resort.
+static inline double _esModeledStopAmt(rx_solving_options_ind *ind, int cmt, double xout) {
+  if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) return rxSsNzStopRaw(ind, cmt, xout);
+  int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
+  // (an extra dose -1 has no record before it in the pool)
+  if (rec > 0 || rec < -1) {
+    int wh, c, wh100, whI, wh0;
+    getWh(getEvidM1(ind, rec), &wh, &c, &wh100, &whI, &wh0);
+    int on = (ind->whI == EVIDF_MODEL_RATE_OFF) ? EVIDF_MODEL_RATE_ON : EVIDF_MODEL_DUR_ON;
+    double a = getDoseM1(ind, rec);
+    if (whI == on && a > 0.0) return a;
+  }
   return ind->curDoseS[cmt];
 }
 
@@ -3493,7 +3495,7 @@ static inline int handle_evid(int evid, int neq,
         // f() is read at the copy's start record, as the source's is at its dose (#2523)
         double _win = xout - ind->timeThread[ind->ix[ind->idx] - 1];
         InfusionRate[cmt] += tmp;
-        yp[cmt] += _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), 1, _esOnTime(ind, xout), yp) + tmp * _win;
+        yp[cmt] += _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt, xout), 1, _esOnTime(ind, xout), yp) + tmp * _win;
         ind->cacheME = 0;
         break;
       }
@@ -3506,7 +3508,7 @@ static inline int handle_evid(int evid, int neq,
       // The stop of the infusion copy of an adjoint tangent (translated with ii = -1, see etTran's split directives): the tangent
       // of a moving window gets a net-zero input, so the stop takes the infused amount back (f() read at the start record, #2523).
       if (ind->idx >= 0 && rxIiNetZero(getIi(ind, ind->ix[ind->idx]))) {
-        yp[cmt] -= _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), 1, _esTOn, yp);
+        yp[cmt] -= _esModeledFAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt, xout), 1, _esTOn, yp);
       } else if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) {
         // the same stop pushed by a steady-state solve (the copy's stop after its steady state)
         yp[cmt] -= getAmt(ind, id, cmt, rxSsNzStopRaw(ind, cmt, xout), xout, yp);
@@ -3538,7 +3540,7 @@ static inline int handle_evid(int evid, int neq,
         //   [S](tau2) = rate*d(tau2)/dp = amt*dF - (F*amt/rate)*d(rate)/dp
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
-        double _amt0 = _esModeledStopAmt(ind, cmt);
+        double _amt0 = _esModeledStopAmt(ind, cmt, xout);
         double _amtEff = _esModeledFAmt(ind, id, cmt, _amt0, 1, _esTOn, yp);   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) { ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
@@ -3566,7 +3568,7 @@ static inline int handle_evid(int evid, int neq,
         int _ns = _rxEsNState, _np = _rxEsNParam;
         // At the OFF event getDoseIndex returns the rate, so recover the dose
         // amount from curDoseS[cmt] (set when the modeled item was turned on).
-        double _esAmt = _esModeledStopAmt(ind, cmt);
+        double _esAmt = _esModeledStopAmt(ind, cmt, xout);
         double _esDur = 0.0;
         ES_AT_ON(ind, _esDur = durEsFn(id, cmt, _esAmt, _esTOn, yp));
         if (_esDur != 0.0) {
@@ -3590,7 +3592,7 @@ static inline int handle_evid(int evid, int neq,
       }
       // second order at the window stop (exact for f/alag/rate/dur)
       if (_esDydtPreB2 != NULL) {
-        double _esA2 = _esModeledStopAmt(ind, cmt), _esT2 = _esTOn;
+        double _esA2 = _esModeledStopAmt(ind, cmt, xout), _esT2 = _esTOn;
         int _esWk = ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR;
         double _esAf2 = _esModeledFAmt(ind, id, cmt, _esA2, 1, _esT2, yp);
         // f(), alag() and rate()/dur() as read at the dose record (onPos in _esWindow2())
