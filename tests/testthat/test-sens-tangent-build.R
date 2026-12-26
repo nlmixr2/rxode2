@@ -91,7 +91,7 @@ rxTest({
     expect_error(.rxSensTangent(.m, c("eta.cl", "eta.v"), "tka"), "matExp")
   })
 
-  test_that("options(rxode2.sensSymmetric) leaves a third-order build on the dense grid", {
+  test_that("options(rxode2.sensSymmetric) stores a third-order build once only over the calcSens2 parameters", {
     skip_if_not_installed("symengine")
     .txt <- "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
     d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center"
@@ -104,10 +104,11 @@ rxTest({
         collapseModel = FALSE
       )$state
     }
-    for (.s3 in list("eta.cl", c("eta.cl", "eta.v"))) {
-      .dense <- .st(.s3)
-      withr::with_options(list(rxode2.sensSymmetric = TRUE), expect_identical(.st(.s3), .dense))
-    }
+    ## calcSens3 differs from calcSens2: the third order reads the mirrored pairs
+    .dense <- .st("eta.cl")
+    withr::with_options(list(rxode2.sensSymmetric = TRUE), expect_identical(.st("eta.cl"), .dense))
+    ## the same parameters: 2 states x (1 + 3 + 5 pairs + 7 triples)
+    withr::with_options(list(rxode2.sensSymmetric = TRUE), expect_length(.st(c("eta.cl", "eta.v")), 32L))
   })
 
   test_that(".rxSens symmetric over a vars2 subset also drops mirrors with modeled dose parameters", {

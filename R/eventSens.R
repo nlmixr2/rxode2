@@ -456,19 +456,37 @@
 # nState * (1 + np) + nState * ordinal + k.  A pruned second-order block (first order
 # dense, .rxSensDrop()) gives list(that table, its map; see .rxEventSensSymLayoutPruned()).
 # NULL for the full grid or any layout where a dropped pair's mirror is not kept (the
-# jumps address the pair a mirror shares).
+# jumps address the pair a mirror shares).  Third-order states carry their own compartments
+# in the ev3 slot table (.rxEventSensEv3Tab()); they only need whole, strided slots after a
+# strided second-order block.
 .rxEventSensSymLayout <- function(map, states, sensParams) {
   .m2 <- map$map2
   .np <- length(sensParams)
   .ns <- length(states)
-  if (is.null(.m2) || !is.null(map$map3) || !is.null(map$pruned) || .np < 1L) {
+  if (is.null(.m2) || !is.null(map$pruned) || .np < 1L || !.rxEventSensStride3(map$map3, states)) {
     return(NULL)
   }
   .ret <- .rxEventSensSymLayoutStride(.m2, states, sensParams)
-  if (is.null(.ret) && .rxSensMap2Pruned(.m2, states)) {
+  if (is.null(.ret) && is.null(map$map3) && .rxSensMap2Pruned(.m2, states)) {
     .ret <- .rxEventSensSymLayoutPruned(.m2, states, sensParams)
   }
   .ret
+}
+
+# Does every third-order slot of `m3` keep all states, in order, at one stride (a turned-off
+# compartment resets every nState-th compartment)?  TRUE without third-order states.
+.rxEventSensStride3 <- function(m3, states) {
+  if (is.null(m3) || nrow(m3) == 0L) {
+    return(TRUE)
+  }
+  .ns <- length(states)
+  .b <- as.integer(m3$sensCmt) - match(m3$state, states)
+  .slot <- paste(m3$p, m3$q, m3$r)
+  !anyNA(.b) &&
+    all(.b %% .ns == 0L) &&
+    all(table(.slot) == .ns) &&
+    all(.b == .b[match(.slot, .slot)]) &&
+    !anyDuplicated(m3$sensCmt)
 }
 
 # Does a second-order map keep different pairs for different states (a pruned build)?
@@ -1170,6 +1188,25 @@
   stats::setNames(.kept[.w], .mir[.w])
 }
 
+#' Read the dropped second-order states of a jump expression from their mirrors
+#'
+#' @param expr `rxFromSE` text.
+#' @param mir `.rxEventSensMirror2()` result.
+#' @return `expr` with each dropped state replaced by its kept mirror.
+#' @noRd
+.rxEventSensUseMirror2 <- function(expr, mir) {
+  if (length(mir) == 0L) {
+    return(expr)
+  }
+  .m <- gregexpr("rx__sens_[A-Za-z0-9_.]+", expr)
+  regmatches(expr, .m) <- lapply(regmatches(expr, .m), function(x) {
+    .w <- x %in% names(mir)
+    x[.w] <- mir[x[.w]]
+    x
+  })
+  expr
+}
+
 #' Second-order total derivative of a dosing-parameter expression
 #'
 #' Computes `d^2(g)/dp/dq` as a total derivative: the direct partial plus the
@@ -1715,14 +1752,7 @@
         for (.q in .q2) {
           .e <- .rxEventSensD2Expr(.sym, .p, .q, .states)
           if (.e != "0" && .e != "0.0") {
-            if (length(.mir)) {
-              .m <- gregexpr("rx__sens_[A-Za-z0-9_.]+", .e)
-              regmatches(.e, .m) <- lapply(regmatches(.e, .m), function(x) {
-                .w <- x %in% names(.mir)
-                x[.w] <- .mir[x[.w]]
-                x
-              })
-            }
+            .e <- .rxEventSensUseMirror2(.e, .mir)
             .rows[[length(.rows) + 1L]] <-
               data.frame(cmt = .c, cmtName = .nm, p = .p, q = .q, expr = .e, stringsAsFactors = FALSE)
           }
@@ -1745,6 +1775,7 @@
   ## indexed (cmt, slot); every kind (ev3 jumps)
   .slots3 <- if (is.null(map$map3)) NULL else .rxEventSensSlots3(map$map3)
   .build3 <- function(cmts, kind) {
+    .mir <- .rxEventSensMirror2(map$map2)
     .rows <- list()
     for (.c in if (is.null(.slots3)) integer(0) else cmts) {
       .nm <- .cmtName(.c)
@@ -1756,6 +1787,7 @@
       for (.s in seq_len(nrow(.slots3))) {
         .e <- .rxEventSensD3Expr(.sym, .slots3$p[.s], .slots3$q[.s], .slots3$r[.s], .states)
         if (.e != "0" && .e != "0.0") {
+          .e <- .rxEventSensUseMirror2(.e, .mir)
           .rows[[length(.rows) + 1L]] <-
             data.frame(cmt = .c, cmtName = .nm, slot = .s, expr = .e, stringsAsFactors = FALSE)
         }
