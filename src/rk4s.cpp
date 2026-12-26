@@ -9041,6 +9041,7 @@ struct rk4sCtxScope {
     for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i];
     lsAdjDoseSet(ind, nc, rec->cxSvD.data());
   }
+
 private:
   void put(size_t n) {
     const size_t k = std::upper_bound(rec->cxStep.begin(), rec->cxStep.end(), n) - rec->cxStep.begin();
