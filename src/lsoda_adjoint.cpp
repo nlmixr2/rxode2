@@ -179,7 +179,7 @@ struct lsAux : rxStepAux {
   // position, state, infusion rates
   std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY, preR;
   std::vector<std::vector<int> > preOn;     // (and the on flags)
-  std::vector<int> tanI; std::vector<double> tanY;   // the tangents' own records: sorted position, the tangent before it
+  std::vector<int> tanI; std::vector<double> tanY;   // the tangents' own records: position, the tangent before it
   // each modeled rate()/dur() start's F*amt as the forward solve read it (raw record, value)
   std::vector<int> amtI; std::vector<double> amtV;
   // of a kept record: the doses it applied, its reads of alag() and the covariates its initial conditions read
