@@ -43,6 +43,8 @@
 #include <Rcpp.h>
 #include "strncmp.h"
 #include "rxode2_altrep.h"
+#include "rxDfWalk.h"
+#include "../inst/include/rxMemAlloc.h"
 #define rxModelVars(a) rxModelVar_s(a)
 #define min2( a , b )  ( (a) < (b) ? (a) : (b) )
 void resetSolveLinB();
@@ -187,32 +189,55 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
 // and downstream packages get it through the function-pointer table, so the rows
 // a package lays out from its own solve are rxSolve()'s rows.
 #define RXDF_WALK_MAGIC 0x52584446
-// The doses a lagged steady-state record with alag() > ii pushes in the solve,
-// which arrive after it: `n` more, the next at `t` (unshifted), every `ii`
-#define RXDF_SS_LAG_MAX 16
-typedef struct {
-  double t, ii, amt;
-  int n, cmt;
-} rxDfSsLagArrivals;
-typedef struct {
-  int magic;
-  int doDose, nmevid, subsetEvid, evid0, countOnly;
-  int di, resetno, evidPrev;
-  int dullRate, dullDur, dullSS, dullIi;
-  rx_solve *rx;
-  rx_solving_options_ind *ind;
-  int nSsLag;
-  rxDfSsLagArrivals ssLag[RXDF_SS_LAG_MAX];
-} rxDfWalkState;
+// The state (rxDfWalkState) and its queue of the doses a lagged steady state
+// pushes are in rxDfWalk.h
+static inline rxDfSsLagArrivals *rxDfWalkSsLag(rxDfWalkState *w) {
+  return (rxDfSsLagArrivals*)(w + 1);
+}
 
-// With `state` NULL, the size the state needs.  Otherwise 1 when the state is
-// set up for `ind`, 0 when `stateSize` is too small.  `doDose` is rxSolve()'s
+// The lagged steady-state records of a subject: each queues at most one
+// regimen, so the walk never holds more pending at once (#2595)
+static inline int rxDfWalkSsLagN(rx_solving_options_ind *ind) {
+  int n = 0;
+  for (int j = 0; j < ind->n_all_times; ++j) {
+    int evid = getEvid(ind, j);
+    if (!isDose(evid)) continue;
+    int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) n++;
+  }
+  return n;
+}
+
+// The most lagged steady-state records any subject of the solve has
+static inline int rxDfWalkSsLagMax(rx_solve *rx) {
+  int n = 0, nSolve = (int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1));
+  for (int s = 0; s < nSolve; ++s) {
+    int k = rxDfWalkSsLagN(&(rx->subjects[s]));
+    if (k > n) n = k;
+  }
+  return n;
+}
+
+// With `state` NULL, the size the state needs: for `ind`, or for any subject of
+// `rx` when `ind` is NULL.  Otherwise 1 when the state is set up for `ind`, 0
+// when `stateSize` is too small for it.  `doDose` is rxSolve()'s
 // code (-1 addDosing=NULL, 0 FALSE, 1 NA, 2 TRUE, 3 TRUE with subsetNonmem);
 // `countOnly` walks without changing the subject, for counting rows.
 extern "C" int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
                             rx_solving_options_ind *ind, int doDose, int countOnly) {
-  if (state == NULL) return (int)sizeof(rxDfWalkState);
+  if (state == NULL) {
+    double cap = RXDF_SS_LAG_DEFAULT;
+    if (ind != NULL) {
+      cap = rxDfWalkSsLagN(ind);
+    } else if (rx != NULL) {
+      cap = rxDfWalkSsLagMax(rx);
+    }
+    return (int)rxDfWalkStateBytes(cap);
+  }
   if (stateSize < (int)sizeof(rxDfWalkState)) return 0;
+  int cap = (int)((stateSize - sizeof(rxDfWalkState)) / sizeof(rxDfSsLagArrivals));
+  if (ind == NULL || cap < rxDfWalkSsLagN(ind)) return 0;
   rxDfWalkState *w = (rxDfWalkState*)state;
   w->magic = RXDF_WALK_MAGIC;
   w->doDose = 0;
@@ -236,6 +261,7 @@ extern "C" int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
   w->rx = rx;
   w->ind = ind;
   w->nSsLag = 0;
+  w->capSsLag = cap;
   return 1;
 }
 
@@ -369,14 +395,15 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
 static inline void rxDfWalkSsLagApply(rxDfWalkState *w, double time) {
   rx_solving_options_ind *ind = w->ind;
   rx_solving_options *op = &op_global;
+  rxDfSsLagArrivals *q = rxDfWalkSsLag(w);
   for (;;) {
     int k = -1;
     for (int j = 0; j < w->nSsLag; ++j) {
-      double tj = w->ssLag[j].t;
-      if ((tj <= time || isSameTimeOp(tj, time)) && (k == -1 || tj < w->ssLag[k].t)) k = j;
+      double tj = q[j].t;
+      if ((tj <= time || isSameTimeOp(tj, time)) && (k == -1 || tj < q[k].t)) k = j;
     }
     if (k == -1) return;
-    rxDfSsLagArrivals *a = &(w->ssLag[k]);
+    rxDfSsLagArrivals *a = &(q[k]);
     double t = a->t + ind->curShift;
     if (ind->tlastS[a->cmt] != t) {
       ind->dosenum++;
@@ -386,7 +413,7 @@ static inline void rxDfWalkSsLagApply(rxDfWalkState *w, double time) {
       ind->curDoseS[a->cmt] = a->amt;
     }
     a->t += a->ii;
-    if (--(a->n) == 0) w->ssLag[k] = w->ssLag[--(w->nSsLag)];
+    if (--(a->n) == 0) q[k] = q[--(w->nSsLag)];
   }
 }
 
@@ -431,7 +458,7 @@ static inline void rxDfWalkSsLagRecord(rxDfWalkState *w, double curT) {
   if (!rxSsLagSplit(ind, curT, &lag, &ii)) return;
   int overIi = (int)floor(lag / ii);
   double rem = lag - overIi * ii;
-  if (overIi <= 0 || w->nSsLag >= RXDF_SS_LAG_MAX) return;
+  if (overIi <= 0 || w->nSsLag >= w->capSsLag) return;
   double amt = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
   if (!handleTlastInlineUpateDosingInformation(ind, &amt, &tinf) || !(amt > 0)) return;
   int modeled = ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
@@ -453,7 +480,7 @@ static inline void rxDfWalkSsLagRecord(rxDfWalkState *w, double curT) {
     n--;
   }
   if (n <= 0) return;
-  rxDfSsLagArrivals *a = &(w->ssLag[w->nSsLag++]);
+  rxDfSsLagArrivals *a = &(rxDfWalkSsLag(w)[w->nSsLag++]);
   a->t = curT + rem;
   a->ii = ii;
   a->amt = amt;
@@ -1014,14 +1041,18 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       _curi += rx->subjects[_sid].n_all_times;
     }
   }
+  // one walk state per thread, its queue sized for every subject (#2595)
+  int walkBytes = rxDfWalkInit(NULL, 0, rx, NULL, doDoseWalk, 0);
+  std::vector<char> walkBuf;
+  rxMemAssign(dfWalk, walkBuf, (size_t)walkBytes * (op->cores > 0 ? op->cores : 1), 0);
   for (int _sid = 0; _sid < nsolve_df; _sid++) {
     rx_solving_options_ind *_sind = &rx->subjects[_sid];
     int _subRows = 0, _subKk = 0;
-    rxDfWalkState _w;
-    rxDfWalkInit(&_w, (int)sizeof(_w), rx, _sind, doDoseWalk, 1);
+    void *_w = walkBuf.data();
+    rxDfWalkInit(_w, walkBytes, rx, _sind, doDoseWalk, 1);
     double _wo[RXDF_OUT_N];
     for (int _ti = 0; _ti < _sind->n_all_times; _ti++) {
-      int _wr = rxDfWalkStep(&_w, _ti, _wo, RXDF_OUT_N);
+      int _wr = rxDfWalkStep(_w, _ti, _wo, RXDF_OUT_N);
       if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (updateErr && _wo[RXDF_OUT_SIMERR] == 1.0) _subKk++;
       if (_wr == RXDF_ROW) _subRows++;
@@ -1287,12 +1318,14 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       rxDrawTapeResumeLhs(ind);
       int ntimes_p    = ind->n_all_times;
       double *par_ptr_p = ind->par_ptr;
-      rxDfWalkState w_p;
-      rxDfWalkInit(&w_p, (int)sizeof(w_p), rx, ind, doDoseWalk, 0);
+      int walkSlot = omp_get_thread_num();
+      if (walkSlot < 0 || walkSlot >= op->cores) walkSlot = 0;
+      void *w_p = walkBuf.data() + (size_t)walkBytes * walkSlot;
+      rxDfWalkInit(w_p, walkBytes, rx, ind, doDoseWalk, 0);
       double o_p[RXDF_OUT_N];
 
       for (int i = 0; i < ntimes_p; i++) {
-        int wr_p = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
+        int wr_p = rxDfWalkStep(w_p, i, o_p, RXDF_OUT_N);
         if (wr_p == RXDF_SKIP) continue;
         double curT = o_p[RXDF_OUT_LHS_TIME];
         if (wr_p == RXDF_KNOT) {
@@ -1447,7 +1480,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         if (o_p[RXDF_OUT_NEWIND] == 1.0) ind->_newind = 2;
       }
       int dull_p[4];
-      rxDfWalkDull(&w_p, dull_p);
+      rxDfWalkDull(w_p, dull_p);
       if (!dull_p[0]) {
 #pragma omp atomic write
         dullRate = 0;

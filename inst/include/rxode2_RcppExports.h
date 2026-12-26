@@ -1280,6 +1280,27 @@ namespace rxode2 {
         return Rcpp::as<NumericVector >(rcpp_result_gen);
     }
 
+    inline NumericVector rxMemoryDfWalkComponents_(int cores, double maxDoses) {
+        typedef SEXP(*Ptr_rxMemoryDfWalkComponents_)(SEXP,SEXP);
+        static Ptr_rxMemoryDfWalkComponents_ p_rxMemoryDfWalkComponents_ = NULL;
+        if (p_rxMemoryDfWalkComponents_ == NULL) {
+            validateSignature("NumericVector(*rxMemoryDfWalkComponents_)(int,double)");
+            p_rxMemoryDfWalkComponents_ = (Ptr_rxMemoryDfWalkComponents_)R_GetCCallable("rxode2", "_rxode2_rxMemoryDfWalkComponents_");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_rxMemoryDfWalkComponents_(Shield<SEXP>(Rcpp::wrap(cores)), Shield<SEXP>(Rcpp::wrap(maxDoses)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<NumericVector >(rcpp_result_gen);
+    }
+
     inline NumericVector rxMemoryTteComponents_(int nsub, int nsim, double nallTotal) {
         typedef SEXP(*Ptr_rxMemoryTteComponents_)(SEXP,SEXP,SEXP);
         static Ptr_rxMemoryTteComponents_ p_rxMemoryTteComponents_ = NULL;

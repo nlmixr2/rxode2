@@ -1311,6 +1311,21 @@ rxMemoryCrossComponents_ <- function(nsub, nsim, nCross) {
     .Call(`_rxode2_rxMemoryCrossComponents_`, nsub, nsim, nCross)
 }
 
+#' Report the bytes of the output walk's per-thread states
+#'
+#' \code{rxode2_df()} walks each subject's records with one state per thread,
+#' whose queue holds a slot per lagged steady-state record
+#' (\code{rxDfWalkInit()} in \code{src/rxode2_df.cpp}).
+#'
+#' @param cores Threads.
+#' @param maxDoses Most dose records of one subject, which bounds its lagged
+#'   steady-state records.
+#' @return Named numeric vector with \code{dfWalk} bytes.
+#' @noRd
+rxMemoryDfWalkComponents_ <- function(cores, maxDoses) {
+    .Call(`_rxode2_rxMemoryDfWalkComponents_`, cores, maxDoses)
+}
+
 #' Report the bytes of the per-subject tte() record copies
 #'
 #' Each simulated subject keeps its original records and solves on a working

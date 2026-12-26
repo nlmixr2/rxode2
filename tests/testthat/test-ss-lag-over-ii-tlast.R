@@ -177,4 +177,47 @@ rxTest({
     expect_equal(s$dn, c(1, 2, 2, 2, 2))
     expect_equal(diff(s$cdn[3:5]), c(2 * 2, 2 * 12), tolerance = 1e-6)
   })
+
+  test_that("lhs dosenum() and tlast() replay more than 16 overlapping lagged steady states (#2595)", {
+    # 20 ss = 2 records 0.7 apart, each pushing doses 6.4 and 18.4 after it,
+    # leave all 20 regimens with an arrival pending from t = 13.3 to 18.4
+    m <- rxode2({
+      alag(depot) <- lag
+      d/dt(depot) <- -0.5 * depot
+      d/dt(cdn) <- dosenum()
+      d/dt(ctl) <- tlast0(depot)
+      dn <- dosenum()
+      tl <- tlast0(depot)
+    })
+    h <- 0.05
+    .recT <- 0.7 * (0:19)
+    e <- et(amt = 100, cmt = "depot", ss = 2, ii = 12, time = .recT) |> et(seq(0, 30, by = h))
+    s <- suppressWarnings(rxSolve(m, e, c(lag = 30.4), atol = 1e-12, rtol = 1e-12, maxSS = 200, minSS = 100))
+    n <- nrow(s)
+    # leave out the grid steps next to a record, where its steady state jumps
+    # the integrated states
+    .rec <- function(t) vapply(t, function(x) any(abs(x - .recT) < 1e-8), logical(1))
+    ok <- !.rec(s$time[-1]) & !.rec(s$time[-n])
+    expect_equal((diff(s$cdn) / h)[ok], s$dn[-n][ok], tolerance = 1e-6)
+    expect_equal((diff(s$ctl) / h)[ok], s$tl[-n][ok], tolerance = 1e-6)
+    # the records, their first pushed doses and the second ones by t = 30
+    expect_equal(s$dn[n], 20 + 20 + 17)
+    # each thread walks with its own state
+    e4 <- et(amt = 100, cmt = "depot", ss = 2, ii = 12, time = .recT, id = 1:4) |>
+      et(seq(0, 30, by = h), id = 1:4)
+    s4 <- suppressWarnings(rxSolve(
+      m,
+      e4,
+      c(lag = 30.4),
+      atol = 1e-12,
+      rtol = 1e-12,
+      maxSS = 200,
+      minSS = 100,
+      cores = 2
+    ))
+    for (.id in 1:4) {
+      expect_equal(s4$dn[s4$id == .id], s$dn)
+      expect_equal(s4$tl[s4$id == .id], s$tl)
+    }
+  })
 })

@@ -840,6 +840,12 @@ rxMemoryEstimate <- function(
   if (.lhsStore[["lhsStore"]] > 0) {
     .sizes <- c(.sizes, .lhsStore)
   }
+  # the output walk's per-thread states, a queue slot per dose record of the
+  # subject with the most (src/rxode2_df.cpp)
+  .sizes <- c(
+    .sizes,
+    rxMemoryDfWalkComponents_(as.integer(cores), max(c(0, as.numeric(.summary$ndoses))))
+  )
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -1049,6 +1055,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     crossState = "crossState (per-subject crossTime() state)",
     tteRecords = "tteRecords (per-subject tte() record copies)",
     lhsStore = "lhsStore (per-record lhs rows, when on)",
+    dfWalk = "dfWalk (per-thread output walk states)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",

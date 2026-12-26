@@ -2250,7 +2250,9 @@
 - With a lag longer than `ii`, an lhs `tlast()`, `tad()`, `dose()` or
   `dosenum()` now sees the doses of the steady state's earlier intervals that
   arrive after the record, as the right-hand side does; it kept the record's
-  values until its own lagged dose arrived (#2587).
+  values until its own lagged dose arrived (#2587).  Any number of overlapping
+  lagged steady-state regimens is replayed; the output walk's queue is sized
+  from the data instead of holding 16 (#2595).
 - An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
   now cancels the lagged doses of earlier records that have not yet arrived,
   as an `evid = 3`/`4` reset does and as NONMEM does (#1588).
