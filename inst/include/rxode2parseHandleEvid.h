@@ -753,6 +753,18 @@ static inline int isIgnoredExtraDose(rx_solving_options_ind *ind, int i) {
   return 0;
 }
 
+// Is pool record `i` (at `t`) still to come at `time`?  At `time` itself it is
+// until the solver has handled it: a steady-state rate with f() = 0 stops when it
+// starts, and another record there may cancel it first (#2899)
+static inline int isPendingExtraDose(rx_solving_options_ind *ind, int i, double t,
+                                     double time) {
+  if (t != time) return t > time;
+  for (int k = 0; k < ind->idxExtra; ++k) {
+    if (ind->extraDoseTimeIdx[k] == i) return 0;
+  }
+  return 1;
+}
+
 // Does pool stop `i` (amount `amt` at `t`) belong to an infusion running at
 // `time`?  It does when the later pending stops do not outnumber the starts.
 static inline int isRunningExtraInfusionStop(rx_solving_options_ind *ind,
@@ -767,7 +779,7 @@ static inline int isRunningExtraInfusionStop(rx_solving_options_ind *ind,
     getWh(getEvid(ind, o), &wh, &oc, &wh100, &oWhI, &wh0);
     double oAmt = getDose(ind, o), ot = getAllTimes(ind, o);
     if (oc != cmt || oWhI != whI || (oAmt != amt && oAmt != -amt) ||
-        ot <= time) continue;
+        !isPendingExtraDose(ind, j, ot, time)) continue;
     if (oAmt > 0) nStart++;
     else if (ot > t || (ot == t && j > i)) nLaterStop++;
   }
@@ -787,12 +799,12 @@ static inline void cancelRunningExtraInfusionStops(rx_solving_options_ind *ind,
     // with its infusion, or it would take back an amount the cancelled infusion never gave).  Only a running copy's stop is pushed there,
     // and its sign is the tangent rate's
     bool nzStop = whI == EVIDF_MODEL_RATE_OFF && wh0 == EVID0_RATEADJ;
-    if (nzStop && c == cmt && t > time) {
+    if (nzStop && c == cmt && isPendingExtraDose(ind, i, t, time)) {
       pushIgnoredDose(cur, ind);
       continue;
     }
     if (c != cmt || (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) ||
-        amt >= 0 || t <= time) continue;
+        amt >= 0 || !isPendingExtraDose(ind, i, t, time)) continue;
     if (isRunningExtraInfusionStop(ind, i, cmt, whI, amt, t, time)) {
       pushIgnoredDose(cur, ind);
     }
