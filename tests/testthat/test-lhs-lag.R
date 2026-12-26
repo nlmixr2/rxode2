@@ -57,14 +57,6 @@ rxTest({
     expect_error(ui$symengineModelPrune, NA)
   })
 
-  test_that("lag(x, n) with n > 1 is rejected for an lhs variable", {
-    f <- function() {
-      ini({tcl <- 1})
-      model({cl <- exp(tcl); myr <- cl * time; p <- lag(myr, 2); y <- p})
-    }
-    expect_error(rxode2(f))
-  })
-
   test_that("a variable may lag itself (first-order recurrence)", {
     # b = phi*lag0(b, 1) + 1 is a legal recurrence: lag0() reads the PREVIOUS
     # record's stored value, not the current uninitialized one.

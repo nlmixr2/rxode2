@@ -319,63 +319,80 @@ static inline void printTimeLags(void) {
   sAppend(&sbOut, "#define diff0_t(x,y) ((x) - _rxRecTime0(_rxRecTimeIdx - (y)))\n");
 }
 
+// The ordinal of variable i among the lhs-storage variables (its _LHS_*_)
+static inline int lhsSlotOf(int i) {
+  int j = 0;
+  for (int k = 0; k < i; k++) {
+    if (!shouldSkipPrintLhsI(print_lhsLags, 1, k)) j++;
+  }
+  return j;
+}
+
+// One lhs history macro pair, `fn_<buf>1(x)` and (with a body) `fn_<buf>(x, y)`
+static inline void printLhsLagMacro(const char *fn, char *buf, const char *body1, const char *body) {
+  sAppend(&sbOut, "#define %s_", fn);
+  doDot(&sbOut, buf);
+  sAppend(&sbOut, "1(x) %s\n", body1);
+  if (body == NULL) return;
+  sAppend(&sbOut, "#define %s_", fn);
+  doDot(&sbOut, buf);
+  sAppend(&sbOut, "(x,y) %s\n", body);
+}
+
 static inline void printLhsLag(char *buf, int *j, int i) {
   // *j is the lhs ordinal (matches the _lhs[_LHS_*_] write-back and the
   // sticky-variable _PL[_LHS_*_] load).  _PL (= _ind->lhs) holds the PREVIOUS
   // record's lhs values during calc_lhs (write-back is at the end) and is reset
   // to NA at the start of each individual, so lag/diff by 1 read the previous
-  // record's value and yield NA on the first record.  Deeper lags on an lhs are
-  // rejected at parse time (only lag(x,1)/diff(x,1) are supported).
+  // record's value and yield NA on the first record.  Deeper lags read the
+  // consecutive history slots (addLagHistSlots()).
   if (tb.lag[i] != 0) {
-    sAppendN(&sbOut, "#define diff_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) ((x) - _PL[_LHS_%d_])\n", *j);
-    sAppendN(&sbOut, "#define diff_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "(x,y) ((x) - _PL[_LHS_%d_])\n", *j);
-    sAppendN(&sbOut, "#define lag_", 12);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) _PL[_LHS_%d_]\n", *j);
-    sAppendN(&sbOut, "#define lag_", 12);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "(x, y) _PL[_LHS_%d_]\n", *j);
-    // lead/first/last on an lhs have no well-defined value from the backward
-    // history; define them to the previous value so the symbol resolves (these
-    // are not meaningfully supported on lhs variables)
-    sAppendN(&sbOut, "#define lead_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) _PL[_LHS_%d_]\n", *j);
-    sAppendN(&sbOut, "#define lead_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "(x,y) _PL[_LHS_%d_]\n", *j);
-    sAppendN(&sbOut, "#define first_", 14);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) _PL[_LHS_%d_]\n", *j);
-    sAppendN(&sbOut, "#define last_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) _PL[_LHS_%d_]\n", *j);
+    char p1[64], lag[160], lead[160], b1[400], b[400];
+    snprintf(p1, sizeof(p1), "_PL[_LHS_%d_]", *j);
+    if (tb.lagHist[i] > 0) {
+      int h = lhsSlotOf(tb.lagHist[i]);
+      snprintf(lag, sizeof(lag), "_PL[(y) > 1 ? _LHS_%d_ + (y) - 2 : _LHS_%d_]", h, *j);
+      // lead(x, -k) is lag(x, k)
+      snprintf(lead, sizeof(lead), "_PL[(y) < -1 ? _LHS_%d_ - (y) - 2 : _LHS_%d_]", h, *j);
+    } else {
+      snprintf(lag, sizeof(lag), "%s", p1);
+      snprintf(lead, sizeof(lead), "%s", p1);
+    }
+    snprintf(b1, sizeof(b1), "((x) - %s)", p1);
+    snprintf(b, sizeof(b), "((x) - %s)", lag);
+    printLhsLagMacro("diff", buf, b1, b);
+    printLhsLagMacro("lag", buf, p1, lag);
+    // a positive lead/first/last on an lhs has no well-defined value from the
+    // backward history; define them to the previous value so the symbol resolves
+    // (these are not meaningfully supported on lhs variables)
+    printLhsLagMacro("lead", buf, p1, lead);
+    printLhsLagMacro("first", buf, p1, NULL);
+    printLhsLagMacro("last", buf, p1, NULL);
     // lag0()/diff0()/lead0(): same as above but yield 0 (not NA) on the first
     // record, so downstream arithmetic stays finite
-    sAppendN(&sbOut, "#define diff0_", 14);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) ((x) - (ISNA(_PL[_LHS_%d_]) ? 0.0 : _PL[_LHS_%d_]))\n", *j, *j);
-    sAppendN(&sbOut, "#define diff0_", 14);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "(x,y) ((x) - (ISNA(_PL[_LHS_%d_]) ? 0.0 : _PL[_LHS_%d_]))\n", *j, *j);
-    sAppendN(&sbOut, "#define lag0_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) (ISNA(_PL[_LHS_%d_]) ? 0.0 : _PL[_LHS_%d_])\n", *j, *j);
-    sAppendN(&sbOut, "#define lag0_", 13);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "(x, y) (ISNA(_PL[_LHS_%d_]) ? 0.0 : _PL[_LHS_%d_])\n", *j, *j);
-    sAppendN(&sbOut, "#define lead0_", 14);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "1(x) (ISNA(_PL[_LHS_%d_]) ? 0.0 : _PL[_LHS_%d_])\n", *j, *j);
-    sAppendN(&sbOut, "#define lead0_", 14);
-    doDot(&sbOut, buf);
-    sAppend(&sbOut, "(x,y) (ISNA(_PL[_LHS_%d_]) ? 0.0 : _PL[_LHS_%d_])\n", *j, *j);
+    snprintf(b1, sizeof(b1), "((x) - (ISNA(%s) ? 0.0 : %s))", p1, p1);
+    snprintf(b, sizeof(b), "((x) - (ISNA(%s) ? 0.0 : %s))", lag, lag);
+    printLhsLagMacro("diff0", buf, b1, b);
+    snprintf(b1, sizeof(b1), "(ISNA(%s) ? 0.0 : %s)", p1, p1);
+    snprintf(b, sizeof(b), "(ISNA(%s) ? 0.0 : %s)", lag, lag);
+    printLhsLagMacro("lag0", buf, b1, b);
+    snprintf(b, sizeof(b), "(ISNA(%s) ? 0.0 : %s)", lead, lead);
+    printLhsLagMacro("lead0", buf, b1, b);
   }
   j[0] = j[0]+1;
+}
+
+// End of calc_lhs(): move the lag history of every calculated variable back one
+// record.  Before the write-back, since _lhs may be _PL.
+static inline void printLhsHistShift(void) {
+  for (int i = 0; i < NV; i++) {
+    if (tb.lagHist[i] <= 0) continue;
+    int h = lhsSlotOf(tb.lagHist[i]);
+    for (int k = tb.lagMax[i] - 2; k > 0; k--) {
+      sAppend(&sbOut, "  _lhs[_LHS_%d_]=_PL[_LHS_%d_];\n", h + k, h + k - 1);
+    }
+    sAppend(&sbOut, "  _lhs[_LHS_%d_]=_PL[_LHS_%d_];\n", h, lhsSlotOf(i));
+  }
 }
 
 static inline void printLastLhsValue(char *buf, int *j) {

@@ -3523,6 +3523,11 @@ rxSolve.function <- function(
   } else {
     .rx <- object$simulationModel
   }
+  # the helper columns behind lag(x, k) of a calculated variable (#2775)
+  .hist <- grep("^rx_hist[0-9]+_", tryCatch(rxModelVars(.rx)$lhs, error = function(e) NULL), value = TRUE)
+  if (length(.hist) > 0L) {
+    .rxControl$drop <- unique(c(.rxControl$drop, .hist))
+  }
   list(list(object = .rx, params = params, events = events, inits = inits), .rxControl, list(theta = theta, eta = eta))
 }
 

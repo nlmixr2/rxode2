@@ -216,6 +216,9 @@ static inline int new_or_ith(const char *s) {
     tb.lho = R_Realloc(tb.lho, tb.allocNV, int);
     tb.interp = R_Realloc(tb.interp, tb.allocNV, int);
     tb.lag = R_Realloc(tb.lag, tb.allocNV, int);
+    tb.lagMax = rxMemTag(fixed, R_Realloc(tb.lagMax, tb.allocNV, int));
+    tb.lagFwd = rxMemTag(fixed, R_Realloc(tb.lagFwd, tb.allocNV, int));
+    tb.lagHist = rxMemTag(fixed, R_Realloc(tb.lagHist, tb.allocNV, int));
     tb.alag = R_Realloc(tb.alag, tb.allocNV, int);
     tb.ini = R_Realloc(tb.ini, tb.allocNV, int);
     tb.mtime = R_Realloc(tb.mtime, tb.allocNV, int);
@@ -226,6 +229,9 @@ static inline int new_or_ith(const char *s) {
     memset(tb.lho + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.interp + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.lag + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.lagMax + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.lagFwd + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.lagHist + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.alag + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.ini + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.mtime + oldNV, 0, MXSYM*sizeof(int));

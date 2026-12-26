@@ -465,6 +465,9 @@ void parseFree(int last) {
   R_Free(tb.lho);
   R_Free(tb.interp);
   R_Free(tb.lag);
+  R_Free(tb.lagMax);
+  R_Free(tb.lagFwd);
+  R_Free(tb.lagHist);
   R_Free(tb.alag);
   R_Free(tb.splitBolus);
   R_Free(tb.splitInfusion);
@@ -606,6 +609,9 @@ void reset(void) {
   tb.isi    = R_Calloc(MXDER, int);
   tb.idu	= R_Calloc(MXDER, int);
   tb.lag	= R_Calloc(MXSYM, int);
+  tb.lagMax = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lagFwd = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lagHist = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.alag   = R_Calloc(MXSYM, int);
   tb.alagn  = 0;
   tb.splitBolus = R_Calloc(MXSYM, int);
@@ -1095,6 +1101,7 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   if (foundLag && !rx_syntax_error && rxAlagReadsState()) {
     needSort |= needSortAlagState;
   }
+  addLagHistSlots();
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
     rxUP(1);

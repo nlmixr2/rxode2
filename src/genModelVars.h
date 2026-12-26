@@ -759,8 +759,8 @@ static inline void assertLhsAndDualLhsDiffNotLegal(int islhs, int i, char *buf) 
     if (islhs == isLHSparam){
       sPrint(&_bufw, _("redefined '%s': 'lag', 'lead', 'first', 'last', 'diff' not legal"), buf);
       trans_syntax_error_report_fn0(_bufw.s);
-    } else if (islhs == isLHS && tb.lag[i] != 1){
-      sPrint(&_bufw, _("lhs '%s': only 'lag(%s,1)' and 'diff(%s,1)' supported"), buf, buf, buf);
+    } else if (islhs == isLHS && (tb.lag[i] < 1 || (tb.lagFwd[i] && tb.lagMax[i] > 1))){
+      sPrint(&_bufw, _("lhs '%s': only 'lag(%s,k)' and 'diff(%s,k)' supported"), buf, buf, buf);
       trans_syntax_error_report_fn0(_bufw.s);
     }
   }
