@@ -6330,6 +6330,24 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// A lagged steady-state modeled rate()/dur() start (dose number infBixds, the
+// companion record) is skipped by handle_evid(), so its rate and stop still
+// hold what the sort read, before any dose was in the dose history.  Re-read
+// them now, as handle_evid() does for every other modeled start (#2576).
+static inline void ssLagModeledReread(rx_solving_options_ind *ind, int infBixds, double *yp) {
+  rx_solve *rx = &rx_global;
+  int raw = ind->idose[infBixds];
+  if (ind->whI == EVIDF_MODEL_RATE_ON && (rx->needSort & needSortRate)) {
+    updateRate(raw, ind, yp, 1);
+  } else if (ind->whI == EVIDF_MODEL_DUR_ON && (rx->needSort & needSortDur)) {
+    updateDur(raw, ind, yp, 1);
+  } else {
+    return;
+  }
+  ind->extraSorted = 0;
+  ind->mainSorted = 0;
+}
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6367,6 +6385,20 @@ void handleSS(int *neq,
   // lag the start follows the ss record); read it by dose index, not record
   // index (#1602)
   int offIxds = isSsLag ? ind->ixds + 1 : ind->ixds;
+  // a lagged one's start (dose ind->ixds) is re-read first: a duration of 0
+  // read while sorting may not be one
+  int ssReread = -1;
+  if (isModeled && isSsLag && ind->ixds < ind->ndoses) {
+    int w, c, w100, wI, w0;
+    getWh(getEvid(ind, ind->idose[ind->ixds]), &w, &c, &w100, &wI, &w0);
+    // the companion start, as the search below finds it: a regular record of
+    // the same kind, compartment and amount
+    if (wI == ind->whI && c == ind->cmt && w0 == EVID0_REGULAR && ind->ixds > 0 &&
+        getDoseNumber(ind, ind->ixds) == getDoseNumber(ind, ind->ixds - 1)) {
+      ssReread = ind->ixds;
+      ssLagModeledReread(ind, ssReread, yp);
+    }
+  }
   if (isModeled &&
       ind->whI == EVIDF_MODEL_DUR_ON &&
       offIxds < ind->ndoses &&
@@ -6575,6 +6607,7 @@ void handleSS(int *neq,
           badSolveExit(*i);
           return;
         } else {
+          if (infBixds != ssReread) ssLagModeledReread(ind, infBixds, yp);
           // These use the getTime_() to grab calculated duration
           // REprintf("getDur3\n");
           dur = getTime_(ind->idose[infEixds], ind);// -
