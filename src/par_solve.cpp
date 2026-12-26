@@ -1253,6 +1253,10 @@ thread_local int _esSSIdx1 = 0;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
 thread_local double _esSSF = 0.0;
 thread_local double *_esSSdF = NULL;
+// The lagged steady-state record handleTlastInline() last recorded (subject,
+// record and dosenum after it), so a second call for it changes nothing
+thread_local void *_rxSsLagInd = NULL;
+thread_local int _rxSsLagIx = -1, _rxSsLagN = -1;
 
 // The markers above are the live copy of one armed ss dose.  An ss = 2 dose keeps
 // the previous regimen's pending stops, so each armed dose is kept in this table
@@ -6330,6 +6334,37 @@ static void adjSsModeledFull(rx_solving_options_ind *ind, int infBixds, double t
   adjSsModeledLong(ind, c, wI, getDose(ind, ind->idose[infBixds]), t, yp, dur, 0.0, ii, 1, 1, lagged);
 }
 
+// The dose history a lagged steady-state record leaves until its dose arrives
+// (handleTlastInline()); its cycles, which can dose through a companion record
+// (a modeled rate or duration), give it back when they end (#1920).  The
+// cycles dose the regimen's amount (dose(), podo()), whatever the record kept.
+struct ssLagHistScope {
+  rx_solving_options_ind *ind;
+  int c, dosenum;
+  double tlast, tlastS, tfirst, tfirstS, curDose, curDoseS;
+  ssLagHistScope(rx_solving_options_ind *ind_, int on) : ind(ind_), c(-1) {
+    rx_solving_options *op = &op_global;
+    int k = ind->cmt;
+    if (!on || k < 0 || k >= op->neq + op->extraCmt) return;
+    c = k;
+    dosenum = ind->dosenum;
+    tlast = ind->tlast; tlastS = ind->tlastS[c];
+    tfirst = ind->tfirst; tfirstS = ind->tfirstS[c];
+    curDose = ind->curDose; curDoseS = ind->curDoseS[c];
+    double d = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
+    if (handleTlastInlineUpateDosingInformation(ind, &d, &tinf)) {
+      ind->curDose = ind->curDoseS[c] = d;
+    }
+  }
+  ~ssLagHistScope() {
+    if (c < 0) return;
+    ind->dosenum = dosenum;
+    ind->tlast = tlast; ind->tlastS[c] = tlastS;
+    ind->tfirst = tfirst; ind->tfirstS[c] = tfirstS;
+    ind->curDose = curDose; ind->curDoseS[c] = curDoseS;
+  }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -6390,6 +6425,7 @@ void handleSS(int *neq,
       maxSS--; minSS--;
     }
     ind->doSS=1;
+    ssLagHistScope ssLagHist(ind, isSsLag);
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
     if (_esOn()) {

@@ -836,6 +836,22 @@ static inline double *sortLagState(rx_solve *rx, rx_solving_options *op,
   return (op->neq > 0) ? ind->solve : rx->ypNA;
 }
 
+// The time a lagged steady-state record (EVID0_SS0/EVID0_SS20) at `time`
+// enters as tlast(): its doses arrive alag() modulo ii after it, so the last
+// one before it arrived an interval earlier (#1920).  `time` without a lag.
+static inline double rxSsLagPrevDoseTime(rx_solving_options_ind *ind, double time) {
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  double ii = getIi(ind, ind->ix[ind->idx]);
+  if (!(ii > 0.0)) return time;
+  int wh0 = ind->wh0;
+  ind->wh0 = EVID0_REGULAR;
+  double lag = getLag(ind, ind->id, ind->cmt, time, sortLagState(rx, op, ind)) - time;
+  ind->wh0 = wh0;
+  if (ISNA(lag) || !(lag > 0.0)) return time;
+  return time + fmod(lag, ii) - ii;
+}
+
 // The lagged start time of the infusion that starts at dose number infBidx,
 // alag() read at its record with doseAtRecord, otherwise with the covariates
 // of the record being timed, and with the state yp

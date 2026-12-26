@@ -2240,6 +2240,13 @@
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
   `alag()` at `t + alag(t)` (#2476).
+- Between a steady-state dose record with a lag time (`alag()`) and the arrival
+  of its lagged dose, `tlast()`, `tad()` and `dose()` now report the regimen's
+  previous lagged dose, one interval earlier, instead of the record time (a
+  bolus, or a modeled rate or duration) or no dose (an infusion).  A model whose
+  right-hand side reads them now matches the same regimen given as many
+  repeated doses.  With `ss = 2`, a later dose of the earlier regimen keeps both
+  its time and its amount (#1920).
 - An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
   now cancels the lagged doses of earlier records that have not yet arrived,
   as an `evid = 3`/`4` reset does and as NONMEM does (#1588).

@@ -277,6 +277,20 @@ static inline double handleTlastInlineDurExtra(rx_solving_options_ind *ind) {
 // Amount and duration of a fixed rate/duration infusion record.  In rxode2 the
 // amt of such a record is the infusion RATE, so the amount entered into the dose
 // history is rate*duration.  Returns 0 when the record should not be entered.
+// The dose number of the infusion a lagged steady-state record starts (the
+// next dose of its kind and amount without an ii), or doseIdx
+static inline int handleTlastInlineSsLagStart(rx_solving_options_ind *ind, int doseIdx) {
+  if (doseIdx < 0 || doseIdx >= ind->ndoses) return doseIdx;
+  int evid = getEvid(ind, ind->idose[doseIdx]);
+  int ev1 = evid - _rxRawFlg(evid) + EVID0_REGULAR;
+  double amt = getDoseNumber(ind, doseIdx);
+  for (int j = doseIdx + 1; j < ind->ndoses; j++) {
+    if (getEvid(ind, ind->idose[j]) == ev1 && getDoseNumber(ind, j) == amt &&
+        getIiNumber(ind, j) == 0.0) return j;
+  }
+  return doseIdx;
+}
+
 static inline int handleTlastInlineInfusion(rx_solving_options_ind *ind, double *curDose, double *tinf) {
   if (curDose[0] <= 0) return 0;
   if (ind->idx < 0) {
@@ -286,6 +300,10 @@ static inline int handleTlastInlineInfusion(rx_solving_options_ind *ind, double 
   } else {
     unsigned int p;
     int doseIdx = handleTlastInlineDoseIndex(ind);
+    // a lagged steady-state record's infusion is its companion start (#1920)
+    if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20) {
+      doseIdx = handleTlastInlineSsLagStart(ind, doseIdx);
+    }
     if (ind->fns->getdur) tinf[0] = ind->fns->getdur(doseIdx, ind, 2, &p);
     else tinf[0] = _getDur(doseIdx, ind, 2, &p);
   }
@@ -321,29 +339,65 @@ static inline int handleTlastInlineUpateDosingInformation(rx_solving_options_ind
   return 1;
 }
 
+// Defined in rxode2parseGetTime.h (included after this header)
+static inline double rxSsLagPrevDoseTime(rx_solving_options_ind *ind, double time);
+
+// Record a dose's time and amount as the last (and first) dose, overall and for its compartment
+static inline void handleTlastInlineRecord(rx_solving_options_ind *ind, double _time,
+                                           double _first, double curDose, int ssLag) {
+  // ss = 2 keeps the earlier regimen, whose last dose (time and amount) may
+  // be later
+  int keep = ssLag && ind->wh0 == EVID0_SS20;
+  ind->dosenum++;
+  if (!(keep && !ISNA(ind->tlast) && ind->tlast > _time)) {
+    ind->tlast = _time;
+    ind->curDose = curDose;
+  }
+  if (ISNA(ind->tfirst)) ind->tfirst = _first;
+  if (!(keep && !ISNA(ind->tlastS[ind->cmt]) && ind->tlastS[ind->cmt] > _time)) {
+    ind->tlastS[ind->cmt] = _time;
+    ind->curDoseS[ind->cmt] = curDose;
+  }
+  if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _first;
+  if (ssLag) {
+    _rxSsLagInd = (void*)ind;
+    _rxSsLagIx = ind->ix[ind->idx];
+    _rxSsLagN = ind->dosenum;
+  }
+}
+
+static inline int handleTlastInlineEvid(rx_solving_options_ind *ind) {
+  if (ind->idx < 0) return getEvid(ind, ind->idx);
+  return getEvid(ind, ind->ix[ind->idx]);
+}
+
+// the lagged steady-state record was already handled at this dose (#1920)
+static inline int handleTlastInlineSeenSsLag(rx_solving_options_ind *ind, int ssLag) {
+  return ssLag && _rxSsLagInd == (void*)ind && _rxSsLagIx == ind->ix[ind->idx] &&
+    _rxSsLagN == ind->dosenum;
+}
+
 static inline void handleTlastInline(double *time, rx_solving_options_ind *ind) {
   rx_solving_options *op = &op_global;
   double _time = *time + ind->curShift;
-  int evid = 0;
-  if (ind->idx < 0) {
-    evid = getEvid(ind, ind->idx);
-  } else {
-    evid = getEvid(ind, ind->ix[ind->idx]);
-  }
+  int evid = handleTlastInlineEvid(ind);
+  // a lagged steady-state record's last dose arrived before it (#1920)
+  int ssLag = ind->idx >= 0 && isDose(evid) &&
+    (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20);
+  // tfirst()/tafd() still count from the record: a steady state has no first dose
+  double _first = _time;
+  if (ssLag) _time = rxSsLagPrevDoseTime(ind, *time) + ind->curShift;
+  // a lagged record replaces an earlier dose even at its time, once: a
+  // forward-sensitivity solve handles it twice (_esTlPre(), handle_evid())
+  if (handleTlastInlineSeenSsLag(ind, ssLag)) return;
   if (op->neq + op->extraCmt != 0 &&
       isDose(evid) &&
       ind->cmt >= 0 &&
       ind->cmt < op->neq + op->extraCmt &&
-      ind->tlastS[ind->cmt] != _time) {
+      (ssLag || ind->tlastS[ind->cmt] != _time)) {
     double curDose = getDoseIndex(ind, ind->idx), tinf = NA_REAL;
     if (handleTlastInlineUpateDosingInformation(ind, &curDose, &tinf) == 0) return;
-    ind->dosenum++;
-    ind->tlast = _time;
-    ind->curDose = curDose;
-    ind->curDoseS[ind->cmt] = ind->curDose;
-    if (ISNA(ind->tfirst)) ind->tfirst = _time;
-    ind->tlastS[ind->cmt] = _time;
-    if (ISNA(ind->tfirstS[ind->cmt])) ind->tfirstS[ind->cmt] = _time;
+    handleTlastInlineRecord(ind, _time, _first, curDose, ssLag);
   }
 }
 
