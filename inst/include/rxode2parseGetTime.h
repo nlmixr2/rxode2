@@ -315,7 +315,8 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
-  double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
+  // + 0.0: an amount of -0 gives +0, so f() = 0 always stores -0 (_esZeroWin())
+  double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur + 0.0 : 0.0);
   if (dur > 0) {
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
@@ -1081,8 +1082,8 @@ static inline int cancelInfusionsThatHaveStarted(rx_solving_options_ind *ind, in
     // infusions
     amt = getDose(ind, cur);
     curTime = getAllTimes(ind, cur);
-    if (amt > 0) {
-      // an infusion start dose
+    if (copysign(1.0, amt) > 0) {
+      // an infusion start dose (f() = 0: +0 starts, -0 stops)
       bool ignore = curTime < time;
       // infusion starts after time;
       // These should still be pending
@@ -1102,7 +1103,7 @@ static inline int cancelInfusionsThatHaveStarted(rx_solving_options_ind *ind, in
       // REprintf("\tevid: %d ", evid);
       // REprintf("\tdose: %f \n", nextAmt);
       // REprintf("================================================================================\n");
-      if (amt == -nextAmt && whI == nextWhI) {
+      if (amt == -nextAmt && copysign(1.0, nextAmt) < 0 && whI == nextWhI) {
         if (ignore) {
           // REprintf("ignore!\n");
           re = pushIgnoredDose(cur, ind) || re;

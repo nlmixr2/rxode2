@@ -714,6 +714,26 @@ static inline void ignoreStopAfter(rx_solving_options_ind *ind, int pos, int e) 
   }
 }
 
+// Is an infusion into cmt running?  With f() = 0 its rate is 0, but the forcing
+// d(rate)/dp of its event sensitivities (any order) is on.
+static inline int isInfusionRunning(rx_solving_options_ind *ind, int cmt) {
+  if (ind->InfusionRate[cmt] != 0.0) return 1;
+  int ns = _rxEsNState;
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  if (!_esOn() || cmt >= ns || !_esDense(op->neq)) return 0;
+  // a pruned second-order block (_rxEsI2) is not strided: its own map
+  int lim = (_rxEsI2 != NULL) ? ns * (1 + _rxEsNParam) : op->neq;
+  for (int k = cmt + ns; k < lim; k += ns) {
+    if (ind->InfusionRate[k] != 0.0) return 1;
+  }
+  if (_rxEsI2 == NULL || _rxEsI2Ns != ns) return 0;
+  for (int o = 0; o < _rxEsSym; o++) {
+    int k = _rxEsI2[o * ns + cmt];
+    if (k >= 0 && k < op->neq && ind->InfusionRate[k] != 0.0) return 1;
+  }
+  return 0;
+}
+
 // A reset (evid 3/4, ss=1) zeros InfusionRate and so cancels every running
 // data-table infusion; ignore the stop records still ahead of it, or each
 // would leave the compartment at -rate (nlmixr2/rxode2#1562).  `pos` is the
@@ -733,7 +753,7 @@ static inline void cancelRunningInfusionStops(rx_solving_options_ind *ind,
     getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
     if (!isInfusionStartRecord(wh0, whI) ||
         cmt < 0 || cmt >= neq || (onlyCmt >= 0 && cmt != onlyCmt) ||
-        ind->InfusionRate[cmt] == 0.0) continue;
+        !isInfusionRunning(ind, cmt)) continue;
     int e = getInfusionStopDoseNumber(ind, rx, op, r, cmt, whI);
     if (e >= 0) ignoreStopAfter(ind, pos, e);
   }
@@ -768,7 +788,7 @@ static inline int isRunningExtraInfusionStop(rx_solving_options_ind *ind,
     double oAmt = getDose(ind, o), ot = getAllTimes(ind, o);
     if (oc != cmt || oWhI != whI || (oAmt != amt && oAmt != -amt) ||
         ot <= time) continue;
-    if (oAmt > 0) nStart++;
+    if (copysign(1.0, oAmt) > 0) nStart++;  // f() = 0: +0 starts, -0 stops
     else if (ot > t || (ot == t && j > i)) nLaterStop++;
   }
   return nLaterStop >= nStart;
@@ -776,7 +796,7 @@ static inline int isRunningExtraInfusionStop(rx_solving_options_ind *ind,
 
 static inline void cancelRunningExtraInfusionStops(rx_solving_options_ind *ind,
                                                    int cmt, double time) {
-  if (ind->InfusionRate[cmt] == 0.0) return;
+  if (!isInfusionRunning(ind, cmt)) return;
   int wh, c, wh100, whI, wh0;
   for (int i = 0; i < ind->extraDoseN[0]; ++i) {
     int cur = -1-i;
@@ -792,7 +812,7 @@ static inline void cancelRunningExtraInfusionStops(rx_solving_options_ind *ind,
       continue;
     }
     if (c != cmt || (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) ||
-        amt >= 0 || t <= time) continue;
+        copysign(1.0, amt) > 0 || t <= time) continue;
     if (isRunningExtraInfusionStop(ind, i, cmt, whI, amt, t, time)) {
       pushIgnoredDose(cur, ind);
     }
@@ -2807,12 +2827,25 @@ static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
   if (pre == NULL || !_esOn() || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
       _esNeed2(ns, np, np2) > neq || dLagJacEs == NULL) return 0;
   if (_rxEsUseCalcJac ? (calc_jac == NULL) : (dydtEs == NULL)) return 0;
-  return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
+  return !(kind == _ES_WIN_MRATE && (R == 0.0 || af == 0.0));
 }
 
-static inline double _esWin2Q(int kind, double R, double af) {
+// Does the stored rate (its negative) of a modeled infusion say a window of rate 0,
+// which f() = 0 gives a dur() > 0 (-0, updateDur())?  A duration of 0 stores +0.
+static inline int _esZeroWin(double tmp) {
+  return tmp == 0.0 && copysign(1.0, tmp) < 0.0;
+}
+
+// the value of a window's rate() or dur() (0: neither); f() = 0 leaves no rate to
+// read the duration from, so it is evaluated (at onPos, see _esEv3WinTables())
+static inline double _esWin2Q(rx_solving_options_ind *ind, int id, int cmt, int kind, double R,
+                              double a, double af, double tF, double *yp, int onPos) {
   if (kind == _ES_WIN_MRATE) return R;
-  return (kind == _ES_WIN_MDUR) ? af / R : 0.0;
+  if (kind != _ES_WIN_MDUR) return 0.0;
+  if (R != 0.0) return af / R;
+  double Q = 0.0;
+  if (durEsFn != NULL) ES_AT_POS(ind, onPos, Q = durEsFn(id, cmt, a, tF, yp));
+  return Q;
 }
 
 static inline void _esWin2FirstAll(int kind, int stop, double a, double af, double Q,
@@ -2833,6 +2866,10 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
                               double a, double af, double *pre, double tF,
                               rx_solving_options_ind *ind) {
   if (!_esWindow2On(cmt, neq, kind, R, af, pre)) return;
+  // the stop of a modeled infusion reads its tables at the start record, as at first order
+  int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : _ES_NO_POS;
+  double Q = _esWin2Q(ind, id, cmt, kind, R, a, af, tF, yp, onPos);
+  if (kind == _ES_WIN_MDUR && Q == 0.0) return;
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   size_t n1 = (size_t)ns * np, n2 = (size_t)ns * np * np2;
   double *buf = (double*) calloc(3 * n1 + 3 * n2 + (size_t)np * 2 + (size_t)neq + (size_t)ns * ns,
@@ -2845,10 +2882,8 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *Fp = buf, *Lp = Fp + n1, *Qp = Lp + n1;
   double *Fpq = Qp + n1, *Lpq = Fpq + n2, *Qpq = Lpq + n2;
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
-  // the stop of a modeled infusion reads its tables at the start record, as at first order
-  int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : _ES_NO_POS;
   _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac, onPos);
-  double sgn = stop ? -1.0 : 1.0, Q = _esWin2Q(kind, R, af);
+  double sgn = stop ? -1.0 : 1.0;
   // first order: tau_p and the (unsigned) rate derivative r_p
   _esWin2FirstAll(kind, stop, a, af, Q, sgn, cmt, np, Fp, Lp, Qp, tau, dr);
   for (int p = 0; p < np; p++) {
@@ -3398,7 +3433,7 @@ static inline int handle_evid(int evid, int neq,
           break;
         }
         tmp = getDoseIndexPlus1(ind, ind->idx);
-        if (ind->whI == EVIDF_MODEL_DUR_ON && tmp == 0.0) {
+        if (ind->whI == EVIDF_MODEL_DUR_ON && tmp == 0.0 && !_esZeroWin(tmp)) {
           // a zero modeled duration is a bolus: take the bolus path, with its
           // event-sensitivity jumps at every order (whI: f() read at arrival)
           _esWhI = EVIDF_NORMAL;
@@ -3497,7 +3532,7 @@ static inline int handle_evid(int evid, int neq,
         ind->cacheME = 0;
         break;
       }
-      if (tmp == 0.0) break;
+      if (tmp == 0.0 && !_esZeroWin(tmp)) break;
       {
       double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       // rate(), dur() and f() read t (and a data-time covariate) at the start record
@@ -3838,8 +3873,8 @@ static inline int handle_evid(int evid, int neq,
       // [S] = rate*d(dur)/dp, rate = -tmp) is otherwise skipped -- leaving the
       // sensitivity forcing on and no boundary jump.  When handleSS armed the
       // marker for this cmt (only under _esOn()), run that logic here at the
-      // OFF (tmp < 0) exactly as EVIDF_MODEL_DUR_OFF would.
-      if (_esSSDurOffCmt == cmt && tmp < 0.0 && _esMine && _esOn() && _rxEsNParam > 0 &&
+      // OFF (tmp < 0, or -0 with f() = 0) exactly as EVIDF_MODEL_DUR_OFF would.
+      if (_esSSDurOffCmt == cmt && copysign(1.0, tmp) < 0.0 && _esMine && _esOn() && _rxEsNParam > 0 &&
           cmt < _rxEsNState && _esDense(neq) &&
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
