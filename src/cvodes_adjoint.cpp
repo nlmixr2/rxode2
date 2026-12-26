@@ -120,22 +120,38 @@ struct cvFwdUser {   // forward RHS user data
 // raw rate over a fixed-dur window, the raw amount at a fixed-rate off boundary.
 // offSeq/offY: the off record's seq and evY slot.  blk: offset of the window's
 // dR/dtheta and dF/dtheta rows of cmt (np each), read where its dose read them.
+// cut: a reset ended it, at a time that does not move with the parameters.
+// fOn: a fixed window's F at its dose.
 struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                  int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
-                 double fOn = 1.0; };   // fOn: a fixed window's F at its dose
+                 bool cut = false; double fOn = 1.0; };
 
 // Index of the open window into cmt that a stop with start key `key` closes (see
 // rk4sInfusionStartKey()): the window with that key, else the most recent open
-// one of the same kind, or -1.
+// one of the same kind, or -1 (also when a reset already ended the keyed one).
 static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bool fixed, bool isDur, int key) {
   int last = -1;
   for (size_t w = infus.size(); w-- > 0;) {
     const cvInfus &F = infus[w];
+    if (F.cut && key >= 0 && F.key == key && F.fixed == fixed && F.cmt == cmt) return -1;
     if (F.fixed != fixed || F.cmt != cmt || F.tOff != R_PosInf || (fixed && F.isDur != isDur)) continue;
     if (key >= 0 && F.key == key) return (int)w;
     if (last < 0) last = (int)w;
   }
   return last;
+}
+
+// A reset at t cancels the running infusions: their open windows end there.
+static inline void cvInfusCut(std::vector<cvInfus> &infus, double t) {
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (infus[w].tOff == R_PosInf) { infus[w].tOff = t; infus[w].cut = true; }
+}
+
+// The factor of dF/dtheta in the rate of a dur() or fixed-dur window: its rate over F.
+static inline double cvInfusRateF(const cvInfus &F) {
+  if (F.fixed) return F.dfW;
+  if (F.cut) return F.amt != 0.0 ? F.R * F.amtRaw / F.amt : 0.0;   // tOff is not its own end
+  return F.amtRaw / (F.tOff - F.tOn);
 }
 
 struct cvBwdUser {   // backward RHS user data
@@ -223,7 +239,7 @@ static void cvB_infusForcing(cvBwdUser *u, double t, N_Vector B, N_Vector Bd) {
     }
     // a dur() or fixed-dur rate also moves with a modeled F
     if (u->dfOff >= 0 && F.isDur && F.tOff < R_PosInf && F.tOff > F.tOn) {
-      double dfm = F.fixed ? F.dfW : F.amtRaw / (F.tOff - F.tOn);
+      double dfm = cvInfusRateF(F);
       for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -dfm * blk[np + p] * lc;
     }
   }
@@ -692,6 +708,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         // and the backward costate zeroes here.  Record before handleEvid3 mutates
         // xout.
         resetT.push_back(xout); resetSeq.push_back(seq);
+        evJumps.push_back({xout, 0, 3, 0.0, seq, -1, 0.0, 0.0});
+        cvInfusCut(infusRec, xout);
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
         didEvent = 1;
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -700,6 +718,10 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         istate = 1;
         xp = xout;
         didEvent = 1;
+      }
+      if (recJumps && _evNow == 3) {   // a reset jumps every state to its initial condition
+        for (int c = 0; c < nBase; ++c)
+          if (yp[c] != yPre[c]) jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq, false});
       }
       // state jumps of a dose (not a steady state, which rebuilds the history)
       if (recJumps && didEvent && isCmtDose(_evNow) && !rxDelayIsSSDose(ind)) {
@@ -806,7 +828,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // Off-boundary transversality events (type 7): stop at each infusion off-time.
   for (size_t w = 0; w < infusRec.size(); ++w) {
     const cvInfus &F = infusRec[w];
-    if (F.tOff == R_PosInf || F.R == 0.0 || (F.fixed && F.isDur)) continue;
+    if (F.tOff == R_PosInf || F.cut || F.R == 0.0 || (F.fixed && F.isDur)) continue;
     evJumps.push_back({F.tOff, F.cmt, 7, F.fixed ? 0.0 : -(F.amt / F.R) * F.durMult,
                        F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw), 0.0, (int)w});
   }
@@ -862,15 +884,17 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   auto obsSweep = [&](int oi, int nk, auto &&seedOf, auto &&put) -> bool {
     double ti = obsT[oi]; int si = obsSeq[oi];
     std::vector<double> seedV(nBase), gV(np);
-    // A reset processed before the observation zeroes the costate (dy_k(ti)/dp
-    // depends only on the post-reset window), so the sweep only needs to reach
-    // the most recent such reset; below tReset the costate is 0 and mu is frozen.
+    // A reset processed before the observation zeroes the costate, so the sweep
+    // stops at the most recent one.  With delay() the states after the reset also
+    // read those before it: the sweep goes on, unless the reset is at ti or the
+    // table restarts time at a reset.
     double tStop = t0; int stopSeq = 0;
     for (size_t r = 0; r < resetT.size(); ++r)
-      if (resetSeq[r] < si && resetSeq[r] > stopSeq) {
+      if (resetSeq[r] < si && resetSeq[r] > stopSeq &&
+          (!bu.dde || rx->maxShift != 0.0 || isSameTime(resetT[r], ti))) {
         tStop = resetT[r]; stopSeq = resetSeq[r];
       }
-    // events processed between the reset and the observation (at either end's
+    // events processed between that stop and the observation (at either end's
     // time too), in reverse processing order: the backward stops at each and
     // applies the transpose costate jump.
     std::vector<int> segEv;
@@ -880,14 +904,14 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     gfx::timsort(segEv.begin(), segEv.end(),
                  [&](int a, int b) { return evJumps[a].seq > evJumps[b].seq; });
     // delay() breakpoints: the anticipated costate jumps where t + tau reaches
-    // the observation or a replace/multiply costate jump.
+    // the observation or a reset/replace/multiply costate jump.
     std::vector<double> bps;
     if (bu.dde) {
       for (size_t d = 0; d < bu.taus.size(); ++d) {
         bps.push_back(ti - bu.taus[d]);
         for (size_t s = 0; s < segEv.size(); ++s) {
           int ty = evJumps[segEv[s]].type;
-          if (ty == 5 || ty == 6 || ty == 11) bps.push_back(evJumps[segEv[s]].t - bu.taus[d]);
+          if (ty == 3 || ty == 5 || ty == 6 || ty == 11) bps.push_back(evJumps[segEv[s]].t - bu.taus[d]);
         }
       }
       std::vector<double> keep;
@@ -920,7 +944,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         }
         int c = evJumps[segEv[s]].cmt; int ty = evJumps[segEv[s]].type;
         cxEv(evJumps[segEv[s]]);
-        if (ty == 11) {                                                // compartment off
+        if (ty == 3) {                                                 // reset: y := its initial condition
+          for (int p = 0; dx0P && p < np; ++p)
+            for (int q = 0; q < nBase; ++q) NV_Ith_S(B, nBase + p) += NV_Ith_S(B, q) * dx0P[q * np + p];
+          for (int q = 0; q < nBase; ++q) NV_Ith_S(B, q) = 0.0;
+        } else if (ty == 11) {                                         // compartment off
           NV_Ith_S(B, c) = 0.0;
         } else if (ty == 5 || ty == 6) {                                      // replace, multiply
           // value v = F*raw: mu += lambda_c * dv/dtheta (raw*dF/dtheta, times
@@ -996,7 +1024,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         gV[p] = NV_Ith_S(B, nBase + p) + ini;
       }
       // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,
-      // multiply) jumps delay(y_j, tau_ij), and so f_i, at xi = t_e + tau_ij:
+      // multiply, reset) jumps delay(y_j, tau_ij), and so f_i, at xi = t_e + tau_ij:
       //   mu += -lambda_i(xi) [f_i(xi+) - f_i(xi-)] dtau_ij/dp,
       // the jump of f_i measured by rxDdeArrivalShares() (ddeArrivalJump.h).
       if (bu.dde && op->adjDtauOff >= 0) {
