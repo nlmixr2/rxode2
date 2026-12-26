@@ -35,45 +35,32 @@ rxTest({
     as.data.frame(rxSolve(mod, p, ev, cores = 1L, addDosing = FALSE, linCmtSensType = "AD", linCmtSensPhi = phi))
   }
 
-  test_that("the transition matrix is built only where an interval repeats", {
+  # The one kernel takes every row the same way: no transition matrix is built, whether an
+  # interval repeats or not, and linCmtSensPhi leaves the answer unchanged.
+  test_that("regular and irregular sampling take the same kernel route", {
     mod <- .linCmtTestModel(3L, 1L, 0:6)
     p <- .pars(3L)
-    # Regular sampling: one interval, so one matrix serves every later row.
-    linCmtSeqStats(TRUE)
-    invisible(.solve(mod, p, et(.bolus(), seq(0.25, 24, by = 0.25)), 1L))
-    st <- linCmtSeqStats(TRUE)
-    expect_true(st[["phiBuild"]] >= 1L)
-    expect_true(st[["phiRows"]] > 0.9 * st[["seqTailRows"]])
-    # Intervals that never repeat: nothing is ever reused, so nothing is
-    # built and the rows all take the tail.  A fresh window is needed for
-    # this (a previous solve leaves its own intervals in the memo), which a
-    # distinct parameter set gives.
-    p2 <- p
-    p2[["cl"]] <- 2.1000001
-    linCmtSeqStats(TRUE)
-    invisible(.solve(mod, p2, et(.bolus(), cumsum(seq(0.05, 0.55, length.out = 96))), 1L))
-    st2 <- linCmtSeqStats(TRUE)
-    expect_equal(st2[["phiBuild"]], 0L)
-    expect_equal(st2[["phiRows"]], 0L)
-    expect_true(st2[["seqTailRows"]] > 0L)
-    # ... and this is exactly the design the closed-form route exists for:
-    # it serves those rows rather than leaving them to the tail.
-    p3 <- p
-    p3[["cl"]] <- 2.1000002
-    linCmtSeqStats(TRUE)
-    invisible(.solve(mod, p3, et(.bolus(), cumsum(seq(0.05, 0.55, length.out = 96))), TRUE))
-    st3 <- linCmtSeqStats(TRUE)
-    expect_equal(st3[["phiBuild"]], 0L)
-    expect_true(st3[["phiAnalyticRows"]] > 0L)
+    uni <- et(.bolus(), seq(0.25, 24, by = 0.25))
+    irr <- et(.bolus(), cumsum(seq(0.05, 0.55, length.out = 96)))
+    for (ev in list(uni, irr)) {
+      linCmtSeqStats(TRUE)
+      a <- .solve(mod, p, ev, 1L)
+      st <- linCmtSeqStats(TRUE)
+      expect_true(st[["dualRows"]] > 0L)
+      # every sampling row of the design was solved by the kernel
+      expect_true(st[["valueCompute"]] >= nrow(a) - 1L)
+      expect_identical(a, .solve(mod, p, ev, TRUE))
+    }
   })
 
-  test_that("linCmtSensPhi='off' never builds a transition matrix", {
+  test_that("linCmtSensPhi='off' gives the same answer as the default", {
     mod <- .linCmtTestModel(2L, 1L, 0:4)
+    ev <- et(.bolus(), seq(0.25, 24, by = 0.25))
     linCmtSeqStats(TRUE)
-    invisible(.solve(mod, .pars(2L), et(.bolus(), seq(0.25, 24, by = 0.25)), FALSE))
+    off <- .solve(mod, .pars(2L), ev, FALSE)
     st <- linCmtSeqStats(TRUE)
-    expect_equal(st[["phiBuild"]], 0L)
-    expect_equal(st[["phiRows"]], 0L)
+    expect_true(st[["dualRows"]] > 0L)
+    expect_identical(off, .solve(mod, .pars(2L), ev, TRUE))
   })
 
   test_that("both operation orders agree to floating-point round-off", {
