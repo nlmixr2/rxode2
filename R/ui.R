@@ -591,8 +591,10 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     .p <- .parents[sys.nframe()]
     while (.p > 0L) {
       .callers[[length(.callers) + 1L]] <- sys.frame(.p)
-      # a function called through a pipe can list itself as its parent: step to
-      # the frame below so the walk ends
+      # a function called through a pipe (magrittr, rlang::eval_bare()) can
+      # list itself as its parent: step to the frame below so the walk ends.
+      # In a lazy multi-step %>% that frame is the next step, which then holds
+      # the hand-off in place of the real caller
       .p <- min(.parents[.p], .p - 1L)
     }
     # model() also checks these frames, so a handler lost to the user's own
