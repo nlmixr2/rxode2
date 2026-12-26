@@ -12264,6 +12264,11 @@ static inline bool rxIsPeerRhs(t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_l
   return rxIsPeerDydt(c_dydt) || rxIsPeerLsoda(dydt_lsoda) || rxPeerLls(dydt_lls) != NULL;
 }
 
+// The row width of a peer with its own output function, else 0
+static inline int rxPeerStoreWidth(const rx_peer_fns *peer) {
+  return peer != NULL && peer->calc_lhs != NULL && peer->nlhs > 0 ? peer->nlhs : 0;
+}
+
 // ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
 // Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
 // function are the peer's own for this subject's solve and put back after it; a nested call always
@@ -12278,6 +12283,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rx_fn_pointers *prevTab = rxPeerFnsTls;
   t_calc_lhs prevLhs = rxCalcLhsSwap;
   const int prevStoreNlhs = rxPeerStoreNlhs;
+  rxPeerStoreNlhs = rxPeerStoreWidth(peer);
   double *prevLhsRow = ind->lhs;
   double *prevLhsTls = rxPeerLhsTls;
   const int prevCmtOwn = ind->cmtOwn;
@@ -12297,7 +12303,6 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
     rxPeerSplit = peer->splitBolus;
     rxPeerSplitN = peer->splitBolus != NULL && peer->splitBolusN > 0 ? peer->splitBolusN : 0;
     rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
-    rxPeerStoreNlhs = peer->calc_lhs != NULL && peer->nlhs > 0 ? peer->nlhs : 0;
     if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {
       double *w = rxPeerLhsBuf(peer->nlhs);
       if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; lhsSwapped = true; } else noRow = true;
@@ -12305,7 +12310,6 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
       rxPeerLhsTls = NULL;
     }
   } else {
-    rxPeerStoreNlhs = 0;
     rxPeerSplitOn = false;
     rxPeerFnsTls = NULL;
     rxCalcLhsSwap = NULL;
