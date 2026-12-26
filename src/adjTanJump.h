@@ -340,7 +340,7 @@ struct rxAdjPer {
   int out = -1;                                // of an ss = 2 record that lands later as a whole (rxAdjRec::half)
   bool whole = false, lagged = false;          // the record itself lands later: nothing moves inside; else a dose in it
   bool now = false;                            // an infusion starts at the record: its jump is in the state it leaves
-  bool full = false;                           // an infusion of exactly ii, which the solve ran as a constant rate
+  bool timed = false;                          // an infusion of exactly ii with equations that read the time
   std::vector<Ev> ev;
   rxAdjPer() {}
   // h: a steady-state dose into c in place i, of this kind (-1: a bolus).  stopNow: when an infusion of the regimen
@@ -349,7 +349,7 @@ struct rxAdjPer {
   rxAdjPer(const rxAdjHit &h, int i, int c_, int kind_, int w, bool stopNow) : wh0(w), rec(i), c(c_), kind(kind_),
     hist(h.ssHist) {
     lagged = wh0 == EVID0_SS0 || wh0 == EVID0_SS20;
-    whole = !lagged; full = kind >= 0 && h.ss.full != 0;
+    whole = !lagged; timed = kind >= 0 && h.ss.full == 2;
     if (kind >= 0) { rate = h.ss.rateOn; n0 = 1; }
     h0 = h.t;
     if (wh0 == EVID0_SSINF) return;
@@ -1024,8 +1024,7 @@ struct rxAdjRecList {
   // why the state of an infusion of exactly ii has no derivative: at a constant rate the equations that read the time
   // have no steady state, the solve's is the one at its record's time, and one with an end that moves is another
   const char *flatTime() const {
-    if (!rxModelTimeDep && rxDydtForceN() <= 0) return NULL;
-    return std::any_of(P.begin(), P.end(), [&](const rxAdjPer &Q) { return Q.full && flatMoves(Q); }) ?
+    return std::any_of(P.begin(), P.end(), [&](const rxAdjPer &Q) { return Q.timed && flatMoves(Q); }) ?
       "equations that read the time, with a steady-state infusion as long as ii whose rate or end a parameter moves" :
       NULL;
   }
