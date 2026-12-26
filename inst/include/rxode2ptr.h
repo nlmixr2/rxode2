@@ -465,6 +465,8 @@ extern "C" {
   extern rxLhsStoreSet_t rxLhsStoreSet;
   // the stored rows of a subject (record j at j*nlhs), NULL unless its last
   // solve stored all of them.  Slot 148
+  // A row is what calc_lhs() computed while solving; an output that depends on the
+  // solve's progress (tad(), podo(), d/dt() at an infusion start) can differ from rxSolve()'s
   // Set with 2: *nlhs is the width of the model that stored the rows (a peer's own),
   // and record j's rx_yj_, rx_lambda_, rx_hi_, rx_low_ are at n*nlhs + 4*j
   typedef const double *(*rxLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);

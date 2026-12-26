@@ -28,7 +28,7 @@ rxTest({
     rxSolve(mod, .storePar, .storeEv, .setupOnly = 1L)
     .s <- .Call("_rxTestLhsStore", .rxode2ptrs(), on, nsolve, if (!is.null(peer)) rxModelVars(peer), PACKAGE = "rxode2")
     # the memory estimate's bytes per record while the store is as left here
-    .b <- function(n) rxode2:::rxMemoryLhsStoreComponents_(3L, 1L, n)[["lhsStore"]]
+    .b <- function(n) rxMemoryLhsStoreComponents_(3L, 1L, n)[["lhsStore"]]
     .s$recordBytes <- (.b(100) - .b(0)) / 100
     .s
   }
@@ -118,5 +118,34 @@ rxTest({
       expect_equal(.r[.obs, which(.lhs == "lcp2")], .refId$lcp2)
       expect_equal(.p$trans[[.id]], unname(.r[, match(c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_"), .lhs)]))
     }
+  })
+
+  test_that("a solve after a peer's keeps the estimate of the wider buffer", {
+    on.exit(rxSolveFree(), add = TRUE)
+    rxSolve(.storeOde, .storePar, .storeEv, .setupOnly = 1L)
+    .Call("_rxTestLhsStore", .rxode2ptrs(), 2L, 0L, rxModelVars(.storePeer), PACKAGE = "rxode2")
+    .s <- .Call("_rxTestLhsStore", .rxode2ptrs(), NA_integer_, 1L, NULL, PACKAGE = "rxode2")
+    expect_equal(ncol(.s$rows[[1]]), length(.storeOde$lhs))
+    .b <- function(n) rxMemoryLhsStoreComponents_(3L, 1L, n)[["lhsStore"]]
+    expect_equal((.b(100) - .b(0)) / 100, 8 * (length(.storePeer$lhs) + 4))
+  })
+
+  test_that("rows withheld at an event time are offered again after a solve that reads no event", {
+    .plain <- rxode2({
+      d / dt(a) <- -a
+      since <- time
+    })
+    .tte <- rxode2({
+      d / dt(a) <- -a
+      since <- time - tteTime(101)
+    })
+    expect_equal(.tte$params, .plain$params)
+    .d <- data.frame(id = rep(1:2, each = 3), time = rep(1:3, 2), evid = 0, dv = c(0, 1, 0, 0, 0, 0))
+    on.exit(rxSolveFree(), add = TRUE)
+    rxSolve(.plain, events = .d, .setupOnly = 1L)
+    .p <- .Call("_rxTestLhsStore", .rxode2ptrs(), 2L, 0L, rxModelVars(.tte), PACKAGE = "rxode2")
+    expect_null(.p$rows[[1]])
+    .s <- .Call("_rxTestLhsStore", .rxode2ptrs(), NA_integer_, 1L, NULL, PACKAGE = "rxode2")
+    expect_equal(.s$rows[[1]][.s$evid[[1]] == 0L, 1], c(1, 2, 3))
   })
 })
