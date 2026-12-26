@@ -169,7 +169,7 @@ rxTest({
     }
     .dead <- (function() environment())()
     expect_true(.rxIniOrphaned(.tok(list(.dead))))
-    expect_false(.rxIniOrphaned(.tok(list(.dead, environment()))))
+    expect_true(.rxIniOrphaned(.tok(list(.dead, environment()))))
     expect_false(.rxIniOrphaned(.tok(list())))
     # user code replaces the handler: the stash survives the handler ...
     .replaced <- function() {
@@ -186,7 +186,7 @@ rxTest({
     expect_true(.rxIniOrphaned(.tok(.t$callers[1L])))
     # model() drops an orphaned stash
     .t$callers <- .t$callers[1L]
-    .rxIniDropOrphaned()
+    expect_true(.rxIniDropOrphaned())
     expect_null(.rxState$lastIniToken)
     expect_null(.rxState$lastIni)
     # a live caller still hands its ini() to a helper's model()
@@ -204,7 +204,7 @@ rxTest({
     expect_equal(.live()$iniDf$name, "tv")
     # a helper that returned normally hands the stash to its callers
     .t3 <- new.env(parent = emptyenv())
-    .t3$callers <- list((function() environment())())
+    .t3$callers <- list(environment())
     .rxState$lastIniToken <- .t3
     .rxIniDropOnError(1, .t3, list())
     .rxState$lastIniToken <- NULL
