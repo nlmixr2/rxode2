@@ -3912,7 +3912,8 @@ rxSolveCacheEnv$.order <- character()
   .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
   .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
   .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))
-  .opt
+  # rxOptExpr() ends its lines with ";" only for some texts
+  paste0(sub(";$", "", .opt), ";")
 }
 
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
@@ -3941,12 +3942,21 @@ rxSolveCacheEnv$.order <- character()
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
-  # only the model text is needed here: rxode2() would also compile it
-  .mv <- suppressMessages({
-    rxode2::rxGetModel(.jacText, calcJac = TRUE, collapseModel = FALSE)
-  })
+  # the df()/dy() lines straight from symengine: calcJac = TRUE would parse
+  # them unshared, which runs out of memory for large models
+  # quiet like rxode2() under suppressMessages(): the progress bar is printed from C
+  .silent <- .rxGetSilent()
+  on.exit(rxSetSilentErr(.silent), add = TRUE)
+  rxSetSilentErr(1L)
+  .mv <- suppressMessages(rxModelVars(.jacText))
+  .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
+  suppressMessages(.rxJacobian(.s, FALSE))
   .states <- .mvCur$state
-  .normCode <- strsplit(rxNorm(.mv), "\n")[[1]]
+  .normCode <- .rxRestoreLiteralThetaEta(
+    c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
+    .mv$params
+  )
+  .normCode <- unlist(strsplit(.normCode, "\n"))
   for (.i in rev(seq_along(.sens))) {
     .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
   }
