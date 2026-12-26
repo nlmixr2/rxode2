@@ -77,7 +77,7 @@ struct rxAdjJet {
 // tangent of v along d, h2 the rows of the companion's second derivatives, eM those of the modifiers).
 // A right-hand side that reads the time adds f_t to z'' and the derivatives along (state, time) to f_ab.
 // The engine E has, next to what rxAdjRecList asks for (before(), f(), isOff(), val(), eachJ()),
-//   hess(t, y, J, H)   the companion's Jacobian and second-derivative entries at (t, y) in the context of the record
+//   hess(t, y, J, H, post)  the companion's Jacobian and second-derivative entries at (t, y), just before / after it
 //   mods(i, tLand, t, h)  its second-derivative entries at time t with record i current, the state where it lands and
 //                      the dose history h (NULL: the one after it)
 //   preTan(i, moves, y)  the tangents in y, the state before record i, before their own records of it (false: unknown)
@@ -436,7 +436,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     // (f has the inputs from before the record; a shift: those that run)
     for (int q = 0; post && jl.R[i].shift == 0 && q < 2; ++q) running(i, q, [&](int w, int k) {
       if (!S.off[jl.W[w].c]) inputTo(W[w], q ? k : -k, jl.W[w].c, S.F.data()); });
-    eng.hess(t, y.data(), S.J, S.H);
+    eng.hess(t, y.data(), S.J, S.H, post != 0);
     times(eng, S, S.F.data(), S.z2.data());
     timeRows(S, t, jl.R[i].per && inRegimen(i));
   }
@@ -521,7 +521,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // (y1 and y0 of an entry that a steady state adds: its record leaves the jumps of the tangents at all of them)
   template <class E> void sides(E &eng, int i, double t) {
     std::vector<double> J;
-    eng.jac(t, y1.data(), J);
+    eng.jac(t, y1.data(), J, true);
     const Row row = [&](int s, const std::function<void(int, double)> &fn) { eng.eachJ(J, s, fn); };
     const Off off = [&](int s) { return eng.isOff(i, s, true); };
     int e = i;

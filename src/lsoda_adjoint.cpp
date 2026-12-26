@@ -179,6 +179,7 @@ struct lsAux : rxStepAux {
   // position, state, infusion rates
   std::vector<double> preT; std::vector<int> preI; std::vector<std::vector<double> > preY, preR;
   std::vector<std::vector<int> > preOn;     // (and the on flags)
+  std::vector<std::vector<double> > preH;   // (and the dose history: lsAdjDoseGet())
   std::vector<int> tanI; std::vector<double> tanY;   // the tangents' own records: position, the tangent before it
   // each modeled rate()/dur() start's F*amt as the forward solve read it (raw record, value)
   std::vector<int> amtI; std::vector<double> amtV;
@@ -192,12 +193,13 @@ struct lsAux : rxStepAux {
   std::vector<uint64_t> words;
   std::vector<double> infRate, dose; std::vector<int> on;
   void clear() override { segs.clear(); preT.clear(); preI.clear(); preY.clear(); preR.clear();
-    preOn.clear(); amtI.clear(); amtV.clear(); tanI.clear(); tanY.clear(); }
+    preOn.clear(); preH.clear(); amtI.clear(); amtV.clear(); tanI.clear(); tanY.clear(); }
   size_t bytes() const override {
     size_t b = (preT.capacity() + solve.capacity() + words.capacity() + infRate.capacity() + dose.capacity()) * 8 +
       (preI.capacity() + on.capacity()) * sizeof(int) + segs.capacity() * sizeof(lsAdjSeg);
     for (const std::vector<double> &y : preY) b += y.capacity() * 8;
     for (const std::vector<double> &y : preR) b += y.capacity() * 8;
+    for (const std::vector<double> &y : preH) b += y.capacity() * 8;
     for (const lsAdjSeg &S : segs) b += (S.infRate.capacity() + S.onS.capacity() + S.doseS.capacity()) * 8;
     return b;
   }
@@ -420,6 +422,12 @@ extern "C" void lsAdjPreEvent(double t, const double *y, int n, int rec) {
   else T.A->preR.emplace_back();
   if (T.ind != NULL) T.A->preOn.emplace_back(T.ind->on, T.ind->on + T.nbase);
   else T.A->preOn.emplace_back();
+  T.A->preH.emplace_back();
+  if (T.ind != NULL && T.ind->tlastS != NULL) {
+    const int nc = lsAdjNc(T.ind, &op_global);
+    rxMemAssign(adjointSweep, T.A->preH.back(), lsAdjDoseLen(nc), 0.0);
+    lsAdjDoseGet(T.ind, nc, T.A->preH.back().data());
+  }
 }
 // after a record's events: a modeled rate()/dur() start's F*amt, read as updateRate()/updateDur() read it (with this
 // dose in the dose history, at its record and newind), for the window's weights
@@ -2212,17 +2220,17 @@ struct lsAdjEng {
   std::function<void(int, std::vector<double> &)> before, after;
   std::function<void(int, bool, double, const double *, double *)> f;
   std::function<bool(int, int, bool)> isOff;
-  std::function<void(double, const double *, std::vector<double> &)> jac;
+  std::function<void(double, const double *, std::vector<double> &, bool)> jac;
   std::function<const double *(int)> F, L;
   std::function<const double *(int, double, double, const double *, int)> tab;
-  std::function<const double *(double, const double *)> tabAt;
+  std::function<const double *(double, const double *, bool)> tabAt;
   std::function<void(int, const std::function<void()> &)> during;
   std::function<double(int, int)> val;
   std::function<double *(int)> mu;
   std::function<void(int, double)> mapX;
   std::function<void(const double *)> addX;
   // the second-order rows (adjPairJump.h)
-  std::function<void(double, const double *, std::vector<double> &, std::vector<double> &)> hess;
+  std::function<void(double, const double *, std::vector<double> &, std::vector<double> &, bool)> hess;
   std::function<const double *(int, double, double, const double *)> mods;
   std::function<const double *(int)> lagMods;
   std::function<bool(int, bool, std::vector<double> &)> preTan;
@@ -3053,12 +3061,16 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     engSeg = segBy(jl.R[i].t);
     rxMemAssign(adjointSweep, y, LSg[engSeg].y0.data(), LSg[engSeg].y0.data() + nBase);
   };
-  eng.tabAt = [&](double t, const double *y) -> const double * {
+  auto tabHere = [&](double t, const double *y) -> const double * {
     if (virt) { sp.eval(t, y); sp.fill(lhs); return lhs; }
     std::fill(A.begin(), A.end(), 0.0);
     std::copy(y, y + nBase, A.begin());
     calc_lhs(cSub, t, A.data(), lhs);
     return lhs;
+  };
+  eng.tabAt = [&](double t, const double *y, bool post) -> const double * {
+    const rxAdjHistAt hs(ind, post ? engHa : engHb);
+    return tabHere(t, y);
   };
   // the second-order rows (adjPairJump.h); values: the companion's second derivatives at (t, y) with those on request
   auto hessAt = [&](double t, const double *y) -> const double * { sp.eval(t, y, true); return sp.H2(); };
@@ -3098,9 +3110,9 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     const rxReadAt at(ind, i);
     const rxAdjHistAt hs(ind, h);
     if (rhs == 2) ind->recCovPos = i + 1;
-    if (rhs) return eng.tabAt(t, y0);
+    if (rhs) return tabHere(t, y0);
     const rxDoseReadAt rd(ind, i);
-    return eng.tabAt(t, y0);
+    return tabHere(t, y0);
   };
   std::vector<double> dfRec;
   eng.F = [&](int i) -> const double * {   // (of an entry of the record list: rxAdjRecList::read())
@@ -4145,6 +4157,9 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       auto histBefore = [&](const std::vector<lsAdjEv> &evs, size_t e, int seg) {
         hBef = hEv;
         if (hEv.empty()) return;
+        const int q = preOf(evs[e].rec);
+        if (q >= 0 && T.A->preH[q].size() == hEv.size()) { hBef = T.A->preH[q]; return; }   // (as the solve had it)
+        if (seg <= 0 || (evs[e].type != 0 && evs[e].type != 21)) return;
         bool first = true;
         for (size_t m = 0; m < e; ++m) {
           if (evs[m].type != 0 && evs[m].type != 21 && evs[m].type != 22) continue;
@@ -4188,8 +4203,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         bool mv = false;
         for (int p = 0; p < np; ++p) mv = mv || dlag[(size_t)E.cmt * np + p] != 0.0;
         if (!mv) { preState(E, yEv); return false; }
-        const double *h = hEv.empty() ? NULL : hEv.data();
-        bolusJump(sgi, E, tBack, yEv, dfEv, h, h);
+        bolusJump(sgi, E, tBack, yEv, dfEv, hBef.empty() ? NULL : hBef.data(), hEv.empty() ? NULL : hEv.data());
         aJ.clear();
         for (int i = 0; i < nBx; ++i) if (dfEv[i] != 0.0) aJ.push_back({i, dfEv[i]});
         addQ(P, V, aJ, dlag + (size_t)E.cmt * np, 1.0, muK);
@@ -4259,7 +4273,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       double evT = 0.0;
       eng.nSet = nSet;
       eng.before = [&](int, std::vector<double> &y) { preState(*evE, y); };
-      eng.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
+      eng.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H, bool post) {
+        const rxAdjHistAt hs(ind, post ? engHa : engHb);
         const rxReadAt rd(ind, jl.srcOf(evE->rec));
         const rxAdjRhsAt rhs(t);
         hessAll(t, y, J, H);
@@ -4302,7 +4317,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         return lagDual(E);
       };
       std::vector<double> jacKeep;
-      eng.jac = [&](double t, const double *y, std::vector<double> &J) {   // (at the record of evE)
+      eng.jac = [&](double t, const double *y, std::vector<double> &J, bool post) {   // (at the record of evE)
+        const rxAdjHistAt hs(ind, post ? engHa : engHb);
         const rxReadAt rd(ind, jl.srcOf(evE->rec));
         const rxAdjRhsAt rhs(t);
         jacKeep = sp.out; sp.eval(t, y);
@@ -4324,19 +4340,19 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           const std::vector<double> &f = post && !ssE->f1.empty() ? ssE->f1 : ssE->f;
           std::copy(f.begin(), f.begin() + nBase, out);
         };
-        engP.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
+        engP.hess = [&](double t, const double *y, std::vector<double> &J, std::vector<double> &H, bool) {
           const lsSsScope _ni(ind, ssR1->rec, sp);
           if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
           hessAll(t, y, J, H);
         };
-        engP.jac = [&](double, const double *y, std::vector<double> &J) {
+        engP.jac = [&](double, const double *y, std::vector<double> &J, bool) {
           J = std::equal(y, y + nBase, ssE->y.begin()) ? ssE->J0 : ssE->J1;
         };
         engP.L = [&](int i) -> const double * { return op->adjDlagOff < 0 ? NULL : jl.lag.at(jl.srcOf(i)); };
-        engP.tabAt = [&](double t, const double *y) -> const double * {
+        engP.tabAt = [&](double t, const double *y, bool) -> const double * {
           const lsSsScope _ni(ind, ssR1->rec, sp);
           if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
-          return eng.tabAt(t, y);
+          return tabHere(t, y);
         };
       }
       jl.clear(nSet);
@@ -4347,16 +4363,17 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         rxMemAssign(adjointSweep, yEv, yBack, yBack + nBase);
         bool ssLater = false;  // an ss = 1 dose of this time, later in the record, is done
         hEv.clear();
-        if (seg > 0 && !lsSegTl.empty() && !lsSegTl[seg].empty() && LSg[seg - 1].doseS.size() == LSg[seg].doseS.size()) rxMemAssign(adjointSweep, hEv, LSg[seg].doseS.begin(), LSg[seg].doseS.end());
+        if (op->adjDlagOff >= 0 || jl.lagRows) {   // (else no record moves.  Behind the last segment: as the solve ended)
+          const auto &h = LSg[sgi].doseS;
+          if (head) rxMemAssign(adjointSweep, hEv, h.begin(), h.end());
+          else if (sgi + 1 == (int)LSg.size()) hEv = lsEnv.d0;
+        }
         for (size_t e = evs.size(); e-- > 0;) {
           const lsAdjEv &E = evs[e];
-          const rxAdjPer *Qs = E.type == 9 && winOn ? jl.perAt(E.rec) : NULL;
-          const bool half = Qs != NULL && Qs->out >= 0;
+          const bool half = jl.twoSided(E.rec);
           evE = &E; evP = &P; evV = V; evT = tBack; engSeg = sgi;
           if (jl.takes(E.rec) && !half) {
-            // (a start inside a segment that switches nothing on: the history there is not the segment's)
-            const bool hist = E.type == 0 || (E.type == 22 && (head || eng.isOff(E.rec, E.cmt, false)));
-            if (hist) histBefore(evs, e, sgi); else hBef = hEv;
+            histBefore(evs, e, sgi);
             engHb = hBef.empty() ? NULL : hBef.data(); engHa = hEv.empty() ? NULL : hEv.data();
             recX(eng, E.rec, tBack, yEv);
             hEv = hBef;
@@ -4372,27 +4389,23 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           } else if (E.type == 8) {             // ss = 1: the state becomes Y_ss(p)
             // (one that lands later as a whole: the shift of its steady state, ssOpen())
             const rxAdjPer *Q = jl.perAt(E.rec);
-            ssLagL(P, V, E, tBack, yBack, sgi, Q != NULL && Q->whole && Q->sh >= 0);
+            if (!half) ssLagL(P, V, E, tBack, yBack, sgi, Q != NULL && Q->whole && Q->sh >= 0);
             if (inner) {
               ssIcX(P, V, true, tBack, false, V, -1, ssLater ? ssOldRec(E.rec) : NULL);
               ssLater = true;
               bool on = false;   // (the search keeps something of the state before the dose)
               for (int c = 0; c < P.T; ++c) on = on || V[c] != 0.0;
               if (!on) return false;
-              if (Q != NULL && Q->whole && prj.on(Q->sh))
-                prBad = "a state that keeps its value from before a lagged steady state";
-              if (Q != NULL && jl.wholeEta(*Q)) {
-                rk4sSsPathWarn(ind);
-                for (std::vector<double> &m : muK) std::fill(m.begin(), m.end(), R_NaN);
-              }
-              ssLagB(P, V);
+              evE = &E; evP = &P; evV = V;   // (those of its interval until here)
+              engHb = engHa = hEv.empty() ? NULL : hEv.data();
+              if (half) recX(eng, E.rec, tBack, yEv); else ssLagB(P, V);
               continue;
             }
             break;
           } else if (E.type == 9) {             // ss = 2: the state gains Y_ss_new(p), the costate goes on through it
             engHb = engHa = hEv.empty() ? NULL : hEv.data();
             std::vector<double> yAft(yEv);
-            if (half) recX(eng, Qs->out, tBack, yAft); else ssLagL(P, V, E, tBack, yBack, sgi);
+            if (half) recX(eng, jl.perAt(E.rec)->out, tBack, yAft); else ssLagL(P, V, E, tBack, yBack, sgi);
             // (also at the window's start: the costate goes on to the records before it and the initial conditions)
             if (inner || (seg == 0 && ssAtStart)) {
               std::vector<double> before(P.T, 0.0);
@@ -4402,7 +4415,9 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
             evE = &E; evP = &P; evV = V;   // (those of its interval until here)
             if (half) recX(eng, E.rec, tBack, yEv); else ssLagB(P, V);
           } else if (E.type == 5 || E.type == 6) {
+            histBefore(evs, e, sgi);
             replMultL(P, V, E, tBack, yBack, sgi);   // (nu of x+, before the map; yEv: the state before it out)
+            hEv = hBef;
             if (op->adjDfOff >= 0) addC(P, V, E.cmt, &lhs[op->adjDfOff], (E.type == 6 ? E.pre : 1.0) * E.amt, muK);
             mapX(P, V, E.cmt, E.type == 5 ? 0.0 : E.factor);
           } else if (E.type == 21) {            // a phantom dose: no state map

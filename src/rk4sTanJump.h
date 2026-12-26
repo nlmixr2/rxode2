@@ -128,12 +128,12 @@ struct rk4sTanEng : rk4sTan {
       if (jl.R[e].src == i && !jl.R[e].per) return e;
     return i;
   }
-  // the entries q to d of a steady-state record that lands later as a whole: ss = 1 has the shift of its steady state
-  // (rxAdjPer); ss = 2 has an entry of the list for each of its two sides
+  // the entries q to d of a steady-state record that lands later as a whole: the list has an entry for each of its two
+  // sides (the one of the state that ss = 1 leaves is in its steady state: rxAdjPer)
   void whole(rk4s_dose *q, const rk4s_dose *d) {
     const rxAdjPer *Q = jl.perAt(d->src);
     for (; Q != NULL && Q->whole && q != d; ++q) {
-      if (q->type == 8) q->shifted = Q->sh >= 0;
+      if (q->type == 8 && Q->sh >= 0) { q->src = d->src; q->ssLag = false; }
       if (q->type == 10 && Q->out >= 0) { q->out = Q->out; q->src = d->src; q->ssLag = false; }
       if (q->type == 9 && Q->out >= 0) q->type = -1;   // (the start of its infusion: in those two)
     }
@@ -433,16 +433,16 @@ struct rk4sTanEng : rk4sTan {
     std::copy(r.begin(), r.begin() + nBase, out);
   }
   // J: the rows f_x of every state, then the rows f_p
-  void jac(double t, const double *y, std::vector<double> &J) {
+  void jac(double t, const double *y, std::vector<double> &J, bool post) {
     const size_t nx = (size_t)nBase * nBase;
     if (pe != NULL) { J = std::equal(y, y + nBase, pe->y.begin()) ? pe->J0 : pe->J1; return; }
-    J = once(cur, 2, t, y, [&](std::vector<double> &o) {
+    J = once(cur, 2 + post, t, y, [&](std::vector<double> &o) {
       rxMemAssign(adjointSweep, o, nx + (size_t)nBase * np, 0.0);
       rxMemAssign(adjointSweep, A, eff, 0.0);
-      at(cur, rec[cur].post, [&] {
+      at(cur, post ? rec[cur].post : rec[cur].pre, [&] {
         const rxAdjRhsAt rhs(t);
         rk4s_eval_jac(cSub, t, y, nBase, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, &o[0], &o[nx]); });
-      for (int s = 0; s < nBase; ++s) if (isOff(cur, s, true)) {   // (held in the solve)
+      for (int s = 0; s < nBase; ++s) if (isOff(cur, s, post)) {   // (held in the solve)
         std::fill_n(&o[(size_t)s * nBase], nBase, 0.0);
         std::fill_n(&o[nx + (size_t)s * np], np, 0.0);
       }
@@ -470,7 +470,7 @@ struct rk4sTanEng : rk4sTan {
       calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
-  const double *tabAt(double t, const double *y) {
+  const double *tabAt(double t, const double *y, bool post) {
     rxMemAssign(adjointSweep, A, eff, 0.0); std::copy(y, y + nBase, A.begin());
     if (pe != NULL) {
       rk4sNewindScope _ni(ind, *perR);
@@ -478,7 +478,8 @@ struct rk4sTanEng : rk4sTan {
       calc_lhs(cSub, t, A.data(), ind->lhs);
       return ind->lhs;
     }
-    at(cur, rec[cur].post, [&] { const rxAdjRhsAt rhs(t); calc_lhs(cSub, t, A.data(), ind->lhs); });
+    at(cur, post ? rec[cur].post : rec[cur].pre, [&] {
+      const rxAdjRhsAt rhs(t); calc_lhs(cSub, t, A.data(), ind->lhs); });
     return ind->lhs;
   }
   template <class G> void during(int i, G &&g) { at(i, rec[rec[i].last].post, g); }
@@ -499,12 +500,15 @@ struct rk4sTanEng : rk4sTan {
     const double *H = pairs->eval(t, y);
     rxMemAssign(adjointSweep, Hm, H, H + pairs->nH);
   }
-  void hess(double t, const double *y, std::vector<double> &J, std::vector<double> &H) {
+  void hess(double t, const double *y, std::vector<double> &J, std::vector<double> &H, bool post) {
     if (pe != NULL) {
       const rk4sNewindScope _ni(ind, *perR);
       if (jl.landed) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }
       jac(t, std::vector<double>(y, y + nBase), J); keepH(t, y);
-    } else { jac(t, y, J); at(cur, rec[cur].post, [&] { const rxAdjRhsAt rhs(t); keepH(t, y); }); }
+    } else {
+      jac(t, y, J, post);
+      at(cur, post ? rec[cur].post : rec[cur].pre, [&] { const rxAdjRhsAt rhs(t); keepH(t, y); });
+    }
     H = Hm;
   }
   const double *mods(int i, double, double t, const double *h) {

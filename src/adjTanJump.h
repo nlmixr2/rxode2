@@ -45,11 +45,11 @@
 //         records at its time.  f(i, post, t, y, out): the right-hand side of z with the input rates from before record
 //         i and the on flags and dose history in force just before / after (post) it.  isOff(i, s, post): state s is
 //         switched off then.
-//         jac(t, y, J) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
+//         jac(t, y, J, post) and eachJ(J, s, fn(j, value)): the rows of the derivatives of f (j < nBase a state, else the
 //         parameter j - nBase).  F(i), L(i): the dF block there, and the dlag block as the solve read alag() for the
 //         record (NULL: no such block).  tab(i, tLand, t, h, rhs): all blocks (as lhs) at time t, with
 // record i current, the state it lands on at tLand and the dose history h (NULL: the one after it).
-// tabAt(t, y): the same at (t, y), as record i of the last tab()
+// tabAt(t, y, post): the same at (t, y), as record i of the last tab()
 // or
 // reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
 //         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side (2: with the covariates of record i,
@@ -136,7 +136,7 @@ static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_
 }
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an
 // output at a lagged dose reads them before it).  y, a state between the records, gets them here
-static inline void rxAdjAddPending(const rx_solving_options_ind *ind, std::vector<double> &y) {
+template <class V> static inline void rxAdjAddPending(const rx_solving_options_ind *ind, V &y) {
   if (!ind->esHasPending || ind->esPendingJump == NULL) return;
   for (size_t j = 0; j < y.size(); ++j) y[j] += ind->esPendingJump[j];
 }
@@ -579,7 +579,8 @@ struct rxAdjRecList {
     e.lag = Q->whole || h.ss.full == 0;
     const bool ss2 = Q->wh0 == EVID0_SS2;
     (ss2 ? Q->out : Q->sh) = (int)R.size();
-    if (ss2) { R[i].c = Q->c; R[i].lag = R[i].half = true; }
+    // (the side before it: of an ss = 1 record that lands later as a whole, for what keeps its value from there)
+    if (ss2 || Q->whole) { R[i].c = Q->c; R[i].lag = R[i].half = true; }
     R.push_back(e);
   }
   rxAdjPer *perAt(int i) {   // the interval of the steady-state dose in place i (NULL: none)
@@ -1078,10 +1079,9 @@ struct rxAdjRecList {
       "equations that read the time, with a steady-state infusion as long as ii whose rate or end a parameter moves" :
       NULL;
   }
-  // whether an eta moves an ss = 1 record that lands later as a whole: a state that keeps its value from before the
-  // dose
-  // then has second-order terms that are not formed (the engines decline it)
-  bool wholeEta(const rxAdjPer &Q) const { return Q.whole && Q.sh >= 0 && etaMoves(Q.c, lag.at(Q.rec)); }
+  // whether entry i is a steady state whose two sides are entries of their own: what it leaves (rxAdjPer::sh, out), and
+  // i, the side before it
+  bool twoSided(int i) const { return takes(i) && R[i].half; }
   // whether an eta or a direction moves the lag entry of Q
   bool shiftEta(const rxAdjPer &Q) const {
     if (pairs != NULL) return pairs->on(Q.sh >= 0 ? Q.sh : Q.out);
@@ -1144,7 +1144,7 @@ struct rxAdjRecList {
     auto SJ = [&](int k) { return w.sum(L, set0 + k, r.sw > 0 ? rxAdjTanWin::J0 : rxAdjTanWin::J1); };
     const int nT = r.c < L.ns ? L.nP : 0;
     for (int k = 0; k < eng.nSet; ++k) S(k)[L.nA] += eng.val(k, r.c);
-    if (nT > 0 && !on) eng.jac(t, ym.data(), JM);
+    if (nT > 0 && !on) eng.jac(t, ym.data(), JM, true);
     for (int k = 0; k < eng.nSet; ++k) for (int a = 0; a < nT; ++a) {
       double &sj = SJ(k)[a];
       S(k)[a] += eng.val(k, L.T(a, r.c));
@@ -1184,7 +1184,7 @@ struct rxAdjRecList {
     if (!(op->adjoint & 32)) return;
     const rxReadAt rd(ind, srcOf(i));
     landed = r.shift < 0;
-    const double *q = rxAdjTimeRhs(op, eng.tabAt(t, ym.data()));
+    const double *q = rxAdjTimeRhs(op, eng.tabAt(t, ym.data(), false));
     if (q != NULL) {
       rxMemAssign(adjointSweep, ft, q + 2, q + 2 + L.ns);
       ft[r.c] *= r.g;
@@ -1192,7 +1192,7 @@ struct rxAdjRecList {
         for (int s = 0; s < L.ns; ++s) if (eng.isOff(i, s, false)) ft[s] = 0.0;
         return;
       }
-      q = rxAdjTimeRhs(op, eng.tabAt(t, yp.data())) + 2;
+      q = rxAdjTimeRhs(op, eng.tabAt(t, yp.data(), true)) + 2;
       for (int s = 0; s < L.ns; ++s) ft[s] = (eng.isOff(i, s, false) ? 0.0 : ft[s])
           - (eng.isOff(i, s, true) ? 0.0 : q[s]);
       for (int s = 0; r.shift != 0 && s < L.ns; ++s) ft[s] = eng.isOff(i, s, true) ? 0.0 : r.shift * q[s];
@@ -1271,7 +1271,7 @@ struct rxAdjRecList {
     const double b = r.b * (r.timesX ? ym[r.c] : 1.0);
     rxMemAssign(adjointSweep, G, (size_t)eng.nSet * L.ns, 0.0);
     if (l == NULL) rxMemAssign(adjointSweep, fm, nBase, 0.0);
-    if (mv) { eng.jac(t, ym.data(), JM); eng.jac(t, yp.data(), JP); rhsTime(eng, r, i, t); }
+    if (mv) { eng.jac(t, ym.data(), JM, false); eng.jac(t, yp.data(), JP, true); rhsTime(eng, r, i, t); }
     for (int k = 0; k < eng.nSet; ++k) {
       double *g = &G[(size_t)k * L.ns], gf = 0.0;
       rxMemAssign(adjointSweep, v, L.ns, 0.0);

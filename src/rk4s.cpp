@@ -100,14 +100,13 @@ static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
 // xm, xp, ir: the base state before and after the event and the infusion rates
 // after it, kept with a modeled alag() for the lag term (the state does not move with the lag,
 // the landing time does).
+// src: a reset's number (type 3); the entry of the list (type 13), of the side before a steady state (types 8, 10; -1:
+// none)
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; int src = -1; double wT = 0.0; double t = 0.0;
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
                    int out = -1;   // type 10: the entry of the state it leaves (rxAdjPer::out; src: its other side)
-                   // type 8: the state it leaves has the term of the lag (rxAdjPer), only that of the one before is
-                   // left
-                   bool shifted = false;
                    bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
                    int idx = -1;   // sorted position of the record whose alag() moves it
                    int rec = -1;   // the entry of its record or pushed dose in the record list
@@ -842,6 +841,17 @@ static inline void rk4sSs2Jump(size_t di, size_t nDose, const rk4s_dose &d, std:
   if (d.out >= 0) db.tan->reverse(d.src, lamR, muR);
 }
 
+// an ss = 1 dose (lamR: the costate of x+), the same.  false: it keeps nothing of the state before it
+static inline bool rk4sSs1Jump(size_t di, size_t nDose, const rk4s_dose &d, std::vector<double> &lamR,
+                               std::vector<double> &muR, const rk4s_doseBlocks &db, const rk4sSsMats *S2K, int nBase,
+                               int np, const double *dlag, const double *lagDf) {
+  if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
+  if (!rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, true)) return false;
+  rk4sLagBefore(di, nDose, d, lamR, muR, nBase, np, dlag, lagDf);
+  if (d.src >= 0) db.tan->reverse(d.src, lamR, muR);
+  return true;
+}
+
 // Transposes the jumps at step n recorded in [minIdx, maxIdx), latest first; true at a steady-state dose, which ends
 // them
 static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
@@ -883,10 +893,7 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
-      // lamR: costate of x+
-      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
-      if (!rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, true)) return true;
-      rk4sLagBefore(di, doses.size(), d, lamR, muR, nBase, np, dlag, lagDf);
+      if (!rk4sSs1Jump(di, doses.size(), d, lamR, muR, db, S2K, nBase, np, dlag, lagDf)) return true;
       break;
     case 10:
       rk4sSs2Jump(di, doses.size(), d, lamR, muR, db, S2K, nBase, np, dlag, lagDf);
@@ -9063,7 +9070,6 @@ struct rk4sStepScope {
 
 // what the kind of record d does to f(x+) and f(x-) in rk4sLagDf()
 static void rk4sLagDfOwn(const rk4s_dose &d, rxAdjVec &fp, rxAdjVec &fm) {
-  if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
   if (d.type == 5) fm[d.cmt] = 0.0;
   if (d.type == 6) fm[d.cmt] *= d.amt;
 }
@@ -10909,8 +10915,6 @@ struct rk4sSsIc {
       size_t st = (*ss1Steps)[z]; if (st == 0 || st > nStep) continue;
       eventS(cSub, ind, op, Ascratch, (*evs)[z], SssK[z]);
       if (SssK[z].size() <= rowsSize(false)) continue;
-      const rk4s_ss1Ev &E = (*evs)[z];
-      if (E.te->jl.wholeEta(E.pr.per)) { std::fill(SssK[z].begin(), SssK[z].end(), R_NaN); rk4sSsPathWarn(ind); }
       // the costate goes on through this dose: the event jumps apply it at its place among the records
       // (rk4sApplySsRows)
       if (S2K.size() < nSs2 + z + 1) rxMemResize(adjointSweep, S2K, nSs2 + z + 1);
@@ -12568,8 +12572,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _e.raw = ind->ix[i]; _e.search = _adjSSsearch;
           _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           rxAdjAssign(_e.y, yp, yp + eff);
-          if (ind->esHasPending && ind->esPendingJump != NULL)   // (held back until the next step)
-            for (int j = 0; j < op->adjNbase; ++j) _e.y[j] += ind->esPendingJump[j];
+          rxAdjAddPending(ind, _e.y);
           if (_adjSSdo2) {
             for (int j = 0; j < eff && j < (int)_adjSS2add.size(); ++j) _e.y[j] -= _adjSS2add[j];
             ss2Evs.push_back(std::move(_e));
