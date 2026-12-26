@@ -2479,6 +2479,48 @@ static void rxAllocInd(rx_solving_options_ind *ind, rx_solving_options *op) {
   ind->idoseOwnAllocN = nd;
 }
 
+// whether the data have a modeled rate()/dur() dose
+static bool rxModeledDoseRecords(const int *evid, int64_t n) {
+  for (int64_t i = 0; i < n; ++i) {
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid[i], &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) return true;
+  }
+  return false;
+}
+
+// Records in one simulation's block of own copies: each subject has a guard
+// element after its records, as rxAllocInd() gives it for the [idx+1] macros
+static inline int64_t rxOwnBlockN(const rx_solve *rx) {
+  return (int64_t)rx->nall + rx->nsub;
+}
+
+// Room for the own dose and time records of the subjects that would share them:
+// one block per simulation after the first, and one for the first
+// when its subjects share too.  false: none needed (rxAllocInd() copies them all
+// when op->indOwnAlloc)
+static bool rxOwnRecordsAlloc(rx_solve *rx, rx_solving_options *op, bool sharedSim0) {
+  free(_globals.gall_timesS);
+  _globals.gall_timesS = _globals.gamtS = NULL;
+  int64_t blocks = (int64_t)rx->nsim - 1 + (sharedSim0 ? 1 : 0);
+  if (op->indOwnAlloc || blocks <= 0 ||
+      !rxModeledDoseRecords(_globals.gevid, _globals.gall_times_n)) return false;
+  _globals.gall_timesS = (double*)calloc(2*blocks*rxOwnBlockN(rx), sizeof(double));
+  if (_globals.gall_timesS == NULL) {
+    rxSolveFree();
+    (Rf_error)(_("ran out of memory"));
+  }
+  _globals.gamtS = _globals.gall_timesS + blocks*rxOwnBlockN(rx);
+  return true;
+}
+
+static void rxOwnDoseRecords(rx_solving_options_ind *ind, int64_t at) {
+  std::copy(ind->all_times, ind->all_times + ind->n_all_times, _globals.gall_timesS + at);
+  std::copy(ind->dose, ind->dose + ind->n_all_times, _globals.gamtS + at);
+  ind->all_times = _globals.gall_timesS + at;
+  ind->dose = _globals.gamtS + at;
+}
+
 static void rxFreeInd(rx_solving_options_ind *ind) {
   if (ind->indOwnAlloc) {
     free(ind->dose);       ind->dose = NULL;
@@ -6557,36 +6599,13 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
       rx_solving_options_ind indS;
       int linCmt = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_linCmt];
       int nIndSim = rx->nIndSim;
-      if (rx->needSort != 0 && rx->nsim > 1) {
-        if (_globals.gall_timesS != NULL) free(_globals.gall_timesS);
-        _globals.gall_timesS = (double*)malloc((2*(rx->nsim-1)*rx->nall)* sizeof(double));
-        if (_globals.gall_timesS == NULL) {
-          rxSolveFree();
-          stop(_("ran out of memory"));
-        }
-        _globals.gamtS= _globals.gall_timesS + (rx->nsim-1)*rx->nall;
-        // _globals.gamt / _globals.gall_times hold _globals.gall_times_n base
-        // events.  When subjects share one event table that is a single
-        // subject's worth and rx->nall is the full per-sim total
-        // (== nsub * gall_times_n); copying rx->nall from the gall_times_n-sized
-        // source is a heap over-read.  Tile the base table across each
-        // replicate's nall-sized block so every subject sub-region is filled and
-        // the source is never read past its gall_times_n elements.
-        int64_t _base = (int64_t)_globals.gall_times_n;
-        if (_base > 0) {
-          for (uint32_t iii = 0; iii < rx->nsim-1; ++iii) {
-            for (int64_t _off = 0; _off < (int64_t)rx->nall; _off += _base) {
-              int64_t _len = ((int64_t)rx->nall - _off < _base) ? ((int64_t)rx->nall - _off) : _base;
-              std::copy(_globals.gamt, _globals.gamt + _len,
-                        _globals.gamtS + (int64_t)iii*rx->nall + _off);
-              std::copy(_globals.gall_times, _globals.gall_times + _len,
-                        _globals.gall_timesS + (int64_t)iii*rx->nall + _off);
-            }
-          }
-        }
-      }
+      // The subjects of an et(id=) group, and the simulations of one subject,
+      // start on one copy of the records.  What the solve writes into them (a
+      // modeled rate()/dur() puts the infusion's stop there) needs a copy each
+      bool sharedSim0 = (int64_t)rx->nall > _globals.gall_times_n;
+      bool ownRec = rxOwnRecordsAlloc(rx, op, sharedSim0);
       for (unsigned int simNum = rx->nsim; simNum--;) {
-        unsigned int cIdx2 = rx->nall;
+        int64_t cIdx2 = rxOwnBlockN(rx);
         for (unsigned int id = rx->nsub; id--;) {
           unsigned int cid = id+simNum*rx->nsub;
           ind = &(rx->subjects[cid]);
@@ -6636,14 +6655,13 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
             ind->cens  = &(indS.cens[0]);
             ind->id=id+1;
             ind->idReal = indS.idReal;
-            if (rx->needSort == 0) {
-              ind->dose = &(indS.dose[0]);
-              ind->all_times = &(indS.all_times[0]);
-            } else {
-              cIdx2 -= ind->n_all_times;
-              ind->all_times = &_globals.gall_timesS[(simNum-1)*rx->nall + cIdx2];
-              ind->dose = &_globals.gamtS[(simNum-1)*rx->nall + cIdx2];
-            }
+            ind->dose = &(indS.dose[0]);
+            ind->all_times = &(indS.all_times[0]);
+          }
+          // sim 0 comes last, so the others copy records nothing wrote to yet
+          if (ownRec && (simNum || sharedSim0)) {
+            cIdx2 -= ind->n_all_times + 1;
+            rxOwnDoseRecords(ind, (int64_t)(simNum ? simNum - 1 : rx->nsim - 1)*rxOwnBlockN(rx) + cIdx2);
           }
           int64_t eLen = (int64_t)op->neq*ind->n_all_times;
           if (op->indOwnAlloc) {
@@ -6691,6 +6709,17 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
 //[[Rcpp::export]]
 LogicalVector rxSolveSetup() {
   return _globals.alloc;
+}
+
+// Test hook: how many copies of the dose times the subjects (and simulations)
+// of the last solve were given
+//[[Rcpp::export]]
+int rxNTimeCopies_() {
+  rx_solve *rx = getRxSolve_();
+  if (!_globals.alloc) return 0;
+  std::unordered_set<const double*> copies;
+  for (uint32_t i = 0; i < rx->nsub*rx->nsim; ++i) copies.insert(rx->subjects[i].all_times);
+  return (int)copies.size();
 }
 
 // The same flag from C: is there a global solve to read, or has `rxSolveFree()`

@@ -295,6 +295,39 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     if (.hasF) 2L else 1L
   }
 }
+#' Own dose and time records a solve allocates
+#'
+#' Mirrors `rxOwnRecordsAlloc()` in `src/rxData.cpp`: only data with a modeled
+#' `rate()`/`dur()` dose get them, one block per simulation after the first and
+#' one for the first when its subjects share records (`et(id=)` groups, or
+#' `nSub` copies).
+#'
+#' @param dat Data given to `rxMemoryEstimate()`.
+#' @param indOwnAlloc 1 when every individual has its own arrays anyway.
+#' @param nsim Number of simulations.
+#' @param nSubCopies Whether `rxControl(nSub=)` copies the subjects.
+#' @param blockN Records of one simulation plus a guard slot per subject.
+#' @return Number of records; -1 when `dat` does not show the doses (an
+#'   `rxMemSummary()`), for `nsim - 1` blocks.
+#' @noRd
+#' @author Matthew L. Fidler
+.rxMemOwnRecords <- function(dat, indOwnAlloc, nsim, nSubCopies, blockN) {
+  if (indOwnAlloc) {
+    return(0)
+  }
+  if (.isRxMemSummary(dat)) {
+    return(-1)
+  }
+  .rate <- dat[[match("rate", tolower(names(dat)))[1L]]]
+  if (!any(.rate %in% c(-1, -2))) {
+    # classic evids carry the modeled rate/dur themselves
+    return(if (any(dat[["evid"]] >= 100, na.rm = TRUE)) -1 else 0)
+  }
+  .grouped <- !is.null(attr(dat, "rxHomGroups", exact = TRUE)) ||
+    (is.rxEt(dat) && length(.etGroups(.rxEtEnv(dat))) > 0L)
+  (nsim - 1 + (.grouped || nSubCopies)) * blockN
+}
+
 #' Extract memory-relevant options from an rxControl object
 #'
 #' @param ctrl An \code{rxControl} object.
@@ -770,6 +803,10 @@ rxMemoryEstimate <- function(
 
   .meta <- c("sizeofInd", "rxLlikSaveSize")
   .sizes <- .raw[!names(.raw) %in% .meta]
+  .own <- .rxMemOwnRecords(dat, indOwnAlloc, nsim, !is.null(.ci) && .ci$nSub > 1L, .nallTotal + .nsubPerSim)
+  if (.own >= 0) {
+    .sizes[["gall_timesS"]] <- 2 * .own * 8
+  }
   # an adjoint expansion's backward-work arena, one slice per thread
   # (a companion-only expansion has no dense rx__adjFX_ lhs: its layout comes from the companion)
   # (method 0: the layout alone, whichever one-step method the solve then registers its companion for)

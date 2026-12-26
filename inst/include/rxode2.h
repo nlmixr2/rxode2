@@ -325,6 +325,7 @@ void setIndCmt(rx_solving_options* op, rx_solving_options_ind* ind, int kk, int 
 int rxode2EventSensShapeSize(void);
 int rxode2EventSensShapeSave(void *buf, int bufSize);
 int rxode2EventSensShapeRestore(const void *buf, int bufSize);
+int rxode2EventSensThreadShape(const void *buf, int bufSize);
 void rxode2EventSensLoadFull(SEXP trans, int active, int nState, int nParam,
                              int nParam2, int nParam3, int useCalcJac);
 void rxode2EventSensGetDims(int *active, int *nState, int *nParam, int *nParam2,
@@ -876,6 +877,85 @@ static inline double dabs2(double x) {
   return 0.0;
 }
 
+// Event ("jump") sensitivity shape of one model: its dims and dosing-derivative functions.  Every read goes through
+// _rxEsCur, so a thread can solve under its own shape (rxode2EventSensThreadShape()) while other threads keep the
+// installed one (_rxEsG).  The names below are the former globals.
+typedef struct rxEsShape {
+  unsigned int magic;
+  int size;
+  int es_Active;
+  int es_NState;
+  int es_NParam;
+  int es_NParam2;
+  int es_NParam3;
+  int es_UseCalcJac;
+  int es_Sym;
+  const int *es_SymTab;
+  const int *es_I2;
+  int es_I2Need;
+  int es_I2Ns;
+  int es_PrN;
+  const int *es_PrOff;
+  const int *es_PrCmt;
+  t_dF es_dFEs;
+  t_dLag es_dLagEs;
+  t_dRate es_dRateEs;
+  t_dDur es_dDurEs;
+  t_dF es_d2FEs;
+  t_dLag es_d2LagEs;
+  t_dRate es_d2RateEs;
+  t_dDur es_d2DurEs;
+  t_dF es_d3FEs;
+  t_dF es_dFQEs;
+  t_dLag es_dLagJacEs;
+  t_dLag es_dLagQEs;
+  t_dDur es_dDurQEs;
+  t_dLag es_dMtEs;
+  t_DUR es_durEsFn;
+  t_dydt es_dydtEs;
+  t_dydt es_owner; // the model the shape was loaded for (see rxEsIsForeign())
+  t_calc_jac es_calcJac; // its analytic Jacobian, for handle_evid (matExp()/indLin() jumps)
+} rxEsShape;
+#if defined(__cplusplus)
+  extern "C" rxEsShape _rxEsG;
+  extern "C" __thread rxEsShape *_rxEsCur;
+#else
+  extern rxEsShape _rxEsG;
+  extern __thread rxEsShape *_rxEsCur;
+#endif
+#define _rxEsActive (_rxEsCur->es_Active)
+#define _rxEsNState (_rxEsCur->es_NState)
+#define _rxEsNParam (_rxEsCur->es_NParam)
+#define _rxEsNParam2 (_rxEsCur->es_NParam2)
+#define _rxEsNParam3 (_rxEsCur->es_NParam3)
+#define _rxEsUseCalcJac (_rxEsCur->es_UseCalcJac)
+#define _rxEsSym (_rxEsCur->es_Sym)
+#define _rxEsSymTab (_rxEsCur->es_SymTab)
+#define _rxEsI2 (_rxEsCur->es_I2)
+#define _rxEsI2Need (_rxEsCur->es_I2Need)
+#define _rxEsI2Ns (_rxEsCur->es_I2Ns)
+#define _rxEsPrN (_rxEsCur->es_PrN)
+#define _rxEsPrOff (_rxEsCur->es_PrOff)
+#define _rxEsPrCmt (_rxEsCur->es_PrCmt)
+#define dFEs (_rxEsCur->es_dFEs)
+#define dLagEs (_rxEsCur->es_dLagEs)
+#define dRateEs (_rxEsCur->es_dRateEs)
+#define dDurEs (_rxEsCur->es_dDurEs)
+#define d2FEs (_rxEsCur->es_d2FEs)
+#define d2LagEs (_rxEsCur->es_d2LagEs)
+#define d2RateEs (_rxEsCur->es_d2RateEs)
+#define d2DurEs (_rxEsCur->es_d2DurEs)
+#define d3FEs (_rxEsCur->es_d3FEs)
+#define dFQEs (_rxEsCur->es_dFQEs)
+#define dLagJacEs (_rxEsCur->es_dLagJacEs)
+#define dLagQEs (_rxEsCur->es_dLagQEs)
+#define dDurQEs (_rxEsCur->es_dDurQEs)
+#define dMtEs (_rxEsCur->es_dMtEs)
+#define durEsFn (_rxEsCur->es_durEsFn)
+#define dydtEs (_rxEsCur->es_dydtEs)
+#define _rxEsOwner (_rxEsCur->es_owner)
+#define calcJacEs (_rxEsCur->es_calcJac)
+
 #if defined(__cplusplus)
   extern "C" rx_solve rx_global;
   extern "C" rx_solving_options op_global;
@@ -884,22 +964,6 @@ static inline double dabs2(double x) {
   // Event ("jump") sensitivities: model dF/dLag/dydt functions + runtime dims
   // (defined in par_solve.cpp); used by handle_evid to inject dosing-parameter
   // jumps.  dydt provides the Jacobian column by central difference.
-  extern "C" t_dF dF;
-  extern "C" t_dLag dLagEs;
-  extern "C" t_dRate dRateEs;
-  extern "C" t_dDur dDurEs;
-  extern "C" t_dF d2FEs;
-  extern "C" t_dLag d2LagEs;
-  extern "C" t_dRate d2RateEs;
-  extern "C" t_dDur d2DurEs;
-  extern "C" t_dF d3FEs;
-  extern "C" t_dF dFQEs;
-  extern "C" t_dLag dLagJacEs;
-  extern "C" t_dLag dLagQEs;
-  extern "C" t_dDur dDurQEs;
-  extern "C" t_dLag dMtEs;
-  extern "C" t_DUR durEsFn;
-  extern "C" t_dydt dydtEs;
   // matExp()/indLin() models have no functional dydt() (the primal system is
   // solved by matrix-exponential propagation, not RHS evaluation), so the
   // dtau/lag jump row's usual central-difference-of-dydt Jacobian column is
@@ -908,24 +972,10 @@ static inline double dabs2(double x) {
   // `calc_jac` instead for such models (populated via explicit df/dy lines
   // rxSensMatExp() emits from its already-known Jacobian).
   extern "C" t_calc_jac calc_jac;
-  extern "C" int _rxEsUseCalcJac;
-  extern "C" int _rxEsSym;
-  extern "C" const int *_rxEsSymTab;
-  extern "C" const int *_rxEsI2;
-  extern "C" int _rxEsI2Need;
-  extern "C" int _rxEsI2Ns;
-  extern "C" int _rxEsActive;
   // set (per thread) while ind_solve() integrates a model that is not the one the installed event-sensitivity shape
   // belongs to; _esOn() is the shape's activity for the solve running on this thread
   extern thread_local int _rxEsForeign;
   static inline int _esOn(void) { return _rxEsActive && !_rxEsForeign; }
-  extern "C" int _rxEsNState;
-  extern "C" int _rxEsNParam;
-  extern "C" int _rxEsNParam2;
-  extern "C" int _rxEsNParam3;
-  extern "C" int _rxEsPrN;
-  extern "C" const int *_rxEsPrOff;
-  extern "C" const int *_rxEsPrCmt;
   extern "C" thread_local int _esSSDurOffCmt;
   extern "C" thread_local int _esSSRateOffCmt;
   extern "C" thread_local int _esSSFOffCmt;
@@ -948,37 +998,7 @@ static inline double dabs2(double x) {
   extern rx_solving_options op_global;
   extern rx_solving_options_ind *inds_global;
   extern rx_solving_options_ind *inds_thread;
-  extern t_dF dF;
-  extern t_dLag dLagEs;
-  extern t_dRate dRateEs;
-  extern t_dDur dDurEs;
-  extern t_dF d2FEs;
-  extern t_dLag d2LagEs;
-  extern t_dRate d2RateEs;
-  extern t_dDur d2DurEs;
-  extern t_dF d3FEs;
-  extern t_dF dFQEs;
-  extern t_dLag dLagJacEs;
-  extern t_dLag dLagQEs;
-  extern t_dDur dDurQEs;
-  extern t_dLag dMtEs;
-  extern t_DUR durEsFn;
-  extern t_dydt dydtEs;
   extern t_calc_jac calc_jac;
-  extern int _rxEsUseCalcJac;
-  extern int _rxEsSym;
-  extern const int *_rxEsSymTab;
-  extern const int *_rxEsI2;
-  extern int _rxEsI2Need;
-  extern int _rxEsI2Ns;
-  extern int _rxEsActive;
-  extern int _rxEsNState;
-  extern int _rxEsNParam;
-  extern int _rxEsNParam2;
-  extern int _rxEsNParam3;
-  extern int _rxEsPrN;
-  extern const int *_rxEsPrOff;
-  extern const int *_rxEsPrCmt;
   extern __thread int _esSSDurOffCmt;
   extern __thread int _esSSRateOffCmt;
   extern __thread int _esSSFOffCmt;

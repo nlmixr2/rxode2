@@ -190,7 +190,7 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
 typedef struct {
   int magic;
   int doDose, nmevid, subsetEvid, evid0, countOnly;
-  int di, resetno, evidPrev;
+  int resetno, evidPrev;
   int dullRate, dullDur, dullSS, dullIi;
   rx_solve *rx;
   rx_solving_options_ind *ind;
@@ -220,7 +220,6 @@ extern "C" int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
     w->doDose = doDose;
   }
   w->countOnly = countOnly;
-  w->di = 0;
   w->resetno = 0;
   w->evidPrev = 0;
   w->dullRate = w->dullDur = w->dullSS = w->dullIi = 1;
@@ -301,13 +300,20 @@ static inline void rxDfWalkNmDose(rxDfWalkState *w, int evid, double curAmt, dou
   if (_rxIsSs3Evid(evid)) out[RXDF_OUT_SS] = 3;
 }
 
+// The amount of the record at position i: the record's own, so that a pushed
+// record without an idose entry has one too.  A reset has none
+static inline double rxDfRecordAmt(rx_solving_options_ind *ind, int i) {
+  int rec = ind->ix[i];
+  return getEvid(ind, rec) == 3 ? NA_REAL : getDose(ind, rec);
+}
+
 // The NONMEM amt, rate, dur and ii columns of dose record position i; takes
 // the dose
 static inline void rxDfWalkNmAmt(rxDfWalkState *w, int i, double *out) {
   rx_solving_options_ind *ind = w->ind;
-  double curIi = getIiNumber(ind, w->di);
+  double curIi = getIi(ind, ind->ix[i]);
   if (curIi != 0) w->dullIi = 0;
-  double curAmt = getDoseNumber(ind, w->di++);
+  double curAmt = rxDfRecordAmt(ind, i);
   out[RXDF_OUT_II] = curIi;
   out[RXDF_OUT_AMT] = NA_REAL;
   out[RXDF_OUT_RATE] = NA_REAL;
@@ -328,7 +334,8 @@ static inline void rxDfWalkNmAmt(rxDfWalkState *w, int i, double *out) {
   case EVIDF_INF_RATE:
     if (curAmt >= 0) {
       double curDur = 0.0;
-      int mateRec = rxDfInfusionStop(ind, i, w->di, curAmt, &(w->dullRate));
+      int di = getDoseNumberFromIndexScan(ind, ind->ix[i]);
+      int mateRec = rxDfInfusionStop(ind, i, di + 1, curAmt, &(w->dullRate));
       if (mateRec != -1) {
         curDur = getTime_(mateRec, ind) - getTime_(ind->ix[i], ind);
       }
@@ -375,14 +382,13 @@ static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
 
 // addDosing = TRUE with subsetNonmem: whether the record is left out (an
 // mtime() record, an infusion's modeled stop, a dose of no amount)
-static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int evid) {
+static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int i, int evid) {
   if (isObs(evid) && evid >= 10) return true;
   if (!isDose(evid)) return false;
   int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) {
     w->dullRate = 0;
-    w->di++;
     return true;
   }
   if (whI == EVIDF_INF_RATE || whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) {
@@ -390,11 +396,7 @@ static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int evid) {
   } else if (whI == EVIDF_INF_DUR) {
     w->dullDur = 0;
   }
-  if (getDoseNumber(w->ind, w->di) <= 0) {
-    w->di++;
-    return true;
-  }
-  return false;
+  return rxDfRecordAmt(w->ind, i) <= 0;
 }
 
 // The resetno, evid, dose and time columns of the row at position i
@@ -406,11 +408,10 @@ static inline void rxDfWalkRowCols(rxDfWalkState *w, int i, int evid, double *ou
     out[RXDF_OUT_EVID] = (evid >= 10) ? evid + 91 : evid;
     out[RXDF_OUT_SS] = 0;
   } else if (w->doDose && w->nmevid) {
-    rxDfWalkNmDose(w, evid, getDoseNumber(ind, w->di), out);
+    rxDfWalkNmDose(w, evid, rxDfRecordAmt(ind, i), out);
     rxDfWalkNmAmt(w, i, out);
   } else if (w->doDose && !isObs(evid)) {
-    out[RXDF_OUT_AMT] = getDoseNumber(ind, w->di);
-    w->di++;
+    out[RXDF_OUT_AMT] = rxDfRecordAmt(ind, i);
   }
   double t = getTime_(ind->ix[i], ind) + ind->curShift;
   if (evid == 3) {
@@ -461,13 +462,9 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   out[RXDF_OUT_SIMERR] = outRow;
   // a hidden record still advances newind, as in the solve (#1665)
   out[RXDF_OUT_NEWIND] = 1;
-  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
+  if (w->subsetEvid && rxDfWalkSubsetDrop(w, i, evid)) return RXDF_LHS;
   if (!outRow) return RXDF_LHS;
-  if (w->countOnly) {
-    // the dose columns take the dose, so the count keeps the same dose index
-    if (w->doDose && isDose(evid)) w->di++;
-    return RXDF_ROW;
-  }
+  if (w->countOnly) return RXDF_ROW;
   rxDfWalkRowCols(w, i, evid, out);
   return RXDF_ROW;
 }
@@ -505,7 +502,7 @@ extern int rxEtSensShift;
 
 static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
   rx_solving_options_ind *ind;
-  int ntimes, di, wh, cmt, wh100, whI, wh0, evid;
+  int ntimes, wh, cmt, wh100, whI, wh0, evid;
   int neq[2];
   rx->nr=0;
   for (int csim = 0; csim < nsim; csim++){
@@ -514,21 +511,15 @@ static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
       ind = &(rx->subjects[neq[1]]);
       ind->id = neq[1];
       ntimes = ind->n_all_times;
-      di = 0;
       for (int i = 0; i < ntimes; i++){
         evid = getEvid(ind, ind->ix[i]);
         if (isHiddenEvid(evid)) continue; // not output in NONMEM
         if (isDose(evid)) {
           getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
           if (whI == EVIDF_MODEL_RATE_OFF  || whI == EVIDF_MODEL_DUR_OFF){
-            di++;
             continue;
           }
-          if (getDoseNumber(ind, di) <= 0) {
-            di++;
-            continue;
-          }
-          di++;
+          if (rxDfRecordAmt(ind, i) <= 0) continue;
           rx->nr++;
         } else if (isObs(evid)) {
           rx->nr++;
@@ -536,7 +527,6 @@ static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
       }
     }
   }
-  di = 0;
 }
 
 extern "C" void setupFkeepCache();
@@ -679,6 +669,7 @@ extern "C" SEXP rxDfKeepCols(SEXP vals) {
   Rf_setAttrib(ret, R_NamesSymbol, get_fkeepn());
   return ret;
 }
+
 extern "C" int rxTteN(void);
 
 SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) {
@@ -941,12 +932,6 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     rx_solving_options_ind *_sind = &rx->subjects[_sid];
     if (_sind->nPushedExtra > 0) hasRuntimeEventMutation = true;
   }
-  // Dose/time/cov/keep columns are sized to one sim block when the block pattern
-  // repeats identically; the fill loop only writes csim==0 rows and ALTREP wraps.
-  bool doseTimeShrunk = uniformSimBlocks && !hasRuntimeEventMutation && rowsPerSimUniform > 0 && nmevid == 0;
-  bool covKeepShrunk  = doseTimeShrunk && ncols2 > 0;
-  R_xlen_t doseTimeNrow = doseTimeShrunk ? (R_xlen_t)rowsPerSimUniform : (R_xlen_t)rx->nr;
-  R_xlen_t covKeepNrow  = covKeepShrunk  ? (R_xlen_t)rowsPerSimUniform : (R_xlen_t)rx->nr;
 
   int ncol = ncols+ncols2+nidCols+doseCols+doTBS*4+5*nmevid*doDose+nevid2col;
   List df = List(ncol);
@@ -958,20 +943,20 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   double *errs = rxGetErrs();
   if (doDose){
     //evid
-    df[i++] = IntegerVector(doseTimeNrow);
+    df[i++] = IntegerVector((R_xlen_t)rx->nr);
     if (nmevid){
       // cmt
-      df[i++] = IntegerVector(doseTimeNrow);
+      df[i++] = IntegerVector((R_xlen_t)rx->nr);
       // ss
-      df[i++] = IntegerVector(doseTimeNrow);
+      df[i++] = IntegerVector((R_xlen_t)rx->nr);
     }
     // amt
-    df[i++] = NumericVector(doseTimeNrow);
+    df[i++] = NumericVector((R_xlen_t)rx->nr);
     if (nmevid) {
       // rate, dur, ii: the fill writes them right after amt, before time
-      df[i++] = NumericVector(doseTimeNrow);
-      df[i++] = NumericVector(doseTimeNrow);
-      df[i++] = NumericVector(doseTimeNrow);
+      df[i++] = NumericVector((R_xlen_t)rx->nr);
+      df[i++] = NumericVector((R_xlen_t)rx->nr);
+      df[i++] = NumericVector((R_xlen_t)rx->nr);
     }
   } else if (nevid2col) {
     df[i++] = IntegerVector((R_xlen_t)rx->nr);
@@ -982,7 +967,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   CharacterVector lhsNames = rxLhsNames(op->modNamePtr);
   // time, after the dose columns (cmt, ss, rate, dur and ii under nmevid)
   int i0 = md + sm + ms + doseCols + 5*nmevid;
-  df[i0] = NumericVector(doseTimeNrow);
+  df[i0] = NumericVector((R_xlen_t)rx->nr);
   i0++;
 
   // nlhs
@@ -1010,32 +995,32 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   SEXP tmp;
   for (i = 0; i < ncov*add_cov; i++){
     charItem =CHAR(STRING_ELT(paramNames, par_cov[i]-1));
-    df[j++] = getDfLevels(charItem, rx, covKeepNrow);
+    df[j++] = getDfLevels(charItem, rx, (R_xlen_t)rx->nr);
   }
   par_cov = rx->cov0;
   for (i = 0; i < ncov0*add_cov; i++){
     charItem =CHAR(STRING_ELT(paramNames, par_cov[i]));
-    df[j++] = getDfLevels(charItem, rx, covKeepNrow);
+    df[j++] = getDfLevels(charItem, rx, (R_xlen_t)rx->nr);
   }
   for (i = 0; i < nkeep; i++){
     charItem = CHAR(STRING_ELT(fkeepNames, i));
-    df[j++] = getDfLevels(charItem, rx, covKeepNrow);
+    df[j++] = getDfLevels(charItem, rx, (R_xlen_t)rx->nr);
   }
   ncols += ncols2;
   // keep items (the same positions as the keep allocated by getDfLevels above;
-  // use covKeepNrow so the size matches).
+  // use the same size here).
   j = 0;
   for (i = ncols + doseCols + nidCols + nmevid*5 - nkeep;
        i < ncols + doseCols + nidCols + nmevid*5;
        i++) {
-    df[i] = rxDfKeepAlloc(j, covKeepNrow);
+    df[i] = rxDfKeepAlloc(j, (R_xlen_t)rx->nr);
     j++;
   }
   // tbs items
   for (i = ncols + doseCols + nidCols + nmevid*5;
        i < ncols + doseCols + nidCols + nmevid*5 + doTBS*4;
        i++) {
-    df[i] = NumericVector(doseTimeNrow);
+    df[i] = NumericVector((R_xlen_t)rx->nr);
   }
   // Now create the data frame
   // Pre-extract raw column data pointers -- safe as long as no R API calls
@@ -1081,7 +1066,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         for (int _k = 0; _k < _nLev; _k++)
           _lc[_k + 1] = STRING_ELT(_lvl, _k);
         strLevelCache[_jj] = _lc;
-        strIdx[_jj] = (int *)R_alloc(covKeepNrow, sizeof(int));
+        strIdx[_jj] = (int *)R_alloc((R_xlen_t)rx->nr, sizeof(int));
       }
     }
   }
@@ -1166,7 +1151,6 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       int csim     = solveid / nsub;
       int csub_par = solveid % nsub;
       int ii       = subRowStart[solveid];
-      bool _writeDT = !doseTimeShrunk || csim == 0;
       int kk       = (errNrow > 0) ? min2(subKkStart[solveid], errNrow - 1) : 0;
       int curi     = subCuriStart[solveid];
       int jj_p, j;
@@ -1220,27 +1204,27 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
           }
           if (ms) { colI[jj_p][ii] = (int)o_p[RXDF_OUT_RESETNO]; jj_p++; }
           if (doDose) {
-            if (_writeDT) colI[jj_p][ii] = (int)o_p[RXDF_OUT_EVID];
+            colI[jj_p][ii] = (int)o_p[RXDF_OUT_EVID];
             jj_p++;
             if (nmevid) {
               // cmt, ss, then amt, rate, dur, ii
-              if (_writeDT) colI[jj_p][ii] = ISNA(o_p[RXDF_OUT_CMT]) ? NA_INTEGER : (int)o_p[RXDF_OUT_CMT];
+              colI[jj_p][ii] = ISNA(o_p[RXDF_OUT_CMT]) ? NA_INTEGER : (int)o_p[RXDF_OUT_CMT];
               jj_p++;
-              if (_writeDT) colI[jj_p][ii] = (int)o_p[RXDF_OUT_SS];
+              colI[jj_p][ii] = (int)o_p[RXDF_OUT_SS];
               jj_p++;
-              if (_writeDT) colR[jj_p][ii] = o_p[RXDF_OUT_AMT];  jj_p++;
-              if (_writeDT) colR[jj_p][ii] = o_p[RXDF_OUT_RATE]; jj_p++;
-              if (_writeDT) colR[jj_p][ii] = o_p[RXDF_OUT_DUR];  jj_p++;
-              if (_writeDT) colR[jj_p][ii] = o_p[RXDF_OUT_II];   jj_p++;
+              colR[jj_p][ii] = o_p[RXDF_OUT_AMT]; jj_p++;
+              colR[jj_p][ii] = o_p[RXDF_OUT_RATE]; jj_p++;
+              colR[jj_p][ii] = o_p[RXDF_OUT_DUR]; jj_p++;
+              colR[jj_p][ii] = o_p[RXDF_OUT_II]; jj_p++;
             } else {
-              if (_writeDT) colR[jj_p][ii] = o_p[RXDF_OUT_AMT];
+              colR[jj_p][ii] = o_p[RXDF_OUT_AMT];
               jj_p++;
             }
           } else if (nevid2col) {
             colI[jj_p][ii] = (int)o_p[RXDF_OUT_EVID]; jj_p++;
           }
           // time
-          if (_writeDT) colR[jj_p][ii] = o_p[RXDF_OUT_TIME];
+          colR[jj_p][ii] = o_p[RXDF_OUT_TIME];
           jj_p++;
           // LHS
           if (nlhs) {
@@ -1273,63 +1257,50 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
               }
             }
           }
-          // Covariates and keep: when covKeepShrunk the columns hold only one
-          // sim-block; skip writes for csim > 0 (same values, smaller buffer).
+          // Covariates and keep
           int didUpdate_p = 0;
           if (add_cov*ncov > 0) {
-            if (!covKeepShrunk || csim == 0) {
-              _update_par_ptr(curT, solveid, rx, ind->idx);
-              didUpdate_p = 1;
-              for (j = 0; j < add_cov*ncov; j++) {
-                double tmpD = par_ptr_p[op->par_cov[j] - 1];
-                if (colType[jj_p] == REALSXP) {
-                  colR[jj_p][ii] = tmpD;
-                } else {
-                  colI[jj_p][ii] = (int)(tmpD);
-                }
-                jj_p++;
-              }
-            } else {
-              jj_p += add_cov*ncov;
-            }
-          }
-          if (add_cov*ncov0 > 0) {
-            if (!covKeepShrunk || csim == 0) {
-              for (j = 0; j < add_cov*ncov0; j++) {
-                if (colType[jj_p] == REALSXP) {
-                  colR[jj_p][ii] = ind->par_ptr[rx->cov0[j]];
-                } else {
-                  colI[jj_p][ii] = (int)(ind->par_ptr[rx->cov0[j]]);
-                }
-                jj_p++;
-              }
-            } else {
-              jj_p += add_cov*ncov0;
-            }
-          }
-          if (!covKeepShrunk || csim == 0) {
-            if (nkeep && didUpdate_p == 0) _update_par_ptr(curT, solveid, rx, ind->idx);
-            for (j = 0; j < nkeep; j++) {
-              double _fv = rxDfKeepValue(j, ind, curi, i);
+            _update_par_ptr(curT, solveid, rx, ind->idx);
+            didUpdate_p = 1;
+            for (j = 0; j < add_cov*ncov; j++) {
+              double tmpD = par_ptr_p[op->par_cov[j] - 1];
               if (colType[jj_p] == REALSXP) {
-                colR[jj_p][ii] = _fv;
-              } else if (colType[jj_p] == STRSXP) {
-                strIdx[jj_p][ii] = rxDfKeepStrIdx(_fv, strLevelCount[jj_p]);
-              } else if (colType[jj_p] == LGLSXP) {
-                colI[jj_p][ii] = rxDfKeepInt(_fv, NA_LOGICAL);
+                colR[jj_p][ii] = tmpD;
               } else {
-                colI[jj_p][ii] = rxDfKeepInt(_fv, NA_INTEGER);
+                colI[jj_p][ii] = (int)(tmpD);
               }
               jj_p++;
             }
-          } else {
-            jj_p += nkeep;
+          }
+          if (add_cov*ncov0 > 0) {
+            for (j = 0; j < add_cov*ncov0; j++) {
+              if (colType[jj_p] == REALSXP) {
+                colR[jj_p][ii] = ind->par_ptr[rx->cov0[j]];
+              } else {
+                colI[jj_p][ii] = (int)(ind->par_ptr[rx->cov0[j]]);
+              }
+              jj_p++;
+            }
+          }
+          if (nkeep && didUpdate_p == 0) _update_par_ptr(curT, solveid, rx, ind->idx);
+          for (j = 0; j < nkeep; j++) {
+            double _fv = rxDfKeepValue(j, ind, curi, i);
+            if (colType[jj_p] == REALSXP) {
+              colR[jj_p][ii] = _fv;
+            } else if (colType[jj_p] == STRSXP) {
+              strIdx[jj_p][ii] = rxDfKeepStrIdx(_fv, strLevelCount[jj_p]);
+            } else if (colType[jj_p] == LGLSXP) {
+              colI[jj_p][ii] = rxDfKeepInt(_fv, NA_LOGICAL);
+            } else {
+              colI[jj_p][ii] = rxDfKeepInt(_fv, NA_INTEGER);
+            }
+            jj_p++;
           }
           if (doTBS) {
-            if (_writeDT) colR[jj_p][ii] = ind->lambda;   jj_p++;
-            if (_writeDT) colR[jj_p][ii] = ind->yj;       jj_p++;
-            if (_writeDT) colR[jj_p][ii] = ind->logitLow; jj_p++;
-            if (_writeDT) colR[jj_p][ii] = ind->logitHi;  jj_p++;
+            colR[jj_p][ii] = ind->lambda; jj_p++;
+            colR[jj_p][ii] = ind->yj; jj_p++;
+            colR[jj_p][ii] = ind->logitLow; jj_p++;
+            colR[jj_p][ii] = ind->logitHi; jj_p++;
           }
           ii++;
         }
@@ -1367,8 +1338,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       for (int _j = 0; _j < nkeep; _j++) {
         int _jj = _jj_keep_base + _j;
         if (colType[_jj] == STRSXP && strIdx[_jj] != nullptr) {
-          int writeLimit = covKeepShrunk ? rowsPerSimUniform : rx->nr;
-          for (int _ii = 0; _ii < writeLimit; _ii++) {
+          for (int _ii = 0; _ii < rx->nr; _ii++) {
             SET_STRING_ELT(colSEXP[_jj], _ii, strLevelCache[_jj][strIdx[_jj][_ii]]);
           }
         }
@@ -1391,78 +1361,20 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       }
     }
   }
+  // Each simulation writes its own rows; a column that came out the same in
+  // every simulation is then kept as one repeated block.  Which ones do cannot
+  // be told beforehand: mtime(), alag(), modeled rate()/dur() and others move
+  // the output times of a simulation, and with them the values read there.
+  // Records added or moved during the solve: the columns stay materialized.
   if (uniformSimBlocks && !hasRuntimeEventMutation) {
-    int colAt = nidCols;
-    // Helper: directly ALTREP-wrap a pre-sized (one sim block) column.
-    auto _wrapDirect = [&](int _c) {
-      SEXP cur = VECTOR_ELT(df, _c);
-      int _type = TYPEOF(cur);
-      RObject out = R_NilValue;
-      if (_type == INTSXP) {
-        out = rxode2_make_rep_int(cur, nsim);
-        Rf_copyMostAttrib(cur, out);
-      } else if (_type == LGLSXP) {
-        out = rxode2_make_rep_lgl(cur, nsim);
-        Rf_copyMostAttrib(cur, out);
-      } else if (_type == REALSXP) {
-        out = rxode2_make_rep_real(cur, nsim);
-        Rf_copyMostAttrib(cur, out);
-      } else if (_type == STRSXP) {
-        out = rxode2_make_rep_str(cur, nsim);
-        Rf_copyMostAttrib(cur, out);
-      }
-      if (out != R_NilValue) SET_VECTOR_ELT(df, _c, out);
-    };
-    // Dose/time columns: pre-sized to one block when doseTimeShrunk -> direct wrap.
-    // Otherwise fall through to rxCanRepBySim for the full-size columns.
-    std::vector<int> repCols;
-    if (doDose) {
-      if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;
-      if (nmevid) {
-        if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;  // cmt
-        if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;  // ss
-      }
-      if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;    // amt
-      if (nmevid) {
-        if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;  // rate
-        if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;  // dur
-        if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt); colAt++;  // ii
-      }
-    } else if (nevid2col) {
-      repCols.push_back(colAt++); // evid -- not doseTimeShrunk path
-    }
-    // time
-    if (doseTimeShrunk) _wrapDirect(colAt); else repCols.push_back(colAt);
-    // Shared column-start for cov/keep and TBS blocks.
-    int _covColStart = colAt + 1 + nlhs + nPrnState;
-    int _tbsColStart = _covColStart + ncols2;
-    // Cov/keep: pre-sized when covKeepShrunk -> direct wrap; otherwise rxCanRepBySim.
-    if (!covKeepShrunk && ncols2 > 0) {
-      for (int _c = _covColStart; _c < _covColStart + ncols2 && _c < ncol; _c++) {
-        repCols.push_back(_c);
-      }
-    }
-    // TBS columns repeat identically across sims (same schedule).
-    if (!doseTimeShrunk && doTBS) {
-      for (int _c = _tbsColStart; _c < _tbsColStart + 4 && _c < ncol; _c++) {
-        repCols.push_back(_c);
-      }
-    }
-    for (unsigned int _k = 0; _k < repCols.size(); ++_k) {
-      int _col = repCols[_k];
+    for (int _col = nidCols; _col < ncol; ++_col) {
+      int _lhs = _col - _lhsColStart;
+      int _state = _lhs - nlhs;
+      // lhs and state columns are not compared
+      if (_lhs >= 0 && _state < nPrnState) continue;
       SEXP cur = VECTOR_ELT(df, _col);
       if (rxCanRepBySim(cur, rowsPerSimUniform, nsim)) {
         SET_VECTOR_ELT(df, _col, rxRepFromFirstSim(cur, rowsPerSimUniform, nsim));
-      }
-    }
-    if (covKeepShrunk) {
-      for (int _c = _covColStart; _c < _covColStart + ncols2 && _c < ncol; _c++) {
-        _wrapDirect(_c);
-      }
-    }
-    if (doseTimeShrunk && doTBS) {
-      for (int _c = _tbsColStart; _c < _tbsColStart + 4 && _c < ncol; _c++) {
-        _wrapDirect(_c);
       }
     }
   }
