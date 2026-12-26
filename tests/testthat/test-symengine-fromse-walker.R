@@ -76,3 +76,74 @@ test_that(".rxSubsTupleExpand expands tuple Subs and scales linearly", {
   expect_equal(lengths(regmatches(.r, gregexpr("Subs(", .r, fixed = TRUE))), 800L)
   expect_lt(.t, 20)
 })
+
+rxTest({
+  # #2761: the step-derivative rewrite (.rxSubsTupleExpand(dropStepD = TRUE) then
+  # .rxZeroProp()) runs in C; it must give the parse tree the R rewrite gives
+  .rDrop <- function(x) {
+    .x <- vapply(x, .rxSubsTupleExpand, character(1), dropStepD = TRUE, USE.NAMES = FALSE)
+    .rxZeroProp(eval(parse(text = paste0("quote({", .x, "})"))))
+  }
+  .cDrop <- function(x) .Call(`_rxode2_rxSEstepDrop`, x)
+
+  test_that("C step-derivative rewrite matches the R rewrite", {
+    .in <- c(
+      "a + b*c^2",
+      "0*a + b",
+      "a*0.0 - c",
+      "a - 0 + 0",
+      "0 - b*c + a",
+      "(0) + x/0 + 0/x + 0^x",
+      "-0 + +0 + f(0 + a, b*0) + g()",
+      "1e-400*a + .5 + 2.5e+3 + 0.1",
+      "2*Subs(Derivative(rxLt(rx_xi_1, 1e-50), rx_xi_1), (rx_xi_1), (1e+30*(a + b)))*b + c",
+      "Subs(Derivative(ifelse(rx_xi_1, 1.0, rx_xi_3), rx_xi_1, rx_xi_3), (rx_xi_1, rx_xi_3), (rxLeq(a, 0.0), b + c))*d + e",
+      "Subs(Derivative(ifelse(rxLeq(1e+30*(a + b), 0.0), 1.0, rx_xi_3), rx_xi_3), (rx_xi_3), (a + b))*b",
+      "Subs(Derivative(ifelse(rxLeq(a, 0.0), rx_xi_3, 2), rx_xi_3), (rx_xi_3), (a + b))",
+      "Subs(Derivative(ifelse(rxLeq(a, 0.0), 1.0, rx_xi_3), rx_xi_3, rx_xi_3), (rx_xi_3), (a^2))*b + a",
+      "Subs(Derivative(ifelse(rxLeq(rx_xi_1, 0.0), 1.0, rx_xi_3), rx_xi_3), (rx_xi_1, rx_xi_3), (a, b))",
+      "Subs(Derivative(gammapInv(rx_xi_1, rx_xi_2), rx_xi_1, rx_xi_2), (rx_xi_1, rx_xi_2), (1.0*exp(-THETA_4_), phiU(ETA_1_)))",
+      "Subs(Derivative(f(rx_xi_1), rx_xi_1), (rx_xi_1), (a*Subs(Derivative(rxGt(rx_xi_2, 1), rx_xi_2), (rx_xi_2), (b))))",
+      "a**2*b**-1 - (c - 0)*exp(-(a)) + a^-b^2"
+    )
+    for (.x in .in) {
+      expect_identical(.cDrop(.x), .rDrop(.x), info = .x)
+    }
+    # text the C rewrite does not take is NULL, and the R rewrite runs instead
+    for (.x in c("a %% b", "f((a, b))", "2L*a", "a + TRUE", "Inf*a", "a[1]", "a\n-b", "a +\n b")) {
+      expect_null(.cDrop(.x), info = .x)
+    }
+    # nesting past the depth limit is declined rather than overflowing the C stack
+    .deep <- c(
+      paste(rep("a", 50000), collapse = "^"),
+      paste0(strrep("(", 50000), "a", strrep(")", 50000)),
+      paste0(strrep("-", 50000), "a"),
+      paste0(strrep("f(", 50000), "a", strrep(")", 50000))
+    )
+    for (.x in .deep) {
+      expect_null(.cDrop(.x))
+    }
+    .x <- "Subs(Derivative(rxLt(rx_xi_1, 0), rx_xi_1), (rx_xi_1), (a)) + a %% b"
+    expect_identical(.rxStepDropLang(.x), .rDrop(.x))
+  })
+
+  test_that("floored derivatives translate the same through the C rewrite", {
+    .s <- rxS("sd = sqrt(a^2 + (b*exp(eta)*f)^2)\nr = sd", TRUE)
+    assign(
+      "r",
+      eval(parse(text = "with(.s, ifelse(rxLeq(1e30*sd, 0), 1, ifelse(rxLt(1e30*sd, 1e-50), 1e-25, sd)))")),
+      envir = .s
+    )
+    .d <- c(
+      as.character(with(.s, D(r, eta))),
+      as.character(with(.s, D(D(r, eta), a))),
+      as.character(with(.s, D(D(D(r, eta), eta), a)))
+    )
+    expect_true(all(vapply(.d, .rxSEhasStepD, logical(1))))
+    for (.x in .d) {
+      .u <- .rxUnXi(.x)
+      expect_identical(.rxStepDropLang(.u), .rDrop(.u))
+      expect_identical(rxFromSE(.x), .rxFromSE(.rDrop(.u)))
+    }
+  })
+})
