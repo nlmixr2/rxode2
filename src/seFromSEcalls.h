@@ -660,8 +660,8 @@ static const char *seErrD(seCtx *ctx, const char *fn, const char **args,
     a1[with] = seCat(ctx, "(", args[with], ")+", d, NULL, NULL);
   } else {
     const char *h = seDblToStr(ctx, 0.5 * delta);
-    a1[with] = seCat(ctx, args[with], "-", h, NULL, NULL, NULL);
-    a2[with] = seCat(ctx, args[with], "+", h, NULL, NULL, NULL);
+    a1[with] = seCat(ctx, args[with], "+", h, NULL, NULL, NULL);
+    a2[with] = seCat(ctx, args[with], "-", h, NULL, NULL, NULL);
   }
   return seCat(ctx,
                seCat(ctx, "(", fn, "(", seJoin(ctx, a1, nargs, ","), ")-", fn),

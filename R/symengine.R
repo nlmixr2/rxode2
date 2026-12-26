@@ -155,8 +155,12 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   ## Absent from this arity table they fell through to the user-function path
   ## and were rejected as "requires 0 arguments (supplied 1)", blocking every
   ## SECOND derivative through the incomplete gamma/beta shape parameter.
+  ## tetragamma/pentagamma: the third and fourth derivatives of an lgamma()
+  ## term, converted a second time when a registered derivative is nested.
   "digamma" = 1,
   "trigamma" = 1,
+  "tetragamma" = 1,
+  "pentagamma" = 1,
   "bessel_i" = 3,
   "bessel_j" = 2,
   "bessel_k" = 3,
@@ -4914,9 +4918,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
                 ## Central
                 .a1 <- .args
                 .fn <- .fun[1]
-                .a1[.with] <- paste0(.a1[.with], "-", (0.5 * .rxDelta))
+                .a1[.with] <- paste0(.a1[.with], "+", (0.5 * .rxDelta))
                 .a2 <- .args
-                .a2[.with] <- paste0(.a2[.with], "+", (0.5 * .rxDelta))
+                .a2[.with] <- paste0(.a2[.with], "-", (0.5 * .rxDelta))
                 return(paste0(
                   "(",
                   .fn,
@@ -5007,6 +5011,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## quantile chain is `Q(phiU(z))`, and with it the analytic outer
           ## gradient for any such model (`ui$foceiOuter` returned NULL, and
           ## est="vae" nonMuTheta="grad" silently fell back).
+          .numDer <- c("error", "forward", "central")[.rxSEstate$fromNumDer + 1L]
           .derivMore <- function(.txt, .var) {
             ## `rx__sens_<state>_BY_<param>` is the solved form's first-order
             ## sensitivity placeholder (`.rxLinCmtBstateGrad()`): an opaque
@@ -5031,7 +5036,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## second-order reads (rxode2lincmt#17) instead of treating them as
             ## constants.
             .txt <- .rxLinCmtBstatesToReads(.txt, .args0, .fun0)
-            .se <- try(rxToSE(.txt), silent = TRUE)
+            .se <- try(rxToSE(.txt, parent = .rxFromSE.envir$parent), silent = TRUE)
             if (inherits(.se, "try-error")) {
               return(NULL)
             }
@@ -5040,7 +5045,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## which is not a symengine symbol at all (`S("ETA[1]")` throws).
             ## Converting only the expression and not the variable is what made
             ## `Derivative(phiU(ETA_1_), ETA_1_, ETA_1_)` still fail.
-            .sv <- try(rxToSE(.var), silent = TRUE)
+            .sv <- try(rxToSE(.var, parent = .rxFromSE.envir$parent), silent = TRUE)
             if (inherits(.sv, "try-error")) {
               return(NULL)
             }
@@ -5068,7 +5073,13 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             if (inherits(.d, "try-error")) {
               return(NULL)
             }
-            .out <- try(rxFromSE(.d), silent = TRUE)
+            ## with the caller's unknownDerivatives=: its "error" must reach a
+            ## higher-order derivative too, not turn into a difference here; and
+            ## its parent=, where the rest of the expression finds user functions
+            .out <- try(
+              rxFromSE(.d, unknownDerivatives = .numDer, parent = .rxFromSE.envir$parent),
+              silent = TRUE
+            )
             if (inherits(.out, "try-error")) {
               return(NULL)
             }
