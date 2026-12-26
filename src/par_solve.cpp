@@ -6353,6 +6353,20 @@ static inline int esSSLagTRhs(esSSLagT &s, double t, double *y, double *out) {
   return ok;
 }
 
+// Whether the right-hand side at y reads t (the covariates held at the record time)
+static inline bool esSSLagTReadsT(esSSLagT &s, double *y) {
+  // (also a third time, for a right-hand side periodic in ii)
+  std::vector<double> f0, f1, f2;
+  rxMemAssign(fixed, f0, s.ns, 0.0);
+  rxMemAssign(fixed, f1, s.ns, 0.0);
+  rxMemAssign(fixed, f2, s.ns, 0.0);
+  if (!esSSLagTRhs(s, s.xout, y, f0.data()) || !esSSLagTRhs(s, s.xout + s.ii, y, f1.data()) ||
+      !esSSLagTRhs(s, s.xout + 0.3819660113 * s.ii, y, f2.data())) {
+    return false;
+  }
+  return f0 != f1 || f0 != f2;
+}
+
 // Whether the steady state can depend on T, or its cycle clock on t: a covariate with a slope at the record, or
 // a right-hand side that reads t
 static inline bool esSSLagTNeeded(esSSLagT &s, double *ytr) {
@@ -6363,16 +6377,7 @@ static inline bool esSSLagTNeeded(esSSLagT &s, double *ytr) {
       if (_rxCovSlope(s.xout, (unsigned int)s.id, rx, s.ind->idx, c) != 0.0) return true;
     }
   }
-  // (also a third time, for a right-hand side periodic in ii)
-  std::vector<double> f0, f1, f2;
-  rxMemAssign(fixed, f0, s.ns, 0.0);
-  rxMemAssign(fixed, f1, s.ns, 0.0);
-  rxMemAssign(fixed, f2, s.ns, 0.0);
-  if (!esSSLagTRhs(s, s.xout, ytr, f0.data()) || !esSSLagTRhs(s, s.xout + s.ii, ytr, f1.data()) ||
-      !esSSLagTRhs(s, s.xout + 0.3819660113 * s.ii, ytr, f2.data())) {
-    return false;
-  }
-  return f0 != f1 || f0 != f2;
+  return esSSLagTReadsT(s, ytr);
 }
 
 // max |a_k - b_k| / (1 + |b_k|) over the physical states
@@ -6450,23 +6455,34 @@ static inline int esSSLagTC(esSSLagT &s, double *ytr, double *C) {
   return 1;
 }
 
+// dlag (ns x np) at the state y; false when the event sensitivities do not move the record with its lag
+static inline bool esSSLagTDLag(esSSLagT &s, double *y, std::vector<double> &dLag) {
+  int ns = _rxEsNState, np = _rxEsNParam, cmt = s.ind->cmt;
+  s.ns = ns;
+  // (a delay() model's cycles would record history)
+  if (s.ind->delaySS || !_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
+    return false;
+  }
+  rxMemAssign(fixed, dLag, (size_t)ns * np, 0.0);
+  rxEsLag(dLagEs, s.id, s.xout, y, dLag.data());
+  return !std::all_of(dLag.begin() + cmt * np, dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; });
+}
+
+// yp += dlag * C (the physical rows of each sensitivity block)
+static inline void esSSLagTAdd(esSSLagT &s, const std::vector<double> &dLag, const double *C, double *yp) {
+  int ns = s.ns, np = _rxEsNParam, cmt = s.ind->cmt;
+  for (int p = 0; p < np; ++p) {
+    for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += dLag[cmt * np + p] * C[k];
+  }
+}
+
 // yp: the trough the bolus steady state left before the record's own dose (updated); ok0: the record moves as a
 // whole and its steady state converged
 static inline void esSSLagTFix(esSSLagT &s, bool ok0, double *yp) {
   rx_solving_options_ind *ind = s.ind;
-  int ns = _rxEsNState, np = _rxEsNParam, cmt = ind->cmt;
-  s.ns = ns;
-  // (a delay() model's cycles would record history)
-  if (!ok0 || ind->delaySS || !_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(s.neq[0]) || !(s.ii > 0.0)) {
-    return;
-  }
+  int ns = _rxEsNState;
   std::vector<double> dLag;
-  rxMemAssign(fixed, dLag, (size_t)ns * np, 0.0);
-  rxEsLag(dLagEs, s.id, s.xout, yp, dLag.data());
-  if (std::all_of(dLag.begin() + cmt * np, dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; }) ||
-      !esSSLagTNeeded(s, yp)) {
-    return;
-  }
+  if (!ok0 || !esSSLagTDLag(s, yp, dLag) || !esSSLagTNeeded(s, yp)) return;
   int idx = ind->idx, ixds = ind->ixds;
   std::vector<double> C;
   rxMemAssign(fixed, C, ns, 0.0);
@@ -6474,10 +6490,153 @@ static inline void esSSLagTFix(esSSLagT &s, bool ok0, double *yp) {
   *s.istate = 1;
   ind->idx = idx;
   ind->ixds = ixds;
-  if (!ok) return;
-  for (int p = 0; p < np; ++p) {
-    for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] += dLag[cmt * np + p] * C[k];
+  if (ok) esSSLagTAdd(s, dLag, C.data(), yp);
+}
+
+// An ss record its lag delays (isSsLag): the record's state is the cycle's at clock c = ii - lag, so its exact lag
+// part is -f(X(c), c), while the in-cycle lag rows leave P(c) = dX(c)/de with every dose kicked by +e*j.  The
+// trough under the kicks e*j, then the dose and the advance to c
+static inline void esSSLagAdvAt(esSSLagT &s, double e, const std::vector<double> &y0, const std::vector<double> &j,
+                                double c, std::vector<double> &y) {
+  std::vector<double> kick;
+  rxMemAssign(fixed, kick, s.ns, 0.0);
+  for (int k = 0; k < s.ns; ++k) kick[k] = e * j[k];
+  rxMemAssign(fixed, y, y0.begin(), y0.end());
+  esSSLagTRun(s, s.xout, y, kick.data(), NULL);
+  double ii = s.ii;
+  s.ii = c;
+  s.ind->ssTime = s.xout;
+  esSSLagTCycle(s, y.data(), kick.data(), NULL);
+  s.ind->ssTime = NA_REAL;
+  s.ii = ii;
+}
+
+// From the converged trough ytr, before the record's own dose: C = -f(X(c), c) - P(c) (ns) and dlag; false when the
+// lag column needs nothing (#2461)
+static inline bool esSSLagAdvC(esSSLagT &s, bool ok, double *ytr, double c, std::vector<double> &C,
+                               std::vector<double> &dLag) {
+  rx_solving_options_ind *ind = s.ind;
+  if (!ok || !esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
+  int ns = s.ns, idx = ind->idx, ixds = ind->ixds;
+  double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0);
+  std::vector<double> y0, j, yP, yM;
+  rxMemAssign(fixed, y0, ytr, ytr + s.neq[0]);
+  rxMemAssign(fixed, j, ns, 0.0);
+  esSSLagTRun(s, s.xout, y0, NULL, j.data());
+  esSSLagAdvAt(s, e, y0, j, c, yP);
+  esSSLagAdvAt(s, -e, y0, j, c, yM);
+  ind->idx = idx;
+  ind->ixds = ixds;
+  *s.istate = 1;
+  rxMemAssign(fixed, C, ns, 0.0);
+  for (int k = 0; k < ns; ++k) y0[k] = 0.5 * (yP[k] + yM[k]);  // X(c)
+  if (!esSSLagTRhs(s, c, y0.data(), C.data())) return false;
+  for (int k = 0; k < ns; ++k) C[k] = -C[k] - (yP[k] - yM[k]) / (2.0 * e);
+  return true;
+}
+
+// The same for an infusion steady state (dur < ii) whose start its lag delays: the record's state is the cycle's at
+// clock c = ii - lag, and the in-cycle lag rows sit at the starts and the stops (#2461)
+struct esSSLagInf {
+  esSSLagT s;
+  int bi, ei, infB, infE;
+  double dur, offAt;  // the stop on the cycle clock, and after the record (the full duration)
+};
+
+// The start (on) or the stop of the cycle into y, kicked by e times its lag row
+static inline void esSSLagInfEv(esSSLagInf &q, bool on, double *y, double e) {
+  esSSLagT &s = q.s;
+  rx_solving_options_ind *ind = s.ind;
+  double t = on ? s.xout : s.xout + q.offAt;
+  std::vector<double> fm, fp;
+  rxMemAssign(fixed, fm, s.ns, 0.0);
+  rxMemAssign(fixed, fp, s.ns, 0.0);
+  bool row = e != 0.0 && esSSLagTRhs(s, t, y, fm.data());
+  ind->idx = on ? q.bi : q.ei;
+  ind->ixds = on ? q.infB : q.infE;
+  handle_evid(getEvid(ind, ind->idose[ind->ixds]), s.neq[0], s.BadDose, s.InfusionRate, s.dose, y, t, s.neq[1], ind);
+  ssInfCompApply(on, s.neq, s.BadDose, s.InfusionRate, s.dose, y, t, ind);
+  if (row && esSSLagTRhs(s, t, y, fp.data())) {
+    for (int k = 0; k < s.ns; ++k) y[k] += e * (fm[k] - fp[k]);
   }
+}
+
+// Solve y over the cycle clock a..b
+static inline void esSSLagInfSolve(esSSLagInf &q, double *y, double a, double b) {
+  esSSLagT &s = q.s;
+  *s.istate = 1;
+  s.ind->ssTime = s.xout;
+  solveSSCycle(s.neq, s.BadDose, s.InfusionRate, s.dose, y, b, a, s.id, s.i, s.nx, s.istate, s.op, s.ind, s.u_inis,
+               s.ctx);
+}
+
+// From the trough y through the cycle to clock c
+static inline void esSSLagInfTo(esSSLagInf &q, double *y, double e, double c) {
+  esSSLagInfEv(q, true, y, e);
+  esSSLagInfSolve(q, y, 0.0, c < q.dur ? c : q.dur);
+  if (c > q.dur) {
+    esSSLagInfEv(q, false, y, e);
+    esSSLagInfSolve(q, y, q.dur, c);
+  }
+}
+
+// X(c) when every lag row is kicked by e, from the converged trough y0
+static inline void esSSLagInfAt(esSSLagInf &q, double e, const std::vector<double> &y0, double c,
+                                std::vector<double> &y) {
+  esSSLagT &s = q.s;
+  std::vector<double> prev;
+  double last = R_PosInf;
+  rxMemAssign(fixed, y, y0.begin(), y0.end());
+  for (int n = 0; n < s.op->maxSS; ++n) {
+    rxMemAssign(fixed, prev, y.begin(), y.begin() + s.ns);
+    esSSLagInfTo(q, y.data(), e, s.ii);
+    double d = esSSLagTDiff(y.data(), prev.data(), s.ns);
+    if (d < 1e-14 || (n > 4 && d >= last)) break;
+    last = d;
+  }
+  esSSLagInfTo(q, y.data(), e, c);
+}
+
+// P(c) (ns) from the converged trough ytr, and dlag; false when the lag column needs nothing
+static inline bool esSSLagInfP(esSSLagInf &q, double *ytr, double c, std::vector<double> &P,
+                               std::vector<double> &dLag) {
+  esSSLagT &s = q.s;
+  rx_solving_options_ind *ind = s.ind;
+  if (!esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
+  int ns = s.ns, neq0 = s.neq[0], idx = ind->idx, ixds = ind->ixds;
+  double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0), ssTime = ind->ssTime;
+  std::vector<double> y0, yP, yM, ir;
+  rxMemAssign(fixed, ir, s.InfusionRate, s.InfusionRate + neq0);
+  rxMemAssign(fixed, y0, ytr, ytr + neq0);
+  esSSLagInfAt(q, e, y0, c, yP);
+  std::copy(ir.begin(), ir.end(), s.InfusionRate);
+  esSSLagInfAt(q, -e, y0, c, yM);
+  std::copy(ir.begin(), ir.end(), s.InfusionRate);
+  ind->idx = idx;
+  ind->ixds = ixds;
+  ind->ssTime = ssTime;
+  *s.istate = 1;
+  rxMemAssign(fixed, P, ns, 0.0);
+  for (int k = 0; k < ns; ++k) P[k] = (yP[k] - yM[k]) / (2.0 * e);
+  return true;
+}
+
+// P(c) when the record (converged, ok) is delayed into the cycle away from the phase switch at clock kink
+static inline bool esSSLagInfBegin(esSSLagInf &q, bool ok, double lagExtra, double kink, double *ytr, double c,
+                                   std::vector<double> &P, std::vector<double> &dLag) {
+  rx_solving_options *op = q.s.op;  // isSameTimeOp() reads op
+  return ok && _esOn() && lagExtra > 0 && !isSameTimeOp(c, kink) && esSSLagInfP(q, ytr, c, P, dLag);
+}
+
+// After the advance to clock c (yp, the rates as there): yp += dlag * (-f(X(c), c) - P(c))
+static inline void esSSLagInfAdd(esSSLagInf &q, double c, const std::vector<double> &P,
+                                 const std::vector<double> &dLag, double *yp) {
+  esSSLagT &s = q.s;
+  std::vector<double> C;
+  rxMemAssign(fixed, C, s.ns, 0.0);
+  if (!esSSLagTRhs(s, c, yp, C.data())) return;
+  for (int k = 0; k < s.ns; ++k) C[k] = -C[k] - P[k];
+  esSSLagTAdd(s, dLag, C.data(), yp);
 }
 
 void handleSS(int *neq,
@@ -7094,6 +7253,10 @@ void handleSS(int *neq,
         xout2 = curIi - curLagExtra;
         // Use "real" xout for handle_evid functions.
         *istate=1;
+        esSSLagT esT = {neq, BadDose, i, istate, nx, id, getEvid(ind, ind->ix[bi]) - adjustEvidBolusLag,
+                        adjustEvidBolusLag, 0, InfusionRate, dose, xout, curIi, op, ind, u_inis, ctx};
+        std::vector<double> esC, esDLag;
+        bool esAdv = esSSLagAdvC(esT, canBreak, yp, xout2, esC, esDLag);
         handle_evid(getEvid(ind, ind->ix[bi])-adjustEvidBolusLag, neq[0],
                     BadDose, InfusionRate, dose, yp,
                     xout, neq[1], ind);
@@ -7104,6 +7267,7 @@ void handleSS(int *neq,
         solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
                       xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
         ind->ssTime = NA_REAL;
+        if (esAdv) esSSLagTAdd(esT, esDLag, esC.data(), yp);
         if (overIi > 0) {
           // lag > ii: the doses of the overIi earlier intervals arrive in this
           // one, as regular boluses (rateOn/regEvid are only set for infusions)
@@ -7207,6 +7371,11 @@ void handleSS(int *neq,
           pushDosingEvent(startTimeD + offTime + (overIi+cur)*curIi + curLagExtra,
                           rateOff, extraEvid, ind);
         }
+        // forward eventSens: the lag column of the delayed record reading t (#2461)
+        esSSLagInf esInf = {{neq, BadDose, i, istate, nx, id, 0, 0, 0, InfusionRate, dose, startTimeD, curIi, op, ind,
+                             u_inis, ctx}, bi, ei, infBixds, infEixds, offTime, dur};
+        std::vector<double> esP, esDLag;
+        bool esAdv = esSSLagInfBegin(esInf, canBreak, curLagExtra, offTime, yp, curIi - curLagExtra, esP, esDLag);
         // the segments placing the lag after steady state use the ss dose record's covariates
         ind->ssTime = xp;
         if (curLagExtra > 0) {
@@ -7269,6 +7438,7 @@ void handleSS(int *neq,
             pushDosingEvent(startTimeD+curLagExtra,
                             rateOn, extraEvid, ind);
           }
+          if (esAdv) esSSLagInfAdd(esInf, solveTo, esP, esDLag, yp);
           ind->ssTime = NA_REAL;
         } else {
           // infusion without a lag time.
@@ -7381,6 +7551,12 @@ void handleSS(int *neq,
         // the segments placing the lag after steady state use the ss dose record's covariates
         ind->ssTime = xp;
         bool doNoLag = false;
+        // forward eventSens: the lag column of the delayed record reading t (#2461)
+        esSSLagInf esInf = {{neq, BadDose, i, istate, nx, id, 0, 0, 0, InfusionRate, dose, startTimeD, curIi, op, ind,
+                             u_inis, ctx}, bi, ei, infBixds, infEixds, dur, dur};
+        std::vector<double> esP, esDLag;
+        bool esAdv = esSSLagInfBegin(esInf, isSsLag && canBreak, curLagExtra, dur, yp, dur + dur2 - curLagExtra, esP,
+                                     esDLag);
         if (isSsLag) {
           // the lag tail starts the next 0..ii cycle (#1585) with the
           // covariates at the dose time, as in the cycles
@@ -7490,6 +7666,7 @@ void handleSS(int *neq,
           } else {
             doNoLag = true;
           }
+          if (esAdv) esSSLagInfAdd(esInf, totTime, esP, esDLag, yp);
           ind->ssTime = NA_REAL;
         } else {
           doNoLag = true;
