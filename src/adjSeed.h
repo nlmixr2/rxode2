@@ -281,6 +281,7 @@ static inline void rk4sKernPrep(int which, rx_solving_options_ind *ind, int cSub
   const rk4sKern &k = _rxAdjKern[which];
   rk4sKernState &S = rk4sKst(which);
   rx_solve *rx = getRxSolve_();
+  rxAdjClock _ck(ind, t);
   // constant parameters within this subject solve (a new solve or subject start refills)
   const bool same = S.which == which && S.ind == ind && S.kf == (const void *)k.kcall &&
     S.shift == ind->curShift && S.gen == rx->subjConstGen && S.epoch == ind->subjConstEpoch;

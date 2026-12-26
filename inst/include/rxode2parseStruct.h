@@ -684,6 +684,14 @@ struct rx_solving_options_ind_s {
   int     delaySegNew;
   int     delaySegRaw; // the record of that reset
   int     delayIniK;
+  // The adjoint sweeps' clock (rxAdjClockFind(), rxode2#2821): the resets around
+  // the last time looked up; adjClkT0 > adjClkT1 before any.
+  double  adjClkT0;
+  double  adjClkT1;
+  int     adjClkN;
+  int     adjClkNew;
+  int     adjClkRaw;
+  int     adjClkOn; // 1 in the backward sweeps: the forward solve keeps its own clock
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

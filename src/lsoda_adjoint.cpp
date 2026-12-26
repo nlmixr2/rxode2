@@ -1813,6 +1813,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               op->adjDlagOff >= 0; T.preT.clear(); T.preI.clear(); T.preY.clear(); T.preR.clear();
   T.nbase = nBase;
   if (lsKeepForward(rx, op, opt, solveid, c_dydt_ll, u_inis, ind, cSub, nBase)) return;
+  ind->adjClkOn = 1;
 
   // (the thread's recording through plain references: every use of a thread_local in a shared library is a call)
   std::vector<lsAdjStep> &LSs = T.steps; std::vector<lsAdjSeg> &LSg = T.segs; std::vector<lsAdjP> &LSp = T.ps;
@@ -2388,7 +2389,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const lsAdjSeg &S = LSg[sgi];
     if ((int)S.infRate.size() == nBase) for (int c = 0; c < nBase; ++c) ind->InfusionRate[c] = S.infRate[c];
     int neqD[2] = {eff, cSub};
-    c_dydt(neqD, t, yA.data(), fA.data());
+    rxAdjDydt(c_dydt, ind, neqD, t, yA.data(), fA.data());
     for (int c = 0; c < nBase; ++c) { ind->InfusionRate[c] = irSave[c]; f[c] = fA[c]; }
     lsEnv.cur = -1; lsEnter(cur);
   };
@@ -2554,6 +2555,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double a = lsAdjStabLimit(st.nq, st.el);
       if (!R_FINITE(a)) continue;
       lsEnter(st.seg);
+      rxAdjStepClock _sc(ind, LSg[st.seg].t0);
       const double *fx, *fp;
       evalJ(st.tn, st.y.data(), &fx, &fp);
       for (int c = 0; c < nBase && !unstable; ++c) {
@@ -2978,7 +2980,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double *y = s == 0 ? yM : yP;
       std::fill(yA.begin(), yA.end(), 0.0); std::copy(y, y + nBase, yA.begin());
       if (irate != NULL) std::copy(irate, irate + nBase, ind->InfusionRate);
-      c_dydt(neqD, t, yA.data(), fA.data());
+      rxAdjDydt(c_dydt, ind, neqD, t, yA.data(), fA.data());
       std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
       rxMemAssign(adjointSweep, lgF[s], fA.begin(), fA.begin() + nBase);
       // z'' = J F (+ F_t: a covariate interpolated in time moves the right-hand side, fourth-order central differences
@@ -2994,7 +2996,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int sg = 0; sg < 2; ++sg) {
             std::fill(yA.begin(), yA.end(), 0.0); std::copy(y, y + nBase, yA.begin());
             if (irate != NULL) std::copy(irate, irate + nBase, ind->InfusionRate);
-            c_dydt(neqD, t + (sg == 0 ? hh : -hh), yA.data(), sg == 0 ? fp.data() : fm.data());
+            rxAdjDydt(c_dydt, ind, neqD, t + (sg == 0 ? hh : -hh), yA.data(), sg == 0 ? fp.data() : fm.data());
             std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
           }
         };
@@ -3343,7 +3345,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::fill(yA.begin(), yA.end(), 0.0); std::copy(y, y + nBase, yA.begin());
         if (Sr != NULL && (int)Sr->infRate.size() == nBase) std::copy(Sr->infRate.begin(), Sr->infRate.end(), ind->InfusionRate);
         else std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
-        c_dydt(neqD, Sg.t0, yA.data(), fA.data());
+        rxAdjDydt(c_dydt, ind, neqD, Sg.t0, yA.data(), fA.data());
         std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
         rxMemAssign(adjointSweep, lgF[s2], fA.begin(), fA.begin() + nBase);
         const double *Jv = sp.J();
@@ -4319,6 +4321,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjStep &st = LSs[ns];
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
         const lsAdjSeg &Sw = LSg[st.seg];
+        rxAdjStepClock _sc(ind, Sw.t0);
         const bool inf = (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) || (op->adjDfOff >= 0 && !Sw.infDfMult.empty());
         evalD(st.tn, st.y.data(), inf);
         const double *Jv = sp.J();
@@ -4625,7 +4628,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int c = 0; c < nBase; ++c) yhP[SX(1, c)] = Sg.y0[c];
       for (int c = 0; c < eff; ++c) Aw[c] = 0.0;
       for (int c = 0; c < nBase; ++c) Aw[c] = Sg.y0[c];
-      dydt(neqP, Sg.t0, Aw.data(), fEval.data());
+      rxAdjDydt(dydt, ind, neqP, Sg.t0, Aw.data(), fEval.data());
       for (int c = 0; c < nBase; ++c) yhP[SX(2, c)] = Sg.h0 * fEval[c];
       // yh0 sens: row1 = dPhi/dy * Sin (event jump), row2 = h0*(J*row1 + Fp)
       for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] = Sin[(size_t)c * np + p];
@@ -4673,6 +4676,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       for (size_t n = Sg.stepBegin; n < Sg.stepEnd; ++n) {
         const lsAdjStep &st = LSs[n]; int nq = st.nq; double h = st.h, el1 = st.el[1];
+        rxAdjStepClock _sc(ind, Sg.t0);
         const double *fx, *fp; evalJ(st.tn, st.y.data(), &fx, &fp);
         // BRIDGE scaleh (segment-aware hPrevEnd)
         { double hPrevEnd = (n == Sg.stepBegin) ? Sg.h0 : LSs[n - 1].hNext;
@@ -4694,7 +4698,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int c = 0; c < nBase; ++c) yPred[c] = yhP[SX(1, c)] + el1 * acor[c];
           for (int c = 0; c < eff; ++c) Aw[c] = 0.0;
           for (int c = 0; c < nBase; ++c) Aw[c] = yPred[c];
-          dydt(neqP, st.tn, Aw.data(), fEval.data());
+          rxAdjDydt(dydt, ind, neqP, st.tn, Aw.data(), fEval.data());
           std::vector<double> del(nBase);
           for (int c = 0; c < nBase; ++c) del[c] = h * fEval[c] - (yhP[SX(2, c)] + acor[c]);
           luSolve(P2.data(), nBase, piv.data(), del.data());
@@ -4722,7 +4726,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int k = 0; k < st.nIt; ++k) {
             for (int c = 0; c < eff; ++c) Aw[c] = 0.0;
             for (int c = 0; c < nBase; ++c) Aw[c] = yk[c];
-            dydt(neqP, st.tn, Aw.data(), fEval.data());
+            rxAdjDydt(dydt, ind, neqP, st.tn, Aw.data(), fEval.data());
             const double *fxk, *fpk; evalJ(st.tn, yk.data(), &fxk, &fpk);
             for (int p = 0; p < np; ++p) for (int a = 0; a < nBase; ++a) {
               double jr = 0; for (int b2 = 0; b2 < nBase; ++b2) jr += fxk[a*nBase+b2]*dyk[(size_t)b2*np+p];
