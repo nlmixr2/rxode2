@@ -1585,6 +1585,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, ...) read an infusion's
+  `dR/dtheta` and `dF/dtheta` with the record and dose history its start was
+  read with.  A modeled `rate()`, `dur()` or `f()` reading `dosenum()` (or
+  another dose-history function), or a covariate that changes at a record tied
+  with the dose, gave a wrong gradient with `rateAtDoseTime = TRUE` /
+  `durAtDoseTime = TRUE` (#2502).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history

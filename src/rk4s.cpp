@@ -190,6 +190,7 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool fixed = false; double dfW = 0.0, tOn = 0.0, tF = 0.0, fOn = 1.0; int key = -1; bool ss = false; int ni = 2;
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool ssPush = false;   // a modeled ss infusion's window whose stop is one the ss solve pushed (#2371)
+                    int idx = 0; bool hasIdx = false; long cx = -1;   // the start's ind->idx and record-state snapshot (rk4sInfusCtx)
                     bool cut = false;   // ended by a reset or steady-state dose that cancelled it: its end does not move
                     bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
 
@@ -367,7 +368,7 @@ static void rk4sModeledStop(std::vector<rk4s_dose> &doseRec, std::vector<rk4s_in
 // for the dF dual.  The table holds the raw rate; F scales it for a fixed dur and
 // stretches the duration of a fixed rate (t_off = t_on + F*amt/rate).  A start
 // reads F at tF (NA: at t).
-static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind,
+static inline bool rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind,
                                            int cmt, bool isDur, double dR, size_t step, double t, double *yp,
                                            int key = -1, bool ss = false, double tF = NA_REAL) {
   if (ISNA(tF)) tF = t;
@@ -378,13 +379,14 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
     _f.fixed = true; _f.tOn = t; _f.tF = tF; _f.fOn = f; _f.dfW = (isDur && f != 0.0) ? dR / f : 0.0; _f.key = key; _f.ss = ss;
     _f.ni = ind->_newind;
     infus.push_back(_f);
-    return;
+    return true;
   }
   int w = rk4sInfusionCloseIdx(infus, cmt, true, key, isDur);
-  if (w < 0) return;
+  if (w < 0) return false;
   rk4s_infus &F = infus[w];
   F.offStep = step;
   if (!F.isDur && F.fOn != 0.0) F.dfW = -dR * (t - F.tOn) / F.fOn;
+  return false;
 }
 
 // Model initial conditions y(0) = g(theta): the d g/dtheta block
@@ -8990,6 +8992,16 @@ static inline void rk4sCtxSnap(rk4s_rec &rec, rx_solving_options_ind *ind, int n
   rec.cxDose.insert(rec.cxDose.end(), ds.begin(), ds.end());
   for (double v : on) if (v == 0.0) rec.cxOff = true;
 }
+// the dose history a window's start was read with, once its record is handled: snapshot cx
+static inline void rk4sInfusSnap(rk4s_infus &f, rk4s_rec &rec, rx_solving_options_ind *ind, int nBase, int nc) {
+  rk4sCtxSnap(rec, ind, nBase, nc);
+  f.cx = rec.cxStep.empty() ? -1 : (long)rec.cxStep.size() - 1;
+}
+// keep the record a window starts at (its ind->idx and dose history) on it, for its dR/dF block read
+static inline void rk4sInfusCtx(rk4s_infus &f, rk4s_rec &rec, rx_solving_options_ind *ind, int nBase, int nc) {
+  f.idx = ind->idx; f.hasIdx = true;
+  rk4sInfusSnap(f, rec, ind, nBase, nc);
+}
 // the on flags of the snapshot step n was integrated with (NULL: no compartment is ever off in this record)
 static inline const double *rk4sCtxOn(const rk4s_rec &rec, size_t n) {
   if (!rec.cxOff || rec.cxStep.empty()) return NULL;
@@ -9017,11 +9029,21 @@ static inline void rk4sZeroOffRows(const double *on, double *buf, int nBase, siz
 struct rk4sCtxScope {
   rx_solving_options_ind *ind; int nb, nc; const rk4s_rec *rec = NULL; const double *off = NULL; bool act = false;
   rk4sCtxScope(const rk4s_rec *rec_, size_t n, rx_solving_options_ind *ind_) : ind(ind_), nb(0), nc(0) {
-    if (rec_ == NULL || rec_->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return;
-    if (rec_->cxSvOn.size() != (size_t)rec_->cxNb || rec_->cxSvD.size() != rk4sDoseLen(rec_->cxNc)) return;
+    if (!usable(rec_)) return;
     size_t k = std::upper_bound(rec_->cxStep.begin(), rec_->cxStep.end(), n) - rec_->cxStep.begin();
     if (k == 0) k = 1;
-    --k;
+    put(rec_, k - 1);
+  }
+  // snapshot k itself (k < 0: none)
+  rk4sCtxScope(const rk4s_rec *rec_, long k, rx_solving_options_ind *ind_, bool) : ind(ind_), nb(0), nc(0) {
+    if (k < 0 || !usable(rec_) || (size_t)k >= rec_->cxStep.size()) return;
+    put(rec_, (size_t)k);
+  }
+  bool usable(const rk4s_rec *rec_) const {
+    if (rec_ == NULL || rec_->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return false;
+    return rec_->cxSvOn.size() == (size_t)rec_->cxNb && rec_->cxSvD.size() == rk4sDoseLen(rec_->cxNc);
+  }
+  void put(const rk4s_rec *rec_, size_t k) {
     act = true; rec = rec_; nb = rec->cxNb; nc = rec->cxNc;
     for (int i = 0; i < nb; ++i) rec->cxSvOn[i] = ind->on[i];
     rk4sDoseGet(ind, nc, rec->cxSvD.data());
@@ -9585,21 +9607,24 @@ struct rk4sInfusMaps {
   }
 };
 
-// Read each window's dR/dF lhs blocks at its tF and newind into M (block w).
+// Read each window's dR/dF lhs blocks into M (block w) as the forward read its start: at its tF, newind,
+// record (ind->idx) and dose history.
 static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *ind,
-    int cSub, const std::vector<rk4s_infus> &infus, double *A, bool haveRate, bool haveDf,
+    int cSub, const rk4s_rec &rec, const std::vector<rk4s_infus> &infus, double *A, bool haveRate, bool haveDf,
     rk4sInfusMaps &M) {
   size_t len = (size_t)M.nBase * M.np, nw = infus.size();
   if (haveRate) rxAdjAssign(M.dRateV, nw * len, 0.0);
   if (haveDf) rxAdjAssign(M.dFV, nw * len, 0.0);
-  int ni0 = ind->_newind;
+  int ni0 = ind->_newind, idx0 = ind->idx;
   for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
+    ind->idx = infus[w].hasIdx ? infus[w].idx : idx0;
+    rk4sCtxScope _cx(&rec, infus[w].cx, ind, true);
     calc_lhs(cSub, infus[w].tF, A, ind->lhs);
     if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
     if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
   }
-  ind->_newind = ni0;
+  ind->_newind = ni0; ind->idx = idx0;
   M.nBlk = (int)nw;
   if (haveRate) M.dRate = M.dRateV.data();
   if (haveDf) M.dF = M.dFV.data();
@@ -9619,7 +9644,7 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
   bool haveRate = (op->adjDrateOff >= 0);
   bool haveDf = (op->adjDfOff >= 0);
   if ((!haveRate && !haveDf) || infus.empty()) return;
-  rk4sReadInfusBlocks(op, ind, cSub, infus, Ascratch.data(), haveRate, haveDf, M);
+  rk4sReadInfusBlocks(op, ind, cSub, rec, infus, Ascratch.data(), haveRate, haveDf, M);
   // Bioavailability dual: a PARAMETER-dependent F contributes an extra dF term the
   // dR/dtheta (adjDrate) block does not carry -- for dur() it enters the CONTINUOUS
   // forcing (amtRaw/dur * dF over the window), for rate() the OFF-boundary
@@ -11803,6 +11828,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // R = F*amt/dur and the moving-boundary tau2 = tau1 + F*amt/rate, so
               // durMult/offFac must use F*amt to stay consistent with the captured
               // R_eff (else F != 1 mis-scales the dR/dp forcing + off transversality).
+              // amt/durMult are read again after handleEvid1, with the dose counted.
               double _amtRaw = getDose(ind, ind->ix[i]);
               // read at the dose record, as updateRate()/updateDur() read it (not at the lagged start)
               int _cmt0 = ind->cmt; ind->cmt = _cmtD;
@@ -11817,6 +11843,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
               _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
+              _f.idx = ind->idx; _f.hasIdx = true;          // its dose history: after handleEvid1 (rk4sInfusSnap)
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it
@@ -12017,6 +12044,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // this window's own rate: the increment, since an overlapping window
         // into the same cmt already contributes to InfusionRate
         infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
+        rk4sInfusSnap(infusRec.back(), rec, ind, nRec, op->neq + op->extraCmt);
+        {   // F*amt as the forward's rate()/dur() read used it: with the dose counted in the dose history
+          rk4s_infus &_w = infusRec.back();
+          int _idx0 = ind->idx; ind->idx = _w.idx;
+          _w.amt = getAmt(ind, ind->id, _w.cmt, _w.amtRaw, _w.tOn, yp);
+          if (_w.isDur) _w.durMult = _w.amt;
+          ind->idx = _idx0;
+        }
         // a start the steady-state solve ignored (the other members of a grouped ss regimen) changes no rate here: its stop record holds it
         if (infusRec.back().R == 0.0 && _infusOnRaw >= 0 && _infusOnRaw + 1 < ind->n_all_times_orig && !infusRec.back().win)
           infusRec.back().R = -getDose(ind, _infusOnRaw + 1);
@@ -12050,11 +12085,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             int _n = (int)floor(_se->rate2 / _r1 + 0.5);
             double _ii = _se->dur + _se->dur2;
             for (int _k = _n; _k >= 1; --_k)
-              rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _r1, _lagRateStep, xout - _k * _ii, yp, -1,
-                                      true, xout);
-            rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _r1, _lagRateStep, xout, yp, _lagRateKey, true);
-          } else {
-            rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _dR, _lagRateStep, xout, yp, _lagRateKey, _isSs);
+              if (rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _r1, _lagRateStep, xout - _k * _ii, yp, -1,
+                                          true, xout)) rk4sInfusCtx(infusRec.back(), rec, ind, nRec, op->neq + op->extraCmt);
+            if (rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _r1, _lagRateStep, xout, yp, _lagRateKey, true))
+              rk4sInfusCtx(infusRec.back(), rec, ind, nRec, op->neq + op->extraCmt);
+          } else if (rk4sFixedInfusionRecord(infusRec, ind, _lagRateCmt, _isDur, _dR, _lagRateStep, xout, yp, _lagRateKey, _isSs)) {
+            rk4sInfusCtx(infusRec.back(), rec, ind, nRec, op->neq + op->extraCmt);
           }
         }
         _lagRateCmt = -1;
