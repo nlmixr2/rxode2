@@ -56,8 +56,19 @@ rxLcScaleInitN_t _p_linCmtScaleInitN = &rxLcStubScaleInitN;
 rxLcZeroJac_t _p_linCmtZeroJac = &rxLcStubZeroJac;
 rxLcIndFree_t _p_linCmtFreeInd = &rxLcStubFreeInd;
 
+// Whether the loaded rxode2lincmt has the record block that the inline second-order
+// reads of a model use (_rxLcBsw).  A model holds the address and asks before each
+// read, so every solve is covered, whoever starts it, also after a re-link; with
+// another rxode2lincmt the reads are calls.  Nothing is checked at load.
+static int rxLcInline = 0;
+
+const int *rxLcInlinePtr(void) {
+  return &rxLcInline;
+}
+
 SEXP _rxode2_iniRxode2lincmtPtrs(SEXP p) {
   iniRxode2lincmtPtrs0(p);
+  rxLcInline = rxode2lincmtLayoutVersion(p) == RXLC_LAYOUT_VERSION;
   return R_NilValue;
 }
 
@@ -115,10 +126,10 @@ SEXP _rxode2_rxode2lincmtHost(void) {
   return ret;
 }
 
-// Test hook: which lincmt slots are bound to something other than their stub
+// Test hook: which lincmt slots are bound to something other than their stub, then rxLcInline
 SEXP _rxode2_rxode2lincmtLinked(void) {
   rxProtect rx_protect;
-  SEXP ret = rx_protect.protect(Rf_allocVector(LGLSXP, 9));
+  SEXP ret = rx_protect.protect(Rf_allocVector(LGLSXP, 10));
   int *p = LOGICAL(ret);
   p[0] = _p_linCmtA != &rxLcStubA;
   p[1] = _p_linCmtB != &rxLcStubB;
@@ -129,6 +140,7 @@ SEXP _rxode2_rxode2lincmtLinked(void) {
   p[6] = _p_linCmtScaleInitN != &rxLcStubScaleInitN;
   p[7] = _p_linCmtZeroJac != &rxLcStubZeroJac;
   p[8] = _p_linCmtFreeInd != &rxLcStubFreeInd;
+  p[9] = rxLcInline;
   return ret;
 }
 
