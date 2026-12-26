@@ -1,7 +1,7 @@
 rxTest({
   # the solve re-reads a modeled dur()/rate() at each later data record
-  # (durAtDoseTime = FALSE, rateAtDoseTime = FALSE); the rk4s-family adjoint
-  # and liblsodaadj differentiate each re-read (rxode2#2085)
+  # (durAtDoseTime = FALSE, rateAtDoseTime = FALSE); every adjoint driver
+  # re-reads it in its primal and differentiates each re-read (rxode2#2085)
   test_that("the rk4s-family adjoint differentiates a re-read modeled dur()", {
     skip_on_cran()
     .md <- paste0(.rrB, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)")
@@ -13,14 +13,26 @@ rxTest({
     # with a modeled bioavailability
     .rrExpectRich(paste0(.mt, "\nf(depot)=fd"), c("ka", "D1", "b", "fd"), .ev)
     # a new duration that ends the infusion before the record stops it there
-    .rrExpectRich(paste0(.rrB, "dur(depot)=D1*exp(-3*b*t)"), c("ka", "D1", "b"), .ev, c("dop853s", "liblsodaadj"))
+    .rrExpectRich(
+      paste0(.rrB, "dur(depot)=D1*exp(-3*b*t)"),
+      c("ka", "D1", "b"),
+      .ev,
+      c("dop853s", "liblsodaadj", "cvodesadj")
+    )
     # read from the next data record (nonmem = TRUE)
-    .rrExpectRich(.mt, c("ka", "D1", "b"), .ev, c("dop853s", "liblsodaadj"), nonmem = TRUE, durAtDoseTime = FALSE)
+    .rrExpectRich(
+      .mt,
+      c("ka", "D1", "b"),
+      .ev,
+      c("dop853s", "liblsodaadj", "cvodesadj"),
+      nonmem = TRUE,
+      durAtDoseTime = FALSE
+    )
     # two infusions
     .ev2 <- et(amt = 100, cmt = "depot", rate = -2) |>
       et(time = 1, amt = 50, cmt = "depot", rate = -2) |>
       et(c(0.5, 1.5, 2, 4.5, 7))
-    .rrExpectRich(.mt, c("ka", "D1", "b"), .ev2, c("dop853s", "liblsodaadj"))
+    .rrExpectRich(.mt, c("ka", "D1", "b"), .ev2, c("dop853s", "liblsodaadj", "cvodesadj"))
   })
 
   test_that("a re-read that keeps the value but not its derivative is differentiated", {
@@ -43,7 +55,7 @@ rxTest({
     .ev <- et(et(amt = 100, cmt = "depot", rate = -1), c(0.5, 1, 1.5, 2, 5, 7))
     .mr <- paste0(.rrB, "rate(depot)=R1*exp(-b*t)")
     .rrExpectRich(.mr, c("ka", "cl", "R1", "b"), .ev)
-    .rrExpectRich(paste0(.mr, "\nf(depot)=fd"), c("ka", "R1", "b", "fd"), .ev, c("dop853s", "liblsodaadj"))
+    .rrExpectRich(paste0(.mr, "\nf(depot)=fd"), c("ka", "R1", "b", "fd"), .ev, c("dop853s", "liblsodaadj", "cvodesadj"))
   })
 
   test_that("the rk4s-family adjoint differentiates a dur() read from a time-varying covariate", {
@@ -58,6 +70,14 @@ rxTest({
       cmt = 1,
       WT = c(1, 2, 3, 1, 1, 1)
     )
-    .rrExpectRich(.m, c("cl", "D1"), .d, c("dop853s", "liblsodaadj"))
+    .rrExpectRich(.m, c("cl", "D1"), .d, c("dop853s", "liblsodaadj", "cvodesadj"))
+  })
+
+  test_that("abs follows the re-read primal of a dur()/rate() the sensitivity parameters do not reach", {
+    skip_on_cran()
+    .ev <- et(et(amt = 100, cmt = "depot", rate = -2), c(0.5, 1, 1.5, 2, 5, 7))
+    .rrExpectRich(paste0(.rrB, "dur(depot)=D1*exp(-b*t)"), c("ka", "cl"), .ev, "abs")
+    .ev <- et(et(amt = 100, cmt = "depot", rate = -1), c(0.5, 1, 1.5, 2, 5, 7))
+    .rrExpectRich(paste0(.rrB, "rate(depot)=R1*exp(-b*t)"), c("ka", "cl"), .ev, "abs")
   })
 })
