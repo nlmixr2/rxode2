@@ -2274,8 +2274,8 @@ static int lsMultPrep(const lsAdjPr &pr, const double *H, double raw, int c, int
   return lsMultDirs(pr, *zp, g1, g2, c, mlt) && lsMultSecond(pr, *zp, c, mlt) ? 1 : -1;
 }
 
-// x(0) of a subject that is solved twice: _inis() reads its covariates at t = 0 in the record order that the solve before
-// left, so another forward (also the one-step one, when lsoda's steps are unstable) is given those of the first
+// x(0) of a subject that is solved twice: _inis() reads its covariates at t = 0 in the record order that the solve
+// before left, so another forward (also the one-step one, when lsoda's steps are unstable) is given those of the first
 struct lsAdjIni { t_update_inis f = NULL; bool start = false, again = false; std::vector<double> cov; };
 RX_TLS_OBJ(static, lsAdjIni, lsAdjIniOf);
 static void lsAdjIniRead(int id, double *y) {
