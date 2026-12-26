@@ -1409,6 +1409,7 @@ static inline void _esGOverlay(int id, double xout, double *y, int ns, int np,
 
 // State shared by the _esReplMult2() term helpers.
 typedef struct {
+  double *yF;                                     // state f() derivatives are read at (_esDoseY())
   double *dLag, *dF, *d2Lag, *d2F, *dLagQ, *dFQ; // event-parameter derivatives
   double *rPre, *rFix, *rPost;                    // full RHS: pre, fixed-time post, post
   double *dDt, *D, *fm;                           // d(D)/dtau, saltation D, f(x-)
@@ -1506,29 +1507,41 @@ static inline std::vector<double>& _esOnHistSaved() {
   RX_TLS_OBJ(static, std::vector<double>, v);
   return v;
 }
+// what a kept start belongs to, with its subject: the epoch restarts with every
+// solve, so the solve's generation too
+static inline double _esOnSetup(rx_solving_options_ind *ind) {
+  return (double)rx_global.subjConstGen * 1048576.0 + (double)ind->subjConstEpoch;
+}
 static inline int _esOnHistNc(rx_solving_options_ind *ind) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   int nc = op->neq + op->extraCmt;
   return (nc <= 0 || ind->tlastS == NULL || ind->tfirstS == NULL || ind->curDoseS == NULL) ? 0 : nc;
+}
+// doubles of a kept history: the times and amounts, then the dose-time slots (the
+// first half of ind->esTlS, _esTlEvent())
+static inline size_t _esOnHistLen(rx_solving_options_ind *ind, int nc) {
+  return 4 + 3 * (size_t)nc + (ind->esTlS == NULL ? 0 : (size_t)ind->esTlSCap / 2);
 }
 static inline void _esOnHistGet(rx_solving_options_ind *ind, int nc, double *o) {
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose; o[3] = (double)ind->dosenum;
   std::copy(ind->tlastS, ind->tlastS + nc, o + 4);
   std::copy(ind->tfirstS, ind->tfirstS + nc, o + 4 + nc);
   std::copy(ind->curDoseS, ind->curDoseS + nc, o + 4 + 2 * nc);
+  if (ind->esTlS != NULL) std::copy(ind->esTlS, ind->esTlS + ind->esTlSCap / 2, o + 4 + 3 * nc);
 }
 static inline void _esOnHistSet(rx_solving_options_ind *ind, int nc, const double *o) {
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2]; ind->dosenum = (int)o[3];
   std::copy(o + 4, o + 4 + nc, ind->tlastS);
   std::copy(o + 4 + nc, o + 4 + 2 * nc, ind->tfirstS);
   std::copy(o + 4 + 2 * nc, o + 4 + 3 * nc, ind->curDoseS);
+  if (ind->esTlS != NULL) std::copy(o + 4 + 3 * nc, o + 4 + 3 * nc + ind->esTlSCap / 2, ind->esTlS);
 }
 // the entry of start record rec (-1: none)
 static inline long _esOnHistFind(rx_solving_options_ind *ind, int nc, int rec) {
   const std::vector<double> &v = _esOnHists();
-  size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
+  size_t len = _ES_OH_KEY + _esOnHistLen(ind, nc);
   for (size_t k = 0; k + len <= v.size(); k += len) {
-    if (v[k] == (double)ind->id && v[k + 1] == (double)ind->subjConstEpoch && v[k + 2] == (double)rec) {
+    if (v[k] == (double)ind->id && v[k + 1] == _esOnSetup(ind) && v[k + 2] == (double)rec) {
       return (long)k;
     }
   }
@@ -1541,9 +1554,9 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   // no swap is running at a start: a save an R error skipped is dropped
   _esOnHistSaved().clear();
   std::vector<double> &v = _esOnHists();
-  size_t len = _ES_OH_KEY + 4 + 3 * (size_t)nc;
+  size_t len = _ES_OH_KEY + _esOnHistLen(ind, nc);
   // another subject (or the same one set up again): the kept entries are stale
-  if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id || v[1] != (double)ind->subjConstEpoch))) {
+  if (v.size() % len != 0 || (!v.empty() && (v[0] != (double)ind->id || v[1] != _esOnSetup(ind)))) {
     v.clear();
   }
   int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
@@ -1551,10 +1564,91 @@ static inline void _esOnHistRemember(rx_solving_options_ind *ind) {
   if (k < 0) {
     k = (long)v.size();
     v.insert(v.end(), len, 0.0);
-    v[k] = (double)ind->id; v[k + 1] = (double)ind->subjConstEpoch; v[k + 2] = (double)rec;
+    v[k] = (double)ind->id; v[k + 1] = _esOnSetup(ind); v[k + 2] = (double)rec;
   }
   _esOnHistGet(ind, nc, &v[k + _ES_OH_KEY]);
 }
+// The state y(tau) an infusion's start reads its tables at and its
+// total derivatives d y(tau(p), p) (_esOnYTotal()), kept per thread by its record
+// (subject, _esOnSetup(), record, length, then the state): the rate()/dur()/f()
+// derivatives read the state and its sensitivities, so the stop removes the
+// forcing the start added only when it reads them there (#2641).
+static inline std::vector<double>& _esOnYs() {
+  RX_TLS_OBJ(static, std::vector<double>, v);
+  return v;
+}
+// are the kept entries of this subject, set up and state length?
+static inline int _esOnYValid(rx_solving_options_ind *ind, int neq) {
+  const std::vector<double> &v = _esOnYs();
+  return !v.empty() && v.size() % (4 + (size_t)neq) == 0 && v[0] == (double)ind->id &&
+    v[1] == _esOnSetup(ind) && v[3] == (double)neq;
+}
+static inline long _esOnYFind(rx_solving_options_ind *ind, int rec, int neq) {
+  const std::vector<double> &v = _esOnYs();
+  if (!_esOnYValid(ind, neq)) return -1;
+  for (size_t k = 0; k < v.size(); k += 4 + (size_t)neq) {
+    if (v[k + 2] == (double)rec) return (long)k;
+  }
+  return -1;
+}
+// keep the state the infusion start being handled sees, with the deferred
+// first-order jumps; returns the kept copy (`yp` when it cannot be kept)
+static inline double *_esOnYRemember(rx_solving_options_ind *ind, double *yp, int neq) {
+  // and the dose history it leaves, which f() may read too.  Always: an entry is
+  // only dropped at another subject, so one an earlier solve left must be overwritten
+  _esOnHistRemember(ind);
+  if (neq <= 0 || ind->idx >= ind->n_all_times) return yp;
+  std::vector<double> &v = _esOnYs();
+  int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
+  if (!_esOnYValid(ind, neq)) v.clear();
+  long k = _esOnYFind(ind, rec, neq);
+  if (k < 0) {
+    k = (long)v.size();
+    v.insert(v.end(), 4 + (size_t)neq, 0.0);
+    v[k] = (double)ind->id; v[k + 1] = _esOnSetup(ind);
+    v[k + 2] = (double)rec; v[k + 3] = (double)neq;
+  }
+  double *y = &v[k + 4];
+  std::copy(yp, yp + neq, y);
+  if (ind->esHasPending && ind->esPendingJump != NULL) {
+    int n = _rxEsNState * (1 + _rxEsNParam);
+    for (int i = _rxEsNState; i < n && i < neq; i++) y[i] += ind->esPendingJump[i];
+  }
+  return y;
+}
+// the state the start at record rec read, or `y` when none was kept
+static inline double *_esOnYRec(rx_solving_options_ind *ind, int rec, double *y, int neq) {
+  long k = _esOnYFind(ind, rec, neq);
+  return k < 0 ? y : &_esOnYs()[k + 4];
+}
+// _esOnYRec() of the start at sorted position pos
+static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, int neq) {
+  if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return y;
+  return _esOnYRec(ind, pos >= 0 ? ind->ix[pos] : pos, y, neq);
+}
+// The state the windows an armed ss dose pushed read their tables at: the one its
+// last start in handleSS() read them at, as that start's rate is the one they push
+// (#2777); `y` when none is armed or kept.
+static inline double *_esSSY(rx_solving_options_ind *ind, double *y, int neq) {
+  long k = _esSSRec == INT_MIN ? -1 : _esOnYFind(ind, _esSSRec, neq);
+  return k < 0 ? y : &_esOnYs()[k + 4];
+}
+// the state the tables of an infusion window's switch are read at: its start's (onPos
+// at a modeled (K >= 0) stop, ind->esFRec at a fixed rate's, ind->esFIdx at a fixed
+// duration's, the current record at the start, _esSSY() for a pushed steady-state
+// window).
+static inline double *_esWinY(rx_solving_options_ind *ind, int K, int stop, int onPos,
+                              double *y, int neq) {
+  if (_esSSRec != INT_MIN) return _esSSY(ind, y, neq);
+  if (K >= 0) return _esOnY(ind, stop ? onPos : ind->idx, y, neq);
+  if (ind->whI == EVIDF_INF_RATE && stop && ind->esFRec > 0) {
+    return _esOnYRec(ind, ind->esFRec - 1, y, neq);
+  }
+  if (ind->whI != EVIDF_INF_DUR) return y;
+  if (!stop) return _esOnY(ind, ind->idx, y, neq);
+  return ind->esFIdx > 0 ? _esOnY(ind, ind->esFIdx - 1, y, neq) : y;
+}
+
 // put the history the start at sorted position pos left on the subject; 1 when it did (undo with _esOnHistOut())
 static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
   if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return 0;
@@ -1563,7 +1657,7 @@ static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
   long k = _esOnHistFind(ind, nc, pos >= 0 ? ind->ix[pos] : pos);
   if (k < 0) return 0;
   std::vector<double> &s = _esOnHistSaved();
-  size_t len = 4 + 3 * (size_t)nc, at = s.size();
+  size_t len = _esOnHistLen(ind, nc), at = s.size();
   s.insert(s.end(), len, 0.0);
   _esOnHistGet(ind, nc, &s[at]);
   _esOnHistSet(ind, nc, &_esOnHists()[k + _ES_OH_KEY]);
@@ -1573,7 +1667,7 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
   if (!in) return;
   int nc = _esOnHistNc(ind);
   std::vector<double> &s = _esOnHistSaved();
-  size_t len = 4 + 3 * (size_t)nc;
+  size_t len = _esOnHistLen(ind, nc);
   if (s.size() < len) return;
   _esOnHistSet(ind, nc, &s[s.size() - len]);
   s.erase(s.end() - len, s.end());
@@ -1597,6 +1691,7 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
 static inline int getLagNewind(rx_solving_options_ind *ind);
+static inline int _esLagPos(rx_solving_options_ind *ind);   // rxode2parseGetTime.h
 
 // Dose-history values a dose updates (handleTlastInline()), swapped to
 // evaluate the right-hand side before or after it.
@@ -1621,12 +1716,13 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
 // still the one the dose left (same solve, subject, record and dosenum).
 // `late`: another dose arrived after this dose's record time, so the history
 // before it is not the one getLag() read at that time.  `inf`: an infusion or
-// a steady-state dose (_esLagHistInf()).
+// a steady-state dose (_esLagHistInf()).  `tlN`: when > 0, the dose-time slots
+// from before the dose are esTlS[tlN, 2 tlN) (_esTlEvent()).
 typedef struct {
-  int on, gen, epoch, id, idx, cmt, dosenum, late, inf;
+  int on, gen, epoch, id, idx, cmt, dosenum, late, inf, tlN;
   _esTlHist h;
 } _esLagHistT;
-static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
+static thread_local _esLagHistT _esLagHist = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0}};
 
 // The saved history belongs to this solve, subject and dose count
 static inline int _esLagHistOwn(rx_solving_options_ind *ind, int id) {
@@ -1676,7 +1772,19 @@ static inline void _esLagHistArm(rx_solving_options_ind *ind, int id, const _esT
   _esLagHist.cmt = ind->cmt; _esLagHist.dosenum = ind->dosenum;
   _esLagHist.late = _esLagHistLate(ind, h);
   _esLagHist.inf = _esLagHistInf(ind);
+  _esLagHist.tlN = 0;
   _esLagHist.h = *h;
+}
+
+// Swap the dose-time slots with their copy from before the dose (#2537)
+static inline void _esTlSlotSwap(rx_solving_options_ind *ind, int n) {
+  if (n <= 0 || ind->esTlS == NULL || ind->esTlSCap < 2 * n) return;
+  double *a = ind->esTlS, *b = a + n;
+  for (int i = 0; i < n; i++) {
+    double v = a[i];
+    a[i] = b[i];
+    b[i] = v;
+  }
 }
 
 static inline int _esLagHistDue(rx_solving_options_ind *ind, int id) {
@@ -1695,14 +1803,23 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   int hist = _esLagHistDue(ind, id), c = _esLagHist.cmt, used = ind->esTlUsed;
+  int tlN = hist ? _esLagHist.tlN : 0;
   _esTlHist h;
   if (hist) {
     h = _esLagHist.h;
     _esTlSwap(ind, c, &h);
+    _esTlSlotSwap(ind, tlN);
   }
   // the body sets 1 when this compartment's lag reads the dose history
   // (.rxEventSensMarkHist())
   ind->esTlUsed = -1 - ind->cmt;
+  double tRec = _esSSLagTime(ind, getDoseRecordTime(ind, t));
+  // the covariates are those alag() was read with
+  int oIdx = ind->idx, pos = _esLagPos(ind);
+  if (pos >= 0) {
+    ind->idx = pos;
+    if (oIdx >= 0) tRec = getAllTimes(ind, ind->ix[pos]);
+  }
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
@@ -1710,11 +1827,13 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
   // a lagged ss dose's records read it where handleSS() read the lag
-  fn(id, _esSSLagTime(ind, getDoseRecordTime(ind, t)), y, out);
+  fn(id, tRec, y, out);
   ind->_newind = ni0;
   ind->lagParent = 0;
+  ind->idx = oIdx;
   if (hist) {
     _esTlSwap(ind, c, &h);
+    _esTlSlotSwap(ind, tlN);
     if ((_esLagHist.late || _esLagHist.inf) && ind->esTlUsed == 1) rxErrSetExt(ind, rxExtErrEsLagHist);
   }
   ind->esTlUsed = used || ind->esTlUsed == 1;
@@ -1726,14 +1845,15 @@ static inline void rxEsRec(t_dLag fn, int id, double t, double *y, double *out) 
   fn(id, t, y, out);
 }
 
-// Fill the event-parameter derivative tables at the pre-event state.
+// Fill the event-parameter derivative tables at the pre-event state (f()'s with its
+// total derivatives).
 static inline void _esRm2Tables(_esRm2 *s, int id, double xout) {
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, s->yPre, s->dLag);
-  if (dF != NULL) dF(id, xout, s->yPre, s->dF);
+  if (dF != NULL) dF(id, xout, s->yF, s->dF);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, s->yPre, s->d2Lag);
-  if (d2FEs != NULL) d2FEs(id, xout, s->yPre, s->d2F);
+  if (d2FEs != NULL) d2FEs(id, xout, s->yF, s->d2F);
   if (dLagQEs != NULL) rxEsLag(dLagQEs, id, xout, s->yPre, s->dLagQ);
-  if (dFQEs != NULL) dFQEs(id, xout, s->yPre, s->dFQ);
+  if (dFQEs != NULL) dFQEs(id, xout, s->yF, s->dFQ);
 }
 
 // Full right-hand side before the event, after it at fixed time (S+ =
@@ -1844,9 +1964,10 @@ static inline void _esRm2Apply(const _esRm2 *s, double *yp, int hasRow) {
 // the moving-boundary term (when tau_q != 0) gives the S^{pq} increments added
 // here; the caller has already applied gx*S^{pq}_c-.  d(f_k)/dq and dS^p/dt
 // are sensitivity rows of the full right-hand side (_esRhsFull), so ODE and
-// matExp() models share the formula.  `yPre` is the full pre-event state;
+// matExp() models share the formula.  `yPre` is the full pre-event state, `yF`
+// the state the derivatives of f() are read at (_esDoseY());
 // `row` (D) may be NULL when the event time is fixed.
-static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
+static inline void _esReplMult2(int id, double xout, double *yp, double *yPre, double *yF,
                                 int cmt, int ns, int np, int neq, double gx,
                                 double xcPost, double rawAmt, int isMult, int preOff,
                                 double *row, rx_solving_options_ind *ind) {
@@ -1857,7 +1978,7 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
   if (_esBuf != NULL && _esMap != NULL) {
     _esRm2 s;
     double *_esY = _esRm2Init(&s, _esBuf, ns, np, np2, neq);
-    s.yPre = yPre; s.map = _esMap;
+    s.yPre = yPre; s.yF = (yF != NULL) ? yF : yPre; s.map = _esMap;
     s.cmt = cmt; s.isMult = isMult; s.preOff = preOff;
     s.gx = gx; s.rawAmt = rawAmt; s.xc = yPre[cmt];
     _esRm2Tables(&s, id, xout);
@@ -2322,7 +2443,7 @@ static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int ne
 // ev3 at a bolus / replace / multiply into c: y0 the pre-event copy
 // (_esEv3Copy before any jump), the post state x_c = xcPost, g0 = alpha for
 // multiply.  yp's orders 1 and 2 are already jumped.
-static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, double *IR,
+static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, double *yF, double *IR,
                                int neq, int c, int kind, double rawAmt, double g0,
                                double xcPost, int onPre, int onPost,
                                rx_solving_options_ind *ind) {
@@ -2333,6 +2454,16 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
     return;
   }
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
+  if (yF == NULL) yF = y0;
+  if (yF != y0) {
+    // the f() rows
+    double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
+    if (bF != NULL) {
+      d3FEs(id, xout, yF, bF);
+      memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
+      free(bF);
+    }
+  }
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
@@ -2341,8 +2472,8 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
     double *tauS = F2 + n2, *gS = tauS + 8 * (size_t)n3;
     if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
     if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
-    if (dF != NULL) dF(id, xout, y0, F1);
-    if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
+    if (dF != NULL) dF(id, xout, yF, F1);
+    if (d2FEs != NULL) d2FEs(id, xout, yF, F2);
     for (int s = 0; s < n3; s++) {
       const double *sl = _esEv3Sl(&tr, s);
       double *tau = tauS + 8 * s, *g = gS + 8 * s;
@@ -2411,7 +2542,7 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   handleInfusionGetStartOfInfusionIndex(&st, &en, &amt, &rec, rx, op, ind);
   if (st < 0 || st >= ind->ndoses || en < 0 || en >= ind->ndoses) return xout;
-  // the start's sorted index, for the f() the window reads there (_esFIdxIn())
+  // the start's sorted index, for the f() the window reads there (_esFStartIn())
   for (int j = 0; j < ind->n_all_times; ++j) {
     if (ind->ix[j] == ind->idose[st]) {
       ind->esFIdx = j + 1;
@@ -2419,6 +2550,8 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
     }
   }
   if (atRec) return getAllTimes(ind, ind->idose[st]);
+  // the start and the stop may have read alag() with other covariates
+  if (!ind->doSS && ind->timeThread != NULL) return ind->timeThread[ind->idose[st]];
   return xout - (getAllTimes(ind, ind->idose[en]) - getAllTimes(ind, ind->idose[st])) + ind->ssFOff;
 }
 
@@ -2429,7 +2562,8 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
 // Forcing d(rate)/dp one pushed steady-state window (rate R) adds at its start and
 // removes at its stop (sgn = +1/-1) in the sensitivity compartments of `cmt`: a
 // fixed duration (R/F)*dF/dp, a modeled dur() Q (amt*dF/dp - R*dQ/dp)/Q, a
-// modeled rate() dQ/dp.  Only the armed kind (handleSS) acts.
+// modeled rate() dQ/dp.  Only the armed kind (handleSS) acts.  `yp` is the state the
+// armed dose's start read (_esSSY()).
 // The armed dose's dF/dp row (read by handleSS where f() was read) into FB's cmt row
 static inline void _esSSLoadFB(int cmt, double *FB) {
   if (_esSSdF == NULL) return;
@@ -2575,18 +2709,27 @@ static inline double _esWinTQ(int K, double tF, double xout) {
 
 // the first and second derivative tables of alag(), f() (read at tF) and (K)
 // rate()/dur()
-// f() read at a window's start time tF: at the start record's index when the
-// stop set ind->esFIdx (a data duration), as the start read it; returns the
-// index to put back with _esFIdxOut()
-static inline int _esFIdxIn(int id) {
-  rx_solving_options_ind *ind = &(rx_global.subjects[id]);
-  int o = ind->idx;
-  if (ind->esFIdx > 0) ind->idx = ind->esFIdx - 1;
+// While f() of a data-rate or data-duration infusion is read at its stop (which sets
+// ind->esFIdx): at the start's record and with the dose history that start left, as
+// the solve read it.  _esFStartOut() puts back what _esFStartIn() returns.  (Not a scope
+// object: its members would be shared between the compiled files, the kept histories
+// are not.)  wh0 and whI are the start's too, as the window may be pushed as a fixed rate.
+typedef struct { int idx, hist, wh0, whI; } _esFStart;
+static inline _esFStart _esFStartIn(rx_solving_options_ind *ind) {
+  _esFStart o = {ind->idx, 0, ind->wh0, ind->whI};
+  if (ind->esFIdx > 0) {
+    int wh, cmt, wh100;
+    o.hist = _esOnHistIn(ind, ind->esFIdx - 1);
+    ind->idx = ind->esFIdx - 1;
+    getWh(getEvid(ind, ind->ix[ind->idx]), &wh, &cmt, &wh100, &(ind->whI), &(ind->wh0));
+  }
   return o;
 }
-
-static inline void _esFIdxOut(int id, int o) {
-  rx_global.subjects[id].idx = o;
+static inline void _esFStartOut(rx_solving_options_ind *ind, _esFStart o) {
+  ind->idx = o.idx;
+  ind->wh0 = o.wh0;
+  ind->whI = o.whI;
+  _esOnHistOut(ind, o.hist);
 }
 
 // While a window's f() tables are read: f() at a lagged steady-state start
@@ -2616,13 +2759,13 @@ static inline void _esEv3WinTables(int kind, int K, int id, double xout, double 
   ES_AT_POS(ind, onPos,
             if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, y0, L1);
             if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, y0, L2);
-            int oIdx = _esFIdxIn(id);
+            _esFStart fStart = _esFStartIn(ind);
             {
               esWinFRead fRead(ind, kind);
               if (dF != NULL) dF(id, tF, y0, F1);
               if (d2FEs != NULL) d2FEs(id, tF, y0, F2);
             }
-            _esFIdxOut(id, oIdx);
+            _esFStartOut(ind, fStart);
             _esEv3WinQTables(K, id, tQ, y0, Q1, Q2));
 }
 
@@ -2660,22 +2803,30 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   if (!_esEv3Load(&tr, id, xout, y0, neq)) return;
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   int K = _esWinKindK(kind);
-  if (tF != xout || _esWinFWhI(ind, kind) != ind->whI) {
+  // the dosing tables read the state at the start (#2641, #2779)
+  double *yT = _esWinY(ind, K, stop, onPos, y0, neq);
+  if (tF != xout || _esWinFWhI(ind, kind) != ind->whI || yT != y0) {
     // f() is read when the infusion started (as _esWindow2 reads it), and so are
-    // a modeled rate()/dur() and its alag()
+    // a modeled rate()/dur() and its alag(), with the state the start read them at
     double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
     if (bF == NULL) {
       _esEv3Free(&tr);
       return;
     }
-    int oIdx = _esFIdxIn(id);
+    _esFStart fStart = _esFStartIn(ind);
     {
       esWinFRead fRead(ind, kind);
-      ES_AT_POS(ind, onPos, d3FEs(id, tF, y0, bF));
+      ES_AT_POS(ind, onPos, d3FEs(id, tF, yT, bF));
     }
-    _esFIdxOut(id, oIdx);
-    memcpy(tr.buf, bF, (size_t)(K >= 0 ? 4 : 1) * ns * n3 * sizeof(double));
-    if (K >= 0 && tr.bufL != NULL) ES_AT_POS(ind, onPos, rxEsLag((t_dLag) d3FEs, id, tF, y0, tr.bufL));
+    _esFStartOut(ind, fStart);
+    memcpy(tr.buf, bF, (size_t)(K >= 0 ? 2 : 1) * ns * n3 * sizeof(double));
+    if (K >= 0) {
+      // the rate() and dur() rows, as _esEv3Load() reads them
+      size_t o = 2 * (size_t)ns * n3;
+      ES_AT_POS(ind, onPos, rxEsRec((t_dLag) d3FEs, id, tF, yT, bF));
+      memcpy(tr.buf + o, bF + o, o * sizeof(double));
+    }
+    if (K >= 0 && tr.bufL != NULL) ES_AT_POS(ind, onPos, rxEsLag((t_dLag) d3FEs, id, tF, yT, tr.bufL));
     free(bF);
   }
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
@@ -2684,7 +2835,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   if (b != NULL && y1 != NULL) {
     double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
     double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
-    _esEv3WinTables(kind, K, id, xout, tF, y0, L1, F1, Q1, L2, F2, Q2, onPos);
+    _esEv3WinTables(kind, K, id, xout, tF, yT, L1, F1, Q1, L2, F2, Q2, onPos);
     for (int s = 0; s < n3; s++) {
       _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
                     tauS + 8 * s, gS + 8 * s, IR);
@@ -2775,22 +2926,24 @@ static inline void _esWin2Leibniz(double *yp, int np, int np2, int q, int ns, in
 static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int kind,
                                  double tF, double *Fp, double *Lp, double *Qp,
                                  double *Fpq, double *Lpq, double *Qpq, double *post,
-                                 double *jac, int onPos) {
+                                 double *jac, int stop, int onPos) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   int K = _esWinKindK(kind);
   double tQ = _esWinTQ(K, tF, xout);
   // the tables at onPos (see _esEv3WinTables()); the right-hand side below at the event
+  // with the state at the start (#2641, #2779)
+  double *yT = _esWinY(ind, K, stop, onPos, yp, neq);
   ES_AT_POS(ind, onPos,
-            int oIdx = _esFIdxIn(id);
+            _esFStart fStart = _esFStartIn(ind);
             {
               esWinFRead fRead(ind, kind);
-              if (dF != NULL) dF(id, tF, yp, Fp);
-              if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
+              if (dF != NULL) dF(id, tF, yT, Fp);
+              if (d2FEs != NULL) d2FEs(id, tF, yT, Fpq);
             }
-            _esFIdxOut(id, oIdx);
-            if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, yp, Lp);
-            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, yp, Lpq);
-            _esEv3WinQTables(K, id, tQ, yp, Qp, Qpq));
+            _esFStartOut(ind, fStart);
+            if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, yT, Lp);
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, yT, Lpq);
+            _esEv3WinQTables(K, id, tQ, yT, Qp, Qpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
     calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
@@ -2847,7 +3000,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
   // the stop of a modeled infusion reads its tables at the start record, as at first order
   int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : _ES_NO_POS;
-  _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac, onPos);
+  _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac, stop, onPos);
   double sgn = stop ? -1.0 : 1.0, Q = _esWin2Q(kind, R, af);
   // first order: tau_p and the (unsigned) rate derivative r_p
   _esWin2FirstAll(kind, stop, a, af, Q, sgn, cmt, np, Fp, Lp, Qp, tau, dr);
@@ -2971,24 +3124,42 @@ static inline double _esModeledFAmt(rx_solving_options_ind *ind, int id, int cmt
 // (lag-shifted) time of the last dose into each state and into any state,
 // then of the first dose likewise.  Slot k = cmt0, ns for any state, plus
 // ns + 1 for tfirst; i = k*np + p (first order), then
-// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q).
+// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q), then
+// 2*(ns + 1)*np*(1 + np2) + k*n3 + s (third order, calcSens3 slot s).
 static inline int _esTlNp2(int ns, int np, int neq) {
   int np2 = _rxEsNParam2;
   return (np2 > 0 && _esNeed2(ns, np, np2) <= neq) ? np2 : 0;
 }
 
+static inline int _esTlN3() {
+  return _esEv3On() ? _rxEsNParam3 : 0;
+}
+
+// Doubles in one copy of the dose-time slots
+static inline int _esTlSize(int ns, int np, int np2) {
+  return 2 * (ns + 1) * (np * (1 + np2) + _esTlN3());
+}
+
 // EVID 3 clears tlast (not tfirst): zero its slots.
 static inline void _esTlReset(rx_solving_options_ind *ind, int neq) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  if (ind->esTlS == NULL || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
   memset(ind->esTlS, 0, (size_t)(ns + 1) * np * sizeof(double));
   memset(ind->esTlS + 2 * (ns + 1) * np, 0, (size_t)(ns + 1) * np * np2 * sizeof(double));
+  memset(ind->esTlS + 2 * (ns + 1) * np * (1 + np2), 0, (size_t)(ns + 1) * _esTlN3() * sizeof(double));
 }
 
 // The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c) into slot k.
 static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
-                            const double *dLag, const double *d2Lag) {
+                            const double *dLag, const double *d2Lag, const double *d3Lag) {
   memcpy(b + k * np, dLag + c * np, (size_t)np * sizeof(double));
+  int n3 = _esTlN3();
+  if (n3 > 0) {
+    // d3Lag: the alag() rows of a d3FEs buffer (NULL: not moved)
+    double *to = b + 2 * (ns + 1) * np * (1 + np2) + k * n3;
+    if (d3Lag == NULL) memset(to, 0, (size_t)n3 * sizeof(double));
+    else memcpy(to, d3Lag + (size_t)(ns + c) * n3, (size_t)n3 * sizeof(double));
+  }
   if (np2 > 0) {
     memcpy(b + 2 * (ns + 1) * np + k * (np * np2), d2Lag + c * (np * np2),
            (size_t)np * np2 * sizeof(double));
@@ -3001,11 +3172,13 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
 static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
   int ns = _rxEsNState, np = _rxEsNParam;
   int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
+  int n3 = _esTlN3();
   for (int j = 0; j < 1 + firstAny; j++) {
     int k = j == 0 ? ns : 2 * ns + 1;
     memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
     memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+    memset(ind->esTlS + 2 * (ns + 1) * np * (1 + np2) + k * n3, 0, (size_t)n3 * sizeof(double));
   }
 }
 
@@ -3015,7 +3188,7 @@ static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firs
 typedef struct {
   int id, neq, c, ns, np, np2;
   double xout;
-  double *yp, *L, *LQ, *L2, *rPre;
+  double *yp, *L, *LQ, *L2, *rPre, *L3;
   _esTlHist h;
   rx_solving_options_ind *ind;
 } _esTl;
@@ -3038,6 +3211,20 @@ static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
   }
 }
 
+// One (p, q) block of _esTlJump2(): all states k at once.
+static inline void _esTlJump2Pq(_esTl *s, int p, int q, int pq, const double *dF,
+                                const double *rPost, const double *rS, const double *dFt) {
+  int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
+  double tq = s->LQ[c * np2 + q];
+  double tp = s->L[c * np + p], tpq = s->L2[c * (np * np2) + p * np2 + q];
+  for (int k = 0; k < ns; k++) {
+    int i = ns + p * ns + k;
+    double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
+    if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
+    _esAdd2(s->yp, ns, np, np2, p, q, k, v);
+  }
+}
+
 // Second-order part of _esTlJump() (ODE layout); rPost = full right-hand side
 // after the dose at S-, rS scratch.
 static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
@@ -3051,16 +3238,7 @@ static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
   _esRhsFull(s->id, s->xout, ys, s->neq, rS, s->ind); // R(S+; +)
   for (int q = 0; q < np2; q++) {
     int pq = _esQToP((double*)map, ns, np, np2, q);
-    double tq = s->LQ[c * np2 + q];
-    for (int p = 0; p < np; p++) {
-      double tp = s->L[c * np + p], tpq = s->L2[c * (np * np2) + p * np2 + q];
-      for (int k = 0; k < ns; k++) {
-        int i = ns + p * ns + k;
-        double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
-        if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
-        _esAdd2(s->yp, ns, np, np2, p, q, k, v);
-      }
-    }
+    for (int p = 0; p < np; p++) _esTlJump2Pq(s, p, q, pq, dF, rPost, rS, dFt);
   }
 }
 
@@ -3113,10 +3291,16 @@ static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
 }
 
 // alag() derivatives of this dose and, when they move it, the full
-// right-hand side before it; 1 when the dose time moves.
+// right-hand side before it; 1 when the dose time moves.  A record that stays at its
+// data time (getLag()) has none: its slots are 0.
 static inline int _esTlLag(_esTl *s) {
-  int c = s->c, np = s->np, np2 = s->np2, moves = 0;
+  int c = s->c, np = s->np, np2 = s->np2, moves = 0, w = s->ind->wh0;
+  if (w == EVID0_SS0 || w == EVID0_SS20 || w == EVID0_OFF || w == EVID0_ONDOSE) return 0;
   rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
+  if (_esTlN3() > 0) {
+    s->L3 = (double*) rxMemCalloc(fixed, _esEv3Size(s->ns, np, _esTlN3()), sizeof(double));
+    if (s->L3 != NULL) rxEsLag((t_dLag) d3FEs, s->id, s->xout, s->yp, s->L3);
+  }
   for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
   if (np2 > 0) {
     rxEsLag(dLagQEs, s->id, s->xout, s->yp, s->LQ);
@@ -3140,10 +3324,25 @@ static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
 static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
   double *b = s->ind->esTlS;
   int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
-  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
-  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
-  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
-  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
+  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2, s->L3);
+  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2, s->L3);
+  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2, s->L3);
+  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2, s->L3);
+}
+
+// _esTlEvent() without the dose-time slots: handleTlastInline() alone, with
+// the lag history armed and the untracked-dose marking when the dose moved.
+static inline void _esTlPlain(int id, double xout, int neq,
+                              rx_solving_options_ind *ind) {
+  int firstAny = ISNA(ind->tfirst), dn = ind->dosenum, c = ind->cmt;
+  if (c >= 0 && c < neq && dLagEs != NULL) {
+    _esTlHist h0 = _esTlHistGet(ind, c);
+    handleTlastInline(&xout, ind);
+    _esLagHistArm(ind, id, &h0);
+  } else {
+    handleTlastInline(&xout, ind);
+  }
+  if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
 }
 
 // handleTlastInline() for a forward-sensitivity model: a dose moved by a
@@ -3153,24 +3352,17 @@ static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
 static inline void _esTlEvent(int id, double xout, double *yp, int neq,
                               rx_solving_options_ind *ind, double **defer) {
   _esTl s = {id, neq, ind->cmt, _rxEsNState, _rxEsNParam, 0, xout, yp,
-             NULL, NULL, NULL, NULL, {0}, ind};
+             NULL, NULL, NULL, NULL, NULL, {0}, ind};
   int ns = s.ns, np = s.np, c = s.c;
   if (_esTlOn(ind, neq)) {
     s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-    if (_esTlBuf(ind, 2 * (ns + 1) * np * (1 + s.np2))) {
+    // the second half keeps the slots from before the dose (rxEsLag())
+    if (_esTlBuf(ind, 2 * _esTlSize(ns, np, s.np2))) {
       s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
     }
   }
   if (s.L == NULL) {
-    int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
-    if (c >= 0 && c < neq && dLagEs != NULL) {
-      _esTlHist h0 = _esTlHistGet(ind, c);
-      handleTlastInline(&xout, ind);
-      _esLagHistArm(ind, id, &h0);
-    } else {
-      handleTlastInline(&xout, ind);
-    }
-    if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
+    _esTlPlain(id, xout, neq, ind);
     return;
   }
   s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
@@ -3182,12 +3374,16 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   handleTlastInline(&xout, ind);
   _esLagHistArm(ind, id, &h);
   if (ind->dosenum != h.dosenum) {
+    int n = _esTlSize(ns, np, s.np2);
+    memcpy(ind->esTlS + n, ind->esTlS, (size_t)n * sizeof(double));
+    if (_esLagHistOwn(ind, id)) _esLagHist.tlN = n;
     _esTlRecord(&s, firstC, firstAny);
     if (moves && ind->esPendingJump != NULL) {
       *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
     }
     if (moves) _esTlJump(&s, *defer);
   }
+  free(s.L3);
   free(s.L);
 }
 
@@ -3240,6 +3436,137 @@ static inline int _esDoseIntoOff(rx_solving_options_ind *ind, int cmt, int neq) 
 static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
   if (ind->whI == EVIDF_NORMAL && _esDoseIntoOff(ind, cmt, neq)) return EVIDF_REPLACE;
   return ind->whI;
+}
+
+// x_tt = J f + f_t of the physical states at y (f = f(y)) into `out`
+static inline int _esXtt(int id, double xout, double *y, int ns, int neq,
+                         const double *f, double *out, rx_solving_options_ind *ind) {
+  int np2 = _rxEsNParam2;
+  double *w = (double*) rxMemCalloc(fixed, 2 * (size_t)ns, sizeof(double));
+  double *g = _esRhsQ(id, xout, y, ns, np2);
+  int ok = w != NULL && g != NULL && _esJv(id, xout, y, ns, neq, f, out, NULL, ind);
+  size_t to = (size_t)ns * ns * np2 + np2 + 1;
+  if (ok && (!_esRhsQOk(g, ns, np2) || g[to] == 2.0)) {
+    // 2: delay(), f_t by a central difference in time, as _esDtauRowDt()
+    ok = _esFtFd(id, xout, y, ns, neq, w, out, ind);
+  } else if (ok && g[to] == 1.0) {
+    for (int k = 0; k < ns; k++) out[k] += g[to + 1 + k];
+    _esFtCov(id, xout, ns, g, g, out, w, ind);
+  }
+  free(w);
+  free(g);
+  return ok;
+}
+
+// second order of _esOnYTotal(): E0 the right-hand side at y0, L1/L2 the
+// derivatives of the event time
+static inline void _esOnYTotal2(int id, double xout, double *y0, double *y, int cmt, int neq,
+                                const double *E0, const double *L1, const double *L2,
+                                rx_solving_options_ind *ind) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  double *map = _esRhsQ(id, xout, y0, ns, np2);
+  double *xtt = (double*) rxMemCalloc(fixed, (size_t)ns, sizeof(double));
+  if (map != NULL && xtt != NULL && _esXtt(id, xout, y0, ns, neq, E0, xtt, ind)) {
+    for (int p = 0; p < np; p++) {
+      for (int q = 0; q < np2; q++) {
+        int qp = _esQToP(map, ns, np, np2, q);
+        if (qp < 0) continue;
+        double tp = L1[cmt * np + p], tq = L1[cmt * np + qp];
+        double tpq = L2[(size_t)cmt * np * np2 + (size_t)p * np2 + q];
+        for (int k = 0; k < ns; k++) {
+          _esAdd2(y, ns, np, np2, p, q, k,
+                  E0[ns + p * ns + k] * tq + E0[ns + qp * ns + k] * tp +
+                  xtt[k] * tp * tq + E0[k] * tpq);
+        }
+      }
+    }
+  }
+  free(xtt);
+  free(map);
+}
+
+// third order of _esOnYTotal(): the ev3 totals u_A = x_A + T_A before the event
+static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, double *y,
+                                double *IR, int cmt, int neq, const double *L1,
+                                const double *L2, rx_solving_options_ind *ind) {
+  _esEv3Tr tr;
+  if (!_esEv3Load(&tr, id, tR, y0, neq)) return;
+  int ns = tr.ns;
+  size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)tr.np * ns;
+  double *sb = (tr.flag & 2) ? (double*) rxMemCalloc(fixed, n1 + 5 * (size_t)neq, sizeof(double)) : NULL;
+  if (sb != NULL) {
+    _esEv3Side sd;
+    sd.E0 = sb; sd.X2 = sb + neq; sd.X3 = sd.X2 + ns; sd.Xa = sd.X3 + ns;
+    if (_esEv3SideEval(&tr, &sd, id, xout, y0, IR, NULL, neq, 1, sb + n1, sb + n1 + neq, ind)) {
+      for (int s = 0; s < tr.n3; s++) {
+        const double *sl = _esEv3Sl(&tr, s);
+        double tau[8];
+        _esEv3Q(&tr, sl, s, cmt, L1, L2, tr.bufL, 1, tau);
+        tau[0] = 0.0;
+        for (int k = 0; k < ns; k++) {
+          int c7 = _esEv3C(&tr, sl, 7, k);
+          y[c7] = y0[c7] + _esEv3T(&tr, &sd, sl, 7, k, tau);
+        }
+      }
+    }
+    free(sb);
+  }
+  _esEv3Free(&tr);
+}
+
+// Whether the lag of compartment cmt moves with a parameter (first or second order).
+static inline int _esLagMoves(const double *L1, const double *L2, int cmt,
+                              int np, int np2, int o2) {
+  for (int p = 0; p < np; p++) {
+    if (L1[cmt * np + p] != 0.0) return 1;
+  }
+  if (!o2) return 0;
+  for (size_t i = 0; i < (size_t)np * np2; i++) {
+    if (L2[(size_t)cmt * np * np2 + i] != 0.0) return 1;
+  }
+  return 0;
+}
+
+// A modeled rate()/dur() start at tau(p) = t0 + alag(p) reads rate(), dur() and
+// f() at y(tau(p), p): turn the sensitivities in y (the state just before the
+// event) into the total derivatives of y(tau(p), p), e.g. S^p + f*tau_p at first
+// order (#2779).  Call it before the start changes InfusionRate (IR).  `on`:
+// whether the compartment was on before the event.
+static inline void _esOnYTotal(int id, double xout, double tR, double *y, double *IR,
+                               int cmt, int neq, int on, rx_solving_options_ind *ind) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  if (dLagEs == NULL) return;
+  int o2 = np2 > 0 && d2LagEs != NULL && dLagJacEs != NULL && _esNeed2(ns, np, np2) <= neq;
+  size_t n1 = (size_t)ns * np, n2 = o2 ? n1 * np2 : 0;
+  double *L1 = (double*) rxMemCalloc(fixed, n1 + n2 + 2 * (size_t)neq, sizeof(double));
+  if (L1 == NULL) return;
+  double *L2 = L1 + n1, *y0 = L2 + n2, *E0 = y0 + neq;
+  rxEsLag(dLagEs, id, tR, y, L1);
+  if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
+  if (_esLagMoves(L1, L2, cmt, np, np2, o2)) {
+    memcpy(y0, y, (size_t)neq * sizeof(double));
+    int onSave = ind->on[cmt];
+    ind->on[cmt] = on;
+    if (_esRhsFull(id, xout, y0, neq, E0, ind)) {
+      for (int p = 0; p < np; p++) {
+        for (int k = 0; k < ns; k++) y[ns + p * ns + k] += E0[k] * L1[cmt * np + p];
+      }
+      if (o2) _esOnYTotal2(id, xout, y0, y, cmt, neq, E0, L1, L2, ind);
+      if (o2 && _esEv3On()) _esOnYTotal3(id, xout, tR, y0, y, IR, cmt, neq, L1, L2, ind);
+    }
+    ind->on[cmt] = onSave;
+  }
+  free(L1);
+}
+
+// The state just before the dose being handled with the total derivatives of
+// y(tau(p), p) (_esOnYTotal()), where the derivatives of f() are read (#2810): a
+// copy to free, or NULL when it cannot be made.
+static inline double *_esDoseY(int id, double xout, double *yp, double *IR, int cmt,
+                               int neq, int on, rx_solving_options_ind *ind) {
+  double *y = _esEv3Copy(ind, yp, neq);
+  if (y != NULL && dF != NULL) _esOnYTotal(id, xout, xout, y, IR, cmt, neq, on, ind);
+  return y;
 }
 
 static inline int handle_evid(int evid, int neq,
@@ -3365,6 +3692,7 @@ static inline int handle_evid(int evid, int neq,
     // a dose that lands in a compartment that is off is a replace for its jumps
     int _esWhI = _esWhIOff(ind, cmt, neq);
     int _esOffDose = (_esWhI != ind->whI);
+    int _esOnDose = ind->on[cmt]; // whether it was on before the dose
   _esSwitch:
     switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
@@ -3391,6 +3719,7 @@ static inline int handle_evid(int evid, int neq,
             if (ind->idx >= 0) ind->mainSorted = 0;  // flag main timeline re-sort
           }
         }
+        int _esOnWas = ind->on[cmt];
         ind->on[cmt] = 1;
         ind->cacheME = 0;
         if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {   // the copy over the source's window: its own infusion (if any) starts
@@ -3408,6 +3737,12 @@ static inline int handle_evid(int evid, int neq,
         double *_esDydtPreB1 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
         // alag(), rate(), dur() and f() read t at the data time of this record
         double _esTR = _esRecTime(ind, xout);
+        // the state the tables below (and at the stop) are read at (#2641, #2779)
+        double *_esYS = yp;
+        if (_esOn() && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq)) {
+          _esYS = _esOnYRemember(ind, yp, neq);
+          if (_esYS != yp) _esOnYTotal(id, xout, _esTR, _esYS, InfusionRate, cmt, neq, _esOnWas, ind);
+        }
         InfusionRate[cmt] -= tmp;
         // Modeled rate/duration infusion moving boundary from a modeled lag.  The
         // start time tau1 = t0 + alag shifts by d(alag)/dp; the forcing change
@@ -3434,7 +3769,7 @@ static inline int handle_evid(int evid, int neq,
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL) {
-            dRateEs(id, _esTR, yp, _esB);
+            dRateEs(id, _esTR, _esYS, _esB);
             // Physical `InfusionRate[cmt] -= tmp` starts the infusion (the stored
             // rate `tmp` is negative); the forcing the state gains is +rate, so
             // the sensitivity compartment gains +d(rate)/dp.
@@ -3453,13 +3788,13 @@ static inline int handle_evid(int evid, int neq,
             ind->whI == EVIDF_MODEL_DUR_ON && dDurEs != NULL && durEsFn != NULL) {
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double _esAmt = getDoseIndex(ind, ind->idx);
-          double _esDur = durEsFn(id, cmt, _esAmt, _esTR, yp);
+          double _esDur = durEsFn(id, cmt, _esAmt, _esTR, _esYS);
           if (_esDur != 0.0) {
             double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             if (_esB != NULL && _esFB != NULL) {
-              dDurEs(id, _esTR, yp, _esB);
-              if (dF != NULL) dF(id, _esTR, yp, _esFB);
+              dDurEs(id, _esTR, _esYS, _esB);
+              if (dF != NULL) dF(id, _esTR, _esYS, _esFB);
               for (int _p = 0; _p < _np; _p++) {
                 InfusionRate[_ns + _p * _ns + cmt] +=
                   (_esAmt * _esFB[cmt * _np + _p] + tmp * _esB[cmt * _np + _p]) / _esDur;
@@ -3511,6 +3846,8 @@ static inline int handle_evid(int evid, int neq,
         // the same stop pushed by a steady-state solve (the copy's stop after its steady state)
         yp[cmt] -= getAmt(ind, id, cmt, rxSsNzStopRaw(ind, cmt, xout), xout, yp);
       }
+      // the state (and sensitivities) the start read rate()/dur(), f() and alag() at (#2641)
+      double *_esYOn = _esOnY(ind, _esOnIdx(ind), yp, neq);
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
       // [S] = -tmp*d(alag)/dp.  (Applies to MODEL_RATE_OFF and MODEL_DUR_OFF.)
@@ -3518,7 +3855,7 @@ static inline int handle_evid(int evid, int neq,
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
         if (_eA != NULL) {
-          ES_AT_ON(ind, rxEsLag(dLagEs, id, _esTOn, yp, _eA));
+          ES_AT_ON(ind, rxEsLag(dLagEs, id, _esTOn, _esYOn, _eA));
           for (int _p = 0; _p < _np; _p++) {
             yp[_ns + _p * _ns + cmt] += -tmp * _eA[cmt * _np + _p];
           }
@@ -3539,11 +3876,11 @@ static inline int handle_evid(int evid, int neq,
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
         double _amt0 = _esModeledStopAmt(ind, cmt);
-        double _amtEff = _esModeledFAmt(ind, id, cmt, _amt0, 1, _esTOn, yp);   // F*amt
+        double _amtEff = _esModeledFAmt(ind, id, cmt, _amt0, 1, _esTOn, _esYOn);   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
-        if (_esFB != NULL) { ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
+        if (_esFB != NULL) { ES_AT_ON(ind, dF(id, _esTOn, _esYOn, _esFB)); }
         if (_esB != NULL && _rrate != 0.0) {
-          ES_AT_ON(ind, dRateEs(id, _esTOn, yp, _esB));
+          ES_AT_ON(ind, dRateEs(id, _esTOn, _esYOn, _esB));
           for (int _p = 0; _p < _np; _p++) {
             InfusionRate[_ns + _p * _ns + cmt] -= _esB[cmt * _np + _p];   // forcing removal
             double _jmp = -(_amtEff / _rrate) * _esB[cmt * _np + _p];     // rate-boundary
@@ -3568,13 +3905,13 @@ static inline int handle_evid(int evid, int neq,
         // amount from curDoseS[cmt] (set when the modeled item was turned on).
         double _esAmt = _esModeledStopAmt(ind, cmt);
         double _esDur = 0.0;
-        ES_AT_ON(ind, _esDur = durEsFn(id, cmt, _esAmt, _esTOn, yp));
+        ES_AT_ON(ind, _esDur = durEsFn(id, cmt, _esAmt, _esTOn, _esYOn));
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL && _esFB != NULL) {
-            ES_AT_ON(ind, dDurEs(id, _esTOn, yp, _esB));
-            if (dF != NULL) { ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
+            ES_AT_ON(ind, dDurEs(id, _esTOn, _esYOn, _esB));
+            if (dF != NULL) { ES_AT_ON(ind, dF(id, _esTOn, _esYOn, _esFB)); }
             for (int _p = 0; _p < _np; _p++) {
               double _esDDur = _esB[cmt * _np + _p];
               InfusionRate[_ns + _p * _ns + cmt] -=
@@ -3592,7 +3929,7 @@ static inline int handle_evid(int evid, int neq,
       if (_esDydtPreB2 != NULL) {
         double _esA2 = _esModeledStopAmt(ind, cmt), _esT2 = _esTOn;
         int _esWk = ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR;
-        double _esAf2 = _esModeledFAmt(ind, id, cmt, _esA2, 1, _esT2, yp);
+        double _esAf2 = _esModeledFAmt(ind, id, cmt, _esA2, 1, _esT2, _esYOn);
         // f(), alag() and rate()/dur() as read at the dose record (onPos in _esWindow2())
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWk, 1, -tmp, _esA2, _esAf2,
                    _esDydtPreB2, _esT2, ind);
@@ -3614,6 +3951,12 @@ static inline int handle_evid(int evid, int neq,
         // before this event changes any forcing (second-order Leibniz term)
         double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
         double _esRawD = tmp; // raw rate amt/dur
+        // the state the f() tables below (and at the stop) are read at (#2810)
+        double *_esYS = yp;
+        if (tmp > 0 && _esOn() && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) && dF != NULL) {
+          _esYS = _esOnYRemember(ind, yp, neq);
+          if (_esYS != yp) _esOnYTotal(id, xout, xout, _esYS, InfusionRate, cmt, neq, _esOnDose, ind);
+        }
         // Event ("jump") sensitivities -- the rate F*amt/dur is a solver-applied
         // forcing, so the sensitivity ODE misses d(rate)/dp = (amt/dur)*dF/dp
         // over the infusion.  Mirror it on each sensitivity compartment: the
@@ -3628,7 +3971,7 @@ static inline int handle_evid(int evid, int neq,
         double _rateOn;
         if (tmp > 0) {
           if (_esNp > 0) {
-            esInfDurStartDF(ind, id, cmt, xout, yp, _esDRate, _esNp);
+            esInfDurStartDF(ind, id, cmt, xout, _esYS, _esDRate, _esNp);
             // d(rate)/dp for this cmt, at the front of the buffer
             for (int _p = 0; _p < _esNp; _p++) {
               _esDRate[_p] = tmp * _esDRate[cmt * _esNp + _p];
@@ -3716,6 +4059,12 @@ static inline int handle_evid(int evid, int neq,
       //   REprintf("infusion dose[cmt:%d] at %f is %f ind->ixds: %d\n",
       //            cmt, xout, tmp, ind->ixds);
       // }
+      // the state its stop reads the f() tables at (rxode2#2890)
+      if (tmp > 0 && ind->idx >= 0 && _esOn() && _rxEsNParam > 0 && cmt < _rxEsNState &&
+          _esDense(neq) && dF != NULL) {
+        double *_esYS = _esOnYRemember(ind, yp, neq);
+        if (_esYS != yp) _esOnYTotal(id, xout, xout, _esYS, InfusionRate, cmt, neq, _esOnDose, ind);
+      }
       {
       double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       double _esWinA = 0.0; // `a` of _esWindow2(): raw duration when f() moves the stop
@@ -3726,6 +4075,12 @@ static inline int handle_evid(int evid, int neq,
       double _esWinAf = 0.0;
       // load the armed ss dose that pushed this record (_esSSStore() below)
       int _esMine = _esOn() ? _esSSSelect(ind) : 0;
+      double *_esYSS = _esMine ? _esSSY(ind, yp, neq) : yp;
+      // f() of its window is read at that dose's record, too
+      if (_esMine && _esSSRec >= 0 && (_esSSDDurOffCmt == cmt || _esSSFOffCmt == cmt ||
+                                       _esSSDurOffCmt == cmt || _esSSRateOffCmt == cmt)) {
+        ind->esFIdx = getSortedPosition(ind, _esSSRec) + 1;
+      }
       // A fixed-rate extra stop ending a steady-state fixed-duration infusion
       // carries the rate its start added; when no armed dose claims it, it also
       // removes the f() sensitivity forcing that start added (rxode2#1568).
@@ -3780,9 +4135,12 @@ static inline int handle_evid(int evid, int neq,
           // f() as handleInfusionItem() read it, at the start's record (here
           // and in the window below)
           ind->esFRec = ind->idose[_esStart] + 1;
+          ind->esFIdx = getSortedPosition(ind, ind->idose[_esStart]) + 1;
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esFB != NULL) {
-            dF(id, _esT0, yp, _esFB);
+            _esFStart fStart = _esFStartIn(ind);
+            dF(id, _esT0, _esOnYRec(ind, ind->esFRec - 1, yp, neq), _esFB);
+            _esFStartOut(ind, fStart);
             for (int _p = 0; _p < _np; _p++) {
               yp[_ns + _p * _ns + cmt] += -tmp * _esDur * _esFB[cmt * _np + _p];
             }
@@ -3798,7 +4156,7 @@ static inline int handle_evid(int evid, int neq,
           (_esSSDDurOffCmt == cmt || _esSSDurOffCmt == cmt || _esSSRateOffCmt == cmt)) {
         // a pushed fixed-duration window with f() = 0 starts at +0 and stops at -0
         if (tmp > 0.0 || (tmp == 0.0 && copysign(1.0, tmp) > 0.0)) {
-          _esSSForce(ind, id, cmt, tmp, xout, yp, InfusionRate, 1.0);
+          _esSSForce(ind, id, cmt, tmp, xout, _esYSS, InfusionRate, 1.0);
           // second order opens the window as the kind it is
           if (_esSSDDurOffCmt == cmt) {
             _esWinK = _ES_WIN_DDUR;
@@ -3811,7 +4169,7 @@ static inline int handle_evid(int evid, int neq,
             _esTF = _esSSFT0;
           }
         } else if (_esSSDDurOffCmt == cmt) {
-          _esSSForce(ind, id, cmt, -tmp, xout, yp, InfusionRate, -1.0);
+          _esSSForce(ind, id, cmt, -tmp, xout, _esYSS, InfusionRate, -1.0);
           _esWinK = _ES_WIN_DDUR;
           _esWinA = _esSSAmt;
           _esTF = _esSSFT0;
@@ -3844,12 +4202,12 @@ static inline int handle_evid(int evid, int neq,
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _esAmt = _esSSAmt;
-        double _esDur = durEsFn(id, cmt, _esAmt, _esSSFT0, yp);
+        double _esDur = durEsFn(id, cmt, _esAmt, _esSSFT0, _esYSS);
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL && _esFB != NULL) {
-            dDurEs(id, _esSSFT0, yp, _esB);
+            dDurEs(id, _esSSFT0, _esYSS, _esB);
             _esSSLoadFB(cmt, _esFB);
             for (int _p = 0; _p < _np; _p++) {
               double _esDDur = _esB[cmt * _np + _p];
@@ -3880,7 +4238,7 @@ static inline int handle_evid(int evid, int neq,
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) _esSSLoadFB(cmt, _esFB);
         if (_esB != NULL && _rrate != 0.0) {
-          dRateEs(id, _esSSFT0, yp, _esB);
+          dRateEs(id, _esSSFT0, _esYSS, _esB);
           for (int _p = 0; _p < _np; _p++) {
             InfusionRate[_ns + _p * _ns + cmt] -= _esB[cmt * _np + _p];
             double _jmp = -(_amtEff / _rrate) * _esB[cmt * _np + _p];
@@ -3896,12 +4254,13 @@ static inline int handle_evid(int evid, int neq,
         _esTF = _esSSFT0;
         _esSSOffDone(&_esSSRateOffCmt);
       }
-      if (_esMine) _esSSStore();
       // second order at the switch (alag, and f() moving the stop)
       // a -0 stop (f() = 0 fixed duration) closes its window too
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
+      if (_esMine) _esSSStore();
       ind->esFRec = 0;
+      ind->esFIdx = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;
@@ -3922,7 +4281,8 @@ static inline int handle_evid(int evid, int neq,
         if (_esYPre != NULL) memcpy(_esYPre, yp, (size_t)neq * sizeof(double));
         double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
         double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
-        if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
+        double *_esYF = _esDoseY(id, xout, yp, InfusionRate, cmt, neq, _esOnDose, ind);
+        if (_esDFB != NULL) dF(id, xout, _esYF != NULL ? _esYF : yp, _esDFB);
         for (int _p = 0; _p < _np; _p++) {
           yp[_ns + _p * _ns + cmt] = (_esDFB != NULL) ? _esRawAmt * _esDFB[cmt * _np + _p] : 0.0;
         }
@@ -3978,17 +4338,18 @@ static inline int handle_evid(int evid, int neq,
         }
         // 2nd order: value (F) and event-time (alag) terms; gx = 0
         if (_esYPre != NULL) {
-          _esReplMult2(id, xout, yp, _esYPre, cmt, _ns, _np, neq, 0.0, _esXi,
+          _esReplMult2(id, xout, yp, _esYPre, _esYF, cmt, _ns, _np, neq, 0.0, _esXi,
                        _esRawAmt, 0, _esOffDose, _esRow, ind);
           free(_esYPre);
         }
         if (_esRow != NULL) free(_esRow);
         // 3rd order (ev3)
         if (_esY3 != NULL) {
-          _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
+          _esEv3Bolus(id, xout, yp, _esY3, _esYF, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
                       0.0, _esXi, _esOffDose - 1, -1, ind);
           free(_esY3);
         }
+        free(_esYF);
       }
       yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
         _esOffDose * op->inits[cmt];     //dosing before obs
@@ -4012,7 +4373,8 @@ static inline int handle_evid(int evid, int neq,
           double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
           // alpha = F*amt: S^p_c+ = alpha*S^p_c- + x1*amt*dF/dp
           double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
-          if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
+          double *_esYF = _esDoseY(id, xout, yp, InfusionRate, cmt, neq, _esOnDose, ind);
+          if (_esDFB != NULL) dF(id, xout, _esYF != NULL ? _esYF : yp, _esDFB);
           for (int _p = 0; _p < _np; _p++) {
             yp[_ns + _p * _ns + cmt] *= _esAlpha;
             if (_esDFB != NULL) yp[_ns + _p * _ns + cmt] += _esX1 * _esRawAmt * _esDFB[cmt * _np + _p];
@@ -4066,17 +4428,18 @@ static inline int handle_evid(int evid, int neq,
           }
           // 2nd order: value (F) and event-time (alag) terms; gx = alpha
           if (_esYPre != NULL) {
-            _esReplMult2(id, xout, yp, _esYPre, cmt, _ns, _np, neq, _esAlpha,
+            _esReplMult2(id, xout, yp, _esYPre, _esYF, cmt, _ns, _np, neq, _esAlpha,
                          _esAlpha * _esX1, _esRawAmt, 1, 0, _esRow, ind);
             free(_esYPre);
           }
           if (_esRow != NULL) free(_esRow);
           // 3rd order (ev3)
           if (_esY3 != NULL) {
-            _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_MULT, _esRawAmt,
+            _esEv3Bolus(id, xout, yp, _esY3, _esYF, InfusionRate, neq, cmt, _ES_EV3_MULT, _esRawAmt,
                         _esAlpha, _esAlpha * _esX1, -1, -1, ind);
             free(_esY3);
           }
+          free(_esYF);
         }
         yp[cmt] *= _esAlpha;     //dosing before obs
       }
@@ -4137,11 +4500,14 @@ static inline int handle_evid(int evid, int neq,
             _esGOverlay(id, xout, yp, _ns, _np, _rxEsNParam2, neq, cmt, _esGPre, ind);
           }
           double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
+          // f()'s derivatives are read at the pre-event state, with the total
+          // derivatives of a moved dose, which the rows below change (#2810)
+          double *_esYF = _esDoseY(id, xout, yp, InfusionRate, cmt, neq, _esOnDose, ind);
           // ddelta row (bioavailability)
           if (dF != NULL) {
             double *_dFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             if (_dFB != NULL) {
-              dF(id, xout, yp, _dFB);
+              dF(id, xout, _esYF != NULL ? _esYF : yp, _dFB);
               for (int _p = 0; _p < _np; _p++) {
                 yp[_ns + _p * _ns + cmt] += _esRawAmt * _dFB[cmt * _np + _p];
               }
@@ -4177,7 +4543,7 @@ static inline int handle_evid(int evid, int neq,
             int _np2 = _rxEsNParam2;
             double *_d2FB = (double*) calloc((size_t)_ns * _np * _np2, sizeof(double));
             if (_d2FB != NULL) {
-              d2FEs(id, xout, yp, _d2FB);
+              d2FEs(id, xout, _esYF != NULL ? _esYF : yp, _d2FB);
               for (int _i2 = 0; _i2 < _np; _i2++) {
                 for (int _i3 = 0; _i3 < _np2; _i3++) {
                   _esAdd2(yp, _ns, _np, _np2, _i2, _i3, cmt,
@@ -4304,7 +4670,7 @@ static inline int handle_evid(int evid, int neq,
               _esJcolL = (double*) calloc((size_t)_ns, sizeof(double));
               _esDFQL = (double*) calloc((size_t)_ns * _np2, sizeof(double));
               if (_esJcolL != NULL) _esJacColF(id, xout, yp, cmt, _ns, neq, _esJcolL, NULL, ind);
-              if (_esDFQL != NULL && dFQEs != NULL) dFQEs(id, xout, yp, _esDFQL);
+              if (_esDFQL != NULL && dFQEs != NULL) dFQEs(id, xout, _esYF != NULL ? _esYF : yp, _esDFQL);
             }
             // matExp()/indLin() only: the full physical ns x ns Jacobian
             // (row-major, J[k][l] = _esFullJac[k*ns+l]), needed for the
@@ -4344,9 +4710,11 @@ static inline int handle_evid(int evid, int neq,
                   _esDSaltDt = NULL;
                 }
               }
+              // a stationary alag() still moves the dose at second order
+              int _esAnyLag2 = _esLagMoves(_esDLagB2, _esD2LagB, cmt, _np, _np2, 1);
               for (int _p = 0; _p < _np; _p++) {
                 double _esDLagP2 = _esDLagB2[cmt * _np + _p];
-                if (_esDLagP2 == 0.0 && !_esAnyLagQ) continue;
+                if (!_esAnyLag2 && !_esAnyLagQ) continue;
                 // Leibniz term prerequisite: g+ - g- = dS^p_./dt|post -
                 // dS^p_./dt|pre, computed ONCE per active p (independent of
                 // q). ODE: two real dydt() evaluations (handles state-
@@ -4429,7 +4797,7 @@ static inline int handle_evid(int evid, int neq,
           }
           // 3rd order (ev3), before the 1st-order deferral below
           if (_esY3 != NULL) {
-            _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_ADD, _esRawAmt,
+            _esEv3Bolus(id, xout, yp, _esY3, _esYF, InfusionRate, neq, cmt, _ES_EV3_ADD, _esRawAmt,
                         0.0, yp[cmt] + _esDelta, -1, -1, ind);
             free(_esY3);
           }
@@ -4440,6 +4808,7 @@ static inline int handle_evid(int evid, int neq,
           if (_esDydtPre != NULL) free(_esDydtPre);
           if (_esSensPre != NULL) free(_esSensPre);
           if (_esSalt != NULL) free(_esSalt);
+          free(_esYF);
           if (_esGPre != NULL) free(_esGPre);
           if (_esGPost != NULL) free(_esGPost);
         }
@@ -4691,6 +5060,21 @@ static inline int isPassObsEs(int evid) {
     !(evid >= 10 && evid <= 99 && _esOn() && dMtEs != NULL);
 }
 
+// handle_evid() of a dose with its dose-time sensitivities, for the records and
+// the pushed (extra) doses alike
+static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, double *InfusionRate,
+                                double *yp, double xout, int id, rx_solving_options_ind *ind) {
+  // a pushed dose arrives at its own time, not at the next record's (as handle_evid())
+  if (ind->idx < 0 && !isObs(evid)) xout = getAllTimes(ind, ind->idx);
+  double *defer = _esTlPre(evid, neqTl, yp, xout, id, ind);
+  int he = handle_evid(evid, neq, BadDose, InfusionRate, ind->dose, yp, xout, id, ind);
+  if (defer != NULL) {
+    _esMoveDeferredToPending(ind, yp, defer, _rxEsNState, _rxEsNParam, xout);
+    free(defer);
+  }
+  return he;
+}
+
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   rx_solving_options *op = rx->op;
@@ -4703,15 +5087,9 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
-  double *esTlDefer = _esTlPre(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
-                               yp, effectiveXout, neq[1], ind);
-  int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
-                       ind->BadDose, ind->InfusionRate, ind->dose, yp,
-                       effectiveXout, neq[1], ind);
-  if (esTlDefer != NULL) {
-    _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
-    free(esTlDefer);
-  }
+  int he = _esHandleEvid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
+                         neq[0] + op->extraCmt, ind->BadDose, ind->InfusionRate,
+                         yp, effectiveXout, neq[1], ind);
   int ev = getEvid(ind, ind->ix[ind->idx]);
   if (ev >= 10 && ev <= 99 && _esOn() && dMtEs != NULL && !ind->doSS) {
     _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);

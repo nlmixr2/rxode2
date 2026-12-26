@@ -11653,8 +11653,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR);
               double _xPre = _xFix ? ind->InfusionRate[_xCmt] : 0.0;
               double _xPreR = (_xCmt >= 0 && _xCmt < op->adjNbase) ? ind->InfusionRate[_xCmt] : 0.0;
-              handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                          ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+              _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                            ind->BadDose, ind->InfusionRate, yp, xout, neq[1], ind);
               // the pushed record's on flags / dose history
               if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);
               if (adj && op->adjDlagOff >= 0 && _xCmt >= 0 && _xCmt < op->adjNbase && (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR) &&
