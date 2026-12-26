@@ -1355,6 +1355,11 @@ static inline int _esNPar(void) {
 // with alag(), so rxEsLag() leaves its (zeroed) output; 2 while the one shift after them is applied, with the
 // covariates held at the dose's record
 static thread_local int _rxEsSSLag = 0;
+// _rxEsSSLag as it was, at scope exit
+struct _esSSLagKeep {
+  int was = _rxEsSSLag;
+  ~_esSSLagKeep() { _rxEsSSLag = was; }
+};
 
 // Covariate part of f_t: the dLagJac table holds, after the explicit time
 // partials, a slot with the parameter count (0: no block) and then
@@ -4143,6 +4148,9 @@ static inline int handle_evid(int evid, int neq,
   double tmp;
   const double tApplied = xout;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  // the record of a lagged steady-state dose: its own dose (given ahead of handleSS()) is the first of the cycles
+  _esSSLagKeep keepSSLag;
+  if (ind->wh0 == EVID0_SS0 || ind->wh0 == EVID0_SS20) _rxEsSSLag = 1;
   if (_esOn() && dLagEs != NULL && ind->cmt >= 0 && ind->cmt < neq) {
     _esTlHist h0 = _esTlHistGet(ind, ind->cmt);
     handleTlastInline(&xout, ind);
