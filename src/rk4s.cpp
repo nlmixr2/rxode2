@@ -191,7 +191,8 @@ struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amt
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool ssPush = false;   // a modeled ss infusion's window whose stop is one the ss solve pushed (#2371)
                     bool cut = false;   // ended by a reset or steady-state dose that cancelled it: its end does not move
-                    bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
+                    bool own = false;   // own: started by a steady-state record (its stop is ignored by design)
+                    bool lagSs = false; }; // lagSs: a window of a lagged ss infusion's regimen (a later ss record while it runs is refused)
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
@@ -9610,6 +9611,23 @@ static inline bool rk4sHasOff(const rk4s_infus &F, size_t nStep) {
   return F.offStep != (size_t)-1 && F.offStep < nStep && !F.cut;
 }
 
+// dR/dtheta and dF weights of a fixed rate/dur window with a modeled F (F scales the rate (dur) or the duration (rate))
+static inline void rk4sInfusFixedWeights(const rk4s_infus &F, bool hasOff, rk4sInfusTerm &T) {
+  if (F.isDur) T.fd = F.dfW;
+  else if (hasOff) T.od = F.dfW;
+}
+
+// dR/dtheta and dF weights of a modeled rate()/dur() window
+static inline void rk4sInfusModeledWeights(const rk4s_infus &F, bool haveDf, bool hasOff, rk4sInfusTerm &T) {
+  double _dur = (F.R != 0.0) ? (F.amt / F.R) : 0.0;
+  T.fm = F.durMult;
+  if (haveDf && F.isDur && _dur != 0.0 && !F.win) T.fd = F.amtRaw / _dur;   // dur dF forcing
+  if (hasOff && F.R != 0.0 && !F.win) {
+    T.of = -(F.amt / F.R) * F.durMult;
+    if (haveDf && !F.isDur) T.od = F.amtRaw;                       // rate dF boundary
+  }
+}
+
 // Build the infusion dual maps (shared by all fills) from the recorded windows.
 static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *ind,
     int cSub, rk4s_rec &rec, const std::vector<rk4s_infus> &infus, int nBase, int np,
@@ -9634,17 +9652,8 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
     bool hasOff = rk4sHasOff(F, nStep);
     if (F.fixed) {   // fixed rate/dur: F scales the rate (dur) or the duration (rate)
       if (!haveDf) continue;
-      if (F.isDur) T.fd = F.dfW;
-      else if (hasOff) T.od = F.dfW;
-    } else {
-      double _dur = (F.R != 0.0) ? (F.amt / F.R) : 0.0;
-      T.fm = F.durMult;
-      if (haveDf && F.isDur && _dur != 0.0 && !F.win) T.fd = F.amtRaw / _dur;   // dur dF forcing
-      if (hasOff && F.R != 0.0 && !F.win) {
-        T.of = -(F.amt / F.R) * F.durMult;
-        if (haveDf && !F.isDur) T.od = F.amtRaw;                       // rate dF boundary
-      }
-    }
+      rk4sInfusFixedWeights(F, hasOff, T);
+    } else rk4sInfusModeledWeights(F, haveDf, hasOff, T);
     T.offStep = (hasOff && (T.of != 0.0 || T.od != 0.0)) ? F.offStep : (size_t)-1;
     if (T.fm == 0.0 && T.fd == 0.0) T.off = T.on;                       // no forcing
     if (T.on >= T.off && T.offStep == (size_t)-1) continue;
@@ -9689,6 +9698,8 @@ struct rk4s_ss1Ev {
   // and the jump of f across each (nBase values per event)
   double lag = -1.0, lagAmtRaw = 0.0; int lagCmt = -1; std::vector<size_t> lagHook; std::vector<double> lagFd;
   bool closed = true;   // the recorded lagged period came back to its start
+  double tRec = 0.0;    // the ss record's time (a lagged infusion's windows read f(), rate() and dur() there)
+  double lagEnd = -1.0; // a lagged infusion with a modeled rate(), dur() or F: when its last dose after the record stops (-1: none)
 };
 
 // A modeled ss infusion E as long as ii or longer started the window infus.back() at the record at t: that window is one
@@ -9707,6 +9718,87 @@ static void rk4sSsModeledLongWindows(std::vector<rk4s_infus> &infus, const rk4s_
   }
   // keep the record's own window last, the newest, so the pushed stops close the earlier ones first
   std::rotate(infus.end() - E.over - 1, infus.end() - E.over, infus.end());
+}
+
+// Whether a lagged ss infusion with a modeled rate(), dur() or F sits on a boundary these methods do not reverse: a lag that is a
+// multiple of ii (the infusion starts at the record) or a window ending exactly at the period end (the stop is at the record).
+// Whether a lagged ss infusion into cmt has a modeled rate() / dur(), or an F of the dosed compartment that depends on the parameters
+static inline bool rk4sLagSsInfMoves(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, double t, const double *y, int eff,
+                                     int cmt, int mdl) {
+  bool moves = mdl > 0;
+  if (!moves && op->adjDfOff >= 0 && cmt >= 0 && cmt < op->adjNbase) {
+    std::vector<double> yv(y, y + eff);
+    calc_lhs(neq[1], t, yv.data(), ind->lhs);
+    for (int p = 0; p < op->adjNp; ++p) moves = moves || ind->lhs[op->adjDfOff + cmt * op->adjNp + p] != 0.0;
+  }
+  return moves;
+}
+
+static inline bool rk4sLagSsInfEdge(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, double t, const double *y, int eff,
+                                    int cmt, int mdl, double lag, double dur, double ii) {
+  if (!rk4sLagSsInfMoves(op, ind, neq, t, y, eff, cmt, mdl)) return false;
+  double eps = 1e-8 * std::max(1.0, ii);
+  return lag <= eps || lag >= ii - eps || fabs(lag + dur - ii) <= eps;
+}
+
+// Whether more than one modeled window into cmt opens at step and one of them is a lagged ss dose's: which is that dose's own window
+// cannot be told
+static inline bool rk4sLagSsAmbiguous(const std::vector<rk4s_infus> &infus, int cmt, size_t step, bool lagSs) {
+  int n = 0;
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (!infus[w].fixed && infus[w].cmt == cmt && infus[w].onStep == step && infus[w].offStep == (size_t)-1) {
+      ++n; lagSs = lagSs || infus[w].lagSs;
+    }
+  return n > 1 && lagSs;
+}
+
+// Index of the non-fixed, non-ss window into cmt that opened at step and is still running, or -1
+static inline int rk4sLagSsStartOpenedAt(const std::vector<rk4s_infus> &infus, int cmt, size_t step) {
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (!infus[w].fixed && !infus[w].ss && infus[w].cmt == cmt && infus[w].onStep == step && infus[w].offStep == (size_t)-1)
+      return (int)w;
+  return -1;
+}
+
+// A window of a lagged ss infusion E in the observation window: a start (dR > 0) the steady-state solve pushed, or the earlier
+// period's infusion still running at the record, opens one; a pushed stop (dR < 0) closes the oldest.  A modeled rate()/dur()
+// window carries its dR forcing and moving stop, a fixed one its dF dual.  Returns false when it cannot tell its window (refused).
+// The modeled rate()/dur() window of a lagged ss infusion into cmt c (E.mdl > 0); see rk4sLagSsWindow().  Returns false when refused.
+static bool rk4sLagSsModeledWindow(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind, rx_solving_options *op,
+                                   const rk4s_ss1Ev &E, double dR, size_t step, double t, bool wrap) {
+  int c = E.lagCmt;
+  // the lagged start and stop records open and close the window; only the one running at the record is added, which the
+  // first pushed stop closes
+  if (op->adjDrateOff < 0) return true;
+  if (dR < 0.0) {
+    for (size_t w = 0; w < infus.size(); ++w)
+      if (!infus[w].fixed && infus[w].ss && infus[w].cmt == c && infus[w].offStep == (size_t)-1) { infus[w].offStep = step; break; }
+    return true;
+  }
+  if (!wrap) {   // the start record of the dose itself has opened it: rate()/dur() as at the ss record
+    int w = rk4sLagSsStartOpenedAt(infus, c, step);
+    if (w >= 0) {
+      if (rk4sLagSsAmbiguous(infus, c, step, true)) return false;
+      infus[w].tF = E.tRec; infus[w].lagSs = true; return true;
+    }
+  }
+  rk4s_infus f; f.lagSs = true; f.onStep = step; f.offStep = (size_t)-1; f.cmt = c; f.R = dR; f.amt = E.mdlAmt; f.amtRaw = E.mdlAmtRaw;
+  f.isDur = (E.mdl == 2); f.durMult = f.isDur ? E.mdlAmt : 1.0; f.ni = ind->_newind; f.key = -1; f.ss = true;
+  f.tOn = t; f.tF = E.tRec;
+  infus.push_back(f);
+  return true;
+}
+
+static bool rk4sLagSsWindow(std::vector<rk4s_infus> &infus, rx_solving_options_ind *ind, rx_solving_options *op,
+                            const rk4s_ss1Ev &E, double dR, size_t step, double t, double *yp, bool wrap = false) {
+  int c = E.lagCmt;
+  if (dR == 0.0 || c < 0 || c >= op->adjNbase) return true;
+  if (E.mdl > 0) return rk4sLagSsModeledWindow(infus, ind, op, E, dR, step, t, wrap);
+  if (E.fixed != 0 && op->adjDfOff >= 0) {
+    rk4sFixedInfusionRecord(infus, ind, c, E.fixed == 2, dR, step, t, yp, -1, true, E.tRec);
+    if (dR > 0.0) infus.back().lagSs = true;
+  }
+  return true;
 }
 
 // The ON / OFF phases of a grouped ss infusion period: every member runs its rate over the ON phase, a net-zero copy's stop takes its infused amount
@@ -9858,7 +9950,15 @@ struct rk4sSsIc {
                    dfFMult = 0.0, dfOFac = 0.0, dfFMult2 = 0.0, durMult2 = 0.0; rxAdjVec dRate, dF;
                    int lagCmt = -1; rxAdjVec dLag; std::vector<size_t> hookStep; std::vector<double> hookFd;
                    std::vector<std::pair<int, double> > dfExtra;   // dfExtra: more doses at the same boundary (their dF terms)
-                   std::vector<SsMember> more; };
+                   std::vector<SsMember> more;
+                   // a lagged infusion's ON phase: the steps in [onA, onB), cyclic (onB < onA: the window wraps past ii); its stop at onB
+                   bool lagOn = false; size_t onA = 0, onB = 0; };
+  // whether step n of a period is in its ON phase, and whether its stop is at the boundary before step n
+  static bool forceIsOn(const SsForce &F, size_t n) {
+    if (!F.lagOn) return n < F.onSteps;
+    return F.onA <= F.onB ? (n >= F.onA && n < F.onB) : (n >= F.onA || n < F.onB);
+  }
+  static bool forceIsOff(const SsForce &F, size_t n) { return F.lagOn ? n == F.onB : n == F.onSteps; }
   SsForce wsFC; bool haveWsFC = false;                             // window-start period forcing
   bool haveCont = false; std::vector<double> FXc, contFP; std::vector<int> contPiv;  // continuous ss=1
   std::vector<double> Ybar, kbar, abar;                            // period-transpose scratch
@@ -9980,12 +10080,12 @@ struct rk4sSsIc {
   // the ON-phase (n < onSteps) or second-phase forcing of one stage costate
   void forceStage(const SsForce *FC, size_t n, const double *kb, std::vector<double> &muAcc) {
     if (!FC) return;
-    if (n < FC->onSteps) forceON(*FC, kb, muAcc); else forceON2(*FC, kb, muAcc);
+    if (forceIsOn(*FC, n)) forceON(*FC, kb, muAcc); else forceON2(*FC, kb, muAcc);
   }
   // the ON->OFF transversality and the lag terms at the boundary before step n
   void forceBoundary(const SsForce *FC, size_t n, const std::vector<double> &nu, std::vector<double> &muAcc) {
     if (FC == NULL) return;
-    if (n == FC->onSteps) forceOff(*FC, nu, muAcc);
+    if (forceIsOff(*FC, n)) forceOff(*FC, nu, muAcc);
     if (FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
   }
   // ON-phase forcing (stage costate kb) and ON->OFF transversality (costate nu)
@@ -10055,13 +10155,13 @@ struct rk4sSsIc {
         const double *fx = &FXs[i][n*nfx], *fp = &FPs[i][n*nfp]; const double *kb = &kbar[i*nBase];
         for (int j = 0; j < nBase; ++j) { double s=0; for (int q=0;q<nBase;++q) s+=fx[q*nBase+j]*kb[q]; abar[j]=s; }
         for (int p = 0; p < np; ++p) { double s=0; for (int q=0;q<nBase;++q) s+=fp[q*np+p]*kb[q]; muAcc[p]+=s; }
-        if (FC && n < FC->onSteps) forceON(*FC, kb, muAcc);   // ON-phase dR/dp (and dF) forcing
+        if (FC && forceIsOn(*FC, n)) forceON(*FC, kb, muAcc);   // ON-phase dR/dp (and dF) forcing
         else if (FC) forceON2(*FC, kb, muAcc);
         for (int j = 0; j < nBase; ++j) Ybar[j]+=abar[j];
         for (int js = 0; js < i; ++js) { double aij=Tss.A[i*sN+js]; if (aij!=0.0){ double*kbj=&kbar[js*nBase]; for(int j=0;j<nBase;++j) kbj[j]+=h*aij*abar[j]; } }
       }
       for (int j = 0; j < nBase; ++j) nu[j] = Ybar[j];
-      if (FC && n == FC->onSteps) forceOff(*FC, nu, muAcc);   // ON->OFF moving-boundary transversality
+      if (FC && forceIsOff(*FC, n)) forceOff(*FC, nu, muAcc);   // ON->OFF moving-boundary transversality
       if (FC && FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
     }
   }
@@ -10184,21 +10284,51 @@ struct rk4sSsIc {
   }
   // Forcing of a period with the events of a LAGGED dose into cmt, recorded in R from the record's state: a bolus (its raw amount
   // amtRaw, dose boundary at R's step `step`, for its modeled F) and the events' f jumps hookFd (one nBase block per event, at
-  // hookStep), whose times move with the lag.
+  // hookStep), whose times move with the lag.  E: the lagged infusion's event (amtRaw 0), for the forcing of a modeled
+  // rate()/dur() or F over its ON phase (between its start and stop hooks) and its moving stop.
   bool makeLagForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, int cmt, size_t step,
                     double amtRaw, const std::vector<size_t> &hookStep, const std::vector<double> &hookFd,
-                    std::vector<double> &Ascratch, SsForce &F, const std::vector<std::pair<int, double> > *doses = NULL) {
-    if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return false;
+                    std::vector<double> &Ascratch, SsForce &F, const std::vector<std::pair<int, double> > *doses = NULL,
+                    const rk4s_ss1Ev *E = NULL) {
+    if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || !lagForceAny(op)) return false;
     size_t st = std::min(step, R.nStep() - 1);
     for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[st*sN*nBase + i];
     calc_lhs(cSub, R.t0[st], Ascratch.data(), ind->lhs);
     F = SsForce(); F.cmt = cmt; F.onSteps = (amtRaw != 0.0) ? step : (size_t)-1;
+    lagBolusForce(op, ind, doses, cmt, amtRaw, hookStep, hookFd, F);
+    if (lagOnForceApplies(amtRaw, E, hookStep, hookFd))
+      lagOnForce(op, ind, *E, cmt, hookStep, hookFd, F);
+    return true;
+  }
+  // whether any lagged-event sensitivity (dF, dLag or dRate) is on in the layout
+  bool lagForceAny(rx_solving_options *op) {
+    return op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0;
+  }
+  // whether the ON-phase forcing of a lagged infusion applies to this event period
+  bool lagOnForceApplies(double amtRaw, const rk4s_ss1Ev *E, const std::vector<size_t> &hookStep, const std::vector<double> &hookFd) {
+    return amtRaw == 0.0 && E != NULL && E->inf && E->rate != 0.0 && hookStep.size() == 2 && hookFd.size() == 2*(size_t)nBase;
+  }
+  // the bolus's dF (dose-amount) and the lag's dLag / hook jumps of a lagged event period; see makeLagForce()
+  void lagBolusForce(rx_solving_options *op, rx_solving_options_ind *ind, const std::vector<std::pair<int, double> > *doses, int cmt,
+                     double amtRaw, const std::vector<size_t> &hookStep, const std::vector<double> &hookFd, SsForce &F) {
     if (amtRaw != 0.0 && op->adjDfOff >= 0) { rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np); F.dfOFac = amtRaw;
       if (doses != NULL && doses->size() > 1) rxMemAssign(adjointSweep, F.dfExtra, doses->begin() + 1, doses->end()); }
     if (op->adjDlagOff >= 0) { F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
       rxAdjAssign(F.dLag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + nBase*np); }
-    return true;
+  }
+  // a lagged infusion's ON phase, between its start and stop hooks: its modeled rate()/dur() or fixed rate/dur with a modeled F
+  void lagOnForce(rx_solving_options *op, rx_solving_options_ind *ind, const rk4s_ss1Ev &E, int cmt,
+                  const std::vector<size_t> &hookStep, const std::vector<double> &hookFd, SsForce &F) {
+    bool mdl = E.mdl > 0 && op->adjDrateOff >= 0;
+    if (!mdl && !(E.fixed != 0 && op->adjDfOff >= 0)) return;
+    if (op->adjDrateOff >= 0) rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
+    else rxAdjAssign(F.dRate, (size_t)nBase*np, 0.0);
+    if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
+    F.onSteps = (size_t)-1; F.dfOFac = 0.0; F.dfExtra.clear();
+    forceWeights(op, E, mdl, F);
+    int st0 = hookFd[cmt] > 0.0 ? 0 : 1;   // the start's f jump is +R e_cmt, the stop's -R e_cmt
+    F.lagOn = true; F.onA = hookStep[st0]; F.onB = hookStep[1 - st0];
   }
   // the window-start (event 0, step 0) ss infusion period's forcing
   void setWindowForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op,
@@ -10208,7 +10338,8 @@ struct rk4sSsIc {
     if (!ssRec || !evs || !steps || evs->empty() || steps->empty() || (*steps)[0] != 0) return;
     const rk4s_ss1Ev &E0 = (*evs)[0];
     if (E0.lag >= 0.0) {   // a lagged ss dose: its period has the dose / the infusion's events inside
-      haveWsFC = makeLagForce(cSub, ind, op, *ssRec, E0.lagCmt, E0.lagHook.empty() ? 0 : E0.lagHook[0], E0.lagAmtRaw, E0.lagHook, E0.lagFd, Ascratch, wsFC);
+      haveWsFC = makeLagForce(cSub, ind, op, *ssRec, E0.lagCmt, E0.lagHook.empty() ? 0 : E0.lagHook[0], E0.lagAmtRaw, E0.lagHook, E0.lagFd, Ascratch, wsFC,
+                              NULL, &E0);
       return;
     }
     if (!E0.members.empty()) { haveWsFC = makeGroupForce(cSub, ind, op, *ssRec, E0.members, E0.onSteps, Ascratch, wsFC); return; }
@@ -10239,7 +10370,8 @@ struct rk4sSsIc {
     SsForce F; bool haveF = false;
     if (E.lag >= 0.0) {   // a lagged dose: its dF and lag terms sit at the event boundaries inside the period
       fCmt = -1;
-      haveF = makeLagForce(cSub, ind, op, E.rec, E.lagCmt, E.lagHook.empty() ? 0 : E.lagHook[0], E.lagAmtRaw, E.lagHook, E.lagFd, Ascratch, F);
+      haveF = makeLagForce(cSub, ind, op, E.rec, E.lagCmt, E.lagHook.empty() ? 0 : E.lagHook[0], E.lagAmtRaw, E.lagHook, E.lagFd, Ascratch, F,
+                           NULL, &E);
     } else if (!E.members.empty()) haveF = makeGroupForce(cSub, ind, op, E.rec, E.members, E.onSteps, Ascratch, F);
     else haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F);
     if (stiff()) {
@@ -11663,7 +11795,19 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.amt = ind->InfusionRate[_xCmt] - _xPreR; _d.type = 9;
                 doseRec.push_back(_d);
               }
-              if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
+              // a start / stop of a lagged ss infusion: its windows' rate(), dur() and F terms
+              // (the latest lagged ss infusion into this compartment: ss records into other compartments may follow it)
+              const rk4s_ss1Ev *_xLs = NULL;
+              if (adj && _xCmt >= 0 && _xCmt < op->adjNbase && (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR))
+                for (size_t _z = ss1Evs.size(); _z-- > 0;)
+                  if (ss1Evs[_z].inf && ss1Evs[_z].infCmt == _xCmt) { if (ss1Evs[_z].lag >= 0.0 && ss1Evs[_z].lagCmt == _xCmt) _xLs = &ss1Evs[_z]; break; }
+              if (_xLs) {
+                if (!rk4sLagSsWindow(infusRec, ind, op, *_xLs, ind->InfusionRate[_xCmt] - _xPreR, rec.nStep(), ind->extraDoseNewXout, yp)) {
+                  rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                  op->badSolve = 1;
+                }
+              } else if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _xWhI == EVIDF_INF_DUR, ind->InfusionRate[_xCmt] - _xPre,
                                         rec.nStep(), ind->extraDoseNewXout, yp);
               if (adj && _xCmt >= 0 && _xCmt < op->adjNbase && ind->InfusionRate[_xCmt] < _xPreR && (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR)) {
@@ -11741,6 +11885,19 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
             doseRec.push_back(_d);
           }
+          if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) &&
+              (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
+            // a later ss record before a lagged ss infusion's modeled or F-scaled doses after its record have run (it drops the
+            // pending ones, or cuts a running window): not reversed
+            bool _pend = false;
+            for (size_t _w = 0; _w < infusRec.size() && !_pend; ++_w) _pend = infusRec[_w].lagSs && infusRec[_w].offStep == (size_t)-1;
+            for (size_t _z = 0; _z < ss1Evs.size() && !_pend; ++_z) _pend = ss1Evs[_z].lagEnd > xout + 1e-12 * std::max(1.0, fabs(xout));
+            if (_pend) {
+              rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+              op->badSolve = 1;
+            }
+          }
           // a bolus / replace / multiply a reset or ss dose cancelled (a lagged dose still to land) is not applied
           const bool _cancelled = (_whI == 0 || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) && isIgnoredDoseRecord(ind, ind->ix[i]);
           if (_cmtD >= 0 && _cmtD < op->adjNbase && !_cancelled) {
@@ -11796,7 +11953,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _d.pre = yp[_cmtD];                           // yp is still the pre-event state
               _d.type = 6; _d.ni = ind->_newind; _d.t = xout;
               doseRec.push_back(_d);
-            } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
+            } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0 && _wh0 != EVID0_SS0) {
+              // (a lagged ss record starts nothing itself: its lagged start record opens the window)
               // modeled rate()/dur() infusion start: R read AFTER handleEvid1.  durMult
               // folds in the runtime factor (1 for rate, amt for dur).  The amount is
               // BIOAVAILABILITY-adjusted (getAmt = F*dose): the effective rate is
@@ -11817,7 +11975,18 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
               _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
+              for (size_t _w = infusRec.size(); _w-- > 0;)   // a lagged ss dose's pushed start at this record: this window is its own,
+                if (!infusRec[_w].fixed && infusRec[_w].ss && infusRec[_w].cmt == _cmtD && infusRec[_w].onStep == _f.onStep &&
+                    infusRec[_w].offStep == (size_t)-1) {   // with rate()/dur() as at the ss record
+                  _f.tF = infusRec[_w].tF; _f.ni = infusRec[_w].ni; _f.lagSs = true;
+                  infusRec.erase(infusRec.begin() + _w); break;
+                }
               infusRec.push_back(_f);
+              if (rk4sLagSsAmbiguous(infusRec, _cmtD, _f.onStep, false)) {   // another modeled dose starts with a lagged ss one
+                rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1;
+              }
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it
               bool _ssOn = _wh0 == EVID0_SS || _wh0 == EVID0_SS2 || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SSINF;
@@ -11957,20 +12126,20 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _e.over = _adjSSinfOver; _e.overNow = _adjSSinfOverNow;
           _e.fixed = _adjSSinfFixed; _e.fixW = _adjSSinfFixW; _e.fixW2 = _adjSSinfFixW2;
           if (_ssInfLagPend && !(_e.step == 0 && !ssActive)) {
-            // an interior lagged ss infusion (the window start is recorded below): served for a fixed rate shorter than ii whose F
-            // does not depend on the parameters
+            // an interior lagged ss infusion (the window start is recorded below): served for an infusion shorter than ii (a modeled
+            // rate(), dur() or F is forced over its ON phase, between the start and stop of the recorded period)
             const double _ii = _adjSSinfDur + _adjSSinfDur2;
             bool _ok = _adjSSinfLag >= 0.0 && _adjSSinfRate2 == 0.0 && _adjSSinfDur > 0.0 && _adjSSinfDur < _ii * (1.0 - 1e-12) &&
-              _adjSSinfModeled == 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase;
-            if (_ok && op->adjDfOff >= 0) {
-              std::vector<double> _yv(yp, yp + eff);
-              calc_lhs(neq[1], xout, _yv.data(), ind->lhs);
-              for (int _p = 0; _p < op->adjNp; ++_p) _ok = _ok && ind->lhs[op->adjDfOff + _adjSSinfCmt * op->adjNp + _p] == 0.0;
-            }
+              _adjSSinfModeled >= 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase &&
+              !rk4sLagSsInfEdge(op, ind, neq, xout, yp, eff, _adjSSinfCmt, _adjSSinfModeled, _adjSSinfLag, _adjSSinfDur, _ii);
             if (!_ok) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
               op->badSolve = 1; }
-            _e.lag = _adjSSinfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; _e.fixed = 0;
+            _e.lag = _adjSSinfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; _e.tRec = xout;
+            if (_ok && rk4sLagSsInfMoves(op, ind, neq, xout, yp, eff, _adjSSinfCmt, _adjSSinfModeled))
+              _e.lagEnd = xout + _adjSSinfLag + _adjSSOverIi * _ii + _adjSSinfDur;
+            if (_ok && _e.lag + _e.dur > _ii * (1.0 + 1e-12))   // the earlier period's infusion runs at the record
+              rk4sLagSsWindow(infusRec, ind, op, _e, _e.rate, rec.nStep(), xout + _e.lag - _ii, yp, true);
           }
           _ssInfLagPend = false;
           if (_e.step == 0 && !ssActive) {   // window start
@@ -11979,7 +12148,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             ssInfLag = _adjSSinfLag;
             // a lagged ss infusion: its period is recorded from the record's state with the starts and stops inside, and the starts / stops
             // pushed after the steady state carry the lag dual (type 9, below)
-            if (ssInfLag >= 0.0) { _e.lag = ssInfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; }
+            if (ssInfLag >= 0.0) {
+              _e.lag = ssInfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; _e.tRec = xout;
+              const double _ii = ssInfDur + ssInfDur2;
+              if (rk4sLagSsInfMoves(op, ind, neq, xout, yp, eff, _adjSSinfCmt, _adjSSinfModeled))
+                _e.lagEnd = xout + ssInfLag + _adjSSOverIi * _ii + ssInfDur;
+              if (ssInfRate2 == 0.0 && _e.lag + ssInfDur > _ii * (1.0 + 1e-12))   // the earlier period's infusion runs at the record
+                rk4sLagSsWindow(infusRec, ind, op, _e, ssInfRate, rec.nStep(), xout + _e.lag - _ii, yp, true);
+            }
             ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
           } else {
@@ -12113,14 +12289,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
         const int nB = op->adjNbase;
         const double ii = ssInfDur + ssInfDur2, lag = ssInfLag, R = ssInfRate, eps = 1e-12 * std::max(1.0, ii);
-        bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
-        if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < nB) {
-          std::vector<double> yv(eff, 0.0); for (int j = 0; j < nB; ++j) yv[j] = ssTrough[j];
-          calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
-          for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
-        }
-        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
-          // overlapping with itself, a modeled rate()/dur() or F: no term yet
+        // a modeled rate()/dur() or F is forced over the ON phase between the recorded start and stop (makeLagForce)
+        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled < 0 ||
+            rk4sLagSsInfEdge(op, ind, neq, ssRec.ssT, ssTrough.data(), eff, ssInfCmt, _adjSSinfModeled, lag, ssInfDur, ii)) {
+          // overlapping with itself, or a modeled window starting or ending at the record: no term yet
           rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
 #pragma omp atomic write
           op->badSolve = 1;

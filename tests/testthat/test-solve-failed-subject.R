@@ -267,7 +267,8 @@ rxTest({
       "extended code 32",
       paste0(
         "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time ",
-        "(an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; ",
+        "(an ss = 2 infusion, an infusion as long as ii or longer, a modeled one starting or ending at the record, ",
+        "starting with another modeled dose, or followed by another steady-state dose before its lagged doses have run, ",
         "or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"
       ),
       paste0(
