@@ -961,6 +961,34 @@
   unique(.ret[!is.na(.ret)])
 }
 
+# The event columns the delay() jump reads and writes, named in lowercase
+# (rxode2 reads them in any case, so the solve is unchanged).
+.rxDelaySensJumpLowerCols <- function(ev) {
+  for (.c in c("id", "time", "evid", "amt", "cmt")) {
+    if (is.null(ev[[.c]])) {
+      .w <- which(tolower(names(ev)) == .c)
+      if (length(.w)) {
+        names(ev)[.w[1L]] <- .c
+      }
+    }
+  }
+  ev
+}
+
+# The state a dose record's cmt names (a number, a name, or missing or
+# "(default)" for the first state).
+.rxDelaySensJumpCmtName <- function(c, st) {
+  if (is.factor(c)) {
+    c <- as.character(c)
+  }
+  .lin <- isTRUE(attr(st, "linCmt"))
+  if (length(c) == 0L || is.na(c) || identical(c, "(default)")) {
+    return(if (.lin) NA_character_ else st[1L])
+  }
+  .i <- suppressWarnings(as.integer(c))
+  if (!.lin && !is.na(.i) && .i >= 1L && .i <= length(st)) st[.i] else as.character(c)
+}
+
 # Names each time, state or time-varying covariate a jump input depends on
 # (empty when the jump is supported).
 .rxDelaySensJumpUnsupported <- function(jumpMap, st, events, dosedOnly = TRUE) {
@@ -1064,7 +1092,8 @@
   # no evid column: a nonzero amt is a dose; evid 0 with a nonzero amt, a dv
   # column holding NA and mdv not 1 is read as a dose too
   .isDose <- if (is.null(.nm("evid"))) {
-    .hasAmt
+    # the solver reads mdv as the event id then: an amt on an mdv 0 row is no dose
+    .hasAmt & (is.null(.nm("mdv")) | .num("mdv", 1) %in% 1)
   } else {
     .obsDose <- if (is.null(.nm("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
     .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
@@ -1283,6 +1312,15 @@
   }
   # couplings stay symbolic; their defaults are resolved per dose at solve time
   .ini <- rxode2::rxModelVars(model)$ini
+  # as the first-order jump: linCmt() compartments are numbered apart from the
+  # ODE states, and a model reading the dose history gets no mirrored doses
+  .lin <- tryCatch(rxode2::rxModelVars(model)$flags[["linCmtFlg"]] != 0L, error = function(e) FALSE)
+  attr(.st, "linCmt") <- isTRUE(.lin)
+  attr(.st, "doseHistory") <- grepl(
+    "\\b(tad|tafd|tlast|tfirst|dosenum|podo|dose)0?\\(\\s*\\)",
+    paste(.norm, collapse = "\n"),
+    perl = TRUE
+  )
   list(st = .st, entries = .entries, ini = .ini[!is.na(.ini)])
 }
 
@@ -1314,41 +1352,58 @@
 }
 
 .rxDelaySensJump2Events <- function(map, events, params = NULL) {
-  if (is.null(map) || length(map$entries) == 0L) {
+  if (is.null(map) || length(map$entries) == 0L || isTRUE(attr(map$st, "doseHistory"))) {
     return(events)
   }
-  .ev <- as.data.frame(events)
+  # all = TRUE keeps the covariates an event table imported
+  .ev <- .rxDelaySensJumpLowerCols(
+    if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events)
+  )
   if (nrow(.ev) == 0L) {
-    return(.ev)
+    return(events)
   }
-  if (is.null(.ev$evid)) {
-    .ev$evid <- 0L
+  # the solver's other names for the amount and the compartment are left to the
+  # event translator, as the first-order jump does
+  .lc <- tolower(names(.ev))
+  if (
+    (is.null(.ev$amt) && any(c("value", "dose") %in% .lc)) ||
+      (is.null(.ev$cmt) && any(c("state", "var", "ytype") %in% .lc))
+  ) {
+    return(events)
   }
   if (is.null(.ev$amt)) {
     .ev$amt <- NA_real_
   }
   if (is.null(.ev$cmt)) {
-    .ev$cmt <- 1L
+    .ev$cmt <- NA_character_
   }
-  .ev$cmt <- as.character(.ev$cmt)
+  .cmtNum <- is.numeric(.ev$cmt)
+  if (is.factor(.ev$cmt)) {
+    .ev$cmt <- as.character(.ev$cmt)
+  }
   .idCol <- intersect(c("id", "ID"), names(.ev))
   .idCol <- if (length(.idCol)) .idCol[1L] else NULL
   .st <- map$st
-  .cmtName <- function(c) {
-    c <- if (is.factor(c)) as.character(c) else c
-    .i <- suppressWarnings(as.integer(c))
-    if (!is.na(.i) && .i >= 1L && .i <= length(.st)) .st[.i] else as.character(c)
-  }
-  .mkRow <- function(.template, .t, .amt, .cmt) {
+  .cmtName <- function(c) .rxDelaySensJumpCmtName(c, .st)
+  .mkRow <- function(.template, .t, .amt, .cmt, series = FALSE) {
     .row <- .template[1L, , drop = FALSE]
-    .set <- function(col, val) if (!is.null(.row[[col]])) .row[[col]] <<- val
+    .set <- function(col, val) {
+      for (.w in which(tolower(names(.row)) == col)) {
+        .row[[.w]] <<- val
+      }
+    }
     .row$time <- .t
-    .row$evid <- 1L
     .row$amt <- .amt
     .row$cmt <- .cmt
+    # a bolus: evid 1, or (without evid, where mdv is the event id) mdv 1
+    .set("evid", 1L)
+    .set("mdv", 1L)
     .set("ss", 0L)
-    .set("ii", 0)
-    .set("addl", 0L)
+    # a mirrored dose keeps its addl series, each repeat starting its own jump
+    if (!series) {
+      .set("ii", 0)
+      .set("addl", 0L)
+    }
     .set("rate", 0)
     .set("dur", 0)
     .set("dv", NA_real_)
@@ -1383,19 +1438,32 @@
               error = function(e) NA_real_
             )
           }
-          if (length(.cpn) != 1L || !is.finite(.cpn)) {
+          if (length(.cpn) != 1L || !is.finite(.cpn) || .cpn == 0) {
             next
-          } # unresolved/state coupling: skip (gradient stays exact)
+          } # unresolved/state or zero coupling: skip (gradient stays exact)
           .A <- .dose$amt[.r]
           if (is.na(.A) || .A == 0) {
             next
           }
-          .add <- rbind(.add, .mkRow(.dose[.r, , drop = FALSE], .dose$time[.r], .A * .cpn, .e$cmt))
+          .add <- rbind(.add, .mkRow(.dose[.r, , drop = FALSE], .dose$time[.r], .A * .cpn, .e$cmt, series = TRUE))
         }
       }
     }
   }
-  if (nrow(.add)) rbind(.ev, .add) else .ev
+  if (nrow(.add) == 0L) {
+    return(events)
+  }
+  if (.cmtNum) {
+    # the mirrored rows name their compartment, so name every row's compartment
+    # (a number the model's states cannot name is left as it was)
+    .num <- .ev$cmt
+    .nm <- vapply(as.list(.num), function(.c) if (is.na(.c)) NA_character_ else .cmtName(.c), character(1))
+    if (isTRUE(attr(.st, "linCmt")) || any(!is.na(.num) & !(.nm %in% .st))) {
+      return(events)
+    }
+    .ev$cmt <- .nm
+  }
+  rbind(.ev, .add)
 }
 
 # The jump map depends only on the model, so optimizer inner loops compute the

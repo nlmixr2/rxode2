@@ -1373,6 +1373,14 @@
 - An event data frame given to `rxSolve()` as `params` now gets the
   forward-sensitivity jump at a parameter-dependent `delay()` breaking point,
   which was left out (#2572).
+- The forward-sensitivity jump at a parameter-dependent `delay()` breaking
+  point is now applied to doses given with uppercase `EVID`/`CMT` columns,
+  without a `cmt` or `evid` column, or into the default compartment, and an
+  `amt` on an `mdv = 0` record without `evid` is no longer mirrored as a dose.
+  The second-order jump mirrors boluses only, no longer rewrites `evid` or a
+  numeric `cmt`, mirrors every dose of an `addl` series, clears `ss` in any case, leaves `linCmt()`
+  compartment numbers alone and, like the first order, is not applied in a
+  model that reads the dose history (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).

@@ -277,6 +277,153 @@ rxTest({
     expect_equal(.c2, rep(.a2, 2), tolerance = 1e-6)
   })
 
+  test_that("the jump reads the event columns as the solver does", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .ev <- .scen$doseT0
+    .cols <- c("rx__sens_central_BY_tau__", "rx__sens_central_BY_tau_BY_tau__")
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p))[, .cols]
+    expect_gt(max(abs(.a[[1]])), 2)
+    expect_gt(max(abs(.a[[2]])), 0)
+    .df <- as.data.frame(.ev)
+    .upper <- .df
+    names(.upper) <- toupper(names(.upper))
+    .noCmt <- .df
+    .noCmt$cmt <- NULL
+    .noEvid <- .noCmt
+    .noEvid$evid <- NULL
+    .cases <- list(
+      upper = .upper,
+      noCmt = .noCmt,
+      noEvid = .noEvid,
+      etDefault = et(amt = 10) |> et(c(0.7, 2.4, 4.1, 5.8, 7.5))
+    )
+    for (.nm in names(.cases)) {
+      .b <- as.data.frame(rxSolve(.m, .cases[[.nm]], params = .p))[, .cols]
+      expect_equal(.b, .a, tolerance = 1e-6, label = .nm)
+    }
+  })
+
+  # the second-order jump mirrors a dose into a state coupled to the delayed one
+  .txtDepot <- "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * delay(central, tau)"
+  .pDepot <- c(.p, ka = 1)
+
+  test_that("the second-order jump mirrors boluses only, with or without an evid column", {
+    .m <- rxode2(.txtDepot, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .p <- .pDepot
+    .col <- "rx__sens_central_BY_tau_BY_tau__"
+    .obs <- c(0.7, 2.4, 4.1, 5.8, 7.5)
+    .inf <- data.frame(
+      time = c(0, .obs),
+      amt = c(10, rep(NA, 5)),
+      rate = c(5, rep(NA, 5)),
+      evid = c(1L, rep(0L, 5)),
+      cmt = "depot"
+    )
+    .map2 <- .rxDelaySensJump2Map(.m)
+    expect_false(is.null(.map2))
+    expect_equal(nrow(.rxDelaySensJump2Events(.map2, .inf, .p)), nrow(.inf))
+    .bol <- .inf
+    .bol$rate <- NULL
+    expect_equal(nrow(.rxDelaySensJump2Events(.map2, .bol, .p)), nrow(.bol) + 1L)
+    .a <- as.data.frame(rxSolve(.m, .inf, params = .p))[[.col]]
+    .noEvid <- .inf
+    .noEvid$evid <- NULL
+    expect_equal(nrow(.rxDelaySensJump2Events(.map2, .noEvid, .p)), nrow(.noEvid))
+    expect_equal(as.data.frame(rxSolve(.m, .noEvid, params = .p))[[.col]], .a, tolerance = 1e-6)
+    # without evid, mdv is the event id
+    .mdv <- data.frame(time = c(0, .obs), amt = c(10, rep(NA, 5)), mdv = c(1L, rep(0L, 5)), cmt = "depot")
+    .ref <- as.data.frame(rxSolve(.m, et(amt = 10, cmt = "depot") |> et(.obs), params = .p))[[.col]]
+    expect_gt(max(abs(.ref)), 0)
+    expect_equal(as.data.frame(rxSolve(.m, .mdv, params = .p))[[.col]], .ref, tolerance = 1e-6)
+    .mdv0 <- .mdv
+    .mdv0$amt[2] <- 5
+    .mdv0$dv <- c(NA, 3, 4, 5, 6, 7)
+    .out <- .rxDelaySensJump2Events(.map2, .mdv0, .p)
+    expect_false("evid" %in% names(.out))
+    expect_equal(nrow(.out), nrow(.mdv0) + 1L)
+    .mdvNoAmt <- .mdv0
+    .mdvNoAmt$amt[2] <- NA
+    .cs <- c("central", .col)
+    expect_equal(
+      as.data.frame(rxSolve(.m, .mdv0, params = .p))[, .cs],
+      as.data.frame(rxSolve(.m, .mdvNoAmt, params = .p))[, .cs],
+      tolerance = 1e-6
+    )
+  })
+
+  test_that("the second-order jump: upper-case ss/addl, numeric cmt, dose history and linCmt()", {
+    .m <- rxode2(.txtDepot, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .p <- .pDepot
+    .map2 <- .rxDelaySensJump2Map(.m)
+    .df <- data.frame(
+      ID = 1L,
+      TIME = c(0, 0.7, 2.4),
+      EVID = c(1L, 0L, 0L),
+      AMT = c(10, NA, NA),
+      CMT = "depot",
+      SS = c(1L, 0L, 0L),
+      II = c(12, 0, 0),
+      ADDL = c(2L, 0L, 0L)
+    )
+    .out <- .rxDelaySensJump2Events(.map2, .df, .p)
+    .add <- .out[-seq_len(nrow(.df)), , drop = FALSE]
+    expect_equal(nrow(.add), 1L)
+    # ss is cleared; the addl series stays, each repeat starting its own jump
+    expect_true(all(.add$SS == 0L & .add$II == 12 & .add$ADDL == 2L))
+    .obsT <- seq(0.5, 40, by = 1)
+    .addl <- et(amt = 10, cmt = "depot", ii = 12, addl = 2) |> et(.obsT)
+    .expl <- et(amt = 10, cmt = "depot", time = c(0, 12, 24)) |> et(.obsT)
+    .cs <- c("rx__sens_central_BY_tau__", "rx__sens_central_BY_tau_BY_tau__")
+    expect_equal(
+      as.data.frame(rxSolve(.m, .addl, params = .p, atol = 1e-10, rtol = 1e-10))[, .cs],
+      as.data.frame(rxSolve(.m, .expl, params = .p, atol = 1e-10, rtol = 1e-10))[, .cs],
+      tolerance = 1e-6
+    )
+    # a numeric cmt stays a compartment number (named when rows are added)
+    .num <- data.frame(
+      id = 1L,
+      time = c(0, 1, 2, 4),
+      amt = c(10, NA, NA, NA),
+      evid = c(1L, 0L, 0L, 0L),
+      cmt = c(1L, 2L, 2L, 2L)
+    )
+    .nam <- .num
+    .nam$cmt <- c("depot", "central", "central", "central")
+    .cols <- c("depot", "central", "rx__sens_central_BY_tau__", "rx__sens_central_BY_tau_BY_tau__")
+    expect_equal(
+      as.data.frame(rxSolve(.m, .num, params = .p))[, .cols],
+      as.data.frame(rxSolve(.m, .nam, params = .p))[, .cols],
+      tolerance = 1e-6
+    )
+    # covariates an et() imported are kept
+    .cov <- data.frame(
+      id = 1L,
+      time = c(0, 0.7, 2.4),
+      amt = c(10, NA, NA),
+      evid = c(1L, 0L, 0L),
+      cmt = "depot",
+      WT = c(60, 70, 80)
+    )
+    .outEt <- .rxDelaySensJump2Events(.map2, as.et(.cov), .p)
+    expect_true("WT" %in% names(.outEt))
+    expect_equal(nrow(.outEt), nrow(.cov) + 1L)
+    # the solver's other names for amt and cmt are left alone
+    .alias <- data.frame(id = 1L, time = c(0, 0.7, 2.4), evid = c(1L, 0L, 0L), value = c(10, NA, NA), cmt = "depot")
+    expect_identical(.rxDelaySensJump2Events(.map2, .alias, .p), .alias)
+    .alias2 <- data.frame(id = 1L, time = c(0, 0.7, 2.4), evid = c(1L, 0L, 0L), amt = c(10, NA, NA), state = "depot")
+    expect_identical(.rxDelaySensJump2Events(.map2, .alias2, .p), .alias2)
+    # a model reading the dose history gets no mirrored doses
+    .mh <- rxode2(paste0(.txtDepot, "\nnd <- dosenum()"), calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .maph <- .rxDelaySensJump2Map(.mh)
+    expect_true(isTRUE(attr(.maph$st, "doseHistory")))
+    expect_equal(.rxDelaySensJump2Events(.maph, .df, .p), .df)
+    # linCmt() compartments are not ODE state numbers
+    .stLin <- structure(c("eff", "rx__sens_eff_BY_k__"), linCmt = TRUE)
+    expect_true(is.na(.rxDelaySensJumpCmtName("(default)", .stLin)))
+    expect_equal(.rxDelaySensJumpCmtName(1L, .stLin), "1")
+    expect_equal(.rxDelaySensJumpCmtName("(default)", c("eff", "x")), "eff")
+  })
+
   test_that("a chunked solve applies the jump once", {
     .m <- rxode2(.txt, calcSens = c("k", "tau"))
     .ev <- .scen$doseT0 |> et(id = 1:2)
