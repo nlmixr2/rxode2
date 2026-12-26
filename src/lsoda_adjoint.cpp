@@ -5431,6 +5431,17 @@ void rk4sSpTenGet(void *p, rk4sSpTen &T) {
 const double *rk4sSpHv(void *p) { return ((rk4sSpHold *)p)->sp.H2(); }
 // the stage Jacobian values (nJ) of the last companion call
 const double *rk4sSpJv(void *p) { return ((rk4sSpHold *)p)->sp.J(); }
+// df/dy by row: the entries rs[i] .. rs[i + 1] of (column, slot in rk4sSpJv()); the number of slots
+int rk4sSpRows(void *p, std::vector<int> &rs, std::vector<int> &col, std::vector<int> &slot) {
+  const lsAdjSp &sp = ((rk4sSpHold *)p)->sp;
+  rs.clear(); col.clear(); slot.clear();
+  for (int i = 0; i < sp.nB; ++i) {
+    rs.push_back((int)col.size());
+    for (int e = sp.rowPtr[i]; e < sp.rowMid[i]; ++e) { col.push_back(sp.rw[e].a); slot.push_back(sp.rw[e].k); }
+  }
+  rs.push_back((int)col.size());
+  return sp.nJ;
+}
 // the companion's values at (t, y) alone: rxAdjCalcLhs's hook without the dense fill
 void rk4sSpEval(void *p, double t, const double *y) { ((rk4sSpHold *)p)->sp.eval(t, y); }
 // The cover and explicit terms of one observation's output seeds: cov[state] += sum_o seed_o dG_o/d state,
