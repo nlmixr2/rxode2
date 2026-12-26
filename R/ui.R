@@ -488,7 +488,9 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     .p <- .parents[sys.nframe()]
     while (.p > 0L) {
       .callers[[length(.callers) + 1L]] <- sys.frame(.p)
-      .p <- .parents[.p]
+      # a function called through a pipe can list itself as its parent: step to
+      # the frame below so the walk ends
+      .p <- min(.parents[.p], .p - 1L)
     }
     if (length(.callers) > 0L) {
       .rxIniOnExit(.callers, .token)
