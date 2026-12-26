@@ -344,7 +344,6 @@ static void rxgPreKeyFns(sbuf *hdr, sbuf *out) {
 // Lines that read `time` as the record time (see pkTime.h); NULL when
 // the function being generated never does.
 static int *_pkLine = NULL;
-static pkTimeVars _pkNeed;
 
 // GPU (OpenCL C) device code: while _rxgDev is set, codegen(ode_dydt/ode_jac)
 // emits rxg_dydt()/rxg_jac(), which read only their arguments (see
@@ -656,15 +655,15 @@ static void writePkTime(int show_ode) {
     return;
   }
   int *pkLine = (int*)R_alloc(sbPm.n > 0 ? sbPm.n : 1, sizeof(int));
-  if (pkTimeClassify(pkLine, &_pkNeed) <= 0) return;
+  if (pkTimeClassify(pkLine) <= 0) return;
   _pkLine = pkLine;
   if (_rxgDev) {
     sAppend(&sbOut, "  double _tPK = (_rxg->nonmem ? _rxg->tpk : t);\n  (void)_tPK;\n");
   } else {
     sAppend(&sbOut, "  double _tPK = _rxPkTime(t, _cSub, _solveData);\n  (void)_tPK;\n");
   }
-  for (int i = 0; i < _pkNeed.n; ++i) {
-    sAppend(&sbOut, "  double _rxPk_%s = 0.0;\n  (void)_rxPk_%s;\n", _pkNeed.v[i], _pkNeed.v[i]);
+  for (int i = 0; i < pkTimeCopies.n; ++i) {
+    sAppend(&sbOut, "  double _rxPk_%s = 0.0;\n  (void)_rxPk_%s;\n", pkTimeCopies.v[i], pkTimeCopies.v[i]);
   }
 }
 
@@ -675,7 +674,7 @@ static inline void appendModelLine(int i, const char *line) {
   if (!pk || pkTimeTemp(i, &start, &len)) sAppend(&sbOut, "  %s", line);
   if (pk) {
     sAppendN(&sbOut, "  ", 2);
-    pkTimeAppendLine(&sbOut, line, &_pkNeed);
+    pkTimeAppendLine(&sbOut, line);
   }
 }
 

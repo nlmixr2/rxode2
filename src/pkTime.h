@@ -279,14 +279,12 @@ static inline int pkTimeLineDep(int i, pkTimeVars *d, int *hasT) {
 }
 
 // A state-dependent assignment makes its variable state dependent; returns 1
-// when that is new.  A temporary only does when it reads one itself.
+// when that is new
 static inline int pkTimeMarkLhs(int i, pkTimeVars *d) {
   int t = sbPm.lType[i];
   if (t != TASSIGN && t != TLIN && t != TINI) return 0;
   int start = 0;
-  int len = 0;
-  if (pkTimeTemp(i, &start, &len) && !pkTimeReadsVar(sbPm.line[i], d)) return 0;
-  len = pkTimeLhs(sbPm.line[i], &start);
+  int len = pkTimeLhs(sbPm.line[i], &start);
   if (len <= 0 || pkTimeHasVar(d, sbPm.line[i] + start, len)) return 0;
   pkTimeAddVar(d, sbPm.line[i] + start, len);
   return 1;
@@ -300,7 +298,10 @@ static inline int pkTimeLinePass(int n, int *dep, int *hasT, pkTimeVars *d) {
       dep[i] = 1;
       changed = 1;
     }
-    if (dep[i] && pkTimeMarkLhs(i, d)) changed = 1;
+    // a temporary takes no state dependence from the chain it sits in
+    int start = 0, len = 0;
+    if (dep[i] && (!pkTimeTemp(i, &start, &len) || pkTimeReadsVar(sbPm.line[i], d)) &&
+        pkTimeMarkLhs(i, d)) changed = 1;
   }
   return changed;
 }
@@ -350,11 +351,15 @@ static inline void pkTimeNeed(const char *s, pkTimeVars *tmp, pkTimeVars *need) 
   }
 }
 
+// The temporaries that PK-type lines read, set by pkTimeClassify()
+static pkTimeVars pkTimeCopies;
+
 // Fill isPk[i] (sbPm.n entries) with 1 when line i has a PK-type reading of
-// `t`, and `need` with the temporaries that such a line reads; returns the
-// number of such lines.  A marked temporary is written twice (see above).
-static inline int pkTimeClassify(int *isPk, pkTimeVars *need) {
+// `t`, and pkTimeCopies; returns the number of such lines.  A marked temporary
+// is written twice (see above).
+static inline int pkTimeClassify(int *isPk) {
   int n = sbPm.n;
+  pkTimeVars *need = &pkTimeCopies;
   need->v = NULL;
   need->n = 0;
   need->nAlloc = 0;
@@ -414,9 +419,8 @@ static inline int pkTimeDoseT(void) {
   return anyT;
 }
 
-// Append the PK-type form of `line`: the identifier `t` as `_tPK`, and the
-// temporaries in `need` as their record-time copies.
-static inline void pkTimeAppendLine(sbuf *out, const char *line, pkTimeVars *need) {
+// Append `line`, reading the identifier `t` as `_tPK`.
+static inline void pkTimeAppendLine(sbuf *out, const char *line) {
   int k = 0;
   while (line[k] != '\0') {
     int j = pkTimeSkipLiteral(line, k);
@@ -429,7 +433,8 @@ static inline void pkTimeAppendLine(sbuf *out, const char *line, pkTimeVars *nee
       if (j - k == 1 && line[k] == 't') {
         sAppendN(out, "_tPK", 4);
       } else {
-        if (pkTimeHasVar(need, line + k, j - k)) sAppendN(out, "_rxPk_", 6);
+        // and a temporary as its record-time copy
+        if (pkTimeHasVar(&pkTimeCopies, line + k, j - k)) sAppendN(out, "_rxPk_", 6);
         sAppendN(out, line + k, j - k);
       }
       k = j;
