@@ -714,6 +714,8 @@
 
 ## Bug fixes
 
+- Sensitivities to a parameter-dependent delay time read the slope of a non-constant `past()` pre-history, which was taken as 0, and third-order sensitivities (`calcSens3`) read the third derivative of `past()` (#2780).
+
 - Event sensitivities (`eventSens = "jump"`) of a model whose `f()`, `alag()`, `rate()` or `dur()` reads `delay()` now compile; the derivative called `delay()` directly instead of the generated `_rxDelay()` (#2765).  The derivative carries the sensitivity of the delayed state, a parameter-dependent delay time and the arrival time a modeled `alag()` moves, up to third order; an `alag()` that reads `delay()` no longer falls back to `eventSens = "fd"` (#2780).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
