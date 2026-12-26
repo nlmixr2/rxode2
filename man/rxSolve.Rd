@@ -1524,7 +1524,9 @@ rate-bearing rows are excluded.  \code{FALSE} or \code{0} evaluates the closed
 form row by row in the order earlier versions used.  All three are the
 same exact closed-form solution evaluated in a different order, so they
 can differ in the last few digits; use \code{FALSE} to reproduce earlier
-results digit for digit.}
+results digit for digit.
+With 'rxode2lincmt' 0.1.1.9002 or later this has no effect: its one
+kernel needs no transition matrix.}
 
 \item{nonmem}{Boolean that when \code{TRUE} evaluates statements that do not
 depend on a state (like NONMEM's \verb{$PK}) with \code{time} set to the time of
