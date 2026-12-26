@@ -14,6 +14,11 @@
 
 ## New features
 
+- `.rxAdjointDoseFixes()` reports `sweepLagSs` (the sweep's pair rows of a lagged `ss = 1` or `ss = 3` dose, #2420;
+  not of an infusion longer than `ii`), so nlmixr2est can tell this build from an older one with the same version number.
+
+- The backward sweep of the exact outer Hessian (`liblsoda`) sums each second-derivative entry once, for
+  one of its two variables, instead of twice.  Values agree to round-off.
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
