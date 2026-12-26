@@ -1509,8 +1509,8 @@ static inline rxCovAt rxCovWhereOwnRec(const rxCovCall &c, int pos, bool noValue
   return rxCovAtRec(at, rxCovRow, rec);
 }
 
-// A right-hand side of an adjoint at the stop of an infusion (of the sweep, rxAdjRhsOn, or of the event sensitivities of
-// its solve), whose row has the covariates of its dose, or those of the row before it in the data: a locf or midpoint
+// A right-hand side of an adjoint at the stop of an infusion (of the sweep, rxAdjRhsOn, or of the event sensitivities
+// of its solve), whose row has the covariates of its dose, or those of the row before it in the data: a locf or midpoint
 // one has the value it has in the steps before the stop.  Returns a time inside those (t: the call is not such a one)
 static inline double rxAdjStopCovTime(double t, int is_locf, int i, rx_solving_options_ind *ind,
                                       rx_solving_options *op) {
