@@ -5537,6 +5537,7 @@ struct ssInfDurRunning {
     for (size_t j = 0; j + neq < rates.size(); ++j) rates[j] = rates[rates.size() - neq + j % neq];
     apply(IR);
   }
+
 private:
   void apply(double *IR) {
     std::fill(IR, IR + neq, 0.0);

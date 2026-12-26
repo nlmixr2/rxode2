@@ -820,14 +820,19 @@ struct rxAdjRecList {
       "an eta in the alag() of a dose whose f() reads the dose history (tad(), tlast(), ...)";
     if (w != NULL) { why = w; return false; }
     if (std::all_of(row.begin(), row.end(), [](double x) { return x == 0.0; })) return false;
-    const double Ft = row[0], Ftt = nT > 0 ? row[1] : 0.0, *f1 = row.data() + 2;   // (f1: F_tp)
+    landAccum(l, lc, row.data(), D, c, nT);
+    return true;
+  }
+  // adds the F-weighted land row (row: F, F_tt, then F_tp) into the dose's D block
+  void landAccum(const double *l, const double *lc, const double *row, std::vector<double> &D, int c, int nT) {
+    const int np = L.np;
+    const double Ft = row[0], Ftt = nT > 0 ? row[1] : 0.0, *f1 = row + 2;   // (f1: F_tp)
     for (int p = 0; p < np; ++p) D[(size_t)c * np + p] += Ft * lc[p];
     for (int a = 0; a < nT; ++a) {
       const int pa = L.pa(a);
       const size_t s = (size_t)L.T(a, c) * np;
       for (int p = 0; p < np; ++p) D[s + p] += f1[pa] * lc[p] + f1[p] * lc[pa] + Ftt * lc[pa] * lc[p] + Ft * l[s + p];
     }
-    return true;
   }
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {
     std::vector<double> land;
