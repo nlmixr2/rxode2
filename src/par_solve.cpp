@@ -8160,8 +8160,12 @@ struct rxTteHook {
             const rxTteInteg &integ) {
     int r = 0;
     if (nc > 0) rxCrossWatch(-1);
-    if (n > 0) r = _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
-                                       xp, xout, yp, integ);
+    // the interval before a reset is solved for the delay() history: no tte()
+    // events there
+    if (n > 0 && getEvid(ind, ind->ix[i]) != 3) {
+      r = _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
+                              xp, xout, yp, integ);
+    }
     // crossings up to a tte() event, on the trajectory that is kept
     if (nc > 0 && rxCrossAfter(ind, subj, (int)ys.size(), xs, ys.data(), *xout, yp, integ) &&
         r == 0) r = 2;
@@ -8430,7 +8434,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     yp = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
     _tte.start(xp, yp);
-    if (getEvid(ind, ind->ix[i]) != 3) {
+    if (!rxSkipToReset(op, getEvid(ind, ind->ix[i]))) {
       if (ind->err){
         *rc = -1000;
         // Bad Solve => NA
@@ -10082,7 +10086,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     if (global_debug){
       RSprintf("i=%d xp=%f xout=%f\n", i, xp, xout);
     }
-    if (getEvid(ind, ind->ix[i]) != 3) {
+    if (!rxSkipToReset(op, getEvid(ind, ind->ix[i]))) {
       if (ind->err){
         *rc = idid;
         // Bad Solve => NA
@@ -10910,7 +10914,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
       int _src = (last_key_i >= 0) ? last_key_i : 0;
       if (i != _src) std::copy(getSolve(_src), getSolve(_src) + eff, yp);
     }
-    if (this_evid == 3) {
+    if (rxSkipToReset(op, this_evid)) {
       // evid3 (reset): no extraDose, but close any pending obs segment first.
       // Closing it moves xp to the reset, so the pushed doses since the last
       // key event are counted now (#2594).

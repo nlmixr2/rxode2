@@ -71,7 +71,7 @@ static int rxGpuStTop(rx_solving_options *op, rxGpuSub *s,
   _growSolveIfNeeded(ind, op, i, 1);
   s->yp = getSolve(i);
   s->xout = ind->timeThread[ind->ix[i]];
-  if (getEvid(ind, ind->ix[i]) == 3 || isSameTime(s->xout, s->xp)) {
+  if (rxSkipToReset(op, getEvid(ind, ind->ix[i])) || isSameTime(s->xout, s->xp)) {
     s->st = RXGS_POST;
   } else if (ind->err) {
     ind->rc[0] = -1000;

@@ -426,8 +426,8 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         dde.applyDoseJumps(mu, ddeDoses);
         rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);   // window start t0
       } else {
-        // no call ends at ti: the observation is at t0, or at a reset (abs does not
-        // integrate up to a reset).  It reads the initial conditions after the
+        // no call ends at ti: the observation is at t0, or at a reset (abs
+        // integrates up to one only in a delay() model).  It reads the initial conditions after the
         // jumps recorded before it.
         std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
         cxRec(i);

@@ -1356,6 +1356,11 @@
   a model syntax error (#2374).
 
 ### Delay differential equations
+- A `delay()` model is now integrated up to an `evid = 3` reset, so its history
+  has no gap between the last record and the reset.  A `delay()` reaching into
+  that gap after the reset read a wrong value, without a warning, with every
+  method when no observation came just before the reset (#2803).  A solver failure
+  in that interval now fails the subject, as one before an observation does.
 - The `ros4s` discrete adjoint (and the Rosenbrock steps of `dop853s+ros4s`)
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
