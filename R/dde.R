@@ -401,7 +401,7 @@
 .rxResolveRootVarsSE <- function(exprText, model) {
   .seen <- character(0)
   .roots <- character(0)
-  .stack <- all.vars(parse(text = exprText))
+  .stack <- all.vars(parse(text = .rxSensNameSE(exprText)))
   while (length(.stack) > 0L) {
     .v <- .stack[[1L]]
     .stack <- .stack[-1L]
@@ -414,7 +414,7 @@
       .roots <- c(.roots, .v)
       next
     }
-    .fv <- tryCatch(all.vars(parse(text = rxFromSE(.def))), error = function(e) .v)
+    .fv <- tryCatch(all.vars(parse(text = .rxSensNameSE(rxFromSE(.def)))), error = function(e) .v)
     if (length(.fv) == 0L) {
       ## numeric constant: not a parameter root
     } else if (length(.fv) == 1L && .fv == .v) {
@@ -524,7 +524,7 @@
       .dtauByP <- stats::setNames(rep("0", length(params)), params)
       ## eval the duration text in the env to resolve intermediates (S() on a
       ## function expression is intercepted here)
-      .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = model), error = function(e) NULL)
+      .tauRes <- .rxSeEvalTxt(model, .tau)
       if (!is.null(.tauRes) && inherits(.tauRes, "Basic")) {
         for (.pp in params) {
           ## assign before rxFromSE, which captures its argument (NSE)
@@ -800,11 +800,11 @@
       }
       .g <- "rx__gdlyJTMP__"
       .dj <- symengine::D(
-        symengine::S(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g))))),
+        symengine::S(.rxSensNameSE(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))),
         symengine::S(.g)
       )
       .djTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
-      .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = .m), error = function(e) NULL)
+      .tauRes <- .rxSeEvalTxt(.m, .tau)
       .lagF <- .rxDelayDoseLagF(.m, .stateJ, calcSens)
       for (.p in calcSens) {
         .dtau <- "0"
@@ -1490,7 +1490,7 @@
       ## rxDelayD/rxDelayD2 corrections below ("0" for a constant delay)
       .dtau <- stats::setNames(rep("0", length(params)), params)
       .d2tau <- list()
-      .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .t$tau)[[1L]]), envir = model), error = function(e) NULL)
+      .tauRes <- .rxSeEvalTxt(model, .t$tau)
       if (!is.null(.tauRes) && inherits(.tauRes, "Basic")) {
         .dE <- list()
         for (.pp in params) {
