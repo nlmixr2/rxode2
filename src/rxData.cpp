@@ -2127,6 +2127,8 @@ double maxAtolRtolFactor = 0.1;
 // before the flag): ros54p evaluates df/dt only then or with a covariate
 // changing over the interval
 extern "C" int rxModelTimeDep = 1;
+// ... and reads the clock (flags["clockDep"]): delay() alone does not
+extern "C" int rxModelClockDep = 1;
 // the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
 // 1 until a solve sets it, so updateSolve() keeps its push state then
 extern "C" int rxModelEvidPush = 1;
@@ -8154,6 +8156,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
+    rxModelClockDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_clockDep) ?
+      INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_clockDep] : rxModelTimeDep;
     // crossTime()/crossValue() call sites (none in models parsed before them)
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);

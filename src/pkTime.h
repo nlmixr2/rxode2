@@ -80,6 +80,12 @@ static inline int pkTimeHasVar(pkTimeVars *d, const char *s, int len) {
   return 0;
 }
 
+static inline void pkTimeDropVar(pkTimeVars *d, const char *s, int len) {
+  for (int i = d->n; i--;) {
+    if ((int)strlen(d->v[i]) == len && !strncmp(d->v[i], s, len)) d->v[i] = d->v[--d->n];
+  }
+}
+
 static inline void pkTimeAddVar(pkTimeVars *d, const char *s, int len) {
   if (pkTimeHasVar(d, s, len)) return;
   if (d->n + 1 > d->nAlloc) {
@@ -349,6 +355,81 @@ static inline int pkTimeDoseT(void) {
     pkTimeLineReadsDep(sbPm.line[i], &d0, &anyT);
   }
   return anyT;
+}
+
+// Does identifier s[0..len) of the generated C move with the clock at a fixed state: the time, the time of the last dose,
+// linCmt(), transit(), a time-to-event value or crossing (not the amount or number of the doses)?  hist: delay() too,
+// whose value moves with the history, not with the clock
+static inline int pkTimeMoves(const char *s, int len, int hist) {
+  static const char *const starts[] = {"_rxDelay", "_tad", "_tafd", "_tlast", "_rxTlS", "_transit",
+                                       "_rxTte", "_rxCross", "linCmt", NULL};
+  if (len == 1 && s[0] == 't') return 1;
+  for (int k = hist ? 0 : 1; starts[k] != NULL; ++k) {
+    int n = (int)strlen(starts[k]);
+    if (len >= n && !strncmp(starts[k], s, n)) return 1;
+  }
+  return 0;
+}
+
+// The variables that move with the clock at the current line
+typedef struct pkTimeClock {
+  pkTimeVars d;
+  int hist;
+  int ode; // a line of the equations moves
+} pkTimeClock;
+
+static inline int pkTimeClockReads(pkTimeClock *k, const char *s) {
+  int pos = 0, len = 0, b;
+  while ((b = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (pkTimeMoves(s + b, len, k->hist) || pkTimeHasVar(&k->d, s + b, len)) return 1;
+  }
+  return 0;
+}
+
+// Line i, whose value moves also when its block's condition does (cond); sets the variable it assigns.  In a block
+// (inBlock) an assignment may not be reached: the variable keeps what it was.  Returns 1 when anything changed.
+static inline int pkTimeClockLine(pkTimeClock *k, int i, int inBlock, int cond) {
+  const char *s = sbPm.line[i];
+  int start = 0, len, dep = cond || pkTimeClockReads(k, s);
+  // (a model given by matrices has no d/dt() lines: every line counts)
+  if (dep && (sbPm.lType[i] == TDDT || tb.isMexp || tb.matn || tb.matnf)) k->ode = 1;
+  if (dep) return pkTimeMarkLhs(i, &k->d);
+  if (!inBlock && (len = pkTimeLhs(s, &start)) > 0) pkTimeDropVar(&k->d, s + start, len);
+  return 0;
+}
+
+// The if/else/while block in lines a..b, to a fixed point (a loop reads what a later line assigned): all of it moves
+// when a condition in it does
+static inline void pkTimeClockBlock(pkTimeClock *k, int a, int b) {
+  int cond = 0;
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (int i = a; i <= b; ++i) {
+      if (pkTimeClockLine(k, i, 1, cond)) changed = 1;
+      if (!cond && sbPm.lType[i] == TLOGIC && pkTimeClockReads(k, sbPm.line[i])) cond = changed = 1;
+    }
+  }
+}
+
+// 1 when a d/dt() line reads something that moves with the clock (pkTimeMoves()), directly or through the variables it
+// reads; what only an output line or a dosing modifier reads does not count
+static inline int pkTimeDdt(int hist) {
+  int n = sbPm.n;
+  if (n <= 0) return 0;
+  pkTimeGroups g;
+  pkTimeGroupsFind(&g, n);
+  pkTimeClock k = {{NULL, 0, 0}, hist, 0};
+  for (int i = 0; i < n && !k.ode; ++i) {
+    int end = -1;
+    for (int j = 0; j < g.n; ++j) if (g.first[j] == i && g.last[j] > end) end = g.last[j];
+    if (end < 0) {
+      pkTimeClockLine(&k, i, 0, 0);
+    } else {
+      pkTimeClockBlock(&k, i, end);
+      i = end;
+    }
+  }
+  return k.ode;
 }
 
 // Append `line`, reading the identifier `t` as `_tPK`.
