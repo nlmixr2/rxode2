@@ -759,19 +759,27 @@ static inline int cslTypeReadsState(int t) {
     int v = cslIdStr(&_csl.h, buf.s);
     ret = v >= 0 && w.needed[v];
   }
+  if (t == FBIO && tb.linCmt) {
+    // the compartments of linCmt() are not in tb.de yet
+    static const char *lin[] = {"depot", "central", "peripheral1", "peripheral2"};
+    for (int i = 0; i < 4 && !ret; i++) {
+      int v = cslIdStr(&_csl.h, lin[i]);
+      ret = v >= 0 && w.needed[v];
+    }
+  }
   sFree(&buf);
   return ret;
 }
 
-// Does the parsed model's alag() read an ODE state (or call something impure)?
-// 1 when the model or the impure names cannot be read.
-static inline int cslAlagReadsState(void) {
+// Do the parsed model's lines of type t (ALAG, FBIO) read an ODE state (or call
+// something impure)?  1 when the model or the impure names cannot be read.
+static inline int cslPropReadsState(int t) {
   cslReset();
   cslLoadInfo();
   // without the impure names a random draw or linCmt() would look pure
   if (_cslImpure.cap == 0) return 1;
   cslBuild();
-  int ret = _csl.ok ? cslTypeReadsState(ALAG) : 1;
+  int ret = _csl.ok ? cslTypeReadsState(t) : 1;
   cslReset();
   return ret;
 }

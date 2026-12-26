@@ -3267,25 +3267,27 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
   }
 }
 
-// Is data record raw the start of a regular fixed-rate infusion?
-static inline int isRegularFixedRateStart(rx_solving_options_ind *ind, int raw) {
-  if (raw < 0 || raw >= ind->n_all_times_orig) return 0;
+// Is record raw (of the data or pushed) the start of a fixed-rate infusion whose
+// stop is read again?  A steady-state dose's stop is ignored, yet it is still a
+// record of the timeline and the output.
+static inline int isRereadFixedRateStart(rx_solve *rx, rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times) return 0;
   int evid = getEvid(ind, raw);
   if (!isCmtDose(evid)) return 0;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  return whI == EVIDF_INF_RATE && wh0 == EVID0_REGULAR && getDose(ind, raw) > 0;
+  return whI == EVIDF_INF_RATE && isFixedRateRereadStart(rx, wh0) && getDose(ind, raw) > 0;
 }
 
 // Once the fixed-rate infusion start at sorted position i has run, reads its
-// f() again with the dose counted, as a bolus or fixed-duration infusion reads
-// it (rxode2#2508), and moves its stop to the start's time plus F*duration.
-// Returns 1 when the stop moved (re-sort needed).
+// f() again with the dose counted and the state yp, as a bolus or fixed-duration
+// infusion reads it (rxode2#2508, rxode2#2890), and moves its stop to the
+// start's time plus F*duration.  Returns 1 when the stop moved (re-sort needed).
 static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_ind *ind,
-                                             int i) {
+                                             double *yp, int i) {
   if (!(rx->needSort & needSortF) || i < 0 || i >= ind->n_all_times) return 0;
   int startRaw = ind->ix[i];
-  if (!isRegularFixedRateStart(ind, startRaw)) return 0;
+  if (!isRereadFixedRateStart(rx, ind, startRaw)) return 0;
   rx_solving_options *op = &op_global;
   int savedIdx = ind->idx;
   int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
@@ -3306,7 +3308,10 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
     if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
     int infEidx = getDoseNumberFromIndex(ind, raw);
     if (infEidx < 0) break;
-    double t = ind->timeThread[startRaw] + getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, 0);
+    // a pushed dose's f() that reads no state may be NA (its duration is kept)
+    int naOk = startRaw >= ind->n_all_times_orig && !(rx->needSort & needSortFState);
+    double t = ind->timeThread[startRaw] +
+      getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, yp, naOk);
     if (!ISNA(t) && t != ind->timeThread[raw]) {
       ind->timeThread[raw] = t;
       changed = 1;
@@ -3417,7 +3422,7 @@ static inline int rxRetimeAfterRecord(rx_solve *rx, rx_solving_options_ind *ind,
     ind->mainSorted = 0;
     requeued = 1;
   }
-  if (refreshFixedRateStopAtDose(rx, ind, i)) ind->mainSorted = 0;
+  if (refreshFixedRateStopAtDose(rx, ind, yp, i)) ind->mainSorted = 0;
   if ((rx->needSort & needSortAlag) &&
       refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
     ind->mainSorted = 0;
