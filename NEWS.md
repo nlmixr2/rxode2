@@ -1368,6 +1368,8 @@
   as a second-order `delay()` model once its Jacobian is added) lost the jump
   at a parameter-dependent `delay()` breaking point: its jump-map cache key was
   too long for an environment name (#2572).
+- A chunked `rxSolve(file=)` no longer applies the forward-sensitivity jump at
+  a parameter-dependent `delay()` breaking point twice (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
