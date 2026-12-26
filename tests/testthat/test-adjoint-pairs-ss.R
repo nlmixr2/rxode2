@@ -724,10 +724,16 @@ rxTest({
         }
       }
     }
+    # (the row of this stop is after the observation at 4.71 in the data, and before it with this f())
+    .e$ii <- .e$ss <- 0
+    .e$rate <- c(23.2, rep(0, 5))
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .r <- suppressWarnings(.h$.run(.M, .p3[1, ], .e, fd = TRUE, method = .m, covsInterpolation = "locf"))
+      .expectPairs(.r, 1e-6)
+    }
     # a modeled duration: the row of its stop has the covariates of its dose
     .M <- .h$.mk("dur(central) = exp(0.6 + 0.3*eka - 0.2*ecl)", third = FALSE)
     .e$rate <- c(-2, rep(0, 5))
-    .e$ii <- .e$ss <- 0
     for (.i in c("linear", "locf", "nocb", "midpoint")) {
       for (.m in c("liblsodaadj", "dop853s")) {
         .r <- suppressWarnings(.h$.run(.M, .p3[1, ], .e, fd = TRUE, method = .m, covsInterpolation = .i))

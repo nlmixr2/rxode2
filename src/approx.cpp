@@ -1509,13 +1509,13 @@ static inline rxCovAt rxCovWhereOwnRec(const rxCovCall &c, int pos, bool noValue
   return rxCovAtRec(at, rxCovRow, rec);
 }
 
-// A right-hand side of an adjoint at the stop of a modeled infusion (of the sweep, rxAdjRhsOn, or of the event
-// sensitivities of its solve), whose row has the covariates of its dose: a locf or midpoint one has the value it has
-// in the steps before the stop.  Returns a time inside those (t: the call is not such a one)
+// A right-hand side of an adjoint at the stop of an infusion (of the sweep, rxAdjRhsOn, or of the event sensitivities of
+// its solve), whose row has the covariates of its dose, or those of the row before it in the data: a locf or midpoint
+// one has the value it has in the steps before the stop.  Returns a time inside those (t: the call is not such a one)
 static inline double rxAdjStopCovTime(double t, int is_locf, int i, rx_solving_options_ind *ind,
                                       rx_solving_options *op) {
   const bool rhs = rxAdjRhsOn > 0 || (rxAdjRhsOn == 0 && op->adjoint && ind->_rxFlag == 1);
-  if (!rhs || (is_locf != 1 && is_locf != 3) || !rxModelStopRec(ind, i) || !rxIsNA(ind->ssTime) ||
+  if (!rhs || (is_locf != 1 && is_locf != 3) || !rxStopRec(ind, i) || !rxIsNA(ind->ssTime) ||
       !isSameTime(t, rxRecMatchTime(ind, i))) return t;
   int j = i - 1;
   while (j >= 0 && isSameTime(t, rxRecMatchTime(ind, j))) --j;
