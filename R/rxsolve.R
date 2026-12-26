@@ -3891,7 +3891,8 @@ rxSolveCacheEnv$.order <- character()
 #' The derivatives come out of symengine with every intermediate variable
 #' substituted, so entries repeat long texts and the C compiler's time grows
 #' much faster than the model.  rxOptExpr() reads the entries as ordinary
-#' assignments; its temporaries are renamed so they cannot meet the model's.
+#' assignments; its temporaries are renamed so they cannot meet the model's
+#' (they stay `rx_expr_...`: with `nonmem = TRUE` those keep the solver's time).
 #'
 #' @param df `df()/dy()` lines
 #' @param code text of the model the lines are appended to
@@ -3908,7 +3909,7 @@ rxSolveCacheEnv$.order <- character()
   }
   .text <- paste0(.base, "Line", seq_along(df), "=", sub("^[^=]*=", "", df), collapse = "\n")
   .opt <- strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]]
-  .opt <- gsub("\\brx_expr_", paste0(.base, "_"), .opt)
+  .opt <- gsub("\\brx_expr_", paste0("rx_expr_", .base, "_"), .opt)
   .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
   .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
   .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))
