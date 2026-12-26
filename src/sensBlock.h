@@ -7,7 +7,7 @@
 //   - every diagonal block is f_y, the Jacobian of the plain states;
 //   - C_S = d(s_S')/dy; and s_S' reads the block of a part T of S with the coefficient C_{S without T}
 //     (d(s_ab')/d(s_a) = f_yy s_b + f_yb = C_b), once per way of taking T out of S.
-// f_y comes from the model's df()/dy() lines (or the difference below without them), C from one forward
+// f_y comes from the model's df()/dy() lines (or the difference below without them), C from one central
 // difference of dydt() per plain state.  One n x n factorization then solves every block in order.
 //
 // A Rosenbrock method keeps its order only with the exact Jacobian, so it takes C.  An implicit Runge-Kutta
@@ -44,14 +44,14 @@ public:
     return true;
   }
 
-  // f_y and, with `coupling`, C at (t, x); h is the step to be taken.
+  // f_y and, with `coupling`, C at (t, x); h is the step to be taken, f0 is dydt() there when known (or NULL).
   template <class CalcJac, class Dydt>
-  void eval(CalcJac jac, Dydt dydt, int *neq, double t, double h, double *x, bool coupling) {
+  void eval(CalcJac jac, Dydt dydt, int *neq, double t, double h, double *x, const double *f0, bool coupling) {
     if (jac != NULL) {
       std::fill(J.begin(), J.end(), 0.0);
       jac(neq, t, x, J.data(), (unsigned int)N);
     }
-    if (jac == NULL || coupling) diff(dydt, neq, t, h, x, jac == NULL);
+    if (jac == NULL || coupling) diff(dydt, neq, t, h, x, f0, jac == NULL);
   }
 
   // z <- W^{-1} z, W = c (I - s J): lu(v) solves with the plain states' block, scale = c s
@@ -123,28 +123,35 @@ private:
     return s;
   }
 
-  // The columns of the plain states by forward differences.  A state moves by about |h f| over the step, which
-  // the step resolves, so sqrt(eps) of max(|x|, |h f|) is a small change of it in any unit; a state at rest at
+  // The columns of the plain states by central differences: a forward one is good to 1e-8 only, which shows in
+  // the second-order sensitivities at tolerances of 1e-10.  A state moves by about |h f| over the step, which
+  // the step resolves, so cbrt(eps) of max(|x|, |h f|) is a small change of it in any unit; a state at rest at
   // zero takes the size of the largest.
   template <class Dydt>
-  void diff(Dydt dydt, int *neq, double t, double h, const double *x, bool plain) {
-    double *y = &work[0], *f0 = &work[N], *f1 = &work[(size_t)2 * N];
+  void diff(Dydt dydt, int *neq, double t, double h, const double *x, const double *f0, bool plain) {
+    double *y = &work[0], *f1 = &work[N], *f2 = &work[(size_t)2 * N];
+    double *sc = &work[(size_t)3 * N];
     std::copy(x, x + N, y);
-    dydt(neq, t, y, f0);
+    if (f0 == NULL) {
+      dydt(neq, t, y, f1);
+      f0 = f1;
+    }
     double big = 0.0;
-    for (int j = 0; j < n; j++) big = std::max(big, scaleOf(y[j], h * f0[j]));
+    for (int j = 0; j < n; j++) {
+      sc[j] = scaleOf(y[j], h * f0[j]);
+      big = std::max(big, sc[j]);
+    }
     if (big == 0.0) big = 1.0;
     for (int j = 0; j < n; j++) {
-      const double yj = y[j];
-      double sc = scaleOf(yj, h * f0[j]);
-      if (sc < DBL_EPSILON * big) sc = big;
-      volatile double yn = yj + std::sqrt(DBL_EPSILON) * sc;
-      const double d = yn - yj;
-      y[j] = yn;
+      const double yj = y[j], d = std::cbrt(DBL_EPSILON) * (sc[j] < DBL_EPSILON * big ? big : sc[j]);
+      volatile double up = yj + d, dn = yj - d;
+      y[j] = up;
       dydt(neq, t, y, f1);
+      y[j] = dn;
+      dydt(neq, t, y, f2);
       y[j] = yj;
       for (int r = plain ? 0 : n; r < N; r++) {
-        double v = (f1[r] - f0[r]) / d;
+        const double v = (f1[r] - f2[r]) / (up - dn);
         if (r < n) J[(size_t)r * N + j] = v;
         else C[(size_t)r * n + j] = v;
       }

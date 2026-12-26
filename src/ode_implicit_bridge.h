@@ -90,7 +90,7 @@ protected:
     void ode_jac(double *solin, double **Jout) override {
         if (blk_.n > 0) {
             blk_.eval(calc_jac_, dydt_, full_neq_, has_jac_eval_time_ ? jac_eval_time_ : this->t_,
-                      this->dt_, solin, rosenbrock);
+                      this->dt_, solin, NULL, rosenbrock);
             for (int r = 0; r < blk_.n; r++)
                 std::copy(&blk_.J[(size_t)r * blk_.N], &blk_.J[(size_t)r * blk_.N] + blk_.n, Jout[r]);
             return;

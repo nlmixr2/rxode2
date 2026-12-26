@@ -196,7 +196,7 @@ struct rxode2_system_jac_second {
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
     if (blk != NULL) {
-      blk->eval(calc_jac, dydt, neq, t, 0.0, const_cast<double*>(&x[0]), true);
+      blk->eval(calc_jac, dydt, neq, t, 0.0, const_cast<double*>(&x[0]), NULL, true);
       blk->expand(&jacobi.data()[0]);
       return;
     }

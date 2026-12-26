@@ -81,7 +81,7 @@ public:
     m_blk = jacobi_func.blk;
     if (m_blk != NULL) {
       m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t, dt,
-                  const_cast<double*>(&x[0]), true);
+                  const_cast<double*>(&x[0]), &m_dxdt[0], true);
       for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
     } else {
       jacobi_func(x, m_jac, t, m_dfdt);
