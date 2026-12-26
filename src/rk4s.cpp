@@ -8361,8 +8361,8 @@ static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step 
 struct rksStepSys {
   t_dydt dydt; int *neq; int nAll; rxAdjComp *comp; const rx_solving_options_ind *ind;
   int size() const { return nAll + (comp != NULL ? comp->n : 0); }
-  void operator()(double t, double *z, double *dz) const {
-    if (comp != NULL) comp->rhs(t, z, z + nAll, dz + nAll);
+  void operator()(double t, double *z, double *dz, int stage) const {
+    if (comp != NULL) { comp->rhs(t, z, z + nAll, dz + nAll); comp->takeStage(stage); }
     dydt(neq, t, z, dz);   // (last: what the model leaves in the subject is the right-hand side's)
   }
   // the scaled error of the step y -> yhigh: of the states, and of the sensitivity
@@ -8396,7 +8396,8 @@ struct rksStepSys {
     for (int m = from; m < from + n; ++m) {
       const double sk = scale(fmax(fabs(y[m]), fabs(yhigh[m])));
       const double r5 = (yhigh[m] - ylow[m]) / sk;
-      const double r3 = (yhigh[m] - y[m] - dt * (DOP853_BHH[0] * k1[m] + DOP853_BHH[1] * k9[m] + DOP853_BHH[2] * k12[m])) / sk;
+      const double inc3 = DOP853_BHH[0] * k1[m] + DOP853_BHH[1] * k9[m] + DOP853_BHH[2] * k12[m];
+      const double r3 = (yhigh[m] - y[m] - dt * inc3) / sk;
       e5 += r5 * r5; e3 += r3 * r3;
     }
     const double deno = (e5 + 0.01 * e3) * n;
@@ -8404,11 +8405,9 @@ struct rksStepSys {
   }
 };
 
-// One trial step of an adaptive embedded pair: compute all stages a_i (into
-// `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
-// solutions, and return the scaled error norm.  Does NOT advance y.
-// out = y + dt sum_j c[j] k_j, j < nj: two terms per pass, in the order (and with the rounding) of one term after another
-static inline void rksAddTerms(const double *c, int nj, double dt, int N, const double *y, const double *k, double *out) {
+// out = y + dt sum_j c[j] k_j, j < nj: two terms per pass, with the rounding of one term after another
+static inline void rksAddTerms(const double *c, int nj, double dt, int N, const double *y, const double *k,
+                               double *out) {
   const double *in = y;
   int held = -1;
   for (int j = 0; j < nj; ++j) {
@@ -8418,9 +8417,14 @@ static inline void rksAddTerms(const double *c, int nj, double dt, int N, const 
     for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m] + b * q[m];
     in = out; held = -1;
   }
-  if (held >= 0) { const double a = dt * c[held], *p = k + (size_t)held * N; for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m]; }
-  else if (in == y) for (int m = 0; m < N; ++m) out[m] = y[m];
+  if (held >= 0) {
+    const double a = dt * c[held], *p = k + (size_t)held * N;
+    for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m];
+  } else if (in == y) for (int m = 0; m < N; ++m) out[m] = y[m];
 }
+// One trial step of an adaptive embedded pair: compute all stages a_i (into
+// `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
+// solutions, and return the scaled error norm.  Does NOT advance y.
 static inline double rks_try_step(const rksStepSys &sys, const rksTableau &T,
                                   double t, double dt, const double *y, double *stages,
                                   double *kbuf, double *yhigh, double *ylow,
@@ -8431,8 +8435,7 @@ static inline double rks_try_step(const rksStepSys &sys, const rksTableau &T,
     if (i == 0) for (int m = 0; m < N; ++m) ai[m] = y[m];
     if (i == 0 && k0Ready) continue;   // kbuf[0] already holds f(t, y) (c[0] = 0)
     rksAddTerms(T.A + i * s, i, dt, N, y, kbuf, ai);
-    sys(rksStageT(T, sys.ind, t, T.c[i], dt), ai, kbuf + i * N);
-    if (sys.comp != NULL) sys.comp->takeStage(i);
+    sys(rksStageT(T, sys.ind, t, T.c[i], dt), ai, kbuf + i * N, i);
   }
   rksAddTerms(T.b, s, dt, N, y, kbuf, yhigh);
   rksAddTerms(T.bhat, s, dt, N, y, kbuf, ylow);
@@ -8548,6 +8551,19 @@ static inline double rksHermiteErr(rx_solving_options_ind *ind, rx_solving_optio
   }
   return cnt ? sqrt(e / cnt) : 0.0;
 }
+// the companion's values at the s stages of an accepted step, for the reversal
+static inline void rksStageValues(const rxAdjComp *comp, int s, std::vector<double> &jv) {
+  if (comp == NULL || comp->nJ == 0) return;
+  jv.insert(jv.end(), comp->jv.begin(), comp->jv.begin() + (size_t)s * comp->nJ);
+}
+static inline void rksKeepStep(double h) { if (rk4sKeep != NULL) rk4sKeep->solved(h); }
+// The first step of an interval: a recorded solve goes on with the step the previous interval ended on, as the plain
+// solvers do (from span / 100 on every interval would climb back)
+static inline double rksKeptFirst(const rxAdjComp *comp, double dt, double span, rx_solving_options_ind *ind,
+                                  rx_solving_options *op, t_dydt dydt, int *neq, int nAll, double t, double *y) {
+  if (comp == NULL || rk4sKeep == NULL || op->H0 > 0) return dt;
+  return fmin(rk4sKeep->first(dt, op, ind, neq, nAll, dydt, t, y), span);
+}
 
 static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op,
                                          t_dydt dydt, int *neq, const rksTableau &T,
@@ -8562,10 +8578,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   double t = xp; int sign = (xout > xp) ? 1 : -1;
   double span = fabs(xout - xp); if (span == 0.0) return;
   double dt = op->H0 > 0 ? op->H0 : span / 100.0; if (dt <= 0.0) dt = span / 100.0;
-  // a recorded solve goes on with the step the previous interval ended on, as the plain solvers do: from span / 100 on
-  // every interval would climb back
-  rxStepKeeper *keep = comp != NULL ? rk4sKeep : NULL;
-  if (keep != NULL && !(op->H0 > 0)) dt = fmin(keep->first(dt, op, ind, neq, nAll, dydt, t, y0), span);
+  dt = rksKeptFirst(comp, dt, span, ind, op, dydt, neq, nAll, t, y0);
   double hNext = 0.0;
   dt = sign * dt;
   const double MAGIC = 0.7071067811865476e-300, STABSAFE = 0.85;
@@ -8613,8 +8626,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         // f(t, yp) (stage 0 of every trial from yp), then rho at yp, then the cap
         if (!k0Ready) {
           for (int m = 0; m < N; ++m) stages[m] = yp[m];
-          sys(rksStageT(T, ind, t, 0.0, dt), stages, kbuf); k0Ready = true;
-          if (comp != NULL) comp->takeStage(0);
+          sys(rksStageT(T, ind, t, 0.0, dt), stages, kbuf, 0); k0Ready = true;
         }
         if (!haveRho && (rho <= 0.0 || sinceEst >= 16 || fabs(dt) * rho > 0.04 * hcapA)) {
           double ang = 90.0;
@@ -8642,7 +8654,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
       if (rec) {
         for (int i = 0; i < s; ++i) rec->a.insert(rec->a.end(), stages + i * N, stages + i * N + nRec);
         rec->t0.push_back(t); rec->h.push_back(dt);
-        if (comp != NULL && comp->nJ > 0) rec->jv.insert(rec->jv.end(), comp->jv.begin(), comp->jv.begin() + (size_t)s * comp->nJ);
+        rksStageValues(comp, s, rec->jv);
       }
       rk4s_hist_push(ind, op, dydt, neq, nAll, t, dt, yp, yhigh);
       for (int m = 0; m < N; ++m) yp[m] = yhigh[m];
@@ -8655,7 +8667,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     }
   }
   if (comp == NULL) return;
-  if (keep != NULL) keep->solved(hNext);
+  rksKeepStep(hNext);
   std::copy(yp, yp + nAll, y0);
   std::copy(yp + nAll, yp + N, comp->d.begin());
 }
