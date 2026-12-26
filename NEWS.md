@@ -1853,6 +1853,9 @@
 
 ### Solving
 
+- At an `evid = 3` reset the output lhs kept the last dose time in `tlast()`
+  (and so `tad()`), where the right-hand side reset it to `NA`; the lhs now
+  clears its dose history at a reset too (#2618).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,

@@ -437,6 +437,16 @@ static inline int rxDfWalkOutRow(rxDfWalkState *w, int evid) {
   return w->evid0 == 1 && evid == 0;
 }
 
+// Record time and dose/reset bookkeeping for record i; returns the record time
+static inline double rxDfWalkStartRec(rxDfWalkState *w, rx_solving_options_ind *ind,
+                                      int i, int evid) {
+  double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
+  if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
+  // a reset clears the dose history as handleEvid3() does (#2618)
+  if (evid == 3 && !w->countOnly) resetDoseTracking(ind, w->rx->op);
+  return curT;
+}
+
 // Walk record position i (time order) of the subject; positions must be
 // walked in order from 0.  Returns RXDF_SKIP, RXDF_LHS, RXDF_ROW or RXDF_KNOT
 // (or RXDF_BAD) and fills out[0..RXDF_OUT_N-1].  The caller calls calc_lhs()
@@ -450,8 +460,7 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   int evid = getEvid(ind, ind->ix[i]);
   w->evidPrev = evid;
   if (evid == 9) return RXDF_SKIP;
-  double curT = w->countOnly ? NA_REAL : getTime_(ind->ix[i], ind);
-  if (evid != 8 && isDose(evid) && !w->countOnly) rxDfWalkDoseStart(w, evid, &curT);
+  double curT = rxDfWalkStartRec(w, ind, i, evid);
   out[RXDF_OUT_LHS_TIME] = curT;
   if (evid == 8) {
     out[RXDF_OUT_NEWIND] = 1;
