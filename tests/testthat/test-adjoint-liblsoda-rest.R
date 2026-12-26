@@ -116,6 +116,58 @@ rxTest({
     }
   })
 
+  # a rest that ends within the segment, or is not quite one, hides from the
+  # error control as well as one over the whole segment
+  .turn <- "R(0) <- 10*(1 + off)\nd/dt(R) <- kin - kout*(%s)*R"
+  .rest <- function(txt, e, p, tol, ...) {
+    .ref <- .adjFd(txt, e, p, ...)
+    .a <- .solve(txt, e, p, tol, ...)
+    for (.n in names(.ref)) {
+      expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / max(abs(.ref[[.n]])), 1e3 * tol, label = paste(txt, .n))
+    }
+  }
+
+  test_that("a turnover state at its baseline until a covariate or a switch in time moves it", {
+    .e <- data.frame(time = c(0, 1, 2.5, 6, 12, 18, 30), evid = 0, CR = rep(c(1, 0.7), c(5, 2)))
+    .p <- c(kin = 5, kout = 0.5, off = 0)
+    for (.tol in c(1e-6, 1e-8)) {
+      .rest(sprintf(.turn, "CR"), .e, .p, .tol, covsInterpolation = "locf")
+      .rest(sprintf(.turn, "1 - 0.3*(t > 13)"), .e, .p, .tol)
+    }
+  })
+
+  test_that("a turnover state a little off its baseline", {
+    for (.off in 10^-c(2, 4, 6, 8)) {
+      .rest(sprintf(.turn, "1"), et(.t), c(kin = 5, kout = 0.5, off = .off), 1e-8)
+    }
+  })
+
+  test_that("an infusion of exactly ii at steady state until a covariate changes", {
+    .txt <- "cl <- exp(tcl)*CR\nv <- exp(tv)\nd/dt(cent) <- -cl/v*cent\nf(cent) <- exp(tf)"
+    .e <- data.frame(
+      time = c(0, 6, 12, 20, 30),
+      evid = c(1, 0, 0, 0, 0),
+      amt = c(240, 0, 0, 0, 0),
+      rate = c(10, 0, 0, 0, 0),
+      ii = c(24, 0, 0, 0, 0),
+      ss = c(1, 0, 0, 0, 0),
+      cmt = 1,
+      CR = c(1, 1, 1, 0.8, 0.8)
+    )
+    for (.cov in c("locf", "nocb", "linear")) {
+      .rest(.txt, .e, c(tcl = 1, tv = 3, tf = 0), 1e-8, covsInterpolation = .cov)
+    }
+  })
+
+  test_that("a resting state in a subject that is solved with dop853s instead", {
+    # (the fast absorption makes the Adams steps unstable for the adjoint, #3110)
+    .txt <- "d/dt(d) <- -ka*d\nd/dt(c) <- ka*d - 0.1*c\nR(0) <- 10\nd/dt(R) <- kin - kout*R"
+    .e <- et(amt = 320, cmt = "d", ii = 6, addl = 1) |> et(.t)
+    .p <- c(ka = 2000, kin = 5, kout = 0.5)
+    expect_warning(.a <- .solve(.txt, .e, .p, 1e-8), "with dop853s")
+    expect_equal(.a$rx__sens_R_BY_kin__, (1 - exp(-0.5 * .t)) / 0.5, tolerance = 1e-6)
+  })
+
   test_that("the seeded adjoint is accurate for a resting state", {
     .e <- et(amt = 100, cmt = "cent") |> et(.t)
     .r <- rxSolveAdjointSeeded(

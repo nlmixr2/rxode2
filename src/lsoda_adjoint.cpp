@@ -493,11 +493,12 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
 }
 
 // ---- states at rest --------------------------------------------------------------
-// The error test sees a state's own changes only: at an equilibrium (a dose with f() = 0, a baseline) every step and
-// order passes, and the reversal of those steps is not accurate for the state's sensitivities.  A subject with such a
-// state is solved again; in each segment where a state rests, a second lsoda context integrates (y, d), d the
-// difference between the solution from a slightly displaced start and y, so that d (to first order the propagation of
-// a sensitivity) has a say in step, order and method.  y itself follows the same step formula as before.
+// The error test sees a state's own changes only: at or near an equilibrium (a dose with f() = 0, a baseline, a steady
+// state until a covariate changes) every step and order passes, and the reversal of those steps is not accurate for the
+// state's sensitivities.  A subject with such a state is solved again; in each segment where a state rests, a second
+// lsoda context integrates (y, d), d the difference between the solution from a slightly displaced start and y, so that
+// d (to first order the propagation of a sensitivity) has a say in step, order and method.  y itself follows the same
+// step formula as before.
 struct lsAdjProbe {
   std::vector<std::vector<int> > rest;      // per segment, in the order they open: its resting states
   std::vector<double> lip;                  // per segment: the largest |J_cc| (the Adams steps' stability)
@@ -585,28 +586,34 @@ extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, d
   return 1;
 }
 
-// The resting states of each segment that a sensitivity can reach: a state whose recorded changes stay within its
-// relative tolerance while the right-hand side would answer a displacement of it.  live: the states with a nonzero
-// sensitivity so far, from the initial conditions, dose records, F_p and, through J, from each other.
+// Whether the steps of segment S are too long for a displacement of state c, which decays at the rate r, while c
+// itself says nothing about it: it has moved by less than 1 / few of what the displacement would have.  The error of
+// a step of order q for the displacement, exp(-r t) (r h)^(q + 1) / (q + 1), is compared with few times the tolerance
+static bool lsAdjRestBlind(const lsAdjRec &ST, const lsAdjSeg &S, int c, double r, double rtol) {
+  const double few = 100.0, top = fabs(S.y0[c]) / few;
+  for (size_t k = S.stepBegin; r > 0.0 && k < S.stepEnd; ++k) {
+    const lsAdjStep &st = ST[k];
+    const double dy = fabs(st.y[c] - S.y0[c]), u = r * fabs(st.tn - S.t0), x = r * fabs(st.h);
+    if (dy > top) return false;
+    if (dy <= top * std::min(u, 1.0) && exp(x - u) * pow(x, st.nq + 1) / (st.nq + 1) > few * rtol) return true;
+  }
+  return false;
+}
+
+// The states of each segment that a sensitivity can reach and whose rest leaves its steps unchecked (lsAdjRestBlind(),
+// at the rate at which the right-hand side answers a displacement; the rest may end within the segment).  live: the
+// states with a nonzero sensitivity so far, from the initial conditions, dose records, F_p and, through J, each other.
 template <class EV, class EN>
 static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, int np, const double *rtol,
                           const double *dx0, EV evalJ, EN enter, lsAdjProbe &P) {
   const std::vector<lsAdjSeg> &SG = T.A->segs;
   const lsAdjRec ST{*T.R, (size_t)nBase, lsAdjElcoTab()};
-  size_t nSeg = 0;   // the segments up to the last one with a still state
   rxMemAssign(adjointSweep, P.rest, SG.size(), std::vector<int>());
   rxMemAssign(adjointSweep, P.lip, SG.size(), 0.0);
-  for (size_t sg = 0; sg < SG.size(); ++sg) {
-    const lsAdjSeg &S = SG[sg];
-    for (int c = 0; c < nBase && S.stepBegin < S.stepEnd; ++c) {
-      bool still = true;
-      const double y0 = S.y0[c], tol = rtol[c] * fabs(y0);
-      for (size_t k = S.stepBegin; still && k < S.stepEnd; ++k) still = fabs(ST[k].y[c] - y0) <= tol;
-      if (still) { P.rest[sg].push_back(c); nSeg = sg + 1; }
-    }
-  }
-  if (nSeg == 0) return;
-  auto jacMax = [&](size_t sg, std::vector<double> &J, std::vector<char> *live) {   // |J| at the segment's start and end
+  std::vector<char> live((size_t)nBase, 0);
+  for (int q = 0; dx0 != NULL && q < nBase * np; ++q) if (dx0[q] != 0.0) live[(size_t)(q / np)] = 1;
+  std::vector<double> J((size_t)nBase * nBase);
+  auto jacMax = [&](size_t sg) {   // |J| at the segment's start and end
     const lsAdjSeg &S = SG[sg];
     const lsAdjStep &L = ST[S.stepEnd - 1];
     enter((int)sg);
@@ -615,13 +622,10 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
       const double *fx, *fp;
       evalJ(e ? L.tn : S.t0, e ? L.y.data() : S.y0.data(), &fx, &fp);
       for (size_t q = 0; q < J.size(); ++q) J[q] = std::max(J[q], fabs(fx[q]));
-      for (int q = 0; live != NULL && q < nBase * np; ++q) if (fp[q] != 0.0) (*live)[(size_t)(q / np)] = 1;
+      for (int q = 0; q < nBase * np; ++q) if (fp[q] != 0.0) live[(size_t)(q / np)] = 1;
     }
     for (int c = 0; c < nBase; ++c) P.lip[sg] = std::max(P.lip[sg], J[(size_t)c * nBase + c]);
   };
-  std::vector<char> live((size_t)nBase, 0);
-  for (int q = 0; dx0 != NULL && q < nBase * np; ++q) if (dx0[q] != 0.0) live[(size_t)(q / np)] = 1;
-  std::vector<double> J((size_t)nBase * nBase);
   auto dosed = [&](int raw) {   // a dose record (raw < 0: one the model pushed)
     const int ev = getEvid(ind, raw);
     if (isObs(ev) || !isDose(ev)) return;
@@ -632,7 +636,7 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     if (R_FINITE(a)) P.doseMax = std::max(P.doseMax, a);
   };
   double upTo = R_NegInf;
-  for (size_t sg = 0; sg < nSeg; ++sg) {
+  for (size_t sg = 0; sg < SG.size(); ++sg) {
     const lsAdjSeg &S = SG[sg];
     // (data whose time restarts at a reset: every dose counts from there on)
     const double tEnd = sg > 0 && S.t0 < SG[sg - 1].t0 ? R_PosInf : std::max(upTo, S.t0 + 1e-8);
@@ -646,23 +650,19 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     }
     upTo = tEnd;
     if (S.stepBegin >= S.stepEnd) continue;
-    jacMax(sg, J, &live);
-    const double span = fabs(ST[S.stepEnd - 1].tn - S.t0);
+    jacMax(sg);
     for (bool more = true; more;) {
       more = false;
       for (int i = 0; i < nBase; ++i) for (int j = 0; j < nBase && !live[i]; ++j)
         if (live[j] && J[(size_t)i * nBase + j] != 0.0) { live[i] = 1; more = true; }
     }
-    std::vector<int> &R = P.rest[sg];
-    R.erase(std::remove_if(R.begin(), R.end(), [&](int c) {
+    for (int c = 0; c < nBase; ++c) {
       double r = 0.0;   // the response to a displacement of c
       for (int i = 0; i < nBase; ++i) r = std::max(r, J[(size_t)i * nBase + c]);
-      return !live[c] || !(r * span > 1e-3);
-    }), R.end());
-    P.found = P.found || !R.empty();
+      if (live[c] && lsAdjRestBlind(ST, S, c, r, rtol[c])) P.rest[sg].push_back(c);
+    }
+    P.found = P.found || !P.rest[sg].empty();
   }
-  for (size_t sg = nSeg; P.found && sg < SG.size(); ++sg)
-    if (SG[sg].stepBegin < SG[sg].stepEnd) jacMax(sg, J, NULL);
 }
 
 // ---- stability of the transpose -------------------------------------------------
