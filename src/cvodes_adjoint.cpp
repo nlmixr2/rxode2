@@ -374,6 +374,29 @@ static int cvB_bwdTo(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
 }
 
 // Solve one subject: forward primal + record history, then backward per (obs, k).
+// The factor of a multiply just applied at t (among the events ev from n0 on), as the solve read it: with this record
+// in the dose history.  fm: the right-hand side before a replace (factor 0) or multiply, times it (NULL: not kept)
+template <class Ev> static void cvMultFactor(rx_solving_options_ind *ind, std::vector<Ev> &ev, size_t n0, double *fm,
+                                             double t, double *y) {
+  for (size_t e = n0; e < ev.size(); ++e) {
+    Ev &E = ev[e];
+    if (E.type != 5 && E.type != 6) continue;
+    if (E.type == 6) E.factor = getAmt(ind, ind->id, E.cmt, E.raw, t, y);
+    if (fm != NULL) fm[E.cmt] *= E.factor;
+  }
+}
+// abs and cvodesadj reverse no jump of the eta tangents: refuse (and say so) a subject whose tangents move
+static bool rxAdjTanRefused(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, int sensOff) {
+  const char *why = rxAdjTanNone(op, ind, nBase, np);
+  if (why != NULL) rk4sRefuse(op, ind, nBase, np, sensOff, why);
+  return why != NULL;
+}
+// no backward sweep after a failed forward solve (0) or a refused subject (1); -1: sweep
+static int rxCvAdjStop(int badSolve, rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np,
+                       int sensOff) {
+  if (badSolve) return 0;
+  return rxAdjTanRefused(op, ind, nBase, np, sensOff) ? 1 : -1;
+}
 static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                                  rx_solving_options_ind *ind, int *neq, int istate0,
                                  t_dydt c_dydt, t_update_inis u_inis, SUNContext sunctx) {
@@ -450,13 +473,14 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F,
   // or a replace's or multiply's value before F; pre: a multiply's y[cmt]-.
   // w: a type 7's window in infusRec.
-  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1; };
+  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; int w = -1;
+    int rec = -1; };   // (its raw record)
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
   // state jumps (bolus, replace, multiply) for the dose jump of a
   // parameter-dependent delay
-  // lag: a bolus whose modeled alag() also moves its arrival
+  // lag: a dose whose modeled alag() also moves its arrival
   struct cvJump { double t; int cmt; double dy; int seq; bool lag; };
   std::vector<cvJump> jumpRec;
   bool recJumps = op->hasDelay && op->adjDtauOff >= 0;
@@ -507,7 +531,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     for (int q = 0; q < nBase; ++q) A[q] = yNow[q];
     calc_lhs(cSub, t, A, ind->lhs);
     double *b = &infBlk[W.blk];
-    if (op->adjDrateOff >= 0) std::copy_n(&ind->lhs[op->adjDrateOff + W.cmt * np], np, b);
+    if (op->adjDrateOff >= 0) std::copy_n(rxAdjDrateRow(op, ind->lhs, nBase, np, W.cmt, W.isDur), np, b);
     if (op->adjDfOff >= 0) std::copy_n(&ind->lhs[op->adjDfOff + W.cmt * np], np, b + np);
   };
   auto offRefused = [&](int c, double t, const double *yNow) {
@@ -609,6 +633,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     if (!localBadSolve) {
       ind->idx = i;
       ++seq;
+      const size_t _ev0 = evJumps.size();
       int _yOff = -1;   // evY slot to fill with this record's post-jump primal
       int _dfOff = -1;  // evY slot for an alag bolus's F(y+)-F(y-)
       double _tEv = xout;
@@ -636,7 +661,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal
               double _raw = getDoseIndex(ind, ind->idx);
-              double _a = (_whI == EVIDF_MULT) ? getAmt(ind, ind->id, _cmt, _raw, xout, yp) : 0.0;
               if (op->adjDfOff >= 0 || op->adjDlagOff >= 0) {
                 _yOff = (int)evY.size();
                 rxAdjResize(evY, evY.size() + (op->adjDlagOff >= 0 ? 2 : 1) * nBase);
@@ -645,9 +669,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                 _dfOff = _yOff + nBase;
                 cvB_rhs(&fu, xout, yp, fu.DADT.data());
                 std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
-                evY[_dfOff + _cmt] *= _a;
               }
-              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, _a, seq, _yOff, _raw, yp[_cmt]});
+              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, 0.0, seq, _yOff, _raw, yp[_cmt], -1,
+                                 ind->ix[i]});
             } else if (_whI == 0 && _wh0 != EVID0_PHANTOM && bolusDuals) {   // a phantom dose is not applied
               // additive bolus: record the (lagged) dose time and raw amount so the
               // backward can add the modeled-F dual mu += amt*dF/dtheta*lambda_c and
@@ -656,7 +680,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               rxAdjResize(evY, evY.size() + 2 * nBase);
               cvB_rhs(&fu, xout, yp, fu.DADT.data());   // F(y-), differenced below
               std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
-              evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff});
+              evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff, 0.0, 0.0, -1, ind->ix[i]});
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
               // F*amt (amt, and durMult for dur()) is re-read with R after handleEvid1;
               // a copy over its source's window keeps this read of its own f()
@@ -708,8 +732,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         for (int c = 0; c < nBase; ++c)
           if (yp[c] != yPre[c])
             jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq,
-                               _whI == 0 && c == _cmt && op->adjDlagOff >= 0});
+                               !_rxIsInfusionFlg(_whI) && c == _cmt && op->adjDlagOff >= 0});
       }
+      cvMultFactor(ind, evJumps, _ev0, _dfOff < 0 ? NULL : &evY[_dfOff], xout, yp);
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
@@ -728,7 +753,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
         if (_dR != 0.0 && op->adjDlagOff >= 0) {
           if (_yOff < 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
-          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff});
+          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff, 0.0, 0.0, -1, ind->ix[i]});
         }
         if (_dR != 0.0 && op->adjDfOff >= 0 && (_lagRateWhI == EVIDF_INF_RATE || _lagRateWhI == EVIDF_INF_DUR)) {
           // fixed rate/dur: F scales a fixed-dur rate and stretches a fixed-rate window
@@ -784,7 +809,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   N_VDestroy(y);
 
   // ================= backward sweep -> rx__sens_* output slots =================
-  if (localBadSolve) return 0;
+  const int stop = rxCvAdjStop(localBadSolve, op, ind, nBase, np, sensOff);
+  if (stop >= 0) return stop;
   int nAug = nBase + np;
   cvBwdUser bu;
   bu.hist = &hist; bu.cSub = cSub; bu.nBase = nBase; bu.np = np; bu.eff = eff;
@@ -794,6 +820,10 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // an event's terms read the model with the record state just after it
   auto cxEv = [&](const cvEvent &ev) {
     cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
+  };
+  auto lhsAt = [&](const cvEvent &ev, double t, double *A) {   // the blocks of the modifiers, for its record
+    const rxDoseReadAt rd(ind, getSortedPosition(ind, ev.rec));
+    calc_lhs(cSub, t, A, ind->lhs);
   };
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);
   // a record whose landing time moves with a modeled alag() of c:
@@ -854,7 +884,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   }
 
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, t0, eff, nBase, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   // The backward from observation oi for nk starting costates: seedOf(k, lam) fills the costate of the
   // observed state (e_k, or a seed callback's covector), put(k, g) takes its gradient (np).  false: the
@@ -865,7 +895,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     // A reset processed before the observation zeroes the costate (dy_k(ti)/dp
     // depends only on the post-reset window), so the sweep only needs to reach
     // the most recent such reset; below tReset the costate is 0 and mu is frozen.
-    double tStop = t0; int stopSeq = 0;
+    double tStop = t0; int stopSeq = 0, nReset = 0;   // nReset: that reset's number (0: the start)
+    for (size_t r = 0; r < resetT.size(); ++r) if (resetSeq[r] < si) nReset = (int)r + 1;
+    const double *dx0R = rk4sIniBlock(dx0P, nReset, nBase, np);
     for (size_t r = 0; r < resetT.size(); ++r)
       if (resetSeq[r] < si && resetSeq[r] > stopSeq) {
         tStop = resetT[r]; stopSeq = resetSeq[r];
@@ -931,7 +963,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
             for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
             for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-            calc_lhs(cSub, (double)te, A, ind->lhs);
+            lhsAt(ev, (double)te, A);
             if (op->adjDfOff >= 0) {
               const double *dFp = &ind->lhs[op->adjDfOff];
               double sc = (ty == 6 ? ev.pre : 1.0) * ev.raw * NV_Ith_S(B, c);
@@ -950,7 +982,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           else hist.interp((double)te, yq);
           for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
           for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-          calc_lhs(cSub, (double)te, A, ind->lhs);
+          lhsAt(ev, (double)te, A);
           if (op->adjDfOff >= 0) {                                     // mu += amt*dF/dtheta*lambda_c
             const double *dFp = &ind->lhs[op->adjDfOff];
             double lc = NV_Ith_S(B, c);
@@ -965,7 +997,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           else hist.interp((double)te, yq);
           for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
           for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
-          calc_lhs(cSub, (double)te, A, ind->lhs);
+          lhsAt(ev, (double)te, A);
           const double *dlag = &ind->lhs[op->adjDlagOff];
           double fac = evJumps[segEv[s]].factor, lc = NV_Ith_S(B, c);
           for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -fac * dlag[c * np + p] * lc;
@@ -992,7 +1024,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       // tStop is t0 or a reset; either way the state there is the initial condition
       for (int p = 0; p < np; ++p) {
         double ini = 0.0;
-        if (dx0P) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0P[q * np + p];
+        if (dx0R) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0R[q * np + p];
         gV[p] = NV_Ith_S(B, nBase + p) + ini;
       }
       // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,

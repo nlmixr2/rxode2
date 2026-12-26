@@ -56,7 +56,9 @@ struct rk4sAdjSt {
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
   // over (base states, h2Nh parameters); h2Dep: a dosing modifier reads one of those parameters
-  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate, dx0)
+  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate,
+  // dx0; 4: the time
+  // rows, flat, .rxAdjointTimeRows())
   std::vector<int> jacVal, h2;
   int h2Nb = 0, h2Nh = 0, h2NOut = 0, h2Dep = 0;
   bool on = false;      // slot copy in use
@@ -901,15 +903,15 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
 // The covers and explicit parameter terms of the K sets' output seeds (nObs x nOut each) at the observations:
 // sum_o seed_o dG_o/d(state, parameter), the companion's output gradients (rk4sSpCover, lsoda_adjoint.cpp).  false when
 // the engine holds no companion.
-extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu);
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu, int fresh);
 static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const std::vector<int> &obsI,
                              const rxAdjVec &tObs, const rxAdjVec &zObs, const rxAdjVec &oseed, int nOut,
                              rxAdjVec &cover, rxAdjVec &exMu) {
   std::fill(exMu.begin(), exMu.begin() + (size_t)K * np, 0.0);
-  for (int k = 0; k < K; ++k)
-    for (int o = 0; o < nObs; ++o) {
+  for (int o = 0; o < nObs; ++o)   // (the companion is evaluated once per observation, for the first set)
+    for (int k = 0; k < K; ++k) {
       if (!rk4sSpCover(obsI[o], tObs[o], &zObs[(size_t)o * neq], &oseed[((size_t)k * nObs + o) * nOut],
-                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np])) return false;
+                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np], k == 0)) return false;
     }
   return true;
 }

@@ -64,6 +64,12 @@ rxTest({
       .oral,
       data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = c(40, 25), evid = 1L))
     ),
+    # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix)
+    stiff = list(
+      txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center\nd/dt(eff) <- 2000*(center/v - eff)",
+      par = function(i) c(ka = 1.5 + 0.03 * i, cl = 2.7 + 0.05 * i, v = 31 + 0.4 * i),
+      data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = 0, evid = 1L))
+    ),
     # (a reset is one of the records the keep declines: the same gradient, solved forward)
     reset = c(
       .oral,
@@ -82,7 +88,7 @@ rxTest({
     .cs <- c("ka", "cl", "v")
     .x <- .rxAdjointExpand(s$txt, .cs, slots = FALSE)
     .m <- rxode2(.x$text)
-    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt"), names(.d))]
+    .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt", "wt"), names(.d))]
     if (is.null(.ev$cmt)) {
       .ev$cmt <- ifelse(is.na(.ev$amt) | .ev$amt == 0, NA, "depot")
     }
@@ -138,6 +144,49 @@ rxTest({
       .rep <- .grad(.S, cores = 2L)
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
       expect_identical(.rep$grad, .ref$grad)
+    }
+  })
+  test_that("a record made at other covariate values, or interpolated otherwise, is not replayed", {
+    .ready()
+    .data <- function(wt) {
+      function() {
+        .d <- .made(function(i) data.frame(time = 0, amt = 100, rate = 0, evid = 1L))()
+        .d$wt <- wt + 5 * sin(.d$time)
+        .d
+      }
+    }
+    .S <- lapply(c(70, 95), function(wt) {
+      .setup(
+        list(
+          txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*(wt/70)*center",
+          data = .data(wt),
+          par = .oral$par
+        ),
+        3L
+      )
+    })
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S[[1]]$m), 202L, PACKAGE = "rxode2")$lay
+    withr::defer({
+      .ctl(1L, 0L, NULL)
+      .ctl(4L, -1L)
+    })
+    .cases <- list(
+      same = list(1L, list(), 1L),
+      values = list(2L, list(), 0L),
+      interpolation = list(1L, list(covsInterpolation = "nocb"), 0L)
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .g <- function() do.call(.grad, c(list(.S[[.c[[1]]]]), .c[[2]]))$grad
+      .ref <- .g()
+      .ctl(0L, 3L)
+      .ctl(1L, 0L, .lay)
+      .inner(.S[[1]])
+      for (.i in 0:2) {
+        .ctl(3L, .i, 1L)
+      }
+      expect_identical(.g(), .ref, info = .nm)
+      expect_identical(vapply(0:2, function(i) .ctl(7L, i), 0L), rep(.c[[3]], 3L), info = .nm)
     }
   })
   test_that("keeping on leaves a linCmt() model's solve alone", {

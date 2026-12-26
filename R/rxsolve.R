@@ -1028,7 +1028,8 @@
 #'   than its record's (an additional dosing item or a dose moved by
 #'   `alag()`) takes the time-varying covariates imputed at its actual
 #'   dosing time (`FALSE`) or keeps the covariates at the record of the
-#'   dose (`TRUE`, as NONMEM does).  By default `FALSE`, or `TRUE` with
+#'   dose (`TRUE`, as NONMEM does); the stop record of a repeated infusion
+#'   has none, like the stop of a dose written as a row.  By default `FALSE`, or `TRUE` with
 #'   `nonmem = TRUE`.  With `FALSE` under `nocb`, an `addl` repeat's
 #'   `alag()` reads the dose record it repeats, which schedules the repeat
 #'   (NONMEM's `ALAG1`), while its `f()`, `dur()` and `rate()` read the
@@ -4421,15 +4422,13 @@ rxSolve.default <- function(
       )
     }
   }
-  # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
-  # a model that reads that history (tad(), tlast(), podo(), ...) with an alag() that depends on a sensitivity
-  # parameter gets wrong sensitivities.
+  # The one-step methods have no term for the dose times that the equations read (tad(), tlast(), podo(), ...) and an
+  # alag() moves.  An alag() that reads the dose history itself is served.
   if (
     .ctl$method >= 200L &&
       !(.ctl$method %in% c(202L, 208L, 221L)) &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
-      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
-      "alag()" %in% .rxAdjointDoseDuals(object)
+      .rxAdjointClockReads(object) &&
+      .rxAdjointHasLagDual(object)
   ) {
     stop(
       "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
@@ -4482,85 +4481,20 @@ rxSolve.default <- function(
           call. = FALSE
         )
       }
-      # Which ss cases carry the steady-state initial-condition sensitivity
-      # (dY_ss/dp) depends on the adjoint driver.  The rk4s framework (explicit
-      # AND the composite/AutoSwitch fill) covers, for both ss==1 and ss==2:
-      # bolus, fixed-rate infusion at any duration (periodic dur<ii and large-
-      # duration dur>ii via a two-phase monodromy; full-interval dur==ii via a
-      # -J^{-1} df/dp linear solve), continuous infusion (rate, amt 0), and
-      # interior ss==1 resets / multiple ss==2 superposition events.
-      # Still guarded (fall back to forward sensitivities): modeled-rate/dur
-      # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
-      # non-composite fill; several ss==1 events in one subject on liblsodaadj;
-      # and the abs / cvodesadj drivers (no ss IC term at all).
+      # The engines of the discrete adjoint reverse one interval of any regimen, an ss = 3 dose (ss = 1 from the current
+      # state) and a constant infusion included; ss = 2 needs an interval.  The abs / cvodesadj drivers have no
+      # steady-state term
+      .evDf$ss[which(.evDf$ss == 3)] <- 1
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
-      .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
-      .durv <- ifelse(.r > 0, .amv / .r, Inf)
-      .cont <- .evDf$ss == 1 & .r > 0 & .amv == 0 # continuous SSINF
-      .stiffCodes <- c(213L, 231L, 232L, 233L, 234L, 235L, 236L, 237L, 238L)
-      .rk4sFw <- !(.ctl$method %in% c(202L, 208L, 221L, .stiffCodes))
-      .rk4sStiff <- .ctl$method %in% .stiffCodes
-      .noComposite <- is.null(.ctl$stiff2) || .ctl$stiff2 == 0L
-      if (.rk4sFw) {
-        # ss==1 bolus, continuous infusion, and any fixed-rate infusion with a
-        # dosing interval -- periodic (dur<ii), full-interval (dur==ii) and
-        # large-duration (dur>ii, overlapping) all reach a periodic/constant
-        # steady state handled by the two-phase monodromy / linear-solve IC term.
-        # ss==2 (superposition) is handled on the non-composite explicit path for
-        # BOLUS doses and ANY fixed-rate infusion with a dosing interval: periodic
-        # (dur<ii) and large-duration (dur>ii) via a two-phase monodromy, and
-        # full-interval (dur==ii) / continuous (amt==0) via a -J^{-1} df/dp linear
-        # solve at the added regimen's constant steady state.
-        # All ss IC terms (monodromy / continuous linear solve / ss2 / interior
-        # ss1) are carried by the explicit backward fill AND the composite
-        # (AutoSwitch) fill (via the shared rk4sSsIc, recorded with the composite's
-        # primary explicit tableau).  Both cover bolus, any fixed-rate infusion
-        # with a dosing interval, and ss=2 superposition.
-        # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
-        # state with a moving period boundary; the explicit and composite fills
-        # carry the extra dR/dp forcing + transversality B terms.
-        # A modeled ss=2 infusion records its own period with the same terms (#2330).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
-      } else if (.ctl$method == 202L) {
-        # liblsodaadj: one ss==1 event per subject (all durations), at the window
-        # start or later.  Bolus and any fixed-rate infusion with an interval reach
-        # a periodic/constant steady state; the multistep driver re-records ONE ss
-        # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
-        # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # (superposition: the costate goes on through the state and picks up the added
-        # regimen's steady-state term) is carried for a bolus, a fixed-rate infusion and a
-        # periodic modeled rate()/dur() infusion; several ss==1 events in one subject stay guarded (below).
-        # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
-        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
-        # refused by the engine)
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
-      } else if (.rk4sStiff) {
-        # pure stiff (Rosenbrock / implicit RK)
-        # The stiff backward fills (radau/ros) carry the same ss IC terms as the
-        # composite via the shared rk4sSsIc (ss period recorded with a fixed
-        # explicit tableau, dop853): bolus, any fixed-rate infusion with an
-        # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # A modeled rate()/dur() ss = 1 or ss = 2 (moving boundary, dR/dp) is carried the same way.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
-      } else {
-        # abs / cvodesadj: none
-        .supported <- rep(FALSE, nrow(.evDf))
-      }
-      # Several ss==1 events in one subject are handled by the rk4s family (each
-      # from its own regimen); liblsodaadj carries one per subject.
+      .supported <- !(.ctl$method %in% c(208L, 221L)) & (.evDf$ss == 1 | (.evDf$ss == 2 & (.r == 0 | .iiv > 0)))
       .idCol <- which(tolower(names(.evDf)) == "id")[1]
       .ssId <- if (is.na(.idCol)) rep(1L, nrow(.evDf)) else .evDf[[.idCol]]
-      .ss1 <- which(.evDf$ss == 1 & .evDf$evid != 0)
-      .multiSs1 <- any(vapply(split(.evDf$time[.ss1], .ssId[.ss1]), function(.t) length(unique(.t)) > 1L, logical(1)))
       # a subject with every record at one time takes no step, so the backward
       # fill never reaches the steady state of its ss dose
       .oneTime <- tapply(.evDf$time, .ssId, function(x) length(unique(x)) == 1L)
       .ssOneTime <- any(.evDf$ss != 0 & .oneTime[as.character(.ssId)], na.rm = TRUE)
-      .badSs <- (.multiSs1 && !(.rk4sFw || .rk4sStiff)) || .ssOneTime || any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
+      .badSs <- .ssOneTime || any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
       if (.badSs) {
         stop(
           "adjoint sensitivities do not yet support this steady-state (ss) ",
@@ -8755,3 +8689,7 @@ rxUiDeparse.rxControl <- function(object, var) {
 .rxDop853PairsMin <- function(n) {
   .Call(`_rxode2_dop853PairsMin`, as.integer(n))
 }
+
+# sortInd() sorts each subject's records by its own times, so a caller that solves a subject again (nlmixr2est) can
+# keep the record order with the states it saves, also after a solve that saw an NA alag()
+.rxSortsAfterNaAlag <- TRUE

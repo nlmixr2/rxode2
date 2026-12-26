@@ -8,6 +8,7 @@
 #include "parQuarters.h"
 
 extern "C" int rxModelTimeDep;
+extern "C" int rxModelClockDep;
 extern "C" int rxDydtForceN(void);
 
 // Whether d/dt() can change with time over [xp, xout]: the model reads time,

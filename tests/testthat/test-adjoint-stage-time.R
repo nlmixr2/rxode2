@@ -97,4 +97,87 @@ rxTest({
       }
     }
   })
+
+  for (.sw in c("(t > 12)", "(t >= 12)")) {
+    test_that(paste("discrete adjoint: the steps at a switch of the right-hand side read their own side,", .sw), {
+      skip_on_cran()
+      .txt <- paste0(
+        "d/dt(depot) = -(exp(lka) + ",
+        .sw,
+        ")*depot\n",
+        "d/dt(central) = (exp(lka) + ",
+        .sw,
+        ")*depot - exp(lcl)/exp(lv)*central"
+      )
+      .p3 <- .p[c("lka", "lcl", "lv")]
+      # dop853 sizes its steps to the switch, which is on a data record
+      .ref <- .adjFd(.txt, .ev, .p3, method = "dop853")
+      .sc <- max(abs(unlist(.ref)))
+      for (.m in c("ros4s", "ros43s", "radauiia5s")) {
+        .a <- rxSolveAdjointRk4(.txt, .ev, params = .p3, calcSens = names(.p3), method = .m, atol = 1e-10, rtol = 1e-10)
+        for (.s in names(.ref)) {
+          expect_lt(max(abs(.a[[.s]] - .ref[[.s]])) / .sc, 1e-6, label = paste(.m, .s))
+        }
+      }
+    })
+  }
+})
+
+rxTest({
+  test_that("dop853s reads the nodes dop853 evaluates at: a switch at a model event time", {
+    skip_on_cran()
+    .txt <- "d/dt(cent) = -exp(lke)*cent\nmtime(m1) = 1.7\nd/dt(ce) = (t > m1)*cent - 0.3*ce"
+    .ev <- et(amt = 100, cmt = "cent") |> et(c(0.93, 2.44, 4.71, 9.1))
+    .r <- rxSolveAdjointRk4(
+      .txt,
+      .ev,
+      params = c(lke = -1),
+      calcSens = "lke",
+      method = "dop853s",
+      atol = 1e-10,
+      rtol = 1e-10
+    )
+    # ce(t) = int_m1^t exp(-0.3 (t - u)) 100 exp(-k u) du
+    .ce <- function(k, t) {
+      ifelse(t > 1.7, 100 * exp(-0.3 * t) * (exp((0.3 - k) * t) - exp((0.3 - k) * 1.7)) / (0.3 - k), 0)
+    }
+    .fd <- (.ce(exp(-1 + 1e-5), .r$time) - .ce(exp(-1 - 1e-5), .r$time)) / 2e-5
+    expect_lt(max(abs(.r$rx__sens_ce_BY_lke__ - .fd)) / max(abs(.fd)), 1e-6)
+  })
+})
+
+rxTest({
+  test_that("ros4s takes ros4's own steps: a stiff lagged bolus, and time that starts at 1000", {
+    skip_on_cran()
+    .grad <- function(txt, ev, p, cs) {
+      rxSolveAdjointRk4(txt, ev, params = p, calcSens = cs, method = "ros4s", atol = 1e-10, rtol = 1e-10)
+    }
+    # fixed steps of 0.01 are long against the fast rate (1.2e4): they gave 2028 for 4.60
+    .txt <- paste0(
+      "d/dt(a) <- -1e4*exp(tka)*a + 1e2*b\n",
+      "d/dt(b) <- 1e4*exp(tka)*a - 1e2*b - exp(tcl)*b/(1 + b/40)\n",
+      "f(a) <- exp(tF)\nalag(a) <- exp(tlag)\n"
+    )
+    .r <- .grad(
+      .txt,
+      et(amt = 100, cmt = "a") |> et(c(0.93, 1.37, 2.44)),
+      c(tka = 0.2, tcl = -1, tF = -0.3, tlag = -0.7),
+      "tlag"
+    )
+    expect_equal(.r$rx__sens_b_BY_tlag__, c(4.598524, 4.497215, 4.227669), tolerance = 1e-5)
+    # the solve starts at time 0: about 1e5 fixed steps before the dose
+    .run <- function(t0) {
+      .grad(
+        "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)*central",
+        et(amt = 100, time = t0, cmt = "depot") |> et(t0 + c(0.5, 2, 8)),
+        c(lka = 0.3, lcl = -2),
+        c("lka", "lcl")
+      )
+    }
+    .late <- .run(1000)
+    .ref <- .run(0)
+    for (.n in c("rx__sens_central_BY_lka__", "rx__sens_central_BY_lcl__")) {
+      expect_equal(.late[[.n]], .ref[[.n]], tolerance = 1e-7, label = .n)
+    }
+  })
 })

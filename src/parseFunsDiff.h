@@ -79,7 +79,7 @@ static inline int setDiffLag(transFunctions *tf, char **v2, int lagNo) {
     addSymbolStr(*v2);
     tb.lag[NV-1] = lagNo;
   } else if (tb.ix >= 0) {
-    tb.lag[tb.ix] = lagNo;
+    if (lagNo != RX_LAG_SLOPE || tb.lag[tb.ix] == 0) tb.lag[tb.ix] = lagNo;
   } else {
     updateSyntaxCol();
     sPrint(&_gbuf, _("'%s()' cannot be applied to '%s'"), tf->v, *v2);
@@ -87,6 +87,36 @@ static inline int setDiffLag(transFunctions *tf, char **v2, int lagNo) {
     return 1;
   }
   return 0;
+}
+
+// rxCovSlope(cov, n): the n-th derivative in time of the covariate as the solve interpolates it (_rxCovSlopeP(), which
+// describes n); written by the adjoint expansion, not by users.  It shares the per-parameter macros of lag()
+static inline int handleFunctionCovSlope(transFunctions *tf) {
+  if (strcmp("rxCovSlope", tf->v)) return 0;
+  int n = NA_INTEGER;
+  if (getFunctionNargs(tf, 3) == 2) {
+    D_ParseNode *npn = d_get_child(tf->pn, 3);
+    char *vn = (char*)rc_dup_str(npn->start_loc.s, npn->end);
+    if (strlen(vn) > 1) n = toInt(vn + 1);
+  }
+  if (n == NA_INTEGER || n < 0) {
+    updateSyntaxCol();
+    trans_syntax_error_report_fn(_("'rxCovSlope(covariate, n)' takes a covariate and an integer"));
+    return 1;
+  }
+  D_ParseNode *xpn = d_get_child(tf->pn, 2);
+  char *v2 = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
+  tb.fn = 0;
+  const int bad = setDiffLag(tf, &v2, RX_LAG_SLOPE);
+  tb.fn = 1;
+  if (bad) return 1;
+  sAppendN(&sb, "rxCovSlope_", 11); sAppendN(&sbDt, "rxCovSlope_", 11);
+  doDot2(&sb, &sbDt, v2);
+  sAppend(&sb, "(%d)", n); sAppend(&sbDt, "(%d)", n);
+  sAppend(&sbt, "rxCovSlope(%s,%d)", v2, n);
+  tf->i[0] = 4;   // (the arguments are written)
+  tf->depth[0] = 1;
+  return 1;
 }
 
 static inline int handleFunctionDiff(transFunctions *tf) {

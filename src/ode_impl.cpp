@@ -233,6 +233,11 @@ void OdeBase::ode_jac_ (double *solin, double **Jout) {
     nJac_++;
 }
 
+// The time at which a step from t0 evaluates its start: just inside the step.  At
+// an mtime() switch t0 the model still takes the branch before it, and the df/dt
+// quotient across the switch is the jump over sqrt(eps).
+static inline double ode_step_start (double t0, double dt) { return std::nextafter(t0, t0 + dt); }
+
 void OdeBase::ode_dfdt_ (double t0, double *solin, const double *f0, double *dfdt, double *work) {
     volatile double t1 = t0 + std::sqrt(DBL_EPSILON)*ode_max2(std::fabs(t0), 1.0);
     double dtd = t1 - t0;
@@ -1211,15 +1216,16 @@ void OdeGRK4A::step_ (double dt) {
     const double gs1 = gam, gs2 = gam + gam21, gs3 = gam + gam31 + gam32,
                  gs4 = gam + gam41 + gam42 + gam43;
 
-    set_jac_eval_time(t0);
+    const double ts = ode_step_start(t0, dt);
+    set_jac_eval_time(ts);
     ode_jac_(sol_, Jac_);
     clear_jac_eval_time();
     prep_jac(Jac_, neq_, dt, p_);
 
-    set_ode_eval_time(t0);
+    set_ode_eval_time(ts);
     ode_fun_(sol_, k_[0]);
     clear_ode_eval_time();
-    if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
+    if (nonAuto_) ode_dfdt_(ts, sol_, k_[0], dT_, soltemp_);
     else for (i=0; i<neq_; i++) dT_[i] = 0.0;
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i] + gs1*dt*dt*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
@@ -1419,15 +1425,16 @@ void OdeROW6A::step_ (double dt) {
     unsigned long i;
     double t0 = t_;
 
-    set_jac_eval_time(t0);
+    const double ts = ode_step_start(t0, dt);
+    set_jac_eval_time(ts);
     ode_jac_(sol_, Jac_);
     clear_jac_eval_time();
     prep_jac(Jac_, neq_, dt, p_);
 
-    set_ode_eval_time(t0);
+    set_ode_eval_time(ts);
     ode_fun_(sol_, k_[0]);
     clear_ode_eval_time();
-    if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
+    if (nonAuto_) ode_dfdt_(ts, sol_, k_[0], dT_, soltemp_);
     else for (i=0; i<neq_; i++) dT_[i] = 0.0;
     const double dt2 = dt*dt;
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i] + gsum_[0]*dt2*dT_[i];
@@ -1522,16 +1529,17 @@ void OdeRODAS5P::step_ (double dt) {
     unsigned long i;
     double t0 = t_;
 
-    set_jac_eval_time(t0);
+    const double ts = ode_step_start(t0, dt);
+    set_jac_eval_time(ts);
     ode_jac_(sol_, Jac_);
     clear_jac_eval_time();
     prep_jac(Jac_, neq_, dt, p_);
 
-    set_ode_eval_time(t0);
+    set_ode_eval_time(ts);
     ode_fun_(sol_, k_[0]);
     clear_ode_eval_time();
     // df/dt by a forward difference in time (zero for an autonomous model)
-    if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
+    if (nonAuto_) ode_dfdt_(ts, sol_, k_[0], dT_, soltemp_);
     else for (i=0; i<neq_; i++) dT_[i] = 0.0;
     const double d[5] = {
         0.21193756319429014, -0.42387512638858027, -0.3384627126235924,

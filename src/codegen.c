@@ -220,7 +220,15 @@ void _rxode2parse_unprotect(void) {
 #include "../inst/include/rxMemAlloc.h"
 
 int rxAlagReadsState(void) {
-  return cslAlagReadsState();
+  return cslPropReadsState(ALAG);
+}
+
+int rxFReadsState(void) {
+  return cslPropReadsState(FBIO);
+}
+
+int rxModeledVaries(void) {
+  return !cslModeledOfParams();
 }
 
 // Device units computed by rxg_pre() (#1901): the subject-level units of
@@ -372,10 +380,20 @@ static int rxgDevOpen(int show_ode) {
   return 0;
 }
 
+// State i of the initial conditions, up to its value: a sensitivity is off with its state, as in d/dt() (parseDdt.h)
+static void cgIniState(int i) {
+  int base = sensBaseDe(tb.de.line[i]);
+  sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*", i, i);
+  if (base >= 0) sAppend(&sbOut, "((double)(_ON[__DDT%d__]))*", base);
+  sAppendN(&sbOut, "(", 1);
+}
+
+static void cgJacOffRows(void);
 // Device code: closes rxg_pre()/rxg_dydt()/rxg_jac(); 1 when it did
 static int rxgDevClose(int show_ode) {
   if (!_rxgDev) return 0;
   if (show_ode != ode_dydt && show_ode != ode_jac) return 0;
+  if (show_ode == ode_jac) cgJacOffRows();
   sAppendN(&sbOut,  "}\n\n", 3);
   return 1;
 }
@@ -893,7 +911,9 @@ static int linCmtSlot(int i) {
   return k;
 }
 
-static int linCmtReadsAmount(const char *line) {
+// whether `line` reads a linCmt() amount or sensitivity
+int linCmtReadsAmount(const char *line) {
+  if (!tb.linCmt) return 0;
   for (int i = 0; i < tb.de.n; i++) {
     if (linCmtSlot(i) >= 0 && linCmtHasTok(line, tb.de.line[i])) return 1;
   }
@@ -1070,6 +1090,50 @@ static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
     }
   }
   return at0;
+}
+
+// one calc_jac line of type TJAC: mark the row it writes
+static void cgJacOffMarkRow(const char *line, int n, char *row) {
+  const char *jacPre = "__PDStateVar__[__DDT";
+  const char *s = strstr(line, jacPre);
+  int k;
+  if (s != NULL && sscanf(s + strlen(jacPre), "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
+}
+
+// one TDDT line: track the _ON base that every d/dt() line of a state shares
+static void cgJacOffBase(const char *line, int n, int *base) {
+  const char *s = strstr(line, "__DDtStateVar__[__DDT");
+  int k, k2, b;
+  if (s == NULL) return;
+  int got = sscanf(s, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))",
+                   &k, &k2, &b);
+  if (got < 2 || k < 0 || k >= n) return;
+  if (got < 3 || b < 0 || b >= n) b = -1;
+  // gate on the base only when every d/dt() line of the state is
+  base[k] = (base[k] == -2 || base[k] == b) ? b : -1;
+}
+
+// calc_jac's tail: zero each df()/dy() row whose d/dt() is gated off, by the
+// _ON factors that state's d/dt() lines carry (parseDdt.h): the state itself
+// and, for a sensitivity state, the state it is a sensitivity of
+static void cgJacOffRows(void) {
+  const int n = tb.de.n;
+  if (!found_jac || !good_jac || n <= 0) return;
+  char *row = (char*)rxMemRalloc(fixed, n, sizeof(char));
+  int *base = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  memset(row, 0, (size_t)n);
+  for (int k = 0; k < n; k++) base[k] = -2;  // -2: no d/dt() line seen
+  for (int i = 0; i < sbPm.n; i++) {
+    if (sbPm.lType[i] == TJAC) cgJacOffMarkRow(sbPm.line[i], n, row);
+    else if (sbPm.lType[i] == TDDT) cgJacOffBase(sbPm.line[i], n, base);
+  }
+  for (int k = 0; k < n; k++) {
+    if (!row[k] || tb.idu[k] == 0) continue;
+    sAppend(&sbOut, "  if (!_ON[__DDT%d__]", k);
+    if (base[k] >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base[k]);
+    sAppend(&sbOut, ") for (int _c = 0; _c < (int)(__NROWPD__); ++_c) "
+            "__PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
+  }
 }
 
 // whether function show_ode (dydt or calc_jac) emits line i: neither emits
@@ -1251,6 +1315,27 @@ static inline int mexpNState(void) {
   int n = 0;
   for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
   return n;
+}
+
+// ME() and IndF() tail: zero the row of a switched-off compartment, and of its
+// sensitivity compartments, as the _ON factors of d/dt() do (parseDdt.h).
+// ME() is column-major (nCol = states); IndF() is a vector (nCol = 0).  ME()
+// also zeroes the compartment's column: it is propagated with the raw state,
+// while d/dt() reads an off compartment as 0.
+static void cgMexpOffRows(int nCol) {
+  for (int i = 0; i < tb.de.n; i++) {
+    if (tb.idu[i] != 1) continue;
+    int base = sensBaseDe(tb.de.line[i]);
+    sAppend(&sbOut, "  if (!_ON[__DDT%d__]", i);
+    if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
+    if (nCol) {
+      sAppend(&sbOut, ") for (int _c = 0; _c < %d; _c++) _mat[_c * %d + __DDT%d__] = 0.0;\n", nCol, nCol, i);
+      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n",
+              i, nCol, i, nCol);
+    } else {
+      sAppend(&sbOut, ") _matf[__DDT%d__] = 0.0;\n", i);
+    }
+  }
 }
 
 // The #define of a model function's unique name.  Calls of the model's linCmtB go through
@@ -1841,6 +1926,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
       //sAppendN(&sbOut, "  free(__ld_DDtStateVar__);\n");
+      cgJacOffRows();
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->jac_counter[0]++;\n", 52);
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_ini){
@@ -1850,7 +1936,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
-          sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
+          cgIniState(i);
           doDot(&sbOut, buf);
           sAppendN(&sbOut,  ");\n", 3);
         }
@@ -1912,6 +1998,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           }
         }
       }
+      cgMexpOffRows(nState);
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_indLinVec && tb.isMexp) {
       sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", mexpNState());
@@ -1932,6 +2019,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           }
         }
       }
+      cgMexpOffRows(0);
       sAppendN(&sbOut,  "}\n", 2);
     } else {
       sAppendN(&sbOut,  "}\n", 2);
@@ -1966,50 +2054,6 @@ void writeSb(sbuf *sbb, FILE *fp){
 
 extern SEXP _goodFuns;
 void rxGoodFunsBuild(void);
-
-static inline int rxgIsIdChar(char c) {
-  return isalnum((unsigned char)c) || c == '_' || c == '.';
-}
-
-// is the identifier b[0..n) t, or time in any case?
-static inline int rxgIsTimeId(const char *b, size_t n) {
-  if (n == 1) return b[0] == 't';
-  if (n != 4) return 0;
-  return tolower((unsigned char)b[0]) == 't' && tolower((unsigned char)b[1]) == 'i' &&
-    tolower((unsigned char)b[2]) == 'm' && tolower((unsigned char)b[3]) == 'e';
-}
-
-// is the identifier b[0..n) one whose value moves with time: t/time,
-// linCmt*() or one of the NULL-terminated names fns?
-static inline int rxgIsTimeDepId(const char *b, size_t n, const char *const *fns) {
-  if (rxgIsTimeId(b, n)) return 1;
-  if (n >= 6 && strncmp(b, "linCmt", 6) == 0) return 1;
-  for (int k = 0; fns[k] != NULL; k++) {
-    if (strlen(fns[k]) == n && strncmp(b, fns[k], n) == 0) return 1;
-  }
-  return 0;
-}
-
-// 1 when the normalized model reads time: t/time, or a function whose value
-// moves with time between records (tad(), tafd(), transit(), delay(),
-// past(), linCmt()); rxModelVars()$flags["timeDep"]
-int rxgUsesTime(const char *s) {
-  static const char *const fns[] = {"tad", "tad0", "tafd", "tafd0", "transit",
-                                    "delay", "past", NULL};
-  const char *p = s;
-  while (*p) {
-    if (isalpha((unsigned char)*p) || *p == '_' || *p == '.') {
-      const char *b = p;
-      while (*p && rxgIsIdChar(*p)) p++;
-      if (rxgIsTimeDepId(b, (size_t)(p - b), fns)) return 1;
-    } else if (isdigit((unsigned char)*p)) {
-      while (*p && (isalnum((unsigned char)*p) || *p == '.')) p++;
-    } else {
-      p++;
-    }
-  }
-  return 0;
-}
 
 // Writes <c_file>l (eg model.cl): OpenCL C for rxg_dydt()/rxg_jac() for a
 // model whose flags["gpuSafe"] is 1.  nState counts the solved states only:
@@ -2058,8 +2102,7 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
   sAppend(&sbOut, "#define RXG_HAS_DELAY %d\n", tb.hasDelay ? 1 : 0);
   sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n%s", nPre, nPreU, keyHdr.s);
   sFree(&keyHdr);
-  // delay() reads the history at t - T: time dependent too
-  sAppend(&sbOut, "#define RXG_TIME %d\n", (tb.hasDelay || rxgUsesTime(sbNrm.s)) ? 1 : 0);
+  sAppend(&sbOut, "#define RXG_TIME %d\n", pkTimeDdt(1));
   if (tb.hasDelay) {
     // the delay() history keeps only the states delay() reads: column of a
     // state (RXG_DCOL) and state of a column (RXG_DSTATE)

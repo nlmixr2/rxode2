@@ -124,8 +124,8 @@ rxTest({
 
   # (1c) and the seeded gradient of such a record: the added regimen's own steady state is superposed on the present state, so the
   # costate of the state before the dose passes unchanged and the added part is transposed as the ss = 1 steady state of the window
-  test_that("an eta in the rate or duration of an ss = 2 infusion: the seeded gradient (etaRateDurSs2)", {
-    expect_true(.rxAdjointDoseFixes()[["etaRateDurSs2"]])
+  test_that("an eta in the rate or duration of an ss = 2 infusion: the seeded gradient (tanJumpSs)", {
+    expect_true(.rxAdjointDoseFixes()[["tanJumpSs"]])
     .two <- "
       cl <- exp(tcl); v <- exp(tv); k12 <- exp(tk12); k21 <- exp(tk21)
       d/dt(cent) <- -cl / v * cent - k12 * cent + k21 * peri

@@ -2127,6 +2127,14 @@ double maxAtolRtolFactor = 0.1;
 // before the flag): ros54p evaluates df/dt only then or with a covariate
 // changing over the interval
 extern "C" int rxModelTimeDep = 1;
+// ... and reads the clock (flags["clockDep"]): delay() alone does not
+extern "C" int rxModelClockDep = 1;
+// (both 1 for a model built before the flags)
+static void rxModelTimeSet(SEXP flags) {
+  const int n = Rf_length(flags);
+  rxModelTimeDep = n > RxMvFlag_timeDep ? INTEGER(flags)[RxMvFlag_timeDep] : 1;
+  rxModelClockDep = n > RxMvFlag_clockDep ? INTEGER(flags)[RxMvFlag_clockDep] : rxModelTimeDep;
+}
 // the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
 // 1 until a solve sets it, so updateSolve() keeps its push state then
 extern "C" int rxModelEvidPush = 1;
@@ -3823,54 +3831,48 @@ extern "C" void setupFkeepCache() {
 }
 
 
-extern "C" double get_fkeep(int col, int id, rx_solving_options_ind *ind,int fid) {
-  // fid is the first index of the id for keep
+// The data record whose kept value (vals: the subject's, by data record) the record
+// at position i has: its own, or for a record the solve added (which has none) the
+// nearest in time with a value, before it (keepInterpolation = "locf") or after it
+// ("nocb"), else on the other side.  -1 for none
+static int fkeepRecord(const double *vals, rx_solving_options_ind *ind, int i, int keepInterp) {
+  int raw = ind->ix[i];
+  if (raw < ind->n_all_times_orig) return raw;
+  if (keepInterp == 2) return -1;
+  int dir = (keepInterp == 1) ? -1 : 1;
+  for (int side = 0; side < 2; ++side, dir = -dir) {
+    for (int k = i + dir; k >= 0 && k < ind->n_all_times; k += dir) {
+      raw = ind->ix[k];
+      if (raw < ind->n_all_times_orig && !R_IsNA(vals[raw]) && !R_IsNaN(vals[raw])) return raw;
+    }
+  }
+  return -1;
+}
+
+// The nearest value of vals[lo, hi) that is not missing, looking from id in the
+// direction dir (-1 for locf, 1 for nocb) and then the other way; vals[id] when
+// all are missing
+static double fkeepFill(const double *vals, int id, int lo, int hi, int dir) {
+  for (int side = 0; side < 2; ++side, dir = -dir) {
+    for (int k = id; k >= lo && k < hi; k += dir) {
+      if (!R_IsNA(vals[k]) && !R_IsNaN(vals[k])) return vals[k];
+    }
+  }
+  return vals[id];
+}
+
+extern "C" double get_fkeep(int col, int fid, rx_solving_options_ind *ind, int i) {
+  // fid is the first data record of the id for keep
   int idx = _keepCovIdx[col];
   if (idx == 0) {
     double *vals = _keepCovPtrs[col];
+    rx_solving_options* op = getRxSolve_()->op;
+    int raw = fkeepRecord(vals + fid, ind, i, op->keep_interp);
+    if (raw < 0) return NA_REAL;
+    int id = fid + raw;
     double val = vals[id];
-    if (R_IsNA(val) || R_IsNaN(val)) {
-      rx_solve* rx = getRxSolve_();
-      rx_solving_options* op = rx->op;
-      if (op->keep_interp == 1) { // locf
-        int i = id;
-        // find the previous non-NA value
-        while (i >= fid && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-          i--;
-        }
-        // if it can't be found (i < fid) find the next non-NA value;
-        // guard the index so we never dereference vals[fid-1] / past the id block
-        if (i < fid) {
-          i = id;
-          while (i < fid + ind->n_all_times && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-            i++;
-          }
-          if (i >= fid + ind->n_all_times) {
-            return val; // entire id block is NA
-          }
-        }
-        return vals[i];
-      } else if (op->keep_interp == 0) { // nocb
-        int i = id;
-        // find the next non-NA value
-        while (i < fid + ind->n_all_times && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-          i++;
-        }
-        // if it can't be found find the previous non-NA value; guard the index
-        if (i >= fid + ind->n_all_times) {
-          i = id;
-          while (i >= fid && (R_IsNA(vals[i]) || R_IsNaN(vals[i]))) {
-            i--;
-          }
-          if (i < fid) {
-            return val; // entire id block is NA
-          }
-        }
-        return vals[i];
-      } else { // should be op->keep_interp == 2
-        // this will return NA
-        return val;
-      }
+    if (op->keep_interp != 2 && (R_IsNA(val) || R_IsNaN(val))) {
+      return fkeepFill(vals, id, fid, fid + ind->n_all_times_orig, op->keep_interp == 1 ? -1 : 1);
     }
     return val;
   }
@@ -4925,6 +4927,23 @@ static inline void rxHmaxSeg(double *seg, bool hasPrev, double tPrev, double t,
   if (dose && R_FINITE(ii) && ii > *seg) *seg = ii;
 }
 
+// Add RX_NOT_DATA to the records etTrans() lists in "rxNotData" (1-based)
+static inline void rxSolve_markNotData(const RObject &ev1, int nr) {
+  SEXP rowS = Rf_getAttrib(ev1, Rf_install("rxNotData"));
+  if (TYPEOF(rowS) != INTSXP || Rf_length(rowS) == 0) return;
+  if (_globals.gpkSkip == NULL) {
+    _globals.gpkSkip = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
+    if (_globals.gpkSkip == NULL) {
+      rxSolveFree();
+      (Rf_errorcall)(R_NilValue, "%s", _("can not allocate enough memory to load record types"));
+    }
+  }
+  int *ip = INTEGER(rowS);
+  for (int k = 0; k < Rf_length(rowS); ++k) {
+    if (ip[k] >= 1 && ip[k] <= nr) _globals.gpkSkip[ip[k] - 1] |= RX_NOT_DATA;
+  }
+}
+
 // Loads *dst from the event table's `attr` attribute, 1-based (record,
 // linked) row pairs, stored as the offset from the record to its linked row
 static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
@@ -5077,6 +5096,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    rxSolve_markNotData(ev1, evid.size());
     // the records a dose row expands to and that row's own record
     rxSolve_loadRowLink(ev1, evid.size(), "rxDoseRow", &_globals.gdoseRow);
     // addl repeats without their covariates and the dose record each repeats
@@ -8140,8 +8160,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxLhsStoreReset(); // a caller turns the lhs store on per solve
-    rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
-      INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
+    rxModelTimeSet(rxSolveDat->mv[RxMv_flags]);
     // crossTime()/crossValue() call sites (none in models parsed before them)
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
@@ -10757,8 +10776,15 @@ static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
   return 1;
 }
 
+// the number of time rows after the dlag block (the marker rx__adjTime_<n>__ of .rxAdjointExpand()); 0: none
+static int rxAdjTimeRows(CharacterVector &lhs) {
+  int n = 0;
+  for (int i = lhs.size(); i-- > 0;)
+    if (strncmp(CHAR(lhs[i]), "rx__adjTime_", 12) == 0) return sscanf(CHAR(lhs[i]) + 12, "%d", &n) == 1 ? n : 0;
+  return 0;
+}
 // companion-carried blocks: offsets past the lhs; 0 (filled) or 2 (refused)
-static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
+static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int nTime, int *lay, int *why) {
   // liblsodaadj, and the one-step discrete-adjoint methods (src/rk4s.cpp) that read the companion the same way
   if (method != 202 && method != 0 && !(method >= 200 && !rxAdjDenseOnly(method))) { if (why) *why = 3; return 2; }
   if (method != 202 && method != 0) {   // a one-step method without a registered Jacobian companion has nothing to read
@@ -10769,7 +10795,11 @@ static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int n
   int _o = nLhs;
   lay[3] = _o; _o += nBase * nBase;
   lay[4] = _o; _o += nBase * np;
-  for (int b = 0; b < 4; ++b) if (mask & (1 << b)) { lay[_slot[b]] = _o; _o += nBase * np; }
+  for (int b = 0; b < 4; ++b) {
+    if (!(mask & (1 << b))) continue;
+    lay[_slot[b]] = _o;
+    _o += (b == 2 ? 2 : 1) * nBase * np + (b == 1 ? nTime : 0);   // (drate: rate() and dur() rows)
+  }
   // bit 4: the stiff one-step methods' dJ/dtheta (nBase^2 np) and dJ/dy (nBase^3) blocks
   if (mask & 16) { lay[6] = _o; _o += nBase * nBase * np; lay[7] = _o; _o += nBase * nBase * nBase; }
   lay[0] = 2;
@@ -10795,7 +10825,7 @@ static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nB
     return 2;
   }
   if (mask < 0) return 0;
-  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, rxAdjTimeRows(lhs), lay, why);
 }
 
 // a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
@@ -10813,7 +10843,9 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
-// lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
+// lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents and + 32 with time rows, see
+// below), nBase, np,
+// fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
 // 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
@@ -10837,7 +10869,17 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   lay[13] = _nBase; lay[15] = _off[10];
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
-  return rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
+  const int rc = rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
+  if (rc == 0 && lay[11] >= 0 && rxAdjTimeRows(_adjLhs) > 0) lay[0] |= 32;   // (time rows after the dlag block)
+  // the marker of tangent states (.rxAdjointExpand()): + 4, and + 8 in a model without f(), alag(), rate() and dur(),
+  // + 16 in one with an eta in one of those (the etas are the last parameters then)
+  for (int i = _adjLhs.size(); rc == 0 && i-- > 0;)
+    if (strncmp(CHAR(_adjLhs[i]), "rx__adjTan", 10) == 0) {
+      const char *kind = CHAR(_adjLhs[i]) + 10;
+      lay[0] |= strcmp(kind, "Plain__") == 0 ? 12 : strcmp(kind, "Eta__") == 0 ? 20 : 4;
+      break;
+    }
+  return rc;
 }
 
 // downstream C entry point: no C++ exception crosses it

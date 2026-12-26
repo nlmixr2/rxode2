@@ -174,9 +174,12 @@ rxTest({
     expect_equal(unname(d[["active"]]), 1L)
     expect_equal(unname(d[["nState"]]), 2L) # depot + central
     expect_equal(unname(d[["nParam"]]), 2L) # eta_ka + eta_lag
-    # an fd model must not activate the jumps
+    # an fd model must not activate the jumps, only the record resets (active 2)
     mfd <- rxode2(.mod1, calcSens = c("eta_ka", "eta_lag"), eventSens = "fd")
-    expect_false(rxEventSensLoadModel(mfd))
+    expect_true(rxEventSensLoadModel(mfd))
+    d <- .rxGetEventSensDims()
+    expect_equal(unname(d[["active"]]), 2L)
+    expect_equal(unname(d[["nParam"]]), 0L)
   })
 
   test_that("toggling active preserves the rest of the shape", {

@@ -437,6 +437,29 @@ static inline int rxDfWalkOutRow(rxDfWalkState *w, int evid) {
   return w->evid0 == 1 && evid == 0;
 }
 
+// The row of simulated residuals after this record's
+static inline int rxDfNextErr(bool updateErr, const double *out, int kk, int errNrow) {
+  return (updateErr && out[RXDF_OUT_SIMERR] == 1.0) ? min2(kk + 1, errNrow - 1) : kk;
+}
+
+// Whether record position i only turns a compartment on for an evid 2 record of
+// its row (rxOneRowAsPrev()), at which the outputs are evaluated
+static inline bool rxDfWalkTurnOnOnly(rx_solving_options_ind *ind, int i) {
+  if (rxOneRowKind(getEvid(ind, ind->ix[i])) != 1) return false;
+  for (int j = i; rxOneRowAsPrev(ind, j); --j) {
+    if (getEvid(ind, ind->ix[j - 1]) == 2) return true;
+  }
+  for (int j = i + 1; rxOneRowAsPrev(ind, j); ++j) {
+    if (getEvid(ind, ind->ix[j]) == 2) return true;
+  }
+  return false;
+}
+
+// What the caller does with a record that is not an output row
+static inline int rxDfWalkHidden(rx_solving_options_ind *ind, int i) {
+  return rxDfWalkTurnOnOnly(ind, i) ? RXDF_SKIP : RXDF_LHS;
+}
+
 // Walk record position i (time order) of the subject; positions must be
 // walked in order from 0.  Returns RXDF_SKIP, RXDF_LHS, RXDF_ROW or RXDF_KNOT
 // (or RXDF_BAD) and fills out[0..RXDF_OUT_N-1].  The caller calls calc_lhs()
@@ -461,8 +484,8 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   out[RXDF_OUT_SIMERR] = outRow;
   // a hidden record still advances newind, as in the solve (#1665)
   out[RXDF_OUT_NEWIND] = 1;
-  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
-  if (!outRow) return RXDF_LHS;
+  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return rxDfWalkHidden(ind, i);
+  if (!outRow) return rxDfWalkHidden(ind, i);
   if (w->countOnly) {
     // the dose columns take the dose, so the count keeps the same dose index
     if (w->doDose && isDose(evid)) w->di++;
@@ -609,10 +632,10 @@ static inline int rxDfKeepStrIdx(double fv, int nLev) {
   return idx;
 }
 
-// The keep values of record position i of a subject whose records start at
+// The keep values of record position i of a subject whose data records start at
 // internal row `fid`
 static inline double rxDfKeepValue(int j, rx_solving_options_ind *ind, int fid, int i) {
-  return get_fkeep(j, fid + ind->ix[i], ind, fid);
+  return get_fkeep(j, fid, ind, i);
 }
 
 // Set up the keep store for reading; returns the number of keep columns
@@ -626,7 +649,7 @@ extern "C" int rxDfKeepFirst(rx_solve *rx, int solveid) {
   int nsub = (int)rx->nsub;
   int first = (solveid / nsub) * nsub;
   int curi = 0;
-  for (int s = first; s < solveid; ++s) curi += rx->subjects[s].n_all_times;
+  for (int s = first; s < solveid; ++s) curi += rx->subjects[s].n_all_times_orig;
   return curi;
 }
 
@@ -900,7 +923,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     for (int _csub = 0; _csub < nsub; _csub++) {
       int _sid = _csim * nsub + _csub;
       subCuriStart[_sid] = _curi;
-      _curi += rx->subjects[_sid].n_all_times;
+      _curi += rx->subjects[_sid].n_all_times_orig;
     }
   }
   for (int _sid = 0; _sid < nsolve_df; _sid++) {
@@ -911,8 +934,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     double _wo[RXDF_OUT_N];
     for (int _ti = 0; _ti < _sind->n_all_times; _ti++) {
       int _wr = rxDfWalkStep(&_w, _ti, _wo, RXDF_OUT_N);
-      if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (updateErr && _wo[RXDF_OUT_SIMERR] == 1.0) _subKk++;
+      if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (_wr == RXDF_ROW) _subRows++;
     }
     subRowStart[_sid + 1] = subRowStart[_sid] + _subRows;
@@ -1182,7 +1205,11 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
 
       for (int i = 0; i < ntimes_p; i++) {
         int wr_p = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
-        if (wr_p == RXDF_SKIP) continue;
+        if (wr_p == RXDF_SKIP) {
+          // a skipped output record still uses its simulated residuals
+          kk = rxDfNextErr(updateErr, o_p, kk, errNrow);
+          continue;
+        }
         double curT = o_p[RXDF_OUT_LHS_TIME];
         if (wr_p == RXDF_KNOT) {
           // a lagged dose's knot is not output, but lag() of an lhs reads it
@@ -1199,9 +1226,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
           for (j = 0; j < errNcol; j++) {
             par_ptr_p[svar[j]] = errs[errNrow*j + kk];
           }
-          if (o_p[RXDF_OUT_SIMERR] == 1.0) {
-            kk = min2(kk + 1, errNrow - 1);
-          }
+          kk = rxDfNextErr(updateErr, o_p, kk, errNrow);
         }
         if (nlhs) {
           // replays the draws the solve made for this record (rxode2#1812)

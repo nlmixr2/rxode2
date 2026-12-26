@@ -54,6 +54,10 @@ static bool abLagTerm(const std::vector<double> &xm, const std::vector<double> &
   return true;
 }
 
+// no backward sweep after a failed forward solve or for a refused subject
+static bool rxAbAdjStop(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, int sensOff) {
+  return ind->rc[0] < 0 || ind->err != 0 || rxAdjTanRefused(op, ind, nBase, np, sensOff);
+}
 extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neqUnused,
                              t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -72,11 +76,13 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   abAdjActive = true; abAdjCx = &cx; abAdjRefuse = np > 0;
   if (op->hasDelay) { abAdjDde = &drec; rk4sDsRec = &drec; rk4sDsNq = nBase; }
   int neqF[2]; neqF[0] = op->neq; neqF[1] = 0;
+  rxAdjLagLog lagLog;   // (the reads of alag(), for rk4s_dde::doseDlag())
+  const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);
   ind_ab_0(rx, op, solveid, neqF, c_dydt, u_inis);
   abAdjActive = false; abAdjCx = NULL; abAdjRefuse = false; abAdjDde = NULL;
   rk4sDsRec = prevRec; rk4sDsNq = prevNq;
   // this subject's failure, not op->badSolve, which any subject's sets
-  if (ind->rc[0] < 0 || ind->err != 0) return;
+  if (rxAbAdjStop(op, ind, nBase, np, sensOff)) return;
   if (abAdjCalls.empty()) {             // no step taken: still at the initial conditions
     rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
     return;
@@ -88,7 +94,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // replace[c] (->0) | 6 multiply[c] (*=factor = F*raw).  A replace or multiply
   // keeps its raw value in raw and a multiply its pre-event y[c] in pre.
   // xm: the base state just before the record (modeled alag() only: the lag term reads f(x-))
-  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp; };
+  // ini: a reset's number (rk4sIniDx0())
+  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp;
+      int ini = 0, rec = -1; };   // (rec: the place of its record)
   // the events at time t among the first `upTo` records (a reset only when it
   // follows a solved interval, `reset`); yPost is the base state after them
   auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {
@@ -98,10 +106,11 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       int e = getEvid(ind, ind->ix[i]);
       if (isObs(e)) continue;
       if (fabs(ind->timeThread[ind->ix[i]] - t) > 1e-9) continue;
-      if (e == 3) { if (reset) ev.push_back({3, -1, 1.0}); continue; }
+      if (e == 3) { if (reset) { ev.push_back({3, -1, 1.0}); ev.back().ini = rk4sResetsTo(ind, i + 1); } continue; }
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
+      const rxDoseReadAt rd(ind, i);
       if (_wh0 == EVID0_OFF) {
         ev.push_back({11, _cmt, 0.0});
       } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
@@ -121,7 +130,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         _j.amtF = getAmt(ind, ind->id, _cmt, _amt, t, _y.data());
         ev.push_back(_j);
       }
-      if (ev.size() > nev && i < (int)abAdjPre.size()) ev.back().xm = abAdjPre[i];
+      if (ev.size() == nev) continue;
+      ev.back().rec = i;
+      if (i < (int)abAdjPre.size()) ev.back().xm = abAdjPre[i];
     }
     abLinkPost(ev, yPost, nBase);
     rxAdjJumpPre(ev, yPost, nBase);
@@ -230,20 +241,26 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   };
 
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
-  rk4sIniDx0(op, ind, cSub, abAdjCalls[0].t0, eff, nBase, np, dx0V);
+  rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  const int ini0 = rk4sResetsTo(ind, ind->n_all_times, abAdjCalls[0].t0);   // the last reset before the first interval
+  // the dF or dlag block (at off) as the solve read f() or alag() for the record of E
+  auto abAt = [&](const abJump &E, double t, const double *yb, int off) -> const double * {
+    const rxDoseReadAt rd(ind, E.rec);
+    const double *fx, *fp; abEval(t, yb, &fx, &fp);
+    return &lhs[off];
+  };
   // the landing-time term of an event whose time moves with a modeled alag() (abLagTerm)
   auto abLagT = [&](const abJump &E, double t, const double *cost, double *muP) {
     return abLagTerm(E.xm, E.xp, E.type, E.cmt, E.factor, t, cost, muP, nBase, np,
                      [&](double tt, const double *y, std::vector<double> &o) { fEval(tt, y, o); },
-                     [&]() { const double *fx, *fp; abEval(t, E.xp.data(), &fx, &fp);
-                             return op->adjDlagOff >= 0 ? &lhs[op->adjDlagOff] : (const double *)NULL; }, eff);
+                     [&]() { return op->adjDlagOff >= 0 ? abAt(E, t, E.xp.data(), op->adjDlagOff) : NULL; }, eff);
   };
 
   // delay(): the stages of each step (an RK4 step's four, recomputed as the forward ran them; an AB step's one,
   // its history point), for rk4s_dde's exact transpose through the recorded history
   std::vector<double> ddeA(eff, 0.0);
-  std::vector<rk4s_dose> ddeDoses;   // the boluses, for a parameter-dependent delay's dose jump
+  std::vector<rk4s_dose> ddeDoses;   // the doses, for a parameter-dependent delay's dose jump
   std::vector<double> rkY;           // the stage states of the RK4 steps, 4 per step
   std::vector<size_t> rkOff;         // step -> its stages in rkY (SIZE_MAX: an AB step)
   if (op->hasDelay && drec.nStep() == abAdjSteps.size()) {
@@ -286,23 +303,12 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
                   [&](size_t n) { return rkOff[n] == SIZE_MAX ? 1 : 4; },
                   [&](size_t n, int i) { return rkOff[n] == SIZE_MAX ? 0.0 : rkC[i]; },
                   [&](size_t n, int i) { return (const double *)&drec.a[drec.aOff[n] + (size_t)i * nBase]; });
-    if (dde.hasDtau || dde.dlagOff >= 0) {   // each bolus that opens a call, its F*amt read after the call's events
-      std::vector<double> _y(eff, 0.0);
-      for (size_t c = 0; c < nCalls; ++c) {
-        cx.apply(abAdjCalls[c].cx);
-        for (int b = 0; b < nBase; ++b) _y[b] = callY[c][b];
-        for (int i = 0; i < ind->n_all_times; ++i) {
-          int e = getEvid(ind, ind->ix[i]);
-          if (isObs(e) || !isDose(e) || fabs(ind->timeThread[ind->ix[i]] - abAdjCalls[c].t0) > 1e-9) continue;
-          int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI != 0 || _wh0 != EVID0_REGULAR || _cmt < 0 || _cmt >= nBase) continue;
-          rk4s_dose d; d.step = abAdjCalls[c].stepBegin; d.cmt = _cmt; d.type = 0;
-          d.amt = getDose(ind, ind->ix[i]);
-          d.amtF = getAmt(ind, ind->id, _cmt, d.amt, abAdjCalls[c].t0, _y.data());
-          ddeDoses.push_back(d);
-        }
-      }
-      cx.restore();
+    // the jump of each bolus, replace and multiply that opens a call, for its delayed arrival
+    for (size_t c = 0; (dde.hasDtau || dde.dlagOff >= 0) && c < nCalls; ++c) for (const abJump &E : callEv[c]) {
+      if (E.type != 0 && E.type != 5 && E.type != 6) continue;
+      rk4s_dose d; d.step = abAdjCalls[c].stepBegin; d.cmt = E.cmt; d.type = E.type; d.idx = E.rec;
+      d.jy = E.xp.empty() ? E.amtF : E.xp[E.cmt] - E.xm[E.cmt];
+      ddeDoses.push_back(d);
     }
   }
   std::vector<double> ddeV(nBase), ddeW(nBase);
@@ -327,13 +333,14 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       const abJump &E = ev[e];
       if (E.type == 0) {
         std::vector<double> _y(yPost, yPost + nBase);
-        const double *fx, *fp; abEval(t, _y.data(), &fx, &fp);
         if (op->adjDfOff >= 0) {
-          const double *dF = &lhs[op->adjDfOff];
+          const double *dF = abAt(E, t, _y.data(), op->adjDfOff);
           for (int p = 0; p < np; ++p) muP[p] += E.factor * dF[E.cmt * np + p] * cost[E.cmt];
         }
         if (op->adjDlagOff >= 0 && !abLagT(E, t, cost, muP)) {
-          const double *dlag = &lhs[op->adjDlagOff];   // no x-: exact for a linear f only
+          const double *q = abAt(E, t, _y.data(), op->adjDlagOff);   // no x-: exact for a linear f only
+          const std::vector<double> dlag(q, q + (size_t)nBase * np);
+          const double *fx, *fp; abEval(t, _y.data(), &fx, &fp);
           double sc = 0.0;
           for (int b = 0; b < nBase; ++b) sc += cost[b] * fx[b * nBase + E.cmt];
           for (int p = 0; p < np; ++p) muP[p] += -E.amtF * dlag[E.cmt * np + p] * sc;
@@ -343,15 +350,14 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         cost[E.cmt] = 0.0;
       }
       else if (E.type == 3) {
-        rk4sAddIni(dx0P, cost, muP, nBase, np);
+        rk4sAddIni(rk4sIniBlock(dx0P, E.ini, nBase, np), cost, muP, nBase, np);
         for (int b = 0; b < nBase; ++b) cost[b] = 0.0;
       } else if (E.type == 5 || E.type == 6) {
         abLagT(E, t, cost, muP);   // costate of x+, before it is cut or scaled
         // value v = F*raw: mu += cost[c] * dv/dp (raw*dF/dp, times y[c]- for a multiply)
         if (op->adjDfOff >= 0) {
           std::vector<double> _y(yPost, yPost + nBase);
-          const double *fx, *fp; abEval(t, _y.data(), &fx, &fp);
-          const double *dF = &lhs[op->adjDfOff];
+          const double *dF = abAt(E, t, _y.data(), op->adjDfOff);
           double sc = (E.type == 6 ? E.pre : 1.0) * E.raw * cost[E.cmt];
           for (int p = 0; p < np; ++p) muP[p] += sc * dF[E.cmt * np + p];
         }
@@ -424,7 +430,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           abJumpT(callEv[c], call.t0, callY[c], endCostate.data(), mu.data());
         }
         dde.applyDoseJumps(mu, ddeDoses);
-        rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);   // window start t0
+        rk4sAddIni(rk4sIniBlock(dx0P, ini0, nBase, np), endCostate.data(), mu.data(), nBase, np);   // window start t0
       } else {
         // no call ends at ti: the observation is at t0, or at a reset (abs does not
         // integrate up to a reset).  It reads the initial conditions after the
@@ -432,7 +438,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
         cxRec(i);
         abJumpT(obsEv, ti, out, endCostate.data(), mu.data());
-        rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
+        rk4sAddIni(rk4sIniBlock(dx0P, rk4sResetsTo(ind, i), nBase, np), endCostate.data(), mu.data(), nBase, np);
       }
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
     }

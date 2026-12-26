@@ -36,7 +36,7 @@ struct rxStepRec {
   bool bad = false;                       // a solver call failed
   std::vector<double> t0, h, a, J, yEnd, yStart;   // yStart: the ny states at the start of each segment
   std::vector<double> sy0;                         // ... the open segment's
-  std::vector<double, rxNoInit<double>> k;  // extras; liblsoda: step n's block [corrector iterates, a row, metadata]
+  std::vector<double, rxNoInit<double>> k;  // extras; liblsoda: step n's block [corrector iterates, states, metadata]
   std::vector<size_t> kEnd;               // where step n's extras end in k (a solver whose extras vary in width)
   std::vector<rxStepSeg> seg;
   std::unique_ptr<rxStepAux> aux;
@@ -69,7 +69,8 @@ struct rxStepRec {
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
                 yStart.capacity() + sy0.capacity()) +
-           key.capacity() * 8 + kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg) + (aux ? aux->bytes() : 0);
+           key.capacity() * 8 + kEnd.capacity() * sizeof(size_t) + seg.capacity() * sizeof(rxStepSeg)
+               + (aux ? aux->bytes() : 0);
   }
 };
 // Replay of a kept record into the backward driver's own record (dst: s, nq, t0, h, a, J, k), a segment per solver call
@@ -118,6 +119,11 @@ rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n);
 // the bytes the kept records hold (memory estimate)
 size_t rxStepKeptBytes(void);
 void rxStepKeepSpend(int sub, bool replayed);
+// *r (the thread's open or a kept record) becomes the one the thread's backward sweep reads (swapped, no copy): the
+// open one is free for the solves the sweep makes itself (a steady-state period)
+rxStepRec *rxStepRecSweep(rxStepRec *r);
+// the solvers that write a record (rxStepRecKey's method; 1 .. 3: dop853, radauiia5, ros4)
+enum { RX_STEP_REC_LSODA = 4 };
 // the record of a solve opened with rxStepRecBegin that nobody keeps (an adjoint's interval solve), null on failure
 const rxStepRec *rxStepScratchEnd(bool ok);
 extern "C" {

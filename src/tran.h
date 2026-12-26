@@ -6,6 +6,8 @@
 #include <errno.h>
 extern int needSort;
 int rxAlagReadsState(void);
+int rxFReadsState(void);
+int rxModeledVaries(void);
 void updateSyntaxCol(void);
 void trans_syntax_error_report_fn(char *err);
 void parseFree(int last);
@@ -24,6 +26,8 @@ static inline int rxIsTlSlot(const char *s) {
 SEXP _rxode2parse_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
                         SEXP isEscIn, SEXP inME, SEXP goodFuns, SEXP fullPrintIn);
 
+// tb.lag of a variable that only rxCovSlope() reads: it needs the macros of lag(), but reads no other record
+#define RX_LAG_SLOPE INT_MAX
 typedef struct symtab {
   vLines ss; // Symbol string or symbol lines
   /* char ss[64*MXSYM]; */                     /* symbol string: all vars*/
@@ -651,5 +655,26 @@ char *getLine (char *src, int line, int *lloc);
 // ODE state carrying a user-specified non-constant delay() pre-history via
 // past(state, tau) <- expr.
 #define propPast 524288
+
+// The state (de index) whose sensitivity `v` is (rx__sens_<state>_BY_...,
+// first or second order, or a tangent rx_as_<state>_<parameter> of the
+// adjoint), or -1.  The longest declared state name wins.
+static inline int sensBaseDe(const char *v) {
+  const bool as = strncmp(v, "rx_as_", 6) == 0;
+  if (!as && strncmp(v, "rx__sens_", 9) != 0) return -1;
+  const char *r = v + (as ? 6 : 9), *sep = as ? "_" : "_BY_";
+  int best = -1;
+  size_t bestN = 0;
+  for (int j = 0; j < tb.de.n; j++) {
+    const char *s = tb.de.line[j];
+    size_t n = strlen(s);
+    if (n > bestN && strncmp(s, "rx__sens_", 9) != 0 && strncmp(s, "rx_as_", 6) != 0 &&
+        strncmp(r, s, n) == 0 && strncmp(r + n, sep, strlen(sep)) == 0) {
+      best = j;
+      bestN = n;
+    }
+  }
+  return best;
+}
 
 #endif // __TRAN_H__

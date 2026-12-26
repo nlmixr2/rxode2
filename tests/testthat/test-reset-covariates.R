@@ -123,4 +123,70 @@ rxTest({
       tolerance = 1e-5
     )
   })
+
+  test_that("an evid=4 reset re-seeds cmt(0) with its record's covariates (D)", {
+    .t <- c(.t0, 8, 9, 10, 12)
+    .e <- c(.e0, 4, 0, 0, 0)
+    .a <- c(.a0, 100, 0, 0, 0)
+    # A_0 = 10*WT of the evid=4 record, plus its dose; the next record's WT differs
+    .wt <- c(rep(70, 5), 140, rep(200, 3))
+    expect_equal(
+      .resetCovSolve(.resetCovData(.t, .e, .wt, .a)),
+      c(.p0, (1400 + 100) / 50 * exp(-0.1 * c(1, 2, 4))),
+      tolerance = 1e-5
+    )
+    # the same as a reset and a dose on records of their own
+    .two <- .resetCovData(
+      c(.t0, 8, 8, 9, 10, 12),
+      c(.e0, 3, 1, 0, 0, 0),
+      c(rep(70, 5), 140, 140, rep(200, 3)),
+      c(.a0, 0, 100, 0, 0, 0)
+    )
+    for (.interp in c("locf", "nocb", "linear", "midpoint")) {
+      .s <- function(d) {
+        rxSolve(.resetCovMod, d, returnType = "data.frame", covsInterpolation = .interp)$cp
+      }
+      expect_equal(.s(.resetCovData(.t, .e, .wt, .a)), .s(.two), tolerance = 1e-6, label = .interp)
+    }
+  })
+
+  test_that("evid=4 and evid=3 plus a dose read the same cmt(0) covariate (lag, addl, cmt number)", {
+    .mod <- rxode2({
+      x(0) <- WT
+      d/dt(depot) <- -depot
+      d/dt(x) <- depot - 0.1 * x
+      alag(x) <- lg
+    })
+    # the last record before the reset has WT = 2, the reset record 2.5
+    .four <- data.frame(
+      time = c(0, 1, 5, 10, 10, 10.5, 11, 14, 20),
+      evid = c(1, 0, 0, 4, 0, 0, 0, 0, 0),
+      amt = c(10, 0, 0, 10, 0, 0, 0, 0, 0),
+      ii = c(0, 0, 0, 3, 0, 0, 0, 0, 0),
+      addl = c(0, 0, 0, 2, 0, 0, 0, 0, 0),
+      cmt = 2,
+      WT = c(2, 2, 2, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5)
+    )
+    .three <- .four[c(1:4, 4:9), ]
+    .three$evid[4:5] <- c(3, 1)
+    .three$amt[4] <- .three$ii[4] <- .three$addl[4] <- 0
+    for (.lg in c(0, 0.75)) {
+      for (.interp in c("locf", "nocb", "linear", "midpoint")) {
+        .s <- function(d) {
+          rxSolve(
+            .mod,
+            d,
+            params = c(lg = .lg),
+            covsInterpolation = .interp,
+            addDosing = FALSE,
+            returnType = "data.frame"
+          )
+        }
+        .r4 <- .s(.four)
+        expect_equal(.r4[, c("time", "x")], .s(.three)[, c("time", "x")], tolerance = 1e-6, label = .interp)
+      }
+      # at the reset the amount starts at the WT of its own record, plus the dose without a lag
+      expect_equal(.r4$x[.r4$time == 10], 2.5 + if (.lg == 0) 10 else 0, tolerance = 1e-6)
+    }
+  })
 })

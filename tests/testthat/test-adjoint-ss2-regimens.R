@@ -2,8 +2,8 @@ rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
 
   # Several ss = 2 (superposition) doses of one subject: every dose of another regimen (interval, amount, compartment,
-  # rate or duration, lag) has its own steady-state record, the same regimen again shares one.  A later ss = 1 dose of
-  # another regimen next to an ss = 2 dose is declined (NaN columns, one warning: the caller takes the forward gradient).
+  # rate or duration, lag) has its own steady-state record, the same regimen again shares one.  So has a later
+  # ss = 1 dose of another regimen.
   .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .p <- c(ka = 1.2, k = 0.2)
   .obs <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40, 55)
@@ -86,7 +86,9 @@ rxTest({
       .s2(.s2(.b(), 100, 24, 6, rate = 25), 100, 24, 18, rate = 25) |> et(.obs)
     ),
     list(.txtL, .pL, "lag, amount", .s2(.s2(.b(), 100, 24, 6), 70, 24, 18) |> et(.obs)),
-    list(.txtL, .pL, "lag, interval", .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs))
+    list(.txtL, .pL, "lag, interval", .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs)),
+    list(.txt, .p, "then an ss = 1 dose of another regimen", .s2(.b(), 100, 24, 6) |> .s1(70, 12, 18) |> et(.obs)),
+    list(.txt, .p, "two ss = 1 regimens", .b() |> .s1(100, 24, 6) |> .s1(70, 12, 18) |> et(.obs))
   )
   for (.c in .right) {
     local({
@@ -96,20 +98,6 @@ rxTest({
         .r <- .run(.c[[1]], .c[[4]], .c[[2]])
         expect_false(any(grepl("declined", .r$warn)))
         expect_lt(.err(.r$a, .fd), 1e-7)
-      })
-    })
-  }
-
-  .declined <- list(
-    list("ss = 2 then another ss = 1", .s2(.b(), 100, 24, 6) |> .s1(70, 12, 18) |> et(.obs))
-  )
-  for (.c in .declined) {
-    local({
-      .c <- .c
-      test_that(paste("an ss = 1 dose of another regimen next to an ss = 2 dose is declined:", .c[[1]]), {
-        .r <- .run(.txt, .c[[2]], .p)
-        expect_true(any(grepl("declined", .r$warn)))
-        expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
       })
     })
   }
@@ -212,5 +200,61 @@ rxTest({
         et(amt = 120, rate = 10, cmt = "center", time = 18, ss = 2, ii = 12) |>
         et(.obsR)
     )
+  })
+
+  test_that("records at the time of an ss = 2 dose that opens the solve", {
+    # (the reversal takes the dose at its place: a multiply before it scales the state before it, not the added one)
+    for (.r in c(0, 55)) {
+      for (.x in list(c(6, 1.78), c(5, 3))) {
+        .e <- data.frame(
+          time = c(0, 0, 0, 5, 12),
+          evid = c(1, .x[1], 1, 0, 0),
+          amt = c(20, .x[2], 55, 0, 0),
+          rate = c(0, 0, .r, 0, 0),
+          ss = c(0, 0, 2, 0, 0),
+          ii = c(0, 0, 4, 0, 0),
+          cmt = "center"
+        )
+        .adjExpect(.txt, .e, .p, fwd = TRUE)
+        .adjExpect(.txt, .e[-1, ], .p, fwd = TRUE)
+      }
+    }
+  })
+
+  test_that("a steady state does not bring back the initial value of a compartment that is off", {
+    .txt <- "d/dt(cent) <- -exp(lk)*cent - 0.5*cent + 0.25*per\nd/dt(per) <- 0.5*cent - 0.25*per\nper(0) <- 2*exp(lv)"
+    for (.ss in 1:2) {
+      .e <- data.frame(
+        time = c(0, 1, 2, 2, 3, 5),
+        amt = c(50, 0, 0, 44, 0, 0),
+        evid = c(1, 0, 2, 1, 0, 0),
+        cmt = c("cent", "cent", "-per", "cent", "cent", "cent"),
+        ii = c(0, 0, 0, 4, 0, 0),
+        ss = c(0, 0, 0, .ss, 0, 0)
+      )
+      .adjExpect(.txt, .e, c(lk = -1, lv = 1), fwd = TRUE)
+    }
+  })
+
+  test_that("sensitivities leave the solution of an infusion as long as ii alone, also when the equations read the time", {
+    .txt <- paste(
+      "d/dt(cent) <- -exp(lk)*cent*(1 + 0.3*sin(t)) - 0.6*cent + 0.3*per",
+      "d/dt(per) <- 0.6*cent - 0.3*per",
+      sep = "\n"
+    )
+    .e <- et(time = 7, amt = 90, rate = 30, ii = 3, ss = 1, cmt = "per") |> et(c(9, 12))
+    for (.f in c("f(cent) <- 0.7*exp(tf)", "f(per) <- exp(tf)")) {
+      .m <- paste(.txt, .f, sep = "\n")
+      .p <- c(lk = -2, tf = 0)
+      .s <- .adjFdSolve(rxode2(.m, calcSens = names(.p)), .e, .p)
+      expect_equal(.s$per, .adjFdSolve(rxode2(.m), .e, .p)$per, tolerance = 1e-9)
+      .fd <- .adjFd(.m, .e, .p, cs = "lk")
+      expect_equal(.s$rx__sens_per_BY_lk__, .fd$rx__sens_per_BY_lk__, tolerance = 1e-6)
+      for (.me in c("liblsodaadj", "dop853s")) {
+        # no value: an error, or NA with the reason
+        .a <- tryCatch(suppressWarnings(.run(.m, .e, .p, .me)$a$rx__sens_per_BY_lk__), error = function(e) NA)
+        expect_true(all(is.na(.a)), label = paste(.f, .me))
+      }
+    }
   })
 })

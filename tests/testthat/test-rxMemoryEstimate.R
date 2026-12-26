@@ -1023,6 +1023,9 @@ rxTest({
     .perProc <- c(
       "adjointWork",
       "adjointSsState",
+      # (held by the process once an adjoint has been solved in it)
+      "adjointKeep",
+      "adjointSweep",
       "invCdfMemo",
       "gInfusionRate",
       "gomega",
@@ -1030,7 +1033,7 @@ rxTest({
       "extraDosing",
       "subjConst"
     )
-    expect_true(all(setdiff(.perProc, c("gomega", "gsigma")) %in% names(.est)))
+    expect_true(all(setdiff(.perProc, c("gomega", "gsigma", "adjointKeep", "adjointSweep")) %in% names(.est)))
     .fixed <- sum(vapply(.est[intersect(names(.est), .perProc)], as.numeric, numeric(1)))
     .perSub <- (as.numeric(.est$total) - .fixed) / 2000
     ## room for the per-process buffers plus 10.5 subjects: 10 per chunk
