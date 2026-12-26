@@ -7,7 +7,10 @@ rxTest({
     .M <- .mk(c(
       "alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)",
       "f(central) = exp(0.5*eka - 0.3*ecl*ecl)",
-      "f(depot) = exp(0.2*ecl)"
+      "f(depot) = exp(0.2*ecl)",
+      # (assigned variables of the model: its own lhs)
+      "k1 = exp(tka + eka)",
+      "k2 = 3 + tcl"
     ))
     .d <- function(time, evid = 1, amt = 40, rate = 0, ii = 0, ss = 0, cmt = "central") {
       data.frame(id = 1, time, evid, amt, rate, ii, ss, cmt)

@@ -857,7 +857,7 @@ struct rxAdjRecList {
     }
     return j;
   }
-  // whether an evid = 2 record into c set it: no lag moves that
+  // whether a record that no lag moves set it: an evid = 2 one, that of a lagged steady state
   bool still(int c, double tl) const { return rxAdjLagRows::setter(ind, c, tl, true) >= 0; }
   // whether a parameter moves some dose into c
   bool anyMoves(int c) const {
@@ -867,8 +867,8 @@ struct rxAdjRecList {
   // setBy() of a time that a parameter may move (-2: none does)
   int clockOf(int c, double tl) const {
     if (c >= nBase || !R_FINITE(tl)) return -2;
+    if (still(c, tl)) return -2;
     const int j = setBy(c, tl);
-    if (j < 0 && still(c, tl)) return -2;
     return (j >= 0 ? moves(c, lag.at(j)) : anyMoves(c)) ? j : -2;
   }
   // A modifier of a dose into c and its derivatives (f: the row of c), read with the dose history h

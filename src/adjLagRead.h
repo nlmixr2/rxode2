@@ -10,13 +10,14 @@
 static inline bool rxAdjIsSs(int wh0) {
   return wh0 == EVID0_SS || wh0 == EVID0_SS2 || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF;
 }
-// The compartment that the record in place i doses (off: that this evid = 2 record switches off or on), or -1
+// The compartment that the record in place i doses (off: whose dose time it sets where no lag moves it, an
+// evid = 2 record or that of a lagged steady state), or -1
 static inline int rxAdjDoseCmt(rx_solving_options_ind *ind, int i, bool off = false) {
   const int ev = getEvid(ind, ind->ix[i]);
   int wh, c, wh100, whI, wh0;
   if (!isDose(ev) || ev == 3) return -1;
   getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-  if (off) return wh0 == EVID0_OFF || wh0 == EVID0_ONDOSE ? c : -1;
+  if (off) return wh0 == EVID0_OFF || wh0 == EVID0_ONDOSE || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 ? c : -1;
   return wh0 == EVID0_OFF ? -1 : c;
 }
 
@@ -172,7 +173,7 @@ struct rxAdjLagRows {
   bool has(int i) const { return i >= 0 && i < (int)row.size() && !row[i].empty(); }
   // the place of the dose that set the time tl in the history of c (-1: none of the records).  A reset moves the clock
   // of the history (ind->curShift)
-  // (off: of the evid = 2 record into c, which sets a dose time too)
+  // (off: as for rxAdjDoseCmt())
   static int setter(rx_solving_options_ind *ind, int c, double tl, bool off = false) {
     double shift = 0.0;
     for (int i = 0; i < ind->n_all_times; ++i) {

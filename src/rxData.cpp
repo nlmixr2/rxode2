@@ -8336,7 +8336,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         const int _n = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_state));
         int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, method, -1};
         if (method != 202) {   // (a one-step method: the blocks of the Jacobian companion, F_X, F_p and dJ/dy)
-          _l[0] = 2; _l[3] = 0; _l[4] = _n * _n; _l[7] = _n * _n;
+          const int _o = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_lhs));   // (behind the model's own lhs)
+          _l[0] = 2; _l[3] = _o; _l[4] = _l[7] = _o + _n * _n;
         }
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
