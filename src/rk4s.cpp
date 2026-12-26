@@ -186,12 +186,16 @@ static inline int rk4sInfusionEventCmt(int evid, int nBase, bool ss = false) {
 // ni as rk4s_dose; tOn: the start time; tF: the time its dose reads f() and
 // rate()/dur(), where dR/dF are read (tOn, or an ss dose's time for the earlier
 // periods' infusions it carries in); fOn: a fixed window's F there.
+// A re-read of a modeled window (durAtDoseTime / rateAtDoseTime = FALSE, rxode2#2085) at step `step`, time s: its rate and end
+// before (rOld, tOffOld) and after (rNew, tOffNew; rNew 0 when it stopped), and the dR/dtheta block row of its compartment read there.
+struct rk4s_reread { size_t step; double s, rOld, tOffOld, rNew, tOffNew; rxAdjVec blk; };
 struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                     bool fixed = false; double dfW = 0.0, tOn = 0.0, tF = 0.0, fOn = 1.0; int key = -1; bool ss = false; int ni = 2;
                     bool win = false;      // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
                     bool ssPush = false;   // a modeled ss infusion's window whose stop is one the ss solve pushed (#2371)
                     bool cut = false;   // ended by a reset or steady-state dose that cancelled it: its end does not move
-                    bool own = false; };   // own: started by a steady-state record (its stop is ignored by design)
+                    bool own = false;      // own: started by a steady-state record (its stop is ignored by design)
+                    int raw = -1; std::vector<rk4s_reread> rr; };   // raw: the start record; rr: the re-reads, in order
 
 // A reset (evid 3) or steady-state dose at t cancels every running infusion and the forward ignores their stops: the
 // modeled windows still open that started before t end at that record, at a time that does not move with the parameters.
@@ -9589,9 +9593,11 @@ struct rk4sInfusMaps {
 static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *ind,
     int cSub, const std::vector<rk4s_infus> &infus, double *A, bool haveRate, bool haveDf,
     rk4sInfusMaps &M) {
-  size_t len = (size_t)M.nBase * M.np, nw = infus.size();
-  if (haveRate) rxAdjAssign(M.dRateV, nw * len, 0.0);
-  if (haveDf) rxAdjAssign(M.dFV, nw * len, 0.0);
+  size_t len = (size_t)M.nBase * M.np, nw = infus.size(), nrr = 0;
+  for (size_t w = 0; w < nw; ++w) nrr += infus[w].rr.size();
+  // a re-read's block follows the windows' (block nw + its index), its compartment's row only
+  if (haveRate) rxAdjAssign(M.dRateV, (nw + nrr) * len, 0.0);
+  if (haveDf) rxAdjAssign(M.dFV, (nw + nrr) * len, 0.0);
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
@@ -9600,7 +9606,13 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
     if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
   }
   ind->_newind = ni0;
-  M.nBlk = (int)nw;
+  size_t b = nw;
+  for (size_t w = 0; w < nw; ++w)
+    for (const rk4s_reread &r : infus[w].rr) {
+      if (haveRate) std::copy(r.blk.begin(), r.blk.end(), M.dRateV.begin() + b * len + (size_t)infus[w].cmt * M.np);
+      ++b;
+    }
+  M.nBlk = (int)(nw + nrr);
   if (haveRate) M.dRate = M.dRateV.data();
   if (haveDf) M.dF = M.dFV.data();
 }
@@ -9608,6 +9620,137 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
 // whether the window ends at a stop record inside the solve (a cancelled window has no stop)
 static inline bool rk4sHasOff(const rk4s_infus &F, size_t nStep) {
   return F.offStep != (size_t)-1 && F.offStep < nStep && !F.cut;
+}
+
+// The dR/dtheta row of compartment cmt read at time t, sorted position pos, newind ni (state yp) into out (rxode2#2085)
+static void rk4sRereadRow(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t, int pos, int ni,
+                          double *yp, rxAdjVec &lhs, int cmt, rxAdjVec &out) {
+  int idx0 = ind->idx, ni0 = ind->_newind;
+  ind->idx = pos; ind->_newind = ni;
+  calc_lhs(cSub, t, yp, lhs.data());
+  ind->idx = idx0; ind->_newind = ni0;
+  size_t o = (size_t)op->adjDrateOff + (size_t)cmt * op->adjNp;
+  rxAdjAssign(out, lhs.data() + o, lhs.data() + o + op->adjNp);
+}
+
+// Whether re-read e of an infusion these methods do not differentiate the re-read of could change its sensitivities:
+// it changed the rate or end, or its dR/dtheta row (blk) is not the one read at the dose (rxode2#2085)
+static bool rk4sRereadMatters(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const rxModeledRereadEntry &e,
+                              const rxAdjVec &blk, double *yp, rxAdjVec &lhs) {
+  if (e.rNew != e.rOld || e.tOffNew != e.tOffOld) return true;
+  int pos = getSortedPosition(ind, e.on);
+  if (pos < 0) return true;
+  rxAdjVec d;
+  rk4sRereadRow(op, ind, cSub, ind->timeThread[e.on], pos, pos == (rxNewindFirst(ind) == 2 ? 1 : 0) ? 1 : 2, yp, lhs,
+                e.cmt, d);
+  return !std::equal(d.begin(), d.end(), blk.begin());
+}
+
+// Record the re-reads of running modeled windows that handleEvid1() logged at this record (step `step`, state yp,
+// rxode2#2085): each starts a segment of its window, with the dR/dtheta block row of its compartment read where the solve
+// read the new value.  Returns false for a re-read that could change the sensitivities of an infusion these methods do
+// not differentiate it for: a tangent copy's or steady-state window, or one whose start a modeled alag() moves.
+static bool rk4sRecordRereads(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
+                              std::vector<rk4s_infus> &infus, const std::vector<rxModeledRereadEntry> &log,
+                              size_t step, double *yp) {
+  rxAdjVec lhs; rxAdjAssign(lhs, (size_t)(op->nlhs > 0 ? op->nlhs : 1), 0.0);
+  for (const rxModeledRereadEntry &e : log) {
+    int w = -1;
+    for (size_t q = infus.size(); q-- > 0;)
+      if (!infus[q].fixed && infus[q].raw == e.on && infus[q].offStep == (size_t)-1) { w = (int)q; break; }
+    rk4s_reread r; r.step = step; r.s = e.tNow; r.rOld = e.rOld; r.tOffOld = e.tOffOld;
+    r.rNew = e.rNew; r.tOffNew = e.tOffNew;
+    rk4sRereadRow(op, ind, cSub, ind->timeThread[e.rawJ], e.j, e.ni, yp, lhs, e.cmt, r.blk);
+    if (w < 0 || infus[w].win || infus[w].ss || infus[w].own || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
+        (e.on + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, e.on + 1)))) {   // a net-zero tangent's mark is on its stop
+      if (rk4sRereadMatters(op, ind, cSub, e, r.blk, yp, lhs)) return false;
+      continue;
+    }
+    infus[w].rr.push_back(std::move(r));
+  }
+  return true;
+}
+
+// Coefficients of a re-read window's rate and end on its blocks (rxode2#2085): basis 0 is the window's own block (read at
+// the dose, with its dF block), basis b > 0 the block of re-read b.  dR = sum cR[b] blk_b + cF dF, dtOff likewise with eR/eF.
+struct rk4sRereadCoef { rxAdjVec cR, eR; double cF = 0.0, eF = 0.0, R = 0.0, tOff = 0.0; };
+
+// The window's rate and end at the dose, with their coefficients
+static rk4sRereadCoef rk4sRereadStart(const rk4s_infus &F) {
+  size_t nb = F.rr.size() + 1;
+  rk4sRereadCoef c; rxAdjAssign(c.cR, nb, 0.0); rxAdjAssign(c.eR, nb, 0.0);
+  c.R = F.rr[0].rOld; c.tOff = F.rr[0].tOffOld;
+  double A = F.amt;
+  if (F.isDur) {
+    // R = A/d, tOff = tOn + d; the block is d(1/d)/dtheta, so dd = -d^2 blk
+    double d = c.tOff - F.tOn;
+    c.cR[0] = A; c.cF = (d != 0.0) ? F.amtRaw / d : 0.0; c.eR[0] = -d * d;
+  } else {
+    // tOff = tOn + A/R
+    c.cR[0] = 1.0;
+    if (c.R != 0.0) { c.eR[0] = -A / (c.R * c.R); c.eF = F.amtRaw / c.R; }
+  }
+  return c;
+}
+
+// Apply re-read b (1-based basis) to the coefficients: the amount left, R (tOff - s), is kept; a new duration d' moves the end
+// to tOn + d' (R' = left / (tOn + d' - s)), a new rate R' moves it to s + left / R'.  A stopped infusion delivers no more.
+static void rk4sRereadStep(rk4sRereadCoef &c, const rk4s_infus &F, const rk4s_reread &r, size_t b) {
+  size_t nb = c.cR.size();
+  double s = r.s, w = c.tOff - s;
+  rxAdjVec gR; rxAdjAssign(gR, nb, 0.0);
+  for (size_t q = 0; q < nb; ++q) gR[q] = w * c.cR[q] + c.R * c.eR[q];
+  double gF = w * c.cF + c.R * c.eF;
+  std::fill(c.cR.begin(), c.cR.end(), 0.0); std::fill(c.eR.begin(), c.eR.end(), 0.0);
+  c.cF = c.eF = 0.0;
+  if (r.rNew == 0.0) { c.R = 0.0; return; }
+  double L = r.tOffNew - s;
+  if (F.isDur) {
+    double d = r.tOffNew - F.tOn;
+    if (L != 0.0) {
+      for (size_t q = 0; q < nb; ++q) c.cR[q] = gR[q] / L;
+      c.cF = gF / L;
+      c.cR[b] += r.rNew / L * d * d;
+    }
+    c.eR[b] = -d * d;
+  } else {
+    c.cR[b] = 1.0;
+    for (size_t q = 0; q < nb; ++q) c.eR[q] = gR[q] / r.rNew;
+    c.eF = gF / r.rNew;
+    c.eR[b] += -L / r.rNew;
+  }
+  c.R = r.rNew; c.tOff = r.tOffNew;
+}
+
+// Push a term of re-read window F on basis b (its own block w for b = 0, else re-read b's block rrBlk + b - 1): forcing fm/fd
+// over steps [on, off), or the off-boundary of/od at offStep.  Nothing when every weight is 0.
+static void rk4sRereadPush(rk4sInfusMaps &M, const rk4s_infus &F, int w, int rrBlk, size_t b, size_t on, size_t off,
+                           size_t offStep, double fm, double fd, double of, double od) {
+  if (fm == 0.0 && fd == 0.0 && of == 0.0 && od == 0.0) return;
+  rk4sInfusTerm T; T.k = (b == 0) ? w : rrBlk + (int)b - 1; T.c = F.cmt;
+  T.on = on; T.off = off; T.offStep = offStep; T.fm = fm; T.fd = fd; T.of = of; T.od = od;
+  M.terms.push_back(T);
+}
+
+// The terms of a re-read window w (rxode2#2085): per segment the forcing on each block it reads, then the off boundary.
+// rrBlk: the block of its first re-read.
+static void rk4sRereadTerms(const rk4s_infus &F, int w, int rrBlk, size_t nStep, bool haveDf, rk4sInfusMaps &M) {
+  rk4sRereadCoef c = rk4sRereadStart(F);
+  size_t nSeg = F.rr.size() + 1, on = F.onStep;
+  size_t endAll = (F.offStep == (size_t)-1) ? nStep : std::min(F.offStep, nStep);
+  double dfOn = haveDf ? 1.0 : 0.0;   // the dF terms are on basis 0 only
+  for (size_t k = 0; k < nSeg; ++k) {
+    if (k > 0) rk4sRereadStep(c, F, F.rr[k - 1], k);
+    size_t off = (k + 1 < nSeg) ? std::min(F.rr[k].step, endAll) : endAll;
+    if (on < off)
+      for (size_t b = 0; b <= k; ++b)
+        rk4sRereadPush(M, F, w, rrBlk, b, on, off, (size_t)-1, c.cR[b], b == 0 ? dfOn * c.cF : 0.0, 0.0, 0.0);
+    on = std::max(on, off);
+  }
+  if (F.offStep == (size_t)-1 || F.offStep >= nStep || c.R == 0.0) return;
+  for (size_t b = 0; b < nSeg; ++b)
+    rk4sRereadPush(M, F, w, rrBlk, b, F.offStep, F.offStep, F.offStep, 0.0, 0.0, c.R * c.eR[b],
+                   b == 0 ? dfOn * c.R * c.eF : 0.0);
 }
 
 // Build the infusion dual maps (shared by all fills) from the recorded windows.
@@ -9627,8 +9770,14 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
   // durMult folds in the rate/dur runtime factor (1 for rate, amt for dur), since
   // dR/dtheta = durMult * (the emitted rx__adjDrate block).
   rxAdjReserve(M.terms, infus.size());
+  int rrBlk = (int)infus.size();
   for (size_t w = 0; w < infus.size(); ++w) {
     const rk4s_infus &F = infus[w];
+    if (!F.rr.empty()) {   // a re-read window: piecewise in its segments
+      if (haveRate) rk4sRereadTerms(F, (int)w, rrBlk, nStep, haveDf, M);
+      rrBlk += (int)F.rr.size();
+      continue;
+    }
     rk4sInfusTerm T; T.k = (int)w; T.c = F.cmt; T.fm = T.fd = T.of = T.od = 0.0;
     T.on = F.onStep; T.off = (F.offStep == (size_t)-1) ? nStep : std::min(F.offStep, nStep);
     bool hasOff = rk4sHasOff(F, nStep);
@@ -11817,6 +11966,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               // rate()/dur() are read at the dose record's own time, before any alag() (updateRate()/updateDur())
               _f.tOn = xout; _f.tF = getAllTimes(ind, ind->ix[i]); _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
+              _f.raw = ind->ix[i];
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               // a steady-state dose zeroes every running rate first: its window's rate is all of the rate after it
@@ -11846,10 +11996,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (_lagRec) rxAdjAssign(_lagXm, yp, yp + op->adjNbase);
       const bool _isEvid3 = getEvid(ind, ind->ix[i]) == 3;
       bool _hEvid1 = false;
+      std::vector<rxModeledRereadEntry> _rrLog;
       if (_isEvid3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
       } else {
+        // the re-reads of running modeled infusions at this record (rxode2#2085)
+        if (adj && op->adjDrateOff >= 0) _rxRereadLog = &_rrLog;
         _hEvid1 = handleEvid1(&i, rx, neq, yp, &xout);
+        _rxRereadLog = NULL;
       }
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) {
         rk4s_dose &_dq = doseRec[_q];
@@ -12028,6 +12182,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (_infusOnSs && _se != NULL && _se->inf && _se->mdl > 0 && _se->over > 0 && _se->infCmt == _infusOnCmt)
           rk4sSsModeledLongWindows(infusRec, *_se, xout);
         _infusOnCmt = -1;
+      }
+      if (!_rrLog.empty() && !rk4sRecordRereads(op, ind, neq[1], infusRec, _rrLog, rec.nStep(), yp)) {
+        rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+        op->badSolve = 1;
       }
       if (_lagRateCmt >= 0) {
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;

@@ -3225,28 +3225,35 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
 #'
-#' Called for an expanded adjoint model solved with an adjoint method.
+#' Called for an expanded adjoint model solved with an adjoint method.  The
+#' rk4s family differentiates the re-read (rxode2#2085); the other adjoint
+#' drivers read the value at the dose only.
 #'
 #' @param object the model
 #' @param events the event data
 #' @param ctl the solving control
 #' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
 #'   during an infusion is re-read (`durAtDoseTime = FALSE` /
-#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#'   `rateAtDoseTime = FALSE`) for a dose of the data and the method does not
+#'   differentiate it
 #' @noRd
 #' @author Matthew L. Fidler
 .rxAdjointAssertReread <- function(object, events, ctl) {
+  if (!(ctl$method %in% c(202L, 208L, 221L))) {
+    return(invisible(NULL))
+  }
   .bad <- .rxRereadBadKinds(object, events, ctl)
   if (length(.bad) > 0L) {
     stop(
       sprintf(
         paste0(
-          "adjoint sensitivities do not support a modeled %s() that can change during ",
+          "adjoint sensitivities of method '%s' do not support a modeled %s() that can change during ",
           "an infusion (it reads time, a state, newind, a covariate or a statement ",
           "that does) while %s re-reads it at each data record, as the ",
-          "adjoint reads it at the dose; set %s (forward sensitivities also keep ",
-          "it at the dose, see rxControl())"
+          "adjoint reads it at the dose; set %s, or use an rk4s-family method such as ",
+          "method='dop853s' (forward sensitivities also keep it at the dose, see rxControl())"
         ),
+        switch(as.character(ctl$method), "202" = "liblsodaadj", "208" = "abs", "cvodesadj"),
         paste(.bad, collapse = "() and "),
         paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),
         paste0(.bad, "AtDoseTime = TRUE", collapse = " and ")
