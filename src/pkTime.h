@@ -366,9 +366,9 @@ static inline int pkTimeClassify(int *isPk) {
   if (n <= 0) return 0;
   for (int i = 0; i < n; ++i) isPk[i] = 0;
   if (!pkTimeAnyT(n)) return 0;
-  int *dep = (int*)R_alloc(n, sizeof(int));
+  int *dep = (int*)R_alloc(2 * (size_t)n, sizeof(int)); // and isTmp
   int *hasT = (int*)R_alloc(n, sizeof(int));
-  int *isTmp = (int*)R_alloc(n, sizeof(int));
+  int *isTmp = dep + n;
   for (int i = 0; i < n; ++i) dep[i] = hasT[i] = 0;
   pkTimeGroups g;
   pkTimeGroupsFind(&g, n);
