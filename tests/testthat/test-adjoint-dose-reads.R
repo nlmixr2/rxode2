@@ -193,6 +193,43 @@ rxTest({
     .adjExpect(.b, .e(dur = 6), .p, .drM[1:2], fwd = TRUE)
   })
 
+  test_that("the Jacobian at a moving stop has the covariates of the steps next to it", {
+    .txt <- "cl <- exp(tcl)
+      d/dt(cent) <- -cl*WT*cent*(1 + cent/90)
+      d/dt(rx_as_cent_eta) <- -cl*WT*rx_as_cent_eta*(1 + 2*cent/90)
+      f(cent) <- exp(tF + eta)"
+    .o <- c(3.17, 4.71, 6.33, 7.67, 9.1, 12.3)
+    # (the stops are at 7.48 and 8.2, in the data between 6.33 and 7.67)
+    for (.r in c(24, 28)) {
+      for (.i in c("linear", "locf")) {
+        .e <- data.frame(id = 1, time = c(3.16, .o), evid = c(1, rep(0, 6)), amt = c(99, rep(0, 6)), cmt = "cent")
+        .e$rate <- c(.r, rep(0, 6))
+        .e$WT <- c(0.5, 1.5, 1.2, 0.7, 1, 1, 1)
+        .p <- c(tcl = -1.9, tF = 0, eta = 0.2)
+        .w <- matrix(c(rep(0, 6), 1, -1, 0.5, 2, 1, 1), 6)
+        .m <- rxode2(.txt)
+        .y <- function(p) {
+          sum(.w * as.matrix(.adjFdSolve(.m, .e, p, covsInterpolation = .i)[, c("cent", "rx_as_cent_eta")]))
+        }
+        .ref <- .adjFdOf(.y, .p)
+        for (.me in c("liblsodaadj", "dop853s", "ros4s", "radauiia5s")) {
+          .g <- rxSolveAdjointSeeded(
+            .txt,
+            .e,
+            .p,
+            names(.p),
+            list(list(.w)),
+            method = .me,
+            atol = 1e-10,
+            rtol = 1e-10,
+            covsInterpolation = .i
+          )
+          expect_lt(max(abs(.g$grad[[1]][1, ] - .ref)) / max(abs(.ref)), 1e-5, label = paste(.r, .i, .me))
+        }
+      }
+    }
+  })
+
   test_that("the f() of a lagged steady-state dose is read with the dose history of the solve", {
     .txt <- "d/dt(cent) <- -exp(tcl)*cent*(1 + cent/90)
       f(cent) <- exp(tF)*(1 + 0.1*tad())

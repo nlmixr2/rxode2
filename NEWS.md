@@ -40,6 +40,9 @@
   equations read the time.  Whether they do is taken from the model (`rxModelVars()$flags["timeDep"]` and, new,
   `"clockDep"`): the `d/dt()` lines and the variables they read count, an output line or a dosing modifier does not.
 
+- Adjoint gradients with a covariate that changes while an infusion runs whose stop a parameter moves: the terms of the
+  stop have the covariates of the steps next to it, not those of the stop's own row (up to 18 % off).
+
 - `method = "liblsodaadj"`: a state that is at an equilibrium for the first part of an interval only (until a covariate
   or a switch in time moves it), or that starts close to one, has accurate sensitivities too (up to 26 % off).
 

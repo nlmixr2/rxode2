@@ -1163,6 +1163,15 @@ static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt
   free(_esPD);
 }
 
+// The right-hand side with its sensitivity rows at a record, which the list of applied doses of an adjoint's solve is
+// told (its covariates are those of the steps next to it: rxAdjEsRhs())
+static inline void _esDydt(int *neq, double t, double *y, double *f) {
+  rxApplied *log = rx_global.subjects[neq[1]].applied;
+  if (log != NULL) log->rhs++;
+  dydtEs(neq, t, y, f);
+  if (log != NULL) log->rhs--;
+}
+
 static inline int _esRhsFull(int id, double xout, double *y, int neq,
                              double *fOut, rx_solving_options_ind *ind);
 
@@ -1263,7 +1272,7 @@ static inline int _esRhsFull(int id, double xout, double *y, int neq,
   }
   if (dydtEs == NULL) return 0;
   int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
-  dydtEs(_esNj, xout, y, fOut);
+  _esDydt(_esNj, xout, y, fOut);
   return 1;
 }
 
@@ -3226,7 +3235,7 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
   if (_rxEsUseCalcJac) {
     calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
   } else {
-    dydtEs(nj, xout, yp, post);
+    _esDydt(nj, xout, yp, post);
   }
 }
 
@@ -3353,7 +3362,7 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
   double *_pre = (double*) rxMemCalloc(fixed, (size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
   if (_pre != NULL) {
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
-    dydtEs(_esNj, xout, yp, _pre);
+    _esDydt(_esNj, xout, yp, _pre);
     if (_ev3) {
       // the true state, as the post side's (_esEv3Copy()): with the deferred
       // jumps of another dose arriving at this time
@@ -3730,7 +3739,7 @@ static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
   if (f == NULL) return;
   int nj[2] = {neq, id};
   ind->esTlUsed = 0;
-  dydtEs(nj, xout, yp, f);
+  _esDydt(nj, xout, yp, f);
   free(f);
   if (ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsTlSs);
 }
@@ -5568,7 +5577,7 @@ static inline void _esRrSecond(int id, const esRereadT &r, esRrTab &t, double *y
   int ns = t.ns, np = t.np, np2 = t.np2, cmt = r.cmt, nj[2] = {r.neq, id};
   std::vector<double> post(r.neq, 0.0), jac((size_t)ns * ns, 0.0);
   if (moved && _rxEsUseCalcJac) calc_jac(nj, r.tNow, yp, jac.data(), (unsigned int)ns);
-  else if (moved) dydtEs(nj, r.tNow, yp, post.data());
+  else if (moved) _esDydt(nj, r.tNow, yp, post.data());
   for (int p = 0; p < np; p++) {
     for (int q = 0; q < np2; q++) {
       if (t.qp[q] < 0) continue;
@@ -5865,8 +5874,8 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     return;
   }
   int nj[2]; nj[0] = neq; nj[1] = id;
-  dydtEs(nj, tm, yp, rM);
-  dydtEs(nj, tp, yp, rP);
+  _esDydt(nj, tm, yp, rM);
+  _esDydt(nj, tp, yp, rP);
   // D = 0 leaves S^p alone, but the second-order rows can still jump
   int anyD = 0;
   for (int j = 0; j < ns; j++) anyD |= (rM[j] != rP[j]);
@@ -5878,7 +5887,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     for (int j = 0; j < ns; j++) yp[ns + p * ns + j] += (rM[j] - rP[j]) * tp_;
   }
   if (np2 <= 0) { free(b0); return; }
-  dydtEs(nj, tp, yp, rPp);
+  _esDydt(nj, tp, yp, rPp);
   // dD/dt, needed when some calcSens2 parameter also moves tau
   int needDt = 0;
   for (int q = 0; q < np2; q++) {
@@ -5909,10 +5918,10 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
       double ts = side == 0 ? tm : tp;
       memcpy(a0, yPre, (size_t)neq * sizeof(double));
       for (int l = 0; l < ns; l++) a0[ns + l] = rM[l];
-      dydtEs(nj, ts, a0, a1);
+      _esDydt(nj, ts, a0, a1);
       for (int l = 0; l < ns; l++) jmv[side * ns + l] = a1[ns + l];
       for (int l = 0; l < ns; l++) a0[ns + l] = 0.0;
-      dydtEs(nj, ts, a0, a1);
+      _esDydt(nj, ts, a0, a1);
       for (int l = 0; l < ns; l++) jmv[side * ns + l] -= a1[ns + l];
     }
     for (int j = 0; j < ns; j++) {
