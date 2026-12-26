@@ -91,4 +91,89 @@ rxTest({
       expect_equal(.r[, .sens], .ref, tolerance = 1e-5, info = .meth)
     }
   })
+
+  .ode <- "a(0) <- 100\nd/dt(a) <- -0.2 * a\nd/dt(b) <- 0.2 * a - 0.1 * b\ntm <- t\n"
+
+  test_that("alag(), f(), dur() and rate() read the time since the reset", {
+    for (.mod in c(
+      "alag(a) <- 0.1 * t",
+      "alag(a) <- 0.01 * b + 0.05 * t",
+      "f(a) <- 1 + 0.1 * t",
+      "f(a) <- 1 + 0.1 * t\nalag(a) <- 0.1 * w / 60 * t"
+    )) {
+      .m <- rxode2(paste0(.ode, .mod))
+      for (.meth in c("liblsoda", "dop853")) {
+        .expectSame(.m, c("a", "b", "tm"), method = .meth, info = paste(.meth, .mod))
+      }
+    }
+    # a fixed-rate infusion's stop, and modeled durations and rates
+    for (.x in list(
+      list(20, "f(a) <- 1 + 0.1 * t"),
+      list(-2, "dur(a) <- 1 + 0.2 * t"),
+      list(-1, "rate(a) <- 5 + 2 * t")
+    )) {
+      .rate <- function(d) cbind(d, rate = ifelse(d$evid == 1, .x[[1]], 0))
+      .m <- rxode2(paste0(.ode, .x[[2]]))
+      .r <- lapply(list(.restart, .apart), function(d) {
+        as.data.frame(rxSolve(.m, .rate(d), atol = 1e-9, rtol = 1e-9))[, c("time", "a", "b")]
+      })
+      expect_equal(.r[[1]], .r[[2]], tolerance = 1e-5, info = .x[[2]])
+    }
+  })
+
+  test_that("a linCmt() alag() reads the time since the reset", {
+    .expectSame(rxode2("cl <- 1\nv <- 10\nka <- 0.5\nalag(depot) <- 0.1 * t\ncp <- linCmt()"), "cp")
+  })
+
+  test_that("events pushed after a reset land at the model's time", {
+    for (.push in c(
+      "evid_(t, 1, 40, 1, 0, 0, 0, 0)",
+      "evid_(t + 1.5, 1, 40, 1, 10, 6, 2, 0)",
+      # past the end of the first occasion: the reset drops it there
+      "evid_(t + 25, 1, 40, 1, 0, 0, 0, 0)",
+      # a pushed reset does not restart time
+      "evid_(t + 1, 3, 0, 1, 0, 0, 0, 0)",
+      "evid_(t + 0.7, 4, 50, 1, 0, 0, 0, 0)"
+    )) {
+      .m <- rxode2(paste0(.ode, "if (t > 0.9 && t < 1.1) {\n", .push, "\n}\n"))
+      for (.meth in c("liblsoda", "dop853", "cvode")) {
+        .expectSame(.m, c("a", "b", "tm"), method = .meth, info = paste(.meth, .push))
+      }
+    }
+  })
+
+  test_that("a steady state after a reset that restarts time is solved on its own clock", {
+    .occ <- list(
+      data.frame(time = c(0, 1, 3, 24), evid = c(1, 0, 1, 0), amt = c(10, 0, 20, 0), rate = 0, ii = 0, ss = 0),
+      data.frame(
+        time = c(1, 2, 4, 20),
+        evid = c(1, 0, 0, 0),
+        amt = c(50, 0, 0, 0),
+        rate = 0,
+        ii = c(12, 0, 0, 0),
+        ss = c(1, 0, 0, 0)
+      )
+    )
+    .m <- rxode2("a(0) <- 100\nd/dt(a) <- -0.2 * a * (1 + 0.5 * sin(t))\nalag(a) <- lg")
+    .reset <- data.frame(time = 0, evid = 3, amt = 0, rate = 0, ii = 0, ss = 0)
+    for (.x in list(
+      c(0, 12, 50, 0),
+      c(0, 12, 50, 0.5),
+      c(10, 12, 50, 0),
+      c(10, 12, 50, 0.5),
+      c(2, 12, 50, 0),
+      c(10, 0, 0, 0)
+    )) {
+      .o <- .occ
+      .o[[2]][1, c("rate", "ii", "amt")] <- .x[1:3]
+      .a <- cbind(id = 1, cmt = 1, rbind(.o[[1]], .reset, .o[[2]]))
+      .b <- cbind(id = rep(1:2, each = 4), cmt = 1, rbind(.o[[1]], .o[[2]]))
+      for (.meth in c("dop853", "liblsoda")) {
+        .r <- lapply(list(.a, .b), function(d) {
+          as.data.frame(rxSolve(.m, c(lg = .x[4]), d, method = .meth, atol = 1e-10, rtol = 1e-10))$a
+        })
+        expect_equal(.r[[1]], .r[[2]], tolerance = 1e-6, info = paste(.meth, paste(.x, collapse = " ")))
+      }
+    }
+  })
 })

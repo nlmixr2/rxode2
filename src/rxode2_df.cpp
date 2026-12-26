@@ -350,7 +350,7 @@ static inline void rxDfWalkReset(rxDfWalkState *w, int i) {
   rx_solving_options_ind *ind = w->ind;
   if (!w->countOnly) ind->idx = i;
   if (w->evidPrev != 3) return;
-  if (!w->countOnly) ind->curShift -= w->rx->maxShift;
+  if (!w->countOnly) ind->curShift -= rxResetShift(w->rx, ind, ind->ix[i - 1]);
   w->resetno++;
 }
 
@@ -414,7 +414,7 @@ static inline void rxDfWalkRowCols(rxDfWalkState *w, int i, int evid, double *ou
   }
   double t = getTime_(ind->ix[i], ind) + ind->curShift;
   if (evid == 3) {
-    t -= w->rx->maxShift;
+    t -= rxResetShift(w->rx, ind, ind->ix[i]);
     if (fabs(t) < sqrt(DBL_EPSILON)) t = 0.0;
   }
   out[RXDF_OUT_TIME] = t;
