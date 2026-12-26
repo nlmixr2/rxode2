@@ -26,8 +26,10 @@ extern "C" {
    lower bound, "(at least <N> more)".  The table holds MAX_MESSAGES distinct
    messages; when new ones arrived after it filled, the summary ends with
        [more than <MAX_MESSAGES> distinct messages]: <count> warning(s) not shown
-   No-op if no warnings accumulated.  Safe to call from serial code; uses an
-   OpenMP critical region internally.
+   Prints nothing if no warnings accumulated.  Safe to call from serial code; uses an
+   OpenMP critical region internally.  The last flush's lines, printed or
+   silenced, are returned by _rxode2_rxSolveWarnLast() (R:
+   .rxSolveWarnLast()); Reset clears them.
 
    Reset: drop all state without printing.
 
@@ -40,6 +42,11 @@ void rxSolveWarnPush(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
    mean +/- sd (min/max) over the message's occurrences. */
 void rxSolveWarnPushStat(int id, int nStat, const double *stat,
                          const char *msg, ...) R_PRINTF_FORMAT(4, 5);
+/* As Push/PushStat, but kept when messages are silenced (getSilentErr()),
+   where those are dropped: why a subject failed. */
+void rxSolveWarnPushReason(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
+void rxSolveWarnPushStatReason(int id, int nStat, const double *stat,
+                               const char *msg, ...) R_PRINTF_FORMAT(4, 5);
 void rxSolveWarnFlush(int maxIds);
 void rxSolveWarnReset(void);
 

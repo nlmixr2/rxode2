@@ -3062,6 +3062,17 @@ rxTest({
     # the solver's own check, for callers that do not come through rxSolve()
     local_mocked_bindings(.rxEventsHaveSs = function(events) FALSE, .package = "rxode2")
     expect_output(expect_error(rxSolve(m1, e, pars)), "do not support steady-state doses")
+    # the reason is kept when the solve prints nothing (#2586)
+    rxSetSilentErr(1L)
+    withr::defer(rxSuppressMsg())
+    expect_silent(expect_error(rxSolve(m1, e, pars)))
+    expect_identical(
+      .rxSolveWarnLast(),
+      paste0(
+        "[solve error: forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+        "do not support steady-state doses]: 1 warning(s) for subject(s): 1"
+      )
+    )
   })
 
   test_that("a temporary reading a dose-time slot is not cached as subject-level", {

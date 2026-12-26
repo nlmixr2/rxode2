@@ -200,17 +200,32 @@ extern "C" void rxParErrClear(void) {
   rxParErrFlags = -1;
 }
 
+// A recorded error taken off the record, to raise later
+struct rxParErrPending {
+  int flags;
+  char msg[RXPE_LEN];
+};
+// Main thread, outside the loops: take the recorded error (flags -1: none)
+static void rxParErrTake(rxParErrPending &p) {
+  p.flags = rxParErrFlags;
+  if (p.flags >= 0) memcpy(p.msg, rxParErrMsg, RXPE_LEN);
+  rxParErrFlags = -1;
+}
+// Raise a taken error, with its cleanup
+static void rxParErrRaiseTaken(const rxParErrPending &p) {
+  if (p.flags < 0) return;
+  char msg[RXPE_LEN];
+  memcpy(msg, p.msg, RXPE_LEN);
+  freeLsodaCtxPool();
+  if (p.flags & RXPE_FREE) rxSolveFreeC();
+  if (p.flags & RXPE_NILCALL) (Rf_errorcall)(R_NilValue, "%s", msg);
+  (Rf_error)("%s", msg);
+}
 // Main thread, outside the loops.
 extern "C" void rxParErrRaise(void) {
-  if (rxParErrFlags < 0) return;
-  int flags = rxParErrFlags;
-  char msg[RXPE_LEN];
-  memcpy(msg, rxParErrMsg, RXPE_LEN);
-  rxParErrFlags = -1;
-  freeLsodaCtxPool();
-  if (flags & RXPE_FREE) rxSolveFreeC();
-  if (flags & RXPE_NILCALL) (Rf_errorcall)(R_NilValue, "%s", msg);
-  (Rf_error)("%s", msg);
+  rxParErrPending p;
+  rxParErrTake(p);
+  rxParErrRaiseTaken(p);
 }
 // Outside every parallel region only (a caller's own loop raises after it ends).
 static inline void rxParErrRaiseSerial(void) {
@@ -607,10 +622,10 @@ static void rxSolveErrPushTab(int id, int bits, const rxSolveErrReason *tab, siz
     for (size_t j = 0; j < i && !pushed; j++) {
       pushed = (bits & tab[j].flag) && strcmp(tab[j].text, tab[i].text) == 0;
     }
-    if (!pushed) rxSolveWarnPush(id, "solve error: %s", tab[i].text);
+    if (!pushed) rxSolveWarnPushReason(id, "solve error: %s", tab[i].text);
   }
   if (bits & ~known) {
-    rxSolveWarnPush(id, fmt, bits & ~known);
+    rxSolveWarnPushReason(id, fmt, bits & ~known);
   }
 }
 
@@ -2245,16 +2260,16 @@ static inline void postSolve(int *neq, int *idid, int *rc, int *i, double *yp, c
       if (cid >= 0 && cid < nerr){
         // a NULL text: the solver reported this failure itself
         if (err_msg[cid] != NULL) {
-          rxSolveWarnPush(ind->id, "IDID=%d, %s", *idid, err_msg[cid]);
+          rxSolveWarnPushReason(ind->id, "IDID=%d, %s", *idid, err_msg[cid]);
         }
       }
       else {
-        rxSolveWarnPush(ind->id, "IDID=%d, unhandled exception", *idid);
+        rxSolveWarnPushReason(ind->id, "IDID=%d, unhandled exception", *idid);
       }
     } else if (ind->err == 0) {
       // no IDID texts (cvode, indLin): name the failure here, as the err walk
       // only reports subjects with err set
-      rxSolveWarnPush(ind->id, "solve error: %s", rxSolverFailText);
+      rxSolveWarnPushReason(ind->id, "solve error: %s", rxSolverFailText);
     }
     *rc = *idid;
     badSolveExitY(*i, yp);
@@ -3854,7 +3869,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         copyLinCmt(neq, ind, op, yp);
       }
       if (*istate <= 0) {
-        rxSolveWarnPush(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
+        rxSolveWarnPushReason(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
         ind->rc[0] = -2019;
         break;
       } else if (ind->err){
@@ -4212,7 +4227,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         copyLinCmt(neq, ind, op, yp);
       }
       if (*istate <= 0) {
-        rxSolveWarnPush(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
+        rxSolveWarnPushReason(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
         ind->rc[0] = -2019;
         break;
       } else if (ind->err) { ind->rc[0] = -2019; break; }
@@ -4238,7 +4253,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         copyLinCmt(neq, ind, op, yp);
       }
       if (*istate <= 0) {
-        rxSolveWarnPush(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
+        rxSolveWarnPushReason(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
         ind->rc[0] = -2019;
         break;
       } else if (ind->err) { ind->rc[0] = -2019; break; }
@@ -4261,7 +4276,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         copyLinCmt(neq, ind, op, yp);
       }
       if (*istate <= 0) {
-        rxSolveWarnPush(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
+        rxSolveWarnPushReason(ind->id, "IDID=%d, %s", *istate, err_msg_ls[-(*istate)-1]);
         ind->rc[0] = -2019;
         break;
       } else if (ind->err){
@@ -7478,7 +7493,7 @@ void handleSSTte(int *neq,
     // refuses the data-table case; this catches pushed and classic-evid doses)
     for (int k = 1; k <= n; k++) {
       if (op->delayCol[rxTteHIdx(k)] < 0) continue;
-      rxSolveWarnPush(ind->id, "a delay() of a tte() cumulative hazard cannot be used with steady-state doses");
+      rxSolveWarnPushReason(ind->id, "a delay() of a tte() cumulative hazard cannot be used with steady-state doses");
       rxSolverFail(ind);
       return;
     }
@@ -12814,23 +12829,31 @@ extern "C" void par_solve(rx_solve *rx) {
   if (inds_threadCur != NULL) {
     for (int _t = inds_threadCurN; _t--;) inds_threadCur[_t] = NULL;
   }
-  // an error a subject recorded inside the loop (rxParErrSet()): raised here,
-  // on the main thread, once every thread is out of the loop
-  rxParErrRaise();
-  // Each failed subject's reasons, pushed here on the main thread, so every
-  // subject is named whichever thread solved it.
-  uint32_t nsubErr = (uint32_t)rx->nsub * rx->nsim;
-  for (uint32_t _sid = 0; _sid < nsubErr; _sid++) {
-    rx_solving_options_ind *_indErr = &rx->subjects[_sid];
-    if (_indErr->err != 0) rxSolveErrPush(_indErr->id, _indErr->err, _indErr->errExt);
-    rxSolveDiagPush(_indErr->id);
+  // an error a subject recorded inside the loop (rxParErrSet()): taken now and
+  // raised at the end, on the main thread, after the other subjects' reasons
+  // are flushed; taken first so an exception below cannot leave it pending
+  rxParErrPending parErr;
+  rxParErrTake(parErr);
+  try {
+    // Each failed subject's reasons, pushed here on the main thread, so every
+    // subject is named whichever thread solved it.
+    uint32_t nsubErr = (uint32_t)rx->nsub * rx->nsim;
+    for (uint32_t _sid = 0; _sid < nsubErr; _sid++) {
+      rx_solving_options_ind *_indErr = &rx->subjects[_sid];
+      if (_indErr->err != 0) rxSolveErrPush(_indErr->id, _indErr->err, _indErr->errExt);
+      rxSolveDiagPush(_indErr->id);
+    }
+    /* Standalone rxSolve users see one summary line per call instead of a
+       flood. nlmixr2est does not enter through par_solve for inner iterations
+       (it calls ind_solve per subject) and flushes from its own iteration
+       printout -- so this flush will not interfere with that aggregation. */
+    rxSolveWarnFlush(5);
+  } catch (...) {
+    // the recorded error (often out of memory) is the one to report
+    if (parErr.flags < 0) throw;
   }
-  /* Standalone rxSolve users see one summary line per call instead of a
-     flood. nlmixr2est does not enter through par_solve for inner iterations
-     (it calls ind_solve per subject) and flushes from its own iteration
-     printout -- so this flush will not interfere with that aggregation. */
-  rxSolveWarnFlush(5);
   par_progress_0=0;
+  rxParErrRaiseTaken(parErr);
 }
 
 rx_solve *_globalRx = NULL;
