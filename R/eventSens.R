@@ -1632,8 +1632,18 @@
   } else {
     1L
   }
+  .delayWarned <- FALSE
   .symOf <- function(symName, nm, kind) {
     .sym <- get(symName, envir = .model)
+    if (!.delayWarned && grepl("delay(", as.character(.sym), fixed = TRUE)) {
+      .delayWarned <<- TRUE
+      warning(
+        "event sensitivities treat delay() in f()/alag()/rate()/dur() as constant: ",
+        "the dependence of the delayed state and of the delay time on the sensitivity parameters is not carried; ",
+        "use eventSens = \"fd\" for those parameters",
+        call. = FALSE
+      )
+    }
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
@@ -2479,6 +2489,10 @@
       perl = TRUE
     )
   }
+  # delay(state, T) and rxDelayD*(state, T) are _rxDelay*(_ind, <cmt0>, t, T) in codegen
+  if (length(stateCmt) > 0L) {
+    expr <- vapply(expr, .rxEventSensDelayC, character(1), stateCmt = stateCmt, USE.NAMES = FALSE)
+  }
   # dosenum() is no C function: codegen reads the subject's dose count
   expr <- gsub("(?<![A-Za-z0-9_.])dosenum\\(\\s*\\)", "((double)_ind->dosenum)", expr, perl = TRUE)
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
@@ -2507,6 +2521,54 @@
   .w <- grepl("^", expr, fixed = TRUE)
   expr[.w] <- vapply(expr[.w], .rxEventSensCPow, character(1), USE.NAMES = FALSE)
   expr
+}
+
+#' Rewrite `delay(state, T)` calls in a C expression as `_rxDelay()` calls
+#'
+#' Also `rxDelayD()`, `rxDelayD2()` and `rxDelayD3()`; a call whose first argument
+#' is not a named state is left alone.
+#'
+#' @param x One C expression.
+#' @param stateCmt Named 1-based compartment numbers of the model states.
+#' @return `x` with each delay call written as the generated-code call.
+#' @noRd
+.rxEventSensDelayC <- function(x, stateCmt) {
+  .re <- "(?<![A-Za-z0-9_.])(delay|rxDelayD[23]?)\\("
+  .from <- 1L
+  repeat {
+    .m <- regexec(.re, substring(x, .from), perl = TRUE)[[1]]
+    if (.m[1] < 0L) {
+      return(x)
+    }
+    .s <- .from + .m[1] - 1L # start of the function name
+    .fun <- regmatches(substring(x, .from), list(.m))[[1]][2]
+    .o <- .s + nchar(.fun) # the "("
+    .ch <- strsplit(substring(x, .o), "", fixed = TRUE)[[1]]
+    .depth <- cumsum((.ch == "(") - (.ch == ")"))
+    .close <- which(.depth == 0L)[1]
+    if (is.na(.close)) {
+      return(x)
+    }
+    .inner <- paste(.ch[seq_len(.close - 1L)[-1L]], collapse = "")
+    .ich <- strsplit(.inner, "", fixed = TRUE)[[1]]
+    .id <- cumsum((.ich == "(") - (.ich == ")"))
+    .comma <- which(.ich == "," & .id == 0L)[1]
+    if (is.na(.comma)) {
+      .from <- .o + 1L
+      next
+    }
+    .st <- trimws(paste(.ich[seq_len(.comma - 1L)], collapse = ""))
+    .tau <- .rxEventSensDelayC(paste(.ich[-seq_len(.comma)], collapse = ""), stateCmt)
+    if (!(.st %in% names(stateCmt))) {
+      .from <- .o + 1L
+      next
+    }
+    .cf <- if (.fun == "delay") "_rxDelay" else paste0("_", .fun)
+    .new <- sprintf("%s(_ind, %d, t, (double)(%s))", .cf, stateCmt[[.st]] - 1L, trimws(.tau))
+    .end <- .o + .close - 1L
+    x <- paste0(substring(x, 1L, .s - 1L), .new, substring(x, .end + 1L))
+    .from <- .s + nchar(.new)
+  }
 }
 
 #' Rewrite every `a^b` in a C expression as `Rx_pow(a, b)`
@@ -2729,8 +2791,8 @@
       return(character(0))
     }
     .k <- unique(mt$d1$k)
-    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp)
-    .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
+    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp, info$map$stateCmt)
+    .g <- .rxEventSensCExpr(mt$fix$expr, .pp, info$map$stateCmt)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
         "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
@@ -2749,7 +2811,7 @@
     .o4 <- .o3 + .ns
     .o5 <- .o4 + .np2
     .o6 <- .o5 + .n
-    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp))
+    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .rxEventSensCExpr(e, .pp, info$map$stateCmt))
     .linesMt <- c(
       .l(.mt$d1$k * .np + .pIdx[.mt$d1$param], .mt$d1$expr),
       if (!is.null(.mt$d2)) .l(.o2 + .mt$d2$k * .np * .np2 + .pIdx[.mt$d2$p] * .np2 + .qIdx[.mt$d2$q], .mt$d2$expr),
