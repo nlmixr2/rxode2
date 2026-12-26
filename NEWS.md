@@ -850,7 +850,7 @@
 ## Bug fixes
 
 - Forward sensitivities of the lag time of a steady-state dose (bolus, `rate`, `dur`, modeled rate or duration,
-  `ss = 1` and `2`) are now right when the right-hand side reads `t`.  They were off, without a message, by up to
+  `ss = 1` and `2`, default `ssAtDoseTime`) are now right when the right-hand side reads `t`.  They were off, without a message, by up to
   40 %, as were the second-order columns with the lag.  The adjoint methods now serve an eta in such a lag instead of
   declining it (#3104).
 
