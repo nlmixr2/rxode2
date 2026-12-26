@@ -1768,12 +1768,22 @@ struct etTransModeledCheck {
   std::map<int, int> splitNoInf;   // mixed split infusion target without rate()/dur()
 };
 
+// An internal dose copy target of the adjoint: a tangent (rx_as_*) or contracted (rx_sg_*) state
+static inline bool etTransAdjointCopyState(const IntegerVector& stateProp, int cmt) {
+  if (!stateProp.hasAttribute("names")) return false;
+  CharacterVector nm = stateProp.attr("names");
+  std::string s = std::string(CHAR(STRING_ELT(nm, cmt - 1)));
+  return s.compare(0, 6, "rx_as_") == 0 || s.compare(0, 6, "rx_sg_") == 0;
+}
+
 // A split directive's copy of a dose record into target cmt (#1668)
 static inline void etTransModeledCheckSplit(etTransModeledCheck& chk,
                                             const IntegerVector& stateProp,
                                             int cmt, int whI, bool plainBolus,
                                             bool infTarget) {
   if (cmt < 1 || cmt > stateProp.size()) return;
+  // the adjoint declares only the modifiers each copy needs (#2733)
+  if (etTransAdjointCopyState(stateProp, cmt)) return;
   int prop = stateProp[cmt - 1];
   bool hasRate = (prop & 8) != 0, hasDur = (prop & 16) != 0;
   if (whI == EVIDF_MODEL_RATE_ON) {

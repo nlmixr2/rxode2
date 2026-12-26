@@ -1585,6 +1585,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Fixed the adjoint's eta tangent copies of an infusion giving spurious `checkModeledRateDur` warnings
+  (for example "the model has no 'rate()' for: 'rx_as_cent_eta.F'"); the model's own compartments are
+  still checked (#2733).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
