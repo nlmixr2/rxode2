@@ -192,7 +192,7 @@ rxTest({
     expect_true(all(is.na(.run(.Mf, .p3[1, ], .evS)$pair[[1]])))
   })
 
-  test_that("a multiply record with parameters in the layout (np > 0): the first-order gradient is exact, pair rows NA where F reads a direction", {
+  test_that("a multiply record with parameters in the layout (np > 0): the first-order gradient is exact, pair rows formed", {
     # (the layout is the plain expansion: z = x and its eta tangents as plain states, the cover on x)
     # (F with and without the parameter in it: raw F_p x is the term of the replayed pre-record state)
     for (.Fd in c("f(depot) = exp(0.5*eka - 0.3*ecl)", "f(depot) = exp(0.5*eka - 0.3*ecl + 0.4*tka)")) {
@@ -250,9 +250,12 @@ rxTest({
       }
       # F reads the directions (the depot): the multiply's first-order term raw F_p x (the replayed pre-record state)
       .evD <- et(amt = 100, cmt = "depot") |> et(time = 2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 8, 12))
-      expect_true(all(is.na(.chk(.evD)$pairK[[1]][[1]])))
-      # seeds on the depot's tangents: its jump's first-order terms are not formed, so NA rather than a wrong number
-      expect_true(all(is.na(.go(.evD, matrix(rnorm(24), 4, 6))$grad[[1]][[1]])))
+      expect_true(all(is.finite(.chk(.evD)$pairK[[1]][[1]])))
+      # seeds on the depot's tangents: its jump's first-order terms are not formed, and its rows need the second-order
+      # tangents this layout does not carry, so NA rather than a wrong number
+      .rS <- .go(.evD, matrix(rnorm(24), 4, 6))
+      expect_true(all(is.na(.rS$grad[[1]][[1]])))
+      expect_true(all(is.na(.rS$pairK[[1]][[1]])))
       # a second multiply, one before the dose has gone
       .evD2 <- et(amt = 100, cmt = "depot") |>
         et(time = 0.5, evid = 6, amt = 0.7, cmt = "depot") |>
