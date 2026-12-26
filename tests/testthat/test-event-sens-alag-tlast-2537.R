@@ -54,6 +54,45 @@ rxTest({
     .check("exp(eta_f + 0.01*tafd0())")
   })
 
+  # tlast(depot) names a state without reading it: not a state-dependent lag
+  test_that("alag() reading tlast(state)/tad(state) has lag sensitivities matching finite differences", {
+    .check("exp(eta_f + 0.01*tlast0(depot))")
+    .check("exp(eta_f + 0.01*tad0(depot))")
+    .check("exp(eta_f + 0.01*tfirst0(depot))")
+    .check("exp(eta_f + 0.01*tafd0(depot))")
+  })
+
+  # alag(b) reads the dose time of a, alag(c) that of b: only alag(a) reads
+  # a parameter directly
+  test_that("chained alag() dose-time reads have lag sensitivities matching finite differences", {
+    .txt <- paste0(
+      "ka <- exp(tka)\nalag(a) <- exp(eta_f)\nalag(b) <- 1 + 0.05*tlast0(a)\n",
+      "alag(c) <- 1 + 0.05*tlast0(b)\n",
+      "d/dt(a) <- -ka * a\nd/dt(b) <- -ka * b\nd/dt(c) <- -ka * c\n",
+      "d/dt(central) <- ka * (a + b + c) - central / 10\n"
+    )
+    .evC <- et(time = 1, amt = 100, cmt = "a") |>
+      et(time = 4, amt = 200, cmt = "b") |>
+      et(time = 8, amt = 50, cmt = "c") |>
+      et(time = 12, amt = 100, cmt = "a") |>
+      et(time = 15, amt = 100, cmt = "b") |>
+      et(time = 19, amt = 100, cmt = "c") |>
+      et(seq(0.13, 30, 0.41))
+    .plain <- rxode2(.txt)
+    .s <- rxSolve(rxode2(.txt, calcSens = .cs), .p, .evC, atol = .tol, rtol = .tol, atolSens = .tol, rtolSens = .tol)
+    for (.n in .cs) {
+      .h <- 1e-5
+      .a <- .p
+      .b <- .p
+      .a[.n] <- .a[.n] + .h
+      .b[.n] <- .b[.n] - .h
+      .fd <- (rxSolve(.plain, .a, .evC, atol = .tol, rtol = .tol)$central -
+        rxSolve(.plain, .b, .evC, atol = .tol, rtol = .tol)$central) /
+        (2 * .h)
+      expect_equal(.s[[paste0("rx__sens_central_BY_", .n, "__")]], .fd, tolerance = 1e-5)
+    }
+  })
+
   test_that("alag() linear in tlast() has lag sensitivities matching finite differences", {
     .check("exp(eta_f) + 0.05*tlast0()")
   })

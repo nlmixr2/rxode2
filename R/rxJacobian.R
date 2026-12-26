@@ -685,6 +685,24 @@ rxExpandGrid <- function(x, y, type = 0L) {
     },
     logical(1)
   )
+  .se <- .rxSEres(state)
+  # an alag() reading the dose time of a moving dose moves too
+  repeat {
+    .new <- .lagDep
+    for (.i in which(!.lagDep)) {
+      .l <- get0(paste0("rx_lag_", state[.i], "_"), envir = model, inherits = FALSE)
+      if (is.null(.l) || !grepl("tlast|tfirst|tad0|tafd0", as.character(.l))) {
+        next
+      }
+      .arg <- sub("^[^(]*\\((.*)\\)$", "\\1", names(.rxTlCalls(.l)))
+      .k <- match(.arg, .se)
+      .new[.i] <- any(.lagDep[.k[!is.na(.k)]]) || (any(.arg == "NaN") && any(.lagDep))
+    }
+    if (identical(.new, .lagDep)) {
+      break
+    }
+    .lagDep <- .new
+  }
   if (!any(.lagDep)) {
     return(NULL)
   }
@@ -697,7 +715,6 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .calls <- .rxTlCalls(.f, .calls)
     }
   }
-  .se <- .rxSEres(state)
   .ret <- list()
   for (.nm in names(.calls)) {
     .arg <- sub("^[^(]*\\((.*)\\)$", "\\1", .nm)
