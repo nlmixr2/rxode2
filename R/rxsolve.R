@@ -1163,6 +1163,8 @@
 #'   same exact closed-form solution evaluated in a different order, so they
 #'   can differ in the last few digits; use `FALSE` to reproduce earlier
 #'   results digit for digit.
+#'   With 'rxode2lincmt' 0.1.1.9002 or later this has no effect: its one
+#'   kernel needs no transition matrix.
 #'
 #' @param nonmem Boolean that when `TRUE` evaluates statements that do not
 #'   depend on a state (like NONMEM's `$PK`) with `time` set to the time of
@@ -4464,7 +4466,7 @@ rxSolve.default <- function(
   # primal is exact and they carry no sensitivity columns.
   if (
     .ctl$method >= 200L &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+      (any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") || any(startsWith(rxModelVars(object)$lhs, "rx__adjVjp_")))
   ) {
     .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
     if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
