@@ -800,6 +800,14 @@ rxD <- function(name, derivatives) {
 ## dGen, the generation the translation cache is keyed on.
 .rxSEstate$dTemplates <- NULL
 .rxSEstate$dGen <- 0L
+## The linCmtB() translation cache (.rxSElinGet(), .rxSElinPut()): one environment keyed by a
+## hash, its byte count, and hit / miss counters
+.rxSEstate$linCache <- NULL
+.rxSEstate$linBytes <- 0
+.rxSEstate$linN <- 0L
+.rxSEstate$linHits <- 0L
+.rxSEstate$linMiss <- 0L
+.rxSEstate$linNBusy <- NULL
 
 .rxSEinvalidate <- function() {
   .rxSEstate$dTemplates <- NULL
@@ -839,11 +847,107 @@ rxD <- function(name, derivatives) {
 ## decline reason names only the FIRST thing the C walk could not do.
 ## linCmt() also carries session state through rxToSE().
 .rxSEcallerFree <- function(txt, toSE = FALSE) {
-  .f <- regmatches(txt, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*(?=\\()", txt, perl = TRUE))[[1]]
+  ## as.character() writes numbers by OutDec, which no key holds; a backtick can hide a name
+  if (!identical(getOption("OutDec", "."), ".") || grepl("`", txt, fixed = TRUE)) {
+    return(FALSE)
+  }
+  .f <- regmatches(txt, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*(?=\\s*\\()", txt, perl = TRUE))[[1]]
   if (toSE && any(startsWith(.f, "linCmt"))) {
     return(FALSE)
   }
   all(.f %in% .rxDtemplates()$known)
+}
+
+## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
+## An answer depends on the translation state: the C stamp, the event-sensitivity mode (stepZeroD),
+## whether a left-hand side is being written and whether the C translator is on.  The key is a hash
+## of the kind, that state and the text.  The hashes are kept in a fixed number of buckets (the
+## first three hex digits), each a named character vector: an environment binding per hash would
+## intern an R symbol that is never freed.  Only answers that call nothing from the caller's
+## environment are kept (.rxSEcallerFree()), an answer larger than the bound is not kept, and the
+## cache holds at most a quarter of options(rxode2.symengineCacheMB=) in answer bytes, then is
+## emptied.
+.rxSElinStamp <- function() {
+  c(
+    .rxSEstamp(),
+    as.integer(isTRUE(.rxSEstate$stepZeroD)),
+    as.integer(isTRUE(.rxSEstate$isLhs)),
+    ## a nested translation takes the C or the R route by this option
+    as.integer(isTRUE(getOption("rxode2.symengineC", TRUE)))
+  )
+}
+
+## The globals a nested rxToSE()/rxFromSE() resets (the caller's environment, the derivative
+## mode, the linCmt() context).  A walk that translates again restores them, so the rest of the
+## walk -- and a linCmtB() node cache hit, which skips that walk -- sees the caller's.
+.rxSEglobalsSave <- function() {
+  list(
+    fromParent = .rxFromSE.envir$parent,
+    toParent = .rxToSE.envir$parent,
+    st = mget(c("fromNumDer", "promoteLinB", "isLhs", "lastAssignedDdt"), envir = .rxSEstate),
+    lin = as.list(.rxToSElinCmt, all.names = TRUE)
+  )
+}
+
+.rxSEglobalsRestore <- function(s) {
+  .rxFromSE.envir$parent <- s$fromParent
+  .rxToSE.envir$parent <- s$toParent
+  list2env(s$st, envir = .rxSEstate)
+  rm(list = ls(.rxToSElinCmt, all.names = TRUE), envir = .rxToSElinCmt)
+  list2env(s$lin, envir = .rxToSElinCmt)
+  invisible()
+}
+
+.rxSElinKey <- function(kind, st, txt) {
+  digest::digest(paste(c(kind, st, txt), collapse = "\001"), algo = "md5", serialize = FALSE)
+}
+
+.rxSElinClear <- function() {
+  .rxSEstate$linCache <- NULL
+  .rxSEstate$linBytes <- 0
+  .rxSEstate$linN <- 0L
+  invisible()
+}
+
+.rxSElinGet <- function(key) {
+  .h <- unname(.rxSEstate$linCache[[substr(key, 1L, 3L)]][key])
+  if (is.null(.h) || is.na(.h)) {
+    .h <- NULL
+    .rxSEstate$linMiss <- .rxSEstate$linMiss + 1L
+  } else {
+    .rxSEstate$linHits <- .rxSEstate$linHits + 1L
+  }
+  .h
+}
+
+.rxSElinPut <- function(key, val, st, txt) {
+  ## the state must be what the walk started with (a nested translation may change it),
+  ## and the walk must not have called anything of the caller's
+  if (
+    !is.character(val) ||
+      length(val) != 1L ||
+      !identical(.rxSElinStamp(), st) ||
+      !.rxSEcallerFree(txt)
+  ) {
+    return(invisible())
+  }
+  .cap <- .rxSEstamp()[8L] * 262144
+  .sz <- nchar(val, "bytes") + 200
+  if (.sz > .cap) {
+    return(invisible())
+  }
+  if (!is.environment(.rxSEstate$linCache) || .rxSEstate$linBytes + .sz > .cap || .rxSEstate$linN >= 16384L) {
+    .rxSEstate$linCache <- new.env(parent = emptyenv())
+    .rxSEstate$linBytes <- 0
+    .rxSEstate$linN <- 0L
+  }
+  .rxSEstate$linBytes <- .rxSEstate$linBytes + .sz
+  .rxSEstate$linN <- .rxSEstate$linN + 1L
+  .bk <- substr(key, 1L, 3L)
+  .b <- .rxSEstate$linCache[[.bk]]
+  .b[key] <- val
+  assign(.bk, .b, envir = .rxSEstate$linCache)
+  invisible()
 }
 
 ## decline reasons the C translators report (seWhy in src/seFromSEarena.h):
@@ -869,6 +973,7 @@ rxD <- function(name, derivatives) {
 #' @family Symbolic tools
 rxSymEngineCacheReset <- function() {
   .Call(`_rxode2_seCacheResetR`)
+  .rxSElinClear()
   invisible()
 }
 
@@ -3930,10 +4035,33 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .why <- attr(.c, "why")
   }
+  .lin <- !.useC && .rxFromSEuseC() && isTRUE(getOption("rxode2.symengineCache", TRUE))
+  if (.lin) {
+    ## linCmtB() text only reaches the R walker, whose second derivatives round-trip
+    ## through symengine: remember the answer
+    .st <- .rxSElinStamp()
+    .key <- .rxSElinKey("t", .st, txt)
+    .hit <- .rxSElinGet(.key)
+    if (!is.null(.hit)) {
+      return(.hit)
+    }
+  }
+  .stamp <- .rxSEstamp()
   .ret <- .rxFromSE(eval(parse(text = paste0("quote({", .x2, "})"))))
+  if (.lin) {
+    .rxSElinPut(.key, .ret, .st, txt)
+  }
   if (
-    .useC && is.character(.ret) && length(.ret) == 1L && !identical(.why, .rxSEwhyUnknownFn) && .rxSEcallerFree(txt)
+    .useC &&
+      is.character(.ret) &&
+      length(.ret) == 1L &&
+      !identical(.why, .rxSEwhyUnknownFn) &&
+      .rxSEcallerFree(txt) &&
+      identical(.rxSEstamp(), .stamp)
   ) {
+    ## the walk's nested translations may leave the cache on another state; an
+    ## empty translation puts it back on ours before the answer is stored
+    .rxFromSEC(character(0))
     .Call(`_rxode2_seCachePutR`, 0L, txt, .ret)
   }
   .ret
@@ -4295,6 +4423,41 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .g
 }
 
+## Is x a Subs(Derivative(linCmtB(...), v...), ...) or Derivative(linCmtB(...), v...) call?
+.rxFromSEnodeCacheable <- function(x) {
+  .d <- x[[1]]
+  if (identical(.d, quote(`Subs`))) {
+    if (length(x) != 4L || !is.call(x[[2]])) {
+      return(FALSE)
+    }
+    x <- x[[2]]
+    .d <- x[[1]]
+  }
+  identical(.d, quote(`Derivative`)) && length(x) >= 3L && is.call(x[[2]]) && identical(x[[2]][[1]], quote(`linCmtB`))
+}
+
+## The walker's answer for such a node: it depends on the call and the translation state alone,
+## and a model repeats the same few of them hundreds of times.
+.rxFromSEnode <- function(x) {
+  .st <- .rxSElinStamp()
+  .k <- paste(
+    deparse(x, width.cutoff = 500L, control = c("keepNA", "keepInteger", "niceNames", "digits17")),
+    collapse = ""
+  )
+  .key <- .rxSElinKey("n", .st, .k)
+  .hit <- .rxSElinGet(.key)
+  if (!is.null(.hit)) {
+    return(.hit)
+  }
+  .old <- .rxSEstate$linNBusy
+  .rxSEstate$linNBusy <- x
+  .ret <- tryCatch(.rxFromSE(x), finally = {
+    .rxSEstate$linNBusy <- .old
+  })
+  .rxSElinPut(.key, .ret, .st, .k)
+  .ret
+}
+
 ## Subs() splices a replacement's parse tree where its symbol stood.  The
 ## grouping class of a replacement: "" for a symbol, number or call, "a" a sum
 ## or difference, "m" a product or quotient, "p" a power, "u" a sign, "o" any
@@ -4356,6 +4519,15 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 #' @rdname rxToSE
 .rxFromSE <- function(x) {
   rxReq("symengine")
+  if (
+    is.call(x) &&
+      isTRUE(getOption("rxode2.symengineCache", TRUE)) &&
+      !identical(.rxSEstate$linNBusy, x) &&
+      .rxFromSEnodeCacheable(x)
+  ) {
+    ## the walk calls .rxFromSE(x) again for the same x: linNBusy lets that one through
+    return(.rxFromSEnode(x))
+  }
   if (is.name(x) || is.atomic(x)) {
     .ret <- .rxFromSEnum(x)
     .ret <- .rxRepRxQ(.ret)
@@ -5008,6 +5180,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## gradient for any such model (`ui$foceiOuter` returned NULL, and
           ## est="vae" nonMuTheta="grad" silently fell back).
           .derivMore <- function(.txt, .var) {
+            ## the nested rxToSE()/rxFromSE() below reset the walk's globals: put them back
+            .glob <- .rxSEglobalsSave()
+            on.exit(.rxSEglobalsRestore(.glob), add = TRUE)
             ## `rx__sens_<state>_BY_<param>` is the solved form's first-order
             ## sensitivity placeholder (`.rxLinCmtBstateGrad()`): an opaque
             ## symbol carrying no declared dependence on anything.  When the
