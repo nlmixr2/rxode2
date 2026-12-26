@@ -3733,7 +3733,7 @@ extern "C" void ind_rkz10(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_ini
 extern "C" void ind_rko10(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis);
 extern "C" void ind_rkh10(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis);
 extern "C" void par_ros6(rx_solve *rx);
-extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind);
+extern "C" void gpu_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind, int probe);
 extern "C" void ind_gpu(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis);
 extern "C" void par_gpu(rx_solve *rx);
 extern "C" void ros54p_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind);
@@ -3972,7 +3972,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
       if (!isSameTime(xout, *xp)) { preSolve(op, ind, *xp, xout, yp); ros6_solveWith1Pt(neq, yp, xp, xout, istate, op, ind); copyLinCmt(neq, ind, op, yp); }
       if (*istate <= 0) { ind->rc[0] = -2019; break; } else if (ind->err) { ind->rc[0] = -2019; break; } break;
     case 110: case 111: case 112: case 113: case 114: // device integrators (gpu_solve.cpp)
-      if (!isSameTime(xout, *xp)) { preSolve(op, ind, *xp, xout, yp); gpu_solveWith1Pt(neq, yp, xp, xout, istate, op, ind); copyLinCmt(neq, ind, op, yp); }
+      if (!isSameTime(xout, *xp)) { preSolve(op, ind, *xp, xout, yp); gpu_solveWith1Pt(neq, yp, xp, xout, istate, op, ind, autoSwitchPrimary); copyLinCmt(neq, ind, op, yp); }
       if (*istate <= 0) { ind->rc[0] = -2019; break; } else if (ind->err) { ind->rc[0] = -2019; break; } break;
     case 108:
       if (!isSameTime(xout, *xp)) { preSolve(op, ind, *xp, xout, yp); ros54p_solveWith1Pt(neq, yp, xp, xout, istate, op, ind); copyLinCmt(neq, ind, op, yp); }
