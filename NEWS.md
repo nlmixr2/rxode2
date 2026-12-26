@@ -871,6 +871,10 @@
 
 - `rxSolveAdjointRk4()` and `rxSolveAdjointSeeded()` refuse a model with `linCmt()`; its sensitivities were meaningless.
 
+- An `alag()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `dose()`, `podo()`, `dosenum()`) is now read
+  again at each lagged dose's data time, so an `addl` repeat is timed with the doses before it, as the same dose written
+  as a row is; it used to depend on whether a record fell at that time.
+
 - A translated event table without the `.rxAdded` column no longer splits the doses of `splitBolus()` or
   `splitInfusion()` a second time when many doses fall at the same time.
 

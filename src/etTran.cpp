@@ -2318,7 +2318,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   IntegerVector curDvid = clone(as<IntegerVector>(mv[RxMv_dvid]));
   IntegerVector curAlag = clone(as<IntegerVector>(mv[RxMv_alag]));
-  // the model's alag() reads a state: stop at the data time of every lagged
+  // the model's alag() reads a state or the dose history: stop at the data time of every lagged
   // dose, where the solve reads that lag again (a model saved without the bit
   // stops only where a covariate knot does)
   bool stateLag = Rf_length(mv[RxMv_needSort]) > 0 &&
