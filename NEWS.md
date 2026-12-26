@@ -972,6 +972,8 @@
   second order).  A bolus into a compartment that is off is no longer solved as a replacement in a
   `matExp()` model with `eventSens = "jump"`.
 
+- A variable that is declared twice with `mtime()` is one model time.  The second one was never set, and a solve could
+  stop, in some sessions only, with "could not solve the system".
 - `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
   stage of its error estimate was evaluated at the start of the step.
 - `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a

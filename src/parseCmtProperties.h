@@ -260,6 +260,8 @@ static inline int handleRemainingAssignmentsCalcPropMtime(nodeInfo ni, char *nam
       tb.lho[tb.ix] = tb.lhi++;
     }
     tb.lh[tb.ix] = isLHS;
+    // one time per variable, also when it is declared again: the generated code writes one
+    if (tb.mtime[tb.ix] != 1) nmtime++;
     tb.mtime[tb.ix] = 1;
     return 1;
   }
