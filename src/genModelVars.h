@@ -60,7 +60,8 @@ static inline SEXP calcSLinCmt(void) {
   {
     // PK-type statements read `time` as the record time (rxode2#1429)
     int *pkLine = (int*)R_alloc(sbPm.n > 0 ? sbPm.n : 1, sizeof(int));
-    INTEGER(sLinCmt)[17] = pkTimeClassify(pkLine) > 0;
+    pkTimeVars pkNeed;
+    INTEGER(sLinCmt)[17] = pkTimeClassify(pkLine, &pkNeed) > 0;
   }
   // f()/alag()/rate()/dur() may read `time` (rxode2#1583)
   INTEGER(sLinCmt)[18] = pkTimeDoseT();
