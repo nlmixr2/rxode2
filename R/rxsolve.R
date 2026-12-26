@@ -3917,30 +3917,6 @@ rxSolveCacheEnv$.order <- character()
   paste0(sub(";$", "", .opt), ";")
 }
 
-#' Do the implicit methods need only the plain states' Jacobian of a model?
-#'
-#' @param mv model variables
-#' @return logical; the same rule as rxSensBlkSetup() in src/odeinter.h
-#' @noRd
-.rxJacPlainOnly <- function(mv) {
-  length(mv$sens) > 0L &&
-    isTRUE(mv$flags[["linCmtFlg"]] == 0L) &&
-    .Call(`_rxode2_rxSensBlockJac`, mv$state)
-}
-
-#' Text of a model without the lines that read or set a sensitivity state
-#'
-#' The plain states' equations do not depend on them.
-#'
-#' @param text normalized model text, one statement per line
-#' @return the text; the openings of `if` blocks stay
-#' @noRd
-.rxJacDropSens <- function(text) {
-  .line <- strsplit(text, "\n", fixed = TRUE)[[1]]
-  .drop <- grepl("rx__sens_", .line, fixed = TRUE) & !grepl("[{}]", .line)
-  paste0(paste(.line[!.drop], collapse = "\n"), "\n")
-}
-
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
@@ -3958,7 +3934,11 @@ rxSolveCacheEnv$.order <- character()
 .rxJacStateModel <- function(object, full = FALSE) {
   .mvCur <- rxModelVars(object)
   .origText <- rxNorm(.mvCur)
-  .plain <- !full && .rxJacPlainOnly(.mvCur)
+  if (.mvCur$trans[["jac"]] == "plain") {
+    # its lines are not the ones wanted, or the caller would not ask
+    .origText <- .rxJacDropLines(.origText)
+  }
+  .plain <- !full && .rxJacPlainOnly(object)
   # calcJac drops the d/dt() of rx__sens_* states (calcSens regenerates them),
   # but a solve integrates them: differentiate them under plain names
   .sens <- .mvCur$sens
@@ -4073,6 +4053,9 @@ rxSolveCacheEnv$.order <- character()
 .rxJacSolveModelC <- function(object) {
   tryCatch(
     {
+      if (.rxJacReady(object)) {
+        return(NULL)
+      }
       .c <- .rxJacCached(object)
       if (identical(.c, NA_character_)) {
         return(NULL)
@@ -4868,8 +4851,7 @@ rxSolve.default <- function(
     # dop853+ros4 dense composite (which switches to ros4 mid-solve) both need
     # the Jacobian; it is generated normally (delay() differentiates to zero).
     .mvCur <- rxModelVars(object)
-    .jacType <- .mvCur$trans["jac"]
-    if (.jacType != "fulluser") {
+    if (!.rxJacReady(object)) {
       .jacEnv <- new.env(parent = emptyenv())
       .jacEnv$errMsg <- NULL
       .jacCache <- .rxJacCached(object, .jacEnv)

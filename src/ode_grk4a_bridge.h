@@ -19,13 +19,13 @@ class RxGRK4A : public ode::OdeGRK4A {
 
 public:
     RxGRK4A(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
-             const rx_solving_options *op, rx_solving_options_ind *ind, double *yp, long unsigned max_steps)
+             rx_solving_options_ind *ind, double *yp, long unsigned max_steps)
         : ode::OdeGRK4A((unsigned long)neqOde),
           dydt_(dydt), calc_jac_(jac), full_neq_(full_neq), ind_(ind),
           t_cur_(0.0), max_steps_(max_steps)
     {
         set_sol_external(yp);
-        if (rxSensBlkSetup(blk_, op, neqOde)) set_sens_block(&blk_);
+        if (rxSensBlkSetup(blk_, calc_jac_, neqOde)) set_sens_block(&blk_);
     }
 
 protected:
@@ -47,9 +47,9 @@ protected:
 
     void ode_jac(double *solin, double **Jout) override {
         if (blk_.n > 0) {
-            blk_.eval(calc_jac_, dydt_, full_neq_, t_cur_, dt_, solin, NULL, true);
+            blk_.eval(calc_jac_, dydt_, full_neq_, t_cur_, solin, ind_, true);
             for (int r = 0; r < blk_.n; r++)
-                std::copy(&blk_.J[(size_t)r * blk_.N], &blk_.J[(size_t)r * blk_.N] + blk_.n, Jout[r]);
+                std::copy(&blk_.J[(size_t)r * blk_.n], &blk_.J[(size_t)r * blk_.n] + blk_.n, Jout[r]);
             return;
         }
         if (calc_jac_ == NULL) {

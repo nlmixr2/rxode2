@@ -7,8 +7,11 @@
 //   - every diagonal block is f_y, the Jacobian of the plain states;
 //   - C_S = d(s_S')/dy; and s_S' reads the block of a part T of S with the coefficient C_{S without T}
 //     (d(s_ab')/d(s_a) = f_yy s_b + f_yb = C_b), once per way of taking T out of S.
-// f_y comes from the model's df()/dy() lines (or the difference below without them), C from one central
-// difference of dydt() per plain state.  One n x n factorization then solves every block in order.
+// f_y comes from the model's df()/dy() lines, C from one difference of dydt() per plain state.  One n x n
+// factorization then solves every block in order.
+//
+// Which models: only one whose Jacobian lines are those of the plain states (trans["jac"] == "plain", see
+// .rxJacPlainOnly() in R, which checks that the equations have this form before it writes such a Jacobian).
 //
 // A Rosenbrock method keeps its order only with the exact Jacobian, so it takes C.  An implicit Runge-Kutta
 // method iterates to the solution of its stages, which does not depend on the matrix: it leaves C out.
@@ -20,13 +23,15 @@
 #include <cfloat>
 #include <algorithm>
 #include "../inst/include/rxMemAlloc.h"
+#include "../inst/include/rxode2.h"
 #include "rxLsodaLay.h"
+#include "cross.h"
 
 class rxSensBlk {
 public:
   int n;                   // the plain states; 0: not a block system
   int N;                   // all states of the solve
-  std::vector<double> J;   // calc_jac()'s matrix, stride N; f_y is its leading n x n block
+  std::vector<double> J;   // f_y, n x n by row
   std::vector<double> C;   // N x n, the rows of the sensitivity states
 
   rxSensBlk() : n(0), N(0) {}
@@ -38,26 +43,24 @@ public:
     lay = L;
     n = L.n;
     N = neq;
-    rxMemResize(ros4Work, J, (size_t)N * N);
-    rxMemResize(ros4Work, C, (size_t)N * n);
-    rxMemResize(ros4Work, work, (size_t)3 * N + n);
+    rxMemResize(sensBlkWork, J, (size_t)n * n);
+    rxMemResize(sensBlkWork, C, (size_t)N * n);
+    rxMemResize(sensBlkWork, work, (size_t)4 * N + n);
     return true;
   }
 
-  // f_y and, with `coupling`, C at (t, x); h is the step to be taken, f0 is dydt() there when known (or NULL).
+  // f_y and, with `coupling`, C at (t, x)
   template <class CalcJac, class Dydt>
-  void eval(CalcJac jac, Dydt dydt, int *neq, double t, double h, double *x, const double *f0, bool coupling) {
-    if (jac != NULL) {
-      std::fill(J.begin(), J.end(), 0.0);
-      jac(neq, t, x, J.data(), (unsigned int)N);
-    }
-    if (jac == NULL || coupling) diff(dydt, neq, t, h, x, f0, jac == NULL);
+  void eval(CalcJac jac, Dydt dydt, int *neq, double t, double *x, rx_solving_options_ind *ind, bool coupling) {
+    std::fill(J.begin(), J.end(), 0.0);
+    jac(neq, t, x, J.data(), (unsigned int)n);
+    if (coupling) diff(dydt, neq, t, x, ind);
   }
 
   // z <- W^{-1} z, W = c (I - s J): lu(v) solves with the plain states' block, scale = c s
   template <class Lu>
   void solve(double *z, double scale, Lu lu) {
-    double *v = &work[(size_t)3 * N];
+    double *v = &work[(size_t)4 * N];
     lu(z);
     int p = 0;
     for (int b = 1; b < lay.nb && lay.off[b] < N; b++) {
@@ -88,7 +91,7 @@ public:
   void expand(double *out) {
     std::fill(out, out + (size_t)N * N, 0.0);
     std::vector<double> &u = unit;
-    rxMemResize(ros4Work, u, N);
+    rxMemResize(sensBlkWork, u, N);
     std::fill(u.begin(), u.end(), 0.0);
     for (int c = 0; c < N; c++) {
       u[c] = 1.0;
@@ -97,7 +100,7 @@ public:
         while (p < lay.npair && lay.pair[4 * p] < b) p++;
         const bool diag = c >= lay.off[b] && c < lay.off[b + 1];
         for (int r = lay.off[b]; r < std::min(lay.off[b + 1], N); r++)
-          out[(size_t)r * N + c] = diag ? J[(size_t)lay.row[r] * N + lay.row[c]] :
+          out[(size_t)r * N + c] = diag ? J[(size_t)lay.row[r] * n + lay.row[c]] :
             b == 0 ? 0.0 : coupled(r, p, b, u.data());
       }
       u[c] = 0.0;
@@ -124,43 +127,52 @@ private:
     return s;
   }
 
-  // The columns of the plain states by central differences: a forward one is good to 1e-8 only, which shows in
-  // the second-order sensitivities at tolerances of 1e-10.  A state moves by about |h f| over the step, which
-  // the step resolves, so cbrt(eps) of max(|x|, |h f|) is a small change of it in any unit; a state at rest at
-  // zero takes the size of the largest.
+  // C by differences of dydt(), good to second order in the step d: a first-order one shows in the second-order
+  // sensitivities at tolerances of 1e-10.  d is cbrt(eps) of the state, and at least its absolute tolerance, below
+  // which the solve does not see it (a state at rest at zero).  Two points are central, or both on one side of x:
+  // for a state that a central step would take through zero (x^1.5, log(x)), and where dydt() has no finite value
+  // on one side.
   template <class Dydt>
-  void diff(Dydt dydt, int *neq, double t, double h, const double *x, const double *f0, bool plain) {
-    double *y = &work[0], *f1 = &work[N], *f2 = &work[(size_t)2 * N];
-    double *sc = &work[(size_t)3 * N];
+  void diff(Dydt dydt, int *neq, double t, const double *x, rx_solving_options_ind *ind) {
+    rxCrossUnwatch unwatch;  // these are no evaluations along the solution
+    const int err = ind->err;
+    double *y = &work[0];
     std::copy(x, x + N, y);
-    if (f0 == NULL) {
+    bool haveF0 = false;
+    // column j from y_j + a d and y_j + b d, with the weights of f there and at y_j; false: not finite
+    auto column = [&](int j, double d, double a, double b) {
+      double *f0 = &work[(size_t)3 * N], *f1 = &work[N], *f2 = &work[(size_t)2 * N];
+      const bool central = a == -b;
+      if (!central && !haveF0) {
+        dydt(neq, t, y, f0);
+        haveF0 = true;
+      }
+      const double yj = y[j];
+      volatile double y1 = yj + a * d, y2 = yj + b * d;
+      const double h1 = y1 - yj, h2 = y2 - yj;
+      y[j] = y1;
       dydt(neq, t, y, f1);
-      f0 = f1;
-    }
-    double big = 0.0;
-    for (int j = 0; j < n; j++) {
-      sc[j] = scaleOf(y[j], h * f0[j]);
-      big = std::max(big, sc[j]);
-    }
-    if (big == 0.0) big = 1.0;
-    for (int j = 0; j < n; j++) {
-      const double yj = y[j], d = std::cbrt(DBL_EPSILON) * (sc[j] < DBL_EPSILON * big ? big : sc[j]);
-      volatile double up = yj + d, dn = yj - d;
-      y[j] = up;
-      dydt(neq, t, y, f1);
-      y[j] = dn;
+      y[j] = y2;
       dydt(neq, t, y, f2);
       y[j] = yj;
-      for (int r = plain ? 0 : n; r < N; r++) {
-        const double v = (f1[r] - f2[r]) / (up - dn);
-        if (r < n) J[(size_t)r * N + j] = v;
-        else C[(size_t)r * n + j] = v;
+      bool ok = ind->err == err;
+      ind->err = err;
+      for (int r = n; r < N; r++) {
+        const double v = central ? (f1[r] - f2[r]) / (h1 - h2) :
+          ((f1[r] - f0[r]) * h2 / h1 - (f2[r] - f0[r]) * h1 / h2) / (h2 - h1);
+        C[(size_t)r * n + j] = v;
+        ok = ok && std::isfinite(v);
       }
+      return ok;
+    };
+    for (int j = 0; j < n; j++) {
+      const double yj = y[j], s = yj < 0.0 ? -1.0 : 1.0;
+      double d = std::max(std::cbrt(DBL_EPSILON) * std::fabs(yj), ind->atol2 != NULL ? ind->atol2[j] : 0.0);
+      if (!(d > 0.0) || !std::isfinite(d)) d = std::cbrt(DBL_EPSILON);
+      const bool central = std::fabs(yj) > d && column(j, d, 1.0, -1.0);
+      if (central || column(j, d, s, 2.0 * s) || column(j, d, -s, -2.0 * s)) continue;
+      for (int r = n; r < N; r++) C[(size_t)r * n + j] = 0.0;
     }
-  }
-  static double scaleOf(double y, double hf) {
-    double s = std::max(std::fabs(y), std::fabs(hf));
-    return std::isfinite(s) ? s : 0.0;
   }
 };
 #endif

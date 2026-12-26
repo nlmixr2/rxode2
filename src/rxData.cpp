@@ -10017,11 +10017,16 @@ extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
   for (int i = 0; i < nb * nb; i++) INTEGER(ret)[2 + nb + i] = L.lsoda.dep[i];
   return ret;
 }
-// Do the implicit methods take only the plain states' Jacobian of a model with these states (sensBlock.h)?
-extern "C" SEXP _rxode2_rxSensBlockJac(SEXP st) {
+// The block system the names of these states give (sensBlock.h), for .rxJacPlainOnly(): the plain states n, the
+// first state of every block and the end (off), each state's plain state (row, from 0) and the couplings (pair, one
+// column each); NULL when they give none
+extern "C" SEXP _rxode2_rxSensBlockLay(SEXP st) {
   rxSensLay L;
   rxSensLayBuild(CharacterVector(st), L);
-  return Rf_ScalarLogical(L.lsoda.npair >= 0);
+  if (L.lsoda.npair < 0) return R_NilValue;
+  IntegerVector pair(L.pair.begin(), L.pair.end());
+  pair.attr("dim") = IntegerVector::create(4, L.lsoda.npair);
+  return List::create(_["n"] = L.lsoda.n, _["off"] = L.off, _["row"] = L.row, _["pair"] = pair);
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
 extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }

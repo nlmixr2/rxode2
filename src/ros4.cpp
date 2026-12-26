@@ -13,15 +13,15 @@
 #include <boost/numeric/ublas/matrix.hpp>
 
 
-// ros4's system: a forward-sensitivity model as a block system (blk, the
-// caller's); a model with sensitivity states whose names do not give one, with
-// its layout for the block solve of the whole analytic Jacobian
+// ros4's system: a forward-sensitivity model with the plain states' Jacobian
+// as a block system (blk, the caller's); one with the whole analytic Jacobian
+// with its layout for the block solve of that
 static inline std::pair<rxode2_system, rxode2_system_ros4_second>
-rxRos4System(rx_solving_options *op, rx_solving_options_ind *ind, t_dydt c_dydt, int *neq,
-             int neqOde, rxSensBlk &blk) {
+rxRos4System(rx_solving_options_ind *ind, t_dydt c_dydt, int *neq, int neqOde, rxSensBlk &blk) {
   t_calc_jac jac = rxJacFor(c_dydt);
+  const bool block = rxSensBlkSetup(blk, jac, neqOde);
   auto sys = make_rxode2_system_ros4(ind, c_dydt, jac, neq, neqOde);
-  sys.second.blk = rxSensBlkFor(blk, op, neqOde);
+  if (block) sys.second.blk = &blk;
   if (sys.second.blk == NULL && jac != NULL) {
     const int *pl = rxRos4LayTls;  // a peer's own layout (ind_solve_peer())
     sys.second.blkN = pl != NULL ? pl[0] : rxRos4BlkN;
@@ -75,7 +75,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   keep.acrossDoses = false;
 
   rxSensBlk blk;
-  auto sys = rxRos4System(op, ind, c_dydt, neq, neqOde, blk);
+  auto sys = rxRos4System(ind, c_dydt, neq, neqOde, blk);
   
   double *yp;
   
@@ -275,7 +275,7 @@ extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], stepper_base_type());
   
   rxSensBlk blk;
-  auto sys = rxRos4System(op, ind, dydt, neq, neqOde, blk);
+  auto sys = rxRos4System(ind, dydt, neq, neqOde, blk);
   
   
   if (neqOde > 0) {
@@ -326,7 +326,7 @@ int rxRos4DenseSegment(rx_solve *rx, rx_solving_options *op, rx_solving_options_
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], maxdt, stepper_base_type());
   dense_stepper_type dense_stepper(stepper);
   rxSensBlk blk;
-  auto sys = rxRos4System(op, ind, c_dydt, neq, neqOde, blk);
+  auto sys = rxRos4System(ind, c_dydt, neq, neqOde, blk);
 
   double dt = (ind->autoHcur > 0.0) ? ind->autoHcur : (op->HMIN > 0.0 ? op->HMIN : 1e-4);
   sys.first.xout_ = xout;

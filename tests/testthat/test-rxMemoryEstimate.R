@@ -883,6 +883,7 @@ rxTest({
         "indLinExpCache",
         "indLinWork",
         "ros4Work",
+        "sensBlkWork",
         "extraDosing",
         .gpuNames,
         "subjConst",

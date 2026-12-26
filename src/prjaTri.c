@@ -25,12 +25,19 @@ extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
    solves another model, that model's own (rxLsodaLayTls, set and put back there; NULL = the globals). */
 __thread const rxLsodaLay *rxLsodaLayTls = NULL;
 
+void rxLsodaLayInst(rxLsodaLay *L);
 void rxLsodaLayCur(rxLsodaLay *L)
 {
 	if (rxLsodaLayTls != NULL) {
 		*L = *rxLsodaLayTls;
 		return;
 	}
+	rxLsodaLayInst(L);
+}
+
+/* the installed model's layout */
+void rxLsodaLayInst(rxLsodaLay *L)
+{
 	L->n = rxLsodaN;
 	L->nb = rxLsodaNb;
 	L->off = rxLsodaOff;

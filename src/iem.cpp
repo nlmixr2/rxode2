@@ -35,9 +35,11 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
   stepper_type stepper(1e-6);
 
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
-  auto sys = make_rxode2_system_iem(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
   rxSensBlk blk;
-  sys.second.blk = rxSensBlkFor(blk, op, neqOde);
+  t_calc_jac jac = rxJacFor(c_dydt);
+  const bool block = rxSensBlkSetup(blk, jac, neqOde);
+  auto sys = make_rxode2_system_iem(ind, c_dydt, jac, neq, neqOde);
+  if (block) sys.second.blk = &blk;
   state_type state(neqOde > 0 ? (size_t)neqOde : (size_t)1);
   double *yp;
 
@@ -192,9 +194,11 @@ extern "C" void iem_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
   typedef boost::numeric::odeint::implicit_euler<double> stepper_type;
   stepper_type stepper(1e-6);
 
-  auto sys = make_rxode2_system_iem(ind, dydt, rxJacFor(dydt), neq, neqOde);
   rxSensBlk blk;
-  sys.second.blk = rxSensBlkFor(blk, op, neqOde);
+  t_calc_jac jac = rxJacFor(dydt);
+  const bool block = rxSensBlkSetup(blk, jac, neqOde);
+  auto sys = make_rxode2_system_iem(ind, dydt, jac, neq, neqOde);
+  if (block) sys.second.blk = &blk;
 
   if (neqOde > 0) {
       state_type state(neqOde);

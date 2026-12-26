@@ -76,6 +76,7 @@ public:
     auto &deriv_func = sys.first;
     auto &jacobi_func = sys.second;
     const size_t n = x.size();
+    m_blk = jacobi_func.blk;
     resize(n);
     prepare(deriv_func, jacobi_func, x, t, dt, n);
     for (size_t i = 0; i < n; ++i)
@@ -162,10 +163,9 @@ private:
   void prepare(DerivFunc &deriv_func, JacobiFunc &jacobi_func, const state_type &x, time_type t,
                time_type dt, size_t n) {
     deriv_func(x, m_dxdt, t);
-    m_blk = jacobi_func.blk;
     if (m_blk != NULL) {
-      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t, dt,
-                  const_cast<double*>(&x[0]), &m_dxdt[0], true);
+      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t,
+                  const_cast<double*>(&x[0]), jacobi_func.ind, true);
       for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
     } else {
       jacobi_func(x, m_jac, t, m_dfdt);
@@ -173,7 +173,7 @@ private:
     if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
     if (m_blk != NULL) {
       m_bn = (size_t)m_blk->n;
-      blockFactor(m_blk->J.data(), n, m_bn, dt);
+      blockFactor(m_blk->J.data(), m_bn, m_bn, dt);
     } else if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
       // one dense block
       m_bn = n;
@@ -196,6 +196,7 @@ private:
   }
 
   void resize(size_t n) {
+    if (m_blk == NULL && m_jac.size1() != n) rxMemResize(ros4Work, m_jac, n, n, false);
     if (m_n == n) return;
     m_n = n;
     rxMemResize(ros4Work, m_dxdt, n, false); rxMemResize(ros4Work, m_dfdt, n, false); rxMemResize(ros4Work, m_dxdtnew, n, false);
@@ -203,7 +204,6 @@ private:
     rxMemResize(ros4Work, m_g1, n, false); rxMemResize(ros4Work, m_g2, n, false); rxMemResize(ros4Work, m_g3, n, false);
     rxMemResize(ros4Work, m_g4, n, false); rxMemResize(ros4Work, m_g5, n, false);
     rxMemResize(ros4Work, m_cont3, n, false); rxMemResize(ros4Work, m_cont4, n, false);
-    rxMemResize(ros4Work, m_jac, n, n, false);
   }
 
   // Block layout: N = bn (1 + K), 1 <= K < blkMax, J zero above the diagonal

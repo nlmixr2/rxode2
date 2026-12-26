@@ -368,6 +368,26 @@ NumericVector rxMemoryRos4Components_(int neq, int cores) {
   return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
 }
 
+//' Report the byte size of the implicit methods' block system
+//'
+//' Matches `rxSensBlk` (src/sensBlock.h) and the stage vectors beside it: the
+//' plain states' Jacobian, the couplings, the work vectors, and at most 8
+//' vectors of the plain states (4 stages, gathered and right-hand side).  Two
+//' per thread: a steady state solves inside the record loop.
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param nPlain Number of ODE states without the sensitivities.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{sensBlkWork} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySensBlkComponents_(int neq, int nPlain, int cores) {
+  const double N = (double) neq, n = (double) nPlain;
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("sensBlkWork") = nc * 2.0 * sizeof(double) *
+                               (n * n + N * n + 5.0 * N + 9.0 * n));
+}
+
 //' Report the byte sizes of the spline/pchip covariate knot buffers
 //'
 //' The knot times, values and derivatives (doubles) and knot counts (ints)
