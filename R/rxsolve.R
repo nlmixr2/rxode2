@@ -4667,6 +4667,7 @@ rxSolve.default <- function(
     )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
+  .jumpWarn <- NULL # given once, after the Jacobian recursion
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
     # be honoured: delay() needs dense output (a non-dense method records no
@@ -4709,7 +4710,13 @@ rxSolve.default <- function(
           # normalized text; only the cheap event rbind runs per solve.
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
-            events <- tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events)
+            events <- withCallingHandlers(
+              tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events),
+              rxDelaySensJumpTranslated = function(w) {
+                .jumpWarn <<- w
+                invokeRestart("muffleWarning")
+              }
+            )
           }
         }
         # Second-order breaking-point jump (parameter-dependent delay): inject the
@@ -4856,6 +4863,9 @@ rxSolve.default <- function(
         }
       }
     }
+  }
+  if (!is.null(.jumpWarn)) {
+    warning(.jumpWarn)
   }
   if (.ctl$addCov && length(.ctl$keep) > 0) {
     .mv <- rxModelVars(object)
