@@ -222,6 +222,7 @@ typedef struct rxApplied_s {
   // an infusion changed without an entry: the list does not describe this solve (2: it would have changed in a plain
   // solve, adjRereadCheck())
   int missed;
+  int rhs;                // the event sensitivities evaluate the right-hand side at a record (_esRhsFull())
 } rxApplied;
 
 // Which read of alag() timed which record: the head of the list, its owner keeps the reads behind it (src/adjLagRead.h,

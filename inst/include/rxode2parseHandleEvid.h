@@ -1263,7 +1263,11 @@ static inline int _esRhsFull(int id, double xout, double *y, int neq,
   }
   if (dydtEs == NULL) return 0;
   int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
+  // (in the solve of an adjoint: the right-hand side at a record, not in a step)
+  rxApplied *_esLog = ind != NULL ? ind->applied : NULL;
+  if (_esLog != NULL) _esLog->rhs++;
   dydtEs(_esNj, xout, y, fOut);
+  if (_esLog != NULL) _esLog->rhs--;
   return 1;
 }
 

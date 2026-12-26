@@ -262,7 +262,7 @@ struct rxAdjLog : rxApplied {
   std::vector<rxAdjHit> hits;
   rxAdjHists hist;
   const rx_solving_options_ind *of = NULL;   // the subject whose solve it holds, once that has ended (NULL: none)
-  rxAdjLog() : rxApplied{hit, 0} {}
+  rxAdjLog() : rxApplied{hit, 0, 0} {}
   static double rateAt(const rx_solving_options_ind *ind, int c) {
     return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
   }

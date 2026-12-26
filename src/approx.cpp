@@ -501,6 +501,10 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
 // not those of a row.  -1: it reads a dosing modifier there, as the solve does
 static thread_local int rxAdjRhsOn = 0;
 extern "C" int rxAdjCovRhs(int on) { const int was = rxAdjRhsOn; rxAdjRhsOn = on; return was; }
+// ... or the event sensitivities of its solve do (a dose's jump of the tangents)
+static inline bool rxAdjEsRhs(const rx_solving_options_ind *ind, const rx_solving_options *op) {
+  return rxAdjRhsOn == 0 && op->adjoint && ind->applied != NULL && ind->applied->rhs > 0;
+}
 
 // The addl repeats (ind->addlParent) that have no covariate values of their own
 // while the model is evaluated inside a step: the solver integrating toward a
@@ -528,8 +532,7 @@ static inline const int *rxAddlNoValue(rx_solving_options_ind *ind, rx_solving_o
 static inline bool rxNaNoValue(int is_locf, rx_solving_options_ind *ind,
                                rx_solving_options *op) {
   if (is_locf != 0) return false;
-  // (liblsodaadj: both its passes take a right-hand side at such a record as its own steps next to it do)
-  if (op->stiff == 202 && op->adjoint && rxAdjRhsOn == 0 && ind->_rxFlag == 1) return !ind->inLhs && ISNA(ind->ssTime);
+  if (rxAdjEsRhs(ind, op)) return !ind->inLhs && ISNA(ind->ssTime);
   return rxCovInStep(ind, op);
 }
 
@@ -1510,13 +1513,13 @@ static inline rxCovAt rxCovWhereOwnRec(const rxCovCall &c, int pos, bool noValue
 }
 
 // A right-hand side of an adjoint at the stop of an infusion (of the sweep, rxAdjRhsOn, or of the event sensitivities
-// of its solve), whose row has the covariates of its dose, or those of the row before it in the data: a locf or midpoint
-// one has the value it has in the steps before the stop.  Returns a time inside those (t: the call is not such a one)
+// of its solve), whose row has the covariates of its dose, or those of the row before it in the data: a locf or
+// midpoint one has the value it has in the steps before the stop.  Returns a time inside those (t: the call is not
+// such a one)
 static inline double rxAdjStopCovTime(double t, int is_locf, int i, rx_solving_options_ind *ind,
                                       rx_solving_options *op) {
-  const bool rhs = rxAdjRhsOn > 0 || (rxAdjRhsOn == 0 && op->adjoint && ind->_rxFlag == 1);
-  if (!rhs || (is_locf != 1 && is_locf != 3) || !rxStopRec(ind, i) || !rxIsNA(ind->ssTime) ||
-      !isSameTime(t, rxRecMatchTime(ind, i))) return t;
+  if (!(rxAdjRhsOn > 0 || rxAdjEsRhs(ind, op)) || (is_locf != 1 && is_locf != 3)) return t;
+  if (!rxStopRec(ind, i) || !rxIsNA(ind->ssTime) || !isSameTime(t, rxRecMatchTime(ind, i))) return t;
   int j = i - 1;
   while (j >= 0 && isSameTime(t, rxRecMatchTime(ind, j))) --j;
   return j < 0 ? t : 0.5 * (rxRecMatchTime(ind, j) + t);
